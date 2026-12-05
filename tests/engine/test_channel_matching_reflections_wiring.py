@@ -9,6 +9,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.reporting.evaluation import read_registry_settings
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
 from aosr.scoring.channel_matching import (
     CHANNEL_MATCHING_EVALUATOR_VERSION, ChannelPointInput, evaluate_channel_matching,
@@ -187,9 +188,11 @@ def test_changed_reflections_window_registry_changes_matching_fingerprint(tmp_pa
     assert count == 1 and changed != source
     path = tmp_path / "quality_targets.toml"
     path.write_text(changed)
+    # 補算窗跟改過的登記簿同一把（原值加 1 ms），不寫死字面值（#1468 窗從 15 改 20）。
+    window_s = read_registry_settings(path, "dedicated_two_channel_listening_room").window_s
     room = {"Lx": 6.0, "Ly": 5.0, "Lz": 3.0}
     records = tuple(fixtures._record(role, y, receiver=receiver, room=room,
-                                     receiver_y=1.2, receiver_x=x, window_s=0.016)
+                                     receiver_y=1.2, receiver_x=x, window_s=window_s)
                     for role, y in (("left", 0.6), ("right", 1.8))
                     for receiver, x in (("main", 3.2), ("front", 4.4)))
     changed_upstream = fixtures._evaluate(records, path)

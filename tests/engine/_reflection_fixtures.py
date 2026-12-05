@@ -49,6 +49,20 @@ _WALLS = {"floor": 900.0, "ceiling": 1300.0, "x0": 1646.4,
           "xL": 2500.0, "y0": 4000.0, "yL": 6000.0}
 
 
+def _registry_window_s() -> float:
+    """登記簿那一把反射窗（秒）：考卷預設窗跟著登記簿走，窗改了不用逐處改字面值（#1468）。"""
+    entry = load_quality_targets(config_path("quality_targets.toml")).purpose(
+        "dedicated_two_channel_listening_room").entry(reflections.WINDOW_KEY)
+    assert isinstance(entry, SettingEntry) and isinstance(entry.value, float)
+    return entry.value / 1000.0
+
+
+_REGISTRY_WINDOW_S = _registry_window_s()
+# 主報表第 3 階就蓋滿 20 ms 窗的房（#1468 用正式補算量過：左 y=1.3、右 y=2.5，主位 y=1.9、周圍 y=2.1 都停在第 3 階）；
+# 參考房 _ROOM 在 20 ms 窗要補到第 4 階、會掛「未驗證」，要「已驗證」前提的考卷改用這一間。
+_ROOM_K3_COVERS_WINDOW = {"Lx": 7.0, "Ly": 5.0, "Lz": 4.0}
+
+
 def _band(center: float) -> BandRow:
     return BandRow(
         center_frequency_hz=center, fem_energy=1.0, fem_point_count=1,
@@ -96,7 +110,7 @@ def _input(source_y: float, receiver_y: float = 1.9, receiver_x: float = 3.2,
 def _record(role: str, source_y: float, receiver: str = "main", *,
             room: dict[str, float] = _ROOM, receiver_y: float = 1.9,
             receiver_x: float = 3.2,
-            window_s: float = 15.0 / 1000.0, order: int = 3,
+            window_s: float = _REGISTRY_WINDOW_S, order: int = 3,
             axis: tuple[float, ...] = _AXIS) -> ReflectionInput:
     inputs = _input(source_y, receiver_y, receiver_x, room, order)
     solved = report_io.solver_inputs(inputs)

@@ -18,7 +18,7 @@ from aosr.scoring.reflections_contract import (
     ReflectionChannel, ReflectionsAndEchoPayload, ReflectionSource,
 )
 from tests.engine.test_reflections import (
-    _AXIS, _ROOM, _evaluate, _pair, _record, _third_decay, _vary_pair,
+    _AXIS, _REGISTRY_WINDOW_S, _ROOM, _evaluate, _pair, _record, _third_decay, _vary_pair,
 )
 
 
@@ -81,9 +81,9 @@ def test_window_total_ignores_large_outside_reflection() -> None:
     assert table is not None
     direct = next(row.delay_s for row in table.rows if row.order == 0)
     inside = next(index for index, row in enumerate(table.rows)
-                  if row.order > 0 and row.delay_s - direct <= 0.015)
+                  if row.order > 0 and row.delay_s - direct <= _REGISTRY_WINDOW_S)
     outside = next(index for index, row in enumerate(table.rows)
-                   if row.order > 0 and row.delay_s - direct > 0.015)
+                   if row.order > 0 and row.delay_s - direct > _REGISTRY_WINDOW_S)
     left = _energy_rows(left, {inside: {1000.0: 0.25}, outside: {1000.0: 1000.0}})
     result = _evaluate((left, right))
     channel = _channel(result)

@@ -45,7 +45,7 @@ CHANGED: dict[str, object] = {
     "channel_matching.broadband_range_hz": [40.0, 8000.0],
     "channel_matching.ripple_range_hz": [50.0, 8000.0],
     "channel_matching.direct_time_cost_enabled": 1,
-    "reflections_and_echo.window_upper_ms": 20.0,
+    "reflections_and_echo.window_upper_ms": 25.0,
     "reflections_and_echo.frequency_range_hz": [400.0, 8000.0],
     "reflections_and_echo.flutter_decay_db": 40.0,
     "reflections_and_echo.flutter_alert_band_centers_hz": [400.0, 500.0, 630.0],
