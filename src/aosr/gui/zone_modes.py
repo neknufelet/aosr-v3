@@ -600,7 +600,7 @@ def _with_results(document: Mapping[str, object], changes: Sequence[ZoneChoice],
 
 def _refuse_unusable_result(document: Mapping[str, object], changes: Sequence[ZoneChoice],
                             results: Sequence[Mapping[str, object]], names: Mapping[str, str]) -> None:
-    """整批換完的方案要還是一份過得了檢查的方案，才回成功：例如非長方形房間的分區還不收實測表，批次卻回成功，
+    """整批換完的方案要還是一份過得了檢查的方案，才回成功：換上去會讓整份方案過不了檢查的，批次卻回成功，
     網頁套上去整份方案就卡住、連換回也被拒（Astra 往前補審 #1185 r2-N5）。不過就整批不成，指出第一個換上去就
     不過的那一區。"""
     applied = _with_results(document, changes, results)
