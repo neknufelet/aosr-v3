@@ -663,3 +663,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-edit{overflow:visible}
 #zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}
 #zone-page .zv-side:has(.zv-editfoot){scroll-padding-bottom:72px}
+/* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
+#zone-page .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box}
+#zone-page .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}

@@ -16,7 +16,7 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         show_step(page, "03", zones=True)
-        page.locator("#zone-view-3d").click()  # 考卷外殼先記成攤平（test_gui_browser._open）；這一題換回 3D
+        page.locator("#zone-tab-all").click()  # 考卷外殼先記成攤平（test_gui_browser._open）；這一題換回 3D
         picture = page.locator("#zone-3d")
         expect(picture).to_be_visible()
         expect(page.locator("#zone-map")).to_have_count(0)
@@ -46,11 +46,11 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
         expect(face).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)
-        page.locator("#zone-face-back").click()
+        page.locator("#zone-tab-all").click()
         page.reload()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#zone-3d")).to_be_visible()
-        page.locator("#zone-view-flat").click()
+        page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-3d")).to_have_count(0)
         assert watched.page_errors == []
