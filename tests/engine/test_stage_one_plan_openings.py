@@ -133,3 +133,11 @@ def test_full_width_band_shrinks_when_the_original_room_had_no_inset() -> None:
     _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), _deeper(project, 1.0), replace_plan=True),
                            project, plan_searched=True)
     assert short == 0.0
+
+
+def test_partial_band_matching_the_candidate_width_is_not_full_width() -> None:
+    """原房只佔一段的分區，候選外框縮到剛好等於它時不算整面寬：比原房多裁的照舊算放不下。"""
+    # 原房前牆 4 m、兩側各內縮 0.8 m，分區 u 0–3 只佔一段；候選外框寬 3 m、內縮照舊，分區剛好等於候選牆寬。
+    project = _inset_project(0.8, {"x0": (4.0, 3.0, [Box("band", (0.0, 3.0), (0.0, 1.0))])})
+    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project, plan_searched=False)
+    assert short == pytest.approx(0.8, abs=1e-9)
