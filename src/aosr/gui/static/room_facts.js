@@ -50,6 +50,11 @@ function rememberedView() {
 const sizeText = (value) => String(+value.toFixed(2));
 function topRoomSize() {
   const target = byId("top-room-size");
+  const custom = window.customRoomSize?.();  // 房型「自訂」（room_shape.js）：寫模型的外框，不寫表單那一間
+  if (custom) {
+    target.textContent = custom;
+    return;
+  }
   const searched = window.roomSearchShown?.();
   if (searched) {
     target.textContent = `${searched.label} ${["Lx", "Ly", "Lz"].map(key => sizeText(searched.room_m[key])).join(" × ")} m`;

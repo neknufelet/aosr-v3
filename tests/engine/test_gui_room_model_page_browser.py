@@ -12,7 +12,6 @@ from pathlib import Path
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import open_example_scheme
-from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
 MODEL = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
@@ -106,12 +105,12 @@ def test_each_layer_lists_only_what_its_face_can_take(browser: Browser, tmp_path
 
 
 def test_the_upload_page_goes_back_to_the_scheme_that_was_open(browser: Browser, tmp_path: Path) -> None:
-    """Astra 5-02：01 按「自訂」帶上開著的那一份；上傳頁的「長方形」與頂列「03」都回那一份，不開最近存的別份。"""
+    """Astra 5-02：上傳頁網址帶著方案時，「長方形」與頂列「03」都回那一份，不開最近存的別份。
+    （12-05 起 01 的「自訂」留在 01，不再換到這一頁：test_gui_room_shape_browser 守；這一頁直接打網址照舊開得到。）"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path, "opened_one")
-        in_step(page, "#room-upload").click()
-        page.wait_for_url("**/room-model?scheme=opened_one")
+        page.goto(f"{base}/room-model?scheme=opened_one")
         assert page.locator("#shape-box").get_attribute("href") == "/?scheme=opened_one"
         page.locator(".app-steps a[href*='step=03']").click()
         page.wait_for_url("**/?*scheme=opened_one*")
