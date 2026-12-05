@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import math
+import signal
+from types import FrameType
 
 import jax
 import numpy as np
@@ -140,3 +142,29 @@ def test_warm_start_switch_moves_fingerprints_only_when_on() -> None:
     off = product.model_copy(update={"descent": product.descent.model_copy(update={"warm_start": False})})
     assert off.fingerprint != product.fingerprint
     assert off.full_fingerprint != product.full_fingerprint
+
+
+# 試探計數迴圈的時限（秒）：修後一下就回來；修前乘了不變小、迴圈出不來，時限到就判紅，不讓整套卡死。
+_TRIAL_COUNT_SECONDS = 5.0
+
+
+def test_subnormal_steps_that_do_not_shrink_still_end_the_trial_count() -> None:
+    """抓 #1468 第三步 3b 13：合法載入的次正規數步長（起始 1e-323、下限 5e-324、每次乘 0.75），浮點乘完仍是原值，
+    既不變小也不到下限，求值預算的試探計數迴圈出不來。修後步長沒有嚴格變小就停：只有 1e-323 一個試探。"""
+    settings = DescentSettings.model_validate({**_product().descent.model_dump(), "initial_step": 1e-323,
+                                               "min_step": 5e-324, "backtrack_ratio": 0.75})
+
+    def expired(signum: int, frame: FrameType | None) -> None:
+        raise TimeoutError("試探計數超過時限")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, _TRIAL_COUNT_SECONDS)
+    trials: int | None = None
+    try:
+        trials = line_search_trials(settings)
+    except TimeoutError:
+        trials = None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, previous)
+    assert trials == 1, f"{_TRIAL_COUNT_SECONDS} 秒內沒數完（步長乘了不變小、迴圈出不來）" if trials is None else trials

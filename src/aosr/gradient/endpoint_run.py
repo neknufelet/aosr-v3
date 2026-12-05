@@ -47,7 +47,7 @@ from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, expanded_rang
 from aosr.gradient.endpoint_six import EndpointSix, score_endpoint, scoring_context
 from aosr.gradient.endpoint import (
     EndpointReport, EndpointResult, big_peaks, endpoint_check, exported_scene, full_model_pressures,
-    UnscoredBand, UnscoredImprovement, below_scoring_improvement, below_scoring_notes, worst_big_peak,
+    UnscoredBand, UnscoredImprovement, below_scoring_improvement, below_scoring_notes, require_audible, worst_big_peak,
 )
 from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.boundary import BoundaryKey
@@ -229,8 +229,12 @@ def checked_result[K: BoundaryKey](folder: Path, given: GradientResult, header: 
 def _full_baseline(constants: GradientObjectiveConstants, pressures: NDArray[np.complex128],
                    peaks: dict[str, float | None]) -> tuple[EndpointBaseline, ObjectiveReading]:
     """原牆基準：完整模型聲壓 ``(F, 喇叭, 座位)`` 交同一份目標常數，記舊合分、兩分項、新合分、代理、內部最大殘差
-    與每支喇叭的大峰；一頻一解，解的次數就是 F。"""
+    與每支喇叭的大峰；一頻一解，解的次數就是 F。
+
+    原牆有喇叭在計分範圍內有座位收不到聲音，停在跟改後那一段同一句白話（:func:`aosr.gradient.endpoint.require_audible`，
+    #1468 第三步 3b 04）。喇叭順序照 ``peaks`` 的鍵（:func:`aosr.gradient.endpoint.big_peaks` 照聲壓第二軸的喇叭順序寫）。"""
     arrays = gradient_objective_from_pressures(constants, jnp.asarray(pressures))
+    require_audible(arrays, tuple(peaks), "原牆")
     base = objective_reading(arrays)
     baseline = EndpointBaseline(
         full_total=base.screening_total, full_components=(base.components[0], base.components[1]),
