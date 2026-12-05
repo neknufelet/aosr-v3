@@ -38,7 +38,7 @@ function drawOpeningWall() {
   const size = geometry.wallSize(wall);
   renderTabs(api, wall);
   svg.replaceChildren();
-  if (!size) { frame = null; return; }
+  if (!size) { frame = null; drawPlanOpenings(); return; }
   const [width, height] = size;
   const scale = Math.min((WIDTH - 2 * PAD) / width, (HEIGHT - 2 * PAD) / height);
   frame = {wall, width, height, scale, left: (WIDTH - width * scale) / 2, base: (HEIGHT + height * scale) / 2};
@@ -69,6 +69,55 @@ function drawOpeningWall() {
     svg.append(group);
   }
   decorate(svg);
+  drawPlanOpenings();
+}
+// 01 平面圖上也標出門窗（老闆 12-05：點家具、門窗都在平面看，門窗在平面上用門的圖示、窗的雙線標，要調高度再切到牆面）：
+// 門＝開口那一段加粗、門扇一條線、開門的四分之一圓；窗＝沿牆兩條線。點一個就選中它、右欄換到「門窗」（圖不換，搬動到牆面圖）。
+// 圖上是搜出來的那一間時照那一間的牆長畫（離牆角多遠照表單，超出牆的那一段不畫）。
+let planShown = null;  // 最近一次畫好的 01 平面圖：{plan, unit}
+const INWARD = {x0: [1, 0], xL: [-1, 0], y0: [0, 1], yL: [0, -1]};
+function drawPlanOpenings() {
+  const svg = byId("plan-xy"), api = window.initialOpenings;
+  svg?.querySelector(".plan-openings")?.remove();
+  const map = svg && JSON.parse(svg.dataset.map || "null"), room = planShown?.plan?.room;
+  if (!map || !room || !api || !svg.closest("[data-people=faint]")) return;
+  const unit = planShown.unit || 1, picked = api.picked();
+  const screen = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale].join(",");
+  const layer = node("g", {class: "plan-openings"});
+  for (const wall of api.walls()) {
+    const inward = INWARD[wall], along = wall[0] === "x" ? [0, 1] : [1, 0], size = wall[0] === "x" ? room.Ly : room.Lx;
+    const base = {x0: [0, 0], xL: [room.Lx, 0], y0: [0, 0], yL: [0, room.Ly]}[wall];
+    for (const item of api.items(wall)) {
+      const u0 = Math.max(0, Math.min(item.u_m[0], size)), u1 = Math.max(0, Math.min(item.u_m[1], size));
+      if (u1 - u0 < 1e-6) continue;
+      const point = (u, depth = 0) => [0, 1].map(i => base[i] + u * along[i] + depth * inward[i]);
+      const chosen = picked?.wall === wall && picked.id === item.id;
+      const width = (chosen ? 2.5 : 1.5) * unit;
+      const group = node("g", {"data-plan-opening": item.id, "data-wall": wall, style: "cursor:pointer;stroke:var(--ink,#e4e5e7);fill:none",
+                               "stroke-width": width});
+      group.append(node("title", {}, `${item.name}（${wallNames[wall] ?? wall}）：沿牆 ${u0.toFixed(2)}～${u1.toFixed(2)} 公尺；高度在「牆面」圖上調`));
+      // 點得到：沿牆一條透明的粗線。
+      group.append(node("polyline", {points: [point(u0), point(u1)].map(screen).join(" "), stroke: "transparent",
+                                     "stroke-width": 12 * unit, "pointer-events": "stroke"}));
+      if (item.door) {
+        const leaf = u1 - u0;
+        group.append(node("polyline", {points: [point(u0), point(u1)].map(screen).join(" "), "stroke-width": width * 2}));
+        group.append(node("polyline", {points: [point(u0), point(u0, leaf)].map(screen).join(" ")}));
+        const arc = Array.from({length: 13}, (_, k) => {
+          const angle = (Math.PI / 2) * (k / 12);
+          return point(u0 + leaf * Math.cos(angle), leaf * Math.sin(angle));
+        });
+        group.append(node("polyline", {points: arc.map(screen).join(" "), "stroke-dasharray": `${3 * unit} ${3 * unit}`}));
+      } else {
+        const gap = 3 * unit / map.scale;
+        for (const depth of [-gap, gap]) group.append(node("polyline", {points: [point(u0, depth), point(u1, depth)].map(screen).join(" ")}));
+        for (const u of [u0, u1]) group.append(node("polyline", {points: [point(u, -gap), point(u, gap)].map(screen).join(" ")}));
+      }
+      layer.append(group);
+    }
+  }
+  // 墊在家具、喇叭與座位底下（Fable 審第 1 條）：貼牆的家具與它的選取框照樣點得到、拖得動，不被門窗那一條搶走。
+  svg.insertBefore(layer, svg.querySelector("g[data-furniture], g[data-cabinet], g[data-keys], .furniture-pick"));
 }
 // 選中那一個畫四角小方塊（拖了改大小）。
 function decorate(svg, box) {
@@ -143,6 +192,8 @@ window.addEventListener("DOMContentLoaded", () => {
       id = group.dataset.opening; mode = "move";
       if (picked?.id !== id || picked.wall !== frame.wall) api.select(frame.wall, id);
     } else { if (picked) api.select(frame.wall, null); return; }
+    // 點到門窗（已經選著的那一個也算）：右欄換到「門窗」那一頁（右欄在別頁時，選取沒變不會經過 select）。
+    window.showSetupTab?.("openings");
     // 選取隨時可以（只換右欄露哪一個）；頁面忙著（存檔、切牆）時不拖。
     const item = api.items(frame.wall).find(entry => entry.id === id), from = metres(svg, event);
     if (!item || !from || busy()) return;
@@ -196,6 +247,19 @@ window.addEventListener("DOMContentLoaded", () => {
     if (next.left !== item.place.left || next.bottom !== item.place.bottom) api.move(frame.wall, picked.id, tidy(next), true);
   });
   drawOpeningWall();
+  // 平面圖每畫一次（改了任何一格、搜出來那一間換了）門窗跟著重標；點一個就選中它。
+  const plan = byId("plan-xy");
+  plan?.addEventListener("plan-drawn", event => {
+    if (event.target !== plan || event.detail.vertical || event.detail.zoomed) return;
+    planShown = event.detail.plan ? {plan: event.detail.plan, unit: event.detail.unit} : null;
+    drawPlanOpenings();
+  });
+  plan?.addEventListener("click", event => {
+    const group = event.target.closest?.("g[data-plan-opening]");
+    if (!group) return;
+    window.initialOpenings?.select(group.dataset.wall, group.dataset.planOpening);
+    window.showSetupTab?.("openings");
+  });
 });
 window.drawOpeningWall = drawOpeningWall;
 })();

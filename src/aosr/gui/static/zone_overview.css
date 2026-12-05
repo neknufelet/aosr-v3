@@ -545,8 +545,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-3d-bar small{color:var(--soft);font-size:13px}
 #zone-page button.zv-3d-toggle{background:var(--ctl);color:var(--ink);border:1px solid var(--ctl-line);font:inherit;font-size:13.5px;padding:4px 12px;cursor:pointer}
 #zone-page button.zv-3d-toggle[aria-pressed=true]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--ctl) 0 10px,var(--ink) 10px);color:var(--sunk)}
-#zone-page button#zone-view-flat{margin-left:auto;border-style:dashed}
-#zone-page button.zv-to-3d{align-self:flex-start}
 #zone-page svg.zv3{display:block;width:100%;height:auto;background:var(--sunk);border:1px solid var(--line);touch-action:none;cursor:grab}
 #zone-page .zv3-edges line{stroke:var(--line-strong);stroke-width:1;stroke-dasharray:4 3}
 #zone-page .zv3-zone{stroke:var(--soft);stroke-width:1;fill:rgba(228,229,231,.03);cursor:pointer}
@@ -663,3 +661,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-edit{overflow:visible}
 #zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}
 #zone-page .zv-side:has(.zv-editfoot){scroll-padding-bottom:72px}
+/* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
+#zone-page .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box}
+#zone-page .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}

@@ -452,6 +452,25 @@ def test_exact_zero_norm_has_finite_zero_subgradient() -> None:
     assert np.array_equal(np.asarray(gradient), np.zeros(values.shape))
 
 
+def test_zero_energy_at_one_surrounding_seat_makes_that_speaker_unestimable() -> None:
+    """抓 #1468 第三步 3b 04：一支喇叭的一個周圍點在計分範圍內一個頻點能量是 0，轉 dB 是負無限大，把那支喇叭的數值地板
+    撐成無限大，主位起伏與座位差全被歸零，交出一個乾淨的 0 分。照產品評估器的規則（任一座位有非正能量，那支喇叭整支
+    不可估）：那支兩項都要是非有限值、合分跟著不可估；另一支喇叭不受連累，兩項逐位等於沒改之前。"""
+    from aosr.scoring.stage_one_objective_jax import objective_constants, objective_from_energies
+
+    constants = objective_constants(AXIS_HZ, _settings(), _receivers(), speaker_count=2)
+    energies = _energies("demo").astype(np.float32)
+    before = objective_from_energies(constants, jnp.asarray(energies))
+    inside = int(constants.frequency_indices[len(constants.frequency_indices) // 2])
+    energies[0, _surrounding("demo")[0], inside] = 0.0
+    after = objective_from_energies(constants, jnp.asarray(energies))
+    for name in (PRINCIPAL, ROBUSTNESS):
+        changed, untouched = np.asarray(getattr(after, name)), np.asarray(getattr(before, name))
+        assert not np.isfinite(changed[0]), (name, changed[0])
+        assert changed[1].tobytes() == untouched[1].tobytes(), name
+    assert not np.isfinite(float(after.screening_total))
+
+
 def test_mutant_beyond_tolerance_is_red() -> None:
     """逐量界線內外各推 δ，正負兩側都守；真值恰零與純直線的尺度另考。"""
     tolerance = contract_value("stage_one_objective_jax_vs_python")

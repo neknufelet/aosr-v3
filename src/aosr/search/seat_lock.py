@@ -4,6 +4,7 @@ from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing
+from aosr.reporting.stage_one_walls import measured_fill_with_openings
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
 from aosr.search.layout import LayoutParams, derived_listening_distance
@@ -205,7 +206,8 @@ def check_listening_reach(project: Scheme, settings: LayoutSettings) -> None:
 
 def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
     """非長方形房間（專案帶平面或要搜房型，票 #1403）建目錄之前的幾條：搜房型只在第一階段、前牆一致、
-    搜房型時專案平面左右對稱；第二階段（第四刀 c）照專案平面擺位，斜牆自己的材質（第四刀 c2）與牆面上的矩形分區（第四刀 d2）跟著分片的鑰匙走。"""
+    搜房型時專案平面左右對稱；候選的斜牆材質與門窗分區由 stage_one_walls.refit_walls 每題補，這裡只擋
+    側牆初始材質是實測表又有門窗那一種接不上的。第二階段（第四刀 c）照專案平面擺位。"""
     plan = project.scene.plan
     searched = settings.room_range is not None and settings.room_range.plan is not None
     if plan is None and not searched:
@@ -218,13 +220,11 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
                                       f"前牆要跟房間平面的前牆一樣（平面是 {plan.front_wall}，設定是 {settings.front_wall}）"))
     if searched and plan is not None and not layout.is_symmetric(plan):
         problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
-    if searched and plan is not None and plan.corner_materials:
-        # 搜房型時斜牆跟著換長短、可能切沒了；候選平面不帶斜牆材質，算出來會跟專案不是同一間（#1445 審查）。
-        problems.append(SchemeProblem("scene.plan.corner_materials", "房型搜尋還不收斜牆自己的材質"))
-    if searched and any(getattr(zone, "area", None) == "rectangle" for wall in ("x0", "xL", "y0", "yL")
-                        for zone in (project.scene.surface_zones_by_wall or {}).get(wall, ())):
-        # 側牆分了區（門窗），切出來的斜牆要自己給材質；候選平面不帶斜牆材質，切出新角就驗不過（12-04 第一階段用自己的牆）。
-        problems.append(SchemeProblem("scene.surface_zones_by_wall", "搜推牆切角時側牆還不收門窗分區"))
+    if searched:
+        side_walls = ("y0", "yL") if Wall.from_name(settings.front_wall).axis() == 0 else ("x0", "xL")
+        if measured_fill_with_openings(project, side_walls):
+            problems.append(SchemeProblem("scene.surface_zones_by_wall",
+                "側牆的初始材質是實測表，又有門窗，切出來的斜牆接不上：先換一種初始材質，或拿掉門窗"))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:

@@ -5,7 +5,7 @@ import errno
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Dialog, Page, expect
+from playwright.sync_api import Browser, Dialog, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
@@ -14,8 +14,51 @@ from tests.engine._input_page_steps import open_archived, open_example_scheme, o
 from tests.engine.test_gui_archive_browser import _assert_text_on_one_line, _confirm, _package_row, _row
 from tests.engine.test_gui_archive_delete import _damage
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
+from tests.engine.test_gui_input_clear_undo_browser import _release
 
 WARNING = "這個資料夾沒有備份，刪了救不回來"
+
+
+# 記下封存區每一格日期，並數之後有幾格被拿掉（整列或整張表換掉也算）。
+WATCH_ARCHIVE_DATES = """() => {
+  window.archiveDates = [...document.querySelectorAll('#archived .finished-date')];
+  window.archiveDatesDropped = 0;
+  new MutationObserver(changes => { for (const change of changes) for (const node of change.removedNodes)
+    if (node.nodeType === 1 && (node.matches('.finished-date') || node.querySelector('.finished-date'))) window.archiveDatesDropped += 1;
+  }).observe(document.getElementById('archived'), {childList: true, subtree: true});
+  return window.archiveDates.length;
+}"""
+
+
+def test_switching_to_04_rereads_without_redrawing_an_unchanged_archive(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """#1653 雲端 shard-a 紅在 test_clear_keeps_skipped_packages_and_tables_fit 量日期那一行：合併表第 34 列起換到 04 會向伺服器
+    重讀結果清單，尾巴的刪掉清單（GET /api/archive）回來時整張封存表重畫；Playwright 的 locator.evaluate 先拿節點、再算，
+    兩步之間節點被換掉就量到一個已拿掉的節點（沒有排版、回假）。這裡把那一次重讀的刪掉清單扣住、量完再放，
+    放了之後內容跟畫面上一樣，不准把那幾格換掉。重讀本身照留（第 34 列）；沒攔到那一下重讀就紅，不准空過。"""
+    _bundle(tmp_path / "archive", result, "a" * 32)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        assert page.evaluate(WATCH_ARCHIVE_DATES) >= 1
+        held: list[Route] = []
+        page.route("**/api/archive", lambda route: held.append(route) if not held else route.continue_())
+        open_archived(page)
+        for _ in range(30):  # 換到 04 的那一下重讀：先讀結果清單，回來才讀刪掉清單
+            if held:
+                break
+            page.wait_for_timeout(100)
+        for date in page.locator("#archived .finished-date").all():
+            _assert_text_on_one_line(date)
+        assert held, "沒攔到換到 04 那一下重讀（第 34 列）"
+        with page.expect_response("**/api/archive"):
+            _release(held)
+        page.wait_for_timeout(500)  # 回覆落地後頁面畫完
+        assert page.evaluate("window.archiveDatesDropped") == 0
+        assert page.evaluate("window.archiveDates.every(node => node.isConnected)")
+        for date in page.locator("#archived .finished-date").all():
+            _assert_text_on_one_line(date)
+        _assert_quiet(watched)
 
 
 def test_package_delete_cancel_then_accept(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
@@ -244,8 +287,8 @@ def test_partial_delete_refreshes_row_and_disables_restore(
         expect(row.get_by_role("button", name="永久刪除", exact=True)).to_be_visible()
         # 新的封存包：刪到一半先寫了「刪除中」標記，照講刪到一半、可以再按永久刪除刪完（主線審查第一步第 12 條）；
         # 舊格式那一格照舊。
-        wanted = ("這一筆刪到一半，不能搬回；可以按永久刪除，或請助理檢查" if legacy
-                  else "這一包永久刪除刪到一半，不能搬回；可以再按永久刪除把它刪完，或請助理檢查")
+        wanted = ("這一筆刪到一半，不能救回；可以按永久刪除，或請助理檢查" if legacy
+                  else "這一包永久刪除刪到一半，不能救回；可以再按永久刪除把它刪完，或請助理檢查")
         expect(row).to_contain_text(wanted)
         assert watched.page_errors == []
         assert watched.console_errors and all("500" in message for message in watched.console_errors)

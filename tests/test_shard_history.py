@@ -100,7 +100,7 @@ def test_locate_walks_first_parents_to_nearest_successful_mainline_run() -> None
     def call(argv: list[str]) -> str:
         calls.append(argv)
         if argv[:2] == ['gh', 'api']:
-            assert argv[2] == f'repos/owner/repo/commits?sha={base}&per_page={subject.ANCESTOR_LIMIT}'
+            assert argv[2] == f'repos/owner/repo/commits?sha={base}&per_page={subject.COMMIT_PAGE}'
             return json.dumps([{'sha': base, 'parents': [{'sha': parent}]}, {'sha': parent, 'parents': []}])
         return transport(argv)
     assert subject.locate(base, 'owner/repo', 'main', call=call) == parent
@@ -111,6 +111,22 @@ def test_locate_walks_first_parents_to_nearest_successful_mainline_run() -> None
             [{'sha': SHA, 'parents': []}] if argv[:2] == ['gh', 'api'] else []))
     with pytest.raises(ToolBroken, match='格式錯'):
         subject.locate(SHA, 'owner/repo', 'main', call=lambda argv: json.dumps({'message': 'Not Found'}))
+
+
+def test_locate_reaches_past_a_batch_merge_full_of_branch_commits() -> None:
+    """12-04 主線 7efc5900：整批合併帶進一串分支提交，提交清單照時間排、它們排在第一父之前；清單只拿 20 筆時第一父鏈走兩顆就斷，
+    整跑退回路徑雜湊。假的 API 照 per_page 截斷，第一父鏈要走得到隔著 25 顆分支提交的那顆成功祖先。"""
+    base, parent, success = 'b' * 40, 'c' * 40, SHA
+    side = [f'{index:040x}' for index in range(1, 26)]
+    listing = ([{'sha': base, 'parents': [{'sha': parent}, {'sha': side[0]}]}]
+               + [{'sha': sha, 'parents': [{'sha': after}]} for sha, after in zip(side, [*side[1:], parent], strict=True)]
+               + [{'sha': parent, 'parents': [{'sha': success}]}, {'sha': success, 'parents': []}])
+    def call(argv: list[str]) -> str:
+        if argv[:2] == ['gh', 'api']:
+            page = int(argv[2].rpartition('per_page=')[2])
+            return json.dumps(listing[:page])
+        return transport(argv)
+    assert subject.locate(base, 'owner/repo', 'main', call=call) == success
 
 
 def test_cli_names_the_ancestor_whose_seconds_it_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

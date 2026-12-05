@@ -324,10 +324,11 @@ function showFurnitureCoordinates(data) {
   }
 }
 // 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
-function seatFrame() {
-  const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
-  const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
-  const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
+// 預設照表單這一份；01 搜出來那一間（room_search.js）拿它那一份來問，圖上拖的家具才換得回表單的座標。
+function seatFrame(doc = scheme) {
+  const ids = Object.fromEntries(doc.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
+  const left = doc.speakers[ids.left], right = doc.speakers[ids.right];
+  const seat = doc.receiver_set.points.find(point => point.role === "primary")?.position_m;
   if (!left || !right || !seat) return null;
   const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
   if (![dx, dy, seat[0], seat[1]].every(Number.isFinite) || Math.abs(dx) === Math.abs(dy)) return null;
@@ -1139,6 +1140,7 @@ async function storeSchemeAs(name, quiet = false) {
     const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
+    window.customModeRenamed?.(from, name);  // 01 自訂模式的範圍也跟著走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
     if (!quiet) window.forgetClearUndo();
@@ -1511,7 +1513,7 @@ async function clearArchive(preview) {
 }
 async function loadArchiveList() {
   const data = await api("/api/archive");
-  const archive = $("archived"), list = $("archived-list");
+  const archive = $("archived");
   const packages = data.packages || [];
   const preview = data.clear_preview;
   $("clear-archive").hidden = !preview || (!preview.package_ids.length && !preview.run_ids.length);
@@ -1524,13 +1526,26 @@ async function loadArchiveList() {
   $("archive-none").hidden = !(archiveAsked && archive.hidden);
   archive.querySelector(".archive-scroll-note").hidden = archive.hidden;
   noteDrawerFocus();
-  const packageList = $("archived-packages-list"); packageList.replaceChildren();
   $("archived-packages").hidden = !packages.length;
   // 空畫面卡片那一句（5c 第二趟，設計洞 3）：只有舊的單筆封存結果（archive/results/）也要打得開抽屜。
   const legacy = data.results.length;
   $("empty-archived").hidden = !packages.length && !legacy;
   $("empty-archived").textContent = !legacy ? `救回刪掉的方案（${packages.length} 份）` :
     !packages.length ? `救回刪掉的結果（${legacy} 筆）` : `救回刪掉的方案（${packages.length} 份）與結果（${legacy} 筆）`;
+  $("legacy-archive").hidden = !data.results.length;
+  // 兩張表只照伺服器回的這兩份畫：跟上一次畫的一樣就不重畫（換到 04 那一下重讀，第 34 列）。重畫會把正在看、正在量的
+  // 那幾列整個換掉（#1653 雲端量日期量到已拿掉的那一格）；內容變了才換。
+  const drawn = JSON.stringify([packages, data.results]);
+  if (drawn !== archiveDrawn) {
+    drawArchiveRows(packages, data.results);
+    archiveDrawn = drawn;
+  }
+  keepDrawerFocus();
+}
+let archiveDrawn = null;  // 封存區兩張表上一次照哪一份畫的（伺服器回覆的 JSON）
+function drawArchiveRows(packages, results) {
+  const packageList = $("archived-packages-list"), list = $("archived-list");
+  packageList.replaceChildren();
   for (const item of packages) {
     const row = document.createElement("tr"); row.dataset.packageId = item.package_id;
     row.dataset.schemeId = item.scheme_id;
@@ -1550,16 +1565,14 @@ async function loadArchiveList() {
     else row.append(document.createElement("td"));
     packageList.append(row);
   }
-  $("legacy-archive").hidden = !data.results.length;
   list.replaceChildren();
-  for (const item of data.results) {
+  for (const item of results) {
     const row = resultRow(item, true);
     if (item.restore_available) rowButton(row, "救回", () => moveResult(item, true));
     else row.append(document.createElement("td"));
     rowButton(row, "永久刪除", () => deleteArchive(item, false), true);
     list.append(row);
   }
-  keepDrawerFocus();
 }
 async function loadResultList() {
   // 選單每份方案底下那一句白話跟著重讀（算完之後「電腦挑過材料」之類會變）；它讀不到只少那一句，不擋清單。
@@ -1576,12 +1589,19 @@ async function loadResultList() {
 }
 // 抽屜裡的結果列：每次重讀清單、打開抽屜（「現在開著」跟著換）都重畫；勾選跟著計算代號留住（清單裡沒有了就放掉），
 // 游標放回同一列的同一顆（那一列不在了放原本在它下面、還在的第一列，home.js 的 keepDrawerFocus）。
+let resultRowsDrawn = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
 function drawResultRows() {
   const fresh = picked => resultRows.find(row => row.run_id === picked.run_id);
   dropCompare(picked => !fresh(picked));
   for (const side of ["a", "b"]) if (compareChoice[side]) compareChoice[side] = fresh(compareChoice[side]);
   noteDrawerFocus();
-  $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
+  // 列只照清單與現在開著哪一份（「現在開著」那一註）畫：跟上一次畫的一樣就不換列（換到 04 那一下重讀，第 34 列；
+  // #1653 同一個洞），勾選與 A／B 由下面 drawCompareChoice 照記的那兩筆就地改。內容變了照舊整張換。
+  const drawn = JSON.stringify([resultRows, openedId]);
+  if (drawn !== resultRowsDrawn) {
+    $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
+    resultRowsDrawn = drawn;
+  }
   const empty = !resultRows.length;
   $("results-empty").hidden = !empty || !resultsListed;
   // 空畫面（#1265 單元 5c）：頁底那顆「照現在牆上貼的算一次」不在畫面上，那一句改指卡片；有結果時卡片底下多一句打開抽屜。
@@ -1747,7 +1767,11 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
 // 「這間房貼什麼」那一頁關掉、輸入頁重新看得到時照同一份再畫一次（zone_overview.js），不必再問伺服器。
 let shownPlan = null;
 function drawShownPlan() {
-  if (shownPlan) drawPlan(shownPlan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
+  // 01 搜房型時圖上換成搜出來的那一間（room_search.js 排好那一間的圖才給），不然照表單這一份。
+  const searched = window.searchShownPlan?.();
+  if (window.searchPlanWaiting?.()) return;  // 搜出來那間換了家具、新圖還在路上：等它到了 room_search.js 再畫
+  const plan = searched || shownPlan;
+  if (plan) drawPlan(plan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
     zoomXZ: "zoom-xz", detail: $("plan-detail"), legend: $("plan-legend")});
 }
 async function poll() {

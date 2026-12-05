@@ -201,7 +201,8 @@ def room_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
 def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project: Scheme) -> RoomPlan | None:
     """房型格線性換算並夾回範圍；不可調的格抄專案平面（沒有平面就是 0），一律左右對稱、前牆照設定。
 
-    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。換出來的牆可能太短，交給限制檢查記原因。
+    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。候選平面不帶斜牆材質，由
+    stage_one_walls.refit_walls 每題補；換出來的牆可能太短，交給限制檢查記原因。
     """
     limits = settings.room_range
     if limits is None:
@@ -209,8 +210,6 @@ def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     if limits.plan is None:
         return project.scene.plan
     _check_unit(unit, settings)
-    if project.scene.plan is not None and project.scene.plan.corner_materials:
-        raise ValueError("房型搜尋還不收斜牆自己的材質（scene.plan.corner_materials），候選平面不會帶它")
     values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
     for name, span in _plan_spans(settings):
         values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))
@@ -298,6 +297,18 @@ def _receivers(project: Scheme, primary: Point, facing: tuple[float, float]) -> 
     return tuple(receivers)
 
 
+def search_facing(front_wall: Literal["x0", "xL", "y0", "yL"]) -> tuple[float, float]:
+    """面對這面前牆時聆聽者的面向（水平單位向量）。"""
+    wall = Wall.from_name(front_wall)
+    inward = 1.0 if wall.kind() == "zero" else -1.0
+    return (-inward, 0.0) if wall.axis() == 0 else (0.0, -inward)
+
+
+def turns_project(project: Scheme, settings: LayoutSettings) -> bool:
+    """這一場面向的牆跟原方案不同（周圍座位跟著轉，聆聽區的比較身分也跟著變，跟原方案不能同表）。"""
+    return search_facing(settings.front_wall) != project_facing(project)
+
+
 def place(project: Scheme, settings: LayoutSettings, params: LayoutParams) -> Placement:
     """第二節第 2～5、9 條：對稱聲學中心、中軸主位、原座位佈局隨面向一起轉。"""
     room = project.scene.room_m
@@ -309,7 +320,7 @@ def place(project: Scheme, settings: LayoutSettings, params: LayoutParams) -> Pl
     if settings.seat_locked:
         across = project.receiver_set.primary.position_m[1 - axis]
     mx, my = (along, across) if axis == 0 else (across, along)
-    facing = (-inward, 0.0) if axis == 0 else (0.0, -inward)
+    facing = search_facing(settings.front_wall)
     lx, ly = -facing[1], facing[0]  # 面向逆時針轉 90°＝聆聽者的左手方向。
     half = params.spacing_m / 2.0
     left = Point(mx + lx * half, my + ly * half, settings.speaker_height_m)

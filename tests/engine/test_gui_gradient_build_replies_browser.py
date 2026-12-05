@@ -119,7 +119,12 @@ def test_an_old_poll_reply_of_the_last_build_does_not_point_the_stop_button_else
         _flush(page)
         _flush(page)
         expect(page.locator("#build-state")).not_to_contain_text("完整解上限 99 次")
-        page.locator("#stop-build").click()
+        # 等停止那一下的回覆回來：伺服器停完（launcher.stop 之後）才回。只靠頁內來回兩趟不夠：那兩趟跟停止那一條
+        # 在伺服器上各自排執行緒，誰先做完不一定，機器擠時兩趟就先回來了（雲端 #1651 shard-c）。認的是任何一份的 /stop：停到甲（不在算）伺服器回 409，下面 ok 那一句就紅。
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and urlsplit(response.url).path.endswith("/stop")) as stop_reply:
+            page.locator("#stop-build").click()
+        assert stop_reply.value.ok, stop_reply.value.text()
         _flush(page)
         assert launcher.stopped == [second]
         _clean(page, watched.page_errors + watched.console_errors)
@@ -225,7 +230,12 @@ def test_an_options_reply_asked_before_a_new_build_does_not_bring_back_the_last_
         expect(page.locator("#build-state")).not_to_contain_text("完整解上限 99 次")
         expect(page.locator("#stop-build")).to_be_visible()
         expect(page.locator("#max-full-solves")).to_be_disabled()
-        page.locator("#stop-build").click()
+        # 等停止那一下的回覆回來：伺服器停完（launcher.stop 之後）才回。只靠頁內來回兩趟不夠：那兩趟跟停止那一條
+        # 在伺服器上各自排執行緒，誰先做完不一定，機器擠時兩趟就先回來了（雲端 #1651 shard-c）。認的是任何一份的 /stop：停到甲（不在算）伺服器回 409，下面 ok 那一句就紅。
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and urlsplit(response.url).path.endswith("/stop")) as stop_reply:
+            page.locator("#stop-build").click()
+        assert stop_reply.value.ok, stop_reply.value.text()
         _flush(page)
         assert launcher.stopped == [second]
         _clean(page, watched.page_errors + watched.console_errors)

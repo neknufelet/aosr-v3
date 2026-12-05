@@ -110,17 +110,13 @@ def _measured(material: SurfaceMaterial) -> bool:
 def plan_zone_text(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequence[object]] | None) -> str | None:
     """非長方形房間牆面上的矩形分區（第四刀 d）不合法就回一句人話，都沒事回 None。
 
-    兩條：分區還不收實測表（接縫報告逐區只認長方體的牆，同斜牆）；側牆分了區，那一側切出來的斜牆要自己給材質
+    一條：側牆分了區，那一側切出來的斜牆要自己給材質
     （斜牆不切分區，跟側牆同一種就說不出是哪一區的，網頁照 01 頁的初始材質寫進 ``corner_materials``）。
     """
     rectangles = {wall: cells for wall, cells in (zones_by_wall or {}).items()
                   if any(getattr(cell, "area", None) == "rectangle" for cell in cells)}
     if not rectangles:
         return None
-    measured = sorted(f"{wall} 的 {getattr(cell, 'id', '?')}" for wall, cells in rectangles.items() for cell in cells
-                      if _measured(getattr(cell, "material")))
-    if measured:
-        return f"非長方形房間的分區還不收實測表材料（含貼在實測原牆上的構造）：{'、'.join(measured)}"
     limits, frame = plan_limits(), plan.frame(room)
     cut = {edge.wall for edge in plan.plan_walls(room).edges(limits)} & set(CORNERS)
     own = set(plan.corner_materials or {})

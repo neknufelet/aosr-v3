@@ -40,7 +40,7 @@ def _change_band(
 
 
 def _purpose() -> QualityPurpose:
-    return load_quality_targets(config_path("quality_targets.toml")).purpose(
+    return load_quality_targets(fixtures.scenario_registry()).purpose(
         recost._PURPOSE)
 
 
@@ -102,7 +102,7 @@ def test_unavailable_t20_and_missing_band_points_are_unassessed_once() -> None:
     no_t20 = _change_band(measured, 1000, None, {"room_t20_s": MetricCell(
         value=None, state=MetricState.UNAVAILABLE,
         reason_codes=(ReasonCode.T20_BAND_UNAVAILABLE,))})
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     costed = cost_reflections_evaluation(no_t20, registry.purpose(recost._PURPOSE), registry.fingerprint)
     assert isinstance(costed.category_cost, CategoryCost)
     assert isinstance(no_t20.payload, ReflectionsAndEchoPayload)
@@ -137,7 +137,7 @@ def test_alert_reaches_rankable_and_eliminated_rows_without_changing_cost() -> N
     assert band.decay_duration_s.value is not None
     alerted = _change_band(measured, 1000, ("x0", "xL"), {"room_t20_s": MetricCell(
         value=band.decay_duration_s.value / 2, state=MetricState.MEASURED, reason_codes=())})
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     clean_result = rank_candidates((ranking_fixtures._candidate(measured),), registry, recost._CONTEXT)
     result = rank_candidates((ranking_fixtures._candidate(alerted),), registry, recost._CONTEXT)
     assert result.status_of(measured.candidate_id) is CandidateStatus.RANKABLE
@@ -183,7 +183,7 @@ def test_flutter_alert_does_not_move_candidate_in_two_row_ranking() -> None:
         "candidate_id": "candidate-worse",
         "payload": measured.payload.model_copy(update={"channels": channels}),
     })
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     plain = rank_candidates((ranking_fixtures._candidate(measured),
                              ranking_fixtures._candidate(worse)), registry, recost._CONTEXT)
     pending = rank_candidates((ranking_fixtures._candidate(alerted),

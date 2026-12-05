@@ -100,8 +100,11 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
       fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   }
   // 01 只看房間：喇叭與座位淡淡畫、按不到，不畫聆聽區那一框（老闆 12-01：喇叭、座位在 02 設）。
-  const faint = Boolean(svg.closest("[data-people=faint]"));
-  if (!zoomed && !faint) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
+  // 圖上是搜房型搜出來的那一間（room_search.js）點就照常的亮度：那是搜出來的擺位，淡到看不見等於沒標（老闆 12-05）；
+  // 按不到、不畫那一框照舊（Fable 審 #1685 第 4 條）。
+  const onlyRoom = Boolean(svg.closest("[data-people=faint]"));
+  const faint = onlyRoom && !window.searchShownPlan?.();
+  if (!zoomed && !onlyRoom) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
     width: (zoomRange.u[1] - zoomRange.u[0]) * scale,
     height: (zoomRange.v[1] - zoomRange.v[0]) * scale,
     fill: "none", stroke: "#167997", "stroke-width": unit, "stroke-dasharray": `${5 * unit} ${4 * unit}`}));
@@ -128,7 +131,8 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
     // 跑出房間的點跟擋路的家具同一種紅（#1265），明細多一行講原因。
     const away = item.keys.some(key => outside.has(key));
     const detail = [...item.detail_lines, ...(away ? ["超出房間"] : [])].join("\n");
-    const group = svgNode("g", {"data-keys": item.keys.join(" "), ...(faint ? {opacity: 0.4, "pointer-events": "none"} : {tabindex: 0}),
+    const group = svgNode("g", {"data-keys": item.keys.join(" "), ...(onlyRoom ? {"pointer-events": "none"} : {tabindex: 0}),
+      ...(faint ? {opacity: 0.4} : {}),
       ...(away ? {class: "outside-room"} : {})});
     const title = svgNode("title", {}); title.textContent = detail; group.append(title);
     const circle = svgNode("circle", {cx: x(item.u), cy: y(item.v), r: 5 * unit,

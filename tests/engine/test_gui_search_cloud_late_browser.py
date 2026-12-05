@@ -31,6 +31,7 @@ from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_results_late_browser import _answer, _placed, _rows
 from tests.engine.test_gui_search_start_ia02_browser import _data
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts
 
 OTHER = f"{NAME}-b"
@@ -108,16 +109,16 @@ def test_pressing_the_lit_stand_button_without_a_speaker_setup_changes_nothing(b
         expect(page.locator("#cabinet-width")).not_to_have_value("")  # 代表箱體填好了
         page.locator("#more").evaluate("details => { details.open = true; }")
         page.locator("#speaker-box").evaluate("details => { details.open = true; }")
-        page.fill("#cabinet-width", "0.6")
+        on_tab(page, "#cabinet-width").fill("0.6")
         puts: list[str] = []
         page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
-        stand = page.locator("#speaker-mount").get_by_role("button", name="腳架")
+        stand = on_tab(page, "#speaker-mount").get_by_role("button", name="腳架")
         expect(stand).to_have_attribute("aria-pressed", "true")
         stand.click()
         _settled(page)  # 按下那一刻就排進隊伍（或不排），等隊伍清空就是這一下做完了
         assert puts == [], f"按亮著的「腳架」卻存了方案：{puts}"
         assert _path(data_dir).read_bytes() == before
-        expect(page.locator("#speaker-fields")).to_be_visible()
+        expect(on_tab(page, "#speaker-fields")).to_be_visible()
         expect(page.locator("#cabinet-width")).to_have_value("0.6")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -131,11 +132,11 @@ def test_the_speaker_summary_and_sketch_follow_the_typed_height_and_cabinet(brow
         expect(page.locator("#speaker-summary")).to_contain_text("聲學中心 1.20 m（代表箱體）")
         page.locator("#more").evaluate("details => { details.open = true; }")
         page.locator("#speaker-box").evaluate("details => { details.open = true; }")
-        page.fill("#speaker-height", "1.3")
-        page.fill("#cabinet-width", "0.6")
+        on_tab(page, "#speaker-height").fill("1.3")
+        on_tab(page, "#cabinet-width").fill("0.6")
         expect(page.locator("#speaker-summary")).to_contain_text("聲學中心 1.30 m")
         expect(page.locator("#speaker-sketch-02 [data-dim=width]")).to_have_text("60")
-        page.fill("#cabinet-width", "")  # 空白退回代表箱體，不畫出壞圖
+        on_tab(page, "#cabinet-width").fill("")  # 空白退回代表箱體，不畫出壞圖
         expect(page.locator("#speaker-sketch-02 [data-dim=width]")).not_to_have_text("60")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -169,11 +170,11 @@ def test_a_cloud_added_on_one_scheme_does_not_turn_on_angle_search_on_the_next(b
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.click("#cloud-on")
+            on_tab(page, "#cloud-on").click()
         _switch(page, OTHER)
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=OTHER)
-        expect(page.locator("#tilt-fixed")).to_be_visible()
-        page.click("#tilt-fixed")
+        expect(on_tab(page, "#tilt-fixed")).to_be_visible()
+        on_tab(page, "#tilt-fixed").click()
         expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
         held.pop().continue_()
         _settled(page)  # 改成程式搜（修前）是在甲那一件裡做的，隊伍清空時已經做完
@@ -193,9 +194,9 @@ def test_start_refuses_when_an_earlier_edit_in_the_same_batch_failed(browser: Br
         expect(page.locator("#start")).to_be_enabled()
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.click("#cloud-on")
-        page.locator("#speaker-kind").get_by_role("button", name="落地").click()
-        page.click("#start")
+            on_tab(page, "#cloud-on").click()
+        on_tab(page, "#speaker-kind").get_by_role("button", name="落地").click()
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
         held.pop().fulfill(status=409, json={"error": "考卷：這一筆存不進去"})
         expect(page.locator("#start-message")).to_contain_text("沒存成")
@@ -293,9 +294,9 @@ def test_after_the_right_column_failed_to_read_it_asks_to_read_again(browser: Br
     _write(data_dir, _read(data_dir), OTHER)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#cloud-block")).to_be_visible()
+        expect(on_tab(page, "#cloud-block")).to_be_visible()
         _right_column_failed_on(page, OTHER)
-        page.locator(f"#posture button[data-posture={_other_posture(page)}]").click()
+        on_tab(page, f"#posture button[data-posture={_other_posture(page)}]").click()
         expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：這一次讀不到；請再按「讀這份」")
         _settled(page)
         assert watched.page_errors == []
@@ -307,15 +308,15 @@ def test_a_refused_posture_press_does_not_throw_away_the_checked_settings(browse
     _write(data_dir, _read(data_dir), OTHER)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#cloud-block")).to_be_visible()
+        expect(on_tab(page, "#cloud-block")).to_be_visible()
         _right_column_failed_on(page, OTHER)
         expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.click("#preview")
-        expect(page.locator("#preview-block")).to_be_visible()
-        page.locator(f"#posture button[data-posture={_other_posture(page)}]").click()
+        on_tab(page, "#preview").click()
+        expect(on_tab(page, "#preview-block")).to_be_visible()
+        on_tab(page, f"#posture button[data-posture={_other_posture(page)}]").click()
         _settled(page)  # 預覽作廢（修前）與排進隊伍都在按下那一刻同步做完
-        expect(page.locator("#preview-block")).to_be_visible()
+        expect(on_tab(page, "#preview-block")).to_be_visible()
         assert _read(data_dir, OTHER)["scheme_id"] == OTHER
         assert watched.page_errors == []
 
@@ -328,7 +329,7 @@ def test_new_room_says_why_it_stayed_when_the_queued_save_failed(browser: Browse
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.click("#cloud-on")
+            on_tab(page, "#cloud-on").click()
         top = page.locator(".app-top")
         top.get_by_text("開新房間", exact=True).click()
         held.pop().fulfill(status=409, json={"error": "考卷：這一筆存不進去"})
@@ -403,8 +404,8 @@ def test_a_queued_speaker_kind_is_saved_to_its_own_scheme_while_the_next_one_fai
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.click("#cloud-on")
-        page.locator("#speaker-kind").get_by_role("button", name="落地").click()
+            on_tab(page, "#cloud-on").click()
+        on_tab(page, "#speaker-kind").get_by_role("button", name="落地").click()
         page.route(f"**/api/search-jobs/schemes/{OTHER}", lambda route: route.fulfill(status=503, json={"error": "考卷：這一次讀不到"}))
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
         page.wait_for_function("() => window.searchSchemeDocument() === null")

@@ -794,8 +794,21 @@ function failureSummary(raw, state) {
   return "計算途中出錯，沒算成。";
 }
 
+// 搜尋中進度第一行：做完幾輪、跑了多久、目前分數。這一段沒有固定的題數，算到分數不再進步才停，
+// 所以不畫百分比的進度條（畫了也是假的）。跑了多久照伺服器的鐘（gradient_jobs.py 的 elapsed_s）。
+function searchingWords(job) {
+  if (job.state !== "searching") return null;
+  const parts = [];
+  const progress = job.progress;
+  if (progress && Number.isFinite(progress.rounds_done)) parts.push(`做完 ${progress.rounds_done} 輪`);
+  if (Number.isFinite(job.elapsed_s)) parts.push(`跑了 ${window.durationWords(job.elapsed_s)}`);
+  if (progress && Number.isFinite(progress.last_value)) parts.push(`目前分數 ${progress.last_value.toFixed(4)}（越小越好）`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 function progressLines(job, detail) {
-  const lines = [];
+  const summary = searchingWords(job);
+  const lines = summary ? [summary] : [];
   if (detail && detail.descent_steps === 0 && job.state === "searching") {
     // 搜尋本體把往下走那一段整段算完才一次寫進帳本，算的途中帳本裡一列都沒有。
     lines.push(`往下走（上限 ${job.max_steps} 步）：這一段整段算完才一次記帳，正在算；算完會直接跳到實際走了幾步`);

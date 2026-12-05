@@ -121,6 +121,7 @@ machine_module = "runtime"
 #   jax.config                  全域設定物件本身（`update` 一次，之後整套算出來的東西都變了）
 #   jax.experimental.enable_x64 把全域精度切成六十四位元；上下文管理器與函式兩種用法都從這裡進
 #   jax.experimental.disable_x64 同一個開關的另一個方向
+#   jax.enable_x64 / jax.disable_x64 同一個開關的新入口（JAX 0.10 起放在最上層；2026-12-04 加，同 B5 的形狀）
 #   jax.default_device          全域預設裝置；換一台裝置算出來的數字就可能不一樣
 #   os.environ                  行程的環境（JAX 有一半的開關是從這裡讀的）
 #   os.putenv / os.unsetenv     同上，繞過 os.environ 那張表直接寫行程環境
@@ -130,6 +131,8 @@ machine_origins = [
   "jax.config",
   "jax.experimental.enable_x64",
   "jax.experimental.disable_x64",
+  "jax.enable_x64",
+  "jax.disable_x64",
   "jax.default_device",
   "os.environ",
   "os.putenv",

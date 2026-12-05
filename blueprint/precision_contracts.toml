@@ -98,6 +98,15 @@ truth = "blueprint/fem_fenics_answers.json complex pressure"
 mutant_test = "tests/engine/test_fem_fenics_answers.py::test_mutant_beyond_tolerance_is_red"
 
 [[contract]]
+name = "fem_gpu_refinement_target"
+value = 9.094947017729282e-13
+display = "2^-40"
+unit = "relative"
+decision_paper = "fem-numerical-tools-pydiso-cpu-cudss-gpu.md"
+truth = "低頻有限元素顯卡那一路每個右側 ‖b−Ax‖/‖b‖ 修到不超過此值才收；修滿 10 步沒到、但不超過 full_solve_max_relative_residual（1e-9，fem_reduced.toml）照收；照 FEniCS 凍結答案 fem_vs_fenics_frozen（2^-30）實測定"
+mutant_test = "tests/engine/test_fem_device_route.py::test_refinement_target_mutant_beyond_tolerance_is_red"
+
+[[contract]]
 name = "fem_air_gap_vs_extended_room"
 value = 0.015625
 display = "2^-6"

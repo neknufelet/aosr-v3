@@ -3,7 +3,8 @@
 量法與合分照 ``stage_one_low_frequency``、``stage_one_score``；峰谷偵測留給候選確認，
 不進可微目標。與材料無關的常數由 numpy 雙精度算一次，頻率權重借 ``timbre`` 唯一那一份。
 求值只用 ``jax.numpy``，可編譯、微分與批次求值；常數在運算前轉成輸入能量的精度，
-不改全域設定。完整正能量與有限複數聲壓由呼叫端保證，這裡只守形狀與型別。
+不改全域設定。這裡守形狀與型別；計分範圍內有非正或非有限能量的那支喇叭照產品評估器（``stage_one_low_frequency``
+的非正能量）整支不可估：兩項都是 NaN，不連累別支（#1468 第三步 3b 04）。
 """
 from __future__ import annotations
 
@@ -172,6 +173,7 @@ def objective_from_energies(
     主位用 dB 對 log2(f) 的加權平均、協方差／變異數擬合自己的直線；六點各自減主位後
     取加權均方根再等權平均。合分為 Σ 權重 × 聲道平均／較差參考，外層類權重不在這裡乘。
     兩項的均方根低於 ``_RMS_FLOOR_EPS_MULTIPLE`` × eps × 該喇叭 max|dB|（下限 1）時，值與梯度都當 0。
+    某支喇叭任一座位在計分範圍內的 dB 不是有限值（能量非正或非有限），那支兩項都是 NaN（不可估），不交乾淨的 0 分。
     """
     values = _checked_energies(constants, energies)
     dtype = values.dtype
@@ -181,6 +183,9 @@ def objective_from_energies(
     floor = rms_floor_factor(dtype) * scale
     ripple = _weighted_rms(residual, weights, floor)
     robustness = jnp.mean(_weighted_rms(surrounding - primary[:, None, :], weights, floor[:, None]), axis=-1)
+    measurable = jnp.all(jnp.isfinite(levels), axis=(1, 2))
+    ripple = jnp.where(measurable, ripple, jnp.nan)
+    robustness = jnp.where(measurable, robustness, jnp.nan)
     means = jnp.stack((jnp.mean(ripple), jnp.mean(robustness)))
     component_weights = jnp.asarray(constants.component_weights, dtype=dtype)
     references = jnp.asarray(constants.worse_references, dtype=dtype)

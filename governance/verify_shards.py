@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
@@ -39,6 +40,8 @@ class Registry:
     unregistered: str
     evidence: Evidence
     groups: tuple[Group, ...]
+    # 分配時這幾片先帶著的秒數（跟歷史逐題秒數同一種單位）：那一片除了考卷還有別的步驟要跑，分配只看考卷會讓它最晚收尾。
+    head_start: tuple[tuple[str, float], ...] = ()
 
 
 def _table(raw: object, field: str, keys: frozenset[str]) -> dict[str, object]:
@@ -136,6 +139,7 @@ def load_registry(path: Path) -> Registry:
         raw = tomllib.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:  # ValueError 含解碼錯、TOML 錯與路徑裡的 NUL
         raise ToolBroken(f"registry {path}: 讀不開，實際 {exc}") from exc
+    head_start_raw = raw.pop('head_start', None) if isinstance(raw, dict) else None
     table = _table(raw, 'registry', frozenset({'schema', 'shards', 'unregistered', 'evidence', 'group'}))
     schema = table['schema']
     if type(schema) is not int or schema != 2:
@@ -145,7 +149,25 @@ def load_registry(path: Path) -> Registry:
     if policy != 'path-hash':
         raise ToolBroken(f"unregistered: 只認 path-hash，實際 {policy!r}")
     return Registry(schema, shards, policy,
-                    _evidence(table['evidence']), _groups(table['group'], shards))
+                    _evidence(table['evidence']), _groups(table['group'], shards),
+                    () if head_start_raw is None else _head_start(head_start_raw, shards))
+
+
+def _head_start(raw: object, shards: tuple[str, ...]) -> tuple[tuple[str, float], ...]:
+    """選填的 [head_start]：片名必須出自 shards，秒數是有限的正數；寫了就不准是空表。"""
+    if not isinstance(raw, dict) or not raw:
+        raise ToolBroken(f"head_start: 預期非空的「片名 = 秒數」表，實際 {raw!r}")
+    items: list[tuple[str, float]] = []
+    for name, seconds in sorted(raw.items()):
+        shard = _member(name, 'head_start', shards)
+        try:  # 超大整數在 TOML 合法，換浮點會溢位；照樣當壞登記，不讓它變成追蹤訊息
+            value = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else math.nan
+        except OverflowError:
+            value = math.nan
+        if not math.isfinite(value) or value <= 0:
+            raise ToolBroken(f"head_start.{shard}: 預期有限的正秒數，實際 {seconds!r}")
+        items.append((shard, value))
+    return tuple(items)
 
 
 ENV_KEYS = ('GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF', 'GITHUB_EVENT_NAME', 'GITHUB_RUN_ID',

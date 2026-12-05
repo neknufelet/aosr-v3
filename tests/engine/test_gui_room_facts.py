@@ -52,8 +52,10 @@ def test_four_lines_follow_the_front_wall(tmp_path: Path, facing: str, primary: 
                                          room: str, speakers: str, seat: str) -> None:
     with _app(tmp_path) as client:
         facts = _facts(client, _room(facing, primary))
+    # 12-05 多一格 front_wall（01 自訂模式畫範圍框從哪面牆量起）：喇叭靠哪面就是哪面。
+    front = {"west": "x0", "east": "xL", "south": "y0", "north": "yL"}[facing]
     assert facts == {"room": room, "speakers": speakers, "primary": seat, "furniture": "沒有家具", "posture": None,
-                     "mode": NO_MODE}
+                     "mode": NO_MODE, "front_wall": front}
 
 
 def test_speakers_at_different_distances_and_heights_name_each_one(tmp_path: Path) -> None:
@@ -90,7 +92,7 @@ def test_an_unfilled_room_says_so_and_keeps_the_furniture_line(tmp_path: Path) -
     with _app(tmp_path) as client:
         facts = _facts(client, document)
     assert facts == {"room": None, "speakers": None, "primary": None, "furniture": "沒有家具", "posture": None,
-                     "mode": NO_MODE}
+                     "mode": NO_MODE, "front_wall": None}  # 房間沒填完：不畫範圍框
 
 
 def test_a_seat_not_facing_the_speaker_wall_falls_back_to_coordinates(tmp_path: Path) -> None:
