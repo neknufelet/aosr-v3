@@ -50,9 +50,13 @@ def _unescaped(field: str) -> str:
 
 
 def _mount_root(mountinfo: Path, root: Path) -> str | None:
-    """cgroup 第二版掛在 ``root`` 的那一筆的掛載根（mountinfo 第四欄，例如容器只掛子樹時是 ``/上一層``）；讀不到或沒有那一筆回 None。"""
+    """cgroup 第二版掛在 ``root`` 的那一筆的掛載根（mountinfo 第四欄，例如容器只掛子樹時是 ``/上一層``）；讀不到或沒有那一筆回 None。
+
+    Linux 的路徑可以是任意位元組，別的掛載點名字不是 UTF-8 時不能整份讀不進來（#1468 第三步 3c 10 Fable 審查低 2）：
+    照 ``surrogateescape`` 讀，那幾個位元組變成代用字元、只留在那一行，cgroup2 那一行照常比；``Path`` 在 Linux 也是這樣
+    把檔名位元組變成字串，``root`` 本身有這種位元組時兩邊仍是同一個寫法。"""
     try:
-        lines = mountinfo.read_text(encoding="utf-8").splitlines()
+        lines = mountinfo.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
     except OSError:
         return None
     for line in lines:
