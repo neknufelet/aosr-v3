@@ -315,6 +315,7 @@ def test_refine_count_ignores_leftover_summary_while_search_running(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.engine.test_stage_one_shortlist import _finished
     store = _finished(tmp_path, monkeypatch)
+    # 防回退：正式流程裡搜尋還在跑時不會有細算摘要，這題守的是「state 是 running 就不讀摘要」那一行別被拿掉。
     status = json.loads(store.status_path.read_bytes())
     status["state"] = "running"
     store.status_path.write_bytes(json.dumps(status).encode("utf-8"))
