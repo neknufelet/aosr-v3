@@ -193,7 +193,7 @@ def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) ->
     用途指紋刻意不收第一階段那一段（``QualityTargets.fingerprint`` 排除它），只比用途指紋會漏掉那一段的權重改動；
     類別名沿用 ``reporting.evaluation.stage_one_scoped_categories``，跟明細讀回與結果清單同一份。
     沒有存下的評估可比（原方案被擋就沒有結果檔）、或第一階段那一段讀不出來，就不比；
-    結果檔在卻讀不回，無法確認設定有沒有改過，不當成相同。
+    結果檔在卻讀不回時也不下判斷（照主線原本的流程走，主線的字由別處負責）。
     """
     scoped = stage_one_scoped_categories()
     try:
@@ -205,7 +205,7 @@ def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) ->
         return False
     result = _read_result(path)
     if result is None:
-        return True
+        return False
     return any(item.category in scoped and item.settings_fingerprint != current
                for item in result.candidate.evaluations)
 

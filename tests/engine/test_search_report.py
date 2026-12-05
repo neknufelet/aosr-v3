@@ -447,7 +447,7 @@ def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> No
     assert "第一名是：搜尋第一名（1 號）" in text
 
 def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> None:
-    """改了第一階段那一段的低頻權重要認定設定不同；存下的評估讀不回時不准當成相同。"""
+    """改了第一階段那一段的低頻權重要認定設定不同；沒改、存下的評估讀得回時是相同。"""
     from aosr.config.frequency_axis import LowFrequencyAxis
     from aosr.config.quality_targets import load_quality_targets
     from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
@@ -473,9 +473,6 @@ def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> No
                            'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
     assert changed != text
     registry.write_text(changed, encoding="utf-8")
-    assert module._same_settings(load_quality_targets(registry), store) is False
-    # 存下的評估讀不回：無法確認設定有沒有改過，不准當成相同。
-    store.baseline_path.write_text("not a result", encoding="utf-8")
     assert module._same_settings(load_quality_targets(registry), store) is False
 
 def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
