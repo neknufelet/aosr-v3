@@ -643,7 +643,7 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
                     base: tuple[SurfaceMaterial, MaterialScattering | None] | None,
                     listed: Mapping[str, ZoneDesign],
                     blank_base: tuple[SurfaceMaterial, MaterialScattering | None] | None = None,
-                    scored: Sequence[tuple[SurfaceMaterial, MaterialScattering | None]] = (),
+                    scored: Sequence[tuple[SurfaceMaterial | float, MaterialScattering | None]] = (),
                     wall_value: float | None = None,
                     ) -> tuple[SurfaceZone, ...]:
     """單一面牆採用：只碰 01 打新尺寸、手拖門窗會碰的牆；尺寸沒變且門窗未挪逐位元原樣；永不合併 autoN 分區。"""
@@ -665,8 +665,7 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
         except RoomSearchRefused as exc:
             raise RoomSearchRefused(f"{wall_label}套不進這一間房：{exc}") from exc
         if resized is not None:
-            # 01 調整尺寸拉長的一般空白補滿也要跟搜尋算分的空白一樣；03 的區照 01 縮放、不比（sol 第二次最後複查）。
-            # 只看真的長到原牆外面的那幾塊；只被裁短的沒有多出任何面積（sol 第三次最後複查）。
+            # 01 調整尺寸長到原牆外的一般空白補滿也要跟搜尋算分的空白一樣；03 的區、只被裁短的不比（sol 最後複查）。
             grown = [zone for zone in resized if isinstance(zone, RectangleZone) and zone not in orig_zones
                      and (zone.u_m[1] > old_size[0] or zone.v_m[1] > old_size[1]) and blank_base is not None
                      and _is_plain_fill(zone, blank_base[0], blank_base[1], _zone_setting(listed, zone))]
@@ -758,21 +757,30 @@ def _scored_fills(zones: Sequence[SurfaceZone]) -> list[tuple[SurfaceMaterial, M
             if isinstance(zone, WholeWallZone) or (isinstance(zone, RectangleZone) and is_fill_id(zone.id))]
 
 
-def _candidate_blanks(candidate: Scheme, wall: str) -> list[tuple[SurfaceMaterial, MaterialScattering | None]]:
-    """候選那一面牆搜尋算分用的空白：分區格式取補滿區或整面一區，六面固定阻抗格式取那一面的阻抗（sol 第二次最後複查）。"""
+def _candidate_blanks(candidate: Scheme, wall: str) -> list[tuple[SurfaceMaterial | float, MaterialScattering | None]]:
+    """候選那一面牆算分用的空白：補滿區或整面一區；六面固定阻抗格式只取阻抗數字來比（材料只有一個出生地）。"""
     zones = (candidate.scene.surface_zones_by_wall or {}).get(wall)
     if zones is not None:
-        return _scored_fills(zones)
+        return list(_scored_fills(zones))
     fixed = (candidate.scene.impedance_pa_s_per_m_by_wall or {}).get(wall)
-    return [] if fixed is None else [(ConstantImpedance(impedance_pa_s_m=fixed), None)]
+    return [] if fixed is None else [(fixed, None)]
+
+
+def _matches_scored(zone: RectangleZone, item: tuple[SurfaceMaterial | float, MaterialScattering | None],
+                    wall_value: float | None) -> bool:
+    scored, scattering = item  # 候選是六面固定阻抗格式時只有阻抗數字可比
+    if isinstance(scored, float):
+        return (isinstance(zone.material, ConstantImpedance) and zone.material.impedance_pa_s_m == scored
+                and _same_surface((zone.material, zone.scattering), (zone.material, scattering), wall_value))
+    return _same_surface((zone.material, zone.scattering), (scored, scattering), wall_value)
 
 
 def _check_new_gaps(wall_label: str, added: Sequence[RectangleZone],
-                    scored: Sequence[tuple[SurfaceMaterial, MaterialScattering | None]],
+                    scored: Sequence[tuple[SurfaceMaterial | float, MaterialScattering | None]],
                     wall_value: float | None = None) -> None:
     """採用補出來的空白（只看這一次補的，01 調整尺寸縮放的原區不算），材料要跟搜尋算分那一間的空白一樣；不一樣（例如搜尋
     之後改過牆面設定）就白話拒絕、請重新搜尋，不存一個沒算過的材料（sol 最後複查第 1 條）。"""
-    if scored and any(not any(_same_surface((zone.material, zone.scattering), item, wall_value) for item in scored)
+    if scored and any(not any(_matches_scored(zone, item, wall_value) for item in scored)
                       for zone in added):
         raise RoomSearchRefused(f"{wall_label}要補的空白跟搜尋算分那一間用的材料不一樣（可能是搜尋之後改過牆面設定），"
                                 "請重新搜尋再採用")
