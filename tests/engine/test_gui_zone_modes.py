@@ -625,14 +625,14 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
     from aosr.gui import zone_modes
     from tests.engine._surface_zone_cases import room109_quarters
 
-    real = zone_modes.checked_scheme
+    from aosr.gui.problem_text import checked_scheme as real
     (tmp_path / "materials.json").write_text(json.dumps(USER_LIBRARY, ensure_ascii=False), encoding="utf-8")
     document = room109_document("review")
     room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
     Scheme.model_validate(document)
 
     def floor_cell(doc: object, zone: str) -> dict[str, object]:
-        cells = cast(dict[str, dict[str, list[dict[str, object]]]], doc)["scene"][NEW]["floor"]
+        cells = cast(dict[str, dict[str, dict[str, list[dict[str, object]]]]], doc)["scene"][NEW]["floor"]
         return next(cell for cell in cells if cell["id"] == zone)
 
     original = deepcopy(floor_cell(document, "u0v0")["material"])
