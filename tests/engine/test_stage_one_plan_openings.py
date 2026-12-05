@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from aosr.geometry.shoebox import Room
+from aosr.physics.report_plan import RoomPlan
 from aosr.physics.zone_fill import Box, fill_wall
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
@@ -99,3 +100,28 @@ def test_a_window_on_a_slanted_side_wall_still_fits_a_longer_room(length: float)
         "plan": plan.model_copy(update={"left": side, "right": side})})})
     _, short = refit_walls(project_in(project, Room(length, 4.0, 3.0)), project, plan_searched=False)
     assert short == 0.0
+
+
+def _deeper(project: Scheme, inset_m: float) -> RoomPlan:
+    """把平面兩側的前後內縮都改成 ``inset_m``（房間外框不變）。"""
+    plan = project.scene.plan
+    assert plan is not None
+    side = plan.left.model_copy(update={"front_inset_m": inset_m, "back_inset_m": inset_m})
+    return plan.model_copy(update={"left": side, "right": side})
+
+
+def test_full_width_bands_shrink_with_the_plan_wall() -> None:
+    """整面寬的使用者分區（腰板、上段）跟著平面牆一起縮：內縮比原房深不算放不下。"""
+    project = _inset_project(0.8, {"x0": (4.0, 3.0, [Box("dado", (0.0, 4.0), (0.0, 1.0)),
+                                                    Box("upper", (0.0, 4.0), (1.0, 3.0))])})
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), _deeper(project, 1.0), replace_plan=True),
+                           project, plan_searched=True)
+    assert short == 0.0
+
+
+def test_partial_band_is_still_short_when_cut_more() -> None:
+    """只佔一段的分區照舊：被平面多裁就算放不下（對照）。"""
+    project = _inset_project(0.8, {"x0": (4.0, 3.0, [Box("band", (0.5, 3.0), (0.0, 1.0))])})
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), _deeper(project, 1.0), replace_plan=True),
+                           project, plan_searched=True)
+    assert short == pytest.approx(0.2, abs=1e-9)

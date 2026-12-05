@@ -188,8 +188,16 @@ def refit_walls(project: Scheme, original: Scheme, *, plan_searched: bool) -> tu
         short += cut_short
     if short == 0.0 and project.scene.plan is not None:
         before = {key: cut for key, (cut, _) in _cut_by_plan(original).items()} if original.scene.plan is not None else {}
-        extra = ((cut - before.get(key, 0.0), width) for key, (cut, width) in _cut_by_plan(project).items())
-        short = sum(more for more, width in extra if more > _CUT_TOLERANCE * width)
+        full_width = _full_width_zone_ids(project)
+        extra: list[float] = []
+        for key, (cut, width) in _cut_by_plan(project).items():
+            # 整面寬的使用者分區跟著平面牆一起縮，不算門窗放不下；只佔一段的分區照舊算。
+            if key in full_width:
+                continue
+            more = cut - before.get(key, 0.0)
+            if more > _CUT_TOLERANCE * width:
+                extra.append(more)
+        short = sum(extra)
     return project, short
 
 
@@ -227,6 +235,25 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
 
 # 三角化面積加總的捨入（相對門窗寬）：比原房多裁不到這個比例的當沒有多裁。
 _CUT_TOLERANCE = 1e-9
+
+
+def _full_width_zone_ids(project: Scheme) -> set[tuple[str, str]]:
+    """整面寬的使用者分區（不是補滿的那幾區）：腰板、上段這種貼滿整面牆的分區。
+
+    這幾區不是門窗：平面內縮比原房深時，它們被裁掉的寬度跟著變多不算放不下（跟著平面牆一起縮）。
+    只佔一段的分區照舊算放不下。分區本身不動，牆面身分（門窗大小那一格）也不變。
+    """
+    room = project.scene.room_m
+    found: set[tuple[str, str]] = set()
+    for wall, cells in (project.scene.surface_zones_by_wall or {}).items():
+        if wall not in _STANDING:
+            continue
+        width = wall_size_m(room, wall)[0]
+        for zone in cells:
+            if isinstance(zone, RectangleZone) and not is_fill_id(zone.id) \
+                    and zone.u_m[0] <= SNAP_M and zone.u_m[1] >= width - SNAP_M:
+                found.add((wall, zone.id))
+    return found
 
 
 def measured_fill_with_openings(project: Scheme, side_walls: Sequence[str]) -> bool:
