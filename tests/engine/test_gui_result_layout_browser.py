@@ -98,22 +98,36 @@ def test_shrinking_the_window_keeps_the_chart_out_of_the_right_column(
             page.close()
 
 
+
 def _top(page: Page, selector: str) -> float:
     box = page.locator(selector).bounding_box()
     assert box is not None
     return box["y"]
 
 
+def _chart_on_first_screen(page: Page, tab: str, chart: str, height: int) -> None:
+    """從頁首點右欄分頁：選中的那張圖整張不用捲就在畫面裡。"""
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.locator(f'#result-tabs [data-tab="{tab}"]').click()
+    expect(page.locator(f'#rs-pane[data-pane="{tab}"]')).to_be_visible()
+    assert page.evaluate("() => window.scrollY") == 0
+    box = page.locator(chart).first.bounding_box()
+    assert box is not None
+    assert box["y"] >= 0
+    assert box["y"] + box["height"] <= height
+
+
 def test_a_wide_screen_puts_the_chart_beside_the_drawing(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """寬螢幕：右欄換分頁，左邊的圖表就在大圖旁邊，一打開就看得到，不用往下捲。"""
+    """寬螢幕：右欄換分頁，左邊的圖表就在大圖旁邊，整張一打開就看得到，不用往下捲。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page: Page = browser.new_page(viewport={"width": 1920, "height": 1000})
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
-            page.locator('#result-tabs [data-tab="low"]').click()
-            expect(page.locator('#rs-pane[data-pane="low"]')).to_be_visible()
+            for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
+                               ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
+                _chart_on_first_screen(page, tab, chart, 1000)
             room = page.locator("#result-room").bounding_box()
             pane = page.locator("#rs-pane").bounding_box()
             right = page.locator("#result-first").bounding_box()
@@ -122,15 +136,32 @@ def test_a_wide_screen_puts_the_chart_beside_the_drawing(
             assert right is not None
             assert pane["x"] >= room["x"] + room["width"]
             assert pane["x"] + pane["width"] <= right["x"]
-            assert abs(pane["y"] - room["y"]) <= 80
-            assert pane["y"] + 200 <= 1000
+        finally:
+            page.close()
+
+
+def test_the_reflection_chart_stays_readable_on_both_sides_of_the_side_by_side_switch(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """視窗寬度跨過「並排」那一點，反射圖不能突然縮成一小張（字小到看不清）。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="reflect"]').click()
+            for width in range(1500, 2001, 20):
+                page.set_viewport_size({"width": width, "height": 1000})
+                page.wait_for_timeout(50)
+                box = page.locator("#reflect-chart").bounding_box()
+                assert box is not None
+                assert box["width"] >= 600, width
         finally:
             page.close()
 
 
 def test_a_laptop_screen_puts_the_picked_chart_above_the_drawing(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """筆電寬度放不下並排：選了總覽以外的分頁，圖表移到大圖上面；回總覽大圖回到最上面。"""
+    """筆電寬度放不下並排：選了總覽以外的分頁，整張圖表在大圖上面、不用捲；回總覽大圖回到最上面。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page: Page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -138,12 +169,13 @@ def test_a_laptop_screen_puts_the_picked_chart_above_the_drawing(
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-room")).to_be_visible()
             assert _top(page, "#result-room") < _top(page, "#result-data")
-            page.locator('#result-tabs [data-tab="decay"]').click()
-            expect(page.locator('#rs-pane[data-pane="decay"]')).to_be_visible()
-            assert _top(page, "#result-data") < _top(page, "#result-room")
-            assert _top(page, "#rs-pane") + 200 <= 900
+            for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
+                               ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
+                _chart_on_first_screen(page, tab, chart, 900)
+                assert _top(page, "#result-data") < _top(page, "#result-room")
             page.locator('#result-tabs [data-tab="overview"]').click()
             expect(page.locator('#rs-pane[data-pane="overview"]')).to_be_visible()
             assert _top(page, "#result-room") < _top(page, "#result-data")
         finally:
             page.close()
+

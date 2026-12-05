@@ -428,7 +428,7 @@ function drawPane() {
 }
 function syncTabVisibility() {
   const build = Boolean(first.zones?.build);
-  byId("rs-left").dataset.tab = first.tab;  // 左欄排法跟著分頁：總覽大圖在上，其他分頁圖表在上（寬螢幕兩者並排）
+  byId("rs-cols").dataset.tab = first.tab;  // 排法跟著分頁：總覽大圖在上，其他分頁圖表在上（寬螢幕兩者並排）
   byId("unsure-section").hidden = first.tab === "overview";
   byId("build-block").hidden = !build || first.tab !== "build";
   byId("result-data").hidden = first.tab === "build";
