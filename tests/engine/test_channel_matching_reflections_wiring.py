@@ -181,14 +181,14 @@ def test_changed_reflections_window_registry_changes_matching_fingerprint(tmp_pa
     upstream = _integrated_upstream()
     receivers, group, points = _integrated_inputs(upstream)
     original = _integrated_evaluate(upstream, (receivers, group, points))
-    source = config_path("quality_targets.toml").read_text()
+    source = fixtures.scenario_registry_text()
     key = "reflections_and_echo.window_upper_ms"
     pattern = rf'(key = "{re.escape(key)}"\nvalue = )([^\n]+)'
     changed, count = re.subn(pattern, lambda match: match.group(1) + str(float(match.group(2)) + 1.0), source)
     assert count == 1 and changed != source
     path = tmp_path / "quality_targets.toml"
     path.write_text(changed)
-    # 補算窗跟改過的登記簿同一把（原值加 1 ms），不寫死字面值（#1468 窗從 15 改 20）。
+    # 補算窗跟改過的考卷情境登記簿同一把（情境窗加 1 ms），不寫死字面值（#1468）。
     window_s = read_registry_settings(path, "dedicated_two_channel_listening_room").window_s
     room = {"Lx": 6.0, "Ly": 5.0, "Lz": 3.0}
     records = tuple(fixtures._record(role, y, receiver=receiver, room=room,
@@ -280,7 +280,7 @@ def test_wrong_category_is_rejected_before_matching_unavailability() -> None:
 def test_costed_reflections_are_rejected_at_matching_entry() -> None:
     """已算代價的上游不可再充當原始診斷。"""
     upstream = _integrated_upstream()
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     costed = cost_reflections_evaluation(
         upstream, registry.purpose(matching._PURPOSE), registry.fingerprint)
     assert costed.state is EvaluationState.COSTED

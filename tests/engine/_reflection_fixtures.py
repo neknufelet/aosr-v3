@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import math
 import re
+import tempfile
 from dataclasses import asdict, replace
+from functools import cache
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -49,18 +52,35 @@ _WALLS = {"floor": 900.0, "ceiling": 1300.0, "x0": 1646.4,
           "xL": 2500.0, "y0": 4000.0, "yL": 6000.0}
 
 
-def _registry_window_s() -> float:
-    """登記簿那一把反射窗（秒）：考卷預設窗跟著登記簿走，窗改了不用逐處改字面值（#1468）。"""
-    entry = load_quality_targets(config_path("quality_targets.toml")).purpose(
-        "dedicated_two_channel_listening_room").entry(reflections.WINDOW_KEY)
-    assert isinstance(entry, SettingEntry) and isinstance(entry.value, float)
-    return entry.value / 1000.0
+# 考卷情境用的反射窗（毫秒、秒）：這批反射評估器考卷的情境（單側有反射、兩邊都沒有、窗內外分界、延遲差）
+# 是照 15 ms 窗設計的機制題，窗是明給的情境參數，不是產品設定。產品讀品質登記簿（#1468 起 20 ms），
+# src 不准讀這兩個名字；驗「產品讀到哪一把窗」的考卷在 tests/engine/test_early_window_twenty_ms.py。
+TEST_SCENARIO_WINDOW_MS: Final[float] = 15.0
+TEST_SCENARIO_WINDOW_S: Final[float] = TEST_SCENARIO_WINDOW_MS / 1000.0
+_WINDOW_KEY: Final[str] = reflections.WINDOW_KEY
+# 考卷情境登記簿放的暫存資料夾；行程結束時由 TemporaryDirectory 自己清掉。
+_SCENARIO_DIRECTORY: list[tempfile.TemporaryDirectory[str]] = []
 
 
-_REGISTRY_WINDOW_S = _registry_window_s()
-# 主報表第 3 階就蓋滿 20 ms 窗的房（#1468 用正式補算量過：左 y=1.3、右 y=2.5，主位 y=1.9、周圍 y=2.1 都停在第 3 階）；
-# 參考房 _ROOM 在 20 ms 窗要補到第 4 階、會掛「未驗證」，要「已驗證」前提的考卷改用這一間。
-_ROOM_K3_COVERS_WINDOW = {"Lx": 7.0, "Ly": 5.0, "Lz": 4.0}
+@cache
+def scenario_registry_text() -> str:
+    """正式品質登記簿原文，只把反射窗那一格換成考卷情境的 15 ms；其他每一格照正式。"""
+    text = config_path("quality_targets.toml").read_text(encoding="utf-8")
+    pattern = rf'(key = "{re.escape(_WINDOW_KEY)}"\nvalue = )[^\n]+'
+    changed, count = re.subn(pattern, lambda match: match.group(1) + repr(TEST_SCENARIO_WINDOW_MS), text)
+    if count != 1:
+        raise ValueError(f"登記簿設定 {_WINDOW_KEY} 未唯一命中")
+    return changed
+
+
+@cache
+def scenario_registry() -> Path:
+    """考卷情境登記簿（窗 15 ms）的檔案：評估器只吃路徑，所以寫一份到行程自己的暫存資料夾。"""
+    directory = tempfile.TemporaryDirectory(prefix="aosr-test-scenario-registry-")
+    _SCENARIO_DIRECTORY.append(directory)
+    path = Path(directory.name) / "quality_targets.toml"
+    path.write_text(scenario_registry_text(), encoding="utf-8")
+    return path
 
 
 def _band(center: float) -> BandRow:
@@ -110,7 +130,7 @@ def _input(source_y: float, receiver_y: float = 1.9, receiver_x: float = 3.2,
 def _record(role: str, source_y: float, receiver: str = "main", *,
             room: dict[str, float] = _ROOM, receiver_y: float = 1.9,
             receiver_x: float = 3.2,
-            window_s: float = _REGISTRY_WINDOW_S, order: int = 3,
+            window_s: float = TEST_SCENARIO_WINDOW_S, order: int = 3,
             axis: tuple[float, ...] = _AXIS) -> ReflectionInput:
     inputs = _input(source_y, receiver_y, receiver_x, room, order)
     solved = report_io.solver_inputs(inputs)
@@ -181,7 +201,7 @@ def _evaluate(records: tuple[ReflectionInput, ...], path: Path | None = None) ->
     return evaluate_reflections(
         _group(), records, primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=path or config_path("quality_targets.toml"),
+        quality_targets_path=path or scenario_registry(),
     )
 
 
@@ -190,7 +210,7 @@ def _pair() -> tuple[ReflectionInput, ReflectionInput]:
 
 
 def _set_entry(tmp_path: Path, key: str, value: str) -> Path:
-    text = config_path("quality_targets.toml").read_text()
+    text = scenario_registry_text()
     pattern = rf'(key = "{re.escape(key)}"\nvalue = )[^\n]+'
     changed, count = re.subn(pattern, lambda match: match.group(1) + value, text)
     if count != 1:
@@ -201,7 +221,7 @@ def _set_entry(tmp_path: Path, key: str, value: str) -> Path:
 
 
 def _small_reflection_registry(tmp_path: Path, key: str, field: str, value: str) -> Path:
-    source = config_path("quality_targets.toml").read_text()
+    source = scenario_registry_text()
     needed = (
         "reflections_and_echo.window_upper_ms", "reflections_and_echo.frequency_range_hz",
         "reflections_and_echo.flutter_decay_db",

@@ -38,8 +38,9 @@ from tests.engine._reflection_fixtures import (
     _ROOM as _ROOM,
     _SMALL as _SMALL,
     _WALLS as _WALLS,
-    _REGISTRY_WINDOW_S as _REGISTRY_WINDOW_S,
-    _ROOM_K3_COVERS_WINDOW as _ROOM_K3_COVERS_WINDOW,
+    TEST_SCENARIO_WINDOW_S as TEST_SCENARIO_WINDOW_S,
+    scenario_registry as scenario_registry,
+    scenario_registry_text as scenario_registry_text,
     _band as _band,
     _third_decay as _third_decay,
     _input as _input,
@@ -309,7 +310,7 @@ def test_wall_pair_uses_matching_third_octave_t20() -> None:
     for nominal, level in levels.items():
         assert next(item for item in pair.bands if item.nominal_center_hz == nominal
                     ).round_trip_loss_db.value == pytest.approx(-10.0 * math.log10(level))
-    decay = load_quality_targets(config_path("quality_targets.toml")).purpose(
+    decay = load_quality_targets(scenario_registry()).purpose(
         "dedicated_two_channel_listening_room").entry("reflections_and_echo.flutter_decay_db")
     assert isinstance(decay, SettingEntry)
     assert not isinstance(decay.value, tuple)
@@ -417,7 +418,7 @@ def test_undefined_axis_and_short_frequency_axis_are_unavailable() -> None:
     single = evaluate_reflections(
         one, (left,), primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=scenario_registry(),
     )
     assert single.reason_codes == (ReasonCode.LISTENING_AXIS_UNDEFINED,)
     short = left.report.path_table.model_copy(update={
@@ -596,8 +597,8 @@ def test_registry_rejects_scalar_where_frequency_range_is_required(tmp_path: Pat
 
 
 def test_guarded_primary_order_with_guarded_window_has_no_unvalidated_flag() -> None:
-    left = _record("left", 1.3, order=NUMERICALLY_GUARDED_ORDER_K, room=_ROOM_K3_COVERS_WINDOW)
-    right = _record("right", 2.5, order=NUMERICALLY_GUARDED_ORDER_K, room=_ROOM_K3_COVERS_WINDOW)
+    left = _record("left", 1.3, order=NUMERICALLY_GUARDED_ORDER_K)
+    right = _record("right", 2.5, order=NUMERICALLY_GUARDED_ORDER_K)
     assert left.window is not None and right.window is not None
     assert left.window.validation != "unvalidated"
     assert right.window.validation != "unvalidated"
@@ -751,7 +752,7 @@ def test_three_declared_channels_cannot_define_a_listening_axis() -> None:
     result = evaluate_reflections(
         group, records, primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=scenario_registry(),
     )
     assert result.reason_codes == (ReasonCode.LISTENING_AXIS_UNDEFINED,)
 
@@ -785,10 +786,9 @@ def test_surrounding_wall_or_t20_mismatch_stays_local(kind: str) -> None:
 
 
 def test_unavailable_surrounding_validation_does_not_flag_category() -> None:
-    room = _ROOM_K3_COVERS_WINDOW
-    left, right = _record("left", 1.3, room=room), _record("right", 2.5, room=room)
-    around_left = _record("left", 1.3, "around", receiver_y=2.1, room=room)
-    around_right = _record("right", 2.5, "around", receiver_y=2.1, room=room)
+    left, right = _pair()
+    around_left = _record("left", 1.3, "around", receiver_y=2.1)
+    around_right = _record("right", 2.5, "around", receiver_y=2.1)
     assert around_left.window is not None
     around_left = replace(around_left, window=around_left.window.model_copy(update={
         "coverage": "not_provable", "validation": "unvalidated"

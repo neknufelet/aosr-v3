@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from typing import Final, Literal
 
 import pytest
@@ -49,9 +50,10 @@ _CONTEXT: Final[RankingContext] = RankingContext(
 )
 
 
-def _registry_for(category: QualityCategory) -> QualityTargets:
+def _registry_for(category: QualityCategory, source: Path | None = None) -> QualityTargets:
+    """只把 ``category`` 列成必算類的登記簿；``source`` 給考卷情境登記簿（反射那幾支用 15 ms 情境窗），不給就是正式那份。"""
     document = load_quality_targets(
-        config_path("quality_targets.toml")
+        config_path("quality_targets.toml") if source is None else source
     ).model_dump(mode="json", by_alias=True)
     for row in document["purpose"][0]["qualification"]:
         if row["key"] == "ranking.mandatory_categories":
