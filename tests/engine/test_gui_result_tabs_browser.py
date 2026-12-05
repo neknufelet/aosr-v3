@@ -123,7 +123,7 @@ def test_narrow_and_phone_widths_do_not_scroll_sideways(
             page.close()
 
 
-BUILD = {"lead_text": "貼 1.0 m² 以後", "rows": [{"depth_text": "5 cm", "method_text": "吸音板" * 12, "where_text": "後牆",
+BUILD = {"lead_text": "貼 1.0 m² 以後", "rows": [{"depth_text": "5 cm", "method_text": "PANEL" * 30, "where_text": "後牆",
                                                   "area_text": "1.0 m²", "patches": []}]}
 
 
@@ -216,9 +216,14 @@ def test_a_late_table_shows_the_overview_meanwhile_and_does_not_redraw_the_chart
                 expect(page.locator('#result-tabs [data-tab="overview"]')).to_have_attribute("aria-selected", "true")
                 expect(page.locator("#result-figures .rs-figure")).to_have_count(5)
                 page.locator("#summary-chart .uplot").evaluate("node => { node.dataset.mark = 'kept'; }")
-                page.wait_for_function("() => true")
+                for _ in range(600):  # 等攔截那一邊真的收到附表的請求
+                    if held:
+                        break
+                    page.wait_for_timeout(100)
                 assert len(held) == 1, held
                 held.pop().fulfill(content_type="application/json", body=_zones(build))
+                # 頁面處理完附表才會寫原牆那一框的狀態（藏著也寫）：等它，再看分頁與圖
+                expect(page.locator('#baseline-box[data-state="same"]')).to_have_count(1)
                 expect(page.locator(f'#result-tabs [data-tab="{wanted}"]')).to_have_attribute("aria-selected", "true")
                 if build is None:
                     expect(page.locator("#build-block")).to_be_hidden()
