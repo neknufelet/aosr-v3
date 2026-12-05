@@ -7,15 +7,21 @@ const FACE_ORDER = ["前牆", "後牆", "左牆", "右牆"];
 const CORNERS = {front_left: "前左斜牆", front_right: "前右斜牆", back_left: "後左斜牆", back_right: "後右斜牆"};
 // 平面前牆 → [左側牆, 右側牆]（geometry/plan_walls.py PlanFrame.box_wall；考卷逐格對引擎那一張）。
 const CORNER_SIDE = {x0: ["y0", "yL"], xL: ["yL", "y0"], y0: ["xL", "x0"], yL: ["x0", "xL"]};
-function groups() {
+function wallOrder() {
   const sides = ["x0", "xL", "y0", "yL"];
   const named = FACE_ORDER.map(name => sides.find(wall => wallNames[wall] === name));
-  const order = named.every(Boolean) ? named : sides;
+  return named.every(Boolean) ? named : sides;
+}
+function cornerSide(corner, plan, order = wallOrder()) {
+  return CORNER_SIDE[plan?.front_wall]?.[corner.endsWith("left") ? 0 : 1] ?? order[corner.endsWith("left") ? 2 : 3];
+}
+function groups() {
+  const order = wallOrder();
   const faces = [...order, "floor", "ceiling"].map(wall => ({key: wall, name: wallNames[wall], walls: [wall]}));
   const plan = scheme.scene.plan;
   // 斜牆跟哪一面外框側牆走，照平面自己的前牆（引擎 PlanFrame.box_wall 同一張表），不照聆聽者的左右手：兩者可以不同
   // （Astra 補審 #1135 r2-N2：前牆 y0、喇叭朝 x0，前左斜牆引擎跟 xL 走，這裡曾取 y0）。
-  const side = (corner) => CORNER_SIDE[plan?.front_wall]?.[corner.endsWith("left") ? 0 : 1] ?? order[corner.endsWith("left") ? 2 : 3];
+  const side = (corner) => cornerSide(corner, plan, order);
   const cut = Object.keys(CORNERS).filter(corner => plan?.[corner]?.along_end_m > 0 && plan?.[corner]?.along_side_m > 0);
   return [...faces, ...cut.map(corner => ({key: corner, name: CORNERS[corner], walls: [side(corner)], corner}))];
 }
@@ -75,6 +81,11 @@ function wallBase(wall) {
   const mounted = zones.find(zone => zone.material.kind === "mounted_on_wall");
   return under(plain ?? mounted ?? zones[0]);
 }
+// 給六格切角用：只有那一側側牆真的有矩形分區才要明寫新斜牆的初始材質；沒有就照引擎預設跟側牆。
+window.initialCornerMaterial = (corner, plan) => {
+  const wall = cornerSide(corner, plan);
+  return zoneList(wall).some(zone => zone.area === "rectangle") ? structuredClone(wallBase(wall)) : null;
+};
 // 一面現在的初始材質：{id, text, title}；材料庫認得的寫它的全名（老闆 12-04：切掉括號的「木地板」看不出是哪一種），
 // 認不得的固定阻抗寫數字，其他寫「自訂」。
 function materialNow(material, walls) {

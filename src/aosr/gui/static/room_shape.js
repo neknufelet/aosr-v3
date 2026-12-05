@@ -30,6 +30,7 @@ function setShape(shape) {
   custom = on;
   if (shape === "plan") window.setPlanShape?.(true);
   if (shape === "box") window.setPlanShape?.(false);
+  if (on) byId("plan-shape").hidden = true;  // 自訂保留方案與六格的值，但不露、也不讓六格改方案
   byId("room-box").setAttribute("aria-pressed", String(shape === "box"));
   byId("room-plan").setAttribute("aria-pressed", String(shape === "plan"));
   byId("room-upload").setAttribute("aria-pressed", String(on));

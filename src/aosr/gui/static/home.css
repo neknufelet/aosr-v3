@@ -597,6 +597,7 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #plan-shape :is(.room-min,.room-max){display:flex;align-items:center;gap:4px;color:var(--faint)}
 #plan-shape .room-max::after{content:"";width:12px}
 #plan-shape .plan-shape-to{text-align:center;color:var(--faint)}
+#plan-shape .room-range-state{grid-column:1/-1;margin:0}
 #scheme-section #plan-shape input{flex:1;min-width:0;width:auto;max-width:none;font-size:13px;text-align:right;padding:8px 12px}
 /* 底列：左邊存檔狀態與存檔鈕，右邊「確認，下一步」（稿子的白框粗一點的鈕）。 */
 #step-next{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:0;
