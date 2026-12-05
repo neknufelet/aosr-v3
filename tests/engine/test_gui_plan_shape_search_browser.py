@@ -652,3 +652,180 @@ def test_adopt_real_route_in_browser_keeps_03_zones_and_layers(
             "kind": "constant_impedance", "impedance_pa_s_m": 54321.0
         }
         _assert_quiet(watched)
+
+
+def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: Path, browser: Browser) -> None:
+    """考卷 ③ 前端：材料設計器存的 construction 自製門窗（rigid 門與 zone_wall 窗）在候選圖上都畫得出來。"""
+    from aosr.gui.material_editor import user_library_path
+    from aosr.gui.room_search import placed as placed_row
+    from aosr.materials.construction_models import AirLayer, BoardLayer
+    from aosr.materials.library import ConstructionEntry
+
+    custom_door = ConstructionEntry(
+        id="custom_door_c1",
+        label="自製隔音門",
+        provenance="model",
+        source="測試自製門",
+        kind="construction",
+        layers=(
+            BoardLayer(kind="board", thickness_m=0.04, surface_mass_kg_m2=28.0, resistance_pa_s_m=20.0),
+            AirLayer(kind="air", thickness_m=0.05),
+        ),
+        backing="rigid",
+        product=True,
+        placement="door_window",
+    )
+    custom_window = ConstructionEntry(
+        id="custom_win_c1",
+        label="自製氣密窗",
+        provenance="model",
+        source="測試自製窗",
+        kind="construction",
+        layers=(
+            BoardLayer(kind="board", thickness_m=0.012, surface_mass_kg_m2=15.0, resistance_pa_s_m=15.0),
+            AirLayer(kind="air", thickness_m=0.03),
+        ),
+        backing="zone_wall",
+        product=True,
+        placement="door_window",
+    )
+    lib_path = user_library_path(tmp_path)
+    lib_path.parent.mkdir(parents=True, exist_ok=True)
+    lib_path.write_text(json.dumps({
+        "schema_version": "aosr.material_library.v1",
+        "materials": [custom_door.model_dump(mode="json"), custom_window.model_dump(mode="json")],
+    }), encoding="utf-8")
+
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    cand = copy.deepcopy(original)
+    cand_zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], cand["scene"])["surface_zones_by_wall"])
+    fill_mat = next(z["material"] for z in cand_zones["y0"] if z["id"] == "left")
+    door_mat = custom_door.preview_assembly().model_dump(mode="json")
+    win_mat: dict[str, object] = {
+        "kind": "mounted_on_wall",
+        "layers": [layer.model_dump(mode="json") for layer in custom_window.layers],
+        "wall": fill_mat,
+    }
+    cand_zones["y0"] = [
+        {"area": "rectangle", "id": "opening1", "u_m": [1.2, 2.1], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "opening2", "u_m": [3.2, 4.4], "v_m": [1.0, 2.2], "material": win_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 1.2], "v_m": [0.0, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto2", "u_m": [2.1, 3.2], "v_m": [0.0, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto3", "u_m": [4.4, 6.0], "v_m": [0.0, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto4", "u_m": [1.2, 2.1], "v_m": [2.1, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto5", "u_m": [3.2, 4.4], "v_m": [0.0, 1.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto6", "u_m": [3.2, 4.4], "v_m": [2.2, 3.0], "material": fill_mat},
+    ]
+    cand_doc = Scheme.model_validate(cand).model_dump(mode="json")
+    row = {
+        "trial": 0, "room_m": [6.0, 4.0, 3.0], "seat_from_front_m": 3.0, "principal_db": 1.0,
+        "placed": placed_row(cand_doc), "curves": [], "together": {"main": [], "seats": []},
+    }
+    _write(tmp_path, Scheme.model_validate(original).model_dump(mode="json"))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        _show_fake_cut_rooms(page, "cand-construction-openings", [row])
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        page.wait_for_function("window.searchShownPlan() !== null")
+        drawn = page.evaluate("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+          return [...svg.querySelectorAll('g[data-plan-opening][data-wall="y0"]')].map(g => {
+            const lines = g.querySelectorAll('polyline');
+            const pts = lines[0].getAttribute('points').trim().split(/\\s+/).map(pair => {
+              const [x, y] = pair.split(',').map(Number);
+              return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            });
+            return {id: g.dataset.planOpening, count: lines.length, x0: pts[0][0], x1: pts[1][0]};
+          });
+        }""")
+        by_id = {item["id"]: item for item in drawn}
+        assert set(by_id) == {"opening1", "opening2"}, f"自製 construction 門窗漏畫：{drawn}"
+        assert by_id["opening1"]["x0"] == pytest.approx(1.2, abs=1e-3)
+        assert by_id["opening1"]["x1"] == pytest.approx(2.1, abs=1e-3)
+        assert by_id["opening1"]["count"] == 4  # 門圖示
+        assert by_id["opening2"]["x0"] == pytest.approx(3.2, abs=1e-3)
+        assert by_id["opening2"]["x1"] == pytest.approx(4.4, abs=1e-3)
+        assert by_id["opening2"]["count"] == 5  # 窗圖示
+        _assert_quiet(watched)
+
+
+def test_adopt_reply_dropped_when_user_drags_door_in_flight(
+    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 ④（1b）：等採用回覆期間在 01 手拖門 → 採用回覆被丟掉，手拖的新位置留著、不跳頁。"""
+    from aosr.physics.zone_fill import Box, fill_wall
+
+    data_dir = _prepare_real_cut_job(tmp_path, monkeypatch)
+    # 讓 panel_side 上緣對齊門高 2.1 m，避免 0.1 m 窄縫擋下 /api/zone-cut。
+    scheme_path = data_dir / "schemes" / f"{ROOM}.json"
+    sdoc = json.loads(scheme_path.read_text(encoding="utf-8"))
+    y0_orig = sdoc["scene"]["surface_zones_by_wall"]["y0"]
+    door_mat = next(z["material"] for z in y0_orig if z["id"] == "door")
+    panel_mat = next(z["material"] for z in y0_orig if z["id"] == "panel_side")
+    fill_mat = next(z["material"] for z in y0_orig if str(z["id"]).startswith("auto"))
+    filled = fill_wall("y0", 6.0, 3.0, [Box("door", (1.0, 1.9), (0.0, 2.1)), Box("panel_side", (2.6, 4.0), (0.5, 2.1))],
+                       min_side_m=0.0)
+    mats = {"door": door_mat, "panel_side": panel_mat}
+    sdoc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": b.id, "u_m": list(b.u_m), "v_m": list(b.v_m), "material": mats.get(b.id, fill_mat)}
+        for b in filled.zones
+    ]
+    scheme_path.write_text(json.dumps(sdoc), encoding="utf-8")
+    with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+
+        held_adopt: list[Route] = []
+
+        def hold_adopt(route: Route) -> None:
+            held_adopt.append(route)
+
+        page.route("**/api/search-jobs/*/rooms/*/adopt", hold_adopt)
+
+        # (1) 按下「用第 1 間，下一步」，讓 /adopt 留在路上。
+        page.locator("#to-step-02").click()
+        for _ in range(30):
+            if held_adopt:
+                break
+            page.wait_for_timeout(100)
+        assert len(held_adopt) == 1
+
+        # (2) 等採用回覆期間，在 01 切到門窗牆面圖，手拖側牆 y0 的門往右 0.5 m（u_m 從 [1.0, 1.9] → [0.5, 1.4]）。
+        show_setup_tab(page, "openings")
+        page.locator("#view-opening-wall").click()
+        page.locator("#opening-wall-y0").click()
+        expect(page.locator('#opening-wall g[data-opening="door"] rect')).to_be_visible()
+        start_pt, end_pt = page.evaluate("""() => {
+          const svg = document.getElementById('opening-wall'), wall = svg.querySelector('rect[data-wall]');
+          const [w, h] = window.elevationGeometry.wallSize(wall.dataset.wall);
+          const x0 = Number(wall.getAttribute('x')), y0 = Number(wall.getAttribute('y'));
+          const scale = Number(wall.getAttribute('width')) / w;
+          const pt = (a, b) => {
+            const p = new DOMPoint(x0 + a * scale, y0 + (h - b) * scale).matrixTransform(svg.getScreenCTM());
+            return [p.x, p.y];
+          };
+          const item = initialOpenings.items('y0').find(it => it.id === 'door');
+          const midA = item.place.left + item.place.width / 2, midB = item.place.bottom + item.place.height / 2;
+          return [pt(midA, midB), pt(midA + 0.5, midB)];
+        }""")
+        with page.expect_response(lambda r: r.url.endswith("/api/zone-cut") and r.status == 200):
+            page.mouse.move(start_pt[0], start_pt[1])
+            page.mouse.down()
+            page.mouse.move(end_pt[0], end_pt[1], steps=5)
+            page.mouse.up()
+        page.wait_for_function("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m[0] !== 1.0")
+        dragged_u = page.evaluate("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m")
+        assert dragged_u == pytest.approx([0.5, 1.4])
+
+        # (3) 放行遲到的 /adopt 回覆：必須被丟掉，不改門位置、不跳去 02！
+        with page.expect_response(lambda r: "/adopt" in r.url):
+            held_adopt[0].continue_()
+        page.wait_for_timeout(250)
+        assert page.evaluate("location.pathname") == "/"
+        final_u = page.evaluate("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m")
+        assert final_u == pytest.approx(dragged_u), f"遲到的採用回覆覆蓋了手拖的門：手拖 {dragged_u} → 變成 {final_u}"
+        _assert_quiet(watched)

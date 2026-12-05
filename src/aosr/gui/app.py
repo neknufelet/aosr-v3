@@ -48,13 +48,13 @@ from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
 from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
-from aosr.gui.material_editor import material_routes
+from aosr.gui.material_editor import material_routes, user_library_path
 from aosr.gui.fem_device import FemDeviceSetting, fem_device_routes
 from aosr.gui.params_view import params_routes
 from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
-from aosr.gui.zone_design import design_routes
+from aosr.gui.zone_design import DesignSettings, design_routes
 from aosr.gui.scheme_store import read_scheme_and_version, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
@@ -69,6 +69,7 @@ from aosr.reporting.display import impedance_multiple
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint, short_fingerprint
 from aosr.materials.construction_models import ConstantImpedance
+from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
@@ -480,8 +481,10 @@ class GuiHandlers:
             if request.method == "GET":
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
-            document = fill_corner_materials(cast(object, await request.json()))
+            document = cast(object, await request.json())
             design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
+            # 補斜牆材質認門窗用這次送來的做法（不讀磁碟上的舊版，也不拿本文的代號組路徑）。
+            document = self._fill_corners(document, design.settings if design is not None else None)
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
                                        directivity=self.directivity)
@@ -493,6 +496,15 @@ class GuiHandlers:
             return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"), design)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _fill_corners(self, document: object, settings: DesignSettings | None) -> object:
+        """補斜牆材質前認門窗要跟搜房型同一套：使用者材料庫（含自製門窗）＋這次送來的設計設定（沒送就不用）；
+        材料庫讀不到就只用內建。不從磁碟讀設計檔：本文的方案代號還沒驗，不能拿來組路徑（sol 審第五輪）。"""
+        try:
+            library: tuple[LibraryEntry, ...] | None = tuple(full_library(user_library_path(self.data_dir)))
+        except (OSError, ValueError):
+            library = None
+        return fill_corner_materials(document, library=library, settings=settings)
 
     def _scheme_in_use(self, name: str) -> str | None:
         """這個代號正在算或已有正常完成的結果就凍結；失敗與停止產物留作診斷。"""
@@ -509,7 +521,7 @@ class GuiHandlers:
     async def plan(self, request: Request) -> Response:
         try:
             if request.method == "POST":
-                document = fill_corner_materials(cast(object, await request.json()))
+                document = self._fill_corners(cast(object, await request.json()), None)
                 problems = web_scheme_problems(document, capabilities=self.capabilities,
                                            directivity=self.directivity, check_material_range=False)
                 if problems:

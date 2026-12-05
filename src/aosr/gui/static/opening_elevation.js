@@ -137,10 +137,17 @@ function openingEntryOf(material) {
       || typeof fixedSurface !== "function" || typeof sameMaterial !== "function") return null;
   const isOpeningEntry = (entry) => (typeof zoneBuiltinIds !== "undefined" && zoneBuiltinIds.has(entry.id)
     ? /[門窗]/.test(entry.label) : entry.placement?.group === "door_window");
-  for (const entry of libraryEntries("fixed")) {
+  const entries = [...libraryEntries("fixed"), ...libraryEntries("construction")];
+  for (const entry of entries) {
     if (!isOpeningEntry(entry)) continue;
+    if (material.kind === "mounted_on_wall") {
+      if (entry.kind === "construction" && entry.backing === "zone_wall" && sameMaterial(entry.layers, material.layers)) return entry;
+      const chosen = fixedSurface(entry);
+      if (entry.kind === "fixed" && chosen?.kind === "assembly" && sameMaterial(chosen.layers, material.layers)) return entry;
+      continue;
+    }
     const chosen = fixedSurface(entry);
-    if (sameMaterial(filledMaterial(chosen), material) || sameMaterial(chosen, material)) return entry;
+    if (chosen && (sameMaterial(filledMaterial(chosen), material) || sameMaterial(chosen, material))) return entry;
   }
   return null;
 }
@@ -327,6 +334,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (frame?.wall !== done.wall || done.scheme !== scheme) { drawOpeningWall(); return; }  // 拖的時候換了一面或換了方案：不寫回
     const same = done.next && ["left", "bottom", "width", "height"].every(key => Math.abs(done.next[key] - done.place[key]) < 1e-9);
     if (!done.moved || !done.next || same) { drawOpeningWall(); return; }
+    window.noteFormEdit?.();
     window.initialOpenings.move(frame.wall, done.id, tidy(done.next), done.mode === "move");
   });
   window.addEventListener("pointercancel", event => {
@@ -343,7 +351,10 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!item) return;
     event.preventDefault();
     const next = nextPlace({place: item.place, from: [0, 0], mode: "move", door: item.door}, step);
-    if (next.left !== item.place.left || next.bottom !== item.place.bottom) api.move(frame.wall, picked.id, tidy(next), true);
+    if (next.left !== item.place.left || next.bottom !== item.place.bottom) {
+      window.noteFormEdit?.();
+      api.move(frame.wall, picked.id, tidy(next), true);
+    }
   });
   drawOpeningWall();
   // 平面圖每畫一次（改了任何一格、搜出來那一間換了）門窗跟著重標；點一個就選中它。

@@ -15,7 +15,6 @@ import copy
 import datetime
 import json
 import math
-import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -25,15 +24,14 @@ from pydantic import TypeAdapter
 from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
-from aosr.gui.material_names import registered_entry
-from aosr.gui.material_surfaces import placement
 from aosr.gui.params_view import advanced_default, advanced_number
-from aosr.gui.plan_corners import fill_corner_materials
+from aosr.gui.plan_corners import fill_corner_materials, opening_matcher
 from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import front_wall_guess, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign
+from aosr.gui.zone_edit import _resize_wall
 from aosr.gui.zone_result import BaselineRefused, derive_baseline
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
@@ -343,25 +341,8 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
 
 
 def _opening_ids(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
-    """01 認門窗的同一條（``initial_materials.js`` 的 ``isOpening``）：內建那幾筆看名字有沒有「門」「窗」，其餘看材料庫
-    分組是不是門窗。一區放的是哪一筆照材料逐位比（``registered_entry``），比不到再看設計設定記的那一筆。"""
-    builtin = {entry.id for entry in builtin_entries()}
-    by_id = {entry.id: entry for entry in library}
-
-    def opening(entry: LibraryEntry | None) -> bool:
-        if entry is None:
-            return False
-        if entry.id in builtin:
-            return re.search("[門窗]", entry.label) is not None
-        return placement(entry).group == "door_window"
-
-    def check(material: SurfaceMaterial, setting: ZoneDesign | None) -> bool:
-        if opening(registered_entry(material, library)):
-            return True
-        # 03 選上去的整塊構造（自製門窗）材料比不到材料庫那一筆，照設計設定記的那一筆（01 的 entryAt 也只看它）。
-        named = setting.picked_entry if setting is not None else None
-        return named is not None and opening(by_id.get(named))
-    return check
+    """01 認門窗的同一條（與 ``plan_corners.opening_matcher`` 共用，含 construction 自製門窗，不看代號名字）。"""
+    return opening_matcher(library)
 
 
 def _under(zone: SurfaceZone, setting: ZoneDesign | None) -> tuple[SurfaceMaterial, MaterialScattering | None]:
@@ -539,11 +520,40 @@ def _is_plain_fill(zone: RectangleZone, base_mat: SurfaceMaterial,
     return True
 
 
-def _adopt_one_wall(wall_label: str, orig_zones: Sequence[SurfaceZone], old_size: tuple[float, float],
+def _resize_only_wall(
+    wall: str,
+    orig_zones: Sequence[SurfaceZone],
+    new_size: tuple[float, float],
+    moved_openings: Sequence[RectangleZone],
+) -> tuple[SurfaceZone, ...] | None:
+    """房間尺寸變動但這面牆沒挪門窗：走 01 調整尺寸（``zone_edit._resize_wall``），保住全部原代號且絕不合併 autoN。"""
+    entries = [zone.model_dump(mode="json") for zone in orig_zones]
+    resized = _resize_wall(entries, wall, *new_size)
+    if "blocked" in resized:
+        if not moved_openings:
+            raise RoomSearchRefused(f"{resized.get('reason', '調整後的分區無法無縫蓋滿這一面')}")
+        return None
+    raw_coords = resized.get("zones")
+    if not isinstance(raw_coords, dict):
+        return tuple(orig_zones)
+    coords = cast(dict[str, dict[str, tuple[float, float]]], raw_coords)
+    # 若這面牆有門窗，只有 _resize_wall 沒改變任何門窗座標／大小（與 refit_walls 一致）才直接用，否則退回保大小重補。
+    for opening in moved_openings:
+        next_box = coords.get(opening.id)
+        if next_box is None or tuple(next_box["u_m"]) != opening.u_m or tuple(next_box["v_m"]) != opening.v_m:
+            return None
+    return tuple(
+        zone.model_copy(update={"u_m": tuple(coords[zone.id]["u_m"]), "v_m": tuple(coords[zone.id]["v_m"])})
+        if isinstance(zone, RectangleZone) and zone.id in coords else zone
+        for zone in orig_zones
+    )
+
+
+def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone], old_size: tuple[float, float],
                     new_size: tuple[float, float], refitted_wall: Sequence[SurfaceZone],
                     origin_map: Mapping[str, RectangleZone], base: tuple[SurfaceMaterial, MaterialScattering | None],
                     listed: Mapping[str, ZoneDesign]) -> tuple[SurfaceZone, ...]:
-    """單一面牆把挪好的門窗塞回使用者原分區：尺寸沒變且門窗未挪就原樣，否則只重補一般 autoN，其餘原樣不裁不刪。"""
+    """單一面牆採用：只碰 01 打新尺寸、手拖門窗會碰的牆；尺寸沒變且門窗未挪逐位元原樣；永不合併 autoN 分區。"""
     if not any(isinstance(zone, RectangleZone) for zone in orig_zones):
         return tuple(orig_zones)
     moved_openings: list[RectangleZone] = []
@@ -556,6 +566,13 @@ def _adopt_one_wall(wall_label: str, orig_zones: Sequence[SurfaceZone], old_size
             moved_openings.append(orig.model_copy(update={"u_m": zone.u_m, "v_m": zone.v_m}))
     if new_size == old_size and not moved_any:
         return tuple(orig_zones)
+    if not moved_any:
+        try:
+            resized = _resize_only_wall(wall, orig_zones, new_size, moved_openings)
+        except RoomSearchRefused as exc:
+            raise RoomSearchRefused(f"{wall_label}套不進這一間房：{exc}") from exc
+        if resized is not None:
+            return resized
     base_mat, base_scat = base
     opening_ids = {zone.id for zone in origin_map.values()}
     kept: list[RectangleZone] = [*moved_openings]
@@ -565,8 +582,6 @@ def _adopt_one_wall(wall_label: str, orig_zones: Sequence[SurfaceZone], old_size
         if _is_plain_fill(zone, base_mat, base_scat, _zone_setting(listed, zone)):
             continue
         kept.append(zone)
-    if not kept:
-        return (WholeWallZone(area="whole_wall", material=base_mat, scattering=base_scat),)
     filled = fill_wall(wall_label, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
     if filled.problems:
         raise RoomSearchRefused(f"{wall_label}套不進這一間房：{'；'.join(filled.problems)}")
@@ -609,7 +624,7 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
 
     return {
         wall: _adopt_one_wall(
-            names.get(wall, wall), orig_zones, wall_size_m(user.scene.room_m, wall),
+            wall, names.get(wall, wall), orig_zones, wall_size_m(user.scene.room_m, wall),
             wall_size_m(candidate.scene.room_m, wall), refitted_walls.get(wall, ()),
             origin_maps[wall], base_by_wall[wall],
             settings.zones.get(wall, {}) if settings is not None else {},
@@ -645,8 +660,8 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         else:
             plan_doc.pop("corner_materials", None)
         scene_doc["plan"] = plan_doc
-        # 斜牆材質只照 plan_corners.py（切到的角照補滿區補、自選保留、沒切拿掉）；不一致留給驗證報。
-        filled = cast(dict[str, object], fill_corner_materials({"scene": scene_doc}))
+        # 斜牆材質只照 plan_corners.py（切到的角照材料種類排掉門窗後取補滿區補、自選保留、沒切拿掉）；不一致留給驗證報。
+        filled = cast(dict[str, object], fill_corner_materials({"scene": scene_doc}, library=library, settings=settings))
         scene_doc = cast(dict[str, object], filled["scene"])
     try:
         return Scene.model_validate(scene_doc)

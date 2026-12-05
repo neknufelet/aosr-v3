@@ -636,10 +636,17 @@ document.addEventListener("click", (event) => {
     say("這幾間是照另一個模式搜的：換回那個模式再用，或重新搜房型", "notice");
     return;
   }
+  const editStamp = () => [
+    typeof editRevision === "number" ? editRevision : 0,
+    typeof formEditRevision === "number" ? formEditRevision : 0,
+    typeof zoneDesignGeneration === "number" ? zoneDesignGeneration : 0,
+    window.zoneEditMark?.() ?? 0,
+  ].join("|");
   const seq = ++adoptSeq, startedScheme = scheme, startedName = savedName();
-  const startedJob = job.job_id, startedTrial = row.trial;
+  const startedJob = job.job_id, startedTrial = row.trial, startedEdit = editStamp();
   const still = () => seq === adoptSeq && scheme === startedScheme && savedName() === startedName
-    && job?.job_id === startedJob && rooms?.rooms?.[chosen]?.trial === startedTrial;
+    && job?.job_id === startedJob && rooms?.rooms?.[chosen]?.trial === startedTrial
+    && editStamp() === startedEdit;
   action(async () => {
     // 採用前再對一次清單：頁底那一場做完就不再追，別的分頁開了新的一場、或方案封存後建了同名的新方案，
     // 這一場就不是這份方案現在的那一場（逐塊審主線第一步 #8 複查，01 這一頁）。

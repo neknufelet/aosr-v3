@@ -1,7 +1,11 @@
 """斜牆初始材質由伺服器在存檔、預覽前補齊；不開瀏覽器。"""
 from __future__ import annotations
 
+import json
 from copy import deepcopy
+from pathlib import Path
+
+import pytest
 from typing import cast
 
 from aosr.gui.plan_corners import fill_corner_materials
@@ -88,3 +92,123 @@ def test_a_fill_with_an_optional_null_still_gives_the_corner_its_material() -> N
     assert materials is not None and "back_left" in materials
     layer = cast(list[Doc], cast(Doc, cast(Doc, materials["back_left"])["material"])["layers"])[0]
     assert "porosity" not in layer
+
+
+def test_construction_door_window_is_treated_as_opening_not_fill() -> None:
+    """考卷 ③ 後端：材料設計器存的 construction 自製門窗（就算叫 auto1）在 plan_corners 被當門窗，不是補滿區。"""
+    from aosr.materials.construction_models import AirLayer, BoardLayer
+    from aosr.materials.library import ConstructionEntry, builtin_entries
+
+    custom_door = ConstructionEntry(
+        id="custom_acoustic_door",
+        label="自製隔音門",
+        provenance="model",
+        source="測試自製門",
+        kind="construction",
+        layers=(
+            BoardLayer(kind="board", thickness_m=0.04, surface_mass_kg_m2=28.0, resistance_pa_s_m=20.0),
+            AirLayer(kind="air", thickness_m=0.05),
+        ),
+        backing="rigid",
+        product=True,
+        placement="door_window",
+    )
+    door_mat = custom_door.preview_assembly().model_dump(mode="json")
+    lib = (*builtin_entries(), custom_door)
+
+    # (a) 自製門代號叫 auto1，補滿區叫 auto2（BASE）：排除門，斜牆拿到 BASE。
+    doc_a = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_a["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, 2.0], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "auto2", "u_m": [0.0, 1.0], "v_m": [0.0, 3.2], "material": BASE},
+    ]
+    res_a = fill_corner_materials(doc_a, library=lib)
+    assert cast(Doc, cast(Doc, _plan(res_a)["corner_materials"])["back_left"])["material"] == BASE
+
+    # (b) 整面只有自製門（叫 auto1），沒有其他補滿區：絕不把自製門當補滿寫進斜牆。
+    doc_b = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_b["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 6.0], "v_m": [0.0, 3.2], "material": door_mat},
+    ]
+    res_b = fill_corner_materials(doc_b, library=lib)
+    assert "corner_materials" not in _plan(res_b)
+
+    # (c) 自製門叫 auto1，補滿區叫 left／right（都不是 autoN）：照材料種類排掉門後仍補出 BASE。
+    doc_c = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_c["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, 2.0], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 1.0], "v_m": [0.0, 3.2], "material": BASE},
+        {"area": "rectangle", "id": "right", "u_m": [2.0, 6.0], "v_m": [0.0, 3.2], "material": BASE},
+    ]
+    res_c = fill_corner_materials(doc_c, library=lib)
+    assert cast(Doc, cast(Doc, _plan(res_c)["corner_materials"])["back_left"])["material"] == BASE
+
+
+def test_saving_through_the_api_uses_the_user_library_to_recognise_a_custom_door(tmp_path: Path) -> None:
+    """正式存檔（PUT /api/schemes）補斜牆材質時，認門窗要用使用者材料庫：材料庫裡的自製門（叫 auto1）不能被當補滿區，
+    否則補滿材料判成不一致、斜牆沒補、存檔被擋（主對話，第五輪複查前補）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.materials.construction_models import AirLayer, BoardLayer
+    from aosr.materials.library import ConstructionEntry
+
+    custom_door = ConstructionEntry(
+        id="custom_acoustic_door", label="自製隔音門", provenance="model", source="測試自製門", kind="construction",
+        layers=(BoardLayer(kind="board", thickness_m=0.04, surface_mass_kg_m2=28.0, resistance_pa_s_m=20.0),
+                AirLayer(kind="air", thickness_m=0.05)),
+        backing="rigid", product=True, placement="door_window")
+    (tmp_path / "materials.json").write_text(json.dumps({"schema_version": "aosr.material_library.v1",
+        "materials": [custom_door.model_dump(mode="json")]}, ensure_ascii=False), encoding="utf-8")
+    document = _document()
+    room = cast(dict[str, float], cast(Doc, document["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]  # 前牆 x0：左側牆 y0 沿 x、長＝Lx
+    cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, 2.0], "v_m": [0.0, 2.1],
+         "material": custom_door.preview_assembly().model_dump(mode="json")},
+        {"area": "rectangle", "id": "auto2", "u_m": [0.0, 1.0], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "auto3", "u_m": [2.0, length], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "auto4", "u_m": [1.0, 2.0], "v_m": [2.1, height], "material": BASE},
+    ]
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)  # 一份方案的牆面只給分區清單一種寫法
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    reply = client.put(f"/api/schemes/{document['scheme_id']}", json=document, headers={"If-None-Match": "*"})
+    assert reply.status_code in (200, 201), reply.text
+    stored = json.loads((tmp_path / "schemes" / f"{document['scheme_id']}.json").read_text(encoding="utf-8"))
+    scheme = cast(Doc, stored.get("scheme", stored))
+    plan = cast(Doc, cast(Doc, scheme["scene"])["plan"])
+    assert cast(Doc, cast(Doc, plan["corner_materials"])["back_left"])["material"] == BASE
+
+
+def test_corner_filling_never_reads_a_design_file_named_by_the_request_body(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """補斜牆材質不准拿本文的方案代號去讀磁碟上的設計檔（代號還沒驗、讀到的也是舊版）：存檔與預覽都照樣成功（sol 審第五輪）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui import zone_design
+    from aosr.gui.app import GuiSettings, create_app
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("補斜牆材質讀了磁碟上的設計檔")
+
+    from aosr.gui import app as app_module
+
+    monkeypatch.setattr(zone_design, "read_design", refuse)
+    monkeypatch.setattr(app_module, "read_design", refuse, raising=False)  # app 若自己匯入了這個名字也要擋到
+    document = _document()
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    room = cast(dict[str, float], scene["room_m"])
+    zones["y0"] = [{"area": "whole_wall", "material": BASE}]
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    assert room["Lx"] > 0
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    assert client.post("/api/plan", json=document).status_code == 200
+    reply = client.put(f"/api/schemes/{document['scheme_id']}", json=document, headers={"If-None-Match": "*"})
+    assert reply.status_code in (200, 201), reply.text

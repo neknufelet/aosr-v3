@@ -835,3 +835,90 @@ def test_short_corner_under_min_wall_draws_inset_side_door_on_true_wall(tmp_path
         assert drawn[0][1] == pytest.approx(1.0 * (1.0 - 2.0 / 6.0), abs=1e-3)
         assert drawn[1][1] == pytest.approx(1.0 * (1.0 - 2.9 / 6.0), abs=1e-3)
         _assert_quiet(watched)
+
+
+def _hold_live_and_formal(page: Page, live_sf: float, formal_bs: float) -> tuple[list[Route], list[Route]]:
+    held_live: list[Route] = []
+    held_formal: list[Route] = []
+
+    def handler(route: Route) -> None:
+        try:
+            body = json.loads(route.request.post_data or "")
+            plan = body.get("scene", {}).get("plan") or {}
+            sf_val = float(plan.get("left", {}).get("front_inset_m", 0))
+            bs_val = float(plan.get("back_left", {}).get("along_side_m", 0))
+            if abs(sf_val - live_sf) < 1e-6:
+                held_live.append(route)
+                return
+            if abs(bs_val - formal_bs) < 1e-6 and abs(sf_val) < 1e-6:
+                held_formal.append(route)
+                return
+        except (ValueError, TypeError, AttributeError):
+            pass
+        route.continue_()
+
+    page.route("**/api/plan", handler)
+    return held_live, held_formal
+
+
+def test_cancel_preview_keeps_shared_seq_and_lets_formal_preview_settle_verdict(
+    tmp_path: Path, browser: Browser
+) -> None:
+    """考卷 ⑤（第 2 條）：cancelPreview 不准動共用 planSeq；輸入無效、焦點還在切角區時，頂條離開檢查中且晚到的正式預覽照樣畫上。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        _set_pair(page, "back-end", "0.6", "0.6")
+        page.wait_for_function("scheme.scene.plan?.back_left?.along_end_m === 0.6")
+        held_live, held_formal = _hold_live_and_formal(page, 0.9, 0.8)
+
+        # (1) 發出暫時預覽 A（side_front=0.9）並攔住。
+        sf = page.locator("#plan-side-front-min")
+        sf.click()
+        page.keyboard.press("Control+a")
+        sf.press_sequentially("0.9")
+        for _ in range(30):
+            if held_live:
+                break
+            page.wait_for_timeout(100)
+        assert len(held_live) == 1
+
+        # (2) 正式預覽 B 後發並拿到新 planSeq，頂條進入 pending。
+        page.evaluate("""() => {
+          scheme.scene.plan.back_left.along_side_m = 0.8;
+          scheme.scene.plan.back_right.along_side_m = 0.8;
+          refreshPlan();
+        }""")
+        for _ in range(30):
+            if held_formal:
+                break
+            page.wait_for_timeout(100)
+        assert len(held_formal) == 1
+        assert page.evaluate("planVerdict.state") == "pending"
+
+        # (3) 舊的暫時預覽 A 先回來（序號已落後於 B，被丟掉）。
+        with page.expect_response(lambda r: r.url.endswith("/api/plan")):
+            held_live[0].continue_()
+        page.wait_for_timeout(100)
+
+        # (4) 焦點仍在切角區 #plan-side-front-min，輸入無效值（清空）觸發 cancelPreview(false)：不准動 planSeq！
+        seq_before_cancel = page.evaluate("planSeq")
+        page.keyboard.press("Control+a")
+        page.keyboard.press("Backspace")
+        assert page.evaluate("document.activeElement?.id") == "plan-side-front-min"
+        assert page.evaluate("planSeq") == seq_before_cancel, "cancelPreview 不准動共用序號 planSeq"
+
+        # (5) 晚到的正式預覽 B 回來：頂條必須離開「檢查中」（ok），且 B 的後角（back_side=0.8）照樣畫上！
+        with page.expect_response(lambda r: r.url.endswith("/api/plan")):
+            held_formal[0].continue_()
+        page.wait_for_function("planVerdict.state === 'ok'", timeout=2500)
+        outline = page.evaluate(_OUTLINE_METRES)
+        # 7.0 m 房、後角沿側牆 0.8 → 輪廓必有 x = 7.0 - 0.8 = 6.2 的切點。
+        assert any(abs(x - 6.2) < 1e-3 for x, _y in outline), f"晚到正式預覽沒畫上：{outline}"
+        _assert_quiet(watched)

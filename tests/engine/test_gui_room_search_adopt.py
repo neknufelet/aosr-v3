@@ -293,3 +293,93 @@ def test_plan_shortfall_and_corner_messages_use_chinese_wall_names(tmp_path: Pat
     assert msgs[0] == "房間平面有牆短於 0.5 m：前牆 剩 0.200 m、後牆 剩 0.100 m、左側牆 剩 0.300 m、右側牆 剩 0.400 m"
     assert "前左角斜牆" in msgs[1] and "後右角斜牆" in msgs[1] and "front_left" not in msgs[1]
     assert "前右角斜牆" in msgs[2] and "後左角斜牆" in msgs[2] and "back_left" not in msgs[2]
+
+
+def test_adopt_room_longer_keeps_untouched_wall_byte_identical_and_never_merges_auto(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 ①（1a）：房間變長、沒門窗也沒挪的牆：長度沒變者逐位元一樣，長度變者不合併 autoN 分區。"""
+    base = _zoned_user_scheme(with_plan=False)
+    doc = base.model_dump(mode="json")
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    # xL（尺寸 4.0×3.0，房間變長 Lx 6.0→6.8 時尺寸沒變）：兩塊一般 autoN，沒門窗也沒挪。
+    doc["scene"]["surface_zones_by_wall"]["xL"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.0], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto2", "u_m": [2.0, 4.0], "v_m": [0.0, 3.0], "material": filler},
+    ]
+    # yL（尺寸 6.0×3.0 → 6.8×3.0）與 floor（6.0×4.0 → 6.8×4.0）：全是一般 autoN、沒有門窗。
+    doc["scene"]["surface_zones_by_wall"]["yL"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 3.0], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto2", "u_m": [3.0, 6.0], "v_m": [0.0, 3.0], "material": filler},
+    ]
+    doc["scene"]["surface_zones_by_wall"]["floor"] = [
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 3.0], "v_m": [0.0, 4.0], "material": filler},
+        {"area": "rectangle", "id": "auto2", "u_m": [3.0, 6.0], "v_m": [0.0, 4.0], "material": filler},
+    ]
+    user = Scheme.model_validate(doc)
+    orig_doc = user.model_dump(mode="json")
+
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    longer = Room(6.8, snap.scene.room_m.Ly, snap.scene.room_m.Lz)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": longer})})
+    cand, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    candidate = Scheme.model_validate(cand.model_dump(mode="json"))
+
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": orig_doc},
+    )
+    assert response.status_code == 200, response.text
+    adopted = response.json()
+    zones_out = adopted["surface_zones_by_wall"]
+
+    # 長度沒變、門窗也沒挪的 xL：採用前後逐位元一樣（byte-identical）。
+    assert json.dumps(zones_out["xL"], sort_keys=True) == json.dumps(
+        orig_doc["scene"]["surface_zones_by_wall"]["xL"], sort_keys=True
+    )
+    # 長度變長、沒門窗也沒挪的 yL 與 floor：絕不把 auto1／auto2 合併成整面一區或單一 auto1。
+    for wall in ("yL", "floor"):
+        wall_zones = zones_out[wall]
+        assert [z["area"] for z in wall_zones] == ["rectangle", "rectangle"], f"{wall} 的 autoN 被合併：{wall_zones}"
+        assert [z["id"] for z in wall_zones] == ["auto1", "auto2"], f"{wall} 的 autoN 代號變了：{wall_zones}"
+        assert wall_zones[0]["u_m"] == pytest.approx([0.0, 3.0])
+        assert wall_zones[1]["u_m"] == pytest.approx([3.0, 6.8])
+
+
+def test_adopt_route_from_rectangle_with_auto1_door_fills_corner_materials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 ②（1a／1c）：原門代號叫 auto1，從長方形採用新切角候選 → 照材料種類認門、斜牆材質補上、路由回 200。"""
+    base = _zoned_user_scheme(with_plan=False)
+    doc = base.model_dump(mode="json")
+    y0_list = cast(list[dict[str, object]], doc["scene"]["surface_zones_by_wall"]["y0"])
+    # 把原本的門改名成 auto1，其餘原本叫 auto1 的補滿區往後讓位成 auto9。
+    for zone in y0_list:
+        if zone["id"] == "auto1":
+            zone["id"] = "auto9"
+    for zone in y0_list:
+        if zone["id"] == "door":
+            zone["id"] = "auto1"
+    user = Scheme.model_validate(doc)
+
+    # 從切角候選套到這間長方形方案：y0 側前左與後左斜牆必須自動補上 y0 補滿區材質（1200.0）。
+    cut_seed = _zoned_user_scheme(with_plan=True)
+    candidate = _cut_candidate(cut_seed, front_side=1.5, back_side=0.6)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert response.status_code == 200, response.text
+    adopted = response.json()
+    corners = adopted["plan"]["corner_materials"]
+    expected_base = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    assert corners["front_left"]["material"] == expected_base
+    assert corners["back_left"]["material"] == expected_base
+    y0_out = {z["id"]: z for z in adopted["surface_zones_by_wall"]["y0"] if z.get("area") == "rectangle"}
+    assert "auto1" in y0_out
+    # 長方形方案原門在 [4.8, 5.7]，受後角 0.6 m（直牆到 5.4）往前推成 [4.5, 5.4]。
+    assert y0_out["auto1"]["u_m"] == pytest.approx([4.5, 5.4])
+    assert y0_out["panel_side"]["material"]["kind"] == "mounted_on_wall"

@@ -58,7 +58,7 @@ from aosr.gui.room_search import (
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
-from aosr.gui.zone_design import NAME, read_design
+from aosr.gui.zone_design import NAME, DesignSettings, read_design
 from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
@@ -609,7 +609,14 @@ class SearchJobs:
         except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
-    def _adopt_user_scheme(self, scheme_id: str, body: dict[str, object]) -> Scheme:
+    def _adopt_user_scheme(
+        self,
+        scheme_id: str,
+        body: dict[str, object],
+        *,
+        library: tuple[LibraryEntry, ...],
+        settings: DesignSettings | None,
+    ) -> Scheme:
         """從採用請求或磁碟取出使用者完整方案，核對方案名並先清掉選填 null。"""
         if "scheme" in body:
             raw_scheme = body["scheme"]
@@ -619,7 +626,7 @@ class SearchJobs:
                 raise ActionRefused(f"送來的方案跟這一場搜房型的方案「{scheme_id}」不同，請重新整理後再試")
             cleaned = deepcopy(raw_scheme)
             drop_optional_nulls(cleaned)
-            return Scheme.model_validate(fill_corner_materials(cleaned))
+            return Scheme.model_validate(fill_corner_materials(cleaned, library=library, settings=settings))
         path = self.data_dir / "schemes" / f"{scheme_id}.json"
         if not path.exists():
             raise FileNotFoundError(f"找不到方案「{scheme_id}」")
@@ -650,15 +657,15 @@ class SearchJobs:
             if shortlist is None or not any(row.trial_number == number and row.values is not None for row in shortlist.rows):
                 raise RoomSearchRefused(f"試算 {number} 沒有細算結果")
             candidate = Scheme.model_validate(json.loads(store.refine_result_path(number).read_bytes())["scheme"])
-            user = self._adopt_user_scheme(job.scheme_id, body)
             try:
                 library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
             except (OSError, ValueError) as error:
                 raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
             try:
-                design = read_design(self.data_dir, user.scheme_id)
+                design = read_design(self.data_dir, job.scheme_id)
             except (OSError, ValueError) as error:
                 raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+            user = self._adopt_user_scheme(job.scheme_id, body, library=library, settings=design)
             return adopt_placed(user, candidate, library=library, settings=design)
         except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error

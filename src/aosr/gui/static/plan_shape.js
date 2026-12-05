@@ -17,19 +17,16 @@ const ENGINE = {side_front: "side_front_inset_m", side_back: "side_back_inset_m"
 const memory = new Map(), shapeMemory = new Map();
 const fixedRow = Object.fromEntries(ROWS.map(([key]) => [key, true]));
 let shownFor = null, selected = false, bad = null, base = null, rectangleRefused = false;
-let previewTimer = null, timerToken = 0, previewInFlight = false, previewActive = false, previewSpec = null, fallbackSeq = 0;
+let previewTimer = null, previewTicket = 0, previewActive = false, previewSpec = null, fallbackSeq = 0;
 let focusedKey = null, focusedEnd = null, lastUnit = 1, justSynced = null;
 const endOf = (el) => (el?.id?.endsWith("-min") ? "min" : el?.id?.endsWith("-max") ? "max" : null);
 const nextSeq = () => (typeof planSeq !== "undefined" ? ++planSeq : ++fallbackSeq);
 const currentSeq = () => (typeof planSeq !== "undefined" ? planSeq : fallbackSeq);
 const clearPreviewTimer = () => { if (previewTimer !== null) { clearTimeout(previewTimer); previewTimer = null; } };
 function cancelPreview(restore = false) {
-  timerToken += 1;
+  // 只遞增暫時預覽自己的編號，絕不動共用 planSeq，免得把較新的正式預覽也一併作廢、讓頂條卡在檢查中。
+  previewTicket += 1;
   clearPreviewTimer();
-  if (previewInFlight) {
-    nextSeq();
-    previewInFlight = false;
-  }
   if (restore && previewActive) {
     previewActive = false;
     previewSpec = null;
@@ -217,9 +214,8 @@ function previewDraft(editedKey, editedEnd) {
   if (plan && allZero(plan)) { delete doc.scene.plan; plan = null; }
   return {doc, planSpec: plan ? structuredClone(plan) : null};
 }
-async function sendPreview(seq, doc, planSpec) {
+async function sendPreview(seq, ticket, doc, planSpec) {
   const askedScheme = scheme;
-  previewInFlight = true;
   let plan = null;
   try {
     const reply = await fetch("/api/plan", {
@@ -229,11 +225,9 @@ async function sendPreview(seq, doc, planSpec) {
     });
     if (reply.ok) plan = await reply.json();
     else if (reply.status === 422) plan = (await reply.json()).plan || null;
-  } catch { return; } finally {
-    if (seq === currentSeq()) previewInFlight = false;
-  }
-  // 與正式預覽共用 planSeq：中途又打字、清成非法、正式預覽後發、離格、切換房型、換方案或改看候選房，一律丟掉。
-  if (seq !== currentSeq() || askedScheme !== scheme || !selected
+  } catch { return; }
+  // 與正式預覽共用 planSeq，並帶暫時預覽獨立編號 ticket：取消／重打／清成非法／正式預覽後發／換房或換候選，一律丟掉。
+  if (ticket !== previewTicket || seq !== currentSeq() || askedScheme !== scheme || !selected
       || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
   if (!plan || typeof drawPlan !== "function") return;
   previewActive = true;
@@ -260,12 +254,12 @@ function changed(event) {
   drawFocus();
   cancelPreview(false);
   if (editedKey && !typed(editedKey, editedKey, end).bad) {
-    const ticket = timerToken;
+    const ticket = previewTicket;
     previewTimer = setTimeout(() => {
       previewTimer = null;
-      if (ticket !== timerToken) return;
+      if (ticket !== previewTicket) return;
       const draft = previewDraft(editedKey, end);
-      if (draft) sendPreview(nextSeq(), draft.doc, draft.planSpec);
+      if (draft) sendPreview(nextSeq(), ticket, draft.doc, draft.planSpec);
     }, 450);
   }
 }
