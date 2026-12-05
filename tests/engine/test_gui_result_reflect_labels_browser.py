@@ -42,6 +42,9 @@ def test_only_the_strongest_reflections_carry_short_labels_that_never_overlap(
             labels = chart.locator("text.rs-stem-label")
             count = labels.count()
             assert 1 <= count <= 6, count
+            # 排名照 dB、同分照延遲：-5 dB 的 0、10、20 號，再來 -6 dB 的 3、13 號；一開始選中最強的 0 號，一定有字。
+            marked = {int(labels.nth(index).get_attribute("data-index") or -1) for index in range(count)}
+            assert 0 in marked and marked <= {0, 10, 20, 3, 13}, marked
             texts = labels.all_text_contents()
             assert "後＋天" in texts or "後" in texts, texts
             assert not any("牆" in text or "天花" in text or "地板" in text for text in texts), texts
@@ -60,8 +63,16 @@ def test_only_the_strongest_reflections_carry_short_labels_that_never_overlap(
             page.mouse.move(dot["x"] + dot["width"] / 2, dot["y"] + dot["height"] / 2)  # 寬的透明感應線蓋在點上，滑過它也算
             expect(tip).to_be_visible()
             expect(tip).to_contain_text("後牆 → 右牆")
-            expect(tip).to_contain_text("13.75 毫秒")
+            expect(tip).to_contain_text("13.75 毫秒 · -6.0 dB")
+            shown = tip.bounding_box()
+            assert shown is not None
+            assert abs(shown["x"] + shown["width"] / 2 - (dot["x"] + dot["width"] / 2)) < 3  # 浮窗對準滑到的那一條
+            assert shown["y"] + shown["height"] <= dot["y"]
             page.mouse.move(5, 5)
             expect(tip).to_be_hidden()
+            # 點第六名（23 號，-6 dB 但最晚）：選中的那條先占位，一定標得出來。
+            page.mouse.click(dot["x"] + dot["width"] / 2, dot["y"] + dot["height"] / 2)
+            expect(chart.locator('[data-selected="true"]')).to_have_attribute("data-index", "23")
+            expect(chart.locator('text.rs-stem-label[data-index="23"]')).to_have_count(1)
         finally:
             page.close()

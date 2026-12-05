@@ -392,7 +392,7 @@ function paneReflect(pane) {
   const strongest = paths.filter((item) => item.path.within_window).reduce((best, item) => !best || item.db > best.db ? item : best, null);
   if (first.path === null && strongest) first.path = strongest.index;
   const shown = paths.filter((path) => path.db >= minDb);
-  const tip = element("div", "rs-tip");
+  const frame = element("div", "rs-stem-frame"), tip = element("div", "rs-tip");
   tip.hidden = true;
   for (const item of shown) {
     const group = svg("g", {class: "rs-stem-group", "data-index": item.index, "data-selected": String(item.index === first.path),
@@ -405,14 +405,15 @@ function paneReflect(pane) {
     group.onpointerenter = () => {
       tip.replaceChildren(element("strong", "", pathName(item.path)), element("span", "", `${item.path.delay_text} · ${item.path.level_text}`));
       tip.hidden = false;
-      tip.style.left = `${100 * X(item.ms) / width}%`;
-      tip.style.top = `${100 * Y(Math.max(item.db, minDb)) / height}%`;
+      // 圖有上限寬度、不一定佔滿外框：照圖實際畫在哪裡換算，不用外框的百分比。
+      const area = plot.getBoundingClientRect(), box = frame.getBoundingClientRect();
+      tip.style.left = `${area.left - box.left + area.width * X(item.ms) / width}px`;
+      tip.style.top = `${area.top - box.top + area.height * Y(Math.max(item.db, minDb)) / height}px`;
     };
     group.onpointerleave = () => { tip.hidden = true; };
     plot.append(group);
   }
-  for (const mark of stemLabels(shown, X, Y, minDb, {left: pad.l, right: width - pad.r, top: 0})) plot.append(mark);
-  const frame = element("div", "rs-stem-frame");
+  for (const mark of stemLabels(shown, X, Y, minDb, {left: pad.l, right: width - pad.r, top: 0, bottom: Y(minDb)})) plot.append(mark);
   frame.append(plot, tip);
   left.append(frame);
   const picked = paths.find((item) => item.index === first.path);
@@ -441,20 +442,21 @@ function shortWalls(path) {
   return path.wall_sequence.map((name) => SHORT_WALL[name] ?? (name.length === 2 && name.endsWith("牆") ? name[0] : name)).join("＋");
 }
 
-// 圖上只標最強的幾條（加上選中的那條），一字縮寫；跟已經標的字重疊就換邊，兩邊都疊就不標，靠滑過看。
+// 圖上只標最強的幾條（選中的那條先占位），一字縮寫；跟已經標的字重疊就換到左邊，兩邊都疊就不標，靠滑過看。
+// 字寬按一格 12（字級 12、中文全形一字一格）再多留一成；只放點的上方，不會落到時間刻度上。
 const STEM_LABELS = 5;
 function stemLabels(shown, X, Y, minDb, bounds) {
   const picked = shown.find((item) => item.index === first.path);
-  const order = [...shown].sort((a, b) => b.db - a.db).slice(0, STEM_LABELS);
-  if (picked && !order.includes(picked)) order.push(picked);
+  const ranked = [...shown].sort((a, b) => b.db - a.db || a.ms - b.ms || a.index - b.index).slice(0, STEM_LABELS);
+  const order = picked ? [picked, ...ranked.filter((item) => item !== picked)] : ranked;
   const boxes = [], marks = [];
   for (const item of order) {
     const text = shortWalls(item.path);
-    const wide = 12 * [...text].length, x = X(item.ms), y = Y(Math.max(item.db, minDb));
-    const tries = [[x + 6, y - 6, "start"], [x - 6, y - 6, "end"], [x + 6, y + 14, "start"], [x - 6, y + 14, "end"]];
+    const wide = 13.2 * [...text].length, x = X(item.ms), y = Y(Math.max(item.db, minDb));
+    const tries = [[x + 6, y - 6, "start"], [x - 6, y - 6, "end"]];
     for (const [tx, ty, anchor] of tries) {
-      const box = {l: anchor === "start" ? tx : tx - wide, r: anchor === "start" ? tx + wide : tx, t: ty - 12, b: ty + 2};
-      if (box.l < bounds.left || box.r > bounds.right || box.t < bounds.top) continue;
+      const box = {l: anchor === "start" ? tx : tx - wide, r: anchor === "start" ? tx + wide : tx, t: ty - 12, b: ty + 3};
+      if (box.l < bounds.left || box.r > bounds.right || box.t < bounds.top || box.b > bounds.bottom) continue;
       if (boxes.some((other) => box.l < other.r && other.l < box.r && box.t < other.b && other.t < box.b)) continue;
       boxes.push(box);
       marks.push(svg("text", {x: tx, y: ty, class: "rs-tick rs-stem-label", "text-anchor": anchor, "data-index": item.index}, text));
