@@ -26,13 +26,16 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import NoReturn, cast
 from concurrent.futures import ThreadPoolExecutor
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
+from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ, LowFrequencyAxis
+from aosr.config.paths import config_path
 from tests.engine._gradient_probe_env import endpoint_probe_env
 from tests.engine._scheme_cache import bitwise_equal
 from aosr.config.material_gradient import load_material_gradient_settings
@@ -51,7 +54,9 @@ from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
 from aosr.physics.fem_reduced_store import load_reduced, save_reduced
 from aosr.reporting.scheme import load_scheme
-from aosr.scoring.gradient_objective_jax import gradient_objective_constants
+from aosr.scoring.gradient_objective_jax import (
+    GradientObjectiveArrays, GradientObjectiveConstants, gradient_objective_constants, gradient_objective_from_pressures,
+)
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._precision_contracts import contract_value
 from tests.engine._scheme_cache import shared_json
@@ -59,6 +64,7 @@ from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient import PURPOSE, _chain_model, _presets
+from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_cli import (
     BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, PRESETS, WAIT_S, Record, _command, _current_identity,
     _good_report, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
@@ -485,3 +491,61 @@ def test_original_walls_with_a_silent_seat_stop_in_plain_words() -> None:
         endpoint_run._full_baseline(constants, pressures, {"L": None, "R": None})
     message = str(caught.value)
     assert "喇叭 R 算不出分數" in message and "L" not in message and "Input should be" not in message, message
+
+
+def _original_walls_not_reached(*args: object, **kwargs: object) -> NoReturn:
+    raise AssertionError("改後那一段就該停，原牆那一段不准開始")
+
+
+def test_design_walls_with_a_silent_seat_stop_before_the_original_walls(tmp_path: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓 #1468 第三步 3b 04 的修補只守了原牆那一半（Fable 審查中 1）：``run_endpoint`` 先算改後（``_endpoint_for`` →
+    ``endpoint_check``）、再算原牆；改後有一支喇叭在周圍座位收不到聲音（計分範圍內能量是零），那支喇叭兩項是 NaN，修前直接交給
+    終點報告的模型、丟英文的「Input should be a finite number」。真的從 ``run_endpoint`` 進去，``_endpoint_for`` 與
+    ``endpoint_check`` 都是真的；只換讀檔、核身分、匯出算子、建設計與兩次求值（替身鏈、完整解回考卷自編的聲壓）。
+    要停在跟原牆同一句白話、點名改後與那支喇叭，另一支不提；原牆那一段不准開始，也不寫終點檔。"""
+    project = _project()
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    (tmp_path / run.RESULT_FILE).write_text("{}", encoding="utf-8")
+    receivers = primary_cross(primary_position_m=(3.0, 2.0, 1.0), offset_m=0.1)
+    seats = tuple(point.receiver_id for point in receivers.points)
+    loud = np.ones((len(FEM_LANE_FREQUENCIES_HZ), 2, len(seats)), dtype=np.complex128)
+    loud[1, :, 0] = 4.0
+    silent = loud.copy()
+    silent[:, 1, 1] = 0.0
+    scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis=LowFrequencyAxis.SEARCH, density_kg_m3=1.2,
+                                                   sound_speed_m_s=343.0), receiver_set=receivers)
+    surrogate = SimpleNamespace(frequencies_hz=FEM_LANE_FREQUENCIES_HZ, source_names=("L", "R"), receiver_names=seats)
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    designs = tuple(SimpleNamespace(surface_id=wall.wall_name()) for wall in Wall.all())
+    given = SimpleNamespace(format_version=run.RESULT_VERSION, theta_hex=(0.05.hex(),), surfaces=())
+    solved = SimpleNamespace(full_pressure=silent[None], reduced_pressure=loud[None], full_solves=len(FEM_LANE_FREQUENCIES_HZ),
+                             frequency_db_by_seat=dict.fromkeys(seats, 0.0), band_db_by_seat=dict.fromkeys(seats, 0.0),
+                             partial_band_db_by_seat={}, model_digest="0" * 64)
+
+    def reduced(model: object, chosen: object, constants: GradientObjectiveConstants, exported: object,
+                **kwargs: object) -> GradientObjectiveArrays:
+        return gradient_objective_from_pressures(constants, jnp.asarray(loud))
+
+    operators = SimpleNamespace(mesh_hash=project.mesh_hash, physics_identity=project.physics_identity)
+    for name, value in {"read_result": lambda folder: given, "check_inputs": lambda *a, **kw: (scheme, surrogate, settings),
+                        "load_capabilities": lambda path: None, "load_directivity_defaults": lambda path: None,
+                        "scene_wall_materials": lambda *a, **kw: {}, "export_operators": lambda *a, **kw: operators,
+                        "check_operators_digest": lambda *a: None, "_ordered_operators": lambda ops, model: ops,
+                        "scoring_context": lambda *a, **kw: SimpleNamespace(constants="six"),
+                        "designs_for": lambda *a, **kw: designs, "header_for": lambda *a, **kw: "header",
+                        "checked_result": lambda *a, **kw: given, "final_designs": lambda *a, **kw: designs,
+                        "frequency_batch_for": lambda *a, **kw: None, "_baseline_for": _original_walls_not_reached,
+                        "full_model_pressures": _original_walls_not_reached}.items():
+        monkeypatch.setattr(endpoint_run, name, value)
+    for name, value in {"require_matching_patches": lambda *a: None, "checked_design_identity": lambda *a: None,
+                        "_checked_endpoint_inputs": lambda *a: np.asarray([0.05]), "surface_specs": lambda *a: (),
+                        "materials_from_surfaces": lambda *a: {}, "exported_theta": lambda designs, values, settings: values,
+                        "_reduced_objective": reduced, "material_impedances": lambda *a, **kw: None,
+                        "validate_reduced": lambda *a, **kw: solved}.items():
+        monkeypatch.setattr(endpoint, name, value)
+    with pytest.raises(ValueError, match="改後有座位收不到聲音") as caught:
+        endpoint_run.run_endpoint(tmp_path)
+    message = str(caught.value)
+    assert "喇叭 R 算不出分數" in message and "L" not in message and "Input should be" not in message, message
+    assert not (tmp_path / "endpoint.json").exists()

@@ -123,6 +123,23 @@ def test_service_limit_is_found_when_only_a_cgroup_subtree_is_mounted(tmp_path: 
     assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) == 34359738368
 
 
+def test_mountinfo_with_bytes_that_are_not_utf8_still_finds_the_service_limit(tmp_path: Path) -> None:
+    """抓 #1468 第三步 3c 10 的修補只認 UTF-8（Fable 審查低 2）：Linux 的路徑可以是任意位元組，別的掛載點名字裡有不是 UTF-8 的
+    位元組時，修前整份 mountinfo 讀不進來、丟 UnicodeDecodeError 一路冒到自動分批。那一行跟 cgroup 無關：cgroup2 那一行照樣要讀到、
+    扣掉掛載根找到服務的上限，不是退回「讀不到 mountinfo」（那樣容器只掛子樹時又讀不到上限）。全是假檔，不讀這台機器的。"""
+    root = tmp_path / "cgroup"
+    (root / SERVICE).mkdir(parents=True)
+    (root / SERVICE / "memory.max").write_text("34359738368\n", encoding="utf-8")
+    proc = tmp_path / "proc" / "cgroup"
+    proc.parent.mkdir()
+    proc.write_text(f"0::/{NESTED}\n", encoding="utf-8")
+    (proc.parent / "mountinfo").write_bytes(
+        b"22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+        b"25 22 8:2 / /mnt/\xff\xfe rw,relatime shared:2 - ext4 /dev/sda2 rw\n"
+        + f"30 22 0:26 /{PARENT} {root} rw,nosuid,nodev,noexec,relatime shared:4 - cgroup2 cgroup2 rw\n".encode())
+    assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) == 34359738368
+
+
 def test_a_huge_host_inside_a_32g_service_still_splits() -> None:
     """1 TiB 的機器裡、32 GiB 上限的服務：雙精度那份替身不能一次全部（光系統矩陣就 37.8 GiB）。"""
     budget = int(frequency_batch.CPU_MEMORY_SHARE * min(1 << 40, 32 * GIB))
