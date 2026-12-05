@@ -613,7 +613,8 @@ def test_exec_constants_match_the_search_folder(tmp_path: Path) -> None:
 
 
 def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path: Path) -> None:
-    """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算），第一階段預覽拒收（只收整面牆）。"""
+    """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算）。第一階段也收分區（老闆 12-04：用這間房
+    自己的牆），這一份擋下它的是聲源不是全向，不是分區。"""
     from tests.engine.test_gui_gradient_jobs import _scheme_document
 
     jobs = _jobs(tmp_path)
@@ -623,7 +624,7 @@ def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path
     full = settings_document()
     full.pop("purpose")
     assert jobs.preview("zoned", full)
-    with pytest.raises(SettingsRefused, match="分區"):
+    with pytest.raises(SettingsRefused, match="全向"):
         jobs.preview("zoned", full | {"stage": "stage_one_fem_only"})
 
 
@@ -706,3 +707,17 @@ def test_a_service_gone_after_auto_concluded_is_judged_by_the_conclusion(tmp_pat
     assert not (steps / "0.exit.json").exists()
     view = jobs.get(job_id)
     assert view["state"] == "done" and view["actions"] == {"stop": False, "resume": False, "select": True}
+
+
+@pytest.mark.parametrize("stage_one", [True, False])
+def test_old_paused_search_says_restart_and_offers_no_resume(tmp_path: Path, stage_one: bool) -> None:
+    """#1646：舊版單題超時的整場暫停不接續（換了程式過不了身分守門）；頁上照實說請重開一場，不給接續鈕。"""
+    from aosr.gui.search_jobs import STATE_TEXTS
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    job_id = cast(str, jobs.start(NAME, _body())["job_id"])
+    folder = _folder(jobs, job_id, SearchStatus(state="paused_time_limit", message="單題搜尋成本超過上限"))
+    launcher.active.clear()
+    job = jobs._job(job_id).model_copy(update={"stage_one": stage_one})
+    assert jobs._actions(job, "paused_time_limit", folder, jobs._status(folder))["resume"] is False
+    assert "程式已更新，請重開一場搜尋" in STATE_TEXTS["paused_time_limit"]

@@ -61,6 +61,7 @@ import ctypes
 import importlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,7 @@ from governance import gh_replay, repo_residue
 from governance.exit_codes import TEMP_REPO_QUIET_CONFIG, ToolBroken
 from governance.loader import load_all_cards
 from governance.status import mirror_receipts
+from tests import _worker_crash as worker_crash
 
 MIRROR_TIMEOUT = 60
 
@@ -194,8 +196,60 @@ def _openblas_cores() -> str:
     return "、".join(names) or "未載入"
 
 
+def keep_sigpipe_ignored() -> None:
+    """寫到對方已經關掉的連線時，只丟 BrokenPipeError，不准砍掉整個行程（Python 開機時本來就這樣設）。
+
+    網格程式庫 gmsh 第一次 ``gmsh.initialize()`` 會在作業系統層把 SIGPIPE 改回預設（砍行程），Python 的
+    ``signal.getsignal`` 看不出來（它只記自己設過的值），要看 ``/proc/self/status`` 的 SigIgn。工人先跑過在行程內切網格的
+    考卷，之後介面考卷的伺服器寫到瀏覽器已經斷掉的連線，整個工人就被砍掉：雲端 11-29 起好幾次「node down」，每次死在不同的
+    介面考卷，#1650 的紀錄印出是訊號 13。``signal.signal`` 每次都真的呼叫作業系統，所以每一題前、夾具準備好之後、跑完都再設一次
+    就蓋回去（夾具在準備時第一次切網格，那一題本身也照樣護到）。gmsh 只在同一個行程第一次啟動時改，之後不再改
+    （tests/engine/test_sigpipe_stays_ignored.py 驗這兩件事）。同一題裡先第一次切網格、再寫到斷掉的連線，這裡護不到。"""
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    keep_sigpipe_ignored()
+
+
+def pytest_runtest_call(item: pytest.Item) -> None:
+    keep_sigpipe_ignored()
+
+
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    keep_sigpipe_ignored()
+
+
+_CRASH_NOTES: list[str] = []
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: object, error: object | None) -> None:
+    """xdist 的主控在工人下線時叫這一支；error 不是 None 就是工人死掉（不是做完收工）。
+    當場記下記憶體與系統紀錄（`tests/_worker_crash.py`），摘要時跟失敗清單排在一起印。"""
+    if error is None:
+        return
+    gateway = getattr(node, "gateway", None)
+    # 這裡丟錯會從 xdist 換工人那一段往外冒，整跑變 INTERNALERROR、離開碼與收據都變：診斷自己出錯只記一行。
+    try:
+        # 離開碼從 execnet 開的那個子程序拿（不是公開介面，拿不到就照講拿不到）：負數是被哪一個訊號砍掉。
+        # 管線先斷、行程晚一點才收得回來：最多等 2 秒；之後 execnet 自己再 wait 拿到的是同一個值。
+        popen = getattr(getattr(gateway, "_io", None), "popen", None)
+        wait = getattr(popen, "wait", None)
+        returncode = wait(timeout=2) if callable(wait) else None
+    except Exception:  # 拿不到離開碼照講，不讓這一跑變內部錯誤
+        returncode = None
+    try:
+        _CRASH_NOTES.extend(worker_crash.crash_note(str(getattr(gateway, "id", "?")),
+                                                    returncode if isinstance(returncode, int) else None))
+    except Exception as broken:  # 同上
+        _CRASH_NOTES.append(f"工人 {getattr(gateway, 'id', '?')} 整個死掉；記死因的診斷本身失敗：{broken!r}")
+
+
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     """設定檔帶 -q，表頭會被藏起來；摘要那一段 -q 也照印，紅的時候跟失敗清單排在一起。"""
+    for line in _CRASH_NOTES:
+        terminalreporter.write_line(line)
     for line in machine_lines():
         terminalreporter.write_line(line)
 

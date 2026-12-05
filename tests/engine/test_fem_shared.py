@@ -12,6 +12,7 @@ from aosr import runtime
 from aosr.geometry.shoebox import Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, ShoeboxMesh, generate_shoebox_mesh
 from aosr.physics import fem_helmholtz as fem
+from aosr.physics import fem_sweep_systems as sweep_systems
 from tests.engine import _fem_shared_cases as cases
 from tests.engine.test_three_lane_reports_batch import (
     DENSITY, FEM_RECEIVERS, FEM_ROOM, FEM_SOURCES, SOUND_SPEED, WALLS,
@@ -19,8 +20,14 @@ from tests.engine.test_three_lane_reports_batch import (
 )
 
 
-def _responses(operators: fem.P2Operators, indices: Sequence[int] | None) -> dict[tuple[str, str], NDArray[np.complex128]]:
-    return fem.solve_frequency_responses_many(
+# 掃描迴圈兩支：原本的 fem_helmholtz 與照抄、只換組矩陣的 fem_sweep_systems（#1672）。
+SWEEPS = ("fem_helmholtz", "fem_sweep_systems")
+
+
+def _responses(operators: fem.P2Operators, indices: Sequence[int] | None,
+               sweep: str = "fem_sweep_systems") -> dict[tuple[str, str], NDArray[np.complex128]]:
+    solve = fem.solve_frequency_responses_many if sweep == "fem_helmholtz" else sweep_systems.solve_frequency_responses_many
+    return solve(
         operators, right_hand_sides={name: fem.point_source_load(operators, point)
                                     for name, point in FEM_SOURCES.items()},
         receivers=FEM_RECEIVERS, frequencies_hz=cases.FREQUENCIES,
@@ -28,10 +35,11 @@ def _responses(operators: fem.P2Operators, indices: Sequence[int] | None) -> dic
         sound_speed_m_s=SOUND_SPEED, frequency_indices=indices)
 
 
+@pytest.mark.parametrize("sweep", SWEEPS)
 @pytest.mark.parametrize("indices", ((), (1, 1), (2, 1), (-1,), (len(cases.FREQUENCIES),)))
-def test_indices_rejected(operators: fem.P2Operators, indices: tuple[int, ...]) -> None:
+def test_indices_rejected(operators: fem.P2Operators, indices: tuple[int, ...], sweep: str) -> None:
     with pytest.raises(ValueError):
-        _responses(operators, indices)
+        _responses(operators, indices, sweep)
 
 
 def _track_discretization(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -70,17 +78,15 @@ def test_solver_anchor_and_call_order(
 
     builds = _track_discretization(monkeypatch)
     real = mkl_solver.MKLPardisoSolver
-    assemble = fem.assemble_helmholtz_system
+    # 分片那一路（solve_fem_energies_many）每頻組矩陣走固定位置那一支（#1672）。
+    assemble = sweep_systems.FrequencySystems.__call__
     systems: dict[int, int] = {}
     events: list[tuple[str, int]] = []
 
-    def tracked(ops: fem.P2Operators, *, frequency_hz: float,
-                wall_impedances: fem.WallImpedances, density_kg_m3: float,
-                sound_speed_m_s: float) -> csr_matrix[np.complex128]:
-        system = assemble(ops, frequency_hz=frequency_hz, wall_impedances=wall_impedances,
-                          density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-        systems[id(system)] = cases.FREQUENCIES.index(frequency_hz)
-        events.append(("assemble", cases.FREQUENCIES.index(frequency_hz)))
+    def tracked(self: sweep_systems.FrequencySystems, index: int) -> csr_matrix[np.complex128]:
+        system = assemble(self, index)
+        systems[id(system)] = index
+        events.append(("assemble", index))
         return system
 
     class Tracked:
@@ -105,7 +111,7 @@ def test_solver_anchor_and_call_order(
             events.append(("solve", events[-1][1]))
             return self.solver.solve(load)
 
-    monkeypatch.setattr(fem, "assemble_helmholtz_system", tracked)
+    monkeypatch.setattr(sweep_systems.FrequencySystems, "__call__", tracked)
     monkeypatch.setattr(mkl_solver, "MKLPardisoSolver", Tracked)
     for part in range(slices):
         events.clear()
@@ -142,10 +148,11 @@ def test_sparsity_positions_guarded(
 
     monkeypatch.setattr(fem, "assemble_helmholtz_system", shifted)
     with pytest.raises(ValueError, match="非零"):
-        _responses(operators, (1,))
+        _responses(operators, (1,), "fem_helmholtz")  # 照抄那一支的錨定核對另考（test_fem_frequency_systems）
 
 
-def test_pairs_and_hashable_keys(operators: fem.P2Operators) -> None:
+@pytest.mark.parametrize("sweep", SWEEPS)
+def test_pairs_and_hashable_keys(operators: fem.P2Operators, sweep: str) -> None:
     keys = (("trial|left", "right"), ("trial", "left|right"))
     loads = {key: fem.point_source_load(operators, point)
              for key, point in zip(keys, FEM_SOURCES.values(), strict=True)}
@@ -153,7 +160,9 @@ def test_pairs_and_hashable_keys(operators: fem.P2Operators) -> None:
     def solve(pairs: Sequence[tuple[tuple[str, str], tuple[str, str]]] | None) -> dict[
         tuple[tuple[str, str], tuple[str, str]], NDArray[np.complex128]
     ]:
-        return fem.solve_frequency_responses_many(
+        many = fem.solve_frequency_responses_many if sweep == "fem_helmholtz" \
+            else sweep_systems.solve_frequency_responses_many
+        return many(
             operators, right_hand_sides=loads, receivers=receivers,
             frequencies_hz=cases.FREQUENCIES, wall_impedances=WALLS,
             density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED, pairs=pairs)
@@ -203,9 +212,10 @@ def test_many_energies_equal_old_hex(
         name: cases.energy_hex(values) for name, values in expected.items()}
 
 
-def test_noncontiguous_frequency_subset_matches_old_hex(operators: fem.P2Operators) -> None:
+@pytest.mark.parametrize("sweep", SWEEPS)
+def test_noncontiguous_frequency_subset_matches_old_hex(operators: fem.P2Operators, sweep: str) -> None:
     indices = (0, 2, len(cases.FREQUENCIES) - 1)
-    actual = _responses(operators, indices)
+    actual = _responses(operators, indices, sweep)
     expected = cases.old_energies(operators, {"trial": (FEM_SOURCES, FEM_RECEIVERS)})["trial"]
     for pair, pressure in actual.items():
         assert tuple(float(abs(value) ** 2).hex() for value in pressure) == tuple(

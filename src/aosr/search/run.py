@@ -41,7 +41,7 @@ from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
 from aosr.search import constraints, furniture_prefilter, layout, ledger
 from aosr.search.outer_status import OuterStatus
-from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, ReplayMismatch, SamplerAdapter, Scored
+from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, ReplayMismatch, SamplerAdapter, Scored, TimedOut
 from aosr.search.scoring import screening_outcome
 from aosr.search.store import SearchIdentity, SearchStore, candidate_name, check_search_axis, reject_stage_one
 from aosr.search.timings import RoundNumber, Seconds, WallClock
@@ -134,6 +134,8 @@ class SearchStatus(BaseModel):
     illegal: int = Field(default=0, ge=0)
     illegal_reasons: dict[str, int] = Field(default_factory=dict)
     excluded: dict[str, int] = Field(default_factory=dict)
+    # 單題超時被跳過的試算編號（#1646）：不列入排名、算進預算與「沒有進步」；沒有就不寫這一格。
+    timed_out: tuple[int, ...] = Field(default=(), exclude_if=lambda value: not value)
     best_trial: int | None = None
     best_score: float | None = None
     streak: int = Field(default=0, ge=0)
@@ -209,12 +211,19 @@ def _progress(status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchS
     best_score: float | None = None
     reasons: dict[str, int] = {}
     excluded: dict[str, int] = {}
+    timed_out: list[int] = []
     for row in sorted(rows, key=lambda item: item.trial_number):
         outcome = ledger.row_outcome(row)
         if isinstance(outcome, Illegal):
             illegal += 1
             for reason in outcome.reason.split("+"):
                 reasons[reason] = reasons.get(reason, 0) + 1
+            continue
+        if isinstance(outcome, TimedOut):
+            # 超時（#1646）：沒算完、不算「算完」，但這一題沒有帶來進步，照樣進「沒有進步」的計數。
+            timed_out.append(row.trial_number)
+            if row.trial_number >= status.round_start_trial:
+                streak += 1
             continue
         computed += 1
         if isinstance(outcome, Excluded):
@@ -224,7 +233,7 @@ def _progress(status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchS
         elif row.trial_number >= status.round_start_trial:
             streak += 1
     return status.model_copy(update={"computed": computed, "illegal": illegal, "illegal_reasons": reasons,
-                                     "excluded": excluded, "best_trial": best_trial,
+                                     "excluded": excluded, "timed_out": tuple(timed_out), "best_trial": best_trial,
                                      "best_score": best_score, "streak": streak})
 
 
@@ -343,8 +352,21 @@ class _Runner:
             if next(results, None) is not None:
                 raise ValueError("計算交回重複原方案")
             candidate = first.candidate
-        if not self.pin_baseline(candidate, job.scheme):
+        turned = layout.turns_project(self.store.project, self.store.settings.layout)
+        if not self.pin_baseline(candidate, job.scheme, required=not turned):
             return False
+        if turned:
+            # 換一面前牆：周圍座位跟著轉，比較身分跟面向舊牆的原方案本來就不同（決策紙「長短邊各自搜尋、各自排名」）。
+            # 原方案照算、照記結果，主表改由第一個可排名的候選釘，跟原方案被家具擋住那一條同一套接續
+            # （逐塊審主線第六步 Astra 高 6b-01：修前整場候選全被判不能同表）。
+            self.pinned = None
+            if self.contact_rel is None:  # 未釘主表的那一批照家具那一條的篩法，要接觸界線
+                self.contact_rel = furniture_contact_rel(default_precision_contracts_path())
+            if resume:
+                if self.status.comparison_trial is None:
+                    self.restore_missing_comparison()
+                else:
+                    self.restore_comparison()
         self.adapter, enqueued = _adapter(self.store)
         self.status = self.status.model_copy(update={"start_enqueued": enqueued})
         return True
@@ -393,8 +415,10 @@ class _Runner:
                                  run_date=self.run_date, engine_version=self.engine_version)
         self.pinned = comparison_identity_of(candidate, self.registry, context)
 
-    def pin_baseline(self, candidate: CandidateEvaluation, scheme: Scheme) -> bool:
-        """主對話修補判斷：淘汰不妨礙釘主表；缺類失敗時指明每一類與原因代碼。"""
+    def pin_baseline(self, candidate: CandidateEvaluation, scheme: Scheme, *, required: bool = True) -> bool:
+        """主對話修補判斷：淘汰不妨礙釘主表；缺類失敗時指明每一類與原因代碼。
+
+        ``required`` 是 False（換一面前牆，主表不由原方案釘）時原方案缺類只記結果、不讓整場失敗。"""
         outcome, self.pinned = self.screen(candidate, scheme, pinned=None)
         label = "scored" if isinstance(outcome, Scored) else outcome.zone.value if isinstance(outcome, Excluded) else "illegal"
         reasons: tuple[str, ...] = ()
@@ -410,7 +434,7 @@ class _Runner:
         else:
             missing = ()
         self.status = self.status.model_copy(update={"baseline_outcome": label, "baseline_reason_codes": reasons})
-        if self.pinned is None:
+        if self.pinned is None and required:
             details = "、".join(f"{item.category.value}（{','.join((item.reason.value, *(code.value for code in item.evaluator_reason_codes)))}）"
                                for item in missing)
             self.save(state="failed", message=f"原方案缺類：{details}，所以定不出比較身分")

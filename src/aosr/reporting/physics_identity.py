@@ -21,6 +21,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.reporting.import_closure import PHYSICS_DEPENDENCY_ROOTS as PHYSICS_DEPENDENCY_ROOTS
+from aosr.reporting.closure_code import scan_import_closure_code
 from aosr.reporting.import_closure import ImportReference, PhysicsImportClosure, scan_import_closure
 from aosr.reporting.import_closure import normalized_distribution_name as normalized_distribution_name
 from aosr.reporting.import_closure import physics_dependency_versions as physics_dependency_versions
@@ -89,11 +90,11 @@ def physics_identity_parts(
 ) -> PhysicsIdentityParts:
     """回傳 phys-v1 的閉包、程式＋資料摘要、環境摘要與完整身分。"""
     root = _package_root(package_root)
-    closure, trees = _scan(root)
+    # 同一支行程裡原文沒變的檔不重掃（#1672）；閉包與每支去說明後的 AST 文字跟 _scan 加 _without_docstrings 逐位相同。
+    closure, dumps = scan_import_closure_code(root, PHYSICS_ENTRY_MODULE)
     digest = hashlib.sha256()
     for name in closure.modules:
-        normalized = ast.dump(_without_docstrings(trees[name]), include_attributes=False)
-        _feed(digest, name.encode(), normalized.encode("utf-8"))
+        _feed(digest, name.encode(), dumps[name].encode("utf-8"))
     for name in closure.data_files:
         _feed(digest, b"data:" + name.encode(), (root / "config" / "data" / name).read_bytes())
     _feed(digest, b"capabilities", _capability_bytes(capabilities))

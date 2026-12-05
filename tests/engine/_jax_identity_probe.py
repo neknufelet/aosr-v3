@@ -6,6 +6,8 @@ import io
 import json
 import os
 import sys
+from collections.abc import Mapping
+from dataclasses import astuple
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,6 +30,8 @@ def snapshot() -> dict[str, object]:
                                     directivity=load_directivity_defaults(config_path('directivity_defaults.toml'))),
         'modal': modal_identity(), 'package': str(Path(str(aosr.__file__)).resolve()),
         'pins': {name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ},
+        # 低頻有限元素裝置（#1639）：這三條開行程的路沒交裝置，父子兩邊都要是「沒寫＝舊的單緒處理器」，子行程不准自己長出裝置。
+        'fem': list(astuple(runtime.fem_compute())),
     }
 
 
@@ -58,10 +62,12 @@ def parent(route: str, directory: Path) -> None:
     output = directory / 'child.json'
     runner = (sys.executable, '-B', str(Path(__file__).resolve()), 'child', str(output))
     pins = cold['pins']
-    def pinned_env(*, threads: int | None = None) -> dict[str, str]:
-        env = runtime.child_process_env(threads=threads)
-        env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
-        return env
+    # 跟正式 child_process_env 同一組參數（#1639 多了 fem）：替身少收一格，開行程的那一行就先爆，考不到子行程。
+    def pinned_env(*, threads: int | None = None, env: Mapping[str, str] | None = None,
+                   fem: runtime.FemCompute | None = None) -> dict[str, str]:
+        child = runtime.child_process_env(threads=threads, env=env, fem=fem)
+        child.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
+        return child
     if route == 'job-manager-start':
         from aosr.gui.jobs import JobManager
         manager = JobManager(directory, runner, 'test', config_path('capabilities.toml'))

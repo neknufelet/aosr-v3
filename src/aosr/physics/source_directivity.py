@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 import numpy as np
+from numpy.typing import NDArray
 from numpy.polynomial.legendre import leggauss
 from scipy.special import j1
 
@@ -15,6 +16,9 @@ from aosr.config.directivity_defaults import AllowedRange, DirectivityDefaults, 
 from aosr.config.speaker_directivity import DIRECTIVITY_REAR_GAIN_MIN
 from aosr.geometry.shoebox import Point
 from aosr.physics.room_paths import RoomPath
+
+# 頻率軸：呼叫端的序列，或已驗過的一維陣列（逐路徑共用時只轉一次）。
+FrequencyAxis = Sequence[float] | NDArray[np.float64]
 
 
 class SourceModel(StrEnum):
@@ -58,7 +62,7 @@ def off_axis_degrees(u: Sequence[float], a: Sequence[float]) -> float:
     return math.degrees(2.0 * math.asin(math.sqrt(one_minus_cos(u, a) / 2.0)))
 
 
-def _axis(frequencies_hz: Sequence[float]) -> np.ndarray:
+def _axis(frequencies_hz: FrequencyAxis) -> np.ndarray:
     axis = np.asarray(frequencies_hz, dtype=float)
     if axis.ndim != 1 or not np.all(np.isfinite(axis)) or np.any(axis <= 0):
         raise ValueError("頻率軸必須是一維有限正數")
@@ -97,7 +101,7 @@ def _values(
 
 
 def two_parameter_pressure_factor(
-    x: float, frequencies_hz: Sequence[float],
+    x: float, frequencies_hz: FrequencyAxis,
     params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve,
 ) -> np.ndarray:
     """一次計算整條頻率軸的聲壓倍率；正前方逐位為一。
@@ -113,7 +117,7 @@ def two_parameter_pressure_factor(
 
 
 def two_parameter_power_ratio(
-    frequencies_hz: Sequence[float], params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve
+    frequencies_hz: FrequencyAxis, params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve
 ) -> np.ndarray:
     """兩參數模型的球面平均功率公式解；beta 為零時取極限一。"""
     axis = _axis(frequencies_hz)
@@ -129,7 +133,7 @@ def two_parameter_power_ratio(
 
 
 def v2_compat_pressure_factor(
-    x: float, frequencies_hz: Sequence[float], baffle_width_m: float,
+    x: float, frequencies_hz: FrequencyAxis, baffle_width_m: float,
     piston_radius_m: float, sound_speed_m_s: float,
 ) -> np.ndarray:
     """上一代活塞形狀對照；保留正前方一，不做總功率正規化。"""
@@ -148,7 +152,7 @@ def v2_compat_pressure_factor(
 
 
 def v2_compat_power_ratio(
-    frequencies_hz: Sequence[float], baffle_width_m: float,
+    frequencies_hz: FrequencyAxis, baffle_width_m: float,
     piston_radius_m: float, sound_speed_m_s: float,
 ) -> np.ndarray:
     """上一代相容對照唯一的功率算法：64 點高斯–勒讓德球面積分。"""
@@ -179,7 +183,7 @@ def departure_direction(path: RoomPath, receiver: Point) -> tuple[float, float, 
 
 
 def _pressure_function(
-    model: SourceModel, axis: Sequence[float], params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve | None,
+    model: SourceModel, axis: FrequencyAxis, params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve | None,
     baffle_width_m: float | None, piston_radius_m: float | None, sound_speed_m_s: float | None,
 ) -> Callable[[float], np.ndarray]:
     """依聲源模型挑出「x → 整條頻率軸的 D」；該給的參數缺一個就拒收，不補預設。"""
@@ -197,7 +201,7 @@ def _pressure_function(
 
 
 def pressure_factor_for_direction(
-    direction: Sequence[float], axis: Sequence[float], model: SourceModel,
+    direction: Sequence[float], axis: FrequencyAxis, model: SourceModel,
     *, source: Point | None = None, aim: Point | None = None,
     params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve | None = None,
     baffle_width_m: float | None = None, piston_radius_m: float | None = None,
@@ -218,6 +222,41 @@ def pressure_factor_for_direction(
     return factor_at(one_minus_cos(direction, speaker_direction))
 
 
+def pressure_factor_rows(
+    paths: Sequence[RoomPath], receiver: Point, axis: Sequence[float], model: SourceModel,
+    *, source: Point | None = None, aim: Point | None = None,
+    params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve | None = None,
+    baffle_width_m: float | None = None, piston_radius_m: float | None = None,
+    sound_speed_m_s: float | None = None,
+) -> NDArray[np.float64]:
+    """每條路徑出發方向的逐頻聲壓倍率 D，形狀（路徑數, 頻點數）；全向是全一。
+
+    拒收規則與 :func:`apply_pressure_factor` 同一份（那一支就是拿這裡的列逐格相乘）。陣列版路徑表直接收這張表，
+    不必先把單位聲壓逐格乘一遍再拆回實部（密軸 22451 點時那一圈是整批早期路最慢的一段，老闆 12-04 高頻改整批算）。
+    頻率軸只轉一次陣列，逐路徑共用。
+    """
+    frequencies = _axis(axis)
+    if model == SourceModel.OMNIDIRECTIONAL:
+        return np.ones((len(paths), len(frequencies)), dtype=np.float64)
+    if source is None or aim is None:
+        raise ValueError("非全向模型必須給聲源位置與對準點")
+    # 空路徑也須保留既有的軸線與模型參數拒收；逐路徑倍率只有公開函式這一份判法。
+    speaker_axis(source, aim)
+    _pressure_function(model, frequencies, params, baffle_width_m, piston_radius_m, sound_speed_m_s)
+    rows = np.empty((len(paths), len(frequencies)), dtype=np.float64)
+    for i, path in enumerate(paths):
+        if path.order == 0 and path.image != source.as_tuple():
+            raise ValueError("直達路徑的聲源座標跟給的 source 不同：路徑不是從這支喇叭算的")
+        factor = pressure_factor_for_direction(
+            departure_direction(path, receiver), frequencies, model, source=source, aim=aim,
+            params=params, baffle_width_m=baffle_width_m, piston_radius_m=piston_radius_m,
+            sound_speed_m_s=sound_speed_m_s)
+        if np.iscomplexobj(factor):
+            raise ValueError("指向性倍率須為實數：帶相位的倍率塞進實數表會靜靜丟掉虛部")
+        rows[i] = factor
+    return rows
+
+
 def apply_pressure_factor(
     paths: Sequence[RoomPath], receiver: Point, axis: Sequence[float], model: SourceModel,
     *, source: Point | None = None, aim: Point | None = None,
@@ -234,24 +273,17 @@ def apply_pressure_factor(
     上一代相容對照的面板寬、活塞半徑與聲速由呼叫端明給（兩組上一代預設尺寸在
     ``aosr.config.speaker_directivity.SPEAKER_PRESETS``，由呼叫端挑），這裡不藏預設型號。
     裸 ``TwoParameterCurve`` 由報表身分傳入，只守公式定義域；登記簿可調界限在輸入關守。
+    倍率表由 :func:`pressure_factor_rows` 算。
     """
     if model == SourceModel.OMNIDIRECTIONAL:
         return list(paths)
-    if source is None or aim is None:
-        raise ValueError("非全向模型必須給聲源位置與對準點")
-    # 空路徑也須保留既有的軸線與模型參數拒收；逐路徑倍率只有公開函式這一份判法。
-    speaker_axis(source, aim)
-    _pressure_function(model, axis, params, baffle_width_m, piston_radius_m, sound_speed_m_s)
+    factors = pressure_factor_rows(paths, receiver, axis, model, source=source, aim=aim, params=params,
+                                   baffle_width_m=baffle_width_m, piston_radius_m=piston_radius_m,
+                                   sound_speed_m_s=sound_speed_m_s)
     result = []
-    for path in paths:
-        if path.order == 0 and path.image != source.as_tuple():
-            raise ValueError("直達路徑的聲源座標跟給的 source 不同：路徑不是從這支喇叭算的")
-        factors = pressure_factor_for_direction(
-            departure_direction(path, receiver), axis, model, source=source, aim=aim,
-            params=params, baffle_width_m=baffle_width_m, piston_radius_m=piston_radius_m,
-            sound_speed_m_s=sound_speed_m_s)
-        if len(path.path_pressure) != len(factors):
+    for path, row in zip(paths, factors, strict=True):
+        if len(path.path_pressure) != len(row):
             raise ValueError("路徑聲壓與頻率軸長度不符")
-        pressure = tuple(p * float(d) for p, d in zip(path.path_pressure, factors, strict=True))
+        pressure = tuple(p * float(d) for p, d in zip(path.path_pressure, row, strict=True))
         result.append(replace(path, path_pressure=pressure))
     return result

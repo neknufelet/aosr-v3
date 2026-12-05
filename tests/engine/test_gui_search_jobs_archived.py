@@ -10,9 +10,16 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 
+from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.jobs import JobManager, ResultMoveConflict
+from aosr.gui.scheme_archive import ArchivePackage, SchemeArchive
+from aosr.gui.search_jobs import SearchJobs
+from aosr.reporting.scheme import Scheme
+from aosr.search.settings import SearchSettings
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _body
@@ -77,3 +84,33 @@ def test_a_scheme_still_searching_is_not_archived(tmp_path: Path) -> None:
     refused = asyncio.run(calls())
     assert refused.status_code == 409 and "正在搜尋" in refused.json()["error"]
     assert scheme.is_file()
+
+
+def test_archiving_while_a_search_has_read_the_scheme_but_not_registered_yet(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 審第二步第 1 組 2-15：甲按開始搜尋，伺服器已讀走方案、還在組設定（那一場還沒登記）；這時乙封存同一份。
+    修前封存查不到在算的搜尋，照樣成功；甲隨後登記一場，掛在已經封存的名字底下（建回同名方案時清單會把舊房的搜尋
+    列在新房下面）。讀方案那一刻就記著「準備開跑」，封存看得到、先擋；這一場照樣開得成。"""
+    data = tmp_path / "data"
+    scheme = data / "schemes" / f"{NAME}.json"
+    scheme.parent.mkdir(parents=True)
+    scheme.write_text(flow_project("stand").model_dump_json(), encoding="utf-8")
+    jobs = JobManager(data, (), "c" * 40, config_path("capabilities.toml"))
+    search = SearchJobs(data, launcher=FakeLauncher(), engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
+                        scheme_lock=jobs._lock)
+    archive = SchemeArchive(jobs, searching=search.live)
+    outcome: list[ArchivePackage | ResultMoveConflict] = []
+    settings = SearchJobs.settings
+
+    def archive_meanwhile(self: SearchJobs, read: Scheme, body: object) -> SearchSettings:
+        try:
+            outcome.append(archive.archive(NAME, []))
+        except ResultMoveConflict as error:
+            outcome.append(error)
+        return settings(self, read, body)
+
+    monkeypatch.setattr(SearchJobs, "settings", archive_meanwhile)
+    started = search.start(NAME, _body())
+    (archived,) = outcome
+    assert isinstance(archived, ResultMoveConflict) and "正在搜尋" in str(archived)
+    assert scheme.is_file() and started["scheme_id"] == NAME

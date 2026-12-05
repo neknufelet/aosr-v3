@@ -25,6 +25,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_browser import _clean, _serve, _shot, _tick
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_jobs import NAME, Record, _body, _done_status, _finish, _folder, _jobs
 
 def _data(tmp_path: Path, *names: str) -> Path:
@@ -40,13 +41,13 @@ def _data(tmp_path: Path, *names: str) -> Path:
 def _menu(page: Page) -> None:
     """#1342 02：選方案收在頂列房型那顆鈕點開的框裡；還沒開就點開。"""
     if page.locator("#source-menu").is_hidden():
-        page.click("#source-chip")
+        on_tab(page, "#source-chip").click()
 
 
 def _preview(page: Page) -> None:
     """#1342 02：「只檢查設定」收在「更多設定」裡（頁底橘鈕是檢查加開跑）。"""
     page.locator("#more").evaluate("details => { details.open = true; }")
-    page.click("#preview")
+    on_tab(page, "#preview").click()
 
 
 def _fill(page: Page, body: Record) -> None:
@@ -57,24 +58,24 @@ def _fill(page: Page, body: Record) -> None:
     page.locator("#advanced").evaluate("details => { details.open = true; }")  # 12-01：停止、細算、取樣收在「進階 › 搜尋參數」
     for prefix, key in (("front", "front_distance_m"), ("spacing", "spacing_m"), ("listen", "listening_distance_m")):
         value = cast(dict[str, float], layout[key])
-        page.fill(f"#{prefix}-low", str(value["low"]))
-        page.fill(f"#{prefix}-high", str(value["high"]))
-    page.fill("#ear-height", str(layout["ear_height_m"]))
+        on_tab(page, f"#{prefix}-low").fill(str(value["low"]))
+        on_tab(page, f"#{prefix}-high").fill(str(value["high"]))
+    on_tab(page, "#ear-height").fill(str(layout["ear_height_m"]))
     # 耳高一改就存回方案、重讀（重讀會作廢預覽）：等重讀完再往下填，預覽才不會被晚到的重讀收掉。
-    page.locator("#ear-height").press("Tab")
+    on_tab(page, "#ear-height").press("Tab")
     page.wait_for_function(f"window.searchFacts()?.primary_m?.[2] === {layout['ear_height_m']}")
     # 工作／聆聽模式會先填主位看兩支的夾角（老闆 12-01）：考卷的設定沒寫就清空，送出去的跟考卷那一份一樣。
     angle = cast(dict[str, float] | None, layout.get("base_angle_deg"))
-    page.fill("#angle-low", str(angle["low"]) if angle else "")
-    page.fill("#angle-high", str(angle["high"]) if angle else "")
+    on_tab(page, "#angle-low").fill(str(angle["low"]) if angle else "")
+    on_tab(page, "#angle-high").fill(str(angle["high"]) if angle else "")
     # 沒搜過的方案細算預設 5 組（進階參數清單）：考卷的設定沒寫就清空，送出去的跟考卷那一份一樣。
     refine = cast(dict[str, int] | None, body.get("refine"))
-    page.fill("#refine-budget", str(refine["budget"]) if refine else "")
-    page.fill("#refine-convergence", str(refine["convergence_run"]) if refine else "")
+    on_tab(page, "#refine-budget").fill(str(refine["budget"]) if refine else "")
+    on_tab(page, "#refine-convergence").fill(str(refine["convergence_run"]) if refine else "")
     page.locator("#advanced").evaluate("details => { details.open = true; }")
     for selector, key in (("#budget", "budget"), ("#convergence", "convergence_run"), ("#startup", "n_startup_trials"),
                           ("#batch", "batch_size"), ("#workers", "max_workers"), ("#seed", "seed")):
-        page.fill(selector, str(body[key]))
+        on_tab(page, selector).fill(str(body[key]))
 
 
 def _without_none(value: object) -> object:
@@ -149,11 +150,11 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
         expect(page.locator("#preview-list")).to_contain_text("搜尋 11 題為上限、連續 5 個沒改善就停")
         expect(page.locator("#preview-list")).to_contain_text("喇叭聲學中心高 1.2 公尺")
         _shot(page, "search-start-preview")
-        page.fill("#budget", "12")
+        on_tab(page, "#budget").fill("12")
         expect(page.locator("#preview-block")).to_be_hidden()
         _preview(page)
         expect(page.locator("#start")).to_be_enabled()
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         jobs = _jobs_for(data_dir, launcher)
@@ -168,18 +169,18 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
         expect(page.locator("#busy-line")).to_contain_text(f"方案「{NAME}」的擺位搜尋")
         _shot(page, "search-start-running")
         page.locator("#run-log").evaluate("details => { details.open = true; }")  # #1342 02：舊的工作列收在「執行紀錄」
-        page.click("#job-stop")
+        on_tab(page, "#job-stop").click()
         expect(page.locator("#job-state")).to_contain_text("停止中")
         assert (folder / "stop").is_file() and (folder / "refine-stop").is_file()
         _pretend_done(data_dir, launcher, jobs, job_id, folder)
         _tick(page)
         expect(page.locator("#job-state")).to_contain_text("做完了")
-        page.click("#job-select")
+        on_tab(page, "#job-select").click()
         expect(page.locator("#job-result a")).to_have_attribute("href", f"/results/{'r' * 32}")
         assert calls == [7]
         _shot(page, "search-start-done")
         _preview(page)
-        expect(page.locator("#start")).to_be_visible()
+        expect(on_tab(page, "#start")).to_be_visible()
         expect(page.locator("#start-message")).to_have_text("")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -211,15 +212,15 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         assert _shown(page) == wanted
         # 手填的小時照乘 3600 送秒數。
         page.locator("#advanced").evaluate("details => { details.open = true; }")
-        page.fill("#time-budget", "1.5")
+        on_tab(page, "#time-budget").fill("1.5")
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("搜尋最多 1.5 小時")
         assert _shown(page)["search_time_budget_s"] == 5400
         # 重讀同一份方案不清掉剛填的表單。
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_contain_text("表單照你填的留著")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#time-budget")).to_have_value("1.5")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -249,16 +250,16 @@ def test_previous_search_without_cloud_tilt_does_not_turn_it_on(browser: Browser
         expect(page.locator("#preview-list")).not_to_contain_text("天雲前後傾角")
         assert "cloud_tilt_deg" not in cast(Record, _shown(page)["layout"])
         # 自己按了程式搜才搜。
-        page.click("#tilt-search")
-        expect(page.locator("#cloud-tilt-fields")).to_be_visible()
-        page.fill("#cloud-tilt-low", "-5")
-        page.fill("#cloud-tilt-high", "8")
+        on_tab(page, "#tilt-search").click()
+        expect(on_tab(page, "#cloud-tilt-fields")).to_be_visible()
+        on_tab(page, "#cloud-tilt-low").fill("-5")
+        on_tab(page, "#cloud-tilt-high").fill("8")
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("天雲前後傾角")
         assert cast(Record, _shown(page)["layout"])["cloud_tilt_deg"] == {"low": -5.0, "high": 8.0}
         # 傾角那兩格住在右欄天雲那一塊（不在表單裡）：檢查過後再改，一樣要重新檢查才開得了跑（#1425 審查第 5 條）。
         assert page.evaluate("previewedBody") is not None
-        page.fill("#cloud-tilt-high", "9")
+        on_tab(page, "#cloud-tilt-high").fill("9")
         assert page.evaluate("previewedBody") is None
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -289,7 +290,7 @@ def test_typing_before_the_previous_search_arrives_is_not_overwritten(browser: B
         expect(page.locator("#scheme-pick")).to_have_value(NAME)
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         route = _wait_held(page, held)
         typed: dict[str, str] = {}
@@ -307,7 +308,7 @@ def test_typing_before_the_previous_search_arrives_is_not_overwritten(browser: B
             route.continue_()
         # 表單標了「之前的搜尋讀過了」＝晚到的回覆整個處理完了（12-01 起沒搜過就不講那一句，不能再等那一行字）。
         expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         for selector, text in typed.items():
             expect(page.locator(selector)).to_have_value(text)
         if not typed:
@@ -328,16 +329,16 @@ def test_a_stale_previous_reply_does_not_show_the_form_of_a_failed_newer_read(br
         page = watched.page
         expect(page.locator("#scheme-pick option")).to_have_count(2)
         _menu(page)
-        page.select_option("#scheme-pick", NAME)
+        on_tab(page, "#scheme-pick").select_option(NAME)
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         route = _wait_held(page, held)
         page.route("**/api/search-jobs/schemes/other", lambda route: route.abort())
         _menu(page)
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_contain_text("連不到網頁伺服器")
         expect(page.locator("#form-block")).to_be_hidden()
         with page.expect_response("**/api/search-jobs/previous") as landed:
@@ -351,9 +352,9 @@ def test_a_stale_previous_reply_does_not_show_the_form_of_a_failed_newer_read(br
         page.unroute("**/api/search-jobs/schemes/other")
         page.unroute("**/api/search-jobs/previous")
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#startup")).to_have_value("12")
         assert watched.page_errors == []
 
@@ -366,23 +367,23 @@ def test_reading_the_first_scheme_again_while_the_second_is_loading_fills_it_afr
     held: list[Route] = []
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#startup")).to_have_value("12")
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.fill("#front-low", "0.6")
+        on_tab(page, "#front-low").fill("0.6")
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         _menu(page)
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         _wait_held(page, held)
         _menu(page)
-        page.select_option("#scheme-pick", NAME)
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option(NAME)
+        on_tab(page, "#load-scheme").click()
         # 兩個「之前的搜尋」請求（乙的、重讀甲的）都扣住了才放行，不賭時間。
         _wait_held(page, held, count=2)
         for route in list(held):
             route.continue_()
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#scheme-message")).to_have_text(f"已讀方案「{NAME}」")
         expect(page.locator("#startup")).to_have_value("12")
         expect(page.locator("#front-low")).to_have_value("0.1")  # 甲是工作模式：離前牆從模式的 0.1 m 起
@@ -398,8 +399,8 @@ def test_a_previous_reply_that_is_not_json_still_shows_the_form(browser: Browser
         expect(page.locator("#scheme-pick")).to_have_value(NAME)
         page.route("**/api/search-jobs/previous", lambda route: route.fulfill(status=200, body="<html>not json</html>"))
         _menu(page)
-        page.click("#load-scheme")
-        expect(page.locator("#form-block")).to_be_visible()
+        on_tab(page, "#load-scheme").click()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#previous-message")).to_contain_text("不是 JSON")
         expect(page.locator("#previous-message")).to_have_class(re.compile(r"\bnotice\b"))
         expect(page.locator("#startup")).to_have_value("12")
@@ -415,19 +416,19 @@ def test_form_problems_name_the_field_and_busy_blocks_start(browser: Browser, tm
         page = watched.page
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         _fill(page, _body())
-        page.fill("#budget", "")
+        on_tab(page, "#budget").fill("")
         _preview(page)
         expect(page.locator("#form-message")).to_have_text("「搜擺位最多幾題」要填")
-        page.fill("#budget", "0")
+        on_tab(page, "#budget").fill("0")
         _preview(page)
         expect(page.locator("#form-message")).to_contain_text("budget")
-        page.fill("#budget", "11")
+        on_tab(page, "#budget").fill("11")
         # 瀏覽器解析不了的字在數字格裡讀出來是空字串：不准當成「不限制」省略。
         page.locator("#wall-gap").press_sequentially("0.3e")
         _preview(page)
         expect(page.locator("#form-message")).to_have_text("「箱體離四面牆至少（公尺）」要是數字")
-        page.fill("#wall-gap", "")
-        page.click("#add-keep-out")
+        on_tab(page, "#wall-gap").fill("")
+        on_tab(page, "#add-keep-out").click()
         row = page.locator("#keep-out .box-row input")
         for index, value in enumerate(("5", "6", "0", "1", "0")):
             row.nth(index).fill(value)
@@ -435,7 +436,7 @@ def test_form_problems_name_the_field_and_busy_blocks_start(browser: Browser, tm
         row.nth(5).press_sequentially("2e")
         _preview(page)
         expect(page.locator("#form-message")).to_have_text("第 1 塊禁區的六格都要填數字")
-        page.click("#keep-out .box-row button")
+        on_tab(page, "#keep-out .box-row button").click()
         _preview(page)
         expect(page.locator("#busy-line")).to_contain_text("第三階段搜尋或建替身")
         expect(page.locator("#start")).to_be_disabled()
@@ -451,10 +452,10 @@ def test_seat_lock_switches_its_fields(browser: Browser, tmp_path: Path) -> None
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         expect(page.locator("input[name=stage][value=one]")).to_be_hidden()
         _fill(page, _body())
-        page.check("#seat-locked")
+        on_tab(page, "#seat-locked").check()
         expect(page.locator("#free-seat")).to_be_hidden()
         _preview(page)
-        expect(page.locator("#preview-block")).to_be_visible()
+        expect(on_tab(page, "#preview-block")).to_be_visible()
         locked = cast(Record, _shown(page)["layout"])
         assert locked["seat_locked"] is True and "listening_distance_m" not in locked
         assert "stage" not in _shown(page)
@@ -472,15 +473,15 @@ def test_the_plan_draws_only_what_the_check_would_take(browser: Browser, tmp_pat
         page.locator("#more").evaluate("details => { details.open = false; }")
         expect(page.locator("#ss-plan polygon.range:not(.seat-range)")).to_have_count(2)
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.fill("#spacing-low", "-2")
-        page.fill("#spacing-high", "-1")
+        on_tab(page, "#spacing-low").fill("-2")
+        on_tab(page, "#spacing-high").fill("-1")
         expect(page.locator("#ss-plan polygon.range:not(.seat-range)")).to_have_count(0)
         _fill(page, _body())
         page.locator("#more").evaluate("details => { details.open = false; }")
-        page.click("#add-keep-out")
+        on_tab(page, "#add-keep-out").click()
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)  # ＋ 禁區先放一塊在房間一角，畫得出來
         page.locator("#more").evaluate("details => { details.open = true; }")
-        row = page.locator("#keep-out .box-row").last.locator("input")
+        row = on_tab(page, "#keep-out .box-row").last.locator("input")
         for index, value in enumerate(["1", "2", "1", "2"]):
             row.nth(index).fill(value)
         row.nth(4).fill("")
@@ -488,9 +489,9 @@ def test_the_plan_draws_only_what_the_check_would_take(browser: Browser, tmp_pat
         row.nth(4).fill("0")
         row.nth(5).fill("2")
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)
-        page.locator("#keep-out .box-row").last.get_by_role("button", name="刪掉這一塊").click()
+        on_tab(page, "#keep-out .box-row").last.get_by_role("button", name="刪掉這一塊").click()
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.click("#add-speaker-area")
+        on_tab(page, "#add-speaker-area").click()
         page.locator("#more").evaluate("details => { details.open = false; }")
         _preview(page)
         expect(page.locator("#form-message")).to_contain_text("六格都要填數字")
@@ -510,8 +511,8 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         expect(page.locator("#preview-list")).to_contain_text(f"方案：「{NAME}」")
         page.route("**/api/search-jobs/schemes/other", lambda route: route.abort())
         _menu(page)
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_contain_text("連不到網頁伺服器")
         expect(page.locator("#preview-block")).to_be_hidden()
         expect(page.locator("#form-block")).to_be_hidden()
@@ -520,7 +521,7 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         assert launcher.launched == []
         page.unroute("**/api/search-jobs/schemes/other")
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
         # 沒搜過的方案：範圍照工作模式（老闆 12-01：離前牆 0.1–1.2、間距 1–2、離喇叭 0.9–1.5），題數照清單 150，不留上一份方案填的。
         for selector, value in (("#front-low", "0.1"), ("#spacing-high", "2"), ("#listen-low", "0.9"), ("#budget", "150")):
@@ -547,17 +548,17 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?job={done}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("做完了")
-        expect(page.locator("#job-select")).to_be_visible()
+        expect(on_tab(page, "#job-select")).to_be_visible()
         expect(page.locator("#job-resume")).to_be_hidden()
         expect(page.locator("#job-stop")).to_be_hidden()
-        page.click("#job-select")
-        expect(page.locator("#job-result")).to_be_visible()
+        on_tab(page, "#job-select").click()
+        expect(on_tab(page, "#job-result")).to_be_visible()
         page.locator("#job-list tr", has_text="中斷").get_by_role("button").click()
         expect(page.locator("#job-result")).to_be_hidden()
-        expect(page.locator("#job-resume")).to_be_visible()
+        expect(on_tab(page, "#job-resume")).to_be_visible()
         expect(page.locator("#job-select")).to_be_hidden()
         expect(page.locator("#job-stop")).to_be_hidden()
-        page.click("#job-resume")
+        on_tab(page, "#job-resume").click()
         expect(page.locator("#job-message")).to_have_text("已接續")
         assert len(launcher.launched) == 3
         _clean(page, watched.page_errors + watched.console_errors)
@@ -589,12 +590,12 @@ def test_a_late_params_reply_for_the_old_scheme_keeps_the_new_menu(browser: Brow
         page.route("**/api/params", hold_first)
         expect(page.locator("#scheme-pick option")).to_have_count(2)
         _menu(page)
-        page.select_option("#scheme-pick", NAME)
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option(NAME)
+        on_tab(page, "#load-scheme").click()
         stale = _wait_held(page, held)
         _menu(page)
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
         expect(page.locator("#previous-pick option")).to_have_count(1)
         expect(page.locator("#previous-pick option")).to_have_attribute("value", "s-ghost-b")

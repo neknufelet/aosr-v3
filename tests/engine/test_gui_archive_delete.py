@@ -56,7 +56,7 @@ def test_delete_package_preserves_every_other_byte(tmp_path: Path, pair: tuple[S
         before = {p: data for p, data in _tree(tmp_path).items() if not (tmp_path / p).is_relative_to(folder)}
         response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
         assert response.status_code == 200, response.text
-        assert "已永久刪除封存的" in response.json()["message"]
+        assert "已永久刪除刪掉的" in response.json()["message"]
         assert not folder.exists()
         assert _tree(tmp_path) == before
         assert {row["package_id"] for row in client.get("/api/archive").json()["packages"]} == {other.name}
@@ -82,7 +82,7 @@ def test_invalid_delete_ids_touch_nothing(tmp_path: Path, identity: str, kind: s
         before = _tree(tmp_path)
         response = client.post(f"/api/archive/{kind}{identity}/delete", json={})
         assert response.status_code == 404
-        assert response.json()["error"] == ("封存包找不到" if kind else "封存的結果找不到")
+        assert response.json()["error"] == ("刪掉的方案找不到" if kind else "刪掉的結果找不到")
         assert _tree(tmp_path) == before
 
 
@@ -172,11 +172,11 @@ def test_legacy_delete_four_members_and_missing(tmp_path: Path, pair: tuple[Sche
                   if not any(p == r or r in p.parents for r in relatives)}
         response = client.post(f"/api/archive/{run_id}/delete", json={})
         assert response.status_code == 200, response.text
-        assert "舊的單筆封存" in response.json()["message"]
+        assert "已永久刪除舊的單筆「" in response.json()["message"]
         assert _tree(tmp_path) == before
         assert not (tmp_path / "archive" / "runs" / run_id).exists()
         response = client.post(f"/api/archive/{run_id}/delete", json={})
-        assert response.status_code == 404 and response.json()["error"] == "封存的結果找不到"
+        assert response.status_code == 404 and response.json()["error"] == "刪掉的結果找不到"
 
 
 def test_preview_and_clear_only_confirmed_ids(tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
@@ -351,7 +351,7 @@ def test_invalid_direct_delete_ids(tmp_path: Path, identity: str, legacy: bool) 
     deletion = ArchiveDelete(SchemeArchive(JobManager(tmp_path, (), "a" * 40, tmp_path / "unused")))
     (tmp_path / "keep").write_bytes(b"keep")
     before = _tree(tmp_path)
-    with pytest.raises(FileNotFoundError, match="封存的結果找不到" if legacy else "封存包找不到"):
+    with pytest.raises(FileNotFoundError, match="刪掉的結果找不到" if legacy else "刪掉的方案找不到"):
         deletion.result(identity, []) if legacy else deletion.package(identity)
     assert _tree(tmp_path) == before
 
@@ -576,7 +576,7 @@ def test_errno_missing_package_reports_already_gone(
         before = _tree(tmp_path)
         monkeypatch.setattr(Path, "read_bytes", gone)
         response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
-        assert response.status_code == 404 and response.json()["error"] == "封存項目已經不在"
+        assert response.status_code == 404 and response.json()["error"] == "這一項已經不在"
         monkeypatch.undo()
         assert _tree(tmp_path) == before
 
@@ -627,7 +627,7 @@ def test_invalid_legacy_id_with_decoys_deletes_nothing(
     decoy.write_bytes(b"{}")
     deletion = ArchiveDelete(SchemeArchive(JobManager(tmp_path, (), "a" * 40, tmp_path / "unused")))
     before = _tree(tmp_path)
-    with pytest.raises(FileNotFoundError, match="封存的結果找不到"):
+    with pytest.raises(FileNotFoundError, match="刪掉的結果找不到"):
         deletion.result(identity, [])
     assert _tree(tmp_path) == before
 
@@ -697,7 +697,7 @@ def test_clear_skipped_reason_is_plain_chinese(
             response = client.post("/api/archive/clear",
                                    json={"package_ids": preview["package_ids"], "run_ids": preview["run_ids"]})
         assert response.status_code == 200, response.text
-        assert response.json()["skipped"] == [{"kind": "package", "id": folder.name, "reason": "封存項目已經不在"}]
+        assert response.json()["skipped"] == [{"kind": "package", "id": folder.name, "reason": "這一項已經不在"}]
         assert _tree(tmp_path) == before
 
 

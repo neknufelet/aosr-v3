@@ -111,6 +111,39 @@ def _solve_dense_geometric_report_lane(
 
 
 
+def solve_dense_report_lanes(
+    *,
+    source_model: SourceModelSpec,
+    room: Room,
+    sources: Mapping[str, Point],
+    receivers: Mapping[str, Point],
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
+    rho_c_pa_s_per_m: float,
+    sound_speed_m_s: float,
+    reflection_order_k: int,
+    furniture_inputs: FurnitureLaneInputs | None,
+    materials_by_wall: Mapping[Wall, SurfaceMaterial],
+    density_kg_m3: float | None,
+    notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]],
+    surface_zones_by_wall: ZonesByWall | None = None,
+) -> dict[tuple[str, str], GeometricEarlyResult]:
+    """0.5 Hz 密軸早期路：一間房全部聲源×座位一次建常數、一次求值（:func:`solve_dense_early_lanes`，老闆 12-04）。
+
+    逐組那一支 :func:`_solve_dense_geometric_report_lane` 留給單組考卷與對照；報表一律走這一支。
+    構造牆的說明併進 ``notes_by_wall``（全部組實際打到的角一起求一次）。
+    陣列核心要 JAX：求解時才載入，物理那一層載入時不帶 JAX（行程的 JAX 設定要在第一次載入前寫好）。"""
+    from aosr.physics.geometric_early_dense import solve_dense_early_lanes
+
+    reflection = lane_reflection_sources(materials_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ,
+        rho_c_pa_s_per_m=rho_c_pa_s_per_m, sound_speed_m_s=sound_speed_m_s, density_kg_m3=density_kg_m3,
+        notes_by_wall=notes_by_wall, surface_zones_by_wall=surface_zones_by_wall, room=room)
+    return solve_dense_early_lanes(
+        source_model=source_model, room=room, sources=sources, receivers=receivers,
+        sound_speed_m_s=sound_speed_m_s, rho_c_pa_s_per_m=rho_c_pa_s_per_m, reflection_sources=reflection,
+        scattering_by_wall=_scattering_by_name(scattering_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ),
+        reflection_order_k=reflection_order_k, furniture=furniture_inputs)
+
+
 def _solve_both_geometric_report_lanes(
     *,
     source_model: SourceModelSpec,
@@ -130,6 +163,7 @@ def _solve_both_geometric_report_lanes(
     density_kg_m3: float | None = None,
     notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]] | None = None,
     surface_zones_by_wall: ZonesByWall | None = None,
+    dense_early: GeometricEarlyResult | None = None,
 ) -> tuple[GeometricLaneResult, GeometricEarlyResult]:
     """細軸幾何路與 0.5 Hz 密軸早期路各解一次，回傳兩者。
 
@@ -152,6 +186,8 @@ def _solve_both_geometric_report_lanes(
         furniture=furniture, contact_rel=contact_rel,
         furniture_inputs=None if furniture_inputs is None else furniture_inputs.fine,
     )
+    if dense_early is not None:
+        return geometric, dense_early
     dense_early = _solve_dense_geometric_report_lane(
         source_model=source_model,
         room=room,

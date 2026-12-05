@@ -27,6 +27,11 @@ id = "gradient"
 name = "第三階段搜尋（牆面材料）"
 path = "/gradient"
 
+[[page]]
+id = "compute"
+name = "計算裝置（整個網頁一個設定）"
+path = "/params"
+
 # ---- 方案輸入頁：牆上切區 ----
 
 [[param]]
@@ -81,18 +86,6 @@ default = 2.9
 min = 0
 min_open = true
 blurb = "按鈕旁邊「約幾小時」用的：10-23 那一場實跑 120 題花了 5 小時 49 分（同時算 6 題）；房間越大越慢，只是估。"
-
-[[param]]
-key = "room_search.wall_rho_c_multiple"
-page = "input"
-field = "room-search"
-name = "第一階段六面牆的阻抗"
-unit = "ρc"
-kind = "number"
-default = 30.0
-min = 0
-min_open = true
-blurb = "第一階段只比房型：六面一律同一個頻率無關阻抗（空氣特性阻抗 ρc 的幾倍）；01 選的初始材質到第二、三階段才用（老闆 11-30 選的）。"
 
 [[param]]
 key = "room_search.convergence_run"
@@ -355,3 +348,17 @@ min_open = true
 max = 1
 max_open = true
 blurb = "替身誤差小到這個值就停止加點；非長方形房間沒填時改用設定檔另一格更嚴的預設。"
+
+# ---- 計算裝置（#1639，老闆 12-04：預設顯卡；顯卡不能用就報錯；選處理器要多核心） ----
+# 這一格是預設；「所有參數」頁上可以改成處理器，改了存在資料夾的 fem_device.json，整個網頁一個設定。
+
+[[param]]
+key = "fem.device"
+page = "compute"
+field = "fem-device"
+name = "低頻有限元素用哪個算"
+unit = ""
+kind = "choice"
+default = "gpu"
+choices = [{ value = "gpu", label = "顯卡" }, { value = "cpu", label = "處理器" }]
+blurb = "算這間房、搜房型、找擺位、自訂房間的低頻都照這一格；顯卡不能用時會報錯，不會自己換處理器。"

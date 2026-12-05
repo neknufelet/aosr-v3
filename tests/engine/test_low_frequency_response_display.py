@@ -178,6 +178,27 @@ def test_worst_channel_names_the_right_speaker_when_it_is_worse(saved: SchemeRes
     assert_details(row.note, low_frequency(changed))
 
 
+def test_each_speaker_has_its_own_numbers_on_the_result_page(saved: SchemeResult) -> None:
+    """抓結果頁低頻那一格切左右喇叭時兩個數仍是兩聲道平均（逐塊審主線第四步 Astra 高 4a-04）：每支喇叭帶自己那一支的
+    起伏與座位差異（照聲道角色），左右造得不一樣印出來也不一樣；平均那一格照舊。答案直接讀每支喇叭自己的評估。"""
+    from aosr.gui.result_summary import build_summary
+    ripple = 3.0 * np.sin(np.arange(len(ZEROS)))
+    changed = measured(saved, speaker(ZEROS, {name: ZEROS + 1.0 for name in DIRECTIONS}, speaker_id="left"),
+                       speaker(ripple, {name: ripple + 6.0 for name in DIRECTIONS}, speaker_id="right"))
+    payload = low_frequency(changed).payload
+    assert isinstance(payload, LowFrequencyResponsePayload)
+    own = {item.speaker_id: item.payload for item in payload.evaluation.speakers}
+    assert all(value is not None for value in own.values()) and set(own) == {"left", "right"}
+    roles = {channel.speaker_id: channel.role for channel in changed.scheme.channel_group.channels}
+    view = build_result_view(changed, quality_targets_path=TARGETS)
+    _, low, seats, _, _ = build_summary(changed, view, load_quality_targets(TARGETS)).figures
+    assert low.channels == {roles[key]: f"{value.own_line_ripple_rms_db:.1f} dB" for key, value in own.items() if value}
+    assert seats.channels == {roles[key]: f"{value.seat_robustness_rms_db:.1f} dB" for key, value in own.items() if value}
+    assert len(set(low.channels.values())) == len(set(seats.channels.values())) == 2
+    script = (Path(__file__).parents[2] / "src/aosr/gui/static/result_summary.js").read_text(encoding="utf-8")
+    assert "figure.channels?.[first.role] ?? figure.value_text" in script
+
+
 @pytest.mark.parametrize("reason,chinese", [
     (ReasonCode.MISSING_DECLARED_POINT, "低頻軸缺少有限元素點"),
     (ReasonCode.INSUFFICIENT_POINTS, "低頻資料點不足"),
@@ -220,9 +241,12 @@ def test_cli_single_and_compare_details(saved: SchemeResult, capsys: pytest.Capt
 
 
 def test_comparison_uses_same_rule_for_low_frequency_costs_and_split_tables(saved: SchemeResult) -> None:
-    other = measured(_renamed(saved, "other"), speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}))
+    # 兩份都用同一條 48 點軸、同兩支喇叭量（存檔那一份是 24 點軸：量法不同就分表，見下面最後一段；第六步 6-01）。
+    flat = measured(saved, *(speaker(ZEROS, speaker_id=side) for side in ("left", "right")))
+    other = measured(_renamed(saved, "other"),
+                     *(speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}, speaker_id=side) for side in ("left", "right")))
     changed = low_frequency(other)
-    for pair, better in (((saved, other), "a"), ((other, saved), "b")):
+    for pair, better in (((flat, other), "a"), ((other, flat), "b")):
         view = _view(pair)
         row = next(item for item in view.categories if item.category == LF.value)
         assert row.better == better
@@ -235,7 +259,12 @@ def test_comparison_uses_same_rule_for_low_frequency_costs_and_split_tables(save
     versioned = changed.model_copy(update={"evaluator_version": changed.evaluator_version + ".other"})
     split = other.model_copy(update={"candidate": other.candidate.model_copy(update={"evaluations": tuple(
         versioned if item.category is LF else item for item in other.candidate.evaluations)})})
-    view = _view((saved, split))
+    view = _view((flat, split))
+    row = next(item for item in view.categories if item.category == LF.value)
+    assert not view.table.same_table
+    assert not row.better and "評分條件不同" in row.comparison_text
+    # 每八度 24 點（存檔那一份）對 48 點：量法不同，不准直接比（修前同一把尺，6-01）。
+    view = _view((saved, other))
     row = next(item for item in view.categories if item.category == LF.value)
     assert not view.table.same_table
     assert not row.better and "評分條件不同" in row.comparison_text

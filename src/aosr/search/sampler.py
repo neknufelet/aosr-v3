@@ -1,7 +1,9 @@
 """Optuna（取樣函式庫）的 TPE（模型取樣）批次要題與回報轉接。
 
-不報 FAIL（失敗）：TPE 不學這些試算，也不把它們算進亂抽期。
+有分數、不合法、排名三區都不報 FAIL（失敗）：TPE 不學 FAIL 的試算，也不把它們算進亂抽期。
 PRUNED 原意是「提早停掉」，這裡借用來回報沒有分數的候選，完全不報值。
+唯一報 FAIL 的是單題超時（#1646，老闆 12-04「標示說這張超時，然後就跳過就好了」）：超時說的是機器忙或房間大，
+不是聲學好壞，取樣器不該因此避開那一區，所以刻意不讓它學。
 原因代碼與排名區要由帳本記錄；不能只看 Optuna 的狀態欄判斷排除原因。
 
 限制分 geometry（幾何）與 ranking（排名）兩維：不合法擺法填真實、有限、正的
@@ -64,7 +66,12 @@ class Excluded:
     zone: RankingZone
 
 
-Outcome: TypeAlias = Scored | Illegal | Excluded
+@dataclass(frozen=True)
+class TimedOut:
+    """單題超過搜尋成本上限、被停掉的候選（#1646）：沒有分數、不列入排名，回報給取樣器時標失敗。"""
+
+
+Outcome: TypeAlias = Scored | Illegal | Excluded | TimedOut
 
 
 @dataclass(frozen=True)
@@ -175,11 +182,16 @@ class SamplerAdapter:
         if missing or extra:
             raise ValueError(f"outcome keys mismatch: missing={sorted(missing)}, extra={sorted(extra)}")
         for outcome in outcomes.values():
-            if not isinstance(outcome, (Scored, Illegal, Excluded)):
+            if not isinstance(outcome, (Scored, Illegal, Excluded, TimedOut)):
                 raise TypeError(f"unsupported outcome type: {type(outcome).__name__}")
         for number in sorted(self._outstanding):
             trial = self._outstanding[number]
             outcome = outcomes[number]
+            if isinstance(outcome, TimedOut):
+                # 超時不是聲學好壞：標失敗，TPE 不學這一題（不往那一區靠、也不避開），也不填限制值。
+                self._study.tell(trial, state=TrialState.FAIL)
+                self._trials_told += 1
+                continue
             trial.set_constraint("geometry", outcome.violation if isinstance(outcome, Illegal) else 0.0)
             trial.set_constraint("ranking", 1.0 if isinstance(outcome, Excluded) else 0.0)
             if isinstance(outcome, Scored):

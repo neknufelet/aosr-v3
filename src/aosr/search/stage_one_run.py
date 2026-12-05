@@ -12,15 +12,17 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import (
     StageOneComparisonIdentity, StageOneResult, load_stage_one_result, stage_one_comparison_identity,
 )
+from aosr.reporting.stage_one_walls import refit_walls
 from aosr.search.sampler import RankingZone
 from aosr.search import constraints, layout, ledger
 from aosr.search.run import (
     CandidateJob, ComputedCandidate, IdentityChanged, IdentityProbe, SearchStatus, _Runner, _adapter,
     _has_candidate_rows, _resume_inputs,
 )
-from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Scored
-from aosr.search.stage_one_worker import CandidateTimeLimit, StageOneComputed, StageOneComputeFunction, check_stage_one_result
-from aosr.search.stage_one_time_limit import save_time_limit, time_limit_message
+from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Scored, TimedOut
+from aosr.search.stage_one_worker import (
+    StageOneComputed, StageOneComputeFunction, StageOneTimedOut, check_stage_one_result,
+)
 from aosr.search.store import SearchStore, candidate_name, check_search_axis
 from aosr.search.timings import WallClock
 
@@ -65,7 +67,8 @@ class _StageOneRunner(_Runner):
 
     def restore_missing_comparison(self) -> None:
         for row in sorted(ledger.read_for(self.store).rows, key=lambda item: item.trial_number):
-            if row.outcome != "illegal":
+            # 不合法與超時都沒有結果檔：跳過，從第一個真的算完的題重推（審查 #1646 高 4）。
+            if row.outcome not in ("illegal", "timed_out"):
                 result = self._read_comparison(row.trial_number, label=f"重推比較身分時讀到的試算 {row.trial_number}")
                 self.comparison = stage_one_comparison_identity(result)
                 self.status = self.status.model_copy(update={"comparison_trial": row.trial_number})
@@ -82,17 +85,22 @@ class _StageOneRunner(_Runner):
                 continue
             params = layout.params_from_unit(proposal.params, self.store.settings.layout, project=self.store.project)
             project = self.store.project
+            short = 0.0
             if self.store.settings.layout.room_range is None:
                 meters[number] = layout.params_to_meters(params)
             else:
                 chosen = self.store.settings.layout
                 room = layout.room_from_unit(proposal.params, chosen, project)
                 plan = layout.plan_from_unit(proposal.params, chosen, project)
-                project = layout.project_in(project, room, plan, replace_plan=True)
+                # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質（老闆 12-04：第一階段用自己的牆）；
+                # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
+                project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True), project)
                 meters[number] = layout.params_to_meters(params, room, plan=plan,
                                                          plan_recorded=chosen.room_range is not None and chosen.room_range.plan is not None)
             placement = layout.place(project, self.store.settings.layout, params)
             violations = constraints.check(project, self.store.settings.layout, placement, shell_clearance=False)
+            if short > 0:
+                violations = (*violations, constraints.Violation(constraints.Reason.OPENINGS_DO_NOT_FIT, short))
             if violations:
                 outcomes[number] = constraints.to_illegal(violations)
             else:
@@ -121,6 +129,17 @@ class _StageOneRunner(_Runner):
         assert score.screening_total is not None
         return Scored(score.screening_total)
 
+    def _settled(self, result: StageOneComputed | StageOneTimedOut,
+                 expected: CandidateJob) -> tuple[Outcome, float, str | None]:
+        """交回的一題 → (取樣器回報, 帳本秒數, 候選檔)；超時的沒有分數與候選檔，秒數照記。"""
+        if isinstance(result, StageOneTimedOut):
+            if result.job != expected:
+                raise ValueError("計算交回的工作跟要算的方案不同")
+            return TimedOut(), result.seconds, None
+        number = expected.trial_number
+        assert number is not None
+        return self._accept(result, expected), result.seconds, candidate_name(number)
+
     def batch(self, index: int, proposals: Sequence[Proposal], saved: Sequence[ledger.LedgerRow]) -> None:
         self.batch_index = index
         outcomes, jobs, meters = self._prepare(proposals, saved)
@@ -131,8 +150,9 @@ class _StageOneRunner(_Runner):
             if not unpinned and number not in reused:
                 self.record(index, by_number[number], meters[number], outcome, 0., None)
         pending = dict(jobs)
-        completed: dict[int, StageOneComputed] = {}
+        completed: dict[int, StageOneComputed | StageOneTimedOut] = {}
         assert self.stage_compute is not None
+        # 一題交回就落帳一列（逐題串著讀，不先收齊）：中途被砍時已交回的照樣留得住。
         for result in self.stage_compute(tuple(jobs.values()), self.store.settings.max_workers) if jobs else ():
             returned = result.job.trial_number
             if returned is None or returned not in pending:
@@ -142,17 +162,16 @@ class _StageOneRunner(_Runner):
             if unpinned:
                 completed[number] = result
             else:
-                outcome = self._accept(result, jobs[number])
-                self.record(index, by_number[number], meters[number], outcome, result.seconds, candidate_name(number))
+                outcome, seconds, result_file = self._settled(result, jobs[number])
+                self.record(index, by_number[number], meters[number], outcome, seconds, result_file)
                 outcomes[number] = outcome
         if pending:
             raise ValueError("計算沒有交回整批候選")
         if unpinned:
             for number in sorted(by_number.keys() - reused):
                 if number in completed:
-                    result = completed[number]
-                    outcomes[number] = self._accept(result, jobs[number])
-                    self.record(index, by_number[number], meters[number], outcomes[number], result.seconds, candidate_name(number))
+                    outcomes[number], seconds, result_file = self._settled(completed[number], jobs[number])
+                    self.record(index, by_number[number], meters[number], outcomes[number], seconds, result_file)
                 else:
                     self.record(index, by_number[number], meters[number], outcomes[number], 0., None)
         self.adapter.tell_batch(outcomes)
@@ -175,11 +194,6 @@ def _execute(runner: _StageOneRunner, recorded: ledger.LedgerRead | None = None)
         runner.baseline(resume=recorded is not None)
         index, partial = (0, ()) if recorded is None else runner.replay(recorded)
         return runner.loop(index, partial)
-    except CandidateTimeLimit as error:
-        record = error.record.model_copy(update={"batch": runner.batch_index})
-        save_time_limit(runner.store, record)
-        runner.refresh()
-        return runner.save(state="paused_time_limit", message=time_limit_message(record))
     except (IdentityChanged, ReplayMismatch) as error:
         runner.refresh()
         return runner.save(state="interrupted", message=f"搜尋中斷：{error}")

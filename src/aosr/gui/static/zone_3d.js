@@ -136,7 +136,7 @@ function view(data) {
   bar.className = "zv-3d-bar";
   const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group", "aria-label": "3D 房間：點一塊選它"});
   const redraw = () => draw(picture, data);
-  // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。六面展開圖在右欄。
+  // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。展開圖在右欄頂上那一排方格。
   bar.append(
     button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
     button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"));

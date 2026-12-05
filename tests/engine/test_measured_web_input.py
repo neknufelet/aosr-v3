@@ -106,8 +106,8 @@ def test_mainline_existing_forms_and_preview_values_are_unchanged() -> None:
         assert isinstance(names, dict) and names['x0'] == '前牆'
         # #1265 再多一個欄位（輸入頁右卡四句與姿勢，字的答案在 test_gui_room_facts）；原有每一個欄位照舊逐值比。
         facts = preview.pop('room_facts')
-        # 12-03 再多一句 mode（01 模式那一排底下，答案在 test_gui_room_facts）。
-        assert isinstance(facts, dict) and set(facts) == {'room', 'speakers', 'primary', 'furniture', 'posture', 'mode'}
+        # 12-03 再多一句 mode（01 模式那一排底下，答案在 test_gui_room_facts）；12-05 再多一格 front_wall（自訂模式的範圍框）。
+        assert isinstance(facts, dict) and set(facts) == {'room', 'speakers', 'primary', 'furniture', 'posture', 'mode', 'front_wall'}
         assert preview == control['previews'][name]
 
 

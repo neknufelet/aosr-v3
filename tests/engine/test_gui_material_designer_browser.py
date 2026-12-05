@@ -384,7 +384,8 @@ def test_readonly_header(tmp_path: Path, browser: Browser, provenance: str, word
     with _designer(tmp_path, browser) as (page, base):
         product = construction(id="linen", product=True, provenance=provenance, source="自編織物紀錄")
         assert page.request.put(f"{base}/api/materials/linen", data=product).ok
-        with page.expect_request("**/api/material-curve") as preview:
+        # 只認這一筆的預覽：開設計器那一頁（新構造、出處「模型」）防抖 0.5 秒的預覽可能這時才送（#1673 雲端 'model' != 'measured'）。
+        with page.expect_request(lambda r: r.url.endswith("/api/material-curve") and (r.post_data_json or {}).get("id") == "linen") as preview:
             page.goto(f"{base}/materials/designer?id=linen")
         body = preview.value.post_data_json
         assert isinstance(body, dict) and body["provenance"] == provenance

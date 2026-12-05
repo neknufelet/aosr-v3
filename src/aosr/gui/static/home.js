@@ -6,10 +6,11 @@ function homeElement(tag, text = "", className = "") {
   if (className) node.className = className;
   return node;
 }
-// 每讀一次加一：晚到的舊回覆不蓋掉新的（開頁時這一支與結果清單各叫一次）。讀不到只是選單少那一句白話，
-// 方案名字、存的時間、算過沒照樣列，不另外講。
-let homeSeq = 0;
-async function refreshHome() {
+// 每讀一次加一：晚到的舊回覆不蓋掉新的。讀不到只是選單少那一句白話，方案名字、存的時間、算過沒照樣列，不另外講。
+// 那一句只在選單裡看得到，所以只有開頁讀一次、之後只在選單打開時讀（老闆 12-04「網頁鈍鈍的」：修前每次自動存檔
+// 讀兩次 /api/home，一次要半秒）：存檔、算完只把它記成舊的（homeStale），打開選單時再讀、讀到就地補上那一句。
+let homeSeq = 0, homeStale = true;
+async function fetchHome() {
   const mine = ++homeSeq;
   let data;
   try {
@@ -18,10 +19,17 @@ async function refreshHome() {
     data = await reply.json();
   } catch { return; }
   if (mine !== homeSeq) return;
+  homeStale = false;
   schemeSummaries = new Map(data.schemes.map(item => [item.name, item.text]));
-  if ($("scheme-menu").hidden) drawSchemeMenu();
+  if ($("scheme-menu").hidden) drawSchemeMenu(); else fillSchemeSummaries();
 }
-window.addEventListener("DOMContentLoaded", refreshHome);
+// 存檔、另存、從範本開新的、算完之後叫：選單開著就馬上讀，收著就等下次打開。
+function refreshHome() {
+  homeStale = true;
+  homeSeq += 1;  // 還在路上的那一次是存檔前的，回來不准把「舊了」記號清掉（Fable 審 #1631 低）
+  if (!$("scheme-menu").hidden) return fetchHome();
+}
+window.addEventListener("DOMContentLoaded", fetchHome);
 
 // 輸入頁兩條操作列。存檔與計算仍走 app.js 共用的鎖；狀態用同一份表單的改動記號。
 let schemeNames = [], savedTimes = {}, schemeSummaries = new Map(), finishedNames = new Set();
@@ -55,10 +63,18 @@ function toggleMenu() {
   $("scheme-menu").hidden = false;
   $("scheme-menu-button").setAttribute("aria-expanded", "true");
   menuItems()[0]?.focus();
+  if (homeStale) fetchHome();
 }
 // 存著的方案新到舊（照存檔時間）：選單「最近的方案」那幾列、開頁先開哪一份（app.js 的 openStartScheme）都用這一份排序。
 function schemesNewestFirst() {
   return [...schemeNames].sort((a, b) => (savedTimes[b] || 0) - (savedTimes[a] || 0));
+}
+// 選單開著時讀到那一句：只換每一列底下那一行字，不重畫（重畫會把焦點從正在選的那一列拿走）。
+function fillSchemeSummaries() {
+  for (const row of $("home-schemes").querySelectorAll("[data-scheme]")) {
+    const line = row.querySelector(".home-summary");
+    if (line) line.textContent = schemeSummaries.get(row.dataset.scheme) ?? "";
+  }
 }
 function drawSchemeMenu() {
   const rows = $("home-schemes");
@@ -74,7 +90,7 @@ function drawSchemeMenu() {
     const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
     const status = runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過";
     open.append(homeElement("b", name), homeElement("small", (name === openedId ? "現在開著；" : "") + when + status));
-    if (schemeSummaries.get(name)) open.append(homeElement("small", schemeSummaries.get(name)));
+    open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
     open.setAttribute("aria-label", name);
     open.setAttribute("aria-current", String(name === openedId));
     open.onclick = () => action(async () => {
@@ -93,8 +109,16 @@ function drawSchemeMenu() {
 function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
 // 實測阻抗表草稿（measured.js）：還沒按套用、不在方案裡，自動存檔存不到；有貼表或填了量測條件就算沒存的改動，離開前要問
 // （逐塊審主線第二步「構造與實測輸入」高 2-07：修前打開別份方案不問，開好就把每一面的草稿清掉）。
+// 只改了底構造（選了一筆、改層、改厚度）也算（逐塊審主線第五步 H6）；打開沒動的草稿不算。
 function measuredDraftsPending() {
-  return Object.values(measuredDrafts).some(draft => draft.paste.trim() || draft.source_and_conditions.trim());
+  return Object.values(measuredDrafts).some(draft => draft.paste.trim() || draft.source_and_conditions.trim()
+    || (draft.started !== undefined && JSON.stringify(draft.base_assembly) !== draft.started));
+}
+// 03 右欄還沒按「套用」的改動（zone_overview.js 的 hasPendingDraft）：不在方案裡、自動存檔存不到，換方案或離頁就不見
+// （逐塊審主線第五步 H4）。跟實測草稿同一條擋法。
+function draftsPending() { return measuredDraftsPending() || Boolean(window.zoneDraftPending?.()); }
+function draftWords() {
+  return measuredDraftsPending() ? "實測阻抗表草稿還沒按「套用」，離開就不見了" : "「這間房貼什麼」右欄的改動還沒按「套用」，離開就不見了";
 }
 // 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
 // 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。
@@ -105,10 +129,9 @@ async function canLeaveForm() {
   if (inputBusy) return true;
   await window.flushAutosave();
   // 等存檔的時候別的動作拿了鎖：照鎖頁那條路走（呼叫的人看 inputBusy 講被擋那一句），不問。
-  if ((!formHasEdits() && !measuredDraftsPending()) || inputBusy) return true;
+  if ((!formHasEdits() && !draftsPending()) || inputBusy) return true;
   const dialog = $("leave-edits");
-  $("leave-note").textContent = (formHasEdits() && window.autosaveStuck()) || (formHasEdits() ? "改的還沒存好"
-    : "實測阻抗表草稿還沒按「套用」，離開就不見了");
+  $("leave-note").textContent = (formHasEdits() && window.autosaveStuck()) || (formHasEdits() ? "改的還沒存好" : draftWords());
   dialog.returnValue = "cancel";
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener("close", resolve, {once: true}));
@@ -117,7 +140,7 @@ async function canLeaveForm() {
 function bindBars() {
   const guardLeave = event => {
     const link = event.target.closest?.("a[href]");
-    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !(formHasEdits() || measuredDraftsPending())
+    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !(formHasEdits() || draftsPending())
         || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
@@ -204,6 +227,9 @@ function openResults() {
   drawerFocus = null;
   $("results-drawer").hidden = false;
   drawResultRows();
+  // 先畫記著的那一份，再向伺服器重讀一次：別的分頁算好的新結果，換到 04 就看得到（第 1 組合併表第 34 列）。
+  // 開頁那一次還沒讀完（resultsListed 還是假）就不另讀，等它回來。
+  if (resultsListed) loadResultList().catch((error) => say(errorText(error), "notice"));
   $("results-panel").focus({preventScroll: true});
 }
 function closeResults() {

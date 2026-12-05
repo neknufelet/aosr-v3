@@ -16,6 +16,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode
 
 _LX = 6.0
@@ -65,8 +66,8 @@ def test_asymmetric_speakers_are_drawn_where_each_one_stands(browser: Browser, t
         expect(page.locator("#now-front")).to_have_value("1")
         expect(page.locator('#ss-plan polygon.now[data-drag="now-speaker"]')).to_have_count(2)
         assert page.evaluate(_CENTRES) == [pytest.approx([0.8, 1.4]), pytest.approx([1.2, 2.6])]
-        before = page.locator("#ss-plan polygon.now").first.get_attribute("points")
-        page.fill("#now-front", "1.5")
+        before = on_tab(page, "#ss-plan polygon.now").first.get_attribute("points")
+        on_tab(page, "#now-front").fill("1.5")
         page.wait_for_function("old => document.querySelector('#ss-plan polygon.now')?.getAttribute('points') !== old", arg=before)
         assert page.evaluate(_CENTRES) == [pytest.approx([1.3, 1.4]), pytest.approx([1.7, 2.6])]
         _clean(page, watched.page_errors + watched.console_errors)
@@ -88,7 +89,7 @@ def test_asymmetric_speakers_are_drawn_on_the_side_each_one_stands(browser: Brow
         page = watched.page
         expect(page.locator("#now-front")).to_have_value("1")
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.select_option("#front-wall", wall)
+        on_tab(page, "#front-wall").select_option(wall)
         expect(page.locator("#now-front")).to_have_value("5" if wall == "xL" else "1")
         expect(page.locator('#ss-plan polygon.now[data-drag="now-speaker"]')).to_have_count(2)
         page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")

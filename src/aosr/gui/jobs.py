@@ -15,7 +15,7 @@ from pathlib import Path
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
 from aosr.gui.result_views import views_file
-from aosr.runtime import child_process_env
+from aosr.runtime import FemCompute, child_process_env
 
 
 REFERENCE_SECONDS = 360
@@ -98,8 +98,10 @@ class JobManager:
     def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str,
                  capabilities: Path, *, reference_seconds: int = REFERENCE_SECONDS,
                  reference_label: str = "", result_url_template: str = "/results/{run_id}",
-                 save_views: bool = False) -> None:
+                 save_views: bool = False, fem: Callable[[], FemCompute] | None = None) -> None:
         self.data_dir = data_dir
+        # 低頻有限元素用哪個裝置（#1639）：每次開計算現讀網頁那一個設定，交給子行程；不給的管理員（高頻那支）不寫。
+        self.fem = fem
         # 只有方案一般計算那條入口收 --views-out（結果頁資料）；模態、自訂房間的入口不收，給了就退出碼 2。
         self.save_views = save_views
         self.runner = runner
@@ -231,8 +233,8 @@ class JobManager:
         command += extra_args
         # 執行緒與數值庫開關不繼承：MKL_CBWR 會改末位數字。三個數值函式庫執行緒變數一律給 1
         # （#577）：晚期混響的線性方程解會隨執行緒數差最後一位，網頁、考卷與搜尋的工作行程
-        # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；計算入口另固定 PARDISO 單緒。
-        child_env = child_process_env(threads=1)
+        # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；低頻有限元素的裝置與核心數另由 fem 交給子行程（#1639）。
+        child_env = child_process_env(threads=1, fem=None if self.fem is None else self.fem())
         child_env[RUN_ID_ENV] = run_id
         with stderr_path.open("wb") as stderr:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
@@ -240,19 +242,34 @@ class JobManager:
                                        cwd=Path(__file__).resolve().parents[3])
         self.processes[run_id] = process
         self.process_schemes[run_id] = scheme_label
-        stat = _proc_stat(process.pid)
-        if stat is None:
-            raise RuntimeError("無法確認計算行程身分")
-        state: dict[str, object] = {
-            "run_id": run_id, "scheme_id": scheme_label,
-            "status": "running", "started_at": time.time(),
-            "pid": process.pid, "exit_code": None, "result_path": str(result_path),
-            "stderr_path": str(stderr_path),
-            "proc_start_ticks": stat[2], "boot_id": BOOT_ID_PATH.read_text().strip(),
-        }
-        state.update(job_fields or {})
-        self._write(run_id, state)
+        try:
+            stat = _proc_stat(process.pid)
+            if stat is None:
+                raise RuntimeError("無法確認計算行程身分")
+            state: dict[str, object] = {
+                "run_id": run_id, "scheme_id": scheme_label,
+                "status": "running", "started_at": time.time(),
+                "pid": process.pid, "exit_code": None, "result_path": str(result_path),
+                "stderr_path": str(stderr_path),
+                "proc_start_ticks": stat[2], "boot_id": BOOT_ID_PATH.read_text().strip(),
+            }
+            state.update(job_fields or {})
+            self._write(run_id, state)
+        except BaseException:
+            # 第一筆狀態寫不進去（磁碟滿）：清單上不會有這一筆、找不到停止，把手卻一直擋封存；開了的行程收回來（第 1 組 2-21）。
+            self._take_back(run_id, process)
+            raise
         return self.get(run_id)
+
+    def _take_back(self, run_id: str, process: subprocess.Popen[bytes]) -> None:
+        """剛開、還沒登記成功的計算行程：整組砍掉、等它結束，記憶體裡的把手一起拿掉。"""
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        self.processes.pop(run_id, None)
+        self.process_schemes.pop(run_id, None)
 
     def get(self, run_id: str) -> dict[str, object]:
         with self._lock:
@@ -328,17 +345,20 @@ class JobManager:
             self._move_result(run_id, self.data_dir / "archive", self.data_dir)
 
     def _move_result(self, run_id: str, source: Path, target: Path) -> None:
-        """呼叫端持有鎖；先查所有目的位置，搬動失敗就反向復原。"""
+        """呼叫端持有鎖；先查所有目的位置，搬動失敗就反向復原。
+
+        結果檔最後搬：清單照結果檔列，搬到一半被砍時那一筆還在原處列著、不會缺了計算紀錄就當成算完；
+        再按一次時，只在目的位置、來源已經沒有的，是上一次自己搬過去的，略過不算同代號（第 1 組 2-13）。"""
         result = (Path("results") / run_id).with_suffix(".json")
-        relatives = (result, (Path("runs") / run_id).with_suffix(".json"),
-                     (Path("runs") / run_id).with_suffix(".stderr"), Path("runs") / run_id)
+        relatives = ((Path("runs") / run_id).with_suffix(".json"), (Path("runs") / run_id).with_suffix(".stderr"),
+                     Path("runs") / run_id, result)
         if not (source / result).is_file():
             raise FileNotFoundError("封存的結果找不到" if source.name == "archive" else "結果找不到")
-        if any((target / item).exists() or (target / item).is_symlink() for item in relatives):
+        pending = [item for item in relatives if (source / item).exists() or (source / item).is_symlink()]
+        if any((target / item).exists() or (target / item).is_symlink() for item in pending):
             place = "封存區" if target.name == "archive" else "結果或計算資料夾"
             raise ResultMoveConflict(f"{place}已經有同代號，沒有搬動任何檔案")
-        self._move_files([(source / item, target / item) for item in relatives
-                          if (source / item).exists() or (source / item).is_symlink()])
+        self._move_files([(source / item, target / item) for item in pending])
 
     def _move_files(self, paths: list[tuple[Path, Path]], finish: Callable[[], object] | None = None) -> None:
         """單筆與整包共用一次交易；清單更新也算在交易裡。呼叫端持鎖且先查過所有目的位置。"""

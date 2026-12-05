@@ -22,7 +22,7 @@ from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics import three_lane_report as report
 from aosr.physics.crossover import CrossoverWeights, crossover_weights
 from aosr.physics.air_absorption import air_adjusted_absorption, room_air_absorption_fraction
-from aosr.physics.geometric_lane import solve_geometric_late_energy
+from aosr.physics.geometric_lane import GeometricEarlyResult, solve_geometric_late_energy
 from aosr.physics.furniture_paths import direct_path_blockers
 from aosr.physics.furniture_scene import (
     FurnitureReportInputs, furniture_report_inputs, furniture_absorption_area_m2, furniture_adjusted_absorption,
@@ -163,11 +163,29 @@ def _prepare_late_family(
     return surfaces, t60, f_s_hz, late, decay
 
 
+def _dense_early(
+    shared: _Shared, sources: Mapping[str, Point], receivers: Mapping[str, Point],
+) -> tuple[dict[tuple[str, str], GeometricEarlyResult], dict[Wall, tuple[ConstructionNote, ...]]]:
+    """0.5 Hz 密軸早期路全部組一次求（老闆 12-04 高頻改整批算），連同構造牆說明。"""
+    notes: dict[Wall, tuple[ConstructionNote, ...]] = {}
+    dense = report_geometry.solve_dense_report_lanes(
+        source_model=shared.source_model, room=shared.room, sources=sources, receivers=receivers,
+        scattering_by_wall=shared.scattering_by_wall, rho_c_pa_s_per_m=shared.rho_c_pa_s_per_m,
+        sound_speed_m_s=shared.sound_speed_m_s, reflection_order_k=shared.reflection_order_k,
+        furniture_inputs=None if shared.furniture is None else shared.furniture.dense,
+        materials_by_wall=shared.materials_by_wall, density_kg_m3=shared.density_kg_m3, notes_by_wall=notes,
+        surface_zones_by_wall=shared.surface_zones_by_wall)
+    return dense, notes
+
+
 def _pair_report(
     shared: _Shared, source: Point, receiver: Point, fem_energy: tuple[float, ...],
+    dense_early: GeometricEarlyResult, dense_notes: Mapping[Wall, tuple[ConstructionNote, ...]],
 ) -> report.ThreeLaneReport:
-    """每一對只求兩軸鏡像法，並以同一段接合、組表程式產生報表。"""
+    """每一對只求細軸鏡像法（密軸早期路已整批求好），並以同一段接合、組表程式產生報表。"""
     notes = dict(shared.construction_notes)
+    for wall, items in dense_notes.items():
+        merge_construction_notes(notes, wall, items)
     geometric, dense_early = report_geometry._solve_both_geometric_report_lanes(
         source_model=shared.source_model,
         room=shared.room, source=source, receiver=receiver,
@@ -182,6 +200,7 @@ def _pair_report(
         furniture=None if shared.furniture is None else shared.furniture.fine.absolute_furniture,
         contact_rel=None if shared.furniture is None else shared.furniture.contact_rel,
         furniture_inputs=shared.furniture,
+        dense_early=dense_early,
     )
     if len(fem_energy) != len(shared.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
@@ -308,9 +327,11 @@ def solve_reports(
             for source_name, source in sources.items()
             for receiver_name, receiver in receivers.items()
         }
+    dense, dense_notes = _dense_early(shared, sources, receivers)
     return {
         (source_name, receiver_name): _pair_report(
-            shared, source, receiver, energies[(source_name, receiver_name)]
+            shared, source, receiver, energies[(source_name, receiver_name)],
+            dense[(source_name, receiver_name)], dense_notes,
         )
         for source_name, source in sources.items()
         for receiver_name, receiver in receivers.items()

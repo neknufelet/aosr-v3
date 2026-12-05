@@ -157,5 +157,8 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
 .app .prog{position:relative;height:10px;min-width:160px;border:1.5px solid var(--ctl-line);
   background:repeating-linear-gradient(-45deg,var(--acc) 0 6px,transparent 6px 12px)}
 .app .prog:after{content:"";position:absolute;top:0;bottom:0;right:0;left:calc(var(--p,0) * 100%);background:var(--panel)}
+/* 進度條旁邊那一行字（01 搜房型、02 搜擺位頁底共用）：已算幾題 · 跑了多久 · 約剩多久 */
+.app .prog-box{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft)}
+.app .prog-box[hidden]{display:none}
 /* 禁區：45° 斜線網底 */
 .app .no-go{background:repeating-linear-gradient(45deg,rgba(243,154,140,.35) 0 2px,transparent 2px 8px)}

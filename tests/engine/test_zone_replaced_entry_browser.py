@@ -72,8 +72,9 @@ def test_changing_the_wall_on_page_one_drops_the_record(tmp_path: Path, browser:
 
 
 def test_keeping_the_wall_behind_a_backing_puts_the_replacement_back_with_its_record(tmp_path: Path, browser: Browser) -> None:
-    """之前選上去的那一塊換到背後、背後又換成另一筆，再按「保留原牆」：方案那一區放回那一塊，設計設定的背後幾格清掉、紀錄留著，
-    兩份對得上（#1109 r1-1 複查：修補版這一路回「看不出原牆」，網頁不清背後的設定）。"""
+    """之前選上去的那一塊換到背後、背後又換成另一筆，再按「保留原牆」：那一塊不是原牆、看不出原牆，這一區整區不動（方案還是背後那一筆、
+    設計設定的背後幾格與紀錄都照留，兩份對得上），說一句請選原方案（逐塊審主線第五步 agy 5B-01：修前放回那一塊、記成用初始材質，
+    深度上限與原牆基準都繞過；#1109 r1-1 複查要的「兩份對得上」照守）。"""
     replaced = {"kind": "constant_impedance", "impedance_pa_s_m": 7000.0}
     search = {"mode": "search", "allowed": ["glass_wool_48k_50mm", "none"]}
     z1 = {**search, "backing_entry": "solid_q", "backing_wall": replaced, "replaced_entry": "gone_r"}
@@ -91,7 +92,8 @@ def test_keeping_the_wall_behind_a_backing_puts_the_replacement_back_with_its_re
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
         setting, material = page.evaluate("() => [zoneSetting('yL', 'z1'), zoneList('yL').find(z => zoneKey(z) === 'z1').material]")
-        assert material == replaced
-        assert "backing_entry" not in setting and "backing_wall" not in setting, setting
-        assert setting.get("replaced_entry") == "gone_r", setting
+        assert material == SOLID["material"]
+        assert setting.get("backing_entry") == "solid_q" and setting.get("backing_wall") == replaced, setting
+        assert setting.get("mode") == "search" and setting.get("replaced_entry") == "gone_r", setting
+        assert "原方案" in page.evaluate("() => zoneNoteText"), page.evaluate("() => zoneNoteText")
         assert watched.page_errors == []

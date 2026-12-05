@@ -15,6 +15,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record, _body
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data
 
 
@@ -51,7 +52,7 @@ def test_a_previous_room_search_is_not_turned_into_a_room_search_on_02(browser: 
         two = "document.querySelector('input[name=stage][value=two]').checked"
         assert page.evaluate(two) is True
         page.locator("#previous-menu").evaluate("details => { details.open = true; }")
-        page.locator("#previous-list button").first.dispatch_event("click")  # 沒帶方案開頁時頂列的方案那一塊蓋在選單上
+        on_tab(page, "#previous-list button").first.dispatch_event("click")  # 沒帶方案開頁時頂列的方案那一塊蓋在選單上
         expect(page.locator("#previous-message")).to_contain_text("搜房型（02 只搜擺位；搜房型回 01）")
         assert page.evaluate(two) is True
         _clean(page, watched.page_errors + watched.console_errors)
@@ -113,7 +114,7 @@ def test_a_previous_cabinet_with_a_blank_centre_is_not_filled_from_the_represent
         while not held:
             page.wait_for_timeout(50)
         held.pop().continue_()
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#cabinet-height")).to_have_value("0.1")
         expect(page.locator("#cabinet-above")).to_have_value("")
         _clean(page, watched.page_errors + watched.console_errors)

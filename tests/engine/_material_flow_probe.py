@@ -132,6 +132,19 @@ def _direct(solved: report_io.SolverInputs, axis: tuple[float, ...]) -> geo.Geom
         reflection_order_k=solved.reflection_order_k)
 
 
+def _direct_dense(solved: report_io.SolverInputs) -> geo.GeometricEarlyResult:
+    """密軸早期那一條，報表走的是整批陣列版（老闆 12-04 高頻改整批算）：直接叫同一支，逐位比；
+    整批對舊逐組路的等價另由 test_geometric_early_dense 用尺守。"""
+    if solved.furniture is not None or solved.surface_zones_by_wall is not None:
+        raise AssertionError("這一題假設沒有家具、沒有分區")
+    return geometry.solve_dense_report_lanes(
+        source_model=solved.source_model, room=solved.room, sources={"s": solved.source},
+        receivers={"r": solved.receiver}, scattering_by_wall=solved.scattering_by_wall,
+        rho_c_pa_s_per_m=solved.density_kg_m3 * solved.sound_speed_m_s, sound_speed_m_s=solved.sound_speed_m_s,
+        reflection_order_k=solved.reflection_order_k, furniture_inputs=None,
+        materials_by_wall=solved.materials_by_wall, density_kg_m3=solved.density_kg_m3, notes_by_wall={})[("s", "r")]
+
+
 def _geometry() -> None:
     _, fixed, solved = _inputs()
     seen: list[geo.GeometricLaneResult | geo.GeometricEarlyResult] = []
@@ -147,8 +160,9 @@ def _geometry() -> None:
     # 細軸與密軸兩條都要真的攔到；批次繞過攔截器時，回傳報表本身仍要等於直接構造的結果。
     assert {type(lane) for lane in seen} == {geo.GeometricLaneResult, geo.GeometricEarlyResult}
     for lane in (*seen, changed.geometric_lane):
-        direct = _direct(solved, lane.frequencies_hz)
-        old = _direct(fixed, lane.frequencies_hz)
+        dense = isinstance(lane, geo.GeometricEarlyResult)
+        direct = _direct_dense(solved) if dense else _direct(solved, lane.frequencies_hz)
+        old = _direct_dense(fixed) if dense else _direct(fixed, lane.frequencies_hz)
         assert lane.reflected_energy == direct.reflected_energy
         assert lane.interference_energy == direct.interference_energy
         assert lane.reflected_energy != old.reflected_energy

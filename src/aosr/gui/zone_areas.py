@@ -6,6 +6,10 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from pydantic import ValidationError
+
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.gui.zone_design import WHOLE_WALL_KEY
@@ -52,3 +56,17 @@ def _plan_areas(scheme: Scheme) -> dict[tuple[str, str], float]:
         key = (room.frame.box_wall(wall), zone_of(layer) or WHOLE_WALL_KEY)
         found[key] = found.get(key, 0.0) + area
     return found
+
+
+def draft_zone_areas(document: Mapping[str, object]) -> dict[str, dict[str, float]]:
+    """分區頁草稿每一區真的在房間殼上的面積（牆 → 區代號 → 平方公尺；整塊被平面裁掉的區寫 0）：分區頁結果列與逐區面積照它，
+    不照矩形框算（逐塊審主線第五步 Astra 高 H3：修前推牆或切角裁掉的那一截也算進去，報 0.6 m²、實際 0）。草稿讀不成方案回空的，
+    頁面照舊用框的面積。"""
+    try:
+        scheme = Scheme.model_validate(document)
+    except ValidationError:
+        return {}
+    areas = zone_areas(scheme)
+    return {wall: {(zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY):
+                   areas.get((wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY), 0.0) for zone in zones}
+            for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}

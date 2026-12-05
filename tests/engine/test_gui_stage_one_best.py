@@ -219,6 +219,24 @@ def test_stage_one_schema_and_model_are_checked(tmp_path: Path, monkeypatch: pyt
             assert shown[key] == {"error": "讀不到：結果檔版本不認得"}
 
 
+
+def test_old_one_decimal_wall_text_is_redrawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 第四步 4-09 同類：改印法以前存的一位小數牆面字（0.024ρc 存成 0.0 ρc），最佳方案頁要照方案現印。"""
+    store = _finished(tmp_path, monkeypatch)
+    target = winner_file(store)
+    raw = json.loads(target.read_bytes())
+    scene = raw["scheme"]["scene"]
+    scene["impedance_pa_s_per_m_by_wall"] = dict.fromkeys(scene["impedance_pa_s_per_m_by_wall"], 10.0)
+    multiple = 10.0 / (scene["density_kg_m3"] * scene["sound_speed_m_s"])
+    assert f"{multiple:.4f}" == "0.0243"
+    # 改版前 wall_assumption_text 的原樣印法（固定一位小數），照抄在這裡當舊檔的樣子。
+    raw["wall_assumption_text"] = f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.1f} ρc（ρc 是空氣特性阻抗）"
+    target.write_text(json.dumps(raw))
+    frequency = best(store)["frequency"]
+    assert isinstance(frequency, dict) and frequency["error"] == ""
+    assert " 0.0 ρc" not in frequency["note"]
+    assert "0.024" in frequency["note"]
+
 def test_second_stage_folder_still_rejects_stage_one_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                           best_result: SchemeResult) -> None:
     first = _finished(tmp_path / "first", monkeypatch)

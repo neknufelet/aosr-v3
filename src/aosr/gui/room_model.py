@@ -14,6 +14,7 @@ import binascii
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -24,13 +25,14 @@ from starlette.routing import Route
 
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
-from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.room_files import looks_like_dae, read_room_file
 from aosr.geometry.room_shell import RoomShell, check_room_shell
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, full_library
-from aosr.reporting.room_shell_picture import cutaway_svg, layer_color
+from aosr.reporting.room_shell_picture import PLAN_VIEW, SIDE_VIEW, cutaway_svg, layer_color
+from aosr.runtime import FemCompute
 
 # 「硬牆」的選項代號：材料代號一定是小寫英文字母開頭，這個代號不會跟任何一筆材料撞到。
 HARD_KEY = "-"
@@ -51,18 +53,61 @@ def _layer_areas(room: RoomShell) -> dict[str, float]:
     return areas
 
 
-def _preview(room: RoomShell, names: list[str]) -> str:
-    """原模型的剖視圖：外殼面朝房內、造型面朝外，三角形自己的法線就朝空氣。"""
+_FACE_WORDS = {"floor": "地板", "ceiling": "天花", "wall": "牆面"}
+# 一層裡某一種面佔外殼面積至少這麼多、或至少這麼大（平方公尺），才算那一層有這種面：貼在牆上的吸音板上下兩小條邊不算
+# 地板、天花；地板天花畫在同一層、整間房畫在一層這種混的每一種都算，材料要每一種面都能用（第五步複審 M5：修前只照最大那一種）。
+_FACE_SHARE = 0.25
+_FACE_AREA_M2 = 1.0
+
+
+def _layer_faces(room: RoomShell) -> dict[str, list[str]]:
+    """外殼每一層有哪幾種面（地板、天花、牆面）：外殼三角形的法線朝房內，朝上是地板、朝下是天花、其餘是牆面，
+    佔那一層面積 ``_FACE_SHARE`` 以上、或大過 ``_FACE_AREA_M2`` 的才算。只有造型（雲板之類）的層不在裡面、不限材料
+    （逐塊審主線第五步 Astra 5-04：修前每一層同一份選單、伺服器只核代號，只鋪地板的材料套得到天花）。"""
+    totals: dict[str, dict[str, float]] = {}
+    for t in room.shell:
+        normal = np.cross(np.subtract(t.b, t.a), np.subtract(t.c, t.a))
+        across = float(normal[0] ** 2 + normal[1] ** 2)
+        kind = ("floor" if normal[2] > 0 else "ceiling") if float(normal[2] ** 2) > across else "wall"
+        layer = totals.setdefault(t.layer, {})
+        layer[kind] = layer.get(kind, 0.0) + float(np.linalg.norm(normal)) / 2.0
+    return {name: [kind for kind in _FACE_WORDS
+                   if found.get(kind, 0.0) >= min(_FACE_SHARE * sum(found.values()), _FACE_AREA_M2)]
+            for name, found in totals.items()}
+
+
+def _entry_faces(entry: LibraryEntry) -> list[str]:
+    """這一筆能用在哪幾種面（材料庫「能用在哪」，四面牆併成牆面）。"""
+    surfaces = placement(entry).surfaces
+    return [kind for kind in _FACE_WORDS if (kind == "wall" and any(face not in ("floor", "ceiling") for face in surfaces))
+            or kind in surfaces]
+
+
+def _choice(entry: LibraryEntry) -> dict[str, object]:
+    return {"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group], "faces": _entry_faces(entry)}
+
+
+def _preview(room: RoomShell, names: list[str], view: tuple[float, float, float] | None = None) -> str:
+    """原模型的剖視圖：外殼面朝房內、造型面朝外，三角形自己的法線就朝空氣。``view`` 見 :func:`cutaway_svg`。"""
     triangles = [*room.shell, *(t for solid in room.solids for t in solid.triangles)]
     if not triangles:
         return ""
     corners = np.array([(t.a, t.b, t.c) for t in triangles], dtype=np.float64)
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles])
+    return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles], view=view)
+
+
+def _size_m(room: RoomShell) -> list[float] | None:
+    """外殼的外框長寬高（公尺，兩位）：01 圖底下那一行照它寫（老闆 12-05：長寬高照模型）。"""
+    if not room.shell:
+        return None
+    corners = np.array([(t.a, t.b, t.c) for t in room.shell], dtype=np.float64).reshape(-1, 3)
+    return [round(float(span), 2) for span in corners.max(axis=0) - corners.min(axis=0)]
 
 
 class RoomModels:
-    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path) -> None:
+    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path,
+                 *, fem: Callable[[], FemCompute] | None = None) -> None:
         self.models = data_dir / "room-models"
         self.library_path = user_library_path(data_dir)
         self.models.mkdir(parents=True, exist_ok=True)
@@ -73,7 +118,7 @@ class RoomModels:
         self.started: dict[str, dict[str, object]] = {}
         self.manager = JobManager(data_dir / "room-model-jobs", runner, engine_commit, capabilities,
                                   reference_seconds=REFERENCE_SECONDS, reference_label=REFERENCE_LABEL,
-                                  result_url_template="/api/room-model-jobs/{run_id}")
+                                  result_url_template="/api/room-model-jobs/{run_id}", fem=fem)
 
     def library(self) -> tuple[LibraryEntry, ...]:
         """內建＋使用者材料；使用者檔讀不進來就只列內建（材料庫那一頁會講原因）。"""
@@ -82,14 +127,13 @@ class RoomModels:
         except (ValueError, ValidationError, OSError):
             return builtin_entries()
 
-    def choices(self) -> list[dict[str, str]]:
+    def choices(self) -> list[dict[str, object]]:
         """下拉選單：硬牆在最前，材料照「能用在哪」分組（組的順序同材料庫那一頁），組內照材料庫順序。
         要貼在原牆上的構造不列：一個圖層只有一個材料欄，指定不了被貼的那面牆。"""
         order = list(GROUP_SHORT_WORDS)
         entries = sorted((entry for entry in self.library() if not _needs_wall(entry)), key=lambda entry: order.index(placement(entry).group))
-        return [{"key": HARD_KEY, "label": "硬牆", "group": ""},
-                *({"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group]}
-                  for entry in entries)]
+        return [{"key": HARD_KEY, "label": "硬牆", "group": "", "faces": list(_FACE_WORDS)},
+                *(_choice(entry) for entry in entries)]
 
     def upload(self, document: object) -> dict[str, object]:
         if not isinstance(document, dict) or not isinstance(document.get("data_base64"), str):
@@ -104,12 +148,13 @@ class RoomModels:
         folder = self.models / model_id
         new_folder = not folder.exists()
         folder.mkdir(exist_ok=True)
-        path = folder / "model.3dm"
+        # SketchUp 匯出的 .dae 也收（老闆 12-05）：照內容認，存成 model.dae，讀的時候照副檔名分。
+        path = folder / ("model.dae" if looks_like_dae(content) else "model.3dm")
         fresh = not path.exists()
         if fresh:
             path.write_bytes(content)
         try:
-            room = read_rhino_room(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg)
+            room = read_room_file(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg, self.settings.weld_m)
         except ValueError:
             if fresh:  # 讀不了的檔不留在磁碟上；資料夾只在這次新建的才拿掉
                 path.unlink()
@@ -119,14 +164,16 @@ class RoomModels:
         report = check_room_shell(room, self.settings)
         area = _layer_areas(room)
         names = sorted(area)
-        summary = {"id": model_id, "ok": report.ok, "layers": names}
+        faces = _layer_faces(room)
+        summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces}
         (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
-        return {**summary,
+        return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
-                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i)}
+                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
-                "preview_svg": _preview(room, names)}
+                "preview_svg": _preview(room, names), "plan_svg": _preview(room, names, PLAN_VIEW),
+                "side_svg": _preview(room, names, SIDE_VIEW), "size_m": _size_m(room)}
 
     def snapshot_text(self, model_id: str, document: object) -> str:
         """驗過的計算快照（模型檔路徑、每個圖層凍結下來的材料，硬牆是 None）；低頻與高音兩種計算共用同一份。"""
@@ -149,7 +196,22 @@ class RoomModels:
         if mounted:
             raise ValueError(f"「{'」「'.join(mounted)}」要貼在原牆上才成立；自訂房間的圖層還指定不了被貼的那面牆，"
                              "請改選別的材料（修前這一種照剛背默默算）")
-        snapshot = {"model_path": str(self.models / model_id / "model.3dm"),
+        faces = summary.get("faces")
+        if isinstance(faces, dict):  # 舊的上傳紀錄沒有這一格：照舊不核，重新上傳就有
+            def off(name: str, entry: LibraryEntry) -> list[str]:
+                found = faces.get(name)
+                kinds = [found] if isinstance(found, str) else found if isinstance(found, list) else []
+                return [kind for kind in kinds if kind not in _entry_faces(entry)]
+            wrong = [(name, entries[value], missing) for name, value in chosen.items()
+                     if value != HARD_KEY and (missing := off(name, entries[value]))]
+            if wrong:
+                name, entry, missing = wrong[0]
+                where = "、".join(_FACE_WORDS.get(str(kind), str(kind)) for kind in missing)
+                raise ValueError(f"「{entry.label}」不能用在{where}（圖層「{name}」）；材料庫寫它只能用在"
+                                 f"{'、'.join(_FACE_WORDS[kind] for kind in _entry_faces(entry)) or '別的地方'}，請改選別的材料")
+        model = next((path for path in (self.models / model_id / name for name in ("model.3dm", "model.dae")) if path.is_file()),
+                     self.models / model_id / "model.3dm")
+        snapshot = {"model_path": str(model),
                     "material_by_layer": {name: None if chosen[name] == HARD_KEY
                                           else entries[chosen[name]].model_dump(mode="json") for name in layers}}
         return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
