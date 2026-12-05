@@ -55,7 +55,8 @@ def test_each_category_and_total_match_the_plan_numpy_pipeline(measured: dict[st
     assert abs(float(cast(float, record['product_total']))-float(cast(float, record['reference_total']))) <= np.dot(
         np.asarray(record['weights']), tolerances)
     assert record['flags'] == [True]*6
-    assert record['reflection_orders'] == [4, 4]
+    # 窗內路徑的最高階跟著產品窗走：15 ms 時 [4, 4]，#1468 起 20 ms 是 [5, 5]。
+    assert record['reflection_orders'] == [5, 5]
     assert record['reflection_coverage'] == [True, True]
 
 

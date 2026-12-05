@@ -141,7 +141,7 @@ def _set_t20(
 
 def _cost(records: tuple[ReflectionInput, ...]) -> CategoryEvaluation:
     evaluated = fixtures._evaluate(records)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     return cost_reflections_evaluation(
         evaluated, registry.purpose("dedicated_two_channel_listening_room"),
         registry.fingerprint,
@@ -196,7 +196,7 @@ def test_deleting_alert_causing_wall_point_cannot_create_measured_clear_band() -
     assert low is not None and high is not None and high > low
     threshold = (low + high) / 2.0
     raised_with_t20 = _set_t20(raised, 1000, threshold)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     purpose = registry.purpose("dedicated_two_channel_listening_room")
     assert any(isinstance(alert, FlutterReviewAlert) and alert.nominal_center_hz == 1000
                for alert in reflections_review_alerts(_cost(raised_with_t20), purpose))
@@ -361,7 +361,7 @@ def test_incomplete_band_without_alert_is_clear_but_ranked_as_unassessed() -> No
     shortened = tuple(point for point in axis if point != removed)
     measured = fixtures._evaluate((fixtures._record("left", 1.3, axis=shortened),
                                    fixtures._record("right", 2.5, axis=shortened)))
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     ranking = rank_candidates((ranking_fixtures._candidate(measured),),
                               registry, recost._CONTEXT)
     assert ranking.status_of(measured.candidate_id) is CandidateStatus.RANKABLE

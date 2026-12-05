@@ -77,7 +77,7 @@ def test_approximate_reflections_keep_absence_distinct_and_cost_identical(zero: 
     assert {Flag.FURNITURE_MODEL_APPROXIMATE, Flag.FURNITURE_PARALLEL_FLUTTER_NOT_ASSESSED} <= set(approximate.flags)
     assert set(complete.flags).isdisjoint({Flag.FURNITURE_MODEL_APPROXIMATE,
                                          Flag.FURNITURE_PARALLEL_FLUTTER_NOT_ASSESSED})
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     purpose = registry.purpose("dedicated_two_channel_listening_room")
     assert cost_reflections_evaluation(complete, purpose, registry.fingerprint).category_cost == (
         cost_reflections_evaluation(approximate, purpose, registry.fingerprint).category_cost)
@@ -355,7 +355,7 @@ def test_approximate_channel_without_window_paths_has_zero_cost_and_both_absent(
         assert all(point.strongest_reason_codes == expected and point.total_energy_db.reason_codes == expected
                    for zone in channel.zones for point in zone.points)
         assert all(cell.reason_codes == expected for cell in channel.total_window_energy_db)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     cost = cost_reflections_evaluation(result, registry.purpose("dedicated_two_channel_listening_room"), registry.fingerprint)
     assert cost.category_cost is not None and cost.category_cost.value == 0.0
     diagnosis = matching._diagnosis(result)

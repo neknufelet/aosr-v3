@@ -21,7 +21,7 @@ from tests.engine import test_reflections as fixtures
 def test_measured_reflections_become_costed_with_manual_zone_excess() -> None:
     """若仍缺代價接點，或把負聲級直接當代價，這題會紅。"""
     measured = fixtures._evaluate(fixtures._pair())
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     result = cost_reflections_evaluation(
         measured, registry.purpose("dedicated_two_channel_listening_room"), registry.fingerprint
     )
@@ -62,7 +62,7 @@ def _registry(path: Path) -> QualityTargets:
 
 
 def _alter(tmp_path: Path, key: str, field: str, new: str) -> Path:
-    source = config_path("quality_targets.toml").read_text()
+    source = fixtures.scenario_registry_text()
     pattern = rf'(key = "{re.escape(key)}"\n(?:[^\n]*\n)*?{field} = )[^\n]+'
     changed = re.sub(pattern, lambda match: match.group(1) + new, source, count=1)
     assert changed != source
@@ -79,7 +79,7 @@ def _cost(evaluation: CategoryEvaluation, registry: QualityTargets) -> CategoryE
 
 def test_changed_threshold_and_scale_recost_without_changing_evaluator_identity(tmp_path: Path) -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    original = _cost(measured, _registry(config_path("quality_targets.toml")))
+    original = _cost(measured, _registry(fixtures.scenario_registry()))
     assert isinstance(original.category_cost, CategoryCost)
     threshold_path = _alter(tmp_path, "reflections_and_echo.zone_threshold_db.front", "value", "-20.0")
     changed = _cost(measured, _registry(threshold_path))
@@ -93,7 +93,7 @@ def test_changed_threshold_and_scale_recost_without_changing_evaluator_identity(
 
 
 def test_missing_zone_weight_row_is_rejected(tmp_path: Path) -> None:
-    source = config_path("quality_targets.toml").read_text()
+    source = fixtures.scenario_registry_text()
     marker = 'name = "vertical"\nvalue = 1.0\n'
     renamed = source.replace(marker, 'name = "surround"\nvalue = 1.0\n', 1)
     assert renamed != source  # 找不到就是登記簿改了樣子，這題要先紅在這裡、不能安靜略過
@@ -125,7 +125,7 @@ def test_zone_point_without_reflection_is_zero_but_unknown_reason_is_rejected() 
     assert all(point.strongest_level_db is None and
                ReasonCode.NO_REFLECTION_IN_ZONE_POINT in point.strongest_reason_codes
                for point in rear.points)
-    costed = _cost(measured, _registry(config_path("quality_targets.toml")))
+    costed = _cost(measured, _registry(fixtures.scenario_registry()))
     assert isinstance(costed.category_cost, CategoryCost)
     assert costed.category_cost.components["left.rear"] == 0.0
     for reasons in ((ReasonCode.OTHER_ERROR,),
@@ -138,7 +138,7 @@ def test_zone_point_without_reflection_is_zero_but_unknown_reason_is_rejected() 
             changed_left if channel.role == "left" else channel for channel in measured.payload.channels)})
         with pytest.raises(ValueError, match="缺值原因"):
             _cost(measured.model_copy(update={"payload": payload}),
-                  _registry(config_path("quality_targets.toml")))
+                  _registry(fixtures.scenario_registry()))
 
 
 def test_hand_set_levels_clip_edge_cells_and_keep_exact_threshold_at_zero() -> None:
@@ -160,7 +160,7 @@ def test_hand_set_levels_clip_edge_cells_and_keep_exact_threshold_at_zero() -> N
         changed_channels.append(channel.model_copy(update={"zones": tuple(zones)}))
     payload = measured.payload.model_copy(update={"channels": tuple(changed_channels)})
     result = _cost(measured.model_copy(update={"payload": payload}),
-                   _registry(config_path("quality_targets.toml")))
+                   _registry(fixtures.scenario_registry()))
     assert isinstance(result.category_cost, CategoryCost)
     first = math.log2(500.0 / 300.0) / 2
     middle = math.log2(1000.0 / 500.0) / 2
@@ -174,9 +174,9 @@ def test_hand_set_levels_clip_edge_cells_and_keep_exact_threshold_at_zero() -> N
 
 def test_one_zone_weight_changes_class_cost(tmp_path: Path) -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    original = _cost(measured, _registry(config_path("quality_targets.toml")))
+    original = _cost(measured, _registry(fixtures.scenario_registry()))
     assert isinstance(original.category_cost, CategoryCost)
-    source = config_path("quality_targets.toml").read_text()
+    source = fixtures.scenario_registry_text()
     old = 'key = "reflections_and_echo.within_category_weights"\n\n[[purpose.weight.item]]\nname = "front"\nvalue = 1.0'
     changed = source.replace(old, old.replace("value = 1.0", "value = 4.0"), 1)
     assert changed != source
@@ -212,7 +212,7 @@ def test_zero_reflection_energy_point_counts_zero_excess() -> None:
     changed_left = left.model_copy(update={"zones": zones})
     payload = measured.payload.model_copy(update={"channels": tuple(
         changed_left if channel.role == "left" else channel for channel in measured.payload.channels)})
-    registry = _registry(config_path("quality_targets.toml"))
+    registry = _registry(fixtures.scenario_registry())
     original = _cost(measured, registry)
     result = _cost(measured.model_copy(update={"payload": payload}), registry)
     assert isinstance(original.category_cost, CategoryCost)
@@ -222,7 +222,7 @@ def test_zero_reflection_energy_point_counts_zero_excess() -> None:
 
 def test_cost_entry_rejects_wrong_state_and_payload_type() -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    registry = _registry(config_path("quality_targets.toml"))
+    registry = _registry(fixtures.scenario_registry())
     costed = _cost(measured, registry)
     with pytest.raises(ValueError, match="measured"):
         _cost(costed, registry)
@@ -265,7 +265,7 @@ def test_malformed_reflection_settings_are_rejected(
 def test_zone_weight_table_missing_a_row_or_all_zero_is_rejected(tmp_path: Path) -> None:
     """少一區（不是改名）要明確拒收，不能變成查不到那一區就當掉；四區全 0 也要拒收。"""
     measured = fixtures._evaluate(fixtures._pair())
-    source = config_path("quality_targets.toml").read_text()
+    source = fixtures.scenario_registry_text()
     row = re.compile(r'\[\[purpose\.weight\.item\]\]\nname = "vertical"\n(?:[^\n]+\n)*\n')
     stripped = row.sub("", source, count=1)
     assert stripped != source
@@ -313,7 +313,7 @@ def test_no_reflection_zone_costs_the_same_as_a_weak_reflection_below_threshold(
 
     from aosr.physics.report_io import PathDirectionAngles
 
-    registry = _registry(config_path("quality_targets.toml"))
+    registry = _registry(fixtures.scenario_registry())
     left, right = fixtures._pair()
     empty = fixtures._evaluate((left, right))
     assert isinstance(empty.payload, ReflectionsAndEchoPayload)
