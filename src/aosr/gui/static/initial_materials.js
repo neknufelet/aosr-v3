@@ -269,6 +269,7 @@ async function cutOpening(wall, boxes, added = null) {
   };
   if (await cuts().cutWall(wall, boxes, settle)) return true;
   // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
+  window.showSetupTab?.("openings");  // 右欄在別頁時（牆面圖上用方向鍵搬）那一句也要看得到
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
   return false;
 }
