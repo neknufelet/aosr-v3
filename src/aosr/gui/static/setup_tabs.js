@@ -8,7 +8,8 @@ const tabs = () => [...document.querySelectorAll("#setup-tabs [data-setup-tab]")
 function remembered() {
   try {
     const name = localStorage.getItem(KEY);
-    return tabs().some(tab => tab.dataset.setupTab === name) ? name : null;
+    // 藏著的那一格（「搜房結果」沒有清單時）不照記的開：不然開頁就是一頁空的、上面沒有一格亮著（Fable 審 #1685 第 1 條）。
+    return tabs().some(tab => tab.dataset.setupTab === name && !tab.hidden) ? name : null;
   } catch { return null; }
 }
 function showSetupTab(name) {
