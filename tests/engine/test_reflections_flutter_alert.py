@@ -194,7 +194,7 @@ def test_flutter_alert_does_not_move_candidate_in_two_row_ranking() -> None:
 
 
 def test_official_axis_covers_both_halves_of_every_flutter_band_equally() -> None:
-    registry = load_quality_targets(fixtures.scenario_registry())
+    registry = load_quality_targets(config_path("quality_targets.toml"))
     purpose = registry.purpose(recost._PURPOSE)
     entry = purpose.entry("reflections_and_echo.flutter_alert_band_centers_hz")
     assert isinstance(entry, SettingEntry)

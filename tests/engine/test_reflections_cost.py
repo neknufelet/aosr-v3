@@ -231,7 +231,7 @@ def test_cost_entry_rejects_wrong_state_and_payload_type() -> None:
 
 
 def test_registry_sources_name_all_measurement_and_cost_rows() -> None:
-    purpose = _registry(fixtures.scenario_registry()).purpose(
+    purpose = _registry(config_path("quality_targets.toml")).purpose(
         "dedicated_two_channel_listening_room")
     sources = dict(reflections_registry_sources(purpose))
     expected = {
@@ -294,7 +294,7 @@ def test_registry_source_status_follows_the_registry(tmp_path: Path) -> None:
     """排名表頭寫 calibrated 還是 baseline 看這裡回的狀態，要照登記簿讀，不准寫死今天的值。"""
     key = "reflections_and_echo.zone_threshold_db.front"
     before = dict(reflections_registry_sources(
-        _registry(fixtures.scenario_registry()).purpose("dedicated_two_channel_listening_room")))
+        _registry(config_path("quality_targets.toml")).purpose("dedicated_two_channel_listening_room")))
     assert before[key] == "calibrated"
     path = _alter(tmp_path, key, "status", '"baseline"')
     after = dict(reflections_registry_sources(
