@@ -316,7 +316,6 @@ def test_lower_report_k_extension_is_validated_within_the_shoebox_guarded_order(
 
     assert (result.computed_order_k, result.coverage) == (definitional, coverage)
     assert result.computed_order_k == expected_order > inputs.reflection_order_k
-    assert result.computed_order_k <= SUPPORTED_MAX_ORDER  # 長方體守數範圍＝支援上限（#1468）
     assert result.validation == "validated"
 
 

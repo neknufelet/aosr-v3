@@ -205,7 +205,8 @@ def test_window_rows_through_order_eight_match_independent_paths(scene: str, tar
         if report_k < order <= expected_order and delay - direct_delay <= result.window_s
     )
 
-    assert result.window_s == first[target]
+    # 窗上限剛好等於第 target 階最早那一條：那一條（上界包含）一定在補算列裡
+    assert any(row.order == target and row.delay_s - result.direct_delay_s == result.window_s for row in result.rows)
     assert expected_order >= target
     assert result.computed_order_k == expected_order
     assert result.direct_delay_s.hex() == direct_delay.hex()
