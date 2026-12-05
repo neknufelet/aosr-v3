@@ -423,7 +423,7 @@ def test_report_missing_search_is_stderr_only(
     assert not missing.exists()
 
 def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> None:
-    """品質段要寫明第一名是搜尋還是細算的第一名、幾號；有細算帳時讀細算第一名。"""
+    """品質段要寫明第一名是搜尋第一名、幾號；有細算帳也不換成細算第一名（細算後已寫好的段落原文不變）。"""
     from aosr.search.ledger import Ledger
     from aosr.search.refine import RefineLedger, RefineRow, refine_order
     from aosr.search.refine_run import header_for
@@ -441,12 +441,10 @@ def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> No
         store.refine_result_path(number).write_bytes(store.candidate_path(number).read_bytes())
         book.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number),
                               outcome="scored", total_cost=cost, seconds=0.0))
-    # 搜尋第一名（1 號）的搜尋結果檔讀不回：品質段若還讀它，就會寫「結果檔讀不回」。
-    store.candidate_path(1).write_text("not a result", encoding="utf-8")
+    # 細算帳的第一名是 2 號（0.1），品質段照舊寫搜尋第一名（1 號）。
     report = build_report(store, quality_targets_path=registry, run_date=RUN_DATE)
     text = _sections(render_text(report))["品質合不合格"]
-    assert "細算第一名（2 號）" in text
-    assert report.quality.best.message == "不是最終推薦"
+    assert "第一名是：搜尋第一名（1 號）" in text
 
 def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> None:
     """改了第一階段那一段的低頻權重要認定設定不同；存下的評估讀不回時不准當成相同。"""

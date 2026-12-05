@@ -108,7 +108,7 @@ class QualityReport(_FrozenModel):
     original: CandidateQuality
     best: CandidateQuality
     calibration: CalibrationProgress | None = None
-    # 第一名有兩種：搜尋第一名與細算第一名；品質段要寫明是哪一種、幾號，免得讀者把兩種第一名當同一個。
+    # 品質段寫明第一名是搜尋第一名、幾號，免得讀者把搜尋第一名跟細算第一名當同一個。
     best_label: str = "第一名"
 
 
@@ -290,13 +290,10 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
     limits = settings.layout
     rows = read_refinement_rows(store)
     refined = scored_refinements(rows)
-    # 品質段跟家具段、擺位段同一個第一名：有細算帳就讀細算第一名，沒有才讀搜尋第一名；並寫明是哪一種、幾號。
-    number = refined[0].trial_number if refined else status.best_trial
-    best_label = ("細算第一名（原方案）" if number is None else f"細算第一名（{number} 號）") if refined else (
-        "搜尋第一名" if number is None else f"搜尋第一名（{number} 號）")
-    best = (_read_result(store.refine_result_path(number)) if number is not None
-            else _read_result(store.refine_result_path(None))) if refined else (
-        None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial)))
+    # 品質段照主線讀搜尋第一名，只多寫一行寫明是搜尋第一名、幾號；不因為有細算帳就換成細算第一名
+    # （細算完以後已經寫好的段落原文不變）。
+    best_label = "搜尋第一名" if status.best_trial is None else f"搜尋第一名（{status.best_trial} 號）"
+    best = None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial))
     furniture_result = _read_result(store.refine_result_path(refined[0].trial_number)) if refined else best
     try:
         same_settings = _same_settings(registry, store)
