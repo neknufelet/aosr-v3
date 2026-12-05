@@ -260,3 +260,43 @@ def test_mounted_or_panel_auto1_is_never_used_as_corner_base_material() -> None:
     ]
     res_c = fill_corner_materials(doc_c)
     assert "corner_materials" not in _plan(res_c)
+
+
+def test_api_plan_and_put_ignore_03_replaced_auto1_and_use_general_base(tmp_path: Path) -> None:
+    """考卷 C2（API）：left／right 是一般底材、唯一 auto1 是 03 取代原牆（replaced_entry）→ /api/plan 預覽與 PUT 存檔都取一般底材。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+
+    replaced_imp: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 7777.0}
+    document = _document()
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    room = cast(dict[str, float], scene["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    zones["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 4.0], "v_m": [0.0, height], "material": replaced_imp},
+        {"area": "rectangle", "id": "right", "u_m": [4.0, length], "v_m": [0.0, height], "material": BASE},
+    ]
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    design = DesignSettings(
+        scheme_id=str(document["scheme_id"]),
+        zones={"y0": {"auto1": ZoneDesign(mode="fixed", replaced_entry="concrete_100")}},
+    )
+    payload = {**document, "zone_design": {"settings": design.model_dump(mode="json"), "version": None}}
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    preview = client.post("/api/plan", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["corner_materials"]["back_left"]["material"] == BASE
+
+    saved = client.put(f"/api/schemes/{document['scheme_id']}", json=payload, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{document['scheme_id']}.json").read_text(encoding="utf-8"))
+    stored_scheme = cast(Doc, stored.get("scheme", stored))
+    stored_plan = cast(Doc, cast(Doc, stored_scheme["scene"])["plan"])
+    assert cast(Doc, cast(Doc, stored_plan["corner_materials"])["back_left"])["material"] == BASE

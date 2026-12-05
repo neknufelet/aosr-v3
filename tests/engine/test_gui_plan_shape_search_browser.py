@@ -871,3 +871,53 @@ def test_adopt_reply_dropped_when_user_adds_opening_in_flight(
             [1.0, 1.9]
         )
         _assert_quiet(watched)
+
+
+def test_plan_preview_sends_zone_design_and_saves_general_base_corner_material(
+    tmp_path: Path, browser: Browser
+) -> None:
+    """考卷 C2（瀏覽器）：left／right 是一般底材、唯一 auto1 是 03 取代原牆 → 01 切角預覽寫回一般底材、存檔落盤也是。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+
+    base_mat: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    replaced_mat: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 7777.0}
+    doc = _room(ROOM)
+    scene = cast(dict[str, object], doc["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    room_m = cast(dict[str, float], scene["room_m"])
+    lx, lz = room_m["Lx"], room_m["Lz"]
+    zones: dict[str, list[dict[str, object]]] = {
+        wall: [{"area": "whole_wall", "material": base_mat}] for wall in ("floor", "ceiling", "x0", "xL", "yL")
+    }
+    zones["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, lz], "material": base_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 4.0], "v_m": [0.0, lz], "material": replaced_mat},
+        {"area": "rectangle", "id": "right", "u_m": [4.0, lx], "v_m": [0.0, lz], "material": base_mat},
+    ]
+    scene["surface_zones_by_wall"] = zones
+    scheme = Scheme.model_validate(doc)
+    _write(tmp_path, scheme.model_dump(mode="json"))
+    design = DesignSettings(
+        scheme_id=ROOM,
+        zones={"y0": {"auto1": ZoneDesign(mode="fixed", replaced_entry="concrete_100")}},
+    )
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    write_design(tmp_path, design, scheme)
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        with page.expect_response(lambda r: r.url.endswith("/api/plan") and r.status == 200):
+            _set_pair(page, "back-end", "0.6", "0.6")
+        with page.expect_response(lambda r: r.url.endswith("/api/plan") and r.status == 200):
+            _set_pair(page, "back-side", "0.6", "0.6")
+        page.wait_for_function("Boolean(scheme.scene.plan?.corner_materials?.back_left)")
+        preview_mat = page.evaluate("scheme.scene.plan.corner_materials.back_left.material")
+        assert preview_mat == base_mat, f"預覽寫回錯誤斜牆材質：{preview_mat}"
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        saved_mat = stored["scene"]["plan"]["corner_materials"]["back_left"]["material"]
+        assert saved_mat == base_mat, f"存檔落盤錯誤斜牆材質：{saved_mat}"
+        _assert_quiet(watched)

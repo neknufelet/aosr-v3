@@ -521,7 +521,9 @@ class GuiHandlers:
     async def plan(self, request: Request) -> Response:
         try:
             if request.method == "POST":
-                document = self._fill_corners(cast(object, await request.json()), None)
+                document = cast(object, await request.json())
+                design = take_design(document)
+                document = self._fill_corners(document, design.settings if design is not None else None)
                 problems = web_scheme_problems(document, capabilities=self.capabilities,
                                            directivity=self.directivity, check_material_range=False)
                 if problems:

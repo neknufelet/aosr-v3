@@ -364,7 +364,7 @@ def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
     """一面牆沒圈的地方（補滿區）的初始材質與散射（同 ``wallBase`` 的挑法，優先一般底材，不誤取 03 板材）。"""
     rest = [zone for zone in zones if zone not in openings] or list(zones)
     plain = next((zone for zone in rest if (found := _zone_setting(listed, zone)) is not None
-                  and found.mode in ("keep_original", "search")), None)
+                  and found.mode in ("keep_original", "search") and found.replaced_entry is None), None)
     mounted = next((zone for zone in rest if isinstance(zone.material, MountedOnWall)), None)
     active_library = library or builtin_entries()
     unmarked_base = next((
@@ -374,6 +374,31 @@ def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
     ), None)
     base = rest[0] if len(rest) == 1 else plain or mounted or unmarked_base or rest[0]
     return _under(base, _zone_setting(listed, base))
+
+
+def _adopt_wall_base(
+    zones: Sequence[SurfaceZone],
+    openings: Sequence[RectangleZone],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
+    """採用時補門窗挪出的新空隙只取一般底材（同 plan_corners.is_wall_base_zone，不取 03 指定或貼層區）；找不到回 None。"""
+    active_library = library or builtin_entries()
+    opening_set = set(openings)
+    base_zones = [
+        zone for zone in zones
+        if zone not in opening_set
+        and is_wall_base_zone(
+            zone.material,
+            _zone_setting(listed, zone),
+            library=active_library,
+            is_opening=lambda _m, _s: False,
+        )
+    ]
+    fills = [zone for zone in base_zones if isinstance(zone, RectangleZone) and is_fill_id(zone.id)] or base_zones
+    if not fills:
+        return None
+    return fills[0].material, fills[0].scattering
 
 
 def _own_wall_with_map(wall: str, zones: Sequence[SurfaceZone], size: tuple[float, float],
@@ -568,9 +593,46 @@ def _resize_only_wall(
     )
 
 
+def _collect_kept_zones(
+    wall_label: str,
+    orig_zones: Sequence[SurfaceZone],
+    old_size: tuple[float, float],
+    moved_openings: Sequence[RectangleZone],
+    opening_ids: set[str],
+    base: tuple[SurfaceMaterial, MaterialScattering | None] | None,
+    listed: Mapping[str, ZoneDesign],
+) -> list[RectangleZone]:
+    """保留挪好的門窗、非一般補滿區與使用者自切 autoN；門窗若蓋到自切 autoN 則白話拒絕。"""
+    kept: list[RectangleZone] = [*moved_openings]
+    anchors_orig: list[RectangleZone] = []
+    plain_candidates: list[RectangleZone] = []
+    for zone in orig_zones:
+        if not isinstance(zone, RectangleZone):
+            continue
+        if zone.id in opening_ids:
+            anchors_orig.append(zone)
+            continue
+        if base is not None and _is_plain_fill(zone, base[0], base[1], _zone_setting(listed, zone)):
+            plain_candidates.append(zone)
+            continue
+        if is_fill_id(zone.id) and any(_rect_overlaps(zone, opening) for opening in moved_openings):
+            raise RoomSearchRefused(f"這一間房的門窗會蓋到你在{wall_label}切開的區，先合併或移開再採用")
+        anchors_orig.append(zone)
+        kept.append(zone)
+    plain_rects = _plain_fill_rects(wall_label, old_size, anchors_orig)
+    for zone in plain_candidates:
+        if (zone.u_m, zone.v_m) in plain_rects:
+            continue
+        if any(_rect_overlaps(zone, opening) for opening in moved_openings):
+            raise RoomSearchRefused(f"這一間房的門窗會蓋到你在{wall_label}切開的區，先合併或移開再採用")
+        kept.append(zone)
+    return kept
+
+
 def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone], old_size: tuple[float, float],
                     new_size: tuple[float, float], refitted_wall: Sequence[SurfaceZone],
-                    origin_map: Mapping[str, RectangleZone], base: tuple[SurfaceMaterial, MaterialScattering | None],
+                    origin_map: Mapping[str, RectangleZone],
+                    base: tuple[SurfaceMaterial, MaterialScattering | None] | None,
                     listed: Mapping[str, ZoneDesign]) -> tuple[SurfaceZone, ...]:
     """單一面牆採用：只碰 01 打新尺寸、手拖門窗會碰的牆；尺寸沒變且門窗未挪逐位元原樣；永不合併 autoN 分區。"""
     if not any(isinstance(zone, RectangleZone) for zone in orig_zones):
@@ -592,33 +654,17 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
             raise RoomSearchRefused(f"{wall_label}套不進這一間房：{exc}") from exc
         if resized is not None:
             return resized
-    base_mat, base_scat = base
     opening_ids = {zone.id for zone in origin_map.values()}
-    kept: list[RectangleZone] = [*moved_openings]
-    anchors_orig: list[RectangleZone] = []
-    plain_candidates: list[RectangleZone] = []
-    for zone in orig_zones:
-        if not isinstance(zone, RectangleZone):
-            continue
-        if zone.id in opening_ids:
-            anchors_orig.append(zone)
-            continue
-        if _is_plain_fill(zone, base_mat, base_scat, _zone_setting(listed, zone)):
-            plain_candidates.append(zone)
-            continue
-        anchors_orig.append(zone)
-        kept.append(zone)
-    plain_rects = _plain_fill_rects(wall_label, old_size, anchors_orig)
-    for zone in plain_candidates:
-        if (zone.u_m, zone.v_m) in plain_rects:
-            continue
-        if zone.u_m[1] <= new_size[0] and zone.v_m[1] <= new_size[1] and not any(
-            _rect_overlaps(zone, other) for other in kept
-        ):
-            kept.append(zone)
+    kept = _collect_kept_zones(wall_label, orig_zones, old_size, moved_openings, opening_ids, base, listed)
     filled = fill_wall(wall_label, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
     if filled.problems:
         raise RoomSearchRefused(f"{wall_label}套不進這一間房：{'；'.join(filled.problems)}")
+    if filled.filled_ids and base is None:
+        raise RoomSearchRefused(f"{wall_label}沒有一般底材可補門窗挪出的空隙，沒辦法採用")
+    if not filled.filled_ids:
+        return tuple(kept)
+    assert base is not None
+    base_mat, base_scat = base
     added = tuple(RectangleZone(area="rectangle", id=box.id, u_m=box.u_m, v_m=box.v_m,
                                 material=base_mat, scattering=base_scat)
                   for box in filled.zones if box.id in filled.filled_ids)
@@ -634,12 +680,12 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
     names = wall_words(user)
     opening_only: dict[str, tuple[SurfaceZone, ...]] = {}
     origin_maps: dict[str, dict[str, RectangleZone]] = {}
-    base_by_wall: dict[str, tuple[SurfaceMaterial, MaterialScattering | None]] = {}
+    base_by_wall: dict[str, tuple[SurfaceMaterial, MaterialScattering | None] | None] = {}
     for wall, zones in user_zones.items():
         listed = settings.zones.get(wall, {}) if settings is not None else {}
         openings = [zone for zone in zones
                     if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
-        base_by_wall[wall] = _wall_base(zones, openings, listed, library)
+        base_by_wall[wall] = _adopt_wall_base(zones, openings, listed, library)
         rebuilt, origin_map = _own_wall_with_map(wall, zones, wall_size_m(user.scene.room_m, wall), settings, is_opening)
         opening_only[wall] = rebuilt
         origin_maps[wall] = origin_map

@@ -895,7 +895,7 @@ async function storeScheme(quiet = false) {
   const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : openedVersion ? {"If-Match": openedVersion} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document, false, taken.design.payload()); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   // 每一區的做法跟著方案一起送（#1468 A-4）：伺服器同一把鎖裡兩份都核過才一起寫，一邊被拒兩邊都不寫（丟錯，跟方案被拒一樣）；
   // 中間被別頁刪掉不會留下新方案配舊做法，方案被刪就照「這一頁的是舊版」那條路走（複製這一間）。
@@ -1132,7 +1132,7 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document))) return null;
+  if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document, false, taken.design.payload()))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const zone = taken.design.payload();  // 做法跟著一起送（同 storeScheme）
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
@@ -1691,9 +1691,25 @@ let planSeq = 0;
 // 照一般那一條＝問表單現況、晚到就丟（不帶 sent）。抄下來之後表單又改過、或換了方案（taken 是 pressedCopy 那一份）：這一份的
 // 「沒過」已經不是畫面上那一份的事，改定那一下自己檢查、自己寫頂條，這裡不再問——照抄的那一份再問一次會搶走最新那一把
 // 序號，改好之後頂條又換回舊的紅字（#1472、#1473 雲端紅：喇叭 x 從 20 改回 1.2，頂條留著「座標超出房間」）。
+// 01 送 /api/plan 預覽時一併帶跟存檔（PUT）同一份 zone_design（只讀不改狀態），伺服器補斜牆材質才跟存檔一致。
+function planWithDesign(document, designPayload = null) {
+  if (designPayload) return {...document, zone_design: designPayload};
+  if (typeof zoneDesign === "undefined" || zoneDesignBroken || !zoneDesign || !designHasContent(zoneDesign)) return document;
+  const design = structuredClone(zoneDesign);
+  design.scheme_id = document.scheme_id || design.scheme_id || "preview";
+  for (const wall of Object.keys(design.zones || {})) {
+    const wallZones = document.scene?.surface_zones_by_wall?.[wall];
+    const zoneIds = new Set(wallZones ? wallZones.map(zoneKey) : ["whole_wall"]);
+    for (const zoneId of Object.keys(design.zones[wall])) if (!zoneIds.has(zoneId)) delete design.zones[wall][zoneId];
+    if (!Object.keys(design.zones[wall]).length) delete design.zones[wall];
+  }
+  if (design.original_scheme_id === design.scheme_id) design.original_scheme_id = null;
+  if (design.wall_max_depth_m && !Object.keys(design.wall_max_depth_m).length) delete design.wall_max_depth_m;
+  return {...document, zone_design: {settings: design, version: null}};
+}
 async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(taken.document)}));
+    body: JSON.stringify(planWithDesign(taken.document, taken.design.payload()))}));
   if (response.ok) return true;
   // 頂條已經寫著這一份、這一次改動的「沒過」（改定那一下的自動檢查畫的）：原因都畫好了，不再問一次——再問會把頂條閃回
   // 「檢查中」（灰）、重問限制再寫回同一句紅字（12-02 #1513 那支合併請求的雲端那一跑，首頁考卷在閃的那一下讀到灰色）。
@@ -1702,7 +1718,7 @@ async function autosavePlanCheck(taken) {
   return false;
 }
 let planShownFor = {scheme: null, revision: -1};  // 頂條平面圖那一半是哪一份方案、第幾次改動時問的
-async function refreshPlan(sent, auto = false) {
+async function refreshPlan(sent, auto = false, designPayload = null) {
   const turn = ++planSeq, saidAt = saidCount, asked = {scheme, revision: editRevision};
   const latest = () => turn === planSeq;
   // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
@@ -1711,7 +1727,7 @@ async function refreshPlan(sent, auto = false) {
   const said = () => saidCount !== saidAt;
   const quiet = () => auto && said();
   planChecking();
-  try { return await checkPlan(sent, latest, settle, auto, quiet, said); } catch (error) {
+  try { return await checkPlan(sent, latest, settle, auto, quiet, said, designPayload); } catch (error) {
     settle("error", 1, errorText(error));
     // 已經不是最新那一次（後面又問過、或換了方案）：跟回覆成功那一條一樣整筆丟掉，訊息列也不寫（審查 #1459 第 1 條）。
     if (!sent && !latest()) return false;
@@ -1721,7 +1737,7 @@ async function refreshPlan(sent, auto = false) {
     return false;
   }
 }
-async function checkPlan(sent, latest, settle, auto, quiet, said) {
+async function checkPlan(sent, latest, settle, auto, quiet, said, designPayload = null) {
   const resize = window.pendingRoomResize();
   if (resize && !sent) {
     await resize;
@@ -1731,7 +1747,7 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
   refreshZoneLimits();
   const asked = scheme;
   const {response, data: plan} = await reply(fetch("/api/plan", {method: "POST",
-    headers: {"Content-Type": "application/json"}, body: JSON.stringify(sent ?? collect())}));
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(planWithDesign(sent ?? collect(), designPayload))}));
   if (!sent && (!latest() || asked !== scheme)) return response.ok;
   if (!response.ok) {
     shownPlan = plan.plan ?? null;

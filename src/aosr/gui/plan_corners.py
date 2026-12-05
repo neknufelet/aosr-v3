@@ -63,7 +63,6 @@ def is_wall_base_zone(
     matched = (
         registered_entry(material, library),
         by_id.get(setting.picked_entry) if setting is not None and setting.picked_entry is not None else None,
-        by_id.get(setting.replaced_entry) if setting is not None and setting.replaced_entry is not None else None,
     )
     return all(entry is None or placement(entry).group == "surface_itself" for entry in matched)
 
