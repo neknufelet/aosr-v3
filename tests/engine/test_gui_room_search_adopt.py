@@ -506,9 +506,11 @@ def test_adopt_route_refuses_door_overlapping_user_split_plain_auto_zone(
     assert scheme_path.read_bytes() == before_bytes
 
 
-def _longer_cut_candidate(user: Scheme, *, new_lx: float = 6.8) -> Scheme:
+def _longer_cut_candidate(
+    user: Scheme, *, new_lx: float = 6.8, settings: DesignSettings | None = None
+) -> Scheme:
     """從使用者方案產生一個變長且帶切角的真實候選（經 refit_walls 挪門）。"""
-    snap = stage_one_snapshot(user, library=builtin_entries())
+    snap = stage_one_snapshot(user, library=builtin_entries(), settings=settings)
     cut_seed = _zoned_user_scheme(with_plan=True)
     seed_plan = cut_seed.scene.plan
     assert seed_plan is not None
@@ -573,3 +575,358 @@ def test_adopt_longer_room_never_copies_03_replaced_impedance_into_gaps_or_corne
     assert all(z.material == ConstantImpedance(impedance_pa_s_m=1200.0) for z in new_gaps)
     assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
     assert adopted.scene.plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
+
+
+def test_adopt_route_uses_keep_original_base_over_first_plain_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 C1（第八輪）：right（1600）排第一、left 設「保留初始材質」（1200）、側牆有門 → 正式 /adopt 採用較長切角房，
+    新空隙 autoN 與斜牆材質都取 1200（跟 01／搜房型一致，不因 right 排第一存成 1600）。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = library.fixed_surface(door_entry).model_dump(mode="json")
+    other_plain: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1600.0}
+    keep_base: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": "right", "u_m": [2.0, 5.0], "v_m": [0.0, 3.0], "material": other_plain},
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, 3.0], "material": keep_base},
+        {"area": "rectangle", "id": "door", "u_m": [5.0, 6.0], "v_m": [0.0, 3.0], "material": door_mat},
+    ]
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(
+        scheme_id=user.scheme_id,
+        zones={"y0": {"left": ZoneDesign(mode="keep_original")}},
+    )
+    candidate = _longer_cut_candidate(user, settings=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert response.status_code == 200, response.text
+    adopted = response.json()
+    y0_out = [zone for zone in adopted["surface_zones_by_wall"]["y0"] if zone.get("area") == "rectangle"]
+    new_gaps = [zone for zone in y0_out if zone["id"] not in {"left", "right", "door"}]
+    assert new_gaps, f"預期門往外挪後有新空隙 autoN：{y0_out}"
+    assert all(zone["material"] == keep_base for zone in new_gaps), f"新空隙用了錯底材：{new_gaps}"
+    corners = adopted["plan"]["corner_materials"]
+    assert corners["back_left"]["material"] == keep_base, f"後左斜牆用了錯底材：{corners['back_left']}"
+    assert corners["front_left"]["material"] == keep_base, f"前左斜牆用了錯底材：{corners['front_left']}"
+
+
+def _two_material_side_wall(delta_m: float) -> tuple[Scheme, Scheme, DesignSettings]:
+    """側牆依序是「保留初始材質」left（1200）、auto8（1600）、auto9（1200）、門靠尾端；候選照搜房型真的那條路做：
+    快照 → 長度改 ``delta_m`` 的長方形 → refit_walls 挪門（同 _longer_cut_candidate）。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = library.fixed_surface(door_entry).model_dump(mode="json")
+    low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    high: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1600.0}
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    room = doc["scene"]["room_m"]
+    length, height = float(room["Lx"]), float(room["Lz"])
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 1.0], "v_m": [0.0, height], "material": low},
+        {"area": "rectangle", "id": "auto8", "u_m": [1.0, 3.0], "v_m": [0.0, height], "material": high},
+        {"area": "rectangle", "id": "auto9", "u_m": [3.0, length - 1.0], "v_m": [0.0, height], "material": low},
+        {"area": "rectangle", "id": "door", "u_m": [length - 1.0, length], "v_m": [0.0, height], "material": door_mat},
+    ]
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, zones={"y0": {"left": ZoneDesign(mode="keep_original")}})
+    snap = stage_one_snapshot(user, library=builtin_entries(), settings=design)
+    resized = Room(length + delta_m, snap.scene.room_m.Ly, snap.scene.room_m.Lz)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": resized})})
+    moved, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    return user, Scheme.model_validate(moved.model_dump(mode="json")), design
+
+
+def test_adopt_keeps_zones_protected_regardless_of_the_gap_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sol 審第八輪：補新空隙用哪個底材，不能連帶改變哪些既有分區可拆。採用較短的長方形房，門挪到會壓到 auto9
+    → 照第七輪保護 auto9、白話拒絕，不准把 auto9 當空白補滿拆掉重補。"""
+    user, candidate, design = _two_material_side_wall(-0.5)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    before = (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes()
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert 400 <= response.status_code < 500, response.text
+    assert "蓋到" in response.text
+    assert (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes() == before
+
+
+def test_adopt_longer_room_refuses_a_wall_with_two_blank_materials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sol 審第八輪：同一份方案採用長 0.5 m 的房，門往後挪；側牆空白有兩種材質（auto8 是 1600、初始材質是 1200），
+    重補分不清用哪一種 → 白話拒絕、方案檔一個位元都不動，不准把 auto8 的 1600 靜默改成 1200。"""
+    user, candidate, design = _two_material_side_wall(0.5)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    before = (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes()
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert 400 <= response.status_code < 500, response.text
+    assert "兩種材質" in response.text
+    assert (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes() == before
+
+
+def _door_material() -> dict[str, object]:
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    return cast(dict[str, object], library.fixed_surface(door_entry).model_dump(mode="json"))
+
+
+def _impedance_at(zones: object, u: float, v: float) -> float | str:
+    """牆上 (u, v) 那一點落在哪一區、那一區是什麼材料（固定阻抗回數字，其他回種類）。"""
+    for zone in cast(list[RectangleZone], zones):
+        if zone.u_m[0] < u < zone.u_m[1] and zone.v_m[0] < v < zone.v_m[1]:
+            material = zone.material
+            return material.impedance_pa_s_m if isinstance(material, ConstantImpedance) else material.kind
+    raise AssertionError(f"({u}, {v}) 沒有分區蓋到")
+
+
+@pytest.mark.parametrize("delta_l", [-0.5, 0.0, 0.5])
+@pytest.mark.parametrize("delta_h", [-0.5, 0.0, 0.5])
+@pytest.mark.parametrize("door_top", [2.0, None])
+def test_adopt_two_blank_materials_never_saves_a_point_with_another_material(
+    delta_l: float, delta_h: float, door_top: float | None
+) -> None:
+    """sol 審第八輪之後：側牆有「保留初始材質」1200 與空白補滿 1600 兩種，門挪來挪去、房間變高變矮變長變短。
+    每一種都只准兩種結果：白話拒絕；或存下來的牆，原牆範圍內（扣掉新舊門）每一點的材料都跟原本那一點一樣，
+    原本是門的地方補 1200（搜尋用的初始材質）。門頂 None 是落地到頂的門（sol 那個例子：房間變高，門被往上挪）。"""
+    low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    high: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1600.0}
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    room = doc["scene"]["room_m"]
+    length, height = float(room["Lx"]), float(room["Lz"])
+    old = [
+        RectangleZone.model_validate({"area": "rectangle", "id": "left", "u_m": [0.0, 1.0], "v_m": [0.0, height],
+                                      "material": low}),
+        RectangleZone.model_validate({"area": "rectangle", "id": "auto8", "u_m": [1.0, length - 1.0],
+                                      "v_m": [0.0, height], "material": high}),
+        RectangleZone.model_validate({"area": "rectangle", "id": "door", "u_m": [length - 1.0, length],
+                                      "v_m": [0.0, door_top or height], "material": _door_material()}),
+    ]
+    if door_top is not None:
+        old.append(RectangleZone.model_validate({"area": "rectangle", "id": "auto10", "u_m": [length - 1.0, length],
+                                                 "v_m": [door_top, height], "material": high}))
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [zone.model_dump(mode="json") for zone in old]
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, zones={"y0": {"left": ZoneDesign(mode="keep_original")}})
+    snap = stage_one_snapshot(user, library=builtin_entries(), settings=design)
+    resized = Room(length + delta_l, snap.scene.room_m.Ly, height + delta_h)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": resized})})
+    moved, short = refit_walls(projected, snap, plan_searched=False)
+    if short > 0.0:
+        # 到頂的門在變矮的房間放不下：搜房型本來就不會交出這一間，沒有可採用的候選。
+        assert door_top is None and delta_h < 0.0
+        return
+    candidate = Scheme.model_validate(moved.model_dump(mode="json"))
+    try:
+        adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    except RoomSearchRefused:
+        return
+    new_door = next(zone for zone in (candidate.scene.surface_zones_by_wall or {})["y0"]
+                    if isinstance(zone, RectangleZone) and zone.id == "door")
+    saved = (adopted.scene.surface_zones_by_wall or {})["y0"]
+    steps_u = int(round((length + delta_l) / 0.1))
+    steps_v = int(round((height + delta_h) / 0.1))
+    for i in range(steps_u):
+        for j in range(steps_v):
+            u, v = 0.05 + 0.1 * i, 0.05 + 0.1 * j
+            if new_door.u_m[0] < u < new_door.u_m[1] and new_door.v_m[0] < v < new_door.v_m[1]:
+                continue
+            got = _impedance_at(saved, u, v)
+            if u > length or v > height:
+                assert got in (1200.0, 1600.0), (u, v, got)
+                continue
+            was = _impedance_at(old, u, v)
+            assert got == (1200.0 if was == "measured_impedance" else was), (u, v, was, got)
+
+
+def test_adopt_refuses_when_corner_would_save_another_material_than_the_search_used() -> None:
+    """sol 審第八輪之後：側牆「保留初始材質」1200、門在中間、兩邊空白補滿 1600；門沒挪，切出的斜牆在搜尋時照 01 的
+    初始材質算 1200。採用不准存成 1600（跟算分的那一間不一樣）；斜牆沒自己指定就白話拒絕，請先指定。"""
+    low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    high: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1600.0}
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    room = doc["scene"]["room_m"]
+    length, height = float(room["Lx"]), float(room["Lz"])
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 1.0], "v_m": [0.0, height], "material": low},
+        {"area": "rectangle", "id": "auto8", "u_m": [1.0, 2.5], "v_m": [0.0, height], "material": high},
+        {"area": "rectangle", "id": "door", "u_m": [2.5, 3.5], "v_m": [0.0, height], "material": _door_material()},
+        {"area": "rectangle", "id": "auto9", "u_m": [3.5, length], "v_m": [0.0, height], "material": high},
+    ]
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, zones={"y0": {"left": ZoneDesign(mode="keep_original")}})
+    candidate = _longer_cut_candidate(user, new_lx=length, settings=design)
+    corners = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
+    assert corners is not None and corners["front_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
+    with pytest.raises(RoomSearchRefused, match="斜牆"):
+        adopt_room(user, candidate, library=builtin_entries(), settings=design)
+
+
+def test_adopt_twice_on_a_single_blank_material_wall_never_refuses_its_own_fills() -> None:
+    """sol 審第八輪找碴第 6 條：側牆只有一種空白材質（1200）、門不到頂。先採用長 0.5 m 的房（門往後挪、補出新空隙），
+    再從那一份採用四角各切 0.6 的房（門挪回來）：兩次都要成功，不准把上一次自動補的區當成使用者自己切的而拒絕。"""
+    from aosr.physics.zone_fill import Box, fill_wall
+
+    low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    room = doc["scene"]["room_m"]
+    length, height = float(room["Lx"]), float(room["Lz"])
+    door: dict[str, object] = {"area": "rectangle", "id": "door", "u_m": [length - 1.0, length], "v_m": [0.0, 2.0],
+                               "material": _door_material()}
+    filled = fill_wall("左側牆", length, height, [Box("door", (length - 1.0, length), (0.0, 2.0))], min_side_m=0.0)
+    assert not filled.problems
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [door, *(
+        {"area": "rectangle", "id": box.id, "u_m": list(box.u_m), "v_m": list(box.v_m), "material": low}
+        for box in filled.zones if box.id in filled.filled_ids)]
+    user = Scheme.model_validate(doc)
+
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    longer = Room(length + 0.5, snap.scene.room_m.Ly, snap.scene.room_m.Lz)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": longer})})
+    moved, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    first = adopt_room(user, Scheme.model_validate(moved.model_dump(mode="json")), library=builtin_entries())
+
+    candidate = _longer_cut_candidate(first, new_lx=length + 0.5)
+    first_door = next(zone for zone in (first.scene.surface_zones_by_wall or {})["y0"]
+                      if isinstance(zone, RectangleZone) and zone.id == "door")
+    cand_door = next(zone for zone in (candidate.scene.surface_zones_by_wall or {})["y0"]
+                     if isinstance(zone, RectangleZone) and zone.id == "door")
+    assert cand_door.u_m != first_door.u_m
+    second = adopt_room(first, candidate, library=builtin_entries())
+    saved = (second.scene.surface_zones_by_wall or {})["y0"]
+    assert all(zone.material == ConstantImpedance(impedance_pa_s_m=1200.0)
+               for zone in saved if isinstance(zone, RectangleZone) and zone.id != "door")
+
+
+def _with_candidate_fills(candidate: Scheme, wall: str, update: dict[str, object]) -> Scheme:
+    """把候選那一面牆的補滿區改掉，模擬「搜尋算分那一間」跟現在採用挑的不一樣。"""
+    doc = candidate.model_dump(mode="json")
+    for zone in doc["scene"]["surface_zones_by_wall"][wall]:
+        if zone.get("area") == "rectangle" and str(zone["id"]).startswith("auto"):
+            zone.update(update)
+    return Scheme.model_validate(doc)
+
+
+def test_adopt_refuses_new_gaps_unlike_the_walls_the_search_scored() -> None:
+    """sol 最後複查第 1 條：候選那一間的側牆補滿用 7777 算分（例如搜尋之後改了 03 的設定），採用挑的初始材質卻是 1200；
+    門挪出的新空隙不准存成沒算過的 1200，白話拒絕、請重新搜尋。"""
+    user = _zoned_user_scheme(with_plan=False)
+    candidate = _with_candidate_fills(_longer_cut_candidate(user), "y0",
+                                      {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 7777.0}})
+    with pytest.raises(RoomSearchRefused, match="重新搜尋"):
+        adopt_room(user, candidate, library=builtin_entries())
+
+
+@pytest.mark.parametrize("new_lx", [6.8, 6.0])
+def test_adopt_compares_scattering_by_value_not_by_its_source_text(new_lx: float) -> None:
+    """sol 最後複查第 2 條：側牆只有一種空白底材，03 貼層背後的原牆跟它同阻抗、同散射數值，只有散射的出處文字不同；
+    搜尋的斜牆帶貼層背後那一筆、採用從空白區補。算的是同一面牆，不准因為出處文字不同就拒絕。房長 6.0 時後角把門推開、
+    走重補那條路（sol 第二次最後複查）。"""
+    from aosr.materials.scattering import MaterialScattering
+
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    for zone in doc["scene"]["surface_zones_by_wall"]["y0"]:
+        if str(zone.get("id", "")).startswith("auto"):
+            zone["scattering"] = {"value": 0.1, "source": "甲"}
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, zones={"y0": {"panel_side": ZoneDesign(
+        mode="keep_original", mounted_wall_scattering=MaterialScattering(value=0.1, source="丙"))}})
+    candidate = _longer_cut_candidate(user, new_lx=new_lx, settings=design)
+    plan = candidate.scene.plan
+    assert plan is not None and plan.corner_materials is not None
+    scored = plan.corner_materials["front_left"].scattering
+    assert scored is not None and scored.source == "丙"
+    adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+
+
+def _rectangle_candidate(user: Scheme, room: Room) -> Scheme:
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": room})})
+    moved, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    return Scheme.model_validate(moved.model_dump(mode="json"))
+
+
+def test_adopt_taller_room_keeps_a_03_layer_that_grows_with_the_wall() -> None:
+    """sol 第二次最後複查：房間加高、門不動，貼到天花板的 03 貼層照 01 調整尺寸跟著加高；那不是採用補出的空白，
+    不准拿去跟搜尋的空白底材比而拒絕。"""
+    from aosr.physics.zone_fill import Box, fill_wall
+    from tests.engine.test_gui_room_search import _mounted_layer
+
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    room = doc["scene"]["room_m"]
+    length, height = float(room["Lx"]), float(room["Lz"])
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    fixed = {"door": ((4.8, 5.7), (0.0, 2.1), _door_material()), "panel": ((2.6, 4.0), (0.5, height), _mounted_layer(filler))}
+    filled = fill_wall("y0", length, height, [Box(key, u, v) for key, (u, v, _m) in fixed.items()], min_side_m=0.0)
+    assert not filled.problems
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": box.id, "u_m": list(box.u_m), "v_m": list(box.v_m),
+         "material": fixed[box.id][2] if box.id in fixed else filler} for box in filled.zones]
+    user = Scheme.model_validate(doc)
+    candidate = _rectangle_candidate(user, Room(length, user.scene.room_m.Ly, height + 0.5))
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    panel = next(zone for zone in (adopted.scene.surface_zones_by_wall or {})["y0"]
+                 if isinstance(zone, RectangleZone) and zone.id == "panel")
+    assert panel.material.kind == "mounted_on_wall"
+
+
+def test_adopt_refuses_new_gaps_unlike_a_candidate_scored_with_six_fixed_impedances() -> None:
+    """sol 第二次最後複查：候選用六面固定阻抗格式（舊的搜尋，每面 7777 算分），採用補出的新空隙是 1200 → 白話拒絕，
+    不能因為候選沒有分區就跳過比對。"""
+    user = _zoned_user_scheme(with_plan=False)
+    candidate = _rectangle_candidate(user, Room(6.8, user.scene.room_m.Ly, user.scene.room_m.Lz))
+    doc = candidate.model_dump(mode="json")
+    doc["scene"].pop("surface_zones_by_wall")
+    doc["scene"]["impedance_pa_s_per_m_by_wall"] = {wall: 7777.0 for wall in ("x0", "xL", "y0", "yL", "floor", "ceiling")}
+    with pytest.raises(RoomSearchRefused, match="重新搜尋"):
+        adopt_room(user, Scheme.model_validate(doc), library=builtin_entries())
+
+
+@pytest.mark.parametrize("new_lx", [6.8, 6.0])
+def test_adopt_treats_a_missing_scattering_as_the_default_value(new_lx: float) -> None:
+    """sol 第三次最後複查：側牆空白明填散射 0.1，03 貼層背後的原牆沒填（引擎用預設 0.1）；算起來一樣，
+    門挪或不挪都不准因為「一個有填、一個沒填」就拒絕。"""
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    for zone in doc["scene"]["surface_zones_by_wall"]["y0"]:
+        if str(zone.get("id", "")).startswith("auto"):
+            zone["scattering"] = {"value": 0.1, "source": "甲"}
+    user = Scheme.model_validate(doc)
+    candidate = _longer_cut_candidate(user, new_lx=new_lx)
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+
+
+def test_adopt_shorter_wall_never_checks_blank_fills_that_only_shrank() -> None:
+    """sol 第三次最後複查：門窗原地、房間變矮，一般空白只被裁短、沒有多出任何面積；就算候選算分用的空白是別的材料，
+    也不是採用新補的，不准拿去比而拒絕。"""
+    user = _zoned_user_scheme(with_plan=False)
+    candidate = _rectangle_candidate(user, Room(user.scene.room_m.Lx, user.scene.room_m.Ly, user.scene.room_m.Lz - 0.2))
+    candidate = _with_candidate_fills(candidate, "y0",
+                                      {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 7777.0}})
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.room_m.Lz == pytest.approx(user.scene.room_m.Lz - 0.2)
