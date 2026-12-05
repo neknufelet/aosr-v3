@@ -196,6 +196,7 @@ function drawRoom() {
     return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`;
   }).join("")}));
   picture.replaceChildren(...parts);
+  fitPictures();  // 拖轉、附表晚到重畫後，房間的上緣照樣對齊圖表
 }
 function dragRoom(picture) {
   picture.addEventListener("pointerdown", (event) => {
@@ -233,7 +234,9 @@ const TICKS = [20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 2000, 5000
 const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000}k` : String(value);
 // 圖寬跟著它那一格：建立時量一次，之後視窗縮放（左圖右欄下左邊變窄）再照格子寬重畫，不跨進右欄。
 // 沒有下限：手機上格子比 320 px 窄時圖也跟著窄，不撐出格子；量不到寬（藏起來）先用 760，顯示後再重算。
-const chartWidth = (box) => Math.min(box.clientWidth || 760, 900);
+const chartWidth = (box) => Math.min(box.clientWidth || 760, 1400);
+// 桌機並排時圖表是主角：頻響、低頻、聽位的圖跟著畫面高度長高（約半個畫面，320～560）。
+const chartHeight = (height) => SIDE?.matches ? Math.max(height, Math.min(560, Math.round(window.innerHeight * 0.5))) : height;
 if (typeof ResizeObserver !== "undefined") {
   const pane = document.getElementById("rs-pane");
   if (pane) new ResizeObserver(() => {
@@ -262,7 +265,7 @@ function chart(target, lines, height = 320, spread = null) {
     series.push({label: line.label, stroke: line.stroke, width: line.width ?? 1.5, dash: line.dash});
     data.push(line.y);
   }
-  first.charts.push(new uPlot({width: chartWidth(target), height, legend: {show: false},
+  first.charts.push(new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
     axes: [{...AXIS(), space: 30, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
@@ -539,11 +542,12 @@ function alignPictures() {
   let inner;
   try { inner = shown.getBBox(); } catch { return; }
   if (!inner.width || !inner.height) return;
-  const scale = Math.min(plot.height / inner.height, shown.clientWidth / inner.width * 0.98);
+  // SVG 等比縮放看的是整個 viewBox：寬度放不下時比例照 viewBox 的寬算，房間比畫圖區矮，就跟畫圖區頂端對齊（引導小、靠上）。
+  const scale = Math.min(plot.height / inner.height, shown.clientWidth / frame.width);
   const top = shown.getBoundingClientRect().top;
   shown.style.height = `${frame.height * scale}px`;
   shown.style.maxHeight = "none";
-  shown.style.marginTop = `${plot.top + (plot.height - inner.height * scale) / 2 - (inner.y - frame.y) * scale - top}px`;
+  shown.style.marginTop = `${plot.top - (inner.y - frame.y) * scale - top}px`;
 }
 // 頻響圖（uPlot）的畫圖區要到下一格畫面才量得到大小，所以排到下一格畫面再對；連叫幾次只對一次。
 let fitting = 0;

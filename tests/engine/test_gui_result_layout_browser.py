@@ -138,7 +138,10 @@ def test_a_wide_screen_puts_the_chart_beside_the_drawing(
                     assert right is not None
                     assert pane["x"] >= room["x"] + room["width"]
                     assert pane["x"] + pane["width"] <= right["x"]
-                    assert abs(pane["width"] - room["width"]) <= 40  # 左右各半、一樣大
+                    column = page.locator("#rs-left .rs-roomcol").bounding_box()
+                    assert column is not None
+                    assert column["width"] <= 330  # 引導小：房間圖一條窄欄
+                    assert pane["width"] >= 2 * column["width"]  # 結果大
         finally:
             page.close()
 
@@ -198,13 +201,13 @@ _LINES = """(picture) => {
 
 def test_side_by_side_drawing_and_chart_share_top_and_bottom_lines(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """並排時左右像格子：大圖的上下緣跟圖表的上下緣在同一條線上，不錯開（3D、平面都是）。"""
+    """並排時像格子：房間小圖的上緣跟圖表畫圖區的上緣在同一條線上、不超出下緣（3D、平面、側面都是）；頻響圖約半個畫面高。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page: Page = browser.new_page(viewport={"width": 1780, "height": 900})
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
-            for view, picture in (("3d", "#result-room"), ("plan", "#result-view-plan")):
+            for view, picture in (("3d", "#result-room"), ("plan", "#result-view-plan"), ("side", "#result-view-side")):
                 page.locator(f'#room-views [data-view="{view}"]').click()
                 for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
                                    ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
@@ -212,6 +215,10 @@ def test_side_by_side_drawing_and_chart_share_top_and_bottom_lines(
                     expect(page.locator(f'#rs-pane[data-pane="{tab}"]')).to_be_visible()
                     page.wait_for_function(f"(picture) => {{ const [d, p] = ({_LINES})(picture);"
                                            " return p[1] - p[0] > 40 && Math.abs(d[0] - p[0]) <= 3"
-                                           " && Math.abs(d[1] - p[1]) <= 3; }", arg=picture)
+                                           " && d[1] <= p[1] + 3; }", arg=picture)
+            page.locator('#result-tabs [data-tab="response"]').click()
+            plot = page.locator("#summary-chart .u-over").bounding_box()
+            assert plot is not None
+            assert plot["height"] >= 0.4 * 900
         finally:
             page.close()
