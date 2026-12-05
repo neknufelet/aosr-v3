@@ -12,7 +12,7 @@
 #previous-row label{flex-wrap:wrap;max-width:100%}
 #previous-pick{max-width:100%}
 /* #1342 定稿 02 喇叭和座位：左邊平面圖（search_plan.js），右欄三個距離、禁區、算多久，其他收在「更多設定」。 */
-.ss-cols{grid-template-columns:minmax(0,1fr) 420px}
+.ss-cols{grid-template-columns:minmax(0,1fr) 380px}
 .ss-main{padding:16px 22px}
 .ss-views{display:flex;align-items:baseline;gap:.8rem;margin:0 0 .4rem}
 .ss-view-title{font-size:.8125rem;color:var(--soft)}
@@ -156,7 +156,7 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #room-3d[hidden],#ss-plan[hidden]{display:none}
 .app .ss-views #add-keep-out[hidden]{display:none}
 /* 老闆 12-01：喇叭和座位整組搬到 02（灰稿 02）：類型兩顆、三個距離與耳高攤在右欄，其他收「進階」。 */
-#form-block>.ss-group:first-of-type{border-top:0;margin-top:4px;padding-top:0}
+[data-ss-panel=place]>.ss-group:first-of-type{border-top:0;margin-top:4px;padding-top:0}
 .ss-kind{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px}
 .ss-kind .seg[hidden]{display:none}
 .app .ss-kind .seg>button{padding:5px 16px;font-size:13px}
@@ -177,3 +177,21 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #ss-plan .around.out{stroke:var(--bad);fill:var(--bad)}
 #around-message{color:var(--bad)}
 #ss-plan .dim{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+/* 右欄分頁（老闆 12-05，同 01）：右欄 380 寬，頂上一排方格跟左邊平面／3D 同一套（.seg）；一格固定 20% 寬，多了換第二排。
+   右欄的 data-tab 是現在那一格，其他項藏起來（search_tabs.js）。 */
+.ss-tabs{position:sticky;top:var(--top);z-index:2;margin:0;padding:0 0 14px;background:var(--panel)}
+.app .ss-tabs .seg{display:flex;flex-wrap:wrap;width:100%}
+.app .ss-tabs .seg>button{flex:0 0 20%;box-sizing:border-box;padding:6px 0;font-size:13px;text-align:center}
+.ss-tabs[hidden]{display:none}
+.ss-panel:not([data-tab=place]) [data-ss-panel=place],.ss-panel:not([data-tab=cloud]) [data-ss-panel=cloud],
+.ss-panel:not([data-tab=furniture]) [data-ss-panel=furniture],.ss-panel:not([data-tab=more]) [data-ss-panel=more]{display:none}
+.app .ss-panel details#more{border:0;margin:0}
+.app .ss-panel details#more>summary{display:none}
+.ss-panel .ss-more{padding:0;border-top:0}
+.ss-panel [data-ss-panel].ss-cloud{margin-top:0;padding-top:0;border-top:0}
+.ss-quiet{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#ss-size{display:flex;gap:10px;margin:8px 0 0;font-size:13px;color:var(--fix)}
+#ss-size .k{color:var(--faint)}
+#ss-size:has(#ss-room-size:empty){display:none}
+.app .ss-panel details#more[open]>.ss-more{margin:0}
+.ss-tabs .seg>button[data-bad]::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:middle;background:var(--bad)}   /* 那一格裡有要改的地方 */

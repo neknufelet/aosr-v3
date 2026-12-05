@@ -13,6 +13,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data
 
 
@@ -37,15 +38,15 @@ def test_changing_only_the_thickness_keeps_the_width_another_tab_saved(browser: 
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
         page.wait_for_load_state("networkidle")
         shown_width = page.locator("#cloud-width").input_value()
         _save_elsewhere(path, 2.0)
         assert float(shown_width) != 2.0
         page.evaluate("() => document.getElementById('cloud-message').textContent = ''")
-        page.fill("#cloud-thick", "12")
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("12")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         page.wait_for_function("window.pendingSaves() === null && document.getElementById('cloud-message').textContent === '已存'")
         stored = _cloud(path)
         assert stored["width_m"] == 2.0, stored

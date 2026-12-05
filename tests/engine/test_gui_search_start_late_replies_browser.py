@@ -20,6 +20,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _folder, _jobs
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_browser import _data, _menu, _preview, _pretend_done, _rich_body, _wait_held
 
 
@@ -55,11 +56,11 @@ def test_an_older_read_of_the_same_scheme_landing_late_does_not_bring_the_old_ro
         expect(page.locator("#facts-list")).to_contain_text("高 1.13 公尺")
         page.route(f"**/api/search-jobs/schemes/{NAME}", hold_first)
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         old = _wait_held(page, held)
         _set_ear_height(data_dir, 1.61)
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#facts-list")).to_contain_text("高 1.61 公尺")
         with page.expect_response(f"**/api/search-jobs/schemes/{NAME}") as landed:
             old.fulfill(response=answers[0])
@@ -75,18 +76,18 @@ def test_a_failed_reread_then_a_good_one_keeps_what_was_typed(browser: Browser, 
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.fill("#wall-gap", "0.37")
+        on_tab(page, "#wall-gap").fill("0.37")
         page.route(f"**/api/search-jobs/schemes/{NAME}", lambda route: route.abort())
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_contain_text("連不到網頁伺服器")
         page.unroute(f"**/api/search-jobs/schemes/{NAME}")
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text(f"已重讀方案「{NAME}」；表單照你填的留著")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#wall-gap")).to_have_value("0.37")
         assert watched.page_errors == []
 
@@ -106,7 +107,7 @@ def test_a_keep_out_added_while_the_previous_search_is_on_its_way_is_not_dropped
         expect(page.locator("#scheme-pick")).to_have_value(NAME)
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         _menu(page)
-        page.click("#load-scheme")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         route = _wait_held(page, held)
         button = page.locator("#add-keep-out")
@@ -126,15 +127,15 @@ def test_switching_scheme_while_start_waits_for_a_save_does_not_start_the_other_
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         page.evaluate("() => { window.pendingSaves = () => new Promise(resolve => { window.releaseSave = resolve; }); }")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
         _menu(page)
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         page.evaluate("() => window.releaseSave(true)")
         expect(page.locator("#start-message")).to_contain_text("換讀了別份方案")
         page.wait_for_timeout(300)
@@ -150,11 +151,11 @@ def test_a_scheme_saved_again_after_the_check_is_not_started_unchecked(browser: 
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         _preview(page)
-        expect(page.locator("#preview-block")).to_be_visible()
+        expect(on_tab(page, "#preview-block")).to_be_visible()
         _set_ear_height(data_dir, 1.61)
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_contain_text("檢查之後改過")
         assert launcher.launched == []
         # 擋下來之後頁面照新的那一份重讀（Fable 審第 1 條）：房間事實與耳高換成 1.61，再按一次跑的才是看得到的那一份。
@@ -178,9 +179,9 @@ def test_a_button_of_the_run_on_screen_acts_on_that_run_not_on_the_one_just_star
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}&job={done}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
-        expect(page.locator("#job-select")).to_be_visible()
+        expect(on_tab(page, "#job-select")).to_be_visible()
         page.route("**/api/search-jobs", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
-        page.click("#start")
+        on_tab(page, "#start").click()
         _wait_held(page, held)
         assert len(launcher.launched) == 2
         sent: list[str] = []
@@ -189,7 +190,7 @@ def test_a_button_of_the_run_on_screen_acts_on_that_run_not_on_the_one_just_star
             if request.method == "POST" and request.url.endswith("/select"):
                 sent.append(request.url)
         page.on("request", record)
-        page.click("#job-select")
+        on_tab(page, "#job-select").click()
         page.wait_for_timeout(300)
         assert len(sent) == 1 and f"/api/search-jobs/{done}/select" in sent[0], sent
         for route in held:
@@ -255,10 +256,10 @@ def test_a_scheme_saved_elsewhere_before_the_first_check_is_not_started_unseen(b
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#ear-height")).to_have_value("1.13")
         _set_ear_height(data_dir, 1.61)
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#facts-list")).to_contain_text("高 1.61 公尺")
         expect(page.locator("#form-message")).to_contain_text("讀進來之後改存過")
         assert launcher.launched == []
