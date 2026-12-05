@@ -625,7 +625,9 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
     from aosr.gui import zone_modes
     from tests.engine._surface_zone_cases import room109_quarters
 
+    from aosr.gui.problem_text import SchemeProblemsError
     from aosr.gui.problem_text import checked_scheme as real
+    from aosr.reporting.validation import SchemeProblem
     (tmp_path / "materials.json").write_text(json.dumps(USER_LIBRARY, ensure_ascii=False), encoding="utf-8")
     document = room109_document("review")
     room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
@@ -639,7 +641,8 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
 
     def refuse_changed_u0v0(doc: object) -> Scheme:
         if isinstance(doc, dict) and floor_cell(doc, "u0v0")["material"] != original:
-            raise ValueError("考卷造的：這一區換掉就不合法")
+            # 丟跟真的驗方案一樣的錯型別：回應要從 problems 取第一條的白話，不帶欄位路徑。
+            raise SchemeProblemsError((SchemeProblem("scene.surface_zones_by_wall", "考卷造的：這一區換掉就不合法"),), doc)
         return real(doc)
 
     monkeypatch.setattr(zone_modes, "checked_scheme", refuse_changed_u0v0)
@@ -647,4 +650,5 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
                         {"wall": "floor", "zone": "u0v0", "choice": "fixed", "material_id": "panel_measured"})
     assert code == 400, body
     assert (body["index"], body["wall"], body["zone"]) == (1, "floor", "u0v0")
-    assert "考卷造的" in str(body["reason"]) and "一區都沒改" in str(body["error"])
+    assert body["reason"] == "換上去之後方案過不了檢查：考卷造的：這一區換掉就不合法", body
+    assert "一區都沒改" in str(body["error"])

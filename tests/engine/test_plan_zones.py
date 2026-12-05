@@ -19,6 +19,7 @@ from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import plan_corner_impedances, plan_layer_materials
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.report_plan import plan_limits
+from aosr.materials.construction_models import MeasuredImpedance
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.physics.three_lane_report_plan import PlanRoom
@@ -251,7 +252,9 @@ def test_measured_zone_on_a_plan_is_accepted() -> None:
         "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.1}], "backing": "rigid"},
         "source_and_conditions": "考卷用", "fill_rule": "log_linear_table_base_assembly_outside_v1"}
     planned = _with_plan(Scheme.model_validate(document), _plan())
-    assert planned.scene.plan is not None
+    planned_zones = planned.scene.surface_zones_by_wall
+    assert planned.scene.plan is not None and planned_zones is not None
+    assert isinstance(cast(RectangleZone, planned_zones["x0"][0]).material, MeasuredImpedance)
 
 
 def test_fem_splits_the_zoned_ceiling() -> None:

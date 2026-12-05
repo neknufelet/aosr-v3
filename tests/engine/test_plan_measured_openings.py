@@ -1,6 +1,6 @@
-"""H1 切角房（非長方形房間）的分區收實測表門窗：方案收得下、有限元素分片帶逐頻阻抗、逐區接縫表照區報。
+"""H1 切角房（非長方形房間）的分區收實測表門窗：方案收得下、三路逐頻算對、整套真的算。
 
-實測表求值要雙精度（#309）：主行程是單精度，第 2、3 題走雙精度子行程探針，寫法照
+實測表求值要雙精度（#309）：主行程是單精度，其餘走雙精度子行程探針，寫法照
 ``test_zoned_measured_seams.py`` 45–56 行；第 1 題只驗方案收不收，主行程即可。
 """
 from __future__ import annotations
@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import cast
+
+import pytest
 
 from aosr.materials import library
 from aosr.materials.construction_models import MeasuredImpedance
@@ -47,12 +49,14 @@ def test_plan_room_accepts_a_measured_door_zone() -> None:
 
 
 def test_measured_door_zone_carries_per_frequency_impedances_in_fem_shard(tmp_path: Path) -> None:
-    """雙精度子行程：分片收到的 y0 實測那一區是長度＝頻點數的逐頻阻抗，不是單一個數。"""
+    """雙精度子行程：分片收到的 y0 實測那一區逐位等於長方體逐區函式那一列，而且逐頻不同。"""
     child = _probe("shard", tmp_path)
     assert child.returncode == 0, child.stdout + child.stderr
 
 
-def test_measured_door_zone_reports_zone_seams(tmp_path: Path) -> None:
-    """雙精度子行程：zone_measured_seams 的逐區接縫表裡有 y0 的實測木門那一區。"""
-    child = _probe("seams", tmp_path)
+@pytest.mark.parametrize("case", ("lanes", "pipeline", "box"))
+def test_plan_measured_zone_computes_in_precision_process(case: str, tmp_path: Path) -> None:
+    """雙精度子行程：三路逐圖層列對上長方體逐區函式、表外補底構造（lanes）；整套真的算、接縫與結果頁實測段有那一區
+    （pipeline）；零切角平面對長方體逐帶對得上（box）。細節在探針各段說明。"""
+    child = _probe(case, tmp_path)
     assert child.returncode == 0, child.stdout + child.stderr
