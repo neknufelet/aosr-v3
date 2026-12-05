@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/home.css">
   <link rel="stylesheet" href="/static/zone_overview.css">
+  <link rel="stylesheet" href="/static/room_model.css">
+  <link rel="stylesheet" href="/static/room_model_high.css">
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
   <script src="/static/app_shell.js" defer></script>
   <script src="/static/input_steps.js" defer></script>
   <script src="/static/plan.js" defer></script>
@@ -34,6 +37,10 @@
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
   <script src="/static/opening_elevation.js" defer></script>
+  <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/room_model.js" defer></script>
+  <script src="/static/room_model_high.js" defer></script>
+  <script src="/static/room_shape.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -87,6 +94,33 @@
               <div class="drawing" data-view="zoom-xy"><h3>聆聽區平面放大</h3><svg id="zoom-xy" viewBox="0 0 600 400" role="img" aria-label="聆聽區平面放大"></svg></div>
               <div class="drawing" data-view="zoom-xz"><h3>聆聽區側面放大</h3><svg id="zoom-xz" viewBox="0 0 600 400" role="img" aria-label="聆聽區側面放大"></svg></div></div>
           </div>
+          <div id="room-model-view" hidden>
+            <p id="rm-waiting" class="rm-waiting"><b>等待匯入模型</b><span>按右邊「上傳」選一個 Rhino 檔（.3dm）或 SketchUp 匯出的 .dae，模型會畫在這裡</span></p>
+            <figure id="preview" hidden></figure><figure id="rm-plan" hidden></figure><figure id="rm-side" hidden></figure>
+            <section id="result" hidden>
+              <h2>低頻・聽位上</h2>
+              <div id="chart"></div>
+              <p id="modes"></p>
+              <figure id="mesh"></figure>
+              <p id="facts" class="hint"></p>
+            </section>
+            <section id="high" hidden>
+              <h2>高音</h2>
+              <p id="high-state" aria-live="polite"></p>
+              <div id="high-body" hidden>
+                <div class="high-controls"><select id="high-speaker" aria-label="喇叭"></select><span id="high-legend"></span></div>
+                <h3>反射路徑 <small>按住拖曳旋轉；紅色虛線＝被擋掉</small></h3>
+                <canvas id="high-3d"></canvas>
+                <h3>早期回聲 <small>500–2000 Hz，直達＝0 dB</small></h3>
+                <svg id="high-echo" viewBox="0 0 900 300"></svg>
+                <h3>晚期衰減</h3>
+                <svg id="high-decay" viewBox="0 0 900 260"></svg>
+                <h3>聽位能量（逐頻）</h3>
+                <svg id="high-energy" viewBox="0 0 900 300"></svg>
+                <p id="high-facts" class="hint"></p>
+              </div>
+            </section>
+          </div>
           <section id="room-search-live" aria-label="目前第一名的曲線" hidden>
             <p id="room-search-live-head"></p>
             <div class="room-search-charts"><div><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-live-chart"></div></div>
@@ -117,7 +151,20 @@
             <div id="custom-ranges" class="custom-ranges" role="group" aria-label="自訂模式的範圍" hidden></div></div>
           </div>
           <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
-          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><a href="/room-model" id="room-upload" title="上傳自己畫的房間模型">自訂</a></span></div>
+          <!-- 「自訂」留在 01（老闆 12-05：整頁跳走不對）：右欄換成上傳與圖層→材料，左邊圖框寫「等待匯入模型」（room_shape.js）；
+               上傳、選材料、算低頻與高音跟 /room-model 那一頁同兩支（room_model.js、room_model_high.js），同一批格子。 -->
+          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" id="room-box" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><button type="button" id="room-upload" aria-pressed="false" title="上傳自己畫的房間模型">自訂</button></span></div>
+          <div id="room-model-setup" class="rm-settings" hidden>
+            <div class="rm-file"><span class="k">模型檔</span><span id="file-name" class="rm-file-name">還沒選</span>
+              <label class="rm-upload" for="file">上傳</label><input id="file" type="file" accept=".3dm,.dae" aria-label="上傳 Rhino 檔（.3dm）或 SketchUp 匯出的 .dae"></div>
+            <p id="state" aria-live="polite"></p>
+            <section id="model" hidden>
+              <ul id="problems" class="problems"></ul>
+              <h3 class="group-title">圖層 → 材料</h3>
+              <table><thead><tr><th>圖層</th><th>面積 m²</th><th>材料</th></tr></thead><tbody id="layers"></tbody></table>
+              <div class="actions"><button id="run" type="button" class="primary">算低頻</button><button id="run-high" type="button" disabled>算高音</button></div>
+            </section>
+          </div>
           <div class="fact" id="fact-room"><span class="k">尺寸</span>
             <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div><div id="room-range"></div></div></div>
           </div>

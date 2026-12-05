@@ -5,9 +5,10 @@
 .rm-cols>.app-right{padding:4px 20px 18px}
 .rm-settings .group-title{font-size:14px;font-weight:500;margin:0;padding:14px 0 8px;border-top:1px solid var(--line-strong)}
 .rm-settings .group-title:first-child{border-top:0}
-.room-shape{margin:0 0 10px}
-.room-shape .seg>a{display:flex;align-items:center;padding:6px 16px;color:var(--ink);text-decoration:none;font-size:13px}
-.room-shape .seg>a:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
+/* 01 也載這一份（「自訂」留在 01，room_shape.js）：房型那一排只管這一頁自己的，01 照 home.css。 */
+.rm-cols .room-shape{margin:0 0 10px}
+.rm-cols .room-shape .seg>a{display:flex;align-items:center;padding:6px 16px;color:var(--ink);text-decoration:none;font-size:13px}
+.rm-cols .room-shape .seg>a:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
 /* 「Rhino 檔」一列：檔名＋白框「上傳」；原生的選檔框藏起來（字是英文、樣子也對不上），鍵盤照樣點得到上傳。 */
 .rm-file{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0 8px}
 .rm-file .k{color:var(--soft);font-size:13px}

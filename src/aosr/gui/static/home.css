@@ -723,3 +723,14 @@ svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{c
 .custom-row:has(input:only-of-type) input{grid-column:2/5}
 #custom-ranges-state{margin:4px 0 0;font-size:12.5px;color:var(--bad)}
 #custom-ranges-state:empty{display:none}
+/* 01 房型「自訂」（room_shape.js，老闆 12-05）：左邊圖框留著，模型還沒讀進來是一個虛線框寫「等待匯入模型」，大小跟 3D 那一張一樣；
+   讀進來換成伺服器畫好的 3D／平面／側面那一張。聆聽區放大那兩顆只給長方形房。 */
+#room-model-view figure{margin:0}
+#room-model-view figure svg{display:block;width:100%;height:auto;max-height:calc(100vh - 13rem)}
+.rm-waiting:not([hidden]){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;margin:0;padding:16px;
+  aspect-ratio:700/760;max-height:calc(100vh - 13rem);border:1px dashed var(--line-strong);color:var(--soft);text-align:center;font-size:13px}
+.rm-waiting b{font-weight:500;font-size:15px;color:var(--ink)}
+#plan-views .zoom-views.rm-off{display:none}
+#room-model-setup .rm-file{padding-top:0}
+body[data-custom-room] .room-plan :is(#room-search-shown,#room-search-live,#room-search-result,#room-search-note,#plan-detail),
+body[data-custom-room] #step-next :is(#room-search,#room-search-budget-box,#to-step-02){display:none}
