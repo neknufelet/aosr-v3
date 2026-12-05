@@ -24,7 +24,7 @@ compare.out（repo 外，比對腳本 compare.py 同目錄）。
 #1468（高階守數，窗 20 ms 合入主線之後重錄）：長方體補算窗守數範圍 3→8，全向、無家具的長方體補到第 4 階以上改標已驗證；
 診斷副本把守數範圍換回 3 重算，兩格都等於主線答案（result 3d53017d…、compare ebb38bd5…）；跟現值逐鍵比只差反射與回音那一類
 旗標少 unvalidated、flags_text 少「有一部分計算尚未驗證」那一句，逐格 hex 逐位相同，兩個骨架雜湊重錄。
-證據在工作區 1468-high-order-guard 的 rec3/compare.out（repo 外，比對腳本 compare.py 同目錄）。
+證據在工作區 1468-high-order-guard 底下 rec3 目錄的 compare.out（repo 外，比對腳本 compare.py 同目錄）。
 """
 from tests.engine._json_control import Answer
 
