@@ -1767,7 +1767,9 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
 let shownPlan = null;
 function drawShownPlan() {
   // 01 搜房型時圖上換成搜出來的那一間（room_search.js 排好那一間的圖才給），不然照表單這一份。
-  const plan = window.searchShownPlan?.() || shownPlan;
+  const searched = window.searchShownPlan?.();
+  if (window.searchPlanWaiting?.()) return;  // 搜出來那間換了家具、新圖還在路上：等它到了 room_search.js 再畫
+  const plan = searched || shownPlan;
   if (plan) drawPlan(plan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
     zoomXZ: "zoom-xz", detail: $("plan-detail"), legend: $("plan-legend")});
 }

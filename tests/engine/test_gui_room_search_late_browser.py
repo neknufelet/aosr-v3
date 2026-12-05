@@ -12,6 +12,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Route, expect
 
+from tests.engine._input_page_steps import add_furniture, remove_furniture
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_search_jobs import Record
@@ -256,6 +257,43 @@ def test_the_plan_follows_a_searched_room_even_when_the_form_has_points_that_do_
         # 平面換成那一間：主位畫在新的位置（y 1.25），超出那一間的周圍點標紅。
         seat = page.locator('#plan-xy g[data-keys~="receiver:main"] title')
         expect(seat).to_contain_text("y 1.25")
+        assert watched.page_errors == []
+
+
+def test_furniture_added_on_a_searched_room_shows_on_its_plan_and_can_be_picked(
+        browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05「算好了，點家具要去加上東西，他沒反應」：圖上是搜出來的那一間時，「＋ 家具」放的那一件畫不出來
+    （排那一間的圖時家具整個不帶），也點不到。改成帶表單的家具排那一間：放了就畫在那一間的平面上、選得到；
+    移除也跟著拿掉；圖一直是搜出來那一間（長 8 公尺），不閃回表單那一間（長 7）。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 8.0, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.locator("#view-plan-xy").click()
+        page.wait_for_function("document.getElementById('room-search-shown').textContent.startsWith('圖上是')")
+        add_furniture(page, "sofa")
+        sofa = page.locator('#plan-xy g[data-furniture="sofa"]')
+        expect(sofa).to_have_count(1)
+        assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
+        assert page.evaluate("window.searchShownPlan().furniture.map(item => item.id)") == ["sofa"]
+        # 在那一間的平面上拖它：放開之後那一間重排，沙發在新的位置（不彈回原位、不換回表單那一間）。
+        left = "Math.min(...window.searchShownPlan().furniture[0].polygon.map(p => p[0]))"
+        before = page.evaluate(left)
+        box = sofa.locator("polygon").bounding_box()
+        assert box is not None
+        page.mouse.move(box["x"] + 4, box["y"] + 4)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 4 - 40, box["y"] + 4, steps=5)
+        page.mouse.up()
+        page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && {left} < {before} - 0.1")
+        assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
+        remove_furniture(page, "sofa")
+        expect(sofa).to_have_count(0)
+        assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
         assert watched.page_errors == []
 
 

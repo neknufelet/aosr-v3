@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Request, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
 from tests.engine._input_step import in_step, show_setup_tab
@@ -153,15 +153,21 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
         other = "listening" if searched != 1.05 else "working"
         held: list[Route] = []
+        # 只壓表單那一份的檢查：換模式也換了家具，圖上那一間（搜出來的第 1 間）照新家具重排也會問 /api/plan，那一次不壓。
+        form_room = page.evaluate("scheme.scene.room_m")
+        assert form_room != page.evaluate("window.room3dScheme().scene.room_m")
+
+        def form_check(request: Request) -> bool:
+            return request.url.endswith("/api/plan") and json.loads(request.post_data or "{}")["scene"]["room_m"] == form_room
 
         def hold_first(route: Route) -> None:
-            if held:
+            if held or not form_check(route.request):
                 route.continue_()
             else:
                 held.append(route)
 
         page.route("**/api/plan", hold_first)
-        with page.expect_request("**/api/plan"):
+        with page.expect_request(form_check):
             in_step(page, f"#shortcut-{other}").click()
         # 壓著那一次是第幾號（refreshPlan 開頭取的 planSeq）：它一送出就記，之後換模式自己要是又問一次也抓得到。
         # 回來時比這一把，不是最新就整筆丟掉。
@@ -178,7 +184,7 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         # 比號碼、不數請求：自動存檔每秒那一下存之前也問 /api/plan（autosavePlanCheck），它不取號、不動頂條，
         # 落在這段空檔裡是運氣（雲端 #1637 shard-d 數到 2），不是壓著那一次被作廢。
         assert page.evaluate("planSeq") == turn
-        with page.expect_response("**/api/plan"):
+        with page.expect_response(lambda response: form_check(response.request)):
             held[0].continue_()
         page.wait_for_function(shown)
         assert warning in page.locator("#messages").inner_text()

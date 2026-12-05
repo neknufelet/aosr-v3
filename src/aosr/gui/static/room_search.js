@@ -17,7 +17,9 @@ let chosen = 0;        // 選中第幾間（rooms.rooms 的索引；-1＝搜完�
 let shown = null;      // 圖上現在畫的那一間（null＝照表單）
 let shownLabel = "";   // 那一間叫什麼：「目前第一名」或「第 N 間」
 let bestPlan = null;   // 那一間的平面、側面圖（/api/plan 照那一間排的；null＝照表單那一份）
-let planFor = null;    // bestPlan 是照哪一間問的（同一間不重問）
+let planFor = null;    // 最近一次問的是哪一間、帶哪一組家具（同一份不重問）
+let planRoom = null;   // bestPlan 畫的是哪一間（只換了家具時舊圖先留著）
+let planWaiting = false;  // 只換了家具、新圖還在路上：先不重畫（拖過去的那件不彈回舊位置）
 let timer = null;
 let budgetTyped = false;
 let drawnFor = null;   // 清單畫給哪一場、哪一組名次（同一份不重畫，免得點選被洗掉）
@@ -412,7 +414,7 @@ function show(next, label = "") {
       const size = document.createElement("b");
       size.textContent = `${["Lx", "Ly", "Lz"].map((key) => metres(shown.room_m[key])).join(" × ")} m`;
       // 三張圖都換（平面、側面要伺服器排好那一間才換）：搜的時候是目前第一名，搜完是點選的那一間（老闆 12-05：切換前 5 間要看得出差別）。
-      const which = bestPlan && planFor === JSON.stringify(shown) ? "圖上" : "3D 圖";
+      const which = bestPlan && planRoom === JSON.stringify(shown) ? "圖上" : "3D 圖";
       caption.append(`${running() ? "搜尋中，" : ""}${which}是${shownLabel}：`, size);
     }
   }
@@ -420,15 +422,23 @@ function show(next, label = "") {
   followPlan();
 }
 
+// 圖上那一間要排的那一份帶表單的家具（老闆 12-05：搜出來那間點「＋ 家具」沒反應，因為家具整個沒帶）：
+// 家具照常畫、照常在圖上拖，改了家具就照新的那一組再排一次；「用第 N 間」只填房間與擺位，家具本來就在表單上。
+const furnitureNow = () => (typeof scheme === "undefined" ? null : scheme?.furniture ?? null);
+const planKey = () => (shown ? JSON.stringify([shown, furnitureNow()]) : null);
+
 async function followPlan() {
-  const key = shown ? JSON.stringify(shown) : null;
+  const key = planKey();
   if (key === planFor) return;
+  const room = shown ? JSON.stringify(shown) : null;
+  // 同一間只換了家具：舊圖留著到新圖排好，不閃回表單那一間。
+  const keep = Boolean(room && room === planRoom && bestPlan);
   planFor = key;
-  bestPlan = null;
-  window.drawShownPlan?.();
+  planWaiting = keep;
+  if (!keep) { bestPlan = null; planRoom = null; window.drawShownPlan?.(); }
   const drawn = shown ? window.room3dScheme() : null;
-  if (!drawn) return;
-  // 家具與牆上分區不帶：搜房型本來就不放家具，分區是照表單那間的牆量的，換了尺寸可能掉到牆外、整張圖要不到。
+  if (!drawn) { planWaiting = false; return; }
+  // 牆上分區不帶：分區是照表單那間的牆量的，換了尺寸可能掉到牆外、整張圖要不到。
   // 拿掉分區之後牆要有一個值才驗得過：只為了排圖，圖上不畫牆的材料，這一份也不存、不算（數字是範本牆的阻抗）。
   // 分區那一格整個拿掉，不是設成空值：伺服器看「有沒有這一格」，空值也算給了，跟補上的固定阻抗算兩種寫法都給、退件，
   // 平面就一直停在表單那一間（老闆 12-05「頻率響應有動，但上面圖片就沒動」）。
@@ -436,25 +446,35 @@ async function followPlan() {
   const scene = zones ? {...rest,
     impedance_pa_s_per_m_by_wall: Object.fromEntries(["x0", "xL", "y0", "yL", "floor", "ceiling"].map((wall) => [wall, 1646.4]))}
     : rest;
-  const asked = {...drawn, furniture: null, scene};
+  const asked = {...drawn, scene};
   let plan = null;
   try {
     const reply = await fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(asked)});
-    // 那一間有地方不合（表單上別的點掉到那一間外面…）伺服器回 422，照樣帶排好的圖（超出的點標紅）：一樣拿來畫。
+    // 那一間有地方不合（表單上別的點、家具掉到那一間外面…）伺服器回 422，照樣帶排好的圖（超出的標紅）：一樣拿來畫。
     // 之前只收 200，平面就一直停在表單那一間（老闆 12-05「頻率響應有動，但上面圖片就沒動」）。
     if (reply.ok) plan = await reply.json();
     else if (reply.status === 422) plan = (await reply.json()).plan || null;
   } catch { plan = null; }
-  if (planFor !== key) return;  // 等的時候又換了一間：歸後來那一次管
-  bestPlan = plan;
-  if (plan) { window.drawShownPlan?.(); show(shown, shownLabel); }  // 圖上方那一行改寫成三張圖都換了
+  if (planFor !== key) return;  // 等的時候又換了一間或又改了家具：歸後來那一次管
+  planWaiting = false;
+  if (plan) { bestPlan = plan; planRoom = room; }
+  else if (!keep) return;
+  // 排不到（只換家具那一次）：留著舊那張，重畫一次把拖到一半的那件放回原位。
+  window.drawShownPlan?.();
+  if (plan) show(shown, shownLabel);  // 圖上方那一行改寫成三張圖都換了
 }
 
 // 平面、側面在 01 跟著圖上那一間換（伺服器排好了才給）：搜的時候是目前第一名，搜完是清單點選的那一間（老闆 12-05：
 // 切換前 5 間平面、側面不動就看不出差別）。沒有選任何一間（表單那一份）照舊：家具照樣在平面圖上拖、檢查的紅點照樣看得到。
 // 03、04 用的是方案自己的房間，不換。
 const following = () => Boolean(shown) && document.body.dataset.step === "01";
-window.searchShownPlan = () => (following() ? bestPlan : null);
+window.searchShownPlan = () => {
+  if (!following()) return null;
+  if (planKey() !== planFor) followPlan();  // 表單的家具改了（拖、加、刪、改數字）：照新的那一組再排一次
+  return bestPlan;
+};
+// 只換了家具、新圖還在路上（app.js 的 drawShownPlan 問這裡）：先不重畫。
+window.searchPlanWaiting = () => following() && planWaiting;
 // 頂列右邊那一行（room_facts.js 問這裡）：同上，在 01 寫圖上那一間（目前第一名或點選的第 N 間）。
 window.roomSearchShown = () => (following() ? {room_m: shown.room_m, label: shownLabel} : null);
 
