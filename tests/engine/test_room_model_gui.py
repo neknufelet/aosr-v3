@@ -80,6 +80,10 @@ def test_upload_lists_checks_layers_and_a_picture(tmp_path: Path) -> None:
         assert names == sorted(names) and len(names) == 10 and "Cloud_木板" in names
         assert all(layer["area_m2"] > 0 for layer in layers)
         assert str(first["preview_svg"]).count("<polygon") > 50
+        # 01「自訂」的平面、側面（老闆 12-05）：牆在平面、地板天花在側面都是邊對著看，不畫，所以比剖視圖少；外框長寬高是測試房外殼的外框。
+        assert 0 < str(first["plan_svg"]).count("<polygon") < str(first["preview_svg"]).count("<polygon")
+        assert 0 < str(first["side_svg"]).count("<polygon") < str(first["preview_svg"]).count("<polygon")
+        assert first["size_m"] == [5.0, 6.2, 2.8]
         choices = first["choices"]
         assert isinstance(choices, list)
         # 硬牆在最前，其餘是整個材料庫（內建，含門、窗、木地板），照「能用在哪」分組、組的順序同材料庫那一頁。
@@ -172,7 +176,7 @@ def test_background_run_gives_one_curve_per_speaker_on_the_official_axis(tmp_pat
     assert result["frequencies_hz"] == axis
     curves = result["curves"]
     shell_settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    speakers = read_rhino_room(TEST_ROOM, shell_settings.max_file_bytes, shell_settings.coplanar_angle_deg).speakers
+    speakers = read_rhino_room(TEST_ROOM, shell_settings.max_file_bytes, shell_settings.coplanar_angle_deg, shell_settings.weld_m).speakers
     assert isinstance(curves, list) and len(speakers) >= 1 and len(curves) == len(speakers)
     assert all(len(curve["spl_db"]) == len(axis) for curve in curves)
     modes = result["modes_hz"]

@@ -114,9 +114,9 @@ window.durationWords = (seconds) => {
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
-  // 01 的「自訂」（上傳房間模型）也帶上：上傳頁的「長方形」與頂列照它回同一份（逐塊審主線第五步 Astra 5-02）。
+  // 01 的「自訂」12-05 起留在 01（room_shape.js），不再換頁；直接開 /room-model 那一頁照舊帶網址的 ?scheme=。
   function withScheme(event) {
-    const link = event.target.closest?.(".app-steps a, #room-upload");
+    const link = event.target.closest?.(".app-steps a");
     if (!link) return;
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;
