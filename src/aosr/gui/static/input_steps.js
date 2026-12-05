@@ -10,7 +10,7 @@ function stepFromUrl() {
   return STEPS.includes(step) ? step : "01";
 }
 function markTop(step) {
-  window.renderTopRoomSize?.();  // 頂列右邊的尺寸：只有 01 搜房型中才寫目前第一名（room_facts.js），換步驟跟著重寫
+  window.renderTopRoomSize?.();  // 圖下那一行尺寸：只有 01 搜房型中才寫目前第一名（room_facts.js），換步驟跟著重寫
   for (const link of document.querySelectorAll(".app-steps a")) {
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/") continue;

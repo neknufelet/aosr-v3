@@ -12,7 +12,7 @@ from playwright.sync_api import Browser, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import LIMITS_RED_WORDS, open_zone_page, set_room
-from tests.engine._input_step import show_step
+from tests.engine._input_step import in_step, show_setup_tab, show_step
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 
@@ -61,14 +61,14 @@ def test_back_to_01_on_a_computed_scheme_saves_a_copy_and_never_gets_stuck(tmp_p
         page.wait_for_function("!pendingRoomResize()")
         page.wait_for_function(READY)
         expect(page.locator("#save-id")).to_have_value(COPY)
-        # 頂列尺寸跟輸入格同一個數字（逐頁審查第 7 條：以前存不進去時頂列還是舊尺寸）。
+        # 圖下那一行尺寸跟輸入格同一個數字（逐頁審查第 7 條：以前存不進去時還是舊尺寸；12-05 從頂列搬到圖下）。
         expect(page.locator("#top-room-size")).to_contain_text(f"{round(room.Ly * 0.7, 2):g}")
-        floor = page.locator('#initial-materials .initial-row[data-group="floor"]')
+        floor = in_step(page, '#initial-materials .initial-row[data-group="floor"]')
         floor.click()
         page.locator("#initial-materials .initial-pick button").filter(has_text="混凝土地板").click()
         expect(floor).to_contain_text("混凝土地板")
-        doors = page.locator('#initial-materials .initial-row[data-group="openings"]')
-        doors.click()
+        show_setup_tab(page, "openings")
+        doors = page.locator("#initial-openings-count")
         editor = page.locator(".initial-openings")
         editor.get_by_label("加哪一種").select_option("door_wood_solid")
         editor.locator("#initial-opening-add").click()
