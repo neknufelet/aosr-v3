@@ -22,7 +22,7 @@
 （``expr``），這一支當場算一次並確認那個記號算出來真的等於它——不然答案檔寫著
 ``4*math.pi`` 而值是別的東西，比對會比心酸的。
 
-**A/B/C 表（逐符號）。** 判定的單位是**公開符號**（公開函式／類別／全大寫常數），11 支加起來 88 個；`SplOutputConfig` 的兩個屬性（`l_ref_db`／`is_relative`）是額外列出來的，因為它們各有自己的判定與裁判。證據那一欄寫的是**上一代（v2）**的考卷檔名——**行號沒有照抄**：那些考卷這一刀都帶不走，抄行號只會過期。
+**A/B/C 表（逐符號）。** 判定的單位是**公開符號**（公開函式／類別／全大寫常數），11 支加起來 88 個（#1468 刪掉 `crossover_axis` 之後剩 10 支 84 個）；`SplOutputConfig` 的兩個屬性（`l_ref_db`／`is_relative`）是額外列出來的，因為它們各有自己的判定與裁判。證據那一欄寫的是**上一代（v2）**的考卷檔名——**行號沒有照抄**：那些考卷這一刀都帶不走，抄行號只會過期。
 
 每一列的「處置」欄是這一刀真的做的事；「覆蓋方式」欄寫那一筆是用什麼蓋的，
 「殘餘風險」欄具名寫出那一筆蓋不到什麼（只靠標準答案的符號一律要寫）。
@@ -84,14 +84,9 @@
 | app_patch_id | B | 同上 | 補的新考卷 ＋ donor 標準答案 | 兩者（3 個輸入點 ＋ donor 標準答案） | 同上 |
 | rhino_boundary_id | B | 同上 | 補的新考卷 ＋ donor 標準答案 | 兩者（3 個輸入點 ＋ donor 標準答案） | 同上 |
 
-### crossover_axis
+### crossover_axis（票 #1468 刪掉）
 
-| 符號 | 判定 | 證據（v2 考卷：行） | 處置 | 覆蓋方式 | 殘餘風險 |
-|---|---|---|---|---|---|
-| DEFAULT_T_C_CENTER_S | A | `test_engine2_crossover_axis` 寫死 `t_c_center=0.08` | donor 標準答案 ＋ 補的新考卷（接線） | 兩者 | v2 那一條是驗它流進 render 參數之後的值；那一段綁 dsp／physics，沒帶走 |
-| DEFAULT_T_C_FADE_S | A | 同上，`t_c_fade=0.02` | donor 標準答案 ＋ 補的新考卷（接線） | 兩者 | 同上 |
-| CanonicalCrossover | B | 考卷拿它的實例再往下傳（`test_engine2_late_field` 等） | donor 標準答案 | donor 標準答案（4 個輸入點，逐欄比對） | 它是 frozen dataclass：補的考卷沒驗 `frozen`（賦值要丟例外）；v2 也沒有那一條 |
-| build_canonical_crossover | A | `test_engine2_crossover_axis` 寫死 `seam_f_s≈321`、center／fade 一致 | 補的新考卷 ＋ donor 標準答案 | 兩者（4 個輸入點 ＋ donor 標準答案） | v2 那一條驗的是它在真 auralize／bridge 路徑上的接縫；那一段沒帶走，只驗了建構出來的三個欄位 |
+產品沒有任何一支讀它（`git grep` 只剩它自己與兩支考卷）：模組、`test_config_cut1_crossover_axis.py`、`test_config_cut1_crossover_build.py`、case 表那一段、答案檔那一塊一起拿掉。原本四個符號（`DEFAULT_T_C_CENTER_S` 0.08、`DEFAULT_T_C_FADE_S` 0.02、`CanonicalCrossover`、`build_canonical_crossover`）的判定與殘餘風險見這一支檔的版控歷史。
 
 ### default_geometry
 
