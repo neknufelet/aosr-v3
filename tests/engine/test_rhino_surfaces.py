@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import rhino3dm
 
+from aosr.config.room_shell_import import RoomShellImportSettings
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.rhino_surfaces import orient_pieces, planar_polygons, split_at_points, triangulate, without_collinear
 from aosr.geometry.room_shell import LayerTriangle, check_room_shell, signed_volume
@@ -84,7 +85,7 @@ def _surface_room(tmp_path: Path, extra: tuple[str, rhino3dm.Brep] | None = None
     return path, (x1 - x0, y1 - y0, z1 - z0)
 
 
-def test_a_room_drawn_as_rhino_surfaces_reads_and_passes(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_a_room_drawn_as_rhino_surfaces_reads_and_passes(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     """修前：每一塊都列成「這一版只讀網格」、外殼一片都沒讀到（老闆上傳範本看到的那一頁）。
     修後：讀得到、檢查全過；外殼面積與體積照手算的盒子，正反整塊翻成朝房內，天雲朝外，吸音區照它自己的圖層。"""
     path, (lx, ly, lz) = _surface_room(tmp_path)
@@ -100,7 +101,7 @@ def test_a_room_drawn_as_rhino_surfaces_reads_and_passes(settings, tmp_path: Pat
     assert math.isclose(signed_volume(cloud.triangles), 1.2 * 1.0 * 0.05, rel_tol=1e-6)
 
 
-def test_a_curved_surface_is_listed_unreadable_with_what_to_do(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_a_curved_surface_is_listed_unreadable_with_what_to_do(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     """彎曲的面這一版還是讀不了：列進「讀不了」、講怎麼轉，擋下來，不會靜靜跳過。"""
     sphere = rhino3dm.Brep.CreateFromSphere(rhino3dm.Sphere(rhino3dm.Point3d(1.0, 1.0, 1.0), 0.2))
     path, _ = _surface_room(tmp_path, ("TREAT::Cloud_木板", sphere))

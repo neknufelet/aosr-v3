@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from starlette.testclient import TestClient
 
+from aosr.config.room_shell_import import RoomShellImportSettings
 from aosr.geometry.dae_room import DaeRoomError, read_dae_room
 from aosr.geometry.room_files import looks_like_dae, read_room_file
 from aosr.geometry.room_shell import check_room_shell, signed_volume
@@ -108,7 +109,7 @@ def _sketchup_dae(path: Path, *, two_sided: bool = False, twin_cloud: bool = Fal
     return path
 
 
-def test_a_sketchup_dae_reads_into_a_room_that_passes(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_a_sketchup_dae_reads_into_a_room_that_passes(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     """英吋換公尺、外面多包一層也找得到 ROOM、翻反的那一面翻回來、T 字接縫接上、元件照名字當喇叭與座位、
     REF 群組裡的東西不讀、沒放進 ROOM／TREAT 的面列進「略過」。"""
     room = read_room_file(_sketchup_dae(tmp_path / "room.dae"), settings.max_file_bytes, settings.coplanar_angle_deg,
@@ -128,7 +129,7 @@ def test_a_sketchup_dae_reads_into_a_room_that_passes(settings, tmp_path: Path) 
     assert len(room.skipped) == 1 and "ROOM／TREAT" in room.skipped[0]
 
 
-def test_a_file_that_is_not_collada_is_refused_in_plain_words(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_a_file_that_is_not_collada_is_refused_in_plain_words(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     broken = tmp_path / "broken.dae"
     broken.write_text("<COLLADA", encoding="utf-8")
     other = tmp_path / "other.dae"
@@ -155,7 +156,7 @@ def test_uploading_a_dae_on_the_room_model_page_checks_it_like_a_rhino_file(tmp_
         assert (tmp_path / "data" / "room-models" / str(body["id"]) / "model.dae").is_file()
 
 
-def test_two_sided_export_and_copied_groups_still_read_right(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_two_sided_export_and_copied_groups_still_read_right(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     """Fable 審：勾了「匯出雙面」（每一面正反各一份、背面沒材質）只留有材質的那一份，外殼照樣封閉、體積不加倍；
     複製一份同名的 TREAT 群組（往下 20 英吋）是兩塊造型，不併成一塊。"""
     room = read_dae_room(_sketchup_dae(tmp_path / "room.dae", two_sided=True, twin_cloud=True), settings.max_file_bytes,
@@ -168,7 +169,7 @@ def test_two_sided_export_and_copied_groups_still_read_right(settings, tmp_path:
     assert all(math.isclose(signed_volume(solid.triangles), 0.072, rel_tol=1e-6) for solid in room.solids)
 
 
-def test_broken_face_data_is_refused_in_plain_words(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_broken_face_data_is_refused_in_plain_words(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     """面指到不存在的頂點、數字欄寫了字：講白話擋下（修前是英文錯誤或伺服器出錯）。"""
     good = _sketchup_dae(tmp_path / "room.dae").read_text(encoding="utf-8")
     broken = {"index.dae": good.replace("<p>0 ", "<p>99999 ", 1), "word.dae": good.replace("<vcount>4 ", "<vcount>四 ", 1),
