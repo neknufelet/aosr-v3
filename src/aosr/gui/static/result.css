@@ -182,8 +182,8 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-left{display:flex;flex-direction:column}
 .rs-left>*{min-width:0}
 .rs-cols:not([data-tab=overview]) .rs-left>.rs-roomcol{order:1;margin-top:12px}
-/* 並排只在半欄夠寬（約 700 px）時才開，反射明細改排到圖下面：跨過這一點圖不會突然縮成一小張 */
-@media (min-width:1880px){
+/* 桌機（≥1600 px，老闆螢幕約 1780）大圖與圖表左右各半；並排時反射明細排到圖下面，跨過這一點圖不會突然縮成一小張 */
+@media (min-width:1600px){
   .rs-left{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px;align-items:start}
   .rs-left>.rs-roomcol{grid-column:1;grid-row:1 / span 2}
   .rs-cols:not([data-tab=overview]) .rs-left>.rs-roomcol{margin-top:0}

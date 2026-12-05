@@ -125,17 +125,20 @@ def test_a_wide_screen_puts_the_chart_beside_the_drawing(
         page: Page = browser.new_page(viewport={"width": 1920, "height": 1000})
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
-            for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
-                               ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
-                _chart_on_first_screen(page, tab, chart, 1000)
-            room = page.locator("#result-room").bounding_box()
-            pane = page.locator("#rs-pane").bounding_box()
-            right = page.locator("#result-first").bounding_box()
-            assert room is not None
-            assert pane is not None
-            assert right is not None
-            assert pane["x"] >= room["x"] + room["width"]
-            assert pane["x"] + pane["width"] <= right["x"]
+            for width, height in ((1920, 1000), (1780, 900)):  # 1780：老闆螢幕的網頁寬
+                page.set_viewport_size({"width": width, "height": height})
+                for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
+                                   ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
+                    _chart_on_first_screen(page, tab, chart, height)
+                    room = page.locator("#result-room").bounding_box()
+                    pane = page.locator("#rs-pane").bounding_box()
+                    right = page.locator("#result-first").bounding_box()
+                    assert room is not None
+                    assert pane is not None
+                    assert right is not None
+                    assert pane["x"] >= room["x"] + room["width"]
+                    assert pane["x"] + pane["width"] <= right["x"]
+                    assert abs(pane["width"] - room["width"]) <= 40  # 左右各半、一樣大
         finally:
             page.close()
 
@@ -149,12 +152,12 @@ def test_the_reflection_chart_stays_readable_on_both_sides_of_the_side_by_side_s
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             page.locator('#result-tabs [data-tab="reflect"]').click()
-            for width in range(1500, 2001, 20):
+            for width in range(1400, 2001, 20):
                 page.set_viewport_size({"width": width, "height": 1000})
                 page.wait_for_timeout(50)
                 box = page.locator("#reflect-chart").bounding_box()
                 assert box is not None
-                assert box["width"] >= 600, width
+                assert box["width"] >= 540, width
         finally:
             page.close()
 
