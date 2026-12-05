@@ -64,7 +64,6 @@ from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient import PURPOSE, _chain_model, _presets
-from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_cli import (
     BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, PRESETS, WAIT_S, Record, _command, _current_identity,
     _good_report, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
@@ -504,6 +503,9 @@ def test_design_walls_with_a_silent_seat_stop_before_the_original_walls(tmp_path
     終點報告的模型、丟英文的「Input should be a finite number」。真的從 ``run_endpoint`` 進去，``_endpoint_for`` 與
     ``endpoint_check`` 都是真的；只換讀檔、核身分、匯出算子、建設計與兩次求值（替身鏈、完整解回考卷自編的聲壓）。
     要停在跟原牆同一句白話、點名改後與那支喇叭，另一支不提；原牆那一段不准開始，也不寫終點檔。"""
+    # 區域 import：test_material_gradient_mount 頂層就 import 這一支，放頂層兩支互相 import、收集期就錯。
+    from tests.engine.test_material_gradient_mount import _project
+
     project = _project()
     run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
     (tmp_path / run.RESULT_FILE).write_text("{}", encoding="utf-8")
