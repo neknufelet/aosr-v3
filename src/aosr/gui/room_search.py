@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
 import math
@@ -62,13 +63,17 @@ def _integer(key: str) -> int:
 
 
 def _room_range(body: object) -> dict[str, object]:
-    """01 送來的房型範圍：三邊各自 {low, high}（一樣＝固定就不送）與選填的地板最少；至少一邊要能動。"""
+    """01 送來的房型範圍：三邊各自 {low, high}（一樣＝固定就不送）、多角形切角範圍與選填的地板最少；
+    至少一邊或一個切角要能動。"""
     if not isinstance(body, dict):
         raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」" if body in ([], None)
                                 else "搜房型的設定要是一個 JSON 物件")
     room = body.get("room_range")
-    if not isinstance(room, dict) or not any(isinstance(room.get(edge), dict) for edge in EDGES):
+    has_range = isinstance(room, dict) and (any(isinstance(room.get(edge), dict) for edge in EDGES)
+                                           or isinstance(room.get("plan"), dict))
+    if not has_range:
         raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」")
+    assert isinstance(room, dict)
     return room
 
 
@@ -157,13 +162,127 @@ def _spans(scheme: Scheme, largest_depth: float, largest_width: float,
     return spans
 
 
-def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:
-    """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
-    room_range = _room_range(body)
+def _front_wall(scheme: Scheme) -> str:
+    """方案指定了平面就照它的前牆，否則由喇叭與主位推定；房型搜尋與後續平面功能共用。"""
+    plan = scheme.scene.plan
+    return plan.front_wall if plan is not None else front_wall_guess(scheme)
+
+
+def _opening_widths(scheme: Scheme, library: Sequence[LibraryEntry] | None = None,
+                    settings: DesignSettings | None = None) -> dict[str, float]:
+    """各牆門窗沿牆寬度的聯集長；材料庫與每區設設定的認法跟開跑快照相同，重疊只算一次。"""
+    is_opening = _opening_ids(builtin_entries() if library is None else library)
+    widths: dict[str, float] = {}
+    for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
+        listed = settings.zones.get(wall, {}) if settings is not None else {}
+        intervals = sorted((min(zone.u_m), max(zone.u_m)) for zone in zones
+                           if isinstance(zone, RectangleZone) and is_opening(zone.material, listed.get(zone.id)))
+        merged: list[list[float]] = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        widths[wall] = sum(end - start for start, end in merged)
+    return widths
+
+
+def _fixed_plan(scheme: Scheme) -> dict[str, float]:
+    """平面六格的固定值；省略範圍的格沿用方案，沒有平面就是 0。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return dict.fromkeys(("side_front_inset_m", "side_back_inset_m", "front_corner_end_m",
+                              "front_corner_side_m", "back_corner_end_m", "back_corner_side_m"), 0.0)
+    return {"side_front_inset_m": plan.left.front_inset_m, "side_back_inset_m": plan.left.back_inset_m,
+            "front_corner_end_m": plan.front_left.along_end_m, "front_corner_side_m": plan.front_left.along_side_m,
+            "back_corner_end_m": plan.back_left.along_end_m, "back_corner_side_m": plan.back_left.along_side_m}
+
+
+def _plan_ends(raw: object, fixed: float) -> tuple[float, float, bool]:
+    """一格省略就是方案的固定值；有範圍就整理成下限、上限與是否可縮。"""
+    if raw is None:
+        return fixed, fixed, False
+    if isinstance(raw, dict):
+        low, high = raw.get("low"), raw.get("high")
+        if isinstance(low, bool) or isinstance(high, bool) or not isinstance(low, int | float) \
+                or not isinstance(high, int | float):
+            raise RoomSearchRefused("切角範圍的上限與下限要是數字")
+        return float(low), float(high), True
+    raise RoomSearchRefused("切角範圍的上限與下限要是數字")
+
+
+# 同一個角的兩條腿：一條最多是 0 時引擎當沒切。
+_CORNER_PARTNER = {"front_corner_end_m": "front_corner_side_m", "front_corner_side_m": "front_corner_end_m",
+                   "back_corner_end_m": "back_corner_side_m", "back_corner_side_m": "back_corner_end_m"}
+
+
+def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, width_low: float,
+               library: Sequence[LibraryEntry] | None = None,
+               settings: DesignSettings | None = None) -> dict[str, float]:
+    """六格上限縮到原門窗放得下並直接回寫範圍；固定格也占預算，回傳只列真的縮過的格。"""
+    widths = _opening_widths(scheme, library, settings)
+    front = _front_wall(scheme)
+    back = {"x0": "xL", "xL": "x0", "y0": "yL", "yL": "y0"}[front]
+    side_walls = {"x0": ("y0", "yL"), "xL": ("yL", "y0"),
+                  "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
+    needs = {"front": widths.get(front, 0.0), "back": widths.get(back, 0.0),
+             "side": max(widths.get(side_walls[0], 0.0), widths.get(side_walls[1], 0.0))}
+    words = {"front": "前牆", "back": "後牆", "side": "左右側牆"}
+    fixed = _fixed_plan(scheme)
+    caps: dict[str, float] = {}
+
+    def shrink(cells: list[tuple[str, int]], available: float, wall: str) -> None:
+        values: list[tuple[str, float, float, bool, int]] = []
+        for key, copies in cells:
+            low, high, ranged = _plan_ends(plan_range.get(key), fixed[key])
+            partner = _CORNER_PARTNER.get(key)
+            if partner is not None and _plan_ends(plan_range.get(partner), fixed[partner])[1] <= 0.0:
+                # 角的另一條腿最多是 0：引擎當沒切（plan_walls._effective），這條腿不占牆長、也不用縮。
+                low, high, ranged = 0.0, 0.0, False
+            values.append((key, low, high, ranged, copies))
+        total = sum(copies * high for _key, _low, high, _ranged, copies in values)
+        if total <= available:
+            return
+        ranged_total = sum(copies * high for _key, _low, high, ranged, copies in values if ranged)
+        fixed_total = total - ranged_total
+        if fixed_total > available:
+            raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：固定切角已占 {fixed_total:g} 公尺，"
+                                    f"只剩 {available:g} 公尺")
+        if ranged_total <= 0:
+            raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 "
+                                    f"{max(0.0, available / sum(item[4] for item in values)):g} 公尺")
+        ratio = (available - fixed_total) / ranged_total
+        for key, low, high, ranged, _copies in values:
+            if not ranged:
+                continue
+            capped = high * ratio
+            if capped <= low:
+                # 縮到等於下限也不行：引擎的範圍要下限小於上限（layout_settings.Span）。
+                raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 {capped:g} 公尺")
+            span = plan_range[key]
+            assert isinstance(span, dict)
+            span["high"] = capped
+            caps[key] = capped
+
+    shrink([("front_corner_side_m", 1), ("back_corner_side_m", 1)], depth_low - needs["side"], "side")
+    for end in ("front", "back"):
+        shrink([(f"{end}_corner_end_m", 2), (f"side_{end}_inset_m", 2)], width_low - needs[end], end)
+    return caps
+
+
+def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
+                        library: Sequence[LibraryEntry] | None = None,
+                        settings: DesignSettings | None = None) -> tuple[dict[str, object], dict[str, float]]:
+    """組第一階段設定與真正縮過的六格上限；上限寫進設定，額外回應資料不混進搜尋設定。"""
+    # 縮過的上限要寫回設定：先整份複製，不改呼叫端送來的請求（修前連請求一起改掉，考卷比到的是同一個物件）。
+    room_range = copy.deepcopy(_room_range(body))
     assert isinstance(body, dict)
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}
-    front = front_wall_guess(scheme)
+    front = _front_wall(scheme)
+    if scheme.scene.plan is not None and scheme.scene.plan.front_wall != front_wall_guess(scheme):
+        # 平面記的前牆跟主位推定的不一樣：搜尋前後會用到不同方向（H5）。
+        raise RoomSearchRefused("方案平面記的前牆跟主位推定的前牆不一樣，沒辦法搜房型")
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
     budget = _budget(body)
@@ -172,7 +291,7 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
         "ear_height_m": scheme.receiver_set.primary.position_m[2],
         "room_range": room_range,
     }
-    return {
+    response: dict[str, object] = {
         "stage": "stage_one_fem_only", "layout": layout,
         "budget": budget, "convergence_run": min(budget, _integer("room_search.convergence_run")),
         "seed": today.year * 10000 + today.month * 100 + today.day,
@@ -185,6 +304,21 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
             "area_control_min_difference": advanced_number("room_search.area_difference"),
         },
     }
+    caps: dict[str, float] = {}
+    plan_range = room_range.get("plan")
+    if isinstance(plan_range, dict):
+        low: dict[str, float] = {}
+        for edge in EDGES:
+            span = room_range.get(edge)
+            low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
+        caps = _plan_caps(scheme, plan_range, low[depth], low[width], library, settings)
+    return response, caps
+
+
+def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:
+    """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
+    settings, _caps = room_search_request(scheme, body, today=today)
+    return settings
 
 
 def _opening_ids(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
@@ -335,7 +469,8 @@ def placed(document: dict[str, object]) -> dict[str, object]:
     return {"room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
             "speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
             "primary_m": list(scheme.receiver_set.primary.position_m),
-            "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points}}
+            "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
+            "plan": None if scheme.scene.plan is None else scheme.scene.plan.model_dump(mode="json")}
 
 
 def room_rows(folder: Path) -> dict[str, object]:

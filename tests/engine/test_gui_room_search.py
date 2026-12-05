@@ -419,6 +419,131 @@ def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
     assert len(launcher.launched) == 1
 
 
+def _cut_room_with_a_side_door(tmp_path: Path, front_side: float = 0.4) -> Scheme:
+    """前牆在 x0、左側牆 y0 有一扇 0.9 m 寬的門；固定前切角較長時把門放在後端。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+    project = ready_project()
+    document = project.model_dump(mode="json")
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    front_cut = {"along_end_m": 0.4, "along_side_m": front_side}
+    back_cut = {"along_end_m": 0.4, "along_side_m": 0.0 if front_side > 1.0 else 0.4}
+    document["scene"]["plan"] = {
+        "front_wall": "x0", "left": side, "right": side,
+        "front_left": front_cut, "front_right": front_cut, "back_left": back_cut, "back_right": back_cut,
+        "corner_materials": {name: {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+                             for name in (("front_left", "front_right") if front_side > 1.0 else
+                                          ("front_left", "front_right", "back_left", "back_right"))}}
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    material = library.fixed_surface(door_entry).model_dump(mode="json")
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    plain = {"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+    if front_side > 1.0:
+        document["scene"]["room_m"]["Lx"] = 6.5  # 原方案放得下；搜尋下限 6.0 才放不下固定切角與門。
+    length, height = float(document["scene"]["room_m"]["Lx"]), project.scene.room_m.Lz
+    door_start = length - 1.0 if front_side > 1.0 else 1.0
+    door_end = door_start + 0.9
+    filler = plain["material"]
+    document["scene"]["surface_zones_by_wall"] = {
+        **{wall: [plain] for wall in ("x0", "xL", "yL", "floor", "ceiling")},
+        "y0": [{"area": "rectangle", "id": "door", "u_m": [door_start, door_end],
+                "v_m": [0.0, 2.1], "material": material},
+               {"area": "rectangle", "id": "left", "u_m": [0.0, door_start], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "right", "u_m": [door_end, length], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "above", "u_m": [door_start, door_end], "v_m": [2.1, height], "material": filler}]}
+    return Scheme.model_validate(document)
+
+
+def _cut_plan_range(low: float = 0.4) -> dict[str, object]:
+    # 兩格各一份：共用一個字典時只寫一格也會讓兩格的斷言都過（sol 複查）。
+    return {"front_corner_side_m": {"low": low, "high": 3.0}, "back_corner_side_m": {"low": low, "high": 3.0}}
+
+
+def test_plan_ranges_go_into_stage_one_settings(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path)
+    ranges = _cut_plan_range()
+    body = room_search_settings(project, {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    # 切角範圍進設定（上限照 H4 縮到門放得下），送來的請求不被改。
+    assert ranges == _cut_plan_range()
+    assert layout["room_range"]["plan"] == {key: {"low": 0.4, "high": pytest.approx(2.55)} for key in ranges}
+
+    # 有平面時，平面記的前牆必須跟主位推定的一樣，不能讓搜尋前後用了不同方向。
+    wrong = project.model_dump(mode="json")
+    wrong["scene"]["plan"]["front_wall"] = "xL"
+    with pytest.raises(RoomSearchRefused, match="前牆"):
+        room_search_settings(Scheme.model_validate(wrong), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+
+
+def test_only_plan_ranges_still_search(tmp_path: Path) -> None:
+    from aosr.gui.room_search import room_search_request
+    ranges = _cut_plan_range()
+    body, caps = room_search_request(_cut_room_with_a_side_door(tmp_path), {"room_range": {"plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert set(layout["room_range"]) == {"plan"}  # 長寬高全固定、只搜切角
+    assert set(caps) <= set(ranges)
+
+
+def test_placed_row_carries_the_plan(tmp_path: Path) -> None:
+    from aosr.gui.room_search import placed
+    project = _cut_room_with_a_side_door(tmp_path)
+    plan = project.scene.plan
+    assert plan is not None
+    assert placed(project.model_dump(mode="json"))["plan"] == plan.model_dump(mode="json")
+    assert placed(ready_project().model_dump(mode="json"))["plan"] is None
+
+
+def test_cut_ranges_shrink_to_keep_the_door(tmp_path: Path) -> None:
+    body = room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
+    assert "plan_caps" not in body
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    plan = layout["room_range"]["plan"]
+    for key in ("front_corner_side_m", "back_corner_side_m"):
+        assert plan[key]["high"] == pytest.approx(2.55)
+
+
+def test_cut_range_with_no_room_for_the_door_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(RoomSearchRefused,
+                       match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
+        room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.6)}}, today=DAY)
+
+
+def test_fixed_cut_that_alone_leaves_no_room_for_the_door_is_refused(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path, front_side=5.2)
+    with pytest.raises(RoomSearchRefused,
+                       match=r"^門窗太寬，左右側牆切不了這麼多角：固定切角已占 5\.2 公尺，只剩 5\.1 公尺$"):
+        room_search_settings(project, {"room_range": {
+            "Lx": {"low": 6.0, "high": 7.0},
+            "plan": {"back_corner_side_m": {"low": 0.0, "high": 1.0}}}}, today=DAY)
+
+
+def test_room_search_launches_with_shrunk_plan_and_returns_only_the_caps(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path, front_side=5.2)
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"]["corner_materials"] = {}
+    document["scene"].pop("surface_zones_by_wall")
+    document["scene"]["impedance_pa_s_per_m_by_wall"] = ready_project().scene.impedance_pa_s_per_m_by_wall
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, Scheme.model_validate(document))
+    view = jobs.room_search(NAME, {"room_range": {
+        "Lx": {"low": 6.0, "high": 7.0},
+        "plan": {"back_corner_side_m": {"low": 0.0, "high": 3.0}}}})
+    assert view["plan_caps"] == {"back_corner_side_m": pytest.approx(0.8)}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    assert "plan_caps" not in saved
+    plan = saved["layout"]["room_range"]["plan"]
+    assert plan["back_corner_side_m"]["high"] == pytest.approx(0.8)
+    assert len(launcher.launched) == 1
+
+
 def test_snapshot_keeps_the_slanted_walls_own_initial_material() -> None:
     """老闆 12-04：01 給斜牆的初始材質跟進第一階段（取代 #1453 回頭審的「斜牆跟六面同一個阻抗」）；切角照留。"""
     from aosr.reporting.stage_one_result import check_stage_one_prerequisites
@@ -506,3 +631,25 @@ def test_listening_mode_refuses_a_room_too_short_for_wall_gap_plus_seat_distance
     short = {depth: {"low": least - 0.2, "high": least - 0.1}, across: {"low": 4.0, "high": 5.0}}
     with pytest.raises(RoomSearchRefused, match="喇叭離前牆加座位離喇叭"):
         room_search_settings(project, {"room_range": short}, today=DAY)
+
+
+def test_an_uncut_corner_does_not_use_up_the_back_wall(tmp_path: Path) -> None:
+    """後角沿後牆固定 0.4、沿側牆 0：引擎當沒切，不占後牆；房寬 0.9 m（前角真切占 0.8）、後端內推 0～0.1 不用縮（sol 複查）。"""
+    project = _cut_room_with_a_side_door(tmp_path)
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"]["back_left"] = document["scene"]["plan"]["back_right"] = {"along_end_m": 0.4, "along_side_m": 0.0}
+    document["scene"]["plan"]["corner_materials"] = {
+        name: material for name, material in document["scene"]["plan"]["corner_materials"].items()
+        if name.startswith("front")}
+    body = room_search_settings(Scheme.model_validate(document), {"room_range": {
+        "Ly": {"low": 0.9, "high": 4.0}, "plan": {"side_back_inset_m": {"low": 0.0, "high": 0.1}}}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert layout["room_range"]["plan"] == {"side_back_inset_m": {"low": 0.0, "high": 0.1}}
+
+
+def test_a_range_shrunk_down_to_its_low_end_is_refused(tmp_path: Path) -> None:
+    """縮完剛好等於下限：引擎的範圍要下限小於上限，這裡就白話拒收，不送出 low＝high（sol 複查）。"""
+    with pytest.raises(RoomSearchRefused, match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
+        room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.55)}}, today=DAY)
