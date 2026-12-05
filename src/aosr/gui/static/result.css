@@ -178,6 +178,16 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
 .rs-left{min-width:0;padding:18px 28px 12px}
 .rs-left .rs-room{max-width:none;height:auto;max-height:max(320px,calc(100vh - 22rem))}
+/* 右欄換分頁，左邊的圖表要一打開就看得到：寬螢幕大圖與圖表並排；放不下並排時，總覽以外的分頁把圖表（或施工表）移到大圖上面。 */
+.rs-left{display:flex;flex-direction:column}
+.rs-left>*{min-width:0}
+.rs-left:not([data-tab=overview])>.rs-roomcol{order:1;margin-top:12px}
+@media (min-width:1560px){
+  .rs-left{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px;align-items:start}
+  .rs-left>.rs-roomcol{grid-column:1;grid-row:1 / span 2}
+  .rs-left:not([data-tab=overview])>.rs-roomcol{margin-top:0}
+  .rs-left>#result-data,.rs-left>#build-block{grid-column:2}
+  .rs-cols .rs-left .rs-tabbody{padding-top:0}}
 .rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}
 .rs-cols .rs-figures{grid-template-columns:1fr}
 .rs-cols .rs-figures>:nth-child(odd){border-right:0}

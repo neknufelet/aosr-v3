@@ -96,3 +96,54 @@ def test_shrinking_the_window_keeps_the_chart_out_of_the_right_column(
             assert box["x"] + box["width"] <= column["x"]
         finally:
             page.close()
+
+
+def _top(page: Page, selector: str) -> float:
+    box = page.locator(selector).bounding_box()
+    assert box is not None
+    return box["y"]
+
+
+def test_a_wide_screen_puts_the_chart_beside_the_drawing(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """寬螢幕：右欄換分頁，左邊的圖表就在大圖旁邊，一打開就看得到，不用往下捲。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1920, "height": 1000})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="low"]').click()
+            expect(page.locator('#rs-pane[data-pane="low"]')).to_be_visible()
+            room = page.locator("#result-room").bounding_box()
+            pane = page.locator("#rs-pane").bounding_box()
+            right = page.locator("#result-first").bounding_box()
+            assert room is not None
+            assert pane is not None
+            assert right is not None
+            assert pane["x"] >= room["x"] + room["width"]
+            assert pane["x"] + pane["width"] <= right["x"]
+            assert abs(pane["y"] - room["y"]) <= 80
+            assert pane["y"] + 200 <= 1000
+        finally:
+            page.close()
+
+
+def test_a_laptop_screen_puts_the_picked_chart_above_the_drawing(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """筆電寬度放不下並排：選了總覽以外的分頁，圖表移到大圖上面；回總覽大圖回到最上面。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1440, "height": 900})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-room")).to_be_visible()
+            assert _top(page, "#result-room") < _top(page, "#result-data")
+            page.locator('#result-tabs [data-tab="decay"]').click()
+            expect(page.locator('#rs-pane[data-pane="decay"]')).to_be_visible()
+            assert _top(page, "#result-data") < _top(page, "#result-room")
+            assert _top(page, "#rs-pane") + 200 <= 900
+            page.locator('#result-tabs [data-tab="overview"]').click()
+            expect(page.locator('#rs-pane[data-pane="overview"]')).to_be_visible()
+            assert _top(page, "#result-room") < _top(page, "#result-data")
+        finally:
+            page.close()
