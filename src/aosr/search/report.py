@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
 from aosr.reporting.compare import compare_results, comparison_problems
+from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import PurposeSettings, SchemeResult
 from aosr.reporting.low_frequency_display import low_frequency_response_lines
 from aosr.scoring.contract import QualityCategory
@@ -23,6 +24,7 @@ from aosr.reporting.display import (
 )
 from aosr.scoring.ranking_models import CandidateStatus, RankingHeader, RankingResult
 from aosr.scoring.recommendation import NotFinalReason, RecommendationStatus, ReviewStatus
+from aosr.scoring.stage_one_score import stage_one_settings_from_section
 from aosr.search.layout_settings import Box, Span
 from aosr.search.outer_status import conclusion_message
 from aosr.search.report_calibration import CalibrationProgress, calibration_lines, calibration_progress
@@ -185,11 +187,34 @@ def _candidate_quality(result: SchemeResult, ranking: RankingResult,
     )
 
 
+def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) -> bool:
+    """存下的評估裡，讀第一階段那一段設定的那幾類，指紋跟現在登記簿不同就是設定改過。
+
+    用途指紋刻意不收第一階段那一段（``QualityTargets.fingerprint`` 排除它），只比用途指紋會漏掉那一段的權重改動；
+    類別名沿用 ``reporting.evaluation.stage_one_scoped_categories``，跟明細讀回與結果清單同一份。
+    沒有存下的評估可比（原方案被擋就沒有結果檔）、或第一階段那一段讀不出來，就不比；
+    結果檔在卻讀不回，無法確認設定有沒有改過，不當成相同。
+    """
+    scoped = stage_one_scoped_categories()
+    try:
+        current = stage_one_settings_from_section(registry.stage_one(store.settings.purpose)).fingerprint
+    except (KeyError, TypeError, ValueError):
+        return False
+    path = store.baseline_path
+    if not path.exists():
+        return False
+    result = _read_result(path)
+    if result is None:
+        return True
+    return any(item.category in scoped and item.settings_fingerprint != current
+               for item in result.candidate.evaluations)
+
+
 def _same_settings(registry: QualityTargets, store: SearchStore) -> bool:
     purpose = registry.purpose(store.settings.purpose)
     found = PurposeSettings(purpose=purpose.name, fingerprint=purpose.fingerprint,
                             content=purpose.canonical())
-    return found == store.identity.purpose_settings
+    return found == store.identity.purpose_settings and not _stage_one_settings_changed(registry, store)
 
 
 def _named(text: str, original: SchemeResult | None, best: SchemeResult | None) -> str:

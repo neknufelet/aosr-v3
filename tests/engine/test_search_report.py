@@ -447,3 +447,35 @@ def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> No
     text = _sections(render_text(report))["品質合不合格"]
     assert "細算第一名（2 號）" in text
     assert report.quality.best.message == "不是最終推薦"
+
+def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> None:
+    """改了第一階段那一段的低頻權重要認定設定不同；存下的評估讀不回時不准當成相同。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+    from aosr.search import report as module
+    from tests.engine._stage_one_low_frequency_curves import candidate as curves, demo_curve_db, speaker
+
+    store, registry = _finished(tmp_path)
+    targets = load_quality_targets(registry)
+    stored = SchemeResult.model_validate_json(store.baseline_path.read_bytes())
+    old = stored.candidate.evaluations[0]
+    # 用產品評估器造一類讀第一階段那一段設定的低頻類，指紋是改權重之前那一本的。
+    data = curves(speaker(demo_curve_db(), speaker_id="left"), speaker(demo_curve_db(), speaker_id="right"),
+                  axis=LowFrequencyAxis.SEARCH_48).model_copy(update={"candidate_id": stored.candidate.candidate_id})
+    low = evaluate_low_frequency_response(data, registry=targets, purpose=store.settings.purpose,
+                                          scene_fingerprint=old.scene_fingerprint, placement=old.placement,
+                                          provenance=old.provenance)
+    store.baseline_path.write_text(stored.model_copy(update={"candidate": stored.candidate.model_copy(
+        update={"evaluations": (*stored.candidate.evaluations, low)})}).model_dump_json(), encoding="utf-8")
+    # 對照：登記簿沒改、存下的評估讀得回，設定相同。
+    assert module._same_settings(load_quality_targets(registry), store) is True
+    text = registry.read_text(encoding="utf-8")
+    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
+                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    assert changed != text
+    registry.write_text(changed, encoding="utf-8")
+    assert module._same_settings(load_quality_targets(registry), store) is False
+    # 存下的評估讀不回：無法確認設定有沒有改過，不准當成相同。
+    store.baseline_path.write_text("not a result", encoding="utf-8")
+    assert module._same_settings(load_quality_targets(registry), store) is False
