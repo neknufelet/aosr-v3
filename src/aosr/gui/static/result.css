@@ -208,3 +208,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .app .rs-left .rs-flat{background:none;border:0}
 /* 大圖的平面、側面只是看的：plan.js 給家具、箱體寫了 pointer-events="all"，所以每一層都要蓋掉（CSS 蓋得過屬性） */
 .app .rs-left .rs-flat,.app .rs-left .rs-flat *{pointer-events:none}
+.rs-stem-frame{position:relative}
+.rs-stems .rs-stem-label{pointer-events:none}
+.rs-tip{position:absolute;transform:translate(-50%,calc(-100% - 10px));pointer-events:none;background:var(--panel,#2f3135);border:1px solid var(--line-strong);padding:4px 8px;font-size:12px;white-space:nowrap;display:flex;flex-direction:column;gap:2px;z-index:2}
+.rs-tip[hidden]{display:none}

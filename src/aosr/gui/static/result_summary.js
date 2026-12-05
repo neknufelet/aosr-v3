@@ -391,21 +391,34 @@ function paneReflect(pane) {
     svg("line", {x1: X(0), x2: X(0), y1: Y(0), y2: Y(minDb), class: "rs-stem rs-direct"}));
   const strongest = paths.filter((item) => item.path.within_window).reduce((best, item) => !best || item.db > best.db ? item : best, null);
   if (first.path === null && strongest) first.path = strongest.index;
-  for (const item of paths.filter((path) => path.db >= minDb)) {
+  const shown = paths.filter((path) => path.db >= minDb);
+  const tip = element("div", "rs-tip");
+  tip.hidden = true;
+  for (const item of shown) {
     const group = svg("g", {class: "rs-stem-group", "data-index": item.index, "data-selected": String(item.index === first.path),
       "data-window": String(item.path.within_window)});
     group.append(svg("line", {x1: X(item.ms), x2: X(item.ms), y1: Y(minDb), y2: Y(Math.max(item.db, minDb)), class: "rs-stem"}),
       svg("circle", {cx: X(item.ms), cy: Y(Math.max(item.db, minDb)), r: 3.5, class: "rs-stem-dot"}),
       svg("line", {x1: X(item.ms), x2: X(item.ms), y1: Y(minDb), y2: Y(0), class: "rs-stem-hit"}));
-    if (item.db > -15) group.append(svg("text", {x: X(item.ms) + 5, y: Y(item.db) - 4, class: "rs-tick"}, item.path.wall_sequence.join("＋")));
     group.onclick = () => { first.path = item.index; drawPane(); };
+    // 滑過：浮出全名、延遲、大小（老闆 12-06：字疊在一起，其他條滑過再看）。
+    group.onpointerenter = () => {
+      tip.replaceChildren(element("strong", "", pathName(item.path)), element("span", "", `${item.path.delay_text} · ${item.path.level_text}`));
+      tip.hidden = false;
+      tip.style.left = `${100 * X(item.ms) / width}%`;
+      tip.style.top = `${100 * Y(Math.max(item.db, minDb)) / height}%`;
+    };
+    group.onpointerleave = () => { tip.hidden = true; };
     plot.append(group);
   }
-  left.append(plot);
+  for (const mark of stemLabels(shown, X, Y, minDb, {left: pad.l, right: width - pad.r, top: 0})) plot.append(mark);
+  const frame = element("div", "rs-stem-frame");
+  frame.append(plot, tip);
+  left.append(frame);
   const picked = paths.find((item) => item.index === first.path);
   right.append(element("p", "rs-cap", "選中的反射"));
   if (picked) {
-    right.append(element("h3", "", picked.path.surface_text || picked.path.wall_sequence.join(" → ")));
+    right.append(element("h3", "", pathName(picked.path)));
     const facts = [["延遲", picked.path.delay_text], ["大小", picked.path.level_text], ["反射次數", `${picked.path.wall_sequence.length} 次`],
       ["方向", `${label(picked.path.zone)} · 水平 ${picked.path.azimuth_text} · 仰角 ${picked.path.elevation_text}`],
       ["時間窗", picked.path.within_window ? "窗內" : "窗外"]];
@@ -415,6 +428,40 @@ function paneReflect(pane) {
   } else right.append(element("p", "rs-note", "這一支沒有量到的反射"));
   row.append(left, right);
   pane.append(row, moreLink("reflections-fold", "逐條路徑"));
+}
+
+// 路徑全名：家具反射有自己的面名，牆面反射照撞到的順序。
+function pathName(path) {
+  return path.surface_text || path.wall_sequence.join(" → ");
+}
+
+// 一面牆一個字：前牆→前、天花→天、地板→地、家具→家；其他名字照原字。
+const SHORT_WALL = {天花: "天", 地板: "地", 家具: "家"};
+function shortWalls(path) {
+  return path.wall_sequence.map((name) => SHORT_WALL[name] ?? (name.length === 2 && name.endsWith("牆") ? name[0] : name)).join("＋");
+}
+
+// 圖上只標最強的幾條（加上選中的那條），一字縮寫；跟已經標的字重疊就換邊，兩邊都疊就不標，靠滑過看。
+const STEM_LABELS = 5;
+function stemLabels(shown, X, Y, minDb, bounds) {
+  const picked = shown.find((item) => item.index === first.path);
+  const order = [...shown].sort((a, b) => b.db - a.db).slice(0, STEM_LABELS);
+  if (picked && !order.includes(picked)) order.push(picked);
+  const boxes = [], marks = [];
+  for (const item of order) {
+    const text = shortWalls(item.path);
+    const wide = 12 * [...text].length, x = X(item.ms), y = Y(Math.max(item.db, minDb));
+    const tries = [[x + 6, y - 6, "start"], [x - 6, y - 6, "end"], [x + 6, y + 14, "start"], [x - 6, y + 14, "end"]];
+    for (const [tx, ty, anchor] of tries) {
+      const box = {l: anchor === "start" ? tx : tx - wide, r: anchor === "start" ? tx + wide : tx, t: ty - 12, b: ty + 2};
+      if (box.l < bounds.left || box.r > bounds.right || box.t < bounds.top) continue;
+      if (boxes.some((other) => box.l < other.r && other.l < box.r && box.t < other.b && other.t < box.b)) continue;
+      boxes.push(box);
+      marks.push(svg("text", {x: tx, y: ty, class: "rs-tick rs-stem-label", "text-anchor": anchor, "data-index": item.index}, text));
+      break;
+    }
+  }
+  return marks;
 }
 
 // 衰減：每個頻帶的 T20（秒），目標上下限畫成一條淡帶；量不到的頻帶空著。
