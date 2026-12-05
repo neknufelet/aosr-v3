@@ -61,6 +61,8 @@ from aosr.materials.scattering import MaterialScattering
 
 # 評分常數裡跟著 JAX 裝置變最後一位的欄（非長方形房間斜牆的固定材料；#1403 第四刀 e3 審查）。
 DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_late_alpha")
+# 評分常數裡刻意不進指紋的欄：斜牆照哪一面繼承散射，由方案檔雜湊與標頭 ``scattering_digests`` 守（審查 M1，見 objective_fingerprint）。
+FINGERPRINT_SKIPPED_FIELDS: Final = ("fixed_scattering_source",)
 LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
@@ -71,8 +73,8 @@ _V2_VERSION: Final = "aosr.material_gradient_ledger.v2"
 SCORED_RANGE_RERUN_TEXT: Final = "第三階段計分範圍改了（#1032），舊範圍資料夾要重新開始搜尋"
 PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 CONSTANTS_RERUN_TEXT: Final = (
-    "評分常數指紋不同：方案、品質目標或設定變了，或這台機器的指令集／處理器釘選跟寫帳本那台不同；"
-    "要在同一台、同一環境接續，或重新開始")
+    "評分常數指紋不同：方案、品質目標或設定變了，程式更新改了評分常數（例如殘響加了排名資格），"
+    "或這台機器的指令集／處理器釘選跟寫帳本那台不同；要在同一台、同一環境、同一版程式接續，或重新開始")
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 Phase = Literal["descent", "snap", "retune", "baseline_retune", "candidate_jump", "candidate_retune", "round_decision"]
 SegmentPhase = Literal["descent", "retune", "baseline_retune", "candidate_retune"]
@@ -432,7 +434,7 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
         array = np.asarray(value)
         if name in PLAN_ONLY_FIELDS and array.size == 0:
             continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
-        if name == "fixed_scattering_source":
+        if name in FINGERPRINT_SKIPPED_FIELDS:
             # 斜牆照哪一面繼承散射（替-01）只由方案的形狀與斜牆材質決定（方案檔雜湊已守），只在那一面的材料自己帶散射時
             # 才改分數，那時標頭的 ``scattering_digests`` 不同；餵進來會讓沒有帶散射材料的切角房舊帳本無故被拒（審查 M1）。
             continue
@@ -805,7 +807,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
 
     標頭先看版本：不是這一版（例如 v1）就拒收、訊息講明版本，不做舊版相容；v2 另外講明少了評分常數指紋；
     v4／v5 是六類目標之前的帳本，講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
-    現行版評分常數指紋不同時，說明輸入或處理器環境不同；舊版才說明六類目標換版。
+    現行版評分常數指紋不同時，說明輸入、程式版本或處理器環境不同；舊版才說明六類目標換版。
     """
     with path.open("rb") as handle:
         lines = handle.readlines()

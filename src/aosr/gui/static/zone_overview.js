@@ -2948,7 +2948,7 @@ function renderZoneOverview() {
   try { parts = overviewParts(); } catch (error) {
     if (!page.querySelector("#zone-page-close")) { const {head, back} = pageHead(); head.append(back); page.replaceChildren(head); }
     if (!page.querySelector("#zone-page-broken")) {
-      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區與尺寸」，重新整理網頁再試。");
+      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區」（切區與尺寸），重新整理網頁再試。");
       line.id = "zone-page-broken"; line.setAttribute("role", "alert");
       page.firstElementChild.after(line);
     }
@@ -2976,7 +2976,7 @@ function renderZoneOverview() {
   if (mapPane) mapPane.scrollTop = mapScroll;
   const scrollBody = page.querySelector(".zv-panel-body");
   if (scrollBody && scrollZone === selected.join(" ") && scrollMode === draft?.mode) scrollBody.scrollTop = panelScroll;
-  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
+  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
   again?.focus({preventScroll: true});
   // 放回去的是新畫的一格，原本的反白帶不過來（數字格讀不到選取範圍）。那一格畫的是原值（草稿裡沒有它的字，沒有 typed 記號）
   // ＝使用者進了格子還沒打字：整格反白，跟 Tab 進去時一樣，接著打的字換掉舊值——不然黏在舊值後面，12.5 打 20 變成 12.520（#1231）。
@@ -3032,8 +3032,7 @@ function overviewParts() {
   if (flat) {
     const {map, legendTop, places, underWidth} = drawMap(faces, roles, room);
     under.style.top = `${legendTop}px`; under.style.width = `${underWidth}px`;
-    const back = window.zone3d ? [button("zv-link zv-to-3d", "看 3D ▸", "zone-view-3d", () => { window.zone3d.chooseFlat(false); renderZoneOverview(); })] : [];
-    under.append(legend(), ...back);
+    under.append(legend());
     mapWrap.append(map, under, ...faceTools(places));
   } else {
     const seat = scheme.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
@@ -3045,19 +3044,15 @@ function overviewParts() {
   }
   // 右欄（設計稿 IA03）：左右對稱在最上面；沒選區時列每一面，選了就是那幾區的小框；底下兩格虛線是更深一層。
   const side = el("div", "zv-side");
+  // 選了區時右欄整個是那幾區的小框（同原本）：分頁那排先收起來，小框才放得下；按「不選」「取消」回來就在（「切區」照樣在最下面）。
+  if (!selected.length) side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
   side.append(symmetryBox());
   if (symmetryDetail) under.append(symmetryDetailCard());
   under.append(groupDetails(), detailTable());
-  if (selected.length) side.append(panelCard());
+  if (selected.length) side.append(panelCard(), back);
   else {
     side.append(el("div", "zv-side-label", "每一面"), faceList(faces, roles));
   }
-  if (!flat) {
-    const unfold = button("zv-link zv-deeper", "", "zone-view-flat", () => { window.zone3d.chooseFlat(true); renderZoneOverview(); });
-    unfold.append("六面展開圖 ▸");
-    side.append(unfold);
-  }
-  side.append(back);
   body.append(mapWrap, side);
   return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
@@ -3071,10 +3066,32 @@ function faceList(faces, roles) {
     const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["門窗", count("opening")], ["沒圈", count("still")]]
       .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => openFace(wall));
-    row.append(el("span", "zv-face-name", `${wallNames[wall]} ▸`), el("span", "zv-face-count", parts.join(" · ")));
+    row.append(el("span", "zv-face-name", wallNames[wall]), el("span", "zv-face-count", parts.join(" · ")));
     list.append(row);
   }
   return list;
+}
+// 右欄頂上一排方格（老闆 12-05：01–04 同一套版面，樣子跟 01、02 右欄那一排一樣；不要三角形那種摺疊）：
+// 全部（房間 3D）、六面、展開圖、切區。點哪一面左邊就換成那一面的正視（3D 上點牆也一樣，openFace）；
+// 「切區」就是原本右欄最下面那一格「切區與尺寸」（同一顆，進第三層牆上切區）。
+function tabRow(current, roles, back) {
+  const row = el("div", "zv-tabs seg"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "右欄看哪一面");
+  const tab = (label, id, onclick, on) => {
+    const item = button("zv-tab", label, id, onclick); item.setAttribute("aria-pressed", String(on));
+    return item;
+  };
+  row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
+  for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"])
+    row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall));
+  if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
+  back.className = "zv-tab"; back.textContent = "切區"; back.title = "切區與尺寸（牆上切區）"; back.setAttribute("aria-pressed", "false");
+  row.append(back);
+  return row;
+}
+// 「全部」「展開圖」：關掉正視（選的那幾區放掉，同原本「← 回 3D」），換 3D 或攤平那一張。
+function showWhole(flat) {
+  window.zone3d?.chooseFlat(flat);
+  if (faceOpen) closeFace(); else renderZoneOverview();
 }
 // 打開一面的正視圖（設計稿 IA03b）：從每一面那一列進來不選區；從 3D 點一塊進來就選那一塊。
 // 換面、關面一律讓還在等配對的那一下點區作廢：沒選區時也加一（#1468 分區 P3 L2：修前選取本來就空著就不加，
@@ -3110,6 +3127,7 @@ function faceParts(head, back, faces, roles, room) {
   const {map, width, height} = faceDrawing(wall, faces, roles, room);
   const body = el("div", "zv-main zv-face-view");
   const bar = el("div", "zv-facebar");
+  // 「← 回 3D」留著：選了區時右欄分頁收起來，要回上一張圖就按這一顆。
   const out = button("zv-face-back", "← 回 3D", "zone-face-back", closeFace);
   const title = el("span", "zv-facebar-title", `${wallNames[wall]} · ${shownMetres(width, 2)} × ${shownMetres(height, 2)} m`);
   const how = el("span", "zv-seg zv-cut-seg"); how.setAttribute("role", "group"); how.setAttribute("aria-label", "切法");
@@ -3124,14 +3142,14 @@ function faceParts(head, back, faces, roles, room) {
   caption.append(el("span", null, `${wallNames[wall]} · 正視`), legend(false));
   mapWrap.append(caption, map);
   const side = el("div", "zv-side");
+  if (!selected.length) side.append(tabRow(wall, roles, back));  // 選了區先收起來（同上）
   side.append(symmetryBox());
   if (symmetryDetail && pairing?.missed?.length) side.append(symmetryDetailCard());  // 正視圖上按「配對細節」也看得到內容
-  if (selected.length) side.append(panelCard());
+  if (selected.length) side.append(panelCard(), back);
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
     if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
-  side.append(back);
   body.append(mapWrap, side);
   return [head, bar, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }

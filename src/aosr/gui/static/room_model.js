@@ -66,8 +66,13 @@
     }));
     if (changed) document.dispatchEvent(new CustomEvent("room-model-shown"));  // 高音那一支換房才放掉舊結果
     $("preview").innerHTML = data.preview_svg;
+    // 01 的「自訂」（room_shape.js）另有平面、側面兩張，圖底下那一行寫外框長寬高；/room-model 那一頁沒有這兩格。
+    if ($("rm-plan")) $("rm-plan").innerHTML = data.plan_svg || "";
+    if ($("rm-side")) $("rm-side").innerHTML = data.side_svg || "";
+    $("model").dataset.size = data.size_m ? data.size_m.join(" × ") : "";
     $("run").disabled = !data.ok;
     $("state").textContent = data.ok ? "" : "沒過檢查，不能算";
+    document.dispatchEvent(new CustomEvent("room-model-loaded"));
   }
 
   const AXIS = () => ({stroke: css("--soft", "#a0a7ad"), grid: {stroke: css("--line", "#363b40"), width: 1},
@@ -88,6 +93,12 @@
     $("mesh").innerHTML = result.mesh_svg;
     $("facts").textContent = `網格 ${result.mesh.tetrahedra} 個四面體，空氣 ${result.mesh.volume_m3} m³，算了 ${result.seconds} 秒`;
   }
+
+  // 視窗改大小、或 01 從長方形換回自訂（room_shape.js 發 resize）：曲線照現在的寬重排，藏著時畫的不會卡在 900 像素寬。
+  window.addEventListener("resize", () => {
+    const width = $("chart").clientWidth;
+    if (plot && width) plot.setSize({width, height: 380});
+  });
 
   function stopPolling() {
     clearInterval(timer); timer = null; activeRun = null;
@@ -112,12 +123,15 @@
 
   // 「長方形」回 01：網址帶著方案（01 按「自訂」時帶上開著的那一份，app_shell.js）就回那一份，頂列 01／03 也照它
   // （逐塊審主線第五步 Astra 5-02：修前頂列「03」開最近存的別份）；沒帶才看從哪一頁來的。
+  // 01 上（room_shape.js）沒有這一顆連結：「長方形」就在同一頁。
   const own = new URLSearchParams(location.search).get("scheme");
-  if (own) $("shape-box").href = "/?scheme=" + encodeURIComponent(own);
-  else try {
-    const from = new URL(document.referrer);
-    if (from.origin === location.origin && from.pathname === "/") $("shape-box").href = from.pathname + from.search;
-  } catch { /* 沒有來源頁（直接打網址）：照舊回 / */ }
+  if ($("shape-box")) {
+    if (own) $("shape-box").href = "/?scheme=" + encodeURIComponent(own);
+    else try {
+      const from = new URL(document.referrer);
+      if (from.origin === location.origin && from.pathname === "/") $("shape-box").href = from.pathname + from.search;
+    } catch { /* 沒有來源頁（直接打網址）：照舊回 / */ }
+  }
 
   // 改了任何一層的材料：記進這份模型的草稿，還在算或已畫的低頻結果是上一組材料的，放掉、說一句
   // （逐塊審主線第五步 Astra 5-01：修前選單顯示新的、曲線是舊的）。高音那一支聽同一個事件。

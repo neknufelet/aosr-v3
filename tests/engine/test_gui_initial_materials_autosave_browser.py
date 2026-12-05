@@ -13,6 +13,7 @@ from playwright.sync_api import Browser, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import reveal
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_initial_openings_browser import COMPUTED, READY, _computed_with_a_door
@@ -23,7 +24,7 @@ CUT = {"along_end_m": 1.0, "along_side_m": 1.0}
 
 
 def _with_a_cut_corner(result: SchemeResult) -> SchemeResult:
-    """控制組房間改名、後左角切一刀（切角房不收實測表材料，所以不放門）。"""
+    """控制組房間改名、後左角切一刀（不放門：這一題只看自動存檔，門窗跟它無關）。"""
     document = cast(Doc, json.loads(result.scheme.model_dump_json()))
     document["scheme_id"] = COMPUTED
     scene = cast(Doc, document["scene"])
@@ -45,7 +46,7 @@ def test_a_material_picked_while_a_computed_room_autosaves_as_a_copy_stays_on_th
         page.goto(base + f"/?scheme={COMPUTED}")
         page.wait_for_function(READY)
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
-        target = page.locator("#initial-materials .initial-row").filter(has_text=row)
+        target = in_step(page, "#initial-materials .initial-row").filter(has_text=row)
         group = cast(str, target.get_attribute("data-group"))
         target.click()
         choice = page.locator(f"#initial-materials .initial-pick {button}").first

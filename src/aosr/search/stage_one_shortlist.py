@@ -9,6 +9,7 @@ from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS
 from aosr.search.room_proportions import (
     PROPORTION_EXPLANATION, RoomProportionNotice, room_proportion_notice, room_proportion_text,
 )
+from aosr.search.layout import floor_area_m2
 from aosr.search.run import ComputeFailed, IdentityChanged
 from aosr.search.stage_one_refine_record import RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result
 from aosr.search.stage_one_refine_report import _mismatch, missing_control_lines
@@ -104,7 +105,8 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
         if score.state != "scored" or score.screening_total is None or score.principal_only_sort_key_db is None:
             raise ValueError("細算結果沒有可用分數")
         parts = {part.name: part.value_db for part in score.components}
-        area = room.Lx * room.Ly
+        # 不規則房照平面圍出來的面積（第六步 6b-03：修前外框長乘寬，體積也跟著錯）。
+        area = floor_area_m2(room, result.scheme.scene.plan)
         values = ShortlistValues(room.Lx, room.Ly, room.Lz, area, area * room.Lz,
             parts[PRINCIPAL], parts[ROBUSTNESS], score.screening_total, score.principal_only_sort_key_db)
         return replace(row, refine_rank=refined.refine_rank if row.is_top_n else None, values=values,

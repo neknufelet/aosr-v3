@@ -15,6 +15,7 @@ from aosr.gradient.report import _endpoint_section
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._scheme_cache import shared_json
 from tests.engine._gradient_probe_env import endpoint_probe_env
+from tests.engine._heavy_probe import heavy_probe_slot
 
 
 @pytest.fixture(scope='module')
@@ -23,8 +24,10 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     name = 'six-endpoint'
     def produce() -> str:
         directory = tmp_path_factory.mktemp(name)
-        command = [sys.executable, '-m', 'tests.engine._six_category_endpoint_probe', str(directory)]
-        done = subprocess.run(command, cwd=directory, env=endpoint_probe_env(directory), capture_output=True, text=True, timeout=1800)
+        with heavy_probe_slot():
+            done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_endpoint_probe', str(directory)],
+                                  cwd=directory, env=endpoint_probe_env(directory), capture_output=True, text=True,
+                                  timeout=1800)
         (directory / 'probe.stdout').write_text(done.stdout)
         (directory / 'probe.stderr').write_text(done.stderr)
         assert done.returncode == 0, done.stdout + done.stderr
@@ -55,6 +58,19 @@ def test_v4_report_snapshot_and_read_only_versions(tmp_path: Path) -> None:
 
 
 
+
+
+def test_report_seconds_line_adds_six_category_only_when_recorded(tmp_path: Path) -> None:
+    """#1384：舊檔沒有六類評分對照秒數，報告逐字照舊；新檔有就在秒數那行後面多印一段。"""
+    snapshot = json.loads(SNAPSHOT_JSON)
+    (tmp_path / 'endpoint.json').write_text(json.dumps(snapshot['record']))
+    record = read_endpoint(tmp_path, legacy=True)
+    old_lines = _endpoint_section(record)
+    assert old_lines == snapshot['lines']
+    timed = record.model_copy(update={'seconds': record.seconds.model_copy(update={'six_category': 2345.6})})
+    new_lines = _endpoint_section(timed)
+    changed = [(old, new) for old, new in zip(old_lines, new_lines, strict=True) if old != new]
+    assert len(changed) == 1 and changed[0][1] == changed[0][0] + '、六類評分對照 2345.6'
 
 
 @pytest.mark.parametrize('version', ('aosr.material_gradient_endpoint.v5', 'aosr.material_gradient_endpoint.v4',

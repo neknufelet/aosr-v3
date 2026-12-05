@@ -27,7 +27,7 @@ from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_setup_browser import _filled
 from tests.engine.test_gui_speaker_setup_browser import MOUNTS
 from tests.engine.test_scheme_pipeline import _run_control
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_setup_tab
 
 ROOM = "room-facts"
 BEFORE = "room-before"
@@ -134,6 +134,7 @@ SIZE_LABELS = {"Lx": "長 Lx 最少（公尺）", "Ly": "寬 Ly 最少（公尺�
 
 def _in_room_group(page: Page, drawing_selector: str) -> None:
     drawing = _box(page, drawing_selector)
+    show_setup_tab(page, "room")
     for key in ("Ly", "Lx", "Lz"):
         # #1264 第四刀：看得到的是範圍兩格，房間本身那一格藏著（只給程式讀寫）。
         expect(in_step(page, f"#fact-room #room-{key}")).to_be_hidden()
@@ -167,6 +168,7 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         expect(page.locator("#room-max-Lx")).to_have_value("7")
         expect(page.locator("#room-range-state")).to_be_hidden()
         expect(page.locator("#room-min-area")).to_be_hidden()
@@ -201,10 +203,17 @@ def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_pat
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         state, link = page.locator("#room-range-state"), page.locator("#to-step-02")
         page.locator("#room-max-Ly").fill("5")
         expect(state).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
         link.click()
+        expect(page.locator("#room-max-Ly")).to_be_focused()
+        # 右欄換到別頁再按下一步：擋下時換回「房間」那一頁，填錯的那一格與那一句看得到（審 #1681 第 1 條）。
+        show_setup_tab(page, "materials")
+        link.click()
+        expect(page.locator("#setup-tab-room")).to_have_attribute("aria-pressed", "true")
+        expect(state).to_be_visible()
         expect(page.locator("#room-max-Ly")).to_be_focused()
         assert urlsplit(page.url).path == "/"
         expect(page.locator("#room-Ly")).to_have_value("6")  # 填錯不算：房間不動
@@ -239,6 +248,7 @@ def test_typing_a_range_moves_the_room_only_once_it_is_set_and_a_wrong_pair_neve
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         no_autosave(page)  # 考的是房間那一格動不動；有沒有改動看 formHasEdits
         page.evaluate("window.roomMoves = []; document.getElementById('room-Lx').addEventListener('input', e => roomMoves.push(e.target.value))")
         page.locator("#room-min-Lx").fill("4")
@@ -269,6 +279,7 @@ def test_a_redraw_while_typing_a_range_keeps_both_boxes_and_the_room_follows_onc
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         no_autosave(page)
         page.locator("#room-min-Ly").fill("4")
         page.locator("#room-min-Ly").press("Tab")
@@ -328,6 +339,7 @@ def test_add_furniture_opens_its_menu_with_focus_inside(tmp_path: Path, browser:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        show_setup_tab(page, "furniture")
         menu = page.locator("#add-furniture-menu")
         expect(menu).to_be_hidden()
         page.locator("#add-furniture").click()

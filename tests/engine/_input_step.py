@@ -51,7 +51,47 @@ def in_step(page: Page, selector: str, has_text: str | None = None) -> Locator:
         leave_zone_page(page)
     if selector.startswith(_CARRIER):
         reveal_carriers(page)
+    show_setup_tab_for(page, selector)
     return page.locator(selector, has_text=has_text)
+
+
+# 01 右欄分頁（setup_tabs.js，老闆 12-05）：一次只露一項，其他藏著。格子已經在頁上就照它住在哪一頁換過去；
+# 還沒畫出來的（門窗那一塊、家具數字格要等方案讀好才畫）照名字開頭判。
+_TAB_OF = (("#shortcut-", "mode"), ("#fact-mode", "mode"), ("#room-min-", "room"), ("#room-max-", "room"), ("#room-range", "room"),
+           ("#fact-room", "room"), ("#room-upload", "room"), ("#initial-materials", "materials"), (".initial-row", "materials"),
+           (".initial-pick", "materials"), (".initial-openings", "openings"), ("#initial-opening", "openings"),
+           ("#initial-openings-box", "openings"), (".initial-opening", "openings"), ("#add-furniture", "furniture"),
+           ("#furniture-", "furniture"), ("#fact-furniture", "furniture"), ("#readonly-furniture", "furniture"),
+           ("#room-search-list", "search"))
+# 格子自己就藏著（例如只給程式讀寫的 #room-Lx）換頁也看不到：不換。頁面鎖著（存檔中）也不按。
+_HIDDEN_TAB_JS = """sel => { let node = null; try { node = document.querySelector(sel); } catch { return null; }
+  const panel = node?.closest('[data-setup-panel]'); if (!panel) return null;
+  if (!panel.hidden || document.querySelector('main')?.inert) return '';
+  for (let at = node; at && at !== panel; at = at.parentElement)
+    if (at.hidden || getComputedStyle(at).display === 'none') return '';
+  return panel.dataset.setupPanel; }"""
+
+
+def show_setup_tab(page: Page, name: str) -> None:
+    """按 01 右欄頂上那一格（用途、房間、材質、門窗、家具），像使用者先換到那一頁。"""
+    tab = page.locator(f'#setup-tabs [data-setup-tab="{name}"]')
+    if tab.get_attribute("aria-pressed") != "true":
+        tab.click()
+    expect(page.locator(f'[data-setup-panel="{name}"]')).to_be_visible()
+
+
+def show_setup_tab_for(page: Page, selector: str) -> None:
+    """格子住在 01 右欄藏著的那一頁就先換過去；不在右欄分頁裡（或不在 01）就不動。"""
+    if page.evaluate("document.body.dataset.step ?? null") != "01" or not page.evaluate("Boolean(document.getElementById('setup-tabs'))"):
+        return
+    name = page.evaluate(_HIDDEN_TAB_JS, selector)
+    if name is None:
+        name = next((tab for prefix, tab in _TAB_OF if selector.startswith(prefix)), "")
+        if name and page.evaluate(f"document.querySelector('[data-setup-panel=\"{name}\"]')?.hidden === false"
+                                  " || Boolean(document.querySelector('main')?.inert)"):
+            name = ""
+    if name:
+        show_setup_tab(page, name)
 
 
 def show_step(page: Page, step: str, *, zones: bool = False) -> None:

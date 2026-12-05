@@ -20,6 +20,7 @@ from aosr.search.sampler import (
     Proposal,
     RankingZone,
     SamplerAdapter,
+    TimedOut,
     SamplerSettings,
     Scored,
 )
@@ -129,13 +130,18 @@ def test_illegal_and_excluded_trials_carry_no_value_and_positive_constraint() ->
     assert adapter.trials_told == sum(1 for _ in outcomes)
 
 
-def test_no_trial_is_ever_failed() -> None:
+def test_only_timed_out_trials_are_failed() -> None:
+    """有分數、不合法、排名三區都不報失敗；只有單題超時報失敗（#1646：超時不是聲學好壞，取樣器不該學）。"""
     adapter = SamplerAdapter(SPACE, SamplerSettings(1, STARTUP))
     mixed_batch(adapter)
     assert all(trial.state in {TrialState.COMPLETE, TrialState.PRUNED} for trial in adapter.trial_snapshots)
-    source = inspect.getsource(sampler_module)
-    assert "TrialState.FAIL" not in source
-    assert "state=FAIL" not in source
+    [timed_out] = adapter.ask_batch(1)
+    adapter.tell_batch({timed_out.trial_number: TimedOut()})
+    states = {trial.number: trial.state for trial in adapter.trial_snapshots}
+    assert states[timed_out.trial_number] == TrialState.FAIL
+    assert sum(state == TrialState.FAIL for state in states.values()) == 1
+    # 報失敗只住在超時那一支：別的結果改成報失敗，原始碼裡會多出第二處。
+    assert inspect.getsource(sampler_module).count("TrialState.FAIL") == 1
 
 
 def test_fake_numbers_are_refused() -> None:

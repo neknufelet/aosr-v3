@@ -123,6 +123,10 @@ def table_range_notes(targets: Sequence[str], table: Sequence[PresetMaterial],
     return tuple(notes)
 
 
+# 一批完整解聲壓是拿哪一份完整模型、哪條頻率軸、哪一組材料算的（3c 3）。
+SolvedWith = tuple[FullOperators, tuple[float, ...], FrequencyBoundaryImpedances]
+
+
 @dataclass(frozen=True)
 class CandidateVerdict:
     """一個固定材料候選在起跑配置的一次判決：完整解對替身的報告（含兩側聲壓，補訓練後重判用）、兩個差、最差的頻點。"""
@@ -136,6 +140,9 @@ class CandidateVerdict:
     passed: bool
     seconds: float
     alone: bool = False  # 准用好幾片時、單獨換一片（或綁定兩片）的那一組（#1103 r1-1）
+    # 報告裡的完整解聲壓是拿哪一份完整模型、哪條頻率軸、哪一組材料算的（物件本身，不在這裡算指紋）；
+    # 補訓練後重判才拿它算 :func:`~aosr.physics.fem_reduced_check.full_solve_inputs` 核對（3c 3）。
+    solved_with: SolvedWith | None = None
 
 
 def candidate_configurations(designs: Sequence[SurfaceDesign], allowed: Mapping[str, Sequence[str]],
@@ -196,14 +203,15 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
     for index, (key, impedances) in enumerate(configurations.items()):
         clock = time.perf_counter()
         done = index * points
+        solved_with: SolvedWith | None
         if previous is None:
+            solved_with = (operators, tuple(float(value) for value in model.frequencies_hz), impedances)
             report = fem_reduced_check.validate_reduced(
                 model, operators, [impedances], workers=workers, device=device,
                 progress=None if progress is None else _offset(progress, done, total))
         else:
-            before = previous[key].report
-            report = fem_reduced_check.revalidate_reduced(model, operators, [impedances], before.full_pressure,
-                                                          full_solves=before.full_solves)
+            solved_with = previous[key].solved_with
+            report = _recheck(model, operators, impedances, previous[key])
             if progress is not None:
                 progress(done + points, total)
         seconds = time.perf_counter() - clock
@@ -216,8 +224,21 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
         found[key] = CandidateVerdict(
             target=target, surfaces=unit,
             report=report, frequency_db=frequency_db, band_db=band_db, worst_hz=worst, passed=passed, seconds=seconds,
-            alone=key != target)
+            alone=key != target, solved_with=solved_with)
     return found
+
+
+def _recheck(model: ReducedModel, operators: FullOperators, impedances: FrequencyBoundaryImpedances,
+             before: CandidateVerdict) -> ValidationReport:
+    """補訓練後重判：完整解聲壓照上一次的、只重算替身那一側；先核那批聲壓就是這一次的完整模型、頻率軸與材料算的（3c 3）。"""
+    from aosr.physics import fem_reduced_check
+
+    if before.solved_with is None:
+        raise ValueError("上一次的判決沒記完整解聲壓是拿什麼算的，不能拿來重判、要重解")
+    operators_then, axis_then, impedances_then = before.solved_with
+    return fem_reduced_check.revalidate_reduced(
+        model, operators, [impedances], before.report.full_pressure, full_solves=before.report.full_solves,
+        full_inputs=fem_reduced_check.full_solve_inputs(operators_then, axis_then, [impedances_then]))
 
 
 def inaccurate_text(verdict: CandidateVerdict, *, trained: bool) -> str:

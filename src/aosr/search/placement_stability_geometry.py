@@ -13,7 +13,9 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.geometry.furniture import FurnitureKind, Vec3, contact_margin_m
 from aosr.geometry.shoebox import Point, Wall
 from aosr.reporting import validation
-from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing, speaker_pair_ids
+from aosr.reporting.scheme import (
+    ListenerPlacement, Scheme, absolute_furniture, project_facing, speaker_pair_ids,
+)
 from aosr.reporting.validation import SchemeProblem
 from aosr.search import constraints, furniture_prefilter
 from aosr.search.constraints import Reason, Violation
@@ -22,6 +24,10 @@ from aosr.search.layout_settings import Cabinet, LayoutSettings
 from aosr.search.settings import SearchSettings
 
 PLACEMENT_SHIFT_M: Final = 0.02
+# 面向（聆聽者朝前牆的單位向量）換算絕對角的基準角；跟 ``reporting.scheme.absolute_furniture`` 同一份表。
+_BASE_YAW: Final[dict[tuple[float, float], float]] = {
+    (0.0, 1.0): 0.0, (-1.0, 0.0): 90.0, (0.0, -1.0): 180.0, (1.0, 0.0): 270.0,
+}
 SPEC_REASONS = frozenset((Reason.BASE_ANGLE_OUT_OF_RANGE, Reason.LISTENING_DISTANCE_OUT_OF_RANGE))
 
 
@@ -38,7 +44,13 @@ class Shift:
     @property
     def scheme(self) -> Scheme:
         # 移位紙第 3 條「不動：天雲」：天雲留在入選方案算好的位置，不照移過的喇叭與座位重算（#705 A）。
-        return to_scheme(self.template, self.placement, self.scheme_id, cloud_follows=False)
+        moved = to_scheme(self.template, self.placement, self.scheme_id, cloud_follows=False)
+        return _keep_listener_furniture_in_place(self.template, moved) if self._seat_unchanged() else moved
+
+    def _seat_unchanged(self) -> bool:
+        """座位一個點都沒動＝只移喇叭；此時跟著主位的家具不准跟著面向轉。"""
+        points = {point.receiver_id: tuple(point.position_m) for point in self.template.receiver_set.points}
+        return all(points.get(key) == point.as_tuple() for key, point in self.placement.receivers)
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,38 @@ class Legality:
     out_of_spec: tuple[Violation, ...] = ()
     outside_search: tuple[str, ...] = ()
     search_range_not_checked: bool = False
+
+
+def _keep_listener_furniture_in_place(template: Scheme, moved: Scheme) -> Scheme:
+    """只移喇叭時，跟著主位的家具固定在入選方案的世界座標與角度。
+
+    面向由喇叭中點相對主位決定；中點貼在 45° 分界時只移喇叭就會改判面向，家具跟著轉 90°。
+    這裡把相對位移換算回入選方案的世界座標與絕對角度（不改 ``src/aosr/reporting/scheme.py``）。
+    沒有跟著主位的家具就沒有要固定的東西：不定面向（兩軸差相等時 ``project_facing`` 會丟錯）。
+    """
+    if moved.furniture is None or template.furniture is None:
+        return moved
+    if not any(isinstance(item.placement, ListenerPlacement) for item in moved.furniture):
+        return moved
+    if project_facing(moved) == project_facing(template):
+        return moved
+    origin = {item.furniture_id: item for item in absolute_furniture(template) or ()}
+    facing = project_facing(moved)
+    px, py, _ = moved.receiver_set.primary.position_m
+    base_yaw = _BASE_YAW[facing]
+    items = []
+    for item in moved.furniture:
+        before = origin.get(item.furniture_id)
+        if before is None or not isinstance(item.placement, ListenerPlacement):
+            items.append(item)
+            continue
+        dx, dy = before.bottom_center_m[0] - px, before.bottom_center_m[1] - py
+        placement = ListenerPlacement(forward_m=dx * facing[0] + dy * facing[1],
+                                      left_m=-dx * facing[1] + dy * facing[0],
+                                      bottom_height_m=item.placement.bottom_height_m,
+                                      yaw_deg=(before.yaw_deg - base_yaw) % 360.0)
+        items.append(item.model_copy(update={"placement": placement}))
+    return moved.model_copy(update={"furniture": tuple(items)})
 
 
 def _translate(point: Point, delta: Vec3) -> Point:

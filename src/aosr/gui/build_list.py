@@ -13,13 +13,14 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.gui.material_names import material_name
+from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
     SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
+from aosr.materials.scattering import MaterialScattering
 from aosr.reporting.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
@@ -74,11 +75,22 @@ class _Piece:
     design: SurfaceMaterial
     area_m2: float
     patch: BuildPatch
+    # 區帶它的設計散射：散射不同不併成一行、名字照材料與散射都相同的那一筆（第 3 組 2-16）。斜牆的基準（BaselineCorner）
+    # 沒有帶散射，照它進來時的寫法只比材料（scattering_known 為假、名字照 material_name）。
+    scattering: MaterialScattering | None = None
+    scattering_known: bool = False
+
+
+def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
+    if piece.scattering_known:
+        return scattered_material_name(piece.design, piece.scattering, library).text
+    return material_name(piece.design, library).text
 
 
 def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
     """改過的區與改過的斜牆；整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。斜牆改了也要列（4a-01）。"""
-    zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2, BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m))
+    zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2, BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m),
+                         zone.design_scattering, scattering_known=True)
                   for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
         wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m))
@@ -112,12 +124,15 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
         return None
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
-    groups: dict[tuple[str, str], list[_Piece]] = {}
+    # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
+    groups: dict[tuple[str, str, str], list[_Piece]] = {}
     for piece in changed:
-        groups.setdefault((material_name(piece.design, library).text, _method_key(piece.design)), []).append(piece)
+        # 散射只比數字、不比出處文字（跟 03 換材料同一套判法，丙丁 Fable L1）：只差出處的兩區照樣併成一行。
+        scattering = repr(scattering_numbers(piece.scattering))
+        groups.setdefault((_name(piece, library), _method_key(piece.design), scattering), []).append(piece)
     names = wall_words(scheme) | CORNER_WORDS
 
-    def order(item: tuple[tuple[str, str], list[_Piece]]) -> tuple[float, str, str]:
+    def order(item: tuple[tuple[str, str, str], list[_Piece]]) -> tuple[float, str, str, str]:
         depth = depth_m(item[1][0].design)
         return (-(depth if depth is not None else -1.0), *item[0])
 

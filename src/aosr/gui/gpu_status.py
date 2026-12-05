@@ -37,9 +37,9 @@ GpuCheck = Callable[[], GpuStatus]
 def judged(backend: str, nvmath: bool) -> GpuStatus:
     """把子行程看到的兩件事變成一句話：JAX 要用顯卡（第三階段搜尋）、nvmath 要在（建替身與終點的完整解）。"""
     if backend != "gpu":
-        return GpuStatus(False, f"顯卡沒接上：計算程式看不到顯卡（只看到 {backend}），搜尋與建替身都會改用處理器、慢好幾倍")
+        return GpuStatus(False, f"顯卡沒接上：計算程式看不到顯卡（只看到 {backend}），用顯卡的計算會報錯停下；要用處理器請改設定（低頻在「所有參數」頁）")
     if not nvmath:
-        return GpuStatus(False, "顯卡分解器套件沒裝（nvmath），建替身會改用處理器、慢好幾倍")
+        return GpuStatus(False, "顯卡分解器套件沒裝（nvmath），用顯卡的計算會報錯停下；要用處理器請改設定（低頻在「所有參數」頁）")
     return GpuStatus(True, "顯卡接上了")
 
 
@@ -51,13 +51,13 @@ def probe_gpu() -> GpuStatus:
         done = subprocess.run([sys.executable, "-c", _PROBE], env=env, capture_output=True, text=True,
                               timeout=PROBE_TIMEOUT_S, check=False)
     except subprocess.TimeoutExpired:
-        return GpuStatus(False, f"查顯卡超過 {PROBE_TIMEOUT_S} 秒沒回，搜尋與建替身可能會用處理器")
+        return GpuStatus(False, f"查顯卡超過 {PROBE_TIMEOUT_S} 秒沒回，用顯卡的計算可能會報錯停下")
     except OSError as error:
         return GpuStatus(False, f"查顯卡的子行程開不起來（{error}）")
     lines = [line for line in done.stdout.splitlines() if line.strip()]
     if done.returncode != 0 or not lines:
         last = next((line for line in reversed(done.stderr.splitlines()) if line.strip()), "沒有輸出")
-        return GpuStatus(False, f"顯卡沒接上：計算程式載入顯卡失敗（{last[:200]}），搜尋與建替身都會改用處理器")
+        return GpuStatus(False, f"顯卡沒接上：計算程式載入顯卡失敗（{last[:200]}），用顯卡的計算會報錯停下；要用處理器請改設定（低頻在「所有參數」頁）")
     try:
         seen = json.loads(lines[-1])
         backend, nvmath = str(seen["backend"]), bool(seen["nvmath"])

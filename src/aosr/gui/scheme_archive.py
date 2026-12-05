@@ -38,21 +38,22 @@ class ArchivePackage(BaseModel):
     artifact_ids: list[str]
     paths: list[str]
     # 舊包沒有這一格，視為已搬完；新包在第一個成員搬動前就記為未完成。
-    status: Literal["incomplete", "complete"] = "complete"
+    # restoring：完整的包救回前先記這一格，救到一半被砍時，再按救回照沒搬完的包把剩下的搬回（第 1 組 2-12）。
+    status: Literal["incomplete", "complete", "restoring"] = "complete"
 
     @model_validator(mode="after")
     def valid_members(self) -> ArchivePackage:
         if not NAME.fullmatch(self.scheme_id) or not IDENTITY.fullmatch(self.package_id):
-            raise ValueError("封存清單的代號無效")
+            raise ValueError("刪掉方案的清單代號無效")
         if any(not IDENTITY.fullmatch(item) for item in self.artifact_ids + self.result_ids):
-            raise ValueError("封存清單的結果代號無效")
+            raise ValueError("刪掉方案的清單結果代號無效")
         allowed = {str(path) for path in self.reserved_paths()}
         if not self.paths or not set(self.paths) <= allowed or len(self.paths) != len(set(self.paths)):
-            raise ValueError("封存清單的檔案路徑無效")
+            raise ValueError("刪掉方案的清單檔案路徑無效")
         if not set(self.result_ids) <= set(self.artifact_ids):
-            raise ValueError("封存清單缺少結果成員")
+            raise ValueError("刪掉方案的清單缺少結果成員")
         if self.archived_at.tzinfo is None:
-            raise ValueError("封存清單缺少時區")
+            raise ValueError("刪掉方案的清單缺少時區")
         return self
 
     def reserved_paths(self) -> list[Path]:
@@ -64,7 +65,8 @@ class ArchivePackage(BaseModel):
         return {**self.model_dump(mode="json"),
                 "archived_text": self.archived_at.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
                 "result_count": len(self.result_ids), "restore_available": True,
-                "status_text": "封存沒做完，請助理檢查" if self.status == "incomplete" else ""}
+                "status_text": {"incomplete": "刪掉沒做完，請助理檢查",
+                                "restoring": "救回沒做完：再按一次「救回」會把剩下的救回來"}.get(self.status, "")}
 
 
 class ArchivePlan(BaseModel):
@@ -96,7 +98,7 @@ def _present(path: Path) -> bool:
 
 
 # 永久刪除刪到一半（刪除標記還在）：快照資料夾可能還在、裡面的檔已刪，清單與搬回都不准當完整包（主線審查第一步第 12 條）。
-PACKAGE_DELETING_TEXT = "這一包永久刪除刪到一半，不能搬回；可以再按永久刪除把它刪完，或請助理檢查"
+PACKAGE_DELETING_TEXT = "這一包永久刪除刪到一半，不能救回；可以再按永久刪除把它刪完，或請助理檢查"
 
 
 def _package_files(folder: Path) -> list[Path]:
@@ -114,18 +116,18 @@ class SchemeArchive:
 
     def _load(self, package_id: str) -> ArchivePackage:
         if not IDENTITY.fullmatch(package_id):
-            raise FileNotFoundError("封存包找不到")
+            raise FileNotFoundError("刪掉的方案找不到")
         manifest = self.packages_dir / package_id / "manifest.json"
         try:
             package = ArchivePackage.model_validate_json(manifest.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise FileNotFoundError("封存包找不到") from exc
+            raise FileNotFoundError("刪掉的方案找不到") from exc
         except OSError as exc:
-            raise OSError("封存清單讀不出，請助理檢查資料夾") from exc
+            raise OSError("「救回刪掉的」清單讀不出，請助理檢查資料夾") from exc
         except ValueError as exc:
-            raise ValueError("封存清單讀不出，請助理檢查資料夾") from exc
+            raise ValueError("「救回刪掉的」清單讀不出，請助理檢查資料夾") from exc
         if package.package_id != package_id:
-            raise ValueError("封存清單與資料夾的代號不同，請助理檢查資料夾")
+            raise ValueError("刪掉方案的清單與資料夾的代號不同，請助理檢查資料夾")
         return package
 
     def list_packages(self) -> list[dict[str, object]]:
@@ -152,7 +154,7 @@ class SchemeArchive:
             try:
                 state = self.jobs.read_state(path.stem)
             except (ValueError, OSError) as exc:
-                raise ResultMoveConflict("計算紀錄讀不出，可能正在計算，不能封存；沒有搬動任何檔案") from exc
+                raise ResultMoveConflict("計算紀錄讀不出，可能正在計算，不能刪掉；沒有搬動任何檔案") from exc
             if IDENTITY.fullmatch(path.stem) and state.get("scheme_id") == name:
                 if state.get("status") == "running":
                     # 紀錄還寫著在算：先照查狀態的寫法結算一次（jobs.py::JobManager.get，整組都退出才收、
@@ -160,9 +162,9 @@ class SchemeArchive:
                     try:
                         state = self.jobs.get(path.stem)
                     except (ValueError, OSError, KeyError, TypeError) as exc:
-                        raise ResultMoveConflict("計算紀錄讀不出，可能正在計算，不能封存；沒有搬動任何檔案") from exc
+                        raise ResultMoveConflict("計算紀錄讀不出，可能正在計算，不能刪掉；沒有搬動任何檔案") from exc
                     if state.get("status") == "running":
-                        raise ResultMoveConflict(f"「{name}」正在計算，不能封存；沒有搬動任何檔案")
+                        raise ResultMoveConflict(f"「{name}」正在計算，不能刪掉；沒有搬動任何檔案")
                 members.add(path.stem)
         for folder in (self.data_dir / "runs").glob("*"):
             run_id = folder.name
@@ -175,9 +177,9 @@ class SchemeArchive:
         # 還沒收掉一律當可能在算；紀錄寫著在算的，上面已經結算過一次。
         for run_id, process in tuple(self.jobs.processes.items()):
             if (self.jobs.process_schemes.get(run_id) == name or run_id in members) and process.returncode is None:
-                raise ResultMoveConflict(f"「{name}」正在計算，不能封存；沒有搬動任何檔案")
+                raise ResultMoveConflict(f"「{name}」正在計算，不能刪掉；沒有搬動任何檔案")
         if self.searching(name):
-            raise ResultMoveConflict(f"「{name}」正在搜尋擺位或房型，不能封存；先停掉或等它跑完，沒有搬動任何檔案")
+            raise ResultMoveConflict(f"「{name}」正在搜尋擺位或房型，不能刪掉；先停掉或等它跑完，沒有搬動任何檔案")
         return members
 
     def preview(self, name: str, result_ids: list[str]) -> ArchivePlan:
@@ -220,7 +222,7 @@ class SchemeArchive:
         try:
             folder.mkdir()
         except FileExistsError as exc:
-            raise ResultMoveConflict("封存包代號已存在，沒有搬動任何檔案；請再試一次") from exc
+            raise ResultMoveConflict("刪掉的方案代號已存在，沒有搬動任何檔案；請再試一次") from exc
         manifest = folder / "manifest.json"
         complete = package.model_copy(update={"status": "complete"})
         try:
@@ -231,7 +233,7 @@ class SchemeArchive:
             if not _package_files(folder) and not any(_present(folder / path) for path in package.paths):
                 manifest.unlink(missing_ok=True)
             if not manifest.exists():
-                raise OSError("封存失敗，檔案沒有搬動或已搬回原處；請助理檢查資料夾") from exc
+                raise OSError("刪掉失敗，檔案沒有搬動或已放回原處；請助理檢查資料夾") from exc
             raise
         return complete
 
@@ -240,13 +242,13 @@ class SchemeArchive:
         snapshots = {Path("runs") / run_id for run_id in package.artifact_ids}
         for path in _package_files(folder):
             if not any(path == item or (item in snapshots and item in path.parents) for item in listed):
-                raise ResultMoveConflict("包裡的檔案與封存清單對不上，沒有搬動任何檔案；請助理檢查")
+                raise ResultMoveConflict("包裡的檔案與刪掉方案的清單對不上，沒有搬動任何檔案；請助理檢查")
         for path in (folder / "results").glob("*.json"):
             if not follow_links and path.is_symlink():
                 continue
             found = _scheme_id(path, result=True)
             if found is not None and found != package.scheme_id:
-                raise ResultMoveConflict("結果的方案代號與封存清單對不上，沒有搬動任何檔案；請助理檢查")
+                raise ResultMoveConflict("結果的方案代號與刪掉方案的清單對不上，沒有搬動任何檔案；請助理檢查")
 
     def _finish_restore(self, folder: Path, package: ArchivePackage) -> None:
         if _package_files(folder) or any(_present(folder / path) for path in package.paths):
@@ -265,17 +267,28 @@ class SchemeArchive:
             present = [Path(path) for path in package.paths if _present(folder / path)]
             conflicts = package.reserved_paths() if package.status == "complete" else present
             if any(_present(self.data_dir / path) for path in conflicts):
-                if package.status == "incomplete":
-                    raise ResultMoveConflict("原位和包裡都有同一個檔，與封存清單對不上，沒有搬動任何檔案；請助理檢查")
-                raise ResultMoveConflict("原位置已有同名方案或同代號結果；請先把現在那份封存或改名，沒有搬動任何檔案")
+                if package.status != "complete":
+                    raise ResultMoveConflict("原位和包裡都有同一個檔，與刪掉方案的清單對不上，沒有搬動任何檔案；請助理檢查")
+                raise ResultMoveConflict("原位置已有同名方案或同代號結果；請先把現在那份刪掉或改名，沒有搬動任何檔案")
             if package.status == "complete" and any(not _present(folder / path) for path in package.paths):
-                raise FileNotFoundError("封存包缺少檔案，沒有搬動任何檔案；請助理檢查資料夾")
+                raise FileNotFoundError("刪掉的方案缺少檔案，沒有搬動任何檔案；請助理檢查資料夾")
             if package.status == "complete" and _present(self.deleting_marker(package.package_id)):
                 raise ResultMoveConflict(PACKAGE_DELETING_TEXT)
             # 沒搬完的包：每個成員至少要在一邊；兩邊都找不到就一個都不動、清單留著，不准當成功刪清單。
-            if package.status == "incomplete" and any(not _present(folder / path) and not _present(self.data_dir / path)
-                                                      for path in package.paths):
-                raise FileNotFoundError("封存包有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾")
-            self.jobs._move_files([(folder / path, self.data_dir / path) for path in present],
-                                  lambda: self._finish_restore(folder, package))
+            if package.status != "complete" and any(not _present(folder / path) and not _present(self.data_dir / path)
+                                                    for path in package.paths):
+                raise FileNotFoundError("刪掉的方案有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾")
+            if package.status == "complete":
+                try:
+                    self._write_manifest(folder, package.model_copy(update={"status": "restoring"}))
+                except OSError as exc:
+                    raise OSError("救回失敗：刪掉方案的清單寫不進去，沒有搬動任何檔案；請助理檢查資料夾") from exc
+            try:
+                self.jobs._move_files([(folder / path, self.data_dir / path) for path in present],
+                                      lambda: self._finish_restore(folder, package))
+            except OSError:
+                # 搬失敗、全部已搬回包裡：清單照原樣記成完整，不留「救回中」。
+                if package.status == "complete" and all(_present(folder / path) for path in package.paths):
+                    self._write_manifest(folder, package)
+                raise
             return package

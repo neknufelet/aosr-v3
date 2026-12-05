@@ -10,7 +10,7 @@
 #   device   "gpu"＝顯卡；"cpu"＝處理器
 #   cpu_cores            device = "cpu" 時必填：同時用幾核（行程數 × 每支緒數）
 #   downgrade_cpu_cores  device = "gpu" 時選填：只有人明確選了「退回處理器」才准走處理器，而且一定多核
-# 顯卡一律「一張卡一次一個工作」：同時在顯卡上跑的行程只准 1 支。
+#   gpu_processes        device = "gpu" 時選填：同時准幾支行程上同一張卡（沒寫＝1，「一張卡一次一個工作」）
 # 處理器不准單核（老闆 12-04）：cpu_cores 與 downgrade_cpu_cores 都要在 2 到 max_cpu_cores 之間。
 # 實測數字與來由：/mnt/project-files/compute-devices-1204/ 那張表（老闆房間副本，florian-coder）。
 
@@ -23,6 +23,9 @@ default_cpu_cores = 6
 key = "room_search_fem"
 name = "找房型：低頻"
 device = "gpu"
+# 老闆 12-05 准改規定（#1672）：一片只把顯卡用到一半（處理器那側組矩陣、修正時卡在等），同時三片上卡；每片的數字不變。
+# 實測（florian-coder，三片房型各約 65 m³）：一片接一片 113.8 s、兩片同時 93.6 s、三片同時 76.7 s（顯卡 87%、記憶體 1.4 GiB）。
+gpu_processes = 3
 downgrade_cpu_cores = 6
 
 [[stage]]
@@ -77,9 +80,13 @@ downgrade_cpu_cores = 6
 [[stage]]
 key = "ism"
 name = "高頻反射（鏡像法）"
-device = "gpu"
+# 老闆 12-04 17:36 改規：留在處理器、雙精度、多核。實測（老闆房間副本 14 組、0.5 Hz 密軸）：全部組整批雙精度 9.2 s，
+# 上顯卡反而 13.9–16.3 s（時間在處理器建表，不在求值），單精度少數頻點差 0.097 dB。
+device = "cpu"
+cpu_cores = 6
 
 [[stage]]
 key = "art"
 name = "ART 晚期能量"
+# 老闆 12-04：顯卡或處理器都可以，照老闆房間副本整段實測決定；量完前維持原定。
 device = "gpu"
