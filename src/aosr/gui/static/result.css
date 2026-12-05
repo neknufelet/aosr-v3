@@ -192,4 +192,3 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-viewrow{margin:0 0 10px}
 .rs-left .rs-flat{display:block;width:100%;height:auto;max-height:max(320px,calc(100vh - 22rem))}
 .app .rs-left .rs-flat{background:none;border:0}
-.rs-left .rs-roomcol [hidden]{display:none}

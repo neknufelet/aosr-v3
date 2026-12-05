@@ -50,8 +50,8 @@ def test_plan_and_side_draw_the_room_at_normal_text_size(
             expect(page.locator("#result-view-plan")).to_be_visible()
             expect(page.locator("#result-room")).to_be_hidden()
             expect(page.locator("#result-room-cap")).to_be_hidden()
-            expect(page.locator("#result-view-plan .plan-outline").first).to_be_visible()
-            assert page.locator("#result-view-plan .plan-outline").count() >= 1
+            # 房間外框：長方形房 plan.js 畫一個沒有 class 的 rect（切角房才另畫 .plan-outline）
+            expect(page.locator('#result-view-plan > rect[stroke="#334b58"]').first).to_be_visible()
             expect(page.locator("#result-view-plan g[data-keys]").first).to_be_visible()
             assert page.locator("#result-view-plan g[data-keys]").count() >= 1
             _assert_text_fits(page, "#result-view-plan text")

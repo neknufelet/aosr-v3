@@ -487,11 +487,11 @@ async function loadBaseline() {
   drawFigures(); drawPane(); drawBaseline();
 }
 
+// 平面、側面沿用 plan.js（全部明細那兩張同一套）；只在看得到時畫：plan.js 照畫面上的大小定字級，藏著畫字會太大。
 function drawFlatViews() {
   if (!first.view?.plan?.views || !["plan", "side"].includes(first.view3)) return;
   window.drawPlan(first.view.plan, {planXY: "result-view-plan", planXZ: "result-view-side",
     detail: byId("result-view-detail"), legend: byId("result-view-legend")});
-  byId("result-view-plan").querySelector("rect")?.classList.add("plan-outline");
 }
 function showView(view) {
   first.view3 = view;
