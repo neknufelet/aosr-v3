@@ -310,3 +310,38 @@ def test_project_heights_are_fixed_inputs(tmp_path: Path, project: Scheme, setti
     assert dict(placed.receivers)["up"].z == pytest.approx(1.6, rel=0.0, abs=1e-12)
     assert dict(placed.receivers)["down"].z == pytest.approx(1.4, rel=0.0, abs=1e-12)
     assert tmp_path.is_dir()
+
+
+def _inset_project():
+    """6×4×3、前牆 x0；平面把 y0 那一側前後各內縮 1 m（前牆實際 y 1～4 m），另一側不動。"""
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_search_room_plan import plan_document, with_plan
+
+    project = with_plan(plan_document(side=(1.0, 1.0), right=(0.0, 0.0)))
+    return Scheme.model_validate(project.model_dump(mode="json") | {
+        "scene": project.scene.model_dump(mode="json") | {"room_m": {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}}})
+
+
+def _inset_settings():
+    from tests.engine._search_room_loop_cases import layout_for
+
+    return layout_for(front_wall="x0", axis_offset_m=0.0,
+                      cabinet={"width_m": 0.1, "depth_m": 0.1, "height_m": 0.2})
+
+
+def test_center_offset_zero_is_the_actual_front_wall_middle() -> None:
+    """有平面時中軸用前牆實際端點的中點：偏移 0 要落在 y＝2.5，不是外框一半的 2.0。"""
+    from aosr.search.layout import LayoutParams, place
+
+    placed = place(_inset_project(), _inset_settings(), LayoutParams(1.0, 2.2, 2.0))
+    assert (placed.left.y + placed.right.y) / 2.0 == pytest.approx(2.5)
+
+
+def test_actual_front_wall_middle_layout_passes_constraints() -> None:
+    """同一組設定下，中軸落在實際前牆中點的擺位不准被判箱體越界。"""
+    from aosr.search.constraints import check
+    from aosr.search.layout import LayoutParams, place
+
+    project, settings = _inset_project(), _inset_settings()
+    violations = check(project, settings, place(project, settings, LayoutParams(1.0, 2.2, 2.0)))
+    assert "cabinet_outside_room" not in {item.reason.value for item in violations}
