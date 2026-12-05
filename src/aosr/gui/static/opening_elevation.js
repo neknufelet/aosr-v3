@@ -117,7 +117,7 @@ function drawPlanOpenings() {
     }
   }
   // 墊在家具、喇叭與座位底下（Fable 審第 1 條）：貼牆的家具與它的選取框照樣點得到、拖得動，不被門窗那一條搶走。
-  svg.insertBefore(layer, svg.querySelector("g[data-furniture], g[data-keys], .furniture-pick"));
+  svg.insertBefore(layer, svg.querySelector("g[data-furniture], g[data-cabinet], g[data-keys], .furniture-pick"));
 }
 // 選中那一個畫四角小方塊（拖了改大小）。
 function decorate(svg, box) {
