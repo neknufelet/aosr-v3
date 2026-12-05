@@ -1,6 +1,11 @@
 """六類可估的命令列小房；原小房的反射窗到第八階仍證明不了完整覆蓋。
 
 只放大房殼，喇叭與座位不變；另建與驗證替身，絕不把舊網格冒充新房。
+#1468 反射窗 15→20 ms：原本 2.4×1.8×1.5 與 2.5×2×1.5 是照 15 ms 放大的，20 ms 下到第 8 階仍證明不了
+（前者六對全不行、後者左喇叭三對不行），只把高度拉到 2.4 m 與 2.0 m（長寬、喇叭、座位都不動）。
+正式補算（窗 0.02 s）量過命令列三份方案（原樣、移喇叭、移座位）× 七個測點 × 兩支喇叭：終點房每一對都在第 6、7 階
+證明完整；搜尋房除了左喇叭對「right」測點那一對（主線 15 ms 時就是反彈點落在牆角浮點邊界、算不出路徑；下面註解說
+終點房另開就是要避開這種邊界）之外也都證明完整。2.2 m 時搜尋房移座位那份還有一對證明不了，所以取 2.4 m。
 """
 from __future__ import annotations
 
@@ -15,9 +20,9 @@ from aosr.physics.fem_reduced_store import load_reduced, save_reduced
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_fem_reduced import AXIS, DENSITY, SEATS, SOUND_SPEED, SOURCES, TRAINING, _settings
 
-ROOM = Room(2.4, 1.8, 1.5)
+ROOM = Room(2.4, 1.8, 2.4)
 # 終點正式 numpy 路徑需避開反射的浮點邊界；搜尋控制保留原房殼與原判準。
-ENDPOINT_ROOM = Room(2.5, 2., 1.5)
+ENDPOINT_ROOM = Room(2.5, 2., 2.)
 ENDPOINT_MODULES = frozenset(('test_material_gradient_endpoint_cli', 'test_gradient_endpoint_range_migration',
     'test_material_gradient_fixed_surface_cli', 'test_material_gradient_mount', 'test_material_gradient_templates_cli',
     'test_six_search_review_fixes', 'slow_material_gradient_endpoint_cli', 'slow_gradient_endpoint_range_migration',
