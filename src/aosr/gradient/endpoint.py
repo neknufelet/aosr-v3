@@ -390,6 +390,17 @@ def _components(result: GradientObjectiveArrays) -> tuple[float, float]:
     return float(result.mean_own_line_ripple_rms_db), float(result.mean_seat_robustness_rms_db)
 
 
+def require_audible(result: GradientObjectiveArrays, speaker_ids: Sequence[str], walls: str) -> None:
+    """完整模型聲壓交目標之後、建報告之前：有喇叭在計分範圍內有座位收不到聲音（能量是零或不是有限數），那支喇叭兩項
+    是 NaN（不可估）、合分不是有限數（#1468 第三步 3b 04），就停在白話句、點名 ``walls``（改後或原牆）與那幾支喇叭，
+    不把非有限數交給報告的模型（那裡只會丟英文驗證錯）。改後與原牆兩段講同一句；``speaker_ids`` 照聲壓第二軸的順序。"""
+    finite = np.isfinite(np.asarray(result.own_line_ripple_rms_db)) & np.isfinite(np.asarray(result.seat_robustness_rms_db))
+    silent = [speaker for speaker, ok in zip(speaker_ids, finite.tolist(), strict=True) if not ok]
+    if silent:
+        raise ValueError(f"{walls}有座位收不到聲音，喇叭 {'、'.join(silent)} 算不出分數（計分範圍內有座位的聲音能量是零"
+                         "或算不出來），這一次終點不寫")
+
+
 class FrequencyLevel(BaseModel):
     """一個頻點與能量或對擬線峰高的 dB；定義由所在欄位決定。"""
 
@@ -598,6 +609,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     替身那一次求值（:func:`_reduced_objective`）只要值、先 ``jax.jit`` 再算，而且排在完整解之前（#990 終點記憶體）：
     鏈逐頻 × r² 的暫存（第四場 188 頻點、r=2265）沒編譯時峰值比編譯過高約四成，排在完整解之後還跟算子與完整解
     留下的記憶體疊在一起；它不需要完整解的任何東西。
+    完整解有喇叭在計分範圍內有座位收不到聲音，建報告之前就停在白話句（:func:`require_audible`，跟原牆基準同一句）。
     """
     require_matching_patches(model, tuple(d.surface_id for d in designs))
     require_matching_patches(operators, tuple(d.surface_id for d in designs))
@@ -614,6 +626,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
                                   workers=workers, device=device, refinement_steps=refinement_steps)
     full, reduced_pressure = validation.full_pressure[0], validation.reduced_pressure[0]
     full_result = gradient_objective_from_pressures(constants, jnp.asarray(full))
+    require_audible(full_result, model.source_names, "改後")
     reduced, full_reading = objective_reading(reduced_result), objective_reading(full_result)
     level_db = max(validation.frequency_db_by_seat.values())
     floor_db = objective_floor_db(full, reduced_pressure)
