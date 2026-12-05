@@ -15,6 +15,7 @@ import pytest
 
 from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.six_category_jax import category_totals
+from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
@@ -32,8 +33,9 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
         env = child_process_env(threads=1).copy()
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
-        run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_jax_probe', str(output)],
-            cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
+        with heavy_probe_slot():
+            run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_jax_probe', str(output)],
+                cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
         assert run.returncode == 0, run.stdout+run.stderr
         return output.read_text()
     return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, 'six-category-measure', produce)))
