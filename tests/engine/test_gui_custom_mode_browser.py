@@ -102,7 +102,13 @@ def test_custom_mode_starts_from_the_mode_table_draws_on_the_plan_and_is_what_th
         expect(page.locator("#shortcut-working")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#custom-ranges")).to_be_hidden()
         expect(overlay).to_have_count(0)
-        page.locator("#room-search").click()
+        # 按工作模式會存檔、重跑擺位檢查：搜房型先存再過一次檢查（storeThen → storeScheme → refreshPlan），檢查還在跑或被
+        # 新的一次蓋掉就停在檢查、不送請求，訊息那一行卻還是上一次的「考卷攔下」（雲端 12-05 #1689 shard-f：第二個請求沒送）。
+        # 先等頁面不忙、檢查跑完，再等那一個請求真的送出去。
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert"
+                               " && document.getElementById('check-state').dataset.kind !== 'pending'")
+        with page.expect_request("**/room-search"):
+            page.locator("#room-search").click()
         expect(page.locator("#messages")).to_contain_text("考卷攔下")
         assert len(sent) == 2 and "custom_ranges" not in sent[-1], sent
         show_setup_tab(page, "mode")
