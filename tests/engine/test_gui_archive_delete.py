@@ -143,7 +143,7 @@ def test_partial_failure_keeps_listing_then_retry_deletes(
         if legacy:
             row = next(row for row in listing["results"] if row["run_id"] == run_id)
             assert row["restore_available"] is False
-            assert row["status_text"] == "這一筆刪到一半，不能搬回；可以按永久刪除，或請助理檢查"
+            assert row["status_text"] == "這一筆刪到一半，不能救回；可以按永久刪除，或請助理檢查"
             assert f"results/{run_id}.json" in response.json()["error"]
             assert f"deleting/{run_id}" in response.json()["error"]
             before = _tree(tmp_path)
@@ -723,7 +723,7 @@ def test_unreadable_deleting_marker_blocks_restore_without_breaking_listing(
         assert listing.status_code == 200, listing.text
         row = next(row for row in listing.json()["results"] if row["run_id"] == run_id)
         assert row["restore_available"] is False
-        assert row["status_text"] == "這一筆刪到一半，不能搬回；可以按永久刪除，或請助理檢查"
+        assert row["status_text"] == "這一筆刪到一半，不能救回；可以按永久刪除，或請助理檢查"
         assert restored.status_code == 409 and restored.json()["error"] == row["status_text"]
         assert _tree(tmp_path) == before
 
