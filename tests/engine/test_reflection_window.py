@@ -24,9 +24,7 @@ from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.late_decay import LateDecayBand, LateDecayResult
 from aosr.physics.report_output import output_from_report
 from aosr.physics.report_path_table import PathTableData, build_path_table
-from aosr.physics.reflection_window import (
-    SHOEBOX_WINDOW_GUARDED_ORDER_K, ReflectionWindow, build_reflection_window,
-)
+from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, image_source_paths
 from aosr.physics.report_io import solver_inputs as _flow_inputs
 from tests.engine import _directivity
@@ -318,7 +316,7 @@ def test_lower_report_k_extension_is_validated_within_the_shoebox_guarded_order(
 
     assert (result.computed_order_k, result.coverage) == (definitional, coverage)
     assert result.computed_order_k == expected_order > inputs.reflection_order_k
-    assert result.computed_order_k <= SHOEBOX_WINDOW_GUARDED_ORDER_K
+    assert result.computed_order_k <= SUPPORTED_MAX_ORDER  # 長方體守數範圍＝支援上限（#1468）
     assert result.validation == "validated"
 
 

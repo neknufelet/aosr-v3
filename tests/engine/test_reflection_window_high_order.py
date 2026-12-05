@@ -35,14 +35,19 @@ from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K, SUPPORTED_MAX_O
 from blueprint import reference_amplitude_check as reference
 from blueprint.reference_room_geometry import enumerate_identities
 from tests.engine import _directivity
-from tests.engine import test_reflection_window as window_cases
 
 _IDENTITY_DIRECT = (0, 1, 0, 1, 0, 1)
+# 六面阻抗各不相同（牆對錯才看得出來）；數值跟 test_reflection_window 的 _IMPEDANCE 一樣，抄一份不 import
+# （那一支跟著修法改過；只拿掉修法的 src 反向驗紅時，這一支不能連帶收集失敗）。
+_IMPEDANCE: dict[str, float] = {
+    "floor": 900.0, "ceiling": 1300.0, "x0": 1646.4,
+    "xL": 2500.0, "y0": 4000.0, "yL": 6000.0,
+}
 _FREQUENCIES = (125.0, 1000.0, 8000.0)
 _SCATTERING = (0.2, 0.1, 0.05)
-# 兩間房：小房（同 test_reflection_window 的 _SMALL 擺位）與更小的房，後者 20 ms 內就要補到第 6～8 階。
+# 兩間房：小房（同 test_reflection_window 的 _SMALL 房與擺位）與更小的房，後者 20 ms 內就要補到第 6～8 階。
 _SCENES: dict[str, tuple[dict[str, float], tuple[float, float, float], tuple[float, float, float]]] = {
-    "small": (window_cases._SMALL, (1.0, 2.2, 1.2), (3.2, 1.9, 1.2)),
+    "small": ({"Lx": 4.5, "Ly": 3.5, "Lz": 2.6}, (1.0, 2.2, 1.2), (3.2, 1.9, 1.2)),
     "tiny": ({"Lx": 2.5, "Ly": 2.5, "Lz": 2.4}, (0.7, 0.9, 1.1), (1.9, 1.6, 1.3)),
 }
 _TARGET_ORDERS = tuple(range(NUMERICALLY_GUARDED_ORDER_K + 1, SUPPORTED_MAX_ORDER + 1))
@@ -63,7 +68,7 @@ def _inputs(scene: str) -> report_io.ReportInput:
         "receiver_m": dict(zip("xyz", receiver, strict=True)),
         "sound_speed_m_s": 343.0,
         "density_kg_m3": 1.2,
-        "impedance_pa_s_per_m_by_wall": dict(window_cases._IMPEDANCE),
+        "impedance_pa_s_per_m_by_wall": dict(_IMPEDANCE),
         "reflection_order_k": NUMERICALLY_GUARDED_ORDER_K,
     }, load_capabilities(config_path("capabilities.toml")), _directivity.DIRECTIVITY)
 
@@ -79,13 +84,13 @@ def _reference_inputs(inputs: report_io.ReportInput, frequencies: tuple[float, .
 
 def _whole_wall(wall: str, band: int) -> complex:
     del band
-    return complex(window_cases._IMPEDANCE[wall])
+    return complex(_IMPEDANCE[wall])
 
 
 def _varied(wall: str, band: int) -> complex:
     """y0 牆逐頻不同、帶虛部（走逐頻帶那條分支）；其餘五面照整面固定值。"""
     if wall == "y0":
-        return complex(window_cases._IMPEDANCE[wall] * (1.0 + 0.25 * band), 150.0 * (band + 1))
+        return complex(_IMPEDANCE[wall] * (1.0 + 0.25 * band), 150.0 * (band + 1))
     return _whole_wall(wall, band)
 
 
