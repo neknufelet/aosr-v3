@@ -680,6 +680,14 @@ def _range_problems(check: RangeCheck, material: SurfaceMaterial) -> list[Proble
             for line in strong if line.get("level") == "strong"]
 
 
+def _range_lines(check: RangeCheck, material: SurfaceMaterial, checked: dict[str, list[Problem]]) -> list[Problem]:
+    """一份材料可信範圍那幾條；同一份材料只核一次（``checked`` 記著核過的）。"""
+    text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
+    if text not in checked:
+        checked[text] = _range_problems(check, material)
+    return checked[text]
+
+
 def _design_of(value: object, scheme_id: str) -> tuple[DesignSettings | None, list[Problem]]:
     if value is None:
         return None, []
@@ -747,10 +755,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             # （逐塊審主線第五步 agy 5B-10）。
             backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
             if range_check is not None and material is not None and (mode == "fixed" or backing_set):
-                text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
-                if text not in checked:
-                    checked[text] = _range_problems(range_check, material)
-                lines.extend(checked[text])
+                lines.extend(_range_lines(range_check, material, checked))
         zones[wall] = {key: lines for key, lines in found.items() if lines}
     refusals, names = [problem.text for problem in top], draft_wall_words(document)
     refusals += [f"{names.get(wall, wall)}：{problem.text}" for wall, lines in walls.items() for problem in lines if problem.level == "red"]
