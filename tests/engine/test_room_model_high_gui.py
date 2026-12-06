@@ -310,3 +310,50 @@ def test_scattering_follows_each_layer_material(monkeypatch: pytest.MonkeyPatch)
         rise = [b - a for a, b in zip(energy["late"], more["late"], strict=True)]
         assert min(rise) >= 0.0 and max(rise) > 0.0, rise  # 兩位小數裡看得出來的頻點不一定每一點都有
     assert hits > 0
+
+
+def _high_argv(tmp_path: Path, names: list[str]) -> list[str]:
+    """高音子行程的命令列：快照（模型路徑、每層硬牆）與輸出檔。"""
+    source, out = tmp_path / "snapshot.json", tmp_path / "result.json"
+    source.write_text(json.dumps({"model_path": str(TEST_ROOM), "material_by_layer": dict.fromkeys(names)}), encoding="utf-8")
+    return [str(source), "--out", str(out), "--engine-commit", "a" * 40,
+            "--capabilities", str(config_path("capabilities.toml"))]
+
+
+def _room_layer_names(room: RoomShell) -> list[str]:
+    return sorted({t.layer for t in (*room.shell, *(t for solid in room.solids for t in solid.triangles))})
+
+
+def test_the_high_run_command_prints_one_plain_sentence_when_it_refuses(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """協-高音main（協調方 12-04 07:29）：高音子行程 main 不接 run() 丟的錯，拒算時（喇叭貼著聽位）畫面是追蹤訊息尾巴。
+    照低頻 room_shell_run.main 的分法：自家白話錯照印、非零離開、不寫結果檔、不帶追蹤訊息。"""
+    room, _ = _test_room()
+    on_seat = dataclasses.replace(room.speakers[1], position=room.seats[0].position)
+    moved = dataclasses.replace(room, speakers=(room.speakers[0], on_seat))
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: moved)
+    try:
+        code = room_shell_high_run.main(_high_argv(tmp_path, _room_layer_names(room)))
+    except Exception as exc:
+        pytest.fail(f"main 沒有接住 run() 丟的錯，整支帶追蹤訊息結束：{exc!r}")
+    err = capsys.readouterr().err
+    assert code != 0
+    assert "喇叭" in err and "移開" in err and "Traceback" not in err, err
+    assert not (tmp_path / "result.json").exists()
+
+
+def test_the_high_run_command_prints_a_plain_sentence_for_a_library_error(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """協-高音main 的另一半：程式庫丟的英文錯改印一句通用白話，英文原文與追蹤訊息都不進錯誤輸出。"""
+    def boom(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise np.linalg.LinAlgError("English message from the library")
+
+    room, _ = _test_room()
+    monkeypatch.setattr(room_shell_high_run, "run", boom)
+    try:
+        code = room_shell_high_run.main(_high_argv(tmp_path, _room_layer_names(room)))
+    except Exception as exc:
+        pytest.fail(f"main 沒有接住程式庫丟的錯，整支帶追蹤訊息結束：{exc!r}")
+    err = capsys.readouterr().err
+    assert code != 0
+    assert "沒算成" in err and "Traceback" not in err and "English message from the library" not in err, err
