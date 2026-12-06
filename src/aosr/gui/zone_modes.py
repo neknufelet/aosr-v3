@@ -221,12 +221,15 @@ class ZoneChange(NamedTuple):
 
 
 def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
-    """設計器存的構造自己標了貼法：貼到（或整塊當背後放到）不適用的那一面就擋，不照種類放行（逐塊審主線第二步
-    「材料庫與設計器」高 3）。內建材料的位置是照名字猜的、只管清單列在哪裡，不在這裡擋。"""
-    if isinstance(entry, ConstructionEntry) and wall is not None and wall not in placement(entry).surfaces:
-        kind = GROUP_SHORT_WORDS[entry.placement].removesuffix("構造")
+    """與網頁共用 placement：位置清單非空才擋不適用的面，內建與使用者材料一樣；空清單照舊收。"""
+    location = placement(entry)
+    if wall is None or not location.surfaces or wall in location.surfaces:
+        return
+    kind = GROUP_SHORT_WORDS[location.group].removesuffix("構造")
+    if isinstance(entry, ConstructionEntry):
         raise ZoneMaterialError(f"「{entry.label}」是{kind}構造，不能用在{face_itself(wall)}"
                                 "；要用在這裡，請在材料設計器把貼法改成這一面能用的，再存一份")
+    raise ZoneMaterialError(f"「{entry.label}」是{kind}材料，不能用在{face_itself(wall)}；請選這一面能用的材料")
 
 
 def already_on(current: SurfaceMaterial, entry: LibraryEntry) -> bool:
@@ -492,7 +495,8 @@ class ZoneMaterialHandlers:
         label = entry.label if entry is not None else next((row.label for row in scene.entries if row.id == identifier), identifier)
         if kept is None:
             assert entry is not None
-            refuse_off_face(entry, choice.wall)
+            if not already_on(item.material, entry):
+                refuse_off_face(entry, choice.wall)
         chosen = kept if kept is not None else fixed_surface(cast(LibraryEntry, entry))
         if chosen is None or isinstance(chosen, MountedOnWall) or (isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"):
             raise ZoneMaterialError(f"「{label}」要貼在牆上才成立，不能整塊當背後的牆")
