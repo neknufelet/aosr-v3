@@ -524,6 +524,21 @@ def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor
     assert [file.read_bytes() for file in files] == before and not journal.exists()
 
 
+def test_an_unreadable_halfway_record_says_to_check_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """新乙第四輪第 3 條：紀錄檔讀不懂（壞 JSON）時，這份方案被擋住的那一句要講清楚要看哪個檔。
+    修前一律說「請助理清出磁碟空間或修好寫入權限後重開網頁」：照做也沒用，只有那個檔要檢查。"""
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text("{壞掉的", encoding="utf-8")  # 開站時的自動放回讀不懂，紀錄留著
+    with _client(tmp_path, monkeypatch) as client:
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        words = opened.json()["error"]
+        assert f"designs/saving/{NAME}.json" in words, words
+        assert "磁碟" not in words, words
+        assert journal.read_text(encoding="utf-8") == "{壞掉的"  # 讀不懂的紀錄原封不動
+
+
 def test_a_broken_places_file_is_set_aside_and_rebuilt_by_the_page_save_path(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """審查第 4 條（伺服器這一半）：網頁存檔走的是 PUT /api/schemes（本文帶 zone_design）。分區位置檔壞掉（讀不出來）時，
