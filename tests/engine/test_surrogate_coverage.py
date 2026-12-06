@@ -371,6 +371,31 @@ def test_a_built_in_template_whose_content_changed_under_the_same_id_is_refused(
         check_covers(training, old._replace(presets=tuple(table)), reachable={BASE.family[0].id})
 
 
+def test_an_old_training_note_restored_into_a_new_model_is_refused(tmp_path: Path) -> None:
+    """3a 替-10：相容判斷修前完全由被換進來的檔案決定——新模型 A 沒訓練使用者家族，把修補前模型 B 的合法 v2 訓練說明還原進 A，
+    B 涵蓋該家族卻沒有 model_manifest_sha256，就直接放行。要由模型那一側判：新模型（manifest 帶 training_note_binding=required）
+    一定核訓練說明的綁定，沒有綁定就拒收；真正的舊模型（manifest 沒有那一格）照舊相容。"""
+    materials = _materials(_optimizable())
+    surrogate = tmp_path / MODEL_FILE
+    training = trained_on(surrogate, materials)
+    manifest = manifest_path(surrogate)
+    manifest.write_text(json.dumps({"format_version": 2, "training_note_binding": "required"}), encoding="utf-8")
+    refused = None
+    try:
+        check_covers(training, materials)
+    except SurrogateNotTrainedOn as error:
+        refused = str(error)
+    assert refused is not None and "沒有記它是哪一份模型的" in refused, refused
+    document = json.loads(training.read_text(encoding="utf-8"))
+    document["model_manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    training.write_text(json.dumps(document), encoding="utf-8")
+    check_covers(training, materials)
+    legacy = tmp_path / "old" / MODEL_FILE
+    legacy.parent.mkdir(parents=True)
+    manifest_path(legacy).write_text(json.dumps({"format_version": 1}), encoding="utf-8")
+    check_covers(trained_on(legacy, materials), materials)
+
+
 def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:
     """3a 替-10：准用閘門信同資料夾的 ``training.json``，修前模型（manifest、收據）沒綁它：局部還原時模型三件來自 A、訓練說明
     來自 B（B 訓練過這個使用者家族、A 沒有），閘門就照 B 的涵蓋放行。訓練說明記著它是哪一份模型的（manifest 檔的 SHA-256），
