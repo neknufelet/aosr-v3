@@ -758,18 +758,22 @@ function resizeHandle(svg, wall, box, g) {
   handle.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
-    const [left, , bottom] = screenBox(view, g.width, g.height, box);
+    const [left, right, bottom, top] = screenBox(view, g.width, g.height, box);
     const others = drawnBoxes(wall).filter(other => other.id !== box.id);
     const previewMirror = mirrorPreview(svg, wall, g, box, () => followsEdit(wall, box.id));
+    const start = pointerMetres(svg, event, g);  // 按下那一刻的指標公尺座標：這次拖曳動了哪個方向跟它比
     // 只吸這一次拉動的邊，沒動的邊照原值（同 editSelected；逐塊審主線第五步 Astra 5a M10：修前四邊都吸，只往下拉，
-    // 左右兩邊也被吸到旁邊那一框的邊上、整框橫移）。
+    // 左右兩邊也被吸到旁邊那一框的邊上、整框橫移）。動哪個方向用「吸格之前」的指標座標比：框邊本來就不在格線上時
+    // （先用數字把右緣改成 1.37），只往下拉，水平座標被吸成 1.35、跟原值差 2 公分，拿吸過的值去比會被當成右緣也動了
+    // （唯讀審查：M10 沒修完整）；沒動的方向用原框的邊，不吸格、不吸鄰框。
     const landing = e => {
-      const [a, b] = pointerMetres(svg, e, g);
+      const [a, b] = pointerMetres(svg, e, g), tolerance = cutSpec().edge_merge_tol_m;
+      const movedU = Math.abs(a - start[0]) > tolerance, movedV = Math.abs(b - start[1]) > tolerance;
       const typed = wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
         Math.max(bottom, gridSnap(b, g.height)), box.id);
-      const snapped = snapEdges(typed, others, g.width, g.height), tolerance = cutSpec().edge_merge_tol_m;
-      const edge = (axis, i) => Math.abs(typed[axis][i] - box[axis][i]) <= tolerance ? box[axis][i] : snapped[axis][i];
-      return {id: box.id, u_m: [edge("u_m", 0), edge("u_m", 1)], v_m: [edge("v_m", 0), edge("v_m", 1)]};
+      const snapped = snapEdges(typed, others, g.width, g.height);
+      const [, snappedRight, , snappedTop] = screenBox(view, g.width, g.height, snapped);
+      return wallBox(view, g.width, g.height, left, movedU ? snappedRight : right, bottom, movedV ? snappedTop : top, box.id);
     };
     const preview = node("rect", {class: "zone-preview", ...bounds});
     svg.append(preview);
