@@ -16,7 +16,7 @@ from aosr.gui.labels import LOW_FREQUENCY_AXES, speaker_label
 from aosr.gui.plan_view import plan_for
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_view import _document, _reason, best_versions
-from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, SchemeResult
+from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.display import FURNITURE_MODEL_NOTE, FURNITURE_REFLECTION_NOTE, level_db
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import StageOneResult, wall_assumption_text
@@ -34,12 +34,14 @@ class BestCache:
         if capacity < 1:
             raise ValueError("快取容量必須為正整數")
         self.capacity = capacity
-        self._items: OrderedDict[tuple[Path, int, int, bool], dict[str, object] | str] = OrderedDict()
+        self._items: OrderedDict[tuple[Path, int, int, int, int, bool], dict[str, object] | str] = OrderedDict()
         self._lock = Lock()
 
     def read(self, path: Path, *, stage_one: bool = False) -> dict[str, object]:
         stat = path.stat()
-        key = (path.resolve(), stat.st_mtime_ns, stat.st_size, stage_one)
+        # 修改時間與大小可以被保留時間戳的還原照原樣搬回來；檔案編號（inode）與狀態變更時間（ctime）搬不回來，
+        # 同一個檔名換成另一份同大小、同修改時間的檔也認得出來（審查 4a 09）。
+        key = (path.resolve(), stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns, stage_one)
         with self._lock:
             if key not in self._items:
                 try:
@@ -57,11 +59,12 @@ class BestCache:
                         if unknown:
                             raise ValueError(f"結果檔欄位不認得：{'、'.join(sorted(unknown))}")
                     after = path.stat()
-                    if (after.st_mtime_ns, after.st_size) != key[1:3]:
+                    if (after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns) != key[1:5]:
                         raise ValueError("結果檔正在更新，請等下一次讀取")
                     self._items[key] = document
                 # 第一階段模型驗證會用存下的分項重算合分，數值大到溢位時丟 OverflowError（審查）；一樣只算這份檔讀不到。
-                except (OSError, ValueError, UnicodeError, OverflowError) as error:
+                # 讀檔本身出錯（OSError，暫時讀不動）不接、不記成這一版的固定結果，下一次同一版照樣重讀（審查 4a 08）。
+                except (ValueError, UnicodeError, OverflowError) as error:
                     self._items[key] = _reason(error)
             self._items.move_to_end(key)
             while len(self._items) > self.capacity:
@@ -202,6 +205,28 @@ def _axis(document: dict[str, object]) -> str:
     return LOW_FREQUENCY_AXES[axis.value]
 
 
+def _origin_words(origin: ResultOrigin, search_id: str) -> str:
+    other = "" if origin.search_id == search_id else "另一場搜尋的"
+    if origin.kind == "search_placement_shift":
+        return f"{other}擺位挪動結果"
+    return other + ("原方案" if origin.trial_number is None else f"試算 {origin.trial_number}")
+
+
+def _check_origin(document: dict[str, object], search_id: str, candidate: str) -> None:
+    """帳本指的那一份要是檔裡那一份（審查 4a 05）：檔裡記的搜尋出處跟帳本的候選號、這場搜尋對不上，就整頁不畫。
+    出處是一般執行（run）的檔不帶搜尋身分：它不是這場搜尋算出來的候選，照樣拒收。"""
+    found = ResultOrigin.model_validate(document.get("origin"))
+    number = None if candidate == "baseline" else int(candidate)
+    expected = ResultOrigin(kind="search_baseline" if number is None else "search_candidate",
+                            search_id=search_id, trial_number=number)
+    if found.kind == "run":
+        raise ValueError(f"結果檔不是帳本指的那一份：帳本指的是{_origin_words(expected, search_id)}，"
+                         "檔裡寫的是一般計算結果，不是這場搜尋的候選")
+    if found != expected:
+        raise ValueError(f"結果檔不是帳本指的那一份：帳本指的是{_origin_words(expected, search_id)}，"
+                         f"檔裡寫的是{_origin_words(found, search_id)}")
+
+
 def build_best_view(path: Path, *, which: str | None, cache: BestCache, directivity: DirectivityDefaults) -> dict[str, object]:
     if which is not None and which not in {"search", "refine"}:
         raise ValueError("which 只接受 search（搜尋）或 refine（細算）")
@@ -211,12 +236,14 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
     name = "搜尋第一名" if which == "search" else "細算第一名"
     number = "原方案" if selected.candidate == "baseline" else f"試算 {selected.candidate}" if selected.candidate else "尚無候選"
     title = f"目前最佳：{name}／{number}"
+    retry = False
     try:
         if selected.error or store.value is None:
             raise ValueError(selected.error.removeprefix("讀不到：") or store.error.removeprefix("讀不到："))
         content = store.value.identity.purpose_settings.content
         stage_one = store.value.settings.stage == "stage_one_fem_only"
         document = cache.read(path / selected.result_file, stage_one=stage_one)
+        _check_origin(document, store.value.search_id, selected.candidate)
         axis = _chart(lambda: {"text": _stage_one_axis(document) if stage_one else _axis(document)})
         title += f"／{axis.get('text', axis['error'])}"
         charts = {"frequency": _chart(lambda: _stage_one_frequency(document) if stage_one else _frequency(document)),
@@ -225,4 +252,8 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
                   "plan": _chart(lambda: {"data": plan_for(_scheme(document), directivity)})}
     except (OSError, ValueError, UnicodeError) as error:
         charts = {key: {"error": f"讀不到：{_reason(error)}"} for key in ("frequency", "rfz", "plan")}
-    return {"which": which, "version": selected.version, "title": title, **charts}
+        # 讀檔出錯（OSError）可能下一刻就讀得動：告訴瀏覽器這一版還要再問，不記成已顯示（審查 4a 08）。
+        retry = isinstance(error, OSError)
+    view: dict[str, object] = {"which": which, "version": selected.version, "title": title, **charts}
+    # retry 只在要重問時才帶；平常不帶這一格，回覆跟改之前一字不差。
+    return {**view, "retry": True} if retry else view

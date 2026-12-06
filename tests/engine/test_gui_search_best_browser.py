@@ -98,3 +98,35 @@ def test_chart_failing_midway_clears_only_that_chart(tmp_path: Path, browser: Br
         assert page.locator("#best-frequency .chart-error").inner_text() == ""
         assert page.locator("#best-plan .chart-error").inner_text() == ""
         _assert_quiet(watched)
+
+
+def test_retryable_read_failure_is_asked_again_on_the_next_poll(tmp_path: Path, browser: Browser,
+                                                                best_result: SchemeResult) -> None:
+    """審查 4a 08（瀏覽器那半）：第一次讀目前最佳時伺服器剛好讀不動檔（回覆標明可以再問），版本沒變：
+    下一次輪詢要再問一次、讀得到就畫出來，不准因為版本一樣就把讀不到記成已顯示、從此不再問。"""
+    store = best_store(tmp_path, best_result)
+    asked: list[str] = []
+
+    def first_unreadable(route: Route) -> None:
+        asked.append(route.request.url)
+        if len(asked) > 1:
+            route.continue_()
+            return
+        data = route.fetch().json()
+        data.update({key: {"error": "讀不到：暫時讀不動"} for key in ("frequency", "rfz", "plan")}, retry=True)
+        route.fulfill(json=data)
+
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1100})
+        try:
+            page.clock.install()
+            page.route("**/best?**", first_unreadable)
+            page.goto(f"{base}/searches/{store.search_id}")
+            page.wait_for_function("() => document.querySelector('#best-plan .chart-error').textContent === '讀不到：暫時讀不動'")
+            with page.expect_response(lambda response: "/best?" in response.url, timeout=10_000):
+                page.clock.run_for(5000)
+            page.wait_for_function("() => document.querySelector('#best-plan .chart-error').textContent === ''")
+            page.wait_for_function(_colored_canvas("#best-frequency-chart"))
+            assert len(asked) == 2
+        finally:
+            page.close()

@@ -777,8 +777,9 @@ def test_result_page_waits_while_the_run_is_still_computing(
             page.close()
 
 
-def test_result_page_stops_waiting_when_a_reload_fails(tmp_path: Path, browser: Browser) -> None:
-    """等的途中有一次讀不到（斷線）：只顯示讀取失敗，不再同時掛著「會自己出來」那一句（審查第 3 點）。"""
+def test_result_page_says_offline_and_keeps_trying_when_reloads_fail(tmp_path: Path, browser: Browser) -> None:
+    """等的途中讀不到（斷線）：不再掛著「會自己出來」那一句（審查第 3 點），改說連不上、照樣隔幾秒再讀，
+    不跳「結果讀取失敗」（另一家審查 新-03：一次瞬斷就永遠停查是錯的；這一題斷線一直不恢復）。"""
     (tmp_path / "results").mkdir(parents=True, exist_ok=True)
     waiting = {"error": RUN_ID, "run_status": "running", "run_notice": "這一筆還在計算中",
                "waiting_text": "還在算，算完這一頁會自己出來"}
@@ -797,8 +798,13 @@ def test_result_page_stops_waiting_when_a_reload_fails(tmp_path: Path, browser: 
             page.route(f"{base}/api/results/{RUN_ID}", then_offline)
             page.goto(f"{base}/results/{RUN_ID}")
             expect(in_step(page, "#run-notice")).to_have_text(waiting["waiting_text"])
-            page.locator("#rejection").wait_for(state="visible", timeout=15_000)
-            assert in_step(page, "#run-notice").is_hidden() and page.locator("#content").is_hidden()
+            expect(in_step(page, "#run-notice")).to_contain_text("連不上", timeout=15_000)
+            deadline = time.monotonic() + 15
+            while len(asked) < 3:
+                assert time.monotonic() < deadline, asked
+                page.wait_for_timeout(100)
+            assert page.locator("#rejection").is_hidden() and page.locator("#content").is_hidden()
+            assert waiting["waiting_text"] not in in_step(page, "#run-notice").inner_text()
         finally:
             page.close()
 

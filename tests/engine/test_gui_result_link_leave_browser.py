@@ -44,3 +44,26 @@ def test_the_result_list_link_asks_before_leaving_unsaved_edits(tmp_path: Path, 
         page.get_by_role("button", name="不存走", exact=True).click()
         page.wait_for_url(f"**/results/{run_id}")
         assert watched.page_errors == []
+
+
+def test_back_to_input_says_when_the_saved_scheme_is_no_longer_the_computed_one(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 4a 21：結果頁開著，另一個分頁把同名方案換掉了（封存後另建同名、或改過再存）。按「回 01 改方案」時
+    先講現在存著的那一份已經不是算這份結果的那一版，不直接帶去新的那一份；沒換掉時伺服器回空的那一句。"""
+    from tests.engine.test_gui_browser import RUN_ID, _save
+    _saved(tmp_path, result)
+    _save(tmp_path, result)
+    name = result.scheme.scheme_id
+    with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
+        page = watched.page
+        expect(page.locator("#content")).to_be_visible()
+        assert page.request.get(f"{base}/api/results/{RUN_ID}/scheme-note").json() == {"back_note": ""}
+        document = json.loads(result.scheme.model_dump_json())
+        document["scene"]["room_m"]["Lx"] += 0.5
+        (tmp_path / "schemes" / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
+        here = page.url
+        page.get_by_role("link", name="回 01 改方案", exact=True).click()
+        expect(page.locator("#back-note")).to_be_visible()
+        expect(page.locator("#back-note")).to_contain_text(name)
+        assert page.url == here
+        assert watched.page_errors == []
