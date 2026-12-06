@@ -1,0 +1,183 @@
+"""01 切角高亮畫法：範圍列畫淡色固定段＋橘色範圍段＋兩端數字標註，非法輸入退回單條。"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+import pytest
+from playwright.sync_api import Browser, Page, expect
+
+from tests.engine._input_page_steps import show_view
+from tests.engine._input_step import show_setup_tab
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_home_page_visual import LABELS_OUTSIDE_JS
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_gui_plan_shape_browser import _open_range, _set_pair
+
+
+def _focus_snapshot(page: Page) -> dict[str, object]:
+    return cast(dict[str, object], page.evaluate("""() => {
+      const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+      const toM = (x, y) => window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
+      const lenOf = (line) => {
+        const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
+        const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
+        return Math.hypot(b[0] - a[0], b[1] - a[1]);
+      };
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--acc)';
+      document.body.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      const group = svg.querySelector('g.plan-shape-focus');
+      const faint = [...group.querySelectorAll('line.faint')].map(lenOf);
+      const solidNodes = [...group.querySelectorAll('line:not(.faint)')];
+      const solid = solidNodes.map(lenOf);
+      const solidStrokes = solidNodes.map(node => getComputedStyle(node).stroke);
+      const texts = [...group.querySelectorAll('text')].map(node => ({
+        text: node.textContent,
+        size: Number(node.getAttribute('font-size')),
+      }));
+      const wallLabel = svg.querySelector('text.plan-wall-name');
+      const wallSize = wallLabel ? Number(wallLabel.getAttribute('font-size')) : null;
+      return {
+        accent,
+        faint,
+        solid,
+        solidStrokes,
+        dots: group.querySelectorAll('circle').length,
+        texts,
+        wallSize,
+      };
+    }"""))
+
+
+def _assert_range_visual(
+    page: Page,
+    expected_faint: list[float],
+    expected_solid: list[float],
+    expected_labels: list[str],
+) -> None:
+    snap = _focus_snapshot(page)
+    assert cast(list[float], snap["faint"]) == pytest.approx(expected_faint, abs=1e-3)
+    assert cast(list[float], snap["solid"]) == pytest.approx(expected_solid, abs=1e-3)
+    assert all(stroke == snap["accent"] for stroke in cast(list[str], snap["solidStrokes"]))
+    assert snap["dots"] == 4
+    texts = cast(list[dict[str, object]], snap["texts"])
+    assert sorted(cast(str, item["text"]) for item in texts) == sorted(expected_labels)
+    wall_size = cast(float, snap["wallSize"])
+    assert wall_size > 0
+    assert all(cast(float, item["size"]) == pytest.approx(wall_size, abs=1e-3) for item in texts)
+    assert page.locator("#plan-xy").evaluate(LABELS_OUTSIDE_JS) == []
+
+
+def test_range_row_highlights_faint_base_accent_span_and_endpoint_labels(tmp_path: Path, browser: Browser) -> None:
+    """範圍列 0.3～0.6 畫淡色 0.3＋橘色 0.3 與四個數字（同牆名字級）；換到 0～0.6 無淡色線、實線 0.6。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "side-front", "0.4", "0.4")
+        _set_pair(page, "front-end", "1.0", "1.0")
+        _set_pair(page, "front-side", "1.0", "1.0")
+        _open_range(page, "front-end", "0.3", "0.6")
+        page.locator("#plan-front-end-max").blur()
+
+        page.locator("#plan-front-end-min").focus()
+        expect(page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')).to_have_count(1)
+        _assert_range_visual(page, [0.3, 0.3], [0.3, 0.3], ["0.3", "0.3", "0.6", "0.6"])
+
+        page.locator("#plan-front-end-max").focus()
+        expect(page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')).to_have_count(1)
+        _assert_range_visual(page, [0.3, 0.3], [0.3, 0.3], ["0.3", "0.3", "0.6", "0.6"])
+
+        page.locator("#plan-front-end-min").fill("0")
+        page.locator("#plan-front-end-min").focus()
+        expect(page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')).to_have_count(1)
+        _assert_range_visual(page, [], [0.6, 0.6], ["0", "0", "0.6", "0.6"])
+
+        page.locator("#plan-front-end-max").focus()
+        _assert_range_visual(page, [], [0.6, 0.6], ["0", "0", "0.6", "0.6"])
+        _assert_quiet(watched)
+
+
+def test_focus_highlight_uses_typed_range_pair_not_stored_plan_value(tmp_path: Path, browser: Browser) -> None:
+    """從 test_gui_plan_shape_browser 搬來改新期待：範圍列照兩格現打的 0.4～1.2 畫（不取方案存著的 0.6），游標換框畫法不變。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        _open_range(page, "front-end", "0.4", "1.2")
+        page.locator("#plan-front-end-max").blur()
+        assert page.evaluate("scheme.scene.plan.front_left.along_end_m") == 0.6
+
+        page.locator("#plan-front-end-min").focus()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
+        _assert_range_visual(page, [0.4, 0.4], [0.8, 0.8], ["0.4", "0.4", "1.2", "1.2"])
+
+        page.locator("#plan-front-end-max").focus()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
+        _assert_range_visual(page, [0.4, 0.4], [0.8, 0.8], ["0.4", "0.4", "1.2", "1.2"])
+        _assert_quiet(watched)
+
+
+def test_focus_highlight_falls_back_to_single_line_on_incomplete_or_inverted_input(
+    tmp_path: Path, browser: Browser
+) -> None:
+    """打到一半空白或最小大於最大時，退回單一條橘色實線（用讀得到的那一格），不丟例外也不標範圍數字。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        _open_range(page, "front-end", "0.3", "0.8")
+
+        low_box = page.locator("#plan-front-end-min")
+        low_box.click()
+        low_box.fill("")
+        snap_blank = _focus_snapshot(page)
+        assert snap_blank["faint"] == []
+        assert cast(list[float], snap_blank["solid"]) == pytest.approx([0.8, 0.8], abs=1e-3)
+        assert snap_blank["texts"] == []
+
+        low_box.fill("0.9")
+        snap_inverted = _focus_snapshot(page)
+        assert snap_inverted["faint"] == []
+        assert cast(list[float], snap_inverted["solid"]) == pytest.approx([0.9, 0.9], abs=1e-3)
+        assert snap_inverted["texts"] == []
+        _assert_quiet(watched)
+
+
+def test_fixed_row_being_retyped_stays_a_single_line(tmp_path: Path, browser: Browser) -> None:
+    """sol 複查：固定列 0.6／0.6 在最小那格改成 0.3（或 0）、還沒離格時，預覽照固定 0.3 算；高亮也要是固定的單一條，
+    不准畫成 0.3～0.6 的範圍（沿用既有的固定／範圍判定）。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        for typed_value, length in (("0.3", 0.3), ("0", None)):
+            page.locator("#plan-front-end-min").fill(typed_value)
+            expect(page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')).to_have_count(1)
+            snap = _focus_snapshot(page)
+            assert snap["faint"] == []
+            assert snap["texts"] == []
+            if length is not None:
+                assert cast(list[float], snap["solid"]) == pytest.approx([length, length], abs=1e-3)
+        _assert_quiet(watched)

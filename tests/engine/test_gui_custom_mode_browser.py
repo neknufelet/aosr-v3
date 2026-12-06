@@ -47,15 +47,19 @@ def _search(page: Page) -> None:
 
 
 def _drag(page: Page, handle: Locator, dx: float, dy: float = 0.0) -> None:
-    """在平面圖上把一個白方塊拖 (dx, dy) 公尺（x 往右、y 往上，跟平面圖同一個方向；照圖自己的比例換成螢幕像素）。"""
+    """在平面圖上把一個白方塊沿房間兩軸拖 (dx, dy) 公尺，照圖自己的換算轉成螢幕位移。"""
     box = handle.bounding_box()
     assert box is not None
-    scale = cast(float, page.evaluate("JSON.parse(document.getElementById('plan-xy').dataset.map).scale"))
-    shown = cast(float, page.evaluate("document.getElementById('plan-xy').getScreenCTM().a"))
+    sx, sy = page.evaluate("""delta => {
+      const svg = document.getElementById('plan-xy'), origin = window.planMap.toScreen(svg, [0, 0]);
+      const target = window.planMap.toScreen(svg, delta);
+      const point = new DOMPoint(target[0] - origin[0], target[1] - origin[1], 0, 0).matrixTransform(svg.getScreenCTM());
+      return [point.x, point.y];
+    }""", [dx, dy])
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x + dx * scale * shown, y - dy * scale * shown, steps=4)
+    page.mouse.move(x + sx, y + sy, steps=4)
     page.mouse.up()
 
 
@@ -85,7 +89,7 @@ def test_custom_mode_starts_from_the_mode_table_draws_on_the_plan_and_is_what_th
         page.locator("#custom-spacing_m-high").fill("2.6")
         page.locator("#custom-spacing_m-high").press("Tab")
         expect(page.locator("#custom-spacing_m-high")).to_have_value("2.6")
-        # 拖「離前牆最遠」那一個往房間裡 0.4 m（前牆是 x 起點牆，x 往右）：那一格跟著變、照 0.05 一格。
+        # 拖「離前牆最遠」那一個往房間裡 0.4 m（前牆是 x 起點牆，x 往下）：那一格跟著變、照 0.05 一格。
         _drag(page, overlay.locator('.custom-handle[data-range="front_distance_m"][data-end="high"]'), 0.4)
         expect(page.locator("#custom-front_distance_m-high")).to_have_value(f"{working['front_distance_m']['high'] + 0.4:g}")
         sent = _sent(page)
@@ -168,7 +172,7 @@ def test_heights_are_one_number_each_and_change_the_scheme(tmp_path: Path, brows
 
 def test_tab_walks_the_boxes_and_typing_survives_a_drag_on_the_back_wall(tmp_path: Path, browser: Browser) -> None:
     """審 #1681 自訂模式第 1、2 條：Tab 改定一格，游標到下一格（以前整排重做、焦點掉回頁面本身）；某一格打到一半去拖
-    圖上的方塊，打的那一格算改定、不被換回舊數字。喇叭靠 x 終點牆（面向 +x）：範圍從那一面量起，間距往上拖變寬。"""
+    圖上的方塊，打的那一格算改定、不被換回舊數字。喇叭靠 x 終點牆（面向 +x）：範圍從那一面量起，間距往左拖變寬。"""
     document = _room(ROOM) | cases.document(facing="east")
     document["scheme_id"] = ROOM
     cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 7.0, "Ly": 6.0, "Lz": 3.2}
@@ -198,9 +202,11 @@ def test_tab_walks_the_boxes_and_typing_survives_a_drag_on_the_back_wall(tmp_pat
         ranges = cast(dict[str, dict[str, float]], page.evaluate("window.customRanges()"))
         assert ranges["spacing_m"] == {"low": 1.5, "high": round(working["spacing_m"]["high"] + 0.4, 3)}
         assert ranges["front_distance_m"]["low"] == 0.3
-        # 框是從 x 終點牆量：離前牆最近那一邊在 x = 7 − 0.3。
-        near = cast(float, page.evaluate("""() => { const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+        # 前牆 xL 朝上：圖面從上緣往下量的是 7 減 x，最近那一邊在 x = 7 − 0.3。
+        near = cast(float, page.evaluate("""() => { const svg = document.getElementById('plan-xy');
             const h = svg.querySelector('.custom-handle[data-range="front_distance_m"][data-end="low"]');
-            return (Number(h.getAttribute('x')) + Number(h.getAttribute('width')) / 2 - m.left) / m.scale + m.u0; }"""))
+            const room = svg.querySelector('rect'), scale = Number(room.getAttribute('height')) / 7;
+            const y = Number(h.getAttribute('y')) + Number(h.getAttribute('height')) / 2;
+            return 7 - (y - Number(room.getAttribute('y'))) / scale; }"""))
         assert abs(near - 6.7) < 1e-6, near
         _assert_quiet(watched)
