@@ -919,6 +919,22 @@ def _archive_routes(handlers: GuiHandlers) -> list[Route]:
             Route("/api/archive/{run_id}/restore", handlers.restore_result, methods=["POST"])]
 
 
+def _register_error_handlers(app: Starlette) -> None:
+    """把三種例外與最外層的意外錯誤統一換成 JSON 回應。"""
+    async def unexpected_error(request: Request, exc: Exception) -> Response:
+        if isinstance(exc, HTTPException):
+            return _bad(ValueError(str(exc.detail)), exc.status_code)
+        if isinstance(exc, json.JSONDecodeError | UnicodeDecodeError):
+            return _bad(ValueError("內文不是有效 JSON"))
+        return _bad(exc, 500)
+
+    app.add_exception_handler(HTTPException, unexpected_error)
+    # 內文不是 JSON 是使用者輸入的錯：單獨登記，在路由那一層就換成 400 JSON，不冒到最外層當 500。
+    app.add_exception_handler(json.JSONDecodeError, unexpected_error)
+    app.add_exception_handler(UnicodeDecodeError, unexpected_error)
+    app.add_exception_handler(Exception, unexpected_error)
+
+
 def create_app(settings: GuiSettings) -> Starlette:
     """建立本機入口；不啟動網路伺服器。"""
     hosts = allowed_hosts(settings.extra_hosts)
@@ -976,16 +992,5 @@ def create_app(settings: GuiSettings) -> Starlette:
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=json_requests)
 
-    async def unexpected_error(request: Request, exc: Exception) -> Response:
-        if isinstance(exc, HTTPException):
-            return _bad(ValueError(str(exc.detail)), exc.status_code)
-        if isinstance(exc, json.JSONDecodeError | UnicodeDecodeError):
-            return _bad(ValueError("內文不是有效 JSON"))
-        return _bad(exc, 500)
-
-    app.add_exception_handler(HTTPException, unexpected_error)
-    # 內文不是 JSON 是使用者輸入的錯：單獨登記，在路由那一層就換成 400 JSON，不冒到最外層當 500。
-    app.add_exception_handler(json.JSONDecodeError, unexpected_error)
-    app.add_exception_handler(UnicodeDecodeError, unexpected_error)
-    app.add_exception_handler(Exception, unexpected_error)
+    _register_error_handlers(app)
     return app
