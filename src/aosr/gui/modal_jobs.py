@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from aosr.gui.jobs import JobManager
+from aosr.gui.result_missing import _older_result_format as _older_result_format
 from aosr.gui.labels import MODAL_STOP_REFUSED_TEXT, MODAL_STOP_UNSAID_TEXT, RUN_EXIT_TEXT
 from aosr.gui.modal_view import REFERENCE_ROOM, REFERENCE_SECONDS, build_modal_view
 from aosr.reporting.modal_diagnosis import modal_identity
@@ -40,14 +41,29 @@ class ModalJobs:
             reference_seconds=REFERENCE_SECONDS, reference_label=REFERENCE_ROOM,
             result_url_template="/api/modal-jobs/{run_id}", fem=fem)
 
+    def _source_page_usable(self, source: object) -> bool:
+        """開這份工作的那一頁還回不回得去：結果檔在、而且伺服器還取得出它的方案快照、不是舊格式（審查 4a 06）。
+
+        檔在但讀不開／被拒收（JSON 壞掉、沒有方案快照、方案欄位不符、舊格式）也算回不去：那頁停在結果拒收畫面、
+        走不到模態控制。判法沿用結果端點自己用的那兩支（scheme_snapshot、_older_result_format），不另寫一套。
+        """
+        if not (isinstance(source, str) and re.fullmatch(r"[0-9a-f]{32}", source)):
+            return False
+        path = self.results_dir / f"{source}.json"
+        try:
+            scheme_snapshot(path)
+        except (ValueError, OSError):
+            return False
+        return not _older_result_format(path)
+
     def _may_stop(self, job: dict[str, object], result_id: str) -> bool:
         """這一頁停不停得了這份工作：回覆裡的 can_stop 與停止端點共用這一條核對（審查 4a 06）。
-        開它的那一頁才停得了；那一頁的結果檔已經不在（回不去了）就准任何一頁停，不然行程沒人停得掉。"""
+        開它的那一頁才停得了；那一頁的結果檔已經不在、或還在但讀不開／被拒收（回不去了）就准任何一頁停，
+        不然行程沒人停得掉。"""
         source = job.get("source_result_id")
         if bool(result_id) and source == result_id:
             return True
-        return not (isinstance(source, str) and re.fullmatch(r"[0-9a-f]{32}", source)
-                    and (self.results_dir / f"{source}.json").is_file())
+        return not self._source_page_usable(source)
 
     def _room_label(self, scheme: Scheme) -> str:
         key = key_from_scheme(scheme)
