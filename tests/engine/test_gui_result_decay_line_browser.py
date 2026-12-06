@@ -29,7 +29,7 @@ def test_the_decay_tab_is_a_line_through_every_measured_band_over_a_target_band(
             expect(chart).to_be_visible()
             expect(chart.locator("circle.rs-decay-dot")).to_have_count(len(measured))
             expect(chart.locator("path.rs-decay-line")).to_have_count(1)
-            assert chart.locator("path.rs-decay-line").get_attribute("d").count("L") == len(measured) - 1
+            assert (chart.locator("path.rs-decay-line").get_attribute("d") or "").count("L") == len(measured) - 1
             expect(chart.locator(".rs-decay-bar")).to_have_count(0)
             if any(band.get("target_low_text") and band.get("target_high_text") for band in bands):
                 expect(chart.locator("path.rs-target")).to_have_count(1)
