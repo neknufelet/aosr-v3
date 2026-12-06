@@ -323,7 +323,9 @@ function focusSegments(key, end, room, fw) {
   const minBox = input(key, "min"), maxBox = input(key, "max");
   const low = number(minBox), high = number(maxBox);
   const center = toRoom([depth / 2, width / 2]);
-  if (low !== null && high !== null && low < high) {
+  // 固定／範圍照預覽同一套判定（typed：固定列打字途中照離格後的值），不另看兩格數字大小（sol 複查）。
+  const span = typed(key, key, end);
+  if (!span.bad && span.low < span.high && low !== null && high !== null) {
     const labels = [minBox.value.trim(), maxBox.value.trim()];
     const items = rays.map(([origin, target]) => {
       const pLow = toward(origin, target, low);

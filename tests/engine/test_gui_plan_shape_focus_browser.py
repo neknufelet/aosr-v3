@@ -158,3 +158,26 @@ def test_focus_highlight_falls_back_to_single_line_on_incomplete_or_inverted_inp
         assert cast(list[float], snap_inverted["solid"]) == pytest.approx([0.9, 0.9], abs=1e-3)
         assert snap_inverted["texts"] == []
         _assert_quiet(watched)
+
+
+def test_fixed_row_being_retyped_stays_a_single_line(tmp_path: Path, browser: Browser) -> None:
+    """sol 複查：固定列 0.6／0.6 在最小那格改成 0.3（或 0）、還沒離格時，預覽照固定 0.3 算；高亮也要是固定的單一條，
+    不准畫成 0.3～0.6 的範圍（沿用既有的固定／範圍判定）。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        for typed_value, length in (("0.3", 0.3), ("0", None)):
+            page.locator("#plan-front-end-min").fill(typed_value)
+            expect(page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')).to_have_count(1)
+            snap = _focus_snapshot(page)
+            assert snap["faint"] == []
+            assert snap["texts"] == []
+            if length is not None:
+                assert cast(list[float], snap["solid"]) == pytest.approx([length, length], abs=1e-3)
+        _assert_quiet(watched)
