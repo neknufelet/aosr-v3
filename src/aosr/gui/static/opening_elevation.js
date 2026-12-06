@@ -75,43 +75,149 @@ function drawOpeningWall() {
 // 門＝開口那一段加粗、門扇一條線、開門的四分之一圓；窗＝沿牆兩條線。點一個就選中它、右欄換到「門窗」（圖不換，搬動到牆面圖）。
 // 圖上是搜出來的那一間時照那一間的牆長畫（離牆角多遠照表單，超出牆的那一段不畫）。
 let planShown = null;  // 最近一次畫好的 01 平面圖：{plan, unit}
-const INWARD = {x0: [1, 0], xL: [-1, 0], y0: [0, 1], yL: [0, -1]};
+const BOX_EDGES = (room) => ({
+  x0: [[0, room.Ly], [0, 0]], xL: [[room.Lx, 0], [room.Lx, room.Ly]],
+  y0: [[0, 0], [room.Lx, 0]], yL: [[room.Lx, room.Ly], [0, room.Ly]],
+});
+// 切角或內縮時，依伺服器給的牆段對應（或照 PlanWalls._effective／edges 規則對應輪廓邊）找出直牆段，不用「最靠近外框」猜。
+const PLAN_RING = [["front_left", "left"], ["back_left", "back"], ["back_right", "right"], ["front_right", "front"]];
+const MIN_WALL_M = 0.5, PLAN_TOL = 1e-9;
+function effectiveCut(spec, room, corner) {
+  const cut = spec[corner];
+  if (!cut || !(cut.along_end_m > PLAN_TOL) || !(cut.along_side_m > PLAN_TOL)) return false;
+  const xAxis = spec.front_wall[0] === "x";
+  const depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
+  const quad = {
+    front_left: [0, spec.left.front_inset_m],
+    back_left: [depth, spec.left.back_inset_m],
+    back_right: [depth, width - spec.right.back_inset_m],
+    front_right: [0, width - spec.right.front_inset_m],
+  };
+  const endNeighbor = {front_left: "front_right", front_right: "front_left", back_left: "back_right", back_right: "back_left"};
+  const sideNeighbor = {front_left: "back_left", back_left: "front_left", front_right: "back_right", back_right: "front_right"};
+  const here = quad[corner], endTarget = quad[endNeighbor[corner]], sideTarget = quad[sideNeighbor[corner]];
+  const endDist = Math.hypot(endTarget[0] - here[0], endTarget[1] - here[1]);
+  const sideDist = Math.hypot(sideTarget[0] - here[0], sideTarget[1] - here[1]);
+  if (endDist <= PLAN_TOL) return true;
+  const toward = (a, b, len, dist) => (len <= PLAN_TOL ? a
+    : [a[0] + (b[0] - a[0]) * (dist / len), a[1] + (b[1] - a[1]) * (dist / len)]);
+  const onEnd = toward(here, endTarget, endDist, cut.along_end_m);
+  const onSide = toward(here, sideTarget, sideDist, cut.along_side_m);
+  return Math.hypot(onEnd[0] - onSide[0], onEnd[1] - onSide[1]) >= MIN_WALL_M - PLAN_TOL;
+}
+function planWallSegment(wall, room, outline, meta) {
+  if (meta?.wall_segments?.[wall]) return meta.wall_segments[wall];
+  const fallback = BOX_EDGES(room)[wall];
+  if (!outline || outline.length < 3) return fallback;
+  const spec = meta ? meta.plan : (window.planPreviewSpec?.() ?? (typeof scheme !== "undefined" ? scheme?.scene?.plan : null));
+  if (!spec?.front_wall) return fallback;
+  const fw = spec.front_wall;
+  const back = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"}[fw];
+  const left = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"}[fw];
+  const right = {x0: "yL", xL: "y0", y0: "x0", yL: "xL"}[fw];
+  const roleToBox = {front: fw, back, left, right};
+  // 同 geometry/plan_walls.py PlanWalls.edges：只有真的切到（斜牆不短於 0.5 m）才出斜邊，否則當沒切。
+  const edgeRoles = [];
+  for (const [corner, after] of PLAN_RING) {
+    if (effectiveCut(spec, room, corner)) edgeRoles.push(corner);
+    edgeRoles.push(after);
+  }
+  if (edgeRoles.length === outline.length) {
+    const index = edgeRoles.findIndex((role) => roleToBox[role] === wall);
+    if (index >= 0) return [outline[index], outline[(index + 1) % outline.length]];
+  }
+  return fallback;
+}
+function filledMaterial(material) {
+  if (material?.kind !== "measured_impedance") return material;
+  return {...material, points: material.points.map((point) => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}))};
+}
+function openingEntryOf(material) {
+  if (!material || typeof libraryEntries !== "function"
+      || typeof fixedSurface !== "function" || typeof sameMaterial !== "function") return null;
+  const isOpeningEntry = (entry) => (typeof zoneBuiltinIds !== "undefined" && zoneBuiltinIds.has(entry.id)
+    ? /[門窗]/.test(entry.label) : entry.placement?.group === "door_window");
+  const entries = [...libraryEntries("fixed"), ...libraryEntries("construction")];
+  for (const entry of entries) {
+    if (!isOpeningEntry(entry)) continue;
+    if (material.kind === "mounted_on_wall") {
+      if (entry.kind === "construction" && entry.backing === "zone_wall" && sameMaterial(entry.layers, material.layers)) return entry;
+      const chosen = fixedSurface(entry);
+      if (entry.kind === "fixed" && chosen?.kind === "assembly" && sameMaterial(chosen.layers, material.layers)) return entry;
+      continue;
+    }
+    const chosen = fixedSurface(entry);
+    if (chosen && (sameMaterial(filledMaterial(chosen), material) || sameMaterial(chosen, material))) return entry;
+  }
+  return null;
+}
+// 候選圖只用候選那一間自己的門窗分區，照材料種類（門／窗）認，不用表單的代號對（改名成 opening1 或補滿叫 auto1 也對）。
+function candidateOpenings(wall, formItems, meta) {
+  if (!meta) return formItems;
+  const candZones = meta.surface_zones_by_wall?.[wall];
+  if (!Array.isArray(candZones)) return [];
+  const matched = [];
+  for (const zone of candZones) {
+    if (zone.area !== "rectangle") continue;
+    const entry = openingEntryOf(zone.material);
+    if (!entry) continue;
+    matched.push({
+      id: zone.id,
+      u_m: zone.u_m,
+      v_m: zone.v_m,
+      door: entry.label.includes("門"),
+      name: entry.label.replace(/（[^）]*）$/, ""),
+    });
+  }
+  return matched;
+}
 function drawPlanOpenings() {
   const svg = byId("plan-xy"), api = window.initialOpenings;
   svg?.querySelector(".plan-openings")?.remove();
   const map = svg && JSON.parse(svg.dataset.map || "null"), room = planShown?.plan?.room;
   if (!map || !room || !api || !svg.closest("[data-people=faint]")) return;
-  const unit = planShown.unit || 1, picked = api.picked();
+  const unit = planShown.unit || 1, picked = api.picked(), outline = planShown.plan.outline;
+  const meta = window.searchShownPlan?.() ? window.searchShownMeta?.() : null;
   const screen = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale].join(",");
   const layer = node("g", {class: "plan-openings"});
   for (const wall of api.walls()) {
-    const inward = INWARD[wall], along = wall[0] === "x" ? [0, 1] : [1, 0], size = wall[0] === "x" ? room.Ly : room.Lx;
-    const base = {x0: [0, 0], xL: [room.Lx, 0], y0: [0, 0], yL: [0, room.Ly]}[wall];
-    for (const item of api.items(wall)) {
-      const u0 = Math.max(0, Math.min(item.u_m[0], size)), u1 = Math.max(0, Math.min(item.u_m[1], size));
+    const axis = wall[0] === "x" ? 1 : 0;
+    const [start, end] = planWallSegment(wall, room, outline, meta);
+    const span = end[axis] - start[axis], segLen = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (Math.abs(span) < 1e-6 || segLen < 1e-6) continue;
+    const inward = [-(end[1] - start[1]) / segLen, (end[0] - start[0]) / segLen];
+    const [low, high] = span > 0 ? [start[axis], end[axis]] : [end[axis], start[axis]];
+    const atU = (u) => {
+      const t = (u - start[axis]) / span;
+      return [start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1])];
+    };
+    for (const item of candidateOpenings(wall, api.items(wall), meta)) {
+      const u0 = Math.max(low, Math.min(item.u_m[0], high)), u1 = Math.max(low, Math.min(item.u_m[1], high));
       if (u1 - u0 < 1e-6) continue;
-      const point = (u, depth = 0) => [0, 1].map(i => base[i] + u * along[i] + depth * inward[i]);
+      const p0 = atU(u0), p1 = atU(u1), leaf = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      if (leaf < 1e-6) continue;
+      const along = [(p1[0] - p0[0]) / leaf, (p1[1] - p0[1]) / leaf];
+      const point = (s, depth = 0) => [p0[0] + s * along[0] + depth * inward[0], p0[1] + s * along[1] + depth * inward[1]];
       const chosen = picked?.wall === wall && picked.id === item.id;
       const width = (chosen ? 2.5 : 1.5) * unit;
       const group = node("g", {"data-plan-opening": item.id, "data-wall": wall, style: "cursor:pointer;stroke:var(--ink,#e4e5e7);fill:none",
                                "stroke-width": width});
       group.append(node("title", {}, `${item.name}（${wallNames[wall] ?? wall}）：沿牆 ${u0.toFixed(2)}～${u1.toFixed(2)} 公尺；高度在「牆面」圖上調`));
       // 點得到：沿牆一條透明的粗線。
-      group.append(node("polyline", {points: [point(u0), point(u1)].map(screen).join(" "), stroke: "transparent",
+      group.append(node("polyline", {points: [point(0), point(leaf)].map(screen).join(" "), stroke: "transparent",
                                      "stroke-width": 12 * unit, "pointer-events": "stroke"}));
       if (item.door) {
-        const leaf = u1 - u0;
-        group.append(node("polyline", {points: [point(u0), point(u1)].map(screen).join(" "), "stroke-width": width * 2}));
-        group.append(node("polyline", {points: [point(u0), point(u0, leaf)].map(screen).join(" ")}));
+        group.append(node("polyline", {points: [point(0), point(leaf)].map(screen).join(" "), "stroke-width": width * 2}));
+        group.append(node("polyline", {points: [point(0), point(0, leaf)].map(screen).join(" ")}));
         const arc = Array.from({length: 13}, (_, k) => {
           const angle = (Math.PI / 2) * (k / 12);
-          return point(u0 + leaf * Math.cos(angle), leaf * Math.sin(angle));
+          return point(leaf * Math.cos(angle), leaf * Math.sin(angle));
         });
         group.append(node("polyline", {points: arc.map(screen).join(" "), "stroke-dasharray": `${3 * unit} ${3 * unit}`}));
       } else {
         const gap = 3 * unit / map.scale;
-        for (const depth of [-gap, gap]) group.append(node("polyline", {points: [point(u0, depth), point(u1, depth)].map(screen).join(" ")}));
-        for (const u of [u0, u1]) group.append(node("polyline", {points: [point(u, -gap), point(u, gap)].map(screen).join(" ")}));
+        for (const depth of [-gap, gap]) group.append(node("polyline", {points: [point(0, depth), point(leaf, depth)].map(screen).join(" ")}));
+        for (const s of [0, leaf]) group.append(node("polyline", {points: [point(s, -gap), point(s, gap)].map(screen).join(" ")}));
       }
       layer.append(group);
     }
@@ -228,6 +334,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (frame?.wall !== done.wall || done.scheme !== scheme) { drawOpeningWall(); return; }  // 拖的時候換了一面或換了方案：不寫回
     const same = done.next && ["left", "bottom", "width", "height"].every(key => Math.abs(done.next[key] - done.place[key]) < 1e-9);
     if (!done.moved || !done.next || same) { drawOpeningWall(); return; }
+    window.noteFormEdit?.();
     window.initialOpenings.move(frame.wall, done.id, tidy(done.next), done.mode === "move");
   });
   window.addEventListener("pointercancel", event => {
@@ -244,7 +351,10 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!item) return;
     event.preventDefault();
     const next = nextPlace({place: item.place, from: [0, 0], mode: "move", door: item.door}, step);
-    if (next.left !== item.place.left || next.bottom !== item.place.bottom) api.move(frame.wall, picked.id, tidy(next), true);
+    if (next.left !== item.place.left || next.bottom !== item.place.bottom) {
+      window.noteFormEdit?.();
+      api.move(frame.wall, picked.id, tidy(next), true);
+    }
   });
   drawOpeningWall();
   // 平面圖每畫一次（改了任何一格、搜出來那一間換了）門窗跟著重標；點一個就選中它。

@@ -105,23 +105,29 @@ def material_field_values(document: dict[str, object]) -> dict[str, object]:
     return values
 
 
+def drop_optional_nulls(document: object) -> None:
+    """網頁送來的層：移除模型上選填的 null（就地）；必填與未知鍵原樣留給正式驗證。存檔前補斜牆材質也先走這一步。"""
+    if not isinstance(document, dict):
+        return
+    for _wall, _zone, material in zone_materials(document):
+        for layer in _layers(material):
+            if not isinstance(layer, dict):
+                continue
+            model = MATERIAL_MODELS.get(str(layer.get("kind")))
+            if model is None:
+                continue
+            for name, field in model.model_fields.items():
+                if name in layer and layer[name] is None and not field.is_required():
+                    layer.pop(name)
+
+
 def web_scheme_problems(document: object, *, capabilities: CapabilityTable,
                         directivity: DirectivityDefaults, check_material_range: bool = True) -> tuple[SchemeProblem, ...]:
     """網頁驗證唯一入口：移除模型上選填的 null；必填與未知鍵原樣交正式驗證。
 
     只處理網頁傳來的層，包含實測底構造；不改方案檔格式的拒收契約。
     """
-    if isinstance(document, dict):
-        for _wall, _zone, material in zone_materials(document):
-            for layer in _layers(material):
-                if not isinstance(layer, dict):
-                    continue
-                model = MATERIAL_MODELS.get(str(layer.get("kind")))
-                if model is None:
-                    continue
-                for name, field in model.model_fields.items():
-                    if name in layer and layer[name] is None and not field.is_required():
-                        layer.pop(name)
+    drop_optional_nulls(document)
     problems = validate_scheme(document, capabilities=capabilities, directivity=directivity)
     return problems + material_input_problems(document, problems) if check_material_range else problems
 
