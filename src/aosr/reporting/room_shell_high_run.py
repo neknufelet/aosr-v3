@@ -248,8 +248,11 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     if not isinstance(chosen, dict):
         raise RoomShellHighRefused("快照缺每個圖層的材料")
     rho_c, c = air.air_density_kg_m3 * air.sound_speed_m_s, air.sound_speed_m_s
-    # 只有明確以 RoomShellHighRefused 拒算的句子能直接顯示；下層的 ValueError 由 main 換成通用白話。
-    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    # 這幾個幾何入口的 ValueError 是給使用者改模型的白話；材料驗證等其餘錯仍由 main 換成通用句。
+    try:
+        faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
     seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
     positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
     for number, position in enumerate(positions, start=1):
@@ -261,10 +264,16 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
-    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
-                 **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
-                for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+    try:
+        late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
+    try:
+        speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
+                     **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
+                    for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
     order = sorted(faces.layers)
     triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
                  for name in order}

@@ -359,6 +359,22 @@ def test_the_high_run_command_prints_a_plain_sentence_for_a_library_error(
     assert "沒算成" in err and "Traceback" not in err and "English message from the library" not in err, err
 
 
+def test_a_blocked_line_of_sight_is_reported_in_plain_words_from_main(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """真的路徑表被造型擋住直達聲，main 要保留使用者挪得開的原因。"""
+    room = dataclasses.replace(_l_shaped_room(), solids=(_block((1.0, 0.5, 0.5), (1.5, 1.5, 1.5)),),
+                               speakers=(Placement("SPK_FLOOR", (0.5, 1.0, 1.0), (1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, (2.5, 1.0, 1.0), (-1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, load_room_shell_import_settings(config_path("room_shell_import.toml"))).ok
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: room)
+    code = room_shell_high_run.main([*_high_argv(tmp_path, _room_layer_names(room)), "--patch-edge-m", "2.0"])
+    err = capsys.readouterr().err
+    assert "直線被擋住" in err, err
+    assert code != 0
+    assert re.search(r"[A-Za-z]", err) is None, err
+    assert not (tmp_path / "result.json").exists()
+
+
 def _high_material_argv(tmp_path: Path) -> list[str]:
     room, _ = _test_room()
     argv = _high_argv(tmp_path, _room_layer_names(room))
