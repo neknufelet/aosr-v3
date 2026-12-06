@@ -9,6 +9,8 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui.zone_design import zone_places
+from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import no_autosave, press_save, set_room, wait_settled
 from tests.engine._surface_zone_cases import zone_document
@@ -16,6 +18,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 
 NAME = "gone-while-saving"
+BROKEN = "broken-places"
 DESIGN = {"schema_version": "aosr.zone_design.v1", "scheme_id": NAME, "room_max_depth_m": 0.11,
           "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}}
 # 伺服器說「這一頁的是舊版、沒存」那一句（file_version.py 的 STALE_WORDS）裡指路的那一段：另存的路就是複製這一間。
@@ -96,6 +99,28 @@ def test_a_scheme_archived_right_after_it_is_written_takes_its_design_along(tmp_
         assert not (tmp_path / "schemes" / f"{NAME}.json").exists() and not (tmp_path / "designs" / f"{NAME}.json").exists()
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_an_empty_design_still_rebuilds_a_broken_places_file(tmp_path: Path, browser: Browser) -> None:
+    """審查第 4 條（前端這一半）：做法內容為空、也從來沒存過時，網頁存檔會省略做法本文，壞掉的分區位置檔就不會重建。
+    伺服器讀做法時說「位置檔壞了，存一次就會重建」；網頁這一次要照樣把做法本文送出去：壞掉的那份在同一個資料夾另存備份
+    （後綴 .broken-<時間>），位置檔照方案重建。修前這一頁只送方案，位置檔原封不動還是壞的。"""
+    document = zone_document() | {"scheme_id": BROKEN}
+    _write(tmp_path, document)
+    places = tmp_path / "designs" / "places" / f"{BROKEN}.json"
+    places.parent.mkdir(parents=True)
+    places.write_text("{壞掉的", encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, BROKEN)
+        no_autosave(page)
+        press_save(page)
+        _settle(page)
+        backups = sorted(places.parent.glob(f"{BROKEN}.json.broken-*"))
+        assert [backup.read_text(encoding="utf-8") for backup in backups] == ["{壞掉的"], "壞掉的那份沒有留下備份"
+        saved_scheme = Scheme.model_validate(json.loads((tmp_path / "schemes" / f"{BROKEN}.json").read_text(encoding="utf-8")))
+        assert json.loads(places.read_text(encoding="utf-8")) == zone_places(saved_scheme)  # 照這次存的方案重建
+        assert watched.page_errors == []
 
 
 def test_a_scheme_archived_before_the_save_arrives_goes_the_copy_way(tmp_path: Path, browser: Browser) -> None:

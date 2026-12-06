@@ -21,7 +21,7 @@ from aosr.reporting.result import SchemeResult
 from tests.engine._input_page_steps import close_results, open_other_schemes, open_results, open_scheme
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 
 READY = "document.body.dataset.inputReady === 'true'"
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
@@ -93,6 +93,24 @@ def test_a_link_opens_the_scheme_it_names_when_it_is_saved(tmp_path: Path, brows
                 expect(page.locator("#zone-page")).to_be_visible()
             else:
                 expect(page.locator("#zone-page")).to_be_hidden()
+            _assert_quiet(watched)
+
+
+def test_reloading_after_opening_another_scheme_from_the_menu_opens_that_one(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 5a M3：從帶 ?scheme=最舊那一份 的網址開頁，從頂條選單打開另一份、換到 03 再重新整理——開的是剛才
+    打開的那一份，不回網址上原本那一份。修前打開別份不改網址，網址一直停在最舊那一份，重新整理照網址又開回它。"""
+    with _serve(tmp_path) as base:
+        _three(tmp_path, base)
+        with _open(browser, f"{base}/?scheme={OLDEST}", viewport_width=1440) as watched:
+            page = watched.page
+            _opened(page, OLDEST)
+            open_scheme(page, MIDDLE)
+            _opened(page, MIDDLE)
+            show_step(page, "03", zones=True)
+            page.reload()
+            page.wait_for_function(READY)
+            page.wait_for_function(UNLOCKED)
+            assert page.evaluate("openedId") == MIDDLE, page.url
             _assert_quiet(watched)
 
 

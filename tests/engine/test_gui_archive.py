@@ -101,6 +101,55 @@ def test_archive_and_restore_move_all_artifacts_and_lists(
         assert all(not (folder / key).exists() for key in before)
 
 
+def _left_record(root: Path, name: str) -> None:
+    """這一份方案還留著「換到一半」紀錄（designs/saving/<名字>.json，讀得懂、還沒放回原本的）。"""
+    journal = root / "designs" / "saving" / f"{name}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(json.dumps({f"schemes/{name}.json": None}), encoding="utf-8")
+
+
+def test_archiving_is_refused_while_a_halfway_record_is_left(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """新乙第四輪第 2 條：封存只搬三份檔、紀錄留著；重開時照紀錄把被刪的方案寫回原位。
+    還留著「換到一半」紀錄的方案不准封存：白話一句，一個檔都不搬。"""
+    from aosr.gui.zone_design import UNFINISHED_WORDS
+
+    result = pair[0]
+    name = result.scheme.scheme_id
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path, result, "a" * 32)
+        scheme = _saved(tmp_path, result)
+        _left_record(tmp_path, name)
+        before = _tree(tmp_path)
+        refused = client.post(f"/api/schemes/{name}/archive", json={})
+        assert refused.status_code == 400, refused.text
+        assert UNFINISHED_WORDS in refused.json()["error"], refused.text
+        assert _tree(tmp_path) == before, "被拒的封存搬動了檔案"
+        assert scheme.is_file() and client.get("/api/archive").json()["packages"] == []
+
+
+def test_restoring_is_refused_while_a_halfway_record_is_left(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """新乙第四輪第 2 條另一半：救回也不看紀錄——救回的方案重開時會被紀錄的位元組蓋掉，會丟資料。
+    還留著「換到一半」紀錄的方案不准救回：白話一句，封存包與原位都不動。"""
+    from aosr.gui.zone_design import UNFINISHED_WORDS
+
+    result = pair[0]
+    name = result.scheme.scheme_id
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path, result, "a" * 32)
+        _saved(tmp_path, result)
+        package = _archive(client, name)
+        folder = tmp_path / "archive" / "packages" / str(package["package_id"])
+        _left_record(tmp_path, name)
+        in_package = _tree(folder)
+        refused = client.post(f"/api/archive/packages/{package['package_id']}/restore", json={})
+        assert refused.status_code == 400, refused.text
+        assert UNFINISHED_WORDS in refused.json()["error"], refused.text
+        assert _tree(folder) == in_package, "被拒的救回動到了封存包"
+        assert not (tmp_path / "schemes" / f"{name}.json").exists(), "被拒的救回把方案放回原位了"
+
+
 def test_same_name_archived_twice_restores_each_original(
         tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
     original = pair[0]
