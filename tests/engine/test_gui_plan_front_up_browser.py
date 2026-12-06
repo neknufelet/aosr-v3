@@ -447,6 +447,17 @@ def test_plan_payload_gives_front_and_wall_names_with_coordinate_fallback() -> N
     assert fallback["wall_names"] == {"x0": "x 起點牆", "xL": "x 終點牆", "y0": "y 起點牆", "yL": "y 終點牆"}
 
 
+def test_plan_payload_follows_the_front_wall_declared_in_the_room_plan() -> None:
+    """方案平面（切角房，#1701）記了前牆就照它轉、照它叫牆名，跟搜房型（room_search.py）同一個來源；
+    喇叭與主位判不出前牆（猜的是 yL）也一樣（#1699 併 #1701 時兩套牆名合成一套）。"""
+    declared = Scheme.model_validate(_with_plan(cases.document(facing="north")))
+    assert declared.scene.plan is not None and declared.scene.plan.front_wall == "x0"
+    assert front_wall(declared) is None
+    payload = plan_for(declared, DIRECTIVITY)
+    assert payload["front_wall"] == "x0"
+    assert payload["wall_names"] == {"x0": "前牆", "xL": "後牆", "y0": "左牆", "yL": "右牆"}
+
+
 def _frames(page: Page, count: int = 2) -> None:
     """等幾格動畫（02 的圖是下一格動畫重畫的；01 換圖框大小也是重畫一張）。"""
     page.evaluate("""count => new Promise(done => {

@@ -36,6 +36,7 @@ function boxOf(points) {
   const x = Math.min(...xs), y = Math.min(...ys);
   return {x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y};
 }
+// 牆名跟圖上其他字同一個大小（01 俯視圖的字一律等大，#1701 定、home_page_visual 與房型焦點考卷守）。
 function wallLabels(svg, front, {x, y, width, height}, unit, names = null, sides = true) {
   const left = LEFT_OF[front], pad = 6 * unit, fill = "#9a9ea6";
   const labels = [
@@ -47,7 +48,7 @@ function wallLabels(svg, front, {x, y, width, height}, unit, names = null, sides
   ];
   for (const [wall, name, labelX, labelY, anchor, baseline] of labels) {
     const label = svgNode("text", {x: labelX, y: labelY, "text-anchor": anchor, "dominant-baseline": baseline, class: "plan-wall-name",
-      "data-wall": wall, "pointer-events": "none", fill, style: `fill:${fill}`, "font-size": 12 * unit});
+      "data-wall": wall, "pointer-events": "none", fill, style: `fill:${fill}`, "font-size": 16 * unit});
     label.textContent = names?.[wall] ?? name;
     svg.append(label);
   }
