@@ -132,8 +132,9 @@
       if (request !== requestNumber) return;
       if (!response.ok) throw new Error(data.error || `回覆狀態 ${response.status}`);
       draw(data);
-      // 狀態和結果之間換了第一名時，下次輪詢仍會重取，避免把新圖記成舊版本。
-      if (data.version === versions[which].version) shown = version;
+      // 狀態和結果之間換了第一名時，下次輪詢仍會重取，避免把新圖記成舊版本；
+      // 伺服器這一次讀檔剛好讀不動（retry）也不記成已顯示，下次輪詢同一版照樣再問（審查 4a 08）。
+      if (data.version === versions[which].version && !data.retry) shown = version;
     } catch (error) {
       if (request !== requestNumber) return;
       const reason = abort.signal.aborted ? `等伺服器整理圖表超過 ${TIMEOUT_MS / 1000} 秒，下次更新再試` : error.message;

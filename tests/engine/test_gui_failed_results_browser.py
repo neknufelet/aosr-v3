@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
 from aosr.reporting.result import SchemeResult, save_result
@@ -222,3 +222,24 @@ def test_failure_notices_visible_above_rejected_result_and_compare(
                 assert notice_box is not None and rejection_box is not None
                 assert notice_box["y"] < rejection_box["y"]
                 assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("broken", ["offline", "not_json"])
+def test_first_read_failure_does_not_show_the_unbound_rerun_button(tmp_path: Path, browser: Browser,
+                                                                   broken: str) -> None:
+    """審查 4a 24：第一次讀結果就斷線、或伺服器回的不是 JSON：頁面顯示讀取失敗，
+    但拒收區塊裡「用現在的程式重算」那顆鈕這時還沒綁事件（按了沒反應），不准露出來。"""
+    run_id = "e" * 32
+
+    def fail(route: Route) -> None:
+        if broken == "offline":
+            route.abort()
+        else:
+            route.fulfill(status=200, content_type="text/html", body="<html></html>")
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/results/{run_id}") as watched:
+        page = watched.page
+        page.route(f"{base}/api/results/{run_id}", fail)
+        page.reload(wait_until="networkidle")
+        expect(page.locator("#rejection")).to_be_visible()
+        expect(page.locator("#rerun")).to_be_hidden()

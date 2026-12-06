@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from aosr.gui.problem_text import material_summary
 from aosr.gui.wall_words import CORNER_WORDS
@@ -23,11 +24,26 @@ CORNER_PREFIX = "scene.plan.corner_materials."
 _SAME_AS_SIDE = "跟側牆一樣"
 
 
-def scattering_words(scattering: MaterialScattering) -> str:
-    """一份材料散射係數的白話（整面分區與斜牆共用）。"""
-    value = (f"{scattering.value:g}" if scattering.bands is None
-             else "、".join(f"{band.frequency_hz:g} Hz {band.value:g}" for band in scattering.bands))
+def scattering_words(scattering: MaterialScattering, *, exact: bool = False) -> str:
+    """一份材料散射係數的白話（整面分區與斜牆共用）；``exact`` 印到分得出任兩個不同數的位數（浮點最短還原寫法）。"""
+    number = repr if exact else (lambda item: f"{item:g}")
+    value = (number(scattering.value) if scattering.bands is None
+             else "、".join(f"{number(band.frequency_hz)} Hz {number(band.value)}" for band in scattering.bands))
     return f"{value}（出處：{scattering.source}）"
+
+
+@dataclass(frozen=True)
+class ScatteringCell:
+    """比較表分區散射與斜牆散射那一格（審查 4a 16）：兩邊比的是原始係數，不是先印成 6 位有效數字的字；印出來是白話。
+    兩邊白話一樣、係數卻不同時，比較表改印 repr（compare_view.scheme_differences 的老規矩），這裡的 repr 印到分得出來的位數。"""
+
+    scattering: MaterialScattering
+
+    def __str__(self) -> str:
+        return scattering_words(self.scattering)
+
+    def __repr__(self) -> str:
+        return scattering_words(self.scattering, exact=True)
 
 
 def plan_missing_text(path: str) -> str:
@@ -53,5 +69,5 @@ def collect_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tupl
         into[f"{CORNER_PREFIX}{corner}.material"] = material_summary(item.material)
         labels[f"{CORNER_PREFIX}{corner}.material"] = (f"{name}材質", "")
         if item.scattering is not None:
-            into[f"{CORNER_PREFIX}{corner}.scattering"] = scattering_words(item.scattering)
+            into[f"{CORNER_PREFIX}{corner}.scattering"] = ScatteringCell(item.scattering)  # 比原始係數（審查 4a 16）
             labels[f"{CORNER_PREFIX}{corner}.scattering"] = (f"{name}散射", "")

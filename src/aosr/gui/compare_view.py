@@ -34,7 +34,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.furniture_display import furniture_material_lines
 from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_zone_summary, wall_zone_rows
 from aosr.gui.wall_words import wall_words
-from aosr.gui.compare_plan import collect_plan, plan_missing_text, scattering_words
+from aosr.gui.compare_plan import ScatteringCell, collect_plan, plan_missing_text
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.reporting.scheme import RoomPlacement, Scheme
@@ -374,8 +374,8 @@ def _collect_scheme(scheme: Scheme, into: dict[str, object],
             into[path] = wall_values[wall] if wall_values is not None else None
             labels[path] = (f"{walls.get(wall, wall)}{title}", unit)
     if wall_materials:
-        for key, (name, words) in _zone_scattering_cells(scheme, walls).items():
-            into[_ZONE_SCATTERING_PREFIX + key] = words
+        for key, (name, cell) in _zone_scattering_cells(scheme, walls).items():
+            into[_ZONE_SCATTERING_PREFIX + key] = cell
             labels[_ZONE_SCATTERING_PREFIX + key] = (name, "")
         for key, summary in _wall_material_summaries(scheme).items():
             wall, _, zone = key.partition(".")
@@ -522,9 +522,9 @@ _ZONE_SCATTERING_PREFIX = "scene.zone_scattering."
 _NO_ZONE_SCATTERING = "沒帶（照牆或預設值）"
 
 
-def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str, tuple[str, str]]:
-    """分區材料帶的散射係數一區一格（#1400）：鍵同材料那一格，值是（顯示名、一句白話）；沒帶的不列，
-    兩邊都沒帶就不多一列，舊方案比起來跟以前一樣。"""
+def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str, tuple[str, ScatteringCell]]:
+    """分區材料帶的散射係數一區一格（#1400）：鍵同材料那一格，值是（顯示名、那一格）；那一格比原始係數、印一句白話
+    （審查 4a 16）；沒帶的不列，兩邊都沒帶就不多一列，舊方案比起來跟以前一樣。"""
     cells = {}
     for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
         for zone in zones:
@@ -532,7 +532,7 @@ def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str
                 continue
             key = f"{wall}.{zone.id}" if isinstance(zone, RectangleZone) else wall
             name = walls.get(wall, wall) + (f" › 分區 {zone.id}" if isinstance(zone, RectangleZone) else "")
-            cells[key] = (f"{name}散射", scattering_words(zone.scattering))
+            cells[key] = (f"{name}散射", ScatteringCell(zone.scattering))
     return cells
 
 
