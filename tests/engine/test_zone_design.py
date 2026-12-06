@@ -456,6 +456,22 @@ def test_a_design_save_that_cannot_put_the_design_back_keeps_the_halfway_record(
     assert not journal.exists()
 
 
+def test_begin_swaps_refuses_when_a_halfway_record_is_already_left(tmp_path: Path) -> None:
+    """新乙複查高：begin_swaps 是咽喉點——這一份方案的「換到一半」紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。
+    修前用同一個檔名把留著的紀錄蓋成現在混版的位元組（gradient_jobs.set_baseline、gradient_follow.adopt 這兩條寫入路
+    不看紀錄、直接呼叫 write_design）。"""
+    (tmp_path / "designs").mkdir()
+    design = tmp_path / "designs" / f"{NAME}.json"
+    design.write_text("{}", encoding="utf-8")
+    journal, _ = zone_design.begin_swaps(tmp_path, NAME, [design])
+    record = journal.read_bytes()
+    with pytest.raises(ValueError) as refused:
+        zone_design.begin_swaps(tmp_path, NAME, [design])
+    assert zone_design.UNFINISHED_WORDS in str(refused.value), str(refused.value)
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
+    assert design.read_bytes() == b"{}", "做法檔被寫了"
+
+
 def test_a_design_saved_alone_after_another_tab_kept_the_same_design_but_recut_the_zone_is_refused(tmp_path: Path) -> None:
     """審查第 3 條：甲讀到做法與它的版本、也讀到那時方案是哪一版；乙把同名的區重切到牆上別處，再把「內容不變的做法」存一次
     （做法位元組不變、做法版本不變，位置紀錄換成新切法的）。甲帶原本那兩版單獨存做法：甲的做法是對舊切法講的，要 409、檔不動。

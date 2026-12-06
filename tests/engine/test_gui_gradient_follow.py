@@ -172,6 +172,39 @@ def test_adopt_saves_the_endpoint_scheme_with_its_design_and_starts_one_run(tmp_
     assert record["run_id"] == adopted["run_id"] and record["scheme_id"] == name
 
 
+def test_adopt_is_refused_while_a_halfway_record_is_left_for_the_new_name(tmp_path: Path) -> None:
+    """新乙複查高：採用要寫的新方案名還留著「換到一半」紀錄（還沒放回原本的）時不准寫。
+    這條路直接呼叫 write_design、不看紀錄：修前用同一個檔名把留著的紀錄蓋成現在混版的位元組、寫成功再刪掉。
+    網頁回的是白話一句（不是 500、不是英文）；被擋時紀錄檔位元組不變、做法檔不准長出來。"""
+    import base64
+
+    from aosr.gui.zone_design import UNFINISHED_WORDS, SAVING_DIR
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, _exported())
+    name = adopted_name(NAME, job_id)
+    design_file = data_dir / "designs" / f"{name}.json"
+    # 上一次存到一半、還沒放回原本的：紀錄裡有一格放不回原本的（那一格現在是一個資料夾，換不上去），重開網頁也留著。
+    stuck = data_dir / "designs" / "keep.json"
+    stuck.mkdir(parents=True)
+    journal = data_dir / SAVING_DIR / f"{name}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(json.dumps({"designs/keep.json": base64.b64encode(b"{}").decode("ascii"),
+                                   f"designs/{name}.json": None}), encoding="utf-8")
+    record = journal.read_bytes()
+
+    async def scenario(client: httpx.AsyncClient) -> None:
+        refused = await client.post(f"/api/gradient/runs/{job_id}/adopt", content=b"{}",
+                                    headers={"content-type": "application/json"})
+        assert refused.status_code == 400, refused.text
+        assert UNFINISHED_WORDS in refused.json()["error"], refused.text
+
+    _serve(data_dir, launcher, scenario)
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
+    assert not design_file.exists(), "做法檔被寫了"
+
+
 def test_adopt_refuses_a_bad_export_or_a_different_scheme_under_the_same_name(tmp_path: Path) -> None:
     """抓匯出的方案壞了照存、把別人同名的方案蓋掉、或亂給的代號拿去組路徑。"""
     data_dir = _data(tmp_path)

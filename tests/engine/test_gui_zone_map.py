@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
@@ -88,6 +90,29 @@ def test_a_family_the_cap_blocks_is_not_listed_as_usable(tmp_path: Path) -> None
     row = next(row for row in walls["x0"] if row["key"] == "r1_c1")
     assert row["allowed"] == ["48K 玻璃棉（可調厚度與空腔）", "24K 玻璃棉（可調厚度與空腔）", "96K 玻璃棉（可調厚度與空腔）", "不貼"]
     assert row["blocked"] == ["深背岩棉（自填）"]
+
+
+def test_setting_the_baseline_is_refused_while_a_halfway_record_is_left(tmp_path: Path) -> None:
+    """新乙複查高：這一份方案還留著「換到一半」紀錄（還沒放回原本的）時，挑材料頁指「原本的房間」不准寫。
+    這條路直接呼叫 write_design、不看紀錄：修前用同一個檔名把留著的紀錄蓋成現在混版的位元組、寫成功再刪掉，
+    原本的位元組沒了、封鎖自動解除、混版變成永久。被擋時紀錄檔與做法檔的位元組都不准動。"""
+    from aosr.gui.zone_design import UNFINISHED_WORDS, begin_swaps
+
+    data_dir = _data(tmp_path)
+    other = _scheme().model_copy(update={"scheme_id": "other"})
+    (data_dir / "schemes" / "other.json").write_text(other.model_dump_json(), encoding="utf-8")
+    saved = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="search", max_depth_m=0.12)}})
+    write_design(data_dir, saved, _scheme())
+    design_file = data_dir / "designs" / f"{NAME}.json"
+    before = design_file.read_bytes()
+    journal, _ = begin_swaps(data_dir, NAME, [design_file])  # 上一次存到一半、還沒放回原本的
+    record = journal.read_bytes()
+    jobs = _jobs(data_dir, FakeLauncher())
+    with pytest.raises(ValueError) as refused:
+        jobs.set_baseline(NAME, "other")
+    assert UNFINISHED_WORDS in str(refused.value), str(refused.value)
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
+    assert design_file.read_bytes() == before, "做法檔被寫了"
 
 
 def test_setting_the_baseline_changes_only_that_field_in_the_saved_design(tmp_path: Path) -> None:
