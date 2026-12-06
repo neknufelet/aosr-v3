@@ -27,7 +27,7 @@ from aosr.gui.jobs import JobManager
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.materials import library
-from aosr.gui.zone_design import read_design, write_design
+from aosr.gui.zone_design import UNFINISHED_WORDS, read_design, write_design
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -203,6 +203,73 @@ def test_adopt_is_refused_while_a_halfway_record_is_left_for_the_new_name(tmp_pa
     _serve(data_dir, launcher, scenario)
     assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
     assert not design_file.exists(), "做法檔被寫了"
+
+
+def _left_record_for(data_dir: Path, name: str, design: bytes | None) -> tuple[Path, bytes]:
+    """同名方案的「換到一半」紀錄（designs/saving/<名字>.json），而且撐得過開站時的自動放回：
+    紀錄裡的位置檔那一格現在是一個資料夾，放不回原本的，所以紀錄留著。回紀錄檔與它的位元組。"""
+    import base64
+
+    from aosr.gui.zone_design import SAVING_DIR
+
+    places = data_dir / "designs" / "places" / f"{name}.json"
+    places.mkdir(parents=True)
+    journal = data_dir / SAVING_DIR / f"{name}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(json.dumps({
+        f"designs/{name}.json": None if design is None else base64.b64encode(design).decode("ascii"),
+        f"designs/places/{name}.json": base64.b64encode(b"{}").decode("ascii")}), encoding="utf-8")
+    return journal, journal.read_bytes()
+
+
+def test_adopt_is_refused_before_writing_the_scheme_while_a_halfway_record_is_left(tmp_path: Path) -> None:
+    """新乙第四輪第 1 條：採用要寫的新名字還留著「換到一半」紀錄時，要在寫任何檔之前就拒絕。
+    修前方案檔先建好才輪到做法那一支被擋：留下沒有做法的半套方案（訊息還說「這一份先不讀也不寫」）。
+    被擋時：方案檔不准長出來、不准開算、不准記採用；紀錄位元組不變。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, _exported())
+    name = adopted_name(NAME, job_id)
+    journal, record = _left_record_for(data_dir, name, None)
+
+    async def scenario(client: httpx.AsyncClient) -> None:
+        refused = await client.post(f"/api/gradient/runs/{job_id}/adopt", content=b"{}",
+                                    headers={"content-type": "application/json"})
+        assert refused.status_code == 400, refused.text
+        assert UNFINISHED_WORDS in refused.json()["error"], refused.text
+
+    _serve(data_dir, launcher, scenario)
+    assert not (data_dir / "schemes" / f"{name}.json").exists(), "被擋之前已經先寫了新方案檔"
+    runs = sorted((data_dir / "runs").glob("*.json")) if (data_dir / "runs").is_dir() else []
+    assert runs == [], f"開算了：{runs}"
+    assert not (data_dir / "gradient" / job_id / ADOPTED_FILE).exists(), "記了採用"
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
+
+
+def test_adopt_with_an_existing_design_is_refused_while_a_halfway_record_is_left(tmp_path: Path) -> None:
+    """新乙第四輪第 1 條另一半：做法檔已經在的時候，採用整段不經 write_design，修前照樣開算、記採用。
+    留著紀錄的方案不准開算（算的可能是混版；之後重開網頁檔還會被紀錄放回舊的，結果跟磁碟上的方案對不上）。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, _exported())
+    name = adopted_name(NAME, job_id)
+    design_file = data_dir / "designs" / f"{name}.json"
+    design_file.parent.mkdir(parents=True, exist_ok=True)
+    design_file.write_text(json.dumps({"schema_version": "aosr.zone_design.v1", "scheme_id": name, "zones": {}}),
+                           encoding="utf-8")
+    journal, record = _left_record_for(data_dir, name, design_file.read_bytes())
+
+    async def scenario(client: httpx.AsyncClient) -> None:
+        refused = await client.post(f"/api/gradient/runs/{job_id}/adopt", content=b"{}",
+                                    headers={"content-type": "application/json"})
+        assert refused.status_code == 400, refused.text
+        assert UNFINISHED_WORDS in refused.json()["error"], refused.text
+
+    _serve(data_dir, launcher, scenario)
+    runs = sorted((data_dir / "runs").glob("*.json")) if (data_dir / "runs").is_dir() else []
+    assert runs == [], f"開算了：{runs}"
+    assert not (data_dir / "gradient" / job_id / ADOPTED_FILE).exists(), "記了採用"
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
 
 
 def test_adopt_refuses_a_bad_export_or_a_different_scheme_under_the_same_name(tmp_path: Path) -> None:
