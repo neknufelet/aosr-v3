@@ -58,7 +58,7 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, material_boards_unmeasured, narrowed_family, ranged_misfits
-from aosr.gui.material_surfaces import legacy_replacement
+from aosr.gui.material_surfaces import legacy_replacement, placement
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import wall_words
@@ -284,6 +284,26 @@ def _refuse_catalog_candidates(design: DesignSettings | None, targets: DepthTarg
                                   "（門、窗、石膏板牆這類原有表面），不能當最佳化候選：請在清單裡拿掉它")
 
 
+def _refuse_wrong_face(design: DesignSettings | None, targets: DepthTargets, names: Mapping[str, str],
+                         settings: MaterialGradientSettings) -> None:
+    """材料庫的位置（哪一筆能用在哪幾面）：地板專用構造進不了前牆的准用清單；地板區沒寫清單時，可調材料也沒有能貼在地板的
+    （逐塊審主線第五步 Astra 5b 5-06：修前只核代號在不在、不核能用在哪一面）。"""
+    library = targets.entries or builtin_entries()
+    for wall, zones in (design.zones if design is not None else {}).items():
+        for zone, item in zones.items():
+            if item.mode != "search":
+                continue
+            listed = item.allowed is not None
+            for code in (item.allowed if listed else (family.id for family in settings.family)):
+                entry = next((found for found in library if found.id == code), None)
+                if entry is None or wall in placement(entry).surfaces:
+                    continue
+                where = "的准用清單裡的" if listed else "沒寫清單時會用到的"
+                raise PlanRefused(f"{zone_words(wall, zone, names)}{where}「{targets.label(code)}」不能用在這一面"
+                                  f"（{placement(entry).reason}）：請在清單裡選一種能用在{names.get(wall, wall)}的材料，"
+                                  "或把做法改成指定材料")
+
+
 def _refuse_reference_only(scheme: Mapping[str, object], design: DesignSettings | None, targets: DepthTargets,
                            names: Mapping[str, str]) -> None:
     """准用清單原文裡有「鋼板直接貼在棉上」的固定材料就拒收（#1208）：寫排第一的那一組的整句
@@ -309,7 +329,8 @@ def library_depth_targets(settings: MaterialGradientSettings, entries: Sequence[
                         {entry.id: entry.label for entry in entries},
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing != "zone_wall"),
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"), read_original,
-                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True)
+                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True,
+                        entries=tuple(entries))
 
 
 _LEVEL_WORDS = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設", "request": "這一跑另填"}
@@ -490,6 +511,7 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     document = scheme.model_dump(mode="json")
     _refuse_reference_only(document, design, targets_for_depth, names)
     _refuse_catalog_candidates(design, targets_for_depth, names)
+    _refuse_wrong_face(design, targets_for_depth, names, settings)
     refusals = saved_refusals(document, design, range_check, targets_for_depth)
     if refusals:
         raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))

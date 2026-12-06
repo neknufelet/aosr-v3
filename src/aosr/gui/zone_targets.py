@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
 from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
 from aosr.gui.zone_construction import OriginalReader
-from aosr.materials.library import catalog_stand_in
+from aosr.materials.library import LibraryEntry, catalog_stand_in
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,8 @@ class DepthTargets:
     # 這一份是接了整個材料庫的（網頁那一份）：清單裡它不認識的代號才確定是材料庫裡沒有的。只有內建那一份時
     # （命令列、考卷）使用者的材料本來就不在裡面，那幾筆照開跑那邊的代號清單判（``gradient_plan._targets``）。
     whole_library: bool = False
+    # 整份材料庫（內建加使用者）；核「這一筆能用在哪幾面」用（逐塊審主線第五步 Astra 5b 5-06）。沒給就是內建那一份。
+    entries: tuple[LibraryEntry, ...] = ()
 
     def label(self, identifier: str) -> str:
         return self.labels.get(identifier, identifier)
