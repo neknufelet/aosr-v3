@@ -50,7 +50,7 @@ from copy import deepcopy
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
-from aosr.gui.plan_corners import fill_corner_materials
+from aosr.gui.plan_corners import fill_corner_materials, measured_corner_problems
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import (
     RoomSearchRefused, adopt_placed, best_curve, room_curve, room_rows, room_search_request, stage_one_snapshot,
@@ -572,6 +572,14 @@ class SearchJobs:
                     design = read_design(self.data_dir, scheme.scheme_id)
                 except (OSError, ValueError) as error:
                     raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+                refreshed_doc = fill_corner_materials(scheme.model_dump(mode="json"), library=library, settings=design)
+                corner_problems = measured_corner_problems(refreshed_doc, library=library, settings=design)
+                if corner_problems:
+                    raise RoomSearchRefused(corner_problems[0].message)
+                try:
+                    scheme = Scheme.model_validate(refreshed_doc)
+                except ValueError as error:
+                    raise RoomSearchRefused(f"斜牆材質對不上側牆設定：{_plain(error)}") from error
                 settings, plan_caps = room_search_request(scheme, body, today=datetime.date.today(),
                                                            library=library, settings=design)
                 snapshot = stage_one_snapshot(scheme, library=library, settings=design)

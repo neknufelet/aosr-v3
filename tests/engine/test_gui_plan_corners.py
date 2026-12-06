@@ -55,12 +55,13 @@ def test_an_explicit_corner_material_is_not_overwritten() -> None:
     assert cast(Doc, cast(Doc, _plan(result)["corner_materials"])["back_left"])["material"] == OWN
 
 
-def test_material_is_removed_when_its_corner_is_no_longer_cut() -> None:
+def test_material_is_kept_when_its_corner_is_not_cut() -> None:
+    """H7 #1446：使用者先挑好的斜牆材質即使該角沒切，fill_corner_materials 也不再刪掉。"""
     document = _document()
     _plan(document)["back_left"] = _plan(document)["back_right"] = {"along_end_m": 0, "along_side_m": 0}
     _plan(document)["corner_materials"] = {"back_left": {"material": OWN}}
     result = fill_corner_materials(document)
-    assert "corner_materials" not in _plan(result)
+    assert cast(Doc, cast(Doc, _plan(result)["corner_materials"])["back_left"])["material"] == OWN
 
 
 def test_an_asymmetric_plan_is_returned_unchanged() -> None:
@@ -300,3 +301,217 @@ def test_api_plan_and_put_ignore_03_replaced_auto1_and_use_general_base(tmp_path
     stored_scheme = cast(Doc, stored.get("scheme", stored))
     stored_plan = cast(Doc, cast(Doc, stored_scheme["scene"])["plan"])
     assert cast(Doc, cast(Doc, stored_plan["corner_materials"])["back_left"])["material"] == BASE
+
+
+def _measured_table() -> Doc:
+    return {
+        "kind": "measured_impedance",
+        "points": [
+            {"frequency_hz": 100.0, "real_pa_s_m": 900.0, "imag_pa_s_m": -300.0},
+            {"frequency_hz": 1000.0, "real_pa_s_m": 700.0, "imag_pa_s_m": -100.0},
+        ],
+        "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.1}], "backing": "rigid"},
+        "source_and_conditions": "考卷用",
+        "fill_rule": "log_linear_table_base_assembly_outside_v1",
+    }
+
+
+def _api_front_cut_measured_document(*, with_door: bool, with_pick: bool) -> Doc:
+    document = _document()
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    room = cast(dict[str, float], scene["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    plan = _plan(document)
+    plan["back_left"] = plan["back_right"] = {"along_end_m": 0, "along_side_m": 0}
+    plan["front_left"] = plan["front_right"] = {"along_end_m": 1, "along_side_m": 1}
+    if with_pick:
+        plan["corner_materials"] = {"front_left": {"material": OWN}}
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    if with_door:
+        zones["y0"] = [
+            {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": BASE},
+            {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": _measured_table()},
+            {"area": "rectangle", "id": "auto2", "u_m": [3.0, length], "v_m": [0.0, height], "material": _measured_table()},
+            {"area": "rectangle", "id": "auto3", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": _measured_table()},
+        ]
+    else:
+        zones["y0"] = [{"area": "whole_wall", "material": _measured_table()}]
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    return document
+
+
+@pytest.mark.parametrize("with_door", [False, True], ids=["whole-measured", "partitioned-measured"])
+def test_api_save_measured_side_wall_front_left_pick_succeeds_and_unpicked_refuses(
+    tmp_path: Path, with_door: bool,
+) -> None:
+    """H7 伺服器：側牆初始材質是實測表＋前左斜牆挑了固定材料→存檔成功且斜牆就是挑的；沒挑→白話擋且訊息有「前左斜牆」。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+    unpicked = _api_front_cut_measured_document(with_door=with_door, with_pick=False)
+    refused = client.put(f"/api/schemes/{unpicked['scheme_id']}", json=unpicked, headers={"If-None-Match": "*"})
+    assert refused.status_code == 422, refused.text
+    messages = " ".join(str(item.get("message", "")) + " " + str(item.get("text", ""))
+                        for item in refused.json().get("problems", []))
+    assert "前左斜牆" in messages, refused.json()
+
+    picked = _api_front_cut_measured_document(with_door=with_door, with_pick=True)
+    saved = client.put(f"/api/schemes/{picked['scheme_id']}", json=picked, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{picked['scheme_id']}.json").read_text(encoding="utf-8"))
+    stored_scheme = cast(Doc, stored.get("scheme", stored))
+    stored_plan = cast(Doc, cast(Doc, stored_scheme["scene"])["plan"])
+    assert cast(Doc, cast(Doc, stored_plan["corner_materials"])["front_left"])["material"] == OWN
+
+
+def test_api_save_keeps_picked_material_for_an_uncut_corner(tmp_path: Path) -> None:
+    """H7 伺服器：沒切的角挑了材料，存檔後還在。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    document = _document()
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    for wall in ("floor", "ceiling", "x0", "xL", "y0", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    plan = _plan(document)
+    plan["back_left"] = plan["back_right"] = {"along_end_m": 0, "along_side_m": 0}
+    plan["corner_materials"] = {"front_left": {"material": OWN}}
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    saved = client.put(f"/api/schemes/{document['scheme_id']}", json=document, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{document['scheme_id']}.json").read_text(encoding="utf-8"))
+    stored_scheme = cast(Doc, stored.get("scheme", stored))
+    stored_plan = cast(Doc, cast(Doc, stored_scheme["scene"])["plan"])
+    assert cast(Doc, cast(Doc, stored_plan["corner_materials"])["front_left"])["material"] == OWN
+
+
+BASE_B: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 6789.0}
+
+
+def _api_partitioned_cut_document(scheme_id: str, side_material: Doc, *, back_left_material: Doc | None = None) -> Doc:
+    from aosr.scoring.receiver_set import primary_cross
+
+    document = _document()
+    document["scheme_id"] = scheme_id
+    document["receiver_set"] = primary_cross(primary_position_m=(3.0, 3.0, 1.2), offset_m=0.1).model_dump(mode="json")
+    scene = cast(Doc, document["scene"])
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    room = cast(dict[str, float], scene["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1],
+         "material": {"kind": "constant_impedance", "impedance_pa_s_m": 100.0}},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": side_material},
+        {"area": "rectangle", "id": "auto2", "u_m": [3.0, length], "v_m": [0.0, height], "material": side_material},
+        {"area": "rectangle", "id": "auto3", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": side_material},
+    ]
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": BASE}]
+    if back_left_material is not None:
+        _plan(document)["corner_materials"] = {"back_left": {"material": back_left_material}}
+    return document
+
+
+def _search_snapshot_back_left(tmp_path: Path, scheme_id: str) -> Doc:
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.search_jobs import SearchJobs
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    view = jobs.room_search(scheme_id, {"room_range": {"Lx": {"low": 6.5, "high": 7.5}}})
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    corners = cast(Doc, cast(Doc, cast(Doc, snapshot["scene"])["plan"])["corner_materials"])
+    return cast(Doc, cast(Doc, corners["back_left"])["material"])
+
+
+def test_unpicked_corner_follows_side_wall_on_save_preview_and_search_start(tmp_path: Path) -> None:
+    """H7 第三輪考卷 1（沒挑）：側牆 A 存檔→改成 B 再存→斜牆變 B；搜尋開始建的快照斜牆也是 B；沒切又沒挑會拿掉。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme_id = "unpicked-follow"
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    design_doc: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": scheme_id, "zones": {}, "picked_corners": []}
+    first = client.put(f"/api/schemes/{scheme_id}", headers={"If-None-Match": "*"},
+                       json={**_api_partitioned_cut_document(scheme_id, BASE),
+                             "zone_design": {"settings": design_doc, "version": None}})
+    assert first.status_code in (200, 201), first.text
+    stored_a = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_a)["corner_materials"])["back_left"])["material"] == BASE
+
+    stale_b = _api_partitioned_cut_document(scheme_id, BASE_B, back_left_material=BASE)
+    preview = client.post("/api/plan", json={**stale_b, "zone_design": {"settings": design_doc, "version": None}})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["corner_materials"]["back_left"]["material"] == BASE_B
+
+    second = client.put(f"/api/schemes/{scheme_id}",
+                        headers={"If-Match": str(first.json()["version"])},
+                        json={**stale_b, "zone_design": {"settings": design_doc,
+                                                          "version": first.json()["zone_design"]["version"]}})
+    assert second.status_code == 200, second.text
+    stored_b = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_b)["corner_materials"])["back_left"])["material"] == BASE_B
+
+    # 磁碟方案還留著舊自動值 A、側牆已是 B、設計設定 picked_corners=[]：搜尋開始重算快照也要變 B。
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(stale_b), encoding="utf-8")
+    assert _search_snapshot_back_left(tmp_path, scheme_id) == BASE_B
+
+    uncut = _document()
+    _plan(uncut)["back_left"] = _plan(uncut)["back_right"] = {"along_end_m": 0, "along_side_m": 0}
+    _plan(uncut)["corner_materials"] = {"back_left": {"material": BASE}}
+    cleaned = fill_corner_materials(uncut, settings=DesignSettings(scheme_id="plan-corners", picked_corners=()))
+    assert "corner_materials" not in _plan(cleaned)
+
+
+def test_picked_corner_and_legacy_design_stay_fixed_when_side_wall_changes(tmp_path: Path) -> None:
+    """H7 第三輪考卷 1（挑了與舊檔）：picked_corners 有它→改側牆後斜牆不變；舊設計設定沒有這一格→現有斜牆當挑的、不變。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+    picked_id = "picked-fixed"
+    picked_design: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": picked_id, "zones": {},
+                          "picked_corners": ["back_left"]}
+    r1 = client.put(f"/api/schemes/{picked_id}", headers={"If-None-Match": "*"},
+                    json={**_api_partitioned_cut_document(picked_id, BASE, back_left_material=OWN),
+                          "zone_design": {"settings": picked_design, "version": None}})
+    assert r1.status_code in (200, 201), r1.text
+    r2 = client.put(f"/api/schemes/{picked_id}", headers={"If-Match": str(r1.json()["version"])},
+                    json={**_api_partitioned_cut_document(picked_id, BASE_B, back_left_material=OWN),
+                          "zone_design": {"settings": picked_design, "version": r1.json()["zone_design"]["version"]}})
+    assert r2.status_code == 200, r2.text
+    stored_picked = json.loads((tmp_path / "schemes" / f"{picked_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_picked)["corner_materials"])["back_left"])["material"] == OWN
+    assert _search_snapshot_back_left(tmp_path, picked_id) == OWN
+
+    legacy_id = "legacy-design"
+    legacy_design: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": legacy_id, "zones": {}}
+    l1 = client.put(f"/api/schemes/{legacy_id}", headers={"If-None-Match": "*"},
+                    json={**_api_partitioned_cut_document(legacy_id, BASE, back_left_material=BASE),
+                          "zone_design": {"settings": legacy_design, "version": None}})
+    assert l1.status_code in (200, 201), l1.text
+    assert "picked_corners" not in (tmp_path / "designs" / f"{legacy_id}.json").read_text(encoding="utf-8")
+    l2 = client.put(f"/api/schemes/{legacy_id}", headers={"If-Match": str(l1.json()["version"])},
+                    json={**_api_partitioned_cut_document(legacy_id, BASE_B, back_left_material=BASE),
+                          "zone_design": {"settings": legacy_design, "version": l1.json()["zone_design"]["version"]}})
+    assert l2.status_code == 200, l2.text
+    stored_legacy = json.loads((tmp_path / "schemes" / f"{legacy_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_legacy)["corner_materials"])["back_left"])["material"] == BASE
+    assert _search_snapshot_back_left(tmp_path, legacy_id) == BASE

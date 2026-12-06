@@ -3,12 +3,12 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
-from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing
-from aosr.reporting.stage_one_walls import measured_fill_with_openings
+from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, project_facing
+from aosr.reporting.stage_one_walls import pick_corner_message, unpicked_measured_corners
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
 from aosr.search.layout import LayoutParams, derived_listening_distance
-from aosr.search.layout_settings import Cabinet, LayoutSettings
+from aosr.search.layout_settings import Cabinet, LayoutSettings, PlanRange, Span
 
 
 def front_wall_of(project: Scheme) -> str:
@@ -204,10 +204,29 @@ def check_listening_reach(project: Scheme, settings: LayoutSettings) -> None:
             f"範圍兩端擺出來的三維距離只有 {nearest!r}～{farthest!r} m"),))
 
 
+def _cuttable_corners(plan: RoomPlan | None, plan_range: PlanRange) -> tuple[str, ...]:
+    """房型搜尋範圍（加上專案平面未搜的格）允許切出哪些角（兩腿上限都大於 0）。"""
+    def max_leg(span: Span | None, current: float) -> float:
+        return current if span is None else span.high
+
+    found: list[str] = []
+    for end_span, side_span, names in (
+        (plan_range.front_corner_end_m, plan_range.front_corner_side_m, ("front_left", "front_right")),
+        (plan_range.back_corner_end_m, plan_range.back_corner_side_m, ("back_left", "back_right")),
+    ):
+        for name in names:
+            current = getattr(plan, name) if plan is not None else None
+            end = max_leg(end_span, 0.0 if current is None else current.along_end_m)
+            side = max_leg(side_span, 0.0 if current is None else current.along_side_m)
+            if end > 0.0 and side > 0.0:
+                found.append(name)
+    return tuple(found)
+
+
 def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
     """非長方形房間（專案帶平面或要搜房型，票 #1403）建目錄之前的幾條：搜房型只在第一階段、前牆一致、
-    搜房型時專案平面左右對稱；候選的斜牆材質與門窗分區由 stage_one_walls.refit_walls 每題補，這裡只擋
-    側牆初始材質是實測表又有門窗那一種接不上的。第二階段（第四刀 c）照專案平面擺位。"""
+    搜房型時專案平面左右對稱；候選的斜牆材質與門窗分區由 stage_one_walls.refit_walls 每題補，這裡先擋
+    房型範圍允許切某角、那一側側牆初始材質是實測表、那個角又沒挑材質的情形。第二階段（第四刀 c）照專案平面擺位。"""
     plan = project.scene.plan
     searched = settings.room_range is not None and settings.room_range.plan is not None
     if plan is None and not searched:
@@ -221,10 +240,12 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
     if searched and plan is not None and not layout.is_symmetric(plan):
         problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
     if searched:
-        side_walls = ("y0", "yL") if Wall.from_name(settings.front_wall).axis() == 0 else ("x0", "xL")
-        if measured_fill_with_openings(project, side_walls):
-            problems.append(SchemeProblem("scene.surface_zones_by_wall",
-                "側牆的初始材質是實測表，又有門窗，切出來的斜牆接不上：先換一種初始材質，或拿掉門窗"))
+        assert settings.room_range is not None and settings.room_range.plan is not None
+        missing = unpicked_measured_corners(
+            project, settings.front_wall, _cuttable_corners(plan, settings.room_range.plan),
+        )
+        for corner in missing:
+            problems.append(SchemeProblem(f"scene.plan.corner_materials.{corner}", pick_corner_message(corner)))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:

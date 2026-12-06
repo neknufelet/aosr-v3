@@ -25,7 +25,7 @@ from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
-from aosr.gui.plan_corners import fill_corner_materials, is_wall_base_zone, opening_matcher
+from aosr.gui.plan_corners import fill_corner_materials, is_wall_base_zone, opening_matcher, picked_corner_materials, zero_plan_document
 from aosr.gui.problem_text import PLAN_WALL_WORDS, plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
@@ -794,7 +794,7 @@ def _check_new_corners(user: Scheme, candidate: Scheme, scene: Scene, library: S
     plan = scene.plan
     if user_zones is None or plan is None or not plan.corner_materials:
         return
-    given = user.scene.plan.corner_materials if user.scene.plan is not None else None
+    given = picked_corner_materials(user.scene.plan.corner_materials if user.scene.plan is not None else None, settings)
     is_opening = _opening_ids(library)
     frame = plan.frame(scene.room_m)
     scored = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
@@ -822,27 +822,27 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
     scene_doc: dict[str, object] = user.scene.model_dump(mode="json")
     scene_doc["room_m"] = {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz}
     if user.scene.surface_zones_by_wall is not None:
-        adopted_walls = _adopt_walls(user, candidate, library, settings)
         scene_doc["surface_zones_by_wall"] = {
             wall: [zone.model_dump(mode="json") for zone in zones]
-            for wall, zones in adopted_walls.items()}
+            for wall, zones in _adopt_walls(user, candidate, library, settings).items()}
         scene_doc.pop("impedance_pa_s_per_m_by_wall", None)
     else:
         assert user.scene.impedance_pa_s_per_m_by_wall is not None
         scene_doc["impedance_pa_s_per_m_by_wall"] = dict(user.scene.impedance_pa_s_per_m_by_wall)
         scene_doc.pop("surface_zones_by_wall", None)
-
-    if candidate.scene.plan is None:
+    user_corners = picked_corner_materials(user.scene.plan.corner_materials if user.scene.plan is not None else None, settings)
+    if candidate.scene.plan is None and user_corners and user.scene.plan is not None:
+        scene_doc["plan"] = zero_plan_document(user.scene.plan.front_wall, user_corners)
+    elif candidate.scene.plan is None:
         scene_doc.pop("plan", None)
     else:
         plan_doc = candidate.scene.plan.model_dump(mode="json")
-        user_corners = user.scene.plan.corner_materials if user.scene.plan is not None else None
         if user_corners:
             plan_doc["corner_materials"] = {name: item.model_dump(mode="json") for name, item in user_corners.items()}
         else:
             plan_doc.pop("corner_materials", None)
         scene_doc["plan"] = plan_doc
-        # 斜牆材質只照 plan_corners.py（切到的角照材料種類排掉門窗後取補滿區補、自選保留、沒切拿掉）；不一致留給驗證報。
+        # 斜牆材質只照 plan_corners.py（切到的角照材料種類排掉門窗後取補滿區補、自選全部保留）；不一致留給驗證報。
         filled = cast(dict[str, object], fill_corner_materials({"scene": scene_doc}, library=library, settings=settings))
         scene_doc = cast(dict[str, object], filled["scene"])
     try:

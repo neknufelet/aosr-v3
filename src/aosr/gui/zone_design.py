@@ -52,6 +52,7 @@ from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.physics.report_plan import CornerName
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
@@ -138,6 +139,15 @@ class DesignSettings(BaseModel):
     wall_max_depth_m: dict[WallName, Depth] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 左右對稱的開關（#1206）：只存「關」。缺這一格就是開（``zone_symmetry.symmetry_on``），開著時存檔不寫（舊設計設定逐位不變）。
     left_right_symmetry: Literal["off"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 使用者自己挑了材質的斜牆角（#1446）：缺這一格（None，舊檔）時方案現有 corner_materials 一律當挑的；
+    # 給了這一格時只有列在裡面的算挑的，其餘角每次都照側牆現在的 01 一般底材重算。沒給就不寫（舊設計設定逐位不變）。
+    picked_corners: tuple[CornerName, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _unique_picked_corners(self) -> Self:
+        if self.picked_corners is not None and len(set(self.picked_corners)) != len(self.picked_corners):
+            raise ValueError(f"挑的斜牆角有重複：{list(self.picked_corners)}")
+        return self
 
 
 def design_relative(scheme_id: str) -> Path:
