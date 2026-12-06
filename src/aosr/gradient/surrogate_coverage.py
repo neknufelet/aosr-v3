@@ -48,7 +48,7 @@ from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
-from aosr.materials.variable_names import LINKED_MASS_FIELD, mass_per_thickness, variable_name
+from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness, variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
@@ -259,6 +259,9 @@ def _member_problems(settings: MaterialGradientSettings, presets: Sequence[Prese
             elif _shape_identity(material, family) != shape:
                 problems.append(f"家族 {family.id} 的構造 {member} 棉厚與空腔以外的層（面板、背板、不調的層）跟換樣板 "
                                 f"{family.template_preset} 不同（替身只用換樣板訓練過）")
+            elif not _linked_mass_ok(material, template, family):
+                problems.append(f"家族 {family.id} 的構造 {member} 的板重跟換樣板 {family.template_preset} 的比例對不上"
+                                "（同一種板，面密度照板厚等比例；替身只用換樣板訓練過）")
     return problems
 
 
@@ -269,22 +272,36 @@ def _shape_identity(material: Mapping[str, object], family: FamilySettings) -> l
     layers = _layers(material)
     wool, gaps = _wool_and_cavities(layers)
     adjustable = {(item.layer - 1, item.field) for item in family.extra}
-    linked = {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
-    # 板厚可調時板重跟著板厚等比例（``variable_names`` 那一條）：板重那一格不能整格刪掉，改成比「面密度 ÷ 板厚」，
-    # 同一種板比例一樣、換一種板比例就不一樣（3a 替-07：修前板厚與板重都刪掉，只核板厚）。
-    return [{key: _linked_cell(layer, value) if (index, key) in linked else value
-             for key, value in layer.items()
-             if not (index == wool and key == "thickness_m") and ((index, key) not in adjustable or (index, key) in linked)}
+    adjustable |= {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
+    # 板厚可調那一層的板重不在這裡比：板重跟著板厚走，除回比例再逐位比會被匯出的捨入誤判（3a 替-07 補），
+    # 改由 :func:`_linked_mass_ok` 照匯出公式正向重算後比。
+    return [{key: value for key, value in layer.items()
+             if not (index == wool and key == "thickness_m") and (index, key) not in adjustable}
             for index, layer in enumerate(layers) if index not in gaps]
 
 
-def _linked_cell(layer: Mapping[str, object], value: object) -> object:
-    """板厚可調那一層的板重：比「面密度 ÷ 板厚」（variable_names.mass_per_thickness 那一條），不是板重本身；
-    寫不出數字的照原樣留著，讓呼叫端照一般欄位比。"""
-    thickness = layer.get(DEPTH_FIELD)
-    if isinstance(value, (int, float)) and isinstance(thickness, (int, float)):
-        return mass_per_thickness(float(value), float(thickness))
-    return value
+def _linked_mass_ok(material: Mapping[str, object], template: Mapping[str, object], family: FamilySettings) -> bool:
+    """板厚可調的那幾層：存的板重要等於照樣板比例與目前板厚正向重算的板重（匯出用的同一支
+    :func:`~aosr.materials.variable_names.linked_mass` 與 :func:`~aosr.materials.variable_names.mass_per_thickness`）。
+    同一層照原樣（兩邊寫法相同）不用比；寫不出數字的那幾層照原樣逐格比。"""
+    layers, template_layers = _layers(material), _layers(template)
+    for item in family.extra:
+        if item.field != DEPTH_FIELD:
+            continue
+        index = item.layer - 1
+        if not (0 <= index < len(layers) and 0 <= index < len(template_layers)):
+            continue
+        if layers[index] == template_layers[index]:
+            continue
+        mass, thickness = layers[index].get(LINKED_MASS_FIELD), layers[index].get(DEPTH_FIELD)
+        wanted_mass, wanted_thickness = template_layers[index].get(LINKED_MASS_FIELD), template_layers[index].get(DEPTH_FIELD)
+        if not all(isinstance(value, (int, float)) for value in (mass, thickness, wanted_mass, wanted_thickness)):
+            if mass != wanted_mass:
+                return False
+            continue
+        if float(mass) != linked_mass(float(thickness), mass_per_thickness(float(wanted_mass), float(wanted_thickness))):
+            return False
+    return True
 
 
 def product_families() -> tuple[FamilySettings, ...]:
@@ -677,7 +694,8 @@ def _kept_box_words(layers: Sequence[Mapping[str, object]], seen: FamilyCoverage
 
 def _same_family(material: Mapping[str, object], template: Mapping[str, object], family: FamilySettings) -> bool:
     return (porous_identity(material) == porous_identity(template)
-            and _shape_identity(material, family) == _shape_identity(template, family))
+            and _shape_identity(material, family) == _shape_identity(template, family)
+            and _linked_mass_ok(material, template, family))
 
 
 def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:

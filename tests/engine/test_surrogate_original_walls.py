@@ -24,7 +24,7 @@ from aosr.gradient.surrogate_coverage import (
     check_original_walls, coverage_for, held_walls, kept_problems, original_walls_of, scheme_original_walls, scheme_saved_walls,
     template_sha256,
 )
-from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import LibraryPreset, PresetMaterial, SearchMaterials
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
@@ -387,8 +387,8 @@ def _panel_materials() -> SearchMaterials:
                       "initial_thickness_m": 0.05,
                       "extra": [{"layer": 1, "field": "thickness_m", "range_m": [TRAINED_PLATE, 0.001],
                                  "choices_m": None, "initial_m": 0.001}]}]
-    table = (LibraryPreset(id="panel_1mm", material={"kind": "assembly", "backing": "rigid",
-                                                     "layers": [PANEL, PANEL_WOOL]}),)
+    material = Assembly.model_validate({"kind": "assembly", "backing": "rigid", "layers": [PANEL, PANEL_WOOL]})
+    table = (LibraryPreset(id="panel_1mm", material=material.model_dump(mode="json")),)
     return SearchMaterials(MaterialGradientSettings.model_validate(raw), table, ())
 
 
