@@ -119,6 +119,18 @@ def _size_m(room: RoomShell, scale: float) -> list[float] | None:
     return [round(float(span), 2) for span in spans]
 
 
+def _settings_fingerprint() -> str:
+    """子行程每一次都會從磁碟重讀的計算設定（產品空氣、匯入設定）現在的樣子；換了設定就不能沿用舊工作
+    （逐塊審主線第五步 Astra 5-14：修前重用鍵只有模型路徑與每層材料，服務不重開時換了設定仍回舊數字）。
+    產品空氣跟低頻子行程同一支入口讀，才跟它實際算的那一份一致。"""
+    from aosr.reporting import room_shell_run
+
+    air, _ = room_shell_run.product_air_environment()
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    fingerprint = {"air": air.model_dump(mode="json"), "import": settings.model_dump(mode="json")}
+    return hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 class RoomModels:
     def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path,
                  *, fem: Callable[[], FemCompute] | None = None) -> None:
@@ -236,7 +248,8 @@ class RoomModels:
 
     def start(self, model_id: str, document: object) -> dict[str, object]:
         text = self.snapshot_text(model_id, document)
-        earlier = self.started.get(text)
+        key = f"{_settings_fingerprint()}\n{text}"  # 換了計算設定就不沿用舊工作（5c 5-14）
+        earlier = self.started.get(key)
         if earlier is not None:
             try:
                 state = self.manager.get(str(earlier["run_id"]))
@@ -248,7 +261,7 @@ class RoomModels:
             except (ValueError, FileNotFoundError, KeyError):
                 pass
         job = self.manager.start_snapshot(text, model_id[:12], job_fields={"running_label": "計算低頻中"})
-        self.started[text] = job
+        self.started[key] = job
         return job
 
     def job(self, run_id: str) -> dict[str, object]:
