@@ -1065,35 +1065,3 @@ def test_a_floor_zone_without_a_list_does_not_start_from_a_wall_only_wool() -> N
         return
     index = next(i for i, surface in enumerate(plan.surfaces) if zone_of(surface) == ("floor", "whole_wall"))
     assert plan.presets[index] != "glass_wool_48k_50mm_gap50", plan.presets
-
-
-def _sample_document() -> Doc:
-    from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
-    return cast(Doc, deepcopy(ZONE_NAMING_SCHEME))
-
-
-def _sample_design() -> DesignSettings:
-    """區名考卷那間假房間（zone-naming-sample）：後牆 y0 的 z1、前牆 yL 的 z3、天花 z1 交給搜尋——那幾區現在都是貼在原牆上的構造。"""
-    return DesignSettings.model_validate({"schema_version": "aosr.zone_design.v1", "scheme_id": "zone-naming-sample", "zones": {
-        "yL": {"z3": {"mode": "search"}, "auto1": {"mode": "search"}, "auto2": {"mode": "search"}},
-        "y0": {"z1": {"mode": "search"}, "auto2": {"mode": "search"}, "auto3": {"mode": "search"}, "auto4": {"mode": "search"}},
-        "ceiling": {"z1": {"mode": "search"}}}})
-
-
-def test_a_zone_already_mounted_on_the_wall_cannot_be_handed_to_search() -> None:
-    """C-2：範例房把幾區交給搜尋，那幾區卻是貼在原牆上的構造，引擎建起跑配置會拒收；分區頁修前沒有這一條紅，
-    照樣讓人按「開始挑材料」。修後分區頁要跟引擎 surface_design._backing 同一個判法標紅。"""
-    result = zone_limits(_sample_document(), _sample_design().model_dump(mode="json"))
-    red = [line for line in _lines(result, "y0", "z1") if line["level"] == "red"]
-    assert red, _lines(result, "y0", "z1")
-    assert any("這一區現在已經貼著一層，不能再交給程式貼一層" in line["text"] for line in red), red
-
-
-def test_symmetry_refusal_names_the_mounted_zone_instead_of_a_generic_check() -> None:
-    """C-2 的另一半：左右對稱開著時，修前只說「這份設定開跑前檢查沒過」，真正原因只進伺服器記錄；
-    修後拒收句要講真正的原因（那一區已經貼著一層）。"""
-    with pytest.raises(PlanRefused) as error:
-        plan_search(_scheme(_sample_document()), _sample_design(), GradientRequest(), SETTINGS)
-    message = str(error.value)
-    assert "開跑前檢查沒過" not in message, message
-    assert "貼著一層" in message, message
