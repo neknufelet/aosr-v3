@@ -33,7 +33,7 @@ def _finite_json(text: str) -> bool:
 
 def test_a_silent_low_frequency_result_is_not_written_as_done(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     room = good_room()
-    monkeypatch.setattr(room_shell_run, "read_rhino_room", lambda *_args: room)
+    monkeypatch.setattr(room_shell_run, "read_room_file", lambda *_args: room)
     monkeypatch.setattr(room_shell_run, "solve_shell_responses", _silent)
     monkeypatch.setattr(runtime, "configure_calculation_jax", lambda: None)  # 不改這個考卷行程的 JAX 全域設定
     snapshot, out = tmp_path / "snapshot.json", tmp_path / "out" / "result.json"
@@ -51,7 +51,7 @@ def test_a_silent_low_frequency_result_is_not_written_as_done(monkeypatch: pytes
 def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, room: RoomShell) -> tuple[int | str, Path]:
     """照網頁起子行程那樣叫 main（讀檔換成直接給 ``room``、不改這個考卷行程的 JAX 全域設定）；回離開碼與結果檔路徑。
     main 自己把錯丟出來（子行程會帶著 Python 的追蹤訊息結束）時，回「丟出 <種類>」那一句。"""
-    monkeypatch.setattr(room_shell_run, "read_rhino_room", lambda *_args: room)
+    monkeypatch.setattr(room_shell_run, "read_room_file", lambda *_args: room)
     monkeypatch.setattr(runtime, "configure_calculation_jax", lambda: None)
     snapshot, out = tmp_path / "snapshot.json", tmp_path / "out" / "result.json"
     snapshot.write_text(json.dumps({"model_path": "unused.3dm", "material_by_layer": {}}), encoding="utf-8")

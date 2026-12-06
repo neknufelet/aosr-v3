@@ -19,7 +19,7 @@ _SMALL_MESH_HZ = 20.0
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, room: RoomShell) -> dict[str, object]:
-    monkeypatch.setattr(room_shell_run, "read_rhino_room", lambda *_args: room)
+    monkeypatch.setattr(room_shell_run, "read_room_file", lambda *_args: room)
     return room_shell_run.run({"model_path": "unused.3dm", "material_by_layer": {}},
                               max_frequency_hz=_SMALL_MESH_HZ, engine_commit="a" * 40)
 
