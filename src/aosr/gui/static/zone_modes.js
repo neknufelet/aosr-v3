@@ -19,6 +19,8 @@ let zoneDesignVersion = {name: null, version: null};
 let zoneDesignOpened = null;
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
+// 預覽那一份材料的版號另記；材料內容會送去畫曲線，不能多帶版號欄位。
+let zoneLibraryVersions = new Map();
 // 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
 let zoneBuiltinIds = new Set();
 // 每一組材料的標題（伺服器 material_surfaces.GROUP_WORDS）；小框「顯示全部材料」打開才列不是這一面用的那幾組。
@@ -413,7 +415,7 @@ function remapZoneDesign(wall, inherited) {
 // 分區頁用的一筆（#1564 第 4 支）：伺服器替棉前面疊了板的可最佳化材料、可調 VPR 多給一份「交給搜尋」的樣子（row.search：
 // 棉、棉厚、空腔、前面的層與它們佔的深度），這一頁照可最佳化材料排進勾選表與深度條；畫曲線送回材料庫原本那一筆（curve_entry）。
 function zoneEntry(row) {
-  const base = {...row.entry, basis: row.basis, placement: row.placement, version: row.version ?? null};
+  const base = {...row.entry, basis: row.basis, placement: row.placement};
   if (!row.search) return base;
   return {...base, ...row.search, kind: "optimizable", source_kind: row.entry.kind, curve_entry: row.entry};
 }
@@ -421,6 +423,7 @@ async function fetchZoneLibrary() {
   try {
     const data = await api("/api/materials");
     return {library: data.materials.map(zoneEntry),
+            versions: data.materials.map(row => [row.entry.id, row.version ?? null]),
             builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),
             reference: data.reference_only ?? null,
             problem: data.user_file_problem ? `使用者材料庫讀不進來，選單只列內建材料：${data.user_file_problem}` : ""};
@@ -430,6 +433,7 @@ async function fetchZoneLibrary() {
 }
 function applyZoneLibrary(state) {
   zoneLibrary = state.library; zoneLibraryProblem = state.problem;
+  zoneLibraryVersions = new Map(state.versions ?? []);
   zoneBuiltinIds = new Set(state.builtin ?? []);
   zoneReference = state.reference ?? null;
 }

@@ -887,7 +887,7 @@ async function applyMethod(items, method, written = () => {}) {
   ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
   ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   for (const change of changes) {
-    const version = libraryEntry(change.material_id)?.version;
+    const version = zoneLibraryVersions.get(change.material_id);
     if (!change.keep_backing && version != null) change.material_version = version;
   }
   let results = [];
