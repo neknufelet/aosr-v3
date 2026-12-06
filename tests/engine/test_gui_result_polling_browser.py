@@ -99,6 +99,40 @@ def test_result_page_says_state_unknown_after_an_hour_instead_of_read_failure(
             page.close()
 
 
+def test_result_page_says_state_unknown_when_polls_keep_failing_past_the_limit(
+        tmp_path: Path, browser: Browser) -> None:
+    """審查 4a 19／另一家 新-03 補：第一次讀到「還在算」，之後每一次都連不上（斷線一直不恢復）：
+    斷線重試也共用同一個一小時上限；逾時要說這次計算的狀態不明、給回 01 的路，之後不再發請求。
+    修前上限只在讀到回覆時才查，斷線分支不查，超過一小時仍每三秒重試。"""
+    (tmp_path / "results").mkdir(parents=True, exist_ok=True)
+    asked: list[str] = []
+
+    def then_offline(route: Route) -> None:
+        asked.append(route.request.url)
+        if len(asked) == 1:
+            route.fulfill(status=404, content_type="application/json", body=json.dumps(WAITING))
+        else:
+            route.abort()
+
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1400, "height": 1100})
+        try:
+            page.clock.install()
+            page.route(f"{base}/api/results/{RUN_ID}", then_offline)
+            page.goto(f"{base}/results/{RUN_ID}")
+            expect(in_step(page, "#run-notice")).to_have_text(WAITING["waiting_text"])
+            page.clock.run_for(PAST_AN_HOUR_MS)
+            expect(page.locator("#rejection-title")).to_have_text(UNKNOWN_TITLE)
+            expect(page.locator("#reject-reason")).to_contain_text("連不上")
+            expect(page.locator("#reject-restart")).to_be_visible()
+            expect(in_step(page, "#run-notice")).to_be_hidden()
+            seen = len(asked)
+            page.clock.run_for(SEVERAL_POLLS_MS)
+            assert len(asked) == seen
+        finally:
+            page.close()
+
+
 def test_result_page_says_the_run_failed_without_showing_any_code(tmp_path: Path, browser: Browser) -> None:
     """審查 4a 19 補（協調方 12-04）：真伺服器上一筆計算失敗、有離開碼、結果檔沒寫出來：結果頁不准印「伺服器回應 404：<代號>」，
     畫面上不准有計算代號或離開碼；要說「這次計算失敗了，沒有寫出結果」，給回 01 打開那個方案的連結。"""
