@@ -2,7 +2,12 @@
    門窗在右欄自己一頁（#initial-openings-box，老闆 12-05 右欄改分頁；12-01：按門窗不帶去 03）：每一個門窗換種類、改大小位置、刪掉，或在哪面牆加一個；牆上切框走 elevation.js 同一條路。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
 (() => {
 const byId = (id) => document.getElementById(id);
-// 一面一列（老闆 12-01：不要「牆 4 面」）：前、後、左、右照伺服器排的牆名（app.js 的 wallNames），再來地板、天花、切了角的斜牆。
+// 設計設定只寫了 picked_corners 時也要算有內容，存檔與 /api/plan 才會一起帶（zone_modes.js 還沒列這一格）。
+const baseDesignHasContent = typeof designHasContent === "function" ? designHasContent : null;
+if (baseDesignHasContent) {
+  window.designHasContent = (design) => baseDesignHasContent(design) || Array.isArray(design?.picked_corners);
+}
+// 一面一列（老闆 12-01：不要「牆 4 面」）：前、後、左、右照伺服器排的牆名（app.js 的 wallNames），再來地板、天花、多角形的四面斜牆。
 const FACE_ORDER = ["前牆", "後牆", "左牆", "右牆"];
 const CORNERS = {front_left: "前左斜牆", front_right: "前右斜牆", back_left: "後左斜牆", back_right: "後右斜牆"};
 // 平面前牆 → [左側牆, 右側牆]（geometry/plan_walls.py PlanFrame.box_wall；考卷逐格對引擎那一張）。
@@ -13,7 +18,11 @@ function wallOrder() {
   return named.every(Boolean) ? named : sides;
 }
 function cornerSide(corner, plan, order = wallOrder()) {
-  return CORNER_SIDE[plan?.front_wall]?.[corner.endsWith("left") ? 0 : 1] ?? order[corner.endsWith("left") ? 2 : 3];
+  const fw = plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
+  return CORNER_SIDE[fw]?.[corner.endsWith("left") ? 0 : 1] ?? order[corner.endsWith("left") ? 2 : 3];
+}
+function polygonSelected() {
+  return typeof window.planShapeSelected === "function" ? window.planShapeSelected() : Boolean(scheme?.scene?.plan);
 }
 function groups() {
   const order = wallOrder();
@@ -22,8 +31,8 @@ function groups() {
   // 斜牆跟哪一面外框側牆走，照平面自己的前牆（引擎 PlanFrame.box_wall 同一張表），不照聆聽者的左右手：兩者可以不同
   // （Astra 補審 #1135 r2-N2：前牆 y0、喇叭朝 x0，前左斜牆引擎跟 xL 走，這裡曾取 y0）。
   const side = (corner) => cornerSide(corner, plan, order);
-  const cut = Object.keys(CORNERS).filter(corner => plan?.[corner]?.along_end_m > 0 && plan?.[corner]?.along_side_m > 0);
-  return [...faces, ...cut.map(corner => ({key: corner, name: CORNERS[corner], walls: [side(corner)], corner}))];
+  const corners = polygonSelected() ? Object.keys(CORNERS) : [];
+  return [...faces, ...corners.map(corner => ({key: corner, name: CORNERS[corner], walls: [side(corner)], corner}))];
 }
 const CONSTANT = "constant";
 let opened = null;
@@ -91,10 +100,19 @@ function materialNow(material, walls) {
   return {id: null, text: "自訂", title: wallText(material)};
 }
 function wallNow(wall) { return materialNow(wallBase(wall), [wall]); }
-// 斜牆的初始材質：自己給了就照它（方案的 scene.plan.corner_materials），沒給跟那一側的側牆一樣。
+// 斜牆有沒有被使用者挑過：設計設定有 picked_corners 時以清單為準；舊資料沒這一格時，方案已有該角材料就當挑過。
+function cornerPicked(corner) {
+  const own = scheme.scene.plan?.corner_materials?.[corner]?.material;
+  if (!own) return false;
+  const list = zoneDesign?.picked_corners;
+  return Array.isArray(list) ? list.includes(corner) : true;
+}
+// 斜牆的初始材質：挑過就照挑的；沒挑且側牆底材是實測表（斜牆不收實測）紅字「請選一個」；其餘顯示側牆底材並標「同側牆」。
 function cornerNow(group) {
-  const own = scheme.scene.plan?.corner_materials?.[group.corner]?.material;
-  return own ? materialNow(own, group.walls) : wallNow(group.walls[0]);
+  if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls);
+  const side = group.walls[0];
+  if (wallBase(side)?.kind === "measured_impedance") return {id: null, text: "請選一個", title: "", needPick: true};
+  return {...wallNow(side), note: "同側牆"};
 }
 function groupNow(group) {
   if (group.corner) return cornerNow(group);
@@ -409,13 +427,22 @@ function openingsEditor() {
   return box;
 }
 
-function row(name, value, title) {
+function row(name, now) {
   const button = document.createElement("button");
   button.type = "button"; button.className = "initial-row";
   const left = document.createElement("span"); left.textContent = `${name} ▸`;
-  const right = document.createElement("span"); right.className = "initial-now"; right.textContent = value;
-  if (title) right.title = title;
-  button.append(left, right);
+  const right = document.createElement("span");
+  right.className = now.needPick ? "initial-now initial-need-pick" : "initial-now";
+  right.textContent = now.text;
+  if (now.title) right.title = now.title;
+  if (now.note) {
+    const wrap = document.createElement("span"); wrap.className = "initial-right";
+    const note = document.createElement("span"); note.className = "initial-same"; note.textContent = now.note;
+    wrap.append(right, note);
+    button.append(left, wrap);
+  } else {
+    button.append(left, right);
+  }
   return button;
 }
 function picker(group, now) {
@@ -449,8 +476,13 @@ async function change(group, entry) {
   opened = null;
   // 方案在 changeInputScheme 等完自動存檔之後才抄（同門窗那一條；Astra 審 01 只放空間第 3 條：先抄的話，算過的房間正自動另存成
   // 新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
-  let swapped = [], backed = [];
-  if (await changeInputScheme(async () => changed(wallDocument(), group, entry, swapped = [], backed = []))) {
+  let swapped = [], backed = [], pickedBefore = [];
+  if (await changeInputScheme(async () => changed(wallDocument(), group, entry, swapped = [], backed = [], pickedBefore = []))) {
+    if (group.corner) {
+      const design = designForEdit();
+      const base = Array.isArray(design.picked_corners) ? design.picked_corners : pickedBefore;
+      design.picked_corners = [...new Set([...base, group.corner])];
+    }
     for (const [wall, key, wallNow, scattering] of backed) {
       const setting = {...zoneSetting(wall, key), backing_wall: structuredClone(wallNow)};
       delete setting.replaced_entry;  // 原牆換了：「之前選上去取代牆面的那一筆」講的是舊那一塊（同 forgetReplacedEntry；Fable 審 M1）
@@ -467,10 +499,23 @@ async function change(group, entry) {
   renderInitialMaterials();
   return true;
 }
+function emptyPlan(fw) {
+  return {
+    front_wall: fw,
+    left: {front_inset_m: 0, back_inset_m: 0},
+    right: {front_inset_m: 0, back_inset_m: 0},
+    ...Object.fromEntries(Object.keys(CORNERS).map(name => [name, {along_end_m: 0, along_side_m: 0}])),
+  };
+}
 // swapped：換掉了哪幾區那一塊（[面, 區]；貼層背後換掉的多帶新那一筆的散射，沒帶是 null），換成功之後拿掉它們「選上去取代
 // 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
-function changed(document, group, entry, swapped = [], backed = []) {
+function changed(document, group, entry, swapped = [], backed = [], pickedBefore = []) {
   if (group.corner) {
+    pickedBefore.push(...Object.keys(document.scene.plan?.corner_materials ?? {}).filter(key => key in CORNERS));
+    if (!document.scene.plan) {
+      const fw = (typeof inputPreview !== "undefined" ? inputPreview?.room_facts?.front_wall : null) ?? frontWall();
+      document.scene.plan = emptyPlan(fw);
+    }
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
@@ -525,7 +570,7 @@ function renderInitialMaterials() {
   if (typeof scheme === "undefined" || !scheme?.scene) return;
   for (const group of groups()) {
     const now = groupNow(group);
-    const button = row(group.name, now.text, now.title);
+    const button = row(group.name, now);
     button.dataset.group = group.key;
     if (picked === group.key) button.dataset.picked = "true";
     button.setAttribute("aria-expanded", String(opened === group.key));
