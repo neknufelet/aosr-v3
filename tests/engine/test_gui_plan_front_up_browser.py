@@ -24,9 +24,19 @@ Box = dict[str, float]
 
 
 def _box(locator: Locator) -> Box:
+    # 先等它看得到（bounding_box 不等看不看得到，元素在、但正被重畫換掉或藏著時直接回 None）。
+    expect(locator).to_be_visible()
     box = locator.bounding_box()
     assert box is not None, f"看不到 {locator}"
     return cast(Box, box)
+
+
+def _opened_drawn(page: Page, name: str) -> None:
+    """開方案，等這次開方案的平面圖檢查回來、畫上去才回來。_opened 在 /api/plan 送出後、回覆前就放行（實測：放行
+    1185 ms、回覆 1213 ms、整張平面圖重畫 1215 ms），之後量的元素會被那一次重畫換掉（雲端 #1730 偶發紅）；
+    wait_settled 等的就是「最新那一次平面圖檢查回來、畫上去」（_input_page_steps.SETTLED）。"""
+    _opened(page, name)
+    wait_settled(page)
 
 
 def _middle(box: Box) -> tuple[float, float]:
@@ -81,7 +91,7 @@ def test_each_front_wall_is_above_the_speakers_and_seat(
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         room = _box(plan.locator(":scope > rect").first)
@@ -112,16 +122,24 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
+        page.evaluate(COUNT_FETCHES)
         _door_on_front_wall(page, "左牆")
         gap = page.locator(".initial-opening").get_by_label("離左")
         gap.fill("3.9")
-        # 改「離左」之後頁面隔一下才送平面圖檢查（/api/plan），回來時整張平面圖重畫、門窗那一層再補上；
-        # wait_settled 在這個請求送出之前就會放行（#1699 時間軸實測：放行在第 9 ms、請求在第 25 ms、重畫在第 66 ms），
-        # 所以按下去時就等這一次的回覆，回覆到了圖才是改過的那一張，再量。
-        with page.expect_response(lambda response: "/api/plan" in response.url):
+        # 改「離左」之後頁面隔一下才搬門（/api/zone-cut），搬好再送平面圖檢查（/api/plan）與預覽（/api/input-preview），
+        # 回來時整張平面圖、門窗平面與立面都重畫；wait_settled 在搬門送出之前就會放行（#1699 時間軸實測：放行 9 ms、
+        # 請求 25 ms、重畫 66 ms）。只等「任一筆」回覆會被加門時晚到的那一筆騙過（唯讀審查兩輪），所以按下去前先記下
+        # 預覽已送幾筆，搬門成功後等到預覽有新的一筆送出、而且送出去的全部回來，再 wait_settled 等平面圖檢查畫完，才量。
+        # 預覽照流水號 previewAsked 丟掉過期的回覆，只套用最新那一次（app.js updateInputPreview）：等流水號往前跑過、
+        # 套用的那一份換了、而且沒有還在路上的預覽，才是這次搬門的預覽套用好了（只看請求回來不夠：回來後還要讀內容、套用）。
+        before = cast(int, page.evaluate("window.__previewBefore = inputPreview; previewAsked"))
+        with page.expect_response(lambda response: "/api/zone-cut" in response.url and response.ok):
             gap.press("Tab")
+        page.wait_for_function("""before => previewAsked > before && inputPreview !== window.__previewBefore
+          && !window.__pending['/api/input-preview']""", arg=before)
         wait_settled(page)
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
@@ -168,7 +186,7 @@ def test_furniture_follows_screen_up_and_resizes_the_grabbed_edge(browser: Brows
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         pick_furniture(page, "table")
         plan = page.locator("#plan-xy")
@@ -243,6 +261,18 @@ RESIZED_DRAWN = """w => new Promise((done, fail) => {
 # 抓著舊節點去捲、去量就會「已經不在頁面上」。先記下輸入之前那一個節點，等「換成另一個節點、而且連續三格動畫都是同一個」才算數；
 # 把手若因回歸而消失，五秒內等不到新節點就失敗，不會一直排下一格動畫。
 BEFORE_NODE = """selector => { window.__beforeNode = document.querySelector(selector); }"""
+# 頁面裡每支 /api/… 送出幾筆、還有幾筆沒回來（包 window.fetch，只數不改）：等「這一次」的回覆用，不會被先前晚到的那一筆騙過。
+COUNT_FETCHES = """() => {
+  if (window.__sent) return;
+  window.__sent = {}; window.__pending = {};
+  const orig = window.fetch;
+  window.fetch = (...args) => {
+    const key = new URL(String(args[0] instanceof Request ? args[0].url : args[0]), location.href).pathname;
+    window.__sent[key] = (window.__sent[key] || 0) + 1;
+    window.__pending[key] = (window.__pending[key] || 0) + 1;
+    return orig(...args).finally(() => { window.__pending[key] -= 1; });
+  };
+}"""
 SETTLED_NODE = """selector => new Promise((done, fail) => {
   const before = window.__beforeNode, deadline = performance.now() + 5000;
   let node = null, stable = 0;
@@ -262,7 +292,7 @@ def test_hidden_drawings_take_no_pointer_meant_for_the_shown_plan(browser: Brows
     _write(tmp_path, listening_document() | {"scheme_id": ROOM})
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         pick_furniture(page, "sofa")
         plan = page.locator("#plan-xy")
@@ -284,7 +314,7 @@ def test_custom_near_front_handle_grows_the_distance_when_dragged_down(browser: 
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         show_setup_tab(page, "mode")
         page.locator("#shortcut-custom").click()
@@ -310,10 +340,11 @@ def test_search_plan_drag_up_decreases_near_front_and_select_redraws(browser: Br
         near.fill("0.6")
         near.press("Tab")
         expect(near).to_have_value("0.6")
+        # 剛改過那一格，圖下一格動畫才重畫：等拖曳點換成重畫後留下來的那一個，再量比例、再拖
+        # （先量的話可能抓到正被清掉的舊房間框，高度讀成 0；唯讀審查）。
+        page.evaluate(SETTLED_NODE, '#ss-plan [data-drag="front-low"]')
         scale = cast(float, room.evaluate("room => room.getBoundingClientRect().height")) / 6
         assert scale >= 125, scale
-        # 剛改過那一格，圖還在重畫：等拖曳點換成重畫後留下來的那一個再拖（重畫會把整張圖的節點換新）。
-        page.evaluate(SETTLED_NODE, '#ss-plan [data-drag="front-low"]')
         handle = plan.locator('[data-drag="front-low"]').first
         expect(handle).to_be_visible()
         _drag(page, handle, -0.2 * scale)
@@ -333,7 +364,7 @@ def test_design_elevation_shows_adjacent_walls_but_floor_has_no_ends(browser: Br
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         in_step(page, "#elevation-wall-y0").click()
         wall = page.locator("#elevation-svg")
@@ -349,7 +380,7 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
     # 不必碰運氣等它自己到點（審查第 7 輪第 6 條：任何一張 plan-drawn 都可能提早放行）。
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440, fake_clock=True) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "opening-wall")
         tabs = page.locator("#opening-walls")
         total = cast(float, tabs.evaluate("""row => {
@@ -389,7 +420,7 @@ def test_cut_corner_labels_are_outside_the_outline_and_front_is_up(browser: Brow
     _write(tmp_path, _with_plan(listening_document(), back_left={"along_end_m": 1.0, "along_side_m": 2.0}))
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, "listen")
+        _opened_drawn(page, "listen")
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         outline = _box(plan.locator("polygon.plan-outline"))
@@ -414,7 +445,7 @@ def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path:
     with _serve(tmp_path) as url, _open(browser, url, fake_clock=True) as watched:
         page = watched.page
         page.on("request", capture)
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         show_view(page, "opening-wall")
         page.locator("#opening-wall-y0").click()
@@ -541,7 +572,7 @@ def test_the_seat_caption_never_covers_a_wall_name(browser: Browser, tmp_path: P
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         page.evaluate("""() => { const svg = document.getElementById('plan-xy');
