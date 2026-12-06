@@ -100,7 +100,13 @@ def test_raw_curve_is_interpolated_and_extended_without_paris_clamp(
     head, marker, tail = source.partition("[absorptive_cloud.default]")
     tail = re.sub(r"(?m)^band_center_hz = .*", f"band_center_hz = {upper['band_center_hz']}", tail, count=1)
     tail = re.sub(r"(?m)^absorption = .*", f"absorption = {upper['absorption']}", tail, count=1)
-    custom.write_text(head + marker + tail)
+    # 驗證連延伸帶一起核：自造檔的 8000 Hz 沒有預設，延伸值就是 4000 Hz 的上界，
+    # 所以把自造檔 8000 Hz 的上界抬到同一個值，載入才合法；斷言與期待值不動。
+    raised = list(bound["absorption"])
+    raised[bound["band_center_hz"].index(8000.0)] = upper["absorption"][-1]
+    before, upper_marker, after = tail.partition("[absorptive_cloud.bounds.upper]")
+    after = re.sub(r"(?m)^absorption = .*", f"absorption = {raised}", after, count=1)
+    custom.write_text(head + marker + before + upper_marker + after)
     monkeypatch.setattr(furniture_scene, "config_path", lambda _name: custom)
     axis = (20.0, 750.0, 1000.0, 16000.0)
     item = ITEMS[-1]

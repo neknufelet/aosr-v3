@@ -400,7 +400,8 @@ function drawFocus() {
   if (!map || !room || !fw) return;
   const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
-  const sx = (u) => map.left + (u - map.u0) * map.scale, sy = (v) => map.base - (v - map.v0) * map.scale;
+  // 房間座標換成畫面座標走平面圖共用的那一套（#1699 前牆朝上：x、y 兩軸會互換，不能各算各的）。
+  const scr = (point) => window.planMap.toScreen(svg, point);
   const group = document.createElementNS(ns, "g");
   group.setAttribute("class", "plan-shape-focus");
   group.setAttribute("data-key", focusedKey);
@@ -408,8 +409,8 @@ function drawFocus() {
   group.setAttribute("pointer-events", "none");
   const addLine = (a, b, width, cls = null, dashed = false) => {
     const line = document.createElementNS(ns, "line");
-    line.setAttribute("x1", sx(a[0])); line.setAttribute("y1", sy(a[1]));
-    line.setAttribute("x2", sx(b[0])); line.setAttribute("y2", sy(b[1]));
+    line.setAttribute("x1", scr(a)[0]); line.setAttribute("y1", scr(a)[1]);
+    line.setAttribute("x2", scr(b)[0]); line.setAttribute("y2", scr(b)[1]);
     line.setAttribute("stroke-width", String(width));
     if (cls) line.setAttribute("class", cls);
     if (dashed) line.setAttribute("stroke-dasharray", `${5 * unit} ${3 * unit}`);
@@ -417,23 +418,23 @@ function drawFocus() {
   };
   const addDot = (pt) => {
     const dot = document.createElementNS(ns, "circle");
-    dot.setAttribute("cx", sx(pt[0])); dot.setAttribute("cy", sy(pt[1]));
+    dot.setAttribute("cx", scr(pt)[0]); dot.setAttribute("cy", scr(pt)[1]);
     dot.setAttribute("r", String(3 * unit));
     group.append(dot);
   };
   const labelPairs = [];
   if (spec.range) {
-    const cx = sx(spec.center[0]), cy = sy(spec.center[1]);
+    const cx = scr(spec.center)[0], cy = scr(spec.center)[1];
     const fontSize = String(16 * unit);
     for (const item of spec.items) {
       if (item.faint) addLine(item.faint[0], item.faint[1], 2 * unit, "faint");
       addLine(item.accent[0], item.accent[1], 3.5 * unit);
       for (const pt of item.accent) addDot(pt);
-      const dx = sx(item.target[0]) - sx(item.origin[0]), dy = sy(item.target[1]) - sy(item.origin[1]);
+      const dx = scr(item.target)[0] - scr(item.origin)[0], dy = scr(item.target)[1] - scr(item.origin)[1];
       const len = Math.hypot(dx, dy);
       const dir = len > 1e-9 ? [dx / len, dy / len] : [1, 0];
-      const midX = (sx(item.accent[0][0]) + sx(item.accent[1][0])) / 2;
-      const midY = (sy(item.accent[0][1]) + sy(item.accent[1][1])) / 2;
+      const midX = (scr(item.accent[0])[0] + scr(item.accent[1])[0]) / 2;
+      const midY = (scr(item.accent[0])[1] + scr(item.accent[1])[1]) / 2;
       let nx = -dir[1], ny = dir[0];
       if (nx * (cx - midX) + ny * (cy - midY) < 0) { nx = -nx; ny = -ny; }
       const verticalSeg = Math.abs(nx) >= Math.abs(ny);
@@ -441,8 +442,8 @@ function drawFocus() {
       const anchor = verticalSeg ? (nx >= 0 ? "start" : "end") : "middle";
       const nodes = item.accent.map((pt, idx) => {
         const text = document.createElementNS(ns, "text");
-        text.setAttribute("x", String(sx(pt[0]) + nx * offset));
-        text.setAttribute("y", String(sy(pt[1]) + ny * offset));
+        text.setAttribute("x", String(scr(pt)[0] + nx * offset));
+        text.setAttribute("y", String(scr(pt)[1] + ny * offset));
         text.setAttribute("font-size", fontSize);
         text.setAttribute("text-anchor", anchor);
         text.setAttribute("dominant-baseline", "central");

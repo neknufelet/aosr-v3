@@ -18,7 +18,7 @@ from tests.engine.test_gui_plan_shape_browser import _open_range, _set_pair
 def _focus_snapshot(page: Page) -> dict[str, object]:
     return cast(dict[str, object], page.evaluate("""() => {
       const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
-      const toM = (x, y) => [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+      const toM = (x, y) => window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
       const lenOf = (line) => {
         const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
         const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
@@ -38,7 +38,7 @@ def _focus_snapshot(page: Page) -> dict[str, object]:
         text: node.textContent,
         size: Number(node.getAttribute('font-size')),
       }));
-      const wallLabel = svg.querySelector('text.plan-wall-label');
+      const wallLabel = svg.querySelector('text.plan-wall-name');
       const wallSize = wallLabel ? Number(wallLabel.getAttribute('font-size')) : null;
       return {
         accent,
