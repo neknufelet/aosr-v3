@@ -573,6 +573,9 @@ def _write_training(job: _Run, sets: TrainingSets, training_sets: Sequence[Mater
     from aosr.gradient.surrogate_files import TRAINING_FILE
 
     document = sets.document(training_sets, holdout_sets, coverage_for(job.materials, job.fixed))
+    # 原牆另外存一份（3a 替-04）：候選的核對配置等於全部原牆時那一組訓練會被剔掉，原牆核對依據不能依附「有沒有進訓練」。
+    document["originals"] = {name: None if (material := sets.originals[key]) is None else material.model_dump(mode="json")
+                             for name, key in zip(sets.names, sets.keys, strict=True)}
     path = job.stage / TRAINING_FILE
     text = json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n"
     if not path.exists():

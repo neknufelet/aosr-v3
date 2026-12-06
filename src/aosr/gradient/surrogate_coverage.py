@@ -680,8 +680,19 @@ def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | N
     匯出的材料，就是那一份原牆（``originals`` 是 :func:`scheme_original_walls`）。
     訓練說明沒有、讀不懂、或沒有全部原牆那一組：回空（不是這條路建的舊替身，不猜，之後的閘門照舊各自核）。"""
     sets = _trained_sets(training)
-    trained = sets.get("original")
+    trained = _recorded_originals(training) or sets.get("original")
     return () if trained is None else _changed(trained, originals, set(trained) | set(originals))
+
+
+def _recorded_originals(training: Path) -> dict[str, object]:
+    """訓練說明另外存的那一份原牆（建模寫的 originals 那一節，3a 替-04：剔留出那一組時原牆核對依據不跟著被刪掉）；
+    沒有、讀不懂或不是字典就回空字典，呼叫端照舊走訓練組那一條。"""
+    try:
+        document = json.loads(training.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    originals = document.get("originals") if isinstance(document, dict) else None
+    return dict(originals) if isinstance(originals, dict) else {}
 
 
 def changed_held_walls(training: Path, held: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
