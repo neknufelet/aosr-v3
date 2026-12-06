@@ -216,8 +216,10 @@ def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
 
 def already_on(current: SurfaceMaterial, entry: LibraryEntry) -> bool:
     """這一區現在就是那一筆放上去的樣子（貼在原牆上的比貼上去的那幾層，其餘比整份材料）。"""
-    if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
-        return isinstance(current, MountedOnWall) and current.layers == entry.layers
+    if isinstance(current, MountedOnWall):
+        # 由寫入端取形狀；用 unknown 排除「跟原牆相同就不貼」的判斷，辨認只看貼層，不看背後原牆。
+        written = zone_material(current, Origin(current.wall, "unknown"), entry, already_here=True).material
+        return isinstance(written, MountedOnWall) and same_build(current.layers, written.layers)
     return current == fixed_surface(entry)
 
 

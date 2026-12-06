@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 from threading import RLock
 from typing import cast
 
 import pytest
+from starlette.testclient import TestClient
 
+from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.material_surfaces import placement
-from aosr.gui.zone_modes import ZoneMaterialBatch, ZoneMaterialHandlers, ZoneBatchError
+from aosr.gui.zone_modes import ZoneMaterialBatch, ZoneMaterialHandlers, ZoneBatchError, already_on
+from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
@@ -19,6 +23,7 @@ from tests.engine._surface_zone_cases import NEW, zone_document
 
 WOOL = "glass_wool_48k_50mm_gap50"
 DEMO = "demo109_measured_pet35_synthetic_b7"
+LEGACY = "vpr_alu2mm_foam85_sample"
 Doc = dict[str, object]
 
 
@@ -44,6 +49,24 @@ def _floor(document: Doc) -> Doc:
     return cast(dict[str, list[Doc]], cast(Doc, document["scene"])[NEW])["floor"][0]
 
 
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    entry = next(row for row in SAMPLE_USER_ENTRIES if row["id"] == LEGACY)
+    (tmp_path / "materials.json").write_text(json.dumps({"schema_version": "aosr.material_library.v1",
+                                                        "materials": [entry]}), encoding="utf-8")
+    return TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+
+def _post(client: TestClient, document: Doc, route: str, wall: str, material_id: str) -> tuple[int, Doc]:
+    choice = {"wall": wall, "zone": "whole_wall", "choice": "fixed", "material_id": material_id}
+    body = {"scheme": document, "changes": [choice]} if route.endswith("/batch") else {"scheme": document, **choice}
+    response = client.post(route, json=body)
+    data = cast(Doc, response.json())
+    if response.status_code == 200 and route.endswith("/batch"):
+        data = cast(list[Doc], data["changes"])[0]
+    return response.status_code, data
+
+
 def test_builtin_wool_is_refused_on_the_floor_but_allowed_on_a_wall(tmp_path: Path) -> None:
     handler = _handler(tmp_path)
     with pytest.raises(ZoneBatchError, match="地板"):
@@ -61,11 +84,48 @@ def test_an_empty_placement_list_still_allows_the_floor(tmp_path: Path, choice: 
     assert cast(Doc, got["material"])["kind"] == "measured_impedance"
 
 
-def test_an_old_floor_already_using_the_same_builtin_material_can_be_reapplied(tmp_path: Path) -> None:
+@pytest.mark.parametrize("route", ["/api/zone-material", "/api/zone-material/batch"])
+@pytest.mark.parametrize("material_id", ["glass_wool_48k_50mm", WOOL, LEGACY])
+def test_an_old_floor_already_using_the_same_builtin_material_can_be_reapplied(
+        client: TestClient, route: str, material_id: str) -> None:
     document = zone_document()
-    _floor(document)["material"] = _wool()
-    got = _batch(_handler(tmp_path), document)
-    assert got["material"] == _wool()
+    status, applied = _post(client, document, route, "x0", material_id)
+    assert status == 200, applied
+    material = cast(Doc, applied["material"])
+    assert material["kind"] == "mounted_on_wall"
+    _floor(document)["material"] = material
+    status, got = _post(client, document, route, "floor", material_id)
+    assert status == 200, got
+    assert got["material"] == material
+
+
+@pytest.mark.parametrize("route", ["/api/zone-material", "/api/zone-material/batch"])
+@pytest.mark.parametrize("current_id", [None, LEGACY])
+def test_a_different_floor_material_still_refuses_a_builtin_wall_preset(
+        client: TestClient, route: str, current_id: str | None) -> None:
+    document = zone_document()
+    if current_id is not None:
+        status, applied = _post(client, document, route, "x0", current_id)
+        assert status == 200, applied
+        _floor(document)["material"] = applied["material"]
+    before = deepcopy(document)
+    status, refused = _post(client, document, route, "floor", "glass_wool_48k_50mm")
+    assert status == 400, refused
+    assert "不能用在地板" in str(refused["error"])
+    assert document == before
+
+
+@pytest.mark.parametrize("material_id", ["glass_wool_48k_50mm", WOOL])
+def test_recognizing_mounted_layers_ignores_flow_source_and_the_original_wall(
+        tmp_path: Path, material_id: str) -> None:
+    applied = _batch(_handler(tmp_path), zone_document(), wall="x0", material_id=material_id)
+    material = cast(Doc, applied["material"])
+    layers = cast(list[Doc], material["layers"])
+    layers[0]["flow_resistivity_source"] = "measured"
+    # 背後恰好也是同層構造，仍只比貼層，不能因寫入端的「跟原牆相同」捷徑而認不出。
+    material["wall"] = _wool() if material_id == WOOL else {"kind": "assembly", "layers": deepcopy(layers), "backing": "rigid"}
+    entry = next(row for row in builtin_entries() if row.id == material_id)
+    assert already_on(MountedOnWall.model_validate(material), entry)
 
 
 def test_builtin_wool_cannot_be_newly_selected_as_a_floor_backing(tmp_path: Path) -> None:
