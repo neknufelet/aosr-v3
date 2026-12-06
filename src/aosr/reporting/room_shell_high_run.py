@@ -99,7 +99,10 @@ def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequenci
             out[name] = (complex(SHELL_HARD_WALL_IMPEDANCE_RATIO * density * c),) * len(frequencies)
             continue
         material = preview_material(_ENTRY.validate_python(document))
-        value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
+        try:
+            value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
+        except ValueError as exc:
+            raise RoomShellHighRefused(f"圖層 {name}：{exc}") from exc
         if value is None:
             raise RoomShellHighRefused(f"圖層 {name}：材料沒有給阻抗")
         out[name] = (complex(value),) * len(frequencies) if isinstance(value, (int, float)) else tuple(value)

@@ -386,16 +386,17 @@ def _high_material_argv(tmp_path: Path) -> list[str]:
     return argv
 
 
-def test_a_value_error_from_the_material_calculation_is_not_shown_as_our_refusal(
+def test_a_value_error_from_the_material_calculation_names_the_layer_like_the_low_run(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     def broken_material(*_args: object, **_kwargs: object) -> None:
-        raise ValueError("English ValueError from the material calculation")
+        raise ValueError("材料算不出阻抗，請檢查構造")
 
     monkeypatch.setattr(room_shell_high_run, "normal_impedance", broken_material)
     code = room_shell_high_run.main(_high_material_argv(tmp_path))
     err = capsys.readouterr().err
     assert code == 1
-    assert err == room_shell_high_run.GENERAL_REFUSAL + "\n", err
+    assert err == "圖層 Panel_吸音棉：材料算不出阻抗，請檢查構造\n", err
+    assert "Traceback" not in err
     assert not (tmp_path / "result.json").exists()
 
 
