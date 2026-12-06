@@ -504,9 +504,12 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     same_as_original = construction is not None and construction.comparison.state == "original" and not catalog_stand_in(material)
     if same_as_original and not isinstance(material, Assembly):
         construction = None
+    # 豁免不含固定阻抗（與型錄表面，上面那一句已經排除）：這兩種看不出多深，有上限的區照擋——材料庫有那一筆就照那一筆判
+    # （5b 5-15 收窄：修前連材料庫有那一筆的固定阻抗也放行；材料庫沒有那一筆時照舊走「比不了」的提醒）。
+    exempt = same_as_original and not isinstance(material, (ConstantImpedance, float))
     # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
     # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
-    if cap is not None and not same_as_original and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
+    if cap is not None and not exempt and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
         loaded = targets()
         if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
