@@ -464,7 +464,7 @@ def test_candidate_preview_uses_its_own_plan_openings_and_server_wall_segments(
           if (!lines.length) return null;
           return lines[1].getAttribute('points').trim().split(/\\s+/).map(pair => {
             const [x, y] = pair.split(',').map(Number);
-            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
           });
         }""")
         assert drawn is not None, "候選門不見了"
@@ -568,7 +568,7 @@ def test_candidate_preview_identifies_openings_by_material_even_when_renamed(tmp
             const lines = g.querySelectorAll('polyline');
             const pts = lines[1].getAttribute('points').trim().split(/\\s+/).map(pair => {
               const [x, y] = pair.split(',').map(Number);
-              return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+              return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
             });
             return {id: g.dataset.planOpening, count: lines.length, x0: pts[0][0], x1: pts[1][0]};
           });
@@ -725,7 +725,7 @@ def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: P
             const lines = g.querySelectorAll('polyline');
             const pts = lines[0].getAttribute('points').trim().split(/\\s+/).map(pair => {
               const [x, y] = pair.split(',').map(Number);
-              return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+              return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
             });
             return {id: g.dataset.planOpening, count: lines.length, x0: pts[0][0], x1: pts[1][0]};
           });

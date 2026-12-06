@@ -210,8 +210,16 @@ def refit_walls(project: Scheme, original: Scheme, *, plan_searched: bool) -> tu
         short += cut_short
     if short == 0.0 and project.scene.plan is not None:
         before = {key: cut for key, (cut, _) in _cut_by_plan(original).items()} if original.scene.plan is not None else {}
-        extra = ((cut - before.get(key, 0.0), width) for key, (cut, width) in _cut_by_plan(project).items())
-        short = sum(more for more, width in extra if more > _CUT_TOLERANCE * width)
+        full_width = _full_width_zone_ids(original)
+        extra: list[float] = []
+        for key, (cut, width) in _cut_by_plan(project).items():
+            # 整面寬的使用者分區跟著平面牆一起縮，不算門窗放不下；只佔一段的分區照舊算。
+            if key in full_width:
+                continue
+            more = cut - before.get(key, 0.0)
+            if more > _CUT_TOLERANCE * width:
+                extra.append(more)
+        short = sum(extra)
     if short == 0.0 and plan_searched and project.scene.plan is None:
         zero = _zero_plan_with_corners(original)
         if zero is not None:
@@ -253,6 +261,26 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
 
 # 三角化面積加總的捨入（相對門窗寬）：比原房多裁不到這個比例的當沒有多裁。
 _CUT_TOLERANCE = 1e-9
+
+
+def _full_width_zone_ids(project: Scheme) -> set[tuple[str, str]]:
+    """整面寬的使用者分區（不是補滿的那幾區）：腰板、上段這種貼滿整面牆的分區。
+
+    這幾區不是門窗：平面內縮比原房深時，它們被裁掉的寬度跟著變多不算放不下（跟著平面牆一起縮）。
+    只佔一段的分區照舊算放不下。分區本身不動，牆面身分（門窗大小那一格）也不變。
+    判定看的是原方案（使用者原來那一間）：原房只佔一段的分區，候選外框縮到剛好等於它時不算整面寬。
+    """
+    room = project.scene.room_m
+    found: set[tuple[str, str]] = set()
+    for wall, cells in (project.scene.surface_zones_by_wall or {}).items():
+        if wall not in _STANDING:
+            continue
+        width = wall_size_m(room, wall)[0]
+        for zone in cells:
+            if isinstance(zone, RectangleZone) and not is_fill_id(zone.id) \
+                    and zone.u_m[0] <= SNAP_M and zone.u_m[1] >= width - SNAP_M:
+                found.add((wall, zone.id))
+    return found
 
 
 CORNER_ZH: dict[str, str] = {
@@ -354,14 +382,16 @@ def _refit_plan(project: Scheme, original: Scheme, *, rewrite_corners: bool) -> 
         return project, 0.0
     zones = scene.surface_zones_by_wall or {}
     already_cut = _already_cut_walls(original)
+    full_width = _full_width_zone_ids(original)
     plan_changed: dict[str, tuple[RectangleZone, ...]] = {}
     short = 0.0
     for wall, (low, high) in spans.items():
         rectangles = [zone for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone)]
         openings = [zone for zone in rectangles if not is_fill_id(zone.id)]
-        if not openings or wall in already_cut:
-            # 原房本來就有分區超出剩下的直牆（被平面裁掉一截、或整面寬的腰板）：這面不挪，
+        if not openings or wall in already_cut or any((wall, zone.id) in full_width for zone in openings):
+            # 原房本來就有分區超出剩下的直牆（被平面裁掉一截）：這面不挪，
             # 交給 _cut_by_plan 只算比原房多裁的（逐塊審主線第六步 Astra 6b-02）。
+            # 整面寬的分區（腰板、上段）跟著平面牆一起縮，不當成固定尺寸的門窗去塞剩下的直牆。
             continue
         us = [zone.u_m for zone in openings]
         missing = _fit_between(us, [zone.v_m for zone in openings], low, high)

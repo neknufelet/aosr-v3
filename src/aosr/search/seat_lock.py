@@ -28,13 +28,14 @@ def _geometric_problems(project: Scheme, settings: LayoutSettings, margin: float
             f"座位鎖定時前牆要是原方案面向的 {expected}；設定寫 {settings.front_wall}"))
     wall = Wall.from_name(settings.front_wall)
     axis = wall.axis()
-    half = project.scene.room_m.length(1 - axis) / 2.0
+    # 中軸跟擺位同一支算法：有平面時用前牆實際那一段的中點，不是外框橫幅一半。
+    center = layout.axis_center(project, settings)
     across = p[1 - axis]
     offset = settings.axis_offset_m
-    if wall_ok and abs(half + offset - across) > margin:
+    if wall_ok and abs(center - across) > margin:
         label = "y" if axis == 0 else "x"
         problems.append(SchemeProblem("settings.layout.axis_offset_m",
-            f"座位鎖定時中軸要通過主位：主位{label} {across!r} m，推出偏移 {across - half!r} m；設定寫 {offset!r} m"))
+            f"座位鎖定時中軸要通過主位：主位{label} {across!r} m，推出偏移 {across - (center - offset)!r} m；設定寫 {offset!r} m"))
     # 耳高與「不准寫聆聽距離範圍」跟前牆無關，牆錯也照報。
     if settings.ear_height_m != p[2]:
         problems.append(SchemeProblem("settings.layout.ear_height_m",

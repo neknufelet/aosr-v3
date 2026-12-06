@@ -20,10 +20,12 @@ from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
 from aosr.search.report_calibration import CATEGORY_LABELS
 from aosr.scoring.ranking_models import CandidateStatus
 from aosr.scoring.recommendation import ReviewStatus
-from aosr.search.ledger import Ledger
+from aosr.search.ledger import Ledger, header_for as search_header_for
 from aosr.search.refine import RefineLedger, RefineRow, refine_order
+from aosr.search.refine_run import header_for as refine_header_for
 from aosr.search.run import SearchStatus
 from aosr.search.sampler import RankingZone
+from aosr.search.seat_lock import front_wall_of
 from aosr.search.standards_check import NOTICE, StandardsChecklist, _render_actual, check_placement_standards
 from aosr.search.store import FROZEN, SearchStore
 
@@ -50,7 +52,11 @@ class PlacementReport(BaseModel):
 
 
 def read_refinement_rows(store: SearchStore) -> tuple[RefineRow, ...]:
-    return RefineLedger.read(store.refine_ledger_path)[1] if store.refine_ledger_path.exists() else ()
+    """表頭不是這一場的細算帳不交回列：所有依帳本選冠軍的段落都拿不到別場的列（名次段自己另印一句白話）。"""
+    if not store.refine_ledger_path.exists():
+        return ()
+    header, rows = RefineLedger.read(store.refine_ledger_path)
+    return rows if header == refine_header_for(store) else ()
 
 
 def scored_refinements(rows: tuple[RefineRow, ...]) -> tuple[RefineRow, ...]:
@@ -116,6 +122,14 @@ def _rank_line(number: int | None, search_ranks: dict[int, int], refined: tuple[
 def rank_lines(store: SearchStore, status: SearchStatus, rows: tuple[RefineRow, ...],
                registry: QualityTargets, run_date: date, read: ResultReader, *, same_settings: bool) -> tuple[str, ...]:
     """只點名搜尋第一名、細算第一名與原方案；帳本有分數才給名次。"""
+    # 表頭不是這一場的帳本不給名次：比法照交接敏感度那一段（逐格比表頭），別場的帳放進來只印一句白話。
+    foreign: list[str] = []
+    if store.ledger_path.exists() and Ledger.read(store.ledger_path)[0] != search_header_for(store):
+        foreign.append("搜尋帳不是這一場的，不給名次。")
+    if store.refine_ledger_path.exists() and RefineLedger.read(store.refine_ledger_path)[0] != refine_header_for(store):
+        foreign.append("細算帳不是這一場的，不給名次。")
+    if foreign:
+        return tuple(foreign)
     search_rows = Ledger.read(store.ledger_path)[1] if store.ledger_path.exists() else ()
     order = refine_order(search_rows)
     search_ranks = {number: rank for rank, number in enumerate(order, start=1)}
@@ -163,24 +177,26 @@ def placement_report(store: SearchStore, status: SearchStatus, rows: tuple[Refin
     best = read(result_path(number)) if refined or number is not None else None
     standards = load_placement_standards(config_path("placement_standards.toml"))
     boundary = load_precision_contracts(contracts_path)["placement_standard_boundary"].value
-    def checklist(result: SchemeResult | None, missing: str) -> tuple[StandardsChecklist | None, str]:
+    def checklist(result: SchemeResult | None, missing: str,
+                  front_wall: str) -> tuple[StandardsChecklist | None, str]:
         """讀不回或幾何算不出來的那一邊照實寫原因，另一邊與其他段照印。"""
         if result is None:
             return None, missing
         # 只有方案帶有效平面才讀界線，而且放在 try 外：設定檔壞掉的錯直接冒出來，不被當成幾何算不出來。
         limits = plan_limits() if plan_room(result.scheme.scene) else None
         try:
-            return check_placement_standards(result.scheme, store.settings.layout.front_wall, standards,
+            return check_placement_standards(result.scheme, front_wall, standards,
                                              boundary_rel=boundary, plan_limits=limits), ""
         except ValueError as error:
             return None, f"幾何算不出來，沒檢查：{error}"
 
-    original_table, original_note = checklist(original, "結果檔讀不回，沒檢查")
+    # 換牆搜尋時原方案朝向的是它自己那面牆：側牆與後牆照原方案算，不跟著搜尋設定的前牆走。
+    original_table, original_note = checklist(original, "結果檔讀不回，沒檢查", front_wall_of(store.project))
     if excluded:
         # 「，不列」是主對話施工單（#559 第七支第二步第 4 條）的字，不是決策紙原文。
         original_note = BASELINE_BLOCKED_TEXT + "，不列"
     best_missing = "結果檔讀不回，沒檢查" if refined or number is not None else "沒有第一名，沒檢查"
-    best_table, best_note = checklist(best, best_missing)
+    best_table, best_note = checklist(best, best_missing, store.settings.layout.front_wall)
     return PlacementReport(best_label=label, best=best_table, original=original_table, clauses=standards.entries,
                            original_excluded=excluded,
                            best_note=best_note or "結果檔讀不回，沒檢查",

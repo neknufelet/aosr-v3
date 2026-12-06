@@ -3,8 +3,10 @@
 三塊：早期反射（每條路徑的到達時間、大小、牆上的反射點，兩支喇叭、每一個座位）、聽位能量（每個座位逐頻的
 總能量、直達加早期、晚期）、低頻聲壓場（:mod:`aosr.reporting.run_views_field` 在同一次有限元素求解裡取的）。
 
-只給人看，不進任何分數：反射時間窗 :data:`REFLECTION_WINDOW_MS` 是結果頁畫圖用的，評分那一把 15 ms 照舊住在
-``perceptual.toml``；這一支不在物理身分的閉包裡（``physics_stage`` 不載入它），改它不會讓已存結果要重算。
+只給人看，不進任何分數：反射時間窗 :data:`REFLECTION_WINDOW_MS` 是結果頁畫圖用的，評分那一把住在品質登記簿
+``quality_targets.toml`` 的 ``reflections_and_echo.window_upper_ms``（#1468 起兩邊都是 20 ms，考卷
+``tests/engine/test_early_window_twenty_ms.py`` 綁兩邊同值）；這一支不在物理身分的閉包裡（``physics_stage`` 不載入它），
+改它不會讓已存結果要重算。
 """
 from __future__ import annotations
 

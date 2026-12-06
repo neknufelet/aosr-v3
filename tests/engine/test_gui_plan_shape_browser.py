@@ -290,7 +290,7 @@ _OUTLINE_METRES = """() => {
   const poly = svg.querySelector('polygon.plan-outline');
   return poly ? poly.getAttribute('points').trim().split(/\\s+/).map(pair => {
     const [x, y] = pair.split(',').map(Number);
-    return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+    return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
   }) : [];
 }"""
 
@@ -316,7 +316,7 @@ def test_typing_redraws_the_plan_outline_after_half_a_second_without_blur(tmp_pa
           if (!m || !poly) return false;
           const pts = poly.getAttribute('points').trim().split(/\\s+/).map(pair => {
             const [x, y] = pair.split(',').map(Number);
-            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
           });
           return pts.some(([x, y]) => Math.abs(x) < 1e-3 && Math.abs(y - 0.4) < 1e-3);
         }""", timeout=2500)
@@ -416,7 +416,7 @@ def test_side_wall_door_follows_the_inset_wall_on_the_plan(tmp_path: Path, brows
           if (!poly || !m) return false;
           return poly.getAttribute('points').trim().split(/\\s+/).some(pair => {
             const [x, y] = pair.split(',').map(Number);
-            const u = (x - m.left) / m.scale + m.u0, v = (m.base - y) / m.scale + m.v0;
+            const [u, v] = window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
             return Math.abs(u) < 1e-3 && Math.abs(v - 0.6) < 1e-3;
           });
         }""")
@@ -424,7 +424,7 @@ def test_side_wall_door_follows_the_inset_wall_on_the_plan(tmp_path: Path, brows
           const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
           const back = (text) => text.trim().split(/\\s+/).map(pair => {
             const [x, y] = pair.split(',').map(Number);
-            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
           });
           const lines = svg.querySelectorAll('g[data-plan-opening][data-wall="y0"] polyline');
           const item = initialOpenings.items('y0')[0];
@@ -450,21 +450,22 @@ def test_side_wall_door_follows_the_inset_wall_on_the_plan(tmp_path: Path, brows
 
 
 def test_plan_shows_all_four_wall_labels_matching_front_wall(tmp_path: Path, browser: Browser) -> None:
-    """⑤ 圖上標牆名：平面圖標「前牆」「後牆」「左側牆」「右側牆」，側面與放大圖不標。"""
+    """⑤ 圖上標牆名：平面圖標「前牆」「後牆」「左牆」「右牆」（跟「牆面」分頁同一套字，#1699 起由伺服器的 wall_names 給），
+    側面與放大圖不標。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
         show_setup_tab(page, "room")
         show_view(page, "plan-xy")
-        labels = page.locator("#plan-xy text.plan-wall-label")
+        labels = page.locator("#plan-xy text.plan-wall-name")
         expect(labels).to_have_count(4)
         by_wall = page.evaluate("""() => Object.fromEntries(
-          [...document.querySelectorAll('#plan-xy text.plan-wall-label')]
+          [...document.querySelectorAll('#plan-xy text.plan-wall-name')]
             .map(node => [node.dataset.wall, node.textContent]))""")
-        assert by_wall == {"x0": "前牆", "xL": "後牆", "y0": "左側牆", "yL": "右側牆"}
-        expect(page.locator("#plan-xz text.plan-wall-label")).to_have_count(0)
-        expect(page.locator("#zoom-xy text.plan-wall-label")).to_have_count(0)
+        assert by_wall == {"x0": "前牆", "xL": "後牆", "y0": "左牆", "yL": "右牆"}
+        expect(page.locator("#plan-xz text.plan-wall-name")).to_have_count(0)
+        expect(page.locator("#zoom-xy text.plan-wall-name")).to_have_count(0)
         _assert_quiet(watched)
 
 
@@ -490,7 +491,7 @@ def test_focusing_a_plan_row_highlights_its_segment_in_accent_orange(tmp_path: P
         expect(lines).to_have_count(2)
         info = page.evaluate("""() => {
           const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
-          const toM = (x, y) => [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+          const toM = (x, y) => window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
           const probe = document.createElement('span');
           probe.style.color = 'var(--acc)';
           document.body.append(probe);
@@ -639,40 +640,55 @@ def test_typing_sequentially_in_max_does_not_clobber_min(tmp_path: Path, browser
         _assert_quiet(watched)
 
 
-def test_wall_labels_only_appear_in_step_01(tmp_path: Path, browser: Browser) -> None:
-    """審查第 5 條：牆名只在 01 標、用方案平面或表單記的 front_wall；03、04、比較頁不標。"""
+def test_wall_labels_follow_the_plans_own_front_wall_on_every_top_view(tmp_path: Path, browser: Browser) -> None:
+    """審查第 5 條（#1701）原本只准 01 標牆名，因為那時前牆是頁面自己猜的、在別頁可能猜錯。#1699 起每張俯視圖都由
+    伺服器給 front_wall 轉成前牆朝上、牆名也由伺服器給（wall_names），所以 03、04 與比較頁共用的 drawPlan 一樣標，
+    前牆一律在最上面；側面與放大圖照樣不標。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
         show_view(page, "plan-xy")
-        expect(page.locator("#plan-xy text.plan-wall-label")).to_have_count(4)
+        expect(page.locator("#plan-xy text.plan-wall-name")).to_have_count(4)
 
-        # 切到 03 或 04 重畫平面圖：不標牆名。
+        # 前牆那一個字在房間框上面、後牆在下面：照這一張圖自己的 front_wall（不是頁面另外猜的）。
+        layout = """(svgId) => {
+          const svg = document.getElementById(svgId), plan = shownPlan, front = plan.front_wall;
+          const back = {x0: 'xL', xL: 'x0', y0: 'yL', yL: 'y0'}[front];
+          const room = svg.querySelector(':scope > rect').getBoundingClientRect();
+          const at = wall => svg.querySelector(`text.plan-wall-name[data-wall="${wall}"]`)?.getBoundingClientRect();
+          const top = at(front), bottom = at(back);
+          return {count: svg.querySelectorAll('text.plan-wall-name').length,
+                  // 兩套標籤不准同時出現：新舊兩種 class 加起來也只能 4 個。
+                  allLabels: svg.querySelectorAll('text.plan-wall-name, text.plan-wall-label').length,
+                  frontAbove: !!top && top.y + top.height <= room.y + 1,
+                  backBelow: !!bottom && bottom.y >= room.y + room.height - 1};
+        }"""
         for step in ("03", "04"):
-            count = page.evaluate("""(step) => {
+            result = page.evaluate("""([step, layout]) => {
               document.body.dataset.step = step;
               drawShownPlan();
-              return document.querySelectorAll('#plan-xy text.plan-wall-label').length;
-            }""", step)
-            assert count == 0, f"step {step} 不應標牆名"
+              return eval(layout)('plan-xy');
+            }""", [step, layout])
+            assert result == {"count": 4, "allLabels": 4, "frontAbove": True, "backBelow": True}, (step, result)
+        page.evaluate("document.body.dataset.step = '01'; drawShownPlan();")
 
-        # 結果頁／比較頁用的共用 drawPlan（不在 [data-people=faint] 內）：不標牆名。
-        other_count = page.evaluate("""() => {
-          document.body.dataset.step = '01';
+        # 結果頁／比較頁用的共用 drawPlan（不在 [data-people=faint] 內）：一樣標、前牆在上；側面圖不標。
+        other = page.evaluate("""(layout) => {
           const wrap = document.createElement('div');
           wrap.innerHTML = '<svg id="cmp-xy"></svg><svg id="cmp-xz"></svg><div id="cmp-d"></div><ul id="cmp-l"></ul>';
           document.body.append(wrap);
           try {
             drawPlan(shownPlan, {planXY: 'cmp-xy', planXZ: 'cmp-xz', detail: wrap.querySelector('#cmp-d'), legend: wrap.querySelector('#cmp-l')});
-            return wrap.querySelectorAll('#cmp-xy text.plan-wall-label').length;
+            return {top: eval(layout)('cmp-xy'), side: wrap.querySelectorAll('#cmp-xz text.plan-wall-name').length};
           } finally {
             wrap.remove();
           }
-        }""")
-        assert other_count == 0
+        }""", layout)
+        assert other == {"top": {"count": 4, "allLabels": 4, "frontAbove": True, "backBelow": True}, "side": 0}
+        expect(page.locator("#plan-xz text.plan-wall-name")).to_have_count(0)
+        expect(page.locator("#zoom-xy text.plan-wall-name")).to_have_count(0)
         _assert_quiet(watched)
-
 
 def _hold_formal_back_side(page: Page, back_side: float) -> list[Route]:
     held: list[Route] = []
@@ -705,6 +721,9 @@ def test_live_preview_clones_without_collect_and_drops_late_formal_preview(tmp_p
         _set_pair(page, "front-end", "0.6", "0.6")
         _set_pair(page, "front-side", "0.6", "0.6")
         page.wait_for_function("scheme.scene.plan?.front_left?.along_side_m === 0.6")
+        # 前面兩格改定之後每秒那一次自動存檔也會呼叫 collect()（正當的）：等它存完再開始數，只數暫時預覽
+        # （雲端慢機器上那一次自動存檔晚到、落在打字那一段，被算成暫時預覽：#1701 雲端 shard-e）。
+        page.wait_for_function("!formHasEdits() && !autosaving")
 
         # (a) 偷改 save-id 輸入格的值（不觸發 change）並監看 collect() 呼叫次數：暫時預覽不准呼叫 collect() 也不准改 scheme.scheme_id。
         page.evaluate("""() => {
@@ -746,7 +765,8 @@ def test_live_preview_clones_without_collect_and_drops_late_formal_preview(tmp_p
         ):
             sf.press_sequentially("0.9")
         # 前角沿前牆 0.6、側牆前端內縮 0.9 → 前牆起點在 x = 0, y = 0.9 + 0.6 = 1.5（未內縮是 0.6）。
-        assert any(abs(x) < 1e-3 and abs(y - 1.5) < 1e-3 for x, y in page.evaluate(_OUTLINE_METRES))
+        # 回覆到了之後還要畫：慢機器上等它畫好再量（CPU 放慢 8 倍時立刻量會讀到還沒換的外框）。
+        page.wait_for_function(f"({_OUTLINE_METRES})().some(([x, y]) => Math.abs(x) < 1e-3 && Math.abs(y - 1.5) < 1e-3)")
 
         # 放行所有早發的正式預覽：晚到不准把 1.5（side_front=0.9）蓋回 0.6（side_front=0.0）。
         for route in list(formal_held):
@@ -793,7 +813,7 @@ def test_short_corner_under_min_wall_draws_inset_side_door_on_true_wall(tmp_path
           if (!lines.length) return null;
           return lines[1].getAttribute('points').trim().split(/\\s+/).map(pair => {
             const [x, y] = pair.split(',').map(Number);
-            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            return window.planMap.toRoom(document.getElementById('plan-xy'), [x, y]);
           });
         }""")
         assert drawn is not None, "內縮側牆上的門不見了"
