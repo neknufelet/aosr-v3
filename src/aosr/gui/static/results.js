@@ -321,6 +321,19 @@ function rerunStarted(target, data) {
   link.href = "/";
   target.replaceChildren(`已開始重算${wait}。\n計算進度和算好的新結果都在方案輸入頁看（新結果會列在「結果清單」）；這一頁不會自己換成新結果。`, link);
 }
+// 「回 01 改方案」按下去先問伺服器：現在存著的同名方案還是不是算這份結果的那一版（另一個分頁可能封存後另建了同名）。
+// 不是就先說清楚、留在這一頁，再按一次才去；問不到就照常去（審查 4a 21）。
+let backNoted = false;
+async function backToInput(event) {
+  if (backNoted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const target = event.currentTarget.href;
+  const data = await fetch(`/api/results/${resultId}/scheme-note`).then((response) => response.json()).catch(() => ({}));
+  if (!data.back_note) { location.href = target; return; }
+  backNoted = true;
+  $("back-note").hidden = false; $("back-note").textContent = data.back_note;
+}
+window.addEventListener("DOMContentLoaded", () => $("back-to-input").addEventListener("click", backToInput));
 function showRejection(response, data) {
   if (data.server_notice) {
     $("server-notice").hidden = false;
@@ -338,17 +351,37 @@ function showRejection(response, data) {
   $("rerun").hidden = response.status !== 409 || !!data.server_notice || !data.rerun_url;
   if (!$("rerun").hidden) $("rerun").onclick = () => rerun(data.rerun_url, "rerun-state", $("rerun"));
 }
+// 計算行程已經不在（伺服器判的），或等滿上限還沒等到：不說「讀取失敗」，說這次計算的狀態不明、講原因，
+// 給回 01 打開這個方案的連結（那裡看得到還在算的那一筆、停得掉，或再算一次）；方案名從現成的計算紀錄拿，拿不到就只回 01（審查 4a 19）。
+// 失敗或被停掉而沒寫出結果（審查 4a 19 補）走同一條路，只換標題；代號與離開碼不上畫面。
+async function showUnknown(reason, next, title = "這次計算的狀態不明") {
+  $("run-notice").hidden = true;
+  $("rejection").hidden = false;
+  $("rejection-title").textContent = title;
+  $("reject-reason").textContent = reason;
+  $("reject-next").hidden = false;
+  $("reject-restart").textContent = next;
+  const run = await fetch(`/api/runs/${resultId}`).then((response) => response.json()).catch(() => ({}));
+  if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
+}
 async function load() {
   let response, data;
   try {
-    response = await fetch(`/api/results/${resultId}`);
+    response = await fetch(`/api/results/${resultId}`).catch((error) => { throw Object.assign(error, {offline: true}); });
     data = await response.json();
   } finally { $("loading").hidden = true; }
   // 一般計算還在跑、結果檔還沒寫出來：只說還在算，隔幾秒再讀，寫出來就照常畫（不是讀取失敗）。
   const waiting = !response.ok && data.waiting_text && Date.now() - waitingSince < WAITING_LIMIT_MS;
   $("run-notice").hidden = !(waiting || data.run_notice);
   $("run-notice").textContent = waiting ? data.waiting_text : (data.run_notice || "");
-  if (waiting) { window.setTimeout(() => load().catch(showLoadError), WAITING_POLL_MS); return; }
+  if (waiting) { window.setTimeout(pollWhileWaiting, WAITING_POLL_MS); return; }
+  if (!response.ok && data.waiting_text) {
+    showUnknown("等了超過一小時還沒有結果；伺服器那邊還記著「計算中」", "回 01 看這次計算");
+    return;
+  }
+  if (!response.ok && data.run_unknown) { showUnknown(data.error, "回 01 再算一次"); return; }
+  if (!response.ok && data.run_failed) { showUnknown(data.error, "回 01 再算一次", "計算失敗"); return; }
+  if (!response.ok && data.run_stopped) { showUnknown(data.error, "回 01 再算一次", "計算被停掉了"); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   view = data; $("content").hidden = false;
@@ -378,10 +411,34 @@ async function load() {
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
+  if (data.run_status === "running") window.setTimeout(followRun, WAITING_POLL_MS);
+}
+// 結果檔寫出來了、計算紀錄卻還是「計算中」：畫完之後照樣隔幾秒問一次，不是計算中了就整頁重讀一次、畫最後那一份；
+// 一時連不上就下一次再問（審查 4a 20）。不重跑 load()：它會再掛一次模態與分區的輪詢。
+async function followRun() {
+  const response = await fetch(`/api/results/${resultId}`).catch(() => null);
+  const data = response && await response.json().catch(() => null);
+  if (!data || (response.ok && data.run_status === "running")) { window.setTimeout(followRun, WAITING_POLL_MS); return; }
+  location.reload();
 }
 function showLoadError(error) {
   $("loading").hidden = true;
   $("run-notice").hidden = true;
   $("rejection").hidden = false; $("reject-reason").textContent = String(error);
+}
+// 等算完的途中一次讀不到、而且是根本連不上（網路瞬斷、休眠喚醒）：說一句連不上、隔幾秒照樣再讀，不當成讀取失敗
+// （另一家審查 新-03）；伺服器有回、但回的讀不懂，照舊算讀取失敗。第一次開頁就連不上也照舊算讀取失敗。
+function pollWhileWaiting() {
+  load().catch((error) => {
+    if (!error.offline) { showLoadError(error); return; }
+    // 斷線重試也共用同一個上限：等滿一小時還連不上就說狀態不明、給回 01 的路，不再每三秒重試（審查 4a 19）。
+    if (Date.now() - waitingSince >= WAITING_LIMIT_MS) {
+      showUnknown("等滿一小時了，這段時間一直連不上網頁伺服器", "回 01 看這次計算");
+      return;
+    }
+    $("run-notice").hidden = false;
+    $("run-notice").textContent = "暫時連不上網頁伺服器，過幾秒會再讀";
+    window.setTimeout(pollWhileWaiting, WAITING_POLL_MS);
+  });
 }
 window.addEventListener("DOMContentLoaded", () => load().catch(showLoadError));

@@ -323,29 +323,37 @@ function technical(lines, title = "技術細節") {
   for (const line of lines) details.append(node("p", line));
   return details;
 }
+// A、B 兩邊的結果各記一句、技術細節各掛各的，晚回的那一邊不蓋掉另一邊（審查 4a 25）；兩邊都有字時句首標是哪一邊。
+const rerunLines = {};
+function rerunSay(side, text) {
+  rerunLines[side] = text;
+  const sides = Object.keys(rerunLines).filter((key) => rerunLines[key]);
+  $("rerun-state").textContent = sides.map((key) =>
+    (sides.length > 1 ? `${key.toUpperCase()}：` : "") + rerunLines[key]).join("\n");
+}
 // 按下重算：送出期間與開始之後按鈕停用（不會重複開好幾份）；不印計算代號，告訴老闆算完去哪裡找。
 // 方案過不了現在的檢查時，逐條印伺服器寫好的白話（表單上的中文欄名加說明，同一句只一條），一條一行
 // （#rerun-state 在共用樣式照換行排）。
-async function rerun(url, button) {
+async function rerun(url, button, side) {
   button.disabled = true;
-  $("rerun-detail").replaceChildren();
+  for (const old of $("rerun-detail").querySelectorAll(`[data-side="${side}"]`)) old.remove();
   let response;
   try {
     response = await fetch(url, {method: "POST",
       headers: {"Content-Type": "application/json"}, body: "{}"});
   } catch (error) {
     button.disabled = false;
-    $("rerun-state").textContent = "重算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次";
+    rerunSay(side, "重算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次");
     return;
   }
   const data = await response.json().catch(() => ({}));
   button.disabled = response.ok;
-  $("rerun-state").textContent = response.ok ?
-    "已開始重算。算完後回方案輸入頁，打開頂條「算過的結果與比較」，勾新算好的那一筆再比較" : rerunProblem(response, data);
+  rerunSay(side, response.ok ?
+    "已開始重算。算完後回方案輸入頁，打開頂條「算過的結果與比較」，勾新算好的那一筆再比較" : rerunProblem(response, data, side));
 }
 // 重算沒開始的原因：伺服器寫好的中文照印；結果檔不見了（404，伺服器只回計算代號）寫一句白話；
 // 讀檔、解析出錯的英文原文收進技術細節。
-function rerunProblem(response, data) {
+function rerunProblem(response, data, side) {
   const problems = (data.problems || []).map((item) => item.text);
   if (problems.length) {
     return `這份結果的方案過不了現在的檢查；請在方案輸入頁打開這個方案、改好下面幾項，另存新名字再算：\n${
@@ -354,12 +362,14 @@ function rerunProblem(response, data) {
   if (response.status === 404) return "重算沒有開始：這份結果檔找不到（可能已被移走），請回方案輸入頁的結果清單重新選";
   if (!data.error) return `重算沒有開始：網頁伺服器回應 ${response.status}`;
   if (/^[一-鿿]/.test(data.error)) return `重算沒有開始：${data.error}`;
-  $("rerun-detail").append(technical([data.error], "重算的技術細節"));
+  const details = technical([data.error], "重算的技術細節");
+  details.dataset.side = side;
+  $("rerun-detail").append(details);
   return "重算沒有開始：這份結果檔讀不了（原文在下面「重算的技術細節」）";
 }
 function rerunButton(side, url) {
   const button = node("button", `用現在的程式重算 ${side.toUpperCase()} 這一份`);
-  button.onclick = () => rerun(url, button);
+  button.onclick = () => rerun(url, button, side);
   $("rerun-holder").append(button);
 }
 // 兩份不能直接比的原因：伺服器給的原句（比較層的拒收理由，含雜湊、英文欄名與「第 1 份、第 2 份」）

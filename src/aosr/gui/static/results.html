@@ -24,8 +24,9 @@
     <p id="server-notice" class="notice" hidden></p><p id="run-notice" class="notice" hidden></p>
     <p id="loading">正在讀取並核對結果（讀回時用存下的資料重評一次，確認分數沒被改過）…</p>
     <section id="rejection" hidden><h2 id="rejection-title">結果讀取失敗</h2><p id="reject-reason"></p>
+      <p id="reject-next" hidden><a id="reject-restart" href="/"></a></p>
       <details id="reject-detail" hidden><summary>技術細節</summary><p id="reject-technical"></p></details>
-      <button id="rerun">用現在的程式重算</button><p id="rerun-state"></p></section>
+      <button id="rerun" hidden>用現在的程式重算</button><p id="rerun-state"></p></section>
     <div id="content" hidden>
       <div id="standing-box" class="rs-standing" hidden><p id="fingerprint-status" aria-live="polite"></p>
         <button id="fingerprint-rerun" hidden>用現在的程式重算</button><p id="fingerprint-rerun-state"></p></div>
@@ -57,6 +58,7 @@
         <section id="result-first" class="rs-first" aria-label="結果第一層">
           <p class="rs-overview"><span id="result-overview"></span>
             <span class="rs-go"><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></span></p>
+          <p id="back-note" class="notice" aria-live="polite" hidden></p>
           <div class="rs-headrow"><h2 id="result-headline"></h2><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
           <div id="result-tabs" class="rs-seg-tabs" role="tablist" aria-label="右欄看哪一項"><span class="seg">
             <button type="button" role="tab" data-tab="overview">總覽</button>
