@@ -97,18 +97,23 @@ def _preview(room: RoomShell, names: list[str], view: tuple[float, float, float]
     return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles], view=view)
 
 
+# 檔案宣告的長度單位換算成公尺的倍率（Rhino 的單位名）；認不出來就留空，單位不對由匯入檢查去講。
+_UNIT_TO_M = {"m": 1.0, "Meters": 1.0, "Millimeters": 0.001, "Centimeters": 0.01, "Decimeters": 0.1, "Kilometers": 1000.0,
+              "Microns": 1e-6, "Inches": 0.0254, "Feet": 0.3048, "Yards": 0.9144, "Miles": 1609.344}
+
+
 def _shown_area(area_m2: float) -> float | None:
     """面積欄給頁面的數字：算不出來（頂點有 NaN）就留空。修前照樣把 nan 放進回覆，整頁轉不成 JSON、只回一句英文，
     匯入檢查原本點名圖層的那句話也跟著丟掉（逐塊審主線第五步 Astra 5-15）。"""
     return round(area_m2, 2) if bool(np.isfinite(area_m2)) else None
 
 
-def _size_m(room: RoomShell) -> list[float] | None:
-    """外殼的外框長寬高（公尺，兩位）：01 圖底下那一行照它寫（老闆 12-05：長寬高照模型）。"""
+def _size_m(room: RoomShell, scale: float) -> list[float] | None:
+    """外殼的外框長寬高（公尺，兩位）：01 圖底下那一行照它寫（老闆 12-05：長寬高照模型）。scale 是檔案單位換算成公尺的倍率。"""
     if not room.shell:
         return None
     corners = np.array([(t.a, t.b, t.c) for t in room.shell], dtype=np.float64).reshape(-1, 3)
-    spans = corners.max(axis=0) - corners.min(axis=0)
+    spans = (corners.max(axis=0) - corners.min(axis=0)) * scale
     if not bool(np.isfinite(spans).all()):  # 頂點有 NaN：外框算不出來，留空（逐塊審主線第五步 Astra 5-15）
         return None
     return [round(float(span), 2) for span in spans]
@@ -171,6 +176,9 @@ class RoomModels:
                     folder.rmdir()
             raise
         report = check_room_shell(room, self.settings)
+        # 面積照三角形座標算、不看單位：毫米檔會把平方毫米標成平方公尺（94000000.00 m²）。認得出單位就換算，認不出就留空
+        # （逐塊審主線第五步 Astra 5-12；這份模型本來就被匯入檢查擋住，不會進聲學計算）。
+        scale = _UNIT_TO_M.get(room.units)
         area = _layer_areas(room)
         names = sorted(area)
         faces = _layer_faces(room)
@@ -178,11 +186,12 @@ class RoomModels:
         (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
         return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
-                "layers": [{"name": name, "area_m2": _shown_area(area[name]), "color": layer_color(i), "faces": faces.get(name)}
+                "layers": [{"name": name, "area_m2": None if scale is None else _shown_area(area[name] * scale ** 2),
+                            "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
                 "preview_svg": _preview(room, names), "plan_svg": _preview(room, names, PLAN_VIEW),
-                "side_svg": _preview(room, names, SIDE_VIEW), "size_m": _size_m(room)}
+                "side_svg": _preview(room, names, SIDE_VIEW), "size_m": None if scale is None else _size_m(room, scale)}
 
     def snapshot_text(self, model_id: str, document: object) -> str:
         """驗過的計算快照（模型檔路徑、每個圖層凍結下來的材料，硬牆是 None）；低頻與高音兩種計算共用同一份。"""
