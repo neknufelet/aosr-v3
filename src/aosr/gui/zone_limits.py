@@ -77,6 +77,7 @@ from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
+from aosr.reporting.scheme import RoomPlan
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
@@ -718,8 +719,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     zones: dict[str, dict[str, list[Problem]]] = {}
     caps: dict[str, dict[str, dict[str, object]]] = {}
     checked: dict[str, list[Problem]] = {}
-    catalog = _ZoneCatalog(depth_targets, design.original_scheme_id if design else None, top)
-    areas = draft_zone_areas(document)
+    catalog = _ZoneCatalog(depth_targets, design.original_scheme_id if design else None, top, document)
 
     for wall in WALLS:
         entries = cast(list[Mapping[str, object]], by_wall.get(wall) if isinstance(by_wall, dict) else None) or [{"area": "whole_wall"}]
@@ -731,18 +731,19 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
         _place_problems(room, wall, entries, found, walls)
         for entry in entries:
             key = _key(entry) if isinstance(entry, Mapping) else None
-            # 整塊在房間殼外的區（面積 0）不判深度、候選與可信範圍，不擋開跑（逐塊審主線第五步 Astra 5b 5-09）。
-            if key is None or areas.get(wall, {}).get(key, 1.0) <= 0.0:
+            if key is None:
                 continue
             setting = design.zones.get(wall, {}).get(key) if design else None
             mode = setting.mode if setting else DEFAULT_MODE
             material = _material(entry.get("material"))
-            cap = front_cap(design, wall, key, material)
-            if cap is not None and mode != "keep_original":
-                caps.setdefault(wall, {})[key] = cap.to_json()
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
+            if catalog.outside(wall, key, mode, current, construction, lines):
+                continue
+            cap = front_cap(design, wall, key, material)
+            if cap is not None and mode != "keep_original":
+                caps.setdefault(wall, {})[key] = cap.to_json()
             replaced = setting is not None and setting.replaced_entry is not None and catalog.original_id is None
             lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
                                          blocked=catalog.blocked_original(construction), replaced=replaced))
@@ -778,6 +779,8 @@ class _ZoneCatalog:
     provider: Callable[[], DepthTargets] | None
     original_id: str | None
     problems: list[Problem]
+    # 這份草稿或方案本身（帶的平面）；跟原方案的平面比（5B-09）。沒給就是長方體。
+    document: Mapping[str, object] = field(default_factory=dict)
     picked: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
     candidates: dict[str, dict[str, dict[str, object]]] = field(default_factory=dict)
     load_error: Problem | None = None
@@ -809,6 +812,15 @@ class _ZoneCatalog:
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
 
+    def outside(self, wall: str, key: str, mode: ZoneMode, material: ComparisonMaterial,
+                pick: ConstructionPick | None, lines: list[Problem]) -> bool:
+        """這一區整塊在房間殼外（面積 0）嗎？是就只留一句看不出來的原因、不設上限（沒有紅、不擋開跑），回 True 讓呼叫端跳過
+        深度、候選與可信範圍（逐塊審主線第五步 Astra 5b 5-09）。原因照講：平面跟原方案不同時要說出來（同一批 agy 5B-09）。"""
+        if self.areas.get(wall, {}).get(key, 1.0) > 0.0:
+            return False
+        lines.extend(_depth_problems(material, mode, None, lambda: self.targets, construction=pick))
+        return True
+
     def blocked_original(self, pick: ConstructionPick | None) -> str:
         """指了原方案、卻比不出這一區的原牆（讀不進來、房間尺寸不同……）時的原因；沒指原方案或比得出回空字串。"""
         return pick.comparison.reason if self.original_id and pick is not None and pick.comparison.state == "unknown" else ""
@@ -823,6 +835,23 @@ class _ZoneCatalog:
             self.problems.append(self.load_error)
             self.load_error = None
         return targets
+
+    @cached_property
+    def areas(self) -> dict[str, dict[str, float]]:
+        """這份草稿每一區真的在房間殼上的面積（整塊被平面裁掉的區是 0）。"""
+        return draft_zone_areas(self.document)
+
+    @cached_property
+    def design_plan(self) -> RoomPlan | None:
+        """這一份方案帶的平面（推牆、切角）；沒有或讀不出來是長方體。"""
+        scene = self.document.get("scene")
+        plan = scene.get("plan") if isinstance(scene, Mapping) else None
+        if not isinstance(plan, Mapping):
+            return None
+        try:
+            return RoomPlan.model_validate(plan)
+        except ValidationError:
+            return None
 
     @cached_property
     def original(self) -> ComparisonWalls | None:
@@ -846,7 +875,8 @@ class _ZoneCatalog:
             # 不同，就是換過的，照方案裡存的量深度（Astra 補審 #1285 第 2 條；固定阻抗是再審 #1472 r1-2：修前降成提醒，
             # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
             # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
-            comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
+            comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material,
+                                                  self.design_plan)
             if comparison.state == "original":
                 # 跟原牆是同一塊：沒有新增深度（逐塊審主線第五步 Astra 5b 5-15）。把「跟原牆一樣」帶出去，深度判法才不會
                 # 先拿材料庫那一筆量整塊。
@@ -866,7 +896,7 @@ class _ZoneCatalog:
         if targets and recorded in targets.legacy_replacements and recorded is not None:
             standalone = {**standalone, recorded: targets.fixed[recorded]}
         pick = construction_pick(material, standalone, recorded, lambda: self.original,
-                                 room, wall, key, _zone_bounds(room, wall, entry))
+                                 room, wall, key, _zone_bounds(room, wall, entry), self.design_plan)
         if pick is None:
             return None
         if pick.mismatch:
