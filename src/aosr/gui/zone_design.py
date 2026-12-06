@@ -205,27 +205,31 @@ def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None)
 PLACES_BROKEN_WORDS = "位置檔壞了，存一次就會重建"
 
 
-def _places_for_reading(data_dir: Path, scheme_id: str) -> tuple[Places | None, bool]:
-    """讀做法用：分區位置檔壞了（讀不出來）就當成沒有位置紀錄照讀、回 True，不回 400 把人卡住（協調方 12-04）。
-    讀取不動檔：壞檔的備份與重建留給下一次存做法（:func:`places_or_set_aside`）。"""
+def places_or_broken(data_dir: Path, scheme_id: str) -> tuple[Places | None, bool]:
+    """讀做法、存做法前都用這一支：分區位置檔壞了（讀不出來）就當成沒有位置紀錄照讀、回 True，不回 400 把人卡住（協調方 12-04）。
+    不動檔：壞檔的備份與重建留給存檔（:func:`set_aside_broken_places`，寫完「換到一半」紀錄之後才叫）。"""
     try:
         return read_places(data_dir, scheme_id), False
     except ValueError as exc:
-        _LOG.warning("讀做法時%s；當成沒有位置紀錄", exc)
+        _LOG.warning("讀分區位置檔時%s；當成沒有位置紀錄", exc)
         return None, True
 
 
-def places_or_set_aside(data_dir: Path, scheme_id: str) -> tuple[Places | None, str | None]:
-    """存做法用（單獨存、跟著方案一起存共用這一支）：讀分區位置檔。讀不出來（壞了）就在同一個資料夾改名留著（後綴 .broken-<時間>），當成沒有位置紀錄，
-    接著寫做法時照現在的方案重建，回一句白話。不回 400 叫人找助理：位置檔照方案就重算得出來，壞了不該把人卡住（協調方 12-04）。"""
+def set_aside_broken_places(data_dir: Path, scheme_id: str) -> str:
+    """壞掉的分區位置檔在同一個資料夾改名留著（後綴 .broken-<時間>），回一句白話。
+
+    呼叫的人要在寫完「換到一半」紀錄之後才叫：紀錄記到壞檔原本的位元組，後面換檔失敗才放得回去（第四輪第 4 條：修前改名在寫紀錄之前，
+    失敗時位置檔已經被移走，回的卻是「兩份都還是原本的」，位置檔不見後「移過的區」那道檢查也會跳過）。
+    改名自己失敗時回白話原因，不帶伺服器上的路徑。"""
+    path = data_dir / places_relative(scheme_id)
+    backup = path.with_name(f"{path.name}.broken-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
     try:
-        return read_places(data_dir, scheme_id), None
-    except ValueError:
-        path = data_dir / places_relative(scheme_id)
-        backup = path.with_name(f"{path.name}.broken-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
         path.replace(backup)
-        _LOG.warning("分區位置檔 %s 讀不出來，改名留著（%s），照現在的方案重建", path, backup.name)
-        return None, f"分區位置檔壞了，已經照現在的方案重建；壞掉的那份另存成 {backup.relative_to(data_dir).as_posix()}"
+    except OSError as exc:
+        _LOG.warning("分區位置檔 %s 改名留著失敗：%s", path, exc)
+        raise OSError(f"壞掉的分區位置檔沒辦法改名留著（{plain_reason(exc)}），這一次沒有存") from exc
+    _LOG.warning("分區位置檔 %s 讀不出來，改名留著（%s），照現在的方案重建", path, backup.name)
+    return f"分區位置檔壞了，已經照現在的方案重建；壞掉的那份另存成 {backup.relative_to(data_dir).as_posix()}"
 
 
 def moved_text(wall: str, zone_id: str) -> str:
@@ -317,7 +321,8 @@ def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     return files
 
 
-def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> None:
+def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True,
+                 after_journal: Callable[[], str] | None = None) -> str | None:
     """先核對方案再整份換上；對不上就丟 ValueError、不寫。
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
@@ -333,13 +338,20 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
         # 紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
         _LOG.warning("每一區的做法換檔前寫「換到一半」紀錄失敗：%s", exc)
         raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
+    # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：紀錄已經記到它原本的位元組，後面失敗才放得回去。
+    try:
+        notice = after_journal() if after_journal is not None else None
+    except OSError:
+        journal.unlink(missing_ok=True)  # 還沒換上任何一份：紀錄只給行程停掉的時候用
+        raise
     done: list[Path] = []
     try:
         for target, text in files:
             _replace(target, text)
             done.append(target)
     except OSError as exc:
-        stuck = put_back(data_dir, reversed(done), before)
+        # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要照紀錄放回原位（第四輪第 4 條）。
+        stuck = put_back(data_dir, before, before)
         # 全部放回去了才拿掉紀錄（同一個行程裡已經放回去，紀錄只給行程停掉的時候用）；有放不回原本的就把紀錄留著：
         # 清出空間之後重開網頁，:func:`restore_unfinished_swaps` 還能照它把每一份放回去（審查 #1468 第 1 條：修前照樣刪掉，
         # 之後再也恢復不了一致）。
@@ -350,6 +362,7 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
             raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
         raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
     journal.unlink(missing_ok=True)
+    return notice
 
 
 def plain_reason(exc: OSError) -> str:
@@ -590,7 +603,7 @@ class DesignHandlers:
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
                     # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。
-                    places, broken = _places_for_reading(self.data_dir, name)
+                    places, broken = places_or_broken(self.data_dir, name)
                     moved = moved_zones(settings, scheme, places) if settings is not None else []
                     kept = without_zones(settings, moved) if settings is not None else None
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
@@ -616,10 +629,11 @@ class DesignHandlers:
                 # 單獨存做法時位置照伺服器現在的方案蓋章：送來的做法寫到的區，位置紀錄跟現在的方案不同，就是別的分頁存方案時
                 # 重切過、這一頁的做法是對舊切法講的。照蓋會把「移過」洗掉、舊做法套到新位置（第五步 5b 5-11、第二步 g1 2-03），
                 # 照「別處改過」擋下。網頁讀做法時已經拿掉移過的區（見上面 GET），照它拿到的存回來不會被擋。
-                places, rebuilt = places_or_set_aside(self.data_dir, name)
+                places, broken = places_or_broken(self.data_dir, name)  # 壞檔先不動：改名留著挪到寫紀錄之後
                 if moved_zones(settings, scheme, places):
                     return _error(f"方案「{name}」的切區{STALE_WORDS}", 409)
-                write_design(self.data_dir, settings, scheme)
+                rebuilt = write_design(self.data_dir, settings, scheme,
+                                       after_journal=(lambda: set_aside_broken_places(self.data_dir, name)) if broken else None)
                 return JSONResponse(design_saved(self.data_dir, name, settings, scheme) | ({"notice": rebuilt} if rebuilt else {}))
         except FileNotFoundError as exc:
             return _error(str(exc), 404)

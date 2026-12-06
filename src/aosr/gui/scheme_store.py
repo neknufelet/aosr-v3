@@ -25,7 +25,7 @@ from starlette.responses import JSONResponse, Response
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.zone_design import (DesignSettings, begin_swaps, design_files, design_refusal, design_saved,
-                                      places_or_set_aside, plain_reason, unfinished_words)
+                                      places_or_broken, plain_reason, set_aside_broken_places, unfinished_words)
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
@@ -110,8 +110,10 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
             return _write_scheme(path, scheme, save_as, in_use)
         # 網頁存檔走的是這一條：分區位置檔壞了（讀不出來）也走單獨存做法那一支（同一支，不是抄一份）——改名留著、回同一句白話，
         # 位置檔照這次存的方案重建。修前這一條路直接換掉壞檔，沒有留下備份（審查 #1468 第 4 條）。
-        _places, rebuilt = places_or_set_aside(path.parent.parent, path.stem)
-        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use, rebuilt)
+        # 改名留著挪到寫完「換到一半」紀錄之後（第四輪第 4 條）：紀錄記到壞檔原本的位元組，後面換檔失敗才放得回去。
+        _places, broken = places_or_broken(path.parent.parent, path.stem)
+        after_journal = (lambda: set_aside_broken_places(path.parent.parent, path.stem)) if broken else None
+        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use, after_journal)
 
 
 def _scheme_refusal(path: Path, save_as: bool, wanted: str | None, busy: Callable[[], str | None]) -> JSONResponse | None:
@@ -151,7 +153,8 @@ def _write_scheme(path: Path, scheme: Scheme, save_as: bool, in_use: Callable[[s
 
 
 def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
-                    in_use: Callable[[str], str | None], rebuilt: str | None = None) -> Response:
+                    in_use: Callable[[str], str | None],
+                    after_journal: Callable[[], str] | None = None) -> Response:
     """方案（內容沒變就不重寫）、做法、分區位置先各寫成暫存檔，都寫好了才照這個順序換上。
     換到一半失敗：已換上的照原本的位元組放回去（原本沒有的拿掉），回一句白話；放回去也失敗就照實講哪幾檔沒放回去。"""
     data_dir = path.parent.parent
@@ -167,6 +170,12 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
             # 「換到一半」紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
             error, _stuck = _put_back(data_dir, [], {}, exc)
             raise error from exc
+        # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：後面換檔失敗時照紀錄放得回去。
+        try:
+            rebuilt = after_journal() if after_journal is not None else None
+        except OSError:
+            journal.unlink(missing_ok=True)  # 還沒換上任何一份
+            raise
         done: list[Path] = []
         for target, temporary in staged:
             create_only = save_as and target == path
@@ -219,7 +228,8 @@ def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None]
                cause: OSError) -> tuple[OSError, list[str]]:
     """把已經換上的幾份照原本的位元組放回去（原本沒有的拿掉），回要丟給網頁的那一句與放不回原本的那幾份。"""
     stuck: list[str] = []
-    for target in reversed(done):
+    # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要放回原位（第四輪第 4 條）。
+    for target in reversed(list(before)):
         try:
             old = before[target]
             if old is None:
