@@ -28,8 +28,11 @@ function zoneCanonicalJson(value) {
   return JSON.stringify(value);
 }
 // 指定材料的是哪一種：材料庫認得就是那一筆的代號（libraryId）；認不到，貼上去的比那幾層、沒貼東西的比整份材料。
-function zoneFixedIdentity(material, libraryId) {
+// picked：伺服器判過「這一區是選上去的、換過」但代號留空（材料庫那一筆刪了，或跟原方案比較時就這樣回）：照方案裡那一區的材料內容認，
+// 是指定材料，不落到「看不出是哪一筆的裸構造＝初始材質」那一種（逐塊審主線第五步 Astra M4）。
+function zoneFixedIdentity(material, libraryId, picked = false) {
   if (libraryId) return `library:${libraryId}`;
+  if (picked) return `picked:${zoneCanonicalJson(material)}`;
   return material.kind === "mounted_on_wall" ? `layers:${zoneCanonicalJson(material.layers)}` : `bare:${zoneCanonicalJson(material)}`;
 }
 // 一區的做法鍵。zone：{mode, allowed（最佳化材料的清單；讀不出是哪幾種時 null）, fixed（zoneFixedIdentity 的結果）}。
