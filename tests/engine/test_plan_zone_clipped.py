@@ -40,7 +40,7 @@ def _scheme(out_first: bool) -> Scheme:
                       _plan(back_left=BACK_CUT, corner_materials={"back_left": {"material": GOOD}}))
 
 
-PASTED_100MM = {"kind": "mounted_on_wall", "layers": [{"kind": "air", "thickness_m": 0.10}], "wall": GOOD}
+PASTED_100MM: dict[str, object] = {"kind": "mounted_on_wall", "layers": [{"kind": "air", "thickness_m": 0.10}], "wall": GOOD}
 
 
 def _outside_ceiling(material: dict[str, object]) -> Scheme:
@@ -69,6 +69,39 @@ def test_a_zone_fully_outside_the_room_does_not_block_the_search() -> None:
         "x0": {"whole_wall": {"mode": "search"}}, "ceiling": {"a": {"mode": "fixed", "max_depth_m": 0.05}}}})
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     plan_search(scheme, design, GradientRequest(), settings, pair=False)
+
+
+@pytest.mark.parametrize("unusable", ["floor_only", "catalog", "unknown", "backing_mount", "request_depth"])
+def test_a_zero_area_search_zone_with_an_unusable_candidate_does_not_block(unusable: str) -> None:
+    """5-09：房外的 ceiling@a 不參與候選、面別、型錄、背材與開跑深度檢查；房內仍有正常搜尋區。"""
+    from pydantic import TypeAdapter
+    from aosr.config.material_gradient import MOUNT_RIGID, load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import LibraryEntry
+    from tests.engine._construction_cases import construction
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    entry: LibraryEntry = TypeAdapter(LibraryEntry).validate_python(construction("rigid", "floor", id="panel", label="地板專用板"))
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    targets = library_depth_targets(settings, [entry])
+    candidate = {"floor_only": "panel", "catalog": "gypsum_double_13mm_stud", "unknown": "missing"}.get(unusable, "panel")
+    outside: dict[str, object] = {"mode": "search", "allowed": ["none", candidate]}
+    request = GradientRequest()
+    if unusable in {"backing_mount", "request_depth"}:
+        outside.update(allowed=["glass_wool_48k"], backing_entry="panel", backing_wall=GOOD)
+        request = (GradientRequest(mount=MOUNT_RIGID) if unusable == "backing_mount" else
+                   GradientRequest(max_depths={"ceiling": {"a": 0.08}}))
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}}, "ceiling": {"a": outside}}})
+    refusal = None
+    try:
+        plan_search(scheme, design, request, settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+    assert refusal is None, str(refusal)
 
 
 def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:

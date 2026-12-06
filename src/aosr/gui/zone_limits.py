@@ -60,7 +60,7 @@ from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
-from aosr.gui.zone_limit_context import ZoneLimitContext
+from aosr.gui.zone_limit_context import ZoneLimitContext, has_effective_area
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
@@ -740,7 +740,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                 continue
             setting = design.zones.get(wall, {}).get(key) if design else None
             mode = setting.mode if setting else DEFAULT_MODE
-            material = _material(entry.get("material")) if folded is None else catalog.folded_materials.get(wall)
+            material = catalog.zone_material(wall, setting, _material(entry.get("material")), folded)
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
@@ -821,7 +821,7 @@ class _ZoneCatalog(ZoneLimitContext):
                 pick: ConstructionPick | None, lines: list[Problem]) -> bool:
         """這一區整塊在房間殼外（面積 0）嗎？是就只留一句看不出來的原因、不設上限（沒有紅、不擋開跑），回 True 讓呼叫端跳過
         深度、候選與可信範圍（逐塊審主線第五步 Astra 5b 5-09）。原因照講：平面跟原方案不同時要說出來（同一批 agy 5B-09）。"""
-        if self.areas.get(wall, {}).get(key, 1.0) > 0.0:
+        if has_effective_area(self.areas, wall, key):
             return False
         lines.extend(_depth_problems(material, mode, None, lambda: self.targets, construction=pick))
         return True

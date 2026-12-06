@@ -55,7 +55,7 @@ def test_a_constant_impedance_backing_has_no_known_depth() -> None:
     design = _search_design()
     from pydantic import TypeAdapter
     from aosr.materials.construction_models import SurfaceMaterial
-    material = TypeAdapter(SurfaceMaterial).validate_python(cast(dict[str, object], _zones_of(document)["x0"][0])["material"])
+    material: SurfaceMaterial = TypeAdapter(SurfaceMaterial).validate_python(_zones_of(document)["x0"][0]["material"])
     assert front_cap(design, "x0", "whole_wall", material) is None, "修前前面那幾層還有 0.08 公尺可用"
     result = zone_limits(document, design.model_dump(mode="json"))
     lines = cast(dict[str, dict[str, list[dict[str, str]]]], result["zones"]).get("x0", {}).get("whole_wall", [])

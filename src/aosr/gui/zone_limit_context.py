@@ -31,6 +31,17 @@ def expanded_zones(scheme: Scheme) -> Mapping[str, Sequence[SurfaceZone]]:
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml"))).zones
 
 
+def has_effective_area(areas: Mapping[str, Mapping[str, float]], wall: str, zone: str) -> bool:
+    """分區頁與開跑共用：已確認面積為零才略過，草稿還算不出面積的區照常檢查。"""
+    return areas.get(wall, {}).get(zone, 1.0) > 0.0
+
+
+def effective_zones[T](zones: Mapping[str, Mapping[str, T]], areas: Mapping[str, Mapping[str, float]]) -> dict[str, dict[str, T]]:
+    """給開跑檢查的設定副本，只留仍有有效面積的區；原設定與方案材料保留。"""
+    return {wall: {zone: item for zone, item in items.items() if has_effective_area(areas, wall, zone)}
+            for wall, items in zones.items()}
+
+
 class ZoneLimitContext(ABC):
     """供限制檢查的材料目錄繼承；草稿與材料讀取仍由呼叫端持有。"""
 
@@ -63,6 +74,15 @@ class ZoneLimitContext(ABC):
         except (ValidationError, BaselineRefused):
             return {}
         return {wall: cells[0].material for wall, cells in zones.items()}
+
+    def zone_material(self, wall: str, setting: ZoneDesign | None, material: SurfaceMaterial | None,
+                      folded: float | None) -> SurfaceMaterial | None:
+        """只有搜尋區明記換過背材才展開六面數字；其餘區沿用原來的數字檢查。"""
+        if folded is None:
+            return material
+        if setting is None or setting.mode != "search" or setting.backing_entry is None:
+            return None
+        return self.folded_materials.get(wall)
 
     @cached_property
     def design_plan(self) -> RoomPlan | None:

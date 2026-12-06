@@ -62,9 +62,10 @@ from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import wall_words
+from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, effective_modes, mismatches
-from aosr.gui.zone_limit_context import expanded_zones
+from aosr.gui.zone_limit_context import effective_zones, expanded_zones
 from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
@@ -166,8 +167,12 @@ def _refuse_backing_mount(design: DesignSettings | None, request: GradientReques
         raise PlanRefused("有區背後換成材料庫的一筆，前面那幾層要貼在它上面：裝法請選「貼在原牆上」")
 
 
-def _zone_materials(scheme: Scheme) -> dict[tuple[str, str], object]:
+def _zone_materials(scheme: Scheme, design: DesignSettings | None) -> dict[tuple[str, str], object]:
     """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面數字沿用原牆入口展開。"""
+    if scheme.scene.surface_zones_by_wall is None and not any(
+            item.mode == "search" and item.backing_entry is not None
+            for zones in (design.zones if design is not None else {}).values() for item in zones.values()):
+        return {}
     zones = expanded_zones(scheme)
     return {(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
             for wall, items in zones.items() for item in items}
@@ -511,6 +516,8 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     targets_for_depth = depth_targets if depth_targets is not None else builtin_depth_targets(settings)
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")
+    areas = draft_zone_areas(document)
+    design = None if design is None else design.model_copy(update={"zones": effective_zones(design.zones, areas)})
     _refuse_reference_only(document, design, targets_for_depth, names)
     _refuse_catalog_candidates(design, targets_for_depth, names)
     _refuse_wrong_face(design, targets_for_depth, names)
@@ -535,7 +542,8 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
         raise PlanRefused(f"{error}；可選：{'、'.join(item.id for item in settings.family)}") from error
     _refuse_backing_mount(design, request)
     ranges = _ranges(design)
-    depths, sources = _depths(request, modes, design, _zone_materials(scheme), named)
+    depth_request = request.model_copy(update={"max_depths": effective_zones(request.max_depths, areas)})
+    depths, sources = _depths(depth_request, modes, design, _zone_materials(scheme, design), named)
     choices = _allowed(design, targets_for_depth, depths, named)
     allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
     lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
