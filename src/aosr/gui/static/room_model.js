@@ -34,6 +34,11 @@
   const picked = () => Object.fromEntries([...document.querySelectorAll("#layers select")]
     .map((select) => [select.dataset.layer, select.value]));
 
+  // 這一層每一種面都用得上的材料（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層；地板天花畫在同一層的要兩種都能用）。
+  // 造型層不限。帶材料時也用這一把核對上一版選的那一筆還用不用得上。
+  const usable = (data, layer) => data.choices.filter((choice) => !layer.faces || !choice.faces ||
+    layer.faces.every((face) => choice.faces.includes(face)));
+
   function showModel(data) {
     const changed = model?.id !== data.id;
     model = data;
@@ -56,9 +61,7 @@
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();
-      // 只列這一層每一種面都用得上的（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層；地板天花畫在同一層的要兩種都能用）。
-      // 造型層不限。
-      data.choices.filter((choice) => !layer.faces || !choice.faces || layer.faces.every((face) => choice.faces.includes(face))).forEach((choice) => {
+      usable(data, layer).forEach((choice) => {
         if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");
@@ -186,9 +189,18 @@
       if (mine !== upload) return;
       $("file-name").textContent = file.name;
       const before = lastOf.get(file.name), was = before === undefined ? undefined : drafts.get(before);
-      const carried = before !== data.id && !drafts.has(data.id) && was !== undefined &&
-        data.layers.some((layer) => Object.hasOwn(was, layer.name));
-      if (carried) drafts.set(data.id, {...was});
+      // 帶材料：逐層核對上一版選的那一筆在這一份還用不用得上；帶得成的才帶，帶不成的分開記下來、點名圖層與原因
+      // （sol 審查 2：修前只核圖層同名，材料被刪或面別改了仍宣稱帶過來，該層其實以硬牆開算）。
+      const kept = Object.create(null), lost = [];
+      if (before !== data.id && !drafts.has(data.id) && was !== undefined) {
+        for (const layer of data.layers) {
+          if (!Object.hasOwn(was, layer.name)) continue;
+          if (usable(data, layer).some((choice) => choice.key === was[layer.name])) kept[layer.name] = was[layer.name];
+          else lost.push(`${layer.name}（${data.choices.some((choice) => choice.key === was[layer.name]) ? "這一層的面用不上" : "材料已不存在"}）`);
+        }
+      }
+      const carried = Object.keys(kept).length > 0;
+      if (carried) drafts.set(data.id, {...kept});
       lastOf.set(file.name, data.id);
       // 同一份內容（代號沒變）換檔名重傳、又要把材料帶過來：螢幕上此刻每一層選的材料先記下，帶完核對實際有沒有變
       // （sol 審查 1：修前帶過來的材料換掉了選單，畫面上與還在算的卻還是舊材料的結果）。
@@ -208,6 +220,7 @@
       }
       const notes = [];
       if (carried) notes.push("同名圖層選好的材料照上一版帶過來");
+      if (lost.length) notes.push(`帶不過來：${lost.join("、")}，這幾層回到硬牆`);
       if (turned) notes.push("材料改了，按「算低頻」重算");
       if (data.ok && notes.length) $("state").textContent = `「${file.name}」改過了：${notes.join("；")}，請再核對`;
     } catch (error) {

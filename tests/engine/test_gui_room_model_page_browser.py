@@ -399,3 +399,43 @@ def test_materials_carried_onto_the_same_content_drop_the_results_of_the_old_mat
         expect(page.locator("#high-body")).to_be_hidden()
         expect(page.locator("#state")).to_contain_text("材料改了")
         expect(page.locator("#run")).to_be_enabled()
+
+
+def test_a_carried_material_that_no_longer_exists_is_named_not_claimed(browser: Browser, tmp_path: Path) -> None:
+    """sol 審查 2（材料被刪）：上一版選的材料在這一份已經不存在，這一層回到硬牆；畫面要點名圖層與原因，
+    不准照舊宣稱「照上一版帶過來」。"""
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        with page.expect_response("**/api/room-models") as first:
+            _uploaded(page, base)
+        original = first.value.json()
+        picked = _pick_other(page, "Wall_乳膠漆")
+        edited = {**original, "id": "e" * 64, "choices": [c for c in original["choices"] if c["key"] != picked]}
+        page.route("**/api/room-models", lambda route: _fulfill_json(route, edited))
+        page.set_input_files("#file", MODEL)
+        page.wait_for_function(f"document.getElementById('model').dataset.id === '{'e' * 64}'")
+        assert page.locator("#layers select[data-layer='Wall_乳膠漆']").input_value() == "-"
+        expect(page.locator("#state")).to_contain_text("Wall_乳膠漆")
+        expect(page.locator("#state")).to_contain_text("不存在")
+        expect(page.locator("#state")).not_to_contain_text("帶過來")
+
+
+def test_a_carried_material_the_new_faces_cannot_take_is_named_not_claimed(browser: Browser, tmp_path: Path) -> None:
+    """sol 審查 2（面別改變）：上一版選的是只鋪地板的那一筆，這一份的圖層變成天花板的面、那一筆不再適用，
+    這一層回到硬牆；畫面要點名圖層與原因，不准照舊宣稱「照上一版帶過來」。"""
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        with page.expect_response("**/api/room-models") as first:
+            _uploaded(page, base)
+        original = first.value.json()
+        page.locator("#layers select[data-layer='Floor_木地板']").select_option("wood_floor_on_joists")
+        ceiling = next(layer for layer in original["layers"] if layer["name"] == "Ceiling_石膏板")
+        edited = {**original, "id": "f" * 64,
+                  "layers": [{**layer, "faces": ceiling["faces"]} if layer["name"] == "Floor_木地板" else layer
+                             for layer in original["layers"]]}
+        page.route("**/api/room-models", lambda route: _fulfill_json(route, edited))
+        page.set_input_files("#file", MODEL)
+        page.wait_for_function(f"document.getElementById('model').dataset.id === '{'f' * 64}'")
+        assert page.locator("#layers select[data-layer='Floor_木地板']").input_value() == "-"
+        expect(page.locator("#state")).to_contain_text("Floor_木地板")
+        expect(page.locator("#state")).not_to_contain_text("帶過來")
