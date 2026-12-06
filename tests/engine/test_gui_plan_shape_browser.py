@@ -215,7 +215,11 @@ def test_cut_corner_with_a_partitioned_side_wall_saves_its_initial_material(tmp_
         _set_pair(page, "back-side", "1", "1")
         page.wait_for_function("scheme.scene.plan?.corner_materials?.back_left?.material !== undefined")
         chosen = {"kind": "constant_impedance", "impedance_pa_s_m": 12345}
-        page.evaluate("material => { scheme.scene.plan.corner_materials.back_left.material = material; }", chosen)
+        # H7：使用者自己挑的才固定（記進設計設定 picked_corners，01 材質分頁那一列就是這樣寫）；沒挑的每次照側牆重算。
+        page.evaluate("""material => {
+          scheme.scene.plan.corner_materials.back_left.material = material;
+          zoneDesign.picked_corners = [...new Set([...(zoneDesign.picked_corners ?? []), 'back_left'])];
+        }""", chosen)
         _set_pair(page, "back-end", "1.1", "1.1")
         assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
         _save(page)

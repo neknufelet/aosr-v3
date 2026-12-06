@@ -120,7 +120,21 @@ def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
         wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
         for wall, value in impedance.items()
     }
-    zones["y0"] = [{"area": "whole_wall", "material": _measured_table()}]
+    # 左側牆分了區（一扇門＋實測補滿）：斜牆沒挑要紅字；右側牆整面實測：引擎照側牆取，顯示「同側牆」不用挑。
+    room = cast(Doc, scene["room_m"])
+    length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door = cast(Doc, library.fixed_surface(door_entry).model_dump(mode="json"))
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [0.0, 1.0], "v_m": [0.0, 2.0], "material": door},
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, length], "v_m": [0.0, height], "material": _measured_table()},
+        {"area": "rectangle", "id": "auto2", "u_m": [0.0, 1.0], "v_m": [2.0, height], "material": _measured_table()},
+    ]
+    zones["yL"] = [{"area": "whole_wall", "material": _measured_table()}]
     scene["surface_zones_by_wall"] = zones
     _write(tmp_path, document)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:

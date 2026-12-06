@@ -200,7 +200,14 @@ function applyZoneDesign(state) {
   zoneDesignGeneration += 1;
   zoneDesign = state.design; zoneDesignStored = state.stored; zoneDesignBroken = state.broken;
   zoneDesignVersion = state.version ?? {name: null, version: null};  // 沒帶版本（舊呼叫端）：存回去不核
-  zoneDesignOpened = JSON.stringify(state.design);
+  // H7：設計設定還沒有「挑了哪幾面斜牆」這一格（舊資料）：打開那一刻就照方案裡現有的斜牆材料記成挑的，之後伺服器自動補的
+  // 斜牆不會被當成挑的而凍住（側牆換了斜牆跟著換）。當成打開時的樣子（下面那一行之前寫），不算這一頁的改動。
+  if (!state.broken && typeof scheme !== "undefined" && scheme) {
+    if (!zoneDesign) zoneDesign = freshZoneDesign();
+    if (!Array.isArray(zoneDesign.picked_corners))
+      zoneDesign.picked_corners = Object.keys(scheme.scene?.plan?.corner_materials ?? {});
+  }
+  zoneDesignOpened = JSON.stringify(zoneDesign);
   zoneDesignNote = state.note; zoneNote("", ""); zoneLimits = null; renderCheckState(); zoneSameAsOriginal.clear();
   zoneLastAllowed = null;  // 「上一次的組合」不跨方案（審查 11-15）
 }
