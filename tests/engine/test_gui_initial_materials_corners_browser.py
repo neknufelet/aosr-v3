@@ -2,7 +2,7 @@
 - 房型選「多角形」（即使六格全零）時固定列四面斜牆，沒挑顯示側牆底材＋「同側牆」；選「長方形」不列。
 - 側牆底材是實測表（斜牆不收實測）且沒挑 → 紅字「請選一個」。
 - 挑一個固定材料 → 存檔寫進全零 plan 的 corner_materials 與設計設定 picked_corners，重開頁仍顯示挑的。
-- 舊資料（沒有 picked_corners）再挑一角時保留方案原有的斜牆角；切回「長方形」一起清掉 plan 與 picked_corners。"""
+- 舊資料（沒有 picked_corners）再挑一角時保留方案原有的斜牆角；切回「長方形」清掉 plan 並將 picked_corners 設成 []。"""
 from __future__ import annotations
 
 import json
@@ -196,7 +196,7 @@ def test_picking_front_left_saves_plan_and_picked_corners_and_clears_on_box(
         design_path = tmp_path / "designs" / f"{ROOM}.json"
         if design_path.exists():
             design_box = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
-            assert "picked_corners" not in design_box
+            assert design_box["picked_corners"] == []
         _assert_quiet(watched)
 
 
@@ -225,4 +225,20 @@ def test_picking_a_corner_on_legacy_scheme_preserves_existing_corner_materials(
         assert corners["front_left"] == {"material": USER_WALL_MATERIAL}
         design = cast(Doc, json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8")))
         assert set(cast(list[str], design["picked_corners"])) == {"back_left", "front_left"}
+        _assert_quiet(watched)
+
+
+def test_rectangular_scheme_without_design_saves_without_creating_picked_corners(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """H7 第五輪紅考卷 3：長方形、沒有設計設定檔的方案存檔後，還是沒有設計設定檔（或檔裡沒有 picked_corners）。"""
+    _write(tmp_path, _room(ROOM))
+    design_path = tmp_path / "designs" / f"{ROOM}.json"
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _save(page)
+        if design_path.exists():
+            saved_design = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
+            assert "picked_corners" not in saved_design
         _assert_quiet(watched)

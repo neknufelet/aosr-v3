@@ -25,8 +25,11 @@ from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
-from aosr.gui.plan_corners import fill_corner_materials, is_wall_base_zone, opening_matcher, picked_corner_materials, zero_plan_document
-from aosr.gui.problem_text import PLAN_WALL_WORDS, plain_plan_message
+from aosr.gui.plan_corners import (
+    candidate_corner_surface, cut_corners, fill_corner_materials, is_wall_base_zone, opening_matcher,
+    picked_corner_materials, plan_has_shape, zero_plan_document,
+)
+from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import front_wall_guess, wall_words
@@ -42,7 +45,7 @@ from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZo
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.display import level_db
 from aosr.reporting.scheme import Scene, Scheme
-from aosr.reporting.stage_one_walls import refit_walls
+from aosr.reporting.stage_one_walls import CORNER_ZH, refit_walls
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.stage_one_score import StageOneScore
 from aosr.search import ledger
@@ -786,33 +789,25 @@ def _check_new_gaps(wall_label: str, added: Sequence[RectangleZone],
                                 "請重新搜尋再採用")
 
 
-def _check_new_corners(user: Scheme, candidate: Scheme, scene: Scene, library: Sequence[LibraryEntry],
-                       settings: DesignSettings | None) -> None:
-    """沒自己指定材質的斜牆，存下來的要跟搜尋算分時一樣：候選那一間帶了斜牆材質就比它，沒帶就比側牆 01 的初始材質
-    （``_wall_base`` 的挑法）；對不上（側牆有兩種空白材質）就白話拒絕，不存一個沒算過的材料（sol 審第八輪複查與找碴）。"""
-    user_zones = user.scene.surface_zones_by_wall
-    plan = scene.plan
-    if user_zones is None or plan is None or not plan.corner_materials:
+def _check_new_corners(user: Scheme, candidate: Scheme, scene: Scene) -> None:
+    """採用時切到的角，存下的斜牆材料必須等於候選算分用的（比數值、散射出處不算）；挑過與沒挑都要比（H7 第五輪）。"""
+    plan, cut = scene.plan, cut_corners(candidate.scene.plan, candidate.scene.room_m)
+    if plan is None or not cut or not plan.corner_materials:
         return
-    given = picked_corner_materials(user.scene.plan.corner_materials if user.scene.plan is not None else None, settings)
-    is_opening = _opening_ids(library)
     frame = plan.frame(scene.room_m)
-    scored = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
-    for corner, item in plan.corner_materials.items():
-        if given and corner in given:
-            continue
+    for corner in sorted(cut):
+        item = plan.corner_materials.get(corner)
         side = frame.box_wall(corner)
-        zones = user_zones.get(side, ())
-        listed = settings.zones.get(side, {}) if settings is not None else {}
-        openings = [zone for zone in zones
-                    if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
-        expected = ((scored[corner].material, scored[corner].scattering) if scored and corner in scored
-                    else _wall_base(zones, openings, listed, library) if zones else None)
-        if expected is not None and not _same_surface((item.material, item.scattering), expected,
-                                                      (user.scene.scattering_by_wall or {}).get(side)):
-            name = PLAN_WALL_WORDS.get(corner, corner)
-            raise RoomSearchRefused(f"{name}搜尋時用的是側牆的初始材質，跟側牆空白補滿的材質不一樣；"
-                                    f"先在 01 自己指定{name}的材質再採用")
+        expected = None if item is None else candidate_corner_surface(candidate, corner, side)
+        if item is None or expected is None:
+            continue
+        wall_value = (user.scene.scattering_by_wall or {}).get(side)
+        same = (isinstance(item.material, ConstantImpedance) and item.material.impedance_pa_s_m == expected[0]
+                and _same_surface((item.material, item.scattering), (item.material, expected[1]), wall_value)
+                if isinstance(expected[0], float)
+                else _same_surface((item.material, item.scattering), (expected[0], expected[1]), wall_value))
+        if not same:
+            raise RoomSearchRefused(f"這一間房的{CORNER_ZH.get(corner, corner)}跟搜尋算分時用的材料不一樣（可能是搜尋之後改過），請重新搜尋再採用")
 
 
 def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[LibraryEntry] = (),
@@ -830,26 +825,27 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         assert user.scene.impedance_pa_s_per_m_by_wall is not None
         scene_doc["impedance_pa_s_per_m_by_wall"] = dict(user.scene.impedance_pa_s_per_m_by_wall)
         scene_doc.pop("surface_zones_by_wall", None)
-    user_corners = picked_corner_materials(user.scene.plan.corner_materials if user.scene.plan is not None else None, settings)
-    if candidate.scene.plan is None and user_corners and user.scene.plan is not None:
-        scene_doc["plan"] = zero_plan_document(user.scene.plan.front_wall, user_corners)
-    elif candidate.scene.plan is None:
-        scene_doc.pop("plan", None)
+    user_corners = picked_corner_materials(user, settings)
+    if not plan_has_shape(candidate.scene.plan, room):
+        if user_corners and user.scene.plan is not None:
+            scene_doc["plan"] = zero_plan_document(user.scene.plan.front_wall, user_corners)
+        else:
+            scene_doc.pop("plan", None)
     else:
+        assert candidate.scene.plan is not None
         plan_doc = candidate.scene.plan.model_dump(mode="json")
         if user_corners:
             plan_doc["corner_materials"] = {name: item.model_dump(mode="json") for name, item in user_corners.items()}
         else:
             plan_doc.pop("corner_materials", None)
         scene_doc["plan"] = plan_doc
-        # 斜牆材質只照 plan_corners.py（切到的角照材料種類排掉門窗後取補滿區補、自選全部保留）；不一致留給驗證報。
         filled = cast(dict[str, object], fill_corner_materials({"scene": scene_doc}, library=library, settings=settings))
         scene_doc = cast(dict[str, object], filled["scene"])
     try:
         scene = Scene.model_validate(scene_doc)
     except ValueError as exc:
         raise RoomSearchRefused(f"套用這一間房的牆面驗不過：{plain_plan_message(plain_error(exc))}") from exc
-    _check_new_corners(user, candidate, scene, library, settings)
+    _check_new_corners(user, candidate, scene)
     return scene
 
 

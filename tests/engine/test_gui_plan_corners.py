@@ -515,7 +515,7 @@ def test_picked_corner_and_legacy_design_stay_fixed_when_side_wall_changes(tmp_p
                     json={**_api_partitioned_cut_document(legacy_id, BASE, back_left_material=BASE),
                           "zone_design": {"settings": legacy_design, "version": None}})
     assert l1.status_code in (200, 201), l1.text
-    assert "picked_corners" not in (tmp_path / "designs" / f"{legacy_id}.json").read_text(encoding="utf-8")
+    assert json.loads((tmp_path / "designs" / f"{legacy_id}.json").read_text(encoding="utf-8"))["picked_corners"] == ["back_left"]
     l2 = client.put(f"/api/schemes/{legacy_id}", headers={"If-Match": str(l1.json()["version"])},
                     json={**_api_partitioned_cut_document(legacy_id, BASE_B, back_left_material=BASE),
                           "zone_design": {"settings": legacy_design, "version": l1.json()["zone_design"]["version"]}})
@@ -584,3 +584,25 @@ def test_put_auto_fill_on_legacy_scheme_keeps_only_preexisting_corners_as_picked
     corners_b = cast(Doc, _plan(stored_b)["corner_materials"])
     assert cast(Doc, corners_b["front_left"])["material"] == OWN
     assert cast(Doc, corners_b["back_left"])["material"] == BASE_B
+
+
+def test_put_legacy_scheme_with_back_left_writes_picked_corners_without_autofill(tmp_path: Path) -> None:
+    """H7 第五輪紅考卷 4：舊方案已有後左材料、沒有 picked_corners，直接走 PUT 存回（無自動補角）→ 設計設定寫成 ["back_left"]。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import read_design
+
+    scheme_id = "legacy-back-left-put"
+    legacy_doc = _api_partitioned_cut_document(scheme_id, BASE, back_left_material=OWN)
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(legacy_doc), encoding="utf-8")
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+    reply = client.put(f"/api/schemes/{scheme_id}", json=legacy_doc)
+    assert reply.status_code == 200, reply.text
+    design_path = tmp_path / "designs" / f"{scheme_id}.json"
+    assert design_path.is_file()
+    assert json.loads(design_path.read_text(encoding="utf-8"))["picked_corners"] == ["back_left"]
+    loaded = read_design(tmp_path, scheme_id)
+    assert loaded is not None and loaded.picked_corners == ("back_left",)

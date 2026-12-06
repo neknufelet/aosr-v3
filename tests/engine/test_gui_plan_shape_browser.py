@@ -890,3 +890,58 @@ def test_cancel_preview_keeps_shared_seq_and_lets_formal_preview_settle_verdict(
         # 7.0 m 房、後角沿側牆 0.8 → 輪廓必有 x = 7.0 - 0.8 = 6.2 的切點。
         assert any(abs(x - 6.2) < 1e-3 for x, _y in outline), f"晚到正式預覽沒畫上：{outline}"
         _assert_quiet(watched)
+
+
+def test_switch_box_then_polygon_keeps_auto_filled_front_left_following_side_wall(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """H7 第五輪紅考卷 1（sol 第 1 條）：左側牆有門＋固定阻抗 4000，多角形→長方形→再多角形切前角 0.8，
+    等預覽回來存檔，側牆換成 6000 再存 → 前左斜牆必須跟著變 6000，不准把預覽自動補的 4000 存成手選。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    document = _room(ROOM)
+    scene = cast(dict[str, object], document["scene"])
+    room = cast(dict[str, float], scene["room_m"])
+    length, height = float(room["Lx"]), float(room["Lz"])
+    scene.pop("impedance_pa_s_per_m_by_wall")
+    base_4000: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door = cast(dict[str, object], library.fixed_surface(door_entry).model_dump(mode="json"))
+    zones: dict[str, list[dict[str, object]]] = {
+        wall: [{"area": "whole_wall", "material": dict(base_4000)}]
+        for wall in ("floor", "ceiling", "x0", "xL", "yL")
+    }
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": door},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": dict(base_4000)},
+        {"area": "rectangle", "id": "auto2", "u_m": [3.0, length], "v_m": [0.0, height], "material": dict(base_4000)},
+        {"area": "rectangle", "id": "auto3", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": dict(base_4000)},
+    ]
+    scene["surface_zones_by_wall"] = zones
+    _write(tmp_path, document)
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        page.locator("#room-box").click()
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.8", "0.8")
+        _set_pair(page, "front-side", "0.8", "0.8")
+        page.wait_for_function("scheme.scene.plan?.corner_materials?.front_left?.material?.impedance_pa_s_m === 4000")
+        _save(page)
+
+        page.evaluate("""() => {
+          for (const zone of scheme.scene.surface_zones_by_wall.y0) {
+            if (zone.id?.startsWith('auto')) zone.material = {kind: 'constant_impedance', impedance_pa_s_m: 6000};
+          }
+          markStale();
+        }""")
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        corners = cast(dict[str, dict[str, object]], cast(dict[str, object], stored["scene"]["plan"])["corner_materials"])
+        assert corners["front_left"]["material"] == {"kind": "constant_impedance", "impedance_pa_s_m": 6000.0}
+        _assert_quiet(watched)

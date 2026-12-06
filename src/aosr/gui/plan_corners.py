@@ -15,8 +15,10 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
 from aosr.physics.zone_fill import is_fill_id
+from aosr.materials.scattering import MaterialScattering
+from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_walls import _base, pick_corner_message
 from aosr.reporting.validation import SchemeProblem
 
@@ -92,24 +94,79 @@ def _side_base_material(
         return None
 
 
-def picked_corner_names(settings: DesignSettings | None) -> frozenset[str] | None:
-    """設計設定記了挑哪幾個角時回那組角名（空集合＝沒挑任何角）；沒記（None、舊檔）回 None。"""
-    if settings is None or settings.picked_corners is None:
-        return None
-    return frozenset(settings.picked_corners)
+def resolved_picks(
+    scheme: Scheme | Mapping[str, object],
+    settings: DesignSettings | None,
+) -> frozenset[str]:
+    """這份方案哪些斜牆角算使用者自己挑的：設計設定有 picked_corners 就是它；沒有（None 或沒有設計設定）就是方案裡現有 corner_materials 的角。"""
+    if settings is not None and settings.picked_corners is not None:
+        return frozenset(settings.picked_corners)
+    if isinstance(scheme, Scheme):
+        corners = scheme.scene.plan.corner_materials if scheme.scene.plan is not None else None
+        return frozenset(corners or ())
+    scene = scheme.get("scene")
+    if not isinstance(scene, Mapping):
+        return frozenset()
+    plan = scene.get("plan")
+    if not isinstance(plan, Mapping):
+        return frozenset()
+    raw = plan.get("corner_materials")
+    return frozenset(str(name) for name in raw) if isinstance(raw, Mapping) else frozenset()
 
 
 def picked_corner_materials(
-    corner_materials: CornerMaterials | None,
+    scheme: Scheme,
     settings: DesignSettings | None,
 ) -> dict[CornerName, PlanCornerMaterial]:
-    """只留使用者挑的斜牆材質；舊設計設定（沒有 picked_corners）時把現有 corner_materials 全當挑的。"""
-    if not corner_materials:
+    """只留使用者挑的斜牆材質（一律透過 resolved_picks 決定哪些角算挑的）。"""
+    corners = scheme.scene.plan.corner_materials if scheme.scene.plan is not None else None
+    if not corners:
         return {}
-    picked = picked_corner_names(settings)
-    if picked is None:
-        return dict(corner_materials)
-    return {name: item for name, item in corner_materials.items() if name in picked}
+    picked = resolved_picks(scheme, settings)
+    return {name: item for name, item in corners.items() if name in picked}
+
+
+def cut_corners(plan: RoomPlan | None, room: Room) -> frozenset[CornerName]:
+    """平面上實際被切出斜牆的角名集合；沒有平面或有短牆驗不起來時回空集合。"""
+    if plan is None:
+        return frozenset()
+    try:
+        return frozenset(
+            cast(CornerName, edge.wall)
+            for edge in plan.plan_walls(room).edges(plan_limits())
+            if edge.wall in CORNERS
+        )
+    except ValueError:
+        return frozenset()
+
+
+def plan_has_shape(plan: RoomPlan | None, room: Room) -> bool:
+    """平面有沒有任何側牆內推或實際切角（六格全零或沒切角也沒有內推回 False）。"""
+    if plan is None:
+        return False
+    no_inset = (
+        plan.left.front_inset_m == 0.0
+        and plan.left.back_inset_m == 0.0
+        and plan.right.front_inset_m == 0.0
+        and plan.right.back_inset_m == 0.0
+    )
+    return not (no_inset and not cut_corners(plan, room))
+
+
+def candidate_corner_surface(
+    candidate: Scheme,
+    corner: str,
+    side: str,
+) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
+    """候選切到的斜牆在搜尋算分時實際用的材料：候選 corner_materials 有就取它，否則取候選那一側整面側牆。"""
+    scored = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
+    if scored and corner in scored:
+        return scored[corner].material, scored[corner].scattering
+    side_zones = (candidate.scene.surface_zones_by_wall or {}).get(side)
+    if side_zones and len(side_zones) == 1 and isinstance(side_zones[0], WholeWallZone):
+        return side_zones[0].material, side_zones[0].scattering
+    fixed = (candidate.scene.impedance_pa_s_per_m_by_wall or {}).get(side)
+    return (fixed, None) if fixed is not None else None
 
 
 def fill_corner_materials(
@@ -147,16 +204,15 @@ def fill_corner_materials(
     result_plan = cast(dict[str, object], cast(dict[str, object], result["scene"])["plan"])
     raw_materials = result_plan.get("corner_materials")
     materials = cast(dict[str, object], raw_materials) if isinstance(raw_materials, dict) else {}
-    picked = picked_corner_names(settings)
-    if picked is not None:
-        materials = {corner: value for corner, value in materials.items() if corner in picked}
+    picked = resolved_picks(result, settings)
+    materials = {corner: value for corner, value in materials.items() if corner in picked}
     zones_by_wall = cast(dict[str, object], result["scene"]).get("surface_zones_by_wall")
     zones_by_wall = zones_by_wall if isinstance(zones_by_wall, dict) else {}
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
     frame = plan.frame(room)
     for corner in sorted(cut):
-        if corner in picked if picked is not None else corner in materials:
+        if corner in picked:
             continue
         side = frame.box_wall(corner)
         cells = zones_by_wall.get(side)
@@ -231,8 +287,7 @@ def measured_corner_problems(
         return ()
     if not cut:
         return ()
-    explicit = picked_corner_names(settings)
-    picked = set(plan.corner_materials or {}) if explicit is None else (set(plan.corner_materials or {}) & explicit)
+    picked = resolved_picks(cleaned, settings) & set(plan.corner_materials or {})
     cleaned_zones = cast(dict[str, object], cleaned_scene["surface_zones_by_wall"])
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
@@ -308,11 +363,12 @@ def fill_corners_with_auto(
 ) -> tuple[object, tuple[SchemeProblem, ...], tuple[CornerName, ...] | None]:
     """補斜牆並判實測側牆問題，同時回「這次要寫進設計設定的明確 picked_corners（或 None）」。
 
-    設計設定沒有 ``picked_corners``（None，無設計檔或舊檔）而伺服器自動補了至少一個角時，
-    回那一刻方案裡本來就存在的角（不含這次自動補的），供同一次存檔寫成明確清單；其餘回 None。"""
-    before = raw_corner_names(document)
+    設計設定沒有 ``picked_corners``（None，無設計檔或舊檔）且補完後方案帶有任一斜牆角材質（既有或自動補）時，
+    回原本挑的角（透過 ``resolved_picks``，不含這次自動補的），供同一次存檔寫成明確清單；其餘回 None。"""
     filled = fill_corner_materials(document, library=library, settings=settings)
     problems = measured_corner_problems(filled, library=library, settings=settings)
-    auto_filled = tuple(corner for corner in raw_corner_names(filled) if corner not in before)
-    explicit = before if auto_filled and (settings is None or settings.picked_corners is None) else None
+    if (settings is not None and settings.picked_corners is not None) or not raw_corner_names(filled):
+        return filled, problems, None
+    picked_before = resolved_picks(document, settings) if isinstance(document, Mapping) else frozenset()
+    explicit = tuple(cast(CornerName, corner) for corner in CORNERS if corner in picked_before)
     return filled, problems, explicit

@@ -55,6 +55,7 @@ from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import (
     RoomSearchRefused, adopt_placed, best_curve, room_curve, room_rows, room_search_request, stage_one_snapshot,
 )
+from aosr.gui.scheme_store import DESIGN_FIELD, take_design
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
@@ -617,6 +618,22 @@ class SearchJobs:
         except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
+    def _adopt_design(self, scheme_id: str, body: dict[str, object]) -> DesignSettings | None:
+        """採用時優先用畫面一起送來的設計設定（頂層或 scheme 裡的 zone_design），沒帶才讀磁碟。"""
+        part = None
+        if DESIGN_FIELD in body:
+            part = take_design({DESIGN_FIELD: body[DESIGN_FIELD]})
+        elif isinstance(raw_scheme := body.get("scheme"), dict) and DESIGN_FIELD in raw_scheme:
+            part = take_design({DESIGN_FIELD: raw_scheme[DESIGN_FIELD]})
+        if part is not None:
+            if part.settings.scheme_id != scheme_id:
+                raise ActionRefused(f"送來的設計設定跟這一場搜房型的方案「{scheme_id}」不同，請重新整理後再試")
+            return part.settings
+        try:
+            return read_design(self.data_dir, scheme_id)
+        except (OSError, ValueError) as error:
+            raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+
     def _adopt_user_scheme(
         self,
         scheme_id: str,
@@ -633,6 +650,7 @@ class SearchJobs:
             if raw_scheme.get("scheme_id") != scheme_id:
                 raise ActionRefused(f"送來的方案跟這一場搜房型的方案「{scheme_id}」不同，請重新整理後再試")
             cleaned = deepcopy(raw_scheme)
+            cleaned.pop(DESIGN_FIELD, None)
             drop_optional_nulls(cleaned)
             return Scheme.model_validate(fill_corner_materials(cleaned, library=library, settings=settings))
         path = self.data_dir / "schemes" / f"{scheme_id}.json"
@@ -669,10 +687,7 @@ class SearchJobs:
                 library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
             except (OSError, ValueError) as error:
                 raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
-            try:
-                design = read_design(self.data_dir, job.scheme_id)
-            except (OSError, ValueError) as error:
-                raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+            design = self._adopt_design(job.scheme_id, body)
             user = self._adopt_user_scheme(job.scheme_id, body, library=library, settings=design)
             return adopt_placed(user, candidate, library=library, settings=design)
         except (RoomSearchRefused, OSError, KeyError) as error:

@@ -320,10 +320,16 @@ def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Sc
     """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。
 
     「原本的房間」（``original_scheme_id``）不算：算過之後照樣准換——04 分區比較要指一份原方案，搜尋頁那一格
-    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。"""
+    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。``picked_corners`` 用 ``resolved_picks`` 比，
+    所以「沒這一格」跟「等於舊清單」算一樣、不回 409。"""
+    from aosr.gui.plan_corners import resolved_picks
+
+    if resolved_picks(scheme, stored) != resolved_picks(scheme, sent):
+        return False
     saved = stored if stored is not None else DesignSettings(scheme_id=sent.scheme_id)
-    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id})
-    return sent == saved or sent == fold_depths(saved, scheme)
+    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id, "picked_corners": None})
+    compared = sent.model_copy(update={"picked_corners": None})
+    return compared == saved or compared == fold_depths(saved, scheme)
 
 
 def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Scheme) -> bool:

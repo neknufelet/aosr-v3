@@ -569,9 +569,13 @@ function setPlanShape(on, preview = true) {
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
-  if (!on && typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
-    delete zoneDesign.picked_corners;
-    changedShape = true;
+  if (on && typeof designForEdit === "function" && (typeof zoneDesignBroken === "undefined" || !zoneDesignBroken)) {
+    const design = designForEdit();
+    if (!Array.isArray(design.picked_corners))
+      design.picked_corners = Object.keys(scheme.scene.plan?.corner_materials ?? {});
+  } else if (!on && typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
+    if (!Array.isArray(zoneDesign.picked_corners) || zoneDesign.picked_corners.length) changedShape = true;
+    zoneDesign.picked_corners = [];
   }
   if (on) showPlan(); else showState();
   window.renderInitialMaterials?.();
@@ -624,6 +628,11 @@ function sync(event) {
     base = null;
     focusedKey = null;
     focusedEnd = null;
+    if (selected && typeof designForEdit === "function" && (typeof zoneDesignBroken === "undefined" || !zoneDesignBroken)) {
+      const design = designForEdit();
+      if (!Array.isArray(design.picked_corners))
+        design.picked_corners = Object.keys(plan?.corner_materials ?? {});
+    }
   }
   if (event?.target?.id === "plan-xy" && event.detail?.unit) lastUnit = event.detail.unit;
   // /api/plan 已照真實牆段補好或清掉斜牆材質；寫回同一份方案，表單、預覽與之後存檔才一致。
