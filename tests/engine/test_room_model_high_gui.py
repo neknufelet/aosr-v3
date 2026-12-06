@@ -357,3 +357,27 @@ def test_the_high_run_command_prints_a_plain_sentence_for_a_library_error(
     err = capsys.readouterr().err
     assert code != 0
     assert "沒算成" in err and "Traceback" not in err and "English message from the library" not in err, err
+
+
+def _high_material_argv(tmp_path: Path) -> list[str]:
+    room, _ = _test_room()
+    argv = _high_argv(tmp_path, _room_layer_names(room))
+    source = Path(argv[0])
+    snapshot = json.loads(source.read_text(encoding="utf-8"))
+    material = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
+    snapshot["material_by_layer"]["Panel_吸音棉"] = material.model_dump(mode="json")
+    source.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    return argv
+
+
+def test_a_value_error_from_the_material_calculation_is_not_shown_as_our_refusal(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def broken_material(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("English ValueError from the material calculation")
+
+    monkeypatch.setattr(room_shell_high_run, "normal_impedance", broken_material)
+    code = room_shell_high_run.main(_high_material_argv(tmp_path))
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err == room_shell_high_run.GENERAL_REFUSAL + "\n", err
+    assert not (tmp_path / "result.json").exists()

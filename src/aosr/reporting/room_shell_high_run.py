@@ -94,18 +94,15 @@ def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequenci
     out: dict[str, tuple[complex, ...]] = {}
     for name in layers:
         if name not in chosen:
-            raise ValueError(f"圖層「{name}」沒有選材料")
+            raise RoomShellHighRefused(f"圖層「{name}」沒有選材料")
         document = chosen[name]
         if document is None:
             out[name] = (complex(SHELL_HARD_WALL_IMPEDANCE_RATIO * density * c),) * len(frequencies)
             continue
         material = preview_material(_ENTRY.validate_python(document))
-        try:
-            value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
-        except ValueError as exc:
-            raise ValueError(f"圖層 {name}：{exc}") from exc
+        value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
         if value is None:
-            raise ValueError(f"圖層 {name}：材料沒有給阻抗")
+            raise RoomShellHighRefused(f"圖層 {name}：材料沒有給阻抗")
         out[name] = (complex(value),) * len(frequencies) if isinstance(value, (int, float)) else tuple(value)
     return out
 
@@ -252,38 +249,34 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     if not isinstance(chosen, dict):
         raise RoomShellHighRefused("快照缺每個圖層的材料")
     rho_c, c = air.air_density_kg_m3 * air.sound_speed_m_s, air.sound_speed_m_s
-    # 幾何與物理這幾支丟的 ValueError 都是寫給人看的白話（喇叭不在房間裡面、到聽位的直線被擋住、模型沒封閉…）：
-    # 在這裡換成拒算類別，main 照原句印；其餘的錯（程式庫的英文）在 main 換成通用白話。
-    try:
-        faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
-        seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
-        positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
-        for number, position in enumerate(positions, start=1):
-            if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
-                raise RoomShellHighRefused(
-                    f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
-        frequencies = high_frequencies()
-        impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
-        at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
-        scattering = _scatterings(chosen, faces.layers, frequencies)
-        # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
-        late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-        speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
-                     **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
-                    for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
-        order = sorted(faces.layers)
-        triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
-                     for name in order}
-        return {"engine_commit": engine_commit, "frequencies_hz": [round(f, 3) for f in frequencies],
-                "seat": list(seat.position), "speakers": speakers,
-                "decay": _decay(late, at_decay, rho_c, c,
-                                _room_volume(room) if late.space_volume_m3 is None else late.space_volume_m3),
-                "layers": [{"name": name, "color": layer_color(i)} for i, name in enumerate(order)],
-                "triangles": triangles, "solid_layers": sorted({t.layer for solid in room.solids for t in solid.triangles}),
-                "hidden_area_m2": round(late.hidden_area_m2, 2),
-                "seconds": round(time.monotonic() - started, 1)}
-    except ValueError as exc:
-        raise RoomShellHighRefused(str(exc)) from exc
+    # 只有明確以 RoomShellHighRefused 拒算的句子能直接顯示；下層的 ValueError 由 main 換成通用白話。
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
+    positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
+    for number, position in enumerate(positions, start=1):
+        if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
+            raise RoomShellHighRefused(
+                f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
+    frequencies = high_frequencies()
+    impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
+    at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
+    scattering = _scatterings(chosen, faces.layers, frequencies)
+    # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
+    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
+    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
+                 **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
+                for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+    order = sorted(faces.layers)
+    triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
+                 for name in order}
+    return {"engine_commit": engine_commit, "frequencies_hz": [round(f, 3) for f in frequencies],
+            "seat": list(seat.position), "speakers": speakers,
+            "decay": _decay(late, at_decay, rho_c, c,
+                            _room_volume(room) if late.space_volume_m3 is None else late.space_volume_m3),
+            "layers": [{"name": name, "color": layer_color(i)} for i, name in enumerate(order)],
+            "triangles": triangles, "solid_layers": sorted({t.layer for solid in room.solids for t in solid.triangles}),
+            "hidden_area_m2": round(late.hidden_area_m2, 2),
+            "seconds": round(time.monotonic() - started, 1)}
 
 
 def main(argv: list[str] | None = None) -> int:
