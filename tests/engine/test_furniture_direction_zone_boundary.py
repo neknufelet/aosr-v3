@@ -122,7 +122,7 @@ def test_reflection_evaluator_uses_furniture_arrival_direction(offset_m: float, 
     sources = {"left": case.SOURCE, "right": Point(case.SOURCE.x, case.SOURCE.y + 0.001, case.SOURCE.z)}
     records = tuple(_record(role, source, receiver) for role, source in sources.items())
     result = evaluate_reflections(reflections._group(), records, primary_receiver_id="main",
-        candidate_id="hand-boundary", purpose=PURPOSE, quality_targets_path=config_path("quality_targets.toml"))
+        candidate_id="hand-boundary", purpose=PURPOSE, quality_targets_path=reflections.scenario_registry())
     assert result.state is EvaluationState.MEASURED
     assert isinstance(result.payload, ReflectionsAndEchoPayload)
     # 載荷只保證至少一個聲道；兩聲道都要真的判過，迴圈才不會只看一支就過。

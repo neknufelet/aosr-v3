@@ -87,7 +87,7 @@ def _reflection(records: Sequence[ReflectionInput]) -> CategoryEvaluation:
         reflection_fixtures._group(), records,
         primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=reflection_fixtures.scenario_registry(),
     )
 
 
