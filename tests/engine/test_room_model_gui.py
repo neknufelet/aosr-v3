@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import hashlib
 import json
 import re
 import subprocess
@@ -321,10 +320,10 @@ def test_a_model_file_left_half_written_is_repaired_by_uploading_the_whole_file_
     """逐塊審主線第五步 Astra 5-06：首次寫 model.3dm 中斷留下半個檔，之後重傳同一個完整原檔永遠命中殘檔、救不回來。
     修後重傳完整原檔要救得回來：回 200，磁碟上就是原檔。"""
     content = TEST_ROOM.read_bytes()
-    folder = tmp_path / "data" / "room-models" / hashlib.sha256(content).hexdigest()
-    folder.mkdir(parents=True)
-    (folder / "model.3dm").write_bytes(content[:10])
     with _client(tmp_path) as client:
+        first = _upload(client)
+        folder = tmp_path / "data" / "room-models" / str(first["id"])
+        (folder / "model.3dm").write_bytes(content[:10])
         response = client.post("/api/room-models",
                                json={"file_name": "room.3dm", "data_base64": base64.b64encode(content).decode()})
         assert response.status_code == 200, response.text
