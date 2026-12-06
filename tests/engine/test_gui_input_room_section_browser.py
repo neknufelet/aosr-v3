@@ -248,6 +248,7 @@ def test_a_wrong_floor_area_keeps_the_saved_limit_and_holds_the_next_step(tmp_pa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         page.locator("#room-max-Lx").fill("8.5")  # 有範圍，地板面積那一格才露出來
         area = page.locator("#room-min-area")
 
