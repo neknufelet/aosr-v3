@@ -732,7 +732,8 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
         client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Astra 往前補審 #1185 r2-N5：一批換完整份方案過不了檢查，修前批次照回成功，網頁套上去整份方案卡住，連換回原牆也被拒。
     現在換完先驗一次，不過就整批不成，指出是哪一區、為什麼。當初的無效例子（非長方形房間的分區放實測表）H1 起收了，
-    批次換材料一時造不出真的無效方案，所以改由考卷把驗方案那一關換成「這一區換上實測板就不過」，守的仍是先驗整份那一步。"""
+    批次換材料一時造不出真的無效方案，所以改由考卷把驗方案那一關換成「這一區換上實測板就不過」，守的仍是先驗整份那一步。
+    F-M 之後原樣本材料不能貼地板，改用能貼地板的內建 concrete_floor（混凝土地板），守的仍是先驗整份那一步。"""
     from aosr.gui import zone_modes
     from tests.engine._surface_zone_cases import room109_quarters
 
@@ -758,7 +759,7 @@ def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zo
 
     monkeypatch.setattr(zone_modes, "checked_scheme", refuse_changed_u0v0)
     code, body = _batch(client, document, {"wall": "floor", "zone": "u1v1", "choice": "original"},
-                        {"wall": "floor", "zone": "u0v0", "choice": "fixed", "material_id": "panel_measured"})
+                        {"wall": "floor", "zone": "u0v0", "choice": "fixed", "material_id": "concrete_floor"})
     assert code == 400, body
     assert (body["index"], body["wall"], body["zone"]) == (1, "floor", "u0v0")
     assert body["reason"] == "換上去之後方案過不了檢查：考卷造的：這一區換掉就不合法", body
