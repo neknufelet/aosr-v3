@@ -45,7 +45,10 @@ from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, design_relative, read_design, write_design
+from aosr.gui.zone_design import (
+    UNFINISHED_WORDS, WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design,
+    unfinished_swaps, write_design,
+)
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
@@ -413,6 +416,10 @@ class GradientFollow:
                 # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
                 # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
                 raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
+            # 這個新名字還留著「換到一半」紀錄（還沒放回原本的）：在寫任何檔之前就拒絕。修前方案檔先建好才輪到做法那一支被擋，
+            # 留下沒有做法的半套方案；做法檔已經在時整段不經 write_design，照樣開算、記採用（新乙第四輪第 1 條）。
+            if name in unfinished_swaps(self.gradient.data_dir):
+                raise UnfinishedSwapRefused(f"方案「{name}」{UNFINISHED_WORDS}")
             path = self.gradient.data_dir / "schemes" / f"{name}.json"
             if not _create_new(path, scheme.model_dump_json()) and \
                     Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
