@@ -144,6 +144,28 @@ def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None
     assert plan.ranges["x0"] == {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1))}
 
 
+def test_a_zero_area_search_zone_keeps_its_allowed_list() -> None:
+    """房外搜尋區仍照原准用清單走，不能讓替身誤判成走得到全部家族。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.surrogate_coverage import reachable_families
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k"]}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan = plan_search(scheme, design, GradientRequest(family="glass_wool_24k"), settings, pair=False)
+
+    assert plan.allowed.get("ceiling@a") == ("glass_wool_48k",)
+    search_surfaces = [surface for surface, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
+    assert reachable_families(settings, search_surfaces, plan.allowed) == {"glass_wool_48k"}
+    assert plan.presets[plan.surfaces.index("ceiling@a")] == "glass_wool_48k_50mm_gap50"
+
+
 def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:
     """同一條的另一半：只在面積 0 的那一區放「鋼板直接貼在棉上」的構造，結果不該標成「VPR 只能參考」。"""
     from aosr.gui.reference_only import scheme_walls

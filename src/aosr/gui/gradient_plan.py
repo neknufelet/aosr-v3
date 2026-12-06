@@ -65,7 +65,7 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, effective_modes, mismatches
-from aosr.gui.zone_limit_context import effective_zones, expanded_zones
+from aosr.gui.zone_limit_context import effective_zones, expanded_zones, has_effective_area
 from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
@@ -227,12 +227,13 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
 
 
 def _targets(wall: str, zone: str, ids: tuple[str, ...], settings: MaterialGradientSettings,
-             fixed_ids: frozenset[str]) -> tuple[str, ...]:
+             fixed_ids: frozenset[str], *, check_ids: bool = True) -> tuple[str, ...]:
+    """准用代號換成命令列寫法；面積為零只轉已知固定材料，不核原清單的代號。"""
     families = {family.id for family in settings.family}
     unknown = [item for item in ids if item != NONE_TARGET and item not in families and item not in fixed_ids]
-    if unknown:
+    if check_ids and unknown:
         raise PlanRefused(f"{wall} 分區 {zone} 的准用清單有材料庫裡沒有的代號 {unknown}")
-    return tuple(item if item == NONE_TARGET or item in families else fixed_target(item) for item in ids)
+    return tuple(fixed_target(item) if item in fixed_ids and item not in families and item != NONE_TARGET else item for item in ids)
 
 
 def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family: FamilySettings,
@@ -251,11 +252,14 @@ def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family:
 
 
 def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float],
-             named: Mapping[tuple[str, str], str]) -> dict[tuple[str, str], tuple[str, ...]]:
+             named: Mapping[tuple[str, str], str], areas: Mapping[str, Mapping[str, float]]) -> dict[tuple[str, str], tuple[str, ...]]:
     found = {}
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():
             if item.allowed is not None:
+                if not has_effective_area(areas, wall, zone):
+                    found[(wall, zone)] = item.allowed
+                    continue
                 selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]))
                 found[(wall, zone)] = effective_candidates(selection, targets).allowed
             elif item.mode == "search" and (usable := default_candidates(targets, wall)) != default_candidates(targets):
@@ -549,8 +553,9 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     depth_request = request.model_copy(update={"max_depths": effective_zones(request.max_depths, areas)})
     depths, sources = _depths(depth_request, effective_zones(modes, areas), checked_design,
                               _zone_materials(scheme, checked_design), named)
-    choices = _allowed(checked_design, targets_for_depth, depths, named)
-    allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
+    choices = _allowed(design, targets_for_depth, depths, named, areas)
+    allowed = {pair: _targets(*pair, ids, settings, fixed_ids, check_ids=has_effective_area(areas, *pair))
+               for pair, ids in choices.items()}
     lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
     unusable = {surface: frozenset(line.target for line in found if not line.usable) for surface, found in lines.items()}
     presets = tuple(_start_preset(*pair, allowed.get(pair), family, settings, unusable.get(named[pair], frozenset()), names)
