@@ -18,7 +18,8 @@ from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import run, surrogate_build as build
 from aosr.gradient.fixed_candidates import candidate_configurations
-from aosr.gradient.surrogate_coverage import FixedTarget
+from aosr.gradient.surrogate_coverage import FixedTarget, changed_original_walls
+from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_training import TrainingSets, same_configuration
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import fixed_candidates, with_user_materials
@@ -29,6 +30,7 @@ from aosr.runtime import double_precision
 from tests.engine.test_surrogate_training import SAMPLING, SEARCH
 
 TARGET = "fixed:glass_wool_24k_50mm"
+SAME = "fixed:same_as_original"
 AXIS = (250.0,)
 DENSITY, SPEED = 1.2, 343.0
 KEPT: dict[Wall | tuple[Wall, str], SurfaceMaterial | MountedOnWall] = dict.fromkeys(
@@ -64,6 +66,41 @@ def test_the_exclusion_compares_what_the_solver_sees() -> None:
             impedances = sets.impedances(item)
             assert _same_rows(impedances, held)
             assert same_configuration(impedances, held)
+
+
+def test_original_walls_are_kept_even_when_the_held_check_equals_them(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓剔留出那一組時把原牆核對依據一起刪掉：六面原牆都是阻抗 4000、地板的固定候選也是阻抗 4000、其他面從原牆起跑，
+    候選的核對配置就等於「全部原牆」，那一組訓練被剔掉，訓練說明因此沒有全部原牆那一組；之後換掉天花原牆，
+    changed_original_walls() 回空、漏擋。原牆紀錄要另外存成必要資料，不依附有沒有進訓練。"""
+    with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
+        table = run.presets_table()
+        same = next(preset for preset in table if preset.id == "glass_wool_24k_50mm").model_copy(
+            update={"id": "same_as_original", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}})
+        candidate, = fixed_candidates((SAME,), (*table, same), ())
+        target = FixedTarget(SAME, candidate.material, ("floor",))
+        air, ranges = construction_environment(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
+        sets = TrainingSets(KEPT, SEARCH, SAMPLING, air=air, ranges=ranges, frequencies_hz=AXIS, fixed=(target,))
+        start = tuple(None for _ in Wall.all())
+        held = candidate_configurations(run.designs_for(start, SEARCH, kept=KEPT), {"floor": (SAME,)},
+                                        (*table, candidate), AXIS, density_kg_m3=DENSITY,
+                                        sound_speed_m_s=SPEED)[SAME]
+        scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search_octave_24", density_kg_m3=DENSITY,
+                                                       sound_speed_m_s=SPEED))
+        operators = SimpleNamespace(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
+        monkeypatch.setattr(build, "_configurations", lambda *_: ({SAME: held}, sets.names, {"floor": (SAME,)}))
+        monkeypatch.setattr("aosr.reporting.fem_reduced_scheme.export_operators", lambda *_, **__: operators)
+        monkeypatch.setattr("aosr.config.frequency_axis.low_frequency_axis_frequencies", lambda _: (AXIS,))
+        monkeypatch.setattr("aosr.config.capabilities.load_capabilities", lambda _: None)
+        monkeypatch.setattr(run, "scene_wall_materials", lambda *_, **__: dict(KEPT))
+        job = build._Run(tmp_path / "work", tmp_path / "work" / "stage", tmp_path / "slot", None, cast(Scheme, scheme),
+                         SAMPLING, cast(ReducedModelSettings, None), with_user_materials(SEARCH, run.presets_table(), ()),
+                         (target,), 1, None, cast(build._Progress, None))
+        prepared = build._prepare(job, tmp_path / "capabilities.toml")
+        assert not any(_same_rows(impedances, held) for impedances in prepared.training)
+        originals = {name: sets.originals[key] for name, key in zip(sets.names, sets.keys, strict=True)}
+        changed = {**originals, "ceiling": ConstantImpedance(impedance_pa_s_m=1.0e7)}
+        assert changed_original_walls(job.stage / TRAINING_FILE, changed) == ("ceiling",)
 
 
 def test_the_build_never_trains_on_the_held_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
