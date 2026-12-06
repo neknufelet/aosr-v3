@@ -78,6 +78,23 @@ def test_bounds_equal_proposal_answers(name: str, kind: str, bands: tuple[float,
     assert bounds.upper.absorption == upper
 
 
+# 延伸帶也要核：預設未知的頻帶照產品自己的延伸代算（furniture_impedance_on_axis，
+# 軸外平坦取最近端帶）補成全部頻帶，再逐帶比上下界；上下界沒給的頻帶沒有尺可量，略過。
+def test_every_band_after_extension_stays_within_bounds() -> None:
+    data = load_furniture_materials(DATA / "furniture_materials.toml")
+    rho_c = load_physics_constants(DATA / "physics_constants.toml").rho_c
+    for name, material in data.materials():
+        extended = furniture_impedance_on_axis(material, material.band_center_hz, rho_c).catalog_absorption
+        by_band = dict(zip(material.band_center_hz, extended, strict=True))
+        for kind in material.applicable_kinds:
+            bounds = material.for_kind(kind)
+            lower, upper = bounds.lower.by_frequency(), bounds.upper.by_frequency()
+            for band, value in by_band.items():
+                if band in lower:
+                    assert lower[band] <= value <= upper[band], (
+                        f"{name} {kind} {band} Hz 延伸後預設 {value} 不在 {lower[band]}–{upper[band]} 之間")
+
+
 def test_wood_lower_bound_is_default_by_main_agent_decision() -> None:
     wood = load_furniture_materials(DATA / "furniture_materials.toml").wood
     assert "不另給下界，下界取預設值" in wood.provenance.conditions
