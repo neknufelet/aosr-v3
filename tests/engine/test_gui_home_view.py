@@ -258,3 +258,28 @@ def test_home_data_reads_the_latest_result_snapshot_not_the_saved_scheme(tmp_pat
     assert data["title"] == "最近算的房間：「mine」"
     assert str(data["facts"]).endswith("貼了吸音材料：後牆整面")
     assert cast(dict[str, dict[str, str]], data["links"])["result"]["url"] == "/results/r1"
+
+
+def test_a_slanted_wall_with_its_own_absorber_is_named_in_the_one_line_summary() -> None:
+    """逐塊審主線第五步 Astra 5b 5-22 前半：切角房只在左後斜牆自己貼了材料（scene.plan.corner_materials），六面都是原樣。
+    修前首頁那一句只看六面，說「牆面都是原樣，沒貼吸音材料」。"""
+    from aosr.physics.report_plan import RoomPlan
+    from tests.engine.test_scheme_pipeline import _scheme
+    from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+
+    plan = _plan(back_left=BACK_CUT, back_right=BACK_CUT)
+    plan = RoomPlan.model_validate(plan.model_dump(mode="json") | {"corner_materials": {"back_left": {"material": copy.deepcopy(MOUNTED)}}})
+    scheme = _with_plan(_scheme("wall-1"), plan)
+    assert scheme.scene.surface_zones_by_wall is None
+    assert "左後斜牆" in treated_words(scheme), treated_words(scheme)
+
+
+def test_a_catalogue_floor_is_the_original_surface_not_an_absorber() -> None:
+    """逐塊審主線第五步 Astra 5b 5-22 後半：型錄「混凝土地板」本身是一整面的表面（實測表的樣子、底構造只是 1 mm 空氣層），
+    拿來當原本的地面。修前凡是實測表都算「貼了吸音材料」。真的實測板（MEASURED，底構造是一層棉）照舊算有貼。"""
+    from aosr.materials.construction_models import MeasuredImpedance
+    from aosr.materials.library import catalog_entries, fixed_surface
+
+    floor = next(entry for entry in catalog_entries() if entry.id == "concrete_floor")
+    assert treated(fixed_surface(floor)) is False
+    assert treated(MeasuredImpedance.model_validate(MEASURED)) is True
