@@ -560,6 +560,11 @@ class DesignHandlers:
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
                         if settings is not None else [], **({"notice": PLACES_BROKEN_WORDS} if broken else {})})
                 settings = DesignSettings.model_validate(body)
+                # 單獨存做法也要核「打開這一份做法時方案是哪一版」（GET 回的 ``scheme_version``，存回來放 ``Scheme-Version`` 這格標頭；
+                # 沒帶不核，跟 If-Match 一樣）：別的分頁把同名的區重切、連同內容不變的做法一起存過，做法位元組與做法版本都沒變，
+                # 位置紀錄卻換成新切法的，moved_zones 查不出來；這一頁的做法是對舊切法講的，要擋下（審查 #1468 第 3 條）。
+                if stale(self.data_dir / "schemes" / f"{name}.json", request.headers.get("scheme-version")):
+                    return _error(f"方案「{name}」{STALE_WORDS}", 409)
                 refused = design_refusal(self.data_dir, name, settings, request.headers.get("if-match"), scheme,
                                          lambda: self.in_use(name))
                 if refused is not None:

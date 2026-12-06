@@ -454,3 +454,33 @@ def test_a_design_save_that_cannot_put_the_design_back_keeps_the_halfway_record(
     zone_design.restore_unfinished_swaps(tmp_path)
     assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
     assert not journal.exists()
+
+
+def test_a_design_saved_alone_after_another_tab_kept_the_same_design_but_recut_the_zone_is_refused(tmp_path: Path) -> None:
+    """審查第 3 條：甲讀到做法與它的版本、也讀到那時方案是哪一版；乙把同名的區重切到牆上別處，再把「內容不變的做法」存一次
+    （做法位元組不變、做法版本不變，位置紀錄換成新切法的）。甲帶原本那兩版單獨存做法：甲的做法是對舊切法講的，要 409、檔不動。
+    修前只核做法版本（沒變），位置紀錄又跟現在的方案一致（moved_zones 回空），舊做法就套到新位置。
+    沒帶方案那一版的呼叫（命令列、舊呼叫端）照舊不核。"""
+    _run(tmp_path, lambda client: _recut_with_the_same_design(tmp_path, client))
+
+
+async def _recut_with_the_same_design(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    first = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))
+    assert first.status_code == 200, first.text
+    opened = (await client.get(f"/api/designs/{NAME}")).json()
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    # 乙：把天花板兩區對調，連同內容不變的做法一起存（網頁實際存檔那一條路：PUT /api/schemes 帶 zone_design）
+    same = await client.put(f"/api/schemes/{NAME}", json=recut_ceiling() | {
+        "scheme_id": NAME, "zone_design": {"settings": _design({"ceiling": {"r1_c1": {"mode": "search"}}}),
+                                              "version": opened["version"]}})
+    assert same.status_code == 200, same.text
+    assert files[0].read_bytes() == before[0] and files[1].read_bytes() != before[1]  # 前提：做法版本沒變、位置換了
+    late = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}),
+                            headers={"If-Match": opened["version"], "Scheme-Version": opened["scheme_version"]})
+    assert late.status_code == 409, f"甲的做法是對舊切法講的，卻存進去了：{late.text}"
+    assert [file.read_bytes() for file in files] == before[:1] + [files[1].read_bytes()]
+    alone = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}),
+                            headers={"If-Match": opened["version"]})
+    assert alone.status_code == 200, alone.text  # 沒帶方案那一版：照舊不核
