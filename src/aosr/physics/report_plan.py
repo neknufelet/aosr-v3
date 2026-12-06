@@ -127,15 +127,38 @@ def plan_zone_text(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Seque
 
 
 def plan_shortfall_text(plan: RoomPlan, room: Room) -> str | None:
-    """平面不合法就回一句人話：有牆短於最短牆長（逐面列出剩多長），或給了材質的角其實沒切；都沒事回 None。"""
+    """平面不合法就回一句人話：有牆短於最短牆長（逐面列出剩多長）；都沒事回 None。
+
+    沒切到的角帶了斜牆材質不再擋下（使用者可先挑好，切到才用，沒切到一律略過）。"""
     limits = plan_limits()
     walls = plan.plan_walls(room)
     short = walls.shortfalls(limits)
     if short:
         listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
         return f"房間平面有牆短於 {limits.min_wall_m} m：{listed}"
-    cut = {edge.wall for edge in walls.edges(limits)} & set(CORNERS)
-    uncut = sorted(set(plan.corner_materials or {}) - cut)
-    if uncut:
-        return f"這幾個角沒有切（或斜牆短於 {limits.min_wall_m} m 當沒切），不能給斜牆材質：{'、'.join(uncut)}"
     return None
+
+
+def effective_plan(plan: RoomPlan | None, room: Room) -> RoomPlan | None:
+    """換算成計算用的平面：沒有側牆內推、沒有任何一個角真的被切、而且 ``corner_materials`` 不是空的時當成沒有平面
+    （回 None）；沒帶斜牆材質的全零平面照舊走平面那一路；其餘只留真的切到的角的 ``corner_materials``，沒切到的角一律略過。
+    有牆太短時原樣交回給驗證擋。"""
+    if plan is None or not plan.corner_materials:
+        return plan
+    limits = plan_limits()
+    walls = plan.plan_walls(room)
+    if walls.shortfalls(limits):
+        return plan
+    cut = {edge.wall for edge in walls.edges(limits)} & set(CORNERS)
+    no_inset = (
+        plan.left.front_inset_m == 0.0
+        and plan.left.back_inset_m == 0.0
+        and plan.right.front_inset_m == 0.0
+        and plan.right.back_inset_m == 0.0
+    )
+    if no_inset and not cut:
+        return None
+    kept = {corner: item for corner, item in plan.corner_materials.items() if corner in cut}
+    if kept == plan.corner_materials:
+        return plan
+    return plan.model_copy(update={"corner_materials": kept or None})

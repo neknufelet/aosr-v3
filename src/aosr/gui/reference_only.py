@@ -36,7 +36,7 @@ from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer
 from aosr.materials.library import ConstructionEntry, LibraryEntry, MeasuredTable, fixed_surface
 from aosr.reporting.display import LABELS
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, effective_scene_plan
 
 SCORED_RANGE_KEY: Final = "stage_one_low_frequency.scored_range_hz"
 # 第三階段梯度目標裡低頻頻響那一類的計分範圍（src/aosr/scoring/gradient_objective_settings.py::gradient_objective_settings_from_section
@@ -261,9 +261,9 @@ def scheme_walls(*schemes: Scheme) -> list[str]:
     好幾份取聯集，牆名照第一份。六面只給固定阻抗的方案沒有構造，一面都不算。"""
     hit = {wall for scheme in schemes for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
            if any(reference_only(zone.material) for zone in zones)}
-    # 非長方形房間斜牆自己給的材料也算（#1445 審查），排在六面後面。
-    hit |= {str(corner) for scheme in schemes if scheme.scene.plan is not None
-            for corner, item in (scheme.scene.plan.corner_materials or {}).items() if reference_only(item.material)}
+    # 非長方形房間真正切到的斜牆自己給的材料才算（#1445 審查、H7 #1446），沒切的角略過，排在六面後面。
+    hit |= {str(corner) for scheme in schemes if (plan := effective_scene_plan(scheme.scene)) is not None
+            for corner, item in (plan.corner_materials or {}).items() if reference_only(item.material)}
     names = wall_words(schemes[0]) | CORNER_WORDS
     return [names[wall] for wall in (*FOUR_WALLS, "ceiling", "floor", *CORNERS) if wall in hit]
 

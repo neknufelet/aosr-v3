@@ -897,10 +897,11 @@ def test_adopt_room_door_position_matches_candidate_snapshot() -> None:
                      if isinstance(z, RectangleZone) and z.id == "door")
     assert adopted_door.u_m == cand_door.u_m
     assert adopted_door.v_m == cand_door.v_m
-    # 沒切的後角材質也照 plan_corners 拿掉。
+    # H7 #1446：使用者先挑好的後角材質即使候選沒切後角也留在方案裡（不再被 plan_corners 拿掉）。
     assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
-    assert "back_left" not in adopted.scene.plan.corner_materials
-    assert "back_right" not in adopted.scene.plan.corner_materials
+    assert user.scene.plan is not None and user.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["back_left"] == user.scene.plan.corner_materials["back_left"]
+    assert adopted.scene.plan.corner_materials["back_right"] == user.scene.plan.corner_materials["back_right"]
 
 
 def test_placed_carries_exact_wall_segments(tmp_path: Path) -> None:

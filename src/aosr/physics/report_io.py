@@ -56,7 +56,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import RoomPlan, effective_plan, plan_shortfall_text, plan_zone_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -324,13 +324,19 @@ class ReportInput(_FactsModel):
 
     @model_validator(mode="after")
     def _plan_walls_long_enough(self) -> Self:
-        """平面每面牆都要夠長；牆面上的矩形分區照外框那一面的座標切（第四刀 d），規則見 :func:`plan_zone_text`。"""
+        """平面每面牆都要夠長；牆面上的矩形分區照外框那一面的座標切（第四刀 d），規則見 :func:`plan_zone_text`。
+
+        沒有側牆內推、沒有任何一面斜牆真的被切且帶了 ``corner_materials`` 時當成沒有平面（全零平面帶預選斜牆照長方形算）；
+        沒帶 ``corner_materials`` 的全零平面照舊走平面那一路；其餘只留切到的角的 ``corner_materials``，沒切的角一律略過。"""
         if self.plan is None:
             return self
         short = plan_shortfall_text(self.plan, self.room_m) or plan_zone_text(
             self.plan, self.room_m, self.surface_zones_by_wall)
         if short is not None:
             raise FieldValueError("plan", short)
+        normalized = effective_plan(self.plan, self.room_m)
+        if normalized != self.plan:
+            object.__setattr__(self, "plan", normalized)
         return self
 
     @model_validator(mode="after")

@@ -2,13 +2,26 @@
    方案只收目前的固定值；範圍照 room_range.js 記在這個分頁的 sessionStorage，由 window.planRanges() 另外交出。 */
 (() => {
 const byId = (id) => document.getElementById(id);
+// 前面三列一組、後面三列一組（老闆 12-06：白話名字、分組加縮圖例）。
 const ROWS = [
-  ["side_front", "側牆・前端內縮"],
-  ["side_back", "側牆・後端內縮"],
-  ["front_end", "前角・沿前牆"],
-  ["front_side", "前角・沿側牆"],
-  ["back_end", "後角・沿後牆"],
-  ["back_side", "後角・沿側牆"],
+  ["side_front", "側牆前端往內移"],
+  ["front_end", "斜牆佔前牆多長"],
+  ["front_side", "斜牆佔側牆多長"],
+  ["side_back", "側牆後端往內移"],
+  ["back_end", "斜牆佔後牆多長"],
+  ["back_side", "斜牆佔側牆多長"],
+];
+const GROUPS = [
+  {title: "前面兩個角", note: "左右一起改", rows: ROWS.slice(0, 3), start: 1},
+  {title: "後面兩個角", note: "", rows: ROWS.slice(3, 6), start: 4},
+];
+const LEGEND_SEGS = [
+  ["side_front", 1, [30, 34, 60, 34], [45, 22]],
+  ["front_end", 2, [60, 34, 100, 34], [80, 22]],
+  ["front_side", 3, [78, 50, 78, 100], [88, 108]],
+  ["side_back", 4, [30, 346, 45, 346], [22, 346]],
+  ["back_end", 5, [45, 346, 85, 346], [65, 358]],
+  ["back_side", 6, [74, 285, 74, 330], [84, 278]],
 ];
 const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
@@ -45,6 +58,7 @@ const asymmetric = (plan = scheme?.scene?.plan) => Boolean(plan) && (
 const allZero = (plan) => ["left", "right"].every(side =>
   plan[side].front_inset_m === 0 && plan[side].back_inset_m === 0)
   && CORNERS.every(corner => plan[corner].along_end_m === 0 && plan[corner].along_side_m === 0);
+const hasCornerMaterials = (plan) => Boolean(plan?.corner_materials && Object.keys(plan.corner_materials).length);
 
 function emptyPlan(frontWall) {
   return {
@@ -182,7 +196,7 @@ function applyKey(key) {
     plan = value !== 0 ? ensurePlan() : plan;
     if (plan) { put(plan, key, value); moved = true; }
   }
-  if (plan && allZero(plan)) { delete scheme.scene.plan; moved = true; }
+  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete scheme.scene.plan; moved = true; }
   if (moved) {
     previewActive = false;
     previewSpec = null;
@@ -211,7 +225,7 @@ function previewDraft(editedKey, editedEnd) {
     }
     if (plan) put(plan, editedKey, value);
   }
-  if (plan && allZero(plan)) { delete doc.scene.plan; plan = null; }
+  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete doc.scene.plan; plan = null; }
   return {doc, planSpec: plan ? structuredClone(plan) : null};
 }
 async function sendPreview(seq, ticket, doc, planSpec) {
@@ -391,7 +405,19 @@ function placeFocusLabels(svg, pairs, unit) {
     }
   }
 }
+function syncLegendFocus() {
+  const active = selected && !document.body.hasAttribute("data-custom-room") ? focusedKey : null;
+  const box = byId("plan-shape");
+  if (!box) return;
+  for (const seg of box.querySelectorAll(".plan-legend-seg[data-key]")) {
+    seg.classList.toggle("is-active", seg.dataset.key === active);
+  }
+  for (const row of box.querySelectorAll(".plan-shape-row[data-key]")) {
+    row.classList.toggle("is-active", row.dataset.key === active);
+  }
+}
 function drawFocus() {
+  syncLegendFocus();
   const svg = byId("plan-xy");
   svg?.querySelector(".plan-shape-focus")?.remove();
   if (!svg || !selected || !focusedKey || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
@@ -463,54 +489,145 @@ function drawFocus() {
   svg.append(group);
   if (labelPairs.length) placeFocusLabels(svg, labelPairs, unit);
 }
+function buildLegend() {
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, text = null) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+    if (text !== null) node.textContent = text;
+    return node;
+  };
+  const svg = el("svg", {
+    class: "plan-shape-legend", width: 270, height: 380, viewBox: "0 0 270 380", "aria-hidden": "true",
+  });
+  const defs = el("defs");
+  const marker = el("marker", {
+    id: "plan-shape-arrow", viewBox: "0 0 6 6", refX: 3, refY: 3,
+    markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse",
+  });
+  marker.append(el("path", {d: "M0,0 L6,3 L0,6 z", fill: "context-stroke"}));
+  defs.append(marker);
+  svg.append(defs);
+  svg.append(
+    el("rect", {class: "plan-legend-box", x: 30, y: 50, width: 200, height: 280, fill: "none", "stroke-dasharray": "5 4"}),
+    el("text", {class: "plan-legend-label", x: 170, y: 40, "font-size": 15, "text-anchor": "middle"}, "前牆"),
+    el("text", {class: "plan-legend-label", x: 130, y: 366, "font-size": 15, "text-anchor": "middle"}, "後牆"),
+    el("polygon", {
+      class: "plan-legend-room",
+      points: "100,50 160,50 202.7,100 212.6,285 175,330 85,330 47.4,285 57.3,100",
+    }),
+    el("line", {class: "plan-legend-ext", x1: 57.3, y1: 100, x2: 60, y2: 50, "stroke-dasharray": "3 3"}),
+    el("line", {class: "plan-legend-ext", x1: 47.4, y1: 285, x2: 45, y2: 330, "stroke-dasharray": "3 3"}),
+    el("text", {
+      class: "plan-legend-label", x: 18, y: 200, "font-size": 14,
+      transform: "rotate(-90 18 200)", "text-anchor": "middle",
+    }, "側牆"),
+    el("text", {class: "plan-legend-slanted", x: 96, y: 82, "font-size": 14}, "斜牆"),
+    el("text", {class: "plan-legend-slanted", x: 88, y: 302, "font-size": 14}, "斜牆"),
+  );
+  for (const [x, y1, y2] of [[30, 28, 50], [60, 28, 50], [100, 28, 50], [30, 330, 352], [45, 330, 352], [85, 330, 352]]) {
+    svg.append(el("line", {class: "plan-legend-tick", x1: x, y1, x2: x, y2}));
+  }
+  for (const [key, num, [x1, y1, x2, y2], [cx, cy]] of LEGEND_SEGS) {
+    const seg = el("g", {class: "plan-legend-seg", "data-key": key});
+    seg.append(
+      el("line", {
+        class: "plan-legend-dim", x1, y1, x2, y2,
+        "marker-start": "url(#plan-shape-arrow)", "marker-end": "url(#plan-shape-arrow)",
+      }),
+      el("circle", {class: "plan-legend-dot", cx, cy, r: 8}),
+      el("text", {class: "plan-legend-num", x: cx, y: cy + 4, "font-size": 11, "text-anchor": "middle"}, String(num)),
+    );
+    svg.append(seg);
+  }
+  return svg;
+}
 function build() {
   const box = document.createElement("div");
   box.id = "plan-shape";
   box.hidden = true;
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", "多角形切角（左右對稱）");
-  for (const [key, label] of ROWS) {
-    const row = document.createElement("div");
-    row.className = "plan-shape-row";
-    const title = document.createElement("span");
-    title.className = "k";
-    title.textContent = label;
-    row.append(title);
-    for (const end of ["min", "max"]) {
-      if (end === "max") {
-        const tilde = document.createElement("span");
-        tilde.className = "plan-shape-to";
-        tilde.textContent = "～";
-        row.append(tilde);
-      }
-      const cell = document.createElement("span");
-      cell.className = `room-${end}`;
-      cell.dataset.key = key;
-      const field = document.createElement("input");
-      field.id = `plan-${key.replaceAll("_", "-")}-${end}`;
-      field.type = "number";
-      field.min = "0";
-      field.step = "0.1";
-      field.setAttribute("aria-label", `${label}${end === "min" ? "最少" : "最多"}（公尺；兩格一樣＝固定）`);
-      cell.append(field);
-      if (end === "max") cell.append("m");
-      row.append(cell);
+  box.append(buildLegend());
+  const fields = document.createElement("div");
+  fields.className = "plan-shape-fields";
+  const head = document.createElement("div");
+  head.className = "plan-shape-head";
+  const fixedNote = document.createElement("span");
+  fixedNote.className = "plan-shape-fixed";
+  fixedNote.textContent = "兩格一樣＝固定";
+  const colMin = document.createElement("span");
+  colMin.className = "plan-shape-col-min";
+  colMin.textContent = "最少";
+  const colMax = document.createElement("span");
+  colMax.className = "plan-shape-col-max";
+  colMax.textContent = "最多";
+  head.append(fixedNote, colMin, colMax);
+  fields.append(head);
+  for (let gi = 0; gi < GROUPS.length; gi++) {
+    const group = GROUPS[gi];
+    const heading = document.createElement("h4");
+    heading.className = gi > 0 ? "plan-shape-group plan-shape-group-sep" : "plan-shape-group";
+    heading.textContent = group.title;
+    if (group.note) {
+      const small = document.createElement("small");
+      small.textContent = group.note;
+      heading.append(small);
     }
-    box.append(row);
-    if (CORNER_PAIRS.some((pair) => pair.includes(key))) {
-      const note = document.createElement("p");
-      note.className = "plan-leg-note";
-      note.dataset.for = key;
-      note.hidden = true;
-      note.textContent = "另一條也要填才會切";
-      box.append(note);
+    fields.append(heading);
+    for (let ri = 0; ri < group.rows.length; ri++) {
+      const [key, label] = group.rows[ri];
+      const row = document.createElement("div");
+      row.className = "plan-shape-row";
+      row.dataset.key = key;
+      const badge = document.createElement("span");
+      badge.className = "plan-shape-num";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = String(group.start + ri);
+      const title = document.createElement("span");
+      title.className = "k";
+      title.textContent = label;
+      row.append(badge, title);
+      for (const end of ["min", "max"]) {
+        if (end === "max") {
+          const tilde = document.createElement("span");
+          tilde.className = "plan-shape-to";
+          tilde.textContent = "～";
+          row.append(tilde);
+        }
+        const cell = document.createElement("span");
+        cell.className = `room-${end}`;
+        cell.dataset.key = key;
+        const field = document.createElement("input");
+        field.id = `plan-${key.replaceAll("_", "-")}-${end}`;
+        field.type = "number";
+        field.min = "0";
+        field.step = "0.1";
+        field.setAttribute("aria-label", `${label}${end === "min" ? "最少" : "最多"}（公尺；兩格一樣＝固定）`);
+        cell.append(field);
+        row.append(cell);
+      }
+      const unit = document.createElement("span");
+      unit.className = "plan-shape-unit";
+      unit.textContent = "m";
+      row.append(unit);
+      fields.append(row);
+      if (CORNER_PAIRS.some((pair) => pair.includes(key))) {
+        const note = document.createElement("p");
+        note.className = "plan-leg-note";
+        note.dataset.for = key;
+        note.hidden = true;
+        note.textContent = "另一條也要填才會切";
+        fields.append(note);
+      }
     }
   }
   const state = document.createElement("p");
   state.id = "plan-range-state";
   state.className = "room-range-state";
   state.setAttribute("aria-live", "polite");
-  box.append(state);
+  fields.append(state);
+  box.append(fields);
   box.addEventListener("input", changed);
   box.addEventListener("change", committed);
   box.addEventListener("focusin", (event) => {
@@ -547,7 +664,12 @@ function build() {
   });
   byId("fact-room").after(box);
 }
-function setPlanShape(on, preview = true) {
+function ensurePickedCorners(priorCorners) {
+  if (typeof designForEdit !== "function" || (typeof zoneDesignBroken !== "undefined" && zoneDesignBroken)) return;
+  const design = designForEdit();
+  if (!Array.isArray(design.picked_corners)) design.picked_corners = priorCorners;
+}
+function setPlanShape(on, preview = true, priorCorners = null) {
   cancelPreview(false);
   previewActive = false;
   previewSpec = null;
@@ -555,6 +677,9 @@ function setPlanShape(on, preview = true) {
   byId("plan-shape").hidden = !on;
   if (!on) { focusedKey = null; focusedEnd = null; drawFocus(); }
   if (typeof scheme === "undefined" || !scheme) return;
+  const legacyCorners = Array.isArray(priorCorners)
+    ? priorCorners
+    : Object.keys(scheme.scene.plan?.corner_materials ?? {});
   const refused = !on && asymmetric();
   rectangleRefused = refused;
   if (refused) on = true;  // 不對稱平面不能由這裡刪；保留房型、方案與六格，只講怎麼改。
@@ -569,7 +694,14 @@ function setPlanShape(on, preview = true) {
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
+  if (on) {
+    ensurePickedCorners(legacyCorners);
+  } else if (typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
+    if (!Array.isArray(zoneDesign.picked_corners) || zoneDesign.picked_corners.length) changedShape = true;
+    zoneDesign.picked_corners = [];
+  }
   if (on) showPlan(); else showState();
+  window.renderInitialMaterials?.();
   if (!preview) return;
   if (changedShape) redraw();
   else if (on) action(() => refreshPlan());  // 全零不改方案，但平面仍換成多角形這一種外框畫法
@@ -581,9 +713,10 @@ function fill(plan) {
   previewActive = false;
   previewSpec = null;
   write({});
+  const priorCorners = Object.keys(scheme?.scene?.plan?.corner_materials ?? {});
   if (plan) scheme.scene.plan = structuredClone(plan);
   else delete scheme.scene.plan;
-  setPlanShape(Boolean(plan), false);
+  setPlanShape(Boolean(plan), false, priorCorners);
   showPlan();
 }
 // 全零不送 plan 時伺服器只畫長方形底框；畫面上仍是一般房間外框，但不為了這個顯示把空 plan 寫進方案。
@@ -607,7 +740,8 @@ let adoptedPlan = null;  // 已經把斜牆材質寫回表單的那一份預覽�
 function sync(event) {
   if (typeof scheme === "undefined" || !scheme || document.body.hasAttribute("data-custom-room")) return;
   const plan = scheme.scene.plan;
-  if (shownFor !== schemeName()) {
+  const switched = shownFor !== schemeName();
+  if (switched) {
     cancelPreview(false);
     previewActive = false;
     previewSpec = null;
@@ -618,6 +752,7 @@ function sync(event) {
     base = null;
     focusedKey = null;
     focusedEnd = null;
+    if (selected) ensurePickedCorners(Object.keys(plan?.corner_materials ?? {}));
   }
   if (event?.target?.id === "plan-xy" && event.detail?.unit) lastUnit = event.detail.unit;
   // /api/plan 已照真實牆段補好或清掉斜牆材質；寫回同一份方案，表單、預覽與之後存檔才一致。
@@ -631,6 +766,7 @@ function sync(event) {
     previewSpec = null;
   }
   if (plan && fresh && Object.hasOwn(drawn, "corner_materials")) {
+    ensurePickedCorners(Object.keys(plan.corner_materials ?? {}));
     if (drawn.corner_materials && Object.keys(drawn.corner_materials).length)
       plan.corner_materials = structuredClone(drawn.corner_materials);
     else delete plan.corner_materials;
@@ -642,6 +778,7 @@ function sync(event) {
   if (base) showState(); else showPlan();
   zeroOutline();
   drawFocus();
+  if (switched || fresh) window.renderInitialMaterials?.();
 }
 function renamed(from, to) {
   if (from === to) return;
@@ -665,6 +802,7 @@ build();
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
+window.planShapeSelected = () => (shownFor === schemeName() ? selected : Boolean(scheme?.scene?.plan || readShape()));
 // 採用候選房那一刻的表單預覽已算舊資料；標成已採用，之後同一物件重畫不再寫回斜牆材質。
 window.planShapeAdopted = (plan = typeof shownPlan === "undefined" ? null : shownPlan) => { adoptedPlan = plan; };
 window.planPreviewSpec = () => (previewActive ? previewSpec : null);

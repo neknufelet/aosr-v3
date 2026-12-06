@@ -824,3 +824,31 @@ def test_fixed_depth_allows_apply_and_displays_the_server_refusal(tmp_path: Path
         _apply(page)
         expect(page.locator("#zone-page-blocked")).to_contain_text("超過限制")
         expect(page.locator("#zone-page-blocked")).to_contain_text("0.15 公尺")
+
+
+def test_closing_the_builder_after_a_refused_save_adds_no_retry_that_can_never_work(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy N5 後半：「指定材料」下開「＋ 組一個新的」，設計器回報存好的是一筆可調材料（考卷直接發設計器存好時那一則訊息，
+    指一筆內建的可調玻璃棉）。抽屜上方講一次「只能最佳化材料」；按「關閉」之後右欄不准再多一句同樣的錯、掛一顆永遠失敗的「重試」
+    （修前關閉時又讀一次材料庫，同一個錯貼回右欄）。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-mode-fixed").check()
+        page.locator("#zone-panel-build").click()
+        expect(page.locator("#zone-builder iframe")).to_be_attached()
+        page.evaluate("""id => dispatchEvent(new MessageEvent('message', {origin: location.origin,
+            source: document.querySelector('#zone-builder iframe').contentWindow, data: {type: 'aosr-material-saved', id}}))""", WOOLS[0])
+        expect(page.locator("#zone-builder [role=status]")).to_contain_text("只能最佳化材料")
+        reads: list[str] = []
+        # 只數分頁自己讀的材料庫（設計器那一框自己載入時也讀，不算；同檔設計器幾題照同一個分法）。
+        page.on("request", lambda request: reads.append(request.url)
+                if request.url.endswith("/api/materials") and request.frame == page.main_frame else None)
+        page.locator("#zone-builder-close").click()
+        expect(page.locator("#zone-builder")).to_have_count(0)
+        page.wait_for_timeout(1_000)  # 修前關閉後那一次重讀材料庫、貼回右欄要一下子；本機讀材料庫是幾十毫秒
+        expect(page.locator("#zone-library-retry")).to_have_count(0)
+        expect(page.locator("#zone-panel")).not_to_contain_text("只能最佳化材料")
+        assert reads == [], reads
+        assert watched.page_errors == []
