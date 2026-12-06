@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypeVar
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import DirectivityDefaults
@@ -142,16 +142,37 @@ def read_original_document(document: bytes, name: str, resolve: Callable[[Scheme
             return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對")
         reasons = _problem_text(_model_problems(exc), fields)
         return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}")
+    # 檔名跟檔裡記的方案代號對不上（被換過或抄錯的檔）：不拿另一間房當原牆（逐塊審主線第五步 Astra 5b 5-17）。
+    if scheme.scheme_id != name:
+        return OriginalProblem(f"原方案「{name}」的檔案裡記的是另一份方案「{scheme.scheme_id}」，對不上；在上面「原方案」重選")
     try:
         return resolve(scheme)
     except BaselineRefused as exc:
         return OriginalProblem(str(exc))
 
 
+def _without_notes(value: object) -> object:
+    """構造的 JSON 拿掉只記帳、不進計算的出處註記（多孔層的 ``flow_resistivity_source``）。"""
+    if isinstance(value, dict):
+        return {key: _without_notes(item) for key, item in value.items() if key != "flow_resistivity_source"}
+    if isinstance(value, list):
+        return [_without_notes(item) for item in value]
+    return value
+
+
+def same_build(first: object, second: object) -> bool:
+    """兩份材料算出來一樣嗎：只差流阻出處註記也算一樣（同 zone_modes 的 _same_build；逐塊審主線第五步 agy 5B-08：
+    修前這一支整份 ==，原牆註明流阻是實測、材料庫同一套沒註明，就認不出是同一筆、判成換過）。"""
+    if first == second:
+        return True
+    dump = TypeAdapter(object).dump_python
+    return bool(_without_notes(dump(first, mode="json")) == _without_notes(dump(second, mode="json")))
+
+
 def matching_construction(material: ComparisonMaterial, standalone: Mapping[str, object]) -> str | None:
-    """只比材料庫裡剛背、空氣背的構造，含背後逐欄相同。重複的取材料庫順序第一筆。"""
+    """只比材料庫裡剛背、空氣背的構造，含背後逐欄相同（出處註記不算）。重複的取材料庫順序第一筆。"""
     if isinstance(material, Assembly):
-        return next((identifier for identifier, surface in standalone.items() if material == surface), None)
+        return next((identifier for identifier, surface in standalone.items() if same_build(material, surface)), None)
     return None
 
 
@@ -189,10 +210,11 @@ def different_from_original(original: ComparisonWalls | None, room: Room, wall: 
         covered = overlapping_zones(original, wall, box)
         if not covered:
             return ConstructionComparison("unknown", reason=str(exc))
-        if all(_comparison_value(zone.material) == _comparison_value(material) for zone in covered):
+        if all(same_build(_comparison_value(zone.material), _comparison_value(material)) for zone in covered):
             return ConstructionComparison("original", covered[0].material)
         return ConstructionComparison("picked", reason=str(exc))
-    return ConstructionComparison("original" if _comparison_value(base) == _comparison_value(material) else "picked", base)
+    same = same_build(_comparison_value(base), _comparison_value(material))
+    return ConstructionComparison("original" if same else "picked", base)
 
 
 @dataclass(frozen=True)
@@ -215,7 +237,7 @@ def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, obj
         # 背後那一塊是選上去的，連它一起量，不是「對不上」（Fable 複審第 4 包 M1：修前只量貼上的 10 mm，63 mm 的那一塊
         # 降成一句提醒，超過 50 mm 上限照放）。指了原方案時換材料那一支會從原牆貼，背後照舊當原牆。
         under = material.wall
-        if (recorded is not None and isinstance(under, Assembly) and standalone.get(recorded, under) == under
+        if (recorded is not None and isinstance(under, Assembly) and same_build(standalone.get(recorded, under), under)
                 and different_from_original(original(), room, wall, key, box, under).state == "unknown"):
             return ConstructionPick(None, ConstructionComparison("picked"), under_counts=True)
         return ConstructionPick(None, ConstructionComparison("picked"), recorded or "")
@@ -224,10 +246,10 @@ def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, obj
     if comparison.state == "unknown" and recorded is None and identifier is None:
         return None
     if comparison.state == "unknown" and recorded is not None:
-        if isinstance(material, Assembly) and standalone.get(recorded) == material:
+        if isinstance(material, Assembly) and same_build(standalone.get(recorded), material):
             return ConstructionPick(recorded, ConstructionComparison("picked", reason=comparison.reason))
         return ConstructionPick(identifier, comparison, recorded)
-    if recorded is not None and isinstance(material, Assembly) and standalone.get(recorded) == material:
+    if recorded is not None and isinstance(material, Assembly) and same_build(standalone.get(recorded), material):
         # 材料庫有兩筆一樣的構造時，照設計設定記的那一筆叫，不照材料庫先後取第一筆。
         identifier = recorded
     return ConstructionPick(identifier, comparison)
