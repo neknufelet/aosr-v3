@@ -57,7 +57,7 @@
       const swatch = document.createElement("span");
       swatch.className = "swatch"; swatch.style.background = layer.color;
       name.append(swatch, layer.name);
-      area.textContent = layer.area_m2.toFixed(2);
+      area.textContent = layer.area_m2 === null ? "—" : layer.area_m2.toFixed(2);  // 算不出來（NaN 頂點）時伺服器給 null
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();

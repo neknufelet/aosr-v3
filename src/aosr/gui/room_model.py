@@ -97,12 +97,21 @@ def _preview(room: RoomShell, names: list[str], view: tuple[float, float, float]
     return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles], view=view)
 
 
+def _shown_area(area_m2: float) -> float | None:
+    """面積欄給頁面的數字：算不出來（頂點有 NaN）就留空。修前照樣把 nan 放進回覆，整頁轉不成 JSON、只回一句英文，
+    匯入檢查原本點名圖層的那句話也跟著丟掉（逐塊審主線第五步 Astra 5-15）。"""
+    return round(area_m2, 2) if bool(np.isfinite(area_m2)) else None
+
+
 def _size_m(room: RoomShell) -> list[float] | None:
     """外殼的外框長寬高（公尺，兩位）：01 圖底下那一行照它寫（老闆 12-05：長寬高照模型）。"""
     if not room.shell:
         return None
     corners = np.array([(t.a, t.b, t.c) for t in room.shell], dtype=np.float64).reshape(-1, 3)
-    return [round(float(span), 2) for span in corners.max(axis=0) - corners.min(axis=0)]
+    spans = corners.max(axis=0) - corners.min(axis=0)
+    if not bool(np.isfinite(spans).all()):  # 頂點有 NaN：外框算不出來，留空（逐塊審主線第五步 Astra 5-15）
+        return None
+    return [round(float(span), 2) for span in spans]
 
 
 class RoomModels:
@@ -169,7 +178,7 @@ class RoomModels:
         (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
         return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
-                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "faces": faces.get(name)}
+                "layers": [{"name": name, "area_m2": _shown_area(area[name]), "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
                 "preview_svg": _preview(room, names), "plan_svg": _preview(room, names, PLAN_VIEW),
