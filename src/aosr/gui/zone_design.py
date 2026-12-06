@@ -420,9 +420,17 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
     """重開網頁時（建路由那一刻、還沒收任何請求，見 :func:`design_routes`）：上一次一起換上幾份檔換到一半行程就停了，
     照紀錄把每一份放回原本的位元組，都放回去了才拿掉紀錄。讀不懂或放不回去的紀錄留著、寫進日誌（下次重開再試）。"""
     folder = data_dir / SAVING_DIR
-    for journal in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    try:
+        journals = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    except OSError as exc:
+        # 查資料夾本身出錯（進不去、I/O 錯）：沒有放回任何一份，寫日誌、網頁照常起來（審查第 5 輪第 2 條）。
+        _LOG.warning("還原紀錄的資料夾 %s 讀不到，沒有放回任何一份：%s", SAVING_DIR.as_posix(), exc)
+        return
+    for journal in journals:
         try:
             before = _read_journal(data_dir, journal)
+        except FileNotFoundError:
+            continue  # 紀錄剛被正常存檔刪掉：當成沒有這一份
         # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
         # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
         except (ValueError, TypeError, AttributeError, OSError) as exc:
@@ -432,7 +440,14 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
         if stuck:
             _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
             continue
-        journal.unlink(missing_ok=True)
+        try:
+            journal.unlink(missing_ok=True)
+        except OSError as exc:
+            # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
+            # 繼續下一份，網頁照常起來（審查第 5 輪第 1 條：修前這一下丟出去，開站中斷）。
+            _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
+                         journal.stem, journal.name, exc)
+            continue
         _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
 
 
@@ -461,11 +476,19 @@ def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
 
     紀錄讀不懂（壞 JSON、欄位不對）時另給一句：清磁碟空間或修寫入權限都沒用，要看的是那個檔（新乙第四輪第 3 條）。
     讀不讀得懂的判法跟 :func:`restore_unfinished_swaps` 同一支（:func:`_read_journal`）。"""
-    if scheme_id not in unfinished_swaps(data_dir):
-        return None
+    try:
+        if scheme_id not in unfinished_swaps(data_dir):
+            return None
+    except OSError as exc:
+        # 讀不到紀錄資料夾時不准當成沒有紀錄放行：所有方案都先鎖住，回一句白話點名那個資料夾（審查第 5 輪第 2 條）。
+        _LOG.warning("還原紀錄的資料夾 %s 讀不到：%s；無法確認方案 %s 是不是存到一半，先鎖住", SAVING_DIR.as_posix(), exc, scheme_id)
+        return (f"還原紀錄的資料夾 {SAVING_DIR.as_posix()} 讀不到，無法確認方案「{scheme_id}」是不是存到一半；"
+                "這一份先不讀也不寫，請助理檢查那個資料夾")
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
     try:
         _read_journal(data_dir, journal)
+    except FileNotFoundError:
+        return None  # 查到有紀錄、要讀時剛好被正常存檔刪掉：當成沒有紀錄（審查第 5 輪第 3 條）
     except (ValueError, TypeError, AttributeError, OSError):  # 讀不到也回「讀不懂」那一句、點名紀錄檔
         return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
                 f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
