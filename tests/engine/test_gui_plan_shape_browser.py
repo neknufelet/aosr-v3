@@ -670,42 +670,6 @@ def test_wall_labels_only_appear_in_step_01(tmp_path: Path, browser: Browser) ->
         _assert_quiet(watched)
 
 
-def test_focus_highlight_uses_active_box_value_in_range_mode(tmp_path: Path, browser: Browser) -> None:
-    """審查第 6 條：橘色亮段照游標所在那一框的數字畫（範圍模式下最少框亮最少值、最多框亮最多值）。"""
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        show_view(page, "plan-xy")
-        page.locator("#room-plan").click()
-        _set_pair(page, "front-end", "0.6", "0.6")
-        _set_pair(page, "front-side", "0.6", "0.6")
-        _open_range(page, "front-end", "0.4", "1.2")
-        page.locator("#plan-front-end-max").blur()
-        assert page.evaluate("scheme.scene.plan.front_left.along_end_m") == 0.6
-
-        def seg_lengths() -> list[float]:
-            return cast(list[float], page.evaluate("""() => {
-              const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
-              const toM = (x, y) => [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
-              return [...svg.querySelectorAll('g.plan-shape-focus line')].map(line => {
-                const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
-                const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
-                return Math.hypot(b[0] - a[0], b[1] - a[1]);
-              });
-            }"""))
-
-        page.locator("#plan-front-end-min").focus()
-        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
-        assert seg_lengths() == pytest.approx([0.4, 0.4], abs=1e-3)
-
-        page.locator("#plan-front-end-max").focus()
-        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
-        assert seg_lengths() == pytest.approx([1.2, 1.2], abs=1e-3)
-        _assert_quiet(watched)
-
-
 def _hold_formal_back_side(page: Page, back_side: float) -> list[Route]:
     held: list[Route] = []
 

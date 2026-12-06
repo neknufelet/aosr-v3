@@ -294,7 +294,7 @@ function committed(event) {
   showState(null, null);
   applyKey(key);
 }
-// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（範圍模式下照游標所在框的數字畫）。
+// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
 function focusSegments(key, end, room, fw) {
   const xAxis = fw[0] === "x", depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
   const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
@@ -309,24 +309,85 @@ function focusSegments(key, end, room, fw) {
   const sf = drawnPlan ? get(drawnPlan, "side_front") : 0;
   const sb = drawnPlan ? get(drawnPlan, "side_back") : 0;
   const fl = [0, sf], fr = [0, width - sf], bl = [depth, sb], br = [depth, width - sb];
-  const typedVal = end ? number(input(key, end)) : null;
-  const val = typedVal !== null ? typedVal : current(key);
-  const demo = Math.max(0.35, Math.min(0.8, Math.min(depth, width) * 0.16));
-  const seg = (a, b, limit) => [a, toward(a, b, val > 0 ? val : Math.min(demo, limit))];
   const frontSpan = Math.max(0.2, (fr[1] - fl[1]) * 0.35), backSpan = Math.max(0.2, (br[1] - bl[1]) * 0.35);
   const leftSpan = Math.max(0.2, Math.hypot(bl[0] - fl[0], bl[1] - fl[1]) * 0.25);
   const rightSpan = Math.max(0.2, Math.hypot(br[0] - fr[0], br[1] - fr[1]) * 0.25);
-  const pairs = {
-    side_front: [[[0, 0], [0, val > 0 ? val : Math.min(demo, width * 0.35)]],
-      [[0, width], [0, width - (val > 0 ? val : Math.min(demo, width * 0.35))]]],
-    side_back: [[[depth, 0], [depth, val > 0 ? val : Math.min(demo, width * 0.35)]],
-      [[depth, width], [depth, width - (val > 0 ? val : Math.min(demo, width * 0.35))]]],
-    front_end: [seg(fl, fr, frontSpan), seg(fr, fl, frontSpan)],
-    front_side: [seg(fl, bl, leftSpan), seg(fr, br, rightSpan)],
-    back_end: [seg(bl, br, backSpan), seg(br, bl, backSpan)],
-    back_side: [seg(bl, fl, leftSpan), seg(br, fr, rightSpan)],
+  const rays = {
+    side_front: [[[0, 0], [0, width], width * 0.35], [[0, width], [0, 0], width * 0.35]],
+    side_back: [[[depth, 0], [depth, width], width * 0.35], [[depth, width], [depth, 0], width * 0.35]],
+    front_end: [[fl, fr, frontSpan], [fr, fl, frontSpan]],
+    front_side: [[fl, bl, leftSpan], [fr, br, rightSpan]],
+    back_end: [[bl, br, backSpan], [br, bl, backSpan]],
+    back_side: [[bl, fl, leftSpan], [br, fr, rightSpan]],
   }[key];
-  return {segments: pairs.map(([a, b]) => [toRoom(a), toRoom(b)]), demoOnly: val === 0};
+  const minBox = input(key, "min"), maxBox = input(key, "max");
+  const low = number(minBox), high = number(maxBox);
+  const center = toRoom([depth / 2, width / 2]);
+  if (low !== null && high !== null && low < high) {
+    const labels = [minBox.value.trim(), maxBox.value.trim()];
+    const items = rays.map(([origin, target]) => {
+      const pLow = toward(origin, target, low);
+      const pHigh = toward(origin, target, high);
+      return {
+        faint: low > 0 ? [toRoom(origin), toRoom(pLow)] : null,
+        accent: [toRoom(pLow), toRoom(pHigh)],
+        origin: toRoom(origin),
+        target: toRoom(target),
+        labels,
+      };
+    });
+    return {range: true, items, center};
+  }
+  const activeVal = end === "min" ? low : end === "max" ? high : null;
+  const otherVal = end === "min" ? high : end === "max" ? low : (low ?? high);
+  const val = activeVal ?? otherVal ?? current(key);
+  const demo = Math.max(0.35, Math.min(0.8, Math.min(depth, width) * 0.16));
+  const segments = rays.map(([origin, target, limit]) => [
+    toRoom(origin),
+    toRoom(toward(origin, target, val > 0 ? val : Math.min(demo, limit))),
+  ]);
+  return {range: false, segments, demoOnly: val === 0, center};
+}
+function placeFocusLabels(svg, pairs, unit) {
+  const vb = (svg.getAttribute("viewBox") || "").split(/\s+/).map(Number);
+  const gap = 3 * unit;
+  for (const {nodes, dir} of pairs) {
+    try {
+      const [b1, b2] = nodes.map((n) => n.getBBox());
+      if (b1.width <= 0 || b1.height <= 0 || b2.width <= 0 || b2.height <= 0) continue;
+      const overlapX = b1.x < b2.x + b2.width + gap && b2.x < b1.x + b1.width + gap;
+      const overlapY = b1.y < b2.y + b2.height + gap && b2.y < b1.y + b1.height + gap;
+      if (!overlapX || !overlapY) continue;
+      if (Math.abs(dir[0]) >= Math.abs(dir[1])) {
+        const push = ((b1.width + b2.width) / 2 + gap - Math.abs((b1.x + b1.width / 2) - (b2.x + b2.width / 2))) / 2;
+        const sign = dir[0] >= 0 ? 1 : -1;
+        nodes[0].setAttribute("x", String(Number(nodes[0].getAttribute("x")) - sign * push));
+        nodes[1].setAttribute("x", String(Number(nodes[1].getAttribute("x")) + sign * push));
+      } else {
+        const push = ((b1.height + b2.height) / 2 + gap - Math.abs((b1.y + b1.height / 2) - (b2.y + b2.height / 2))) / 2;
+        const sign = dir[1] >= 0 ? 1 : -1;
+        nodes[0].setAttribute("y", String(Number(nodes[0].getAttribute("y")) - sign * push));
+        nodes[1].setAttribute("y", String(Number(nodes[1].getAttribute("y")) + sign * push));
+      }
+    } catch { /* SVG 尚未排版時略過 */ }
+  }
+  if (vb.length !== 4 || vb.some((v) => !Number.isFinite(v))) return;
+  const [vx, vy, vw, vh] = vb, pad = 2 * unit;
+  for (const {nodes} of pairs) {
+    for (const node of nodes) {
+      try {
+        const box = node.getBBox();
+        if (box.width <= 0 || box.height <= 0) continue;
+        let dx = 0, dy = 0;
+        if (box.x < vx + pad) dx = vx + pad - box.x;
+        else if (box.x + box.width > vx + vw - pad) dx = vx + vw - pad - (box.x + box.width);
+        if (box.y < vy + pad) dy = vy + pad - box.y;
+        else if (box.y + box.height > vy + vh - pad) dy = vy + vh - pad - (box.y + box.height);
+        if (dx) node.setAttribute("x", String(Number(node.getAttribute("x")) + dx));
+        if (dy) node.setAttribute("y", String(Number(node.getAttribute("y")) + dy));
+      } catch { /* 同上 */ }
+    }
+  }
 }
 function drawFocus() {
   const svg = byId("plan-xy");
@@ -335,7 +396,7 @@ function drawFocus() {
   const map = JSON.parse(svg.dataset.map || "null"), room = scheme?.scene?.room_m;
   const fw = scheme?.scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
   if (!map || !room || !fw) return;
-  const {segments, demoOnly} = focusSegments(focusedKey, focusedEnd, room, fw);
+  const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
   const sx = (u) => map.left + (u - map.u0) * map.scale, sy = (v) => map.base - (v - map.v0) * map.scale;
   const group = document.createElementNS(ns, "g");
@@ -343,21 +404,61 @@ function drawFocus() {
   group.setAttribute("data-key", focusedKey);
   if (focusedEnd) group.setAttribute("data-end", focusedEnd);
   group.setAttribute("pointer-events", "none");
-  for (const [a, b] of segments) {
+  const addLine = (a, b, width, cls = null, dashed = false) => {
     const line = document.createElementNS(ns, "line");
     line.setAttribute("x1", sx(a[0])); line.setAttribute("y1", sy(a[1]));
     line.setAttribute("x2", sx(b[0])); line.setAttribute("y2", sy(b[1]));
-    line.setAttribute("stroke-width", String(3.5 * unit));
-    if (demoOnly) line.setAttribute("stroke-dasharray", `${5 * unit} ${3 * unit}`);
+    line.setAttribute("stroke-width", String(width));
+    if (cls) line.setAttribute("class", cls);
+    if (dashed) line.setAttribute("stroke-dasharray", `${5 * unit} ${3 * unit}`);
     group.append(line);
-    for (const pt of [a, b]) {
-      const dot = document.createElementNS(ns, "circle");
-      dot.setAttribute("cx", sx(pt[0])); dot.setAttribute("cy", sy(pt[1]));
-      dot.setAttribute("r", String(3 * unit));
-      group.append(dot);
+  };
+  const addDot = (pt) => {
+    const dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("cx", sx(pt[0])); dot.setAttribute("cy", sy(pt[1]));
+    dot.setAttribute("r", String(3 * unit));
+    group.append(dot);
+  };
+  const labelPairs = [];
+  if (spec.range) {
+    const cx = sx(spec.center[0]), cy = sy(spec.center[1]);
+    const fontSize = String(16 * unit);
+    for (const item of spec.items) {
+      if (item.faint) addLine(item.faint[0], item.faint[1], 2 * unit, "faint");
+      addLine(item.accent[0], item.accent[1], 3.5 * unit);
+      for (const pt of item.accent) addDot(pt);
+      const dx = sx(item.target[0]) - sx(item.origin[0]), dy = sy(item.target[1]) - sy(item.origin[1]);
+      const len = Math.hypot(dx, dy);
+      const dir = len > 1e-9 ? [dx / len, dy / len] : [1, 0];
+      const midX = (sx(item.accent[0][0]) + sx(item.accent[1][0])) / 2;
+      const midY = (sy(item.accent[0][1]) + sy(item.accent[1][1])) / 2;
+      let nx = -dir[1], ny = dir[0];
+      if (nx * (cx - midX) + ny * (cy - midY) < 0) { nx = -nx; ny = -ny; }
+      const verticalSeg = Math.abs(nx) >= Math.abs(ny);
+      const offset = (verticalSeg ? 8 : 14) * unit;
+      const anchor = verticalSeg ? (nx >= 0 ? "start" : "end") : "middle";
+      const nodes = item.accent.map((pt, idx) => {
+        const text = document.createElementNS(ns, "text");
+        text.setAttribute("x", String(sx(pt[0]) + nx * offset));
+        text.setAttribute("y", String(sy(pt[1]) + ny * offset));
+        text.setAttribute("font-size", fontSize);
+        text.setAttribute("text-anchor", anchor);
+        text.setAttribute("dominant-baseline", "central");
+        text.textContent = item.labels[idx];
+        group.append(text);
+        return text;
+      });
+      labelPairs.push({nodes, dir});
+    }
+  } else {
+    for (const [a, b] of spec.segments) {
+      addLine(a, b, 3.5 * unit, null, spec.demoOnly);
+      addDot(a);
+      addDot(b);
     }
   }
   svg.append(group);
+  if (labelPairs.length) placeFocusLabels(svg, labelPairs, unit);
 }
 function build() {
   const box = document.createElement("div");

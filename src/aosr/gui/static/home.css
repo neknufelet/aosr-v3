@@ -29,7 +29,9 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main svg text{fill:var(--ink)}
 .input-main svg text.plan-wall-label{fill:var(--soft)}
 .input-main svg .plan-shape-focus line{stroke:var(--acc);stroke-linecap:round}
+.input-main svg .plan-shape-focus line.faint{stroke:var(--acc);stroke-opacity:.38}
 .input-main svg .plan-shape-focus circle{fill:var(--acc)}
+.input-main svg .plan-shape-focus text{fill:var(--acc);font-variant-numeric:tabular-nums}
 /* 立面圖的字：比外框的 .app svg text 具體，下面各條（區名、自動補的區、鏡子、提示）的顏色才算數。 */
 .input-main #elevation .zone text,.input-main #elevation .elevation-marker text,.input-main #elevation .elevation-edge{fill:var(--ink)}
 .input-main #elevation .zone-auto text{fill:var(--soft)}
