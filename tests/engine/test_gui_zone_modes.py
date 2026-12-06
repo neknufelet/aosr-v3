@@ -64,6 +64,19 @@ def _put(document: dict[str, object], zone: str, material: object) -> None:
     next(item for item in _zones(document)["x0"] if item.get("id") == zone)["material"] = material
 
 
+def test_a_65_character_zone_id_can_change_material(client: TestClient) -> None:
+    document = _cut_document()
+    identifier = "a" * 65
+    next(item for item in _zones(document)["x0"] if item.get("id") == "z1")["id"] = identifier
+    Scheme.model_validate(document)
+    response = client.post("/api/zone-material/batch", json={"scheme": document, "changes": [
+        {"wall": "x0", "zone": identifier, "choice": "fixed", "material_id": PRESET}]})
+    assert response.status_code == 200, response.json()
+    changed, = response.json()["changes"]
+    assert changed["material"]["kind"] == "mounted_on_wall"
+    assert changed["material"]["layers"] == _preset_layers(PRESET)
+
+
 def test_fixed_assembly_mounts_on_the_original_wall_and_switching_keeps_that_wall(client: TestClient) -> None:
     document = _cut_document()
     wall = deepcopy(_zones(document)["x0"][0]["material"])

@@ -80,6 +80,13 @@ def unknown_origin(wall: str | None = None) -> str:
             f"要換回{face}，請在上面「原方案」選切之前那一份方案")
 
 
+def _zone_id_pattern() -> str:
+    """換料沿用方案的區代號規則；物理身分閉包裡的模型不能為介面另改，從欄位綱要取唯一來源。"""
+    pattern = RectangleZone.model_json_schema()["properties"]["id"]["pattern"]
+    assert isinstance(pattern, str)
+    return pattern
+
+
 class ZoneChoice(BaseModel):
     """一區選了什麼：哪一面、哪一區、放原牆（``original``）、指定材料庫的哪一筆（``fixed``＋代號），或最佳化材料時
     背後換成材料庫的哪一筆（``backing``＋代號，#1330：整塊當牆放進方案，程式只調前面的層）。
@@ -89,7 +96,7 @@ class ZoneChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     wall: WallName
-    zone: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    zone: str = Field(pattern=_zone_id_pattern())
     choice: Literal["original", "fixed", "backing"]
     picked_entry: str | None = None
     material_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
