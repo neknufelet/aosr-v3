@@ -1,10 +1,12 @@
 """目前最佳圖的搜尋樣本：只有控制組結果，全部寫在考卷暫存目錄。"""
+import argparse
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
 from aosr.reporting.result import ResultOrigin, SchemeResult, save_result
+from aosr.reporting.scheme_cli import _origin as _origin
 from aosr.search import ledger
 from aosr.search.refine import RefineLedger, RefineRow
 from aosr.search.refine_run import header_for
@@ -23,10 +25,10 @@ def search_origin(search_id: str, candidate: int | Literal["baseline"]) -> Resul
     """這場搜尋算出來的那一份的出處：原方案是 search_baseline，編號是 search_candidate。
 
     審查 4a 05：出處是一般執行（run）的檔不是這場搜尋的候選，目前最佳不畫；樣本存檔要帶正確的搜尋出處。
+    種類怎麼分不自己刻，交給產品寫結果時用的那一支（scheme_cli._origin，搜尋端就是這樣帶的）。
     """
     number = None if candidate == "baseline" else int(candidate)
-    return ResultOrigin(kind="search_baseline" if number is None else "search_candidate",
-                        search_id=search_id, trial_number=number)
+    return _origin(argparse.Namespace(search_id=search_id, trial_number=number, placement_shift=None))
 
 
 def best_store(tmp_path: Path, result: SchemeResult, refined: int | Literal["baseline"] | None = None) -> SearchStore:
