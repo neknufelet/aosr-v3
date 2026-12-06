@@ -436,6 +436,60 @@ def test_a_training_note_is_checked_against_the_model_file_actually_loaded(tmp_p
     assert refused() is not None and "訓練說明不是這一份替身的" in str(refused()), refused()
 
 
+def test_a_new_model_without_its_training_note_is_refused(tmp_path: Path) -> None:
+    """第 6 條補：訓練說明整份不在時（局部還原只放回模型、manifest、驗證收據），read_coverage 修前直接回 None、完全不看
+    實際載入的模型要不要求綁定——manifest 帶 training_note_binding 的新模型就這樣被當成舊替身放行。走開跑入口同一道。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from aosr.physics.fem_reduced_store import TRAINING_BINDING_FIELD, TRAINING_BINDING_REQUIRED
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest_path(surrogate).write_text(
+        json.dumps({"format_version": 2, TRAINING_BINDING_FIELD: TRAINING_BINDING_REQUIRED}), encoding="utf-8")
+    assert not (surrogate.parent / TRAINING_FILE).exists(), "這一題考的就是訓練說明整份不在"
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    refused = None
+    try:
+        cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+    except SurrogateNotTrainedOn as error:
+        refused = str(error)
+    assert refused is not None and "少了訓練說明" in refused and "要重建" in refused, refused
+
+
+def test_an_old_model_without_a_training_note_is_still_accepted(tmp_path: Path) -> None:
+    """對照：manifest 沒有 training_note_binding 那一格的是真正的舊模型，沒有訓練說明照舊放行（修前修後都綠）。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest_path(surrogate).write_text(json.dumps({"format_version": 1}), encoding="utf-8")
+    assert not (surrogate.parent / TRAINING_FILE).exists(), "這一題考的就是訓練說明整份不在"
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+
+
 def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:
     """3a 替-10：准用閘門信同資料夾的 ``training.json``，修前模型（manifest、收據）沒綁它：局部還原時模型三件來自 A、訓練說明
     來自 B（B 訓練過這個使用者家族、A 沒有），閘門就照 B 的涵蓋放行。訓練說明記著它是哪一份模型的（manifest 檔的 SHA-256），
