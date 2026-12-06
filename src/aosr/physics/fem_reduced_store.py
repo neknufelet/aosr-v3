@@ -288,9 +288,10 @@ def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
             "seconds": dict(ledger.seconds), "settings": ledger.settings.model_dump(mode="json")}
 
 
-def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
+def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: bool = True) -> Path:
     """寫 npz 與 manifest，回 manifest 路徑。
 
+    預設標記必須綁定訓練說明；考卷準備沒有訓練說明的替身時，才明確關閉這個標記。
     陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫；
     只有 npz、沒有 manifest 是上一次沒做完，先清掉那份 npz 再寫（3c 6 補）。
 
@@ -338,8 +339,9 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
-        TRAINING_BINDING_FIELD: TRAINING_BINDING_REQUIRED,
     }
+    if bind_training_note:
+        document[TRAINING_BINDING_FIELD] = TRAINING_BINDING_REQUIRED
     document[_DIGEST_FIELD] = _sha(_canonical(document))
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     publish_exclusive(npz_path, payload)

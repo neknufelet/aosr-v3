@@ -45,7 +45,7 @@ def test_start_records_carryover_only_when_identity_changes(
     scheme = _schemes()["scheme.json"]
     scheme_path, surrogate = tmp_path / "scheme.json", tmp_path / "rom.npz"
     scheme_path.write_text(scheme.model_dump_json())
-    store.save_reduced(chain, surrogate)
+    store.save_reduced(chain, surrogate, bind_training_note=False)
     save_validation_receipt(surrogate, report, rulers=run.holdout_rulers(), seconds=1.0)
     if carryover:
         store.save_operators_stamp(surrogate, full, rulers=run.holdout_rulers())
@@ -78,7 +78,7 @@ def test_start_that_sees_the_scheme_or_slot_swapped_before_writing_the_project_d
     chain, _, report = chain_data
     scheme_path, surrogate = tmp_path / "scheme.json", tmp_path / "rom.npz"
     scheme_path.write_text(_schemes()["scheme.json"].model_dump_json())
-    store.save_reduced(chain, surrogate)
+    store.save_reduced(chain, surrogate, bind_training_note=False)
     save_validation_receipt(surrogate, report, rulers=run.holdout_rulers(), seconds=1.0)
     done = subprocess.run([sys.executable, "-m", "tests.engine._material_gradient_carryover_probe", swap, str(tmp_path)],
                           env=_env(tmp_path), capture_output=True, text=True, timeout=120)
@@ -108,7 +108,7 @@ def test_stamp_command_writes_bound_file(chain_data: tuple[ReducedModel, FullOpe
     chain, full, report = chain_data
     scheme_path, surrogate = tmp_path / "scheme.json", tmp_path / "rom.npz"
     scheme_path.write_text(_schemes()["scheme.json"].model_dump_json())
-    store.save_reduced(chain, surrogate)
+    store.save_reduced(chain, surrogate, bind_training_note=False)
     save_validation_receipt(surrogate, report, rulers=run.holdout_rulers(), seconds=1.0)
     monkeypatch.setattr(fem_reduced_scheme, "export_operators", lambda *args, **kwargs: full)
     assert cli.main(["stamp-surrogate", "--scheme", str(scheme_path), "--surrogate", str(surrogate)]) == 0

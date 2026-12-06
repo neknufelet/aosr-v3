@@ -180,7 +180,7 @@ def _build(directory: Path) -> reduced.ReducedModel:
     training = [{key: tuple(complex(z) for z in 411.6 * (rng.uniform(2, 12) - 1j * rng.uniform(0.5, 2) * 100 / np.asarray(axis)))
                  for key in operators.patch_keys} for _ in range(8)]
     model = build_reduced_model(operators, axis, training, settings=SETTINGS)
-    save_reduced(model, directory / "model.npz")
+    save_reduced(model, directory / "model.npz", bind_training_note=False)
     return model
 
 

@@ -109,7 +109,7 @@ def _surrogate(directory: Path, request: pytest.FixtureRequest) -> None:
     rulers = HoldoutRulers(frequency=Ruler(FREQUENCY_NAME, contract_value(FREQUENCY_NAME)),
                            band=Ruler(BAND_NAME, contract_value(BAND_NAME)))
     (directory / "good").mkdir()
-    save_reduced(chain, directory / "good" / "rom.npz")
+    save_reduced(chain, directory / "good" / "rom.npz", bind_training_note=False)
     save_validation_receipt(directory / "good" / "rom.npz", _good_report(request, chain), rulers=rulers, seconds=1.0)
 
 

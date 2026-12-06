@@ -56,7 +56,7 @@ def shared_model(tmp_path_factory: pytest.TempPathFactory, worker_id: str,
         calculated = build()
         for stale in (path, manifest_path(path)):  # 前一個工人存完讀回不符就拋了，留下的檔不能擋住重算
             stale.unlink(missing_ok=True)
-        save_reduced(calculated, path)
+        save_reduced(calculated, path, bind_training_note=False)
         assert bitwise_equal(load_reduced(path), _seconds_sorted(calculated))
         return str(path)
 
