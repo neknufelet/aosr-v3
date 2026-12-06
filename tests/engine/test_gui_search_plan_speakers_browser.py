@@ -20,13 +20,16 @@ from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode
 
 _LX = 6.0
+# 前牆 x0 朝上時向下量 x、向右量 y；換成 xL 時兩軸反向。
 _CENTRES = """() => {
   const room = document.querySelector('#ss-plan rect.room'), size = window.searchFacts().room_m;
-  const left = Number(room.getAttribute('x')), top = Number(room.getAttribute('y')), scale = Number(room.getAttribute('width')) / size.Lx;
+  const left = Number(room.getAttribute('x')), top = Number(room.getAttribute('y')), scale = Number(room.getAttribute('height')) / size.Lx;
+  const reverse = document.getElementById('front-wall').value === 'xL';
   return [...document.querySelectorAll('#ss-plan polygon.now[data-drag="now-speaker"]')].map((shape) => {
     const corners = shape.getAttribute('points').split(' ').map((pair) => pair.split(',').map(Number));
     const [x, y] = [0, 1].map((axis) => corners.reduce((sum, corner) => sum + corner[axis], 0) / corners.length);
-    return [(x - left) / scale, size.Ly - (y - top) / scale];
+    const depth = (y - top) / scale, lateral = (x - left) / scale;
+    return reverse ? [size.Lx - depth, size.Ly - lateral] : [depth, lateral];
   });
 }"""
 
@@ -48,12 +51,12 @@ def _grab_left(page: Page) -> tuple[float, float, float]:
     """左喇叭框裡、中心往後（離前牆遠的那一邊）0.08 m 的那一點（畫面座標），與每公尺幾個畫面點。箱深 0.28 m，這一點還在框裡。"""
     expect(page.locator('#ss-plan polygon.now[data-drag="now-speaker"]')).to_have_count(2)
     page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
-    width = page.locator("#ss-plan rect.room").get_attribute("width")
-    assert width is not None
-    scale = float(width) / _LX
+    room = page.locator("#ss-plan rect.room").bounding_box()
+    assert room is not None
+    scale = room["height"] / _LX
     box = page.locator('#ss-plan polygon.now[data-drag="now-speaker"]').first.bounding_box()
     assert box is not None
-    return box["x"] + box["width"] / 2 + 0.08 * scale, box["y"] + box["height"] / 2, scale
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2 + 0.08 * scale, scale
 
 
 def test_asymmetric_speakers_are_drawn_where_each_one_stands(browser: Browser, tmp_path: Path) -> None:
@@ -109,8 +112,8 @@ def test_dragging_the_left_speaker_half_a_metre_moves_it_half_a_metre(browser: B
         x, y, scale = _grab_left(page)
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x + 0.25 * scale, y)
-        page.mouse.move(x + 0.5 * scale, y)
+        page.mouse.move(x, y + 0.25 * scale)
+        page.mouse.move(x, y + 0.5 * scale)
         page.mouse.up()
         page.wait_for_function("window.searchFacts()?.speakers_m?.[0]?.[0] > 0.8")
         speakers = _stored(path)
@@ -136,8 +139,8 @@ def test_dragging_an_asymmetric_pair_into_the_front_wall_stops_the_shallower_one
         x, y, scale = _grab_left(page)
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x - 0.5 * scale, y)
-        page.mouse.move(x - 1.0 * scale, y)
+        page.mouse.move(x, y - 0.5 * scale)
+        page.mouse.move(x, y - 1.0 * scale)
         page.mouse.up()
         page.wait_for_function("window.pendingSaves() === null")
         assert float(page.input_value("#now-front")) == pytest.approx(low + lift)
@@ -165,7 +168,7 @@ def test_a_click_with_a_one_pixel_wobble_on_a_speaker_moves_and_saves_nothing(br
         x, y, _ = _grab_left(page)
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x + 1, y)
+        page.mouse.move(x, y + 1)
         page.mouse.up()
         page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
         # 放開那一下若排了存檔，是同步排進去的（pointerup → change → moveNow → moveSearchLayout）：等排著的存檔做完再判

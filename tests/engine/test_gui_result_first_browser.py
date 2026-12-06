@@ -45,9 +45,9 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
                 expect(page.locator(hidden)).to_be_hidden()
             unsure = [item for item in data["caveats"] if item["kind"] == "uncertainty"]
             _figures(page, ResultSummary.model_validate(summary), [CaveatItem.model_validate(item) for item in unsure])
-            # 3D：喇叭畫成箱子、主位畫成頭（一個圓加兩耳），沒有要貼的地方。
-            expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
-            expect(page.locator("#result-room circle.rs-ear")).to_have_count(2)
+            # 3D：全向聲源（還沒選喇叭）喇叭與主位只畫點（選了喇叭畫箱子與頭：test_gui_result_stage_marks_browser），沒有要貼的地方。
+            expect(page.locator("#result-room circle.rs-mark")).to_have_count(3)
+            expect(page.locator("#result-room circle.rs-ear")).to_have_count(0)
             expect(page.locator("#result-room polygon")).to_have_count(0)
             expect(page.locator("#result-room line.rs-edge")).to_have_count(12)  # 長方形：外框 12 條邊
             # 頻響分頁先開：主位頻響一支喇叭一條，圖例同數。
@@ -110,7 +110,7 @@ def test_a_cut_room_is_drawn_with_its_real_walls(tmp_path: Path, browser: Browse
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-room line.rs-edge")).to_have_count(18)
-            expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
+            expect(page.locator("#result-room circle.rs-mark")).to_have_count(3)  # 全向聲源：兩支喇叭與主位都是點
             assert errors == []
         finally:
             page.close()

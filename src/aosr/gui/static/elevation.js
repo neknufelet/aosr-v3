@@ -25,6 +25,16 @@ function node(tag, attributes, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
+function drawWallEnds(svg, wall, left, right, y) {
+  const view = views[wall];
+  if (view?.bottom !== "floor") return;
+  const attributes = {y, class: "wall-end", "pointer-events": "none", "font-size": 13,
+    fill: "var(--ink,#e4e5e7)", opacity: 0.75};
+  svg.append(
+    node("text", {...attributes, x: left, "text-anchor": "start", "data-end": "left"}, `← ${wallNames[view.left]}`),
+    node("text", {...attributes, x: right, "text-anchor": "end", "data-end": "right"}, `${wallNames[view.right]} →`),
+  );
+}
 // 牆面寬高照表單上現在填的房間尺寸（還沒交伺服器也算），讀不出正數就不畫。沒改過的格子用方案原值
 // （格子裡顯示的是伺服器排過位數的字，4.41988145469 不等於 4.41988145469311），跟存檔時 collect 讀的同一份。
 function roomDimensions() {
@@ -1210,6 +1220,7 @@ function renderElevation() {
     svg.append(node("text", {id: `elevation-edge-${edge}`, class: "elevation-edge", x, y, "text-anchor": "middle",
                              transform: `rotate(${rotate} ${x} ${y})`}, wallNames[view[edge]]));
   }
+  drawWallEnds(svg, wall, pad, pad + width * scale, pad + height * scale + 42);
   svg.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -1230,7 +1241,7 @@ function renderElevation() {
 }
 window.renderElevation = renderElevation;
 // 六面一起看的那一頁（zone_overview.js）畫圖用同一份幾何：哪一軸往右、鏡不鏡像、牆面寬高、喇叭與主位。
-window.elevationGeometry = {views, wallSize, screenBox, flip, project, markerItems};
+window.elevationGeometry = {views, wallSize, screenBox, flip, project, markerItems, drawWallEnds};
 // 01 門窗就地改（initial_materials.js，12-01）：切框走這裡同一條路（同一把鎖、同一個補滿與材料沿用）。
 window.elevationCut = {cutWall, drawnBoxes, wallBox, boxTooSmall, cutSpec, snapEdges, repairWords};
 window.elevationDrawing = () => elevationDrawing;  // 限制判決（zone_limits.js）要知道是不是正在拖框

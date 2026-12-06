@@ -288,16 +288,16 @@ def test_furniture_added_on_a_searched_room_shows_on_its_plan_and_can_be_picked(
         expect(sofa).to_have_count(1)
         assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
         assert page.evaluate("window.searchShownPlan().furniture.map(item => item.id)") == ["sofa"]
-        # 在那一間的平面上往左拖：放開之後那一間重排，沙發停在放開的地方（不彈回、不多挪、不換回表單那一間）。
+        # 在那一間的平面上往上拖：放開之後那一間重排，沙發停在放開的地方（不彈回、不多挪、不換回表單那一間）。
         edges = """() => { const xs = window.searchShownPlan().furniture[0].polygon.map(p => p[0]);
           return [Math.min(...xs), Math.max(...xs)]; }"""
         low, high = page.evaluate(edges)
         box = sofa.locator("polygon").bounding_box()
         assert box is not None
-        pixels = 0.3 * box["width"] / (high - low)  # 拖 0.3 公尺（拖的時候一格 0.1 公尺）
+        pixels = 0.3 * box["height"] / (high - low)  # 拖 0.3 公尺（拖的時候一格 0.1 公尺）
         page.mouse.move(box["x"] + 4, box["y"] + 4)
         page.mouse.down()
-        page.mouse.move(box["x"] + 4 - pixels, box["y"] + 4, steps=5)
+        page.mouse.move(box["x"] + 4, box["y"] + 4 - pixels, steps=5)
         page.mouse.up()
         page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && ({edges})()[0] < {low} - 0.1")
         assert abs(page.evaluate(edges)[0] - (low - 0.3)) < 0.01
@@ -305,7 +305,7 @@ def test_furniture_added_on_a_searched_room_shows_on_its_plan_and_can_be_picked(
         bottom = "Math.min(...window.searchShownPlan().furniture[0].polygon.map(p => p[1]))"
         before = page.evaluate(bottom)
         assert page.evaluate("window.furniturePicked()") == "sofa"
-        page.locator("#plan-xy").dispatch_event("keydown", {"key": "ArrowDown"})
+        page.locator("#plan-xy").dispatch_event("keydown", {"key": "ArrowLeft"})
         page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && {bottom} < {before} - 0.05")
         assert abs(page.evaluate(bottom) - (before - 0.1)) < 0.01
         assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
