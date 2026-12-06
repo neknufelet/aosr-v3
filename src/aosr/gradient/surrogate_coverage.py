@@ -308,8 +308,9 @@ def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) 
                     settings_fingerprint=materials.settings.fingerprint, materials_sha256=library)
 
 
-def read_coverage(training: Path) -> Coverage | None:
-    """替身旁的訓練說明裡記的涵蓋；檔不在或沒有這一節（舊替身）是 None，檔壞了拒收。"""
+def read_coverage(training: Path, *, model: Path | None = None) -> Coverage | None:
+    """替身旁的訓練說明裡記的涵蓋；檔不在或沒有這一節（舊替身）是 None，檔壞了拒收。
+    model 是這一次實際載入的模型檔（命令列 --surrogate 可以是任何檔名）：綁定要核的是它那一份 manifest。"""
     if not training.is_file():
         return None
     try:
@@ -322,21 +323,26 @@ def read_coverage(training: Path) -> Coverage | None:
     except (OSError, ValueError, ValidationError) as error:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂（{type(error).__name__}），"
                                     "看不出訓練過哪些材料") from error
-    _require_bound(training, document.get(MODEL_KEY) if isinstance(document, dict) else None)
+    _require_bound(training, document.get(MODEL_KEY) if isinstance(document, dict) else None, model)
     return coverage
 
 
-def _require_bound(training: Path, bound: object) -> None:
+def _require_bound(training: Path, bound: object, model: Path | None = None) -> None:
     """訓練說明記的模型（manifest 檔的 SHA-256）要等於旁邊那一份（3a 替-10）：局部還原時模型三件來自 A、訓練說明來自 B，
     修前閘門照 B 的涵蓋放行。要不要綁定由模型那一側判（manifest 帶 training_note_binding 的是新模型，一定要核；
-    沒有那一格的舊模型照舊收，比不出來、照實記下）。"""
+    沒有那一格的舊模型照舊收，比不出來、照實記下）。
+    manifest 照這一次實際載入的模型檔推（model；沒給才照訓練說明旁邊的預設檔名），跟模型閘門同一支 manifest_path：
+    命令列可以指定任何檔名（rom.npz），固定找 surrogate.manifest.json 會找不到就放行（第 6 條補）。"""
     from aosr.gradient.surrogate_files import MODEL_FILE
     from aosr.physics.fem_reduced_store import manifest_path
 
-    manifest = manifest_path(training.parent / MODEL_FILE)
+    manifest = manifest_path(training.parent / MODEL_FILE if model is None else model)
     try:
         raw = manifest.read_bytes()
     except OSError:
+        if bound is not None:
+            raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 記了它是哪一份模型的（{MODEL_KEY}），"
+                                        f"卻讀不到對應的 manifest {manifest}，看不出這份替身訓練過哪些材料") from None
         return  # 旁邊沒有模型檔：無從判斷這一份模型新舊，照舊收
     if bound is None:
         if not _binding_required(raw):
@@ -509,7 +515,8 @@ def untrainable_problems(materials: SearchMaterials) -> list[str]:
 
 
 def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[FixedTarget] = (), *,
-                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None) -> None:
+                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None,
+                 model: Path | None = None) -> None:
     """開跑前核這一場的家族與固定材料候選都在替身訓練過的範圍裡；不在就拋 :class:`SurrogateNotTrainedOn`（點名哪一個、哪一格）。
 
     ``training`` 是替身旁的訓練說明（``surrogate.npz`` 同資料夾的 ``training.json``）；``fixed`` 是這一場准用清單的固定材料候選；
@@ -518,7 +525,7 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
     訓練範圍裡，不屬於家族的要訓練真的在那幾片放過（:func:`_fixed_surface_problems`）。"""
     fixed_surfaces = dict(fixed_surfaces or {})
     fixed_presets = tuple(fixed_surfaces.values())
-    trained = read_coverage(training)
+    trained = read_coverage(training, model=model)
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
     if trained is None:
@@ -583,7 +590,8 @@ def kept_walls(saved: Mapping[str, BaseModel | None], search: Iterable[str],
 
 
 def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], materials: SearchMaterials,
-                  names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None) -> list[str]:
+                  names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None,
+                  *, model: Path | None = None) -> list[str]:
     """走得到不貼的搜尋片存的貼面構造（:func:`kept_walls`），跟訓練說明的存檔不同時，看替身在那一片訓練過它沒有（3a 替-03，
     協調方 12-04 定的判法）：認得出是這一場某個家族的構造（多孔層與棉厚、空腔以外的層都跟換樣板一樣，:func:`_shape_identity`）、
     那個家族訓練過、棉厚與空腔與總深在訓練盒內（邊界含等號，同 :func:`_preset_problems` 的判法），就收——訓練的角點與隨機組
@@ -597,7 +605,7 @@ def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], material
     changed = changed_held_walls(training, kept)
     if not changed:
         return []
-    trained = read_coverage(training)
+    trained = read_coverage(training, model=model)
     seen_by_id = {family.id: family for family in (trained.families if trained is not None else family_coverage(
         load_material_gradient_settings(config_path("material_gradient.toml")),
         load_construction_presets(config_path("construction_presets.toml"))))}
@@ -734,7 +742,8 @@ def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
 def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
                          held: Mapping[str, BaseModel | None] | None = None,
                          kept: Mapping[str, BaseModel | None] | None = None, materials: SearchMaterials | None = None,
-                         names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None) -> None:
+                         names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None,
+                         *, model: Path | None = None) -> None:
     """原牆換過、或固定在方案材料的片存的換過、或走得到不貼的搜尋片存的構造替身沒訓練過就拒收、點名哪幾片（要重建替身，網頁照
     「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls`、:func:`changed_held_walls`（``held`` 是
     :func:`held_walls`，跟訓練說明的存檔比）與 :func:`kept_problems`（``kept`` 是 :func:`kept_walls`，要給這一場的 ``materials``）。"""
@@ -745,7 +754,7 @@ def check_original_walls(training: Path, originals: Mapping[str, BaseModel | Non
         problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
     if kept and materials is None:
         raise ValueError("核走得到不貼的搜尋片要給這一場的材料（認家族、訓練盒）")
-    if kept and materials is not None and (untrained := kept_problems(training, kept, materials, names, labels)):
+    if kept and materials is not None and (untrained := kept_problems(training, kept, materials, names, labels, model=model)):
         problems.append("；".join(untrained))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")

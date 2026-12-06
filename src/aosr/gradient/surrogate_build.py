@@ -944,7 +944,7 @@ def build(args: argparse.Namespace) -> int:
         run.check_surrogate_matches_scheme(gated, job.scheme, points)
         run.check_surrogate_axis_covers_scoring(gated, job.scheme,
                                                 run.search_objective_settings(job.scheme.purpose).stage_one)
-        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed, fixed_surfaces=job.fixed_surfaces)
+        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed, fixed_surfaces=job.fixed_surfaces, model=npz)
     except ValueError as error:
         verdict("gate_refused", f"搜尋開跑那一道准用閘門不收（{type(error).__name__}：{error}），沒有放進格子")
         return EXIT_NOT_USABLE

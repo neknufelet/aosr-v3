@@ -450,10 +450,10 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     search = [name for name in names if name not in frozen]
     reachable = reachable_families(materials.settings, search, allowed, frozen.values())
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
-                 fixed_surfaces=frozen)
+                 fixed_surfaces=frozen, model=surrogate)
     saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
     check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved), held_walls(saved, frozen),
-                         kept_walls(saved, search, allowed), materials)
+                         kept_walls(saved, search, allowed), materials, model=surrogate)
 
 
 @dataclass(frozen=True)
@@ -595,7 +595,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
                                  f"{check.band_db:g} dB（建替身時完整解 {check.full_solves} 次）\n")
             return checks
         sys.stderr.write(f"注意：不沿用建替身時核過的固定材料數字（{found}），開跑前照舊重核\n")
-    coverage = read_coverage(surrogate.parent / TRAINING_FILE)
+    coverage = read_coverage(surrogate.parent / TRAINING_FILE, model=surrogate)
     trained = frozenset(item.target for item in coverage.fixed) if coverage is not None else frozenset()
     if device == "gpu":
         from aosr.gradient.surrogate_build import resolved_device

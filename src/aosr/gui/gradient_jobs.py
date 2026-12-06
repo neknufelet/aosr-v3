@@ -320,7 +320,8 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
     給了 ``plan`` 再核它交給搜尋、走得到不貼的片存的貼面構造（3a 替-03，同命令列）；給了 ``scheme`` 那幾句的片名照分區頁的
     牆名區名（``wall_words``、``zone_words``）、材料照材料庫顯示名，不露代號（協調方 12-04）。"""
     try:
-        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
+        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces,
+                     model=surrogate)
         if saved is not None:
             search = [] if plan is None else [name for name, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
             walls = {} if scheme is None else wall_words(scheme)
@@ -328,7 +329,7 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
             labels = {entry.id: family_display_name(entry.label) for entry in (*builtin_entries(), *materials.entries)}
             check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
                                  held_walls(saved, fixed_surfaces or {}), kept_walls(saved, search, {} if plan is None else plan.allowed),
-                                 materials, names if scheme is not None else None, labels)
+                                 materials, names if scheme is not None else None, labels, model=surrogate)
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
