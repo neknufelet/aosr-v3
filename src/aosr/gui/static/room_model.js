@@ -83,8 +83,9 @@
     if ($("rm-plan")) $("rm-plan").innerHTML = data.plan_svg || "";
     if ($("rm-side")) $("rm-side").innerHTML = data.side_svg || "";
     $("model").dataset.size = data.size_m ? data.size_m.join(" × ") : "";
-    $("run").disabled = !data.ok;
-    $("state").textContent = data.ok ? "" : "沒過檢查，不能算";
+    // 貼齊外殼的造型低頻切不了網格：只鎖低頻鈕、講原因，高音照算（逐塊審主線第五步 Astra 5-11）。
+    $("run").disabled = !data.ok || Boolean(data.low_problem);
+    $("state").textContent = data.ok ? (data.low_problem || "") : "沒過檢查，不能算";
     document.dispatchEvent(new CustomEvent("room-model-loaded"));
   }
 
@@ -169,7 +170,7 @@
     const had = activeRun !== null || starting !== null || !$("result").hidden;
     stopPolling();
     $("result").hidden = true;
-    $("run").disabled = !model.ok;
+    $("run").disabled = !model.ok || Boolean(model.low_problem);
     if (had) $("state").textContent = "材料改了，按「算低頻」重算";
     document.dispatchEvent(new CustomEvent("room-model-materials"));
   });
@@ -215,7 +216,7 @@
       if (turned) {
         stopPolling();
         $("result").hidden = true;
-        $("run").disabled = !data.ok;
+        $("run").disabled = !data.ok || Boolean(data.low_problem);
         document.dispatchEvent(new CustomEvent("room-model-materials"));
       }
       const notes = [];

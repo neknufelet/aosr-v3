@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -27,7 +28,7 @@ from starlette.routing import Route
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.geometry.room_files import looks_like_dae, read_room_file
-from aosr.geometry.room_shell import RoomShell, check_room_shell
+from aosr.geometry.room_shell import RoomShell, Solid, check_room_shell
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
@@ -118,6 +119,61 @@ def _size_m(room: RoomShell, scale: float) -> list[float] | None:
     if not bool(np.isfinite(spans).all()):  # 頂點有 NaN：外框算不出來，留空（逐塊審主線第五步 Astra 5-15）
         return None
     return [round(float(span), 2) for span in spans]
+
+
+def _point_in_triangle(point: NDArray[np.float64], face: NDArray[np.float64]) -> bool:
+    """落在這個三角形所在平面上的點，有沒有在這個三角形裡。"""
+    v0, v1, v2 = face[1] - face[0], face[2] - face[0], point - face[0]
+    d00, d01, d11 = float(v0 @ v0), float(v0 @ v1), float(v1 @ v1)
+    d20, d21 = float(v2 @ v0), float(v2 @ v1)
+    denominator = d00 * d11 - d01 * d01
+    if denominator <= 0.0:
+        return False
+    v = (d11 * d20 - d01 * d21) / denominator
+    w = (d00 * d21 - d01 * d20) / denominator
+    return v >= -1e-9 and w >= -1e-9 and 1.0 - v - w >= -1e-9
+
+
+def _touches_the_shell(room: RoomShell, weld_m: float) -> list[Solid]:
+    """貼齊外殼的造型：造型的某個三角形跟外殼的某個三角形在同一個平面上（三個角離那個平面都在匯入的焊點距離內），
+    而且重心落在那一面三角形裡。切網格把造型與外殼當成各自封閉的邊界，這兩面重合就會失敗（PLC Error），
+    所以有這種造型時低頻算不了（逐塊審主線第五步 Astra 5-11；偵測寫在這一層，不動切網格那一支）。"""
+    shell = [np.array([t.a, t.b, t.c], dtype=np.float64) for t in room.shell]
+    normals = [np.cross(face[1] - face[0], face[2] - face[0]) for face in shell]
+    touching: list[Solid] = []
+    for solid in room.solids:
+        for triangle in solid.triangles:
+            corners = np.array([triangle.a, triangle.b, triangle.c], dtype=np.float64)
+            normal = np.cross(corners[1] - corners[0], corners[2] - corners[0])
+            size = float(np.linalg.norm(normal))
+            if not bool(np.isfinite(corners).all()) or size == 0.0:
+                continue
+            for face, face_normal in zip(shell, normals, strict=True):
+                face_size = float(np.linalg.norm(face_normal))
+                if face_size == 0.0 or abs(float(normal @ face_normal)) < (1.0 - 1e-6) * size * face_size:
+                    continue  # 兩面不平行
+                if float(np.abs((corners - face[0]) @ face_normal).max()) > weld_m * face_size:
+                    continue  # 造型的三個角不在外殼那一面的平面上
+                if _point_in_triangle(corners.mean(axis=0), face):
+                    touching.append(solid)
+                    break
+            else:
+                continue
+            break
+    return touching
+
+
+def _low_frequency_problem(room: RoomShell, weld_m: float) -> str | None:
+    """低頻算不了的原因（貼齊外殼的造型）；沒有就回 None。高音照算：它不切網格。"""
+    touching = _touches_the_shell(room, weld_m)
+    if not touching:
+        return None
+    named: list[str] = []
+    for solid in touching:
+        layers = "、".join(sorted({t.layer for t in solid.triangles}))
+        named.append(f"造型「{solid.name}」（圖層 {layers}）")
+    joined = "、".join(named)
+    return f"低頻算不了：{joined}貼齊房間外殼，切網格會失敗；請把它移離外殼一點，或只算高音"
 
 
 def _replace_file(path: Path, data: bytes) -> None:
@@ -213,7 +269,8 @@ class RoomModels:
         area = _layer_areas(room)
         names = sorted(area)
         faces = _layer_faces(room)
-        summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces}
+        low_problem = _low_frequency_problem(room, self.settings.weld_m)
+        summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces, "low_problem": low_problem}
         summary_path = folder / "summary.json"
         summary_text = json.dumps(summary, ensure_ascii=False)
         # 摘要先寫暫存檔再換名，內容一樣就不重寫：修前每次上傳都直接覆寫正式檔，寫到一半就讓先前已可用的分頁也不能開算
@@ -225,11 +282,11 @@ class RoomModels:
                 "layers": [{"name": name, "area_m2": None if scale is None else _shown_area(area[name] * scale ** 2),
                             "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
-                "speakers": len(room.speakers), "choices": self.choices(),
+                "speakers": len(room.speakers), "choices": self.choices(), "low_problem": low_problem,
                 "preview_svg": _preview(room, names), "plan_svg": _preview(room, names, PLAN_VIEW),
                 "side_svg": _preview(room, names, SIDE_VIEW), "size_m": None if scale is None else _size_m(room, scale)}
 
-    def snapshot_text(self, model_id: str, document: object) -> str:
+    def snapshot_text(self, model_id: str, document: object, *, low_frequency: bool = False) -> str:
         """驗過的計算快照（模型檔路徑、每個圖層凍結下來的材料，硬牆是 None）；低頻與高音兩種計算共用同一份。"""
         if _MODEL_ID.fullmatch(model_id) is None:
             raise ValueError("模型代號無效")
@@ -239,6 +296,9 @@ class RoomModels:
         summary: object = json.loads(summary_path.read_text(encoding="utf-8"))
         if not isinstance(summary, dict) or summary.get("ok") is not True:
             raise ValueError("這份模型沒過匯入檢查，不能算")
+        problem = summary.get("low_problem")
+        if low_frequency and isinstance(problem, str) and problem:
+            raise ValueError(problem)  # 貼齊外殼的造型：低頻切不了網格，高音照算（5c 5-11）
         layers = summary["layers"]
         chosen = document.get("materials") if isinstance(document, dict) else None
         if not isinstance(chosen, dict) or not isinstance(layers, list) or set(chosen) != set(layers):
@@ -271,7 +331,7 @@ class RoomModels:
         return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
 
     def start(self, model_id: str, document: object) -> dict[str, object]:
-        text = self.snapshot_text(model_id, document)
+        text = self.snapshot_text(model_id, document, low_frequency=True)
         key = f"{_settings_fingerprint()}\n{text}"  # 換了計算設定就不沿用舊工作（5c 5-14）
         earlier = self.started.get(key)
         if earlier is not None:
