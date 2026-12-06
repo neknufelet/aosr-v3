@@ -361,10 +361,23 @@ def plain_reason(exc: OSError) -> str:
 SAVING_DIR = Path("designs") / "saving"
 
 
+class UnfinishedSwapRefused(ValueError):
+    """這一份方案還留著「換到一半」紀錄（還沒放回原本的）：不准再寫，紀錄檔不准被蓋掉。
+
+    訊息是給人看的白話（沿用 :data:`UNFINISHED_WORDS`）。呼叫端（``gradient_jobs``、``gradient_follow``）都把 ValueError
+    轉成 400 加這一句，不會變成 500 或英文。"""
+
+
 def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Path, dict[Path, bytes | None]]:
     """幾份檔要當同一件事換上（方案＋做法＋分區位置，或做法＋分區位置）：換第一份之前先把每一份原本的位元組（原本沒有記 null）
     寫成紀錄（整份換上，不會只寫一半）。換完呼叫的人自己拿掉紀錄；行程在中間停掉就留著，重開網頁時 :func:`restore_unfinished_swaps`
-    照它放回去（第五步 5a M2：原本的只在記憶體裡，行程一停就沒了，重開讀到新方案配舊做法）。回紀錄的位置與原本的位元組。"""
+    照它放回去（第五步 5a M2：原本的只在記憶體裡，行程一停就沒了，重開讀到新方案配舊做法）。回紀錄的位置與原本的位元組。
+
+    這一隻是咽喉點：這一份方案的紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。修前 ``gradient_jobs.set_baseline``、
+    ``gradient_follow.adopt`` 這兩條寫入路不看紀錄、直接呼叫 ``write_design``，用同一個檔名把留著的紀錄蓋成現在混版的位元組，
+    寫成功再刪掉：原本的位元組沒了、封鎖自動解除、混版變成永久（新乙複查高）。判法用 :func:`unfinished_swaps`，不另寫一套。"""
+    if scheme_id in unfinished_swaps(data_dir):
+        raise UnfinishedSwapRefused(f"方案「{scheme_id}」{UNFINISHED_WORDS}")
     before = {target: target.read_bytes() if target.exists() else None for target in targets}
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
