@@ -459,3 +459,18 @@ def test_shell_contact_uses_the_registered_import_distances_and_angle(
     with _client(tmp_path) as client:
         model = _upload(client)
         assert "Panel" in str(model["low_problem"]), model["low_problem"]
+
+
+def test_a_summary_cut_in_the_middle_of_a_character_is_repaired_by_uploading_again(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        summary = tmp_path / "data" / "room-models" / str(model["id"]) / "summary.json"
+        complete = summary.read_bytes()
+        cut = complete.index("木".encode("utf-8")) + 1
+        summary.write_bytes(complete[:cut])
+        response = client.post("/api/room-models", json={"data_base64": base64.b64encode(TEST_ROOM.read_bytes()).decode()})
+        assert response.status_code == 200, response.text
+        assert summary.read_bytes() == complete
+        started = client.post(f"/api/room-models/{model['id']}/runs",
+                              json={"materials": dict.fromkeys(_layer_names(model), HARD_KEY)})
+        assert started.status_code == 200, started.text

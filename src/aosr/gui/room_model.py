@@ -271,11 +271,11 @@ class RoomModels:
         low_problem = _low_frequency_problem(room, self.settings)
         summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces, "low_problem": low_problem}
         summary_path = folder / "summary.json"
-        summary_text = json.dumps(summary, ensure_ascii=False)
+        summary_bytes = json.dumps(summary, ensure_ascii=False).encode("utf-8")
         # 摘要先寫暫存檔再換名，內容一樣就不重寫：修前每次上傳都直接覆寫正式檔，寫到一半就讓先前已可用的分頁也不能開算
         # （逐塊審主線第五步 Astra 5-07）。
-        if not (summary_path.is_file() and summary_path.read_text(encoding="utf-8") == summary_text):
-            _replace_file(summary_path, summary_text.encode("utf-8"))
+        if not (summary_path.is_file() and summary_path.read_bytes() == summary_bytes):
+            _replace_file(summary_path, summary_bytes)
         return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
                 "layers": [{"name": name, "area_m2": None if scale is None else _shown_area(area[name] * scale ** 2),
