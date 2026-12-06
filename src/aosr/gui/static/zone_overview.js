@@ -425,11 +425,26 @@ function wallMarks(role, wall, ox, floorY, scale) {
   }
   // 字平常寫在記號右邊；太靠右緣會壓到那一頭的「地板」兩個字，就改寫在左邊。
   // 每個記號寫它自己的字（Astra L3：修前照座標回找第一筆，喇叭與主位投影在同一個橫座標時兩個都寫「喇叭」）。
-  const crowded = (x, words) => x + 11 + textWidth(words, 11.5) > ox + width * scale - 34;
-  return placed.flatMap(({x, words, kind}) => [
-    ...(kind === "speaker" ? [svg("rect", {class: "zv-spk", x: x - 6, y: floorY + 6, width: 12, height: 9, rx: 1.5})]
-      : [svg("circle", {class: "zv-seat", cx: x, cy: floorY + 10.5, r: 5}), svg("circle", {class: "zv-seat-dot", cx: x, cy: floorY + 10.5, r: 1.6})]),
-    svg("text", {class: "zv-mark-label", x: crowded(x, words) ? x - 11 : x + 11, y: floorY + 15, "text-anchor": crowded(x, words) ? "end" : "start"}, words)]);
+  // 兩個記號投影到同一個位置（或靠太近）時兩個字不准疊在一起（審查 L3 補：修前兩個字印在同一個位置，字對了卻看不出哪個是哪個）：
+  // 先試記號右邊、左邊，被別的字擋住就接在那一個字的後面／前面，全部都寫在同一行（不放第二行，放大那張正視圖地板線下面就是尺寸線）。
+  const rightEdge = ox + width * scale - 34;  // 那一頭的「地板」兩個字
+  const taken = [];
+  const spot = (x, words) => {
+    const wide = measuredWidth(words, 11.5), gap = 4;
+    const clear = left => left >= ox && left + wide <= rightEdge && !taken.some(box => left < box.edge + gap && box.left < left + wide + gap);
+    const right = [x + 11, ...taken.filter(box => box.left > x).map(box => box.edge + gap).sort((a, b) => a - b)].map(left => ({x: left, left, anchor: "start"}));
+    const left = [x - 11, ...taken.filter(box => box.edge < x).map(box => box.left - gap).sort((a, b) => b - a)].map(edge => ({x: edge, left: edge - wide, anchor: "end"}));
+    const found = [...right, ...left].find(place => clear(place.left)) ?? {x: x + 11, left: x + 11, anchor: "start"};  // 放不下（這面牆太窄）：照舊寫右邊
+    taken.push({left: found.left, edge: found.left + wide});
+    return found;
+  };
+  return placed.flatMap(({x, words, kind}) => {
+    const at = spot(x, words);
+    return [
+      ...(kind === "speaker" ? [svg("rect", {class: "zv-spk", x: x - 6, y: floorY + 6, width: 12, height: 9, rx: 1.5})]
+        : [svg("circle", {class: "zv-seat", cx: x, cy: floorY + 10.5, r: 5}), svg("circle", {class: "zv-seat-dot", cx: x, cy: floorY + 10.5, r: 1.6})]),
+      svg("text", {class: "zv-mark-label", x: at.x, y: floorY + 15, "text-anchor": at.anchor}, words)];
+  });
 }
 function drawWall(map, role, wall, items, ox, oy, scale, miniSize) {
   const {views, wallSize} = window.elevationGeometry;
