@@ -46,8 +46,7 @@ from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
-    UNFINISHED_WORDS, WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design,
-    unfinished_swaps, write_design,
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design, unfinished_words, write_design,
 )
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
@@ -418,8 +417,9 @@ class GradientFollow:
                 raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
             # 這個新名字還留著「換到一半」紀錄（還沒放回原本的）：在寫任何檔之前就拒絕。修前方案檔先建好才輪到做法那一支被擋，
             # 留下沒有做法的半套方案；做法檔已經在時整段不經 write_design，照樣開算、記採用（新乙第四輪第 1 條）。
-            if name in unfinished_swaps(self.gradient.data_dir):
-                raise UnfinishedSwapRefused(f"方案「{name}」{UNFINISHED_WORDS}")
+            words = unfinished_words(self.gradient.data_dir, name)
+            if words is not None:
+                raise UnfinishedSwapRefused(words)
             path = self.gradient.data_dir / "schemes" / f"{name}.json"
             if not _create_new(path, scheme.model_dump_json()) and \
                     Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:

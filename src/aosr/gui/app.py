@@ -54,7 +54,7 @@ from aosr.gui.params_view import params_routes
 from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
-from aosr.gui.zone_design import UNFINISHED_WORDS, DesignSettings, design_routes, unfinished_swaps
+from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
 from aosr.gui.scheme_store import read_scheme_and_version, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
@@ -478,9 +478,9 @@ class GuiHandlers:
     async def scheme_item(self, request: Request) -> Response:
         try:
             path = _scheme_path(self.data_dir, request.path_params["name"])
-            # 上一次存到一半還沒放回原本的：先擋住，不讓人讀到新方案配舊做法（審查 #1468 第 2 條；存檔那一邊在 scheme_store）。
-            if path.stem in unfinished_swaps(self.data_dir):
-                return JSONResponse({"error": f"方案「{path.stem}」{UNFINISHED_WORDS}"}, status_code=409)
+            refused = unfinished_refusal(self.data_dir, path.stem)  # 還留著「換到一半」紀錄（或讀不懂）就回 409 白話一句
+            if refused is not None:
+                return refused
             if request.method == "GET":
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})

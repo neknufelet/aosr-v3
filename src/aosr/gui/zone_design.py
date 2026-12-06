@@ -376,8 +376,9 @@ def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Pa
     這一隻是咽喉點：這一份方案的紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。修前 ``gradient_jobs.set_baseline``、
     ``gradient_follow.adopt`` 這兩條寫入路不看紀錄、直接呼叫 ``write_design``，用同一個檔名把留著的紀錄蓋成現在混版的位元組，
     寫成功再刪掉：原本的位元組沒了、封鎖自動解除、混版變成永久（新乙複查高）。判法用 :func:`unfinished_swaps`，不另寫一套。"""
-    if scheme_id in unfinished_swaps(data_dir):
-        raise UnfinishedSwapRefused(f"方案「{scheme_id}」{UNFINISHED_WORDS}")
+    words = unfinished_words(data_dir, scheme_id)
+    if words is not None:
+        raise UnfinishedSwapRefused(words)
     before = {target: target.read_bytes() if target.exists() else None for target in targets}
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -408,9 +409,7 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
     folder = data_dir / SAVING_DIR
     for journal in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
-            loaded = json.loads(journal.read_text(encoding="utf-8"))
-            before = {_inside(data_dir, str(key)): None if raw is None else base64.b64decode(str(raw), validate=True)
-                      for key, raw in loaded.items()}
+            before = _read_journal(data_dir, journal)
         except (ValueError, TypeError, AttributeError) as exc:
             _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
             continue
@@ -431,6 +430,37 @@ def unfinished_swaps(data_dir: Path) -> set[str]:
     """還留著「換到一半」紀錄的方案代號（紀錄檔名就是方案代號）；都放回去了紀錄就拿掉，回空集合。"""
     folder = data_dir / SAVING_DIR
     return {journal.stem for journal in folder.glob("*.json")} if folder.is_dir() else set()
+
+
+def _read_journal(data_dir: Path, journal: Path) -> dict[Path, bytes | None]:
+    """一份「換到一半」紀錄讀成 {目標檔: 原本的位元組}；讀不懂（壞 JSON、欄位不對、路徑跑出資料夾）就丟錯。
+
+    讀不讀得懂只有這一支判：:func:`restore_unfinished_swaps` 跟 :func:`unfinished_words` 共用，不另寫一套。"""
+    loaded = json.loads(journal.read_text(encoding="utf-8"))
+    return {_inside(data_dir, str(key)): None if raw is None else base64.b64decode(str(raw), validate=True)
+            for key, raw in loaded.items()}
+
+
+def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
+    """這一份方案還留著「換到一半」紀錄時，回要給人看的那一句白話；沒有紀錄回 None。
+
+    紀錄讀不懂（壞 JSON、欄位不對）時另給一句：清磁碟空間或修寫入權限都沒用，要看的是那個檔（新乙第四輪第 3 條）。
+    讀不讀得懂的判法跟 :func:`restore_unfinished_swaps` 同一支（:func:`_read_journal`）。"""
+    if scheme_id not in unfinished_swaps(data_dir):
+        return None
+    journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
+    try:
+        _read_journal(data_dir, journal)
+    except (ValueError, TypeError, AttributeError):
+        return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
+                f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
+    return f"方案「{scheme_id}」{UNFINISHED_WORDS}"
+
+
+def unfinished_refusal(data_dir: Path, scheme_id: str) -> JSONResponse | None:
+    """這一份方案還留著「換到一半」紀錄（或紀錄讀不懂）時回 409 加那一句白話；沒有紀錄回 None。"""
+    words = unfinished_words(data_dir, scheme_id)
+    return None if words is None else _error(words, 409)
 
 
 def _inside(data_dir: Path, relative: str) -> Path:
@@ -553,9 +583,10 @@ class DesignHandlers:
             body: object = await request.json() if request.method == "PUT" else None
             with self.lock:
                 scheme = self._scheme(name)
-                # 上一次存到一半還沒放回原本的：讀、寫都先擋住（審查 #1468 第 2 條）。
-                if name in unfinished_swaps(self.data_dir):
-                    return _error(f"方案「{name}」{UNFINISHED_WORDS}", 409)
+                # 上一次存到一半還沒放回原本的（或紀錄讀不懂）：讀、寫都先擋住（審查 #1468 第 2 條、第四輪第 3 條）。
+                refused = unfinished_refusal(self.data_dir, name)
+                if refused is not None:
+                    return refused
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
                     # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。
