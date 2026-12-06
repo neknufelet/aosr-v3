@@ -84,13 +84,17 @@ def test_js_uses_one_scale_for_both_axes(browser: Browser, tmp_path: Path) -> No
         open_example_scheme(page, url, tmp_path)
         room = cast(dict[str, float], page.request.get(f"{url}/api/example").json()["scheme"]["scene"]["room_m"])
         page.wait_for_selector("#plan-xy rect")
-        for selector, axis in (("#plan-xy", "Ly"), ("#plan-xz", "Lz")):
+        # 俯視圖前牆朝上（#1699）：畫面橫向是房間哪一軸，照伺服器給這張圖的 front_wall（前牆在 x 牆時橫向是 Ly、
+        # 縱向是 Lx；在 y 牆時橫向 Lx、縱向 Ly）。側面圖照舊橫向 Lx、縱向 Lz。
+        front = cast(str, page.evaluate("shownPlan.front_wall"))
+        top_axes = ("Ly", "Lx") if front in ("x0", "xL") else ("Lx", "Ly")
+        for selector, (across, down) in (("#plan-xy", top_axes), ("#plan-xz", ("Lx", "Lz"))):
             rectangle = page.locator(f"{selector} rect").first
             # 尺寸答案取自範例寫入端；量實際 SVG，兩軸的每公尺比例必須相同。
             width = float(rectangle.get_attribute("width") or "0")
             height = float(rectangle.get_attribute("height") or "0")
             assert width > 0 and height > 0
-            assert width / room["Lx"] == pytest.approx(height / room[axis])
+            assert width / room[across] == pytest.approx(height / room[down])
         assert not watched.page_errors
 
 
