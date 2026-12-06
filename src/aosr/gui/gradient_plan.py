@@ -517,11 +517,11 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")
     areas = draft_zone_areas(document)
-    design = None if design is None else design.model_copy(update={"zones": effective_zones(design.zones, areas)})
-    _refuse_reference_only(document, design, targets_for_depth, names)
-    _refuse_catalog_candidates(design, targets_for_depth, names)
-    _refuse_wrong_face(design, targets_for_depth, names)
-    refusals = saved_refusals(document, design, range_check, targets_for_depth)
+    checked_design = None if design is None else design.model_copy(update={"zones": effective_zones(design.zones, areas)})
+    _refuse_reference_only(document, checked_design, targets_for_depth, names)
+    _refuse_catalog_candidates(checked_design, targets_for_depth, names)
+    _refuse_wrong_face(checked_design, targets_for_depth, names)
+    refusals = saved_refusals(document, checked_design, range_check, targets_for_depth)
     if refusals:
         raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))
     modes = effective_modes(design, scheme)
@@ -540,11 +540,12 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
         family = settings.family_by_id(request.family) if request.family is not None else settings.family[0]
     except ValueError as error:
         raise PlanRefused(f"{error}；可選：{'、'.join(item.id for item in settings.family)}") from error
-    _refuse_backing_mount(design, request)
+    _refuse_backing_mount(checked_design, request)
     ranges = _ranges(design)
     depth_request = request.model_copy(update={"max_depths": effective_zones(request.max_depths, areas)})
-    depths, sources = _depths(depth_request, modes, design, _zone_materials(scheme, design), named)
-    choices = _allowed(design, targets_for_depth, depths, named)
+    depths, sources = _depths(depth_request, effective_zones(modes, areas), checked_design,
+                              _zone_materials(scheme, checked_design), named)
+    choices = _allowed(checked_design, targets_for_depth, depths, named)
     allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
     lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
     unusable = {surface: frozenset(line.target for line in found if not line.usable) for surface, found in lines.items()}
