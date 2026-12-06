@@ -30,6 +30,10 @@
     return btoa(text);
   }
 
+  // 螢幕上此刻每一層選的材料（圖層名 → 材料代號）。
+  const picked = () => Object.fromEntries([...document.querySelectorAll("#layers select")]
+    .map((select) => [select.dataset.layer, select.value]));
+
   function showModel(data) {
     const changed = model?.id !== data.id;
     model = data;
@@ -186,12 +190,26 @@
         data.layers.some((layer) => Object.hasOwn(was, layer.name));
       if (carried) drafts.set(data.id, {...was});
       lastOf.set(file.name, data.id);
+      // 同一份內容（代號沒變）換檔名重傳、又要把材料帶過來：螢幕上此刻每一層選的材料先記下，帶完核對實際有沒有變
+      // （sol 審查 1：修前帶過來的材料換掉了選單，畫面上與還在算的卻還是舊材料的結果）。
+      const shown = model?.id === data.id ? picked() : null;
       if (model?.id !== data.id) {
         stopPolling();
         $("result").hidden = true;
       }
       showModel(data);
-      if (carried && data.ok) $("state").textContent = `「${file.name}」改過了：同名圖層選好的材料照上一版帶過來，請再核對`;
+      const turned = shown !== null && Object.entries(picked()).some(([layer, key]) => shown[layer] !== key);
+      // 實際材料改了：低頻與高音的起算、輪詢與結果都是上一組材料的，一起放掉；高音那一支聽同一個事件。
+      if (turned) {
+        stopPolling();
+        $("result").hidden = true;
+        $("run").disabled = !data.ok;
+        document.dispatchEvent(new CustomEvent("room-model-materials"));
+      }
+      const notes = [];
+      if (carried) notes.push("同名圖層選好的材料照上一版帶過來");
+      if (turned) notes.push("材料改了，按「算低頻」重算");
+      if (data.ok && notes.length) $("state").textContent = `「${file.name}」改過了：${notes.join("；")}，請再核對`;
     } catch (error) {
       if (mine !== upload) return;
       $("file").value = "";

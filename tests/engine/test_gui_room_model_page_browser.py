@@ -366,3 +366,36 @@ def test_changing_a_material_while_the_high_run_is_being_started_says_so(browser
             _fulfill_json(held[0], {"run_id": "b" * 32, "display_text": "計算高音中"})
         expect(page.locator("#high-state")).to_contain_text("材料改了")
         expect(page.locator("#run-high")).to_be_enabled()
+
+
+def _upload_as(page: Page, name: str) -> None:
+    """用指定的檔名上傳同一份測試房（考卷要的是「檔名不同、內容相同」）。"""
+    page.set_input_files("#file", {"name": name, "mimeType": "application/octet-stream", "buffer": MODEL.read_bytes()})
+
+
+def test_materials_carried_onto_the_same_content_drop_the_results_of_the_old_materials(browser: Browser, tmp_path: Path) -> None:
+    """sol 審查 1：A 選了吸音材料；B（另一個檔名、內容不同）不改材料、以硬牆開算低頻與高音；最後把與 B 內容完全相同的
+    檔案用 A 的檔名上傳——材料會被帶到 B，但代號仍是 B：帶過來的材料實際改了，低頻與高音的起算、輪詢與結果都要放掉。"""
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        with page.expect_response("**/api/room-models") as first:
+            _uploaded(page, base)
+        picked = _pick_other(page, "Wall_乳膠漆")
+        other = {**first.value.json(), "id": "b" * 64}
+        page.route("**/api/room-models", lambda route: _fulfill_json(route, other))
+        _upload_as(page, "other.3dm")
+        page.wait_for_function(f"document.getElementById('model').dataset.id === '{'b' * 64}'")
+        low, high = {"status": "running"}, {"status": "done"}
+        _fake_runs(page, low)
+        _fake_high(page, high)
+        page.locator("#run").click()
+        page.locator("#run-high").click()
+        expect(page.locator("#high-body")).to_be_visible(timeout=10_000)
+        _upload_as(page, MODEL.name)  # 與 B 內容相同、檔名回到 A 的那一個
+        page.wait_for_function(f"[...document.querySelectorAll('#layers select')].some((s) => s.value === '{picked}')")
+        low["status"] = "done"
+        page.wait_for_timeout(4_000)  # 輪詢三秒一次：硬牆那一跑算完了也不准畫上來
+        expect(page.locator("#result")).to_be_hidden()
+        expect(page.locator("#high-body")).to_be_hidden()
+        expect(page.locator("#state")).to_contain_text("材料改了")
+        expect(page.locator("#run")).to_be_enabled()
