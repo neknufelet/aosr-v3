@@ -341,6 +341,24 @@ def test_best_refuses_a_file_that_is_not_the_ledger_trial(tmp_path: Path, best_r
     assert _errors(_best(store.path)) == ["", "", ""]
 
 
+def test_best_refuses_a_plain_run_result_in_the_ledger_trial(tmp_path: Path, best_result: SchemeResult) -> None:
+    """審查 4a 05 補：帳本選中試算 0，那個檔名底下放的卻是另一個方案的一般計算結果（出處種類是一般執行 run）：
+    它不是這場搜尋算出來的候選，三張圖都不畫、白話講清楚；換回這場搜尋的試算 0 就照畫。"""
+    from aosr.reporting.result import ResultOrigin, save_result
+    store = best_store(tmp_path, best_result)
+    other = best_result.model_copy(update={"scheme": best_result.scheme.model_copy(update={"scheme_id": "other-room"}),
+                                           "origin": ResultOrigin(kind="run")})
+    save_result(other, store.candidate_path(0))
+    view = _best(store.path)
+    errors = _errors(view)
+    assert all(error.startswith("讀不到：") and "不是這場搜尋的候選" in error for error in errors), errors
+    assert all(set(cast(dict[str, object], view[key])) == {"error"} for key in _CHARTS)
+    right = best_result.model_copy(update={"origin": ResultOrigin(kind="search_candidate", search_id=store.search_id,
+                                                                  trial_number=0)})
+    save_result(right, store.candidate_path(0))
+    assert _errors(_best(store.path)) == ["", "", ""]
+
+
 def test_temporary_read_error_is_not_kept_for_that_version(tmp_path: Path, best_result: SchemeResult,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """審查 4a 08：檔案沒變、第一次讀剛好碰到暫時的讀檔錯誤：伺服器不把錯誤記成這一版的固定結果，回覆標明可以再問；
