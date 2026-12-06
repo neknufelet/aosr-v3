@@ -104,7 +104,7 @@ def test_names_fall_back_to_coordinates_when_the_two_rules_disagree_or_tie() -> 
 
 
 def test_input_preview_hands_the_page_the_names(tmp_path: Path) -> None:
-    """首頁表單每改一格就問的那一支帶牆名（圖面資料 /api/plan 是凍結的答案，不加欄位）。"""
+    """首頁表單每改一格就問的那一支帶牆名（#1699 起俯視圖畫圖用的前牆與四面牆名另由 /api/plan 帶，凍結答案那題單獨核這兩鍵）。"""
     client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://localhost")
     document = _turned(_part2d_layout(), 2).model_dump(mode="json")
     preview = client.post("/api/input-preview", json=document)

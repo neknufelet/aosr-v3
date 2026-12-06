@@ -113,8 +113,8 @@ def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browse
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         page.mouse.move(x, y)
         page.mouse.down()
-        page.mouse.move(x + 40, y)
-        page.mouse.move(x + 80, y)
+        page.mouse.move(x, y + 40)
+        page.mouse.move(x, y + 80)
         page.mouse.up()
         page.wait_for_function("window.searchFacts()?.now?.front_distance_m > 1.8")
         moved = cast(dict[str, dict[str, float]], stored()["speakers"])
@@ -123,17 +123,17 @@ def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browse
 
 
 @pytest.mark.parametrize(("kind", "which", "dx", "dy", "grows"), [
-    ("front-low", 0, 40, 0, True), ("front-low", 0, -40, 0, False),
-    ("front-high", 0, 40, 0, True), ("front-high", 0, -40, 0, False),
-    ("spacing-low", 0, 0, 30, True), ("spacing-low", 0, 0, -30, False), ("spacing-high", 0, 0, 40, True),
-    ("spacing-high", 1, 0, -40, True), ("spacing-low", 1, 0, -30, True),  # 鏡像那一支的框：往外拉一樣變寬
-    ("listen-low", 0, -40, 0, False), ("listen-low", 0, 40, 0, True),
-    ("listen-high", 0, 40, 0, True), ("listen-high", 0, -40, 0, False),
+    ("front-low", 0, 0, 40, True), ("front-low", 0, 0, -40, False),
+    ("front-high", 0, 0, 40, True), ("front-high", 0, 0, -40, False),
+    ("spacing-low", 0, -30, 0, True), ("spacing-low", 0, 30, 0, False), ("spacing-high", 0, -40, 0, True),
+    ("spacing-high", 1, 40, 0, True), ("spacing-low", 1, 30, 0, True),  # 鏡像那一支的框：往外拉一樣變寬
+    ("listen-low", 0, 0, -40, False), ("listen-low", 0, 0, 40, True),
+    ("listen-high", 0, 0, 40, True), ("listen-high", 0, 0, -40, False),
 ])
 def test_every_range_handle_drags_both_ways_in_tenths(browser: Browser, tmp_path: Path, kind: str, which: int,
                                                      dx: int, dy: int, grows: bool) -> None:
-    """KKT 12-01「不能拉」：每個把手往兩邊都拖得動、0.1 m 一格、把手不疊在一起（這間 x0 前牆：往右離前牆變遠；
-    左喇叭在下面，它的框往下拉間距變寬、往中線拉變窄；上面那一支往上拉一樣變寬）。範圍照現在位置前後 0.5 m（認不出模式），
+    """KKT 12-01「不能拉」：每個把手往兩邊都拖得動、0.1 m 一格、把手不疊在一起（這間 x0 前牆：往下離前牆變遠；
+    左喇叭的框往左拉間距變寬、往中線拉變窄；右喇叭的框往右拉一樣變寬）。範圍照現在位置前後 0.5 m（認不出模式），
     離前牆最近不貼著清單的下限，往前牆拖還有整格可走。"""
     data_dir = _no_mode(_data(tmp_path))
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:

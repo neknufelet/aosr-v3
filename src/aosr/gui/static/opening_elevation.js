@@ -45,6 +45,7 @@ function drawOpeningWall() {
   const [x0, y1] = at(0, height), [x1, y0] = at(width, 0);
   svg.append(node("rect", {x: x0, y: y1, width: x1 - x0, height: y0 - y1, fill: "none", stroke: "#8a8e95", "stroke-width": 1,
                            "data-wall": wall}));
+  geometry.drawWallEnds(svg, wall, x0, x1, y0 + 17);
   // 03 切的區（不是門窗的那幾塊）：淡虛線，點不到。
   const doors = new Set(api.items(wall).map(item => item.id));
   for (const box of window.elevationCut.drawnBoxes(wall).filter(item => !doors.has(item.id))) {
@@ -178,7 +179,7 @@ function drawPlanOpenings() {
   if (!map || !room || !api || !svg.closest("[data-people=faint]")) return;
   const unit = planShown.unit || 1, picked = api.picked(), outline = planShown.plan.outline;
   const meta = window.searchShownPlan?.() ? window.searchShownMeta?.() : null;
-  const screen = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale].join(",");
+  const screen = point => window.planMap.toScreen(svg, point).join(",");
   const layer = node("g", {class: "plan-openings"});
   for (const wall of api.walls()) {
     const axis = wall[0] === "x" ? 1 : 0;

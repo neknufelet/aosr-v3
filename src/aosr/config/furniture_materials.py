@@ -105,6 +105,14 @@ class FurnitureMaterial(FrozenRecord):
         for band, value in known.items():
             if not lower[band] <= value <= upper[band]:
                 raise ValueError("每個種類須符合下界 ≤ 預設 ≤ 上界")
+        lowest, highest = min(known), max(known)
+        for band in lower:
+            if band in known:
+                continue
+            # 未知頻帶只在預設軸兩端（上面已驗），延伸代算就是平坦取最近端帶的預設值。
+            value = known[lowest] if band < lowest else known[highest]
+            if not lower[band] <= value <= upper[band]:
+                raise ValueError("延伸代算後的預設也須符合下界 ≤ 預設 ≤ 上界")
 
     def for_kind(self, kind: str) -> KindBounds:
         """依明給種類取界線；不從另一種家具偷偷借上下界。"""

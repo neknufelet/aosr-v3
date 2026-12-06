@@ -120,15 +120,15 @@ def test_compare_plans_side_by_side_on_one_scale(
                     for plane in ("xy", "xz"):
                         assert page.locator(f"#plan-{side}-{plane} g[data-keys]").count() > 0
                 rooms = [result.scheme.scene.room_m for result in (a_result, b_result)]
-                for plane, height in (("xy", "Ly"), ("xz", "Lz")):
-                    # 平面圖、側面圖都量：A、B 對調或各用自己的房間，比值就對不上。
+                for plane, width_axis, height_axis in (("xy", "Ly", "Lx"), ("xz", "Lx", "Lz")):
+                    # 兩張圖都核對房間的比例。前牆 x0 朝上時，平面寬是房間 y、深是房間 x。
                     width_texts = [page.locator(f"#plan-{side}-{plane} rect").first.get_attribute("width")
                                    for side in ("a", "b")]
                     assert all(value is not None for value in width_texts)
                     widths = [float(value) for value in width_texts if value is not None]
-                    assert math.isclose(widths[0] / widths[1], rooms[0].Lx / rooms[1].Lx, rel_tol=1e-6)
-                    # 共用比例取較大那間房：大房剛好塞滿畫框（取小的話大房會超出 520 像素）。
-                    largest = max(rooms[0].Lx, rooms[1].Lx), max(getattr(room, height) for room in rooms)
+                    room_widths = [getattr(room, width_axis) for room in rooms]
+                    assert math.isclose(widths[0] / widths[1], room_widths[0] / room_widths[1], rel_tol=1e-6)
+                    largest = max(room_widths), max(getattr(room, height_axis) for room in rooms)
                     scale = min(520 / largest[0], 320 / largest[1])
                     assert math.isclose(max(widths), largest[0] * scale, rel_tol=1e-6)
                 _assert_quiet(watched)
