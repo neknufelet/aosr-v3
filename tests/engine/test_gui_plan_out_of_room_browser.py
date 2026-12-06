@@ -139,7 +139,7 @@ def _inside_viewbox(page: Page, view: str) -> list[str]:
 
 
 def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_ones_red(tmp_path: Path, browser: Browser) -> None:
-    """預設參考房長度改 2.5（喇叭與聆聽點跟著房間挪，都還在裡面），再把主位 x 打成 3.2（周圍六點跟著主位走）：四張圖都有畫；房間外框照 2.5 × 4 畫；
+    """預設參考房長度改 2.5（喇叭與聆聽點跟著房間挪，都還在裡面），再把主位 x 打成 3.2（周圍六點跟著主位走）：四張圖都有畫；平面外框寬 4、高 2.5；
     喇叭有畫、沒紅；主位與周圍六點畫在框外、標紅，主位沒被裁掉。主位改回挪好的 1.333：紅標消失、「檢查通過」。"""
     with _serve(tmp_path) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
@@ -153,7 +153,7 @@ def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_on
         expect(check).to_have_text(PROBLEM)
         page.wait_for_function("document.querySelectorAll('#plan-xy g[data-keys]').length > 0")
         width, height = _room_frame(page, "plan-xy")
-        assert abs(width / height - 2.5 / 4.0) < 1e-6, (width, height)
+        assert abs(width / height - 4.0 / 2.5) < 1e-6, (width, height)
         side_width, side_height = _room_frame(page, "plan-xz")
         assert abs(side_width / side_height - 2.5 / 3.0) < 1e-6, (side_width, side_height)
         for view in VIEWS:
