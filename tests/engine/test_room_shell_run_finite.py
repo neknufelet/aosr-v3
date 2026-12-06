@@ -65,7 +65,7 @@ def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, room: RoomShell) -
 def test_a_silent_result_tells_the_page_one_plain_sentence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                            capsys: pytest.CaptureFixture[str],
                                                            recwarn: pytest.WarningsRecorder) -> None:
-    """協調方追加（R2-03 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（gui/room_model.py 的 job）。
+    """協調方追加（R2-03 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（src/aosr/gui/room_model.py 的 job）。
     算不了的原因要只是那一句白話、非零離開、不寫結果檔；修前 main 不接 run 丟的錯，使用者看到的是 Python 追蹤訊息的尾巴。"""
     monkeypatch.setattr(room_shell_run, "solve_shell_responses", _silent)
     code, out = run_main(monkeypatch, tmp_path, good_room())

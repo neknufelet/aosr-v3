@@ -44,7 +44,7 @@ def test_a_speaker_on_the_main_seat_is_refused_like_the_high_lane(monkeypatch: p
 
 def test_a_speaker_on_the_main_seat_tells_the_page_how_to_fix_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                                  capsys: pytest.CaptureFixture[str]) -> None:
-    """協調方追加（R2-04 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（gui/room_model.py 的 job）。
+    """協調方追加（R2-04 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（src/aosr/gui/room_model.py 的 job）。
     拒算的原因要只是那一句白話（點名喇叭、講怎麼改）、非零離開、不寫結果檔；修前 main 不接 run 丟的錯，
     使用者看到的是 Python 追蹤訊息的尾巴（File …、ValueError: …）。"""
     room = good_room()
