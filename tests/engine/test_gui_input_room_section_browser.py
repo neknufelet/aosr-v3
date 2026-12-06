@@ -241,6 +241,30 @@ def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_pat
         assert page.locator("#room-x-high").input_value() == ""
 
 
+def test_a_wrong_floor_area_keeps_the_saved_limit_and_holds_the_next_step(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra 5a L2：地板面積下限原本存 25，誤打成 -1。修前不是正數就當成清空，限制直接刪掉、下一步照走；
+    要跟長寬高填錯一樣當成待修正的輸入：記著的 25 不動，下一步先擋下、游標回那一格。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
+        page.locator("#room-max-Lx").fill("8.5")  # 有範圍，地板面積那一格才露出來
+        area = page.locator("#room-min-area")
+
+        def kept() -> object:
+            return page.evaluate("name => JSON.parse(sessionStorage.getItem(`room-range:${name}`) || '{}').area ?? null", ROOM)
+        area.fill("25")
+        area.blur()
+        assert kept() == 25
+        area.fill("-1")
+        area.blur()
+        assert kept() == 25
+        page.locator("#to-step-02").click()
+        expect(area).to_be_focused()
+        assert urlsplit(page.url).path == "/"
+        expect(page.locator("#room-range-state")).to_be_visible()
+
 def test_typing_a_range_moves_the_room_only_once_it_is_set_and_a_wrong_pair_never_does(tmp_path: Path, browser: Browser) -> None:
     """#1264 第四刀審查重播：一個字一個字打「最多 60」，途中的「6」不把房間縮成 6 再放回 7（自動存檔會把沒變的房間另存一份）；
     「最少」打成比「最多」大，離開那一格房間也不動，連結不帶打到一半的範圍。"""

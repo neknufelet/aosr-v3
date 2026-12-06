@@ -136,3 +136,41 @@ def test_setting_the_baseline_changes_only_that_field_in_the_saved_design(tmp_pa
         except (ValueError, FileNotFoundError):
             continue
         raise AssertionError(f"指 {bad} 應該被拒")
+
+
+def test_a_finished_product_the_family_already_covers_is_not_listed(tmp_path: Path) -> None:
+    """逐塊審主線第五步 Astra 5b 5-18：同勾 48K 玻璃棉家族、它的 50 mm 成品與「不貼」，上限 0.2 公尺。開跑計畫的准用清單
+    已經拿掉家族涵蓋的成品（只剩家族與不貼），修前圖上照逐組深度判決照列三種，列出了程式不會另外試的那一筆。"""
+    data_dir = _data(tmp_path)
+    design = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(
+        mode="search", max_depth_m=0.2, allowed=("glass_wool_48k", "glass_wool_48k_50mm_gap50", "none"))}})
+    write_design(data_dir, design, _scheme())
+    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    row = next(row for row in walls["x0"] if row["key"] == "r0_c0")
+    assert row["allowed"] == ["48K 玻璃棉（可調厚度與空腔）", "不貼"]
+
+
+def test_a_fixed_zone_whose_library_entry_was_deleted_is_still_drawn_as_fixed(tmp_path: Path) -> None:
+    """逐塊審主線第五步 Astra 5b 5-19：固定區的設計設定記著 replaced_entry（那一塊是材料庫哪一筆直接取代牆面的），方案存的是
+    那一份實測板；材料庫刪掉那一筆之後，修前圖上認不出它、畫成保留原牆。"""
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._surface_zone_cases import NEW
+    from tests.engine.test_gui_gradient_jobs import _scheme_document
+
+    data_dir = _data(tmp_path)
+    document = _scheme_document("zoned")
+    zones = cast(dict[str, list[Record]], cast(Record, document["scene"])[NEW])
+    next(zone for zone in zones["x0"] if zone.get("id") == "r0_c0")["material"] = {
+        "kind": "measured_impedance", "source_and_conditions": "考卷自編的兩列",
+        "points": [{"frequency_hz": 125.0, "real_pa_s_m": 1097.5, "imag_pa_s_m": -2404.1},
+                   {"frequency_hz": 2000.0, "real_pa_s_m": 1086.6, "imag_pa_s_m": -2292.1}],
+        "base_assembly": {"kind": "assembly", "backing": "rigid", "layers": [
+            {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 10000.0, "material_class": "fibrous"}]}}
+    scheme = Scheme.model_validate(document)
+    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    design = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="fixed", replaced_entry="my_panel"),
+                                                          "r1_c1": ZoneDesign(mode="search")}})
+    write_design(data_dir, design, scheme)
+    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    row = next(row for row in walls["x0"] if row["key"] == "r0_c0")
+    assert row["mode"] == "fixed", row

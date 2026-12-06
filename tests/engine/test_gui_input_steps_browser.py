@@ -145,3 +145,21 @@ def test_01_opens_on_the_3d_room_and_remembers_the_view(tmp_path: Path, browser:
             expect(page.locator("#plan-xy")).to_be_visible()
         finally:
             page.close()
+
+
+def test_leaving_the_zones_link_for_04_keeps_the_scheme_and_stays_on_04(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra 5a L1：從 /?zones=<名> 進 03（「這間房貼什麼」），再按頂列 04。修前網址留著 zones
+    （變成 ?zones=<名>&step=04），重新整理時開頁照 zones 又打開 03；換走 03 時要把它換成 ?scheme=<名>、拿掉 zones。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        page.goto(f"{base}/?zones={EXAMPLE}")
+        expect(page.locator("#zone-map")).to_be_visible()
+        show_step(page, "04")
+        query = _query(page.url)
+        assert "zones" not in query and query.get("scheme") == [EXAMPLE] and query.get("step") == ["04"], page.url
+        page.reload()
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        expect(page.locator("body")).to_have_attribute("data-step", "04")
+        expect(page.locator("#zone-map")).to_be_hidden()
+        assert watched.page_errors == []

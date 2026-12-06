@@ -188,6 +188,7 @@ window.swapZoneDesignKeepingClearUndo = design => {
 async function applyRoomResize(live, request) {
   const changes = await request;
   if (live !== scheme || request !== resizeRequest) return;
+  let moved = false;
   for (const [wall, change] of Object.entries(changes)) {
     if (change.scaled) resizeFitted.set(wall, zoneDesignGeneration); else resizeFitted.delete(wall);
     if (change.blocked) {
@@ -201,7 +202,12 @@ async function applyRoomResize(live, request) {
       window.zoneOverviewResized(wall, zone, next);
       Object.assign(zone, next);
     }
+    moved = true;
   }
+  // 分區座標是程式換的、不發 input：改動號碼在這裡加一（同 app.js 程式挪喇叭座位那兩處），自動存檔才會再存一次。
+  // 上一趟調整失敗時新房間配舊分區存不進去、記成「沒存成」；按「再調一次」成功之後號碼沒變，自動存檔一直當成同一份跳過
+  // （逐塊審主線第五步 agy 5a N2）。
+  if (moved) { ++editRevision; runEdited = true; }
   // 每一區的新座標由下面重畫立面圖時一起寫進第 2 段右欄「每一區的位置與大小」（#1265 單元 3：牆面表單不再列分區的牆）。
   // 先畫後問（同 applyCut）：上一版判決對的是舊尺寸；走到這裡 request 還是最新那一次，resizeRoom 的 finally 一定接著重問
   // （#1265 單元 3 之二收尾追加第 4 條順手查到的）。
@@ -752,13 +758,24 @@ function resizeHandle(svg, wall, box, g) {
   handle.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     event.preventDefault(); event.stopPropagation();
-    const [left, , bottom] = screenBox(view, g.width, g.height, box);
+    const [left, right, bottom, top] = screenBox(view, g.width, g.height, box);
     const others = drawnBoxes(wall).filter(other => other.id !== box.id);
     const previewMirror = mirrorPreview(svg, wall, g, box, () => followsEdit(wall, box.id));
+    const start = pointerMetres(svg, event, g);  // 按下那一刻的指標公尺座標：這次拖曳動了哪個方向跟它比
+    // 只吸這一次拉動的邊，沒動的邊照原值（同 editSelected；逐塊審主線第五步 Astra 5a M10：修前四邊都吸，只往下拉，
+    // 左右兩邊也被吸到旁邊那一框的邊上、整框橫移）。動哪個方向看指標有沒有跨到另一格：框邊本來就不在格線上時
+    // （先用數字把右緣改成 1.37），只往下拉，水平座標被吸成 1.35、跟原值差 2 公分，拿吸過的值去比會被當成右緣也動了
+    // （唯讀審查：M10 沒修完整）。真人用滑鼠往下拉，水平一定會飄一兩個像素，所以比的是吸格後的值：還在同一格裡飄不算
+    // 使用者要改那條邊，跨到另一格才算；沒動的方向用原框的邊，不吸格、不吸鄰框。
     const landing = e => {
       const [a, b] = pointerMetres(svg, e, g);
-      return snapEdges(wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
-        Math.max(bottom, gridSnap(b, g.height)), box.id), others, g.width, g.height);
+      const movedU = gridSnap(a, g.width) !== gridSnap(start[0], g.width);
+      const movedV = gridSnap(b, g.height) !== gridSnap(start[1], g.height);
+      const typed = wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
+        Math.max(bottom, gridSnap(b, g.height)), box.id);
+      const snapped = snapEdges(typed, others, g.width, g.height);
+      const [, snappedRight, , snappedTop] = screenBox(view, g.width, g.height, snapped);
+      return wallBox(view, g.width, g.height, left, movedU ? snappedRight : right, bottom, movedV ? snappedTop : top, box.id);
     };
     const preview = node("rect", {class: "zone-preview", ...bounds});
     svg.append(preview);
