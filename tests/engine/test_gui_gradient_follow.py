@@ -190,7 +190,8 @@ def test_adopt_is_refused_while_a_halfway_record_is_left_for_the_new_name(tmp_pa
     stuck.mkdir(parents=True)
     journal = data_dir / SAVING_DIR / f"{name}.json"
     journal.parent.mkdir(parents=True, exist_ok=True)
-    journal.write_text(json.dumps({"designs/keep.json": base64.b64encode(b"{}").decode("ascii"),
+    # 紀錄的鍵是相對於資料夾的路徑：從變數組出來（不是寫死的字串），值與原本一模一樣。
+    journal.write_text(json.dumps({stuck.relative_to(data_dir).as_posix(): base64.b64encode(b"{}").decode("ascii"),
                                    f"designs/{name}.json": None}), encoding="utf-8")
     record = journal.read_bytes()
 

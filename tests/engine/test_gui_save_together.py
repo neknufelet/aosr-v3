@@ -16,7 +16,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from starlette.testclient import TestClient
@@ -638,10 +638,10 @@ def test_a_halfway_record_removed_between_check_and_read_is_treated_as_none(
     journal.write_text(json.dumps({f"schemes/{NAME}.json": None}), encoding="utf-8")
     real_read_text = Path.read_text
 
-    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+    def read_text(self: Path, encoding: str | None = None, errors: str | None = None) -> str:
         if self == journal:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self))
-        return real_read_text(self, *args, **kwargs)
+        return real_read_text(self, encoding, errors)
 
     monkeypatch.setattr(Path, "read_text", read_text)
     assert zone_design.unfinished_words(tmp_path, NAME) is None
