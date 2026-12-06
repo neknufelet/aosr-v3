@@ -560,6 +560,34 @@ def test_a_halfway_record_that_cannot_be_read_names_that_file(
     assert journal.is_dir(), "讀不到的紀錄要留著"
 
 
+def test_an_unexpected_error_while_restoring_a_record_does_not_stop_the_site(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站處理紀錄時任何錯都不准讓網頁起不來：這裡讓讀那一份紀錄丟 RuntimeError（紀錄指到的檔是循環的符號連結就會這樣）。
+    修前開站那一下就丟出去。修後：寫日誌、紀錄留著、那份方案回 409，別的方案照常讀得到。"""
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{OTHER}.json").write_text(
+        Scheme.model_validate(_scheme(5.0, OTHER)).model_dump_json(), encoding="utf-8")
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({f"schemes/{NAME}.json": None}), encoding="utf-8")
+    real_read_journal = zone_design._read_journal
+    seen: list[Path] = []
+
+    def read_journal(data_dir: Path, path: Path) -> dict[Path, bytes | None]:
+        if path == journal and not seen:  # 只咬這一份紀錄、只咬開站那一次讀
+            seen.append(path)
+            raise RuntimeError("循環連結")
+        return real_read_journal(data_dir, path)
+
+    monkeypatch.setattr(zone_design, "_read_journal", read_journal)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 RuntimeError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        other = client.get(f"/api/schemes/{OTHER}")
+        assert other.status_code == 200, other.text
+    assert journal.is_file(), "出錯的那份紀錄要留著"
+
+
 def test_a_halfway_record_that_cannot_be_removed_after_restoring_does_not_stop_the_site(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """開站放回成功後刪紀錄那一下失敗（designs/saving 沒有寫入權限）會讓整個網頁起不來：修前開站就丟 PermissionError。
