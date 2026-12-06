@@ -56,6 +56,7 @@ from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.physics.report_plan import CornerName
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
@@ -146,6 +147,15 @@ class DesignSettings(BaseModel):
     wall_max_depth_m: dict[WallName, Depth] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 左右對稱的開關（#1206）：只存「關」。缺這一格就是開（``zone_symmetry.symmetry_on``），開著時存檔不寫（舊設計設定逐位不變）。
     left_right_symmetry: Literal["off"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 使用者自己挑了材質的斜牆角（#1446）：缺這一格（None，舊檔）時方案現有 corner_materials 一律當挑的；
+    # 給了這一格時只有列在裡面的算挑的，其餘角每次都照側牆現在的 01 一般底材重算。沒給就不寫（舊設計設定逐位不變）。
+    picked_corners: tuple[CornerName, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _unique_picked_corners(self) -> Self:
+        if self.picked_corners is not None and len(set(self.picked_corners)) != len(self.picked_corners):
+            raise ValueError(f"挑的斜牆角有重複：{list(self.picked_corners)}")
+        return self
 
 
 def design_relative(scheme_id: str) -> Path:
@@ -557,10 +567,16 @@ def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Sc
     """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。
 
     「原本的房間」（``original_scheme_id``）不算：算過之後照樣准換——04 分區比較要指一份原方案，搜尋頁那一格
-    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。"""
+    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。``picked_corners`` 用 ``resolved_picks`` 比，
+    所以「沒這一格」跟「等於舊清單」算一樣、不回 409。"""
+    from aosr.gui.plan_corners import resolved_picks
+
+    if resolved_picks(scheme, stored) != resolved_picks(scheme, sent):
+        return False
     saved = stored if stored is not None else DesignSettings(scheme_id=sent.scheme_id)
-    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id})
-    return sent == saved or sent == fold_depths(saved, scheme)
+    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id, "picked_corners": None})
+    compared = sent.model_copy(update={"picked_corners": None})
+    return compared == saved or compared == fold_depths(saved, scheme)
 
 
 def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Scheme) -> bool:

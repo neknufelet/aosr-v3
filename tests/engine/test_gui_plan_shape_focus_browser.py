@@ -181,3 +181,53 @@ def test_fixed_row_being_retyped_stays_a_single_line(tmp_path: Path, browser: Br
             if length is not None:
                 assert cast(list[float], snap["solid"]) == pytest.approx([length, length], abs=1e-3)
         _assert_quiet(watched)
+
+
+LEGEND_KEYS = ("side_front", "front_end", "front_side", "side_back", "back_end", "back_side")
+
+
+def _legend_strokes(page: Page) -> dict[str, object]:
+    return cast(dict[str, object], page.evaluate("""() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--acc)';
+      document.body.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      const svg = document.querySelector('#plan-shape svg');
+      const segs = svg ? [...svg.querySelectorAll('[data-key]')] : [];
+      const strokes = {};
+      for (const seg of segs) {
+        const line = seg.tagName.toLowerCase() === 'line' ? seg : seg.querySelector('line');
+        if (line) strokes[seg.dataset.key] = getComputedStyle(line).stroke;
+      }
+      return {hasSvg: Boolean(svg), accent, strokes};
+    }"""))
+
+
+def test_plan_shape_legend_highlights_only_the_focused_segment(tmp_path: Path, browser: Browser) -> None:
+    """多角形縮圖例住在 #plan-shape 裡、六段都有 data-key；游標進「側牆後端往內移」最少格時只有 side_back 亮橘，離格歸灰。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(page.locator("#plan-shape svg")).to_be_visible()
+
+        idle = _legend_strokes(page)
+        assert idle["hasSvg"] is True
+        idle_strokes = cast(dict[str, str], idle["strokes"])
+        assert set(idle_strokes) == set(LEGEND_KEYS)
+        assert all(color != idle["accent"] for color in idle_strokes.values())
+
+        field = page.locator("#plan-side-back-min")
+        field.focus()
+        active = _legend_strokes(page)
+        active_strokes = cast(dict[str, str], active["strokes"])
+        assert [key for key, color in active_strokes.items() if color == active["accent"]] == ["side_back"]
+
+        field.blur()
+        cleared = _legend_strokes(page)
+        cleared_strokes = cast(dict[str, str], cleared["strokes"])
+        assert all(color != cleared["accent"] for color in cleared_strokes.values())
+        _assert_quiet(watched)

@@ -110,11 +110,13 @@ def _assert_reflections_measured(result: SchemeResult) -> None:
     assert states and all(state == "measured" for state in states)
 
 
-def test_uncut_corner_cannot_carry_a_material() -> None:
-    """沒切的角給材質就擋（方案那一層）。"""
+def test_uncut_corner_may_carry_a_material_and_is_ignored_in_paths() -> None:
+    """沒切的角可以預先帶材質（H7 #1446）：方案保留它，計算路徑表時略過不用，與不帶時逐位相同。"""
     item = _scheme("wall-1")
-    with pytest.raises(ValidationError, match="沒有切"):
-        _with_plan(item, _cut(front_left=SOFT))
+    kept = _with_plan(item, _cut(front_left=SOFT))
+    assert kept.scene.plan is not None and kept.scene.plan.corner_materials is not None
+    assert "front_left" in kept.scene.plan.corner_materials
+    assert _table_rows(item, kept.scene.plan) == _table_rows(item, _cut())
 
 
 def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,3 +272,159 @@ def test_unchecked_capability_counts_every_zone_material() -> None:
     assert plan_unchecked_capability(walls, (), room).materials == "assembly_by_wall"
     assert plan_unchecked_capability(walls, (), PlanRoom.of(_cut(), Room(6.0, 4.0, 3.0))).materials == (
         "real_frequency_independent_impedance")
+
+
+def test_all_zero_plan_with_corner_materials_matches_no_plan_inputs(capabilities: CapabilityTable) -> None:
+    """H7 引擎：全零平面帶 corner_materials，送進計算的輸入、場景指紋與有限元素鑰匙跟沒有平面逐位相同；存著的方案保留。"""
+    from aosr.physics import report_io
+    from aosr.reporting import fem_slices
+    from aosr.reporting.validation import checked_scheme_inputs
+
+    base = _scheme("wall-1")
+    zero_plan = RoomPlan.model_validate(_plan().model_dump(mode="json") | {
+        "corner_materials": {"front_left": SOFT, "back_right": SOFT},
+    })
+    picked = _with_plan(base, zero_plan)
+    assert picked.scene.plan is not None and picked.scene.plan.corner_materials is not None
+    assert set(picked.scene.plan.corner_materials) == {"front_left", "back_right"}
+
+    _, box_docs = checked_scheme_inputs(base, capabilities=capabilities, directivity=DIRECTIVITY)
+    _, zero_docs = checked_scheme_inputs(picked, capabilities=capabilities, directivity=DIRECTIVITY)
+    assert set(box_docs) == set(zero_docs)
+    for pair_id in box_docs:
+        box_doc, box_in = box_docs[pair_id]
+        zero_doc, zero_in = zero_docs[pair_id]
+        assert zero_doc == box_doc
+        assert zero_in == box_in
+        assert report_io.solver_inputs(zero_in) == report_io.solver_inputs(box_in)
+        assert report_io.scene_fingerprint(zero_in) == report_io.scene_fingerprint(box_in)
+
+    _, box_fem = fem_slices._checked_fem_inputs(base, capabilities=capabilities, directivity=DIRECTIVITY)
+    _, zero_fem = fem_slices._checked_fem_inputs(picked, capabilities=capabilities, directivity=DIRECTIVITY)
+    assert fem_slices.FemKey.from_inputs(zero_fem) == fem_slices.FemKey.from_inputs(box_fem)
+
+
+def test_uncut_back_corner_material_on_front_cut_plan_is_ignored(capabilities: CapabilityTable) -> None:
+    """H7 引擎：切了前角的平面多帶一個沒切的後角材質，不再被拒，計算輸入、指紋與路徑表與不帶時逐位相同。"""
+    from aosr.physics import report_io
+    from aosr.reporting.validation import checked_scheme_inputs
+
+    base = _scheme("wall-1")
+    front_only = RoomPlan.model_validate(_plan(front_left=BACK_CUT, front_right=BACK_CUT).model_dump(mode="json") | {
+        "corner_materials": {"front_left": SOFT},
+    })
+    extra = {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 900.0}}
+    with_uncut_back = RoomPlan.model_validate(front_only.model_dump(mode="json") | {
+        "corner_materials": {"front_left": SOFT, "back_left": extra},
+    })
+    plain_scheme = _with_plan(base, front_only)
+    extra_scheme = _with_plan(base, with_uncut_back)
+    assert extra_scheme.scene.plan is not None and extra_scheme.scene.plan.corner_materials is not None
+    assert "back_left" in extra_scheme.scene.plan.corner_materials
+
+    _, plain_docs = checked_scheme_inputs(plain_scheme, capabilities=capabilities, directivity=DIRECTIVITY)
+    _, extra_docs = checked_scheme_inputs(extra_scheme, capabilities=capabilities, directivity=DIRECTIVITY)
+    for pair_id in plain_docs:
+        plain_doc, plain_in = plain_docs[pair_id]
+        extra_doc, extra_in = extra_docs[pair_id]
+        assert extra_doc == plain_doc
+        assert extra_in == plain_in
+        assert report_io.solver_inputs(extra_in) == report_io.solver_inputs(plain_in)
+        assert report_io.scene_fingerprint(extra_in) == report_io.scene_fingerprint(plain_in)
+
+    assert _table_rows(base, with_uncut_back) == _table_rows(base, front_only)
+
+
+def test_uncut_corner_material_not_counted_in_paths_and_report_output(capabilities: CapabilityTable) -> None:
+    """H7 補讀三處（1–2）：沒切的角帶構造材質不會讓 plan_report_paths 與 report_output 出錯或被算進去。"""
+    from aosr.physics.plan_report_paths import plan_path_table, plan_window_rows
+    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+
+    base = _scheme("wall-1")
+    board = {"material": {"kind": "assembly", "layers": [
+        {"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
+        {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"}}
+    front_only = RoomPlan.model_validate(_plan(front_left=BACK_CUT, front_right=BACK_CUT).model_dump(mode="json") | {
+        "corner_materials": {"front_left": SOFT},
+    })
+    front_with_uncut_board = RoomPlan.model_validate(front_only.model_dump(mode="json") | {
+        "corner_materials": {"front_left": SOFT, "back_left": board},
+    })
+    walls = {wall: ConstantImpedance(impedance_pa_s_m=2000.0) for wall in Wall.all()}
+    src, rcv = Point(1.15, 0.95, 1.2), Point(4.35, 2.05, 1.05)
+    source_model = SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL)
+    assert plan_path_table(
+        plan=front_with_uncut_board, room_m=base.scene.room_m, source=src, receiver=rcv,
+        sound_speed_m_s=343.0, density_kg_m3=1.2, materials_by_wall=walls, frequencies_hz=(1000.0,),
+        scattering_coefficient=(0.1,), reflection_order_k=1, source_model=source_model,
+    ) == plan_path_table(
+        plan=front_only, room_m=base.scene.room_m, source=src, receiver=rcv,
+        sound_speed_m_s=343.0, density_kg_m3=1.2, materials_by_wall=walls, frequencies_hz=(1000.0,),
+        scattering_coefficient=(0.1,), reflection_order_k=1, source_model=source_model,
+    )
+    assert plan_window_rows(
+        plan=front_with_uncut_board, room_m=base.scene.room_m, source=src, receiver=rcv,
+        sound_speed_m_s=343.0, density_kg_m3=1.2, materials_by_wall=walls, frequencies_hz=(1000.0,),
+        scattering_coefficient=(0.1,), reflection_order_k=1, source_model=source_model, window_s=0.02,
+    ) == plan_window_rows(
+        plan=front_only, room_m=base.scene.room_m, source=src, receiver=rcv,
+        sound_speed_m_s=343.0, density_kg_m3=1.2, materials_by_wall=walls, frequencies_hz=(1000.0,),
+        scattering_coefficient=(0.1,), reflection_order_k=1, source_model=source_model, window_s=0.02,
+    )
+    run_plain = _run(_with_plan(base, front_only), capabilities)
+    run_extra = _run(_with_plan(base, front_with_uncut_board), capabilities)
+    assert run_extra.pairs[0].report.capability == run_plain.pairs[0].report.capability
+    assert run_extra.pairs[0].report == run_plain.pairs[0].report
+
+
+def test_uncut_corner_material_not_counted_in_stage_one_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """H7 第三輪規則 B：挑的斜牆材料整場固定、不論有沒有切到都算進比較身分與 own_walls_key（不再跟沒挑材料的方案同表）。"""
+    from collections.abc import Mapping, Sequence
+
+    from aosr.reporting import fem_slices, stage_one_result as s1
+    from aosr.reporting.stage_one_walls import own_walls_key
+    from tests.engine import _stage_one_cases as cases
+
+    def fake_plan_slices(
+        *, candidates: Mapping[str, tuple[Mapping[str, object], Mapping[str, object]]],
+        frequencies_hz: Sequence[float], frequency_indices: Sequence[int] | None = None, **_: object,
+    ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+        count = len(frequencies_hz) if frequency_indices is None else len(frequency_indices)
+        return {name: {(s, r): (1e-3,) * count for s in sources for r in receivers}
+                for name, (sources, receivers) in candidates.items()}
+
+    board = {"material": {"kind": "assembly", "layers": [
+        {"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
+        {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"}}
+    s1_base = cases.scheme()
+    zero_picked = RoomPlan.model_validate(_plan().model_dump(mode="json") | {"corner_materials": {"front_left": SOFT}})
+    s1_zero_picked = _with_plan(s1_base, zero_picked)
+    assert s1.uniform_walls(s1_zero_picked) is False
+    assert own_walls_key(s1_zero_picked) != own_walls_key(s1_base)
+
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", fake_plan_slices)
+    res_base = s1.run_stage_one(s1_base, shards=cases.shards(monkeypatch, s1_base), **cases.run_kwargs())
+    res_zero_picked = s1.run_stage_one(s1_zero_picked, shards=cases.shards(monkeypatch, s1_zero_picked), **cases.run_kwargs())
+    assert s1.identity_differences(
+        s1.stage_one_comparison_identity(res_base), s1.stage_one_comparison_identity(res_zero_picked),
+    ) == ("牆面與空氣假設",)
+
+    cut_only = _with_plan(s1_base, _plan(front_left=BACK_CUT, front_right=BACK_CUT))
+    cut_uncut_back = _with_plan(s1_base, RoomPlan.model_validate(
+        _plan(front_left=BACK_CUT, front_right=BACK_CUT).model_dump(mode="json") | {"corner_materials": {"back_left": board}},
+    ))
+    zero_back = _with_plan(s1_base, RoomPlan.model_validate(
+        _plan().model_dump(mode="json") | {"corner_materials": {"back_left": board}},
+    ))
+    assert s1.uniform_walls(cut_uncut_back) is False
+    assert own_walls_key(cut_uncut_back) != own_walls_key(cut_only)
+    assert own_walls_key(cut_uncut_back) == own_walls_key(zero_back)
+    res_cut_only = s1.run_stage_one(cut_only, shards=cases.shards(monkeypatch, cut_only), **cases.run_kwargs())
+    res_cut_uncut = s1.run_stage_one(cut_uncut_back, shards=cases.shards(monkeypatch, cut_uncut_back), **cases.run_kwargs())
+    res_zero_back = s1.run_stage_one(zero_back, shards=cases.shards(monkeypatch, zero_back), **cases.run_kwargs())
+    assert s1.identity_differences(
+        s1.stage_one_comparison_identity(res_cut_only), s1.stage_one_comparison_identity(res_cut_uncut),
+    ) == ("牆面與空氣假設",)
+    assert s1.identity_differences(
+        s1.stage_one_comparison_identity(res_cut_uncut), s1.stage_one_comparison_identity(res_zero_back),
+    ) == ()

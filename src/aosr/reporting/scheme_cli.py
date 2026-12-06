@@ -221,7 +221,7 @@ def _run(args: argparse.Namespace) -> int:
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.pipeline import run_scheme
     from aosr.reporting.result import save_result
-    from aosr.reporting.scheme import load_scheme
+    from aosr.reporting.scheme import effective_plan, load_scheme
     target_path = config_path("quality_targets.toml")
     run_date = args.run_date or date.today()
     scheme = load_scheme(args.scheme)
@@ -249,7 +249,8 @@ def _run(args: argparse.Namespace) -> int:
             sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
     # 非長方形房間（#1450）的聲壓切面還照外框取點：不在這裡解有限元素，結果頁少聲壓場那一張，其他照存。
     views = (None if args.views_out is None
-             else _views_inputs(scheme, table, directivity, solve_fem=energies is None and scheme.scene.plan is None))
+             else _views_inputs(scheme, table, directivity,
+                                solve_fem=energies is None and effective_plan(scheme.scene.plan, scheme.scene.room_m) is None))
     if views is not None and views[1] is not None:
         energies = views[1].energies
     result = run_scheme(scheme, capabilities=table,

@@ -214,8 +214,12 @@ def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: P
         fill = _door_material()
     item = _cut_room_with_door(door={"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}, fill=fill)
     monkeypatch.setattr(stage, "scheme", lambda: item)
-    with pytest.raises(ValueError, match="側牆的初始材質是實測表，又有門窗"):
-        search.make_store(tmp_path, layout=plan_layout({"back_corner_side_m": {"low": 0.0, "high": 1.0}}))
+    # H7 #1446：房型範圍允許切後角（兩腿上限皆大於 0）、左側牆初始材質為實測表（含貼在實測原牆上）又沒挑後左斜牆 → 白話擋。
+    with pytest.raises(ValueError, match="先到『材質』幫後左斜牆選一個材料"):
+        search.make_store(tmp_path, layout=plan_layout({
+            "back_corner_end_m": {"low": 0.0, "high": 1.0},
+            "back_corner_side_m": {"low": 0.0, "high": 1.0},
+        }))
     assert not (tmp_path / "searches").exists()
 
 
@@ -380,3 +384,44 @@ def test_report_text_for_plan_cells() -> None:
     one_leg = cut | {"plan_front_corner_end": 0.8}
     assert plan_cells_text(one_leg, "y0").endswith("後角斜牆沿側牆 0.750（前角只給一邊或斜牆太短，當沒切）")
     assert plan_cells_text(short, None).endswith("前角斜牆沿側牆 0.300")
+
+
+@pytest.mark.parametrize("whole_wall", [False, True], ids=["partitioned-measured", "whole-measured"])
+def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(whole_wall: bool) -> None:
+    """H7 搜尋：實測側牆＋搜房型範圍允許切某角，那個角已挑→不擋；沒挑→白話擋並帶斜牆中文名；不切角→不擋。"""
+    from aosr.reporting.validation import SchemeValidationError
+    from aosr.search.seat_lock import check_room_plan
+    from tests.engine.test_stage_one_own_walls import _door_material
+
+    pick = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    if whole_wall:
+        document = stage.scheme().model_dump(mode="json")
+        document["scene"].pop("impedance_pa_s_per_m_by_wall")
+        base = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
+        document["scene"]["surface_zones_by_wall"] = {
+            **{wall: [{"area": "whole_wall", "material": base}] for wall in ("floor", "ceiling", "x0", "xL", "yL")},
+            "y0": [{"area": "whole_wall", "material": _door_material()}],
+        }
+        document["scene"]["plan"] = plan_document()
+        unpicked = Scheme.model_validate(document)
+        document_picked = unpicked.model_dump(mode="json")
+        document_picked["scene"]["plan"]["corner_materials"] = {"front_left": {"material": pick}}
+        picked = Scheme.model_validate(document_picked)
+    else:
+        unpicked = _cut_room_with_door(door={"kind": "constant_impedance", "impedance_pa_s_m": 9000.0},
+                                       fill=_door_material(), corner=None, cut=False)
+        document_picked = unpicked.model_dump(mode="json")
+        document_picked["scene"]["plan"]["corner_materials"] = {"front_left": {"material": pick}}
+        picked = Scheme.model_validate(document_picked)
+
+    front_cut_layout = plan_layout({
+        "front_corner_end_m": {"low": 0.0, "high": 1.0},
+        "front_corner_side_m": {"low": 0.0, "high": 1.0},
+    })
+    check_room_plan(picked, front_cut_layout, stage_one=True)
+    with pytest.raises(SchemeValidationError, match="先到『材質』幫前左斜牆選一個材料"):
+        check_room_plan(unpicked, front_cut_layout, stage_one=True)
+
+    # 只推側牆、不切任何角：就算沒挑也不擋。
+    inset_only_layout = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 0.5}})
+    check_room_plan(unpicked, inset_only_layout, stage_one=True)
