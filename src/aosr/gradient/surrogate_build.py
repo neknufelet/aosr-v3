@@ -338,8 +338,9 @@ def build_settings(scheme: Scheme, *, max_full_solves: int | None, stop_residual
     命令列給了的那幾格照給的，只在這一次生效。"""
     from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.config.paths import config_path
+    from aosr.reporting.scheme import plan_room
 
-    settings = load_reduced_model_settings(config_path("fem_reduced.toml"), plan_room=scheme.scene.plan is not None)
+    settings = load_reduced_model_settings(config_path("fem_reduced.toml"), plan_room=plan_room(scheme.scene))
     overrides = {name: value for name, value in (("max_full_solves", max_full_solves),
                                                  ("stop_residual", stop_residual)) if value is not None}
     return type(settings).model_validate({**settings.model_dump(), **overrides}) if overrides else settings

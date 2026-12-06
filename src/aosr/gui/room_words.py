@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from typing import Final
 
-from aosr.gui.wall_words import wall_words
+from aosr.geometry.plan_walls import CORNERS
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.library import catalog_stand_in
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
@@ -19,9 +21,12 @@ FOUR_WALLS: Final = ("x0", "xL", "y0", "yL")
 
 
 def treated(material: SurfaceMaterial) -> bool:
-    """這一塊是不是「貼了吸音材料」：貼在原牆上、實測表、含板與空腔以外的層的多層構造。"""
-    if isinstance(material, MountedOnWall | MeasuredImpedance):
+    """這一塊是不是「貼了吸音材料」：貼在原牆上、實測表、含板與空腔以外的層的多層構造。
+    型錄表面（混凝土地板、磚牆那類，實測表的樣子、底構造只是 1 mm 空氣層）是原本的面，不算（逐塊審主線第五步 Astra 5b 5-22）。"""
+    if isinstance(material, MountedOnWall):
         return True
+    if isinstance(material, MeasuredImpedance):
+        return not catalog_stand_in(material)
     return isinstance(material, Assembly) and any(not isinstance(layer, BoardLayer | AirLayer)
                                                   for layer in material.layers)
 
@@ -62,4 +67,9 @@ def treated_words(scheme: Scheme) -> str:
         if items:
             whole = len(items) == 1 and len(every.get(wall, ())) == 1
             parts.append(f"{names[wall]}{'整面' if whole else f' {len(items)} 塊'}")
+    # 非長方形房間斜牆自己給的材料也算，排在六面後面（同 reference_only.scheme_walls；逐塊審主線第五步 Astra 5b 5-22：
+    # 修前只看六面，只在斜牆貼了材料時說「牆面都是原樣」）。
+    plan = scheme.scene.plan
+    own = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
+    parts.extend(f"{CORNER_WORDS[corner]}整面" for corner in CORNERS if corner in own and treated(own[corner].material))
     return "貼了吸音材料：" + "、".join(parts) if parts else "牆面都是原樣，沒貼吸音材料"

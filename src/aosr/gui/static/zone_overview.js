@@ -110,17 +110,20 @@ function faceZones(wall) {
     // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
     // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
     const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
-    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
+    // 判決說「換過」、代號留空：取代牆面的那一筆記著代號就用它，不然照材料內容認成指定材料（Astra M4）。
+    const picked = construction?.state === "picked";
+    const fixedId = picked ? construction.id ?? replaced : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
                   area: shellArea(wall, key) ?? (box ? (box[1] - box[0]) * (box[3] - box[2]) : 0), mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
-                  fixed: zoneFixedIdentity(zone.material, fixedId)};
+                  fixed: zoneFixedIdentity(zone.material, fixedId, picked)};
     item.effectiveAllowed = (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || item.allowed;
     item.method = zoneMethodKey(item);
     const mode = zoneMethodMode(item.method);
     // 指定材料的那一筆本身是門窗組的（例如自編的「新隔音門」）：使用者在這一頁選上去的（設計設定記著選料代號）照實際做法算指定材料，
     // 不算成初始材質的門窗（#1468 分區 P3 #1247-e）；門窗身分（opening：選整面、配對、規則都扣掉它）不變。
-    const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry)));
+    // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
+    const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
     item.shown = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
@@ -421,12 +424,27 @@ function wallMarks(role, wall, ox, floorY, scale) {
     placed.push({x, words, kind: item.kind});
   }
   // 字平常寫在記號右邊；太靠右緣會壓到那一頭的「地板」兩個字，就改寫在左邊。
-  const crowded = x => x + 11 + textWidth(words(x), 11.5) > ox + width * scale - 34;
-  const words = x => placed.find(item => item.x === x).words;
-  return placed.flatMap(({x, kind}) => [
-    ...(kind === "speaker" ? [svg("rect", {class: "zv-spk", x: x - 6, y: floorY + 6, width: 12, height: 9, rx: 1.5})]
-      : [svg("circle", {class: "zv-seat", cx: x, cy: floorY + 10.5, r: 5}), svg("circle", {class: "zv-seat-dot", cx: x, cy: floorY + 10.5, r: 1.6})]),
-    svg("text", {class: "zv-mark-label", x: crowded(x) ? x - 11 : x + 11, y: floorY + 15, "text-anchor": crowded(x) ? "end" : "start"}, words(x))]);
+  // 每個記號寫它自己的字（Astra L3：修前照座標回找第一筆，喇叭與主位投影在同一個橫座標時兩個都寫「喇叭」）。
+  // 兩個記號投影到同一個位置（或靠太近）時兩個字不准疊在一起（審查 L3 補：修前兩個字印在同一個位置，字對了卻看不出哪個是哪個）：
+  // 先試記號右邊、左邊，被別的字擋住就接在那一個字的後面／前面，全部都寫在同一行（不放第二行，放大那張正視圖地板線下面就是尺寸線）。
+  const rightEdge = ox + width * scale - 34;  // 那一頭的「地板」兩個字
+  const taken = [];
+  const spot = (x, words) => {
+    const wide = measuredWidth(words, 11.5), gap = 4;
+    const clear = left => left >= ox && left + wide <= rightEdge && !taken.some(box => left < box.edge + gap && box.left < left + wide + gap);
+    const right = [x + 11, ...taken.filter(box => box.left > x).map(box => box.edge + gap).sort((a, b) => a - b)].map(left => ({x: left, left, anchor: "start"}));
+    const left = [x - 11, ...taken.filter(box => box.edge < x).map(box => box.left - gap).sort((a, b) => b - a)].map(edge => ({x: edge, left: edge - wide, anchor: "end"}));
+    const found = [...right, ...left].find(place => clear(place.left)) ?? {x: x + 11, left: x + 11, anchor: "start"};  // 放不下（這面牆太窄）：照舊寫右邊
+    taken.push({left: found.left, edge: found.left + wide});
+    return found;
+  };
+  return placed.flatMap(({x, words, kind}) => {
+    const at = spot(x, words);
+    return [
+      ...(kind === "speaker" ? [svg("rect", {class: "zv-spk", x: x - 6, y: floorY + 6, width: 12, height: 9, rx: 1.5})]
+        : [svg("circle", {class: "zv-seat", cx: x, cy: floorY + 10.5, r: 5}), svg("circle", {class: "zv-seat-dot", cx: x, cy: floorY + 10.5, r: 1.6})]),
+      svg("text", {class: "zv-mark-label", x: at.x, y: floorY + 15, "text-anchor": at.anchor}, words)];
+  });
 }
 function drawWall(map, role, wall, items, ox, oy, scale, miniSize) {
   const {views, wallSize} = window.elevationGeometry;
@@ -629,10 +647,12 @@ function chooseZones(ids, partners) {
 }
 // 換成選這幾區：面板上已經自己點過選項就留著（只換選了哪幾區），沒點過就照新選的那幾區重新起頭。
 async function pick(next, toggled = null) {
-  if (symmetryIsOn() && zoneLimitsReceived !== zoneLimitsGeneration) {
+  if (symmetryIsOn() && !zoneLimitsFresh()) {  // 標了舊的、新的還沒送出去也等（agy N6）
     const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
-    await settledZoneLimits();
+    const verdict = await settledZoneLimits();
     if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared) return;
+    // 等到頂還沒收下最新的判決（Astra M9）：不拿舊的配對選，照講。
+    if (verdict?.late) { zoneNote("左右對稱的配對還沒確認好，這次沒有選；等一下再點一次", "notice"); return; }
   }
   const partners = symmetryIsOn() ? zoneLimits?.symmetry?.partners : null;
   const partner = id => partners?.[id.replace("/", "@")]?.replace("@", "/");
@@ -680,8 +700,10 @@ async function pickWholeFace(wall) {
   const moved = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared;
   for (let round = 0; !zoneLimitsFresh(); round++) {
     if (round >= WHOLE_FACE_WAIT_ROUNDS) return;
-    await settledZoneLimits();
+    const verdict = await settledZoneLimits();
     if (moved() || !view?.faces?.[wall]) return;
+    // 等到頂還沒收下最新的判決（Astra M9）：一次就停，不再一輪一輪等下去；照講哪一步沒做完。
+    if (verdict?.late) { zoneNote("限制檢查還沒回來，這次沒有選整面；等一下再按一次", "notice"); return; }
     if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
   }
   // 等過了就再核一次：等的那一下頁面關了、又切了一刀、按了取消，就不選。
@@ -745,15 +767,18 @@ function cutFace(wall) {
   done.focus({preventScroll: true});
 }
 
-function restoreElevation() {
+// switched：切區中換了方案才收（renderZoneOverview）：那一刀是上一份的，不把新開的這一份標成沒存（agy N3）。
+// 收的途中重畫立面圖會繞回 renderZoneOverview：先記「正在收」，那一次照舊不重畫，收完才照新的這一份畫。
+function restoreElevation(switched = false) {
   const {map, home, title, done, revision} = cutting;
+  cutting.closing = true;
   if (window.elevationDrawing()) renderElevation();  // 中途離開：撤掉指標監聽，放開不會送出
   const panel = $("elevation-panel");
   panel.replaceWith(map);
   home.replaceWith(panel);
   $("elevation-wall-line").append($("elevation-clear-slot"));
   title.remove(); done.remove();
-  if (revision !== editRevision) markUnsaved();
+  if (!switched && revision !== editRevision) markUnsaved();
   renderElevation();
   cutting = null;
 }
@@ -1343,8 +1368,9 @@ async function applyDraft() {
     const changed = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || shape() !== before;
     for (let round = 0; !zoneLimitsFresh(); round++) {
       if (round >= PAIRING_WAIT_ROUNDS) { zoneNote("左右對稱的配對還沒確認好，這次沒有套用；等一下再按一次", "notice"); return false; }
-      await settledZoneLimits();
+      const verdict = await settledZoneLimits();
       if (changed()) return false;
+      if (verdict?.late) { zoneNote("左右對稱的配對還沒確認好，這次沒有套用；等一下再按一次", "notice"); return false; }  // Astra M9
       if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
     }
     if (changed()) return false;
@@ -2259,7 +2285,8 @@ function openMaterialBuilder() {
   const bar = el("div", "zv-drawer-head");
   const status = el("span", null, label); status.setAttribute("role", "status");
   const frame = el("iframe"); frame.title = "材料設計器"; frame.src = "/materials/designer?" + query;
-  let savedId = null, loading = false;
+  // refused：這一筆加不進來是材料本身的關係（種類、能貼哪一面），再讀一次材料庫也一樣；關抽屜時不再重讀、不掛「重試」（agy N5）。
+  let savedId = null, loading = false, refused = false;
   const stillHere = () => revision === draftRevision && generation === zoneDesignGeneration && selected.join(",") === ids && draft?.mode === mode;
   const refresh = async () => {
     if (loading || !stillHere()) return;
@@ -2276,11 +2303,11 @@ function openMaterialBuilder() {
       const entry = libraryEntry(savedId);
       if (!entry) throw new Error("材料庫沒有這一筆");
       if (mode === "search") {
-        if (!currentItems.every(item => fitsHere(savedId, item.wall)) || referenceOnly(savedId)) throw new Error("這筆材料不能加入所選區的候選");
+        if (!currentItems.every(item => fitsHere(savedId, item.wall)) || referenceOnly(savedId)) { refused = true; throw new Error("這筆材料不能加入所選區的候選"); }
         draft.query = "";
         candidateAction(currentItems, panelTicks(currentItems), savedId, "add");
       } else {
-        if (!assignableEntries().includes(entry)) throw new Error("這筆材料只能最佳化材料");
+        if (!assignableEntries().includes(entry)) { refused = true; throw new Error("這筆材料只能最佳化材料"); }
         draft.modeChanged = true; draft.materialChanged = true; draft.materialId = savedId; draft.query = ""; markDraftEdited();
         renderZoneOverview();
       }
@@ -2293,7 +2320,7 @@ function openMaterialBuilder() {
   };
   const closeDrawer = () => {
     if (loading || frame.contentWindow?.designerSaving?.()) return;
-    if (savedId) { dialog.close(); void refresh(); return; }
+    if (savedId) { dialog.close(); if (!refused) void refresh(); return; }
     if (!frame.contentWindow?.hasUnsavedDraft?.()) { dialog.close(); return; }
     bar.hidden = true; confirm.hidden = false; frame.inert = true; resume.focus();
   };
@@ -2367,7 +2394,8 @@ function panelCard() {
   const content = el("div", "zv-panel-body");
   if (items.length > 1 || (face.length > 1 && !isWhole)) {
     const each = fold("zone-panel-zones", isWhole ? "整面選區" : "選區明細");
-    if (face.length && !isWhole) each.append(button("zv-link", `改選${wallNames[walls[0]]}整面（${face.length} 區）`, "zone-panel-whole", () => pick(face)));
+    // 按下去跟牆圖上的「選整面」同一條路（Astra M6）：等限制檢查回來、認出設計器做的窗之後才算整面，不拿畫右欄那一刻的清單。
+    if (face.length && !isWhole) each.append(button("zv-link", `改選${wallNames[walls[0]]}整面（${face.length} 區）`, "zone-panel-whole", () => pickWholeFace(walls[0])));
     for (const item of items) {
       const chip = el("div", "zv-chip"); chip.dataset.zone = item.id;
       chip.append(zoneWhere(item), button("zv-link zv-x", "不選這區", `zone-panel-drop-${item.wall}-${item.key}`, () => toggleSelected(item.id)));
@@ -2846,7 +2874,7 @@ function resultBar(cannotApply) {
   }));
   // 按不下去時旁邊一句講為什麼（細節在上面那一行紅字）。
   const remaining = all.some(item => pending && draft.mode !== null && selected.includes(item.id) ? draft.mode === "search" : item.shown === "search");
-  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? "有超過限制的區要先改" : "";
+  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? limitsRedWhy() : "";
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
@@ -2860,7 +2888,7 @@ function noteLines() {
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [LIMITS_RED_WORDS] : [])];
+    ...(red ? [limitsRedWords()] : [])];
   if (blocked.length) {
     const line = el("div", "limit-red"); line.id = "zone-page-blocked";
     line.append(el("p", null, blocked.join("；")), ...[red ? limitsDetails(limitGroups()) : null].filter(Boolean));
@@ -2926,6 +2954,8 @@ function renderZoneOverview() {
   document.body.classList.toggle("zone-page-open", overviewOpen);
   // 整份文件也掛一個記號：底列黏在視窗下緣，瀏覽器自己把東西捲進畫面時要讓出底列那一段（zone_overview.css）。
   document.documentElement.classList.toggle("zone-page-open", overviewOpen);
+  // 切區中從頂列換了方案（打開別間、開新房間）：切區收掉，照新的這一份畫（agy N3：修前一直跳過重畫，外框、右欄、底列都留著上一份）。
+  if (overviewOpen && cutting && !cutting.closing && seenGeneration !== zoneDesignGeneration) restoreElevation(true);
   if (!overviewOpen || cutting) return;  // 切完才換掉選取快照與右欄草稿
   const scrolled = window.scrollY;
   const mapScroll = page.querySelector(".zv-mapwrap")?.scrollTop ?? 0;

@@ -1,0 +1,244 @@
+"""01「材質」分頁斜牆固定列（H7 第二段，#1446）：
+- 房型選「多角形」（即使六格全零）時固定列四面斜牆，沒挑顯示側牆底材＋「同側牆」；選「長方形」不列。
+- 側牆底材是實測表（斜牆不收實測）且沒挑 → 紅字「請選一個」。
+- 挑一個固定材料 → 存檔寫進全零 plan 的 corner_materials 與設計設定 picked_corners，重開頁仍顯示挑的。
+- 舊資料（沒有 picked_corners）再挑一角時保留方案原有的斜牆角；切回「長方形」清掉 plan 並將 picked_corners 設成 []。"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, Locator, Page, expect
+from pydantic import TypeAdapter
+
+from aosr.gui.material_editor import user_library_path
+from aosr.materials.library import LibraryEntry, dump_user_library
+from tests.engine._input_step import in_step, show_setup_tab
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
+
+Doc = dict[str, object]
+CORNER_NAMES = {
+    "front_left": "前左斜牆",
+    "front_right": "前右斜牆",
+    "back_left": "後左斜牆",
+    "back_right": "後右斜牆",
+}
+USER_WALL_ID = "slanted_wood_panel_test"
+USER_WALL_LABEL = "木板硬面（考卷自編）"
+USER_WALL_MATERIAL: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 12000.0}
+LEGACY_CORNER_MATERIAL: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 9500.0}
+
+
+def _row(page: Page, group: str) -> Locator:
+    return in_step(page, f'#initial-materials .initial-row[data-group="{group}"]')
+
+
+def _measured_table() -> Doc:
+    """考卷自編實測阻抗表（同 test_gui_plan_corners._measured_table）。"""
+    return {
+        "kind": "measured_impedance",
+        "points": [
+            {"frequency_hz": 100.0, "real_pa_s_m": 900.0, "imag_pa_s_m": -300.0},
+            {"frequency_hz": 1000.0, "real_pa_s_m": 700.0, "imag_pa_s_m": -100.0},
+        ],
+        "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.1}], "backing": "rigid"},
+        "source_and_conditions": "考卷用",
+        "fill_rule": "log_linear_table_base_assembly_outside_v1",
+    }
+
+
+def _write_user_wall(tmp_path: Path) -> None:
+    raw = [{
+        "id": USER_WALL_ID,
+        "label": USER_WALL_LABEL,
+        "provenance": "literature",
+        "source": "考卷自編",
+        "links": [],
+        "notes": [],
+        "kind": "fixed",
+        "material": USER_WALL_MATERIAL,
+    }]
+    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python(raw)
+    user_library_path(tmp_path).write_text(dump_user_library(entries), encoding="utf-8")
+
+
+def _zero_plan(corner_materials: dict[str, Doc]) -> Doc:
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    zero = {"along_end_m": 0.0, "along_side_m": 0.0}
+    return {
+        "front_wall": "x0",
+        "left": dict(side),
+        "right": dict(side),
+        "front_left": dict(zero),
+        "front_right": dict(zero),
+        "back_left": dict(zero),
+        "back_right": dict(zero),
+        "corner_materials": corner_materials,
+    }
+
+
+def test_polygon_zero_plan_lists_four_slanted_walls_and_box_hides_them(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(in_step(page, "#initial-materials .initial-row")).to_have_count(6)
+        for key in CORNER_NAMES:
+            expect(page.locator(f'#initial-materials .initial-row[data-group="{key}"]')).to_have_count(0)
+
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        assert page.evaluate("scheme.scene.plan ?? null") is None
+
+        expect(in_step(page, "#initial-materials .initial-row")).to_have_count(10)
+        for key, title in CORNER_NAMES.items():
+            item = _row(page, key)
+            expect(item).to_contain_text(title)
+            expect(item).to_contain_text("固定阻抗")
+            expect(item).to_contain_text("同側牆")
+
+        show_setup_tab(page, "room")
+        page.locator("#room-box").click()
+        expect(in_step(page, "#initial-materials .initial-row")).to_have_count(6)
+        for key in CORNER_NAMES:
+            expect(page.locator(f'#initial-materials .initial-row[data-group="{key}"]')).to_have_count(0)
+        _assert_quiet(watched)
+
+
+def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {
+        wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+        for wall, value in impedance.items()
+    }
+    # 左側牆分了區（一扇門＋實測補滿）、右側牆整面實測：斜牆沒挑都要紅字（斜牆不收實測）。
+    room = cast(Doc, scene["room_m"])
+    length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door = cast(Doc, library.fixed_surface(door_entry).model_dump(mode="json"))
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [0.0, 1.0], "v_m": [0.0, 2.0], "material": door},
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, length], "v_m": [0.0, height], "material": _measured_table()},
+        {"area": "rectangle", "id": "auto2", "u_m": [0.0, 1.0], "v_m": [2.0, height], "material": _measured_table()},
+    ]
+    zones["yL"] = [{"area": "whole_wall", "material": _measured_table()}]
+    scene["surface_zones_by_wall"] = zones
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+
+        for key in ("front_left", "back_left"):
+            item = _row(page, key)
+            expect(item).to_contain_text("請選一個")
+            expect(item).not_to_contain_text("同側牆")
+            color = cast(str, item.locator(".initial-now").evaluate("node => getComputedStyle(node).color"))
+            red, green, blue = (int(part) for part in re.findall(r"\d+", color)[:3])
+            assert red > green and red > blue, (key, color)
+
+        for key in ("front_right", "back_right"):
+            expect(_row(page, key)).to_contain_text("請選一個")
+        _assert_quiet(watched)
+
+
+def test_picking_front_left_saves_plan_and_picked_corners_and_clears_on_box(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    _write(tmp_path, _room(ROOM))
+    _write_user_wall(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+
+        front_left = _row(page, "front_left")
+        front_left.click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text=USER_WALL_LABEL).click()
+        expect(front_left).to_contain_text(USER_WALL_LABEL)
+        expect(front_left).not_to_contain_text("同側牆")
+        expect(_row(page, "front_right")).to_contain_text("同側牆")
+
+        _save(page)
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        plan = cast(Doc, cast(Doc, stored["scene"])["plan"])
+        corners = cast(dict[str, Doc], plan["corner_materials"])
+        assert corners["front_left"] == {"material": USER_WALL_MATERIAL}
+        design = cast(Doc, json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        assert design["picked_corners"] == ["front_left"]
+
+        page.reload(wait_until="networkidle")
+        _opened(page, ROOM)
+        expect(_row(page, "front_left")).to_contain_text(USER_WALL_LABEL)
+        expect(_row(page, "front_left")).not_to_contain_text("同側牆")
+        expect(_row(page, "front_right")).to_contain_text("同側牆")
+
+        show_setup_tab(page, "room")
+        page.locator("#room-box").click()
+        _save(page)
+        stored_box = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        assert "plan" not in cast(Doc, stored_box["scene"])
+        design_path = tmp_path / "designs" / f"{ROOM}.json"
+        if design_path.exists():
+            design_box = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
+            assert design_box["picked_corners"] == []
+        _assert_quiet(watched)
+
+
+def test_picking_a_corner_on_legacy_scheme_preserves_existing_corner_materials(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    document = _room(ROOM)
+    cast(Doc, document["scene"])["plan"] = _zero_plan({"back_left": {"material": LEGACY_CORNER_MATERIAL}})
+    _write(tmp_path, document)
+    _write_user_wall(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(_row(page, "back_left")).to_contain_text("固定阻抗 9,500")
+        expect(_row(page, "back_left")).not_to_contain_text("同側牆")
+        expect(_row(page, "front_left")).to_contain_text("同側牆")
+
+        _row(page, "front_left").click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text=USER_WALL_LABEL).click()
+        expect(_row(page, "front_left")).to_contain_text(USER_WALL_LABEL)
+
+        _save(page)
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
+        assert corners["back_left"] == {"material": LEGACY_CORNER_MATERIAL}
+        assert corners["front_left"] == {"material": USER_WALL_MATERIAL}
+        design = cast(Doc, json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        assert set(cast(list[str], design["picked_corners"])) == {"back_left", "front_left"}
+        _assert_quiet(watched)
+
+
+def test_rectangular_scheme_without_design_saves_without_creating_picked_corners(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """H7 第五輪紅考卷 3：長方形、沒有設計設定檔的方案存檔後，還是沒有設計設定檔（或檔裡沒有 picked_corners）。"""
+    _write(tmp_path, _room(ROOM))
+    design_path = tmp_path / "designs" / f"{ROOM}.json"
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _save(page)
+        if design_path.exists():
+            saved_design = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
+            assert "picked_corners" not in saved_design
+        _assert_quiet(watched)

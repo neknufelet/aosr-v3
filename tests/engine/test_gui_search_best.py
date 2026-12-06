@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 from dataclasses import asdict
-from typing import Literal
+from typing import Literal, cast
 
 import pytest
 
@@ -16,7 +16,7 @@ from aosr.reporting.display import level_db
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from tests.engine._gui_best_cases import best_result, best_store
+from tests.engine._gui_best_cases import best_result, best_store, search_origin
 from tests.engine.test_gui_search_view import _snapshot
 
 
@@ -141,6 +141,7 @@ def test_thresholds_and_window_use_search_snapshot(tmp_path: Path, best_result: 
 def test_broken_chart_part_keeps_other_charts(tmp_path: Path, best_result: SchemeResult, part: str) -> None:
     store = best_store(tmp_path, best_result)
     document = best_result.model_dump(mode="json")
+    document["origin"] = search_origin(store.search_id, 0).model_dump(mode="json")  # 樣本要是這場搜尋的候選（審查 4a 05）
     document[part] = [] if part == "pairs" else {}
     store.candidate_path(0).write_text(json.dumps(document))
     view = _best(store.path)
@@ -242,7 +243,7 @@ def test_search_default_tracks_new_winner_and_axis(tmp_path: Path, best_result: 
     assert first.best_default == "search"
     row = ledger.read_for(store).rows[0].model_copy(update={"trial_number": 3, "score": 0.1, "result_file": candidate_name(3)})
     ledger.Ledger.open(store.ledger_path).append(row)
-    save_result(best_result, store.candidate_path(3))
+    save_result(best_result.model_copy(update={"origin": search_origin(store.search_id, 3)}), store.candidate_path(3))
     store.status_path.write_text(SearchStatus(state="budget_exhausted", best_trial=3, best_score=0.1).model_dump_json())
     second = build_search_view(store.path, server_physics="測試", server_program="測試")
     assert second.best_versions["search"].candidate == "3"
@@ -308,3 +309,105 @@ def test_search_48_best_view_has_axis_label(tmp_path: Path, best_result: SchemeR
     frequency = view["frequency"]
     assert isinstance(frequency, dict) and not frequency["error"]
     assert frequency["axis_text"] == LOW_FREQUENCY_AXES[axis.value]
+
+
+_CHARTS = ("frequency", "rfz", "plan")
+
+
+def _errors(view: dict[str, object]) -> list[str]:
+    charts = [view[key] for key in _CHARTS]
+    assert all(isinstance(chart, dict) for chart in charts)
+    return [str(cast(dict[str, object], chart)["error"]) for chart in charts]
+
+
+@pytest.mark.parametrize(("other_search", "trial"), [(False, 8), (True, 0)])
+def test_best_refuses_a_file_that_is_not_the_ledger_trial(tmp_path: Path, best_result: SchemeResult,
+                                                          other_search: bool, trial: int) -> None:
+    """審查 4a 05：搜尋帳選中試算 0，那個檔名底下放的卻是試算 8（或另一場搜尋的試算 0）的結果（還原時放錯）：
+    三張圖都不畫，講帳本指的跟檔裡寫的各是哪一份；換回真的試算 0 就照畫。"""
+    from aosr.reporting.result import ResultOrigin, save_result
+    store = best_store(tmp_path, best_result)
+    search_id = "f" * 32 if other_search else store.search_id
+    wrong = best_result.model_copy(update={"origin": ResultOrigin(kind="search_candidate", search_id=search_id,
+                                                                    trial_number=trial)})
+    save_result(wrong, store.candidate_path(0))
+    view = _best(store.path)
+    errors = _errors(view)
+    assert all(error.startswith("讀不到：") and "試算 0" in error for error in errors), errors
+    assert all(("另一場搜尋" in error) if other_search else ("試算 8" in error) for error in errors), errors
+    assert all(set(cast(dict[str, object], view[key])) == {"error"} for key in _CHARTS)
+    right = best_result.model_copy(update={"origin": ResultOrigin(kind="search_candidate", search_id=store.search_id,
+                                                                    trial_number=0)})
+    save_result(right, store.candidate_path(0))
+    assert _errors(_best(store.path)) == ["", "", ""]
+
+
+def test_best_refuses_a_plain_run_result_in_the_ledger_trial(tmp_path: Path, best_result: SchemeResult) -> None:
+    """審查 4a 05 補：帳本選中試算 0，那個檔名底下放的卻是另一個方案的一般計算結果（出處種類是一般執行 run）：
+    它不是這場搜尋算出來的候選，三張圖都不畫、白話講清楚；換回這場搜尋的試算 0 就照畫。"""
+    from aosr.reporting.result import ResultOrigin, save_result
+    store = best_store(tmp_path, best_result)
+    other = best_result.model_copy(update={"scheme": best_result.scheme.model_copy(update={"scheme_id": "other-room"}),
+                                           "origin": ResultOrigin(kind="run")})
+    save_result(other, store.candidate_path(0))
+    view = _best(store.path)
+    errors = _errors(view)
+    assert all(error.startswith("讀不到：") and "不是這場搜尋的候選" in error for error in errors), errors
+    assert all(set(cast(dict[str, object], view[key])) == {"error"} for key in _CHARTS)
+    right = best_result.model_copy(update={"origin": ResultOrigin(kind="search_candidate", search_id=store.search_id,
+                                                                  trial_number=0)})
+    save_result(right, store.candidate_path(0))
+    assert _errors(_best(store.path)) == ["", "", ""]
+
+
+def test_temporary_read_error_is_not_kept_for_that_version(tmp_path: Path, best_result: SchemeResult,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 4a 08：檔案沒變、第一次讀剛好碰到暫時的讀檔錯誤：伺服器不把錯誤記成這一版的固定結果，回覆標明可以再問；
+    下一次同一版就重讀、照畫。"""
+    from aosr.gui.search_view import _document
+    store = best_store(tmp_path, best_result)
+    path = store.candidate_path(0)
+    reads: list[Path] = []
+
+    def flaky(target: Path) -> dict[str, object]:
+        reads.append(target)
+        if len(reads) == 1:
+            raise OSError("temporary")
+        return _document(target)
+
+    monkeypatch.setattr("aosr.gui.search_best._document", flaky)
+    cache = BestCache()
+    first = _best(store.path, cache=cache)
+    assert all("temporary" in error for error in _errors(first))
+    assert first.get("retry") is True
+    second = _best(store.path, cache=cache)
+    assert second["version"] == first["version"]
+    assert _errors(second) == ["", "", ""] and "retry" not in second
+    assert reads == [path, path]
+
+
+def test_same_size_same_mtime_replacement_is_read_again(tmp_path: Path, best_result: SchemeResult) -> None:
+    """審查 4a 09：同一個檔名換成另一份同大小的檔、修改時間也照原樣還原（保留時間戳的還原）：
+    伺服器快取要讀到新的那一份，給瀏覽器的版本也要變，瀏覽器才會重抓。"""
+    import os
+    import re
+    store = best_store(tmp_path, best_result)
+    path = store.candidate_path(0)
+    cache = BestCache()
+    before = build_search_view(store.path, server_physics="測試", server_program="測試").best_versions["search"].version
+    first = cache.read(path)
+    old = path.stat()
+    engine = str(first["engine_commit"])
+    flipped = ("x" if engine[0] != "x" else "y") + engine[1:]
+    text = path.read_text(encoding="utf-8")
+    swapped = re.sub(r'("engine_commit":\s*")[^"]*"', lambda match: f'{match.group(1)}{flipped}"', text, count=1)
+    assert swapped != text and len(swapped.encode("utf-8")) == len(text.encode("utf-8"))
+    replacement = path.with_name("replacement.json")
+    replacement.write_text(swapped, encoding="utf-8")
+    replacement.replace(path)
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    now = path.stat()
+    assert (now.st_mtime_ns, now.st_size) == (old.st_mtime_ns, old.st_size)
+    assert cache.read(path)["engine_commit"] == flipped
+    after = build_search_view(store.path, server_physics="測試", server_program="測試").best_versions["search"].version
+    assert after != before

@@ -16,8 +16,8 @@ from aosr.physics import report_io
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
-from aosr.reporting.scheme import (ListenerPlacement, RoomPlan, Scheme, expected_pairs, pair_input_document,
-                                   plan_limits)
+from aosr.reporting.scheme import (ListenerPlacement, RoomPlan, Scheme, effective_plan, expected_pairs,
+                                   pair_input_document, plan_limits)
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,7 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
     算長方形，在這裡擋下，不讓它們把外框當成房間算出一個看起來正常的數字。
     """
     scheme = validated_scheme(document)
-    if scheme.scene.plan is not None:
+    if effective_plan(scheme.scene.plan, scheme.scene.room_m) is not None:
         if not allow_plan:
             raise SchemeValidationError((SchemeProblem(
                 "scene.plan", "非長方形房間目前只接第一階段的低頻有限元素，這一路還只會算長方形"),))
@@ -170,7 +170,7 @@ def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, di
     """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路
     （家具與天雲要整件在平面裡，見 :func:`~aosr.reporting.furniture_layout.furniture_boxes`；牆面分區在方案那一層就擋了）。"""
     scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
-    if scheme.scene.plan is not None:
+    if effective_plan(scheme.scene.plan, scheme.scene.room_m) is not None:
         check_clear_of_shell(scheme)
     return scheme, documents
 

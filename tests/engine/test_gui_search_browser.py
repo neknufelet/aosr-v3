@@ -11,6 +11,7 @@ from playwright.sync_api import Browser, Route
 from aosr.search.run import RefineStatus, SearchStatus
 from aosr.search.modal_record import ModalSummary, role_inputs, write_summary
 from aosr.search.outer_status import snapshot_of
+from tests.engine._gui_best_cases import search_origin
 from tests.engine._search_modal_cases import prepared
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._search_run_cases import FakeCompute, make_store, run
@@ -113,7 +114,10 @@ def test_furniture_notes_stay_in_existing_search_blocks_and_screenshot(tmp_path:
     placement = layout.place(store.project, store.settings.layout, params)
     scheme = layout.to_scheme(store.project, placement, f"{store.search_id}-trial-{status.best_trial:06d}")
     # 完整管線與真正家具幾何，沿用既有 FEM 控制組替身；截圖不留半份結果的讀取錯。
-    save_result(_run_control(Scheme.model_validate(scheme.model_dump())), store.candidate_path(status.best_trial))
+    computed = _run_control(Scheme.model_validate(scheme.model_dump()))
+    # 候選檔要帶這場搜尋的出處（審查 4a 05）：照產品寫候選檔的那條路帶，種類不自己刻。
+    save_result(computed.model_copy(update={"origin": search_origin(store.search_id, status.best_trial)}),
+                store.candidate_path(status.best_trial))
     with _serve(tmp_path) as base, _open(browser, f"{base}/searches/{store.search_id}", viewport_width=1440) as watched:
         page = watched.page
         page.locator("#search-best").wait_for()

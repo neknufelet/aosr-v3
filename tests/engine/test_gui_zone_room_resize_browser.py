@@ -215,6 +215,13 @@ def test_return_from_result_opens_saved_input(tmp_path: Path, browser: Browser, 
     _save(tmp_path, result)
     with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
         expect(watched.page.locator("#page-title")).to_contain_text(name)
+        # 照協調方選 B：存的 wall-1 本來就不是算這份結果的那一版（考的就是回 01 開的是存的那一份），所以第一下先看到
+        # 「已經不是算這份結果的那一版」那一句、留在這一頁；再按一次才回 01（_returned 照原樣核全部斷言）。
+        here = watched.page.url
+        watched.page.locator("#back-to-input").click()
+        expect(watched.page.locator("#back-note")).to_be_visible()
+        expect(watched.page.locator("#back-note")).to_contain_text(name)
+        assert watched.page.url == here
         _returned(watched.page, name)
 
 
