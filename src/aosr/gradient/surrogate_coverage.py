@@ -295,7 +295,8 @@ def _linked_mass_ok(material: Mapping[str, object], template: Mapping[str, objec
             continue
         mass, thickness = layers[index].get(LINKED_MASS_FIELD), layers[index].get(DEPTH_FIELD)
         wanted_mass, wanted_thickness = template_layers[index].get(LINKED_MASS_FIELD), template_layers[index].get(DEPTH_FIELD)
-        if not all(isinstance(value, (int, float)) for value in (mass, thickness, wanted_mass, wanted_thickness)):
+        if not (isinstance(mass, (int, float)) and isinstance(thickness, (int, float))
+                and isinstance(wanted_mass, (int, float)) and isinstance(wanted_thickness, (int, float))):
             if mass != wanted_mass:
                 return False
             continue
