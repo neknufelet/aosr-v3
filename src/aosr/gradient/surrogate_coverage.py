@@ -591,6 +591,10 @@ def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], material
         head = f"{zone}現在貼的 {shown.get(family.id, family.id)}構造（選到不貼會保留它）："
         if seen is None:
             problems.append(head + "替身沒訓練過這種材料")
+        elif (seen.template_preset, seen.template_sha256) != (family.template_preset,
+                                                              template_sha256(table[family.template_preset])):
+            # 同一種材料換過內容（流阻之類）：認家族用的是現在的樣板，訓練盒是訓練時記的，兩邊的內容要一樣才算訓練過。
+            problems.append(head + "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本")
         elif parts := _kept_box_words(layers, seen, materials.settings.export.min_cavity_m):
             problems.append(head + "；".join(parts))
     return problems

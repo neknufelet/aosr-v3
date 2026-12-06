@@ -332,8 +332,8 @@ def test_a_kept_family_whose_template_changed_under_the_same_id_needs_a_rebuild(
     path.write_text(json.dumps(document), encoding="utf-8")
     kept = {RIGHT: _kept_from(new, TEMPLATE_48K)}
     assert kept_problems(path, kept, SearchMaterials(SEARCH, new, ()), names={RIGHT: RIGHT_WORDS}) == [
-        f"{RIGHT_WORDS}現在貼的 48K 玻璃棉構造（選到不貼會保留它）：材料內容跟替身訓練時不同（同一種材料換過內容），"
-        "替身沒在這一區訓練過這個版本"]
+        f"{RIGHT_WORDS}現在貼的 48K 玻璃棉（可調厚度與空腔）構造（選到不貼會保留它）："
+        "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本"]
 
 
 def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
