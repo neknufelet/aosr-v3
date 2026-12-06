@@ -1054,6 +1054,19 @@ def test_a_floor_only_construction_cannot_be_a_candidate_on_a_wall() -> None:
     assert "前牆" in str(error.value) and "地板專用板" in str(error.value), str(error.value)
 
 
+def test_a_floor_zone_without_a_list_does_not_start_from_a_wall_only_wool() -> None:
+    """5b 5-06 的另一半：地板區沒寫准用清單時，起點不准挑只准四牆與天花的玻璃棉（48K 玻璃棉＋空腔那一筆），或直接拒收。"""
+    from aosr.gui.gradient_plan import zone_of
+    document = room109_document()
+    design = _design(zones={"floor": {"whole_wall": {"mode": "search"}}})
+    try:
+        plan = plan_search(_scheme(document), design, GradientRequest(), SETTINGS, pair=False)
+    except PlanRefused:
+        return
+    index = next(i for i, surface in enumerate(plan.surfaces) if zone_of(surface) == ("floor", "whole_wall"))
+    assert plan.presets[index] != "glass_wool_48k_50mm_gap50", plan.presets
+
+
 def _sample_document() -> Doc:
     from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
     return cast(Doc, deepcopy(ZONE_NAMING_SCHEME))

@@ -102,6 +102,37 @@ def test_an_original_file_whose_inner_name_differs_is_not_used_as_the_original()
     assert isinstance(same, OriginalWalls) and same.scheme_id == "room109"
 
 
+def test_an_original_room_with_a_different_plan_is_not_the_same_wall() -> None:
+    """逐塊審主線第五步 agy 5B-09：跟原方案比對只核外框尺寸、不核平面（推牆、切角）。原方案是長方形、設計同外框但左後角切掉
+    一塊：切掉那一截上的那一區修前照樣被判成「跟原牆一樣」；修後要判 unknown（看不出跟原牆一不一樣）並說平面不同。
+    從呼叫端 `zone_limits` 進（`different_from_original` 的簽名拿不到設計的平面）。"""
+    from copy import deepcopy
+
+    from aosr.gui.zone_construction import comparison_walls
+    from aosr.gui.gradient_plan import library_depth_targets
+    from aosr.gui.zone_limits import zone_limits
+    from tests.engine._surface_zone_cases import zone_document
+    from tests.engine.test_gui_zone_limits import SETTINGS, _ENTRY, _design, _lines, _scheme, _zones
+    from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+
+    good = {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}
+    entry = construction("rigid", id="test_panel", label="試作面板")
+    material = {"kind": "assembly", "layers": entry["layers"], "backing": "rigid"}
+    original = zone_document() | {"scheme_id": "before"}
+    _zones(original)["y0"] = [{"area": "whole_wall", "material": material}]
+    draft = deepcopy(original) | {"scheme_id": "room109"}
+    _zones(draft)["y0"] = [{"area": "rectangle", "id": "out", "u_m": [5.3, 6.0], "v_m": [0.0, 3.0], "material": material},
+                           {"area": "rectangle", "id": "in", "u_m": [0.0, 5.3], "v_m": [0.0, 3.0], "material": material}]
+    scheme = _with_plan(_scheme(draft), _plan(back_left=BACK_CUT, corner_materials={"back_left": {"material": good}}))
+    design = _design(zones={"y0": {"out": {"mode": "fixed"}}}, original_scheme_id="before")
+    targets = library_depth_targets(SETTINGS, [_ENTRY.validate_python(entry)],
+                                    read_original=lambda name: comparison_walls(_scheme(original)))
+    page = zone_limits(scheme.model_dump(mode="json"), design.model_dump(mode="json"), depth_targets=lambda: targets)
+    assert page["picked_constructions"]["y0"]["out"]["state"] == "unknown", page["picked_constructions"]
+    lines = _lines(page, "y0", "out")
+    assert lines and any("平面" in line["text"] for line in lines), lines
+
+
 def test_a_construction_that_differs_only_in_the_flow_source_note_is_the_same_build() -> None:
     """逐塊審主線第五步 agy 5B-08：裸構造只差流阻出處註記（只記帳、不進計算）。修前認材料庫那一筆、比原牆都整份 ==，
     原牆註明「實測」、材料庫同一套沒註明，就認不出是同一筆、判成換過（分區頁的 zone_modes 早就略過這一格）。"""
