@@ -547,7 +547,12 @@ function build() {
   });
   byId("fact-room").after(box);
 }
-function setPlanShape(on, preview = true) {
+function ensurePickedCorners(priorCorners) {
+  if (typeof designForEdit !== "function" || (typeof zoneDesignBroken !== "undefined" && zoneDesignBroken)) return;
+  const design = designForEdit();
+  if (!Array.isArray(design.picked_corners)) design.picked_corners = priorCorners;
+}
+function setPlanShape(on, preview = true, priorCorners = null) {
   cancelPreview(false);
   previewActive = false;
   previewSpec = null;
@@ -555,6 +560,9 @@ function setPlanShape(on, preview = true) {
   byId("plan-shape").hidden = !on;
   if (!on) { focusedKey = null; focusedEnd = null; drawFocus(); }
   if (typeof scheme === "undefined" || !scheme) return;
+  const legacyCorners = Array.isArray(priorCorners)
+    ? priorCorners
+    : Object.keys(scheme.scene.plan?.corner_materials ?? {});
   const refused = !on && asymmetric();
   rectangleRefused = refused;
   if (refused) on = true;  // 不對稱平面不能由這裡刪；保留房型、方案與六格，只講怎麼改。
@@ -569,11 +577,9 @@ function setPlanShape(on, preview = true) {
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
-  if (on && typeof designForEdit === "function" && (typeof zoneDesignBroken === "undefined" || !zoneDesignBroken)) {
-    const design = designForEdit();
-    if (!Array.isArray(design.picked_corners))
-      design.picked_corners = Object.keys(scheme.scene.plan?.corner_materials ?? {});
-  } else if (!on && typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
+  if (on) {
+    ensurePickedCorners(legacyCorners);
+  } else if (typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
     if (!Array.isArray(zoneDesign.picked_corners) || zoneDesign.picked_corners.length) changedShape = true;
     zoneDesign.picked_corners = [];
   }
@@ -590,9 +596,10 @@ function fill(plan) {
   previewActive = false;
   previewSpec = null;
   write({});
+  const priorCorners = Object.keys(scheme?.scene?.plan?.corner_materials ?? {});
   if (plan) scheme.scene.plan = structuredClone(plan);
   else delete scheme.scene.plan;
-  setPlanShape(Boolean(plan), false);
+  setPlanShape(Boolean(plan), false, priorCorners);
   showPlan();
 }
 // 全零不送 plan 時伺服器只畫長方形底框；畫面上仍是一般房間外框，但不為了這個顯示把空 plan 寫進方案。
@@ -628,11 +635,7 @@ function sync(event) {
     base = null;
     focusedKey = null;
     focusedEnd = null;
-    if (selected && typeof designForEdit === "function" && (typeof zoneDesignBroken === "undefined" || !zoneDesignBroken)) {
-      const design = designForEdit();
-      if (!Array.isArray(design.picked_corners))
-        design.picked_corners = Object.keys(plan?.corner_materials ?? {});
-    }
+    if (selected) ensurePickedCorners(Object.keys(plan?.corner_materials ?? {}));
   }
   if (event?.target?.id === "plan-xy" && event.detail?.unit) lastUnit = event.detail.unit;
   // /api/plan 已照真實牆段補好或清掉斜牆材質；寫回同一份方案，表單、預覽與之後存檔才一致。
@@ -646,6 +649,7 @@ function sync(event) {
     previewSpec = null;
   }
   if (plan && fresh && Object.hasOwn(drawn, "corner_materials")) {
+    ensurePickedCorners(Object.keys(plan.corner_materials ?? {}));
     if (drawn.corner_materials && Object.keys(drawn.corner_materials).length)
       plan.corner_materials = structuredClone(drawn.corner_materials);
     else delete plan.corner_materials;

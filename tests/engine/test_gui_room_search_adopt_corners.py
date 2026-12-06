@@ -14,15 +14,18 @@ from pydantic import TypeAdapter
 
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_editor import user_library_path
-from aosr.gui.room_search import adopt_room, stage_one_snapshot
+from aosr.gui.room_search import RoomSearchRefused, adopt_room, stage_one_snapshot
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials import library
+from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, dump_user_library
+from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
-from tests.engine._input_page_steps import no_autosave
+from tests.engine._input_page_steps import no_autosave, press_save, wait_settled
 from tests.engine._input_step import in_step
-from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_archive import _bundle
+from tests.engine.test_gui_browser import _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_room_section_browser import _opened
 from tests.engine.test_gui_room_search import _zoned_user_scheme
 from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate, _setup_real_adopt_app
@@ -87,7 +90,7 @@ def _with_ear_height(scheme: Scheme, ear_height_m: float) -> Scheme:
 
 def _seed_finished_search(
     data_dir: Path, work_dir: Path, monkeypatch: pytest.MonkeyPatch,
-    user: Scheme, candidate: Scheme, design: DesignSettings,
+    user: Scheme, candidate: Scheme, design: DesignSettings | None = None,
 ) -> tuple[str, int]:
     """把真實 SearchStore 細算結果與方案、設計檔放進 data_dir（給真瀏覽器測試用）。"""
     from aosr.config.frequency_axis import LowFrequencyAxis
@@ -100,8 +103,9 @@ def _seed_finished_search(
     candidate = _with_ear_height(candidate, ear_h)
     (data_dir / "schemes").mkdir(parents=True, exist_ok=True)
     (data_dir / "schemes" / f"{user.scheme_id}.json").write_text(user.model_dump_json(), encoding="utf-8")
-    (data_dir / "designs").mkdir(parents=True, exist_ok=True)
-    write_design(data_dir, design, user)
+    if design is not None:
+        (data_dir / "designs").mkdir(parents=True, exist_ok=True)
+        write_design(data_dir, design, user)
 
     refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
     trial = int(refine_raw["results"][0]["trial_number"])
@@ -193,7 +197,10 @@ def test_adopt_refuses_unsaved_corner_pick_and_leaves_scheme_untouched(
 def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """H7 第五輪紅考卷 6：原房切了前角、沒挑任何角（picked_corners=[]），採用沒切角的候選 → 存下的方案沒有平面（不帶自動補的那一筆）。"""
+    """H7 第五／六輪：原房切了前角、沒挑任何角（picked_corners=[]），採用沒切角的候選 → 保留全零平面但不帶自動補的斜牆材料；
+    原房本來沒有平面（長方形）時才存成沒有平面。"""
+    from aosr.gui.plan_corners import plan_has_shape
+
     user = _front_cut_user_4000("adopt-uncut-empty-picks")
     design = DesignSettings(scheme_id=user.scheme_id, picked_corners=())
     snap = stage_one_snapshot(user, library=builtin_entries(), settings=design)
@@ -205,7 +212,9 @@ def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
     candidate = Scheme.model_validate(moved.model_dump(mode="json"))
 
     adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
-    assert adopted.scene.plan is None
+    assert adopted.scene.plan is not None
+    assert not plan_has_shape(adopted.scene.plan, adopted.scene.room_m)
+    assert adopted.scene.plan.corner_materials is None
 
     client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
     reply = client.post(
@@ -213,4 +222,164 @@ def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
         json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
     )
     assert reply.status_code == 200, reply.text
-    assert reply.json()["plan"] is None
+    reply_plan = cast(Doc, reply.json()["plan"])
+    assert reply_plan is not None and "corner_materials" not in reply_plan
+
+    box_doc = copy.deepcopy(user.model_dump(mode="json"))
+    cast(Doc, box_doc["scene"]).pop("plan", None)
+    box_user = Scheme.model_validate(box_doc)
+    assert adopt_room(box_user, candidate, library=builtin_entries(), settings=design).scene.plan is None
+
+
+def _whole_wall_scattering_pair(
+    scheme_id: str,
+    corner_scattering: Doc | None,
+) -> tuple[Scheme, Scheme, DesignSettings]:
+    """建 sol 散射例子的方案與候選：左側牆整面 4000＋材料散射 0.4、場景左牆散射 0.2，切前角 0.8 m。"""
+    doc = cast(Doc, _zoned_user_scheme(with_plan=False).model_dump(mode="json"))
+    doc["scheme_id"] = scheme_id
+    scene = cast(Doc, doc["scene"])
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    for wall in ("floor", "ceiling", "x0", "xL", "yL"):
+        zones[wall] = [{"area": "whole_wall", "material": dict(SIDE_4000)}]
+    zones["y0"] = [{
+        "area": "whole_wall",
+        "material": dict(SIDE_4000),
+        "scattering": {"value": 0.4, "source": "考卷左牆材料散射"},
+    }]
+    scene["scattering_by_wall"] = {"y0": 0.2}
+    zero = {"along_end_m": 0.0, "along_side_m": 0.0}
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    cut = {"along_end_m": 0.8, "along_side_m": 0.8}
+    corner_entry: Doc = {"material": dict(SIDE_4000)}
+    if corner_scattering is not None:
+        corner_entry["scattering"] = corner_scattering
+    scene["plan"] = {
+        "front_wall": "x0", "left": dict(side), "right": dict(side),
+        "front_left": dict(cut), "front_right": dict(cut),
+        "back_left": dict(zero), "back_right": dict(zero),
+        "corner_materials": {"front_left": corner_entry},
+    }
+    user = Scheme.model_validate(doc)
+    cand_doc = copy.deepcopy(doc)
+    cast(Doc, cast(Doc, cand_doc["scene"])["plan"]).pop("corner_materials", None)
+    candidate = stage_one_snapshot(Scheme.model_validate(cand_doc), library=builtin_entries())
+    design = DesignSettings(scheme_id=scheme_id, picked_corners=("front_left",))
+    return user, candidate, design
+
+
+def test_adopt_cut_candidate_on_legacy_box_in_new_tab_keeps_autofill_unpicked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser,
+) -> None:
+    """H7 第六輪紅考卷 1：舊長方形方案（無平面、無 picked_corners）在新分頁直接採用前角切 0.8 m 候選，
+    伺服器自動補前左 4000；採用後設計設定 picked_corners 必須是 []，側牆改 6000 再存 → 前左變 6000。"""
+    base_cut = _front_cut_user_4000("adopt-legacy-box-new-tab")
+    rect_doc = copy.deepcopy(base_cut.model_dump(mode="json"))
+    cast(Doc, rect_doc["scene"]).pop("plan", None)
+    user = Scheme.model_validate(rect_doc)
+    candidate = _cut_candidate(base_cut, front_side=0.8, back_side=0.0)
+    data_dir = tmp_path / "web"
+    _seed_finished_search(data_dir, tmp_path / "work", monkeypatch, user, candidate, design=None)
+
+    scheme_path = data_dir / "schemes" / f"{user.scheme_id}.json"
+    design_path = data_dir / "designs" / f"{user.scheme_id}.json"
+    assert not design_path.exists()
+
+    with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, user.scheme_id)
+        no_autosave(page)
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        with page.expect_request(lambda req: "/search-start?" in req.url):
+            page.locator("#to-step-02").click()
+        assert design_path.is_file()
+        saved_design = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
+        assert saved_design["picked_corners"] == []
+
+        page.goto(base, wait_until="domcontentloaded")
+        _opened(page, user.scheme_id)
+        no_autosave(page)
+        page.evaluate("""() => {
+          for (const zone of scheme.scene.surface_zones_by_wall.y0) {
+            if (zone.id?.startsWith('auto')) zone.material = {kind: 'constant_impedance', impedance_pa_s_m: 6000};
+          }
+          markStale();
+        }""")
+        press_save(page)
+        wait_settled(page)
+        stored = cast(Doc, json.loads(scheme_path.read_text(encoding="utf-8")))
+        corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
+        assert corners["front_left"]["material"] == {"kind": "constant_impedance", "impedance_pa_s_m": 6000.0}
+        assert watched.page_errors == []
+
+
+def test_adopt_accepts_picked_corner_without_scattering_when_effective_scattering_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """H7 第六輪紅考卷 2a：候選前左沿用整面左側牆 4000＋材料散射 0.4、場景左牆散射 0.2；
+    使用者手選同樣 4000、斜牆未填散射 → 引擎兩邊都用 0.4，採用必須成功。"""
+    user, candidate, design = _whole_wall_scattering_pair("adopt-scattering-match", corner_scattering=None)
+    adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["front_left"].material == ConstantImpedance(impedance_pa_s_m=4000.0)
+    assert adopted.scene.plan.corner_materials["front_left"].scattering is None
+
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    reply = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert reply.status_code == 200, reply.text
+
+
+def test_adopt_refuses_picked_corner_when_effective_scattering_differs() -> None:
+    """H7 第六輪紅考卷 2b（反例）：候選前左 4000＋0.4，手選 4000＋散射 0.1 → 實際散射真的不同，仍要白話拒絕。"""
+    user, candidate, design = _whole_wall_scattering_pair(
+        "adopt-scattering-mismatch",
+        corner_scattering={"value": 0.1, "source": "考卷手選散射"},
+    )
+    with pytest.raises(RoomSearchRefused) as caught:
+        adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert "前左斜牆" in str(caught.value)
+    assert "重新搜尋" in str(caught.value)
+
+
+def test_readopt_computed_zero_plan_scheme_succeeds_without_409(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser, result: SchemeResult,
+) -> None:
+    """H7 第六輪紅考卷 3：已算過的全零平面方案（picked_corners=[]）原樣再採用同尺寸同擺位全零候選，
+    必須保留全零平面、存檔不回 409、方案檔位元組不變。"""
+    zero = {"along_end_m": 0.0, "along_side_m": 0.0}
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    doc = copy.deepcopy(_front_cut_user_4000("computed-zero-plan").model_dump(mode="json"))
+    cast(Doc, doc["scene"])["plan"] = {
+        "front_wall": "x0", "left": dict(side), "right": dict(side),
+        "front_left": dict(zero), "front_right": dict(zero),
+        "back_left": dict(zero), "back_right": dict(zero),
+    }
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, picked_corners=())
+    candidate = stage_one_snapshot(user, library=builtin_entries(), settings=design)
+    assert candidate.scene.plan is not None and candidate.scene.plan.corner_materials is None
+
+    data_dir = tmp_path / "web"
+    _seed_finished_search(data_dir, tmp_path / "work", monkeypatch, user, candidate, design=design)
+    scheme_path = data_dir / "schemes" / f"{user.scheme_id}.json"
+    saved_user = Scheme.model_validate(json.loads(scheme_path.read_text(encoding="utf-8")))
+    _bundle(data_dir, result.model_copy(update={"scheme": saved_user}), "d" * 32)
+    before_bytes = scheme_path.read_bytes()
+
+    with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, user.scheme_id)
+        no_autosave(page)
+        page.wait_for_function("name => finishedNames.has(name)", arg=user.scheme_id)
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        with page.expect_response(
+            lambda res: res.request.method == "PUT" and res.url.endswith(f"/api/schemes/{user.scheme_id}"),
+        ) as put_info:
+            page.locator("#to-step-02").click()
+        assert put_info.value.status == 200, f"預期 200，實際 {put_info.value.status}：{put_info.value.text()}"
+        page.wait_for_url("**/search-start**")
+        assert scheme_path.read_bytes() == before_bytes
+        assert watched.page_errors == []

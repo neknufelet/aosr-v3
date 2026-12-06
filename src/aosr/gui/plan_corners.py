@@ -12,13 +12,14 @@ from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
-from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
+from aosr.materials.scattering import MaterialScattering, ScatteringBand
+from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
+from aosr.physics.report_surfaces import RectangleZone, WallScattering, WholeWallZone, wall_scattering
 from aosr.physics.zone_fill import is_fill_id
-from aosr.materials.scattering import MaterialScattering
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scene, Scheme
 from aosr.reporting.stage_one_walls import _base, pick_corner_message
 from aosr.reporting.validation import SchemeProblem
 
@@ -155,7 +156,7 @@ def plan_has_shape(plan: RoomPlan | None, room: Room) -> bool:
 
 def candidate_corner_surface(
     candidate: Scheme,
-    corner: str,
+    corner: CornerName,
     side: str,
 ) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
     """候選切到的斜牆在搜尋算分時實際用的材料：候選 corner_materials 有就取它，否則取候選那一側整面側牆。"""
@@ -167,6 +168,40 @@ def candidate_corner_surface(
         return side_zones[0].material, side_zones[0].scattering
     fixed = (candidate.scene.impedance_pa_s_per_m_by_wall or {}).get(side)
     return (fixed, None) if fixed is not None else None
+
+
+def effective_corner_scattering(scene: Scene, corner: CornerName, side: str) -> WallScattering | None:
+    """斜牆在引擎裡實際用到的散射（同 report_surfaces.wall_scattering 與 plan_layer_materials.scattering_on_axis）。"""
+    corners = scene.plan.corner_materials if scene.plan is not None else None
+    own = corners.get(corner) if corners else None
+    if own is not None and own.scattering is not None:
+        return own.scattering
+    return (wall_scattering(scene.scattering_by_wall, scene.surface_zones_by_wall) or {}).get(side)
+
+
+def _scattering_numbers(scattering: WallScattering | None) -> tuple[float | None, tuple[ScatteringBand, ...] | None]:
+    if isinstance(scattering, MaterialScattering):
+        return scattering.value, scattering.bands
+    return (MATERIAL_SCATTERING_DEFAULT_S if scattering is None else float(scattering)), None
+
+
+def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, side: str) -> bool:
+    """採用後的切角斜牆與候選算分用的斜牆是否相同：材料與引擎實際散射（忽略出處文字）都要對得上。"""
+    corners = scene.plan.corner_materials if scene.plan is not None else None
+    item = corners.get(corner) if corners else None
+    expected = None if item is None else candidate_corner_surface(candidate, corner, side)
+    if item is None or expected is None:
+        return True
+    same_material = (
+        isinstance(item.material, ConstantImpedance) and item.material.impedance_pa_s_m == expected[0]
+        if isinstance(expected[0], float)
+        else item.material == expected[0]
+    )
+    if not same_material:
+        return False
+    actual_s = effective_corner_scattering(scene, corner, side)
+    expected_s = effective_corner_scattering(candidate.scene, corner, side)
+    return _scattering_numbers(actual_s) == _scattering_numbers(expected_s)
 
 
 def fill_corner_materials(
@@ -308,18 +343,20 @@ def measured_corner_problems(
 
 def zero_plan_document(
     front_wall: str,
-    corner_materials: CornerMaterials,
+    corner_materials: CornerMaterials | None = None,
 ) -> dict[str, object]:
-    """六格全零的平面文件（保留使用者先挑好的 ``corner_materials``），跟網頁「多角形但六格全零」同一種存法。"""
+    """六格全零的平面文件（有挑角時保留 ``corner_materials``，沒挑時省略該欄），跟網頁「多角形但六格全零」同一種存法。"""
     side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
     corner = {"along_end_m": 0.0, "along_side_m": 0.0}
-    return {
+    doc: dict[str, object] = {
         "front_wall": front_wall,
         "left": dict(side), "right": dict(side),
         "front_left": dict(corner), "front_right": dict(corner),
         "back_left": dict(corner), "back_right": dict(corner),
-        "corner_materials": {name: item.model_dump(mode="json") for name, item in corner_materials.items()},
     }
+    if corner_materials:
+        doc["corner_materials"] = {name: item.model_dump(mode="json") for name, item in corner_materials.items()}
+    return doc
 
 
 def merge_measured_corner_problems(

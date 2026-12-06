@@ -26,8 +26,8 @@ from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import (
-    candidate_corner_surface, cut_corners, fill_corner_materials, is_wall_base_zone, opening_matcher,
-    picked_corner_materials, plan_has_shape, zero_plan_document,
+    cut_corners, fill_corner_materials, is_wall_base_zone, opening_matcher,
+    picked_corner_materials, plan_has_shape, same_corner_surface, zero_plan_document,
 )
 from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
@@ -789,24 +789,14 @@ def _check_new_gaps(wall_label: str, added: Sequence[RectangleZone],
                                 "請重新搜尋再採用")
 
 
-def _check_new_corners(user: Scheme, candidate: Scheme, scene: Scene) -> None:
-    """採用時切到的角，存下的斜牆材料必須等於候選算分用的（比數值、散射出處不算）；挑過與沒挑都要比（H7 第五輪）。"""
+def _check_new_corners(candidate: Scheme, scene: Scene) -> None:
+    """採用時切到的角，存下的斜牆材料與引擎實際散射必須等於候選算分用的；挑過與沒挑都要比（H7 第五、六輪）。"""
     plan, cut = scene.plan, cut_corners(candidate.scene.plan, candidate.scene.room_m)
     if plan is None or not cut or not plan.corner_materials:
         return
     frame = plan.frame(scene.room_m)
     for corner in sorted(cut):
-        item = plan.corner_materials.get(corner)
-        side = frame.box_wall(corner)
-        expected = None if item is None else candidate_corner_surface(candidate, corner, side)
-        if item is None or expected is None:
-            continue
-        wall_value = (user.scene.scattering_by_wall or {}).get(side)
-        same = (isinstance(item.material, ConstantImpedance) and item.material.impedance_pa_s_m == expected[0]
-                and _same_surface((item.material, item.scattering), (item.material, expected[1]), wall_value)
-                if isinstance(expected[0], float)
-                else _same_surface((item.material, item.scattering), (expected[0], expected[1]), wall_value))
-        if not same:
+        if not same_corner_surface(scene, candidate, corner, frame.box_wall(corner)):
             raise RoomSearchRefused(f"這一間房的{CORNER_ZH.get(corner, corner)}跟搜尋算分時用的材料不一樣（可能是搜尋之後改過），請重新搜尋再採用")
 
 
@@ -827,7 +817,7 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         scene_doc.pop("surface_zones_by_wall", None)
     user_corners = picked_corner_materials(user, settings)
     if not plan_has_shape(candidate.scene.plan, room):
-        if user_corners and user.scene.plan is not None:
+        if user.scene.plan is not None:
             scene_doc["plan"] = zero_plan_document(user.scene.plan.front_wall, user_corners)
         else:
             scene_doc.pop("plan", None)
@@ -845,7 +835,7 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         scene = Scene.model_validate(scene_doc)
     except ValueError as exc:
         raise RoomSearchRefused(f"套用這一間房的牆面驗不過：{plain_plan_message(plain_error(exc))}") from exc
-    _check_new_corners(user, candidate, scene)
+    _check_new_corners(candidate, scene)
     return scene
 
 
