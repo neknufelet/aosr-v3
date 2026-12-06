@@ -697,3 +697,38 @@ def check_original_walls(training: Path, originals: Mapping[str, BaseModel | Non
         problems.append("；".join(untrained))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
+
+
+def _checked_fixed_surfaces(given: Sequence[str], scheme: Scheme, materials: SearchMaterials,
+                            fixed: Sequence[FixedTarget]) -> tuple[dict[str, str], dict[str, str]]:
+    """命令列的固定面（原樣解好、展開到面片兩份）。建模前先核這一次訓練蓋不蓋得住它（3a 替-19：修前沒給固定材料候選就不存、
+    不核，整場建完裝進格子、開跑才拒收）：不屬於任何家族的構造要准用清單的固定材料候選把它放在那幾片才訓練得到；
+    屬於家族的那一份本身要在這一場家族設定訓練得出的範圍裡（開跑同兩條，``surrogate_coverage``）。蓋不住就不建。"""
+    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, parse_fixed_surfaces
+
+    surfaces = parse_fixed_surfaces(given)
+    frozen = expanded_fixed_surfaces(surfaces, surface_ids(scheme_patch_keys(scheme))) if surfaces else {}
+    settings = materials.settings
+    problems = (_fixed_surface_problems(settings, frozen, [item.coverage() for item in fixed])
+                + _fixed_preset_problems(settings, materials.presets, frozen.values(),
+                                         family_coverage(settings, materials.presets)))
+    if problems:
+        raise ValueError(f"這樣建出來的替身，搜尋開跑一定拒收（重建也一樣）：{'；'.join(problems)}。不建替身")
+    return surfaces, frozen
+
+
+def _bind_training(stage: Path, npz: Path) -> None:
+    """訓練說明記下它是哪一份模型的（旁邊 manifest 檔的 SHA-256，3a 替-10）：模型三件都寫完之後、進格子前那一道閘門之前，
+    同資料夾暫存檔換名整份換一份。開跑與網頁預覽的閘門（``check_covers``）比它，從別份替身還原來的訓練說明就拒收。"""
+    import hashlib
+
+    from aosr.gradient.surrogate_files import TRAINING_FILE
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    path = stage / TRAINING_FILE
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document[MODEL_KEY] = hashlib.sha256(manifest_path(npz).read_bytes()).hexdigest()
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(path)

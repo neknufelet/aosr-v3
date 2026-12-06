@@ -515,3 +515,29 @@ def _face_word(face: FaceSpec) -> str:
     if face.cavity_m is None:
         return f"厚 {face.thickness_m:g} m{extras}"
     return f"厚 {face.thickness_m:g} m、空腔 {face.cavity_m:g} m{extras}"
+
+
+def same_configuration(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpedances) -> bool:
+    """兩組材料是不是同一組（每片、每個頻點的阻抗相對差都在 1e-9 內；剛性對剛性）：補訓練的組跟核對那一組相同就剔除——
+    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。
+    面片鍵照求解器那一份比：整面的 ``Wall`` 跟 ``(Wall, "")`` 是同一片（訓練那一側用前者、開跑核對用後者，3a 替-04）。"""
+    import numpy as np
+
+    from aosr.geometry.shoebox import Wall
+
+    def solver_keys(rows: FrequencyBoundaryImpedances) -> Mapping[object, object]:
+        return {(key, "") if isinstance(key, Wall) else key: value for key, value in rows.items()}
+
+    first_rows, second_rows = solver_keys(left), solver_keys(right)
+    if set(first_rows) != set(second_rows):
+        return False
+    for key in first_rows:
+        a, b = first_rows[key], second_rows[key]
+        if a is None or b is None:
+            if a is not b:
+                return False
+            continue
+        first, second = np.asarray(a, dtype=np.complex128), np.asarray(b, dtype=np.complex128)
+        if first.shape != second.shape or not np.all(np.abs(first - second) <= 1e-9 * np.abs(second)):
+            return False
+    return True

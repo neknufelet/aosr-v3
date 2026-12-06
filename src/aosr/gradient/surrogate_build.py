@@ -459,7 +459,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_max_depths, parse_ranges,
     )
     from aosr.gradient.run import presets_table
-    from aosr.gradient.surrogate_coverage import fixed_targets
+    from aosr.gradient.surrogate_coverage import _checked_fixed_surfaces, fixed_targets
     from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
     from aosr.physics.fem_full_batch import checked_device_workers
@@ -517,26 +517,6 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                 progress, start, device=device, device_reason=reason, fixed_surfaces=frozen)
 
 
-def _checked_fixed_surfaces(given: Sequence[str], scheme: Scheme, materials: SearchMaterials,
-                            fixed: Sequence[FixedTarget]) -> tuple[dict[str, str], dict[str, str]]:
-    """命令列的固定面（原樣解好、展開到面片兩份）。建模前先核這一次訓練蓋不蓋得住它（3a 替-19：修前沒給固定材料候選就不存、
-    不核，整場建完裝進格子、開跑才拒收）：不屬於任何家族的構造要准用清單的固定材料候選把它放在那幾片才訓練得到；
-    屬於家族的那一份本身要在這一場家族設定訓練得出的範圍裡（開跑同兩條，``surrogate_coverage``）。蓋不住就不建。"""
-    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, parse_fixed_surfaces
-    from aosr.gradient.surrogate_coverage import _fixed_preset_problems, _fixed_surface_problems, family_coverage
-
-    surfaces = parse_fixed_surfaces(given)
-    frozen = expanded_fixed_surfaces(surfaces, surface_ids(scheme_patch_keys(scheme))) if surfaces else {}
-    settings = materials.settings
-    problems = (_fixed_surface_problems(settings, frozen, [item.coverage() for item in fixed])
-                + _fixed_preset_problems(settings, materials.presets, frozen.values(),
-                                         family_coverage(settings, materials.presets)))
-    if problems:
-        raise ValueError(f"這樣建出來的替身，搜尋開跑一定拒收（重建也一樣）：{'；'.join(problems)}。不建替身")
-    return surfaces, frozen
-
-
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     """開跑前核對、匯出完整模型、算訓練與留出材料的阻抗，訓練說明寫進 stage/；有固定材料候選時再照開跑那一組起跑配置
     算每個候選的核對配置（:func:`aosr.gradient.cli.start_designs`、:func:`~aosr.gradient.fixed_candidates.candidate_configurations`，
@@ -550,7 +530,7 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     from aosr.gradient.cli import keep_signal_handlers
     from aosr.gradient.endpoint import checked_air
     from aosr.gradient.surrogate_coverage import untrainable_problems
-    from aosr.gradient.surrogate_training import TrainingSets
+    from aosr.gradient.surrogate_training import TrainingSets, same_configuration
     from aosr.reporting.fem_reduced_scheme import export_operators
 
     scheme = job.scheme
@@ -603,22 +583,6 @@ def _write_training(job: _Run, sets: TrainingSets, training_sets: Sequence[Mater
     temporary.replace(path)
 
 
-def _bind_training(stage: Path, npz: Path) -> None:
-    """訓練說明記下它是哪一份模型的（旁邊 manifest 檔的 SHA-256，3a 替-10）：模型三件都寫完之後、進格子前那一道閘門之前，
-    同資料夾暫存檔換名整份換一份。開跑與網頁預覽的閘門（``check_covers``）比它，從別份替身還原來的訓練說明就拒收。"""
-    import hashlib
-
-    from aosr.gradient.surrogate_coverage import MODEL_KEY
-    from aosr.physics.fem_reduced_store import manifest_path
-
-    path = stage / TRAINING_FILE
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document[MODEL_KEY] = hashlib.sha256(manifest_path(npz).read_bytes()).hexdigest()
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-    temporary.replace(path)
-
-
 def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTable, directivity: DirectivityDefaults
                     ) -> tuple[dict[str, FrequencyBoundaryImpedances], tuple[str, ...], dict[str, tuple[str, ...]]]:
     """每個固定材料候選在開跑那一組起跑配置的核對配置、開跑時交給搜尋的片、展開到面片的准用清單；沒有候選全是空的。
@@ -642,32 +606,6 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
                                               sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties,
                                               ranged=ranged_starts(designs, start.ranges))
     return configurations, tuple(name for name in names if name not in frozen), expanded
-
-
-def same_configuration(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpedances) -> bool:
-    """兩組材料是不是同一組（每片、每個頻點的阻抗相對差都在 1e-9 內；剛性對剛性）：補訓練的組跟核對那一組相同就剔除——
-    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。
-    面片鍵照求解器那一份比：整面的 ``Wall`` 跟 ``(Wall, "")`` 是同一片（訓練那一側用前者、開跑核對用後者，3a 替-04）。"""
-    import numpy as np
-
-    from aosr.geometry.shoebox import Wall
-
-    def solver_keys(rows: FrequencyBoundaryImpedances) -> Mapping[object, object]:
-        return {(key, "") if isinstance(key, Wall) else key: value for key, value in rows.items()}
-
-    first_rows, second_rows = solver_keys(left), solver_keys(right)
-    if set(first_rows) != set(second_rows):
-        return False
-    for key in first_rows:
-        a, b = first_rows[key], second_rows[key]
-        if a is None or b is None:
-            if a is not b:
-                return False
-            continue
-        first, second = np.asarray(a, dtype=np.complex128), np.asarray(b, dtype=np.complex128)
-        if first.shape != second.shape or not np.all(np.abs(first - second) <= 1e-9 * np.abs(second)):
-            return False
-    return True
 
 
 @dataclass
@@ -715,6 +653,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     停在：全過、預算用完、加了一批新的組卻一點都沒補進（``stalled``：補的樣本殘差都已在停止值內，再補同類也沒用）、
     或已加滿 :data:`MAX_EXTENSION_BATCHES` 批。核對那一組本身不進訓練。"""
     from aosr.gradient.fixed_candidates import judge_candidates
+    from aosr.gradient.surrogate_training import same_configuration
     from aosr.physics.fem_reduced_build import STOP_ROUND_LIMIT
 
     axis = prepared.axis
@@ -938,7 +877,7 @@ def build(args: argparse.Namespace) -> int:
     code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex
-    from aosr.gradient.surrogate_coverage import check_covers
+    from aosr.gradient.surrogate_coverage import _bind_training, check_covers
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
     job = _open(args, code_identity)
