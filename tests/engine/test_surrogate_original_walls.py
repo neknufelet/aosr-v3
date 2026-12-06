@@ -13,15 +13,19 @@ from typing import cast
 
 import pytest
 
-from aosr.config.material_gradient import SCHEME_MATERIAL, MaterialGradientSettings
+import numpy as np
+
+from aosr.config.material_gradient import MOUNT_ON_WALL, SCHEME_MATERIAL, MaterialGradientSettings
 from aosr.gradient import run
+from aosr.gradient.endpoint import materials_from_surfaces
+from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_coverage import (
     COVERAGE_VERSION, Coverage, FamilyCoverage, SurrogateNotTrainedOn, changed_held_walls, changed_original_walls,
     check_original_walls, coverage_for, held_walls, kept_problems, original_walls_of, scheme_original_walls, scheme_saved_walls,
     template_sha256,
 )
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
-from aosr.materials.search_library import PresetMaterial, SearchMaterials
+from aosr.materials.search_library import LibraryPreset, PresetMaterial, SearchMaterials
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
@@ -368,6 +372,74 @@ def test_a_kept_construction_matching_two_trained_families_is_covered_by_either(
     path.write_text(json.dumps(document), encoding="utf-8")
     kept = {RIGHT: _layers_of(TEMPLATE_48K, porous=0.15)}
     assert kept_problems(path, kept, materials, names={RIGHT: RIGHT_WORDS}) == []
+
+
+PANEL = {"kind": "board", "thickness_m": 0.001, "surface_mass_kg_m2": 6.144, "resistance_pa_s_m": 0.0}
+PANEL_WOOL = {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}
+TRAINED_PLATE = 0.00078125
+
+
+def _panel_materials() -> SearchMaterials:
+    """板厚可調的家族：換樣板是 1 mm、面密度 6.144 kg/m² 的板加 5 cm 棉，板厚可調範圍含 0.00078125 m。"""
+    raw = SEARCH.model_dump(mode="json")
+    raw["family"] = [{"id": "panel_family", "presets": ["panel_1mm"], "thicknesses_m": [0.05],
+                      "cavity_range_m": [0.0, 0.0], "max_total_depth_m": 0.2, "template_preset": "panel_1mm",
+                      "initial_thickness_m": 0.05,
+                      "extra": [{"layer": 1, "field": "thickness_m", "range_m": [TRAINED_PLATE, 0.001],
+                                 "choices_m": None, "initial_m": 0.001}]}]
+    table = (LibraryPreset(id="panel_1mm", material={"kind": "assembly", "backing": "rigid",
+                                                     "layers": [PANEL, PANEL_WOOL]}),)
+    return SearchMaterials(MaterialGradientSettings.model_validate(raw), table, ())
+
+
+def _panel_scheme(materials: SearchMaterials) -> Scheme:
+    """右區存這個家族在訓練範圍內的板厚（0.00078125 m）：板重照產品匯出（materials_from_surfaces）算出來。"""
+    base = _sets(scheme())
+    designs = run.designs_for(["panel_1mm" if index == 2 else None for index in range(len(base.keys))],
+                              materials.settings, kept=base.originals, mount=MOUNT_ON_WALL, table=materials.presets)
+    mounted = materials_from_surfaces(designs, np.asarray([0.05, TRAINED_PLATE]), materials.settings)[base.keys[2]]
+    assert isinstance(mounted, MountedOnWall)
+    document = scheme().model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["x0"][0]["material"] = mounted.model_dump(mode="json")
+    return Scheme.model_validate(document)
+
+
+def _panel_note(tmp_path: Path, materials: SearchMaterials) -> Path:
+    """照這一場的材料寫的訓練說明：全部原牆那一組（各片存原牆）＋涵蓋。"""
+    saved = _saved(scheme())
+    path = tmp_path / TRAINING_FILE
+    path.write_text(json.dumps({"version": COVERAGE_VERSION,
+                                "coverage": coverage_for(materials).model_dump(mode="json"),
+                                "training": [{"label": "全部原牆", "mount": "on_wall",
+                                              "faces": {name: {"kind": "original"} for name in saved},
+                                              "materials": {name: material.model_dump(mode="json")
+                                                            for name, material in saved.items()}}]}),
+                    encoding="utf-8")
+    return path
+
+
+def test_a_family_panel_exported_at_a_trained_thickness_is_still_the_same_family(tmp_path: Path) -> None:
+    """第 4 條補：匯出先乘板厚、核對再除回板厚，浮點捨入後不保證逐位相等——樣板 1 mm、6.144 kg/m²，訓練範圍含
+    0.00078125 m，正式匯出得 4.800000000000001，除回得 6144.000000000001，被判成不同家族；採用結果後再搜尋就要求重建。
+    走「正式匯出 → 存進方案 → 開跑檢查」：同一種板、厚度在訓練盒內，不該要求重建。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.physics.fem_reduced import ReducedModel
+
+    materials = _panel_materials()
+    case = _panel_scheme(materials)
+    training = _panel_note(tmp_path, materials)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in _saved(case)))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    refused = None
+    try:
+        cli._check_start_materials(materials, model, case, training.parent / "surrogate.npz",
+                                   {RIGHT: ("panel_family", "none")}, designs, {}, CAPABILITIES, DIRECTIVITY)
+    except SurrogateNotTrainedOn as error:
+        refused = str(error)
+    assert refused is None, refused
 
 
 def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
