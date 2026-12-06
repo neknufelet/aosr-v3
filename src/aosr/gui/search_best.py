@@ -214,13 +214,14 @@ def _origin_words(origin: ResultOrigin, search_id: str) -> str:
 
 def _check_origin(document: dict[str, object], search_id: str, candidate: str) -> None:
     """帳本指的那一份要是檔裡那一份（審查 4a 05）：檔裡記的搜尋出處跟帳本的候選號、這場搜尋對不上，就整頁不畫。
-    出處是一般執行（run）的檔不帶搜尋身分、比不了，照舊放行（考卷的搜尋樣本就是這種）。"""
+    出處是一般執行（run）的檔不帶搜尋身分：它不是這場搜尋算出來的候選，照樣拒收。"""
     found = ResultOrigin.model_validate(document.get("origin"))
-    if found.kind == "run":
-        return
     number = None if candidate == "baseline" else int(candidate)
     expected = ResultOrigin(kind="search_baseline" if number is None else "search_candidate",
                             search_id=search_id, trial_number=number)
+    if found.kind == "run":
+        raise ValueError(f"結果檔不是帳本指的那一份：帳本指的是{_origin_words(expected, search_id)}，"
+                         "檔裡寫的是一般計算結果，不是這場搜尋的候選")
     if found != expected:
         raise ValueError(f"結果檔不是帳本指的那一份：帳本指的是{_origin_words(expected, search_id)}，"
                          f"檔裡寫的是{_origin_words(found, search_id)}")

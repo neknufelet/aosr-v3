@@ -16,7 +16,7 @@ from aosr.reporting.display import level_db
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from tests.engine._gui_best_cases import best_result, best_store
+from tests.engine._gui_best_cases import best_result, best_store, search_origin
 from tests.engine.test_gui_search_view import _snapshot
 
 
@@ -141,6 +141,7 @@ def test_thresholds_and_window_use_search_snapshot(tmp_path: Path, best_result: 
 def test_broken_chart_part_keeps_other_charts(tmp_path: Path, best_result: SchemeResult, part: str) -> None:
     store = best_store(tmp_path, best_result)
     document = best_result.model_dump(mode="json")
+    document["origin"] = search_origin(store.search_id, 0).model_dump(mode="json")  # 樣本要是這場搜尋的候選（審查 4a 05）
     document[part] = [] if part == "pairs" else {}
     store.candidate_path(0).write_text(json.dumps(document))
     view = _best(store.path)
@@ -242,7 +243,7 @@ def test_search_default_tracks_new_winner_and_axis(tmp_path: Path, best_result: 
     assert first.best_default == "search"
     row = ledger.read_for(store).rows[0].model_copy(update={"trial_number": 3, "score": 0.1, "result_file": candidate_name(3)})
     ledger.Ledger.open(store.ledger_path).append(row)
-    save_result(best_result, store.candidate_path(3))
+    save_result(best_result.model_copy(update={"origin": search_origin(store.search_id, 3)}), store.candidate_path(3))
     store.status_path.write_text(SearchStatus(state="budget_exhausted", best_trial=3, best_score=0.1).model_dump_json())
     second = build_search_view(store.path, server_physics="測試", server_program="測試")
     assert second.best_versions["search"].candidate == "3"
