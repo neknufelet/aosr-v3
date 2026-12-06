@@ -126,10 +126,12 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
         _door_on_front_wall(page, "左牆")
         gap = page.locator(".initial-opening").get_by_label("離左")
         gap.fill("3.9")
-        # 改「離左」之後頁面隔一下才送平面圖檢查（/api/plan），回來時整張平面圖重畫、門窗那一層再補上；
-        # wait_settled 在這個請求送出之前就會放行（#1699 時間軸實測：放行在第 9 ms、請求在第 25 ms、重畫在第 66 ms），
-        # 所以按下去時就等這一次的回覆，回覆到了圖才是改過的那一張，再量。
-        with page.expect_response(lambda response: "/api/plan" in response.url):
+        # 改「離左」之後頁面隔一下才搬門（/api/zone-cut），搬好再送平面圖檢查（/api/plan）與預覽（/api/input-preview），
+        # 回來時整張平面圖、門窗平面與立面都重畫；wait_settled 在搬門送出之前就會放行（#1699 時間軸實測：放行 9 ms、
+        # 請求 25 ms、重畫 66 ms）。只等任一筆 /api/plan 會等到加門時背景自動存檔那一筆（唯讀審查），所以按下去前
+        # 就聽這一次的搬門與預覽，兩筆都回來後 wait_settled 再等這次搬門帶出的平面圖檢查畫完，才量。
+        with page.expect_response(lambda response: "/api/zone-cut" in response.url and response.ok), \
+                page.expect_response(lambda response: "/api/input-preview" in response.url):
             gap.press("Tab")
         wait_settled(page)
 
@@ -320,10 +322,11 @@ def test_search_plan_drag_up_decreases_near_front_and_select_redraws(browser: Br
         near.fill("0.6")
         near.press("Tab")
         expect(near).to_have_value("0.6")
+        # 剛改過那一格，圖下一格動畫才重畫：等拖曳點換成重畫後留下來的那一個，再量比例、再拖
+        # （先量的話可能抓到正被清掉的舊房間框，高度讀成 0；唯讀審查）。
+        page.evaluate(SETTLED_NODE, '#ss-plan [data-drag="front-low"]')
         scale = cast(float, room.evaluate("room => room.getBoundingClientRect().height")) / 6
         assert scale >= 125, scale
-        # 剛改過那一格，圖還在重畫：等拖曳點換成重畫後留下來的那一個再拖（重畫會把整張圖的節點換新）。
-        page.evaluate(SETTLED_NODE, '#ss-plan [data-drag="front-low"]')
         handle = plan.locator('[data-drag="front-low"]').first
         expect(handle).to_be_visible()
         _drag(page, handle, -0.2 * scale)
