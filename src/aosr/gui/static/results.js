@@ -431,6 +431,11 @@ function showLoadError(error) {
 function pollWhileWaiting() {
   load().catch((error) => {
     if (!error.offline) { showLoadError(error); return; }
+    // 斷線重試也共用同一個上限：等滿一小時還連不上就說狀態不明、給回 01 的路，不再每三秒重試（審查 4a 19）。
+    if (Date.now() - waitingSince >= WAITING_LIMIT_MS) {
+      showUnknown("等滿一小時了，這段時間一直連不上網頁伺服器", "回 01 看這次計算");
+      return;
+    }
     $("run-notice").hidden = false;
     $("run-notice").textContent = "暫時連不上網頁伺服器，過幾秒會再讀";
     window.setTimeout(pollWhileWaiting, WAITING_POLL_MS);
