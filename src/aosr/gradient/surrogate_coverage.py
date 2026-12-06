@@ -330,6 +330,7 @@ def read_coverage(training: Path, *, model: Path | None = None) -> Coverage | No
     """替身旁的訓練說明裡記的涵蓋；檔不在或沒有這一節（舊替身）是 None，檔壞了拒收。
     model 是這一次實際載入的模型檔（命令列 --surrogate 可以是任何檔名）：綁定要核的是它那一份 manifest。"""
     if not training.is_file():
+        _require_note_present(training, model)
         return None
     try:
         document = json.loads(training.read_text(encoding="utf-8"))
@@ -345,19 +346,39 @@ def read_coverage(training: Path, *, model: Path | None = None) -> Coverage | No
     return coverage
 
 
+def _manifest_of(training: Path, model: Path | None) -> tuple[Path, bytes | None]:
+    """這一次實際載入的模型那一份 manifest 的路徑與內容（跟模型閘門同一支 manifest_path；沒給 model 才照訓練說明旁邊的
+    預設檔名）；讀不到時內容是 None。"""
+    from aosr.gradient.surrogate_files import MODEL_FILE
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    manifest = manifest_path(training.parent / MODEL_FILE if model is None else model)
+    try:
+        return manifest, manifest.read_bytes()
+    except OSError:
+        return manifest, None
+
+
+def _require_note_present(training: Path, model: Path | None) -> None:
+    """訓練說明整份不在時：實際載入的模型若是新格式（manifest 帶 training_note_binding）就拒收——新模型一定要有訓練說明，
+    少了它看不出訓練過哪些材料，會被當成舊替身放行（第 6 條補）。真正的舊模型、沒給 model、manifest 讀不到，照舊放行。"""
+    if model is None:
+        return
+    _, raw = _manifest_of(training, model)
+    if raw is None or not _binding_required(raw):
+        return
+    raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：這份替身是新格式，卻少了訓練說明 {training}，看不出訓練過哪些材料，"
+                                "要重建或把訓練說明放回去")
+
+
 def _require_bound(training: Path, bound: object, model: Path | None = None) -> None:
     """訓練說明記的模型（manifest 檔的 SHA-256）要等於旁邊那一份（3a 替-10）：局部還原時模型三件來自 A、訓練說明來自 B，
     修前閘門照 B 的涵蓋放行。要不要綁定由模型那一側判（manifest 帶 training_note_binding 的是新模型，一定要核；
     沒有那一格的舊模型照舊收，比不出來、照實記下）。
     manifest 照這一次實際載入的模型檔推（model；沒給才照訓練說明旁邊的預設檔名），跟模型閘門同一支 manifest_path：
     命令列可以指定任何檔名（rom.npz），固定找 surrogate.manifest.json 會找不到就放行（第 6 條補）。"""
-    from aosr.gradient.surrogate_files import MODEL_FILE
-    from aosr.physics.fem_reduced_store import manifest_path
-
-    manifest = manifest_path(training.parent / MODEL_FILE if model is None else model)
-    try:
-        raw = manifest.read_bytes()
-    except OSError:
+    manifest, raw = _manifest_of(training, model)
+    if raw is None:
         if bound is not None:
             raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 記了它是哪一份模型的（{MODEL_KEY}），"
                                         f"卻讀不到對應的 manifest {manifest}，看不出這份替身訓練過哪些材料") from None
