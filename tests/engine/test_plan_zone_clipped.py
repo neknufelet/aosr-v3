@@ -200,6 +200,28 @@ def test_a_zero_area_zone_list_with_a_deleted_code_does_not_reach_the_engine(kee
         assert allowed == default_candidates(targets, "ceiling")
 
 
+def test_a_zero_area_zone_list_does_not_add_a_product_its_family_covers() -> None:
+    """房外搜尋區同時選家族與同族成品時，成品不另變成固定材料候選。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    member = settings.family_by_id("glass_wool_48k").template_preset
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k", member]}}}})
+    targets = library_depth_targets(settings, [])
+    plan = plan_search(scheme, design, GradientRequest(), settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+
+    allowed = plan.allowed["ceiling@a"]
+    assert not any(target.startswith("fixed:") for target in allowed)
+    assert "glass_wool_48k" in allowed
+
+
 def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:
     """同一條的另一半：只在面積 0 的那一區放「鋼板直接貼在棉上」的構造，結果不該標成「VPR 只能參考」。"""
     from aosr.gui.reference_only import scheme_walls

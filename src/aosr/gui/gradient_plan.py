@@ -257,11 +257,12 @@ def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mappi
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():
             if item.allowed is not None:
-                if not has_effective_area(areas, wall, zone):
+                allowed = item.allowed
+                active = has_effective_area(areas, wall, zone)
+                if not active:
                     unknown = set(unknown_codes(item.allowed, targets))
-                    found[(wall, zone)] = tuple(code for code in item.allowed if code not in unknown) or default_candidates(targets, wall)
-                    continue
-                selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]))
+                    allowed = tuple(code for code in item.allowed if code not in unknown) or default_candidates(targets, wall)
+                selection = CandidateSelection(allowed=allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]) if active else None)
                 found[(wall, zone)] = effective_candidates(selection, targets).allowed
             elif item.mode == "search" and (usable := default_candidates(targets, wall)) != default_candidates(targets):
                 # 沒寫清單、預設候選裡有不能用在這一面被濾掉的：把濾過的清單寫進計畫，引擎才不會換過去（5-06 收窄）。
