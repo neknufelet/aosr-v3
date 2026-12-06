@@ -21,8 +21,8 @@ from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 SCREEN = """([u, v]) => {
-  const svg = document.getElementById('plan-xy'), map = JSON.parse(svg.dataset.map);
-  const point = new DOMPoint(map.left + (u - map.u0) * map.scale, map.base - (v - map.v0) * map.scale).matrixTransform(svg.getScreenCTM());
+  const svg = document.getElementById('plan-xy');
+  const point = new DOMPoint(...window.planMap.toScreen(svg, [u, v])).matrixTransform(svg.getScreenCTM());
   return [point.x, point.y];
 }"""
 
@@ -94,8 +94,8 @@ def test_drag_moves_in_tenth_metre_steps_and_stops_at_the_wall(tmp_path: Path, b
               held=lambda: expect(page.locator("#furniture-sofa-x")).to_have_value("3.125"))
         assert cast(dict[str, float], _item(page, "sofa")["placement"]) == {
             "forward_m": pytest.approx(-0.225), "left_m": pytest.approx(0.3), "bottom_height_m": 0, "yaw_deg": 0}
-        # 再往後牆拖 5 m：沙發後緣停在後牆 x 6（現在 x 3.05～3.8，最多再走 2.2）。
-        _drag(page, (3.7, 2.5), (8.7, 2.5))
+        # 端點放在後牆外 0.1 公尺、仍在圖內的留白：沙發後緣停在後牆 x 6（最多再走 2.2 公尺）。
+        _drag(page, (3.7, 2.5), (6.1, 2.5))
         assert cast(dict[str, float], _item(page, "sofa")["placement"])["forward_m"] == pytest.approx(-2.425)
         # 數字格跟著寫好、寫的是房間座標（右欄只露沙發那一組）。
         expect(page.locator("#furniture-sofa-x")).to_have_value("5.625")
@@ -117,7 +117,7 @@ def test_releasing_outside_the_plan_ends_the_drag(tmp_path: Path, browser: Brows
         x0, y0 = page.evaluate(SCREEN, [3.4, 2.8])
         page.mouse.move(x0, y0)
         page.mouse.down()
-        page.mouse.move(box["x"] + box["width"] + 40, y0)  # 一下就到圖外
+        page.mouse.move(x0, box["y"] + box["height"] + 40)  # 往後牆一下就到圖外
         page.mouse.up()
         wait_settled(page)
         after = cast(dict[str, float], _item(page, "sofa")["placement"])
@@ -136,9 +136,9 @@ def test_corner_resize_then_centre_puts_the_table_back_on_the_speakers_line(tmp_
         page = watched.page
         _listening_room(page, url, tmp_path)
         pick_furniture(page, "table")
-        # 茶几 x 1.75～2.35、y 1.4～2.6；右上角（x、y 都大的那一角）拉 +0.26、+0.14 → +0.3、+0.1。
+        # 茶几 x 1.75～2.35、y 1.4～2.6；右下角（x、y 都大的那一角）拉 +0.26、+0.14 → +0.3、+0.1。
         # 沿 x 0.9（深）、沿 y 1.3（寬）；中心挪 +0.15、+0.05 → 前方 1.15 − 0.15、左方 0 − 0.05。
-        x, y = _handle(page, "ne")
+        x, y = _handle(page, "se")
         x1, y1 = page.evaluate(SCREEN, [2.35 + 0.26, 2.6 + 0.14])
         x0, y0 = page.evaluate(SCREEN, [2.35, 2.6])
         page.mouse.move(x, y)

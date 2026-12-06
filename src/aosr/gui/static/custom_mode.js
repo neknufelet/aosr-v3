@@ -143,12 +143,12 @@ function drawRanges() {
   const svg = byId("plan-xy");
   svg?.querySelector(".custom-ranges")?.remove();
   const preview = typeof inputPreview === "undefined" ? null : inputPreview;
-  const map = svg && JSON.parse(svg.dataset.map || "null"), wall = preview?.room_facts?.front_wall, room = scheme?.scene?.room_m;
+  const wall = preview?.room_facts?.front_wall, room = scheme?.scene?.room_m;
   // 搜房型中／點了前 5 間的別一間：圖上畫的是那一間（room_search.js），不是表單這一間，框量不準就不畫。
-  if (!svg || !map || !isOn() || !wall || !room || window.searchShownPlan?.()) return;
+  if (!svg?.dataset.map || !isOn() || !wall || !room || window.searchShownPlan?.()) return;
   const ranges = read().ranges;
   if (["front_distance_m", "spacing_m", "listening_distance_m"].some(key => problem(key, ranges[key]))) return;
-  const at = frame(room, wall), px = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale];
+  const at = frame(room, wall), px = point => window.planMap.toScreen(svg, point);
   const group = document.createElementNS(SVG, "g");
   group.setAttribute("class", "custom-ranges");
   const add = (tag, attrs) => { const item = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) item.setAttribute(k, String(v)); group.append(item); return item; };
@@ -178,18 +178,18 @@ function drawRanges() {
       event.preventDefault(); event.stopPropagation();
       // 某一格打到一半：先離開它（算改定），拖完格子才照存的那一份換數字，不留一格沒送的舊字。
       if (byId("custom-ranges")?.contains(document.activeElement)) document.activeElement.blur();
-      drag = {key, end, wall, room, map, pointer: event.pointerId};
+      drag = {key, end, wall, room, pointer: event.pointerId};
       svg.setPointerCapture?.(event.pointerId);
     });
   }
   svg.append(group);
 }
 // 拖：滑鼠在房間裡的位置換回「離前牆」「離中線」，照拖的是哪一格換成那一格的數字（0.05 m 一格，不越過另一端）。
-function metres(event, map) {
+function metres(event) {
   const svg = byId("plan-xy"), matrix = svg.getScreenCTM();
-  if (!matrix) return null;
+  if (!matrix || !svg.dataset.map) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  return [(point.x - map.left) / map.scale + map.u0, (map.base - point.y) / map.scale + map.v0];
+  return window.planMap.toRoom(svg, [point.x, point.y]);
 }
 function along(wall, room, [x, y]) {
   const axis = (wall[0] === "x" ? room.Ly : room.Lx) / 2;
@@ -197,7 +197,7 @@ function along(wall, room, [x, y]) {
 }
 function dragTo(event) {
   if (!drag || event.pointerId !== drag.pointer) return;
-  const where = metres(event, drag.map);
+  const where = metres(event);
   if (!where) return;
   const [d, a] = along(drag.wall, drag.room, where), state = read(), ranges = state.ranges;
   const snap = (value) => Math.round(value / STEP) * STEP;
