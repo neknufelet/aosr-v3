@@ -2,11 +2,12 @@
    方案只收目前的固定值；範圍照 room_range.js 記在這個分頁的 sessionStorage，由 window.planRanges() 另外交出。 */
 (() => {
 const byId = (id) => document.getElementById(id);
+// 前面三列一組、後面三列一組（老闆 12-06：不要前後前後交錯）。
 const ROWS = [
   ["side_front", "側牆・前端內縮"],
-  ["side_back", "側牆・後端內縮"],
   ["front_end", "前角・沿前牆"],
   ["front_side", "前角・沿側牆"],
+  ["side_back", "側牆・後端內縮"],
   ["back_end", "後角・沿後牆"],
   ["back_side", "後角・沿側牆"],
 ];
