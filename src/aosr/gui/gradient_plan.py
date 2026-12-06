@@ -71,7 +71,7 @@ from aosr.gui.zone_limits import (
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
 from aosr.gui.zone_result import BaselineRefused
-from aosr.gui.zone_targets import catalog_candidates, default_candidates, wrong_face
+from aosr.gui.zone_targets import catalog_candidates, default_candidates, unknown_codes, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
@@ -258,7 +258,8 @@ def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mappi
         for zone, item in zones.items():
             if item.allowed is not None:
                 if not has_effective_area(areas, wall, zone):
-                    found[(wall, zone)] = item.allowed
+                    unknown = set(unknown_codes(item.allowed, targets))
+                    found[(wall, zone)] = tuple(code for code in item.allowed if code not in unknown) or default_candidates(targets, wall)
                     continue
                 selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]))
                 found[(wall, zone)] = effective_candidates(selection, targets).allowed

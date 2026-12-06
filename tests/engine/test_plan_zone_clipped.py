@@ -166,6 +166,40 @@ def test_a_zero_area_search_zone_keeps_its_allowed_list() -> None:
     assert plan.presets[plan.surfaces.index("ceiling@a")] == "glass_wool_48k_50mm_gap50"
 
 
+@pytest.mark.parametrize("keep_family", [True, False])
+def test_a_zero_area_zone_list_with_a_deleted_code_does_not_reach_the_engine(keep_family: bool) -> None:
+    """房外搜尋區拿掉材料庫已刪的代號；清空後改用照面別濾過的預設清單。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.gui.zone_targets import default_candidates
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    given = ["glass_wool_48k", "old_board"] if keep_family else ["old_board"]
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": given}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    targets = library_depth_targets(settings, [])
+    plan = None
+    refusal = None
+    try:
+        plan = plan_search(scheme, design, GradientRequest(), settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+
+    assert refusal is None, str(refusal)
+    assert plan is not None
+    allowed = plan.allowed["ceiling@a"]
+    assert "old_board" not in allowed
+    assert "fixed:old_board" not in allowed
+    assert "glass_wool_48k" in allowed
+    if not keep_family:
+        assert allowed == default_candidates(targets, "ceiling")
+
+
 def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:
     """同一條的另一半：只在面積 0 的那一區放「鋼板直接貼在棉上」的構造，結果不該標成「VPR 只能參考」。"""
     from aosr.gui.reference_only import scheme_walls
