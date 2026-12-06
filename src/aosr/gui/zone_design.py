@@ -418,37 +418,50 @@ def put_back(data_dir: Path, targets: Iterable[Path], before: Mapping[Path, byte
 
 def restore_unfinished_swaps(data_dir: Path) -> None:
     """重開網頁時（建路由那一刻、還沒收任何請求，見 :func:`design_routes`）：上一次一起換上幾份檔換到一半行程就停了，
-    照紀錄把每一份放回原本的位元組，都放回去了才拿掉紀錄。讀不懂或放不回去的紀錄留著、寫進日誌（下次重開再試）。"""
+    照紀錄把每一份放回原本的位元組，都放回去了才拿掉紀錄。讀不懂或放不回去的紀錄留著、寫進日誌（下次重開再試）。
+
+    開站處理紀錄時任何錯都只記日誌、紀錄留著、繼續下一份：網頁不准因為紀錄檔起不來（一個一個補例外種類補不完，
+    例如紀錄指到的檔是循環的符號連結時 resolve 會丟 RuntimeError）。寬接只限開站這一支；請求時的那幾支
+    （:func:`unfinished_words` 等）照舊用具體的例外。"""
     folder = data_dir / SAVING_DIR
     try:
         journals = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    except OSError as exc:
-        # 查資料夾本身出錯（進不去、I/O 錯）：沒有放回任何一份，寫日誌、網頁照常起來（審查第 5 輪第 2 條）。
+    except Exception as exc:
+        # 查資料夾本身出任何錯（進不去、I/O 錯）：沒有放回任何一份，寫日誌、網頁照常起來。
         _LOG.warning("還原紀錄的資料夾 %s 讀不到，沒有放回任何一份：%s", SAVING_DIR.as_posix(), exc)
         return
     for journal in journals:
         try:
-            before = _read_journal(data_dir, journal)
-        except FileNotFoundError:
-            continue  # 紀錄剛被正常存檔刪掉：當成沒有這一份
-        # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
-        # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
-        except (ValueError, TypeError, AttributeError, OSError) as exc:
-            _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
-            continue
-        stuck = put_back(data_dir, before, before)
-        if stuck:
-            _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
-            continue
-        try:
-            journal.unlink(missing_ok=True)
-        except OSError as exc:
-            # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
-            # 繼續下一份，網頁照常起來（審查第 5 輪第 1 條：修前這一下丟出去，開站中斷）。
-            _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
-                         journal.stem, journal.name, exc)
-            continue
-        _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
+            _restore_one(data_dir, journal)
+        except Exception:
+            # 這一份處理時出了沒預期到的錯：寫日誌、紀錄留著、那份方案照舊鎖住，繼續下一份（開站不准因紀錄檔起不來）。
+            _LOG.exception("方案 %s 上一次存到一半的紀錄處理時出錯，沒有放回、紀錄留著：這一份先鎖住", journal.stem)
+
+
+def _restore_one(data_dir: Path, journal: Path) -> None:
+    """開站時處理一份「換到一半」紀錄：讀、照紀錄放回、都放回去了才刪紀錄；具體的幾種錯各自照自己的說法寫日誌。"""
+    try:
+        before = _read_journal(data_dir, journal)
+    except FileNotFoundError:
+        return  # 紀錄剛被正常存檔刪掉：當成沒有這一份
+    # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
+    # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
+    except (ValueError, TypeError, AttributeError, OSError) as exc:
+        _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
+        return
+    stuck = put_back(data_dir, before, before)
+    if stuck:
+        _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
+        return
+    try:
+        journal.unlink(missing_ok=True)
+    except OSError as exc:
+        # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
+        # 繼續下一份，網頁照常起來。
+        _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
+                     journal.stem, journal.name, exc)
+        return
+    _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
 
 
 # 還留著「換到一半」紀錄的方案：重開時放不回原本的（磁碟滿、沒有寫入權限），或同一個行程裡放不回來的。這一份先不讀也不寫——
