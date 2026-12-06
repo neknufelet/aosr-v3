@@ -77,6 +77,13 @@ def test_a_65_character_zone_id_can_change_material(client: TestClient) -> None:
     assert changed["material"]["layers"] == _preset_layers(PRESET)
 
 
+def test_same_build_has_one_home() -> None:
+    from aosr.gui import zone_modes
+
+    assert not hasattr(zone_modes, "_same_build")
+    assert not hasattr(zone_modes, "_without_notes")
+
+
 def test_fixed_assembly_mounts_on_the_original_wall_and_switching_keeps_that_wall(client: TestClient) -> None:
     document = _cut_document()
     wall = deepcopy(_zones(document)["x0"][0]["material"])

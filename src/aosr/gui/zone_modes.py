@@ -45,7 +45,7 @@ from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, pl
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import (
-    ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls,
+    ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls, same_build,
 )
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
@@ -192,26 +192,6 @@ def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, 
     return Origin(current, "unknown" if current in replacements else "current")
 
 
-def _without_notes(value: object) -> object:
-    """構造的 JSON 拿掉只記帳、不進計算的出處註記（多孔層的 ``flow_resistivity_source``）。"""
-    if isinstance(value, dict):
-        return {key: _without_notes(item) for key, item in value.items() if key != "flow_resistivity_source"}
-    if isinstance(value, list):
-        return [_without_notes(item) for item in value]
-    return value
-
-
-def _same_build(first: object, second: object) -> bool:
-    """兩份構造（或兩組層）算出來一樣嗎：只差出處註記也算一樣。
-
-    第一版直接比整份資料，原牆註明流阻是實測、材料庫同一套構造沒註明，就判成不一樣、再貼一層（50 mm 變 100 mm，
-    Astra 往前補審 #1179 r1-1）。"""
-    if first == second:
-        return True
-    dump = TypeAdapter(object).dump_python
-    return bool(_without_notes(dump(first, mode="json")) == _without_notes(dump(second, mode="json")))
-
-
 class ZoneChange(NamedTuple):
     """這一區放什麼、一句給畫面的說明、選的是不是跟原牆一模一樣（是的話放的就是原牆，網頁改成保留原牆）。"""
 
@@ -252,12 +232,12 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
     chosen = fixed_surface(entry)
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         layers = entry.layers
-        same = base.source != "unknown" and isinstance(base.material, Assembly) and _same_build(base.material.layers, layers)
+        same = base.source != "unknown" and isinstance(base.material, Assembly) and same_build(base.material.layers, layers)
     elif isinstance(chosen, Assembly) and not isinstance(entry, ConstructionEntry) and not legacy_replacement(entry):
         layers = chosen.layers
-        same = base.source != "unknown" and _same_build(base.material, chosen)
+        same = base.source != "unknown" and same_build(base.material, chosen)
     elif isinstance(chosen, Assembly):
-        if _same_build(chosen, base.material) and base.source != "unknown":
+        if same_build(chosen, base.material) and base.source != "unknown":
             return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（初始材質）", True)
         note = f"記成選上去的「{entry.label}」，整塊構造直接取代這一區的{face_itself(wall)}。"
         if base.source != "original_scheme":
