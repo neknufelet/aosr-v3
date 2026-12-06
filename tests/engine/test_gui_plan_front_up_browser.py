@@ -406,7 +406,7 @@ def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path:
         if request.method == "PUT" or (request.method == "POST" and "/api/schemes" in request.url):
             saves.append(request.url)
 
-    with _serve(tmp_path) as url, _open(browser, url) as watched:
+    with _serve(tmp_path) as url, _open(browser, url, fake_clock=True) as watched:
         page = watched.page
         page.on("request", capture)
         _opened(page, ROOM)
@@ -414,7 +414,11 @@ def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path:
         show_view(page, "opening-wall")
         page.locator("#opening-wall-y0").click()
         show_view(page, "plan-xy")
+        # 最後一次切圖之後把假時鐘推過一整個存檔週期（app.js 的 AUTOSAVE_MS = 1000）：切圖若誤把方案標成已修改，
+        # 下一次存檔檢查就在這裡發生，這一題才看得到；沒推過去時 saves == [] 與檔案逐位元相同都會成立。
+        page.clock.run_for(1500)
         wait_settled(page)
+        _frames(page, 3)
         assert saves == []
         assert path.read_bytes() == before
         _assert_quiet(watched)
@@ -430,3 +434,94 @@ def test_plan_payload_gives_front_and_wall_names_with_coordinate_fallback() -> N
     fallback = plan_for(ambiguous, DIRECTIVITY)
     assert fallback["front_wall"] == "yL"
     assert fallback["wall_names"] == {"x0": "x 起點牆", "xL": "x 終點牆", "y0": "y 起點牆", "yL": "y 終點牆"}
+
+
+def _frames(page: Page, count: int = 2) -> None:
+    """等幾格動畫（02 的圖是下一格動畫重畫的；01 換圖框大小也是重畫一張）。"""
+    page.evaluate("""count => new Promise(done => {
+      const tick = () => (--count <= 0 ? done() : requestAnimationFrame(tick));
+      requestAnimationFrame(tick);
+    })""", count)
+
+
+def test_a_narrow_search_plan_still_draws_the_room_and_its_handles(browser: Browser, tmp_path: Path) -> None:
+    """02 平面圖在主線還畫得出來的窄欄（150 px）也要畫出房間與拖曳把手。
+    修前左右各留 64 px 放牆名，寬度不夠就整張清空（主線在 112 px 以上都畫得出來）。"""
+    _write(tmp_path, cases.reference_document() | {"scheme_id": ROOM})
+    with _serve(tmp_path) as url, _open(browser, f"{url}/search-start?scheme={ROOM}", viewport_width=1440) as watched:
+        page = watched.page
+        plan = page.locator("#ss-plan")
+        near = on_tab(page, "#front-low")
+        near.fill("0.6")
+        near.press("Tab")
+        expect(plan.locator('[data-drag="front-low"]').first).to_be_visible()
+        # 把圖壓到 150 px 寬再重畫一次。
+        page.evaluate("""() => { const svg = document.getElementById('ss-plan');
+          svg.style.width = '150px'; window.drawSearchPlan(); }""")
+        _frames(page, 3)
+        assert plan.evaluate("svg => svg.clientWidth") == 150
+        expect(plan.locator("rect.room")).to_have_count(1)
+        expect(plan.locator('[data-drag="front-low"]')).to_have_count(2)
+        _assert_quiet(watched)
+
+
+def test_swapped_room_axes_keep_the_same_scale(browser: Browser, tmp_path: Path) -> None:
+    """同樣寬 4 m、深 6 m 的房間，座標軸對調（6 × 4 前牆 x0 與 4 × 6 前牆 y0）縮尺要一樣。
+    修前高度上限除的是原始的 room.Ly，兩個房間差三分之一。"""
+    def room(name: str, lx: float, ly: float) -> dict[str, object]:
+        document = cases.reference_document() | {"scheme_id": name}
+        cast(dict[str, object], document["scene"])["room_m"] = {"Lx": lx, "Ly": ly, "Lz": 3.0}
+        return document
+
+    _write(tmp_path, room("room-wide", 6.0, 4.0))
+    _write(tmp_path, room("room-deep", 4.0, 6.0))
+    scales: list[float] = []
+    with _serve(tmp_path) as url:
+        for name, wall in (("room-wide", "x0"), ("room-deep", "y0")):
+            with _open(browser, f"{url}/search-start?scheme={name}", viewport_width=1440) as watched:
+                page = watched.page
+                page.locator("#more").evaluate("details => { details.open = true; }")
+                on_tab(page, "#front-wall").select_option(wall)
+                expect(page.locator("#front-wall")).to_have_value(wall)
+                _frames(page, 3)
+                box = _box(page.locator("#ss-plan rect.room"))
+                # 兩個房間在畫面上都是寬 4 m、高 6 m：畫出來的房間框比例要對。
+                assert box["width"] / 4 == pytest.approx(box["height"] / 6, rel=0.01)
+                scales.append(box["width"] / 4)
+                _assert_quiet(watched)
+    assert scales[0] == pytest.approx(scales[1], rel=0.01), scales
+
+
+def test_the_seat_caption_never_covers_a_wall_name(browser: Browser, tmp_path: Path) -> None:
+    """共用平面圖上「主」那個字不准蓋到牆名（6 × 4 m、前牆 x0、主位 (3.16, 4.0)、560 × 400 的圖框）。"""
+    document = cases.reference_document() | {"scheme_id": ROOM}
+    for point in cast(list[dict[str, object]], cast(dict[str, object], document["receiver_set"])["points"]):
+        if point["receiver_id"] == "main":
+            point["position_m"] = [3.16, 4.0, 1.2]
+    _write(tmp_path, document)
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        plan = page.locator("#plan-xy")
+        page.evaluate("""() => { const svg = document.getElementById('plan-xy');
+          svg.style.width = '560px'; svg.style.height = '400px'; window.drawShownPlan(); }""")
+        _frames(page, 3)
+        expect(plan.locator(".plan-wall-name")).to_have_count(4)
+        assert "主" in plan.locator("g[data-keys] text").all_text_contents()
+        overlaps = cast(list[list[str]], plan.evaluate("""svg => {
+          const walls = [...svg.querySelectorAll('.plan-wall-name')], hits = [];
+          for (const caption of svg.querySelectorAll('g[data-keys] text')) {
+            const a = caption.getBoundingClientRect();
+            for (const wall of walls) {
+              const b = wall.getBoundingClientRect();
+              if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+                hits.push([caption.textContent, wall.textContent]);
+              }
+            }
+          }
+          return hits;
+        }"""))
+        assert overlaps == [], overlaps
+        _assert_quiet(watched)
+

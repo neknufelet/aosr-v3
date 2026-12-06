@@ -36,13 +36,14 @@ function boxOf(points) {
   const x = Math.min(...xs), y = Math.min(...ys);
   return {x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y};
 }
-function wallLabels(svg, front, {x, y, width, height}, unit, names = null) {
+function wallLabels(svg, front, {x, y, width, height}, unit, names = null, sides = true) {
   const left = LEFT_OF[front], pad = 6 * unit, fill = "#9a9ea6";
   const labels = [
     [front, "前牆", x + width / 2, y - 12 * unit, "middle", "auto"],
     [OPPOSITE[front], "後牆", x + width / 2, y + height + 18 * unit, "middle", "auto"],
-    [left, "左牆", x - pad, y + height / 2, "end", "central"],
-    [OPPOSITE[left], "右牆", x + width + pad, y + height / 2, "start", "central"],
+    // 窄欄放不下左右兩個橫排牆名（sides = false）時只畫上下兩個。
+    ...(sides ? [[left, "左牆", x - pad, y + height / 2, "end", "central"],
+      [OPPOSITE[left], "右牆", x + width + pad, y + height / 2, "start", "central"]] : []),
   ];
   for (const [wall, name, labelX, labelY, anchor, baseline] of labels) {
     const label = svgNode("text", {x: labelX, y: labelY, "text-anchor": anchor, "dominant-baseline": baseline, class: "plan-wall-name",
@@ -52,7 +53,7 @@ function wallLabels(svg, front, {x, y, width, height}, unit, names = null) {
   }
 }
 // 字壓到別的字或別的點就往下挪一格（step，由呼叫端依畫框換算），最多試 24 次。
-function separateLabels(labels, text, circles, ownCircle, step) {
+function separateLabels(labels, text, circles, ownCircle, step, walls = []) {
   for (let tries = 0; tries < 24; tries++) {
     const box = text.getBBox();
     const crossesLabel = labels.some((other) => {
@@ -68,7 +69,12 @@ function separateLabels(labels, text, circles, ownCircle, step) {
       return box.x < x + r && x - r < box.x + box.width &&
         box.y < y + r && y - r < box.y + box.height;
     });
-    if (!crossesLabel && !crossesCircle) break;
+    const crossesWall = walls.some((wall) => {
+      const old = wall.getBBox();
+      return box.x < old.x + old.width && old.x < box.x + box.width &&
+        box.y < old.y + old.height && old.y < box.y + box.height;
+    });
+    if (!crossesLabel && !crossesCircle && !crossesWall) break;
     text.setAttribute("y", Number(text.getAttribute("y")) + step);
   }
   labels.push(text);
@@ -204,7 +210,9 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   }
   // 躲字只躲實心點；改動外框不算障礙，不然改過的點字會被推到下方，同一張圖標法不一致。
   const circles = [...svg.querySelectorAll("circle:not(.changed-ring)")];
-  for (const [caption, circle] of captions) separateLabels(labels, caption, circles, circle, 16 * unit);
+  // 已經畫上去的牆名也算障礙：點位的字不准蓋到牆名。
+  const walls = [...svg.querySelectorAll(".plan-wall-name")];
+  for (const [caption, circle] of captions) separateLabels(labels, caption, circles, circle, 16 * unit, walls);
   // 畫好了：圖上直接擺家具（furniture_edit.js）補上選取框，3D（room3d.js）跟著換家具。
   svg.dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan, vertical, zoomed, unit}}));
 }

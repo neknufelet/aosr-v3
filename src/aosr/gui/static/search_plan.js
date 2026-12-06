@@ -48,8 +48,11 @@ function draw() {
   if (!svg || !planMap) return;
   svg.replaceChildren();
   const facts = typeof window.searchFacts === "function" ? window.searchFacts() : null;
-  const width = svg.clientWidth, padX = planMap.labelsPad, padY = 36;
-  if (!facts || width < 2 * padX + 40) {
+  // 窄欄時左右各 64 px 的牆名留白放不下：留白縮到剛好讓房間畫得出來，左右兩個牆名不畫（上下兩個照畫）。
+  // 主線在 112 px 以上都畫得出房間與把手，這裡不准比主線更早清空。
+  const width = svg.clientWidth, narrow = width < 2 * planMap.labelsPad + 40;
+  const padX = narrow ? Math.max(0, (width - 40) / 2) : planMap.labelsPad, padY = 36;
+  if (!facts || width < 2 * 36 + 40) {
     view = null;
     byId("plan-note").textContent = facts ? "" : "先讀一份方案";
     return;
@@ -58,7 +61,9 @@ function draw() {
   const offset = number("axis-offset") ?? 0, at = frame(room, wall, offset);
   const basis = planMap.frame(wall, {u: [0, room.Lx], v: [0, room.Ly]});
   // 房間轉向時，高度上限隨畫面深度調整；房間框最多 840 像素，留空間給上下留白和頁面控制列。
-  const heightLimit = Math.min(840, 520 * basis.height / room.Ly);
+  // 上限照畫面的兩個軸算（房間框最多 840 像素高，520 是短邊那一軸的基準）：同樣的前牆寬與進深，
+  // 換一面牆當前牆、座標軸對調，縮尺也一樣。
+  const heightLimit = Math.min(840, 520 * basis.height / Math.min(basis.width, basis.height));
   const scale = Math.min((width - 2 * padX) / basis.width, heightLimit / basis.height);
   const roomBox = {x: (width - basis.width * scale) / 2, y: padY, width: basis.width * scale, height: basis.height * scale};
   const height = roomBox.height + 2 * padY;
@@ -87,7 +92,7 @@ function draw() {
   svg.append(defs);
   if (outline) box(outline, {class: "room"});
   else svg.append(node("rect", {...roomBox, class: "room"}));
-  planMap.wallLabels(svg, wall, roomBox, 1);
+  planMap.wallLabels(svg, wall, roomBox, 1, null, !narrow);
   // 前牆那一邊加粗、寫字；中軸一條點劃線。
   const deep = wall[0] === "x" ? room.Lx : room.Ly, along = wall[0] === "x" ? room.Ly : room.Lx;
   const half = along / 2;
@@ -188,7 +193,10 @@ function draw() {
       const seatA = facts.primary_m[across] - mid, seat = point(nowF + nowL, seatA);
       dim(point(nowF, seatA + SEAT), point(nowF + nowL, seatA + SEAT), metres(nowL), [-left * 18, 4]);
       square(seat, SEAT / 2, SEAT / 2, {class: "now", "data-drag": "now-seat"});
-      text([seat[0], seat[1] + SEAT / 2], "主位", {class: "word", dy: -6, "text-anchor": "middle"});
+      // 「主位」兩個字畫在方塊正下方（畫面座標），不壓在方塊上；再設 pointer-events: none，
+      // 字不管量起來多大都不會把按在方塊上的那一點接走（按下時要找的是有 data-drag 的方塊）。
+      const [sx, sy] = px(seat), half = SEAT / 2 * JSON.parse(svg.dataset.map).scale;
+      svg.append(node("text", {x: sx, y: sy + half + 14, class: "word", "text-anchor": "middle", "pointer-events": "none"}, "主位"));
     }
   }
   drawAround(svg, px, room, view.now ? view.now.seatAt : null, outline);
