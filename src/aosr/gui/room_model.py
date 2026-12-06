@@ -16,6 +16,7 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 from pydantic import ValidationError
@@ -119,13 +120,28 @@ def _size_m(room: RoomShell, scale: float) -> list[float] | None:
     return [round(float(span), 2) for span in spans]
 
 
+def _replace_file(path: Path, data: bytes) -> None:
+    """先寫同資料夾的暫存檔再換名：中途斷掉（磁碟滿、行程被殺）不會留下半個正式檔
+    （逐塊審主線第五步 Astra 5-06、5-07：修前直接寫正式路徑，寫到一半就留下一個救不回來的殘檔）。"""
+    with NamedTemporaryFile("wb", dir=path.parent, delete=False, suffix=".tmp") as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(data)
+        except OSError:
+            temp.unlink(missing_ok=True)  # 沒寫成的暫存檔不留著
+            raise
+    temp.replace(path)
+
+
 def _settings_fingerprint() -> str:
     """子行程每一次都會從磁碟重讀的計算設定（產品空氣、匯入設定）現在的樣子；換了設定就不能沿用舊工作
     （逐塊審主線第五步 Astra 5-14：修前重用鍵只有模型路徑與每層材料，服務不重開時換了設定仍回舊數字）。
     產品空氣跟低頻子行程同一支入口讀，才跟它實際算的那一份一致。"""
     from aosr.reporting import room_shell_run
 
-    air, _ = room_shell_run.product_air_environment()
+    # 子行程算的時候用的就是它自己模組裡綁的那一支，所以從那裡讀（mypy 不認模組之間的隱式再匯出，用 getattr 取得）。
+    read_air = getattr(room_shell_run, "product_air_environment")
+    air, _ = read_air()
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
     fingerprint = {"air": air.model_dump(mode="json"), "import": settings.model_dump(mode="json")}
     return hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -176,13 +192,16 @@ class RoomModels:
         folder.mkdir(exist_ok=True)
         # SketchUp 匯出的 .dae 也收（老闆 12-05）：照內容認，存成 model.dae，讀的時候照副檔名分。
         path = folder / ("model.dae" if looks_like_dae(content) else "model.3dm")
-        fresh = not path.exists()
-        if fresh:
-            path.write_bytes(content)
+        existing = path.read_bytes() if path.is_file() else None
+        # 資料夾名就是內容的雜湊：正式檔的雜湊對不上就是首次寫到一半留下的殘檔，用這次完整的內容換掉
+        # （逐塊審主線第五步 Astra 5-06：修前正式檔在就不寫，重傳完整原檔永遠命中殘檔）。
+        wrote = existing is None or hashlib.sha256(existing).hexdigest() != model_id
+        if wrote:
+            _replace_file(path, content)
         try:
             room = read_room_file(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg, self.settings.weld_m)
         except ValueError:
-            if fresh:  # 讀不了的檔不留在磁碟上；資料夾只在這次新建的才拿掉
+            if wrote:  # 讀不了的檔不留在磁碟上；資料夾只在這次新建的才拿掉
                 path.unlink()
                 if new_folder:
                     folder.rmdir()
@@ -195,7 +214,12 @@ class RoomModels:
         names = sorted(area)
         faces = _layer_faces(room)
         summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces}
-        (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+        summary_path = folder / "summary.json"
+        summary_text = json.dumps(summary, ensure_ascii=False)
+        # 摘要先寫暫存檔再換名，內容一樣就不重寫：修前每次上傳都直接覆寫正式檔，寫到一半就讓先前已可用的分頁也不能開算
+        # （逐塊審主線第五步 Astra 5-07）。
+        if not (summary_path.is_file() and summary_path.read_text(encoding="utf-8") == summary_text):
+            _replace_file(summary_path, summary_text.encode("utf-8"))
         return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
                 "layers": [{"name": name, "area_m2": None if scale is None else _shown_area(area[name] * scale ** 2),
