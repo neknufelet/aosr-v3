@@ -581,23 +581,33 @@ def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], material
         material = kept[name]
         zone = (names or {}).get(name, name)
         layers = [layer.model_dump(mode="json") for layer in material.layers] if isinstance(material, MountedOnWall) else []
-        family = next((item for item in materials.settings.family if item.template_preset in table
-                       and _same_family({"layers": layers}, table[item.template_preset], item)), None)
-        seen = None if family is None else seen_by_id.get(family.id)
-        if family is None:
+        families = [item for item in materials.settings.family if item.template_preset in table
+                    and _same_family({"layers": layers}, table[item.template_preset], item)]
+        if not families:
             problems.append(f"{zone}現在貼的構造（選到不貼會保留它）認不出是材料庫哪一種可調材料（例如手填的別種板），"
                             "替身沒在這一區訓練過它")
             continue
-        head = f"{zone}現在貼的 {shown.get(family.id, family.id)}構造（選到不貼會保留它）："
-        if seen is None:
-            problems.append(head + "替身沒訓練過這種材料")
-        elif (seen.template_preset, seen.template_sha256) != (family.template_preset,
-                                                              template_sha256(table[family.template_preset])):
-            # 同一種材料換過內容（流阻之類）：認家族用的是現在的樣板，訓練盒是訓練時記的，兩邊的內容要一樣才算訓練過。
-            problems.append(head + "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本")
-        elif parts := _kept_box_words(layers, seen, materials.settings.export.min_cavity_m):
-            problems.append(head + "；".join(parts))
+        # 相符的家族都要試（3a 替-03）：任一個訓練過、內容相同、訓練盒裝得下就收；都不行才拒收。
+        refused = [sentence for sentence in
+                   (_kept_sentence(zone, family, seen_by_id.get(family.id), layers, table, shown,
+                                   materials.settings.export.min_cavity_m) for family in families)
+                   if sentence is not None]
+        if len(refused) == len(families):
+            problems += refused
     return problems
+
+
+def _kept_sentence(zone: str, family: FamilySettings, seen: FamilyCoverage | None, layers: Sequence[Mapping[str, object]],
+                   table: Mapping[str, Mapping[str, object]], shown: Mapping[str, str], min_cavity_m: float) -> str | None:
+    """這一區存的構造對上 ``family`` 訓練過的盒子：裝得下回 None，裝不下回一句白話（公分、不露代號）。"""
+    head = f"{zone}現在貼的 {shown.get(family.id, family.id)}構造（選到不貼會保留它）："
+    if seen is None:
+        return head + "替身沒訓練過這種材料"
+    if (seen.template_preset, seen.template_sha256) != (family.template_preset, template_sha256(table[family.template_preset])):
+        # 同一種材料換過內容（流阻之類）：認家族用的是現在的樣板，訓練盒是訓練時記的，兩邊的內容要一樣才算訓練過。
+        return head + "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本"
+    parts = _kept_box_words(layers, seen, min_cavity_m)
+    return head + "；".join(parts) if parts else None
 
 
 def _kept_box_words(layers: Sequence[Mapping[str, object]], seen: FamilyCoverage, min_cavity_m: float) -> list[str]:
