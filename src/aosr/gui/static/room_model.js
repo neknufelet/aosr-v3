@@ -5,15 +5,21 @@
   // 顏色從外框的色票讀（app.css），深底上分得開；讀不到才用後面的備用色。
   const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
   const COLORS = [css("--c1", "#6fa8dc"), css("--c2", "#ef8a2e"), css("--c3", "#8fbf7f"), css("--c4", "#b39ddb")];
-  let model = null, timer = null, plot = null, activeRun = null, upload = 0, picks = 0;
+  // starting：還在等回覆的那一次「算低頻」的記號（沒有就是 null），stopPolling 會清掉。
+  let model = null, timer = null, plot = null, activeRun = null, upload = 0, starting = null;
   // 每份模型各自記著選好的材料（逐塊審主線第五步 Astra 5-03：修前換檔失敗或選回同一檔，每一層都重設成硬牆）。
   const drafts = new Map();
+  // 檔名 → 那個檔名上一次讀成的模型代號：在 Rhino 改完存回同一個檔名再傳，內容變了代號跟著變，同名圖層選好的材料
+  // 照上一版帶過去、說一句（逐塊審主線第五步 Fable F-L3：修前全回硬牆）。
+  const lastOf = new Map();
 
   async function call(url, body) {
     const response = await fetch(url, body === undefined ? {} :
       {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
+    // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
+    // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
+    const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
+    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
     return data;
   }
 
@@ -23,6 +29,15 @@
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(text);
   }
+
+  // 螢幕上此刻每一層選的材料（圖層名 → 材料代號）。
+  const picked = () => Object.fromEntries([...document.querySelectorAll("#layers select")]
+    .map((select) => [select.dataset.layer, select.value]));
+
+  // 這一層每一種面都用得上的材料（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層；地板天花畫在同一層的要兩種都能用）。
+  // 造型層不限。帶材料時也用這一把核對上一版選的那一筆還用不用得上。
+  const usable = (data, layer) => data.choices.filter((choice) => !layer.faces || !choice.faces ||
+    layer.faces.every((face) => choice.faces.includes(face)));
 
   function showModel(data) {
     const changed = model?.id !== data.id;
@@ -46,9 +61,7 @@
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();
-      // 只列這一層每一種面都用得上的（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層；地板天花畫在同一層的要兩種都能用）。
-      // 造型層不限。
-      data.choices.filter((choice) => !layer.faces || !choice.faces || layer.faces.every((face) => choice.faces.includes(face))).forEach((choice) => {
+      usable(data, layer).forEach((choice) => {
         if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");
@@ -100,21 +113,34 @@
     if (plot && width) plot.setSize({width, height: 380});
   });
 
+  // 放掉這一份低頻工作：在輪詢的不再問，還在等起算回覆的那一次也不接（換房、改材料、重按都走這裡）。
   function stopPolling() {
-    clearInterval(timer); timer = null; activeRun = null;
+    clearTimeout(timer); timer = null; activeRun = null; starting = null;
   }
 
-  async function poll(runId) {
+  // 問完一次才排下一次；activeRun 是這一跑的記號（不是工作代號），同一個工作重按過，舊的那一串也對不上
+  // （逐塊審主線第五步 agy R2-02：修前每三秒照發、不等上一次，被超車的舊一次斷線也停掉整個輪詢、解鎖報錯）。
+  const later = (run) => { timer = setTimeout(() => poll(run), 3000); };
+
+  async function poll(run) {
     try {
-      const data = await call(`/api/room-model-jobs/${runId}`);
-      if (runId !== activeRun) return;  // 換了房或重按過：舊工作的回應不畫、不動計時器
+      // 連不上（fetch 本身失敗，瀏覽器丟 TypeError）不是工作失敗：後端照算，等一下再問。伺服器回的錯照舊停。
+      const data = await call(`/api/room-model-jobs/${run.id}`).catch((error) => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      });
+      if (run !== activeRun) return;  // 換了房或重按過：舊工作的回應不畫、不動計時器
+      if (data === null) { $("state").textContent = "連不上伺服器，等一下再問"; later(run); return; }
       $("state").textContent = data.status === "done" ? "" : data.text + (data.error ? "\n" + data.error : "");
-      if (data.status === "running") return;
+      if (data.status === "running") { later(run); return; }
       stopPolling();
       $("run").disabled = false;
-      if (data.result) draw(data.result);
+      // 畫圖拋錯在這裡接住、說一句：上面已停輪詢，丟到下面的 catch 會被當成過期回覆吞掉，畫面空白沒原因（逐塊審主線第五步 Astra 5-17）。
+      if (data.result) {
+        try { draw(data.result); } catch (error) { $("result").hidden = true; $("state").textContent = "畫圖失敗：" + error.message; }
+      }
     } catch (error) {
-      if (runId !== activeRun) return;
+      if (run !== activeRun) return;
       stopPolling();
       $("run").disabled = false;
       $("state").textContent = error.message;
@@ -139,8 +165,8 @@
     const select = event.target.closest?.("select[data-layer]");
     if (!select || !model) return;
     drafts.set(model.id, {...drafts.get(model.id), [select.dataset.layer]: select.value});
-    picks += 1;
-    const had = activeRun !== null || !$("result").hidden;
+    // 起算的請求還在路上也算（Fable F-L2：修前那一跑回來默默作廢，畫面不說一句）。
+    const had = activeRun !== null || starting !== null || !$("result").hidden;
     stopPolling();
     $("result").hidden = true;
     $("run").disabled = !model.ok;
@@ -162,11 +188,41 @@
       const data = await call("/api/room-models", {file_name: file.name, data_base64: base64(buffer)});
       if (mine !== upload) return;
       $("file-name").textContent = file.name;
+      const before = lastOf.get(file.name), was = before === undefined ? undefined : drafts.get(before);
+      // 帶材料：逐層核對上一版選的那一筆在這一份還用不用得上；帶得成的才帶，帶不成的分開記下來、點名圖層與原因
+      // （sol 審查 2：修前只核圖層同名，材料被刪或面別改了仍宣稱帶過來，該層其實以硬牆開算）。
+      const kept = Object.create(null), lost = [];
+      if (before !== data.id && !drafts.has(data.id) && was !== undefined) {
+        for (const layer of data.layers) {
+          if (!Object.hasOwn(was, layer.name)) continue;
+          if (usable(data, layer).some((choice) => choice.key === was[layer.name])) kept[layer.name] = was[layer.name];
+          else lost.push(`${layer.name}（${data.choices.some((choice) => choice.key === was[layer.name]) ? "這一層的面用不上" : "材料已不存在"}）`);
+        }
+      }
+      const carried = Object.keys(kept).length > 0;
+      if (carried) drafts.set(data.id, {...kept});
+      lastOf.set(file.name, data.id);
+      // 同一份內容（代號沒變）換檔名重傳、又要把材料帶過來：螢幕上此刻每一層選的材料先記下，帶完核對實際有沒有變
+      // （sol 審查 1：修前帶過來的材料換掉了選單，畫面上與還在算的卻還是舊材料的結果）。
+      const shown = model?.id === data.id ? picked() : null;
       if (model?.id !== data.id) {
         stopPolling();
         $("result").hidden = true;
       }
       showModel(data);
+      const turned = shown !== null && Object.entries(picked()).some(([layer, key]) => shown[layer] !== key);
+      // 實際材料改了：低頻與高音的起算、輪詢與結果都是上一組材料的，一起放掉；高音那一支聽同一個事件。
+      if (turned) {
+        stopPolling();
+        $("result").hidden = true;
+        $("run").disabled = !data.ok;
+        document.dispatchEvent(new CustomEvent("room-model-materials"));
+      }
+      const notes = [];
+      if (carried) notes.push("同名圖層選好的材料照上一版帶過來");
+      if (lost.length) notes.push(`帶不過來：${lost.join("、")}，這幾層回到硬牆`);
+      if (turned) notes.push("材料改了，按「算低頻」重算");
+      if (data.ok && notes.length) $("state").textContent = `「${file.name}」改過了：${notes.join("；")}，請再核對`;
     } catch (error) {
       if (mine !== upload) return;
       $("file").value = "";
@@ -179,17 +235,19 @@
     document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
     $("run").disabled = true;
     $("result").hidden = true;  // 這一跑算的是現在這一組材料：上一組的曲線先拿掉，重算失敗也不留著（Astra 5-01）
-    const asked = picks;
+    // 等回覆時換了房、改了材料（stopPolling 清掉記號）或又按了一次（換了記號），這一次的回覆成功失敗都不接
+    // （逐塊審主線第五步 Astra 5-08②：修前起算失敗晚到，把已換上、沒過檢查那一份的低頻鈕解鎖，蓋掉「沒過檢查」）。
+    const mine = starting = {};
     try {
-      const forModel = model.id;
-      const job = await call(`/api/room-models/${forModel}/runs`, {materials});
-      if (!model || model.id !== forModel) return;  // 等回應時換了房
-      if (asked !== picks) { $("run").disabled = !model.ok; return; }  // 等回應時改了材料：這一跑不是現在這一組
+      const job = await call(`/api/room-models/${model.id}/runs`, {materials});
+      if (starting !== mine) return;
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();
-      activeRun = job.run_id;
-      timer = setInterval(() => poll(job.run_id), 3000);
+      activeRun = {id: job.run_id};
+      later(activeRun);
     } catch (error) {
+      if (starting !== mine) return;
+      starting = null;
       $("run").disabled = false;
       $("state").textContent = error.message;
     }

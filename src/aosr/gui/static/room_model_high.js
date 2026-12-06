@@ -14,8 +14,10 @@
   async function call(url, body) {
     const response = await fetch(url, body === undefined ? {} :
       {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
+    // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
+    // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
+    const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
+    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
     return data;
   }
   const short = (layer) => layer.split("_").slice(1).join("") || layer;
@@ -95,7 +97,9 @@
     drag = [e.clientX, e.clientY];
     draw3d();
   });
-  $("high-3d").addEventListener("pointerup", () => { drag = null; });
+  // 拖曳被系統打斷（觸控手勢被接管、跳出系統視窗）只會來 pointercancel／lostpointercapture、沒有 pointerup：一樣放掉，
+  // 不然之後不按鍵滑過畫布也一直轉（逐塊審主線第五步 agy R2-05）。
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) $("high-3d").addEventListener(end, () => { drag = null; });
   window.addEventListener("resize", draw3d);
 
   // ---- 平面圖：同一套座標框（格線、刻度、軸名）----
@@ -140,11 +144,16 @@
     const last = range(paths.map((p) => p.t_ms))[1], step = nice(last, 12), end = Math.ceil(last / step) * step;
     const f = axes(svg, [900, 300], [0, end], [floor, 2], steps(0, end, step).map((v) => [v, v]), steps(floor, 0, 10).reverse(),
                    "抵達時間（毫秒）", "dB", false);
+    // 短名撞名的圖層（Wall_木板、Cloud_木板 都縮成「木板」）提示寫完整圖層名，分得出打到哪一面；不撞的照舊寫短名
+    // （逐塊審主線第五步 Astra 5-19）。
+    const shorts = result.layers.map((layer) => short(layer.name));
+    const clash = new Set(shorts.filter((name, i) => shorts.indexOf(name) !== i));
+    const face = (layer) => (clash.has(short(layer)) ? layer : short(layer));
     for (const p of paths) {
       const x = f.X(p.t_ms), y = f.Y(Math.max(p.db, floor)), color = p.order === 0 ? SEAT : ORDER_COLORS[p.order];
       el(svg, "line", {x1: x, x2: x, y1: f.Y(floor), y2: y, stroke: color, "stroke-width": 2});
       const dot = el(svg, "circle", {cx: x, cy: y, r: 3, fill: color});
-      el(dot, "title", {}, `${p.order === 0 ? "直達" : p.via.map(short).join("→")}  ${p.t_ms.toFixed(1)} ms  ${p.db.toFixed(1)} dB`);
+      el(dot, "title", {}, `${p.order === 0 ? "直達" : p.via.map(face).join("→")}  ${p.t_ms.toFixed(1)} ms  ${p.db.toFixed(1)} dB`);
     }
   }
   function drawDecay() {
@@ -198,18 +207,25 @@
   $("high-speaker").addEventListener("change", () => { speaker = Number($("high-speaker").value); drawAll(); });
 
   // ---- 起算、輪詢；換檔就放掉 ----
-  function stop() { clearInterval(timer); timer = null; active = null; }
-  async function poll(runId) {
+  function stop() { clearTimeout(timer); timer = null; active = null; }
+  // 問完一次才排下一次；active 是這一跑的記號（不是工作代號），連不上就等一下再問，伺服器回的錯才停
+  // （逐塊審主線第五步 agy R2-02，同低頻那一支）。timer 在兩次之間、問的途中都不是 null（上面判「還在算」照舊讀它）。
+  const later = (run) => { timer = setTimeout(() => poll(run), 2000); };
+  async function poll(run) {
     try {
-      const data = await call(`/api/room-model-high-jobs/${runId}`);
-      if (runId !== active) return;
+      const data = await call(`/api/room-model-high-jobs/${run.id}`).catch((error) => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      });
+      if (run !== active) return;
+      if (data === null) { $("high-state").textContent = "連不上伺服器，等一下再問"; later(run); return; }
       $("high-state").textContent = data.status === "done" ? "" : data.text + (data.error ? "\n" + data.error : "");
-      if (data.status === "running") return;
+      if (data.status === "running") { later(run); return; }
       stop();
       $("run-high").disabled = false;
       if (data.result) showResult(data.result);
     } catch (error) {
-      if (runId !== active) return;
+      if (run !== active) return;
       stop();
       $("run-high").disabled = false;
       $("high-state").textContent = error.message;
@@ -224,8 +240,11 @@
     $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
   });
   // 改了材料：還在算或已畫的高音是上一組材料的，放掉、說一句（Astra 5-01）。
+  // asking：起算請求還在路上的那一次（generation 的值；沒有就是 0）。
+  let asking = 0;
   document.addEventListener("room-model-materials", () => {
-    const had = timer !== null || !$("high-body").hidden;
+    // 起算的請求還在路上也算（同低頻 Fable F-L2：修前那一跑回來默默作廢，畫面不說一句；協調方 12-04 加進新庚）。
+    const had = timer !== null || (asking !== 0 && asking === generation) || !$("high-body").hidden;
     generation += 1; stop(); result = null;
     $("high-body").hidden = true;
     $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
@@ -236,17 +255,20 @@
     document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
     $("run-high").disabled = true;
     $("high").hidden = false; $("high-body").hidden = true;
+    asking = mine;
     try {
       const job = await call(`/api/room-models/${forModel}/high-runs`, {materials});
       if (mine !== generation) return;
       $("high-state").textContent = job.display_text || "計算高音中";
       stop();
-      active = job.run_id;
-      timer = setInterval(() => poll(job.run_id), 2000);
+      active = {id: job.run_id};
+      later(active);
     } catch (error) {
       if (mine !== generation) return;
       $("run-high").disabled = false;
       $("high-state").textContent = error.message;
+    } finally {
+      if (asking === mine) asking = 0;
     }
   });
 })();
