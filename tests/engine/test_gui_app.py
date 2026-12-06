@@ -246,6 +246,9 @@ def test_plan_endpoint_unchanged_after_move_except_names(tmp_path: Path) -> None
             response = client.post("/api/plan", json=document)
             assert response.status_code == 200
             before, after = json.loads(expected), response.json()
+            # #1699 給俯視圖加了兩個顯示用的鍵（畫圖的前牆、四面牆名），凍結答案沒有：單獨核完拿掉，其餘照舊逐字比。
+            assert after.pop("front_wall") == "x0"
+            assert after.pop("wall_names") == {"x0": "前牆", "xL": "後牆", "y0": "左牆", "yL": "右牆"}
             assert _without_detail_text(after) == _without_detail_text(before)
             for kind, names, code_of in (("speakers", tables["speakers"], roles),
                                          ("receivers", tables["listening_points"], None)):
