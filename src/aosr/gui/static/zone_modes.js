@@ -9,6 +9,9 @@ let zoneDesignStored = false;
 let zoneDesignNote = "";
 // 伺服器上那一份設計設定讀不到（壞檔或連不上）：這一頁不准存回去，免得一份空的蓋掉原本每一區的做法。
 let zoneDesignBroken = false;
+// 伺服器說分區位置檔壞了、存一次就會重建（讀做法那一下回的那一句 notice）：做法內容為空、也從來沒存過時，這一頁照樣要把做法本文
+// 送出去，不然位置檔永遠不會重建（審查 #1468 第 4 條：修前空做法省略本文，壞檔一直留著）。存好之後伺服器重建了就清掉。
+let zonePlacesBroken = false;
 // 最近一次存方案時每一區的做法有沒有存成（沒設過、不必寫也算存成）；「開始挑材料」靠它決定跳不跳。
 let zoneDesignSaved = false;
 // 頁面上那一份做法換過幾次（每打開一份方案算一次）：存檔途中使用者換了方案，晚到的回覆不准把舊做法寫回來。
@@ -193,8 +196,8 @@ async function fetchZoneDesign(name) {
     const note = [data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "",
       data.notice ?? ""].filter(Boolean).join("；");
     // schemeVersion：讀這一份做法時伺服器上的方案是哪一版（打開方案時拿來跟先讀到的方案比，app.js 的 openScheme）。
-    return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null},
-            schemeVersion: data.scheme_version ?? null};
+    return {design: data.design, stored, broken: false, placesBroken: Boolean(data.notice), note,
+            version: {name, version: data.version ?? null}, schemeVersion: data.scheme_version ?? null};
   } catch (error) {
     return {design: null, stored: false, broken: true, version: {name: null, version: null},
             note: `每一區的做法讀不到（${errorText(error)}）：這一頁改的做法不會存回去，免得蓋掉原本存的；先處理好再重新打開方案`};
@@ -203,6 +206,7 @@ async function fetchZoneDesign(name) {
 function applyZoneDesign(state) {
   zoneDesignGeneration += 1;
   zoneDesign = state.design; zoneDesignStored = state.stored; zoneDesignBroken = state.broken;
+  zonePlacesBroken = state.placesBroken ?? false;  // 沒帶這一格（舊呼叫端）：照舊當作不需要重建
   zoneDesignVersion = state.version ?? {name: null, version: null};  // 沒帶版本（舊呼叫端）：存回去不核
   zoneDesignOpened = JSON.stringify(state.design);
   zoneDesignNote = state.note; zoneNote("", ""); zoneLimits = null; renderCheckState(); zoneSameAsOriginal.clear();
@@ -232,7 +236,8 @@ function prepareZoneDesignSave(name) {
   if (finishedNames.has(name) && zoneDesignStored && JSON.stringify(zoneDesign) === zoneDesignOpened) return nothing;
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
-  if (!touched && !zoneDesignStored) return nothing;
+  // 伺服器說位置檔壞了、要存一次才會重建：空做法也要送（審查 #1468 第 4 條）。
+  if (!touched && !zoneDesignStored && !zonePlacesBroken) return nothing;
   const design = structuredClone(designForEdit());
   // 送出那一刻的設計設定長什麼樣：存好回來時畫面上的已經又改過（自動存檔不鎖頁），就不拿送出的那一份蓋回去（審查 #1443 第 2 條）。
   const sent = JSON.stringify(zoneDesign);
@@ -268,6 +273,7 @@ function prepareZoneDesignSave(name) {
         zoneDesignOpened = sent;  // 送的路上又改了：伺服器收的是送出那一刻的這一份（改回打開時的樣子也照樣要再送）
       }
       zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.zone_design?.version ?? null};
+      zonePlacesBroken = false;  // 這一次存檔伺服器已經把位置檔重建了
     },
   };
 }
