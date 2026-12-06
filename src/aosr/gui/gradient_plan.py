@@ -227,11 +227,11 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
 
 
 def _targets(wall: str, zone: str, ids: tuple[str, ...], settings: MaterialGradientSettings,
-             fixed_ids: frozenset[str], *, check_ids: bool = True) -> tuple[str, ...]:
-    """准用代號換成命令列寫法；面積為零只轉已知固定材料，不核原清單的代號。"""
+             fixed_ids: frozenset[str]) -> tuple[str, ...]:
+    """准用代號核對家族與固定材料，再換成命令列寫法；面積為零的清單已在 ``_allowed`` 清掉未知代號。"""
     families = {family.id for family in settings.family}
     unknown = [item for item in ids if item != NONE_TARGET and item not in families and item not in fixed_ids]
-    if check_ids and unknown:
+    if unknown:
         raise PlanRefused(f"{wall} 分區 {zone} 的准用清單有材料庫裡沒有的代號 {unknown}")
     return tuple(fixed_target(item) if item in fixed_ids and item not in families and item != NONE_TARGET else item for item in ids)
 
@@ -556,8 +556,7 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     depths, sources = _depths(depth_request, effective_zones(modes, areas), checked_design,
                               _zone_materials(scheme, checked_design), named)
     choices = _allowed(design, targets_for_depth, depths, named, areas)
-    allowed = {pair: _targets(*pair, ids, settings, fixed_ids, check_ids=has_effective_area(areas, *pair))
-               for pair, ids in choices.items()}
+    allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
     lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
     unusable = {surface: frozenset(line.target for line in found if not line.usable) for surface, found in lines.items()}
     presets = tuple(_start_preset(*pair, allowed.get(pair), family, settings, unusable.get(named[pair], frozenset()), names)
