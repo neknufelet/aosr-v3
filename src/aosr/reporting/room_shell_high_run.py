@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import logging
 import sys
 import time
 from collections.abc import Mapping
@@ -31,6 +32,7 @@ from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
+from aosr.geometry.rhino_room import RhinoRoomError
 from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, plain_position, signed_volume
 from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
@@ -60,6 +62,14 @@ MIN_SPEAKER_SEAT_M = 0.1
 OMNI = SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL)
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
 FloatArray = NDArray[np.float64]
+_LOG = logging.getLogger(__name__)
+# 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
+GENERAL_REFUSAL = "高音這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
+
+
+class RoomShellHighRefused(ValueError):
+    """這一跑不算的原因，是寫給人看、使用者照著改得了的那一句白話：:func:`main` 照原樣印到錯誤輸出（網頁把它最後幾行
+    原樣顯示）。其餘的錯一律換成 :data:`GENERAL_REFUSAL`，不靠比對字句分（照低頻那一支的分法，逐塊審主線第五步協調方追加）。"""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -237,46 +247,63 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     room = read_room_file(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
-        raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
+        raise RoomShellHighRefused("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
     chosen = snapshot["material_by_layer"]
     if not isinstance(chosen, dict):
-        raise ValueError("快照缺每個圖層的材料")
+        raise RoomShellHighRefused("快照缺每個圖層的材料")
     rho_c, c = air.air_density_kg_m3 * air.sound_speed_m_s, air.sound_speed_m_s
-    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
-    seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
-    positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
-    for number, position in enumerate(positions, start=1):
-        if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
-            raise ValueError(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
-    frequencies = high_frequencies()
-    impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
-    at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
-    scattering = _scatterings(chosen, faces.layers, frequencies)
-    # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
-    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
-                 **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
-                for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
-    order = sorted(faces.layers)
-    triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
-                 for name in order}
-    return {"engine_commit": engine_commit, "frequencies_hz": [round(f, 3) for f in frequencies],
-            "seat": list(seat.position), "speakers": speakers,
-            "decay": _decay(late, at_decay, rho_c, c,
-                            _room_volume(room) if late.space_volume_m3 is None else late.space_volume_m3),
-            "layers": [{"name": name, "color": layer_color(i)} for i, name in enumerate(order)],
-            "triangles": triangles, "solid_layers": sorted({t.layer for solid in room.solids for t in solid.triangles}),
-            "hidden_area_m2": round(late.hidden_area_m2, 2),
-            "seconds": round(time.monotonic() - started, 1)}
+    # 幾何與物理這幾支丟的 ValueError 都是寫給人看的白話（喇叭不在房間裡面、到聽位的直線被擋住、模型沒封閉…）：
+    # 在這裡換成拒算類別，main 照原句印；其餘的錯（程式庫的英文）在 main 換成通用白話。
+    try:
+        faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+        seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
+        positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
+        for number, position in enumerate(positions, start=1):
+            if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
+                raise RoomShellHighRefused(
+                    f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
+        frequencies = high_frequencies()
+        impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
+        at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
+        scattering = _scatterings(chosen, faces.layers, frequencies)
+        # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
+        late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
+        speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
+                     **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
+                    for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+        order = sorted(faces.layers)
+        triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
+                     for name in order}
+        return {"engine_commit": engine_commit, "frequencies_hz": [round(f, 3) for f in frequencies],
+                "seat": list(seat.position), "speakers": speakers,
+                "decay": _decay(late, at_decay, rho_c, c,
+                                _room_volume(room) if late.space_volume_m3 is None else late.space_volume_m3),
+                "layers": [{"name": name, "color": layer_color(i)} for i, name in enumerate(order)],
+                "triangles": triangles, "solid_layers": sorted({t.layer for solid in room.solids for t in solid.triangles}),
+                "hidden_area_m2": round(late.hidden_area_m2, 2),
+                "seconds": round(time.monotonic() - started, 1)}
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
     runtime.configure_calculation_jax()  # 構造材料的阻抗要雙精度；子行程是正式入口，開機就固定（同低頻那一支）
     args = _parser().parse_args(argv)
-    snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
-    if not isinstance(snapshot, dict):
-        raise ValueError("快照不是物件")
-    result = run(snapshot, engine_commit=args.engine_commit, patch_edge_m=args.patch_edge_m)
+    try:
+        snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
+        if not isinstance(snapshot, dict):
+            raise ValueError("快照不是物件")
+        result = run(snapshot, engine_commit=args.engine_commit, patch_edge_m=args.patch_edge_m)
+    except (RoomShellHighRefused, RhinoRoomError) as exc:
+        # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行原樣顯示，
+        # 所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息（逐塊審主線第五步，協調方 12-04 07:29 追加）。
+        print(exc, file=sys.stderr)
+        return 1
+    except Exception:
+        # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話。原文只交給記錄器，        # 而且用低於警告的等級：子行程沒設記錄去處，Python 只把警告以上的寫到錯誤輸出，原文不會跑到畫面上。
+        _LOG.info("高音子行程沒算成", exc_info=True)
+        print(GENERAL_REFUSAL, file=sys.stderr)
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
         json.dump(result, handle, ensure_ascii=False)
