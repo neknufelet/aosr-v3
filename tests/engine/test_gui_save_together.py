@@ -524,6 +524,42 @@ def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor
     assert [file.read_bytes() for file in files] == before and not journal.exists()
 
 
+def _record_as_a_folder(root: Path, name: str) -> Path:
+    """把 designs/saving/<名字>.json 建成一個資料夾：開站放回時讀它會丟 IsADirectoryError（讀不到，不是讀不懂）。"""
+    journal = root / "designs" / "saving" / f"{name}.json"
+    journal.mkdir(parents=True)
+    return journal
+
+
+def test_a_halfway_record_that_cannot_be_read_does_not_stop_the_site_from_starting(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站放回紀錄時讀不到（這裡是紀錄檔變成一個資料夾）會讓整個網頁起不來：修前開站那一下就丟 IsADirectoryError。
+    讀不到的紀錄照「讀不懂」那一套處理：寫日誌、跳過、紀錄留著，網頁照常起來、別的方案照常讀得到。"""
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{OTHER}.json").write_text(
+        Scheme.model_validate(_scheme(5.0, OTHER)).model_dump_json(), encoding="utf-8")
+    journal = _record_as_a_folder(tmp_path, NAME)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 IsADirectoryError
+        other = client.get(f"/api/schemes/{OTHER}")
+        assert other.status_code == 200, other.text
+        assert other.json()["scheme"]["scheme_id"] == OTHER
+    assert journal.is_dir(), "讀不到的紀錄要留著"
+
+
+def test_a_halfway_record_that_cannot_be_read_names_that_file(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀不到的紀錄（不是讀不懂）同樣要回「讀不懂」那一句、點名那個紀錄檔，那份方案照舊鎖住。
+    修前開站那一下就丟 IsADirectoryError（網頁起不來）。"""
+    journal = _record_as_a_folder(tmp_path, NAME)
+    with _client(tmp_path, monkeypatch) as client:
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        words = opened.json()["error"]
+        assert f"designs/saving/{NAME}.json" in words, words
+        assert "磁碟" not in words, words
+    assert journal.is_dir(), "讀不到的紀錄要留著"
+
+
 def test_a_failed_swap_after_setting_aside_a_broken_places_file_says_what_happened(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """新乙第四輪第 4 條：壞位置檔的改名在寫紀錄之前，換檔失敗時位置檔已經被改名移走，回的卻是「兩份都還是原本的」；
