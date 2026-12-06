@@ -480,20 +480,23 @@ class ZoneMaterialHandlers:
                  kept: SurfaceMaterial | None, record: str | None) -> dict[str, object]:
         """背後換成材料庫的一筆（#1330）：那一筆整塊放進方案那一區（程式只調它前面的層），原牆另外回給網頁記進設計設定。
         ``kept`` 給了是背後沒重選：方案那一區現在的材料原樣留著。"""
-        entry = self._entry(scene.entries, cast(str, choice.material_id))
+        identifier = cast(str, choice.material_id)
+        entry = self._entry(scene.entries, identifier) if kept is None else None
+        label = entry.label if entry is not None else next((row.label for row in scene.entries if row.id == identifier), identifier)
         if kept is None:
+            assert entry is not None
             refuse_off_face(entry, choice.wall)
-        chosen = kept if kept is not None else fixed_surface(entry)
+        chosen = kept if kept is not None else fixed_surface(cast(LibraryEntry, entry))
         if chosen is None or isinstance(chosen, MountedOnWall) or (isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"):
-            raise ZoneMaterialError(f"「{entry.label}」要貼在牆上才成立，不能整塊當背後的牆")
+            raise ZoneMaterialError(f"「{label}」要貼在牆上才成立，不能整塊當背後的牆")
         face = original_face(choice.wall)
         wall = base.material
         if isinstance(wall, MountedOnWall):
             raise ZoneMaterialError(f"原方案這一區本身就是貼在{face}上的構造，認不出{face}；原方案請選貼之前的那一份")
         result: dict[str, object] = {
             "material": _MATERIAL.dump_python(chosen, mode="json"), "origin": base.source, "same_as_original": False,
-            "note": f"背後換成「{entry.label}」（整塊當{face_itself(choice.wall)}，固定不調），程式只調前面的層；換回{face}會放回原來那一面",
-            "backing_entry": entry.id, "backing_wall": _MATERIAL.dump_python(wall, mode="json")}
+            "note": f"背後換成「{label}」（整塊當{face_itself(choice.wall)}，固定不調），程式只調前面的層；換回{face}會放回原來那一面",
+            "backing_entry": identifier, "backing_wall": _MATERIAL.dump_python(wall, mode="json")}
         if choice.replaced_entry is not None and (base.source == "unknown" or (choice.backing_wall is not None and scene.original_walls is None)):
             # 換到背後的那一塊是之前選上去取代牆面的那一筆：紀錄跟著它留著，換回背後時才認得出它不是原牆（#1109 r1-1 審查）。
             result["replaced_entry"] = choice.replaced_entry
@@ -508,7 +511,7 @@ class ZoneMaterialHandlers:
         before = _zone_scattering(scene, choice, item, box, base, None)
         if before is not None:
             result["backing_scattering"] = before.model_dump(mode="json")
-        if kept is None and entry.scattering is not None:
+        if entry is not None and entry.scattering is not None:
             result["scattering"] = entry.scattering.model_dump(mode="json")
         return result
 
