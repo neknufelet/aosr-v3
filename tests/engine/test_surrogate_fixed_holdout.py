@@ -25,6 +25,7 @@ from aosr.materials.search_library import fixed_candidates, with_user_materials
 from aosr.physics.fem_reduced import impedance_rows
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.reporting.scheme import Scheme
+from aosr.runtime import double_precision
 from tests.engine.test_surrogate_training import SAMPLING, SEARCH
 
 TARGET = "fixed:glass_wool_24k_50mm"
@@ -55,31 +56,33 @@ def _same_rows(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpeda
 
 def test_the_exclusion_compares_what_the_solver_sees() -> None:
     """抓 ``Wall`` 與 ``(Wall, "")`` 兩種鍵被當成不同組：求解器眼中同一組的，剔除器也要說相同（補訓練才剔得掉）。"""
-    sets, target, held = _case()
-    first = next(item for item in sets.training_sets() if any(face.kind == "fixed" for face in item.faces))
-    extension = sets.extension_sets(target, search=sets.names, mount="rigid", batch=0)[0]
-    for item in (first, extension):
-        impedances = sets.impedances(item)
-        assert _same_rows(impedances, held)
-        assert same_configuration(impedances, held)
+    with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
+        sets, target, held = _case()
+        first = next(item for item in sets.training_sets() if any(face.kind == "fixed" for face in item.faces))
+        extension = sets.extension_sets(target, search=sets.names, mount="rigid", batch=0)[0]
+        for item in (first, extension):
+            impedances = sets.impedances(item)
+            assert _same_rows(impedances, held)
+            assert same_configuration(impedances, held)
 
 
 def test_the_build_never_trains_on_the_held_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """抓核對那一組混進初始訓練（建替身那一段 ``_prepare`` 交給建模的訓練組）：一組都不准跟它相同；固定材料仍有別的組
     放過它（涵蓋說明記的「訓練放過」照實）。匯出完整模型、起跑配置兩支換成這一題算好的，其餘走產品那一條。"""
-    sets, target, held = _case()
-    scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search_octave_24", density_kg_m3=DENSITY, sound_speed_m_s=SPEED))
-    operators = SimpleNamespace(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
-    monkeypatch.setattr(build, "_configurations", lambda *_: ({TARGET: held}, sets.names, {"floor": (TARGET,)}))
-    monkeypatch.setattr("aosr.reporting.fem_reduced_scheme.export_operators", lambda *_, **__: operators)
-    monkeypatch.setattr("aosr.config.frequency_axis.low_frequency_axis_frequencies", lambda _: (AXIS,))
-    monkeypatch.setattr("aosr.config.capabilities.load_capabilities", lambda _: None)
-    monkeypatch.setattr(run, "scene_wall_materials", lambda *_, **__: dict(KEPT))
-    job = build._Run(tmp_path / "work", tmp_path / "work" / "stage", tmp_path / "slot", None, cast(Scheme, scheme),
-                     SAMPLING, cast(ReducedModelSettings, None), with_user_materials(SEARCH, run.presets_table(), ()), (target,),
-                     1, None, cast(build._Progress, None))
-    prepared = build._prepare(job, tmp_path / "capabilities.toml")
-    trained = prepared.training_sets
-    assert len(trained) == len(prepared.training)
-    assert not any(_same_rows(impedances, held) for impedances in prepared.training)
-    assert any(any(face.kind == "fixed" for face in item.faces) for item in trained)
+    with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
+        sets, target, held = _case()
+        scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search_octave_24", density_kg_m3=DENSITY, sound_speed_m_s=SPEED))
+        operators = SimpleNamespace(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
+        monkeypatch.setattr(build, "_configurations", lambda *_: ({TARGET: held}, sets.names, {"floor": (TARGET,)}))
+        monkeypatch.setattr("aosr.reporting.fem_reduced_scheme.export_operators", lambda *_, **__: operators)
+        monkeypatch.setattr("aosr.config.frequency_axis.low_frequency_axis_frequencies", lambda _: (AXIS,))
+        monkeypatch.setattr("aosr.config.capabilities.load_capabilities", lambda _: None)
+        monkeypatch.setattr(run, "scene_wall_materials", lambda *_, **__: dict(KEPT))
+        job = build._Run(tmp_path / "work", tmp_path / "work" / "stage", tmp_path / "slot", None, cast(Scheme, scheme),
+                         SAMPLING, cast(ReducedModelSettings, None), with_user_materials(SEARCH, run.presets_table(), ()), (target,),
+                         1, None, cast(build._Progress, None))
+        prepared = build._prepare(job, tmp_path / "capabilities.toml")
+        trained = prepared.training_sets
+        assert len(trained) == len(prepared.training)
+        assert not any(_same_rows(impedances, held) for impedances in prepared.training)
+        assert any(any(face.kind == "fixed" for face in item.faces) for item in trained)
