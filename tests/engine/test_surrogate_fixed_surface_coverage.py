@@ -15,10 +15,11 @@ import pytest
 from aosr.config.material_gradient import SCHEME_MATERIAL, MaterialGradientSettings
 from aosr.gradient import surrogate_build as build
 from aosr.gradient.surrogate_coverage import (
-    COVERAGE_VERSION, FamilyCoverage, SurrogateNotTrainedOn, _preset_problems, check_covers, coverage_for, reachable_families,
+    COVERAGE_VERSION, FamilyCoverage, SurrogateNotTrainedOn, _preset_problems, _same_family, check_covers, coverage_for,
+    reachable_families,
 )
 from aosr.gradient.surrogate_files import TRAINING_FILE
-from aosr.materials.search_library import SearchMaterials
+from aosr.materials.search_library import LibraryPreset, SearchMaterials
 from tests.engine.test_surrogate_coverage import BASE, ZONE, _fixed_targets, _legacy, _materials, _written
 
 MPP = "mpp_t1mm_d0p5_gap50"
@@ -45,6 +46,39 @@ def test_a_fixed_surface_trained_as_a_fixed_candidate_on_those_patches_passes(tm
     with pytest.raises(SurrogateNotTrainedOn, match=f"固定面 \\['x0@r1_c1'\\] 放的 {MPP}"):
         _covers(training, {"x0@r1_c1": MPP})
     _covers(training, {"x0@r1_c1": SCHEME_MATERIAL})
+
+
+PLATE = {"kind": "board", "thickness_m": 0.001, "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0}
+HEAVY = {**PLATE, "surface_mass_kg_m2": 15.7}
+WOOL = {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}
+
+
+def _panel_materials() -> SearchMaterials:
+    """板厚可調的家族（#1564）：換樣板是 1 mm、面密度 7.85 kg/m² 的板加 5 cm 棉（板厚 1～1.5 mm 可調）。"""
+    raw = BASE.model_dump(mode="json")
+    raw["family"] = [{"id": "panel_family", "presets": ["panel_1mm"], "thicknesses_m": [0.05],
+                      "cavity_range_m": [0.0, 0.0], "max_total_depth_m": 0.2, "template_preset": "panel_1mm",
+                      "initial_thickness_m": 0.05,
+                      "extra": [{"layer": 1, "field": "thickness_m", "range_m": [0.001, 0.0015], "choices_m": None,
+                                 "initial_m": 0.001}]}]
+    table = (LibraryPreset(id="panel_1mm", material={"kind": "assembly", "backing": "rigid", "layers": [PLATE, WOOL]}),)
+    return SearchMaterials(MaterialGradientSettings.model_validate(raw), table, ())
+
+
+def test_a_panel_with_the_same_thickness_but_a_different_mass_is_not_the_trained_family() -> None:
+    """3a 替-03／替-07：板厚可調時認家族把板厚與板重整格刪掉，只核板厚；方案存的構造板厚一樣、板重卻是兩倍（其餘層相同），
+    修前當成已訓練的同家族放行。板重要照「板重隨板厚等比例」核（同一種板，面密度 ÷ 板厚要一樣）：板厚與板重一起變、
+    比例一樣的仍是同一種板，比例不同的不是。"""
+    materials = _panel_materials()
+    family = materials.settings.family[0]
+    template = materials.presets[0].material
+
+    def stored(plate: dict[str, object]) -> dict[str, object]:
+        return {"kind": "assembly", "backing": "rigid", "layers": [plate, WOOL]}
+
+    assert _same_family(stored(HEAVY), template, family) is False
+    assert _same_family(stored({**PLATE, "thickness_m": 0.0015, "surface_mass_kg_m2": 0.0015 * (7.85 / 0.001)}),
+                        template, family) is True
 
 
 def _recorded(directory: Path, materials: SearchMaterials) -> Path:
