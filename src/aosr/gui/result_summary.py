@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui.result_view import ResultView, ReverberationBandView
-from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
@@ -143,7 +143,7 @@ def _reflection(result: SchemeResult) -> SummaryFigure:
                              label="最強早期反射", value_text="量不到", target_text="",
                              detail_text="", verdict="none")
     # 斜牆照比較頁的叫法、家具列寫家具，其餘認不得的照代號（第六步 Astra 高 6-03：修前不是六面外框牆一律寫「家具」）。
-    names = wall_words(result.scheme) | CORNER_WORDS | {"furniture": "家具"}
+    names = reflection_words(result.scheme)
     where = "＋".join(names.get(wall, wall) for wall in path.wall_sequence)
     return SummaryFigure(key="reflection", category=QualityCategory.REFLECTIONS_AND_ECHO.value,
                          label="最強早期反射", value_text=f"{path.broadband_level_db:.1f} dB",
