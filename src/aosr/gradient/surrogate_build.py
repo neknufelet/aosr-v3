@@ -42,10 +42,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from aosr import runtime
-from aosr.gradient.surrogate_files import (
-    EXIT_FAILED, EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, MODEL_FILE, PROGRESS_FILE, RESULT_FILE, STAGE_DIR,
-    TRAINING_FILE, Phase, RoundRecord, SurrogateProgress, SurrogateResult, Verdict,
-)
+from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
 
 if TYPE_CHECKING:
     from aosr.config.capabilities import CapabilityTable
@@ -54,6 +51,7 @@ if TYPE_CHECKING:
     from aosr.config.material_gradient import Mount
     from aosr.gradient.depth_fit import ZoneRange
     from aosr.gradient.fixed_candidates import CandidateVerdict
+    from aosr.gradient.surrogate_files import Phase, SurrogateProgress, SurrogateResult, Verdict
     from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
     from aosr.materials.search_library import PresetMaterial
     from aosr.physics.fem_reduced import ReducedModel
@@ -106,6 +104,8 @@ class _Progress:
         self.update(phase=phase, phase_started_at=now, **fields)
 
     def build_round(self, report: BuildProgress) -> None:
+        from aosr.gradient.surrogate_files import RoundRecord
+
         rounds = self.current.rounds
         if report.latest is not None:
             rounds = (*rounds, RoundRecord(round=report.latest.round, full_solves=report.full_solves, rank=report.rank,
@@ -124,8 +124,6 @@ def _presets(text: str) -> tuple[str | None, ...]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
-
     parser = argparse.ArgumentParser(prog="python -m aosr.gradient.surrogate_build", description=__doc__.splitlines()[0])
     parser.add_argument("--scheme", type=Path, required=True, help="方案檔（網頁交的是開跑那一刻的快照）")
     parser.add_argument("--work", type=Path, required=True, help="建模資料夾（進度、結果、先建在這裡的 stage/）")
@@ -168,6 +166,7 @@ def _result(work: Path, result: SurrogateResult) -> None:
     # 每一種判決都從這裡寫：被吞掉的停止（見 :class:`_StopGate`）不准寫成「沒過／不收」，照停；放進格子那一次已關住，不受影響。
     STOPS.checkpoint()
     from aosr.gradient.run import write_json_atomic
+    from aosr.gradient.surrogate_files import RESULT_FILE
     write_json_atomic(work / RESULT_FILE, result)
 
 
@@ -252,6 +251,7 @@ def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
     """新的那份旁邊留「舊的搬去哪」：沿用舊格子自己的紀錄（更早換下來的幾份照樣找得到），再加上這一次搬走的那份。
     舊的 manifest 讀不出摘要（例如被閘門拒收、檔案壞掉）就不記它，安裝照常。"""
     from aosr.gradient.run import manifest_sha256
+    from aosr.gradient.surrogate_files import MODEL_FILE
     from aosr.gradient.surrogate_retired import RETIRED_FILE, RetiredCopies, RetiredCopy, read_retired
 
     copies = read_retired(slot)
@@ -449,9 +449,8 @@ def checked_build_compute(device: Literal["cpu", "gpu"], workers: int) -> str:
 
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.paths import config_path
-    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.material_gradient import fixed_target_id, load_material_gradient_settings
     from aosr.config.surrogate_training import load_surrogate_training_settings
-    from aosr.config.material_gradient import fixed_target_id
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.check_identity import check_code_identity
     from aosr.gradient.cli import user_entries
@@ -460,6 +459,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import _checked_fixed_surfaces, fixed_targets
+    from aosr.gradient.surrogate_files import PROGRESS_FILE, RESULT_FILE, STAGE_DIR, SurrogateProgress
     from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
     from aosr.physics.fem_full_batch import checked_device_workers
@@ -570,6 +570,7 @@ def _write_training(job: _Run, sets: TrainingSets, training_sets: Sequence[Mater
                     holdout_sets: Sequence[MaterialSet]) -> None:
     """訓練說明寫進 stage/（補訓練之後同資料夾暫存檔換名整份換一份，補的那幾組記在訓練那一節後面）。"""
     from aosr.gradient.surrogate_coverage import coverage_for
+    from aosr.gradient.surrogate_files import TRAINING_FILE
 
     document = sets.document(training_sets, holdout_sets, coverage_for(job.materials, job.fixed))
     path = job.stage / TRAINING_FILE
@@ -741,6 +742,7 @@ def _train_fixed(job: _Run, builder: ReducedModelBuilder, model: ReducedModel, p
 def _refuse_fixed(job: _Run, extension: _Extension) -> None:
     """補訓練完還有候選沒過：照實寫判決（數字抄差最多的那一個候選的報告；算不出有限數的那一格寫 None，3a 替-25），不放進格子。"""
     from aosr.gradient.run import holdout_rulers
+    from aosr.gradient.surrogate_files import SurrogateResult
 
     ledger = extension.model.ledger
     worst = max((verdict for verdict in extension.verdicts.values() if not verdict.passed),
@@ -878,6 +880,9 @@ def build(args: argparse.Namespace) -> int:
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex
     from aosr.gradient.surrogate_coverage import _bind_training, check_covers
+    from aosr.gradient.surrogate_files import (
+        EXIT_INSTALLED, EXIT_NOT_USABLE, MODEL_FILE, TRAINING_FILE, SurrogateResult,
+    )
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
     job = _open(args, code_identity)
@@ -942,6 +947,8 @@ def build(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """參數錯由 argparse 以離開碼 2 結束；放進格子 0；留出驗證或閘門不過 4；被停 3；其餘錯誤原文寫標準錯誤、回 1。"""
+    from aosr.gradient.surrogate_files import EXIT_FAILED, EXIT_STOPPED
+
     args = _parser().parse_args(None if argv is None else list(argv))
     runtime.configure_calculation_jax()
     try:
