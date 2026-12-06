@@ -312,7 +312,7 @@ def test_pressing_use_twice_writes_back_only_once(browser: Browser, tmp_path: Pa
         page.wait_for_function("() => window.useFetches.includes('/api/search-jobs')")
         started = cast(list[str], page.evaluate("() => window.useFetches"))
         assert started.count("/api/search-jobs") == 1, f"連按兩下開了不只一次寫回：{started}"
-        expect(page.locator("#pr-note")).to_have_text("寫不回方案：考卷：這一次存不進去")
+        expect(page.locator("#pr-note")).to_have_text("寫不回方案（方案沒有改）：考卷：這一次存不進去")
         assert puts[before:] == [f"{url}/api/schemes/{NAME}"], f"連按兩下送出了不只一筆候選：{puts[before:]}"
         assert page.evaluate("() => window.searchApplying()") is False, "寫回失敗之後旗子沒放下，右欄一直拒收"
         with page.expect_request(lambda request: request.method == "PUT"):

@@ -26,7 +26,9 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 async function getJson(path, options = {}) {
   const reply = await fetch(path, {cache: "no-store", ...options});
   const body = await reply.json().catch(() => ({error: `伺服器出錯（狀態 ${reply.status}）`}));
-  if (!reply.ok) throw new Error(body.error || `狀態 ${reply.status}`);
+  // 方案存不進去（422）時原因放在 problems（每一條有 text），不在 error：照那幾句講，不准只剩「狀態 422」（老闆 12-06）。
+  const problems = Array.isArray(body.problems) ? body.problems.map((item) => item?.text).filter(Boolean).join("；") : "";
+  if (!reply.ok) throw new Error(body.error || problems || `伺服器出錯（狀態 ${reply.status}）`);
   return body;
 }
 
@@ -278,12 +280,15 @@ async function use(event) {
     const placed = detail.placed;
     scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
     for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
-    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲傾角
+    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲位置與傾角
     // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
+    // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（search/layout.py 的 cloud_tilt_pose）；只帶傾角，
+    // 斜的天雲留在原本的高度、一端穿出天花板，整份存不進去（老闆 12-06「寫不回方案：狀態 422」）。
     const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
     for (const item of scheme.furniture || []) {
       const found = searched.get(item.furniture_id);
       if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
+      if (found.placement.bottom_center_m) item.placement.bottom_center_m = found.placement.bottom_center_m;
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
@@ -296,7 +301,7 @@ async function use(event) {
     const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
     window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
-  } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
+  } catch (error) { note(`寫不回方案（方案沒有改）：${error.message}`); } finally { if (!leaving) applying = false; }
 }
 // 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
 // 才清（別的訊息不動）；畫著的還是寫回前的位置（右欄、「現在」幾格），重讀方案換成寫回之後的（Fable 複查第 1、2 點與補修）。

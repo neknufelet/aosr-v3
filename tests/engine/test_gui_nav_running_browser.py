@@ -234,3 +234,24 @@ def test_review_fixes_on_links_and_slow_lists(browser: Browser, tmp_path: Path) 
         page.goto(f"{base}/search-start?scheme={OTHER}")
         expect(page.locator("#now-front")).to_be_visible(timeout=3000)
         assert watched.page_errors == []
+
+
+def test_go_back_from_01_with_unsaved_edits_keeps_the_running_scheme(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1735 第 1 條：01 開著別份、改了沒存，按頂列「正在算 … 回去看 ▸」、選「不存走」——網址要是正在算的那一份與那一跑，
+    不准被 01 的離頁那一問換成開著的這一份（換了就帶著別份的 job 開這一份）。"""
+    from tests.engine._input_page_steps import no_autosave, reveal
+    from tests.engine.test_gui_zone_elevation_browser import _open_scheme
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, base, _running())
+        page.goto(base)
+        _open_scheme(page, OTHER)
+        no_autosave(page)
+        field = reveal(page, "#speaker-left-x")
+        field.fill(str(round(float(field.input_value()) + 0.1, 3)))
+        field.press("Tab")
+        page.locator("#top-running").click()
+        expect(page.locator("#leave-edits")).to_be_visible()
+        page.get_by_role("button", name="不存走", exact=True).click()
+        page.wait_for_url(f"{base}{RUNNING_HREF}")
+        assert watched.page_errors == []
