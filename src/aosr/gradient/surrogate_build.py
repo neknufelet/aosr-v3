@@ -558,6 +558,15 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     pairs = [(item, sets.impedances(item)) for item in sets.training_sets()]
     pairs = [(item, impedances) for item, impedances in pairs
              if not any(same_configuration(impedances, held) for held in configurations.values())]
+    # 候選准用全部面片時（3a 替-04 第 2 條）：上面那兩組固定材料訓練都等於核對配置、被剔掉，隨機組又不抽固定材料，
+    # 訓練就一片都沒放過它。照現成的「單獨換那幾片」用現成的補訓練第 0 批規則補位；同樣不等於核對配置才收。
+    for target in job.fixed:
+        if target.target in {face.target for item, _ in pairs for face in item.faces if face.kind == "fixed"}:
+            continue
+        for item in sets.single_swap_sets(target, search=search, ties=job.start.ties if job.start is not None else ()):
+            impedances = sets.impedances(item)
+            if not any(same_configuration(impedances, held) for held in configurations.values()):
+                pairs.append((item, impedances))
     training_sets, holdout_sets = [item for item, _ in pairs], sets.holdout_sets()
     training = [impedances for _, impedances in pairs]
     holdout = [sets.impedances(item) for item in holdout_sets]

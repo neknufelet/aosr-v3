@@ -34,7 +34,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -366,6 +366,17 @@ class TrainingSets:
             sets.append(MaterialSet(f"{word}（搜尋的片隨機 {index}、其他幾片也換隨機家族）", mount,
                                     faces(lambda: self._random_face(rng), self.sampling.extension.swap_probability)))
         return sets
+
+    def single_swap_sets(self, item: FixedTarget, *, search: Collection[str],
+                         ties: Iterable[Sequence[str]] = ()) -> list[MaterialSet]:
+        """固定材料那兩組初始訓練都被剔掉時的補位組（3a 替-04 第 2 條）：候選准用全部面片時，那兩組都是「准用的片全放它」，
+        等於核對配置、會被剔掉，隨機組又不抽固定材料，訓練就一片都沒放過它。照現成的「單獨換那幾片」
+        （surrogate_fixed_checks.check_units）用現成的補訓練第 0 批規則各放一組：候選放在那一片，其他片照原牆或各家族最薄；
+        一起換那一組就是那兩組本身，不重複放。"""
+        from aosr.gradient.surrogate_fixed_checks import check_units
+
+        return [group for unit in check_units(item.surfaces, ties) if tuple(unit) != tuple(item.surfaces)
+                for group in self.extension_sets(item, search=search, mount=MOUNT_ON_WALL, batch=0, only=unit)]
 
     def _base_sets(self) -> list[MaterialSet]:
         sets = [self._uniform("全部原牆", ORIGINAL)]
