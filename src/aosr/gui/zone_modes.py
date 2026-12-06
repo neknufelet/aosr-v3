@@ -220,7 +220,7 @@ def already_on(current: SurfaceMaterial, entry: LibraryEntry) -> bool:
         # 由寫入端取形狀；用 unknown 排除「跟原牆相同就不貼」的判斷，辨認只看貼層，不看背後原牆。
         written = zone_material(current, Origin(current.wall, "unknown"), entry, already_here=True).material
         return isinstance(written, MountedOnWall) and same_build(current.layers, written.layers)
-    return current == fixed_surface(entry)
+    return same_build(current, fixed_surface(entry))
 
 
 def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | None, wall: str | None = None, *,

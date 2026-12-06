@@ -128,6 +128,29 @@ def test_recognizing_mounted_layers_ignores_flow_source_and_the_original_wall(
     assert already_on(MountedOnWall.model_validate(material), entry)
 
 
+@pytest.mark.parametrize("route", ["/api/zone-material", "/api/zone-material/batch"])
+def test_an_original_matching_a_builtin_except_the_flow_source_note_is_not_refused(
+        client: TestClient, route: str) -> None:
+    document = zone_document()
+    material = _wool()
+    cast(list[Doc], material["layers"])[0]["flow_resistivity_source"] = "measured"
+    _floor(document)["material"] = material
+    # 同一份原材料在適用的牆面，寫入端會保留原樣；地板重套也應得到相同結果。
+    wall_document = deepcopy(document)
+    cast(dict[str, list[Doc]], cast(Doc, wall_document["scene"])[NEW])["x0"][0]["material"] = material
+    status, written = _post(client, wall_document, route, "x0", WOOL)
+    assert status == 200, written
+    assert written["same_as_original"] is True
+    assert written["material"] == material
+    status, got = _post(client, document, route, "floor", WOOL)
+    assert status == 200, got
+    assert got["same_as_original"] is True
+    assert got["material"] == written["material"]
+    status, refused = _post(client, zone_document(), route, "floor", WOOL)
+    assert status == 400, refused
+    assert "不能用在地板" in str(refused["error"])
+
+
 def test_builtin_wool_cannot_be_newly_selected_as_a_floor_backing(tmp_path: Path) -> None:
     with pytest.raises(ZoneBatchError, match="地板"):
         _batch(_handler(tmp_path), zone_document(), choice="backing", keep_backing=False)
