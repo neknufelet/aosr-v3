@@ -84,11 +84,11 @@ def test_js_uses_one_scale_for_both_axes(browser: Browser, tmp_path: Path) -> No
         open_example_scheme(page, url, tmp_path)
         room = cast(dict[str, float], page.request.get(f"{url}/api/example").json()["scheme"]["scene"]["room_m"])
         page.wait_for_selector("#plan-xy rect")
-        # 俯視圖前牆朝上（#1699）：畫面橫向是房間哪一軸，照伺服器給這張圖的 front_wall（前牆在 x 牆時橫向是 Ly、
-        # 縱向是 Lx；在 y 牆時橫向 Lx、縱向 Ly）。側面圖照舊橫向 Lx、縱向 Lz。
-        front = cast(str, page.evaluate("shownPlan.front_wall"))
-        top_axes = ("Ly", "Lx") if front in ("x0", "xL") else ("Lx", "Ly")
-        for selector, (across, down) in (("#plan-xy", top_axes), ("#plan-xz", ("Lx", "Lz"))):
+        # 俯視圖前牆朝上（#1699）：這份範例的前牆是 x0（喇叭靠 x 起點牆、主位面向它），所以畫面橫向是房間 Ly、
+        # 縱向是 Lx。前牆寫死在考卷裡、另外核頁面收到的那一個：伺服器給錯前牆時，畫圖跟著錯、這裡照樣抓得到。
+        # 側面圖照舊橫向 Lx、縱向 Lz。
+        assert page.evaluate("shownPlan.front_wall") == "x0"
+        for selector, (across, down) in (("#plan-xy", ("Ly", "Lx")), ("#plan-xz", ("Lx", "Lz"))):
             rectangle = page.locator(f"{selector} rect").first
             # 尺寸答案取自範例寫入端；量實際 SVG，兩軸的每公尺比例必須相同。
             width = float(rectangle.get_attribute("width") or "0")
