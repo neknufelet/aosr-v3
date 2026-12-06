@@ -47,6 +47,10 @@ _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _BODY_ALLOWANCE = 64 * 1024
 
 
+class MaterialVersionConflict(ValueError):
+    """選材時看到的版本已過期；前端需重拿選單，請使用者確認。"""
+
+
 def _layer_areas(room: RoomShell) -> dict[str, float]:
     """每個圖層的面積，直接從三角形算：檢查沒過（例如座位朝向不對）時也有，畫面才看得到圖。"""
     areas: dict[str, float] = {}
@@ -313,8 +317,8 @@ class RoomModels:
                      and isinstance(versions.get(name), str) and versions[name] != entry_version(entries[value])]
             if stale:
                 name, value = stale[0]
-                raise ValueError(f"圖層「{name}」選的「{entries[value].label}」（{value}）在另一個分頁改過了，"
-                                 "頁面看到的不是現在這一筆；請重新選一次再算")
+                raise MaterialVersionConflict(f"圖層「{name}」選的「{entries[value].label}」（{value}）在另一個分頁改過了，"
+                                              "頁面看到的不是現在這一筆；請重新選一次再算")
         mounted = sorted({entries[value].label for value in chosen.values() if value != HARD_KEY and _needs_wall(entries[value])})
         if mounted:
             raise ValueError(f"「{'」「'.join(mounted)}」要貼在原牆上才成立；自訂房間的圖層還指定不了被貼的那面牆，"
@@ -375,6 +379,9 @@ def room_model_routes(models: RoomModels, static: Path) -> list[Route]:
     async def page(request: Request) -> Response:
         return FileResponse(static / "room_model.html", media_type="text/html")
 
+    async def choices(request: Request) -> Response:
+        return JSONResponse({"choices": models.choices()})
+
     async def bounded_json(request: Request) -> object:
         """邊讀邊數：宣告的或實際讀到的超過上限就停，不把一整包讀進記憶體再判。"""
         declared = request.headers.get("content-length", "")
@@ -402,6 +409,8 @@ def room_model_routes(models: RoomModels, static: Path) -> list[Route]:
     async def start(request: Request) -> Response:
         try:
             return JSONResponse(models.start(request.path_params["model_id"], await request.json()))
+        except MaterialVersionConflict as exc:
+            return JSONResponse({"error": str(exc), "materials_changed": True}, status_code=400)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         except ValueError as exc:
@@ -413,7 +422,8 @@ def room_model_routes(models: RoomModels, static: Path) -> list[Route]:
         except (ValueError, FileNotFoundError, KeyError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
 
-    return [Route("/room-model", page), Route("/api/room-models", upload, methods=["POST"]),
+    return [Route("/room-model", page), Route("/api/room-model-materials", choices),
+            Route("/api/room-models", upload, methods=["POST"]),
             Route("/api/room-models/{model_id}/runs", start, methods=["POST"]),
             Route("/api/room-model-jobs/{run_id}", job)]
 

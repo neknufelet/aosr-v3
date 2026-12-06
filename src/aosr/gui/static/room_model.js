@@ -19,7 +19,8 @@
     // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
     // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
     const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
-    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
+    if (!response.ok || data === null) throw Object.assign(new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`),
+      {materialsChanged: data?.materials_changed === true});
     return data;
   }
 
@@ -38,6 +39,15 @@
   // 造型層不限。帶材料時也用這一把核對上一版選的那一筆還用不用得上。
   const usable = (data, layer) => data.choices.filter((choice) => !layer.faces || !choice.faces ||
     layer.faces.every((face) => choice.faces.includes(face)));
+
+  async function refreshMaterials(mine) {
+    const data = await call("/api/room-model-materials");
+    if (starting !== mine) return;
+    drafts.set(model.id, picked());
+    showModel({...model, choices: data.choices});
+    document.dispatchEvent(new CustomEvent("room-model-materials"));
+    $("state").textContent = "材料已更新，請確認後再算";
+  }
 
   function showModel(data) {
     const changed = model?.id !== data.id;
@@ -256,9 +266,15 @@
       later(activeRun);
     } catch (error) {
       if (starting !== mine) return;
+      if (error.materialsChanged) {
+        try { await refreshMaterials(mine); }
+        catch (refreshError) {
+          if (starting === mine) $("state").textContent = `材料選單更新失敗：${refreshError.message}；請重新上傳模型再選材料`;
+        }
+        if (starting !== mine) return;
+      } else $("state").textContent = error.message;
       starting = null;
       $("run").disabled = false;
-      $("state").textContent = error.message;
     }
   });
 })();

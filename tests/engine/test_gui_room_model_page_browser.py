@@ -12,7 +12,11 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, Route, expect
+import pytest
 
+from aosr.gui.jobs import JobManager
+from aosr.gui.material_editor import user_library_path
+from aosr.materials.library import builtin_entries, dump_user_library
 from tests.engine._input_page_steps import open_example_scheme
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
@@ -47,6 +51,42 @@ def _pick_other(page: Page, layer: str) -> str:
     value = select.evaluate("node => [...node.options].find(option => option.value !== '-').value")
     select.select_option(value)
     return str(value)
+
+
+def test_reselecting_a_material_after_another_tab_updates_it_can_start_the_run(
+        browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    template = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
+    mine = template.model_copy(update={"id": "my_panel", "label": "我的吸音板"})
+    user_library_path(tmp_path).write_text(dump_user_library((mine,)), encoding="utf-8")
+    # 保留真正的快照與版本核對，只拿掉最後啟動重計算的那一步。
+    monkeypatch.setattr(JobManager, "start_snapshot", lambda *_args, **_kwargs: {
+        "run_id": "a" * 32, "display_text": "計算低頻中"})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _uploaded(page, base)
+        panel = page.locator("#layers select[data-layer='Panel_吸音棉']")
+        panel.select_option("my_panel")
+        kept = _pick_other(page, "Wall_乳膠漆")
+        old_version = panel.locator("option:checked").get_attribute("data-version")
+        with _open(browser, base) as other:
+            changed = mine.model_copy(update={"label": "另一頁改過的吸音板"})
+            response = other.page.request.put(f"{base}/api/materials/my_panel", data=changed.model_dump(mode="json"))
+            assert response.status == 200, response.text()
+            version = response.json()["version"]
+        assert version != old_version
+        with page.expect_response("**/api/room-models/*/runs") as refused:
+            page.locator("#run").click()
+        assert refused.value.status == 400
+        expect(page.locator("#state")).to_contain_text("材料已更新，請確認後再算")
+        assert page.locator("#layers select[data-layer='Wall_乳膠漆']").input_value() == kept
+        panel.select_option("-")
+        panel.select_option("my_panel")
+        assert panel.locator("option:checked").get_attribute("data-version") == version
+        page.route("**/api/room-model-jobs/*", lambda route: _fulfill_json(route, {"status": "running", "text": "計算低頻中"}))
+        with page.expect_response("**/api/room-models/*/runs") as started:
+            page.locator("#run").click()
+        assert started.value.status == 200, started.value.text()
+        expect(page.locator("#state")).to_contain_text("計算低頻中")
 
 
 def test_changing_a_material_drops_the_curve_of_the_old_materials(browser: Browser, tmp_path: Path) -> None:
