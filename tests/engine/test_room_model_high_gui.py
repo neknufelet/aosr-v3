@@ -310,3 +310,109 @@ def test_scattering_follows_each_layer_material(monkeypatch: pytest.MonkeyPatch)
         rise = [b - a for a, b in zip(energy["late"], more["late"], strict=True)]
         assert min(rise) >= 0.0 and max(rise) > 0.0, rise  # 兩位小數裡看得出來的頻點不一定每一點都有
     assert hits > 0
+
+
+def _high_argv(tmp_path: Path, names: list[str]) -> list[str]:
+    """高音子行程的命令列：快照（模型路徑、每層硬牆）與輸出檔。"""
+    source, out = tmp_path / "snapshot.json", tmp_path / "result.json"
+    source.write_text(json.dumps({"model_path": str(TEST_ROOM), "material_by_layer": dict.fromkeys(names)}), encoding="utf-8")
+    return [str(source), "--out", str(out), "--engine-commit", "a" * 40,
+            "--capabilities", str(config_path("capabilities.toml"))]
+
+
+def _room_layer_names(room: RoomShell) -> list[str]:
+    return sorted({t.layer for t in (*room.shell, *(t for solid in room.solids for t in solid.triangles))})
+
+
+def test_the_high_run_command_prints_one_plain_sentence_when_it_refuses(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """協-高音main（協調方 12-04 07:29）：高音子行程 main 不接 run() 丟的錯，拒算時（喇叭貼著聽位）畫面是追蹤訊息尾巴。
+    照低頻 room_shell_run.main 的分法：自家白話錯照印、非零離開、不寫結果檔、不帶追蹤訊息。"""
+    room, _ = _test_room()
+    on_seat = dataclasses.replace(room.speakers[1], position=room.seats[0].position)
+    moved = dataclasses.replace(room, speakers=(room.speakers[0], on_seat))
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: moved)
+    try:
+        code = room_shell_high_run.main(_high_argv(tmp_path, _room_layer_names(room)))
+    except Exception as exc:
+        pytest.fail(f"main 沒有接住 run() 丟的錯，整支帶追蹤訊息結束：{exc!r}")
+    err = capsys.readouterr().err
+    assert code != 0
+    assert "喇叭" in err and "移開" in err and "Traceback" not in err, err
+    assert not (tmp_path / "result.json").exists()
+
+
+def test_the_high_run_command_prints_a_plain_sentence_for_a_library_error(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """協-高音main 的另一半：程式庫丟的英文錯改印一句通用白話，英文原文與追蹤訊息都不進錯誤輸出。"""
+    def boom(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise np.linalg.LinAlgError("English message from the library")
+
+    room, _ = _test_room()
+    monkeypatch.setattr(room_shell_high_run, "run", boom)
+    try:
+        code = room_shell_high_run.main(_high_argv(tmp_path, _room_layer_names(room)))
+    except Exception as exc:
+        pytest.fail(f"main 沒有接住程式庫丟的錯，整支帶追蹤訊息結束：{exc!r}")
+    err = capsys.readouterr().err
+    assert code != 0
+    assert "沒算成" in err and "Traceback" not in err and "English message from the library" not in err, err
+
+
+def test_a_blocked_line_of_sight_is_reported_in_plain_words_from_main(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """真的路徑表被造型擋住直達聲，main 要保留使用者挪得開的原因。"""
+    room = dataclasses.replace(_l_shaped_room(), solids=(_block((1.0, 0.5, 0.5), (1.5, 1.5, 1.5)),),
+                               speakers=(Placement("SPK_FLOOR", (0.5, 1.0, 1.0), (1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, (2.5, 1.0, 1.0), (-1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, load_room_shell_import_settings(config_path("room_shell_import.toml"))).ok
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: room)
+    code = room_shell_high_run.main([*_high_argv(tmp_path, _room_layer_names(room)), "--patch-edge-m", "2.0"])
+    err = capsys.readouterr().err
+    assert "直線被擋住" in err, err
+    assert code != 0
+    assert re.search(r"[A-Za-z]", err) is None, err
+    assert not (tmp_path / "result.json").exists()
+
+
+def _high_material_argv(tmp_path: Path) -> list[str]:
+    room, _ = _test_room()
+    argv = _high_argv(tmp_path, _room_layer_names(room))
+    source = Path(argv[0])
+    snapshot = json.loads(source.read_text(encoding="utf-8"))
+    material = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
+    snapshot["material_by_layer"]["Panel_吸音棉"] = material.model_dump(mode="json")
+    source.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    return argv
+
+
+def test_a_value_error_from_the_material_calculation_names_the_layer_like_the_low_run(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def broken_material(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("材料算不出阻抗，請檢查構造")
+
+    monkeypatch.setattr(room_shell_high_run, "normal_impedance", broken_material)
+    code = room_shell_high_run.main(_high_material_argv(tmp_path))
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err == "圖層 Panel_吸音棉：材料算不出阻抗，請檢查構造\n", err
+    assert "Traceback" not in err
+    assert not (tmp_path / "result.json").exists()
+
+
+def test_an_unexpected_material_error_keeps_its_original_trace_beside_the_result(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def broken_material(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("Original English failure in the material calculation")
+
+    monkeypatch.setattr(room_shell_high_run, "normal_impedance", broken_material)
+    code = room_shell_high_run.main(_high_material_argv(tmp_path))
+    assert code == 1
+    assert capsys.readouterr().err == room_shell_high_run.GENERAL_REFUSAL + "\n"
+    trace = tmp_path / "result.trace.log"
+    assert trace.is_file(), "結果檔旁應留下完整追蹤記錄"
+    text = trace.read_text(encoding="utf-8")
+    assert "Traceback (most recent call last):" in text
+    assert "RuntimeError: Original English failure in the material calculation" in text
+    assert "broken_material" in text and "normal_impedance" in text
+    assert not (tmp_path / "result.json").exists()
