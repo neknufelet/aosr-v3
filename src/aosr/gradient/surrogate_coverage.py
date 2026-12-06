@@ -48,7 +48,7 @@ from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
-from aosr.materials.variable_names import LINKED_MASS_FIELD, variable_name
+from aosr.materials.variable_names import LINKED_MASS_FIELD, mass_per_thickness, variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
@@ -269,10 +269,22 @@ def _shape_identity(material: Mapping[str, object], family: FamilySettings) -> l
     layers = _layers(material)
     wool, gaps = _wool_and_cavities(layers)
     adjustable = {(item.layer - 1, item.field) for item in family.extra}
-    adjustable |= {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
-    return [{key: value for key, value in layer.items()
-             if not (index == wool and key == "thickness_m") and (index, key) not in adjustable}
+    linked = {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
+    # 板厚可調時板重跟著板厚等比例（``variable_names`` 那一條）：板重那一格不能整格刪掉，改成比「面密度 ÷ 板厚」，
+    # 同一種板比例一樣、換一種板比例就不一樣（3a 替-07：修前板厚與板重都刪掉，只核板厚）。
+    return [{key: _linked_cell(layer, value) if (index, key) in linked else value
+             for key, value in layer.items()
+             if not (index == wool and key == "thickness_m") and ((index, key) not in adjustable or (index, key) in linked)}
             for index, layer in enumerate(layers) if index not in gaps]
+
+
+def _linked_cell(layer: Mapping[str, object], value: object) -> object:
+    """板厚可調那一層的板重：比「面密度 ÷ 板厚」（variable_names.mass_per_thickness 那一條），不是板重本身；
+    寫不出數字的照原樣留著，讓呼叫端照一般欄位比。"""
+    thickness = layer.get(DEPTH_FIELD)
+    if isinstance(value, (int, float)) and isinstance(thickness, (int, float)):
+        return mass_per_thickness(float(value), float(thickness))
+    return value
 
 
 def product_families() -> tuple[FamilySettings, ...]:
