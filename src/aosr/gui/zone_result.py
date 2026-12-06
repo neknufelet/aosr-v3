@@ -211,7 +211,7 @@ def overlapping_zones(original: OriginalWalls, wall: str,
     return tuple(found)
 
 
-def _shape(plan: RoomPlan | None) -> dict[str, object] | None:
+def plan_shape(plan: RoomPlan | None) -> dict[str, object] | None:
     """平面的形狀（推牆、切角；不含斜牆材質）；沒推沒切的平面跟長方體同一個形狀。"""
     if plan is None:
         return None
@@ -273,7 +273,7 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
     換之前那一面（:func:`_swapped_corner`），其餘構造拆回原牆、不帶散射。"""
     plan = design.scene.plan
     if original is not None:
-        if _shape(original.plan) != _shape(plan):
+        if plan_shape(original.plan) != plan_shape(plan):
             raise BaselineRefused(f"原方案「{original.scheme_id}」的平面（推牆、切角）跟設計不同，斜牆對不上，原牆鋪不上去")
         if original.plan is None:
             return None

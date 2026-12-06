@@ -16,7 +16,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import plain_problem, plain_problems
 from aosr.gui.zone_design import NAME
-from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones
+from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones, plan_shape
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
 from aosr.physics.report_validation import FieldValueError, wall_numbers
@@ -201,7 +201,7 @@ def different_from_original(original: ComparisonWalls | None, room: Room, wall: 
         return ConstructionComparison("unknown", reason=original.reason)
     if original.room_m != room:
         return ConstructionComparison("unknown", reason="原方案的房間尺寸跟設計不同")
-    if original.plan != design_plan:
+    if plan_shape(original.plan) != plan_shape(design_plan):
         return ConstructionComparison("unknown", reason="原方案的平面跟設計不同（推牆或切角），看不出這一區原本是什麼")
     if isinstance(original, ImpedanceWalls):
         return ConstructionComparison("original" if original.by_wall[wall] == _comparison_value(material) else "picked")

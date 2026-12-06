@@ -3,10 +3,13 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from httpx import Response
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.zone_construction import ConstructionComparison
+from aosr.reporting.scheme import RoomPlan
 from tests.engine._construction_cases import construction
 from tests.engine._surface_zone_cases import OLD, room109_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -128,7 +131,8 @@ def test_an_original_room_with_a_different_plan_is_not_the_same_wall() -> None:
     targets = library_depth_targets(SETTINGS, [_ENTRY.validate_python(entry)],
                                     read_original=lambda name: comparison_walls(_scheme(original)))
     page = zone_limits(scheme.model_dump(mode="json"), design.model_dump(mode="json"), depth_targets=lambda: targets)
-    assert page["picked_constructions"]["y0"]["out"]["state"] == "unknown", page["picked_constructions"]
+    picked = cast(dict[str, dict[str, dict[str, str]]], page["picked_constructions"])
+    assert picked["y0"]["out"]["state"] == "unknown", picked
     lines = _lines(page, "y0", "out")
     assert lines and any("平面" in line["text"] for line in lines), lines
 
@@ -150,3 +154,42 @@ def test_a_construction_that_differs_only_in_the_flow_source_note_is_the_same_bu
     room = Room(Lx=5.0, Ly=4.0, Lz=3.0)
     original = OriginalWalls("before", room, {"x0": (WholeWallZone(area="whole_wall", material=noted),)})
     assert different_from_original(original, room, "x0", "whole_wall", ((0.0, 4.0), (0.0, 3.0)), plain).state == "original"
+
+
+def _compare_plans(original_plan: RoomPlan | None, design_plan: RoomPlan | None) -> ConstructionComparison:
+    from aosr.geometry.shoebox import Room
+    from aosr.gui.zone_construction import different_from_original
+    from aosr.gui.zone_result import OriginalWalls
+    from aosr.materials.construction_models import ConstantImpedance
+    from aosr.physics.report_surfaces import WholeWallZone
+
+    room = Room(Lx=5.0, Ly=4.0, Lz=3.0)
+    material = ConstantImpedance(impedance_pa_s_m=2000.0)
+    original = OriginalWalls("before", room, {"x0": (WholeWallZone(area="whole_wall", material=material),)}, plan=original_plan)
+    return different_from_original(original, room, "x0", "whole_wall", ((0.0, 4.0), (0.0, 3.0)), material, design_plan)
+
+
+@pytest.mark.parametrize("change", ["material", "scattering"])
+def test_a_plan_differing_only_in_corner_materials_is_the_same_wall(change: str) -> None:
+    """推牆、切角都相同，只換斜牆材料或散射，仍能比對原牆。"""
+    from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan
+
+    corner = {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0},
+              "scattering": {"value": 0.2, "source": "考卷自填，不是真材料的數字"}}
+    original = _plan(left={"front_inset_m": 0.0, "back_inset_m": 0.8}, back_left=BACK_CUT,
+                     corner_materials={"back_left": corner})
+    replacement = ({"material": {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}} if change == "material"
+                   else {"scattering": {"value": 0.4, "source": "考卷自填，不是真材料的數字"}})
+    design = RoomPlan.model_validate(original.model_dump(mode="json") | {"corner_materials": {"back_left": corner | replacement}})
+    comparison = _compare_plans(original, design)
+    assert comparison.state != "unknown", comparison
+
+
+@pytest.mark.parametrize("original_has_plan", [False, True])
+def test_no_plan_and_an_all_zero_plan_are_the_same_wall(original_has_plan: bool) -> None:
+    """沒給平面與沒推牆、沒切角的全零平面，兩個方向都照常比對。"""
+    from tests.engine.test_stage_two_plan_room import _plan
+
+    plan = _plan()
+    comparison = _compare_plans(plan if original_has_plan else None, None if original_has_plan else plan)
+    assert comparison.state == "original", comparison
