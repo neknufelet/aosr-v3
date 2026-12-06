@@ -89,7 +89,7 @@ def _setup_real_adopt_app(
 def _cut_candidate(user: Scheme, *, front_side: float = 1.5, back_side: float = 0.6) -> Scheme:
     """從使用者方案的第一階段快照產生一個真實經 refit_walls 算出的切角候選。"""
     snap = stage_one_snapshot(user, library=builtin_entries())
-    plan = snap.scene.plan
+    plan = snap.scene.plan or _zoned_user_scheme(with_plan=True).scene.plan
     assert plan is not None
     cand_plan = plan.model_copy(update={
         "front_left": plan.front_left.model_copy(update={"along_side_m": front_side}),
@@ -364,9 +364,8 @@ def test_adopt_route_from_rectangle_with_auto1_door_fills_corner_materials(
             zone["id"] = "auto1"
     user = Scheme.model_validate(doc)
 
-    # 從切角候選套到這間長方形方案：y0 側前左與後左斜牆必須自動補上 y0 補滿區材質（1200.0）。
-    cut_seed = _zoned_user_scheme(with_plan=True)
-    candidate = _cut_candidate(cut_seed, front_side=1.5, back_side=0.6)
+    # 從這間長方形方案搜出切角候選：y0 側前左與後左斜牆必須自動補上 y0 補滿區材質（1200.0）。
+    candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
     client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -459,8 +458,7 @@ def test_adopt_corner_never_takes_mounted_auto1_when_base_zones_named_left_right
         {"area": "rectangle", "id": "right", "u_m": [4.0, 6.0], "v_m": [0.0, 3.0], "material": filler},
     ]
     user = Scheme.model_validate(doc)
-    cut_seed = _zoned_user_scheme(with_plan=True)
-    candidate = _cut_candidate(cut_seed, front_side=0.6, back_side=0.6)
+    candidate = _cut_candidate(user, front_side=0.6, back_side=0.6)
     adopted = adopt_room(user, candidate, library=builtin_entries())
     assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
     back_left_mat = adopted.scene.plan.corner_materials["back_left"].material
@@ -930,3 +928,42 @@ def test_adopt_shorter_wall_never_checks_blank_fills_that_only_shrank() -> None:
                                       {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 7777.0}})
     adopted = adopt_room(user, candidate, library=builtin_entries())
     assert adopted.scene.room_m.Lz == pytest.approx(user.scene.room_m.Lz - 0.2)
+
+
+def test_stage_one_snapshot_accepts_uncut_corner_material() -> None:
+    """H7 搜房型：方案沒切的角帶使用者挑的材料（全零平面或只切前角卻預選後角），stage_one_snapshot 建得起來且保留挑選。"""
+    zero = {"along_end_m": 0.0, "along_side_m": 0.0}
+    pick = {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 54321.0}}
+    doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
+    doc["scene"]["plan"] = {
+        "front_wall": "x0", "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": zero, "front_right": zero, "back_left": zero, "back_right": zero,
+        "corner_materials": {"front_left": pick},
+    }
+    snap = stage_one_snapshot(Scheme.model_validate(doc), library=builtin_entries())
+    assert snap.scene.plan is not None and snap.scene.plan.corner_materials is not None
+    assert snap.scene.plan.corner_materials["front_left"].material == ConstantImpedance(impedance_pa_s_m=54321.0)
+
+
+def test_adopt_rectangular_candidate_preserves_user_corner_materials() -> None:
+    """H7 搜房型：採用沒切角的長方形候選（candidate.scene.plan is None）時，使用者挑好的斜牆材料改存成全零平面＋corner_materials。"""
+    from aosr.gui.room_search import adopt_placed
+
+    user = _zoned_user_scheme(with_plan=True)
+    assert user.scene.plan is not None and user.scene.plan.corner_materials is not None
+    rect_user = _zoned_user_scheme(with_plan=False)
+    candidate = _rectangle_candidate(rect_user, Room(5.6, rect_user.scene.room_m.Ly, rect_user.scene.room_m.Lz))
+    assert candidate.scene.plan is None
+
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    plan = adopted.scene.plan
+    assert plan is not None
+    assert plan.front_wall == user.scene.plan.front_wall
+    assert (plan.left.front_inset_m, plan.left.back_inset_m, plan.right.front_inset_m, plan.right.back_inset_m) == (0.0,) * 4
+    assert all((getattr(plan, name).along_end_m, getattr(plan, name).along_side_m) == (0.0, 0.0)
+               for name in ("front_left", "front_right", "back_left", "back_right"))
+    assert plan.corner_materials == user.scene.plan.corner_materials
+
+    placed = adopt_placed(user, candidate, library=builtin_entries())
+    assert placed["plan"] == plan.model_dump(mode="json")
