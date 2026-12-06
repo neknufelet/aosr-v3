@@ -11,15 +11,14 @@ from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as brow
 
 
 def _assert_text_fits(page: Page, selector: str) -> None:
-    # 每個字都看得到、框高小於 30 px。在頁面裡一次量完：逐個量時中途那張圖重畫（例如分區結果晚到），
-    # 量到一半的字被整批換掉，bounding_box 回 None（#1699 雲端 #1731 偶發紅）。「看得到」照 Playwright 的定義：
-    # 框寬高都大於 0、而且不是 visibility:hidden。
-    boxes = cast(list[dict[str, float | bool]], page.locator(selector).evaluate_all("""nodes => nodes.map(node => {
-      const box = node.getBoundingClientRect();
-      return {visible: box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden', height: box.height};
-    })"""))
+    # 每個字都有框、框高小於 30 px，至少量到一個字。在頁面裡一次量完：逐個量時中途那張圖重畫（例如分區結果晚到），
+    # 量到一半的字被整批換掉，bounding_box 回 None（#1699 雲端 #1731 偶發紅）。「有框」照原本 bounding_box 不是 None 的判準：
+    # 排版上有框（getClientRects 不是空的，display:none 才沒有），不看 visibility。
+    boxes = cast(list[dict[str, float | bool]], page.locator(selector).evaluate_all("""nodes => nodes.map(node => ({
+      boxed: node.getClientRects().length > 0, height: node.getBoundingClientRect().height}))"""))
+    assert boxes, selector
     for box in boxes:
-        assert box["visible"], box
+        assert box["boxed"], box
         assert box["height"] < 30
 
 
@@ -31,8 +30,12 @@ COUNT_FETCHES = """(() => {
     const key = new URL(String(args[0] instanceof Request ? args[0].url : args[0]), location.href).pathname;
     window.__sent[key] = (window.__sent[key] || 0) + 1;
     window.__pending[key] = (window.__pending[key] || 0) + 1;
-    return orig(...args).finally(() => { window.__pending[key] -= 1; });
+    return orig(...args).finally(() => { window.__pending[key] -= 1; window.__settledAt[key] = performance.now(); });
   };
+  window.__settledAt = {}; window.__planDrawnAt = 0;
+  document.addEventListener('plan-drawn', event => {
+    if (event.target.id === 'result-view-plan') window.__planDrawnAt = performance.now();
+  }, true);
 })();"""
 
 
@@ -42,10 +45,10 @@ def _count_fetches(page: Page) -> None:
 
 def _wait_final_plan_draw(page: Page) -> None:
     """結果到了之後頁面還會去讀分區結果（/api/results/<id>/zones），回來時平面圖整張重畫一次（時間軸實測：
-    點看得到 1455 ms、分區結果回覆 1602 ms、重畫 1605 ms）。等那一筆送出也回來了、再過兩格畫面，才是最後那一張。"""
-    page.wait_for_function("""path => (window.__sent?.[path] || 0) >= 1 && !window.__pending[path]""",
-                           arg=f"/api/results/{RUN_ID}/zones")
-    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    點看得到 1455 ms、分區結果回覆 1602 ms、重畫 1605 ms）。等那一筆回來之後平面圖又畫了一次，才是最後那一張。"""
+    # 只看請求回來不夠：回來後還要讀內容、套用、重畫。等平面圖在那一筆回來之後真的又畫了一次（plan.js 畫完發 plan-drawn）。
+    page.wait_for_function("""path => (window.__sent?.[path] || 0) >= 1 && !window.__pending[path]
+      && window.__planDrawnAt > (window.__settledAt[path] ?? Infinity)""", arg=f"/api/results/{RUN_ID}/zones")
 
 
 def _tallest_text(page: Page) -> float:

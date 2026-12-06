@@ -131,12 +131,15 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
         # 回來時整張平面圖、門窗平面與立面都重畫；wait_settled 在搬門送出之前就會放行（#1699 時間軸實測：放行 9 ms、
         # 請求 25 ms、重畫 66 ms）。只等「任一筆」回覆會被加門時晚到的那一筆騙過（唯讀審查兩輪），所以按下去前先記下
         # 預覽已送幾筆，搬門成功後等到預覽有新的一筆送出、而且送出去的全部回來，再 wait_settled 等平面圖檢查畫完，才量。
-        previews = cast(int, page.evaluate("window.__sent['/api/input-preview'] || 0"))
+        # 預覽照流水號 previewAsked 丟掉過期的回覆，只套用最新那一次（app.js updateInputPreview）：等流水號往前跑過、
+        # 套用的那一份換了、而且沒有還在路上的預覽，才是這次搬門的預覽套用好了（只看請求回來不夠：回來後還要讀內容、套用）。
+        before = cast(int, page.evaluate("window.__previewBefore = inputPreview; previewAsked"))
         with page.expect_response(lambda response: "/api/zone-cut" in response.url and response.ok):
             gap.press("Tab")
-        page.wait_for_function("""before => (window.__sent['/api/input-preview'] || 0) > before
-          && !window.__pending['/api/input-preview']""", arg=previews)
+        page.wait_for_function("""before => previewAsked > before && inputPreview !== window.__previewBefore
+          && !window.__pending['/api/input-preview']""", arg=before)
         wait_settled(page)
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
