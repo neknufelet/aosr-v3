@@ -157,7 +157,8 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
             journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
         except OSError as exc:
             # 「換到一半」紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
-            raise _put_back(data_dir, [], {}, exc) from exc
+            error, _stuck = _put_back(data_dir, [], {}, exc)
+            raise error from exc
         done: list[Path] = []
         for target, temporary in staged:
             create_only = save_as and target == path
@@ -169,8 +170,10 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
                     journal.unlink(missing_ok=True)
                     return _refused(name_taken(path.stem, in_use(path.stem)))
                 # 同一個行程裡接得住的失敗當場放回去（或照實講放不回去的），之後才拿掉紀錄：紀錄只給行程停掉的時候用。
-                error = _put_back(data_dir, done, before, exc)
-                journal.unlink(missing_ok=True)
+                error, stuck = _put_back(data_dir, done, before, exc)
+                # 全部放回去了才拿掉紀錄；有放不回原本的就把紀錄留著，重開網頁時再照它放回去（審查 #1468 第 1 條）。
+                if not stuck:
+                    journal.unlink(missing_ok=True)
                 raise error from exc
             done.append(target)
         journal.unlink(missing_ok=True)
@@ -202,8 +205,9 @@ def _swap(temporary: Path, target: Path, create_only: bool) -> None:
         temporary.replace(target)
 
 
-def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None], cause: OSError) -> OSError:
-    """把已經換上的幾份照原本的位元組放回去（原本沒有的拿掉），回要丟給網頁的那一句。"""
+def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None],
+               cause: OSError) -> tuple[OSError, list[str]]:
+    """把已經換上的幾份照原本的位元組放回去（原本沒有的拿掉），回要丟給網頁的那一句與放不回原本的那幾份。"""
     stuck: list[str] = []
     for target in reversed(done):
         try:
@@ -219,8 +223,8 @@ def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None]
     reason = plain_reason(cause)
     if stuck:
         return OSError(f"方案與每一區的做法存到一半失敗（{reason}），{'、'.join(stuck)} 放不回原本的："
-                       "這幾檔可能是新方案配舊做法，請助理檢查")
-    return OSError(f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的")
+                       "這幾檔可能是新方案配舊做法，請助理檢查"), stuck
+    return OSError(f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的"), stuck
 
 
 def _replace_bytes(target: Path, raw: bytes) -> None:

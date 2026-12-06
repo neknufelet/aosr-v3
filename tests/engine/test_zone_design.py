@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
@@ -412,3 +414,43 @@ async def _broken_places_read(tmp_path: Path, client: httpx.AsyncClient) -> None
     assert saved.status_code == 200, saved.text
     assert places.read_bytes() == stamped
     assert [backup.read_text(encoding="utf-8") for backup in places.parent.glob(f"{NAME}.json.broken-*")] == ["{壞掉的"]
+
+
+def test_a_design_save_that_cannot_put_the_design_back_keeps_the_halfway_record(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 1 條（單獨存做法那一半）：做法檔換好 → 分區位置那一檔因磁碟滿寫不進去 → 舊做法也寫不回去（同一個原因）。
+    這時「換到一半」紀錄要留著：清出空間重開網頁時才照它把兩份放回原本的。修前放不回原本的也照樣刪掉紀錄，
+    之後再也沒有辦法恢復一致（做法是新的一份、位置是舊的一份）。"""
+    for folder in ("schemes", "designs"):
+        (tmp_path / folder).mkdir()
+    _write_scheme(tmp_path, rectangle_document())
+    write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "search"}}})),
+                 Scheme.model_validate(rectangle_document() | {"scheme_id": NAME}))
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    _write_scheme(tmp_path, recut_ceiling())
+    real_replace, real_put = zone_design._replace, zone_design._put_bytes
+    full = errno.ENOSPC
+
+    def places_full(path: Path, text: str) -> None:
+        if path == files[1]:
+            raise OSError(full, os.strerror(full), str(path))
+        real_replace(path, text)
+
+    def design_full(path: Path, raw: bytes) -> None:
+        if path == files[0]:
+            raise OSError(full, os.strerror(full), str(path))
+        real_put(path, raw)
+
+    monkeypatch.setattr(zone_design, "_replace", places_full)
+    monkeypatch.setattr(zone_design, "_put_bytes", design_full)
+    with pytest.raises(OSError):
+        write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "keep_original"}}})),
+                     Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME}))
+    monkeypatch.setattr(zone_design, "_replace", real_replace)
+    monkeypatch.setattr(zone_design, "_put_bytes", real_put)
+    journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+    assert journal.is_file(), "放不回原本的時候「換到一半」紀錄被刪掉了：重開網頁也救不回一致"
+    zone_design.restore_unfinished_swaps(tmp_path)
+    assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
+    assert not journal.exists()

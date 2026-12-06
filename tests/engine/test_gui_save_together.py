@@ -425,3 +425,39 @@ def test_a_save_whose_halfway_record_cannot_be_written_says_why_in_plain_words(
             assert reply.status_code == 400
             assert str(tmp_path) not in reply.text and os.strerror(errno.ENOSPC) not in reply.text
         assert _bytes(tmp_path, "schemes") == scheme and _bytes(tmp_path, "designs") is None
+
+
+def test_a_together_save_that_cannot_put_a_file_back_keeps_the_halfway_record(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 1 條（跟方案一起存那一半）：方案與做法換好 → 分區位置那一檔因磁碟滿寫不進去 → 舊方案也寫不回去（同一個原因）。
+    這時「換到一半」紀錄要留著：清出空間重開網頁時才照它把三份放回原本的。修前放不回原本的也照樣刪掉紀錄，
+    之後再也沒有辦法恢復一致（方案與做法是新的、位置是舊的）。"""
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None)).status_code == 200
+        files = [tmp_path / "schemes" / f"{NAME}.json", tmp_path / "designs" / f"{NAME}.json",
+                 tmp_path / "designs" / "places" / f"{NAME}.json"]
+        before = [file.read_bytes() for file in files]
+        real_swap, real_bytes = scheme_store._swap, scheme_store._replace_bytes
+        full = errno.ENOSPC
+
+        def places_full(temporary: Path, target: Path, create_only: bool) -> None:
+            if target == files[2]:
+                raise OSError(full, os.strerror(full), str(target))
+            real_swap(temporary, target, create_only)
+
+        def scheme_full(target: Path, raw: bytes) -> None:
+            if target == files[0]:
+                raise OSError(full, os.strerror(full), str(target))
+            real_bytes(target, raw)
+
+        monkeypatch.setattr(scheme_store, "_swap", places_full)
+        monkeypatch.setattr(scheme_store, "_replace_bytes", scheme_full)
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.8, 0.31, None))
+        monkeypatch.setattr(scheme_store, "_swap", real_swap)
+        monkeypatch.setattr(scheme_store, "_replace_bytes", real_bytes)
+        assert failed.status_code == 400, failed.text
+        journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+        assert journal.is_file(), "放不回原本的時候「換到一半」紀錄被刪掉了：重開網頁也救不回一致"
+        zone_design.restore_unfinished_swaps(tmp_path)
+        assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
+        assert not journal.exists()

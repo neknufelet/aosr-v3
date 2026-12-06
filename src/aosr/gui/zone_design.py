@@ -340,7 +340,11 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
             done.append(target)
     except OSError as exc:
         stuck = put_back(data_dir, reversed(done), before)
-        journal.unlink(missing_ok=True)  # 同一個行程裡已經放回去（或照實講放不回去的）：紀錄只給行程停掉的時候用
+        # 全部放回去了才拿掉紀錄（同一個行程裡已經放回去，紀錄只給行程停掉的時候用）；有放不回原本的就把紀錄留著：
+        # 清出空間之後重開網頁，:func:`restore_unfinished_swaps` 還能照它把每一份放回去（審查 #1468 第 1 條：修前照樣刪掉，
+        # 之後再也恢復不了一致）。
+        if not stuck:
+            journal.unlink(missing_ok=True)
         _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
         if stuck:
             raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
