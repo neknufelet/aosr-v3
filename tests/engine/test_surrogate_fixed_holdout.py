@@ -19,7 +19,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient import run, surrogate_build as build
 from aosr.gradient.fixed_candidates import candidate_configurations
 from aosr.gradient.surrogate_coverage import FixedTarget
-from aosr.gradient.surrogate_training import TrainingSets
+from aosr.gradient.surrogate_training import TrainingSets, same_configuration
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import fixed_candidates, with_user_materials
 from aosr.physics.fem_reduced import impedance_rows
@@ -61,7 +61,7 @@ def test_the_exclusion_compares_what_the_solver_sees() -> None:
     for item in (first, extension):
         impedances = sets.impedances(item)
         assert _same_rows(impedances, held)
-        assert build.same_configuration(impedances, held)
+        assert same_configuration(impedances, held)
 
 
 def test_the_build_never_trains_on_the_held_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
