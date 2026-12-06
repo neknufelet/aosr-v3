@@ -381,3 +381,21 @@ def test_a_value_error_from_the_material_calculation_is_not_shown_as_our_refusal
     assert code == 1
     assert err == room_shell_high_run.GENERAL_REFUSAL + "\n", err
     assert not (tmp_path / "result.json").exists()
+
+
+def test_an_unexpected_material_error_keeps_its_original_trace_beside_the_result(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def broken_material(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("Original English failure in the material calculation")
+
+    monkeypatch.setattr(room_shell_high_run, "normal_impedance", broken_material)
+    code = room_shell_high_run.main(_high_material_argv(tmp_path))
+    assert code == 1
+    assert capsys.readouterr().err == room_shell_high_run.GENERAL_REFUSAL + "\n"
+    trace = tmp_path / "result.trace.log"
+    assert trace.is_file(), "結果檔旁應留下完整追蹤記錄"
+    text = trace.read_text(encoding="utf-8")
+    assert "Traceback (most recent call last):" in text
+    assert "RuntimeError: Original English failure in the material calculation" in text
+    assert "broken_material" in text and "normal_impedance" in text
+    assert not (tmp_path / "result.json").exists()

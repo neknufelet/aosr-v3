@@ -15,9 +15,9 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import logging
 import sys
 import time
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -62,7 +62,6 @@ MIN_SPEAKER_SEAT_M = 0.1
 OMNI = SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL)
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
 FloatArray = NDArray[np.float64]
-_LOG = logging.getLogger(__name__)
 # 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
 GENERAL_REFUSAL = "高音這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
 
@@ -279,6 +278,15 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
             "seconds": round(time.monotonic() - started, 1)}
 
 
+def _keep_trace(out: Path) -> None:
+    """沿用低頻的做法：完整追蹤寫進結果旁的記錄檔；磁碟寫不進去仍要讓畫面印出白話。"""
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.with_suffix(".trace.log").write_text(traceback.format_exc(), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     runtime.configure_calculation_jax()  # 構造材料的阻抗要雙精度；子行程是正式入口，開機就固定（同低頻那一支）
     args = _parser().parse_args(argv)
@@ -290,11 +298,12 @@ def main(argv: list[str] | None = None) -> int:
     except (RoomShellHighRefused, RhinoRoomError) as exc:
         # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行原樣顯示，
         # 所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息（逐塊審主線第五步，協調方 12-04 07:29 追加）。
+        _keep_trace(args.out)
         sys.stderr.write(f"{exc}\n")
         return 1
     except Exception:
-        # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話。原文只交給記錄器，        # 而且用低於警告的等級：子行程沒設記錄去處，Python 只把警告以上的寫到錯誤輸出，原文不會跑到畫面上。
-        _LOG.info("高音子行程沒算成", exc_info=True)
+        # 其餘的錯換成通用白話；原文與完整追蹤沿用低頻的做法，寫進結果檔旁的記錄檔。
+        _keep_trace(args.out)
         sys.stderr.write(f"{GENERAL_REFUSAL}\n")
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
