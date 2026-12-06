@@ -57,10 +57,10 @@ from aosr.gradient.depth_fit import (
     ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
-from aosr.gui.material_names import replaced_stale
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
+from aosr.gui.zone_limit_context import ZoneLimitContext
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
@@ -74,11 +74,10 @@ from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_r
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.materials.library import MeasuredTable, builtin_entries, catalog_stand_in
+from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
-from aosr.reporting.scheme import RoomPlan
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
@@ -779,7 +778,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
 
 
 @dataclass
-class _ZoneCatalog:
+class _ZoneCatalog(ZoneLimitContext):
     """一份草稿或開跑計畫共用的查詢。逐區查身分時，材料庫與原方案各只讀一次。"""
 
     provider: Callable[[], DepthTargets] | None
@@ -818,13 +817,6 @@ class _ZoneCatalog:
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
 
-    def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:
-        """這一區（或貼層背後那一塊）是不是「設計設定記著 ``replaced_entry``、那一筆還沒過期」：過期就照現在放的東西照常判、
-        不算加貼深度（Fable F-L4；協調方收窄：照代號判過期，那一筆從材料庫刪了但這一區放的還是它就照 5-03 照量）。"""
-        if setting is None or setting.replaced_entry is None or self.original_id is not None:
-            return False
-        return not replaced_stale(material, setting.replaced_entry, self.targets.entries or builtin_entries())
-
     def outside(self, wall: str, key: str, mode: ZoneMode, material: ComparisonMaterial,
                 pick: ConstructionPick | None, lines: list[Problem]) -> bool:
         """這一區整塊在房間殼外（面積 0）嗎？是就只留一句看不出來的原因、不設上限（沒有紅、不擋開跑），回 True 讓呼叫端跳過
@@ -848,23 +840,6 @@ class _ZoneCatalog:
             self.problems.append(self.load_error)
             self.load_error = None
         return targets
-
-    @cached_property
-    def areas(self) -> dict[str, dict[str, float]]:
-        """這份草稿每一區真的在房間殼上的面積（整塊被平面裁掉的區是 0）。"""
-        return draft_zone_areas(self.document)
-
-    @cached_property
-    def design_plan(self) -> RoomPlan | None:
-        """這一份方案帶的平面（推牆、切角）；沒有或讀不出來是長方體。"""
-        scene = self.document.get("scene")
-        plan = scene.get("plan") if isinstance(scene, Mapping) else None
-        if not isinstance(plan, Mapping):
-            return None
-        try:
-            return RoomPlan.model_validate(plan)
-        except ValidationError:
-            return None
 
     @cached_property
     def original(self) -> ComparisonWalls | None:
