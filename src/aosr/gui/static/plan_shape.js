@@ -45,6 +45,7 @@ const asymmetric = (plan = scheme?.scene?.plan) => Boolean(plan) && (
 const allZero = (plan) => ["left", "right"].every(side =>
   plan[side].front_inset_m === 0 && plan[side].back_inset_m === 0)
   && CORNERS.every(corner => plan[corner].along_end_m === 0 && plan[corner].along_side_m === 0);
+const hasCornerMaterials = (plan) => Boolean(plan?.corner_materials && Object.keys(plan.corner_materials).length);
 
 function emptyPlan(frontWall) {
   return {
@@ -182,7 +183,7 @@ function applyKey(key) {
     plan = value !== 0 ? ensurePlan() : plan;
     if (plan) { put(plan, key, value); moved = true; }
   }
-  if (plan && allZero(plan)) { delete scheme.scene.plan; moved = true; }
+  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete scheme.scene.plan; moved = true; }
   if (moved) {
     previewActive = false;
     previewSpec = null;
@@ -211,7 +212,7 @@ function previewDraft(editedKey, editedEnd) {
     }
     if (plan) put(plan, editedKey, value);
   }
-  if (plan && allZero(plan)) { delete doc.scene.plan; plan = null; }
+  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete doc.scene.plan; plan = null; }
   return {doc, planSpec: plan ? structuredClone(plan) : null};
 }
 async function sendPreview(seq, ticket, doc, planSpec) {
@@ -568,7 +569,12 @@ function setPlanShape(on, preview = true) {
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
+  if (!on && typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
+    delete zoneDesign.picked_corners;
+    changedShape = true;
+  }
   if (on) showPlan(); else showState();
+  window.renderInitialMaterials?.();
   if (!preview) return;
   if (changedShape) redraw();
   else if (on) action(() => refreshPlan());  // 全零不改方案，但平面仍換成多角形這一種外框畫法
@@ -606,7 +612,8 @@ let adoptedPlan = null;  // 已經把斜牆材質寫回表單的那一份預覽�
 function sync(event) {
   if (typeof scheme === "undefined" || !scheme || document.body.hasAttribute("data-custom-room")) return;
   const plan = scheme.scene.plan;
-  if (shownFor !== schemeName()) {
+  const switched = shownFor !== schemeName();
+  if (switched) {
     cancelPreview(false);
     previewActive = false;
     previewSpec = null;
@@ -641,6 +648,7 @@ function sync(event) {
   if (base) showState(); else showPlan();
   zeroOutline();
   drawFocus();
+  if (switched || fresh) window.renderInitialMaterials?.();
 }
 function renamed(from, to) {
   if (from === to) return;
@@ -664,6 +672,7 @@ build();
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
+window.planShapeSelected = () => (shownFor === schemeName() ? selected : Boolean(scheme?.scene?.plan || readShape()));
 // 採用候選房那一刻的表單預覽已算舊資料；標成已採用，之後同一物件重畫不再寫回斜牆材質。
 window.planShapeAdopted = (plan = typeof shownPlan === "undefined" ? null : shownPlan) => { adoptedPlan = plan; };
 window.planPreviewSpec = () => (previewActive ? previewSpec : null);
