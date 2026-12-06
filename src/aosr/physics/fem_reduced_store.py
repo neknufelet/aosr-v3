@@ -42,6 +42,10 @@ FORMAT_VERSION = 2
 # 長方體照舊寫版本 2，原檔逐位不變。
 FIXED_LAYERS_FORMAT_VERSION = 3
 OPERATORS_FORMAT_VERSION = 1
+# 訓練說明要不要記它是哪一份模型的（3a 替-10）：新寫的 manifest 帶這一格，開跑閘門就一定要核訓練說明的綁定；
+# 沒有這一格的是這一條之前存的舊模型，照舊相容。
+TRAINING_BINDING_FIELD = "training_note_binding"
+TRAINING_BINDING_REQUIRED = "required"
 _ARRAYS = ("stiffness", "mass", "boundary", "sources", "receivers")
 _DIGEST_FIELD = "manifest_sha256"
 _FLOAT = np.dtype(np.float64)
@@ -334,6 +338,7 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
+        TRAINING_BINDING_FIELD: TRAINING_BINDING_REQUIRED,
     }
     document[_DIGEST_FIELD] = _sha(_canonical(document))
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"

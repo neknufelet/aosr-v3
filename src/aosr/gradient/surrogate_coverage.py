@@ -328,20 +328,35 @@ def read_coverage(training: Path) -> Coverage | None:
 
 def _require_bound(training: Path, bound: object) -> None:
     """訓練說明記的模型（manifest 檔的 SHA-256）要等於旁邊那一份（3a 替-10）：局部還原時模型三件來自 A、訓練說明來自 B，
-    修前閘門照 B 的涵蓋放行。沒記這一格的是這一條之前建的，照舊收（比不出來，照實記下）。"""
+    修前閘門照 B 的涵蓋放行。要不要綁定由模型那一側判（manifest 帶 training_note_binding 的是新模型，一定要核；
+    沒有那一格的舊模型照舊收，比不出來、照實記下）。"""
     from aosr.gradient.surrogate_files import MODEL_FILE
     from aosr.physics.fem_reduced_store import manifest_path
 
-    if bound is None:
-        return
     manifest = manifest_path(training.parent / MODEL_FILE)
     try:
-        actual: str | None = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        raw = manifest.read_bytes()
     except OSError:
-        actual = None
-    if actual != bound:
+        return  # 旁邊沒有模型檔：無從判斷這一份模型新舊，照舊收
+    if bound is None:
+        if not _binding_required(raw):
+            return
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 沒有記它是哪一份模型的（{MODEL_KEY}），"
+                                    "旁邊這一份是新的模型、一定要核對；可能是從舊替身還原過來的，看不出這份替身訓練過哪些材料")
+    if hashlib.sha256(raw).hexdigest() != bound:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明不是這一份替身的（{training} 記的模型 manifest 跟旁邊"
                                     "那一份不同，可能是從別份替身還原過來的），看不出這份替身訓練過哪些材料")
+
+
+def _binding_required(raw: bytes) -> bool:
+    """旁邊那一份模型是不是新模型（manifest 帶 training_note_binding）；讀不懂的舊檔照舊相容。"""
+    from aosr.physics.fem_reduced_store import TRAINING_BINDING_FIELD, TRAINING_BINDING_REQUIRED
+
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get(TRAINING_BINDING_FIELD) == TRAINING_BINDING_REQUIRED
 
 
 def _inside(wanted: tuple[float, float], trained: tuple[float, float]) -> bool:
