@@ -40,6 +40,7 @@
   <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
   <script src="/static/room_model.js" defer></script>
   <script src="/static/room_model_high.js" defer></script>
+  <script src="/static/plan_shape.js" defer></script>
   <script src="/static/room_shape.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
@@ -153,7 +154,7 @@
           <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
           <!-- 「自訂」留在 01（老闆 12-05：整頁跳走不對）：右欄換成上傳與圖層→材料，左邊圖框寫「等待匯入模型」（room_shape.js）；
                上傳、選材料、算低頻與高音跟 /room-model 那一頁同兩支（room_model.js、room_model_high.js），同一批格子。 -->
-          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" id="room-box" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><button type="button" id="room-upload" aria-pressed="false" title="上傳自己畫的房間模型">自訂</button></span></div>
+          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" id="room-box" aria-pressed="true">長方形</button><button type="button" id="room-plan" aria-pressed="false">多角形</button><button type="button" id="room-upload" aria-pressed="false" title="上傳自己畫的房間模型">自訂</button></span></div>
           <div id="room-model-setup" class="rm-settings" hidden>
             <div class="rm-file"><span class="k">模型檔</span><span id="file-name" class="rm-file-name">還沒選</span>
               <label class="rm-upload" for="file">上傳</label><input id="file" type="file" accept=".3dm,.dae" aria-label="上傳 Rhino 檔（.3dm）或 SketchUp 匯出的 .dae"></div>

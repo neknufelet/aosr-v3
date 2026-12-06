@@ -25,9 +25,14 @@ window.customRoomSize = () => {
   return size ? `自訂模型 ${size} m` : "自訂模型";  // 外殼是空的（檢查會列出來）：沒有外框可量
 };
 
-function setShape(on) {
+function setShape(shape) {
+  const on = shape === "upload";
   custom = on;
-  byId("room-box").setAttribute("aria-pressed", String(!on));
+  if (shape === "plan") window.setPlanShape?.(true);
+  if (shape === "box") window.setPlanShape?.(false);
+  if (on) byId("plan-shape").hidden = true;  // 自訂保留方案與六格的值，但不露、也不讓六格改方案
+  byId("room-box").setAttribute("aria-pressed", String(shape === "box"));
+  byId("room-plan").setAttribute("aria-pressed", String(shape === "plan"));
   byId("room-upload").setAttribute("aria-pressed", String(on));
   byId("fact-room").hidden = on;
   byId("room-model-setup").hidden = !on;
@@ -52,8 +57,9 @@ function setShape(on) {
   window.renderTopRoomSize?.();
 }
 
-byId("room-box").addEventListener("click", () => setShape(false));
-byId("room-upload").addEventListener("click", () => setShape(true));
+byId("room-box").addEventListener("click", () => setShape("box"));
+byId("room-plan").addEventListener("click", () => setShape("plan"));
+byId("room-upload").addEventListener("click", () => setShape("upload"));
 // 點 3D／平面／側面：room_facts.js 先換好按鈕的按下狀態，這裡跟著換左邊那一張。
 byId("plan-views").addEventListener("click", () => { if (custom) showFigure(); });
 document.addEventListener("room-model-loaded", () => { showFigure(); window.renderTopRoomSize?.(); });
