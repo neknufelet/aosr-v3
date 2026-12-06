@@ -68,6 +68,7 @@ from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
+from aosr.gui.zone_targets import catalog_candidates
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
@@ -271,6 +272,16 @@ def used_ranges(plan: SearchPlan, settings: MaterialGradientSettings) -> dict[st
                 "porous_m": list(given.porous_m), "thicknesses_m": list(narrowed.thicknesses_m),
                 "cavity_m": None if family.initial_cavity_m is None else list(narrowed.cavity_range_m)}
     return found
+
+
+def _refuse_catalog_candidates(design: DesignSettings | None, targets: DepthTargets, names: Mapping[str, str]) -> None:
+    """准用清單原文裡有型錄表面（門、窗、石膏板牆這類原有表面）就拒收（逐塊審主線第五步 Astra 5b 5-08）：不當最佳化候選，
+    跟分區頁當場標紅同一份判法（``zone_targets.catalog_candidates``）。"""
+    for wall, zones in (design.zones if design is not None else {}).items():
+        for zone, item in zones.items():
+            for code in catalog_candidates(item.allowed, targets):
+                raise PlanRefused(f"{zone_words(wall, zone, names)}的准用清單裡的「{targets.label(code)}」是型錄表面"
+                                  "（門、窗、石膏板牆這類原有表面），不能當最佳化候選：請在清單裡拿掉它")
 
 
 def _refuse_reference_only(scheme: Mapping[str, object], design: DesignSettings | None, targets: DepthTargets,
@@ -478,6 +489,7 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")
     _refuse_reference_only(document, design, targets_for_depth, names)
+    _refuse_catalog_candidates(design, targets_for_depth, names)
     refusals = saved_refusals(document, design, range_check, targets_for_depth)
     if refusals:
         raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))

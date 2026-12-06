@@ -65,7 +65,10 @@ from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
 )
-from aosr.gui.zone_targets import DepthTargets as DepthTargets, catalog_fixed_fit, default_candidates, target_fits as target_fits, unknown_codes
+from aosr.gui.zone_targets import (
+    DepthTargets as DepthTargets, catalog_candidates, catalog_fixed_fit, default_candidates, target_fits as target_fits,
+    unknown_codes,
+)
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
@@ -116,7 +119,7 @@ def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -
             cavity = bounds.cavity_range_m if bounds.initial_cavity_m is not None else (0.0, 0.0)
             if wool in bounds.thicknesses_m and cavity[0] <= air <= cavity[1] and wool + air <= cap + 1e-12:
                 covered[member] = family.id
-    excluded = set(covered)
+    excluded = set(covered) | set(catalog_candidates(selection.allowed, targets))
     if selection.cap is not None:
         _, valid = zone_range_problems(selection.ranges, targets)
         fits = target_fits(selection.allowed, selection.cap, targets, valid)
@@ -637,6 +640,11 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
         problems += [Problem(code="allowed_unknown", level="red",
                              text=f"准用清單裡的「{code}」材料庫裡找不到（可能刪了）：請在清單裡拿掉它，或換一筆")
                      for code in (unknown_codes(item.allowed, listed) if listed.whole_library else ())]
+        # 型錄表面（門、窗、石膏板牆這類原有表面）不當最佳化候選：當場標紅講白話理由（逐塊審主線第五步 Astra 5b 5-08）。
+        problems += [Problem(code="catalog_candidate", level="red",
+                             text=f"准用清單裡的「{listed.label(code)}」是型錄表面（門、窗、石膏板牆這類原有表面），"
+                                  "不能當最佳化候選：請在清單裡拿掉它")
+                     for code in catalog_candidates(item.allowed, listed)]
     if ranges and (found := targets()) is not None:
         found_problems, ranges = zone_range_problems(ranges, found)
         problems = [*problems, *found_problems]

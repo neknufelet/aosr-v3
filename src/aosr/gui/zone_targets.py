@@ -45,6 +45,13 @@ def default_candidates(targets: DepthTargets) -> tuple[str, ...]:
     return (*(family.id for family in targets.settings.family), NONE_TARGET)
 
 
+def catalog_candidates(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
+    """准用清單裡的型錄表面（門、窗、石膏板牆這類原有表面，只有吸音數字、不是施工構造）：不當最佳化候選
+    （逐塊審主線第五步 Astra 5b 5-08；分區頁與開跑兩邊同一份）。"""
+    return [item for item in dict.fromkeys(allowed or ())
+            if item != NONE_TARGET and catalog_stand_in(targets.fixed.get(item))]
+
+
 def unknown_codes(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
     """准用清單裡材料庫找不到的代號（刪了、或從沒有過）：不是不貼、不是可最佳化材料、也不是固定材料（要接原牆的構造另有一句紅）。"""
     families = {family.id for family in targets.settings.family}
