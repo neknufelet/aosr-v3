@@ -6,16 +6,27 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Route, expect
+from pydantic import TypeAdapter
 
+from aosr.gui.zone_design import DesignSettings, write_design
+from aosr.materials.library import LibraryEntry, dump_user_library, fixed_surface
+from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
+from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED as _SELECTED_IDS
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare as _prepare_named
 from tests.engine.test_gui_zone_symmetry_browser import ALL_CUTS, _design, _open_page, _prepare, _settled
+from tests.engine._input_step import in_step
+from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
+from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY
+from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME as SYMMETRY, symmetry_document
+from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 
 _HOLD = "**/api/zone-limits"
 _SELECTED = "#zone-map [data-selected=true]"
@@ -130,4 +141,44 @@ def test_a_material_rewritten_under_the_same_id_gets_a_new_curve_and_the_late_ol
         pick_fixed_row(page, PANEL)
         expect(page.locator(_SHOW)).to_contain_text("新版曲線（考卷）")
         expect(page.locator(_SHOW)).not_to_contain_text("舊版曲線")
+        assert watched.page_errors == []
+
+
+def test_the_panel_whole_face_link_waits_for_the_verdict_before_leaving_out_a_designed_window(
+        tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra M6：右欄「選區明細」裡那一條「改選…整面」跟牆圖上的「選整面」同一件事，也要等限制檢查回來、
+    認出設計器做的窗之後再算整面。左右對稱關著（這一題不考配對）。判決還在路上時點前牆 b、展開「選區明細」按「改選…整面」，
+    再放行判決：選到的不准有那一扇窗 a（修前那一條用畫右欄那一刻的整面清單，那時還認不出窗，就把它選進去、套用時一起換掉）。"""
+    window_doc = construction("air", "door_window", id="studio_window", label="自編隔音窗")
+    surface = fixed_surface(TypeAdapter(LibraryEntry).validate_python(window_doc))
+    assert surface is not None
+    document = symmetry_document({"x0": FRONT_PAIR})
+    scene = cast(dict[str, dict[str, list[dict[str, object]]]], document["scene"])
+    next(zone for zone in scene["surface_zones_by_wall"]["x0"] if zone.get("id") == "a")["material"] = surface.model_dump(mode="json")
+    _write(tmp_path, document)
+    adapter: TypeAdapter[tuple[LibraryEntry, ...]] = TypeAdapter(tuple[LibraryEntry, ...])
+    (tmp_path / "materials.json").write_text(dump_user_library(adapter.validate_python(
+        [*ZONE_NAMING_LIBRARY, *SAMPLE_USER_ENTRIES, window_doc])), encoding="utf-8")
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    write_design(tmp_path, DesignSettings.model_validate({
+        "scheme_id": SYMMETRY, "schema_version": "aosr.zone_design.v1", "left_right_symmetry": "off",
+        "zones": {"x0": {"a": {"mode": "fixed", "picked_entry": "studio_window"}}}}), Scheme.model_validate(document))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        held: list[Route] = []
+        page.route(_HOLD, lambda route: held.append(route))   # 打開之後的判決一直卡在路上
+        _open_scheme(page, SYMMETRY, checks_held=True)
+        in_step(page, "#zone-page-open").click()
+        assert page.evaluate("zoneLimitsFresh()") is False
+        page.locator("#zone-map [data-wall='x0'][data-zone='b'] .zv-fill").click()
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/b")
+        page.locator("#zone-panel-zones > summary").click()
+        page.locator("#zone-panel-whole").click()
+        _release(held)   # 扣著的先放行，再拿掉攔截：攔截一直開著，拿掉不會順手放行（test_gui_browser._open）
+        page.unroute(_HOLD)   # 之後的照常放行
+        _settled(page)
+        expect(page.locator(_SELECTED).nth(1)).to_be_attached()
+        picked = set(cast(list[str], page.evaluate(_SELECTED_IDS)))
+        assert "x0/b" in picked and all(zone.startswith("x0/") for zone in picked), picked
+        assert "x0/a" not in picked, f"判決還沒回來時按右欄「改選整面」，把設計器做的窗選進去了：{picked}"
         assert watched.page_errors == []

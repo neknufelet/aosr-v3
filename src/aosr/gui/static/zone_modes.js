@@ -253,8 +253,9 @@ function prepareZoneDesignSave(name) {
     payload: () => ({settings: design,
                      version: zoneDesignVersion.name === name && zoneDesignVersion.version ? zoneDesignVersion.version : null}),
     finish: saved => {
-      zoneDesignWritten(mark);
+      // 先比方案換了沒，才記「存好了」：換開了別份，晚到的回覆不准把那一份記成存好（agy 工作筆記第 1 條）。
       if (generation !== zoneDesignGeneration) return;
+      zoneDesignWritten(mark);
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
@@ -317,7 +318,7 @@ async function sendToSearch() {
     searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再開始挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   if (limitsRedCount()) {
-    searchNote(LIMITS_RED_WORDS, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(limitsRedWords(), "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑一定被拒收，不存不跳，照伺服器那一句講。
   const refused = referenceRefusals();
@@ -381,7 +382,7 @@ function renderSearchAction() {
   const red = limitsRedCount(), stuck = stuckZoneNames(), refused = referenceRefusals().map(line => line.text);
   const lockedEdit = finishedNames.has(openedId) && formHasEdits();
   button.disabled = !count || !!formRunning() || lockedEdit || red > 0 || stuck.length > 0 || refused.length > 0;
-  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [LIMITS_RED_WORDS] : [])];
+  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [limitsRedWords()] : [])];
   // 按了沒送出去的那一句（zoneSearchSaid）排在擋住的理由後面：擋住時那一句就是其中一條，照擋住的寫；沒擋才寫它，不被下一次重畫換掉。
   if (zoneSearchSaid?.generation != null && zoneLimitsShown > zoneSearchSaid.generation) dropSearchSaid();
   // 沒有要交的區（!count）鈕停用了：「…再按一次」那類話不寫在灰掉的鈕底下（審查設計洞 1）。

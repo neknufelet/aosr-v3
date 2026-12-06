@@ -265,3 +265,25 @@ def test_a_locking_action_locks_the_page_while_it_waits_for_the_autosave(
         page.wait_for_function("!inputBusy && !autosaving && !formHasEdits()")
         assert json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.6
         _assert_quiet(watched)
+
+
+def test_switching_symmetry_off_on_a_computed_scheme_autosaves_it_into_the_new_copy(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """協調方轉來的 setSymmetry（agy 第二輪工作筆記）：03 只按左右對稱「關」，不改別的。工作筆記說它不叫 markStale、自動存檔不會存、
+    重整就丟；讀程式看自動存檔照樣存（markUnsaved 讓「有沒存的改動」成立）。這一題用算過的方案（最容易出事的那一種）確認：
+    自動存檔把它存成新的一份，新那一份的做法檔寫著「關」，頁底寫「已自動存好」（預期綠：綠就丟）。"""
+    room = _named(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "1" * 32)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_room(page, ROOM)
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
+        page.evaluate("window.zoneSymmetry.set(false)")
+        expect(page.locator("#save-id")).to_have_value(f"{ROOM}-2")
+        page.wait_for_function("name => !formHasEdits() && !autosaving && openedId === name", arg=f"{ROOM}-2")
+        expect(page.locator("#save-state")).to_have_text(re.compile(r"^已自動存好 "))
+        design = json.loads((tmp_path / "designs" / f"{ROOM}-2.json").read_text(encoding="utf-8"))
+        assert design.get("left_right_symmetry") == "off", design
+        assert not (tmp_path / "designs" / f"{ROOM}.json").exists()
+        _assert_quiet(watched)

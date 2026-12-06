@@ -10,6 +10,7 @@ from typing import cast
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.engine._input_page_steps import limits_all_clear, limits_summary, no_autosave
 from tests.engine._zone_material_steps import pick_fixed_row
@@ -18,7 +19,7 @@ from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
-from tests.engine.test_gui_input_clear_undo_browser import _release
+from tests.engine.test_gui_input_clear_undo_browser import _release, _until_held
 from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones
 from tests.engine.test_gui_zone_modes_browser import _modes, _write_room109_design, _region, _save
 from tests.engine._input_step import in_step
@@ -563,3 +564,50 @@ def _deep_user_library() -> str:
         "porous_thickness": {"adjustable": True, "range_m": [0.05, 0.1], "choices_m": [0.05, 0.1], "initial_m": 0.05},
         "cavity": {"adjustable": True, "range_m": [0.03, 0.1], "initial_m": 0.04}, "max_total_depth_m": 0.15})
     return library.dump_user_library((entry,))
+
+
+def test_a_newer_verdict_wakes_whoever_still_waits_on_the_older_request(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra M9：限制檢查先問一次（考卷扣著、一直不回），有人開始等判決（settledZoneLimits，「開始挑材料」、
+    選區、選整面都靠它）；接著又問一次，這一次先回來、收下了。等判決的要被這一份叫醒（修前它一直等那一個舊請求，舊的不回就永遠卡著，
+    從「套用並開始挑材料」進來時整頁一直鎖著）。"""
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        _settled(page)
+        before = cast(int, page.evaluate("zoneLimitsGeneration"))
+        held: list[Route] = []
+        page.route("**/api/zone-limits", lambda route: held.append(route), times=1)
+        page.evaluate("""() => { void refreshZoneLimits(); window.limitsWaited = false;
+            settledZoneLimits().then(() => { window.limitsWaited = true; }); }""")
+        _until_held(page, held, "第一次限制檢查應該扣在路上")
+        page.evaluate("void refreshZoneLimits()")
+        page.wait_for_function("before => zoneLimitsGeneration === before + 2 && zoneLimitsReceived === zoneLimitsGeneration", arg=before)
+        try:
+            page.wait_for_function("window.limitsWaited === true", timeout=3_000)
+            woke = True
+        except PlaywrightTimeoutError:
+            woke = False
+        _release(held)  # 扣著的那一次放掉（times=1 已用完，不另拿掉攔截）
+        assert woke, "新的判決已經收下了，等判決的還卡在扣著的那一次舊請求"
+        assert watched.page_errors == []
+
+
+def test_a_verdict_marked_stale_is_not_handed_out_before_the_next_one_comes_back(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy N6：判決通過之後標成舊的（staleZoneLimits：切牆、改做法、換方案都先標、過一下才重問），新的一次還沒送出。
+    這時等判決的（settledZoneLimits）不准立刻拿舊的那一份回來放行「開始挑材料」或選區；等新問的那一次回來才回（修前立刻回舊判決）。"""
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        _settled(page)
+        assert page.evaluate("zoneLimitsFresh() && zoneLimits.status") == "checked"
+        page.evaluate("""() => { staleZoneLimits(); window.limitsBack = null;
+            settledZoneLimits().then(() => { window.limitsBack = zoneLimitsFresh(); }); }""")
+        page.wait_for_timeout(500)
+        early = page.evaluate("window.limitsBack")
+        page.evaluate("void refreshZoneLimits()")
+        page.wait_for_function("window.limitsBack !== null")
+        assert early is None, "判決已標成舊的、新的一次還沒送出，等判決的就拿舊判決回來了"
+        assert page.evaluate("window.limitsBack") is True
+        assert watched.page_errors == []
