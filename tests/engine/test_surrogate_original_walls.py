@@ -13,11 +13,12 @@ from typing import cast
 
 import pytest
 
-from aosr.config.material_gradient import SCHEME_MATERIAL
+from aosr.config.material_gradient import SCHEME_MATERIAL, MaterialGradientSettings
 from aosr.gradient import run
 from aosr.gradient.surrogate_coverage import (
-    COVERAGE_VERSION, SurrogateNotTrainedOn, changed_held_walls, changed_original_walls, check_original_walls, coverage_for,
-    held_walls, kept_problems, original_walls_of, scheme_original_walls, scheme_saved_walls,
+    COVERAGE_VERSION, Coverage, FamilyCoverage, SurrogateNotTrainedOn, changed_held_walls, changed_original_walls,
+    check_original_walls, coverage_for, held_walls, kept_problems, original_walls_of, scheme_original_walls, scheme_saved_walls,
+    template_sha256,
 )
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import PresetMaterial, SearchMaterials
@@ -334,6 +335,39 @@ def test_a_kept_family_whose_template_changed_under_the_same_id_needs_a_rebuild(
     assert kept_problems(path, kept, SearchMaterials(SEARCH, new, ()), names={RIGHT: RIGHT_WORDS}) == [
         f"{RIGHT_WORDS}現在貼的 48K 玻璃棉（可調厚度與空腔）構造（選到不貼會保留它）："
         "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本"]
+
+
+def _two_families() -> MaterialGradientSettings:
+    """同一種 48K、兩組家族設定（層序與流阻相同，換樣板一個 5 cm 空腔、一個 10 cm 空腔），照產品設定檔的其餘欄位。"""
+    raw = SEARCH.model_dump(mode="json")
+    first = dict(raw["family"][0])
+    raw["family"] = [{**first, "id": "glass_wool_48k", "presets": [TEMPLATE_48K], "template_preset": TEMPLATE_48K},
+                     {**first, "id": "glass_wool_48k_wide", "presets": ["glass_wool_48k_50mm_gap100"],
+                      "template_preset": "glass_wool_48k_50mm_gap100"}]
+    return MaterialGradientSettings.model_validate(raw)
+
+
+def _trained_family(family_id: str, template: str, thickest: float) -> FamilyCoverage:
+    """考卷自填的訓練盒：棉 5 公分到 ``thickest``、空腔 0～10 公分、總深上限 0.3 m（樣板內容摘要照現在的構造清單）。"""
+    material = next(preset.material for preset in run.presets_table() if preset.id == template)
+    return FamilyCoverage(id=family_id, template_preset=template, template_sha256=template_sha256(material),
+                          thickness_m=(0.05, thickest), cavity_m=(0.0, 0.1), max_total_depth_m=0.3, bare=True)
+
+
+def test_a_kept_construction_matching_two_trained_families_is_covered_by_either(tmp_path: Path) -> None:
+    """3a 替-03：材料庫 A、B 同流阻、同層序，A 訓練棉厚 5～10 公分、B 5～20 公分，兩個都訓練過；採用 B 的 15 公分構造後再搜尋，
+    修前只取第一個相符的家族（A）就以超過 10 公分要求重建，沒有再試 B。所有相符且訓練過的家族都要試，任一個完整涵蓋就收。"""
+    materials = SearchMaterials(_two_families(), tuple(run.presets_table()), ())
+    path = _trained(tmp_path, scheme())
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["version"] = COVERAGE_VERSION
+    document["coverage"] = Coverage(families=(_trained_family("glass_wool_48k", TEMPLATE_48K, 0.10),
+                                              _trained_family("glass_wool_48k_wide", "glass_wool_48k_50mm_gap100", 0.20)),
+                                    settings_fingerprint=materials.settings.fingerprint,
+                                    materials_sha256=None).model_dump(mode="json")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    kept = {RIGHT: _layers_of(TEMPLATE_48K, porous=0.15)}
+    assert kept_problems(path, kept, materials, names={RIGHT: RIGHT_WORDS}) == []
 
 
 def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
