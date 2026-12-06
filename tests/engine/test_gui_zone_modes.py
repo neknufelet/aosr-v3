@@ -64,6 +64,97 @@ def _put(document: dict[str, object], zone: str, material: object) -> None:
     next(item for item in _zones(document)["x0"] if item.get("id") == zone)["material"] = material
 
 
+def test_a_stale_material_version_is_refused_with_409(client: TestClient, tmp_path: Path) -> None:
+    entry = construction("zone_wall", id="versioned_panel", label="版號測試棉", layers=_preset_layers(PRESET))
+    saved = client.put("/api/materials/versioned_panel", json=entry)
+    assert saved.status_code == 200, saved.json()
+    version = saved.json()["version"]
+    document = _cut_document()
+    choice = {"wall": "x0", "zone": "z1", "choice": "fixed", "material_id": entry["id"]}
+    code, applied = _batch(client, document, {**choice, "material_version": version})
+    assert code == 200, applied
+    _put(document, "z1", cast(list[dict[str, object]], applied["changes"])[0]["material"])
+    path = tmp_path / "schemes" / "version-check.json"
+    path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
+    before = path.read_bytes()
+    layers = cast(list[dict[str, object]], entry["layers"])
+    layers[0]["thickness_m"] = 0.1
+    changed = client.put("/api/materials/versioned_panel", json=entry)
+    assert changed.status_code == 200 and changed.json()["version"] != version, changed.json()
+    code, stale = _batch(client, document, {**choice, "material_version": version})
+    assert code == 409, stale
+    assert "版號測試棉" in str(stale["error"]) and "改過" in str(stale["error"])
+    assert "changes" not in stale and path.read_bytes() == before
+    # 舊網頁沒有送版號，仍照現在材料庫的那一份收；內建材料的版號是 null，不必送。
+    code, legacy = _batch(client, document, choice)
+    assert code == 200, legacy
+    material = cast(dict[str, object], cast(list[dict[str, object]], legacy["changes"])[0]["material"])
+    assert material["layers"] == layers
+    builtin = next(row for row in client.get("/api/materials").json()["materials"] if row["entry"]["id"] == PRESET)
+    assert builtin["version"] is None
+    code, accepted = _batch(client, document, {**choice, "material_id": PRESET})
+    assert code == 200, accepted
+
+
+def test_one_stale_zone_refuses_the_whole_batch_and_names_that_zone(client: TestClient) -> None:
+    entry = construction("zone_wall", id="versioned_panel", label="版號測試棉")
+    saved = client.put("/api/materials/versioned_panel", json=entry)
+    assert saved.status_code == 200, saved.json()
+    entry["notes"] = ["別的分頁改了說明，層序仍一樣"]
+    assert client.put("/api/materials/versioned_panel", json=entry).status_code == 200
+    document = _cut_document()
+    before = deepcopy(document)
+    code, stale = _batch(client, document,
+                         {"wall": "x0", "zone": "auto1", "choice": "fixed", "material_id": PRESET},
+                         {"wall": "x0", "zone": "z1", "choice": "fixed", "material_id": entry["id"],
+                          "material_version": saved.json()["version"]})
+    assert code == 409, stale
+    assert (stale["index"], stale["wall"], stale["zone"]) == (1, "x0", "z1")
+    assert all(word in str(stale["error"]) for word in ("前牆", "z1", "版號測試棉", "一區都沒改"))
+    assert "changes" not in stale and document == before
+    # 即使方案現在就是材料庫最新那一筆，舊預覽的版號仍須核，不能被 already_on 的重套捷徑放過。
+    code, applied = _post(client, document, "z1", choice="fixed", material_id=entry["id"])
+    assert code == 200, applied
+    _put(document, "z1", applied["material"])
+    code, refused = _post(client, document, "z1", choice="fixed", material_id=entry["id"], material_version=saved.json()["version"])
+    assert code == 409, refused
+
+
+def test_reselected_backing_checks_version_but_kept_backing_does_not(client: TestClient) -> None:
+    entry = construction("rigid", id="versioned_backing", label="版號測試背牆")
+    saved = client.put("/api/materials/versioned_backing", json=entry)
+    assert saved.status_code == 200, saved.json()
+    document = _cut_document()
+    args = {"choice": "backing", "material_id": entry["id"], "material_version": saved.json()["version"]}
+    code, applied = _post(client, document, "z1", **args)
+    assert code == 200, applied
+    _put(document, "z1", applied["material"])
+    entry["notes"] = ["別的分頁改過"]
+    assert client.put("/api/materials/versioned_backing", json=entry).status_code == 200
+    code, stale = _post(client, document, "z1", **args, backing_wall=applied["backing_wall"], keep_backing=False)
+    assert code == 409, stale
+    code, kept = _post(client, document, "z1", **args, backing_wall=applied["backing_wall"], keep_backing=True)
+    assert code == 200 and kept["material"] == applied["material"], kept
+    assert client.post("/api/materials/versioned_backing/delete", json={}).status_code == 200
+    code, kept = _post(client, document, "z1", **args, backing_wall=applied["backing_wall"], keep_backing=True)
+    assert code == 200 and kept["material"] == applied["material"], kept
+    code, missing = _post(client, document, "z1", **args, keep_backing=False)
+    assert code == 404, missing
+
+
+def test_versioned_missing_or_unreadable_materials_keep_their_original_errors(client: TestClient, tmp_path: Path) -> None:
+    entry = construction("zone_wall", id="versioned_panel")
+    saved = client.put("/api/materials/versioned_panel", json=entry)
+    assert saved.status_code == 200, saved.json()
+    args = {"choice": "fixed", "material_id": entry["id"], "material_version": saved.json()["version"]}
+    assert client.post("/api/materials/versioned_panel/delete", json={}).status_code == 200
+    code, missing = _post(client, _cut_document(), "z1", **args)
+    assert code == 404 and "versioned_panel" in str(missing["error"]), missing
+    (tmp_path / "materials.json").write_text("{broken", encoding="utf-8")
+    code, broken = _post(client, _cut_document(), "z1", **args)
+    assert code == 400 and "使用者材料庫讀不進來" in str(broken["error"]), broken
+
+
 def test_a_65_character_zone_id_can_change_material(client: TestClient) -> None:
     document = _cut_document()
     identifier = "a" * 65

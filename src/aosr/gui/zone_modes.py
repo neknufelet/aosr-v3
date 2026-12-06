@@ -39,7 +39,7 @@ from starlette.routing import Route
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
-from aosr.gui.material_editor import plain_error, user_library_path
+from aosr.gui.material_editor import entry_version, plain_error, user_library_path
 from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.problem_text import checked_scheme
@@ -52,7 +52,7 @@ from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
 from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, fixed_surface, full_library
+from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, fixed_surface, full_library
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.physics.zone_fill import wall_size_m
@@ -100,6 +100,8 @@ class ZoneChoice(BaseModel):
     choice: Literal["original", "fixed", "backing"]
     picked_entry: str | None = None
     material_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    # 頁上預覽那一份使用者材料的版號；舊網頁與內建材料不帶，照舊收。背後沒重選時不查。
+    material_version: str | None = None
     backing_wall: SurfaceMaterial | None = None
     # 換之前這一區自己帶的散射係數（設計設定記的，網頁照存的送；換回原牆時放回）。
     backing_scattering: MaterialScattering | None = None
@@ -356,10 +358,12 @@ class ZoneMaterialHandlers:
             detail = plain_error(exc) if isinstance(exc, (ValidationError, json.JSONDecodeError)) else str(exc)
             raise ZoneMaterialError(f"使用者材料庫讀不進來，選不了材料：{detail}") from exc
 
-    def _entry(self, entries: tuple[LibraryEntry, ...], material_id: str) -> LibraryEntry:
+    def _entry(self, entries: tuple[LibraryEntry, ...], material_id: str, version: str | None = None) -> LibraryEntry:
         found = next((entry for entry in entries if entry.id == material_id), None)
         if found is None:
             raise ZoneMaterialError(f"材料庫裡沒有「{material_id}」這一筆", 404)
+        if version is not None and material_id not in {entry.id for entry in builtin_entries()} and entry_version(found) != version:
+            raise ZoneMaterialError(f"材料「{found.label}」在別的地方改過，請重新確認再套用", 409)
         if isinstance(found, TunableLayersEntry):
             raise ZoneMaterialError(f"「{found.label}」是{found.structure_label()}：只能交給搜尋調，不能指定成固定材料；"
                                     "要整塊貼請另存成固定材料的多層構造")
@@ -420,7 +424,7 @@ class ZoneMaterialHandlers:
             base, pick, record = self._base(scene, choice, current, box)
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
-        entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
+        entry = self._entry(scene.entries, choice.material_id, choice.material_version) if choice.choice == "fixed" and choice.material_id else None
         # 只看方案裡那一區是不是已經是它：貼在原牆上的構造網頁不記 picked_entry（不在 standalone），重套送來的是 null。
         already = entry is not None and already_on(current, entry)
         change = zone_material(current, base, entry, choice.wall, already_here=already)
@@ -471,7 +475,7 @@ class ZoneMaterialHandlers:
         """背後換成材料庫的一筆（#1330）：那一筆整塊放進方案那一區（程式只調它前面的層），原牆另外回給網頁記進設計設定。
         ``kept`` 給了是背後沒重選：方案那一區現在的材料原樣留著。"""
         identifier = cast(str, choice.material_id)
-        entry = self._entry(scene.entries, identifier) if kept is None else None
+        entry = self._entry(scene.entries, identifier, choice.material_version) if kept is None else None
         label = entry.label if entry is not None else next((row.label for row in scene.entries if row.id == identifier), identifier)
         if kept is None:
             assert entry is not None
@@ -542,7 +546,13 @@ class ZoneMaterialHandlers:
         return origin(current, scene.original_walls, choice.wall, choice.zone, box, scene.replacements), pick, None
 
     def change(self, body: ZoneMaterialRequest) -> dict[str, object]:
-        return self._one(self._scene(body.scheme, body.original_scheme_id), body)
+        scene = self._scene(body.scheme, body.original_scheme_id)
+        try:
+            return self._one(scene, body)
+        except ZoneMaterialError as exc:
+            if exc.status != 409:
+                raise
+            raise ZoneMaterialError(f"{zone_words(body.wall, body.zone, scene.names)}：{exc}", exc.status) from exc
 
     def batch(self, body: ZoneMaterialBatch) -> dict[str, object]:
         """好幾區一起換：先查同一區有沒有出現兩次，再讀一次方案、材料庫、原方案，每一區照單筆同一套算；

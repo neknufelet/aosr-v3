@@ -413,7 +413,7 @@ function remapZoneDesign(wall, inherited) {
 // 分區頁用的一筆（#1564 第 4 支）：伺服器替棉前面疊了板的可最佳化材料、可調 VPR 多給一份「交給搜尋」的樣子（row.search：
 // 棉、棉厚、空腔、前面的層與它們佔的深度），這一頁照可最佳化材料排進勾選表與深度條；畫曲線送回材料庫原本那一筆（curve_entry）。
 function zoneEntry(row) {
-  const base = {...row.entry, basis: row.basis, placement: row.placement};
+  const base = {...row.entry, basis: row.basis, placement: row.placement, version: row.version ?? null};
   if (!row.search) return base;
   return {...base, ...row.search, kind: "optimizable", source_kind: row.entry.kind, curve_entry: row.entry};
 }
