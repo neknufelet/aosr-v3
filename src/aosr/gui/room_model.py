@@ -125,25 +125,24 @@ def _size_m(room: RoomShell, scale: float) -> list[float] | None:
     return [round(float(span), 2) for span in spans]
 
 
-def _point_in_triangle(point: NDArray[np.float64], face: NDArray[np.float64]) -> bool:
-    """落在這個三角形所在平面上的點，有沒有在這個三角形裡。"""
-    v0, v1, v2 = face[1] - face[0], face[2] - face[0], point - face[0]
-    d00, d01, d11 = float(v0 @ v0), float(v0 @ v1), float(v1 @ v1)
-    d20, d21 = float(v2 @ v0), float(v2 @ v1)
-    denominator = d00 * d11 - d01 * d01
-    if denominator <= 0.0:
+def _point_in_triangle(point: NDArray[np.float64], face: NDArray[np.float64], weld_m: float) -> bool:
+    """點到三條邊的有向距離：三角形邊界沿用匯入的焊點距離（公尺）。"""
+    normal = np.cross(face[1] - face[0], face[2] - face[0])
+    size = float(np.linalg.norm(normal))
+    if size == 0.0:
         return False
-    v = (d11 * d20 - d01 * d21) / denominator
-    w = (d00 * d21 - d01 * d20) / denominator
-    return v >= -1e-9 and w >= -1e-9 and 1.0 - v - w >= -1e-9
+    edges = np.roll(face, -1, axis=0) - face
+    signed = np.cross(edges, point - face) @ normal
+    return bool(np.all(signed >= -weld_m * size * np.linalg.norm(edges, axis=1)))
 
 
-def _touches_the_shell(room: RoomShell, weld_m: float) -> list[Solid]:
+def _touches_the_shell(room: RoomShell, settings: RoomShellImportSettings) -> list[Solid]:
     """貼齊外殼的造型：造型的某個三角形跟外殼的某個三角形在同一個平面上（三個角離那個平面都在匯入的焊點距離內），
     而且重心落在那一面三角形裡。切網格把造型與外殼當成各自封閉的邊界，這兩面重合就會失敗（PLC Error），
     所以有這種造型時低頻算不了（逐塊審主線第五步 Astra 5-11；偵測寫在這一層，不動切網格那一支）。"""
     shell = [np.array([t.a, t.b, t.c], dtype=np.float64) for t in room.shell]
     normals = [np.cross(face[1] - face[0], face[2] - face[0]) for face in shell]
+    parallel = float(np.cos(np.deg2rad(settings.coplanar_angle_deg)))
     touching: list[Solid] = []
     for solid in room.solids:
         for triangle in solid.triangles:
@@ -154,11 +153,11 @@ def _touches_the_shell(room: RoomShell, weld_m: float) -> list[Solid]:
                 continue
             for face, face_normal in zip(shell, normals, strict=True):
                 face_size = float(np.linalg.norm(face_normal))
-                if face_size == 0.0 or abs(float(normal @ face_normal)) < (1.0 - 1e-6) * size * face_size:
+                if face_size == 0.0 or abs(float(normal @ face_normal)) < parallel * size * face_size:
                     continue  # 兩面不平行
-                if float(np.abs((corners - face[0]) @ face_normal).max()) > weld_m * face_size:
+                if float(np.abs((corners - face[0]) @ face_normal).max()) > settings.weld_m * face_size:
                     continue  # 造型的三個角不在外殼那一面的平面上
-                if _point_in_triangle(corners.mean(axis=0), face):
+                if _point_in_triangle(corners.mean(axis=0), face, settings.weld_m):
                     touching.append(solid)
                     break
             else:
@@ -167,9 +166,9 @@ def _touches_the_shell(room: RoomShell, weld_m: float) -> list[Solid]:
     return touching
 
 
-def _low_frequency_problem(room: RoomShell, weld_m: float) -> str | None:
+def _low_frequency_problem(room: RoomShell, settings: RoomShellImportSettings) -> str | None:
     """低頻算不了的原因（貼齊外殼的造型）；沒有就回 None。高音照算：它不切網格。"""
-    touching = _touches_the_shell(room, weld_m)
+    touching = _touches_the_shell(room, settings)
     if not touching:
         return None
     named: list[str] = []
@@ -269,7 +268,7 @@ class RoomModels:
         area = _layer_areas(room)
         names = sorted(area)
         faces = _layer_faces(room)
-        low_problem = _low_frequency_problem(room, self.settings.weld_m)
+        low_problem = _low_frequency_problem(room, self.settings)
         summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces, "low_problem": low_problem}
         summary_path = folder / "summary.json"
         summary_text = json.dumps(summary, ensure_ascii=False)

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -438,3 +439,23 @@ def test_the_area_shown_for_a_panel_flush_against_the_shell_leaves_out_the_conta
     areas = _layer_areas(_panel_room())
     header = (Path(__file__).parents[2] / "src" / "aosr" / "gui" / "static" / "room_model.html").read_text(encoding="utf-8")
     assert (areas["Wall"] == pytest.approx(91.0) and areas["Panel"] == pytest.approx(3.7)) or "含接觸面" in header, areas
+
+
+@pytest.mark.parametrize("contact", ["edge", "angle"])
+def test_shell_contact_uses_the_registered_import_distances_and_angle(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contact: str) -> None:
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    weld = settings.weld_m
+    shell = (LayerTriangle("Wall", (0, 0, 0), (1, 0, 0), (0, 1, 0)),)
+    if contact == "edge":
+        # 重心在邊外半個焊點距離，仍是匯入設定認定的同一個邊界。
+        face = LayerTriangle("Panel", (0, -weld, 0), (1, -weld, 0), (0.5, weld / 2, 0))
+    else:
+        # 法線夾角是已登記共平面角度的一半，三個角到外殼的距離也都小於焊點距離。
+        span = weld / math.tan(math.radians(settings.coplanar_angle_deg / 2))
+        face = LayerTriangle("Panel", (0, 0, -weld / 2), (span, 0, weld / 2), (0, span, -weld / 2))
+    room = replace(good_room(), shell=shell, solids=(Solid("panel", (face,)),))
+    monkeypatch.setattr(room_model, "read_room_file", lambda *_: room)
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        assert "Panel" in str(model["low_problem"]), model["low_problem"]
