@@ -30,12 +30,14 @@ function draw() {
   const facts = window.searchFacts?.();
   const chip = byId("source-chip");
   if (!chip) return;
-  if (!facts) { chip.textContent = "選一份方案 ▾"; byId("ss-scheme-name").textContent = ""; return; }
+  if (!facts) { chip.textContent = "選一份方案 ▾"; byId("ss-scheme-name").textContent = ""; byId("ss-room-size").textContent = ""; return; }
   const room = facts.room_m;
   const same = (row) => ["Lx", "Ly", "Lz"].every((key, index) => Math.abs(row.room_m[index] - room[key]) < 0.005);
   const index = rooms.findIndex(same);
   byId("ss-scheme-name").textContent = window.searchSchemeName();
-  chip.textContent = `房型${index >= 0 ? ` 第 ${index + 1} 間` : ""} · ${size(room.Lx, room.Ly, room.Lz)} ▾`;
+  // 房間尺寸寫在圖底下（老闆 12-05，同 01）；頂列只留換房型那一顆。
+  chip.textContent = `房型${index >= 0 ? ` 第 ${index + 1} 間` : ""} ▾`;
+  byId("ss-room-size").textContent = size(room.Lx, room.Ly, room.Lz);
   byId("source-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName())}`;
   const list = byId("source-room-list");
   list.replaceChildren(...rooms.map((row, at) => {

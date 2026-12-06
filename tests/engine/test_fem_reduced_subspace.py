@@ -145,3 +145,59 @@ def test_rectangle_with_empty_patch_matches_full_projection() -> None:
     empty = [index for index, matrix in enumerate(operators.boundary) if not matrix.nnz]
     assert not np.any(grown.matrices.boundary[empty])
 
+
+
+
+def test_handed_over_matrices_drop_noise_directions_like_a_full_rebuild() -> None:
+    """抓逐批截斷多留雜訊方向：奇異值從 1 一路掉到 1e-15 的快照分四批長大，長大中的基底會多留貼著截斷值的方向
+    （主線 #1625 之後長方體那一場秩 472 對 451，固定材料核對帶能量差 0.0130 對 0.0099 dB）；交出去的小矩陣
+    （``compressed``）要跟同一份快照整份重做 SVD 同秩，而且就是留下那幾個方向的整份投影（只差捨入）。"""
+    operators = zones._zoned_operators()
+    size = operators.stiffness.shape[0]
+    rng = np.random.default_rng(1612)
+    directions, _ = np.linalg.qr(rng.normal(size=(size, 60)))
+    scales = np.logspace(0, -15, 60)
+    snapshots = [np.asarray(directions @ (scales * (rng.normal(size=60) + 1j * rng.normal(size=60))), dtype=np.complex128)
+                 for _ in range(40)]
+    grown = _grown(operators, [snapshots[:10], snapshots[10:20], snapshots[20:30], snapshots[30:]])
+    rebuilt = reduced.snapshot_basis(snapshots, CUTOFF)
+    assert grown.rank > rebuilt.shape[1], "這組快照要讓逐批截斷多留方向，不然考不到"
+
+    kept = grown.kept_coordinates(snapshots)
+    assert kept.shape == (grown.rank, rebuilt.shape[1])
+    _assert_handed(operators, grown, snapshots, kept)
+    # 留下的方向要張到整份重做的主要方向（奇異值離截斷值遠的那些；貼著截斷值的本來就是雜訊，不比）。
+    columns = np.concatenate([[item.real, item.imag] for item in snapshots]).T
+    left, singular, _ = np.linalg.svd(columns, full_matrices=False)
+    leading = left[:, singular > singular[0] * 1e-6]
+    span = grown.basis @ kept
+    assert np.max(np.abs(leading - span @ (span.T @ leading))) <= 1e-6
+    assert grown.compressed([]) is grown.matrices
+
+
+def _assert_handed(operators: reduced.FullOperators, grown: GrowingSubspace, snapshots: list[NDArray[np.complex128]],
+                   kept: NDArray[np.float64]) -> None:
+    """交出去的小矩陣就是留下那幾個方向的整份投影（只差捨入）；同一份快照再叫一次回同一份。"""
+    handed = grown.compressed(snapshots)
+    assert grown.compressed(snapshots) is handed
+    reference = reduced.project(operators, grown.basis @ kept)
+    for field in dataclasses.fields(reference):
+        expected, actual = getattr(reference, field.name), getattr(handed, field.name)
+        if expected is None:
+            assert actual is None, field.name
+            continue
+        assert actual.shape == expected.shape, field.name
+        assert np.max(np.abs(actual - expected)) <= ROUNDING * grown.rank * np.max(np.abs(expected)), field.name
+
+
+def test_handed_over_matrices_keep_the_cut_corner_layer(
+    operators: reduced.FullOperators, snapshots: list[NDArray[np.complex128]],
+) -> None:
+    """抓收基底漏了斜牆固定圖層那一格：切角房間的真快照分三批長大，交出去的固定圖層也是留下方向的整份投影；
+    整份重做同秩。"""
+    assert operators.fixed_boundary
+    grown = _grown(operators, [snapshots[:12], snapshots[12:24], snapshots[24:]])
+    kept = grown.kept_coordinates(snapshots)
+    assert kept.shape[1] == reduced.snapshot_basis(snapshots, CUTOFF).shape[1]
+    _assert_handed(operators, grown, snapshots, kept)
+    assert grown.compressed(snapshots).fixed_boundary is not None

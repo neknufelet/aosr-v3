@@ -7,7 +7,6 @@ from functools import cache
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityPurpose, load_quality_targets
 from aosr.geometry.shoebox import wall_count_signature
 from aosr.geometry.shoebox import Point
@@ -29,7 +28,8 @@ CASES = ("room", "small_extension", "complex_frequency")
 
 @cache
 def purpose() -> QualityPurpose:
-    return load_quality_targets(config_path("quality_targets.toml")).purpose("dedicated_two_channel_listening_room")
+    """考卷情境登記簿（反射窗 15 ms，見 ``_reflection_fixtures.TEST_SCENARIO_WINDOW_S``）；這批小房是照 15 ms 設計的。"""
+    return load_quality_targets(fixtures.scenario_registry()).purpose("dedicated_two_channel_listening_room")
 
 
 @dataclass(frozen=True)

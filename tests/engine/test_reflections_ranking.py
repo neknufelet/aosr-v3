@@ -28,7 +28,7 @@ def _candidate(evaluation: CategoryEvaluation) -> CandidateEvaluation:
 
 def test_measured_reflections_rank_and_keep_method_flags() -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     result = rank_candidates((_candidate(measured),), registry, recost._CONTEXT)
     assert result.status_of(measured.candidate_id) is CandidateStatus.RANKABLE
     row = result.rankable[0]
@@ -43,7 +43,7 @@ def test_measured_reflections_rank_and_keep_method_flags() -> None:
 
 def test_stale_upstream_zone_flag_is_removed_on_recost() -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     fake = recost._upstream_costed(measured, value=99.0, components={}, fingerprint="old")
     fake = fake.model_copy(update={"flags": (*fake.flags, Flag.REFLECTION_REAR_ABOVE_THRESHOLD)})
     result = rank_candidates((_candidate(fake),), registry, recost._CONTEXT)
@@ -60,7 +60,7 @@ def test_surrounding_point_level_does_not_change_primary_cost() -> None:
               fixtures._record("right", 2.5, "s1", receiver_y=2.2))
     measured = fixtures._evaluate(inputs)
     assert isinstance(measured.payload, ReflectionsAndEchoPayload)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     purpose = registry.purpose(recost._PURPOSE)
     original = cost_reflections_evaluation(measured, purpose, registry.fingerprint)
     assert isinstance(original.category_cost, CategoryCost)
@@ -105,7 +105,7 @@ def test_comparison_support_ignores_computed_order_but_keeps_primary_axis() -> N
     assert comparison_support(renamed) != support  # 主位喇叭不同的候選不准同表
     first = measured.model_copy(update={"candidate_id": "candidate-order-3"})
     second = changed.model_copy(update={"candidate_id": "candidate-order-4"})
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     result = rank_candidates((_candidate(first), _candidate(second)), registry, recost._CONTEXT)
     assert {row.candidate_id for row in result.rankable} == {
         "candidate-order-3", "candidate-order-4"}
@@ -113,7 +113,7 @@ def test_comparison_support_ignores_computed_order_but_keeps_primary_axis() -> N
 
 def test_stale_excess_flag_disappears_when_threshold_is_relaxed(tmp_path: Path) -> None:
     measured = fixtures._evaluate(fixtures._pair())
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     costed = cost_reflections_evaluation(measured, registry.purpose(recost._PURPOSE), registry.fingerprint)
     assert Flag.REFLECTION_LATERAL_ABOVE_THRESHOLD in costed.flags
     path = costs._alter(tmp_path, "reflections_and_echo.zone_threshold_db.lateral", "value", "0.0")
@@ -140,7 +140,7 @@ def test_unavailable_reflections_go_through_ranking_without_alerts_or_support() 
     left, right = fixtures._pair()
     unavailable = fixtures._evaluate((replace(left, screen=None), right))
     assert unavailable.state is EvaluationState.UNAVAILABLE and unavailable.payload is None
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     result = rank_candidates((_candidate(unavailable),), registry, recost._CONTEXT)
     assert result.status_of(unavailable.candidate_id) is CandidateStatus.NOT_EVALUATED
     assert reflections_review_alerts(unavailable, registry.purpose("dedicated_two_channel_listening_room")) == ()

@@ -90,8 +90,13 @@ def test_fine_and_dense_enumerate_their_own_room_paths(monkeypatch: pytest.Monke
     monkeypatch.setattr(geometric_lane, "filter_room_paths", observed)
     monkeypatch.setattr(geometric_lane, "single_bounce_furniture_paths", observed_furniture)
     shared = _prepared((case.desk(),))
-    result = batch._pair_report(shared, case.SOURCE, case.RECEIVER, (0.1,) * len(shared.fem_frequencies_hz))
-    assert axes == [len(shared.report_frequencies_hz), len(GEOMETRIC_BAND_FREQUENCIES_HZ)]
+    dense, notes = batch._dense_early(shared, {"s": case.SOURCE}, {"r": case.RECEIVER})
+    result = batch._pair_report(shared, case.SOURCE, case.RECEIVER, (0.1,) * len(shared.fem_frequencies_hz),
+                                dense[("s", "r")], notes)
+    # 密軸早期路整批先求（老闆 12-04），細軸那一條再逐組求：兩條各自列舉、各自擋家具。
+    # 整批那一條列舉時只帶幾何（聲壓之後在陣列裡照密軸算），所以只量細軸那一次的軸長，密軸看結果的軸。
+    assert len(axes) == 2 and axes[1] == len(shared.report_frequencies_hz)
+    assert dense[("s", "r")].frequencies_hz == GEOMETRIC_BAND_FREQUENCIES_HZ
     assert events == ["牆面", "家具", "牆面", "家具"]
     assert result.furniture == (case.desk(),)
 

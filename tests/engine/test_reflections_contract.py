@@ -7,6 +7,7 @@ import math
 import pytest
 from pydantic import ValidationError
 
+from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
 from aosr.physics.report_source import SourceModelKind
 from aosr.scoring.contract_base import InputProvenance, MetricState, ReasonCode
 from aosr.scoring.direction_zones import DirectionZone, ZoneLimits
@@ -508,7 +509,8 @@ def test_channel_rejects_inconsistent_energy_or_strongest(change: str, message: 
 def test_channel_checks_validation_coverage_and_source_orders(change: str, message: str) -> None:
     document = _channel_with_paths(_measured_path()).model_dump(mode="python")
     if change == "validated_order":
-        document["computed_order_k"] = 4
+        # 聲道不記房型，用長方體的數值驗證範圍（#1468 起守到支援上限第 8 階）；超過一階才擋
+        document["computed_order_k"] = SUPPORTED_MAX_ORDER + 1
     elif change == "incomplete_measured":
         document["coverage"] = "not_provable"
     elif change == "table_order":

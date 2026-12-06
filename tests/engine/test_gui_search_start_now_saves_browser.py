@@ -14,6 +14,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data
 
 OTHER = f"{NAME}-b"
@@ -62,10 +63,10 @@ def test_a_queued_edit_stays_on_the_room_it_was_made_in(browser: Browser, tmp_pa
         expect(page.locator("#now-front")).to_have_value("1")
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
-        page.fill("#now-spacing", "1.8")
-        page.locator("#now-spacing").press("Tab")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
+        on_tab(page, "#now-spacing").fill("1.8")
+        on_tab(page, "#now-spacing").press("Tab")
         # 頂列換房間走的是同一條：下拉換成乙、按「讀這份方案」。
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
         page.wait_for_function("name => window.searchSchemeName() === name", arg=OTHER)
@@ -87,9 +88,9 @@ def test_start_waits_for_the_moved_speakers_to_be_saved(browser: Browser, tmp_pa
         expect(page.locator("#start")).to_be_enabled()
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
-        page.click("#start")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
         page.wait_for_timeout(300)
         assert launcher.launched == []
@@ -111,9 +112,9 @@ def test_start_refuses_when_the_moved_speakers_were_not_saved(browser: Browser, 
         expect(page.locator("#start")).to_be_enabled()
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
-        page.click("#start")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
         held.pop().fulfill(status=409, json={"error": "這一份算過了，要回 01 另存新名字"})
         expect(page.locator("#start-message")).to_contain_text("沒存成")
@@ -144,12 +145,12 @@ def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Brows
         page = watched.page
         expect(page.locator("#now-front")).to_have_value("1")
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.select_option("#front-wall", "xL")
+        on_tab(page, "#front-wall").select_option("xL")
         expect(page.locator("#now-front")).to_have_value("5")  # 房深 6，喇叭在 x = 1
         expect(page.locator("#now-listen")).to_have_value("-2.2")
         expect(page.locator("#now-listen")).to_have_attribute("aria-invalid", "true")
-        page.fill("#ear-height", "1.3")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.3")
+        on_tab(page, "#ear-height").press("Tab")
         _settled(page)  # 排著的存檔（含存好後重讀）落地才讀檔
         after = _stored(data_dir)
         assert _points(after)["main"][2] == 1.3  # 耳高存進去
@@ -158,7 +159,7 @@ def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Brows
         assert {key: value[2] for key, value in _points(after).items()} == {"main": 1.3, "side": 1.3}  # 周圍點跟著主位升高
         # 座位高度那一格換成存進去的耳高，整份其餘內容照產品寫檔的格式逐位元組相同
         assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == _saved_bytes_with_seat_height(before, 1.3)
-        page.select_option("#front-wall", "x0")
+        on_tab(page, "#front-wall").select_option("x0")
         expect(page.locator("#now-front")).to_have_value("1")
         expect(page.locator("#now-listen")).to_have_value("2.2")
         _clean(page, watched.page_errors + watched.console_errors)
@@ -177,8 +178,8 @@ def test_an_ear_only_edit_keeps_both_speakers_and_other_seats_where_the_file_has
         points.append({"receiver_id": "guest", "position_m": [4.0, 2.0, 1.0], "role": "other_seat", "importance": 1.0,
                        "direction_relative_to_primary": None})
         (data_dir / "schemes" / f"{NAME}.json").write_text(json.dumps(document), encoding="utf-8")
-        page.fill("#ear-height", "1.3")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.3")
+        on_tab(page, "#ear-height").press("Tab")
         _settled(page)
         stored = _stored(data_dir)
         assert (_speakers(stored)["left"]["x"], _speakers(stored)["right"]["x"]) == (1.3, 1.5)

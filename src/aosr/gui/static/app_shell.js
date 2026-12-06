@@ -4,6 +4,15 @@
 // 送出跳頁之後等多久還在這一頁，就算下一頁沒打開成、把鎖放開：輸入頁「開始挑材料」（zone_modes.js）與 02「用第 N 組，下一步」
 // （search_results.js）共用。兩頁都先載入這一支，所以住這裡。等多久是隨手定的，沒有量測依據：本機下一頁一般幾十毫秒就回來。
 window.LEAVE_WAIT_MS = 10000;
+// 秒數寫成白話的「跑了多久／約剩多久」（01 搜房型、02 搜擺位頁底與第三階段頁共用）：不到一分鐘、幾分、幾小時幾分。
+window.durationWords = (seconds) => {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds < 60) return "不到 1 分";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? `${hours} 小時 ${rest} 分` : `${hours} 小時`;
+};
 (() => {
   const STEPS = [
     ["/", "房間", "01"],
@@ -105,9 +114,9 @@ window.LEAVE_WAIT_MS = 10000;
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
-  // 01 的「自訂」（上傳房間模型）也帶上：上傳頁的「長方形」與頂列照它回同一份（逐塊審主線第五步 Astra 5-02）。
+  // 01 的「自訂」12-05 起留在 01（room_shape.js），不再換頁；直接開 /room-model 那一頁照舊帶網址的 ?scheme=。
   function withScheme(event) {
-    const link = event.target.closest?.(".app-steps a, #room-upload");
+    const link = event.target.closest?.(".app-steps a");
     if (!link) return;
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;

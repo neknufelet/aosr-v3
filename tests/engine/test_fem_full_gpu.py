@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
@@ -11,12 +11,17 @@ from scipy.sparse import csr_matrix
 
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.paths import config_path
+from aosr.geometry.shoebox import Point, Wall
+from aosr.physics.fem_helmholtz import P2Operators
 from aosr.physics.fem_reduced import FullOperators, FullSolver, relative_residual
 from aosr.physics.fem_full_batch import FullSolveBatch
 from tests.engine._full_gpu_fake import SingleFactor
 from tests.engine._parallel_full_solves_probe import WALLS, _operators
+from tests.engine._precision_contracts import contract_value
 
 if TYPE_CHECKING:
+    from skfem import Basis
+
     from aosr.physics.fem_full_gpu import GPUFullSolver
 
 LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
@@ -158,3 +163,27 @@ def test_each_speaker_must_converge(operators: FullOperators, monkeypatch: pytes
             solver.solve(40.0, WALLS[0])
     finally:
         solver.close()
+
+
+def test_first_single_precision_solve_is_refined_before_accepted() -> None:
+    """3c 1：接近共振時，第一次單精度解的殘差已經在上限內，座位聲壓卻差好幾倍（審查重現 0.25 對 0.9998，差 12 dB）；
+    拿它當留出驗證的基準會把正確的替身判成不準。第一次解過了殘差也要至少做一次雙精度殘差修正才收，
+    座位聲壓要回到中央處理器直接解的逐頻尺內。這一題用無顯卡的單精度分解器；真的 cuDSS 上的數字沒驗。"""
+    from aosr.physics.fem_full_gpu import GPUFullSolver
+
+    a, d = 2.0 ** -10, 1.0e-11  # 系統只剩行列式 d；單精度把負載第二格的 d 捨掉，第一次解的第二格就是 0
+    probe = np.array([0.25, 0.75])
+    no_boundary = {wall: csr_matrix((2, 2)) for wall in Wall.all()}
+    near = FullOperators(
+        P2Operators(cast("Basis", None), csr_matrix([[a, -a], [-a, a]]), csr_matrix(np.diag([1 + a, a + a * a + d])), no_boundary),
+        {"s": Point(0.5, 0.5, 0.5)}, {"r": Point(0.1, 0.5, 0.5)}, {"s": np.array([1.0, a + d], dtype=np.complex128)},
+        {"r": probe}, 1.2, 2 * np.pi * 50.0, "mesh", "phys-v1:" + "0" * 64)  # 50 Hz 時 k = 1
+    walls = dict.fromkeys(Wall.all(), None)
+    solver = GPUFullSolver(near, max_relative_residual=LIMIT, factor_factory=SingleFactor)
+    try:
+        seat = abs(solver.solve(50.0, walls)[0] @ probe)
+    finally:
+        solver.close()
+    reference = abs(FullSolver(near, max_relative_residual=LIMIT).solve(50.0, walls)[0] @ probe)
+    assert abs(20.0 * np.log10(seat / reference)) <= contract_value("fem_reduced_holdout_frequency_db"), (seat, reference)
+    assert solver.refinement_steps and solver.refinement_steps[0] >= 1, solver.refinement_steps

@@ -12,6 +12,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data, _no_mode
 
 
@@ -27,10 +28,9 @@ def test_the_seat_range_follows_the_axis_offset_like_the_speaker_ranges(browser:
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#ss-plan polygon.seat-range")).to_have_count(1)
-        page.click("#more summary")
-        page.fill("#axis-offset", "0.8")
-        page.locator("#axis-offset").dispatch_event("input")
-        page.locator("#axis-offset").dispatch_event("change")
+        on_tab(page, "#axis-offset").fill("0.8")
+        on_tab(page, "#axis-offset").dispatch_event("input")
+        on_tab(page, "#axis-offset").dispatch_event("change")
         page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
         left, right = _centre(page, "#ss-plan polygon.range:not(.mirror):not(.seat-range)"), _centre(page, "#ss-plan polygon.range.mirror")
         seat = _centre(page, "#ss-plan polygon.seat-range")

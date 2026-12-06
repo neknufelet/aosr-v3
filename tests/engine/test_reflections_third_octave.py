@@ -15,7 +15,7 @@ from aosr.scoring.contract import EvaluationState, MetricState, ReasonCode
 from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from tests.engine.test_reflections import (
-    _evaluate, _pair, _record, _set_entry, _small_reflection_registry, _vary_pair,
+    _evaluate, _pair, _record, _set_entry, _small_reflection_registry, _vary_pair, scenario_registry,
 )
 
 
@@ -53,7 +53,7 @@ def test_wall_bands_share_exact_third_octave_edges_with_decay() -> None:
 def test_alert_bands_follow_registry_in_order_and_change_fingerprint(tmp_path: Path) -> None:
     ordinary = _evaluate(_pair())
     assert isinstance(ordinary.payload, ReflectionsAndEchoPayload)
-    entry = load_quality_targets(config_path("quality_targets.toml")).purpose(
+    entry = load_quality_targets(scenario_registry()).purpose(
         "dedicated_two_channel_listening_room").entry(
             "reflections_and_echo.flutter_alert_band_centers_hz")
     assert isinstance(entry, SettingEntry)

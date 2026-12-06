@@ -47,7 +47,7 @@ summary: "房間形狀與喇叭座位用中央處理器搜尋，表面材料用�
 有限元素與幾何路的硬切換以 ≤300 Hz 有限元素、>300 Hz 幾何路處理；「300 Hz 那一點歸有限元素」是助理補定，老闆未逐字拍板。頻率軸本身不另補 300 Hz 這一點：20 Hz 起的 1/24 八度點在 300 Hz 兩側是約 293.4 Hz 與 302.0 Hz，≤300 Hz 的 94 點由有限元素算、>300 Hz 的點只給幾何路；「300 Hz 那一點歸有限元素」指 300 Hz 這個邊界值落在有限元素那一側（助理補定）。票 #280 的成本欄是「分解＋解一個頻點（單緒）」；700 Hz 老闆說不用測。
 
 主線 `src/aosr/config/fem_lane.py` 的 `FEM_FMAX_CAP_HZ = 250.0` 是照上一代搬來的設定；引擎籃（`tests/engine/`）的設定答案考卷 `tests/engine/test_shoebox_mesh.py` 拿它對上一代凍結值，本紙不改它。v3 正式路徑另立自己的 300 Hz 上限常數，名稱到實作時再定。
-`docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 的有限元素小節中，≤250 Hz、29 點是既有考卷的凍結題目；`docs/decisions/fem-contract-fenics-frozen-answers.md` 的 FEniCS（外部有限元素程式）題目檔自帶網格；`docs/decisions/fem-numerical-tools-scikit-fem-p2-pydiso.md` 所記 20～250 Hz 網格量測與既有 29 點成本證據也維持有效。
+`docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 的有限元素小節中，≤250 Hz、29 點是既有考卷的凍結題目；`docs/decisions/fem-contract-fenics-frozen-answers.md` 的 FEniCS（外部有限元素程式）題目檔自帶網格；`docs/archive/fem-numerical-tools-scikit-fem-p2-pydiso.md` 所記 20～250 Hz 網格量測與既有 29 點成本證據也維持有效。
 這些既有考卷與證據不因本紙失效；剛性九點考卷改用哪張網格到實作時再定，雲端時間會增加。這是票 #280 留言 2 記下的落地影響。
 
 圖形處理器欄是第三階段規格；進 repo（版本庫）前要先拍 JAX（自動微分計算庫）版本與 GPU（圖形處理器）考卷怎麼掛，歸票 #249。

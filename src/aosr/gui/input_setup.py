@@ -21,7 +21,7 @@ from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, material_
 from aosr.gui import reference_only
 from aosr.gui.labels import WALLS
 from aosr.gui.room_facts import metres, room_facts
-from aosr.gui.wall_words import draft_layout, draft_wall_words
+from aosr.gui.wall_words import draft_layout, draft_wall_words, front_wall_guess
 from aosr.gui.zone_edit import zone_cut_defaults
 from aosr.gui.zone_symmetry import symmetry_axis
 from aosr.materials.construction_models import Assembly
@@ -88,6 +88,8 @@ def input_defaults() -> dict[str, object]:
     presets = load_construction_presets(config_path("construction_presets.toml"))
     limited = [p.id for p in presets if reference_only.reference_only(Assembly.model_validate(p.material))]
     return {"furniture": deepcopy(FURNITURE_DEFAULTS), "shortcuts": deepcopy(SHORTCUTS),
+            # 01 自訂模式第一次打開時從哪組數字起填（老闆 12-05）：現在那個模式的表，認不出模式就工作模式。
+            "mode_ranges": {name: mode_ranges(name) for name in SHORTCUTS},
             "roles": ROLES, "relative_yaw": RELATIVE_YAW, "mounts": MOUNTS,
             "construction_presets": [preset.model_dump(mode="json") for preset in presets],
             "preset_reference_words": dict.fromkeys(limited, reference_only.words()["band_words"]) if limited else {},
@@ -250,10 +252,19 @@ def _shortcut(document: dict[str, object], name: str) -> None:
         raise InputShapeError("請先填好主位與周圍點的高度，再按快捷")
     primary = next(point for point in receivers if point["role"] == "primary")
     delta = cast(float, preset["ear_height_m"]) - cast(list[float], primary["position_m"])[2]
+    setup = cast(dict[str, object] | None, document.get("speaker_setup"))
+    # 喇叭放在一張不是這一頁建的桌子上（自訂代號）：那張就是承托桌，照唯讀原件留著，不另加一張讓整份存不進去（第 3 組 2-11）。
+    held = bool(setup) and cast(dict[str, object], setup)["mount"] == "desk" and any(
+        item.get("kind") in ROLES["table"] and item.get("furniture_id") != "table" for item in _items(document))
     for role, kind in (("sofa", "sofa" if preset["sofa"] else None), ("table", str(preset["table"]))):
         # 快捷只填能改的角色；同代號唯讀原件保持原樣，其他格子照樣填。
-        if not any(item["furniture_id"] == role and editable_role(item) is None for item in _items(document)):
-            _replace_role(document, role, default_furniture(kind, document) if kind else None)
+        if (role == "table" and held) or any(item["furniture_id"] == role and editable_role(item) is None
+                                             for item in _items(document)):
+            continue
+        # 已經是這個模式要的那一種就不重建：另一個分頁改過存好的尺寸不被預設蓋回去（Astra 審第二步第 3 組 2-09）。
+        if kind and any(editable_role(item) == role and item["kind"] == kind for item in _items(document)):
+            continue
+        _replace_role(document, role, default_furniture(kind, document) if kind else None)
     # 只動主位與周圍點（02 搬座位同一條規矩）：另外加的獨立座位高度是人自己定的（Astra 審 #1557 第 5 條）。
     for point in receivers:
         if point["role"] not in ("primary", "surrounding"):
@@ -261,7 +272,6 @@ def _shortcut(document: dict[str, object], name: str) -> None:
         position = cast(list[float], point["position_m"])
         point["position_m"] = [position[0], position[1], position[2] + delta]
     # 喇叭放桌面或落地：高度跟著新的桌子走，不然換了模式整份存不進去（01、02 同一條，Astra 審 #1557 第 6 條）。
-    setup = cast(dict[str, object] | None, document.get("speaker_setup"))
     if setup:
         _follow_mount_height(document, setup)
 
@@ -330,19 +340,26 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
         setup["cabinet"] = models[str(setup["kind"])]["cabinet"]
 
 
+def _filled(value: object, words: str) -> float:
+    """擺法要用的那一格：清空（null）或不是一般數字時回中文原因，不讓 float(None) 變成伺服器錯誤（agy 第二輪 N-02）。"""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise InputShapeError(f"{words}還沒填，填好再改喇叭高度")
+    return float(value)
+
+
 def _follow_mount_height(document: dict[str, object], setup: dict[str, object]) -> None:
     """落地、放桌面的喇叭高度由擺法決定（validation 的 _speaker_height_problems 同一條式子）：兩支都搬到那個高度。
     02 換類型時用（老闆 12-01 喇叭搬到 02，那裡沒有座標格可以手改 z）；腳架高度人定，不動。"""
     if setup["mount"] == "stand":
         return
-    centre = float(cast(float, cast(dict[str, object], setup["cabinet"])["acoustic_center_above_bottom_m"]))
+    centre = _filled(cast(dict[str, object], setup["cabinet"]).get("acoustic_center_above_bottom_m"), "箱體的聲學中心離箱底")
     height = centre
     if setup["mount"] == "desk":
         table = next((item for item in _items(document) if item.get("kind") in ("coffee_table", "desk")), None)
         placement = None if table is None else cast(dict[str, object], table["placement"])
         if table is None or placement is None or "bottom_height_m" not in placement:
             raise InputShapeError("放桌面要先有跟著主位的桌子")
-        height = float(cast(float, placement["bottom_height_m"])) + float(cast(float, table["height_m"])) + centre
+        height = _filled(placement["bottom_height_m"], "桌子的底面高") + _filled(table.get("height_m"), "桌子的板厚") + centre
     for point in cast(dict[str, dict[str, object]], document["speakers"]).values():
         point["z"] = height
 
@@ -549,13 +566,15 @@ def mode_text(posture: str | None) -> str:
 def current_posture(document: dict[str, object]) -> str | None:
     """主位高度、沙發、桌面剛好是哪一個快捷按出來的樣子（輸入頁主位那一行的「已按下」）；都不是回 None。
 
-    方案沒有存「現在是哪一種姿勢」這一格，只能照資料比：高度比寫出來的字（到公分），沙發、桌面只看本頁能改的那幾件。
+    方案沒有存「現在是哪一種姿勢」這一格，只能照資料比：高度比寫出來的字（到公分），沙發、桌面只看代號是固定角色的那幾件。
     """
     layout = draft_layout(document)
     if layout is None:
         return None
     height = metres(layout.receiver_set.primary.position_m[2])
-    roles = {role: str(item["kind"]) for item in _items(document) if (role := editable_role(item)) is not None}
+    # 認姿勢只看代號與種類、不看角度：轉了 90° 的工作桌這一頁改不了，但它還是工作桌（Astra 審第二步第 3 組 2-10）。
+    roles = {role: str(item["kind"]) for item in _items(document)
+             if item.get("kind") in ROLES.get(role := str(item.get("furniture_id")), [])}
     for name, preset in SHORTCUTS.items():
         if (height == metres(cast(float, preset["ear_height_m"])) and ("sofa" in roles) == preset["sofa"]
                 and roles.get("table") == preset["table"]):
@@ -585,8 +604,10 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
     # 每件家具的房間底面中心（x、y、z 公尺）：沙發、茶几存的是跟著主位的前方、左方，01 的格子照這一份寫房間座標（老闆 12-02）。
     coordinates: dict[str, list[float]] = {}
     hint = ""
+    front: str | None = None
     try:
         scheme = Scheme.model_validate(document)
+        front = front_wall_guess(scheme)  # 01 自訂模式在平面圖上畫範圍框，從哪面牆量起（搜房型同一個猜法）
         for item in absolute_furniture(scheme) or ():
             x, y, z = item.bottom_center_m
             coordinates[item.furniture_id] = [x, y, z]
@@ -605,7 +626,7 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
             "wall_names": draft_wall_words(document),
             # 輸入頁右卡「這間房現在」的四句與姿勢（#1265），字由這裡排。
             "room_facts": {**room_facts(document), "posture": (posture := current_posture(document)),
-                           "mode": mode_text(posture)},
+                           "mode": mode_text(posture), "front_wall": front},
             "stand_hint": hint, "mounts": mount_options(document, str(setup["kind"])) if setup else []}
 
 
