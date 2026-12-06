@@ -40,14 +40,17 @@
   const usable = (data, layer) => data.choices.filter((choice) => !layer.faces || !choice.faces ||
     layer.faces.every((face) => choice.faces.includes(face)));
 
-  async function refreshMaterials(mine) {
+  // 低頻、高音共用；等選單時換房或改材料，就丟掉這次回覆。
+  async function refreshMaterials(isCurrent, stateId) {
     const data = await call("/api/room-model-materials");
-    if (starting !== mine) return;
+    if (!isCurrent()) return;
     drafts.set(model.id, picked());
+    stopPolling();
     showModel({...model, choices: data.choices});
     document.dispatchEvent(new CustomEvent("room-model-materials"));
-    $("state").textContent = "材料已更新，請確認後再算";
+    $(stateId).textContent = "材料已更新，請確認後再算";
   }
+  window.roomModelMaterials = Object.freeze({refresh: refreshMaterials});
 
   function showModel(data) {
     const changed = model?.id !== data.id;
@@ -267,7 +270,7 @@
     } catch (error) {
       if (starting !== mine) return;
       if (error.materialsChanged) {
-        try { await refreshMaterials(mine); }
+        try { await refreshMaterials(() => starting === mine, "state"); }
         catch (refreshError) {
           if (starting === mine) $("state").textContent = `材料選單更新失敗：${refreshError.message}；請重新上傳模型再選材料`;
         }

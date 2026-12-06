@@ -89,6 +89,43 @@ def test_reselecting_a_material_after_another_tab_updates_it_can_start_the_run(
         expect(page.locator("#state")).to_contain_text("計算低頻中")
 
 
+def test_reselecting_a_material_after_another_tab_updates_it_can_start_the_high_run(
+        browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    template = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
+    mine = template.model_copy(update={"id": "my_panel", "label": "我的吸音板"})
+    user_library_path(tmp_path).write_text(dump_user_library((mine,)), encoding="utf-8")
+    # 保留真正的高音路由、快照與版本核對，只拿掉最後啟動重計算的那一步。
+    monkeypatch.setattr(JobManager, "start_snapshot", lambda *_args, **_kwargs: {
+        "run_id": "a" * 32, "display_text": "計算高音中"})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _uploaded(page, base)
+        panel = page.locator("#layers select[data-layer='Panel_吸音棉']")
+        panel.select_option("my_panel")
+        kept = _pick_other(page, "Wall_乳膠漆")
+        old_version = panel.locator("option:checked").get_attribute("data-version")
+        with _open(browser, base) as other:
+            changed = mine.model_copy(update={"label": "另一頁改過的吸音板"})
+            response = other.page.request.put(f"{base}/api/materials/my_panel", data=changed.model_dump(mode="json"))
+            assert response.status == 200, response.text()
+            version = response.json()["version"]
+        assert version != old_version
+        with page.expect_response("**/api/room-models/*/high-runs") as refused:
+            page.locator("#run-high").click()
+        assert refused.value.status == 400
+        expect(page.locator("#high-state")).to_contain_text("材料已更新，請確認後再算")
+        assert refused.value.json()["materials_changed"] is True
+        assert page.locator("#layers select[data-layer='Wall_乳膠漆']").input_value() == kept
+        panel.select_option("-")
+        panel.select_option("my_panel")
+        assert panel.locator("option:checked").get_attribute("data-version") == version
+        page.route("**/api/room-model-high-jobs/*", lambda route: _fulfill_json(route, {"status": "running", "text": "計算高音中"}))
+        with page.expect_response("**/api/room-models/*/high-runs") as started:
+            page.locator("#run-high").click()
+        assert started.value.status == 200, started.value.text()
+        expect(page.locator("#high-state")).to_contain_text("計算高音中")
+
+
 def test_changing_a_material_drops_the_curve_of_the_old_materials(browser: Browser, tmp_path: Path) -> None:
     """Astra 5-01：算完低頻再改材料，畫著的是上一組材料的曲線：拿掉、說一句；算到一半改材料，舊的那一跑算完也不畫。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:

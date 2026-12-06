@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gui.jobs import JobManager
-from aosr.gui.room_model import RoomModels, _settings_fingerprint
+from aosr.gui.room_model import MaterialVersionConflict, RoomModels, _settings_fingerprint
 
 # 參考時間：雲端容器量的測試房（32 個平面、1168 格、兩支喇叭、131 個頻點）約 51 秒，只供畫面提示。
 REFERENCE_SECONDS = 60
@@ -65,6 +65,8 @@ def room_model_high_routes(high: RoomModelHigh) -> list[Route]:
     async def start(request: Request) -> Response:
         try:
             return JSONResponse(high.start(request.path_params["model_id"], await request.json()))
+        except MaterialVersionConflict as exc:
+            return JSONResponse({"error": str(exc), "materials_changed": True}, status_code=400)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         except ValueError as exc:
