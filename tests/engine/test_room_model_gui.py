@@ -474,3 +474,37 @@ def test_a_summary_cut_in_the_middle_of_a_character_is_repaired_by_uploading_aga
         started = client.post(f"/api/room-models/{model['id']}/runs",
                               json={"materials": dict.fromkeys(_layer_names(model), HARD_KEY)})
         assert started.status_code == 200, started.text
+
+
+def test_changing_only_the_prandtl_number_does_not_reuse_the_finished_low_run(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        document = {"materials": dict.fromkeys(_layer_names(model), HARD_KEY)}
+        url = f"/api/room-models/{model['id']}/runs"
+        first = client.post(url, json=document).json()
+        assert _wait_done(client, str(first["run_id"]))["status"] == "done"
+        air, ranges = product_air_environment()
+        assert air.prandtl_number is not None
+        changed = air.model_copy(update={"prandtl_number": air.prandtl_number * 2})
+        monkeypatch.setattr(room_model, "product_air_environment", lambda: (changed, ranges))
+        again = client.post(url, json=document).json()
+        assert again["run_id"] != first["run_id"]
+        assert client.post(url, json=document).json()["run_id"] == again["run_id"]
+
+
+def test_changing_only_the_porous_model_range_does_not_reuse_the_finished_low_run(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        document = {"materials": dict.fromkeys(_layer_names(model), HARD_KEY)}
+        url = f"/api/room-models/{model['id']}/runs"
+        first = client.post(url, json=document).json()
+        assert _wait_done(client, str(first["run_id"]))["status"] == "done"
+        air, ranges = product_air_environment()
+        komatsu = ranges.komatsu.model_copy(update={"measured_frequency_max_hz": ranges.komatsu.measured_frequency_max_hz * 2})
+        changed = ranges.model_copy(update={"komatsu": komatsu})
+        monkeypatch.setattr(room_model, "product_air_environment", lambda: (air, changed))
+        again = client.post(url, json=document).json()
+        assert again["run_id"] != first["run_id"]
+        assert client.post(url, json=document).json()["run_id"] == again["run_id"]

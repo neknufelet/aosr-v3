@@ -196,9 +196,11 @@ def _settings_fingerprint() -> str:
     """子行程每一次都會從磁碟重讀的計算設定（產品空氣、匯入設定）現在的樣子；換了設定就不能沿用舊工作
     （逐塊審主線第五步 Astra 5-14：修前重用鍵只有模型路徑與每層材料，服務不重開時換了設定仍回舊數字）。
     產品空氣用的是定義它的那一支（低頻、高音子行程各自匯入的也是這一支），不是另寫一份。"""
-    air, _ = product_air_environment()
+    air, ranges = product_air_environment()
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    fingerprint = {"air": air.model_dump(mode="json"), "import": settings.model_dump(mode="json")}
+    # 從物性定義列欄位：序列化排除的物性也參與材料計算，不能沿用 model_dump 的四欄相容契約。
+    fingerprint = {"air": {name: getattr(air, name) for name in type(air).model_fields},
+                   "ranges": ranges.model_dump(mode="json"), "import": settings.model_dump(mode="json")}
     return hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
