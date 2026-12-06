@@ -1,6 +1,7 @@
 """結果頁「牆面材料計算提醒」那一段：逐對註記只顯示一次，牆、斜牆與層以白話標明（從 result_view 拆出來）。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from aosr.gui.measured_view import measured_note_text
@@ -10,6 +11,7 @@ from aosr.reporting.result import SchemeResult
 
 if TYPE_CHECKING:
     from aosr.materials.construction_models import ConstructionNote
+    from aosr.physics.report_surfaces import SurfaceZone
 
 
 def construction_notes(result: SchemeResult) -> tuple[str, ...]:
@@ -34,8 +36,11 @@ def construction_notes(result: SchemeResult) -> tuple[str, ...]:
         if wall.wall_name() in zones and wall.wall_name() not in materials:
             # 分區的牆：計算端把各區註記併成一面，分不出是哪一區的第幾層，照註記原文列、標「分區」。
             for note in merged.get(wall.wall_name(), ()):
-                text = (f"{note.message.split('：', 1)[0]}：{extrapolated_frequency_text(note.frequencies_hz)} "
-                        "超出材料模型原研究的量測範圍，仍以外推照算" if note.frequencies_hz else note.message)
+                if note.code == "measured_table_model_fill":
+                    text = _zoned_fill_text(note, zones[wall.wall_name()])
+                else:
+                    text = (f"{note.message.split('：', 1)[0]}：{extrapolated_frequency_text(note.frequencies_hz)} "
+                            "超出材料模型原研究的量測範圍，仍以外推照算" if note.frequencies_hz else note.message)
                 lines.append(f"{walls[wall.wall_name()]}（分區）{text}")
             continue
         lines.extend(_material_note_lines(walls[wall.wall_name()], materials.get(wall.wall_name()),
@@ -48,6 +53,20 @@ def construction_notes(result: SchemeResult) -> tuple[str, ...]:
             lines.extend(_material_note_lines(CORNER_WORDS[corner], item.material if item is not None else None,
                                               merged[corner]))
     return tuple(lines)
+
+
+def _zoned_fill_text(note: ConstructionNote, zones: Sequence[SurfaceZone]) -> str:
+    """分區的牆上實測表的表外補值（逐塊審主線第五步 Astra 5b 5-12）：不是模型外推，不說「超出原研究範圍」；
+    這面牆每一份實測表的上下界都一樣才照它切成表下、表上兩段，對不齊（各區不同表）就逐點列，不跨過實測範圍連成一段。"""
+    from aosr.physics.wall_surfaces import extrapolated_frequency_text
+    from aosr.materials.construction_models import MeasuredImpedance, MountedOnWall
+
+    tables = [zone.material.wall if isinstance(zone.material, MountedOnWall) else zone.material for zone in zones]
+    bounds = {(table.points[0].frequency_hz, table.points[-1].frequency_hz)
+              for table in tables if isinstance(table, MeasuredImpedance)}
+    if len(bounds) == 1:
+        return f"{note.message}；模型補值頻點 {extrapolated_frequency_text(note.frequencies_hz, table_bounds_hz=bounds.pop())}"
+    return "模型補值：實測表外以底構造計算，頻點 " + "、".join(f"{frequency:g} Hz" for frequency in note.frequencies_hz)
 
 
 def _material_note_lines(label: str, material: object, notes: tuple[ConstructionNote, ...]) -> list[str]:

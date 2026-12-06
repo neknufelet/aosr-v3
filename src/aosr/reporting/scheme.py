@@ -11,7 +11,12 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
-from aosr.physics.report_plan import plan_limits as plan_limits, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import (
+    effective_plan as effective_plan,
+    plan_limits as plan_limits,
+    plan_shortfall_text,
+    plan_zone_text,
+)
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, normalized_furniture,
 )
@@ -91,6 +96,16 @@ class Scene(BaseModel):
     def require_whole_walls(self) -> None:
         """還沒支援矩形分區的路先叫這一句；任何一面有矩形就丟 RectangleZonesUnsupported。"""
         whole_wall_materials(self.surface_zones_by_wall or {})
+
+
+def effective_scene_plan(scene: Scene) -> RoomPlan | None:
+    """換算成計算用的有效平面（全零平面＋斜牆材料回 None，其餘只留切到的角）；搜尋、梯度與介面共用這支。"""
+    return effective_plan(scene.plan, scene.room_m)
+
+
+def plan_room(scene: Scene) -> bool:
+    """這間房在計算上是不是非長方形房間（全零平面＋斜牆材料當長方形，回 False）。"""
+    return effective_scene_plan(scene) is not None
 
 
 class SpeakerCabinet(BaseModel):
@@ -276,6 +291,11 @@ def pair_input_document(scheme: Scheme, source: Point, receiver: Point,
     # 平面（非長方形，#1403）跟著進報表文件：場景指紋分得出外框一樣、平面不同的兩間房，
     # 報表、路徑表、時間窗都從這一份讀房型；哪幾路收非長方形由 checked_inputs 在門口守。
     document = scheme.scene.model_dump(mode="json", exclude_none=True)
+    effective = effective_plan(scheme.scene.plan, scheme.scene.room_m)
+    if effective is None:
+        document.pop("plan", None)
+    else:
+        document["plan"] = effective.model_dump(mode="json")
     document["source_m"] = {"x": source.x, "y": source.y, "z": source.z}
     document["receiver_m"] = {"x": receiver.x, "y": receiver.y, "z": receiver.z}
     document["source_model"] = source_model

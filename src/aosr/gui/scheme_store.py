@@ -23,7 +23,10 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
-from aosr.gui.zone_design import DesignSettings, design_files, design_refusal, design_saved
+from aosr.gui.zone_design import (
+    DesignSettings, design_files, design_refusal, design_relative, design_saved, mismatches, read_design,
+)
+from aosr.physics.report_plan import CornerName
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
@@ -86,14 +89,54 @@ def _saved(path: Path, message: str) -> JSONResponse:
     return JSONResponse({"scheme_id": path.stem, "message": message, "version": file_version(path)})
 
 
+def read_stored_design(
+    data_dir: Path, lock: AbstractContextManager[object], name: str, *, save_as: bool,
+) -> DesignSettings | None:
+    """更新既有方案且請求沒帶 zone_design 時，只有磁碟上已有該 URL 代號的設計檔才讀；新建、無檔或壞檔回 None。"""
+    if save_as or not (data_dir / design_relative(name)).is_file():
+        return None
+    try:
+        with lock:
+            return read_design(data_dir, name)
+    except (OSError, ValueError):
+        return None
+
+
+def _auto_picked_design(
+    data_dir: Path, scheme_id: str, picked_corners: tuple[CornerName, ...],
+) -> DesignSettings | None:
+    """自動補斜牆且設計檔還沒寫明 picked_corners 時，建只含 picked_corners 的新設定或補上該欄；已有明確清單就不動。"""
+    path = data_dir / design_relative(scheme_id)
+    if not path.is_file():
+        return DesignSettings(scheme_id=scheme_id, picked_corners=picked_corners)
+    try:
+        stored = read_design(data_dir, scheme_id)
+    except (OSError, ValueError):
+        return None
+    if stored is None or stored.picked_corners is not None:
+        return None
+    return stored.model_copy(update={"picked_corners": picked_corners})
+
+
+def _auto_design_entries(data_dir: Path, settings: DesignSettings, scheme: Scheme) -> list[tuple[Path, str]]:
+    """只寫設計設定本身（不重蓋分區位置檔）；既有舊設計檔有對不上的區時不丟錯也不刪區，只補上 picked_corners。"""
+    if not mismatches(settings, scheme):
+        return design_files(data_dir, settings, scheme, stamp=False)
+    return [(data_dir / design_relative(settings.scheme_id), settings.model_dump_json())]
+
+
 def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], str | None],
-                 path: Path, scheme: Scheme, save_as: bool, wanted: str | None, design: DesignPart | None = None) -> Response:
+                 path: Path, scheme: Scheme, save_as: bool, wanted: str | None, design: DesignPart | None = None,
+                 *, auto_picked_corners: tuple[CornerName, ...] | None = None) -> Response:
     """``save_as``：只准新建（If-None-Match: *）。``wanted``：網頁開這一份時拿到的版本（If-Match），存回原名時核對；沒帶照舊不核。
-    ``design``：跟著一起存的每一區做法（見檔頭）；None 就是只存方案，跟以前一字不差。"""
+    ``design``：跟著一起存的每一區做法（見檔頭）；None 就是只存方案，跟以前一字不差。
+    ``auto_picked_corners``：伺服器自動補了角且設計設定尚未寫明 ``picked_corners`` 時，要同次寫進去的明確清單。"""
+    if design is not None and auto_picked_corners is not None and design.settings.picked_corners is None:
+        design = design.model_copy(update={"settings": design.settings.model_copy(update={"picked_corners": auto_picked_corners})})
     with lock:
         # 只准新建時內容一樣也算撞名：兩個分頁同時存成 A-2，後到的換下一個名字（審查 #1443）。
         unchanged = not save_as and same_saved_scheme(path, scheme)
-        if unchanged and design is None:
+        if unchanged and design is None and auto_picked_corners is None:
             return _saved(path, "方案沒有變動")
         # 正在算／已經有結果問一次就好：方案、做法兩邊用同一個答案。
         busy = functools.cache(lambda: in_use(path.stem))
@@ -103,6 +146,12 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
         if refused is not None:
             return refused
         if design is None:
+            auto_settings = (_auto_picked_design(path.parent.parent, path.stem, auto_picked_corners)
+                             if auto_picked_corners is not None else None)
+            if auto_settings is not None:
+                return _write_with_auto_design(path, scheme, save_as, unchanged, auto_settings, in_use)
+            if unchanged:
+                return _saved(path, "方案沒有變動")
             return _write_scheme(path, scheme, save_as, in_use)
         return _write_together(path, scheme, save_as, unchanged, design.settings, in_use)
 
@@ -143,12 +192,9 @@ def _write_scheme(path: Path, scheme: Scheme, save_as: bool, in_use: Callable[[s
     return _saved(path, "方案已儲存")
 
 
-def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
-                    in_use: Callable[[str], str | None]) -> Response:
-    """方案（內容沒變就不重寫）、做法、分區位置先各寫成暫存檔，都寫好了才照這個順序換上。
-    換到一半失敗：已換上的照原本的位元組放回去（原本沒有的拿掉），回一句白話；放回去也失敗就照實講哪幾檔沒放回去。"""
-    data_dir = path.parent.parent
-    files = [*([] if unchanged else [(path, scheme.model_dump_json())]), *design_files(data_dir, settings, scheme)]
+def _write_staged(data_dir: Path, path: Path, files: list[tuple[Path, str]], save_as: bool,
+                  in_use: Callable[[str], str | None]) -> JSONResponse | None:
+    """先全寫暫存檔再依序換上；撞名回 409，中途失敗照原本位元組還原。成功回 None。"""
     staged: list[tuple[Path, Path]] = []
     try:
         for target, text in files:
@@ -169,6 +215,29 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
     finally:
         for _target, temporary in staged:
             temporary.unlink(missing_ok=True)
+    return None
+
+
+def _write_with_auto_design(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
+                            in_use: Callable[[str], str | None]) -> Response:
+    """請求沒帶設計設定但伺服器自動補了斜牆：跟方案同一輪原子寫入只帶明確 picked_corners 的設計設定。"""
+    data_dir = path.parent.parent
+    files = [*([] if unchanged else [(path, scheme.model_dump_json())]), *_auto_design_entries(data_dir, settings, scheme)]
+    refused = _write_staged(data_dir, path, files, save_as, in_use)
+    if refused is not None:
+        return refused
+    return _saved(path, "方案沒有變動" if unchanged else "方案已儲存")
+
+
+def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
+                    in_use: Callable[[str], str | None]) -> Response:
+    """方案（內容沒變就不重寫）、做法、分區位置先各寫成暫存檔，都寫好了才照這個順序換上。
+    換到一半失敗：已換上的照原本的位元組放回去（原本沒有的拿掉），回一句白話；放回去也失敗就照實講哪幾檔沒放回去。"""
+    data_dir = path.parent.parent
+    files = [*([] if unchanged else [(path, scheme.model_dump_json())]), *design_files(data_dir, settings, scheme)]
+    refused = _write_staged(data_dir, path, files, save_as, in_use)
+    if refused is not None:
+        return refused
     return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動" if unchanged else "方案已儲存",
                          "version": file_version(path), DESIGN_FIELD: design_saved(data_dir, path.stem, settings, scheme)})
 

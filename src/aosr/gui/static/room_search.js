@@ -659,8 +659,12 @@ document.addEventListener("click", (event) => {
       follow();
       return;
     }
+    const sentScheme = collect();
+    const withDesign = typeof planWithDesign === "function" ? planWithDesign(sentScheme) : sentScheme;
+    const adoptBody = {scheme_id: startedName, job_id: startedJob, scheme: sentScheme};
+    if (withDesign.zone_design) adoptBody.zone_design = withDesign.zone_design;
     const adopted = await api(`/api/search-jobs/${encodeURIComponent(startedJob)}/rooms/${startedTrial}/adopt`, "POST",
-                              {scheme_id: startedName, job_id: startedJob, scheme: collect()});
+                              adoptBody);
     if (!still()) return;
     const press = bottomPressed();
     filling = true;

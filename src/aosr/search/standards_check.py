@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from aosr.config.placement_standards import Measurement, PlacementStandard, PlacementStandards
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.geometry.plan_walls import CORNERS, PlanLimits
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.reporting.scheme import RoomPlan, Scheme, effective_scene_plan
 from aosr.reporting.scheme import speaker_pair_ids
 
 
@@ -144,7 +144,7 @@ def _measurements(scheme: Scheme, front_wall: str, *, plan_limits: PlanLimits | 
     left_id, right_id = speaker_pair_ids(scheme)
     left, right = scheme.speakers[left_id], scheme.speakers[right_id]
     primary = Point(*scheme.receiver_set.primary.position_m)
-    room, plan = scheme.scene.room_m, scheme.scene.plan
+    room, plan = scheme.scene.room_m, effective_scene_plan(scheme.scene)
     speakers = (("左喇叭", left), ("右喇叭", right))
     walls = tuple(wall for wall in Wall.all() if wall not in (Wall.FLOOR, Wall.CEILING))
     base = distance(left, right)

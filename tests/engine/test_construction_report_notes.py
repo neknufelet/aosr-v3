@@ -205,3 +205,34 @@ def test_scattering_rows_collect_their_own_notes(monkeypatch: pytest.MonkeyPatch
                                       notes_by_wall=collected)
     assert sources.normal_rows()["x0"] == (1000.+2.j,)
     assert collected == {Wall.X0: (scattering_note,)}
+
+
+def test_a_zoned_wall_table_fill_keeps_its_reason_and_both_ends_apart(result: SchemeResult) -> None:
+    """逐塊審主線第五步 Astra 5b 5-12：有矩形分區的牆用實測表（125–2000 Hz），表外只有 100 與 3000 Hz 以底構造補值。
+    修前分區那一支不看註記代號，把兩端連成「100–3000 Hz」、還改說成「超出材料模型原研究的量測範圍」。"""
+    from aosr.gui.construction_notes_view import construction_notes as _construction_notes
+    from aosr.gui.wall_words import wall_words
+    from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance
+    from aosr.physics.report_surfaces import RectangleZone
+
+    table = MeasuredImpedance.model_validate({"points": [
+        {"frequency_hz": 125.0, "real_pa_s_m": 1097.5, "imag_pa_s_m": -2404.1},
+        {"frequency_hz": 2000.0, "real_pa_s_m": 1086.6, "imag_pa_s_m": -2292.1}],
+        "base_assembly": {"kind": "assembly", "backing": "rigid", "layers": [
+            {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 10000.0, "material_class": "fibrous"}]},
+        "source_and_conditions": "考卷自編的兩列"})
+    zones = {"x0": (RectangleZone(area="rectangle", id="z1", u_m=(0.0, 1.0), v_m=(0.0, 1.0), material=table),
+                    RectangleZone(area="rectangle", id="auto1", u_m=(1.0, 2.0), v_m=(0.0, 1.0),
+                                  material=ConstantImpedance(impedance_pa_s_m=20000.0)))}
+    scene = result.scheme.scene.model_copy(update={"surface_zones_by_wall": zones})
+    fill = ConstructionNote(code="measured_table_model_fill", frequencies_hz=(100., 3000.),
+                            message="模型補值：實測表涵蓋 125–2000 Hz，表外以底構造計算")
+    pair = result.pairs[0]
+    with_fill = pair.model_copy(update={"report": pair.report.model_copy(update={
+        "construction_notes_by_wall": {"x0": (fill,)}})})
+    zoned = result.model_copy(update={"scheme": result.scheme.model_copy(update={"scene": scene}),
+                                      "pairs": (with_fill, *result.pairs[1:])})
+    line, = _construction_notes(zoned)
+    assert line.startswith(f"{wall_words(result.scheme)['x0']}（分區）"), line
+    assert "超出材料模型原研究" not in line and "100–3000 Hz" not in line, line
+    assert "100 Hz" in line and "3000 Hz" in line, line

@@ -19,7 +19,7 @@ from aosr.physics.report_surfaces import mesh_partitions
 from aosr.physics.fem_reduced import FullOperators, export_plan_operators, export_room_operators
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.reporting.physics_identity import physics_identity
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.reporting.scheme import Scheme, effective_plan, plan_limits
 from aosr.reporting.stage_three_plan import corner_rows
 from aosr.reporting.validation import checked_scheme_inputs
 
@@ -40,7 +40,7 @@ def export_operators(
     """
     checked, documents = checked_scheme_inputs(scheme, capabilities=capabilities, directivity=directivity)
     inputs = next(iter(documents.values()))[1]
-    if checked.scene.plan is not None:
+    if effective_plan(checked.scene.plan, checked.scene.room_m) is not None:
         return _plan_operators(checked, inputs, capabilities=capabilities, directivity=directivity,
                                max_frequency_hz=max_frequency_hz)
     partitions = mesh_partitions(inputs.room_m, inputs.surface_zones_by_wall or {})
@@ -62,7 +62,7 @@ def export_operators(
 def _plan_operators(scheme: Scheme, inputs: report_io.ReportInput, *, capabilities: CapabilityTable,
                     directivity: DirectivityDefaults, max_frequency_hz: float) -> FullOperators:
     """房間殼的完整模型：分區照外框牆座標（跟第二階段那一路同一個取法），斜牆阻抗照第二階段那一支在低頻軸上求值。"""
-    plan = scheme.scene.plan
+    plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
     assert plan is not None
     solved = report_io.solver_inputs(inputs)
     corners = scheme_corner_rows(scheme)
@@ -84,7 +84,7 @@ def scheme_corner_rows(scheme: Scheme) -> dict[str, dict[float, Impedance | None
 
     匯出完整模型與核替身配不配這份方案走同一支（第二階段那一支求值），所以斜牆換了材質，舊替身一定對不上。
     切了角卻沒給斜牆材質就停：斜牆跟著側牆的話，搜尋換側牆時斜牆會偷偷跟著換。"""
-    plan = scheme.scene.plan
+    plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
     if plan is None:
         return {}
     if scheme.scene.low_frequency_axis is None:

@@ -39,7 +39,8 @@ function planShortWords(verdict) {
 const CHECK_PARTS = {
   plan: {problem: verdict => planShortWords(verdict) + (verdict.count > 1 ? `（共 ${verdict.count} 條）` : ""),
          error: "平面圖沒檢查成", where: "01 平面圖"},
-  limits: {problem: verdict => `${verdict.count} 條超過限制`, error: "限制沒檢查成", where: "03 標紅的區"},
+  // 材料庫找不到的代號也標紅，但那不是超過限制：照 zone_limits.js 的 limitsRedHead 分開數（雲端新增 C-3）。
+  limits: {problem: verdict => limitsRedHead(verdict.count), error: "限制沒檢查成", where: "03 標紅的區"},
 };
 function checkPartWords(name, verdict) {
   const part = CHECK_PARTS[name];
