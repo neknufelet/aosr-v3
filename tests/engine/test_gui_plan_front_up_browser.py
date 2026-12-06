@@ -123,16 +123,19 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
         _opened_drawn(page, ROOM)
+        page.evaluate(COUNT_FETCHES)
         _door_on_front_wall(page, "左牆")
         gap = page.locator(".initial-opening").get_by_label("離左")
         gap.fill("3.9")
         # 改「離左」之後頁面隔一下才搬門（/api/zone-cut），搬好再送平面圖檢查（/api/plan）與預覽（/api/input-preview），
         # 回來時整張平面圖、門窗平面與立面都重畫；wait_settled 在搬門送出之前就會放行（#1699 時間軸實測：放行 9 ms、
-        # 請求 25 ms、重畫 66 ms）。只等任一筆 /api/plan 會等到加門時背景自動存檔那一筆（唯讀審查），所以按下去前
-        # 就聽這一次的搬門與預覽，兩筆都回來後 wait_settled 再等這次搬門帶出的平面圖檢查畫完，才量。
-        with page.expect_response(lambda response: "/api/zone-cut" in response.url and response.ok), \
-                page.expect_response(lambda response: "/api/input-preview" in response.url):
+        # 請求 25 ms、重畫 66 ms）。只等「任一筆」回覆會被加門時晚到的那一筆騙過（唯讀審查兩輪），所以按下去前先記下
+        # 預覽已送幾筆，搬門成功後等到預覽有新的一筆送出、而且送出去的全部回來，再 wait_settled 等平面圖檢查畫完，才量。
+        previews = cast(int, page.evaluate("window.__sent['/api/input-preview'] || 0"))
+        with page.expect_response(lambda response: "/api/zone-cut" in response.url and response.ok):
             gap.press("Tab")
+        page.wait_for_function("""before => (window.__sent['/api/input-preview'] || 0) > before
+          && !window.__pending['/api/input-preview']""", arg=previews)
         wait_settled(page)
 
         show_view(page, "plan-xy")
@@ -255,6 +258,18 @@ RESIZED_DRAWN = """w => new Promise((done, fail) => {
 # 抓著舊節點去捲、去量就會「已經不在頁面上」。先記下輸入之前那一個節點，等「換成另一個節點、而且連續三格動畫都是同一個」才算數；
 # 把手若因回歸而消失，五秒內等不到新節點就失敗，不會一直排下一格動畫。
 BEFORE_NODE = """selector => { window.__beforeNode = document.querySelector(selector); }"""
+# 頁面裡每支 /api/… 送出幾筆、還有幾筆沒回來（包 window.fetch，只數不改）：等「這一次」的回覆用，不會被先前晚到的那一筆騙過。
+COUNT_FETCHES = """() => {
+  if (window.__sent) return;
+  window.__sent = {}; window.__pending = {};
+  const orig = window.fetch;
+  window.fetch = (...args) => {
+    const key = new URL(String(args[0] instanceof Request ? args[0].url : args[0]), location.href).pathname;
+    window.__sent[key] = (window.__sent[key] || 0) + 1;
+    window.__pending[key] = (window.__pending[key] || 0) + 1;
+    return orig(...args).finally(() => { window.__pending[key] -= 1; });
+  };
+}"""
 SETTLED_NODE = """selector => new Promise((done, fail) => {
   const before = window.__beforeNode, deadline = performance.now() + 5000;
   let node = null, stable = 0;
