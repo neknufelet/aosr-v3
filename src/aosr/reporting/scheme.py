@@ -98,6 +98,16 @@ class Scene(BaseModel):
         whole_wall_materials(self.surface_zones_by_wall or {})
 
 
+def effective_scene_plan(scene: Scene) -> RoomPlan | None:
+    """換算成計算用的有效平面（全零平面＋斜牆材料回 None，其餘只留切到的角）；搜尋、梯度與介面共用這支。"""
+    return effective_plan(scene.plan, scene.room_m)
+
+
+def plan_room(scene: Scene) -> bool:
+    """這間房在計算上是不是非長方形房間（全零平面＋斜牆材料當長方形，回 False）。"""
+    return effective_scene_plan(scene) is not None
+
+
 class SpeakerCabinet(BaseModel):
     """方案自帶的箱體；聲學中心必填，不讀代表資料、不採箱高一半。
 

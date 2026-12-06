@@ -165,6 +165,13 @@ def test_refit_walls_keeps_picked_corner_on_measured_side_wall_and_refuses_unpic
     assert short == 0.0
     assert moved.scene.plan is not None and moved.scene.plan.corner_materials == {"front_left": own}
 
+    if whole_wall:
+        # 整面一區的實測側牆：斜牆沒給材料時引擎照側牆那一格取，跟 H7 之前一樣不擋、不寫斜牆材料。
+        moved, short = refit_walls(project_in(unpicked_original, unpicked_original.scene.room_m, front_cut,
+                                              replace_plan=True), unpicked_original, plan_searched=True)
+        assert short == 0.0
+        assert moved.scene.plan is not None and not moved.scene.plan.corner_materials
+        return
     with pytest.raises(ValueError, match="先到『材質』幫前左斜牆選一個材料"):
         refit_walls(project_in(unpicked_original, unpicked_original.scene.room_m, front_cut, replace_plan=True),
                     unpicked_original, plan_searched=True)

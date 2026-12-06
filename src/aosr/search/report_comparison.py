@@ -13,7 +13,7 @@ from aosr.config.precision_contracts import load_precision_contracts
 from aosr.config.quality_targets import QualityTargets
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import plan_limits
+from aosr.reporting.scheme import plan_limits, plan_room
 from aosr.reporting.display import furniture_ranking_note
 from aosr.reporting.validation import furniture_problems
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
@@ -167,8 +167,8 @@ def placement_report(store: SearchStore, status: SearchStatus, rows: tuple[Refin
         """讀不回或幾何算不出來的那一邊照實寫原因，另一邊與其他段照印。"""
         if result is None:
             return None, missing
-        # 只有方案帶平面才讀界線，而且放在 try 外：設定檔壞掉的錯直接冒出來，不被當成幾何算不出來。
-        limits = plan_limits() if result.scheme.scene.plan is not None else None
+        # 只有方案帶有效平面才讀界線，而且放在 try 外：設定檔壞掉的錯直接冒出來，不被當成幾何算不出來。
+        limits = plan_limits() if plan_room(result.scheme.scene) else None
         try:
             return check_placement_standards(result.scheme, store.settings.layout.front_wall, standards,
                                              boundary_rel=boundary, plan_limits=limits), ""

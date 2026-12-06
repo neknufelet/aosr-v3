@@ -15,7 +15,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.stage_one_walls import _base, pick_corner_message
 from aosr.reporting.validation import SchemeProblem
@@ -180,22 +180,21 @@ def _side_is_measured(
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
 ) -> bool:
-    """這一面側牆的 01 一般底材是不是實測表（含貼在實測原牆上的構造；斜牆不收）。"""
+    """分了區的側牆，01 一般底材是不是實測表（含貼在實測原牆上的構造；斜牆不收）。
+
+    整面一區的側牆不需寫 ``corner_materials``（斜牆直接照側牆外框那一面算，引擎本來就收實測表，例如開新房間的
+    ``hard_surface_average``），這裡回 False，與 ``fill_corner_materials`` 及 ``plan_zone_text`` 一致。"""
     rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
+    if not rectangles:
+        return False
     try:
-        if rectangles:
-            parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-            base_zones = [
-                zone for zone in parsed
-                if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
-            ]
-            fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
-            material, scattering = _base(side, fills)
-        elif len(cells) == 1 and isinstance(cells[0], dict):
-            zone = WholeWallZone.model_validate(cells[0])
-            material, scattering = zone.material, zone.scattering
-        else:
-            return False
+        parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
+        base_zones = [
+            zone for zone in parsed
+            if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
+        ]
+        fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
+        material, scattering = _base(side, fills)
     except ValueError:
         return False
     try:
@@ -286,3 +285,34 @@ def merge_measured_corner_problems(
             item = SchemeProblem(item.path, prefix + "、".join(remaining))
         kept.append(item)
     return measured + tuple(kept)
+
+
+def raw_corner_names(document: object) -> tuple[CornerName, ...]:
+    """方案文件裡寫在 ``scene.plan.corner_materials`` 的合法角名（照 CORNERS 順序）。"""
+    if not isinstance(document, dict):
+        return ()
+    scene = document.get("scene")
+    if not isinstance(scene, dict) or not isinstance(scene.get("plan"), dict):
+        return ()
+    raw = cast(dict[str, object], scene["plan"]).get("corner_materials")
+    if not isinstance(raw, dict):
+        return ()
+    return tuple(cast(CornerName, corner) for corner in CORNERS if corner in raw)
+
+
+def fill_corners_with_auto(
+    document: object,
+    *,
+    library: Sequence[LibraryEntry] | None = None,
+    settings: DesignSettings | None = None,
+) -> tuple[object, tuple[SchemeProblem, ...], tuple[CornerName, ...] | None]:
+    """補斜牆並判實測側牆問題，同時回「這次要寫進設計設定的明確 picked_corners（或 None）」。
+
+    設計設定沒有 ``picked_corners``（None，無設計檔或舊檔）而伺服器自動補了至少一個角時，
+    回那一刻方案裡本來就存在的角（不含這次自動補的），供同一次存檔寫成明確清單；其餘回 None。"""
+    before = raw_corner_names(document)
+    filled = fill_corner_materials(document, library=library, settings=settings)
+    problems = measured_corner_problems(filled, library=library, settings=settings)
+    auto_filled = tuple(corner for corner in raw_corner_names(filled) if corner not in before)
+    explicit = before if auto_filled and (settings is None or settings.picked_corners is None) else None
+    return filled, problems, explicit

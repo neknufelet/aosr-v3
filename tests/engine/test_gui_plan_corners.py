@@ -346,7 +346,8 @@ def _api_front_cut_measured_document(*, with_door: bool, with_pick: bool) -> Doc
 def test_api_save_measured_side_wall_front_left_pick_succeeds_and_unpicked_refuses(
     tmp_path: Path, with_door: bool,
 ) -> None:
-    """H7 伺服器：側牆初始材質是實測表＋前左斜牆挑了固定材料→存檔成功且斜牆就是挑的；沒挑→白話擋且訊息有「前左斜牆」。"""
+    """H7 伺服器：側牆分區且底材是實測表時，沒挑前左斜牆→白話擋（含「前左斜牆」）、挑了固定材料→存檔成功；
+    整面一區實測側牆不需寫 corner_materials（斜牆直接照側牆算），沒挑與挑了都能預覽與存檔。"""
     from starlette.testclient import TestClient
 
     from aosr.gui.app import GuiSettings, create_app
@@ -354,11 +355,18 @@ def test_api_save_measured_side_wall_front_left_pick_succeeds_and_unpicked_refus
     client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
 
     unpicked = _api_front_cut_measured_document(with_door=with_door, with_pick=False)
-    refused = client.put(f"/api/schemes/{unpicked['scheme_id']}", json=unpicked, headers={"If-None-Match": "*"})
-    assert refused.status_code == 422, refused.text
-    messages = " ".join(str(item.get("message", "")) + " " + str(item.get("text", ""))
-                        for item in refused.json().get("problems", []))
-    assert "前左斜牆" in messages, refused.json()
+    if with_door:
+        refused = client.put(f"/api/schemes/{unpicked['scheme_id']}", json=unpicked, headers={"If-None-Match": "*"})
+        assert refused.status_code == 422, refused.text
+        messages = " ".join(str(item.get("message", "")) + " " + str(item.get("text", ""))
+                            for item in refused.json().get("problems", []))
+        assert "前左斜牆" in messages, refused.json()
+    else:
+        assert client.post("/api/plan", json=unpicked).status_code == 200
+        whole_saved = client.put(f"/api/schemes/{unpicked['scheme_id']}-whole",
+                                 json={**unpicked, "scheme_id": f"{unpicked['scheme_id']}-whole"},
+                                 headers={"If-None-Match": "*"})
+        assert whole_saved.status_code in (200, 201), whole_saved.text
 
     picked = _api_front_cut_measured_document(with_door=with_door, with_pick=True)
     saved = client.put(f"/api/schemes/{picked['scheme_id']}", json=picked, headers={"If-None-Match": "*"})
@@ -515,3 +523,64 @@ def test_picked_corner_and_legacy_design_stay_fixed_when_side_wall_changes(tmp_p
     stored_legacy = json.loads((tmp_path / "schemes" / f"{legacy_id}.json").read_text(encoding="utf-8"))
     assert cast(Doc, cast(Doc, _plan(stored_legacy)["corner_materials"])["back_left"])["material"] == BASE
     assert _search_snapshot_back_left(tmp_path, legacy_id) == BASE
+
+
+def test_put_without_design_writes_explicit_picked_corners_so_auto_filled_follows_side_wall(tmp_path: Path) -> None:
+    """H7 第四輪考卷 2（無設計設定檔的方案）：走真的 PUT 不帶設計設定，自動補後左角時同次存檔建只含 picked_corners=[] 的設計檔；
+    改側牆底材再存（仍不帶設計設定）→ 後左斜牆跟著變新材料，搜尋開始建的快照也是新材料。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import read_design
+
+    scheme_id = "no-design-auto-fill"
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+    first = client.put(f"/api/schemes/{scheme_id}", headers={"If-None-Match": "*"},
+                       json=_api_partitioned_cut_document(scheme_id, BASE))
+    assert first.status_code in (200, 201), first.text
+    stored_a = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_a)["corner_materials"])["back_left"])["material"] == BASE
+
+    design_path = tmp_path / "designs" / f"{scheme_id}.json"
+    assert design_path.is_file()
+    raw_design = json.loads(design_path.read_text(encoding="utf-8"))
+    assert raw_design["picked_corners"] == []
+    loaded_design = read_design(tmp_path, scheme_id)
+    assert loaded_design is not None and loaded_design.picked_corners == ()
+
+    stale_b = _api_partitioned_cut_document(scheme_id, BASE_B, back_left_material=BASE)
+    second = client.put(f"/api/schemes/{scheme_id}", headers={"If-Match": str(first.json()["version"])}, json=stale_b)
+    assert second.status_code == 200, second.text
+    stored_b = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_b)["corner_materials"])["back_left"])["material"] == BASE_B
+
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(stale_b), encoding="utf-8")
+    assert _search_snapshot_back_left(tmp_path, scheme_id) == BASE_B
+
+
+def test_put_auto_fill_on_legacy_scheme_keeps_only_preexisting_corners_as_picked(tmp_path: Path) -> None:
+    """H7 第四輪考卷 2（舊方案已有一角、又切一角自動補）：picked_corners 只記本來就存在的角，不含這次自動補的角。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import read_design
+
+    scheme_id = "legacy-preexisting-and-auto"
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+
+    doc_a = _api_partitioned_cut_document(scheme_id, BASE)
+    _plan(doc_a)["corner_materials"] = {"front_left": {"material": OWN}}
+    first = client.put(f"/api/schemes/{scheme_id}", headers={"If-None-Match": "*"}, json=doc_a)
+    assert first.status_code in (200, 201), first.text
+    loaded = read_design(tmp_path, scheme_id)
+    assert loaded is not None and loaded.picked_corners == ("front_left",)
+
+    doc_b = _api_partitioned_cut_document(scheme_id, BASE_B, back_left_material=BASE)
+    cast(Doc, _plan(doc_b)["corner_materials"])["front_left"] = {"material": OWN}
+    second = client.put(f"/api/schemes/{scheme_id}", headers={"If-Match": str(first.json()["version"])}, json=doc_b)
+    assert second.status_code == 200, second.text
+    stored_b = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    corners_b = cast(Doc, _plan(stored_b)["corner_materials"])
+    assert cast(Doc, corners_b["front_left"])["material"] == OWN
+    assert cast(Doc, corners_b["back_left"])["material"] == BASE_B

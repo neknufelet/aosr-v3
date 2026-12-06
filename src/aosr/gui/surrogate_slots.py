@@ -22,7 +22,7 @@ from aosr.gradient.surrogate_files import MODEL_FILE
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, effective_scene_plan
 
 SLOTS_DIR: Final = "surrogates"
 SURROGATE_FILE: Final = MODEL_FILE
@@ -36,6 +36,7 @@ def slot_document(scheme: Scheme) -> dict[str, object]:
     partitions = {wall.wall_name(): [[zone.id, list(zone.u_m), list(zone.v_m)]
                                      for zone in zones.get(wall.wall_name(), ()) if isinstance(zone, RectangleZone)]
                   for wall in Wall.all()}
+    plan = effective_scene_plan(scene)
     return {
         "version": SLOT_VERSION,
         "room_m": [scene.room_m.length(axis) for axis in range(3)],
@@ -44,11 +45,11 @@ def slot_document(scheme: Scheme) -> dict[str, object]:
         "receivers": [[point.receiver_id, list(point.position_m)] for point in scheme.receiver_set.points],
         "density_kg_m3": scene.density_kg_m3, "sound_speed_m_s": scene.sound_speed_m_s,
         "low_frequency_axis": None if scene.low_frequency_axis is None else scene.low_frequency_axis.value,
-        # 非長方形房間（#1403 第四刀 e3）：平面決定網格，斜牆材質疊進替身（固定圖層）；長方體沒有這一格，格子代號照舊。
-        **({} if scene.plan is None else {
-            "plan": scene.plan.model_dump(mode="json", exclude={"corner_materials"}),
+        # 非長方形房間（#1403 第四刀 e3）：平面決定網格，斜牆材質疊進替身（固定圖層）；長方體與全零平面照舊。
+        **({} if plan is None else {
+            "plan": plan.model_dump(mode="json", exclude={"corner_materials"}),
             "corner_materials": {name: item.material.model_dump(mode="json")
-                                 for name, item in sorted((scene.plan.corner_materials or {}).items())}}),
+                                 for name, item in sorted((plan.corner_materials or {}).items())}}),
     }
 
 

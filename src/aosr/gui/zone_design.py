@@ -288,6 +288,7 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
     只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。位置那一步失敗只會讓兩份對不上、開跑被擋，不會放行。"""
     design, *places = design_files(data_dir, settings, scheme, stamp=stamp)
+    design[0].parent.mkdir(parents=True, exist_ok=True)
     _replace(*design)
     for target, text in places:
         target.parent.mkdir(parents=True, exist_ok=True)
