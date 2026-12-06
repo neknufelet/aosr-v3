@@ -353,10 +353,63 @@ async function loadSchemes() {
   const pick = byId("scheme-pick");
   pick.replaceChildren();
   if (!reply.ok) { say("scheme-message", reply.body.error, true); return; }
-  for (const name of reply.body.schemes) pick.append(el("option", {value: name, text: name}));
+  // 正在算的那一份加字（#1735 第 5 條）：value 不動。
+  const running = await window.aosrRunning?.();
+  for (const name of reply.body.schemes) {
+    const text = running && running.scheme === name ? `${name}　· 正在${running.doing}` : name;
+    pick.append(el("option", {value: name, text}));
+  }
   if (!reply.body.schemes.length) say("scheme-message", "還沒有存過的方案：先到方案輸入頁存一份");
   if (schemeId && reply.body.schemes.includes(schemeId)) { pick.value = schemeId; await loadScheme(); }
-  else window.openSearchSource?.();  // 網址沒帶方案或那一份不在：頂列的框先開著，讓人選一份按「讀這份」
+  else {  // 網址沒帶方案或那一份不在：頂列的框先開著讓人選一份；左邊不放空白（#1735 第 3 條）
+    window.openSearchSource?.();
+    await showEmpty(reply.body.schemes, running);
+  }
+}
+
+// 沒讀到方案：左邊藏平面圖與執行紀錄，改放「還沒打開方案。」與三顆按鈕（#1735 第 3 條）。
+async function showEmpty(schemes, running = null) {
+  document.body.dataset.ssEmpty = "1";
+  const row = byId("ss-empty-buttons");
+  row.replaceChildren();
+  const now = running ?? await window.aosrRunning?.();
+  if (now && now.stage === "02") row.append(el("a", {class: "ss-running", href: now.href, text: `打開正在算的 ${now.scheme} ▸`}));
+  const last = window.lastSchemeName?.();
+  if (last && schemes.includes(last)) {
+    row.append(el("a", {href: `/search-start?scheme=${encodeURIComponent(last)}`, text: `打開上次的 ${last} ▸`}));
+  }
+  row.append(el("button", {type: "button", text: "選一份方案 ▾", on: {click: () => window.openSearchSource?.()}}));
+  byId("ss-empty").hidden = false;
+}
+
+function hideEmpty() {
+  delete document.body.dataset.ssEmpty;
+  byId("ss-empty").hidden = true;
+}
+
+// 這一頁這一份正在搜擺位：右欄三塊的欄位與按鈕停用、最上面放一行說明（#1735 第 4 條）；停止或算完就解開。
+const LOCK_BLOCKS = ["form-block", "cloud-block", "furniture-block"];
+function lockBlock(block, first) {
+  if (!block.querySelector(".ss-locked")) {
+    const note = el("p", {class: "ss-locked", id: first ? "ss-locked" : null});
+    note.append(el("b", {text: "正在搜擺位"}), "：下面是這一跑用的設定，先鎖住。要改設定，先按頁底「停止」。");
+    block.prepend(note);
+  }
+  for (const node of block.querySelectorAll("input, select, textarea, button")) {
+    if (node.disabled) continue;  // 本來就停用的不動它，解開時也不會被我們打開
+    node.disabled = true;
+    node.dataset.ssLocked = "1";
+  }
+}
+function applyLock() {
+  if (document.body.dataset.ssRunning === "1") {
+    LOCK_BLOCKS.forEach((id, index) => lockBlock(byId(id), index === 0));
+    const add = byId("add-keep-out");
+    if (!add.disabled) { add.disabled = true; add.dataset.ssLocked = "1"; }
+    return;
+  }
+  for (const note of document.querySelectorAll(".ss-locked")) note.remove();
+  for (const node of document.querySelectorAll("[data-ss-locked]")) { node.disabled = false; delete node.dataset.ssLocked; }
 }
 
 // 方案事實只給人看：公尺取到公釐（表單與送出的設定照原值，不經過這裡）。
@@ -424,6 +477,8 @@ async function readScheme(wanted, mine) {
   facts = reply.body;
   loadedVersion = reply.body.scheme_version ?? null;
   schemeId = wanted;
+  window.rememberLastScheme?.(schemeId);  // 記住上次打開的方案（#1735 第 2 條）
+  hideEmpty();
   say("scheme-message", `已讀方案「${schemeId}」`);
   byId("facts-list").replaceChildren(...factLines(facts).map((line) => el("li", {text: line})));
   if (facts.zoned) byId("facts-list").append(el("li", {class: "notice", text: facts.zoned}));
@@ -456,6 +511,13 @@ async function readScheme(wanted, mine) {
   window.drawSearchSource?.();
   window.loadSearchCloud?.();
   window.followPlacementSearch?.();
+  // 這一份正在別一步算（搜房型或挑材料）：講明並給一條連過去（#1735 第 5 條）。
+  const running = await window.aosrRunning?.();
+  if (running && running.scheme === schemeId && running.stage !== "02") {
+    const node = byId("scheme-message");
+    node.classList.remove("notice");
+    node.replaceChildren(`這份方案正在${running.doing}：`, el("a", {href: running.href, text: "去看 ▸"}));
+  }
 }
 window.reloadSearchScheme = () => loadScheme();
 
@@ -1117,6 +1179,14 @@ function busyWho(busy) {
 
 function drawBusy() {
   const line = byId("busy-line");
+  // 忙的就是這一頁這一份正在搜擺位那一場：不寫紅字，頁底進度條已經講了（#1735 第 3 條）。
+  const own = knownJobs.find((item) => item.job_id === machineBusy);
+  if (own && own.scheme_id === schemeId && !own.stage_one && RUNNING.has(own.state)) {
+    line.textContent = "";
+    line.hidden = true;
+    byId("start").disabled = true;  // 機器正被這一跑佔著：照舊不准再開一跑，只是不重複寫紅字
+    return;
+  }
   const problem = busyProblem || (machineBusy ? `整台機器正在算：${busyWho(machineBusy)}；等它做完或先停掉才能開新的一跑` : "");
   line.textContent = problem;
   line.hidden = !problem;
@@ -1133,7 +1203,12 @@ function drawList() {
   for (const job of knownJobs) {
     const row = el("tr", {class: job.job_id === selectedJob ? "selected" : null}, el("td", {text: when(job.created_at)}),
       el("td", {text: job.scheme_id}), el("td", {text: job.stage_one ? "第一階段" : "第二階段"}), el("td", {text: job.state_text}),
-      el("td", {}, el("button", {type: "button", class: "quiet", text: "看這一跑", on: {click: () => { selectedJob = job.job_id; drawJob(); drawList(); }}})));
+      el("td", {}, el("button", {type: "button", class: "quiet", text: "到這一跑 ▸", on: {click: () => {
+        // 換頁過去（#1735 第 6 條）：第一階段回 01，第二階段到 02 這一跑（網址的 job 會打開執行紀錄那一段）。
+        const name = encodeURIComponent(job.scheme_id);
+        location.assign(job.stage_one ? `/?scheme=${name}`
+          : `/search-start?scheme=${name}&job=${encodeURIComponent(job.job_id)}`);
+      }}})));
     table.append(row);
   }
   box.replaceChildren(table);
@@ -1221,6 +1296,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("load-previous").addEventListener("click", loadPreviousChoice);
   // ＋ 禁區：先放一塊 1 × 1 m、整個高度的在房間一角（畫得出來、拖得動），人再拖到門口、拉大小。
   byId("add-keep-out").addEventListener("click", () => {
+    if (window.placementRunning?.()) return;  // 這一頁這一份正在搜擺位：先鎖住（#1735 第 4 條）
     const room = facts?.room_m;
     boxRow("keep-out", room ? {x: {low: Math.max(0, room.Lx - 1), high: room.Lx}, y: {low: 0, high: Math.min(1, room.Ly)},
       z: {low: 0, high: room.Lz}} : null);
@@ -1253,6 +1329,8 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("job-resume").addEventListener("click", () => act("resume"));
   byId("job-select").addEventListener("click", () => act("select"));
   if (selectedJob) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
+  new MutationObserver(applyLock).observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});
+  applyLock();
   loadSchemes();
   refresh();
   setInterval(refresh, POLL_MS);

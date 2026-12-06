@@ -204,7 +204,10 @@ async function loadSchemes() {
   // 沒指定哪一份就開頁（側欄直接點進來）：最上面放一個空的「選一份方案」，選哪一份都會發 change——
   // 不然只有一份時下拉顯示著它、選它卻不會讀（審查 #1374）。
   const prompt = schemeId ? [] : [el("option", {value: "", text: "選一份方案…"})];
-  pick.replaceChildren(...prompt, ...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
+  // 正在算的那一份加字（#1735 第 5 條）：value 不動。
+  const running = await window.aosrRunning?.();
+  const label = (name) => (running && running.scheme === name ? `${name}　· 正在${running.doing}` : name);
+  pick.replaceChildren(...prompt, ...reply.body.schemes.map((name) => el("option", {value: name, text: label(name)})));
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;
   say("connection", reply.body.schemes.length ? "" : "還沒有存好的方案；先在方案輸入頁存一份、在立面圖把要搜尋的區設成「交給搜尋」。");
   if (schemeId && reply.body.schemes.includes(schemeId)) await readPlan();

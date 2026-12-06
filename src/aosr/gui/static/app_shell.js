@@ -25,7 +25,19 @@ window.durationWords = (seconds) => {
     ["/materials", "材料庫", "+"],
   ];
   // 也算在那一格的頁（網址開頭）：空白分開寫，不寫成三格的陣列（考卷照「[網址, 名字, 編號]」的樣子讀頂列清單）。
-  const ALSO = {"/?step=04": "/results/ /compare/ /searches".split(" "), "/?step=03": ["/gradient"]};
+  const ALSO = {"/?step=04": "/results/ /compare/".split(" "), "/?step=03": ["/gradient"]};
+  // 「上次打開的方案」記在瀏覽器裡（localStorage，#1735 第 2 條）：頂列 01–04 點下去時頁面跟網址都不知道方案就退回這一份。
+  const LAST_SCHEME = "aosr.lastScheme";
+  function rememberScheme(name) {
+    if (!name) return;
+    try { localStorage.setItem(LAST_SCHEME, name); } catch { /* 不能用就照現在的行為 */ }
+  }
+  function lastScheme() {
+    try { return localStorage.getItem(LAST_SCHEME) || null; } catch { return null; }
+  }
+  window.rememberLastScheme = rememberScheme;
+  window.lastSchemeName = lastScheme;
+  rememberScheme(new URLSearchParams(location.search).get("scheme"));  // 網址帶 ?scheme= 開頁
   function current(path) {
     // 方案輸入頁分 01、03 兩步（input_steps.js），網址記 ?step=03。
     const step = new URLSearchParams(location.search).get("step");
@@ -122,12 +134,90 @@ window.durationWords = (seconds) => {
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;
     if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03／04 不換頁（input_steps.js）
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
-    const name = opened || new URLSearchParams(location.search).get("scheme");
+    const named = opened || new URLSearchParams(location.search).get("scheme");
+    const name = named || lastScheme();  // 頁面跟網址都不知道方案：退回上次打開的那一份
     if (!name) return;
+    if (named) rememberScheme(named);
     url.searchParams.set("scheme", name);
     link.href = url.pathname + url.search;
   }
   document.addEventListener("click", withScheme, true);
+  // ---- 正在算的那一跑（#1735 第 1 條）：每一頁頂列一顆「正在算 …　回去看 ▸」；別的腳本共用 window.aosrRunning() ----
+  const RUNNING_SEARCH = new Set(["starting", "searching", "finishing", "stopping"]);
+  const RUNNING_GRADIENT = new Set(["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"]);
+  const RUNNING_POLL_MS = 5000;
+  async function ask(path) {
+    try {
+      const reply = await fetch(path, {cache: "no-store"});
+      return reply.ok ? await reply.json() : null;
+    } catch { return null; }  // 問不到就不畫、不報錯
+  }
+  let asking = null;
+  function newest() {
+    if (asking) return asking;
+    const pending = (async () => {
+      const [search, gradient] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs")]);
+      const found = [];
+      for (const job of search?.jobs || []) {
+        if (!RUNNING_SEARCH.has(job.state)) continue;
+        const name = encodeURIComponent(job.scheme_id), id = encodeURIComponent(job.job_id);
+        found.push(job.stage_one
+          ? {scheme: job.scheme_id, stage: "01", doing: "搜房型", label: "搜房型中", href: `/?scheme=${name}`, job: job.job_id,
+             state_text: job.state_text, created_at: job.created_at}
+          : {scheme: job.scheme_id, stage: "02", doing: "搜擺位", label: "搜擺位中", href: `/search-start?scheme=${name}&job=${id}`,
+             job: job.job_id, state_text: job.state_text, created_at: job.created_at});
+      }
+      for (const job of gradient?.jobs || []) {
+        if (!RUNNING_GRADIENT.has(job.state)) continue;
+        found.push({scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中",
+          href: `/gradient?scheme=${encodeURIComponent(job.scheme_id)}&job=${encodeURIComponent(job.job_id)}`,
+          job: job.job_id, state_text: job.state_text, created_at: job.created_at});
+      }
+      found.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));  // 有好幾個就取最新的
+      return found[0] || null;
+    })();
+    asking = pending;
+    const done = () => { if (asking === pending) asking = null; };
+    pending.then(done, done);
+    return pending;
+  }
+  window.aosrRunning = newest;
+  function pageScheme() {
+    const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
+    return opened || new URLSearchParams(location.search).get("scheme") || null;
+  }
+  function drawRunning(info) {
+    const top = document.querySelector(".app-top");
+    if (top) {
+      top.querySelector("#top-running")?.remove();
+      for (const dot of top.querySelectorAll(".top-running-dot")) dot.remove();
+      if (info) {
+        const steps = top.querySelector(".app-steps");
+        const link = Object.assign(document.createElement("a"), {id: "top-running", className: "top-running", href: info.href,
+          textContent: `正在算 ${info.scheme} · ${info.label}　回去看 ▸`});
+        if (info.state_text) link.title = info.state_text;
+        steps.after(link);
+        const cell = [...steps.querySelectorAll("a")].find((node) => node.querySelector("b")?.textContent === info.stage);
+        if (cell) {
+          const dot = Object.assign(document.createElement("span"), {className: "top-running-dot"});
+          dot.setAttribute("role", "img");
+          dot.setAttribute("aria-label", "正在算");
+          cell.append(dot);
+        }
+      }
+    }
+    const box = document.getElementById("results-running");  // 04 結果：這一份方案還在算（#1735 第 6 條）
+    if (box) {
+      const here = pageScheme();
+      const mine = Boolean(info && here && info.scheme === here);
+      box.hidden = !mine;
+      if (mine) box.replaceChildren(`這份方案還在算：${info.doing}中，算完才有結果列在這裡　`,
+        Object.assign(document.createElement("a"), {href: info.href, textContent: "回去看 ▸"}));
+    }
+  }
+  async function watchRunning() { drawRunning(await newest()); }
+  watchRunning();
+  setInterval(watchRunning, RUNNING_POLL_MS);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
   else build();
 })();

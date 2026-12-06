@@ -324,7 +324,7 @@ async function follow() {
   timer = null;
   // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
   const name = pageScheme();
-  if (!name) return;
+  if (!name) { delete document.body.dataset.ssRunning; return; }
   followed = name;
   const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
@@ -356,10 +356,14 @@ async function follow() {
   // 每次都重畫下方按鈕：清單讀不到（或還沒有搜尋資料夾）時也要照這一份現在的狀態，不留上一份的「用第 N 組」、
   // 也不在這一份停下之後還顯示搜擺位中與停止鈕（審查回合）。
   renderGo();
+  // 這一頁這一份正在搜擺位：右欄鎖住（#1735 第 4 條）；停止或算完就解開。
+  if (running() && job.scheme_id === name) document.body.dataset.ssRunning = "1";
+  else delete document.body.dataset.ssRunning;
   if (running()) timer = setTimeout(follow, POLL_MS);
 }
 window.followPlacementSearch = follow;
 window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
+window.placementRunning = () => Boolean(job && RUNNING.has(job.state) && job.scheme_id === pageScheme());  // 02 這一頁這一份正在搜擺位（#1735）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
 window.searchChosenPlacement = () => {
   const row = data?.rows?.[chosen];
