@@ -282,7 +282,7 @@ async function use(event) {
     for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
     // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲位置與傾角
     // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
-    // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（search/layout.py 的 cloud_tilt_pose）；只帶傾角，
+    // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（src/aosr/search/layout.py 的 cloud_tilt_pose）；只帶傾角，
     // 斜的天雲留在原本的高度、一端穿出天花板，整份存不進去（老闆 12-06「寫不回方案：狀態 422」）。
     const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
     for (const item of scheme.furniture || []) {
