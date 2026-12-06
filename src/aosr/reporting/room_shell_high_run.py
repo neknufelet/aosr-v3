@@ -297,12 +297,12 @@ def main(argv: list[str] | None = None) -> int:
     except (RoomShellHighRefused, RhinoRoomError) as exc:
         # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行原樣顯示，
         # 所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息（逐塊審主線第五步，協調方 12-04 07:29 追加）。
-        print(exc, file=sys.stderr)
+        sys.stderr.write(f"{exc}\n")
         return 1
     except Exception:
         # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話。原文只交給記錄器，        # 而且用低於警告的等級：子行程沒設記錄去處，Python 只把警告以上的寫到錯誤輸出，原文不會跑到畫面上。
         _LOG.info("高音子行程沒算成", exc_info=True)
-        print(GENERAL_REFUSAL, file=sys.stderr)
+        sys.stderr.write(f"{GENERAL_REFUSAL}\n")
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
