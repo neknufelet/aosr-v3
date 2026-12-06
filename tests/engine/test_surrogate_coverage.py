@@ -396,6 +396,46 @@ def test_an_old_training_note_restored_into_a_new_model_is_refused(tmp_path: Pat
     check_covers(trained_on(legacy, materials), materials)
 
 
+def test_a_training_note_is_checked_against_the_model_file_actually_loaded(tmp_path: Path) -> None:
+    """第 6 條補：命令列合法指定 --surrogate <格子>/rom.npz 時，模型閘門讀的是 rom.manifest.json；綁定檢查若固定找
+    surrogate.manifest.json，找不到就放行——旁邊還原別份模型的 training.json 就繞過了，連「摘要對不上就拒收」也跳過。
+    走開跑入口（命令列那一道 _check_start_materials），兩種都要拒收：沒記綁定的、記了別份模型的摘要的。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest = manifest_path(surrogate)
+    manifest.write_text(json.dumps({"format_version": 2, "training_note_binding": "required"}), encoding="utf-8")
+    training = trained_on(surrogate, materials)
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    document = json.loads(training.read_text(encoding="utf-8"))
+
+    def refused() -> str | None:
+        try:
+            cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+        except SurrogateNotTrainedOn as error:
+            return str(error)
+        return None
+
+    # 沒記綁定：旁邊是新的模型，一定要核。
+    assert refused() is not None and "沒有記它是哪一份模型的" in str(refused()), refused()
+    # 記了別份模型的摘要：跟實際載入的 rom.manifest.json 對不上。
+    document["model_manifest_sha256"] = hashlib.sha256(b"model B manifest").hexdigest()
+    training.write_text(json.dumps(document), encoding="utf-8")
+    assert refused() is not None and "訓練說明不是這一份替身的" in str(refused()), refused()
+
+
 def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:
     """3a 替-10：准用閘門信同資料夾的 ``training.json``，修前模型（manifest、收據）沒綁它：局部還原時模型三件來自 A、訓練說明
     來自 B（B 訓練過這個使用者家族、A 沒有），閘門就照 B 的涵蓋放行。訓練說明記著它是哪一份模型的（manifest 檔的 SHA-256），
