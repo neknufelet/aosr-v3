@@ -498,6 +498,20 @@ def test_placed_row_carries_the_plan(tmp_path: Path) -> None:
     assert placed(ready_project().model_dump(mode="json"))["plan"] is None
 
 
+def test_placed_row_carries_surface_zones_and_full_plan(tmp_path: Path) -> None:
+    """採用切角房要帶回那一間自己挪好的門窗分區與完整平面（含斜牆材質）；長方形兩者皆為 None。"""
+    from aosr.gui.room_search import placed
+    project = _cut_room_with_a_side_door(tmp_path)
+    plan = project.scene.plan
+    assert plan is not None and plan.corner_materials
+    result = placed(project.model_dump(mode="json"))
+    assert result["plan"] == plan.model_dump(mode="json")
+    assert result["surface_zones_by_wall"] == project.scene.model_dump(mode="json")["surface_zones_by_wall"]
+    plain = placed(ready_project().model_dump(mode="json"))
+    assert plain["plan"] is None
+    assert plain["surface_zones_by_wall"] is None
+
+
 def test_cut_ranges_shrink_to_keep_the_door(tmp_path: Path) -> None:
     body = room_search_settings(_cut_room_with_a_side_door(tmp_path), {
         "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
@@ -692,3 +706,213 @@ def test_room_search_with_a_side_door_shrinks_both_cut_ranges_and_launches(tmp_p
     snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
     assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
     assert len(launcher.launched) == 1
+
+
+def _mounted_layer(wall_material: dict[str, object]) -> dict[str, object]:
+    return {
+        "kind": "mounted_on_wall",
+        "layers": [{
+            "kind": "porous", "thickness_m": 0.04, "flow_resistivity_pa_s_m2": 17000.0,
+            "model": "komatsu", "material_class": "fibrous",
+        }],
+        "wall": wall_material,
+    }
+
+
+def _zoned_user_scheme(*, with_plan: bool) -> Scheme:
+    """有門、有 03 帶貼層分區、有整面貼層、且可選切角與使用者自選斜牆材質的使用者完整方案。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+    from aosr.physics.zone_fill import Box, fill_wall
+
+    project = ready_project()
+    document = project.model_dump(mode="json")
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    length, width, height = 6.0, 4.0, 3.0
+    document["scene"]["room_m"] = {"Lx": length, "Ly": width, "Lz": height}
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    mounted = _mounted_layer(filler)
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = library.fixed_surface(door_entry).model_dump(mode="json")
+
+    def build_wall(wall: str, w: float, h: float, boxes: list[tuple[str, tuple[float, float], tuple[float, float], dict[str, object]]]) -> list[dict[str, object]]:
+        placed = [Box(zone_id, u_m, v_m) for zone_id, u_m, v_m, _ in boxes]
+        filled = fill_wall(wall, w, h, placed, min_side_m=0.0)
+        assert not filled.problems, filled.problems
+        mats = {zone_id: mat for zone_id, _, _, mat in boxes}
+        return [{"area": "rectangle", "id": box.id, "u_m": list(box.u_m), "v_m": list(box.v_m),
+                 "material": mats.get(box.id, filler)} for box in filled.zones]
+
+    door_u = (1.0, 1.9) if with_plan else (4.8, 5.7)
+    y0_zones = build_wall("y0", length, height, [
+        ("door", door_u, (0.0, 2.1), door_mat),
+        ("panel_side", (2.6, 4.0), (0.5, 2.0), mounted),
+    ])
+    x0_zones = build_wall("x0", width, height, [
+        ("front_panel", (0.8, 2.2), (0.5, 2.0), mounted),
+    ])
+    plain = {"area": "whole_wall", "material": filler}
+    document["scene"]["surface_zones_by_wall"] = {
+        "x0": x0_zones,
+        "xL": [{"area": "whole_wall", "material": mounted}],
+        "y0": y0_zones,
+        "yL": [plain],
+        "floor": [plain],
+        "ceiling": [plain],
+    }
+    if with_plan:
+        side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+        cut = {"along_end_m": 0.4, "along_side_m": 0.4}
+        document["scene"]["plan"] = {
+            "front_wall": "x0", "left": side, "right": side,
+            "front_left": cut, "front_right": cut, "back_left": cut, "back_right": cut,
+            "corner_materials": {
+                "front_left": {"material": filler},
+                "front_right": {"material": filler},
+                "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 54321.0}},
+                "back_right": {"material": filler},
+            },
+        }
+    return Scheme.model_validate(document)
+
+
+def test_adopt_cut_room_keeps_zones_layers_ids_and_user_corner_material() -> None:
+    """(a) 切角候選採用到有門、有 03 帶貼層分區、有自選斜牆材質的方案：門挪到候選位置，03 分區與貼層與自選材質與代號都在。"""
+    from aosr.gui.room_search import adopt_room
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.stage_one_walls import refit_walls
+
+    user = _zoned_user_scheme(with_plan=True)
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    target_plan = snap.scene.plan
+    assert target_plan is not None
+    # 候選把前角沿側牆拉到 1.5（推著門從 1.0–1.9 移到 1.5–2.4），後角留著 0.6；前右／後右同樣對稱。
+    cand_plan = target_plan.model_copy(update={
+        "front_left": target_plan.front_left.model_copy(update={"along_side_m": 1.5}),
+        "front_right": target_plan.front_right.model_copy(update={"along_side_m": 1.5}),
+        "back_left": target_plan.back_left.model_copy(update={"along_side_m": 0.6}),
+        "back_right": target_plan.back_right.model_copy(update={"along_side_m": 0.6}),
+        "corner_materials": None,
+    })
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"plan": cand_plan})})
+    cand, short = refit_walls(projected, snap, plan_searched=True)
+    assert short == 0.0
+    candidate = Scheme.model_validate(cand.model_dump(mode="json"))
+
+    from aosr.physics.report_surfaces import RectangleZone
+
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.surface_zones_by_wall is not None
+    y0 = {zone.id: zone for zone in adopted.scene.surface_zones_by_wall["y0"] if isinstance(zone, RectangleZone)}
+    cand_door = next(zone for zone in (candidate.scene.surface_zones_by_wall or {})["y0"]
+                     if isinstance(zone, RectangleZone) and zone.id == "door")
+    assert y0["door"].u_m == pytest.approx(cand_door.u_m)
+    assert y0["door"].u_m == pytest.approx((1.5, 2.4))
+    assert y0["panel_side"].u_m == pytest.approx((2.6, 4.0))
+    assert y0["panel_side"].v_m == pytest.approx((0.5, 2.0))
+    assert y0["panel_side"].material.kind == "mounted_on_wall"
+
+    x0 = {zone.id: zone for zone in adopted.scene.surface_zones_by_wall["x0"] if isinstance(zone, RectangleZone)}
+    assert x0["front_panel"].u_m == pytest.approx((0.8, 2.2))
+    assert x0["front_panel"].material.kind == "mounted_on_wall"
+    assert adopted.scene.surface_zones_by_wall["xL"][0].material.kind == "mounted_on_wall"
+
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=54321.0)
+    assert set(adopted.scene.plan.corner_materials) >= {"front_left", "back_left"}
+
+
+def test_adopt_rectangle_room_moves_only_openings_and_keeps_other_zones() -> None:
+    """(b) 長方形候選：除了挪過的門窗，每一個分區原樣；固定六面阻抗也保留原阻抗。"""
+    from aosr.geometry.shoebox import Room
+    from aosr.gui.room_search import adopt_room
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.stage_one_walls import refit_walls
+
+    user = _zoned_user_scheme(with_plan=False)
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    smaller = Room(5.5, snap.scene.room_m.Ly, snap.scene.room_m.Lz)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": smaller})})
+    cand, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    candidate = Scheme.model_validate(cand.model_dump(mode="json"))
+
+    from aosr.physics.report_surfaces import RectangleZone
+
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.plan is None
+    assert adopted.scene.room_m == smaller
+    assert adopted.scene.surface_zones_by_wall is not None
+    assert user.scene.surface_zones_by_wall is not None
+    # x0、xL、yL 的尺寸沒變也沒有門：每一個分區完全原樣。
+    assert adopted.scene.surface_zones_by_wall["x0"] == user.scene.surface_zones_by_wall["x0"]
+    assert adopted.scene.surface_zones_by_wall["xL"] == user.scene.surface_zones_by_wall["xL"]
+    assert adopted.scene.surface_zones_by_wall["yL"] == user.scene.surface_zones_by_wall["yL"]
+    y0 = {zone.id: zone for zone in adopted.scene.surface_zones_by_wall["y0"] if isinstance(zone, RectangleZone)}
+    assert y0["door"].u_m == pytest.approx((4.6, 5.5))
+    assert y0["panel_side"].u_m == pytest.approx((2.6, 4.0))
+    assert y0["panel_side"].v_m == pytest.approx((0.5, 2.0))
+    assert y0["panel_side"].material.kind == "mounted_on_wall"
+
+    # 固定六面阻抗的方案採用候選後，六面阻抗原樣保留。
+    fixed_user = ready_project()
+    fixed_room = Room(5.8, fixed_user.scene.room_m.Ly, fixed_user.scene.room_m.Lz)
+    fixed_cand = fixed_user.model_copy(update={"scene": fixed_user.scene.model_copy(update={"room_m": fixed_room})})
+    fixed_adopted = adopt_room(fixed_user, fixed_cand, library=builtin_entries())
+    assert fixed_adopted.scene.surface_zones_by_wall is None
+    assert fixed_adopted.scene.impedance_pa_s_per_m_by_wall == fixed_user.scene.impedance_pa_s_per_m_by_wall
+
+
+def test_adopt_room_door_position_matches_candidate_snapshot() -> None:
+    """(c) 採用回來的門位置等於候選快照裡那扇門的位置（同時變長寬與切角也對得上）。"""
+    from aosr.geometry.shoebox import Room
+    from aosr.gui.room_search import adopt_room
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.stage_one_walls import refit_walls
+
+    user = _zoned_user_scheme(with_plan=True)
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    assert snap.scene.plan is not None
+    new_room = Room(5.6, 4.2, snap.scene.room_m.Lz)
+    new_plan = snap.scene.plan.model_copy(update={
+        "front_left": snap.scene.plan.front_left.model_copy(update={"along_side_m": 1.3}),
+        "front_right": snap.scene.plan.front_right.model_copy(update={"along_side_m": 1.3}),
+        "back_left": snap.scene.plan.back_left.model_copy(update={"along_end_m": 0.0, "along_side_m": 0.0}),
+        "back_right": snap.scene.plan.back_right.model_copy(update={"along_end_m": 0.0, "along_side_m": 0.0}),
+        "corner_materials": None,
+    })
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": new_room, "plan": new_plan})})
+    cand, short = refit_walls(projected, snap, plan_searched=True)
+    assert short == 0.0
+    candidate = Scheme.model_validate(cand.model_dump(mode="json"))
+
+    from aosr.physics.report_surfaces import RectangleZone
+
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.surface_zones_by_wall is not None and candidate.scene.surface_zones_by_wall is not None
+    adopted_door = next(z for z in adopted.scene.surface_zones_by_wall["y0"]
+                        if isinstance(z, RectangleZone) and z.id == "door")
+    cand_door = next(z for z in candidate.scene.surface_zones_by_wall["y0"]
+                     if isinstance(z, RectangleZone) and z.id == "door")
+    assert adopted_door.u_m == cand_door.u_m
+    assert adopted_door.v_m == cand_door.v_m
+    # 沒切的後角材質也照 plan_corners 拿掉。
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert "back_left" not in adopted.scene.plan.corner_materials
+    assert "back_right" not in adopted.scene.plan.corner_materials
+
+
+def test_placed_carries_exact_wall_segments(tmp_path: Path) -> None:
+    """審查第 4 條：placed() 回傳伺服器算好的四面直牆對應（wall_segments），長方形為 None。"""
+    from aosr.gui.room_search import placed
+
+    project = _cut_room_with_a_side_door(tmp_path)
+    result = placed(project.model_dump(mode="json"))
+    segments = result["wall_segments"]
+    assert isinstance(segments, dict)
+    assert set(segments) == {"x0", "xL", "y0", "yL"}
+    # x0 前牆 0.4 角切：y 從 3.6 到 0.4（逆時針）
+    assert segments["x0"] == [pytest.approx([0.0, 3.6]), pytest.approx([0.0, 0.4])]
+    assert segments["y0"] == [pytest.approx([0.4, 0.0]), pytest.approx([5.6, 0.0])]
+    assert placed(ready_project().model_dump(mode="json"))["wall_segments"] is None

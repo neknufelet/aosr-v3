@@ -225,11 +225,16 @@ def test_l2_a_buttonless_mouse_move_drops_a_drag_that_never_started(tmp_path: Pa
         assert watched.page_errors == []
 
 
-# 平面圖上那一個門：開口那一條與門扇的兩端換回公尺（照圖上 data-map 的比例），連同它沿牆的方案座標。
+# 平面圖上那一個門：開口那一條與門扇的兩端換回公尺，連同它沿牆的方案座標。
+# 換算不經過 planMap（產品畫門用的那一套，toScreen 與 toRoom 成對的錯會互相抵銷）：
+# 照畫出來的房間框與已知的房間尺寸手算。這個房間的前牆是 x 起點牆（前牆朝上），畫面向下量房間 x、向右量房間 y，
+# 所以房間框的高除以 Lx 就是每公尺幾個畫面點（同 test_gui_furniture_drawings_browser.py 的 _polygon_meters）。
 PLAN_DOOR = """() => {
-  const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
-  const back = (text) => text.trim().split(/\\s+/).map(pair => { const [x, y] = pair.split(',').map(Number);
-    return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0]; });
+  const svg = document.getElementById('plan-xy'), room = svg.querySelector('rect');
+  const left = Number(room.getAttribute('x')), top = Number(room.getAttribute('y'));
+  const scale = Number(room.getAttribute('height')) / scheme.scene.room_m.Lx;
+  const back = text => text.trim().split(/\\s+/).map(pair => pair.split(',').map(Number))
+    .map(([x, y]) => [(y - top) / scale, (x - left) / scale]);
   const lines = svg.querySelectorAll('g[data-plan-opening] polyline');
   const picked = initialOpenings.picked();
   const item = initialOpenings.items(picked.wall).find(entry => entry.id === picked.id);

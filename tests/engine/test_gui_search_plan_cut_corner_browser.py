@@ -37,12 +37,12 @@ def _cut_corner(data_dir: Path) -> Path:
 
 
 def _metres(points: str) -> list[list[float]]:
-    """平面圖上房間外框的角（畫面座標）換回公尺：外框貼著 x、y 兩軸的最小、最大，照這個比例換。"""
+    """前牆 x0 朝上：房間外框在畫面上往下是 x、往右是 y，外框的高度是房間的長。"""
     xy = [[float(value) for value in pair.split(",")] for pair in points.split()]
-    left, right = min(x for x, _ in xy), max(x for x, _ in xy)
-    top = min(y for _, y in xy)
-    scale = (right - left) / _ROOM[0]
-    return [[(x - left) / scale, _ROOM[1] - (y - top) / scale] for x, y in xy]
+    left = min(x for x, _ in xy)
+    top, bottom = min(y for _, y in xy), max(y for _, y in xy)
+    scale = (bottom - top) / _ROOM[0]
+    return [[(y - top) / scale, (x - left) / scale] for x, y in xy]
 
 
 def test_a_cut_corner_room_is_drawn_and_judged_by_its_own_outline(browser: Browser, tmp_path: Path) -> None:

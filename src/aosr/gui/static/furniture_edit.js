@@ -7,7 +7,7 @@
    所以 02 移主位時照樣跟著人走。圖、存的那組數、面向都照畫這張圖的同一份回覆（plan_objects.py 的 placement、facing）。 */
 (() => {
 const STEP = 0.1, SMALLEST = 0.2, NS = "http://www.w3.org/2000/svg";
-const CORNERS = {sw: [-1, -1], se: [1, -1], ne: [1, 1], nw: [-1, 1]};
+const CORNERS = {sw: [-1, 1], se: [1, 1], ne: [1, -1], nw: [-1, -1]};
 const round = (value) => Math.round(value * 1e4) / 1e4;
 const floor4 = (value) => Math.floor(value * 1e4 + 1e-6) / 1e4;
 // 白線、底色照頁面那一套（深炭灰）；寫在 style 裡讓 var() 一定生效，沒有那幾個顏色變數的頁面退回定稿的色。
@@ -43,14 +43,8 @@ function fits(box, plan) {
 }
 function bind(svg, host) {
   let picked = null, drag = null, plan = null, unit = 1;
-  const map = () => JSON.parse(svg.dataset.map || "null");
-  const screen = (x, y) => { const m = map(); return [m.left + (x - m.u0) * m.scale, m.base - (y - m.v0) * m.scale]; };
-  function metres(event) {
-    const m = map(), matrix = svg.getScreenCTM();
-    if (!m || !matrix) return null;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    return [(point.x - m.left) / m.scale + m.u0, (m.base - point.y) / m.scale + m.v0];
-  }
+  const screen = (x, y) => window.planMap.toScreen(svg, [x, y]);
+  const roomDelta = delta => window.planMap.screenToRoomDelta(svg, delta);
   // 圖、存的位置、面向都照伺服器同一份回覆（plan.js 畫完發 plan-drawn）：那一件畫在哪、當時存的是哪一組數，一起換算。
   const drawn = (id) => (plan?.furniture || []).find(item => item.id === id);
   const placed = (id) => drawn(id)?.placement;
@@ -91,13 +85,15 @@ function bind(svg, host) {
     const item = picked && drawn(picked);
     if (!item) return;
     const b = box || bounds(item.polygon), pad = 3 * unit, layer = node("g", {class: "furniture-pick"});
-    const [left, top] = screen(b.x0, b.y1), [right, bottom] = screen(b.x1, b.y0);
+    const [a, c] = [screen(b.x0, b.y0), screen(b.x1, b.y1)];
+    const [left, top] = [Math.min(a[0], c[0]), Math.min(a[1], c[1])];
+    const [right, bottom] = [Math.max(a[0], c[0]), Math.max(a[1], c[1])];
     layer.append(node("rect", {x: left - pad, y: top - pad, width: right - left + 2 * pad, height: bottom - top + 2 * pad,
       fill: "none", style: LINE, "stroke-width": 1.5 * unit, "pointer-events": "none"}));
     if (!tilted(picked)) for (const [name, [sx, sy]] of Object.entries(CORNERS)) {
-      const [x, y] = screen(sx < 0 ? b.x0 : b.x1, sy < 0 ? b.y0 : b.y1), size = 9 * unit;
+      const x = sx < 0 ? left : right, y = sy < 0 ? top : bottom, size = 9 * unit;
       layer.append(node("rect", {x: x - size / 2, y: y - size / 2, width: size, height: size, "data-furniture-handle": name,
-        style: `${LINE};${FILL};cursor:${sx * sy > 0 ? "nesw" : "nwse"}-resize`, "stroke-width": 1.5 * unit}));
+        style: `${LINE};${FILL};cursor:${sx * sy < 0 ? "nesw" : "nwse"}-resize`, "stroke-width": 1.5 * unit}));
     }
     if (turnable(picked)) {
       const middle = (left + right) / 2, reach = top - pad - 16 * unit;
@@ -112,14 +108,14 @@ function bind(svg, host) {
   }
 
   // 拖到這裡時的新外框（公尺）：移動整塊平移；拖角是那一角跟著走、對角不動，最小 0.2 m。都不出房間、不壓切角。
-  function nextBox(state, at) {
+  function nextBox(state) {
     const room = plan.room, b = state.box;
-    const dx = snap(at[0] - state.from[0]), dy = snap(at[1] - state.from[1]);
+    const [dx, dy] = state.delta.map(snap);
     if (state.mode === "move") {
       const [mx, my] = clampShift(b, dx, dy, room);
       return settle(b, mx, my);
     }
-    const [sx, sy] = CORNERS[state.mode];
+    const [sx, sy] = state.edges;
     return settle(b, dx, dy, (mx, my) => {
       const next = {...b};
       if (sx < 0) next.x0 = Math.min(Math.max(b.x0 + mx, Math.min(0, b.x0)), b.x1 - SMALLEST);
@@ -200,7 +196,9 @@ function bind(svg, host) {
   function restore(state) {
     const group = shape(state.id);
     group?.removeAttribute("transform");
-    if (state.points != null) group?.querySelector("polygon")?.setAttribute("points", state.points);
+    const item = drawn(state.id);
+    if (item && state.mode !== "move")
+      group?.querySelector("polygon")?.setAttribute("points", item.polygon.map(point => screen(...point)).join(" "));
     decorate();
   }
   // 轉 90 度：中心不動、寬深對調；轉完超出房間就整塊推回來，推回來還放不下（比房間寬、壓到切角）就不轉。
@@ -240,10 +238,18 @@ function bind(svg, host) {
 
   svg.addEventListener("plan-drawn", event => {
     if (event.target !== svg || event.detail.vertical || event.detail.zoomed) return;
+    const front = plan?.front_wall;
     plan = event.detail.plan; unit = event.detail.unit || 1;
     // 那一件被拿掉（或換了一份方案）選取才清掉；圖畫不出來時照樣留著，右欄那組數字還能補。
     if (picked && !host.editable(picked)) { picked = null; host.selected(null); }
-    decorate();
+    const current = drag && drawn(drag.id);
+    // 重畫後那一件的位置變了也照主線的行為不取消拖曳；這個競態本身交給 #1703。
+    if (drag && (picked !== drag.id || !current || front !== plan.front_wall)) drag = null;
+    // 重畫時接著顯示已拖到的位置，等放開才寫回。
+    if (drag?.moved) {
+      drag.next = nextBox(drag);
+      preview(drag, drag.next);
+    } else decorate();
   });
   svg.addEventListener("pointerdown", event => {
     if (event.button !== 0 || !plan || host.busy()) return;
@@ -261,11 +267,11 @@ function bind(svg, host) {
       if (!event.target.closest?.("g[data-keys]")) select(null);
       return;
     }
-    const start = metres(event), item = drawn(drag.id);
-    if (!start || !item) { drag = null; return; }
-    Object.assign(drag, {from: start, box: bounds(item.polygon), pointer: event.pointerId, moved: false,
-                         pixel: [event.clientX, event.clientY],
-                         points: shape(drag.id)?.querySelector("polygon")?.getAttribute("points") ?? null});
+    const item = drawn(drag.id);
+    if (!item || !svg.dataset.map) { drag = null; return; }
+    const edges = drag.mode === "move" ? null : roomDelta(CORNERS[drag.mode]);
+    Object.assign(drag, {box: bounds(item.polygon), pointer: event.pointerId, moved: false,
+                         pixel: [event.clientX, event.clientY], delta: [0, 0], edges});
     event.preventDefault();
   });
   // 移動、放開、取消收在整個視窗：按下後很快甩出圖外（還沒捕捉指標）也收得到放開，不會卡在拖到一半、
@@ -279,13 +285,19 @@ function bind(svg, host) {
       if (done.moved) restore(done);
       return;
     }
-    if (!drag.moved && Math.hypot(event.clientX - drag.pixel[0], event.clientY - drag.pixel[1]) < 3) return;
-    const at = metres(event);
-    if (!at) return;
+    const dx = event.clientX - drag.pixel[0], dy = event.clientY - drag.pixel[1];
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    const matrix = svg.getScreenCTM();
+    if (!matrix || !svg.dataset.map) return;
+    // 只累加指標的位移。畫框重算或捲動畫面時，圖的原點可能移動，不跟著算進拖曳。
+    const vector = new DOMPoint(dx, dy, 0, 0).matrixTransform(matrix.inverse());
+    const [mx, my] = roomDelta([vector.x, vector.y]);
+    drag.pixel = [event.clientX, event.clientY];
+    drag.delta = [drag.delta[0] + mx, drag.delta[1] + my];
     // 真的拖了才抓住指標：只點一下不抓，click 照樣落在那一件上（圖下面那一行照舊寫它的說明）。
     if (!drag.moved) svg.setPointerCapture(event.pointerId);
     drag.moved = true;
-    drag.next = nextBox(drag, at);
+    drag.next = nextBox(drag);
     preview(drag, drag.next);
   });
   window.addEventListener("pointerup", event => {
@@ -304,11 +316,13 @@ function bind(svg, host) {
   svg.addEventListener("keydown", event => {
     if (!picked || !plan || host.busy()) return;
     if (event.key === "Escape") { select(null); return; }
-    const step = {ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP]}[event.key];
+    const step = {ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP]}[event.key];
     const item = drawn(picked);
     if (!step || !item) return;
     event.preventDefault();
-    const b = bounds(item.polygon), [mx, my] = clampShift(b, step[0], step[1], plan.room), next = shift(b, mx, my);
+    const {scale} = JSON.parse(svg.dataset.map);
+    const [dx, dy] = roomDelta(step.map(value => value * scale));
+    const b = bounds(item.polygon), [mx, my] = clampShift(b, dx, dy, plan.room), next = shift(b, mx, my);
     if ((mx || my) && (fits(next, plan) || !fits(b, plan))) commit(picked, b, next, false);
   });
   return {select, centre, turn, picked: () => picked};

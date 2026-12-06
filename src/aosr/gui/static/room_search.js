@@ -25,8 +25,17 @@ let budgetTyped = false;
 let drawnFor = null;   // 清單畫給哪一場、哪一組名次（同一份不重畫，免得點選被洗掉）
 
 const savedName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
-const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length;
+const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length
+  && !Object.keys(window.planRanges?.() || {}).length;
 const metres = (value) => String(Number(value.toFixed(2)));
+const close = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-9;
+function samePlan(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b || a.front_wall !== b.front_wall) return false;
+  return ["left", "right"].every((side) => ["front_inset_m", "back_inset_m"].every((key) => close(a[side]?.[key], b[side]?.[key])))
+    && ["front_left", "front_right", "back_left", "back_right"].every((corner) =>
+      ["along_end_m", "along_side_m"].every((key) => close(a[corner]?.[key], b[corner]?.[key])));
+}
 
 async function loadDefaults() {
   if (defaults) return defaults;
@@ -174,7 +183,9 @@ function chart(row) {
   spreadChart(byId("room-search-seats"), row.together);
 }
 
+let adoptSeq = 0;  // 採用請求的序號：送出後若方案、工作或選中的候選換了，晚到回覆一律丟掉。
 async function choose(index) {
+  adoptSeq += 1;
   chosen = index;
   byId("room-search-result").hidden = false;
   const row = rooms.rooms[index];
@@ -257,10 +268,10 @@ function renderList(failed = false) {
     return item;
   }));
   byId("room-search-note").textContent = "";
-  // 表單現在就是其中一間（用了第 N 間、存好再回 01）：選在那一間，不跳回第 1 間、圖與表單對不上（審查 #1680）。
-  const room = collect()?.scene?.room_m;
+  // 表單現在就是其中一間（用了第 N 間、存好再回 01）：長寬高與平面一起比對，只搜切角時不跳回第 1 間（審查 #1680、#1701）。
+  const current = collect()?.scene, room = current?.room_m, plan = current?.plan ?? null;
   const same = list.findIndex((row) => room && row.placed && ["Lx", "Ly", "Lz"].every((key) =>
-    Math.abs(Number(row.placed.room_m[key]) - Number(room[key])) < 1e-9));
+    close(row.placed.room_m[key], room[key])) && samePlan(row.placed.plan ?? null, plan));
   choose(Math.max(same, 0));
 }
 
@@ -270,6 +281,7 @@ function renderList(failed = false) {
 let filling = false;
 function edited() {
   if (filling || running() || chosen < 0 || !rooms?.rooms?.length) return;
+  adoptSeq += 1;
   chosen = -1;
   show(null);
   for (const button of byId("room-search-list").querySelectorAll("button")) button.setAttribute("aria-pressed", "false");
@@ -357,6 +369,7 @@ async function follow() {
     // 找到的是另一場：先丟掉上一場的房型與選的那一間，新那一場的房型讀不到也不准留著給人採用（主線審查第一步第 23 條，
     // 同 02 的 #1137 r2-N1）。
     if (mine?.job_id !== job?.job_id) {
+      adoptSeq += 1;
       job = mine; rooms = null; chosen = 0; drawnFor = null;
       show(null);
     }
@@ -493,21 +506,51 @@ window.searchToForm = () => {
 window.searchPlanWaiting = () => following() && planWaiting;
 // 頂列右邊那一行（room_facts.js 問這裡）：同上，在 01 寫圖上那一間（目前第一名或點選的第 N 間）。
 window.roomSearchShown = () => (following() ? {room_m: shown.room_m, label: shownLabel} : null);
+// 候選圖現在畫的那一間自己的平面、牆段對應與門窗分區（opening_elevation.js、plan.js 問這裡）。
+window.searchShownMeta = () => (following() ? {
+  plan: shown.plan ?? null,
+  wall_segments: shown.wall_segments ?? null,
+  surface_zones_by_wall: shown.surface_zones_by_wall ?? null,
+} : null);
 
-// 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。
+// 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，平面與座位點跟著那一間走；不然照表單。
 window.room3dScheme = () => {
   if (!shown || typeof scheme === "undefined" || !scheme) return null;
   const points = (scheme.receiver_set?.points || []).map((point) =>
     ({...point, position_m: shown.receivers?.[point.receiver_id] ?? point.position_m}));
-  return {...scheme, scene: {...scheme.scene, room_m: shown.room_m}, speakers: {...scheme.speakers, ...shown.speakers},
+  const nextScene = {...scheme.scene, room_m: shown.room_m};
+  if (Object.hasOwn(shown, "plan")) {
+    if (shown.plan) nextScene.plan = structuredClone(shown.plan);
+    else delete nextScene.plan;
+  }
+  return {...scheme, scene: nextScene, speakers: {...scheme.speakers, ...shown.speakers},
     receiver_set: {...scheme.receiver_set, points}};
 };
 
 function roomRangeBody() {
   const range = {...window.roomRanges()};
+  const plan = window.planRanges?.() || {};
+  if (Object.keys(plan).length) range.plan = plan;
   const area = Number(new URLSearchParams((window.roomRangeQuery?.() || "").replace(/^&/, "")).get("area"));
   if (Number.isFinite(area) && area > 0) range.min_floor_area_m2 = area;
   return range;
+}
+
+function showPlanCaps(caps) {
+  let box = byId("room-search-plan-caps");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "room-search-plan-caps";
+    box.setAttribute("aria-live", "polite");
+    byId("room-search-go").after(box);
+  }
+  const lines = Object.values(caps || {}).map((value) => {
+    const line = document.createElement("p");
+    line.textContent = `切角上限縮到 ${metres(Number(value))} 公尺，門才放得下`;
+    return line;
+  });
+  box.replaceChildren(...lines);
+  box.hidden = !lines.length;
 }
 
 async function start() {
@@ -532,6 +575,7 @@ async function start() {
                {room_range: range, budget, ...(custom ? {custom_ranges: custom} : {})});
   });
   if (!started) return;
+  showPlanCaps(started.plan_caps);
   say(`已開始搜房型（最多 ${budget} 題，${eta(budget)}）`);
   drawnFor = null;
   await follow();
@@ -543,21 +587,39 @@ async function stop() {
   await follow();
 }
 
-// 「用第 N 間，下一步」：那一間的長寬高、喇叭、每一個座位點填回表單（照一格一格改的路走），存好才去 02；
+// 「用第 N 間，下一步」：前端只寫回伺服器算好的那一間（房間、平面、分區／固定阻抗、擺位），不在前端重算；
 // 房間定了就不再帶範圍去 02。
-function fill(row) {
-  const set = (id, value) => {
+function fill(adopted, fallback) {
+  // 候選圖顯示中回來的舊表單預覽不能在 show(null) 重畫時蓋回剛採用的斜牆材質，先標成已採用。
+  window.planShapeAdopted?.(typeof shownPlan === "undefined" ? null : shownPlan);
+  window.fillPlanShape(adopted.plan ?? null);
+  if (adopted.surface_zones_by_wall) {
+    scheme.scene.surface_zones_by_wall = structuredClone(adopted.surface_zones_by_wall);
+    delete scheme.scene.impedance_pa_s_per_m_by_wall;
+    if (typeof renderWalls === "function") renderWalls();
+  } else if (adopted.impedance_pa_s_per_m_by_wall) {
+    scheme.scene.impedance_pa_s_per_m_by_wall = structuredClone(adopted.impedance_pa_s_per_m_by_wall);
+    delete scheme.scene.surface_zones_by_wall;
+    if (typeof renderWalls === "function") renderWalls();
+  }
+  const set = (id, value, fireChange = true) => {
     const input = byId(id);
     if (!input || value === undefined) return;
     input.value = String(value);
     input.dispatchEvent(new Event("input", {bubbles: true}));
-    input.dispatchEvent(new Event("change", {bubbles: true}));
+    if (fireChange) input.dispatchEvent(new Event("change", {bubbles: true}));
   };
-  for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, row.placed.room_m[key]);
-  for (const [id, point] of Object.entries(row.placed.speakers)) for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
+  // 三邊先一起寫進格子再發 change：免得只改了 Lx 就觸發 elevation.js 照 (新Lx, 舊Ly, 舊Lz) 重縮分區。
+  for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, adopted.room_m[key], false);
+  for (const key of ["Lx", "Ly", "Lz"]) byId(`room-${key}`)?.dispatchEvent(new Event("change", {bubbles: true}));
+  for (const [id, point] of Object.entries(adopted.speakers || {}))
+    for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
   // 主位先填：表單改主位時周圍點跟著平移，周圍點先填會被主位再搬一次（第 1 組 2-06）；主位填好再把每個周圍點填成那一間的。
   const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.receiver_id;
-  const receivers = Object.entries(row.placed.receivers).sort(([a], [b]) => (b === primary) - (a === primary));
+  const serverReceivers = adopted.receivers || {};
+  const hasMatchingReceiver = Object.keys(serverReceivers).some((id) => byId(`receiver-${id}-x`));
+  const sourceReceivers = hasMatchingReceiver || !fallback?.receivers ? serverReceivers : fallback.receivers;
+  const receivers = Object.entries(sourceReceivers).sort(([a], [b]) => (b === primary) - (a === primary));
   for (const [id, point] of receivers) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
 }
 
@@ -565,6 +627,7 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest?.("#to-step-02");
   const row = rooms?.rooms?.[chosen];
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
+  if (window.planShapeInvalid?.()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   event.preventDefault();
   event.stopImmediatePropagation();
   // 這幾間是照另一個模式（另一個耳高）搜的：不把那個模式的座位、耳高存回方案（Astra 審 #1557 第 1 條）。
@@ -573,20 +636,35 @@ document.addEventListener("click", (event) => {
     say("這幾間是照另一個模式搜的：換回那個模式再用，或重新搜房型", "notice");
     return;
   }
+  const editStamp = () => [
+    typeof editRevision === "number" ? editRevision : 0,
+    typeof formEditRevision === "number" ? formEditRevision : 0,
+    typeof zoneDesignGeneration === "number" ? zoneDesignGeneration : 0,
+    window.zoneEditMark?.() ?? 0,
+  ].join("|");
+  const seq = ++adoptSeq, startedScheme = scheme, startedName = savedName();
+  const startedJob = job.job_id, startedTrial = row.trial, startedEdit = editStamp();
+  const still = () => seq === adoptSeq && scheme === startedScheme && savedName() === startedName
+    && job?.job_id === startedJob && rooms?.rooms?.[chosen]?.trial === startedTrial
+    && editStamp() === startedEdit;
   action(async () => {
     // 採用前再對一次清單：頁底那一場做完就不再追，別的分頁開了新的一場、或方案封存後建了同名的新方案，
     // 這一場就不是這份方案現在的那一場（逐塊審主線第一步 #8 複查，01 這一頁）。
     const listing = await getJson("/api/search-jobs");
-    const newest = (listing.jobs || []).filter((item) => item.scheme_id === job.scheme_id && item.stage_one)
+    if (!still()) return;
+    const newest = (listing.jobs || []).filter((item) => item.scheme_id === startedName && item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0];
-    if (newest?.job_id !== job.job_id) {
+    if (newest?.job_id !== startedJob) {
       byId("room-search-note").textContent = "這份方案有更新的一場搜房型（可能是別的分頁開的），已換過去；看過再按";
       follow();
       return;
     }
+    const adopted = await api(`/api/search-jobs/${encodeURIComponent(startedJob)}/rooms/${startedTrial}/adopt`, "POST",
+                              {scheme_id: startedName, job_id: startedJob, scheme: collect()});
+    if (!still()) return;
     const press = bottomPressed();
     filling = true;
-    try { fill(row); } finally { filling = false; }
+    try { fill(adopted, row.placed); } finally { filling = false; }
     show(null);
     const stored = await storeThen(press, async (saved) => saved);
     if (!stored) return;
@@ -603,9 +681,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search-stop").addEventListener("click", () => action(stop));
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
-  for (const id of ["room-fields", "room-range"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
-  // 房間那幾格（範圍改定時夾進去的也走這裡）、喇叭與座位座標
-  for (const id of ["room-fields", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
+  for (const id of ["room-fields", "room-range", "plan-shape"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
+  // 房間那幾格（範圍改定時夾進去的也走這裡）、多角形六格、喇叭與座位座標
+  for (const id of ["room-fields", "plan-shape", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
   await loadDefaults();
   renderGo();
 });
@@ -613,6 +691,7 @@ let followedName = null;
 // room_facts.js 每重畫一次就叫這裡：換了方案才重新找那一場，其餘只換頁底那幾個字。
 window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
+    adoptSeq += 1;
     followedName = savedName();
     job = null; rooms = null; drawnFor = null;
     live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）
