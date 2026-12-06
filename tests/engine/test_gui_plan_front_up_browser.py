@@ -24,9 +24,19 @@ Box = dict[str, float]
 
 
 def _box(locator: Locator) -> Box:
+    # 先等它看得到（bounding_box 不等看不看得到，元素在、但正被重畫換掉或藏著時直接回 None）。
+    expect(locator).to_be_visible()
     box = locator.bounding_box()
     assert box is not None, f"看不到 {locator}"
     return cast(Box, box)
+
+
+def _opened_drawn(page: Page, name: str) -> None:
+    """開方案，等這次開方案的平面圖檢查回來、畫上去才回來。_opened 在 /api/plan 送出後、回覆前就放行（實測：放行
+    1185 ms、回覆 1213 ms、整張平面圖重畫 1215 ms），之後量的元素會被那一次重畫換掉（雲端 #1730 偶發紅）；
+    wait_settled 等的就是「最新那一次平面圖檢查回來、畫上去」（_input_page_steps.SETTLED）。"""
+    _opened(page, name)
+    wait_settled(page)
 
 
 def _middle(box: Box) -> tuple[float, float]:
@@ -81,7 +91,7 @@ def test_each_front_wall_is_above_the_speakers_and_seat(
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         room = _box(plan.locator(":scope > rect").first)
@@ -112,7 +122,7 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         _door_on_front_wall(page, "左牆")
         gap = page.locator(".initial-opening").get_by_label("離左")
         gap.fill("3.9")
@@ -168,7 +178,7 @@ def test_furniture_follows_screen_up_and_resizes_the_grabbed_edge(browser: Brows
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         pick_furniture(page, "table")
         plan = page.locator("#plan-xy")
@@ -262,7 +272,7 @@ def test_hidden_drawings_take_no_pointer_meant_for_the_shown_plan(browser: Brows
     _write(tmp_path, listening_document() | {"scheme_id": ROOM})
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         pick_furniture(page, "sofa")
         plan = page.locator("#plan-xy")
@@ -284,7 +294,7 @@ def test_custom_near_front_handle_grows_the_distance_when_dragged_down(browser: 
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         show_setup_tab(page, "mode")
         page.locator("#shortcut-custom").click()
@@ -333,7 +343,7 @@ def test_design_elevation_shows_adjacent_walls_but_floor_has_no_ends(browser: Br
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         wait_settled(page)
         in_step(page, "#elevation-wall-y0").click()
         wall = page.locator("#elevation-svg")
@@ -349,7 +359,7 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
     # 不必碰運氣等它自己到點（審查第 7 輪第 6 條：任何一張 plan-drawn 都可能提早放行）。
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440, fake_clock=True) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "opening-wall")
         tabs = page.locator("#opening-walls")
         total = cast(float, tabs.evaluate("""row => {
@@ -389,7 +399,7 @@ def test_cut_corner_labels_are_outside_the_outline_and_front_is_up(browser: Brow
     _write(tmp_path, _with_plan(listening_document(), back_left={"along_end_m": 1.0, "along_side_m": 2.0}))
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        _opened(page, "listen")
+        _opened_drawn(page, "listen")
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         outline = _box(plan.locator("polygon.plan-outline"))
@@ -414,7 +424,7 @@ def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path:
     with _serve(tmp_path) as url, _open(browser, url, fake_clock=True) as watched:
         page = watched.page
         page.on("request", capture)
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         show_view(page, "opening-wall")
         page.locator("#opening-wall-y0").click()
@@ -541,7 +551,7 @@ def test_the_seat_caption_never_covers_a_wall_name(browser: Browser, tmp_path: P
     _write(tmp_path, document)
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
         page.evaluate("""() => { const svg = document.getElementById('plan-xy');
