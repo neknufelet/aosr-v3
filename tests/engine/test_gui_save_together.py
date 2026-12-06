@@ -461,3 +461,64 @@ def test_a_together_save_that_cannot_put_a_file_back_keeps_the_halfway_record(
         zone_design.restore_unfinished_swaps(tmp_path)
         assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
         assert not journal.exists()
+
+
+def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor_written(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 2 條：上一次存到一半（方案換好、做法還沒換上）行程就停了；重開網頁時因磁碟滿放不回原本的。
+    修前只寫日誌、照樣開放讀寫：網頁讀到新方案配舊做法（兩次讀到的方案版本一樣，版本核對也抓不到），
+    接著再存一次還會蓋掉還沒處理的紀錄。修後讀方案、讀做法、存方案、存做法都回 409 白話一句，檔與紀錄都不動；
+    清出空間重開之後照紀錄放回原本的、恢復正常。"""
+    path = tmp_path / "schemes" / f"{NAME}.json"
+    path.parent.mkdir(parents=True)
+    (tmp_path / "designs").mkdir()
+    old = Scheme.model_validate(rectangle_document() | {"scheme_id": NAME})
+    path.write_text(old.model_dump_json(), encoding="utf-8")
+    zones = {"ceiling": {"r1_c1": {"mode": "search"}}}
+    write_design(tmp_path, DesignSettings.model_validate({"scheme_id": NAME, "zones": zones}), old)
+    files = [path, tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    new = Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME})
+    settings = DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.23, "zones": zones})
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def stops_at_the_second(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == 2:
+            raise SystemExit("考卷：行程在換第二份的時候停掉")
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", stops_at_the_second)
+    with pytest.raises(SystemExit):
+        scheme_store.store_scheme(threading.Lock(), lambda _name: None, path, new, False, None,
+                                  scheme_store.DesignPart(settings=settings))
+    monkeypatch.setattr(scheme_store, "_swap", real_swap)
+    assert calls == files[:2]  # 前提：方案換上了，換做法那一下停掉
+    journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+    assert journal.is_file()
+    real_put = zone_design._put_bytes
+    full = errno.ENOSPC
+
+    def scheme_full(target: Path, raw: bytes) -> None:
+        if target == files[0]:
+            raise OSError(full, os.strerror(full), str(target))
+        real_put(target, raw)
+
+    monkeypatch.setattr(zone_design, "_put_bytes", scheme_full)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        mid = [file.read_bytes() for file in files]  # 重開時放不回原本的：方案那一份還是新的，做法與位置是舊的
+        replies = [client.get(f"/api/schemes/{NAME}"), client.get(f"/api/designs/{NAME}"),
+                   client.put(f"/api/schemes/{NAME}", json=_together(5.8, 0.31, None)),
+                   client.put(f"/api/designs/{NAME}", json=_design(0.31))]
+        for reply in replies:
+            # 還沒放回原本的：四條路都不准讀寫（修前讀的兩條回 200、存的兩條照存）。
+            assert reply.status_code == 409, f"上一次存到一半還沒放回原本的，卻照樣開放讀寫：{reply.text}"
+            assert set(reply.json()) == {"error"} and NAME in reply.json()["error"], reply.text
+            assert str(tmp_path) not in reply.text  # 白話一句，不帶伺服器上的路徑
+        assert journal.is_file() and [file.read_bytes() for file in files] == mid  # 被擋下的請求一份都沒寫
+    monkeypatch.setattr(zone_design, "_put_bytes", real_put)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        opened = client.get(f"/api/designs/{NAME}")
+    assert opened.status_code == 200 and opened.json()["problems"] == [], opened.text
+    assert [file.read_bytes() for file in files] == before and not journal.exists()

@@ -409,6 +409,17 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
         _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
 
 
+# 還留著「換到一半」紀錄的方案：重開時放不回原本的（磁碟滿、沒有寫入權限），或同一個行程裡放不回來的。這一份先不讀也不寫——
+# 讀到的可能是新方案配舊做法（兩次讀到的方案版本一樣，版本核對也抓不到），再存一次還會蓋掉還沒處理的紀錄（審查 #1468 第 2 條）。
+UNFINISHED_WORDS = "上一次存到一半，還沒放回原本的；這一份先不讀也不寫，請助理清出磁碟空間或修好寫入權限後重開網頁"
+
+
+def unfinished_swaps(data_dir: Path) -> set[str]:
+    """還留著「換到一半」紀錄的方案代號（紀錄檔名就是方案代號）；都放回去了紀錄就拿掉，回空集合。"""
+    folder = data_dir / SAVING_DIR
+    return {journal.stem for journal in folder.glob("*.json")} if folder.is_dir() else set()
+
+
 def _inside(data_dir: Path, relative: str) -> Path:
     target = data_dir / relative
     if not target.resolve().is_relative_to(data_dir.resolve()):
@@ -529,6 +540,9 @@ class DesignHandlers:
             body: object = await request.json() if request.method == "PUT" else None
             with self.lock:
                 scheme = self._scheme(name)
+                # 上一次存到一半還沒放回原本的：讀、寫都先擋住（審查 #1468 第 2 條）。
+                if name in unfinished_swaps(self.data_dir):
+                    return _error(f"方案「{name}」{UNFINISHED_WORDS}", 409)
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
                     # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。

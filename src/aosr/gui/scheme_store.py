@@ -24,7 +24,8 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
-from aosr.gui.zone_design import DesignSettings, begin_swaps, design_files, design_refusal, design_saved, plain_reason
+from aosr.gui.zone_design import (UNFINISHED_WORDS, DesignSettings, begin_swaps, design_files, design_refusal,
+                                      design_saved, plain_reason, unfinished_swaps)
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
@@ -90,6 +91,9 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
     """``save_as``：只准新建（If-None-Match: *）。``wanted``：網頁開這一份時拿到的版本（If-Match），存回原名時核對；沒帶照舊不核。
     ``design``：跟著一起存的每一區做法（見檔頭）；None 就是只存方案，跟以前一字不差。"""
     with lock:
+        # 上一次存到一半還沒放回原本的：先擋住，免得再存一次蓋掉還沒處理的紀錄（審查 #1468 第 2 條）。
+        if path.stem in unfinished_swaps(path.parent.parent):
+            return _refused(f"方案「{path.stem}」{UNFINISHED_WORDS}")
         # 只准新建時內容一樣也算撞名：兩個分頁同時存成 A-2，後到的換下一個名字（審查 #1443）。
         unchanged = not save_as and same_saved_scheme(path, scheme)
         if unchanged and design is None:
