@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import cast
 
-from aosr.gui.zone_limits import zone_limits
+import pytest
+
+from aosr.gui.zone_limits import DepthTargets, zone_limits
 from aosr.materials.library import FixedEntry
 from tests.engine.test_gui_zone_limits import _codes, _design, _library_targets, _picked, _zones
 from tests.engine.test_material_gradient_allowed import _measured
@@ -83,3 +85,24 @@ def test_editing_the_library_entry_does_not_change_the_verdict() -> None:
 
 def test_deleting_the_library_entry_still_measures_the_scheme() -> None:
     assert "depth_over" in _check(_picked(ENTRY)), "材料庫那一筆刪了就比不了、開跑照放"
+
+
+@pytest.mark.parametrize("with_reader", [True, False])
+def test_a_library_read_failure_with_a_replaced_entry_still_answers(with_reader: bool) -> None:
+    """F-L4 的另一半：材料庫讀失敗、或根本沒給材料庫讀取器時，記著 replaced_entry 的那一區照樣要回完整判決，不准丟例外。
+    修前直接讀 self.targets.entries，材料庫讀不進來時那是 None，限制檢查整個炸掉（/api/zone-limits 回 500）。"""
+    document = _picked(ENTRY)
+    design = _design(zones=_setting(0.04)).model_dump()
+
+    def unreadable() -> DepthTargets:
+        raise ValueError("材料庫讀不進來")
+
+    result: object
+    try:
+        result = zone_limits(document, design, depth_targets=unreadable if with_reader else None)
+    except Exception as error:
+        result = error
+    assert isinstance(result, dict), f"限制檢查沒有回完整判決：{result!r}"
+    assert {"status", "design", "zones", "walls", "caps", "red", "refusals"} <= result.keys(), result
+    assert result["status"] == "checked", result
+    assert isinstance(result["zones"], dict) and isinstance(result["refusals"], list), result
