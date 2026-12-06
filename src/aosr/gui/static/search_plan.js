@@ -48,10 +48,11 @@ function draw() {
   if (!svg || !planMap) return;
   svg.replaceChildren();
   const facts = typeof window.searchFacts === "function" ? window.searchFacts() : null;
-  // 窄欄時左右各 64 px 的牆名留白放不下：留白縮到剛好讓房間畫得出來，左右兩個牆名不畫（上下兩個照畫）。
-  // 主線在 112 px 以上都畫得出房間與把手，這裡不准比主線更早清空。
+  // 窄欄時左右各 64 px 的牆名留白放不下：左右兩個牆名不畫（上下兩個照畫），留白照主線的 36 px。
+  // 房間不准壓得比主線還小：主線在 112 px 以上都畫得出房間與把手，這裡不准比主線更早清空，也不准把房間擠到
+  // 把手互相疊住（窄圖上「離前牆最近」的把手中心會被「間距最寬」蓋住，拖了改到別格）。
   const width = svg.clientWidth, narrow = width < 2 * planMap.labelsPad + 40;
-  const padX = narrow ? Math.max(0, (width - 40) / 2) : planMap.labelsPad, padY = 36;
+  const padX = narrow ? 36 : planMap.labelsPad, padY = 36;
   if (!facts || width < 2 * 36 + 40) {
     view = null;
     byId("plan-note").textContent = facts ? "" : "先讀一份方案";
@@ -64,7 +65,11 @@ function draw() {
   // 上限照畫面的兩個軸算（房間框最多 840 像素高，520 是短邊那一軸的基準）：同樣的前牆寬與進深，
   // 換一面牆當前牆、座標軸對調，縮尺也一樣。
   const heightLimit = Math.min(840, 520 * basis.height / Math.min(basis.width, basis.height));
-  const scale = Math.min((width - 2 * padX) / basis.width, heightLimit / basis.height);
+  // 縮尺不小於主線那一套（主線拿房間原座標的 Lx 當畫面寬、Ly 當畫面高），但房間仍以放得進畫面為準：
+  // 轉向後若比主線畫的小，就照主線的大小畫；主線的大小放不進畫面時（房間轉了九十度、寬的那一邊朝橫的）才照放得下的畫。
+  const fits = (width - 2 * padX) / basis.width;
+  const scale = Math.max(Math.min(fits, heightLimit / basis.height),
+    Math.min(Math.min((width - 2 * 36) / room.Lx, 520 / room.Ly), fits));
   const roomBox = {x: (width - basis.width * scale) / 2, y: padY, width: basis.width * scale, height: basis.height * scale};
   const height = roomBox.height + 2 * padY;
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);

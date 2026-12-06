@@ -116,11 +116,16 @@ def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevati
         _door_on_front_wall(page, "左牆")
         gap = page.locator(".initial-opening").get_by_label("離左")
         gap.fill("3.9")
-        gap.press("Tab")
+        # 改「離左」之後頁面隔一下才送平面圖檢查（/api/plan），回來時整張平面圖重畫、門窗那一層再補上；
+        # wait_settled 在這個請求送出之前就會放行（#1699 時間軸實測：放行在第 9 ms、請求在第 25 ms、重畫在第 66 ms），
+        # 所以按下去時就等這一次的回覆，回覆到了圖才是改過的那一張，再量。
+        with page.expect_response(lambda response: "/api/plan" in response.url):
+            gap.press("Tab")
         wait_settled(page)
 
         show_view(page, "plan-xy")
         plan = page.locator("#plan-xy")
+        expect(plan.locator("g[data-plan-opening]").first).to_be_visible()
         x, y = _middle(_box(plan.locator("g[data-plan-opening]")))
         mx, my = _middle(_box(plan.locator(":scope > rect").first))
         assert x < mx and y < my
@@ -419,6 +424,12 @@ def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path:
         page.clock.run_for(1500)
         wait_settled(page)
         _frames(page, 3)
+        # 週期跨過之後可能有一次自動存檔正在路上（平面圖檢查還沒回來、PUT 還沒送出）：等它做完再斷言，
+        # 不然「還沒送出」會被當成「沒存」。flushAutosave 會等正在存的那一次結束（app.js 的 autosaving），
+        # 有改動就照離開前那一次存出去——那正是這一題要抓的（#1699 補丁 9 第 2 條）。
+        page.evaluate("window.flushAutosave()")
+        wait_settled(page)
+        _frames(page, 3)
         assert saves == []
         assert path.read_bytes() == before
         _assert_quiet(watched)
@@ -445,23 +456,41 @@ def _frames(page: Page, count: int = 2) -> None:
 
 
 def test_a_narrow_search_plan_still_draws_the_room_and_its_handles(browser: Browser, tmp_path: Path) -> None:
-    """02 平面圖在主線還畫得出來的窄欄（150 px）也要畫出房間與拖曳把手。
-    修前左右各留 64 px 放牆名，寬度不夠就整張清空（主線在 112 px 以上都畫得出來）。"""
+    """02 平面圖在主線還畫得出來的窄欄（150 px、166 px）也要畫出房間與拖曳把手，而且每一個把手在自己的中心都點得到。
+    修前左右各留 64 px 放牆名，寬度不夠就整張清空（主線在 112 px 以上都畫得出來）；
+    上一輪把房間壓到 40 px 寬，「離前牆最近」的把手中心被「間距最寬」蓋住，拖了改到別格（#1699 補丁 9 第 1 條）。"""
     _write(tmp_path, cases.reference_document() | {"scheme_id": ROOM})
     with _serve(tmp_path) as url, _open(browser, f"{url}/search-start?scheme={ROOM}", viewport_width=1440) as watched:
         page = watched.page
         plan = page.locator("#ss-plan")
-        near = on_tab(page, "#front-low")
-        near.fill("0.6")
-        near.press("Tab")
+        # 離前牆 0.6～1.4 m、間距 0.7～1.5 m：把手彼此最近的那一組（astra 重播時「離前牆最近」被「間距最寬」蓋住）。
+        for field, value in (("#front-low", "0.6"), ("#front-high", "1.4"), ("#spacing-low", "0.7"), ("#spacing-high", "1.5")):
+            box = on_tab(page, field)
+            box.fill(value)
+            box.press("Tab")
         expect(plan.locator('[data-drag="front-low"]').first).to_be_visible()
-        # 把圖壓到 150 px 寬再重畫一次。
-        page.evaluate("""() => { const svg = document.getElementById('ss-plan');
-          svg.style.width = '150px'; window.drawSearchPlan(); }""")
-        _frames(page, 3)
-        assert plan.evaluate("svg => svg.clientWidth") == 150
-        expect(plan.locator("rect.room")).to_have_count(1)
-        expect(plan.locator('[data-drag="front-low"]')).to_have_count(2)
+        for width in (150, 166):
+            # 把圖壓到那麼寬再重畫一次。
+            page.evaluate("""width => { const svg = document.getElementById('ss-plan');
+              svg.style.width = width + 'px'; window.drawSearchPlan(); }""", width)
+            _frames(page, 3)
+            assert plan.evaluate("svg => svg.clientWidth") == width
+            expect(plan.locator("rect.room")).to_have_count(1)
+            expect(plan.locator('[data-drag="front-low"]')).to_have_count(2)
+            # 「離前牆」兩個把手在自己的中心必須是最上面那一個（上一輪「離前牆最近」被「間距最寬」蓋住，拖了改到別格）。
+            # 只考這兩個：間距把手被喇叭方塊、或中心點不到，主線同樣寬度本來就有、而且更多（#1699 派工者實測對照），另開票。
+            plan.scroll_into_view_if_needed()
+            covered = cast(list[list[str]], plan.evaluate("""svg => {
+              const bad = [];
+              for (const node of svg.querySelectorAll('.handle[data-drag="front-low"], .handle[data-drag="front-high"]')) {
+                const box = node.getBoundingClientRect();
+                const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+                const owner = hit?.closest?.('[data-drag]');
+                if (owner?.dataset.drag !== node.dataset.drag) bad.push([node.dataset.drag, owner?.dataset.drag ?? 'nothing']);
+              }
+              return bad;
+            }"""))
+            assert covered == [], covered
         _assert_quiet(watched)
 
 
