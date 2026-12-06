@@ -233,3 +233,35 @@ def test_a_late_table_shows_the_overview_meanwhile_and_does_not_redraw_the_chart
                 assert errors == []
             finally:
                 page.close()
+
+
+def test_a_remembered_build_tab_survives_the_result_being_drawn_twice_before_the_table(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """記得的是「施工」：附表到之前結果被畫了兩次（重讀），附表到了有施工表還是回施工，不在第二次就忘掉。"""
+    _save(tmp_path, result)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.add_init_script("localStorage.setItem('aosr-result-tab', 'build')")
+        page.route(f"**/api/results/{RUN_ID}/zones", hold)
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+            expect(page.locator("#summary-chart .uplot")).to_be_visible(timeout=60_000)
+            page.evaluate(f"async () => window.drawFirstLayer(await (await fetch('/api/results/{RUN_ID}')).json())")
+            for _ in range(600):
+                if held:
+                    break
+                page.wait_for_timeout(100)
+            assert len(held) == 1, held
+            held.pop().fulfill(content_type="application/json", body=_zones(BUILD))
+            expect(page.locator('#result-tabs [data-tab="build"]')).to_have_attribute("aria-selected", "true")
+            expect(page.locator("#build-block")).to_be_visible()
+            assert errors == []
+        finally:
+            page.close()

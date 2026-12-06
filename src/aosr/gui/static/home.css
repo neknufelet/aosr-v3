@@ -27,6 +27,11 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main svg [stroke="#c62828"]{stroke:var(--bad)}
 .input-main svg [fill="#c62828"],.input-main svg text[fill="#c62828"]{fill:var(--bad)}
 .input-main svg text{fill:var(--ink)}
+.input-main svg text.plan-wall-label{fill:var(--soft)}
+.input-main svg .plan-shape-focus line{stroke:var(--acc);stroke-linecap:round}
+.input-main svg .plan-shape-focus line.faint{stroke:var(--acc);stroke-opacity:.38}
+.input-main svg .plan-shape-focus circle{fill:var(--acc)}
+.input-main svg .plan-shape-focus text{fill:var(--acc);font-variant-numeric:tabular-nums}
 /* 立面圖的字：比外框的 .app svg text 具體，下面各條（區名、自動補的區、鏡子、提示）的顏色才算數。 */
 .input-main #elevation .zone text,.input-main #elevation .elevation-marker text,.input-main #elevation .elevation-edge{fill:var(--ink)}
 .input-main #elevation .zone-auto text{fill:var(--soft)}
@@ -589,6 +594,17 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #fact-room #room-range .room-area{grid-column:1/-1;grid-row:4;margin:2px 0 0;font-size:13px;color:var(--fix);gap:8px}
 #fact-room #room-range .room-area input{flex:none;width:72px}
 #fact-room .room-range-state{grid-column:1/-1;grid-row:5;font-size:12.5px}
+/* 01「多角形」六格（plan_shape.js）：跟長寬高同一套格子，名稱一欄、最少～最多兩格對齊。 */
+#plan-shape{display:grid;grid-template-columns:auto minmax(0,1fr) 20px minmax(0,1fr);gap:6px 4px;align-items:center;font-size:13px;margin-top:14px}
+#plan-shape[hidden]{display:none}
+#plan-shape .plan-shape-row{display:contents}
+#plan-shape .k{color:var(--fix);white-space:nowrap;padding-right:8px}
+#plan-shape :is(.room-min,.room-max){display:flex;align-items:center;gap:4px;color:var(--faint)}
+#plan-shape .room-max::after{content:"";width:12px}
+#plan-shape .plan-shape-to{text-align:center;color:var(--faint)}
+#plan-shape .room-range-state{grid-column:1/-1;margin:0}
+#plan-shape .plan-leg-note{grid-column:2/-1;margin:-2px 0 4px;font-size:12px;color:var(--warn)}
+#scheme-section #plan-shape input{flex:1;min-width:0;width:auto;max-width:none;font-size:13px;text-align:right;padding:8px 12px}
 /* 底列：左邊存檔狀態與存檔鈕，右邊「確認，下一步」（稿子的白框粗一點的鈕）。 */
 #step-next{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:0;
   padding:14px 20px;border-top:1px solid var(--line-strong);background:var(--panel)}
