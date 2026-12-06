@@ -123,6 +123,27 @@ def test_a_zero_area_search_zone_keeps_its_own_mode_in_the_plan() -> None:
     assert "ceiling@a" not in plan.fixed_surfaces
 
 
+def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None:
+    """房外搜尋區的範圍不交給命令列重核，房內搜尋區的範圍照帶。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.depth_fit import ZoneRange
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    ranged = {"mode": "search", "allowed": ["glass_wool_48k"],
+              "ranges": {"glass_wool_48k": {"porous_m": [0.05, 0.1]}}}
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": ranged}, "ceiling": {"a": ranged}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan = plan_search(scheme, design, GradientRequest(), settings, pair=False)
+
+    assert "ceiling@a" not in plan.ranges
+    assert plan.ranges["x0"] == {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1))}
+
+
 def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:
     """同一條的另一半：只在面積 0 的那一區放「鋼板直接貼在棉上」的構造，結果不該標成「VPR 只能參考」。"""
     from aosr.gui.reference_only import scheme_walls

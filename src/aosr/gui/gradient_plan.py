@@ -545,7 +545,7 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     except ValueError as error:
         raise PlanRefused(f"{error}；可選：{'、'.join(item.id for item in settings.family)}") from error
     _refuse_backing_mount(checked_design, request)
-    ranges = _ranges(design)
+    ranges = _ranges(checked_design)
     depth_request = request.model_copy(update={"max_depths": effective_zones(request.max_depths, areas)})
     depths, sources = _depths(depth_request, effective_zones(modes, areas), checked_design,
                               _zone_materials(scheme, checked_design), named)
