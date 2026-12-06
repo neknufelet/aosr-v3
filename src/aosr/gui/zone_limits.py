@@ -735,7 +735,10 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                               *problems])
                 if lines_by_group:
                     caps[wall][key]["targets"] = lines_by_group
-            if range_check is not None and mode == "fixed" and material is not None:
+            # 搜尋區背後換上的那一筆（材料庫的多層構造）也要核可信範圍：修前只核固定區，超界或拒算要到建替身、計算時才失敗
+            # （逐塊審主線第五步 agy 5B-10）。
+            backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
+            if range_check is not None and material is not None and (mode == "fixed" or backing_set):
                 text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
                 if text not in checked:
                     checked[text] = _range_problems(range_check, material)
