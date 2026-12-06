@@ -465,11 +465,13 @@ def test_begin_swaps_refuses_when_a_halfway_record_is_already_left(tmp_path: Pat
     design.write_text("{}", encoding="utf-8")
     journal, _ = zone_design.begin_swaps(tmp_path, NAME, [design])
     record = journal.read_bytes()
+    # 兩次呼叫之間把目標檔改成別的內容：紀錄若被重蓋，位元組就會不一樣（把檢查挪到寫紀錄之後的「先蓋再丟」也抓得到）。
+    design.write_text('{"changed": 1}', encoding="utf-8")
     with pytest.raises(ValueError) as refused:
         zone_design.begin_swaps(tmp_path, NAME, [design])
     assert zone_design.UNFINISHED_WORDS in str(refused.value), str(refused.value)
     assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
-    assert design.read_bytes() == b"{}", "做法檔被寫了"
+    assert design.read_bytes() == b'{"changed": 1}', "做法檔被寫了"
 
 
 def test_a_design_saved_alone_after_another_tab_kept_the_same_design_but_recut_the_zone_is_refused(tmp_path: Path) -> None:

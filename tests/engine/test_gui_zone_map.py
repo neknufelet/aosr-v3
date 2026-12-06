@@ -104,15 +104,17 @@ def test_setting_the_baseline_is_refused_while_a_halfway_record_is_left(tmp_path
     saved = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="search", max_depth_m=0.12)}})
     write_design(data_dir, saved, _scheme())
     design_file = data_dir / "designs" / f"{NAME}.json"
-    before = design_file.read_bytes()
     journal, _ = begin_swaps(data_dir, NAME, [design_file])  # 上一次存到一半、還沒放回原本的
     record = journal.read_bytes()
+    # 兩次呼叫之間把做法檔改成別的內容：紀錄若被重蓋，位元組就會不一樣（把檢查挪到寫紀錄之後的「先蓋再丟」也抓得到）。
+    design_file.write_text(saved.model_copy(update={"room_max_depth_m": 0.05}).model_dump_json(), encoding="utf-8")
+    changed = design_file.read_bytes()
     jobs = _jobs(data_dir, FakeLauncher())
     with pytest.raises(ValueError) as refused:
         jobs.set_baseline(NAME, "other")
     assert UNFINISHED_WORDS in str(refused.value), str(refused.value)
     assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
-    assert design_file.read_bytes() == before, "做法檔被寫了"
+    assert design_file.read_bytes() == changed, "做法檔被寫了"
 
 
 def test_setting_the_baseline_changes_only_that_field_in_the_saved_design(tmp_path: Path) -> None:
