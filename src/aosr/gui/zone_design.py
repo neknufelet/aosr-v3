@@ -423,7 +423,9 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
     for journal in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
             before = _read_journal(data_dir, journal)
-        except (ValueError, TypeError, AttributeError) as exc:
+        # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
+        # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
+        except (ValueError, TypeError, AttributeError, OSError) as exc:
             _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
             continue
         stuck = put_back(data_dir, before, before)
@@ -464,7 +466,7 @@ def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
     try:
         _read_journal(data_dir, journal)
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OSError):  # 讀不到也回「讀不懂」那一句、點名紀錄檔
         return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
                 f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
     return f"方案「{scheme_id}」{UNFINISHED_WORDS}"
