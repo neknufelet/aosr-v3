@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
@@ -10,11 +11,41 @@ from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as brow
 
 
 def _assert_text_fits(page: Page, selector: str) -> None:
-    texts = page.locator(selector)
-    for index in range(texts.count()):
-        box = texts.nth(index).bounding_box()
-        assert box is not None
+    # 每個字都看得到、框高小於 30 px。在頁面裡一次量完：逐個量時中途那張圖重畫（例如分區結果晚到），
+    # 量到一半的字被整批換掉，bounding_box 回 None（#1699 雲端 #1731 偶發紅）。「看得到」照 Playwright 的定義：
+    # 框寬高都大於 0、而且不是 visibility:hidden。
+    boxes = cast(list[dict[str, float | bool]], page.locator(selector).evaluate_all("""nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return {visible: box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden', height: box.height};
+    })"""))
+    for box in boxes:
+        assert box["visible"], box
         assert box["height"] < 30
+
+
+# 頁面裡每支 /api/… 送出幾筆、還有幾筆沒回來（開頁前裝上，包 window.fetch，只數不改）。
+COUNT_FETCHES = """(() => {
+  window.__sent = {}; window.__pending = {};
+  const orig = window.fetch;
+  window.fetch = (...args) => {
+    const key = new URL(String(args[0] instanceof Request ? args[0].url : args[0]), location.href).pathname;
+    window.__sent[key] = (window.__sent[key] || 0) + 1;
+    window.__pending[key] = (window.__pending[key] || 0) + 1;
+    return orig(...args).finally(() => { window.__pending[key] -= 1; });
+  };
+})();"""
+
+
+def _count_fetches(page: Page) -> None:
+    page.add_init_script(COUNT_FETCHES)
+
+
+def _wait_final_plan_draw(page: Page) -> None:
+    """結果到了之後頁面還會去讀分區結果（/api/results/<id>/zones），回來時平面圖整張重畫一次（時間軸實測：
+    點看得到 1455 ms、分區結果回覆 1602 ms、重畫 1605 ms）。等那一筆送出也回來了、再過兩格畫面，才是最後那一張。"""
+    page.wait_for_function("""path => (window.__sent?.[path] || 0) >= 1 && !window.__pending[path]""",
+                           arg=f"/api/results/{RUN_ID}/zones")
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
 def _tallest_text(page: Page) -> float:
@@ -158,6 +189,7 @@ def test_a_late_result_still_draws_the_remembered_plan(
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script("localStorage.setItem('aosr-result-view', 'plan')")
+        _count_fetches(page)
         page.route(f"**/api/results/{RUN_ID}", hold)
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
@@ -170,6 +202,7 @@ def test_a_late_result_still_draws_the_remembered_plan(
             expect(page.locator("#result-view-plan g[data-keys]").first).to_be_visible(timeout=60_000)
             assert page.locator("#result-view-plan g[data-keys]").count() >= 1
             expect(page.locator('#room-views [data-view="plan"]')).to_have_attribute("aria-pressed", "true")
+            _wait_final_plan_draw(page)
             _assert_text_fits(page, "#result-view-plan text")
             assert errors == []
         finally:
