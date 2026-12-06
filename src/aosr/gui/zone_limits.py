@@ -719,6 +719,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     caps: dict[str, dict[str, dict[str, object]]] = {}
     checked: dict[str, list[Problem]] = {}
     catalog = _ZoneCatalog(depth_targets, design.original_scheme_id if design else None, top)
+    areas = draft_zone_areas(document)
 
     for wall in WALLS:
         entries = cast(list[Mapping[str, object]], by_wall.get(wall) if isinstance(by_wall, dict) else None) or [{"area": "whole_wall"}]
@@ -730,7 +731,8 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
         _place_problems(room, wall, entries, found, walls)
         for entry in entries:
             key = _key(entry) if isinstance(entry, Mapping) else None
-            if key is None:
+            # 整塊在房間殼外的區（面積 0）不判深度、候選與可信範圍，不擋開跑（逐塊審主線第五步 Astra 5b 5-09）。
+            if key is None or areas.get(wall, {}).get(key, 1.0) <= 0.0:
                 continue
             setting = design.zones.get(wall, {}).get(key) if design else None
             mode = setting.mode if setting else DEFAULT_MODE
