@@ -353,33 +353,42 @@ async function loadSchemes() {
   const pick = byId("scheme-pick");
   pick.replaceChildren();
   if (!reply.ok) { say("scheme-message", reply.body.error, true); return; }
-  // 正在算的那一份加字（#1735 第 5 條）：value 不動。
-  const running = await window.aosrRunning?.();
-  for (const name of reply.body.schemes) {
-    const text = running && running.scheme === name ? `${name}　· 正在${running.doing}` : name;
-    pick.append(el("option", {value: name, text}));
-  }
+  for (const name of reply.body.schemes) pick.append(el("option", {value: name, text: name}));
+  // 正在算的那一份加字（#1735 第 5 條）：value 不動；問到了才補字，讀方案不等它（審查 #1735 第 8 條）。
+  window.aosrRunning?.().then((running) => {
+    for (const option of pick.options) {
+      option.textContent = running && running.scheme === option.value ? `${option.value}　· 正在${running.doing}` : option.value;
+    }
+  });
   if (!reply.body.schemes.length) say("scheme-message", "還沒有存過的方案：先到方案輸入頁存一份");
   if (schemeId && reply.body.schemes.includes(schemeId)) { pick.value = schemeId; await loadScheme(); }
   else {  // 網址沒帶方案或那一份不在：頂列的框先開著讓人選一份；左邊不放空白（#1735 第 3 條）
     window.openSearchSource?.();
-    await showEmpty(reply.body.schemes, running);
+    showEmpty(reply.body.schemes);
   }
 }
 
 // 沒讀到方案：左邊藏平面圖與執行紀錄，改放「還沒打開方案。」與三顆按鈕（#1735 第 3 條）。
-async function showEmpty(schemes, running = null) {
-  document.body.dataset.ssEmpty = "1";
+// 網址指名了某一跑（舊的 /search-start?job=… 連結）：執行紀錄照舊露出來，只藏平面圖（審查 #1735 第 6 條）。
+function showEmpty(schemes) {
+  document.body.dataset.ssEmpty = new URLSearchParams(location.search).get("job") ? "job" : "1";
   const row = byId("ss-empty-buttons");
   row.replaceChildren();
-  const now = running ?? await window.aosrRunning?.();
-  if (now && now.stage === "02") row.append(el("a", {class: "ss-running", href: now.href, text: `打開正在算的 ${now.scheme} ▸`}));
   const last = window.lastSchemeName?.();
   if (last && schemes.includes(last)) {
     row.append(el("a", {href: `/search-start?scheme=${encodeURIComponent(last)}`, text: `打開上次的 ${last} ▸`}));
   }
-  row.append(el("button", {type: "button", text: "選一份方案 ▾", on: {click: () => window.openSearchSource?.()}}));
+  // 按了不准被整頁「點外面就收起來」那一下接著收掉（search_source.js，審查 #1735 第 5 條）。
+  row.append(el("button", {type: "button", text: "選一份方案 ▾", on: {click: (event) => {
+    event.stopPropagation();
+    window.openSearchSource?.();
+  }}}));
   byId("ss-empty").hidden = false;
+  // 正在搜擺位的那一份：問到了才補在最前面，不等它（審查 #1735 第 8 條）。
+  window.aosrRunning?.().then((now) => {
+    if (!now || now.stage !== "02" || !document.body.dataset.ssEmpty || row.querySelector(".ss-running")) return;
+    row.prepend(el("a", {class: "ss-running", href: now.href, text: `打開正在算的 ${now.scheme} ▸`}));
+  });
 }
 
 function hideEmpty() {
@@ -511,13 +520,14 @@ async function readScheme(wanted, mine) {
   window.drawSearchSource?.();
   window.loadSearchCloud?.();
   window.followPlacementSearch?.();
-  // 這一份正在別一步算（搜房型或挑材料）：講明並給一條連過去（#1735 第 5 條）。
-  const running = await window.aosrRunning?.();
-  if (running && running.scheme === schemeId && running.stage !== "02") {
+  // 這一份正在別一步算（搜房型或挑材料）：講明並給一條連過去（#1735 第 5 條）；不等它（審查 #1735 第 8 條）。
+  const asked = schemeId;
+  window.aosrRunning?.().then((running) => {
+    if (!running || running.scheme !== asked || schemeId !== asked || running.stage === "02") return;
     const node = byId("scheme-message");
     node.classList.remove("notice");
     node.replaceChildren(`這份方案正在${running.doing}：`, el("a", {href: running.href, text: "去看 ▸"}));
-  }
+  });
 }
 window.reloadSearchScheme = () => loadScheme();
 
@@ -1203,11 +1213,13 @@ function drawList() {
   for (const job of knownJobs) {
     const row = el("tr", {class: job.job_id === selectedJob ? "selected" : null}, el("td", {text: when(job.created_at)}),
       el("td", {text: job.scheme_id}), el("td", {text: job.stage_one ? "第一階段" : "第二階段"}), el("td", {text: job.state_text}),
-      el("td", {}, el("button", {type: "button", class: "quiet", text: "到這一跑 ▸", on: {click: () => {
+      el("td", {}, el("button", {type: "button", class: "quiet", text: "到這一跑 ▸", on: {click: async () => {
         // 換頁過去（#1735 第 6 條）：第一階段回 01，第二階段到 02 這一跑（網址的 job 會打開執行紀錄那一段）。
+        // 右欄排隊的存檔先等它做完，存不成就留在這一頁（審查 #1735 第 3 條）。
         const name = encodeURIComponent(job.scheme_id);
-        location.assign(job.stage_one ? `/?scheme=${name}`
+        const went = await window.aosrGo(job.stage_one ? `/?scheme=${name}`
           : `/search-start?scheme=${name}&job=${encodeURIComponent(job.job_id)}`);
+        if (!went) say("job-message", "右欄有改動沒存成，先處理再換頁", true);
       }}})));
     table.append(row);
   }
@@ -1278,10 +1290,11 @@ async function refresh() {
     if (!selectedJob && knownJobs.length && RUNNING.has(knownJobs[0].state)) selectedJob = knownJobs[0].job_id;
     // 頁底那一場做完就不再自己輪詢；別的分頁對同一份方案開了新的一場，整頁輪詢看得到，要叫頁底換過去，
     // 不然「用第 N 組」還是舊場的座標（逐塊審主線第一步 #8）。
-    const newest = knownJobs.filter((item) => item.scheme_id === schemeId && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0];
+    const newest = window.placementNewest(knownJobs, schemeId);
     // 頁底那一場不在清單上了（方案封存後建了同名的新方案）也要換：不然頁底還能把封存前那一場寫進新方案。
-    if (facts && (newest?.job_id ?? null) !== (window.placementJobId?.() ?? null)) window.followPlacementSearch?.();
+    // 同一場被「接續」又算起來（job id 沒變）也要叫頁底重追：不然頁底停在中斷、右欄也不鎖（審查 #1735 第 4 條）。
+    const resumed = Boolean(newest && RUNNING.has(newest.state) && !window.placementRunning?.());
+    if (facts && ((newest?.job_id ?? null) !== (window.placementJobId?.() ?? null) || resumed)) window.followPlacementSearch?.();
     drawList();
     drawJob();
     drawBusy();
@@ -1329,7 +1342,12 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("job-resume").addEventListener("click", () => act("resume"));
   byId("job-select").addEventListener("click", () => act("select"));
   if (selectedJob) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
-  new MutationObserver(applyLock).observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});
+  // 鎖著的時候右欄重畫（例：喇叭類型按鈕晚一點回來又被放開）也要再鎖回去：盯著三塊裡的節點與停用狀態（審查 #1735 第 2 條）。
+  const lockWatch = new MutationObserver(applyLock);
+  lockWatch.observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});
+  for (const id of [...LOCK_BLOCKS, "add-keep-out"]) {
+    lockWatch.observe(byId(id), {subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"]});
+  }
   applyLock();
   loadSchemes();
   refresh();

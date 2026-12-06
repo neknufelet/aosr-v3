@@ -177,3 +177,60 @@ def test_the_results_drawer_says_the_scheme_is_still_running(browser: Browser, t
         page.goto(f"{base}/?step=04&scheme={NAME}")
         expect(page.locator("#results-running")).to_be_hidden()
         assert watched.page_errors == []
+
+
+def test_review_fixes_on_the_02_page(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1735 第 2、4、5、9 條：鎖著時被放開的欄位會再鎖回去；同一場「接續」後頁底重追、右欄鎖上；
+    「選一份方案 ▾」按了選單留著；同一跑還在算時頂列那一顆不重建、鍵盤焦點留著。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        replies: dict[str, object] = {"/api/search-jobs": _listing(_job("stopped")), "/api/gradient/jobs": _listing(),
+                                      f"/api/search-jobs/{JOB}/placements": {"trials": [], "rows": []}}
+        _answer(page, base, replies)
+        page.goto(f"{base}/search-start?scheme={NAME}")
+        expect(page.locator("#now-front")).to_be_enabled()
+        replies["/api/search-jobs"] = _listing(_job(), busy=JOB)  # 同一場被接續：job id 沒變
+        page.clock.run_for(5100)
+        page.clock.run_for(5100)
+        expect(page.locator("#ss-locked")).to_be_visible()
+        expect(page.locator("#now-front")).to_be_disabled()
+        page.evaluate("document.getElementById('now-front').disabled = false")  # 右欄重畫把它放開
+        expect(page.locator("#now-front")).to_be_disabled()
+        top = page.locator("#top-running")
+        top.focus()
+        page.clock.run_for(5100)
+        expect(top).to_be_focused()
+        page.goto(f"{base}/search-start")
+        expect(page.locator("#ss-empty")).to_be_visible()
+        page.locator("#ss-empty p").first.click()  # 點外面：頂列自動打開的選單收起來
+        expect(page.locator("#source-menu")).to_be_hidden()
+        page.locator("#ss-empty button").click()
+        expect(page.locator("#source-menu")).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_review_fixes_on_links_and_slow_lists(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1735 第 1、3、7、8 條：指名方案的連結帶 data-keep-scheme；右欄存不成時「到這一跑 ▸」留在這一頁；
+    頁面自己讀到的方案先於上次打開的那一份；工作清單一直不回，02 照樣讀得進方案。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        replies: dict[str, object] = {"/api/search-jobs": _listing(_job("done")), "/api/gradient/jobs": _listing()}
+        _answer(page, base, replies)
+        page.goto(f"{base}/search-start?scheme={OTHER}")
+        page.evaluate("window.pendingSaves = () => Promise.resolve(false)")
+        page.evaluate("document.getElementById('run-log').open = true")
+        page.locator("#job-list button").click()
+        expect(page.locator("#job-message")).to_have_text("右欄有改動沒存成，先處理再換頁")
+        assert f"scheme={OTHER}" in page.url
+        replies.update(_running())
+        page.goto(f"{base}/?scheme={OTHER}")
+        expect(page.locator("#top-running")).to_have_attribute("data-keep-scheme", "1")
+        page.goto(f"{base}/searches")
+        page.evaluate(f"document.body.dataset.scheme = {json.dumps(NAME)}")
+        page.locator(".app-steps a").nth(1).click()
+        page.wait_for_url(f"{base}/search-start?scheme={NAME}")
+        page.unroute(f"{base}/api/gradient/jobs")
+        page.route(f"{base}/api/gradient/jobs", lambda route: None)  # 一直不回
+        page.goto(f"{base}/search-start?scheme={OTHER}")
+        expect(page.locator("#now-front")).to_be_visible(timeout=3000)
+        assert watched.page_errors == []

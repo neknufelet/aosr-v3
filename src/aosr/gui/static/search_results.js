@@ -319,6 +319,15 @@ async function stop() {
   follow();
 }
 
+// 頁底追哪一場：這一份方案的擺位搜尋裡正在算的那一場優先（接續了較舊的一場也追得到，審查 #1735 第 4 條），沒有就最新的一場。
+// 02 整頁輪詢（search_start.js 的 refresh）用同一支判斷要不要叫頁底換。
+function newestOf(jobs, name) {
+  const mine = (jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
+    .sort((a, b) => b.created_at - a.created_at);
+  return mine.find((item) => RUNNING.has(item.state)) || mine[0] || null;
+}
+window.placementNewest = newestOf;
+
 async function follow() {
   clearTimeout(timer);
   timer = null;
@@ -329,8 +338,7 @@ async function follow() {
   const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
     const listing = await getJson("/api/search-jobs");
-    const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0] || null;
+    const mine = newestOf(listing.jobs, name);
     if (pageScheme() !== name || turn !== follows) return;
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。

@@ -184,7 +184,7 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
   background:var(--ctl);color:var(--ink);font-size:13px;text-decoration:none;cursor:pointer}
 #ss-empty a.ss-running{border-color:var(--acc)}
 body[data-ss-empty] #ss-plan,body[data-ss-empty] #room-3d,body[data-ss-empty] .ss-views,body[data-ss-empty] #ss-size,
-body[data-ss-empty] #run-log{display:none}
+body[data-ss-empty="1"] #run-log{display:none}
 /* #1735 第 4 條：這一頁這一份正在搜擺位時右欄三塊最上面那一行（白框細線、橘字）。 */
 .ss-locked{margin:0 0 12px;padding:8px 12px;border:1.5px solid var(--ctl-line);font-size:13px;color:var(--ink)}
 .ss-locked b{color:var(--acc);font-weight:600}

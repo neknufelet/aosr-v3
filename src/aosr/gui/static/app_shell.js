@@ -134,7 +134,8 @@ window.durationWords = (seconds) => {
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;
     if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03／04 不換頁（input_steps.js）
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
-    const named = opened || new URLSearchParams(location.search).get("scheme");
+    // 頁面自己讀到的方案（結果頁讀完結果才知道是哪一份，寫在 body 的 data-scheme）先於上次打開的那一份（審查 #1735 第 7 條）。
+    const named = opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || null;
     const name = named || lastScheme();  // 頁面跟網址都不知道方案：退回上次打開的那一份
     if (!name) return;
     if (named) rememberScheme(named);
@@ -145,10 +146,10 @@ window.durationWords = (seconds) => {
   // ---- 正在算的那一跑（#1735 第 1 條）：每一頁頂列一顆「正在算 …　回去看 ▸」；別的腳本共用 window.aosrRunning() ----
   const RUNNING_SEARCH = new Set(["starting", "searching", "finishing", "stopping"]);
   const RUNNING_GRADIENT = new Set(["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"]);
-  const RUNNING_POLL_MS = 5000;
+  const RUNNING_POLL_MS = 5000, RUNNING_ASK_MS = 4000;
   async function ask(path) {
-    try {
-      const reply = await fetch(path, {cache: "no-store"});
+    try {  // 問太久就當問不到：等它的頁（02 讀方案、下拉加字）不准被它卡住（審查 #1735 第 8 條）
+      const reply = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(RUNNING_ASK_MS)});
       return reply.ok ? await reply.json() : null;
     } catch { return null; }  // 問不到就不畫、不報錯
   }
@@ -182,6 +183,26 @@ window.durationWords = (seconds) => {
     return pending;
   }
   window.aosrRunning = newest;
+  // 跳去正在算的那一跑之前先等這一頁排隊的存檔（02 的天雲，search_cloud.js 的 pendingSaves）做完；存不成回假、留在這一頁
+  // （審查 #1735 第 3 條，跟頂列「開新房間」同一條路）。
+  window.aosrGo = async (href) => {
+    const waiting = window.pendingSaves?.();
+    if (waiting && !await waiting) return false;
+    location.assign(href);
+    return true;
+  };
+  function goLink(href, text) {
+    const link = Object.assign(document.createElement("a"), {href, textContent: text});
+    // 指名哪一份方案的連結：01 離頁那一問不准把網址的方案換成現在開著的那一份（home.js，審查 #1735 第 1 條）。
+    link.dataset.keepScheme = "1";
+    link.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !window.pendingSaves?.()) return;
+      event.preventDefault();
+      window.aosrGo(link.href);
+    });
+    return link;
+  }
+  window.aosrGoLink = goLink;
   function pageScheme() {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     return opened || new URLSearchParams(location.search).get("scheme") || null;
@@ -189,12 +210,17 @@ window.durationWords = (seconds) => {
   function drawRunning(info) {
     const top = document.querySelector(".app-top");
     if (top) {
-      top.querySelector("#top-running")?.remove();
+      const text = info ? `正在算 ${info.scheme} · ${info.label}　回去看 ▸` : "";
+      const old = top.querySelector("#top-running");
+      // 同一跑還在算：只換滑過的字，不重建連結（重建會讓用鍵盤停在上面的人失去焦點，審查 #1735 第 9 條）。
+      if (old && info && old.textContent === text && old.getAttribute("href") === info.href) {
+        old.title = info.state_text || "";
+      } else {
+      old?.remove();
       for (const dot of top.querySelectorAll(".top-running-dot")) dot.remove();
       if (info) {
         const steps = top.querySelector(".app-steps");
-        const link = Object.assign(document.createElement("a"), {id: "top-running", className: "top-running", href: info.href,
-          textContent: `正在算 ${info.scheme} · ${info.label}　回去看 ▸`});
+        const link = Object.assign(goLink(info.href, text), {id: "top-running", className: "top-running"});
         if (info.state_text) link.title = info.state_text;
         steps.after(link);
         const cell = [...steps.querySelectorAll("a")].find((node) => node.querySelector("b")?.textContent === info.stage);
@@ -205,14 +231,16 @@ window.durationWords = (seconds) => {
           cell.append(dot);
         }
       }
+      }
     }
     const box = document.getElementById("results-running");  // 04 結果：這一份方案還在算（#1735 第 6 條）
     if (box) {
       const here = pageScheme();
       const mine = Boolean(info && here && info.scheme === here);
       box.hidden = !mine;
-      if (mine) box.replaceChildren(`這份方案還在算：${info.doing}中，算完才有結果列在這裡　`,
-        Object.assign(document.createElement("a"), {href: info.href, textContent: "回去看 ▸"}));
+      const words = mine ? `這份方案還在算：${info.doing}中，算完才有結果列在這裡　` : "";
+      const same = mine && box.firstChild?.textContent === words && box.querySelector("a")?.getAttribute("href") === info.href;
+      if (mine && !same) box.replaceChildren(words, goLink(info.href, "回去看 ▸"));
     }
   }
   async function watchRunning() { drawRunning(await newest()); }

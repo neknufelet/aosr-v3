@@ -546,8 +546,8 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
     cut = cast(str, jobs.start(NAME, _body())["job_id"])
     _folder(jobs, cut)
     launcher.active.clear()
-    # #1735 第 3 條：沒讀到方案時執行紀錄收起來，這一題要看那一跑的按鈕，所以開頁就帶方案。
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}&job={done}", fake_clock=True) as watched:
+    # 舊的單跑連結（只帶 job、不帶方案）照舊露出執行紀錄那一跑（審查 #1735 第 6 條）。
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?job={done}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("做完了")
         expect(on_tab(page, "#job-select")).to_be_visible()
