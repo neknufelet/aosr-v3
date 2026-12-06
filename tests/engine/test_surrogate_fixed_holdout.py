@@ -68,6 +68,46 @@ def test_the_exclusion_compares_what_the_solver_sees() -> None:
             assert same_configuration(impedances, held)
 
 
+def test_a_candidate_allowed_on_every_face_still_gets_trained(tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓固定候選准用全部面片時排到完全建不了模：兩組固定材料初始訓練都是「六面全放它」，都等於核對配置、都被剔掉，
+    隨機組又不抽固定材料，寫訓練說明時必報「訓練材料一片都沒放過固定材料」。要有一組放過候選、又跟任何一組核對配置都不同的
+    訓練組（核對配置照產品算：一起換那一組，加每一片單獨換的那幾組）。"""
+    with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
+        table = run.presets_table()
+        candidate, = fixed_candidates((TARGET,), table, ())
+        target = FixedTarget(TARGET, candidate.material, tuple(sorted(wall.wall_name() for wall in Wall.all())))
+        air, ranges = construction_environment(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
+        sets = TrainingSets(KEPT, SEARCH, SAMPLING, air=air, ranges=ranges, frequencies_hz=AXIS, fixed=(target,))
+        every = {name: (TARGET,) for name in sets.names}
+        start = tuple(None for _ in Wall.all())
+        configurations = candidate_configurations(run.designs_for(start, SEARCH, kept=KEPT), every,
+                                                  (*table, candidate), AXIS, density_kg_m3=DENSITY,
+                                                  sound_speed_m_s=SPEED)
+        scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search_octave_24", density_kg_m3=DENSITY,
+                                                       sound_speed_m_s=SPEED))
+        operators = SimpleNamespace(density_kg_m3=DENSITY, sound_speed_m_s=SPEED)
+        monkeypatch.setattr(build, "_configurations", lambda *_: (configurations, sets.names, every))
+        monkeypatch.setattr("aosr.reporting.fem_reduced_scheme.export_operators", lambda *_, **__: operators)
+        monkeypatch.setattr("aosr.config.frequency_axis.low_frequency_axis_frequencies", lambda _: (AXIS,))
+        monkeypatch.setattr("aosr.config.capabilities.load_capabilities", lambda _: None)
+        monkeypatch.setattr(run, "scene_wall_materials", lambda *_, **__: dict(KEPT))
+        job = build._Run(tmp_path / "work", tmp_path / "work" / "stage", tmp_path / "slot", None, cast(Scheme, scheme),
+                         SAMPLING, cast(ReducedModelSettings, None), with_user_materials(SEARCH, run.presets_table(), ()),
+                         (target,), 1, None, cast(build._Progress, None))
+        prepared = None
+        refused = None
+        try:
+            prepared = build._prepare(job, tmp_path / "capabilities.toml")
+        except ValueError as error:
+            refused = str(error)
+        assert refused is None, refused
+        assert prepared is not None
+        assert any(face.kind == "fixed" for item in prepared.training_sets for face in item.faces)
+        assert not any(_same_rows(impedances, held) for impedances in prepared.training
+                       for held in configurations.values())
+
+
 def test_original_walls_are_kept_even_when_the_held_check_equals_them(tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """抓剔留出那一組時把原牆核對依據一起刪掉：六面原牆都是阻抗 4000、地板的固定候選也是阻抗 4000、其他面從原牆起跑，
