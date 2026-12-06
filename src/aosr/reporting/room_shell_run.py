@@ -47,7 +47,7 @@ MESH_RANDOM_SEED = 1
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
 # 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
 GENERAL_REFUSAL = "低頻這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
-# 解方程的 PARDISO 吃 32 位元索引（同 physics/fem_shell.py 的 _Pattern 那一關；那支在物理身分閉包裡，不在那裡加專用類別，
+# 解方程的 PARDISO 吃 32 位元索引（同 src/aosr/physics/fem_shell.py 的 _Pattern 那一關；那支在物理身分閉包裡，不在那裡加專用類別，
 # 這裡先用同一個上限自己量，量到就講白話，不比對它丟的英文字句）。網頁上沒有可以調粗網格的設定，改法只能是簡化模型。
 _PARDISO_INDEX_LIMIT = np.iinfo(np.int32).max
 TOO_BIG_REFUSAL = ("這個房間對低頻計算太大了（網格照房間大小與造型細節切，這一頁沒有可以調粗的設定）；"
@@ -56,7 +56,7 @@ TOO_BIG_REFUSAL = ("這個房間對低頻計算太大了（網格照房間大小
 
 class RoomShellRefused(ValueError):
     """這一跑不算的原因，是寫給人看、使用者照著改得了的那一句白話：:func:`main` 照原樣印到錯誤輸出（網頁把它最後幾行
-    原樣顯示，gui/room_model.py 的 job）。其餘的錯一律換成 :data:`GENERAL_REFUSAL`，不靠比對字句分。"""
+    原樣顯示，src/aosr/gui/room_model.py 的 job）。其餘的錯一律換成 :data:`GENERAL_REFUSAL`，不靠比對字句分。"""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -206,19 +206,19 @@ def main(argv: list[str] | None = None) -> int:
             result["fem_device"] = runtime.fem_compute().device
     except (RoomShellRefused, RhinoRoomError, DaeRoomError) as exc:
         # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、聲壓不是有限數、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的
-        # 最後幾行原樣顯示（gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
+        # 最後幾行原樣顯示（src/aosr/gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
         # （逐塊審主線第五步 R2-03、R2-04 協調方追加）。這是命令列給人看的輸出那一層。
         _keep_trace(args.out)
-        print(exc, file=sys.stderr)
+        sys.stderr.write(f"{exc}\n")
         return 1
     except MemoryError:
         _keep_trace(args.out)
-        print(MEMORY_REFUSAL, file=sys.stderr)
+        sys.stderr.write(f"{MEMORY_REFUSAL}\n")
         return 1
     except Exception:
         # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話；原文寫進追蹤記錄檔。
         _keep_trace(args.out)
-        print(GENERAL_REFUSAL, file=sys.stderr)
+        sys.stderr.write(f"{GENERAL_REFUSAL}\n")
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
