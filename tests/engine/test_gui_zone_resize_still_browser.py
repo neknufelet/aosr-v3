@@ -98,6 +98,35 @@ def test_dragging_straight_down_keeps_an_off_grid_width(tmp_path: Path, browser:
         assert after["z1"]["v_m"] == pytest.approx([bottom, top - 0.3]), after
 
 
+def test_dragging_down_with_a_small_sideways_drift_keeps_an_off_grid_width(tmp_path: Path, browser: Browser) -> None:
+    """真人用滑鼠往下拉，水平一定會飄一兩個像素：右緣 1.37 不在格線上，往左飄 1 公分（1.36）還在 1.35 那一格（1.325～1.375），
+    不算使用者要改右緣。修前（737a6a6f0）拿 1e-6 公尺當「有沒有動」的判準，飄 1 公分就被當成右緣也動了、右緣被吸到 1.35。"""
+    with _room(tmp_path, browser, (FIRST, SECOND)) as page:
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        in_step(page, "#elevation-width").fill("0.82")
+        _cut_by(page, "press:Enter")
+        _settled(page)
+        before = _drawn(page)
+        assert before["z1"]["u_m"] == pytest.approx([0.55, 1.37]), before
+        bottom, top = cast(list[float], before["z1"]["v_m"])
+        frame = page.locator("#elevation-frame").bounding_box()
+        handle = page.locator(".mirror-resize").bounding_box()
+        assert frame is not None and handle is not None
+        centre = (handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+        lower = 0.3 / H * frame["height"]  # 往下 30 公分（畫面座標：上緣原值 − 0.3）
+        drift = 0.01 / W * frame["width"]  # 往左飄 1 公分：1.37 → 1.36，還在 1.35 那一格，不跨格
+        page.mouse.move(*centre)
+        page.mouse.down()
+        page.mouse.move(centre[0] - drift, centre[1] + lower, steps=6)
+        with page.expect_response("**/api/zone-cut") as response:
+            page.mouse.up()
+        assert response.value.ok, response.value.text()
+        _settled(page)
+        after = _drawn(page)
+        assert after["z1"]["u_m"] == pytest.approx([0.55, 1.37]), after
+        assert after["z1"]["v_m"] == pytest.approx([bottom, top - 0.3]), after
+
+
 def test_dragging_straight_right_keeps_an_off_grid_height(tmp_path: Path, browser: Browser) -> None:
     """同一條反過來：上緣 2.37 不在 5 公分格上，只往右拉時垂直座標先被吸成 2.35、跟原值差 2 公分，
     修前被當成「上緣也動了」，高度跟著被改。往右 30 公分：右緣 1.35 → 1.65（落在格線上）。
