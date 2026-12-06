@@ -39,8 +39,9 @@ def _search_design() -> DesignSettings:
 
 
 def _constant_impedance_document() -> dict[str, object]:
-    from tests.engine._surface_zone_cases import NEW, room109_document
-    document = room109_document()
+    from tests.engine._surface_zone_cases import NEW, zone_document
+    # 地板放一份多層構造：六面都是固定阻抗時方案會存成六個數字、沒有分區，背後就換不了。
+    document = zone_document(mixed=True) | {"scheme_id": "room109"}
     zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
     zones["x0"] = [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 3499.0}}]
     return document

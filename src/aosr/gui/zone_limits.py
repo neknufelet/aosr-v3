@@ -193,15 +193,21 @@ def backing_too_deep(total_m: float, backing_m: float) -> bool:
     return minus_backing(total_m, backing_m) <= EDGE_MERGE_TOL
 
 
+def backing_depth_unknown(material: object) -> bool:
+    """背後那一筆看不出多深：薄板沒填板厚、型錄表面（只有吸音數字），或固定阻抗（只有阻抗、沒有厚度；逐塊審主線第五步
+    Astra 5b 5-07：修前當 0，整個上限都留給前面那幾層）。"""
+    return material_boards_unmeasured(material) or catalog_stand_in(material) or isinstance(material, ConstantImpedance)
+
+
 def front_cap(design: DesignSettings | None, wall: str, zone: str, material: object) -> DepthCap | None:
     """搜尋那幾層實際能用的上限：「最深」從原牆往房間量、含背後換上去的那一筆，所以扣掉它（#1330）；
     最深比背後那一筆還淺時回 None：前面那幾層不必再判，那一區由 :func:`backing_problems` 那一條紅字擋、只講那一句。
     沒換背後就是 :func:`depth_cap`。"""
     cap = depth_cap(design, wall, zone)
     backing = backing_depth_m(design, wall, zone, material)
-    if cap is not None and backing is not None and (material_boards_unmeasured(material) or catalog_stand_in(material)):
-        # 背後那一筆有薄板沒填板厚、或是型錄表面（不知道施工多厚）：前面還剩多深算不出來，由 backing_problems 那一條紅字擋
-        # （#1118 r1-1；逐塊審主線第二步高 2-05）
+    if cap is not None and backing is not None and backing_depth_unknown(material):
+        # 背後那一筆有薄板沒填板厚、是型錄表面或只有阻抗（不知道施工多厚）：前面還剩多深算不出來，由 backing_problems
+        # 那一條紅字擋（#1118 r1-1；逐塊審主線第二步高 2-05；第五步 Astra 5b 5-07）
         return None
     if cap is None or backing is None or backing <= 0:
         return cap
@@ -235,6 +241,11 @@ def backing_problems(design: DesignSettings | None, wall: str, zone: str, materi
         # 型錄表面只有吸音數字、底構造是補值用的 1 mm 空氣：照 1 mm 扣，前面多放了板材的深度（逐塊審主線第二步高 2-05）。
         found.append(Problem(code="depth_unknown", level="red",
                              text=f"背後的「{name}」是型錄表面，只有吸音數字、不知道施工多厚，算不出前面還放得下多少（上限 {cap.words()}）。"
+                                  "背後換成有分層的材料，或換回原牆"))
+    elif cap is not None and isinstance(material, ConstantImpedance):
+        # 固定阻抗只有阻抗、沒有厚度：修前當 0 扣，整個上限都留給前面那幾層（逐塊審主線第五步 Astra 5b 5-07）。
+        found.append(Problem(code="depth_unknown", level="red",
+                             text=f"背後的「{name}」只有阻抗、沒有厚度，算不出前面還放得下多少（上限 {cap.words()}）。"
                                   "背後換成有分層的材料，或換回原牆"))
     fixed = fixed_in_front()
     if fixed:

@@ -69,7 +69,7 @@ from aosr.gui.zone_limits import (
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
-from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
 from aosr.materials.search_library import PresetMaterial
 from aosr.physics.report_surfaces import RectangleZone
@@ -198,6 +198,9 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
                                   "請到材料設計補「板厚」")
             if behind is not None and catalog_stand_in(materials.get((wall, zone))):
                 raise PlanRefused(f"{wall} 分區 {zone} 背後那一筆是型錄表面，不知道施工多厚，算不出這一跑另填的最深前面還剩多少；"
+                                  "背後換成有分層的材料，或換回原牆")
+            if behind is not None and isinstance(materials.get((wall, zone)), ConstantImpedance):
+                raise PlanRefused(f"{wall} 分區 {zone} 背後那一筆只有阻抗、沒有厚度，算不出這一跑另填的最深前面還剩多少；"
                                   "背後換成有分層的材料，或換回原牆")
             if backing > 0 and backing_too_deep(depth, backing):
                 raise PlanRefused(f"{wall} 分區 {zone} 這一跑另填的最深 {depth:g} 公尺沒有比背後那一筆 {backing:g} 公尺深，前面放不了東西")
