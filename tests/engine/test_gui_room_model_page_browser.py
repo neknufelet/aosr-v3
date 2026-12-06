@@ -439,3 +439,32 @@ def test_a_carried_material_the_new_faces_cannot_take_is_named_not_claimed(brows
         assert page.locator("#layers select[data-layer='Floor_木地板']").input_value() == "-"
         expect(page.locator("#state")).to_contain_text("Floor_木地板")
         expect(page.locator("#state")).not_to_contain_text("帶過來")
+
+
+def test_an_empty_file_list_does_nothing(browser: Browser, tmp_path: Path) -> None:
+    """逐塊審主線第五步 Astra 5-18（銷帳題，主線已修，這一題守住）：選檔視窗按取消（選檔格發出空的 FileList）時
+    不出錯、不送請求；畫面上原來那一份、選好的材料與低頻、高音兩顆按鈕都照舊。"""
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _uploaded(page, base)
+        picked = _pick_other(page, "Wall_乳膠漆")
+        calls: list[str] = []
+
+        def refuse(route: Route) -> None:
+            calls.append(route.request.url)
+            _fulfill_json(route, {"error": "考卷故意：空的選檔不該送出請求"}, status=400)
+
+        page.route("**/api/room-models", refuse)
+        page.evaluate("""() => {
+            const input = document.getElementById("file");
+            input.files = new DataTransfer().files;  // 空的 FileList：選檔視窗按取消
+            input.dispatchEvent(new Event("change", {bubbles: true}));
+        }""")
+        page.wait_for_timeout(500)
+        assert not calls
+        expect(page.locator("#state")).not_to_contain_text("讀取中")  # 沒有檔案就該直接收手，不該開始讀
+        expect(page.locator("#state")).not_to_contain_text("沒讀成")
+        expect(page.locator("#model")).to_be_visible()
+        assert page.locator("#layers select[data-layer='Wall_乳膠漆']").input_value() == picked
+        expect(page.locator("#run")).to_be_enabled()
+        expect(page.locator("#run-high")).to_be_enabled()
