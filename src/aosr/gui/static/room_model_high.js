@@ -251,13 +251,17 @@
     if (had) $("high-state").textContent = "材料改了，按「算高音」重算";
   });
   $("run-high").addEventListener("click", async () => {
-    const forModel = $("model").dataset.id, materials = Object.create(null), mine = ++generation;
-    document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
+    const forModel = $("model").dataset.id, materials = Object.create(null), versions = Object.create(null), mine = ++generation;
+    document.querySelectorAll("#layers select").forEach((select) => {
+      materials[select.dataset.layer] = select.value;
+      const version = select.selectedOptions[0]?.dataset.version;  // 頁面當初看到的材料版本（Astra 5-05）
+      if (version) versions[select.dataset.layer] = version;
+    });
     $("run-high").disabled = true;
     $("high").hidden = false; $("high-body").hidden = true;
     asking = mine;
     try {
-      const job = await call(`/api/room-models/${forModel}/high-runs`, {materials});
+      const job = await call(`/api/room-models/${forModel}/high-runs`, {materials, versions});
       if (mine !== generation) return;
       $("high-state").textContent = job.display_text || "計算高音中";
       stop();

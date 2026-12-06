@@ -30,7 +30,7 @@ from aosr.config.room_shell_import import RoomShellImportSettings, load_room_she
 from aosr.geometry.room_files import looks_like_dae, read_room_file
 from aosr.geometry.room_shell import RoomShell, Solid, check_room_shell
 from aosr.gui.jobs import JobManager
-from aosr.gui.material_editor import user_library_path
+from aosr.gui.material_editor import entry_version, user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, full_library
 from aosr.reporting.room_shell_picture import PLAN_VIEW, SIDE_VIEW, cutaway_svg, layer_color
@@ -86,7 +86,10 @@ def _entry_faces(entry: LibraryEntry) -> list[str]:
 
 
 def _choice(entry: LibraryEntry) -> dict[str, object]:
-    return {"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group], "faces": _entry_faces(entry)}
+    """選單上的一筆材料：代號、名稱、分組、能用在哪種面，以及現在這一筆的版本（材料庫存檔用的同一支版本）。
+    頁面開算時把版本帶回來核：別的分頁改過同一筆就擋下來，不把沒看過的那一版封進快照（逐塊審主線第五步 Astra 5-05）。"""
+    return {"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group],
+            "faces": _entry_faces(entry), "version": entry_version(entry)}
 
 
 def _preview(room: RoomShell, names: list[str], view: tuple[float, float, float] | None = None) -> str:
@@ -306,6 +309,14 @@ class RoomModels:
         entries = {entry.id: entry for entry in self.library()}
         if any(not isinstance(value, str) or (value != HARD_KEY and value not in entries) for value in chosen.values()):
             raise ValueError("材料選項無效：每個圖層給一個材料代號（字串），或硬牆")
+        versions = document.get("versions") if isinstance(document, dict) else None
+        if isinstance(versions, dict):  # 頁面帶回它當初看到的版本；對不上就是別的分頁改過同一筆（逐塊審主線第五步 Astra 5-05）
+            stale = [(name, value) for name, value in chosen.items() if value != HARD_KEY
+                     and isinstance(versions.get(name), str) and versions[name] != entry_version(entries[value])]
+            if stale:
+                name, value = stale[0]
+                raise ValueError(f"圖層「{name}」選的「{entries[value].label}」（{value}）在另一個分頁改過了，"
+                                 "頁面看到的不是現在這一筆；請重新選一次再算")
         mounted = sorted({entries[value].label for value in chosen.values() if value != HARD_KEY and _needs_wall(entries[value])})
         if mounted:
             raise ValueError(f"「{'」「'.join(mounted)}」要貼在原牆上才成立；自訂房間的圖層還指定不了被貼的那面牆，"

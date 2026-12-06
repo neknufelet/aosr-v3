@@ -62,14 +62,17 @@
       select.dataset.layer = layer.name;
       const groups = new Map();
       usable(data, layer).forEach((choice) => {
-        if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
+        // 每一筆帶著頁面當初看到的版本；開算時送回去核，別的分頁改過同一筆就由伺服器擋下來（逐塊審主線第五步 Astra 5-05）。
+        const option = new Option(choice.label, choice.key);
+        if (choice.version) option.dataset.version = choice.version;
+        if (!choice.group) { select.add(option); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");
           group.label = choice.group;
           groups.set(choice.group, group);
           select.append(group);
         }
-        groups.get(choice.group).append(new Option(choice.label, choice.key));
+        groups.get(choice.group).append(option);
       });
       const kept = drafts.get(data.id)?.[layer.name];
       if (kept !== undefined && [...select.options].some((option) => option.value === kept)) select.value = kept;
@@ -233,14 +236,19 @@
 
   $("run").addEventListener("click", async () => {
     const materials = Object.create(null);  // 圖層名剛好叫 __proto__ 也照樣送
-    document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
+    const versions = Object.create(null);  // 頁面當初看到的材料版本（Astra 5-05）
+    document.querySelectorAll("#layers select").forEach((select) => {
+      materials[select.dataset.layer] = select.value;
+      const version = select.selectedOptions[0]?.dataset.version;
+      if (version) versions[select.dataset.layer] = version;
+    });
     $("run").disabled = true;
     $("result").hidden = true;  // 這一跑算的是現在這一組材料：上一組的曲線先拿掉，重算失敗也不留著（Astra 5-01）
     // 等回覆時換了房、改了材料（stopPolling 清掉記號）或又按了一次（換了記號），這一次的回覆成功失敗都不接
     // （逐塊審主線第五步 Astra 5-08②：修前起算失敗晚到，把已換上、沒過檢查那一份的低頻鈕解鎖，蓋掉「沒過檢查」）。
     const mine = starting = {};
     try {
-      const job = await call(`/api/room-models/${model.id}/runs`, {materials});
+      const job = await call(`/api/room-models/${model.id}/runs`, {materials, versions});
       if (starting !== mine) return;
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();

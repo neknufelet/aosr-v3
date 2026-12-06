@@ -160,7 +160,10 @@ def test_user_materials_join_the_dropdown_and_a_broken_user_file_leaves_the_buil
     template = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
     mine = template.model_copy(update={"id": "my_panel", "label": "我的吸音板"})
     user_library_path(tmp_path).write_text(dump_user_library((mine,)), encoding="utf-8")
-    assert {"key": "my_panel", "label": "我的吸音板", "group": GROUP_SHORT_WORDS["wall"], "faces": ["ceiling", "wall"]} in models.choices()
+    shown = next(choice for choice in models.choices() if choice["key"] == "my_panel")
+    assert isinstance(shown["version"], str) and shown["version"]  # 5c 5-05：選單每一筆材料帶版本（值從產品算版本的那一支來，不寫死）
+    assert {key: shown[key] for key in ("key", "label", "group", "faces")} == {
+        "key": "my_panel", "label": "我的吸音板", "group": GROUP_SHORT_WORDS["wall"], "faces": ["ceiling", "wall"]}
     user_library_path(tmp_path).write_text("{", encoding="utf-8")
     keys = [c["key"] for c in models.choices()]
     assert "my_panel" not in keys and len(keys) == len(builtin_entries()) + 1
