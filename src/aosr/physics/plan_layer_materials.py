@@ -46,12 +46,11 @@ class PlanLayerMaterials:
     def of(cls, frame: PlanFrame, layers: Sequence[str], corner_materials: CornerMaterials | None,
            zones: Mapping[str, Sequence[RectangleZone]] | None = None) -> PlanLayerMaterials:
         """``zones`` 是外框牆名對那一面的矩形分區（只放有矩形的那幾面）；子圖層照區代號取那一區。"""
-        given: dict[str, OwnMaterial] = {str(key): value for key, value in (corner_materials or {}).items()}
+        given: dict[str, OwnMaterial] = {str(name): value for name, value in (corner_materials or {}).items()}
         if not set(given) <= set(CORNERS):
             raise ValueError(f"斜牆材質只收四個角名，拿到 {sorted(set(given) - set(CORNERS))}")
-        missing = sorted(set(given) - set(layers))
-        if missing:
-            raise ValueError(f"這幾個角沒有切，不能給斜牆材質：{'、'.join(missing)}")
+        layer_set = set(layers)
+        given = {name: value for name, value in given.items() if name in layer_set}
         box = {layer: Wall.from_name(frame.box_wall(plan_wall_of(layer))) for layer in layers}
         cells = {wall: {cell.id: cell for cell in items} for wall, items in (zones or {}).items()}
         for layer in layers:

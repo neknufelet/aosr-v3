@@ -11,7 +11,12 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
-from aosr.physics.report_plan import plan_limits as plan_limits, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import (
+    effective_plan as effective_plan,
+    plan_limits as plan_limits,
+    plan_shortfall_text,
+    plan_zone_text,
+)
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, normalized_furniture,
 )
@@ -276,6 +281,11 @@ def pair_input_document(scheme: Scheme, source: Point, receiver: Point,
     # 平面（非長方形，#1403）跟著進報表文件：場景指紋分得出外框一樣、平面不同的兩間房，
     # 報表、路徑表、時間窗都從這一份讀房型；哪幾路收非長方形由 checked_inputs 在門口守。
     document = scheme.scene.model_dump(mode="json", exclude_none=True)
+    effective = effective_plan(scheme.scene.plan, scheme.scene.room_m)
+    if effective is None:
+        document.pop("plan", None)
+    else:
+        document["plan"] = effective.model_dump(mode="json")
     document["source_m"] = {"x": source.x, "y": source.y, "z": source.z}
     document["receiver_m"] = {"x": receiver.x, "y": receiver.y, "z": receiver.z}
     document["source_model"] = source_model

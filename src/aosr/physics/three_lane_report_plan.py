@@ -398,15 +398,17 @@ def solve_plan_reports(
                 raise ValueError(f"source_model.aim_m 與聲源 {name} 重合")
     if set(materials_by_wall) != set(Wall.all()):
         raise ValueError("materials_by_wall 必須恰好包含六面牆")
+    cut = {edge.wall for edge in room.plan.edges(room.limits)} & set(CORNERS)
+    active_corners = tuple(sorted((name, item) for name, item in (corner_materials or {}).items() if name in cut))
     prepared = _prepare_room(room, tuple((wall, materials_by_wall[wall]) for wall in Wall.all()),
-                             tuple(sorted((corner_materials or {}).items())), sound_speed_m_s,
+                             active_corners, sound_speed_m_s,
                              density_kg_m3, reflection_order_k, low_frequency_axis, furniture or None)
     box = room.frame.room
     lanes = furniture_report_inputs(furniture or None, (box.Lx, box.Ly, box.Lz), prepared.report_frequencies_hz,
                                     GEOMETRIC_BAND_FREQUENCIES_HZ, prepared.rho_c_pa_s_per_m, contact_rel=contact_rel)
     shared = _Shared(prepared, scattering_by_wall,
                      capability if capability is not None else plan_unchecked_capability(
-                         materials_by_wall, tuple(item.material for _, item in sorted((corner_materials or {}).items())),
+                         materials_by_wall, tuple(item.material for _, item in active_corners),
                          room),
                      source_model, lanes)
     if lanes is not None:

@@ -25,7 +25,7 @@ from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inp
 from aosr.physics.plan_report_paths import plan_path_table
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import build_path_table
-from aosr.physics.report_plan import RoomPlan
+from aosr.physics.report_plan import RoomPlan, effective_plan
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, rectangle_zone_at
 from aosr.physics.room_paths import image_source_paths
 from aosr.reporting.result import SchemeResult
@@ -307,7 +307,7 @@ def build_views(result: SchemeResult, inputs_by_pair: Mapping[tuple[str, str], R
     非長方形房間（#1450）：反射照房間殼算、多存一份地板輪廓；聲壓切面還照外框取點，這種房間不收（``field`` 要是 None）。
     """
     scheme = result.scheme
-    plan = scheme.scene.plan
+    plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
     if any(item.plan != plan for item in inputs_by_pair.values()):
         raise ValueError("逐對輸入的房間平面跟方案不同")
     if plan is not None and field is not None:
