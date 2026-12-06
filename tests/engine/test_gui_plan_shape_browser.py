@@ -701,6 +701,9 @@ def test_live_preview_clones_without_collect_and_drops_late_formal_preview(tmp_p
         _set_pair(page, "front-end", "0.6", "0.6")
         _set_pair(page, "front-side", "0.6", "0.6")
         page.wait_for_function("scheme.scene.plan?.front_left?.along_side_m === 0.6")
+        # 前面兩格改定之後每秒那一次自動存檔也會呼叫 collect()（正當的）：等它存完再開始數，只數暫時預覽
+        # （雲端慢機器上那一次自動存檔晚到、落在打字那一段，被算成暫時預覽：#1701 雲端 shard-e）。
+        page.wait_for_function("!formHasEdits() && !autosaving")
 
         # (a) 偷改 save-id 輸入格的值（不觸發 change）並監看 collect() 呼叫次數：暫時預覽不准呼叫 collect() 也不准改 scheme.scheme_id。
         page.evaluate("""() => {
@@ -742,7 +745,8 @@ def test_live_preview_clones_without_collect_and_drops_late_formal_preview(tmp_p
         ):
             sf.press_sequentially("0.9")
         # 前角沿前牆 0.6、側牆前端內縮 0.9 → 前牆起點在 x = 0, y = 0.9 + 0.6 = 1.5（未內縮是 0.6）。
-        assert any(abs(x) < 1e-3 and abs(y - 1.5) < 1e-3 for x, y in page.evaluate(_OUTLINE_METRES))
+        # 回覆到了之後還要畫：慢機器上等它畫好再量（CPU 放慢 8 倍時立刻量會讀到還沒換的外框）。
+        page.wait_for_function(f"({_OUTLINE_METRES})().some(([x, y]) => Math.abs(x) < 1e-3 && Math.abs(y - 1.5) < 1e-3)")
 
         # 放行所有早發的正式預覽：晚到不准把 1.5（side_front=0.9）蓋回 0.6（side_front=0.0）。
         for route in list(formal_held):
