@@ -111,9 +111,8 @@ function cornerPicked(corner) {
 function cornerNow(group) {
   if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls);
   const side = group.walls[0];
-  // 只有分了區的側牆要挑：整面一區的側牆，斜牆沒給材料時引擎照側牆那一格取（實測也收），跟存檔、搜尋兩邊同一條。
-  const zoned = scheme.scene.surface_zones_by_wall?.[side]?.some(zone => zone.area === "rectangle");
-  if (zoned && wallBase(side)?.kind === "measured_impedance") return {id: null, text: "請選一個", title: "", needPick: true};
+  // 側牆底材是實測表（斜牆不收）就要挑：分了區的存檔時擋、整面一區的開始搜房型時擋（第三階段不收實測斜牆）。
+  if (wallBase(side)?.kind === "measured_impedance") return {id: null, text: "請選一個", title: "", needPick: true};
   return {...wallNow(side), note: "同側牆"};
 }
 function groupNow(group) {

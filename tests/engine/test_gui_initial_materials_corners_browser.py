@@ -120,7 +120,7 @@ def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
         wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
         for wall, value in impedance.items()
     }
-    # 左側牆分了區（一扇門＋實測補滿）：斜牆沒挑要紅字；右側牆整面實測：引擎照側牆取，顯示「同側牆」不用挑。
+    # 左側牆分了區（一扇門＋實測補滿）、右側牆整面實測：斜牆沒挑都要紅字（斜牆不收實測）。
     room = cast(Doc, scene["room_m"])
     length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
     from aosr.materials import library
@@ -152,9 +152,7 @@ def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
             assert red > green and red > blue, (key, color)
 
         for key in ("front_right", "back_right"):
-            item = _row(page, key)
-            expect(item).to_contain_text("同側牆")
-            expect(item).not_to_contain_text("請選一個")
+            expect(_row(page, key)).to_contain_text("請選一個")
         _assert_quiet(watched)
 
 

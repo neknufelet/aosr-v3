@@ -419,12 +419,8 @@ def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(wh
         "front_corner_side_m": {"low": 0.0, "high": 1.0},
     })
     check_room_plan(picked, front_cut_layout, stage_one=True)
-    if whole_wall:
-        # 整面一區的實測側牆：引擎照側牆那一格取，跟 H7 之前一樣不擋。
+    with pytest.raises(SchemeValidationError, match="先到『材質』幫前左斜牆選一個材料"):
         check_room_plan(unpicked, front_cut_layout, stage_one=True)
-    else:
-        with pytest.raises(SchemeValidationError, match="先到『材質』幫前左斜牆選一個材料"):
-            check_room_plan(unpicked, front_cut_layout, stage_one=True)
 
     # 只推側牆、不切任何角：就算沒挑也不擋。
     inset_only_layout = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 0.5}})

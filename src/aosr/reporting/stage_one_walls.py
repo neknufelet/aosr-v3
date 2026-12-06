@@ -269,13 +269,20 @@ def pick_corner_message(corner: str) -> str:
 
 
 def _side_wall_is_measured(zones_by_wall: Mapping[str, Sequence[object]] | None, wall: str) -> bool:
-    """分了區的側牆，補滿區（初始材質）是不是實測表（含貼在實測原牆上的構造；斜牆不收）。整面一區的側牆不算：
-    斜牆沒給材料時引擎照外框那一面取（實測也收），跟 H7 之前一樣不用挑（plan_corners 同一條）。"""
+    """一面側牆的初始材質是不是實測表（含貼在實測原牆上的構造；斜牆不收）。"""
     zones = (zones_by_wall or {}).get(wall, ())
-    fills = [zone for zone in zones if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
-    if not fills:
+    if not zones:
         return False
-    material, scattering = fills[0].material, fills[0].scattering
+    rectangles = [zone for zone in zones if isinstance(zone, RectangleZone)]
+    if rectangles:
+        fills = [zone for zone in rectangles if is_fill_id(zone.id)]
+        if not fills:
+            return False
+        material, scattering = fills[0].material, fills[0].scattering
+    elif isinstance(zones[0], WholeWallZone):
+        material, scattering = zones[0].material, zones[0].scattering
+    else:
+        return False
     try:
         # 補滿與整面材料都經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（含貼在實測原牆上的構造）。
         PlanCornerMaterial(material=material, scattering=scattering)
