@@ -25,7 +25,7 @@ from starlette.responses import JSONResponse, Response
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.zone_design import (UNFINISHED_WORDS, DesignSettings, begin_swaps, design_files, design_refusal,
-                                      design_saved, plain_reason, unfinished_swaps)
+                                      design_saved, places_or_set_aside, plain_reason, unfinished_swaps)
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
@@ -107,7 +107,10 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
             return refused
         if design is None:
             return _write_scheme(path, scheme, save_as, in_use)
-        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use)
+        # 網頁存檔走的是這一條：分區位置檔壞了（讀不出來）也走單獨存做法那一支（同一支，不是抄一份）——改名留著、回同一句白話，
+        # 位置檔照這次存的方案重建。修前這一條路直接換掉壞檔，沒有留下備份（審查 #1468 第 4 條）。
+        _places, rebuilt = places_or_set_aside(path.parent.parent, path.stem)
+        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use, rebuilt)
 
 
 def _scheme_refusal(path: Path, save_as: bool, wanted: str | None, busy: Callable[[], str | None]) -> JSONResponse | None:
@@ -147,7 +150,7 @@ def _write_scheme(path: Path, scheme: Scheme, save_as: bool, in_use: Callable[[s
 
 
 def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
-                    in_use: Callable[[str], str | None]) -> Response:
+                    in_use: Callable[[str], str | None], rebuilt: str | None = None) -> Response:
     """方案（內容沒變就不重寫）、做法、分區位置先各寫成暫存檔，都寫好了才照這個順序換上。
     換到一半失敗：已換上的照原本的位元組放回去（原本沒有的拿掉），回一句白話；放回去也失敗就照實講哪幾檔沒放回去。"""
     data_dir = path.parent.parent
@@ -185,7 +188,9 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
         for _target, temporary in staged:
             temporary.unlink(missing_ok=True)
     return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動" if unchanged else "方案已儲存",
-                         "version": file_version(path), DESIGN_FIELD: design_saved(data_dir, path.stem, settings, scheme)})
+                         "version": file_version(path),
+                         DESIGN_FIELD: design_saved(data_dir, path.stem, settings, scheme)
+                         | ({"notice": rebuilt} if rebuilt else {})})
 
 
 def _stage(target: Path, text: str) -> Path:

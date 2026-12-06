@@ -522,3 +522,24 @@ def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor
         opened = client.get(f"/api/designs/{NAME}")
     assert opened.status_code == 200 and opened.json()["problems"] == [], opened.text
     assert [file.read_bytes() for file in files] == before and not journal.exists()
+
+
+def test_a_broken_places_file_is_set_aside_and_rebuilt_by_the_page_save_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 4 條（伺服器這一半）：網頁存檔走的是 PUT /api/schemes（本文帶 zone_design）。分區位置檔壞掉（讀不出來）時，
+    這一條路要跟單獨存做法同一套：壞掉的那份先在同一個資料夾另存備份（後綴 .broken-<時間>）、回覆帶同一句白話，
+    位置檔照這次存的方案重建。修前壞檔直接被換掉、沒有留下備份，回覆也沒有那句白話。"""
+    with _client(tmp_path, monkeypatch) as client:
+        first = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        assert first.status_code == 200, first.text
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        stamped = places.read_bytes()
+        places.write_text("{壞掉的", encoding="utf-8")
+        saved = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.31, None))
+        assert saved.status_code == 200, saved.text
+        notice = saved.json()["zone_design"].get("notice")
+        assert notice is not None and notice.startswith("分區位置檔壞了，已經照現在的方案重建"), saved.text
+        assert str(tmp_path) not in saved.text  # 白話一句，不帶伺服器上的路徑
+        backups = sorted(places.parent.glob(f"{NAME}.json.broken-*"))
+        assert [backup.read_text(encoding="utf-8") for backup in backups] == ["{壞掉的"], "壞掉的那份沒有留下備份"
+        assert places.read_bytes() == stamped  # 照這次存的方案重建
