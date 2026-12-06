@@ -57,6 +57,7 @@ from aosr.gradient.depth_fit import (
     ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
+from aosr.gui.material_names import replaced_stale
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
@@ -73,7 +74,7 @@ from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_r
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.materials.library import MeasuredTable, catalog_stand_in
+from aosr.materials.library import MeasuredTable, builtin_entries, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
@@ -749,7 +750,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             cap = front_cap(design, wall, key, material)
             if cap is not None and mode != "keep_original":
                 caps.setdefault(wall, {})[key] = cap.to_json()
-            replaced = setting is not None and setting.replaced_entry is not None and catalog.original_id is None
+            replaced = catalog.replaced(setting, current)
             lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
                                          blocked=catalog.blocked_original(construction), replaced=replaced))
             if mode == "search":
@@ -816,6 +817,13 @@ class _ZoneCatalog:
         selection = CandidateSelection(allowed=setting.allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
+
+    def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:
+        """這一區（或貼層背後那一塊）是不是「設計設定記著 ``replaced_entry``、那一筆還沒過期」：過期就照現在放的東西照常判、
+        不算加貼深度（Fable F-L4；協調方收窄：照代號判過期，那一筆從材料庫刪了但這一區放的還是它就照 5-03 照量）。"""
+        if setting is None or setting.replaced_entry is None or self.original_id is not None:
+            return False
+        return not replaced_stale(material, setting.replaced_entry, self.targets.entries or builtin_entries())
 
     def outside(self, wall: str, key: str, mode: ZoneMode, material: ComparisonMaterial,
                 pick: ConstructionPick | None, lines: list[Problem]) -> bool:

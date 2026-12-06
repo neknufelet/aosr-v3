@@ -47,12 +47,11 @@ def _check_replaced(document: dict[str, object], replaced: str, *entries: FixedE
 
 def test_a_replaced_entry_that_is_gone_is_not_added_depth() -> None:
     """Fable F-L4：設計設定記的 replaced_entry 那一筆已經刪了（材料庫沒有、方案那一塊也不是它）→ 過期。
-    修前整面原牆被當成加貼深度（5 cm 超過 2 cm 上限）；修後不算加貼深度，改走「材料庫找不到的代號」那一條：
-    白話說這一區的材料找不到、擋開跑，不默默當整面牆。"""
+    修前整面原牆被當成加貼深度（5 cm 超過 2 cm 上限）；修後不算加貼深度，這一區照它現在放的東西照常判。
+    照協調方選 A：過期不另出紅（原本契約要的「材料庫找不到的代號」那一條紅拿掉）。"""
     lines = _check_replaced(_bare_wall_document(), "gone")
     assert "depth_over" not in [line["code"] for line in lines], lines
-    red = [line for line in lines if line["level"] == "red"]
-    assert red and all("找不到" in line["text"] for line in red), lines
+    assert not [line for line in lines if line["level"] == "red" and "找不到" in line["text"]], lines
 
 
 def test_a_replaced_entry_that_is_not_this_zone_now_is_not_added_depth() -> None:
