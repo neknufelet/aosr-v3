@@ -623,8 +623,8 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
     return problems, lines
 
 
-def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None]
-                     ) -> tuple[list[Problem], list[dict[str, object]]]:
+def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None],
+                     wall: str) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
     材料組（``targets``）每一個搜尋區都讀（同一份快取）：材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）記一條紅，
     不當成通過——開跑那邊（``GradientJobs._materials``）不管寫沒寫清單、範圍或上限一律拒收（Astra 補審 #1216 第 2 條；
@@ -651,7 +651,9 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
         problems = [*problems, *found_problems]
     if cap is None or (found := targets()) is None:
         return problems, []
-    depth, lines = _target_problems(None if item is None else item.allowed, cap, found, ranges)
+    # 沒寫清單的區照面別濾過的預設候選判（5-06 收窄：濾掉不能用在這一面那一面的可調材料）；寫了清單的照清單。
+    allowed = item.allowed if item is not None and item.allowed is not None else default_candidates(found, wall)
+    depth, lines = _target_problems(allowed, cap, found, ranges)
     return [*problems, *depth], lines
 
 
@@ -749,7 +751,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                                          blocked=catalog.blocked_original(construction), replaced=replaced))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
-                problems, lines_by_group = _search_problems(setting, cap, catalog.required)
+                problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall)
                 lines.extend([*backing_problems(design, wall, key, material, catalog.label, lambda: catalog.fixed_in_front(setting, cap)),
                               *problems])
                 if lines_by_group:
@@ -788,7 +790,7 @@ class _ZoneCatalog:
     def record_candidates(self, wall: str, key: str, setting: ZoneDesign | None, cap: DepthCap | None, include_candidate_rows: bool) -> None:
         if setting is None or (setting.allowed is None and not include_candidate_rows) or self.targets is None:
             return
-        allowed = setting.allowed if setting.allowed is not None else default_candidates(self.targets)
+        allowed = setting.allowed if setting.allowed is not None else default_candidates(self.targets, wall)
         selection = CandidateSelection(allowed=allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         effective = effective_candidates(selection, self.targets)
         if include_candidate_rows or effective.allowed != allowed:

@@ -8,8 +8,9 @@ from dataclasses import dataclass
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
 from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
+from aosr.gui.material_surfaces import Placement, placement
 from aosr.gui.zone_construction import OriginalReader
-from aosr.materials.library import LibraryEntry, catalog_stand_in
+from aosr.materials.library import LibraryEntry, builtin_entries, catalog_stand_in
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,24 @@ def catalog_fixed_fit(target: str, material: object, cap: float) -> TargetFit:
     return fixed_fit(target, material, cap)
 
 
-def default_candidates(targets: DepthTargets) -> tuple[str, ...]:
-    return (*(family.id for family in targets.settings.family), NONE_TARGET)
+def wrong_face(targets: DepthTargets, wall: str, code: str) -> Placement | None:
+    """這一筆不能用在這一面時回它的位置說明（一句白話理由）；能用、或材料庫裡沒有這個代號就回 None
+    （逐塊審主線第五步 Astra 5b 5-06：修前只核代號在不在、不核能用在哪一面）。分區頁與開跑共用這一支。"""
+    library = targets.entries or builtin_entries()
+    entry = next((found for found in library if found.id == code), None)
+    if entry is None:
+        return None
+    found = placement(entry)
+    return None if wall in found.surfaces else found
+
+
+def default_candidates(targets: DepthTargets, wall: str | None = None) -> tuple[str, ...]:
+    """沒寫准用清單時的候選：全部家族加不貼。``wall`` 給了就濾掉不能用在那一面的（5-06 收窄：沒寫清單不整個拒收，
+    改照面別濾；濾完只剩「不貼」就是沒有可調材料能貼在這一面，起點照現有的判法走「不貼」）。"""
+    families = [family.id for family in targets.settings.family]
+    if wall is not None:
+        families = [code for code in families if wrong_face(targets, wall, code) is None]
+    return (*families, NONE_TARGET)
 
 
 def catalog_candidates(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
