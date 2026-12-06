@@ -524,6 +524,21 @@ def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor
     assert [file.read_bytes() for file in files] == before and not journal.exists()
 
 
+def test_a_failed_swap_after_setting_aside_a_broken_places_file_says_what_happened(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """新乙第四輪第 4 條：壞位置檔的改名在寫紀錄之前，換檔失敗時位置檔已經被改名移走，回的卻是「兩份都還是原本的」；
+    位置檔不見後「移過的區」那道檢查也會跳過。修法 (a)：改名挪到寫紀錄之後，紀錄記到壞檔原本的位元組，失敗時放得回去。"""
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None)).status_code == 200
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        places.write_text("{壞掉的", encoding="utf-8")
+        _fail_swap(monkeypatch, 2, [OSError(errno.EIO, os.strerror(errno.EIO), str(places))])  # 換位置檔那一下失敗
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.31, None))
+        assert failed.status_code == 400, failed.text
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}, failed.text
+        assert places.read_text(encoding="utf-8") == "{壞掉的", "壞掉的位置檔沒有放回原位"
+
+
 def test_an_unreadable_halfway_record_says_to_check_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """新乙第四輪第 3 條：紀錄檔讀不懂（壞 JSON）時，這份方案被擋住的那一句要講清楚要看哪個檔。
     修前一律說「請助理清出磁碟空間或修好寫入權限後重開網頁」：照做也沒用，只有那個檔要檢查。"""
