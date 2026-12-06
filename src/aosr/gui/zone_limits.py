@@ -494,9 +494,15 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         return []
     if replaced and cap is not None and (found := _replaced_problems(material, cap)) is not None:
         return found
+    # 跟原牆是同一塊就沒有新增深度（逐塊審主線第五步 Astra 5b 5-15：修前先拿材料庫那一筆量整塊，原方案與設計同一塊
+    # 50 mm 實測板、設 40 mm 上限仍被判超深）：不拿材料庫那一筆量。型錄表面當指定材料、有上限時照擋（協調方決定）。
+    # 實測表與固定阻抗照「沒有選料紀錄」那一路判（比不了的提醒），裸構造照舊回空的。
+    same_as_original = construction is not None and construction.comparison.state == "original" and not catalog_stand_in(material)
+    if same_as_original and not isinstance(material, Assembly):
+        construction = None
     # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
     # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
-    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
+    if cap is not None and not same_as_original and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
         loaded = targets()
         if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
@@ -823,6 +829,10 @@ class _ZoneCatalog:
             # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
             # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
+            if comparison.state == "original":
+                # 跟原牆是同一塊：沒有新增深度（逐塊審主線第五步 Astra 5b 5-15）。把「跟原牆一樣」帶出去，深度判法才不會
+                # 先拿材料庫那一筆量整塊。
+                return ConstructionPick(None, comparison)
             if comparison.state != "picked":
                 return None
             # 比出換過、卻沒有選料代號：跟材料庫認不出那一筆同一格回「換過、代號留空」，畫面照存著的材料講，不寫成「沒貼東西」
