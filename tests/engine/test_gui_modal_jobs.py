@@ -382,6 +382,36 @@ def test_any_page_may_stop_a_job_whose_own_page_is_gone(tmp_path: Path, result: 
     assert stopped == [running["run_id"]]
 
 
+@pytest.mark.parametrize("damage", ["json", "no_scheme", "old_format"])
+def test_a_job_whose_own_result_file_is_broken_can_still_be_stopped(tmp_path: Path, result: SchemeResult,
+                                                                    monkeypatch: pytest.MonkeyPatch,
+                                                                    damage: str) -> None:
+    """審查 4a 06 補：開這份工作的 A 頁結果檔還在、但讀不開或被拒收（JSON 壞掉、沒有方案快照、舊格式）：
+    A 頁停在結果拒收畫面、走不到模態控制；B 頁接回時停止鈕要能按、停止端點也要准 B 停，不然這個行程沒有人停得掉。"""
+    (tmp_path / "results").mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "results" / f"{RUN_ID}.json"
+    if damage == "json":
+        path.write_text("{", encoding="utf-8")
+    elif damage == "no_scheme":
+        document = json.loads(result.model_dump_json())
+        document.pop("scheme")
+        path.write_text(json.dumps(document), encoding="utf-8")
+    else:  # 舊格式：結果端點照樣拒收（比現行格式舊），但檔案讀得開、方案快照也拿得到
+        path.write_text(result.model_dump_json().replace("aosr.scheme_result.v4", "aosr.scheme_result.v0"),
+                        encoding="utf-8")
+    jobs, moved, running = _shared_job(tmp_path, result, monkeypatch)
+    stopped: list[str] = []
+
+    def stop(run_id: str) -> dict[str, object]:
+        stopped.append(run_id)
+        return {"status": "stopped"}
+
+    monkeypatch.setattr(jobs.manager, "stop", stop)
+    assert jobs.lookup(moved, result_id="b" * 32).get("can_stop") is True
+    assert jobs.stop(str(running["run_id"]), result_id="b" * 32) == {"status": "stopped"}
+    assert stopped == [running["run_id"]]
+
+
 def test_stop_request_that_does_not_say_which_page_is_refused_in_plain_words(tmp_path: Path,
                                                                             result: SchemeResult) -> None:
     """審查 4a 06 補 B2（協調方 12-04）：停止請求的內文不是 JSON、是空的、或沒帶 result_id：伺服器用白話拒收
