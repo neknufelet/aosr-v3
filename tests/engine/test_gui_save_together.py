@@ -16,7 +16,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from starlette.testclient import TestClient
@@ -558,6 +558,65 @@ def test_a_halfway_record_that_cannot_be_read_names_that_file(
         assert f"designs/saving/{NAME}.json" in words, words
         assert "磁碟" not in words, words
     assert journal.is_dir(), "讀不到的紀錄要留著"
+
+
+def test_a_halfway_record_that_cannot_be_removed_after_restoring_does_not_stop_the_site(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站放回成功後刪紀錄那一下失敗（designs/saving 沒有寫入權限）會讓整個網頁起不來：修前開站就丟 PermissionError。
+    刪不掉就寫日誌、紀錄留著（那份方案照舊鎖住），網頁照常起來。"""
+    (tmp_path / "schemes").mkdir(parents=True)
+    scheme_path = tmp_path / "schemes" / f"{NAME}.json"
+    scheme_path.write_text(Scheme.model_validate(_scheme(5.0)).model_dump_json(), encoding="utf-8")
+    journal, _ = zone_design.begin_swaps(tmp_path, NAME, [scheme_path])  # 讀得懂、放得回的紀錄
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == journal:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 PermissionError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+    assert journal.is_file(), "刪不掉的紀錄要留著"
+
+
+def test_a_saving_folder_that_cannot_be_checked_does_not_stop_the_site_and_locks_schemes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """查紀錄資料夾本身出錯（designs/saving 進不去、I/O 錯）會讓整個網頁起不來：修前開站就丟 PermissionError。
+    網頁照常起來；讀不到資料夾時不准當成沒有紀錄放行——任一方案先鎖住，回一句白話點名那個資料夾。"""
+    saving = tmp_path / "designs" / "saving"
+    saving.mkdir(parents=True)
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path) -> bool:
+        if self == saving:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 PermissionError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        assert "designs/saving" in opened.json()["error"], opened.text
+
+
+def test_a_halfway_record_removed_between_check_and_read_is_treated_as_none(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """查到有紀錄、要讀時剛好被正常存檔刪掉：當成沒有紀錄（回 None），不准誤報「紀錄讀不懂」叫人去檢查已不存在的檔。"""
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({f"schemes/{NAME}.json": None}), encoding="utf-8")
+    real_read_text = Path.read_text
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == journal:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert zone_design.unfinished_words(tmp_path, NAME) is None
 
 
 def test_a_failed_swap_after_setting_aside_a_broken_places_file_says_what_happened(
