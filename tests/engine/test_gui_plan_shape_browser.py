@@ -517,7 +517,7 @@ def test_focusing_a_plan_row_highlights_its_segment_in_accent_orange(tmp_path: P
 
 
 def test_plan_shape_row_labels_match_the_plan_wall_names(tmp_path: Path, browser: Browser) -> None:
-    """⑦ 列名對上圖：六列字跟圖上四面牆名同一套；前面三列一組、後面三列一組，不前後交錯（老闆 12-06）。"""
+    """⑦ 列名對上圖：六列改白話名字；前面三列一組、後面三列一組，不前後交錯（老闆 12-06）。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -525,12 +525,12 @@ def test_plan_shape_row_labels_match_the_plan_wall_names(tmp_path: Path, browser
         show_setup_tab(page, "room")
         page.locator("#room-plan").click()
         expect(page.locator("#plan-shape .plan-shape-row .k")).to_have_text([
-            "側牆・前端內縮",
-            "前角・沿前牆",
-            "前角・沿側牆",
-            "側牆・後端內縮",
-            "後角・沿後牆",
-            "後角・沿側牆",
+            "側牆前端往內移",
+            "斜牆佔前牆多長",
+            "斜牆佔側牆多長",
+            "側牆後端往內移",
+            "斜牆佔後牆多長",
+            "斜牆佔側牆多長",
         ])
         _assert_quiet(watched)
 
