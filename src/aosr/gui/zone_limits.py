@@ -740,7 +740,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                 continue
             setting = design.zones.get(wall, {}).get(key) if design else None
             mode = setting.mode if setting else DEFAULT_MODE
-            material = _material(entry.get("material"))
+            material = _material(entry.get("material")) if folded is None else catalog.folded_materials.get(wall)
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)

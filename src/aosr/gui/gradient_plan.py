@@ -64,6 +64,7 @@ from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, effective_modes, mismatches
+from aosr.gui.zone_limit_context import expanded_zones
 from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
@@ -166,8 +167,8 @@ def _refuse_backing_mount(design: DesignSettings | None, request: GradientReques
 
 
 def _zone_materials(scheme: Scheme) -> dict[tuple[str, str], object]:
-    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面折成數字的方案沒有分區、背後換不了。"""
-    zones = scheme.scene.surface_zones_by_wall or {}
+    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面數字沿用原牆入口展開。"""
+    zones = expanded_zones(scheme)
     return {(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
             for wall, items in zones.items() for item in items}
 

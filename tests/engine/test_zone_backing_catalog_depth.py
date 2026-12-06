@@ -79,6 +79,39 @@ def test_a_search_over_a_constant_impedance_backing_is_refused() -> None:
         plan_search(scheme, _search_design(), GradientRequest(), settings, pair=False)
 
 
+@pytest.mark.parametrize("entrance", ["zone_limits", "plan_search", "request_depth"])
+def test_an_all_constant_impedance_room_search_backing_has_no_known_depth(entrance: str) -> None:
+    """5-07：六面整面固定阻抗折成數字後，分區頁與開跑仍要認得背材沒有厚度。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.paths import config_path
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search
+    from aosr.gui.zone_limits import zone_limits
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._surface_zone_cases import zone_document
+
+    scheme = Scheme.model_validate(zone_document() | {"scheme_id": "room109"})
+    assert scheme.scene.surface_zones_by_wall is None
+    assert scheme.scene.impedance_pa_s_per_m_by_wall is not None
+    design = _search_design()
+    if entrance == "zone_limits":
+        result = zone_limits(scheme.model_dump(mode="json"), design.model_dump(mode="json"))
+        lines = cast(dict[str, dict[str, list[dict[str, str]]]], result["zones"]).get("x0", {}).get("whole_wall", [])
+        assert [line["code"] for line in lines if line["level"] == "red"] == ["depth_unknown"], lines
+    else:
+        request = GradientRequest()
+        if entrance == "request_depth":
+            item = design.zones["x0"]["whole_wall"].model_copy(update={"max_depth_m": None})
+            design = design.model_copy(update={"zones": {"x0": {"whole_wall": item}}})
+            request = GradientRequest(max_depths={"x0": {"whole_wall": 0.08}})
+        settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+        refusal = None
+        try:
+            plan_search(scheme, design, request, settings, pair=False)
+        except PlanRefused as error:
+            refusal = error
+        assert refusal is not None, "固定阻抗背材沒有厚度，開跑卻把整個上限留給前層"
+
+
 def test_a_layered_backing_still_counts_its_depth() -> None:
     vpr_id, = FITTED_VPR_IDS
     entry, = [item for item in builtin_entries() if item.id == vpr_id]

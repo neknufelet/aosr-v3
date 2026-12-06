@@ -2,18 +2,33 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 
 from pydantic import ValidationError
 
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.paths import config_path
 from aosr.gui.material_names import replaced_stale
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_construction import ComparisonMaterial
 from aosr.gui.zone_design import ZoneDesign
+from aosr.gui.zone_result import BaselineRefused, original_walls
 from aosr.gui.zone_targets import DepthTargets
+from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import builtin_entries
-from aosr.reporting.scheme import RoomPlan
+from aosr.physics.report_surfaces import SurfaceZone
+from aosr.reporting.scheme import RoomPlan, Scheme
+
+
+def expanded_zones(scheme: Scheme) -> Mapping[str, Sequence[SurfaceZone]]:
+    """分區材料直接讀；六面數字沿用放回原牆的入口，由唯一出生地還原固定阻抗材料。"""
+    zones = scheme.scene.surface_zones_by_wall
+    if zones is not None:
+        return zones
+    return original_walls(scheme, scheme, capabilities=load_capabilities(config_path("capabilities.toml")),
+                          directivity=load_directivity_defaults(config_path("directivity_defaults.toml"))).zones
 
 
 class ZoneLimitContext(ABC):
@@ -39,6 +54,15 @@ class ZoneLimitContext(ABC):
     def areas(self) -> dict[str, dict[str, float]]:
         """這份草稿每一區真的在房間殼上的面積（整塊被平面裁掉的區是 0）。"""
         return draft_zone_areas(self.document)
+
+    @cached_property
+    def folded_materials(self) -> dict[str, SurfaceMaterial]:
+        """草稿裡六個數字還原的材料；草稿尚未能成為方案或放回原牆時不另造材料。"""
+        try:
+            zones = expanded_zones(Scheme.model_validate(self.document))
+        except (ValidationError, BaselineRefused):
+            return {}
+        return {wall: cells[0].material for wall, cells in zones.items()}
 
     @cached_property
     def design_plan(self) -> RoomPlan | None:
