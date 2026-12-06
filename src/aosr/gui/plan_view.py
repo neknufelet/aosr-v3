@@ -7,6 +7,9 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.geometry.shoebox import Point
 from aosr.gui.labels import DIRECTIONS, SPEAKERS, speaker_label
 from aosr.gui.plan_objects import changed_furniture_keys as changed_furniture_keys, plan_objects
+from aosr.gui.wall_words import (
+    BACK, FACING, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, front_wall, front_wall_guess, wall_words,
+)
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.scheme import Scheme, plan_limits
 
@@ -161,11 +164,19 @@ def plan_for(scheme: Scheme, directivity: DirectivityDefaults, *,
                                          "other_seat": "其他座位"}[role],
                           "point": position, "marker": marker,
                           "detail_text": _point_detail(name, receiver.receiver_id, position)})
-    # 跑出房間的點才加這個鍵（out_of_room_scheme 那條路）；合法方案的回覆一字不變。
+    # 畫圖用的前牆：方案平面（切角房）記了前牆就照它（同 room_search.py 的搜房型），沒記才照喇叭與主位判斷、判不出用猜的。
+    # 記了前牆時四面牆名也照它叫，免得圖轉向與牆名各說各話。
+    declared = scheme.scene.plan.front_wall if scheme.scene.plan is not None else None
+    front = declared or front_wall(scheme) or front_wall_guess(scheme)
+    names = wall_words(scheme) if declared is None else {
+        declared: FRONT, OPPOSITE[declared]: BACK, LEFT_OF[declared]: LEFT, OPPOSITE[LEFT_OF[declared]]: RIGHT}
+    # 跑出房間的點才加房外記號。
     outside = _outside_keys(scheme)
     return {
         **({"outside_keys": outside} if outside else {}),
         "room": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
+        "front_wall": front,
+        "wall_names": {wall: names[wall] for wall in FACING},
         # 帶平面才有這個鍵：俯視圖照它畫牆、側視圖畫它在 x 方向的投影，外框淡畫（牆一律直立）。
         **({"outline": outline} if (outline := plan_outline(scheme)) is not None else {}),
         "speakers": speakers, "receivers": receivers,

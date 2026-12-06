@@ -46,16 +46,22 @@ def _assert_boxes(page: Page, xy: str, xz: str, furniture_ids: set[str]) -> None
     _assert_text_is_formatted(page)
 
 
-def _polygon_meters(page: Page, selector: str) -> list[list[float]]:
+def _polygon_meters(page: Page, selector: str, *, top: bool = False) -> list[list[float]]:
     # 查與量在同一次 evaluate 裡做：先抓定位再量，中間平面圖重畫一次，抓到的那一個已經拆下來（ownerSVGElement 是 null）。
+    # 前牆 x0 朝上：俯視圖畫面向下量房間 x，向右量房間 y。
     expect(page.locator(selector)).to_have_count(1)
-    return cast(list[list[float]], page.evaluate("""selector => {
+    return cast(list[list[float]], page.evaluate("""([selector, top]) => {
       const p = document.querySelector(selector);
       const room = p.ownerSVGElement.querySelector('rect');
+      if (top) {
+        const scale = Number(room.getAttribute('height')) / 6;
+        return [...p.points].map(q => [(q.y - Number(room.getAttribute('y'))) / scale,
+          (q.x - Number(room.getAttribute('x'))) / scale]);
+      }
       const scale = Number(room.getAttribute('width')) / 6;
       return [...p.points].map(q => [(q.x - Number(room.getAttribute('x'))) / scale,
         (Number(room.getAttribute('y')) + Number(room.getAttribute('height')) - q.y) / scale]);
-    }""", selector))
+    }""", [selector, top]))
 
 
 @pytest.mark.parametrize("work", [False, True])
@@ -81,7 +87,7 @@ def test_input_draws_boxes_before_points_and_leaves_zoom_clear(browser: Browser,
             assert page.locator('#plan-xy [data-furniture="sofa"] polygon').get_attribute("fill-opacity") == "0.22"
             assert page.locator('#plan-xy [data-furniture="table"] polygon').get_attribute("fill") == "none"
             # 用房間框的比例把畫出的沙發還原成公尺，答案手算，不取 /api/plan 當答案。
-            points = _polygon_meters(page, '#plan-xy [data-furniture="sofa"] polygon')
+            points = _polygon_meters(page, '#plan-xy [data-furniture="sofa"] polygon', top=True)
             for actual, expected in zip(points, [(3.025, 1), (3.775, 1), (3.775, 2.8), (3.025, 2.8)], strict=True):
                 assert actual == pytest.approx(expected)
             side = _polygon_meters(page, '#plan-xz [data-furniture="sofa"] polygon')

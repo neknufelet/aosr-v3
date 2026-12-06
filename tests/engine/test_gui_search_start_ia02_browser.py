@@ -136,12 +136,12 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
             page.mouse.up()
             page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")  # 放開後重畫完再量下一個把手
 
-        drag("front-high", 300, 0)
+        drag("front-high", 0, 300)
         high = float(page.locator("#front-high").input_value())
         assert 1.5 < high < ROOM["Lx"]
-        drag("front-low", 2000, 0)  # 拖過頭：停在最遠減一格（0.1 m）
+        drag("front-low", 0, 2000)  # 拖過頭：停在最遠減一格（0.1 m）
         assert abs(float(page.locator("#front-low").input_value()) - (high - 0.1)) < 1e-9
-        drag("listen-high", 5000, 0)  # 主位最遠到房間後牆：離喇叭最遠 ≤ 深 6
+        drag("listen-high", 0, 5000)  # 主位最遠到房間後牆：離喇叭最遠 ≤ 深 6
         assert float(page.locator("#listen-high").input_value()) <= ROOM["Lx"]
         on_tab(page, "#add-keep-out").click()
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)

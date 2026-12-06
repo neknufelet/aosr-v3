@@ -87,7 +87,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 #result-headline{font-size:24px;font-weight:600;margin:0;line-height:1.35}
 .app .rs-link-quiet{box-shadow:none !important;background:none;border:0;color:var(--soft);font:inherit;font-size:14px;padding:0;cursor:pointer}
 .app .rs-link-quiet:hover{color:var(--ink)}
-.rs-roomcol{min-width:0}
+.rs-roomcol{min-width:0;display:flex;flex-direction:column}  /* 不讓大圖對齊用的上邊距跟上一排的下邊距疊在一起 */
 .rs-room{display:block;width:100%;max-width:620px;height:auto;cursor:grab;touch-action:none}
 .rs-room .rs-edge{stroke:var(--faint);stroke-width:1}
 .rs-room .rs-patch{fill:#d3d4d7;fill-opacity:.88;stroke:var(--sunk);stroke-width:1.2}
@@ -144,7 +144,8 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-stems [data-selected="true"] .rs-stem{stroke:var(--ink);stroke-width:2.2}
 .rs-stems [data-selected="true"] .rs-stem-dot{fill:var(--ink)}
 .rs-stems .rs-target{fill:rgba(228,229,231,.07);stroke:var(--line-strong);stroke-dasharray:3 3}
-.rs-stems .rs-decay-bar{stroke:var(--ink);stroke-width:3}
+.rs-stems .rs-decay-line{fill:none;stroke:var(--ink);stroke-width:2}
+.rs-stems .rs-decay-dot{fill:var(--ink)}
 .rs-pending{height:300px;border:1px dashed var(--faint);display:flex;align-items:center;justify-content:center;color:var(--soft);margin:4px 0 10px}
 .rs-picked h3{font-size:20px;margin:2px 0 10px}
 .rs-picked dl{display:grid;grid-template-columns:5.5em 1fr;gap:6px 10px;margin:0}
@@ -178,6 +179,19 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
 .rs-left{min-width:0;padding:18px 28px 12px}
 .rs-left .rs-room{max-width:none;height:auto;max-height:max(320px,calc(100vh - 22rem))}
+/* 右欄換分頁，左邊的圖表要一打開就看得到：寬螢幕大圖與圖表並排；放不下並排時，總覽以外的分頁把圖表（或施工表）移到大圖上面。 */
+.rs-left{display:flex;flex-direction:column}
+.rs-left>*{min-width:0}
+.rs-cols:not([data-tab=overview]) .rs-left>.rs-roomcol{order:1;margin-top:12px}
+/* 桌機（≥1600 px，老闆螢幕約 1780）：引導小、結果大——左邊一條 320 px 的小房間圖，其餘給圖表；並排時反射明細排到圖下面 */
+@media (min-width:1600px){
+  .rs-left{display:grid;grid-template-columns:320px minmax(0,1fr);column-gap:32px;align-items:start}
+  .rs-left>.rs-roomcol{grid-column:1;grid-row:1 / span 2}
+  .rs-cols:not([data-tab=overview]) .rs-left>.rs-roomcol{margin-top:0}
+  .rs-left>#result-data,.rs-left>#build-block{grid-column:2}
+  .rs-cols .rs-left .rs-tabbody{padding-top:0}
+  .rs-left .rs-split{grid-template-columns:minmax(0,1fr)}
+  .rs-left .rs-stems{max-width:860px}}  /* 反射、衰減是整張等比放大的圖：再寬刻度字就太大 */
 .rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}
 .rs-cols .rs-figures{grid-template-columns:1fr}
 .rs-cols .rs-figures>:nth-child(odd){border-right:0}
@@ -189,3 +203,12 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols .rs-unsure{margin-top:16px}
 .app .rs-cols section{margin:0}
 @media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-page #content .rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}
+.rs-viewrow{margin:0 0 10px;position:relative;z-index:1}  /* 並排對齊時大圖可能往上貼近這排鈕：鈕永遠在上面按得到 */
+.rs-left .rs-flat{display:block;width:100%;height:auto;max-height:max(320px,calc(100vh - 22rem))}
+.app .rs-left .rs-flat{background:none;border:0}
+/* 大圖的平面、側面只是看的：plan.js 給家具、箱體寫了 pointer-events="all"，所以每一層都要蓋掉（CSS 蓋得過屬性） */
+.app .rs-left .rs-flat,.app .rs-left .rs-flat *{pointer-events:none}
+.rs-stem-frame{position:relative}
+.rs-stems .rs-stem-label{pointer-events:none}
+.rs-tip{position:absolute;transform:translate(-50%,calc(-100% - 10px));pointer-events:none;background:var(--panel,#2f3135);border:1px solid var(--line-strong);padding:4px 8px;font-size:12px;white-space:nowrap;display:flex;flex-direction:column;gap:2px;z-index:2}
+.rs-tip[hidden]{display:none}
