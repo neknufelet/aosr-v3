@@ -201,7 +201,8 @@ def room_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
 def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project: Scheme) -> RoomPlan | None:
     """房型格線性換算並夾回範圍；不可調的格抄專案平面（沒有平面就是 0），一律左右對稱、前牆照設定。
 
-    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。換出來的牆可能太短，交給限制檢查記原因。
+    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。候選平面不帶斜牆材質，由
+    stage_one_walls.refit_walls 每題補；換出來的牆可能太短，交給限制檢查記原因。
     """
     limits = settings.room_range
     if limits is None:
@@ -209,8 +210,6 @@ def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     if limits.plan is None:
         return project.scene.plan
     _check_unit(unit, settings)
-    if project.scene.plan is not None and project.scene.plan.corner_materials:
-        raise ValueError("房型搜尋還不收斜牆自己的材質（scene.plan.corner_materials），候選平面不會帶它")
     values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
     for name, span in _plan_spans(settings):
         values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))
@@ -310,6 +309,38 @@ def turns_project(project: Scheme, settings: LayoutSettings) -> bool:
     return search_facing(settings.front_wall) != project_facing(project)
 
 
+def front_wall_span(project: Scheme, front_wall: str) -> tuple[float, float] | None:
+    """前牆實際那一段的起訖（房間座標，沿牆那一軸）；沒有平面或牆太短回 None。"""
+    plan = project.scene.plan
+    if plan is None:
+        return None
+    room = project.scene.room_m
+    walls = plan.plan_walls(room)
+    limits = plan_limits()
+    if walls.shortfalls(limits):
+        return None
+    frame = plan.frame(room)
+    axis = 1 if front_wall in ("x0", "xL") else 0
+    for edge in walls.edges(limits):
+        if frame.box_wall(edge.wall) != front_wall:
+            continue
+        start, end = frame.to_room(edge.start)[axis], frame.to_room(edge.end)[axis]
+        return min(start, end), max(start, end)
+    return None
+
+
+def axis_center(project: Scheme, settings: LayoutSettings) -> float:
+    """中軸的橫向座標：有平面時用前牆實際那一段的中點，否則外框橫幅一半；再加偏移。
+
+    擺位（:func:`place`）與座位鎖定的偏移換算（``search.seat_lock``）共用這一支，兩邊的算法不會各走各的。
+    """
+    wall = Wall.from_name(settings.front_wall)
+    span = front_wall_span(project, settings.front_wall)
+    if span is None:
+        return project.scene.room_m.length(1 - wall.axis()) / 2.0 + settings.axis_offset_m
+    return (span[0] + span[1]) / 2.0 + settings.axis_offset_m
+
+
 def place(project: Scheme, settings: LayoutSettings, params: LayoutParams) -> Placement:
     """第二節第 2～5、9 條：對稱聲學中心、中軸主位、原座位佈局隨面向一起轉。"""
     room = project.scene.room_m
@@ -317,7 +348,7 @@ def place(project: Scheme, settings: LayoutSettings, params: LayoutParams) -> Pl
     axis, plane = wall.axis(), wall.plane(room)
     inward = 1.0 if wall.kind() == "zero" else -1.0
     along = plane + inward * params.front_distance_m
-    across = room.length(1 - axis) / 2.0 + settings.axis_offset_m
+    across = axis_center(project, settings)
     if settings.seat_locked:
         across = project.receiver_set.primary.position_m[1 - axis]
     mx, my = (along, across) if axis == 0 else (across, along)

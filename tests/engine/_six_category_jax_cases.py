@@ -36,7 +36,9 @@ NAMES = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo', '
 def scheme_case(name: str) -> Scheme:
     original = Scheme.model_validate(reference_document())
     tiny = name == 'unavailable'
-    room = Room(1.6, 1.2, 1.0) if tiny else (Room(6., 4., 3.) if name in ('no_extension', 'late_furniture') else Room(4.5, 3.5, 2.6))
+    # no_extension／late_furniture 要一間「主報表第 3 階就蓋滿產品反射窗（#1468 起 20 ms）」的房：6×4×3 在 20 ms 要補到第 4 階、
+    # 後牆家具板也落進窗內，改 8×6×4（用正式補算量過：兩支主位都停在第 3 階）。
+    room = Room(1.6, 1.2, 1.0) if tiny else (Room(8., 6., 4.) if name in ('no_extension', 'late_furniture') else Room(4.5, 3.5, 2.6))
     sources = (Point(.3, .3, .4), Point(.3, .9, .4)) if tiny else (Point(1., 1.3, 1.2), Point(1., 2.5, 1.2))
     primary = (1.2, .7, .6) if tiny else (3.2, 1.9, 1.2)
     walls = {w.wall_name(): 411.6*(111.+7*i) for i, w in enumerate(Wall.all())}
@@ -56,7 +58,7 @@ def scheme_case(name: str) -> Scheme:
     furniture = (relative_item(),) if name=='furniture' else None
     if name == 'late_furniture':
         furniture = (relative_item(furniture_id='late-panel', kind='desk', material='wood', width_m=1.8, depth_m=.05, height_m=2.,
-            placement={'forward_m':-2.7, 'left_m':0., 'bottom_height_m':.1, 'yaw_deg':0}),)
+            placement={'forward_m':-4.0, 'left_m':0., 'bottom_height_m':.1, 'yaw_deg':0}),)
     scene = original.scene.model_copy(update={'room_m':room, 'surface_zones_by_wall': zones,
         'impedance_pa_s_per_m_by_wall':None, 'low_frequency_axis':LowFrequencyAxis.SEARCH_48, 'reflection_order_k':3, 'scattering_by_wall':None if name=='default_scattering' else scattering()})
     return Scheme.model_validate(original.model_copy(update={'scene':scene, 'source_model':'product_default',

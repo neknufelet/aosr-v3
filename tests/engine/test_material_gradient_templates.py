@@ -24,7 +24,8 @@ import pytest
 from tests.engine._six_search_helpers import expand_components
 
 from aosr.config.construction_presets import ConstructionPreset
-from aosr.config.material_gradient import MaterialGradientSettings, target_order
+from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings, target_order
+from aosr.config.paths import config_path
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_store import save_reduced
 from aosr.runtime import child_process_env, configure_jax
@@ -541,3 +542,14 @@ def _preset_ids(presets: Sequence[ConstructionPreset]) -> set[str]:
 def test_family_templates_exist_in_presets() -> None:
     """抓家族的樣板 preset 不在構造預設清單（換過去建不出設計）。"""
     assert {family.template_preset for family in _settings().family} <= _preset_ids(_presets())
+
+
+def test_family_initial_cavity_outside_its_cavity_range_is_refused_at_settings() -> None:
+    """抓 #1468 第三步 3b 14：家族空腔範圍 0～15 cm、換樣板空腔初值 20 cm（棉厚加空腔仍在總深上限內），設定驗證照收，
+    要等搜尋後段第一次換到這一族才因「θ 超出盒界」整場失敗。修後建設定那一刻就拒收，句子點名家族。"""
+    raw = load_material_gradient_settings(config_path("material_gradient.toml")).model_dump()
+    family = next(item for item in raw["family"] if item["id"] == "glass_wool_48k")
+    family["cavity_range_m"], family["initial_cavity_m"] = (0.0, 0.15), 0.20
+    assert family["initial_thickness_m"] + family["initial_cavity_m"] <= family["max_total_depth_m"]
+    with pytest.raises(ValueError, match="glass_wool_48k.*空腔範圍"):
+        MaterialGradientSettings.model_validate(raw)

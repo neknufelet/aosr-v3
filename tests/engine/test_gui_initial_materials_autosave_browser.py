@@ -24,7 +24,7 @@ CUT = {"along_end_m": 1.0, "along_side_m": 1.0}
 
 
 def _with_a_cut_corner(result: SchemeResult) -> SchemeResult:
-    """控制組房間改名、後左角切一刀（切角房不收實測表材料，所以不放門）。"""
+    """控制組房間改名、後左角切一刀（不放門：這一題只看自動存檔，門窗跟它無關）。"""
     document = cast(Doc, json.loads(result.scheme.model_dump_json()))
     document["scheme_id"] = COMPUTED
     scene = cast(Doc, document["scene"])

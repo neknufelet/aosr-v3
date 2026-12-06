@@ -421,3 +421,145 @@ def test_report_missing_search_is_stderr_only(
     assert captured.out == ""
     assert "No such file or directory" in captured.err
     assert not missing.exists()
+
+def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> None:
+    """品質段要寫明第一名是搜尋第一名、幾號；有細算帳也不換成細算第一名（細算後已寫好的段落原文不變）。"""
+    from aosr.search.ledger import Ledger
+    from aosr.search.refine import RefineLedger, RefineRow, refine_order
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = make_store(tmp_path, budget=3)
+    run(store, registry, _ResultCompute(store, values={1: 0.01, 2: 0.5, 3: 0.9}))
+    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    assert status.best_trial == 1
+    assert refine_order(Ledger.read(store.ledger_path)[1])[0] == 1
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(store))
+    for number, cost in ((1, 0.9), (2, 0.1)):
+        store.refine_result_path(number).write_bytes(store.candidate_path(number).read_bytes())
+        book.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number),
+                              outcome="scored", total_cost=cost, seconds=0.0))
+    # 細算帳的第一名是 2 號（0.1），品質段照舊寫搜尋第一名（1 號）。
+    report = build_report(store, quality_targets_path=registry, run_date=RUN_DATE)
+    text = _sections(render_text(report))["品質合不合格"]
+    assert "第一名是：搜尋第一名（1 號）" in text
+
+def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> None:
+    """改了第一階段那一段的低頻權重要認定設定不同；沒改、存下的評估讀得回時是相同。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+    from aosr.search import report as module
+    from tests.engine._stage_one_low_frequency_curves import candidate as curves, demo_curve_db, speaker
+
+    store, registry = _finished(tmp_path)
+    targets = load_quality_targets(registry)
+    stored = SchemeResult.model_validate_json(store.baseline_path.read_bytes())
+    old = stored.candidate.evaluations[0]
+    # 用產品評估器造一類讀第一階段那一段設定的低頻類，指紋是改權重之前那一本的。
+    data = curves(speaker(demo_curve_db(), speaker_id="left"), speaker(demo_curve_db(), speaker_id="right"),
+                  axis=LowFrequencyAxis.SEARCH_48).model_copy(update={"candidate_id": stored.candidate.candidate_id})
+    low = evaluate_low_frequency_response(data, registry=targets, purpose=store.settings.purpose,
+                                          scene_fingerprint=old.scene_fingerprint, placement=old.placement,
+                                          provenance=old.provenance)
+    store.baseline_path.write_text(stored.model_copy(update={"candidate": stored.candidate.model_copy(
+        update={"evaluations": (*stored.candidate.evaluations, low)})}).model_dump_json(), encoding="utf-8")
+    # 對照：登記簿沒改、存下的評估讀得回，設定相同。
+    assert module._same_settings(load_quality_targets(registry), store) is True
+    text = registry.read_text(encoding="utf-8")
+    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
+                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    assert changed != text
+    registry.write_text(changed, encoding="utf-8")
+    assert module._same_settings(load_quality_targets(registry), store) is False
+
+
+def test_blocked_baseline_still_compares_stage_one_settings_through_winner(tmp_path: Path) -> None:
+    """原方案被擋、沒有結果檔時，改了第一階段那一段的權重仍要從搜尋冠軍的存下評估比出設定不同。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+    from aosr.search import report as module
+    from tests.engine._stage_one_low_frequency_curves import candidate as curves, demo_curve_db, speaker
+
+    store, registry = _finished(tmp_path)
+    targets = load_quality_targets(registry)
+    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    assert status.best_trial is not None
+    winner = store.candidate_path(status.best_trial)
+    stored = SchemeResult.model_validate_json(winner.read_bytes())
+    old = stored.candidate.evaluations[0]
+    # 用產品評估器造一類讀第一階段那一段設定的低頻類，指紋是改權重之前那一本的，存進搜尋冠軍的結果檔。
+    data = curves(speaker(demo_curve_db(), speaker_id="left"), speaker(demo_curve_db(), speaker_id="right"),
+                  axis=LowFrequencyAxis.SEARCH_48).model_copy(update={"candidate_id": stored.candidate.candidate_id})
+    low = evaluate_low_frequency_response(data, registry=targets, purpose=store.settings.purpose,
+                                          scene_fingerprint=old.scene_fingerprint, placement=old.placement,
+                                          provenance=old.provenance)
+    winner.write_text(stored.model_copy(update={"candidate": stored.candidate.model_copy(
+        update={"evaluations": (*stored.candidate.evaluations, low)})}).model_dump_json(), encoding="utf-8")
+    store.baseline_path.unlink()  # 原方案被家具擋住：沒有原方案結果檔
+    assert module._same_settings(load_quality_targets(registry), store) is True
+    text = registry.read_text(encoding="utf-8")
+    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
+                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    assert changed != text
+    registry.write_text(changed, encoding="utf-8")
+    assert module._same_settings(load_quality_targets(registry), store) is False
+
+def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
+    """別場的細算帳放進本場資料夾：名次段不給名次，印一句白話。"""
+    from aosr.search.refine import RefineLedger, RefineRow
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = _finished(tmp_path / "a")
+    other, _ = make_store(tmp_path / "b", budget=2)
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(other))
+    store.refine_result_path(1).write_bytes(store.candidate_path(1).read_bytes())
+    book.append(RefineRow(round=1, trial_number=1, result_file=refine_result_name(1),
+                          outcome="scored", total_cost=0.01, seconds=0.0))
+    text = _sections(render_text(build_report(store, quality_targets_path=registry, run_date=RUN_DATE)))["名次"]
+    assert "細算帳不是這一場的" in text
+    assert "排名第" not in text
+
+
+def test_ledger_from_another_search_names_no_winner_in_any_section(tmp_path: Path) -> None:
+    """別場的細算帳放進本場資料夾：名次段不給名次，擺位段也不准宣布它的細算第一名。"""
+    from aosr.search.refine import RefineLedger, RefineRow
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = _finished(tmp_path / "a")
+    other, _ = make_store(tmp_path / "b", budget=2)
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(other))
+    # 別場帳上 2 號代價最低，結果檔也讀得回。
+    store.refine_result_path(2).write_bytes(store.candidate_path(2).read_bytes())
+    book.append(RefineRow(round=1, trial_number=2, result_file=refine_result_name(2),
+                          outcome="scored", total_cost=0.01, seconds=0.0))
+    report = build_report(store, quality_targets_path=registry, run_date=RUN_DATE)
+    text = render_text(report)
+    assert "細算帳不是這一場的" in _sections(text)["名次"]
+    assert "細算第一名" not in report.placement.best_label
+    assert "細算第一名（2 號）" not in text
+
+def test_original_scheme_standards_use_its_own_front_wall(tmp_path: Path) -> None:
+    """換牆搜尋時，原方案那張擺位標準表要用原方案自己的前牆。"""
+    from aosr.config.precision_contracts import default_precision_contracts_path
+    from aosr.search.report import _read_result
+    from aosr.search.report_comparison import placement_report
+
+    # 原方案朝 x0；把房間縮到 xL＝3.6，主位（x＝3.2）離 xL 0.4 m。搜尋設定的前牆是 xL。
+    store, _ = make_store(tmp_path, budget=1, scene_changes={"room_m": {"Lx": 3.6, "Ly": 4.0, "Lz": 3.0}},
+                          layout_changes={"front_wall": "xL"})
+    tuple(_ResultCompute(store)((CandidateJob(None, store.project, store.baseline_path),), 1))
+    report = placement_report(store, SearchStatus(), (), _read_result, default_precision_contracts_path())
+    assert report.original is not None
+    actual = next(item for row in report.original.rows for item in row.actual if item.label == "主位")
+    assert actual.closest_surface == "xL"
+    assert actual.value == pytest.approx(0.4)

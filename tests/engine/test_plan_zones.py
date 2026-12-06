@@ -19,6 +19,7 @@ from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import plan_corner_impedances, plan_layer_materials
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.report_plan import plan_limits
+from aosr.materials.construction_models import MeasuredImpedance
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.physics.three_lane_report_plan import PlanRoom
@@ -241,8 +242,8 @@ def test_zoned_side_wall_needs_its_own_slanted_wall_material() -> None:
                                           corner_materials=_corner_materials("back_left")))
 
 
-def test_measured_zone_on_a_plan_is_refused() -> None:
-    """實測表的接縫與結果頁的實測段還只認六面整面：非長方形房間的分區先不收實測表（同斜牆）。"""
+def test_measured_zone_on_a_plan_is_accepted() -> None:
+    """非長方形房間的分區收實測表（H1）：原本拒收，現在驗得過；斜牆照舊不收（見 test_plan_corner_materials）。"""
     document = _zoned_document()
     zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
     zones["x0"][0]["material"] = {"kind": "measured_impedance", "points": [
@@ -250,8 +251,10 @@ def test_measured_zone_on_a_plan_is_refused() -> None:
         {"frequency_hz": 1000.0, "real_pa_s_m": 700.0, "imag_pa_s_m": -100.0}],
         "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.1}], "backing": "rigid"},
         "source_and_conditions": "考卷用", "fill_rule": "log_linear_table_base_assembly_outside_v1"}
-    with pytest.raises(ValueError, match="實測表"):
-        _with_plan(Scheme.model_validate(document), _plan())
+    planned = _with_plan(Scheme.model_validate(document), _plan())
+    planned_zones = planned.scene.surface_zones_by_wall
+    assert planned.scene.plan is not None and planned_zones is not None
+    assert isinstance(cast(RectangleZone, planned_zones["x0"][0]).material, MeasuredImpedance)
 
 
 def test_fem_splits_the_zoned_ceiling() -> None:

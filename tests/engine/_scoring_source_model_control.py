@@ -27,6 +27,7 @@ from typing import Final
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.reporting.evaluation import read_registry_settings
 from aosr.physics import report_io, three_lane_report, three_lane_report_batch
 from aosr.physics.report_io import ReportOutput
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
@@ -51,7 +52,8 @@ from tests.engine._report_cache import shared_control_pair
 
 PURPOSE: Final[str] = "dedicated_two_channel_listening_room"
 TARGETS = config_path("quality_targets.toml")
-WINDOW_S: Final[float] = 15.0 / 1000.0
+# 補算窗跟著登記簿那一把走（#1468 起 20 ms）；登記簿改了窗，這裡不用另改字面值。
+WINDOW_S: Final[float] = read_registry_settings(TARGETS, PURPOSE).window_s
 SPEAKERS: Final[dict[str, dict[str, float]]] = {
     "left": {"x": 1.15, "y": 0.95, "z": 1.2},
     "right": {"x": 0.6, "y": 3.6, "z": 1.25},

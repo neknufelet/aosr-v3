@@ -260,6 +260,10 @@ def _distances(variant: VariantRecord, official: int | None,
 
 def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path: Path, *,
              baseline_blocked: bool = False) -> CrossoverSummary:
+    # 帳本身分先驗：共用入口在表頭不是這一場時交回空列，這一句若放在讀列之後就會被「少於兩列」蓋掉。
+    # 帳本檔不在時照原本的流程走。
+    if store.refine_ledger_path.exists() and RefineLedger.read(store.refine_ledger_path)[0] != header_for(store):
+        raise CrossoverUnverified("細算帳身分與搜尋快照不同")
     rows = tuple(row for row in read_refinement_rows(store) if row.outcome == "scored")
     if len(rows) < 2:
         raise CrossoverUnverified("有分數的細算列少於兩列，做不出比較")
@@ -270,8 +274,6 @@ def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path
         raise CrossoverUnverified("評分設定與搜尋快照不同") from error
     if not same_settings:
         raise CrossoverUnverified("評分設定與搜尋快照不同")
-    if RefineLedger.read(store.refine_ledger_path)[0] != header_for(store):
-        raise CrossoverUnverified("細算帳身分與搜尋快照不同")
     baseline = next((row for row in rows if row.trial_number is None), None)
     if baseline is None and not baseline_blocked:
         raise CrossoverUnverified("有分數的細算表缺原方案，無法釘住比較身分")

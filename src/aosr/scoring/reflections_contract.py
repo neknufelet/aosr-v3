@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 from aosr.geometry.shoebox import WALL_SEQUENCE_ORDER
 from aosr.physics.report_source import SourceModelKind
-from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K
+from aosr.physics.reflection_window import SHOEBOX_WINDOW_GUARDED_ORDER_K
 from aosr.scoring.contract_base import (
     FrequencyRange,
     FrozenModel,
@@ -156,7 +156,9 @@ class ReflectionChannel(FrozenModel):
             raise ValueError("出身與聲道身分不一致")
         if self.computed_order_k < self.report_order_k:
             raise ValueError("補算階數不得小於主報表階數")
-        if self.validation == "validated" and self.computed_order_k > NUMERICALLY_GUARDED_ORDER_K:
+        # 聲道不記房型、聲源模型與家具，查不出是哪一個組合，只能用所有組合裡最寬的長方體範圍（#1468）；
+        # 各組合的守數範圍由反射窗模型自己查（reflection_window.numerically_guarded_order），聲道照抄窗的 validation。
+        if self.validation == "validated" and self.computed_order_k > SHOEBOX_WINDOW_GUARDED_ORDER_K:
             raise ValueError("驗證階數不得超過數值保證階數")
         if self.coverage not in ("complete", "approximate") and self.state is MetricState.MEASURED:
             raise ValueError("覆蓋未完成的聲道不可已量")
