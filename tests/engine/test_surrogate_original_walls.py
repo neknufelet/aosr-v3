@@ -14,16 +14,18 @@ from typing import cast
 import pytest
 
 from aosr.config.material_gradient import SCHEME_MATERIAL
+from aosr.gradient import run
 from aosr.gradient.surrogate_coverage import (
-    SurrogateNotTrainedOn, changed_held_walls, changed_original_walls, check_original_walls, held_walls, original_walls_of,
-    scheme_original_walls, scheme_saved_walls,
+    COVERAGE_VERSION, SurrogateNotTrainedOn, changed_held_walls, changed_original_walls, check_original_walls, coverage_for,
+    held_walls, kept_problems, original_walls_of, scheme_original_walls, scheme_saved_walls,
 )
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.search_library import PresetMaterial, SearchMaterials
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine.test_surrogate_training import _mounted_scheme, _sets
+from tests.engine.test_surrogate_training import SEARCH, _mounted_scheme, _sets
 
 
 def _trained(tmp_path: Path, case: Scheme) -> Path:
@@ -295,6 +297,43 @@ def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_t
            f"{RIGHT_WORDS}現在貼的構造（選到不貼會保留它）認不出是材料庫哪一種可調材料（例如手填的別種板），"
            "替身沒在這一區訓練過它")
     _search_check(tmp_path / "cli")(board, {RIGHT: ("glass_wool_48k",)})
+
+
+TEMPLATE_48K = "glass_wool_48k_50mm_gap50"
+
+
+def _flow_table(flow: float) -> tuple[PresetMaterial, ...]:
+    """產品構造清單裡 48K 換樣板的流阻換成 ``flow``（代號、層序不變），其餘照產品清單。"""
+    table = []
+    for preset in run.presets_table():
+        material = json.loads(json.dumps(preset.material))
+        if preset.id == TEMPLATE_48K:
+            material["layers"][0]["flow_resistivity_pa_s_m2"] = flow
+        table.append(preset.model_copy(update={"material": material}))
+    return tuple(table)
+
+
+def _kept_from(table: tuple[PresetMaterial, ...], preset_id: str) -> MountedOnWall:
+    """構造清單 ``table`` 裡 ``preset_id`` 的層，貼在右區原牆上（照現在存的）。"""
+    material = next(preset.material for preset in table if preset.id == preset_id)
+    return MountedOnWall.model_validate({"layers": [dict(layer) for layer in cast(list[dict[str, object]], material["layers"])],
+                                         "wall": _saved(scheme())[RIGHT].model_dump(mode="json")})
+
+
+def test_a_kept_family_whose_template_changed_under_the_same_id_needs_a_rebuild(tmp_path: Path) -> None:
+    """3a 替-03／替-08：替身記的是流阻 19100 的 48K 家族，之後同代號的構造改成 30000、搜尋區存的也是新版；這一區准用只有
+    「不貼」（48K 不在走得到的家族裡，前面的涵蓋檢查略過它），保留構造這一條只認家族代號與訓練盒、沒比訓練時的材料內容，
+    就放行了沒訓練過的新材料。要拒收、講是材料內容換過（不露代號）。"""
+    old, new = _flow_table(19100.0), _flow_table(30000.0)
+    path = _trained(tmp_path, scheme())
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["version"] = COVERAGE_VERSION
+    document["coverage"] = coverage_for(SearchMaterials(SEARCH, old, ())).model_dump(mode="json")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    kept = {RIGHT: _kept_from(new, TEMPLATE_48K)}
+    assert kept_problems(path, kept, SearchMaterials(SEARCH, new, ()), names={RIGHT: RIGHT_WORDS}) == [
+        f"{RIGHT_WORDS}現在貼的 48K 玻璃棉構造（選到不貼會保留它）：材料內容跟替身訓練時不同（同一種材料換過內容），"
+        "替身沒在這一區訓練過這個版本"]
 
 
 def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
