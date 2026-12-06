@@ -466,7 +466,6 @@ async function readScheme(wanted, mine) {
   changed();
   schemeId = null;
   facts = null;
-  delete document.body.dataset.ssRunning;  // 鎖是讀好的那一份的；換讀（或讀失敗）就放下，讀好了頁底再追一次（審查 #1736 第 5 條）
   showForm(false);
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);

@@ -343,16 +343,15 @@ async function follow() {
   timer = null;
   // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
   const name = pageScheme();
-  if (!name) { delete document.body.dataset.ssRunning; return; }
+  // 鎖（data-ss-running）只在替讀好的那一份判定之後才放：讀新方案的路上、讀失敗都留著——放早了，天雲那一塊會在讀的路上
+  // 解開、改動照舊存回正在搜擺位的那一份（審查 #1736 第二輪 b1）。讀好了 readScheme 會再叫這裡。
+  if (!name) return;
   followed = name;
   const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = newestOf(listing.jobs, name);
-    if (pageScheme() !== name || turn !== follows) {
-      if (!pageScheme()) delete document.body.dataset.ssRunning;  // 換讀別份還沒讀到（或讀失敗）：鎖不准留著（審查 #1736 第 5 條）
-      return;
-    }
+    if (pageScheme() !== name || turn !== follows) return;  // 鎖照上面那條規矩留著，等讀好的那一份來判
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {

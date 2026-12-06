@@ -234,6 +234,7 @@ window.durationWords = (seconds) => {
       if (old && info && old.textContent === text && old.getAttribute("href") === info.href) {
         old.title = info.state_text || "";
       } else {
+      for (const why of top.querySelectorAll(".go-why")) why.remove();  // 那一句跟著那一顆：換了或沒了就收掉（審查 #1736 第二輪 b2）
       old?.remove();
       for (const dot of top.querySelectorAll(".top-running-dot")) dot.remove();
       if (info) {

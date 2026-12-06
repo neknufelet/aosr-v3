@@ -299,7 +299,8 @@ def test_use_does_not_write_back_the_finished_run_when_an_older_one_was_resumed(
 
 def test_links_wait_for_every_queued_save_and_say_why_they_stayed(browser: Browser, tmp_path: Path) -> None:
     """審查 #1736 第 2、3 條：02「這份方案正在挑材料：去看 ▸」走同一支跳頁（帶 data-keep-scheme、先等存檔）；
-    等第一筆的時候又排進第二筆，第二筆存不成就不走，連結旁邊講一句為什麼。"""
+    等第一筆的時候又排進第二筆，第二筆存不成就不走，連結旁邊講一句為什麼。
+    連結自己先問一次有沒有排著的（決定要不要攔下這一下），那一次不算一輪；迴圈第一輪存好、第二輪存不成（第二輪 b3）。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         gradient = {"job_id": "g-1735", "scheme_id": OTHER, "state": "searching", "state_text": "搜尋中", "created_at": 30.0}
@@ -309,7 +310,7 @@ def test_links_wait_for_every_queued_save_and_say_why_they_stayed(browser: Brows
         expect(link).to_have_text("去看 ▸")
         expect(link).to_have_attribute("data-keep-scheme", "1")
         page.evaluate("""() => { let asked = 0;
-          window.pendingSaves = () => { asked += 1; return asked === 1 ? Promise.resolve(true) : asked === 2 ? Promise.resolve(false) : null; }; }""")
+          window.pendingSaves = () => { asked += 1; return asked <= 2 ? Promise.resolve(true) : asked === 3 ? Promise.resolve(false) : null; }; }""")
         page.evaluate("window.openSearchSource()")  # 這一句住在頂列方案框裡
         link.click()
         expect(page.locator("#scheme-message .go-why")).to_have_text("右欄有改動沒存成，先處理再走")
@@ -317,22 +318,51 @@ def test_links_wait_for_every_queued_save_and_say_why_they_stayed(browser: Brows
         assert watched.page_errors == []
 
 
-def test_a_failed_read_of_another_scheme_releases_the_lock(browser: Browser, tmp_path: Path) -> None:
-    """審查 #1736 第 4、5 條：鎖著正在搜擺位的那一份，換讀一份讀不到的——鎖要放下，而且沒讀到方案時「＋ 禁區」照舊停用，
-    不准被解鎖一律打開。"""
+def test_the_lock_holds_until_a_scheme_is_read_and_judged(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1736 第 4、5 條與第二輪 b1、b4：鎖著正在搜擺位的甲，換讀一份讀不到的——鎖照樣留著（天雲停用、「＋ 禁區」停用），
+    改動不准趁沒有方案時存回甲；再換讀沒在算的乙，讀的路上照樣鎖著，讀好、頁底替乙判定之後才放下，「＋ 禁區」照乙的規矩打開。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
         page = watched.page
         _answer(page, base, _running())
         page.goto(f"{base}/search-start?scheme={NAME}")
         expect(page.locator("#ss-locked")).to_be_visible()
+        expect(page.locator("#cloud-on")).to_be_disabled()
         page.evaluate("""() => { const pick = document.getElementById('scheme-pick');
           pick.append(new Option('ghost-1736', 'ghost-1736')); pick.value = 'ghost-1736';
           document.getElementById('load-scheme').click(); }""")
         expect(page.locator("#scheme-message")).not_to_contain_text("正在讀方案")
         page.clock.run_for(5100)
+        assert page.evaluate("document.body.dataset.ssRunning") == "1"
+        expect(page.locator("#cloud-on")).to_be_disabled()
+        expect(page.locator("#add-keep-out")).to_be_disabled()
+        held: list[Route] = []
+        page.route(f"{base}/api/search-jobs/schemes/{OTHER}", lambda route: held.append(route))
+        with page.expect_request(lambda request: request.url.endswith(f"/api/search-jobs/schemes/{OTHER}")):
+            page.evaluate(f"""() => {{ document.getElementById('scheme-pick').value = {json.dumps(OTHER)};
+              document.getElementById('load-scheme').click(); }}""")
+        expect(page.locator("#cloud-on")).to_be_disabled()  # 讀乙的路上：天雲照樣鎖著（第二輪 b1）
+        assert page.evaluate("document.body.dataset.ssRunning") == "1"
+        held[0].continue_()
         expect(page.locator("#ss-locked")).to_have_count(0)
         assert page.evaluate("document.body.dataset.ssRunning") is None
-        expect(page.locator("#add-keep-out")).to_be_disabled()
+        expect(page.locator("#add-keep-out")).to_be_enabled()
+        assert watched.page_errors == []
+
+
+def test_the_top_bar_note_goes_with_its_link(browser: Browser, tmp_path: Path) -> None:
+    """第二輪 b2：頂列「回去看 ▸」存不成時旁邊那一句，那一跑算完（那一顆收掉）就跟著收掉，不留在頂列。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        replies = _running()
+        _answer(page, base, replies)
+        page.goto(f"{base}/search-start?scheme={OTHER}")
+        page.evaluate("window.pendingSaves = () => Promise.resolve(false)")
+        page.locator("#top-running").click()
+        expect(page.locator(".app-top .go-why")).to_have_text("右欄有改動沒存成，先處理再走")
+        replies.update(_idle())
+        page.clock.run_for(5100)
+        expect(page.locator("#top-running")).to_have_count(0)
+        expect(page.locator(".app-top .go-why")).to_have_count(0)
         assert watched.page_errors == []
 
 
