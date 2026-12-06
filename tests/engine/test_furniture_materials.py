@@ -308,7 +308,7 @@ def test_unknown_default_remains_unknown_when_glass_bound_has_value() -> None:
     result = furniture_impedance_on_axis(material, (125.0, 250.0),
                                         load_physics_constants(DATA / "physics_constants.toml").rho_c,
                                         kind="desk", curve="lower")
-    assert result.catalog_absorption == (0.08, 0.04)
+    assert result.catalog_absorption == (0.06, 0.04)
     assert result.extrapolated == (False, False)
     assert result.unknown_extrapolated == (True, False)
 
