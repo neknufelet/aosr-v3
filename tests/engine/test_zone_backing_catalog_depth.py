@@ -112,6 +112,37 @@ def test_an_all_constant_impedance_room_search_backing_has_no_known_depth(entran
         assert refusal is not None, "固定阻抗背材沒有厚度，開跑卻把整個上限留給前層"
 
 
+def test_a_folded_room_that_fails_its_own_checks_is_refused_in_plain_words() -> None:
+    """六面數字還原失敗應說這份方案的原因，不能冒充原方案問題或漏出另一種例外。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.paths import config_path
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._surface_zone_cases import OLD, zone_document
+
+    document = Scheme.model_validate(zone_document() | {"scheme_id": "room109"}).model_dump(mode="json")
+    scene = cast(dict[str, object], document["scene"])
+    scene["scattering_by_wall"] = dict.fromkeys(cast(dict[str, float], scene[OLD]), 0.2) | {"x0": 1.2}
+    scheme = Scheme.model_validate(document)
+    assert scheme.scene.surface_zones_by_wall is None
+    assert scheme.scene.impedance_pa_s_per_m_by_wall is not None
+    design = _search_design()
+    assert design.original_scheme_id is None
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+
+    refusal = None
+    try:
+        plan_search(scheme, design, GradientRequest(), settings, pair=False)
+    except ValueError as error:
+        refusal = error
+
+    assert isinstance(refusal, PlanRefused), str(refusal)
+    assert "原方案" not in str(refusal)
+    assert str(refusal).startswith("這份方案的牆面材料還原不出來：")
+    assert "scene.scattering_by_wall.x0" in str(refusal)
+    assert "必須落在 [0,1]（散射係數）" in str(refusal)
+
+
 def test_a_layered_backing_still_counts_its_depth() -> None:
     vpr_id, = FITTED_VPR_IDS
     entry, = [item for item in builtin_entries() if item.id == vpr_id]

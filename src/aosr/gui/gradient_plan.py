@@ -70,6 +70,7 @@ from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
+from aosr.gui.zone_result import BaselineRefused
 from aosr.gui.zone_targets import catalog_candidates, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
@@ -173,7 +174,10 @@ def _zone_materials(scheme: Scheme, design: DesignSettings | None) -> dict[tuple
             item.mode == "search" and item.backing_entry is not None
             for zones in (design.zones if design is not None else {}).values() for item in zones.values()):
         return {}
-    zones = expanded_zones(scheme)
+    try:
+        zones = expanded_zones(scheme)
+    except BaselineRefused as exc:
+        raise PlanRefused(f"這份方案的牆面材料還原不出來：{exc.__cause__ or exc}") from exc
     return {(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
             for wall, items in zones.items() for item in items}
 
