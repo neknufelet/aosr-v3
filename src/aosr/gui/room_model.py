@@ -239,7 +239,11 @@ class RoomModels:
         earlier = self.started.get(text)
         if earlier is not None:
             try:
-                if self.manager.get(str(earlier["run_id"]))["status"] in ("running", "done"):
+                state = self.manager.get(str(earlier["run_id"]))
+                # 完成的工作要結果檔還在才算數：檔不在（被清掉、搬走）就淘汰這筆紀錄、這次重算
+                # （逐塊審主線第五步 Astra 5-13：修前只查紀錄寫沒寫完成，永遠拿回同一筆壞工作）。
+                done = state["status"] == "done" and Path(str(state["result_path"])).is_file()
+                if state["status"] == "running" or done:
                     return earlier
             except (ValueError, FileNotFoundError, KeyError):
                 pass
