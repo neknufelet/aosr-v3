@@ -26,6 +26,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.config.paths import config_path
+from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.geometry.room_files import looks_like_dae, read_room_file
 from aosr.geometry.room_shell import RoomShell, Solid, check_room_shell
@@ -195,12 +196,8 @@ def _replace_file(path: Path, data: bytes) -> None:
 def _settings_fingerprint() -> str:
     """子行程每一次都會從磁碟重讀的計算設定（產品空氣、匯入設定）現在的樣子；換了設定就不能沿用舊工作
     （逐塊審主線第五步 Astra 5-14：修前重用鍵只有模型路徑與每層材料，服務不重開時換了設定仍回舊數字）。
-    產品空氣跟低頻子行程同一支入口讀，才跟它實際算的那一份一致。"""
-    from aosr.reporting import room_shell_run
-
-    # 子行程算的時候用的就是它自己模組裡綁的那一支，所以從那裡讀（mypy 不認模組之間的隱式再匯出，用 getattr 取得）。
-    read_air = getattr(room_shell_run, "product_air_environment")
-    air, _ = read_air()
+    產品空氣用的是定義它的那一支（低頻、高音子行程各自匯入的也是這一支），不是另寫一份。"""
+    air, _ = product_air_environment()
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
     fingerprint = {"air": air.model_dump(mode="json"), "import": settings.model_dump(mode="json")}
     return hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()

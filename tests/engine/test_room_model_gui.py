@@ -34,7 +34,7 @@ from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
 from aosr.gui import room_model
 from aosr.gui.room_model import HARD_KEY, RoomModels, _layer_areas, _layer_faces, room_model_routes
 from aosr.materials.library import builtin_entries, dump_user_library
-from aosr.reporting import room_shell_run
+from aosr.config.product_air import product_air_environment
 from aosr.reporting.room_shell_run import run
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -412,9 +412,9 @@ def test_changing_the_product_air_settings_does_not_reuse_the_finished_low_run(
         url = f"/api/room-models/{model['id']}/runs"
         first = client.post(url, json={"materials": materials}).json()
         assert _wait_done(client, str(first["run_id"]))["status"] == "done"
-        air, ranges = room_shell_run.product_air_environment()
+        air, ranges = product_air_environment()
         changed = air.model_copy(update={"sound_speed_m_s": air.sound_speed_m_s + 5.0})
-        monkeypatch.setattr(room_shell_run, "product_air_environment", lambda: (changed, ranges))
+        monkeypatch.setattr(room_model, "product_air_environment", lambda: (changed, ranges))
         again = client.post(url, json={"materials": materials}).json()
         assert again["run_id"] != first["run_id"]
 
