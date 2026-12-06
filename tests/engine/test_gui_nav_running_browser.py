@@ -198,7 +198,10 @@ def test_review_fixes_on_the_02_page(browser: Browser, tmp_path: Path) -> None:
         expect(page.locator("#now-front")).to_be_disabled()
         top = page.locator("#top-running")
         top.focus()
+        # 換一句狀態原文，等它真的畫上去（滑過的字換了）才看焦點：不然輪詢還沒回來就先過關（審查 #1736 第 7 條）。
+        replies["/api/search-jobs"] = _listing(_job() | {"state_text": "搜尋中（第 2 輪）"}, busy=JOB)
         page.clock.run_for(5100)
+        expect(top).to_have_attribute("title", "搜尋中（第 2 輪）")
         expect(top).to_be_focused()
         page.goto(f"{base}/search-start")
         expect(page.locator("#ss-empty")).to_be_visible()
@@ -220,7 +223,8 @@ def test_review_fixes_on_links_and_slow_lists(browser: Browser, tmp_path: Path) 
         page.evaluate("window.pendingSaves = () => Promise.resolve(false)")
         page.evaluate("document.getElementById('run-log').open = true")
         page.locator("#job-list button").click()
-        expect(page.locator("#job-message")).to_have_text("右欄有改動沒存成，先處理再換頁")
+        expect(page.locator("#go-message")).to_have_text("右欄有改動沒存成，先處理再換頁")
+        expect(page.locator("#go-message")).to_be_visible()  # #job-block 藏著也看得到（審查 #1736 第 8 條）
         assert f"scheme={OTHER}" in page.url
         replies.update(_running())
         page.goto(f"{base}/?scheme={OTHER}")
@@ -254,4 +258,96 @@ def test_go_back_from_01_with_unsaved_edits_keeps_the_running_scheme(browser: Br
         expect(page.locator("#leave-edits")).to_be_visible()
         page.get_by_role("button", name="不存走", exact=True).click()
         page.wait_for_url(f"{base}{RUNNING_HREF}")
+        assert watched.page_errors == []
+
+
+def _two_runs(data_dir: Path, older_state: str) -> dict[str, object]:
+    """同一份方案兩場：較新的 j-new 做完了（有一組可以用），較舊的 j-old 狀態照 older_state。"""
+    document = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    points = document["receiver_set"]["points"]
+    placed = {"speakers": {key: {**point, "x": round(point["x"] + 0.1, 6)} for key, point in document["speakers"].items()},
+              "receivers": {point["receiver_id"]: point["position_m"] for point in points},
+              "primary_m": points[0]["position_m"], "furniture": []}
+    newer = _job("done") | {"job_id": "j-new", "created_at": 20.0, "search_id": "s-new", "actions": {}}
+    older = _job(older_state) | {"job_id": "j-old", "created_at": 10.0, "search_id": "s-old"}
+    rows = {"trials": [[0, 0.5]], "rows": [{"trial": 0, "total": 0.25, "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0,
+                                            "params": {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0}}]}
+    return {"/api/search-jobs": _listing(newer, older), "/api/gradient/jobs": _listing(),
+            "/api/search-jobs/j-new/placements": rows, "/api/search-jobs/j-old/placements": {"trials": [], "rows": []},
+            "/api/search-jobs/j-new/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+
+
+def test_use_does_not_write_back_the_finished_run_when_an_older_one_was_resumed(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1736 第 1 條：看著做完的新一場，別的分頁把舊的一場接續了（輪詢還沒換過去）——按「用第 1 組」不准照新一場寫回、
+    不准進 03，講明另一場正在搜擺位。"""
+    data_dir = _data(tmp_path)
+    before = (data_dir / "schemes" / f"{NAME}.json").read_bytes()
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        replies = _two_runs(data_dir, "stopped")
+        _answer(page, base, replies)
+        page.goto(f"{base}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        replies["/api/search-jobs"] = _two_runs(data_dir, "searching")["/api/search-jobs"]
+        go.click()
+        expect(page.locator("#pr-note")).to_contain_text("另一場正在搜擺位")
+        assert "step=03" not in page.url
+        assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+        assert watched.page_errors == []
+
+
+def test_links_wait_for_every_queued_save_and_say_why_they_stayed(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1736 第 2、3 條：02「這份方案正在挑材料：去看 ▸」走同一支跳頁（帶 data-keep-scheme、先等存檔）；
+    等第一筆的時候又排進第二筆，第二筆存不成就不走，連結旁邊講一句為什麼。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        gradient = {"job_id": "g-1735", "scheme_id": OTHER, "state": "searching", "state_text": "搜尋中", "created_at": 30.0}
+        _answer(page, base, {"/api/search-jobs": _listing(), "/api/gradient/jobs": _listing(gradient)})
+        page.goto(f"{base}/search-start?scheme={OTHER}")
+        link = page.locator("#scheme-message a")
+        expect(link).to_have_text("去看 ▸")
+        expect(link).to_have_attribute("data-keep-scheme", "1")
+        page.evaluate("""() => { let asked = 0;
+          window.pendingSaves = () => { asked += 1; return asked === 1 ? Promise.resolve(true) : asked === 2 ? Promise.resolve(false) : null; }; }""")
+        page.evaluate("window.openSearchSource()")  # 這一句住在頂列方案框裡
+        link.click()
+        expect(page.locator("#scheme-message .go-why")).to_have_text("右欄有改動沒存成，先處理再走")
+        assert f"scheme={OTHER}" in page.url and "/gradient" not in page.url
+        assert watched.page_errors == []
+
+
+def test_a_failed_read_of_another_scheme_releases_the_lock(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1736 第 4、5 條：鎖著正在搜擺位的那一份，換讀一份讀不到的——鎖要放下，而且沒讀到方案時「＋ 禁區」照舊停用，
+    不准被解鎖一律打開。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, _running())
+        page.goto(f"{base}/search-start?scheme={NAME}")
+        expect(page.locator("#ss-locked")).to_be_visible()
+        page.evaluate("""() => { const pick = document.getElementById('scheme-pick');
+          pick.append(new Option('ghost-1736', 'ghost-1736')); pick.value = 'ghost-1736';
+          document.getElementById('load-scheme').click(); }""")
+        expect(page.locator("#scheme-message")).not_to_contain_text("正在讀方案")
+        page.clock.run_for(5100)
+        expect(page.locator("#ss-locked")).to_have_count(0)
+        assert page.evaluate("document.body.dataset.ssRunning") is None
+        expect(page.locator("#add-keep-out")).to_be_disabled()
+        assert watched.page_errors == []
+
+
+def test_a_result_page_that_did_not_finish_still_carries_its_scheme(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1736 第 6 條：結果頁那一次沒寫出結果（狀態不明／失敗／停掉）時也寫明是哪一份方案，頂列 02 帶這一份，
+    不退回上次打開的別份。"""
+    run_id = "f" * 32
+    with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, base, _idle())
+        page.route(f"{base}/api/results/{run_id}", lambda route: route.fulfill(status=404, json={"run_unknown": True, "error": "考卷：狀態不明"}))
+        page.route(f"{base}/api/runs/{run_id}", lambda route: route.fulfill(json={"scheme_id": NAME}))
+        page.goto(f"{base}/?scheme={OTHER}")  # 上次打開的是別份
+        page.goto(f"{base}/results/{run_id}")
+        page.wait_for_function(f"document.body.dataset.scheme === {json.dumps(NAME)}")
+        page.locator(".app-steps a").nth(1).click()
+        page.wait_for_url(f"{base}/search-start?scheme={NAME}")
         assert watched.page_errors == []

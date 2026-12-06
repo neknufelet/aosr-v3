@@ -271,9 +271,14 @@ async function use(event) {
     // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
     // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
     const listing = await getJson("/api/search-jobs");
-    const newest = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0];
-    if (newest?.job_id !== job.job_id) { note("這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按"); follow(); return; }
+    // 跟頁底同一支判斷（newestOf：正在算的那一場優先）：舊的一場被接續了，不准照已做完的新一場寫回（審查 #1736 第 1 條）。
+    const newest = newestOf(listing.jobs, name);
+    if (newest?.job_id !== job.job_id) {
+      note(newest && newest.created_at < job.created_at ? "這份方案有另一場正在搜擺位（可能是別的分頁接續的），已換過去；看過再按"
+        : "這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按");
+      follow();
+      return;
+    }
     const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
       || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
     const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
@@ -344,7 +349,10 @@ async function follow() {
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = newestOf(listing.jobs, name);
-    if (pageScheme() !== name || turn !== follows) return;
+    if (pageScheme() !== name || turn !== follows) {
+      if (!pageScheme()) delete document.body.dataset.ssRunning;  // 換讀別份還沒讀到（或讀失敗）：鎖不准留著（審查 #1736 第 5 條）
+      return;
+    }
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {

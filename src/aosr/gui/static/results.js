@@ -363,6 +363,7 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   $("reject-restart").textContent = next;
   const run = await fetch(`/api/runs/${resultId}`).then((response) => response.json()).catch(() => ({}));
   if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
+  if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
 async function load() {
   let response, data;

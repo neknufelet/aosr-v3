@@ -185,20 +185,38 @@ window.durationWords = (seconds) => {
   window.aosrRunning = newest;
   // 跳去正在算的那一跑之前先等這一頁排隊的存檔（02 的天雲，search_cloud.js 的 pendingSaves）做完；存不成回假、留在這一頁
   // （審查 #1735 第 3 條，跟頂列「開新房間」同一條路）。
+  // 等的時候又排進來的也等完（跟 search_results.js 寫回前那一段同一個迴圈）；已經在等著走的再按一次不另開一條，回 null（審查 #1736 第 3 條）。
+  let going = false;
   window.aosrGo = async (href) => {
-    const waiting = window.pendingSaves?.();
-    if (waiting && !await waiting) return false;
-    location.assign(href);
-    return true;
+    if (going) return null;
+    going = true;
+    try {
+      for (let waiting = window.pendingSaves?.(); waiting; waiting = window.pendingSaves?.()) {
+        if (!await waiting) return false;
+      }
+      location.assign(href);
+      return true;
+    } finally {
+      going = false;
+    }
   };
   function goLink(href, text) {
     const link = Object.assign(document.createElement("a"), {href, textContent: text});
     // 指名哪一份方案的連結：01 離頁那一問不准把網址的方案換成現在開著的那一份（home.js，審查 #1735 第 1 條）。
     link.dataset.keepScheme = "1";
-    link.addEventListener("click", (event) => {
+    link.addEventListener("click", async (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !window.pendingSaves?.()) return;
       event.preventDefault();
-      window.aosrGo(link.href);
+      if (await window.aosrGo(link.href) !== false) return;
+      // 存不成留在這一頁：連結旁邊講一句為什麼沒走（審查 #1736 第 3 條），紅字跟頂列「開新房間」那一句同一個樣子。
+      let why = link.nextElementSibling?.classList.contains("go-why") ? link.nextElementSibling : null;
+      if (!why) {
+        why = Object.assign(document.createElement("span"), {className: "notice go-why"});
+        why.setAttribute("role", "status");
+        why.style.cssText = "align-self:center;margin-left:8px;font-size:13px";
+        link.after(why);
+      }
+      why.textContent = "右欄有改動沒存成，先處理再走";
     });
     return link;
   }

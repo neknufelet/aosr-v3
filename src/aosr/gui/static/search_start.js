@@ -417,8 +417,14 @@ function applyLock() {
     if (!add.disabled) { add.disabled = true; add.dataset.ssLocked = "1"; }
     return;
   }
-  for (const note of document.querySelectorAll(".ss-locked")) note.remove();
-  for (const node of document.querySelectorAll("[data-ss-locked]")) { node.disabled = false; delete node.dataset.ssLocked; }
+  const notes = document.querySelectorAll(".ss-locked"), locked = document.querySelectorAll("[data-ss-locked]");
+  // 沒有鎖著的就不動：下面重算會改到「停用」，盯著它的觀察者又叫回這裡，一直有東西可改就停不下來。
+  if (!notes.length && !locked.length) return;
+  for (const note of notes) note.remove();
+  for (const node of locked) { node.disabled = false; delete node.dataset.ssLocked; }
+  // 解開之後照頁面自己的規矩重算該停用的（沒讀到方案時「＋ 禁區」與預算停用、量不出前牆時「現在」三格停用），
+  // 不准一律打開（審查 #1736 第 4 條）。
+  if (facts) checkRanges(); else showForm(false);
 }
 
 // 方案事實只給人看：公尺取到公釐（表單與送出的設定照原值，不經過這裡）。
@@ -460,6 +466,7 @@ async function readScheme(wanted, mine) {
   changed();
   schemeId = null;
   facts = null;
+  delete document.body.dataset.ssRunning;  // 鎖是讀好的那一份的；換讀（或讀失敗）就放下，讀好了頁底再追一次（審查 #1736 第 5 條）
   showForm(false);
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);
@@ -526,7 +533,8 @@ async function readScheme(wanted, mine) {
     if (!running || running.scheme !== asked || schemeId !== asked || running.stage === "02") return;
     const node = byId("scheme-message");
     node.classList.remove("notice");
-    node.replaceChildren(`這份方案正在${running.doing}：`, el("a", {href: running.href, text: "去看 ▸"}));
+    // 跳頁前先等右欄排隊的存檔（審查 #1736 第 2 條），跟頂列「回去看 ▸」同一支。
+    node.replaceChildren(`這份方案正在${running.doing}：`, window.aosrGoLink?.(running.href, "去看 ▸") ?? el("a", {href: running.href, text: "去看 ▸"}));
   });
 }
 window.reloadSearchScheme = () => loadScheme();
@@ -1219,7 +1227,7 @@ function drawList() {
         const name = encodeURIComponent(job.scheme_id);
         const went = await window.aosrGo(job.stage_one ? `/?scheme=${name}`
           : `/search-start?scheme=${name}&job=${encodeURIComponent(job.job_id)}`);
-        if (!went) say("job-message", "右欄有改動沒存成，先處理再換頁", true);
+        if (went === false) say("go-message", "右欄有改動沒存成，先處理再換頁", true);  // 寫在清單底下：#job-block 可能藏著（審查 #1736 第 8 條）
       }}})));
     table.append(row);
   }
