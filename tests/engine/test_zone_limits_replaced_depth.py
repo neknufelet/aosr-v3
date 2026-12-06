@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 
 from aosr.gui.zone_limits import DepthTargets, zone_limits
-from aosr.materials.library import FixedEntry
+from aosr.materials.library import FixedEntry, LibraryEntry
 from tests.engine.test_gui_zone_limits import _codes, _design, _library_targets, _picked, _zones
 from tests.engine.test_material_gradient_allowed import _measured
 
@@ -40,7 +40,7 @@ def _bare_wall_document() -> dict[str, object]:
     return document
 
 
-def _check_replaced(document: dict[str, object], replaced: str, *entries: FixedEntry) -> list[dict[str, str]]:
+def _check_replaced(document: dict[str, object], replaced: str, *entries: LibraryEntry) -> list[dict[str, str]]:
     from tests.engine.test_gui_zone_limits import _lines
     targets = _library_targets(*entries)
     setting = {"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.02, "replaced_entry": replaced}, "auto1": {"mode": "search"}}}
