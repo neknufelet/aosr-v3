@@ -18,7 +18,8 @@ from aosr.scoring.reflections_contract import (
     ReflectionChannel, ReflectionsAndEchoPayload, ReflectionSource,
 )
 from tests.engine.test_reflections import (
-    _AXIS, _ROOM, _evaluate, _pair, _record, _third_decay, _vary_pair,
+    _AXIS, _ROOM, TEST_SCENARIO_WINDOW_S, _evaluate, _pair, _record, _third_decay, _vary_pair,
+    scenario_registry_text,
 )
 
 
@@ -81,9 +82,9 @@ def test_window_total_ignores_large_outside_reflection() -> None:
     assert table is not None
     direct = next(row.delay_s for row in table.rows if row.order == 0)
     inside = next(index for index, row in enumerate(table.rows)
-                  if row.order > 0 and row.delay_s - direct <= 0.015)
+                  if row.order > 0 and row.delay_s - direct <= TEST_SCENARIO_WINDOW_S)
     outside = next(index for index, row in enumerate(table.rows)
-                   if row.order > 0 and row.delay_s - direct > 0.015)
+                   if row.order > 0 and row.delay_s - direct > TEST_SCENARIO_WINDOW_S)
     left = _energy_rows(left, {inside: {1000.0: 0.25}, outside: {1000.0: 1000.0}})
     result = _evaluate((left, right))
     channel = _channel(result)
@@ -197,7 +198,7 @@ def test_raw_delays_match_screen_pairs_with_names_and_seconds() -> None:
     "direction_zones.rear_min_abs_azimuth_deg",
 ])
 def test_baseline_flag_depends_on_each_used_setting(tmp_path: Path, baseline_key: str) -> None:
-    source = config_path("quality_targets.toml").read_text()
+    source = scenario_registry_text()
     used = (
         "reflections_and_echo.window_upper_ms", "reflections_and_echo.frequency_range_hz",
         "reflections_and_echo.flutter_decay_db",
@@ -287,7 +288,7 @@ def test_surrounding_point_across_speaker_line_keeps_primary_axis() -> None:
 def test_zone_threshold_does_not_change_evaluator_settings_fingerprint(tmp_path: Path,
                                                                     key: str) -> None:
     """門檻走代價那一層，所以不改第一層評估器的設定指紋。"""
-    source = config_path("quality_targets.toml").read_text()
+    source = scenario_registry_text()
     pattern = rf'(key = "{re.escape(key)}"\nvalue = )-10.0'
     changed, count = re.subn(pattern, r"\g<1>-9.0", source)
     assert count == 1

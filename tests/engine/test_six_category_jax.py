@@ -64,7 +64,8 @@ def test_end_to_end_each_category_and_product_total(measured: dict[str, object],
         assert np.all(np.isfinite(actual) & (np.abs(actual-expected) <= tolerances)), (name,key,actual-expected,tolerances)
     assert abs(float(cast(float, record['product_total']))-float(cast(float, record['reference_total']))) <= np.dot(np.asarray(record['weights']), tolerances)
     assert record['flags'] == [True]*6
-    assert record['reflection_orders'] == ([3, 3] if name=='no_extension' else [4, 4])
+    # 小房 4.5×3.5×2.6 補算到第幾階跟著產品窗走：15 ms 時 [4, 4]，#1468 起 20 ms 是 [5, 5]。
+    assert record['reflection_orders'] == ([3, 3] if name=='no_extension' else [5, 5])
     assert record['reflection_coverage'] == (['approximate']*2 if name=='furniture' else ['complete']*2)
     assert record['dtypes'] == ['float64']*6
     assert record['single_dtypes'] == ['float32']*6

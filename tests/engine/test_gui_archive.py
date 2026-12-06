@@ -144,7 +144,7 @@ def test_package_restore_collision_moves_nothing(
         before = _tree(tmp_path)
         response = client.post(f"/api/archive/packages/{package['package_id']}/restore", json={})
         assert response.status_code == 409, response.text
-        assert "先把現在那份封存或改名" in response.json()["error"]
+        assert "先把現在那份刪掉或改名" in response.json()["error"]
         assert _tree(tmp_path) == before
 
 
@@ -179,7 +179,7 @@ def test_running_scheme_blocks_even_when_archiving_older_result(
             before = _tree(tmp_path)
             response = client.post(f"/api/results/{old_id}/archive", json={})
             assert response.status_code == 409
-            assert "正在計算，不能封存" in response.json()["error"]
+            assert "正在計算，不能刪掉" in response.json()["error"]
             assert _tree(tmp_path) == before
         finally:
             (tmp_path / "release" / result.scheme.scheme_id).touch()
@@ -227,7 +227,7 @@ def test_package_move_failure_rolls_back_every_member(
                f"/api/schemes/{result.scheme.scheme_id}/archive")
         response = client.post(url, json={})
         assert response.status_code == 500, response.text
-        assert "已搬回原處" in response.json()["error"]
+        assert "已放回原處" in response.json()["error"]
         assert "OSError" not in response.json()["error"]
         assert _tree(tmp_path) == before
 
@@ -254,8 +254,8 @@ def test_package_rollback_failure_says_files_are_split(
         monkeypatch.setattr("aosr.gui.jobs.os.replace", fail_after_first)
         response = client.post(f"/api/schemes/{result.scheme.scheme_id}/archive", json={})
         assert response.status_code == 500
-        assert "搬回都失敗" in response.json()["error"]
-        assert "已搬回原處" not in response.json()["error"]
+        assert "放回原處都失敗" in response.json()["error"]
+        assert "已放回原處" not in response.json()["error"]
         after = _tree(tmp_path)
         assert all(value in after.values() for value in before.values())
         assert not (tmp_path / "schemes" / f"{result.scheme.scheme_id}.json").exists()
@@ -263,7 +263,7 @@ def test_package_rollback_failure_says_files_are_split(
         assert listing.status_code == 200, listing.text
         package = listing.json()["packages"][0]
         assert package["status"] == "incomplete"
-        assert package["status_text"] == "封存沒做完，請助理檢查"
+        assert package["status_text"] == "刪掉沒做完，請助理檢查"
         monkeypatch.setattr("aosr.gui.jobs.os.replace", replace)
         _restore(client, package)
         assert _tree(tmp_path) == before
@@ -382,7 +382,7 @@ def test_legacy_restore_move_failure_rolls_back(
         monkeypatch.setattr("aosr.gui.jobs.os.replace", fail_state)
         response = client.post(f"/api/archive/{run_id}/restore", json={})
         assert response.status_code == 500
-        assert "已搬回原處" in response.json()["error"]
+        assert "已放回原處" in response.json()["error"]
         assert _tree(tmp_path) == before
 
 
@@ -397,7 +397,7 @@ def test_running_scheme_with_no_result_yet_is_not_archived(
             before = _tree(tmp_path)
             response = client.post(f"/api/schemes/{result.scheme.scheme_id}/archive", json={})
             assert response.status_code == 409
-            assert "正在計算，不能封存" in response.json()["error"]
+            assert "正在計算，不能刪掉" in response.json()["error"]
             assert _tree(tmp_path) == before
             assert not _path(tmp_path, "results", run_id).exists()
         finally:
@@ -446,7 +446,7 @@ def test_running_scheme_is_blocked_when_status_display_cannot_be_read(
                 patch.setattr(JobManager, "get", unreadable)
                 response = client.post(f"/api/schemes/{result.scheme.scheme_id}/archive", json={})
             assert response.status_code == 409, response.text
-            assert "正在計算，不能封存" in response.json()["error"]
+            assert "正在計算，不能刪掉" in response.json()["error"]
             assert _tree(tmp_path) == before
         finally:
             # 紅燈時檔案可能已被錯搬：先從暫存包找回紀錄，再確實停掉本題自己的行程。

@@ -83,7 +83,7 @@ def test_interior_frequency_change_splits_comparison_tables() -> None:
     assert comparison_support(first) != comparison_support(second)
     first = first.model_copy(update={"candidate_id": "axis-a"})
     second = second.model_copy(update={"candidate_id": "axis-b"})
-    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO)
+    registry = recost._registry_for(QualityCategory.REFLECTIONS_AND_ECHO, fixtures.scenario_registry())
     result = rank_candidates((ranking_fixtures._candidate(first), ranking_fixtures._candidate(second)),
                              registry, recost._CONTEXT)
     assert {result.status_of("axis-a"), result.status_of("axis-b")} == {

@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from aosr.search.crossover_record import CostRow, CrossoverSummary, VariantRecord
+from aosr.search.crossover_record import CostRow, CrossoverSummary, ExcludedRow, VariantRecord
 from aosr.search.crossover_sensitivity import VariantScores, _variant, stitchings
 from aosr.search import labels
 from aosr.search.placement_stability import (
@@ -28,12 +28,12 @@ def test_finalists_three_crossover_cases_include_original_and_deduplicate() -> N
         VariantRecord(key="wide", label="", basis="", reason_text="做不出交接帶"),
     ))
     selected = select_finalists(rows, summary)
-    assert tuple(f.trial_number for f in selected.finalists) == (7, 9, 8, None)
+    assert tuple(f.trial_number for f in selected.finalists) == (7, 9, 8)
     assert selected.finalists[0] == Finalist(7, 1.0, 1, 1, ("hard",))
-    assert selected.finalists[-1] == Finalist(None, 5.0, 4, None, ("legacy",))
     winners = {w.key: w for w in selected.crossover_winners}
     assert winners["hard"].winner == selected.finalists[0]
-    assert winners["legacy"].winner == selected.finalists[-1]
+    assert winners["legacy"].winner is None
+    assert winners["legacy"].reason_text == "可比較的列不足"
     assert winners["wide"].winner is None
     assert winners["wide"].reason_text == "做不出交接帶"
 
@@ -232,3 +232,17 @@ def test_unchecked_search_range_cannot_also_be_outside() -> None:
     assert PointOutcome("scored", 1.0, search_range_not_checked=True).outside_search is False
     with pytest.raises(ValueError, match="沒判搜尋範圍"):
         PointOutcome("scored", 1.0, outside_search=True, search_range_not_checked=True)
+
+
+def test_untested_crossover_variant_adds_no_champion() -> None:
+    # 交接敏感度判定不足以比較：這個接法的 ranking 只剩 4 號（0.4），1～3 號在這個接法被淘汰。
+    rows = (row(1, 1.0), row(2, 2.0), row(3, 3.0), row(4, 9.0))
+    scores = VariantScores(stitchings(220.0)[0], identical=False)
+    scores.ranking.append(CostRow(trial_number=4, total_cost=0.4))
+    scores.excluded.extend(ExcludedRow(trial_number=number, reason_text="淘汰") for number in (1, 2, 3))
+    summary = CrossoverSummary(completed=True, official_best=1, variants=(_variant(scores, 1),))
+    selected = select_finalists(rows, summary)
+    assert [f.trial_number for f in selected.finalists] == [1, 2, 3]
+    winners = {w.key: w for w in selected.crossover_winners}
+    assert winners["hard"].winner is None
+    assert winners["hard"].reason_text == "此接法可比較的列少於兩列；正式第一名在此接法被淘汰，不進此接法的排名"

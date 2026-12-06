@@ -619,7 +619,7 @@ class GuiHandlers:
                 return JSONResponse(self.archive_delete.listing(
                     [item.model_dump() for item in self._result_summaries(True)]))
         except (ValueError, OSError):
-            return JSONResponse({"error": "刪掉的方案清單讀不出，請助理檢查資料夾"}, status_code=500)
+            return JSONResponse({"error": "「救回刪掉的」清單讀不出，請助理檢查資料夾"}, status_code=500)
 
     async def delete_archive(self, request: Request) -> Response:
         with self.jobs._lock:

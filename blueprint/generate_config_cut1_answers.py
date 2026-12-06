@@ -6,6 +6,8 @@
 ``phase2_report_bands``／``receiver_grid``／``source_reference``／``speaker_directivity``／
 ``spl_output``）。那 11 支在 v2 的考卷**一支都帶不走**（每一支考卷都還 import 了別的層或搬走
 的模組），所以它們的裁判改由這一份標準答案接手：常數比凍結值、函式比「同一組輸入下的輸出」。
+``crossover_axis`` 後來（票 #1468）因為產品沒有任何一支讀它而刪掉：模組、兩支考卷、case 表那一段、
+答案檔那一塊與下面 ``CALL_NAMES`` 那一筆一起拿掉，其餘 10 支的值一格沒動。
 第 2 刀（讀檔那 9 支：``calibration``／``fem_lane``／``mat_continuation``／``membrane_opt``／
 ``perceptual``／``physics_constants``／``scoring``／``scoring_v2``／``stereo_layout``）沿用同一支
 產生器與同一份答案檔：那 9 支的 case 多了「餵哪一個檔、要不要先突變它」，值那一格記的是
@@ -270,7 +272,6 @@ def _spl_output_block(cls: Callable[..., object], args: dict[str, object]) -> di
 CALL_NAMES: Final[dict[str, str]] = {
     "art_lane": "guard_art_patch_count",
     "authoring_defaults": "app_wall_id",
-    "crossover_axis": "build_canonical_crossover",
     "speaker_directivity": "resolve_speaker_directivity",
     "spl_output": "SplOutputConfig",
 }

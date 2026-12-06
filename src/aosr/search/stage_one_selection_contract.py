@@ -74,9 +74,19 @@ def big_peak(result: StageOneResult) -> float | None:
     """
     payloads = [speaker.payload for speaker in result.evaluation.speakers]
     for speaker, payload in zip(result.evaluation.speakers, payloads, strict=True):
-        if payload is not None and payload.strongest_peak_index is not None \
-                and payload.strongest_peak_index >= len(payload.features):
+        if payload is None or payload.strongest_peak_index is None:
+            continue
+        index = payload.strongest_peak_index
+        if index >= len(payload.features):
             raise ValueError(f"{speaker.speaker_id} 的最強峰索引超出峰谷清單")
+        # 索引指到的那一筆必須是峰，而且是所有峰裡最強的；否則讀回會把谷值或較弱的峰當成最強峰。
+        chosen = payload.features[index]
+        if chosen.kind != "peak":
+            raise ValueError(f"{speaker.speaker_id} 的最強峰索引指到谷值、不是峰：索引 {index} 的深度是 {chosen.depth_db} dB")
+        strongest = max((item.depth_db for item in payload.features if item.kind == "peak"), default=None)
+        if strongest is not None and chosen.depth_db < strongest:
+            raise ValueError(f"{speaker.speaker_id} 的最強峰索引不是所有峰裡最強的："
+                             f"索引 {index} 是 {chosen.depth_db} dB，最強的峰是 {strongest} dB")
     values = []
     for payload in payloads:
         if payload is None or payload.strongest_peak_index is None:
