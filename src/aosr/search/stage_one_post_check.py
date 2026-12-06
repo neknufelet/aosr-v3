@@ -9,7 +9,7 @@ from aosr.reporting.display import modal_reason
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import placement_digest, save_diagnosis
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.reporting.scheme import Scheme, load_scheme, plan_room
 from aosr.search.modal_attach import DEFAULT_RUNNER, _compute, _nonzero_diagnosis
 from aosr.search.modal_record import ModalRole, RoleInput
 from aosr.search.run import ComputeFailed, IdentityChanged
@@ -42,7 +42,7 @@ def _seat_inputs(store: SearchStore, refined: StageOneRefineStatus) -> tuple[lis
             # 結果的核對從 candidates 重建工作，不看 verification 的方案檔；送去診斷的這一份要另外對上結果裡的方案。
             if scheme != result.scheme:
                 raise ValueError("細算方案檔跟細算結果裡的方案不同")
-            if scheme.scene.plan is not None:
+            if plan_room(scheme.scene):
                 # 模態診斷只會算長方形（#1403）：非長方形的席照實寫還不支援，不送子行程、不算失敗。
                 seat = seat.model_copy(update={"state": "skipped", "reason_text": PLAN_UNSUPPORTED})
                 seats.append(seat)

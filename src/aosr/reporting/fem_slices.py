@@ -30,7 +30,7 @@ from aosr.geometry.plan_zones import ZoneCell
 from aosr.physics.plan_corner_impedances import own_normal_impedance
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
-from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
+from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.validation import checked_inputs
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -90,13 +90,14 @@ def fem_inputs(
         impedances = wall_normal_impedances(materials_by_wall, frequencies,
             density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s)
         zone_impedances = {}
+    effective = effective_plan(scheme.scene.plan, solved.room)
     return FemInputs(
         room=solved.room, wall_impedances=impedances,
         density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s,
         frequencies_hz=frequencies, sources=scheme.speakers,
         receivers={point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points},
         partitions=mesh_partitions(solved.room, zones) if zones else {}, zone_impedances=zone_impedances,
-        plan=scheme.scene.plan, corner_impedances=_corner_impedances(solved.room, scheme.scene.plan, frequencies,
+        plan=effective, corner_impedances=_corner_impedances(solved.room, effective, frequencies,
             density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s))
 
 
@@ -107,12 +108,9 @@ def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[flo
         return {}
     # 只匯入斜牆阻抗那一支，不匯入整個圖層材料（帶晚期吸音）：只改晚期不准換有限元素身分（#1453 回頭審）。
     layers = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())}
-    missing = sorted(set(plan.corner_materials) - layers)
-    if missing:
-        raise ValueError(f"這幾個角沒有切，不能給斜牆材質：{'、'.join(missing)}")
     return {corner: _corner_row(own_normal_impedance(item.material, frequencies, density_kg_m3=density_kg_m3,
                                                      sound_speed_m_s=sound_speed_m_s, label=corner)[0], frequencies, corner)
-            for corner, item in sorted(plan.corner_materials.items())}
+            for corner, item in sorted(plan.corner_materials.items()) if corner in layers}
 
 
 def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencies: Sequence[float],

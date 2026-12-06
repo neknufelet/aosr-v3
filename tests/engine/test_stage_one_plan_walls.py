@@ -106,8 +106,8 @@ def test_rectangle_path_is_unchanged() -> None:
 
 
 def test_fixed_cut_room_keeps_the_users_own_slanted_wall_material() -> None:
-    """形狀沒搜（固定切角房，只搜長寬高）：使用者自己給的斜牆材質每一題都留著，門窗照樣挪進剩下的直牆；
-    同一份換成搜房型那一題（plan_searched）才改成側牆的初始材質，跟其他候選在同一張比較表（切角那條線 12-05 對單核查）。"""
+    """形狀沒搜（固定切角房）與搜房型（plan_searched，H7 #1446）：專案有挑的斜牆材質都保留使用者挑的，
+    門窗照樣挪進剩下的直牆；搜房型切到沒挑的新角才用側牆初始材質補。"""
     own = PlanCornerMaterial.model_validate({"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}})
     corner = {"along_end_m": 0.8, "along_side_m": 0.8}
     plan = RoomPlan.model_validate(_plan(back=corner).model_dump(mode="json") | {"corner_materials": {"back_left": own.model_dump(mode="json")}})
@@ -118,9 +118,14 @@ def test_fixed_cut_room_keeps_the_users_own_slanted_wall_material() -> None:
     assert short == 0.0
     assert kept.scene.plan is not None and kept.scene.plan.corner_materials == {"back_left": own}
     Scheme.model_validate(kept.model_dump(mode="json"))  # 整份驗（帶切角平面）
-    searched, _ = refit_walls(longer, snapshot, plan_searched=True)
+    both_cut = project_in(snapshot, Room(Lx=room.Lx + 0.5, Ly=room.Ly, Lz=room.Lz),
+                          _plan(front=corner, back=corner), replace_plan=True)
+    searched, _ = refit_walls(both_cut, snapshot, plan_searched=True)
     assert searched.scene.plan is not None
-    assert searched.scene.plan.corner_materials == {"back_left": PlanCornerMaterial(material=BASE)}
+    assert searched.scene.plan.corner_materials == {
+        "back_left": own,
+        "front_left": PlanCornerMaterial(material=BASE),
+    }
 
 
 def test_a_lower_room_that_cannot_hold_the_door_is_short_not_a_crash() -> None:
@@ -131,3 +136,35 @@ def test_a_lower_room_that_cannot_hold_the_door_is_short_not_a_crash() -> None:
                        Room(Lx=room.Lx, Ly=room.Ly, Lz=2.0))
     _, short = refit_walls(lower, snapshot, plan_searched=True)
     assert short == pytest.approx(0.1, abs=1e-12)  # 門高 2.1 m、房高 2.0 m
+
+
+@pytest.mark.parametrize("whole_wall", [False, True], ids=["partitioned-measured", "whole-measured"])
+def test_refit_walls_keeps_picked_corner_on_measured_side_wall_and_refuses_unpicked(whole_wall: bool) -> None:
+    """H7 搜尋候選：實測側牆＋已挑前左斜牆→候選斜牆用挑的材料；沒挑→白話擋並帶「前左斜牆」。"""
+    own = PlanCornerMaterial.model_validate({"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}})
+    snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
+    doc = snapshot.model_dump(mode="json")
+    if whole_wall:
+        doc["scene"]["surface_zones_by_wall"]["y0"] = [{"area": "whole_wall", "material": _door_material()}]
+    else:
+        for cell in doc["scene"]["surface_zones_by_wall"]["y0"]:
+            if cell["id"] != "door":
+                cell["material"] = _door_material()
+            else:
+                cell["material"] = BASE
+    unpicked_original = Scheme.model_validate(doc)
+    doc_picked = unpicked_original.model_dump(mode="json")
+    doc_picked["scene"]["plan"] = _plan().model_dump(mode="json") | {
+        "corner_materials": {"front_left": own.model_dump(mode="json")},
+    }
+    picked_original = Scheme.model_validate(doc_picked)
+
+    front_cut = _plan(front={"along_end_m": 0.8, "along_side_m": 0.8})
+    moved, short = refit_walls(project_in(picked_original, picked_original.scene.room_m, front_cut, replace_plan=True),
+                               picked_original, plan_searched=True)
+    assert short == 0.0
+    assert moved.scene.plan is not None and moved.scene.plan.corner_materials == {"front_left": own}
+
+    with pytest.raises(ValueError, match="先到『材質』幫前左斜牆選一個材料"):
+        refit_walls(project_in(unpicked_original, unpicked_original.scene.room_m, front_cut, replace_plan=True),
+                    unpicked_original, plan_searched=True)

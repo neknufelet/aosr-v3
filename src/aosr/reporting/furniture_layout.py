@@ -10,7 +10,7 @@ from aosr.geometry.furniture import (
 )
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.furniture_paths import Furniture, direct_path_blockers
-from aosr.physics.report_plan import plan_limits
+from aosr.physics.report_plan import effective_plan, plan_limits
 from aosr.reporting.scheme import Scheme, absolute_furniture
 
 
@@ -44,7 +44,8 @@ def furniture_boxes(scheme: Scheme, *, contact_rel: float) -> FurnitureLayout:
     for item, box in named:
         if not box_within_room(box, room_size, margin_m=margin):
             raise ValueError(f"家具 {item.furniture_id} 超出房間接觸界線")
-    plan = scheme.scene.plan
+    # 計算用的有效平面：沒切角又帶斜牆材料的全零平面照長方形驗，跟拿掉平面的同一份方案同一個結果（H7 sol 審）。
+    plan = effective_plan(scheme.scene.plan, room)
     if plan is not None:
         # 非長方形房間（#1403 第四刀 b）：八個角都要在平面裡，界線跟外框那一格同一份（照外框最長邊換算）。
         walls, frame, limits = plan.plan_walls(room), plan.frame(room), plan_limits()

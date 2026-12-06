@@ -19,7 +19,7 @@ from aosr.reporting.modal_diagnosis import (
 )
 from aosr.reporting.modal_diagnosis_cache import load_modal_cache, modal_cache_lock
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState, ModalKey, hex_value
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, effective_plan
 
 
 def scope_reason(room: object, wall_impedances: Mapping[Wall, object]) -> str | None:
@@ -51,7 +51,7 @@ def key_from_scheme(scheme: Scheme) -> ModalKey | None:
 
 def scheme_scope_reason(scheme: Scheme) -> str | None:
     # 帶平面（#1403）的房間不是長方形：模態解析只會算長方形，照「房型不是長方形」說，不開算。
-    if scheme.scene.plan is not None:
+    if effective_plan(scheme.scene.plan, scheme.scene.room_m) is not None:
         return "unsupported_room"
     if scheme.scene.surface_zones_by_wall is not None:
         return "construction_walls"
