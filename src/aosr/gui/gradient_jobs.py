@@ -950,11 +950,12 @@ class GradientHandlers:
         return await self._respond(lambda: call(job_id))
 
 
-def gradient_routes(jobs: GradientJobs) -> list[Route]:
+def gradient_routes(jobs: GradientJobs, *, include_managed: bool = True) -> list[Route]:
     handlers = GradientHandlers(jobs)
-    return [Route("/api/gradient/jobs", handlers.listing),
+    managed = [Route("/api/gradient/jobs", handlers.listing),
+               Route("/api/gradient/schemes/{name}/plan", handlers.preview, methods=["POST"]),
+               Route("/api/gradient/schemes/{name}/start", handlers.start, methods=["POST"])] if include_managed else []
+    return [*managed,
             Route("/api/gradient/jobs/{job_id}", handlers.item),
             Route("/api/gradient/jobs/{job_id}/{action}", handlers.action, methods=["POST"]),
-            Route("/api/gradient/schemes/{name}/plan", handlers.preview, methods=["POST"]),
-            Route("/api/gradient/schemes/{name}/start", handlers.start, methods=["POST"]),
             Route("/api/gradient/schemes/{name}/baseline", handlers.baseline, methods=["POST"])]

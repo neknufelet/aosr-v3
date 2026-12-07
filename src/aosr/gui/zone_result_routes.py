@@ -458,8 +458,8 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
     except OSError:
         pass  # 存不下不擋開算：重開時照現在的檔比（跟以前一樣）
     try:
-        settings = _settings(deps, scheme)
-        baseline = derive_baseline(scheme, _original(deps, settings, scheme), settings=settings)
+        settings = _settings(deps, scheme, design_run_id)
+        baseline = derive_baseline(scheme, _original(deps, settings, scheme, design_run_id), settings=settings)
     except BaselineRefused:
         return None
     if not baseline.changed:

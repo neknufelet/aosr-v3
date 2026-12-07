@@ -38,7 +38,8 @@ _NOTE_STYLE = "node => { const s = getComputedStyle(node); return [s.borderLeftS
 def _ready(page: Page) -> None:
     """頁面開好之後把瀏覽器的時鐘停住：這一頁每 5 秒自己重讀一次、把這一跑的清單整個重畫，考卷連讀幾步的中間被它換掉
     就讀到舊的那一個。停住之後只有考卷自己快轉（``_tick``）才會重讀。"""
-    expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+    expect(page.locator("#plan-summary")).to_contain_text("程式挑")
+    expect(page.locator("#start")).to_be_enabled()
     page.clock.pause_at(datetime.now() + timedelta(seconds=1))
 
 

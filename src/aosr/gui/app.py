@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -34,6 +35,7 @@ from aosr.gui.archive_delete import ArchiveDelete, delete_response
 from aosr.gui.cache_policy import ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GradientJobs, Launcher, SystemdLauncher, gradient_routes
+from aosr.gui.gradient_prepare import GradientPrepare, gradient_prepare_routes
 from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.surrogate_builds import SurrogateBuilds, surrogate_routes
@@ -258,6 +260,7 @@ class GuiHandlers:
                                      engine_commit=settings.engine_commit, capabilities=capabilities_path,
                                      scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings)
         self.surrogates = SurrogateBuilds(self.gradient)
+        self.gradient_prepare = GradientPrepare(self.gradient, self.surrogates)
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
                                       capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job(),
@@ -915,7 +918,14 @@ def create_app(settings: GuiSettings) -> Starlette:
     """建立本機入口；不啟動網路伺服器。"""
     hosts = allowed_hosts(settings.extra_hosts)
     handlers = GuiHandlers(settings)
-    app = Starlette(routes=[
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: Starlette) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            handlers.gradient_prepare.close()
+
+    app = Starlette(lifespan=_lifespan, routes=[
         Route("/", handlers.index), Route("/static/{name}", handlers.asset),
         Route("/static/vendor/uplot/{name}", handlers.vendor),
         Route("/results/{run_id}", handlers.result_page),
@@ -939,7 +949,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/runs/{run_id}", handlers.run_item),
         Route("/api/runs/{run_id}/stop", handlers.run_item, methods=["POST"]),
         Route("/api/results", handlers.results),
-        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock, handlers._scheme_in_use), *gradient_routes(handlers.gradient), *search_job_routes(handlers.search_jobs), *surrogate_routes(handlers.surrogates), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
+        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock, handlers._scheme_in_use), *gradient_prepare_routes(handlers.gradient_prepare), *gradient_routes(handlers.gradient, include_managed=False), *search_job_routes(handlers.search_jobs), *surrogate_routes(handlers.surrogates), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
         Route("/api/compare/{a}/{b}", handlers.compare_item),
         Route("/api/compare/{a}/{b}/export/{kind}", handlers.compare_item),
         Route("/api/results/{run_id}", handlers.result_item),

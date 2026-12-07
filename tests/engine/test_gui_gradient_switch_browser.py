@@ -25,7 +25,7 @@ from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _design, _fi
 SECOND, THIRD, BARE = "second", "third", "bare"
 ONE_ZONE = {"x0": {"r0_c0": "search"}}
 THREE_ZONES = {"x0": {"r0_c0": "search", "r1_c1": "search"}, "xL": {"r0_c0": "search"}}
-BLOCKS = ("form-block", "plan-block", "surrogate-block", "start-block")
+BLOCKS = ("form-block", "plan-block", "start-block")
 
 
 def _add_scheme(data_dir: Path, name: str, zones: dict[str, dict[str, str]] | None) -> None:
@@ -358,11 +358,18 @@ def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, 
 
 
 def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path: Path) -> None:
-    """抓按了「重建替身」、那一份的開跑選項還沒回來人就換到別份時，重建照樣往下走：拿別份方案去問「換掉舊替身」、
-    把「被准用閘門拒收」那一句寫到別份方案底下。"""
+    """被拒收工作的舊方案換到另一份已有可用替身的方案後，不留舊方案的重建提示，也不發舊方案的預覽。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis
+
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
-    _add_scheme(data_dir, THIRD, THREE_ZONES)
+    other = _axis_scheme().model_copy(update={
+        "scheme_id": THIRD,
+        "scene": _axis_scheme().scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48}),
+    })
+    (data_dir / "schemes" / f"{THIRD}.json").write_text(other.model_dump_json(), encoding="utf-8")
+    write_design(data_dir, _design(THREE_ZONES).model_copy(update={"scheme_id": THIRD}), other)
+    _place_surrogate(data_dir, other)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     view = jobs.start(SECOND, GradientRequest())
@@ -370,43 +377,39 @@ def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path:
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
     with _serve(data_dir, launcher) as url, \
-            _open(browser, f"{url}/gradient?scheme={NAME}&job={job_id}", fake_clock=True) as watched:
+            _open(browser, f"{url}/gradient?scheme={SECOND}&job={job_id}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("替身核不過")
-        replaced: list[str] = []
-        page.on("request", lambda request: replaced.append(urlsplit(request.url).path)
-                if request.url.endswith("/surrogate/plan") and (request.post_data_json or {}).get("replace") else None)
-        held = _hold_plan(page, SECOND)
-        with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(SECOND)):
-            page.locator("#job-rebuild").click()
+        expect(page.locator("#job-rebuild")).to_have_count(0)
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        held = _hold_plan(page, NAME)
+        _switch(page, NAME)
         _switch(page, THIRD)
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
-        _release(page, held, SECOND)
+        _release(page, held, NAME)
         _flush(page)
-        assert replaced == [], f"重建被換方案追過之後還去問了換掉舊替身：{replaced}"
-        expect(page.locator("#surrogate-message")).not_to_contain_text("被准用閘門拒收")
+        expect(page.locator("#rebuild-note")).to_be_hidden()
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_a_build_finishing_after_a_switch_does_not_preview_for_the_other_scheme(browser: Browser, tmp_path: Path) -> None:
-    """抓建替身途中換到開不了的方案、替身建好那一刻，頁面拿那份開不了的方案代號配舊表單自己送一次預覽。"""
+    """抓先準備途中換到開不了的方案、替身建好那一刻，頁面拿那份開不了的方案代號配舊表單自己送一次預覽。"""
     data_dir = _data(tmp_path, surrogate=False)
     _add_scheme(data_dir, BARE, None)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        expect(page.locator("#prepare-hint")).to_be_visible()
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         unit = launcher.launched[-1][0]
         _switch(page, BARE)
         expect(page.locator("#scheme-message")).to_contain_text("這份方案開不了第三階段搜尋")
         seen = _plan_posts(page)
         _installed(data_dir, launcher, unit)
-        build = f"/api/gradient/surrogates/{unit.removeprefix(BUILD_UNIT_PREFIX)}"
-        with page.expect_response(lambda response: urlsplit(response.url).path == build) as event:
+        with page.expect_response(lambda response: urlsplit(response.url).path == "/api/gradient/surrogates") as event:
             _tick(page)
         event.value.finished()
         _flush(page)
@@ -458,15 +461,15 @@ def test_opening_the_page_without_a_scheme_lets_the_only_scheme_be_picked(browse
 
 def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_the_new_one_lands(
         browser: Browser, tmp_path: Path) -> None:
-    """審查 #1374：從甲換到乙、乙的開跑選項還沒回來：甲的「原本的房間」那一列與右欄那張卡都收起來（按得到就會把甲的選擇寫進乙）。"""
+    """審查 #1374、#1742：03 頁不再有 #baseline-block；從甲換到乙、乙的開跑選項還沒回來時右欄那張卡收起來。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
+        expect(page.locator("#baseline-block")).to_have_count(0)
         expect(page.locator("#zone-card")).to_be_visible()
         held = _hold_plan(page, SECOND)
         _switch(page, SECOND)
-        expect(page.locator("#baseline-block")).to_be_hidden()
         expect(page.locator("#zone-card")).to_be_hidden()
         _release(page, held, SECOND)
         expect(page.locator("#zone-card")).to_be_visible()
@@ -474,18 +477,16 @@ def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_t
 
 
 def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: Browser, tmp_path: Path) -> None:
-    """Astra 補審 #1204-1：甲的建替身表單填了完整解上限 999，換到乙；乙的開跑選項回來了、建模選項還在路上，
-    修前甲那一格還開著，按「建替身」送的是乙、帶的卻是甲的 999。現在換方案就收起來，乙的建模選項回來才打開。"""
+    """Astra 補審 #1204-1、#1742：甲在進階填了完整解上限 999，換到乙；乙的開跑選項回來了、建模預設還在路上，
+    按開始不會把甲的 999 帶給乙，乙的建模預設回來後預算格是乙自己的預設。"""
     data_dir = _data(tmp_path, surrogate=False)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        page.locator("#run-options summary").click()
+        expect(page.locator("#max-full-solves")).to_have_value("1000")
         page.locator("#max-full-solves").fill("999")
-        builds: list[str] = []
-        page.on("request", lambda request: builds.append(f"{urlsplit(request.url).path} {request.post_data}")
-                if request.method == "POST" and request.url.endswith("/surrogate") else None)
         held: list[Route] = []
         page.route(f"**/api/gradient/schemes/{SECOND}/surrogate/plan", lambda route: held.append(route), times=1)
         _switch(page, SECOND)
@@ -494,19 +495,16 @@ def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: 
             if held:
                 break
             page.wait_for_timeout(25)
-        expect(page.locator("#surrogate-build-form")).to_be_hidden()
-        page.evaluate("buildSurrogate()")
-        _flush(page)
-        assert builds == [], f"乙還沒讀到建模選項就送了建替身：{builds}"
+        expect(page.locator("#max-full-solves")).to_have_value("")
         held[0].continue_()
-        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        expect(page.locator("#max-full-solves")).to_have_value("1000")
         assert launcher.launched == []
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(browser: Browser, tmp_path: Path) -> None:
-    """Astra 第六批補審第 3 條：甲的建替身表單打了完整解上限 999，從乙被拒收的舊工作按「重建替身」。重建先把代號與選單都換成
-    乙才讀，loadPlan 看不出換過方案，「預算打過」那一格沒清，乙的建模選項回來也不回填，送出去的是甲的 999。"""
+    """Astra 第六批補審第 3 條、#1742：甲在進階打了完整解上限 999，切換到替身曾被拒收的乙，
+    乙的預算格回到乙自己的預設（不帶甲的 999），左欄顯示重建提示。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -519,11 +517,12 @@ def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(b
             _open(browser, f"{url}/gradient?scheme={NAME}&job={job_id}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("替身核不過")
-        page.locator("#max-full-solves").evaluate("(field) => { field.value = '999'; field.dispatchEvent(new Event('input')); }")
+        page.locator("#run-options summary").click()
+        page.locator("#max-full-solves").fill("999")
         with page.expect_response(lambda response: urlsplit(response.url).path.endswith(f"/{SECOND}/surrogate/plan")) as event:
-            page.locator("#job-rebuild").click()
+            _switch(page, SECOND)
         defaults = event.value.json()["defaults"]
-        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_be_visible()
         _flush(page)
         assert str(defaults["max_full_solves"]) != "999"
         expect(page.locator("#max-full-solves")).to_have_value(str(defaults["max_full_solves"]))
@@ -622,7 +621,7 @@ def test_a_recovered_job_list_corrects_the_return_link_and_url(browser: Browser,
 
 
 def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_path: Path) -> None:
-    """按重建替身後暫扣它第一次查工作的回覆，換方案後才放行，舊工作不能再送開跑選項請求。"""
+    """看乙的被拒收舊工作時暫扣輪詢查工作的回覆，換方案到丙後才放行，返回連結與選擇都要留在丙。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     _add_scheme(data_dir, THIRD, THREE_ZONES)
@@ -635,11 +634,12 @@ def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-rebuild")).to_have_count(0)
         job_path = f"{JOBS_PATH}/{job_id}"
         held = _hold_reply(page, job_path)
         rebuild_plan = _hold_plan(page, SECOND)
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
-            page.locator("#job-rebuild").click()
+            _tick(page)
         _switch(page, THIRD)
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         chosen_url = page.url
@@ -749,10 +749,11 @@ def _install_and_poll(page: Page, data_dir: Path, launcher: FakeLauncher) -> Non
     unit = launcher.launched[-1][0]
     _place_surrogate(data_dir, _axis_scheme())
     _installed(data_dir, launcher, unit)
-    build_path = f"/api/gradient/surrogates/{unit.removeprefix(BUILD_UNIT_PREFIX)}"
-    with page.expect_response(lambda reply: urlsplit(reply.url).path == build_path) as event:
+    with page.expect_response(lambda reply: urlsplit(reply.url).path == "/api/gradient/surrogates") as event:
         _tick(page)
-    assert event.value.json()["state"] == "installed"
+    build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
+    builds = event.value.json()["builds"]
+    assert any(item["build_id"] == build_id and item["state"] == "installed" for item in builds)
     _flush(page)
 
 
@@ -763,33 +764,33 @@ def test_install_seen_while_reading_a_shared_surrogate_refreshes_the_new_plan(br
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         posts = _plan_posts(page)
         held = _hold_first_reply(page, _plan_path(SECOND))
         _switch(page, SECOND)
         before = _snapshot_without_surrogate(page, held)
-        assert before.json()["surrogate"]["slot"] in page.locator("#surrogate-slot").inner_text()
         _install_and_poll(page, data_dir, launcher)
-        expect(page.locator("#start")).to_be_disabled()
         assert posts == [f"{base}{_plan_path(SECOND)}"]
         _deliver_plan(page, held[0], before, SECOND)
         _poll_once(page)
         _poll_once(page)
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
-        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#prepare-hint")).to_be_hidden()
         assert posts == [f"{base}{_plan_path(SECOND)}", f"{base}{_plan_path(SECOND)}"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
 def test_an_older_preview_with_the_same_options_cannot_undo_installation(browser: Browser, tmp_path: Path) -> None:
-    """兩份預覽都用 45 步。已安裝的回覆先畫，扣住的舊回覆後到，開始鈕要維持可用。"""
+    """兩份預覽都用 45 步。已安裝的回覆先畫，扣住的舊回覆後到，小字不重現且步數維持 45。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
+        # 先把開跑準備停掉（避免安裝後立刻開搜尋佔著機器），只驗證替身安裝與舊預覽競態
+        page.locator("#stop-prepare").click()
         page.locator("#run-options summary").click()
         held = _hold_first_reply(page, _plan_path(NAME))
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(NAME)):
@@ -799,9 +800,9 @@ def test_an_older_preview_with_the_same_options_cannot_undo_installation(browser
         with page.expect_response(lambda reply: urlsplit(reply.url).path == _plan_path(NAME)) as new_preview:
             _install_and_poll(page, data_dir, launcher)
         assert new_preview.value.request.post_data_json == held[0].request.post_data_json
-        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#prepare-hint")).to_be_hidden()
         _deliver_plan(page, held[0], before, NAME)
-        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#prepare-hint")).to_be_hidden()
         expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 45")
         assert posts == [f"{base}{_plan_path(NAME)}"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
@@ -818,7 +819,7 @@ def _refused_job(data_dir: Path, launcher: FakeLauncher, scheme: str) -> str:
 @pytest.mark.parametrize("rebuild_missing", [False, True], ids=["blank-option", "missing-job-scheme"])
 def test_a_pending_plan_never_becomes_a_preview_for_the_blank_scheme(browser: Browser, tmp_path: Path,
                                                                        rebuild_missing: bool) -> None:
-    """從空白頁選乙並扣住回覆，再選空白或重建已移除方案的舊工作。保留乙，開跑網址要有乙。"""
+    """從空白頁選乙並扣住回覆，再選空白或看著已移除方案的被拒收工作。保留乙，開跑網址要有乙。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -836,9 +837,7 @@ def test_a_pending_plan_never_becomes_a_preview_for_the_blank_scheme(browser: Br
         _switch(page, SECOND)
         if rebuild_missing:
             expect(pick.locator(f'option[value="{NAME}"]')).to_have_count(0)
-            with page.expect_response(lambda reply: urlsplit(reply.url).path == f"{JOBS_PATH}/{job}") as event:
-                page.locator("#job-rebuild").click()
-            assert event.value.json()["scheme_id"] == NAME
+            expect(page.locator("#job-rebuild")).to_have_count(0)
             _flush(page)
         else:
             pick.select_option("")
@@ -847,7 +846,11 @@ def test_a_pending_plan_never_becomes_a_preview_for_the_blank_scheme(browser: Br
         _release(page, held, SECOND)
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{SECOND}")
+        if rebuild_missing:
+            # 乙與已移除的甲共用被拒收的那一格替身：按開始會先準備重建
+            expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
+        else:
+            expect(page.locator("#job-title")).to_contain_text(f"這一跑：{SECOND}")
         assert starts == [f"/api/gradient/schemes/{SECOND}/start"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
@@ -865,6 +868,7 @@ def test_a_late_start_refusal_does_not_report_or_query_a_surrogate_for_the_new_p
             page.locator("#start").click()
         _switch(page, SECOND)
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        _flush(page)
         other_path = f"/api/gradient/schemes/{SECOND}/surrogate/plan"
         other_plans = _hold_reply(page, other_path)
         with page.expect_response(lambda reply: urlsplit(reply.url).path == start_path) as event:
@@ -876,18 +880,19 @@ def test_a_late_start_refusal_does_not_report_or_query_a_surrogate_for_the_new_p
 
 
 def test_the_first_rebuild_reply_cannot_return_to_the_old_job_scheme(browser: Browser, tmp_path: Path) -> None:
-    """控制組：乙的舊工作第一次查詢晚到，丙的選擇、預覽、返回連結都要留著。"""
+    """控制組：乙的舊工作輪詢回覆晚到，丙的選擇、預覽、返回連結都要留著。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     _add_scheme(data_dir, THIRD, THREE_ZONES)
     launcher = FakeLauncher()
     job = _refused_job(data_dir, launcher, SECOND)
-    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}&job={job}") as watched:
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}&job={job}", fake_clock=True) as watched:
         page = watched.page
+        expect(page.locator("#job-state")).to_contain_text("替身核不過")
         job_path = f"{JOBS_PATH}/{job}"
         held = _hold_first_reply(page, job_path)
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
-            page.locator("#job-rebuild").click()
+            _tick(page)
         _flush(page)
         assert len(held) == 1
         snapshot = held[0].fetch()

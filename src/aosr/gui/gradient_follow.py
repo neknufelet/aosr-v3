@@ -48,6 +48,7 @@ from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, design_relative, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
+from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
 from aosr.materials.construction_models import MountedOnWall
@@ -388,6 +389,27 @@ class GradientFollow:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
             return
 
+    def _freeze_start_original(self, run_id: str, adopted_scheme_id: str, source_scheme_id: str,
+                               started_scheme_path: Path) -> None:
+        """開跑設計快照沒指原方案時，把開跑那一刻的房間快照位元組放進這一跑的 ORIGINAL_SNAPSHOT，
+        之後原方案改動或刪掉時結果頁原牆仍對回開跑那一刻的房間。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
+        if not started_scheme_path.is_file():
+            return
+        run_folder = self.gradient.data_dir / "runs" / run_id
+        if (run_folder / DESIGN_SNAPSHOT).exists():
+            return
+        design_path = self.gradient.data_dir / design_relative(adopted_scheme_id)
+        try:
+            design_bytes = design_path.read_bytes()
+            saved = DesignSettings.model_validate_json(design_bytes)
+        except (OSError, ValueError):
+            return
+        if saved.original_scheme_id != source_scheme_id:
+            return
+        run_folder.mkdir(parents=True, exist_ok=True)
+        _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
+        _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
+
     def adopt(self, job_id: str) -> dict[str, object]:
         """終點做完的這一跑：匯出的方案存成新方案、帶設計設定、開一般計算；開過就回同一筆。"""
         with self.gradient.scheme_lock:
@@ -413,6 +435,9 @@ class GradientFollow:
                 # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
                 # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
                 raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
+            job_design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+            auto_original = job_design.original_scheme_id is None
+            started_scheme_path = self._job_dir(job_id) / "scheme.json"
             path = self.gradient.data_dir / "schemes" / f"{name}.json"
             if not _create_new(path, scheme.model_dump_json()) and \
                     Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
@@ -420,12 +445,16 @@ class GradientFollow:
             # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
             # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
             if not (self.gradient.data_dir / design_relative(name)).exists():
-                design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
-                design = _own_scattering(design, scheme, self._job_dir(job_id) / "scheme.json")
-                write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
+                design = _own_scattering(job_design, scheme, started_scheme_path)
+                updates: dict[str, object] = {"scheme_id": name}
+                if auto_original:
+                    updates["original_scheme_id"] = scheme_id
+                write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
             run_id = self._started_run(name, job_id)
             if run_id is None:
                 run_id = str(self.jobs.start(path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id})["run_id"])
+            if auto_original:
+                self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
             self._start_baseline(scheme, run_id)
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())
             _write_atomic(self._job_dir(job_id) / ADOPTED_FILE, adoption.model_dump_json())
@@ -490,11 +519,15 @@ def _create_new(path: Path, text: str) -> bool:
 
 
 def _write_atomic(path: Path, text: str) -> None:
+    _write_bytes_atomic(path, text.encode("utf-8"))
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     temporary = Path(name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(text)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)

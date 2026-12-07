@@ -146,6 +146,7 @@ window.durationWords = (seconds) => {
   // ---- 正在算的那一跑（#1735 第 1 條）：每一頁頂列一顆「正在算 …　回去看 ▸」；別的腳本共用 window.aosrRunning() ----
   const RUNNING_SEARCH = new Set(["starting", "searching", "finishing", "stopping"]);
   const RUNNING_GRADIENT = new Set(["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"]);
+  const RUNNING_BUILD = new Set(["preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping"]);
   const RUNNING_POLL_MS = 5000, RUNNING_ASK_MS = 4000;
   async function ask(path) {
     try {  // 問太久就當問不到：等它的頁（02 讀方案、下拉加字）不准被它卡住（審查 #1735 第 8 條）
@@ -173,6 +174,19 @@ window.durationWords = (seconds) => {
         found.push({scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中",
           href: `/gradient?scheme=${encodeURIComponent(job.scheme_id)}&job=${encodeURIComponent(job.job_id)}`,
           job: job.job_id, state_text: job.state_text, created_at: job.created_at});
+      }
+      const prep = gradient?.prepare;
+      if (prep && prep.state === "preparing") {
+        found.push({scheme: prep.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
+          href: `/gradient?scheme=${encodeURIComponent(prep.scheme_id)}`,
+          job: prep.build_id, state_text: prep.progress_text || "先準備中", created_at: prep.created_at});
+      }
+      for (const build of gradient?.running_builds || []) {
+        if (!RUNNING_BUILD.has(build.state)) continue;
+        if (found.some((item) => item.job === build.build_id)) continue;
+        found.push({scheme: build.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
+          href: `/gradient?scheme=${encodeURIComponent(build.scheme_id)}`,
+          job: build.build_id, state_text: build.state_text || "先準備中", created_at: build.created_at});
       }
       found.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));  // 有好幾個就取最新的
       return found[0] || null;
