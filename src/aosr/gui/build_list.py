@@ -75,8 +75,7 @@ class _Piece:
     design: SurfaceMaterial
     area_m2: float
     patch: BuildPatch
-    # 區帶它的設計散射：散射不同不併成一行、名字照材料與散射都相同的那一筆（第 3 組 2-16）。斜牆的基準（BaselineCorner）
-    # 沒有帶散射，照它進來時的寫法只比材料（scattering_known 為假、名字照 material_name）。
+    # 區與斜牆都帶設計散射：散射不同不併成一行，名字照材料與散射都相同的那一筆（第 3 組 2-16）。
     scattering: MaterialScattering | None = None
     scattering_known: bool = False
     area_known: bool = True
@@ -94,8 +93,10 @@ def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
                          zone.design_scattering, scattering_known=True, area_known=zone.area_known)
                   for zone in baseline.zones if zone.design != zone.baseline and (not zone.area_known or zone.area_m2 > 0.0))
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
-        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m))
-        for corner in baseline.corners if corner.design != corner.baseline and corner.area_m2 > 0.0)
+        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m),
+        corner.design_scattering, scattering_known=True)
+        for corner in baseline.corners if (corner.design != corner.baseline
+            or scattering_numbers(corner.design_scattering) != scattering_numbers(corner.baseline_scattering)) and corner.area_m2 > 0.0)
     return zones + corners
 
 

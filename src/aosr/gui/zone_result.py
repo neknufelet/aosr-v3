@@ -144,6 +144,8 @@ class BaselineCorner:
     area_m2: float
     ends_m: tuple[tuple[float, float], tuple[float, float]]
     height_m: float
+    design_scattering: MaterialScattering | None = None
+    baseline_scattering: MaterialScattering | None = None
 
 
 @dataclass(frozen=True)
@@ -378,7 +380,7 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
         base = based.get(cast(CornerName, edge.wall))
         found.append(BaselineCorner(edge.wall, item.material, None if base is None else base.material,
                                     edge.length_m() * room.Lz, (frame.to_room(edge.start), frame.to_room(edge.end)),
-                                    room.Lz))
+                                    room.Lz, item.scattering, None if base is None else base.scattering))
     return tuple(found)
 
 
