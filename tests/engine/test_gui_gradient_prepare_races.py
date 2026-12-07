@@ -261,3 +261,57 @@ def test_build_launch_timeout_when_unit_actually_started_stays_running_and_stopp
         assert len(failed_builds) == 1 and failed_builds[0]["state"] == "failed"
     finally:
         prep.close()
+
+
+@pytest.mark.parametrize("cut_in", ["interrupt", "close"])
+def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut_in: str) -> None:
+    """複查第三輪 HIGH-1 尾巴：拿到工作鎖、重查過之後，還要查整機忙不忙、寫快照才真的開跑。這段空檔裡新伺服器把這筆
+    標成中斷（interrupt）或這台伺服器關站（close），也不准開搜尋：再核要緊貼在開跑之前，不是只在拿到鎖時核一次。"""
+    import inspect
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=0.02)
+    others: list[GradientPrepare] = []
+    closers: list[threading.Thread] = []
+    real_active = prep.jobs.active_job
+    armed = threading.Event()
+
+    def active_job() -> str | None:
+        # 只在自動開跑那一路（GradientJobs.start 裡查忙）插隊；輪詢清單那一路照常。
+        if armed.is_set() and any(frame.function == "start" and "gradient_jobs" in frame.filename for frame in inspect.stack()):
+            armed.clear()
+            if cut_in == "interrupt":
+                others.append(_prepare(data_dir, launcher, poll_interval=10.0))  # 新伺服器開機：把這筆標成中斷
+            else:
+                closer = threading.Thread(target=prep.close, daemon=True)
+                closer.start()
+                closers.append(closer)
+                deadline = time.monotonic() + 3.0
+                while not prep._stop.is_set() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+        return real_active()
+
+    monkeypatch.setattr(prep.jobs, "active_job", active_job)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        armed.set()
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        deadline = time.monotonic() + 3.0
+        while armed.is_set() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not armed.is_set(), "自動開跑沒有走到查忙那一步，這一題沒考到空檔"
+        time.sleep(0.3)
+        assert len(launcher.launched) == 1, f"被判{'中斷' if cut_in == 'interrupt' else '關站'}之後還開了搜尋：{launcher.launched}"
+        assert not [path for path in (data_dir / "gradient").iterdir() if (path / "scheme.json").is_file()
+                    and not (path / "job.json").is_file()], "沒開跑卻留下半套工作資料夾"
+    finally:
+        armed.clear()
+        prep.close()
+        for closer in closers:
+            closer.join(timeout=6.0)
+        for other in others:
+            other.close()

@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -779,8 +780,6 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:
-                if after_job_lock is not None:
-                    after_job_lock()
                 busy = self.active_job()
                 if busy is not None:
                     raise JobBusy(busy)
@@ -810,6 +809,12 @@ class GradientJobs:
                     arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
                 job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
                                   surrogate=str(surrogate))
+                try:  # 緊貼開跑前再核（查忙、寫快照的空檔裡關站或被判中斷就不開，#1742 HIGH-1 尾巴）
+                    if after_job_lock is not None:
+                        after_job_lock()
+                except BaseException:
+                    shutil.rmtree(directory, ignore_errors=True)  # 沒有 job.json 的資料夾清單不收，清掉不留半套
+                    raise
                 self._save(job)
                 return self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)]))
 
