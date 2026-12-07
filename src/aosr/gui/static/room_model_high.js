@@ -17,7 +17,8 @@
     // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
     // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
     const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
-    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
+    if (!response.ok || data === null) throw Object.assign(new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`),
+      {materialsChanged: data?.materials_changed === true});
     return data;
   }
   const short = (layer) => layer.split("_").slice(1).join("") || layer;
@@ -251,13 +252,17 @@
     if (had) $("high-state").textContent = "材料改了，按「算高音」重算";
   });
   $("run-high").addEventListener("click", async () => {
-    const forModel = $("model").dataset.id, materials = Object.create(null), mine = ++generation;
-    document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
+    const forModel = $("model").dataset.id, materials = Object.create(null), versions = Object.create(null), mine = ++generation;
+    document.querySelectorAll("#layers select").forEach((select) => {
+      materials[select.dataset.layer] = select.value;
+      const version = select.selectedOptions[0]?.dataset.version;  // 頁面當初看到的材料版本（Astra 5-05）
+      if (version) versions[select.dataset.layer] = version;
+    });
     $("run-high").disabled = true;
     $("high").hidden = false; $("high-body").hidden = true;
     asking = mine;
     try {
-      const job = await call(`/api/room-models/${forModel}/high-runs`, {materials});
+      const job = await call(`/api/room-models/${forModel}/high-runs`, {materials, versions});
       if (mine !== generation) return;
       $("high-state").textContent = job.display_text || "計算高音中";
       stop();
@@ -265,8 +270,14 @@
       later(active);
     } catch (error) {
       if (mine !== generation) return;
+      if (error.materialsChanged) {
+        try { await window.roomModelMaterials.refresh(() => mine === generation, "high-state"); }
+        catch (refreshError) {
+          if (mine === generation) $("high-state").textContent = `材料選單更新失敗：${refreshError.message}；請重新上傳模型再選材料`;
+        }
+        if (mine !== generation) return;
+      } else $("high-state").textContent = error.message;
       $("run-high").disabled = false;
-      $("high-state").textContent = error.message;
     } finally {
       if (asking === mine) asking = 0;
     }
