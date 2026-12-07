@@ -208,12 +208,37 @@ def test_a_freed_piece_with_only_corner_contact_keeps_the_old_box_material() -> 
     assert document == before
 
 
-def test_deleting_the_last_box_with_different_outside_materials_is_refused() -> None:
-    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))],
-                        [(1.0, 3.0, 20000.0), (3.0, 4.0, 15000.0)])
+@pytest.mark.parametrize(("span", "source", "value"), [
+    ((1.0, 3.0), "auto1", 12000.0),  # 中心在刪掉的框裡，兩側等距：照 #1104 取第一個最近區。
+    ((0.5, 2.5), "auto2", 15000.0),  # 中心在刪掉的框裡，右側自動區較近。
+    ((0.5, 1.0), "auto2", 15000.0),  # 中心就在右側自動區裡。
+])
+def test_deleting_the_last_box_with_different_outside_materials_uses_the_centre_auto_zone(
+        span: tuple[float, float], source: str, value: float) -> None:
+    document = _painted([CutBox(id="z1", u_m=span, v_m=(0.0, 3.0))],
+                        [(span[0], span[1], 20000.0), (span[1], 4.0, 15000.0)])
     before = deepcopy(document)
-    with pytest.raises(ZoneCutError, match="框外的幾塊材料不一樣.*刪掉最後一個框.*請留一個框"):
-        cut_wall(document, "x0", [])
+    result = cut_wall(document, "x0", [])
+    assert result["zones"] == [{"area": "whole_wall", "material": _material(value)}]
+    assert result["inherited"] == {"whole_wall": source}
+    assert cast(list[Doc], result["zones"])[0]["material"] != _material(20000.0)
+    assert result["filled_ids"] == []
+    assert document == before
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_clearing_different_auto_zones_uses_the_physical_owner_at_the_centre_boundary(reverse: bool) -> None:
+    document = _room()
+    _zones(document)[:] = [
+        {"area": "rectangle", "id": identifier, "u_m": span, "v_m": [0.0, 3.0], "material": _material(value)}
+        for identifier, span, value in (("auto1", [0.0, 2.0], 12000.0), ("auto2", [2.0, 3.0], 15000.0),
+                                        ("z1", [3.0, 4.0], 20000.0))]
+    if reverse:
+        _zones(document).reverse()
+    before = deepcopy(document)
+    result = cut_wall(document, "x0", [])
+    assert result["zones"] == [{"area": "whole_wall", "material": _material(15000.0)}]
+    assert result["inherited"] == {"whole_wall": "auto2"}
     assert document == before
 
 
@@ -226,24 +251,24 @@ def test_deleting_a_box_that_covered_the_whole_wall_keeps_the_centre_material() 
     assert document == before
 
 
-@pytest.mark.parametrize(("settings", "scattering", "refused"), [
-    ({"auto1": {"mode": "fixed"}}, False, False),
-    ({"auto1": {"mode": "keep_original"}}, False, True),
-    ({"auto1": {"mode": "search", "max_depth_m": 0.17}}, False, True),
-    ({}, True, True),
+@pytest.mark.parametrize(("settings", "scattering", "source"), [
+    ({"auto2": {"mode": "fixed"}}, False, "auto1"),
+    ({"auto2": {"mode": "keep_original"}}, False, "auto2"),
+    ({"auto2": {"mode": "search", "max_depth_m": 0.17}}, False, "auto2"),
+    ({}, True, "auto2"),
 ])
-def test_last_box_uses_the_same_material_method_and_scattering_comparison(
-        settings: dict[str, object], scattering: bool, refused: bool) -> None:
-    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))], [(1.0, 3.0, 20000.0)])
+def test_last_box_accepts_different_methods_or_scattering_and_inherits_the_selected_auto_zone(
+        settings: dict[str, object], scattering: bool, source: str) -> None:
+    document = _painted([CutBox(id="z1", u_m=(0.5, 1.0), v_m=(0.0, 3.0))], [(0.5, 1.0, 20000.0)])
     if scattering:
-        next(zone for zone in _zones(document) if zone["id"] == "auto1")["scattering"] = 0.3
+        next(zone for zone in _zones(document) if zone["id"] == "auto2")["scattering"] = 0.3
     before = deepcopy(document)
-    if refused:
-        with pytest.raises(ZoneCutError, match="刪掉最後一個框"):
-            cut_wall(document, "x0", [], {"x0": settings})
-    else:
-        assert cut_wall(document, "x0", [], {"x0": settings})["zones"] == [
-            {"area": "whole_wall", "material": _material(12000.0)}]
+    result = cut_wall(document, "x0", [], {"x0": settings})
+    surface: Doc = {"area": "whole_wall", "material": _material(12000.0)}
+    if scattering:
+        surface["scattering"] = 0.3
+    assert result["zones"] == [surface]
+    assert result["inherited"] == {"whole_wall": source}
     assert document == before
 
 

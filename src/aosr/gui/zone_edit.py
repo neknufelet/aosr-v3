@@ -8,8 +8,8 @@
 一律拉到那條邊的原值。補滿本身（``zone_fill``）照舊精確比對、不加容差。
 
 材料怎麼跟：原畫框認代號，新框照中心查點；自動格蓋到舊自動區時接它，完全空出的格接共邊最長的舊自動區，
-異材或異做法並列時拒收，沒有共邊才照中心查點。一個框都沒有時，舊自動區材料、散射與做法都相同才回整面一區。
-舊自動區設定不同時拒收；沒有舊自動區時照物理查點取牆中心那一區，超出舊外框就先拉回。
+異材或異做法並列時拒收，沒有共邊才照中心查點。一個框都沒有時，舊自動區材料、散射與做法相同就沿用那一份；
+不同時只在舊自動區裡照物理查點取牆中心，沒有舊自動區才查全部舊區；超出舊外框先拉回，空位取最近區。
 每一塊沿用了誰回在 ``inherited``：第 3 段要靠它把每區做法跟過重編的自動代號。
 
 吸附格距、最小邊是工程暫定（太碎的話網格與替身會爆），住進階參數清單 ``advanced_params.toml``（#1343），
@@ -209,15 +209,14 @@ def _surface_key(source: str, surface: dict[str, object], settings: Mapping[str,
 
 def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, object] | None,
                   width: float, height: float, whole: dict[str, object]) -> tuple[str, dict[str, object]]:
-    """刪到沒有框時取一致的舊自動區；全是畫框則照舊查牆中心（#1104）。"""
+    """刪到沒有框時取一致的舊自動區；不同則只在舊自動區裡查牆中心，全是畫框才查全部舊區（#1104）。"""
     autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not autos:
         return _source_at(rectangles, width / 2, height / 2, whole)
     first, surface = autos[0]
     key = _surface_key(first.id, surface, settings)
     if any(_surface_key(box.id, other, settings) != key for box, other in autos[1:]):
-        raise ZoneCutError("這面牆框外的幾塊材料不一樣（也包含散射或做法不同），刪掉最後一個框會合不成一整面；"
-                           "請留一個框，或先把框外改成同一種材料與做法")
+        return _source_at(autos, width / 2, height / 2, whole)
     return first.id, surface
 
 
