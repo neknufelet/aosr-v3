@@ -1,0 +1,102 @@
+"""分區背材的可信範圍、原牆深度豁免與候選適用牆面。"""
+from copy import deepcopy
+from typing import cast
+
+import pytest
+
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+from aosr.gui.zone_construction import ComparisonWalls
+from aosr.gui.zone_limits import zone_limits
+from aosr.materials import library
+from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.library import builtin_entries
+from tests.engine._construction_cases import construction
+from tests.engine._surface_zone_cases import room109_document
+from tests.engine.test_gui_zone_limits import (
+    Doc, SETTINGS, _ENTRY, _SURFACE, _codes, _cut, _design, _fake, _lines, _scheme, _zones,
+)
+
+
+# ---- 新丙：深度上限、准用清單、開跑計畫（逐塊審主線第五步） ----
+
+def test_a_search_zone_backing_is_range_checked_like_a_fixed_zone() -> None:
+    """5b agy 5B-10：可信範圍檢查只跑固定區；搜尋區背後換上的材料庫多層構造不核，超界或拒算要到建替身、計算時才失敗。
+    修前 range_check 一次都不會被叫、這一區也沒有紅。"""
+    calls: list[SurfaceMaterial] = []
+    document = room109_document()
+    _zones(document)["x0"] = [{"area": "whole_wall", "material": {"kind": "assembly", "backing": "rigid", "layers": [
+        {"kind": "porous", "thickness_m": 0.05, "model": "komatsu", "material_class": "fibrous",
+         "flow_resistivity_pa_s_m2": 1000.0, "flow_resistivity_source": "density_table"}]}}]
+    design = _design(zones={"x0": {"whole_wall": {"mode": "search", "backing_entry": "my_back",
+                                                  "backing_wall": {"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}}}})
+    result = zone_limits(document, design.model_dump(mode="json"), _fake("uncomputable", calls, message="自編：算不出來"))
+    assert len(calls) == 1, calls
+    assert [line["code"] for line in _lines(result, "x0", "whole_wall")] == ["range_uncomputable"]
+    assert cast(int, result["red"]) >= 1
+
+
+def _same_as_original(document: Doc) -> ComparisonWalls:
+    from aosr.gui.zone_construction import comparison_walls
+    return comparison_walls(_scheme(deepcopy(document) | {"scheme_id": "original"}))
+
+
+def _picked_against_itself(entry: library.LibraryEntry, material: object) -> dict[str, object]:
+    current = _cut(None)
+    next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")["material"] = material
+    design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}}}, original_scheme_id="original")
+    return zone_limits(current, design.model_dump(mode="json"),
+                       depth_targets=lambda: library_depth_targets(SETTINGS, [entry], read_original=lambda name: _same_as_original(current)))
+
+
+def test_a_picked_table_that_is_also_the_original_wall_adds_no_depth() -> None:
+    """5b 5-15：原方案與設計的固定區本來就是同一塊 50 mm 實測板（沒有新增），設 40 mm 上限仍被判超深。
+    修前先拿材料庫那一筆量整塊；修後先判原牆：跟原牆一樣就不算新增深度。"""
+    from tests.engine.test_material_gradient_allowed import _measured
+    table = _measured(imaginary=False)
+    result = _picked_against_itself(table, _SURFACE.dump_python(table.surface_material(), mode="json"))
+    assert "depth_over" not in _codes(result, "x0", "z1"), _lines(result, "x0", "z1")
+
+
+def test_a_catalog_surface_that_is_also_the_original_wall_is_still_blocked() -> None:
+    """5b 5-15 的對照題（照協調方決定）：同一種情況換成型錄表面（門、窗、石膏板牆這類原有表面）當指定材料、有深度上限時照擋。"""
+    entry, = [item for item in library.catalog_entries() if item.id == "gypsum_double_13mm_stud"]
+    result = _picked_against_itself(entry, _SURFACE.dump_python(entry.surface_material(), mode="json"))
+    assert cast(int, result["red"]) >= 1, _lines(result, "x0", "z1")
+    assert any(line["level"] == "red" for line in _lines(result, "x0", "z1"))
+
+
+def test_a_floor_only_construction_cannot_be_a_candidate_on_a_wall() -> None:
+    """5b 5-06：准用清單只核代號在不在、不核能用在哪一面；地板專用構造進得了前牆的搜尋。
+    修前開跑計畫照收（回 ('none', 'fixed:panel')）；修後開跑拒收並點名哪一面、哪一筆。"""
+    entry = _ENTRY.validate_python(construction("rigid", "floor", id="panel", label="地板專用板"))
+    document = _cut(None)
+    design = _design(zones={"x0": {"z1": {"mode": "search", "allowed": ["none", "panel"]}, "auto1": {"mode": "search"}}})
+    targets = library_depth_targets(SETTINGS, [entry])
+    with pytest.raises(PlanRefused) as error:
+        plan_search(_scheme(document), design, GradientRequest(), SETTINGS, frozenset({"panel"}),
+                    depth_targets=targets, pair=False)
+    assert "前牆" in str(error.value) and "地板專用板" in str(error.value), str(error.value)
+
+
+def test_a_floor_zone_without_a_list_does_not_start_from_a_wall_only_wool() -> None:
+    """沒寫准用清單的地板照常建計畫，起點與候選都能鋪地板；同樣沒寫清單的牆保留全部可用家族。"""
+    from aosr.gui.gradient_plan import zone_of
+    from aosr.gui.material_surfaces import placement
+
+    document = room109_document()
+    design = _design(zones={wall: {"whole_wall": {"mode": "search"}} for wall in ("floor", "x0")})
+    plan = plan_search(_scheme(document), design, GradientRequest(), SETTINGS, pair=False)
+    entries = {entry.id: entry for entry in builtin_entries()}
+    index = next(i for i, surface in enumerate(plan.surfaces) if zone_of(surface) == ("floor", "whole_wall"))
+    preset = plan.presets[index]
+    assert preset is None or "floor" in placement(entries[preset]).surfaces, plan.presets
+    families = {family.id for family in SETTINGS.family}
+    floor_candidates = plan.allowed.get(plan.surfaces[index], (*families, "none"))
+    assert floor_candidates, plan.allowed
+    for candidate in floor_candidates:
+        assert candidate == "none" or "floor" in placement(entries[candidate.removeprefix("fixed:")]).surfaces, plan.allowed
+    wall = next(surface for surface in plan.surfaces if zone_of(surface) == ("x0", "whole_wall"))
+    wall_candidates = set(plan.allowed.get(wall, (*families, "none")))
+    usable_on_wall = {code for code in families if "x0" in placement(entries[code]).surfaces}
+    assert usable_on_wall, SETTINGS.family
+    assert usable_on_wall <= wall_candidates, plan.allowed
