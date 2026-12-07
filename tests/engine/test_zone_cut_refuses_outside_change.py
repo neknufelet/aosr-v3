@@ -110,3 +110,28 @@ def test_deleting_one_box_leaves_the_areas_outside_alone() -> None:
     document = _painted(first, [(1.0, 3.0, 20000.0), (3.0, 3.5, 15000.0)])
     zones = cast(list[Doc], cut_wall(document, "x0", first[1:])["zones"])
     assert _impedance_at(zones, 0.5, 1.5) == 12000.0 and _impedance_at(zones, 3.25, 1.5) == 15000.0
+
+
+def _two_unframed_auto_zones() -> Doc:
+    document = _room()
+    _zones(document)[:] = [
+        {"area": "rectangle", "id": identifier, "u_m": [0.0, 4.0], "v_m": span, "material": _material(12000.0)}
+        for identifier, span in (("auto1", [0.0, 2.0]), ("auto2", [2.0, 3.0]))]
+    return document
+
+
+def test_unset_and_explicit_default_method_are_the_same_for_the_outside_check() -> None:
+    document = _two_unframed_auto_zones()
+    outcome: list[Doc] | ZoneCutError
+    try:
+        outcome = _cut(document, 2.1, {"auto1": {"mode": "fixed"}})
+    except ZoneCutError as exc:
+        outcome = exc
+    assert not isinstance(outcome, ZoneCutError), str(outcome)
+    assert _upper_right(outcome)["material"] == _material(12000.0)
+
+
+def test_keep_original_and_unset_default_method_still_differ() -> None:
+    document = _two_unframed_auto_zones()
+    with pytest.raises(ZoneCutError, match="框外"):
+        _cut(document, 2.1, {"auto1": {"mode": "keep_original"}})

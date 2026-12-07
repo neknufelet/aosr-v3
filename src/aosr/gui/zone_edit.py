@@ -32,6 +32,7 @@ from starlette.routing import Route
 from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
+from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import Scheme
@@ -198,6 +199,14 @@ def _split_lines(start: float, end: float, edges: Iterable[float]) -> list[float
     return [*lines, end]
 
 
+def _surface_key(source: str, surface: dict[str, object], settings: Mapping[str, object] | None) -> str:
+    """沒寫做法與產品預設同義；已寫的其餘設定原樣比較，不把保留原牆當成固定材料。"""
+    setting = settings.get(source) if settings else None
+    if setting is None:
+        setting = ZoneDesign(mode=DEFAULT_MODE).model_dump(mode="json")
+    return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+
+
 def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                 settings: Mapping[str, object] | None) -> FillResult:
     """補滿的每一塊沿著切之前那幾區的邊切成格，相鄰的格材料、散射係數與記的做法都一樣才併（併法同補滿：先沿 u 併最長、
@@ -209,8 +218,7 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     if not rectangles:
         return result
     def key(source: str, surface: dict[str, object]) -> str:
-        setting = settings.get(source) if settings else None
-        return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+        return _surface_key(source, surface, settings)
     drawn = [zone for zone in result.zones if zone.id not in result.filled_ids]
     pieces: list[tuple[float, float, float, float]] = []
     for zone in result.zones:
@@ -260,8 +268,7 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
     kept = [box for box, _ in rectangles if not is_fill_id(box.id)] + list(drawn)
 
     def key(source: str, surface: dict[str, object]) -> str:
-        setting = settings.get(source) if settings else None
-        return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+        return _surface_key(source, surface, settings)
 
     def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
         return sorted({low, high, *(edge for edge in edges if low < edge < high)})
