@@ -26,6 +26,7 @@ window.durationWords = (seconds) => {
   ];
   // 也算在那一格的頁（網址開頭）：空白分開寫，不寫成三格的陣列（考卷照「[網址, 名字, 編號]」的樣子讀頂列清單）。
   const ALSO = {"/?step=04": "/results/ /compare/".split(" "), "/?step=03": ["/gradient"]};
+  let why = null;  // 頂列那一句「為什麼沒走」（「開新房間」右邊）；輸入頁自己有開新房間那一塊，沒有這一句
   // 「上次打開的方案」記在瀏覽器裡（localStorage，#1735 第 2 條）：頂列 01–04 點下去時頁面跟網址都不知道方案就退回這一份。
   const LAST_SCHEME = "aosr.lastScheme";
   function rememberScheme(name) {
@@ -82,7 +83,7 @@ window.durationWords = (seconds) => {
     if (!document.getElementById("choose-template")) {
       const fresh = Object.assign(document.createElement("a"), {className: "top-new", href: "/?new=1", textContent: "開新房間"});
       // 存不成留下來時講一句為什麼沒走（包一審查 L1）：紅字跟各頁訊息列同一個樣子，排在「開新房間」右邊。
-      const why = Object.assign(document.createElement("span"), {className: "notice", hidden: true});
+      why = Object.assign(document.createElement("span"), {className: "notice", hidden: true});
       why.setAttribute("role", "status");
       why.style.cssText = "align-self:center;margin-left:8px;font-size:13px";
       // 這一頁還有排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves）：先等存好再走，存不成就留下。
@@ -124,6 +125,27 @@ window.durationWords = (seconds) => {
     warn.setAttribute("role", "alert");
     top.insertBefore(warn, more);
   }
+  // 頂列步驟連結（01、02、03、04）離開這一頁之前，也等這一頁排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves；
+  // 逐塊審主線第五步 5a M8：修前只有「開新房間」會等，按步驟連結直接離頁，排著的那一筆沒送出去）。等的時候又排進來的一起等完
+  // （同 search_start.js 開跑前那一段），全部存好才走；有一筆沒存成就留下，頂列講一句。只接一般的左鍵；比 withScheme 先接住，
+  // 網址照它改好的走。
+  async function leaveAfterSaves(event) {
+    // 頂列「材料庫」與左上 AOSR 也會離開這一頁（第五步 5a M8 另一半，協調方 12-04），跟 01～04 同一條。
+    const link = event.target.closest?.(".app-steps a, .app-more a, .app-top a.brand");
+    let waiting = link ? window.pendingSaves?.() : null;
+    if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (why) why.hidden = true;
+    link.setAttribute("aria-busy", "true");
+    let saved = true;
+    for (; waiting; waiting = window.pendingSaves?.()) saved = await waiting && saved;
+    link.removeAttribute("aria-busy");
+    if (saved) { location.assign(link.href); return; }
+    if (!why) return;
+    why.textContent = "右欄有改動沒存成，先處理再換頁";
+    why.hidden = false;
+  }
+  document.addEventListener("click", leaveAfterSaves, true);
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
   // 01 的「自訂」12-05 起留在 01（room_shape.js），不再換頁；直接開 /room-model 那一頁照舊帶網址的 ?scheme=。
@@ -133,13 +155,20 @@ window.durationWords = (seconds) => {
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;
     if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03／04 不換頁（input_steps.js）
-    const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
-    // 頁面自己讀到的方案（結果頁讀完結果才知道是哪一份，寫在 body 的 data-scheme）先於上次打開的那一份（審查 #1735 第 7 條）。
-    const named = opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || null;
-    const name = named || lastScheme();  // 頁面跟網址都不知道方案：退回上次打開的那一份
-    if (!name) return;
+    // 輸入頁看開著的那一份（openedId）：刪光方案進空畫面時它是 null，表單那一份（scheme）卻還記著刪掉那一份的代號；
+    // 是 null 也不准退回網址或上次打開的那一份（退回 localStorage 可能又帶著剛刪掉那一份）。
+    // 別頁看頁面自己讀到的方案（scheme?.scheme_id、網址 ?scheme=、結果頁讀完結果寫在 body 的 data-scheme），
+    // 先於上次打開的那一份（審查 #1735 第 7 條）；頁面跟網址都不知道方案時，別頁才退回上次打開的那一份。
+    // 取不到名字也要把上一次按下時改寫進連結的那一格拿掉（第五步 5a agy N7：修前帶著已刪的那一份走）。
+    const onInput = typeof openedId !== "undefined";
+    const opened = !onInput && typeof scheme !== "undefined" ? scheme?.scheme_id : null;
+    const named = onInput
+      ? (openedId || null)
+      : (opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || null);
+    const name = named || (onInput ? null : lastScheme());
     if (named) rememberScheme(named);
-    url.searchParams.set("scheme", name);
+    if (name) url.searchParams.set("scheme", name);
+    else url.searchParams.delete("scheme");
     link.href = url.pathname + url.search;
   }
   document.addEventListener("click", withScheme, true);

@@ -887,6 +887,15 @@ async function flushAutosave() {
 }
 window.flushAutosave = flushAutosave;
 window.autosaveStuck = () => autosaveStuck;
+// 存好之後開著的換成另一個名字（自動存檔把算過的那一份存成下一個名字）：網址的 ?scheme=／?zones= 還指著原本那一份，
+// 重新整理就開回它、剛改的那一份像不見了（逐塊審主線第五步 5a M3 另一半）。改成這一份，不多一筆瀏覽紀錄；網址沒帶名字的不加。
+function linkFollowsOpened(name) {
+  const link = new URL(location.href);
+  if (![link.searchParams.get("scheme"), link.searchParams.get("zones")].some(asked => asked && asked !== name)) return;
+  link.searchParams.delete("zones");
+  link.searchParams.set("scheme", name);
+  history.replaceState(history.state, "", link);
+}
 // 存方案與每一區做法（呼叫的人已經拿著鎖）；存成回方案代號與伺服器那一句，圖面檢查沒過回 null。
 // quiet 是自動存檔那一次：平面圖檢查照自動檢查的規矩寫訊息列，存好了不另外講（頁底那一格寫時間）。
 async function storeScheme(quiet = false) {
@@ -904,6 +913,7 @@ async function storeScheme(quiet = false) {
     zone ? {...document, zone_design: zone} : document, headers);
   if (taken.samePage()) {
     openedId = document.scheme_id; openedVersion = saved.version ?? null;
+    linkFollowsOpened(openedId);
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
@@ -966,10 +976,17 @@ async function openScheme(name, held = false, quiet = false) {
   let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
-    const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
-    const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library}; version = opened.version ?? null;
-    return opened.scheme;
+    // 方案與做法分兩次讀，中間別的分頁存了這一份就拼成舊方案配新做法（第五步 5b 5-11）：做法那一頁回它讀的時候方案是哪一版，
+    // 跟先讀到的不同就整組再讀一次；再讀還對不上（那邊一直在存）就不打開、講原因，不拼。讀不到做法時沒有那一格，照舊。
+    for (let again = false; ; again = true) {
+      const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
+      const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
+      const mixed = design.schemeVersion != null && opened.version != null && design.schemeVersion !== opened.version;
+      if (mixed && again) throw new Error(`「${name}」正在別的分頁存檔，方案與每一區的做法讀到不同版；等一下再打開一次`);
+      if (mixed) continue;
+      zoneState = {design, library}; version = opened.version ?? null;
+      return opened.scheme;
+    }
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
     if (!quiet) sayBeside("open-note", `沒有打開「${name}」：${$("messages").textContent}`, "notice");
@@ -989,6 +1006,15 @@ async function openScheme(name, held = false, quiet = false) {
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
   openedId = name; openedVersion = version;
+  // 開好頁之後從選單打開別份：網址的 ?scheme=／?zones= 還指著上一份，重新整理（或換到 03 再重新整理）又開回它（第五步 5a M3）。
+  // 改成這一份，不多一筆瀏覽紀錄。開頁那一串（還沒就緒）不動網址：網址帶的那一份沒打開時，「打開」旁邊講的就是網址那一份。
+  const link = new URL(location.href);
+  if (document.body.dataset.inputReady === "true" &&
+      [link.searchParams.get("scheme"), link.searchParams.get("zones")].some(asked => asked && asked !== name)) {
+    link.searchParams.delete("zones");
+    link.searchParams.set("scheme", name);
+    history.replaceState(history.state, "", link);
+  }
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
@@ -1140,6 +1166,7 @@ async function storeSchemeAs(name, quiet = false) {
   if (taken.samePage()) {
     const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
+    linkFollowsOpened(name);
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     window.customModeRenamed?.(from, name);  // 01 自訂模式的範圍也跟著走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）

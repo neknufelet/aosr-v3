@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from aosr.gui.jobs import JobManager, ResultMoveConflict
-from aosr.gui.zone_design import design_relative, places_relative
+from aosr.gui.zone_design import UnfinishedSwapRefused, design_relative, places_relative, unfinished_words
 
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}\Z")
@@ -197,6 +197,11 @@ class SchemeArchive:
 
     def archive(self, name: str, result_ids: list[str]) -> ArchivePackage:
         with self.jobs._lock:
+            # 還留著「換到一半」紀錄的方案不准封存：封存只搬三份檔、紀錄留著，重開時會照紀錄把被刪的方案寫回原位
+            # （新乙第四輪第 2 條）。一個檔都不搬，回白話一句。
+            words = unfinished_words(self.data_dir, name)
+            if words is not None:
+                raise UnfinishedSwapRefused(words)
             plan = self.preview(name, result_ids)
             package = ArchivePackage(package_id=uuid.uuid4().hex, scheme_id=name,
                                      archived_at=datetime.now(timezone.utc), status="incomplete",
@@ -262,6 +267,10 @@ class SchemeArchive:
     def restore(self, package_id: str) -> ArchivePackage:
         with self.jobs._lock:
             package = self._load(package_id)
+            # 救回也不看紀錄：救回的方案重開時會被紀錄的位元組蓋掉，會丟資料（新乙第四輪第 2 條）。封存包與原位都不動。
+            words = unfinished_words(self.data_dir, package.scheme_id)
+            if words is not None:
+                raise UnfinishedSwapRefused(words)
             folder = self.packages_dir / package.package_id
             self._validate_contents(folder, package)
             present = [Path(path) for path in package.paths if _present(folder / path)]
