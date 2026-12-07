@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -365,9 +366,10 @@ class SurrogateBuilds:
             self._save(build)
             try:
                 self.jobs.launcher.launch(build.step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
-            except (LaunchFailed, OSError) as error:
-                write_exit(self._exit_path(build_id), StepExit(exit_code=None, error=str(error), finished_at=time.time()))
-                raise LaunchFailed(str(error)) from error
+            except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
+                message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+                write_exit(self._exit_path(build_id), StepExit(exit_code=None, error=message, finished_at=time.time()))
+                raise LaunchFailed(message) from error
             return self.view(build)
 
     def get(self, build_id: str) -> dict[str, object]:
@@ -384,7 +386,18 @@ class SurrogateBuilds:
             build = self._build(build_id)
             if self._status(build)[0] != "running":
                 raise ActionRefused("這一次建模沒有在算，不用停")
-            self.jobs.launcher.stop(build.step.unit)
+            try:
+                self.jobs.launcher.stop(build.step.unit)
+            except (LaunchFailed, subprocess.TimeoutExpired) as error:
+                # 查到還在跑與送停止命令之間服務剛好自己結束並卸載（#1742 複查 A6）：重查狀態，已不在跑就照沒有在算回。
+                try:
+                    if self._status(build)[0] != "running":
+                        raise ActionRefused("這一次建模沒有在算，不用停") from None
+                except (LaunchFailed, subprocess.TimeoutExpired):
+                    pass
+                if isinstance(error, subprocess.TimeoutExpired):
+                    raise LaunchFailed("停止服務逾時，沒有回應") from error
+                raise
             build = build.model_copy(update={"step": build.step.model_copy(update={"stop_requested": True})})
             self._save(build)
             return self.view(build)
@@ -407,6 +420,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 409)
     except LaunchFailed as error:
         return _error(str(error), 503)
+    except subprocess.TimeoutExpired:
+        return _error("服務指令逾時，沒有回應，請稍後再試", 503)
     except (PlanRefused, ValueError) as error:
         return _error(str(error), 400)
 

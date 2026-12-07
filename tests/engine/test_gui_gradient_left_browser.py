@@ -294,3 +294,50 @@ def test_existing_surrogate_hides_prepare_hint(browser: Browser, tmp_path: Path)
         expect(page.locator("#prepare-hint")).to_be_hidden()
         assert urlsplit(page.url).path == "/gradient"
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser, tmp_path: Path) -> None:
+    """複查 A9／N4：閘門拒收後首次自動重新預覽遇暫時 503 時，下一次輪詢會重試並更新成要重建，不停在舊的有替身狀態。"""
+    from tests.engine.test_gui_gradient_browser import REFUSED
+    from tests.engine.test_gui_gradient_jobs import _finish
+
+    data_dir = _data(tmp_path, surrogate=True)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#rebuild-note")).to_be_hidden()
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/start") as started:
+            page.locator("#start").click()
+        job_view = started.value.json()
+        job_id = str(job_view["job_id"])
+        expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
+
+        # 第一次自動重新預覽回暫時性 503，之後恢復正常
+        plan_hits = 0
+
+        def flaky_plan(route: Route) -> None:
+            nonlocal plan_hits
+            plan_hits += 1
+            if plan_hits == 1:
+                route.fulfill(status=503, json={"error": "暫時連不到預覽服務"})
+            else:
+                route.continue_()
+
+        page.route(f"**/api/gradient/schemes/{NAME}/plan", flaky_plan)
+        (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
+        _finish(data_dir, launcher, job_view, 1)
+
+        # 第一次輪詢：看到拒收，首次自動重新預覽吃到 503
+        _tick(page)
+        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#form-message")).to_contain_text("暫時連不到預覽服務")
+        assert plan_hits == 1
+
+        # 第二次輪詢：服務已恢復，會再次自動重新預覽並顯示重建提示
+        _tick(page)
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
+        assert plan_hits >= 2
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 503" not in error])

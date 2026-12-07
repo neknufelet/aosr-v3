@@ -220,14 +220,20 @@ class SystemdLauncher:
                 f"--working-directory={cwd}", *(f"--setenv={name}={value}" for name, value in sorted(env.items())),
                 "--", *argv]
 
+    def _call(self, command: Sequence[str], what: str) -> subprocess.CompletedProcess[str]:
+        try:
+            return self.run(command)
+        except subprocess.TimeoutExpired as error:
+            raise LaunchFailed(f"{what}逾時，沒有回應") from error
+
     def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
-        done = self.run(self.command(unit, argv, env=env, cwd=cwd))
+        done = self._call(self.command(unit, argv, env=env, cwd=cwd), "啟動服務")
         if done.returncode != 0:
             raise LaunchFailed(f"systemd-run 開不了服務 {unit}（離開碼 {done.returncode}）：{done.stderr.strip()}")
 
     def is_active(self, unit: str) -> bool:
         """查不到（使用者服務匯流排連不上之類）就丟錯，不准當成「不在」——當成不在會放行第二跑。"""
-        done = self.run(["systemctl", "--user", "is-active", unit])
+        done = self._call(["systemctl", "--user", "is-active", unit], "查詢服務狀態")
         state = done.stdout.strip()
         if state in RUNNING_UNIT_STATES:
             return True
@@ -237,14 +243,15 @@ class SystemdLauncher:
 
     def active_units(self) -> set[str]:
         """整台機器（這個使用者）還在的重計算服務（第三階段、建替身、網頁開的第一二階段搜尋），不管是哪一個網頁資料夾開的。"""
-        done = self.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
-                         "--state=" + ",".join(RUNNING_UNIT_STATES), f"{UNIT_PREFIX}*", f"{SEARCH_UNIT_PREFIX}*"])
+        done = self._call(["systemctl", "--user", "list-units", "--plain", "--no-legend",
+                           "--state=" + ",".join(RUNNING_UNIT_STATES), f"{UNIT_PREFIX}*", f"{SEARCH_UNIT_PREFIX}*"],
+                          "查詢服務清單")
         if done.returncode != 0:
             raise LaunchFailed(f"查不到現在有哪些服務（離開碼 {done.returncode}）：{done.stderr.strip()}")
         return {line.split()[0].removesuffix(".service") for line in done.stdout.splitlines() if line.strip()}
 
     def stop(self, unit: str) -> None:
-        done = self.run(["systemctl", "--user", "stop", "--no-block", unit])
+        done = self._call(["systemctl", "--user", "stop", "--no-block", unit], "停止服務")
         if done.returncode != 0:
             raise LaunchFailed(f"停不了服務 {unit}（離開碼 {done.returncode}）：{done.stderr.strip()}")
 
@@ -650,7 +657,7 @@ class GradientJobs:
     def launching(self) -> Iterator[None]:
         """查忙到開好服務整段拿開服務那一層給的鎖（:meth:`Launcher.starting`，整台共用）：同一個資料夾的兩個網頁行程
         （重開交接那一瞬間）、或兩個不同資料夾的網頁，都不會同時查到空閒而各開一跑；鎖放掉時服務已經在服務清單裡了。"""
-        with self.lock, self.launcher.starting():
+        with self.launcher.starting(), self.lock:
             yield
 
     # ---- 動作 ----
@@ -665,10 +672,11 @@ class GradientJobs:
         env = child_process_env(threads=1)
         try:
             self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
-        except (LaunchFailed, OSError) as error:
-            write_exit(self._exit_path(job.job_id, index), StepExit(exit_code=None, error=str(error),
+        except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
+            message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+            write_exit(self._exit_path(job.job_id, index), StepExit(exit_code=None, error=message,
                                                                    finished_at=time.time()))
-            raise LaunchFailed(str(error)) from error
+            raise LaunchFailed(message) from error
         return job
 
     def set_baseline(self, scheme_id: str, original: str) -> dict[str, object]:
@@ -736,7 +744,8 @@ class GradientJobs:
                 "input_version": input_version(text, design, entries),
                 "busy": busy}
 
-    def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None) -> dict[str, object]:
+    def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
+              *, before_launch: Callable[[], None] | None = None) -> dict[str, object]:
         """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
@@ -759,38 +768,41 @@ class GradientJobs:
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
-        with self.launching():
-            busy = self.active_job()
-            if busy is not None:
-                raise JobBusy(busy)
-            job_id = uuid.uuid4().hex
-            directory = self._dir(job_id)
-            (directory / "root").mkdir(parents=True)
-            (directory / "steps").mkdir()
-            snapshot = directory / "scheme.json"
-            write_snapshot_atomic(snapshot, text)
-            if design is not None:
-                write_text_atomic(directory / "design.json", design.model_dump_json())
-            # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
-            arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
-                         "--root", str(directory / "root"), "--capabilities", str(self.capabilities),
-                         "--engine-commit", self.engine_commit, "--compute-check"]
-            if self.settings_path is not None:
-                arguments.extend(("--settings", str(self.settings_path)))
-            if entries:
-                library = directory / USER_LIBRARY_NAME
-                write_text_atomic(library, dump_user_library(entries))
-                arguments.extend(("--materials", str(library)))
-            if any(is_fixed_target(target) for targets in plan.allowed.values() for target in targets):
-                # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證。顯卡一律 1 個工人（命令列自己定）；
-                # 人選了退回處理器時照規定表開多核（109 實量 4 行程，#1036；老闆 12-04 不准單核）。
-                from aosr.config.compute_devices import stage_cpu_cores
+        with self.launcher.starting():
+            if before_launch is not None:
+                before_launch()
+            with self.lock:
+                busy = self.active_job()
+                if busy is not None:
+                    raise JobBusy(busy)
+                job_id = uuid.uuid4().hex
+                directory = self._dir(job_id)
+                (directory / "root").mkdir(parents=True)
+                (directory / "steps").mkdir()
+                snapshot = directory / "scheme.json"
+                write_snapshot_atomic(snapshot, text)
+                if design is not None:
+                    write_text_atomic(directory / "design.json", design.model_dump_json())
+                # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
+                arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
+                             "--root", str(directory / "root"), "--capabilities", str(self.capabilities),
+                             "--engine-commit", self.engine_commit, "--compute-check"]
+                if self.settings_path is not None:
+                    arguments.extend(("--settings", str(self.settings_path)))
+                if entries:
+                    library = directory / USER_LIBRARY_NAME
+                    write_text_atomic(library, dump_user_library(entries))
+                    arguments.extend(("--materials", str(library)))
+                if any(is_fixed_target(target) for targets in plan.allowed.values() for target in targets):
+                    # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證。顯卡一律 1 個工人（命令列自己定）；
+                    # 人選了退回處理器時照規定表開多核（109 實量 4 行程，#1036；老闆 12-04 不准單核）。
+                    from aosr.config.compute_devices import stage_cpu_cores
 
-                arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
-            job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
-                              surrogate=str(surrogate))
-            self._save(job)
-            return self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)]))
+                    arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
+                job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
+                                  surrogate=str(surrogate))
+                self._save(job)
+                return self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)]))
 
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
@@ -903,6 +915,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 409)
     except LaunchFailed as error:
         return _error(str(error), 503)
+    except subprocess.TimeoutExpired:
+        return _error("服務指令逾時，沒有回應，請稍後再試", 503)
     except (PlanRefused, ValueError) as error:
         return _error(str(error), 400)
 

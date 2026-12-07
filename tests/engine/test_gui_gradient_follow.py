@@ -727,3 +727,69 @@ def test_adopt_preserves_manually_specified_original_scheme_id(tmp_path: Path) -
     new_name = str(cast(Record, detail["adopted"])["scheme_id"])
     saved = read_design(data_dir, new_name)
     assert saved is not None and saved.original_scheme_id == manual_id
+
+
+def _broken_cut_original_snapshot(tmp_path: Path) -> tuple[Path, str, object, object]:
+    """建一組有合法切角原牆快照、但現行原方案檔被外部改壞（喇叭移到切角外）的測試資料。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
+    from aosr.materials.construction_models import ConstantImpedance
+    from aosr.reporting.stage_three_plan import pinned_corner_materials
+    from tests.engine.test_zone_result_corner_baseline import _planned
+
+    data_dir = _data(tmp_path)
+    caps = load_capabilities(config_path("capabilities.toml"))
+    directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+    base_doc = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    base_doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "whole_wall", "material": ConstantImpedance(impedance_pa_s_m=2100.0).model_dump(mode="json")},
+    ]
+    cut_original = _planned(NAME, None, base=Scheme.model_validate(base_doc))
+    pinned_snapshot = pinned_corner_materials(cut_original, capabilities=caps, directivity=directivity)
+
+    broken_doc = cut_original.model_dump(mode="json")
+    first_speaker = next(iter(broken_doc["speakers"]))
+    broken_doc["speakers"][first_speaker] = {"x": broken_doc["scene"]["room_m"]["Lx"] - 0.1, "y": 0.1, "z": 1.2}
+    Scheme.model_validate(broken_doc)  # 確認現行檔解析得過，只在完整檢查才失敗
+    (data_dir / "schemes" / f"{NAME}.json").write_text(json.dumps(broken_doc, indent=2), encoding="utf-8")
+
+    run_id, adopted_name_id = "b" * 32, f"{NAME}-adopted"
+    adopted_doc = pinned_snapshot.model_dump(mode="json") | {"scheme_id": adopted_name_id}
+    adopted_doc["scene"]["surface_zones_by_wall"]["x0"][0]["material"] = ConstantImpedance(
+        impedance_pa_s_m=600.0,
+    ).model_dump(mode="json")
+    adopted_scheme = Scheme.model_validate(adopted_doc)
+    design = read_design(data_dir, NAME)
+    assert design is not None
+    adopted_design = design.model_copy(update={"scheme_id": adopted_name_id, "original_scheme_id": NAME})
+    (data_dir / "schemes" / f"{adopted_name_id}.json").write_text(adopted_scheme.model_dump_json(), encoding="utf-8")
+    run_dir = data_dir / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / DESIGN_SNAPSHOT).write_text(adopted_design.model_dump_json(), encoding="utf-8")
+    (run_dir / ORIGINAL_SNAPSHOT).write_text(pinned_snapshot.model_dump_json(), encoding="utf-8")
+    (data_dir / "results").mkdir(parents=True, exist_ok=True)
+    _write_fake_result(data_dir, run_id, adopted_scheme, "phys-v1:" + "a" * 64)
+    return data_dir, run_id, caps, directivity
+
+
+def test_zone_table_returns_200_from_snapshot_when_current_original_fails_full_check(tmp_path: Path) -> None:
+    """複查 N3：原牆快照沒問題、現行原方案檔被外部改壞過不了完整檢查時，04 分區附表照快照回 200，不整張 400。"""
+    import asyncio
+    import httpx
+    from starlette.applications import Starlette
+    from aosr.gui.zone_result_routes import zone_result_routes
+
+    data_dir, run_id, caps, directivity = _broken_cut_original_snapshot(tmp_path)
+    manager = JobManager(data_dir, (sys.executable, "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
+    zdeps = _zone_result_deps(data_dir, manager, caps, directivity, "phys-v1:" + "a" * 64)
+
+    async def scenario() -> None:
+        app = Starlette(routes=zone_result_routes(zdeps))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            reply = await client.get(f"/api/results/{run_id}/zones")
+            assert reply.status_code == 200, reply.text
+            body = reply.json()
+            assert body["zoned"] is True and body["state"] != "refused" and body["rows"]
+
+    asyncio.run(scenario())

@@ -15,12 +15,14 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import os
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final, Literal
+from typing import IO, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -45,8 +47,18 @@ PREPARE_VERSION: Final = "aosr.gui.gradient_prepare.v1"
 STALE_MESSAGE: Final = "準備好了，但方案在準備時改過，看過再按一次"
 RESTART_INTERRUPTED_MESSAGE: Final = "上次準備到一半被中斷"
 LAUNCH_BUILD_FAILED_MESSAGE: Final = "準備服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
+LAUNCH_BUILD_STILL_RUNNING_MESSAGE: Final = "寫入準備紀錄失敗，且停不掉剛啟動的準備服務；建替身還在跑，不會自動接續挑材料"
 LAUNCH_SEARCH_FAILED_MESSAGE: Final = "挑材料服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
 STOP_BUILD_FAILED_MESSAGE: Final = "目前停不掉準備中的服務，請稍後再試"
+CLAIM_WRITE_FAILED_MESSAGE: Final = "準備好了，但寫入接續紀錄失敗，為避免重複開跑不再自動開"
+SERVICE_TIMEOUT_MESSAGE: Final = "服務指令逾時，沒有回應，請稍後再試"
+
+_INTERRUPTED_LOCK = threading.Lock()
+_INTERRUPTED_BUILDS: set[tuple[Path, str]] = set()
+
+
+class _AutoStartAborted(Exception):
+    """拿到整機開跑鎖後重查發現已被中斷、停止、過期或關閉，放棄自動開跑。"""
 
 PrepareState = Literal["preparing", "started", "stale", "failed", "interrupted"]
 
@@ -149,6 +161,7 @@ class GradientPrepare:
         self._lock_path = jobs.root / PREPARE_LOCK_FILE
         self._poll_interval = poll_interval
         self._lock = threading.RLock()
+        self._watcher_lock = threading.Lock()
         self._stop = threading.Event()
         self._watcher: threading.Thread | None = None
         self._committed: PendingPrepare | None = None
@@ -156,26 +169,74 @@ class GradientPrepare:
         self._mark_interrupted_on_startup()
 
     def close(self) -> None:
-        """停止並等待背景監視執行緒結束。"""
+        """停止並等待背景監視執行緒結束（最多等 5 秒，不被準備鎖或開跑鎖卡住）。"""
         self._stop.set()
-        with self._lock:
+        with self._watcher_lock:
             watcher = self._watcher
         if watcher is not None and watcher.is_alive():
             watcher.join(timeout=5.0)
-        with self._lock:
-            if self._watcher is watcher:
+        with self._watcher_lock:
+            if watcher is not None and self._watcher is watcher and not watcher.is_alive():
                 self._watcher = None
 
     @contextmanager
-    def _file_lock(self) -> Iterator[None]:
+    def _file_lock(self) -> Iterator[IO[str]]:
         """跨行程檔案鎖：讓重開交接的新舊伺服器與停止／接續不會互相踩過 ``prepare.json``。"""
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._lock_path.open("a", encoding="utf-8") as handle:
+        with self._lock_path.open("a+", encoding="utf-8") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             try:
-                yield
+                yield handle
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def _record_interrupted_fence(self, build_id: str) -> None:
+        with _INTERRUPTED_LOCK:
+            _INTERRUPTED_BUILDS.add((self.path.resolve(), build_id))
+
+    def _is_fenced_interrupted(self, build_id: str, lock_handle: IO[str] | None = None) -> bool:
+        with _INTERRUPTED_LOCK:
+            if (self.path.resolve(), build_id) in _INTERRUPTED_BUILDS:
+                return True
+        if lock_handle is None:
+            return False
+        try:
+            lock_handle.seek(0)
+            target = f"interrupted:{build_id}"
+            return any(line.strip() == target for line in lock_handle)
+        except OSError:
+            return False
+
+    def _invalidate_disk_on_interrupt(self, interrupted: PendingPrepare, lock_handle: IO[str]) -> bool:
+        """確保磁碟不再留著可被舊行程讀成 preparing 的紀錄；逐層退路任一層成功即守住磁碟。"""
+        try:
+            self._write(interrupted)
+            return True
+        except OSError:
+            _LOG.warning("寫入重開中斷紀錄 %s 失敗，改嘗試移除或寫入中斷圍欄以防舊行程接續", self.path)
+        try:
+            self.path.unlink(missing_ok=True)
+            return True
+        except OSError:
+            pass
+        try:
+            self.path.write_text(interrupted.model_dump_json(), encoding="utf-8")
+            return True
+        except OSError:
+            pass
+        try:
+            with self.path.open("wb"):
+                pass
+            return True
+        except OSError:
+            pass
+        try:
+            lock_handle.seek(0, os.SEEK_END)
+            lock_handle.write(f"interrupted:{interrupted.build_id}\n")
+            lock_handle.flush()
+            return True
+        except OSError:
+            return False
 
     def _read(self) -> PendingPrepare | None:
         if not self.path.is_file():
@@ -223,17 +284,21 @@ class GradientPrepare:
         with self._lock:
             if not self.path.is_file():
                 return
-            with self._file_lock():
+            with self._file_lock() as lock_handle:
                 record = self._read()
                 if record is not None and record.state == "preparing":
-                    self._commit(record.model_copy(update={
+                    interrupted = record.model_copy(update={
                         "state": "interrupted",
                         "build_state": "interrupted",
                         "message": RESTART_INTERRUPTED_MESSAGE,
-                    }))
+                    })
+                    self._record_interrupted_fence(record.build_id)
+                    self._committed = interrupted
+                    if not self._invalidate_disk_on_interrupt(interrupted, lock_handle):
+                        raise OSError(f"無法將先前的準備紀錄 {self.path} 標記為中斷")
 
     def _ensure_watcher(self) -> None:
-        with self._lock:
+        with self._lock, self._watcher_lock:
             if self._stop.is_set():
                 return
             if self._watcher is not None and self._watcher.is_alive():
@@ -256,11 +321,12 @@ class GradientPrepare:
                         if (latest is not None and latest.state == "preparing"
                                 and not latest.start_attempted and not self._stop.is_set()):
                             continue
-                        if self._watcher is me:
-                            self._watcher = None
+                        with self._watcher_lock:
+                            if self._watcher is me:
+                                self._watcher = None
                         return
         finally:
-            with self._lock:
+            with self._watcher_lock:
                 if self._watcher is me:
                     self._watcher = None
 
@@ -352,9 +418,15 @@ class GradientPrepare:
         with self._lock:
             if not self.path.is_file() and self._committed is None:
                 return False, None, ()
-            with self._file_lock():
+            with self._file_lock() as lock_handle:
                 record = self._read_current()
                 if record is None or record.state != "preparing":
+                    return False, None, ()
+                if self._is_fenced_interrupted(record.build_id, lock_handle):
+                    self._commit(record.model_copy(update={
+                        "state": "interrupted", "build_state": "interrupted",
+                        "message": RESTART_INTERRUPTED_MESSAGE,
+                    }))
                     return False, None, ()
                 if record.start_attempted:
                     self._commit(record.model_copy(update={
@@ -394,37 +466,95 @@ class GradientPrepare:
             return keep_watching
         return self._auto_start_after_install(ready, log_tail)
 
-    def _launch_after_claim(self, record: PendingPrepare, log_tail: tuple[str, ...]) -> None:
-        try:
-            job_view = self.jobs.start(record.scheme_id, record.request, checked=record.input_version)
-        except ActionRefused:
-            self._commit(record.model_copy(update={
+    def _check_auto_start_ready(
+        self,
+        record: PendingPrepare,
+        log_tail: tuple[str, ...],
+        current: str | None,
+        lock_handle: IO[str],
+    ) -> PendingPrepare | None:
+        if self._stop.is_set():
+            return None
+        fresh = self._read_current()
+        if (fresh is None or fresh.build_id != record.build_id
+                or fresh.state != "preparing" or fresh.start_attempted):
+            return None
+        if self._is_fenced_interrupted(fresh.build_id, lock_handle):
+            self._commit(fresh.model_copy(update={
+                "state": "interrupted", "build_state": "interrupted",
+                "message": RESTART_INTERRUPTED_MESSAGE,
+            }))
+            return None
+        if fresh.stop_requested or fresh.build_id in self._stop_requested_builds:
+            self._commit(fresh.model_copy(update={
+                "state": "failed", "build_state": "stopped",
+                "message": _failure_text("stopped"), "log_tail": log_tail,
+            }))
+            return None
+        if current != fresh.input_version:
+            self._commit(fresh.model_copy(update={
                 "state": "stale", "build_state": "installed",
                 "message": STALE_MESSAGE, "log_tail": log_tail,
             }))
+            return None
+        return fresh
+
+    def _commit_after_launch(self, target_build_id: str, updated: PendingPrepare, *, claimed: bool) -> None:
+        with self._lock, self._file_lock():
+            fresh = self._read_current()
+            if not claimed and (fresh is None or fresh.build_id != target_build_id or fresh.state != "preparing"):
+                return
+            if (fresh is not None and fresh.build_id == target_build_id
+                    and fresh.state == "interrupted" and updated.state != "started"):
+                return
+            self._commit(updated)
+
+    def _launch_after_claim(
+        self,
+        record: PendingPrepare,
+        log_tail: tuple[str, ...],
+        claimed_box: list[PendingPrepare],
+        before_launch: Callable[[], None],
+    ) -> None:
+        try:
+            job_view = self.jobs.start(
+                record.scheme_id, record.request, checked=record.input_version, before_launch=before_launch,
+            )
+        except _AutoStartAborted:
+            return
+        except ActionRefused:
+            base = claimed_box[0] if claimed_box else record
+            self._commit_after_launch(record.build_id, base.model_copy(update={
+                "state": "stale", "build_state": "installed",
+                "message": STALE_MESSAGE, "log_tail": log_tail,
+            }), claimed=bool(claimed_box))
             return
         except NeedsSurrogate:
-            self._commit(record.model_copy(update={
+            base = claimed_box[0] if claimed_box else record
+            self._commit_after_launch(record.build_id, base.model_copy(update={
                 "state": "failed", "build_state": "installed",
                 "message": "準備好了，但還是缺能用的模型，沒有開跑", "log_tail": log_tail,
-            }))
+            }), claimed=bool(claimed_box))
             return
         except JobBusy:
-            self._commit(record.model_copy(update={
+            base = claimed_box[0] if claimed_box else record
+            self._commit_after_launch(record.build_id, base.model_copy(update={
                 "state": "failed", "build_state": "installed",
                 "message": "整台機器同時只跑一件，現在別的計算在算，沒有自動開跑", "log_tail": log_tail,
-            }))
+            }), claimed=bool(claimed_box))
             return
-        except (PlanRefused, LaunchFailed, ValueError, FileNotFoundError):
-            self._commit(record.model_copy(update={
+        except (PlanRefused, LaunchFailed, subprocess.TimeoutExpired, ValueError, FileNotFoundError):
+            base = claimed_box[0] if claimed_box else record
+            self._commit_after_launch(record.build_id, base.model_copy(update={
                 "state": "failed", "build_state": "installed",
                 "message": "準備好了，但自動開跑失敗，請看過再按一次", "log_tail": log_tail,
-            }))
+            }), claimed=bool(claimed_box))
             return
-        self._commit(record.model_copy(update={
+        base = claimed_box[0] if claimed_box else record
+        self._commit_after_launch(record.build_id, base.model_copy(update={
             "state": "started", "build_state": "installed",
             "job_id": str(job_view["job_id"]), "message": "", "log_tail": log_tail,
-        }))
+        }), claimed=True)
 
     def _auto_start_after_install(self, record: PendingPrepare, log_tail: tuple[str, ...]) -> bool:
         if self._stop.is_set():
@@ -432,34 +562,38 @@ class GradientPrepare:
         current = self._current_input_version(record.scheme_id)
         if self._stop.is_set():
             return False
-        with self._lock, self._file_lock():
+        # 先在準備鎖內快篩，篩完立刻放鎖再等整機開跑鎖，避免 close() 被卡超過 5 秒（#1742 複查 N2）。
+        with self._lock, self._file_lock() as lock_handle:
+            if self._check_auto_start_ready(record, log_tail, current, lock_handle) is None:
+                return False
+
+        claimed_box: list[PendingPrepare] = []
+
+        def _claim_after_start_lock() -> None:
             if self._stop.is_set():
-                return False
-            fresh = self._read_current()
-            if (fresh is None or fresh.build_id != record.build_id
-                    or fresh.state != "preparing" or fresh.start_attempted):
-                return False
-            if fresh.stop_requested or fresh.build_id in self._stop_requested_builds:
-                self._commit(fresh.model_copy(update={
-                    "state": "failed", "build_state": "stopped",
-                    "message": _failure_text("stopped"), "log_tail": log_tail,
-                }))
-                return False
-            if current != fresh.input_version:
-                self._commit(fresh.model_copy(update={
-                    "state": "stale", "build_state": "installed",
-                    "message": STALE_MESSAGE, "log_tail": log_tail,
-                }))
-                return False
-            # 先把 start_attempted=True 落盤才開跑（#1742 審查 A2）：就算後面寫 started 遇磁碟錯，也絕不開第二次。
-            claimed = fresh.model_copy(update={"start_attempted": True})
-            try:
-                self._write(claimed)
-            except OSError:
-                _LOG.warning("寫入接續鎖定狀態失敗，尚未開跑，稍後再試")
-                return True
-            self._launch_after_claim(claimed, log_tail)
-            return False
+                raise _AutoStartAborted()
+            latest_version = self._current_input_version(record.scheme_id)
+            if self._stop.is_set():
+                raise _AutoStartAborted()
+            with self._lock, self._file_lock() as lock_handle:
+                fresh = self._check_auto_start_ready(record, log_tail, latest_version, lock_handle)
+                if fresh is None:
+                    raise _AutoStartAborted()
+                # 先把 start_attempted=True 落盤才開跑（#1742 A2／N1）：寫不進去就當成不能自動開，不硬開。
+                claimed = fresh.model_copy(update={"start_attempted": True})
+                try:
+                    self._write(claimed)
+                except OSError:
+                    _LOG.warning("寫入接續鎖定狀態失敗，當成不能自動開")
+                    self._commit(fresh.model_copy(update={
+                        "state": "interrupted", "build_state": "interrupted",
+                        "message": CLAIM_WRITE_FAILED_MESSAGE, "log_tail": log_tail,
+                    }))
+                    raise _AutoStartAborted() from None
+                claimed_box.append(claimed)
+
+        self._launch_after_claim(record, log_tail, claimed_box, _claim_after_start_lock)
+        return False
 
     def _start_build(
         self,
@@ -477,33 +611,41 @@ class GradientPrepare:
             replace=replace,
             search=request,
         )
+        # 啟動建模會拿整機開跑鎖：在準備鎖外啟動，維持「開跑鎖 → 準備鎖 → 工作鎖」的鎖順序（#1742 N2）。
+        try:
+            build_view = self.builds.start(scheme_id, surrogate_request)
+        except (LaunchFailed, subprocess.TimeoutExpired) as error:
+            _LOG.warning("啟動建替身服務失敗：%s", error)
+            raise LaunchFailed(LAUNCH_BUILD_FAILED_MESSAGE) from error
+        build_id = str(build_view["build_id"])
+        record = PendingPrepare(
+            scheme_id=scheme_id,
+            request=request,
+            input_version=current_version,
+            build_id=build_id,
+            created_at=time.time(),
+            state="preparing",
+            build_state=str(build_view["state"]),
+            max_full_solves=max_full_solves,
+            stop_residual=stop_residual,
+        )
         with self._lock, self._file_lock():
-            try:
-                build_view = self.builds.start(scheme_id, surrogate_request)
-            except LaunchFailed as error:
-                _LOG.warning("啟動建替身服務失敗：%s", error)
-                raise LaunchFailed(LAUNCH_BUILD_FAILED_MESSAGE) from error
-            build_id = str(build_view["build_id"])
-            record = PendingPrepare(
-                scheme_id=scheme_id,
-                request=request,
-                input_version=current_version,
-                build_id=build_id,
-                created_at=time.time(),
-                state="preparing",
-                build_state=str(build_view["state"]),
-                max_full_solves=max_full_solves,
-                stop_residual=stop_residual,
-            )
             try:
                 self._write(record)
             except OSError as error:
                 _LOG.warning("寫入準備紀錄失敗，回頭停止剛啟動的建替身 %s：%s", build_id, error)
+                stop_ok = False
                 try:
                     self.builds.stop(build_id)
+                    stop_ok = True
+                except (ActionRefused, FileNotFoundError):
+                    view = self._build_view(build_id)
+                    stop_ok = view is None or str(view.get("state")) not in RUNNING_STATES
                 except Exception:
                     _LOG.exception("回頭停止建替身 %s 時發生錯誤", build_id)
-                raise LaunchFailed("寫入準備紀錄失敗，已取消這次準備") from error
+                if stop_ok:
+                    raise LaunchFailed("寫入準備紀錄失敗，已取消這次準備") from error
+                raise LaunchFailed(LAUNCH_BUILD_STILL_RUNNING_MESSAGE) from error
             self._committed = None
             self._stop_requested_builds.discard(build_id)
             self._ensure_watcher()
@@ -542,13 +684,25 @@ class GradientPrepare:
                 return started
             except NeedsSurrogate:
                 pass
-            except LaunchFailed as error:
+            except (LaunchFailed, subprocess.TimeoutExpired) as error:
                 _LOG.warning("啟動挑材料服務失敗：%s", error)
                 raise LaunchFailed(LAUNCH_SEARCH_FAILED_MESSAGE) from error
         return self._start_build(
             scheme_id, request, current_version=current_version, replace=slot.exists(),
             max_full_solves=max_full_solves, stop_residual=stop_residual,
         )
+
+    def _mark_stopped(self, record: PendingPrepare, final_view: dict[str, object] | None = None) -> dict[str, object]:
+        view = final_view if final_view is not None else self._build_view(record.build_id)
+        raw_tail = None if view is None else view.get("log_tail")
+        log_tail = tuple(str(line) for line in raw_tail) if isinstance(raw_tail, list) else record.log_tail
+        updated = record.model_copy(update={
+            "state": "failed", "stop_requested": True, "build_state": "stopped",
+            "message": _failure_text("stopped"), "log_tail": log_tail,
+        })
+        self._stop_requested_builds.add(record.build_id)
+        self._commit(updated)
+        return {"prepare": self._view(updated, view), "build": view}
 
     def stop(self, build_id: str) -> dict[str, object]:
         """停止指定的準備中建替身；代號對不上就拒絕，停了就不再接續開跑。"""
@@ -566,17 +720,15 @@ class GradientPrepare:
                 build_view = self.builds.stop(record.build_id)
             except (ActionRefused, FileNotFoundError):
                 # 建模剛結束、背景接續還沒跑就收到停止（#1742 審查 A6）：直接標為已停止、絕不再開跑。
-                final_view = self._build_view(record.build_id)
-                raw_tail = None if final_view is None else final_view.get("log_tail")
-                log_tail = tuple(str(line) for line in raw_tail) if isinstance(raw_tail, list) else record.log_tail
-                updated = record.model_copy(update={
-                    "state": "failed", "stop_requested": True, "build_state": "stopped",
-                    "message": _failure_text("stopped"), "log_tail": log_tail,
-                })
-                self._stop_requested_builds.add(record.build_id)
-                self._commit(updated)
-                return {"prepare": self._view(updated, final_view), "build": final_view}
-            except LaunchFailed as error:
+                return self._mark_stopped(record)
+            except (LaunchFailed, subprocess.TimeoutExpired) as error:
+                # 停止命令遇錯時再核一次建模狀態：若服務已結束卸載，照已取消處理、絕不再接續（#1742 複查 A6）。
+                try:
+                    final_view = self._build_view(record.build_id)
+                except (LaunchFailed, subprocess.TimeoutExpired):
+                    final_view = None
+                if final_view is not None and str(final_view.get("state")) not in RUNNING_STATES:
+                    return self._mark_stopped(record, final_view)
                 _LOG.warning("停止建替身服務失敗：%s", error)
                 raise LaunchFailed(STOP_BUILD_FAILED_MESSAGE) from error
             self._stop_requested_builds.add(record.build_id)
@@ -638,6 +790,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 409)
     except LaunchFailed as error:
         return _error(str(error), 503)
+    except subprocess.TimeoutExpired:
+        return _error(SERVICE_TIMEOUT_MESSAGE, 503)
     except (PlanRefused, ValueError) as error:
         return _error(str(error), 400)
 

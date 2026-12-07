@@ -205,8 +205,8 @@ def test_late_empty_jobs_listing_does_not_clear_active_prepare(browser: Browser,
         expect(page.locator("#stop-prepare")).to_be_visible()
         expect(page.locator("#start")).to_be_disabled()
 
-        while held:
-            held.pop(0).fulfill(status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": None})
+        for route in held:  # 先把扣住的舊清單全部放回去，再拿掉攔截（守衛 tests/test_browser_release_before_unroute.py）
+            route.fulfill(status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": None})
         page.unroute("**/api/gradient/jobs")
         page.evaluate("() => window.__lateJobs")
         expect(page.locator("#prepare-progress")).to_be_visible()

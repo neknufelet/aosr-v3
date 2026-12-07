@@ -577,3 +577,200 @@ def test_fixed_checking_progress_uses_validation_counters_not_full_solves(tmp_pa
         assert "96/1000" not in str(view["progress_text"]), view["progress_text"]
     finally:
         prep.close()
+
+
+def test_restart_handoff_write_failure_still_blocks_old_watcher_auto_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """複查 N1／A5：新伺服器重開寫 interrupted 遇暫時磁碟錯，磁碟恢復後舊監視放行仍絕不准開搜尋。"""
+    import threading
+    import aosr.gui.gradient_prepare as prepare_module
+    from aosr.gui.gradient_jobs import write_text_atomic as real_write
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    old_prep = _prepare(data_dir, launcher, poll_interval=0.02)
+    entered = threading.Event()
+    release = threading.Event()
+    real_version = old_prep._current_input_version
+
+    def slow_version(scheme_id: str) -> str | None:
+        entered.set()
+        release.wait(timeout=3.0)
+        return real_version(scheme_id)
+
+    monkeypatch.setattr(old_prep, "_current_input_version", slow_version)
+    new_prep: GradientPrepare | None = None
+    try:
+        started = old_prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        assert entered.wait(timeout=3.0)
+
+        # 新伺服器重開時寫 interrupted 失敗（模擬暫時磁碟錯誤）
+        fail_writes = True
+
+        def maybe_fail_write(path: Path, text: str) -> None:
+            if fail_writes and path == old_prep.path:
+                raise OSError("模擬重開寫入 interrupted 失敗")
+            real_write(path, text)
+
+        monkeypatch.setattr(prepare_module, "write_text_atomic", maybe_fail_write)
+        new_prep = _prepare(data_dir, launcher, poll_interval=10.0)
+        # 磁碟恢復後，舊監視放行也不准接續開搜尋
+        fail_writes = False
+        release.set()
+        time.sleep(0.15)
+        assert len(launcher.launched) == 1
+        assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
+    finally:
+        release.set()
+        old_prep.close()
+        if new_prep is not None:
+            new_prep.close()
+
+
+def test_write_failure_after_build_launch_and_stop_failure_reports_build_still_running(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """複查 A2：建替身已開、寫待接續紀錄失敗、回頭停服務也失敗時，回覆不准說已取消，照實講建替身還在跑。"""
+    import aosr.gui.gradient_prepare as prepare_module
+    from aosr.gui.gradient_jobs import LaunchFailed, write_text_atomic as real_write
+
+    class UnstoppableLauncher(FakeLauncher):
+        def stop(self, unit: str) -> None:
+            raise LaunchFailed(f"停不了服務 {unit}")
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = UnstoppableLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        def fail_prepare_write(path: Path, text: str) -> None:
+            if path == prep.path:
+                raise OSError("模擬磁碟滿了")
+            real_write(path, text)
+
+        monkeypatch.setattr(prepare_module, "write_text_atomic", fail_prepare_write)
+        with pytest.raises(LaunchFailed) as exc_info:
+            prep.start(NAME, GradientRequest())
+        message = str(exc_info.value)
+        assert "已取消" not in message, message
+        assert "建替身還在跑" in message, message
+        assert not ASCII_TOKEN.search(message), message
+    finally:
+        prep.close()
+
+
+def test_stop_racing_with_build_exit_and_unload_cancels_auto_start(tmp_path: Path) -> None:
+    """複查 A6：查到建模還在跑，送停止命令前服務剛好結束卸載而回 LaunchFailed 時，照已取消處理、不准接續。"""
+    from aosr.gui.gradient_jobs import LaunchFailed
+
+    data_dir = _data(tmp_path, surrogate=False)
+
+    class RacingStopLauncher(FakeLauncher):
+        def stop(self, unit: str) -> None:
+            build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
+            _place_surrogate(data_dir, _axis_scheme())
+            _finish_build(data_dir, self, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+            raise LaunchFailed(f"停不了服務 {unit}（離開碼 5）：Unit {unit}.service not loaded.")
+
+    launcher = RacingStopLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+
+        stopped = prep.stop(build_id)
+        prepare_view = cast(Record, stopped["prepare"])
+        assert prepare_view["state"] == "failed"
+        assert prepare_view["build_state"] == "stopped"
+        assert prepare_view["message"] == "已停止準備，沒有開跑"
+
+        prep.advance()
+        assert len(launcher.launched) == 1
+        after = cast(Record, prep.status()["prepare"])
+        assert after["state"] == "failed" and after["build_state"] == "stopped"
+    finally:
+        prep.close()
+
+
+def test_start_timeout_expired_returns_plain_chinese_without_command_or_path(tmp_path: Path) -> None:
+    """複查 A10：啟動指令逾時（TimeoutExpired）回白話繁中，不外漏原始命令、路徑與服務代號。"""
+    import subprocess
+    from aosr.gui.gradient_jobs import SystemdLauncher
+
+    def timed_out_run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if command and command[0] == "systemd-run":
+            raise subprocess.TimeoutExpired(cmd=list(command), timeout=30)
+        return subprocess.CompletedProcess(list(command), 0, stdout="", stderr="")
+
+    lock_dir = tmp_path / "run_user"
+    lock_dir.mkdir()
+    launcher = SystemdLauncher(run=timed_out_run, lock_dir=lock_dir)
+    data_dir = _data(tmp_path / "data", surrogate=False)
+
+    async def scenario() -> None:
+        app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://localhost",
+        ) as client:
+            reply = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"prepare": True})
+            assert reply.status_code == 503, reply.text
+            error = reply.json()["error"]
+            assert error and not ASCII_TOKEN.search(error), error
+            assert "systemd" not in error and "TimeoutExpired" not in error and "aosr-" not in error
+            assert str(tmp_path) not in error
+
+    asyncio.run(scenario())
+
+
+def test_close_does_not_block_on_start_lock_and_auto_start_rechecks_after_lock(tmp_path: Path) -> None:
+    """複查 N2：自動開跑不拿準備鎖等整機開跑鎖；close() 不超過 5 秒；拿到開跑鎖後重查關閉旗標與紀錄。"""
+    import threading
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    entered_start_lock = threading.Event()
+    release_start_lock = threading.Event()
+    block_next_start = False
+
+    class BlockingStartLockLauncher(FakeLauncher):
+        @contextmanager
+        def starting(self) -> Iterator[None]:
+            if block_next_start:
+                entered_start_lock.set()
+                release_start_lock.wait(timeout=8.0)
+            yield
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = BlockingStartLockLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=0.02)
+    safety_timer = threading.Timer(6.2, release_start_lock.set)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        block_next_start = True
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        assert entered_start_lock.wait(timeout=3.0)
+
+        # 自動開跑正在等整機開跑鎖時，準備鎖必須已放掉
+        got_prepare_lock = prep._lock.acquire(blocking=False)
+        if got_prepare_lock:
+            prep._lock.release()
+        assert got_prepare_lock is True, "自動開跑拿著準備鎖在等整機開跑鎖"
+
+        # 另一行程長期佔著開跑鎖時，close() 不准超過 5 秒（含些微排程誤差）
+        safety_timer.start()
+        t0 = time.monotonic()
+        prep.close()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 5.6, f"close() 等了 {elapsed:.2f} 秒，超過 5 秒上限"
+
+        # 放行開跑鎖後，背景執行緒重查關閉旗標，絕不再開搜尋
+        release_start_lock.set()
+        time.sleep(0.15)
+        assert len(launcher.launched) == 1
+    finally:
+        safety_timer.cancel()
+        release_start_lock.set()
+        prep.close()

@@ -47,6 +47,9 @@ let shownPrepareKey = null;
 const seenPrepareStates = new Map();
 const seenBuildStates = new Map();
 const refusedRefreshed = new Set();
+const refusedRefreshing = new Set();
+const refusedTriedCycle = new Map();
+let pollCycle = 0;
 let jobsReqSeq = 0;
 let stateEpoch = 0;
 let busyEpoch = 0;
@@ -315,16 +318,17 @@ function depthText(plan, surface, mode) {
 // ---- 3. 預覽與自動準備 ----
 
 async function preview() {
-  if (!previewHolds()) return;
+  if (!previewHolds()) return false;
   const body = request();
   const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
-  if (!wanted()) return;
-  if (!reply.ok) { say("form-message", errorText(reply), true); return; }
+  if (!wanted()) return false;
+  if (!reply.ok) { say("form-message", errorText(reply), true); return false; }
   say("form-message", "");
   showPreview(reply.body, body, bEpoch);
   markStale();
+  return true;
 }
 
 function ownPreparing() {
@@ -614,12 +618,27 @@ async function start() {
 
 // ---- 清單與這一跑 ----
 
+function triggerRefusedPreview(jobId) {
+  if (!previewHolds() || !lastPreview.surrogate.found) return;
+  if (refusedRefreshed.has(jobId) || refusedRefreshing.has(jobId)) return;
+  if (polling && refusedTriedCycle.get(jobId) === pollCycle) return;
+  if (polling) refusedTriedCycle.set(jobId, pollCycle);
+  refusedRefreshing.add(jobId);
+  preview().then((ok) => {
+    refusedRefreshing.delete(jobId);
+    if (ok) {
+      refusedRefreshed.add(jobId);
+      refusedTriedCycle.delete(jobId);
+    }
+  });
+}
+
 function maybeRefreshRefusedPreview(jobs) {
   if (!previewHolds() || !lastPreview.surrogate.found) return;
-  const refused = jobs.find((job) => job.scheme_id === schemeId && job.state === "surrogate_refused" && !refusedRefreshed.has(job.job_id));
+  const refused = jobs.find((job) => job.scheme_id === schemeId && job.state === "surrogate_refused"
+    && !refusedRefreshed.has(job.job_id) && !refusedRefreshing.has(job.job_id));
   if (!refused) return;
-  refusedRefreshed.add(refused.job_id);
-  preview();
+  triggerRefusedPreview(refused.job_id);
 }
 
 async function refreshJobs() {
@@ -830,10 +849,8 @@ function showJob(job, detail, detailError) {
   if (byId("job-block").dataset.state && byId("job-block").dataset.state !== `${job.job_id}:${job.state}`) say("job-message", "");
   byId("job-block").dataset.state = `${job.job_id}:${job.state}`;
   byId("job-block").dataset.shown = job.job_id;
-  if (job.scheme_id === schemeId && job.state === "surrogate_refused" &&
-      !refusedRefreshed.has(job.job_id) && previewHolds() && lastPreview.surrogate.found) {
-    refusedRefreshed.add(job.job_id);
-    preview();
+  if (job.scheme_id === schemeId && job.state === "surrogate_refused") {
+    triggerRefusedPreview(job.job_id);
   }
   byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
@@ -923,6 +940,7 @@ async function poll() {
   try {
     do {
       pollAgain = false;
+      ++pollCycle;
       await refreshBuilds();
       await refreshJobs();
       if (selectedJob) await refreshJob();

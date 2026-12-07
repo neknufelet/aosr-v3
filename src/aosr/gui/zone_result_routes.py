@@ -433,8 +433,9 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     return _compare(deps, view, design_path, found.path, attempts), baseline
 
 
-def _same_original_scheme(now_bytes: bytes, kept_bytes: bytes, deps: ZoneResultDeps) -> bool:
-    """原方案沒改但開跑快照自動補上預設低頻軸或固定斜牆材質時，語意仍為同一份原方案（#1742 審查 A12）。"""
+def _same_original_scheme(now_bytes: bytes, kept_bytes: bytes, deps: ZoneResultDeps) -> bool | None:
+    """原方案沒改但開跑快照自動補上預設低頻軸或固定斜牆材質時，語意仍為同一份原方案（#1742 審查 A12）。
+    現行原方案過不了完整檢查而補不出斜牆材質時回 ``None``（比不出來），不讓整張分區附表失敗（#1742 複查 N3）。"""
     if now_bytes == kept_bytes:
         return True
     try:
@@ -448,7 +449,10 @@ def _same_original_scheme(now_bytes: bytes, kept_bytes: bytes, deps: ZoneResultD
     if normalized.scene.low_frequency_axis is None and kept_scheme.scene.low_frequency_axis == LowFrequencyAxis.SEARCH_48:
         normalized = normalized.model_copy(update={"scene": normalized.scene.model_copy(
             update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
-    normalized = pinned_corner_materials(normalized, capabilities=deps.capabilities, directivity=deps.directivity)
+    try:
+        normalized = pinned_corner_materials(normalized, capabilities=deps.capabilities, directivity=deps.directivity)
+    except (ValueError, KeyError, RuntimeError, OSError):
+        return None
     return normalized == kept_scheme
 
 
@@ -462,8 +466,15 @@ def _original_moved(deps: ZoneResultDeps, settings: DesignSettings | None, run_i
         same = _same_original_scheme(now.read_bytes(), kept.read_bytes(), deps)
     except OSError:
         same = False
-    return () if same else (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
-                            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
+    except (ValueError, KeyError, RuntimeError):
+        same = None
+    if same is True:
+        return ()
+    if same is None:
+        return (f"原方案「{settings.original_scheme_id}」現在的檔案過不了完整檢查，比不出來有沒有改過；"
+                "這裡照開算當時那一份比。",)
+    return (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
+            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
 
 
 def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
