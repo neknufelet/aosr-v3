@@ -19,7 +19,8 @@
     // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
     // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
     const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
-    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
+    if (!response.ok || data === null) throw Object.assign(new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`),
+      {materialsChanged: data?.materials_changed === true});
     return data;
   }
 
@@ -39,6 +40,18 @@
   const usable = (data, layer) => data.choices.filter((choice) => !layer.faces || !choice.faces ||
     layer.faces.every((face) => choice.faces.includes(face)));
 
+  // 低頻、高音共用；等選單時換房或改材料，就丟掉這次回覆。
+  async function refreshMaterials(isCurrent, stateId) {
+    const data = await call("/api/room-model-materials");
+    if (!isCurrent()) return;
+    drafts.set(model.id, picked());
+    stopPolling();
+    showModel({...model, choices: data.choices});
+    document.dispatchEvent(new CustomEvent("room-model-materials"));
+    $(stateId).textContent = "材料已更新，請確認後再算";
+  }
+  window.roomModelMaterials = Object.freeze({refresh: refreshMaterials});
+
   function showModel(data) {
     const changed = model?.id !== data.id;
     model = data;
@@ -57,19 +70,22 @@
       const swatch = document.createElement("span");
       swatch.className = "swatch"; swatch.style.background = layer.color;
       name.append(swatch, layer.name);
-      area.textContent = layer.area_m2.toFixed(2);
+      area.textContent = layer.area_m2 === null ? "—" : layer.area_m2.toFixed(2);  // 算不出來（NaN 頂點）時伺服器給 null
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();
       usable(data, layer).forEach((choice) => {
-        if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
+        // 每一筆帶著頁面當初看到的版本；開算時送回去核，別的分頁改過同一筆就由伺服器擋下來（逐塊審主線第五步 Astra 5-05）。
+        const option = new Option(choice.label, choice.key);
+        if (choice.version) option.dataset.version = choice.version;
+        if (!choice.group) { select.add(option); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");
           group.label = choice.group;
           groups.set(choice.group, group);
           select.append(group);
         }
-        groups.get(choice.group).append(new Option(choice.label, choice.key));
+        groups.get(choice.group).append(option);
       });
       const kept = drafts.get(data.id)?.[layer.name];
       if (kept !== undefined && [...select.options].some((option) => option.value === kept)) select.value = kept;
@@ -83,8 +99,9 @@
     if ($("rm-plan")) $("rm-plan").innerHTML = data.plan_svg || "";
     if ($("rm-side")) $("rm-side").innerHTML = data.side_svg || "";
     $("model").dataset.size = data.size_m ? data.size_m.join(" × ") : "";
-    $("run").disabled = !data.ok;
-    $("state").textContent = data.ok ? "" : "沒過檢查，不能算";
+    // 貼齊外殼的造型低頻切不了網格：只鎖低頻鈕、講原因，高音照算（逐塊審主線第五步 Astra 5-11）。
+    $("run").disabled = !data.ok || Boolean(data.low_problem);
+    $("state").textContent = data.ok ? (data.low_problem || "") : "沒過檢查，不能算";
     document.dispatchEvent(new CustomEvent("room-model-loaded"));
   }
 
@@ -169,7 +186,7 @@
     const had = activeRun !== null || starting !== null || !$("result").hidden;
     stopPolling();
     $("result").hidden = true;
-    $("run").disabled = !model.ok;
+    $("run").disabled = !model.ok || Boolean(model.low_problem);
     if (had) $("state").textContent = "材料改了，按「算低頻」重算";
     document.dispatchEvent(new CustomEvent("room-model-materials"));
   });
@@ -215,7 +232,7 @@
       if (turned) {
         stopPolling();
         $("result").hidden = true;
-        $("run").disabled = !data.ok;
+        $("run").disabled = !data.ok || Boolean(data.low_problem);
         document.dispatchEvent(new CustomEvent("room-model-materials"));
       }
       const notes = [];
@@ -232,14 +249,19 @@
 
   $("run").addEventListener("click", async () => {
     const materials = Object.create(null);  // 圖層名剛好叫 __proto__ 也照樣送
-    document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
+    const versions = Object.create(null);  // 頁面當初看到的材料版本（Astra 5-05）
+    document.querySelectorAll("#layers select").forEach((select) => {
+      materials[select.dataset.layer] = select.value;
+      const version = select.selectedOptions[0]?.dataset.version;
+      if (version) versions[select.dataset.layer] = version;
+    });
     $("run").disabled = true;
     $("result").hidden = true;  // 這一跑算的是現在這一組材料：上一組的曲線先拿掉，重算失敗也不留著（Astra 5-01）
     // 等回覆時換了房、改了材料（stopPolling 清掉記號）或又按了一次（換了記號），這一次的回覆成功失敗都不接
     // （逐塊審主線第五步 Astra 5-08②：修前起算失敗晚到，把已換上、沒過檢查那一份的低頻鈕解鎖，蓋掉「沒過檢查」）。
     const mine = starting = {};
     try {
-      const job = await call(`/api/room-models/${model.id}/runs`, {materials});
+      const job = await call(`/api/room-models/${model.id}/runs`, {materials, versions});
       if (starting !== mine) return;
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();
@@ -247,9 +269,15 @@
       later(activeRun);
     } catch (error) {
       if (starting !== mine) return;
+      if (error.materialsChanged) {
+        try { await refreshMaterials(() => starting === mine, "state"); }
+        catch (refreshError) {
+          if (starting === mine) $("state").textContent = `材料選單更新失敗：${refreshError.message}；請重新上傳模型再選材料`;
+        }
+        if (starting !== mine) return;
+      } else $("state").textContent = error.message;
       starting = null;
       $("run").disabled = false;
-      $("state").textContent = error.message;
     }
   });
 })();
