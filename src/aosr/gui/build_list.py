@@ -79,6 +79,7 @@ class _Piece:
     # 沒有帶散射，照它進來時的寫法只比材料（scattering_known 為假、名字照 material_name）。
     scattering: MaterialScattering | None = None
     scattering_known: bool = False
+    area_known: bool = True
 
 
 def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
@@ -90,8 +91,8 @@ def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
 def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
     """改過的區與改過的斜牆；整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。斜牆改了也要列（4a-01）。"""
     zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2, BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m),
-                         zone.design_scattering, scattering_known=True)
-                  for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
+                         zone.design_scattering, scattering_known=True, area_known=zone.area_known)
+                  for zone in baseline.zones if zone.design != zone.baseline and (not zone.area_known or zone.area_m2 > 0.0))
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
         wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m))
         for corner in baseline.corners if corner.design != corner.baseline and corner.area_m2 > 0.0)
@@ -139,8 +140,9 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     rows = tuple(BuildRow(
         depth_text="" if (depth := depth_m(pieces[0].design)) is None else _cm(depth),
         method_text=key[0], where_text=_where(pieces, names),
-        area_text=f"{sum(piece.area_m2 for piece in pieces):.1f} m²",
+        area_text=f"{sum(piece.area_m2 for piece in pieces):.1f} m²" if all(piece.area_known for piece in pieces) else "面積算不出來",
         patches=tuple(piece.patch for piece in pieces))
         for key, pieces in sorted(groups.items(), key=order))
     total = sum(piece.area_m2 for piece in changed)
-    return BuildList(lead_text=f"貼 {total:.1f} m² 以後", rows=rows)
+    lead = f"貼 {total:.1f} m² 以後" if all(piece.area_known for piece in changed) else "改過的區面積算不出來"
+    return BuildList(lead_text=lead, rows=rows)

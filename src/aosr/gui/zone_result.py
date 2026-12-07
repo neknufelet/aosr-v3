@@ -93,6 +93,7 @@ class BaselineZone:
     baseline_scattering: MaterialScattering | None = None
     # 真的在房間殼上的面積：非長方形房間裁掉平面外那一截，整塊被裁掉是 0（Astra 補審第九批 #1140 r2-N1）。
     area_m2: float = 0.0
+    area_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -343,7 +344,7 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
                     scattering = backing.mounted_wall_scattering
             laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))
             rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source,
-                                     zone.scattering, scattering, areas.get((wall, zone_id), 0.0)))
+                                     zone.scattering, scattering, areas.get((wall, zone_id), 0.0), areas.known))
         laid_by_wall[wall] = tuple(laid)
     # 指了原方案，每一區都換回原方案那一區，那面牆填的散射係數也跟原方案走；沒指就是設計自己的牆。
     walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
@@ -558,6 +559,8 @@ class ZoneRow(BaseModel):
 
 def _source_text(zone: BaselineZone, original: str | None) -> str:
     if zone.design == zone.baseline:
+        if zone.design_scattering != zone.baseline_scattering:
+            return "材料一樣、散射不一樣"
         return ("兩邊一樣：原方案這一區就是這個材料" if zone.source == "original_scheme"
                 else "兩邊一樣：這一區沒有加貼的層，當成沒動")
     return {"original_scheme": f"照原方案「{original}」那一區", "unwrapped": "拆掉這一區加貼的層",
@@ -582,11 +585,11 @@ def zone_rows(baseline: Baseline, settings: DesignSettings | None, scheme: Schem
         (u0, u1), (v0, v1) = zone.u_m, zone.v_m
         first, second = AXES[zone.wall]
         mode = modes.get(zone.wall, {}).get(zone.zone_id)
-        changed = baseline_known and zone.design != zone.baseline
+        changed = baseline_known and (zone.design != zone.baseline or zone.design_scattering != zone.baseline_scattering)
         rows.append(ZoneRow(
             wall=walls[zone.wall], zone=_zone_name(zone.zone_id),
             place=f"{first} {u0:.2f}–{u1:.2f}、{second} {v0:.2f}–{v1:.2f}",
-            size=f"{u1 - u0:.2f} × {v1 - v0:.2f} m", area=f"{zone.area_m2:.2f} m²",
+            size=f"{u1 - u0:.2f} × {v1 - v0:.2f} m", area=f"{zone.area_m2:.2f} m²" if zone.area_known else "面積算不出來",
             mode=MODE_WORDS[mode] if mode is not None else "—",
             design=(original_wall_words(zone.design, names) if mode == "keep_original"
                     else zone_material_words(zone.design, names)),

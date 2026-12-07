@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import ZoneAreas, zone_areas
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_surfaces import RectangleZone
@@ -608,12 +608,14 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
     return "兩區背後不一樣" if backing(first) != backing(second) else None
 
 
-def _shell_differs(areas: dict[tuple[str, str], float] | None, first: ZoneFrame, second: ZoneFrame) -> str | None:
+def _shell_differs(areas: ZoneAreas | None, first: ZoneFrame, second: ZoneFrame) -> str | None:
     """兩區的框位置對上了，推牆或切角裁過之後真的在房間殼上的那一塊卻不一樣大（或有一區整塊被裁掉）：不准綁成一樣
     （逐塊審主線第五步 Astra 5-04：修前照框配對，被裁掉、面積 0 的那一區也綁上去）。``areas`` 是 None＝沒有平面（長方形房），
     框就是真面。容差同位置容差：每條邊差 :data:`PAIR_WITHIN_M` 以內換成面積。"""
     if areas is None:
         return None
+    if not areas.known:
+        return "面積算不出來，無法確認裁過後的兩區是否對稱"
     sizes = []
     for zone in (first, second):
         wall, separator, key = zone.surface.partition("@")

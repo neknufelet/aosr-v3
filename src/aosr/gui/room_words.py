@@ -50,7 +50,7 @@ def treated_zones(scheme: Scheme) -> dict[str, list[tuple[tuple[float, float], S
         width = wall_size_m(room, wall)[0]
         for zone in zones:
             key = (wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY)
-            if treated(zone.material) and areas.get(key, 0.0) > 0.0:
+            if treated(zone.material) and (not areas.known or areas.get(key, 0.0) > 0.0):
                 span = zone.u_m if isinstance(zone, RectangleZone) else (0.0, width)
                 found.setdefault(wall, []).append((span, zone.material))
     return found
@@ -72,4 +72,5 @@ def treated_words(scheme: Scheme) -> str:
     plan = scheme.scene.plan
     own = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
     parts.extend(f"{CORNER_WORDS[corner]}整面" for corner in CORNERS if corner in own and treated(own[corner].material))
-    return "貼了吸音材料：" + "、".join(parts) if parts else "牆面都是原樣，沒貼吸音材料"
+    words = "貼了吸音材料：" + "、".join(parts) if parts else "牆面都是原樣，沒貼吸音材料"
+    return words if zone_areas(scheme).known else f"{words}（面積算不出來）"
