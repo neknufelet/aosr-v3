@@ -42,10 +42,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from aosr import runtime
-from aosr.gradient.surrogate_files import (
-    EXIT_FAILED, EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, MODEL_FILE, PROGRESS_FILE, RESULT_FILE, STAGE_DIR,
-    TRAINING_FILE, Phase, RoundRecord, SurrogateProgress, SurrogateResult, Verdict, holdout_skip_text, holdout_summary,
-)
+from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
 
 if TYPE_CHECKING:
     from aosr.config.capabilities import CapabilityTable
@@ -54,6 +51,7 @@ if TYPE_CHECKING:
     from aosr.config.material_gradient import Mount
     from aosr.gradient.depth_fit import ZoneRange
     from aosr.gradient.fixed_candidates import CandidateVerdict
+    from aosr.gradient.surrogate_files import Phase, SurrogateProgress, SurrogateResult, Verdict
     from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
     from aosr.materials.search_library import PresetMaterial
     from aosr.physics.fem_reduced import ReducedModel
@@ -106,6 +104,8 @@ class _Progress:
         self.update(phase=phase, phase_started_at=now, **fields)
 
     def build_round(self, report: BuildProgress) -> None:
+        from aosr.gradient.surrogate_files import RoundRecord
+
         rounds = self.current.rounds
         if report.latest is not None:
             rounds = (*rounds, RoundRecord(round=report.latest.round, full_solves=report.full_solves, rank=report.rank,
@@ -124,8 +124,6 @@ def _presets(text: str) -> tuple[str | None, ...]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
-
     parser = argparse.ArgumentParser(prog="python -m aosr.gradient.surrogate_build", description=__doc__.splitlines()[0])
     parser.add_argument("--scheme", type=Path, required=True, help="方案檔（網頁交的是開跑那一刻的快照）")
     parser.add_argument("--work", type=Path, required=True, help="建模資料夾（進度、結果、先建在這裡的 stage/）")
@@ -168,6 +166,7 @@ def _result(work: Path, result: SurrogateResult) -> None:
     # 每一種判決都從這裡寫：被吞掉的停止（見 :class:`_StopGate`）不准寫成「沒過／不收」，照停；放進格子那一次已關住，不受影響。
     STOPS.checkpoint()
     from aosr.gradient.run import write_json_atomic
+    from aosr.gradient.surrogate_files import RESULT_FILE
     write_json_atomic(work / RESULT_FILE, result)
     sys.stdout.write(f"{result.message}\n")
 
@@ -268,6 +267,7 @@ def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
     """新的那份旁邊留「舊的搬去哪」：沿用舊格子自己的紀錄（更早換下來的幾份照樣找得到），再加上這一次搬走的那份。
     舊的 manifest 讀不出摘要（例如被閘門拒收、檔案壞掉）就不記它，安裝照常。"""
     from aosr.gradient.run import manifest_sha256
+    from aosr.gradient.surrogate_files import MODEL_FILE
     from aosr.gradient.surrogate_retired import RETIRED_FILE, RetiredCopies, RetiredCopy, read_retired
 
     copies = read_retired(slot)
@@ -282,9 +282,16 @@ def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
 
 def _commit(gate: _StopGate, stage: Path, slot: Path, replace: Path | None,
             record: Callable[[str | None], None]) -> None:
-    """放進格子＋寫 installed 判決是一段不被停打斷的提交：先關住停止訊號（見 :class:`_StopGate`），再換名、再寫判決。"""
+    """放進格子＋寫 installed 判決是一段不被停打斷的提交：先關住停止訊號（見 :class:`_StopGate`），再換名、再寫判決。
+    關住之前收到過的停止（含被吞掉的）由 :meth:`_StopGate.hold` 照停、不進提交（#1666）。
+    新的換進格子之後這一次建模就是建好了：判決檔寫不進去（例如磁碟滿）只講一句、不往外丟（3a 替-15：修前整件報失敗，
+    格子裡卻已經是新的）；網頁照離開碼 0 當已放進格子。"""
     gate.hold()
-    record(_install(stage, slot, replace))
+    retired = _install(stage, slot, replace)
+    try:
+        record(retired)
+    except OSError as error:
+        sys.stderr.write(f"替身已放進格子 {slot}，但判決檔沒寫進去（{type(error).__name__}：{error}）\n")
 
 
 @dataclass
@@ -306,6 +313,8 @@ class _Run:
     start: _Start | None = None
     device: Literal["cpu", "gpu"] = "cpu"
     device_reason: str | None = None
+    # 命令列的固定面展開到面片（面片 → 構造代號）：裝進格子前的閘門照它核（3a 替-19）。
+    fixed_surfaces: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -457,18 +466,17 @@ def checked_build_compute(device: Literal["cpu", "gpu"], workers: int) -> str:
 
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.paths import config_path
-    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.material_gradient import fixed_target_id, load_material_gradient_settings
     from aosr.config.surrogate_training import load_surrogate_training_settings
-    from aosr.config.material_gradient import fixed_target_id
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.check_identity import check_code_identity
     from aosr.gradient.cli import user_entries
     from aosr.gradient.fixed_surfaces import (
-        expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths,
-        parse_ranges,
+        expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_max_depths, parse_ranges,
     )
     from aosr.gradient.run import presets_table
-    from aosr.gradient.surrogate_coverage import fixed_targets
+    from aosr.gradient.surrogate_coverage import _checked_fixed_surfaces, fixed_targets
+    from aosr.gradient.surrogate_files import PROGRESS_FILE, RESULT_FILE, STAGE_DIR, SurrogateProgress
     from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
     from aosr.physics.fem_full_batch import checked_device_workers
@@ -480,8 +488,9 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     stage = work / STAGE_DIR
     if stage.exists() or (work / RESULT_FILE).exists():
         raise FileExistsError(f"建模資料夾 {work} 已經用過（有 {STAGE_DIR}/ 或 {RESULT_FILE}）；一次建模一個新資料夾")
-    if slot.exists() and replace is None:
-        raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace")
+    # --replace 指到已經有東西的資料夾，舊的搬不過去：開頭就擋，不要建完才在換名那一步失敗（agy 新-06）。
+    if slot.exists() and (replace is None or replace.exists() and (not replace.is_dir() or any(replace.iterdir()))):
+        raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace（還不存在或空的資料夾，舊的搬過去）")
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     requested = sampling.compute.device if args.device is None else args.device
     if requested == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人（套件與試解在 resolved_device）
@@ -504,6 +513,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     candidates = fixed_candidates(targets, materials.presets,
                                   user_fixed_entries([fixed_target_id(target) for target in targets], entries))
     fixed = fixed_targets(allowed, candidates)
+    surfaces, frozen = _checked_fixed_surfaces(args.fixed_surface, scheme, materials, fixed)
     start = None
     if fixed:
         if args.presets is None:
@@ -511,7 +521,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                              "裝進格子之前要照它核固定材料")
         # 程式身分在建模之前量（#1142）：數字是這一個行程開頭載入的程式算的，不是建完那一刻磁碟上的（網頁起的建替身
         # 跑主 repo 那份程式，建模途中主線可能拉了新提交）；算不出來也在長計算之前就停。
-        start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=parse_fixed_surfaces(args.fixed_surface),
+        start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=surfaces,
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
                        code_identity=code_identity if code_identity is not None else check_code_identity(),
@@ -521,7 +531,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
         max_full_solves=settings.max_full_solves, stop_residual=settings.stop_residual))
     return _Run(work, stage, slot, replace, scheme, sampling, settings, materials, fixed, workers, args.dense_threads,
-                progress, start, device=device, device_reason=reason)
+                progress, start, device=device, device_reason=reason, fixed_surfaces=frozen)
 
 
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
@@ -537,7 +547,7 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     from aosr.gradient.cli import keep_signal_handlers
     from aosr.gradient.endpoint import checked_air
     from aosr.gradient.surrogate_coverage import untrainable_problems
-    from aosr.gradient.surrogate_training import TrainingSets
+    from aosr.gradient.surrogate_training import TrainingSets, same_configuration
     from aosr.reporting.fem_reduced_scheme import export_operators
 
     scheme = job.scheme
@@ -561,8 +571,21 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     users = tuple(entry.id for entry in materials.entries)
     sets = TrainingSets(saved, materials.settings, job.sampling, air=air, ranges=ranges, frequencies_hz=axis,
                         presets=materials.presets if users else None, user_families=users, fixed=job.fixed)
-    training_sets, holdout_sets = sets.training_sets(), sets.holdout_sets()
-    training = [sets.impedances(item) for item in training_sets]
+    # 核對那一組（固定材料放在准用的片、其他片照起跑配置）本身不進初始訓練，留著當留出（補訓練那一段同一條，3a 替-04）。
+    pairs = [(item, sets.impedances(item)) for item in sets.training_sets()]
+    pairs = [(item, impedances) for item, impedances in pairs
+             if not any(same_configuration(impedances, held) for held in configurations.values())]
+    # 候選准用全部面片時（3a 替-04 第 2 條）：上面那兩組固定材料訓練都等於核對配置、被剔掉，隨機組又不抽固定材料，
+    # 訓練就一片都沒放過它。照現成的「單獨換那幾片」用現成的補訓練第 0 批規則補位；同樣不等於核對配置才收。
+    for target in job.fixed:
+        if target.target in {face.target for item, _ in pairs for face in item.faces if face.kind == "fixed"}:
+            continue
+        for item in sets.single_swap_sets(target, search=search, ties=job.start.ties if job.start is not None else ()):
+            impedances = sets.impedances(item)
+            if not any(same_configuration(impedances, held) for held in configurations.values()):
+                pairs.append((item, impedances))
+    training_sets, holdout_sets = [item for item, _ in pairs], sets.holdout_sets()
+    training = [impedances for _, impedances in pairs]
     holdout = [sets.impedances(item) for item in holdout_sets]
     job.stage.mkdir(parents=True)
     _write_training(job, sets, training_sets, holdout_sets)
@@ -573,8 +596,12 @@ def _write_training(job: _Run, sets: TrainingSets, training_sets: Sequence[Mater
                     holdout_sets: Sequence[MaterialSet]) -> None:
     """訓練說明寫進 stage/（補訓練之後同資料夾暫存檔換名整份換一份，補的那幾組記在訓練那一節後面）。"""
     from aosr.gradient.surrogate_coverage import coverage_for
+    from aosr.gradient.surrogate_files import TRAINING_FILE
 
     document = sets.document(training_sets, holdout_sets, coverage_for(job.materials, job.fixed))
+    # 原牆另外存一份（3a 替-04）：候選的核對配置等於全部原牆時那一組訓練會被剔掉，原牆核對依據不能依附「有沒有進訓練」。
+    document["originals"] = {name: None if (material := sets.originals[key]) is None else material.model_dump(mode="json")
+                             for name, key in zip(sets.names, sets.keys, strict=True)}
     path = job.stage / TRAINING_FILE
     text = json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n"
     if not path.exists():
@@ -609,26 +636,6 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
                                               sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties,
                                               ranged=ranged_starts(designs, start.ranges))
     return configurations, tuple(name for name in names if name not in frozen), expanded
-
-
-def same_configuration(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpedances) -> bool:
-    """兩組材料是不是同一組（每片、每個頻點的阻抗相對差都在 1e-9 內；剛性對剛性）：補訓練的組跟核對那一組相同就剔除——
-    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。"""
-    import numpy as np
-
-    first_rows, second_rows = cast(Mapping[object, object], left), cast(Mapping[object, object], right)
-    if set(first_rows) != set(second_rows):
-        return False
-    for key in first_rows:
-        a, b = first_rows[key], second_rows[key]
-        if a is None or b is None:
-            if a is not b:
-                return False
-            continue
-        first, second = np.asarray(a, dtype=np.complex128), np.asarray(b, dtype=np.complex128)
-        if first.shape != second.shape or not np.all(np.abs(first - second) <= 1e-9 * np.abs(second)):
-            return False
-    return True
 
 
 @dataclass
@@ -676,6 +683,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     停在：全過、預算用完、加了一批新的組卻一點都沒補進（``stalled``：補的樣本殘差都已在停止值內，再補同類也沒用）、
     或已加滿 :data:`MAX_EXTENSION_BATCHES` 批。核對那一組本身不進訓練。"""
     from aosr.gradient.fixed_candidates import judge_candidates
+    from aosr.gradient.surrogate_training import same_configuration
     from aosr.physics.fem_reduced_build import STOP_ROUND_LIMIT
 
     axis = prepared.axis
@@ -761,18 +769,23 @@ def _train_fixed(job: _Run, builder: ReducedModelBuilder, model: ReducedModel, p
 
 
 def _refuse_fixed(job: _Run, extension: _Extension) -> None:
-    """補訓練完還有候選沒過：照實寫判決（數字抄差最多的那一個候選的報告），不放進格子。"""
+    """補訓練完還有候選沒過：照實寫判決（數字抄差最多的那一個候選的報告；算不出有限數的那一格寫 None，3a 替-25），不放進格子。"""
     from aosr.gradient.run import holdout_rulers
+    from aosr.gradient.surrogate_files import SurrogateResult
 
     ledger = extension.model.ledger
     worst = max((verdict for verdict in extension.verdicts.values() if not verdict.passed),
                 key=lambda verdict: verdict.frequency_db)
     rulers = holdout_rulers()
+
+    def finite(by_seat: Mapping[str, float]) -> dict[str, float | None]:
+        return {seat: value if math.isfinite(value) else None for seat, value in by_seat.items()}
+
     _result(job.work, SurrogateResult(
         verdict="not_validated", message=_extension_failure(job, extension), stop_reason=ledger.stop_reason,
         full_solves=ledger.full_solves, rank=ledger.rank, build_seconds=ledger.seconds["total"], device=job.device,
         device_reason=job.device_reason,
-        frequency_db_by_seat=dict(worst.report.frequency_db_by_seat), band_db_by_seat=dict(worst.report.band_db_by_seat),
+        frequency_db_by_seat=finite(worst.report.frequency_db_by_seat), band_db_by_seat=finite(worst.report.band_db_by_seat),
         rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=False,
         finished_at=time.time()))
 
@@ -894,7 +907,8 @@ def build(args: argparse.Namespace) -> int:
     code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex
-    from aosr.gradient.surrogate_coverage import check_covers
+    from aosr.gradient.surrogate_coverage import _bind_training, check_covers
+    from aosr.gradient.surrogate_files import EXIT_INSTALLED, EXIT_NOT_USABLE, MODEL_FILE, TRAINING_FILE, SurrogateResult, holdout_skip_text, holdout_summary
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
     job = _open(args, code_identity)
@@ -930,14 +944,14 @@ def build(args: argparse.Namespace) -> int:
             slot=slot_text, retired=retired, finished_at=time.time()))
 
     if not within:
-        score_text = _failed_score_text(score_error, score_records)
-        verdict("not_validated", f"留出驗證沒過（{score_text}，尺 {score_ruler:g}；帶能量最大差 "
+        verdict("not_validated", f"留出驗證沒過（{_failed_score_text(score_error, score_records)}，尺 {score_ruler:g}；帶能量最大差 "
                 f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
                 f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
                 f"{_rebuild_hint(ledger.stop_reason, score_records)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
     save_operators_stamp(npz, operators, rulers=rulers)
+    _bind_training(job.stage, npz)
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     del model
     try:
@@ -946,7 +960,7 @@ def build(args: argparse.Namespace) -> int:
         run.check_surrogate_matches_scheme(gated, job.scheme, points)
         run.check_surrogate_axis_covers_scoring(gated, job.scheme,
                                                 run.search_objective_settings(job.scheme.purpose).stage_one)
-        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed)
+        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed, fixed_surfaces=job.fixed_surfaces, model=npz)
     except ValueError as error:
         verdict("gate_refused", f"搜尋開跑那一道准用閘門不收（{type(error).__name__}：{error}），沒有放進格子")
         return EXIT_NOT_USABLE
@@ -961,6 +975,8 @@ def build(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """參數錯由 argparse 以離開碼 2 結束；放進格子 0；留出驗證或閘門不過 4；被停 3；其餘錯誤原文寫標準錯誤、回 1。"""
+    from aosr.gradient.surrogate_files import EXIT_FAILED, EXIT_STOPPED
+
     args = _parser().parse_args(None if argv is None else list(argv))
     runtime.configure_calculation_jax()
     try:
