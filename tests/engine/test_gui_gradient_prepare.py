@@ -7,11 +7,12 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import cast
 
 import httpx
+from pydantic import BaseModel
 import pytest
 
 from aosr.gradient.cli import EXIT_STOPPED
@@ -140,7 +141,7 @@ def test_prepare_does_not_auto_start_when_build_fails_or_stops(
         started = prep.start(NAME, GradientRequest())
         build_id = str(cast(Record, started["build"])["build_id"])
         if kind == "stopped":
-            prep.stop()
+            prep.stop(build_id)
             assert launcher.stopped == [f"{BUILD_UNIT_PREFIX}{build_id}"]
         _finish_build(data_dir, launcher, build_id, exit_code=exit_code, verdict=verdict, vanished=vanished)
         prep.advance()
@@ -257,7 +258,7 @@ def test_prepare_routes_start_progress_and_stop(tmp_path: Path) -> None:
             listed = (await client.get("/api/gradient/jobs")).json()
             assert listed["prepare"]["state"] == "preparing"
             assert "24/800" in listed["prepare"]["progress_text"]
-            stopped = await client.post("/api/gradient/prepare/stop", json={})
+            stopped = await client.post("/api/gradient/prepare/stop", json={"build_id": build_id})
             assert stopped.status_code == 200
             _finish_build(data_dir, launcher, build_id, exit_code=EXIT_STOPPED)
             after = (await client.get("/api/gradient/prepare")).json()["prepare"]
@@ -265,3 +266,314 @@ def test_prepare_routes_start_progress_and_stop(tmp_path: Path) -> None:
             assert len(launcher.launched) == 1
 
     asyncio.run(scenario())
+
+
+def test_stop_requires_matching_build_id_and_refuses_stale_stop(tmp_path: Path) -> None:
+    """審查 A1：停止請求必須帶 build_id，且只停對得上的那一筆；舊分頁送甲的代號或沒帶代號時，絕不停掉乙且回白話。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+
+    async def scenario() -> None:
+        app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            first = (await client.post(f"/api/gradient/schemes/{NAME}/start", json={"prepare": True})).json()
+            first_id = first["build"]["build_id"]
+            _finish_build(data_dir, launcher, first_id, exit_code=EXIT_FAILED)
+            await client.get("/api/gradient/prepare")
+            second = (await client.post(f"/api/gradient/schemes/{NAME}/start", json={"prepare": True})).json()
+            second_id = second["build"]["build_id"]
+            assert second_id != first_id
+
+            missing = await client.post("/api/gradient/prepare/stop", json={})
+            assert missing.status_code == 400
+            assert not ASCII_TOKEN.search(missing.json()["error"]), missing.json()
+            assert launcher.stopped == []
+
+            stale = await client.post("/api/gradient/prepare/stop", json={"build_id": first_id})
+            assert stale.status_code == 409
+            assert not ASCII_TOKEN.search(stale.json()["error"]), stale.json()
+            assert launcher.stopped == []
+
+            ok = await client.post("/api/gradient/prepare/stop", json={"build_id": second_id})
+            assert ok.status_code == 200, ok.text
+            assert launcher.stopped == [f"{BUILD_UNIT_PREFIX}{second_id}"]
+
+    asyncio.run(scenario())
+
+
+def test_write_failure_after_auto_start_never_starts_search_twice(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A2：搜尋已開跑但寫回 started 紀錄失敗，之後第一跑結束、再查清單或 advance 也不准重開第二次。"""
+    import aosr.gui.gradient_prepare as prepare_module
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+
+        from aosr.gui.gradient_jobs import write_text_atomic as real_write
+        failed_once = False
+
+        def fail_started_write(path: Path, text: str) -> None:
+            nonlocal failed_once
+            if path == prep.path and '"state":"started"' in text.replace(" ", "") and not failed_once:
+                failed_once = True
+                raise OSError("模擬磁碟暫時寫入失敗")
+            real_write(path, text)
+
+        monkeypatch.setattr(prepare_module, "write_text_atomic", fail_started_write)
+        try:
+            prep.advance()
+        except OSError:
+            pass
+        assert failed_once is True
+        assert len(launcher.launched) == 2
+
+        # 第一跑搜尋結束，整台機器空出來，再查清單與 advance 絕不准再開第二跑
+        search_unit = launcher.launched[1][0]
+        job_id = search_unit.removeprefix("aosr-gradient-").rsplit("-", 1)[0]
+        launcher.active.discard(search_unit)
+        gradient_exec.write_exit(data_dir / "gradient" / job_id / "steps" / "0.exit.json",
+                                 gradient_exec.StepExit(exit_code=0, error=None, finished_at=time.time()))
+        prep.listing()
+        prep.advance()
+        assert len(launcher.launched) == 2
+        view = cast(Record, prep.status()["prepare"])
+        assert view["state"] == "started" and view["job_id"] == job_id
+    finally:
+        prep.close()
+
+
+def test_write_failure_after_build_launch_stops_build_and_reports_plain_error(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A2 另一頭：建模剛開起來但待接續紀錄寫檔失敗時，立刻停掉剛開的建模並回白話錯。"""
+    import aosr.gui.gradient_prepare as prepare_module
+    from aosr.gui.gradient_jobs import LaunchFailed
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        from aosr.gui.gradient_jobs import write_text_atomic as real_write
+
+        def fail_prepare_write(path: Path, text: str) -> None:
+            if path == prep.path:
+                raise OSError("模擬磁碟滿了")
+            real_write(path, text)
+
+        monkeypatch.setattr(prepare_module, "write_text_atomic", fail_prepare_write)
+        with pytest.raises(LaunchFailed) as exc_info:
+            prep.start(NAME, GradientRequest())
+        assert not ASCII_TOKEN.search(str(exc_info.value)), str(exc_info.value)
+        assert len(launcher.launched) == 1
+        assert launcher.stopped == [launcher.launched[0][0]]
+    finally:
+        prep.close()
+
+
+def test_surrogate_build_view_reads_exit_before_result_avoiding_false_failure(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A3：結果檔與離開碼在查詢中途剛好落盤時，不把成功離開碼判成永久失敗，照常自動開跑。"""
+    import aosr.gui.surrogate_builds as builds_module
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        real_read = builds_module._read
+        finished = False
+
+        def finish_between_read_and_status[T: BaseModel](path: Path, kind: type[T]) -> tuple[T | None, str | None]:
+            nonlocal finished
+            answer = real_read(path, kind)
+            if path.name == RESULT_FILE and not finished:
+                finished = True
+                _place_surrogate(data_dir, _axis_scheme())
+                _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+            return answer
+
+        monkeypatch.setattr(builds_module, "_read", finish_between_read_and_status)
+        # 先讓 _status 看到剛完成的 0.exit.json（若 view 先讀 result 再讀 _status，會讀到 None + exit 0 → 誤判 failed）
+        prep.advance()
+        view = cast(Record, prep.status()["prepare"])
+        assert view["state"] == "started" or (view["state"] == "preparing" and prep.advance() is False)
+        assert len(launcher.launched) == 2
+        assert cast(Record, prep.status()["prepare"])["state"] == "started"
+    finally:
+        prep.close()
+
+
+def test_watcher_handoff_still_watches_new_prepare_when_old_watcher_is_exiting(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A4：舊監視剛跑完甲的 advance 還沒退出執行緒，乙就開始準備；舊監視退出後乙照樣會被背景接續。"""
+    import threading
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=0.02)
+    try:
+        first = prep.start(NAME, GradientRequest())
+        first_id = str(cast(Record, first["build"])["build_id"])
+        entered = threading.Event()
+        release = threading.Event()
+        real_advance = prep.advance
+
+        def paused_after_first() -> bool:
+            keep = real_advance()
+            if not keep and not entered.is_set():
+                entered.set()
+                release.wait(timeout=3.0)
+            return keep
+
+        monkeypatch.setattr(prep, "advance", paused_after_first)
+        _finish_build(data_dir, launcher, first_id, exit_code=EXIT_FAILED)
+        assert entered.wait(timeout=3.0)
+
+        # 此時舊監視執行緒剛跑完 advance 回 False、仍活著；立刻開乙
+        monkeypatch.setattr(prep, "advance", real_advance)
+        second = prep.start(NAME, GradientRequest())
+        second_id = str(cast(Record, second["build"])["build_id"])
+        release.set()
+
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, second_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        _wait_until(lambda: len(launcher.launched) == 3, timeout=3.0)
+        assert "surrogate" not in launcher.launched[2][0]
+    finally:
+        prep.close()
+
+
+def test_restart_handoff_prevents_old_watcher_from_starting_after_interrupted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A5：舊執行緒已進接續但卡在讀輸入，新伺服器重開把紀錄標成中斷後，舊執行緒放行也不准開跑。"""
+    import threading
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    old_prep = _prepare(data_dir, launcher, poll_interval=0.02)
+    entered = threading.Event()
+    release = threading.Event()
+    real_version = old_prep._current_input_version
+
+    def slow_version(scheme_id: str) -> str | None:
+        entered.set()
+        release.wait(timeout=3.0)
+        return real_version(scheme_id)
+
+    monkeypatch.setattr(old_prep, "_current_input_version", slow_version)
+    new_prep: GradientPrepare | None = None
+    try:
+        started = old_prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        assert entered.wait(timeout=3.0)
+
+        # 模擬新伺服器啟動並標記中斷（與舊行程短暫並存）
+        new_prep = _prepare(data_dir, launcher, poll_interval=10.0)
+        assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
+
+        release.set()
+        time.sleep(0.15)
+        assert len(launcher.launched) == 1
+        assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
+    finally:
+        release.set()
+        old_prep.close()
+        if new_prep is not None:
+            new_prep.close()
+
+
+def test_stop_after_build_finished_before_advance_still_cancels_auto_start(tmp_path: Path) -> None:
+    """審查 A6：替身剛寫完成功離開碼、接續還沒跑時按停止，照樣取消接續，不會再開搜尋。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+
+        stopped = prep.stop(build_id)
+        assert cast(Record, stopped["prepare"])["state"] == "failed"
+        assert cast(Record, stopped["prepare"])["build_state"] == "stopped"
+        prep.advance()
+        assert len(launcher.launched) == 1
+        view = cast(Record, prep.status()["prepare"])
+        assert view["state"] == "failed" and view["build_state"] == "stopped"
+    finally:
+        prep.close()
+
+
+def test_stop_requested_blocks_auto_start_even_if_build_finishes_installed(tmp_path: Path) -> None:
+    """審查考卷漏洞 1：停止已受理，但建模卻仍回報安裝成功時，stop_requested 照樣擋住接續、狀態為 stopped。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        prep.stop(build_id)
+        assert launcher.stopped == [f"{BUILD_UNIT_PREFIX}{build_id}"]
+
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        prep.advance()
+        assert len(launcher.launched) == 1
+        view = cast(Record, prep.status()["prepare"])
+        assert view["state"] == "failed" and view["build_state"] == "stopped"
+        assert view["message"] == "已停止準備，沒有開跑"
+    finally:
+        prep.close()
+
+
+def test_prepare_start_launch_failure_returns_plain_chinese_without_internal_tokens(tmp_path: Path) -> None:
+    """審查 A10：建模服務啟動失敗（例如 systemd-run 失敗）時，路由回純白話繁中，不外漏服務代號或路徑。"""
+    from aosr.gui.gradient_jobs import LaunchFailed
+
+    class BrokenLauncher(FakeLauncher):
+        def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+            raise LaunchFailed(f"systemd-run 開不了服務 {unit}（離開碼 1）：/run/user/1000 bus error")
+
+    data_dir = _data(tmp_path, surrogate=False)
+
+    async def scenario() -> None:
+        app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=BrokenLauncher()))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            reply = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"prepare": True})
+            assert reply.status_code == 503
+            error = reply.json()["error"]
+            assert error and not ASCII_TOKEN.search(error), error
+            assert "systemd" not in error and "aosr-" not in error and "/run/" not in error
+
+    asyncio.run(scenario())
+
+
+def test_fixed_checking_progress_uses_validation_counters_not_full_solves(tmp_path: Path) -> None:
+    """審查 A13：固定材料核對階段顯示 validation_done/validation_total，不顯示建模預算 full_solves/max_full_solves。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        work = data_dir / SLOTS_DIR / "builds" / build_id / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        progress = SurrogateProgress(
+            phase="fixed_checking", started_at=time.time() - 10, phase_started_at=time.time() - 5,
+            updated_at=time.time(), workers=2, patches=6, max_full_solves=1000, stop_residual=0.001,
+            full_solves=96, validation_done=94, validation_total=188,
+        )
+        (work / PROGRESS_FILE).write_text(progress.model_dump_json(), encoding="utf-8")
+        view = cast(Record, prep.status()["prepare"])
+        assert "94/188" in str(view["progress_text"]), view["progress_text"]
+        assert "96/1000" not in str(view["progress_text"]), view["progress_text"]
+    finally:
+        prep.close()

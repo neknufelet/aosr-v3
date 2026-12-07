@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -477,8 +478,8 @@ def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_t
 
 
 def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: Browser, tmp_path: Path) -> None:
-    """Astra 補審 #1204-1、#1742：甲在進階填了完整解上限 999，換到乙；乙的開跑選項回來了、建模預設還在路上，
-    按開始不會把甲的 999 帶給乙，乙的建模預設回來後預算格是乙自己的預設。"""
+    """Astra 補審 #1204-1、#1742、審查考卷漏洞 3：甲在進階填了完整解上限 999，換到乙；乙的開跑選項回來了、建模預設還在路上，
+    這時真的按開始不會把甲的 999 帶給乙（實查送出內文與命令列），乙的建模預設回來後預算格是乙自己的預設。"""
     data_dir = _data(tmp_path, surrogate=False)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -496,9 +497,25 @@ def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: 
                 break
             page.wait_for_timeout(25)
         expect(page.locator("#max-full-solves")).to_have_value("")
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and urlsplit(response.url).path == f"/api/gradient/schemes/{SECOND}/start") as started:
+            page.locator("#start").click()
+        assert started.value.ok, started.value.text()
+        sent = json.loads(started.value.request.post_data or "{}")
+        assert "max_full_solves" not in sent, sent
+        assert len(launcher.launched) == 1
+        assert "--max-full-solves" not in launcher.launched[0][1]
+        unit = launcher.launched[0][0]
+        from aosr.gui import gradient_exec
+        from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
+        from aosr.gui.surrogate_slots import SLOTS_DIR
+        build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
+        launcher.active.discard(unit)
+        gradient_exec.write_exit(data_dir / SLOTS_DIR / "builds" / build_id / "steps" / "0.exit.json",
+                                 gradient_exec.StepExit(exit_code=1, error=None, finished_at=1.0))
+        _tick(page)
         held[0].continue_()
         expect(page.locator("#max-full-solves")).to_have_value("1000")
-        assert launcher.launched == []
         _clean(page, watched.page_errors + watched.console_errors)
 
 

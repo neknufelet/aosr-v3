@@ -46,6 +46,10 @@ let activePrepare = null;
 let shownPrepareKey = null;
 const seenPrepareStates = new Map();
 const seenBuildStates = new Map();
+const refusedRefreshed = new Set();
+let jobsReqSeq = 0;
+let stateEpoch = 0;
+let busyEpoch = 0;
 let knownJobs = [];
 let knownBuilds = [];
 let polling = false;
@@ -99,7 +103,7 @@ async function api(path, body = undefined, messageId = null, wanted = () => true
 // 左欄那一行只留狀態本身，括號裡的細節在這一跑那一塊。
 function brief(text) { return String(text).replace(/（[^（）]*）$/, ""); }
 
-// 忙碌時伺服器只給代號（一跑的代號，或別處開的服務名）：照清單翻成白話。
+// 忙碌時伺服器只給代號（一跑的代號，或別處開的服務名）：照清單翻成白話，不把英文服務代號印上畫面。
 function busyWho(busy) {
   const job = knownJobs.find((item) => item.job_id === busy);
   const where = (owner) => owner === schemeId ? "" : `「${owner}」`;
@@ -113,9 +117,11 @@ function busyWho(busy) {
   const build = knownBuilds.find((item) => item.unit === busy || item.build_id === busy);
   if (build) return {text: `方案「${build.scheme_id}」正在先準備（${build.state_text}）`,
     short: `${where(build.scheme_id)}正在先準備・${brief(build.state_text)}`};
-  if (busy.startsWith("aosr-search-")) return {text: `網頁開的擺位搜尋（服務 ${busy}）`, short: "喇叭座位搜尋正在跑"};
-  if (busy.startsWith("搜尋 ")) return {text: `命令列開的${busy}（資料夾正被計算行程拿著）`, short: `命令列的${busy}正在跑`};
-  return {text: `別的資料夾或命令列開的第三階段計算（服務 ${busy}）`, short: `別處的計算正在跑（${busy}）`};
+  if (busy.startsWith("aosr-gradient-surrogate-")) return {text: "別處的建替身", short: "別處正在建替身"};
+  if (busy.startsWith("aosr-gradient-")) return {text: "別處的挑材料", short: "別處正在挑材料"};
+  if (busy.startsWith("aosr-search-")) return {text: "網頁開的擺位搜尋", short: "喇叭座位搜尋正在跑"};
+  if (busy.startsWith("搜尋 ")) return {text: "命令列開的擺位搜尋（資料夾正被計算行程拿著）", short: "命令列的擺位搜尋正在跑"};
+  return {text: "別處的計算", short: "別處的計算正在跑"};
 }
 
 function busyText(body) {
@@ -250,11 +256,12 @@ async function readPlan() {
   }
   showZoneCard(null);
   say("form-message", "");
-  say("start-message", "");
+  restoreStartMessage();
   refreshStart();
   say("scheme-message", "正在讀這份方案的開跑選項…");
   const installedSlots = new Set();
   installsDuringPlan = installedSlots;
+  const bEpoch = busyEpoch;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, {}, "scheme-message", () => seq === planSeq);
   if (seq !== planSeq) return false;
   installsDuringPlan = null;
@@ -271,7 +278,7 @@ async function readPlan() {
   markDefault("mount", defaults.mount);
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
-  showPreview(reply.body, request());
+  showPreview(reply.body, request(), bEpoch);
   loadSurrogateDefaults(seq);
   if (activePrepare) applyPrepare(activePrepare);
   const surrogate = reply.body.surrogate;
@@ -310,19 +317,32 @@ function depthText(plan, surface, mode) {
 async function preview() {
   if (!previewHolds()) return;
   const body = request();
-  const read = planSeq, seq = ++previewSeq;
+  const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
   if (!wanted()) return;
   if (!reply.ok) { say("form-message", errorText(reply), true); return; }
   say("form-message", "");
-  showPreview(reply.body, body);
+  showPreview(reply.body, body, bEpoch);
   markStale();
 }
 
 function ownPreparing() {
   if (activePrepare && activePrepare.state === "preparing" && activePrepare.scheme_id === schemeId) return activePrepare;
   return null;
+}
+
+function prepareNotice(prep = activePrepare) {
+  if (!prep || prep.scheme_id !== schemeId) return null;
+  if (prep.state === "stale") return prep.message || "準備好了，但方案在準備時改過，看過再按一次";
+  if (prep.state === "failed" || prep.state === "interrupted") return prep.message || "準備失敗，沒有開跑";
+  return null;
+}
+
+function restoreStartMessage() {
+  const notice = prepareNotice();
+  if (notice) say("start-message", notice, true);
+  else say("start-message", "");
 }
 
 function holdBudgetForPrepare(prep) {
@@ -369,8 +389,9 @@ function showPrepareProgress(prep) {
   const text = prep.progress_text || "先準備中";
   line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}), el("span", {class: "grow", text}));
   if (prep.can_stop) {
+    const targetBuildId = prep.build_id;
     line.append(el("button", {type: "button", class: "danger", id: "stop-prepare", text: "停止",
-      on: {click: stopPrepare}}));
+      on: {click: () => stopPrepare(targetBuildId)}}));
   }
 }
 
@@ -404,12 +425,12 @@ function markStale() {
   if (stale) previewTimer = setTimeout(preview, 300);
 }
 
-function showPreview(data, sent) {
+function showPreview(data, sent, bEpoch = busyEpoch) {
   lastPreview = data;
   previewedRequest = JSON.stringify(sent);
   previewedFor = {scheme: schemeId, seq: planSeq};
-  machineBusy = data.busy || null;
-  say("start-message", "");
+  if (bEpoch === busyEpoch) machineBusy = data.busy || null;
+  restoreStartMessage();
   const plan = data.plan;
   const shown = data.zone_map ? window.zoneMapItems(data.zone_map).map((item) => item.mode) :
     plan.modes.map((mode) => ({keep_original: "keep"}[mode] || mode));
@@ -471,9 +492,17 @@ function applyPrepare(prep) {
   }
 }
 
-async function stopPrepare() {
-  const reply = await api("/api/gradient/prepare/stop", {}, "start-message");
-  if (!reply.ok) { say("start-message", errorText(reply), true); return; }
+async function stopPrepare(buildId) {
+  const target = buildId || (activePrepare && activePrepare.build_id) || "";
+  ++stateEpoch;
+  const reply = await api("/api/gradient/prepare/stop", {build_id: target}, "start-message");
+  if (!reply.ok) {
+    say("start-message", errorText(reply), true);
+    refreshJobs();
+    return;
+  }
+  ++stateEpoch;
+  ++busyEpoch;
   if (reply.body.prepare) applyPrepare(reply.body.prepare);
 }
 
@@ -529,12 +558,17 @@ window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
 
 function startPayload() {
   const body = {...JSON.parse(previewedRequest), prepare: true};
-  // 預算兩格只有跟這一份的預設值不同時才送（同原本 buildSurrogate 規則）。
-  if (surrogateFor && surrogateFor.scheme === schemeId && surrogateFor.seq === planSeq && surrogateDefaults) {
+  // 預算兩格只有跟這一份的預設值不同時才送；若預設還沒回來但使用者已先打字，仍要照送（#1742 審查 A7）。
+  const haveDefaults = Boolean(surrogateFor && surrogateFor.scheme === schemeId && surrogateFor.seq === planSeq && surrogateDefaults);
+  if (haveDefaults || budgetTyped) {
     const solves = byId("max-full-solves").value.trim();
-    if (solves !== "" && Number(solves) !== surrogateDefaults.max_full_solves) body.max_full_solves = Number(solves);
+    if (solves !== "" && (!haveDefaults || Number(solves) !== surrogateDefaults.max_full_solves)) {
+      body.max_full_solves = Number(solves);
+    }
     const residual = byId("stop-residual").value.trim();
-    if (residual !== "" && Number(residual) !== surrogateDefaults.stop_residual) body.stop_residual = Number(residual);
+    if (residual !== "" && (!haveDefaults || Number(residual) !== surrogateDefaults.stop_residual)) {
+      body.stop_residual = Number(residual);
+    }
   }
   return body;
 }
@@ -543,6 +577,7 @@ async function start() {
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq;
   const wanted = () => target === schemeId && seq === selectionSeq;
+  ++stateEpoch;
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
   const version = lastPreview.input_version;
@@ -560,6 +595,8 @@ async function start() {
     }
     return;
   }
+  ++stateEpoch;
+  ++busyEpoch;
   if (reply.body.preparing) {
     if (reply.body.build) {
       knownBuilds = [reply.body.build, ...knownBuilds.filter((b) => b.build_id !== reply.body.build.build_id)];
@@ -577,8 +614,19 @@ async function start() {
 
 // ---- 清單與這一跑 ----
 
+function maybeRefreshRefusedPreview(jobs) {
+  if (!previewHolds() || !lastPreview.surrogate.found) return;
+  const refused = jobs.find((job) => job.scheme_id === schemeId && job.state === "surrogate_refused" && !refusedRefreshed.has(job.job_id));
+  if (!refused) return;
+  refusedRefreshed.add(refused.job_id);
+  preview();
+}
+
 async function refreshJobs() {
+  const epoch = stateEpoch;
+  const req = ++jobsReqSeq;
   const reply = await api("/api/gradient/jobs");
+  if (req !== jobsReqSeq || epoch !== stateEpoch) return;
   if (!reply.ok) { say("connection", `讀不到搜尋清單：${errorText(reply)}`, true); return; }
   say("connection", "");
   const jobs = reply.body.jobs;
@@ -586,8 +634,10 @@ async function refreshJobs() {
   rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
   busyProblem = reply.body.busy_problem || null;
+  ++busyEpoch;
   if ("prepare" in reply.body) applyPrepare(reply.body.prepare);
   else refreshStart();
+  maybeRefreshRefusedPreview(jobs);
   if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
   const body = el("tbody");
   for (const job of jobs) {
@@ -780,6 +830,11 @@ function showJob(job, detail, detailError) {
   if (byId("job-block").dataset.state && byId("job-block").dataset.state !== `${job.job_id}:${job.state}`) say("job-message", "");
   byId("job-block").dataset.state = `${job.job_id}:${job.state}`;
   byId("job-block").dataset.shown = job.job_id;
+  if (job.scheme_id === schemeId && job.state === "surrogate_refused" &&
+      !refusedRefreshed.has(job.job_id) && previewHolds() && lastPreview.surrogate.found) {
+    refusedRefreshed.add(job.job_id);
+    preview();
+  }
   byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
   byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted"].includes(job.state) ? "notice" : "";
@@ -831,6 +886,8 @@ async function jobAction(action) {
   say("job-message", "送出中…");
   const reply = await api(`/api/gradient/jobs/${selectedJob}/${action}`, {}, "job-message");
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
+  ++stateEpoch;
+  ++busyEpoch;
   say("job-message", {stop: "已送出停止（下一次求值之前停）。", resume: "接續了。", endpoint: "終點開跑了。"}[action]);
   await refreshJob();
   refreshJobs();

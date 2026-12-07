@@ -190,8 +190,9 @@ class SurrogateBuilds:
         return ("finished", record) if record is not None else ("vanished", None)
 
     def _state(self, build: SurrogateBuild, progress: SurrogateProgress | None,
-               result: SurrogateResult | None) -> str:
-        status, record = self._status(build)
+               result: SurrogateResult | None,
+               status_record: tuple[str, StepExit | None] | None = None) -> str:
+        status, record = self._status(build) if status_record is None else status_record
         if status == "running":
             if build.step.stop_requested:
                 return "stopping"
@@ -208,11 +209,15 @@ class SurrogateBuilds:
         return "failed"
 
     def view(self, build: SurrogateBuild) -> dict[str, object]:
+        # 先讀離開碼與服務狀態再讀結果檔（#1742 審查 A3）：建模一律先寫結果檔、行程結束後才寫離開碼，
+        # 這樣不會在「結果還沒讀到 → 剛完工寫出離開碼」的空窗裡把成功離開碼誤判成失敗。
+        status, record = self._status(build)
         work = self._dir(build.build_id) / "work"
         progress, progress_note = _read(work / PROGRESS_FILE, SurrogateProgress)
         result, result_note = _read(work / RESULT_FILE, SurrogateResult)
-        state = self._state(build, progress, result)
-        _, record = self._status(build)
+        if status == "finished" and record is not None and record.exit_code in (EXIT_INSTALLED, EXIT_NOT_USABLE) and result is None:
+            result, result_note = _read(work / RESULT_FILE, SurrogateResult)
+        state = self._state(build, progress, result, status_record=(status, record))
         running = state in RUNNING_STATES
         # 開跑那一道固定材料核對每做一次的數字（#1128）；核過一次之後還在建模就是在補訓練。
         checks = read_fixed_rounds(work / FIXED_ROUNDS_FILE)

@@ -146,8 +146,72 @@ def test_an_old_poll_reply_of_the_last_build_does_not_point_the_stop_button_else
                                   and urlsplit(response.url).path == "/api/gradient/prepare/stop") as stop_reply:
             page.locator("#stop-prepare").click()
         assert stop_reply.value.ok, stop_reply.value.text()
+        sent_stop = json.loads(stop_reply.value.request.post_data or "{}")
+        assert sent_stop == {"build_id": second.removeprefix(BUILD_UNIT_PREFIX)}
         _flush(page)
         assert launcher.stopped == [second]
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_stale_tab_stop_button_for_first_prepare_does_not_stop_second_prepare(browser: Browser, tmp_path: Path) -> None:
+    """審查 A1 與考卷漏洞 2：分頁一還顯示甲的停止鈕，甲已結束、別處已開乙；點分頁一的停止會帶甲的 build_id，
+    伺服器拒絕並講白話，絕不停掉乙。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        page.locator("#start").click()
+        expect(page.locator("#stop-prepare")).to_be_visible()
+        first_unit = launcher.launched[-1][0]
+        first_id = first_unit.removeprefix(BUILD_UNIT_PREFIX)
+
+        # 不讓分頁一輪詢：甲在伺服器結束，分頁二（API）開乙
+        _fail_build(data_dir, launcher, first_unit)
+        assert page.request.get(f"{url}/api/gradient/prepare").ok
+        started_b = page.request.post(f"{url}/api/gradient/schemes/{SECOND}/start", data={"prepare": True})
+        assert started_b.ok, started_b.text()
+        second_unit = launcher.launched[-1][0]
+        assert second_unit != first_unit
+
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and urlsplit(response.url).path == "/api/gradient/prepare/stop") as stop_reply:
+            page.locator("#stop-prepare").click()
+        sent_stop = json.loads(stop_reply.value.request.post_data or "{}")
+        assert sent_stop == {"build_id": first_id}
+        assert stop_reply.value.status == 409
+        assert launcher.stopped == []
+        expect(page.locator("#start-message")).to_contain_text("沒有停掉")
+        assert first_id not in page.locator("#start-message").inner_text()
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 409" not in error])
+
+
+def test_late_empty_jobs_listing_does_not_clear_active_prepare(browser: Browser, tmp_path: Path) -> None:
+    """審查 A8：先扣住一份回覆 prepare=null、busy=null 的清單，再按開始進入先準備中；
+    放行舊清單後，準備進度與停止鈕照舊留著，開始鈕不會重新亮起。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        held: list[Route] = []
+        page.route("**/api/gradient/jobs", lambda route: held.append(route))
+        page.evaluate("() => { window.__lateJobs = refreshJobs(); }")
+        _wait(page, held)
+
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_be_visible()
+        expect(page.locator("#stop-prepare")).to_be_visible()
+        expect(page.locator("#start")).to_be_disabled()
+
+        while held:
+            held.pop(0).fulfill(status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": None})
+        page.unroute("**/api/gradient/jobs")
+        page.evaluate("() => window.__lateJobs")
+        expect(page.locator("#prepare-progress")).to_be_visible()
+        expect(page.locator("#stop-prepare")).to_be_visible()
+        expect(page.locator("#start")).to_be_disabled()
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -254,6 +318,8 @@ def test_an_options_reply_asked_before_a_new_build_does_not_bring_back_the_last_
                                   and urlsplit(response.url).path == "/api/gradient/prepare/stop") as stop_reply:
             page.locator("#stop-prepare").click()
         assert stop_reply.value.ok, stop_reply.value.text()
+        sent_stop = json.loads(stop_reply.value.request.post_data or "{}")
+        assert sent_stop == {"build_id": second.removeprefix(BUILD_UNIT_PREFIX)}
         _flush(page)
         assert launcher.stopped == [second]
         _clean(page, watched.page_errors + watched.console_errors)

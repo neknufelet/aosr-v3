@@ -11,7 +11,11 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from aosr.gui.zone_result import Baseline
+    from aosr.gui.zone_result_routes import ZoneResultDeps, ZoneResultView
 
 import httpx
 import pytest
@@ -516,7 +520,7 @@ def test_adopt_auto_points_original_scheme_to_start_snapshot_even_if_source_chan
     caps = load_capabilities(config_path("capabilities.toml"))
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     manager = JobManager(data_dir, (sys.executable, "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
-    bdeps = BaselineDeps(data_dir, manager, caps, directivity, "p" * 64)
+    bdeps = BaselineDeps(data_dir, manager, caps, directivity, "phys-v1:" + "a" * 64)
     started_baselines: list[str] = []
     real_start_snapshot = manager.start_snapshot
 
@@ -552,6 +556,160 @@ def test_adopt_auto_points_original_scheme_to_start_snapshot_even_if_source_chan
     baseline = derive_baseline(adopted_scheme, original_walls, settings=settings)
     assert unwrap_notes(original_walls, adopted_scheme, settings, library.builtin_entries()) == []
     assert next(z for z in baseline.zones if z.wall == "x0" and z.zone_id == "r0_c0").baseline == started_r0.material
+
+    # 審查考卷漏洞 4：透過 04 結果頁實際入口（ZoneResultHandlers._view 與 GET /api/results/{run_id}/zones）驗讀取接線
+    _write_fake_result(data_dir, run_id, adopted_scheme, "phys-v1:" + "a" * 64)
+    zdeps = _zone_result_deps(data_dir, manager, caps, directivity, "phys-v1:" + "a" * 64)
+    view, route_baseline = _zone_handlers_view(zdeps, run_id)
+    assert view.zoned is True and view.state != "refused"
+    assert route_baseline is not None
+    assert next(z for z in route_baseline.zones if z.wall == "x0" and z.zone_id == "r0_c0").baseline == started_r0.material
+    assert not any("設計設定沒有指原方案" in note for note in view.notes), view.notes
+
+
+def _write_fake_result(data_dir: Path, run_id: str, scheme: Scheme, physics_id: str) -> None:
+    from datetime import date
+    from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
+    from aosr.reporting.result import PurposeSettings, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult, Timings
+    from aosr.reporting.scheme import expected_pairs
+    from tests.engine.test_search_report import _pair
+
+    empty_sha = hashlib.sha256(b"{}").hexdigest()
+    omni = scheme.model_copy(update={"source_model": "omnidirectional"})
+    result = SchemeResult(
+        schema_version=RESULT_SCHEMA_VERSION, scheme=omni, engine_commit="a" * 40,
+        program_fingerprint="calc-v1:" + "b" * 64, physics_identity=physics_id,
+        purpose_settings=PurposeSettings(purpose=omni.purpose, fingerprint=empty_sha, content={}),
+        origin=ResultOrigin(kind="run"),
+        scope="stage_two_subset", run_date=date(2026, 12, 7), quality_targets_fingerprint="d" * 64,
+        timings=Timings(solve_s=0.0, output_s=0.0, evaluate_s=0.0, total_s=1.0),
+        pairs=tuple(_pair(omni, speaker, receiver, role) for speaker, receiver, role in expected_pairs(omni)),
+        candidate=CandidateEvaluation(schema_version=CONTRACT_SCHEMA_VERSION,
+                                      candidate_id=omni.scheme_id, scene_fingerprint="a" * 64, evaluations=()),
+    )
+    (data_dir / "results" / f"{run_id}.json").write_text(result.model_dump_json(), encoding="utf-8")
+
+
+def _zone_result_deps(data_dir: Path, manager: JobManager, caps: object, directivity: object,
+                      physics_id: str) -> ZoneResultDeps:
+    from starlette.responses import JSONResponse
+    from aosr.config.capabilities import CapabilityTable
+    from aosr.config.directivity_defaults import DirectivityDefaults
+    from aosr.gui.zone_result_routes import ZoneResultDeps
+    from aosr.reporting.evaluation import LoadedResult
+
+    def unused_load(design_path: Path, baseline_path: Path) -> LoadedResult:
+        raise AssertionError("基準沒算過，不該拿來比")
+
+    return ZoneResultDeps(
+        data_dir, manager, cast(CapabilityTable, caps), cast(DirectivityDefaults, directivity),
+        physics_id, server_stale=lambda: False, stale_response=lambda: JSONResponse({}), load_result=unused_load,
+    )
+
+
+def _zone_handlers_view(zdeps: ZoneResultDeps, run_id: str) -> tuple[ZoneResultView, Baseline | None]:
+    from aosr.gui.zone_result_routes import ZoneResultHandlers
+
+    return ZoneResultHandlers(zdeps)._view(run_id)
+
+
+def test_adopt_freezes_start_snapshot_before_launching_normal_run(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 A11：採用必須在一般計算啟動前就寫好開跑快照，啟動後立刻中斷也不會讓 04 退回現行原方案。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id, started_bytes = _done_rigid_job_with_changed_source(data_dir, launcher)
+    manager = JobManager(data_dir, (sys.executable, "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
+    real_start = manager.start
+    captured_run_id: list[str] = []
+    snapshot_existed_before_start: list[bool] = []
+
+    def start_and_interrupt(scheme_path: Path, *, reference_scheme: str | None = None,
+                            job_fields: dict[str, str] | None = None, run_id: str | None = None) -> dict[str, object]:
+        if run_id is not None:
+            snapshot_existed_before_start.append(
+                (data_dir / "runs" / run_id / DESIGN_SNAPSHOT).is_file()
+                and (data_dir / "runs" / run_id / ORIGINAL_SNAPSHOT).is_file()
+            )
+            started = real_start(scheme_path, reference_scheme=reference_scheme, job_fields=job_fields, run_id=run_id)
+        else:
+            snapshot_existed_before_start.append(False)
+            started = real_start(scheme_path, reference_scheme=reference_scheme, job_fields=job_fields)
+        captured_run_id.append(str(started["run_id"]))
+        raise RuntimeError("模擬啟動一般計算後、寫快照前伺服器中斷")
+
+    monkeypatch.setattr(manager, "start", start_and_interrupt)
+    follow = GradientFollow(_jobs(data_dir, launcher), manager, lambda document: [])
+    with pytest.raises(RuntimeError, match="中斷"):
+        follow.adopt(job_id)
+
+    assert len(captured_run_id) == 1
+    assert snapshot_existed_before_start == [True]
+    run_id = captured_run_id[0]
+    assert (data_dir / "runs" / run_id / ORIGINAL_SNAPSHOT).read_bytes() == started_bytes
+
+    # 刪掉現行原方案，直接從 04 入口讀這筆結果，仍用開跑快照而不拒收
+    (data_dir / "schemes" / f"{NAME}.json").unlink()
+    new_name = adopted_name(NAME, job_id)
+    adopted_scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{new_name}.json").read_text(encoding="utf-8"))
+    caps = load_capabilities(config_path("capabilities.toml"))
+    directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+    _write_fake_result(data_dir, run_id, adopted_scheme, "phys-v1:" + "a" * 64)
+    zdeps = _zone_result_deps(data_dir, manager, caps, directivity, "phys-v1:" + "a" * 64)
+    view, route_baseline = _zone_handlers_view(zdeps, run_id)
+    assert getattr(view, "state") != "refused" and route_baseline is not None
+
+
+def test_adopt_unchanged_source_without_axis_does_not_trigger_original_moved_note(tmp_path: Path) -> None:
+    """審查 A12：原方案原本沒寫低頻軸、開跑快照自動補上後，只要原方案沒被改動，04 不該誤報「開算之後改過」。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.materials.construction_models import ConstantImpedance
+
+    data_dir = _data(tmp_path)
+    source_path = data_dir / "schemes" / f"{NAME}.json"
+    raw = json.loads(source_path.read_text(encoding="utf-8"))
+    raw["scene"]["low_frequency_axis"] = None
+    source_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest.model_validate({"mount": "rigid"}))
+    job_id = str(view["job_id"])
+    folder = _folder(data_dir, view, None)
+    _finish(data_dir, launcher, view, 0)
+    view = jobs.endpoint(job_id)
+    _finish(data_dir, launcher, view, 0)
+    exported = _exported()
+    text = json.dumps(exported)
+    (folder / folder_files.EXPORTED_SCHEME_FILE).write_text(text, encoding="utf-8")
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    (folder / folder_files.ENDPOINT_FILE).write_text(json.dumps({"exported_scheme_sha256": sha}), encoding="utf-8")
+
+    manager = JobManager(data_dir, (sys.executable, "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
+    detail = GradientFollow(jobs, manager, lambda document: []).adopt(job_id)
+    adopted = cast(Record, detail["adopted"])
+    new_name, run_id = str(adopted["scheme_id"]), str(adopted["run_id"])
+    adopted_scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{new_name}.json").read_text(encoding="utf-8"))
+    _write_fake_result(data_dir, run_id, adopted_scheme, "phys-v1:" + "a" * 64)
+
+    caps = load_capabilities(config_path("capabilities.toml"))
+    directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+    zdeps = _zone_result_deps(data_dir, manager, caps, directivity, "phys-v1:" + "a" * 64)
+    zview, _ = _zone_handlers_view(zdeps, run_id)
+    notes = cast(tuple[str, ...], getattr(zview, "notes"))
+    assert not any("開算之後改過" in note for note in notes), notes
+
+    # 真的改動原方案後，提醒就要出現
+    raw["scene"]["surface_zones_by_wall"]["x0"][0]["material"] = ConstantImpedance(impedance_pa_s_m=8888.0).model_dump(mode="json")
+    source_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    zview_after, _ = _zone_handlers_view(zdeps, run_id)
+    notes_after = cast(tuple[str, ...], getattr(zview_after, "notes"))
+    assert any("開算之後改過" in note for note in notes_after), notes_after
 
 
 def test_adopt_preserves_manually_specified_original_scheme_id(tmp_path: Path) -> None:

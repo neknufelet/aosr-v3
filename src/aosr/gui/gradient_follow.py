@@ -27,6 +27,7 @@ import json
 import os
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -452,8 +453,20 @@ class GradientFollow:
                 write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
             run_id = self._started_run(name, job_id)
             if run_id is None:
-                run_id = str(self.jobs.start(path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id})["run_id"])
-            if auto_original:
+                planned_run_id = uuid.uuid4().hex
+                if auto_original:
+                    # 一般計算啟動前就先把開跑快照落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
+                    self._freeze_start_original(planned_run_id, name, scheme_id, started_scheme_path)
+                try:
+                    run_id = str(self.jobs.start(
+                        path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id}, run_id=planned_run_id,
+                    )["run_id"])
+                except BaseException:
+                    if auto_original and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
+                        for snap in (DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT):
+                            (self.gradient.data_dir / "runs" / planned_run_id / snap).unlink(missing_ok=True)
+                    raise
+            elif auto_original:
                 self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
             self._start_baseline(scheme, run_id)
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())

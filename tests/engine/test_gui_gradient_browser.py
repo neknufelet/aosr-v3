@@ -443,7 +443,8 @@ def test_server_errors_and_a_long_wait_are_said_plainly(browser: Browser, tmp_pa
         _shot(page, "1-6b-7-waiting-for-lock")
         assert len(held) == 1
         held[0].fulfill(status=409, json={"error": "已經有一跑在算（abc）", "busy": "aosr-gradient-elsewhere-0"})
-        expect(page.locator("#start-message")).to_contain_text("別的資料夾或命令列開的第三階段計算（服務 aosr-gradient-elsewhere-0）")
+        expect(page.locator("#start-message")).to_contain_text("整台機器同時只跑一件：別處的挑材料正在算，等它做完或先停掉")
+        expect(page.locator("#start-message")).not_to_contain_text("aosr-gradient")
         assert launcher.launched == []
         _clean(page, watched.page_errors + [error for error in watched.console_errors
                                             if "status of 500" not in error and "status of 409" not in error])
