@@ -35,7 +35,7 @@ from aosr.gui.labels import LABELS, WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
 from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -331,8 +331,8 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
             # （沒記不帶，照牆或預設值；Astra 補審 #1109 r2-N2）、沒動的照舊。
             scattering = zone.scattering
             backing = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
-            # 整塊在房間殼外的區（面積 0）不跟原方案比：那一截不存在，鋪不上原牆也不擋整份基準（逐塊審主線第五步 Astra 5b 5-09）。
-            if original is not None and areas.get((wall, zone_id), 0.0) > 0.0:
+            # 整塊在房間殼外的區（已確認面積 0）不跟原方案比：那一截不存在，鋪不上原牆也不擋整份基準（5-09）；算不出時照舊比。
+            if original is not None and zone_has_area(areas, wall, zone_id):
                 found = original_zone(original, wall, zone_id, box)
                 material, scattering, source = found.material, found.scattering, "original_scheme"
             elif backing is not None and backing.backing_wall is not None:

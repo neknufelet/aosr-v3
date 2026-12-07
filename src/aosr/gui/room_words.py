@@ -9,7 +9,7 @@ from typing import Final
 
 from aosr.geometry.plan_walls import CORNERS
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import catalog_stand_in
@@ -49,8 +49,8 @@ def treated_zones(scheme: Scheme) -> dict[str, list[tuple[tuple[float, float], S
     for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
         width = wall_size_m(room, wall)[0]
         for zone in zones:
-            key = (wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY)
-            if treated(zone.material) and (not areas.known or areas.get(key, 0.0) > 0.0):
+            key = zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY
+            if treated(zone.material) and zone_has_area(areas, wall, key):
                 span = zone.u_m if isinstance(zone, RectangleZone) else (0.0, width)
                 found.setdefault(wall, []).append((span, zone.material))
     return found

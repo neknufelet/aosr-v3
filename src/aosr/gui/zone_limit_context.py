@@ -11,7 +11,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.gui.material_names import replaced_stale
-from aosr.gui.zone_areas import draft_zone_areas
+from aosr.gui.zone_areas import draft_zone_areas, zone_has_area
 from aosr.gui.zone_construction import ComparisonMaterial
 from aosr.gui.zone_design import ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, original_walls
@@ -31,12 +31,13 @@ def expanded_zones(scheme: Scheme) -> Mapping[str, Sequence[SurfaceZone]]:
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml"))).zones
 
 
-def has_effective_area(areas: Mapping[str, Mapping[str, float]], wall: str, zone: str) -> bool:
+def has_effective_area(areas: Mapping[str, Mapping[str, float | None]], wall: str, zone: str) -> bool:
     """分區頁與開跑共用：已確認面積為零才略過，草稿還算不出面積的區照常檢查。"""
-    return areas.get(wall, {}).get(zone, 1.0) > 0.0
+    return zone_has_area(areas, wall, zone)
 
 
-def effective_zones[T](zones: Mapping[str, Mapping[str, T]], areas: Mapping[str, Mapping[str, float]]) -> dict[str, dict[str, T]]:
+def effective_zones[T](zones: Mapping[str, Mapping[str, T]],
+                       areas: Mapping[str, Mapping[str, float | None]]) -> dict[str, dict[str, T]]:
     """給開跑檢查的設定副本，只留仍有有效面積的區；原設定與方案材料保留。"""
     return {wall: {zone: item for zone, item in items.items() if has_effective_area(areas, wall, zone)}
             for wall, items in zones.items()}
@@ -62,8 +63,8 @@ class ZoneLimitContext(ABC):
         return not replaced_stale(material, setting.replaced_entry, (targets.entries if targets is not None else ()) or builtin_entries())
 
     @cached_property
-    def areas(self) -> dict[str, dict[str, float]]:
-        """這份草稿每一區真的在房間殼上的面積（整塊被平面裁掉的區是 0）。"""
+    def areas(self) -> dict[str, dict[str, float | None]]:
+        """這份草稿每一區真的在房間殼上的面積（整塊被平面裁掉的區是 0；殼建不起來時每區是 None）。"""
         return draft_zone_areas(self.document)
 
     @cached_property

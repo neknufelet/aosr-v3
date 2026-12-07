@@ -91,3 +91,14 @@ def draft_zone_areas(document: Mapping[str, object]) -> dict[str, dict[str, floa
                    (areas.get((wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY), 0.0)
                     if areas.known else None) for zone in zones}
             for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}
+
+
+def zone_has_area(areas: ZoneAreas | Mapping[str, Mapping[str, float | None]], wall: str, zone: str) -> bool:
+    """這一區是不是還算有面積：算不出時照常檢查／照常算，只有確認面積為零才略過。
+
+    同時收 :class:`ZoneAreas`（方案面積，``known`` 為假時一律回真）與 :func:`draft_zone_areas` 的巢狀對照
+    （值缺席或為 ``None`` 表示算不出，一律回真；已確認不超過零才回假）。"""
+    if isinstance(areas, ZoneAreas):
+        return not areas.known or areas.get((wall, zone), 0.0) > 0.0
+    area = areas.get(wall, {}).get(zone)
+    return area is None or area > 0.0
