@@ -163,7 +163,7 @@ def _without_notes(value: object) -> object:
 
 
 def same_build(first: object, second: object) -> bool:
-    """兩份材料算出來一樣嗎：只差流阻出處註記也算一樣（同 zone_modes 的 _same_build；逐塊審主線第五步 agy 5B-08：
+    """兩份材料算出來一樣嗎：換料與構造判定共用，只差流阻出處註記也算一樣（逐塊審主線第五步 agy 5B-08：
     修前這一支整份 ==，原牆註明流阻是實測、材料庫同一套沒註明，就認不出是同一筆、判成換過）。"""
     if first == second:
         return True

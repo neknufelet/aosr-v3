@@ -160,6 +160,21 @@ def test_unchanged_backing_keeps_the_saved_material_even_if_the_library_changed(
     assert renewed["material"] == _vpr()
 
 
+def test_an_unchanged_backing_whose_entry_was_deleted_still_applies(backed: Backed, monkeypatch: pytest.MonkeyPatch) -> None:
+    gui, document, got, wall = backed
+    saved = deepcopy(_front(document)["material"])
+    entries = tuple(entry for entry in builtin_entries() if entry.id != VPR)
+    monkeypatch.setattr("aosr.gui.zone_modes.full_library", lambda path: entries)
+    kept = gui.change(document, choice="backing", material_id=VPR, backing_wall=got["backing_wall"], keep_backing=True)
+    assert kept["material"] == saved
+    assert kept["backing_entry"] == VPR and kept["backing_wall"] == wall
+    assert VPR in str(kept["note"])
+    body = {"scheme": document, "changes": [{"wall": "x0", "zone": "whole_wall", "choice": "backing",
+            "material_id": VPR, "backing_wall": got["backing_wall"], "keep_backing": False}]}
+    refused = gui.call("POST", "/api/zone-material/batch", body, 404)
+    assert VPR in str(refused["error"])
+
+
 def test_own_rigid_construction_works_as_a_backing_end_to_end(tmp_path: Path) -> None:
     """自己組的剛背構造（材料庫「我組的」，走 construction_pick 那條路）當背後：放進方案、扣最深、限制檢查不說看不出、換回原牆。"""
     gui = _Gui(tmp_path)
