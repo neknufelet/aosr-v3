@@ -280,8 +280,8 @@ def _old_search_design(tmp_path: Path) -> Path:
 
 
 def test_an_old_zone_without_a_list_shows_and_saves_what_the_server_means(tmp_path: Path, browser: Browser) -> None:
-    """舊的交給搜尋區沒寫清單（null，伺服器的意思是材料庫全部可調材料＋不貼，示範房的也算）：打開照這個意思列成明確清單
-    （示範房那一筆標不是這一面用的），存檔寫成明確清單；伺服器那一邊 null 的意思不改。"""
+    """5-06 改的契約：沒寫清單改成照面別濾過的可調材料＋不貼。
+    舊的交給搜尋區沒寫清單時，畫面與存檔都用濾過的那份；示範房那一筆不能用在 x0，就不列、不存。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
     design = _old_search_design(tmp_path)
@@ -289,13 +289,13 @@ def test_an_old_zone_without_a_list_shows_and_saves_what_the_server_means(tmp_pa
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
-        everything = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "demo109_rockwool60k_capped", "none"]
-        assert _chips(page, "x0", "whole_wall") == ["none", *everything[:-1]]
-        # 舊表方塊上「不是前牆用的」那一句：小框候選列沒有對應的字（回報第 8 節，待主對話定要不要補到小框），這一行跟著表走。
+        candidates = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
+        assert _chips(page, "x0", "whole_wall") == ["none", *candidates[:-1]]
+        # 5-06：不能用在 x0 的示範房材料不列進候選，也不寫進存檔。
         assert page.evaluate("zoneDesign.zones.x0.whole_wall") == {"mode": "search"}  # 打開不改設計，存檔才寫
         _save(page, "room109")
         assert json.loads(design.read_text(encoding="utf-8"))["zones"]["x0"]["whole_wall"] == {
-            "mode": "search", "allowed": everything}
+            "mode": "search", "allowed": candidates}
         assert watched.page_errors == [] and watched.console_errors == []
 
 

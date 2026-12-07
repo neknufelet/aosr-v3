@@ -30,9 +30,9 @@ BUILTIN = "glass_wool_48k_50mm_gap50"
 SCATTERING = {"value": 0.9, "source": "考卷自填"}
 
 
-def _header(start: str, *, scattering: bool, table: bool) -> MaterialGradientHeader:
-    """六面都放 ``start`` 的標頭；``scattering`` 是使用者材料帶不帶散射，``table`` 是把構造清單交給標頭。"""
-    entry = _optimizable(scattering=SCATTERING) if scattering else _optimizable()
+def _header(start: str, *, scattering: bool | dict[str, object], table: bool) -> MaterialGradientHeader:
+    """六面都放 ``start`` 的標頭；``scattering`` 是使用者材料帶不帶散射（給字典就是帶那一份），``table`` 是把構造清單交給標頭。"""
+    entry = _optimizable(scattering=SCATTERING if scattering is True else scattering) if scattering else _optimizable()
     materials = with_user_materials(_base(), run.presets_table(), (entry,))
     designs = run.designs_for((start,) * 6, materials.settings, kept=_kept(), table=materials.presets)
     model = cast(ReducedModel, SimpleNamespace(input_hash="input-x", mesh_hash="mesh-x", physics_identity="physics-x",
@@ -70,3 +70,14 @@ def test_without_scattering_the_header_bytes_do_not_move() -> None:
     with_table = _header(BUILTIN, scattering=False, table=True)
     assert with_table == _header(BUILTIN, scattering=False, table=False)
     assert "scattering_digests" not in with_table.model_dump()
+
+
+def test_a_refused_ledger_names_the_material_whose_scattering_changed(tmp_path: Path) -> None:
+    """Fable L2（協調方 12-04 第 4 題進這包）：散射摘要換過拒收時，修前只說「材料自己帶的散射換過」，不講是哪一筆；構造清單
+    整份都算進摘要（含這一場走不到的那一筆），人看不出是哪一筆擋住。拒收句要點名散射換過的那一筆（構造代號）。"""
+    old = _header(BUILTIN, scattering={"value": 0.9, "source": "考卷自填"}, table=True)
+    new = _header(BUILTIN, scattering={"value": 0.5, "source": "考卷自填"}, table=True)
+    path = tmp_path / "ledger.jsonl"
+    ledger.write_ledger(path, old, ())
+    with pytest.raises(ValueError, match=f"散射換過.*{USER}"):
+        ledger.read_ledger(path, expected_header=new)

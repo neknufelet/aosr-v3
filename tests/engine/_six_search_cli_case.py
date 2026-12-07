@@ -48,6 +48,6 @@ def model(operators: FullOperators, tmp_path_factory: pytest.TempPathFactory, wo
     def produce() -> str:
         directory = tmp_path_factory.mktemp('six-search-cli-model')
         path = directory / 'rom.npz'
-        save_reduced(build_reduced_model(operators, AXIS, TRAINING, settings=_settings()), path)
+        save_reduced(build_reduced_model(operators, AXIS, TRAINING, settings=_settings()), path, bind_training_note=False)
         return str(path)
     return load_reduced(Path(shared_json(tmp_path_factory, worker_id, f'six-search-cli-model-{operators.mesh_hash}', produce)))

@@ -62,14 +62,18 @@ from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import wall_words
+from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, effective_modes, mismatches
+from aosr.gui.zone_limit_context import effective_zones, expanded_zones, has_effective_area
 from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
+from aosr.gui.zone_result import BaselineRefused
+from aosr.gui.zone_targets import catalog_candidates, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
-from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
 from aosr.materials.search_library import PresetMaterial
 from aosr.physics.report_surfaces import RectangleZone
@@ -164,9 +168,16 @@ def _refuse_backing_mount(design: DesignSettings | None, request: GradientReques
         raise PlanRefused("有區背後換成材料庫的一筆，前面那幾層要貼在它上面：裝法請選「貼在原牆上」")
 
 
-def _zone_materials(scheme: Scheme) -> dict[tuple[str, str], object]:
-    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面折成數字的方案沒有分區、背後換不了。"""
-    zones = scheme.scene.surface_zones_by_wall or {}
+def _zone_materials(scheme: Scheme, design: DesignSettings | None) -> dict[tuple[str, str], object]:
+    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面數字沿用原牆入口展開。"""
+    if scheme.scene.surface_zones_by_wall is None and not any(
+            item.mode == "search" and item.backing_entry is not None
+            for zones in (design.zones if design is not None else {}).values() for item in zones.values()):
+        return {}
+    try:
+        zones = expanded_zones(scheme)
+    except BaselineRefused as exc:
+        raise PlanRefused(f"這份方案的牆面材料還原不出來：{exc.__cause__ or exc}") from exc
     return {(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
             for wall, items in zones.items() for item in items}
 
@@ -199,6 +210,9 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
             if behind is not None and catalog_stand_in(materials.get((wall, zone))):
                 raise PlanRefused(f"{wall} 分區 {zone} 背後那一筆是型錄表面，不知道施工多厚，算不出這一跑另填的最深前面還剩多少；"
                                   "背後換成有分層的材料，或換回原牆")
+            if behind is not None and isinstance(materials.get((wall, zone)), ConstantImpedance):
+                raise PlanRefused(f"{wall} 分區 {zone} 背後那一筆只有阻抗、沒有厚度，算不出這一跑另填的最深前面還剩多少；"
+                                  "背後換成有分層的材料，或換回原牆")
             if backing > 0 and backing_too_deep(depth, backing):
                 raise PlanRefused(f"{wall} 分區 {zone} 這一跑另填的最深 {depth:g} 公尺沒有比背後那一筆 {backing:g} 公尺深，前面放不了東西")
             if backing > 0:
@@ -214,11 +228,12 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
 
 def _targets(wall: str, zone: str, ids: tuple[str, ...], settings: MaterialGradientSettings,
              fixed_ids: frozenset[str]) -> tuple[str, ...]:
+    """准用代號核對家族與固定材料，再換成命令列寫法；面積為零的清單已在 ``_allowed`` 清掉未知代號。"""
     families = {family.id for family in settings.family}
     unknown = [item for item in ids if item != NONE_TARGET and item not in families and item not in fixed_ids]
     if unknown:
         raise PlanRefused(f"{wall} 分區 {zone} 的准用清單有材料庫裡沒有的代號 {unknown}")
-    return tuple(item if item == NONE_TARGET or item in families else fixed_target(item) for item in ids)
+    return tuple(fixed_target(item) if item in fixed_ids and item not in families and item != NONE_TARGET else item for item in ids)
 
 
 def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family: FamilySettings,
@@ -237,13 +252,22 @@ def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family:
 
 
 def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float],
-             named: Mapping[tuple[str, str], str]) -> dict[tuple[str, str], tuple[str, ...]]:
+             named: Mapping[tuple[str, str], str], areas: Mapping[str, Mapping[str, float]]) -> dict[tuple[str, str], tuple[str, ...]]:
     found = {}
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():
             if item.allowed is not None:
-                selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]))
+                allowed = item.allowed
+                active = has_effective_area(areas, wall, zone)
+                if not active:
+                    families = {family.id for family in targets.settings.family}
+                    allowed = tuple(code for code in item.allowed if code == NONE_TARGET or code in families) or default_candidates(targets, wall)
+                selection = CandidateSelection(allowed=allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]) if active else None)
                 found[(wall, zone)] = effective_candidates(selection, targets).allowed
+            elif item.mode == "search" and (usable := default_candidates(targets, wall)) != default_candidates(targets):
+                # 沒寫清單、預設候選裡有不能用在這一面被濾掉的：把濾過的清單寫進計畫，引擎才不會換過去（5-06 收窄）。
+                # 沒濾掉的不寫，跟以前逐位相同（引擎沒給清單的面照舊換全部家族與不貼）。
+                found[(wall, zone)] = usable
     return found
 
 
@@ -268,6 +292,31 @@ def used_ranges(plan: SearchPlan, settings: MaterialGradientSettings) -> dict[st
                 "porous_m": list(given.porous_m), "thicknesses_m": list(narrowed.thicknesses_m),
                 "cavity_m": None if family.initial_cavity_m is None else list(narrowed.cavity_range_m)}
     return found
+
+
+def _refuse_catalog_candidates(design: DesignSettings | None, targets: DepthTargets, names: Mapping[str, str]) -> None:
+    """准用清單原文裡有型錄表面（門、窗、石膏板牆這類原有表面）就拒收（逐塊審主線第五步 Astra 5b 5-08）：不當最佳化候選，
+    跟分區頁當場標紅同一份判法（``zone_targets.catalog_candidates``）。"""
+    for wall, zones in (design.zones if design is not None else {}).items():
+        for zone, item in zones.items():
+            for code in catalog_candidates(item.allowed, targets):
+                raise PlanRefused(f"{zone_words(wall, zone, names)}的准用清單裡的「{targets.label(code)}」是型錄表面"
+                                  "（門、窗、石膏板牆這類原有表面），不能當最佳化候選：請在清單裡拿掉它")
+
+
+def _refuse_wrong_face(design: DesignSettings | None, targets: DepthTargets, names: Mapping[str, str]) -> None:
+    """材料庫的位置（哪一筆能用在哪幾面）：自己在准用清單寫了不能用在這一面的就拒收、點名哪一面哪一筆（逐塊審主線第五步
+    Astra 5b 5-06：修前只核代號在不在、不核能用在哪一面）。沒寫清單的區不拒收：預設候選照面別濾掉不能用在那一面的
+    （:func:`~aosr.gui.zone_targets.default_candidates`；5-06 收窄：修前連沒寫清單的區也整個拒收）。"""
+    for wall, zones in (design.zones if design is not None else {}).items():
+        for zone, item in zones.items():
+            if item.mode != "search" or item.allowed is None:
+                continue
+            for code in item.allowed:
+                if (found := wrong_face(targets, wall, code)) is not None:
+                    raise PlanRefused(f"{zone_words(wall, zone, names)}的准用清單裡的「{targets.label(code)}」不能用在這一面"
+                                      f"（{found.reason}）：請在清單裡選一種能用在{names.get(wall, wall)}的材料，"
+                                      "或把做法改成指定材料")
 
 
 def _refuse_reference_only(scheme: Mapping[str, object], design: DesignSettings | None, targets: DepthTargets,
@@ -295,7 +344,8 @@ def library_depth_targets(settings: MaterialGradientSettings, entries: Sequence[
                         {entry.id: entry.label for entry in entries},
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing != "zone_wall"),
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"), read_original,
-                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True)
+                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True,
+                        entries=tuple(entries))
 
 
 _LEVEL_WORDS = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設", "request": "這一跑另填"}
@@ -317,7 +367,9 @@ def _depth_targets(design: DesignSettings | None, surfaces: Sequence[str], pairs
             continue
         item = design.zones.get(wall, {}).get(zone) if design is not None else None
         given = None if item is None else item.ranges
-        fits = target_fits(item.allowed if item else None, depths[surface], targets, given)
+        # 沒寫清單的區照面別濾過的預設候選判（5-06 收窄）；寫了清單的照清單。
+        allowed = item.allowed if item is not None and item.allowed is not None else default_candidates(targets, wall)
+        fits = target_fits(allowed, depths[surface], targets, given)
         if not fits:
             continue
         source = sources.get(surface, "request")
@@ -474,8 +526,12 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     targets_for_depth = depth_targets if depth_targets is not None else builtin_depth_targets(settings)
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")
-    _refuse_reference_only(document, design, targets_for_depth, names)
-    refusals = saved_refusals(document, design, range_check, targets_for_depth)
+    areas = draft_zone_areas(document)
+    checked_design = None if design is None else design.model_copy(update={"zones": effective_zones(design.zones, areas)})
+    _refuse_reference_only(document, checked_design, targets_for_depth, names)
+    _refuse_catalog_candidates(checked_design, targets_for_depth, names)
+    _refuse_wrong_face(checked_design, targets_for_depth, names)
+    refusals = saved_refusals(document, checked_design, range_check, targets_for_depth)
     if refusals:
         raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))
     modes = effective_modes(design, scheme)
@@ -494,10 +550,12 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
         family = settings.family_by_id(request.family) if request.family is not None else settings.family[0]
     except ValueError as error:
         raise PlanRefused(f"{error}；可選：{'、'.join(item.id for item in settings.family)}") from error
-    _refuse_backing_mount(design, request)
-    ranges = _ranges(design)
-    depths, sources = _depths(request, modes, design, _zone_materials(scheme), named)
-    choices = _allowed(design, targets_for_depth, depths, named)
+    _refuse_backing_mount(checked_design, request)
+    ranges = _ranges(checked_design)
+    depth_request = request.model_copy(update={"max_depths": effective_zones(request.max_depths, areas)})
+    depths, sources = _depths(depth_request, effective_zones(modes, areas), checked_design,
+                              _zone_materials(scheme, checked_design), named)
+    choices = _allowed(design, targets_for_depth, depths, named, areas)
     allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
     lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
     unusable = {surface: frozenset(line.target for line in found if not line.usable) for surface, found in lines.items()}

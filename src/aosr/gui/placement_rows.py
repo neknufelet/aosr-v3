@@ -19,7 +19,7 @@ from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _setting
 from aosr.gui.search_clock import search_clock
-from aosr.gui.wall_words import wall_words
+from aosr.gui.wall_words import reflection_words
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
@@ -150,7 +150,7 @@ def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[s
     payload = _evaluation(document, QualityCategory.REFLECTIONS_AND_ECHO)
     if not isinstance(payload, ReflectionsAndEchoPayload):
         return {"error": "這一組沒有存反射資料"}
-    names = wall_words(Scheme.model_validate(document["scheme"]))
+    names = reflection_words(Scheme.model_validate(document["scheme"]))
     thresholds = {zone: _setting(purpose, f"zone_threshold_db.{zone}", "dB") for zone in ZONES}
     paths = []
     for channel in payload.channels:

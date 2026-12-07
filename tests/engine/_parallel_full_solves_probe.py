@@ -98,7 +98,7 @@ def _saved_pair(single: ReducedModel, parallel: ReducedModel, directory: Path) -
     paths = tuple(directory / name / "model.npz" for name in ("single", "parallel"))
     for model, path in zip((single, parallel), paths, strict=True):
         path.parent.mkdir()
-        save_reduced(_normal_time(model), path)
+        save_reduced(_normal_time(model), path, bind_training_note=False)
     assert paths[0].read_bytes() == paths[1].read_bytes(), "STOP build npz"
     assert manifest_path(paths[0]).read_bytes() == manifest_path(paths[1]).read_bytes(), "STOP build manifest"
     return paths[0], paths[1]

@@ -105,6 +105,19 @@ def registered_entry(material: SurfaceMaterial, library: Sequence[LibraryEntry])
     return original_match
 
 
+def replaced_stale(material: SurfaceMaterial | float | None, recorded: str, library: Sequence[LibraryEntry]) -> bool:
+    """設計設定記的 ``replaced_entry``（這一塊是材料庫哪一筆直接取代牆面的）是不是已經過期：這一區（或貼層背後那一塊）現在
+    放的東西的代號不是它。照代號比、不看材料庫那一筆的內容（那一筆改過、刪掉都不影響判斷）；材料庫認不出代號時，只有看得出
+    現在放的東西根本不是「直接取代牆面」那一種（固定阻抗、實測表）才算過期（Fable F-L4；認代號用 :func:`registered_entry`）。"""
+    under = material.wall if isinstance(material, MountedOnWall) else material
+    if isinstance(under, float):
+        return False        # 六面折成數字那一面是固定阻抗值，無從否證它不是記的那一筆
+    if not isinstance(under, (ConstantImpedance, MeasuredImpedance)):
+        return True         # 裸構造或貼上去的層：不可能是「直接取代牆面」的那一筆
+    entry = registered_entry(under, library)
+    return entry is not None and entry.id != recorded
+
+
 def _registered(material: SurfaceMaterial, library: Sequence[LibraryEntry]) -> str | None:
     """材料庫固定材料逐位相等的那一筆的顯示名。"""
     entry = registered_entry(material, library)

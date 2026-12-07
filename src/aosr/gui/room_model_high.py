@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gui.jobs import JobManager
-from aosr.gui.room_model import RoomModels
+from aosr.gui.room_model import MaterialVersionConflict, RoomModels, _settings_fingerprint
 
 # 參考時間：雲端容器量的測試房（32 個平面、1168 格、兩支喇叭、131 個頻點）約 51 秒，只供畫面提示。
 REFERENCE_SECONDS = 60
@@ -34,7 +34,8 @@ class RoomModelHigh:
 
     def start(self, model_id: str, document: object) -> dict[str, object]:
         text = self.models.snapshot_text(model_id, document)
-        earlier = self.started.get(text)
+        key = f"{_settings_fingerprint()}\n{text}"  # 換了計算設定就不沿用舊工作（5c 5-14）
+        earlier = self.started.get(key)
         if earlier is not None:
             try:
                 state = self.manager.get(str(earlier["run_id"]))
@@ -44,7 +45,7 @@ class RoomModelHigh:
             except (ValueError, FileNotFoundError, KeyError):
                 pass
         job = self.manager.start_snapshot(text, model_id[:12], job_fields={"running_label": "計算高音中"})
-        self.started[text] = job
+        self.started[key] = job
         return job
 
     def job(self, run_id: str) -> dict[str, object]:
@@ -64,6 +65,8 @@ def room_model_high_routes(high: RoomModelHigh) -> list[Route]:
     async def start(request: Request) -> Response:
         try:
             return JSONResponse(high.start(request.path_params["model_id"], await request.json()))
+        except MaterialVersionConflict as exc:
+            return JSONResponse({"error": str(exc), "materials_changed": True}, status_code=400)
         except FileNotFoundError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         except ValueError as exc:

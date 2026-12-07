@@ -502,7 +502,7 @@ def _start(folder: Path, model: ReducedModel, request: pytest.FixtureRequest, *r
     chain = _chain_model(model)
     folder.mkdir()
     (folder / "scheme.json").write_text(_schemes()["scheme.json"].model_dump_json(), encoding="utf-8")
-    store.save_reduced(chain, folder / "rom.npz")
+    store.save_reduced(chain, folder / "rom.npz", bind_training_note=False)
     save_validation_receipt(folder / "rom.npz", _good_report(request, chain), rulers=run.holdout_rulers(), seconds=1.0)
     if stamp is not None:
         store.save_operators_stamp(folder / "rom.npz", _chain_operators(stamp, chain), rulers=run.holdout_rulers())

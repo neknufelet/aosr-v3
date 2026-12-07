@@ -205,6 +205,13 @@ async function loadSchemes() {
   // 不然只有一份時下拉顯示著它、選它卻不會讀（審查 #1374）。
   const prompt = schemeId ? [] : [el("option", {value: "", text: "選一份方案…"})];
   pick.replaceChildren(...prompt, ...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
+  // 正在算的那一份加字（#1735 第 5 條）：value 不動；問到了才補字，讀方案不等它（審查 #1735 第 8 條）。
+  window.aosrRunning?.().then((running) => {
+    for (const option of pick.options) {
+      if (!option.value) continue;
+      option.textContent = running && running.scheme === option.value ? `${option.value}　· 正在${running.doing}` : option.value;
+    }
+  });
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;
   say("connection", reply.body.schemes.length ? "" : "還沒有存好的方案；先在方案輸入頁存一份、在立面圖把要搜尋的區設成「交給搜尋」。");
   if (schemeId && reply.body.schemes.includes(schemeId)) await readPlan();

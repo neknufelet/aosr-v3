@@ -42,6 +42,10 @@ FORMAT_VERSION = 2
 # 長方體照舊寫版本 2，原檔逐位不變。
 FIXED_LAYERS_FORMAT_VERSION = 3
 OPERATORS_FORMAT_VERSION = 1
+# 訓練說明要不要記它是哪一份模型的（3a 替-10）：新寫的 manifest 帶這一格，開跑閘門就一定要核訓練說明的綁定；
+# 沒有這一格的是這一條之前存的舊模型，照舊相容。
+TRAINING_BINDING_FIELD = "training_note_binding"
+TRAINING_BINDING_REQUIRED = "required"
 _ARRAYS = ("stiffness", "mass", "boundary", "sources", "receivers")
 _DIGEST_FIELD = "manifest_sha256"
 _FLOAT = np.dtype(np.float64)
@@ -284,9 +288,10 @@ def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
             "seconds": dict(ledger.seconds), "settings": ledger.settings.model_dump(mode="json")}
 
 
-def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
+def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: bool = True) -> Path:
     """寫 npz 與 manifest，回 manifest 路徑。
 
+    預設標記必須綁定訓練說明；考卷準備沒有訓練說明的替身時，才明確關閉這個標記。
     陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫；
     只有 npz、沒有 manifest 是上一次沒做完，先清掉那份 npz 再寫（3c 6 補）。
 
@@ -335,6 +340,8 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
     }
+    if bind_training_note:
+        document[TRAINING_BINDING_FIELD] = TRAINING_BINDING_REQUIRED
     document[_DIGEST_FIELD] = _sha(_canonical(document))
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     publish_exclusive(npz_path, payload)

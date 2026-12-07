@@ -34,7 +34,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -367,6 +367,17 @@ class TrainingSets:
                                     faces(lambda: self._random_face(rng), self.sampling.extension.swap_probability)))
         return sets
 
+    def single_swap_sets(self, item: FixedTarget, *, search: Collection[str],
+                         ties: Iterable[Sequence[str]] = ()) -> list[MaterialSet]:
+        """固定材料那兩組初始訓練都被剔掉時的補位組（3a 替-04 第 2 條）：候選准用全部面片時，那兩組都是「准用的片全放它」，
+        等於核對配置、會被剔掉，隨機組又不抽固定材料，訓練就一片都沒放過它。照現成的「單獨換那幾片」
+        （surrogate_fixed_checks.check_units）用現成的補訓練第 0 批規則各放一組：候選放在那一片，其他片照原牆或各家族最薄；
+        一起換那一組就是那兩組本身，不重複放。"""
+        from aosr.gradient.surrogate_fixed_checks import check_units
+
+        return [group for unit in check_units(item.surfaces, ties) if tuple(unit) != tuple(item.surfaces)
+                for group in self.extension_sets(item, search=search, mount=MOUNT_ON_WALL, batch=0, only=unit)]
+
     def _base_sets(self) -> list[MaterialSet]:
         sets = [self._uniform("全部原牆", ORIGINAL)]
         if any(self.saved[key] != self.originals[key] for key in self.keys):
@@ -515,3 +526,29 @@ def _face_word(face: FaceSpec) -> str:
     if face.cavity_m is None:
         return f"厚 {face.thickness_m:g} m{extras}"
     return f"厚 {face.thickness_m:g} m、空腔 {face.cavity_m:g} m{extras}"
+
+
+def same_configuration(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpedances) -> bool:
+    """兩組材料是不是同一組（每片、每個頻點的阻抗相對差都在 1e-9 內；剛性對剛性）：補訓練的組跟核對那一組相同就剔除——
+    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。
+    面片鍵照求解器那一份比：整面的 ``Wall`` 跟 ``(Wall, "")`` 是同一片（訓練那一側用前者、開跑核對用後者，3a 替-04）。"""
+    import numpy as np
+
+    from aosr.geometry.shoebox import Wall
+
+    def solver_keys(rows: FrequencyBoundaryImpedances) -> Mapping[object, object]:
+        return {(key, "") if isinstance(key, Wall) else key: value for key, value in rows.items()}
+
+    first_rows, second_rows = solver_keys(left), solver_keys(right)
+    if set(first_rows) != set(second_rows):
+        return False
+    for key in first_rows:
+        a, b = first_rows[key], second_rows[key]
+        if a is None or b is None:
+            if a is not b:
+                return False
+            continue
+        first, second = np.asarray(a, dtype=np.complex128), np.asarray(b, dtype=np.complex128)
+        if first.shape != second.shape or not np.all(np.abs(first - second) <= 1e-9 * np.abs(second)):
+            return False
+    return True
