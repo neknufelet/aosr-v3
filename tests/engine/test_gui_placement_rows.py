@@ -78,3 +78,26 @@ def test_detail_seat_curves_average_the_two_speakers_and_list_primary_reflection
     assert isinstance(reflections["flutter"], list)
     with pytest.raises(PlacementRefused, match="沒有細算結果"):
         placement_detail(store.path, 5)
+
+
+def test_detail_names_furniture_reflections_in_chinese(tmp_path: Path, best_result: SchemeResult) -> None:
+    """老闆 12-06：02 早期反射圖把打到家具的那一條寫成英文「furniture」。家具那一面要寫「家具」（跟結果頁同一個叫法）。"""
+    payload = _payload(best_result, QualityCategory.REFLECTIONS_AND_ECHO)
+    assert isinstance(payload, ReflectionsAndEchoPayload)
+    index = next(number for number, channel in enumerate(payload.channels) if channel.is_primary)
+    channel = payload.channels[index]
+    hit = next(number for number, path in enumerate(channel.reflections)
+               if path.within_window and path.broadband_level_db is not None and path.order == 1)
+    paths = list(channel.reflections)
+    paths[hit] = paths[hit].model_copy(update={"wall_sequence": ("furniture",)})
+    channels = list(payload.channels)
+    channels[index] = channel.model_copy(update={"reflections": tuple(paths)})
+    evaluations = tuple(item.model_copy(update={"payload": payload.model_copy(update={"channels": tuple(channels)})})
+                        if item.category == QualityCategory.REFLECTIONS_AND_ECHO else item
+                        for item in best_result.candidate.evaluations)
+    result = best_result.model_copy(update={"candidate": best_result.candidate.model_copy(update={"evaluations": evaluations})})
+    store = best_store(tmp_path, result, refined=0)
+    walls = [wall for path in cast(list[Record], cast(Record, placement_detail(store.path, 0)["reflections"])["paths"])
+             for wall in cast(list[str], path["walls"])]
+    assert "家具" in walls
+    assert "furniture" not in walls

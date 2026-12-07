@@ -430,6 +430,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #results-panel .drawer-head{display:flex;align-items:baseline;justify-content:space-between;gap:1rem}
 #results-panel h2{font-size:1.25rem;margin:0 0 .25rem}
 #results-searches{color:var(--ink);font-size:13px;white-space:nowrap}
+#results-running{margin:0 0 12px;padding:8px 12px;border:1.5px solid var(--acc);font-size:13px;color:var(--ink)}   /* #1735：這一份方案還在算 */
 #results-panel p.say{color:var(--soft);font-size:.8125rem;margin:0 0 .75rem}
 #results-note{white-space:pre-line}
 #results-note:empty{display:none}
