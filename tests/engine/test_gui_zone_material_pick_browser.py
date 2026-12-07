@@ -9,6 +9,7 @@ from typing import cast
 from playwright.sync_api import Browser, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from tests.engine._construction_cases import construction
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import row_options, wait_candidates_shown
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -126,6 +127,67 @@ def _expect_candidate_states(page: Page, wanted: dict[str, str]) -> None:
 def _pick_search(page: Page) -> None:
     page.locator("#zone-panel-mode-search").check()
     expect(page.locator("#zone-panel-form")).to_be_visible()
+
+
+def _change_material_and_refuse_unseen_version(page: Page, base: str, entry: dict[str, object]) -> None:
+    """另一個請求改成 100 mm，這頁仍預覽 50 mm；套用只能拒收、更新詳情，不能默默換料或重送。"""
+    preview = page.locator("#zone-panel-preview")
+    preview.locator("summary").click()
+    expect(preview).to_contain_text("50 mm")
+    before = page.evaluate("JSON.stringify([scheme, zoneDesign])")
+    changed = json.loads(json.dumps(entry))
+    changed["layers"][0]["thickness_m"] = 0.1
+    assert page.request.put(f"{base}/api/materials/{entry['id']}", data=changed).ok
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url) if request.url.endswith("/api/zone-material/batch") else None)
+    with page.expect_response("**/api/zone-material/batch") as response:
+        page.locator("#zone-panel-apply").click()
+    page.wait_for_function("!inputBusy")
+    assert page.evaluate("JSON.stringify([scheme, zoneDesign])") == before
+    assert response.value.status == 409
+    expect(page.locator("#zone-panel-preview")).to_contain_text("100 mm")
+    expect(page.locator("#zone-page-note")).to_contain_text("改過")
+    expect(page.locator("#zone-page-note")).to_contain_text(str(entry["label"]))
+    assert requests == [f"{base}/api/zone-material/batch"]
+
+
+def test_apply_after_another_tab_changed_the_material_does_not_write_the_unseen_version(tmp_path: Path, browser: Browser) -> None:
+    _prepare(tmp_path)
+    entry = construction("zone_wall", id="versioned_panel", label="版號測試棉", layers=[
+        {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}])
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/versioned_panel", data=entry).ok
+        page.reload()
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-mode-fixed").check()
+        page.get_by_placeholder("找材料").fill("版號測試棉")
+        page.locator("#zone-panel-material-versioned_panel").click()
+        _change_material_and_refuse_unseen_version(page, base, entry)
+        assert watched.page_errors == []
+
+
+def test_apply_after_saving_in_the_designer_refuses_a_later_material_version(tmp_path: Path, browser: Browser) -> None:
+    """g2 A12：從真正的內嵌設計器存好並選它，再被其他分頁改過，右欄套用仍須核原預覽版號。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-mode-fixed").check()
+        page.locator("#zone-panel-build").click()
+        frame = page.frame_locator("#zone-builder iframe")
+        frame.locator("#name").fill("設計器版號測試棉")
+        frame.locator('#palette [data-kind="porous"]').click()
+        frame.locator("#stack .layer-select").click()
+        frame.locator('[name="thickness_m"]').fill("50")
+        frame.locator("#save").click()
+        expect(page.locator("#zone-builder")).to_have_count(0)
+        listing = page.request.get(f"{base}/api/materials").json()["materials"]
+        entry, = [row["entry"] for row in listing if row["entry"]["label"] == "設計器版號測試棉"]
+        _change_material_and_refuse_unseen_version(page, base, entry)
+        assert watched.page_errors == []
 
 
 def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_five_actions(tmp_path: Path, browser: Browser) -> None:
