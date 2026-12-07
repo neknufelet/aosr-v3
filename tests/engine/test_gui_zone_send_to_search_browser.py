@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import cast
 
 import pytest
@@ -378,7 +379,8 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         results = _hold_gets(page, "**/api/results")
         jumps: list[str] = []
-        page.on("request", lambda request: jumps.append(request.url) if "/gradient" in request.url else None)
+        # 只數換到 /gradient 那一頁的導覽：頂列每 5 秒問一次 /api/gradient/jobs（#1735 正在算那一顆），那不是跳頁。
+        page.on("request", lambda request: jumps.append(request.url) if urlsplit(request.url).path == "/gradient" else None)
         page.route("**/gradient?scheme=*", lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()

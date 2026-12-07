@@ -519,7 +519,8 @@ class ZoneMaterialHandlers:
         if choice.picked_entry in scene.legacy and choice.picked_entry is not None:
             standalone[choice.picked_entry] = scene.legacy[choice.picked_entry]
         pick = construction_pick(current, standalone, choice.picked_entry,
-                                 lambda: scene.original_walls, scene.scheme.scene.room_m, choice.wall, choice.zone, box)
+                                 lambda: scene.original_walls, scene.scheme.scene.room_m, choice.wall, choice.zone, box,
+                                 scene.scheme.scene.plan)
         # 設計設定記著這一區選過哪一筆、那一筆卻已經不在材料庫：現在的裸構造是選上去的，不是原牆；沒指原方案就看不出原牆，
         # 不准當成原牆（Astra 補審 #1285 第 1 條：再選層序相同、貼在原牆上的那一筆，修前回「一模一樣」、超深的方案過關）。
         gone = (pick is not None and pick.identifier is None and choice.picked_entry is not None

@@ -67,6 +67,9 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
 .app-steps a[aria-current],.app-more a[aria-current]{color:var(--ink);background:#45484e;position:relative}   /* 現在這一頁：底亮一階 */
 .app-steps a[aria-current]:before{content:"";position:absolute;left:0;top:0;width:12px;height:12px;background:linear-gradient(135deg,var(--panel) 0 50%,transparent 50%)}  /* 選中的步驟：左上留一個沒填滿的三角，跟橘色大步驟鈕的切角一樣大（老闆 11-30） */
 .app-steps a[aria-current] b{color:var(--ink)}
+.app-top .top-running{display:flex;align-items:center;align-self:center;margin-left:12px;padding:3px 12px;border:1.5px solid var(--acc);
+  background:none;color:var(--ink);font-size:13px;white-space:nowrap;text-decoration:none}   /* #1735：正在算的那一跑，橘框（跟頁底橘色大鈕同色） */
+.app-steps .top-running-dot{display:inline-block;flex:none;width:6px;height:6px;background:var(--acc)}   /* 那一步正在算的小橘點 */
 .app-top [data-top-tools]{display:flex;align-items:center;gap:10px;margin-left:12px}
 @media (max-width:900px){:root{--top:0px}.app-top{position:static;flex-wrap:wrap;padding:0 8px}.app-steps a,.app-more a{padding:8px 10px}}   /* 窄螢幕頂列會換行：不黏在上面，下面的黏條也從 0 開始 */
 

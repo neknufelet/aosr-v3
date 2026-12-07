@@ -17,6 +17,7 @@ import dataclasses
 import json
 import sys
 import time
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -31,6 +32,7 @@ from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
+from aosr.geometry.rhino_room import RhinoRoomError
 from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, plain_position, signed_volume
 from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
@@ -60,6 +62,13 @@ MIN_SPEAKER_SEAT_M = 0.1
 OMNI = SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL)
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
 FloatArray = NDArray[np.float64]
+# 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
+GENERAL_REFUSAL = "高音這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
+
+
+class RoomShellHighRefused(ValueError):
+    """這一跑不算的原因，是寫給人看、使用者照著改得了的那一句白話：:func:`main` 照原樣印到錯誤輸出（網頁把它最後幾行
+    原樣顯示）。其餘的錯一律換成 :data:`GENERAL_REFUSAL`，不靠比對字句分（照低頻那一支的分法，逐塊審主線第五步協調方追加）。"""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -84,7 +93,7 @@ def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequenci
     out: dict[str, tuple[complex, ...]] = {}
     for name in layers:
         if name not in chosen:
-            raise ValueError(f"圖層「{name}」沒有選材料")
+            raise RoomShellHighRefused(f"圖層「{name}」沒有選材料")
         document = chosen[name]
         if document is None:
             out[name] = (complex(SHELL_HARD_WALL_IMPEDANCE_RATIO * density * c),) * len(frequencies)
@@ -93,9 +102,9 @@ def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequenci
         try:
             value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
         except ValueError as exc:
-            raise ValueError(f"圖層 {name}：{exc}") from exc
+            raise RoomShellHighRefused(f"圖層 {name}：{exc}") from exc
         if value is None:
-            raise ValueError(f"圖層 {name}：材料沒有給阻抗")
+            raise RoomShellHighRefused(f"圖層 {name}：材料沒有給阻抗")
         out[name] = (complex(value),) * len(frequencies) if isinstance(value, (int, float)) else tuple(value)
     return out
 
@@ -237,26 +246,37 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     room = read_room_file(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
-        raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
+        raise RoomShellHighRefused("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
     chosen = snapshot["material_by_layer"]
     if not isinstance(chosen, dict):
-        raise ValueError("快照缺每個圖層的材料")
+        raise RoomShellHighRefused("快照缺每個圖層的材料")
     rho_c, c = air.air_density_kg_m3 * air.sound_speed_m_s, air.sound_speed_m_s
-    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    # 這幾個幾何入口的 ValueError 是給使用者改模型的白話；材料驗證等其餘錯仍由 main 換成通用句。
+    try:
+        faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
     seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
     positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
     for number, position in enumerate(positions, start=1):
         if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
-            raise ValueError(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
+            raise RoomShellHighRefused(
+                f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
     frequencies = high_frequencies()
     impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
     at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
-    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
-                 **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
-                for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+    try:
+        late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
+    try:
+        speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
+                     **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
+                    for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
+    except ValueError as exc:
+        raise RoomShellHighRefused(str(exc)) from exc
     order = sorted(faces.layers)
     triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()
                  for name in order}
@@ -270,13 +290,34 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
             "seconds": round(time.monotonic() - started, 1)}
 
 
+def _keep_trace(out: Path) -> None:
+    """沿用低頻的做法：完整追蹤寫進結果旁的記錄檔；磁碟寫不進去仍要讓畫面印出白話。"""
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.with_suffix(".trace.log").write_text(traceback.format_exc(), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     runtime.configure_calculation_jax()  # 構造材料的阻抗要雙精度；子行程是正式入口，開機就固定（同低頻那一支）
     args = _parser().parse_args(argv)
-    snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
-    if not isinstance(snapshot, dict):
-        raise ValueError("快照不是物件")
-    result = run(snapshot, engine_commit=args.engine_commit, patch_edge_m=args.patch_edge_m)
+    try:
+        snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
+        if not isinstance(snapshot, dict):
+            raise ValueError("快照不是物件")
+        result = run(snapshot, engine_commit=args.engine_commit, patch_edge_m=args.patch_edge_m)
+    except (RoomShellHighRefused, RhinoRoomError) as exc:
+        # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行原樣顯示，
+        # 所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息（逐塊審主線第五步，協調方 12-04 07:29 追加）。
+        _keep_trace(args.out)
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    except Exception:
+        # 其餘的錯換成通用白話；原文與完整追蹤沿用低頻的做法，寫進結果檔旁的記錄檔。
+        _keep_trace(args.out)
+        sys.stderr.write(f"{GENERAL_REFUSAL}\n")
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
         json.dump(result, handle, ensure_ascii=False)

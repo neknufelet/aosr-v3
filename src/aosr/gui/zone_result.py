@@ -211,7 +211,7 @@ def overlapping_zones(original: OriginalWalls, wall: str,
     return tuple(found)
 
 
-def _shape(plan: RoomPlan | None) -> dict[str, object] | None:
+def plan_shape(plan: RoomPlan | None) -> dict[str, object] | None:
     """平面的形狀（推牆、切角；不含斜牆材質）；沒推沒切的平面跟長方體同一個形狀。"""
     if plan is None:
         return None
@@ -273,7 +273,7 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
     換之前那一面（:func:`_swapped_corner`），其餘構造拆回原牆、不帶散射。"""
     plan = design.scene.plan
     if original is not None:
-        if _shape(original.plan) != _shape(plan):
+        if plan_shape(original.plan) != plan_shape(plan):
             raise BaselineRefused(f"原方案「{original.scheme_id}」的平面（推牆、切角）跟設計不同，斜牆對不上，原牆鋪不上去")
         if original.plan is None:
             return None
@@ -328,7 +328,8 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
             # （沒記不帶，照牆或預設值；Astra 補審 #1109 r2-N2）、沒動的照舊。
             scattering = zone.scattering
             backing = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
-            if original is not None:
+            # 整塊在房間殼外的區（面積 0）不跟原方案比：那一截不存在，鋪不上原牆也不擋整份基準（逐塊審主線第五步 Astra 5b 5-09）。
+            if original is not None and areas.get((wall, zone_id), 0.0) > 0.0:
                 found = original_zone(original, wall, zone_id, box)
                 material, scattering, source = found.material, found.scattering, "original_scheme"
             elif backing is not None and backing.backing_wall is not None:

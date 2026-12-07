@@ -60,12 +60,16 @@ from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
+from aosr.gui.zone_limit_context import ZoneLimitContext, has_effective_area
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
 )
-from aosr.gui.zone_targets import DepthTargets as DepthTargets, catalog_fixed_fit, default_candidates, target_fits as target_fits, unknown_codes
+from aosr.gui.zone_targets import (
+    DepthTargets as DepthTargets, catalog_candidates, catalog_fixed_fit, default_candidates, target_fits as target_fits,
+    unknown_codes,
+)
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
@@ -116,7 +120,7 @@ def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -
             cavity = bounds.cavity_range_m if bounds.initial_cavity_m is not None else (0.0, 0.0)
             if wool in bounds.thicknesses_m and cavity[0] <= air <= cavity[1] and wool + air <= cap + 1e-12:
                 covered[member] = family.id
-    excluded = set(covered)
+    excluded = set(covered) | set(catalog_candidates(selection.allowed, targets))
     if selection.cap is not None:
         _, valid = zone_range_problems(selection.ranges, targets)
         fits = target_fits(selection.allowed, selection.cap, targets, valid)
@@ -193,15 +197,21 @@ def backing_too_deep(total_m: float, backing_m: float) -> bool:
     return minus_backing(total_m, backing_m) <= EDGE_MERGE_TOL
 
 
+def backing_depth_unknown(material: object) -> bool:
+    """背後那一筆看不出多深：薄板沒填板厚、型錄表面（只有吸音數字），或固定阻抗（只有阻抗、沒有厚度；逐塊審主線第五步
+    Astra 5b 5-07：修前當 0，整個上限都留給前面那幾層）。"""
+    return material_boards_unmeasured(material) or catalog_stand_in(material) or isinstance(material, ConstantImpedance)
+
+
 def front_cap(design: DesignSettings | None, wall: str, zone: str, material: object) -> DepthCap | None:
     """搜尋那幾層實際能用的上限：「最深」從原牆往房間量、含背後換上去的那一筆，所以扣掉它（#1330）；
     最深比背後那一筆還淺時回 None：前面那幾層不必再判，那一區由 :func:`backing_problems` 那一條紅字擋、只講那一句。
     沒換背後就是 :func:`depth_cap`。"""
     cap = depth_cap(design, wall, zone)
     backing = backing_depth_m(design, wall, zone, material)
-    if cap is not None and backing is not None and (material_boards_unmeasured(material) or catalog_stand_in(material)):
-        # 背後那一筆有薄板沒填板厚、或是型錄表面（不知道施工多厚）：前面還剩多深算不出來，由 backing_problems 那一條紅字擋
-        # （#1118 r1-1；逐塊審主線第二步高 2-05）
+    if cap is not None and backing is not None and backing_depth_unknown(material):
+        # 背後那一筆有薄板沒填板厚、是型錄表面或只有阻抗（不知道施工多厚）：前面還剩多深算不出來，由 backing_problems
+        # 那一條紅字擋（#1118 r1-1；逐塊審主線第二步高 2-05；第五步 Astra 5b 5-07）
         return None
     if cap is None or backing is None or backing <= 0:
         return cap
@@ -235,6 +245,11 @@ def backing_problems(design: DesignSettings | None, wall: str, zone: str, materi
         # 型錄表面只有吸音數字、底構造是補值用的 1 mm 空氣：照 1 mm 扣，前面多放了板材的深度（逐塊審主線第二步高 2-05）。
         found.append(Problem(code="depth_unknown", level="red",
                              text=f"背後的「{name}」是型錄表面，只有吸音數字、不知道施工多厚，算不出前面還放得下多少（上限 {cap.words()}）。"
+                                  "背後換成有分層的材料，或換回原牆"))
+    elif cap is not None and isinstance(material, ConstantImpedance):
+        # 固定阻抗只有阻抗、沒有厚度：修前當 0 扣，整個上限都留給前面那幾層（逐塊審主線第五步 Astra 5b 5-07）。
+        found.append(Problem(code="depth_unknown", level="red",
+                             text=f"背後的「{name}」只有阻抗、沒有厚度，算不出前面還放得下多少（上限 {cap.words()}）。"
                                   "背後換成有分層的材料，或換回原牆"))
     fixed = fixed_in_front()
     if fixed:
@@ -483,9 +498,18 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         return []
     if replaced and cap is not None and (found := _replaced_problems(material, cap)) is not None:
         return found
+    # 跟原牆是同一塊就沒有新增深度（逐塊審主線第五步 Astra 5b 5-15：修前先拿材料庫那一筆量整塊，原方案與設計同一塊
+    # 50 mm 實測板、設 40 mm 上限仍被判超深）：不拿材料庫那一筆量。型錄表面當指定材料、有上限時照擋（協調方決定）。
+    # 實測表與固定阻抗照「沒有選料紀錄」那一路判（比不了的提醒），裸構造照舊回空的。
+    same_as_original = construction is not None and construction.comparison.state == "original" and not catalog_stand_in(material)
+    if same_as_original and not isinstance(material, Assembly):
+        construction = None
+    # 豁免不含固定阻抗（與型錄表面，上面那一句已經排除）：這兩種看不出多深，有上限的區照擋——材料庫有那一筆就照那一筆判
+    # （5b 5-15 收窄：修前連材料庫有那一筆的固定阻抗也放行；材料庫沒有那一筆時照舊走「比不了」的提醒）。
+    exempt = same_as_original and not isinstance(material, (ConstantImpedance, float))
     # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
     # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
-    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
+    if cap is not None and not exempt and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
         loaded = targets()
         if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
@@ -602,8 +626,8 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
     return problems, lines
 
 
-def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None]
-                     ) -> tuple[list[Problem], list[dict[str, object]]]:
+def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None],
+                     wall: str) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
     材料組（``targets``）每一個搜尋區都讀（同一份快取）：材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）記一條紅，
     不當成通過——開跑那邊（``GradientJobs._materials``）不管寫沒寫清單、範圍或上限一律拒收（Astra 補審 #1216 第 2 條；
@@ -620,12 +644,19 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
         problems += [Problem(code="allowed_unknown", level="red",
                              text=f"准用清單裡的「{code}」材料庫裡找不到（可能刪了）：請在清單裡拿掉它，或換一筆")
                      for code in (unknown_codes(item.allowed, listed) if listed.whole_library else ())]
+        # 型錄表面（門、窗、石膏板牆這類原有表面）不當最佳化候選：當場標紅講白話理由（逐塊審主線第五步 Astra 5b 5-08）。
+        problems += [Problem(code="catalog_candidate", level="red",
+                             text=f"准用清單裡的「{listed.label(code)}」是型錄表面（門、窗、石膏板牆這類原有表面），"
+                                  "不能當最佳化候選：請在清單裡拿掉它")
+                     for code in catalog_candidates(item.allowed, listed)]
     if ranges and (found := targets()) is not None:
         found_problems, ranges = zone_range_problems(ranges, found)
         problems = [*problems, *found_problems]
     if cap is None or (found := targets()) is None:
         return problems, []
-    depth, lines = _target_problems(None if item is None else item.allowed, cap, found, ranges)
+    # 沒寫清單的區照面別濾過的預設候選判（5-06 收窄：濾掉不能用在這一面那一面的可調材料）；寫了清單的照清單。
+    allowed = item.allowed if item is not None and item.allowed is not None else default_candidates(found, wall)
+    depth, lines = _target_problems(allowed, cap, found, ranges)
     return [*problems, *depth], lines
 
 
@@ -653,6 +684,14 @@ def _range_problems(check: RangeCheck, material: SurfaceMaterial) -> list[Proble
     strong = cast(list[dict[str, object]], result.get("warnings", []))
     return [Problem(code=str(line["code"]), level="warn", text=f"警告（不擋）：{line['text']}")
             for line in strong if line.get("level") == "strong"]
+
+
+def _range_lines(check: RangeCheck, material: SurfaceMaterial, checked: dict[str, list[Problem]]) -> list[Problem]:
+    """一份材料可信範圍那幾條；同一份材料只核一次（``checked`` 記著核過的）。"""
+    text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
+    if text not in checked:
+        checked[text] = _range_problems(check, material)
+    return checked[text]
 
 
 def _design_of(value: object, scheme_id: str) -> tuple[DesignSettings | None, list[Problem]]:
@@ -685,7 +724,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     zones: dict[str, dict[str, list[Problem]]] = {}
     caps: dict[str, dict[str, dict[str, object]]] = {}
     checked: dict[str, list[Problem]] = {}
-    catalog = _ZoneCatalog(depth_targets, design.original_scheme_id if design else None, top)
+    catalog = _ZoneCatalog(depth_targets, design.original_scheme_id if design else None, top, document)
 
     for wall in WALLS:
         entries = cast(list[Mapping[str, object]], by_wall.get(wall) if isinstance(by_wall, dict) else None) or [{"area": "whole_wall"}]
@@ -701,28 +740,30 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                 continue
             setting = design.zones.get(wall, {}).get(key) if design else None
             mode = setting.mode if setting else DEFAULT_MODE
-            material = _material(entry.get("material"))
-            cap = front_cap(design, wall, key, material)
-            if cap is not None and mode != "keep_original":
-                caps.setdefault(wall, {})[key] = cap.to_json()
+            material = catalog.zone_material(wall, setting, _material(entry.get("material")), folded)
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
-            replaced = setting is not None and setting.replaced_entry is not None and catalog.original_id is None
+            if catalog.outside(wall, key, mode, current, construction, lines):
+                continue
+            cap = front_cap(design, wall, key, material)
+            if cap is not None and mode != "keep_original":
+                caps.setdefault(wall, {})[key] = cap.to_json()
+            replaced = catalog.replaced(setting, current)
             lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
                                          blocked=catalog.blocked_original(construction), replaced=replaced))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
-                problems, lines_by_group = _search_problems(setting, cap, catalog.required)
+                problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall)
                 lines.extend([*backing_problems(design, wall, key, material, catalog.label, lambda: catalog.fixed_in_front(setting, cap)),
                               *problems])
                 if lines_by_group:
                     caps[wall][key]["targets"] = lines_by_group
-            if range_check is not None and mode == "fixed" and material is not None:
-                text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
-                if text not in checked:
-                    checked[text] = _range_problems(range_check, material)
-                lines.extend(checked[text])
+            # 搜尋區背後換上的那一筆（材料庫的多層構造）也要核可信範圍：修前只核固定區，超界或拒算要到建替身、計算時才失敗
+            # （逐塊審主線第五步 agy 5B-10）。
+            backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
+            if range_check is not None and material is not None and (mode == "fixed" or backing_set):
+                lines.extend(_range_lines(range_check, material, checked))
         zones[wall] = {key: lines for key, lines in found.items() if lines}
     refusals, names = [problem.text for problem in top], draft_wall_words(document)
     refusals += [f"{names.get(wall, wall)}：{problem.text}" for wall, lines in walls.items() for problem in lines if problem.level == "red"]
@@ -737,12 +778,14 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
 
 
 @dataclass
-class _ZoneCatalog:
+class _ZoneCatalog(ZoneLimitContext):
     """一份草稿或開跑計畫共用的查詢。逐區查身分時，材料庫與原方案各只讀一次。"""
 
     provider: Callable[[], DepthTargets] | None
     original_id: str | None
     problems: list[Problem]
+    # 這份草稿或方案本身（帶的平面）；跟原方案的平面比（5B-09）。沒給就是長方體。
+    document: Mapping[str, object] = field(default_factory=dict)
     picked: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
     candidates: dict[str, dict[str, dict[str, object]]] = field(default_factory=dict)
     load_error: Problem | None = None
@@ -750,7 +793,7 @@ class _ZoneCatalog:
     def record_candidates(self, wall: str, key: str, setting: ZoneDesign | None, cap: DepthCap | None, include_candidate_rows: bool) -> None:
         if setting is None or (setting.allowed is None and not include_candidate_rows) or self.targets is None:
             return
-        allowed = setting.allowed if setting.allowed is not None else default_candidates(self.targets)
+        allowed = setting.allowed if setting.allowed is not None else default_candidates(self.targets, wall)
         selection = CandidateSelection(allowed=allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         effective = effective_candidates(selection, self.targets)
         if include_candidate_rows or effective.allowed != allowed:
@@ -773,6 +816,15 @@ class _ZoneCatalog:
         selection = CandidateSelection(allowed=setting.allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
+
+    def outside(self, wall: str, key: str, mode: ZoneMode, material: ComparisonMaterial,
+                pick: ConstructionPick | None, lines: list[Problem]) -> bool:
+        """這一區整塊在房間殼外（面積 0）嗎？是就只留一句看不出來的原因、不設上限（沒有紅、不擋開跑），回 True 讓呼叫端跳過
+        深度、候選與可信範圍（逐塊審主線第五步 Astra 5b 5-09）。原因照講：平面跟原方案不同時要說出來（同一批 agy 5B-09）。"""
+        if has_effective_area(self.areas, wall, key):
+            return False
+        lines.extend(_depth_problems(material, mode, None, lambda: self.targets, construction=pick))
+        return True
 
     def blocked_original(self, pick: ConstructionPick | None) -> str:
         """指了原方案、卻比不出這一區的原牆（讀不進來、房間尺寸不同……）時的原因；沒指原方案或比得出回空字串。"""
@@ -811,7 +863,12 @@ class _ZoneCatalog:
             # 不同，就是換過的，照方案裡存的量深度（Astra 補審 #1285 第 2 條；固定阻抗是再審 #1472 r1-2：修前降成提醒，
             # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
             # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
-            comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
+            comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material,
+                                                  self.design_plan)
+            if comparison.state == "original":
+                # 跟原牆是同一塊：沒有新增深度（逐塊審主線第五步 Astra 5b 5-15）。把「跟原牆一樣」帶出去，深度判法才不會
+                # 先拿材料庫那一筆量整塊。
+                return ConstructionPick(None, comparison)
             if comparison.state != "picked":
                 return None
             # 比出換過、卻沒有選料代號：跟材料庫認不出那一筆同一格回「換過、代號留空」，畫面照存著的材料講，不寫成「沒貼東西」
@@ -827,7 +884,7 @@ class _ZoneCatalog:
         if targets and recorded in targets.legacy_replacements and recorded is not None:
             standalone = {**standalone, recorded: targets.fixed[recorded]}
         pick = construction_pick(material, standalone, recorded, lambda: self.original,
-                                 room, wall, key, _zone_bounds(room, wall, entry))
+                                 room, wall, key, _zone_bounds(room, wall, entry), self.design_plan)
         if pick is None:
             return None
         if pick.mismatch:

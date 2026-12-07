@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import cast
@@ -19,9 +20,10 @@ from aosr.gradient.surrogate_coverage import (
     COVERAGE_VERSION, NOT_TRAINED_TEXT, TRAINING_VERSION, FixedTarget, SurrogateNotTrainedOn, check_covers, coverage_for,
     fixed_targets, only_product_families, reachable_families,
 )
-from aosr.gradient.surrogate_files import TRAINING_FILE
+from aosr.gradient.surrogate_files import MODEL_FILE, TRAINING_FILE
 from aosr.materials import library
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials
+from aosr.physics.fem_reduced_store import manifest_path
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.test_material_gradient_library import _ENTRY, USER, _fixed, _optimizable
 
@@ -48,11 +50,13 @@ def _refused(training: Path, materials: SearchMaterials, *words: str) -> None:
     assert all(word in message for word in words), message
 
 
-def test_product_families_write_nothing_and_old_surrogates_still_pass(tmp_path: Path) -> None:
-    """抓材料庫空的（或只有固定材料）也寫涵蓋（訓練說明位元組變了），或舊替身——旁邊沒有訓練說明、或 #1098 那一版——
-    在只有產品家族的一場被拒收（舊替身行為要照舊）。"""
+def test_product_families_record_their_templates_and_old_surrogates_still_pass(tmp_path: Path) -> None:
+    """抓舊替身——旁邊沒有訓練說明、或 #1098 那一版——在只有產品家族的一場被拒收（舊替身行為要照舊）。
+    3a 替-08 起材料庫空的（或只有固定材料）也寫涵蓋（記下每個換樣板的內容摘要；修前這一格是「不寫、訓練說明逐位照舊」）。"""
     for materials in (_materials(), _materials(_fixed())):
-        assert only_product_families(materials) and coverage_for(materials) is None
+        coverage = coverage_for(materials)
+        assert only_product_families(materials) and [family.id for family in coverage.families] == [
+            family.id for family in BASE.family]
         check_covers(tmp_path / "absent" / TRAINING_FILE, materials)
         check_covers(_legacy(tmp_path), materials)
 
@@ -343,3 +347,163 @@ def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> No
     path.write_text(json.dumps({"version": COVERAGE_VERSION, "families": [family.id for family in BASE.family]}) + "\n",
                     encoding="utf-8")
     _refused(path, _materials(), "讀不懂")
+
+
+def test_a_built_in_template_whose_content_changed_under_the_same_id_is_refused(tmp_path: Path) -> None:
+    """3a 替-08：只用產品家族建的替身修前不寫涵蓋（訓練說明沒記樣板內容），產品構造表之後把 48K 樣板的流阻從 19100 改成
+    30000、代號不變，開跑照舊放行。建模要記下訓練時樣板的內容摘要，開跑拿現在的構造表比，內容不同就拒收、點名那個家族；
+    同一份構造表照收。訓練說明照建模那一支寫（``coverage_for`` 給什麼就寫什麼）。"""
+    old = _materials()
+    template = BASE.family[0].template_preset
+    table = []
+    for preset in run.presets_table():
+        material = json.loads(json.dumps(preset.material))
+        if preset.id == template:
+            material["layers"][0]["flow_resistivity_pa_s_m2"] = 30000.0
+        table.append(preset.model_copy(update={"material": material}))
+    coverage = coverage_for(old)
+    document = ({"version": TRAINING_VERSION} if coverage is None
+                else {"version": COVERAGE_VERSION, "coverage": coverage.model_dump(mode="json")})
+    training = tmp_path / TRAINING_FILE
+    training.write_text(json.dumps(document), encoding="utf-8")
+    check_covers(training, old, reachable={BASE.family[0].id})
+    with pytest.raises(SurrogateNotTrainedOn, match=f"家族 {BASE.family[0].id} 的材料內容跟訓練時不同"):
+        check_covers(training, old._replace(presets=tuple(table)), reachable={BASE.family[0].id})
+
+
+def test_an_old_training_note_restored_into_a_new_model_is_refused(tmp_path: Path) -> None:
+    """3a 替-10：相容判斷修前完全由被換進來的檔案決定——新模型 A 沒訓練使用者家族，把修補前模型 B 的合法 v2 訓練說明還原進 A，
+    B 涵蓋該家族卻沒有 model_manifest_sha256，就直接放行。要由模型那一側判：新模型（manifest 帶 training_note_binding=required）
+    一定核訓練說明的綁定，沒有綁定就拒收；真正的舊模型（manifest 沒有那一格）照舊相容。"""
+    materials = _materials(_optimizable())
+    surrogate = tmp_path / MODEL_FILE
+    training = trained_on(surrogate, materials)
+    manifest = manifest_path(surrogate)
+    manifest.write_text(json.dumps({"format_version": 2, "training_note_binding": "required"}), encoding="utf-8")
+    refused = None
+    try:
+        check_covers(training, materials)
+    except SurrogateNotTrainedOn as error:
+        refused = str(error)
+    assert refused is not None and "沒有記它是哪一份模型的" in refused, refused
+    document = json.loads(training.read_text(encoding="utf-8"))
+    document["model_manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    training.write_text(json.dumps(document), encoding="utf-8")
+    check_covers(training, materials)
+    legacy = tmp_path / "old" / MODEL_FILE
+    legacy.parent.mkdir(parents=True)
+    manifest_path(legacy).write_text(json.dumps({"format_version": 1}), encoding="utf-8")
+    check_covers(trained_on(legacy, materials), materials)
+
+
+def test_a_training_note_is_checked_against_the_model_file_actually_loaded(tmp_path: Path) -> None:
+    """第 6 條補：命令列合法指定 --surrogate <格子>/rom.npz 時，模型閘門讀的是 rom.manifest.json；綁定檢查若固定找
+    surrogate.manifest.json，找不到就放行——旁邊還原別份模型的 training.json 就繞過了，連「摘要對不上就拒收」也跳過。
+    走開跑入口（命令列那一道 _check_start_materials），兩種都要拒收：沒記綁定的、記了別份模型的摘要的。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest = manifest_path(surrogate)
+    manifest.write_text(json.dumps({"format_version": 2, "training_note_binding": "required"}), encoding="utf-8")
+    training = trained_on(surrogate, materials)
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    document = json.loads(training.read_text(encoding="utf-8"))
+
+    def refused() -> str | None:
+        try:
+            cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+        except SurrogateNotTrainedOn as error:
+            return str(error)
+        return None
+
+    # 沒記綁定：旁邊是新的模型，一定要核。
+    assert refused() is not None and "沒有記它是哪一份模型的" in str(refused()), refused()
+    # 記了別份模型的摘要：跟實際載入的 rom.manifest.json 對不上。
+    document["model_manifest_sha256"] = hashlib.sha256(b"model B manifest").hexdigest()
+    training.write_text(json.dumps(document), encoding="utf-8")
+    assert refused() is not None and "訓練說明不是這一份替身的" in str(refused()), refused()
+
+
+def test_a_new_model_without_its_training_note_is_refused(tmp_path: Path) -> None:
+    """第 6 條補：訓練說明整份不在時（局部還原只放回模型、manifest、驗證收據），read_coverage 修前直接回 None、完全不看
+    實際載入的模型要不要求綁定——manifest 帶 training_note_binding 的新模型就這樣被當成舊替身放行。走開跑入口同一道。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from aosr.physics.fem_reduced_store import TRAINING_BINDING_FIELD, TRAINING_BINDING_REQUIRED
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest_path(surrogate).write_text(
+        json.dumps({"format_version": 2, TRAINING_BINDING_FIELD: TRAINING_BINDING_REQUIRED}), encoding="utf-8")
+    assert not (surrogate.parent / TRAINING_FILE).exists(), "這一題考的就是訓練說明整份不在"
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    refused = None
+    try:
+        cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+    except SurrogateNotTrainedOn as error:
+        refused = str(error)
+    assert refused is not None and "少了訓練說明" in refused and "要重建" in refused, refused
+
+
+def test_an_old_model_without_a_training_note_is_still_accepted(tmp_path: Path) -> None:
+    """對照：manifest 沒有 training_note_binding 那一格的是真正的舊模型，沒有訓練說明照舊放行（修前修後都綠）。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import cli
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_coverage import scheme_saved_walls
+    from aosr.physics.fem_reduced import ReducedModel
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine._furniture_cases import CAPABILITIES
+    from tests.engine._material_gradient_zones_case import scheme
+
+    materials = _materials()
+    case = scheme()
+    surrogate = tmp_path / "rom.npz"
+    manifest_path(surrogate).write_text(json.dumps({"format_version": 1}), encoding="utf-8")
+    assert not (surrogate.parent / TRAINING_FILE).exists(), "這一題考的就是訓練說明整份不在"
+    saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+
+
+def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:
+    """3a 替-10：准用閘門信同資料夾的 ``training.json``，修前模型（manifest、收據）沒綁它：局部還原時模型三件來自 A、訓練說明
+    來自 B（B 訓練過這個使用者家族、A 沒有），閘門就照 B 的涵蓋放行。訓練說明記著它是哪一份模型的（manifest 檔的 SHA-256），
+    跟旁邊那一份 manifest 對不上就拒收；對得上照收。"""
+    materials = _materials(_optimizable())
+    surrogate = tmp_path / MODEL_FILE
+    manifest_path(surrogate).write_bytes(b"model A manifest")
+    training = trained_on(surrogate, materials)
+    document = json.loads(training.read_text(encoding="utf-8"))
+    for model, refused in ((b"model A manifest", False), (b"model B manifest", True)):
+        document["model_manifest_sha256"] = hashlib.sha256(model).hexdigest()
+        training.write_text(json.dumps(document), encoding="utf-8")
+        if not refused:
+            check_covers(training, materials)
+            continue
+        with pytest.raises(SurrogateNotTrainedOn, match="訓練說明不是這一份替身的"):
+            check_covers(training, materials)

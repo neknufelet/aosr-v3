@@ -88,7 +88,7 @@ def _same_as_original(original: ComparisonWalls | OriginalProblem | None, scheme
     else:
         width, height = wall_size_m(room, wall)
         box, key = ((0.0, width), (0.0, height)), "whole_wall"
-    return different_from_original(original, room, wall, key, box, material).state == "original"
+    return different_from_original(original, room, wall, key, box, material, scheme.scene.plan).state == "original"
 
 
 def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> tuple[list[str] | None, list[str]]:
