@@ -52,6 +52,15 @@ def rectangle_document() -> dict[str, object]:
     return reference_document() | {"scene": rectangle_scene()}
 
 
+def recut_ceiling() -> dict[str, object]:
+    """同 :func:`rectangle_document`，但天花板同名的兩區 r1_c0、r1_c1 對調位置（別處重切過）：方案檔與分區位置都跟原本的不同。"""
+    document = rectangle_document()
+    zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])["ceiling"]
+    first, second = (next(zone for zone in zones if zone["id"] == key) for key in ("r1_c0", "r1_c1"))
+    first["u_m"], second["u_m"] = second["u_m"], first["u_m"]
+    return document
+
+
 def invalid_scene(case: str) -> tuple[dict[str, object], str, str]:
     scene = zone_scene(mixed=True)
     zones = cast(dict[str, list[dict[str, object]]], scene[NEW])

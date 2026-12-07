@@ -181,3 +181,26 @@ def test_deleting_the_last_scheme_drops_its_zone_page_edits(tmp_path: Path, brow
         assert not page.locator("#leave-edits").is_visible()
         page.wait_for_function(f"openedId === '{fresh}' && {READY}")
         _assert_quiet(watched)
+
+
+def test_a_step_link_after_deleting_the_last_scheme_does_not_carry_its_name(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """逐塊審主線第五步 5a agy N7：開著唯一的一份，頂列「02」被按過一次但沒離頁（按著 Ctrl 點、或離頁確認按了取消：連結已經
+    改寫成帶 ?scheme=那一份），接著刪掉它、回到空畫面，再按「02」——不准帶著已經刪掉的那一份的名字走。
+    修前帶著走：取不到名字時不清掉上一次改寫進連結的那一格，而且輸入頁刪光之後仍記著刪掉那一份的代號。"""
+    _saved(tmp_path, _renamed(result, ROOM))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
+        link = page.locator(".app-steps a", has_text="喇叭和座位")
+        rewritten = link.evaluate("""link => { link.addEventListener('click', event => event.preventDefault(), {once: true});
+            link.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, ctrlKey: true}));
+            return link.getAttribute('href'); }""")
+        assert rewritten == f"/search-start?scheme={ROOM}"  # 前提：按過一次、連結已改寫，頁面沒離開
+        page.on("dialog", lambda dialog: dialog.accept())
+        _press_delete(page)
+        page.wait_for_function(f"document.body.dataset.inputStart === 'empty' && !deleting && {READY}")
+        assert not (tmp_path / "schemes" / f"{ROOM}.json").exists()
+        with page.expect_navigation():
+            link.evaluate("link => link.click()")
+        assert "scheme=" not in page.url, page.url
