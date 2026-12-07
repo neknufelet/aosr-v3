@@ -107,3 +107,23 @@ def test_a_broken_material_library_is_said_above_the_list(tmp_path: Path, browse
         in_step(page, "#elevation-wall-x0").click()
         expect(line).to_have_text(said)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_broken_places_file_does_not_stop_the_scheme_from_opening(tmp_path: Path, browser: Browser) -> None:
+    """分區位置檔壞了（協調方 12-04）：打開方案不卡、每一區的做法照讀，清單上方寫「位置檔壞了，存一次就會重建」；
+    打開不動那個壞檔。修前讀做法那一支回 400，畫面當成「每一區的做法讀不到」，這一頁改的做法存不回去。"""
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off", "zones": {"x0": {"whole_wall": {"mode": "keep_original"}}}})
+    places = tmp_path / "designs" / "places" / "room109.json"
+    places.parent.mkdir(parents=True)
+    places.write_text("{壞掉的", encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        said = cast(str, page.evaluate("zoneDesignNote"))
+        assert "位置檔壞了，存一次就會重建" in said, said
+        line = in_step(page, "#elevation-list-notes .notice")
+        expect(line).to_have_count(1)
+        expect(line).to_have_text(said)
+        assert page.evaluate("zoneDesign.zones.x0.whole_wall.mode") == "keep_original"
+        assert places.read_text(encoding="utf-8") == "{壞掉的"
+        assert watched.page_errors == []

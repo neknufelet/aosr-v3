@@ -5,10 +5,11 @@
 （``settings`` 同 PUT /api/designs 的本文，``version`` 同那一支的 If-Match，null 不核）。同一把鎖裡先核完方案（版本、撞名、凍結）
 再核做法（:func:`~aosr.gui.zone_design.design_refusal`），都過了才寫；一邊被拒兩邊都不寫，回的碼與字句跟單獨存那一支一樣。
 寫的時候方案、做法、分區位置先各寫成暫存檔，都寫好了才依序換上；換到一半失敗，已換上的照原本的位元組還原。
+換第一份之前先把原本的位元組寫成「換到一半」紀錄（``zone_design.begin_swaps``）：行程在換到一半時停掉，重開網頁時照它放回去
+（第五步 5a M2、5b 5-10：修前原本的只在記憶體裡，重開讀到新方案配舊做法）。
 修前網頁先存方案、回來才存做法，中間被別頁刪掉（封存），包裡就是新方案配舊做法。沒帶這一格照舊只存方案。"""
 from __future__ import annotations
 
-import errno
 import functools
 import json
 import logging
@@ -24,15 +25,14 @@ from starlette.responses import JSONResponse, Response
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.zone_design import (
-    DesignSettings, design_files, design_refusal, design_relative, design_saved, mismatches, read_design,
+    DesignSettings, begin_swaps, design_files, design_refusal, design_relative, design_saved, mismatches,
+    places_or_broken, plain_reason, read_design, set_aside_broken_places, unfinished_words,
 )
 from aosr.physics.report_plan import CornerName
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
 _LOG = logging.getLogger(__name__)
-# 換檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。
-_PLAIN_REASONS = {errno.ENOSPC: "磁碟滿了", errno.EACCES: "沒有寫入權限", errno.EPERM: "沒有寫入權限"}
 
 
 class DesignPart(BaseModel):
@@ -134,6 +134,10 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
     if design is not None and auto_picked_corners is not None and design.settings.picked_corners is None:
         design = design.model_copy(update={"settings": design.settings.model_copy(update={"picked_corners": auto_picked_corners})})
     with lock:
+        # 上一次存到一半還沒放回原本的（或紀錄讀不懂）：先擋住，免得再存一次蓋掉還沒處理的紀錄（審查 #1468 第 2 條、第四輪第 3 條）。
+        words = unfinished_words(path.parent.parent, path.stem)
+        if words is not None:
+            return _refused(words)
         # 只准新建時內容一樣也算撞名：兩個分頁同時存成 A-2，後到的換下一個名字（審查 #1443）。
         unchanged = not save_as and same_saved_scheme(path, scheme)
         if unchanged and design is None and auto_picked_corners is None:
@@ -153,7 +157,12 @@ def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], s
             if unchanged:
                 return _saved(path, "方案沒有變動")
             return _write_scheme(path, scheme, save_as, in_use)
-        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use)
+        # 網頁存檔走的是這一條：分區位置檔壞了（讀不出來）也走單獨存做法那一支（同一支，不是抄一份）——改名留著、回同一句白話，
+        # 位置檔照這次存的方案重建。修前這一條路直接換掉壞檔，沒有留下備份（審查 #1468 第 4 條）。
+        # 改名留著挪到寫完「換到一半」紀錄之後（第四輪第 4 條）：紀錄記到壞檔原本的位元組，後面換檔失敗才放得回去。
+        _places, broken = places_or_broken(path.parent.parent, path.stem)
+        after_journal = (lambda: set_aside_broken_places(path.parent.parent, path.stem)) if broken else None
+        return _write_together(path, scheme, save_as, unchanged, design.settings, in_use, after_journal)
 
 
 def _scheme_refusal(path: Path, save_as: bool, wanted: str | None, busy: Callable[[], str | None]) -> JSONResponse | None:
@@ -193,14 +202,28 @@ def _write_scheme(path: Path, scheme: Scheme, save_as: bool, in_use: Callable[[s
 
 
 def _write_staged(data_dir: Path, path: Path, files: list[tuple[Path, str]], save_as: bool,
-                  in_use: Callable[[str], str | None]) -> JSONResponse | None:
-    """先全寫暫存檔再依序換上；撞名回 409，中途失敗照原本位元組還原。成功回 None。"""
+                  in_use: Callable[[str], str | None],
+                  after_journal: Callable[[], str] | None = None) -> tuple[JSONResponse | None, str | None]:
+    """先全寫暫存檔再依序換上；撞名回 409，中途失敗照原本位元組還原（放不回原本的就把「換到一半」紀錄留著）。
+    換第一份之前先寫「換到一半」紀錄（zone_design.begin_swaps）：這一包所有寫入路都走這一支，紀錄還在就拒絕、不繞過。
+    成功回 (None, 重建壞位置檔要給網頁的那句白話)；撞名回 (409 那一份, None)。"""
     staged: list[tuple[Path, Path]] = []
     try:
         for target, text in files:
             target.parent.mkdir(parents=True, exist_ok=True)
             staged.append((target, _stage(target, text)))
-        before = {target: target.read_bytes() if target.exists() else None for target, _temporary in staged}
+        try:
+            journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
+        except OSError as exc:
+            # 「換到一半」紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
+            error, _stuck = _put_back(data_dir, [], {}, exc)
+            raise error from exc
+        # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：後面換檔失敗時照紀錄放得回去。
+        try:
+            rebuilt = after_journal() if after_journal is not None else None
+        except OSError:
+            journal.unlink(missing_ok=True)  # 還沒換上任何一份
+            raise
         done: list[Path] = []
         for target, temporary in staged:
             create_only = save_as and target == path
@@ -209,37 +232,49 @@ def _write_staged(data_dir: Path, path: Path, files: list[tuple[Path, str]], sav
             except OSError as exc:
                 # 只准新建撞名（方案永遠第一個換，這時還沒換上任何一份）：跟只存方案一樣 409。
                 if create_only and isinstance(exc, FileExistsError):
-                    return _refused(name_taken(path.stem, in_use(path.stem)))
-                raise _put_back(data_dir, done, before, exc) from exc
+                    journal.unlink(missing_ok=True)
+                    return _refused(name_taken(path.stem, in_use(path.stem))), None
+                # 同一個行程裡接得住的失敗當場放回去（或照實講放不回去的），之後才拿掉紀錄：紀錄只給行程停掉的時候用。
+                error, stuck = _put_back(data_dir, done, before, exc)
+                # 全部放回去了才拿掉紀錄；有放不回原本的就把紀錄留著，重開網頁時再照它放回去（審查 #1468 第 1 條）。
+                if not stuck:
+                    journal.unlink(missing_ok=True)
+                raise error from exc
             done.append(target)
+        journal.unlink(missing_ok=True)
     finally:
         for _target, temporary in staged:
             temporary.unlink(missing_ok=True)
-    return None
+    return None, rebuilt
 
 
 def _write_with_auto_design(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
                             in_use: Callable[[str], str | None]) -> Response:
-    """請求沒帶設計設定但伺服器自動補了斜牆：跟方案同一輪原子寫入只帶明確 picked_corners 的設計設定。"""
+    """請求沒帶設計設定但伺服器自動補了斜牆：跟方案同一輪原子寫入只帶明確 picked_corners 的設計設定。
+
+    走的是同一支 _write_staged（同一個「換到一半」紀錄、同一套放回去的規矩），不是另外一條繞過紀錄的寫入路。"""
     data_dir = path.parent.parent
     files = [*([] if unchanged else [(path, scheme.model_dump_json())]), *_auto_design_entries(data_dir, settings, scheme)]
-    refused = _write_staged(data_dir, path, files, save_as, in_use)
+    refused, _rebuilt = _write_staged(data_dir, path, files, save_as, in_use)
     if refused is not None:
         return refused
     return _saved(path, "方案沒有變動" if unchanged else "方案已儲存")
 
 
 def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, settings: DesignSettings,
-                    in_use: Callable[[str], str | None]) -> Response:
+                    in_use: Callable[[str], str | None],
+                    after_journal: Callable[[], str] | None = None) -> Response:
     """方案（內容沒變就不重寫）、做法、分區位置先各寫成暫存檔，都寫好了才照這個順序換上。
     換到一半失敗：已換上的照原本的位元組放回去（原本沒有的拿掉），回一句白話；放回去也失敗就照實講哪幾檔沒放回去。"""
     data_dir = path.parent.parent
     files = [*([] if unchanged else [(path, scheme.model_dump_json())]), *design_files(data_dir, settings, scheme)]
-    refused = _write_staged(data_dir, path, files, save_as, in_use)
+    refused, rebuilt = _write_staged(data_dir, path, files, save_as, in_use, after_journal)
     if refused is not None:
         return refused
     return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動" if unchanged else "方案已儲存",
-                         "version": file_version(path), DESIGN_FIELD: design_saved(data_dir, path.stem, settings, scheme)})
+                         "version": file_version(path),
+                         DESIGN_FIELD: design_saved(data_dir, path.stem, settings, scheme)
+                         | ({"notice": rebuilt} if rebuilt else {})})
 
 
 def _stage(target: Path, text: str) -> Path:
@@ -263,10 +298,12 @@ def _swap(temporary: Path, target: Path, create_only: bool) -> None:
         temporary.replace(target)
 
 
-def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None], cause: OSError) -> OSError:
-    """把已經換上的幾份照原本的位元組放回去（原本沒有的拿掉），回要丟給網頁的那一句。"""
+def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None],
+               cause: OSError) -> tuple[OSError, list[str]]:
+    """把已經換上的幾份照原本的位元組放回去（原本沒有的拿掉），回要丟給網頁的那一句與放不回原本的那幾份。"""
     stuck: list[str] = []
-    for target in reversed(done):
+    # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要放回原位（第四輪第 4 條）。
+    for target in reversed(list(before)):
         try:
             old = before[target]
             if old is None:
@@ -277,11 +314,11 @@ def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None]
             stuck.append(target.relative_to(data_dir).as_posix())
     # 原始錯誤（錯誤代碼、伺服器上的路徑）只進伺服器日誌給助理查；回給網頁的那一句換成白話原因。
     _LOG.warning("方案與每一區的做法換檔失敗：%s；已換上 %d 份，放不回原本的：%s", cause, len(done), "、".join(stuck) or "沒有")
-    reason = _PLAIN_REASONS.get(cause.errno, "寫檔失敗") if cause.errno is not None else "寫檔失敗"
+    reason = plain_reason(cause)
     if stuck:
         return OSError(f"方案與每一區的做法存到一半失敗（{reason}），{'、'.join(stuck)} 放不回原本的："
-                       "這幾檔可能是新方案配舊做法，請助理檢查")
-    return OSError(f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的")
+                       "這幾檔可能是新方案配舊做法，請助理檢查"), stuck
+    return OSError(f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的"), stuck
 
 
 def _replace_bytes(target: Path, raw: bytes) -> None:

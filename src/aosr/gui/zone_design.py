@@ -33,12 +33,16 @@
 """
 from __future__ import annotations
 
+import base64
+import errno
 import json
+import logging
 import os
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -56,6 +60,10 @@ from aosr.physics.report_plan import CornerName
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
+_LOG = logging.getLogger(__name__)
+# 存檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。
+# 一起存（scheme_store）與單獨存做法共用這一套。
+_PLAIN_REASONS = {errno.ENOSPC: "磁碟滿了", errno.EACCES: "沒有寫入權限", errno.EPERM: "沒有寫入權限"}
 WHOLE_WALL_KEY = "whole_wall"
 WallName = Literal["floor", "ceiling", "x0", "xL", "y0", "yL"]
 Depth = Annotated[float, Field(gt=0.0, allow_inf_nan=False)]
@@ -185,12 +193,53 @@ def read_places(data_dir: Path, scheme_id: str) -> Places | None:
 
 
 def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None) -> list[tuple[str, str]]:
-    """設計設定寫了做法、而且存的時候位置跟方案現在不同的那幾區（牆、區代號）：重新切過區，做法不套到現在這一區。"""
+    """設計設定寫了做法、而且存的時候位置跟方案現在不同的那幾區（牆、區代號）：重新切過區，做法不套到現在這一區。
+
+    整面一區（保留字 ``whole_wall``）在位置紀錄裡沒有位置：存的時候是整面、現在是一塊代號剛好也叫 whole_wall 的矩形（或反過來），
+    也算移過（第五步 5b 5-13：修前兩邊都要有位置才比，整面的做法照名字套到那一小塊）。存的時候整面跟矩形一樣都核過對得上方案，
+    所以紀錄裡沒有 whole_wall 那一格就是當時是整面。"""
     if places is None:
         return []
     now = zone_places(scheme)
-    return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones
-            if zone_id in places.get(wall, {}) and zone_id in now.get(wall, {}) and places[wall][zone_id] != now[wall][zone_id]]
+
+    def moved(wall: str, zone_id: str) -> bool:
+        then, current = places.get(wall, {}).get(zone_id), now.get(wall, {}).get(zone_id)
+        if zone_id == WHOLE_WALL_KEY:
+            return then != current
+        return then is not None and current is not None and then != current
+
+    return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones if moved(wall, zone_id)]
+
+
+# 讀做法時分區位置檔壞了，回給網頁的那一句（網頁照「設計設定有幾條對不上」那一行一樣寫在清單上方）。
+PLACES_BROKEN_WORDS = "位置檔壞了，存一次就會重建"
+
+
+def places_or_broken(data_dir: Path, scheme_id: str) -> tuple[Places | None, bool]:
+    """讀做法、存做法前都用這一支：分區位置檔壞了（讀不出來）就當成沒有位置紀錄照讀、回 True，不回 400 把人卡住（協調方 12-04）。
+    不動檔：壞檔的備份與重建留給存檔（:func:`set_aside_broken_places`，寫完「換到一半」紀錄之後才叫）。"""
+    try:
+        return read_places(data_dir, scheme_id), False
+    except ValueError as exc:
+        _LOG.warning("讀分區位置檔時%s；當成沒有位置紀錄", exc)
+        return None, True
+
+
+def set_aside_broken_places(data_dir: Path, scheme_id: str) -> str:
+    """壞掉的分區位置檔在同一個資料夾改名留著（後綴 .broken-<時間>），回一句白話。
+
+    呼叫的人要在寫完「換到一半」紀錄之後才叫：紀錄記到壞檔原本的位元組，後面換檔失敗才放得回去（第四輪第 4 條：修前改名在寫紀錄之前，
+    失敗時位置檔已經被移走，回的卻是「兩份都還是原本的」，位置檔不見後「移過的區」那道檢查也會跳過）。
+    改名自己失敗時回白話原因，不帶伺服器上的路徑。"""
+    path = data_dir / places_relative(scheme_id)
+    backup = path.with_name(f"{path.name}.broken-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
+    try:
+        path.replace(backup)
+    except OSError as exc:
+        _LOG.warning("分區位置檔 %s 改名留著失敗：%s", path, exc)
+        raise OSError(f"壞掉的分區位置檔沒辦法改名留著（{plain_reason(exc)}），這一次沒有存") from exc
+    _LOG.warning("分區位置檔 %s 讀不出來，改名留著（%s），照現在的方案重建", path, backup.name)
+    return f"分區位置檔壞了，已經照現在的方案重建；壞掉的那份另存成 {backup.relative_to(data_dir).as_posix()}"
 
 
 def moved_text(wall: str, zone_id: str) -> str:
@@ -282,17 +331,215 @@ def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     return files
 
 
-def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> None:
+def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True,
+                 after_journal: Callable[[], str] | None = None) -> str | None:
     """先核對方案再整份換上；對不上就丟 ValueError、不寫。
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
-    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。位置那一步失敗只會讓兩份對不上、開跑被擋，不會放行。"""
-    design, *places = design_files(data_dir, settings, scheme, stamp=stamp)
-    design[0].parent.mkdir(parents=True, exist_ok=True)
-    _replace(*design)
-    for target, text in places:
+    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。
+    兩份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄（:func:`begin_swaps`）；位置那一步失敗，
+    已換上的做法放回原本的、丟一句白話（修前留著新做法配舊位置，讀的人把新做法當成移過的區拿掉）；行程在中間停掉的，重開網頁時放回。"""
+    files = design_files(data_dir, settings, scheme, stamp=stamp)
+    for target, _text in files:
         target.parent.mkdir(parents=True, exist_ok=True)
-        _replace(target, text)
+    try:
+        journal, before = begin_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
+    except OSError as exc:
+        # 紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
+        _LOG.warning("每一區的做法換檔前寫「換到一半」紀錄失敗：%s", exc)
+        raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
+    # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：紀錄已經記到它原本的位元組，後面失敗才放得回去。
+    try:
+        notice = after_journal() if after_journal is not None else None
+    except OSError:
+        journal.unlink(missing_ok=True)  # 還沒換上任何一份：紀錄只給行程停掉的時候用
+        raise
+    done: list[Path] = []
+    try:
+        for target, text in files:
+            _replace(target, text)
+            done.append(target)
+    except OSError as exc:
+        # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要照紀錄放回原位（第四輪第 4 條）。
+        stuck = put_back(data_dir, before, before)
+        # 全部放回去了才拿掉紀錄（同一個行程裡已經放回去，紀錄只給行程停掉的時候用）；有放不回原本的就把紀錄留著：
+        # 清出空間之後重開網頁，:func:`restore_unfinished_swaps` 還能照它把每一份放回去（審查 #1468 第 1 條：修前照樣刪掉，
+        # 之後再也恢復不了一致）。
+        if not stuck:
+            journal.unlink(missing_ok=True)
+        _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
+        if stuck:
+            raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
+        raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
+    journal.unlink(missing_ok=True)
+    return notice
+
+
+def plain_reason(exc: OSError) -> str:
+    """存檔失敗講給人聽的原因（磁碟滿了、沒有寫入權限，其餘「寫檔失敗」）。"""
+    return _PLAIN_REASONS.get(exc.errno, "寫檔失敗") if exc.errno is not None else "寫檔失敗"
+
+
+# 一起換上的幾份檔「換到一半」紀錄放這裡，一份方案一份：不跟 schemes、designs 最上層的 *.json 放一起（那裡的會被當成方案或做法）。
+SAVING_DIR = Path("designs") / "saving"
+
+
+class UnfinishedSwapRefused(ValueError):
+    """這一份方案還留著「換到一半」紀錄（還沒放回原本的）：不准再寫，紀錄檔不准被蓋掉。
+
+    訊息是給人看的白話（沿用 :data:`UNFINISHED_WORDS`）。呼叫端（``gradient_jobs``、``gradient_follow``）都把 ValueError
+    轉成 400 加這一句，不會變成 500 或英文。"""
+
+
+def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Path, dict[Path, bytes | None]]:
+    """幾份檔要當同一件事換上（方案＋做法＋分區位置，或做法＋分區位置）：換第一份之前先把每一份原本的位元組（原本沒有記 null）
+    寫成紀錄（整份換上，不會只寫一半）。換完呼叫的人自己拿掉紀錄；行程在中間停掉就留著，重開網頁時 :func:`restore_unfinished_swaps`
+    照它放回去（第五步 5a M2：原本的只在記憶體裡，行程一停就沒了，重開讀到新方案配舊做法）。回紀錄的位置與原本的位元組。
+
+    這一隻是咽喉點：這一份方案的紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。修前 ``gradient_jobs.set_baseline``、
+    ``gradient_follow.adopt`` 這兩條寫入路不看紀錄、直接呼叫 ``write_design``，用同一個檔名把留著的紀錄蓋成現在混版的位元組，
+    寫成功再刪掉：原本的位元組沒了、封鎖自動解除、混版變成永久（新乙複查高）。判法用 :func:`unfinished_swaps`，不另寫一套。"""
+    words = unfinished_words(data_dir, scheme_id)
+    if words is not None:
+        raise UnfinishedSwapRefused(words)
+    before = {target: target.read_bytes() if target.exists() else None for target in targets}
+    journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    record = {target.relative_to(data_dir).as_posix(): None if raw is None else base64.b64encode(raw).decode("ascii")
+              for target, raw in before.items()}
+    _put_bytes(journal, json.dumps(record).encode("utf-8"))
+    return journal, before
+
+
+def put_back(data_dir: Path, targets: Iterable[Path], before: Mapping[Path, bytes | None]) -> list[str]:
+    """這幾份照原本的位元組放回去（原本沒有的拿掉）；回放不回去的那幾份（資料夾底下的相對路徑）。"""
+    stuck: list[str] = []
+    for target in targets:
+        try:
+            old = before[target]
+            if old is None:
+                target.unlink(missing_ok=True)
+            else:
+                _put_bytes(target, old)
+        except OSError:
+            stuck.append(target.relative_to(data_dir).as_posix())
+    return stuck
+
+
+def restore_unfinished_swaps(data_dir: Path) -> None:
+    """重開網頁時（建路由那一刻、還沒收任何請求，見 :func:`design_routes`）：上一次一起換上幾份檔換到一半行程就停了，
+    照紀錄把每一份放回原本的位元組，都放回去了才拿掉紀錄。讀不懂或放不回去的紀錄留著、寫進日誌（下次重開再試）。
+
+    開站處理紀錄時任何錯都只記日誌、紀錄留著、繼續下一份：網頁不准因為紀錄檔起不來（一個一個補例外種類補不完，
+    例如紀錄指到的檔是循環的符號連結時 resolve 會丟 RuntimeError）。寬接只限開站這一支；請求時的那幾支
+    （:func:`unfinished_words` 等）照舊用具體的例外。"""
+    folder = data_dir / SAVING_DIR
+    try:
+        journals = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    except Exception as exc:
+        # 查資料夾本身出任何錯（進不去、I/O 錯）：沒有放回任何一份，寫日誌、網頁照常起來。
+        _LOG.warning("還原紀錄的資料夾 %s 讀不到，沒有放回任何一份：%s", SAVING_DIR.as_posix(), exc)
+        return
+    for journal in journals:
+        try:
+            _restore_one(data_dir, journal)
+        except Exception:
+            # 這一份處理時出了沒預期到的錯：寫日誌、紀錄留著、那份方案照舊鎖住，繼續下一份（開站不准因紀錄檔起不來）。
+            _LOG.exception("方案 %s 上一次存到一半的紀錄處理時出錯，沒有放回、紀錄留著：這一份先鎖住", journal.stem)
+
+
+def _restore_one(data_dir: Path, journal: Path) -> None:
+    """開站時處理一份「換到一半」紀錄：讀、照紀錄放回、都放回去了才刪紀錄；具體的幾種錯各自照自己的說法寫日誌。"""
+    try:
+        before = _read_journal(data_dir, journal)
+    except FileNotFoundError:
+        return  # 紀錄剛被正常存檔刪掉：當成沒有這一份
+    # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
+    # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
+    except (ValueError, TypeError, AttributeError, OSError) as exc:
+        _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
+        return
+    stuck = put_back(data_dir, before, before)
+    if stuck:
+        _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
+        return
+    try:
+        journal.unlink(missing_ok=True)
+    except OSError as exc:
+        # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
+        # 繼續下一份，網頁照常起來。
+        _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
+                     journal.stem, journal.name, exc)
+        return
+    _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
+
+
+# 還留著「換到一半」紀錄的方案：重開時放不回原本的（磁碟滿、沒有寫入權限），或同一個行程裡放不回來的。這一份先不讀也不寫——
+# 讀到的可能是新方案配舊做法（兩次讀到的方案版本一樣，版本核對也抓不到），再存一次還會蓋掉還沒處理的紀錄（審查 #1468 第 2 條）。
+UNFINISHED_WORDS = "上一次存到一半，還沒放回原本的；這一份先不讀也不寫，請助理清出磁碟空間或修好寫入權限後重開網頁"
+
+
+def unfinished_swaps(data_dir: Path) -> set[str]:
+    """還留著「換到一半」紀錄的方案代號（紀錄檔名就是方案代號）；都放回去了紀錄就拿掉，回空集合。"""
+    folder = data_dir / SAVING_DIR
+    return {journal.stem for journal in folder.glob("*.json")} if folder.is_dir() else set()
+
+
+def _read_journal(data_dir: Path, journal: Path) -> dict[Path, bytes | None]:
+    """一份「換到一半」紀錄讀成 {目標檔: 原本的位元組}；讀不懂（壞 JSON、欄位不對、路徑跑出資料夾）就丟錯。
+
+    讀不讀得懂只有這一支判：:func:`restore_unfinished_swaps` 跟 :func:`unfinished_words` 共用，不另寫一套。"""
+    loaded = json.loads(journal.read_text(encoding="utf-8"))
+    return {_inside(data_dir, str(key)): None if raw is None else base64.b64decode(str(raw), validate=True)
+            for key, raw in loaded.items()}
+
+
+def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
+    """這一份方案還留著「換到一半」紀錄時，回要給人看的那一句白話；沒有紀錄回 None。
+
+    紀錄讀不懂（壞 JSON、欄位不對）時另給一句：清磁碟空間或修寫入權限都沒用，要看的是那個檔（新乙第四輪第 3 條）。
+    讀不讀得懂的判法跟 :func:`restore_unfinished_swaps` 同一支（:func:`_read_journal`）。"""
+    try:
+        if scheme_id not in unfinished_swaps(data_dir):
+            return None
+    except OSError as exc:
+        # 讀不到紀錄資料夾時不准當成沒有紀錄放行：所有方案都先鎖住，回一句白話點名那個資料夾（審查第 5 輪第 2 條）。
+        _LOG.warning("還原紀錄的資料夾 %s 讀不到：%s；無法確認方案 %s 是不是存到一半，先鎖住", SAVING_DIR.as_posix(), exc, scheme_id)
+        return (f"還原紀錄的資料夾 {SAVING_DIR.as_posix()} 讀不到，無法確認方案「{scheme_id}」是不是存到一半；"
+                "這一份先不讀也不寫，請助理檢查那個資料夾")
+    journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
+    try:
+        _read_journal(data_dir, journal)
+    except FileNotFoundError:
+        return None  # 查到有紀錄、要讀時剛好被正常存檔刪掉：當成沒有紀錄（審查第 5 輪第 3 條）
+    except (ValueError, TypeError, AttributeError, OSError):  # 讀不到也回「讀不懂」那一句、點名紀錄檔
+        return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
+                f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
+    return f"方案「{scheme_id}」{UNFINISHED_WORDS}"
+
+
+def unfinished_refusal(data_dir: Path, scheme_id: str) -> JSONResponse | None:
+    """這一份方案還留著「換到一半」紀錄（或紀錄讀不懂）時回 409 加那一句白話；沒有紀錄回 None。"""
+    words = unfinished_words(data_dir, scheme_id)
+    return None if words is None else _error(words, 409)
+
+
+def _inside(data_dir: Path, relative: str) -> Path:
+    target = data_dir / relative
+    if not target.resolve().is_relative_to(data_dir.resolve()):
+        raise ValueError(f"紀錄裡的 {relative} 不在資料夾底下")
+    return target
+
+
+def _put_bytes(path: Path, raw: bytes) -> None:
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _replace(path: Path, text: str) -> None:
@@ -403,25 +650,45 @@ class DesignHandlers:
             body: object = await request.json() if request.method == "PUT" else None
             with self.lock:
                 scheme = self._scheme(name)
+                # 上一次存到一半還沒放回原本的（或紀錄讀不懂）：讀、寫都先擋住（審查 #1468 第 2 條、第四輪第 3 條）。
+                refused = unfinished_refusal(self.data_dir, name)
+                if refused is not None:
+                    return refused
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
                     # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。
-                    moved = moved_zones(settings, scheme, read_places(self.data_dir, name)) if settings is not None else []
+                    places, broken = places_or_broken(self.data_dir, name)
+                    moved = moved_zones(settings, scheme, places) if settings is not None else []
                     kept = without_zones(settings, moved) if settings is not None else None
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
+                    # scheme_version：讀這一份做法時方案是哪一版（同一把鎖裡，存方案進不來）。網頁打開方案是先讀方案、再另外讀做法，
+                    # 中間別的分頁存了就拼成兩版；拿這一格跟先讀到的方案版本比，不同就整組重讀（第五步 5b 5-11，app.js 的 openScheme）。
                     return JSONResponse({
                         "design": shown.model_dump(mode="json"), "version": file_version(self.data_dir / design_relative(name)),
+                        "scheme_version": file_version(self.data_dir / "schemes" / f"{name}.json"),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
-                        if settings is not None else []})
+                        if settings is not None else [], **({"notice": PLACES_BROKEN_WORDS} if broken else {})})
                 settings = DesignSettings.model_validate(body)
+                # 單獨存做法也要核「打開這一份做法時方案是哪一版」（GET 回的 ``scheme_version``，存回來放 ``Scheme-Version`` 這格標頭；
+                # 沒帶不核，跟 If-Match 一樣）：別的分頁把同名的區重切、連同內容不變的做法一起存過，做法位元組與做法版本都沒變，
+                # 位置紀錄卻換成新切法的，moved_zones 查不出來；這一頁的做法是對舊切法講的，要擋下（審查 #1468 第 3 條）。
+                if stale(self.data_dir / "schemes" / f"{name}.json", request.headers.get("scheme-version")):
+                    return _error(f"方案「{name}」{STALE_WORDS}", 409)
                 refused = design_refusal(self.data_dir, name, settings, request.headers.get("if-match"), scheme,
                                          lambda: self.in_use(name))
                 if refused is not None:
                     return refused
-                write_design(self.data_dir, settings, scheme)
-                return JSONResponse(design_saved(self.data_dir, name, settings, scheme))
+                # 單獨存做法時位置照伺服器現在的方案蓋章：送來的做法寫到的區，位置紀錄跟現在的方案不同，就是別的分頁存方案時
+                # 重切過、這一頁的做法是對舊切法講的。照蓋會把「移過」洗掉、舊做法套到新位置（第五步 5b 5-11、第二步 g1 2-03），
+                # 照「別處改過」擋下。網頁讀做法時已經拿掉移過的區（見上面 GET），照它拿到的存回來不會被擋。
+                places, broken = places_or_broken(self.data_dir, name)  # 壞檔先不動：改名留著挪到寫紀錄之後
+                if moved_zones(settings, scheme, places):
+                    return _error(f"方案「{name}」的切區{STALE_WORDS}", 409)
+                rebuilt = write_design(self.data_dir, settings, scheme,
+                                       after_journal=(lambda: set_aside_broken_places(self.data_dir, name)) if broken else None)
+                return JSONResponse(design_saved(self.data_dir, name, settings, scheme) | ({"notice": rebuilt} if rebuilt else {}))
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:
@@ -432,5 +699,8 @@ class DesignHandlers:
 
 def design_routes(data_dir: Path, lock: AbstractContextManager[object],
                   in_use: Callable[[str], str | None] = lambda _name: None) -> list[Route]:
+    # 網頁開起來那一刻（create_app 建路由、還沒收任何請求）：上一次存到一半行程就停掉的，先照紀錄放回原本的，
+    # 第一個讀方案或做法的人才不會讀到新方案配舊做法（第五步 5a M2、5b 5-10）。
+    restore_unfinished_swaps(data_dir)
     handlers = DesignHandlers(data_dir, lock, in_use)
     return [Route("/api/designs/{name}", handlers.item, methods=["GET", "PUT"])]

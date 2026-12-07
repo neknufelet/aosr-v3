@@ -21,11 +21,12 @@ from typing import cast
 import pytest
 from starlette.testclient import TestClient
 
-from aosr.gui import scheme_store
+from aosr.gui import scheme_store, zone_design
 from aosr.gui.app import GuiHandlers, GuiSettings, create_app
 from aosr.gui.file_version import STALE_WORDS
+from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.reporting.scheme import Scheme
-from tests.engine._surface_zone_cases import zone_document
+from tests.engine._surface_zone_cases import recut_ceiling, rectangle_document, zone_document
 
 NAME = "together"
 OTHER = "together-other"
@@ -360,3 +361,338 @@ def test_save_as_onto_a_taken_name_writes_no_design(tmp_path: Path, monkeypatch:
         assert _bytes(tmp_path, "designs", late) is None and not (tmp_path / "designs" / "places" / f"{late}.json").exists()
         leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
         assert leftovers == []
+
+
+def test_a_save_cut_off_between_files_reads_back_as_one_version_after_a_restart(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐塊審主線第五步 5a M2／5b 5-10（三份檔那一半）：同一次存檔要換方案、做法、分區位置三份，方案換好、做法還沒換上時
+    行程停掉（考卷讓第二次換上丟 SystemExit：跟真的停掉一樣，不走「換失敗就放回去」那一條）。重開網頁（照建網頁那一條路
+    再起一台）之後三份要是同一版：全是原本的，或全是這次存的。修前重開讀到新方案配舊做法、舊位置。
+    天花板兩區對調位置、房間深度上限改了：三份的內容都跟原本的不同，看得出哪一份換了。"""
+    path = tmp_path / "schemes" / f"{NAME}.json"
+    path.parent.mkdir(parents=True)
+    (tmp_path / "designs").mkdir()
+    old = Scheme.model_validate(rectangle_document() | {"scheme_id": NAME})
+    path.write_text(old.model_dump_json(), encoding="utf-8")
+    zones = {"ceiling": {"r1_c1": {"mode": "search"}}}
+    write_design(tmp_path, DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.11, "zones": zones}), old)
+    files = [path, tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    new = Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME})
+    settings = DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.23, "zones": zones})
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def stops_at_the_second(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == 2:
+            raise SystemExit("考卷：行程在換第二份的時候停掉")
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", stops_at_the_second)
+    with pytest.raises(SystemExit):
+        scheme_store.store_scheme(threading.Lock(), lambda _name: None, path, new, False, None,
+                                  scheme_store.DesignPart(settings=settings))
+    monkeypatch.setattr(scheme_store, "_swap", real_swap)
+    assert calls == files[:2]  # 前提：方案換上了，換做法那一下停掉
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        read = client.get(f"/api/designs/{NAME}")
+    changed = [file.read_bytes() != earlier for file, earlier in zip(files, before, strict=True)]
+    assert changed in ([False] * 3, [True] * 3), f"重開之後三份不是同一版（方案、做法、分區位置各換了沒）：{changed}"
+    assert read.status_code == 200 and read.json()["problems"] == [], read.text
+
+
+def test_a_save_whose_halfway_record_cannot_be_written_says_why_in_plain_words(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """「換到一半」紀錄（designs/saving/<方案>.json）自己寫不進去（考卷讓寫紀錄那一步丟「磁碟滿了」）：一起存與單獨存做法兩條路
+    都回白話一句，跟換檔失敗那一條同一套原因字句，不帶英文的系統錯誤、也不帶伺服器上的路徑；檔一份都沒動。
+    修前那一步的原始錯誤（[Errno 28] No space left on device 加紀錄檔的完整路徑）整句回給網頁。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = _bytes(tmp_path, "schemes")
+        real_put = zone_design._put_bytes
+
+        def full_disk(path: Path, raw: bytes) -> None:
+            if path.parent.name == "saving":
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+            real_put(path, raw)
+
+        monkeypatch.setattr(zone_design, "_put_bytes", full_disk)
+        together = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        alone = client.put(f"/api/designs/{NAME}", json=_design(0.23))
+        assert together.json() == {"error": "方案與每一區的做法沒存成（磁碟滿了），兩份都還是原本的"}, together.text
+        assert alone.json() == {"error": "每一區的做法沒存成（磁碟滿了），做法與分區位置都還是原本的"}, alone.text
+        for reply in (together, alone):
+            assert reply.status_code == 400
+            assert str(tmp_path) not in reply.text and os.strerror(errno.ENOSPC) not in reply.text
+        assert _bytes(tmp_path, "schemes") == scheme and _bytes(tmp_path, "designs") is None
+
+
+def test_a_together_save_that_cannot_put_a_file_back_keeps_the_halfway_record(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 1 條（跟方案一起存那一半）：方案與做法換好 → 分區位置那一檔因磁碟滿寫不進去 → 舊方案也寫不回去（同一個原因）。
+    這時「換到一半」紀錄要留著：清出空間重開網頁時才照它把三份放回原本的。修前放不回原本的也照樣刪掉紀錄，
+    之後再也沒有辦法恢復一致（方案與做法是新的、位置是舊的）。"""
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None)).status_code == 200
+        files = [tmp_path / "schemes" / f"{NAME}.json", tmp_path / "designs" / f"{NAME}.json",
+                 tmp_path / "designs" / "places" / f"{NAME}.json"]
+        before = [file.read_bytes() for file in files]
+        real_swap, real_bytes = scheme_store._swap, scheme_store._replace_bytes
+        full = errno.ENOSPC
+
+        def places_full(temporary: Path, target: Path, create_only: bool) -> None:
+            if target == files[2]:
+                raise OSError(full, os.strerror(full), str(target))
+            real_swap(temporary, target, create_only)
+
+        def scheme_full(target: Path, raw: bytes) -> None:
+            if target == files[0]:
+                raise OSError(full, os.strerror(full), str(target))
+            real_bytes(target, raw)
+
+        monkeypatch.setattr(scheme_store, "_swap", places_full)
+        monkeypatch.setattr(scheme_store, "_replace_bytes", scheme_full)
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.8, 0.31, None))
+        monkeypatch.setattr(scheme_store, "_swap", real_swap)
+        monkeypatch.setattr(scheme_store, "_replace_bytes", real_bytes)
+        assert failed.status_code == 400, failed.text
+        journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+        assert journal.is_file(), "放不回原本的時候「換到一半」紀錄被刪掉了：重開網頁也救不回一致"
+        zone_design.restore_unfinished_swaps(tmp_path)
+        assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
+        assert not journal.exists()
+
+
+def test_a_scheme_whose_unfinished_record_cannot_be_put_back_is_neither_read_nor_written(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 2 條：上一次存到一半（方案換好、做法還沒換上）行程就停了；重開網頁時因磁碟滿放不回原本的。
+    修前只寫日誌、照樣開放讀寫：網頁讀到新方案配舊做法（兩次讀到的方案版本一樣，版本核對也抓不到），
+    接著再存一次還會蓋掉還沒處理的紀錄。修後讀方案、讀做法、存方案、存做法都回 409 白話一句，檔與紀錄都不動；
+    清出空間重開之後照紀錄放回原本的、恢復正常。"""
+    path = tmp_path / "schemes" / f"{NAME}.json"
+    path.parent.mkdir(parents=True)
+    (tmp_path / "designs").mkdir()
+    old = Scheme.model_validate(rectangle_document() | {"scheme_id": NAME})
+    path.write_text(old.model_dump_json(), encoding="utf-8")
+    zones = {"ceiling": {"r1_c1": {"mode": "search"}}}
+    write_design(tmp_path, DesignSettings.model_validate({"scheme_id": NAME, "zones": zones}), old)
+    files = [path, tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    new = Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME})
+    settings = DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.23, "zones": zones})
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def stops_at_the_second(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == 2:
+            raise SystemExit("考卷：行程在換第二份的時候停掉")
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", stops_at_the_second)
+    with pytest.raises(SystemExit):
+        scheme_store.store_scheme(threading.Lock(), lambda _name: None, path, new, False, None,
+                                  scheme_store.DesignPart(settings=settings))
+    monkeypatch.setattr(scheme_store, "_swap", real_swap)
+    assert calls == files[:2]  # 前提：方案換上了，換做法那一下停掉
+    journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+    assert journal.is_file()
+    real_put = zone_design._put_bytes
+    full = errno.ENOSPC
+
+    def scheme_full(target: Path, raw: bytes) -> None:
+        if target == files[0]:
+            raise OSError(full, os.strerror(full), str(target))
+        real_put(target, raw)
+
+    monkeypatch.setattr(zone_design, "_put_bytes", scheme_full)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        mid = [file.read_bytes() for file in files]  # 重開時放不回原本的：方案那一份還是新的，做法與位置是舊的
+        replies = [client.get(f"/api/schemes/{NAME}"), client.get(f"/api/designs/{NAME}"),
+                   client.put(f"/api/schemes/{NAME}", json=_together(5.8, 0.31, None)),
+                   client.put(f"/api/designs/{NAME}", json=_design(0.31))]
+        for reply in replies:
+            # 還沒放回原本的：四條路都不准讀寫（修前讀的兩條回 200、存的兩條照存）。
+            assert reply.status_code == 409, f"上一次存到一半還沒放回原本的，卻照樣開放讀寫：{reply.text}"
+            assert set(reply.json()) == {"error"} and NAME in reply.json()["error"], reply.text
+            assert str(tmp_path) not in reply.text  # 白話一句，不帶伺服器上的路徑
+        assert journal.is_file() and [file.read_bytes() for file in files] == mid  # 被擋下的請求一份都沒寫
+    monkeypatch.setattr(zone_design, "_put_bytes", real_put)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        opened = client.get(f"/api/designs/{NAME}")
+    assert opened.status_code == 200 and opened.json()["problems"] == [], opened.text
+    assert [file.read_bytes() for file in files] == before and not journal.exists()
+
+
+def _record_as_a_folder(root: Path, name: str) -> Path:
+    """把 designs/saving/<名字>.json 建成一個資料夾：開站放回時讀它會丟 IsADirectoryError（讀不到，不是讀不懂）。"""
+    journal = root / "designs" / "saving" / f"{name}.json"
+    journal.mkdir(parents=True)
+    return journal
+
+
+def test_a_halfway_record_that_cannot_be_read_does_not_stop_the_site_from_starting(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站放回紀錄時讀不到（這裡是紀錄檔變成一個資料夾）會讓整個網頁起不來：修前開站那一下就丟 IsADirectoryError。
+    讀不到的紀錄照「讀不懂」那一套處理：寫日誌、跳過、紀錄留著，網頁照常起來、別的方案照常讀得到。"""
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{OTHER}.json").write_text(
+        Scheme.model_validate(_scheme(5.0, OTHER)).model_dump_json(), encoding="utf-8")
+    journal = _record_as_a_folder(tmp_path, NAME)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 IsADirectoryError
+        other = client.get(f"/api/schemes/{OTHER}")
+        assert other.status_code == 200, other.text
+        assert other.json()["scheme"]["scheme_id"] == OTHER
+    assert journal.is_dir(), "讀不到的紀錄要留著"
+
+
+def test_a_halfway_record_that_cannot_be_read_names_that_file(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀不到的紀錄（不是讀不懂）同樣要回「讀不懂」那一句、點名那個紀錄檔，那份方案照舊鎖住。
+    修前開站那一下就丟 IsADirectoryError（網頁起不來）。"""
+    journal = _record_as_a_folder(tmp_path, NAME)
+    with _client(tmp_path, monkeypatch) as client:
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        words = opened.json()["error"]
+        assert f"designs/saving/{NAME}.json" in words, words
+        assert "磁碟" not in words, words
+    assert journal.is_dir(), "讀不到的紀錄要留著"
+
+
+def test_an_unexpected_error_while_restoring_a_record_does_not_stop_the_site(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站處理紀錄時任何錯都不准讓網頁起不來：這裡讓讀那一份紀錄丟 RuntimeError（紀錄指到的檔是循環的符號連結就會這樣）。
+    修前開站那一下就丟出去。修後：寫日誌、紀錄留著、那份方案回 409，別的方案照常讀得到。"""
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{OTHER}.json").write_text(
+        Scheme.model_validate(_scheme(5.0, OTHER)).model_dump_json(), encoding="utf-8")
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({f"schemes/{NAME}.json": None}), encoding="utf-8")
+    real_read_journal = zone_design._read_journal
+    seen: list[Path] = []
+
+    def read_journal(data_dir: Path, path: Path) -> dict[Path, bytes | None]:
+        if path == journal and not seen:  # 只咬這一份紀錄、只咬開站那一次讀
+            seen.append(path)
+            raise RuntimeError("循環連結")
+        return real_read_journal(data_dir, path)
+
+    monkeypatch.setattr(zone_design, "_read_journal", read_journal)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 RuntimeError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        other = client.get(f"/api/schemes/{OTHER}")
+        assert other.status_code == 200, other.text
+    assert journal.is_file(), "出錯的那份紀錄要留著"
+
+
+def test_a_halfway_record_that_cannot_be_removed_after_restoring_does_not_stop_the_site(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """開站放回成功後刪紀錄那一下失敗（designs/saving 沒有寫入權限）會讓整個網頁起不來：修前開站就丟 PermissionError。
+    刪不掉就寫日誌、紀錄留著（那份方案照舊鎖住），網頁照常起來。"""
+    (tmp_path / "schemes").mkdir(parents=True)
+    scheme_path = tmp_path / "schemes" / f"{NAME}.json"
+    scheme_path.write_text(Scheme.model_validate(_scheme(5.0)).model_dump_json(), encoding="utf-8")
+    journal, _ = zone_design.begin_swaps(tmp_path, NAME, [scheme_path])  # 讀得懂、放得回的紀錄
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == journal:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 PermissionError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+    assert journal.is_file(), "刪不掉的紀錄要留著"
+
+
+def test_a_saving_folder_that_cannot_be_checked_does_not_stop_the_site_and_locks_schemes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """查紀錄資料夾本身出錯（designs/saving 進不去、I/O 錯）會讓整個網頁起不來：修前開站就丟 PermissionError。
+    網頁照常起來；讀不到資料夾時不准當成沒有紀錄放行——任一方案先鎖住，回一句白話點名那個資料夾。"""
+    saving = tmp_path / "designs" / "saving"
+    saving.mkdir(parents=True)
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path) -> bool:
+        if self == saving:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    with _client(tmp_path, monkeypatch) as client:  # 修前這一行就丟 PermissionError
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        assert "designs/saving" in opened.json()["error"], opened.text
+
+
+def test_a_halfway_record_removed_between_check_and_read_is_treated_as_none(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """查到有紀錄、要讀時剛好被正常存檔刪掉：當成沒有紀錄（回 None），不准誤報「紀錄讀不懂」叫人去檢查已不存在的檔。"""
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({f"schemes/{NAME}.json": None}), encoding="utf-8")
+    real_read_text = Path.read_text
+
+    def read_text(self: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if self == journal:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self))
+        return real_read_text(self, encoding, errors)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert zone_design.unfinished_words(tmp_path, NAME) is None
+
+
+def test_a_failed_swap_after_setting_aside_a_broken_places_file_says_what_happened(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """新乙第四輪第 4 條：壞位置檔的改名在寫紀錄之前，換檔失敗時位置檔已經被改名移走，回的卻是「兩份都還是原本的」；
+    位置檔不見後「移過的區」那道檢查也會跳過。修法 (a)：改名挪到寫紀錄之後，紀錄記到壞檔原本的位元組，失敗時放得回去。"""
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None)).status_code == 200
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        places.write_text("{壞掉的", encoding="utf-8")
+        _fail_swap(monkeypatch, 2, [OSError(errno.EIO, os.strerror(errno.EIO), str(places))])  # 換位置檔那一下失敗
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.31, None))
+        assert failed.status_code == 400, failed.text
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}, failed.text
+        assert places.read_text(encoding="utf-8") == "{壞掉的", "壞掉的位置檔沒有放回原位"
+
+
+def test_an_unreadable_halfway_record_says_to_check_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """新乙第四輪第 3 條：紀錄檔讀不懂（壞 JSON）時，這份方案被擋住的那一句要講清楚要看哪個檔。
+    修前一律說「請助理清出磁碟空間或修好寫入權限後重開網頁」：照做也沒用，只有那個檔要檢查。"""
+    journal = tmp_path / "designs" / "saving" / f"{NAME}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text("{壞掉的", encoding="utf-8")  # 開站時的自動放回讀不懂，紀錄留著
+    with _client(tmp_path, monkeypatch) as client:
+        opened = client.get(f"/api/schemes/{NAME}")
+        assert opened.status_code == 409, opened.text
+        words = opened.json()["error"]
+        assert f"designs/saving/{NAME}.json" in words, words
+        assert "磁碟" not in words, words
+        assert journal.read_text(encoding="utf-8") == "{壞掉的"  # 讀不懂的紀錄原封不動
+
+
+def test_a_broken_places_file_is_set_aside_and_rebuilt_by_the_page_save_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 4 條（伺服器這一半）：網頁存檔走的是 PUT /api/schemes（本文帶 zone_design）。分區位置檔壞掉（讀不出來）時，
+    這一條路要跟單獨存做法同一套：壞掉的那份先在同一個資料夾另存備份（後綴 .broken-<時間>）、回覆帶同一句白話，
+    位置檔照這次存的方案重建。修前壞檔直接被換掉、沒有留下備份，回覆也沒有那句白話。"""
+    with _client(tmp_path, monkeypatch) as client:
+        first = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        assert first.status_code == 200, first.text
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        stamped = places.read_bytes()
+        places.write_text("{壞掉的", encoding="utf-8")
+        saved = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.31, None))
+        assert saved.status_code == 200, saved.text
+        notice = saved.json()["zone_design"].get("notice")
+        assert notice is not None and notice.startswith("分區位置檔壞了，已經照現在的方案重建"), saved.text
+        assert str(tmp_path) not in saved.text  # 白話一句，不帶伺服器上的路徑
+        backups = sorted(places.parent.glob(f"{NAME}.json.broken-*"))
+        assert [backup.read_text(encoding="utf-8") for backup in backups] == ["{壞掉的"], "壞掉的那份沒有留下備份"
+        assert places.read_bytes() == stamped  # 照這次存的方案重建

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
@@ -15,10 +17,11 @@ from starlette.types import Message
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.jobs import JobManager, ResultMoveConflict
 from aosr.gui.scheme_archive import ArchivePackage, SchemeArchive
-from aosr.gui.zone_design import DesignHandlers
+from aosr.gui import zone_design
+from aosr.gui.zone_design import DesignHandlers, DesignSettings, mismatches, moved_zones, write_design, zone_places
 from aosr.reporting.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
-from tests.engine._surface_zone_cases import NEW, rectangle_document
+from tests.engine._surface_zone_cases import NEW, recut_ceiling, rectangle_document, zone_document
 
 NAME = "zoned"
 Scenario = Callable[[httpx.AsyncClient], Awaitable[None]]
@@ -283,3 +286,219 @@ async def _recut(tmp_path: Path, client: httpx.AsyncClient) -> None:
     after = (await client.get(f"/api/designs/{NAME}")).json()
     assert after["problems"] == [] and after["modes"]["ceiling"]["r1_c1"] == "fixed"
     assert "search" not in (tmp_path / "designs" / f"{NAME}.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("cut", [OSError, SystemExit])
+def test_a_design_saved_alone_and_cut_off_before_its_places_reads_back_as_one_version(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: type[BaseException]) -> None:
+    """第二步 g1 2-14／第五步 5b 5-10（單獨存做法那一半）：單獨存做法先換做法檔、再換分區位置那一檔。換位置那一下失敗
+    （OSError），或行程在那一下停掉（SystemExit：不走任何收尾），重開網頁之後兩份要是同一次存的：都是原本的，或都是這次的。
+    修前做法已經換成新的、位置還是舊的（之後讀的人照舊位置判，新做法被當成移過的區拿掉）。
+    方案先在別處重切過（天花板兩區對調，做法寫到的 r0_c0 沒動），這一次的位置跟原本的不同，看得出哪一份換了。"""
+    for folder in ("schemes", "designs"):
+        (tmp_path / folder).mkdir()
+    _write_scheme(tmp_path, rectangle_document())
+    write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "search"}}})),
+                 Scheme.model_validate(rectangle_document() | {"scheme_id": NAME}))
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    _write_scheme(tmp_path, recut_ceiling())
+    real_replace = zone_design._replace
+
+    def places_cut_off(path: Path, text: str) -> None:
+        if path == files[1]:
+            raise cut("考卷：換分區位置那一下斷掉")
+        real_replace(path, text)
+
+    monkeypatch.setattr(zone_design, "_replace", places_cut_off)
+    with pytest.raises(cut):
+        write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "keep_original"}}})),
+                     Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME}))
+    monkeypatch.setattr(zone_design, "_replace", real_replace)
+    _run(tmp_path, _reads)  # 重開網頁（照建網頁那一條路再起一台）讀一次
+    changed = [file.read_bytes() != earlier for file, earlier in zip(files, before, strict=True)]
+    assert changed in ([False, False], [True, True]), f"做法與分區位置不是同一次存的（兩份各換了沒）：{changed}"
+
+
+async def _reads(client: httpx.AsyncClient) -> None:
+    assert (await client.get(f"/api/designs/{NAME}")).status_code == 200
+
+
+def test_a_design_saved_alone_after_another_tab_recut_its_zone_is_refused(tmp_path: Path) -> None:
+    """第五步 5b 5-11 單獨存做法那一半＝第二步 g1 2-03：甲讀到做法與它的版本，乙只把同名的區重切到牆上別處、存了方案
+    （做法沒動、做法版本不變），甲接著帶原本那一版單獨存做法。甲的做法是對舊切法講的：要 409、檔不動。
+    修前只核做法版本，伺服器照現在的方案把位置蓋成新的，「這區移過」從此查不出來。"""
+    _run(tmp_path, lambda client: _recut_then_saved_alone(tmp_path, client))
+
+
+async def _recut_then_saved_alone(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))).status_code == 200
+    opened = cast(str, (await client.get(f"/api/designs/{NAME}")).json()["version"])
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    _write_scheme(tmp_path, recut_ceiling())  # 乙只存了方案
+    late = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}),
+                            headers={"If-Match": opened})
+    assert late.status_code == 409, late.text
+    assert [file.read_bytes() for file in files] == before
+
+
+def _whole_wall_rectangle() -> Scheme:
+    """x0 切成三塊矩形，其中一塊（1 × 1 公尺）的代號剛好叫 whole_wall；其餘五面照舊整面一區。"""
+    document = zone_document() | {"scheme_id": NAME}
+    zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
+    material = zones["x0"][0]["material"]
+    zones["x0"] = [{"area": "rectangle", "id": key, "u_m": list(u), "v_m": list(v), "material": material}
+                   for key, u, v in (("whole_wall", (0.0, 1.0), (0.0, 1.0)), ("fill_a", (1.0, 4.0), (0.0, 3.0)),
+                                     ("fill_b", (0.0, 1.0), (1.0, 3.0)))]
+    return Scheme.model_validate(document)
+
+
+def test_a_whole_wall_recut_into_a_rectangle_named_whole_wall_counts_as_moved() -> None:
+    """第五步 5b 5-13：x0 原本整面一區、存了交給搜尋與 7 公分上限；改切成三塊、其中一塊 1 × 1 公尺的矩形剛好叫 whole_wall。
+    整面的做法不准照名字套到那一小塊：要列成移過的區。修前位置紀錄只記矩形、整面沒有位置，兩邊都要有才比，回 []（也沒有對不上）。
+    反過來（叫 whole_wall 的矩形改回整面）也一樣。舊的位置檔可能整面牆都沒記（六面整面固定阻抗的方案沒有位置可記），照樣要看得出。"""
+    whole = Scheme.model_validate(zone_document() | {"scheme_id": NAME})
+    cut = _whole_wall_rectangle()
+    settings = DesignSettings.model_validate({"scheme_id": NAME, "zones": {"x0": {"whole_wall": {"mode": "search", "max_depth_m": 0.07}}}})
+    assert mismatches(settings, cut) == []  # 前提：名字對得上，只有位置看得出換了
+    assert moved_zones(settings, cut, zone_places(whole)) == [("x0", "whole_wall")]
+    assert moved_zones(settings, whole, zone_places(cut)) == [("x0", "whole_wall")]
+    assert moved_zones(settings, whole, zone_places(whole)) == [] and moved_zones(settings, cut, zone_places(cut)) == []
+
+
+def test_a_broken_places_file_is_rebuilt_when_the_design_is_saved_alone(tmp_path: Path) -> None:
+    """第五步 5b 5-11 單獨存做法那一條的後續（協調方 12-04）：分區位置檔壞了（讀不出來），單獨存做法不准回 400 叫人找助理
+    （老闆會卡住）。照收、照現在的方案重建位置檔；壞掉的那份先在同一個資料夾另存備份（後綴 .broken-<時間>），回覆帶一句白話。
+    修前（加了移過核對之後）讀位置檔那一下丟錯，整支回 400。"""
+    _run(tmp_path, lambda client: _broken_places(tmp_path, client))
+
+
+async def _broken_places(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))).status_code == 200
+    places = tmp_path / "designs" / "places" / f"{NAME}.json"
+    stamped = places.read_bytes()
+    places.write_text("{壞掉的", encoding="utf-8")
+    saved = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}))
+    assert saved.status_code == 200, saved.text
+    assert places.read_bytes() == stamped  # 照現在的方案重建
+    backups = sorted(places.parent.glob(f"{NAME}.json.broken-*"))
+    assert [backup.read_text(encoding="utf-8") for backup in backups] == ["{壞掉的"]
+    assert cast(str, saved.json()["notice"]).startswith("分區位置檔壞了，已經照現在的方案重建"), saved.text
+    assert str(tmp_path) not in saved.text
+    assert (await client.get(f"/api/designs/{NAME}")).json()["modes"]["ceiling"]["r1_c1"] == "keep_original"
+
+
+def test_a_broken_places_file_is_read_as_no_record_and_left_untouched(tmp_path: Path) -> None:
+    """讀做法遇到壞掉的分區位置檔（協調方 12-04）：讀取不准回 400 把人卡住，也不准動檔——當成沒有位置紀錄照讀，回覆帶一句白話
+    「位置檔壞了，存一次就會重建」；壞檔內容與檔名原封不動、不多出備份。備份與重建留給下一次存做法（接著單獨存一次就重建、留下備份）。
+    修前讀位置檔那一下丟錯，整支回 400。"""
+    _run(tmp_path, lambda client: _broken_places_read(tmp_path, client))
+
+
+async def _broken_places_read(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))).status_code == 200
+    places = tmp_path / "designs" / "places" / f"{NAME}.json"
+    stamped = places.read_bytes()
+    places.write_text("{壞掉的", encoding="utf-8")
+    listing = sorted(path.name for path in places.parent.iterdir())
+    read = await client.get(f"/api/designs/{NAME}")
+    assert read.status_code == 200, read.text
+    assert read.json()["notice"] == "位置檔壞了，存一次就會重建"
+    assert read.json()["modes"]["ceiling"]["r1_c1"] == "search"
+    assert places.read_text(encoding="utf-8") == "{壞掉的" and sorted(path.name for path in places.parent.iterdir()) == listing
+    saved = await client.put(f"/api/designs/{NAME}", json=read.json()["design"])
+    assert saved.status_code == 200, saved.text
+    assert places.read_bytes() == stamped
+    assert [backup.read_text(encoding="utf-8") for backup in places.parent.glob(f"{NAME}.json.broken-*")] == ["{壞掉的"]
+
+
+def test_a_design_save_that_cannot_put_the_design_back_keeps_the_halfway_record(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查第 1 條（單獨存做法那一半）：做法檔換好 → 分區位置那一檔因磁碟滿寫不進去 → 舊做法也寫不回去（同一個原因）。
+    這時「換到一半」紀錄要留著：清出空間重開網頁時才照它把兩份放回原本的。修前放不回原本的也照樣刪掉紀錄，
+    之後再也沒有辦法恢復一致（做法是新的一份、位置是舊的一份）。"""
+    for folder in ("schemes", "designs"):
+        (tmp_path / folder).mkdir()
+    _write_scheme(tmp_path, rectangle_document())
+    write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "search"}}})),
+                 Scheme.model_validate(rectangle_document() | {"scheme_id": NAME}))
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    _write_scheme(tmp_path, recut_ceiling())
+    real_replace, real_put = zone_design._replace, zone_design._put_bytes
+    full = errno.ENOSPC
+
+    def places_full(path: Path, text: str) -> None:
+        if path == files[1]:
+            raise OSError(full, os.strerror(full), str(path))
+        real_replace(path, text)
+
+    def design_full(path: Path, raw: bytes) -> None:
+        if path == files[0]:
+            raise OSError(full, os.strerror(full), str(path))
+        real_put(path, raw)
+
+    monkeypatch.setattr(zone_design, "_replace", places_full)
+    monkeypatch.setattr(zone_design, "_put_bytes", design_full)
+    with pytest.raises(OSError):
+        write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "keep_original"}}})),
+                     Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME}))
+    monkeypatch.setattr(zone_design, "_replace", real_replace)
+    monkeypatch.setattr(zone_design, "_put_bytes", real_put)
+    journal = tmp_path / zone_design.SAVING_DIR / f"{NAME}.json"
+    assert journal.is_file(), "放不回原本的時候「換到一半」紀錄被刪掉了：重開網頁也救不回一致"
+    zone_design.restore_unfinished_swaps(tmp_path)
+    assert [file.read_bytes() for file in files] == before, "重開之後沒有照紀錄放回原本的"
+    assert not journal.exists()
+
+
+def test_begin_swaps_refuses_when_a_halfway_record_is_already_left(tmp_path: Path) -> None:
+    """新乙複查高：begin_swaps 是咽喉點——這一份方案的「換到一半」紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。
+    修前用同一個檔名把留著的紀錄蓋成現在混版的位元組（gradient_jobs.set_baseline、gradient_follow.adopt 這兩條寫入路
+    不看紀錄、直接呼叫 write_design）。"""
+    (tmp_path / "designs").mkdir()
+    design = tmp_path / "designs" / f"{NAME}.json"
+    design.write_text("{}", encoding="utf-8")
+    journal, _ = zone_design.begin_swaps(tmp_path, NAME, [design])
+    record = journal.read_bytes()
+    # 兩次呼叫之間把目標檔改成別的內容：紀錄若被重蓋，位元組就會不一樣（把檢查挪到寫紀錄之後的「先蓋再丟」也抓得到）。
+    design.write_text('{"changed": 1}', encoding="utf-8")
+    with pytest.raises(ValueError) as refused:
+        zone_design.begin_swaps(tmp_path, NAME, [design])
+    assert zone_design.UNFINISHED_WORDS in str(refused.value), str(refused.value)
+    assert journal.read_bytes() == record, "留著的還原紀錄被蓋掉了"
+    assert design.read_bytes() == b'{"changed": 1}', "做法檔被寫了"
+
+
+def test_a_design_saved_alone_after_another_tab_kept_the_same_design_but_recut_the_zone_is_refused(tmp_path: Path) -> None:
+    """審查第 3 條：甲讀到做法與它的版本、也讀到那時方案是哪一版；乙把同名的區重切到牆上別處，再把「內容不變的做法」存一次
+    （做法位元組不變、做法版本不變，位置紀錄換成新切法的）。甲帶原本那兩版單獨存做法：甲的做法是對舊切法講的，要 409、檔不動。
+    修前只核做法版本（沒變），位置紀錄又跟現在的方案一致（moved_zones 回空），舊做法就套到新位置。
+    沒帶方案那一版的呼叫（命令列、舊呼叫端）照舊不核。"""
+    _run(tmp_path, lambda client: _recut_with_the_same_design(tmp_path, client))
+
+
+async def _recut_with_the_same_design(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    first = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))
+    assert first.status_code == 200, first.text
+    opened = (await client.get(f"/api/designs/{NAME}")).json()
+    files = [tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    # 乙：把天花板兩區對調，連同內容不變的做法一起存（網頁實際存檔那一條路：PUT /api/schemes 帶 zone_design）
+    same = await client.put(f"/api/schemes/{NAME}", json=recut_ceiling() | {
+        "scheme_id": NAME, "zone_design": {"settings": _design({"ceiling": {"r1_c1": {"mode": "search"}}}),
+                                              "version": opened["version"]}})
+    assert same.status_code == 200, same.text
+    assert files[0].read_bytes() == before[0] and files[1].read_bytes() != before[1]  # 前提：做法版本沒變、位置換了
+    late = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}),
+                            headers={"If-Match": opened["version"], "Scheme-Version": opened["scheme_version"]})
+    assert late.status_code == 409, f"甲的做法是對舊切法講的，卻存進去了：{late.text}"
+    assert [file.read_bytes() for file in files] == before[:1] + [files[1].read_bytes()]
+    alone = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}),
+                            headers={"If-Match": opened["version"]})
+    assert alone.status_code == 200, alone.text  # 沒帶方案那一版：照舊不核

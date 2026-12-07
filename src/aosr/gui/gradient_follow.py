@@ -46,7 +46,9 @@ from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, design_relative, read_design, write_design
+from aosr.gui.zone_design import (
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design, unfinished_words, write_design,
+)
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
@@ -411,6 +413,21 @@ class GradientFollow:
         _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
+    def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
+        """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的兩種情況。"""
+        snapshot = self._job_dir(job_id) / "design.json"
+        if not snapshot.is_file():
+            # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
+            # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
+            raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
+        job_design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+        # 這個新名字還留著「換到一半」紀錄（還沒放回原本的）：在寫任何檔之前就拒絕。修前方案檔先建好才輪到做法那一支被擋，
+        # 留下沒有做法的半套方案；做法檔已經在時整段不經 write_design，照樣開算、記採用（新乙第四輪第 1 條）。
+        words = unfinished_words(self.gradient.data_dir, name)
+        if words is not None:
+            raise UnfinishedSwapRefused(words)
+        return job_design
+
     def adopt(self, job_id: str) -> dict[str, object]:
         """終點做完的這一跑：匯出的方案存成新方案、帶設計設定、開一般計算；開過就回同一筆。"""
         with self.gradient.scheme_lock:
@@ -431,12 +448,7 @@ class GradientFollow:
             if problems:
                 raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
             scheme = Scheme.model_validate(document)
-            snapshot = self._job_dir(job_id) / "design.json"
-            if not snapshot.is_file():
-                # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
-                # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
-                raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
-            job_design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+            job_design = self._adopt_design(job_id, name)
             auto_original = job_design.original_scheme_id is None
             started_scheme_path = self._job_dir(job_id) / "scheme.json"
             path = self.gradient.data_dir / "schemes" / f"{name}.json"
