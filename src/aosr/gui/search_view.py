@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from collections import Counter
@@ -19,6 +18,7 @@ from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from aosr.gui.proc_locks import has_flock, read_proc_locks
 from aosr.search import ledger
 from aosr.reporting.display import FURNITURE_MODEL_NOTE
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT, speaker_setup_text, SEAT_LOCKED_NOTE
@@ -185,24 +185,11 @@ def best_versions(path: Path) -> tuple[Read[SearchStore], dict[str, BestVersion]
     return store, versions, default
 
 
-def read_proc_locks() -> str:
-    """讀核心公布的鎖清單；從不呼叫 flock（資料夾排他鎖）。"""
-    return Path("/proc/locks").read_text(encoding="ascii")
-
-
 def folder_process(folder: Path, locks: str | None = None) -> Process:
     """有沒有行程拿著這個資料夾的鎖；locks 給了就用那一份鎖清單（清單頁整頁只讀一次）。"""
     try:
-        stat = folder.stat()
-        for line in (read_proc_locks() if locks is None else locks).splitlines():
-            fields = line.split()
-            # 等待鎖的列多一個 ->；那不是已拿到的鎖。
-            if len(fields) < 6 or fields[1] != "FLOCK":
-                continue
-            major, minor, inode = fields[5].split(":")
-            if (int(major, 16), int(minor, 16), int(inode)) == (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino):
-                return Process(True, "有計算行程拿著這個資料夾")
-        return Process(False, "沒有計算行程拿著這個資料夾")
+        held = has_flock(folder.stat(), read_proc_locks() if locks is None else locks)
+        return Process(held, "有計算行程拿著這個資料夾" if held else "沒有計算行程拿著這個資料夾")
     except (OSError, ValueError, UnicodeError) as error:
         return Process(None, f"判不出有沒有行程在跑：{_reason(error)}")
 

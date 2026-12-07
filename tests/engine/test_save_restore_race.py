@@ -9,13 +9,16 @@
 非守護工作執行緒仍在存檔，新行程此時拿得到資料夾鎖並開站還原。"""
 from __future__ import annotations
 
+import os
 import select
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 
+from aosr.gui import zone_design
 from aosr.gui.zone_design import UNFINISHED_WORDS
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -241,3 +244,150 @@ def test_unfinished_words_distinguishes_live_writer_from_dead_writer(tmp_path: P
             _kill_and_wait(writer)
     after_kill = _query_unfinished_words(tmp_path)
     assert after_kill == expected_dead, f"A 被強殺後應回原本那一句，實際：{after_kill!r}"
+
+
+def _open_fd_count() -> int:
+    return sum(1 for _ in Path("/proc/self/fd").iterdir())
+
+
+def _fds_pointing_to(target: Path) -> list[int]:
+    resolved = target.resolve()
+    matched: list[int] = []
+    for entry in Path("/proc/self/fd").iterdir():
+        with suppress(OSError, ValueError):
+            if entry.readlink() == resolved:
+                matched.append(int(entry.name))
+    return matched
+
+
+def _probe_file_lock(target: Path) -> str:
+    argv = [sys.executable, "-m", WRITER_MODULE, "try_lock_file", str(target)]
+    with subprocess.Popen(
+        argv, cwd=REPO_ROOT, env=_child_env(target.parent),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=CHILD_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _kill_and_wait(process)
+            pytest.fail(f"子行程試鎖紀錄逾時（>{CHILD_TIMEOUT_S} 秒），已強殺")
+    assert process.returncode == 0, f"子行程試鎖失敗（離開碼 {process.returncode}）：{err}"
+    return out.strip()
+
+
+def test_write_locked_journal_does_not_leak_fd_on_unlink_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """阻擋 1：改名後暫存檔 unlink 若丟 PermissionError 不准漏關描述子；失敗路徑清理暫存檔丟錯也不准蓋原錯或漏關。"""
+    journal = journal_path(tmp_path)
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    real_unlink = Path.unlink
+
+    def deny_after_replace_unlink(self: Path, missing_ok: bool = False) -> None:
+        # 放過 _put_bytes 內部的暫存檔清理；只針對改名成功（journal 已出現）之後的暫存檔 unlink 丟 PermissionError。
+        if journal.exists() and self.parent == journal.parent and self.name.endswith(".tmp"):
+            raise PermissionError("模擬暫存檔 unlink 權限不足")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", deny_after_replace_unlink)
+    before_count = _open_fd_count()
+    descriptor = -1
+    try:
+        descriptor = zone_design._write_locked_journal(journal, b"{}")
+    except PermissionError:
+        pass
+    if descriptor >= 0:
+        os.close(descriptor)
+    after_count = _open_fd_count()
+    leaked_fds = _fds_pointing_to(journal)
+    try:
+        assert journal.is_file(), "前提：暫存檔應已改名成正式紀錄"
+        lock_probe = _probe_file_lock(journal)
+        assert after_count == before_count and not leaked_fds, (
+            f"_write_locked_journal 出錯後漏關描述子：開著數 {before_count}->{after_count}、"
+            f"指向紀錄={leaked_fds}（另一子行程試鎖={lock_probe!r}）"
+        )
+        assert lock_probe == "locked", f"另一子行程應拿得到紀錄鎖，實際：{lock_probe!r}"
+    finally:
+        for fd in leaked_fds:
+            with suppress(OSError):
+                os.close(fd)
+
+    # 失敗路徑：改名本身失敗且清理暫存檔丟 PermissionError 時，不可漏關描述子、也不可蓋掉原本的錯。
+    journal_fail = tmp_path / "fail_case" / "journal.json"
+    journal_fail.parent.mkdir(parents=True, exist_ok=True)
+    real_replace = Path.replace
+    replace_attempted = [False]
+
+    def fail_journal_replace(self: Path, target: Path) -> Path:
+        if target == journal_fail:
+            replace_attempted[0] = True
+            raise OSError("模擬改名失敗")
+        return real_replace(self, target)
+
+    def deny_fail_cleanup_unlink(self: Path, missing_ok: bool = False) -> None:
+        if replace_attempted[0] and self.parent == journal_fail.parent and self.name.endswith(".tmp"):
+            raise PermissionError("模擬清理暫存檔失敗")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "replace", fail_journal_replace)
+    monkeypatch.setattr(Path, "unlink", deny_fail_cleanup_unlink)
+    before_fail_count = _open_fd_count()
+    with pytest.raises(OSError, match="模擬改名失敗"):
+        zone_design._write_locked_journal(journal_fail, b"{}")
+    after_fail_count = _open_fd_count()
+    assert after_fail_count == before_fail_count, (
+        f"改名失敗且清暫存檔出錯時漏關描述子：開著數 {before_fail_count}->{after_fail_count}"
+    )
+
+
+def test_unfinished_words_query_does_not_block_startup_restore(tmp_path: Path) -> None:
+    """阻擋 2：舊行程留下紀錄且鎖已放掉，查詢停在 unfinished_words 裡時，新行程開站還原仍須放回並刪紀錄。"""
+    old_state, new_state = expected_together_states(tmp_path)
+    with _start_paused_together(tmp_path, stop_after=1) as writer:
+        try:
+            _wait_paused(writer)
+        finally:
+            _kill_and_wait(writer)
+    assert journal_path(tmp_path).is_file(), "前提：舊行程死掉後紀錄仍在、鎖已放掉"
+    assert snapshot_files(tmp_path) not in (old_state, new_state), "前提：三份處於半途狀態"
+
+    argv = [sys.executable, "-m", WRITER_MODULE, "pause_unfinished_words", str(tmp_path)]
+    with subprocess.Popen(
+        argv, cwd=REPO_ROOT, env=_child_env(tmp_path),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as querier:
+        try:
+            _wait_paused(querier)
+            _run_restore(tmp_path, "restore")
+            try:
+                _out, err = querier.communicate(input="go\n", timeout=CHILD_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                _kill_and_wait(querier)
+                pytest.fail(f"查詢行程放行後逾時（>{CHILD_TIMEOUT_S} 秒），已強殺")
+        finally:
+            if querier.poll() is None:
+                _kill_and_wait(querier)
+    assert querier.returncode == 0, f"查詢行程異常結束（離開碼 {querier.returncode}）：{err}"
+    assert not journal_path(tmp_path).exists(), "查詢行程停在 unfinished_words 裡時，B 開站還原應刪掉紀錄"
+    assert snapshot_files(tmp_path) == old_state, "查詢行程停在 unfinished_words 裡時，B 開站還原應把三份全放回舊版"
+
+
+def test_unfinished_words_falls_back_conservatively_when_proc_locks_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """/proc/locks 讀不到時：判不出寫入行程活不活，照保守那一句（UNFINISHED_WORDS 或紀錄讀不懂）寫日誌，不放行。"""
+    journal = journal_path(tmp_path)
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text("{}", encoding="utf-8")
+
+    def deny_proc_locks() -> str:
+        raise PermissionError("模擬讀不到 /proc/locks")
+
+    monkeypatch.setattr(zone_design, "read_proc_locks", deny_proc_locks)
+    with caplog.at_level("WARNING", logger="aosr.gui.zone_design"):
+        words = zone_design.unfinished_words(tmp_path, NAME)
+    assert words == f"方案「{NAME}」{UNFINISHED_WORDS}"
+    assert any("/proc/locks" in record.message for record in caplog.records)
+
+    journal.write_text("{bad json", encoding="utf-8")
+    broken_words = zone_design.unfinished_words(tmp_path, NAME)
+    assert broken_words is not None and "紀錄讀不懂" in broken_words

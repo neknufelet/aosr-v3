@@ -4,6 +4,7 @@
 同步全部用標準輸入／輸出管線與 ``threading.Condition``，不使用任何 ``sleep``。"""
 from __future__ import annotations
 
+import fcntl
 import os
 import sys
 import threading
@@ -225,6 +226,41 @@ def _run_restore(data_dir: Path, *, acquire_lock: bool) -> None:
         os.close(descriptor)
 
 
+def _run_pause_unfinished_words(data_dir: Path) -> None:
+    """停在 unfinished_words 對紀錄檔呼 Path.stat 的那一刻（2d6db6b19 正拿著排他鎖；修後無鎖）。"""
+    target = journal_path(data_dir)
+    real_stat = Path.stat
+    paused = [False]
+
+    def paused_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        result = real_stat(self, follow_symlinks=follow_symlinks)
+        if not paused[0] and self == target:
+            paused[0] = True
+            _pause_on_pipe()
+        return result
+
+    setattr(Path, "stat", paused_stat)
+    try:
+        words = zone_design.unfinished_words(data_dir, NAME)
+    finally:
+        setattr(Path, "stat", real_stat)
+    _write_line("" if words is None else words)
+
+
+def _run_try_lock_file(target: Path) -> None:
+    """開檔並以非阻塞排他 flock 試鎖指定路徑：拿到印 locked，拿不到印 busy。"""
+    descriptor = os.open(target, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _write_line("busy")
+        else:
+            _write_line("locked")
+    finally:
+        os.close(descriptor)
+
+
 def main(argv: list[str]) -> None:
     mode = argv[1]
     data_dir = Path(argv[2])
@@ -241,6 +277,10 @@ def main(argv: list[str]) -> None:
     elif mode == "unfinished_words":
         words = zone_design.unfinished_words(data_dir, NAME)
         _write_line("" if words is None else words)
+    elif mode == "pause_unfinished_words":
+        _run_pause_unfinished_words(data_dir)
+    elif mode == "try_lock_file":
+        _run_try_lock_file(Path(argv[2]))
     else:
         raise ValueError(f"不認識的測試模式：{mode}")
 

@@ -43,7 +43,7 @@ import re
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -56,6 +56,7 @@ from starlette.routing import Route
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
+from aosr.gui.proc_locks import has_flock, read_proc_locks
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_plan import CornerName
@@ -434,13 +435,14 @@ def _write_locked_journal(journal: Path, raw: bytes) -> int:
         locked = os.open(temporary, os.O_RDONLY)
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         temporary.replace(journal)
-        return locked
     except BaseException:
         if locked >= 0:
-            os.close(locked)
+            with suppress(OSError):
+                os.close(locked)
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
         raise
-    finally:
-        temporary.unlink(missing_ok=True)
+    return locked
 
 
 def hold_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> SwapHold:
@@ -512,9 +514,9 @@ JournalLockState = Literal["locked", "busy", "gone", "replaced"]
 
 @contextmanager
 def _try_lock_journal(journal: Path) -> Iterator[JournalLockState]:
-    """對一份「換到一半」紀錄試拿非阻塞排他 ``flock`` 並比 inode（#1744）。
+    """開站還原（:func:`_restore_one`）對一份「換到一半」紀錄試拿非阻塞排他 ``flock`` 並比 inode（#1744）。
 
-    開站還原（:func:`_restore_one`）與讀寫阻擋判別（:func:`unfinished_words`）共用這一支，不另寫一套：
+    只給開站還原用；查詢（:func:`unfinished_words`）改讀 ``/proc/locks``、不拿鎖，免得查詢暫時拿鎖害開站跳過還原：
     - ``"locked"``：拿到鎖且路徑上仍是同一個檔；呼叫端離開 ``with`` 時關閉描述子放鎖。
     - ``"busy"``：拿不到鎖（另一個網頁行程還活著正在存）。
     - ``"gone"``：開檔或比對時檔已不存在（剛被正常存檔刪掉）。
@@ -602,12 +604,25 @@ def _read_journal(data_dir: Path, journal: Path) -> dict[Path, bytes | None]:
             for key, raw in loaded.items()}
 
 
+def _journal_is_held(journal: Path) -> bool:
+    """這份「換到一半」紀錄此刻有沒有行程拿著 FLOCK（只讀 /proc/locks，不拿鎖；#1744）。
+
+    紀錄已消失或 stat 失敗時把 OSError 往外丟給呼叫端判；只有讀不到或解不開 /proc/locks 時寫日誌並回 False，
+    讓呼叫端走保守路徑（照紀錄內容回 UNFINISHED_WORDS 或「紀錄讀不懂」，不放行）。"""
+    stat = journal.stat()
+    try:
+        return has_flock(stat, read_proc_locks())
+    except (OSError, ValueError, UnicodeError) as exc:
+        _LOG.warning("讀不到或解不開 /proc/locks，判不出方案 %s 的寫入行程還活著沒，改走保守阻擋：%s", journal.stem, exc)
+        return False
+
+
 def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
     """這一份方案還留著「換到一半」紀錄時，回要給人看的那一句白話；沒有紀錄回 None。
 
-    鎖拿不到（另一個網頁行程還活著正在存）時回 :data:`SAVING_WORDS`；拿得到鎖（寫的人已死）時照舊讀紀錄：
-    紀錄讀不懂（壞 JSON、欄位不對）時另給一句（清磁碟空間或修寫入權限都沒用，要看的是那個檔），讀得懂回 :data:`UNFINISHED_WORDS`。
-    試鎖（:func:`_try_lock_journal`）與讀不讀得懂（:func:`_read_journal`）都跟 :func:`restore_unfinished_swaps` 共用同一支。"""
+    只讀核心公布的 /proc/locks 比對紀錄檔 inode 有沒有 FLOCK、不呼叫 flock（避免查詢暫時拿鎖害開站還原誤判成
+    有人在寫而跳過；#1744）。有 FLOCK（寫的人還活著）回 :data:`SAVING_WORDS`；沒有 FLOCK 或讀不到 /proc/locks
+    時走保守路徑讀紀錄：讀不懂（壞 JSON、欄位不對、讀不到）回點名紀錄檔那一句，讀得懂回 :data:`UNFINISHED_WORDS`。"""
     try:
         if scheme_id not in unfinished_swaps(data_dir):
             return None
@@ -618,15 +633,13 @@ def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
                 "這一份先不讀也不寫，請助理檢查那個資料夾")
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
     try:
-        # 只試鎖、拿到就馬上放，不改紀錄（跟 _restore_one 共用 _try_lock_journal）。
-        with _try_lock_journal(journal) as state:
-            lock_state = state
+        held = _journal_is_held(journal)
+    except FileNotFoundError:
+        return None  # 查到有紀錄、檢查時剛好被正常存檔刪掉：當成沒有紀錄
     except OSError:
         return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
                 f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
-    if lock_state == "gone":
-        return None  # 查到有紀錄、試鎖時剛好被正常存檔刪掉：當成沒有紀錄
-    if lock_state in ("busy", "replaced"):
+    if held:
         return f"方案「{scheme_id}」{SAVING_WORDS}"
     try:
         _read_journal(data_dir, journal)
