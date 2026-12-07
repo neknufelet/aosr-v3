@@ -887,6 +887,10 @@ async function applyMethod(items, method, written = () => {}) {
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
   ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
   ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
+  for (const change of changes) {
+    const version = zoneLibraryVersions.get(change.material_id);
+    if (!change.keep_backing && version != null) change.material_version = version;
+  }
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
@@ -903,6 +907,13 @@ async function applyMethod(items, method, written = () => {}) {
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
+        if (response.status === 409) {
+          const read = ++libraryRead, fresh = await fetchZoneLibrary();
+          if (generation !== zoneDesignGeneration || read !== libraryRead) return false;
+          // 重讀不成就留著原預覽與版號，別讓下一次套用退回「沒送版號」；失敗原因照樣顯示。
+          if (fresh.problem) zoneLibraryProblem = fresh.problem; else applyZoneLibrary(fresh);
+          renderZoneOverview();
+        }
         zoneNote(where && data.reason ? `沒有改：${zoneWhereText(where)}：${data.reason}；一區都沒改` : `沒有改：${data.error}`, "notice");
         return false;
       }
