@@ -112,3 +112,41 @@ def test_a_same_layers_pick_then_keeping_the_wall_drops_the_picked_scattering(tm
         assert restored["material"] == wall and "scattering" not in restored, (restored.get("scattering"), setting)
         assert "kept_wall" not in setting, setting
         assert watched.page_errors == []
+
+
+def test_kept_wall_survives_saving_and_reopening(tmp_path: Path, browser: Browser) -> None:
+    """層跟原牆一樣、只換散射：明確存檔再重開，仍記得原牆沒有散射，拆回去要拿掉選料的散射。"""
+    _prepare(tmp_path)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"]["yL"] if item.get("id") == "z1"]
+    zone["material"] = BUILT
+    zone.pop("scattering", None)
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/same_rough", data=SAME_FIXED).ok
+        page.reload()
+        _open_zone(page)
+        page.locator("#zone-panel-mode-fixed").check()
+        page.get_by_placeholder("找材料").fill("同層粗面")
+        page.locator("#zone-panel-material-same_rough").click()
+        _apply(page)
+        picked, setting = page.evaluate(Z1)
+        assert picked["material"] == BUILT and picked["scattering"] == ROUGH
+        assert setting.get("kept_wall") is True
+        page.locator("#zone-page-close").click()
+        _save(page, design=True)
+        saved = json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))
+        stored = saved["zones"]["yL"]["z1"]
+        assert stored["kept_wall"] is True and stored.get("mounted_wall_scattering") is None, stored
+        page.reload()
+        _open_zone(page)
+        picked, setting = page.evaluate(Z1)
+        assert picked["scattering"] == ROUGH and setting.get("kept_wall") is True
+        page.locator("#zone-panel-mode-keep_original").check()
+        _apply(page)
+        restored, setting = page.evaluate(Z1)
+        assert restored["material"] == BUILT and "scattering" not in restored, (restored, setting)
+        assert "kept_wall" not in setting and "mounted_wall_scattering" not in setting
+        assert watched.page_errors == []
