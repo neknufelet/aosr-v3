@@ -22,6 +22,8 @@ let zoneDesignVersion = {name: null, version: null};
 let zoneDesignOpened = null;
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
+// 預覽那一份材料的版號另記；材料內容會送去畫曲線，不能多帶版號欄位。
+let zoneLibraryVersions = new Map();
 // 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
 let zoneBuiltinIds = new Set();
 // 每一組材料的標題（伺服器 material_surfaces.GROUP_WORDS）；小框「顯示全部材料」打開才列不是這一面用的那幾組。
@@ -431,6 +433,7 @@ async function fetchZoneLibrary() {
   try {
     const data = await api("/api/materials");
     return {library: data.materials.map(zoneEntry),
+            versions: data.materials.map(row => [row.entry.id, row.version ?? null]),
             builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),
             reference: data.reference_only ?? null,
             problem: data.user_file_problem ? `使用者材料庫讀不進來，選單只列內建材料：${data.user_file_problem}` : ""};
@@ -440,6 +443,7 @@ async function fetchZoneLibrary() {
 }
 function applyZoneLibrary(state) {
   zoneLibrary = state.library; zoneLibraryProblem = state.problem;
+  zoneLibraryVersions = new Map(state.versions ?? []);
   zoneBuiltinIds = new Set(state.builtin ?? []);
   zoneReference = state.reference ?? null;
 }

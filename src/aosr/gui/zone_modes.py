@@ -39,20 +39,20 @@ from starlette.routing import Route
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
-from aosr.gui.material_editor import plain_error, user_library_path
+from aosr.gui.material_editor import entry_version, plain_error, user_library_path
 from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import (
-    ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls,
+    ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls, same_build,
 )
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
 from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, fixed_surface, full_library
+from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, fixed_surface, full_library
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.physics.zone_fill import wall_size_m
@@ -80,6 +80,13 @@ def unknown_origin(wall: str | None = None) -> str:
             f"要換回{face}，請在上面「原方案」選切之前那一份方案")
 
 
+def _zone_id_pattern() -> str:
+    """換料沿用方案的區代號規則；物理身分閉包裡的模型不能為介面另改，從欄位綱要取唯一來源。"""
+    pattern = RectangleZone.model_json_schema()["properties"]["id"]["pattern"]
+    assert isinstance(pattern, str)
+    return pattern
+
+
 class ZoneChoice(BaseModel):
     """一區選了什麼：哪一面、哪一區、放原牆（``original``）、指定材料庫的哪一筆（``fixed``＋代號），或最佳化材料時
     背後換成材料庫的哪一筆（``backing``＋代號，#1330：整塊當牆放進方案，程式只調前面的層）。
@@ -89,10 +96,12 @@ class ZoneChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     wall: WallName
-    zone: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    zone: str = Field(pattern=_zone_id_pattern())
     choice: Literal["original", "fixed", "backing"]
     picked_entry: str | None = None
     material_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    # 頁上預覽那一份使用者材料的版號；舊網頁與內建材料不帶，照舊收。背後沒重選時不查。
+    material_version: str | None = None
     backing_wall: SurfaceMaterial | None = None
     # 換之前這一區自己帶的散射係數（設計設定記的，網頁照存的送；換回原牆時放回）。
     backing_scattering: MaterialScattering | None = None
@@ -185,26 +194,6 @@ def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, 
     return Origin(current, "unknown" if current in replacements else "current")
 
 
-def _without_notes(value: object) -> object:
-    """構造的 JSON 拿掉只記帳、不進計算的出處註記（多孔層的 ``flow_resistivity_source``）。"""
-    if isinstance(value, dict):
-        return {key: _without_notes(item) for key, item in value.items() if key != "flow_resistivity_source"}
-    if isinstance(value, list):
-        return [_without_notes(item) for item in value]
-    return value
-
-
-def _same_build(first: object, second: object) -> bool:
-    """兩份構造（或兩組層）算出來一樣嗎：只差出處註記也算一樣。
-
-    第一版直接比整份資料，原牆註明流阻是實測、材料庫同一套構造沒註明，就判成不一樣、再貼一層（50 mm 變 100 mm，
-    Astra 往前補審 #1179 r1-1）。"""
-    if first == second:
-        return True
-    dump = TypeAdapter(object).dump_python
-    return bool(_without_notes(dump(first, mode="json")) == _without_notes(dump(second, mode="json")))
-
-
 class ZoneChange(NamedTuple):
     """這一區放什麼、一句給畫面的說明、選的是不是跟原牆一模一樣（是的話放的就是原牆，網頁改成保留原牆）。"""
 
@@ -214,19 +203,24 @@ class ZoneChange(NamedTuple):
 
 
 def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
-    """設計器存的構造自己標了貼法：貼到（或整塊當背後放到）不適用的那一面就擋，不照種類放行（逐塊審主線第二步
-    「材料庫與設計器」高 3）。內建材料的位置是照名字猜的、只管清單列在哪裡，不在這裡擋。"""
-    if isinstance(entry, ConstructionEntry) and wall is not None and wall not in placement(entry).surfaces:
-        kind = GROUP_SHORT_WORDS[entry.placement].removesuffix("構造")
+    """與網頁共用 placement：位置清單非空才擋不適用的面，內建與使用者材料一樣；空清單照舊收。"""
+    location = placement(entry)
+    if wall is None or not location.surfaces or wall in location.surfaces:
+        return
+    kind = GROUP_SHORT_WORDS[location.group].removesuffix("構造")
+    if isinstance(entry, ConstructionEntry):
         raise ZoneMaterialError(f"「{entry.label}」是{kind}構造，不能用在{face_itself(wall)}"
                                 "；要用在這裡，請在材料設計器把貼法改成這一面能用的，再存一份")
+    raise ZoneMaterialError(f"「{entry.label}」是{kind}材料，不能用在{face_itself(wall)}；請選這一面能用的材料")
 
 
 def already_on(current: SurfaceMaterial, entry: LibraryEntry) -> bool:
     """這一區現在就是那一筆放上去的樣子（貼在原牆上的比貼上去的那幾層，其餘比整份材料）。"""
-    if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
-        return isinstance(current, MountedOnWall) and current.layers == entry.layers
-    return current == fixed_surface(entry)
+    if isinstance(current, MountedOnWall):
+        # 由寫入端取形狀；用 unknown 排除「跟原牆相同就不貼」的判斷，辨認只看貼層，不看背後原牆。
+        written = zone_material(current, Origin(current.wall, "unknown"), entry, already_here=True).material
+        return isinstance(written, MountedOnWall) and same_build(current.layers, written.layers)
+    return same_build(current, fixed_surface(entry))
 
 
 def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | None, wall: str | None = None, *,
@@ -242,12 +236,12 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
     chosen = fixed_surface(entry)
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         layers = entry.layers
-        same = base.source != "unknown" and isinstance(base.material, Assembly) and _same_build(base.material.layers, layers)
+        same = base.source != "unknown" and isinstance(base.material, Assembly) and same_build(base.material.layers, layers)
     elif isinstance(chosen, Assembly) and not isinstance(entry, ConstructionEntry) and not legacy_replacement(entry):
         layers = chosen.layers
-        same = base.source != "unknown" and _same_build(base.material, chosen)
+        same = base.source != "unknown" and same_build(base.material, chosen)
     elif isinstance(chosen, Assembly):
-        if _same_build(chosen, base.material) and base.source != "unknown":
+        if same_build(chosen, base.material) and base.source != "unknown":
             return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（初始材質）", True)
         note = f"記成選上去的「{entry.label}」，整塊構造直接取代這一區的{face_itself(wall)}。"
         if base.source != "original_scheme":
@@ -366,10 +360,12 @@ class ZoneMaterialHandlers:
             detail = plain_error(exc) if isinstance(exc, (ValidationError, json.JSONDecodeError)) else str(exc)
             raise ZoneMaterialError(f"使用者材料庫讀不進來，選不了材料：{detail}") from exc
 
-    def _entry(self, entries: tuple[LibraryEntry, ...], material_id: str) -> LibraryEntry:
+    def _entry(self, entries: tuple[LibraryEntry, ...], material_id: str, version: str | None = None) -> LibraryEntry:
         found = next((entry for entry in entries if entry.id == material_id), None)
         if found is None:
             raise ZoneMaterialError(f"材料庫裡沒有「{material_id}」這一筆", 404)
+        if version is not None and material_id not in {entry.id for entry in builtin_entries()} and entry_version(found) != version:
+            raise ZoneMaterialError(f"材料「{found.label}」在別的地方改過，請重新確認再套用", 409)
         if isinstance(found, TunableLayersEntry):
             raise ZoneMaterialError(f"「{found.label}」是{found.structure_label()}：只能交給搜尋調，不能指定成固定材料；"
                                     "要整塊貼請另存成固定材料的多層構造")
@@ -430,7 +426,7 @@ class ZoneMaterialHandlers:
             base, pick, record = self._base(scene, choice, current, box)
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
-        entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
+        entry = self._entry(scene.entries, choice.material_id, choice.material_version) if choice.choice == "fixed" and choice.material_id else None
         # 只看方案裡那一區是不是已經是它：貼在原牆上的構造網頁不記 picked_entry（不在 standalone），重套送來的是 null。
         already = entry is not None and already_on(current, entry)
         change = zone_material(current, base, entry, choice.wall, already_here=already)
@@ -480,20 +476,24 @@ class ZoneMaterialHandlers:
                  kept: SurfaceMaterial | None, record: str | None) -> dict[str, object]:
         """背後換成材料庫的一筆（#1330）：那一筆整塊放進方案那一區（程式只調它前面的層），原牆另外回給網頁記進設計設定。
         ``kept`` 給了是背後沒重選：方案那一區現在的材料原樣留著。"""
-        entry = self._entry(scene.entries, cast(str, choice.material_id))
+        identifier = cast(str, choice.material_id)
+        entry = self._entry(scene.entries, identifier, choice.material_version) if kept is None else None
+        label = entry.label if entry is not None else next((row.label for row in scene.entries if row.id == identifier), identifier)
         if kept is None:
-            refuse_off_face(entry, choice.wall)
-        chosen = kept if kept is not None else fixed_surface(entry)
+            assert entry is not None
+            if not already_on(item.material, entry):
+                refuse_off_face(entry, choice.wall)
+        chosen = kept if kept is not None else fixed_surface(cast(LibraryEntry, entry))
         if chosen is None or isinstance(chosen, MountedOnWall) or (isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"):
-            raise ZoneMaterialError(f"「{entry.label}」要貼在牆上才成立，不能整塊當背後的牆")
+            raise ZoneMaterialError(f"「{label}」要貼在牆上才成立，不能整塊當背後的牆")
         face = original_face(choice.wall)
         wall = base.material
         if isinstance(wall, MountedOnWall):
             raise ZoneMaterialError(f"原方案這一區本身就是貼在{face}上的構造，認不出{face}；原方案請選貼之前的那一份")
         result: dict[str, object] = {
             "material": _MATERIAL.dump_python(chosen, mode="json"), "origin": base.source, "same_as_original": False,
-            "note": f"背後換成「{entry.label}」（整塊當{face_itself(choice.wall)}，固定不調），程式只調前面的層；換回{face}會放回原來那一面",
-            "backing_entry": entry.id, "backing_wall": _MATERIAL.dump_python(wall, mode="json")}
+            "note": f"背後換成「{label}」（整塊當{face_itself(choice.wall)}，固定不調），程式只調前面的層；換回{face}會放回原來那一面",
+            "backing_entry": identifier, "backing_wall": _MATERIAL.dump_python(wall, mode="json")}
         if choice.replaced_entry is not None and (base.source == "unknown" or (choice.backing_wall is not None and scene.original_walls is None)):
             # 換到背後的那一塊是之前選上去取代牆面的那一筆：紀錄跟著它留著，換回背後時才認得出它不是原牆（#1109 r1-1 審查）。
             result["replaced_entry"] = choice.replaced_entry
@@ -508,7 +508,7 @@ class ZoneMaterialHandlers:
         before = _zone_scattering(scene, choice, item, box, base, None)
         if before is not None:
             result["backing_scattering"] = before.model_dump(mode="json")
-        if kept is None and entry.scattering is not None:
+        if entry is not None and entry.scattering is not None:
             result["scattering"] = entry.scattering.model_dump(mode="json")
         return result
 
@@ -549,7 +549,13 @@ class ZoneMaterialHandlers:
         return origin(current, scene.original_walls, choice.wall, choice.zone, box, scene.replacements), pick, None
 
     def change(self, body: ZoneMaterialRequest) -> dict[str, object]:
-        return self._one(self._scene(body.scheme, body.original_scheme_id), body)
+        scene = self._scene(body.scheme, body.original_scheme_id)
+        try:
+            return self._one(scene, body)
+        except ZoneMaterialError as exc:
+            if exc.status != 409:
+                raise
+            raise ZoneMaterialError(f"{zone_words(body.wall, body.zone, scene.names)}：{exc}", exc.status) from exc
 
     def batch(self, body: ZoneMaterialBatch) -> dict[str, object]:
         """好幾區一起換：先查同一區有沒有出現兩次，再讀一次方案、材料庫、原方案，每一區照單筆同一套算；
