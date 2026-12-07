@@ -14,7 +14,7 @@ from aosr.gui.gradient_plan import GradientRequest, plan_search
 from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import DesignSettings
 from aosr.reporting.scheme import Scheme
-from tests.engine._zone_symmetry_room import searching, symmetry_document
+from tests.engine._zone_symmetry_room import SIDE, searching, symmetry_document
 from tests.engine.test_zone_result_corner_baseline import _planned
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
@@ -61,3 +61,17 @@ def test_same_area_but_unmirrored_clip_shapes_do_not_bind() -> None:
 def test_mirrored_clip_shapes_still_bind() -> None:
     scheme = _clipped_pair({"along_end_m": 0.8, "along_side_m": 0.4})
     assert plan_search(scheme, DESIGN, GradientRequest(), SETTINGS).ties == (("ceiling@a", "ceiling@b"),)
+
+
+@pytest.mark.parametrize("offset_m", [0.005, 0.008])
+def test_left_right_walls_still_bind_when_the_axis_is_slightly_off_centre(offset_m: float) -> None:
+    """房寬 3.61 m；軸離中線 5／8 mm。後左切角沒碰到左右牆上 u 1–3 m 的兩個框。"""
+    document = Scheme.model_validate(symmetry_document(
+        {"y0": SIDE, "yL": SIDE}, across_shift_m=3.61 / 2 - offset_m - 2.0)).model_dump(mode="json")
+    document["scene"]["room_m"]["Ly"] = 3.61
+    corner = {"back_left": {"material": document["scene"]["surface_zones_by_wall"]["y0"][0]["material"]}}
+    scheme = _planned("sym-sample", corner, base=Scheme.model_validate(document))
+    design = DesignSettings.model_validate(searching({"y0": ["s"], "yL": ["s"]}))
+    areas = zone_areas(scheme)
+    assert areas[("y0", "s")] == pytest.approx(3.4) and areas[("yL", "s")] == pytest.approx(3.4)
+    assert plan_search(scheme, design, GradientRequest(), SETTINGS).ties == (("y0@s", "yL@s"),)

@@ -637,10 +637,12 @@ def _triangle_distance(point: Vec3, triangle: Triangle) -> float:
 def _shapes_differ(areas: ZoneAreas, first: ZoneFrame, second: ZoneFrame, frame: Frame) -> bool:
     """鏡像後兩份凸面彼此覆蓋；頂點到對面表面的距離用既有配對容差。"""
     across = 1 if frame.axis.along == "x" else 0
+    # 左右牆在軸落於正中容差內時照房間中線互配；同一面上的區仍跟著喇叭中點的軸翻。
+    centre = frame.across_length / 2 if first.wall != second.wall else frame.axis.across_m
 
     def mirrored(point: Vec3) -> Vec3:
         values = list(point)
-        values[across] = 2 * frame.axis.across_m - values[across]
+        values[across] = 2 * centre - values[across]
         return values[0], values[1], values[2]
 
     left = tuple(cast(Triangle, tuple(mirrored(point) for point in triangle))
@@ -648,7 +650,7 @@ def _shapes_differ(areas: ZoneAreas, first: ZoneFrame, second: ZoneFrame, frame:
     right = areas.shapes.get(_surface_key(second), ())
     if not left or not right:
         return True
-    return any(min(_triangle_distance(point, triangle) for triangle in target) > PAIR_WITHIN_M
+    return any(not _near(min(_triangle_distance(point, triangle) for triangle in target), 0.0)
                for source, target in ((left, right), (right, left)) for cell in source for point in cell)
 
 
