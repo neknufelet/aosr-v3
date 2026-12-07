@@ -56,7 +56,7 @@ from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
                                      _rejected_response, missing_result_response)
-from aosr.gui.zone_design import DesignSettings, design_routes
+from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
 from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
@@ -438,14 +438,15 @@ class GuiHandlers:
     async def scheme_item(self, request: Request) -> Response:
         try:
             path = _scheme_path(self.data_dir, request.path_params["name"])
+            if (refused := unfinished_refusal(self.data_dir, path.stem)) is not None:  # 還留著「換到一半」紀錄（或讀不懂）就回 409 白話一句
+                return refused
             if request.method == "GET":
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
             document = cast(object, await request.json())
             design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
             save_as = request.headers.get("if-none-match") == "*"
-            active = (design.settings if design is not None
-                      else read_stored_design(self.data_dir, self.jobs._lock, path.stem, save_as=save_as))
+            active = design.settings if design is not None else read_stored_design(self.data_dir, self.jobs._lock, path.stem, save_as=save_as)
             document, corner_problems, auto_picked = self._fill_corners(document, active)
             _require_scheme_id(path, document)
             problems = merge_measured_corner_problems(
