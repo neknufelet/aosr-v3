@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from typing import cast
 
-from aosr.gui.zone_limits import zone_limits
-from aosr.materials.library import FixedEntry
+import pytest
+
+from aosr.gui.zone_limits import DepthTargets, zone_limits
+from aosr.materials.library import FixedEntry, LibraryEntry
 from tests.engine.test_gui_zone_limits import _codes, _design, _library_targets, _picked, _zones
 from tests.engine.test_material_gradient_allowed import _measured
 
@@ -27,6 +29,40 @@ def _z1(document: dict[str, object]) -> dict[str, object]:
 def _check(document: dict[str, object], *entries: FixedEntry) -> list[str]:
     targets = _library_targets(*entries)
     return _codes(zone_limits(document, _design(zones=_setting(0.04)).model_dump(), depth_targets=lambda: targets), "x0", "z1")
+
+
+def _bare_wall_document() -> dict[str, object]:
+    """x0 的 z1 是原牆自己的多層構造（5 cm 空腔、剛背），不是哪一筆選上去取代牆面的材料。"""
+    from tests.engine.test_gui_zone_limits import _cut, _zones
+    document = _cut(None)
+    next(zone for zone in _zones(document)["x0"] if zone["id"] == "z1")["material"] = {
+        "kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.05}], "backing": "rigid"}
+    return document
+
+
+def _check_replaced(document: dict[str, object], replaced: str, *entries: LibraryEntry) -> list[dict[str, str]]:
+    from tests.engine.test_gui_zone_limits import _lines
+    targets = _library_targets(*entries)
+    setting = {"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.02, "replaced_entry": replaced}, "auto1": {"mode": "search"}}}
+    return _lines(zone_limits(document, _design(zones=setting).model_dump(), depth_targets=lambda: targets), "x0", "z1")
+
+
+def test_a_replaced_entry_that_is_gone_is_not_added_depth() -> None:
+    """Fable F-L4：設計設定記的 replaced_entry 那一筆已經刪了（材料庫沒有、方案那一塊也不是它）→ 過期。
+    修前整面原牆被當成加貼深度（5 cm 超過 2 cm 上限）；修後不算加貼深度，這一區照它現在放的東西照常判。
+    照協調方選 A：過期不另出紅（原本契約要的「材料庫找不到的代號」那一條紅拿掉）。"""
+    lines = _check_replaced(_bare_wall_document(), "gone")
+    assert "depth_over" not in [line["code"] for line in lines], lines
+    assert not [line for line in lines if line["level"] == "red" and "找不到" in line["text"]], lines
+
+
+def test_a_replaced_entry_that_is_not_this_zone_now_is_not_added_depth() -> None:
+    """同一條的另一半：replaced_entry 記的那一筆材料庫還在，但這一區現在的東西已經不是那一筆 → 一樣過期、不算加貼深度。"""
+    from tests.engine._construction_cases import construction
+    from tests.engine.test_gui_zone_limits import _ENTRY
+    other = _ENTRY.validate_python(construction("air", id="other_panel", label="另一筆面板"))
+    lines = _check_replaced(_bare_wall_document(), other.id, other)
+    assert "depth_over" not in [line["code"] for line in lines], lines
 
 
 def test_a_layer_pasted_on_the_picked_panel_counts_the_panel_too() -> None:
@@ -49,3 +85,24 @@ def test_editing_the_library_entry_does_not_change_the_verdict() -> None:
 
 def test_deleting_the_library_entry_still_measures_the_scheme() -> None:
     assert "depth_over" in _check(_picked(ENTRY)), "材料庫那一筆刪了就比不了、開跑照放"
+
+
+@pytest.mark.parametrize("with_reader", [True, False])
+def test_a_library_read_failure_with_a_replaced_entry_still_answers(with_reader: bool) -> None:
+    """F-L4 的另一半：材料庫讀失敗、或根本沒給材料庫讀取器時，記著 replaced_entry 的那一區照樣要回完整判決，不准丟例外。
+    修前直接讀 self.targets.entries，材料庫讀不進來時那是 None，限制檢查整個炸掉（/api/zone-limits 回 500）。"""
+    document = _picked(ENTRY)
+    design = _design(zones=_setting(0.04)).model_dump()
+
+    def unreadable() -> DepthTargets:
+        raise ValueError("材料庫讀不進來")
+
+    result: object
+    try:
+        result = zone_limits(document, design, depth_targets=unreadable if with_reader else None)
+    except Exception as error:
+        result = error
+    assert isinstance(result, dict), f"限制檢查沒有回完整判決：{result!r}"
+    assert {"status", "design", "zones", "walls", "caps", "red", "refusals"} <= result.keys(), result
+    assert result["status"] == "checked", result
+    assert isinstance(result["zones"], dict) and isinstance(result["refusals"], list), result

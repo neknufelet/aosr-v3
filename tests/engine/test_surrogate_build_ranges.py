@@ -97,7 +97,7 @@ def _verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, records: tuple[Hol
     stage = tmp_path / "stage"
     stage.mkdir()
     job = SimpleNamespace(work=tmp_path, stage=stage, slot=tmp_path / "slot", replace=None, device="cpu", device_reason=None,
-                          scheme=SimpleNamespace(purpose="dedicated_two_channel_listening_room"), materials=None, fixed={},
+                          scheme=SimpleNamespace(purpose="dedicated_two_channel_listening_room"), materials=None, fixed={}, fixed_surfaces={},
                           progress=SimpleNamespace(phase=lambda *a, **kw: None))
     operators = SimpleNamespace(source_points={}, receiver_points={}, mesh_hash="", physics_identity="")
     prepared = SimpleNamespace(operators=operators, axis=(50.0,), holdout=records)
@@ -117,7 +117,8 @@ def _verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, records: tuple[Hol
     for name in ("gated_surrogate", "check_surrogate_matches_scheme", "check_surrogate_axis_covers_scoring"):
         monkeypatch.setattr(run, name, lambda *a, **kw: None)
     from aosr.gradient import surrogate_coverage
-    monkeypatch.setattr(surrogate_coverage, "check_covers", lambda *a: None)
+    monkeypatch.setattr(surrogate_coverage, "_bind_training", lambda *a: None)  # 假替身不做訓練說明綁定。
+    monkeypatch.setattr(surrogate_coverage, "check_covers", lambda *a, **kw: None)
     code = surrogate_build.main(BASE)
     return code, SurrogateResult.model_validate_json((tmp_path / RESULT_FILE).read_text(encoding="utf-8"))
 

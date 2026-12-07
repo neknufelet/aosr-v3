@@ -206,6 +206,32 @@ def _place_surrogate(data_dir: Path, scheme: Scheme, *, parts: int = 3) -> Path:
     return path
 
 
+def test_a_catalog_surface_is_not_a_search_candidate_on_either_side(tmp_path: Path) -> None:
+    """逐塊審主線第五步 Astra 5b 5-08：03 的准用清單收內建型錄表面（門、窗、石膏板牆這類原有表面），候選判決說可以用，
+    正式開跑卻說材料庫沒有這個代號。照協調方決定：型錄表面不當最佳化候選，兩邊都照「不是候選」對齊——
+    03 當場標紅講白話理由，開跑也擋。"""
+    from aosr.gui.zone_limits import zone_limits
+    from tests.engine.test_gui_zone_limits import _cut, _design, _lines, _scheme
+
+    catalog_id = "gypsum_double_13mm_stud"
+    document = _cut(None)
+    design = _design(zones={"x0": {"z1": {"mode": "search", "allowed": ["none", catalog_id]}, "auto1": {"mode": "search"}}})
+    scheme = _scheme(document)
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "designs").mkdir()
+    (tmp_path / "schemes" / "room109.json").write_text(scheme.model_dump_json())
+    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json())
+    jobs = _jobs(tmp_path, FakeLauncher())
+    targets = jobs.depth_targets()
+    page = zone_limits(document, design.model_dump(mode="json"), depth_targets=lambda: targets, include_candidate_rows=True)
+    rows = cast(dict[str, dict[str, dict[str, object]]], page["candidates"])["x0"]["z1"]
+    assert catalog_id not in cast(list[str], rows["allowed"]), rows
+    red = [line for line in _lines(page, "x0", "z1") if line["level"] == "red"]
+    assert red and any(catalog_id in line["text"] or "石膏板" in line["text"] for line in red), _lines(page, "x0", "z1")
+    with pytest.raises(PlanRefused):
+        jobs.plan(scheme, design, GradientRequest(), pair=False)
+
+
 def test_surrogate_needs_all_three_parts(tmp_path: Path) -> None:
     scheme = _scheme()
     _place_surrogate(tmp_path, scheme, parts=2)

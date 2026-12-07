@@ -439,7 +439,11 @@ def _scheme_and_design(allowed: dict[str, tuple[str, ...]]) -> tuple[Scheme, Des
 
 
 def test_plan_maps_library_ids_to_targets_and_picks_each_start() -> None:
-    """抓固定材料沒轉成 fixed:、起點沒照清單挑（選定家族不准用還照用）、沒有清單時參數變了。"""
+    """抓固定材料沒轉成 fixed:、起點沒照清單挑（選定家族不准用還照用）。
+    5-06 改的契約：沒寫清單改成照面別濾過的可調材料＋不貼；只有被濾掉候選的面才寫清單與 --allowed。"""
+    from aosr.gui.gradient_plan import builtin_depth_targets
+    from aosr.gui.zone_targets import default_candidates
+
     scheme, design = _scheme_and_design({"x0": ("glass_wool_24k", MEASURED), "floor": ("none", CARPET),
                                          "ceiling": ("glass_wool_48k", "none")})
     fixed_ids = frozenset((CARPET, MEASURED))
@@ -452,7 +456,15 @@ def test_plan_maps_library_ids_to_targets_and_picks_each_start() -> None:
     assert arguments[arguments.index("--allowed") + 1] == "ceiling=glass_wool_48k,none"
     _, bare = _scheme_and_design({})
     plain = plan_search(scheme, bare, GradientRequest(), _settings(), fixed_ids)
-    assert "--allowed" not in start_arguments(plain) and "allowed" not in plain.model_dump_json()
+    targets = builtin_depth_targets(_settings())
+    unfiltered = default_candidates(targets)
+    expected = {wall.wall_name(): candidates for wall in Wall.all()
+                if (candidates := default_candidates(targets, wall.wall_name())) != unfiltered}
+    assert plain.allowed == expected
+    assert json.loads(plain.model_dump_json()).get("allowed", {}) == {wall: list(candidates) for wall, candidates in expected.items()}
+    plain_arguments = start_arguments(plain)
+    assert [plain_arguments[index + 1] for index, argument in enumerate(plain_arguments) if argument == "--allowed"] == [
+        f"{wall}={','.join(candidates)}" for wall, candidates in sorted(expected.items())]
 
 
 def _web_start(tmp_path: Path, listed: str, entry: library.FixedEntry) -> list[str]:

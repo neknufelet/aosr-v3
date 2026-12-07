@@ -248,7 +248,7 @@ def test_fixed_check_on_gpu_tries_the_card_and_uses_one_worker(monkeypatch: pyte
     seen: dict[str, object] = {}
     monkeypatch.setattr(surrogate_build, "resolved_device",
                         lambda requested, workers, free: seen.setdefault("tried", (requested, workers)) and ("gpu", ""))
-    monkeypatch.setattr(surrogate_coverage, "read_coverage", lambda path: None)
+    monkeypatch.setattr(surrogate_coverage, "read_coverage", lambda path, *, model=None: None)
 
     def check(*args: object, **kwargs: object) -> tuple[()]:
         seen.update(device=kwargs.get("device"), workers=kwargs.get("workers"))

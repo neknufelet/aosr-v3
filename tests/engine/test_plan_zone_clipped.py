@@ -40,6 +40,272 @@ def _scheme(out_first: bool) -> Scheme:
                       _plan(back_left=BACK_CUT, corner_materials={"back_left": {"material": GOOD}}))
 
 
+PASTED_100MM: dict[str, object] = {"kind": "mounted_on_wall", "layers": [{"kind": "air", "thickness_m": 0.10}], "wall": GOOD}
+
+
+def _outside_ceiling(material: dict[str, object]) -> Scheme:
+    """左後角切掉 0.8×0.8 公尺（back_left）：天花上 x 5.6–6.0、y 0–0.2 那一小塊 a 整塊在房間殼外（面積 0）；
+    其餘兩塊 b、c 把天花蓋滿。a 放 `material`，b、c 是原牆。"""
+    document = zone_document() | {"scheme_id": "clipped-out"}
+    zones = cast(dict[str, object], cast(dict[str, object], document["scene"])[NEW])
+    zones["ceiling"] = [{"area": "rectangle", "id": "a", "u_m": [5.6, 6.0], "v_m": [0.0, 0.2], "material": material},
+                        {"area": "rectangle", "id": "b", "u_m": [0.0, 5.6], "v_m": [0.0, 4.0], "material": GOOD},
+                        {"area": "rectangle", "id": "c", "u_m": [5.6, 6.0], "v_m": [0.2, 4.0], "material": GOOD}]
+    return _with_plan(Scheme.model_validate(document),
+                      _plan(back_left=BACK_CUT, corner_materials={"back_left": {"material": GOOD}}))
+
+
+def test_a_zone_fully_outside_the_room_does_not_block_the_search() -> None:
+    """逐塊審主線第五步 Astra 5b 5-09：完全在房間外（面積 0）的區照樣能擋整件搜尋。修前那一區貼了 10 cm、上限 5 cm，
+    開跑計畫就拒收；修後面積 0 的區不算數，不因它拒收。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(PASTED_100MM)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search"}}, "ceiling": {"a": {"mode": "fixed", "max_depth_m": 0.05}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan_search(scheme, design, GradientRequest(), settings, pair=False)
+
+
+@pytest.mark.parametrize("unusable", ["floor_only", "catalog", "unknown", "backing_mount", "request_depth"])
+def test_a_zero_area_search_zone_with_an_unusable_candidate_does_not_block(unusable: str) -> None:
+    """5-09：房外的 ceiling@a 不參與候選、面別、型錄、背材與開跑深度檢查；房內仍有正常搜尋區。"""
+    from pydantic import TypeAdapter
+    from aosr.config.material_gradient import MOUNT_RIGID, load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import LibraryEntry
+    from tests.engine._construction_cases import construction
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    entry: LibraryEntry = TypeAdapter(LibraryEntry).validate_python(construction("rigid", "floor", id="panel", label="地板專用板"))
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    targets = library_depth_targets(settings, [entry])
+    candidate = {"floor_only": "panel", "catalog": "gypsum_double_13mm_stud", "unknown": "missing"}.get(unusable, "panel")
+    outside: dict[str, object] = {"mode": "search", "allowed": ["none", candidate]}
+    request = GradientRequest()
+    if unusable in {"backing_mount", "request_depth"}:
+        outside.update(allowed=["glass_wool_48k"], backing_entry="panel", backing_wall=GOOD)
+        request = (GradientRequest(mount=MOUNT_RIGID) if unusable == "backing_mount" else
+                   GradientRequest(max_depths={"ceiling": {"a": 0.08}}))
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}}, "ceiling": {"a": outside}}})
+    refusal = None
+    try:
+        plan_search(scheme, design, request, settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+    assert refusal is None, str(refusal)
+
+
+def test_a_zero_area_search_zone_keeps_its_own_mode_in_the_plan() -> None:
+    """面積為零只略過檢查，開跑預覽仍要保留使用者設定的搜尋做法。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k"]}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan = plan_search(scheme, design, GradientRequest(), settings, pair=False)
+
+    assert plan.modes[plan.surfaces.index("ceiling@a")] == "search"
+    assert "ceiling@a" not in plan.fixed_surfaces
+
+
+def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None:
+    """房外搜尋區的範圍不交給命令列重核，房內搜尋區的範圍照帶。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.depth_fit import ZoneRange
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    ranged = {"mode": "search", "allowed": ["glass_wool_48k"],
+              "ranges": {"glass_wool_48k": {"porous_m": [0.05, 0.1]}}}
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": ranged}, "ceiling": {"a": ranged}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan = plan_search(scheme, design, GradientRequest(), settings, pair=False)
+
+    assert "ceiling@a" not in plan.ranges
+    assert plan.ranges["x0"] == {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1))}
+
+
+def test_a_zero_area_search_zone_keeps_its_allowed_list() -> None:
+    """房外搜尋區仍照原准用清單走，不能讓替身誤判成走得到全部家族。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.surrogate_coverage import reachable_families
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k"]}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    plan = plan_search(scheme, design, GradientRequest(family="glass_wool_24k"), settings, pair=False)
+
+    assert plan.allowed.get("ceiling@a") == ("glass_wool_48k",)
+    search_surfaces = [surface for surface, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
+    assert reachable_families(settings, search_surfaces, plan.allowed) == {"glass_wool_48k"}
+    assert plan.presets[plan.surfaces.index("ceiling@a")] == "glass_wool_48k_50mm_gap50"
+
+
+@pytest.mark.parametrize("keep_family", [True, False])
+def test_a_zero_area_zone_list_with_a_deleted_code_does_not_reach_the_engine(keep_family: bool) -> None:
+    """房外搜尋區拿掉材料庫已刪的代號；清空後改用照面別濾過的預設清單。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.gui.zone_targets import default_candidates
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    given = ["glass_wool_48k", "old_board"] if keep_family else ["old_board"]
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": given}}}})
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    targets = library_depth_targets(settings, [])
+    plan = None
+    refusal = None
+    try:
+        plan = plan_search(scheme, design, GradientRequest(), settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+
+    assert refusal is None, str(refusal)
+    assert plan is not None
+    allowed = plan.allowed["ceiling@a"]
+    assert "old_board" not in allowed
+    assert "fixed:old_board" not in allowed
+    assert "glass_wool_48k" in allowed
+    if not keep_family:
+        assert allowed == default_candidates(targets, "ceiling")
+
+
+def test_a_zero_area_zone_list_does_not_add_a_product_its_family_covers() -> None:
+    """房外搜尋區同時選家族與同族成品時，成品不另變成固定材料候選。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    member = settings.family_by_id("glass_wool_48k").template_preset
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k", member]}}}})
+    targets = library_depth_targets(settings, [])
+    plan = plan_search(scheme, design, GradientRequest(), settings, frozenset(targets.fixed), depth_targets=targets, pair=False)
+
+    allowed = plan.allowed["ceiling@a"]
+    assert not any(target.startswith("fixed:") for target in allowed)
+    assert "glass_wool_48k" in allowed
+
+
+def test_a_zero_area_zone_does_not_hand_over_a_fixed_product_too_deep_for_it() -> None:
+    """房外區即使勾了比上限深的獨立固定成品，也只把家族交給引擎。"""
+    from pydantic import TypeAdapter
+    from aosr.config.construction_presets import load_construction_presets
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import LibraryEntry, fixed_surface
+    from tests.engine._construction_cases import construction
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    entry: LibraryEntry = TypeAdapter(LibraryEntry).validate_python(construction(
+        "rigid", "ceiling_build", id="deep_panel", label="獨立固定成品", product=True,
+        layers=[{"kind": "air", "thickness_m": 0.10}]))
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    assert all(entry.id != family.id and entry.id not in family.presets for family in settings.family)
+    entries = [entry]
+    targets = library_depth_targets(settings, entries)
+    fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
+                           *(item.id for item in entries if fixed_surface(item) is not None)))
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "max_depth_m": 0.05, "allowed": ["glass_wool_48k", entry.id]}}}})
+    plan = None
+    refusal = None
+    try:
+        plan = plan_search(scheme, design, GradientRequest(), settings, fixed_ids, depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+
+    assert refusal is None, str(refusal)
+    assert plan is not None
+    allowed = plan.allowed["ceiling@a"]
+    assert not any(target.startswith("fixed:") for target in allowed), allowed
+    assert "glass_wool_48k" in allowed
+
+
+def test_a_zero_area_zone_with_only_fixed_products_does_not_block() -> None:
+    """房外區只勾固定成品時，改交照面別濾過的預設清單，不能因為排不出起點擋開跑。"""
+    from pydantic import TypeAdapter
+    from aosr.config.construction_presets import load_construction_presets
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
+    from aosr.gui.zone_areas import draft_zone_areas
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.gui.zone_targets import default_candidates
+    from aosr.materials.library import LibraryEntry, fixed_surface
+    from tests.engine._construction_cases import construction
+
+    scheme = _outside_ceiling(GOOD)
+    assert draft_zone_areas(scheme.model_dump(mode="json"))["ceiling"]["a"] == 0.0
+    entry: LibraryEntry = TypeAdapter(LibraryEntry).validate_python(construction(
+        "rigid", "ceiling_build", id="deep_panel", label="獨立固定成品", product=True,
+        layers=[{"kind": "air", "thickness_m": 0.10}]))
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    entries = [entry]
+    targets = library_depth_targets(settings, entries)
+    fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
+                           *(item.id for item in entries if fixed_surface(item) is not None)))
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "max_depth_m": 0.05, "allowed": [entry.id]}}}})
+    plan = None
+    refusal = None
+    try:
+        plan = plan_search(scheme, design, GradientRequest(), settings, fixed_ids, depth_targets=targets, pair=False)
+    except PlanRefused as error:
+        refusal = error
+
+    assert refusal is None, str(refusal)
+    assert plan is not None
+    assert plan.allowed["ceiling@a"] == default_candidates(targets, "ceiling")
+
+
+def test_a_vpr_zone_fully_outside_the_room_is_not_marked_reference_only() -> None:
+    """同一條的另一半：只在面積 0 的那一區放「鋼板直接貼在棉上」的構造，結果不該標成「VPR 只能參考」。"""
+    from aosr.gui.reference_only import scheme_walls
+    from tests.engine._bonded_backing_cases import BONDED_VPR
+
+    assert scheme_walls(_outside_ceiling(BONDED_VPR)) == []
+
+
 @pytest.mark.parametrize("out_first", [True, False])
 def test_clipped_zone_with_a_bad_material_is_named_on_both_lanes(capabilities: CapabilityTable, out_first: bool) -> None:
     """抓：錯誤訊息點名整面牆（y0）或別的牆（floor），使用者找不到是哪一區。"""

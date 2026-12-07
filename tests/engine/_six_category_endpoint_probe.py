@@ -103,7 +103,7 @@ def _build(directory: Path, measured: bool) -> None:
             for key in operators.patch_keys} for _ in range(count)]
     model = build_reduced_model(operators, FEM_LANE_FREQUENCIES_HZ, materials(561, 8), settings=_settings())
     (directory / 'good').mkdir()
-    save_reduced(model, directory / 'good' / 'rom.npz')
+    save_reduced(model, directory / 'good' / 'rom.npz', bind_training_note=False)
     validation = validate_reduced(model, operators, materials(562, 2))
     save_validation_receipt(directory / 'good' / 'rom.npz', validation, rulers=HoldoutRulers(
         frequency=Ruler(FREQUENCY_NAME, contract_value(FREQUENCY_NAME)), band=Ruler(BAND_NAME, contract_value(BAND_NAME))), seconds=1.)
