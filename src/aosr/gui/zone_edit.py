@@ -8,8 +8,8 @@
 一律拉到那條邊的原值。補滿本身（``zone_fill``）照舊精確比對、不加容差。
 
 材料怎麼跟：畫的框代號跟切之前某一區相同，就沿用那一區的材料（搬了位置也一樣）；新畫的框與自動補的格子，
-取「切之前蓋住這一塊中心點的那一區」的材料；一個框都沒有就回整面一區，取切之前蓋住牆中心的那一區。
-切之前的分區已經對不上牆面時（例如房間改小），中心點沒被蓋到就取離它最近的那一區，所以「清掉這一面」永遠做得到。
+取「切之前蓋住這一塊中心點的那一區」的材料；一個框都沒有時，舊自動區材料、散射與做法都相同才回整面一區。
+舊自動區設定不同時拒收；沒有舊自動區時照物理查點取牆中心那一區，超出舊外框就先拉回。
 每一塊沿用了誰回在 ``inherited``：第 3 段要靠它把每區做法跟過重編的自動代號。
 
 吸附格距、最小邊是工程暫定（太碎的話網格與替身會爆），住進階參數清單 ``advanced_params.toml``（#1343），
@@ -207,6 +207,20 @@ def _surface_key(source: str, surface: dict[str, object], settings: Mapping[str,
     return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
 
 
+def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, object] | None,
+                  width: float, height: float, whole: dict[str, object]) -> tuple[str, dict[str, object]]:
+    """刪到沒有框時取一致的舊自動區；全是畫框則照舊查牆中心（#1104）。"""
+    autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
+    if not autos:
+        return _source_at(rectangles, width / 2, height / 2, whole)
+    first, surface = autos[0]
+    key = _surface_key(first.id, surface, settings)
+    if any(_surface_key(box.id, other, settings) != key for box, other in autos[1:]):
+        raise ZoneCutError("這面牆框外的幾塊材料不一樣（也包含散射或做法不同），刪掉最後一個框會合不成一整面；"
+                           "請留一個框，或先把框外改成同一種材料與做法")
+    return first.id, surface
+
+
 def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                 settings: Mapping[str, object] | None) -> FillResult:
     """補滿的每一塊沿著切之前那幾區的邊切成格，相鄰的格材料、散射係數與記的做法都一樣才併（併法同補滿：先沿 u 併最長、
@@ -402,7 +416,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     previous = _old_rectangles(entries)
     whole = _surface(entries[0])
     if not drawn:
-        source, surface = _source_at(previous, width / 2, height / 2, whole)
+        source, surface = _wall_default(previous, settings.get(wall) if settings else None, width, height, whole)
         return {"zones": [{"area": "whole_wall", **deepcopy(surface)}], "filled_ids": [],
                 "inherited": {WHOLE_WALL_KEY: source}}
     # 窄條自己判（最小邊扣掉容差：0.7 − 0.5 在浮點不到 0.2，不能因此說它太窄），補滿只管不重疊、不留空。

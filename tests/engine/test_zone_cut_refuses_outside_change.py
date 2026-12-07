@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import cast
 
 import pytest
@@ -135,3 +136,52 @@ def test_keep_original_and_unset_default_method_still_differ() -> None:
     document = _two_unframed_auto_zones()
     with pytest.raises(ZoneCutError, match="框外"):
         _cut(document, 2.1, {"auto1": {"mode": "keep_original"}})
+
+
+def test_deleting_the_last_box_returns_the_wall_to_its_own_default() -> None:
+    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))], [(1.0, 3.0, 20000.0)])
+    before = deepcopy(document)
+    result = cut_wall(document, "x0", [])
+    assert result["zones"] == [{"area": "whole_wall", "material": _material(12000.0)}]
+    assert result["inherited"] == {"whole_wall": "auto1"}
+    assert result["filled_ids"] == []
+    assert document == before
+
+
+def test_deleting_the_last_box_with_different_outside_materials_is_refused() -> None:
+    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))],
+                        [(1.0, 3.0, 20000.0), (3.0, 4.0, 15000.0)])
+    before = deepcopy(document)
+    with pytest.raises(ZoneCutError, match="框外的幾塊材料不一樣.*刪掉最後一個框.*請留一個框"):
+        cut_wall(document, "x0", [])
+    assert document == before
+
+
+def test_deleting_a_box_that_covered_the_whole_wall_keeps_the_centre_material() -> None:
+    document = _painted([CutBox(id="z1", u_m=(0.0, 4.0), v_m=(0.0, 3.0))], [(0.0, 4.0, 20000.0)])
+    before = deepcopy(document)
+    result = cut_wall(document, "x0", [])
+    assert result["zones"] == [{"area": "whole_wall", "material": _material(20000.0)}]
+    assert result["inherited"] == {"whole_wall": "z1"}
+    assert document == before
+
+
+@pytest.mark.parametrize(("settings", "scattering", "refused"), [
+    ({"auto1": {"mode": "fixed"}}, False, False),
+    ({"auto1": {"mode": "keep_original"}}, False, True),
+    ({"auto1": {"mode": "search", "max_depth_m": 0.17}}, False, True),
+    ({}, True, True),
+])
+def test_last_box_uses_the_same_material_method_and_scattering_comparison(
+        settings: dict[str, object], scattering: bool, refused: bool) -> None:
+    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))], [(1.0, 3.0, 20000.0)])
+    if scattering:
+        next(zone for zone in _zones(document) if zone["id"] == "auto1")["scattering"] = 0.3
+    before = deepcopy(document)
+    if refused:
+        with pytest.raises(ZoneCutError, match="刪掉最後一個框"):
+            cut_wall(document, "x0", [], {"x0": settings})
+    else:
+        assert cut_wall(document, "x0", [], {"x0": settings})["zones"] == [
+            {"area": "whole_wall", "material": _material(12000.0)}]
+    assert document == before
