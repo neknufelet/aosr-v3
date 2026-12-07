@@ -363,6 +363,7 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   $("reject-restart").textContent = next;
   const run = await fetch(`/api/runs/${resultId}`).then((response) => response.json()).catch(() => ({}));
   if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
+  if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
 async function load() {
   let response, data;
@@ -384,6 +385,7 @@ async function load() {
   if (!response.ok && data.run_stopped) { showUnknown(data.error, "回 01 再算一次", "計算被停掉了"); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
+  if (data.scheme_id) document.body.dataset.scheme = data.scheme_id;  // 頂列 01–04 帶這一份，不退回上次打開的那一份（審查 #1735 第 7 條）
   view = data; $("content").hidden = false;
   drawPlan(view.plan, {planXY: "result-plan-xy", planXZ: "result-plan-xz",
     detail: $("result-plan-detail"), legend: $("result-plan-legend")});

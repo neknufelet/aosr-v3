@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from aosr.physics.fem_reduced import ReducedModel
-from aosr.physics.fem_reduced_check import ValidationReport
+from aosr.physics.fem_reduced_check import HoldoutScore, ValidationReport
 from aosr.physics.fem_reduced_receipt import (
     RECEIPT_FORMAT_VERSION, SCORED_RECEIPT_VERSION, HoldoutRulers, ReducedModelNotValidated, Ruler, ScoreBasis,
     load_validated_reduced, receipt_frequency_db, receipt_path, save_validation_receipt,
@@ -166,3 +166,161 @@ def test_receipts_from_before_the_score_ruler_are_still_judged_by_frequency_and_
     _saved(model, _coarse(holdout_report), coarse, None)
     with pytest.raises(ReducedModelNotValidated):
         load_validated_reduced(coarse, rulers=RULERS)
+
+
+def _synthetic_saved(tmp_path: Path, scores: list[float] | None = None,
+                     records: tuple[HoldoutScore, ...] | None = None) -> Path:
+    """只造一階矩陣與報告；本組考卷不建替身、不做完整解。"""
+    import numpy as np
+    from aosr.geometry.shoebox import Point
+    from aosr.physics.fem_reduced_check import points_hex
+    from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
+    from tests.engine._material_gradient_zones_case import scheme
+    from tests.engine.test_endpoint_input_guards import _model
+
+    case = scheme()
+    reduced = _model(case)
+    pressure = np.ones((2, len(reduced.frequencies_hz), len(reduced.source_names), len(reduced.receiver_names)), dtype=np.complex128)
+    report = ValidationReport(
+        {name: 0.0 for name in reduced.receiver_names}, {name: 0.0 for name in reduced.receiver_names}, {}, (),
+        pressure.shape[0] * pressure.shape[1], pressure, pressure.copy(), matrices_digest(reduced.matrices),
+        computation_digest(reduced), points_hex(case.speakers),
+        points_hex({point.receiver_id: Point(*point.position_m) for point in case.receiver_set.points}))
+    path = tmp_path / "synthetic.npz"
+    if records is None:
+        _saved(reduced, report, path, scores)
+    else:
+        save_reduced(reduced, path)
+        save_validation_receipt(path, report, rulers=RULERS, seconds=SECONDS, score_records=records)
+    return path
+
+
+def _v4_document(tmp_path: Path) -> tuple[Path, dict[str, object]]:
+    """版本 4 的明確樣本；先由舊入口寫模型與依據，再只換分數區。"""
+    path = _synthetic_saved(tmp_path, [0.0, 0.0])
+    document = json.loads(receipt_path(path).read_text(encoding="utf-8"))
+    categories = ["timbre_balance", "listening_area_stability", "channel_matching"]
+    document["format_version"] = 4
+    document["score"].pop("holdout_errors")
+    document["score"]["holdouts"] = [
+        {"status": "略過", "error": _number(math.inf), "full_failed_categories": categories,
+         "reduced_failed_categories": categories, "probe_failed_categories": categories,
+         "skip_reason": "材料或房間幾何那一路算不出"},
+        {"status": "算得出", "error": _number(0.0), "full_failed_categories": [],
+         "reduced_failed_categories": [], "probe_failed_categories": None, "skip_reason": None}]
+    return path, document
+
+
+def _write_document(path: Path, document: dict[str, object]) -> None:
+    receipt_path(path).write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+
+
+def test_v4_gate_rejudges_a_valid_skip_and_finite_group(tmp_path: Path) -> None:
+    path, document = _v4_document(tmp_path)
+    _write_document(path, document)
+    refusal = None
+    try:
+        load_validated_reduced(path, rulers=RULERS)
+    except ReducedModelNotValidated as error:
+        refusal = str(error)
+    assert refusal is None, refusal
+
+
+@pytest.mark.parametrize(("change", "words"), [
+    (lambda rows: rows[0].pop("probe_failed_categories"), "探針"),
+    (lambda rows: rows[0].pop("full_failed_categories"), "失效類別"),
+    (lambda rows: rows[0].pop("reduced_failed_categories"), "失效類別"),
+    (lambda rows: rows[0].update(probe_failed_categories=[]), "重判不過"),
+    (lambda rows: rows[0].update(reduced_failed_categories=["timbre_balance"]), "重判不過"),
+    (lambda rows: rows[0].update(full_failed_categories=["low_frequency_response"],
+                               reduced_failed_categories=["low_frequency_response"],
+                               probe_failed_categories=["low_frequency_response"]), "重判不過"),
+    (lambda rows: rows[0].update(status="我說可以"), "狀態"),
+    (lambda rows: rows[1].update(error=_number((1.0 + MUTANT_MARGIN) * SCORE.value)), "重判不過"),
+    (lambda rows: rows[1].update(rows[0]), "重判不過"),
+    (lambda rows: rows[0].update(full_failed_categories=["invented"], reduced_failed_categories=["invented"],
+                               probe_failed_categories=["invented"]), "失效類別"),
+], ids=["missing-probe", "missing-full", "missing-reduced", "probe-finite", "different-failures", "low-frequency",
+        "invented-status", "self-reported-true", "all-skipped", "invented-category"])
+def test_v4_gate_rejects_incomplete_or_forged_skip_evidence(tmp_path: Path,
+                                                        change: Callable[[list[dict[str, object]]], object], words: str) -> None:
+    path, document = _v4_document(tmp_path)
+    score = document["score"]
+    assert isinstance(score, dict)
+    rows = score["holdouts"]
+    assert isinstance(rows, list)
+    change(rows)
+    if words == "重判不過":
+        # 最大差也一致改掉，讓本題只考重判，而非抓到自報數字兩份不一致。
+        score["max"] = _number(max((float.fromhex(row["error"]["hex"])
+            for row in rows if row["status"] != "略過"), default=math.inf))
+    _write_document(path, document)
+    with pytest.raises(ReducedModelNotValidated) as caught:
+        load_validated_reduced(path, rulers=RULERS)
+    assert words in str(caught.value), str(caught.value)
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_legacy_versions_keep_their_original_verdicts(tmp_path: Path, version: int) -> None:
+    path = _synthetic_saved(tmp_path, [0.0, math.inf] if version == 3 else None)
+    document = json.loads(receipt_path(path).read_text(encoding="utf-8"))
+    document["format_version"] = version
+    if version == 1:
+        for key in ("source_points", "receiver_points"):
+            document["reduced_model"].pop(key)
+    document.update(status="通過", within_contract=True)
+    _write_document(path, document)
+    if version == 3:
+        with pytest.raises(ReducedModelNotValidated, match="重判不過"):
+            load_validated_reduced(path, rulers=RULERS)
+    else:
+        assert load_validated_reduced(path, rulers=RULERS).receiver_names
+
+
+@pytest.mark.parametrize("version", [None, "4"])
+def test_missing_or_string_version_is_refused(tmp_path: Path, version: object) -> None:
+    path, document = _v4_document(tmp_path)
+    if version is None:
+        document.pop("format_version")
+    else:
+        document["format_version"] = version
+    _write_document(path, document)
+    with pytest.raises(ReducedModelNotValidated, match="版本"):
+        load_validated_reduced(path, rulers=RULERS)
+
+
+@pytest.mark.parametrize("all_skipped", [False, True])
+def test_v4_writer_records_evidence_and_roundtrips_the_verdict(tmp_path: Path, all_skipped: bool) -> None:
+    categories = ("timbre_balance", "listening_area_stability", "channel_matching")
+    skipped = HoldoutScore("略過", math.inf, categories, categories, categories, "材料或房間幾何那一路算不出")
+    finite = HoldoutScore("算得出", 0.0, (), (), None, None)
+    records = (skipped, skipped if all_skipped else finite)
+    path = _synthetic_saved(tmp_path, records=records)
+    document = json.loads(receipt_path(path).read_text(encoding="utf-8"))
+    assert document["format_version"] == 4
+    assert document["score"]["holdouts"][0] == {
+        "status": "略過", "error": _number(math.inf), "full_failed_categories": list(categories),
+        "reduced_failed_categories": list(categories), "probe_failed_categories": list(categories),
+        "skip_reason": skipped.skip_reason}
+    assert document["score"]["max"] == _number(math.inf if all_skipped else 0.0)
+    assert document["within_contract"] is (not all_skipped)
+    if all_skipped:
+        with pytest.raises(ReducedModelNotValidated, match="不通過"):
+            load_validated_reduced(path, rulers=RULERS)
+    else:
+        assert load_validated_reduced(path, rulers=RULERS).receiver_names
+        for basis in (ScoreBasis("another-purpose", BASIS.category_weights),
+                      ScoreBasis(BASIS.purpose, tuple(reversed(BASIS.category_weights)))):
+            with pytest.raises(ReducedModelNotValidated, match="用途"):
+                load_validated_reduced(path, rulers=dataclasses.replace(RULERS, score_basis=basis))
+
+
+def test_v4_gate_checks_band_energy_even_for_skipped_materials(tmp_path: Path) -> None:
+    path, document = _v4_document(tmp_path)
+    seats = document["seats"]
+    assert isinstance(seats, dict)
+    for seat in seats.values():
+        seat["band_db"] = _number((1.0 + MUTANT_MARGIN) * RULERS.band.value)
+    _write_document(path, document)
+    with pytest.raises(ReducedModelNotValidated, match="重判不過"):
+        load_validated_reduced(path, rulers=RULERS)

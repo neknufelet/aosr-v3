@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
     from aosr.physics.fem_reduced_build import BuildProgress
     from aosr.reporting.scheme import Scheme
-    from aosr.physics.fem_reduced_check import ValidationReport
+    from aosr.physics.fem_reduced_check import HoldoutScore, ValidationReport
 
 SIGNALS: Final = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 # 補訓練最多加幾批新的組（一批補到池裡殘差到停止值才加下一批；預算先用完就先停）。
@@ -168,13 +168,29 @@ def _result(work: Path, result: SurrogateResult) -> None:
     from aosr.gradient.run import write_json_atomic
     from aosr.gradient.surrogate_files import RESULT_FILE
     write_json_atomic(work / RESULT_FILE, result)
+    sys.stdout.write(f"{result.message}\n")
 
 
-def _rebuild_hint(stop_reason: str) -> str:
-    """驗證沒過時重建有沒有用：預算用完才停的，加大預算可能會過；殘差先達標才停的，照同樣設定重建結果一模一樣
+def _uncomputable_count(score_records: Sequence[HoldoutScore]) -> int:
+    return sum(row.status != "略過" and not math.isfinite(row.error) for row in score_records)
+
+
+def _failed_score_text(maximum: float | None, score_records: Sequence[HoldoutScore]) -> str:
+    text = "沒有算得出的組" if maximum is None else f"分數最大差 {maximum:.4g}"
+    failed = _uncomputable_count(score_records)
+    return text + (f"；另有 {failed} 組算不出分數，判不過" if failed else "")
+
+
+def _rebuild_hint(stop_reason: str, score_records: Sequence[HoldoutScore] = ()) -> str:
+    """驗證沒過時重建有沒有用：預算用完且分數只是有限數超尺，加大預算才可能會過；殘差先達標才停的，照同樣設定重建結果一模一樣
     （訓練材料與補點都是固定種子），加預算沒用。"""
     from aosr.physics.fem_reduced_build import STOP_BUDGET, STOP_ROUND_LIMIT
 
+    failed = _uncomputable_count(score_records)
+    if failed:
+        return f"建模停止原因：{stop_reason}——有 {failed} 組替身或完整解算出非有限數，重建不一定有用，請回報"
+    if score_records and all(row.status == "略過" for row in score_records):
+        return f"建模停止原因：{stop_reason}——全部組都略過，沒有算得出的組可比分數，重建不一定有用，請回報"
     if stop_reason == STOP_ROUND_LIMIT:
         return ("建模停止原因：補訓練補到開跑那一道固定材料核對過了就停（候選池的殘差還沒到停止值）——"
                 "照同樣設定重建會停在同一輪、結果一模一樣（固定種子），加預算沒用；要過得給這一次建模更嚴的停止殘差（stop_residual）")
@@ -850,9 +866,8 @@ def _identity_before_loading() -> str | None:
 
 
 def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
-              capabilities_path: Path) -> tuple[ValidationReport, float, tuple[float, ...], bool]:
-    """留出驗證：整條頻率軸完整解對替身、每組留出材料的分數誤差（#1603），寫驗證收據（版本 3）；回報告、耗時（含算分數）、
-    每組分數誤差、准不准用（帶能量與分數兩把尺都過；逐頻 dB 差只報不判）。"""
+              capabilities_path: Path) -> tuple[ValidationReport, float, tuple[HoldoutScore, ...], bool]:
+    """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 4 收據；回報告、耗時、逐組紀錄與准用判決。"""
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
     from aosr.physics.fem_reduced_receipt import save_validation_receipt
@@ -864,19 +879,19 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
                               dense_threads=job.dense_threads, progress=job.progress.validation)
     scores = _holdout_scores(job, prepared, model, report, capabilities_path, rulers.score_basis.category_weights)
     seconds = time.perf_counter() - clock
-    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_errors=scores)
+    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_records=scores)
     within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
     return report, seconds, scores, within
 
 
 def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report: ValidationReport,
-                    capabilities_path: Path, weights: tuple[float, ...]) -> tuple[float, ...]:
+                    capabilities_path: Path, weights: tuple[float, ...]) -> tuple[HoldoutScore, ...]:
     """每組留出材料用替身與完整解聲壓各算一次搜尋目標的差（:mod:`aosr.gradient.holdout_score`），評分常數跟終點同一支建。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.paths import config_path
     from aosr.gradient.endpoint_six import scoring_context
-    from aosr.gradient.holdout_score import holdout_score_errors
+    from aosr.gradient.holdout_score import holdout_score_records
 
     path = capabilities_path.resolve()
     context = scoring_context(job.scheme, model, job.scheme.purpose, capabilities=load_capabilities(path),
@@ -885,7 +900,7 @@ def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report:
     if tuple(float(value) for value in context.constants.category_weights) != weights:
         raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據")
     designs = [prepared.sets.scoring_designs(item) for item in prepared.holdout_sets]
-    return holdout_score_errors(context, model, designs, report.full_pressure, report.reduced_pressure)
+    return holdout_score_records(context, model, designs, report.full_pressure, report.reduced_pressure)
 
 
 def build(args: argparse.Namespace) -> int:
@@ -893,9 +908,7 @@ def build(args: argparse.Namespace) -> int:
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex
     from aosr.gradient.surrogate_coverage import _bind_training, check_covers
-    from aosr.gradient.surrogate_files import (
-        EXIT_INSTALLED, EXIT_NOT_USABLE, MODEL_FILE, TRAINING_FILE, SurrogateResult,
-    )
+    from aosr.gradient.surrogate_files import EXIT_INSTALLED, EXIT_NOT_USABLE, MODEL_FILE, TRAINING_FILE, SurrogateResult, holdout_skip_text, holdout_summary
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
     job = _open(args, code_identity)
@@ -912,7 +925,9 @@ def build(args: argparse.Namespace) -> int:
                        full_solves=ledger.full_solves, rank=ledger.rank, validation_done=0,
                        validation_total=len(holdout) * len(axis))
     rulers = run.holdout_rulers(job.scheme.purpose)
-    report, seconds, scores, within = _validate(job, prepared, model, npz, args.capabilities)
+    report, seconds, score_records, within = _validate(job, prepared, model, npz, args.capabilities)
+    score_error, skipped, skip_reason = holdout_summary(score_records)
+    skip_text = holdout_skip_text(len(score_records), skipped, skip_reason)
     assert rulers.score is not None
     score_ruler = rulers.score.value
     extended = ("" if extension is None or not extension.added else
@@ -920,19 +935,19 @@ def build(args: argparse.Namespace) -> int:
 
     def verdict(kind: Verdict, message: str, *, slot_text: str | None = None, retired: str | None = None) -> None:
         _result(job.work, SurrogateResult(
-            verdict=kind, message=message, stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
+            verdict=kind, message=message + (f"。{skip_text}" if skip_text else ""), stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             device_reason=job.device_reason,
             frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
-            score_error=max(scores) if math.isfinite(max(scores)) else None,
+            score_error=score_error, holdout_total=len(score_records), holdout_skipped=skipped, holdout_skip_reason=skip_reason,
             rulers={"score": score_ruler, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))
 
     if not within:
-        verdict("not_validated", f"留出驗證沒過（分數最大差 {max(scores):.4g}，尺 {score_ruler:g}；帶能量最大差 "
+        verdict("not_validated", f"留出驗證沒過（{_failed_score_text(score_error, score_records)}，尺 {score_ruler:g}；帶能量最大差 "
                 f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
                 f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
-                f"{_rebuild_hint(ledger.stop_reason)}")
+                f"{_rebuild_hint(ledger.stop_reason, score_records)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
     save_operators_stamp(npz, operators, rulers=rulers)

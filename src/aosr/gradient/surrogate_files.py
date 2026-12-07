@@ -14,11 +14,14 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX
+
+if TYPE_CHECKING:
+    from aosr.physics.fem_reduced_check import HoldoutScore
 
 PROGRESS_FILE: Final = "progress.json"
 RESULT_FILE: Final = "result.json"
@@ -37,6 +40,7 @@ EXIT_NOT_USABLE: Final = 4
 Phase = Literal["preparing", "building", "fixed_checking", "validating", "checking", "installing"]
 Verdict = Literal["installed", "not_validated", "gate_refused"]
 ESTIMATE_LABEL: Final = "推估"
+HOLDOUT_SKIP_REASON: Final = "這幾組的材料組合，分數本來就算不出來（完整計算也一樣），不算替身不準"
 
 
 class _Frozen(BaseModel):
@@ -156,13 +160,31 @@ class SurrogateResult(_Frozen):
     # 每座位的差；固定材料核對算不出有限數的那一格寫 None（不可估，3a 替-25：修前整份判決寫不出來、整件變一般失敗）。
     frequency_db_by_seat: dict[str, float | None] = Field(default_factory=dict)
     band_db_by_seat: dict[str, float | None] = Field(default_factory=dict)
-    # 留出材料分數誤差的最大值（#1603：准用看它與帶能量；逐頻只報不判）。舊檔沒有這一格；算不出有限數也是 None（判不過）。
+    # 只取「算得出」的組的最大分數差；沒有算得出的組才是 None。判決另看完整逐組證據與帶能量。
     score_error: float | None = Field(default=None, ge=0.0)
+    # #1468 選填摘要：總組數含算得出、略過與判不過；略過原因用統一的產品句、不列類別。
+    # 舊結果檔沒有這三格時照讀為 None，不推測略過數、不補略過句；這些格只供顯示，准用依據仍是驗證收據。
+    holdout_total: int | None = Field(default=None, ge=0)
+    holdout_skipped: int | None = Field(default=None, ge=0)
+    holdout_skip_reason: str | None = None
     rulers: dict[str, float] = Field(default_factory=dict)
     within_contract: bool | None = None
     slot: str | None = None
     retired: str | None = None
     finished_at: float
+
+
+def holdout_summary(records: Sequence[HoldoutScore]) -> tuple[float | None, int, str | None]:
+    """只整理顯示用的最大差、略過數與統一白話原因，不參與准用重判。"""
+    maximum = max((row.error for row in records if row.status == "算得出" and math.isfinite(row.error)), default=None)
+    skipped = sum(row.status == "略過" for row in records)
+    # 收據的逐組原因留作證據，產品不從它猜具體成因、也不截掉括號。
+    return maximum, skipped, HOLDOUT_SKIP_REASON if skipped else None
+
+
+def holdout_skip_text(total: int | None, skipped: int | None, reason: str | None) -> str:
+    """結果與網頁共用的一句話；舊檔缺摘要或這次沒有略過，就不加句子。"""
+    return f"{total} 組裡略過 {skipped} 組：{HOLDOUT_SKIP_REASON}" if total is not None and skipped and reason else ""
 
 
 def device_warning(device: Literal["cpu", "gpu"], reason: str | None) -> str | None:

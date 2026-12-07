@@ -35,7 +35,7 @@ from aosr.config.paths import config_path
 from aosr.config.surrogate_training import load_surrogate_training_settings
 from aosr.gradient.surrogate_files import (
     EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, ESTIMATE_LABEL, FIXED_ROUNDS_FILE, PROGRESS_FILE, RESULT_FILE,
-    SurrogateProgress, SurrogateResult, device_warning, estimate, fixed_round_lines, read_fixed_rounds,
+    SurrogateProgress, SurrogateResult, device_warning, estimate, fixed_round_lines, holdout_skip_text, read_fixed_rounds,
 )
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
@@ -218,9 +218,14 @@ class SurrogateBuilds:
         # 開跑那一道固定材料核對每做一次的數字（#1128）；核過一次之後還在建模就是在補訓練。
         checks = read_fixed_rounds(work / FIXED_ROUNDS_FILE)
         labels = _labels(self._dir(build.build_id) / USER_LIBRARY_NAME) if checks else {}
+        skip_text = "" if result is None else holdout_skip_text(result.holdout_total, result.holdout_skipped,
+                                                             result.holdout_skip_reason)
+        if result is not None and skip_text and skip_text not in result.message:
+            result = result.model_copy(update={"message": f"{result.message}。{skip_text}"})
         return {"build_id": build.build_id, "scheme_id": build.scheme_id, "slot_key": build.slot_key, "slot": build.slot,
                 "created_at": build.created_at, "request": build.request.model_dump(mode="json"),
-                "state": state, "state_text": STATE_TEXTS[state], "actions": {"stop": running and state != "stopping"},
+                "state": state, "state_text": STATE_TEXTS[state] + (f"。{skip_text}" if skip_text else ""),
+                "actions": {"stop": running and state != "stopping"},
                 "progress": None if progress is None else progress.model_dump(mode="json"),
                 "estimate": (estimate(progress, time.time(), extending=bool(checks)) if running and progress is not None
                              else None),

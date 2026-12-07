@@ -177,6 +177,17 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #ss-plan .around.out{stroke:var(--bad);fill:var(--bad)}
 #around-message{color:var(--bad)}
 #ss-plan .dim{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+/* #1735 第 3 條：沒讀到方案時左邊不放空白，改放一塊「還沒打開方案。」與三顆按鈕。 */
+#ss-empty{margin:8px 0 16px}
+#ss-empty .actions{margin:12px 0}
+#ss-empty a,#ss-empty button{display:inline-flex;align-items:center;margin:0 12px 0 0;padding:6px 16px;border:1.5px solid var(--ctl-line);
+  background:var(--ctl);color:var(--ink);font-size:13px;text-decoration:none;cursor:pointer}
+#ss-empty a.ss-running{border-color:var(--acc)}
+body[data-ss-empty] #ss-plan,body[data-ss-empty] #room-3d,body[data-ss-empty] .ss-views,body[data-ss-empty] #ss-size,
+body[data-ss-empty="1"] #run-log{display:none}
+/* #1735 第 4 條：這一頁這一份正在搜擺位時右欄三塊最上面那一行（白框細線、橘字）。 */
+.ss-locked{margin:0 0 12px;padding:8px 12px;border:1.5px solid var(--ctl-line);font-size:13px;color:var(--ink)}
+.ss-locked b{color:var(--acc);font-weight:600}
 /* 右欄分頁（老闆 12-05，同 01）：右欄 380 寬，頂上一排方格跟左邊平面／3D 同一套（.seg）；一格固定 20% 寬，多了換第二排。
    右欄的 data-tab 是現在那一格，其他項藏起來（search_tabs.js）。 */
 .ss-tabs{position:sticky;top:var(--top);z-index:2;margin:0;padding:0 0 14px;background:var(--panel)}

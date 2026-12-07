@@ -72,6 +72,14 @@ def front_wall(scheme: Scheme) -> str | None:
 CORNER_WORDS = {"front_left": "左前斜牆", "front_right": "右前斜牆", "back_left": "左後斜牆", "back_right": "右後斜牆"}
 
 
+def reflection_words(scheme: Scheme) -> dict[str, str]:
+    """反射路徑經過的每一面給人看的名字：六面牆照 wall_words，非長方形的四面斜牆照角名，打到家具寫「家具」。
+
+    反射只記「furniture」、不記是哪一件，所以一律寫「家具」（02 早期反射圖與結果頁同一個叫法，老闆 12-06）。
+    """
+    return wall_words(scheme) | CORNER_WORDS | {"furniture": "家具"}
+
+
 def wall_words(scheme: Scheme) -> dict[str, str]:
     """六面牆給人看的名字；地板、天花不變，四面牆定得出前牆時換成前後左右，否則照座標名。"""
     front = front_wall(scheme)
