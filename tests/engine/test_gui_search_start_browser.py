@@ -166,7 +166,8 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
         _tick(page)
         expect(page.locator("#job-state")).to_contain_text("搜尋中")
         expect(page.locator("#job-progress")).to_have_attribute("href", f"/searches/{folder.name}")
-        expect(page.locator("#busy-line")).to_contain_text(f"方案「{NAME}」的擺位搜尋")
+        # #1735 第 3 條：忙的就是這一頁這一份正在搜擺位那一場時不寫紅字（頁底進度條已經講了）。
+        expect(page.locator("#busy-line")).to_be_hidden()
         _shot(page, "search-start-running")
         page.locator("#run-log").evaluate("details => { details.open = true; }")  # #1342 02：舊的工作列收在「執行紀錄」
         on_tab(page, "#job-stop").click()
@@ -545,6 +546,7 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
     cut = cast(str, jobs.start(NAME, _body())["job_id"])
     _folder(jobs, cut)
     launcher.active.clear()
+    # 舊的單跑連結（只帶 job、不帶方案）照舊露出執行紀錄那一跑（審查 #1735 第 6 條）。
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?job={done}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("做完了")
@@ -553,7 +555,9 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
         expect(page.locator("#job-stop")).to_be_hidden()
         on_tab(page, "#job-select").click()
         expect(on_tab(page, "#job-result")).to_be_visible()
+        # #1735 第 6 條：按鈕改「到這一跑 ▸」，按了換頁到那一跑（網址帶 job，執行紀錄那一段照樣打開）。
         page.locator("#job-list tr", has_text="中斷").get_by_role("button").click()
+        page.wait_for_url(lambda address: f"job={done}" not in address)
         expect(page.locator("#job-result")).to_be_hidden()
         expect(on_tab(page, "#job-resume")).to_be_visible()
         expect(page.locator("#job-select")).to_be_hidden()

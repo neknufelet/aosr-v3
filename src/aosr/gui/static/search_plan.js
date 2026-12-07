@@ -330,6 +330,7 @@ function moveTo(raw) {
   }
 }
 function down(event) {
+  if (window.placementRunning?.()) return;  // 這一頁這一份正在搜擺位：平面圖上的拖曳先鎖住（#1735 第 4 條）
   const handle = event.target.closest?.("[data-drag]");
   if (!handle || event.button !== 0) return;
   if (handle.dataset.drag === "remove") {

@@ -26,7 +26,9 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 async function getJson(path, options = {}) {
   const reply = await fetch(path, {cache: "no-store", ...options});
   const body = await reply.json().catch(() => ({error: `伺服器出錯（狀態 ${reply.status}）`}));
-  if (!reply.ok) throw new Error(body.error || `狀態 ${reply.status}`);
+  // 方案存不進去（422）時原因放在 problems（每一條有 text），不在 error：照那幾句講，不准只剩「狀態 422」（老闆 12-06）。
+  const problems = Array.isArray(body.problems) ? body.problems.map((item) => item?.text).filter(Boolean).join("；") : "";
+  if (!reply.ok) throw new Error(body.error || problems || `伺服器出錯（狀態 ${reply.status}）`);
   return body;
 }
 
@@ -269,21 +271,29 @@ async function use(event) {
     // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
     // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
     const listing = await getJson("/api/search-jobs");
-    const newest = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0];
-    if (newest?.job_id !== job.job_id) { note("這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按"); follow(); return; }
+    // 跟頁底同一支判斷（newestOf：正在算的那一場優先）：舊的一場被接續了，不准照已做完的新一場寫回（審查 #1736 第 1 條）。
+    const newest = newestOf(listing.jobs, name);
+    if (newest?.job_id !== job.job_id) {
+      note(newest && newest.created_at < job.created_at ? "這份方案有另一場正在搜擺位（可能是別的分頁接續的），已換過去；看過再按"
+        : "這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按");
+      follow();
+      return;
+    }
     const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
       || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
     const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
     const placed = detail.placed;
     scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
     for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
-    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲傾角
+    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲位置與傾角
     // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
+    // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（src/aosr/search/layout.py 的 cloud_tilt_pose）；只帶傾角，
+    // 斜的天雲留在原本的高度、一端穿出天花板，整份存不進去（老闆 12-06「寫不回方案：狀態 422」）。
     const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
     for (const item of scheme.furniture || []) {
       const found = searched.get(item.furniture_id);
       if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
+      if (found.placement.bottom_center_m) item.placement.bottom_center_m = found.placement.bottom_center_m;
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
@@ -296,7 +306,7 @@ async function use(event) {
     const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
     window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
-  } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
+  } catch (error) { note(`寫不回方案（方案沒有改）：${error.message}`); } finally { if (!leaving) applying = false; }
 }
 // 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
 // 才清（別的訊息不動）；畫著的還是寫回前的位置（右欄、「現在」幾格），重讀方案換成寫回之後的（Fable 複查第 1、2 點與補修）。
@@ -319,19 +329,29 @@ async function stop() {
   follow();
 }
 
+// 頁底追哪一場：這一份方案的擺位搜尋裡正在算的那一場優先（接續了較舊的一場也追得到，審查 #1735 第 4 條），沒有就最新的一場。
+// 02 整頁輪詢（search_start.js 的 refresh）用同一支判斷要不要叫頁底換。
+function newestOf(jobs, name) {
+  const mine = (jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
+    .sort((a, b) => b.created_at - a.created_at);
+  return mine.find((item) => RUNNING.has(item.state)) || mine[0] || null;
+}
+window.placementNewest = newestOf;
+
 async function follow() {
   clearTimeout(timer);
   timer = null;
   // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
   const name = pageScheme();
+  // 鎖（data-ss-running）只在替讀好的那一份判定之後才放：讀新方案的路上、讀失敗都留著——放早了，天雲那一塊會在讀的路上
+  // 解開、改動照舊存回正在搜擺位的那一份（審查 #1736 第二輪 b1）。讀好了 readScheme 會再叫這裡。
   if (!name) return;
   followed = name;
   const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
     const listing = await getJson("/api/search-jobs");
-    const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0] || null;
-    if (pageScheme() !== name || turn !== follows) return;
+    const mine = newestOf(listing.jobs, name);
+    if (pageScheme() !== name || turn !== follows) return;  // 鎖照上面那條規矩留著，等讀好的那一份來判
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {
@@ -356,10 +376,14 @@ async function follow() {
   // 每次都重畫下方按鈕：清單讀不到（或還沒有搜尋資料夾）時也要照這一份現在的狀態，不留上一份的「用第 N 組」、
   // 也不在這一份停下之後還顯示搜擺位中與停止鈕（審查回合）。
   renderGo();
+  // 這一頁這一份正在搜擺位：右欄鎖住（#1735 第 4 條）；停止或算完就解開。
+  if (running() && job.scheme_id === name) document.body.dataset.ssRunning = "1";
+  else delete document.body.dataset.ssRunning;
   if (running()) timer = setTimeout(follow, POLL_MS);
 }
 window.followPlacementSearch = follow;
 window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
+window.placementRunning = () => Boolean(job && RUNNING.has(job.state) && job.scheme_id === pageScheme());  // 02 這一頁這一份正在搜擺位（#1735）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
 window.searchChosenPlacement = () => {
   const row = data?.rows?.[chosen];
