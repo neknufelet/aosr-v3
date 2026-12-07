@@ -16,11 +16,11 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import plain_problem, plain_problems
 from aosr.gui.zone_design import NAME
-from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones
+from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones, plan_shape
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
 from aosr.physics.report_validation import FieldValueError, wall_numbers
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError
 
 Bounds = tuple[tuple[float, float], tuple[float, float]]
@@ -38,6 +38,8 @@ class ImpedanceWalls:
 
     room_m: Room
     by_wall: Mapping[str, float]
+    # 原方案的平面（推牆、切角與斜牆材質）；長方體是 None。跟設計的平面不同就比不出這一區原本是什麼（5B-09）。
+    plan: RoomPlan | None = None
 
 
 ComparisonWalls = OriginalWalls | ImpedanceWalls | OriginalProblem
@@ -70,8 +72,8 @@ def comparison_walls(scheme: Scheme, *, capabilities: CapabilityTable | None = N
     validate_original_walls(scheme, capabilities=capabilities)
     zones = scheme.scene.surface_zones_by_wall
     if zones is None:
-        return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {})
-    return OriginalWalls(scheme.scheme_id, scheme.scene.room_m, zones)
+        return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {}, scheme.scene.plan)
+    return OriginalWalls(scheme.scheme_id, scheme.scene.room_m, zones, None, scheme.scene.plan)
 
 
 class _WallConverter(Protocol):
@@ -189,14 +191,18 @@ def _comparison_value(material: ComparisonMaterial) -> ComparisonMaterial:
 
 
 def different_from_original(original: ComparisonWalls | None, room: Room, wall: str, key: str,
-                            box: Bounds | None, material: ComparisonMaterial) -> ConstructionComparison:
-    """比較方案與蓋住這一區的原牆；原檔有分區時帶回原牆材料。"""
+                            box: Bounds | None, material: ComparisonMaterial,
+                            design_plan: RoomPlan | None = None) -> ConstructionComparison:
+    """比較方案與蓋住這一區的原牆；原檔有分區時帶回原牆材料。``design_plan`` 是設計的平面（推牆、切角）：
+    跟原方案的平面不同就比不出這一區原本是什麼（逐塊審主線第五步 agy 5B-09：修前只核外框尺寸）。"""
     if original is None:
         return ConstructionComparison("unknown", reason="沒指原方案")
     if isinstance(original, OriginalProblem):
         return ConstructionComparison("unknown", reason=original.reason)
     if original.room_m != room:
         return ConstructionComparison("unknown", reason="原方案的房間尺寸跟設計不同")
+    if plan_shape(original.plan) != plan_shape(design_plan):
+        return ConstructionComparison("unknown", reason="原方案的平面跟設計不同（推牆或切角），看不出這一區原本是什麼")
     if isinstance(original, ImpedanceWalls):
         return ConstructionComparison("original" if original.by_wall[wall] == _comparison_value(material) else "picked")
     if box is None:
@@ -228,7 +234,7 @@ class ConstructionPick:
 
 def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, object], recorded: str | None,
                       original: Callable[[], ComparisonWalls | None], room: Room, wall: str, key: str,
-                      box: Bounds | None) -> ConstructionPick | None:
+                      box: Bounds | None, design_plan: RoomPlan | None = None) -> ConstructionPick | None:
     """先比原牆。舊檔沒有選料代號也能據此認出更換過的裸構造。"""
     if recorded is None and not isinstance(material, Assembly):
         return None
@@ -238,11 +244,11 @@ def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, obj
         # 降成一句提醒，超過 50 mm 上限照放）。指了原方案時換材料那一支會從原牆貼，背後照舊當原牆。
         under = material.wall
         if (recorded is not None and isinstance(under, Assembly) and same_build(standalone.get(recorded, under), under)
-                and different_from_original(original(), room, wall, key, box, under).state == "unknown"):
+                and different_from_original(original(), room, wall, key, box, under, design_plan).state == "unknown"):
             return ConstructionPick(None, ConstructionComparison("picked"), under_counts=True)
         return ConstructionPick(None, ConstructionComparison("picked"), recorded or "")
     identifier = matching_construction(material, standalone)
-    comparison = different_from_original(original(), room, wall, key, box, material)
+    comparison = different_from_original(original(), room, wall, key, box, material, design_plan)
     if comparison.state == "unknown" and recorded is None and identifier is None:
         return None
     if comparison.state == "unknown" and recorded is not None:

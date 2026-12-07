@@ -241,7 +241,7 @@ def main(output: Path) -> None:
     zones['xL'] = assembly['x0']
     scheme = Scheme.model_validate({**scheme.model_dump(), 'scene':{**scheme.scene.model_dump(), 'surface_zones_by_wall':zones}})
     model = model_for(scheme)
-    save_reduced(model, output.parent/'six-model.npz')
+    save_reduced(model, output.parent/'six-model.npz', bind_training_note=False)
     calls = 0
     cached: list[SixCategoryConstants] = []
     original = build.build_constants

@@ -28,6 +28,10 @@
 用替身聲壓與完整解聲壓各算一次搜尋目標的差（呼叫端算好傳進來，:mod:`aosr.gradient.holdout_score`），收據多一個 ``score``
 區（每組一格、最大一格，hex 一份、十進位一份），尺記 ``band`` 與 ``score`` 兩把。閘門照收據的版本判：版本 3 用帶能量與分數
 重判；版本 1、2（分數尺之前建的）照舊用逐頻與帶能量重判，舊替身照收。
+
+版本 4（#1468）：``score.holdouts`` 每組記三態、差值、完整解／替身／合成聲壓探針的失效類別與略過原因。
+略過與判不過的差值記正無限大，``score.max`` 只取未略過組（全略過記正無限大、判不過）。閘門從這些證據重判，
+不信自報狀態；兩側與探針的失效集合必須相同、不能含低頻目標，且至少剩一組算得出。版本 1–3 沿用原判法。
 """
 from __future__ import annotations
 
@@ -40,7 +44,8 @@ from typing import TypeGuard, cast
 
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import (
-    PointHex, ValidationReport, scored_within_contract, seats_within_contract, within_reduced_contract,
+    HOLDOUT_STATUSES, PRESSURE_SCORE_CATEGORIES, HoldoutScore, HoldoutStatus, PointHex, ValidationReport,
+    holdout_record_valid, scored_within_contract, seats_within_contract, within_reduced_contract,
 )
 from aosr.physics.fem_reduced_store import (
     computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
@@ -50,7 +55,8 @@ from aosr.physics.fem_reduced_store import (
 RECEIPT_FORMAT_VERSION = 2
 # 帶分數誤差的收據（#1603）：准用看帶能量與分數兩把尺。
 SCORED_RECEIPT_VERSION = 3
-_READABLE_VERSIONS = (1, 2, 3)
+RECORD_RECEIPT_VERSION = 4
+_READABLE_VERSIONS = (1, 2, 3, 4)
 _POINT_KINDS = (("source_points", "喇叭"), ("receiver_points", "座位"))
 RECEIPT_STATUSES = ("通過", "不通過")
 _PASSED = RECEIPT_STATUSES[0]
@@ -73,7 +79,7 @@ class Ruler:
 class HoldoutRulers:
     """留出驗證的尺：每座位逐頻最大 dB 差、完整覆蓋 1/3 八度帶的最大帶能量 dB 差、每組留出材料的分數誤差（#1603）。
 
-    版本 3 收據准用看 ``band`` 與 ``score``；``frequency`` 留給分數尺之前的舊收據重判與沿用抽查。
+    版本 3、4 收據准用看 ``band`` 與 ``score``；``frequency`` 留給分數尺之前的舊收據重判與沿用抽查。
     """
 
     frequency: Ruler
@@ -86,7 +92,7 @@ class HoldoutRulers:
 class ScoreBasis:
     """分數誤差是在哪一個用途、哪一組六類權重下算的（#1603 審查）：權重跟用途走、也可能改，換了就不是同一個分數。
 
-    寫版本 3 收據要給；准用時給了就要跟收據記的逐位相同（用途字串、權重的 hex），不同就拒（分數要照現在的用途重驗）。
+    寫版本 3、4 收據要給；准用時給了就要跟收據記的逐位相同（用途字串、權重的 hex），不同就拒（分數要照現在的用途重驗）。
     """
 
     purpose: str
@@ -153,19 +159,22 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
 
 
 def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers: HoldoutRulers,
-                            seconds: float, score_errors: Sequence[float] | None = None) -> Path:
+                            seconds: float, score_errors: Sequence[float] | None = None,
+                            score_records: Sequence[HoldoutScore] | None = None) -> Path:
     """寫 ``<名>.validation.json``，回收據路徑；``seconds`` 是驗證（不含建模）的耗時。
 
     先 :func:`load_reduced` 核過那份替身，再核報告是對它做的、而且整份做完（見 :func:`_checked_report`）；
     收據已存在就報錯，不覆寫。給了 ``score_errors``（每組留出材料一格）就寫版本 3、准用看帶能量與分數（``rulers.score``
-    要給）；沒給照舊寫版本 2、看逐頻與帶能量。
+    要給）；新入口給 ``score_records`` 寫版本 4、按逐組證據略過；兩者都沒給照舊寫版本 2。
     """
     model = load_reduced(npz_path)
     _checked_report(report, model, seconds)
-    scored = _checked_scores(report, rulers, score_errors)
+    records = _checked_records(score_records, score_errors)
+    scored = _checked_scores(report, rulers, tuple(row.error for row in records) if records is not None else score_errors)
     within = (within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
               if scored is None else
-              scored_within_contract(report.band_db_by_seat, scored[0], band_db=rulers.band.value, score=scored[1].value))
+              scored_within_contract(report.band_db_by_seat, records if records is not None else scored[0],
+                                     band_db=rulers.band.value, score=scored[1].value))
     ledger = model.ledger
     seats = {
         name: {"frequency_db": _number(report.frequency_db_by_seat[name]),
@@ -174,7 +183,8 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
                                    if report.partial_band_db_by_seat else None)}
         for name in model.receiver_names}
     document: dict[str, object] = {
-        "format_version": RECEIPT_FORMAT_VERSION if scored is None else SCORED_RECEIPT_VERSION,
+        "format_version": (RECORD_RECEIPT_VERSION if records is not None else
+                           RECEIPT_FORMAT_VERSION if scored is None else SCORED_RECEIPT_VERSION),
         "reduced_model": {
             **_model_identity(npz_path, model),
             "source_points": {name: list(report.source_points[name]) for name in model.source_names},
@@ -195,13 +205,37 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
         errors, score_ruler = scored
         cast(dict[str, object], document["rulers"])["score"] = {"name": score_ruler.name, "value": _number(score_ruler.value)}
         basis = cast(ScoreBasis, rulers.score_basis)
-        document["score"] = {"holdout_errors": [_number(value) for value in errors], "max": _number(max(errors)),
-                             "basis": {"purpose": basis.purpose,
-                                       "category_weights": [_number(value) for value in basis.category_weights]}}
+        document["score"] = _score_document(errors, basis, records)
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
     publish_exclusive(target, text.encode("utf-8"))  # 寫到一半中斷不留半份收據（3c 6）
     return target
+
+
+def _checked_records(records: Sequence[HoldoutScore] | None,
+                     errors: Sequence[float] | None) -> tuple[HoldoutScore, ...] | None:
+    if records is None:
+        return None
+    if errors is not None:
+        raise ValueError("分數誤差與逐組紀錄只能給一種，避免兩份證據對不上")
+    if any(not holdout_record_valid(row) for row in records):
+        raise ValueError("留出分數紀錄的狀態、差值或失效證據對不上")
+    return tuple(records)
+
+
+def _score_document(errors: tuple[float, ...], basis: ScoreBasis,
+                    records: tuple[HoldoutScore, ...] | None) -> dict[str, object]:
+    document: dict[str, object] = {"basis": {"purpose": basis.purpose,
+        "category_weights": [_number(value) for value in basis.category_weights]}}
+    if records is None:
+        document.update(holdout_errors=[_number(value) for value in errors], max=_number(max(errors)))
+        return document
+    document["holdouts"] = [{"status": row.status, "error": _number(row.error),
+        "full_failed_categories": list(row.full_failed_categories), "reduced_failed_categories": list(row.reduced_failed_categories),
+        "probe_failed_categories": None if row.probe_failed_categories is None else list(row.probe_failed_categories),
+        "skip_reason": row.skip_reason} for row in records]
+    document["max"] = _number(max((row.error for row in records if row.status != "略過"), default=math.inf))
+    return document
 
 
 def _checked_scores(report: ValidationReport, rulers: HoldoutRulers,
@@ -354,8 +388,46 @@ def _score_values(document: Mapping[str, object]) -> tuple[float, ...]:
     return values
 
 
+def _failed_categories(entry: Mapping[str, object], field: str) -> tuple[str, ...]:
+    value = entry.get(field)
+    if (not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+            or len(set(value)) != len(value) or not set(value) <= set(PRESSURE_SCORE_CATEGORIES)):
+        raise ReducedModelNotValidated(f"驗證收據的失效類別 {field} 缺或格式不符，拒用")
+    return tuple(value)
+
+
+def _score_record(entry: object, index: int) -> HoldoutScore:
+    if not isinstance(entry, dict) or entry.get("status") not in HOLDOUT_STATUSES:
+        raise ReducedModelNotValidated("驗證收據的留出組狀態不在封閉集合，拒用")
+    full = _failed_categories(entry, "full_failed_categories")
+    reduced = _failed_categories(entry, "reduced_failed_categories")
+    if "probe_failed_categories" not in entry or (entry["status"] == "略過" and entry["probe_failed_categories"] is None):
+        raise ReducedModelNotValidated("驗證收據的略過證據缺探針結果，拒用")
+    probe = None if entry["probe_failed_categories"] is None else _failed_categories(entry, "probe_failed_categories")
+    reason = entry.get("skip_reason")
+    if "skip_reason" not in entry or (reason is not None and not isinstance(reason, str)):
+        raise ReducedModelNotValidated("驗證收據的略過原因缺或格式不符，拒用")
+    return HoldoutScore(cast(HoldoutStatus, entry["status"]), _hex_value(f"留出第 {index + 1} 組", "score", entry.get("error")),
+                        full, reduced, probe, reason)
+
+
+def _score_records(document: Mapping[str, object]) -> tuple[HoldoutScore, ...]:
+    """版本 4 的三態與證據逐組還原；不採信狀態，交給共用判法從證據重判。"""
+    score = _section(document, "score")
+    entries = score.get("holdouts")
+    if not isinstance(entries, list) or not entries:
+        raise ReducedModelNotValidated(f"驗證收據沒有每組留出材料的分數紀錄：{_UNFINISHED}，拒用")
+    records = tuple(_score_record(entry, index) for index, entry in enumerate(entries))
+    if len(records) != _section(document, "validation").get("holdout_sets"):
+        raise ReducedModelNotValidated("驗證收據的分數紀錄組數不等於留出組數，拒用")
+    largest = max((row.error for row in records if row.status != "略過"), default=math.inf)
+    if _hex_value("全部留出材料", "score.max", score.get("max")).hex() != largest.hex():
+        raise ReducedModelNotValidated("驗證收據記的最大分數誤差不是未略過組的最大值，拒用")
+    return records
+
+
 def _check_basis(document: Mapping[str, object], expected: ScoreBasis | None) -> None:
-    """版本 3 收據記的用途與六類權重要齊；這次給了預期就逐位比（權重比 hex），不同就拒。"""
+    """版本 3、4 收據記的用途與六類權重要齊；這次給了預期就逐位比（權重比 hex），不同就拒。"""
     basis = _section(document, "score").get("basis")
     weights = basis.get("category_weights") if isinstance(basis, dict) else None
     if not isinstance(basis, dict) or not isinstance(basis.get("purpose"), str) or not isinstance(weights, list) or not weights:
@@ -374,7 +446,7 @@ def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: 
         raise ReducedModelNotValidated(f"驗證收據狀態是「{status}」，拒用")
     if document.get("within_contract") is not True:
         raise ReducedModelNotValidated("驗證收據的 within_contract 不是 True，拒用")
-    scored = document.get("format_version") == SCORED_RECEIPT_VERSION
+    scored = document.get("format_version") in (SCORED_RECEIPT_VERSION, RECORD_RECEIPT_VERSION)
     if scored and rulers.score is None:
         raise ReducedModelNotValidated("驗證收據看分數誤差，這次沒有讀進分數尺，判不了，拒用")
     recorded = _section(document, "rulers")
@@ -388,8 +460,10 @@ def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: 
         frequency = _seat_values(document, model, "frequency_db")  # 只報不判，但兩份數字一樣要一致
         assert rulers.score is not None
         _check_basis(document, rulers.score_basis)
+        scores = (_score_records(document) if document.get("format_version") == RECORD_RECEIPT_VERSION
+                  else _score_values(document))
         if not all(math.isfinite(value) for value in frequency.values()) or not scored_within_contract(
-                _seat_values(document, model, "band_db"), _score_values(document),
+                _seat_values(document, model, "band_db"), scores,
                 band_db=rulers.band.value, score=rulers.score.value):
             raise ReducedModelNotValidated("收據抄的帶能量與分數誤差用這次讀進來的尺重判不過（尺改緊了，舊收據不算），拒用")
         return

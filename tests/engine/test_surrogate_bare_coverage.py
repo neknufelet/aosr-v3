@@ -11,7 +11,9 @@ import json
 from pathlib import Path
 
 from aosr.config.material_gradient import MaterialGradientSettings
-from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, check_covers, coverage_for, untrainable_problems
+from aosr.gradient.surrogate_coverage import (
+    COVERAGE_VERSION, FamilyCoverage, _problems, check_covers, coverage_for, untrainable_problems,
+)
 from aosr.gradient.surrogate_files import TRAINING_FILE
 from tests.engine.test_surrogate_coverage import BASE, _materials, _refused
 
@@ -92,3 +94,14 @@ def test_a_family_training_can_never_cover_is_refused_before_training() -> None:
     assert untrainable_problems(_materials()) == []
     problems = untrainable_problems(_materials(settings=_settings(cavity=(0.02, 0.25))))
     assert any("家族 glass_wool_48k" in item and "沒有空氣層" in item for item in problems), problems
+
+
+def test_an_old_record_is_not_read_as_bare_just_because_this_run_raised_the_export_rule() -> None:
+    """3a agy 新-05（第二輪未驗）：bare 那一格加進來之前的舊紀錄（空腔照設定記 0.02～0.15，訓練樣本都帶 2 cm 以上空氣層），
+    這一場把匯出下限調到 0.05、要用到沒有空氣層的構造；修前拿這一場的下限推舊紀錄（0.02 < 0.05 就當見過）而放行。
+    舊紀錄只能照它自己記的範圍推（下界 0 才算抽過沒有空氣層的），要拒收。"""
+    fields: dict[str, object] = {"id": "fam", "template_preset": "p", "template_sha256": "a" * 64, "thickness_m": (0.05, 0.1),
+                                 "max_total_depth_m": 0.25}
+    seen = FamilyCoverage.model_validate({**fields, "cavity_m": (0.02, 0.15), "bare": None})
+    wanted = FamilyCoverage.model_validate({**fields, "cavity_m": (0.05, 0.15), "bare": True})
+    assert any("沒有空氣層" in problem for problem in _problems([wanted], [seen], min_cavity_m=0.05))

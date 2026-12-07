@@ -19,7 +19,8 @@
 
 訓練說明（``training.json``）沒有 ``coverage`` 這一節的是舊替身：#1098 那一版、或手建的替身旁邊根本沒有訓練說明，
 都當成只用產品設定檔那幾個家族訓練過。這一場的家族就是產品設定檔那幾個時照舊放行；有別的家族就拒收、要重建。
-建模時這一場的家族就是產品設定檔那幾個（材料庫沒有可最佳化材料、也沒換家族設定）就不寫這一節，訓練說明逐位照舊。
+舊替身沒記訓練時的樣板內容，產品構造表之後同代號換了內容也比不出來（照實記下）。3a 替-08 起建模一律寫這一節
+（只有產品家族也寫），之後建的替身換了內容就拒收。
 
 每區准用清單裡的固定材料候選（#1082 段 2-3b 的 ``fixed:<代號>``，整塊取代那一片的牆）也一樣（主對話 11-12 定）：
 建模照設計設定的准用清單把每個候選放進訓練與留出，記下「哪一個、材料內容摘要、准用在哪幾片」；開跑時這一場的每個候選
@@ -40,14 +41,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target, load_material_gradient_settings,
-    room_under_fixed,
+    DEPTH_FIELD, NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, centimeters, exceeds_depth_cap,
+    is_fixed_target, load_material_gradient_settings, room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
-from aosr.materials.variable_names import variable_name
+from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness, variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
@@ -59,6 +60,8 @@ if TYPE_CHECKING:
 TRAINING_VERSION: Final = "aosr.gradient.surrogate_training.v1"
 COVERAGE_VERSION: Final = "aosr.gradient.surrogate_training.v2"
 NOT_TRAINED_TEXT: Final = "替身沒用這些材料訓練過，要重建"
+# 訓練說明記它是哪一份模型的（旁邊那份 manifest 檔的 SHA-256；3a 替-10）：建模裝進格子前寫，開跑、網頁預覽比。
+MODEL_KEY: Final = "model_manifest_sha256"
 
 
 class SurrogateNotTrainedOn(ReducedModelNotValidated):
@@ -79,7 +82,7 @@ class FamilyCoverage(_Frozen):
     cavity_m: tuple[float, float] | None
     max_total_depth_m: float
     # 有沒有「沒有空氣層」的構造（空腔小於匯出下限被拿掉、或成員本來就沒有空氣層）：替身得另外見過這一種（#1113 r1-2、r1-4）。
-    # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界小於這一場的匯出下限，就當見過）。新紀錄的 ``cavity_m`` 是
+    # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界是 0，就當見過；agy 新-05）。新紀錄的 ``cavity_m`` 是
     # 匯出後真的留下空氣層的那一段，舊紀錄是設定上的範圍。
     bare: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # 其他可調參數（#1564）訓練過的範圍：樣板變數名 → (下, 上)；沒有是 None、不寫出來，舊紀錄逐位照舊。
@@ -214,9 +217,12 @@ def _cavities(family: FamilySettings, shapes: Sequence[Mapping[str, object]],
 
 
 def _seen_bare(seen: FamilyCoverage, min_cavity_m: float) -> bool:
+    """有沒有見過沒有空氣層的構造。舊紀錄（沒有 bare 這一格，記的是設定上的空腔範圍）只照它自己記的推：沒有空腔、或下界是 0
+    （訓練抽過 0 那一角）才算見過。不拿這一場的匯出下限 ``min_cavity_m`` 推（agy 新-05：這一場把下限調大，舊紀錄的正下界
+    就被誤當見過而放行）；這一格留著是呼叫端同一個寫法。"""
     if seen.bare is not None:
         return seen.bare
-    return seen.cavity_m is None or seen.cavity_m[0] < min_cavity_m
+    return seen.cavity_m is None or seen.cavity_m[0] <= 0.0
 
 
 def reachable_families(settings: MaterialGradientSettings, search_surfaces: Iterable[str],
@@ -243,12 +249,60 @@ def _member_problems(settings: MaterialGradientSettings, presets: Sequence[Prese
     for family in settings.family:
         if reachable is not None and family.id not in reachable:
             continue
-        porous = porous_identity(_preset(table, family, family.template_preset).material)
+        template = _preset(table, family, family.template_preset).material
+        porous, shape = porous_identity(template), _shape_identity(template, family)
         for member in family.presets:
-            if porous_identity(_preset(table, family, member).material) != porous:
+            material = _preset(table, family, member).material
+            if porous_identity(material) != porous:
                 problems.append(f"家族 {family.id} 的構造 {member} 的多孔層跟換樣板 {family.template_preset} 不同"
                                 "（替身只用換樣板訓練過）")
+            elif _shape_identity(material, family) != shape:
+                problems.append(f"家族 {family.id} 的構造 {member} 棉厚與空腔以外的層（面板、背板、不調的層）跟換樣板 "
+                                f"{family.template_preset} 不同（替身只用換樣板訓練過）")
+            elif not _linked_mass_ok(material, template, family):
+                problems.append(f"家族 {family.id} 的構造 {member} 的板重跟換樣板 {family.template_preset} 的比例對不上"
+                                "（同一種板，面密度照板厚等比例；替身只用換樣板訓練過）")
     return problems
+
+
+def _shape_identity(material: Mapping[str, object], family: FamilySettings) -> list[dict[str, object]]:
+    """構造去掉搜尋變數之後的層（3a 替-07）：搜尋調的那一層棉的厚度、棉後面當空腔的空氣層（有沒有、多厚都是搜尋變數）、
+    家族另外列的可調參數（#1564；板厚可調時跟著走的面密度也算）不比，其他每一層的內容都要跟換樣板一樣——同一層棉前面
+    多一片穿孔板，替身沒見過。"""
+    layers = _layers(material)
+    wool, gaps = _wool_and_cavities(layers)
+    adjustable = {(item.layer - 1, item.field) for item in family.extra}
+    adjustable |= {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
+    # 板厚可調那一層的板重不在這裡比：板重跟著板厚走，除回比例再逐位比會被匯出的捨入誤判（3a 替-07 補），
+    # 改由 :func:`_linked_mass_ok` 照匯出公式正向重算後比。
+    return [{key: value for key, value in layer.items()
+             if not (index == wool and key == "thickness_m") and (index, key) not in adjustable}
+            for index, layer in enumerate(layers) if index not in gaps]
+
+
+def _linked_mass_ok(material: Mapping[str, object], template: Mapping[str, object], family: FamilySettings) -> bool:
+    """板厚可調的那幾層：存的板重要等於照樣板比例與目前板厚正向重算的板重（匯出用的同一支
+    :func:`~aosr.materials.variable_names.linked_mass` 與 :func:`~aosr.materials.variable_names.mass_per_thickness`）。
+    同一層照原樣（兩邊寫法相同）不用比；寫不出數字的那幾層照原樣逐格比。"""
+    layers, template_layers = _layers(material), _layers(template)
+    for item in family.extra:
+        if item.field != DEPTH_FIELD:
+            continue
+        index = item.layer - 1
+        if not (0 <= index < len(layers) and 0 <= index < len(template_layers)):
+            continue
+        if layers[index] == template_layers[index]:
+            continue
+        mass, thickness = layers[index].get(LINKED_MASS_FIELD), layers[index].get(DEPTH_FIELD)
+        wanted_mass, wanted_thickness = template_layers[index].get(LINKED_MASS_FIELD), template_layers[index].get(DEPTH_FIELD)
+        if not (isinstance(mass, (int, float)) and isinstance(thickness, (int, float))
+                and isinstance(wanted_mass, (int, float)) and isinstance(wanted_thickness, (int, float))):
+            if mass != wanted_mass:
+                return False
+            continue
+        if float(mass) != linked_mass(float(thickness), mass_per_thickness(float(wanted_mass), float(wanted_thickness))):
+            return False
+    return True
 
 
 def product_families() -> tuple[FamilySettings, ...]:
@@ -263,19 +317,20 @@ def only_product_families(materials: SearchMaterials) -> bool:
     return not materials.entries and materials.settings.family == product.family and materials.settings.export == product.export
 
 
-def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) -> Coverage | None:
-    """建模要寫進訓練說明的那一節；只有產品設定檔那幾個家族、也沒有固定材料候選時是 None（訓練說明逐位照舊）。"""
-    if only_product_families(materials) and not fixed:
-        return None
+def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) -> Coverage:
+    """建模要寫進訓練說明的那一節。只有產品設定檔那幾個家族也寫（3a 替-08）：記下訓練時每個換樣板的內容摘要，產品構造表
+    同代號換了內容（流阻之類），開跑拿現在的構造表比得出來；修前不寫，開跑走舊替身那一條、照現在的表當基準就比不出來。"""
     library = None if not materials.entries else hashlib.sha256(snapshot_bytes(materials.entries)).hexdigest()
     return Coverage(families=family_coverage(materials.settings, materials.presets),
                     fixed=tuple(target.coverage() for target in fixed),
                     settings_fingerprint=materials.settings.fingerprint, materials_sha256=library)
 
 
-def read_coverage(training: Path) -> Coverage | None:
-    """替身旁的訓練說明裡記的涵蓋；檔不在或沒有這一節（舊替身）是 None，檔壞了拒收。"""
+def read_coverage(training: Path, *, model: Path | None = None) -> Coverage | None:
+    """替身旁的訓練說明裡記的涵蓋；檔不在或沒有這一節（舊替身）是 None，檔壞了拒收。
+    model 是這一次實際載入的模型檔（命令列 --surrogate 可以是任何檔名）：綁定要核的是它那一份 manifest。"""
     if not training.is_file():
+        _require_note_present(training, model)
         return None
     try:
         document = json.loads(training.read_text(encoding="utf-8"))
@@ -283,10 +338,70 @@ def read_coverage(training: Path) -> Coverage | None:
         if section is None and isinstance(document, dict) and document.get("version") == COVERAGE_VERSION:
             # v2 一定帶涵蓋紀錄：缺這一節是壞掉的說明，不准當成舊替身照產品家族放行（Astra 補審第十批 #1123 r2-N1）。
             raise ValueError("訓練說明是 v2 卻沒有 coverage 那一節")
-        return None if section is None else Coverage.model_validate(section)
+        coverage = None if section is None else Coverage.model_validate(section)
     except (OSError, ValueError, ValidationError) as error:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂（{type(error).__name__}），"
                                     "看不出訓練過哪些材料") from error
+    _require_bound(training, document.get(MODEL_KEY) if isinstance(document, dict) else None, model)
+    return coverage
+
+
+def _manifest_of(training: Path, model: Path | None) -> tuple[Path, bytes | None]:
+    """這一次實際載入的模型那一份 manifest 的路徑與內容（跟模型閘門同一支 manifest_path；沒給 model 才照訓練說明旁邊的
+    預設檔名）；讀不到時內容是 None。"""
+    from aosr.gradient.surrogate_files import MODEL_FILE
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    manifest = manifest_path(training.parent / MODEL_FILE if model is None else model)
+    try:
+        return manifest, manifest.read_bytes()
+    except OSError:
+        return manifest, None
+
+
+def _require_note_present(training: Path, model: Path | None) -> None:
+    """訓練說明整份不在時：實際載入的模型若是新格式（manifest 帶 training_note_binding）就拒收——新模型一定要有訓練說明，
+    少了它看不出訓練過哪些材料，會被當成舊替身放行（第 6 條補）。真正的舊模型、沒給 model、manifest 讀不到，照舊放行。"""
+    if model is None:
+        return
+    _, raw = _manifest_of(training, model)
+    if raw is None or not _binding_required(raw):
+        return
+    raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：這份替身是新格式，卻少了訓練說明 {training}，看不出訓練過哪些材料，"
+                                "要重建或把訓練說明放回去")
+
+
+def _require_bound(training: Path, bound: object, model: Path | None = None) -> None:
+    """訓練說明記的模型（manifest 檔的 SHA-256）要等於旁邊那一份（3a 替-10）：局部還原時模型三件來自 A、訓練說明來自 B，
+    修前閘門照 B 的涵蓋放行。要不要綁定由模型那一側判（manifest 帶 training_note_binding 的是新模型，一定要核；
+    沒有那一格的舊模型照舊收，比不出來、照實記下）。
+    manifest 照這一次實際載入的模型檔推（model；沒給才照訓練說明旁邊的預設檔名），跟模型閘門同一支 manifest_path：
+    命令列可以指定任何檔名（rom.npz），固定找 surrogate.manifest.json 會找不到就放行（第 6 條補）。"""
+    manifest, raw = _manifest_of(training, model)
+    if raw is None:
+        if bound is not None:
+            raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 記了它是哪一份模型的（{MODEL_KEY}），"
+                                        f"卻讀不到對應的 manifest {manifest}，看不出這份替身訓練過哪些材料") from None
+        return  # 旁邊沒有模型檔：無從判斷這一份模型新舊，照舊收
+    if bound is None:
+        if not _binding_required(raw):
+            return
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 沒有記它是哪一份模型的（{MODEL_KEY}），"
+                                    "旁邊這一份是新的模型、一定要核對；可能是從舊替身還原過來的，看不出這份替身訓練過哪些材料")
+    if hashlib.sha256(raw).hexdigest() != bound:
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明不是這一份替身的（{training} 記的模型 manifest 跟旁邊"
+                                    "那一份不同，可能是從別份替身還原過來的），看不出這份替身訓練過哪些材料")
+
+
+def _binding_required(raw: bytes) -> bool:
+    """旁邊那一份模型是不是新模型（manifest 帶 training_note_binding）；讀不懂的舊檔照舊相容。"""
+    from aosr.physics.fem_reduced_store import TRAINING_BINDING_FIELD, TRAINING_BINDING_REQUIRED
+
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get(TRAINING_BINDING_FIELD) == TRAINING_BINDING_REQUIRED
 
 
 def _inside(wanted: tuple[float, float], trained: tuple[float, float]) -> bool:
@@ -386,8 +501,9 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
                      min_cavity_m: float) -> list[str]:
     """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔，加上棉＋空腔的總深度不超過訓練時的上限
     （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。
-    比這一場匯出下限淺的空氣層匯出時拿掉（:func:`_cavities` 同一條）：一層都沒留下的就是沒有空氣層的構造（空腔 0），
-    要訓練見過沒有空氣層的構造；留下的每一層要在訓練真的留下的空腔範圍裡。"""
+    固定面每一步放的是完整成品（:func:`aosr.gradient.fixed_surfaces.fixed_materials`），比匯出下限淺的空氣層也照樣在
+    （3a 替-06：修前照匯出規則先拿掉、按裸棉放行）：一層空氣都沒有的才是沒有空氣層的構造（空腔 0），要訓練見過沒有空氣層的
+    構造；每一層空氣都要在訓練真的留下的空腔範圍裡。"""
     wool, gaps = _wool_and_cavities(layers)
 
     def thick(places: Sequence[int]) -> list[float]:
@@ -396,7 +512,7 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
                 for value in thick(() if wool is None else (wool,)) if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
     cavities = thick(gaps)
-    kept = [value for value in cavities if value >= min_cavity_m]
+    kept = cavities
     if not kept and not _seen_bare(seen, min_cavity_m):
         trained = f"訓練過的空腔 {list(seen.cavity_m)}" if seen.cavity_m is not None else "訓練沒留下空氣層"
         problems.append(f"固定面的構造 {preset_id} 的空腔 0 m（沒有空氣層），替身沒訓練過沒有空氣層的構造（{trained}）")
@@ -405,10 +521,25 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     elif seen.cavity_m is not None:
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
-    depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
-    # 跟家族設定、可行判準與建替身同一條比法（#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    problems += _extra_problems(preset_id, layers, seen)
+    # 總深是每一層加起來（板、不調的層也佔深度；agy 新-04：修前只算棉加空腔）。跟家族設定、可行判準與建替身同一條比法
+    # （#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    depth = sum(thick(range(len(layers))))
     if exceeds_depth_cap(depth, seen.max_total_depth_m):
-        problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
+        problems.append(f"固定面的構造 {preset_id} 的總深 {depth:g} m（每一層加起來）超出訓練過的上限 {seen.max_total_depth_m:g} m")
+    return problems
+
+
+def _extra_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage) -> list[str]:
+    """固定構造的其他可調參數（#1564 的板厚、縫寬、孔距…，``layer<層號>.<欄位>``，層號從房間側的一起算）要在訓練過的範圍裡
+    （agy 新-04：修前不核，板厚 5 cm 對上訓練 1～1.5 mm 照收）。"""
+    problems = []
+    for name, (low, high) in (seen.extras or {}).items():
+        number, _, field = name.removeprefix("layer").partition(".")
+        place = int(number) - 1 if number.isdigit() else -1
+        value = layers[place].get(field) if 0 <= place < len(layers) else None
+        if isinstance(value, (int, float)) and not low <= value <= high:
+            problems.append(f"固定面的構造 {preset_id} 的 {name} {value:g} 超出訓練過的 {[low, high]}")
     return problems
 
 
@@ -423,7 +554,8 @@ def untrainable_problems(materials: SearchMaterials) -> list[str]:
 
 
 def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[FixedTarget] = (), *,
-                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None) -> None:
+                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None,
+                 model: Path | None = None) -> None:
     """開跑前核這一場的家族與固定材料候選都在替身訓練過的範圍裡；不在就拋 :class:`SurrogateNotTrainedOn`（點名哪一個、哪一格）。
 
     ``training`` 是替身旁的訓練說明（``surrogate.npz`` 同資料夾的 ``training.json``）；``fixed`` 是這一場准用清單的固定材料候選；
@@ -432,7 +564,7 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
     訓練範圍裡，不屬於家族的要訓練真的在那幾片放過（:func:`_fixed_surface_problems`）。"""
     fixed_surfaces = dict(fixed_surfaces or {})
     fixed_presets = tuple(fixed_surfaces.values())
-    trained = read_coverage(training)
+    trained = read_coverage(training, model=model)
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
     if trained is None:
@@ -488,6 +620,106 @@ def held_walls(saved: Mapping[str, BaseModel | None], fixed_surfaces: Mapping[st
     return {name: saved[name] for name, preset in fixed_surfaces.items() if preset == SCHEME_MATERIAL and name in saved}
 
 
+def kept_walls(saved: Mapping[str, BaseModel | None], search: Iterable[str],
+               allowed: Mapping[str, Sequence[str]]) -> dict[str, BaseModel | None]:
+    """交給搜尋、走得到「不貼」的片（准用清單有不貼，或沒寫清單：換樣板也換得到不貼）現在存的貼面構造：選到不貼時搜尋保留
+    存的整份構造、替身每一步算它，要跟訓練說明記的存檔比（逐塊審主線第三步 3a 替-03）。存的就是原牆的片由原牆那一條核。"""
+    return {name: saved[name] for name in search if isinstance(saved.get(name), MountedOnWall)
+            and (allowed.get(name) is None or NONE_TARGET in allowed[name])}
+
+
+def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], materials: SearchMaterials,
+                  names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None,
+                  *, model: Path | None = None) -> list[str]:
+    """走得到不貼的搜尋片存的貼面構造（:func:`kept_walls`），跟訓練說明的存檔不同時，看替身在那一片訓練過它沒有（3a 替-03，
+    協調方 12-04 定的判法）：認得出是這一場某個家族的構造（多孔層與棉厚、空腔以外的層都跟換樣板一樣，:func:`_shape_identity`）、
+    那個家族訓練過、棉厚與空腔與總深在訓練盒內（邊界含等號，同 :func:`_preset_problems` 的判法），就收——訓練的角點與隨機組
+    在每一片都放過那個家族貼在原牆上的構造；背後的原牆由原牆那一條核。採用第三階段結果存進去的就是這一種。認不出來（手填的
+    別種板）、家族沒訓練過、或超出訓練盒，回白話原因：這幾句會上網頁，片名照 ``names``（面片代號 → 畫面上的牆名區名，網頁照
+    分區頁那一支給）、材料照 ``labels``（家族代號 → 顯示名；不給照材料庫的顯示名），數字用公分，不露代號。訓練說明沒有涵蓋那一節
+    的舊替身照產品家族的範圍判（同 :func:`check_covers`）。替身只算阻抗，散射不在替身與訓練裡（散射由搜尋帳本與方案檔雜湊守），
+    這裡不比。"""
+    from aosr.materials.library import builtin_entries
+
+    changed = changed_held_walls(training, kept)
+    if not changed:
+        return []
+    trained = read_coverage(training, model=model)
+    seen_by_id = {family.id: family for family in (trained.families if trained is not None else family_coverage(
+        load_material_gradient_settings(config_path("material_gradient.toml")),
+        load_construction_presets(config_path("construction_presets.toml"))))}
+    table = {preset.id: preset.material for preset in materials.presets}
+    shown = labels if labels is not None else {entry.id: entry.label for entry in (*builtin_entries(), *materials.entries)}
+    problems = []
+    for name in changed:
+        material = kept[name]
+        zone = (names or {}).get(name, name)
+        layers = [layer.model_dump(mode="json") for layer in material.layers] if isinstance(material, MountedOnWall) else []
+        families = [item for item in materials.settings.family if item.template_preset in table
+                    and _same_family({"layers": layers}, table[item.template_preset], item)]
+        if not families:
+            problems.append(f"{zone}現在貼的構造（選到不貼會保留它）認不出是材料庫哪一種可調材料（例如手填的別種板），"
+                            "替身沒在這一區訓練過它")
+            continue
+        # 相符的家族都要試（3a 替-03）：任一個訓練過、內容相同、訓練盒裝得下就收；都不行才拒收。
+        refused = [sentence for sentence in
+                   (_kept_sentence(zone, family, seen_by_id.get(family.id), layers, table, shown,
+                                   materials.settings.export.min_cavity_m) for family in families)
+                   if sentence is not None]
+        if len(refused) == len(families):
+            problems += refused
+    return problems
+
+
+def _kept_sentence(zone: str, family: FamilySettings, seen: FamilyCoverage | None, layers: Sequence[Mapping[str, object]],
+                   table: Mapping[str, Mapping[str, object]], shown: Mapping[str, str], min_cavity_m: float) -> str | None:
+    """這一區存的構造對上 ``family`` 訓練過的盒子：裝得下回 None，裝不下回一句白話（公分、不露代號）。"""
+    head = f"{zone}現在貼的 {shown.get(family.id, family.id)}構造（選到不貼會保留它）："
+    if seen is None:
+        return head + "替身沒訓練過這種材料"
+    if (seen.template_preset, seen.template_sha256) != (family.template_preset, template_sha256(table[family.template_preset])):
+        # 同一種材料換過內容（流阻之類）：認家族用的是現在的樣板，訓練盒是訓練時記的，兩邊的內容要一樣才算訓練過。
+        return head + "材料內容跟替身訓練時不同（同一種材料換過內容），替身沒在這一區訓練過這個版本"
+    parts = _kept_box_words(layers, seen, min_cavity_m)
+    return head + "；".join(parts) if parts else None
+
+
+def _kept_box_words(layers: Sequence[Mapping[str, object]], seen: FamilyCoverage, min_cavity_m: float) -> list[str]:
+    """存的家族構造對上訓練盒，超出的每一樣一句白話（公分）；跟 :func:`_preset_problems` 同一套判法。"""
+    def value(index: int) -> float | None:
+        number = layers[index].get("thickness_m")
+        return float(number) if isinstance(number, (int, float)) else None
+
+    def span(pair: tuple[float, float]) -> str:
+        return f"{centimeters(pair[0])}～{centimeters(pair[1])} 公分"
+
+    wool, gaps = _wool_and_cavities(layers)
+    parts = []
+    thickness = None if wool is None else value(wool)
+    if thickness is not None and not seen.thickness_m[0] <= thickness <= seen.thickness_m[1]:
+        parts.append(f"棉厚 {centimeters(thickness)} 公分，超出替身訓練過的 {span(seen.thickness_m)}")
+    cavities = [cavity for index in gaps if (cavity := value(index)) is not None]
+    if not cavities and not _seen_bare(seen, min_cavity_m):
+        parts.append("沒有空腔，替身沒訓練過沒有空腔的構造")
+    for cavity in cavities:
+        if seen.cavity_m is None:
+            parts.append(f"空腔 {centimeters(cavity)} 公分，替身沒訓練過有空腔的構造")
+        elif not seen.cavity_m[0] <= cavity <= seen.cavity_m[1]:
+            parts.append(f"空腔 {centimeters(cavity)} 公分，超出替身訓練過的 {span(seen.cavity_m)}")
+    if _extra_problems("", layers, seen):
+        parts.append("板厚、縫寬這類其他可調參數超出替身訓練過的範圍")
+    depth = sum(item for index in range(len(layers)) if (item := value(index)) is not None)
+    if exceeds_depth_cap(depth, seen.max_total_depth_m):
+        parts.append(f"總深 {centimeters(depth)} 公分，超過替身訓練過的上限 {centimeters(seen.max_total_depth_m)} 公分")
+    return parts
+
+
+def _same_family(material: Mapping[str, object], template: Mapping[str, object], family: FamilySettings) -> bool:
+    return (porous_identity(material) == porous_identity(template)
+            and _shape_identity(material, family) == _shape_identity(template, family)
+            and _linked_mass_ok(material, template, family))
+
+
 def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
     """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
 
@@ -496,8 +728,19 @@ def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | N
     匯出的材料，就是那一份原牆（``originals`` 是 :func:`scheme_original_walls`）。
     訓練說明沒有、讀不懂、或沒有全部原牆那一組：回空（不是這條路建的舊替身，不猜，之後的閘門照舊各自核）。"""
     sets = _trained_sets(training)
-    trained = sets.get("original")
+    trained = _recorded_originals(training) or sets.get("original")
     return () if trained is None else _changed(trained, originals, set(trained) | set(originals))
+
+
+def _recorded_originals(training: Path) -> dict[str, object]:
+    """訓練說明另外存的那一份原牆（建模寫的 originals 那一節，3a 替-04：剔留出那一組時原牆核對依據不跟著被刪掉）；
+    沒有、讀不懂或不是字典就回空字典，呼叫端照舊走訓練組那一條。"""
+    try:
+        document = json.loads(training.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    originals = document.get("originals") if isinstance(document, dict) else None
+    return dict(originals) if isinstance(originals, dict) else {}
 
 
 def changed_held_walls(training: Path, held: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
@@ -537,13 +780,56 @@ def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
 
 
 def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
-                         held: Mapping[str, BaseModel | None] | None = None) -> None:
-    """原牆換過、或固定在方案材料的片存的換過就拒收、點名哪幾片（要重建替身，網頁照「替身核不過、要重建」那一條走）；
-    見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是 :func:`held_walls`）。"""
+                         held: Mapping[str, BaseModel | None] | None = None,
+                         kept: Mapping[str, BaseModel | None] | None = None, materials: SearchMaterials | None = None,
+                         names: Mapping[str, str] | None = None, labels: Mapping[str, str] | None = None,
+                         *, model: Path | None = None) -> None:
+    """原牆換過、或固定在方案材料的片存的換過、或走得到不貼的搜尋片存的構造替身沒訓練過就拒收、點名哪幾片（要重建替身，網頁照
+    「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls`、:func:`changed_held_walls`（``held`` 是
+    :func:`held_walls`，跟訓練說明的存檔比）與 :func:`kept_problems`（``kept`` 是 :func:`kept_walls`，要給這一場的 ``materials``）。"""
     problems = []
     if changed := changed_original_walls(training, originals):
         problems.append(f"原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
     if held and (moved := changed_held_walls(training, held)):
         problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
+    if kept and materials is None:
+        raise ValueError("核走得到不貼的搜尋片要給這一場的材料（認家族、訓練盒）")
+    if kept and materials is not None and (untrained := kept_problems(training, kept, materials, names, labels, model=model)):
+        problems.append("；".join(untrained))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
+
+
+def _checked_fixed_surfaces(given: Sequence[str], scheme: Scheme, materials: SearchMaterials,
+                            fixed: Sequence[FixedTarget]) -> tuple[dict[str, str], dict[str, str]]:
+    """命令列的固定面（原樣解好、展開到面片兩份）。建模前先核這一次訓練蓋不蓋得住它（3a 替-19：修前沒給固定材料候選就不存、
+    不核，整場建完裝進格子、開跑才拒收）：不屬於任何家族的構造要准用清單的固定材料候選把它放在那幾片才訓練得到；
+    屬於家族的那一份本身要在這一場家族設定訓練得出的範圍裡（開跑同兩條，``surrogate_coverage``）。蓋不住就不建。"""
+    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, parse_fixed_surfaces
+
+    surfaces = parse_fixed_surfaces(given)
+    frozen = expanded_fixed_surfaces(surfaces, surface_ids(scheme_patch_keys(scheme))) if surfaces else {}
+    settings = materials.settings
+    problems = (_fixed_surface_problems(settings, frozen, [item.coverage() for item in fixed])
+                + _fixed_preset_problems(settings, materials.presets, frozen.values(),
+                                         family_coverage(settings, materials.presets)))
+    if problems:
+        raise ValueError(f"這樣建出來的替身，搜尋開跑一定拒收（重建也一樣）：{'；'.join(problems)}。不建替身")
+    return surfaces, frozen
+
+
+def _bind_training(stage: Path, npz: Path) -> None:
+    """訓練說明記下它是哪一份模型的（旁邊 manifest 檔的 SHA-256，3a 替-10）：模型三件都寫完之後、進格子前那一道閘門之前，
+    同資料夾暫存檔換名整份換一份。開跑與網頁預覽的閘門（``check_covers``）比它，從別份替身還原來的訓練說明就拒收。"""
+    import hashlib
+
+    from aosr.gradient.surrogate_files import TRAINING_FILE
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    path = stage / TRAINING_FILE
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document[MODEL_KEY] = hashlib.sha256(manifest_path(npz).read_bytes()).hexdigest()
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(path)

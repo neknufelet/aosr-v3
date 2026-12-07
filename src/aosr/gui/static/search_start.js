@@ -354,9 +354,77 @@ async function loadSchemes() {
   pick.replaceChildren();
   if (!reply.ok) { say("scheme-message", reply.body.error, true); return; }
   for (const name of reply.body.schemes) pick.append(el("option", {value: name, text: name}));
+  // 正在算的那一份加字（#1735 第 5 條）：value 不動；問到了才補字，讀方案不等它（審查 #1735 第 8 條）。
+  window.aosrRunning?.().then((running) => {
+    for (const option of pick.options) {
+      option.textContent = running && running.scheme === option.value ? `${option.value}　· 正在${running.doing}` : option.value;
+    }
+  });
   if (!reply.body.schemes.length) say("scheme-message", "還沒有存過的方案：先到方案輸入頁存一份");
   if (schemeId && reply.body.schemes.includes(schemeId)) { pick.value = schemeId; await loadScheme(); }
-  else window.openSearchSource?.();  // 網址沒帶方案或那一份不在：頂列的框先開著，讓人選一份按「讀這份」
+  else {  // 網址沒帶方案或那一份不在：頂列的框先開著讓人選一份；左邊不放空白（#1735 第 3 條）
+    window.openSearchSource?.();
+    showEmpty(reply.body.schemes);
+  }
+}
+
+// 沒讀到方案：左邊藏平面圖與執行紀錄，改放「還沒打開方案。」與三顆按鈕（#1735 第 3 條）。
+// 網址指名了某一跑（舊的 /search-start?job=… 連結）：執行紀錄照舊露出來，只藏平面圖（審查 #1735 第 6 條）。
+function showEmpty(schemes) {
+  document.body.dataset.ssEmpty = new URLSearchParams(location.search).get("job") ? "job" : "1";
+  const row = byId("ss-empty-buttons");
+  row.replaceChildren();
+  const last = window.lastSchemeName?.();
+  if (last && schemes.includes(last)) {
+    row.append(el("a", {href: `/search-start?scheme=${encodeURIComponent(last)}`, text: `打開上次的 ${last} ▸`}));
+  }
+  // 按了不准被整頁「點外面就收起來」那一下接著收掉（search_source.js，審查 #1735 第 5 條）。
+  row.append(el("button", {type: "button", text: "選一份方案 ▾", on: {click: (event) => {
+    event.stopPropagation();
+    window.openSearchSource?.();
+  }}}));
+  byId("ss-empty").hidden = false;
+  // 正在搜擺位的那一份：問到了才補在最前面，不等它（審查 #1735 第 8 條）。
+  window.aosrRunning?.().then((now) => {
+    if (!now || now.stage !== "02" || !document.body.dataset.ssEmpty || row.querySelector(".ss-running")) return;
+    row.prepend(el("a", {class: "ss-running", href: now.href, text: `打開正在算的 ${now.scheme} ▸`}));
+  });
+}
+
+function hideEmpty() {
+  delete document.body.dataset.ssEmpty;
+  byId("ss-empty").hidden = true;
+}
+
+// 這一頁這一份正在搜擺位：右欄三塊的欄位與按鈕停用、最上面放一行說明（#1735 第 4 條）；停止或算完就解開。
+const LOCK_BLOCKS = ["form-block", "cloud-block", "furniture-block"];
+function lockBlock(block, first) {
+  if (!block.querySelector(".ss-locked")) {
+    const note = el("p", {class: "ss-locked", id: first ? "ss-locked" : null});
+    note.append(el("b", {text: "正在搜擺位"}), "：下面是這一跑用的設定，先鎖住。要改設定，先按頁底「停止」。");
+    block.prepend(note);
+  }
+  for (const node of block.querySelectorAll("input, select, textarea, button")) {
+    if (node.disabled) continue;  // 本來就停用的不動它，解開時也不會被我們打開
+    node.disabled = true;
+    node.dataset.ssLocked = "1";
+  }
+}
+function applyLock() {
+  if (document.body.dataset.ssRunning === "1") {
+    LOCK_BLOCKS.forEach((id, index) => lockBlock(byId(id), index === 0));
+    const add = byId("add-keep-out");
+    if (!add.disabled) { add.disabled = true; add.dataset.ssLocked = "1"; }
+    return;
+  }
+  const notes = document.querySelectorAll(".ss-locked"), locked = document.querySelectorAll("[data-ss-locked]");
+  // 沒有鎖著的就不動：下面重算會改到「停用」，盯著它的觀察者又叫回這裡，一直有東西可改就停不下來。
+  if (!notes.length && !locked.length) return;
+  for (const note of notes) note.remove();
+  for (const node of locked) { node.disabled = false; delete node.dataset.ssLocked; }
+  // 解開之後照頁面自己的規矩重算該停用的（沒讀到方案時「＋ 禁區」與預算停用、量不出前牆時「現在」三格停用），
+  // 不准一律打開（審查 #1736 第 4 條）。
+  if (facts) checkRanges(); else showForm(false);
 }
 
 // 方案事實只給人看：公尺取到公釐（表單與送出的設定照原值，不經過這裡）。
@@ -424,6 +492,8 @@ async function readScheme(wanted, mine) {
   facts = reply.body;
   loadedVersion = reply.body.scheme_version ?? null;
   schemeId = wanted;
+  window.rememberLastScheme?.(schemeId);  // 記住上次打開的方案（#1735 第 2 條）
+  hideEmpty();
   say("scheme-message", `已讀方案「${schemeId}」`);
   byId("facts-list").replaceChildren(...factLines(facts).map((line) => el("li", {text: line})));
   if (facts.zoned) byId("facts-list").append(el("li", {class: "notice", text: facts.zoned}));
@@ -456,6 +526,15 @@ async function readScheme(wanted, mine) {
   window.drawSearchSource?.();
   window.loadSearchCloud?.();
   window.followPlacementSearch?.();
+  // 這一份正在別一步算（搜房型或挑材料）：講明並給一條連過去（#1735 第 5 條）；不等它（審查 #1735 第 8 條）。
+  const asked = schemeId;
+  window.aosrRunning?.().then((running) => {
+    if (!running || running.scheme !== asked || schemeId !== asked || running.stage === "02") return;
+    const node = byId("scheme-message");
+    node.classList.remove("notice");
+    // 跳頁前先等右欄排隊的存檔（審查 #1736 第 2 條），跟頂列「回去看 ▸」同一支。
+    node.replaceChildren(`這份方案正在${running.doing}：`, window.aosrGoLink?.(running.href, "去看 ▸") ?? el("a", {href: running.href, text: "去看 ▸"}));
+  });
 }
 window.reloadSearchScheme = () => loadScheme();
 
@@ -1117,6 +1196,14 @@ function busyWho(busy) {
 
 function drawBusy() {
   const line = byId("busy-line");
+  // 忙的就是這一頁這一份正在搜擺位那一場：不寫紅字，頁底進度條已經講了（#1735 第 3 條）。
+  const own = knownJobs.find((item) => item.job_id === machineBusy);
+  if (own && own.scheme_id === schemeId && !own.stage_one && RUNNING.has(own.state)) {
+    line.textContent = "";
+    line.hidden = true;
+    byId("start").disabled = true;  // 機器正被這一跑佔著：照舊不准再開一跑，只是不重複寫紅字
+    return;
+  }
   const problem = busyProblem || (machineBusy ? `整台機器正在算：${busyWho(machineBusy)}；等它做完或先停掉才能開新的一跑` : "");
   line.textContent = problem;
   line.hidden = !problem;
@@ -1133,7 +1220,14 @@ function drawList() {
   for (const job of knownJobs) {
     const row = el("tr", {class: job.job_id === selectedJob ? "selected" : null}, el("td", {text: when(job.created_at)}),
       el("td", {text: job.scheme_id}), el("td", {text: job.stage_one ? "第一階段" : "第二階段"}), el("td", {text: job.state_text}),
-      el("td", {}, el("button", {type: "button", class: "quiet", text: "看這一跑", on: {click: () => { selectedJob = job.job_id; drawJob(); drawList(); }}})));
+      el("td", {}, el("button", {type: "button", class: "quiet", text: "到這一跑 ▸", on: {click: async () => {
+        // 換頁過去（#1735 第 6 條）：第一階段回 01，第二階段到 02 這一跑（網址的 job 會打開執行紀錄那一段）。
+        // 右欄排隊的存檔先等它做完，存不成就留在這一頁（審查 #1735 第 3 條）。
+        const name = encodeURIComponent(job.scheme_id);
+        const went = await window.aosrGo(job.stage_one ? `/?scheme=${name}`
+          : `/search-start?scheme=${name}&job=${encodeURIComponent(job.job_id)}`);
+        if (went === false) say("go-message", "右欄有改動沒存成，先處理再換頁", true);  // 寫在清單底下：#job-block 可能藏著（審查 #1736 第 8 條）
+      }}})));
     table.append(row);
   }
   box.replaceChildren(table);
@@ -1203,10 +1297,11 @@ async function refresh() {
     if (!selectedJob && knownJobs.length && RUNNING.has(knownJobs[0].state)) selectedJob = knownJobs[0].job_id;
     // 頁底那一場做完就不再自己輪詢；別的分頁對同一份方案開了新的一場，整頁輪詢看得到，要叫頁底換過去，
     // 不然「用第 N 組」還是舊場的座標（逐塊審主線第一步 #8）。
-    const newest = knownJobs.filter((item) => item.scheme_id === schemeId && !item.stage_one)
-      .sort((a, b) => b.created_at - a.created_at)[0];
+    const newest = window.placementNewest(knownJobs, schemeId);
     // 頁底那一場不在清單上了（方案封存後建了同名的新方案）也要換：不然頁底還能把封存前那一場寫進新方案。
-    if (facts && (newest?.job_id ?? null) !== (window.placementJobId?.() ?? null)) window.followPlacementSearch?.();
+    // 同一場被「接續」又算起來（job id 沒變）也要叫頁底重追：不然頁底停在中斷、右欄也不鎖（審查 #1735 第 4 條）。
+    const resumed = Boolean(newest && RUNNING.has(newest.state) && !window.placementRunning?.());
+    if (facts && ((newest?.job_id ?? null) !== (window.placementJobId?.() ?? null) || resumed)) window.followPlacementSearch?.();
     drawList();
     drawJob();
     drawBusy();
@@ -1221,6 +1316,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("load-previous").addEventListener("click", loadPreviousChoice);
   // ＋ 禁區：先放一塊 1 × 1 m、整個高度的在房間一角（畫得出來、拖得動），人再拖到門口、拉大小。
   byId("add-keep-out").addEventListener("click", () => {
+    if (window.placementRunning?.()) return;  // 這一頁這一份正在搜擺位：先鎖住（#1735 第 4 條）
     const room = facts?.room_m;
     boxRow("keep-out", room ? {x: {low: Math.max(0, room.Lx - 1), high: room.Lx}, y: {low: 0, high: Math.min(1, room.Ly)},
       z: {low: 0, high: room.Lz}} : null);
@@ -1253,6 +1349,13 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("job-resume").addEventListener("click", () => act("resume"));
   byId("job-select").addEventListener("click", () => act("select"));
   if (selectedJob) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
+  // 鎖著的時候右欄重畫（例：喇叭類型按鈕晚一點回來又被放開）也要再鎖回去：盯著三塊裡的節點與停用狀態（審查 #1735 第 2 條）。
+  const lockWatch = new MutationObserver(applyLock);
+  lockWatch.observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});
+  for (const id of [...LOCK_BLOCKS, "add-keep-out"]) {
+    lockWatch.observe(byId(id), {subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"]});
+  }
+  applyLock();
   loadSchemes();
   refresh();
   setInterval(refresh, POLL_MS);

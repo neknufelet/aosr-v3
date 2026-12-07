@@ -504,7 +504,7 @@ def _command_line_start(folder: Path, model: ReducedModel, request: pytest.Fixtu
     chain = _chain_model(model)
     folder.mkdir()
     (folder / "scheme.json").write_text(_schemes()["scheme.json"].model_dump_json(), encoding="utf-8")
-    store.save_reduced(chain, folder / "rom.npz")
+    store.save_reduced(chain, folder / "rom.npz", bind_training_note=False)
     save_validation_receipt(folder / "rom.npz", _good_report(request, chain), rulers=run.holdout_rulers(), seconds=1.0)
     arguments = [item for tie in ties for item in ("--tie", tie)]
     return subprocess.run([sys.executable, "-m", "tests.engine._material_gradient_carryover_probe", "same", str(folder),

@@ -88,7 +88,7 @@ function overviewRoles() {
   return Object.values(named).every(Boolean) ? named : {front: "x0", back: "xL", left: "y0", right: "yL"};
 }
 // 一面的每一區（照號碼排）：做法、材料、號碼與名字、畫面上的框（公尺，a 往右、b 往上）、面積、做法鍵（zone_rules.js）、
-// 圖上畫哪一種顏色。mode／allowed／fixed 三格是交給推法用的：沒寫清單的最佳化材料照伺服器的意思（全部可調＋不貼）比；
+// 圖上畫哪一種顏色。mode／allowed／fixed 三格是交給推法用的：沒寫清單的最佳化材料應照這一面濾過的可調材料＋不貼比（5-06 改的契約）；
 // 指定材料的是哪一種只看貼上去的（沒貼東西的一律算原牆原樣，跟「不貼」同一個做法）。
 // shown：search 最佳化材料、fixed 指定材料（真的有貼東西）、still 初始材質（不貼，或指定材料但其實沒貼；地毯也算）、
 // opening 門窗（沒被改成別的做法時畫斜線）、unknown 裸構造與原牆的關係看不出來。

@@ -249,11 +249,11 @@ function prepareZoneDesignSave(name) {
   }
   if (design.original_scheme_id === name) design.original_scheme_id = null;
   if (design.wall_max_depth_m && !Object.keys(design.wall_max_depth_m).length) delete design.wall_max_depth_m;
-  // 最佳化材料的區一律寫明確清單（#1176）：舊的沒寫清單（null）照伺服器的意思寫成全部可調材料＋不貼；材料庫沒讀全就照舊不寫。
+  // 最佳化材料的區一律寫明確清單（#1176）：舊的沒寫清單（null）照這一面濾過的可調材料＋不貼寫回（5-06 改的契約）；材料庫沒讀全就照舊不寫。
   const everything = serverDefaultAllowed();
-  for (const zones of Object.values(design.zones)) {
+  for (const [wall, zones] of Object.entries(design.zones)) {
     for (const [key, setting] of Object.entries(zones)) {
-      if (setting.mode === "search" && !setting.allowed && everything) zones[key] = {...setting, allowed: everything};
+      if (setting.mode === "search" && !setting.allowed && everything) zones[key] = {...setting, allowed: everything.filter(id => fitsHere(id, wall))};
     }
   }
   const generation = zoneDesignGeneration;
@@ -602,7 +602,7 @@ function zoneCalled(wall, key) {
 
 // 選的跟這一區原牆一模一樣（#1175）那一句：「這間房貼什麼」小框套用的回話（#1265 單元 3 之二第 E 條）。
 function sameAsOriginalWords(wall, key) { return `${zoneCalled(wall, key)}：選的跟原本一樣，當成不貼（做法改成「${KEEP_WORDS}」）`; }
-// 伺服器沒寫清單（null）的意思：材料庫全部可調材料＋不貼。材料庫沒讀全（讀不到或使用者檔壞了）就回 null，不替伺服器縮小範圍。
+// 沒寫清單（null）＝照這一面濾過的可調材料＋不貼（5-06 改的契約）；這裡先列全部候選，呼叫端照面別濾。材料庫沒讀全（讀不到或使用者檔壞了）就回 null，不替伺服器縮小範圍。
 function serverDefaultAllowed() {
   if (!zoneLibrary?.length || zoneLibraryProblem) return null;
   return [...libraryEntries("optimizable").map(entry => entry.id), ZONE_NONE];

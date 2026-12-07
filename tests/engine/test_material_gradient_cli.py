@@ -152,7 +152,7 @@ def _surrogates(directory: Path, request: pytest.FixtureRequest, group: str) -> 
         for name, surrogate, surrogate_report in (("good", chain, report), ("unvalidated", chain, None),
                                                   ("zero-identity", base, zero_report)):
             (directory / name).mkdir()
-            save_reduced(surrogate, directory / name / "rom.npz")
+            save_reduced(surrogate, directory / name / "rom.npz", bind_training_note=False)
             if surrogate_report is not None:
                 save_validation_receipt(directory / name / "rom.npz", surrogate_report, rulers=rulers, seconds=1.0)
     full = _chain_operators(cast(FullOperators, request.getfixturevalue("operators")), chain)
@@ -162,7 +162,7 @@ def _surrogates(directory: Path, request: pytest.FixtureRequest, group: str) -> 
         other = dataclasses.replace(chain, density_kg_m3=density, sound_speed_m_s=speed)
         operators = dataclasses.replace(full, density_kg_m3=density, sound_speed_m_s=speed)
         (directory / name).mkdir()
-        save_reduced(other, directory / name / "rom.npz")
+        save_reduced(other, directory / name / "rom.npz", bind_training_note=False)
         save_validation_receipt(directory / name / "rom.npz", validate_reduced(other, operators, _holdouts()),
                                 rulers=rulers, seconds=1.0)
     for name, (axis, _) in AXIS_SURROGATES.items():
@@ -170,7 +170,7 @@ def _surrogates(directory: Path, request: pytest.FixtureRequest, group: str) -> 
             continue
         other = dataclasses.replace(chain, frequencies_hz=axis)
         (directory / name).mkdir()
-        save_reduced(other, directory / name / "rom.npz")
+        save_reduced(other, directory / name / "rom.npz", bind_training_note=False)
         save_validation_receipt(directory / name / "rom.npz", validate_reduced(other, full, _holdouts(axis)),
                                 rulers=rulers, seconds=1.0)
 
