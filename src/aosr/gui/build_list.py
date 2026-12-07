@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.geometry.plan_walls import CORNERS
+from aosr.geometry.plan_walls import CORNERS, PlanEdge
 from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
@@ -22,7 +22,7 @@ from aosr.materials.construction_models import (
     SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import plan_limits
+from aosr.physics.report_plan import RoomPlan, plan_limits
 from aosr.reporting.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
@@ -92,7 +92,7 @@ def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
 
 
 def _clip_2d(points: list[tuple[float, float]], axis: int, bound: float, keep_above: bool) -> list[tuple[float, float]]:
-    """凸多邊形對一條軸向直線裁（Sutherland–Hodgman）。"""
+    """凸多邊形對一條軸向直線裁（Sutherland–Hodgman），並去掉相鄰重複頂點。"""
     def inside(point: tuple[float, float]) -> bool:
         return point[axis] >= bound if keep_above else point[axis] <= bound
 
@@ -105,7 +105,18 @@ def _clip_2d(points: list[tuple[float, float]], axis: int, bound: float, keep_ab
             clipped.append(cut)
         if inside(here):
             clipped.append(here)
-    return clipped
+    return [point for index, point in enumerate(clipped) if point != clipped[index - 1]]
+
+
+def _is_rectangular(plan: RoomPlan, edges: Sequence[PlanEdge]) -> bool:
+    """帶全零 plan（沒有側牆內推且沒有切角）幾何仍是長方形：不輸出 polygon_m，與無 plan 長方形回覆逐位元組相同。"""
+    no_inset = (
+        plan.left.front_inset_m == 0.0
+        and plan.left.back_inset_m == 0.0
+        and plan.right.front_inset_m == 0.0
+        and plan.right.back_inset_m == 0.0
+    )
+    return no_inset and all(edge.wall not in CORNERS for edge in edges)
 
 
 def _clipped_polygon(scheme: Scheme, wall: str, u_m: tuple[float, float], v_m: tuple[float, float]
@@ -117,6 +128,8 @@ def _clipped_polygon(scheme: Scheme, wall: str, u_m: tuple[float, float], v_m: t
     room = scheme.scene.room_m
     frame = plan.frame(room)
     edges = plan.plan_walls(room).edges(plan_limits())
+    if _is_rectangular(plan, edges):
+        return None
     if wall in ("floor", "ceiling"):
         ring = [frame.to_room(edge.start) for edge in edges]
         for axis, bound, keep_above in ((0, u_m[0], True), (0, u_m[1], False), (1, v_m[0], True), (1, v_m[1], False)):

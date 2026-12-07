@@ -227,10 +227,7 @@ def test_a_cut_corner_without_its_own_material_counts_with_its_side_wall() -> No
 
 
 def test_reflection_path_view_keeps_unrounded_level_db(result: SchemeResult) -> None:
-    """4a 17（Python 端）：結果 API 的反射路徑要帶未捨入的原始 level_db，兩條都印 -10.0 dB 時才分得出誰強。"""
-    from typing import cast
-    from aosr.gui.result_view import _reflections, attach_reflection_levels
-
+    """4a 17（Python 端）：build_result_view 產出的反射路徑直接帶未捨入的 level_db_raw，兩條都印 -10.0 dB 時分得出誰強。"""
     evaluations = []
     for item in result.candidate.evaluations:
         payload = item.payload
@@ -241,16 +238,55 @@ def test_reflection_path_view_keeps_unrounded_level_db(result: SchemeResult) -> 
                     inside = sorted((path for path in channel.reflections if path.within_window),
                                     key=lambda path: path.relative_direct_delay_s)
                     assert len(inside) >= 2
-                    first = inside[0].model_copy(update={"broadband_level_db": -10.04})
-                    second = inside[1].model_copy(update={"broadband_level_db": -9.96})
-                    channel = channel.model_copy(update={"reflections": (first, second)})
+                    first_id, second_id = id(inside[0]), id(inside[1])
+                    updated = tuple(
+                        path.model_copy(update={"broadband_level_db": -10.04}) if id(path) == first_id
+                        else path.model_copy(update={"broadband_level_db": -9.96}) if id(path) == second_id
+                        else path
+                        for path in channel.reflections
+                    )
+                    channel = channel.model_copy(update={"reflections": updated})
                 channels.append(channel)
             item = item.model_copy(update={"payload": payload.model_copy(update={"channels": tuple(channels)})})
         evaluations.append(item)
     changed = result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(evaluations)})})
-    data: dict[str, object] = {"reflections": [item.model_dump(mode="json") for item in _reflections(changed)]}
-    attach_reflection_levels(data, changed)
-    channels_out = cast(list[dict[str, object]], data["reflections"])
-    paths = cast(list[dict[str, object]], channels_out[0]["paths"])
-    assert [path["level_text"] for path in paths] == ["-10.0 dB", "-10.0 dB"]
-    assert [path.get("level_db") for path in paths] == pytest.approx([-10.04, -9.96])
+    view = build_result_view(changed, quality_targets_path=config_path("quality_targets.toml"))
+    paths = [path for path in view.reflections[0].paths if path.within_window][:2]
+    assert [path.level_text for path in paths] == ["-10.0 dB", "-10.0 dB"]
+    assert [path.level_db_raw for path in paths] == pytest.approx([-10.04, -9.96])
+
+
+def test_flutter_group_excess_mentions_infinite_bands_when_mixed() -> None:
+    """4a 15：同一對牆同時有有限帶與全反射無限帶時，「超出多少」摘要也要註明另有幾帶全反射、持續度無限長。"""
+    walls = ("y0", "yL")
+
+    def alert(nominal: int, duration: float | None, t20: float = 0.0687) -> FlutterReviewAlert:
+        return FlutterReviewAlert(
+            category=QualityCategory.REFLECTIONS_AND_ECHO, walls=walls,
+            nominal_center_hz=nominal, center_frequency_hz=nominal * 0.992,
+            lower_hz=nominal * 0.89, upper_hz=nominal * 1.12,
+            decay_duration_s=duration, room_t20_s=t20, decay_db=60.0, note="原始字不可照印",
+        )
+
+    fields = dict(_flutter_groups((alert(400, 0.1072), alert(500, 0.15, t20=0.07), alert(630, None)))[0].fields)
+    assert fields["超出多少"] == "38.5–80.0 毫秒；另有 1 帶全反射，持續度無限長"
+
+
+def test_all_zero_plan_omits_polygon_m_and_matches_rectangular_build_list() -> None:
+    """4a 07：帶全零 plan、幾何仍是長方形的方案，build_list 不多出 polygon_m，回覆跟無 plan 長方形逐位元組一致。"""
+    rect = design_scheme()
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    zero_plan = RoomPlan.model_validate({
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": none, "front_right": none, "back_left": none, "back_right": none,
+    })
+    doc = rect.model_dump(mode="json")
+    doc["scene"]["plan"] = zero_plan.model_dump(mode="json")
+    with_zero = Scheme.model_validate(doc)
+    built_rect = build_list(derive_baseline(rect), rect, builtin_entries())
+    built_zero = build_list(derive_baseline(with_zero), with_zero, builtin_entries())
+    assert built_rect is not None and built_zero is not None
+    assert "polygon_m" not in built_zero.model_dump_json()
+    assert built_zero.model_dump_json() == built_rect.model_dump_json()

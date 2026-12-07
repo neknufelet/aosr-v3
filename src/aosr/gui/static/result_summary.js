@@ -379,7 +379,7 @@ function paneReflect(pane) {
   const channel = channels.find((item) => item.role === first.role);
   const paths = (channel?.paths ?? []).map((path, index) => ({
     path, index, ms: parseFloat(path.delay_text),
-    db: Number.isFinite(path.level_db) ? path.level_db : parseFloat(path.level_text),
+    db: Number.isFinite(path.level_db_raw) ? path.level_db_raw : parseFloat(path.level_text),
   })).filter((item) => Number.isFinite(item.ms) && Number.isFinite(item.db));
   const row = element("div", "rs-split");
   const left = element("div"), right = element("div", "rs-picked");

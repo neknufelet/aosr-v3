@@ -134,22 +134,43 @@ def _intercept_result(page: Page, mutate: object) -> None:
 
 def test_reflect_tab_picks_strongest_using_unrounded_level(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """4a 17（瀏覽器端）：兩條窗內反射都印 -10.0 dB，實為 -10.04 與 -9.96，要挑後牆。"""
+    """4a 17（瀏覽器端）：資料從真的 build_result_view 來，兩條窗內反射都印 -10.0 dB（-10.04 與 -9.96），要挑後牆。"""
+    from aosr.gui.result_view import build_result_view
+    from aosr.scoring.contract import QualityCategory
+    from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+
+    evaluations = []
+    for item in result.candidate.evaluations:
+        payload = item.payload
+        if item.category is QualityCategory.REFLECTIONS_AND_ECHO and isinstance(payload, ReflectionsAndEchoPayload):
+            channels = []
+            for channel in payload.channels:
+                if channel.is_primary:
+                    inside = sorted((path for path in channel.reflections if path.within_window),
+                                    key=lambda path: path.relative_direct_delay_s)
+                    assert len(inside) >= 2
+                    first_id, second_id = id(inside[0]), id(inside[1])
+                    updated = tuple(
+                        path.model_copy(update={"broadband_level_db": -10.04, "wall_sequence": ("x0",)}) if id(path) == first_id
+                        else path.model_copy(update={"broadband_level_db": -9.96, "wall_sequence": ("xL",)}) if id(path) == second_id
+                        else path.model_copy(update={"broadband_level_db": -25.0}) if path.within_window
+                        else path
+                        for path in channel.reflections
+                    )
+                    channel = channel.model_copy(update={"reflections": updated})
+                channels.append(channel)
+            item = item.model_copy(update={"payload": payload.model_copy(update={"channels": tuple(channels)})})
+        evaluations.append(item)
+    changed = result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(evaluations)})})
+    reflections_json = build_result_view(changed, quality_targets_path=config_path("quality_targets.toml")).model_dump(
+        mode="json")["reflections"]
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         try:
             def mutate(data: dict[str, object]) -> None:
-                channels = data["reflections"]
-                assert isinstance(channels, list)
-                channels[0]["paths"] = [
-                    {"surface_text": "", "delay_text": "6.00 毫秒", "level_text": "-10.0 dB", "level_db": -10.04,
-                     "azimuth_text": "0.0 度", "elevation_text": "0.0 度", "zone": "front",
-                     "wall_sequence": ["前牆"], "within_window": True},
-                    {"surface_text": "", "delay_text": "8.00 毫秒", "level_text": "-10.0 dB", "level_db": -9.96,
-                     "azimuth_text": "180.0 度", "elevation_text": "0.0 度", "zone": "back",
-                     "wall_sequence": ["後牆"], "within_window": True},
-                ]
+                data["reflections"] = reflections_json
+
             _intercept_result(page, mutate)
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             page.locator('#result-tabs [data-tab="reflect"]').click()
@@ -161,7 +182,7 @@ def test_reflect_tab_picks_strongest_using_unrounded_level(
 
 def test_reflect_tab_with_only_outside_window_path_does_not_say_none(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """4a 18：只有窗外反射時圖上畫了那一條，右邊不准寫「這一支沒有量到的反射」。"""
+    """4a 18：只有窗外反射時圖上畫了那一條，右邊寫「窗外」、不准寫「這一支沒有量到的反射」。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
@@ -170,7 +191,7 @@ def test_reflect_tab_with_only_outside_window_path_does_not_say_none(
                 channels = data["reflections"]
                 assert isinstance(channels, list)
                 channels[0]["paths"] = [
-                    {"surface_text": "", "delay_text": "25.00 毫秒", "level_text": "-12.0 dB", "level_db": -12.0,
+                    {"surface_text": "", "delay_text": "25.00 毫秒", "level_text": "-12.0 dB", "level_db_raw": -12.0,
                      "azimuth_text": "180.0 度", "elevation_text": "0.0 度", "zone": "back",
                      "wall_sequence": ["後牆"], "within_window": False},
                 ]
@@ -179,6 +200,35 @@ def test_reflect_tab_with_only_outside_window_path_does_not_say_none(
             page.locator('#result-tabs [data-tab="reflect"]').click()
             expect(page.locator("#reflect-chart .rs-stem-group")).to_have_count(1)
             expect(page.locator(".rs-picked")).not_to_contain_text("沒有量到的反射")
+            expect(page.locator(".rs-picked")).to_contain_text("窗外")
+        finally:
+            page.close()
+
+
+def test_reflect_tab_with_only_outside_window_paths_picks_strongest(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """4a 18：只有兩條窗外反射時挑比較強的那一條，右欄寫著「窗外」。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            def mutate(data: dict[str, object]) -> None:
+                channels = data["reflections"]
+                assert isinstance(channels, list)
+                channels[0]["paths"] = [
+                    {"surface_text": "", "delay_text": "25.00 毫秒", "level_text": "-15.0 dB", "level_db_raw": -15.0,
+                     "azimuth_text": "0.0 度", "elevation_text": "0.0 度", "zone": "front",
+                     "wall_sequence": ["前牆"], "within_window": False},
+                    {"surface_text": "", "delay_text": "30.00 毫秒", "level_text": "-11.0 dB", "level_db_raw": -11.0,
+                     "azimuth_text": "180.0 度", "elevation_text": "0.0 度", "zone": "back",
+                     "wall_sequence": ["後牆"], "within_window": False},
+                ]
+            _intercept_result(page, mutate)
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="reflect"]').click()
+            expect(page.locator("#reflect-chart .rs-stem-group")).to_have_count(2)
+            expect(page.locator(".rs-picked h3")).to_have_text("後牆")
+            expect(page.locator(".rs-picked")).to_contain_text("窗外")
         finally:
             page.close()
 

@@ -131,6 +131,10 @@ def _check_cut_result_page(page: object, base: str, built_json: dict[str, object
     current.route(f"**/api/results/{RUN_ID}/zones", send_zones)
     current.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
     expect(current.locator("#result-room polygon.rs-patch[data-wall=floor]")).to_have_count(1)
+    current.wait_for_function(
+        "() => (document.querySelector('#result-room polygon.rs-patch[data-wall=floor]')?.getAttribute('points')"
+        " || '').trim().split(/\\s+/).length === 5"
+    )
     result_points = current.locator("#result-room polygon.rs-patch[data-wall=floor]").get_attribute("points") or ""
     assert len(result_points.split()) == 5, result_points
 
@@ -165,6 +169,10 @@ def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
         page.locator("#zone-tab-all").click()
         picture = page.locator("#zone-3d")
         expect(picture).to_be_visible()
+        page.wait_for_function(
+            "() => (document.querySelector('#zone-3d polygon.zv3-zone[data-wall=floor]')?.getAttribute('points')"
+            " || '').trim().split(/\\s+/).length === 5"
+        )
         floor_points = picture.locator("polygon.zv3-zone[data-wall=floor]").get_attribute("points") or ""
         assert len(floor_points.split()) == 5, floor_points
         # 點 (2.9, 0.1, 0) 在切角外：不應選到地板區。
@@ -181,3 +189,103 @@ def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
     assert poly is not None and len(poly) == 5
     pts_2d = {(round(p[0], 3), round(p[1], 3)) for p in poly}
     assert (2.4, 0.0) in pts_2d and (3.0, 0.6) in pts_2d and (3.0, 0.0) not in pts_2d
+
+
+def test_inset_side_wall_zone_in_3d_follows_true_wall_endpoints(tmp_path: Path, browser: Browser) -> None:
+    """4a 07（斜邊端點）：左牆前端內推 0.4 m（真端點 (0,0.4)–(3,0)），03 分區 3D 畫法與點選都照真端點。"""
+    from aosr.reporting.scheme import RoomPlan, Scheme
+    from tests.engine._zoned_report_cases import small_scheme
+
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan = RoomPlan.model_validate({
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0.4, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": none, "front_right": none, "back_left": none, "back_right": none,
+    })
+    doc = small_scheme(zoned=True).model_dump(mode="json")
+    doc["scheme_id"] = "inset-left"
+    doc["scene"]["room_m"] = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
+    doc["scene"]["plan"] = plan.model_dump(mode="json")
+    scheme = Scheme.model_validate(doc)
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / "inset-left.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    room = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
+    expected = " ".join(
+        f"{x:.1f},{y:.1f}"
+        for x, y in (_project_3d(room, pt, 898.0, 560.0)
+                     for pt in ((0.0, 0.4, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 1.5), (0.0, 0.4, 1.5)))
+    )
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.goto(f"{base}/?scheme=inset-left", wait_until="networkidle")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        page.wait_for_function("() => typeof shownPlan !== 'undefined' && shownPlan?.outline?.length === 4 && shownPlan.outline[0][1] === 0.4")
+        show_step(page, "03", zones=True)
+        page.locator("#zone-tab-all").click()
+        picture = page.locator("#zone-3d")
+        expect(picture).to_be_visible()
+        expect(picture.locator("polygon.zv3-zone[data-wall=y0]")).to_have_count(1)
+        got = picture.locator("polygon.zv3-zone[data-wall=y0]").get_attribute("points") or ""
+        assert got == expected, (got, expected)
+        box = picture.bounding_box()
+        assert box is not None
+        # 點 (0.05, 0.05, 1.45) 落在舊外框左牆上緣內、但被左牆內推裁掉（投影也在真左牆上方外）：不應點中左牆。
+        ox, oy = _project_3d(room, (0.05, 0.05, 1.45), 898.0, 560.0)
+        page.mouse.click(box["x"] + box["width"] * ox / 898.0, box["y"] + box["height"] * oy / 560.0)
+        expect(picture).to_be_visible()
+        expect(page.locator("#zone-face-map")).to_have_count(0)
+        # 點 (1.5, 0.2, 0.75) 落在真正的斜左牆面上：會打開左牆正視圖。
+        ix, iy = _project_3d(room, (1.5, 0.2, 0.75), 898.0, 560.0)
+        page.mouse.click(box["x"] + box["width"] * ix / 898.0, box["y"] + box["height"] * iy / 560.0)
+        expect(page.locator("#zone-face-map .zv-zone[data-wall=y0][data-selected=true]")).not_to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_zero_area_point_touch_zone_is_not_created_or_focusable_in_zone_3d(tmp_path: Path, browser: Browser) -> None:
+    """4a 07（零面積）：切角線 x−y=2.5、分區 x=2.75–3 與 y=0–0.25 只碰到一點，03 3D 不建多邊形、不能 Tab 進去選。"""
+    from aosr.reporting.scheme import RoomPlan, Scheme
+    from tests.engine._zoned_report_cases import small_scheme
+
+    origin = small_scheme(zoned=True)
+    zones = origin.scene.surface_zones_by_wall
+    assert zones is not None
+    floor_mat = zones["floor"][0].material.model_dump(mode="json")
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan = RoomPlan.model_validate({
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": none, "front_right": none,
+        "back_left": {"along_end_m": 0.5, "along_side_m": 0.5}, "back_right": none,
+    })
+    doc = origin.model_dump(mode="json")
+    doc["scheme_id"] = "zero-area"
+    doc["scene"]["room_m"] = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
+    doc["scene"]["plan"] = plan.model_dump(mode="json")
+    doc["scene"]["surface_zones_by_wall"]["floor"] = [
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.75], "v_m": [0.0, 0.25], "material": floor_mat},
+        {"area": "rectangle", "id": "z2", "u_m": [2.75, 3.0], "v_m": [0.0, 0.25], "material": floor_mat},
+        {"area": "rectangle", "id": "z3", "u_m": [0.0, 2.75], "v_m": [0.25, 2.0], "material": floor_mat},
+        {"area": "rectangle", "id": "z4", "u_m": [2.75, 3.0], "v_m": [0.25, 2.0], "material": floor_mat},
+    ]
+    scheme = Scheme.model_validate(doc)
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / "zero-area.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.goto(f"{base}/?scheme=zero-area", wait_until="networkidle")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        page.wait_for_function("() => typeof shownPlan !== 'undefined' && shownPlan?.outline?.length === 5")
+        show_step(page, "03", zones=True)
+        page.locator("#zone-tab-all").click()
+        picture = page.locator("#zone-3d")
+        expect(picture).to_be_visible()
+        expect(picture.locator("polygon.zv3-zone[data-wall=floor][data-zone=z1]")).to_have_count(1)
+        expect(picture.locator("polygon.zv3-zone[data-wall=floor][data-zone=z2]")).to_have_count(0)
+        floor_keys = set(picture.locator("polygon.zv3-zone[data-wall=floor]").evaluate_all(
+            "nodes => nodes.map(node => node.dataset.zone)"))
+        assert floor_keys == {"z1", "z3", "z4"}
+        focusable = picture.locator('[tabindex="0"][data-wall=floor][data-zone=z2]')
+        expect(focusable).to_have_count(0)
+        assert watched.page_errors == []

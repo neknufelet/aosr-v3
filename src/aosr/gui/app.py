@@ -77,7 +77,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult
-from aosr.gui.result_view import ResultView, attach_reflection_levels, build_result_view
+from aosr.gui.result_view import ResultView, build_result_view
 from aosr.gui.result_summary import build_summary
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validate_scheme
@@ -694,7 +694,6 @@ class GuiHandlers:
                                            quality_targets_path=targets)
             built = time.perf_counter()
             data = view.model_dump(mode="json")
-            attach_reflection_levels(data, result)
             data["plan"] = plan_for(result.scheme, self.directivity)
             if result.scheme.speaker_setup is not None:
                 data["speaker_setup"] = result.scheme.speaker_setup.model_dump(mode="json")

@@ -164,6 +164,7 @@ class ReflectionPathView(ViewModel):
     surface_text: str = ""
     delay_text: str
     level_text: str
+    level_db_raw: float | None = None
     azimuth_text: str
     elevation_text: str
     zone: str
@@ -570,13 +571,16 @@ def _span(low: str, high: str) -> str:
     return f"{low} 到 {high}"
 
 
+def _with_infinite_note(shown: str, infinite: int) -> str:
+    return f"{shown}；另有 {infinite} 帶全反射，持續度無限長" if infinite else shown
+
+
 def _flutter_duration_text(alerts: list[FlutterReviewAlert], digits: int) -> str:
     durations = [alert.decay_duration_s * 1000.0 for alert in alerts if alert.decay_duration_s is not None]
-    infinite = len(alerts) - len(durations)
     if not durations:
         return "全反射，持續度無限長"
     shown = _span(_fixed(min(durations), digits, "毫秒"), _fixed(max(durations), digits, "毫秒"))
-    return f"{shown}；另有 {infinite} 帶全反射，持續度無限長" if infinite else shown
+    return _with_infinite_note(shown, len(alerts) - len(durations))
 
 
 def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
@@ -585,6 +589,7 @@ def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
     ordered = sorted(alerts, key=lambda alert: alert.nominal_center_hz)
     digits = max(_flutter_digits(alert) for alert in ordered)
     finite = [alert for alert in ordered if alert.decay_duration_s is not None]
+    infinite = len(ordered) - len(finite)
 
     def excess(alert: FlutterReviewAlert) -> float:
         return cast(float, alert.decay_duration_s) - alert.room_t20_s
@@ -600,8 +605,9 @@ def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
         fields=(("頻帶", f"{bands}，共 {len(ordered)} 個三分之一八度帶"),
                 ("持續度", _flutter_duration_text(ordered, digits)),
                 ("本房同帶 T20", _span(_fixed(min(t20s), digits, "毫秒"), _fixed(max(t20s), digits, "毫秒"))),
-                ("超出多少", _span(_flutter_excess(min(finite, key=excess), digits),
-                                   _flutter_excess(max(finite, key=excess), digits))
+                ("超出多少", _with_infinite_note(
+                    _span(_flutter_excess(min(finite, key=excess), digits),
+                          _flutter_excess(max(finite, key=excess), digits)), infinite)
                  if finite else "持續度無限長")),
         detail_summary_text=f"逐帶明細（{len(ordered)} 帶）",
         bands=tuple(_flutter_band(alert, digits) for alert in ordered),
@@ -701,29 +707,12 @@ def _reflection_path(path: ReflectionPath, pair: PairResult, scheme: Scheme) -> 
         surface_text=furniture_surface(path, pair, scheme),
         delay_text=_fixed(path.relative_direct_delay_s * 1000.0, 2, "毫秒"),
         level_text=_fixed(path.broadband_level_db, 1, "dB"),
+        level_db_raw=path.broadband_level_db,
         azimuth_text=_fixed(path.listening_azimuth_deg, 1, "度"),
         elevation_text=_fixed(path.listening_elevation_deg, 1, "度"),
         zone=path.zone.value, wall_sequence=tuple(names.get(wall, _label(wall)) for wall in path.wall_sequence),
         within_window=path.within_window,
     )
-
-
-def attach_reflection_levels(data: dict[str, object], result: SchemeResult) -> None:
-    """把未捨入的反射 dB（level_db）補進結果 API 回覆的每一條路徑（4a 17），不動 ResultView 凍結骨架。"""
-    evaluation = next((item for item in result.candidate.evaluations
-                       if item.category is QualityCategory.REFLECTIONS_AND_ECHO), None)
-    payload = None if evaluation is None else evaluation.payload
-    raw_channels = data.get("reflections")
-    if not isinstance(payload, ReflectionsAndEchoPayload) or not isinstance(raw_channels, list):
-        return
-    channels = [item for item in payload.channels if item.is_primary]
-    for view_ch, channel in zip(raw_channels, channels, strict=False):
-        if not isinstance(view_ch, dict) or not isinstance(view_ch.get("paths"), list):
-            continue
-        ordered = sorted(channel.reflections, key=lambda item: item.relative_direct_delay_s)
-        for view_path, path in zip(view_ch["paths"], ordered, strict=False):
-            if isinstance(view_path, dict) and path.broadband_level_db is not None:
-                view_path["level_db"] = path.broadband_level_db
 
 
 def _reflection_texts(paths: tuple[ReflectionPathView, ...], window_ms: float) -> tuple[str, str]:

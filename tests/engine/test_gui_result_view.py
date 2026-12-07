@@ -254,7 +254,7 @@ def test_flutter_group_shows_ranges_when_bands_differ() -> None:
     fields = dict(group.fields)
     assert fields["持續度"] == "107.2–150.0 毫秒；另有 1 帶全反射，持續度無限長"
     assert fields["本房同帶 T20"] == "68.7–70.0 毫秒"
-    assert fields["超出多少"] == "38.5–80.0 毫秒"
+    assert fields["超出多少"] == "38.5–80.0 毫秒；另有 1 帶全反射，持續度無限長"
     reflected = group.bands[-1]
     assert (reflected.duration_text, reflected.excess_text) == ("全反射，持續度無限長", "持續度無限長")
     only_reflected = dict(_flutter_groups((_flutter(walls, 400, None),))[0].fields)
