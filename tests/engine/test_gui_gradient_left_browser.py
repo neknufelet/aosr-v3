@@ -43,7 +43,7 @@ def test_no_surrogate_left_column_clean_start_enabled_and_hint_shown(browser: Br
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _mock_plan(page, found=False)
-        page.reload()
+        page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_visible()
         expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#prepare-hint")).to_be_visible()
@@ -57,6 +57,7 @@ def test_no_surrogate_left_column_clean_start_enabled_and_hint_shown(browser: Br
         body_text = page.locator("body").inner_text()
         assert "原本的房間" not in body_text
         assert not PATH_LIKE.search(body_text), body_text
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -94,7 +95,7 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
             status=200, json={"builds": state["builds"]}))
         page.route("**/api/gradient/prepare", lambda route: route.fulfill(
             status=200, json={"prepare": state["prepare"], "busy": state["busy"]}))
-        page.reload()
+        page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
         assert sent_bodies and sent_bodies[-1].get("prepare") is True
@@ -105,6 +106,7 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
         top = page.locator("#top-running")
         expect(top).to_have_text(f"正在算 {NAME} · 挑材料中（先準備）　回去看 ▸")
         expect(top).to_have_attribute("href", f"/gradient?scheme={NAME}")
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -160,6 +162,10 @@ def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(brow
         expect(details.locator("summary")).to_have_text("輸出最後幾行")
         details.locator("summary").click()
         expect(page.locator("#prepare-log")).to_contain_text("留出驗證第 3 組超出門檻")
+        for extra_route, extra_body in held_plans:
+            extra_route.fulfill(status=200, json=extra_body)
+        held_plans.clear()
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -194,6 +200,10 @@ def test_stale_prepare_message_survives_late_preview_reply(browser: Browser, tmp
         route.fulfill(status=200, json=body)
         expect(page.locator("#start")).to_be_visible()
         expect(page.locator("#start-message")).to_have_text("準備好了，但方案在準備時改過，看過再按一次")
+        for extra_route, extra_body in held_plans:
+            extra_route.fulfill(status=200, json=extra_body)
+        held_plans.clear()
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -288,11 +298,13 @@ def test_existing_surrogate_hides_prepare_hint(browser: Browser, tmp_path: Path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _mock_plan(page, found=True)
-        page.reload()
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/plan"):
+            page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#prepare-hint")).to_have_count(1)
         expect(page.locator("#prepare-hint")).to_be_hidden()
         assert urlsplit(page.url).path == "/gradient"
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -340,4 +352,5 @@ def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser,
         expect(page.locator("#rebuild-note")).to_be_visible()
         expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
         assert plan_hits >= 2
+        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 503" not in error])

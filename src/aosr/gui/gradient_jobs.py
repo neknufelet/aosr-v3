@@ -60,7 +60,7 @@ from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
 )
-from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
     Device, GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
@@ -673,9 +673,15 @@ class GradientJobs:
         try:
             self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
         except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
+            verdict = classify_launch_error(
+                error, is_active=lambda: self.launcher.is_active(step.unit),
+                has_exit=lambda: self._exit(job.job_id, index) is not None)
+            if verdict == "running":
+                return job
             message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
-            write_exit(self._exit_path(job.job_id, index), StepExit(exit_code=None, error=message,
-                                                                   finished_at=time.time()))
+            if verdict == "failed":
+                write_exit(self._exit_path(job.job_id, index), StepExit(exit_code=None, error=message,
+                                                                       finished_at=time.time()))
             raise LaunchFailed(message) from error
         return job
 
@@ -745,7 +751,8 @@ class GradientJobs:
                 "busy": busy}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
-              *, before_launch: Callable[[], None] | None = None) -> dict[str, object]:
+              *, before_launch: Callable[[], None] | None = None,
+              after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
         """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
@@ -772,6 +779,8 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:
+                if after_job_lock is not None:
+                    after_job_lock()
                 busy = self.active_job()
                 if busy is not None:
                     raise JobBusy(busy)

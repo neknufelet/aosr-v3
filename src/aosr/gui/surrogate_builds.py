@@ -38,7 +38,7 @@ from aosr.gradient.surrogate_files import (
     EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, ESTIMATE_LABEL, FIXED_ROUNDS_FILE, PROGRESS_FILE, RESULT_FILE,
     SurrogateProgress, SurrogateResult, device_warning, estimate, fixed_round_lines, holdout_skip_text, read_fixed_rounds,
 )
-from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_snapshot_atomic, write_text_atomic,
 )
@@ -317,6 +317,20 @@ class SurrogateBuilds:
                 "estimate_note": (f"{ESTIMATE_LABEL}：開建前只有這台機器前幾次的實際花費可參考（面片、網格、頻率點數不同就不能直接套）；"
                                   "開建後照這一跑量到的速度推")}
 
+    def _launch_build(self, build: SurrogateBuild, argv: tuple[str, ...]) -> None:
+        try:
+            self.jobs.launcher.launch(build.step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
+        except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
+            verdict = classify_launch_error(
+                error, is_active=lambda: self.jobs.launcher.is_active(build.step.unit),
+                has_exit=lambda: self._exit(build) is not None)
+            if verdict == "running":
+                return
+            message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+            if verdict == "failed":
+                write_exit(self._exit_path(build.build_id), StepExit(exit_code=None, error=message, finished_at=time.time()))
+            raise LaunchFailed(message) from error
+
     def start(self, scheme_id: str, request: SurrogateRequest) -> dict[str, object]:
         text, slot, key, entries, allowed, configuration = self._checked(scheme_id, request.search)
         if request.search is None and any(is_fixed_target(target) for targets in allowed.values() for target in targets):
@@ -364,12 +378,7 @@ class SurrogateBuilds:
                                    created_at=time.time(), request=request,
                                    step=BuildStep(unit=f"{BUILD_UNIT_PREFIX}{build_id}", launched_at=time.time(), argv=argv))
             self._save(build)
-            try:
-                self.jobs.launcher.launch(build.step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
-            except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
-                message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
-                write_exit(self._exit_path(build_id), StepExit(exit_code=None, error=message, finished_at=time.time()))
-                raise LaunchFailed(message) from error
+            self._launch_build(build, argv)
             return self.view(build)
 
     def get(self, build_id: str) -> dict[str, object]:
