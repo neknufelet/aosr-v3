@@ -34,6 +34,50 @@ from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
 
 THIRD_OCTAVE_REFERENCE_HZ = 1000.0
 PointHex = tuple[str, str, str]
+HoldoutStatus = Literal["算得出", "略過", "判不過"]
+HOLDOUT_STATUSES = ("算得出", "略過", "判不過")
+PRESSURE_SCORE_CATEGORIES = ("timbre_balance", "listening_area_stability", "channel_matching", "low_frequency_response")
+
+
+@dataclass(frozen=True)
+class HoldoutScore:
+    """一組分數的證據；類別用產品的固定鍵，白話名稱由上層的既有顯示對照表取。
+
+    算得出才有有限的 error；略過與判不過都記正無限大。探針未跑或丟例外記 None，算過且全部有限才記空 tuple。
+    """
+
+    status: HoldoutStatus
+    error: float
+    full_failed_categories: tuple[str, ...]
+    reduced_failed_categories: tuple[str, ...]
+    probe_failed_categories: tuple[str, ...] | None
+    skip_reason: str | None
+
+
+def holdout_status(full: tuple[str, ...], reduced: tuple[str, ...], probe: tuple[str, ...] | None) -> HoldoutStatus:
+    """只從失效證據重判；低頻目標只吃聲壓，絕無略過資格。集合比較不要求列出的順序相同。"""
+    for categories in (full, reduced, probe):
+        if categories is not None and (len(set(categories)) != len(categories)
+                                       or not set(categories) <= set(PRESSURE_SCORE_CATEGORIES)):
+            return "判不過"
+    if not full and not reduced:
+        return "算得出"
+    if PRESSURE_SCORE_CATEGORIES[-1] in (*full, *reduced):
+        return "判不過"
+    if full and probe is not None and set(full) == set(reduced) == set(probe):
+        return "略過"
+    return "判不過"
+
+
+def holdout_record_valid(row: HoldoutScore) -> bool:
+    """紀錄的狀態必須跟證據一致；略過要有原因，未算差值一律正無限大。"""
+    if row.status not in HOLDOUT_STATUSES or row.status != holdout_status(
+            row.full_failed_categories, row.reduced_failed_categories, row.probe_failed_categories):
+        return False
+    if row.status == "算得出":
+        return (math.isfinite(row.error) and math.copysign(1.0, row.error) > 0.0
+                and row.probe_failed_categories is None and row.skip_reason is None)
+    return row.error == math.inf and (bool(row.skip_reason) if row.status == "略過" else row.skip_reason is None)
 
 
 def points_hex(points: Mapping[str, Point]) -> dict[str, PointHex]:
@@ -320,12 +364,22 @@ def seats_within_contract(frequency_db_by_seat: Mapping[str, float], band_db_by_
             and all(value <= band_db for value in band_db_by_seat.values()))
 
 
-def scored_within_contract(band_db_by_seat: Mapping[str, float], score_errors: Sequence[float], *,
+def scored_within_contract(band_db_by_seat: Mapping[str, float], score_errors: Sequence[float] | Sequence[HoldoutScore], *,
                            band_db: float, score: float) -> bool:
     """分數版的准用判法（#1603，老闆 2026-12-03 拍板）：每座位完整覆蓋帶的最大帶能量 dB 差 ≤ ``band_db``，而且每一組
     留出材料的分數誤差 ≤ ``score``；逐頻 dB 差只報不判。兩把尺都由呼叫端從精度契約登記簿讀進來；
-    沒有任何一組分數、或任何一格不是有限數，一律判不過。"""
-    values = (*band_db_by_seat.values(), *score_errors)
-    return (bool(score_errors) and all(math.isfinite(value) for value in values)
+    逐組紀錄只略過證據齊全的組，至少剩一組算得出；舊版純差值照舊，非有限數一律判不過。帶能量永遠照全部座位判。"""
+    errors: list[float] = []
+    for entry in score_errors:
+        if isinstance(entry, HoldoutScore):
+            if not holdout_record_valid(entry) or entry.status == "判不過":
+                return False
+            if entry.status == "略過":
+                continue
+            errors.append(entry.error)
+        else:
+            errors.append(entry)
+    values = (*band_db_by_seat.values(), *errors)
+    return (bool(errors) and all(math.isfinite(value) for value in values)
             and all(value <= band_db for value in band_db_by_seat.values())
-            and all(value <= score for value in score_errors))
+            and all(value <= score for value in errors))

@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -26,12 +26,46 @@ from numpy.typing import NDArray
 from aosr.gradient.endpoint_six import CATEGORY_NAMES, ScoringContext, baseline_impedances
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.physics.fem_reduced import ReducedModel
+from aosr.physics.fem_reduced_check import HoldoutScore, holdout_status
 from aosr.physics.fem_reduced_receipt import ScoreBasis
+from aosr.reporting.display import LABELS
 from aosr.runtime import configure_calculation_jax
 from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
 
 # category_weights 的順序是（音色、聆聽、反射、殘響、匹配、低頻）；跟聲壓有關的是這四格。
 _PRESSURE_CATEGORIES = (0, 1, 4, 5)
+
+
+def failed_category_names(categories: Sequence[str]) -> tuple[str, ...]:
+    """給結果頁用的白話類名，沿用 CATEGORY_NAMES 對應的產品顯示文字，網頁不必印類別鍵。"""
+    return tuple(LABELS[name] for name in categories)
+
+
+def _failed(values: NDArray[np.float64]) -> tuple[str, ...]:
+    return tuple(CATEGORY_NAMES[index] for index, value in zip(_PRESSURE_CATEGORIES, values, strict=True)
+                 if not np.all(np.isfinite(value)))
+
+
+def _probe_terms(terms: Callable[..., jax.Array], impedances: tuple[jax.Array, ...], pressures: jax.Array,
+                 flags: jax.Array) -> NDArray[np.float64]:
+    """固定全 1 的有限非零複數聲壓，形狀照原聲壓；同材料、同常數重算，排除聲壓造成失效。
+
+    1 是合成輸入的選擇，並非精度尺或門檻。另跑探針，例外時無法證明材料路徑失效，不能略過。
+    """
+    return np.asarray(terms(*impedances, jnp.ones_like(pressures[:1]), flags)[0], dtype=np.float64)
+
+
+def _score_record(values: NDArray[np.float64], weights: NDArray[np.float64], probe: tuple[str, ...] | None) -> HoldoutScore:
+    full, reduced = _failed(values[0]), _failed(values[1])
+    status = holdout_status(full, reduced, probe)
+    difference = abs(float(np.sum(weights * (values[0] - values[1])))) if status == "算得出" else math.inf
+    if not math.isfinite(difference):
+        difference = math.inf
+        if status == "算得出":
+            status = "判不過"
+    # 逐組原因只供收據留證；畫面與命令列用 surrogate_files 的統一組句，不直接顯示這一格。
+    reason = ("材料或房間幾何那一路算不出（" + "、".join(failed_category_names(full)) + "）" if status == "略過" else None)
+    return HoldoutScore(status, difference, full, reduced, probe, reason)
 
 
 def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
@@ -51,9 +85,13 @@ def score_basis(purpose: str) -> ScoreBasis:
 
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
                          full: NDArray[np.complex128], reduced: NDArray[np.complex128]) -> tuple[float, ...]:
-    """每一組留出材料一格：跟聲壓有關的幾類，完整解聲壓與替身聲壓加權合分的差（模組說明）。``holdouts`` 是每一組的
-    六面（或面片）設計，每一片都是保留那一組材料、沒有變數（:meth:`~aosr.gradient.surrogate_training.TrainingSets.scoring_designs`）；
-    ``full``、``reduced`` 是留出驗證報告那兩份聲壓（組、頻點、喇叭、座位）。任一邊有一類算不出有限數，那一組記無限大（判不過）。"""
+    """舊差值入口：非有限組仍回 inf；新准用流程要拿 :func:`holdout_score_records` 的完整證據才可略過。"""
+    return tuple(row.error for row in holdout_score_records(context, model, holdouts, full, reduced))
+
+
+def holdout_score_records(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
+                          full: NDArray[np.complex128], reduced: NDArray[np.complex128]) -> tuple[HoldoutScore, ...]:
+    """每組一筆三態紀錄；聲壓形狀為（組、頻點、喇叭、座位），材料、四路阻抗與評分常數在兩側及探針間完全共用。"""
     configure_calculation_jax()
     if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
         raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
@@ -70,13 +108,20 @@ def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts:
 
     terms = jax.jit(jax.vmap(pair, in_axes=(None, None, None, None, 0, None)))
     cpu = jax.local_devices(backend="cpu")[0]
-    errors: list[float] = []
+    records: list[HoldoutScore] = []
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
         impedances, flags = baseline_impedances(tuple(designs), c, model=model)
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
         both = np.stack((full_pressure, reduced_pressure)).transpose(0, 2, 3, 1)
         p = jax.device_put(jnp.asarray(both, dtype=jnp.complex128), device=cpu)
-        values = np.asarray(terms(*z, p, jax.device_put(flags, device=cpu)), dtype=np.float64)
-        difference = abs(float(np.sum(weights * (values[0] - values[1]))))
-        errors.append(difference if math.isfinite(difference) else math.inf)
-    return tuple(errors)
+        cpu_flags = jax.device_put(flags, device=cpu)
+        values = np.asarray(terms(*z, p, cpu_flags), dtype=np.float64)
+        probe = None
+        if _failed(values[0]):
+            try:
+                probe = _failed(_probe_terms(terms, z, p, cpu_flags))
+            except Exception:
+                # 例外不是非有限類別的證據；不以探針故障換取略過資格。
+                probe = None
+        records.append(_score_record(values, weights, probe))
+    return tuple(records)
