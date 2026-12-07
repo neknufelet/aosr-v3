@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gui.gradient_plan import GradientRequest, plan_search
@@ -29,4 +31,33 @@ def test_a_zone_the_corner_cut_removed_is_not_tied_to_its_mirror() -> None:
 
 def test_without_the_cut_the_same_boxes_still_pair() -> None:
     scheme = Scheme.model_validate(symmetry_document(CUTS))
+    assert plan_search(scheme, DESIGN, GradientRequest(), SETTINGS).ties == (("ceiling@a", "ceiling@b"),)
+
+
+def _clipped_pair(right: dict[str, float]) -> Scheme:
+    cuts = {"ceiling": [("a", (4.0, 5.0), (0.0, 1.0)), ("b", (4.0, 5.0), (3.0, 4.0))]}
+    scheme = _planned("sym-sample", None, back_left={"along_end_m": 0.8, "along_side_m": 0.4},
+                      base=Scheme.model_validate(symmetry_document(cuts)))
+    document = scheme.model_dump(mode="json")
+    document["scene"]["plan"]["back_right"] = right
+    return Scheme.model_validate(document)
+
+
+def test_clipped_areas_that_differ_do_not_bind() -> None:
+    scheme = _clipped_pair({"along_end_m": 0.0, "along_side_m": 0.0})
+    areas = zone_areas(scheme)
+    assert 0.0 < areas[("ceiling", "a")] < areas[("ceiling", "b")]
+    assert plan_search(scheme, DESIGN, GradientRequest(), SETTINGS).ties == ()
+
+
+def test_same_area_but_unmirrored_clip_shapes_do_not_bind() -> None:
+    scheme = _clipped_pair({"along_end_m": 0.4, "along_side_m": 0.8})
+    areas = zone_areas(scheme)
+    assert areas[("ceiling", "a")] == pytest.approx(areas[("ceiling", "b")])
+    assert areas[("ceiling", "a")] > 0.0
+    assert plan_search(scheme, DESIGN, GradientRequest(), SETTINGS).ties == ()
+
+
+def test_mirrored_clip_shapes_still_bind() -> None:
+    scheme = _clipped_pair({"along_end_m": 0.8, "along_side_m": 0.4})
     assert plan_search(scheme, DESIGN, GradientRequest(), SETTINGS).ties == (("ceiling@a", "ceiling@b"),)

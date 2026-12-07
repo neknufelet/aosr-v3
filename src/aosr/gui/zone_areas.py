@@ -7,24 +7,31 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 from pydantic import ValidationError
 
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
+from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.three_lane_report_plan import PlanRoom
+from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
+
+Triangle = tuple[Vec3, Vec3, Vec3]
+ZoneKey = tuple[str, str]
 
 
 class ZoneAreas(dict[tuple[str, str], float]):
     """面積與可用狀態；known 為假時沒有任何可拿來顯示或比較的面積。"""
 
-    def __init__(self, values: Mapping[tuple[str, str], float] | None = None, *, known: bool = True) -> None:
+    def __init__(self, values: Mapping[ZoneKey, float] | None = None, *, known: bool = True,
+                 shapes: Mapping[ZoneKey, tuple[Triangle, ...]] | None = None) -> None:
         super().__init__(values or {})
         self.known = known
+        self.shapes = dict(shapes or {})
 
 
 def zone_areas(scheme: Scheme) -> ZoneAreas:
@@ -36,7 +43,7 @@ def zone_areas(scheme: Scheme) -> ZoneAreas:
     zones = scene.surface_zones_by_wall or {}
     if scene.plan is not None:
         try:
-            return ZoneAreas(_plan_areas(scheme))
+            return _plan_areas(scheme)
         except ValueError:
             return ZoneAreas(known=False)
     found = ZoneAreas()
@@ -51,19 +58,24 @@ def zone_areas(scheme: Scheme) -> ZoneAreas:
     return found
 
 
-def _plan_areas(scheme: Scheme) -> dict[tuple[str, str], float]:
+def _plan_areas(scheme: Scheme) -> ZoneAreas:
     scene = scheme.scene
     assert scene.plan is not None
     own = set(scene.plan.corner_materials or {})
     room = PlanRoom.of(scene.plan, scene.room_m, scene.surface_zones_by_wall or {})
-    found: dict[tuple[str, str], float] = {}
-    for layer, area in room.layer_areas_m2().items():
+    faces = plan_faces(room)
+    found: dict[ZoneKey, float] = {}
+    shapes: dict[ZoneKey, list[Triangle]] = {}
+    for index, area in enumerate(faces.triangle_areas()[:faces.shell_triangles]):
+        layer = faces.layers[int(faces.layer_of[index])]
         wall = plan_wall_of(layer)
         if wall in CORNERS and wall in own:
             continue
         key = (room.frame.box_wall(wall), zone_of(layer) or WHOLE_WALL_KEY)
-        found[key] = found.get(key, 0.0) + area
-    return found
+        found[key] = found.get(key, 0.0) + float(area)
+        points = tuple((float(point[0]), float(point[1]), float(point[2])) for point in faces.corners[index])
+        shapes.setdefault(key, []).append(cast(Triangle, points))
+    return ZoneAreas(found, shapes={key: tuple(triangles) for key, triangles in shapes.items()})
 
 
 def draft_zone_areas(document: Mapping[str, object]) -> dict[str, dict[str, float | None]]:
