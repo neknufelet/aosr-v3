@@ -114,7 +114,7 @@ def _scheme_surrogate(directory: Path) -> None:
     rulers = HoldoutRulers(frequency=Ruler("fem_reduced_holdout_frequency_db", contract_value("fem_reduced_holdout_frequency_db")),
                            band=Ruler("fem_reduced_holdout_band_db", contract_value("fem_reduced_holdout_band_db")))
     (directory / "good").mkdir()
-    save_reduced(model, directory / "good" / "rom.npz")
+    save_reduced(model, directory / "good" / "rom.npz", bind_training_note=False)
     save_validation_receipt(directory / "good" / "rom.npz", report, rulers=rulers, seconds=1.0)
 
 

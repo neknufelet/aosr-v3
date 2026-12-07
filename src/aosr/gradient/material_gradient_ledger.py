@@ -828,8 +828,11 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         differing = sorted(name for name in MaterialGradientHeader.model_fields
                            if getattr(header, name) != getattr(expected_header, name))
         reason = PROXY_RERUN_TEXT if version in LEGACY_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
+        # 點名散射換過的是哪幾筆（Fable L2：摘要收整份構造清單，含這一場走不到的，不點名看不出是哪一筆擋住）。
+        moved = sorted(key for key in {**header.scattering_digests, **expected_header.scattering_digests}
+                       if header.scattering_digests.get(key) != expected_header.scattering_digests.get(key))
         note = (f"；{reason}" if "objective_fingerprint" in differing else
-                "；材料自己帶的散射換過（或這一版起才算進評分），要重跑" if "scattering_digests" in differing else "")
+                f"；材料自己帶的散射換過（{'、'.join(moved)}；或這一版起才算進評分），要重跑" if "scattering_digests" in differing else "")
         raise ValueError(f"帳本標頭跟這一次對不上：{differing}{note}")
     rows = tuple(MaterialGradientRow.model_validate_json(line) for line in lines[1:])
     check_rows(header, rows)

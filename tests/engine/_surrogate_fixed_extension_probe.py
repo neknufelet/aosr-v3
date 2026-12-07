@@ -202,7 +202,7 @@ def main() -> None:
     runtime.configure_calculation_jax()
 
     from aosr.gradient import check_identity, fixed_candidates, run, surrogate_build
-    from aosr.gradient.surrogate_training import TrainingSets
+    from aosr.gradient.surrogate_training import TrainingSets, same_configuration
 
     jobs, search, build_id, arguments = _arguments()
     seen: dict[str, list[object]] = {"judged": [], "added": [], "generated": [], "before": [], "events": []}
@@ -225,8 +225,8 @@ def main() -> None:
     code = surrogate_build.build(surrogate_build._parser().parse_args([*arguments, "--device", "cpu"]))
     work = Path(arguments[arguments.index("--work") + 1])
     slot = Path(arguments[arguments.index("--slot") + 1])
-    held_out = [any(surrogate_build.same_configuration(cast("FrequencyBoundaryImpedances", item),
-                                                       cast("FrequencyBoundaryImpedances", held))
+    held_out = [any(same_configuration(cast("FrequencyBoundaryImpedances", item),
+                                        cast("FrequencyBoundaryImpedances", held))
                     for held in configurations.values()) for item in added]
     training = json.loads((slot / "training.json").read_text(encoding="utf-8")) if slot.is_dir() else None
     record = json.loads((slot / "fixed_checks.json").read_text(encoding="utf-8")) if slot.is_dir() else None

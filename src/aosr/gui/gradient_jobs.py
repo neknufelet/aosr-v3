@@ -50,7 +50,7 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_coverage import (
     NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, check_original_walls, fixed_targets, held_walls,
-    original_walls_of, reachable_families, scheme_saved_walls,
+    kept_walls, original_walls_of, reachable_families, scheme_saved_walls,
 )
 from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
@@ -76,11 +76,12 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
-from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
+from aosr.gui.zone_design import NAME, WHOLE_WALL_KEY, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
-from aosr.gui.zone_limits import DepthTargets
+from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.gui.zone_map import zone_map
+from aosr.gui.material_names import family_display_name
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
@@ -312,14 +313,23 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
 
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
                  reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None,
-                 saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None) -> str | None:
+                 saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None, plan: SearchPlan | None = None,
+                 scheme: Scheme | None = None) -> str | None:
     """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
-    網頁先講，不等背景開跑才失敗）。``saved`` 是這一次方案每一片存的材料：原牆、固定區存的換過就照「要重建」講（#1100，同一支 ``check_original_walls``）。"""
+    網頁先講，不等背景開跑才失敗）。``saved`` 是這一次方案每一片存的材料：原牆、固定區存的換過就照「要重建」講（#1100，同一支 ``check_original_walls``）；
+    給了 ``plan`` 再核它交給搜尋、走得到不貼的片存的貼面構造（3a 替-03，同命令列）；給了 ``scheme`` 那幾句的片名照分區頁的
+    牆名區名（``wall_words``、``zone_words``）、材料照材料庫顯示名，不露代號（協調方 12-04）。"""
     try:
-        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
+        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces,
+                     model=surrogate)
         if saved is not None:
+            search = [] if plan is None else [name for name, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
+            walls = {} if scheme is None else wall_words(scheme)
+            names = {name: zone_words(name.partition("@")[0], name.partition("@")[2] or WHOLE_WALL_KEY, walls) for name in saved}
+            labels = {entry.id: family_display_name(entry.label) for entry in (*builtin_entries(), *materials.entries)}
             check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
-                                 held_walls(saved, fixed_surfaces or {}))
+                                 held_walls(saved, fixed_surfaces or {}), kept_walls(saved, search, {} if plan is None else plan.allowed),
+                                 materials, names if scheme is not None else None, labels, model=surrogate)
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
@@ -691,7 +701,7 @@ class GradientJobs:
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
         refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              plan.fixed_surfaces, self._saved(scheme))
+                                                              plan.fixed_surfaces, self._saved(scheme), plan, scheme)
                                         or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
@@ -745,7 +755,7 @@ class GradientJobs:
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
-                                  plan.fixed_surfaces, self._saved(scheme))
+                                  plan.fixed_surfaces, self._saved(scheme), plan, scheme)
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)

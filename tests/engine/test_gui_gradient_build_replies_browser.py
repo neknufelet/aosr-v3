@@ -10,16 +10,21 @@
 資料全是考卷自己編的（``_axis_scheme`` 那間假房間）。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gradient.surrogate_files import RESULT_FILE, holdout_skip_text, holdout_summary
+from aosr.gui.surrogate_slots import SLOTS_DIR
 from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _data, _installed, _serve, _tick
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
 from tests.engine.test_gui_gradient_switch_browser import ONE_ZONE, SECOND, _add_scheme, _flush, _switch
+from tests.engine.test_surrogate_build_ranges import COMPUTABLE, SKIPPED
 
 
 def _wait(page: Page, held: list[Route]) -> Route:
@@ -238,4 +243,49 @@ def test_an_options_reply_asked_before_a_new_build_does_not_bring_back_the_last_
         assert stop_reply.value.ok, stop_reply.value.text()
         _flush(page)
         assert launcher.stopped == [second]
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+def test_build_status_and_result_explain_skips_and_read_old_files(browser: Browser, tmp_path: Path,
+                                                                legacy: bool, failed: bool) -> None:
+    """#1468：實讀結果檔、實開網頁，狀態與結果都寫略過句；沒新欄位的舊檔照讀、不編出略過。"""
+    from aosr.gui.gradient_exec import StepExit, write_exit
+
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    _, skipped, reason = holdout_summary((COMPUTABLE,) * 7 + (SKIPPED,) * 3)
+    words = holdout_skip_text(10, skipped, reason)
+    assert words == "10 組裡略過 3 組：這幾組的材料組合，分數本來就算不出來（完整計算也一樣），不算替身不準"
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#stop-build")).to_be_visible()
+        unit = launcher.launched[-1][0]
+        _installed(data_dir, launcher, unit)
+        build_dir = data_dir / SLOTS_DIR / "builds" / unit.removeprefix(BUILD_UNIT_PREFIX)
+        path = build_dir / "work" / RESULT_FILE
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("holdout_total", "holdout_skipped", "holdout_skip_reason"):
+            payload.pop(key, None)
+        if not legacy:
+            payload.update(holdout_total=10, holdout_skipped=skipped, holdout_skip_reason=reason)
+        if failed:
+            payload.update(verdict="not_validated", message="留出驗證沒過", within_contract=False)
+            write_exit(build_dir / "steps" / "0.exit.json", StepExit(exit_code=4, finished_at=1.0))
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with page.expect_response(lambda response: urlsplit(response.url).path == _build_path(unit)) as reply:
+            _tick(page)
+        view = reply.value.json()
+        assert view["state"] == ("not_validated" if failed else "installed"), view
+        if legacy:
+            assert "略過" not in view["state_text"] and "略過" not in view["result"]["message"]
+            expect(page.locator("#build-state")).not_to_contain_text("略過")
+            expect(page.locator("#build-estimate")).not_to_contain_text("略過")
+        else:
+            assert words in view["state_text"] and words in view["result"]["message"]
+            expect(page.locator("#build-state")).to_contain_text(words)
+            expect(page.locator("#build-estimate")).to_contain_text(words)
         _clean(page, watched.page_errors + watched.console_errors)

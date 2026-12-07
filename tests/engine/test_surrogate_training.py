@@ -171,9 +171,11 @@ def test_settings_refusals(tmp_path: Path, old: str, new: str, message: str) -> 
 
 # ---- 材料庫的可最佳化材料（#1082 段 2-3c）----
 
-# 改動前（116426a7）這間分區小房間的訓練說明（``document()`` 的 JSON，``ensure_ascii=False`` 加換行，跟建模命令列寫檔同一個寫法）
-# 整份位元組的 SHA-256；改動前的分支實跑存的那一份在 #1107 工作區 evidence 底下 baseline 那一夾（分區那份 document）。
-MAIN_DOCUMENT_SHA256 = "8492876d9277ed54a3404b17f30add0f9042a882ede5491891758d87085599a1"
+# 這間分區小房間的訓練說明（``document()`` 的 JSON，``ensure_ascii=False`` 加換行，跟建模命令列寫檔同一個寫法）整份位元組的
+# SHA-256。原值 8492876d… 是改動前（116426a7）實跑存的那一份（#1107 工作區 evidence 底下 baseline 那一夾）；逐塊審主線第三步
+# 3a 替-08 起只有產品家族的建模也寫涵蓋（v2、記每個換樣板的內容摘要），協調方 12-04 同意重錄：新值由產品函式
+# （with_user_materials、TrainingSets.document、coverage_for）一次性算出；不帶涵蓋時仍是原值，訓練組與抽樣本身沒變。
+MAIN_DOCUMENT_SHA256 = "0572414e0b55736febcb99a63e5683b74d5e38f4a67ab05aa242c6ebe2f54110"
 USER = "rock_wool_60k"
 ONE_VARIABLE = "panel_one_variable"
 
