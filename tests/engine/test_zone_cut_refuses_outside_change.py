@@ -245,3 +245,26 @@ def test_last_box_uses_the_same_material_method_and_scattering_comparison(
         assert cut_wall(document, "x0", [], {"x0": settings})["zones"] == [
             {"area": "whole_wall", "material": _material(12000.0)}]
     assert document == before
+
+
+@pytest.mark.parametrize("different_setting", [False, True])
+def test_outside_change_names_the_narrow_strip_not_the_big_cells(different_setting: bool) -> None:
+    """B／B′：新補滿塊 u .81–1.2、v 0–3；窄條占 .57 m²，另三格同材／同做法合計 .6 m²。"""
+    document = _room()
+    entries = [("z1", (1.2, 4.0), (0.0, 3.0), 20000.0),
+               ("auto1", (0.0, 1.0), (0.0, 3.0), 12000.0),
+               ("auto2", (1.0, 1.2), (0.0, 1.0), 15000.0),
+               ("auto3", (1.0, 1.2), (1.0, 2.0), 15000.0),
+               ("auto4", (1.0, 1.2), (2.0, 3.0), 15000.0)]
+    _zones(document)[:] = [{"area": "rectangle", "id": identifier, "u_m": list(u), "v_m": list(v),
+                            "material": _material(12000.0 if different_setting and identifier != "z1" else value)}
+                           for identifier, u, v, value in entries]
+    before = deepcopy(document)
+    settings: dict[str, dict[str, object]] = {"x0": {"auto1": {"mode": "search"}}} if different_setting else {}
+    with pytest.raises(ZoneCutError) as caught:
+        cut_wall(document, "x0", [CutBox(id="z1", u_m=(1.2, 4.0), v_m=(0.0, 3.0)),
+                                  CutBox(id="z2", u_m=(0.0, 0.81), v_m=(0.0, 3.0))], settings)
+    assert [(box.u_m, box.v_m) for box in caught.value.outside] == [((0.81, 1.0), (0.0, 3.0))]
+    assert "從「auto1」換成「auto2」" in str(caught.value)
+    assert caught.value.thin == ()
+    assert document == before

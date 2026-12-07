@@ -270,6 +270,23 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     return FillResult(zones=(*drawn, *filled), filled_ids=tuple(box.id for box in filled), problems=())
 
 
+def _joined_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: str) -> None:
+    """同一對來源的相鄰矩形併成一條標記；不跨過沒變的區或畫框。"""
+    for index, (previous, before, after) in enumerate(marks):
+        if (old, new) != (before, after) or box.id != previous.id:
+            continue
+        if box.u_m == previous.u_m and (box.v_m[0] == previous.v_m[1] or box.v_m[1] == previous.v_m[0]):
+            joined = Box(id=box.id, u_m=box.u_m, v_m=(min(box.v_m[0], previous.v_m[0]), max(box.v_m[1], previous.v_m[1])))
+        elif box.v_m == previous.v_m and (box.u_m[0] == previous.u_m[1] or box.u_m[1] == previous.u_m[0]):
+            joined = Box(id=box.id, v_m=box.v_m, u_m=(min(box.u_m[0], previous.u_m[0]), max(box.u_m[1], previous.u_m[1])))
+        else:
+            continue
+        marks.pop(index)
+        _joined_marks(marks, joined, old, new)
+        return
+    marks.append((box, old, new))
+
+
 def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                             sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
                             settings: Mapping[str, object] | None) -> None:
@@ -287,8 +304,7 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
     def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
         return sorted({low, high, *(edge for edge in edges if low < edge < high)})
 
-    problems: list[str] = []
-    marked: list[Box] = []
+    marks: list[tuple[Box, str, str]] = []
     for zone in result.zones:
         if zone.id not in result.filled_ids:
             continue
@@ -307,12 +323,12 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 old_source, old_surface = _source_at(rectangles, u, v, whole)
                 if key(old_source, old_surface) == key(new_source, new_surface):
                     continue
-                marked.append(Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)))
-                problems.append(f"牆面 {wall}：這一刀會把框外 u {u0:.3f}–{u1:.3f}、v {v0:.3f}–{v1:.3f} 公尺那一塊從「{old_source}」"
-                                f"換成「{new_source}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
-                                f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺")
+                _joined_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
+    problems = [f"牆面 {wall}：這一刀會把框外 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺那一塊從「{old}」"
+                f"換成「{new}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
+                f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
     if problems:
-        raise ZoneCutError("；".join(problems), problems, outside=marked)
+        raise ZoneCutError("；".join(problems), problems, outside=[box for box, _, _ in marks])
 
 
 def _shared_edge_length(first: Box, second: Box) -> float:
@@ -341,9 +357,22 @@ def _freed_source(zone: Box, fills: Sequence[MaterialBox],
     return first.id, surface
 
 
+def _largest_surface_group(zone: Box, overlapping: Sequence[MaterialBox],
+                           settings: Mapping[str, object] | None) -> MaterialBox:
+    """同材料、散射與設定合計占最多的組；組內取重疊面積最大者，並列保留舊順序。"""
+    groups: dict[str, list[tuple[Box, dict[str, object], float]]] = {}
+    for box, surface in overlapping:
+        area = ((min(zone.u_m[1], box.u_m[1]) - max(zone.u_m[0], box.u_m[0]))
+                * (min(zone.v_m[1], box.v_m[1]) - max(zone.v_m[0], box.v_m[0])))
+        groups.setdefault(_surface_key(box.id, surface, settings), []).append((box, surface, area))
+    group = max(groups.values(), key=lambda members: sum(area for _, _, area in members))
+    box, surface, _ = max(group, key=lambda member: member[2])
+    return box, surface
+
+
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                settings: Mapping[str, object] | None = None) -> dict[str, tuple[str, dict[str, object]]]:
-    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框蓋到切之前的自動區就認那一區（``_kept_apart`` 併格就是
+    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框認同材料與設定合計面積最大的舊自動區組（``_kept_apart`` 併格就是
     照它併的，一塊裡每一格的材料與做法都一樣）。整塊在舊框空位時接共邊最長的舊自動區，沒共邊才認中心所在的原區。
     修前一律認中心：框改小或刪掉，空出來的地方跟旁邊的自動區併成一塊、中心落在舊框裡，整塊連框外那一區都換成舊框的材料
     （逐塊審主線第五步複審第三輪：框 u 1–3 改成 2.5–3，從沒動過的 u 0–1 也從 12000 變 20000）。"""
@@ -358,8 +387,7 @@ def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dic
                        if min(zone.u_m[1], box.u_m[1]) - max(zone.u_m[0], box.u_m[0]) > EDGE_MERGE_TOL
                        and min(zone.v_m[1], box.v_m[1]) - max(zone.v_m[0], box.v_m[0]) > EDGE_MERGE_TOL]
         if zone.id in result.filled_ids and overlapping:
-            box, material = max(overlapping, key=lambda item: (min(zone.u_m[1], item[0].u_m[1]) - max(zone.u_m[0], item[0].u_m[0]))
-                                * (min(zone.v_m[1], item[0].v_m[1]) - max(zone.v_m[0], item[0].v_m[0])))
+            box, material = _largest_surface_group(zone, overlapping, settings)
             sources[zone.id] = (box.id, material)
         else:
             neighbour = _freed_source(zone, fills, settings) if zone.id in result.filled_ids else None
