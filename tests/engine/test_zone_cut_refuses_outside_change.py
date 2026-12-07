@@ -8,11 +8,20 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 from typing import cast
 
 import pytest
+from playwright.sync_api import Browser, expect
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
 
-from aosr.gui.zone_edit import CutBox, ZoneCutError, cut_wall
+from aosr.gui.zone_edit import CutBox, ZoneCutError, _freed_source, cut_wall, zone_edit_routes
+from aosr.physics.zone_fill import Box
+from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._zone_symmetry_room import symmetry_document
+from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 
 Doc = dict[str, object]
 
@@ -167,14 +176,88 @@ def _freed_strip_example(wider: bool = False) -> tuple[Doc, list[CutBox]]:
     return document, [boxes[0], boxes[2]]
 
 
-def test_freed_pieces_with_tied_different_neighbours_are_refused() -> None:
+@pytest.mark.parametrize("same_material", [False, True], ids=["different-material", "different-method"])
+def test_freed_pieces_with_tied_different_neighbours_inherit_the_largest_surface_group(same_material: bool) -> None:
     document, boxes = _freed_strip_example()
+    if same_material:
+        next(zone for zone in _zones(document) if zone["id"] == "auto1")["material"] = _material(300.0)
     before = deepcopy(document)
-    with pytest.raises(ZoneCutError, match="空出來.*u 3.500–4.000、v 0.500–1.000") as caught:
-        cut_wall(document, "x0", boxes)
-    assert "auto1" in str(caught.value) and "auto2" in str(caught.value)
-    assert "共邊一樣長" in str(caught.value) and "材料或做法不同" in str(caught.value)
+    # 做法欄照舊；即使材料相同，保留原牆與預設固定做法並列也要告知選到誰。
+    settings: dict[str, dict[str, object]] = {"x0": {"auto1": {"mode": "keep_original"}}} if same_material else {}
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json={"scheme": document, "wall": "x0",
+                               "boxes": [box.model_dump() for box in boxes], **({"zone_settings": settings} if settings else {})})
+    assert response.status_code == 200
+    result = cast(Doc, response.json())
+    assert result["freed_from"] == [{"u_m": [3.5, 4.0], "v_m": [0.5, 1.0], "source": "auto1"}]
+    assert set(result) == {"zones", "filled_ids", "inherited", "freed_from"}
+    zones = cast(list[Doc], result["zones"])
+    piece = next(zone for zone in zones if zone["u_m"] == [3.5, 4.0] and zone["v_m"] == [0.5, 1.0])
+    assert piece["material"] == _material(300.0 if same_material else 100.0)
+    assert cast(dict[str, str], result["inherited"])[str(piece["id"])] == "auto1"
     assert document == before
+
+
+def test_freed_piece_note_uses_the_previous_wall_and_zone_display_name(tmp_path: Path, browser: Browser) -> None:
+    document, boxes = _freed_strip_example()
+    full = symmetry_document()
+    scene = cast(Doc, full["scene"])
+    scene["room_m"] = cast(Doc, document["scene"])["room_m"]
+    cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])["x0"] = _zones(document)
+    document = full
+    before = deepcopy(document)
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "sym-sample")
+        name = cast(str, page.evaluate("zoneCalled('x0', 'auto1')"))
+        assert "前牆" in name and "靠地板那條" in name
+        with page.expect_response("**/api/zone-cut") as response:
+            assert page.evaluate("boxes => elevationCut.cutWall('x0', boxes)", [box.model_dump() for box in boxes])
+        assert response.value.status == 200
+        result = cast(Doc, response.value.json())
+        assert set(cast(Doc, response.value.request.post_data_json)) == {"scheme", "wall", "boxes"}
+        assert result["freed_from"] == [{"u_m": [3.5, 4.0], "v_m": [0.5, 1.0], "source": "auto1"}]
+        expect(page.locator("#elevation-note")).to_contain_text(f"空出來那一塊接了{name}的材料")
+        assert "auto" not in page.locator("#elevation-note").inner_text()
+        assert watched.page_errors == [] and watched.console_errors == []
+    zones = cast(list[Doc], result["zones"])
+    piece = next(zone for zone in zones if zone["u_m"] == [3.5, 4.0] and zone["v_m"] == [0.5, 1.0])
+    assert piece["material"] == _material(100.0)
+    assert cast(dict[str, str], result["inherited"])[str(piece["id"])] == "auto1"
+    assert document == before
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("different_setting", [False, True])
+def test_tied_neighbours_compare_group_area_and_keep_the_selected_method(reverse: bool, different_setting: bool) -> None:
+    """四邊各接 1 m；下方 4 m²，另三區同材合計 6 m²。上方做法不同時拆組，下方勝出。"""
+    freed = Box("vacated", (1.0, 2.0), (1.0, 2.0))
+    neighbours: list[tuple[Box, Doc]] = [(Box(identifier, u, v), {"material": _material(value)}) for identifier, u, v, value in (
+        ("auto1", (0.0, 4.0), (0.0, 1.0), 100.0), ("auto2", (0.0, 1.0), (1.0, 2.0), 300.0),
+        ("auto3", (2.0, 4.0), (1.0, 2.0), 300.0), ("auto4", (0.0, 3.0), (2.0, 3.0), 300.0))]
+    settings: dict[str, object] = {"auto4": {"mode": "keep_original"}} if different_setting else {}
+    if reverse:
+        neighbours.reverse()
+    selected = _freed_source(freed, neighbours, settings)
+    assert selected is not None
+    source, surface = selected
+    assert source == ("auto1" if different_setting else "auto4")
+    assert surface == {"material": _material(100.0 if different_setting else 300.0)}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_equal_neighbour_groups_use_bottom_then_left_coordinates(reverse: bool) -> None:
+    freed = Box("vacated", (1.0, 2.0), (1.0, 2.0))
+    neighbours: list[tuple[Box, Doc]] = [(Box(identifier, u, v), {"material": _material(value)}) for identifier, u, v, value in (
+        ("auto9", (1.0, 2.0), (0.0, 1.0), 100.0), ("auto1", (0.0, 1.0), (1.0, 2.0), 200.0),
+        ("auto2", (2.0, 3.0), (1.0, 2.0), 300.0))]
+    if reverse:
+        neighbours.reverse()
+    selected = _freed_source(freed, neighbours, None)
+    assert selected == ("auto9", {"material": _material(100.0)})
+    assert _freed_source(freed, neighbours[1:] if not reverse else neighbours[:-1], None) == (
+        "auto1", {"material": _material(200.0)})
 
 
 def test_a_freed_piece_takes_the_auto_zone_it_shares_the_longest_edge_with() -> None:
@@ -182,6 +265,7 @@ def test_a_freed_piece_takes_the_auto_zone_it_shares_the_longest_edge_with() -> 
     document, boxes = _freed_strip_example(wider=True)
     before = deepcopy(document)
     result = cut_wall(document, "x0", boxes)
+    assert set(result) == {"zones", "filled_ids", "inherited"}
     zones = cast(list[Doc], result["zones"])
     inherited = cast(dict[str, str], result["inherited"])
     for u, v, value, source in (([3.0, 4.0], [0.5, 1.0], 100.0, "auto1"),
@@ -192,6 +276,16 @@ def test_a_freed_piece_takes_the_auto_zone_it_shares_the_longest_edge_with() -> 
         assert inherited[str(piece["id"])] == source
     assert all(zone["material"] != _material(1002.0) for zone in zones)
     assert document == before
+
+
+def test_equal_neighbour_materials_and_methods_do_not_add_reply_fields() -> None:
+    document, boxes = _freed_strip_example()
+    next(zone for zone in _zones(document) if zone["id"] == "auto1")["material"] = _material(300.0)
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json={"scheme": document, "wall": "x0",
+                               "boxes": [box.model_dump() for box in boxes]})
+    assert response.status_code == 200
+    assert set(response.json()) == {"zones", "filled_ids", "inherited"}
 
 
 def test_a_freed_piece_with_only_corner_contact_keeps_the_old_box_material() -> None:
