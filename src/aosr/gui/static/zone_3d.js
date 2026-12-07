@@ -6,7 +6,50 @@
 const NS = "http://www.w3.org/2000/svg";
 const WIDTH = 898, HEIGHT = 560;
 const state = {yaw: -2.35, pitch: 0.55, ceiling: false, near: false};
-let drag = null, moved = false;
+let drag = null, moved = false, lastShown = null;
+function roomOutline(room) {
+  const plan = typeof shownPlan !== "undefined" ? shownPlan : null;
+  if (!plan?.outline?.length || plan.room?.Lx !== room.Lx || plan.room?.Ly !== room.Ly) return null;
+  return plan.outline;
+}
+function clipAxis(points, axis, bound, keepAbove) {
+  const inside = (pt) => keepAbove ? pt[axis] >= bound : pt[axis] <= bound;
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    const here = points[i], before = points[(i + points.length - 1) % points.length];
+    if (inside(here) !== inside(before)) {
+      const t = (bound - before[axis]) / (here[axis] - before[axis]);
+      out.push(axis === 0 ? [bound, before[1] + t * (here[1] - before[1])] : [before[0] + t * (here[0] - before[0]), bound]);
+    }
+    if (inside(here)) out.push(here);
+  }
+  return out;
+}
+function zonePolygon(wall, room, [u0, u1, v0, v1], outline) {
+  if (!outline) return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => onFace(wall, room, u, v));
+  if (wall === "floor" || wall === "ceiling") {
+    let ring = outline;
+    for (const [axis, bound, keep] of [[0, u0, true], [0, u1, false], [1, v0, true], [1, v1, false]]) {
+      ring = clipAxis(ring, axis, bound, keep);
+      if (ring.length < 3) return [];
+    }
+    const z = wall === "floor" ? 0 : room.Lz;
+    return ring.map(([x, y]) => [x, y, z]);
+  }
+  const spec = {x0: [0, 0, 1], xL: [0, room.Lx, 1], y0: [1, 0, 0], yL: [1, room.Ly, 0]}[wall];
+  if (spec) {
+    const [fixedAxis, target, runAxis] = spec;
+    const onWall = outline.map((a, i) => [a, outline[(i + 1) % outline.length]])
+      .find(([a, b]) => Math.abs(a[fixedAxis] - target) < 1e-6 && Math.abs(b[fixedAxis] - target) < 1e-6);
+    if (onWall) {
+      const lo = Math.min(onWall[0][runAxis], onWall[1][runAxis]), hi = Math.max(onWall[0][runAxis], onWall[1][runAxis]);
+      const a = Math.max(u0, lo), b = Math.min(u1, hi);
+      if (b <= a) return [];
+      return [[a, v0], [b, v0], [b, v1], [a, v1]].map(([u, v]) => onFace(wall, room, u, v));
+    }
+  }
+  return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => onFace(wall, room, u, v));
+}
 function svg(tag, attrs = {}, text) {
   const node = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
@@ -65,12 +108,23 @@ function draw(target, data) {
   hatch.append(svg("line", {x1: 0, y1: 0, x2: 0, y2: 7, class: "zv3-hatch-line"}));
   defs.append(hatch);
   target.replaceChildren(defs);
-  // 房間 12 條邊（淡線），被藏起來的面也看得出房間的形狀。
+  const outline = roomOutline(room);
+  // 房間邊線（淡線）：帶平面輪廓照真的地板與天花輪廓畫，長方形照外框 12 條邊。
   const edges = svg("g", {class: "zv3-edges"});
-  const corner = i => [i & 4 ? room.Lx : 0, i & 2 ? room.Ly : 0, i & 1 ? room.Lz : 0];
-  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) {
-    const [a, b] = [at(corner(i)), at(corner(i | bit))];
-    edges.append(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1]}));
+  if (outline) {
+    outline.forEach(([x, y], i) => {
+      const [nx, ny] = outline[(i + 1) % outline.length];
+      for (const [from, to] of [[[x, y, 0], [nx, ny, 0]], [[x, y, room.Lz], [nx, ny, room.Lz]], [[x, y, 0], [x, y, room.Lz]]]) {
+        const [a, b] = [at(from), at(to)];
+        edges.append(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1]}));
+      }
+    });
+  } else {
+    const corner = i => [i & 4 ? room.Lx : 0, i & 2 ? room.Ly : 0, i & 1 ? room.Lz : 0];
+    for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) {
+      const [a, b] = [at(corner(i)), at(corner(i | bit))];
+      edges.append(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1]}));
+    }
   }
   target.append(edges);
   // 遠的面先畫、近的後畫；地板一定先畫（看的人在上面）。
@@ -80,8 +134,9 @@ function draw(target, data) {
   for (const wall of walls) {
     const face = svg("g", {class: "zv3-face", "data-wall": wall});
     for (const item of faces[wall]) {
-      const [u0, u1, v0, v1] = zoneBox(item, wall, room);
-      const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(onFace(wall, room, u, v)).map(n => n.toFixed(1)).join(","));
+      const poly = zonePolygon(wall, room, zoneBox(item, wall, room), outline);
+      if (poly.length < 3) continue;
+      const points = poly.map(pt => at(pt).map(n => n.toFixed(1)).join(","));
       const chosen = selected.includes(item.id);
       const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}`,
         "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
@@ -136,6 +191,7 @@ function view(data) {
   bar.className = "zv-3d-bar";
   const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group", "aria-label": "3D 房間：點一塊選它"});
   const redraw = () => draw(picture, data);
+  lastShown = {picture, redraw};
   // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。展開圖在右欄頂上那一排方格。
   bar.append(
     button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
@@ -173,5 +229,8 @@ function flatChosen() {
 function chooseFlat(flat) {
   try { localStorage.setItem("aosr-zone-view", flat ? "flat" : "3d"); } catch { /* 只是偏好 */ }
 }
+document.addEventListener("plan-drawn", event => {
+  if (event.target?.id === "plan-xy" && lastShown?.picture?.isConnected) lastShown.redraw();
+});
 window.zone3d = {view, flatChosen, chooseFlat};
 })();

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.geometry.plan_walls import CORNERS
 from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
@@ -21,6 +22,7 @@ from aosr.materials.construction_models import (
     SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
 from aosr.materials.scattering import MaterialScattering
+from aosr.physics.report_plan import plan_limits
 from aosr.reporting.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
@@ -36,6 +38,8 @@ class BuildPatch(BaseModel):
     v_m: tuple[float, float]
     # 切角房的斜牆（``wall`` 是角名）：地板上兩端的房間座標，u 沿這一段量、v 是高度。六面牆沒有，不寫出來。
     ends_m: tuple[tuple[float, float], tuple[float, float]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 非長方形房間（有 plan）：裁切後的 3D 多邊形頂點（房間座標，公尺）；長方形房間沒有，不寫出來（4a 07）。
+    polygon_m: tuple[tuple[float, float, float], ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BuildRow(BaseModel):
@@ -87,9 +91,63 @@ def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
     return material_name(piece.design, library).text
 
 
+def _clip_2d(points: list[tuple[float, float]], axis: int, bound: float, keep_above: bool) -> list[tuple[float, float]]:
+    """凸多邊形對一條軸向直線裁（Sutherland–Hodgman）。"""
+    def inside(point: tuple[float, float]) -> bool:
+        return point[axis] >= bound if keep_above else point[axis] <= bound
+
+    clipped: list[tuple[float, float]] = []
+    for index, here in enumerate(points):
+        before = points[index - 1]
+        if inside(here) != inside(before):
+            t = (bound - before[axis]) / (here[axis] - before[axis])
+            cut = (bound, before[1] + t * (here[1] - before[1])) if axis == 0 else (before[0] + t * (here[0] - before[0]), bound)
+            clipped.append(cut)
+        if inside(here):
+            clipped.append(here)
+    return clipped
+
+
+def _clipped_polygon(scheme: Scheme, wall: str, u_m: tuple[float, float], v_m: tuple[float, float]
+                     ) -> tuple[tuple[float, float, float], ...] | None:
+    """非長方形房間一塊區的裁切 3D 多邊形（房間座標）；長方形房回 None（前端照 u_m、v_m 畫）。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return None
+    room = scheme.scene.room_m
+    frame = plan.frame(room)
+    edges = plan.plan_walls(room).edges(plan_limits())
+    if wall in ("floor", "ceiling"):
+        ring = [frame.to_room(edge.start) for edge in edges]
+        for axis, bound, keep_above in ((0, u_m[0], True), (0, u_m[1], False), (1, v_m[0], True), (1, v_m[1], False)):
+            ring = _clip_2d(ring, axis, bound, keep_above)
+            if len(ring) < 3:
+                return None
+        z = 0.0 if wall == "floor" else room.Lz
+        return tuple((x, y, z) for x, y in ring)
+    edge = next((item for item in edges if item.wall not in CORNERS and frame.box_wall(item.wall) == wall), None)
+    if edge is None:
+        return None
+    start, end = frame.to_room(edge.start), frame.to_room(edge.end)
+    axis = 1 if wall in ("x0", "xL") else 0
+    span = end[axis] - start[axis]
+    if span == 0.0:
+        return None
+    low_u, high_u = sorted((start[axis], end[axis]))
+    u0, u1 = max(u_m[0], low_u), min(u_m[1], high_u)
+    if u1 <= u0:
+        return None
+    t0, t1 = (u0 - start[axis]) / span, (u1 - start[axis]) / span
+    p = (start[0] + t0 * (end[0] - start[0]), start[1] + t0 * (end[1] - start[1]))
+    q = (start[0] + t1 * (end[0] - start[0]), start[1] + t1 * (end[1] - start[1]))
+    return ((p[0], p[1], v_m[0]), (q[0], q[1], v_m[0]), (q[0], q[1], v_m[1]), (p[0], p[1], v_m[1]))
+
+
 def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
     """改過的區與改過的斜牆；整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。斜牆改了也要列（4a-01）。"""
-    zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2, BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m),
+    zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2,
+                         BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m,
+                                    polygon_m=_clipped_polygon(baseline.scheme, zone.wall, zone.u_m, zone.v_m)),
                          zone.design_scattering, scattering_known=True)
                   for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(

@@ -114,3 +114,154 @@ def test_a_cut_room_is_drawn_with_its_real_walls(tmp_path: Path, browser: Browse
             assert errors == []
         finally:
             page.close()
+
+
+def _intercept_result(page: Page, mutate: object) -> None:
+    import json
+    from collections.abc import Callable
+    from typing import cast
+    from playwright.sync_api import Route
+
+    edit = cast(Callable[[dict[str, object]], None], mutate)
+
+    def handle(route: Route) -> None:
+        data = route.fetch().json()
+        edit(data)
+        route.fulfill(content_type="application/json", body=json.dumps(data, ensure_ascii=False))
+
+    page.route(f"**/api/results/{RUN_ID}", handle)
+
+
+def test_reflect_tab_picks_strongest_using_unrounded_level(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """4a 17（瀏覽器端）：兩條窗內反射都印 -10.0 dB，實為 -10.04 與 -9.96，要挑後牆。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            def mutate(data: dict[str, object]) -> None:
+                channels = data["reflections"]
+                assert isinstance(channels, list)
+                channels[0]["paths"] = [
+                    {"surface_text": "", "delay_text": "6.00 毫秒", "level_text": "-10.0 dB", "level_db": -10.04,
+                     "azimuth_text": "0.0 度", "elevation_text": "0.0 度", "zone": "front",
+                     "wall_sequence": ["前牆"], "within_window": True},
+                    {"surface_text": "", "delay_text": "8.00 毫秒", "level_text": "-10.0 dB", "level_db": -9.96,
+                     "azimuth_text": "180.0 度", "elevation_text": "0.0 度", "zone": "back",
+                     "wall_sequence": ["後牆"], "within_window": True},
+                ]
+            _intercept_result(page, mutate)
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="reflect"]').click()
+            expect(page.locator("#reflect-chart")).to_be_visible()
+            expect(page.locator(".rs-picked h3")).to_have_text("後牆")
+        finally:
+            page.close()
+
+
+def test_reflect_tab_with_only_outside_window_path_does_not_say_none(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """4a 18：只有窗外反射時圖上畫了那一條，右邊不准寫「這一支沒有量到的反射」。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            def mutate(data: dict[str, object]) -> None:
+                channels = data["reflections"]
+                assert isinstance(channels, list)
+                channels[0]["paths"] = [
+                    {"surface_text": "", "delay_text": "25.00 毫秒", "level_text": "-12.0 dB", "level_db": -12.0,
+                     "azimuth_text": "180.0 度", "elevation_text": "0.0 度", "zone": "back",
+                     "wall_sequence": ["後牆"], "within_window": False},
+                ]
+            _intercept_result(page, mutate)
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="reflect"]').click()
+            expect(page.locator("#reflect-chart .rs-stem-group")).to_have_count(1)
+            expect(page.locator(".rs-picked")).not_to_contain_text("沒有量到的反射")
+        finally:
+            page.close()
+
+
+def test_result_room_uses_speaker_setup_height_for_floorstanding_speakers(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """4a 22：落地喇叭（箱高 1.3 m、聲源高 0.9 m）的結果頁小 3D 標籤要在 1.3 m 箱頂之上，不退回書架 1.05 m。"""
+    import math
+    from aosr.reporting.scheme import Scheme
+
+    doc = _scheme("wall-1").model_dump(mode="json")
+    doc["source_model"] = "product_default"
+    for speaker in doc["speakers"].values():
+        speaker["z"] = 0.9
+    doc["speaker_setup"] = {
+        "kind": "floorstanding", "mount": "floor", "representative": False,
+        "cabinet": {"width_m": 0.24, "depth_m": 0.32, "height_m": 1.3,
+                    "acoustic_center_behind_front_m": 0.02, "acoustic_center_above_bottom_m": 0.9},
+    }
+    floor_result = _run(Scheme.model_validate(doc), load_capabilities(config_path("capabilities.toml")))
+    _save(tmp_path, floor_result)
+    with _serve(tmp_path) as base:
+        with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
+            reply = client.get(f"/api/results/{RUN_ID}")
+            assert reply.status_code == 200, reply.text
+            api = reply.json()
+        room = api["plan"]["room"]
+        left = next(item["point"] for item in api["plan"]["speakers"] if item["role"] == "left")
+        yaw, pitch = -2.35, 0.55
+
+        def project_y(z_val: float) -> float:
+            c = (room["Lx"] / 2, room["Ly"] / 2, room["Lz"] / 2)
+            def turn(pt: tuple[float, float, float]) -> tuple[float, float]:
+                dx, dy, dz = pt[0] - c[0], pt[1] - c[1], pt[2] - c[2]
+                return (dx * math.cos(yaw) - dy * math.sin(yaw),
+                        (dx * math.sin(yaw) + dy * math.cos(yaw)) * math.sin(pitch) + dz * math.cos(pitch))
+            corners = [turn((room["Lx"] if i & 4 else 0.0, room["Ly"] if i & 2 else 0.0, room["Lz"] if i & 1 else 0.0))
+                       for i in range(8)]
+            us, vs = [p[0] for p in corners], [p[1] for p in corners]
+            scale = 0.9 * min(560 / (max(us) - min(us)), 400 / (max(vs) - min(vs)))
+            mv = (max(vs) + min(vs)) / 2
+            return 200.0 - (turn((left["x"], left["y"], z_val))[1] - mv) * scale
+
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-room text.rs-mark-word", has_text="左")).to_be_visible()
+            label_y = float(page.locator("#result-room text.rs-mark-word", has_text="左").get_attribute("y") or "999")
+            # SVG y 越往上越小：箱頂 1.3 m 的標籤要在 1.3 m 箱頂之上（修前照書架箱頂 1.05 m，落在更下方）。
+            assert label_y < project_y(1.3 + 0.2), (label_y, project_y(1.3 + 0.25), project_y(1.05 + 0.25))
+            assert api.get("speaker_setup") == doc["speaker_setup"]
+        finally:
+            page.close()
+
+
+def test_hidden_detail_plan_separates_overlapping_labels_when_opened(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """4a agy 新-01：「全部明細」收著開頁，點開明細後 #result-plan-xy 兩個靠很近的標籤字框不重疊。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            def mutate(data: dict[str, object]) -> None:
+                plan = data["plan"]
+                assert isinstance(plan, dict)
+                views = plan["views"]
+                assert isinstance(views, dict)
+                markers = views["plan"]
+                assert isinstance(markers, list)
+                captioned = [item for item in markers if item.get("caption")]
+                assert len(captioned) >= 2
+                captioned[1]["u"] = captioned[0]["u"] + 0.02
+                captioned[1]["v"] = captioned[0]["v"] + 0.02
+            _intercept_result(page, mutate)
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-more")).to_be_hidden()
+            page.locator("#result-more-open").click()
+            expect(page.locator("#result-more")).to_be_visible()
+            boxes = page.locator("#result-plan-xy g text").evaluate_all(
+                "nodes => nodes.map(n => { const b = n.getBBox(); return {x: b.x, y: b.y, w: b.width, h: b.height}; })")
+            assert len(boxes) >= 2
+            a, b = boxes[0], boxes[1]
+            overlaps = a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+            assert not overlaps, (a, b)
+        finally:
+            page.close()

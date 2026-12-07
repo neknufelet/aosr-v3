@@ -224,3 +224,33 @@ def test_a_cut_corner_without_its_own_material_counts_with_its_side_wall() -> No
     shell = PlanRoom.of(plan, cut.scene.room_m, cut.scene.surface_zones_by_wall).layer_areas_m2()
     assert any(plan_wall_of(layer) in CORNERS for layer in shell)
     assert sum(zone_areas(cut).values()) == pytest.approx(sum(shell.values()))
+
+
+def test_reflection_path_view_keeps_unrounded_level_db(result: SchemeResult) -> None:
+    """4a 17（Python 端）：結果 API 的反射路徑要帶未捨入的原始 level_db，兩條都印 -10.0 dB 時才分得出誰強。"""
+    from typing import cast
+    from aosr.gui.result_view import _reflections, attach_reflection_levels
+
+    evaluations = []
+    for item in result.candidate.evaluations:
+        payload = item.payload
+        if item.category is QualityCategory.REFLECTIONS_AND_ECHO and isinstance(payload, ReflectionsAndEchoPayload):
+            channels = []
+            for channel in payload.channels:
+                if channel.is_primary:
+                    inside = sorted((path for path in channel.reflections if path.within_window),
+                                    key=lambda path: path.relative_direct_delay_s)
+                    assert len(inside) >= 2
+                    first = inside[0].model_copy(update={"broadband_level_db": -10.04})
+                    second = inside[1].model_copy(update={"broadband_level_db": -9.96})
+                    channel = channel.model_copy(update={"reflections": (first, second)})
+                channels.append(channel)
+            item = item.model_copy(update={"payload": payload.model_copy(update={"channels": tuple(channels)})})
+        evaluations.append(item)
+    changed = result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(evaluations)})})
+    data: dict[str, object] = {"reflections": [item.model_dump(mode="json") for item in _reflections(changed)]}
+    attach_reflection_levels(data, changed)
+    channels_out = cast(list[dict[str, object]], data["reflections"])
+    paths = cast(list[dict[str, object]], channels_out[0]["paths"])
+    assert [path["level_text"] for path in paths] == ["-10.0 dB", "-10.0 dB"]
+    assert [path.get("level_db") for path in paths] == pytest.approx([-10.04, -9.96])

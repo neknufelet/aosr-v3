@@ -62,3 +62,122 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-3d")).to_have_count(0)
         assert watched.page_errors == []
+
+
+def _cut_floor_schemes() -> tuple[object, object]:
+    """回傳（整片地板貼層的切角房, 同房型純固定阻抗）：3×2 m 房切 0.6×0.6 m 後左角。"""
+    from aosr.materials.construction_models import ConstantImpedance
+    from aosr.reporting.scheme import RoomPlan, Scheme
+    from tests.engine._zone_result_cases import mounted
+    from tests.engine._zoned_report_cases import small_scheme
+
+    origin = small_scheme(zoned=True)
+    zones = origin.scene.surface_zones_by_wall
+    assert zones is not None
+    floor_mat = zones["floor"][0].material
+    assert isinstance(floor_mat, ConstantImpedance)
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan = RoomPlan.model_validate({
+        "front_wall": "x0", "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": none, "front_right": none,
+        "back_left": {"along_end_m": 0.6, "along_side_m": 0.6}, "back_right": none,
+    })
+    plain_doc = origin.model_dump(mode="json")
+    plain_doc["scheme_id"] = "cut-floor"
+    plain_doc["scene"]["room_m"] = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
+    plain_doc["scene"]["plan"] = plan.model_dump(mode="json")
+    plain = Scheme.model_validate(plain_doc)
+    treated_doc = plain.model_dump(mode="json")
+    treated_doc["scene"]["surface_zones_by_wall"]["floor"] = [
+        {"area": "whole_wall", "material": mounted(floor_mat).model_dump(mode="json")}]
+    return Scheme.model_validate(treated_doc), plain
+
+
+def _project_3d(room: dict[str, float], pt: tuple[float, float, float], width: float, height: float) -> tuple[float, float]:
+    import math
+
+    yaw, pitch = -2.35, 0.55
+    c = (room["Lx"] / 2, room["Ly"] / 2, room["Lz"] / 2)
+
+    def turn(p: tuple[float, float, float]) -> tuple[float, float]:
+        dx, dy, dz = p[0] - c[0], p[1] - c[1], p[2] - c[2]
+        return (dx * math.cos(yaw) - dy * math.sin(yaw),
+                (dx * math.sin(yaw) + dy * math.cos(yaw)) * math.sin(pitch) + dz * math.cos(pitch))
+
+    corners = [turn((room["Lx"] if i & 4 else 0.0, room["Ly"] if i & 2 else 0.0, room["Lz"] if i & 1 else 0.0))
+               for i in range(8)]
+    us, vs = [p[0] for p in corners], [p[1] for p in corners]
+    scale = 0.9 * min(width / (max(us) - min(us)), height / (max(vs) - min(vs)))
+    mu, mv = (max(us) + min(us)) / 2, (max(vs) + min(vs)) / 2
+    u, v = turn(pt)
+    return width / 2 + (u - mu) * scale, height / 2 - (v - mv) * scale
+
+
+def _check_cut_result_page(page: object, base: str, built_json: dict[str, object]) -> None:
+    import json
+    from typing import cast
+    from playwright.sync_api import Page, Route
+    from tests.engine.test_gui_browser import RUN_ID
+
+    current = cast(Page, page)
+    zones_reply = {"zoned": True, "rows": [], "notes": [], "state": "none", "state_text": "",
+                   "can_start": False, "auto_start": False, "running": False, "baseline_run_id": None,
+                   "baseline_result_url": None, "improvement": None, "build": built_json}
+
+    def send_zones(route: Route) -> None:
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(zones_reply, ensure_ascii=False))
+
+    current.route(f"**/api/results/{RUN_ID}/zones", send_zones)
+    current.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+    expect(current.locator("#result-room polygon.rs-patch[data-wall=floor]")).to_have_count(1)
+    result_points = current.locator("#result-room polygon.rs-patch[data-wall=floor]").get_attribute("points") or ""
+    assert len(result_points.split()) == 5, result_points
+
+
+def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
+        tmp_path: Path, browser: Browser) -> None:
+    """4a 07：3×2 m 切 0.6×0.6 m 角、整片地板貼層，03 分區 3D 與結果頁色塊照切角裁切，切掉的角點不到地板。"""
+    from typing import cast
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.paths import config_path
+    from aosr.gui.build_list import build_list
+    from aosr.gui.zone_result import derive_baseline
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_gui_browser import _save
+    from tests.engine.test_stage_two_plan_room import _run
+
+    raw_treated, raw_plain = _cut_floor_schemes()
+    scheme, plain = cast(Scheme, raw_treated), cast(Scheme, raw_plain)
+    built = build_list(derive_baseline(scheme), scheme, builtin_entries())
+    assert built is not None and len(built.rows) == 1
+    # 結果檔存同房型純固定阻抗（免雙精度子行程），分區附表直接餵真實 build_list 產物給結果頁畫圖。
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / "cut-floor.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    _save(tmp_path, _run(plain, load_capabilities(config_path("capabilities.toml"))))
+    room = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.goto(f"{base}/?scheme=cut-floor", wait_until="networkidle")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        show_step(page, "03", zones=True)
+        page.locator("#zone-tab-all").click()
+        picture = page.locator("#zone-3d")
+        expect(picture).to_be_visible()
+        floor_points = picture.locator("polygon.zv3-zone[data-wall=floor]").get_attribute("points") or ""
+        assert len(floor_points.split()) == 5, floor_points
+        # 點 (2.9, 0.1, 0) 在切角外：不應選到地板區。
+        box = picture.bounding_box()
+        assert box is not None
+        vx, vy = _project_3d(room, (2.9, 0.1, 0.0), 898.0, 560.0)
+        page.mouse.click(box["x"] + box["width"] * vx / 898.0, box["y"] + box["height"] * vy / 560.0)
+        expect(picture).to_be_visible()
+        expect(page.locator("#zone-face-map")).to_have_count(0)
+        _check_cut_result_page(page, base, built.model_dump(mode="json"))
+        assert watched.page_errors == []
+    patch = built.rows[0].patches[0]
+    poly = getattr(patch, "polygon_m", None)
+    assert poly is not None and len(poly) == 5
+    pts_2d = {(round(p[0], 3), round(p[1], 3)) for p in poly}
+    assert (2.4, 0.0) in pts_2d and (3.0, 0.6) in pts_2d and (3.0, 0.0) not in pts_2d
