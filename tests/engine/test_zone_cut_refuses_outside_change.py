@@ -148,6 +148,66 @@ def test_deleting_the_last_box_returns_the_wall_to_its_own_default() -> None:
     assert document == before
 
 
+def _freed_strip_example(wider: bool = False) -> tuple[Doc, list[CutBox]]:
+    """原例刪右側 z2；成功例加寬 z2 到 1 m，並縮短中間 z3，讓中段併入舊自動區。"""
+    start, middle_end = (3.0, 2.5) if wider else (3.5, 3.5)
+    boxes = [CutBox(id="z1", u_m=(2.5, 4.0), v_m=(2.0, 2.5)),
+             CutBox(id="z2", u_m=(start, 4.0), v_m=(0.5, 2.0)),
+             CutBox(id="z3", u_m=(1.0, middle_end), v_m=(1.0, 1.5))]
+    entries = [(box.id, box.u_m, box.v_m, value) for box, value in zip(boxes, (1001.0, 1002.0, 1003.0))]
+    entries.extend([
+        ("auto1", (0.0, 4.0), (0.0, 0.5), 100.0), ("auto2", (0.0, start), (0.5, 1.0), 300.0),
+        ("auto3", (0.0, 1.0), (1.0, 3.0), 300.0), ("auto4", (1.0, start), (1.5, 2.0), 100.0),
+        ("auto5", (1.0, 2.5), (2.0, 3.0), 300.0), ("auto6", (2.5, 4.0), (2.5, 3.0), 200.0)])
+    if wider:
+        entries.append(("auto7", (middle_end, start), (1.0, 1.5), 300.0))
+    document = _room()
+    _zones(document)[:] = [{"area": "rectangle", "id": identifier, "u_m": list(u), "v_m": list(v),
+                            "material": _material(value)} for identifier, u, v, value in entries]
+    return document, [boxes[0], boxes[2]]
+
+
+def test_freed_pieces_with_tied_different_neighbours_are_refused() -> None:
+    document, boxes = _freed_strip_example()
+    before = deepcopy(document)
+    with pytest.raises(ZoneCutError, match="空出來.*u 3.500–4.000、v 0.500–1.000") as caught:
+        cut_wall(document, "x0", boxes)
+    assert "auto1" in str(caught.value) and "auto2" in str(caught.value)
+    assert "共邊一樣長" in str(caught.value) and "材料或做法不同" in str(caught.value)
+    assert document == before
+
+
+def test_a_freed_piece_takes_the_auto_zone_it_shares_the_longest_edge_with() -> None:
+    """空塊 u 3–4、v .5–1 共底邊 1 m／左邊 .5 m；中、上段各併入原有自動區，維持 300、100。"""
+    document, boxes = _freed_strip_example(wider=True)
+    before = deepcopy(document)
+    result = cut_wall(document, "x0", boxes)
+    zones = cast(list[Doc], result["zones"])
+    inherited = cast(dict[str, str], result["inherited"])
+    for u, v, value, source in (([3.0, 4.0], [0.5, 1.0], 100.0, "auto1"),
+                                ([2.5, 4.0], [1.0, 1.5], 300.0, "auto7"),
+                                ([2.5, 4.0], [1.5, 2.0], 100.0, "auto4")):
+        piece = next(zone for zone in zones if zone["u_m"] == u and zone["v_m"] == v)
+        assert piece["material"] == _material(value)
+        assert inherited[str(piece["id"])] == source
+    assert all(zone["material"] != _material(1002.0) for zone in zones)
+    assert document == before
+
+
+def test_a_freed_piece_with_only_corner_contact_keeps_the_old_box_material() -> None:
+    document, boxes = _freed_strip_example()
+    next(zone for zone in _zones(document) if zone["id"] == "auto1")["material"] = _material(300.0)
+    before = deepcopy(document)
+    result = cut_wall(document, "x0", boxes, {"x0": {"auto1": {"mode": "fixed"}}})
+    zones = cast(list[Doc], result["zones"])
+    assert _impedance_at(zones, 3.75, 0.75) == 300.0
+    assert _impedance_at(zones, 3.75, 1.25) == 1002.0
+    assert _impedance_at(zones, 3.75, 1.75) == 100.0
+    middle = next(zone for zone in zones if zone["u_m"] == [3.5, 4.0] and zone["v_m"] == [1.0, 1.5])
+    assert cast(dict[str, str], result["inherited"])[str(middle["id"])] == "z2"
+    assert document == before
+
+
 def test_deleting_the_last_box_with_different_outside_materials_is_refused() -> None:
     document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))],
                         [(1.0, 3.0, 20000.0), (3.0, 4.0, 15000.0)])

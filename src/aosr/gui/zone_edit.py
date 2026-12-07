@@ -7,8 +7,8 @@
 看不見的縫；牆寬 4.41988… 也不在 5 公分格上。所以補滿前，離牆邊或別框的邊不到 ``EDGE_MERGE_TOL`` 的邊
 一律拉到那條邊的原值。補滿本身（``zone_fill``）照舊精確比對、不加容差。
 
-材料怎麼跟：畫的框代號跟切之前某一區相同，就沿用那一區的材料（搬了位置也一樣）；新畫的框與自動補的格子，
-取「切之前蓋住這一塊中心點的那一區」的材料；一個框都沒有時，舊自動區材料、散射與做法都相同才回整面一區。
+材料怎麼跟：原畫框認代號，新框照中心查點；自動格蓋到舊自動區時接它，完全空出的格接共邊最長的舊自動區，
+異材或異做法並列時拒收，沒有共邊才照中心查點。一個框都沒有時，舊自動區材料、散射與做法都相同才回整面一區。
 舊自動區設定不同時拒收；沒有舊自動區時照物理查點取牆中心那一區，超出舊外框就先拉回。
 每一塊沿用了誰回在 ``inherited``：第 3 段要靠它把每區做法跟過重編的自動代號。
 
@@ -227,7 +227,7 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     再往 v 疊）。修前一塊跨過兩區只認中心那一區，框外另一半默默換了材料、散射或做法（Astra 再審 #1473 r1-1、r1-2、r2-N1；
     #1272-1 只替鏡像重切對面加了檢查）。代號照補滿的規矩重編。"""
     # 只看切之前自動補的那幾區：畫的框原樣在的話整塊都在新的框裡；搬走、改小或刪掉的框空出來的地方不另外切成一條
-    # （不然搬 5 公分就剩一條窄條切不下去），跟修前一樣照那一塊中心所在的原區認（_inherited）。
+    # （不然搬 5 公分就剩一條窄條切不下去）；空位切出的格交 _inherited 按共邊找材料，沒共邊才查中心。
     rectangles = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not rectangles:
         return result
@@ -315,10 +315,36 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
         raise ZoneCutError("；".join(problems), problems, outside=marked)
 
 
-def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
-               whole: dict[str, object]) -> dict[str, tuple[str, dict[str, object]]]:
+def _shared_edge_length(first: Box, second: Box) -> float:
+    """共邊總長；邊的位置用既有容差認，角點的重疊長度為零。"""
+    du = max(0.0, min(first.u_m[1], second.u_m[1]) - max(first.u_m[0], second.u_m[0]))
+    dv = max(0.0, min(first.v_m[1], second.v_m[1]) - max(first.v_m[0], second.v_m[0]))
+    vertical = dv if min(abs(first.u_m[0] - second.u_m[1]), abs(first.u_m[1] - second.u_m[0])) <= EDGE_MERGE_TOL else 0.0
+    horizontal = du if min(abs(first.v_m[0] - second.v_m[1]), abs(first.v_m[1] - second.v_m[0])) <= EDGE_MERGE_TOL else 0.0
+    return vertical + horizontal
+
+
+def _freed_source(zone: Box, fills: Sequence[MaterialBox],
+                  settings: Mapping[str, object] | None) -> tuple[str, dict[str, object]] | None:
+    """沒蓋到舊自動區的空塊，接共邊最長那一區；異材或異做法並列時點名拒收。"""
+    neighbours = [(box, surface, _shared_edge_length(zone, box)) for box, surface in fills]
+    longest = max((length for _, _, length in neighbours), default=0.0)
+    if longest == 0.0:
+        return None
+    tied = [(box, surface) for box, surface, length in neighbours if length > 0.0 and longest - length <= EDGE_MERGE_TOL]
+    first, surface = tied[0]
+    key = _surface_key(first.id, surface, settings)
+    if any(_surface_key(box.id, other, settings) != key for box, other in tied[1:]):
+        raise ZoneCutError(f"空出來的 u {zone.u_m[0]:.3f}–{zone.u_m[1]:.3f}、v {zone.v_m[0]:.3f}–{zone.v_m[1]:.3f} 公尺"
+                           f"這一塊，和框外的 {'、'.join(box.id for box, _ in tied)} 共邊一樣長，但材料或做法不同；"
+                           "請先把這幾區改成同一種材料與做法，或留一個框分開")
+    return first.id, surface
+
+
+def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
+               settings: Mapping[str, object] | None = None) -> dict[str, tuple[str, dict[str, object]]]:
     """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框蓋到切之前的自動區就認那一區（``_kept_apart`` 併格就是
-    照它併的，一塊裡每一格的材料與做法都一樣），整塊都在搬走、改小或刪掉的框空出來的地方才認中心所在的原區。
+    照它併的，一塊裡每一格的材料與做法都一樣）。整塊在舊框空位時接共邊最長的舊自動區，沒共邊才認中心所在的原區。
     修前一律認中心：框改小或刪掉，空出來的地方跟旁邊的自動區併成一塊、中心落在舊框裡，整塊連框外那一區都換成舊框的材料
     （逐塊審主線第五步複審第三輪：框 u 1–3 改成 2.5–3，從沒動過的 u 0–1 也從 12000 變 20000）。"""
     old = {box.id: material for box, material in rectangles}
@@ -336,7 +362,8 @@ def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
                                 * (min(zone.v_m[1], item[0].v_m[1]) - max(zone.v_m[0], item[0].v_m[0])))
             sources[zone.id] = (box.id, material)
         else:
-            sources[zone.id] = _source_at(rectangles, sum(zone.u_m) / 2, sum(zone.v_m) / 2, whole)
+            neighbour = _freed_source(zone, fills, settings) if zone.id in result.filled_ids else None
+            sources[zone.id] = neighbour or _source_at(rectangles, sum(zone.u_m) / 2, sum(zone.v_m) / 2, whole)
     return sources
 
 
@@ -429,7 +456,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
         problems = [f"牆面 {wall}：補滿後剩一條 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺的窄條，"
                     f"比最小邊 {MIN_SIDE_M:g} 公尺還窄；請把畫的框貼齊牆邊或鄰框，或離開至少 {MIN_SIDE_M:g} 公尺" for box in thin]
         raise ZoneCutError("；".join(problems), problems, thin)
-    sources = _inherited(result, previous, whole)
+    sources = _inherited(result, previous, whole, settings.get(wall) if settings else None)
     _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
