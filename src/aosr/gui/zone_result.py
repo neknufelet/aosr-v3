@@ -396,9 +396,15 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
     except BaselineRefused:  # 基準推不出來：結果頁自己講原因，這一句不點名（不讓第三階段頁跟著壞掉）
         return ()
     for row in rows:
-        entry = registered_entry(row.design, library) if row.source == "unchanged" else None
-        if entry is not None and modes.get(row.wall, {}).get(row.zone_id) != "keep_original":
-            found.append(f"{names.get(row.wall, row.wall)} {_zone_name(row.zone_id)}「{entry.label}」")
+        if row.source != "unchanged" or modes.get(row.wall, {}).get(row.zone_id) == "keep_original":
+            continue
+        setting = settings.zones.get(row.wall, {}).get(row.zone_id) if settings is not None else None
+        recorded = (setting.replaced_entry or setting.picked_entry) if setting is not None else None
+        entry = (next((item for item in library if item.id == recorded), None) if recorded is not None
+                 else registered_entry(row.design, library))
+        label = entry.label if entry is not None else recorded
+        if label is not None:
+            found.append(f"{names.get(row.wall, row.wall)} {_zone_name(row.zone_id)}「{label}」")
     return tuple(found)
 
 

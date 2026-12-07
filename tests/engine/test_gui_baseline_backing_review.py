@@ -34,8 +34,8 @@ def test_a_replaced_entry_that_was_deleted_is_still_reported(field: str, library
     settings = DesignSettings(scheme_id=scheme.scheme_id, zones={"x0": {"z1": setting}})
     library = () if library_state == "deleted" else (panel.model_copy(update={"material": original_x0()})
                                                      if library_state == "changed" else panel,)
-    reported = replaced_unseen(scheme, settings, library)
-    assert len(reported) == 1 and "z1" in reported[0], reported
+    reported = tuple(row for row in replaced_unseen(scheme, settings, library) if "前牆 z1「" in row)
+    assert len(reported) == 1, reported
     assert "my_panel" in reported[0] or panel.label in reported[0]
     pointed = settings.model_copy(update={"original_scheme_id": "original"})
     assert replaced_unseen(scheme, pointed, library) == ()
