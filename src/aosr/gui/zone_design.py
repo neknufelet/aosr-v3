@@ -35,13 +35,15 @@ from __future__ import annotations
 
 import base64
 import errno
+import fcntl
 import json
 import logging
 import os
 import re
 import tempfile
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -337,41 +339,41 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
     只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。
-    兩份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄（:func:`begin_swaps`）；位置那一步失敗，
+    兩份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄並持鎖（:func:`hold_swaps`）；位置那一步失敗，
     已換上的做法放回原本的、丟一句白話（修前留著新做法配舊位置，讀的人把新做法當成移過的區拿掉）；行程在中間停掉的，重開網頁時放回。"""
     files = design_files(data_dir, settings, scheme, stamp=stamp)
     for target, _text in files:
         target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        journal, before = begin_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
+        held = hold_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
     except OSError as exc:
         # 紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
         _LOG.warning("每一區的做法換檔前寫「換到一半」紀錄失敗：%s", exc)
         raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
-    # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：紀錄已經記到它原本的位元組，後面失敗才放得回去。
-    try:
-        notice = after_journal() if after_journal is not None else None
-    except OSError:
-        journal.unlink(missing_ok=True)  # 還沒換上任何一份：紀錄只給行程停掉的時候用
-        raise
-    done: list[Path] = []
-    try:
-        for target, text in files:
-            _replace(target, text)
-            done.append(target)
-    except OSError as exc:
-        # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要照紀錄放回原位（第四輪第 4 條）。
-        stuck = put_back(data_dir, before, before)
-        # 全部放回去了才拿掉紀錄（同一個行程裡已經放回去，紀錄只給行程停掉的時候用）；有放不回原本的就把紀錄留著：
-        # 清出空間之後重開網頁，:func:`restore_unfinished_swaps` 還能照它把每一份放回去（審查 #1468 第 1 條：修前照樣刪掉，
-        # 之後再也恢復不了一致）。
-        if not stuck:
-            journal.unlink(missing_ok=True)
-        _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
-        if stuck:
-            raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
-        raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
-    journal.unlink(missing_ok=True)
+    with held:
+        # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：紀錄已經記到它原本的位元組，後面失敗才放得回去。
+        try:
+            notice = after_journal() if after_journal is not None else None
+        except OSError:
+            held.finish()  # 還沒換上任何一份：先刪紀錄再放鎖
+            raise
+        done: list[Path] = []
+        try:
+            for target, text in files:
+                _replace(target, text)
+                done.append(target)
+        except OSError as exc:
+            # 照紀錄把每一份都放回去（不只已換上的那幾份）：壞位置檔是在寫完紀錄之後才改名移走的，那一份也要照紀錄放回原位（第四輪第 4 條）。
+            stuck = put_back(data_dir, held.before, held.before)
+            # 全部放回去了才拿掉紀錄（先刪紀錄再放鎖）；有放不回原本的就把紀錄留著、離開 with 時放掉鎖：
+            # 清出空間之後重開網頁，:func:`restore_unfinished_swaps` 還能照它把每一份放回去（審查 #1468 第 1 條）。
+            if not stuck:
+                held.finish()
+            _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
+            if stuck:
+                raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
+            raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
+        held.finish()
     return notice
 
 
@@ -391,14 +393,62 @@ class UnfinishedSwapRefused(ValueError):
     轉成 400 加這一句，不會變成 500 或英文。"""
 
 
-def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Path, dict[Path, bytes | None]]:
-    """幾份檔要當同一件事換上（方案＋做法＋分區位置，或做法＋分區位置）：換第一份之前先把每一份原本的位元組（原本沒有記 null）
-    寫成紀錄（整份換上，不會只寫一半）。換完呼叫的人自己拿掉紀錄；行程在中間停掉就留著，重開網頁時 :func:`restore_unfinished_swaps`
-    照它放回去（第五步 5a M2：原本的只在記憶體裡，行程一停就沒了，重開讀到新方案配舊做法）。回紀錄的位置與原本的位元組。
+class SwapHold:
+    """一次多檔換上持有的「換到一半」紀錄與檔案鎖描述子（#1744）。
 
-    這一隻是咽喉點：這一份方案的紀錄已經在（還沒放回原本的）就拒絕，不覆蓋也不刪。修前 ``gradient_jobs.set_baseline``、
-    ``gradient_follow.adopt`` 這兩條寫入路不看紀錄、直接呼叫 ``write_design``，用同一個檔名把留著的紀錄蓋成現在混版的位元組，
-    寫成功再刪掉：原本的位元組沒了、封鎖自動解除、混版變成永久（新乙複查高）。判法用 :func:`unfinished_swaps`，不另寫一套。"""
+    描述子從暫存檔改名成正式紀錄之前就拿著排他 ``flock``，全程同一個描述子不關掉再開，直到 :meth:`finish` 先刪紀錄再關掉
+    描述子放鎖。放不回原本的或中途停掉時不叫 :meth:`finish`，離開 ``with`` 只關描述子放鎖、紀錄留著給下次開站放回。"""
+
+    def __init__(self, journal: Path, before: dict[Path, bytes | None], descriptor: int) -> None:
+        self.journal = journal
+        self.before = before
+        self._descriptor = descriptor
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+    def finish(self) -> None:
+        """先刪紀錄、再關描述子放鎖：全部換完或全部放回原本的時候呼叫。"""
+        try:
+            self.journal.unlink(missing_ok=True)
+        finally:
+            self.release()
+
+    def release(self) -> None:
+        """只關描述子放鎖（可重複呼叫）：留著紀錄或離開 ``with`` 時放掉鎖。"""
+        if self._descriptor >= 0:
+            descriptor, self._descriptor = self._descriptor, -1
+            os.close(descriptor)
+
+
+def _write_locked_journal(journal: Path, raw: bytes) -> int:
+    """先寫成暫存檔、改名成正式紀錄之前先對暫存檔描述子拿排他 ``flock``、再改名；回傳同一個持鎖中的描述子。"""
+    temporary = journal.with_name(f".{journal.stem}.{uuid.uuid4().hex}.tmp")
+    locked = -1
+    try:
+        # 透過 _put_bytes 寫暫存檔，寫完整份並維持既有考卷從 _put_bytes 注入磁碟滿的路徑。
+        _put_bytes(temporary, raw)
+        locked = os.open(temporary, os.O_RDONLY)
+        fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        temporary.replace(journal)
+        return locked
+    except BaseException:
+        if locked >= 0:
+            os.close(locked)
+        raise
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def hold_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> SwapHold:
+    """幾份檔要當同一件事換上（方案＋做法＋分區位置，或做法＋分區位置）：換第一份之前先把每一份原本的位元組（原本沒有記 null）
+    寫成暫存紀錄、改名前先拿排他 ``flock`` 再改名成正式紀錄，回傳持鎖中的 :class:`SwapHold`（正式兩條寫入路共用這一支）。
+
+    這一支是咽喉點：這一份方案的紀錄已經在就拒絕，不覆蓋也不刪。換完呼叫端叫 :meth:`SwapHold.finish` 先刪紀錄再放鎖；
+    行程在中間停掉時核心自動放鎖、紀錄留著，重開網頁時 :func:`restore_unfinished_swaps` 照它放回去。"""
     words = unfinished_words(data_dir, scheme_id)
     if words is not None:
         raise UnfinishedSwapRefused(words)
@@ -407,8 +457,17 @@ def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Pa
     journal.parent.mkdir(parents=True, exist_ok=True)
     record = {target.relative_to(data_dir).as_posix(): None if raw is None else base64.b64encode(raw).decode("ascii")
               for target, raw in before.items()}
-    _put_bytes(journal, json.dumps(record).encode("utf-8"))
-    return journal, before
+    descriptor = _write_locked_journal(journal, json.dumps(record).encode("utf-8"))
+    return SwapHold(journal, before, descriptor)
+
+
+def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Path, dict[Path, bytes | None]]:
+    """寫好「換到一半」紀錄後立刻關掉描述子放鎖，回傳紀錄路徑與原本的位元組（回傳時不帶著鎖，等於模擬「寫的人已經死了」）。
+
+    正式的兩條寫入路（:func:`write_design`、``scheme_store._write_staged``）改走 :func:`hold_swaps` 全程持鎖；
+    這一支保留原簽名與回傳，供既有考卷直接造出「寫的人已停掉」的未完成紀錄。"""
+    with hold_swaps(data_dir, scheme_id, targets) as held:
+        return held.journal, held.before
 
 
 def put_back(data_dir: Path, targets: Iterable[Path], before: Mapping[Path, bytes | None]) -> list[str]:
@@ -448,35 +507,84 @@ def restore_unfinished_swaps(data_dir: Path) -> None:
             _LOG.exception("方案 %s 上一次存到一半的紀錄處理時出錯，沒有放回、紀錄留著：這一份先鎖住", journal.stem)
 
 
-def _restore_one(data_dir: Path, journal: Path) -> None:
-    """開站時處理一份「換到一半」紀錄：讀、照紀錄放回、都放回去了才刪紀錄；具體的幾種錯各自照自己的說法寫日誌。"""
+JournalLockState = Literal["locked", "busy", "gone", "replaced"]
+
+
+@contextmanager
+def _try_lock_journal(journal: Path) -> Iterator[JournalLockState]:
+    """對一份「換到一半」紀錄試拿非阻塞排他 ``flock`` 並比 inode（#1744）。
+
+    開站還原（:func:`_restore_one`）與讀寫阻擋判別（:func:`unfinished_words`）共用這一支，不另寫一套：
+    - ``"locked"``：拿到鎖且路徑上仍是同一個檔；呼叫端離開 ``with`` 時關閉描述子放鎖。
+    - ``"busy"``：拿不到鎖（另一個網頁行程還活著正在存）。
+    - ``"gone"``：開檔或比對時檔已不存在（剛被正常存檔刪掉）。
+    - ``"replaced"``：拿到鎖但路徑上已換成不同 inode（舊檔已被刪或換掉）。"""
     try:
-        before = _read_journal(data_dir, journal)
+        descriptor = os.open(journal, os.O_RDONLY)
     except FileNotFoundError:
-        return  # 紀錄剛被正常存檔刪掉：當成沒有這一份
-    # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
-    # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
-    except (ValueError, TypeError, AttributeError, OSError) as exc:
-        _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
-        return
-    stuck = put_back(data_dir, before, before)
-    if stuck:
-        _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
+        yield "gone"
         return
     try:
-        journal.unlink(missing_ok=True)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield "busy"
+            return
+        opened = os.fstat(descriptor)
+        try:
+            on_path = journal.stat()
+        except FileNotFoundError:
+            yield "gone"
+            return
+        if (opened.st_dev, opened.st_ino) != (on_path.st_dev, on_path.st_ino):
+            yield "replaced"
+            return
+        yield "locked"
+    finally:
+        os.close(descriptor)
+
+
+def _restore_one(data_dir: Path, journal: Path) -> None:
+    """開站時處理一份「換到一半」紀錄：先非阻塞拿鎖並比 inode，拿不到就留著寫日誌；拿到且確認同檔才放回、刪紀錄，全程持鎖。"""
+    try:
+        with _try_lock_journal(journal) as state:
+            if state == "busy":
+                _LOG.warning("方案 %s 另一個網頁行程正在存，開站不碰這份紀錄、留著給寫的人收尾", journal.stem)
+                return
+            if state != "locked":
+                return  # 紀錄剛被正常存檔刪掉或換掉：跳過
+            try:
+                before = _read_journal(data_dir, journal)
+            except FileNotFoundError:
+                return  # 紀錄剛被正常存檔刪掉：當成沒有這一份
+            # 讀不到（OSError：權限不對、紀錄檔變成資料夾）也照讀不懂那一套：寫日誌、跳過、紀錄留著，網頁照常起來。
+            # 修前只接讀不懂那幾種，這種錯一路丟出去，整個網頁起不來。
+            except (ValueError, TypeError, AttributeError, OSError) as exc:
+                _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
+                return
+            stuck = put_back(data_dir, before, before)
+            if stuck:
+                _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
+                return
+            try:
+                journal.unlink(missing_ok=True)
+            except OSError as exc:
+                # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
+                # 繼續下一份，網頁照常起來。
+                _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
+                             journal.stem, journal.name, exc)
+                return
+            _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
     except OSError as exc:
-        # 檔案已經放回原本的，只是紀錄刪不掉（例如 designs/saving 沒有寫入權限）：紀錄留著、這一份先鎖住，
-        # 繼續下一份，網頁照常起來。
-        _LOG.warning("方案 %s 上一次存到一半的檔案已經放回原本的，但紀錄 %s 刪不掉（%s），留著：這一份先鎖住",
-                     journal.stem, journal.name, exc)
-        return
-    _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
+        # 開檔／查狀態就讀不到（例如權限不對、循環符號連結）：同樣照讀不懂處理，紀錄留著、網頁照常起來。
+        _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
 
 
 # 還留著「換到一半」紀錄的方案：重開時放不回原本的（磁碟滿、沒有寫入權限），或同一個行程裡放不回來的。這一份先不讀也不寫——
 # 讀到的可能是新方案配舊做法（兩次讀到的方案版本一樣，版本核對也抓不到），再存一次還會蓋掉還沒處理的紀錄（審查 #1468 第 2 條）。
 UNFINISHED_WORDS = "上一次存到一半，還沒放回原本的；這一份先不讀也不寫，請助理清出磁碟空間或修好寫入權限後重開網頁"
+# 還留著「換到一半」紀錄、而且檔案鎖拿不到（寫的人還活著正在存）：請稍後再試，不誤導人去清磁碟重開（#1744）。
+SAVING_WORDS = "另一個網頁行程正在存這一份，稍後再試"
 
 
 def unfinished_swaps(data_dir: Path) -> set[str]:
@@ -497,8 +605,9 @@ def _read_journal(data_dir: Path, journal: Path) -> dict[Path, bytes | None]:
 def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
     """這一份方案還留著「換到一半」紀錄時，回要給人看的那一句白話；沒有紀錄回 None。
 
-    紀錄讀不懂（壞 JSON、欄位不對）時另給一句：清磁碟空間或修寫入權限都沒用，要看的是那個檔（新乙第四輪第 3 條）。
-    讀不讀得懂的判法跟 :func:`restore_unfinished_swaps` 同一支（:func:`_read_journal`）。"""
+    鎖拿不到（另一個網頁行程還活著正在存）時回 :data:`SAVING_WORDS`；拿得到鎖（寫的人已死）時照舊讀紀錄：
+    紀錄讀不懂（壞 JSON、欄位不對）時另給一句（清磁碟空間或修寫入權限都沒用，要看的是那個檔），讀得懂回 :data:`UNFINISHED_WORDS`。
+    試鎖（:func:`_try_lock_journal`）與讀不讀得懂（:func:`_read_journal`）都跟 :func:`restore_unfinished_swaps` 共用同一支。"""
     try:
         if scheme_id not in unfinished_swaps(data_dir):
             return None
@@ -508,6 +617,17 @@ def unfinished_words(data_dir: Path, scheme_id: str) -> str | None:
         return (f"還原紀錄的資料夾 {SAVING_DIR.as_posix()} 讀不到，無法確認方案「{scheme_id}」是不是存到一半；"
                 "這一份先不讀也不寫，請助理檢查那個資料夾")
     journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
+    try:
+        # 只試鎖、拿到就馬上放，不改紀錄（跟 _restore_one 共用 _try_lock_journal）。
+        with _try_lock_journal(journal) as state:
+            lock_state = state
+    except OSError:
+        return (f"方案「{scheme_id}」上一次存到一半的紀錄讀不懂；這一份先不讀也不寫，"
+                f"請助理檢查 {SAVING_DIR.as_posix()}/{scheme_id}.json")
+    if lock_state == "gone":
+        return None  # 查到有紀錄、試鎖時剛好被正常存檔刪掉：當成沒有紀錄
+    if lock_state in ("busy", "replaced"):
+        return f"方案「{scheme_id}」{SAVING_WORDS}"
     try:
         _read_journal(data_dir, journal)
     except FileNotFoundError:

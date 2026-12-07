@@ -16,9 +16,11 @@ from pathlib import Path
 
 import pytest
 
+from aosr.gui.zone_design import UNFINISHED_WORDS
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._save_restore_race_writer import (
+    NAME,
     PAUSED_LINE,
     REFUSED_PREFIX,
     SAVED_LINE,
@@ -156,3 +158,86 @@ def test_startup_after_folder_lock_release_cannot_corrupt_still_writing_thread(t
     old_state, new_state = expected_together_states(tmp_path)
     reported = _run_race(tmp_path, "entry_lock_race", stop_after=1, restore_mode="restore_with_lock")
     _assert_race_invariants(tmp_path, reported, old_state, new_state)
+
+
+def _start_paused_together(data_dir: Path, stop_after: int) -> subprocess.Popen[str]:
+    argv = [sys.executable, "-m", WRITER_MODULE, "together", str(data_dir), str(stop_after)]
+    return subprocess.Popen(
+        argv, cwd=REPO_ROOT, env=_child_env(data_dir),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+
+
+def _query_unfinished_words(data_dir: Path) -> str | None:
+    argv = [sys.executable, "-m", WRITER_MODULE, "unfinished_words", str(data_dir)]
+    with subprocess.Popen(
+        argv, cwd=REPO_ROOT, env=_child_env(data_dir),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=CHILD_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _kill_and_wait(process)
+            pytest.fail(f"查詢 unfinished_words 逾時（>{CHILD_TIMEOUT_S} 秒），已強殺")
+    assert process.returncode == 0, f"查詢 unfinished_words 失敗（離開碼 {process.returncode}）：{err}"
+    line = out.strip()
+    return line or None
+
+
+def test_killed_writer_is_restored_on_startup_after_kernel_releases_lock(tmp_path: Path) -> None:
+    """寫的人死掉照常放回：A 停在換完第一份後被強殺，核心放掉鎖之後 B 開站還原，三份全是舊的、紀錄不見。"""
+    old_state, _new_state = expected_together_states(tmp_path)
+    with _start_paused_together(tmp_path, stop_after=1) as writer:
+        try:
+            _wait_paused(writer)
+        finally:
+            _kill_and_wait(writer)
+    assert journal_path(tmp_path).is_file(), "A 被強殺後「換到一半」紀錄應該還在"
+    _run_restore(tmp_path, "restore")
+    assert snapshot_files(tmp_path) == old_state, "A 死掉後 B 開站還原，三份應全部放回舊版"
+    assert not journal_path(tmp_path).exists(), "放回完成後「換到一半」紀錄應該已刪掉"
+
+
+def test_locked_journal_stays_untouched_by_restore_and_clears_when_writer_finishes(tmp_path: Path) -> None:
+    """拿不到鎖的那份留著，寫的人做完就解：B 開站還原不動紀錄與三份檔，放行 A 後紀錄不見、三份全新。"""
+    old_state, new_state = expected_together_states(tmp_path)
+    with _start_paused_together(tmp_path, stop_after=1) as writer:
+        try:
+            _wait_paused(writer)
+            paused_state = snapshot_files(tmp_path)
+            assert paused_state not in (old_state, new_state), "前提：A 停在換完第一份的半途狀態"
+            assert journal_path(tmp_path).is_file(), "前提：A 停住當下紀錄必須存在"
+            _run_restore(tmp_path, "restore")
+            assert journal_path(tmp_path).is_file(), "B 開站拿不到鎖時不准刪掉紀錄"
+            assert snapshot_files(tmp_path) == paused_state, "B 開站拿不到鎖時不准動任何一份檔"
+            try:
+                out, err = writer.communicate(input="go\n", timeout=CHILD_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                _kill_and_wait(writer)
+                pytest.fail(f"放行 A 後逾時（>{CHILD_TIMEOUT_S} 秒），已強殺")
+        finally:
+            if writer.poll() is None:
+                _kill_and_wait(writer)
+    assert writer.returncode == 0, f"A 異常結束（離開碼 {writer.returncode}）：{err}"
+    assert out.strip() == SAVED_LINE, f"A 應正常存完，實際回報：{out.strip()!r}"
+    assert not journal_path(tmp_path).exists(), "A 做完後「換到一半」紀錄應已刪掉"
+    assert snapshot_files(tmp_path) == new_state, "A 做完後三份應全是新版"
+
+
+def test_unfinished_words_distinguishes_live_writer_from_dead_writer(tmp_path: Path) -> None:
+    """第 6 條 B：A 還活著停住時 unfinished_words 回「另一個網頁行程正在存」；A 被強殺後回原本「清磁碟後重開」那一句。"""
+    expected_saving = f"方案「{NAME}」另一個網頁行程正在存這一份，稍後再試"
+    expected_dead = f"方案「{NAME}」{UNFINISHED_WORDS}"
+    with _start_paused_together(tmp_path, stop_after=1) as writer:
+        try:
+            _wait_paused(writer)
+            while_alive = _query_unfinished_words(tmp_path)
+            assert while_alive == expected_saving, f"寫的人還活著時應回新那一句，實際：{while_alive!r}"
+            assert UNFINISHED_WORDS not in while_alive
+            _run_restore(tmp_path, "restore")
+            after_restore = _query_unfinished_words(tmp_path)
+            assert after_restore == expected_saving, f"B 開站還原後寫的人仍活著，應仍回新那一句，實際：{after_restore!r}"
+        finally:
+            _kill_and_wait(writer)
+    after_kill = _query_unfinished_words(tmp_path)
+    assert after_kill == expected_dead, f"A 被強殺後應回原本那一句，實際：{after_kill!r}"

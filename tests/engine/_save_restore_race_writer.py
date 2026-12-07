@@ -238,6 +238,9 @@ def main(argv: list[str]) -> None:
         _run_restore(data_dir, acquire_lock=False)
     elif mode == "restore_with_lock":
         _run_restore(data_dir, acquire_lock=True)
+    elif mode == "unfinished_words":
+        words = zone_design.unfinished_words(data_dir, NAME)
+        _write_line("" if words is None else words)
     else:
         raise ValueError(f"不認識的測試模式：{mode}")
 
