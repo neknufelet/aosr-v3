@@ -32,11 +32,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, cast
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import Triangle, ZoneAreas, ZoneKey, zone_areas
+from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_surfaces import RectangleZone
@@ -608,21 +610,68 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
     return "兩區背後不一樣" if backing(first) != backing(second) else None
 
 
-def _shell_differs(areas: dict[tuple[str, str], float] | None, first: ZoneFrame, second: ZoneFrame) -> str | None:
+def _surface_key(zone: ZoneFrame) -> ZoneKey:
+    wall, separator, key = zone.surface.partition("@")
+    return wall, key if separator else WHOLE_WALL_KEY
+
+
+def _triangle_distance(point: Vec3, triangle: Triangle) -> float:
+    """點到實際殼三角形的距離；比較表面，不依賴兩邊的三角形怎麼切。"""
+    a, b, c = np.asarray(triangle)
+    offset, ab, ac = np.asarray(point) - a, b - a, c - a
+    aa, cc, bc = float(ab @ ab), float(ac @ ac), float(ab @ ac)
+    denominator = aa * cc - bc * bc
+    v = (cc * float(offset @ ab) - bc * float(offset @ ac)) / denominator
+    w = (aa * float(offset @ ac) - bc * float(offset @ ab)) / denominator
+    if v >= 0.0 and w >= 0.0 and v + w <= 1.0:
+        normal = np.cross(ab, ac)
+        return abs(float(offset @ normal)) / float(np.linalg.norm(normal))
+    distances = []
+    for start, end in ((a, b), (b, c), (c, a)):
+        edge = end - start
+        position = max(0.0, min(1.0, float((np.asarray(point) - start) @ edge) / float(edge @ edge)))
+        distances.append(float(np.linalg.norm(np.asarray(point) - start - position * edge)))
+    return min(distances)
+
+
+def _shapes_differ(areas: ZoneAreas, first: ZoneFrame, second: ZoneFrame, frame: Frame) -> bool:
+    """鏡像後兩份凸面彼此覆蓋；頂點到對面表面的距離用既有配對容差。"""
+    across = 1 if frame.axis.along == "x" else 0
+    # 左右牆在軸落於正中容差內時照房間中線互配；同一面上的區仍跟著喇叭中點的軸翻。
+    centre = frame.across_length / 2 if first.wall != second.wall else frame.axis.across_m
+
+    def mirrored(point: Vec3) -> Vec3:
+        values = list(point)
+        values[across] = 2 * centre - values[across]
+        return values[0], values[1], values[2]
+
+    left = tuple(cast(Triangle, tuple(mirrored(point) for point in triangle))
+                 for triangle in areas.shapes.get(_surface_key(first), ()))
+    right = areas.shapes.get(_surface_key(second), ())
+    if not left or not right:
+        return True
+    return any(not _near(min(_triangle_distance(point, triangle) for triangle in target), 0.0)
+               for source, target in ((left, right), (right, left)) for cell in source for point in cell)
+
+
+def _shell_differs(areas: ZoneAreas | None, first: ZoneFrame, second: ZoneFrame, frame: Frame) -> str | None:
     """兩區的框位置對上了，推牆或切角裁過之後真的在房間殼上的那一塊卻不一樣大（或有一區整塊被裁掉）：不准綁成一樣
     （逐塊審主線第五步 Astra 5-04：修前照框配對，被裁掉、面積 0 的那一區也綁上去）。``areas`` 是 None＝沒有平面（長方形房），
     框就是真面。容差同位置容差：每條邊差 :data:`PAIR_WITHIN_M` 以內換成面積。"""
     if areas is None:
         return None
+    if not areas.known:
+        return "面積算不出來，無法確認裁過後的兩區是否對稱"
     sizes = []
     for zone in (first, second):
-        wall, separator, key = zone.surface.partition("@")
-        sizes.append(areas.get((wall, key if separator else WHOLE_WALL_KEY), 0.0))
+        sizes.append(areas.get(_surface_key(zone), 0.0))
     if min(sizes) <= 0.0:
         return "其中一區被推牆或切角整塊裁掉了"
     slack = PAIR_WITHIN_M * (first.u[1] - first.u[0] + first.v[1] - first.v[0] + second.u[1] - second.u[0] + second.v[1] - second.v[0])
     if abs(sizes[0] - sizes[1]) > slack:
         return f"推牆或切角裁過之後兩區真的面積不一樣（{sizes[0]:.2f} 對 {sizes[1]:.2f} 平方公尺）"
+    if _shapes_differ(areas, first, second, frame):
+        return "推牆或切角裁過之後兩區的形狀不對稱"
     return None
 
 
@@ -670,7 +719,7 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
                                  reason=SIDES_NOT_MIRRORED,
                                  detail=f"{{first}} 和 {{second}} 在兩面牆的同一個位置，但{SIDES_NOT_MIRRORED}，所以不配成一對。"))
             continue
-        shell = _shell_differs(areas, zone, other)
+        shell = _shell_differs(areas, zone, other, frame)
         if shell is not None:
             missed.append(Missed(first=zone.surface, second=other.surface, kind="no_zone", summary=f"{shell}，各自調", reason=shell,
                                  detail=f"{{first}} 和 {{second}} 的框位置對上了，但{shell}，所以不配成一對。"))

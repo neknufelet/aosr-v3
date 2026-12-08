@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, Route, expect
+import pytest
 
 from tests.engine._input_page_steps import open_example_scheme
 from tests.engine._input_step import show_step
@@ -288,4 +289,102 @@ def test_zero_area_point_touch_zone_is_not_created_or_focusable_in_zone_3d(tmp_p
         assert floor_keys == {"z1", "z3", "z4"}
         focusable = picture.locator('[tabindex="0"][data-wall=floor][data-zone=z2]')
         expect(focusable).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def _build_lists_for_fake_wall_test(
+        monkeypatch: pytest.MonkeyPatch) -> tuple[object, dict[str, object], dict[str, object], dict[str, object]]:
+    from typing import cast
+    from aosr.gui.build_list import build_list
+    from aosr.gui.zone_result import Baseline, BaselineZone, derive_baseline
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.scheme import RoomPlan, Scheme
+    from tests.engine._zone_result_cases import mounted, original_x0
+
+    raw_treated, raw_plain = _cut_floor_schemes()
+    plain = cast(Scheme, raw_plain)
+    plain_doc = plain.model_dump(mode="json")
+    none, cut = {"along_end_m": 0.0, "along_side_m": 0.0}, {"along_end_m": 0.6, "along_side_m": 0.6}
+    plain_doc["scene"]["plan"] = {
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": cut, "front_right": cut, "back_left": none, "back_right": none,
+    }
+    plain_doc["scene"]["surface_zones_by_wall"]["x0"] = [
+        {"area": "rectangle", "id": "a", "u_m": [0.0, 0.4], "v_m": [0.0, 1.5],
+         "material": mounted(original_x0()).model_dump(mode="json")},
+        {"area": "rectangle", "id": "b", "u_m": [0.4, 2.0], "v_m": [0.0, 1.5],
+         "material": original_x0().model_dump(mode="json")},
+    ]
+    front_cut = Scheme.model_validate(plain_doc)
+    clipped_baseline = Baseline(
+        front_cut,
+        (BaselineZone("x0", "a", (0.0, 0.4), (0.0, 1.5), mounted(original_x0()), original_x0(),
+                      "unwrapped", area_m2=0.0, area_known=False),),
+        None,
+    )
+    built_clipped = build_list(clipped_baseline, front_cut, builtin_entries())
+    assert built_clipped is not None and built_clipped.rows[0].patches[0].polygon_m == ()
+
+    rect_doc = cast(Scheme, raw_treated).model_dump(mode="json")
+    rect_doc["scene"]["plan"] = None
+    rect_scheme = Scheme.model_validate(rect_doc)
+    built_rect = build_list(derive_baseline(rect_scheme), rect_scheme, builtin_entries())
+    assert built_rect is not None and "polygon_m" not in built_rect.model_dump_json()
+
+    def _broken_walls(self: RoomPlan, room: object) -> object:
+        raise ValueError("幾何不可用")
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(RoomPlan, "plan_walls", _broken_walls)
+        unavailable_baseline = Baseline(
+            front_cut,
+            (BaselineZone("x0", "b", (0.6, 1.4), (0.0, 1.5), mounted(original_x0()), original_x0(),
+                          "unwrapped", area_m2=0.0, area_known=False),),
+            None,
+        )
+        built_unavailable = build_list(unavailable_baseline, front_cut, builtin_entries())
+    assert built_unavailable is not None and built_unavailable.rows[0].patches[0].polygon_m == ()
+    return plain, built_clipped.model_dump(mode="json"), built_unavailable.model_dump(mode="json"), built_rect.model_dump(mode="json")
+
+
+def test_clipped_or_unavailable_zone_does_not_draw_fake_box_patch_in_result_summary(
+        tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
+    """裁空（如前牆 y=0.6–1.4 而分區 y=0–0.4）或幾何不可用時結果頁 3D 不畫假牆；長方形房仍照舊畫且不帶 polygon_m。"""
+    import json
+    from typing import cast
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.paths import config_path
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_gui_browser import RUN_ID, _save
+    from tests.engine.test_stage_two_plan_room import _run
+
+    raw_plain, clipped_json, unavailable_json, rect_json = _build_lists_for_fake_wall_test(monkeypatch)
+    plain = cast(Scheme, raw_plain)
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / "cut-floor.json").write_text(plain.model_dump_json(), encoding="utf-8")
+    _save(tmp_path, _run(plain, load_capabilities(config_path("capabilities.toml"))))
+
+    def _visit_with_build(page: Page, base: str, built_json: dict[str, object]) -> None:
+        zones_reply = {"zoned": True, "rows": [], "notes": [], "state": "none", "state_text": "",
+                       "can_start": False, "auto_start": False, "running": False, "baseline_run_id": None,
+                       "baseline_result_url": None, "improvement": None, "build": built_json}
+
+        def send_zones(route: Route) -> None:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(zones_reply, ensure_ascii=False))
+
+        page.unroute(f"**/api/results/{RUN_ID}/zones")
+        page.route(f"**/api/results/{RUN_ID}/zones", send_zones)
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+        expect(page.locator("#result-room line.rs-edge").first).to_be_visible()
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _visit_with_build(page, base, clipped_json)
+        expect(page.locator("#result-room polygon.rs-patch")).to_have_count(0)
+        _visit_with_build(page, base, unavailable_json)
+        expect(page.locator("#result-room polygon.rs-patch")).to_have_count(0)
+        _visit_with_build(page, base, rect_json)
+        expect(page.locator("#result-room polygon.rs-patch[data-wall=floor]")).to_have_count(1)
         assert watched.page_errors == []

@@ -319,6 +319,9 @@ async function applyCut(wall, boxes, done, mirror, repairing) {
       return;
     }
     const changes = mirror ? data.walls : {[wall]: data};
+    // 舊分區套回覆後會重編；先用畫面共用的牆名、號碼與位置名解讀伺服器給的舊來源代號。
+    const inheritedNotes = [...new Set(Object.entries(changes).flatMap(([face, cut]) =>
+      (cut.freed_from ?? []).map(piece => `空出來那一塊接了${zoneCalled(face, piece.source)}的材料`)))].join("；");
     // 底下先改寫分區、renderWalls 先畫、判決後問：上一版判決（配對、上限）對的是切之前，改寫第一格之前就標好（#1265 單元 3 之二
     // 第二趟追加第 1 條；收尾第二趟 D1 從改寫之後挪上來：中間組字那一段萬一丟錯，分區已經換了、判決卻還算新鮮）。
     // 沒切到任何一面（changes 空的）不標：那一路不重問，標了會一直「核對中」。
@@ -364,6 +367,7 @@ async function applyCut(wall, boxes, done, mirror, repairing) {
     } else if (data.completed) {
       message = `補好了：${cutZoneLabel(data.completed, wall)}`;
     }
+    if (inheritedNotes) message = [message, inheritedNotes].filter(Boolean).join("；");
     if (mirror && message) {
       const summary = fields ? `${data.cause}。${fields}` : data.reason;
       mirrorWarning = {owner: scheme, generation: zoneDesignGeneration, wall, before: repairBefore, repair, summary,

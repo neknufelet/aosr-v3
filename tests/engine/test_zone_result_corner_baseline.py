@@ -11,6 +11,7 @@ import pytest
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
+from aosr.gui.build_list import build_list
 from aosr.gui.zone_construction import resolve_original_walls
 from aosr.gui.zone_result import Baseline, BaselineRefused, derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
@@ -213,3 +214,31 @@ def test_a_slanted_wall_that_follows_its_side_wall_is_counted_once() -> None:
     changed = sum(areas.get((zone.wall, zone.zone_id), 0.0) for zone in baseline.zones if zone.design != zone.baseline)
     assert built.lead_text == f"貼 {changed:.1f} m² 以後"
     assert all("斜牆" not in row.where_text for row in built.rows)
+
+
+def test_slanted_walls_with_different_scattering_get_separate_build_rows() -> None:
+    scatterings = (MaterialScattering(value=0.2, source="考卷自填"), MaterialScattering(value=0.8, source="考卷自填"))
+    corners = ("back_left", "back_right")
+    design = _planned("design", {key: _corner(_constant(480.0), scattering)
+                                 for key, scattering in zip(corners, scatterings, strict=True)})
+    document = design.model_dump(mode="json")
+    document["scene"]["plan"]["back_right"] = {"along_end_m": 0.4, "along_side_m": 0.6}
+    design = Scheme.model_validate(document)
+    document["scheme_id"] = "orig"
+    document["scene"]["plan"]["corner_materials"] = {key: _corner(_constant(2100.0)) for key in corners}
+    baseline = _pointed(design, Scheme.model_validate(document))
+    built = build_list(baseline, design, ())
+    assert built is not None
+    assert len(built.rows) == 2, built.rows
+    for corner, name in (("back_left", "左後斜牆"), ("back_right", "右後斜牆")):
+        area = next(item.area_m2 for item in baseline.corners if item.corner == corner)
+        row = next(row for row in built.rows if name in row.where_text)
+        assert row.where_text == name and row.area_text == f"{area:.1f} m²"
+
+
+def test_a_slanted_wall_only_changing_scattering_is_in_the_build_list() -> None:
+    original = _planned("orig", {"back_left": _corner(_constant(2100.0))})
+    design = _planned("design", {"back_left": _corner(_constant(2100.0), S)})
+    built = build_list(_pointed(design, original), design, ())
+    assert built is not None
+    assert len(built.rows) == 1 and built.rows[0].where_text == "左後斜牆"
