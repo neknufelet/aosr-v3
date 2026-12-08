@@ -868,3 +868,71 @@ def test_conflicting_zones_within_same_tier_refuse_preview_and_save(
     client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
     assert client.post("/api/plan", json=payload).status_code == 422
     assert client.put(f"/api/schemes/{scheme_id}", json=payload, headers={"If-None-Match": "*"}).status_code == 422
+
+
+def _zero_cut_conflict_setup(tmp_path: Path, scheme_id: str, *, picked: bool) -> tuple[Doc, Doc]:
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+
+    doc = _partitioned_side_with_door(scheme_id, BASE)
+    _plan(doc)["back_left"] = _plan(doc)["back_right"] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    if picked:
+        _plan(doc)["corner_materials"] = {"back_left": {"material": OWN}}
+    room = cast(dict[str, float], cast(Doc, doc["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "z2", "u_m": [3.0, length], "v_m": [0.0, height], "material": BASE_B},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": BASE},
+    ]
+    design = DesignSettings(
+        scheme_id=scheme_id,
+        zones={"y0": {"z1": ZoneDesign(mode="search"), "z2": ZoneDesign(mode="search")}},
+        picked_corners=("back_left",) if picked else (),
+    )
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "designs" / f"{scheme_id}.json").write_text(design.model_dump_json(), encoding="utf-8")
+    return doc, design.model_dump(mode="json")
+
+
+def test_zero_plan_search_with_corner_range_refuses_when_side_wall_conflicts_unless_picked(tmp_path: Path) -> None:
+    """阻擋 2：側牆兩個 search 區底材衝突、目前切角全零但 room_range.plan 兩腿 0–1 m 會切斜角：
+    沒挑該角時 room_search_request／SearchJobs.room_search 應拒絕；挑定該角時可正常建工作。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    body: Doc = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 1.0},
+        "back_corner_side_m": {"low": 0.0, "high": 1.0},
+    }}}
+    unpicked_id = "zero-conflict-unpicked"
+    doc_u, design_u = _zero_cut_conflict_setup(tmp_path, unpicked_id, picked=False)
+    scheme_u = Scheme.model_validate(doc_u)
+    settings_u = DesignSettings.model_validate(design_u)
+    with pytest.raises(RoomSearchRefused, match="後左角斜牆"):
+        room_search_request(scheme_u, body, today=datetime.date(2026, 12, 8),
+                            library=builtin_entries(), settings=settings_u)
+    jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        jobs.room_search(unpicked_id, body)
+
+    # 若僅搜 Lx（沒有可能切角），維持可通過
+    assert jobs.room_search(unpicked_id, {"room_range": {"Lx": {"low": 6.5, "high": 7.5}}})["job_id"]
+
+    picked_id = "zero-conflict-picked"
+    picked_root = tmp_path / "picked"
+    _zero_cut_conflict_setup(picked_root, picked_id, picked=True)
+    picked_jobs = SearchJobs(picked_root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                             capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    assert picked_jobs.room_search(picked_id, body)["job_id"]

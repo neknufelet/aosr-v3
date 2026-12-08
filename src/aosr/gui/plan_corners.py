@@ -159,6 +159,23 @@ def _consistent_corner(
     return PlanCornerMaterial(material=first[0], scattering=first[1])
 
 
+def side_corner_material(
+    side: str,
+    zones: Sequence[SurfaceZone],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+) -> PlanCornerMaterial | None:
+    """從已驗證的側牆分區依三層優先序取斜牆底材（無矩形分區、無底材或同層衝突回 None）。"""
+    rectangles = [zone for zone in zones if isinstance(zone, RectangleZone)]
+    if not rectangles:
+        return None
+    try:
+        return _consistent_corner(wall_base_candidates(rectangles, listed, library, is_opening, side=side))
+    except ValueError:
+        return None
+
+
 def _side_base_material(
     side: str,
     cells: list[object],
@@ -172,9 +189,46 @@ def _side_base_material(
         return None
     try:
         parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-        return _consistent_corner(wall_base_candidates(parsed, listed, library, is_opening, side=side))
+        return side_corner_material(side, parsed, listed, library, is_opening)
     except ValueError:
         return None
+
+
+def missing_potential_corners(
+    scheme: Scheme,
+    plan_range: Mapping[str, object],
+    front: str,
+    fixed_plan: Mapping[str, float],
+    plan_end_high: Callable[[object, float], float],
+    *,
+    library: Sequence[LibraryEntry] | None = None,
+    settings: DesignSettings | None = None,
+) -> tuple[str, ...]:
+    """切角範圍可能切出斜牆時，回傳未挑定又推不出一致側牆底材的斜牆角名。"""
+    zones_by_wall = scheme.scene.surface_zones_by_wall
+    if not zones_by_wall:
+        return ()
+    left_side, right_side = {"x0": ("y0", "yL"), "xL": ("yL", "y0"), "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
+    active_library = builtin_entries() if library is None else library
+    is_opening = opening_matcher(active_library)
+    own = set(scheme.scene.plan.corner_materials or ()) if scheme.scene.plan is not None else set()
+    picked = resolved_picks(scheme, settings) & own
+    missing: list[str] = []
+    for end in ("front", "back"):
+        end_high = plan_end_high(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
+        side_high = plan_end_high(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
+        if end_high <= 0.0 or side_high <= 0.0:
+            continue
+        for corner, side in ((f"{end}_left", left_side), (f"{end}_right", right_side)):
+            if corner in picked:
+                continue
+            cells = zones_by_wall.get(side, ())
+            if not any(isinstance(zone, RectangleZone) for zone in cells):
+                continue
+            listed = settings.zones.get(side, {}) if settings is not None else {}
+            if side_corner_material(side, cells, listed, active_library, is_opening) is None:
+                missing.append(corner)
+    return tuple(sorted(missing))
 
 
 def resolved_picks(

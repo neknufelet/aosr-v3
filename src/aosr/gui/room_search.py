@@ -26,7 +26,7 @@ from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import (
-    cut_corners, fill_corner_materials, is_wall_base_zone, opening_matcher,
+    cut_corners, fill_corner_materials, is_wall_base_zone, missing_potential_corners, opening_matcher,
     picked_corner_materials, plan_has_shape, same_corner_surface, wall_base_candidates, zero_plan_document,
 )
 from aosr.gui.problem_text import plain_plan_message
@@ -322,6 +322,15 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
         if not any(isinstance(room_range.get(edge), dict) for edge in EDGES) and not _plan_varies(scheme, plan_range):
             # 長寬高全固定、切角只給了一條腿而另一條腿最多是 0：引擎每題都當沒切，等於搜同一間房（sol 複查）。
             raise RoomSearchRefused("切角範圍搜不出不同的房間：角要兩條腿都能大於 0 才會切，請把另一條腿也給範圍或固定值")
+        missing = missing_potential_corners(
+            scheme, plan_range, front, _fixed_plan(scheme),
+            lambda raw, fixed: _plan_ends(raw, fixed)[1],
+            library=library, settings=settings,
+        )
+        if missing:
+            raise RoomSearchRefused(plain_plan_message(
+                f"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：{'、'.join(missing)}"
+            ))
     return response, caps
 
 

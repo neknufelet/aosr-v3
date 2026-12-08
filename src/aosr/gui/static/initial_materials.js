@@ -109,6 +109,9 @@ function underZone(wall, zone) {
 }
 function wallBaseInfo(wall) {
   const all = zoneList(wall);
+  if (all.length === 1 && all[0].area !== "rectangle") {
+    return {material: underZone(wall, all[0]), scattering: null, conflict: false};
+  }
   const nonOpenings = all.filter(zone => !zoneOpening(wall, zone, rawSetting(wall, zoneKey(zone))));
   const eligible = nonOpenings.filter(zone => {
     const setting = rawSetting(wall, zoneKey(zone));

@@ -428,3 +428,51 @@ def test_conflicting_tier_shows_need_pick_on_unpicked_corner_and_refuses_until_p
         assert watched.page_errors == []
         assert watched.failed_responses and all(item == "422 /api/plan" for item in watched.failed_responses)
         assert all("422" in text for text in watched.console_errors)
+
+
+def test_whole_wall_measured_side_with_fixed_design_shows_same_and_saves(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """阻擋 1（瀏覽器）：整面一區（whole_wall）實測側牆設 mode=fixed 時，01 顯示「同側牆」（不誤顯紅字「請選一個」），
+    且切角預覽與存檔皆回 200。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    hard_entry = next(entry for entry in library.builtin_entries() if entry.id == "hard_surface_average")
+    assert isinstance(hard_entry, FixedEntry)
+    hard_wall = cast(Doc, library.fixed_surface(hard_entry).model_dump(mode="json"))
+
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {
+        wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+        for wall, value in impedance.items()
+    }
+    zones["y0"] = [{"area": "whole_wall", "material": hard_wall}]
+    scene["surface_zones_by_wall"] = zones
+    _write(tmp_path, document)
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps({
+        "schema_version": "aosr.zone_design.v1",
+        "scheme_id": ROOM,
+        "zones": {"y0": {"whole_wall": {"mode": "fixed"}}},
+        "picked_corners": [],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(_row(page, "back_left")).to_contain_text(HARD_SURFACE_LABEL)
+        expect(_row(page, "back_left")).to_contain_text("同側牆")
+        expect(_row(page, "back_left")).not_to_contain_text("請選一個")
+
+        show_setup_tab(page, "room")
+        _set_pair(page, "back-end", "1.0", "1.0")
+        with page.expect_response(_is_back_cut_preview) as preview:
+            _set_pair(page, "back-side", "1.0", "1.0")
+        assert preview.value.status == 200, preview.value.text()
+        _save(page)
+        _assert_quiet(watched)
