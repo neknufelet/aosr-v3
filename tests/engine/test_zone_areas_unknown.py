@@ -219,4 +219,6 @@ def test_build_list_handles_unknown_area_with_polygon_m(monkeypatch: pytest.Monk
     built_bad = build_list(bad_baseline, cut_scheme, ())
     assert built_bad is not None and len(built_bad.rows) == 1
     assert built_bad.rows[0].area_text == "面積算不出來"
+    assert "面積算不出來" in built_bad.lead_text
     assert built_bad.rows[0].patches[0].polygon_m == ()
+    assert built_bad.model_dump(mode="json")["rows"][0]["patches"][0]["polygon_m"] == []
