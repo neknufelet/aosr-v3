@@ -383,6 +383,7 @@ def test_cli_saves_cap_and_binds_run_identity(tmp_path: Path, monkeypatch: pytes
     expected = run.gradient_id(scheme_sha256=project.scheme_sha256, surrogate_manifest_sha256="b" * 64,
                                presets=project.presets, purpose=project.purpose, settings_fingerprint=_settings().fingerprint,
                                physics_identity="physics-x", objective_settings_fingerprint=cast(str, project.objective_settings_fingerprint),
+                               template_settings_fingerprint=project.template_settings_fingerprint, program_fingerprint=project.program_fingerprint,
                                max_depths={"x0": 0.08}, frequency_batch=frequency_batch)
     assert project.gradient_id == expected
 

@@ -972,3 +972,26 @@ def test_surface_design_thickness_bounds_must_span_legal_thicknesses() -> None:
                          (floor.lower, (floor.legal_thicknesses_m[-1] * 1.5, *floor.upper[1:]))):
         with pytest.raises(ValueError, match="合法厚度"):
             dataclasses.replace(floor, lower=lower, upper=upper)
+
+
+def test_truncate_rows_recovers_partial_tail_and_guards_corrupt_complete_rows(
+        chain_model: ReducedModel, tmp_path: Path) -> None:
+    """3b 07（庚二帳本）：斷電留下沒換行的半列，截回時留住前面完整列並留存破尾證據；完整列壞掉仍拒收。"""
+    from tests.engine._six_search_helpers import expand_components
+    header = _header(chain_model)
+    theta = tuple(float(v) for v in gradient_search.baseline_theta(_designs(DESCENT_CASE)))
+    row = ledger.descent_rows(gradient_search.DescentResult(
+        np.asarray(theta), (gradient_search.DescentStep(0, theta, 0.0, 0.0, expand_components(0.0, 0.0, (0.0, 0.0, 0.0)), 0.0, 0.0, 0.1),),
+        gradient_search.STOP_STEP, 0.0, 1), "descent", 0)
+    path = tmp_path / "ledger.jsonl"
+    ledger.write_ledger(path, header, row)
+    clean = path.read_bytes()
+    path.write_bytes(clean + b"{")
+    ledger.truncate_rows(path, header, 1)
+    assert path.read_bytes() == clean and len(ledger.read_ledger(path, expected_header=header)[1]) == 1
+    assert (tmp_path / "ledger.jsonl.partial-tail").read_bytes().startswith(b"{")
+    bad = tmp_path / "bad.jsonl"
+    bad.write_bytes(clean + b"{\n")
+    with pytest.raises(ValueError):
+        ledger.truncate_rows(bad, header, 1)
+    assert bad.read_bytes() == clean + b"{\n"

@@ -43,7 +43,7 @@ import math
 import os
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, Protocol, Self, cast
@@ -70,7 +70,7 @@ from aosr.gradient.start_config import (
     _uncapped_designs_for, _wall_materials_from_inputs, designs_for as designs_for, presets_table as presets_table,
     scene_wall_materials as scene_wall_materials,
 )
-from aosr.gradient.surrogate_guard import require_matching_patches
+from aosr.gradient.surrogate_guard import check_surrogate_axis_covers_scoring as check_surrogate_axis_covers_scoring, require_matching_patches
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
 from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.depth_fit import ZoneRange
@@ -87,7 +87,7 @@ from aosr.gradient.material_gradient import (
 )
 from aosr.gradient.material_gradient_ledger import (
     LEDGER_VERSION, LEGACY_LEDGER_VERSION, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, MaterialGradientRow, append_rows, descent_rows, header_for, read_ledger, snap_row,
-    truncate_rows, write_ledger,
+    truncate_rows, trim_partial_tail, write_ledger,
 )
 from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_rounds
 from aosr.gradient.template_ledger import (
@@ -111,14 +111,12 @@ from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validate
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
     GradientObjectiveConstants, gradient_objective_constants,
 )
 from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings, gradient_objective_settings, legacy_gradient_objective_settings
-from aosr.scoring.stage_one_low_frequency import axis_reason_not_measurable
-from aosr.scoring.stage_one_score import StageOneScoreSettings
 from aosr.scoring.six_category_jax import build_constants
 from aosr.gradient.six_category_chain import six_category_chain_objective
 from aosr.gradient.six_category_gpu import double_precision_score_arrays
@@ -159,6 +157,7 @@ class GradientProject(BaseModel):
     每一個都有一筆 ``fixed_candidate_checks``（替身留出驗證，通過才開得了）。沒有清單兩格都不寫（逐位等於加這兩格之前）。
     使用者固定材料存在材料快照 v2 裡。``ties`` 是綁定表（#1206，成對的兩片）：空表不寫、缺這一格讀成不綁。
     ``ranges`` 是每一區自己的可調範圍（#1199，面 → 家族 → 範圍，照開跑時給的面名，沒展開）：沒有就不寫（逐位等於加這一格之前）。
+    完整的換樣板設定與計算程式指紋跟著搜尋身分走（#1468 G乙）；舊資料夾缺欄仍可讀取。
     """
 
     model_config = _FROZEN
@@ -174,6 +173,8 @@ class GradientProject(BaseModel):
     purpose: str = Field(min_length=1)
     settings_path: str
     settings_fingerprint: str = Field(pattern=_SHA256)
+    template_settings_fingerprint: str | None = Field(default=None, pattern=_SHA256, exclude_if=lambda value: value is None)
+    program_fingerprint: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     capabilities_path: str
     physics_identity: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
@@ -375,6 +376,7 @@ def holdout_rulers(purpose: str | None = None) -> HoldoutRulers:
 
 def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: Sequence[str | None], purpose: str,
                 settings_fingerprint: str, physics_identity: str, objective_settings_fingerprint: str,
+                template_settings_fingerprint: str | None = None, program_fingerprint: str | None = None,
                 mount: Mount = MOUNT_RIGID, fixed_surfaces: Mapping[str, str] | None = None,
                 patch_keys: PatchKeys = boundary_patches(), max_depths: Mapping[str, float] | None = None,
                 frequency_batch: int | None = None, device: Device = "cpu", materials_sha256: str | None = None,
@@ -394,6 +396,10 @@ def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: 
     identity: dict[str, object] = {
         "scheme": scheme_sha256, "surrogate": surrogate_manifest_sha256, "presets": list(presets), "purpose": purpose,
         "settings": settings_fingerprint, "physics": physics_identity, "objective": objective_settings_fingerprint}
+    if template_settings_fingerprint is not None:
+        identity["template_settings"] = template_settings_fingerprint
+    if program_fingerprint is not None:
+        identity["program"] = program_fingerprint
     if mount != MOUNT_RIGID:
         identity["mount"] = mount
     if fixed_surfaces:
@@ -426,6 +432,7 @@ def _project_identity(project: GradientProject, scheme: Scheme) -> str:
     return gradient_id(scheme_sha256=project.scheme_sha256, surrogate_manifest_sha256=project.surrogate_manifest_sha256,
                        presets=project.presets, purpose=project.purpose, settings_fingerprint=project.settings_fingerprint,
                        physics_identity=project.physics_identity, objective_settings_fingerprint=objective, mount=project.mount,
+                       template_settings_fingerprint=project.template_settings_fingerprint, program_fingerprint=project.program_fingerprint,
                        fixed_surfaces=project.fixed_surfaces, patch_keys=scheme_patch_keys(scheme), max_depths=project.max_depths,
                        frequency_batch=project.frequency_batch, device=project.device, materials_sha256=project.materials_sha256,
                        allowed_targets=project.allowed_targets, ties=project.ties, ranges=project.ranges)
@@ -514,25 +521,16 @@ def check_surrogate_matches_scheme(model: ReducedModel, scheme: Scheme, points: 
         raise ValueError("替身的斜牆（固定圖層）材質跟方案的不同（斜牆換了材質就要重建替身），拒收")
 
 
-def check_surrogate_axis_covers_scoring(model: ReducedModel, scheme: Scheme, score: StageOneScoreSettings) -> None:
-    """替身的頻率軸要算得了這一次的計分（#984，顧問 #971）：照方案場景宣告的低頻軸、計分範圍，走低頻評估器的
-    宣告點與缺段判法（:func:`axis_reason_not_measurable`）；不可估就拒收，不拿剩下的頻點代替整段。"""
-    require_matching_patches(model)
-    axis = scheme.scene.low_frequency_axis
-    if axis is None:
-        raise ValueError("方案場景沒有 low_frequency_axis（低頻軸）：搜尋跑完之後終點量大峰要它，開始前就拒收")
-    bounds = score.scored_range_hz
-    reason = axis_reason_not_measurable(model.frequencies_hz, axis, bounds)
-    if reason is not None:
-        inside = sum(1 for frequency in model.frequencies_hz if bounds[0] <= frequency <= bounds[1])
-        raise ValueError(f"替身的頻率軸算不了這一次的計分（{reason.value}）：宣告軸 {axis.value}、"
-                         f"計分範圍 {bounds[0]!r} 到 {bounds[1]!r} Hz；替身共 {len(model.frequencies_hz)} 點、"
-                         f"範圍內 {inside} 點，拒收")
-
-
 def search_objective_settings(purpose: str) -> GradientObjectiveSettings:
     """這一次搜尋用途的梯度目標設定（品質登記簿第一階段那一段：兩分項加代理三格）。"""
     return gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), purpose)
+
+
+def search_program_fingerprint(capabilities_path: Path | str) -> str:
+    """沿用第一、二階段搜尋的計算程式摘要，評分程式與設定資料一起收。"""
+    from aosr.reporting.calculation_fingerprint import calculation_fingerprint
+
+    return calculation_fingerprint(capabilities_path=Path(capabilities_path))
 
 
 def _check_same_points(given: SchemePoints, scheme: SchemePoints, what: str) -> None:
@@ -598,11 +596,14 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
+        if project.program_fingerprint is not None and project.program_fingerprint != search_program_fingerprint(project.capabilities_path):
+            raise ValueError("搜尋用的評分程式跟開始時不同，要從頭重跑")
     scheme_path, surrogate = Path(project.scheme_path), located_surrogate(Path(project.surrogate_path),
                                                                           project.surrogate_manifest_sha256)
-    if file_sha256(scheme_path) != project.scheme_sha256:
+    scheme_bytes = scheme_path.read_bytes()
+    if hashlib.sha256(scheme_bytes).hexdigest() != project.scheme_sha256:
         raise ValueError(f"方案檔 {scheme_path} 跟開始時不同（scheme_sha256 變了），不接續")
-    scheme = load_scheme(scheme_path)
+    scheme = scheme_from_document(json.loads(scheme_bytes.decode("utf-8")))
     points = scheme_points_hex(scheme)
     _check_same_points(SchemePoints(project.source_points, project.receiver_points), points, "project.json 記的")
     model = gated_surrogate(surrogate, mesh_hash=project.mesh_hash,
@@ -613,6 +614,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if file_sha256(receipt_path(surrogate)) != project.receipt_sha256:
         raise ValueError("替身的驗證收據跟開始時不同（SHA-256 變了），不接續")
     settings = project_settings(project)
+    if project.template_settings_fingerprint not in (None, settings.full_fingerprint) and not allow_legacy_objective:
+        raise ValueError("換樣板設定跟開始時不同，要從頭重跑")
     if settings.fingerprint != project.settings_fingerprint:
         raise ValueError("搜尋設定跟開始時不同（設定指紋變了），不接續")
     objective = search_objective_settings(project.purpose)
@@ -690,11 +693,12 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
-                              ties=project.ties, ranges=zone_ranges, table=table), kept, context, _project_identity(project, scheme))
+                              ties=project.ties, ranges=zone_ranges, table=table, program_fingerprint=project.program_fingerprint),
+                           kept, context, _project_identity(project, scheme))
 
 
 def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[float], *, density_kg_m3: float,
-                        sound_speed_m_s: float) -> None:
+                        sound_speed_m_s: float, only: Collection[str] | None = None) -> None:
     """開跑前把每個接進來的使用者家族都真的建一次（#1082 段 2-3a）：換樣板會換到每一個家族，不先擋會在搜尋半路才壞。
 
     每一筆：用它的樣板建一面設計（調厚度的最後一層多孔、棉後面最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
@@ -711,7 +715,7 @@ def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[flo
         raise RuntimeError("這個行程沒有開雙精度，算不了材料物理檢查；這是開機設定的問題，不是材料參數的問題")
     air, ranges = construction_environment(density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
     axis = jnp.asarray(tuple(frequencies_hz), dtype=jnp.float64)
-    for entry in materials.entries:
+    for entry in (materials.entries if only is None else (item for item in materials.entries if item.id in only)):
         name = f"材料「{entry.label}」（{entry.id}）"
         family = materials.settings.family_by_id(entry.id)
         try:
@@ -806,7 +810,7 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
         _template_segment(problem, folder, should_stop, before_resume=preflight)
     else:
         if path.exists():
-            read_ledger(path, expected_header=problem.header)
+            read_ledger(path, expected_header=problem.header, allow_partial_tail=True)
         preflight()
         _resume(problem, path, should_stop)
         _template_segment(problem, folder, should_stop)
@@ -817,7 +821,7 @@ def _resume(problem: GradientProblem, path: Path, should_stop: StopCheck | None)
     if not path.exists():
         write_ledger(path, problem.header, ())
         return _fresh(problem, path, should_stop)
-    _, rows = read_ledger(path, expected_header=problem.header)
+    _, rows = trim_partial_tail(path, problem.header)
     if pre_loop_complete(rows):
         return resume_rounds(problem.objective, problem.designs, problem.settings, path, problem.header,
                              should_stop=should_stop)
@@ -857,7 +861,7 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         ledger_version=(TEMPLATE_LEDGER_VERSION if header.ledger_version == LEDGER_VERSION else
                         LEGACY_TEMPLATE_LEDGER_VERSION if header.ledger_version == LEGACY_LEDGER_VERSION else
                         PRE_PROXY_TEMPLATE_LEDGER_VERSION), input_hash=header.input_hash, mesh_hash=header.mesh_hash,
-        physics_identity=header.physics_identity, settings_fingerprint=settings.full_fingerprint,
+        physics_identity=header.physics_identity, settings_fingerprint=settings.full_fingerprint, program_fingerprint=header.program_fingerprint,
         objective_fingerprint=header.objective_fingerprint, base_ledger_sha256=base_ledger_sha256,
         initial_surfaces=header.surfaces, score_constants=header.score_constants,
         kept_digests=digests, mount=header.mount,

@@ -364,3 +364,41 @@ def test_endpoint_report_writes_extras_only_when_there_are_some() -> None:
     record = EndpointRecord.model_validate(document)
     assert record.report.surfaces[0].extras == (("layer1.thickness_m", 0.002),)
     assert record.model_dump(mode="json")["report"]["surfaces"] == document["report"]["surfaces"]
+
+
+def test_five_variable_slotted_family_writes_and_reads_template_ledger(tmp_path: Path) -> None:
+    """3a 替-16：開縫板（棉＋空腔＋板厚＋縫寬＋縫距，一面五個變數）的快速評分與候選重調要能寫進並讀回換樣板帳本。"""
+    from aosr.gradient import template_ledger as tl
+    from aosr.gradient import template_rounds as tr
+    from tests.engine._material_gradient_templates_probe import kept_walls, synthetic_header
+    from tests.engine._six_search_helpers import expand_components
+
+    settings = _settings(_family(SLOT, SLOT_EXTRAS))
+    designs = _designs(settings, SLOT)
+    surfaces = tuple((design.surface_id, design.preset_id) for design in designs)
+    names = search.design_names(designs)
+    assert len(names) == 5
+    theta = np.asarray([0.05, 0.05, 0.012, 0.005, 0.03], dtype=np.float64)
+    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    score = tr.QuickScore("floor", "slot_wool", surfaces, names, theta, 2.0, 0.5, components, 0.1)
+    qrow = tl.quick_row(0, 0, score)
+    assert qrow.variable_names == names and qrow.swapped_retunable is True
+    start_surfaces = (("floor", None), *surfaces[1:])
+    header = synthetic_header(settings, start_surfaces, kept_walls([20000.0] * 6))
+    origin = tl.TemplateStart(start_surfaces, (), 4.0, 1.0, expand_components(4.0, 1.0, (4.0, 2.0, 0.5)))
+    baseline = search.DescentResult(
+        np.asarray([], dtype=np.float64),
+        (search.DescentStep(0, (), 4.0, 1.0, origin.components, 0.0, 0.0, 0.05),),
+        search.STOP_STEP, 0.0, 1)
+    cand = search.DescentResult(
+        theta,
+        (search.DescentStep(0, tuple(float(v) for v in theta), 2.0, 0.5, components, 0.0, 0.0, 0.05),),
+        search.STOP_STEP, 0.0, 1)
+    path = tmp_path / "templates.jsonl"
+    tl.create_template_ledger(path, header)
+    rows = (qrow, *tl.segment_rows(baseline, "baseline_retune", 1, round=0, surfaces=start_surfaces, variable_names=()),
+            *tl.segment_rows(cand, "candidate_retune", 2, round=0, surfaces=surfaces, variable_names=names,
+                             candidate=score.candidate_id))
+    tl.append_template_rows(path, header, rows, start=origin)
+    _, loaded = tl.read_template_ledger(path, expected_header=header, start=origin)
+    assert loaded[2].phase == "candidate_retune" and loaded[2].variable_names == names

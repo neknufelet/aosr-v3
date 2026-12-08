@@ -172,6 +172,7 @@ def test_cli_on_wall_search_records_mount_everywhere(cli_runs: tuple[Path, Recor
             scheme_sha256=project.scheme_sha256, surrogate_manifest_sha256=project.surrogate_manifest_sha256,
             presets=project.presets, purpose=project.purpose, settings_fingerprint=project.settings_fingerprint,
             physics_identity=project.physics_identity,
+            template_settings_fingerprint=project.template_settings_fingerprint, program_fingerprint=project.program_fingerprint,
             objective_settings_fingerprint=cast(str, project.objective_settings_fingerprint), mount=mount)
     assert folder.name == project.gradient_id == folder_name(MOUNT_ON_WALL)
     assert folder.name != folder_name(MOUNT_RIGID)

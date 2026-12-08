@@ -17,6 +17,7 @@ import pytest
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
+from aosr.gradient import template_ledger as templates
 from aosr.gradient.material_gradient_ledger import MaterialGradientHeader
 from aosr.materials.search_library import PresetMaterial, with_user_materials
 from aosr.physics.fem_reduced import ReducedModel
@@ -81,3 +82,22 @@ def test_a_refused_ledger_names_the_material_whose_scattering_changed(tmp_path: 
     ledger.write_ledger(path, old, ())
     with pytest.raises(ValueError, match=f"散射換過.*{USER}"):
         ledger.read_ledger(path, expected_header=new)
+
+
+def test_program_mismatch_rejects_both_ledgers_and_old_headers_are_readable(tmp_path: Path) -> None:
+    old = _header(BUILTIN, scattering=False, table=True)
+    new = old.model_copy(update={"program_fingerprint": "calc-v1:" + "1" * 64})
+    path = tmp_path / "ledger.jsonl"
+    ledger.write_ledger(path, old, ())
+    assert ledger.read_ledger(path, legacy=True) == (old, ())
+    with pytest.raises(ValueError, match="評分程式.*從頭重跑"):
+        ledger.read_ledger(path, expected_header=new)
+    base_hash = run.file_sha256(path)
+    old_template, new_template = (run.template_header_for(header, _base(), _kept(), base_ledger_sha256=base_hash)
+                                  for header in (old, new))
+    assert new_template.program_fingerprint == new.program_fingerprint
+    template_path = tmp_path / "templates.jsonl"
+    templates.create_template_ledger(template_path, old_template)
+    assert templates.read_template_ledger(template_path, legacy=True) == (old_template, ())
+    with pytest.raises(ValueError, match="評分程式.*從頭重跑"):
+        templates.read_template_ledger(template_path, expected_header=new_template)

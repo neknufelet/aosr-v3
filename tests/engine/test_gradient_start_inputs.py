@@ -62,3 +62,25 @@ def test_scheme_bytes_are_parsed_as_strict_utf8_like_the_worker_reads_them(tmp_p
     scheme.write_bytes(b"\xef\xbb\xbf{}")
     with pytest.raises(ValueError, match="BOM"):
         cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())
+
+
+def test_check_surrogate_axis_rejects_point_missing_outside_scored_range() -> None:
+    """3a 替-22：替身少了方案低頻軸計分範圍外的一點（例 20 Hz），開跑檢查就要拒收，不放到工作行程才失敗。"""
+    from types import SimpleNamespace
+    from typing import cast
+    from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ, LowFrequencyAxis
+    from aosr.gradient import run
+    from aosr.physics.fem_reduced import ReducedModel
+    from aosr.physics.fem_reduced_boundary import boundary_patches
+    from tests.engine import _fem_shared_cases as shared_cases
+
+    base = shared_cases.small_scheme()
+    scheme = base.model_copy(update={"purpose": "dedicated_two_channel_listening_room",
+                                     "scene": base.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})})
+    score = run.search_objective_settings(scheme.purpose).stage_one
+    assert FEM_LANE_FREQUENCIES_HZ[0] < score.scored_range_hz[0]
+    model = cast(ReducedModel, SimpleNamespace(
+        patch_keys=boundary_patches(), matrices=SimpleNamespace(boundary=(None,) * 6),
+        frequencies_hz=FEM_LANE_FREQUENCIES_HZ[1:]))
+    with pytest.raises(ValueError, match="頻率軸"):
+        run.check_surrogate_axis_covers_scoring(model, scheme, score)

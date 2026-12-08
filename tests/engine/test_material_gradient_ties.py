@@ -708,11 +708,14 @@ def test_endpoint_accepts_the_tied_ledgers_at_the_result_gate(runs: tuple[Path, 
     scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search"))
     operators = SimpleNamespace(mesh_hash="synthetic", physics_identity="synthetic")
     given: list[Ties] = []
+    programs: list[object] = []
 
     def header(model: object, designs: object, settings: object, *, objective_constants: object,
-               ties: Ties = (), ranges: object = None, table: object = ()) -> ledger.MaterialGradientHeader:
+               ties: Ties = (), ranges: object = None, table: object = (),
+               program_fingerprint: object = None) -> ledger.MaterialGradientHeader:
         assert not ranges  # 這一場沒寫可調範圍（#1199）：終點照展開過的那一份傳，空的
         given.append(tuple(ties))
+        programs.append(program_fingerprint)
         return probe.header(tuple(ties))
 
     def reached(*args: object, **kwargs: object) -> None:
@@ -739,6 +742,8 @@ def test_endpoint_accepts_the_tied_ledgers_at_the_result_gate(runs: tuple[Path, 
     with pytest.raises(_PastTheGate):
         endpoint_run.run_endpoint(folder)
     assert given == [TIES]
+    # #1468 G乙：重建標頭要照 project.json 記的評分程式指紋傳進來（這一場探針沒記，讀成 None）。
+    assert programs == [run.read_project(folder).program_fingerprint]
     # 終點一進第一段就寫段落檔（#1384，網頁顯示跑到哪一段）；這裡守的是結果檔與帳本沒被改寫，段落檔不算。
     assert {path.name: path.read_bytes() for path in folder.iterdir() if path.name != ENDPOINT_PHASE_FILE} == before
 

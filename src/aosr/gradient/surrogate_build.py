@@ -466,19 +466,18 @@ def checked_build_compute(device: Literal["cpu", "gpu"], workers: int) -> str:
 
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.paths import config_path
-    from aosr.config.material_gradient import fixed_target_id, load_material_gradient_settings
+    from aosr.config.material_gradient import fixed_target_id
     from aosr.config.surrogate_training import load_surrogate_training_settings
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.check_identity import check_code_identity
-    from aosr.gradient.cli import user_entries
+    from aosr.gradient.cli import surrogate_build_materials
     from aosr.gradient.fixed_surfaces import (
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_max_depths, parse_ranges,
     )
-    from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import _checked_fixed_surfaces, fixed_targets
     from aosr.gradient.surrogate_files import PROGRESS_FILE, RESULT_FILE, STAGE_DIR, SurrogateProgress
     from aosr.gradient.ties import parse_ties
-    from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
+    from aosr.materials.search_library import fixed_candidates, user_fixed_entries
     from aosr.physics.fem_full_batch import checked_device_workers
     from aosr.reporting.scheme import load_scheme
 
@@ -504,11 +503,9 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     settings = build_settings(scheme, max_full_solves=args.max_full_solves, stop_residual=args.stop_residual)
     workers = resolved_workers(device, args.workers, sampling.compute.workers)
     settings_path = config_path("material_gradient.toml") if args.settings is None else args.settings.resolve()
-    entries = () if args.materials is None else user_entries(args.materials)
-    gradient_settings = load_material_gradient_settings(settings_path)
-    refuse_family_clash(gradient_settings, entries)  # 跟網頁、開跑同一支、同一句（#1506-r）
-    materials = with_user_materials(gradient_settings, presets_table(), entries)
-    allowed = expanded_allowed_targets(parse_allowed_targets(args.allowed), surface_ids(scheme_patch_keys(scheme)))
+    names, listed = surface_ids(scheme_patch_keys(scheme)), parse_allowed_targets(args.allowed)
+    materials, entries = surrogate_build_materials(args, settings_path, names, listed)
+    allowed = expanded_allowed_targets(listed, names)
     targets = fixed_targets_of(allowed)
     candidates = fixed_candidates(targets, materials.presets,
                                   user_fixed_entries([fixed_target_id(target) for target in targets], entries))
@@ -522,7 +519,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         # 程式身分在建模之前量（#1142）：數字是這一個行程開頭載入的程式算的，不是建完那一刻磁碟上的（網頁起的建替身
         # 跑主 repo 那份程式，建模途中主線可能拉了新提交）；算不出來也在長計算之前就停。
         start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=surfaces,
-                       max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
+                       max_depths=parse_max_depths(args.max_depth), allowed=listed,
                        table=(*materials.presets, *candidates),
                        code_identity=code_identity if code_identity is not None else check_code_identity(),
                        ties=parse_ties(args.tie), ranges=parse_ranges(args.range))
