@@ -564,7 +564,7 @@ def test_adopt_longer_room_never_copies_03_replaced_impedance_into_gaps_or_corne
         scheme_id=user_mix.scheme_id,
         zones={"y0": {"auto1": ZoneDesign(mode="search", replaced_entry="concrete_100")}},
     )
-    cand_mix = _longer_cut_candidate(user_mix)
+    cand_mix = _longer_cut_candidate(user_mix, settings=design_mix)
     adopted = adopt_room(user_mix, cand_mix, library=builtin_entries(), settings=design_mix)
     assert adopted.scene.surface_zones_by_wall is not None
     y0_zones = [z for z in adopted.scene.surface_zones_by_wall["y0"] if isinstance(z, RectangleZone)]
@@ -760,10 +760,12 @@ def test_adopt_two_blank_materials_never_saves_a_point_with_another_material(
 
 
 def test_adopt_refuses_when_corner_would_save_another_material_than_the_search_used() -> None:
-    """sol 審第八輪之後：側牆「保留初始材質」1200、門在中間、兩邊空白補滿 1600；門沒挪，切出的斜牆在搜尋時照 01 的
-    初始材質算 1200。採用不准存成 1600（跟算分的那一間不一樣）；斜牆沒自己指定就白話拒絕，請先指定。"""
+    """sol 審第八輪之後＋三層統一：側牆「保留初始材質」1200、門在中間、兩邊空白補滿 1600；
+    (a) 統一優先序後，採用斜牆存成 1200（跟搜尋算分與 01 一致，不再存成 1600）；
+    (b) 若搜尋後把保留初始材質那一塊改成 1500 再採用，仍因與算分用的 1200 不同而被白話拒絕。"""
     low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
     high: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1600.0}
+    changed: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1500.0}
     doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
     room = doc["scene"]["room_m"]
     length, height = float(room["Lx"]), float(room["Lz"])
@@ -778,8 +780,16 @@ def test_adopt_refuses_when_corner_would_save_another_material_than_the_search_u
     candidate = _longer_cut_candidate(user, new_lx=length, settings=design)
     corners = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
     assert corners is not None and corners["front_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
+
+    adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["front_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
+    assert adopted.scene.plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
+
+    doc["scene"]["surface_zones_by_wall"]["y0"][0]["material"] = changed
+    mutated_user = Scheme.model_validate(doc)
     with pytest.raises(RoomSearchRefused, match="斜牆"):
-        adopt_room(user, candidate, library=builtin_entries(), settings=design)
+        adopt_room(mutated_user, candidate, library=builtin_entries(), settings=design)
 
 
 def test_adopt_twice_on_a_single_blank_material_wall_never_refuses_its_own_fills() -> None:

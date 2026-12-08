@@ -27,7 +27,7 @@ from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import (
     cut_corners, fill_corner_materials, is_wall_base_zone, opening_matcher,
-    picked_corner_materials, plan_has_shape, same_corner_surface, zero_plan_document,
+    picked_corner_materials, plan_has_shape, same_corner_surface, wall_base_candidates, zero_plan_document,
 )
 from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
@@ -365,19 +365,15 @@ def _zone_setting(listed: Mapping[str, ZoneDesign], zone: SurfaceZone) -> ZoneDe
 def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
                listed: Mapping[str, ZoneDesign],
                library: Sequence[LibraryEntry] = ()) -> tuple[SurfaceMaterial, MaterialScattering | None]:
-    """一面牆沒圈的地方（補滿區）的初始材質與散射（同 ``wallBase`` 的挑法，優先一般底材，不誤取 03 板材）。"""
+    """一面牆沒圈的地方（補滿區）的初始材質與散射（與 ``plan_corners``／``wallBase`` 共用同一套三層優先序）。"""
     rest = [zone for zone in zones if zone not in openings] or list(zones)
-    plain = next((zone for zone in rest if (found := _zone_setting(listed, zone)) is not None
-                  and found.mode in ("keep_original", "search") and found.replaced_entry is None), None)
-    mounted = next((zone for zone in rest if isinstance(zone.material, MountedOnWall)), None)
+    if len(rest) == 1:
+        return _under(rest[0], _zone_setting(listed, rest[0]))
     active_library = library or builtin_entries()
-    unmarked_base = next((
-        zone for zone in rest
-        if is_wall_base_zone(zone.material, _zone_setting(listed, zone),
-                             library=active_library, is_opening=lambda _m, _s: False)
-    ), None)
-    base = rest[0] if len(rest) == 1 else plain or mounted or unmarked_base or rest[0]
-    return _under(base, _zone_setting(listed, base))
+    items = wall_base_candidates(rest, listed, active_library, _opening_ids(active_library))
+    if items:
+        return items[0]
+    return _under(rest[0], _zone_setting(listed, rest[0]))
 
 
 def _adopt_wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
@@ -410,13 +406,14 @@ def _blank_fill_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZ
 
 def _own_wall_with_map(wall: str, zones: Sequence[SurfaceZone], size: tuple[float, float],
                        settings: DesignSettings | None,
-                       is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool]
+                       is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+                       library: Sequence[LibraryEntry] = (),
                        ) -> tuple[tuple[SurfaceZone, ...], dict[str, RectangleZone]]:
     """一面牆換成 01 看到的樣子並記下「重編後代號 → 原門窗分區」，讓採用候選房時能把挪好的門窗對回原區。"""
     listed = settings.zones.get(wall, {}) if settings is not None else {}
     openings = [zone for zone in zones
                 if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
-    material, scattering = _wall_base(zones, openings, listed)
+    material, scattering = _wall_base(zones, openings, listed, library)
     if len(openings) == len(zones):
         return tuple(zones), {zone.id: zone for zone in openings}
     if not openings:
@@ -441,9 +438,10 @@ def _own_wall_with_map(wall: str, zones: Sequence[SurfaceZone], size: tuple[floa
 
 
 def _own_wall(wall: str, zones: Sequence[SurfaceZone], size: tuple[float, float], settings: DesignSettings | None,
-              is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool]) -> tuple[SurfaceZone, ...]:
+              is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+              library: Sequence[LibraryEntry] = ()) -> tuple[SurfaceZone, ...]:
     """一面牆換成 01 看到的樣子：門窗原地留著，其餘照 01 那一列的初始材質（``wallBase`` 的挑法）整面補滿。"""
-    rebuilt, _origin = _own_wall_with_map(wall, zones, size, settings, is_opening)
+    rebuilt, _origin = _own_wall_with_map(wall, zones, size, settings, is_opening, library)
     return rebuilt
 
 
@@ -480,7 +478,7 @@ def stage_one_snapshot(scheme: Scheme, *, library: Sequence[LibraryEntry] = (), 
         is_opening = _opening_ids(library)
         document["scene"]["surface_zones_by_wall"] = {
             wall: [zone.model_dump(mode="json") for zone in _own_wall(wall, zones, wall_size_m(scene.room_m, wall), settings,
-                                                                      is_opening)]
+                                                                      is_opening, library)]
             for wall, zones in scene.surface_zones_by_wall.items()}
     if scene.plan is not None and scene.plan.corner_materials:
         document["scene"]["plan"] = document["scene"]["plan"] | {"corner_materials": _own_corners(scheme, settings)}
@@ -715,7 +713,7 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
         # 跟搜房型快照、01 的 wallBase 同一支挑法，不另寫一套（sol 審第七、八輪）。
         base_by_wall[wall] = _adopt_wall_base(zones, openings, listed, library, wall_values.get(wall))
         blank_by_wall[wall] = _blank_fill_base(zones, openings, listed, library)
-        rebuilt, origin_map = _own_wall_with_map(wall, zones, wall_size_m(user.scene.room_m, wall), settings, is_opening)
+        rebuilt, origin_map = _own_wall_with_map(wall, zones, wall_size_m(user.scene.room_m, wall), settings, is_opening, library)
         opening_only[wall] = rebuilt
         origin_maps[wall] = origin_map
 

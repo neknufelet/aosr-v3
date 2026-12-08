@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Locator, Page, expect
 from pydantic import TypeAdapter
 
@@ -18,6 +19,7 @@ from aosr.materials.library import LibraryEntry, dump_user_library
 from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
+from tests.engine.test_gui_plan_shape_browser import _set_pair
 
 Doc = dict[str, object]
 CORNER_NAMES = {
@@ -306,3 +308,123 @@ def test_mounted_on_measured_side_wall_with_door_shows_same_and_saves(
         corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
         assert corners["back_left"]["material"] == hard_wall
         _assert_quiet(watched)
+
+
+def _mount(wall: Doc) -> Doc:
+    return {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": wall,
+    }
+
+
+def _corner_priority_setup(tmp_path: Path, *, use_backing: bool, conflict: bool = False) -> tuple[Doc, Doc]:
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    hard_entry = next(entry for entry in library.builtin_entries() if entry.id == "hard_surface_average")
+    brick_entry = next(entry for entry in library.builtin_entries() if entry.id == "brick_painted")
+    assert isinstance(door_entry, FixedEntry) and isinstance(hard_entry, FixedEntry) and isinstance(brick_entry, FixedEntry)
+    door = cast(Doc, library.fixed_surface(door_entry).model_dump(mode="json"))
+    hard_wall = cast(Doc, library.fixed_surface(hard_entry).model_dump(mode="json"))
+    brick_wall = cast(Doc, library.fixed_surface(brick_entry).model_dump(mode="json"))
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {
+        wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+        for wall, value in impedance.items()
+    }
+    room = cast(Doc, scene["room_m"])
+    length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
+    z1_mat = _mount(brick_wall) if use_backing else _mount(hard_wall)
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.0], "material": door},
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": z1_mat},
+        {"area": "rectangle", "id": "z2" if conflict else "auto1", "u_m": [3.0, length], "v_m": [0.0, height],
+         "material": _mount(brick_wall)},
+        {"area": "rectangle", "id": "auto2", "u_m": [2.0, 3.0], "v_m": [2.0, height], "material": _mount(brick_wall)},
+    ]
+    scene["surface_zones_by_wall"] = zones
+    _write(tmp_path, document)
+    z1_cfg = {"mode": "search", "backing_entry": "brick_painted", "backing_wall": hard_wall} if use_backing else {"mode": "search"}
+    y0_cfg: dict[str, object] = {"z1": z1_cfg, "z2": {"mode": "search"}} if conflict else {
+        "z1": z1_cfg, "auto1": {"mode": "fixed"}, "auto2": {"mode": "fixed"}}
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps({
+        "schema_version": "aosr.zone_design.v1", "scheme_id": ROOM, "zones": {"y0": y0_cfg}, "picked_corners": [],
+    }, ensure_ascii=False), encoding="utf-8")
+    return document, hard_wall
+
+
+def _is_back_cut_preview(response: object) -> bool:
+    from playwright.sync_api import Response
+
+    if not isinstance(response, Response) or not response.url.endswith("/api/plan") or response.request.method != "POST":
+        return False
+    body = response.request.post_data_json
+    if not isinstance(body, dict):
+        return False
+    plan = cast(dict[str, object], cast(dict[str, object], body.get("scene") or {}).get("plan") or {})
+    back_left = cast(dict[str, object], plan.get("back_left") or {})
+    return back_left.get("along_end_m") == 1.0 and back_left.get("along_side_m") == 1.0
+
+
+@pytest.mark.parametrize("use_backing", [False, True], ids=["mounted-on-wall", "backing-wall"])
+def test_search_zone_non_auto_matches_preview_save_and_01_corner_label(
+    tmp_path: Path, browser: Browser, use_backing: bool,
+) -> None:
+    """殘留阻擋（瀏覽器）：有門、z1（mode=search）為一般硬牆、autoN 為油漆磚牆（含貼層／換底材），
+    01 斜牆顯示「一般硬牆面 同側牆」，切角預覽與存檔皆寫入一般硬牆。"""
+    _, hard_wall = _corner_priority_setup(tmp_path, use_backing=use_backing)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(_row(page, "back_left")).to_contain_text(HARD_SURFACE_LABEL)
+        expect(_row(page, "back_left")).to_contain_text("同側牆")
+        expect(_row(page, "back_left")).not_to_contain_text("油漆")
+
+        show_setup_tab(page, "room")
+        _set_pair(page, "back-end", "1.0", "1.0")
+        with page.expect_response(_is_back_cut_preview) as preview:
+            _set_pair(page, "back-side", "1.0", "1.0")
+        assert preview.value.status == 200, preview.value.text()
+        assert preview.value.json()["corner_materials"]["back_left"]["material"] == hard_wall
+        _save(page)
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
+        assert corners["back_left"]["material"] == hard_wall
+        _assert_quiet(watched)
+
+
+def test_conflicting_tier_shows_need_pick_on_unpicked_corner_and_refuses_until_picked(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """同層底材衝突時，01 未挑斜牆應顯示「請選一個」（不能顯示同側牆），且切角預覽回 422；挑好後預覽與存檔通過。"""
+    _corner_priority_setup(tmp_path, use_backing=False, conflict=True)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(_row(page, "back_left")).to_contain_text("請選一個")
+        expect(_row(page, "back_left")).not_to_contain_text("同側牆")
+
+        show_setup_tab(page, "room")
+        _set_pair(page, "back-end", "1.0", "1.0")
+        with page.expect_response(_is_back_cut_preview) as refused:
+            _set_pair(page, "back-side", "1.0", "1.0")
+        assert refused.value.status == 422
+
+        _row(page, "back_left").click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text=HARD_SURFACE_LABEL).click()
+        expect(_row(page, "back_left")).to_contain_text(HARD_SURFACE_LABEL)
+        expect(_row(page, "back_left")).not_to_contain_text("請選一個")
+        _save(page)
+        assert watched.page_errors == []
+        assert watched.failed_responses and all(item == "422 /api/plan" for item in watched.failed_responses)
+        assert all("422" in text for text in watched.console_errors)

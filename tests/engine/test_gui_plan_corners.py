@@ -752,3 +752,119 @@ def test_fallback_rejects_inconsistent_or_non_surface_itself_unwrapped_wall() ->
             {"area": "rectangle", "id": "auto1", "u_m": [0.0, 6.0], "v_m": [0.0, 3.2], "material": _mounted_wall(bad_mat)},
         ]
         assert "corner_materials" not in _plan(fill_corner_materials(non_wall)), bad_id
+
+
+def _search_zone_priority_doc(scheme_id: str, *, use_backing: bool) -> tuple[Doc, Doc, Doc, Doc]:
+    """回傳 (document, zone_design, expected_corner, expected_wall_mat)：門＋z1（mode=search，一般硬牆）＋兩個油漆磚牆 autoN。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from aosr.materials.library import FixedEntry, builtin_entries
+
+    hard_entry = next(e for e in builtin_entries() if isinstance(e, FixedEntry) and e.id == "hard_surface_average")
+    brick_entry = next(e for e in builtin_entries() if isinstance(e, FixedEntry) and e.id == "brick_painted")
+    hard_wall = hard_entry.surface_material().model_dump(mode="json")
+    brick_wall = brick_entry.surface_material().model_dump(mode="json")
+    wall_scat: Doc = {"value": 0.22, "source": "考卷優先序原牆散射"}
+
+    doc = _partitioned_side_with_door(scheme_id, _mounted_wall(brick_wall))
+    room = cast(dict[str, float], cast(Doc, doc["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    z1_mat = _mounted_wall(brick_wall) if use_backing else _mounted_wall(hard_wall)
+    cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": z1_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [3.0, length], "v_m": [0.0, height], "material": _mounted_wall(brick_wall)},
+        {"area": "rectangle", "id": "auto2", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": _mounted_wall(brick_wall)},
+    ]
+    z1_design = ({
+        "mode": "search", "backing_entry": brick_entry.id, "backing_wall": hard_wall, "backing_scattering": wall_scat,
+    } if use_backing else {"mode": "search", "mounted_wall_scattering": wall_scat})
+    design = DesignSettings(
+        scheme_id=scheme_id,
+        zones={"y0": {
+            "z1": ZoneDesign.model_validate(z1_design),
+            "auto1": ZoneDesign(mode="fixed"),
+            "auto2": ZoneDesign(mode="fixed"),
+        }},
+    )
+    return doc, design.model_dump(mode="json"), {"material": hard_wall, "scattering": wall_scat}, hard_wall
+
+
+@pytest.mark.parametrize("use_backing", [False, True], ids=["mounted-on-wall", "backing-wall"])
+def test_search_zone_non_auto_beats_auto_fills_on_preview_save_and_room_search(
+    tmp_path: Path, use_backing: bool,
+) -> None:
+    """殘留阻擋：有門、z1（mode=search）為一般硬牆、兩個 autoN 為油漆磚牆時，
+    預覽、存檔與搜房型快照的斜牆及側牆補滿全用一般硬牆。"""
+    import threading
+    from starlette.testclient import TestClient
+
+    from aosr.config.paths import config_path
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.search_jobs import SearchJobs
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    scheme_id = f"priority-{'backing' if use_backing else 'mounted'}"
+    doc, design_doc, expected_corner, expected_wall = _search_zone_priority_doc(scheme_id, use_backing=use_backing)
+    payload = {**doc, "zone_design": {"settings": design_doc, "version": None}}
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    preview = client.post("/api/plan", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["corner_materials"]["back_left"] == expected_corner
+
+    saved = client.put(f"/api/schemes/{scheme_id}", json=payload, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, _plan(stored.get("scheme", stored))["corner_materials"])["back_left"] == expected_corner
+
+    jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    view = jobs.room_search(scheme_id, {"room_range": {"Lx": {"low": 6.5, "high": 7.5}}})
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert snapshot["scene"]["plan"]["corner_materials"]["back_left"] == expected_corner
+    y0_fills = [z for z in snapshot["scene"]["surface_zones_by_wall"]["y0"] if str(z.get("id", "")).startswith("auto")]
+    assert y0_fills and all(z["material"] == expected_wall for z in y0_fills)
+
+
+@pytest.mark.parametrize("conflict_kind", ["search", "plain_fills", "mounted_fills"])
+def test_conflicting_zones_within_same_tier_refuse_preview_and_save(
+    tmp_path: Path, conflict_kind: str,
+) -> None:
+    """同一優先層內兩區底材衝突（兩個 search 區不同、兩個一般 auto 不同、或兩個貼層 auto 不同）時，
+    fill_corner_materials 不填，/api/plan 與 PUT 都回 422。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+
+    scheme_id = f"conflict-{conflict_kind}"
+    doc = _partitioned_side_with_door(scheme_id, BASE)
+    room = cast(dict[str, float], cast(Doc, doc["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    zones_dict: dict[str, ZoneDesign] = {}
+    y0_zones: list[Doc]
+    if conflict_kind == "search":
+        y0_zones = [
+            {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+            {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": BASE},
+            {"area": "rectangle", "id": "z2", "u_m": [3.0, length], "v_m": [0.0, height], "material": BASE_B},
+            {"area": "rectangle", "id": "auto1", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": BASE},
+        ]
+        zones_dict = {"z1": ZoneDesign(mode="search"), "z2": ZoneDesign(mode="search")}
+    else:
+        mat_a = _mounted_wall(BASE) if conflict_kind == "mounted_fills" else BASE
+        mat_b = _mounted_wall(BASE_B) if conflict_kind == "mounted_fills" else BASE_B
+        y0_zones = [
+            {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+            {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": mat_a},
+            {"area": "rectangle", "id": "auto2", "u_m": [3.0, length], "v_m": [0.0, height], "material": mat_b},
+            {"area": "rectangle", "id": "auto3", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": mat_a},
+        ]
+    cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])["y0"] = y0_zones
+    design = DesignSettings(scheme_id=scheme_id, zones={"y0": zones_dict} if zones_dict else {})
+    assert "corner_materials" not in _plan(fill_corner_materials(doc, settings=design))
+
+    payload = {**doc, "zone_design": {"settings": design.model_dump(mode="json"), "version": None}}
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    assert client.post("/api/plan", json=payload).status_code == 422
+    assert client.put(f"/api/schemes/{scheme_id}", json=payload, headers={"If-None-Match": "*"}).status_code == 422

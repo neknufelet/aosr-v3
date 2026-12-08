@@ -17,10 +17,9 @@ from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering, ScatteringBand
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, WallScattering, WholeWallZone, wall_scattering
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WallScattering, WholeWallZone, wall_scattering
 from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scene, Scheme
-from aosr.reporting.stage_one_walls import _base
 
 
 def opening_matcher(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
@@ -71,29 +70,93 @@ def is_wall_base_zone(
 
 
 def _fallback_wall_base(
-    side: str,
-    zone: RectangleZone,
+    material: SurfaceMaterial,
     setting: ZoneDesign | None,
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    *,
+    side: str | None = None,
 ) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
     """退回拆 03 貼層／換底材背後的原牆（與 initial_materials.js wallBase／room_search._under 一致）；門窗與非側牆本身材料不收。"""
     if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
-        material: SurfaceMaterial = setting.backing_wall
+        base: SurfaceMaterial = setting.backing_wall
         scattering: MaterialScattering | None = setting.backing_scattering
-    elif isinstance(zone.material, MountedOnWall):
-        material = zone.material.wall
+    elif isinstance(material, MountedOnWall):
+        base = material.wall
         scattering = setting.mounted_wall_scattering if setting is not None else None
     else:
         return None
-    if is_opening(material, None):
+    if is_opening(base, None):
         return None
-    entry = registered_entry(material, library)
+    entry = registered_entry(base, library)
     if entry is not None:
         info = placement(entry)
-        if info.group != "surface_itself" or side not in info.surfaces:
+        if info.group != "surface_itself" or (side is not None and side not in info.surfaces):
             return None
-    return material, scattering
+    return base, scattering
+
+
+def wall_base_candidates(
+    zones: Sequence[SurfaceZone],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    *,
+    side: str | None = None,
+) -> list[tuple[SurfaceMaterial, MaterialScattering | None]]:
+    """依三層優先序挑出一面牆的 01 底材候選：1) keep_original／search（未單獨取代），2) 一般底材優先 autoN，3) 回退拆層優先 autoN。"""
+    eligible: list[tuple[SurfaceZone, ZoneDesign | None]] = []
+    for zone in zones:
+        key = zone.id if isinstance(zone, RectangleZone) else "whole_wall"
+        setting = listed.get(key)
+        if is_opening(zone.material, setting):
+            continue
+        if (
+            setting is not None
+            and setting.replaced_entry is not None
+            and not (setting.backing_entry is not None and setting.backing_wall is not None)
+        ):
+            continue
+        eligible.append((zone, setting))
+
+    tier1: list[tuple[SurfaceMaterial, MaterialScattering | None]] = []
+    for zone, setting in eligible:
+        if setting is None or setting.mode not in ("keep_original", "search") or setting.replaced_entry is not None:
+            continue
+        if is_wall_base_zone(zone.material, setting, library=library, is_opening=is_opening):
+            tier1.append((zone.material, zone.scattering))
+        elif (unwrapped := _fallback_wall_base(zone.material, setting, library, is_opening, side=side)) is not None:
+            tier1.append(unwrapped)
+    if tier1:
+        return tier1
+
+    tier2 = [
+        zone for zone, setting in eligible
+        if is_wall_base_zone(zone.material, setting, library=library, is_opening=is_opening)
+    ]
+    if tier2:
+        fills = [zone for zone in tier2 if isinstance(zone, RectangleZone) and is_fill_id(zone.id)] or tier2
+        return [(zone.material, zone.scattering) for zone in fills]
+
+    tier3: list[tuple[SurfaceZone, tuple[SurfaceMaterial, MaterialScattering | None]]] = []
+    for zone, setting in eligible:
+        if (unwrapped := _fallback_wall_base(zone.material, setting, library, is_opening, side=side)) is not None:
+            tier3.append((zone, unwrapped))
+    if not tier3:
+        return []
+    chosen = [item for zone, item in tier3 if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
+    return chosen or [item for _zone, item in tier3]
+
+
+def _consistent_corner(
+    items: Sequence[tuple[SurfaceMaterial, MaterialScattering | None]],
+) -> PlanCornerMaterial | None:
+    if not items:
+        return None
+    first = items[0]
+    if any(item != first for item in items[1:]):
+        return None
+    return PlanCornerMaterial(material=first[0], scattering=first[1])
 
 
 def _side_base_material(
@@ -103,34 +166,13 @@ def _side_base_material(
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
 ) -> PlanCornerMaterial | None:
-    """從側牆矩形分區取 01 一般底材：排掉門窗與 03 板材／貼層後優先取一般補滿區；
-    找不到時對非門窗區退回拆 03 貼層／換底材背後的原牆（與 01 同側牆一致），找不到或驗不起來就回 None。"""
+    """從側牆矩形分區依三層優先序取 01 底材；同優先層內衝突或驗不起來就回 None。"""
     rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
     if not rectangles:
         return None
     try:
         parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-        base_zones = [
-            zone for zone in parsed
-            if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
-        ]
-        if base_zones:
-            fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
-            material, scattering = _base(side, fills)
-            return PlanCornerMaterial(material=material, scattering=scattering)
-        fallback = [
-            (zone, unwrapped)
-            for zone in parsed
-            if not is_opening(zone.material, listed.get(zone.id))
-            if (unwrapped := _fallback_wall_base(side, zone, listed.get(zone.id), library, is_opening)) is not None
-        ]
-        if not fallback:
-            return None
-        chosen = [item for zone, item in fallback if is_fill_id(zone.id)] or [item for _zone, item in fallback]
-        first = chosen[0]
-        if any(item != first for item in chosen[1:]):
-            return None
-        return PlanCornerMaterial(material=first[0], scattering=first[1])
+        return _consistent_corner(wall_base_candidates(parsed, listed, library, is_opening, side=side))
     except ValueError:
         return None
 
