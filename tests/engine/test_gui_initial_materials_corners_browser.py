@@ -248,3 +248,61 @@ def test_rectangular_scheme_without_design_saves_without_creating_picked_corners
             saved_design = cast(Doc, json.loads(design_path.read_text(encoding="utf-8")))
             assert "picked_corners" not in saved_design
         _assert_quiet(watched)
+
+
+def test_mounted_on_measured_side_wall_with_door_shows_same_and_saves(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """阻擋 1（瀏覽器）：側牆有實心木門、其餘全貼在實測原牆（一般硬牆面）且已切斜角，01 顯示「同側牆」且存檔成功不回 422。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    hard_entry = next(entry for entry in library.builtin_entries() if entry.id == "hard_surface_average")
+    assert isinstance(door_entry, FixedEntry) and isinstance(hard_entry, FixedEntry)
+    door = cast(Doc, library.fixed_surface(door_entry).model_dump(mode="json"))
+    hard_wall = cast(Doc, library.fixed_surface(hard_entry).model_dump(mode="json"))
+    mounted: Doc = {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": hard_wall,
+    }
+
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {
+        wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+        for wall, value in impedance.items()
+    }
+    room = cast(Doc, scene["room_m"])
+    length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
+    zones["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [0.0, 1.0], "v_m": [0.0, 2.0], "material": door},
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, length], "v_m": [0.0, height], "material": mounted},
+        {"area": "rectangle", "id": "auto2", "u_m": [0.0, 1.0], "v_m": [2.0, height], "material": mounted},
+    ]
+    scene["surface_zones_by_wall"] = zones
+    _write(tmp_path, document)
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(_row(page, "back_left")).to_contain_text(HARD_SURFACE_LABEL)
+        expect(_row(page, "back_left")).to_contain_text("同側牆")
+        show_setup_tab(page, "room")
+        for key in ("back-end", "back-side"):
+            page.locator(f"#plan-{key}-min").fill("1.0")
+            page.locator(f"#plan-{key}-max").fill("1.0")
+        page.wait_for_function("!inputBusy")
+        with page.expect_response(lambda r: r.url.endswith("/api/plan") and r.request.method == "POST") as preview:
+            page.locator("#plan-back-side-max").blur()
+        assert preview.value.status == 200, preview.value.text()
+        _save(page)
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
+        assert corners["back_left"]["material"] == hard_wall
+        _assert_quiet(watched)

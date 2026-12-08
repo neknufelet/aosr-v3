@@ -215,7 +215,8 @@ def test_corner_filling_never_reads_a_design_file_named_by_the_request_body(
 
 
 def test_mounted_or_panel_auto1_is_never_used_as_corner_base_material() -> None:
-    """考卷 C（1a／1c）：底牆格叫 left／right、唯一 auto1 是 03 貼層或板材區 → 斜牆不取貼層／板材；找不到一般底材就不寫。"""
+    """考卷 C（1a／1c）：底牆格叫 left／right、唯一 auto1 是 03 貼層或板材區 → 斜牆不取貼層／板材；
+    整面只有門與貼層則拆出原牆、不回貼層本身；只有門與無原牆板材時什麼都不寫。"""
     from aosr.materials.library import FixedEntry, builtin_entries
 
     mounted_layer: Doc = {
@@ -249,7 +250,7 @@ def test_mounted_or_panel_auto1_is_never_used_as_corner_base_material() -> None:
     res_b = fill_corner_materials(doc_b)
     assert cast(Doc, cast(Doc, _plan(res_b)["corner_materials"])["back_left"])["material"] == BASE
 
-    # (c) 整面只有門與 03 貼層區 auto1（沒有任何一般底材）→ 什麼都不寫，交給驗證報。
+    # (c) 整面只有門與 03 貼層區 auto1（沒有未貼的底材）→ 拆出貼層背後的原牆 BASE（絕不寫貼層本身）。
     door_entry = next(e for e in builtin_entries() if e.id == "door_wood_solid")
     assert isinstance(door_entry, FixedEntry)
     door_mat = door_entry.surface_material().model_dump(mode="json")
@@ -259,7 +260,18 @@ def test_mounted_or_panel_auto1_is_never_used_as_corner_base_material() -> None:
         {"area": "rectangle", "id": "auto1", "u_m": [1.0, 6.0], "v_m": [0.0, 3.2], "material": mounted_layer},
     ]
     res_c = fill_corner_materials(doc_c)
-    assert "corner_materials" not in _plan(res_c)
+    back_left_c = cast(Doc, cast(Doc, _plan(res_c)["corner_materials"])["back_left"])["material"]
+    assert back_left_c == BASE
+    assert cast(Doc, back_left_c)["kind"] != "mounted_on_wall"
+
+    # (d) 整面只有門與無原牆的 03 板材區（glass_wool_48k_50mm、無 backing_wall）→ 什麼都不寫。
+    doc_d = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_d["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [0.0, 1.0], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, 6.0], "v_m": [0.0, 3.2], "material": panel_mat},
+    ]
+    res_d = fill_corner_materials(doc_d)
+    assert "corner_materials" not in _plan(res_d)
 
 
 def test_api_plan_and_put_ignore_03_replaced_auto1_and_use_general_base(tmp_path: Path) -> None:
@@ -604,3 +616,139 @@ def test_put_legacy_scheme_with_back_left_writes_picked_corners_without_autofill
     assert json.loads(design_path.read_text(encoding="utf-8"))["picked_corners"] == ["back_left"]
     loaded = read_design(tmp_path, scheme_id)
     assert loaded is not None and loaded.picked_corners == ("back_left",)
+
+
+def _mounted_wall(wall_material: Doc) -> Doc:
+    return {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": wall_material,
+    }
+
+
+def _door_material() -> Doc:
+    from aosr.materials.library import FixedEntry, builtin_entries
+
+    door_entry = next(e for e in builtin_entries() if e.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    return door_entry.surface_material().model_dump(mode="json")
+
+
+def _partitioned_side_with_door(scheme_id: str, fill_material: Doc) -> Doc:
+    document = _api_partitioned_cut_document(scheme_id, fill_material)
+    y0 = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])["y0"]
+    y0[0]["material"] = _door_material()
+    return document
+
+
+def test_mounted_on_measured_wall_with_door_unwraps_for_preview_and_save(tmp_path: Path) -> None:
+    """阻擋 1：側牆有實心木門、其餘矩形分區全貼在實測原牆（含 mounted_wall_scattering）或一般固定底材時，
+    fill_corner_materials、/api/plan 預覽與 PUT 存檔都拆出原牆與散射（不再回 422），與 01「同側牆」一致。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    wall_scat: Doc = {"value": 0.25, "source": "考卷實測原牆散射"}
+
+    # (a) 全貼在實測原牆上，並帶 mounted_wall_scattering
+    measured_id = "mounted-measured-door"
+    measured_doc = _partitioned_side_with_door(measured_id, _mounted_wall(_measured_table()))
+    design = DesignSettings(
+        scheme_id=measured_id,
+        zones={"y0": {
+            zone_id: ZoneDesign.model_validate({"mode": "search", "mounted_wall_scattering": wall_scat})
+            for zone_id in ("auto1", "auto2", "auto3")
+        }},
+    )
+    filled = fill_corner_materials(measured_doc, settings=design)
+    expected_corner: Doc = {"material": _measured_table(), "scattering": wall_scat}
+    assert cast(Doc, _plan(filled)["corner_materials"])["back_left"] == expected_corner
+
+    payload = {**measured_doc, "zone_design": {"settings": design.model_dump(mode="json"), "version": None}}
+    preview = client.post("/api/plan", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["corner_materials"]["back_left"] == expected_corner
+
+    saved = client.put(f"/api/schemes/{measured_id}", json=payload, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{measured_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, _plan(stored.get("scheme", stored))["corner_materials"])["back_left"] == expected_corner
+
+    # (b) 實心木門 + MountedOnWall(wall=BASE) 預覽與存檔同樣拆出 BASE
+    base_id = "mounted-base-door"
+    base_doc = _partitioned_side_with_door(base_id, _mounted_wall(BASE))
+    assert client.post("/api/plan", json=base_doc).status_code == 200
+    saved_base = client.put(f"/api/schemes/{base_id}", json=base_doc, headers={"If-None-Match": "*"})
+    assert saved_base.status_code in (200, 201), saved_base.text
+    stored_base = json.loads((tmp_path / "schemes" / f"{base_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, cast(Doc, _plan(stored_base.get("scheme", stored_base))["corner_materials"])["back_left"])["material"] == BASE
+
+
+def test_backing_entry_and_backing_wall_fallback_for_preview_and_save(tmp_path: Path) -> None:
+    """阻擋 1：側牆有門、其餘矩形分區全都用 backing_entry＋backing_wall 換底材（帶 backing_scattering）時，
+    fill_corner_materials、/api/plan 預覽與 PUT 存檔都拆出換之前的原牆與散射，不再回 422。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from aosr.materials.library import FixedEntry, builtin_entries
+
+    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
+    brick = next(e for e in builtin_entries() if isinstance(e, FixedEntry) and e.id == "brick_painted")
+    backing_scat: Doc = {"value": 0.35, "source": "考卷換底前散射"}
+
+    scheme_id = "backing-wall-door"
+    doc = _partitioned_side_with_door(scheme_id, _mounted_wall(brick.surface_material().model_dump(mode="json")))
+    design = DesignSettings(
+        scheme_id=scheme_id,
+        zones={"y0": {
+            zone_id: ZoneDesign.model_validate({
+                "mode": "search",
+                "backing_entry": brick.id,
+                "backing_wall": _measured_table(),
+                "backing_scattering": backing_scat,
+            })
+            for zone_id in ("auto1", "auto2", "auto3")
+        }},
+    )
+    expected: Doc = {"material": _measured_table(), "scattering": backing_scat}
+    filled = fill_corner_materials(doc, settings=design)
+    assert cast(Doc, _plan(filled)["corner_materials"])["back_left"] == expected
+
+    payload = {**doc, "zone_design": {"settings": design.model_dump(mode="json"), "version": None}}
+    preview = client.post("/api/plan", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["corner_materials"]["back_left"] == expected
+
+    saved = client.put(f"/api/schemes/{scheme_id}", json=payload, headers={"If-None-Match": "*"})
+    assert saved.status_code in (200, 201), saved.text
+    stored = json.loads((tmp_path / "schemes" / f"{scheme_id}.json").read_text(encoding="utf-8"))
+    assert cast(Doc, _plan(stored.get("scheme", stored))["corner_materials"])["back_left"] == expected
+
+
+def test_fallback_rejects_inconsistent_or_non_surface_itself_unwrapped_wall() -> None:
+    """回退拆層的兩道護欄：多個補滿區背後原牆或散射不一致時不填；貼在吊頂／門窗（非 surface_itself）上不誤當牆底材。"""
+    from aosr.materials.library import FixedEntry, builtin_entries
+
+    # (a) 兩塊 autoN 拆出來的原牆不同 → 不補 corner_materials
+    inconsistent = _document()
+    cast(dict[str, list[Doc]], cast(Doc, inconsistent["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [1.0, 2.0], "v_m": [0.0, 2.1], "material": _door_material()},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 1.0], "v_m": [0.0, 3.2], "material": _mounted_wall(BASE)},
+        {"area": "rectangle", "id": "auto2", "u_m": [2.0, 6.0], "v_m": [0.0, 3.2], "material": _mounted_wall(BASE_B)},
+    ]
+    assert "corner_materials" not in _plan(fill_corner_materials(inconsistent))
+
+    # (b) MountedOnWall 的背後是吊頂（ceiling_build 或只限天花的表面）或門窗 → 不當牆面底材
+    for bad_id in ("perforated_gypsum_8_18r_backed_gw30_ceiling", "plasterboard_ceiling", "door_wood_solid"):
+        bad_entry = next(e for e in builtin_entries() if isinstance(e, FixedEntry) and e.id == bad_id)
+        bad_mat = bad_entry.surface_material().model_dump(mode="json")
+        non_wall = _document()
+        cast(dict[str, list[Doc]], cast(Doc, non_wall["scene"])["surface_zones_by_wall"])["y0"] = [
+            {"area": "rectangle", "id": "door", "u_m": [1.0, 2.0], "v_m": [0.0, 2.1], "material": _door_material()},
+            {"area": "rectangle", "id": "auto1", "u_m": [0.0, 6.0], "v_m": [0.0, 3.2], "material": _mounted_wall(bad_mat)},
+        ]
+        assert "corner_materials" not in _plan(fill_corner_materials(non_wall)), bad_id

@@ -70,6 +70,32 @@ def is_wall_base_zone(
     return all(entry is None or placement(entry).group == "surface_itself" for entry in matched)
 
 
+def _fallback_wall_base(
+    side: str,
+    zone: RectangleZone,
+    setting: ZoneDesign | None,
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
+    """退回拆 03 貼層／換底材背後的原牆（與 initial_materials.js wallBase／room_search._under 一致）；門窗與非側牆本身材料不收。"""
+    if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
+        material: SurfaceMaterial = setting.backing_wall
+        scattering: MaterialScattering | None = setting.backing_scattering
+    elif isinstance(zone.material, MountedOnWall):
+        material = zone.material.wall
+        scattering = setting.mounted_wall_scattering if setting is not None else None
+    else:
+        return None
+    if is_opening(material, None):
+        return None
+    entry = registered_entry(material, library)
+    if entry is not None:
+        info = placement(entry)
+        if info.group != "surface_itself" or side not in info.surfaces:
+            return None
+    return material, scattering
+
+
 def _side_base_material(
     side: str,
     cells: list[object],
@@ -77,7 +103,8 @@ def _side_base_material(
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
 ) -> PlanCornerMaterial | None:
-    """從側牆矩形分區取 01 一般底材：排掉門窗與 03 板材／貼層後優先取一般補滿區，找不到或驗不起來就回 None。"""
+    """從側牆矩形分區取 01 一般底材：排掉門窗與 03 板材／貼層後優先取一般補滿區；
+    找不到時對非門窗區退回拆 03 貼層／換底材背後的原牆（與 01 同側牆一致），找不到或驗不起來就回 None。"""
     rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
     if not rectangles:
         return None
@@ -87,9 +114,23 @@ def _side_base_material(
             zone for zone in parsed
             if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
         ]
-        fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
-        material, scattering = _base(side, fills)
-        return PlanCornerMaterial(material=material, scattering=scattering)
+        if base_zones:
+            fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
+            material, scattering = _base(side, fills)
+            return PlanCornerMaterial(material=material, scattering=scattering)
+        fallback = [
+            (zone, unwrapped)
+            for zone in parsed
+            if not is_opening(zone.material, listed.get(zone.id))
+            if (unwrapped := _fallback_wall_base(side, zone, listed.get(zone.id), library, is_opening)) is not None
+        ]
+        if not fallback:
+            return None
+        chosen = [item for zone, item in fallback if is_fill_id(zone.id)] or [item for _zone, item in fallback]
+        first = chosen[0]
+        if any(item != first for item in chosen[1:]):
+            return None
+        return PlanCornerMaterial(material=first[0], scattering=first[1])
     except ValueError:
         return None
 
