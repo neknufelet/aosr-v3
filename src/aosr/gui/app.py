@@ -695,6 +695,8 @@ class GuiHandlers:
             built = time.perf_counter()
             data = view.model_dump(mode="json")
             data["plan"] = plan_for(result.scheme, self.directivity)
+            if result.scheme.speaker_setup is not None:
+                data["speaker_setup"] = result.scheme.speaker_setup.model_dump(mode="json")
             data["summary"] = (await run_in_threadpool(build_summary, result, view, load_quality_targets(targets))).model_dump()
             data.update(capability_lists(self.capabilities), **run_fields)
             data["fingerprint_text"] = short_fingerprint(result.physics_identity)

@@ -163,14 +163,17 @@ function drawRoom3d() {
   stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
   stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
   // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮。
+  const laid = window.room3dScheme?.() ? window.searchShownPlan?.() : planShown;
+  const outline = laid?.outline?.length ? laid.outline : null;
   const faces = {x0: [[0, 0, 0], [0, Ly, 0], [0, Ly, Lz], [0, 0, Lz]], xL: [[Lx, 0, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [Lx, 0, Lz]],
     y0: [[0, 0, 0], [Lx, 0, 0], [Lx, 0, Lz], [0, 0, Lz]], yL: [[0, Ly, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [0, Ly, Lz]],
-    floor: [[0, 0, 0], [Lx, 0, 0], [Lx, Ly, 0], [0, Ly, 0]], ceiling: [[0, 0, Lz], [Lx, 0, Lz], [Lx, Ly, Lz], [0, Ly, Lz]]};
+    floor: outline ? outline.map(([x, y]) => [x, y, 0]) : [[0, 0, 0], [Lx, 0, 0], [Lx, Ly, 0], [0, Ly, 0]],
+    ceiling: outline ? outline.map(([x, y]) => [x, y, Lz]) : [[0, 0, Lz], [Lx, 0, Lz], [Lx, Ly, Lz], [0, Ly, Lz]]};
   shown = {faces: Object.entries(faces).map(([wall, corners]) => ({wall, outline: corners.map(at),
-    depth: corners.reduce((sum, corner) => sum + depth(corner), 0) / 4}))};
+    depth: corners.reduce((sum, corner) => sum + depth(corner), 0) / corners.length}))};
   if (pickedFace && faces[pickedFace]) {
     const ring = faces[pickedFace];
-    stroke(ring.map((corner, index) => [corner, ring[(index + 1) % 4]]), css("--ink", "#e4e5e7"), 1.5);
+    stroke(ring.map((corner, index) => [corner, ring[(index + 1) % ring.length]]), css("--ink", "#e4e5e7"), 1.5);
   }
   // 牆名寫在每一面的中間，被擋在後面的那兩面才寫（看得到裡面的那幾面）。
   g.font = "12px " + css("--sans", "sans-serif"); g.fillStyle = soft; g.textAlign = "center";
@@ -205,7 +208,6 @@ function drawRoom3d() {
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
   // 其他家具（天雲上面畫過了）：照平面圖排好的那一份（搜出來那一間就是那一間排的，老闆 12-05）；
   // 圖還沒排好（填到一半、那一間的圖還在路上）就先不畫，不自己換算位置。
-  const laid = window.room3dScheme?.() ? window.searchShownPlan?.() : planShown;
   const pieces = (laid?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
   for (const item of pieces) {
     const spec = (drawn.furniture || []).find(entry => entry.furniture_id === item.id);
