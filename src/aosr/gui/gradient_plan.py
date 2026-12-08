@@ -252,7 +252,8 @@ def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family:
 
 
 def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float],
-             named: Mapping[tuple[str, str], str], areas: Mapping[str, Mapping[str, float]]) -> dict[tuple[str, str], tuple[str, ...]]:
+             named: Mapping[tuple[str, str], str],
+             areas: Mapping[str, Mapping[str, float | None]]) -> dict[tuple[str, str], tuple[str, ...]]:
     found = {}
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():

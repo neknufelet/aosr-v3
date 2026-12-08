@@ -32,7 +32,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CORNERS
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
 from aosr.gui.room_words import FOUR_WALLS
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
@@ -262,10 +262,11 @@ def scheme_walls(*schemes: Scheme) -> list[str]:
     """這幾份方案裡哪幾面有「鋼板直接貼在棉上」的構造：看那一面每一區的材料（整面一區、矩形分區都是區；貼在原牆上的
     與原牆本身由 :func:`reference_only` 自己看）。只寫牆名、一面一次，面序同結果頁開頭那一句（room_words.treated_words）；
     好幾份取聯集，牆名照第一份。六面只給固定阻抗的方案沒有構造，一面都不算。"""
-    # 整塊在房間殼外的區（面積 0）不算數：那一截不存在，不會貼到那種構造（逐塊審主線第五步 Astra 5b 5-09）。
-    hit = {wall for scheme in schemes for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
+    # 整塊在房間殼外的區（已確認面積 0）不算數：那一截不存在，不會貼到那種構造（5-09）；算不出時照舊算數。
+    hit = {wall for scheme in schemes for areas in (zone_areas(scheme),)
+           for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
            if any(reference_only(zone.material) for zone in zones
-                  if zone_areas(scheme).get((wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY), 0.0) > 0)}
+                  if zone_has_area(areas, wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY))}
     # 非長方形房間真正切到的斜牆自己給的材料才算（#1445 審查、H7 #1446），沒切的角略過，排在六面後面。
     hit |= {str(corner) for scheme in schemes if (plan := effective_scene_plan(scheme.scene)) is not None
             for corner, item in (plan.corner_materials or {}).items() if reference_only(item.material)}
