@@ -15,13 +15,31 @@ from aosr.gui.zone_result import BaselineRefused, baseline_warning, candidate_un
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import FixedEntry, builtin_entries
 from aosr.reporting.scheme import Scheme
-from tests.engine._zone_result_cases import original_x0
+from tests.engine._zone_result_cases import lab_entry, original_x0
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_zone_result_corner_baseline import _constant, _corner, _planned
 
 OLD, NEW = 2100.0, 480.0
 CANDIDATE = next(entry for entry in builtin_entries() if isinstance(entry, FixedEntry) and entry.id == "glass_wool_24k_50mm")
 LIBRARY = builtin_entries()
+
+
+@pytest.mark.parametrize("field", ["replaced_entry", "picked_entry"])
+@pytest.mark.parametrize("library_state", ["deleted", "changed", "present"])
+def test_a_replaced_entry_that_was_deleted_is_still_reported(field: str, library_state: str) -> None:
+    panel = lab_entry().model_copy(update={"id": "my_panel"})
+    a, b = split_x0(panel.surface_material(), original_x0())
+    scheme = with_x0((a.model_copy(update={"id": "z1"}), b))
+    setting = ZoneDesign.model_validate({"mode": "fixed", field: "my_panel"})
+    settings = DesignSettings(scheme_id=scheme.scheme_id, zones={"x0": {"z1": setting}})
+    library = () if library_state == "deleted" else (panel.model_copy(update={"material": original_x0()})
+                                                     if library_state == "changed" else panel,)
+    reported = tuple(row for row in replaced_unseen(scheme, settings, library) if "前牆 z1「" in row)
+    assert len(reported) == 1, reported
+    assert "my_panel" in reported[0] or panel.label in reported[0]
+    pointed = settings.model_copy(update={"original_scheme_id": "original"})
+    assert replaced_unseen(scheme, pointed, library) == ()
+    assert replaced_unseen(scheme, None, ()) == ()
 
 
 def _side_swapped() -> Scheme:

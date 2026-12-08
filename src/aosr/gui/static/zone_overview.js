@@ -95,6 +95,7 @@ function overviewRoles() {
 // 一區真的在房間殼上的面積（伺服器照推牆、切角裁過）；判決還沒回來或不是這一份草稿的，回 undefined 照框算（第五步 H3）。
 function shellArea(wall, key) {
   const value = zoneLimitsFresh() ? zoneLimits.areas?.[wall]?.[key] : undefined;
+  if (value === null) return NaN; // 殼算不出來：保留未知，不能退回框面積。
   return typeof value === "number" ? value : undefined;
 }
 function faceZones(wall) {
@@ -2840,7 +2841,8 @@ function resultBar(cannotApply) {
   const {faces, roles} = view;
   const all = Object.values(faces).flat();
   const of = shown => all.filter(item => item.shown === shown);
-  const area = items => items.reduce((sum, item) => sum + item.area, 0).toFixed(1);
+  const area = items => items.some(item => !Number.isFinite(item.area)) ? "面積算不出來"
+    : `約 ${items.reduce((sum, item) => sum + item.area, 0).toFixed(1)} 平方公尺`;
   const bar = el("div", "zv-foot"); bar.id = "zone-result";
   const part = (shown, words, items) => {
     const item = el("span", "zv-part"); item.id = `zone-result-${shown}`; item.dataset.count = String(items.length);
@@ -2849,7 +2851,7 @@ function resultBar(cannotApply) {
     const units = shown === "search" && pairing?.state === "paired" && pairing.pairs.length
       ? `：${[`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、")}` : "";
     // 面積寫小字（樣稿）：最佳化材料那一項多了幾對幾區，整條才放得進一行。
-    item.append(el("span", `zv-sw ${shown}`), `${words} `, el("b", null, `${items.length} 區`), units, el("span", "zv-area", `（約 ${area(items)} 平方公尺）`));
+    item.append(el("span", `zv-sw ${shown}`), `${words} `, el("b", null, `${items.length} 區`), units, el("span", "zv-area", `（${area(items)}）`));
     return item;
   };
   bar.append(part("search", ZONE_MODE_WORDS.search, of("search")), el("span", "zv-sep"), part("fixed", "指定材料", of("fixed")), el("span", "zv-sep"));

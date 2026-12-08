@@ -26,6 +26,7 @@ from aosr.gui.measured_view import APPROXIMATE_LINE, build_measured_view
 from aosr.gui.problem_text import rounded_number
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall
 from aosr.materials.library import FixedEntry, OptimizableEntry, builtin_entries
+from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_zone_seams import ZoneSeamTable
 from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
 from aosr.physics.zone_fill import wall_size_m
@@ -42,6 +43,20 @@ from tests.engine.test_scheme_pipeline import shared_control_result
 
 OTHER = ConstantImpedance(impedance_pa_s_m=2000.0)
 CAPABILITIES = load_capabilities(config_path("capabilities.toml"))
+
+
+def test_a_zone_that_only_changes_scattering_is_marked_changed() -> None:
+    plain = with_x0(split_x0(original_x0(), original_x0()))
+    cells = (plain.scene.surface_zones_by_wall or {})["x0"]
+    original = _with_wall(plain, "x0", (cells[0].model_copy(update={
+        "scattering": MaterialScattering(value=0.2, source="考卷自填")}), cells[1]))
+    design = _with_wall(plain, "x0", (cells[0].model_copy(update={
+        "scattering": MaterialScattering(value=0.8, source="考卷自填")}), cells[1]))
+    baseline = derive_baseline(design, _walls(original))
+    row = next(row for row in zone_rows(baseline, None, design) if row.zone == "a" and row.wall == "前牆")
+    assert row.changed
+    assert "兩邊一樣" not in row.baseline_source
+    assert "材料一樣、散射不一樣" in row.baseline_source
 
 
 def _walls(original: Scheme) -> OriginalWalls:

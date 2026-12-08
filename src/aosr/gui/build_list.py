@@ -38,7 +38,8 @@ class BuildPatch(BaseModel):
     v_m: tuple[float, float]
     # 切角房的斜牆（``wall`` 是角名）：地板上兩端的房間座標，u 沿這一段量、v 是高度。六面牆沒有，不寫出來。
     ends_m: tuple[tuple[float, float], tuple[float, float]] | None = Field(default=None, exclude_if=lambda value: value is None)
-    # 非長方形房間（有 plan）：裁切後的 3D 多邊形頂點（房間座標，公尺）；長方形房間沒有，不寫出來（4a 07）。
+    # 非長方形房間（有 plan）：裁切後的 3D 多邊形頂點（房間座標，公尺）；長方形房間沒有，不寫出來（4a 07）；
+    # 裁空或幾何不可用時為空 tuple，前端據此略過而不退回畫假牆。
     polygon_m: tuple[tuple[float, float, float], ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -79,10 +80,10 @@ class _Piece:
     design: SurfaceMaterial
     area_m2: float
     patch: BuildPatch
-    # 區帶它的設計散射：散射不同不併成一行、名字照材料與散射都相同的那一筆（第 3 組 2-16）。斜牆的基準（BaselineCorner）
-    # 沒有帶散射，照它進來時的寫法只比材料（scattering_known 為假、名字照 material_name）。
+    # 區與斜牆都帶設計散射：散射不同不併成一行，名字照材料與散射都相同的那一筆（第 3 組 2-16）。
     scattering: MaterialScattering | None = None
     scattering_known: bool = False
+    area_known: bool = True
 
 
 def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
@@ -121,13 +122,19 @@ def _is_rectangular(plan: RoomPlan, edges: Sequence[PlanEdge]) -> bool:
 
 def _clipped_polygon(scheme: Scheme, wall: str, u_m: tuple[float, float], v_m: tuple[float, float]
                      ) -> tuple[tuple[float, float, float], ...] | None:
-    """非長方形房間一塊區的裁切 3D 多邊形（房間座標）；長方形房回 None（前端照 u_m、v_m 畫）。"""
+    """非長方形房間一塊區的裁切 3D 多邊形（房間座標）；長方形房回 None（前端照 u_m、v_m 畫），裁空或幾何不可用回 ()。"""
+    if u_m[1] <= u_m[0] or v_m[1] <= v_m[0]:
+        return ()
     plan = scheme.scene.plan
     if plan is None:
         return None
     room = scheme.scene.room_m
-    frame = plan.frame(room)
-    edges = plan.plan_walls(room).edges(plan_limits())
+    limits = plan_limits()
+    try:
+        frame = plan.frame(room)
+        edges = plan.plan_walls(room).edges(limits)
+    except ValueError:
+        return ()
     if _is_rectangular(plan, edges):
         return None
     if wall in ("floor", "ceiling"):
@@ -135,21 +142,21 @@ def _clipped_polygon(scheme: Scheme, wall: str, u_m: tuple[float, float], v_m: t
         for axis, bound, keep_above in ((0, u_m[0], True), (0, u_m[1], False), (1, v_m[0], True), (1, v_m[1], False)):
             ring = _clip_2d(ring, axis, bound, keep_above)
             if len(ring) < 3:
-                return None
+                return ()
         z = 0.0 if wall == "floor" else room.Lz
         return tuple((x, y, z) for x, y in ring)
     edge = next((item for item in edges if item.wall not in CORNERS and frame.box_wall(item.wall) == wall), None)
     if edge is None:
-        return None
+        return ()
     start, end = frame.to_room(edge.start), frame.to_room(edge.end)
     axis = 1 if wall in ("x0", "xL") else 0
     span = end[axis] - start[axis]
     if span == 0.0:
-        return None
+        return ()
     low_u, high_u = sorted((start[axis], end[axis]))
     u0, u1 = max(u_m[0], low_u), min(u_m[1], high_u)
     if u1 <= u0:
-        return None
+        return ()
     t0, t1 = (u0 - start[axis]) / span, (u1 - start[axis]) / span
     p = (start[0] + t0 * (end[0] - start[0]), start[1] + t0 * (end[1] - start[1]))
     q = (start[0] + t1 * (end[0] - start[0]), start[1] + t1 * (end[1] - start[1]))
@@ -161,11 +168,13 @@ def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
     zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2,
                          BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m,
                                     polygon_m=_clipped_polygon(baseline.scheme, zone.wall, zone.u_m, zone.v_m)),
-                         zone.design_scattering, scattering_known=True)
-                  for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
+                         zone.design_scattering, scattering_known=True, area_known=zone.area_known)
+                  for zone in baseline.zones if zone.design != zone.baseline and (not zone.area_known or zone.area_m2 > 0.0))
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
-        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m))
-        for corner in baseline.corners if corner.design != corner.baseline and corner.area_m2 > 0.0)
+        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m),
+        corner.design_scattering, scattering_known=True)
+        for corner in baseline.corners if (corner.design != corner.baseline
+            or scattering_numbers(corner.design_scattering) != scattering_numbers(corner.baseline_scattering)) and corner.area_m2 > 0.0)
     return zones + corners
 
 
@@ -210,8 +219,9 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     rows = tuple(BuildRow(
         depth_text="" if (depth := depth_m(pieces[0].design)) is None else _cm(depth),
         method_text=key[0], where_text=_where(pieces, names),
-        area_text=f"{sum(piece.area_m2 for piece in pieces):.1f} m²",
+        area_text=f"{sum(piece.area_m2 for piece in pieces):.1f} m²" if all(piece.area_known for piece in pieces) else "面積算不出來",
         patches=tuple(piece.patch for piece in pieces))
         for key, pieces in sorted(groups.items(), key=order))
     total = sum(piece.area_m2 for piece in changed)
-    return BuildList(lead_text=f"貼 {total:.1f} m² 以後", rows=rows)
+    lead = f"貼 {total:.1f} m² 以後" if all(piece.area_known for piece in changed) else "改過的區面積算不出來"
+    return BuildList(lead_text=lead, rows=rows)

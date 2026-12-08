@@ -153,6 +153,8 @@ function drawRoom() {
   const at = (point) => { const [u, v] = turn(point); return [width / 2 + (u - mu) * scale, height / 2 - (v - mv) * scale]; };
   const parts = [];
   for (const row of first.zones?.build?.rows ?? []) for (const patch of row.patches) {
+    // 空陣列 [] 表示這一區被切角裁空或幾何不可用：不退回外框矩形畫假牆；長方形房不帶 polygon_m（undefined）才照 u_m、v_m 畫。
+    if (patch.polygon_m && !patch.polygon_m.length) continue;
     const [u0, u1] = patch.u_m, [v0, v1] = patch.v_m;
     const points = (patch.polygon_m
       ? patch.polygon_m.map((point) => at(point))
