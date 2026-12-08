@@ -325,7 +325,7 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
         missing = missing_potential_corners(
             scheme, plan_range, front, _fixed_plan(scheme),
             lambda raw, fixed: _plan_ends(raw, fixed)[:2],
-            depth_low=low[depth], library=library, settings=settings,
+            depth_low=low[depth], depth_high=largest[depth], library=library, settings=settings,
         )
         if missing:
             raise RoomSearchRefused(plain_plan_message(

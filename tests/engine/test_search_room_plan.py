@@ -421,3 +421,183 @@ def test_check_room_plan_measured_side_wall_needs_no_pick_for_cuttable_corner(wh
     # 只推側牆、不切任何角：就算沒挑也不擋。
     inset_only_layout = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 0.5}})
     check_room_plan(unpicked, inset_only_layout, stage_one=True)
+
+
+def _zero_cut_conflict_setup(tmp_path: Path, scheme_id: str, *, picked: bool) -> tuple[dict[str, object], dict[str, object]]:
+    import json
+    from typing import cast
+
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from tests.engine.test_gui_plan_corners import (
+        BASE, BASE_B, OWN, Doc, _door_material, _partitioned_side_with_door, _plan,
+    )
+
+    doc = _partitioned_side_with_door(scheme_id, BASE)
+    _plan(doc)["back_left"] = _plan(doc)["back_right"] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    if picked:
+        _plan(doc)["corner_materials"] = {"back_left": {"material": OWN}}
+    room = cast(dict[str, float], cast(Doc, doc["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "z2", "u_m": [3.0, length], "v_m": [0.0, height], "material": BASE_B},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": BASE},
+    ]
+    design = DesignSettings(
+        scheme_id=scheme_id,
+        zones={"y0": {"z1": ZoneDesign(mode="search"), "z2": ZoneDesign(mode="search")}},
+        picked_corners=("back_left",) if picked else (),
+    )
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "designs" / f"{scheme_id}.json").write_text(design.model_dump_json(), encoding="utf-8")
+    return doc, design.model_dump(mode="json")
+
+
+def test_zero_plan_search_with_corner_range_refuses_when_side_wall_conflicts_unless_picked(tmp_path: Path) -> None:
+    """阻擋 2：側牆兩個 search 區底材衝突、目前切角全零但 room_range.plan 兩腿 0–1 m 會切斜角：
+    沒挑該角時 room_search_request／SearchJobs.room_search 應拒絕；挑定該角時可正常建工作。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    body: dict[str, object] = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 1.0},
+        "back_corner_side_m": {"low": 0.0, "high": 1.0},
+    }}}
+    unpicked_id = "zero-conflict-unpicked"
+    doc_u, design_u = _zero_cut_conflict_setup(tmp_path, unpicked_id, picked=False)
+    scheme_u = Scheme.model_validate(doc_u)
+    settings_u = DesignSettings.model_validate(design_u)
+    with pytest.raises(RoomSearchRefused, match="後左角斜牆"):
+        room_search_request(scheme_u, body, today=datetime.date(2026, 12, 8),
+                            library=builtin_entries(), settings=settings_u)
+    jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        jobs.room_search(unpicked_id, body)
+    assert jobs.room_search(unpicked_id, {"room_range": {"Lx": {"low": 6.5, "high": 7.5}}})["job_id"]
+
+    picked_id = "zero-conflict-picked"
+    picked_root = tmp_path / "picked"
+    _zero_cut_conflict_setup(picked_root, picked_id, picked=True)
+    picked_jobs = SearchJobs(picked_root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                             capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    assert picked_jobs.room_search(picked_id, body)["job_id"]
+
+
+def test_zero_plan_search_ignores_tiny_corner_range_below_min_wall_and_blocks_obtuse_tilt(tmp_path: Path) -> None:
+    """側牆有衝突且未挑角時，切角範圍永遠短於 min_wall_m (0.5 m) 不誤擋；加傾角或大於 0.5 m 時照擋。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    doc, design_doc = _zero_cut_conflict_setup(tmp_path / "lx", "tiny-lx", picked=False)
+    scheme = Scheme.model_validate(doc)
+    settings = DesignSettings.model_validate(design_doc)
+    today = datetime.date(2026, 12, 8)
+    tiny_lx: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    tiny_inset: dict[str, object] = {"room_range": {"plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 1.0},
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    acute_front: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+
+    for label, body in (("tiny-lx", tiny_lx), ("tiny-inset", tiny_inset), ("acute-front", acute_front)):
+        root = tmp_path / label
+        _zero_cut_conflict_setup(root, label, picked=False)
+        jobs = SearchJobs(root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                          capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+        view = jobs.room_search(label, body)
+        assert (jobs.root / str(view["job_id"]) / "scheme.json").is_file()
+
+    obtuse_back: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "back_corner_end_m": {"low": 0.0, "high": 0.3}, "back_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    obtuse_front: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_front_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    leg_04: dict[str, object] = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.4}, "back_corner_side_m": {"low": 0.0, "high": 0.4}}}}
+
+    for body, corner_zh in ((obtuse_back, "後左角斜牆"), (leg_04, "後左角斜牆"), (obtuse_front, "前左角斜牆")):
+        with pytest.raises(RoomSearchRefused, match=corner_zh):
+            room_search_request(scheme, body, today=today, library=builtin_entries(), settings=settings)
+    blocked_jobs = SearchJobs(tmp_path / "lx", launcher=FakeLauncher(), engine_commit="c" * 40,
+                              capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        blocked_jobs.room_search("tiny-lx", obtuse_back)
+
+
+def _setup_remote_inset(root: Path, scheme_id: str, *, front_inset: float, back_inset: float) -> tuple[dict[str, object], dict[str, object]]:
+    import json
+    from typing import cast
+
+    from tests.engine.test_gui_plan_corners import Doc, _plan
+
+    doc, design_doc = _zero_cut_conflict_setup(root, scheme_id, picked=False)
+    for side in ("left", "right"):
+        cast(Doc, _plan(doc)[side])["front_inset_m"] = front_inset
+        cast(Doc, _plan(doc)[side])["back_inset_m"] = back_inset
+    (root / "schemes" / f"{scheme_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return doc, design_doc
+
+
+def test_acute_corner_with_fixed_remote_inset_uses_real_tilt_and_all_leg_endpoints(tmp_path: Path) -> None:
+    """恆為銳角時不可誤當直角：兩腿 0–0.36 m、房深 6.5–7.5 m、遠端固定內推 1.0 m 時最大斜邊約 0.474 m（不誤擋）；
+    長腿端點 0.6 m 仍達 >= 0.5 m 時照擋。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    today = datetime.date(2026, 12, 8)
+    front_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "front_corner_end_m": {"low": 0.0, "high": 0.36}, "front_corner_side_m": {"low": 0.0, "high": 0.36}}}}
+    back_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.36}, "back_corner_side_m": {"low": 0.0, "high": 0.36}}}}
+    for label, front_in, back_in, body in (
+        ("acute-front-036", 0.0, 1.0, front_body),
+        ("acute-back-036", 1.0, 0.0, back_body),
+    ):
+        root = tmp_path / label
+        doc, design_doc = _setup_remote_inset(root, label, front_inset=front_in, back_inset=back_in)
+        room_search_request(Scheme.model_validate(doc), body, today=today,
+                            library=builtin_entries(), settings=DesignSettings.model_validate(design_doc))
+        jobs = SearchJobs(root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                          capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+        view = jobs.room_search(label, body)
+        assert (jobs.root / str(view["job_id"]) / "scheme.json").is_file()
+
+    long_leg_root = tmp_path / "long-leg"
+    doc_l, design_l = _setup_remote_inset(long_leg_root, "long-leg", front_inset=0.0, back_inset=1.0)
+    long_leg_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "front_corner_end_m": {"low": 0.0, "high": 0.1}, "front_corner_side_m": {"low": 0.0, "high": 0.6}}}}
+    with pytest.raises(RoomSearchRefused, match="前左角斜牆"):
+        room_search_request(Scheme.model_validate(doc_l), long_leg_body, today=today,
+                            library=builtin_entries(), settings=DesignSettings.model_validate(design_l))
+    jobs_l = SearchJobs(long_leg_root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                        capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="前左角斜牆"):
+        jobs_l.room_search("long-leg", long_leg_body)

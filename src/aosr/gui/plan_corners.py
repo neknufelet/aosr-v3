@@ -195,12 +195,28 @@ def _side_base_material(
         return None
 
 
-def _max_corner_length(end_high: float, side_high: float, depth_low: float, dy_max: float) -> float:
-    """切角在搜尋範圍內能達到的最大斜邊長（不呈鈍角用畢氏定理；呈鈍角照最小深度與最大內推差算）。"""
-    if dy_max <= 0.0:
-        return math.hypot(end_high, side_high)
-    sin_tilt = 1.0 if depth_low <= 0.0 else dy_max / math.hypot(depth_low, dy_max)
-    return math.sqrt(end_high ** 2 + side_high ** 2 + 2.0 * end_high * side_high * sin_tilt)
+def _max_corner_length(
+    end_low: float,
+    end_high: float,
+    side_low: float,
+    side_high: float,
+    depth_low: float,
+    depth_high: float,
+    dy_max: float,
+    tolerance_m: float,
+) -> float:
+    """切角在搜尋範圍內能達到的最大斜邊長（鈍角取 depth_low、恆銳角取 depth_high，並在四組可達腿長端點取最大）。"""
+    if dy_max >= 0.0:
+        sin_tilt = 1.0 if depth_low <= 0.0 else dy_max / math.hypot(depth_low, dy_max)
+    else:
+        sin_tilt = -1.0 if depth_high <= 0.0 else dy_max / math.hypot(depth_high, dy_max)
+    a_vals = (max(end_low, tolerance_m), end_high)
+    b_vals = (max(side_low, tolerance_m), side_high)
+    return max(
+        math.sqrt(max(0.0, a * a + b * b + 2.0 * a * b * sin_tilt))
+        for a in a_vals
+        for b in b_vals
+    )
 
 
 def missing_potential_corners(
@@ -211,6 +227,7 @@ def missing_potential_corners(
     plan_end_bounds: Callable[[object, float], tuple[float, float]],
     *,
     depth_low: float,
+    depth_high: float | None = None,
     library: Sequence[LibraryEntry] | None = None,
     settings: DesignSettings | None = None,
 ) -> tuple[str, ...]:
@@ -219,6 +236,7 @@ def missing_potential_corners(
     if not zones_by_wall:
         return ()
     limits = plan_limits()
+    resolved_depth_high = depth_low if depth_high is None else depth_high
     left_side, right_side = {"x0": ("y0", "yL"), "xL": ("yL", "y0"), "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
@@ -229,11 +247,13 @@ def missing_potential_corners(
     dy_by_end = {"front": sf_high - sb_low, "back": sb_high - sf_low}
     missing: list[str] = []
     for end in ("front", "back"):
-        _, end_high = plan_end_bounds(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
-        _, side_high = plan_end_bounds(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
+        end_low, end_high = plan_end_bounds(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
+        side_low, side_high = plan_end_bounds(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
         if end_high <= limits.tolerance_m or side_high <= limits.tolerance_m:
             continue
-        if limits.too_short(_max_corner_length(end_high, side_high, depth_low, dy_by_end[end])):
+        if limits.too_short(_max_corner_length(
+            end_low, end_high, side_low, side_high, depth_low, resolved_depth_high, dy_by_end[end], limits.tolerance_m,
+        )):
             continue
         for corner, side in ((f"{end}_left", left_side), (f"{end}_right", right_side)):
             if corner in picked:
