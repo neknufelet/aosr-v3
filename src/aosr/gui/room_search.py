@@ -324,8 +324,8 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
             raise RoomSearchRefused("切角範圍搜不出不同的房間：角要兩條腿都能大於 0 才會切，請把另一條腿也給範圍或固定值")
         missing = missing_potential_corners(
             scheme, plan_range, front, _fixed_plan(scheme),
-            lambda raw, fixed: _plan_ends(raw, fixed)[1],
-            library=library, settings=settings,
+            lambda raw, fixed: _plan_ends(raw, fixed)[:2],
+            depth_low=low[depth], library=library, settings=settings,
         )
         if missing:
             raise RoomSearchRefused(plain_plan_message(

@@ -1,6 +1,7 @@
 """網頁存檔與預覽前，由伺服器補上真正切到的斜牆初始材質。"""
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -194,30 +195,45 @@ def _side_base_material(
         return None
 
 
+def _max_corner_length(end_high: float, side_high: float, depth_low: float, dy_max: float) -> float:
+    """切角在搜尋範圍內能達到的最大斜邊長（不呈鈍角用畢氏定理；呈鈍角照最小深度與最大內推差算）。"""
+    if dy_max <= 0.0:
+        return math.hypot(end_high, side_high)
+    sin_tilt = 1.0 if depth_low <= 0.0 else dy_max / math.hypot(depth_low, dy_max)
+    return math.sqrt(end_high ** 2 + side_high ** 2 + 2.0 * end_high * side_high * sin_tilt)
+
+
 def missing_potential_corners(
     scheme: Scheme,
     plan_range: Mapping[str, object],
     front: str,
     fixed_plan: Mapping[str, float],
-    plan_end_high: Callable[[object, float], float],
+    plan_end_bounds: Callable[[object, float], tuple[float, float]],
     *,
+    depth_low: float,
     library: Sequence[LibraryEntry] | None = None,
     settings: DesignSettings | None = None,
 ) -> tuple[str, ...]:
-    """切角範圍可能切出斜牆時，回傳未挑定又推不出一致側牆底材的斜牆角名。"""
+    """切角範圍可能切出合法斜牆（斜邊不短於 min_wall_m）時，回傳未挑定又推不出一致側牆底材的斜牆角名。"""
     zones_by_wall = scheme.scene.surface_zones_by_wall
     if not zones_by_wall:
         return ()
+    limits = plan_limits()
     left_side, right_side = {"x0": ("y0", "yL"), "xL": ("yL", "y0"), "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
     own = set(scheme.scene.plan.corner_materials or ()) if scheme.scene.plan is not None else set()
     picked = resolved_picks(scheme, settings) & own
+    sf_low, sf_high = plan_end_bounds(plan_range.get("side_front_inset_m"), fixed_plan["side_front_inset_m"])
+    sb_low, sb_high = plan_end_bounds(plan_range.get("side_back_inset_m"), fixed_plan["side_back_inset_m"])
+    dy_by_end = {"front": sf_high - sb_low, "back": sb_high - sf_low}
     missing: list[str] = []
     for end in ("front", "back"):
-        end_high = plan_end_high(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
-        side_high = plan_end_high(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
-        if end_high <= 0.0 or side_high <= 0.0:
+        _, end_high = plan_end_bounds(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
+        _, side_high = plan_end_bounds(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
+        if end_high <= limits.tolerance_m or side_high <= limits.tolerance_m:
+            continue
+        if limits.too_short(_max_corner_length(end_high, side_high, depth_low, dy_by_end[end])):
             continue
         for corner, side in ((f"{end}_left", left_side), (f"{end}_right", right_side)):
             if corner in picked:

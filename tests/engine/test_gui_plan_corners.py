@@ -936,3 +936,55 @@ def test_zero_plan_search_with_corner_range_refuses_when_side_wall_conflicts_unl
     picked_jobs = SearchJobs(picked_root, launcher=FakeLauncher(), engine_commit="c" * 40,
                              capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
     assert picked_jobs.room_search(picked_id, body)["job_id"]
+
+
+def test_zero_plan_search_ignores_tiny_corner_range_below_min_wall_and_blocks_obtuse_tilt(tmp_path: Path) -> None:
+    """阻擋：側牆有衝突且未挑角時，切角範圍永遠短於 min_wall_m (0.5 m) 不誤擋；加傾角或大於 0.5 m 時照擋。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    doc, design_doc = _zero_cut_conflict_setup(tmp_path / "lx", "tiny-lx", picked=False)
+    scheme = Scheme.model_validate(doc)
+    settings = DesignSettings.model_validate(design_doc)
+    today = datetime.date(2026, 12, 8)
+    tiny_lx: Doc = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    tiny_inset: Doc = {"room_range": {"plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 1.0},
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    acute_front: Doc = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+
+    for label, body in (("tiny-lx", tiny_lx), ("tiny-inset", tiny_inset), ("acute-front", acute_front)):
+        root = tmp_path / label
+        _zero_cut_conflict_setup(root, label, picked=False)
+        jobs = SearchJobs(root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                          capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+        view = jobs.room_search(label, body)
+        assert (jobs.root / str(view["job_id"]) / "scheme.json").is_file()
+
+    obtuse_back: Doc = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "back_corner_end_m": {"low": 0.0, "high": 0.3}, "back_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    obtuse_front: Doc = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_front_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    leg_04: Doc = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.4}, "back_corner_side_m": {"low": 0.0, "high": 0.4}}}}
+
+    for body, corner_zh in ((obtuse_back, "後左角斜牆"), (leg_04, "後左角斜牆"), (obtuse_front, "前左角斜牆")):
+        with pytest.raises(RoomSearchRefused, match=corner_zh):
+            room_search_request(scheme, body, today=today, library=builtin_entries(), settings=settings)
+    blocked_jobs = SearchJobs(tmp_path / "lx", launcher=FakeLauncher(), engine_commit="c" * 40,
+                              capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        blocked_jobs.room_search("tiny-lx", obtuse_back)
