@@ -5,7 +5,7 @@
 （``settings`` 同 PUT /api/designs 的本文，``version`` 同那一支的 If-Match，null 不核）。同一把鎖裡先核完方案（版本、撞名、凍結）
 再核做法（:func:`~aosr.gui.zone_design.design_refusal`），都過了才寫；一邊被拒兩邊都不寫，回的碼與字句跟單獨存那一支一樣。
 寫的時候方案、做法、分區位置先各寫成暫存檔，都寫好了才依序換上；換到一半失敗，已換上的照原本的位元組還原。
-換第一份之前先把原本的位元組寫成「換到一半」紀錄（``zone_design.begin_swaps``）：行程在換到一半時停掉，重開網頁時照它放回去
+換第一份之前先把原本的位元組寫成「換到一半」紀錄並持排他檔案鎖（``zone_design.hold_swaps``）：行程在換到一半時停掉，重開網頁時照它放回去
 （第五步 5a M2、5b 5-10：修前原本的只在記憶體裡，重開讀到新方案配舊做法）。
 修前網頁先存方案、回來才存做法，中間被別頁刪掉（封存），包裡就是新方案配舊做法。沒帶這一格照舊只存方案。"""
 from __future__ import annotations
@@ -25,7 +25,7 @@ from starlette.responses import JSONResponse, Response
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.zone_design import (
-    DesignSettings, begin_swaps, design_files, design_refusal, design_relative, design_saved, mismatches,
+    DesignSettings, design_files, design_refusal, design_relative, design_saved, hold_swaps, mismatches,
     places_or_broken, plain_reason, read_design, set_aside_broken_places, unfinished_words,
 )
 from aosr.physics.report_plan import CornerName
@@ -205,7 +205,7 @@ def _write_staged(data_dir: Path, path: Path, files: list[tuple[Path, str]], sav
                   in_use: Callable[[str], str | None],
                   after_journal: Callable[[], str] | None = None) -> tuple[JSONResponse | None, str | None]:
     """先全寫暫存檔再依序換上；撞名回 409，中途失敗照原本位元組還原（放不回原本的就把「換到一半」紀錄留著）。
-    換第一份之前先寫「換到一半」紀錄（zone_design.begin_swaps）：這一包所有寫入路都走這一支，紀錄還在就拒絕、不繞過。
+    換第一份之前先寫「換到一半」紀錄並持排他檔案鎖（zone_design.hold_swaps）：這一包所有寫入路都走這一支，紀錄還在就拒絕、不繞過。
     成功回 (None, 重建壞位置檔要給網頁的那句白話)；撞名回 (409 那一份, None)。"""
     staged: list[tuple[Path, Path]] = []
     try:
@@ -213,35 +213,36 @@ def _write_staged(data_dir: Path, path: Path, files: list[tuple[Path, str]], sav
             target.parent.mkdir(parents=True, exist_ok=True)
             staged.append((target, _stage(target, text)))
         try:
-            journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
+            held = hold_swaps(data_dir, path.stem, [target for target, _temporary in staged])
         except OSError as exc:
             # 「換到一半」紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
             error, _stuck = _put_back(data_dir, [], {}, exc)
             raise error from exc
-        # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：後面換檔失敗時照紀錄放得回去。
-        try:
-            rebuilt = after_journal() if after_journal is not None else None
-        except OSError:
-            journal.unlink(missing_ok=True)  # 還沒換上任何一份
-            raise
-        done: list[Path] = []
-        for target, temporary in staged:
-            create_only = save_as and target == path
+        with held:
+            # 寫完紀錄之後、換第一份之前才改名留著壞掉的位置檔（第四輪第 4 條）：後面換檔失敗時照紀錄放得回去。
             try:
-                _swap(temporary, target, create_only)
-            except OSError as exc:
-                # 只准新建撞名（方案永遠第一個換，這時還沒換上任何一份）：跟只存方案一樣 409。
-                if create_only and isinstance(exc, FileExistsError):
-                    journal.unlink(missing_ok=True)
-                    return _refused(name_taken(path.stem, in_use(path.stem))), None
-                # 同一個行程裡接得住的失敗當場放回去（或照實講放不回去的），之後才拿掉紀錄：紀錄只給行程停掉的時候用。
-                error, stuck = _put_back(data_dir, done, before, exc)
-                # 全部放回去了才拿掉紀錄；有放不回原本的就把紀錄留著，重開網頁時再照它放回去（審查 #1468 第 1 條）。
-                if not stuck:
-                    journal.unlink(missing_ok=True)
-                raise error from exc
-            done.append(target)
-        journal.unlink(missing_ok=True)
+                rebuilt = after_journal() if after_journal is not None else None
+            except OSError:
+                held.finish()  # 還沒換上任何一份：先刪紀錄再放鎖
+                raise
+            done: list[Path] = []
+            for target, temporary in staged:
+                create_only = save_as and target == path
+                try:
+                    _swap(temporary, target, create_only)
+                except OSError as exc:
+                    # 只准新建撞名（方案永遠第一個換，這時還沒換上任何一份）：跟只存方案一樣 409。
+                    if create_only and isinstance(exc, FileExistsError):
+                        held.finish()
+                        return _refused(name_taken(path.stem, in_use(path.stem))), None
+                    # 同一個行程裡接得住的失敗當場放回去（或照實講放不回去的），之後才拿掉紀錄：紀錄只給行程停掉的時候用。
+                    error, stuck = _put_back(data_dir, done, held.before, exc)
+                    # 全部放回去了才先刪紀錄再放鎖；有放不回原本的就把紀錄留著、離開 with 時放掉鎖，重開網頁時再照它放回去（審查 #1468 第 1 條）。
+                    if not stuck:
+                        held.finish()
+                    raise error from exc
+                done.append(target)
+            held.finish()
     finally:
         for _target, temporary in staged:
             temporary.unlink(missing_ok=True)
