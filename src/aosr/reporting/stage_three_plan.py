@@ -30,7 +30,7 @@ def pinned_corner_materials(scheme: Scheme, *, capabilities: CapabilityTable, di
 
     材質與散射從驗過的求解輸入取（:func:`~aosr.physics.report_io.solver_inputs`，固定阻抗唯一的出生地；散射已併進整面
     分區材料自己帶的），跟第二階段那一路「斜牆照側牆」取的是同一份。側牆分了區的那一側，斜牆本來就要自己給
-    （方案驗證那一關擋了）；側牆是實測表的，斜牆還不收實測表，照實拒收。
+    （方案驗證那一關擋了）；側牆是實測表的也照寫（#1446 第 1 條）。
     """
     scene = scheme.scene
     plan = scene.plan
@@ -53,10 +53,7 @@ def pinned_corner_materials(scheme: Scheme, *, capabilities: CapabilityTable, di
         value = scattering.get(wall)
         given = (value if value is None or isinstance(value, MaterialScattering)
                  else MaterialScattering(value=float(value), source=SIDE_WALL_SCATTERING_SOURCE))
-        try:
-            added[corner] = PlanCornerMaterial(material=materials[wall], scattering=given)
-        except ValueError as exc:
-            raise ValueError(f"{corner} 的斜牆照側牆 {wall.wall_name()} 取初始材質，取不進來：{exc}") from exc
+        added[corner] = PlanCornerMaterial(material=materials[wall], scattering=given)
     pinned = plan.model_copy(update={"corner_materials": {**(plan.corner_materials or {}), **added}})
     document = scheme.model_dump(mode="json")
     document["scene"]["plan"] = pinned.model_dump(mode="json")

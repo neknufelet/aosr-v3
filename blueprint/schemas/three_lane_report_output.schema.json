@@ -1541,7 +1541,7 @@
         }
       ],
       "default": null,
-      "description": "實測牆表格兩端的接縫報告；實測與底構造各自保存，不存差值",
+      "description": "實測表格兩端的接縫報告；實測與底構造各自保存，不存差值。鍵是六面牆名，或斜牆自己給實測表時的角名",
       "minProperties": 1,
       "propertyNames": {
         "enum": [
@@ -1550,7 +1550,11 @@
           "x0",
           "xL",
           "y0",
-          "yL"
+          "yL",
+          "front_left",
+          "front_right",
+          "back_left",
+          "back_right"
         ]
       },
       "quantity": "接縫資料",

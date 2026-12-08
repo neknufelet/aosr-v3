@@ -107,13 +107,10 @@ function cornerPicked(corner) {
   const list = zoneDesign?.picked_corners;
   return Array.isArray(list) ? list.includes(corner) : true;
 }
-// 斜牆的初始材質：挑過就照挑的；沒挑且側牆底材是實測表（斜牆不收實測）紅字「請選一個」；其餘顯示側牆底材並標「同側牆」。
+// 斜牆的初始材質：挑過就照挑的；沒挑就顯示側牆底材並標「同側牆」（側牆是實測表也一樣，#1446 第 1 條）。
 function cornerNow(group) {
   if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls);
-  const side = group.walls[0];
-  // 側牆底材是實測表（斜牆不收）就要挑：分了區的存檔時擋、整面一區的開始搜房型時擋（第三階段不收實測斜牆）。
-  if (wallBase(side)?.kind === "measured_impedance") return {id: null, text: "請選一個", title: "", needPick: true};
-  return {...wallNow(side), note: "同側牆"};
+  return {...wallNow(group.walls[0]), note: "同側牆"};
 }
 function groupNow(group) {
   if (group.corner) return cornerNow(group);
@@ -433,7 +430,7 @@ function row(name, now) {
   button.type = "button"; button.className = "initial-row";
   const left = document.createElement("span"); left.textContent = `${name} ▸`;
   const right = document.createElement("span");
-  right.className = now.needPick ? "initial-now initial-need-pick" : "initial-now";
+  right.className = "initial-now";
   right.textContent = now.text;
   if (now.title) right.title = now.title;
   if (now.note) {
@@ -449,8 +446,8 @@ function row(name, now) {
 function picker(group, now) {
   const list = document.createElement("div");
   list.className = "initial-pick"; list.setAttribute("role", "group"); list.setAttribute("aria-label", `${group.name}換成`);
-  // 斜牆還不收實測表（引擎那一格會退），選單先不列。
-  const entries = choices(group.walls).filter(entry => !group.corner || fixedSurface(entry)?.kind !== "measured_impedance");
+  // 斜牆跟六面同一份選單（#1446 第 1 條：實測表也收）。
+  const entries = choices(group.walls);
   // 寫全名（老闆 12-04：「木地板」跟「木地板 16 mm＋40 mm 龍骨」看不出差在哪；全名寫了墊木條鋪在混凝土上）。
   const options = [...entries.map(entry => ({id: entry.id, text: entry.label, title: entry.label, entry})),
                    {id: CONSTANT, text: "固定阻抗", title: "帕·秒／公尺", entry: null}];

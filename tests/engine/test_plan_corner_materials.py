@@ -216,15 +216,16 @@ def test_fem_uses_the_corner_impedance() -> None:
         solve({"front_left": 1200.0})
 
 
-def test_corner_refuses_a_measured_table() -> None:
-    """實測表的接縫與結果頁的實測段還只認六面：斜牆先不收實測表（#1445 審查）。"""
+def test_corner_takes_a_measured_table() -> None:
+    """斜牆自己給的材料收實測表（#1446 第 1 條）：接縫報告、結果頁實測段與命令列實測文字都收角名之後才開放。"""
     table = {"kind": "measured_impedance", "points": [
         {"frequency_hz": 100.0, "real_pa_s_m": 900.0, "imag_pa_s_m": -300.0},
         {"frequency_hz": 1000.0, "real_pa_s_m": 700.0, "imag_pa_s_m": -100.0}],
         "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.1}], "backing": "rigid"},
         "source_and_conditions": "考卷用", "fill_rule": "log_linear_table_base_assembly_outside_v1"}
-    with pytest.raises(ValidationError, match="斜牆還不收實測表"):
-        PlanCornerMaterial.model_validate({"material": table})
+    own = PlanCornerMaterial.model_validate({"material": table})
+    assert own.material.kind == "measured_impedance"
+    assert PlanCornerMaterial.model_validate_json(own.model_dump_json()) == own
 
 
 def test_result_page_reads_corner_notes_and_reference_only(runs: tuple[SchemeResult, SchemeResult]) -> None:

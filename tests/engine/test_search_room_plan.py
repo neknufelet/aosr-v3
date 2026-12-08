@@ -198,10 +198,10 @@ def test_cut_search_with_side_wall_door_and_own_corner_builds(tmp_path: Path,
 
 
 @pytest.mark.parametrize("mounted_fill", [False, True], ids=["measured", "mounted-on-measured"])
-def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: Path,
-                                                                       monkeypatch: pytest.MonkeyPatch,
-                                                                       mounted_fill: bool) -> None:
-    """側牆補滿區是實測表或貼在實測原牆上的構造、又有門窗：斜牆接不上，建目錄前就擋。"""
+def test_cut_search_takes_measured_fill_on_a_side_wall_with_a_door(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch,
+                                                                  mounted_fill: bool) -> None:
+    """側牆補滿區是實測表或貼在實測原牆上的構造、又有門窗：斜牆照那一側側牆，建目錄建得起來（#1446 第 1 條）。"""
     from aosr.materials.construction_models import ConstantImpedance
     from tests.engine._zone_result_cases import mounted
     from tests.engine.test_stage_one_own_walls import _door_material
@@ -214,13 +214,11 @@ def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: P
         fill = _door_material()
     item = _cut_room_with_door(door={"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}, fill=fill)
     monkeypatch.setattr(stage, "scheme", lambda: item)
-    # H7 #1446：房型範圍允許切後角（兩腿上限皆大於 0）、左側牆初始材質為實測表（含貼在實測原牆上）又沒挑後左斜牆 → 白話擋。
-    with pytest.raises(ValueError, match="先到『材質』幫後左斜牆選一個材料"):
-        search.make_store(tmp_path, layout=plan_layout({
-            "back_corner_end_m": {"low": 0.0, "high": 1.0},
-            "back_corner_side_m": {"low": 0.0, "high": 1.0},
-        }))
-    assert not (tmp_path / "searches").exists()
+    # H7 #1446：房型範圍允許切後角（兩腿上限皆大於 0）、左側牆初始材質為實測表（含貼在實測原牆上）又沒挑後左斜牆 → 照側牆建目錄。
+    assert search.make_store(tmp_path, layout=plan_layout({
+        "back_corner_end_m": {"low": 0.0, "high": 1.0},
+        "back_corner_side_m": {"low": 0.0, "high": 1.0},
+    })) is not None
 
 
 def test_ledger_accepts_zero_plan_cells_but_not_zero_distances() -> None:
@@ -387,9 +385,8 @@ def test_report_text_for_plan_cells() -> None:
 
 
 @pytest.mark.parametrize("whole_wall", [False, True], ids=["partitioned-measured", "whole-measured"])
-def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(whole_wall: bool) -> None:
-    """H7 搜尋：實測側牆＋搜房型範圍允許切某角，那個角已挑→不擋；沒挑→白話擋並帶斜牆中文名；不切角→不擋。"""
-    from aosr.reporting.validation import SchemeValidationError
+def test_check_room_plan_measured_side_wall_needs_no_pick_for_cuttable_corner(whole_wall: bool) -> None:
+    """H7 搜尋（#1446 第 1 條）：實測側牆＋搜房型範圍允許切某角，那個角挑不挑都不擋；不切角也不擋。"""
     from aosr.search.seat_lock import check_room_plan
     from tests.engine.test_stage_one_own_walls import _door_material
 
@@ -419,8 +416,7 @@ def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(wh
         "front_corner_side_m": {"low": 0.0, "high": 1.0},
     })
     check_room_plan(picked, front_cut_layout, stage_one=True)
-    with pytest.raises(SchemeValidationError, match="先到『材質』幫前左斜牆選一個材料"):
-        check_room_plan(unpicked, front_cut_layout, stage_one=True)
+    check_room_plan(unpicked, front_cut_layout, stage_one=True)
 
     # 只推側牆、不切任何角：就算沒挑也不擋。
     inset_only_layout = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 0.5}})

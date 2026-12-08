@@ -67,7 +67,7 @@ from aosr.gui.result_views import result_views_routes
 from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
-from aosr.gui.plan_corners import fill_corners_with_auto, merge_measured_corner_problems
+from aosr.gui.plan_corners import fill_corners_with_auto
 from aosr.physics.report_plan import CornerName
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
 from aosr.reporting.display import impedance_multiple
@@ -450,10 +450,9 @@ class GuiHandlers:
             design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
             save_as = request.headers.get("if-none-match") == "*"
             active = design.settings if design is not None else read_stored_design(self.data_dir, self.jobs._lock, path.stem, save_as=save_as)
-            document, corner_problems, auto_picked = self._fill_corners(document, active)
+            document, auto_picked = self._fill_corners(document, active)
             _require_scheme_id(path, document)
-            problems = merge_measured_corner_problems(
-                web_scheme_problems(document, capabilities=self.capabilities, directivity=self.directivity), corner_problems)
+            problems = web_scheme_problems(document, capabilities=self.capabilities, directivity=self.directivity)
             # 流阻超出登記範圍跟其他驗證問題同一種回應（422 問題清單），跟底版存檔壞文件一樣。
             if problems:
                 return _problems_response(problems, document)
@@ -462,7 +461,7 @@ class GuiHandlers:
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
-    def _fill_corners(self, document: object, settings: DesignSettings | None) -> tuple[object, tuple[SchemeProblem, ...], tuple[CornerName, ...] | None]:
+    def _fill_corners(self, document: object, settings: DesignSettings | None) -> tuple[object, tuple[CornerName, ...] | None]:
         """補斜牆材質前認門窗要跟搜房型同一套：使用者材料庫（含自製門窗）＋傳入的設計設定；材料庫讀不到只用內建。"""
         try:
             library: tuple[LibraryEntry, ...] | None = tuple(full_library(user_library_path(self.data_dir)))
@@ -487,10 +486,9 @@ class GuiHandlers:
             if request.method == "POST":
                 document = cast(object, await request.json())
                 design = take_design(document)
-                document, corner_problems, _ = self._fill_corners(document, design.settings if design is not None else None)
-                problems = merge_measured_corner_problems(
-                    web_scheme_problems(document, capabilities=self.capabilities,
-                                        directivity=self.directivity, check_material_range=False), corner_problems)
+                document, _ = self._fill_corners(document, design.settings if design is not None else None)
+                problems = web_scheme_problems(document, capabilities=self.capabilities,
+                                               directivity=self.directivity, check_material_range=False)
                 if problems:
                     data: dict[str, object] = {"problems": plain_problems(problems, document)}
                     if isinstance(document, dict) and isinstance(document.get("scene"), dict):

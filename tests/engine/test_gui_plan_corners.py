@@ -71,14 +71,13 @@ def test_an_asymmetric_plan_is_returned_unchanged() -> None:
     assert fill_corner_materials(document) == before
 
 
-def test_a_measured_fill_material_is_not_written_to_a_corner() -> None:
+def test_a_measured_fill_material_is_written_to_the_corner() -> None:
+    """側牆補滿區是實測表：斜牆照樣拿到它（#1446 第 1 條）。"""
     document = _document()
     zones = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])["y0"]
-    zones[1]["material"] = {"kind": "measured_impedance", "points": [
-        {"frequency_hz": 100.0, "real_pa_s_m": 1000.0, "imag_pa_s_m": 0.0},
-        {"frequency_hz": 200.0, "real_pa_s_m": 1100.0, "imag_pa_s_m": 0.0},
-    ]}
-    assert "corner_materials" not in _plan(fill_corner_materials(document))
+    zones[1]["material"] = _measured_table()
+    materials = cast(Doc, _plan(fill_corner_materials(document))["corner_materials"])
+    assert cast(Doc, materials["back_left"])["material"] == _measured_table()
 
 
 def test_a_fill_with_an_optional_null_still_gives_the_corner_its_material() -> None:
@@ -343,32 +342,31 @@ def _api_front_cut_measured_document(*, with_door: bool, with_pick: bool) -> Doc
 
 
 @pytest.mark.parametrize("with_door", [False, True], ids=["whole-measured", "partitioned-measured"])
-def test_api_save_measured_side_wall_front_left_pick_succeeds_and_unpicked_refuses(
+def test_api_save_measured_side_wall_front_left_pick_succeeds_and_unpicked_follows(
     tmp_path: Path, with_door: bool,
 ) -> None:
-    """H7 伺服器：側牆分區且底材是實測表時，沒挑前左斜牆→白話擋（含「前左斜牆」）、挑了固定材料→存檔成功；
-    整面一區實測側牆不需寫 corner_materials（斜牆直接照側牆算），沒挑與挑了都能預覽與存檔。"""
+    """H7 伺服器（#1446 第 1 條）：側牆是實測表時，沒挑前左斜牆→存檔成功（分區側牆把補滿區的實測表寫進斜牆；
+    整面一區的側牆不寫 corner_materials，斜牆直接照側牆算）；挑了固定材料→存檔成功。"""
     from starlette.testclient import TestClient
 
     from aosr.gui.app import GuiSettings, create_app
 
     client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
 
-    unpicked = _api_front_cut_measured_document(with_door=with_door, with_pick=False)
+    unpicked = {**_api_front_cut_measured_document(with_door=with_door, with_pick=False),
+                "scheme_id": f"measured-unpicked-{int(with_door)}"}
+    assert client.post("/api/plan", json=unpicked).status_code == 200
+    saved_unpicked = client.put(f"/api/schemes/{unpicked['scheme_id']}", json=unpicked, headers={"If-None-Match": "*"})
+    assert saved_unpicked.status_code in (200, 201), saved_unpicked.text
+    stored_unpicked = json.loads((tmp_path / "schemes" / f"{unpicked['scheme_id']}.json").read_text(encoding="utf-8"))
+    plan_unpicked = _plan(cast(Doc, stored_unpicked.get("scheme", stored_unpicked)))
     if with_door:
-        refused = client.put(f"/api/schemes/{unpicked['scheme_id']}", json=unpicked, headers={"If-None-Match": "*"})
-        assert refused.status_code == 422, refused.text
-        messages = " ".join(str(item.get("message", "")) + " " + str(item.get("text", ""))
-                            for item in refused.json().get("problems", []))
-        assert "前左斜牆" in messages, refused.json()
+        assert cast(Doc, cast(Doc, plan_unpicked["corner_materials"])["front_left"])["material"] == _measured_table()
     else:
-        assert client.post("/api/plan", json=unpicked).status_code == 200
-        whole_saved = client.put(f"/api/schemes/{unpicked['scheme_id']}-whole",
-                                 json={**unpicked, "scheme_id": f"{unpicked['scheme_id']}-whole"},
-                                 headers={"If-None-Match": "*"})
-        assert whole_saved.status_code in (200, 201), whole_saved.text
+        assert "corner_materials" not in plan_unpicked
 
-    picked = _api_front_cut_measured_document(with_door=with_door, with_pick=True)
+    picked = {**_api_front_cut_measured_document(with_door=with_door, with_pick=True),
+              "scheme_id": f"measured-picked-{int(with_door)}"}
     saved = client.put(f"/api/schemes/{picked['scheme_id']}", json=picked, headers={"If-None-Match": "*"})
     assert saved.status_code in (200, 201), saved.text
     stored = json.loads((tmp_path / "schemes" / f"{picked['scheme_id']}.json").read_text(encoding="utf-8"))

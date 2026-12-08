@@ -1,6 +1,7 @@
 """實測表兩端的接縫資料；獨立端點求值，只報告、不訂警告門檻。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 
 from pydantic import Field
 
@@ -33,26 +34,34 @@ def _values(z: complex, alpha_random: float, rho_c: float) -> SeamValues:
         normal_absorption=1 - abs((z - rho_c) / (z + rho_c)) ** 2, random_absorption=alpha_random)
 
 
-def measured_seams(zones: ZonesByWall | None, *, density_kg_m3: float,
-                   sound_speed_m_s: float) -> dict[str, tuple[MeasuredSeam, ...]] | None:
-    """直接取表端點，不借三路頻率軸；空氣使用當次場景的密度與聲速。"""
-    walls = {wall: material for wall, material in whole_wall_materials(zones or {}).items()
-             if isinstance(material, MeasuredImpedance)}
-    if not walls:
+def table_seams(tables: Mapping[str, MeasuredImpedance], *, density_kg_m3: float,
+                sound_speed_m_s: float) -> dict[str, tuple[MeasuredSeam, ...]] | None:
+    """名字 → 實測表的兩端接縫；名字可以是六面牆名，也可以是非長方形房間的斜牆角名（#1446 第 1 條）。
+
+    一張表都沒有就回 None（輸出省略這一塊）。整面一區的牆（:func:`measured_seams`）與斜牆自己給的表走同一套算法。
+    """
+    if not tables:
         return None
     result = {}
-    for wall, material in walls.items():
-        assert isinstance(material, MeasuredImpedance)
+    for name, material in tables.items():
         points = (material.points[0], material.points[-1])
         try:
             normal, diffuse, rho_c = assembly_endpoint_responses(material.base_assembly,
                 tuple(point.frequency_hz for point in points), density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
         except ValueError as exc:
-            # 表蓋住整條三路軸時底構造只在這裡求值；錯誤要跟三路一樣說出是哪面牆、哪張表。
-            raise ValueError(f"{wall}：{material.coverage_text()}的接縫；底構造{exc}") from exc
-        result[wall] = tuple(MeasuredSeam(frequency_hz=point.frequency_hz,
+            # 表蓋住整條三路軸時底構造只在這裡求值；錯誤要跟三路一樣說出是哪一面、哪張表。
+            raise ValueError(f"{name}：{material.coverage_text()}的接縫；底構造{exc}") from exc
+        result[name] = tuple(MeasuredSeam(frequency_hz=point.frequency_hz,
             measured=_values(complex(point.real_pa_s_m, point.imag_pa_s_m),
                 complex_random_incidence_absorption(complex(point.real_pa_s_m, point.imag_pa_s_m) / rho_c), rho_c),
             base_assembly=_values(z, alpha, rho_c))
             for point, z, alpha in zip(points, normal, diffuse, strict=True))
     return result
+
+
+def measured_seams(zones: ZonesByWall | None, *, density_kg_m3: float,
+                   sound_speed_m_s: float) -> dict[str, tuple[MeasuredSeam, ...]] | None:
+    """整面一區的牆直接取表端點，不借三路頻率軸；空氣使用當次場景的密度與聲速。"""
+    walls = {wall: material for wall, material in whole_wall_materials(zones or {}).items()
+             if isinstance(material, MeasuredImpedance)}
+    return table_seams(walls, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)

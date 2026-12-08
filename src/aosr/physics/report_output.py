@@ -13,8 +13,8 @@ from aosr.physics import report_validation
 
 from aosr.config.capabilities import CapabilityTable, capability_for
 from aosr.geometry.shoebox import Room, Wall
-from aosr.materials.construction_models import SurfaceMaterial
-from aosr.physics.report_measured import measured_seams
+from aosr.materials.construction_models import MeasuredImpedance, SurfaceMaterial
+from aosr.physics.report_measured import MeasuredSeam, measured_seams, table_seams
 from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, report_materials_code
 from aosr.physics import report_io
@@ -39,6 +39,19 @@ def _whole_wall_zones(surface_zones_by_wall: ZonesByWall | None) -> ZonesByWall 
     whole = {name: zones for name, zones in (surface_zones_by_wall or {}).items()
              if not any(isinstance(zone, RectangleZone) for zone in zones)}
     return whole or None
+
+
+def _corner_seams(plan: RoomPlan | None, *, density_kg_m3: float,
+                  sound_speed_m_s: float) -> dict[str, tuple[MeasuredSeam, ...]]:
+    """斜牆自己給的材料是實測表時的接縫（角名）；貼在實測原牆上的構造跟整面一樣不報接縫。
+
+    ``inputs.plan`` 進來時已經是 ``effective_plan``（只留真的切到的角），沒切到的角不報。沒挑材質的斜牆照它那一側的側牆算，
+    那一面整面一區的表本來就報在牆名下，這裡不另外報一個角名。
+    """
+    corners = (plan.corner_materials if plan is not None else None) or {}
+    tables: dict[str, MeasuredImpedance] = {name: item.material for name, item in corners.items()
+                                         if isinstance(item.material, MeasuredImpedance)}
+    return table_seams(tables, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s) or {}
 
 
 def report_capability(table: CapabilityTable, materials_by_wall: Mapping[Wall, SurfaceMaterial],
@@ -215,8 +228,9 @@ def output_from_report(
     return ReportOutput(
         scene=_scene_section(inputs),
         construction_notes_by_wall=report.construction_notes_by_wall,
-        measured_seams_by_wall=measured_seams(_whole_wall_zones(inputs.surface_zones_by_wall),
-            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s),
+        measured_seams_by_wall=({**(measured_seams(_whole_wall_zones(inputs.surface_zones_by_wall),
+            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s) or {}),
+            **_corner_seams(inputs.plan, density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)} or None),
         capability=_capability_section(report),
         top=_top_fields(report, inputs.room_m, inputs.plan),
         bands=_band_rows(report),

@@ -15,17 +15,16 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
-from aosr.geometry.plan_walls import BACK, CORNERS, FRONT, LEFT, RIGHT, PlanFrame
+from aosr.geometry.plan_walls import BACK, CORNERS, FRONT, LEFT, RIGHT
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.physics.report_plan import PlanCorner, PlanCornerMaterial, PlanSide, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
-from pydantic import ValidationError
 
 OWN_WALLS_TEXT = "在這個牆面假設下：各面用這間房自己的初始材質與門窗"
 OWN_WALLS_PREFIX = "own-walls:"
@@ -291,51 +290,10 @@ CORNER_ZH: dict[str, str] = {
 }
 
 
-def pick_corner_message(corner: str) -> str:
-    """斜牆切到、未挑材質、側牆初始材質又是實測表時的白話擋下句。"""
-    return f"先到『材質』幫{CORNER_ZH[corner]}選一個材料"
-
-
-def _side_wall_is_measured(zones_by_wall: Mapping[str, Sequence[object]] | None, wall: str) -> bool:
-    """一面側牆的初始材質是不是實測表（含貼在實測原牆上的構造；斜牆不收）。"""
-    zones = (zones_by_wall or {}).get(wall, ())
-    if not zones:
-        return False
-    rectangles = [zone for zone in zones if isinstance(zone, RectangleZone)]
-    if rectangles:
-        fills = [zone for zone in rectangles if is_fill_id(zone.id)]
-        if not fills:
-            return False
-        material, scattering = fills[0].material, fills[0].scattering
-    elif isinstance(zones[0], WholeWallZone):
-        material, scattering = zones[0].material, zones[0].scattering
-    else:
-        return False
-    try:
-        # 補滿與整面材料都經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（含貼在實測原牆上的構造）。
-        PlanCornerMaterial(material=material, scattering=scattering)
-    except (ValidationError, ValueError):
-        return True
-    return False
-
-
-def unpicked_measured_corners(project: Scheme, front_wall: str, cuttable_corners: Sequence[str]) -> tuple[str, ...]:
-    """搜切角前的擋（seat_lock.check_room_plan 用）：房型搜尋範圍允許切的角裡，那一側側牆初始材質是實測表、
-    那個角又沒挑材質的角名。搜尋層不直接碰物理模組，判斷住在這裡。"""
-    picked = set(project.scene.plan.corner_materials or {}) if project.scene.plan is not None else set()
-    frame = PlanFrame(front_wall, project.scene.room_m)
-    wanted = set(cuttable_corners)
-    return tuple(
-        corner for corner in CORNERS
-        if corner in wanted and corner not in picked
-        and _side_wall_is_measured(project.scene.surface_zones_by_wall, frame.box_wall(corner))
-    )
-
-
 def _corner_materials(project: Scheme, original: Scheme,
                       zones: Mapping[str, Sequence[object]]) -> dict[str, PlanCornerMaterial]:
-    """切到的角：專案有挑的角保留使用者挑的；切到又沒挑的才照側牆初始材質補（分區側牆取補滿區，整面非實測側牆不寫、
-    由引擎照側牆取）；若那一側側牆初始材質是實測表（斜牆不收）又沒挑，白話擋下。"""
+    """切到的角：專案有挑的角保留使用者挑的；切到又沒挑的才照側牆初始材質補（分區側牆取補滿區，整面一區的側牆不寫、
+    由引擎照側牆取）。側牆是實測表也照寫（#1446 第 1 條）。"""
     scene = project.scene
     plan = scene.plan
     assert plan is not None
@@ -358,18 +316,13 @@ def _corner_materials(project: Scheme, original: Scheme,
         fills = [zone for zone in zones.get(box, ()) if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
         if fills:
             material, scattering = _base(box, fills)
-            try:
-                found[corner] = PlanCornerMaterial(material=material, scattering=scattering)
-            except (ValidationError, ValueError):
-                raise ValueError(pick_corner_message(corner)) from None
-        elif _side_wall_is_measured(zones, box):
-            raise ValueError(pick_corner_message(corner))
+            found[corner] = PlanCornerMaterial(material=material, scattering=scattering)
     return found
 
 
 def _refit_plan(project: Scheme, original: Scheme, *, rewrite_corners: bool) -> tuple[Scheme, float]:
     """平面切角那一題：把四面直牆上的門窗照原大小挪進「剩下的直牆」，空出來的地方補回那一面的初始材質；
-    ``rewrite_corners``（有搜房型）時專案有挑的角保留使用者挑的，切到又沒挑的才照側牆初始材質補（側牆是實測表又沒挑就白話擋）；
+    ``rewrite_corners``（有搜房型）時專案有挑的角保留使用者挑的，切到又沒挑的才照側牆初始材質補；
     形狀固定時保留專案自己的 ``corner_materials``。
 
     有牆太短（``_straight_spans`` 回 None）就整題跳過，交給硬限制；門窗放不下回放不下的量（各面相加，公尺），

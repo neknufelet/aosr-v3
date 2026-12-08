@@ -1,6 +1,6 @@
 """01「材質」分頁斜牆固定列（H7 第二段，#1446）：
 - 房型選「多角形」（即使六格全零）時固定列四面斜牆，沒挑顯示側牆底材＋「同側牆」；選「長方形」不列。
-- 側牆底材是實測表（斜牆不收實測）且沒挑 → 紅字「請選一個」。
+- 側牆底材是實測表且沒挑 → 照樣顯示側牆底材＋「同側牆」（#1446 第 1 條）；斜牆的選單列得出實測表，挑了存得進去。
 - 挑一個固定材料 → 存檔寫進全零 plan 的 corner_materials 與設計設定 picked_corners，重開頁仍顯示挑的。
 - 舊資料（沒有 picked_corners）再挑一角時保留方案原有的斜牆角；切回「長方形」清掉 plan 並將 picked_corners 設成 []。"""
 from __future__ import annotations
@@ -30,6 +30,8 @@ USER_WALL_ID = "slanted_wood_panel_test"
 USER_WALL_LABEL = "木板硬面（考卷自編）"
 USER_WALL_MATERIAL: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 12000.0}
 LEGACY_CORNER_MATERIAL: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 9500.0}
+# 材料庫內建的實測阻抗表（#1446 第 1 條：斜牆的選單也列得出來）。
+HARD_SURFACE_LABEL = "一般硬牆面（磚、粉刷、硬地板平均）"
 
 
 def _row(page: Page, group: str) -> Locator:
@@ -110,7 +112,7 @@ def test_polygon_zero_plan_lists_four_slanted_walls_and_box_hides_them(
         _assert_quiet(watched)
 
 
-def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
+def test_measured_side_wall_shows_same_as_side_wall_and_corner_picker_lists_measured_tables(
     tmp_path: Path, browser: Browser,
 ) -> None:
     document = _room(ROOM)
@@ -120,7 +122,7 @@ def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
         wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
         for wall, value in impedance.items()
     }
-    # 左側牆分了區（一扇門＋實測補滿）、右側牆整面實測：斜牆沒挑都要紅字（斜牆不收實測）。
+    # 左側牆分了區（一扇門＋實測補滿）、右側牆整面實測：斜牆沒挑就照側牆（#1446 第 1 條），選單列得出實測表。
     room = cast(Doc, scene["room_m"])
     length, height = float(cast(float, room["Lx"])), float(cast(float, room["Lz"]))
     from aosr.materials import library
@@ -143,16 +145,20 @@ def test_measured_side_wall_shows_red_prompt_on_unpicked_corners(
         show_setup_tab(page, "room")
         page.locator("#room-plan").click()
 
-        for key in ("front_left", "back_left"):
+        for key in CORNER_NAMES:
             item = _row(page, key)
-            expect(item).to_contain_text("請選一個")
-            expect(item).not_to_contain_text("同側牆")
-            color = cast(str, item.locator(".initial-now").evaluate("node => getComputedStyle(node).color"))
-            red, green, blue = (int(part) for part in re.findall(r"\d+", color)[:3])
-            assert red > green and red > blue, (key, color)
+            expect(item).to_contain_text("同側牆")
+            expect(item).not_to_contain_text("請選一個")
 
-        for key in ("front_right", "back_right"):
-            expect(_row(page, key)).to_contain_text("請選一個")
+        # 斜牆的選單跟六面同一份：材料庫內建的實測表也列得出來，挑了存檔就寫進 corner_materials。
+        _row(page, "front_left").click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text=HARD_SURFACE_LABEL).click()
+        expect(_row(page, "front_left")).to_contain_text(HARD_SURFACE_LABEL)
+        expect(_row(page, "front_left")).not_to_contain_text("同側牆")
+        _save(page)
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        corners = cast(dict[str, Doc], cast(Doc, cast(Doc, stored["scene"])["plan"])["corner_materials"])
+        assert cast(Doc, corners["front_left"]["material"])["kind"] == "measured_impedance"
         _assert_quiet(watched)
 
 
