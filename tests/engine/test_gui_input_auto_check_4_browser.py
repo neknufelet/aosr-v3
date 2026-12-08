@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Browser, Route, expect
 
@@ -36,7 +37,7 @@ def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_ver
                                                                                                  browser: Browser) -> None:
     """複查發現 1：牆面表單把天花那層棉改厚到超過上限、沒離開那一格就直接按「交給程式最佳化 ▸」：不存、不跳，頂條紅字。"""
     _ceiling_room(tmp_path, 0.12)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440, fake_clock=True) as watched:
         page = watched.page
         _opened(page)
         no_autosave(page)  # 考的是紅著時開始挑材料不存不跳；自動存檔照存畫面上的草稿，另有考卷
@@ -44,10 +45,22 @@ def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_ver
         sent, left = _sent(page), []
 
         def leave(route: Route) -> None:
-            left.append(route.request.url)
+            request = route.request
+            if urlsplit(request.url).path == "/api/gradient/jobs" and request.method == "GET":
+                route.fallback()  # 頂列查工作狀態，讓伺服器正常回覆。
+                return
+            left.append(request.url)
             route.fulfill(status=200, body="ok")
 
-        page.route("**/gradient**", leave)
+        page.route(lambda url: urlsplit(url).path == "/gradient", leave)
+        page.route(f"{base}/api/gradient/**", leave)
+        # 按之前用假時鐘觸發一次頂列輪詢，確認工作清單由伺服器回覆。
+        with page.expect_response(
+            lambda reply: urlsplit(reply.url).path == "/api/gradient/jobs" and reply.request.method == "GET"
+        ) as status:
+            page.clock.run_for(5000)
+        assert sent == [] and left == [], (sent, left)
+        assert status.value.json()["jobs"] == []
         field = page.locator("#layer-ceiling-0-thickness_m")
         field.focus()
         field.fill("0.27")

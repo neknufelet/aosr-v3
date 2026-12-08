@@ -173,12 +173,14 @@ class JobManager:
         return None if latest is None else self.run_seconds(latest[1])
 
     def start(self, scheme_path: Path, *, reference_scheme: str | None = None,
-              job_fields: Mapping[str, str] | None = None) -> dict[str, object]:
+              job_fields: Mapping[str, str] | None = None, run_id: str | None = None) -> dict[str, object]:
         """一般起算讀的是 schemes/<代號>.json，檔名就是已過代號白名單的方案代號。
 
         參考時間（#1128）：這份方案上一次算完量到的；沒算過就看 ``reference_scheme``（同一間房的另一份，例如搜尋存成
         方案時的搜尋起點）上一次量到的；都沒有才用這台管理員的預設值。109 那種房一場約 21 分，固定的 360 秒差太多。
-        ``job_fields`` 另記進狀態檔（例如第三階段採用記下是哪一跑開的）。"""
+        ``job_fields`` 另記進狀態檔（例如第三階段採用記下是哪一跑開的）；``run_id`` 可由呼叫端先配好以在起算前落盤快照。"""
+        if run_id is not None and (len(run_id) != 32 or any(char not in "0123456789abcdef" for char in run_id)):
+            raise ValueError("計算代號無效")
         name = scheme_path.stem
         fields: dict[str, object] | None = None
         for source, label in ((name, "上一次算這份方案量到的"),
@@ -189,7 +191,7 @@ class JobManager:
                 break
         if job_fields:
             fields = {**(fields or {}), **job_fields}
-        return self._start(scheme_path, uuid.uuid4().hex, name, job_fields=fields)
+        return self._start(scheme_path, uuid.uuid4().hex if run_id is None else run_id, name, job_fields=fields)
 
     def start_snapshot(self, scheme_json: str, scheme_label: str, *, extra_args: tuple[str, ...] = (),
                        job_fields: dict[str, object] | None = None) -> dict[str, object]:

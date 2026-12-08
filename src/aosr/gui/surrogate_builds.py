@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -37,7 +38,7 @@ from aosr.gradient.surrogate_files import (
     EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, ESTIMATE_LABEL, FIXED_ROUNDS_FILE, PROGRESS_FILE, RESULT_FILE,
     SurrogateProgress, SurrogateResult, device_warning, estimate, fixed_round_lines, holdout_skip_text, read_fixed_rounds,
 )
-from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_snapshot_atomic, write_text_atomic,
 )
@@ -190,8 +191,9 @@ class SurrogateBuilds:
         return ("finished", record) if record is not None else ("vanished", None)
 
     def _state(self, build: SurrogateBuild, progress: SurrogateProgress | None,
-               result: SurrogateResult | None) -> str:
-        status, record = self._status(build)
+               result: SurrogateResult | None,
+               status_record: tuple[str, StepExit | None] | None = None) -> str:
+        status, record = self._status(build) if status_record is None else status_record
         if status == "running":
             if build.step.stop_requested:
                 return "stopping"
@@ -209,11 +211,15 @@ class SurrogateBuilds:
         return "failed"
 
     def view(self, build: SurrogateBuild) -> dict[str, object]:
+        # 先讀離開碼與服務狀態再讀結果檔（#1742 審查 A3）：建模一律先寫結果檔、行程結束後才寫離開碼，
+        # 這樣不會在「結果還沒讀到 → 剛完工寫出離開碼」的空窗裡把成功離開碼誤判成失敗。
+        status, record = self._status(build)
         work = self._dir(build.build_id) / "work"
         progress, progress_note = _read(work / PROGRESS_FILE, SurrogateProgress)
         result, result_note = _read(work / RESULT_FILE, SurrogateResult)
-        state = self._state(build, progress, result)
-        _, record = self._status(build)
+        if status == "finished" and record is not None and record.exit_code in (EXIT_INSTALLED, EXIT_NOT_USABLE) and result is None:
+            result, result_note = _read(work / RESULT_FILE, SurrogateResult)
+        state = self._state(build, progress, result, status_record=(status, record))
         running = state in RUNNING_STATES
         # 開跑那一道固定材料核對每做一次的數字（#1128）；核過一次之後還在建模就是在補訓練。
         checks = read_fixed_rounds(work / FIXED_ROUNDS_FILE)
@@ -311,6 +317,20 @@ class SurrogateBuilds:
                 "estimate_note": (f"{ESTIMATE_LABEL}：開建前只有這台機器前幾次的實際花費可參考（面片、網格、頻率點數不同就不能直接套）；"
                                   "開建後照這一跑量到的速度推")}
 
+    def _launch_build(self, build: SurrogateBuild, argv: tuple[str, ...]) -> None:
+        try:
+            self.jobs.launcher.launch(build.step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
+        except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
+            verdict = classify_launch_error(
+                error, is_active=lambda: self.jobs.launcher.is_active(build.step.unit),
+                has_exit=lambda: self._exit(build) is not None)
+            if verdict == "running":
+                return
+            message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+            if verdict == "failed":
+                write_exit(self._exit_path(build.build_id), StepExit(exit_code=None, error=message, finished_at=time.time()))
+            raise LaunchFailed(message) from error
+
     def start(self, scheme_id: str, request: SurrogateRequest) -> dict[str, object]:
         text, slot, key, entries, allowed, configuration = self._checked(scheme_id, request.search)
         if request.search is None and any(is_fixed_target(target) for targets in allowed.values() for target in targets):
@@ -358,11 +378,7 @@ class SurrogateBuilds:
                                    created_at=time.time(), request=request,
                                    step=BuildStep(unit=f"{BUILD_UNIT_PREFIX}{build_id}", launched_at=time.time(), argv=argv))
             self._save(build)
-            try:
-                self.jobs.launcher.launch(build.step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
-            except (LaunchFailed, OSError) as error:
-                write_exit(self._exit_path(build_id), StepExit(exit_code=None, error=str(error), finished_at=time.time()))
-                raise LaunchFailed(str(error)) from error
+            self._launch_build(build, argv)
             return self.view(build)
 
     def get(self, build_id: str) -> dict[str, object]:
@@ -379,7 +395,18 @@ class SurrogateBuilds:
             build = self._build(build_id)
             if self._status(build)[0] != "running":
                 raise ActionRefused("這一次建模沒有在算，不用停")
-            self.jobs.launcher.stop(build.step.unit)
+            try:
+                self.jobs.launcher.stop(build.step.unit)
+            except (LaunchFailed, subprocess.TimeoutExpired) as error:
+                # 查到還在跑與送停止命令之間服務剛好自己結束並卸載（#1742 複查 A6）：重查狀態，已不在跑就照沒有在算回。
+                try:
+                    if self._status(build)[0] != "running":
+                        raise ActionRefused("這一次建模沒有在算，不用停") from None
+                except (LaunchFailed, subprocess.TimeoutExpired):
+                    pass
+                if isinstance(error, subprocess.TimeoutExpired):
+                    raise LaunchFailed("停止服務逾時，沒有回應") from error
+                raise
             build = build.model_copy(update={"step": build.step.model_copy(update={"stop_requested": True})})
             self._save(build)
             return self.view(build)
@@ -402,6 +429,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 409)
     except LaunchFailed as error:
         return _error(str(error), 503)
+    except subprocess.TimeoutExpired:
+        return _error("服務指令逾時，沒有回應，請稍後再試", 503)
     except (PlanRefused, ValueError) as error:
         return _error(str(error), 400)
 

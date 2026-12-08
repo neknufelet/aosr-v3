@@ -83,7 +83,8 @@ def test_a_retried_adopt_keeps_design_settings_saved_after_the_interruption(tmp_
     original = read_design(data_dir, NAME)
     assert carried is not None and original is not None
     scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
-    edited = carried.model_copy(update={"original_scheme_id": NAME})
+    # #1742 起採用會自動把原方案指回開跑那一份（original_scheme_id 已經是 NAME），改那一格就不是改動了；改深度上限。
+    edited = carried.model_copy(update={"room_max_depth_m": 0.25})
     assert edited != carried
     write_design(data_dir, edited, scheme)
     follow.adopt(job_id)

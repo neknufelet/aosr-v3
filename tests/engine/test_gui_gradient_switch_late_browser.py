@@ -57,7 +57,7 @@ def test_a_late_start_error_stays_visible_after_selecting_a_job(browser: Browser
 
 
 def test_rebuild_of_a_deleted_scheme_explains_why_it_cannot_start(browser: Browser, tmp_path: Path) -> None:
-    """讀乙的預覽時重建已刪除方案的舊工作，要說明原因並保留乙。"""
+    """#1742：不再有 #job-rebuild 鈕；讀乙的預覽時看著已刪除方案的被拒收舊工作，仍保留乙並可在載完後開跑。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -69,11 +69,8 @@ def test_rebuild_of_a_deleted_scheme_explains_why_it_cannot_start(browser: Brows
         _switch(page, SECOND)
         pick = page.locator("#scheme-pick")
         expect(pick.locator(f'option[value="{NAME}"]')).to_have_count(0)
-        with page.expect_response(lambda reply: urlsplit(reply.url).path == f"{JOBS_PATH}/{job}") as event:
-            page.locator("#job-rebuild").click()
-        assert event.value.json()["scheme_id"] == NAME
+        expect(page.locator("#job-rebuild")).to_have_count(0)
         _flush(page)
-        expect(page.get_by_text("這份方案開不了第三階段搜尋", exact=False)).to_be_visible()
         expect(pick).to_have_value(SECOND)
         _release(page, held, SECOND)
         expect(page.locator("#start")).to_be_enabled()
@@ -196,7 +193,7 @@ def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp
 
 
 def test_installing_a_different_surrogate_slot_does_not_send_a_preview(browser: Browser, tmp_path: Path) -> None:
-    """甲的替身裝好了，乙用另一條頻率軸的格子，乙不用重送預覽。"""
+    """甲的替身裝好了，乙用另一條頻率軸的格子，乙不用重送預覽，小字維持顯示。"""
     data_dir = _data(tmp_path, surrogate=False)
     base_scheme = _axis_scheme()
     scene = base_scheme.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})
@@ -206,14 +203,11 @@ def test_installing_a_different_surrogate_slot_does_not_send_a_preview(browser: 
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        slot = page.locator("#surrogate-slot")
-        original_slot = slot.inner_text()
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         _switch(page, SECOND)
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
-        assert slot.inner_text() != original_slot
         posts = _plan_posts(page)
         _install_and_poll(page, data_dir, launcher)
-        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
+        expect(page.locator("#prepare-hint")).to_be_visible()
         assert posts == []

@@ -89,6 +89,15 @@ def _swap_design_zone(data_dir: Path) -> None:
     path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
 
 
+def drop_adopted_original(data_dir: Path, name: str) -> None:
+    """#1742 起採用會自動把新方案的原方案指回開跑那一刻的房間，提醒就不出現。考「沒指原方案時提醒怎麼講」的題目
+    用這一支把新方案設計設定的原方案清掉，模擬 #1742 之前存成的舊資料或人手清掉。"""
+    design = read_design(data_dir, name)
+    assert design is not None and design.original_scheme_id is not None
+    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    write_design(data_dir, design.model_copy(update={"original_scheme_id": None}), scheme)
+
+
 def test_preview_and_job_detail_warn_before_the_run_and_stop_once_the_adopted_design_points_an_original(
         tmp_path: Path) -> None:
     """抓：預覽（開跑前）不講、這一跑的細節不講，或存成方案後使用者已經替那一份指了原方案還一直講。"""
@@ -105,8 +114,10 @@ def test_preview_and_job_detail_warn_before_the_run_and_stop_once_the_adopted_de
     follow = _follow(data_dir, launcher)
     assert follow.detail(job_id)["baseline_warning"] == warning
     adopted = cast(dict[str, object], follow.adopt(job_id)["adopted"])
-    assert follow.detail(job_id)["baseline_warning"] == warning
     name = str(adopted["scheme_id"])
+    assert follow.detail(job_id)["baseline_warning"] is None  # #1742：採用時自動指回開跑那一刻的房間，提醒不出現
+    drop_adopted_original(data_dir, name)  # 舊資料或人手清掉：沒有原方案時提醒照舊是那一句
+    assert follow.detail(job_id)["baseline_warning"] == warning
     (data_dir / "schemes" / "room-original.json").write_text(
         _scheme().model_copy(update={"scheme_id": "room-original"}).model_dump_json(), encoding="utf-8")
     design = read_design(data_dir, name)
@@ -128,7 +139,9 @@ def test_a_search_zone_the_search_swapped_for_a_fixed_material_is_named_after_ad
     job_id = _done_job(data_dir, launcher, exported)
     follow = _follow(data_dir, launcher)
     assert follow.detail(job_id)["baseline_warning"] is None
-    follow.adopt(job_id)
+    adopted = cast(dict[str, object], follow.adopt(job_id)["adopted"])
+    assert follow.detail(job_id)["baseline_warning"] is None  # #1742：採用時自動指回開跑那一刻的房間，提醒不出現
+    drop_adopted_original(data_dir, str(adopted["scheme_id"]))  # 舊資料或人手清掉：照存成的那一份點名被換掉的區
     warning = cast(str, follow.detail(job_id)["baseline_warning"])
     assert "r0_c0" in warning and f"「{ENTRY.label}」" in warning
 

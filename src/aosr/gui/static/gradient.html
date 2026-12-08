@@ -22,23 +22,12 @@
     <p id="scheme-message" aria-live="polite"></p>
   </section>
 
-  <section id="baseline-block" hidden>
-    <h6>原本的房間</h6>
-    <div id="baseline-missing" hidden>
-      <p class="warn-line">還沒指，改善多少會算不出來</p>
-      <p id="baseline-pick-row" class="pick-row"><select id="baseline-pick" aria-label="原本的房間"></select>
-        <button id="baseline-set" type="button">指定</button></p>
-    </div>
-    <p id="baseline-chosen" class="pick-row" hidden><span class="ok">✓</span> <span id="baseline-name"></span>
-      <button id="baseline-change" type="button" class="quiet">換</button></p>
-    <p id="baseline-message" aria-live="polite"></p>
-  </section>
-
   <section id="start-block" hidden>
-    <h6>替身</h6>
-    <p id="surrogate-line"></p>
     <p id="busy-line" class="status-line" hidden></p>
     <p><button id="start" type="button" class="primary wide">開始挑材料</button></p>
+    <p id="prepare-hint" class="hint" hidden>這份切法第一次挑，會先自己準備（要多花一些時間），之後就直接開始。</p>
+    <p id="prepare-progress" class="status-line" hidden></p>
+    <p id="rebuild-note" class="warn-line" hidden>替身要重建，按開始挑材料就會先重建</p>
     <p id="start-message" aria-live="polite"></p>
   </section>
 
@@ -51,6 +40,8 @@
       <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
       <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
+      <label>完整解預算（次）<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
     </div>
     </details>
     <p id="form-message" aria-live="polite"></p>
@@ -65,32 +56,11 @@
     <details><summary>交給搜尋命令列的參數</summary><pre id="plan-arguments"></pre></details>
   </section>
 
-  <section id="surrogate-block" hidden>
-    <h2>替身</h2>
-    <p id="surrogate-state"></p>
-    <p id="surrogate-slot" class="hint path"></p>
-    <div id="surrogate-build-form" hidden>
-      <p id="surrogate-history" class="hint"></p>
-      <div class="option-grid">
-        <label>完整解預算（次）<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
-        <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
-      </div>
-      <p class="hint">停止規則不變：殘差達標或預算用完就停；建完一定跑留出驗證，兩把尺都過、准用閘門核過才放進來用。改的值照實記進替身身分。</p>
-      <p><button id="build-surrogate" type="button" class="primary">建替身</button></p>
-    </div>
-    <div id="surrogate-build" hidden>
-      <h3>建替身進度</h3>
-      <p id="build-state"></p>
-      <p id="build-device" class="notice" hidden></p>
-      <p id="build-estimate"></p>
-      <div id="build-checks" hidden><p>開跑那一道固定材料核對每一次的數字：</p><ul></ul></div>
-      <p id="build-error" class="notice" hidden></p>
-      <details><summary>輸出最後幾行</summary><pre id="build-log"></pre></details>
-      <p><button id="stop-build" type="button" class="danger">停止建替身</button></p>
-    </div>
-    <p id="surrogate-message" aria-live="polite"></p>
+  <section id="prepare-failure-block" hidden>
+    <h2>準備失敗</h2>
+    <p id="prepare-failure-reason" class="notice"></p>
+    <details id="prepare-failure-details"><summary>輸出最後幾行</summary><pre id="prepare-log"></pre></details>
   </section>
-
 
   <section id="jobs-block">
     <h2>搜尋清單</h2>
@@ -108,12 +78,10 @@
       <button id="job-stop" type="button" class="danger" hidden>停止</button>
       <button id="job-resume" type="button" hidden title="候選輪做到一半停的，從最後一輪接下去；前段還沒收好就停的，前段從頭重算">接續</button>
       <button id="job-endpoint" type="button" hidden>跑終點</button>
-      <button id="job-rebuild" type="button" hidden>重建替身</button>
       <button id="job-adopt" type="button" hidden>存成方案、算結果頁</button>
     </p>
     <p id="job-endpoint-note" class="hint" hidden></p>
     <div id="job-template-tries" hidden></div>
-    <p id="job-baseline-warning" class="warn-line" hidden></p>
     <p id="job-adopted" hidden></p>
     <p id="job-message" aria-live="polite"></p>
     <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>

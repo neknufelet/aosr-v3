@@ -23,6 +23,7 @@ from tests.engine.test_gui_gradient_follow import (
     BUILTIN_FIXED, NEW_PANEL, NEW_WOOL, OLD_PANEL, OLD_WOOL, _done_job, _exported, _follow, _renamed, _tried_job, _tried_labels)
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _data, _jobs
 from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
+from tests.engine.test_gui_search_misleading import drop_adopted_original
 
 Labels = list[str]
 
@@ -186,6 +187,8 @@ def test_after_adoption_the_warning_uses_the_current_name_of_the_same_material(t
     renamed = _ENTRY.validate_python(_fixed().model_dump(mode="json") | {"label": "今日改名吸音板"})
     user_library_path(data_dir).write_text(library.dump_user_library((renamed,)), encoding="utf-8")
     follow = _follow(data_dir, launcher)
-    follow.adopt(job_id)
+    adopted = cast(dict[str, object], follow.adopt(job_id)["adopted"])
+    assert follow.detail(job_id)["baseline_warning"] is None  # #1742：採用時自動指回開跑那一刻的房間，提醒不出現
+    drop_adopted_original(data_dir, str(adopted["scheme_id"]))  # 舊資料或人手清掉：提醒要用現在材料庫的名字
     after = follow.detail(job_id)["baseline_warning"]
     assert isinstance(after, str) and "「今日改名吸音板」" in after and OLD_PANEL not in after, after

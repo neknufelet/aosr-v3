@@ -36,6 +36,7 @@ from starlette.routing import Route
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.build_list import BuildList, build_list
@@ -52,6 +53,7 @@ from aosr.reporting.compare import comparison_problems
 from aosr.reporting.evaluation import LoadedResult
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_three_plan import pinned_corner_materials
 
 RUN_ID_LENGTH = 32
 # 設計那一跑開算時存進 runs/<代號>/ 的兩份：設計設定、它指的原方案（逐塊審主線第一步 #2，KKT 12-03「跟算的當時那份比」）。
@@ -431,6 +433,29 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     return _compare(deps, view, design_path, found.path, attempts), baseline
 
 
+def _same_original_scheme(now_bytes: bytes, kept_bytes: bytes, deps: ZoneResultDeps) -> bool | None:
+    """原方案沒改但開跑快照自動補上預設低頻軸或固定斜牆材質時，語意仍為同一份原方案（#1742 審查 A12）。
+    現行原方案過不了完整檢查而補不出斜牆材質時回 ``None``（比不出來），不讓整張分區附表失敗（#1742 複查 N3）。"""
+    if now_bytes == kept_bytes:
+        return True
+    try:
+        now_scheme = Scheme.model_validate_json(now_bytes)
+        kept_scheme = Scheme.model_validate_json(kept_bytes)
+    except ValueError:
+        return False
+    if now_scheme == kept_scheme:
+        return True
+    normalized = now_scheme
+    if normalized.scene.low_frequency_axis is None and kept_scheme.scene.low_frequency_axis == LowFrequencyAxis.SEARCH_48:
+        normalized = normalized.model_copy(update={"scene": normalized.scene.model_copy(
+            update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
+    try:
+        normalized = pinned_corner_materials(normalized, capabilities=deps.capabilities, directivity=deps.directivity)
+    except (ValueError, KeyError, RuntimeError, OSError):
+        return None
+    return normalized == kept_scheme
+
+
 def _original_moved(deps: ZoneResultDeps, settings: DesignSettings | None, run_id: str) -> tuple[str, ...]:
     """照開算當時那一份比、而原方案現在的檔已經不一樣（改存過或刪掉）：提醒一句，比較的對象不換。"""
     kept = _snapshot(deps, run_id, ORIGINAL_SNAPSHOT)
@@ -438,11 +463,18 @@ def _original_moved(deps: ZoneResultDeps, settings: DesignSettings | None, run_i
         return ()
     now = deps.data_dir / "schemes" / f"{settings.original_scheme_id}.json"
     try:
-        same = now.read_bytes() == kept.read_bytes()
+        same = _same_original_scheme(now.read_bytes(), kept.read_bytes(), deps)
     except OSError:
         same = False
-    return () if same else (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
-                            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
+    except (ValueError, KeyError, RuntimeError):
+        same = None
+    if same is True:
+        return ()
+    if same is None:
+        return (f"原方案「{settings.original_scheme_id}」現在的檔案過不了完整檢查，比不出來有沒有改過；"
+                "這裡照開算當時那一份比。",)
+    return (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
+            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
 
 
 def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
@@ -458,8 +490,8 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
     except OSError:
         pass  # 存不下不擋開算：重開時照現在的檔比（跟以前一樣）
     try:
-        settings = _settings(deps, scheme)
-        baseline = derive_baseline(scheme, _original(deps, settings, scheme), settings=settings)
+        settings = _settings(deps, scheme, design_run_id)
+        baseline = derive_baseline(scheme, _original(deps, settings, scheme, design_run_id), settings=settings)
     except BaselineRefused:
         return None
     if not baseline.changed:

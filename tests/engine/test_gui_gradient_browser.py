@@ -109,7 +109,7 @@ def _clean(page: Page, errors: list[str]) -> None:
 
 
 def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Browser, tmp_path: Path) -> None:
-    """抓沒替身還讓人按開始、建替身的預算沒送出去、建模進度與停止沒接上。"""
+    """沒有替身時「開始挑材料」可按、小字在；在進階填預算後按開始會先準備、顯示進度 N/M 並鎖住預算；停止後解鎖回預設且不接續。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
@@ -117,14 +117,15 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         expect(page.locator("#form-block")).to_be_visible()
         # 房間圖取代代號表（老闆 11-29）：交給搜尋的兩區畫成「程式挑」。
         expect(page.locator(".zm-zone.search")).to_have_count(2)
-        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
-        expect(page.locator("#start")).to_be_disabled()
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#prepare-hint")).to_be_visible()
+        expect(page.locator("#prepare-hint")).to_contain_text("這份切法第一次挑，會先自己準備")
+        page.locator("#run-options summary").click()
         expect(page.locator("#max-full-solves")).to_have_value("1000")
-        expect(page.locator("#surrogate-history")).to_contain_text("還沒建過替身")
         page.locator("#max-full-solves").fill("1500")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身：匯出完整模型")
-        expect(page.locator("#build-device")).to_be_hidden()  # 進度檔還沒寫：還不知道用哪個裝置
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_be_visible()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中：匯出完整模型")
         unit, argv, _, _ = launcher.launched[-1]
         assert "surrogate" in unit and argv[argv.index("--max-full-solves") + 1] == "1500"
         assert "--stop-residual" not in argv
@@ -133,48 +134,44 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         work.mkdir(parents=True)
         (work / PROGRESS_FILE).write_text(_progress(time.time()).model_dump_json(), encoding="utf-8")
         _tick(page)
-        expect(page.locator("#build-state")).to_contain_text("完整解快照、補點、投影")
-        expect(page.locator("#build-estimate")).to_contain_text("推估")
-        expect(page.locator("#build-estimate")).to_contain_text("還要約")
-        _device_warning_follows_progress(page, work)
-        expect(page.locator("#build-surrogate")).to_be_disabled()
-        # 建模中重開頁面（#1119）：印這一份實際的完整解上限（另填的 1500，不是預設 1000），兩格換成這一份的值並鎖住。
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 96/1500")
+        _device_warning_follows_progress(page, url, build_id, work)
+        expect(page.locator("#start")).to_be_disabled()
+        # 準備中重開頁面（#1119、#1742）：進度與停止鈕照樣在，進階兩格換成這一份另填的值並鎖住。
         page.reload()
-        expect(page.locator("#build-state")).to_contain_text("完整解上限 1500 次（這一份另填）、停止殘差 0.001（預設）")
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 96/1500")
+        page.locator("#run-options summary").click()
         expect(page.locator("#max-full-solves")).to_have_value("1500")
         expect(page.locator("#max-full-solves")).to_be_disabled()
         expect(page.locator("#stop-residual")).to_be_disabled()
         _shot(page, "1119-surrogate-reopened-budget")
         page.locator("#scheme-pick").dispatch_event("change")
-        expect(page.locator("#busy-line")).to_contain_text("正在建替身")
-        # 機器在忙是狀態、不是錯（老闆 11-29「紅字不是錯誤嗎」）：一般顏色，開始鈕收起來。
-        expect(page.locator("#busy-line")).to_have_class("status-line")
-        expect(page.locator("#start")).to_be_hidden()
-        expect(page.locator("#busy-open")).to_have_text("看建替身進度")
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 96/1500")
+        expect(page.locator("#start")).to_be_disabled()
         _shot(page, "1-6b-1-surrogate-building")
-        page.locator("#stop-build").click()
-        expect(page.locator("#build-state")).to_contain_text("停止中")
+        page.locator("#stop-prepare").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("停止中")
         assert launcher.stopped == [unit]
-        # 建模真的停了（服務不在了）：兩格放回預設、解鎖，下一次開建不會悄悄帶這一份另填的 1500（#1119）。
+        # 準備真的停了（服務不在了）：不接續開跑，兩格放回預設、解鎖，下一次不會悄悄帶這一份另填的 1500。
         launcher.active.discard(unit)
         _tick(page)
+        expect(page.locator("#start-message")).to_contain_text("已停止準備")
         expect(page.locator("#max-full-solves")).to_be_enabled()
         expect(page.locator("#max-full-solves")).to_have_value("1000")
         expect(page.locator("#stop-residual")).to_be_enabled()
+        assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
 
 
-def _device_warning_follows_progress(page: Page, work: Path) -> None:
-    """沒用顯卡就提醒（#1591，老闆 12-03）：進度檔記處理器（舊檔沒有那一格也算）就有那一句，記顯卡就沒有。"""
-    expect(page.locator("#build-device")).to_be_visible()
-    expect(page.locator("#build-device")).to_contain_text("沒用顯卡（舊紀錄沒寫原因）")
+def _device_warning_follows_progress(page: Page, base: str, build_id: str, work: Path) -> None:
+    """沒用顯卡就提醒（#1591）：建模 API 依進度檔回 device_warning，記顯卡就沒有。"""
+    reply = page.request.get(f"{base}/api/gradient/surrogates/{build_id}").json()
+    assert reply["device_warning"] and "沒用顯卡（舊紀錄沒寫原因）" in reply["device_warning"]
     on_gpu = _progress(time.time()).model_copy(update={"device": "gpu", "device_reason": "顯卡剩 9000 MiB"})
     (work / PROGRESS_FILE).write_text(on_gpu.model_dump_json(), encoding="utf-8")
-    _tick(page)
-    expect(page.locator("#build-device")).to_be_hidden()
+    assert page.request.get(f"{base}/api/gradient/surrogates/{build_id}").json()["device_warning"] is None
     (work / PROGRESS_FILE).write_text(_progress(time.time()).model_dump_json(), encoding="utf-8")
-    _tick(page)
-    expect(page.locator("#build-device")).to_be_visible()
+    assert page.request.get(f"{base}/api/gradient/surrogates/{build_id}").json()["device_warning"] is not None
 
 
 def _progress(now: float) -> SurrogateProgress:
@@ -188,8 +185,8 @@ def _progress(now: float) -> SurrogateProgress:
 
 
 def _preview_and_start(page: Page, launcher: FakeLauncher) -> str:
-    expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
-    expect(page.locator("#surrogate-line")).to_have_text("✓ 這份切法有替身")
+    expect(page.locator("#start")).to_be_enabled()
+    expect(page.locator("#prepare-hint")).to_be_hidden()
     # 開跑選項收在「進階」（老闆 11-29「這麼多字要幹嘛」）；改了自己重新預覽，沒有「預覽」鈕。
     page.locator("#run-options summary").click()
     expect(page.locator("#max-steps")).to_have_value("60")
@@ -338,7 +335,7 @@ def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(brow
 
 
 def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser, tmp_path: Path) -> None:
-    """抓替身被准用閘門拒收時畫面只說「失敗」、沒有重建的路，或重建沒帶「換掉舊的」。"""
+    """替身被准用閘門拒收時左欄講「替身要重建，按開始挑材料就會先重建」，按開始會帶 --replace 重建。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
@@ -351,47 +348,36 @@ def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser,
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("替身核不過")
         expect(page.locator("#job-failures")).to_contain_text("ReducedModelNotValidated")
-        page.locator("#job-rebuild").click()
-        expect(page.locator("#surrogate-message")).to_contain_text("被准用閘門拒收")
+        expect(page.locator("#job-rebuild")).to_have_count(0)
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
         _shot(page, "1-6b-6-surrogate-refused-rebuild")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         _, argv, _, _ = launcher.launched[-1]
         assert "--replace" in argv
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_the_baseline_is_picked_on_the_page_and_saved_into_the_design(browser: Browser, tmp_path: Path) -> None:
-    """老闆 11-29「這麼多字要幹嘛」：沒指原本的房間時左欄一行短句加一個下拉，名字是這一份開頭的那一份排第一、標「建議」；
-    按「指定」寫進這一份的設計設定、那一行換成打勾的名字。只有自己一份方案時下拉整行收掉，不留按不下去的鈕。"""
+    """#1742 第 1 條：03 頁拿掉「原本的房間」整段，改選硬牆也不再出現「還沒指」；伺服器 POST /baseline 仍保留可用。"""
     data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
-        page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
-        page.locator("#run-options summary").click()
-        page.locator("#mount").select_option("rigid")
-        expect(page.locator("#baseline-missing")).to_be_visible()
-        expect(page.locator("#baseline-missing")).to_contain_text("還沒指，改善多少會算不出來")
-        expect(page.locator("#baseline-pick-row")).to_be_hidden()
-        _clean(page, watched.page_errors + watched.console_errors)
     base = "zone"
     (data_dir / "schemes" / f"{base}.json").write_text(
         _axis_scheme().model_copy(update={"scheme_id": base}).model_dump_json(), encoding="utf-8")
-    (data_dir / "schemes" / "other.json").write_text(
-        _axis_scheme().model_copy(update={"scheme_id": "other"}).model_dump_json(), encoding="utf-8")
+    launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#baseline-block")).to_have_count(0)
+        expect(page.locator("#job-baseline-warning")).to_have_count(0)
         page.locator("#run-options summary").click()
         page.locator("#mount").select_option("rigid")
-        expect(page.locator("#baseline-pick-row")).to_be_visible()
-        expect(page.locator("#baseline-pick option").first).to_have_text(f"{base}（建議）")
-        expect(page.locator("#baseline-pick")).to_have_value(base)
-        page.locator("#baseline-set").click()
-        expect(page.locator("#baseline-chosen")).to_be_visible()
-        expect(page.locator("#baseline-name")).to_have_text(base)
-        expect(page.locator("#baseline-missing")).to_be_hidden()
+        expect(page.locator("#plan-arguments")).to_contain_text("--mount rigid")
+        assert "原本的房間" not in page.locator("body").inner_text()
+        assert "改善多少會算不出來" not in page.locator("body").inner_text()
+        reply = page.request.post(f"{url}/api/gradient/schemes/{NAME}/baseline", data={"original_scheme_id": base})
+        assert reply.ok
         design = read_design(data_dir, NAME)
         assert design is not None and design.original_scheme_id == base
         _clean(page, watched.page_errors + watched.console_errors)
@@ -457,7 +443,8 @@ def test_server_errors_and_a_long_wait_are_said_plainly(browser: Browser, tmp_pa
         _shot(page, "1-6b-7-waiting-for-lock")
         assert len(held) == 1
         held[0].fulfill(status=409, json={"error": "已經有一跑在算（abc）", "busy": "aosr-gradient-elsewhere-0"})
-        expect(page.locator("#start-message")).to_contain_text("別的資料夾或命令列開的第三階段計算（服務 aosr-gradient-elsewhere-0）")
+        expect(page.locator("#start-message")).to_contain_text("整台機器同時只跑一件：別處的挑材料正在算，等它做完或先停掉")
+        expect(page.locator("#start-message")).not_to_contain_text("aosr-gradient")
         assert launcher.launched == []
         _clean(page, watched.page_errors + [error for error in watched.console_errors
                                             if "status of 500" not in error and "status of 409" not in error])
@@ -470,28 +457,25 @@ NOT_TRAINED = "梯度搜尋開始失敗：SurrogateNotTrainedOn：替身沒用�
 
 def test_library_families_the_surrogate_never_saw_say_rebuild_and_rebuild_with_them(browser: Browser,
                                                                                     tmp_path: Path) -> None:
-    """抓材料庫加了可最佳化材料、格子裡的替身沒訓練過它時，畫面照樣說「已經有替身」讓人開跑，
-    或重建沒帶「換掉舊的」與材料庫（重建了還是沒訓練到它）。"""
+    """材料庫加了沒訓練過的可最佳化材料時，左欄提示要重建、按開始挑材料會帶 --replace 與 --materials 先重建。"""
     data_dir = _data(tmp_path)
     user_library_path(data_dir).write_text(library.dump_user_library((_optimizable(),)), encoding="utf-8")
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("替身沒用這些材料訓練過，要重建")
-        expect(page.locator("#surrogate-state")).to_contain_text("rock_wool_60k 沒訓練過")
-        expect(page.locator("#surrogate-state")).to_have_class("notice")
-        expect(page.locator("#start")).to_be_disabled()
-        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
+        expect(page.locator("#start")).to_be_enabled()
         _shot(page, "2-3c-1-not-trained-rebuild")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         _, argv, _, _ = launcher.launched[-1]
         assert "--replace" in argv and "--materials" in argv
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_a_start_refused_for_untrained_materials_says_so_and_offers_a_rebuild(browser: Browser, tmp_path: Path) -> None:
-    """抓背景開跑那一步才發現材料沒訓練過（網頁預覽之後材料庫才改）時，狀態只說「替身核不過」講不出原因、或沒有重建的路。"""
+    """背景開跑那一步才發現材料沒訓練過時，工作狀態照講原因，左欄提示按開始挑材料就會先重建。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
@@ -505,7 +489,9 @@ def test_a_start_refused_for_untrained_materials_says_so_and_offers_a_rebuild(br
         page = watched.page
         expect(page.locator("#job-state")).to_contain_text("替身沒用這些材料訓練過，要重建")
         expect(page.locator("#job-failures")).to_contain_text("rock_wool_60k 沒訓練過")
-        expect(page.locator("#job-rebuild")).to_be_visible()
+        expect(page.locator("#job-rebuild")).to_have_count(0)
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
         _shot(page, "2-3c-2-start-refused-not-trained")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -547,9 +533,8 @@ def _settles(page: Page, seen: list[str], most: int) -> None:
 
 def test_an_installed_build_the_materials_outgrow_does_not_loop_and_keeps_the_typed_budget(browser: Browser,
                                                                                          tmp_path: Path) -> None:
-    """抓 109 示範那一個迴圈：格子裡最新一份替身已裝好、但這一場的材料它沒訓練過時，showBuild 叫預覽、預覽又叫回
-    showBuild（幾分鐘六千多次預覽），每一圈把「完整解預算」改回預設，使用者另填的數字留不住（當時預設 600、打的 1000；預設改 1000 後考卷另填 1500）。
-    也抓修過頭：建好、這一次涵蓋得到時，畫面要自己換成「已經有替身」、開始鈕亮起來。"""
+    """格子裡最新一份替身已裝好但材料沒訓練過時，不會觸發無限預覽迴圈、另填的預算在重預覽時不被覆蓋；
+    材料涵蓋之後建好會自動接著開跑。"""
     data_dir = _data(tmp_path)
     library_file = user_library_path(data_dir)
     library_file.write_text(library.dump_user_library((_optimizable(),)), encoding="utf-8")
@@ -557,60 +542,60 @@ def test_an_installed_build_the_materials_outgrow_does_not_loop_and_keeps_the_ty
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         seen = _plan_posts(page)
-        expect(page.locator("#surrogate-state")).to_contain_text("替身沒用這些材料訓練過，要重建")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         unit = launcher.launched[-1][0]
         _installed(data_dir, launcher, unit)
         seen.clear()
         _tick(page)
-        expect(page.locator("#build-state")).to_contain_text("已放進這份切法的格子")
-        # 建好那一刻重新預覽一次（材料還是沒涵蓋：照講要重建），之後不再自己送。
+        expect(page.locator("#start-message")).to_contain_text("缺能用的模型")
         _settles(page, seen, 2)
-        expect(page.locator("#surrogate-state")).to_contain_text("替身沒用這些材料訓練過，要重建")
+        expect(page.locator("#rebuild-note")).to_be_visible()
+        page.locator("#run-options summary").click()
         expect(page.locator("#max-full-solves")).to_be_enabled()
         page.locator("#max-full-solves").fill("1500")
         seen.clear()
         _tick(page)
-        page.locator("#run-options summary").click()
         page.locator("#max-steps").fill("59")
         _settles(page, seen, 1)
         expect(page.locator("#max-full-solves")).to_have_value("1500")
-        # 109 示範的重現路：格子裡已經是裝好的那一份，重開頁面不准自己轉起來。
         seen.clear()
         page.reload()
-        expect(page.locator("#surrogate-state")).to_contain_text("替身沒用這些材料訓練過，要重建")
+        expect(page.locator("#rebuild-note")).to_be_visible()
         _settles(page, seen, 1)
         _shot(page, "2-9-3-installed-not-covered-no-loop")
+        page.locator("#run-options summary").click()
         page.locator("#max-full-solves").fill("1500")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("完整解上限 1500 次（這一份另填）")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         second = launcher.launched[-1]
         assert second[1][second[1].index("--max-full-solves") + 1] == "1500"
-        # 這一次涵蓋得到（材料庫拿掉沒訓練過的那一組）：建好就自己換成「已經有替身」、可以開跑。
+        # 這一次涵蓋得到（材料庫拿掉沒訓練過的那一組）：因準備期間材料庫變了不自動開，重新預覽後不再有重建提示且開始鈕可按。
         library_file.unlink()
         _installed(data_dir, launcher, second[0])
         _tick(page)
-        expect(page.locator("#surrogate-state")).to_have_text("這份切法已經有替身，可以直接開搜尋。")
+        expect(page.locator("#start-message")).to_have_text("準備好了，但方案在準備時改過，看過再按一次")
+        expect(page.locator("#rebuild-note")).to_be_hidden()
         expect(page.locator("#start")).to_be_enabled()
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_a_build_this_page_just_started_is_named_as_its_own(browser: Browser, tmp_path: Path) -> None:
-    """抓 109 示範那一句：這一頁剛按下建替身、還沒輪詢就按預覽，忙碌行與替身區說那件是「別的資料夾或命令列開的」。"""
+    """這一頁剛按下開始先準備、還沒輪詢就改進階選項重新預覽，不會誤判成「別的資料夾或命令列開的」。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        expect(page.locator("#prepare-hint")).to_be_visible()
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         page.locator("#run-options summary").click()
         page.locator("#max-steps").fill("59")
         expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 59")
-        expect(page.locator("#busy-line")).to_contain_text("正在建替身")
-        expect(page.locator("#busy-line")).not_to_contain_text("別的資料夾或命令列")
-        expect(page.locator("#surrogate-message")).not_to_contain_text("別的資料夾或命令列")
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
+        expect(page.locator("#busy-line")).to_be_hidden()
+        expect(page.locator("#start-message")).not_to_contain_text("別的資料夾或命令列")
         _shot(page, "2-9-4-own-build-named")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -729,30 +714,32 @@ def test_template_tries_say_when_a_name_comes_from_todays_library(browser: Brows
 
 
 def test_build_sends_the_options_on_the_form_and_lists_every_fixed_check(browser: Browser, tmp_path: Path) -> None:
-    """#1128（#1127 審查第 8 條）：預覽之後改了開跑選項、沒再按預覽就按建替身，送出去的要是表單上現在那一份
-    （搜尋真的要用的那一組起跑配置），不是舊預覽、也不是預設；建模進度列出開跑那一道固定材料核對每一次的數字。"""
+    """改了進階開跑選項後按開始先準備，送出去的起跑配置照表單選項；固定材料核對階段顯示進度且 API 保留核對數字。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
+        expect(page.locator("#prepare-hint")).to_be_visible()
         page.locator("#run-options summary").click()
         page.locator("#mount").select_option("rigid")
-        page.locator("#build-surrogate").click()
-        expect(page.locator("#build-state")).to_contain_text("建替身")
+        expect(page.locator("#plan-arguments")).to_contain_text("--mount rigid")
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         unit, argv, _, _ = launcher.launched[-1]
         assert argv[argv.index("--mount") + 1] == "rigid"
-        work = data_dir / SLOTS_DIR / "builds" / unit.removeprefix(BUILD_UNIT_PREFIX) / "work"
+        build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
+        work = data_dir / SLOTS_DIR / "builds" / build_id / "work"
         work.mkdir(parents=True)
         (work / PROGRESS_FILE).write_text(_progress(time.time()).model_dump_json(), encoding="utf-8")
         row = FixedCheckRound(check=1, full_solves=96, rank=267, target="fixed:glass_wool_48k_50mm_gap50", frequency_db=0.388, band_db=0.0047,
                               worst_hz=293.441, passed=False, seconds=840.0)
         (work / FIXED_ROUNDS_FILE).write_text(row.model_dump_json() + "\n", encoding="utf-8")
         _tick(page)
-        expect(page.locator("#build-checks")).to_be_visible()
-        expect(page.locator("#build-checks li")).to_have_text(
-            "固定材料核對第 1 次（完整解合計 96 次、秩 267）：「48K 玻璃棉 50 mm＋50 mm 空腔」逐頻 0.388 dB、帶能量 0.0047 dB，沒過（最差在 293.441 Hz）")
-        expect(page.locator("#build-estimate")).to_contain_text("過了就停")
+        expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 96/1500")
+        reply = page.request.get(f"{url}/api/gradient/surrogates/{build_id}").json()
+        assert reply["fixed_checks"] == [
+            "固定材料核對第 1 次（完整解合計 96 次、秩 267）：「48K 玻璃棉 50 mm＋50 mm 空腔」逐頻 0.388 dB、帶能量 0.0047 dB，沒過（最差在 293.441 Hz）"]
+        assert "過了就停" in reply["estimate"]["basis"]
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -775,7 +762,7 @@ def test_a_poll_due_while_the_last_one_is_still_out_is_made_up_not_dropped(brows
 
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+        expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#plan-summary")).not_to_be_empty()
         page.wait_for_timeout(500)  # 開頁那幾支（清單、預覽、第一次輪詢）都回來了才開始攔
         # 時間停住、只靠手動推格（假時鐘平常照真時間走，等 5 秒自然又輪一次就分不出有沒有補做）。

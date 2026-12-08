@@ -16,8 +16,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -43,6 +45,24 @@ def write_exit(path: Path, record: StepExit) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def classify_launch_error(
+    error: BaseException,
+    *,
+    is_active: Callable[[], bool],
+    has_exit: Callable[[], bool],
+) -> Literal["running", "failed", "unknown"]:
+    """啟動指令遇錯時判服務實際狀態：非逾時直接算 failed；逾時先查離開碼與服務，確定沒起來才算 failed。"""
+    if not (isinstance(error, subprocess.TimeoutExpired) or isinstance(error.__cause__, subprocess.TimeoutExpired)):
+        return "failed"
+    if has_exit():
+        return "running"
+    try:
+        active = is_active()
+    except Exception:
+        return "unknown"
+    return "running" if (active or has_exit()) else "failed"
 
 
 POLL_S = 0.5

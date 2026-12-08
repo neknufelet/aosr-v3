@@ -21,7 +21,7 @@ button.danger{color:var(--bad);border-color:var(--bad)}
 button.quiet{color:var(--soft)}
 #job-list button{padding:3px 10px}
 #job-list tr.selected td{background:var(--acc-t)}
-#plan-arguments,#build-log,#job-steps pre{color:var(--soft);font-size:12px;font-family:var(--mono);background:var(--sunk);border:1px solid var(--line);padding:8px}
+#plan-arguments,#prepare-log,#job-steps pre{color:var(--soft);font-size:12px;font-family:var(--mono);background:var(--sunk);border:1px solid var(--line);padding:8px}
 #job-notes ul{margin:.3rem 0;padding-left:1.2rem}
 #job-failure-summary{margin:.3rem 0}
 #job-failures pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:12px;font-family:var(--mono)}
