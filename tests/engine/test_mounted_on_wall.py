@@ -359,6 +359,24 @@ def test_format_rejects_bad_mounted_documents(change: str) -> None:
         TypeAdapter(SurfaceMaterial).validate_python(document)
 
 
+def test_construction_note_lines_accepts_input_without_plan_attribute(tmp_path: Path) -> None:
+    """只附 surface_zones_by_wall 的精簡輸入（缺 plan 屬性）呼叫 construction_note_lines 時不能炸 AttributeError。"""
+    from types import SimpleNamespace
+
+    from aosr.geometry.shoebox import Wall
+    from aosr.physics.report_io import ReportInput
+    from aosr.physics.report_measured_text import construction_note_lines
+    from aosr.physics.report_surfaces import WholeWallZone
+
+    material, notes = _note_cases(tmp_path)["fill"]
+    zones = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=material if wall is Wall.X0 else
+                              ConstantImpedance(impedance_pa_s_m=1000.0)),) for wall in Wall.all()}
+    minimal = SimpleNamespace(surface_zones_by_wall=zones)
+    assert not hasattr(minimal, "plan")
+    lines = construction_note_lines(cast(ReportInput, minimal), {"x0": notes})
+    assert lines[0] == "構造註記" and any("實測表涵蓋" in line for line in lines[1:])
+
+
 @pytest.mark.parametrize("wall", (
     {"kind": "constant_impedance", "impedance_pa_s_m": 12348.0},
     ASSEMBLY,

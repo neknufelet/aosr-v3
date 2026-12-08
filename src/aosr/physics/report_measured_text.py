@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.report_measured import measured_seams, table_seams
@@ -11,6 +11,7 @@ from aosr.physics.wall_surfaces import extrapolated_frequency_text
 
 if TYPE_CHECKING:
     from aosr.physics.report_io import ReportInput
+    from aosr.physics.report_plan import RoomPlan
 
 
 def _base_note_text(notes: tuple[ConstructionNote, ...]) -> str:
@@ -27,8 +28,8 @@ def _base_note_text(notes: tuple[ConstructionNote, ...]) -> str:
 
 
 def _corner_materials(inputs: ReportInput) -> dict[str, SurfaceMaterial]:
-    """斜牆自己給的材料（角名 → 材料）；``inputs.plan`` 進來時已經只留真的切到的角。"""
-    plan = inputs.plan
+    """斜牆自己給的材料（角名 → 材料）；部分考卷以簡單物件餵牆面分區而未附 ``plan`` 時當成無平面。"""
+    plan = cast("RoomPlan | None", getattr(inputs, "plan", None))
     corners = (plan.corner_materials if plan is not None else None) or {}
     return {corner: item.material for corner, item in corners.items()}
 
