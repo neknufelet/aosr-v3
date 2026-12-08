@@ -22,8 +22,10 @@ def _crowded(route: Route) -> None:
         paths = []
         for index in range(24):
             walls = _WALLS[index % len(_WALLS)]
+            level_db = float(-5 - (index * 7 % 10))
             paths.append({**model, "surface_text": "", "wall_sequence": list(walls), "within_window": True,
-                          "delay_text": f"{8 + index * 0.25:.2f} 毫秒", "level_text": f"{-5 - (index * 7 % 10):.1f} dB"})
+                          "delay_text": f"{8 + index * 0.25:.2f} 毫秒", "level_text": f"{level_db:.1f} dB",
+                          "level_db_raw": level_db})
         channel["paths"] = paths
     route.fulfill(content_type="application/json", body=json.dumps(data))
 
@@ -84,9 +86,9 @@ def _near_direct(route: Route) -> None:
     for channel in data["reflections"]:
         model = channel["paths"][0]
         channel["paths"] = [{**model, "surface_text": "", "wall_sequence": walls, "within_window": True,
-                             "delay_text": delay, "level_text": level}
-                            for walls, delay, level in ((["地板"], "1.30 毫秒", "-0.4 dB"), (["左牆"], "1.30 毫秒", "-0.4 dB"),
-                                                        (["後牆"], "8.00 毫秒", "-9.0 dB"))]
+                             "delay_text": delay, "level_text": f"{level_db:.1f} dB", "level_db_raw": level_db}
+                            for walls, delay, level_db in ((["地板"], "1.30 毫秒", -0.4), (["左牆"], "1.30 毫秒", -0.4),
+                                                           (["後牆"], "8.00 毫秒", -9.0))]
     route.fulfill(content_type="application/json", body=json.dumps(data))
 
 

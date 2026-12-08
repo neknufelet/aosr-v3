@@ -22,7 +22,7 @@ from aosr.gui.caveats import CaveatItem, result_caveat, result_caveats
 from aosr.gui.furniture_view import furniture_rows, furniture_surface, has_furniture_paths
 from aosr.config.quality_targets import QualityTargets, TargetEntry, load_quality_targets
 from aosr.gui.labels import (
-    LABELS as LABELS, FLAG_TEXTS as FLAG_TEXTS, LISTENING_POINTS, WALLS, listening_point_label, speaker_label,
+    DIRECTIONS, LABELS as LABELS, FLAG_TEXTS as FLAG_TEXTS, LISTENING_POINTS, WALLS, listening_point_label, speaker_label,
 )
 from aosr.reporting.compare import compare_results
 from aosr.reporting.display import (
@@ -164,6 +164,7 @@ class ReflectionPathView(ViewModel):
     surface_text: str = ""
     delay_text: str
     level_text: str
+    level_db_raw: float | None = None
     azimuth_text: str
     elevation_text: str
     zone: str
@@ -349,8 +350,17 @@ def _speaker_names(result: SchemeResult) -> dict[str, str]:
 
 
 def _point_names(result: SchemeResult) -> dict[str, str]:
-    return {point.receiver_id: listening_point_label(point.receiver_id)
-            for point in result.scheme.receiver_set.points}
+    """座位顯示名：主位叫主位，有相對主位方向就照方向取（4a 13），沒設才查代號表。"""
+    return {point.receiver_id: (
+        LABELS["primary"] if point.role.value == "primary"
+        else DIRECTIONS[point.direction_relative_to_primary][1]
+        if point.direction_relative_to_primary in DIRECTIONS
+        else listening_point_label(point.receiver_id))
+        for point in result.scheme.receiver_set.points}
+
+
+def _point_label(point_id: str, point_names: Mapping[str, str] | None = None) -> str:
+    return point_names[point_id] if point_names and point_id in point_names else listening_point_label(point_id)
 
 
 def _point_order(receiver_id: str) -> tuple[int, str]:
@@ -485,17 +495,17 @@ def _alert_excess(data: dict[str, object], excess: float, registry: QualityTarge
     return text if text == "未超過" or not unit else f"{text} {unit}"
 
 
-def _alert_place(data: dict[str, object]) -> str:
+def _alert_place(data: dict[str, object], point_names: Mapping[str, str] | None = None) -> str:
     """峰谷警戒在一個座位，聆聽區警戒在一對座位；都印顯示名。"""
-    receiver = listening_point_label(str(data["receiver_id"]))
+    receiver = _point_label(str(data["receiver_id"]), point_names)
     if data.get("reference_id") is None:
         return f"位置：{receiver}"
-    return f"位置對：{listening_point_label(str(data['reference_id']))} ↔ {receiver}"
+    return f"位置對：{_point_label(str(data['reference_id']), point_names)} ↔ {receiver}"
 
 
 def _alerts(alerts: tuple[PeakDipReviewAlert | ListeningAreaReviewAlert, ...],
             registry: QualityTargets | None = None, purpose_name: str | None = None, *,
-            roles: dict[str, str] | None = None) -> tuple[AlertView, ...]:
+            roles: dict[str, str] | None = None, point_names: Mapping[str, str] | None = None) -> tuple[AlertView, ...]:
     views: list[AlertView] = []
     for alert in alerts:
         data = alert.model_dump(mode="json", exclude={"note"})
@@ -506,7 +516,7 @@ def _alerts(alerts: tuple[PeakDipReviewAlert | ListeningAreaReviewAlert, ...],
         views.append(AlertView(
             kind=data["kind"],
             heading_text=f"{_label(data['kind'])}・{speaker_label(role) if role else speaker_id}",
-            place_text=_alert_place(data),
+            place_text=_alert_place(data, point_names),
             category=data["category"], speaker_id=speaker_id, role=role,
             receiver_id=data.get("receiver_id"), reference_id=data.get("reference_id"),
             fields=_alert_fields(data),
@@ -561,13 +571,16 @@ def _span(low: str, high: str) -> str:
     return f"{low} 到 {high}"
 
 
+def _with_infinite_note(shown: str, infinite: int) -> str:
+    return f"{shown}；另有 {infinite} 帶全反射，持續度無限長" if infinite else shown
+
+
 def _flutter_duration_text(alerts: list[FlutterReviewAlert], digits: int) -> str:
     durations = [alert.decay_duration_s * 1000.0 for alert in alerts if alert.decay_duration_s is not None]
-    infinite = len(alerts) - len(durations)
     if not durations:
         return "全反射，持續度無限長"
     shown = _span(_fixed(min(durations), digits, "毫秒"), _fixed(max(durations), digits, "毫秒"))
-    return f"{shown}；另有 {infinite} 帶全反射，持續度無限長" if infinite else shown
+    return _with_infinite_note(shown, len(alerts) - len(durations))
 
 
 def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
@@ -576,6 +589,7 @@ def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
     ordered = sorted(alerts, key=lambda alert: alert.nominal_center_hz)
     digits = max(_flutter_digits(alert) for alert in ordered)
     finite = [alert for alert in ordered if alert.decay_duration_s is not None]
+    infinite = len(ordered) - len(finite)
 
     def excess(alert: FlutterReviewAlert) -> float:
         return cast(float, alert.decay_duration_s) - alert.room_t20_s
@@ -591,8 +605,9 @@ def _flutter_group(walls: tuple[str, str], alerts: list[FlutterReviewAlert],
         fields=(("頻帶", f"{bands}，共 {len(ordered)} 個三分之一八度帶"),
                 ("持續度", _flutter_duration_text(ordered, digits)),
                 ("本房同帶 T20", _span(_fixed(min(t20s), digits, "毫秒"), _fixed(max(t20s), digits, "毫秒"))),
-                ("超出多少", _span(_flutter_excess(min(finite, key=excess), digits),
-                                   _flutter_excess(max(finite, key=excess), digits))
+                ("超出多少", _with_infinite_note(
+                    _span(_flutter_excess(min(finite, key=excess), digits),
+                          _flutter_excess(max(finite, key=excess), digits)), infinite)
                  if finite else "持續度無限長")),
         detail_summary_text=f"逐帶明細（{len(ordered)} 帶）",
         bands=tuple(_flutter_band(alert, digits) for alert in ordered),
@@ -610,13 +625,13 @@ def _flutter_groups(alerts: tuple[FlutterReviewAlert, ...],
 
 def _alert_sections(alerts: tuple[PeakDipReviewAlert | FlutterReviewAlert | ListeningAreaReviewAlert, ...],
                     registry: QualityTargets, purpose_name: str, roles: dict[str, str],
-                    names: Mapping[str, str] = WALLS
+                    names: Mapping[str, str] = WALLS, point_names: Mapping[str, str] | None = None
                     ) -> tuple[tuple[AlertView, ...], tuple[FlutterGroupView, ...]]:
     """警戒分兩區：跟喇叭、座位有關的逐筆列；牆間顫動按牆對合併，排在後面。"""
     seats = tuple(alert for alert in alerts
                   if isinstance(alert, PeakDipReviewAlert | ListeningAreaReviewAlert))
     flutter = tuple(alert for alert in alerts if isinstance(alert, FlutterReviewAlert))
-    return _alerts(seats, registry, purpose_name, roles=roles), _flutter_groups(flutter, names)
+    return _alerts(seats, registry, purpose_name, roles=roles, point_names=point_names), _flutter_groups(flutter, names)
 
 
 VERDICT_TEXTS = {"within_range": "在目標內", "below_range": "低於下限", "above_range": "高於上限",
@@ -651,7 +666,8 @@ def _measured_text(band: ReverberationBand) -> str:
 
 
 def _reverberation(result: SchemeResult, registry: QualityTargets,
-                   costed: CategoryEvaluation | None = None) -> ReverberationView:
+                   costed: CategoryEvaluation | None = None,
+                   point_names: Mapping[str, str] | None = None) -> ReverberationView:
     """costed 是排名算過代價的殘響評估；它帶逐帶方向時「跟目標比」照它，否則直接比並在說明寫明。"""
     evaluation = next(item for item in result.candidate.evaluations
                       if item.category is QualityCategory.REVERBERATION)
@@ -679,7 +695,7 @@ def _reverberation(result: SchemeResult, registry: QualityTargets,
     primary = result.scheme.receiver_set.primary.receiver_id
     return ReverberationView(
         role=first, receiver_id=primary, note=REVERBERATION_ROOM_NOTE,
-        caption_text=f"{REVERBERATION_ROOM_NOTE}；取自{speaker_label(first)} → {listening_point_label(primary)}"
+        caption_text=f"{REVERBERATION_ROOM_NOTE}；取自{speaker_label(first)} → {_point_label(primary, point_names)}"
         + (f"；{FURNITURE_REVERBERATION_NOTE}" if result.scheme.furniture else ""),
         compare_note=EVALUATOR_VERDICT_NOTE if directions is not None else DIRECT_VERDICT_NOTE,
         bands=bands)
@@ -691,6 +707,7 @@ def _reflection_path(path: ReflectionPath, pair: PairResult, scheme: Scheme) -> 
         surface_text=furniture_surface(path, pair, scheme),
         delay_text=_fixed(path.relative_direct_delay_s * 1000.0, 2, "毫秒"),
         level_text=_fixed(path.broadband_level_db, 1, "dB"),
+        level_db_raw=path.broadband_level_db,
         azimuth_text=_fixed(path.listening_azimuth_deg, 1, "度"),
         elevation_text=_fixed(path.listening_elevation_deg, 1, "度"),
         zone=path.zone.value, wall_sequence=tuple(names.get(wall, _label(wall)) for wall in path.wall_sequence),
@@ -707,7 +724,7 @@ def _reflection_texts(paths: tuple[ReflectionPathView, ...], window_ms: float) -
             f"時間窗外（晚於直達音 {window}）的反射路徑 {outside} 條，點開看" if outside else "")
 
 
-def _reflections(result: SchemeResult) -> tuple[ReflectionView, ...]:
+def _reflections(result: SchemeResult, point_names: Mapping[str, str] | None = None) -> tuple[ReflectionView, ...]:
     evaluation = next(item for item in result.candidate.evaluations
                       if item.category is QualityCategory.REFLECTIONS_AND_ECHO)
     payload = evaluation.payload
@@ -716,7 +733,7 @@ def _reflections(result: SchemeResult) -> tuple[ReflectionView, ...]:
     if payload is None:
         return tuple(ReflectionView(
             role=channel.role, speaker_id=channel.speaker_id, receiver_id=primary,
-            heading_text=f"{speaker_label(channel.role)} → {listening_point_label(primary)}",
+            heading_text=f"{speaker_label(channel.role)} → {_point_label(primary, point_names)}",
             coverage="unavailable", validation="unavailable", state="unavailable",
             coverage_text=_label("unavailable"), validation_text=_label("unavailable"),
             reason_codes=tuple(code.value for code in evaluation.reason_codes),
@@ -743,7 +760,7 @@ def _reflections(result: SchemeResult) -> tuple[ReflectionView, ...]:
         views.append(ReflectionView(
             coverage_text=coverage_text, validation_text=validation_text,
             role=channel.role, speaker_id=channel.speaker_id, receiver_id=channel.receiver_id,
-            heading_text=f"{speaker_label(channel.role)} → {listening_point_label(channel.receiver_id)}",
+            heading_text=f"{speaker_label(channel.role)} → {_point_label(channel.receiver_id, point_names)}",
             coverage=channel.coverage, validation=channel.validation, state=channel.state.value,
             reason_codes=tuple(code.value for code in channel.reason_codes),
             flags=tuple(flag.value for flag in evaluation.flags), flags_text=flags_text,
@@ -758,7 +775,8 @@ _METRICS = (("tilt", "tilt_stability", "tilt_worst_deviation"),
 
 
 def _summary_view(role: str, speaker_id: str, metric: str, group: str,
-                  aggregate: DeviationAggregate, target: TargetEntry) -> SummaryView:
+                  aggregate: DeviationAggregate, target: TargetEntry,
+                  point_names: Mapping[str, str] | None = None) -> SummaryView:
     assert isinstance(target.value, float | int)
     limit = float(target.value)
     worst = aggregate.worst_deviation
@@ -768,7 +786,7 @@ def _summary_view(role: str, speaker_id: str, metric: str, group: str,
         role=role, speaker_id=speaker_id, metric=metric,
         group=group, weighted_mean_text=_measure(aggregate.weighted_mean_deviation, target.unit),
         worst_receiver_id=receiver, worst_reference_id=reference,
-        worst_pair_text=f"{listening_point_label(first)} ↔ {listening_point_label(second)}",
+        worst_pair_text=f"{_point_label(first, point_names)} ↔ {_point_label(second, point_names)}",
         worst_value_text=_measure(worst.value, target.unit), unit=target.unit,
         limit_text=_measure(limit, target.unit),
         # 剛好超線時兩格位數一樣看不出超了：另給有沒有超與超出多少（位數夠看得出來）。
@@ -787,16 +805,17 @@ def _pair_order(choice: PairChoiceView) -> tuple[object, ...]:
     return (group, *(_point_order(end) for end in ends))
 
 
-def _pair_choices(pairs: tuple[PairView, ...], primary: str) -> tuple[PairChoiceView, ...]:
+def _pair_choices(pairs: tuple[PairView, ...], primary: str,
+                  point_names: Mapping[str, str] | None = None) -> tuple[PairChoiceView, ...]:
     """每支喇叭的每一對座位一個選項（三種量共用同一對）；主位對周圍點在前，座位照顯示順序。"""
     choices: dict[tuple[str, str, str, str], PairChoiceView] = {}
     for pair in pairs:
         key = (pair.role, pair.group, pair.receiver_id, pair.reference_id)
         if key not in choices:
             first, second = sorted((pair.reference_id, pair.receiver_id), key=_point_order)
-            text = f"{listening_point_label(first)} ↔ {listening_point_label(second)}"
+            text = f"{_point_label(first, point_names)} ↔ {_point_label(second, point_names)}"
             ends = {pair.reference_id, pair.receiver_id} - {primary}
-            short = (listening_point_label(ends.pop()) if pair.group == "primary_to_surrounding"
+            short = (_point_label(ends.pop(), point_names) if pair.group == "primary_to_surrounding"
                      and primary in (pair.reference_id, pair.receiver_id) and len(ends) == 1 else text)
             choices[key] = PairChoiceView(
                 role=pair.role, group=pair.group, receiver_id=pair.receiver_id,
@@ -804,7 +823,8 @@ def _pair_choices(pairs: tuple[PairView, ...], primary: str) -> tuple[PairChoice
     return tuple(sorted(choices.values(), key=_pair_order))
 
 
-def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets) -> ListeningAreaView:
+def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
+                    point_names: Mapping[str, str] | None = None) -> ListeningAreaView:
     evaluation = next(item for item in result.candidate.evaluations
                       if item.category is QualityCategory.LISTENING_AREA_STABILITY)
     payload = evaluation.payload
@@ -836,7 +856,7 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets) 
                 aggregate = getattr(getattr(channel.payload, field), group)
                 if aggregate is not None:
                     summaries.append(_summary_view(channel.role, channel.speaker_id, metric, group,
-                                                   aggregate, target))
+                                                   aggregate, target, point_names))
             pairs.extend(PairView(
                 role=channel.role, speaker_id=channel.speaker_id, metric=metric,
                 group=item.group, receiver_id=item.receiver_id, reference_id=item.reference_id,
@@ -852,7 +872,7 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets) 
                              reason_codes=tuple(code.value for code in evaluation.reason_codes),
                              summaries=tuple(summaries), pairs=tuple(pairs),
                              pair_choices=_pair_choices(tuple(pairs),
-                                                        result.scheme.receiver_set.primary.receiver_id))
+                                                        result.scheme.receiver_set.primary.receiver_id, point_names))
 
 
 def _ranking_text(status: str, reasons: tuple[str, ...], missing: tuple[MissingCategory, ...],
@@ -896,10 +916,11 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
     categories = _categories(result, costs, ranked, registry)
     status = ranking.status_of(result.scheme.scheme_id).value
     reasons = tuple(reason.value for reason in eliminated.reasons) if eliminated else ()
+    point_names = _point_names(result)
     seat_alerts, flutter_groups = _alert_sections(
         alerts, registry, result.scheme.purpose,
         {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels},
-        wall_words(result.scheme))
+        wall_words(result.scheme), point_names)
     capabilities = capability_lists(load_capabilities(config_path("capabilities.toml")))
     research_notice = komatsu_research_notice(result.scheme.scene.surface_zones_by_wall, web=True)
     construction_notes = _construction_notes(result)
@@ -927,7 +948,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         run_date=result.run_date, timings=result.timings,
         timing_texts={name: _text(getattr(result.timings, name), "秒") for name in
                       ("solve_s", "output_s", "evaluate_s", "total_s")},
-        labels=LABELS, speaker_names=_speaker_names(result), point_names=_point_names(result),
+        labels=LABELS, speaker_names=_speaker_names(result), point_names=point_names,
         frequency_responses=responses, frequency_plot_data=_frequency_plot_data(responses),
         ranking_status=status, ranking_reasons=reasons,
         missing_categories=tuple(item.category.value for item in missing),
@@ -935,9 +956,9 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT,
         cost_note=COST_NOTE, categories=categories,
         alerts=seat_alerts, flutter_groups=flutter_groups,
-        reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION)),
-        reflections=_reflections(result),
-        listening_area=_listening_area(result, quality_targets_path, registry),
+        reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION), point_names),
+        reflections=_reflections(result, point_names),
+        listening_area=_listening_area(result, quality_targets_path, registry, point_names),
         reference_only=vpr_block,
         caveats=_caveats(categories, research_notice is not None, bool(construction_notes), vpr_block, registry),
     )

@@ -254,7 +254,7 @@ def test_flutter_group_shows_ranges_when_bands_differ() -> None:
     fields = dict(group.fields)
     assert fields["持續度"] == "107.2–150.0 毫秒；另有 1 帶全反射，持續度無限長"
     assert fields["本房同帶 T20"] == "68.7–70.0 毫秒"
-    assert fields["超出多少"] == "38.5–80.0 毫秒"
+    assert fields["超出多少"] == "38.5–80.0 毫秒；另有 1 帶全反射，持續度無限長"
     reflected = group.bands[-1]
     assert (reflected.duration_text, reflected.excess_text) == ("全反射，持續度無限長", "持續度無限長")
     only_reflected = dict(_flutter_groups((_flutter(walls, 400, None),))[0].fields)
@@ -755,3 +755,18 @@ def test_labels_have_no_bare_english_abbreviation() -> None:
     # 「起伏 RMS 差」只有英文縮寫、旁邊沒有中文：改成中文，均方根放括號。
     assert LABELS["ripple_rms"] == "起伏差（均方根）"
     assert not any("RMS" in value for value in LABELS.values())
+
+
+def test_point_names_follow_direction_relative_to_primary(result: SchemeResult) -> None:
+    """4a 13：座位名照 direction_relative_to_primary（相對主位方向），不照 receiver_id。"""
+    from aosr.gui.result_view import _point_names
+    from aosr.reporting.scheme import Scheme
+
+    document = result.scheme.model_dump(mode="json")
+    for point in document["receiver_set"]["points"]:
+        if point["receiver_id"] == "front":
+            point["direction_relative_to_primary"] = "back"
+    changed = result.model_copy(update={"scheme": Scheme.model_validate(document)})
+    assert _point_names(changed)["front"] == "主位後方"
+    view = build_result_view(changed, quality_targets_path=config_path("quality_targets.toml"))
+    assert view.point_names["front"] == "主位後方"

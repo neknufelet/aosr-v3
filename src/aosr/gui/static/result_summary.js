@@ -154,7 +154,10 @@ function drawRoom() {
   const parts = [];
   for (const row of first.zones?.build?.rows ?? []) for (const patch of row.patches) {
     const [u0, u1] = patch.u_m, [v0, v1] = patch.v_m;
-    const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(patchPoint(patch, size, u, v)).map((n) => n.toFixed(1)).join(","));
+    const points = (patch.polygon_m
+      ? patch.polygon_m.map((point) => at(point))
+      : [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(patchPoint(patch, size, u, v)))
+    ).map((point) => point.map((n) => n.toFixed(1)).join(","));
     parts.push(svg("polygon", {points: points.join(" "), class: "rs-patch", "data-wall": patch.wall}));
   }
   // 切角或推牆的房間（plan_view 的 outline）照真的地板輪廓畫：地板、天花各一圈，每個角一條直立邊；長方形照外框。
@@ -172,9 +175,10 @@ function drawRoom() {
   const seat = first.view.plan.receivers.find((item) => item.role === "primary");
   // 看得出是哪個階段（KKT 12-05）：還沒選喇叭（全向聲源，伺服器不給朝向 aim）喇叭與主位只畫點；選了喇叭才畫箱子與人頭。
   const kit = first.view.plan.speakers.some((item) => item.aim) ? window.room3dParts : null, lines = [];
+  const setup = first.view.speaker_setup;
   for (const speaker of first.view.plan.speakers) {
-    const where = xyz(speaker.point), [x, y] = at(kit ? [where[0], where[1], kit.cabinetTop(where) + 0.25] : where);
-    if (kit) lines.push(...kit.speakerLines(where, seat ? xyz(seat.point) : [size.Lx / 2, size.Ly / 2, where[2]]));
+    const where = xyz(speaker.point), [x, y] = at(kit ? [where[0], where[1], kit.cabinetTop(where, setup) + 0.25] : where);
+    if (kit) lines.push(...kit.speakerLines(where, seat ? xyz(seat.point) : [size.Lx / 2, size.Ly / 2, where[2]], setup));
     else parts.push(svg("circle", {cx: x, cy: y, r: 3.5, class: "rs-mark"}));
     parts.push(svg("text", {x, y: y - 4, class: "rs-mark-word", "text-anchor": "middle"},
       {left: "左", right: "右"}[speaker.role] ?? speaker.role_label));
@@ -373,8 +377,10 @@ function paneReflect(pane) {
   if (!roles.includes(first.role)) first.role = roles[0];
   pane.append(speakerSwitch(roles, () => drawPane()));
   const channel = channels.find((item) => item.role === first.role);
-  const paths = (channel?.paths ?? []).map((path, index) => ({path, index, ms: parseFloat(path.delay_text), db: parseFloat(path.level_text)}))
-    .filter((item) => Number.isFinite(item.ms) && Number.isFinite(item.db));
+  const paths = (channel?.paths ?? []).map((path, index) => ({
+    path, index, ms: parseFloat(path.delay_text),
+    db: Number.isFinite(path.level_db_raw) ? path.level_db_raw : parseFloat(path.level_text),
+  })).filter((item) => Number.isFinite(item.ms) && Number.isFinite(item.db));
   const row = element("div", "rs-split");
   const left = element("div"), right = element("div", "rs-picked");
   left.append(element("p", "rs-cap", `${channel?.heading_text ?? ""} · 直達＝0 dB`));
@@ -389,7 +395,8 @@ function paneReflect(pane) {
   for (let ms = 0; ms <= maxMs; ms += maxMs > 40 ? 10 : 2) plot.append(svg("text", {x: X(ms), y: height - pad.b + 16, class: "rs-tick", "text-anchor": "middle"}, String(ms)));
   plot.append(svg("text", {x: (pad.l + width - pad.r) / 2, y: height - 4, class: "rs-tick", "text-anchor": "middle"}, "直達後 ms"),
     svg("line", {x1: X(0), x2: X(0), y1: Y(0), y2: Y(minDb), class: "rs-stem rs-direct"}));
-  const strongest = paths.filter((item) => item.path.within_window).reduce((best, item) => !best || item.db > best.db ? item : best, null);
+  const inside = paths.filter((item) => item.path.within_window);
+  const strongest = (inside.length ? inside : paths).reduce((best, item) => !best || item.db > best.db ? item : best, null);
   if (first.path === null && strongest) first.path = strongest.index;
   const shown = paths.filter((path) => path.db >= minDb);
   const frame = element("div", "rs-stem-frame"), tip = element("div", "rs-tip");
@@ -549,13 +556,12 @@ function fallBackWithoutBuild() {
 // 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
-  const zones = first.zones, box = byId("baseline-box");
-  const show = first.tab === "overview" && Boolean(zones?.zoned) && zones.state !== "same";
+  const zones = first.zones, box = byId("baseline-box"), problem = window.zoneBaselineProblem;
+  const show = first.tab === "overview" && (Boolean(problem) || (Boolean(zones?.zoned) && zones.state !== "same"));
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
-  const problem = window.zoneBaselineProblem;
-  byId("baseline-say").textContent = zones.state === "done"
+  byId("baseline-say").textContent = zones?.state === "done"
     ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
     : problem ? problem : zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
 }
@@ -654,7 +660,7 @@ window.drawFirstLayer = (view) => {
   first.view = view;
   fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
-  if (first.zones) { drawBaseline(); loadBaseline(); }  // 附表比結果先到時，原牆那一格在這裡補畫
+  if (first.zones || window.zoneBaselineProblem) { drawBaseline(); loadBaseline(); }  // 附表比結果先到或第一次就讀不到時補畫原牆那一格
   syncTabVisibility();
   showView(first.view3);
 };
