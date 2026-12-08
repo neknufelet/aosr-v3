@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>aosr-v3 現況（2026-12-08 08:51）</title>
+<title>aosr-v3 現況（2026-12-08 09:30）</title>
 <style>
 :root{--ink:#1b1c1e;--dim:#5b6068;--line:#d9dce1;--bg:#fbfbfc;--card:#ffffff;
 --ok:#1a7f52;--bad:#b3261e;--warn:#8a6100;--dot:#2b5d9b;--bad-bg:#fbe9e7;--warn-bg:#fff3e0;}
@@ -62,13 +62,13 @@ border:1px solid var(--line);border-radius:10px}
 <div class="wrap">
 <h1>aosr-v3 現況</h1>
 <div class="meta">這頁由機器算出，不要手改；手改會被下一次合併蓋掉</div>
-<div class="today">今天：主線最近一次雲端檢查（verify）綠（過了）。最新合進去的是「Merge pull request #1747 from neknufelet/fix/1744-save-restore-race」（2026-12-08 08:26）。有 4 題要老闆拍板。</div>
+<div class="today">今天：主線最近一次雲端檢查（verify）綠（過了）。最新合進去的是「Merge pull request #1748 from neknufelet/fix/1468-r1644-r-b」（2026-12-08 09:07）。有 4 題要老闆拍板。</div>
 <h2>要你回的</h2>
 <p>要老闆拍板的題（標籤 decision）：</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/831">#831</a>　第三階段材料最佳化：細算發現漏峰或名次翻轉時怎麼回頭修正（做法、判準、額外成本提案）　<span class="meta">最後動過 2026-10-17 09:36</span>　<span class="tag">decision</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/751">#751</a>　桌面喇叭加墊高架：喇叭高度預設 1.20 跟桌面、落地推出值對不上時怎麼表示　<span class="meta">最後動過 2026-10-10 10:36</span>　<span class="tag">decision</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/611">#611</a>　搜尋取樣沒走遍範圍：同一間房兩輪搜尋，算滿 300 個的那一輪完全沒去過更好的那一帶　<span class="meta">最後動過 2026-10-23 16:17</span>　<span class="tag">decision</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-10-28 08:56</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li></ul>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/831">#831</a>　第三階段材料最佳化：細算發現漏峰或名次翻轉時怎麼回頭修正（做法、判準、額外成本提案）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">decision</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/751">#751</a>　桌面喇叭加墊高架：喇叭高度預設 1.20 跟桌面、落地推出值對不上時怎麼表示　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">decision</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/611">#611</a>　搜尋取樣沒走遍範圍：同一間房兩輪搜尋，算滿 300 個的那一輪完全沒去過更好的那一帶　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">decision</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li></ul>
 <h2>最近做完的</h2>
 <p>最近關掉的票（issue，待辦票），新的在前。一張票要串得起三樣東西：一個把它關掉的PR（合併請求）、那個 PR 併出來的那一顆 commit、以及那一顆 commit 的雲端檢查（verify）在機器分支上留下的一份綠收據（雲端那一跑留下的成績單）。串不起來的用紅字寫問題。</p>
 <p class="bad">有 PR 做掉它、但收據串不起來：#1646——落地的那一顆 commit 對不到一份綠收據。</p>
@@ -81,426 +81,425 @@ border:1px solid var(--line);border-radius:10px}
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/1639">#1639</a>　低頻有限元素改用顯卡：找房間、找擺位、算這間房、自訂房間（選 CPU 時多核心） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/1645">#1645</a>（合併請求）合進主線，關掉時間 2026-12-04 18:44</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/1603">#1603</a>　6×4×3 參考房照預設建替身過不了留出驗證（連棉＋空腔也過不了） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/1626">#1626</a>（合併請求）合進主線，關掉時間 2026-12-04 10:33</li></ul>
 <h2>正在做</h2>
-<p>開著的合併請求（PR，等人看等人合）（3 張）</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/pull/1748">#1748</a>　R乙：結果頁摘要、3D 點選與低頻顯示修八條（#1468）　<span class="meta">最後動過 2026-12-08 08:39</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/pull/1745">#1745</a>　fix: #1468 新戊 切牆、分區面積與左右對稱　<span class="meta">最後動過 2026-12-08 08:33</span>　—</li>
+<p>開著的合併請求（PR，等人看等人合）（2 張）</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/pull/1745">#1745</a>　fix: #1468 新戊 切牆、分區面積與左右對稱　<span class="meta">最後動過 2026-12-08 08:33</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/pull/1743">#1743</a>　03 貼什麼左欄：拿掉原本的房間、開始挑材料永遠能按（沒替身先自己準備）、替身大表收起來　<span class="meta">最後動過 2026-12-07 14:02</span>　—</li></ul><p>其他開著的票（含等條件才立得起來的卡，標籤 deferred-cards）（188 張）</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/1746">#1746</a>　#1742 留尾：先準備替身／開跑接續的邊角（L0–L8）　<span class="meta">最後動過 2026-12-07 15:52</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1742">#1742</a>　03 貼什麼左欄：拿掉原本的房間、開始挑材料永遠能按、替身那段收起來　<span class="meta">最後動過 2026-12-07 11:21</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1728">#1728</a>　整理：斜牆「挑了哪幾面」只留一個寫入點（沒切的角只存在設計設定）　<span class="meta">最後動過 2026-12-06 15:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1727">#1727</a>　原房切角、採用同尺寸長方形候選時存成全零平面，誤走多角形驗證　<span class="meta">最後動過 2026-12-06 15:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1726">#1726</a>　散射值相同但資料格式不同（頻帶 vs 單值），採用斜牆時被誤判要重搜　<span class="meta">最後動過 2026-12-06 15:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1725">#1725</a>　手選貼層的斜牆每次採用都要求重搜（快照拆貼層、採用保留手選構造）　<span class="meta">最後動過 2026-12-06 15:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1722">#1722</a>　H7 審查留下的小問題（不對稱切角存檔、切不出角的範圍、全零平面、比較表身分）　<span class="meta">最後動過 2026-12-06 13:35</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1721">#1721</a>　第二、三階段沒挑的斜牆要跟著側牆：第三階段開跑會凍結舊材質　<span class="meta">最後動過 2026-12-06 15:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1719">#1719</a>　02 平面圖轉向後兩個邊角：窄欄切換點反而變小、很深的房間超過高度上限　<span class="meta">最後動過 2026-12-06 13:18</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1717">#1717</a>　03 套用並開始挑材料，慢機器上地圖在圖面檢查還沒回來前就解鎖　<span class="meta">最後動過 2026-12-06 10:56</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1716">#1716</a>　側牆整面有貼層時，搜尋快照與採用後的斜牆材質不同　<span class="meta">最後動過 2026-12-06 07:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1715">#1715</a>　存檔自動補的斜牆材質下次採用被當成使用者指定，可能跟算分那一間不同　<span class="meta">最後動過 2026-12-06 07:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1714">#1714</a>　切角變淺後露出的直牆段沿用舊分區材料，不是初始材質　<span class="meta">最後動過 2026-12-06 07:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1713">#1713</a>　採用搜到的房間時分區界線等比縮放，原牆的點可能換成鄰區材料　<span class="meta">最後動過 2026-12-06 07:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1712">#1712</a>　【優先】搜房型快照挑側牆底材沒帶使用者自己的材料庫，跟採用時挑的不一樣　<span class="meta">最後動過 2026-12-06 07:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1710">#1710</a>　01 手拖門窗會合併相鄰同材質的補滿區並重編代號　<span class="meta">最後動過 2026-12-06 04:40</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1709">#1709</a>　切角房 01：#1701 審查留下的小問題（預覽序號、候選圖示、錯誤字、考卷核對）　<span class="meta">最後動過 2026-12-06 10:19</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1706">#1706</a>　窄視窗牆名考卷的等待可能提早放行　<span class="meta">最後動過 2026-12-06 19:45</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1705">#1705</a>　切角房 01：六格零值亮段與單腿提示的小問題　<span class="meta">最後動過 2026-12-06 01:08</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1703">#1703</a>　01 平面圖家具連拖兩次：第一次的存檔回覆晚到會蓋掉第二次的移動　<span class="meta">最後動過 2026-12-06 01:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1700">#1700</a>　比較頁兩間房前牆方向不同時，平面圖比例不一樣　<span class="meta">最後動過 2026-12-05 23:44</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1697">#1697</a>　切角房 01：固定切角吃到端牆門窗不挪、3D 還畫長方體　<span class="meta">最後動過 2026-12-05 21:06</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1696">#1696</a>　切角房搜尋：審查列的之後再說（多擋的邊角、判實測表、說明）　<span class="meta">最後動過 2026-12-05 20:42</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1695">#1695</a>　04 結果頁左圖右欄：審查留下的小問題（焦點順序、斷點、內距、死規則）　<span class="meta">最後動過 2026-12-06 02:05</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1693">#1693</a>　04 結果頁改成左圖右欄（右欄 380 px）　<span class="meta">最後動過 2026-12-05 19:29</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1674">#1674</a>　第一階段按停止要等那一片算完才停　<span class="meta">最後動過 2026-12-05 02:08</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1672">#1672</a>　第一階段低頻有限元素一次一片、只用一核　<span class="meta">最後動過 2026-12-05 01:36</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1647">#1647</a>　低頻有限元素顯卡修正迴圈的邊界情況（#1645 審查留下的）　<span class="meta">最後動過 2026-12-04 16:33</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1628">#1628</a>　#1626 複查留下的中低風險：閘門帶用途沒有考卷、收據只綁六類權重等　<span class="meta">最後動過 2026-12-04 09:18</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1621">#1621</a>　固定材料核對也改用分數尺（#1603 後續）　<span class="meta">最後動過 2026-12-04 02:23</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1619">#1619</a>　治理：worktrees remove 把「本機落後 PR 頭」誤判成有沒送出去的提交　<span class="meta">最後動過 2026-12-04 02:03</span>　<span class="tag">bug</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1608">#1608</a>　治理：評估「合併請求收尾」skill　<span class="meta">最後動過 2026-12-03 21:04</span>　<span class="tag">enhancement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1593">#1593</a>　可調 VPR 的固定前層薄板沒填板厚時，總深把它算成 0　<span class="meta">最後動過 2026-12-03 16:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1591">#1591</a>　建替身的快照與留出完整解可選顯卡（cuDSS 單精度＋雙精度修正；重開 #1031）　<span class="meta">最後動過 2026-12-03 16:17</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1590">#1590</a>　量測：顯卡稀疏解在產品裡為什麼比試驗慢 20 倍（只量不改）　<span class="meta">最後動過 2026-12-03 15:56</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1514">#1514</a>　第三階段顯卡搜尋：大一點的切角房間，晚期衰減特徵值光評分就可能放不進 12 GB 顯卡　<span class="meta">最後動過 2026-12-02 17:48</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1488">#1488</a>　02 工作／聆聽模式：審查停手後留下的交錯情況（#1485 後續）　<span class="meta">最後動過 2026-12-03 09:17</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1468">#1468</a>　Astra 回頭審查的中低風險發現（12 支已合併 PR）　<span class="meta">最後動過 2026-12-07 21:45</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1457">#1457</a>　存成新名字會撞到封存區的名字；拒收那一句還指向已拿掉的「另存新名字」　<span class="meta">最後動過 2026-12-01 10:56</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1452">#1452</a>　切角房間結果頁第二段：低頻聲壓切面、家具遮擋的逐列考卷　<span class="meta">最後動過 2026-12-01 06:35</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1447">#1447</a>　#1403 斜牆材質收尾：比較頁散射與長方形格、schema 收窄、VPR 提醒照側牆、手機版材料列、欄位考卷　<span class="meta">最後動過 2026-12-01 02:40</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1446">#1446</a>　#1403 斜牆材質後續：實測表、有限元素分片、搜房型、注入能量的材料身分　<span class="meta">最後動過 2026-12-01 01:55</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1444">#1444</a>　房間殼鏡像法：離面不到 1 微米的鏡像源不往下鏡射（#1438 審查第 5 條）　<span class="meta">最後動過 2026-11-30 23:43</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1439">#1439</a>　網頁考卷偶爾紅：#1436 之後留下的四點　<span class="meta">最後動過 2026-11-30 22:57</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1429">#1429</a>　分區地圖那一題：點之前也在頁面裡確認那一點還落在第二區上（#1428 後續）　<span class="meta">最後動過 2026-11-30 18:11</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1426">#1426</a>　03 貼什麼：疊層相同、只差散射係數的兩筆材料，畫面認成同一個名字　<span class="meta">最後動過 2026-11-30 17:09</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1424">#1424</a>　分區方案的模態診斷整段跳過，原因字也對不上　<span class="meta">最後動過 2026-11-30 15:58</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1421">#1421</a>　結果頁衰減畫真的晚期衰減曲線：程式算了 512 階曲線卻只留殘響秒數，存下來交給畫面　<span class="meta">最後動過 2026-11-30 15:21</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1420">#1420</a>　低頻頁峰谷：峰在前、標峰寬、最大峰只看不計分；用實測比模擬的峰高與谷深誤差　<span class="meta">最後動過 2026-11-30 15:09</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1419">#1419</a>　04 施工總表：透視編號＋立面＋對照表，匯出 PDF 與 CSV（給 GRS 接）　<span class="meta">最後動過 2026-11-30 13:52</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1416">#1416</a>　斜天雲後續：接觸帶 0 時的捨入、斜面反射點到邊距離（#695 審查第 6、9 條）　<span class="meta">最後動過 2026-11-30 11:44</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1415">#1415</a>　第二階段採用分區方案的結果後，結果頁分區對照找不到原方案基準　<span class="meta">最後動過 2026-11-30 11:43</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1414">#1414</a>　主位離後牆最少 1.0 m 當硬規則（第一、二階段共用，老闆 11-30 選 A）　<span class="meta">最後動過 2026-11-30 11:41</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1413">#1413</a>　房型搜尋（#1411）審查剩下的：平面整批取值按候選數平方長、外框最大面積預檢、專案喇叭在平面外的判斷　<span class="meta">最後動過 2026-11-30 11:37</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1410">#1410</a>　第三階段暖啟動步長往上也要能長：hsin_hsu 每步 0.01 一次就過（#1050 後續）　<span class="meta">最後動過 2026-11-30 11:06</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1408">#1408</a>　房型描法（#1407）複查剩下的邊界問題：容差上限、長度為零的牆、容差邊界判定　<span class="meta">最後動過 2026-11-30 10:36</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1406">#1406</a>　低頻瀑布圖（頻率 × 時間拖尾）：暫緩，要看時再做　<span class="meta">最後動過 2026-11-30 10:07</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1405">#1405</a>　#1342 03 審查留下的六條小事　<span class="meta">最後動過 2026-11-30 10:06</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1403">#1403</a>　第一階段房型：外框裡每面牆可推、可轉（左右對稱），取代 v2 的切八角　<span class="meta">最後動過 2026-11-30 09:52</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1402">#1402</a>　之後再做：長方形房第一階段可勾選改用模態解（預設仍是有限元素）　<span class="meta">最後動過 2026-11-30 09:42</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1395">#1395</a>　結果頁資料：審查留下的小項（#1393 之後）　<span class="meta">最後動過 2026-11-30 04:17</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1386">#1386</a>　搜尋頁做完後的下一步按鈕（跑終點、存成方案算結果頁）太難找　<span class="meta">最後動過 2026-11-29 20:09</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1384">#1384</a>　網頁開的終點在完整模型重算之後還有約 39 分鐘單緒 CPU 段，終點檔的計時沒算到　<span class="meta">最後動過 2026-11-29 18:54</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1382">#1382</a>　第三階段搜尋做完後自動接著跑終點，不用再按「跑終點」　<span class="meta">最後動過 2026-11-29 15:47</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1380">#1380</a>　考卷正式網頁小工具 real_server 先關埠再讓子行程去綁：埠被別的考卷搶走時，接上的是別人的伺服器　<span class="meta">最後動過 2026-11-29 13:06</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1379">#1379</a>　自動分批的每批頻點數換了顯卡後接續會變（#1377 審查第 2 點）　<span class="meta">最後動過 2026-11-29 12:51</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1378">#1378</a>　輸入頁厚度只留一處：審查 #1376 留下的兩條　<span class="meta">最後動過 2026-11-29 12:47</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1364">#1364</a>　替身留出驗證逐頻尺跳過深凹陷點（比該曲線中位數低 20 dB 以上），頻帶能量尺照舊　<span class="meta">最後動過 2026-11-28 23:17</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1362">#1362</a>　釘值考卷的 push 門口：審查留下三點沒修（註解裡的字會誤擋、舊分支不管、遠端設定指定的來源不讀）　<span class="meta">最後動過 2026-11-28 21:39</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1347">#1347</a>　方案分頁：頂列以分頁切換方案與原牆、可新增　<span class="meta">最後動過 2026-11-28 13:22</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1346">#1346</a>　材料庫篩選與右欄細節：左欄搜尋框＋種類／來源／能貼在哪篩選、右欄剖面與係數圖、刪除收進更多　<span class="meta">最後動過 2026-11-28 13:22</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1345">#1345</a>　畫面切換立面／平面／3D：中間畫面依頁面可切檢視　<span class="meta">最後動過 2026-11-28 13:22</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1344">#1344</a>　結果頁前三名方案卡：搜尋交出前三組（刻意挑差異大的）、每張小立面圖＋分數＋三句＋用這組　<span class="meta">最後動過 2026-11-28 13:22</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1324">#1324</a>　雲端裝套件那一步被微軟套件源 403 打掉（11-27 兩次）　<span class="meta">最後動過 2026-11-27 16:29</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1316">#1316</a>　#1305 後續：分區頁兩個邊角（抽屜交錯回覆、空白鍵按住拒收）　<span class="meta">最後動過 2026-11-27 12:52</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1305">#1305</a>　分區頁「這間房貼什麼」重新設計（材料怎麼貼、設定太痛苦）　<span class="meta">最後動過 2026-11-27 03:29</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1303">#1303</a>　輸入頁四個主線就有的存錯／送錯：鎖住方案從分區頁送出、看結果丟改動、部分存檔失敗照算、兩頁對稱開關互相蓋　<span class="meta">最後動過 2026-11-26 23:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1302">#1302</a>　任意形狀房間匯入檢查後續：造型逐面穿出外殼、零面積面、毫米檔報告數字、存根簽章考卷、座位貼造型表面的規則　<span class="meta">最後動過 2026-11-26 21:56</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1297">#1297</a>　候選：並行完整解「工人回報殘差與樣式錯」那題在雲端 Xeon 6975P 上子行程超過 100 秒逾時（只改文件的 #1296 碰到）　<span class="meta">最後動過 2026-11-26 14:15</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1293">#1293</a>　交接檔更新到 11-25：#1265 進度與接手位置　<span class="meta">最後動過 2026-11-26 21:43</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1292">#1292</a>　候選：分區的牆改房間尺寸時，表單預覽帶舊分區先送出去，伺服器回 400（主線就有）　<span class="meta">最後動過 2026-11-24 21:15</span>　<span class="tag">bug</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1288">#1288</a>　候選：材料庫認得的固定阻抗，方案存成分區會擋深度、折成六個數字卻放行　<span class="meta">最後動過 2026-11-24 11:48</span>　<span class="tag">enhancement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1278">#1278</a>　候選：「範本」選單的第一階段範本也還偏 10 公分（#1276 沒動）　<span class="meta">最後動過 2026-11-24 08:30</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1273">#1273</a>　候選：左右對稱畫框（#1270）驗收記下的小地方：刪一對沒復原、軸動了無聲斷開、紅字不跟著更新、原始錯誤字樣　<span class="meta">最後動過 2026-11-24 04:02</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1271">#1271</a>　候選：左右對稱位置對上、只是整份設定核不了時，別寫「沒配成一對」，要講哪一項沒過、去哪裡改　<span class="meta">最後動過 2026-11-23 22:36</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1269">#1269</a>　把框改小後新補的區沿用材料左右不一樣：照同樣順序改，左邊留原本的吸音、右邊變回原牆（11-23 操作驗收，待核主線）　<span class="meta">最後動過 2026-11-23 11:21</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1264">#1264</a>　鎖住的方案（已算過結果）分區頁還叫人按「儲存」：按了被拒、老闆以為存好了（11-23）　<span class="meta">最後動過 2026-11-23 09:36</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1258">#1258</a>　分區頁挑候選照草圖甲重做：只在選區小框挑、只列選了的、加一筆用下拉（兩支）　<span class="meta">最後動過 2026-11-24 08:37</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1244">#1244</a>　候選：固定材料指定給分區時背後一律改接原牆，當候選時卻照自己的背後算（兩條路不一致）　<span class="meta">最後動過 2026-11-21 15:48</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1241">#1241</a>　材料系統重做（總票）：元件／參數構造／成品、設計器與列表；第一批搜尋不動　<span class="meta">最後動過 2026-11-21 15:45</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1240">#1240</a>　材料系統第二批：加「微縫板」元件（平行板公式，跟長縫板分兩類；長縫板的寬縫近似式不能算微縫）　<span class="meta">最後動過 2026-11-21 15:31</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1231">#1231</a>　候選：瀏覽器考卷偶發紅（#1195 以外的幾題）：雲端紅過一次、本機重現不到　<span class="meta">最後動過 2026-11-29 03:54</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1226">#1226</a>　#1199 範圍兩支（#1224、#1225）審查留下的候選：單位混用、套用前檢查、換樣板候選篩選　<span class="meta">最後動過 2026-11-21 12:00</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1217">#1217</a>　候選：#1208 第 1 支留下的九件（拒收句區名太長、頁底紅字被蓋、勾了幾種含它、壞草稿兩邊判法）　<span class="meta">最後動過 2026-11-20 12:38</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1205">#1205</a>　候選：第三階段頁在不在清單裡的方案按重建替身，畫面停在舊那份（空代號開跑請求 404）　<span class="meta">最後動過 2026-11-17 04:14</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1200">#1200</a>　VPR 讓第三階段調板重與背襯厚度（分五支；第 1 支材料格式先做）　<span class="meta">最後動過 2026-11-21 14:41</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1191">#1191</a>　候選：另存或載入範本後存檔，方案內容跟同名那一份相同時伺服器回「沒有變動」，網頁照樣把現在的做法蓋進那一份的做法檔　<span class="meta">最後動過 2026-11-16 11:22</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1189">#1189</a>　候選：手打考卷清單時，非引擎考卷夾在兩份引擎考卷中間，後面那份收不到引擎資料夾的自動夾具（計算環境、凍住的時鐘）　<span class="meta">最後動過 2026-11-16 08:35</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1188">#1188</a>　晚到的回覆蓋掉現在畫面：第三階段換方案時舊預覽還能開跑、材料存好後丟草稿、擺位頁上一場設定蓋掉剛打的字；歷史換樣板表的材料名照現在的材料庫　<span class="meta">最後動過 2026-11-17 01:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1186">#1186</a>　候選：分區頁收尾——用字統一（原牆／保留原樣／VPR 中文）、標籤出界、舊做法表搬家、幾個沒考到的分支　<span class="meta">最後動過 2026-11-16 18:14</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1180">#1180</a>　候選：做法表連勾好幾格時，限制檢查的回覆在按下與放開之間重畫，那一下可能沒勾到（同 #1145 的形狀）　<span class="meta">最後動過 2026-11-15 18:50</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1178">#1178</a>　候選：深度上限把清單裡唯一的可調材料擋掉時，網頁不畫紅框、開跑才被伺服器擋（理由跟畫面對不上）　<span class="meta">最後動過 2026-11-15 17:55</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1177">#1177</a>　候選：材料「能貼哪幾面」靠代號與顯示名猜，使用者自己取名的會被分錯（例如 ceiling_cloud 雲板連天花都不列）　<span class="meta">最後動過 2026-11-15 17:55</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1173">#1173</a>　候選：#1171 VPR 背襯的網頁顯示與欄位上限收尾（審查不擋合併的六條）　<span class="meta">最後動過 2026-11-15 11:48</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1172">#1172</a>　候選：網頁說重算物理「約 6 分鐘」，存檔實量 15～46 分鐘——改用那一份自己上一次的時間　<span class="meta">最後動過 2026-11-15 11:11</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1170">#1170</a>　分區補滿：框搬走後空出來的格子會沿用被搬框的材料與做法（交給搜尋的面積可能悄悄變大）　<span class="meta">最後動過 2026-11-15 14:37</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1167">#1167</a>　候選：檢查程式丟出「工具自壞」以外的例外時，外殼以 1 結束（讀成有違規），該回 2　<span class="meta">最後動過 2026-11-14 03:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1165">#1165</a>　候選：抑制標記寫成沒空格、大寫或整檔指令就看不見——工具照樣壓得掉錯，放行那張卡回 0　<span class="meta">最後動過 2026-11-14 01:42</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1162">#1162</a>　候選：路徑後面接英文句點就看不見——句尾的死路徑照樣綠　<span class="meta">最後動過 2026-11-13 23:40</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1161">#1161</a>　立面圖：超限檢查回來重畫時換掉游標所在的那一格（照 id 放回焦點，選取與按鍵會丟）　<span class="meta">最後動過 2026-11-13 23:38</span>　<span class="tag">bug</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1159">#1159</a>　候選：型別警衛看不到包進別名的 Any——Json = dict[str, Any]、TypeAlias、TypeVar 上界這樣寫照樣綠　<span class="meta">最後動過 2026-11-13 21:50</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1157">#1157</a>　候選：門檻守衛不走 match／case、海象運算子、for 迴圈變數——沒登記的門檻這樣寫照樣綠　<span class="meta">最後動過 2026-11-13 22:04</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1151">#1151</a>　候選：天雲跟著候選走之後的四件——禁區要不要判、換牆角度要不要轉、伸出房外剔除還是夾回、兩片以上怎麼辦　<span class="meta">最後動過 2026-11-13 19:49</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1150">#1150</a>　候選：材料庫薄板層用「厚度＋材質」填（玻璃窗、木門改厚度不用手算面密度）　<span class="meta">最後動過 2026-11-13 20:13</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1148">#1148</a>　老闆自己的聽音室：建案、支援表、原樣計算　<span class="meta">最後動過 2026-11-13 22:03</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1138">#1138</a>　網頁擺位搜尋：中斷與接續之後頁上的字跟實際不符（請叫助理、接續標題、按停後外圈未判定）　<span class="meta">最後動過 2026-11-13 11:09</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1133">#1133</a>　第三階段頁重開時，舊的建替身紀錄把完整解上限印成現行預設，不是當時實際用的數字　<span class="meta">最後動過 2026-11-13 09:07</span>　<span class="tag">bug</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1117">#1117</a>　替身涵蓋閘門的後續：同切法多方案取聯集、接續重核、內部錯誤名不外露　<span class="meta">最後動過 2026-11-12 03:42</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1115">#1115</a>　立面圖限制判決回來只更新標紅、不整面重畫　<span class="meta">最後動過 2026-11-12 03:16</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1112">#1112</a>　雲端裝系統函式庫那一步不靠 ubuntu 套件站（缺的兩支存快取）　<span class="meta">最後動過 2026-11-11 23:39</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1082">#1082</a>　網頁上自己切牆面、貼材料：立面圖切區、每區做法、材料編輯器與硬限制（老闆 11-11）　<span class="meta">最後動過 2026-11-11 10:23</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1078">#1078</a>　#1077 放行收尾：61 支開子行程的考卷改用共用的三格釘選小工具　<span class="meta">最後動過 2026-11-14 01:49</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1074">#1074</a>　雲端第二長那題拆開：六類整套前置照段分成十支子行程，同一片的工人同時算　<span class="meta">最後動過 2026-11-11 10:15</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1061">#1061</a>　#1057 合併後的不擋項：能力表與文件字串、零空氣常設題、偶發網頁題、顯卡尺重量、幾何路空氣　<span class="meta">最後動過 2026-11-10 18:12</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1053">#1053</a>　六類搜尋帳本指紋綁算出來的浮點位元組：換指令集的機器就不能接續或跑終點　<span class="meta">最後動過 2026-11-09 11:25</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1052">#1052</a>　六類組裝的反射類有效旗標被窗外壞格連帶污染（P3 診斷問題）　<span class="meta">最後動過 2026-11-09 10:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1020">#1020</a>　候選：切區第二、三步的整面控制組錄了跨處理器逐位雜湊（跟 10-13 決策紙第 6 條不一致）　<span class="meta">最後動過 2026-11-04 17:47</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/1010">#1010</a>　候選：搜尋身分只記材料代號、不記參數，改材料表數字後舊搜尋仍能接續　<span class="meta">最後動過 2026-11-03 13:53</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/995">#995</a>　候選：重調段在走不動時記假步到步數上限（投影位移 0 仍過 Armijo）　<span class="meta">最後動過 2026-10-30 22:41</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/990">#990</a>　候選：原牆 30ρc 佔位阻抗與樣板剛性背板——第一張材料表的兩個模型假設　<span class="meta">最後動過 2026-11-02 18:38</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/988">#988</a>　候選：替身軸比宣告軸多點也拒收（逐格一致政策）要不要放寬；#984 考卷兩個小缺口　<span class="meta">最後動過 2026-10-30 02:00</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/987">#987</a>　候選：validate_reduced 的 _checked_pairing 不比物理身分（替身與完整算子身分不同也能配對驗證）　<span class="meta">最後動過 2026-10-30 01:21</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/985">#985</a>　候選：命令列終點對產品入口的跨行程容差要有自己的契約歸屬（#982 借用 2^-36 的一次性例外）　<span class="meta">最後動過 2026-10-30 00:52</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/979">#979</a>　候選：某幾題畫面／儲存考卷留下孤兒 copy-result.py 子行程（跑完不收）　<span class="meta">最後動過 2026-10-29 16:02</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/970">#970</a>　候選：gmsh 切網格後作業系統的訊號處置被改回預設、Python 不知道，命令列收 SIGTERM 直接死留孤兒（病根在 shoebox_mesh，兩支命令列可能同病）　<span class="meta">最後動過 2026-10-29 04:03</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/943">#943</a>　#419 接續：音色缺段判定在 300 Hz 疏密交界缺一點仍照算（改用宣告軸逐點核對）　<span class="meta">最後動過 2026-10-28 01:04</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/939">#939</a>　候選：關票檢查碰到 GitHub 伺服器錯誤（504／502）就回 2、整片 shard-a 紅，沒有重試（10-27 本機 7 跑 4 次、雲端 1 次）　<span class="meta">最後動過 2026-10-27 02:35</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/935">#935</a>　候選：抄寫員等子命令結束才轉印輸出——整個 job 被逾時砍掉時，那一步的原文與片段可能都不見　<span class="meta">最後動過 2026-10-27 00:36</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/923">#923</a>　候選：用瀏覽器的考卷沒登記進分片 browser 群時，照路徑雜湊可能落到沒裝瀏覽器的 shard-b 而紅（本機全套抓不到）　<span class="meta">最後動過 2026-10-26 03:50</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/921">#921</a>　候選：評分設定第一階段那一段少一格時，搜尋報告在名次段整份印不出來（排名層丟缺鍵錯誤、名次段只接設定錯）　<span class="meta">最後動過 2026-10-26 04:13</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/913">#913</a>　候選研究：用 Tensor Core 模擬 FP64（雙精度）加速矩陣運算——老闆 10-24 找到的方向，到時候再研究　<span class="meta">最後動過 2026-10-24 21:42</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/905">#905</a>　候選：第一階段因單題時間上限暫停（paused_time_limit）之後沒有接續的路，細算也不會自動接上　<span class="meta">最後動過 2026-10-26 12:15</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/877">#877</a>　候選：搜尋派工在開出子行程到登記進收尾名單之間被中斷，那一支可能沒被停掉（分片與候選兩處）　<span class="meta">最後動過 2026-10-21 22:48</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/865">#865</a>　候選：比較頁一對一不能同表時，哪一份算「可排名」是照比較身分的字典序挑，改登記簿可能讓兩邊對調　<span class="meta">最後動過 2026-10-20 10:31</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/854">#854</a>　開槽背孔板（正面開槽、背面打孔）面層：兩區串聯近似、等尺寸與布的數字　<span class="meta">最後動過 2026-10-17 19:16</span>　<span class="tag">requirement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/853">#853</a>　圓孔板末端修正 jb 的 ξ 慣例跟原文定義不一致（待核一手出處）　<span class="meta">最後動過 2026-10-17 17:18</span>　<span class="tag">requirement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/847">#847</a>　切區能不能讓梯度調大小：相鄰區共用切線、不跟隔壁重疊（老闆 10-17 提問；只記需求，不排施工）　<span class="meta">最後動過 2026-10-17 11:28</span>　<span class="tag">requirement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/838">#838</a>　天雲改成可最佳化的元件：扁盒子、朝地板那面分區給構造（TMM 帶相位、隨角度變）、可轉角度、勾選才進最佳化　<span class="meta">最後動過 2026-10-17 13:03</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/797">#797</a>　之後再做：有限元素放進喇叭外殼幾何、接 Spinorama 實測指向性（#505 第一版刻意不做的兩件）　<span class="meta">最後動過 2026-10-14 03:02</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/796">#796</a>　網頁留下的三個洞：結果清單解析搬到執行緒、重新整理接回全部在算的計算、擋連點兩下重複起算　<span class="meta">最後動過 2026-10-14 03:02</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/741">#741</a>　#699 後續：前幾名差距仍小時對關鍵變數補雙軸組合擾動（含第一版留下的小事）　<span class="meta">最後動過 2026-10-09 23:24</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/705">#705</a>　第二階段：家具位置當搜尋變數（#559 第一版只讓家具跟著主位走）　<span class="meta">最後動過 2026-11-13 20:14</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/704">#704</a>　喇叭箱體反射（另一支喇叭箱子的中高頻反射與遮擋；#559 第一版暫緩項 ③）　<span class="meta">最後動過 2026-10-07 13:45</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/702">#702</a>　家具與牆面遮擋邊界的繞射（#559 第一版暫緩項 ①）　<span class="meta">最後動過 2026-10-09 15:05</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/701">#701</a>　家具加牆的混合反射（家具一次＋牆、牆＋家具…）進鏡像法與 15 毫秒完整性證明　<span class="meta">最後動過 2026-10-07 13:11</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/697">#697</a>　入圍方案複核：沙發聲學假設會不會改變推薦（只對少數入圍方案）　<span class="meta">最後動過 2026-10-07 10:29</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/696">#696</a>　細算時把大物件放進有限元素網格（搜尋比較時不放）　<span class="meta">最後動過 2026-10-07 10:29</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/648">#648</a>　Materials 的牆面表改成唯讀（跟下一次換物理身分的改動同批）　<span class="meta">最後動過 2026-10-05 09:25</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/642">#642</a>　FEniCS 答案的重錄身分分不出同一天的兩次錄製：generated_at 只到日期　<span class="meta">最後動過 2026-10-05 06:13</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/609">#609</a>　第二階段低頻預先建表（聲學互易）：同一間房把所有候選位置兩兩算一次、之後查表——要先開精度契約　<span class="meta">最後動過 2026-10-03 12:00</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/563">#563</a>　低頻計算拆行程平行算，計算頁顯示算到哪個頻段　<span class="meta">最後動過 2026-09-30 17:46</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/561">#561</a>　第三階段：切區材料接進三路計算、方案檔與畫面（先一面一面指定，之後匯入 Rhino 圖層）　<span class="meta">最後動過 2026-10-29 15:03</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/558">#558</a>　第一階段：房型與喇叭、接收點位置一起用黑箱搜尋（先長方形；低頻分數要先定）　<span class="meta">最後動過 2026-11-26 13:59</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/557">#557</a>　最後呈現：每個階段看哪些圖、怎麼擺（討論票；反射時間圖、低頻熱力圖、脈衝響應掛在這裡）　<span class="meta">最後動過 2026-11-26 13:59</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/530">#530</a>　#520 之後的非阻塞改善（不在 #520 交付內）　<span class="meta">最後動過 2026-09-28 10:34</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/465">#465</a>　非長方形房：要推廣的三塊（網格與房間描述、鏡像法、晚期混響）與驗證真值　<span class="meta">最後動過 2026-09-24 07:40</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/461">#461</a>　計算量不准悄悄膨脹：新的精細度預設只進驗證、每項改動記帳、搜尋每個候選設時間上限　<span class="meta">最後動過 2026-10-22 00:31</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/451">#451</a>　什麼算「經確認的嚴重峰值／頻段缺損」（老闆 10-20 回 A：先不訂線，#309 接完用新算的例子再問）　<span class="meta">最後動過 2026-10-20 02:13</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/434">#434</a>　報表保留每一點的複數聲壓（幅度與相位），不只存能量　<span class="meta">最後動過 2026-09-22 14:27</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/419">#419</a>　音色依賴範圍之外還剩三個小洞：對目標偏差讀整條曲線、聲道匹配不核對曲線跟音色評估是同一份、頻率軸的絕對上端沒有考卷釘住　<span class="meta">最後動過 2026-10-28 01:04</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/405">#405</a>　單位契約還沒蓋到的三塊：資格規則的頻率沒有單位欄、評估器輸出的單位沒跟登記簿對、同一條鍵的預期單位有兩個主人　<span class="meta">最後動過 2026-10-26 21:16</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/390">#390</a>　殘響那一類的底線保護是空的：最差值算了、沒有人讀　<span class="meta">最後動過 2026-10-16 11:12</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/378">#378</a>　候選：品質登記簿的「預設參數組」怎麼露到前端，以及指紋要不要按用途分　<span class="meta">最後動過 2026-11-26 13:59</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/358">#358</a>　門檻出處核對：音色平衡與殘響的目標／容許帶／門檻，回原始文獻逐條標四種出處；正式數字升 calibrated 的閘門　<span class="meta">最後動過 2026-10-16 11:12</span>　<span class="tag">enhancement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/354">#354</a>　排名層（第三層）：底線規則、擺位限制層的位置、權重組合、排名表要印什麼（#339 的收尾題）　<span class="meta">最後動過 2026-09-21 10:49</span>　<span class="tag">enhancement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/353">#353</a>　空間感與包圍感（#339 的第七個子題）：只列需求與診斷輸出，不是評分——requirement / diagnostic only　<span class="meta">最後動過 2026-10-16 11:12</span>　<span class="tag">requirement</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/339">#339</a>　品質評估總題：什麼叫好的聆聽品質、七類各怎麼量、最後怎麼取捨（材料最佳化的目標）　<span class="meta">最後動過 2026-10-30 21:33</span>　<span class="tag">epic</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/338">#338</a>　評估：四階以上的尾巴改用非同調高階鏡像法，取代晚期混響的尾巴　<span class="meta">最後動過 2026-10-16 11:12</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/309">#309</a>　材料邊界只收頻率無關實數阻抗：複數、逐頻阻抗何時接進有限元素與報表　<span class="meta">最後動過 2026-11-26 13:59</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/308">#308</a>　交接段對齊考卷：有限元素交接段存成答案檔，雲端只重算幾何路比對齊　<span class="meta">最後動過 2026-09-15 12:05</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/307">#307</a>　頻率軸解析度與有限元素模態驗證：1/24 八度可能取不到模態峰頂、解析真值只到 20 Hz　<span class="meta">最後動過 2026-10-16 11:12</span>　—</li>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/1746">#1746</a>　#1742 留尾：先準備替身／開跑接續的邊角（L0–L8）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1742">#1742</a>　03 貼什麼左欄：拿掉原本的房間、開始挑材料永遠能按、替身那段收起來　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1728">#1728</a>　整理：斜牆「挑了哪幾面」只留一個寫入點（沒切的角只存在設計設定）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1727">#1727</a>　原房切角、採用同尺寸長方形候選時存成全零平面，誤走多角形驗證　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1726">#1726</a>　散射值相同但資料格式不同（頻帶 vs 單值），採用斜牆時被誤判要重搜　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1725">#1725</a>　手選貼層的斜牆每次採用都要求重搜（快照拆貼層、採用保留手選構造）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1722">#1722</a>　H7 審查留下的小問題（不對稱切角存檔、切不出角的範圍、全零平面、比較表身分）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1721">#1721</a>　第二、三階段沒挑的斜牆要跟著側牆：第三階段開跑會凍結舊材質　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1719">#1719</a>　02 平面圖轉向後兩個邊角：窄欄切換點反而變小、很深的房間超過高度上限　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1717">#1717</a>　03 套用並開始挑材料，慢機器上地圖在圖面檢查還沒回來前就解鎖　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1716">#1716</a>　側牆整面有貼層時，搜尋快照與採用後的斜牆材質不同　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1715">#1715</a>　存檔自動補的斜牆材質下次採用被當成使用者指定，可能跟算分那一間不同　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1714">#1714</a>　切角變淺後露出的直牆段沿用舊分區材料，不是初始材質　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1713">#1713</a>　採用搜到的房間時分區界線等比縮放，原牆的點可能換成鄰區材料　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1712">#1712</a>　【優先】搜房型快照挑側牆底材沒帶使用者自己的材料庫，跟採用時挑的不一樣　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1710">#1710</a>　01 手拖門窗會合併相鄰同材質的補滿區並重編代號　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1709">#1709</a>　切角房 01：#1701 審查留下的小問題（預覽序號、候選圖示、錯誤字、考卷核對）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1706">#1706</a>　窄視窗牆名考卷的等待可能提早放行　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1705">#1705</a>　切角房 01：六格零值亮段與單腿提示的小問題　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1703">#1703</a>　01 平面圖家具連拖兩次：第一次的存檔回覆晚到會蓋掉第二次的移動　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1700">#1700</a>　比較頁兩間房前牆方向不同時，平面圖比例不一樣　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1697">#1697</a>　切角房 01：固定切角吃到端牆門窗不挪、3D 還畫長方體　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1696">#1696</a>　切角房搜尋：審查列的之後再說（多擋的邊角、判實測表、說明）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1695">#1695</a>　04 結果頁左圖右欄：審查留下的小問題（焦點順序、斷點、內距、死規則）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1693">#1693</a>　04 結果頁改成左圖右欄（右欄 380 px）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1674">#1674</a>　第一階段按停止要等那一片算完才停　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1672">#1672</a>　第一階段低頻有限元素一次一片、只用一核　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1647">#1647</a>　低頻有限元素顯卡修正迴圈的邊界情況（#1645 審查留下的）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1628">#1628</a>　#1626 複查留下的中低風險：閘門帶用途沒有考卷、收據只綁六類權重等　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1621">#1621</a>　固定材料核對也改用分數尺（#1603 後續）　<span class="meta">最後動過 2026-12-08 09:00</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1619">#1619</a>　治理：worktrees remove 把「本機落後 PR 頭」誤判成有沒送出去的提交　<span class="meta">最後動過 2026-12-08 09:00</span>　<span class="tag">bug</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1608">#1608</a>　治理：評估「合併請求收尾」skill　<span class="meta">最後動過 2026-12-08 08:59</span>　<span class="tag">enhancement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1593">#1593</a>　可調 VPR 的固定前層薄板沒填板厚時，總深把它算成 0　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1591">#1591</a>　建替身的快照與留出完整解可選顯卡（cuDSS 單精度＋雙精度修正；重開 #1031）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1590">#1590</a>　量測：顯卡稀疏解在產品裡為什麼比試驗慢 20 倍（只量不改）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1514">#1514</a>　第三階段顯卡搜尋：大一點的切角房間，晚期衰減特徵值光評分就可能放不進 12 GB 顯卡　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1488">#1488</a>　02 工作／聆聽模式：審查停手後留下的交錯情況（#1485 後續）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1468">#1468</a>　Astra 回頭審查的中低風險發現（12 支已合併 PR）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1457">#1457</a>　存成新名字會撞到封存區的名字；拒收那一句還指向已拿掉的「另存新名字」　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1452">#1452</a>　切角房間結果頁第二段：低頻聲壓切面、家具遮擋的逐列考卷　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1447">#1447</a>　#1403 斜牆材質收尾：比較頁散射與長方形格、schema 收窄、VPR 提醒照側牆、手機版材料列、欄位考卷　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1446">#1446</a>　#1403 斜牆材質後續：實測表、有限元素分片、搜房型、注入能量的材料身分　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1444">#1444</a>　房間殼鏡像法：離面不到 1 微米的鏡像源不往下鏡射（#1438 審查第 5 條）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1439">#1439</a>　網頁考卷偶爾紅：#1436 之後留下的四點　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1429">#1429</a>　分區地圖那一題：點之前也在頁面裡確認那一點還落在第二區上（#1428 後續）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1426">#1426</a>　03 貼什麼：疊層相同、只差散射係數的兩筆材料，畫面認成同一個名字　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1424">#1424</a>　分區方案的模態診斷整段跳過，原因字也對不上　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1421">#1421</a>　結果頁衰減畫真的晚期衰減曲線：程式算了 512 階曲線卻只留殘響秒數，存下來交給畫面　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1420">#1420</a>　低頻頁峰谷：峰在前、標峰寬、最大峰只看不計分；用實測比模擬的峰高與谷深誤差　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1419">#1419</a>　04 施工總表：透視編號＋立面＋對照表，匯出 PDF 與 CSV（給 GRS 接）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1416">#1416</a>　斜天雲後續：接觸帶 0 時的捨入、斜面反射點到邊距離（#695 審查第 6、9 條）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1415">#1415</a>　第二階段採用分區方案的結果後，結果頁分區對照找不到原方案基準　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1414">#1414</a>　主位離後牆最少 1.0 m 當硬規則（第一、二階段共用，老闆 11-30 選 A）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1413">#1413</a>　房型搜尋（#1411）審查剩下的：平面整批取值按候選數平方長、外框最大面積預檢、專案喇叭在平面外的判斷　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1410">#1410</a>　第三階段暖啟動步長往上也要能長：hsin_hsu 每步 0.01 一次就過（#1050 後續）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1408">#1408</a>　房型描法（#1407）複查剩下的邊界問題：容差上限、長度為零的牆、容差邊界判定　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1406">#1406</a>　低頻瀑布圖（頻率 × 時間拖尾）：暫緩，要看時再做　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1405">#1405</a>　#1342 03 審查留下的六條小事　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1403">#1403</a>　第一階段房型：外框裡每面牆可推、可轉（左右對稱），取代 v2 的切八角　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1402">#1402</a>　之後再做：長方形房第一階段可勾選改用模態解（預設仍是有限元素）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1395">#1395</a>　結果頁資料：審查留下的小項（#1393 之後）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1386">#1386</a>　搜尋頁做完後的下一步按鈕（跑終點、存成方案算結果頁）太難找　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1384">#1384</a>　網頁開的終點在完整模型重算之後還有約 39 分鐘單緒 CPU 段，終點檔的計時沒算到　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1382">#1382</a>　第三階段搜尋做完後自動接著跑終點，不用再按「跑終點」　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1380">#1380</a>　考卷正式網頁小工具 real_server 先關埠再讓子行程去綁：埠被別的考卷搶走時，接上的是別人的伺服器　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1379">#1379</a>　自動分批的每批頻點數換了顯卡後接續會變（#1377 審查第 2 點）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1378">#1378</a>　輸入頁厚度只留一處：審查 #1376 留下的兩條　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1364">#1364</a>　替身留出驗證逐頻尺跳過深凹陷點（比該曲線中位數低 20 dB 以上），頻帶能量尺照舊　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1362">#1362</a>　釘值考卷的 push 門口：審查留下三點沒修（註解裡的字會誤擋、舊分支不管、遠端設定指定的來源不讀）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1347">#1347</a>　方案分頁：頂列以分頁切換方案與原牆、可新增　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1346">#1346</a>　材料庫篩選與右欄細節：左欄搜尋框＋種類／來源／能貼在哪篩選、右欄剖面與係數圖、刪除收進更多　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1345">#1345</a>　畫面切換立面／平面／3D：中間畫面依頁面可切檢視　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1344">#1344</a>　結果頁前三名方案卡：搜尋交出前三組（刻意挑差異大的）、每張小立面圖＋分數＋三句＋用這組　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1324">#1324</a>　雲端裝套件那一步被微軟套件源 403 打掉（11-27 兩次）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1316">#1316</a>　#1305 後續：分區頁兩個邊角（抽屜交錯回覆、空白鍵按住拒收）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1305">#1305</a>　分區頁「這間房貼什麼」重新設計（材料怎麼貼、設定太痛苦）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1303">#1303</a>　輸入頁四個主線就有的存錯／送錯：鎖住方案從分區頁送出、看結果丟改動、部分存檔失敗照算、兩頁對稱開關互相蓋　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1302">#1302</a>　任意形狀房間匯入檢查後續：造型逐面穿出外殼、零面積面、毫米檔報告數字、存根簽章考卷、座位貼造型表面的規則　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1297">#1297</a>　候選：並行完整解「工人回報殘差與樣式錯」那題在雲端 Xeon 6975P 上子行程超過 100 秒逾時（只改文件的 #1296 碰到）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1293">#1293</a>　交接檔更新到 11-25：#1265 進度與接手位置　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1292">#1292</a>　候選：分區的牆改房間尺寸時，表單預覽帶舊分區先送出去，伺服器回 400（主線就有）　<span class="meta">最後動過 2026-12-08 08:59</span>　<span class="tag">bug</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1288">#1288</a>　候選：材料庫認得的固定阻抗，方案存成分區會擋深度、折成六個數字卻放行　<span class="meta">最後動過 2026-12-08 08:59</span>　<span class="tag">enhancement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1278">#1278</a>　候選：「範本」選單的第一階段範本也還偏 10 公分（#1276 沒動）　<span class="meta">最後動過 2026-12-08 08:59</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1273">#1273</a>　候選：左右對稱畫框（#1270）驗收記下的小地方：刪一對沒復原、軸動了無聲斷開、紅字不跟著更新、原始錯誤字樣　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1271">#1271</a>　候選：左右對稱位置對上、只是整份設定核不了時，別寫「沒配成一對」，要講哪一項沒過、去哪裡改　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1269">#1269</a>　把框改小後新補的區沿用材料左右不一樣：照同樣順序改，左邊留原本的吸音、右邊變回原牆（11-23 操作驗收，待核主線）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1264">#1264</a>　鎖住的方案（已算過結果）分區頁還叫人按「儲存」：按了被拒、老闆以為存好了（11-23）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1258">#1258</a>　分區頁挑候選照草圖甲重做：只在選區小框挑、只列選了的、加一筆用下拉（兩支）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1244">#1244</a>　候選：固定材料指定給分區時背後一律改接原牆，當候選時卻照自己的背後算（兩條路不一致）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1241">#1241</a>　材料系統重做（總票）：元件／參數構造／成品、設計器與列表；第一批搜尋不動　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1240">#1240</a>　材料系統第二批：加「微縫板」元件（平行板公式，跟長縫板分兩類；長縫板的寬縫近似式不能算微縫）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1231">#1231</a>　候選：瀏覽器考卷偶發紅（#1195 以外的幾題）：雲端紅過一次、本機重現不到　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1226">#1226</a>　#1199 範圍兩支（#1224、#1225）審查留下的候選：單位混用、套用前檢查、換樣板候選篩選　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1217">#1217</a>　候選：#1208 第 1 支留下的九件（拒收句區名太長、頁底紅字被蓋、勾了幾種含它、壞草稿兩邊判法）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1205">#1205</a>　候選：第三階段頁在不在清單裡的方案按重建替身，畫面停在舊那份（空代號開跑請求 404）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1200">#1200</a>　VPR 讓第三階段調板重與背襯厚度（分五支；第 1 支材料格式先做）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1191">#1191</a>　候選：另存或載入範本後存檔，方案內容跟同名那一份相同時伺服器回「沒有變動」，網頁照樣把現在的做法蓋進那一份的做法檔　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1189">#1189</a>　候選：手打考卷清單時，非引擎考卷夾在兩份引擎考卷中間，後面那份收不到引擎資料夾的自動夾具（計算環境、凍住的時鐘）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1188">#1188</a>　晚到的回覆蓋掉現在畫面：第三階段換方案時舊預覽還能開跑、材料存好後丟草稿、擺位頁上一場設定蓋掉剛打的字；歷史換樣板表的材料名照現在的材料庫　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1186">#1186</a>　候選：分區頁收尾——用字統一（原牆／保留原樣／VPR 中文）、標籤出界、舊做法表搬家、幾個沒考到的分支　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1180">#1180</a>　候選：做法表連勾好幾格時，限制檢查的回覆在按下與放開之間重畫，那一下可能沒勾到（同 #1145 的形狀）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1178">#1178</a>　候選：深度上限把清單裡唯一的可調材料擋掉時，網頁不畫紅框、開跑才被伺服器擋（理由跟畫面對不上）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1177">#1177</a>　候選：材料「能貼哪幾面」靠代號與顯示名猜，使用者自己取名的會被分錯（例如 ceiling_cloud 雲板連天花都不列）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1173">#1173</a>　候選：#1171 VPR 背襯的網頁顯示與欄位上限收尾（審查不擋合併的六條）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1172">#1172</a>　候選：網頁說重算物理「約 6 分鐘」，存檔實量 15～46 分鐘——改用那一份自己上一次的時間　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1170">#1170</a>　分區補滿：框搬走後空出來的格子會沿用被搬框的材料與做法（交給搜尋的面積可能悄悄變大）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1167">#1167</a>　候選：檢查程式丟出「工具自壞」以外的例外時，外殼以 1 結束（讀成有違規），該回 2　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1165">#1165</a>　候選：抑制標記寫成沒空格、大寫或整檔指令就看不見——工具照樣壓得掉錯，放行那張卡回 0　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1162">#1162</a>　候選：路徑後面接英文句點就看不見——句尾的死路徑照樣綠　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1161">#1161</a>　立面圖：超限檢查回來重畫時換掉游標所在的那一格（照 id 放回焦點，選取與按鍵會丟）　<span class="meta">最後動過 2026-12-08 08:58</span>　<span class="tag">bug</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1159">#1159</a>　候選：型別警衛看不到包進別名的 Any——Json = dict[str, Any]、TypeAlias、TypeVar 上界這樣寫照樣綠　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1157">#1157</a>　候選：門檻守衛不走 match／case、海象運算子、for 迴圈變數——沒登記的門檻這樣寫照樣綠　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1151">#1151</a>　候選：天雲跟著候選走之後的四件——禁區要不要判、換牆角度要不要轉、伸出房外剔除還是夾回、兩片以上怎麼辦　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1150">#1150</a>　候選：材料庫薄板層用「厚度＋材質」填（玻璃窗、木門改厚度不用手算面密度）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1148">#1148</a>　老闆自己的聽音室：建案、支援表、原樣計算　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1138">#1138</a>　網頁擺位搜尋：中斷與接續之後頁上的字跟實際不符（請叫助理、接續標題、按停後外圈未判定）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1133">#1133</a>　第三階段頁重開時，舊的建替身紀錄把完整解上限印成現行預設，不是當時實際用的數字　<span class="meta">最後動過 2026-12-08 08:58</span>　<span class="tag">bug</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1117">#1117</a>　替身涵蓋閘門的後續：同切法多方案取聯集、接續重核、內部錯誤名不外露　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1115">#1115</a>　立面圖限制判決回來只更新標紅、不整面重畫　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1112">#1112</a>　雲端裝系統函式庫那一步不靠 ubuntu 套件站（缺的兩支存快取）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1082">#1082</a>　網頁上自己切牆面、貼材料：立面圖切區、每區做法、材料編輯器與硬限制（老闆 11-11）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1078">#1078</a>　#1077 放行收尾：61 支開子行程的考卷改用共用的三格釘選小工具　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1074">#1074</a>　雲端第二長那題拆開：六類整套前置照段分成十支子行程，同一片的工人同時算　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1061">#1061</a>　#1057 合併後的不擋項：能力表與文件字串、零空氣常設題、偶發網頁題、顯卡尺重量、幾何路空氣　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1053">#1053</a>　六類搜尋帳本指紋綁算出來的浮點位元組：換指令集的機器就不能接續或跑終點　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1052">#1052</a>　六類組裝的反射類有效旗標被窗外壞格連帶污染（P3 診斷問題）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1020">#1020</a>　候選：切區第二、三步的整面控制組錄了跨處理器逐位雜湊（跟 10-13 決策紙第 6 條不一致）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/1010">#1010</a>　候選：搜尋身分只記材料代號、不記參數，改材料表數字後舊搜尋仍能接續　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/995">#995</a>　候選：重調段在走不動時記假步到步數上限（投影位移 0 仍過 Armijo）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/990">#990</a>　候選：原牆 30ρc 佔位阻抗與樣板剛性背板——第一張材料表的兩個模型假設　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/988">#988</a>　候選：替身軸比宣告軸多點也拒收（逐格一致政策）要不要放寬；#984 考卷兩個小缺口　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/987">#987</a>　候選：validate_reduced 的 _checked_pairing 不比物理身分（替身與完整算子身分不同也能配對驗證）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/985">#985</a>　候選：命令列終點對產品入口的跨行程容差要有自己的契約歸屬（#982 借用 2^-36 的一次性例外）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/979">#979</a>　候選：某幾題畫面／儲存考卷留下孤兒 copy-result.py 子行程（跑完不收）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/970">#970</a>　候選：gmsh 切網格後作業系統的訊號處置被改回預設、Python 不知道，命令列收 SIGTERM 直接死留孤兒（病根在 shoebox_mesh，兩支命令列可能同病）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/943">#943</a>　#419 接續：音色缺段判定在 300 Hz 疏密交界缺一點仍照算（改用宣告軸逐點核對）　<span class="meta">最後動過 2026-12-08 08:58</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/939">#939</a>　候選：關票檢查碰到 GitHub 伺服器錯誤（504／502）就回 2、整片 shard-a 紅，沒有重試（10-27 本機 7 跑 4 次、雲端 1 次）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/935">#935</a>　候選：抄寫員等子命令結束才轉印輸出——整個 job 被逾時砍掉時，那一步的原文與片段可能都不見　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/923">#923</a>　候選：用瀏覽器的考卷沒登記進分片 browser 群時，照路徑雜湊可能落到沒裝瀏覽器的 shard-b 而紅（本機全套抓不到）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/921">#921</a>　候選：評分設定第一階段那一段少一格時，搜尋報告在名次段整份印不出來（排名層丟缺鍵錯誤、名次段只接設定錯）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/913">#913</a>　候選研究：用 Tensor Core 模擬 FP64（雙精度）加速矩陣運算——老闆 10-24 找到的方向，到時候再研究　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/905">#905</a>　候選：第一階段因單題時間上限暫停（paused_time_limit）之後沒有接續的路，細算也不會自動接上　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/877">#877</a>　候選：搜尋派工在開出子行程到登記進收尾名單之間被中斷，那一支可能沒被停掉（分片與候選兩處）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/865">#865</a>　候選：比較頁一對一不能同表時，哪一份算「可排名」是照比較身分的字典序挑，改登記簿可能讓兩邊對調　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/854">#854</a>　開槽背孔板（正面開槽、背面打孔）面層：兩區串聯近似、等尺寸與布的數字　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">requirement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/853">#853</a>　圓孔板末端修正 jb 的 ξ 慣例跟原文定義不一致（待核一手出處）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">requirement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/847">#847</a>　切區能不能讓梯度調大小：相鄰區共用切線、不跟隔壁重疊（老闆 10-17 提問；只記需求，不排施工）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">requirement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/838">#838</a>　天雲改成可最佳化的元件：扁盒子、朝地板那面分區給構造（TMM 帶相位、隨角度變）、可轉角度、勾選才進最佳化　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/797">#797</a>　之後再做：有限元素放進喇叭外殼幾何、接 Spinorama 實測指向性（#505 第一版刻意不做的兩件）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/796">#796</a>　網頁留下的三個洞：結果清單解析搬到執行緒、重新整理接回全部在算的計算、擋連點兩下重複起算　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/741">#741</a>　#699 後續：前幾名差距仍小時對關鍵變數補雙軸組合擾動（含第一版留下的小事）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/705">#705</a>　第二階段：家具位置當搜尋變數（#559 第一版只讓家具跟著主位走）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/704">#704</a>　喇叭箱體反射（另一支喇叭箱子的中高頻反射與遮擋；#559 第一版暫緩項 ③）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/702">#702</a>　家具與牆面遮擋邊界的繞射（#559 第一版暫緩項 ①）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/701">#701</a>　家具加牆的混合反射（家具一次＋牆、牆＋家具…）進鏡像法與 15 毫秒完整性證明　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/697">#697</a>　入圍方案複核：沙發聲學假設會不會改變推薦（只對少數入圍方案）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/696">#696</a>　細算時把大物件放進有限元素網格（搜尋比較時不放）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/648">#648</a>　Materials 的牆面表改成唯讀（跟下一次換物理身分的改動同批）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/642">#642</a>　FEniCS 答案的重錄身分分不出同一天的兩次錄製：generated_at 只到日期　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/609">#609</a>　第二階段低頻預先建表（聲學互易）：同一間房把所有候選位置兩兩算一次、之後查表——要先開精度契約　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/563">#563</a>　低頻計算拆行程平行算，計算頁顯示算到哪個頻段　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/561">#561</a>　第三階段：切區材料接進三路計算、方案檔與畫面（先一面一面指定，之後匯入 Rhino 圖層）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/558">#558</a>　第一階段：房型與喇叭、接收點位置一起用黑箱搜尋（先長方形；低頻分數要先定）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/557">#557</a>　最後呈現：每個階段看哪些圖、怎麼擺（討論票；反射時間圖、低頻熱力圖、脈衝響應掛在這裡）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/530">#530</a>　#520 之後的非阻塞改善（不在 #520 交付內）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/465">#465</a>　非長方形房：要推廣的三塊（網格與房間描述、鏡像法、晚期混響）與驗證真值　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/461">#461</a>　計算量不准悄悄膨脹：新的精細度預設只進驗證、每項改動記帳、搜尋每個候選設時間上限　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/451">#451</a>　什麼算「經確認的嚴重峰值／頻段缺損」（老闆 10-20 回 A：先不訂線，#309 接完用新算的例子再問）　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/434">#434</a>　報表保留每一點的複數聲壓（幅度與相位），不只存能量　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/419">#419</a>　音色依賴範圍之外還剩三個小洞：對目標偏差讀整條曲線、聲道匹配不核對曲線跟音色評估是同一份、頻率軸的絕對上端沒有考卷釘住　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/405">#405</a>　單位契約還沒蓋到的三塊：資格規則的頻率沒有單位欄、評估器輸出的單位沒跟登記簿對、同一條鍵的預期單位有兩個主人　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/390">#390</a>　殘響那一類的底線保護是空的：最差值算了、沒有人讀　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/378">#378</a>　候選：品質登記簿的「預設參數組」怎麼露到前端，以及指紋要不要按用途分　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/358">#358</a>　門檻出處核對：音色平衡與殘響的目標／容許帶／門檻，回原始文獻逐條標四種出處；正式數字升 calibrated 的閘門　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">enhancement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/354">#354</a>　排名層（第三層）：底線規則、擺位限制層的位置、權重組合、排名表要印什麼（#339 的收尾題）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">enhancement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/353">#353</a>　空間感與包圍感（#339 的第七個子題）：只列需求與診斷輸出，不是評分——requirement / diagnostic only　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">requirement</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/339">#339</a>　品質評估總題：什麼叫好的聆聽品質、七類各怎麼量、最後怎麼取捨（材料最佳化的目標）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">epic</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/338">#338</a>　評估：四階以上的尾巴改用非同調高階鏡像法，取代晚期混響的尾巴　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/309">#309</a>　材料邊界只收頻率無關實數阻抗：複數、逐頻阻抗何時接進有限元素與報表　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/308">#308</a>　交接段對齊考卷：有限元素交接段存成答案檔，雲端只重算幾何路比對齊　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/307">#307</a>　頻率軸解析度與有限元素模態驗證：1/24 八度可能取不到模態峰頂、解析真值只到 20 Hz　<span class="meta">最後動過 2026-12-08 08:57</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/136">#136</a>　zoning 動工前要先有一張考卷：把 JAX 擋住再載入，載得起來才算過　<span class="meta">最後動過 2026-09-12 08:15</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/314">#314</a>　候選：客戶模型、量測、地址不進公開 repo——底線現在寫、自動偵測等第一個客戶專案　<span class="meta">最後動過 2026-09-15 15:28</span>　<span class="tag">deferred-cards</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/269">#269</a>　候選：沒改動就不重考——雲端考卷依改動挑著考，還是沿用雲端上次成績（等第十段時間吃緊再拍）　<span class="meta">最後動過 2026-09-14 18:22</span>　<span class="tag">deferred-cards</span></li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-10-28 08:56</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/314">#314</a>　候選：客戶模型、量測、地址不進公開 repo——底線現在寫、自動偵測等第一個客戶專案　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/269">#269</a>　候選：沒改動就不重考——雲端考卷依改動挑著考，還是沿用雲端上次成績（等第十段時間吃緊再拍）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span></li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/16">#16</a>　語意簽章卡：完整原規格仍缺內層重封的真實對象　<span class="meta">最後動過 2026-09-13 14:53</span>　<span class="tag">deferred-cards</span></li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/15">#15</a>　shell-scripts-in-repo: repo 裡零支 shell 腳本，這張卡沒有對象　<span class="meta">最後動過 2026-09-12 08:15</span>　<span class="tag">deferred-cards</span></li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/10">#10</a>　design-report-exists: v3 自己的設計報告還沒產出，這張卡沒有對象　<span class="meta">最後動過 2026-09-12 08:15</span>　<span class="tag">deferred-cards</span></li></ul>
 <h2>健康燈</h2>
-<div class="light ok">主線最近一次雲端檢查（verify）：綠——綠（過了）。那一跑從首個工作開始到末個工作結束共 約 23 分鐘（1423 秒）。</div>
+<div class="light ok">主線最近一次雲端檢查（verify）：綠——綠（過了）。那一跑從首個工作開始到末個工作結束共 約 20 分鐘（1247 秒）。</div>
 <details><summary>看那一跑每一步（中文那幾步就是一支一支的檢查）</summary><div class="fold"><div class="scroll"><table>
 <tr><th>工作（job）</th><th>那一步</th><th>結論</th><th>跑了多久</th></tr>
-<tr><td>timing-history</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>timing-history</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>timing-history</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>timing-history</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>timing-history</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>timing-history</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>timing-history</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>timing-history</td><td>固定本跑共用的歷史耗時快照</td><td><span class="ok">綠（過了）</span></td><td>19 秒</td></tr>
+<tr><td>timing-history</td><td>固定本跑共用的歷史耗時快照</td><td><span class="ok">綠（過了）</span></td><td>20 秒</td></tr>
 <tr><td>timing-history</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>timing-history</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>timing-history</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>timing-history</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>timing-history</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-e</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-e</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>39 秒</td></tr>
-<tr><td>shard-e</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-e</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-e</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-e</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
-<tr><td>shard-e</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>43 秒</td></tr>
-<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>784 秒</td></tr>
-<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-c</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-c</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>36 秒</td></tr>
-<tr><td>shard-c</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-c</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-c</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-c</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-c</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>44 秒</td></tr>
-<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>798 秒</td></tr>
-<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-g</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-g</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
-<tr><td>shard-g</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-g</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-g</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-g</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>63 秒</td></tr>
-<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1122 秒</td></tr>
-<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-f</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-f</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>32 秒</td></tr>
-<tr><td>shard-f</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-f</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-f</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-f</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-f</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>37 秒</td></tr>
-<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>707 秒</td></tr>
-<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-f</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-f</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-d</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
-<tr><td>shard-d</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-d</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-d</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>13 秒</td></tr>
-<tr><td>shard-d</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>70 秒</td></tr>
-<tr><td>shard-d</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1089 秒</td></tr>
-<tr><td>shard-d</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-d</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-i</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-i</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-i</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-i</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
-<tr><td>shard-i</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>63 秒</td></tr>
-<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1231 秒</td></tr>
-<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-h</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-h</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
-<tr><td>shard-h</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-h</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-h</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-h</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-h</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
-<tr><td>shard-h</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>65 秒</td></tr>
-<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1094 秒</td></tr>
-<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-h</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-b</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-b</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>33 秒</td></tr>
-<tr><td>shard-b</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-b</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-b</td><td>掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-b</td><td>密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>65 秒</td></tr>
-<tr><td>shard-b</td><td>寫法警衛——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>20 秒</td></tr>
-<tr><td>shard-b</td><td>型別警衛——型別對不上就紅、公開函式一律要有標註、逃生門一律紅——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>70 秒</td></tr>
-<tr><td>shard-b</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-b</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
-<tr><td>shard-b</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>49 秒</td></tr>
-<tr><td>shard-b</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>645 秒</td></tr>
-<tr><td>shard-b</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-b</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-a</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
-<tr><td>shard-a</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-a</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>39 秒</td></tr>
+<tr><td>shard-a</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-a</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-a</td><td>把 status 分支上的機器收據鏡到被忽略的目錄（三張收據卡與後設測試讀這裡；不上網，checkout 已帶 origin/status）</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-a</td><td>規矩卡——驗欄位、掛載、血債編號、票號；附的樣本真的會咬由後設測試第 2 回守</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-a</td><td>離開碼誠實——驗靜態、GIT_DIR、空集合與外殼；其餘三針由後設測試第 3、4、5 回守</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-a</td><td>把 status 分支上的機器收據鏡到被忽略的目錄（三張收據卡與後設測試讀這裡；不上網，checkout 已帶 origin/status）</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-a</td><td>規矩卡——驗欄位、掛載、血債編號、票號；附的樣本真的會咬由後設測試第 2 回守</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-a</td><td>離開碼誠實——驗靜態、GIT_DIR、空集合與外殼；其餘三針由後設測試第 3、4、5 回守</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-a</td><td>進度待辦不准手寫進版控——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>入口檔的規矩節等於重生結果、指路牌等於登記的那一段、生成段不留佔位、不超過行數上限——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>決策紙一題一檔、取代關係雙向、鏈不成環——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>docs 的標頭要齊、逐類與總量份數有上限、每一行有字元上限、三類裡面不准再分層——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>每次開工會載入的檔不准出現模型名、CLI 名、用量字樣——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>檔案放哪裡走白名單、路徑純 ASCII——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>雲端工作不准無聲死掉——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>路徑與連結都要解析得到、不准指到 repo 外——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-a</td><td>測試不准依賴環境現況、不准寫進真 repo——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-a</td><td>檔案放哪裡走白名單、路徑純 ASCII——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>雲端工作不准無聲死掉——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>路徑與連結都要解析得到、不准指到 repo 外——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-a</td><td>測試不准依賴環境現況、不准寫進真 repo——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-a</td><td>提交身分在名單裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>環境交給 uv 管、uv run 是唯一入口——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-a</td><td>能力與驗證範圍表要有證據撐——validated 指名的考卷與答案檔都在、入口都有模組、狀態只認三個值——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>基礎物理量單一來源——產品不准手寫聲速那幾個數、凍結答案要記自己的條件、設定檔不准存 ρc——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>精度契約的尺只住一份登記簿——產品不准契約常數、改值要帶新紙、每條指得到紙與考卷——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>能力與驗證範圍表要有證據撐——validated 指名的考卷與答案檔都在、入口都有模組、狀態只認三個值——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>基礎物理量單一來源——產品不准手寫聲速那幾個數、凍結答案要記自己的條件、設定檔不准存 ρc——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>精度契約的尺只住一份登記簿——產品不准契約常數、改值要帶新紙、每條指得到紙與考卷——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>門檻數字只准住在卡的登記簿——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>合併門口的設定從伺服器回讀比對——兩支具名准上網檢查之一（決策紙 main-branch-two-required-checks）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>合併門口的設定從伺服器回讀比對——兩支具名准上網檢查之一（決策紙 main-branch-two-required-checks）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
 <tr><td>shard-a</td><td>關掉的票都要有一個合進主線的關票 PR——第二支准上網的檢查（決策紙 issue-lifecycle-backlog-status-and-closing）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-a</td><td>雲端收據欄位齊全、每個數字有證據——讀鏡像（上面那一步鏡的）自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>雲端收據欄位齊全、每個數字有證據——讀鏡像（上面那一步鏡的）自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>算數的收據來自雲端那一跑、自報離開碼不算——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-a</td><td>收據不准由被查的那一跑寫、不准由人寫——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>文件裡的 commit sha 與雲端 run id 必須解析得到——自己跑一次乾淨樹（sha 對本機物件庫，run id 對鏡像）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>收據不准由被查的那一跑寫、不准由人寫——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>文件裡的 commit sha 與雲端 run id 必須解析得到——自己跑一次乾淨樹（sha 對本機物件庫，run id 對鏡像）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>從上一代抓來的答案檔要帶出身，donor 三格與 env 要等於登記的那一顆——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>FEniCS 凍結答案要帶出身、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>TMM 凍結答案要帶出身、原套件提交要對上、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>開子行程的考卷要帶三格處理器釘選——child_process_env(...) 要直接包在共用小工具裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-a</td><td>每筆放行都要有理由與到期日——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
-<tr><td>shard-a</td><td>ruff——寫法警衛的另一半（規則集與它的數字住在 pyproject.toml 的 [tool.ruff]）</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>新家的 import 只准往下流、不准成環、只有最底一層准碰機器設定——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-a</td><td>開子行程的考卷要帶三格處理器釘選——child_process_env(...) 要直接包在共用小工具裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-a</td><td>每筆放行都要有理由與到期日——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-a</td><td>ruff——寫法警衛的另一半（規則集與它的數字住在 pyproject.toml 的 [tool.ruff]）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>新家的 import 只准往下流、不准成環、只有最底一層准碰機器設定——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>shard-a</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
-<tr><td>shard-a</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-a</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>53 秒</td></tr>
-<tr><td>shard-a</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>882 秒</td></tr>
+<tr><td>shard-a</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>49 秒</td></tr>
+<tr><td>shard-a</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>803 秒</td></tr>
 <tr><td>shard-a</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-a</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-f</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-f</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-f</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-f</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-f</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-f</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-f</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>54 秒</td></tr>
+<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>999 秒</td></tr>
+<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-f</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-i</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-i</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-i</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-i</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-i</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>50 秒</td></tr>
+<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>728 秒</td></tr>
+<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-h</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-h</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>28 秒</td></tr>
+<tr><td>shard-h</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-h</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-h</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-h</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-h</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-h</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>37 秒</td></tr>
+<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>774 秒</td></tr>
+<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-h</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-g</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-g</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-g</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-g</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-g</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>51 秒</td></tr>
+<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>637 秒</td></tr>
+<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-d</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-d</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-d</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-d</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-d</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-d</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
+<tr><td>shard-d</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>64 秒</td></tr>
+<tr><td>shard-d</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1065 秒</td></tr>
+<tr><td>shard-d</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-d</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-d</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-c</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-c</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-c</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-c</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-c</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-c</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>54 秒</td></tr>
+<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>868 秒</td></tr>
+<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-e</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-e</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>38 秒</td></tr>
+<tr><td>shard-e</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-e</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-e</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-e</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>46 秒</td></tr>
+<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>753 秒</td></tr>
+<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-b</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-b</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-b</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-b</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-b</td><td>掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
+<tr><td>shard-b</td><td>密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>75 秒</td></tr>
+<tr><td>shard-b</td><td>寫法警衛——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>23 秒</td></tr>
+<tr><td>shard-b</td><td>型別警衛——型別對不上就紅、公開函式一律要有標註、逃生門一律紅——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>73 秒</td></tr>
+<tr><td>shard-b</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-b</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-b</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-b</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>52 秒</td></tr>
+<tr><td>shard-b</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>679 秒</td></tr>
+<tr><td>shard-b</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-b</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>verify</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>verify</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
-<tr><td>verify</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>verify</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>verify</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>verify</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>verify</td><td>下載本跑本次各片的證據包</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>verify</td><td>下載本跑本次各片的證據包</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
 <tr><td>verify</td><td>綠必須是真的綠——收據不准有 skip、收集數不准低於地板</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>verify</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>verify</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>verify</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>verify</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>verify</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>verify</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 </table></div>
-<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/47953808232">雲端那一跑（run 47953808232）</a>，狀態 completed　開始 2026-12-08 08:26　對著提交（commit）b7655c193eb1　收工 2026-12-08 08:50。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light bad">收據（雲端那一跑留下的成績單）不齊：最近 20 跑裡，有 1 跑在收據分支上沒有收據——run 47573972543。那一跑等於沒有留下每一步的離開碼，收據不是掉了就是根本沒寫成。</div>
-<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（2609 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
+<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/47959883140">雲端那一跑（run 47959883140）</a>，狀態 completed　開始 2026-12-08 09:07　對著提交（commit）8d8defc91db5　收工 2026-12-08 09:28。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light bad">收據（雲端那一跑留下的成績單）不齊：最近 20 跑裡，有 1 跑在收據分支上沒有收據——run 47573972543。那一跑等於沒有留下每一步的離開碼，收據不是掉了就是根本沒寫成。</div>
+<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（2612 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
 <div class="scroll"><table>
 <tr><th>那一跑（run）</th><th>結論</th><th>開始</th><th>對著的提交（commit）</th></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/actions/runs/47573972543">雲端那一跑（run 47573972543）</a></td><td><span class="warn">被取消</span></td><td>2026-12-06 05:56</td><td>818391a1d355</td></tr>
 </table></div></div></details><div class="light bad">關掉的票串不起綠收據的有 1 張：有 PR 做掉它、但收據串不起來的有 1 張（#1646）——票關了，東西有沒有進主線只能靠人記得。</div>
-<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（2609 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
+<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（2612 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
 <div class="scroll"><table>
 <tr><th>票</th><th>標題</th><th>關掉的時間</th><th>做掉它的 PR</th><th>併出來那一顆提交（commit）</th><th>綠收據</th></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/1744">#1744</a></td><td>#1734 啟動還原可能跟舊伺服器的存檔搶（舊方案＋新設計設定）</td><td>2026-12-08 08:26</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/1747">#1747</a></td><td><code>b7655c193eb1</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/47953808232">雲端那一跑（run 47953808232）</a></td></tr>
@@ -520,6 +519,12 @@ border:1px solid var(--line);border-radius:10px}
 <div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/5">4 順手：case／地板／守衛</a>　<span class="meta">開著</span>　關掉 4／還開著 0　<span class="meta">100%</span><div class="bar"><span style="width:100%"></span></div></div>
 <div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/6">5 帳與工具</a>　<span class="meta">開著</span>　關掉 5／還開著 1　<span class="meta">83%</span><div class="bar"><span style="width:83%"></span></div></div>
 <div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/7">6 等／背景</a>　<span class="meta">開著</span>　關掉 4／還開著 2　<span class="meta">67%</span><div class="bar"><span style="width:67%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/8">房型與空間描述（支援非長方形房間）</a>　<span class="meta">開著</span>　關掉 0／還開著 30　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/9">分區頁與材料貼法</a>　<span class="meta">開著</span>　關掉 0／還開著 29　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/10">搜尋與最佳化</a>　<span class="meta">開著</span>　關掉 0／還開著 28　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/11">結果頁、報表與比較</a>　<span class="meta">開著</span>　關掉 0／還開著 15　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/12">計算效能與雲端基礎建設</a>　<span class="meta">開著</span>　關掉 0／還開著 18　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
+<div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/13">聲學品質、治理與長期研究</a>　<span class="meta">開著</span>　關掉 0／還開著 67　<span class="meta">0%</span><div class="bar"><span style="width:0%"></span></div></div>
 <h2>規矩與當初規劃的 38 張卡</h2>
 <details>
 <summary>展開：立好的規矩卡、時間軸、與當初規劃的卡的去向</summary>
@@ -591,8 +596,8 @@ border:1px solid var(--line);border-radius:10px}
 </details>
 <h2>主線（repo：neknufelet/aosr-v3）</h2>
 <p>算這一頁的那棵樹在 <strong>main</strong>：比 origin/main（GitHub 上的主線）領先 0 筆、落後 0 筆。</p>
-<p>最新一筆（提交）：<code>b7655c193eb1</code>　Merge pull request #1747 from neknufelet/fix/1744-save-restore-race　（2026-12-08 08:26）</p>
-<p class="foot">算出時間：2026-12-08 08:51（台北時間）。算這一頁的是：雲端 run 47957401835（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/47957401835。這一頁反映的是：main 的 b7655c193eb1（Merge pull request #1747 from neknufelet/fix/1744-save-restore-race）；接在 verify run 47953808232 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
+<p>最新一筆（提交）：<code>8d8defc91db5</code>　Merge pull request #1748 from neknufelet/fix/1468-r1644-r-b　（2026-12-08 09:07）</p>
+<p class="foot">算出時間：2026-12-08 09:30（台北時間）。算這一頁的是：雲端 run 47962870430（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/47962870430。這一頁反映的是：main 的 8d8defc91db5（Merge pull request #1748 from neknufelet/fix/1468-r1644-r-b）；接在 verify run 47959883140 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
 </div>
 </body>
 </html>
