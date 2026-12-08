@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+import logging
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Annotated, Final, Literal, NamedTuple, Protocol, TypeAlias
 
@@ -51,6 +52,7 @@ SNAPSHOT_VERSION: Final = "aosr.material_gradient_materials.v1"
 # v2（#1082 段 2-3b）：快照裡另有准用清單點名的使用者固定材料；只在有那種材料時寫，沒有照舊寫 v1（逐位不變）。
 SNAPSHOT_VERSION_WITH_FIXED: Final = "aosr.material_gradient_materials.v2"
 SNAPSHOT_FILE: Final = "materials.json"
+_LOG = logging.getLogger(__name__)
 
 
 class PresetMaterial(Protocol):
@@ -141,7 +143,7 @@ def read_user_entries(path: Path) -> tuple[LibraryEntry, ...]:
 
 
 def _family(entry: OptimizableEntry, known_presets: frozenset[str],
-            export: ExportSettings) -> tuple[FamilySettings, LibraryPreset]:
+            export: ExportSettings, *, all_required: bool) -> tuple[FamilySettings, LibraryPreset]:
     for field, ids in (("preset_members（屬於這組的構造預設）", entry.preset_members),
                        ("template_preset（換樣板構造）", () if entry.template_preset is None else (entry.template_preset,))):
         missing = [item for item in ids if item not in known_presets]
@@ -149,9 +151,9 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
             raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開；"
                                    f"{preset_links_fix(entry.label)}，再開搜尋")
         if ids:
-            # 材料庫整份接成家族：這一筆不管方案選不選都擋，所以句子講明這件事。
+            scope = "材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。" if all_required else ""
             raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用）；"
-                                   f"材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。{preset_links_fix(entry.label)}，再開搜尋")
+                                   f"{scope}{preset_links_fix(entry.label)}，再開搜尋")
     porous, cavity = entry.porous_thickness, entry.cavity
     if cavity is not None:
         floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable)
@@ -247,19 +249,32 @@ def with_user_presets(presets: Sequence[PresetMaterial], entries: Sequence[Searc
 
 
 def with_user_materials(settings: MaterialGradientSettings, presets: Sequence[PresetMaterial],
-                        entries: Sequence[LibraryEntry]) -> SearchMaterials:
+                        entries: Sequence[LibraryEntry], *, required: Collection[str] | None = None) -> SearchMaterials:
     """設定檔的家族與構造清單原樣在前，使用者的可最佳化材料與可調 VPR 一筆一個家族接在後（照材料庫的順序）；
-    固定材料不接（不能微調）。"""
+    固定材料不接（不能微調）。每片都有清單時只接這場確定會用到的家族，閒置且不合的那筆只記修法。"""
     chosen = tuple(entry for entry in entries if isinstance(entry, OptimizableEntry | TunableLayersEntry))
-    if not chosen:
-        return SearchMaterials(settings, tuple(presets), ())
     known = frozenset(preset.id for preset in presets)
-    built = [vpr_search_family(entry) if isinstance(entry, TunableLayersEntry) else _family(entry, known, settings.export)
-             for entry in chosen]
+    used: list[SearchEntry] = []
+    built: list[tuple[FamilySettings, LibraryPreset]] = []
+    for entry in chosen:
+        reachable = required is None or entry.id in required
+        try:
+            family = (vpr_search_family(entry) if isinstance(entry, TunableLayersEntry) else
+                      _family(entry, known, settings.export, all_required=required is None))
+        except MaterialsRefused as error:
+            if reachable:
+                raise
+            _LOG.warning("這一跑用不到這筆材料，略過。%s", error)
+        else:
+            if reachable:
+                used.append(entry)
+                built.append(family)
+    if not built:
+        return SearchMaterials(settings, tuple(presets), ())
     merged = MaterialGradientSettings(descent=settings.descent, retune=settings.retune, candidates=settings.candidates,
                                       templates=settings.templates, export=settings.export,
                                       family=(*settings.family, *(family for family, _ in built)))
-    return SearchMaterials(merged, (*presets, *(preset for _, preset in built)), chosen)
+    return SearchMaterials(merged, (*presets, *(preset for _, preset in built)), tuple(used))
 
 
 def cavity_notes(materials: SearchMaterials) -> tuple[str, ...]:

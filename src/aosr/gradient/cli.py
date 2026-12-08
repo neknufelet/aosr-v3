@@ -53,6 +53,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -72,7 +73,7 @@ from aosr.materials.search_library import (
 
 if TYPE_CHECKING:
     from aosr.gradient.gpu import Device
-    from aosr.gradient.run import GradientProject
+    from aosr.gradient.run import GradientProject, SchemePoints
     from aosr.gradient.material_gradient import SurfaceDesign
     from aosr.gradient.depth_fit import ZoneRange
     from aosr.config.material_gradient import MaterialGradientSettings
@@ -324,22 +325,35 @@ def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, 
     return code
 
 
+def _start_surrogate_identity(surrogate: Path, operators: FullOperators) -> tuple[SchemePoints, str, str | None]:
+    """實際載入替身前，先準備座標與沿用舊替身時要核對的完整模型摘要。"""
+    from aosr.gradient.run import SchemePoints
+    from aosr.physics.fem_reduced import operators_digest
+    from aosr.physics.fem_reduced_check import points_hex
+
+    points = SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
+    manifest_identity = _surrogate_identity(surrogate, operators.physics_identity)
+    digest = operators_digest(operators) if manifest_identity != operators.physics_identity else None
+    return points, manifest_identity, digest
+
+
 def _start(args: argparse.Namespace) -> int:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.gradient import boundary, run
     from aosr.gradient.fixed_surfaces import fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths, parse_ranges
-    from aosr.physics import fem_reduced, fem_reduced_check, fem_reduced_receipt
+    from aosr.physics.fem_reduced_receipt import receipt_path
     from aosr.reporting.fem_reduced_scheme import export_operators
     from aosr.gradient.surrogate_fixed_checks import configuration_document
     from aosr.gradient.ties import parse_ties
 
     _report_search_compute(args)
     fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
-    scheme_path, surrogate, settings_path = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve()
+    scheme_path, surrogate, settings_path, root = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve(), args.root.resolve()
     inputs = StartInputs.read(scheme_path, surrogate)
     scheme = _start_scheme(args.root, scheme_path, inputs.scheme_bytes)
-    materials, settings, snapshot, materials_sha = _start_materials(args, settings_path, allowed)
+    patch_keys = boundary.scheme_patch_keys(scheme)
+    materials, settings, snapshot, materials_sha = _start_materials(args, settings_path, allowed, names=boundary.surface_ids(patch_keys), fixed=fixed)
     capabilities, directivity = load_capabilities(args.capabilities), load_directivity_defaults(config_path("directivity_defaults.toml"))
     designs, expanded = start_designs(scheme, settings, materials.presets, args.presets, mount=args.mount, fixed=fixed,
                                       caps=caps, allowed=allowed, capabilities=capabilities, directivity=directivity, ties=ties, ranges=ranges)
@@ -348,9 +362,7 @@ def _start(args: argparse.Namespace) -> int:
         operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
     physics, mesh = operators.physics_identity, operators.mesh_hash
     full_operators = operators if fixed_targets_of(expanded) else None
-    points = run.SchemePoints(fem_reduced_check.points_hex(operators.source_points), fem_reduced_check.points_hex(operators.receiver_points))
-    manifest_identity = _surrogate_identity(surrogate, physics)
-    fingerprint = fem_reduced.operators_digest(operators) if manifest_identity != physics else None
+    points, manifest_identity, fingerprint = _start_surrogate_identity(surrogate, operators)
     if fingerprint is None:
         del operators
     model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points, purpose=args.purpose,
@@ -370,23 +382,24 @@ def _start(args: argparse.Namespace) -> int:
         del operators
     del model
     inputs.require_unchanged(scheme_path, surrogate)
+    template_fingerprint, program_fingerprint = settings.full_fingerprint, run.search_program_fingerprint(args.capabilities)
     identity = run.gradient_id(scheme_sha256=inputs.scheme_sha256, surrogate_manifest_sha256=inputs.manifest_sha256, presets=args.presets, purpose=args.purpose,
                                settings_fingerprint=settings.fingerprint, physics_identity=physics,
+                               template_settings_fingerprint=template_fingerprint, program_fingerprint=program_fingerprint,
                                objective_settings_fingerprint=objective.fingerprint, mount=args.mount, fixed_surfaces=fixed,
-                               max_depths=caps, patch_keys=boundary.scheme_patch_keys(scheme), frequency_batch=args.frequency_batch, device=args.device, materials_sha256=materials_sha,
+                               max_depths=caps, patch_keys=patch_keys, frequency_batch=args.frequency_batch, device=args.device, materials_sha256=materials_sha,
                                allowed_targets=allowed, ties=ties, ranges=ranges)
-    root = args.root.resolve()
     project = run.GradientProject(
         format_version=run.PROJECT_VERSION, gradient_id=identity, scheme_path=str(scheme_path),
         scheme_sha256=inputs.scheme_sha256, surrogate_manifest_sha256=inputs.manifest_sha256,
-        surrogate_path=str(surrogate), receipt_path=str(fem_reduced_receipt.receipt_path(surrogate)),
+        surrogate_path=str(surrogate), receipt_path=str(receipt_path(surrogate)),
         receipt_sha256=inputs.receipt_sha256, presets=args.presets, purpose=args.purpose,
-        settings_path=str(settings_path), settings_fingerprint=settings.fingerprint,
+        settings_path=str(settings_path), settings_fingerprint=settings.fingerprint, template_settings_fingerprint=template_fingerprint,
         capabilities_path=str(args.capabilities.resolve()), physics_identity=physics, mesh_hash=mesh,
         source_points=points.sources, receiver_points=points.receivers, engine_commit=args.engine_commit, started_at=run.now_text(),
-        objective_settings_fingerprint=objective.fingerprint, mount=args.mount, fixed_surfaces=fixed, max_depths=caps,
+        objective_settings_fingerprint=objective.fingerprint, program_fingerprint=program_fingerprint, mount=args.mount, fixed_surfaces=fixed, max_depths=caps,
         frequency_batch=args.frequency_batch, max_steps=args.max_steps, device=args.device,
-        surrogate_physics_identity=str(manifest_identity) if fingerprint is not None else None,
+        surrogate_physics_identity=manifest_identity if fingerprint is not None else None,
         operators_digest=fingerprint, surrogate_spot_check=spot, materials_sha256=materials_sha,
         materials_path=None if snapshot is None else str(root / identity / SNAPSHOT_FILE),
         allowed_targets=allowed, fixed_candidate_checks=checks, ties=ties, ranges=ranges)
@@ -407,13 +420,16 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
     建替身也給（範圍只收窄、家族代號不變，替身照舊涵蓋；准用清單有固定材料時照投影後的起點核，逐塊審主線第三步 agy 高 新-01）。"""
     # 起跑配置的原料住不載入 JAX 的那一檔（網頁行程核綁定也叫這一支，#1206 第 2 支；``run`` 接出去的是同一份）。
     from aosr.gradient import start_config as run
-    from aosr.gradient.fixed_surfaces import expanded_ranges
+    from aosr.gradient.boundary import named_materials
+    from aosr.gradient.fixed_surfaces import check_mount_targets, expanded_ranges
     from aosr.gradient.ties import check_ties_against_start
 
     kept = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
     designs = run.designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed, max_depths=caps, table=table,
                               ranges=ranges)
     expanded = _checked_allowed(allowed, designs, settings, fixed, caps, table, ranges)
+    check_mount_targets(tuple((d.surface_id, d.preset_id) for d in designs), expanded, named_materials(kept),
+                        mount=mount, fixed_surfaces=fixed)
     check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
                              settings=settings)
     return designs, expanded
@@ -436,19 +452,21 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     )
     from aosr.gradient.surrogate_files import TRAINING_FILE
 
+    names = [design.surface_id for design in designs]
+    frozen = expanded_fixed_surfaces(fixed, names) if fixed else {}
+    search = [name for name in names if name not in frozen]
+    reachable = reachable_families(materials.settings, search, allowed, frozen.values())
     if materials.entries:
         import numpy as np
 
         from aosr.gradient.run import check_user_families
 
         check_user_families(materials, tuple(float(value) for value in np.asarray(model.frequencies_hz)),
-                            density_kg_m3=scheme.scene.density_kg_m3, sound_speed_m_s=scheme.scene.sound_speed_m_s)
-        for note in cavity_notes(materials):
+                            density_kg_m3=scheme.scene.density_kg_m3, sound_speed_m_s=scheme.scene.sound_speed_m_s,
+                            only=reachable)
+        used_materials = materials._replace(entries=tuple(entry for entry in materials.entries if entry.id in reachable))
+        for note in cavity_notes(used_materials):
             sys.stderr.write(f"注意：{note}\n")
-    names = [design.surface_id for design in designs]
-    frozen = expanded_fixed_surfaces(fixed, names) if fixed else {}
-    search = [name for name in names if name not in frozen]
-    reachable = reachable_families(materials.settings, search, allowed, frozen.values())
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
                  fixed_surfaces=frozen, model=surrogate)
     saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
@@ -657,7 +675,8 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
 
 
 def _start_materials(args: argparse.Namespace, settings_path: Path,
-                     allowed: dict[str, tuple[str, ...]]) -> tuple[SearchMaterials, MaterialGradientSettings,
+                     allowed: dict[str, tuple[str, ...]], *, names: Sequence[str] | None = None,
+                     fixed: Mapping[str, str] | None = None) -> tuple[SearchMaterials, MaterialGradientSettings,
                                                                     bytes | None, str | None]:
     """這一場的材料、生效設定（步數上限已套）、材料快照內文與整份 SHA-256。
 
@@ -665,7 +684,7 @@ def _start_materials(args: argparse.Namespace, settings_path: Path,
     可最佳化材料接成家族；
     沒給、或材料庫裡沒有可最佳化材料：設定檔與產品構造預設原樣、沒有快照（資料夾名與 ``project.json`` 逐位照舊）。"""
     from aosr.config.material_gradient import load_material_gradient_settings, with_max_steps
-    from aosr.gradient.fixed_surfaces import fixed_targets_of
+    from aosr.gradient.fixed_surfaces import fixed_targets_of, listed_material_ids
     from aosr.gradient.run import presets_table
 
     base = load_material_gradient_settings(settings_path)
@@ -676,7 +695,8 @@ def _start_materials(args: argparse.Namespace, settings_path: Path,
         entries = user_entries(args.materials)
         refuse_family_clash(base, entries)  # 跟網頁同一支、同一句（#1506-r）
         refuse_fixed_as_family(args.presets, entries)
-        materials = with_user_materials(base, presets_table(), entries)
+        required = None if names is None else listed_material_ids(names, allowed, fixed or {}, args.presets)
+        materials = with_user_materials(base, presets_table(), entries, required=required)
     settings = materials.settings if args.max_steps is None else with_max_steps(materials.settings, args.max_steps)
     targets = fixed_targets_of(allowed)
     user_fixed = user_fixed_entries([fixed_target_id(target) for target in targets], entries)
@@ -696,6 +716,20 @@ def user_entries(materials: Path) -> tuple[LibraryEntry, ...]:
     if not path.is_file():
         raise MaterialsRefused(f"--materials 指的使用者材料庫 {path} 不存在，搜尋不開（沒有使用者材料就不帶這個旗標）")
     return read_user_entries(path)
+
+
+def surrogate_build_materials(args: argparse.Namespace, settings_path: Path, names: Sequence[str],
+                              allowed: Mapping[str, Sequence[str]]) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
+    """建替身沿用搜尋的材料准用範圍；固定材料候選另外用原材料庫核對。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.fixed_surfaces import listed_material_ids, parse_fixed_surfaces
+    from aosr.gradient.start_config import presets_table
+
+    entries = () if args.materials is None else user_entries(args.materials)
+    settings = load_material_gradient_settings(settings_path)
+    refuse_family_clash(settings, entries)
+    required = listed_material_ids(names, allowed, parse_fixed_surfaces(args.fixed_surface), args.presets or ())
+    return with_user_materials(settings, presets_table(), entries, required=required), entries
 
 
 def _surrogate_identity(surrogate: Path, current: str) -> str:
@@ -779,6 +813,23 @@ def _existing(folder: Path) -> int:
     return EXIT_FAILED
 
 
+def _stop_marker_state(marker: Path) -> tuple[int, int, bytes] | None:
+    """記下停止記號當下的 inode、mtime 與內容；用來分辨開頭留著的舊記號與核輸入期間新按的停止（3a 替-23）。"""
+    try:
+        info = marker.stat()
+        return info.st_ino, info.st_mtime_ns, marker.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def _stop_marker_lock(folder: Path) -> Iterator[None]:
+    """只序列化停止記號的寫入與清理，輸入檢查或工作行程不持有這把鎖。"""
+    with (folder / ".stop-lock").open("ab") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+
+
 def _resume(args: argparse.Namespace) -> int:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
@@ -790,6 +841,9 @@ def _resume(args: argparse.Namespace) -> int:
     if args.compute_check:
         sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
+        marker = folder / run.STOP_FILE
+        with _stop_marker_lock(folder):
+            before_stop = _stop_marker_state(marker)
         current = physics_identity(capabilities=load_capabilities(project.capabilities_path),
                                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
         if current != project.physics_identity:
@@ -797,7 +851,14 @@ def _resume(args: argparse.Namespace) -> int:
                              "替身是舊程式建的，不接續\n")
             return EXIT_FAILED
         run.check_inputs(project)
-        (folder / run.STOP_FILE).unlink(missing_ok=True)
+        if project.template_settings_fingerprint is None or project.program_fingerprint is None:
+            raise ValueError("這份是舊版算的，當時沒完整記錄換樣板設定與評分程式，要從頭重跑")
+        with _stop_marker_lock(folder):
+            after_stop = _stop_marker_state(marker)
+            if after_stop is not None and after_stop != before_stop:
+                sys.stderr.write("接續核對輸入期間收到停止記號，已停止\n")
+                return EXIT_STOPPED
+            marker.unlink(missing_ok=True)
         return _spawn_and_wait(folder, "resume", descriptor, device=project.device)
 
 
@@ -806,7 +867,8 @@ def _stop(args: argparse.Namespace) -> int:
 
     folder = args.folder.resolve()
     run.read_project(folder)
-    (folder / run.STOP_FILE).touch()
+    with _stop_marker_lock(folder):
+        (folder / run.STOP_FILE).write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
     sys.stdout.write(f"已建停止記號 {folder / run.STOP_FILE}；子行程在下一次求值之前停\n")
     return 0
 

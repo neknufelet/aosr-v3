@@ -82,7 +82,7 @@ def test_resume_checks_run_on_the_copy_found_by_digest(tmp_path: Path, monkeypat
     scheme = tmp_path / "scheme.json"
     scheme.write_text("{}", encoding="utf-8")
     gated: list[Path] = []
-    monkeypatch.setattr(run, "load_scheme", lambda path: None)
+    monkeypatch.setattr(run, "scheme_from_document", lambda document: None)
     monkeypatch.setattr(run, "scheme_points_hex", lambda scheme: None)
     monkeypatch.setattr(run, "_check_same_points", lambda *args: None)
     monkeypatch.setattr(run, "gated_surrogate", lambda path, **kwargs: gated.append(path))

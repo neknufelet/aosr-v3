@@ -615,3 +615,107 @@ def test_interrupt_between_spawn_and_wait_terminates_child(monkeypatch: pytest.M
     assert terminated == [fake], f"第 {injected} 行中斷，子行程沒被收"
     assert code == cli.EXIT_STOPPED
     assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == before
+
+
+@pytest.mark.parametrize("template_settings_changed", [False, True])
+def test_check_inputs_reads_scheme_once_so_mid_check_swap_cannot_bypass_sha(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template_settings_changed: bool) -> None:
+    """3a 替-12：check_inputs 只能讀一次方案檔（核 SHA 與解析同一份位元組），途中換檔不能核 A 算 B。"""
+    from types import SimpleNamespace
+    from aosr.gradient import run
+    from aosr.physics.fem_reduced_receipt import receipt_path
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    base = _schemes()["scheme.json"]
+    walls = dict(base.scene.impedance_pa_s_per_m_by_wall or {})
+    scheme_a = base.model_copy(update={"scene": base.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": {**walls, "ceiling": 4000.0}})})
+    scheme_b = base.model_copy(update={"scene": base.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": {**walls, "ceiling": 9000.0}})})
+    scheme_path = tmp_path / "scheme.json"
+    scheme_path.write_text(scheme_a.model_dump_json(), encoding="utf-8")
+    surrogate = tmp_path / "rom.npz"
+    surrogate.write_bytes(b"npz")
+    manifest_path(surrogate).write_text(json.dumps({"manifest_sha256": "b" * 64}), encoding="utf-8")
+    receipt_path(surrogate).write_text("receipt", encoding="utf-8")
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    objective = run.search_objective_settings(scheme_a.purpose)
+    points = run.scheme_points_hex(scheme_a)
+    project = run.GradientProject(
+        format_version=run.PROJECT_VERSION, gradient_id="0" * 32, scheme_path=str(scheme_path),
+        scheme_sha256=run.file_sha256(scheme_path), surrogate_path=str(surrogate), surrogate_manifest_sha256="b" * 64,
+        receipt_path=str(receipt_path(surrogate)), receipt_sha256=run.file_sha256(receipt_path(surrogate)),
+        presets=PRESETS, purpose=scheme_a.purpose, settings_path=str(config_path("material_gradient.toml")),
+        settings_fingerprint=settings.fingerprint, capabilities_path=str(config_path("capabilities.toml")),
+        physics_identity="physics-x", mesh_hash="mesh-x", source_points=points.sources, receiver_points=points.receivers,
+        engine_commit="test", started_at="2026-01-01T00:00:00+00:00", objective_settings_fingerprint=objective.fingerprint)
+    monkeypatch.setattr(run, "gated_surrogate", lambda *a, **kw: SimpleNamespace(frequencies_hz=FEM_LANE_FREQUENCIES_HZ))
+    monkeypatch.setattr(run, "check_surrogate_matches_scheme", lambda *a, **kw: None)
+    monkeypatch.setattr(run, "check_surrogate_axis_covers_scoring", lambda *a, **kw: None)
+    real_read_bytes = Path.read_bytes
+    swapped = False
+
+    def swap_after_first_read(self: Path) -> bytes:
+        nonlocal swapped
+        data = real_read_bytes(self)
+        if self == scheme_path and not swapped:
+            swapped = True
+            scheme_path.write_text(scheme_b.model_dump_json(), encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", swap_after_first_read)
+    if template_settings_changed:
+        altered = settings.model_copy(update={
+            "templates": settings.templates.model_copy(update={"max_rounds": settings.templates.max_rounds + 1})})
+        assert settings.fingerprint == altered.fingerprint
+        project = project.model_copy(update={"template_settings_fingerprint": altered.full_fingerprint})
+        with pytest.raises(ValueError, match="換樣板設定.*從頭重跑"):
+            run.check_inputs(project)
+    else:
+        loaded, _, _ = run.check_inputs(project)
+        assert loaded.scene.impedance_pa_s_per_m_by_wall == scheme_a.scene.impedance_pa_s_per_m_by_wall
+
+
+@pytest.mark.parametrize("during_physics_check", [False, True])
+def test_resume_does_not_swallow_stop_requested_during_check_inputs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during_physics_check: bool) -> None:
+    """3a 替-23：接續在 check_inputs 期間收到 cli._stop，不能把剛建好的停止記號刪掉再照跑。"""
+    import argparse
+    from aosr.gradient import run
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    base = _schemes()["scheme.json"]
+    points = run.scheme_points_hex(base)
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    project = run.GradientProject(
+        format_version=run.PROJECT_VERSION, gradient_id="0" * 32, scheme_path=str(tmp_path / "scheme.json"),
+        scheme_sha256="a" * 64, surrogate_path=str(tmp_path / "rom.npz"), surrogate_manifest_sha256="b" * 64,
+        receipt_path=str(tmp_path / "rom.receipt.json"), receipt_sha256="c" * 64, presets=PRESETS, purpose=base.purpose,
+        settings_path=str(config_path("material_gradient.toml")), settings_fingerprint=settings.fingerprint,
+        capabilities_path=str(config_path("capabilities.toml")), physics_identity=_current_identity(), mesh_hash="mesh-x",
+        source_points=points.sources, receiver_points=points.receivers, engine_commit="test",
+        started_at="2026-01-01T00:00:00+00:00",
+        template_settings_fingerprint=settings.full_fingerprint,
+        program_fingerprint="test-score-program",
+        objective_settings_fingerprint=run.search_objective_settings(base.purpose).fingerprint)
+    run.write_json_atomic(folder / run.PROJECT_FILE, project)
+    seen: list[bool] = []
+
+    def stop_mid_check(_project: run.GradientProject) -> tuple[object, object, object]:
+        if not during_physics_check:
+            assert cli._stop(argparse.Namespace(folder=folder)) == 0
+        return (None, None, None)
+
+    def physics_with_stop(**kwargs: object) -> str:
+        assert cli._stop(argparse.Namespace(folder=folder)) == 0
+        return project.physics_identity
+
+    def fake_spawn(target: Path, mode: str, descriptor: int, **kwargs: object) -> int:
+        seen.append((target / run.STOP_FILE).exists())
+        return 0
+
+    monkeypatch.setattr(run, "check_inputs", stop_mid_check)
+    monkeypatch.setattr(cli, "_spawn_and_wait", fake_spawn)
+    if during_physics_check:
+        monkeypatch.setattr(identity_module, "physics_identity", physics_with_stop)
+    code = cli._resume(argparse.Namespace(folder=folder, compute_check=False))
+    assert (code == cli.EXIT_STOPPED and seen == [] and (folder / run.STOP_FILE).exists()) or seen == [True]

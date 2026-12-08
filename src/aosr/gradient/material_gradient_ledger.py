@@ -192,6 +192,7 @@ class MaterialGradientHeader(BaseModel):
     variable_names: tuple[str, ...]
     settings_fingerprint: str = Field(min_length=1)
     objective_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    program_fingerprint: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     kept_digests: dict[str, str]
     # v5 必帶、v4 沒有（加代理之前的標頭沒記分數常數）。
     score_constants: ScoreConstants | None = None
@@ -464,7 +465,7 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
                objective_constants: GradientObjectiveConstants | SixCategoryConstants,
                ties: Sequence[tuple[str, str]] = (),
                ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
-               table: Iterable[object] = ()) -> MaterialGradientHeader:
+               table: Iterable[object] = (), program_fingerprint: str | None = None) -> MaterialGradientHeader:
     """這一次搜尋的標頭：綁替身身分（輸入雜湊、網格雜湊、物理身分）、設計清單、搜尋設定與評分常數；有綁定表就記綁定表；
     有每一區的可調範圍（#1199，已展開到面片）就記範圍（接續換一份範圍，標頭不同就拒收）；起跑設計與構造清單 ``table``
     裡帶自己散射的材料記散射摘要（3b-02）。
@@ -478,7 +479,7 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
         physics_identity=model.physics_identity, boundary_patches=partition_identity(model.patch_keys),
         surfaces=tuple((design.surface_id, design.preset_id) for design in designs),
         variable_names=design_names(designs), settings_fingerprint=settings.fingerprint,
-        objective_fingerprint=objective_fingerprint(objective_constants),
+        objective_fingerprint=objective_fingerprint(objective_constants), program_fingerprint=program_fingerprint,
         score_constants=score_constants(objective_constants),
         kept_digests=_kept_digests(designs), mount=designs_mount(designs),
         fixed_surfaces=dict(sorted((d.surface_id, d.fixed_material_id) for d in designs if d.fixed_material_id is not None)),
@@ -786,13 +787,36 @@ def append_rows(path: Path, header: MaterialGradientHeader, rows: Sequence[Mater
             _write_line(handle, row)
 
 
-def truncate_rows(path: Path, header: MaterialGradientHeader, keep: int) -> None:
-    """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪）；截完整本再驗一次。"""
-    _, rows = read_ledger(path, expected_header=header)
-    if not 0 <= keep <= len(rows):
-        raise ValueError(f"要留的列數 {keep} 不在 0～{len(rows)}")
+def _split_complete_lines(path: Path, *, allow_partial_tail: bool) -> tuple[list[bytes], bytes | None]:
+    """把帳本切成完整列與可選的沒換行尾巴；標頭缺換行或中間列缺換行一律拒收。"""
     with path.open("rb") as handle:
         lines = handle.readlines()
+    if not lines or not lines[0].endswith(b"\n") or any(not line.endswith(b"\n") for line in lines[:-1]):
+        raise ValueError("帳本是空的或有一列沒寫完")
+    if not lines[-1].endswith(b"\n"):
+        if not allow_partial_tail:
+            raise ValueError("帳本是空的或有一列沒寫完")
+        return lines[:-1], lines[-1]
+    return lines, None
+
+
+def _save_partial_tail(path: Path, tail: bytes) -> None:
+    """斷電留下的沒寫完尾巴先存成旁檔再截除，保留破尾證據（3b 07）。"""
+    evidence = path.with_name(f"{path.name}.partial-tail")
+    with evidence.open("ab") as handle:
+        handle.write(tail + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def truncate_rows(path: Path, header: MaterialGradientHeader, keep: int) -> None:
+    """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪或斷電半列）；破尾先留證據，截完整本再驗一次。"""
+    lines, tail = _split_complete_lines(path, allow_partial_tail=True)
+    _, rows = read_ledger(path, expected_header=header, allow_partial_tail=True)
+    if not 0 <= keep <= len(rows):
+        raise ValueError(f"要留的列數 {keep} 不在 0～{len(rows)}")
+    if tail is not None:
+        _save_partial_tail(path, tail)
     size = sum(len(line) for line in lines[:keep + 1])
     with path.open("r+b") as handle:
         handle.truncate(size)
@@ -801,18 +825,24 @@ def truncate_rows(path: Path, header: MaterialGradientHeader, keep: int) -> None
     read_ledger(path, expected_header=header)
 
 
+def trim_partial_tail(path: Path, header: MaterialGradientHeader) -> tuple[MaterialGradientHeader, tuple[MaterialGradientRow, ...]]:
+    """接續讀回前若尾端有斷電半列，先驗前面所有完整列、存證並截除破尾，再回完整列。"""
+    parsed = read_ledger(path, expected_header=header, allow_partial_tail=True)
+    if not path.read_bytes().endswith(b"\n"):
+        truncate_rows(path, header, len(parsed[1]))
+    return parsed
+
+
 def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = None, legacy: bool = False,
-                ) -> tuple[MaterialGradientHeader, tuple[MaterialGradientRow, ...]]:
+                allow_partial_tail: bool = False) -> tuple[MaterialGradientHeader, tuple[MaterialGradientRow, ...]]:
     """逐列驗型別與順序；給了預期標頭就逐格比（替身換了、設定換了、評分常數換了都拒收）。壞列一律報錯，不捨棄。
 
     標頭先看版本：不是這一版（例如 v1）就拒收、訊息講明版本，不做舊版相容；v2 另外講明少了評分常數指紋；
     v4／v5 是六類目標之前的帳本，講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
     現行版評分常數指紋不同時，說明輸入、程式版本或處理器環境不同；舊版才說明六類目標換版。
+    ``allow_partial_tail=True`` 只供接續截回時驗前面所有完整列（斷電留下的沒換行尾列交由 :func:`truncate_rows` 存證並截除）。
     """
-    with path.open("rb") as handle:
-        lines = handle.readlines()
-    if not lines or any(not line.endswith(b"\n") for line in lines):
-        raise ValueError("帳本是空的或有一列沒寫完")
+    lines, _ = _split_complete_lines(path, allow_partial_tail=allow_partial_tail)
     document = json.loads(lines[0])
     version = document.get("ledger_version") if isinstance(document, dict) else None
     if version == _V2_VERSION:
@@ -831,7 +861,8 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         # 點名散射換過的是哪幾筆（Fable L2：摘要收整份構造清單，含這一場走不到的，不點名看不出是哪一筆擋住）。
         moved = sorted(key for key in {**header.scattering_digests, **expected_header.scattering_digests}
                        if header.scattering_digests.get(key) != expected_header.scattering_digests.get(key))
-        note = (f"；{reason}" if "objective_fingerprint" in differing else
+        note = ("；搜尋用的評分程式跟當時不同或舊帳本還沒記錄，要從頭重跑" if "program_fingerprint" in differing else
+                f"；{reason}" if "objective_fingerprint" in differing else
                 f"；材料自己帶的散射換過（{'、'.join(moved)}；或這一版起才算進評分），要重跑" if "scattering_digests" in differing else "")
         raise ValueError(f"帳本標頭跟這一次對不上：{differing}{note}")
     rows = tuple(MaterialGradientRow.model_validate_json(line) for line in lines[1:])

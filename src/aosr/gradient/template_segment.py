@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.material_gradient import (
     Components, FloatVector, StopCheck, SurfaceDesign, design_names, is_feasible,
 )
@@ -73,11 +74,12 @@ def finished_result(rows: Sequence[TemplateRow]) -> TemplateResult | None:
 
 
 def _batches(result: TemplateRoundResult, start: Sequence[SurfaceDesign], round_index: int,
-             first_step: int) -> list[list[TemplateRow]]:
+             first_step: int, *, settings: MaterialGradientSettings | None = None) -> list[list[TemplateRow]]:
     """一輪開了之後的列，照寫入的批次切：快速評分一批、基準一批（配置是這一輪起點的 ``start``）、每個候選一批。"""
     if result.baseline is None:
         return []
-    batches = [[quick_row(first_step + offset, round_index, score) for offset, score in enumerate(score for score in result.quick if score.value is not None)]]
+    batches = [[quick_row(first_step + offset, round_index, score, settings=settings)
+                for offset, score in enumerate(score for score in result.quick if score.value is not None)]]
     step = first_step + len(batches[0])
     batches.append(list(segment_rows(result.baseline, "baseline_retune", step, round=round_index,
                                      surfaces=surfaces_of(start), variable_names=design_names(start))))
@@ -166,7 +168,7 @@ def _continue(context: TemplateContext, path: Path, header: TemplateHeader, orig
     while True:
         result = template_round(objective, point, context, budget_left=settings.templates.max_evaluations - total,
                                 should_stop=should_stop)
-        for batch in _batches(result, point.designs, round_index, step):
+        for batch in _batches(result, point.designs, round_index, step, settings=settings):
             append_template_rows(path, header, batch, settings=settings, start=origin)
             step += len(batch)
         total += result.evaluations
@@ -214,12 +216,18 @@ def resume_template_rounds(context: TemplateContext, path: Path, header: Templat
 
     累計求值次數與秒數接帳本記的（丟掉的半輪不算）；決定列沒停止原因、照設定卻該停的帳本在讀回時就拒收。
     """
-    _, rows = read_template_ledger(path, expected_header=header, settings=context.settings, start=origin)
+    _, rows = read_template_ledger(path, expected_header=header, settings=context.settings, start=origin,
+                                   allow_partial_tail=True)
     finished = finished_result(rows)
     if finished is not None:
         _row_point(rows[-1], context)
         if before_write is not None:
             before_write()
+        with path.open("rb") as handle:
+            handle.seek(-1, 2)
+            torn_tail = handle.read(1) != b"\n"
+        if torn_tail:
+            truncate_template_rows(path, header, len(rows), settings=context.settings, start=origin)
         return finished
     decisions = [index for index, row in enumerate(rows) if row.decision is not None]
     if not decisions:
@@ -233,6 +241,6 @@ def resume_template_rounds(context: TemplateContext, path: Path, header: Templat
                          decisions[-1] + 1)
     if before_write is not None:
         before_write()
-    truncate_template_rows(path, header, cursor.next_step)
+    truncate_template_rows(path, header, cursor.next_step, settings=context.settings, start=origin)
     _continue(context, path, header, origin, cursor, should_stop)
     return _read(path, header, context, origin)

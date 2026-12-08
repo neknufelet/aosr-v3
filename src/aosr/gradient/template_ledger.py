@@ -72,6 +72,7 @@ class TemplateHeader(BaseModel):
     physics_identity: str = Field(min_length=1)
     settings_fingerprint: str = Field(pattern=_SHA256)
     objective_fingerprint: str = Field(pattern=_SHA256)
+    program_fingerprint: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     base_ledger_sha256: str = Field(pattern=_SHA256)
     initial_surfaces: tuple[tuple[str, str | None], ...] = Field(min_length=1)
     kept_digests: dict[str, str]
@@ -239,9 +240,14 @@ class TemplateRow(BaseModel):
         if len(self.theta_hex) != len(self.variable_names):
             raise ValueError(f"θ 長度 {len(self.theta_hex)} 不等於變數數 {len(self.variable_names)}")
         _check_layout(self.surfaces, self.variable_names)
-        expected = swapped_retunable(self.candidate, self.variable_names) if self.phase == "quick_score" else None
-        if self.swapped_retunable != expected:
-            raise ValueError(f"{self.phase} 列的「換過去那面有沒有空腔變數」要是 {expected}，記的是 {self.swapped_retunable}")
+        if self.phase == "quick_score":
+            expected = swapped_retunable(self.candidate, self.variable_names)
+            ambiguous = self.swapped_retunable is False and _has_ambiguous_non_depth_extra(self.candidate, self.variable_names)
+            legacy_plate = self.swapped_retunable is True and _legacy_two_var_plate(self.candidate, self.variable_names)
+            if self.swapped_retunable != expected and not legacy_plate and not ambiguous:
+                raise ValueError(f"{self.phase} 列的「換過去那面有沒有可重調變數」要是 {expected}，記的是 {self.swapped_retunable}")
+        elif self.swapped_retunable is not None:
+            raise ValueError(f"{self.phase} 列的「換過去那面有沒有可重調變數」要是 None，記的是 {self.swapped_retunable}")
         segment = self.phase in _SEGMENTS
         if (self.gradient_norm is not None) != segment or (self.step_size is not None) != segment:
             raise ValueError("梯度範數與步長只在重調段的列")
@@ -279,16 +285,64 @@ class TemplateRow(BaseModel):
         return None if self.screening_total is None else self.components[2]
 
 
-def swapped_retunable(candidate: str | None, names: Sequence[str]) -> bool:
-    """候選換過去的那一面有沒有可重調的空腔變數（那一面的變數有兩格：厚度、空腔）；候選代號不合格式就拒收。"""
+def _surface_vars(candidate: str | None, names: Sequence[str]) -> tuple[str, list[str]]:
     match = _CANDIDATE.match(str(candidate))
     if match is None:
         raise ValueError(f"候選代號 {candidate} 不是「面代號->目標」")
-    return sum(1 for name in names if name.split(".", 1)[0] == match.group("surface")) == 2
+    surface = match.group("surface")
+    return match.group("target"), [name.split(".", 1)[1] for name in names if name.split(".", 1)[0] == surface]
+
+
+def _layer_and_field(variable: str) -> tuple[int | None, str]:
+    layer_part, _, field = variable.partition(".")
+    if layer_part.startswith("layer") and layer_part[5:].isdigit():
+        return int(layer_part[5:]), field
+    return None, field
+
+
+def _legacy_two_var_plate(candidate: str | None, names: Sequence[str], *,
+                          settings: MaterialGradientSettings | None = None) -> bool:
+    """舊版換樣板帳本把兩格（無空腔、第二格不可重調）誤記成 swapped_retunable=True 的情況（3b 16 相容判別）。"""
+    _, surface_vars = _surface_vars(candidate, names)
+    return len(surface_vars) == 2 and not swapped_retunable(candidate, names, settings=settings)
+
+
+def _has_ambiguous_non_depth_extra(candidate: str | None, names: Sequence[str]) -> bool:
+    """無空腔但有非板厚其他參數（如縫寬、孔徑）時，沒給 settings 無法分辨該參數是否離散（有 choices_m 時不可重調）。"""
+    target, surface_vars = _surface_vars(candidate, names)
+    if len(surface_vars) <= 1 or target == NONE_TARGET or is_fixed_target(target):
+        return False
+    wool_layer, _ = _layer_and_field(surface_vars[0])
+    has_non_depth = False
+    for variable in surface_vars[1:]:
+        layer_index, field = _layer_and_field(variable)
+        if field == "thickness_m" and wool_layer is not None and layer_index is not None and layer_index > wool_layer:
+            return False
+        if field != "thickness_m":
+            has_non_depth = True
+    return has_non_depth
+
+
+def swapped_retunable(candidate: str | None, names: Sequence[str], *,
+                      settings: MaterialGradientSettings | None = None) -> bool:
+    """候選換過去的那一面在重調階段有沒有可重調變數（空腔，或連續且不佔深度的其他參數；3b 16）。候選代號不合格式就拒收。"""
+    target, surface_vars = _surface_vars(candidate, names)
+    if len(surface_vars) <= 1 or target == NONE_TARGET or is_fixed_target(target):
+        return False
+    if settings is not None:
+        family = settings.family_by_id(target)
+        core = len(surface_vars) - len(family.extra)
+        return core == 2 or any(item.choices_m is None and not item.counts_depth for item in family.extra)
+    wool_layer, _ = _layer_and_field(surface_vars[0])
+    for variable in surface_vars[1:]:
+        layer_index, field = _layer_and_field(variable)
+        if field != "thickness_m" or (wool_layer is not None and layer_index is not None and layer_index > wool_layer):
+            return True
+    return False
 
 
 def _check_layout(surfaces: Surfaces, names: Sequence[str]) -> None:
-    """變數名的版面：照面序、每面一或兩格（厚度、空腔）、名字以「面代號.」開頭；不貼的面沒有變數。"""
+    """變數名的版面：照面序、不貼與固定面沒有變數、有樣板的面至少一格（棉厚，後接空腔與其他可調參數；3a 替-16、3b 03）。"""
     ids = [surface_id for surface_id, _ in surfaces]
     if len(set(ids)) != len(ids):
         raise ValueError(f"面代號重複：{ids}")
@@ -299,9 +353,9 @@ def _check_layout(surfaces: Surfaces, names: Sequence[str]) -> None:
             position += 1
             count += 1
         constant = preset_id is None or is_fixed_target(preset_id)
-        if (constant and count) or (not constant and not 1 <= count <= 2):
+        if (constant and count) or (not constant and count < 1):
             raise ValueError(f"面 {surface_id}（preset {preset_id}）的變數個數 {count} 不合：不貼與整塊換成固定材料的面"
-                             "沒有變數，有樣板的面是厚度或厚度加空腔")
+                             "沒有變數，有樣板的面至少要有厚度變數")
     if position != len(names):
         raise ValueError(f"變數名沒有照面序排、或有不屬於任何面的變數：{list(names)}")
 
@@ -325,13 +379,14 @@ def _row(**fields: object) -> TemplateRow:
     return TemplateRow.model_validate({**blank, **fields})
 
 
-def quick_row(step: int, round: int, score: QuickScore) -> TemplateRow:
+def quick_row(step: int, round: int, score: QuickScore, *,
+              settings: MaterialGradientSettings | None = None) -> TemplateRow:
     """快速評分一列：換過去的配置、變數名、θ、值、舊合分與三分項、秒數。"""
     return _row(step=step, phase="quick_score", round=round, candidate=score.candidate_id, surfaces=score.surfaces,
                 variable_names=score.variable_names, theta_hex=tuple(float(value).hex() for value in score.theta),
                 value=score.value, screening_total=score.screening_total, components=score.components,
                 seconds=score.seconds,
-                swapped_retunable=swapped_retunable(score.candidate_id, score.variable_names))
+                swapped_retunable=swapped_retunable(score.candidate_id, score.variable_names, settings=settings))
 
 
 def segment_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *, round: int, surfaces: Surfaces,
@@ -604,7 +659,8 @@ def _check_settings(label: str, row: TemplateRow, decision: TemplateDecision, pr
 
 
 def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
-                        settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None) -> None:
+                        settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None,
+                        legacy: bool = False) -> None:
     """全帳本連號、面序跟標頭同、每段重調的停止原因恰在最後一列、一輪一輪的列序與決定一致、累計求值次數逐輪相加。
     最後一輪可以沒寫完（接續時丟掉那半輪）。
 
@@ -632,6 +688,19 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                 raise ValueError(f"第 {index} 列的面 {face} 不在准用清單 {list(listed)} 裡")
         if [surface_id for surface_id, _ in row.surfaces] != ids:
             raise ValueError(f"第 {index} 列的面序跟標頭的起點配置不同")
+        if row.phase == "quick_score":
+            if settings is None and _has_ambiguous_non_depth_extra(row.candidate, row.variable_names):
+                continue  # 列裡沒有規格選項；唯讀時只能照出帳時的標記顯示。
+            expected_retunable = swapped_retunable(row.candidate, row.variable_names, settings=settings)
+            if row.swapped_retunable != expected_retunable:
+                is_legacy_two = row.swapped_retunable is True and _legacy_two_var_plate(
+                    row.candidate, row.variable_names, settings=settings)
+                if legacy and is_legacy_two:
+                    pass
+                elif is_legacy_two:
+                    raise ValueError(f"第 {index} 列（{row.candidate}）的可重調標記是舊版格式：這份是舊版算的，要從頭重跑")
+                else:
+                    raise ValueError(f"第 {index} 列的 swapped_retunable 要是 {expected_retunable}，記的是 {row.swapped_retunable}")
     _check_segments(rows)
     previous: TemplateRow | TemplateStart | None = start
     surfaces, total, seconds = header.initial_surfaces, 0, 0.0
@@ -696,31 +765,53 @@ def append_template_rows(path: Path, header: TemplateHeader, rows: Sequence[Temp
             _write_line(handle, row)
 
 
-def truncate_template_rows(path: Path, header: TemplateHeader, keep: int) -> None:
-    """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪）；截完整本再驗一次。"""
-    _, rows = read_template_ledger(path, expected_header=header)
-    if not 0 <= keep <= len(rows):
-        raise ValueError(f"要留的列數 {keep} 不在 0～{len(rows)}")
+def _split_complete_lines(path: Path, *, allow_partial_tail: bool) -> tuple[list[bytes], bytes | None]:
+    """把換樣板帳本切成完整列與可選的沒換行尾巴；標頭缺換行或中間列缺換行一律拒收。"""
     with path.open("rb") as handle:
         lines = handle.readlines()
+    if not lines or not lines[0].endswith(b"\n") or any(not line.endswith(b"\n") for line in lines[:-1]):
+        raise ValueError("換樣板帳本是空的或有一列沒寫完")
+    if not lines[-1].endswith(b"\n"):
+        if not allow_partial_tail:
+            raise ValueError("換樣板帳本是空的或有一列沒寫完")
+        return lines[:-1], lines[-1]
+    return lines, None
+
+
+def _save_partial_tail(path: Path, tail: bytes) -> None:
+    """斷電留下的沒寫完尾巴先存成旁檔再截除，保留破尾證據（3b 07）。"""
+    evidence = path.with_name(f"{path.name}.partial-tail")
+    with evidence.open("ab") as handle:
+        handle.write(tail + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def truncate_template_rows(path: Path, header: TemplateHeader, keep: int, *,
+                           settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None) -> None:
+    """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪或斷電半列）；破尾先留證據，截完整本再驗一次。"""
+    lines, tail = _split_complete_lines(path, allow_partial_tail=True)
+    _, rows = read_template_ledger(path, expected_header=header, settings=settings, start=start, allow_partial_tail=True)
+    if not 0 <= keep <= len(rows):
+        raise ValueError(f"要留的列數 {keep} 不在 0～{len(rows)}")
+    if tail is not None:
+        _save_partial_tail(path, tail)
     size = sum(len(line) for line in lines[:keep + 1])
     with path.open("r+b") as handle:
         handle.truncate(size)
         handle.flush()
         os.fsync(handle.fileno())
-    read_template_ledger(path, expected_header=header)
+    read_template_ledger(path, expected_header=header, settings=settings, start=start)
 
 
 def read_template_ledger(path: Path, *, expected_header: TemplateHeader | None = None,
                          settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None,
-                         legacy: bool = False) -> tuple[TemplateHeader, tuple[TemplateRow, ...]]:
+                         legacy: bool = False, allow_partial_tail: bool = False) -> tuple[TemplateHeader, tuple[TemplateRow, ...]]:
     """逐列驗型別與順序；給了預期標頭就逐格比（替身、設定、評分常數、庚二帳本、起點配置、原牆換了都拒收）。
     壞列一律報錯，不捨棄；版本不是這一版就拒收、訊息講明版本（v1 講明梯度目標加了大峰代理項）。
-    ``legacy=True`` 供報告與舊終點唯讀重建：v1 不帶預期標頭與起點；v2 可核對預期標頭與起點。``settings``、``start`` 同 :func:`check_template_rows`。"""
-    with path.open("rb") as handle:
-        lines = handle.readlines()
-    if not lines or any(not line.endswith(b"\n") for line in lines):
-        raise ValueError("換樣板帳本是空的或有一列沒寫完")
+    ``legacy=True`` 供報告與舊終點唯讀重建：v1 不帶預期標頭與起點；v2 可核對預期標頭與起點。``settings``、``start`` 同 :func:`check_template_rows`。
+    ``allow_partial_tail=True`` 只供接續截回時驗前面所有完整列（斷電留下的沒換行尾列交由 :func:`truncate_template_rows` 存證並截除）。"""
+    lines, _ = _split_complete_lines(path, allow_partial_tail=allow_partial_tail)
     document = json.loads(lines[0])
     version = document.get("ledger_version") if isinstance(document, dict) else None
     legacy_read = legacy and (expected_header is None or expected_header.ledger_version == version)
@@ -737,10 +828,11 @@ def read_template_ledger(path: Path, *, expected_header: TemplateHeader | None =
         differing = sorted(name for name in TemplateHeader.model_fields
                            if getattr(header, name) != getattr(expected_header, name))
         reason = PROXY_RERUN_TEXT if version in LEGACY_TEMPLATE_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
-        note = f"；{reason}" if "objective_fingerprint" in differing else ""
+        note = ("；搜尋用的評分程式跟當時不同或舊帳本還沒記錄，要從頭重跑" if "program_fingerprint" in differing else
+                f"；{reason}" if "objective_fingerprint" in differing else "")
         raise ValueError(f"換樣板帳本標頭跟這一次對不上：{differing}{note}")
     rows = tuple(TemplateRow.model_validate_json(line) for line in lines[1:])
-    check_template_rows(header, rows, settings=settings, start=start)
+    check_template_rows(header, rows, settings=settings, start=start, legacy=legacy)
     return header, rows
 
 

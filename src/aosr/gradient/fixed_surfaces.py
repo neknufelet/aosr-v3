@@ -419,6 +419,17 @@ def fixed_targets_of(value: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
     return tuple(sorted({target for targets in value.values() for target in targets if is_fixed_target(target)}))
 
 
+def listed_material_ids(names: Sequence[str], allowed: Mapping[str, Sequence[str]], fixed: Mapping[str, str],
+                        presets: Sequence[str | None] = ()) -> frozenset[str] | None:
+    """有片未限准用清單就照原材料庫；否則保留准用的家族、起跑樣板與固定面構造。"""
+    lists = expanded_allowed_targets(allowed, names)
+    frozen = expanded_fixed_surfaces(fixed, names)
+    if any(name not in lists and name not in frozen for name in names):
+        return None
+    return frozenset((*frozen.values(), *(preset for preset in presets if preset is not None),
+                      *(target for targets in lists.values() for target in targets)))
+
+
 def check_allowed_against_start(allowed: Mapping[str, Sequence[str]], surfaces: Sequence[tuple[str, str | None]],
                                 settings: MaterialGradientSettings, *, fixed_surfaces: Mapping[str, str],
                                 max_depths: Mapping[str, float]) -> None:
@@ -484,3 +495,25 @@ def check_depth_targets(surfaces: Sequence[tuple[str, str | None]], settings: Ma
                              + "。請調小範圍的下限或放寬上限")
         if groups and not any(fit.usable for fit in fits):
             raise ValueError(f"面 {name} 可選的材料組一組都放不進深度上限：" + "；".join(fit_words(fit, cap) for fit in fits))
+
+
+def check_mount_targets(surfaces: Sequence[tuple[str, str | None]], allowed: Mapping[str, Sequence[str]],
+                        kept: Mapping[str, SurfaceMaterial], *, mount: str,
+                        fixed_surfaces: Mapping[str, str]) -> None:
+    """貼牆模式（on_wall）開跑前逐片核准用目標（3a 替-17）：原牆已是貼牆構造（MountedOnWall）的搜尋片，
+    不能在換樣板時再貼材料家族（會疊兩層貼牆失敗）；只准不貼或固定材料。"""
+    from aosr.config.material_gradient import MOUNT_ON_WALL
+    from aosr.materials.construction_models import MountedOnWall
+
+    if mount != MOUNT_ON_WALL:
+        return
+    names = [name for name, _ in surfaces]
+    frozen = expanded_fixed_surfaces(fixed_surfaces, names) if fixed_surfaces else {}
+    lists = expanded_allowed_targets(allowed, names)
+    for name in names:
+        if name in frozen or not isinstance(kept.get(name), MountedOnWall):
+            continue
+        targets = lists.get(name)
+        if targets is None or any(target != NONE_TARGET and not is_fixed_target(target) for target in targets):
+            raise ValueError(f"面 {name} 方案原本的牆已經是貼在原牆上的構造，不能在貼牆模式（on_wall）再貼一層材料家族；"
+                             "請把該片設為固定面，或准用清單只留 none／固定材料")
