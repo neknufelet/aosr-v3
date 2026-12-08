@@ -231,3 +231,127 @@ def test_plan_shape_legend_highlights_only_the_focused_segment(tmp_path: Path, b
         cleared_strokes = cast(dict[str, str], cleared["strokes"])
         assert all(color != cleared["accent"] for color in cleared_strokes.values())
         _assert_quiet(watched)
+
+
+def _range_dashed_snapshot(page: Page) -> dict[str, object]:
+    return cast(dict[str, object], page.evaluate("""() => {
+      const svg = document.getElementById('plan-xy');
+      const toM = (x, y) => window.planMap.toRoom(svg, [x, y]);
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--acc)';
+      document.body.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      const outline = svg.querySelector('polygon.plan-outline');
+      const outlineStroke = outline ? getComputedStyle(outline).stroke : null;
+      const lines = [...svg.querySelectorAll('g.plan-shape-range line')].map(line => {
+        const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
+        const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
+        const pts = [a, b].sort((p, q) => (p[0] - q[0]) || (p[1] - q[1])).flat();
+        const style = getComputedStyle(line);
+        return {
+          pts,
+          stroke: style.stroke,
+          dash: style.strokeDasharray,
+          bound: line.dataset.bound ?? null,
+          corner: line.dataset.corner ?? null,
+        };
+      });
+      lines.sort((u, v) => (u.pts[0] - v.pts[0]) || (u.pts[1] - v.pts[1]) || (u.pts[3] - v.pts[3]));
+      return {accent, outlineStroke, lines};
+    }"""))
+
+
+def _open_corner_page(page: Page) -> None:
+    _opened(page, ROOM)
+    show_setup_tab(page, "room")
+    show_view(page, "plan-xy")
+    page.locator("#room-plan").click()
+
+
+def test_corner_range_draws_dashed_diagonal_tail_and_head_on_plan_xy(tmp_path: Path, browser: Browser) -> None:
+    """0~max 與 min~max 範圍在 #plan-xy 畫左右對稱虛線斜牆（頭／尾），與橘色焦點線、實線外框區分，重合時不畫多餘線。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _open_range(page, "front-end", "0", "1.0")
+        _open_range(page, "front-side", "0", "1.2")
+
+        page.locator("#plan-front-end-min").focus()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
+        snap = _range_dashed_snapshot(page)
+        lines = cast(list[dict[str, object]], snap["lines"])
+        assert len(lines) == 2
+        assert lines[0]["pts"] == pytest.approx([0.0, 1.0, 1.2, 0.0], abs=1e-3)
+        assert lines[1]["pts"] == pytest.approx([0.0, 5.0, 1.2, 6.0], abs=1e-3)
+        assert all(line["dash"] not in ("", "none") for line in lines)
+        assert all(line["stroke"] not in (snap["accent"], snap["outlineStroke"]) for line in lines)
+
+        page.locator("#plan-front-end-min").blur()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(2)
+
+        _set_pair(page, "front-end", "0.7", "0.7")
+        _set_pair(page, "front-side", "0.7", "0.7")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _open_range(page, "front-end", "0.4", "1.2")
+        _open_range(page, "front-side", "0.4", "1.2")
+        page.locator("#plan-front-side-max").blur()
+        both = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(both) == 4
+        assert both[0]["pts"] == pytest.approx([0.0, 0.4, 0.4, 0.0], abs=1e-3)
+        assert both[1]["pts"] == pytest.approx([0.0, 1.2, 1.2, 0.0], abs=1e-3)
+        assert both[2]["pts"] == pytest.approx([0.0, 4.8, 1.2, 6.0], abs=1e-3)
+        assert both[3]["pts"] == pytest.approx([0.0, 5.6, 0.4, 6.0], abs=1e-3)
+
+        _open_range(page, "front-end", "0.7", "1.2")
+        _open_range(page, "front-side", "0.7", "1.2")
+        page.locator("#plan-front-side-max").blur()
+        tail_only = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(tail_only) == 2
+        assert tail_only[0]["pts"] == pytest.approx([0.0, 1.2, 1.2, 0.0], abs=1e-3)
+        assert tail_only[1]["pts"] == pytest.approx([0.0, 4.8, 1.2, 6.0], abs=1e-3)
+        _assert_quiet(watched)
+
+
+def test_corner_range_respects_inset_back_group_and_effective_length(tmp_path: Path, browser: Browser) -> None:
+    """無效斜邊（單腿為 0 或斜長 < 0.5m）不畫線；後角與側牆內移對齊前後端座標系，切回長方形時清掉。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _open_range(page, "front-end", "0", "1.0")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _open_range(page, "front-end", "0", "0.3")
+        _open_range(page, "front-side", "0", "0.3")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _set_pair(page, "front-end", "0", "0")
+        _set_pair(page, "front-side", "0", "0")
+        _open_range(page, "back-end", "0", "1.0")
+        _open_range(page, "back-side", "0", "1.0")
+        back_lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(back_lines) == 2
+        assert back_lines[0]["pts"] == pytest.approx([6.0, 0.0, 7.0, 1.0], abs=1e-3)
+        assert back_lines[1]["pts"] == pytest.approx([6.0, 6.0, 7.0, 5.0], abs=1e-3)
+
+        _set_pair(page, "back-end", "0", "0")
+        _set_pair(page, "back-side", "0", "0")
+        _set_pair(page, "side-front", "0.4", "0.4")
+        _open_range(page, "front-end", "0", "1.0")
+        _open_range(page, "front-side", "0", "1.0")
+        inset_lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(inset_lines) == 2
+        side_len = (7.0**2 + 0.4**2) ** 0.5
+        sx = 7.0 / side_len
+        sy = 0.4 - 0.4 / side_len
+        assert inset_lines[0]["pts"] == pytest.approx([0.0, 1.4, sx, sy], abs=1e-3)
+        assert inset_lines[1]["pts"] == pytest.approx([0.0, 4.6, sx, 6.0 - sy], abs=1e-3)
+
+        page.locator("#room-box").click()
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        _assert_quiet(watched)
+

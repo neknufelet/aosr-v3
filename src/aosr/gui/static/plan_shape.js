@@ -25,6 +25,17 @@ const LEGEND_SEGS = [
 ];
 const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
+const CORNER_GROUPS = [
+  {corners: ["front_left", "front_right"], insetKey: "side_front", endKey: "front_end", sideKey: "front_side", otherInsetKey: "side_back"},
+  {corners: ["back_left", "back_right"], insetKey: "side_back", endKey: "back_end", sideKey: "back_side", otherInsetKey: "side_front"},
+];
+const CORNER_NEIGHBORS = {
+  front_left: ["front_right", "back_left"],
+  front_right: ["front_left", "back_right"],
+  back_left: ["back_right", "front_left"],
+  back_right: ["back_left", "front_right"],
+};
+const MIN_WALL_M = 0.5, PLAN_TOL = 1e-9;
 const ENGINE = {side_front: "side_front_inset_m", side_back: "side_back_inset_m", front_end: "front_corner_end_m",
   front_side: "front_corner_side_m", back_end: "back_corner_end_m", back_side: "back_corner_side_m"};
 const memory = new Map(), shapeMemory = new Map();
@@ -308,21 +319,78 @@ function committed(event) {
   showState(null, null);
   applyKey(key);
 }
-// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
-function focusSegments(key, end, room, fw) {
+function toward(a, b, dist) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len <= PLAN_TOL || dist <= 0) return a;
+  const t = Math.min(1, dist / len);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+function planFrame(room, fw) {
   const xAxis = fw[0] === "x", depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
   const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
     y0: [room.Lx - py, px], yL: [py, room.Ly - px]}[fw]);
-  const toward = (a, b, dist) => {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len < 1e-9 || dist <= 0) return a;
-    const t = Math.min(1, dist / len);
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  };
+  const quad = (sf, sb) => ({
+    front_left: [0, sf],
+    front_right: [0, width - sf],
+    back_left: [depth, sb],
+    back_right: [depth, width - sb],
+  });
+  return {depth, width, toRoom, quad};
+}
+function cornerCutSegment(frame, sf, sb, corner, alongEnd, alongSide) {
+  if (!(alongEnd > PLAN_TOL) || !(alongSide > PLAN_TOL)) return null;
+  const corners = frame.quad(sf, sb);
+  const [endName, sideName] = CORNER_NEIGHBORS[corner];
+  const here = corners[corner], endTarget = corners[endName], sideTarget = corners[sideName];
+  if (Math.hypot(endTarget[0] - here[0], endTarget[1] - here[1]) <= PLAN_TOL) return null;
+  if (Math.hypot(sideTarget[0] - here[0], sideTarget[1] - here[1]) <= PLAN_TOL) return null;
+  const onEnd = toward(here, endTarget, alongEnd);
+  const onSide = toward(here, sideTarget, alongSide);
+  if (Math.hypot(onEnd[0] - onSide[0], onEnd[1] - onSide[1]) < MIN_WALL_M - PLAN_TOL) return null;
+  return [frame.toRoom(onEnd), frame.toRoom(onSide)];
+}
+const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+const sameSegment = (a, b) => Boolean(a && b) && (
+  (samePoint(a[0], b[0]) && samePoint(a[1], b[1])) ||
+  (samePoint(a[0], b[1]) && samePoint(a[1], b[0]))
+);
+function cornerRangeItems(room, fw, drawnPlan) {
+  if (asymmetric()) return [];
+  const frame = planFrame(room, fw);
+  const drawnSf = drawnPlan ? get(drawnPlan, "side_front") : 0;
+  const drawnSb = drawnPlan ? get(drawnPlan, "side_back") : 0;
+  const items = [];
+  for (const group of CORNER_GROUPS) {
+    const insetSpan = typed(group.insetKey, focusedKey, focusedEnd);
+    const endSpan = typed(group.endKey, focusedKey, focusedEnd);
+    const sideSpan = typed(group.sideKey, focusedKey, focusedEnd);
+    if (insetSpan.bad || endSpan.bad || sideSpan.bad) continue;
+    const otherInset = drawnPlan ? get(drawnPlan, group.otherInsetKey) : 0;
+    const insetFor = (val) => (group.insetKey === "side_front" ? [val, otherInset] : [otherInset, val]);
+    const [sfHigh, sbHigh] = insetFor(insetSpan.high);
+    const [sfLow, sbLow] = insetFor(insetSpan.low);
+    for (const corner of group.corners) {
+      const solid = drawnPlan
+        ? cornerCutSegment(frame, drawnSf, drawnSb, corner, drawnPlan[corner].along_end_m, drawnPlan[corner].along_side_m)
+        : null;
+      const maxSeg = cornerCutSegment(frame, sfHigh, sbHigh, corner, endSpan.high, sideSpan.high);
+      if (!maxSeg) continue;
+      if (!sameSegment(maxSeg, solid)) items.push({corner, bound: "max", seg: maxSeg});
+      const minSeg = cornerCutSegment(frame, sfLow, sbLow, corner, endSpan.low, sideSpan.low);
+      if (minSeg && !sameSegment(minSeg, maxSeg) && !sameSegment(minSeg, solid)) {
+        items.push({corner, bound: "min", seg: minSeg});
+      }
+    }
+  }
+  return items;
+}
+// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
+function focusSegments(key, end, room, fw) {
+  const {depth, width, toRoom, quad} = planFrame(room, fw);
   const drawnPlan = previewActive ? previewSpec : scheme?.scene?.plan;
   const sf = drawnPlan ? get(drawnPlan, "side_front") : 0;
   const sb = drawnPlan ? get(drawnPlan, "side_back") : 0;
-  const fl = [0, sf], fr = [0, width - sf], bl = [depth, sb], br = [depth, width - sb];
+  const {front_left: fl, front_right: fr, back_left: bl, back_right: br} = quad(sf, sb);
   const frontSpan = Math.max(0.2, (fr[1] - fl[1]) * 0.35), backSpan = Math.max(0.2, (br[1] - bl[1]) * 0.35);
   const leftSpan = Math.max(0.2, Math.hypot(bl[0] - fl[0], bl[1] - fl[1]) * 0.25);
   const rightSpan = Math.max(0.2, Math.hypot(br[0] - fr[0], br[1] - fr[1]) * 0.25);
@@ -420,14 +488,35 @@ function drawFocus() {
   syncLegendFocus();
   const svg = byId("plan-xy");
   svg?.querySelector(".plan-shape-focus")?.remove();
-  if (!svg || !selected || !focusedKey || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
+  svg?.querySelector(".plan-shape-range")?.remove();
+  if (!svg || !selected || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
   const map = JSON.parse(svg.dataset.map || "null"), room = scheme?.scene?.room_m;
   const fw = scheme?.scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
   if (!map || !room || !fw) return;
-  const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
   // 房間座標換成畫面座標走平面圖共用的那一套（#1699 前牆朝上：x、y 兩軸會互換，不能各算各的）。
   const scr = (point) => window.planMap.toScreen(svg, point);
+  const drawnPlan = previewActive ? previewSpec : scheme?.scene?.plan;
+  const rangeItems = cornerRangeItems(room, fw, drawnPlan);
+  if (rangeItems.length) {
+    const rangeGroup = document.createElementNS(ns, "g");
+    rangeGroup.setAttribute("class", "plan-shape-range");
+    rangeGroup.setAttribute("pointer-events", "none");
+    for (const {corner, bound, seg} of rangeItems) {
+      const line = document.createElementNS(ns, "line");
+      const [p1, p2] = [scr(seg[0]), scr(seg[1])];
+      line.setAttribute("x1", p1[0]); line.setAttribute("y1", p1[1]);
+      line.setAttribute("x2", p2[0]); line.setAttribute("y2", p2[1]);
+      line.setAttribute("stroke-width", String(1.5 * unit));
+      line.setAttribute("class", `range-${bound}`);
+      line.dataset.corner = corner;
+      line.dataset.bound = bound;
+      rangeGroup.append(line);
+    }
+    svg.append(rangeGroup);
+  }
+  if (!focusedKey) return;
+  const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const group = document.createElementNS(ns, "g");
   group.setAttribute("class", "plan-shape-focus");
   group.setAttribute("data-key", focusedKey);
@@ -701,6 +790,7 @@ function setPlanShape(on, preview = true, priorCorners = null) {
     zoneDesign.picked_corners = [];
   }
   if (on) showPlan(); else showState();
+  if (on) drawFocus();
   window.renderInitialMaterials?.();
   if (!preview) return;
   if (changedShape) redraw();

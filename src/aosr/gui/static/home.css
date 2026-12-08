@@ -32,6 +32,8 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main svg .plan-shape-focus line.faint{stroke:var(--acc);stroke-opacity:.38}
 .input-main svg .plan-shape-focus circle{fill:var(--acc)}
 .input-main svg .plan-shape-focus text{fill:var(--acc);font-variant-numeric:tabular-nums}
+.input-main svg .plan-shape-range line{stroke:var(--c1);stroke-opacity:.78;stroke-linecap:round;stroke-dasharray:6 4}
+.input-main svg .plan-shape-range line.range-min{stroke-opacity:.52;stroke-dasharray:3 3}
 /* 立面圖的字：比外框的 .app svg text 具體，下面各條（區名、自動補的區、鏡子、提示）的顏色才算數。 */
 .input-main #elevation .zone text,.input-main #elevation .elevation-marker text,.input-main #elevation .elevation-edge{fill:var(--ink)}
 .input-main #elevation .zone-auto text{fill:var(--soft)}
