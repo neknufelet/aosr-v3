@@ -175,6 +175,26 @@ def test_user_material_cannot_hang_on_construction_presets(changes: dict[str, ob
         materials.with_user_materials(_base(), run.presets_table(), (_optimizable(**changes),))
 
 
+def test_start_ignores_invalid_cavity_only_for_an_unreachable_material(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    entry = _optimizable(cavity={"adjustable": True, "range_m": [0.0005, 0.1], "initial_m": 0.04})
+    library_path = tmp_path / "materials.json"
+    library_path.write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    settings_path = config_path("material_gradient.toml")
+    names = tuple(wall.wall_name() for wall in Wall.all())
+    args = cli._parser().parse_args([
+        "start", "--scheme", str(tmp_path / "scheme.json"), "--surrogate", str(tmp_path / "rom.npz"),
+        "--root", str(tmp_path), "--materials", str(library_path), "--purpose", "dedicated_two_channel_listening_room",
+        "--presets", "glass_wool_48k_50mm_gap50," * 5 + "glass_wool_48k_50mm_gap50",
+    ])
+    allowed: dict[str, tuple[str, ...]] = {name: ("glass_wool_48k", "none") for name in names}
+    loaded, _, snapshot, _ = cli._start_materials(args, settings_path, allowed, names=names)
+    assert loaded.entries == () and snapshot is None
+    assert entry.label in caplog.text
+    with pytest.raises(materials.MaterialsRefused, match=rf"{USER}.*空腔.*請到材料頁"):
+        cli._start_materials(args, settings_path, {**allowed, "x0": (USER, "glass_wool_48k")}, names=names)
+
+
 def test_fixed_material_is_never_a_family_and_unreadable_library_is_refused(tmp_path: Path) -> None:
     with pytest.raises(materials.MaterialsRefused, match=rf"{FIXED}.*固定材料.*整塊選或不選、不能微調"):
         materials.refuse_fixed_as_family((None, FIXED), (_fixed(),))
@@ -258,7 +278,8 @@ def test_start_snapshots_user_families_into_the_folder_and_its_name(tmp_path: Pa
     assert project.gradient_id == folder.name == run.gradient_id(
         scheme_sha256=project.scheme_sha256, surrogate_manifest_sha256="b" * 64, presets=project.presets,
         purpose=project.purpose, settings_fingerprint=project.settings_fingerprint, physics_identity="physics-x",
-        objective_settings_fingerprint=cast(str, project.objective_settings_fingerprint), materials_sha256=project.materials_sha256)
+        objective_settings_fingerprint=cast(str, project.objective_settings_fingerprint), materials_sha256=project.materials_sha256,
+        template_settings_fingerprint=project.template_settings_fingerprint, program_fingerprint=project.program_fingerprint)
     chosen, frequencies = cast(tuple[materials.SearchMaterials, tuple[float, ...]], checked[0])
     assert chosen.entries == (_optimizable(),) and frequencies == (31.5, 63.0)
     assert run.project_settings(project).fingerprint == project.settings_fingerprint
@@ -416,6 +437,27 @@ def _jobs(data_dir: Path, launcher: FakeLauncher) -> GradientJobs:
                         scheme_lock=threading.RLock())
 
 
+def test_web_plan_only_refuses_an_invalid_material_on_a_reachable_zone(tmp_path: Path) -> None:
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, effective_modes
+
+    data_dir = _data(tmp_path)
+    entry = _optimizable(cavity={"adjustable": True, "range_m": [0.0005, 0.1], "initial_m": 0.04})
+    (data_dir / "materials.json").write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    jobs = _jobs(data_dir, FakeLauncher())
+    _, scheme, original = jobs.inputs(NAME)
+    modes = effective_modes(original, scheme)
+
+    def design(allowed: tuple[str, ...]) -> DesignSettings:
+        return DesignSettings(scheme_id=NAME, zones={
+            wall: {zone: ZoneDesign(mode="search", allowed=allowed) for zone, mode in zones.items() if mode == "search"}
+            for wall, zones in modes.items() if "search" in zones.values()})
+
+    plan, chosen, _ = jobs.plan(scheme, design(("glass_wool_48k", "none")), GradientRequest())
+    assert plan.allowed and chosen.entries == ()
+    with pytest.raises(PlanRefused, match=rf"{USER}.*空腔.*請到材料頁"):
+        jobs.plan(scheme, design((USER, "glass_wool_48k", "none")), GradientRequest())
+
+
 def test_web_offers_user_families_and_hands_a_library_copy_to_the_search(tmp_path: Path) -> None:
     """抓網頁的家族清單沒接使用者材料、開跑沒把材料庫交給搜尋，或交的是網頁之後還會改的那一份。"""
     data_dir = _data(tmp_path)
@@ -467,3 +509,86 @@ def test_physics_check_never_blames_the_material_for_missing_double_precision() 
     with pytest.raises(RuntimeError, match="沒有開雙精度.*不是材料參數的問題"):
         air, _ = product_air_environment()
         run.check_user_families(chosen, (63.0,), density_kg_m3=air.air_density_kg_m3, sound_speed_m_s=air.sound_speed_m_s)
+
+
+def test_check_start_materials_ignores_unreachable_family_with_refused_physics(tmp_path: Path) -> None:
+    """3a 替-18：材料庫多一筆流阻 3000（物理拒算）但全房准用清單都走不到的材料，開跑材料檢查不擋；列進准用清單時照舊擋。"""
+    porous = _optimizable().porous.model_dump(mode="json")
+    bad = _optimizable(porous={**porous, "flow_resistivity_pa_s_m2": 3000.0})
+    lib = tmp_path / "library.json"
+    lib.write_text(library.dump_user_library((bad,)), encoding="utf-8")
+    scheme_file = tmp_path / "scheme.json"
+    scheme_file.write_text(_schemes()["scheme.json"].model_dump_json(), encoding="utf-8")
+    surrogate = tmp_path / "rom.npz"
+    env = forward_cpu_pins(child_process_env(threads=1))
+    configure_jax(platforms="cpu", enable_x64=True, env=env)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
+    env["TMPDIR"] = str(tmp_path)
+    code_str = (
+        "import json, sys; from pathlib import Path; from types import SimpleNamespace; "
+        "from aosr.config.capabilities import load_capabilities; "
+        "from aosr.config.directivity_defaults import load_directivity_defaults; "
+        "from aosr.config.material_gradient import load_material_gradient_settings; "
+        "from aosr.config.paths import config_path; "
+        "from aosr.gradient import cli, run; "
+        "from aosr.materials import library, search_library as sl; "
+        "from aosr.reporting.scheme import load_scheme; "
+        "base = load_material_gradient_settings(config_path('material_gradient.toml')); "
+        "entries = library.load_user_library(Path(sys.argv[1])); "
+        "mats = sl.with_user_materials(base, run.presets_table(), entries); "
+        "sc = load_scheme(Path(sys.argv[2])); "
+        "caps = load_capabilities(config_path('capabilities.toml')); "
+        "direc = load_directivity_defaults(config_path('directivity_defaults.toml')); "
+        "walls = ('floor', 'ceiling', 'x0', 'xL', 'y0', 'yL'); "
+        "allowed = {w: ('glass_wool_48k', 'none') for w in walls}; "
+        "designs, expanded = cli.start_designs(sc, mats.settings, mats.presets, ('glass_wool_48k_50mm_gap50',) * 6, "
+        "mount='rigid', fixed={}, caps={}, allowed=allowed, capabilities=caps, directivity=direc); "
+        "model = SimpleNamespace(frequencies_hz=(31.5, 63.0, 125.0)); "
+        "cli._check_start_materials(mats, model, sc, Path(sys.argv[3]), expanded, designs, {}, caps, direc); "
+        "used = {**allowed, 'x0': ('glass_wool_48k', entries[0].id)}; "
+        "_, exp2 = cli.start_designs(sc, mats.settings, mats.presets, ('glass_wool_48k_50mm_gap50',) * 6, "
+        "mount='rigid', fixed={}, caps={}, allowed=used, capabilities=caps, directivity=direc)\n"
+        "try:\n"
+        "  cli._check_start_materials(mats, model, sc, Path(sys.argv[3]), exp2, designs, {}, caps, direc)\n"
+        "  raise SystemExit(9)\n"
+        "except sl.MaterialsRefused as err:\n"
+        "  print(json.dumps({'ok': True, 'refused': str(err)}, ensure_ascii=False))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code_str, str(lib), str(scheme_file), str(surrogate)],
+                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0, done.stdout + done.stderr
+    payload = json.loads(done.stdout.strip().splitlines()[-1])
+    assert payload["ok"] is True and USER in payload["refused"] and "3000" in payload["refused"]
+
+
+@pytest.mark.parametrize("changed", ["template_settings", "score_program"])
+def test_start_uses_new_identity_when_template_settings_or_scoring_code_changes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str) -> None:
+    from aosr.reporting import calculation_fingerprint as fingerprint_module
+    from tests.engine.test_material_gradient_cli import _settings_text
+
+    package = tmp_path / "calculation"
+    score_code = package / "scoring" / "check.py"
+    score_code.parent.mkdir(parents=True)
+    score_code.write_text("def score(value): return value\n", encoding="utf-8")
+    calculation_fingerprint = fingerprint_module.calculation_fingerprint
+    monkeypatch.setattr(fingerprint_module, "calculation_fingerprint",
+                        lambda *, capabilities_path: calculation_fingerprint(capabilities_path=capabilities_path, package_root=package))
+    settings_path = tmp_path / "settings.toml"
+    settings_path.write_text(_settings_text({"templates.max_rounds": 6}), encoding="utf-8")
+    preset = ",".join(["glass_wool_48k_50mm_gap50"] * 6)
+    assert _start(tmp_path, monkeypatch, "--settings", str(settings_path), presets=preset)[0] == 0
+    before, = (tmp_path / "out").iterdir()
+    if changed == "template_settings":
+        settings_path.write_text(_settings_text({"templates.max_rounds": 7}), encoding="utf-8")
+    else:
+        score_code.write_text("def score(value): return abs(value)\n", encoding="utf-8")
+    assert _start(tmp_path, monkeypatch, "--settings", str(settings_path), presets=preset)[0] == 0
+    after, = set((tmp_path / "out").iterdir()) - {before}
+    old, new = run.read_project(before), run.read_project(after)
+    assert old.settings_fingerprint == new.settings_fingerprint
+    monkeypatch.setattr(run, "_check_same_points", lambda *args: None)
+    expected = "換樣板設定" if changed == "template_settings" else "評分程式"
+    with pytest.raises(ValueError, match=expected + ".*從頭重跑"):
+        run.check_inputs(old)

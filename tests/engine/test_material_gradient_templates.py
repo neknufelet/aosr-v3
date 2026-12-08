@@ -291,6 +291,30 @@ def test_no_alternatives_round_is_not_opened_and_ledger_says_so(tmp_path: Path) 
     assert (rows[0].decision.quick_count, rows[0].decision.next_round_bound, rows[0].value) == (0, None, 4.25)
 
 
+def test_resume_finished_template_ledger_recovers_torn_tail_after_preflight(tmp_path: Path) -> None:
+    settings = _settings().model_copy(update={"family": ()})
+    context = _context(settings)
+    surfaces = tuple((str(item[0]), None) for item in START)
+    start = templates.TemplateStart(surfaces, (), 4.25, 1.25, expand_components(4.25, 1.25, (2.0, 4.0, 0.5)))
+    header = synthetic_header(settings, surfaces, kept_walls(KEPT))
+    path = tmp_path / "templates.jsonl"
+    expected = segment.run_template_rounds(context, path, header, start)
+    clean = path.read_bytes()
+    tail_file = path.with_suffix(".jsonl.partial-tail")
+    path.write_bytes(clean + b"{")
+
+    def refuse() -> None:
+        raise ValueError("寫前檢查拒收")
+
+    with pytest.raises(ValueError, match="寫前檢查拒收"):
+        segment.resume_template_rounds(context, path, header, start, before_write=refuse)
+    assert path.read_bytes() == clean + b"{" and not tail_file.exists()
+    actual = segment.resume_template_rounds(context, path, header, start)
+    assert tuple(actual.theta) == tuple(expected.theta)
+    assert actual._replace(theta=expected.theta) == expected
+    assert path.read_bytes() == clean and tail_file.read_bytes() == b"{\n"
+
+
 # ---- 合成目標：一輪的內容 ----
 
 def test_quick_scores_cover_every_alternative_and_top_n_are_retuned(runs: tuple[Path, Record]) -> None:
@@ -553,3 +577,118 @@ def test_family_initial_cavity_outside_its_cavity_range_is_refused_at_settings()
     assert family["initial_thickness_m"] + family["initial_cavity_m"] <= family["max_total_depth_m"]
     with pytest.raises(ValueError, match="glass_wool_48k.*空腔範圍"):
         MaterialGradientSettings.model_validate(raw)
+
+
+def test_three_variable_plate_wool_cavity_row_passes_template_validation() -> None:
+    """3b 03：棉＋空腔＋可調板厚（三格變數）的快速評分列要被換樣板帳本收下，不能被「1～2 格」擋下。"""
+    from tests.engine.test_material_gradient_extras import PLATE, PLATE_EXTRA, _designs as _extra_designs
+    from tests.engine.test_material_gradient_extras import _family as _extra_family, _settings as _extra_settings
+
+    settings = _extra_settings(_extra_family(PLATE, [PLATE_EXTRA]))
+    designs = _extra_designs(settings, PLATE)
+    names = gradient_search.design_names(designs)
+    assert len(names) == 3
+    theta = (0.05, 0.05, 0.001)
+    row = templates.TemplateRow.model_validate({
+        "step": 0, "phase": "quick_score", "round": 0, "candidate": "floor->plate_wool",
+        "surfaces": [(design.surface_id, design.preset_id) for design in designs],
+        "variable_names": list(names), "theta_hex": [value.hex() for value in theta],
+        "value": 2.0, "screening_total": 2.0, "components": list(expand_components(2.0, 2.0, (1.0, 1.0, 0.0))),
+        "gradient_norm": None, "step_size": None, "seconds": 0.1, "stop_reason": None,
+        "final_trial_step": None, "evaluations": None, "decision": None, "swapped_retunable": True})
+    assert row.variable_names == names and row.swapped_retunable is True
+
+
+def test_two_variable_bare_plate_wool_is_not_retunable_and_reported(tmp_path: Path) -> None:
+    """3b 16：棉＋離散板厚、無空腔（兩格變數，但重調時兩格都釘住）的快速評分列 swapped_retunable 要是 False、報告標「無可重調變數」；
+    舊帳本若記成 True，唯讀打開（legacy=True）照收、嚴格接續拒收並白話說明要從頭重跑。"""
+    from aosr.gradient import report
+    from aosr.materials.search_library import LibraryPreset
+    from tests.engine.test_material_gradient_extras import PLATE_EXTRA, _WOOL, _settings as _extra_settings
+
+    bare_plate = "plate_wool_bare"
+    preset = LibraryPreset(id=bare_plate, material={"kind": "assembly", "backing": "rigid", "layers": [
+        {"kind": "board", "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0, "thickness_m": 0.001}, _WOOL]})
+    family = {"id": "plate_bare", "presets": [bare_plate], "thicknesses_m": [0.05, 0.1], "fixed_depth_m": 0.0,
+              "cavity_range_m": [0.0, 0.15], "max_total_depth_m": 0.2, "template_preset": bare_plate,
+              "initial_thickness_m": 0.05, "initial_cavity_m": None, "extra": [PLATE_EXTRA]}
+    settings = _extra_settings(family)
+    designs = gradient_search.wall_designs_from_presets((bare_plate, None, None, None, None, None), settings, (preset,))
+    surfaces = rounds.surfaces_of(designs)
+    names = gradient_search.design_names(designs)
+    assert names == ("floor.layer2.thickness_m", "floor.layer1.thickness_m")
+    theta = np.asarray([0.05, 0.001], dtype=np.float64)
+    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    score = rounds.QuickScore("floor", "plate_bare", surfaces, names, theta, 2.0, 0.5, components, 0.1)
+    qrow = templates.quick_row(0, 0, score)
+    assert qrow.swapped_retunable is False
+    assert report.NOT_RETUNABLE in report._quick_label(qrow, {}, [qrow])
+    start_surfaces = (("floor", None), *surfaces[1:])
+    header = synthetic_header(settings, start_surfaces, kept_walls(KEPT))
+    legacy_path = tmp_path / "legacy-templates.jsonl"
+    legacy_row = {**qrow.model_dump(mode="json"), "swapped_retunable": True}
+    legacy_path.write_bytes(
+        (json.dumps(header.model_dump(mode="json"), ensure_ascii=False) + "\n"
+         + json.dumps(legacy_row, ensure_ascii=False) + "\n").encode("utf-8"))
+    _, opened = templates.read_template_ledger(legacy_path, legacy=True)
+    assert len(opened) == 1 and opened[0].swapped_retunable is True
+    with pytest.raises(ValueError, match="舊版算的.*從頭重跑"):
+        templates.read_template_ledger(legacy_path, expected_header=header, settings=settings)
+
+
+def test_discrete_slot_width_row_is_readable_without_the_settings_file(tmp_path: Path) -> None:
+    from aosr.materials.search_library import LibraryPreset
+    from tests.engine.test_material_gradient_extras import SLOT, PRESETS, _family, _settings as extra_settings
+
+    extra = {"layer": 1, "field": "slot_width_m", "range_m": [0.003, 0.01],
+             "choices_m": [0.003, 0.005, 0.01], "initial_m": 0.005}
+    family = {**_family(SLOT, [extra]), "initial_cavity_m": None}
+    settings = extra_settings(family)
+    layers = cast(list[object], PRESETS[SLOT]["layers"])
+    preset = LibraryPreset(id=SLOT, material={**PRESETS[SLOT], "layers": layers[:-1]})
+    designs = gradient_search.wall_designs_from_presets((SLOT, None, None, None, None, None), settings, (preset,))
+    surfaces = rounds.surfaces_of(designs)
+    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    score = rounds.QuickScore("floor", "slot_wool", surfaces, gradient_search.design_names(designs),
+                              np.asarray([0.05, 0.005]), 2.0, 0.5, components, 0.1)
+    row = templates.quick_row(0, 0, score, settings=settings)
+    assert row.swapped_retunable is False
+    header = synthetic_header(settings, (("floor", None), *surfaces[1:]), kept_walls(KEPT))
+    header = header.model_copy(update={"allowed_targets": {"floor": ("slot_wool", "none")}})
+    path = tmp_path / "templates.jsonl"
+    templates.create_template_ledger(path, header)
+    templates.append_template_rows(path, header, (row,), settings=settings)
+    assert templates.read_template_ledger(path, legacy=True)[1] == (row,)
+
+
+def test_truncate_template_rows_recovers_partial_tail_and_guards_corrupt_complete_rows(tmp_path: Path) -> None:
+    """3b 07（換樣板帳本）：尾端沒寫完的半列截回時要留住前面完整列並留存破尾證據；完整列壞了仍拒收。"""
+    settings = _settings()
+    start_surfaces = _surfaces(START)
+    header = synthetic_header(settings, start_surfaces, kept_walls(KEPT))
+    designs = gradient_search.wall_designs_from_presets(tuple(p for _, p in start_surfaces), settings, _presets(),
+                                                        kept=kept_walls(KEPT))
+    names = gradient_search.design_names(designs)
+    theta = gradient_search.baseline_theta(designs)
+    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    decision = templates.TemplateDecision(
+        baseline_value=None, quick_count=0, outcomes=(), threshold=settings.candidates.improvement_threshold,
+        accepted=None, round_evaluations=0, total_evaluations=0, next_round_bound=None)
+    row = templates.decision_row(0, 0, surfaces=start_surfaces, variable_names=names,
+                                 theta_hex=tuple(float(v).hex() for v in theta), value=2.0, screening_total=0.5,
+                                 components=components, seconds=0.1, decision=decision,
+                                 stop_reason=rounds.TEMPLATE_STOP_NO_ALTERNATIVES)
+    path = tmp_path / "templates.jsonl"
+    templates.create_template_ledger(path, header)
+    templates.append_template_rows(path, header, (row,))
+    clean = path.read_bytes()
+    path.write_bytes(clean + b"{")
+    templates.truncate_template_rows(path, header, 1)
+    assert path.read_bytes() == clean
+    assert len(templates.read_template_ledger(path, expected_header=header)[1]) == 1
+    assert (tmp_path / "templates.jsonl.partial-tail").read_bytes().startswith(b"{")
+    corrupt = tmp_path / "corrupt-templates.jsonl"
+    corrupt.write_bytes(clean + b"{\n")
+    with pytest.raises(ValueError):
+        templates.truncate_template_rows(corrupt, header, 1)
+    assert corrupt.read_bytes() == clean + b"{\n"

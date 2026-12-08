@@ -631,3 +631,26 @@ def test_report_material_text_of_walls_has_no_codes() -> None:
         text = material_text(material)
         assert text and not [word for word in CODE_WORDS if word in text], text
 
+
+def test_start_designs_refuses_on_wall_family_target_for_already_mounted_zone() -> None:
+    """3a 替-17：方案某搜尋區已是貼牆構造（MountedOnWall）時，on_wall 模式准用家族目標在開跑入口就拒收、點名該片。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.gradient import cli
+    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from tests.engine.test_surrogate_training import _mounted_scheme
+
+    scheme = _mounted_scheme()
+    names = surface_ids(scheme_patch_keys(scheme))
+    right = names[2]
+    settings = _settings()
+    capabilities = load_capabilities(config_path("capabilities.toml"))
+    directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+    with pytest.raises(ValueError, match=right):
+        cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL, fixed={},
+                          caps={}, allowed={right: ("none", "glass_wool_24k")}, capabilities=capabilities,
+                          directivity=directivity)
+    designs, _ = cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL,
+                                   fixed={}, caps={}, allowed={right: ("none",)}, capabilities=capabilities,
+                                   directivity=directivity)
+    assert len(designs) == len(names)

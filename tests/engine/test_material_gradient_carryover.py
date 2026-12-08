@@ -88,10 +88,13 @@ def test_start_that_sees_the_scheme_or_slot_swapped_before_writing_the_project_d
 
 
 def _legacy_project_bytes(project: run.GradientProject) -> bytes:
-    """起點版本的固定欄位與順序；新增欄位若漏 exclude_if，逐位比較就紅。"""
+    """起點版本的固定欄位與順序；新增欄位若漏 exclude_if，逐位比較就紅。
+
+    ``template_settings_fingerprint`` 與 ``program_fingerprint``（#1468 G乙）開跑一定會記，屬於起點版本的一部分。
+    """
     keys = ("format_version", "gradient_id", "scheme_path", "scheme_sha256", "surrogate_path",
             "surrogate_manifest_sha256", "receipt_path", "receipt_sha256", "presets", "purpose", "settings_path",
-            "settings_fingerprint", "capabilities_path", "physics_identity", "mesh_hash", "source_points",
+            "settings_fingerprint", "template_settings_fingerprint", "program_fingerprint", "capabilities_path", "physics_identity", "mesh_hash", "source_points",
             "receiver_points", "engine_commit", "started_at", "objective_settings_fingerprint")
     document = {key: getattr(project, key) for key in keys}
     return (json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n").encode()

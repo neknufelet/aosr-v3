@@ -281,7 +281,7 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
 
 
 def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float]], block: Sequence[TemplateRow]) -> str:
-    """一個快速評分候選的標記：沒進重調「只快速評分」、進了「重調過」（重調後的分數、改善）；換過去那面沒有空腔變數另標。"""
+    """一個快速評分候選的標記：沒進重調「只快速評分」、進了「重調過」（重調後的分數、改善）；換過去那面沒有可重調變數另標。"""
     if row.candidate is None or row.candidate not in retuned:
         return QUICK_ONLY + ("" if row.swapped_retunable else f"、{NOT_RETUNABLE}")
     value, improvement = retuned[row.candidate]

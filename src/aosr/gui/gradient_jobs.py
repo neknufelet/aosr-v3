@@ -319,6 +319,20 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
     return reachable_families(settings, search, plan.allowed, plan.fixed_surfaces.values())
 
 
+def _listed_families(design: DesignSettings | None, request: GradientRequest) -> frozenset[str] | None:
+    """每個搜尋區都明列准用材料時，組計畫前就知道哪些使用者家族可能用到。"""
+    if design is None:
+        return None
+    selected = set() if request.family is None else {request.family}
+    for zones in design.zones.values():
+        for zone in zones.values():
+            if zone.mode == "search":
+                if zone.allowed is None:
+                    return None
+                selected.update(zone.allowed)
+    return frozenset(selected)
+
+
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
                  reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None,
                  saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None, plan: SearchPlan | None = None,
@@ -376,20 +390,23 @@ class GradientJobs:
 
     # ---- 讀輸入 ----
 
-    def _materials(self) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
+    def _library_entries(self) -> tuple[LibraryEntry, ...]:
+        try:
+            return load_user_library(user_library_path(self.data_dir))
+        except (OSError, ValueError, ValidationError) as error:
+            raise PlanRefused(f"使用者材料庫（{USER_LIBRARY_NAME}）讀不進來，搜尋不開：{plain_error(error)}") from error
+
+    def _materials(self, *, required: frozenset[str] | None = None) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
         """搜尋設定接上使用者材料庫的可最佳化材料（#1082 段 2-3a），與使用者材料本身；材料庫讀不進來照講原因、不開。
 
         接材料庫之前先比材料代號與家族代號的重疊（#1202-2）：撞名就拒收（判斷住材料層 ``refuse_family_clash``，命令列叫同一支）。
         擋在這裡，``plan`` 與 ``depth_targets`` 都拿到同一句話，也走在 ``with_user_materials`` 的家族驗證之前——可最佳化材料撞名才不會先丟出 pydantic 的原始錯誤。"""
         settings = self.search_settings()
-        try:
-            entries = load_user_library(user_library_path(self.data_dir))
-        except (OSError, ValueError, ValidationError) as error:
-            raise PlanRefused(f"使用者材料庫（{USER_LIBRARY_NAME}）讀不進來，搜尋不開：{plain_error(error)}") from error
+        entries = self._library_entries()
         try:
             refuse_family_clash(settings, entries)
             return with_user_materials(settings, load_construction_presets(config_path("construction_presets.toml")),
-                                       entries), entries
+                                       entries, required=required), entries
         except MaterialsRefused as error:
             raise PlanRefused(str(error)) from error
 
@@ -398,7 +415,7 @@ class GradientJobs:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
         只讀一次的，#1285-3）；沒給就每次現讀。"""
-        materials, entries = self._materials()
+        materials, entries = self._materials(required=_listed_families(design, request))
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
         try:
@@ -763,7 +780,7 @@ class GradientJobs:
                 raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
                                     "已照現在的內容重新預覽，看過再按一次")
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
-        stale(self._materials()[1])
+        stale(self._library_entries())
         plan, materials, entries = self.plan(scheme, design, request)
         stale(entries)
         # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
