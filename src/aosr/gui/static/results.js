@@ -333,7 +333,20 @@ async function backToInput(event) {
   backNoted = true;
   $("back-note").hidden = false; $("back-note").textContent = data.back_note;
 }
-window.addEventListener("DOMContentLoaded", () => $("back-to-input").addEventListener("click", backToInput));
+function drawResultPlan() {
+  if (!view?.plan) return;
+  drawPlan(view.plan, {planXY: "result-plan-xy", planXZ: "result-plan-xz",
+    detail: $("result-plan-detail"), legend: $("result-plan-legend")});
+}
+window.addEventListener("DOMContentLoaded", () => {
+  $("back-to-input").addEventListener("click", backToInput);
+  // 「全部明細」預設收著時畫的平面圖量不到字框；展開時重畫一次讓標籤避讓與字級生效（4a agy 新-01）。
+  const more = $("result-more");
+  if (more && typeof MutationObserver !== "undefined") {
+    new MutationObserver(() => { if (!more.hidden) drawResultPlan(); })
+      .observe(more, {attributes: true, attributeFilter: ["hidden"]});
+  }
+});
 function showRejection(response, data) {
   if (data.server_notice) {
     $("server-notice").hidden = false;
@@ -387,8 +400,7 @@ async function load() {
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   if (data.scheme_id) document.body.dataset.scheme = data.scheme_id;  // 頂列 01–04 帶這一份，不退回上次打開的那一份（審查 #1735 第 7 條）
   view = data; $("content").hidden = false;
-  drawPlan(view.plan, {planXY: "result-plan-xy", planXZ: "result-plan-xz",
-    detail: $("result-plan-detail"), legend: $("result-plan-legend")});
+  drawResultPlan();
   drawCapabilities(view);
   // 標題直接說是哪一份（#1134）；方案與日期那一行照舊，計算時間收進技術細節。
   $("page-title").textContent = `計算結果：「${view.scheme_id}」`;

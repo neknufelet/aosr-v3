@@ -396,3 +396,30 @@ def test_zone_rows_say_measured_or_simulated_with_the_source_under_the_name(
         if shots := os.environ.get("AOSR_SHOTS"):
             page.screenshot(path=str(Path(shots) / "2-9-1-result-measured-tagged.png"), full_page=True)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_first_layer_shows_reason_when_zones_table_fails_on_first_load(
+        tmp_path: Path, browser: Browser, tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
+    """4a agy 新-02：分區附表第一次就讀不到（409 帶 server_notice）時，明細收著，第一層原牆那一格仍可見且顯示原因。"""
+    from playwright.sync_api import Route
+    from tests.engine.test_gui_browser import RUN_ID, _save, _serve
+
+    notice = "網頁伺服器的程式更新了，重新開一次網頁伺服器"
+    _save(tmp_path, shared_control_result(tmp_path_factory, worker_id, "wall-1"))
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            def fail_zones(route: Route) -> None:
+                route.fulfill(status=409, content_type="application/json",
+                              body=json.dumps({"server_notice": notice, "error": notice}, ensure_ascii=False))
+
+            page.route(f"**/api/results/{RUN_ID}/zones", fail_zones)
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-more")).to_be_hidden()
+            expect(page.locator("#baseline-box")).to_be_visible()
+            expect(page.locator("#baseline-say")).to_contain_text(notice)
+            assert errors == []
+        finally:
+            page.close()

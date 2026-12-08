@@ -417,3 +417,32 @@ def test_routes_waiting_on_the_job_lock_do_not_block_the_event_loop(
     # 在主迴圈上等的話整個網頁跟著停，所以要在執行緒裡等。
     entered, release = _slow_listing(monkeypatch)
     asyncio.run(_loop_stays_free(tmp_path, entered, release, "/api/results", (route,)))
+
+
+def test_result_api_returns_raw_reflection_level_db_matching_display_text(
+        tmp_path: Path, result: SchemeResult) -> None:
+    """4a 17：正式結果 API（/api/results/<id>）每條反射路徑都要帶未捨入的 level_db_raw，且跟顯示字一致。"""
+    from aosr.gui.result_view import _fixed
+    from aosr.scoring.contract import QualityCategory
+    from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+
+    payload = next(item.payload for item in result.candidate.evaluations
+                   if item.category is QualityCategory.REFLECTIONS_AND_ECHO)
+    assert isinstance(payload, ReflectionsAndEchoPayload)
+    stored = {(ch.speaker_id, ch.receiver_id): sorted(ch.reflections, key=lambda p: p.relative_direct_delay_s)
+              for ch in payload.channels if ch.is_primary}
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        reply = client.get(f"/api/results/{run_id}")
+        assert reply.status_code == 200, reply.text
+        body = reply.json()
+    checked = 0
+    for channel in body["reflections"]:
+        raw_paths = stored[(channel["speaker_id"], channel["receiver_id"])]
+        for view_path, raw in zip(channel["paths"], raw_paths, strict=True):
+            assert "level_db_raw" in view_path
+            assert view_path["level_db_raw"] == raw.broadband_level_db
+            if raw.broadband_level_db is not None:
+                assert view_path["level_text"] == _fixed(view_path["level_db_raw"], 1, "dB")
+                checked += 1
+    assert checked > 0

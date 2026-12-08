@@ -53,13 +53,23 @@ function wallLabels(svg, front, {x, y, width, height}, unit, names = null, sides
     svg.append(label);
   }
 }
+// 量 SVG 字框：隱藏中的 SVG 在 Chromium 回 0×0、在 Firefox 直接丟錯；量不到時回 null，跳過避讓（4a agy 新-01）。
+function textBox(node) {
+  try {
+    const box = node.getBBox();
+    return box.width > 0 || box.height > 0 ? box : null;
+  } catch {
+    return null;
+  }
+}
 // 字壓到別的字或別的點就往下挪一格（step，由呼叫端依畫框換算），最多試 24 次。
 function separateLabels(labels, text, circles, ownCircle, step, walls = []) {
   for (let tries = 0; tries < 24; tries++) {
-    const box = text.getBBox();
+    const box = textBox(text);
+    if (!box) break;
     const crossesLabel = labels.some((other) => {
-      const old = other.getBBox();
-      return box.x < old.x + old.width && old.x < box.x + box.width &&
+      const old = textBox(other);
+      return old && box.x < old.x + old.width && old.x < box.x + box.width &&
         box.y < old.y + old.height && old.y < box.y + box.height;
     });
     const crossesCircle = circles.some((circle) => {
@@ -71,8 +81,8 @@ function separateLabels(labels, text, circles, ownCircle, step, walls = []) {
         box.y < y + r && y - r < box.y + box.height;
     });
     const crossesWall = walls.some((wall) => {
-      const old = wall.getBBox();
-      return box.x < old.x + old.width && old.x < box.x + box.width &&
+      const old = textBox(wall);
+      return old && box.x < old.x + old.width && old.x < box.x + box.width &&
         box.y < old.y + old.height && old.y < box.y + box.height;
     });
     if (!crossesLabel && !crossesCircle && !crossesWall) break;
