@@ -930,3 +930,54 @@ def test_original_scheme_is_read_under_the_scheme_lock(tmp_path: Path, monkeypat
     monkeypatch.setattr(Path, "read_bytes", checked)
     assert scheme.scene.surface_zones_by_wall is not None
     assert jobs._read_original(NAME) == OriginalWalls(NAME, scheme.scene.room_m, scheme.scene.surface_zones_by_wall)
+
+
+def test_hidden_unpublished_search_folder_is_not_resumable(tmp_path: Path) -> None:
+    data_dir = _data(tmp_path)
+    jobs = _jobs(data_dir, FakeLauncher())
+    view = jobs.start(NAME, GradientRequest())
+    root = data_dir / 'gradient' / str(view['job_id']) / 'root'
+    temporary = root / '.abcd-xyz'
+    temporary.mkdir(parents=True)
+    (temporary / folder_files.PROJECT_FILE).write_text('{}', encoding='utf-8')
+    assert jobs.folder(jobs._job(str(view['job_id']))) is None
+
+
+def test_completed_endpoint_without_exit_receipt_does_not_offer_an_impossible_retry(tmp_path: Path) -> None:
+    from tests.engine.test_gradient_report_fallbacks import completed_folder
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    folder = _folder(data_dir, view)
+    completed_folder(folder)
+    _finish(data_dir, launcher, view, 0)
+    view = jobs.endpoint(str(view['job_id']))
+    launcher.active.clear()  # 所有檔案落地後服務消失，未留下離開碼。
+    job = jobs._job(str(view['job_id']))
+    assert jobs._step_state(job, len(job.steps) - 1) == ('vanished', None)
+    state = jobs._state(job, folder)
+    assert state == 'done' and not jobs._actions(job, state, folder)['endpoint']
+    (folder / folder_files.EXPORTED_SCHEME_FILE).write_text('{}', encoding='utf-8')
+    blocked = jobs._state(job, folder)
+    assert blocked != 'done' and not jobs._actions(job, blocked, folder)['endpoint']
+
+
+def test_completed_search_with_abnormal_exit_still_unlocks_endpoint(tmp_path: Path) -> None:
+    from tests.engine.test_gradient_report_fallbacks import completed_folder
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    folder = _folder(data_dir, view)
+    completed_folder(folder)
+    # 搜尋寫完結果、尚未做終點。
+    (folder / folder_files.ENDPOINT_FILE).unlink()
+    _finish(data_dir, launcher, view, 1)
+    job = jobs._job(str(view['job_id']))
+    state = jobs._state(job, folder)
+    assert state == 'searched' and jobs._actions(job, state, folder)['endpoint']
+    (folder / 'result.json').write_text('{}', encoding='utf-8')
+    assert jobs._state(job, folder) != 'searched'

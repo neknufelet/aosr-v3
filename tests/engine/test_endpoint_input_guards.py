@@ -210,3 +210,99 @@ def test_start_accepts_original_mounted_on_measured_wall(
     args = cli._parser().parse_args(_start_inputs(tmp_path, scheme))
     with pytest.raises(_ReachedOperators):
         cli._start(args)
+
+
+def _export_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scheme:
+    """只把求解與輸入核對換成記憶體替身，保留終點的兩檔寫入順序與摘要。"""
+    from types import SimpleNamespace
+    from tests.engine.test_gradient_report_fallbacks import completed_folder
+
+    record = completed_folder(tmp_path)
+    (tmp_path / endpoint_run.ENDPOINT_FILE).unlink()
+    (tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).unlink()
+    scheme = _small_scheme()
+    model = _model(scheme)
+    settings = load_material_gradient_settings(config_path('material_gradient.toml'))
+    project = run.read_project(tmp_path).model_copy(update={'capabilities_path': str(config_path('capabilities.toml'))})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    result = endpoint_run.read_result(tmp_path)
+    operators = SimpleNamespace(mesh_hash=project.mesh_hash, physics_identity=project.physics_identity)
+    scores = endpoint_six.SixScores(categories=(1.0,) * 6, objective_total=1.0, product_total=1.0,
+                                    low_frequency_objective=1.0, proxy_db=0.0)
+    comparison = endpoint_six.SixComparison(reduced=scores, full=scores, surrogate_difference=0.0,
+        numpy_categories=(1.0,) * 6, numpy_total=1.0, numpy_unavailable_reason=None, implementation_difference=0.0,
+        implementation_categories=(0.0,) * 6, crossover=endpoint_six.CrossoverNotes(
+            schroeder_frequency_hz=None, capped_by_upper_limit=False, reverberation_band_count=0))
+    six = endpoint_six.EndpointSix(search_range_hz=(20.0, 200.0), product_range_hz=(20.0, 20000.0),
+        endpoint=comparison, baseline=comparison, improvement=endpoint_six.SixImprovement(
+            reduced=scores, full=scores, numpy_categories=(0.0,) * 6, numpy_total=0.0))
+    for name, replacement in {
+        'check_inputs': lambda *a, **kw: (scheme, model, settings),
+        'export_operators': lambda *a, **kw: operators, 'check_operators_digest': lambda *a: None,
+        '_ordered_operators': lambda *a: operators, 'scene_wall_materials': lambda *a, **kw: {},
+        'scoring_context': lambda *a, **kw: SimpleNamespace(constants=None),
+        'designs_for': lambda *a, **kw: (), 'header_for': lambda *a, **kw: None,
+        'checked_result': lambda *a, **kw: result, 'final_designs': lambda *a, **kw: (),
+        '_endpoint_for': lambda *a, **kw: SimpleNamespace(full_pressure=None, reduced_pressure=None),
+        '_baseline_for': lambda *a, **kw: (np.array([]), record.baseline, None),
+        '_annotate_endpoint': lambda *a: (record.report, record.baseline),
+        '_improvement': lambda *a: record.improvement, 'exported_scene': lambda *a: scheme.scene,
+        'score_endpoint': lambda *a: six,
+    }.items():
+        monkeypatch.setattr(endpoint_run, name, replacement)
+    return scheme
+
+
+def test_export_left_by_interruption_cannot_overwrite_a_users_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _export_ready(tmp_path, monkeypatch)
+    from pydantic import BaseModel
+
+    original_write = run.write_json_atomic
+    def interrupt(path: Path, value: BaseModel) -> None:
+        if path.name == endpoint_run.ENDPOINT_FILE:
+            raise KeyboardInterrupt
+        original_write(path, value)
+    with monkeypatch.context() as patch:
+        patch.setattr(endpoint_run, 'write_json_atomic', interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            endpoint_run.run_endpoint(tmp_path)
+    exported = tmp_path / endpoint_run.EXPORTED_SCHEME_FILE
+    edited = b'{"user": "keep my edits"}\n'
+    exported.write_bytes(edited)
+    try:
+        endpoint_run.run_endpoint(tmp_path)
+    except ValueError:
+        pass
+    assert exported.read_bytes() == edited, '重試蓋掉使用者在中斷後改過的匯出方案'
+
+
+def test_export_digest_never_endorses_a_replacement_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    from pydantic import BaseModel
+
+    _export_ready(tmp_path, monkeypatch)
+    original_write = run.write_json_atomic
+    computed: list[bytes] = []
+    def replace_after_write(path: Path, value: BaseModel) -> None:
+        original_write(path, value)
+        if path.name == endpoint_run.EXPORTED_SCHEME_FILE:
+            computed.append(path.read_bytes())
+            path.write_bytes(b'{"swapped": "uncomputed scheme"}\n')
+    monkeypatch.setattr(endpoint_run, 'write_json_atomic', replace_after_write)
+    record = endpoint_run.run_endpoint(tmp_path)
+    assert record.exported_scheme_sha256 == hashlib.sha256(computed[0]).hexdigest()
+    assert record.exported_scheme_sha256 != run.file_sha256(tmp_path / endpoint_run.EXPORTED_SCHEME_FILE)
+
+
+def test_endpoint_export_uses_the_scoring_purpose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _export_ready(tmp_path, monkeypatch)
+    original = _small_scheme().model_copy(update={'purpose': 'home_theater'})
+    scored_purpose = 'dedicated_two_channel_listening_room'
+    model = _model(original)
+    settings = load_material_gradient_settings(config_path('material_gradient.toml'))
+    project = run.read_project(tmp_path).model_copy(update={'purpose': scored_purpose})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    monkeypatch.setattr(endpoint_run, 'check_inputs', lambda *a, **kw: (original, model, settings))
+    endpoint_run.run_endpoint(tmp_path)
+    exported = Scheme.model_validate_json((tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).read_bytes())
+    assert exported.purpose == scored_purpose

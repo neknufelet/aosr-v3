@@ -21,6 +21,7 @@ v5（#562 C）：接六類搜尋結果 v6／v7；三組數與原牆改善必填�
 from __future__ import annotations
 
 import json
+import hashlib
 import sys
 import time
 from dataclasses import replace
@@ -201,12 +202,13 @@ def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
         LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION))
 
 
-def exported_scheme(scheme: Scheme, scene: Scene, gradient_id: str) -> Scheme:
-    """原方案換場景與方案代號（原代號接 ``-gradient-`` 與梯度 id 前八位，免得跟原方案混淆），其餘欄位不動。"""
+def exported_scheme(scheme: Scheme, scene: Scene, gradient_id: str, *, purpose: str | None = None) -> Scheme:
+    """原方案換場景、方案代號與本次評分用途；沒另給用途時沿用原方案。"""
     content = validation_content(scheme)
     if not isinstance(content, dict):
         raise TypeError("方案內容必須是欄位字典")
-    return Scheme.model_validate({**content, "scene": scene, "scheme_id": f"{scheme.scheme_id}-gradient-{gradient_id[:8]}"})
+    return Scheme.model_validate({**content, "scene": scene, "scheme_id": f"{scheme.scheme_id}-gradient-{gradient_id[:8]}",
+                                  "purpose": scheme.purpose if purpose is None else purpose})
 
 
 def checked_result[K: BoundaryKey](folder: Path, given: GradientResult, header: MaterialGradientHeader,
@@ -358,16 +360,15 @@ def _timed(folder: Path, phase: EndpointPhaseName, compute: Callable[[], _T]) ->
     return value, _leave_phase(phase, start)
 
 
-def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> EndpointRecord:
-    """首次計算終點；低頻結果 v4/v5 也算六類、寫 endpoint v5。已有任何終點檔都拒絕覆寫。
-
-    每一區的可調範圍（#1199，``project.ranges``）：起跑設計與終點用的設計，那一面那一族有範圍就照範圍收窄（合法厚度只到切過的
-    那幾個、空腔界是範圍），θ 不在收窄後的盒界裡就不可行、拒收；重建帳本標頭時給展開到面片的那一份（同開跑）。"""
+def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
+        GradientProject, Scheme, ReducedModel, MaterialGradientSettings, str]:
+    """先核輸入；上次只留下匯出方案也拒收，避免重試蓋掉使用者在中斷後的修改。"""
     checked_device_workers(device, workers)
     if (folder / ENDPOINT_FILE).exists():
         raise ValueError("已有 endpoint.json；要重算先把舊檔移走")
+    if (folder / EXPORTED_SCHEME_FILE).exists():
+        raise ValueError("已有 scheme-endpoint.json；請先保留並檢查上次匯出，不覆寫")
     (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)  # 上一次終點留下的段落不准在這一跑開頭被網頁讀到
-    refinement_steps: list[int] = []
     project = read_project(folder)
     if (folder / RESULT_FILE).exists():
         read_result(folder)
@@ -376,6 +377,15 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
         raise ValueError(f"資料夾 {folder} 沒有 {RESULT_FILE}：先把搜尋跑完（start 或 resume）再跑 endpoint")
     result_sha256 = file_sha256(folder / RESULT_FILE)
     _require_low_frequency_axis(scheme)
+    return project, scheme, model, settings, result_sha256
+
+
+def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> EndpointRecord:
+    """首次計算終點；低頻結果 v4/v5 也算六類、寫 endpoint v5，既有終點或匯出方案不覆寫。
+
+    每區可調範圍同開跑：起跑與終點設計照 project.ranges 收窄，帳本標頭給展開到面片的範圍。"""
+    project, scheme, model, settings, result_sha256 = _endpoint_inputs(folder, workers, device)
+    refinement_steps: list[int] = []
     given = read_result(folder)
     current = given.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION)
     capabilities = load_capabilities(project.capabilities_path)
@@ -411,10 +421,14 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
         operators, kept, workers=workers, device=device, refinement_steps=refinement_steps))
     report, baseline = _annotate_endpoint(checked, baseline, pressures, model, scheme, objective)
     improvement = _improvement(baseline, report, base)
-    exported = exported_scheme(scheme, exported_scene(scheme.scene, designs, theta, settings), project.gradient_id)
+    exported = exported_scheme(scheme, exported_scene(scheme.scene, designs, theta, settings), project.gradient_id,
+                               purpose=project.purpose)
     original_designs = designs_for((None,) * len(initial), settings, kept=kept, table=table)
     six, six_seconds = _timed(folder, "six_category", lambda: score_endpoint(context, model, designs,
         np.asarray(report.exported_theta), checked.full_pressure, checked.reduced_pressure, original_designs, pressures, exported))
+    # 摘要只替本次算出的內容背書；寫出後檔案被換掉時，由讀取端核摘要判過期。
+    exported_bytes = (json.dumps(exported.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    exported_sha256 = hashlib.sha256(exported_bytes).hexdigest()
     write_json_atomic(folder / EXPORTED_SCHEME_FILE, exported)
     record = EndpointRecord(
         device=device, max_refinement_steps=max(refinement_steps) if device == "gpu" else None,
@@ -423,7 +437,7 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
         report=report, baseline=baseline, six_category=six,
         improvement=improvement,
         exported_scheme=EXPORTED_SCHEME_FILE,
-        exported_scheme_sha256=file_sha256(folder / EXPORTED_SCHEME_FILE),
+        exported_scheme_sha256=exported_sha256,
         seconds=EndpointSeconds(export_operators=export_seconds, endpoint=endpoint_seconds, baseline=baseline_seconds,
                                 six_category=six_seconds),
         finished_at=now_text(), engine_commit=project.engine_commit, fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths)

@@ -265,7 +265,9 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         return ["最後的可行點：還沒有（取規格還沒寫進帳本）"]
     book = "換樣板帳本" if isinstance(row, TemplateRow) else "帳本"
     lines = [f"最後的可行點（{book}第 {row.step} 列 {row.phase}）："]
-    for spec in surface_specs(layout, row.theta(), settings=settings):
+    if settings is None:
+        lines.extend(_unclassified_point(layout, row.theta(), kept, mounted))
+    for spec in (() if settings is None else surface_specs(layout, row.theta(), settings=settings)):
         if spec.preset_id is None:
             lines.append(f"  {spec.surface_id}：{face_text(kept, spec.surface_id, '不貼（保留原牆；方案沒有這一面）')}")
             continue
@@ -277,6 +279,21 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
                      f"{face_text(mounted, spec.surface_id, '')}")
     lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    return lines
+
+
+def _unclassified_point(layout: Layout, theta: Sequence[float], kept: Mapping[str, str], mounted: Mapping[str, str]) -> list[str]:
+    """家族設定失聯時保留原變數和值；光憑第二格的位置無法判定它是空腔或板厚。"""
+    lines = ["  搜尋設定讀不到：以下照帳本原變數列值，不判棉板、空腔或板厚"]
+    for face, preset in layout.surfaces:
+        if preset is None:
+            lines.append(f"  {face}：{face_text(kept, face, '不貼（保留原牆）')}")
+        elif is_fixed_target(preset):
+            lines.append(f"  {face}：整塊換成固定材料 {fixed_target_id(preset)}（沒有變數）")
+        else:
+            values = "、".join(f"{name.split('.', 1)[1]} {value * _MM:.3f} mm"
+                              for name, value in zip(layout.variable_names, theta, strict=True) if name.startswith(face + "."))
+            lines.append(f"  {face}：{preset}，{values}{face_text(mounted, face, '')}")
     return lines
 
 
@@ -339,11 +356,17 @@ def _template_lines(folder: Path) -> tuple[list[str], TemplateRow | None]:
     return lines, (decisions[-1] if decisions else None)
 
 
-def _status_line(folder: Path) -> str:
+def _read_status(folder: Path) -> GradientStatus | str:
     try:
         status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_bytes())
     except (OSError, ValidationError) as error:
         return f"狀態：讀不到狀態檔（{type(error).__name__}）"
+    return status
+
+
+def _status_line(status: GradientStatus | str) -> str:
+    if isinstance(status, str):
+        return status
     note = f"；{status.message}" if status.message else ""
     return (f"狀態：{status.state}（子行程 {status.pid}，這次開始 {status.started_at}、最後寫 {status.updated_at}；"
             f"換樣板求值 {status.template_evaluations} 次、做完 {status.template_rounds_done} 輪{note}）")
@@ -468,6 +491,12 @@ def stale_reasons(folder: Path, project: GradientProject, record: EndpointRecord
     只讀檔、量摘要，不求值。
     """
     reasons = []
+    exported = folder / record.exported_scheme
+    try:
+        if file_sha256(exported) != record.exported_scheme_sha256:
+            reasons.append("匯出方案檔跟終點綁的不同")
+    except OSError:
+        reasons.append("匯出方案檔讀不到")
     if record.gradient_id != project.gradient_id:
         reasons.append("endpoint.json 的 gradient_id 不是這次搜尋的")
     ledger, result = folder / LEDGER_FILE, folder / RESULT_FILE
@@ -603,7 +632,8 @@ def _unfit_words(settings: MaterialGradientSettings, cap: float) -> str:
 def render_report(folder: Path) -> str:
     """整份報告文字；最後是終點一節（或過期、或「未做」那一行）。"""
     project = read_project(folder)
-    lines = [f"梯度搜尋 {project.gradient_id}（用途 {project.purpose}，開始 {project.started_at}）", _status_line(folder),
+    status = _read_status(folder)
+    lines = [f"梯度搜尋 {project.gradient_id}（用途 {project.purpose}，開始 {project.started_at}）", _status_line(status),
              mount_line(project)]
     if project.fixed_surfaces:
         lines.append("固定面：" + "、".join(f"{face}=" + ("方案自己的材料" if material == SCHEME_MATERIAL else material)
@@ -634,8 +664,7 @@ def render_report(folder: Path) -> str:
     lines += _pre_loop_lines(rows)
     lines += _round_lines(rows)
     lines.append(f"累計求值次數（帳本記的、不含前段）：{evaluations}；做完 {rounds} 輪")
-    if (folder / STATUS_FILE).exists():
-        status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_bytes())
+    if isinstance(status, GradientStatus):
         if status.state == "stopped" and status.stop_reason is not None and (
                 reason is None or "不可估" in status.stop_reason):
             reason = status.stop_reason

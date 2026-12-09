@@ -127,12 +127,49 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_stopped": "終點已停止，可以重跑終點",
     "endpoint_interrupted": "終點的服務不見了、沒留下離開碼，可以重跑終點",
     "endpoint_failed": "終點失敗，可以重跑終點",
+    "endpoint_blocked": "已有終點或匯出檔但核對不過；請先保留原檔並檢查，不能直接重跑覆寫",
     "done": "做完了：終點算好、方案已匯出",
 }
 # 替身核不過的一種（#1082 段 2-3c）：這一場的家族有替身建模時沒訓練過的；狀態照舊是 surrogate_refused（畫面有重建的路），字換這一句。
 NOT_TRAINED_STATE_TEXT: Final = f"{NOT_TRAINED_TEXT}（搜尋要用的材料有替身建模時沒訓練過的；重建時會一起訓練）"
 ENDPOINT_BASELINE_TEXT: Final = ("終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；"
                                  "改善多少以結果頁算的為準")
+
+
+def _completed_files(folder: Path | None, *, endpoint: bool) -> bool:
+    """離開碼沒留下時核落地成果：兩本帳要收尾、結果與終點綁的檔案摘要要相同。不載入計算模組。"""
+    if folder is None:
+        return False
+    try:
+        # JSON 是檔案邊界；先核物件形狀，再讀完成與摘要欄，不把「檔案在」當成做完。
+        project = json.loads((folder / PROJECT_FILE).read_bytes())
+        result_bytes = (folder / "result.json").read_bytes()
+        result = json.loads(result_bytes)
+        if not isinstance(project, dict) or not isinstance(result, dict):
+            return False
+        identity = project["gradient_id"]
+        if result["gradient_id"] != identity:
+            return False
+        for name, field in (("ledger.jsonl", "ledger_sha256"), ("templates.jsonl", "template_ledger_sha256")):
+            content = (folder / name).read_bytes()
+            last = json.loads(content.splitlines()[-1])
+            if (hashlib.sha256(content).hexdigest() != result[field] or not isinstance(last, dict)
+                    or last.get("stop_reason") is None or last.get("decision") is None):
+                return False
+        if not endpoint:
+            return True
+        record = json.loads((folder / ENDPOINT_FILE).read_bytes())
+        if not isinstance(record, dict):
+            return False
+        if any(not isinstance(record.get(name), dict) for name in ("report", "baseline", "improvement", "seconds")):
+            return False
+        return bool(record["gradient_id"] == identity and record["result_sha256"] == hashlib.sha256(result_bytes).hexdigest()
+                and record["result_ledger_sha256"] == result["ledger_sha256"]
+                and record["result_template_ledger_sha256"] == result["template_ledger_sha256"]
+                and record["exported_scheme"] == EXPORTED_SCHEME_FILE
+                and record["exported_scheme_sha256"] == hashlib.sha256((folder / EXPORTED_SCHEME_FILE).read_bytes()).hexdigest())
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return False
 
 
 def endpoint_phase_text(folder: Path | None) -> str | None:
@@ -440,7 +477,7 @@ class GradientJobs:
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""
         root = self._dir(job.job_id) / "root"
-        found = sorted(path for path in root.iterdir() if (path / PROJECT_FILE).is_file()) if root.is_dir() else []
+        found = sorted(path for path in root.iterdir() if not path.name.startswith(".") and (path / PROJECT_FILE).is_file()) if root.is_dir() else []
         if len(found) > 1:
             raise RuntimeError(f"{root} 底下有 {len(found)} 個搜尋資料夾，一跑只該有一個")
         return found[0] if found else None
@@ -467,13 +504,15 @@ class GradientJobs:
             if step.stop_requested:
                 return "endpoint_stopping" if endpoint else "stopping"
             return "endpoint_running" if endpoint else ("searching" if folder is not None else "checking")
+        code = None if record is None else record.exit_code
+        if code == 0 or _completed_files(folder, endpoint=endpoint):
+            return "done" if endpoint else "searched"
+        if endpoint and folder is not None and any((folder / name).exists() for name in (ENDPOINT_FILE, EXPORTED_SCHEME_FILE)):
+            return "endpoint_blocked"
         if status == "vanished":
             if step.stop_requested:
                 return "endpoint_stopped" if endpoint else "stopped"
             return "endpoint_interrupted" if endpoint else "interrupted"
-        code = None if record is None else record.exit_code
-        if code == 0:
-            return "done" if endpoint else "searched"
         if code == EXIT_STOPPED:
             return "endpoint_stopped" if endpoint else "stopped"
         if endpoint:

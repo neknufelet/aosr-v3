@@ -511,6 +511,7 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
     dtype = values.dtype.type
     low = np.asarray(lower, dtype=values.dtype)
     high = np.asarray(upper, dtype=values.dtype)
+    values = np.where(np.isposinf(values), high, np.where(np.isneginf(values), low, values))
     result = np.clip(values, low, high)
     for limit in limits:
         if limit.extra_indices:

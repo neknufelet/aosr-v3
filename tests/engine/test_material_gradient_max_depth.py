@@ -460,3 +460,15 @@ def test_settings_file_loads_and_guards(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         MaterialGradientSettings.model_validate({**settings.model_dump(), "family": [
             settings.family[0].model_dump(), {**settings.family[1].model_dump(), "presets": list(settings.family[0].presets)}]})
+
+
+@pytest.mark.parametrize('with_extra', (False, True))
+def test_infinite_trial_depths_project_to_a_finite_feasible_point(with_extra: bool) -> None:
+    values = np.array([np.inf, np.inf, 0.002] if with_extra else [np.inf, np.inf])
+    low = np.array([0.025, 0.0, 0.001] if with_extra else [0.025, 0.0])
+    high = np.array([0.10, 0.20, 0.003] if with_extra else [0.10, 0.20])
+    limit = search.DepthLimit(0, 1, 0.15, (2,) if with_extra else ())
+    projected = search.project_to_limits(values, low, high, (limit,))
+    assert np.isfinite(projected).all(), projected
+    assert np.all(projected >= low) and np.all(projected <= high)
+    assert search.limit_total(projected, limit) <= 0.15
