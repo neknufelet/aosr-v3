@@ -91,7 +91,12 @@ def test_clean_process_success_has_empty_output(tmp_path: Path) -> None:
     try:
         stdout, stderr = process.communicate(timeout=20)
         assert process.returncode == 0, stderr.decode()
-        assert stdout == b"" and stderr == b""
+        # 成功時只准有開候選那一層報的兩段反射排版（#1753：搜尋每開一批候選照規定表核對一次），別的一個字都不准有。
+        assert stdout == b""
+        lines = stderr.decode().splitlines()
+        assert lines and len(lines) % 2 == 0
+        assert all(pair == ["ism_search", "art_search"]
+                   for pair in ([line.split(" ", 1)[0] for line in lines[i:i + 2]] for i in range(0, len(lines), 2)))
         assert SearchStatus.model_validate_json(opened(tmp_path).status_path.read_bytes()).state == "budget_exhausted"
     finally:
         cleanup(process, tmp_path)

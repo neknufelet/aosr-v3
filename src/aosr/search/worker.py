@@ -246,17 +246,15 @@ class SubprocessCompute:
         return child_process_env(threads=_WORKER_THREADS, fem=self._child_fem(),
                                  jax_cache_dir=inherited_jax_cache_dir())
 
-    def _spawn(self, command: Sequence[str], stderr_path: Path, *,
-               env: dict[str, str] | None = None) -> subprocess.Popen[bytes]:
-        if env is None:
-            env = self._child_env()
+    def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
+        env = self._child_env()
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
                                     pass_fds=() if self.lock_fd is None else (self.lock_fd,),
                                     cwd=Path(__file__).resolve().parents[3])
 
-    def _start(self, job: CandidateJob, parts: Sequence[Path] = (), *, env: dict[str, str] | None = None) -> _Active:
+    def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
         # 子行程的工作目錄是 repo 根，相對路徑在那裡會指到別處，一律先轉成絕對路徑。
         result_path = job.result_path.resolve()
         scheme_path = SearchStore.scheme_path_for(result_path)
@@ -271,7 +269,7 @@ class SubprocessCompute:
             command.extend(("--placement-shift", job.shift_name))
         if parts:
             command.extend(("--fem-parts", *(str(path) for path in parts)))
-        process = self._spawn(command, stderr_path, env=env)
+        process = self._spawn(command, stderr_path)
         return _Active(job, process, stderr_path)
 
     def _slices(self, jobs: Sequence[CandidateJob], max_workers: int) -> tuple[Path, ...]:
@@ -416,8 +414,8 @@ class SubprocessCompute:
         if not jobs:
             return
         limit = min(max_workers, len(jobs))
-        env = self._child_env()
-        for line in checked_reflections("search", env=env, processes=limit, max_workers=max_workers):
+        # 核的是交給子行程的那份環境：_spawn 每次用同一支 _child_env 現算，建構後不會變。
+        for line in checked_reflections("search", env=self._child_env(), processes=limit, max_workers=max_workers):
             sys.stderr.write(f"{line}\n")
         parts_by_job = self._parts_by_job(jobs, max_workers)
         pending = iter(zip(jobs, parts_by_job, strict=True))
@@ -433,7 +431,7 @@ class SubprocessCompute:
                         exhausted = True
                     else:
                         job, parts = task
-                        item = self._start(job, parts, env=env)
+                        item = self._start(job, parts)
                         active.append(item)
                         _watch(item, completed, order)
                 if not active:
