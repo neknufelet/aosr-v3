@@ -9,12 +9,18 @@ from __future__ import annotations
 
 import json
 import re
+import time
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, Page, Route, expect
+import pytest
+from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine.test_gui_browser import _open, browser as browser
+from tests.engine.test_gui_browser import Watched, _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _data, _serve, _tick
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
 
@@ -22,7 +28,97 @@ PATH_LIKE = re.compile(r"/tmp/|/home/|/data/|surrogates/slots|surrogate\.npz|替
 PREPARE_HINT = "這份切法第一次挑，會先自己準備（要多花一些時間），之後就直接開始。"
 
 
-def _mock_plan(page: Page, *, found: bool) -> None:
+PLAN = f"**/api/gradient/schemes/{NAME}/plan"
+
+
+_Held = Route | tuple[Route, dict[str, object]]
+
+
+class _Routes:
+    """追蹤這一題的攔截，讓 _open 維持 Chromium 攔截用的路由繼續掛著。"""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.registered: list[tuple[str, Callable[[Route], None]]] = []
+        self.running = 0
+        self.closing = False
+
+    def add(self, pattern: str, handler: Callable[[Route], None], *, times: int | None = None) -> None:
+        def counted(route: Route) -> None:
+            if self.closing:
+                route.fallback()
+                return
+            self.running += 1
+            try:
+                handler(route)
+            finally:
+                self.running -= 1
+
+        self.page.route(pattern, counted, times=times)
+        self.registered.append((pattern, counted))
+
+    def release_and_wait(self, held: Sequence[_Held]) -> list[Exception]:
+        self.closing = True
+        errors: list[Exception] = []
+        released = 0
+        deadline = time.monotonic() + 10.0
+        # 進行中的處理器也可能在等待期間把請求加入 held。
+        while released < len(held) or self.running:
+            for entry in held[released:]:
+                route = entry[0] if isinstance(entry, tuple) else entry
+                released += 1
+                try:
+                    route.continue_()
+                except Exception as error:
+                    if not (isinstance(error, Error) and "already handled" in str(error)):
+                        errors.append(error)
+            if self.running:
+                try:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"解除攔截前仍有 {self.running} 個處理器在執行")
+                    self.page.wait_for_timeout(20)
+                except Exception as error:
+                    errors.append(error)
+                    break
+        return errors
+
+
+@contextmanager
+def _closing(watched: Watched, *, held: Sequence[_Held] = (),
+             ignore_console: str | None = None) -> Iterator[_Routes]:
+    """放行扣住的請求，等處理器完成，再解除這一題的攔截並檢查頁面。"""
+    page = watched.page
+    routes = _Routes(page)
+    body_error: BaseException | None = None
+    try:
+        yield routes
+    except BaseException as error:
+        body_error = error
+        raise
+    finally:
+        errors: list[BaseException] = []
+        try:
+            errors.extend(routes.release_and_wait(held))
+        except Exception as error:
+            errors.append(error)
+        for pattern, handler in routes.registered:
+            try:
+                page.unroute(pattern, handler)
+            except Exception as error:
+                errors.append(error)
+        console = watched.console_errors if ignore_console is None else [
+            error for error in watched.console_errors if ignore_console not in error]
+        try:
+            _clean(page, watched.page_errors + console)
+        except Exception as error:
+            errors.append(error)
+        if errors:
+            if body_error is not None:
+                errors.insert(0, body_error)
+            raise BaseExceptionGroup("瀏覽器考卷收尾失敗", errors) from None
+
+
+def _mock_plan(routes: _Routes, *, found: bool) -> None:
     def handle(route: Route) -> None:
         real = route.fetch()
         body = real.json()
@@ -34,15 +130,16 @@ def _mock_plan(page: Page, *, found: bool) -> None:
         }
         route.fulfill(status=200, json=body)
 
-    page.route(f"**/api/gradient/schemes/{NAME}/plan", handle)
+    routes.add(PLAN, handle)
 
 
 def test_no_surrogate_left_column_clean_start_enabled_and_hint_shown(browser: Browser, tmp_path: Path) -> None:
     """① 沒有替身時按鈕可按、小字在、頁面沒有任何路徑字、沒有「原本的房間」與替身大表。"""
     data_dir = _data(tmp_path, surrogate=False)
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched) as routes:
         page = watched.page
-        _mock_plan(page, found=False)
+        _mock_plan(routes, found=False)
         page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_visible()
         expect(page.locator("#start")).to_be_enabled()
@@ -57,8 +154,6 @@ def test_no_surrogate_left_column_clean_start_enabled_and_hint_shown(browser: Br
         body_text = page.locator("body").inner_text()
         assert "原本的房間" not in body_text
         assert not PATH_LIKE.search(body_text), body_text
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Browser, tmp_path: Path) -> None:
@@ -85,15 +180,16 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
         state["busy"] = build["unit"]
         route.fulfill(status=200, json={"preparing": True, "scheme_id": NAME, "prepare": prep, "build": build})
 
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched) as routes:
         page = watched.page
-        _mock_plan(page, found=False)
-        page.route(f"**/api/gradient/schemes/{NAME}/start*", on_start)
-        page.route("**/api/gradient/jobs", lambda route: route.fulfill(
+        _mock_plan(routes, found=False)
+        routes.add(f"**/api/gradient/schemes/{NAME}/start*", on_start)
+        routes.add("**/api/gradient/jobs", lambda route: route.fulfill(
             status=200, json={"jobs": [], "busy": state["busy"], "busy_problem": None, "prepare": state["prepare"]}))
-        page.route("**/api/gradient/surrogates", lambda route: route.fulfill(
+        routes.add("**/api/gradient/surrogates", lambda route: route.fulfill(
             status=200, json={"builds": state["builds"]}))
-        page.route("**/api/gradient/prepare", lambda route: route.fulfill(
+        routes.add("**/api/gradient/prepare", lambda route: route.fulfill(
             status=200, json={"prepare": state["prepare"], "busy": state["busy"]}))
         page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_enabled()
@@ -106,8 +202,6 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
         top = page.locator("#top-running")
         expect(top).to_have_text(f"正在算 {NAME} · 挑材料中（先準備）　回去看 ▸")
         expect(top).to_have_attribute("href", f"/gradient?scheme={NAME}")
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(browser: Browser, tmp_path: Path) -> None:
@@ -133,12 +227,13 @@ def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(brow
         }
         held_plans.append((route, body))
 
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched, held=held_plans) as routes:
         page = watched.page
-        page.route(f"**/api/gradient/schemes/{NAME}/plan", hold_plan)
-        page.route("**/api/gradient/jobs", lambda route: route.fulfill(
+        routes.add(PLAN, hold_plan)
+        routes.add("**/api/gradient/jobs", lambda route: route.fulfill(
             status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": failed}))
-        page.route("**/api/gradient/prepare", lambda route: route.fulfill(
+        routes.add("**/api/gradient/prepare", lambda route: route.fulfill(
             status=200, json={"prepare": failed, "busy": None}))
         page.reload()
         # 扣住預覽回覆，先確認失敗那一句已經畫進 start-message（start-block 尚 hidden，先看 text_content）
@@ -165,8 +260,6 @@ def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(brow
         for extra_route, extra_body in held_plans:
             extra_route.fulfill(status=200, json=extra_body)
         held_plans.clear()
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_stale_prepare_message_survives_late_preview_reply(browser: Browser, tmp_path: Path) -> None:
@@ -184,10 +277,11 @@ def test_stale_prepare_message_survives_late_preview_reply(browser: Browser, tmp
         real = route.fetch()
         held_plans.append((route, real.json()))
 
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched, held=held_plans) as routes:
         page = watched.page
-        page.route(f"**/api/gradient/schemes/{NAME}/plan", hold_plan)
-        page.route("**/api/gradient/jobs", lambda route: route.fulfill(
+        routes.add(PLAN, hold_plan)
+        routes.add("**/api/gradient/jobs", lambda route: route.fulfill(
             status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": stale}))
         page.reload()
         for _ in range(200):
@@ -203,18 +297,17 @@ def test_stale_prepare_message_survives_late_preview_reply(browser: Browser, tmp
         for extra_route, extra_body in held_plans:
             extra_route.fulfill(status=200, json=extra_body)
         held_plans.clear()
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_typed_budget_sent_even_when_surrogate_defaults_arrive_late(browser: Browser, tmp_path: Path) -> None:
     """審查 A7：建模預設晚到時，使用者已填的完整解預算與停止殘差按開始會照送、不會被丟掉。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, "about:blank", fake_clock=True) as watched:
+    held: list[Route] = []
+    with _serve(data_dir, launcher) as url, _open(browser, "about:blank", fake_clock=True) as watched, \
+            _closing(watched, held=held) as routes:
         page = watched.page
-        held: list[Route] = []
-        page.route(f"**/api/gradient/schemes/{NAME}/surrogate/plan", lambda route: held.append(route), times=1)
+        routes.add(f"**/api/gradient/schemes/{NAME}/surrogate/plan", lambda route: held.append(route), times=1)
         page.goto(f"{url}/gradient?scheme={NAME}")
         expect(page.locator("#start")).to_be_enabled()
         for _ in range(200):
@@ -235,8 +328,7 @@ def test_typed_budget_sent_even_when_surrogate_defaults_arrive_late(browser: Bro
         argv = launcher.launched[-1][1]
         assert argv[argv.index("--max-full-solves") + 1] == "1500"
         assert argv[argv.index("--stop-residual") + 1] == "0.002"
-        held[0].continue_()
-        _clean(page, watched.page_errors + watched.console_errors)
+        held.pop(0).continue_()
 
 
 def test_gate_refusal_on_same_page_immediately_shows_rebuild_note(browser: Browser, tmp_path: Path) -> None:
@@ -269,11 +361,12 @@ def test_external_busy_unit_shows_plain_chinese_without_service_code(browser: Br
     """修補 C：別處計算忙碌時左欄用白話（別處正在建替身／別處正在挑材料／別處的計算正在跑），不出現英文服務代號與 title。"""
     data_dir = _data(tmp_path, surrogate=True)
     busy_state: dict[str, str | None] = {"busy": f"aosr-gradient-surrogate-{'a' * 32}"}
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched) as routes:
         page = watched.page
-        page.route("**/api/gradient/jobs", lambda route: route.fulfill(
+        routes.add("**/api/gradient/jobs", lambda route: route.fulfill(
             status=200, json={"jobs": [], "busy": busy_state["busy"], "busy_problem": None, "prepare": None}))
-        page.route("**/api/gradient/surrogates", lambda route: route.fulfill(status=200, json={"builds": []}))
+        routes.add("**/api/gradient/surrogates", lambda route: route.fulfill(status=200, json={"builds": []}))
         cases = [
             (f"aosr-gradient-surrogate-{'a' * 32}", "別處正在建替身"),
             (f"aosr-gradient-{'b' * 32}-0", "別處正在挑材料"),
@@ -289,23 +382,21 @@ def test_external_busy_unit_shows_plain_chinese_without_service_code(browser: Br
             assert raw_unit not in line.inner_text()
             assert line.get_attribute("title") is None
             assert line.locator("[title]").count() == 0
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_existing_surrogate_hides_prepare_hint(browser: Browser, tmp_path: Path) -> None:
     """④ 有替身時小字不出現，「開始挑材料」可按。"""
     data_dir = _data(tmp_path, surrogate=True)
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched) as routes:
         page = watched.page
-        _mock_plan(page, found=True)
+        _mock_plan(routes, found=True)
         with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/plan"):
             page.reload(wait_until="networkidle")
         expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#prepare-hint")).to_have_count(1)
         expect(page.locator("#prepare-hint")).to_be_hidden()
         assert urlsplit(page.url).path == "/gradient"
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser, tmp_path: Path) -> None:
@@ -315,7 +406,8 @@ def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser,
 
     data_dir = _data(tmp_path, surrogate=True)
     launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched, \
+            _closing(watched, ignore_console="status of 503") as routes:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#rebuild-note")).to_be_hidden()
@@ -337,7 +429,7 @@ def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser,
             else:
                 route.continue_()
 
-        page.route(f"**/api/gradient/schemes/{NAME}/plan", flaky_plan)
+        routes.add(PLAN, flaky_plan)
         (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
         _finish(data_dir, launcher, job_view, 1)
 
@@ -352,5 +444,81 @@ def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser,
         expect(page.locator("#rebuild-note")).to_be_visible()
         expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
         assert plan_hits >= 2
-        page.unroute(f"**/api/gradient/schemes/{NAME}/plan")
-        _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 503" not in error])
+
+
+def test_cleanup_attempts_all_steps_even_when_releasing_a_route_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L6：放行失敗後，仍要放行其餘請求、解除攔截並檢查頁面。"""
+    calls: list[str] = []
+    page = Mock(spec=Page)
+    def unroute(pattern: str, _handler: Callable[[Route], None]) -> None:
+        calls.append(f"解除 {pattern}")
+        if pattern == PLAN:
+            raise Error("解除故意失敗")
+
+    page.unroute.side_effect = unroute
+    already_handled = Mock(spec=Route)
+    already_handled.continue_.side_effect = Error("Route is already handled!")
+    broken = Mock(spec=Route)
+    broken.continue_.side_effect = Error("放行故意失敗")
+    later = Mock(spec=Route)
+    later.continue_.side_effect = lambda: calls.append("放行下一筆")
+    monkeypatch.setattr(f"{__name__}._clean", lambda *_args: calls.append("檢查頁面"))
+
+    with pytest.raises(ExceptionGroup) as caught:
+        with _closing(Watched(page), held=[already_handled, broken, later]) as routes:
+            routes.add(PLAN, lambda route: route.continue_())
+            routes.add("**/api/gradient/jobs", lambda route: route.continue_())
+            raise AssertionError("考卷故意失敗")
+
+    assert calls == ["放行下一筆", f"解除 {PLAN}", "解除 **/api/gradient/jobs", "檢查頁面"]
+    assert [str(error) for error in caught.value.exceptions] == ["考卷故意失敗", "放行故意失敗", "解除故意失敗"]
+
+
+def test_cleanup_still_runs_when_an_assertion_fails_before_it(
+        browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L6：放行扣住的請求後，等另一條攔截的處理器回覆，再解除兩條攔截。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    held: list[Route] = []
+    held_url = "/api/gradient/jobs?cleanup=held"
+    blocked_url = "/api/gradient/surrogates?cleanup=blocked"
+    events: list[str] = []
+
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        unroute = page.unroute
+
+        def record_unroute(pattern: str, handler: Callable[[Route], None] | None = None) -> None:
+            events.append("解除攔截")
+            unroute(pattern, handler)
+
+        def block_until_held_request_gets_its_response(route: Route) -> None:
+            events.append("處理器開始")
+            page.wait_for_function("window.cleanupHeldStatus === 200")
+            route.fulfill(status=200, body="攔截回覆")
+            events.append("處理器結束")
+
+        monkeypatch.setattr(page, "unroute", record_unroute)
+        with pytest.raises(AssertionError, match="考卷故意失敗"):
+            with _closing(watched, held=held) as routes:
+                routes.add(f"**{held_url}", held.append)
+                routes.add(f"**{blocked_url}", block_until_held_request_gets_its_response)
+                page.evaluate("""([held, blocked]) => {
+                    fetch(held).then(response => { window.cleanupHeldStatus = response.status; });
+                    window.cleanupBlockedBody = fetch(blocked).then(response => response.text());
+                }""", [held_url, blocked_url])
+                for _ in range(200):
+                    if held and events:
+                        break
+                    page.wait_for_timeout(25)
+                assert held and events == ["處理器開始"]
+                assert False, "考卷故意失敗"
+
+        assert events == ["處理器開始", "處理器結束", "解除攔截", "解除攔截"]
+        assert page.evaluate("window.cleanupHeldStatus") == 200
+        assert page.evaluate("window.cleanupBlockedBody") == "攔截回覆"
+        held_count = len(held)
+        assert page.evaluate("""async urls => Promise.all(urls.map(async url => {
+            const response = await fetch(url);
+            return response.status;
+        }))""", [held_url, blocked_url]) == [200, 200]
+        assert len(held) == held_count and events.count("處理器開始") == 1
