@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISREG
 from typing import IO, Final, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -243,28 +244,23 @@ class GradientPrepare:
         except OSError:
             return False
 
-    def _read(self) -> PendingPrepare | None:
-        if not self.path.is_file():
-            return None
-        try:
-            return PendingPrepare.model_validate_json(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            _LOG.warning("無法讀取準備紀錄 %s，略過", self.path)
-            return None
-
-    def _read_for_recheck(self) -> PendingPrepare | None:
-        """再核時讀準備紀錄：檔案在、卻暫時讀不到（權限、剛好在換檔）時重試幾次，不因一次讀失敗就放棄自動接續（#1746 L1）。
-
-        「讀不到」與「檔案不在」要分開：檔案真的不在（被清掉）立刻回 None；檔案在卻讀不出來才重試，
-        重試完還是讀不到才回 None（那時才照舊放棄，不硬開）。
-        """
-        for attempt in range(RECHECK_READ_ATTEMPTS):
-            record = self._read()
-            if record is not None or not self.path.is_file():
-                return record
-            if attempt + 1 < RECHECK_READ_ATTEMPTS:
+    def _read(self, *, attempts: int = 1) -> PendingPrepare | None:
+        for attempt in range(attempts):
+            try:
+                if not S_ISREG(self.path.stat().st_mode):
+                    return None
+                return PendingPrepare.model_validate_json(self.path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+                return None
+            except (OSError, ValueError) as error:
+                _LOG.warning("無法讀取準備紀錄 %s：%s", self.path, error)
+            if attempt + 1 < attempts:
                 time.sleep(RECHECK_READ_DELAY_S)
         return None
+
+    def _read_for_recheck(self) -> PendingPrepare | None:
+        """再核時允許重試暫時讀不到的準備紀錄，檔案已被清除就立即放棄接續（#1746 L1）。"""
+        return self._read(attempts=RECHECK_READ_ATTEMPTS)
 
     def _write(self, record: PendingPrepare) -> None:
         write_text_atomic(self.path, record.model_dump_json())

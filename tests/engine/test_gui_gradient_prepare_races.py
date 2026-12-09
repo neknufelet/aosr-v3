@@ -3,6 +3,7 @@
 資料全由考卷自編，不讀真實房間資料。"""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import threading
@@ -10,12 +11,14 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO, cast
 
 import pytest
 
 from aosr.config.paths import config_path
 from aosr.gradient.surrogate_files import EXIT_INSTALLED
+from aosr.gui import gradient_prepare
 from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed, SystemdLauncher
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare, PendingPrepare
@@ -263,40 +266,64 @@ def test_build_launch_timeout_when_unit_actually_started_stays_running_and_stopp
         prep.close()
 
 
-def test_a_prepare_record_that_is_unreadable_once_does_not_abandon_the_auto_start(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1746 L1：再核時 prepare.json 暫時讀不到（只有那一次）時，自動接續不放棄、不標中斷；之後讀得到就照常開跑。"""
+@pytest.mark.parametrize("condition", ["transient-stat", "transient-read", "persistent-stat", "missing"])
+def test_prepare_record_at_recheck_only_retries_read_errors(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, condition: str) -> None:
+    """#1746 L1：再核遇到權限錯誤才重試，讀回原紀錄才可接續。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     prep = _prepare(data_dir, launcher, poll_interval=10.0)
     armed = threading.Event()
-    failed_once = threading.Event()
+    retries: list[float] = []
+    blocked = False
     real_fenced = prep._is_fenced_interrupted
-    real_read = prep._read
+    real_stat = Path.stat
+    real_read = Path.read_text
 
     def fenced(build_id: str, lock_handle: IO[str] | None = None) -> bool:
         answer = real_fenced(build_id, lock_handle)
-        if lock_handle is None:  # 不重拿準備鎖的那一次就是再核
+        if lock_handle is None and not armed.is_set():  # 不重拿準備鎖的那一次就是再核
+            if condition == "missing":
+                prep.path.unlink()
             armed.set()
         return answer
 
-    def flaky_read() -> PendingPrepare | None:
-        if armed.is_set() and not failed_once.is_set():
-            failed_once.set()  # 模擬這一次 prepare.json 讀不到（權限或剛好在換檔）
-            return None
-        return real_read()
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        nonlocal blocked
+        if path == prep.path and armed.is_set() and (
+            condition == "persistent-stat" or (condition == "transient-stat" and not blocked)
+        ):
+            blocked = True
+            raise PermissionError("所在資料夾暫時無權限")
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    def read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        nonlocal blocked
+        if path == prep.path and armed.is_set() and condition == "transient-read" and not blocked:
+            blocked = True
+            raise PermissionError("檔案暫時無權限")
+        return real_read(path, encoding=encoding, errors=errors)
 
     monkeypatch.setattr(prep, "_is_fenced_interrupted", fenced)
-    monkeypatch.setattr(prep, "_read", flaky_read)
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(gradient_prepare, "time", SimpleNamespace(time=time.time, sleep=retries.append))
     try:
         started = prep.start(NAME, GradientRequest())
         build_id = str(cast(Record, started["build"])["build_id"])
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
         prep.advance()
-        assert failed_once.is_set(), "再核沒有走到讀 prepare.json 這一步，這一題沒考到"
-        assert len(launcher.launched) == 2, f"自動接續被放棄了：{launcher.launched}"
-        assert cast(Record, prep.status()["prepare"])["state"] == "started"
+        assert armed.is_set(), "沒有走到再核"
+        assert blocked == (condition != "missing")
+        if condition.startswith("transient"):
+            assert retries == [gradient_prepare.RECHECK_READ_DELAY_S]
+            assert len(launcher.launched) == 2
+            assert cast(Record, prep.status()["prepare"])["state"] == "started"
+        else:
+            expected_retries = gradient_prepare.RECHECK_READ_ATTEMPTS - 1 if condition == "persistent-stat" else 0
+            assert retries == [gradient_prepare.RECHECK_READ_DELAY_S] * expected_retries
+            assert len(launcher.launched) == 1, "準備紀錄無法核對，不可開搜尋"
     finally:
         prep.close()
 
