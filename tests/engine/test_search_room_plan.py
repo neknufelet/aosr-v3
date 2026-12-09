@@ -677,6 +677,42 @@ def test_review1750_2_whole_mounted_side_matches_scored_corner_on_adoption() -> 
     assert adopted.scene.surface_zones_by_wall["y0"][0].material.kind == "mounted_on_wall"
 
 
+def test_review1750_2_scattering_whole_mounted_side_adopts_without_research(tmp_path: Path) -> None:
+    """#1750 審查第 2 條散射：貼層帶 S、原牆沒記散射，存檔／快照／採用都用原牆與預設散射。"""
+    import json
+
+    from aosr.gui.plan_corners import candidate_corner_surface, effective_corner_scattering, fill_corner_materials
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.scattering import MaterialScattering
+    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+
+    document = _review1750_scheme().model_dump(mode="json")
+    layer_scattering = {"value": 0.73, "source": "#1750 散射考卷自編貼層"}
+    left = document["scene"]["surface_zones_by_wall"]["y0"][0]
+    left.update(material=_review1750_mount(_review1750_table()), scattering=layer_scattering)
+    document["scene"].pop("scattering_by_wall", None)
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), zones={}, picked_corners=())
+    saved_path = tmp_path / "review1750-scattering.json"
+    saved_path.write_text(json.dumps(fill_corner_materials(document, settings=settings)), encoding="utf-8")
+    saved = Scheme.model_validate_json(saved_path.read_text(encoding="utf-8"))
+    candidate = stage_one_snapshot(saved, settings=settings)
+    adopted = adopt_room(saved, candidate, settings=settings)
+
+    surfaces = [candidate_corner_surface(item, "front_left", "y0") for item in (saved, candidate, adopted)]
+    assert all(surface is not None and surface[0].model_dump(mode="json") == _review1750_table()
+               for surface in surfaces)
+    assert surfaces[0] == surfaces[1] == surfaces[2]
+    for item in (saved, candidate, adopted):
+        scattering = effective_corner_scattering(item.scene, "front_left", "y0")
+        value = scattering.value if isinstance(scattering, MaterialScattering) else scattering
+        assert (MATERIAL_SCATTERING_DEFAULT_S if value is None else value) == MATERIAL_SCATTERING_DEFAULT_S
+    assert adopted.scene.surface_zones_by_wall is not None
+    retained = adopted.scene.surface_zones_by_wall["y0"][0]
+    assert retained.material.kind == "mounted_on_wall"
+    assert retained.scattering is not None and retained.scattering.model_dump(mode="json") == layer_scattering
+
+
 def test_review1750_3_picked_mounted_corner_survives_snapshot_and_adoption() -> None:
     """#1750 審查第 3 條：明確指定的貼層斜牆沒有改動，搜尋不拆層、採用不要求重搜。"""
     from aosr.gui.room_search import adopt_room, stage_one_snapshot
