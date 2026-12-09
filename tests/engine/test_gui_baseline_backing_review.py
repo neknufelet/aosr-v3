@@ -74,14 +74,20 @@ def test_a_pinned_slanted_wall_that_is_not_the_side_walls_material_is_left_alone
         assert plan.corner_materials["back_left"].material != ConstantImpedance(impedance_pa_s_m=OLD)
 
 
-def test_a_side_wall_whose_wall_before_the_swap_is_a_measured_table_is_refused_by_name() -> None:
-    """審查複查：換之前那一面是實測表（材料庫的上漆磚牆），斜牆不收；修前這一格直接丟驗證錯，結果頁回 500。"""
+def test_a_side_wall_whose_wall_before_the_swap_is_a_measured_table_restores_the_corner() -> None:
+    """原 #1445 斜牆不收實測表時此處會丟 BaselineRefused；#1446 第 1 條已解鎖斜牆使用實測表，
+    換之前那一面是材料庫上漆磚牆（MeasuredImpedance）時，基準應跟著側牆一起還原斜牆與側牆為該實測表。"""
     brick = next(entry for entry in LIBRARY if isinstance(entry, FixedEntry) and entry.id == "brick_painted")
+    expected = brick.surface_material()
     item = ZoneDesign.model_validate({"mode": "search", "backing_entry": "brick_painted",
-                                      "backing_wall": brick.surface_material().model_dump(mode="json")})
+                                      "backing_wall": expected.model_dump(mode="json")})
     settings = DesignSettings(scheme_id="design", zones={"y0": {"whole_wall": item}})
-    with pytest.raises(BaselineRefused, match="原方案"):
-        derive_baseline(_side_swapped(), settings=settings)
+    baseline = derive_baseline(_side_swapped(), settings=settings)
+    plan = baseline.scheme.scene.plan
+    assert plan is not None and plan.corner_materials is not None
+    assert plan.corner_materials["back_left"].material == expected
+    side = next(row for row in baseline.zones if row.wall == "y0")
+    assert side.baseline == expected and baseline.corner_changed
     assert replaced_unseen(_side_swapped(), settings, LIBRARY) == ()  # 第三階段頁那一句不跟著壞
 
 

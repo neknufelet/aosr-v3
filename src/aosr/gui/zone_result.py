@@ -231,7 +231,8 @@ def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequ
     """有切到的每一面斜牆實際用的材質：自己給了就是它；沒給的跟它那一側的側牆（整面一區）同一種材料與那一區帶的散射。
 
     原方案常常沒給（斜牆跟側牆走），設計的側牆一分區網頁就把斜牆寫死；基準要補成原方案側牆那一種，不然分了區的側牆旁
-    斜牆沒材質、基準鋪不上去，比「動過沒」也會把寫死成同一種的斜牆當成動過（審查）。側牆分了區、或是實測表（斜牆不收）就不補。"""
+    斜牆沒材質、基準鋪不上去，比「動過沒」也會把寫死成同一種的斜牆當成動過（審查）。側牆分了區就不補；整面一區的實測表也照補
+    （#1446 第 1 條）。"""
     found: dict[CornerName, PlanCornerMaterial] = dict(given or {})
     frame = plan.frame(room)
     cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
@@ -255,7 +256,8 @@ def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
     """寫死的斜牆就是它那一側側牆（整面一區）換過的背牆時，換回設計設定記的換之前那一面（審查：第三階段把斜牆寫死成
     當下側牆的材料，背牆換過就寫成新的那一面，基準跟著拿新的、算成沒動）。對不上就 None，照舊拆。"""
     plan = design.scene.plan
-    if settings is None or plan is None:
+    if (settings is None or plan is None
+            or (settings.picked_corners is not None and corner in settings.picked_corners)):
         return None
     side = plan.frame(design.scene.room_m).box_wall(corner)
     zones = tuple((design.scene.surface_zones_by_wall or {}).get(side, ()))
@@ -265,15 +267,14 @@ def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
         return None
     try:
         return PlanCornerMaterial(material=backing.backing_wall, scattering=backing.backing_scattering)
-    except ValidationError as error:  # 例如換之前那一面是實測表：斜牆不收，基準鋪不上去，講清楚、不讓結果頁壞掉
-        raise BaselineRefused(f"斜牆跟著它那一側的側牆換回背後換之前那一面，可是那一面斜牆不收（{error.errors()[0]['msg']}）；"
+    except ValidationError as error:  # 換之前那一面當不了斜牆材料：基準鋪不上去，講清楚、不讓結果頁壞掉
+        raise BaselineRefused(f"斜牆跟著它那一側的側牆換回背後換之前那一面，可是那一面當不了斜牆材料（{error.errors()[0]['msg']}）；"
                               "要算這一份，請在設計設定指原方案") from error
 
 
 def _baseline_corners(design: Scheme, original: OriginalWalls | None,
                       settings: DesignSettings | None = None) -> dict[CornerName, PlanCornerMaterial] | None:
-    """基準的斜牆：指了原方案就換回原方案的（形狀要一樣，不一樣就拒比）；沒指就跟逐區同一條：跟著側牆換過背牆的換回
-    換之前那一面（:func:`_swapped_corner`），其餘構造拆回原牆、不帶散射。"""
+    """基準斜牆：指原方案就照原方案；沒指時只保留設計設定明確自選的角，其餘跟側牆換回背牆或拆層。"""
     plan = design.scene.plan
     if original is not None:
         if plan_shape(original.plan) != plan_shape(plan):
@@ -283,7 +284,8 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
         return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
     if plan is None or plan.corner_materials is None:
         return None
-    return {name: _swapped_corner(design, name, item, settings)
+    picked = settings.picked_corners if settings is not None and settings.picked_corners is not None else ()
+    return {name: item if name in picked else _swapped_corner(design, name, item, settings)
             or (PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item)
             for name, item in plan.corner_materials.items()}
 

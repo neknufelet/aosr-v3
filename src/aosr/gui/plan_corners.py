@@ -11,17 +11,16 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
+from aosr.gui.plan_corner_rules import max_legal_corner_length
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering, ScatteringBand
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, WallScattering, WholeWallZone, wall_scattering
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WallScattering, WholeWallZone, wall_scattering
 from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scene, Scheme
-from aosr.reporting.stage_one_walls import _base, pick_corner_message
-from aosr.reporting.validation import SchemeProblem
 
 
 def opening_matcher(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
@@ -71,28 +70,207 @@ def is_wall_base_zone(
     return all(entry is None or placement(entry).group == "surface_itself" for entry in matched)
 
 
+def _fallback_wall_base(
+    material: SurfaceMaterial,
+    setting: ZoneDesign | None,
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    *,
+    side: str | None = None,
+) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
+    """退回拆 03 貼層／換底材背後的原牆（與 initial_materials.js wallBase／room_search._under 一致）；門窗與非側牆本身材料不收。"""
+    if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
+        base: SurfaceMaterial = setting.backing_wall
+        scattering: MaterialScattering | None = setting.backing_scattering
+    elif isinstance(material, MountedOnWall):
+        base = material.wall
+        scattering = setting.mounted_wall_scattering if setting is not None else None
+    else:
+        return None
+    if is_opening(base, None):
+        return None
+    entry = registered_entry(base, library)
+    if entry is not None:
+        info = placement(entry)
+        if info.group != "surface_itself" or (side is not None and side not in info.surfaces):
+            return None
+    return base, scattering
+
+
+def wall_base_candidates(
+    zones: Sequence[SurfaceZone],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    *,
+    side: str | None = None,
+) -> list[tuple[SurfaceMaterial, MaterialScattering | None]]:
+    """依三層優先序挑出一面牆的 01 底材候選：1) keep_original／search（未單獨取代），2) 一般底材優先 autoN，3) 回退拆層優先 autoN。"""
+    eligible: list[tuple[SurfaceZone, ZoneDesign | None]] = []
+    for zone in zones:
+        key = zone.id if isinstance(zone, RectangleZone) else "whole_wall"
+        setting = listed.get(key)
+        if is_opening(zone.material, setting):
+            continue
+        if (
+            setting is not None
+            and setting.replaced_entry is not None
+            and not (setting.backing_entry is not None and setting.backing_wall is not None)
+        ):
+            continue
+        eligible.append((zone, setting))
+
+    tier1: list[tuple[SurfaceMaterial, MaterialScattering | None]] = []
+    for zone, setting in eligible:
+        if setting is None or setting.mode not in ("keep_original", "search") or setting.replaced_entry is not None:
+            continue
+        if is_wall_base_zone(zone.material, setting, library=library, is_opening=is_opening):
+            tier1.append((zone.material, zone.scattering))
+        elif (unwrapped := _fallback_wall_base(zone.material, setting, library, is_opening, side=side)) is not None:
+            tier1.append(unwrapped)
+    if tier1:
+        return tier1
+
+    tier2 = [
+        zone for zone, setting in eligible
+        if is_wall_base_zone(zone.material, setting, library=library, is_opening=is_opening)
+    ]
+    if tier2:
+        fills = [zone for zone in tier2 if isinstance(zone, RectangleZone) and is_fill_id(zone.id)] or tier2
+        return [(zone.material, zone.scattering) for zone in fills]
+
+    tier3: list[tuple[SurfaceZone, tuple[SurfaceMaterial, MaterialScattering | None]]] = []
+    for zone, setting in eligible:
+        if (unwrapped := _fallback_wall_base(zone.material, setting, library, is_opening, side=side)) is not None:
+            tier3.append((zone, unwrapped))
+    if not tier3:
+        return []
+    chosen = [item for zone, item in tier3 if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
+    return chosen or [item for _zone, item in tier3]
+
+
+def _consistent_corner(
+    items: Sequence[tuple[SurfaceMaterial, MaterialScattering | None]],
+) -> PlanCornerMaterial | None:
+    if not items:
+        return None
+    first = items[0]
+    if any(item != first for item in items[1:]):
+        return None
+    return PlanCornerMaterial(material=first[0], scattering=first[1])
+
+
+def side_corner_material(
+    side: str,
+    zones: Sequence[SurfaceZone],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+) -> PlanCornerMaterial | None:
+    """從已驗證的側牆分區依三層優先序取斜牆底材（無矩形分區、無底材或同層衝突回 None）。"""
+    rectangles = [zone for zone in zones if isinstance(zone, RectangleZone)]
+    if not rectangles:
+        return None
+    try:
+        return _consistent_corner(wall_base_candidates(rectangles, listed, library, is_opening, side=side))
+    except ValueError:
+        return None
+
+
 def _side_base_material(
     side: str,
     cells: list[object],
     listed: Mapping[str, ZoneDesign],
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    wall_value: float | None = None,
 ) -> PlanCornerMaterial | None:
-    """從側牆矩形分區取 01 一般底材：排掉門窗與 03 板材／貼層後優先取一般補滿區，找不到或不合就回 None。"""
+    """取 01 側牆底材；整面貼層也拆回原牆寫進斜牆，避免採用時跟著完整貼層走。"""
+    if len(cells) == 1 and isinstance(cells[0], dict) and cells[0].get("area") == "whole_wall":
+        try:
+            zone = WholeWallZone.model_validate(cells[0])
+            setting = listed.get("whole_wall")
+            if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
+                scattering = setting.backing_scattering
+                if scattering is None and zone.scattering is not None:
+                    # 原牆沒帶散射時明寫牆面值／預設值，避免沿用換上去那一筆的散射。
+                    scattering = MaterialScattering(
+                        value=MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value,
+                        source="原牆未記材料散射，沿用牆面設定或產品預設值",
+                    )
+                return PlanCornerMaterial(material=setting.backing_wall, scattering=scattering)
+            if isinstance(zone.material, MountedOnWall):
+                scattering = setting.mounted_wall_scattering if setting is not None else None
+                if scattering is None and zone.scattering is not None:
+                    # 原牆沒帶散射時照牆面值／預設值，明寫才不會被整面貼層自己的散射蓋過。
+                    scattering = MaterialScattering(
+                        value=MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value,
+                        source="原牆未記材料散射，沿用牆面設定或產品預設值",
+                    )
+                return PlanCornerMaterial(material=zone.material.wall, scattering=scattering)
+        except ValueError:
+            return None
+        return None
     rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
     if not rectangles:
         return None
     try:
         parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-        base_zones = [
-            zone for zone in parsed
-            if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
-        ]
-        fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
-        material, scattering = _base(side, fills)
-        return PlanCornerMaterial(material=material, scattering=scattering)
+        return side_corner_material(side, parsed, listed, library, is_opening)
     except ValueError:
         return None
+
+
+def missing_potential_corners(
+    scheme: Scheme,
+    plan_range: Mapping[str, object],
+    front: str,
+    fixed_plan: Mapping[str, float],
+    plan_end_bounds: Callable[[object, float], tuple[float, float]],
+    *,
+    depth_low: float,
+    depth_high: float | None = None,
+    width_high: float | None = None,
+    library: Sequence[LibraryEntry] | None = None,
+    settings: DesignSettings | None = None,
+) -> tuple[str, ...]:
+    """切角範圍可能切出合法斜牆（斜邊不短於 min_wall_m）時，回傳未挑定又推不出一致側牆底材的斜牆角名。"""
+    zones_by_wall = scheme.scene.surface_zones_by_wall
+    if not zones_by_wall:
+        return ()
+    limits = plan_limits()
+    resolved_depth_high = depth_low if depth_high is None else depth_high
+    fixed_width = scheme.scene.room_m.Ly if front in ("x0", "xL") else scheme.scene.room_m.Lx
+    resolved_width_high = fixed_width if width_high is None else width_high
+    left_side, right_side = {"x0": ("y0", "yL"), "xL": ("yL", "y0"), "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
+    active_library = builtin_entries() if library is None else library
+    is_opening = opening_matcher(active_library)
+    own = set(scheme.scene.plan.corner_materials or ()) if scheme.scene.plan is not None else set()
+    picked = resolved_picks(scheme, settings) & own
+    sf_low, sf_high = plan_end_bounds(plan_range.get("side_front_inset_m"), fixed_plan["side_front_inset_m"])
+    sb_low, sb_high = plan_end_bounds(plan_range.get("side_back_inset_m"), fixed_plan["side_back_inset_m"])
+    insets = {"front": (sf_low, sf_high), "back": (sb_low, sb_high)}
+    missing: list[str] = []
+    for end in ("front", "back"):
+        end_low, end_high = plan_end_bounds(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
+        side_low, side_high = plan_end_bounds(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
+        if end_high <= limits.tolerance_m or side_high <= limits.tolerance_m:
+            continue
+        if limits.too_short(max_legal_corner_length(
+            (end_low, end_high), (side_low, side_high), (depth_low, resolved_depth_high),
+            insets[end], insets["back" if end == "front" else "front"], resolved_width_high, limits,
+        )):
+            continue
+        for corner, side in ((f"{end}_left", left_side), (f"{end}_right", right_side)):
+            if corner in picked:
+                continue
+            cells = zones_by_wall.get(side, ())
+            if not any(isinstance(zone, RectangleZone) for zone in cells):
+                continue
+            listed = settings.zones.get(side, {}) if settings is not None else {}
+            if side_corner_material(side, cells, listed, active_library, is_opening) is None:
+                missing.append(corner)
+    return tuple(sorted(missing))
 
 
 def resolved_picks(
@@ -160,13 +338,19 @@ def candidate_corner_surface(
     side: str,
 ) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
     """候選切到的斜牆在搜尋算分時實際用的材料：候選 corner_materials 有就取它，否則取候選那一側整面側牆。"""
-    scored = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
+    return _scene_corner_surface(candidate.scene, corner, side)
+
+
+def _scene_corner_surface(
+    scene: Scene, corner: CornerName, side: str,
+) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
+    scored = scene.plan.corner_materials if scene.plan is not None else None
     if scored and corner in scored:
         return scored[corner].material, scored[corner].scattering
-    side_zones = (candidate.scene.surface_zones_by_wall or {}).get(side)
+    side_zones = (scene.surface_zones_by_wall or {}).get(side)
     if side_zones and len(side_zones) == 1 and isinstance(side_zones[0], WholeWallZone):
         return side_zones[0].material, side_zones[0].scattering
-    fixed = (candidate.scene.impedance_pa_s_per_m_by_wall or {}).get(side)
+    fixed = (scene.impedance_pa_s_per_m_by_wall or {}).get(side)
     return (fixed, None) if fixed is not None else None
 
 
@@ -187,15 +371,14 @@ def _scattering_numbers(scattering: WallScattering | None) -> tuple[float | None
 
 def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, side: str) -> bool:
     """採用後的切角斜牆與候選算分用的斜牆是否相同：材料與引擎實際散射（忽略出處文字）都要對得上。"""
-    corners = scene.plan.corner_materials if scene.plan is not None else None
-    item = corners.get(corner) if corners else None
-    expected = None if item is None else candidate_corner_surface(candidate, corner, side)
-    if item is None or expected is None:
-        return True
+    actual = _scene_corner_surface(scene, corner, side)
+    expected = candidate_corner_surface(candidate, corner, side)
+    if actual is None or expected is None:
+        return False
+    material = actual[0]
     same_material = (
-        isinstance(item.material, ConstantImpedance) and item.material.impedance_pa_s_m == expected[0]
-        if isinstance(expected[0], float)
-        else item.material == expected[0]
+        (material.impedance_pa_s_m if isinstance(material, ConstantImpedance) else material)
+        == (expected[0].impedance_pa_s_m if isinstance(expected[0], ConstantImpedance) else expected[0])
     )
     if not same_material:
         return False
@@ -214,7 +397,7 @@ def fill_corner_materials(
 
     設計設定沒有 ``picked_corners``（舊檔）時，方案現有的 ``corner_materials`` 一律當挑的保留；有 ``picked_corners`` 時，
     只有列在裡面的角保留，切到又沒挑的角每次都照側牆現在的 01 一般底材重算（覆蓋舊自動值），沒切又沒挑的角拿掉。
-    側牆有矩形分區時先排除門窗與 03 板材／貼層分區，找不到一般底材或材料不能成為斜牆材料（例如實測表）就不寫。
+    側牆有矩形分區時先排除門窗與 03 板材／貼層分區，找不到一般底材就不寫（實測表也照寫，#1446 第 1 條）。
     """
     if not isinstance(document, dict):
         return document
@@ -254,7 +437,9 @@ def fill_corner_materials(
         if not isinstance(cells, list):
             continue
         listed = settings.zones.get(side, {}) if settings is not None else {}
-        own = _side_base_material(side, cells, listed, active_library, is_opening)
+        wall_values = scene.get("scattering_by_wall")
+        wall_value = wall_values.get(side) if isinstance(wall_values, dict) else None
+        own = _side_base_material(side, cells, listed, active_library, is_opening, wall_value)
         if own is not None:
             materials[corner] = own.model_dump(mode="json", exclude_none=True)
     if materials:
@@ -263,82 +448,6 @@ def fill_corner_materials(
         result_plan.pop("corner_materials", None)
     return result
 
-
-def _side_is_measured(
-    side: str,
-    cells: list[object],
-    listed: Mapping[str, ZoneDesign],
-    library: Sequence[LibraryEntry],
-    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
-) -> bool:
-    """分了區的側牆，01 一般底材是不是實測表（含貼在實測原牆上的構造；斜牆不收）。
-
-    整面一區的側牆不需寫 ``corner_materials``（斜牆直接照側牆外框那一面算，引擎本來就收實測表，例如開新房間的
-    ``hard_surface_average``），這裡回 False，與 ``fill_corner_materials`` 及 ``plan_zone_text`` 一致。"""
-    rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
-    if not rectangles:
-        return False
-    try:
-        parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-        base_zones = [
-            zone for zone in parsed
-            if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
-        ]
-        fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
-        material, scattering = _base(side, fills)
-    except ValueError:
-        return False
-    try:
-        PlanCornerMaterial(material=material, scattering=scattering)
-    except ValueError:
-        return True
-    return False
-
-
-def measured_corner_problems(
-    document: object,
-    *,
-    library: Sequence[LibraryEntry] | None = None,
-    settings: DesignSettings | None = None,
-) -> tuple[SchemeProblem, ...]:
-    """切到又還沒挑的斜牆，若那一側側牆 01 底材是實測表（斜牆不收），回白話問題清單。"""
-    if not isinstance(document, dict):
-        return ()
-    scene = document.get("scene")
-    if not isinstance(scene, dict) or not isinstance(scene.get("plan"), dict):
-        return ()
-    room_data = scene.get("room_m")
-    zones_by_wall = scene.get("surface_zones_by_wall")
-    if not isinstance(room_data, dict) or not isinstance(zones_by_wall, dict):
-        return ()
-    cleaned = deepcopy(document)
-    drop_optional_nulls(cleaned)
-    cleaned_scene = cast(dict[str, object], cleaned["scene"])
-    try:
-        room = Room(float(room_data["Lx"]), float(room_data["Ly"]), float(room_data["Lz"]))
-        plan = RoomPlan.model_validate(cleaned_scene["plan"])
-        cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
-    except (ValueError, TypeError, KeyError):
-        return ()
-    if not cut:
-        return ()
-    picked = resolved_picks(cleaned, settings) & set(plan.corner_materials or {})
-    cleaned_zones = cast(dict[str, object], cleaned_scene["surface_zones_by_wall"])
-    active_library = builtin_entries() if library is None else library
-    is_opening = opening_matcher(active_library)
-    frame = plan.frame(room)
-    found: list[SchemeProblem] = []
-    for corner in CORNERS:
-        if corner not in cut or corner in picked:
-            continue
-        side = frame.box_wall(corner)
-        cells = cleaned_zones.get(side)
-        if not isinstance(cells, list):
-            continue
-        listed = settings.zones.get(side, {}) if settings is not None else {}
-        if _side_is_measured(side, cells, listed, active_library, is_opening):
-            found.append(SchemeProblem(f"scene.plan.corner_materials.{corner}", pick_corner_message(corner)))
-    return tuple(found)
 
 
 def zero_plan_document(
@@ -359,25 +468,6 @@ def zero_plan_document(
     return doc
 
 
-def merge_measured_corner_problems(
-    problems: tuple[SchemeProblem, ...],
-    measured: tuple[SchemeProblem, ...],
-) -> tuple[SchemeProblem, ...]:
-    """把實測側牆缺斜牆材質的白話問題併進驗證清單，並拿掉同一批角的舊技術提示避免重複。"""
-    if not measured:
-        return problems
-    covered = {item.path.rsplit(".", 1)[-1] for item in measured}
-    prefix = "側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）："
-    kept: list[SchemeProblem] = []
-    for item in problems:
-        if item.message.startswith(prefix):
-            remaining = [name for name in item.message.removeprefix(prefix).split("、") if name not in covered]
-            if not remaining:
-                continue
-            item = SchemeProblem(item.path, prefix + "、".join(remaining))
-        kept.append(item)
-    return measured + tuple(kept)
-
 
 def raw_corner_names(document: object) -> tuple[CornerName, ...]:
     """方案文件裡寫在 ``scene.plan.corner_materials`` 的合法角名（照 CORNERS 順序）。"""
@@ -397,15 +487,14 @@ def fill_corners_with_auto(
     *,
     library: Sequence[LibraryEntry] | None = None,
     settings: DesignSettings | None = None,
-) -> tuple[object, tuple[SchemeProblem, ...], tuple[CornerName, ...] | None]:
-    """補斜牆並判實測側牆問題，同時回「這次要寫進設計設定的明確 picked_corners（或 None）」。
+) -> tuple[object, tuple[CornerName, ...] | None]:
+    """補斜牆，並回「這次要寫進設計設定的明確 picked_corners（或 None）」。
 
     設計設定沒有 ``picked_corners``（None，無設計檔或舊檔）且補完後方案帶有任一斜牆角材質（既有或自動補）時，
     回原本挑的角（透過 ``resolved_picks``，不含這次自動補的），供同一次存檔寫成明確清單；其餘回 None。"""
     filled = fill_corner_materials(document, library=library, settings=settings)
-    problems = measured_corner_problems(filled, library=library, settings=settings)
     if (settings is not None and settings.picked_corners is not None) or not raw_corner_names(filled):
-        return filled, problems, None
+        return filled, None
     picked_before = resolved_picks(document, settings) if isinstance(document, Mapping) else frozenset()
     explicit = tuple(cast(CornerName, corner) for corner in CORNERS if corner in picked_before)
-    return filled, problems, explicit
+    return filled, explicit
