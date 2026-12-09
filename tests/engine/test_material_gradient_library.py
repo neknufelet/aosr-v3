@@ -723,3 +723,38 @@ def test_web_ignores_unselected_default_family_in_preview_and_start(
     for action in (jobs.preview, jobs.start):
         with pytest.raises(PlanRefused, match="閒置岩棉.*idle_rock.*材料頁"):
             action(NAME, request)
+
+
+def test_web_idle_material_with_preset_links_warns_without_blocking_search(tmp_path: Path) -> None:
+    """閒置材料掛構造預設只提醒略過，不同時宣稱搜尋都開不了。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, effective_modes
+
+    data = _data(tmp_path)
+    entry = _optimizable(preset_members=["glass_wool_48k_50mm"])
+    (data / "materials.json").write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    jobs = _jobs(data, FakeLauncher())
+    _, scheme, original = jobs.inputs(NAME)
+    design = DesignSettings(scheme_id=NAME, zones={
+        wall: {zone: ZoneDesign(mode="search", allowed=("glass_wool_48k",))
+               for zone, mode in zones.items() if mode == "search"}
+        for wall, zones in effective_modes(original, scheme).items() if "search" in zones.values()})
+    warnings: list[str] = []
+    plan, _, _ = jobs.plan(scheme, design, GradientRequest(), material_warnings=warnings)
+    assert plan.allowed
+    note = "\n".join(warnings)
+    assert USER in note and "略過" in note
+    assert "搜尋都開不了" not in note
+
+
+def test_web_refuses_unknown_family_even_when_every_search_zone_has_allowed_materials(tmp_path: Path) -> None:
+    """准用清單齊全仍要拒收不存在的選單代號，不能悄悄改用預設家族。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, effective_modes
+
+    jobs = _jobs(_data(tmp_path), FakeLauncher())
+    _, scheme, original = jobs.inputs(NAME)
+    design = DesignSettings(scheme_id=NAME, zones={
+        wall: {zone: ZoneDesign(mode="search", allowed=("glass_wool_48k",))
+               for zone, mode in zones.items() if mode == "search"}
+        for wall, zones in effective_modes(original, scheme).items() if "search" in zones.values()})
+    with pytest.raises(PlanRefused, match="家族代號不認識：missing_family；可選："):
+        jobs.plan(scheme, design, GradientRequest(family="missing_family"))

@@ -336,8 +336,9 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
                                *(entry.id for entry in entries if fixed_surface(entry) is not None)))
+        family_ids = {family.id for family in materials.settings.family} | {entry.id for entry in entries}
         effective = (request.model_copy(update={"family": None})
-                     if required is not None and request.family not in required else request)
+                     if required is not None and request.family not in required and request.family in family_ids else request)
         plan = plan_search(scheme, design, effective, materials.settings, fixed_ids, range_check=range_check,
                            depth_targets=library_depth_targets(materials.settings, entries,
                                                                read_original=read_original or self._read_original),

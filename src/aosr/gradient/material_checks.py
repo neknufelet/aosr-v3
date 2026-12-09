@@ -17,18 +17,20 @@ def check_reachable_materials(materials: SearchMaterials, frequencies_hz: Sequen
                               reachable: Collection[str], density_kg_m3: float, sound_speed_m_s: float,
                               entries: Sequence[LibraryEntry] | None = None) -> tuple[str, ...]:
     """在呼叫者執行緒以雙精度核物理：可達的照擋，閒置的只回提醒，離開即恢復原精度。"""
-    from aosr import runtime
-    from aosr.gradient import run
-
+    selected = tuple(entry for entry in (materials.entries if entries is None else entries)
+                     if isinstance(entry, OptimizableEntry | TunableLayersEntry))
+    if not selected:
+        return ()
     notes: list[str] = []
-    selected = (entry for entry in (materials.entries if entries is None else entries)
-                if isinstance(entry, OptimizableEntry | TunableLayersEntry))
     for entry in selected:
         try:
             if any(family.id == entry.id for family in materials.settings.family):
                 chosen = materials._replace(entries=(entry,))
             else:
-                chosen = with_user_materials(materials.settings, materials.presets, (entry,))
+                chosen = with_user_materials(materials.settings, materials.presets, (entry,), required=(entry.id,))
+            from aosr import runtime
+            from aosr.gradient import run
+
             with runtime.double_precision():
                 run.check_user_families(chosen, frequencies_hz, density_kg_m3=density_kg_m3,
                                         sound_speed_m_s=sound_speed_m_s)
