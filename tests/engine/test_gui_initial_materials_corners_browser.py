@@ -319,6 +319,43 @@ def _mount(wall: Doc) -> Doc:
     }
 
 
+def test_review1750_3_corner_picker_lists_and_saves_construction_on_original_wall(
+    tmp_path: Path, browser: Browser,
+) -> None:
+    """#1750 審查第 3 條：01 斜牆列出貼在原牆上的構造，選取後保留完整貼層與實測原牆。"""
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    values = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {
+        wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+        for wall, value in values.items()}
+    zones["y0"] = [{"area": "whole_wall", "material": _measured_table()}]
+    scene["surface_zones_by_wall"] = zones
+    scene["plan"] = _zero_plan({})
+    _write(tmp_path, document)
+    label = "考卷自編貼原牆構造"
+    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python([{
+        "id": "review_corner_layer", "label": label, "kind": "construction", "provenance": "model",
+        "source": "#1750 考卷自編", "links": [], "notes": [],
+        "layers": _mount(_measured_table())["layers"], "backing": "zone_wall", "product": False, "placement": "wall"}])
+    user_library_path(tmp_path).write_text(dump_user_library(entries), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page, "front_left").click()
+        choice = page.locator("#initial-materials .initial-pick button").get_by_text(label, exact=True)
+        expect(choice).to_have_count(1)
+        choice.click()
+        expect(_row(page, "front_left")).to_contain_text(label)
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert stored["scene"]["plan"]["corner_materials"]["front_left"]["material"] == _mount(_measured_table())
+        page.reload(wait_until="networkidle")
+        _opened(page, ROOM)
+        expect(_row(page, "front_left")).to_contain_text(label)
+        _assert_quiet(watched)
+
+
 def _corner_priority_setup(tmp_path: Path, *, use_backing: bool, conflict: bool = False) -> tuple[Doc, Doc]:
     from aosr.materials import library
     from aosr.materials.library import FixedEntry

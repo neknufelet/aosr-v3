@@ -51,7 +51,8 @@ def _side_swapped() -> Scheme:
 
 def _backed(wall: str, zone: str) -> DesignSettings:
     item = ZoneDesign.model_validate({"mode": "search", "backing_entry": "brick_painted", "backing_wall": _constant(OLD)})
-    return DesignSettings(scheme_id="design", zones={wall: {zone: item}})
+    # 此案例是第三階段自動寫死的角，並非 01 自選（#1750 審查第 1 條）。
+    return DesignSettings(scheme_id="design", zones={wall: {zone: item}}, picked_corners=())
 
 
 def test_a_pinned_slanted_wall_follows_its_side_wall_back_to_the_wall_before_the_swap() -> None:
@@ -81,7 +82,7 @@ def test_a_side_wall_whose_wall_before_the_swap_is_a_measured_table_restores_the
     expected = brick.surface_material()
     item = ZoneDesign.model_validate({"mode": "search", "backing_entry": "brick_painted",
                                       "backing_wall": expected.model_dump(mode="json")})
-    settings = DesignSettings(scheme_id="design", zones={"y0": {"whole_wall": item}})
+    settings = DesignSettings(scheme_id="design", zones={"y0": {"whole_wall": item}}, picked_corners=())
     baseline = derive_baseline(_side_swapped(), settings=settings)
     plan = baseline.scheme.scene.plan
     assert plan is not None and plan.corner_materials is not None
