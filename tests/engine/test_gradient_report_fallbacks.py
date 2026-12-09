@@ -94,3 +94,84 @@ def test_endpoint_is_stale_when_only_the_export_is_lost_or_replaced(tmp_path: Pa
     else:
         exported.write_text('{"fixture": "another scheme"}', encoding='utf-8')
     assert report.stale_reasons(tmp_path, project, record), '匯出方案不在或被換掉仍被報告當成有效終點'
+
+
+@pytest.mark.parametrize('broken', ('endpoint', 'result', 'export', 'identity', 'ledger'))
+def test_half_written_completion_files_do_not_unlock_actions(tmp_path: Path, broken: str) -> None:
+    from aosr.gui.gradient_jobs import _completed_files
+
+    completed_folder(tmp_path)
+    assert _completed_files(tmp_path, endpoint=True)
+    endpoint_path, result_path = tmp_path / endpoint_run.ENDPOINT_FILE, tmp_path / run.RESULT_FILE
+    record, result = json.loads(endpoint_path.read_bytes()), json.loads(result_path.read_bytes())
+    if broken == 'endpoint':
+        for name in ('format_version', 'six_category', 'finished_at'):
+            record.pop(name, None)
+        record.update(report={}, baseline={}, improvement={}, seconds={})
+    elif broken == 'result':
+        result = {name: result[name] for name in ('gradient_id', 'ledger_sha256', 'template_ledger_sha256')}
+    elif broken == 'export':
+        (tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).write_bytes(b'{broken json')
+        record['exported_scheme_sha256'] = run.file_sha256(tmp_path / endpoint_run.EXPORTED_SCHEME_FILE)
+    elif broken == 'identity':
+        project = json.loads((tmp_path / run.PROJECT_FILE).read_bytes())
+        project['gradient_id'] = record['gradient_id'] = result['gradient_id'] = None
+        (tmp_path / run.PROJECT_FILE).write_text(json.dumps(project), encoding='utf-8')
+    else:
+        path = tmp_path / run.LEDGER_FILE
+        lines = path.read_text(encoding='utf-8').splitlines()
+        last = json.loads(lines[-1])
+        last.update(phase='snap', stop_reason='', decision=0)
+        path.write_text('\n'.join([*lines[:-1], json.dumps(last)]) + '\n', encoding='utf-8')
+        result['ledger_sha256'] = record['result_ledger_sha256'] = run.file_sha256(path)
+    result_path.write_text(json.dumps(result), encoding='utf-8')
+    record['result_sha256'] = run.file_sha256(result_path)
+    endpoint_path.write_text(json.dumps(record), encoding='utf-8')
+    assert not _completed_files(tmp_path, endpoint=broken not in ('result', 'ledger'))
+
+
+@pytest.mark.parametrize('changed', ('fingerprint', 'family_removed'))
+@pytest.mark.parametrize('slotted', (False, True))
+def test_readable_changed_settings_report_original_variables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                            changed: str, slotted: bool) -> None:
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.paths import config_path
+    from tests.engine.test_material_library_vpr import _vpr
+    from tests.engine.test_vpr_search_family import _designs, _load, _materials
+
+    materials = _materials(_load(_vpr()))
+    designs = _designs(materials)
+    preset = 'slot_wool_gap' if slotted else designs[0].preset_id
+    names = ('floor.layer2.thickness_m', 'floor.layer3.thickness_m', 'floor.layer1.thickness_m',
+             'floor.layer1.slot_width_m', 'floor.layer1.slot_spacing_m') if slotted else search.design_names(designs)
+    values = (0.05, 0.04, 0.012, 0.005, 0.03) if slotted else (0.08, 0.0015)
+    settings_file = tmp_path / 'material_gradient.toml'
+    content = config_path('material_gradient.toml').read_text(encoding='utf-8')
+    original_fingerprint = load_material_gradient_settings(config_path('material_gradient.toml')).fingerprint
+    if changed == 'fingerprint':
+        family = materials.settings.family[-1].model_dump(exclude_none=True)
+        extras = family.pop('extra')
+        lines = ['[[family]]', *(f'{key} = {json.dumps(value)}' for key, value in family.items())]
+        for extra in extras:
+            lines.extend(['[[family.extra]]', *(f'{key} = {json.dumps(value)}' for key, value in extra.items())])
+        content += '\n' + '\n'.join(lines) + '\n'
+    settings_file.write_text(content, encoding='utf-8')
+    settings = load_material_gradient_settings(settings_file)
+    completed_folder(tmp_path)
+    project = run.read_project(tmp_path).model_copy(update={
+        'settings_path': str(settings_file),
+        'settings_fingerprint': settings.fingerprint if changed == 'family_removed' else original_fingerprint})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    header, rows = ledger.read_ledger(tmp_path / run.LEDGER_FILE, legacy=True)
+    layout = header.model_copy(update={'surfaces': (('floor', preset),), 'variable_names': names})
+    row = rows[-1].model_copy(update={'theta_hex': tuple(value.hex() for value in values), 'phase': 'snap'})
+    assert run.project_settings(project) == settings  # 真讀仍在的設定檔，不把讀檔錯誤當成改版。
+    monkeypatch.setattr(report, 'read_ledger', lambda *a, **kw: (layout, (row,)))
+    monkeypatch.setattr(report, '_template_lines', lambda folder: ([], None))
+    monkeypatch.setattr(report, '_endpoint_lines', lambda *a: [])
+    monkeypatch.setattr(report, '_feasible', lambda rows: row)
+    text = report.render_report(tmp_path)
+    assert '不判棉板、空腔或板厚' in text
+    for name, value in zip(names, values, strict=True):
+        assert f'{name.split(".", 1)[1]} {value * 1000:.3f} mm' in text
+    assert '空腔 1.500 mm' not in text

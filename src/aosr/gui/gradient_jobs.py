@@ -56,7 +56,7 @@ from aosr.gradient.surrogate_fixed_checks import (
     INACCURATE_STATE_TEXT, FixedCandidateInaccurate, configuration_document, unchecked_reason,
 )
 from aosr.gradient.folder_files import (
-    ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
+    ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
 )
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
@@ -104,7 +104,7 @@ from aosr.materials.search_library import (
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_three_plan import pinned_corner_materials
-from aosr.runtime import child_process_env
+from aosr.runtime import child_process_env, configure_jax
 
 JOBS_DIR: Final = "gradient"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -127,7 +127,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_stopped": "終點已停止，可以重跑終點",
     "endpoint_interrupted": "終點的服務不見了、沒留下離開碼，可以重跑終點",
     "endpoint_failed": "終點失敗，可以重跑終點",
-    "endpoint_blocked": "已有終點或匯出檔但核對不過；請先保留原檔並檢查，不能直接重跑覆寫",
+    "endpoint_blocked": "已有終點檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再重試終點",
     "done": "做完了：終點算好、方案已匯出",
 }
 # 替身核不過的一種（#1082 段 2-3c）：這一場的家族有替身建模時沒訓練過的；狀態照舊是 surrogate_refused（畫面有重建的路），字換這一句。
@@ -136,41 +136,46 @@ ENDPOINT_BASELINE_TEXT: Final = ("終點檔裡的基準是方案存檔那一份�
                                  "改善多少以結果頁算的為準")
 
 
-def _completed_files(folder: Path | None, *, endpoint: bool) -> bool:
-    """離開碼沒留下時核落地成果：兩本帳要收尾、結果與終點綁的檔案摘要要相同。不載入計算模組。"""
-    if folder is None:
-        return False
-    try:
-        # JSON 是檔案邊界；先核物件形狀，再讀完成與摘要欄，不把「檔案在」當成做完。
-        project = json.loads((folder / PROJECT_FILE).read_bytes())
-        result_bytes = (folder / "result.json").read_bytes()
-        result = json.loads(result_bytes)
-        if not isinstance(project, dict) or not isinstance(result, dict):
-            return False
-        identity = project["gradient_id"]
-        if result["gradient_id"] != identity:
-            return False
-        for name, field in (("ledger.jsonl", "ledger_sha256"), ("templates.jsonl", "template_ledger_sha256")):
-            content = (folder / name).read_bytes()
-            last = json.loads(content.splitlines()[-1])
-            if (hashlib.sha256(content).hexdigest() != result[field] or not isinstance(last, dict)
-                    or last.get("stop_reason") is None or last.get("decision") is None):
-                return False
-        if not endpoint:
-            return True
-        record = json.loads((folder / ENDPOINT_FILE).read_bytes())
-        if not isinstance(record, dict):
-            return False
-        if any(not isinstance(record.get(name), dict) for name in ("report", "baseline", "improvement", "seconds")):
-            return False
-        return bool(record["gradient_id"] == identity and record["result_sha256"] == hashlib.sha256(result_bytes).hexdigest()
-                and record["result_ledger_sha256"] == result["ledger_sha256"]
-                and record["result_template_ledger_sha256"] == result["template_ledger_sha256"]
-                and record["exported_scheme"] == EXPORTED_SCHEME_FILE
-                and record["exported_scheme_sha256"] == hashlib.sha256((folder / EXPORTED_SCHEME_FILE).read_bytes()).hexdigest())
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        return False
+@functools.cache
+def _checked_folder(folder: Path, endpoint: bool, _fingerprints: tuple[tuple[str, str], ...]) -> tuple[bool, str | None]:
+    """正式讀檔只在 CPU 子行程裡做；快取鍵是內容摘要，檔案一變就重核，網頁不載入 JAX。"""
+    source = ("import json, sys; from pathlib import Path; "
+              "from aosr.gradient.endpoint_run import completed_files, export_retry_reason; "
+              "folder = Path(sys.argv[1]); "
+              "print(json.dumps([completed_files(folder, endpoint=sys.argv[2] == 'endpoint'), export_retry_reason(folder)]))")
+    env = child_process_env()
+    configure_jax(platforms="cpu", enable_x64=True, env=env)
+    env.update(CUDA_VISIBLE_DEVICES="", XLA_PYTHON_CLIENT_PREALLOCATE="false")
+    done = subprocess.run((sys.executable, "-c", source, str(folder), "endpoint" if endpoint else "search"),
+                          env=env, capture_output=True, text=True, check=True)
+    completed, reason = json.loads(done.stdout)
+    if not isinstance(completed, bool) or reason is not None and not isinstance(reason, str):
+        raise ValueError("讀檔核對回覆格式不對")
+    return completed, reason
 
+
+def _folder_checks(folder: Path | None, *, endpoint: bool) -> tuple[bool, str | None]:
+    """只讀 JSON 與帳本的內容摘要作快取鍵；不把檔案存在、時間或大小當成驗證成功。"""
+    if folder is None:
+        return False, None
+    if not any((folder / name).is_file() for name in (RESULT_FILE, EXPORTED_SCHEME_FILE)):
+        return False, None
+    try:
+        fingerprints = tuple((path.name, hashlib.sha256(path.read_bytes()).hexdigest()) for path in sorted(folder.iterdir())
+                             if not path.name.startswith(".") and path.suffix in (".json", ".jsonl"))
+        return _checked_folder(folder, endpoint, fingerprints)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        reason = ("匯出方案無法核對；請將 scheme-endpoint.json 改名保留後再重試終點"
+                  if (folder / EXPORTED_SCHEME_FILE).exists() else None)
+        return False, reason
+
+
+def _completed_files(folder: Path | None, *, endpoint: bool) -> bool:
+    return _folder_checks(folder, endpoint=endpoint)[0]
+
+
+def export_retry_reason(folder: Path) -> str | None:
+    return _folder_checks(folder, endpoint=True)[1]
 
 def endpoint_phase_text(folder: Path | None) -> str | None:
     """終點現在跑的那一段給人看的字（#1384）；沒有段落檔、讀不懂或正在換寫就回 None，照舊寫「完整模型重算」。"""
@@ -507,7 +512,7 @@ class GradientJobs:
         code = None if record is None else record.exit_code
         if code == 0 or _completed_files(folder, endpoint=endpoint):
             return "done" if endpoint else "searched"
-        if endpoint and folder is not None and any((folder / name).exists() for name in (ENDPOINT_FILE, EXPORTED_SCHEME_FILE)):
+        if endpoint and folder is not None and ((folder / ENDPOINT_FILE).exists() or export_retry_reason(folder) is not None):
             return "endpoint_blocked"
         if status == "vanished":
             if step.stop_requested:
@@ -584,6 +589,10 @@ class GradientJobs:
             return dict(WALLS)
 
     def _state_text(self, job: GradientJob, state: str) -> str:
+        if state == "endpoint_blocked":
+            folder = self.folder(job)
+            if folder is not None and not (folder / ENDPOINT_FILE).exists():
+                return export_retry_reason(folder) or STATE_TEXTS[state]
         if state == "endpoint_running":
             phase = endpoint_phase_text(self.folder(job))
             if phase is not None:

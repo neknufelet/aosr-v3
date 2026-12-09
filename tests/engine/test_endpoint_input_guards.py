@@ -306,3 +306,77 @@ def test_endpoint_export_uses_the_scoring_purpose(tmp_path: Path, monkeypatch: p
     endpoint_run.run_endpoint(tmp_path)
     exported = Scheme.model_validate_json((tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).read_bytes())
     assert exported.purpose == scored_purpose
+
+
+def _interrupt_after_export(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import BaseModel
+
+    original_write = run.write_json_atomic
+
+    def interrupt(path: Path, value: BaseModel) -> None:
+        if path.name == endpoint_run.ENDPOINT_FILE:
+            raise KeyboardInterrupt
+        original_write(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(endpoint_run, 'write_json_atomic', interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            endpoint_run.run_endpoint(folder)
+    assert (folder / endpoint_run.EXPORTED_SCHEME_FILE).is_file()
+    assert not (folder / endpoint_run.ENDPOINT_FILE).exists()
+
+
+def test_unedited_export_after_interruption_can_finish_on_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _export_ready(tmp_path, monkeypatch)
+    _interrupt_after_export(tmp_path, monkeypatch)
+    original = (tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).read_bytes()
+    record = endpoint_run.run_endpoint(tmp_path)
+    assert endpoint_run.read_endpoint(tmp_path) == record
+    assert (tmp_path / endpoint_run.EXPORTED_SCHEME_FILE).read_bytes() == original
+
+
+def test_edited_export_retry_explains_how_to_preserve_and_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _export_ready(tmp_path, monkeypatch)
+    _interrupt_after_export(tmp_path, monkeypatch)
+    exported = tmp_path / endpoint_run.EXPORTED_SCHEME_FILE
+    edited = b'{"user": "keep my edits"}\n'
+    exported.write_bytes(edited)
+    with pytest.raises(ValueError, match='改名保留.*重試'):
+        endpoint_run.run_endpoint(tmp_path)
+    assert exported.read_bytes() == edited
+
+
+@pytest.mark.parametrize('edited', (False, True))
+def test_export_interruption_web_state_and_recovery_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool) -> None:
+    from aosr.gui.gradient_plan import GradientRequest
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher, NAME, _data, _finish, _folder, _jobs
+
+    data = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    folder = _folder(data, view)
+    _export_ready(folder, monkeypatch)
+    _finish(data, launcher, view, 0)
+    view = jobs.endpoint(str(view['job_id']))
+    _interrupt_after_export(folder, monkeypatch)
+    if edited:
+        (folder / endpoint_run.EXPORTED_SCHEME_FILE).write_bytes(b'{"edited": true}\n')
+    launcher.active.clear()
+    reply = jobs.get(str(view['job_id']))
+    assert reply['state'] == ('endpoint_blocked' if edited else 'endpoint_interrupted')
+    actions = reply['actions']
+    assert isinstance(actions, dict) and actions['endpoint'] is not edited
+    if edited:
+        assert 'scheme-endpoint.json' in str(reply['state_text'])
+        assert '改名保留' in str(reply['state_text']) and '重試' in str(reply['state_text'])
+
+
+def test_completion_validation_does_not_import_jax_into_the_web_process(tmp_path: Path) -> None:
+    (tmp_path / run.RESULT_FILE).write_bytes(b'{}')
+    source = ("import sys; from pathlib import Path; import aosr.gui.app; "
+              "from aosr.gui.gradient_jobs import _completed_files; "
+              "assert not _completed_files(Path(sys.argv[1]), endpoint=True); assert 'jax' not in sys.modules")
+    done = subprocess.run([sys.executable, '-c', source, str(tmp_path)], cwd=tmp_path, env=_env(tmp_path),
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr

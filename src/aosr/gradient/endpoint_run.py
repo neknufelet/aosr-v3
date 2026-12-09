@@ -82,6 +82,41 @@ PRE_RANGE_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v3"
 LEGACY_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v2"
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _SHA256 = r"^[0-9a-f]{64}$"
+EXPORT_PROOF_FILE: Final = "scheme-endpoint-written.json"
+
+
+class _ExportProof(BaseModel):
+    """寫匯出方案前保存預定內容摘要，供中斷後辨別原輸出與使用者修改。"""
+
+    model_config = _FROZEN
+    sha256: str = Field(pattern=_SHA256)
+
+
+def export_retry_reason(folder: Path) -> str | None:
+    """只認內容摘要，不憑時間或大小；舊輸出沒有寫入紀錄時也不冒險覆寫。"""
+    exported = folder / EXPORTED_SCHEME_FILE
+    if not exported.exists():
+        return None
+    try:
+        proof = _ExportProof.model_validate_json((folder / EXPORT_PROOF_FILE).read_bytes())
+        if file_sha256(exported) == proof.sha256:
+            return None
+    except (OSError, ValueError):
+        pass
+    return ("scheme-endpoint.json 與本程式上次寫出的內容不同，或寫入紀錄讀不到；"
+            "請將 scheme-endpoint.json 改名保留後再重試終點")
+
+
+def _write_export(folder: Path, exported: Scheme) -> str:
+    """先記預定摘要再寫方案；核對期間有人換檔仍拒收，不替換入的檔背書。"""
+    reason = export_retry_reason(folder)
+    if reason is not None:
+        raise ValueError(reason)
+    content = (json.dumps(exported.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    digest = hashlib.sha256(content).hexdigest()
+    write_json_atomic(folder / EXPORT_PROOF_FILE, _ExportProof(sha256=digest))
+    write_json_atomic(folder / EXPORTED_SCHEME_FILE, exported)
+    return digest
 
 
 class EndpointBaseline(BaseModel):
@@ -200,6 +235,36 @@ def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
     version = document.get("format_version") if isinstance(document, dict) else None
     return parse_result(content, legacy=legacy or version in (
         LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION))
+
+
+def completed_files(folder: Path | None, *, endpoint: bool) -> bool:
+    """異常離開時走正式讀檔與核帳入口；讀得過且摘要一致才把落地成果當完成，不求值。"""
+    from aosr.gradient.material_gradient_ledger import read_ledger
+    from aosr.gradient.report import stale_reasons
+    from aosr.gradient.run import TEMPLATES_FILE, ledger_closed
+    from aosr.gradient.template_ledger import read_template_ledger, template_progress
+
+    if folder is None:
+        return False
+    try:
+        project, result = read_project(folder), read_result(folder, legacy=True)
+        header, rows = read_ledger(folder / LEDGER_FILE, legacy=True)
+        template, template_rows = read_template_ledger(folder / TEMPLATES_FILE, legacy=True)
+        if result.gradient_id != project.gradient_id or not ledger_closed(rows) or template_progress(template_rows)[2] is None:
+            return False
+        if (result.ledger_sha256 != file_sha256(folder / LEDGER_FILE)
+                or result.template_ledger_sha256 != file_sha256(folder / TEMPLATES_FILE)
+                or template.base_ledger_sha256 != result.ledger_sha256 or template.ties != header.ties):
+            return False
+        if not endpoint:
+            return True
+        record = read_endpoint(folder, legacy=True)
+        if record.exported_scheme != EXPORTED_SCHEME_FILE:
+            return False
+        Scheme.model_validate_json((folder / EXPORTED_SCHEME_FILE).read_bytes())
+        return not stale_reasons(folder, project, record)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return False
 
 
 def exported_scheme(scheme: Scheme, scene: Scene, gradient_id: str, *, purpose: str | None = None) -> Scheme:
@@ -362,12 +427,13 @@ def _timed(folder: Path, phase: EndpointPhaseName, compute: Callable[[], _T]) ->
 
 def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
         GradientProject, Scheme, ReducedModel, MaterialGradientSettings, str]:
-    """先核輸入；上次只留下匯出方案也拒收，避免重試蓋掉使用者在中斷後的修改。"""
+    """先核輸入；上次匯出內容未變可重試，改過或沒有寫入證據則保留並交代解法。"""
     checked_device_workers(device, workers)
     if (folder / ENDPOINT_FILE).exists():
         raise ValueError("已有 endpoint.json；要重算先把舊檔移走")
-    if (folder / EXPORTED_SCHEME_FILE).exists():
-        raise ValueError("已有 scheme-endpoint.json；請先保留並檢查上次匯出，不覆寫")
+    reason = export_retry_reason(folder)
+    if reason is not None:
+        raise ValueError(reason)
     (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)  # 上一次終點留下的段落不准在這一跑開頭被網頁讀到
     project = read_project(folder)
     if (folder / RESULT_FILE).exists():
@@ -381,7 +447,7 @@ def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
 
 
 def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> EndpointRecord:
-    """首次計算終點；低頻結果 v4/v5 也算六類、寫 endpoint v5，既有終點或匯出方案不覆寫。
+    """計算或重試終點；低頻結果 v4/v5 也算六類、寫 endpoint v5，既有終點或改過的匯出方案不覆寫。
 
     每區可調範圍同開跑：起跑與終點設計照 project.ranges 收窄，帳本標頭給展開到面片的範圍。"""
     project, scheme, model, settings, result_sha256 = _endpoint_inputs(folder, workers, device)
@@ -427,9 +493,7 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
     six, six_seconds = _timed(folder, "six_category", lambda: score_endpoint(context, model, designs,
         np.asarray(report.exported_theta), checked.full_pressure, checked.reduced_pressure, original_designs, pressures, exported))
     # 摘要只替本次算出的內容背書；寫出後檔案被換掉時，由讀取端核摘要判過期。
-    exported_bytes = (json.dumps(exported.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
-    exported_sha256 = hashlib.sha256(exported_bytes).hexdigest()
-    write_json_atomic(folder / EXPORTED_SCHEME_FILE, exported)
+    exported_sha256 = _write_export(folder, exported)
     record = EndpointRecord(
         device=device, max_refinement_steps=max(refinement_steps) if device == "gpu" else None,
         format_version=ENDPOINT_VERSION, gradient_id=project.gradient_id, result_ledger_sha256=result.ledger_sha256,

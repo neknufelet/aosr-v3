@@ -284,7 +284,7 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
 
 def _unclassified_point(layout: Layout, theta: Sequence[float], kept: Mapping[str, str], mounted: Mapping[str, str]) -> list[str]:
     """家族設定失聯時保留原變數和值；光憑第二格的位置無法判定它是空腔或板厚。"""
-    lines = ["  搜尋設定讀不到：以下照帳本原變數列值，不判棉板、空腔或板厚"]
+    lines = ["  搜尋設定無法確認：以下照帳本原變數列值，不判棉板、空腔或板厚"]
     for face, preset in layout.surfaces:
         if preset is None:
             lines.append(f"  {face}：{face_text(kept, face, '不貼（保留原牆）')}")
@@ -481,7 +481,7 @@ def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
 
 
 def stale_reasons(folder: Path, project: GradientProject, record: EndpointRecord) -> list[str]:
-    """endpoint.json 對現在這個資料夾還算不算數：九件都要對，回對不上的那幾件（空的就是有效）。
+    """endpoint.json 對現在這個資料夾還算不算數：十件都要對，回對不上的那幾件（空的就是有效）。
 
     搜尋身分（endpoint.json 與 result.json 的 ``gradient_id`` 都等於 project.json 的）、現在帳本檔的 SHA-256 等於終點綁的、
     現在帳本有收尾（最後一列是帶停止原因與決定的 ``round_decision``）、現在 result.json 檔的 SHA-256 等於終點讀的那一份、
@@ -550,14 +550,22 @@ def _endpoint_lines(folder: Path, project: GradientProject) -> list[str]:
     return _endpoint_section(record)
 
 
+def _report_settings(project: GradientProject, surfaces: Sequence[tuple[str, str | None]]) -> MaterialGradientSettings:
+    """層別與深度共用設定核對：指紋須仍屬本次搜尋，每個可調家族也必須找得到。"""
+    settings = project_settings(project)
+    if settings.fingerprint != project.settings_fingerprint:
+        raise ValueError("設定指紋不同，無法確認這一跑的家族設定")
+    if any(preset is not None and not is_fixed_target(preset) and settings.family_of(preset) is None for _, preset in surfaces):
+        raise ValueError("設定裡找不到這一跑的家族")
+    return settings
+
+
 def _depth_lines(project: GradientProject, surfaces: Sequence[tuple[str, str | None]]) -> list[str]:
     """目前配置每面生效上限；不貼沒有新增層，但仍顯示保存的上限。"""
     try:
-        settings = project_settings(project)
+        settings = _report_settings(project, surfaces)
     except (OSError, ValueError) as error:
-        return [f"每面總深度上限：設定讀不到（{type(error).__name__}）"]
-    if settings.fingerprint != project.settings_fingerprint:
-        return ["每面總深度上限：設定指紋不同，無法確認這一跑的家族上限"]
+        return [f"每面總深度上限：設定無法確認（{type(error).__name__}：{error}）"]
     caps = expanded_max_depths(project.max_depths, tuple(face for face, _ in surfaces))
     fixed = expanded_fixed_surfaces(project.fixed_surfaces, tuple(face for face, _ in surfaces))
     cavities = _preset_cavities(project) if caps else {}
@@ -674,7 +682,7 @@ def render_report(folder: Path) -> str:
     layout: Layout = template_last if template_last is not None else header
     lines += _depth_lines(project, layout.surfaces)
     try:
-        settings: MaterialGradientSettings | None = project_settings(project)
+        settings: MaterialGradientSettings | None = _report_settings(project, layout.surfaces)
     except (OSError, ValueError):
         settings = None
     lines += _point_lines(layout, template_last if template_last is not None else _feasible(rows), _kept_texts(project),
