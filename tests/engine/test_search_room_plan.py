@@ -700,8 +700,8 @@ def test_review1750_2_scattering_whole_mounted_side_adopts_without_research(tmp_
     adopted = adopt_room(saved, candidate, settings=settings)
 
     surfaces = [candidate_corner_surface(item, "front_left", "y0") for item in (saved, candidate, adopted)]
-    assert all(surface is not None and surface[0].model_dump(mode="json") == _review1750_table()
-               for surface in surfaces)
+    assert all(surface is not None and not isinstance(surface[0], float)
+               and surface[0].model_dump(mode="json") == _review1750_table() for surface in surfaces)
     assert surfaces[0] == surfaces[1] == surfaces[2]
     for item in (saved, candidate, adopted):
         scattering = effective_corner_scattering(item.scene, "front_left", "y0")
