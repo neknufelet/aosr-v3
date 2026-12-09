@@ -53,16 +53,21 @@ def classify_launch_error(
     is_active: Callable[[], bool],
     has_exit: Callable[[], bool],
 ) -> Literal["running", "failed", "unknown"]:
-    """啟動指令遇錯時判服務實際狀態：非逾時直接算 failed；逾時先查離開碼與服務，確定沒起來才算 failed。"""
+    """啟動指令遇錯時判服務實際狀態：非逾時直接算 failed；逾時先查離開碼與服務，確定沒起來才算 failed。
+
+    查離開碼檔本身也可能失敗（權限、磁碟，#1746 L2）：兩個查詢都包起來，失敗就回 ``unknown``——呼叫端照白話
+    「開不起來」回覆，不讓那個例外跑出去變成 500。``unknown`` 不寫失敗離開碼：服務可能其實已經起來了。
+    """
     if not (isinstance(error, subprocess.TimeoutExpired) or isinstance(error.__cause__, subprocess.TimeoutExpired)):
         return "failed"
-    if has_exit():
-        return "running"
     try:
-        active = is_active()
+        if has_exit():
+            return "running"
+        if is_active():
+            return "running"
+        return "running" if has_exit() else "failed"
     except Exception:
         return "unknown"
-    return "running" if (active or has_exit()) else "failed"
 
 
 POLL_S = 0.5

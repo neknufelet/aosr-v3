@@ -395,6 +395,34 @@ def test_one_job_at_a_time_on_the_whole_machine(tmp_path: Path) -> None:
     assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]
 
 
+def test_a_launch_timeout_whose_exit_record_cannot_be_read_still_answers_plainly(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L2：開跑逾時後查離開碼檔本身失敗（exit.json 權限）時，第三階段開跑與建替身兩條路都要回白話錯誤，
+    不准讓那個 OSError 跑出去變成 500。"""
+    from aosr.gui.surrogate_builds import SurrogateBuilds, SurrogateRequest
+
+    def timing_out(unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        raise subprocess.TimeoutExpired(cmd=list(argv), timeout=30)
+
+    def unreadable(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("exit.json 權限不夠，讀不到")
+
+    launcher = FakeLauncher()
+    monkeypatch.setattr(launcher, "launch", timing_out)
+
+    jobs = _jobs(_data(tmp_path), launcher)
+    monkeypatch.setattr(jobs, "_exit", unreadable)
+    with pytest.raises(LaunchFailed) as refused:
+        jobs.start(NAME, GradientRequest())
+    assert "逾時" in str(refused.value), str(refused.value)
+
+    builds = SurrogateBuilds(_jobs(_data(tmp_path / "build", surrogate=False), launcher))
+    monkeypatch.setattr(builds, "_exit", unreadable)
+    with pytest.raises(LaunchFailed) as refused_build:
+        builds.start(NAME, SurrogateRequest(search=GradientRequest()))
+    assert "逾時" in str(refused_build.value), str(refused_build.value)
+
+
 def _endpoint_clearing_stale_phase(jobs: GradientJobs, launcher: FakeLauncher, folder: Path, job_id: str,
                                    monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     """#1384 審查：上一跑留下的段落檔，按跑終點就清掉，而且在開新行程之前（新行程還沒起來前不准顯示舊段落）。"""
