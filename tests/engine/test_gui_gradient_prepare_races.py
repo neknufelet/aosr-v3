@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 
 import pytest
 
@@ -262,6 +262,43 @@ def test_build_launch_timeout_when_unit_actually_started_stays_running_and_stopp
     finally:
         prep.close()
 
+
+def test_a_prepare_record_that_is_unreadable_once_does_not_abandon_the_auto_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L1：再核時 prepare.json 暫時讀不到（只有那一次）時，自動接續不放棄、不標中斷；之後讀得到就照常開跑。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    armed = threading.Event()
+    failed_once = threading.Event()
+    real_fenced = prep._is_fenced_interrupted
+    real_read = prep._read
+
+    def fenced(build_id: str, lock_handle: IO[str] | None = None) -> bool:
+        answer = real_fenced(build_id, lock_handle)
+        if lock_handle is None:  # 不重拿準備鎖的那一次就是再核
+            armed.set()
+        return answer
+
+    def flaky_read() -> PendingPrepare | None:
+        if armed.is_set() and not failed_once.is_set():
+            failed_once.set()  # 模擬這一次 prepare.json 讀不到（權限或剛好在換檔）
+            return None
+        return real_read()
+
+    monkeypatch.setattr(prep, "_is_fenced_interrupted", fenced)
+    monkeypatch.setattr(prep, "_read", flaky_read)
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        prep.advance()
+        assert failed_once.is_set(), "再核沒有走到讀 prepare.json 這一步，這一題沒考到"
+        assert len(launcher.launched) == 2, f"自動接續被放棄了：{launcher.launched}"
+        assert cast(Record, prep.status()["prepare"])["state"] == "started"
+    finally:
+        prep.close()
 
 @pytest.mark.parametrize("cut_in", ["interrupt", "close"])
 def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
