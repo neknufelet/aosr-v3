@@ -626,7 +626,9 @@ class GradientPrepare:
                 raise _AutoStartAborted()
             disk = self._read_for_recheck()
             if (disk is None or disk.build_id != record.build_id
-                    or disk.state != "preparing" or disk.stop_requested):
+                    or disk.state != "preparing" or disk.stop_requested
+                    or self._stop.is_set() or self._is_fenced_interrupted(record.build_id)
+                    or record.build_id in self._stop_requested_builds):
                 raise _AutoStartAborted()
 
         self._launch_after_claim(record, log_tail, claimed_box, _claim_after_start_lock, _recheck_after_job_lock)

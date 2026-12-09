@@ -327,6 +327,40 @@ def test_prepare_record_at_recheck_only_retries_read_errors(
     finally:
         prep.close()
 
+
+def test_close_during_prepare_record_recheck_retry_blocks_auto_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L1：再核等重讀時設起關閉旗標，即使讀回原紀錄也不可開搜尋。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    retries: list[float] = []
+    real_read = Path.read_text
+
+    def read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        contents = real_read(path, encoding=encoding, errors=errors)
+        if path == prep.path and not retries and PendingPrepare.model_validate_json(contents).start_attempted:
+            raise PermissionError("已鎖定的準備紀錄暫時無權限")
+        return contents
+
+    def close_during_sleep(delay: float) -> None:
+        retries.append(delay)
+        prep._stop.set()
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(gradient_prepare, "time", SimpleNamespace(time=time.time, sleep=close_during_sleep))
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        prep.advance()
+        assert retries == [gradient_prepare.RECHECK_READ_DELAY_S]
+        assert len(launcher.launched) == 1, "關閉旗標已設起，不可開搜尋"
+    finally:
+        prep.close()
+
+
 @pytest.mark.parametrize("cut_in", ["interrupt", "close"])
 def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut_in: str) -> None:
