@@ -11,10 +11,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from aosr.config import compute_devices
+from aosr.config.compute_devices import ComputeSpecMismatch
 from aosr.reporting.result import SchemeResult
 from aosr.runtime import child_process_env
 from aosr.search.run import CandidateJob
 from tests.engine._search_worker_cases import SCRIPT, SLICE_SCRIPT, prepared_result
+from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table, forbid_child_spawn
 from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 if TYPE_CHECKING:
@@ -108,12 +111,55 @@ def test_bounded_workers_yield_first_finished_and_environment(tmp_path: Path) ->
 
 @pytest.mark.parametrize(("candidate_count", "limit", "actual"), [(1, 6, 1), (2, 6, 2), (3, 2, 2)])
 def test_search_reports_actual_reflection_concurrency(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], candidate_count: int, limit: int, actual: int,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    candidate_count: int, limit: int, actual: int,
 ) -> None:
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 8)
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "2")
     worker, jobs = setup_worker(tmp_path, {}, tuple(range(candidate_count)))
     assert len(tuple(worker(jobs, limit))) == candidate_count
     layout = f"實際：處理器 {actual} 核（{actual} 行程 × 1 緒）"
     assert capsys.readouterr().err.splitlines() == [f"ism_search {layout}", f"art_search {layout}"]
+
+
+def test_search_stops_before_spawn_when_reflection_table_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker, jobs = setup_worker(tmp_path, {}, (0,))
+    change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_search")
+    monkeypatch.setattr(worker, "_parts_by_job", forbid_child_spawn)
+    with pytest.raises(ComputeSpecMismatch, match="ism_search.*不准單核"):
+        next(worker(jobs, 1))
+
+
+@pytest.mark.parametrize(("allowed", "limit"), [(32, 8), (4, 4)])
+def test_search_refuses_worker_count_above_cpu_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: int, limit: int,
+) -> None:
+    worker, jobs = setup_worker(tmp_path, {}, tuple(range(16)))
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: allowed)
+    monkeypatch.setattr(worker, "_parts_by_job", lambda jobs, max_workers: ((),) * len(jobs))
+    monkeypatch.setattr(worker, "_start", forbid_child_spawn)
+    with pytest.raises(ComputeSpecMismatch, match=f"最多 {limit} 行程.*實際是 16 行程"):
+        next(worker(jobs, 16))
+
+
+def test_search_checks_thread_count_in_candidate_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.search import worker as worker_module
+
+    worker, jobs = setup_worker(tmp_path, {}, (0,))
+
+    def wrong_threads(**kwargs: object) -> dict[str, str]:
+        return dict.fromkeys(THREAD_SETTINGS, "2")
+
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(worker_module, "child_process_env", wrong_threads)
+    monkeypatch.setattr(worker, "_parts_by_job", lambda jobs, max_workers: ((),) * len(jobs))
+    monkeypatch.setattr(worker, "_start", forbid_child_spawn)
+    with pytest.raises(ComputeSpecMismatch, match="實際是 1 行程 × 2 緒"):
+        next(worker(jobs, 1))
 
 
 def test_search_web_cache_reaches_the_candidate(

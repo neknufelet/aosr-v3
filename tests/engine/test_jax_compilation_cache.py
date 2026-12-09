@@ -8,10 +8,11 @@ from pathlib import Path
 from aosr import runtime
 from tests.engine._cpu_pins import forward_cpu_pins
 
-CACHE_SETTINGS = tuple(name.upper() for name in (
-    "jax_compilation_cache_dir", "jax_persistent_cache_min_compile_time_secs",
-    "jax_persistent_cache_min_entry_size_bytes",
-))
+CACHE_SETTINGS = (
+    runtime.COMPILATION_CACHE_DIR_VAR,
+    runtime.PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR,
+    runtime.PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR,
+)
 
 PROBE = """
 import logging
@@ -39,6 +40,7 @@ def test_cache_settings_only_appear_with_a_directory(tmp_path: Path) -> None:
     enabled = forward_cpu_pins(runtime.child_process_env(threads=1, env=inherited, jax_cache_dir=tmp_path))
     assert {name: enabled[name] for name in CACHE_SETTINGS} == dict(
         zip(CACHE_SETTINGS, (str(tmp_path), "0", "-1"), strict=True))
+    assert {name: value for name, value in enabled.items() if name not in CACHE_SETTINGS} == manual
 
 
 def test_cache_directory_uses_xdg_or_home(tmp_path: Path) -> None:

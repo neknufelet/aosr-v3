@@ -10,6 +10,7 @@ from typing import Literal, NoReturn
 
 import pytest
 
+from aosr import runtime
 from aosr.config import compute_devices
 from aosr.config.compute_devices import (
     ActualCompute, ComputeSpecMismatch, actual_line, checked_compute, load_compute_devices, stage_cpu_cores,
@@ -19,6 +20,7 @@ from aosr.gradient import cli, surrogate_build
 from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 FEM_STAGES = ("room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem")
+THREAD_SETTINGS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 
 TABLE = """
 [machine]
@@ -55,6 +57,20 @@ def table(tmp_path: Path) -> Path:
     path = tmp_path / "compute_devices.toml"
     path.write_text(TABLE, encoding="utf-8")
     return path
+
+
+def change_reflection_table(path: Path, monkeypatch: pytest.MonkeyPatch, stage: str) -> None:
+    path.write_text(TABLE + f'\n[[stage]]\nkey = "{stage}"\nname = "{stage}"\ndevice = "cpu"\ncpu_cores = 2\n',
+                    encoding="utf-8")
+    monkeypatch.setattr(compute_devices, "config_path", lambda name: path)
+
+
+@pytest.mark.parametrize("reason", ["", "   "])
+def test_blank_single_core_reason_is_refused(table: Path, reason: str) -> None:
+    table.write_text(TABLE + f'\n[[stage]]\nkey = "blank"\nname = "單核"\ndevice = "cpu"\ncpu_cores = 1\n'
+                     f'single_core_reason = "{reason}"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="單核理由不得空白"):
+        load_compute_devices(table)
 
 
 def test_product_table_records_gpu_fem_and_single_thread_reflections() -> None:
@@ -94,12 +110,15 @@ def test_single_core_reason_requires_one_core_in_table_and_at_runtime(table: Pat
         load_compute_devices(table)
 
 
-def test_search_reflection_layout_checks_processes_and_threads_independently() -> None:
-    assert checked_compute("ism_search", ActualCompute("cpu", 2, 1), max_workers=6, candidate_count=2).startswith(
+def test_search_reflection_layout_checks_processes_and_threads_independently(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 8)
+    assert checked_compute("ism_search", ActualCompute("cpu", 2, 1), max_workers=6).startswith(
         "實際：處理器 2 核（2 行程 × 1 緒")
-    for actual in (ActualCompute("cpu", 1, 2), ActualCompute("cpu", 1, 1), ActualCompute("cpu", 3, 1)):
+    assert checked_compute("ism_search", ActualCompute("cpu", 1, 1), max_workers=6).startswith(
+        "實際：處理器 1 核（1 行程 × 1 緒")
+    for actual in (ActualCompute("cpu", 1, 2), ActualCompute("cpu", 3, 1)):
         with pytest.raises(ComputeSpecMismatch, match="2 行程 × 1 緒"):
-            checked_compute("ism_search", actual, max_workers=6, candidate_count=2)
+            checked_compute("ism_search", actual, max_workers=2)
 
 
 @pytest.mark.parametrize(("stage", "actual", "line"), [
@@ -212,11 +231,40 @@ def test_endpoint_reports_single_process_reflections_before_spawn(
     def intercept(*args: object, **kwargs: object) -> NoReturn:
         raise SpawnReached
 
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "2")
     monkeypatch.setattr(subprocess, "Popen", intercept)
     with pytest.raises(SpawnReached):
         cli._spawn_and_wait(tmp_path, "endpoint", 0, device="gpu")
     layout = "實際：處理器 1 核（1 行程 × 1 緒）"
     assert capsys.readouterr().err.splitlines() == [f"算終點 ism_room_run {layout}", f"算終點 art_room_run {layout}"]
+
+
+def forbid_child_spawn(*args: object, **kwargs: object) -> NoReturn:
+    pytest.fail("反射核對未通過就不准開子行程")
+
+
+def test_endpoint_stops_before_spawn_when_reflection_table_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_room_run")
+    monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
+    with pytest.raises(ComputeSpecMismatch, match="ism_room_run.*不准單核"):
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)
+
+
+def test_endpoint_checks_thread_count_in_child_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wrong_threads(**kwargs: object) -> dict[str, str]:
+        return dict.fromkeys(THREAD_SETTINGS, "2")
+
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(runtime, "child_process_env", wrong_threads)
+    monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
+    with pytest.raises(ComputeSpecMismatch, match="實際是 1 行程 × 2 緒"):
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)
 
 
 def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

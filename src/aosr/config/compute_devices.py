@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -21,6 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.paths import config_path
+from aosr.runtime import thread_count
 
 Device = Literal["cpu", "gpu"]
 DEVICE_WORDS: dict[str, str] = {"gpu": "顯卡", "cpu": "處理器"}
@@ -147,12 +149,12 @@ def actual_line(actual: ActualCompute) -> str:
 
 
 def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | None = None,
-                    max_workers: int | None = None, candidate_count: int | None = None) -> str:
+                    max_workers: int | None = None) -> str:
     """拿實際跟規定比；合就回 :func:`actual_line` 那一行，不合丟 :class:`ComputeSpecMismatch`。
 
     規則：規定顯卡 → 實際顯卡、同時不超過那一段的 gpu_processes（沒寫是 1）；或人明確選了退回處理器、規定表准退（寫了 downgrade_cpu_cores），
     而且處理器核數在 2 到上限之間。規定處理器 → 實際處理器、核數在 2 到上限之間。
-    寫了單核理由的段須為單緒；搜尋登記了行程數來源時，另逐批比對設定的上限與候選數。
+    寫了單核理由的段須為單緒；搜尋登記了行程數來源時，同時行程數須在搜尋設定、規定表與機器可用核數的上限內。
     """
     table = load_compute_devices(path)
     spec = table.spec(stage)
@@ -171,13 +173,15 @@ def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | Non
         if spec.downgrade_cpu_cores is None:
             raise ComputeSpecMismatch(f"{head}，規定表沒准這一段退回處理器；要退得先改規定表")
     if spec.single_core_reason is not None:
-        expected_processes = 1
         if spec.cpu_processes_from == "search.max_workers":
-            if max_workers is None or candidate_count is None or min(max_workers, candidate_count) < 1:
-                raise ComputeSpecMismatch(f"{head}，核對搜尋排版要給正數的 max_workers 與候選數")
-            expected_processes = min(max_workers, candidate_count)
-        if actual.processes != expected_processes or actual.threads_per_process != 1:
-            raise ComputeSpecMismatch(f"{head} {expected_processes} 行程 × 1 緒，"
+            if max_workers is None or max_workers < 1:
+                raise ComputeSpecMismatch(f"{head}，核對搜尋排版要給正數的 search.max_workers")
+            max_processes = min(max_workers, limit, allowed_cpu_cores())
+            if actual.processes > max_processes or actual.threads_per_process != 1:
+                raise ComputeSpecMismatch(f"{head}，最多 {max_processes} 行程 × 1 緒，"
+                                          f"實際是 {actual.processes} 行程 × {actual.threads_per_process} 緒")
+        elif actual.processes != 1 or actual.threads_per_process != 1:
+            raise ComputeSpecMismatch(f"{head} 1 行程 × 1 緒，"
                                       f"實際是 {actual.processes} 行程 × {actual.threads_per_process} 緒")
         return actual_line(actual)
     cores = actual.cpu_cores
@@ -185,6 +189,22 @@ def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | Non
         raise ComputeSpecMismatch(f"{head}，處理器要用 {MIN_CPU_CORES} 到 {limit} 核，實際是 {cores} 核"
                                   f"（{actual.processes} 行程 × {actual.threads_per_process} 緒）；不准單核")
     return actual_line(actual)
+
+
+def checked_reflections(entry: Literal["room_run", "search"], *, env: Mapping[str, str] | None = None,
+                        processes: int = 1, max_workers: int | None = None) -> tuple[str, ...]:
+    """核對鏡像法與 ART。手動算房且環境未設緒數時略過；子行程環境必須明寫。"""
+    try:
+        threads = thread_count(env=env)
+    except ValueError as exc:
+        raise ComputeSpecMismatch(f"反射計算：{exc}") from exc
+    if threads is None:
+        if entry == "room_run" and env is None:
+            return ()
+        raise ComputeSpecMismatch("反射計算：子行程沒有緒數設定")
+    actual = ActualCompute("cpu", processes, threads)
+    stages = (f"ism_{entry}", f"art_{entry}")
+    return tuple(f"{stage} {checked_compute(stage, actual, max_workers=max_workers)}" for stage in stages)
 
 
 def allowed_cpu_cores() -> int:

@@ -215,16 +215,15 @@ def _check_room_reflections(search_id: str | None) -> None:
     """搜尋由開候選的父行程報；算這間房由目前這一支行程報。"""
     if search_id is not None:
         return
-    from aosr.config.compute_devices import ActualCompute, checked_compute
+    from aosr.config.compute_devices import checked_reflections
 
-    actual = ActualCompute("cpu", processes=1, threads_per_process=1)
-    for stage in ("ism_room_run", "art_room_run"):
-        sys.stderr.write(f"{stage} {checked_compute(stage, actual)}\n")
+    for line in checked_reflections("room_run"):
+        sys.stderr.write(f"{line}\n")
 
 
 def _run(args: argparse.Namespace) -> int:
-    _check_room_reflections(args.search_id)
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _check_room_reflections(args.search_id)
     _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets

@@ -32,6 +32,8 @@ from typing import Literal, Protocol, cast
 PLATFORMS_VAR = "JAX_PLATFORMS"
 ENABLE_X64_VAR = "JAX_ENABLE_X64"
 COMPILATION_CACHE_DIR_VAR = "JAX_COMPILATION_CACHE_DIR"
+PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR = "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS"
+PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR = "JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES"
 XLA_FLAGS_VAR = "XLA_FLAGS"
 # 開機查顯卡的子行程不准先佔走大半顯卡記憶體（JAX 預設一接上顯卡就先拿七成五）：同時有顯卡搜尋在跑時，
 # 一佔就可能失敗，查的結果反而說「接不上」。
@@ -44,6 +46,7 @@ TRUE_TEXT = "true"
 FALSE_TEXT = "false"
 DEFAULT_PARDISO_THREADS = 1
 _CHILD_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "VIRTUAL_ENV", "TMPDIR")
+_THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 # 低頻有限元素用哪個裝置算（#1639）：父行程（網頁、搜尋）決定，經 child_process_env 交給子行程，子行程只在這裡讀。
 FEM_DEVICE_VAR = "AOSR_FEM_DEVICE"
 FEM_CPU_CORES_VAR = "AOSR_FEM_CPU_CORES"
@@ -96,6 +99,20 @@ def inherited_jax_cache_dir() -> Path | None:
     return Path(directory) if directory else None
 
 
+def thread_count(*, env: Mapping[str, str] | None = None) -> int | None:
+    """讀三個數值庫的緒數設定；全沒寫回 None，只寫一部分或互相不合就報錯。"""
+    source = os.environ if env is None else env
+    values = tuple(source.get(name) for name in _THREAD_ENV)
+    if all(value is None for value in values):
+        return None
+    counts = tuple(int(value) if value and value.isascii() and value.isdecimal() else 0 for value in values)
+    count = counts[0]
+    if count < 1 or any(value != count for value in counts):
+        settings = "、".join(f"{name}={value!r}" for name, value in zip(_THREAD_ENV, values, strict=True))
+        raise ValueError(f"緒數設定要是相同的正整數：{settings}")
+    return count
+
+
 def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | None = None,
                       fem: FemCompute | None = None, jax_cache_dir: Path | None = None) -> dict[str, str]:
     """計算子行程只繼承執行所需環境，並固定使用伺服器的套件來源。
@@ -115,15 +132,15 @@ def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | No
     child = {name: source[name] for name in _CHILD_ENV if name in source}
     child["PYTHONPATH"] = str(Path(package_file).resolve().parent.parent)
     if threads is not None:
-        for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        for name in _THREAD_ENV:
             child[name] = str(threads)
     if fem is not None:
         child[FEM_DEVICE_VAR] = fem.device
         child[FEM_CPU_CORES_VAR] = str(fem.cpu_cores)
     if jax_cache_dir is not None:
         child[COMPILATION_CACHE_DIR_VAR] = str(jax_cache_dir)
-        child["JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS"] = "0"
-        child["JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES"] = "-1"
+        child[PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR] = "0"
+        child[PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR] = "-1"
     return child
 
 
