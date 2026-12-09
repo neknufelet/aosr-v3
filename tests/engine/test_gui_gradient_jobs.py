@@ -981,3 +981,11 @@ def test_completed_search_with_abnormal_exit_still_unlocks_endpoint(tmp_path: Pa
     assert state == 'searched' and jobs._actions(job, state, folder)['endpoint']
     (folder / 'result.json').write_text('{}', encoding='utf-8')
     assert jobs._state(job, folder) != 'searched'
+
+
+@pytest.mark.parametrize('case', ('cached', 'failed', 'timeout', 'stop'))
+def test_completion_probe_does_not_block_or_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """判完成須快取成功與失敗；核對不准鎖住清單或停止鈕。"""
+    from tests.engine._gradient_completion_cases import completion_case
+
+    completion_case(tmp_path, monkeypatch, case)
