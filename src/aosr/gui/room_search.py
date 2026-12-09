@@ -313,24 +313,24 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
     }
     caps: dict[str, float] = {}
     plan_range = room_range.get("plan")
+    low: dict[str, float] = {}
+    for edge in EDGES:
+        span = room_range.get(edge)
+        low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
     if isinstance(plan_range, dict):
-        low: dict[str, float] = {}
-        for edge in EDGES:
-            span = room_range.get(edge)
-            low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
         caps = _plan_caps(scheme, plan_range, low[depth], low[width], library, settings)
         if not any(isinstance(room_range.get(edge), dict) for edge in EDGES) and not _plan_varies(scheme, plan_range):
             # 長寬高全固定、切角只給了一條腿而另一條腿最多是 0：引擎每題都當沒切，等於搜同一間房（sol 複查）。
             raise RoomSearchRefused("切角範圍搜不出不同的房間：角要兩條腿都能大於 0 才會切，請把另一條腿也給範圍或固定值")
-        missing = missing_potential_corners(
-            scheme, plan_range, front, _fixed_plan(scheme),
-            lambda raw, fixed: _plan_ends(raw, fixed)[:2],
-            depth_low=low[depth], depth_high=largest[depth], library=library, settings=settings,
-        )
-        if missing:
-            raise RoomSearchRefused(plain_plan_message(
-                f"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：{'、'.join(missing)}"
-            ))
+    missing = missing_potential_corners(
+        scheme, plan_range if isinstance(plan_range, dict) else {}, front, _fixed_plan(scheme),
+        lambda raw, fixed: _plan_ends(raw, fixed)[:2], depth_low=low[depth], depth_high=largest[depth],
+        width_high=largest[width], library=library, settings=settings,
+    )
+    if missing:
+        raise RoomSearchRefused(plain_plan_message(
+            f"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：{'、'.join(missing)}"
+        ))
     return response, caps
 
 
@@ -373,13 +373,13 @@ def _zone_setting(listed: Mapping[str, ZoneDesign], zone: SurfaceZone) -> ZoneDe
 
 def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
                listed: Mapping[str, ZoneDesign],
-               library: Sequence[LibraryEntry] = ()) -> tuple[SurfaceMaterial, MaterialScattering | None]:
+               library: Sequence[LibraryEntry] = (), *, side: str | None = None) -> tuple[SurfaceMaterial, MaterialScattering | None]:
     """一面牆沒圈的地方（補滿區）的初始材質與散射（與 ``plan_corners``／``wallBase`` 共用同一套三層優先序）。"""
     rest = [zone for zone in zones if zone not in openings] or list(zones)
     if len(rest) == 1:
         return _under(rest[0], _zone_setting(listed, rest[0]))
     active_library = library or builtin_entries()
-    items = wall_base_candidates(rest, listed, active_library, _opening_ids(active_library))
+    items = wall_base_candidates(rest, listed, active_library, _opening_ids(active_library), side=side)
     if items:
         return items[0]
     return _under(rest[0], _zone_setting(listed, rest[0]))
@@ -387,11 +387,11 @@ def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
 
 def _adopt_wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
                      listed: Mapping[str, ZoneDesign], library: Sequence[LibraryEntry],
-                     wall_value: float | None = None) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
+                     wall_value: float | None = None, *, side: str | None = None) -> tuple[SurfaceMaterial, MaterialScattering | None] | None:
     """採用補新空隙的底材：跟搜房型快照同一支挑法（``_wall_base``）；挑出來的若不是一般底材（03 指定、取代原牆的區），
     就不補、交給驗證報，不把 03 的材料抄進新空隙（sol 審第六～八輪）。"""
     active_library = library or builtin_entries()
-    target = _wall_base(zones, openings, listed, library)
+    target = _wall_base(zones, openings, listed, library, side=side)
     # 散射只比數值、出處文字不算；比中了就沿用那一塊一般底材自己的紀錄（sol 第二次最後複查）。
     return next((_under(zone, _zone_setting(listed, zone)) for zone in zones
                  if zone not in openings and is_wall_base_zone(zone.material, _zone_setting(listed, zone),
@@ -422,7 +422,7 @@ def _own_wall_with_map(wall: str, zones: Sequence[SurfaceZone], size: tuple[floa
     listed = settings.zones.get(wall, {}) if settings is not None else {}
     openings = [zone for zone in zones
                 if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
-    material, scattering = _wall_base(zones, openings, listed, library)
+    material, scattering = _wall_base(zones, openings, listed, library, side=wall)
     if len(openings) == len(zones):
         return tuple(zones), {zone.id: zone for zone in openings}
     if not openings:
@@ -455,12 +455,14 @@ def _own_wall(wall: str, zones: Sequence[SurfaceZone], size: tuple[float, float]
 
 
 def _own_corners(scheme: Scheme, settings: DesignSettings | None) -> dict[str, object] | None:
-    """斜牆的初始材質：自己給了照它，03 貼上去的層拆掉、背後換過的換回（跟 04 的原牆同一支）。"""
+    """斜牆初始材質：自選的完整保留；自動跟側牆的才拆層、換回背牆（與 04 共用）。"""
     plan = scheme.scene.plan
     if plan is None or not plan.corner_materials:
         return None
     if scheme.scene.surface_zones_by_wall is None:
-        return {name: (PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall)
+        picked = picked_corner_materials(scheme, settings)
+        return {name: (PlanCornerMaterial(material=item.material.wall)
+                       if name not in picked and isinstance(item.material, MountedOnWall)
                        else item).model_dump(mode="json") for name, item in plan.corner_materials.items()}
     try:
         baseline = derive_baseline(scheme, settings=settings).scheme.scene.plan
@@ -720,7 +722,7 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
         openings = [zone for zone in zones
                     if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
         # 跟搜房型快照、01 的 wallBase 同一支挑法，不另寫一套（sol 審第七、八輪）。
-        base_by_wall[wall] = _adopt_wall_base(zones, openings, listed, library, wall_values.get(wall))
+        base_by_wall[wall] = _adopt_wall_base(zones, openings, listed, library, wall_values.get(wall), side=wall)
         blank_by_wall[wall] = _blank_fill_base(zones, openings, listed, library)
         rebuilt, origin_map = _own_wall_with_map(wall, zones, wall_size_m(user.scene.room_m, wall), settings, is_opening, library)
         opening_only[wall] = rebuilt
@@ -799,7 +801,7 @@ def _check_new_gaps(wall_label: str, added: Sequence[RectangleZone],
 def _check_new_corners(candidate: Scheme, scene: Scene) -> None:
     """採用時切到的角，存下的斜牆材料與引擎實際散射必須等於候選算分用的；挑過與沒挑都要比（H7 第五、六輪）。"""
     plan, cut = scene.plan, cut_corners(candidate.scene.plan, candidate.scene.room_m)
-    if plan is None or not cut or not plan.corner_materials:
+    if plan is None or not cut:
         return
     frame = plan.frame(scene.room_m)
     for corner in sorted(cut):

@@ -1,7 +1,6 @@
 """網頁存檔與預覽前，由伺服器補上真正切到的斜牆初始材質。"""
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -12,6 +11,7 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
+from aosr.gui.plan_corner_rules import max_legal_corner_length
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
@@ -184,7 +184,19 @@ def _side_base_material(
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
 ) -> PlanCornerMaterial | None:
-    """從側牆矩形分區依三層優先序取 01 底材；同優先層內衝突或驗不起來就回 None。"""
+    """取 01 側牆底材；整面貼層也拆回原牆寫進斜牆，避免採用時跟著完整貼層走。"""
+    if len(cells) == 1 and isinstance(cells[0], dict) and cells[0].get("area") == "whole_wall":
+        try:
+            zone = WholeWallZone.model_validate(cells[0])
+            setting = listed.get("whole_wall")
+            if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
+                return PlanCornerMaterial(material=setting.backing_wall, scattering=setting.backing_scattering)
+            if isinstance(zone.material, MountedOnWall):
+                return PlanCornerMaterial(material=zone.material.wall,
+                                          scattering=setting.mounted_wall_scattering if setting is not None else None)
+        except ValueError:
+            return None
+        return None
     rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
     if not rectangles:
         return None
@@ -193,30 +205,6 @@ def _side_base_material(
         return side_corner_material(side, parsed, listed, library, is_opening)
     except ValueError:
         return None
-
-
-def _max_corner_length(
-    end_low: float,
-    end_high: float,
-    side_low: float,
-    side_high: float,
-    depth_low: float,
-    depth_high: float,
-    dy_max: float,
-    tolerance_m: float,
-) -> float:
-    """切角在搜尋範圍內能達到的最大斜邊長（鈍角取 depth_low、恆銳角取 depth_high，並在四組可達腿長端點取最大）。"""
-    if dy_max >= 0.0:
-        sin_tilt = 1.0 if depth_low <= 0.0 else dy_max / math.hypot(depth_low, dy_max)
-    else:
-        sin_tilt = -1.0 if depth_high <= 0.0 else dy_max / math.hypot(depth_high, dy_max)
-    a_vals = (max(end_low, tolerance_m), end_high)
-    b_vals = (max(side_low, tolerance_m), side_high)
-    return max(
-        math.sqrt(max(0.0, a * a + b * b + 2.0 * a * b * sin_tilt))
-        for a in a_vals
-        for b in b_vals
-    )
 
 
 def missing_potential_corners(
@@ -228,6 +216,7 @@ def missing_potential_corners(
     *,
     depth_low: float,
     depth_high: float | None = None,
+    width_high: float | None = None,
     library: Sequence[LibraryEntry] | None = None,
     settings: DesignSettings | None = None,
 ) -> tuple[str, ...]:
@@ -237,6 +226,8 @@ def missing_potential_corners(
         return ()
     limits = plan_limits()
     resolved_depth_high = depth_low if depth_high is None else depth_high
+    fixed_width = scheme.scene.room_m.Ly if front in ("x0", "xL") else scheme.scene.room_m.Lx
+    resolved_width_high = fixed_width if width_high is None else width_high
     left_side, right_side = {"x0": ("y0", "yL"), "xL": ("yL", "y0"), "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
@@ -244,15 +235,16 @@ def missing_potential_corners(
     picked = resolved_picks(scheme, settings) & own
     sf_low, sf_high = plan_end_bounds(plan_range.get("side_front_inset_m"), fixed_plan["side_front_inset_m"])
     sb_low, sb_high = plan_end_bounds(plan_range.get("side_back_inset_m"), fixed_plan["side_back_inset_m"])
-    dy_by_end = {"front": sf_high - sb_low, "back": sb_high - sf_low}
+    insets = {"front": (sf_low, sf_high), "back": (sb_low, sb_high)}
     missing: list[str] = []
     for end in ("front", "back"):
         end_low, end_high = plan_end_bounds(plan_range.get(f"{end}_corner_end_m"), fixed_plan[f"{end}_corner_end_m"])
         side_low, side_high = plan_end_bounds(plan_range.get(f"{end}_corner_side_m"), fixed_plan[f"{end}_corner_side_m"])
         if end_high <= limits.tolerance_m or side_high <= limits.tolerance_m:
             continue
-        if limits.too_short(_max_corner_length(
-            end_low, end_high, side_low, side_high, depth_low, resolved_depth_high, dy_by_end[end], limits.tolerance_m,
+        if limits.too_short(max_legal_corner_length(
+            (end_low, end_high), (side_low, side_high), (depth_low, resolved_depth_high),
+            insets[end], insets["back" if end == "front" else "front"], resolved_width_high, limits,
         )):
             continue
         for corner, side in ((f"{end}_left", left_side), (f"{end}_right", right_side)):
@@ -332,13 +324,19 @@ def candidate_corner_surface(
     side: str,
 ) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
     """候選切到的斜牆在搜尋算分時實際用的材料：候選 corner_materials 有就取它，否則取候選那一側整面側牆。"""
-    scored = candidate.scene.plan.corner_materials if candidate.scene.plan is not None else None
+    return _scene_corner_surface(candidate.scene, corner, side)
+
+
+def _scene_corner_surface(
+    scene: Scene, corner: CornerName, side: str,
+) -> tuple[SurfaceMaterial | float, MaterialScattering | None] | None:
+    scored = scene.plan.corner_materials if scene.plan is not None else None
     if scored and corner in scored:
         return scored[corner].material, scored[corner].scattering
-    side_zones = (candidate.scene.surface_zones_by_wall or {}).get(side)
+    side_zones = (scene.surface_zones_by_wall or {}).get(side)
     if side_zones and len(side_zones) == 1 and isinstance(side_zones[0], WholeWallZone):
         return side_zones[0].material, side_zones[0].scattering
-    fixed = (candidate.scene.impedance_pa_s_per_m_by_wall or {}).get(side)
+    fixed = (scene.impedance_pa_s_per_m_by_wall or {}).get(side)
     return (fixed, None) if fixed is not None else None
 
 
@@ -359,15 +357,14 @@ def _scattering_numbers(scattering: WallScattering | None) -> tuple[float | None
 
 def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, side: str) -> bool:
     """採用後的切角斜牆與候選算分用的斜牆是否相同：材料與引擎實際散射（忽略出處文字）都要對得上。"""
-    corners = scene.plan.corner_materials if scene.plan is not None else None
-    item = corners.get(corner) if corners else None
-    expected = None if item is None else candidate_corner_surface(candidate, corner, side)
-    if item is None or expected is None:
-        return True
+    actual = _scene_corner_surface(scene, corner, side)
+    expected = candidate_corner_surface(candidate, corner, side)
+    if actual is None or expected is None:
+        return False
+    material = actual[0]
     same_material = (
-        isinstance(item.material, ConstantImpedance) and item.material.impedance_pa_s_m == expected[0]
-        if isinstance(expected[0], float)
-        else item.material == expected[0]
+        (material.impedance_pa_s_m if isinstance(material, ConstantImpedance) else material)
+        == (expected[0].impedance_pa_s_m if isinstance(expected[0], ConstantImpedance) else expected[0])
     )
     if not same_material:
         return False

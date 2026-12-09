@@ -53,14 +53,16 @@ function baseEntries() {
   return libraryEntries("fixed").filter(entry => !isOpening(entry) && (entry.placement?.group === "surface_itself"
     || (entry.placement?.group === "ceiling_build" && !zoneBuiltinIds.has(entry.id))));
 }
-function choices(walls) {
-  return baseEntries().filter(entry => walls.every(wall => usableHere(entry, wall)));
+function choices(walls, corner = false) {
+  const entries = corner ? assignableEntries().filter(entry => !isOpening(entry)
+    && (fixedSurface(entry) || (entry.kind === "construction" && entry.backing === "zone_wall"))) : baseEntries();
+  return entries.filter(entry => walls.every(wall => usableHere(entry, wall)));
 }
 // 一面現在的材料是材料庫哪一筆：先找這一面能當初始材質的那幾筆（自己做的固定阻抗也在裡面，老闆 12-04：選了「木地板 貼混凝土」
 // 卻寫成「固定阻抗 61,740」），再找其他固定材料；固定阻抗只認這一面選得到的（Fable 審 #1631 低：牆的阻抗剛好等於自己做的
 // 地板那一筆，不寫成地板的名字）。
-function knownEntry(material, walls) {
-  const here = choices(walls).find(item => sameAsEntry(item, material));
+function knownEntry(material, walls, corner = false) {
+  const here = choices(walls, corner).find(item => sameAsEntry(item, material));
   if (here || material.kind === "constant_impedance") return here ?? null;
   return libraryEntries("fixed").find(item => sameAsEntry(item, material)) ?? null;
 }
@@ -70,6 +72,9 @@ function filled(material) {
   return {...material, points: material.points.map(point => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}))};
 }
 function sameAsEntry(entry, material) {
+  if (entry.kind === "construction" && entry.backing === "zone_wall") {
+    return material?.kind === "mounted_on_wall" && sameMaterial(entry.layers, material.layers);
+  }
   const chosen = fixedSurface(entry);
   return sameMaterial(filled(chosen), material) || sameMaterial(chosen, material);
 }
@@ -153,8 +158,8 @@ function wallBaseInfo(wall) {
 function wallBase(wall) { return wallBaseInfo(wall)?.material ?? null; }
 // 一面現在的初始材質：{id, text, title}；材料庫認得的寫它的全名（老闆 12-04：切掉括號的「木地板」看不出是哪一種），
 // 認不得的固定阻抗寫數字，其他寫「自訂」。
-function materialNow(material, walls) {
-  const entry = knownEntry(material, walls);
+function materialNow(material, walls, corner = false) {
+  const entry = knownEntry(material, walls, corner);
   if (entry) return {id: entry.id, text: entry.label, title: entry.label};
   if (material.kind === "constant_impedance")
     return {id: CONSTANT, text: `固定阻抗 ${shownNumber(material.impedance_pa_s_m)}`, title: "帕·秒／公尺"};
@@ -173,7 +178,7 @@ function cornerPicked(corner) {
 }
 // 斜牆的初始材質：挑過就照挑的；沒挑且側牆底材一致就顯示側牆底材並標「同側牆」，衝突時紅字「請選一個」。
 function cornerNow(group) {
-  if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls);
+  if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls, true);
   const info = wallBaseInfo(group.walls[0]);
   if (info?.conflict) return {id: null, text: "請選一個", title: "側牆底材互相衝突，請先替這面斜牆選一個材質", needPick: true};
   return {...wallNow(group.walls[0]), note: "同側牆"};
@@ -513,7 +518,7 @@ function picker(group, now) {
   const list = document.createElement("div");
   list.className = "initial-pick"; list.setAttribute("role", "group"); list.setAttribute("aria-label", `${group.name}換成`);
   // 斜牆跟六面同一份選單（#1446 第 1 條：實測表也收）。
-  const entries = choices(group.walls);
+  const entries = choices(group.walls, Boolean(group.corner));
   // 寫全名（老闆 12-04：「木地板」跟「木地板 16 mm＋40 mm 龍骨」看不出差在哪；全名寫了墊木條鋪在混凝土上）。
   const options = [...entries.map(entry => ({id: entry.id, text: entry.label, title: entry.label, entry})),
                    {id: CONSTANT, text: "固定阻抗", title: "帕·秒／公尺", entry: null}];
@@ -580,7 +585,13 @@ function changed(document, group, entry, swapped = [], backed = [], pickedBefore
       const fw = (typeof inputPreview !== "undefined" ? inputPreview?.room_facts?.front_wall : null) ?? frontWall();
       document.scene.plan = emptyPlan(fw);
     }
-    const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
+    let material = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]};
+    if (entry?.kind === "construction" && entry.backing === "zone_wall") {
+      const base = wallBaseInfo(group.walls[0]);
+      if (!base?.material || base.conflict) throw new Error("側牆底材互相衝突或沒有原牆，無法確定這個貼層背後的原牆；請先選定側牆底材");
+      material = {kind: "mounted_on_wall", layers: structuredClone(entry.layers), wall: structuredClone(base.material)};
+    }
+    const own = {material};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
     return document;
