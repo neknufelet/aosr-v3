@@ -447,7 +447,7 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     最後核這一次方案的原牆、固定在方案材料的片存的、走得到不貼的搜尋片存的貼面構造（3a 替-03），跟替身訓練時的同一份
     （``check_original_walls``，#1100）。"""
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
-    from aosr.gradient.material_checks import check_reachable_materials
+    from aosr.gradient.material_checks import check_reachable_materials, checkable_entries
     from aosr.gradient.surrogate_coverage import (
         check_covers, check_original_walls, fixed_targets, held_walls, kept_walls, original_walls_of, reachable_families,
         scheme_saved_walls,
@@ -458,10 +458,11 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     frozen = expanded_fixed_surfaces(fixed, names) if fixed else {}
     search = [name for name in names if name not in frozen]
     reachable = reachable_families(materials.settings, search, allowed, frozen.values())
-    for note in check_reachable_materials(materials, tuple(float(value) for value in model.frequencies_hz),
-                                          reachable=reachable, density_kg_m3=scheme.scene.density_kg_m3,
-                                          sound_speed_m_s=scheme.scene.sound_speed_m_s, entries=entries):
-        sys.stderr.write(f"注意：{note}\n")
+    if checkable_entries(materials, entries):
+        for note in check_reachable_materials(materials, tuple(float(value) for value in model.frequencies_hz),
+                                              reachable=reachable, density_kg_m3=scheme.scene.density_kg_m3,
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, entries=entries):
+            sys.stderr.write(f"注意：{note}\n")
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
                  fixed_surfaces=frozen, model=surrogate)
     saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)

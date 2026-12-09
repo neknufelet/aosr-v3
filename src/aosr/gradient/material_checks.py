@@ -13,12 +13,18 @@ if TYPE_CHECKING:
     from aosr.reporting.scheme import Scheme
 
 
+def checkable_entries(materials: SearchMaterials, entries: Sequence[LibraryEntry] | None = None,
+                      ) -> tuple[OptimizableEntry | TunableLayersEntry, ...]:
+    """只挑需要核物理的使用者家族，不讀頻點或方案。"""
+    return tuple(entry for entry in (materials.entries if entries is None else entries)
+                 if isinstance(entry, OptimizableEntry | TunableLayersEntry))
+
+
 def check_reachable_materials(materials: SearchMaterials, frequencies_hz: Sequence[float], *,
                               reachable: Collection[str], density_kg_m3: float, sound_speed_m_s: float,
                               entries: Sequence[LibraryEntry] | None = None) -> tuple[str, ...]:
     """在呼叫者執行緒以雙精度核物理：可達的照擋，閒置的只回提醒，離開即恢復原精度。"""
-    selected = tuple(entry for entry in (materials.entries if entries is None else entries)
-                     if isinstance(entry, OptimizableEntry | TunableLayersEntry))
+    selected = checkable_entries(materials, entries)
     if not selected:
         return ()
     notes: list[str] = []
@@ -48,6 +54,8 @@ def check_build_materials(materials: SearchMaterials, frequencies_hz: Sequence[f
                           allowed: Mapping[str, Sequence[str]], fixed: Mapping[str, str],
                           entries: Sequence[LibraryEntry]) -> tuple[str, ...]:
     """建替身照實際面片、准用與固定構造，與開跑用同一支可達判斷。"""
+    if not checkable_entries(materials, entries):
+        return ()
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.surrogate_coverage import reachable_families
 
