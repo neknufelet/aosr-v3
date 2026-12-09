@@ -31,7 +31,6 @@ from aosr.config.material_gradient import FIXED_TARGET_PREFIX
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui import reference_only
-from aosr.gui.plan_corners import resolved_picks
 from aosr.gui.labels import LABELS, WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
@@ -257,7 +256,8 @@ def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
     """寫死的斜牆就是它那一側側牆（整面一區）換過的背牆時，換回設計設定記的換之前那一面（審查：第三階段把斜牆寫死成
     當下側牆的材料，背牆換過就寫成新的那一面，基準跟著拿新的、算成沒動）。對不上就 None，照舊拆。"""
     plan = design.scene.plan
-    if settings is None or plan is None or corner in resolved_picks(design, settings):
+    if (settings is None or plan is None
+            or (settings.picked_corners is not None and corner in settings.picked_corners)):
         return None
     side = plan.frame(design.scene.room_m).box_wall(corner)
     zones = tuple((design.scene.surface_zones_by_wall or {}).get(side, ()))
@@ -274,7 +274,7 @@ def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
 
 def _baseline_corners(design: Scheme, original: OriginalWalls | None,
                       settings: DesignSettings | None = None) -> dict[CornerName, PlanCornerMaterial] | None:
-    """基準斜牆：指原方案就照原方案；沒指時保留自選角，只有自動角跟側牆換回背牆或拆層。"""
+    """基準斜牆：指原方案就照原方案；沒指時只保留設計設定明確自選的角，其餘跟側牆換回背牆或拆層。"""
     plan = design.scene.plan
     if original is not None:
         if plan_shape(original.plan) != plan_shape(plan):
@@ -284,7 +284,7 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
         return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
     if plan is None or plan.corner_materials is None:
         return None
-    picked = resolved_picks(design, settings)
+    picked = settings.picked_corners if settings is not None and settings.picked_corners is not None else ()
     return {name: item if name in picked else _swapped_corner(design, name, item, settings)
             or (PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item)
             for name, item in plan.corner_materials.items()}
