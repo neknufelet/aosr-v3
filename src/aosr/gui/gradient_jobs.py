@@ -67,7 +67,7 @@ from aosr.gui.gradient_plan import (
 )
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
-from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.search_view import held_search
 from aosr.gui.surrogate_slots import missing_parts, surrogate_path
@@ -226,11 +226,11 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
     return reachable_families(settings, search, plan.allowed, plan.fixed_surfaces.values())
 
 
-def _listed_families(design: DesignSettings | None, request: GradientRequest) -> frozenset[str] | None:
+def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
     """每個搜尋區都明列准用材料時，組計畫前就知道哪些使用者家族可能用到。"""
     if design is None:
         return None
-    selected = set() if request.family is None else {request.family}
+    selected: set[str] = set()
     for zones in design.zones.values():
         for zone in zones.values():
             if zone.mode == "search":
@@ -318,11 +318,15 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
 
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
-             pair: bool = True, read_original: OriginalReader | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
+             pair: bool = True, read_original: OriginalReader | None = None,
+             material_warnings: list[str] | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
         只讀一次的，#1285-3）；沒給就每次現讀。"""
-        materials, entries = self._materials(required=_listed_families(design, request))
+        from aosr.gradient.material_checks import check_reachable_materials
+
+        required = _listed_families(design)
+        materials, entries = self._materials(required=required)
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
         try:
@@ -332,10 +336,21 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
                                *(entry.id for entry in entries if fixed_surface(entry) is not None)))
-        plan = plan_search(scheme, design, request, materials.settings, fixed_ids, range_check=range_check,
+        effective = (request.model_copy(update={"family": None})
+                     if required is not None and request.family not in required else request)
+        plan = plan_search(scheme, design, effective, materials.settings, fixed_ids, range_check=range_check,
                            depth_targets=library_depth_targets(materials.settings, entries,
                                                                read_original=read_original or self._read_original),
                            tie_inputs=TieInputs(materials.presets, entries, self.capabilities), pair=pair)
+        axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH_48)[0]
+        try:
+            notes = check_reachable_materials(materials, axis, reachable=plan_reachable(plan, materials.settings),
+                                              entries=entries, density_kg_m3=scheme.scene.density_kg_m3,
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s)
+        except MaterialsRefused as error:
+            raise PlanRefused(str(error)) from error
+        if material_warnings is not None:
+            material_warnings.extend(notes)
         return plan, materials, entries
 
     def symmetry(self, document: object, design_value: object) -> dict[str, object]:
@@ -634,7 +649,8 @@ class GradientJobs:
         text, scheme, design = self.inputs(scheme_id)
         # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
         reader = functools.cache(self._read_original)
-        plan, materials, entries = self.plan(scheme, design, request, read_original=reader)
+        warnings: list[str] = []
+        plan, materials, entries = self.plan(scheme, design, request, read_original=reader, material_warnings=warnings)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
@@ -652,6 +668,7 @@ class GradientJobs:
         # 有一區寫了自己的可調範圍才多這一格（#1199，給分區頁畫實際用的範圍；沒有時回覆逐位不變）。
         ranges = {"ranges": used_ranges(plan, settings)} if plan.ranges else {}
         return {**({} if reference is None else {"reference_only": reference}), **ranges,
+                **({"material_warnings": warnings} if warnings else {}),
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
                 "wall_names": wall_words(scheme),
@@ -688,7 +705,8 @@ class GradientJobs:
                                     "已照現在的內容重新預覽，看過再按一次")
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
         stale(self._library_entries())
-        plan, materials, entries = self.plan(scheme, design, request)
+        warnings: list[str] = []
+        plan, materials, entries = self.plan(scheme, design, request, material_warnings=warnings)
         stale(entries)
         # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
         # 不讓人建完替身才知道開不了；什麼都還沒寫。
@@ -740,7 +758,8 @@ class GradientJobs:
                     shutil.rmtree(directory, ignore_errors=True)  # 沒有 job.json 的資料夾清單不收，清掉不留半套
                     raise
                 self._save(job)
-                return self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)]))
+                return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)])),
+                        **({"material_warnings": warnings} if warnings else {})}
 
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
