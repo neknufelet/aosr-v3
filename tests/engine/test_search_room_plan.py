@@ -713,6 +713,67 @@ def test_review1750_2_scattering_whole_mounted_side_adopts_without_research(tmp_
     assert retained.scattering is not None and retained.scattering.model_dump(mode="json") == layer_scattering
 
 
+@pytest.mark.parametrize("wall_value", [None, 0.29], ids=["default", "wall-setting"])
+def test_review1750_2_scattering_whole_swapped_backing_adopts_without_research(
+    tmp_path: Path, wall_value: float | None,
+) -> None:
+    """#1750 審查第 2 條散射（背牆換過）：新材料帶 S、原牆無散射，三處斜牆一致且採用成功。"""
+    import json
+
+    from aosr.gui.plan_corners import (
+        candidate_corner_surface, effective_corner_scattering, fill_corner_materials, same_corner_surface,
+    )
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from aosr.materials.library import FixedEntry
+    from aosr.materials.scattering import MaterialScattering
+    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+
+    document = _review1750_scheme().model_dump(mode="json")
+    original = _review1750_table()
+    replacement = FixedEntry.model_validate({
+        "id": "review_swapped_backing", "label": "背牆散射考卷表", "kind": "fixed",
+        "material": _review1750_table(2450.0), "scattering": {"value": 0.67, "source": "#1750 背牆考卷自編"},
+        "provenance": "literature", "source": "考卷自編", "links": [], "notes": [],
+    })
+    assert replacement.scattering is not None
+    document["scene"]["surface_zones_by_wall"]["y0"][0].update(
+        material=replacement.material.model_dump(mode="json"),
+        scattering=replacement.scattering.model_dump(mode="json"),
+    )
+    document["scene"].pop("scattering_by_wall", None)
+    if wall_value is not None:
+        document["scene"]["scattering_by_wall"] = {"y0": wall_value}
+    backing = ZoneDesign.model_validate({"mode": "search", "backing_entry": replacement.id, "backing_wall": original})
+    assert backing.backing_scattering is None
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), picked_corners=(),
+                              zones={"y0": {"whole_wall": backing}})
+    saved_path = tmp_path / "review1750-swapped-backing-scattering.json"
+    saved_path.write_text(json.dumps(fill_corner_materials(document, library=(replacement,), settings=settings)),
+                          encoding="utf-8")
+    saved = Scheme.model_validate_json(saved_path.read_text(encoding="utf-8"))
+    candidate = stage_one_snapshot(saved, library=(replacement,), settings=settings)
+    adopted = adopt_room(saved, candidate, library=(replacement,), settings=settings)
+
+    surfaces = [candidate_corner_surface(item, "front_left", "y0") for item in (saved, candidate, adopted)]
+    assert all(surface is not None and not isinstance(surface[0], float)
+               and surface[0].model_dump(mode="json") == original for surface in surfaces)
+    assert surfaces[0] == surfaces[1] == surfaces[2]
+    expected = MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value
+    for item in (saved, candidate, adopted):
+        scattering = effective_corner_scattering(item.scene, "front_left", "y0")
+        value = scattering.value if isinstance(scattering, MaterialScattering) else scattering
+        assert (MATERIAL_SCATTERING_DEFAULT_S if value is None else value) == expected
+        assert same_corner_surface(item.scene, candidate, "front_left", "y0")
+    assert candidate.scene.surface_zones_by_wall is not None
+    baseline = candidate.scene.surface_zones_by_wall["y0"][0]
+    assert baseline.material.model_dump(mode="json") == original and baseline.scattering is None
+    assert adopted.scene.surface_zones_by_wall is not None
+    retained = adopted.scene.surface_zones_by_wall["y0"][0]
+    assert retained.material.model_dump(mode="json") == _review1750_table(2450.0)
+    assert retained.scattering == replacement.scattering
+
+
 def test_review1750_3_picked_mounted_corner_survives_snapshot_and_adoption() -> None:
     """#1750 審查第 3 條：明確指定的貼層斜牆沒有改動，搜尋不拆層、採用不要求重搜。"""
     from aosr.gui.room_search import adopt_room, stage_one_snapshot
