@@ -139,8 +139,8 @@ def test_a_lower_room_that_cannot_hold_the_door_is_short_not_a_crash() -> None:
 
 
 @pytest.mark.parametrize("whole_wall", [False, True], ids=["partitioned-measured", "whole-measured"])
-def test_refit_walls_keeps_picked_corner_on_measured_side_wall_and_refuses_unpicked(whole_wall: bool) -> None:
-    """H7 搜尋候選：實測側牆＋已挑前左斜牆→候選斜牆用挑的材料；沒挑→白話擋並帶「前左斜牆」。"""
+def test_refit_walls_keeps_picked_corner_on_measured_side_wall_and_follows_unpicked(whole_wall: bool) -> None:
+    """H7 搜尋候選：實測側牆＋已挑前左斜牆→候選斜牆用挑的材料；沒挑→斜牆照那一側側牆（#1446 第 1 條）。"""
     own = PlanCornerMaterial.model_validate({"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}})
     snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
     doc = snapshot.model_dump(mode="json")
@@ -165,6 +165,16 @@ def test_refit_walls_keeps_picked_corner_on_measured_side_wall_and_refuses_unpic
     assert short == 0.0
     assert moved.scene.plan is not None and moved.scene.plan.corner_materials == {"front_left": own}
 
-    with pytest.raises(ValueError, match="先到『材質』幫前左斜牆選一個材料"):
-        refit_walls(project_in(unpicked_original, unpicked_original.scene.room_m, front_cut, replace_plan=True),
-                    unpicked_original, plan_searched=True)
+    # #1446 第 1 條：沒挑也不再擋——分區側牆把補滿區的實測表寫進斜牆；整面一區的側牆不寫，由引擎照側牆取。
+    moved_unpicked, short_unpicked = refit_walls(
+        project_in(unpicked_original, unpicked_original.scene.room_m, front_cut, replace_plan=True),
+        unpicked_original, plan_searched=True)
+    assert short_unpicked == 0.0
+    plan = moved_unpicked.scene.plan
+    assert plan is not None
+    if whole_wall:
+        assert not plan.corner_materials
+    else:
+        assert plan.corner_materials is not None
+        assert plan.corner_materials["front_left"].material.model_dump(mode="json") == _door_material()
+    Scheme.model_validate(moved_unpicked.model_dump(mode="json"))  # 整份驗（帶切角平面與實測斜牆）
