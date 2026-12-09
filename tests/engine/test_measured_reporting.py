@@ -8,6 +8,7 @@ from typing import Literal, cast
 import pytest
 from pydantic import ValidationError
 
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import report_io, report_output
@@ -42,7 +43,8 @@ def test_measured_seams_output_is_optional_closed_and_has_facts() -> None:
     assert isinstance(facts, dict) and '沒有基準' in str(facts['reference'])
     assert {'quantity', 'unit', 'reference', 'validity'} <= facts.keys()
     names = cast(dict[str, list[str]], facts['propertyNames'])
-    assert set(names['enum']) == set(Wall.wall_names())
+    # 六面牆名，加上斜牆自己給實測表時的角名（#1446 第 1 條）。
+    assert set(names['enum']) == {*Wall.wall_names(), *CORNERS}
     # 型別都對（牆名對接縫元組），錯的是值：整張空的、沒有這面牆、順序反了、只有一端。
     bad_cases: tuple[dict[str, tuple[MeasuredSeam, ...]], ...] = (
         {}, {'unknown': seams}, {'floor': tuple(reversed(seams))}, {'floor': seams[:1]})

@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict
 
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.gui.labels import WALLS
-from aosr.gui.wall_words import wall_words
-from aosr.geometry.shoebox import Wall
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.reporting.scheme import effective_plan
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_surfaces import RectangleZone
@@ -36,7 +36,18 @@ def measured_materials(scheme: Scheme) -> dict[str, MeasuredImpedance]:
             if isinstance(material, MeasuredImpedance)}
 
 
-def _saved_seams(result: SchemeResult, materials: dict[str, MeasuredImpedance]) -> dict[str, tuple[MeasuredSeam, ...]]:
+def corner_measured_materials(scheme: Scheme) -> dict[str, MeasuredImpedance]:
+    """非長方形房間裡斜牆自己給的實測表（角名 → 表）；只收真的切到的角，貼在實測原牆上的構造不報接縫。
+
+    沒挑材質的斜牆照它那一側的側牆算：那一面整面一區的表報在牆名下（:func:`measured_materials`），這裡不重複收。
+    """
+    plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
+    corners = (plan.corner_materials if plan is not None else None) or {}
+    return {corner: item.material for corner, item in corners.items() if isinstance(item.material, MeasuredImpedance)}
+
+
+def _saved_seams(result: SchemeResult, materials: dict[str, MeasuredImpedance],
+                 names: dict[str, str]) -> dict[str, tuple[MeasuredSeam, ...]]:
     reference: dict[str, tuple[MeasuredSeam, ...]] | None = None
     for pair in result.pairs:
         saved = pair.report.measured_seams_by_wall
@@ -44,7 +55,7 @@ def _saved_seams(result: SchemeResult, materials: dict[str, MeasuredImpedance]) 
             raise ValueError('保存的接縫牆面與方案的實測牆不一致，無法顯示接縫')
         for wall, material in materials.items():
             if tuple(s.frequency_hz for s in saved[wall]) != (material.points[0].frequency_hz, material.points[-1].frequency_hz):
-                raise ValueError(f'{WALLS[wall]}保存的接縫端點與實測表不一致')
+                raise ValueError(f'{names[wall]}保存的接縫端點與實測表不一致')
         if reference is not None and saved != reference:
             raise ValueError('各位置對保存的接縫不一致，無法顯示接縫')
         reference = saved
@@ -62,13 +73,13 @@ def _approximate(material: MeasuredImpedance) -> tuple[str, ...]:
 
 
 def _header(result: SchemeResult, wall: str, material: MeasuredImpedance, names: dict[str, str]) -> tuple[str, ...]:
+    """一面整面一區的牆（或一面斜牆）的表頭；``wall`` 是牆名或角名，構造註記照同一個名字收。"""
     low, high = material.points[0].frequency_hz, material.points[-1].frequency_hz
     extra = []
-    merged: dict[Wall, tuple[ConstructionNote, ...]] = {}
-    key = Wall.from_name(wall)
+    merged: dict[str, tuple[ConstructionNote, ...]] = {}
     for pair in result.pairs:
-        merge_construction_notes(merged, key, (pair.report.construction_notes_by_wall or {}).get(wall, ()))
-    for note in merged.get(key, ()):
+        merge_construction_notes(merged, wall, (pair.report.construction_notes_by_wall or {}).get(wall, ()))
+    for note in merged.get(wall, ()):
         if note.code == 'komatsu_frequency_extrapolation':
             extra.append(f'底構造第 {note.layer_index} 層另有材料模型外推（小松纖維模型）：'
                          f'{extrapolated_frequency_text(note.frequencies_hz)}')
@@ -130,16 +141,19 @@ def _zone_header(wall: str, zone: str, material: MeasuredImpedance, names: dict[
 def build_measured_view(result: SchemeResult) -> tuple[MeasuredWallView, ...] | None:
     """先核全部位置對相等，才顯示結果檔保存的數字；整面的牆在前、分區的實測區在後；都沒有時整塊省略。"""
     materials = measured_materials(result.scheme)
+    corners = corner_measured_materials(result.scheme)
     zoned = zone_measured_materials(result.scheme)
-    if not materials and not zoned:
+    if not materials and not corners and not zoned:
         return None
     views: list[MeasuredWallView] = []
-    # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
-    names = wall_words(result.scheme)
-    if materials:
-        seams = _saved_seams(result, materials)
+    # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右；斜牆照角名（#1446 第 1 條）。
+    names = wall_words(result.scheme) | CORNER_WORDS
+    if materials or corners:
+        seams = _saved_seams(result, {**materials, **corners}, names)
         views.extend(MeasuredWallView(wall_name=names[wall], header_lines=_header(result, wall, material, names),
                                       rows=_seam_rows(seams[wall])) for wall, material in materials.items())
+        views.extend(MeasuredWallView(wall_name=names[corner], header_lines=_header(result, corner, material, names),
+                                      rows=_seam_rows(seams[corner])) for corner, material in corners.items())
     if zoned:
         zone_seams = _saved_zone_seams(result, zoned)
         views.extend(MeasuredWallView(wall_name=f'{names[wall]}（{zone} 區）', header_lines=_zone_header(wall, zone, material, names),
