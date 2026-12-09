@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISREG
 from typing import IO, Final, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -52,6 +53,8 @@ LAUNCH_SEARCH_FAILED_MESSAGE: Final = "挑材料服務啟動失敗，沒有開�
 STOP_BUILD_FAILED_MESSAGE: Final = "目前停不掉準備中的服務，請稍後再試"
 CLAIM_WRITE_FAILED_MESSAGE: Final = "準備好了，但寫入接續紀錄失敗，為避免重複開跑不再自動開"
 SERVICE_TIMEOUT_MESSAGE: Final = "服務指令逾時，沒有回應，請稍後再試"
+RECHECK_READ_ATTEMPTS: Final = 3  # 再核時讀不到準備紀錄最多試幾次（#1746 L1）
+RECHECK_READ_DELAY_S: Final = 0.05  # 兩次之間等多久
 
 _INTERRUPTED_LOCK = threading.Lock()
 _INTERRUPTED_BUILDS: set[tuple[Path, str]] = set()
@@ -241,14 +244,23 @@ class GradientPrepare:
         except OSError:
             return False
 
-    def _read(self) -> PendingPrepare | None:
-        if not self.path.is_file():
-            return None
-        try:
-            return PendingPrepare.model_validate_json(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            _LOG.warning("無法讀取準備紀錄 %s，略過", self.path)
-            return None
+    def _read(self, *, attempts: int = 1) -> PendingPrepare | None:
+        for attempt in range(attempts):
+            try:
+                if not S_ISREG(self.path.stat().st_mode):
+                    return None
+                return PendingPrepare.model_validate_json(self.path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+                return None
+            except (OSError, ValueError) as error:
+                _LOG.warning("無法讀取準備紀錄 %s：%s", self.path, error)
+            if attempt + 1 < attempts:
+                time.sleep(RECHECK_READ_DELAY_S)
+        return None
+
+    def _read_for_recheck(self) -> PendingPrepare | None:
+        """再核時允許重試暫時讀不到的準備紀錄，檔案已被清除就立即放棄接續（#1746 L1）。"""
+        return self._read(attempts=RECHECK_READ_ATTEMPTS)
 
     def _write(self, record: PendingPrepare) -> None:
         write_text_atomic(self.path, record.model_dump_json())
@@ -612,9 +624,11 @@ class GradientPrepare:
                 raise _AutoStartAborted()
             if self._is_fenced_interrupted(record.build_id) or record.build_id in self._stop_requested_builds:
                 raise _AutoStartAborted()
-            disk = self._read()
+            disk = self._read_for_recheck()
             if (disk is None or disk.build_id != record.build_id
-                    or disk.state != "preparing" or disk.stop_requested):
+                    or disk.state != "preparing" or disk.stop_requested
+                    or self._stop.is_set() or self._is_fenced_interrupted(record.build_id)
+                    or record.build_id in self._stop_requested_builds):
                 raise _AutoStartAborted()
 
         self._launch_after_claim(record, log_tail, claimed_box, _claim_after_start_lock, _recheck_after_job_lock)
