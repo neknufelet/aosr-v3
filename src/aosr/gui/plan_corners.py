@@ -183,6 +183,7 @@ def _side_base_material(
     listed: Mapping[str, ZoneDesign],
     library: Sequence[LibraryEntry],
     is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+    wall_value: float | None = None,
 ) -> PlanCornerMaterial | None:
     """取 01 側牆底材；整面貼層也拆回原牆寫進斜牆，避免採用時跟著完整貼層走。"""
     if len(cells) == 1 and isinstance(cells[0], dict) and cells[0].get("area") == "whole_wall":
@@ -192,8 +193,14 @@ def _side_base_material(
             if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
                 return PlanCornerMaterial(material=setting.backing_wall, scattering=setting.backing_scattering)
             if isinstance(zone.material, MountedOnWall):
-                return PlanCornerMaterial(material=zone.material.wall,
-                                          scattering=setting.mounted_wall_scattering if setting is not None else None)
+                scattering = setting.mounted_wall_scattering if setting is not None else None
+                if scattering is None and zone.scattering is not None:
+                    # 原牆沒帶散射時照牆面值／預設值，明寫才不會被整面貼層自己的散射蓋過。
+                    scattering = MaterialScattering(
+                        value=MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value,
+                        source="原牆未記材料散射，沿用牆面設定或產品預設值",
+                    )
+                return PlanCornerMaterial(material=zone.material.wall, scattering=scattering)
         except ValueError:
             return None
         return None
@@ -423,7 +430,9 @@ def fill_corner_materials(
         if not isinstance(cells, list):
             continue
         listed = settings.zones.get(side, {}) if settings is not None else {}
-        own = _side_base_material(side, cells, listed, active_library, is_opening)
+        wall_values = scene.get("scattering_by_wall")
+        wall_value = wall_values.get(side) if isinstance(wall_values, dict) else None
+        own = _side_base_material(side, cells, listed, active_library, is_opening, wall_value)
         if own is not None:
             materials[corner] = own.model_dump(mode="json", exclude_none=True)
     if materials:
