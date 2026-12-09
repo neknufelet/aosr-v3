@@ -191,7 +191,14 @@ def _side_base_material(
             zone = WholeWallZone.model_validate(cells[0])
             setting = listed.get("whole_wall")
             if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
-                return PlanCornerMaterial(material=setting.backing_wall, scattering=setting.backing_scattering)
+                scattering = setting.backing_scattering
+                if scattering is None and zone.scattering is not None:
+                    # 原牆沒帶散射時明寫牆面值／預設值，避免沿用換上去那一筆的散射。
+                    scattering = MaterialScattering(
+                        value=MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value,
+                        source="原牆未記材料散射，沿用牆面設定或產品預設值",
+                    )
+                return PlanCornerMaterial(material=setting.backing_wall, scattering=scattering)
             if isinstance(zone.material, MountedOnWall):
                 scattering = setting.mounted_wall_scattering if setting is not None else None
                 if scattering is None and zone.scattering is not None:
