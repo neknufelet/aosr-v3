@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import subprocess
@@ -24,6 +25,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+_LOG = logging.getLogger(__name__)
 
 
 class StepExit(BaseModel):
@@ -55,19 +57,21 @@ def classify_launch_error(
 ) -> Literal["running", "failed", "unknown"]:
     """啟動指令遇錯時判服務實際狀態：非逾時直接算 failed；逾時先查離開碼與服務，確定沒起來才算 failed。
 
-    查離開碼檔本身也可能失敗（權限、磁碟，#1746 L2）：兩個查詢都包起來，失敗就回 ``unknown``——呼叫端照白話
-    「開不起來」回覆，不讓那個例外跑出去變成 500。``unknown`` 不寫失敗離開碼：服務可能其實已經起來了。
+    查離開碼檔或服務狀態失敗時仍繼續查（#1746 L2）。任一查詢確認服務有啟動就算 running。
+    若沒有查到啟動證據、又有查詢失敗，回 unknown，讓呼叫端顯示白話錯誤並保留離開碼檔。
     """
     if not (isinstance(error, subprocess.TimeoutExpired) or isinstance(error.__cause__, subprocess.TimeoutExpired)):
         return "failed"
-    try:
-        if has_exit():
-            return "running"
-        if is_active():
-            return "running"
-        return "running" if has_exit() else "failed"
-    except Exception:
-        return "unknown"
+    uncertain = False
+    # 再查一次離開碼，涵蓋服務在查狀態期間剛結束的情況。
+    for label, probe in (("離開碼紀錄", has_exit), ("服務狀態", is_active), ("離開碼紀錄", has_exit)):
+        try:
+            if probe():
+                return "running"
+        except Exception:
+            _LOG.warning("開跑逾時後查詢%s失敗", label, exc_info=True)
+            uncertain = True
+    return "unknown" if uncertain else "failed"
 
 
 POLL_S = 0.5

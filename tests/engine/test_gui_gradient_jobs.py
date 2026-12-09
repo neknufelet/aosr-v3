@@ -423,6 +423,28 @@ def test_a_launch_timeout_whose_exit_record_cannot_be_read_still_answers_plainly
     assert "逾時" in str(refused_build.value), str(refused_build.value)
 
 
+@pytest.mark.parametrize(("service_active", "expected"), [(True, "running"), (None, "unknown")],
+                         ids=["active", "both-unreadable"])
+def test_launch_timeout_checks_the_service_even_if_exit_is_unreadable(
+        service_active: bool | None, expected: str, caplog: pytest.LogCaptureFixture) -> None:
+    def has_exit() -> bool:
+        raise OSError("讀不到 exit.json")
+
+    def is_active() -> bool:
+        if service_active is None:
+            raise OSError("查不到服務狀態")
+        return service_active
+
+    result = gradient_exec.classify_launch_error(
+        subprocess.TimeoutExpired(cmd="systemd-run", timeout=30), has_exit=has_exit, is_active=is_active,
+    )
+    assert result == expected
+    errors = [record.exc_info[1] for record in caplog.records if record.exc_info]
+    assert any("讀不到 exit.json" in str(error) for error in errors)
+    if service_active is None:
+        assert any("查不到服務狀態" in str(error) for error in errors)
+
+
 def _endpoint_clearing_stale_phase(jobs: GradientJobs, launcher: FakeLauncher, folder: Path, job_id: str,
                                    monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     """#1384 審查：上一跑留下的段落檔，按跑終點就清掉，而且在開新行程之前（新行程還沒起來前不准顯示舊段落）。"""
