@@ -31,6 +31,7 @@ from typing import Literal, Protocol, cast
 # 名字寫在這裡是這個模組的特權：別的模組寫出同樣的字串就紅。
 PLATFORMS_VAR = "JAX_PLATFORMS"
 ENABLE_X64_VAR = "JAX_ENABLE_X64"
+COMPILATION_CACHE_DIR_VAR = "JAX_COMPILATION_CACHE_DIR"
 XLA_FLAGS_VAR = "XLA_FLAGS"
 # 開機查顯卡的子行程不准先佔走大半顯卡記憶體（JAX 預設一接上顯卡就先拿七成五）：同時有顯卡搜尋在跑時，
 # 一佔就可能失敗，查的結果反而說「接不上」。
@@ -80,14 +81,30 @@ def fem_compute(*, env: Mapping[str, str] | None = None) -> FemCompute:
     return FemCompute(cast(FemDevice, device), int(cores))
 
 
+def default_jax_cache_dir(*, env: Mapping[str, str] | None = None) -> Path:
+    """網頁啟動的計算共用一個使用者快取目錄。"""
+    source = os.environ if env is None else env
+    xdg = source.get("XDG_CACHE_HOME")
+    home = source.get("HOME")
+    base = Path(xdg) if xdg else (Path(home) if home else Path.home()) / ".cache"
+    return base.absolute() / "aosr" / "jax-compile"
+
+
+def inherited_jax_cache_dir() -> Path | None:
+    """中間行程只轉交上游明確開的編譯快取；手動開的命令列預設沒有。"""
+    directory = os.environ.get(COMPILATION_CACHE_DIR_VAR)
+    return Path(directory) if directory else None
+
+
 def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | None = None,
-                      fem: FemCompute | None = None) -> dict[str, str]:
+                      fem: FemCompute | None = None, jax_cache_dir: Path | None = None) -> dict[str, str]:
     """計算子行程只繼承執行所需環境，並固定使用伺服器的套件來源。
 
     ``threads`` 不給時維持既有環境；正整數時另設 OpenMP、MKL、OpenBLAS 的
     執行緒數。搜尋的工作行程之後會用 1；小於 1 拒收。
     ``fem`` 給了就寫低頻有限元素的裝置與核心數兩格（#1639）；不給就不寫，子行程走舊的單緒處理器路線。
-    ``env`` 供測試注入繼承來源；JAX 由子行程正式入口自行設定。
+    ``jax_cache_dir`` 給了才開磁碟編譯快取，包括短小的編譯項目。
+    ``env`` 供測試注入繼承來源；JAX 的裝置與精度由子行程正式入口設定。
     """
     if threads is not None and (isinstance(threads, bool) or threads < 1):
         raise ValueError("子行程執行緒數必須是正整數")
@@ -103,6 +120,10 @@ def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | No
     if fem is not None:
         child[FEM_DEVICE_VAR] = fem.device
         child[FEM_CPU_CORES_VAR] = str(fem.cpu_cores)
+    if jax_cache_dir is not None:
+        child[COMPILATION_CACHE_DIR_VAR] = str(jax_cache_dir)
+        child["JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS"] = "0"
+        child["JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES"] = "-1"
     return child
 
 

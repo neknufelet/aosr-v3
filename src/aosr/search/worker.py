@@ -25,13 +25,14 @@ from uuid import uuid4
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
-from aosr.config.compute_devices import stage_gpu_processes
+from aosr.config.compute_devices import ActualCompute, checked_compute, stage_gpu_processes
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
-from aosr.runtime import FemCompute, child_process_env
+from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
 
 _clock = time.monotonic
+_WORKER_THREADS = 1
 
 
 @dataclass
@@ -242,7 +243,8 @@ class SubprocessCompute:
         return stage_gpu_processes(self.fem_stage)
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
-        env = child_process_env(threads=1, fem=self._child_fem())
+        env = child_process_env(threads=_WORKER_THREADS, fem=self._child_fem(),
+                                jax_cache_dir=inherited_jax_cache_dir())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -409,6 +411,11 @@ class SubprocessCompute:
         if not jobs:
             return
         parts_by_job = self._parts_by_job(jobs, max_workers)
+        limit = min(max_workers, len(jobs))
+        actual = ActualCompute("cpu", limit, _WORKER_THREADS)
+        for stage in ("ism_search", "art_search"):
+            line = checked_compute(stage, actual, max_workers=max_workers, candidate_count=len(jobs))
+            sys.stderr.write(f"{stage} {line}\n")
         pending = iter(zip(jobs, parts_by_job, strict=True))
         active: list[_Active] = []
         completed: Queue[_Active] = Queue()
@@ -416,7 +423,7 @@ class SubprocessCompute:
         exhausted = False
         try:
             while active or not exhausted:
-                while len(active) < max_workers and not exhausted:
+                while len(active) < limit and not exhausted:
                     task = next(pending, None)
                     if task is None:
                         exhausted = True

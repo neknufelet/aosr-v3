@@ -104,7 +104,7 @@ from aosr.materials.search_library import (
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_three_plan import pinned_corner_materials
-from aosr.runtime import child_process_env
+from aosr.runtime import child_process_env, default_jax_cache_dir
 
 JOBS_DIR: Final = "gradient"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -594,7 +594,7 @@ class GradientJobs:
         step = JobStep(kind=kind, unit=f"{UNIT_PREFIX}{job.job_id}-{index}", launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
-        env = child_process_env(threads=1)
+        env = child_process_env(threads=1, jax_cache_dir=default_jax_cache_dir())
         try:
             self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
         except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:

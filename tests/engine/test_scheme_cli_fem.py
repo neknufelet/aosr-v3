@@ -59,6 +59,16 @@ def test_run_shuffled_parts_equals_regular_run_without_fem(
     assert calls == []
 
 
+def test_room_run_reports_single_process_reflections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    monkeypatch.setattr(three_lane_report, "_solve_fem_energies", _many_fem)
+    assert scheme_cli.main(cli.run_args(paths[0], common, tmp_path / "out.json")) == 0
+    layout = "實際：處理器 1 核（1 行程 × 1 緒）"
+    assert capsys.readouterr().err.splitlines() == [f"ism_room_run {layout}", f"art_room_run {layout}"]
+
+
 @pytest.mark.parametrize("damage", ("missing", "absent", "truncated", "coordinates", "candidate",
                                     "key", "overlap", "envelope", "model"))
 def test_run_bad_parts_refuses_without_fallback(

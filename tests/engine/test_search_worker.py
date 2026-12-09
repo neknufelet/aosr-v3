@@ -15,6 +15,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.runtime import child_process_env
 from aosr.search.run import CandidateJob
 from tests.engine._search_worker_cases import SCRIPT, SLICE_SCRIPT, prepared_result
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 if TYPE_CHECKING:
     from aosr.search.worker import SubprocessCompute
@@ -103,6 +104,27 @@ def test_bounded_workers_yield_first_finished_and_environment(tmp_path: Path) ->
         assert result.identity.physics_identity == saved.physics_identity
         assert result.identity.program_fingerprint == saved.program_fingerprint
         assert result.identity.purpose_settings == saved.purpose_settings
+
+
+@pytest.mark.parametrize(("candidate_count", "limit", "actual"), [(1, 6, 1), (2, 6, 2), (3, 2, 2)])
+def test_search_reports_actual_reflection_concurrency(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], candidate_count: int, limit: int, actual: int,
+) -> None:
+    worker, jobs = setup_worker(tmp_path, {}, tuple(range(candidate_count)))
+    assert len(tuple(worker(jobs, limit))) == candidate_count
+    layout = f"實際：處理器 {actual} 核（{actual} 行程 × 1 緒）"
+    assert capsys.readouterr().err.splitlines() == [f"ism_search {layout}", f"art_search {layout}"]
+
+
+def test_search_web_cache_reaches_the_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = tmp_path / "compile"
+    monkeypatch.setenv(CACHE_SETTINGS[0], str(cache))
+    worker, jobs = setup_worker(tmp_path, {}, (0,))
+    assert len(tuple(worker(jobs, 1))) == 1
+    env = events(tmp_path)[0]["env"]
+    assert isinstance(env, dict) and env.get(CACHE_SETTINGS[0]) == str(cache)
 
 
 @pytest.mark.parametrize("changed", [False, True])

@@ -26,7 +26,7 @@ Device = Literal["cpu", "gpu"]
 DEVICE_WORDS: dict[str, str] = {"gpu": "顯卡", "cpu": "處理器"}
 # 顯卡預設一張卡一次一個工作；規定表某一段寫了 gpu_processes 才准同時那麼多支（改它＝改規定，老闆 12-05 准第一階段兩支）。
 GPU_PROCESSES = 1
-# 不准單核（老闆 12-04）：處理器那一側至少要這麼多核。
+# 處理器一般至少要兩核；老闆 12-10 准反射段照實登記單緒。
 MIN_CPU_CORES = 2
 
 
@@ -52,6 +52,8 @@ class StageSpec(_Frozen):
     cpu_cores: int | None = Field(default=None, strict=True)
     downgrade_cpu_cores: int | None = Field(default=None, strict=True)
     gpu_processes: int | None = Field(default=None, strict=True, ge=1)
+    single_core_reason: str | None = None
+    cpu_processes_from: Literal["search.max_workers"] | None = None
 
     @model_validator(mode="after")
     def _cores_match_device(self) -> StageSpec:
@@ -61,6 +63,13 @@ class StageSpec(_Frozen):
             raise ValueError(f"{self.key}：用顯卡的段不寫 cpu_cores（退回處理器的核數寫 downgrade_cpu_cores）")
         if self.device == "cpu" and self.gpu_processes is not None:
             raise ValueError(f"{self.key}：用處理器的段不寫 gpu_processes")
+        if self.single_core_reason is not None:
+            if not self.single_core_reason.strip():
+                raise ValueError(f"{self.key}：單核理由不得空白")
+            if self.device != "cpu" or self.cpu_cores != 1:
+                raise ValueError(f"{self.key}：寫了單核理由，device 必須是 cpu，cpu_cores 必須是 1")
+        if self.cpu_processes_from is not None and self.single_core_reason is None:
+            raise ValueError(f"{self.key}：由搜尋設定決定行程數，每支須登記單核理由")
         return self
 
     @property
@@ -79,6 +88,8 @@ class ComputeDevices(_Frozen):
         if len(set(keys)) != len(keys):
             raise ValueError("同一段寫了兩次")
         for item in self.stage:
+            if item.single_core_reason is not None:
+                continue
             for cores in (item.cpu_cores, item.downgrade_cpu_cores):
                 if cores is not None and not MIN_CPU_CORES <= cores <= self.machine.max_cpu_cores:
                     raise ValueError(f"{item.key}：處理器核數 {cores} 要在 {MIN_CPU_CORES} 到 "
@@ -135,11 +146,13 @@ def actual_line(actual: ActualCompute) -> str:
     return f"實際：處理器 {actual.cpu_cores} 核（{actual.processes} 行程 × {actual.threads_per_process} 緒{chosen}）"
 
 
-def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | None = None) -> str:
+def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | None = None,
+                    max_workers: int | None = None, candidate_count: int | None = None) -> str:
     """拿實際跟規定比；合就回 :func:`actual_line` 那一行，不合丟 :class:`ComputeSpecMismatch`。
 
     規則：規定顯卡 → 實際顯卡、同時不超過那一段的 gpu_processes（沒寫是 1）；或人明確選了退回處理器、規定表准退（寫了 downgrade_cpu_cores），
-    而且處理器核數在 2 到上限之間。規定處理器 → 實際處理器、核數在 2 到上限之間。一核在哪裡都不准。
+    而且處理器核數在 2 到上限之間。規定處理器 → 實際處理器、核數在 2 到上限之間。
+    寫了單核理由的段須為單緒；搜尋登記了行程數來源時，另逐批比對設定的上限與候選數。
     """
     table = load_compute_devices(path)
     spec = table.spec(stage)
@@ -157,6 +170,16 @@ def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | Non
             raise ComputeSpecMismatch(f"{head}，實際卻在處理器上跑（沒有人選退回處理器）；顯卡用不了就停下，不自己換")
         if spec.downgrade_cpu_cores is None:
             raise ComputeSpecMismatch(f"{head}，規定表沒准這一段退回處理器；要退得先改規定表")
+    if spec.single_core_reason is not None:
+        expected_processes = 1
+        if spec.cpu_processes_from == "search.max_workers":
+            if max_workers is None or candidate_count is None or min(max_workers, candidate_count) < 1:
+                raise ComputeSpecMismatch(f"{head}，核對搜尋排版要給正數的 max_workers 與候選數")
+            expected_processes = min(max_workers, candidate_count)
+        if actual.processes != expected_processes or actual.threads_per_process != 1:
+            raise ComputeSpecMismatch(f"{head} {expected_processes} 行程 × 1 緒，"
+                                      f"實際是 {actual.processes} 行程 × {actual.threads_per_process} 緒")
+        return actual_line(actual)
     cores = actual.cpu_cores
     if not MIN_CPU_CORES <= cores <= limit:
         raise ComputeSpecMismatch(f"{head}，處理器要用 {MIN_CPU_CORES} 到 {limit} 核，實際是 {cores} 核"

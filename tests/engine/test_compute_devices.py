@@ -4,8 +4,9 @@
 """
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NoReturn
 
 import pytest
 
@@ -15,6 +16,7 @@ from aosr.config.compute_devices import (
     stage_gpu_processes,
 )
 from aosr.gradient import cli, surrogate_build
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 FEM_STAGES = ("room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem")
 
@@ -55,17 +57,49 @@ def table(tmp_path: Path) -> Path:
     return path
 
 
-def test_product_table_puts_every_fem_stage_on_the_gpu_and_never_one_core() -> None:
-    """抓有人把低頻有限元素那幾段改回處理器、或寫出單核：老闆 12-04 規定低頻一律顯卡、哪裡都不准單核。"""
+def test_product_table_records_gpu_fem_and_single_thread_reflections() -> None:
+    """低頻有限元素走顯卡；鏡像法與 ART 兩種入口各自記錄處理器排版。"""
     spec = load_compute_devices()
     assert spec.machine.max_cpu_cores == 8 and spec.machine.default_cpu_cores == 6
     for key in FEM_STAGES:
         assert spec.spec(key).device == "gpu", key
+    reflections = {"ism_search", "ism_room_run", "art_search", "art_room_run"}
+    assert {item.key for item in spec.stage} == {*FEM_STAGES, "modal_check", "surrogate_build", "fixed_material_check",
+                                                  "gradient_search", "endpoint", *reflections}
+    for key in reflections:
+        item = spec.spec(key)
+        assert item.device == "cpu" and item.cpu_cores == 1 and item.single_core_reason, key
+        assert item.cpu_processes_from == ("search.max_workers" if key.endswith("_search") else None), key
     for item in spec.stage:
+        if item.key in reflections:
+            continue
         for cores in (item.cpu_cores, item.downgrade_cpu_cores):
             assert cores is None or 2 <= cores <= spec.machine.max_cpu_cores, item.key
-    assert {item.key for item in spec.stage} >= {*FEM_STAGES, "modal_check", "surrogate_build", "fixed_material_check",
-                                                  "gradient_search", "endpoint", "ism", "art"}
+
+
+def test_single_core_reason_requires_one_core_in_table_and_at_runtime(table: Path) -> None:
+    text = TABLE.replace('name = "處理器段"\ndevice = "cpu"\ncpu_cores = 6',
+                         'name = "處理器段"\ndevice = "cpu"\ncpu_cores = 1')
+    table.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="不准單核"):
+        load_compute_devices(table)
+    text = text.replace('name = "處理器段"', 'name = "處理器段"\nsingle_core_reason = "考卷單緒原因"')
+    table.write_text(text, encoding="utf-8")
+    assert checked_compute("cores", ActualCompute("cpu", 1, 1), path=table) == "實際：處理器 1 核（1 行程 × 1 緒）"
+    for processes, threads in ((1, 2), (2, 1)):
+        with pytest.raises(ComputeSpecMismatch, match="1 行程 × 1 緒"):
+            checked_compute("cores", ActualCompute("cpu", processes, threads), path=table)
+    table.write_text(text.replace("\ncpu_cores = 1", "\ncpu_cores = 2"), encoding="utf-8")
+    with pytest.raises(ValueError, match="cpu_cores 必須是 1"):
+        load_compute_devices(table)
+
+
+def test_search_reflection_layout_checks_processes_and_threads_independently() -> None:
+    assert checked_compute("ism_search", ActualCompute("cpu", 2, 1), max_workers=6, candidate_count=2).startswith(
+        "實際：處理器 2 核（2 行程 × 1 緒")
+    for actual in (ActualCompute("cpu", 1, 2), ActualCompute("cpu", 1, 1), ActualCompute("cpu", 3, 1)):
+        with pytest.raises(ComputeSpecMismatch, match="2 行程 × 1 緒"):
+            checked_compute("ism_search", actual, max_workers=6, candidate_count=2)
 
 
 @pytest.mark.parametrize(("stage", "actual", "line"), [
@@ -167,6 +201,40 @@ def test_single_core_endpoint_is_refused_before_any_child(tmp_path: Path, monkey
     args = cli._parser().parse_args(["endpoint", str(tmp_path), "--device", "cpu", "--compute-check"])
     with pytest.raises(ComputeSpecMismatch, match="不准單核"):
         cli._endpoint(args)
+
+
+def test_endpoint_reports_single_process_reflections_before_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    class SpawnReached(Exception):
+        pass
+
+    def intercept(*args: object, **kwargs: object) -> NoReturn:
+        raise SpawnReached
+
+    monkeypatch.setattr(subprocess, "Popen", intercept)
+    with pytest.raises(SpawnReached):
+        cli._spawn_and_wait(tmp_path, "endpoint", 0, device="gpu")
+    layout = "實際：處理器 1 核（1 行程 × 1 緒）"
+    assert capsys.readouterr().err.splitlines() == [f"算終點 ism_room_run {layout}", f"算終點 art_room_run {layout}"]
+
+
+def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class SpawnReached(Exception):
+        pass
+
+    cache = tmp_path / "compile"
+    monkeypatch.setenv(CACHE_SETTINGS[0], str(cache))
+    captured: list[dict[str, str]] = []
+
+    def intercept(*args: object, env: dict[str, str], **kwargs: object) -> NoReturn:
+        captured.append(env)
+        raise SpawnReached
+
+    monkeypatch.setattr(subprocess, "Popen", intercept)
+    with pytest.raises(SpawnReached):
+        cli._spawn_and_wait(tmp_path, "start", 0)
+    assert captured[0].get(CACHE_SETTINGS[0]) == str(cache)
 
 
 def test_web_endpoint_arguments_follow_the_table(tmp_path: Path) -> None:
