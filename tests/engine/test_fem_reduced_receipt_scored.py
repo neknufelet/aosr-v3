@@ -295,7 +295,7 @@ def test_v4_writer_records_evidence_and_roundtrips_the_verdict(tmp_path: Path, a
     skipped = HoldoutScore("略過", math.inf, categories, categories, categories, "材料或房間幾何那一路算不出")
     finite = HoldoutScore("算得出", 0.0, (), (), None, None)
     records = (skipped, skipped if all_skipped else finite)
-    path = _synthetic_saved(tmp_path, records=records)
+    path = _frozen_v4_saved(tmp_path, all_skipped=all_skipped)
     document = json.loads(receipt_path(path).read_text(encoding="utf-8"))
     assert document["format_version"] == 4
     assert document["score"]["holdouts"][0] == {
@@ -324,3 +324,35 @@ def test_v4_gate_checks_band_energy_even_for_skipped_materials(tmp_path: Path) -
     _write_document(path, document)
     with pytest.raises(ReducedModelNotValidated, match="重判不過"):
         load_validated_reduced(path, rulers=RULERS)
+
+
+def _frozen_v4_saved(tmp_path: Path, *, all_skipped: bool) -> Path:
+    """手造合成 v4：沿既有凍結文件填兩種判決，不走逐組收據寫入端。"""
+    path, document = _v4_document(tmp_path)
+    score = document["score"]
+    assert isinstance(score, dict)
+    rows = score["holdouts"]
+    assert isinstance(rows, list)
+    if all_skipped:
+        rows[1] = dict(rows[0])
+        score["max"] = _number(math.inf)
+    document.update(within_contract=not all_skipped, status="不通過" if all_skipped else "通過")
+    _write_document(path, document)
+    return path
+
+
+def test_v5_writer_binds_mixed_holdouts_to_training_identity(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    trained = dataclasses.replace(model, training_group_digests=("a" * 64,))
+    digests = ("a" * 64,) + ("b" * 64,) * (len(HOLDOUT) - 1)
+    report = dataclasses.replace(holdout_report, holdout_group_digests=digests)
+    path = tmp_path / "mixed-v5.npz"
+    save_reduced(trained, path)
+    written = save_validation_receipt(path, report, rulers=RULERS, seconds=SECONDS,
+        score_records=[HoldoutScore("算得出", 0.0, (), (), None, None) for _ in HOLDOUT])
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["format_version"] == 5
+    assert document["validation"]["independent_holdouts"] == len(HOLDOUT) - 1
+    assert [row["group_sha256"] for row in document["score"]["holdouts"]] == list(digests)
+    assert [row["in_training"] for row in document["score"]["holdouts"]] == [True] + [False] * (len(HOLDOUT) - 1)
+    assert load_validated_reduced(path, rulers=RULERS).training_group_digests == trained.training_group_digests

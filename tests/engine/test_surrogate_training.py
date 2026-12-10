@@ -345,3 +345,68 @@ def test_extension_for_a_single_surface_unit_places_the_fixed_material_only_ther
     assert all("只放" in found.label for found in alone)
     with pytest.raises(ValueError, match="補訓練面片不在"):
         sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=(sets.names[0],))
+
+
+def _single_thickness_independence() -> None:
+    """範圍退成單一厚度時，中間值與訓練角點逐位相同，必須剔除。"""
+    entry = _optimizable(porous_thickness={"adjustable": True, "range_m": [0.05, 0.05],
+                                          "choices_m": [0.05], "initial_m": 0.05})
+    sets, _ = _user_sets(entry)
+    training = sets.training_sets()
+    middle = [item for item in sets.holdout_sets() if item.label.startswith(f"{USER} 中間值")]
+    assert len(middle) == 1
+    training_impedances = [sets.impedances(item) for item in training]
+    kept, impedances = sets.independent_sets(training_impedances, middle)
+    assert kept == [] and impedances == []
+    with pytest.raises(ValueError, match="留出材料一片都沒貼過家族"):
+        sets.require_every_family(training, kept)
+
+
+def _extension_holdout_independence() -> None:
+    from aosr.geometry.shoebox import Wall
+    from aosr.physics.fem_reduced import group_digest, impedance_rows
+
+    sets = _sets()
+    held = sets.holdout_sets()
+    held_impedances = [sets.impedances(item) for item in held]
+    candidates = sets.training_sets() + held
+    kept, impedances = sets.independent_sets(held_impedances, candidates)
+    assert kept and len(kept) == len(impedances)
+    keys = tuple((key, "") if isinstance(key, Wall) else key for key in sets.keys)
+    held_digests = {group_digest(row, tuple(row)) for row in impedance_rows(held_impedances, sets.axis,
+                                                                                       patch_keys=keys)}
+    assert all(group_digest(row, tuple(row)) not in held_digests
+               for row in impedance_rows(impedances, sets.axis, patch_keys=keys))
+    # 只差最後一位仍是不同組，不准沿用核對配置的容差比較。
+    changed = dict(impedance_rows(held_impedances[:1], sets.axis, patch_keys=keys)[0])
+    key = next(key for key, value in changed.items() if value[0] is not None)
+    values = np.asarray(changed[key], dtype=np.complex128).copy()
+    values.real.flat[0] = np.nextafter(values.real.flat[0], math.inf)
+    changed[key] = tuple(complex(value) for value in values)
+    exact_kept, _ = sets.independent_sets([changed], held[:1])
+    assert exact_kept == held[:1]
+
+
+
+def _independence_probe(name: str, tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from aosr.runtime import child_process_env
+    from tests.engine._cpu_pins import forward_cpu_pins
+
+    env = forward_cpu_pins(child_process_env(threads=1))
+    env["TMPDIR"] = str(tmp_path)
+    code = ("from aosr.runtime import configure_jax; configure_jax(platforms='cpu', enable_x64=True); "
+            f"from tests.engine.test_surrogate_training import {name}; {name}()")
+    done = subprocess.run([sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parents[2],
+                          capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr
+
+
+def test_single_thickness_middle_is_not_an_independent_holdout(tmp_path: Path) -> None:
+    _independence_probe("_single_thickness_independence", tmp_path)
+
+
+def test_extension_filter_keeps_all_holdouts_out_of_training(tmp_path: Path) -> None:
+    _independence_probe("_extension_holdout_independence", tmp_path)

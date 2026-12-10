@@ -587,9 +587,8 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
             impedances = sets.impedances(item)
             if not any(same_configuration(impedances, held) for held in configurations.values()):
                 pairs.append((item, impedances))
-    training_sets, holdout_sets = [item for item, _ in pairs], sets.holdout_sets()
-    training = [impedances for _, impedances in pairs]
-    holdout = [sets.impedances(item) for item in holdout_sets]
+    training_sets, training = [item for item, _ in pairs], [impedances for _, impedances in pairs]
+    holdout_sets, holdout = sets.independent_sets(training, sets.holdout_sets())
     job.stage.mkdir(parents=True)
     _write_training(job, sets, training_sets, holdout_sets)
     return _Prepared(operators, axis, sets, training_sets, holdout_sets, training, holdout, configurations, search, expanded)
@@ -715,6 +714,8 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
                     impedances = prepared.sets.impedances(material_set)
                     if not any(same_configuration(impedances, held) for held in prepared.configurations.values()):
                         fresh.append((material_set, impedances))
+            fresh_sets, fresh_rows = prepared.sets.independent_sets(prepared.holdout, [item for item, _ in fresh])
+            fresh = list(zip(fresh_sets, fresh_rows, strict=True))
             batch += 1
             if not fresh:
                 continue

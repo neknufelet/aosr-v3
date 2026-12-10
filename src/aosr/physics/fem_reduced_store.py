@@ -336,6 +336,8 @@ def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: boo
         "input_hash": model.input_hash, "ledger": _ledger_document(model.ledger),
         **({"fixed": _fixed_document(model)} if model.fixed_layers else {}),
         **({"build_points": _points_document(model)} if model.build_points() is not None else {}),
+        **({"training_groups_sha256": list(model.training_group_digests)}
+           if model.training_group_digests is not None else {}),
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
@@ -351,6 +353,16 @@ def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: boo
         npz_path.unlink()  # 這一次剛發布的 npz；manifest 沒寫成就一起收掉，同一路徑可以重試
         raise
     return target
+
+
+def _training_groups_from(document: dict[str, object]) -> tuple[str, ...] | None:
+    """舊 manifest 缺單組身分就維持 None；有記就核格式，整格已由 manifest 摘要綁定。"""
+    if "training_groups_sha256" not in document:
+        return None
+    raw = document["training_groups_sha256"]
+    if not isinstance(raw, list) or not raw or not all(_is_sha(value) for value in raw):
+        raise ValueError("替身 manifest 的訓練組身分格式不符")
+    return tuple(str(value) for value in raw)
 
 
 def _points_document(model: ReducedModel) -> dict[str, dict[str, list[str]]]:
@@ -476,7 +488,8 @@ def load_reduced(npz_path: Path, *, expected_mesh_hash: str | None = None,
         input_hash=str(document["input_hash"]), ledger=ledger, patch_keys=keys,
         fixed_layers=fixed_layers, fixed_impedances=fixed_impedances,
         source_points=_points_from(document, "sources", source_names),
-        receiver_points=_points_from(document, "receivers", receiver_names))
+        receiver_points=_points_from(document, "receivers", receiver_names),
+        training_group_digests=_training_groups_from(document))
 
 
 def _floats(array: NDArray[np.generic]) -> NDArray[np.float64]:
