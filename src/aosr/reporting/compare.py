@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+import json
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.scoring.ranking import rank_candidates
@@ -51,6 +52,24 @@ def identity_difference_groups(ranking: RankingResult, identity: Sequence[Compar
                                   if category in main and mine[category] != main[category])),
     )
     return tuple((label, categories) for label, categories in groups if categories)
+
+
+def sampling_axes_differ(ranking: RankingResult, identity: Sequence[ComparisonIdentity]) -> bool:
+    """只看低頻評估實際使用的軸，不拿方案宣告的軸替代。舊支撐沒有軸時保留一般條件差異說明。"""
+    category = QualityCategory.LOW_FREQUENCY_RESPONSE
+    main = next((part for part in ranking.header.main_table_identity if part.category is category), None)
+    other = next((part for part in identity if part.category is category), None)
+    if main is None or other is None:
+        return False
+    try:
+        # 比較支撐是既有的 JSON 字串邊界；先核形狀再讀取樣軸。
+        left: object = json.loads(main.assessed_support)
+        right: object = json.loads(other.assessed_support)
+    except json.JSONDecodeError:
+        return False
+    first_axis = left.get("low_frequency_axis") if isinstance(left, dict) else None
+    second_axis = right.get("low_frequency_axis") if isinstance(right, dict) else None
+    return isinstance(first_axis, str) and isinstance(second_axis, str) and first_axis != second_axis
 
 
 def identity_difference(ranking: RankingResult, identity: Sequence[ComparisonIdentity]) -> str:

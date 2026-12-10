@@ -759,3 +759,25 @@ def test_one_sided_dotted_speaker_and_seat_direction_change(pair: tuple[SchemeRe
         "speakers.spare%2E1.x": "未設定", "speakers.spare%2E1.y": "未設定", "speakers.spare%2E1.z": "未設定",
         "receiver_set.points.side%2Ea%25.direction": DIRECTIONS[turned][1]}
     assert set(_changed_keys(rows)) == {"speaker:spare.1", "receiver:side.a%"}
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_b_l2_sampling_axis_difference_names_the_measurement(
+    pair: tuple[SchemeResult, SchemeResult], swapped: bool,
+) -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from tests.engine.test_low_frequency_comparison_identity import _costed
+
+    changed = []
+    for result, axis in zip(pair, (LowFrequencyAxis.SEARCH, LowFrequencyAxis.VERIFICATION), strict=True):
+        evaluation = _costed(axis).model_copy(update={"candidate_id": result.scheme.scheme_id,
+                                                    "scene_fingerprint": result.candidate.scene_fingerprint})
+        evaluations = tuple(item for item in result.candidate.evaluations
+                            if item.category is not QualityCategory.LOW_FREQUENCY_RESPONSE)
+        changed.append(result.model_copy(update={"candidate": result.candidate.model_copy(
+            update={"evaluations": (*evaluations, evaluation)})}))
+    view = _view((changed[1], changed[0]) if swapped else (changed[0], changed[1]))
+    assert not view.table.same_table
+    assert "取樣軸" in view.table.reason_text
+    assert "量法不同" in view.table.reason_text
+    assert "壞掉" in view.table.reason_text
