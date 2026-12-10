@@ -636,6 +636,7 @@ function legendDimension(key, num, from, to, rail, labelOffset, {vertical = fals
 function legendMaximum(frame, fw) {
   const plan = emptyPlan(fw);
   for (const [key] of ROWS) {
+    if (typed(key, focusedKey, focusedEnd).bad) return null;
     const value = number(input(key, "max"));
     if (value === null) return null;
     put(plan, key, value);

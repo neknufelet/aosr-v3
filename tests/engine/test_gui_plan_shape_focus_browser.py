@@ -475,6 +475,47 @@ def test_legend_numbered_arrows_follow_maximum_wall_geometry(tmp_path: Path, bro
         _assert_quiet(watched)
 
 
+@pytest.mark.parametrize(("field", "invalid", "restored"), [
+    ("front-side-max", "0.2", "1.2"),
+    ("front-side-min", "", "0.4"),
+    ("back-side-min", "", "0"),
+])
+def test_invalid_cut_range_clears_both_previews_until_fixed(
+    tmp_path: Path, browser: Browser, field: str, invalid: str, restored: str,
+) -> None:
+    """任一列填錯時兩圖都清虛線，離格重畫後也一樣，補回合法範圍立即恢復。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        for key in ("front-end", "front-side"):
+            _set_pair(page, key, "0.7", "0.7")
+            _open_range(page, key, "0.4", "1.2")
+        page.locator("#plan-front-side-max").blur()
+
+        plan = page.locator("#plan-xy .plan-shape-range line")
+        legend = page.locator("#plan-shape .plan-legend-range")
+        expect(plan).to_have_count(4)
+        expect(legend).to_have_count(2)
+
+        box = page.locator(f"#plan-{field}")
+        box.fill(invalid)
+        assert plan.count() == 0
+        assert legend.count() == 0
+        expect(page.locator("#plan-shape rect.plan-legend-box")).to_be_visible()
+        expect(page.locator("#plan-range-state")).to_contain_text("兩格都要填")
+        box.blur()
+        page.evaluate("window.drawShownPlan()")
+        assert plan.count() == 0
+        assert legend.count() == 0
+
+        box.fill(restored)
+        assert plan.count() == 4
+        assert legend.count() == 2
+        expect(page.locator("#plan-range-state")).to_be_empty()
+        _assert_quiet(watched)
+
+
 def test_corner_range_draws_dashed_diagonal_tail_and_head_on_plan_xy(tmp_path: Path, browser: Browser) -> None:
     """0~max 與 min~max 範圍在 #plan-xy 畫左右對稱虛線斜牆（頭／尾），與橘色焦點線、實線外框區分，重合時不畫多餘線。"""
     _write(tmp_path, _room(ROOM))
