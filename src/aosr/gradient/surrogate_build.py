@@ -934,13 +934,13 @@ def build(args: argparse.Namespace) -> int:
     score_ruler = rulers.score.value
     extended = ("" if extension is None or not extension.added else
                 f"；開跑前那一道固定材料核對先沒過，補訓練 {len(extension.added)} 組之後過了（完整解合計 {ledger.full_solves} 次）")
-
     def verdict(kind: Verdict, message: str, *, slot_text: str | None = None, retired: str | None = None) -> None:
         _result(job.work, SurrogateResult(
             verdict=kind, message=message + (f"。{skip_text}" if skip_text else ""), stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             device_reason=job.device_reason,
-            frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
+            frequency_db_by_seat={k: v if math.isfinite(v) else None for k, v in report.frequency_db_by_seat.items()},
+            band_db_by_seat={k: v if math.isfinite(v) else None for k, v in report.band_db_by_seat.items()},
             score_error=score_error, holdout_total=len(score_records), holdout_skipped=skipped, holdout_skip_reason=skip_reason,
             rulers={"score": score_ruler, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))
