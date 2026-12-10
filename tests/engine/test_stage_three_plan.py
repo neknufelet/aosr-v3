@@ -73,8 +73,9 @@ def test_pinning_writes_each_cut_corner_from_its_side_wall() -> None:
             assert item.material.model_dump() == {"kind": "constant_impedance", "impedance_pa_s_m": fixed[wall]}
         else:
             assert item.material == expected
-        assert item.scattering is not None and item.scattering.value == scattering[wall]
-        assert item.scattering.source == SIDE_WALL_SCATTERING_SOURCE
+        # #1468 六乙 6e L5：斜牆散射不再寫死，照外框那一面的設計面片繼承（老闆 2026-12-10 核准改；
+        # 第三階段樣本分數 1.6091486258359542 → 1.6094157183266877）。
+        assert item.scattering is None, (corner, scattering.get(wall), SIDE_WALL_SCATTERING_SOURCE)
     # 兩面側牆不同：兩面斜牆各跟自己那一側。
     assert corners["back_left"] != corners["back_right"]
     assert _pin(pinned) is pinned
