@@ -22,6 +22,8 @@ from aosr.gui.app import (STATIC, GuiSettings, _is_json_media_type, _read_scheme
                           _require_scheme_id, create_app, repo_root)
 from aosr.gui.jobs import JobManager
 from aosr.reporting.validation import SchemeValidationError
+from aosr.runtime import (COMPILATION_CACHE_DIR_VAR, PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR,
+                          PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR, default_jax_cache_dir)
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
 
@@ -59,6 +61,8 @@ def test_calculation_child_receives_only_safe_environment_and_repo_cwd(
         monkeypatch.setenv(name, "inherited")
     outside = tmp_path / "foreign"
     monkeypatch.setenv("PYTHONPATH", str(outside))
+    # 編譯快取目錄跟著 XDG_CACHE_HOME 走，指到暫存區，永遠不碰真的家目錄。
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setattr("aosr.gui.jobs.subprocess.Popen", fake_popen)
     monkeypatch.setattr(JobManager, "get", lambda self, run_id: {"run_id": run_id})
     manager = JobManager(tmp_path, ("runner",), COMMIT, tmp_path / "capabilities")
@@ -68,8 +72,17 @@ def test_calculation_child_receives_only_safe_environment_and_repo_cwd(
     threads = {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"}
     # 三個執行緒變數由計算入口自己給 1，不繼承呼叫端的值；其餘數值庫開關一律不帶。
     assert all(child_env[name] == "1" for name in threads)
+    # 編譯快取三格是 runtime 自己寫的，值要剛好等於預設快取目錄那一組；
+    # 繼承來的 JAX_ENABLE_X64、XLA_FLAGS 與其他數值庫開關一律不帶。
+    cache_dir = tmp_path / "xdg-cache" / "aosr" / "jax-compile"
+    assert default_jax_cache_dir() == cache_dir
+    cache = {COMPILATION_CACHE_DIR_VAR: str(cache_dir),
+             PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR: "0",
+             PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR: "-1"}
+    assert {name: child_env.get(name) for name in cache} == cache
+    assert "JAX_ENABLE_X64" not in child_env and "XLA_FLAGS" not in child_env
     assert all(not name.startswith(("MKL_", "OMP_", "KMP_", "OPENBLAS_", "JAX_", "XLA_"))
-               for name in set(child_env) - threads)
+               for name in set(child_env) - threads - set(cache))
     import aosr
     assert child_env["PYTHONPATH"] == str(Path(aosr.__file__).resolve().parent.parent)
     assert str(outside) not in child_env["PYTHONPATH"]

@@ -41,6 +41,7 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine._search_store_cases import settings_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 NAME = "room"
 CAPABILITIES = config_path("capabilities.toml")
@@ -155,15 +156,17 @@ def test_cli_start_writes_the_new_folder_id(tmp_path: Path, monkeypatch: pytest.
 
 # ---- 開跑 ----
 
-def test_start_launches_one_chain_of_start_then_auto(tmp_path: Path) -> None:
+def test_start_launches_one_chain_of_start_then_auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """抓開跑沒照「start 建資料夾寫代號、auto 補在後面」接、搜尋資料夾不在網頁的搜尋區、快照不是預覽那一份，或服務名不對。"""
     launcher = FakeLauncher()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     jobs = _jobs(tmp_path, launcher)
     view = jobs.start(NAME, _body())
     job_id = cast(str, view["job_id"])
     assert view["state"] == "starting" and cast(Record, view["actions"])["stop"] is True
     unit, argv, env, _ = launcher.launched[0]
     assert unit == f"aosr-search-{job_id}-0" and env["OMP_NUM_THREADS"] == "1"
+    assert env.get(CACHE_SETTINGS[0]) == str(tmp_path / "aosr" / "jax-compile")
     assert argv[:3] == ["py", "-m", "aosr.gui.search_exec"]
     chain = Chain.model_validate_json(Path(argv[3]).read_text(encoding="utf-8"))
     directory = tmp_path / "search-jobs" / job_id
