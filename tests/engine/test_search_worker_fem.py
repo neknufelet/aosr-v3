@@ -297,3 +297,20 @@ def test_search_has_no_direct_physics_imports(tmp_path: Path) -> None:
                 if any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden):
                     violations.append(f"{path.name}:{node.lineno}:{name}")
     assert not violations
+
+
+@pytest.mark.parametrize("visible", ["1", ""])
+def test_r6c_child_preserves_cuda_visibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                            visible: str) -> None:
+    worker, jobs = setup_worker(tmp_path, {}, (0,))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    monkeypatch.setenv("R6C_PRIVATE_ENV", "不可繼承")
+    captured: list[dict[str, str]] = []
+    spawn = subprocess.Popen
+    def capture(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        captured.append(dict(cast(dict[str, str], kwargs["env"])))
+        return spawn(*args, **kwargs)  # type: ignore[call-overload,no-any-return]
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    worker._slices(jobs, 1)
+    assert captured and all(env.get("CUDA_VISIBLE_DEVICES") == visible for env in captured), captured
+    assert all("R6C_PRIVATE_ENV" not in env for env in captured)

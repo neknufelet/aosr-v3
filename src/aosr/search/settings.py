@@ -83,6 +83,9 @@ class SearchSettings(BaseModel):
             raise ValueError("purpose must not be blank")
         if self.stage_one_refine is not None and self.stage is None:
             raise ValueError("stage_one_refine 必須設定 stage（第一階段）")
+        unused = [name for name in ("refine", "feedback") if getattr(self, name) is not None]
+        if self.stage is not None and unused:
+            raise ValueError(f"第一階段不使用 {'、'.join(unused)}，請移除這些設定")
         if self.layout.room_range is not None and self.stage != "stage_one_fem_only":
             raise ValueError("房間範圍只准第一階段（stage_one_fem_only）")
         if self.stage is None and self.stage_one_candidate_cap_s is not None:

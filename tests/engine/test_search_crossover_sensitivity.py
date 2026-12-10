@@ -298,3 +298,68 @@ def test_reminder_modules_are_outside_both_identity_closures() -> None:
     changed = {"aosr.config.crossover_sensitivity", "aosr.search.crossover_sensitivity",
         "aosr.search.crossover_record", "aosr.search.report_crossover"}
     assert not changed.intersection(physics.closure) and not changed.intersection(modal_import_closure().modules)
+
+
+def test_r6c_crossover_rejects_swapped_origin_numbers(tmp_path: Path) -> None:
+    store, _, _ = prepared(tmp_path)
+    for number, other in ((7, 9), (9, 7)):
+        path = store.refine_result_path(number)
+        result = SchemeResult.model_validate_json(path.read_bytes())
+        path.write_text(result.model_copy(update={"origin": result.origin.model_copy(update={
+            "trial_number": other})}).model_dump_json(), encoding="utf-8")
+    row = next(row for row in read_refinement_rows(store) if row.trial_number == 7)
+    with pytest.raises(module.CrossoverUnverified, match="出處|來源|編號"):
+        module._read_result(store, row)
+
+
+def test_r6c_excluded_baseline_does_not_block_crossover(tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    store, registry, status = prepared(tmp_path)
+    rows = tuple(row.model_copy(update={"outcome": "excluded", "total_cost": None})
+                 if row.trial_number is None else row for row in read_refinement_rows(store))
+    _rewrite_rows(store, rows)
+    monkeypatch.setattr(module, "reevaluate", evaluate)
+    summary = module.attach_crossover(store, status=status, quality_targets_path=registry)
+    assert summary.completed and any(variant.ranking for variant in summary.variants), summary.reason_text
+
+
+@pytest.mark.parametrize("missing_first", [False, True])
+def test_r6c_turned_search_crossover_uses_candidate_anchor(tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch, missing_first: bool) -> None:
+    import json
+    from aosr.search.refine_run import _job
+    from aosr.search.ledger import read_for
+    from aosr.search.refine import refine_order
+    from tests.engine._crossover_cases import small_result
+    from tests.engine._search_refine_cases import RefineCompute, SearchCompute, refine
+    from tests.engine._search_run_cases import make_store, run
+    from tests.engine.test_search_report import _pair
+    from aosr.search.outer import conclude
+    store, registry, = make_store(tmp_path, budget=12, refine={"budget": 50, "convergence_run": 50},
+                                  layout_changes={"front_wall": "y0"})
+    store = SearchStore.create(tmp_path / "omni", project=store.project.model_copy(update={"source_model": "omnidirectional"}),
+        settings=store.settings, identity=store.identity, versions=store.versions)
+    run(store, registry, SearchCompute(store, layout_identity=True))
+    first = refine_order(read_for(store).rows)[0]
+    missing = frozenset({first}) if missing_first else frozenset()
+    status = refine(store, registry, RefineCompute(store, {None: 4.}, missing=missing, layout_identity=True))
+    status = conclude(store, status, "complete")
+    _, rows = RefineLedger.read(store.refine_ledger_path)
+    assert rows[0].trial_number is None and rows[0].outcome == "not_comparable"
+    assert sum(row.outcome == "scored" for row in rows) >= 2
+    for row in rows:
+        path = store.refine_result_path(row.trial_number)
+        candidate = CandidateEvaluation.model_validate(json.loads(path.read_bytes())["candidate"])
+        result = small_result(store, row.trial_number, 200., (1., 2.), (220., 1000.))
+        scheme = _job(store, row.trial_number).scheme
+        pairs = tuple(_pair(scheme, pair.speaker_id, pair.receiver_id, pair.role) for pair in result.pairs)
+        pairs = tuple(pair.model_copy(update={"report": pair.report.model_copy(update={
+            "points": result.pairs[0].report.points})}) for pair in pairs)
+        path.write_text(result.model_copy(update={"scheme": scheme, "candidate": candidate,
+            "pairs": pairs}).model_dump_json(), encoding="utf-8")
+        store.scheme_path_for(path).write_text(scheme.model_dump_json(), encoding="utf-8")
+    def cached(result: SchemeResult, **kwargs: object) -> CandidateEvaluation:
+        return result.candidate
+    monkeypatch.setattr(module, "reevaluate", cached)
+    summary = module.attach_crossover(store, status=status, quality_targets_path=registry)
+    assert summary.completed and any(variant.ranking for variant in summary.variants), summary.reason_text

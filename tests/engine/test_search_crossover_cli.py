@@ -137,3 +137,42 @@ def test_termination_during_in_process_evaluation_records_stop(tmp_path: Path, m
     summary = read_summary(store.path)
     assert summary is not None and not summary.completed and summary.state == "stopped"
     assert summary.reason_text == STOPPED_REASON and STOPPED_NOTE in capsys.readouterr().err
+
+
+def test_r6c_crossover_receives_selected_capabilities(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import argparse
+    store, registry, status = prepared(tmp_path)
+    chosen = tmp_path / "chosen.toml"
+    received: list[object] = []
+    monkeypatch.setattr(cli, "attach_modal", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "attach_stability", lambda *args, **kwargs: None)
+    def capture(*args: object, **kwargs: object) -> None:
+        received.append(kwargs.get("capabilities_path"))
+    monkeypatch.setattr(cli, "attach_crossover", capture)
+    cli._finish_attachments(argparse.Namespace(modal_cache_dir=tmp_path / "cache", capabilities=chosen,
+        engine_commit="test"), store, status, registry, lock_fd=-1, modal_runner=("must-not-run",))
+    assert received == [chosen]
+
+
+def test_r6c_evaluator_uses_selected_capabilities(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.config.paths import config_path
+    from aosr.config.capabilities import CapabilityTable, load_capabilities
+    store, registry, status = prepared(tmp_path)
+    chosen = tmp_path / "chosen.toml"
+    chosen.write_bytes(config_path("capabilities.toml").read_bytes())
+    loaded: list[Path] = []
+    evaluated: list[object] = []
+    load = load_capabilities
+    def tracked(path: Path) -> CapabilityTable:
+        loaded.append(path)
+        return load(path)
+    def counted(result: SchemeResult, **kwargs: object) -> object:
+        evaluated.append(kwargs["capabilities"])
+        return evaluate(result)
+    monkeypatch.setattr(module, "load_capabilities", tracked)
+    monkeypatch.setattr(module, "reevaluate", counted)
+    summary = module.attach_crossover(store, status=status, quality_targets_path=registry,
+                                      capabilities_path=chosen)
+    assert summary.completed and evaluated
+    assert loaded == [chosen]
+    assert all(table == load(chosen) for table in evaluated)

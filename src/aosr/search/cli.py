@@ -195,7 +195,9 @@ def _write_id_file(path: Path, search_id: str) -> None:
 def _fem(stage: FemStage) -> runtime.FemCompute | None:
     """低頻有限元素裝置：網頁開搜尋時寫在環境裡（#1639），照它排分片；處理器核心數照規定表這一段。手動命令列沒寫就走舊排版。"""
     compute = runtime.fem_compute()
-    return runtime.FemCompute(compute.device, fem_cores(stage)) if compute.explicit else None
+    if not compute.explicit:
+        return None
+    return compute if compute.device == "gpu" else runtime.FemCompute("cpu", fem_cores(stage))
 
 
 def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: int | None = None,
@@ -504,7 +506,11 @@ def _finish_attachments(args: argparse.Namespace, store: SearchStore, status: Se
         _crossover_error(store, status, KeyboardInterrupt(), notice=False)
     else:
         try:
-            attach_crossover(store, status=status, quality_targets_path=registry_path)
+            if args.capabilities == config_path("capabilities.toml"):
+                attach_crossover(store, status=status, quality_targets_path=registry_path)
+            else:
+                attach_crossover(store, status=status, quality_targets_path=registry_path,
+                                 capabilities_path=args.capabilities)
         except (Exception, KeyboardInterrupt) as error:
             stopped = _crossover_error(store, status, error)
     if stopped:

@@ -63,6 +63,10 @@ def header_for(store: SearchStore) -> RefineHeader:
 def _job(store: SearchStore, number: int | None) -> CandidateJob:
     project = (store.project if number is None else
                Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes()))
+    if number is not None:
+        expected = f"{store.search_id}-trial-{number:06d}"
+        if project.scheme_id != expected:
+            raise ValueError(f"候選方案代號不同：預期 {expected}，讀到 {project.scheme_id}")
     scene = project.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION})
     scheme = Scheme.model_validate(project.model_dump() | {
         "scene": scene.model_dump(), "scheme_id": refine_scheme_id(store.search_id, number),
