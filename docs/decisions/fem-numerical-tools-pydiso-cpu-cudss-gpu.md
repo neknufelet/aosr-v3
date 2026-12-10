@@ -31,7 +31,7 @@ summary: "沿用 scikit-fem 組裝、P2 二次元素與 gmsh 每波長六格的�
 
 ## 決定
 
-採選項 A；本紙取代 `docs/archive/fem-numerical-tools-scikit-fem-p2-pydiso.md`，原紙的決定全部照搬如下 1–5 條，新增 6–9 條。
+採選項 A；本紙取代 `docs/archive/history-2026-q3.md` 的「fem-numerical-tools-scikit-fem-p2-pydiso.md」節，原紙的決定全部照搬如下 1–5 條，新增 6–9 條。
 
 1. scikit-fem（有限元素組裝函式庫）負責組裝；P2（二次元素）使用 gmsh（產生網格的工具）每波長 6 格的原網格。
 2. 處理器只用 pydiso-MKL（以 Intel MKL 做稀疏直接解的工具）雙精度。解法出錯就報錯，不自動換解法。沒設裝置（考卷與手動命令列）時是單緒，跟改用顯卡之前同一串呼叫、逐位不變；使用者刻意選處理器時用多核（核心數照各段用什麼跑的規定表 `compute_devices.toml`）。
