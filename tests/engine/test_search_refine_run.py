@@ -143,3 +143,14 @@ def test_exhausted_message_is_not_called_provisional(tmp_path: Path) -> None:
     assert status.stop_reason == "candidates_exhausted"
     assert "暫行設定" not in status.message and "不代表細算完成" in status.message
 
+
+
+def test_r6c_refine_rejects_wrong_candidate_id(tmp_path: Path) -> None:
+    from aosr.search.refine_run import _job
+    from aosr.reporting.scheme import Scheme
+    store, _ = stopped_store(tmp_path)
+    path = store.scheme_path_for(store.candidate_path(2))
+    scheme = Scheme.model_validate_json(path.read_bytes())
+    path.write_text(scheme.model_copy(update={"scheme_id": "room-trial-000009"}).model_dump_json(), encoding="utf-8")
+    with pytest.raises(ValueError, match="000002.*000009"):
+        _job(store, 2)

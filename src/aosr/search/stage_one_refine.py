@@ -21,6 +21,7 @@ from aosr.search.store import SearchStore
 
 
 def _prerequisites(store: SearchStore) -> None:
+    store.settings.require_execution()
     if store.settings.stage is None:
         raise ValueError("只收第一階段搜尋資料夾")
     if store.settings.stage_one_refine is None:

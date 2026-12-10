@@ -243,8 +243,12 @@ class SubprocessCompute:
         return stage_gpu_processes(self.fem_stage)
 
     def _child_env(self) -> dict[str, str]:
-        return child_process_env(threads=_WORKER_THREADS, fem=self._child_fem(),
-                                 jax_cache_dir=inherited_jax_cache_dir())
+        env = child_process_env(threads=_WORKER_THREADS, fem=self._child_fem(),
+                                jax_cache_dir=inherited_jax_cache_dir())
+        visible = os.getenv("CUDA_VISIBLE_DEVICES")
+        if visible is not None:
+            env["CUDA_VISIBLE_DEVICES"] = visible
+        return env
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = self._child_env()

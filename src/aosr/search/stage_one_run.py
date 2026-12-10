@@ -208,6 +208,7 @@ def _require_stage_one(store: SearchStore) -> None:
     """第二階段的資料夾（可以帶牆面分區、沒走第一階段的建檔檢查）不准交給第一階段跑。"""
     if store.settings.stage is None:
         raise ValueError("這個搜尋資料夾是第二階段的，不能用第一階段的流程跑")
+    store.settings.require_execution()
 
 
 def start_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunction, probe: IdentityProbe,
