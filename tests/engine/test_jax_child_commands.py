@@ -1,6 +1,7 @@
 """產品預設的開行程路徑都交給會先設定精度的正式命令列入口。"""
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -18,6 +19,7 @@ from aosr.search.modal_record import ModalRole, RoleInput
 from aosr.search.run import CandidateJob
 from aosr.search.store import SearchStore
 from tests.engine._modal_cases import scheme
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 
 class _PopenReached(Exception):
@@ -88,6 +90,23 @@ def test_search_default_commands_reach_formal_entry(
         assert argv[argv.index('--slices') + 1] == '1'
     else:
         assert argv[argv.index('--search-id') + 1] == 'test'
+
+
+def test_web_room_run_passes_the_cache_directory_to_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handlers = GuiHandlers(GuiSettings(engine_commit='a' * 40, data_dir=tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    captured: list[dict[str, str]] = []
+
+    def capture(*args: object, env: dict[str, str], **kwargs: object) -> NoReturn:
+        captured.append(env)
+        raise _PopenReached
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    with pytest.raises(_PopenReached):
+        handlers.jobs.start(tmp_path / "scheme.json")
+    assert captured[0].get(CACHE_SETTINGS[0]) == str(tmp_path / "aosr" / "jax-compile")
 
 
 def test_stage_one_command_configures_before_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

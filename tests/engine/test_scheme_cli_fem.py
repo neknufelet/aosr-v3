@@ -12,6 +12,7 @@ from types import ModuleType
 import pytest
 
 from aosr.config.capabilities import CapabilityTable
+from aosr.config.compute_devices import ComputeSpecMismatch
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.physics import three_lane_report
 from aosr.reporting import fem_slices, scheme_cli
@@ -19,6 +20,7 @@ from aosr.reporting.fem_slices import FemShard
 from aosr.reporting.scheme import Scheme
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
+from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table
 from tests.engine.test_scheme_pipeline import _many_fem
 
 
@@ -57,6 +59,67 @@ def test_run_shuffled_parts_equals_regular_run_without_fem(
     right.pop("timings")
     assert left == right
     assert calls == []
+
+
+def test_room_run_reports_single_process_reflections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(three_lane_report, "_solve_fem_energies", _many_fem)
+    assert scheme_cli.main(cli.run_args(paths[0], common, tmp_path / "out.json")) == 0
+    layout = "實際：處理器 1 核（1 行程 × 1 緒）"
+    assert capsys.readouterr().err.splitlines() == [f"ism_room_run {layout}", f"art_room_run {layout}"]
+
+
+def test_room_run_stops_when_reflection_table_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_room_run")
+    for name in THREAD_SETTINGS:
+        monkeypatch.setenv(name, "1")
+    measured: list[str] = []
+
+    def fingerprint(**kwargs: object) -> str:
+        measured.append("fingerprint")
+        return "calc-v1:" + "0" * 64
+
+    monkeypatch.setattr(scheme_cli, "calculation_fingerprint", fingerprint)
+    out = tmp_path / "out.json"
+    args = scheme_cli._parser().parse_args(cli.run_args(paths[0], common, out))
+    with pytest.raises(ComputeSpecMismatch, match="ism_room_run.*不准單核"):
+        scheme_cli._run(args)
+    assert measured == ["fingerprint"]
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(("settings", "message"), [
+    (("2", "2", "2"), "實際是 1 行程 × 2 緒"),
+    (("1", "2", "1"), "緒數"),
+    (("1", "0", "1"), "緒數"),
+    (("1", "oops", "1"), "緒數"),
+    (("1", None, "1"), "緒數"),
+])
+def test_room_run_rejects_incompatible_thread_settings(
+    monkeypatch: pytest.MonkeyPatch, settings: tuple[str | None, ...], message: str,
+) -> None:
+    for name, value in zip(THREAD_SETTINGS, settings, strict=True):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    with pytest.raises(ComputeSpecMismatch, match=message):
+        scheme_cli._check_room_reflections(None)
+
+
+def test_manual_room_run_without_thread_settings_skips_reflection_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_room_run")
+    for name in THREAD_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    scheme_cli._check_room_reflections(None)
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("damage", ("missing", "absent", "truncated", "coordinates", "candidate",
