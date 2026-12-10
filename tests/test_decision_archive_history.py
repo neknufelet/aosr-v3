@@ -48,6 +48,12 @@ def test_history_chain_and_live_excerpt_are_green(capsys: pytest.CaptureFixture[
     ("duplicate-section", "同名"),
     ("invalid-fulltext", "全文"),
     ("missing-field", "缺 summary"),
+    ("heading-trailing-space", "二級標題"),
+    ("heading-missing-suffix", "二級標題"),
+    ("heading-uppercase-suffix", "二級標題"),
+    ("heading-ascii-colon", "二級標題"),
+    ("orphan-fields", "首節之前"),
+    ("container-duplicate-file", "同名"),
 ])
 def test_history_negative_fixtures_name_the_actual_problem(
     case: str, reason: str, capsys: pytest.CaptureFixture[str],
@@ -139,7 +145,6 @@ def test_container_still_requires_archive_status_and_frontmatter(tmp_path: Path,
     ("- title: 舊紙的題目", "- title 舊紙的題目"),
     ("- title: 舊紙的題目", "title: 舊紙的題目"),
     ("- title: 舊紙的題目", ""),
-    ("## middle.md", f"## {HISTORY.parent / 'middle.md'}"),
 ])
 def test_unparseable_section_is_tool_broken(tmp_path: Path, old: str, new: str) -> None:
     root = _copy_tree(tmp_path)
@@ -199,8 +204,51 @@ def test_history_superseded_section_still_requires_successor(tmp_path: Path) -> 
     assert any("middle.md" in p and "卻沒填 superseded_by" in p for p in _problems(root))
 
 
-def test_old_excerpt_preserves_original_markdown_headings(tmp_path: Path) -> None:
-    """搬入的舊段落原文可保留二級標題，不能誤判成另一份紙。"""
+def test_old_excerpt_preserves_lower_markdown_headings(tmp_path: Path) -> None:
+    """三級以下不當成摘要節，原文需以這些層級保留標題。"""
     root = _copy_tree(tmp_path)
-    _replace(root, "這段不進取代鏈。", "## 問題\n這段不進取代鏈。\n## 決定\n保留舊段落原文。")
+    _replace(root, "這段不進取代鏈。", "### 問題\n這段不進取代鏈。\n#### 決定\n保留舊段落原文。")
     assert _problems(root) == []
+
+
+@pytest.mark.parametrize("heading", [
+    "## rogue.md ", "## rogue", "## rogue.MD", "## 舊段落: ghost.md ",
+    "## 舊段落:ghost.md", "##  rogue.md", "## dir/rogue.md", "## dir\\rogue.md",
+    "## 舊段落： rogue.md", "## 舊段落：rogue.MD", "## ",
+])
+@pytest.mark.parametrize("position", ["before", "after", "excerpt"])
+def test_history_malformed_heading_reports_file_line(
+    tmp_path: Path, heading: str, position: str,
+) -> None:
+    """不准靠副檔名過濾節；首節前、合法節後與舊段落內一律拒絕。"""
+    root = _copy_tree(tmp_path)
+    marker = {"before": "## middle.md", "after": "## oldest.md", "excerpt": "這段不進取代鏈。"}[position]
+    _replace(root, marker, heading + "\n- status: accepted\n- supersedes: ghost.md\n\n" + marker)
+    lines = (root / HISTORY).read_text(encoding="utf-8").splitlines()
+    number = lines.index(heading) + 1
+    assert any(f"{HISTORY}:{number}" in p and "二級標題" in p for p in _problems(root))
+
+
+def test_history_fields_before_first_section_report_file_line(tmp_path: Path) -> None:
+    root = _copy_tree(tmp_path)
+    _replace(root, "## middle.md", "普通說明。\n- status: accepted\n\n## middle.md")
+    number = (root / HISTORY).read_text(encoding="utf-8").splitlines().index("- status: accepted") + 1
+    assert any(f"{HISTORY}:{number}" in p and "首節之前" in p for p in _problems(root))
+
+
+def test_history_container_filename_cannot_shadow_a_live_paper(tmp_path: Path) -> None:
+    root = _copy_tree(tmp_path)
+    live = root / "docs/decisions"
+    text = (live / "current.md").read_text(encoding="utf-8").replace('supersedes: "middle.md"', 'supersedes: ""')
+    (live / HISTORY.name).write_text(text, encoding="utf-8")
+    assert any("同名" in p and str(HISTORY) in p and "docs/decisions/history-2026-q3.md" in p
+               for p in _problems(root))
+
+
+def test_history_section_archive_status_reports_real_container(tmp_path: Path) -> None:
+    root = _copy_tree(tmp_path)
+    _replace(root, "- status: superseded", "- status: accepted")
+    problems = [p for p in _problems(root) if "封存區只收" in p]
+    assert problems
+    assert all(f"{HISTORY} 節 middle.md" in p for p in problems)
+    assert all("docs/archive/middle.md" not in p for p in problems)
