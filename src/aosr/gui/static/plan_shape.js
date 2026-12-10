@@ -25,10 +25,6 @@ const LEGEND_SEGS = [
 ];
 const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
-const CORNER_GROUPS = [
-  {corners: ["front_left", "front_right"], insetKey: "side_front", endKey: "front_end", sideKey: "front_side", otherInsetKey: "side_back"},
-  {corners: ["back_left", "back_right"], insetKey: "side_back", endKey: "back_end", sideKey: "back_side", otherInsetKey: "side_front"},
-];
 const CORNER_NEIGHBORS = {
   front_left: ["front_right", "back_left"],
   front_right: ["front_left", "back_right"],
@@ -319,10 +315,11 @@ function committed(event) {
   showState(null, null);
   applyKey(key);
 }
-function toward(a, b, dist) {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+function toward(a, b, dist, clamp = true) {
+  const len = distance(a, b);
   if (len <= PLAN_TOL || dist <= 0) return a;
-  const t = Math.min(1, dist / len);
+  const t = clamp ? Math.min(1, dist / len) : dist / len;
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 function planFrame(room, fw) {
@@ -337,17 +334,31 @@ function planFrame(room, fw) {
   });
   return {depth, width, toRoom, quad};
 }
-function cornerCutSegment(frame, sf, sb, corner, alongEnd, alongSide) {
-  if (!(alongEnd > PLAN_TOL) || !(alongSide > PLAN_TOL)) return null;
-  const corners = frame.quad(sf, sb);
+function cornerCutSegment(quad, corner, cut) {
+  const {along_end_m: end, along_side_m: side} = cut;
+  if (end <= PLAN_TOL || side <= PLAN_TOL) return null;
   const [endName, sideName] = CORNER_NEIGHBORS[corner];
-  const here = corners[corner], endTarget = corners[endName], sideTarget = corners[sideName];
-  if (Math.hypot(endTarget[0] - here[0], endTarget[1] - here[1]) <= PLAN_TOL) return null;
-  if (Math.hypot(sideTarget[0] - here[0], sideTarget[1] - here[1]) <= PLAN_TOL) return null;
-  const onEnd = toward(here, endTarget, alongEnd);
-  const onSide = toward(here, sideTarget, alongSide);
-  if (Math.hypot(onEnd[0] - onSide[0], onEnd[1] - onSide[1]) < MIN_WALL_M - PLAN_TOL) return null;
-  return [frame.toRoom(onEnd), frame.toRoom(onSide)];
+  const here = quad[corner];
+  const onEnd = toward(here, quad[endName], end, false);
+  const onSide = toward(here, quad[sideName], side, false);
+  return distance(onEnd, onSide) < MIN_WALL_M - PLAN_TOL ? null : [onEnd, onSide];
+}
+function planCutSegments(frame, plan) {
+  if (!plan) return {};
+  const quad = frame.quad(get(plan, "side_front"), get(plan, "side_back"));
+  const {front_left: fl, front_right: fr, back_left: bl, back_right: br} = quad;
+  // 照 PlanWalls：先用原腿長量出有效斜邊，再用兩端有效的切角扣掉直牆長。
+  const segments = Object.fromEntries(CORNERS.map(corner => [corner, cornerCutSegment(quad, corner, plan[corner])]));
+  const used = (corner, leg) => segments[corner] ? plan[corner][leg] : 0;
+  const end = (corner) => used(corner, "along_end_m"), side = (corner) => used(corner, "along_side_m");
+  const remaining = [
+    fr[1] - fl[1] - end("front_right") - end("front_left"),
+    br[1] - bl[1] - end("back_left") - end("back_right"),
+    distance(fl, bl) - side("front_left") - side("back_left"),
+    distance(fr, br) - side("back_right") - side("front_right"),
+  ];
+  if (remaining.some(len => len < MIN_WALL_M - PLAN_TOL)) return {};
+  return Object.fromEntries(CORNERS.map(corner => [corner, segments[corner]?.map(frame.toRoom)]));
 }
 const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
 const sameSegment = (a, b) => Boolean(a && b) && (
@@ -356,30 +367,28 @@ const sameSegment = (a, b) => Boolean(a && b) && (
 );
 function cornerRangeItems(room, fw, drawnPlan) {
   if (asymmetric()) return [];
+  const lowPlan = emptyPlan(fw), highPlan = emptyPlan(fw);
+  let hasRange = false;
+  for (const [key] of ROWS) {
+    const span = typed(key, focusedKey, focusedEnd);
+    if (span.bad) return [];
+    // 固定列先等離格確定，再把打字中的值當成搜尋範圍。
+    const low = fixedRow[key] ? current(key) : span.low;
+    const high = fixedRow[key] ? low : span.high;
+    put(lowPlan, key, low);
+    put(highPlan, key, high);
+    hasRange ||= high > low;
+  }
+  if (!hasRange) return [];
   const frame = planFrame(room, fw);
-  const drawnSf = drawnPlan ? get(drawnPlan, "side_front") : 0;
-  const drawnSb = drawnPlan ? get(drawnPlan, "side_back") : 0;
+  const solid = planCutSegments(frame, drawnPlan);
+  const min = planCutSegments(frame, lowPlan), max = planCutSegments(frame, highPlan);
   const items = [];
-  for (const group of CORNER_GROUPS) {
-    const insetSpan = typed(group.insetKey, focusedKey, focusedEnd);
-    const endSpan = typed(group.endKey, focusedKey, focusedEnd);
-    const sideSpan = typed(group.sideKey, focusedKey, focusedEnd);
-    if (insetSpan.bad || endSpan.bad || sideSpan.bad) continue;
-    const otherInset = drawnPlan ? get(drawnPlan, group.otherInsetKey) : 0;
-    const insetFor = (val) => (group.insetKey === "side_front" ? [val, otherInset] : [otherInset, val]);
-    const [sfHigh, sbHigh] = insetFor(insetSpan.high);
-    const [sfLow, sbLow] = insetFor(insetSpan.low);
-    for (const corner of group.corners) {
-      const solid = drawnPlan
-        ? cornerCutSegment(frame, drawnSf, drawnSb, corner, drawnPlan[corner].along_end_m, drawnPlan[corner].along_side_m)
-        : null;
-      const maxSeg = cornerCutSegment(frame, sfHigh, sbHigh, corner, endSpan.high, sideSpan.high);
-      if (!maxSeg) continue;
-      if (!sameSegment(maxSeg, solid)) items.push({corner, bound: "max", seg: maxSeg});
-      const minSeg = cornerCutSegment(frame, sfLow, sbLow, corner, endSpan.low, sideSpan.low);
-      if (minSeg && !sameSegment(minSeg, maxSeg) && !sameSegment(minSeg, solid)) {
-        items.push({corner, bound: "min", seg: minSeg});
-      }
+  for (const corner of CORNERS) {
+    const maxSeg = max[corner], minSeg = min[corner];
+    if (maxSeg && !sameSegment(maxSeg, solid[corner])) items.push({corner, bound: "max", seg: maxSeg});
+    if (minSeg && !sameSegment(minSeg, maxSeg) && !sameSegment(minSeg, solid[corner])) {
+      items.push({corner, bound: "min", seg: minSeg});
     }
   }
   return items;

@@ -7,6 +7,9 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
+from aosr.geometry.plan_walls import CornerCut, PlanWalls, SideWall
+from aosr.physics.report_plan import plan_limits
+
 from tests.engine._input_page_steps import show_view
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -234,7 +237,7 @@ def test_plan_shape_legend_highlights_only_the_focused_segment(tmp_path: Path, b
 
 
 def _range_dashed_snapshot(page: Page) -> dict[str, object]:
-    return cast(dict[str, object], page.evaluate("""() => {
+    return cast(dict[str, object], page.evaluate(r"""() => {
       const svg = document.getElementById('plan-xy');
       const toM = (x, y) => window.planMap.toRoom(svg, [x, y]);
       const probe = document.createElement('span');
@@ -244,15 +247,31 @@ def _range_dashed_snapshot(page: Page) -> dict[str, object]:
       probe.remove();
       const outline = svg.querySelector('polygon.plan-outline');
       const outlineStroke = outline ? getComputedStyle(outline).stroke : null;
+      const parseColor = (css) => css.match(/[\d.]+/g).map(Number);
+      const composite = (bg, [r, g, b, alpha = 1]) => [r, g, b].map((v, i) => v * alpha + bg[i] * (1 - alpha));
+      const lum = ([r, g, b]) => [r, g, b].map(v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      }).reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0);
+      const layers = [];
+      for (let node = svg; node; node = node.parentElement) {
+        layers.unshift(parseColor(getComputedStyle(node).backgroundColor));
+      }
+      const bg = layers.reduce(composite, [255, 255, 255]);
+      const bgLum = lum(bg);
       const lines = [...svg.querySelectorAll('g.plan-shape-range line')].map(line => {
         const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
         const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
         const pts = [a, b].sort((p, q) => (p[0] - q[0]) || (p[1] - q[1])).flat();
         const style = getComputedStyle(line);
+        const [red, green, blue, alpha = 1] = parseColor(style.stroke);
+        const fgLum = lum(composite(bg, [red, green, blue, alpha * Number(style.strokeOpacity)]));
+        const contrast = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
         return {
           pts,
           stroke: style.stroke,
           dash: style.strokeDasharray,
+          contrast,
           bound: line.dataset.bound ?? null,
           corner: line.dataset.corner ?? null,
         };
@@ -355,3 +374,117 @@ def test_corner_range_respects_inset_back_group_and_effective_length(tmp_path: P
         expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
         _assert_quiet(watched)
 
+
+def test_corner_range_keeps_valid_min_when_other_inset_makes_max_too_short(tmp_path: Path, browser: Browser) -> None:
+    """後端內移 2.15 m、前角 0.52 m 與 0.02～0.16 m：上限斜邊約 0.497 m 不足 0.5 m，下限約 0.5145 m 合法且必須畫出。"""
+    low = PlanWalls.symmetric(7, 6, side=SideWall(0, 2.15), front_corner=CornerCut(0.52, 0.02))
+    high = PlanWalls.symmetric(7, 6, side=SideWall(0, 2.15), front_corner=CornerCut(0.52, 0.16))
+    assert {edge.wall for edge in low.edges(plan_limits())} - {edge.wall for edge in high.edges(plan_limits())} == {
+        "front_left", "front_right",
+    }
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _set_pair(page, "side-back", "2.15", "2.15")
+        _set_pair(page, "front-end", "0.52", "0.52")
+        _set_pair(page, "front-side", "0.06", "0.06")
+        _open_range(page, "front-side", "0.02", "0.16")
+        page.locator("#plan-front-side-max").blur()
+
+        lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(lines) == 2
+        assert all(line["bound"] == "min" for line in lines)
+        side_len = (7.0**2 + 2.15**2) ** 0.5
+        sx = 0.02 * 7.0 / side_len
+        sy = 0.02 * 2.15 / side_len
+        assert lines[0]["pts"] == pytest.approx([0.0, 0.52, sx, sy], abs=1e-3)
+        assert lines[1]["pts"] == pytest.approx([0.0, 5.48, sx, 6.0 - sy], abs=1e-3)
+        _assert_quiet(watched)
+
+
+def test_corner_range_skips_overflow_and_colliding_geometry(tmp_path: Path, browser: Browser) -> None:
+    """腿長越界或切完後的直牆太短，該端的預覽就不畫。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _open_range(page, "front-end", "0", "7.0")
+        _open_range(page, "front-side", "0", "1.0")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _open_range(page, "front-end", "0", "3.0")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _set_pair(page, "front-end", "0.7", "0.7")
+        _set_pair(page, "front-side", "0.7", "0.7")
+        _open_range(page, "front-end", "0.5", "7.0")
+        _open_range(page, "front-side", "0.5", "1.0")
+        page.locator("#plan-front-side-max").blur()
+        min_only = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(min_only) == 2
+        assert all(line["bound"] == "min" for line in min_only)
+        assert min_only[0]["pts"] == pytest.approx([0.0, 0.5, 0.5, 0.0], abs=1e-3)
+        assert min_only[1]["pts"] == pytest.approx([0.0, 5.5, 0.5, 6.0], abs=1e-3)
+
+        _set_pair(page, "front-end", "0", "0")
+        _set_pair(page, "front-side", "0", "0")
+        _open_range(page, "front-end", "0", "1.0")
+        _open_range(page, "front-side", "0", "6.8")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _set_pair(page, "front-end", "0.8", "0.8")
+        _set_pair(page, "front-side", "0.8", "0.8")
+        _open_range(page, "side-front", "0", "2.8")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        _set_pair(page, "side-front", "0", "0")
+        _open_range(page, "front-side", "0", "4.0")
+        _set_pair(page, "back-end", "0.8", "0.8")
+        _open_range(page, "back-side", "0", "4.0")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        _assert_quiet(watched)
+
+
+def test_corner_range_dashes_have_contrast_over_plan_background(tmp_path: Path, browser: Browser) -> None:
+    """上下限的虛線在平面圖底色上各至少有 3:1 對比。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _set_pair(page, "front-end", "0.7", "0.7")
+        _set_pair(page, "front-side", "0.7", "0.7")
+        _open_range(page, "front-end", "0.4", "1.2")
+        _open_range(page, "front-side", "0.4", "1.2")
+        page.locator("#plan-front-side-max").blur()
+
+        lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert {line["bound"] for line in lines} == {"min", "max"}
+        for line in lines:
+            assert cast(float, line["contrast"]) >= 3.0, line
+        _assert_quiet(watched)
+
+
+def test_fixed_row_typing_never_flashes_dashed_range_lines(tmp_path: Path, browser: Browser) -> None:
+    """固定列（兩格一樣＝固定）打字中還沒送出預覽前，沒有搜尋範圍時不得短暫畫出上限虛線。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+
+        max_box = page.locator("#plan-front-end-max")
+        max_box.focus()
+        max_box.fill("0.9")
+        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+        max_box.fill("")
+        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+
+        max_box.fill("0.9")
+        max_box.blur()
+        expect(page.locator("#plan-xy g.plan-shape-range line.range-max")).to_have_count(2)
+        max_box.fill("")
+        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+        _assert_quiet(watched)
