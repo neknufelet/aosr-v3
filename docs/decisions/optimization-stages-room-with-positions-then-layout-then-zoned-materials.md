@@ -1,7 +1,7 @@
 ---
 title: 三個最佳化階段各調什麼：房型與位置一起找、房間固定後調擺位與物件、切區貼材料
 date_created: 2026-09-30
-date_modified: 2026-12-04
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "compute-strategy-three-stages-three-lanes-fem-300hz.md"
@@ -28,6 +28,8 @@ summary: "第一階段房型與喇叭、接收點位置一起用黑箱搜尋，�
 採選項 A。表一與表二都是規格；任何解法出錯就報錯，程式不自動換解法，改用別的解法要由人另作決定。
 
 **表一：每個最佳化階段怎麼算**
+
+（2026-12-10 對程式補記，#1762）下面兩張表的「裝置」欄是寫紙當時；2026-12-04 起每一段用顯卡還是處理器、用幾核，以 `src/aosr/config/data/compute_devices.toml` 為準（低頻有限元素第一、二階段改走顯卡，鏡像法與晚期混響走處理器雙精度多核），規則見 `fem-numerical-tools-pydiso-cpu-cudss-gpu.md`。
 
 | 階段 | 固定 | 在調 | 找法 | 每試一次跑 | 裝置 | 精度 | 載入 JAX（自動微分計算庫） |
 |---|---|---|---|---|---|---|---|
