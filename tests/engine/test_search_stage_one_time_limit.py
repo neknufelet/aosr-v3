@@ -791,6 +791,21 @@ def test_slice_service_subtracts_only_actual_lock_wait(
     assert (timing.longest_slice_s > 600.) is (expected > 600.)
 
 
+def test_slice_lock_wait_is_clipped_at_snapshot_time(tmp_path: Path) -> None:
+    """快照取在第 2 秒、讀檔時子行程已在第 4 秒拿到鎖：只扣到快照那一刻（1 秒），不扣未來的等待（六戊複查）。"""
+    from aosr.search.stage_one_time_limit import _Group
+    from aosr.search.worker import _Slice
+
+    marker = tmp_path / "wait.json"
+    marker.write_text(json.dumps({"waiting_since": 1.0, "acquired": 4.0}), encoding="utf-8")
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as process:
+        item = _Slice(0, process, tmp_path / "stderr", started=0., ended=None, lock_wait_path=marker)
+        assert item.lock_wait_s(2.0) == 1.0
+        assert _Group((1,), 1, [item]).snapshot(2.0).longest_slice_s == 1.0
+        marker.write_text(json.dumps({"waiting_since": 3.0}), encoding="utf-8")
+        assert item.lock_wait_s(2.0) == 0.0  # 快照之後才開始等：不扣成負的
+
+
 def test_slice_lock_wait_rejects_corrupt_json(tmp_path: Path) -> None:
     """原子替換排除半寫；壞 JSON 是錯誤，不能靜默當成沒等待。"""
     from aosr.search.stage_one_time_limit import _Group

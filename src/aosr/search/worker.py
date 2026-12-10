@@ -64,7 +64,8 @@ class _Slice:
             record: dict[str, float] = json.loads(self.lock_wait_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return 0.0
-        return max(0.0, record.get("acquired", until) - record["waiting_since"])
+        # 父行程的快照時間可能早於子行程寫下的拿鎖時間：等待終點截在 until，不扣未來的等待。
+        return max(0.0, min(record.get("acquired", until), until) - record["waiting_since"])
 
 
 class _SliceStampedQueue(Queue[_Slice]):
