@@ -48,7 +48,7 @@ def six_aux(value: jax.Array, low: GradientObjectiveArrays) -> SixCategoryChainA
     product = first + weights()[-1] * low.screening_total
     categories = SixCategoryArrays(first, zero, zero, zero, zero, low.screening_total,
         valid, valid, valid, valid, valid, valid, low.objective_total, product, value,
-        jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False))
+        jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False), jnp.asarray(False))
     return SixCategoryChainAux(categories, low, value, product)
 
 

@@ -56,7 +56,7 @@ class SixCategoryArrays(NamedTuple):
     capped_by_upper_limit: jax.Array
     # #1468 六乙 6-25：聲道匹配最差值超硬底線（CPU 排名會淘汰）另立旗標；代價與合分照算，
     # 不把整個方案變 NaN，否則起點超線的搜尋開跑即當、也沒有梯度可往外走。
-    matching_floor_breached: jax.Array | None = None
+    matching_floor_breached: jax.Array
 
 
 def path_table(c: SixCategoryConstants, index: int) -> amplitude.PathTable:

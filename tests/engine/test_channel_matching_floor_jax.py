@@ -8,6 +8,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from aosr.gradient.material_gradient import ChainObjective, DescentResult
+from aosr.gradient.six_category_chain import SixCategoryChainAux
 from aosr.physics.crossover_jax import CheckedBands
 from aosr.scoring import six_category_jax as six
 from aosr.scoring.timbre_cost_jax import cost_arrays
@@ -96,12 +98,12 @@ def test_r6b_enabled_time_measurement_survives_zero_weight() -> None:
         assert float(measured.category_costs[2]) == 0.0
 
 
-def _floor_objective(edge: float) -> object:
+def _floor_objective(edge: float) -> ChainObjective:
     """(θ−3)² 的合成目標：θ 超過 edge 就帶聲道匹配超線旗標；分數本身越靠近 3 越好。"""
     from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
     from tests.engine._six_search_helpers import six_aux
 
-    def objective(theta: jax.Array) -> tuple[jax.Array, object]:
+    def objective(theta: jax.Array) -> tuple[jax.Array, SixCategoryChainAux]:
         value = jnp.sum((theta - 3.0) ** 2)
         low = GradientObjectiveArrays(value[None], value[None], value, value, value, value, value, value)
         aux = six_aux(value, low)
@@ -110,7 +112,7 @@ def _floor_objective(edge: float) -> object:
     return objective
 
 
-def _descend_floor(start: float, edge: float) -> object:
+def _descend_floor(start: float, edge: float) -> DescentResult:
     from aosr.config.material_gradient import DescentSettings
     from aosr.gradient import material_gradient as search
 
