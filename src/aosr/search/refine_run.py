@@ -60,9 +60,14 @@ def header_for(store: SearchStore) -> RefineHeader:
     return RefineHeader.model_validate(fields | {"ledger_version": REFINE_LEDGER_VERSION})
 
 
-def _job(store: SearchStore, number: int | None) -> CandidateJob:
+def _job(store: SearchStore, number: int | None, *, readback: bool = False) -> CandidateJob:
+    """新計算先核候選代號；唯讀重建工作後，由讀取端核已存結果的出處、方案與軸。"""
     project = (store.project if number is None else
                Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes()))
+    if number is not None and not readback:
+        expected = f"{store.search_id}-trial-{number:06d}"
+        if project.scheme_id != expected:
+            raise ValueError(f"候選方案代號不同：預期 {expected}，讀到 {project.scheme_id}")
     scene = project.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION})
     scheme = Scheme.model_validate(project.model_dump() | {
         "scene": scene.model_dump(), "scheme_id": refine_scheme_id(store.search_id, number),
@@ -295,7 +300,7 @@ class _Refiner:
     def read_saved(self, number: int | None) -> CandidateEvaluation | None:
         """沿用搜尋的快取核身分；錯誤點名這份細算結果，不把候選誤稱原方案。"""
         try:
-            return _saved_baseline(_job(self.store, number), self.store.identity)
+            return _saved_baseline(_job(self.store, number, readback=True), self.store.identity)
         except IdentityChanged as error:
             label = "細算原方案" if number is None else f"細算 {number} 號"
             raise IdentityChanged(str(error).replace("原方案", label, 1)) from error
@@ -304,8 +309,8 @@ class _Refiner:
         for row in tuple(self.rows):
             if row.trial_number is None:
                 continue
-            job = _job(self.store, row.trial_number)
             candidate = cached[row.trial_number]
+            job = _job(self.store, row.trial_number, readback=candidate is not None)
             if candidate is None:
                 self.identity()
                 self.store.ensure_refine_dir()
