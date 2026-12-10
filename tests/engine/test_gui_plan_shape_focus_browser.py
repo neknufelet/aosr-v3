@@ -10,6 +10,7 @@ from playwright.sync_api import Browser, Page, expect
 from aosr.geometry.plan_walls import CornerCut, PlanWalls, SideWall
 from aosr.physics.report_plan import plan_limits
 
+from tests.engine import _furniture_cases as cases
 from tests.engine._input_page_steps import show_view
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -288,16 +289,124 @@ def _open_corner_page(page: Page) -> None:
     page.locator("#room-plan").click()
 
 
-def _legend_segments(page: Page, selector: str = "line[data-corner]") -> dict[str, list[float]]:
-    return cast(dict[str, list[float]], page.locator("#plan-shape svg").evaluate("""(svg, selector) => {
+def _legend_segments(page: Page, selector: str = "line[data-corner]",
+                     size: tuple[float, float] = (6, 7)) -> dict[str, list[float]]:
+    return cast(dict[str, list[float]], page.locator("#plan-shape svg").evaluate("""(svg, [selector, [width, depth]]) => {
       const rect = svg.querySelector('.plan-legend-box');
       const value = (node, attr) => Number(node.getAttribute(attr));
       return Object.fromEntries([...svg.querySelectorAll(selector)].map(line => [
         line.dataset.corner ?? line.closest('.plan-legend-seg').dataset.key,
-        [1, 2].flatMap(end => [6 * (value(line, `x${end}`) - value(rect, 'x')) / value(rect, 'width'),
-                             7 * (value(line, `y${end}`) - value(rect, 'y')) / value(rect, 'height')])
+        [1, 2].flatMap(end => [width * (value(line, `x${end}`) - value(rect, 'x')) / value(rect, 'width'),
+                             depth * (value(line, `y${end}`) - value(rect, 'y')) / value(rect, 'height')])
       ]));
-    }""", selector))
+    }""", [selector, size]))
+
+
+def _legend_ratio(page: Page) -> float:
+    return cast(float, page.locator("#plan-shape rect.plan-legend-box").evaluate(
+        "rect => rect.width.baseVal.value / rect.height.baseVal.value",
+    ))
+
+
+def test_legend_room_ratio_tracks_maximum_inputs_before_blur(tmp_path: Path, browser: Browser) -> None:
+    """照長寬最多值畫比例，最少值改動與不完整的尺寸不會把圖畫歪。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        page.locator("#room-min-Lx").fill("4.7")
+        page.locator("#room-min-Ly").fill("5.4")
+        width = page.locator("#room-max-Ly")
+        width.fill("7")
+        assert _legend_ratio(page) == pytest.approx(1)
+        assert page.evaluate("scheme.scene.room_m.Ly") == 6
+
+        page.locator("#room-max-Lx").fill("5")
+        assert _legend_ratio(page) == pytest.approx(7 / 5)
+        width.fill("9")
+        assert _legend_ratio(page) == pytest.approx(9 / 5)
+        width.fill("")
+        assert _legend_ratio(page) == pytest.approx(9 / 5)
+        width.fill("2")
+        assert _legend_ratio(page) == pytest.approx(9 / 5)
+        width.fill("8")
+        assert _legend_ratio(page) == pytest.approx(8 / 5)
+        _assert_quiet(watched)
+
+
+def test_legend_room_ratio_uses_same_front_axis_as_plan(tmp_path: Path, browser: Browser) -> None:
+    """前牆在 y0 時，Lx 是前牆寬、Ly 是側牆長，和左側平面圖同一方向。"""
+    document = cases.document(facing="south") | {"scheme_id": ROOM}
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 7, "Ly": 6, "Lz": 3.2}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        expect(page.locator('#plan-xy .plan-wall-name[data-wall="y0"]')).to_have_text("前牆")
+        left = cast(float, page.locator("#plan-xy > rect").first.evaluate(
+            "rect => rect.width.baseVal.value / rect.height.baseVal.value",
+        ))
+        assert _legend_ratio(page) == pytest.approx(left)
+        page.locator("#room-max-Lx").fill("9")
+        page.locator("#room-max-Ly").fill("8")
+        assert _legend_ratio(page) == pytest.approx(9 / 8)
+        _assert_quiet(watched)
+
+
+def test_legend_room_maxima_share_scale_with_dashes_and_arrows(tmp_path: Path, browser: Browser) -> None:
+    """切角腿和尺寸箭頭按圖上同一公尺比例，房間或腿長一改就重新定位。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        page.locator("#plan-front-end-max").fill("1.5")
+        page.locator("#plan-front-side-max").fill("1")
+        page.locator("#room-max-Lx").fill("9")
+        page.locator("#room-max-Ly").fill("10")
+        size = (10, 9)
+        assert _legend_segments(page, size=size)["front_left"] == pytest.approx([1.5, 0, 0, 1])
+        assert _legend_segments(page, ".plan-legend-dim", size)["front_end"][::2] == pytest.approx([0, 1.5])
+        side = page.locator("#plan-front-side-max")
+        side.fill("1.3")
+        assert _legend_segments(page, size=size)["front_left"] == pytest.approx([1.5, 0, 0, 1.3])
+        assert _legend_segments(page, ".plan-legend-dim", size)["front_side"][1::2] == pytest.approx([0, 1.3])
+        side.fill("")
+        assert _legend_segments(page, size=size) == {}
+        assert _legend_ratio(page) == pytest.approx(10 / 9)
+        _assert_quiet(watched)
+
+
+@pytest.mark.parametrize(("depth", "width"), [(3, 12), (12, 3)])
+def test_legend_room_aspect_extremes_keep_outline_and_numbering_in_bounds(
+    tmp_path: Path, browser: Browser, depth: float, width: float,
+) -> None:
+    """極橫或極直仍完整放在畫布內，六個標號互相分開，也避開牆名。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        for end in ("front", "back"):
+            page.locator(f"#plan-{end}-end-max").fill("0.8")
+            page.locator(f"#plan-{end}-side-max").fill("1.1")
+        page.locator("#room-min-Lx").fill("2.8")
+        page.locator("#room-min-Ly").fill("2.8")
+        for key, value in sorted({"Lx": depth, "Ly": width}.items(), key=lambda item: -item[1]):
+            page.locator(f"#room-max-{key}").fill(str(value))
+        assert _legend_ratio(page) == pytest.approx(width / depth)
+        legend = page.locator("#plan-shape svg")
+        assert legend.locator(".plan-legend-num").all_text_contents() == list("123456")
+        assert legend.evaluate("""svg => {
+          const drawing = svg.querySelector('.plan-legend-drawing').getBBox(), view = svg.viewBox.baseVal;
+          return drawing.x > 0 && drawing.y > 0 && drawing.x + drawing.width < view.width
+            && drawing.y + drawing.height < view.height;
+        }""")
+        assert legend.evaluate("""svg => {
+          const labels = [...svg.querySelectorAll('.plan-legend-dot, .plan-legend-label, .plan-legend-slanted')]
+            .map(item => item.getBoundingClientRect());
+          return labels.every((a, i) => labels.slice(i + 1).every(b =>
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+        }""")
+        _assert_quiet(watched)
 
 
 def test_legend_shows_solid_rectangle_with_all_maximum_values_zero(tmp_path: Path, browser: Browser) -> None:

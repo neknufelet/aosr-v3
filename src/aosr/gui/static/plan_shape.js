@@ -489,11 +489,13 @@ function syncLegendFocus() {
     row.classList.toggle("is-active", row.dataset.key === active);
   }
 }
+const frontWall = (scene) => scene?.plan?.front_wall
+  ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
 function drawFocus() {
   const scene = selected ? scheme?.scene : null;
   const room = scene?.room_m;
-  const fw = scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
-  if (selected && room && fw) drawLegend(planFrame(room, fw), fw);
+  const fw = frontWall(scene);
+  drawLegendFromInputs(fw);
   syncLegendFocus();
   const svg = byId("plan-xy");
   svg?.querySelector(".plan-shape-focus")?.remove();
@@ -609,12 +611,12 @@ function buildLegend() {
 function legendLine(cls, [x1, y1], [x2, y2], attrs = {}) {
   return legendElement("line", {class: cls, x1, y1, x2, y2, ...attrs});
 }
-function legendDimension(key, num, from, to, rail, labelOffset, vertical = false) {
+function legendDimension(key, num, from, to, rail, labelOffset, {vertical = false, labelY = null} = {}) {
   const axis = vertical ? 1 : 0;
   const project = (point) => vertical ? [rail, point[axis]] : [point[axis], rail];
   const first = project(from), last = project(to);
   const middle = (from[axis] + to[axis]) / 2;
-  const [cx, cy] = vertical ? [rail + labelOffset, middle] : [middle, rail + labelOffset];
+  const [cx, cy] = vertical ? [rail + labelOffset, labelY ?? middle] : [middle, rail + labelOffset];
   // 零長度仍標出欄位的位置，短箭頭只作定位用。
   const zero = samePoint(from, to);
   const start = zero ? project(vertical ? [0, middle - 5] : [middle - 5, 0]) : first;
@@ -640,12 +642,29 @@ function legendMaximum(frame, fw) {
   }
   return planCuts(frame, plan);
 }
+function roomMaximum(key) {
+  const low = number(byId(`room-min-${key}`)), high = number(byId(`room-max-${key}`));
+  return low > 0 && high >= low ? high : null;
+}
+function drawLegendFromInputs(fw) {
+  if (!selected || !fw || document.body.hasAttribute("data-custom-room")) return;
+  const Lx = roomMaximum("Lx"), Ly = roomMaximum("Ly");
+  // 長寬任一邊還沒輸入完，先保留上一次完整的示意圖。
+  if (Lx === null || Ly === null) return;
+  drawLegend(planFrame({Lx, Ly}, fw), fw);
+}
+function roomDimensionsChanged(event) {
+  if (!/^room-(min|max)-L[xy]$/.test(event.target?.id ?? "")) return;
+  drawLegendFromInputs(frontWall(scheme?.scene));
+  syncLegendFocus();
+}
 function drawLegend(frame, fw) {
   const drawing = byId("plan-shape")?.querySelector(".plan-legend-drawing");
   if (!drawing || frame.width <= 0 || frame.depth <= 0) return;
   const scale = Math.min(190 / frame.width, 250 / frame.depth);
+  if (!Number.isFinite(scale)) return;
   const width = frame.width * scale, height = frame.depth * scale;
-  const left = 135 - width / 2, top = 190 - height / 2, bottom = top + height;
+  const center = 190, left = 135 - width / 2, top = center - height / 2, bottom = top + height;
   const toSvg = ([depth, width]) => [left + width * scale, top + depth * scale];
   const valid = asymmetric() ? null : legendMaximum(frame, fw);
   const rectangle = frame.quad(0, 0);
@@ -655,10 +674,11 @@ function drawLegend(frame, fw) {
   const label = (text, x, y, attrs = {}) => legendElement("text", {
     class: "plan-legend-label", x, y, "font-size": 14, "text-anchor": "middle", ...attrs,
   }, text);
+  const wallLabelX = Math.max(160, left + width - 14);
   drawing.replaceChildren(
     legendElement("rect", {class: "plan-legend-box", x: left, y: top, width, height, fill: "none"}),
-    label("前牆", 212, top - 10), label("後牆", 212, bottom + 19),
-    label("側牆", 15, 190, {transform: "rotate(-90 15 190)"}),
+    label("前牆", wallLabelX, top - 10), label("後牆", wallLabelX, bottom + 19),
+    label("側牆", 255, center, {transform: `rotate(-90 255 ${center})`}),
   );
   for (const side of ["left", "right"]) {
     const front = `front_${side}`, back = `back_${side}`;
@@ -676,14 +696,17 @@ function drawLegend(frame, fw) {
     const segment = cut(corner);
     const [onEnd, onSide] = segment ?? [joint, joint];
     const y = start[1];
+    // 橫長房的前後箭頭可以很近，標號分放在中心上下，箭頭仍對準實際端點。
+    const separate = (labelY) => direction < 0 ? Math.min(labelY, center - 12) : Math.max(labelY, center + 12);
     if (segment) {
-      drawing.append(label("斜牆", (onEnd[0] + onSide[0]) / 2 + 20, (onEnd[1] + onSide[1]) / 2 + 4,
+      drawing.append(label("斜牆", (onEnd[0] + onSide[0]) / 2 + 20, separate((onEnd[1] + onSide[1]) / 2 + 4),
         {class: "plan-legend-slanted"}));
     }
     dimensions.push(
       legendDimension(`side_${end}`, index, start, joint, y + direction * 14, direction * 11),
       legendDimension(`${end}_end`, index + 1, joint, onEnd, y + direction * 34, direction * 11),
-      legendDimension(`${end}_side`, index + 2, joint, onSide, Math.min(joint[0], onSide[0]) - 14, -11, true),
+      legendDimension(`${end}_side`, index + 2, joint, onSide, Math.min(joint[0], onSide[0]) - 14, -11,
+        {vertical: true, labelY: separate((joint[1] + onSide[1]) / 2)}),
     );
   }
   drawing.append(...dimensions.flatMap(dim => dim.guides), ...dimensions.map(dim => dim.group));
@@ -946,6 +969,8 @@ document.addEventListener("click", (event) => {
   event.stopImmediatePropagation();
 }, true);
 build();
+byId("room-range")?.addEventListener("input", roomDimensionsChanged);
+byId("room-range")?.addEventListener("change", roomDimensionsChanged);
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
