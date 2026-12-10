@@ -288,6 +288,84 @@ def _open_corner_page(page: Page) -> None:
     page.locator("#room-plan").click()
 
 
+def _legend_segments(page: Page, selector: str = "line[data-corner]") -> dict[str, list[float]]:
+    return cast(dict[str, list[float]], page.locator("#plan-shape svg").evaluate("""(svg, selector) => {
+      const rect = svg.querySelector('.plan-legend-box');
+      const value = (node, attr) => Number(node.getAttribute(attr));
+      return Object.fromEntries([...svg.querySelectorAll(selector)].map(line => [
+        line.dataset.corner ?? line.closest('.plan-legend-seg').dataset.key,
+        [1, 2].flatMap(end => [6 * (value(line, `x${end}`) - value(rect, 'x')) / value(rect, 'width'),
+                             7 * (value(line, `y${end}`) - value(rect, 'y')) / value(rect, 'height')])
+      ]));
+    }""", selector))
+
+
+def test_legend_shows_solid_rectangle_with_all_maximum_values_zero(tmp_path: Path, browser: Browser) -> None:
+    """全零時只有實線長方形，六個可用的標號箭頭還在。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        legend = page.locator("#plan-shape svg")
+        outline = legend.locator("rect.plan-legend-box")
+        expect(outline).to_be_visible()
+        expect(outline).to_have_css("stroke-dasharray", "none")
+        expect(legend.locator("polygon, line.plan-legend-range, text.plan-legend-slanted")).to_have_count(0)
+        assert legend.locator(".plan-legend-num").all_text_contents() == list("123456")
+        assert legend.locator("line[marker-start][marker-end]").count() == len(LEGEND_KEYS)
+        _assert_quiet(watched)
+
+
+def test_legend_uses_current_maxima_for_front_and_back_cuts_independently(tmp_path: Path, browser: Browser) -> None:
+    """圖例直接讀右欄，改前腿當下只畫前角，加後角後兩組各用自己的長度。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        page.locator("#plan-front-end-max").fill("1.2")
+        assert _legend_segments(page) == {}
+        front_side = page.locator("#plan-front-side-max")
+        front_side.fill("0.8")
+        front = _legend_segments(page)
+        assert front == {"front_left": pytest.approx([1.2, 0, 0, 0.8]),
+                         "front_right": pytest.approx([4.8, 0, 6, 0.8])}
+        for stroke in page.locator("#plan-shape svg line[data-corner]").evaluate_all(
+            "lines => lines.map(line => getComputedStyle(line).strokeDasharray)",
+        ):
+            assert stroke != "none"
+
+        page.locator("#plan-front-end-min").fill("0.5")
+        assert _legend_segments(page) == front
+        page.locator("#plan-back-end-max").fill("0.8")
+        back_side = page.locator("#plan-back-side-max")
+        back_side.fill("1.3")
+        assert _legend_segments(page) == {
+            **front, "back_left": pytest.approx([0.8, 7, 0, 5.7]),
+            "back_right": pytest.approx([5.2, 7, 6, 5.7]),
+        }
+        back_side.fill("0")
+        assert _legend_segments(page) == front
+        _assert_quiet(watched)
+
+
+def test_legend_numbered_arrows_follow_maximum_wall_geometry(tmp_path: Path, browser: Browser) -> None:
+    """側牆內移、端牆腿和斜側牆腿的箭頭投影到同一組幾何端點。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        page.locator("#plan-side-front-max").fill("0.6")
+        assert _legend_segments(page) == {}
+        page.locator("#plan-front-end-max").fill("1.2")
+        page.locator("#plan-front-side-max").fill("1")
+        dims = _legend_segments(page, ".plan-legend-dim")
+        assert dims["side_front"][::2] == pytest.approx([0, 0.6])
+        assert dims["front_end"][::2] == pytest.approx([0.6, 1.8])
+        assert dims["front_side"][1::2] == pytest.approx([0, 7 / (7**2 + 0.6**2) ** 0.5])
+        assert _legend_segments(page)["front_left"] == pytest.approx([1.8, 0, 0.514598853, 0.996346649])
+        _assert_quiet(watched)
+
+
 def test_corner_range_draws_dashed_diagonal_tail_and_head_on_plan_xy(tmp_path: Path, browser: Browser) -> None:
     """0~max 與 min~max 範圍在 #plan-xy 畫左右對稱虛線斜牆（頭／尾），與橘色焦點線、實線外框區分，重合時不畫多餘線。"""
     _write(tmp_path, _room(ROOM))

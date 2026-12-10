@@ -15,14 +15,6 @@ const GROUPS = [
   {title: "前面兩個角", note: "左右一起改", rows: ROWS.slice(0, 3), start: 1},
   {title: "後面兩個角", note: "", rows: ROWS.slice(3, 6), start: 4},
 ];
-const LEGEND_SEGS = [
-  ["side_front", 1, [30, 34, 60, 34], [45, 22]],
-  ["front_end", 2, [60, 34, 100, 34], [80, 22]],
-  ["front_side", 3, [78, 50, 78, 100], [88, 108]],
-  ["side_back", 4, [30, 346, 45, 346], [22, 346]],
-  ["back_end", 5, [45, 346, 85, 346], [65, 358]],
-  ["back_side", 6, [74, 285, 74, 330], [84, 278]],
-];
 const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
 const CORNER_NEIGHBORS = {
@@ -343,8 +335,7 @@ function cornerCutSegment(quad, corner, cut) {
   const onSide = toward(here, quad[sideName], side, false);
   return distance(onEnd, onSide) < MIN_WALL_M - PLAN_TOL ? null : [onEnd, onSide];
 }
-function planCutSegments(frame, plan) {
-  if (!plan) return {};
+function planCuts(frame, plan) {
   const quad = frame.quad(get(plan, "side_front"), get(plan, "side_back"));
   const {front_left: fl, front_right: fr, back_left: bl, back_right: br} = quad;
   // 照 PlanWalls：先用原腿長量出有效斜邊，再用兩端有效的切角扣掉直牆長。
@@ -357,7 +348,12 @@ function planCutSegments(frame, plan) {
     distance(fl, bl) - side("front_left") - side("back_left"),
     distance(fr, br) - side("back_right") - side("front_right"),
   ];
-  if (remaining.some(len => len < MIN_WALL_M - PLAN_TOL)) return {};
+  return remaining.some(len => len < MIN_WALL_M - PLAN_TOL) ? null : {quad, segments};
+}
+function planCutSegments(frame, plan) {
+  const cuts = plan && planCuts(frame, plan);
+  if (!cuts) return {};
+  const {segments} = cuts;
   return Object.fromEntries(CORNERS.map(corner => [corner, segments[corner]?.map(frame.toRoom)]));
 }
 const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
@@ -494,13 +490,16 @@ function syncLegendFocus() {
   }
 }
 function drawFocus() {
+  const scene = selected ? scheme?.scene : null;
+  const room = scene?.room_m;
+  const fw = scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
+  if (selected && room && fw) drawLegend(planFrame(room, fw), fw);
   syncLegendFocus();
   const svg = byId("plan-xy");
   svg?.querySelector(".plan-shape-focus")?.remove();
   svg?.querySelector(".plan-shape-range")?.remove();
   if (!svg || !selected || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
-  const map = JSON.parse(svg.dataset.map || "null"), room = scheme?.scene?.room_m;
-  const fw = scheme?.scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
+  const map = JSON.parse(svg.dataset.map || "null");
   if (!map || !room || !fw) return;
   const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
   // 房間座標換成畫面座標走平面圖共用的那一套（#1699 前牆朝上：x、y 兩軸會互換，不能各算各的）。
@@ -587,58 +586,107 @@ function drawFocus() {
   svg.append(group);
   if (labelPairs.length) placeFocusLabels(svg, labelPairs, unit);
 }
+function legendElement(tag, attrs = {}, text = null) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+  if (text !== null) node.textContent = text;
+  return node;
+}
 function buildLegend() {
-  const ns = "http://www.w3.org/2000/svg";
-  const el = (tag, attrs = {}, text = null) => {
-    const node = document.createElementNS(ns, tag);
-    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
-    if (text !== null) node.textContent = text;
-    return node;
-  };
-  const svg = el("svg", {
+  const svg = legendElement("svg", {
     class: "plan-shape-legend", width: 270, height: 380, viewBox: "0 0 270 380", "aria-hidden": "true",
   });
-  const defs = el("defs");
-  const marker = el("marker", {
+  const defs = legendElement("defs");
+  const marker = legendElement("marker", {
     id: "plan-shape-arrow", viewBox: "0 0 6 6", refX: 3, refY: 3,
-    markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse",
+    markerWidth: 7, markerHeight: 7, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse",
   });
-  marker.append(el("path", {d: "M0,0 L6,3 L0,6 z", fill: "context-stroke"}));
+  marker.append(legendElement("path", {d: "M0,0 L6,3 L0,6 z", fill: "context-stroke"}));
   defs.append(marker);
-  svg.append(defs);
-  svg.append(
-    el("rect", {class: "plan-legend-box", x: 30, y: 50, width: 200, height: 280, fill: "none", "stroke-dasharray": "5 4"}),
-    el("text", {class: "plan-legend-label", x: 170, y: 40, "font-size": 15, "text-anchor": "middle"}, "前牆"),
-    el("text", {class: "plan-legend-label", x: 130, y: 366, "font-size": 15, "text-anchor": "middle"}, "後牆"),
-    el("polygon", {
-      class: "plan-legend-room",
-      points: "100,50 160,50 202.7,100 212.6,285 175,330 85,330 47.4,285 57.3,100",
-    }),
-    el("line", {class: "plan-legend-ext", x1: 57.3, y1: 100, x2: 60, y2: 50, "stroke-dasharray": "3 3"}),
-    el("line", {class: "plan-legend-ext", x1: 47.4, y1: 285, x2: 45, y2: 330, "stroke-dasharray": "3 3"}),
-    el("text", {
-      class: "plan-legend-label", x: 18, y: 200, "font-size": 14,
-      transform: "rotate(-90 18 200)", "text-anchor": "middle",
-    }, "側牆"),
-    el("text", {class: "plan-legend-slanted", x: 96, y: 82, "font-size": 14}, "斜牆"),
-    el("text", {class: "plan-legend-slanted", x: 88, y: 302, "font-size": 14}, "斜牆"),
-  );
-  for (const [x, y1, y2] of [[30, 28, 50], [60, 28, 50], [100, 28, 50], [30, 330, 352], [45, 330, 352], [85, 330, 352]]) {
-    svg.append(el("line", {class: "plan-legend-tick", x1: x, y1, x2: x, y2}));
-  }
-  for (const [key, num, [x1, y1, x2, y2], [cx, cy]] of LEGEND_SEGS) {
-    const seg = el("g", {class: "plan-legend-seg", "data-key": key});
-    seg.append(
-      el("line", {
-        class: "plan-legend-dim", x1, y1, x2, y2,
-        "marker-start": "url(#plan-shape-arrow)", "marker-end": "url(#plan-shape-arrow)",
-      }),
-      el("circle", {class: "plan-legend-dot", cx, cy, r: 8}),
-      el("text", {class: "plan-legend-num", x: cx, y: cy + 4, "font-size": 11, "text-anchor": "middle"}, String(num)),
-    );
-    svg.append(seg);
-  }
+  svg.append(defs, legendElement("g", {class: "plan-legend-drawing"}));
   return svg;
+}
+function legendLine(cls, [x1, y1], [x2, y2], attrs = {}) {
+  return legendElement("line", {class: cls, x1, y1, x2, y2, ...attrs});
+}
+function legendDimension(key, num, from, to, rail, labelOffset, vertical = false) {
+  const axis = vertical ? 1 : 0;
+  const project = (point) => vertical ? [rail, point[axis]] : [point[axis], rail];
+  const first = project(from), last = project(to);
+  const middle = (from[axis] + to[axis]) / 2;
+  const [cx, cy] = vertical ? [rail + labelOffset, middle] : [middle, rail + labelOffset];
+  // 零長度仍標出欄位的位置，短箭頭只作定位用。
+  const zero = samePoint(from, to);
+  const start = zero ? project(vertical ? [0, middle - 5] : [middle - 5, 0]) : first;
+  const end = zero ? project(vertical ? [0, middle + 5] : [middle + 5, 0]) : last;
+  const group = legendElement("g", {class: "plan-legend-seg", "data-key": key});
+  const guides = [legendLine("plan-legend-tick", from, first)];
+  if (!zero) guides.push(legendLine("plan-legend-tick", to, last));
+  group.append(
+    legendLine("plan-legend-dim", start, end, {
+      "marker-start": "url(#plan-shape-arrow)", "marker-end": "url(#plan-shape-arrow)",
+    }),
+    legendElement("circle", {class: "plan-legend-dot", cx, cy, r: 8}),
+    legendElement("text", {class: "plan-legend-num", x: cx, y: cy + 4, "font-size": 11, "text-anchor": "middle"}, String(num)),
+  );
+  return {guides, group};
+}
+function legendMaximum(frame, fw) {
+  const plan = emptyPlan(fw);
+  for (const [key] of ROWS) {
+    const value = number(input(key, "max"));
+    if (value === null) return null;
+    put(plan, key, value);
+  }
+  return planCuts(frame, plan);
+}
+function drawLegend(frame, fw) {
+  const drawing = byId("plan-shape")?.querySelector(".plan-legend-drawing");
+  if (!drawing || frame.width <= 0 || frame.depth <= 0) return;
+  const scale = Math.min(190 / frame.width, 250 / frame.depth);
+  const width = frame.width * scale, height = frame.depth * scale;
+  const left = 135 - width / 2, top = 190 - height / 2, bottom = top + height;
+  const toSvg = ([depth, width]) => [left + width * scale, top + depth * scale];
+  const valid = asymmetric() ? null : legendMaximum(frame, fw);
+  const rectangle = frame.quad(0, 0);
+  const quad = valid?.quad ?? rectangle;
+  const cornerPoint = (corner) => toSvg(quad[corner]);
+  const cut = (corner) => valid?.segments[corner]?.map(toSvg);
+  const label = (text, x, y, attrs = {}) => legendElement("text", {
+    class: "plan-legend-label", x, y, "font-size": 14, "text-anchor": "middle", ...attrs,
+  }, text);
+  drawing.replaceChildren(
+    legendElement("rect", {class: "plan-legend-box", x: left, y: top, width, height, fill: "none"}),
+    label("前牆", 212, top - 10), label("後牆", 212, bottom + 19),
+    label("側牆", 15, 190, {transform: "rotate(-90 15 190)"}),
+  );
+  for (const side of ["left", "right"]) {
+    const front = `front_${side}`, back = `back_${side}`;
+    if (!samePoint(quad[front], rectangle[front]) || !samePoint(quad[back], rectangle[back])) {
+      drawing.append(legendLine("plan-legend-range", cut(front)?.[1] ?? cornerPoint(front), cut(back)?.[1] ?? cornerPoint(back)));
+    }
+  }
+  for (const corner of CORNERS) {
+    const segment = cut(corner);
+    if (segment) drawing.append(legendLine("plan-legend-range", ...segment, {"data-corner": corner}));
+  }
+  const dimensions = [];
+  for (const [end, index, direction] of [["front", 1, -1], ["back", 4, 1]]) {
+    const corner = `${end}_left`, start = toSvg(rectangle[corner]), joint = cornerPoint(corner);
+    const segment = cut(corner);
+    const [onEnd, onSide] = segment ?? [joint, joint];
+    const y = start[1];
+    if (segment) {
+      drawing.append(label("斜牆", (onEnd[0] + onSide[0]) / 2 + 20, (onEnd[1] + onSide[1]) / 2 + 4,
+        {class: "plan-legend-slanted"}));
+    }
+    dimensions.push(
+      legendDimension(`side_${end}`, index, start, joint, y + direction * 14, direction * 11),
+      legendDimension(`${end}_end`, index + 1, joint, onEnd, y + direction * 34, direction * 11),
+      legendDimension(`${end}_side`, index + 2, joint, onSide, Math.min(joint[0], onSide[0]) - 14, -11, true),
+    );
+  }
+  drawing.append(...dimensions.flatMap(dim => dim.guides), ...dimensions.map(dim => dim.group));
 }
 function build() {
   const box = document.createElement("div");
