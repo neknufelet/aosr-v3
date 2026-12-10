@@ -1,5 +1,6 @@
 """入圍與算術的手算答案：錯排序、假零分、排除標記點都必須紅。"""
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -246,3 +247,43 @@ def test_untested_crossover_variant_adds_no_champion() -> None:
     winners = {w.key: w for w in selected.crossover_winners}
     assert winners["hard"].winner is None
     assert winners["hard"].reason_text == "此接法可比較的列少於兩列；正式第一名在此接法被淘汰，不進此接法的排名"
+
+
+def test_r6c_turned_stability_pins_candidate_instead_of_original(tmp_path: "Path") -> None:
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.search.placement_stability_attach import _pinned
+    from aosr.search.refine import RefineLedger
+    from aosr.search.refine_run import _Refiner
+    from aosr.search.timings import WallClock
+    from tests.engine._search_refine_cases import RefineCompute, SearchCompute, refine
+    from tests.engine._search_run_cases import RUN_DATE, make_store, run
+    from aosr.search.store import SearchStore
+    from tests.engine.test_search_report import _pair
+    store, registry_path = make_store(tmp_path, budget=12, refine={"budget": 50, "convergence_run": 50},
+                                      layout_changes={"front_wall": "y0"})
+    store = SearchStore.create(tmp_path / "omni", project=store.project.model_copy(update={"source_model": "omnidirectional"}),
+        settings=store.settings, identity=store.identity, versions=store.versions)
+    run(store, registry_path, SearchCompute(store, layout_identity=True))
+    status = refine(store, registry_path, RefineCompute(store, {None: 4.}, layout_identity=True))
+    _, rows = RefineLedger.read(store.refine_ledger_path)
+    from tests.engine._crossover_cases import small_result
+    from aosr.search.refine_run import _job
+    from aosr.scoring.contract import CandidateEvaluation
+    import json
+    for row in rows:
+        path = store.refine_result_path(row.trial_number)
+        candidate = CandidateEvaluation.model_validate(json.loads(path.read_bytes())["candidate"])
+        store.scheme_path_for(path).write_text(_job(store, row.trial_number).scheme.model_dump_json(), encoding="utf-8")
+        full = small_result(store, row.trial_number, 200., (1., 2.), (220., 1000.))
+        scheme = _job(store, row.trial_number).scheme
+        pairs = tuple(_pair(scheme, pair.speaker_id, pair.receiver_id, pair.role) for pair in full.pairs)
+        path.write_text(full.model_copy(update={"scheme": scheme,
+            "candidate": candidate, "pairs": pairs}).model_dump_json(), encoding="utf-8")
+    registry = load_quality_targets(registry_path)
+    runner = _Refiner(store, lambda *args: iter(()), lambda: store.identity, registry,
+        RUN_DATE, store.identity.program_fingerprint, status, WallClock())
+    first = next(row.trial_number for row in rows if row.trial_number is not None)
+    anchor_candidate = runner.read_saved(first)
+    assert anchor_candidate is not None
+    runner.pin(anchor_candidate, _job(store, first).scheme)
+    assert _pinned(store, status, rows, registry, RUN_DATE) == runner.pinned

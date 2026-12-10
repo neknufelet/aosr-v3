@@ -22,6 +22,8 @@ def _terminal(store: SearchStore, status: SearchStatus) -> OuterConclusion | Non
     if status.state == "paused_time_limit":
         return "search_paused_time_limit"
     if status.state in ("converged", "budget_exhausted"):
+        if store.settings.stage_one_refine is None:
+            return "refine_not_configured"
         path = store.path / "stage_one_refine.json"
         refined = StageOneRefineStatus.model_validate_json(path.read_bytes()) if path.exists() else None
         if refined is not None and refined.state in REFINE_CONCLUSIONS:
@@ -39,6 +41,7 @@ def auto_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunctio
     """
     from aosr.search.stage_one_refine import refine_stage_one_search
 
+    store.settings.require_execution()
     while True:
         status = _read(store)
         terminal = _terminal(store, status)
