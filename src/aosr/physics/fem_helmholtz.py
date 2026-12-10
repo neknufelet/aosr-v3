@@ -28,8 +28,9 @@ POINT_SOURCE_STRENGTH = 4.0 * math.pi
 Impedance = float | complex
 SingleWallImpedances = Mapping[Wall, Impedance | None]
 WallImpedances = Mapping[Wall, float | None]
-FrequencyWallImpedances = Mapping[
-    Wall, Impedance | None | Sequence[Impedance | None] | NDArray[np.float64] | NDArray[np.complex128]]
+FrequencyWallImpedances = Mapping[Wall, Impedance | None | Sequence[Impedance | None]]
+# 只有入口 checked_impedance_rows 另收一維 numpy 列（照 tuple 收，6d L1）；下游一律是已驗的 tuple。
+ImpedanceRow = Impedance | None | Sequence[Impedance | None] | NDArray[np.float64] | NDArray[np.complex128]
 FrequencyZoneImpedances = Mapping[Wall, Mapping[str, Impedance | Sequence[Impedance]]]
 
 
@@ -246,7 +247,7 @@ def checked_real_impedances(wall_impedances: WallImpedances) -> None:
 
 
 def checked_impedance_rows(
-    wall_impedances: FrequencyWallImpedances, frequencies_hz: Sequence[float] | NDArray[np.float64],
+    wall_impedances: Mapping[Wall, ImpedanceRow], frequencies_hz: Sequence[float] | NDArray[np.float64],
 ) -> dict[Wall, tuple[Impedance | None, ...]]:
     """全軸先驗，包含未選分片頻點；同面整軸剛性或整軸有值，非零位置不變。"""
     if set(wall_impedances) != set(Wall.all()):
