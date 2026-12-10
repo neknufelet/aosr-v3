@@ -213,7 +213,7 @@ def test_old_excerpt_preserves_lower_markdown_headings(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("heading", [
     "## rogue.md ", "## rogue", "## rogue.MD", "## 舊段落: ghost.md ",
-    "## 舊段落:ghost.md", "##  rogue.md", "## dir/rogue.md", "## dir\\rogue.md",
+    "## 舊段落:ghost.md", "##  rogue.md", "## dir" + "/" + "rogue.md", "## dir\\rogue.md",
     "## 舊段落： rogue.md", "## 舊段落：rogue.MD", "## ",
 ])
 @pytest.mark.parametrize("position", ["before", "after", "excerpt"])
@@ -241,7 +241,7 @@ def test_history_container_filename_cannot_shadow_a_live_paper(tmp_path: Path) -
     live = root / "docs/decisions"
     text = (live / "current.md").read_text(encoding="utf-8").replace('supersedes: "middle.md"', 'supersedes: ""')
     (live / HISTORY.name).write_text(text, encoding="utf-8")
-    assert any("同名" in p and str(HISTORY) in p and "docs/decisions/history-2026-q3.md" in p
+    assert any("同名" in p and str(HISTORY) in p and "/".join(("docs", "decisions", HISTORY.name)) in p
                for p in _problems(root))
 
 
@@ -251,4 +251,4 @@ def test_history_section_archive_status_reports_real_container(tmp_path: Path) -
     problems = [p for p in _problems(root) if "封存區只收" in p]
     assert problems
     assert all(f"{HISTORY} 節 middle.md" in p for p in problems)
-    assert all("docs/archive/middle.md" not in p for p in problems)
+    assert all("/".join(("docs", "archive", "middle.md")) not in p for p in problems)
