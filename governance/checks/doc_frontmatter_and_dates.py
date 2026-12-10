@@ -70,6 +70,7 @@ FRONTMATTER_END = ("---", "...")
 CAPS_KEY = "class_caps"
 # 正整數門檻：總份數（第③條）、單行字元（第④條）、單份行數（第⑥條）。
 INT_KEYS = ("total_cap", "max_line_chars", "max_lines_per_paper")
+OVERRIDES_KEY = "max_lines_per_paper_overrides"
 LIST_KEYS = ("frontmatter_classes", "required_fields", "line_extra_paths", "max_lines_classes")
 TEXT_KEYS = (
     "docs_prefix",
@@ -78,7 +79,7 @@ TEXT_KEYS = (
     "date_created_field",
     "date_modified_field",
 )
-SETTINGS_KEYS = (*TEXT_KEYS, *LIST_KEYS, *INT_KEYS, CAPS_KEY)
+SETTINGS_KEYS = (*TEXT_KEYS, *LIST_KEYS, *INT_KEYS, CAPS_KEY, OVERRIDES_KEY)
 
 
 def _card_files(scan_root: Path, files: list[Path]) -> list[Path]:
@@ -127,6 +128,7 @@ def _settings_problems(settings: dict[str, object], rel: str) -> None:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             bad.append(f"{key} 必須是正整數（那是一個上限），實際是 {value!r}")
     bad += _caps_problems(settings.get(CAPS_KEY))
+    bad += _override_problems(settings.get(OVERRIDES_KEY))
     if not bad:
         registered = _caps(settings)
         missing = [
@@ -373,20 +375,37 @@ def _depth_hits(rels: list[str], prefix: str, caps: dict[str, int]) -> list[str]
     return bad
 
 
+def _override_problems(value: object) -> list[str]:
+    """特例上限可以不寫；寫了就必須是「路徑 → 正整數」的表。"""
+    if value is None:
+        return []
+    if not isinstance(value, dict):
+        return [f"{OVERRIDES_KEY} 必須是「路徑 = 正整數」的表，實際是 {value!r}"]
+    return [
+        f"{OVERRIDES_KEY} 的 {key!r} 必須是正整數，實際是 {limit!r}"
+        for key, limit in value.items()
+        if not isinstance(key, str) or isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
+    ]
+
+
 def _paper_hits(
     scan_root: Path, rels: list[str], prefix: str, suffix: str, settings: dict[str, object]
 ) -> list[str]:
     """第⑥條：只量卡上登記類別的單份行數，封存區不在今天的名單內。"""
     classes = setting_strings(settings, "max_lines_classes")
     limit = setting_int(settings, "max_lines_per_paper")
+    raw = settings.get(OVERRIDES_KEY)
+    overrides: dict[str, int] = {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
     bad: list[str] = []
     for rel in rels:
         cls, _rest = _class_of(rel, prefix)
         if cls not in classes or not rel.endswith(suffix):
             continue
         count = len(_read_text(scan_root / rel, rel).splitlines())
-        if count > limit:
-            bad.append(f"{rel} 有 {count} 行，超過卡上 max_lines_per_paper 的上限 {limit} 行")
+        cap = overrides.get(rel, limit)
+        if count > cap:
+            where = OVERRIDES_KEY if rel in overrides else "max_lines_per_paper"
+            bad.append(f"{rel} 有 {count} 行，超過卡上 {where} 的上限 {cap} 行")
     return bad
 
 

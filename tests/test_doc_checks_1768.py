@@ -221,3 +221,51 @@ def test_bare_prefix_is_not_a_marker(tmp_path: Path) -> None:
         "點選 `設定` 開啟\n"
         f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n")
     assert numbers.check(tmp_path, files) == []
+
+
+# ---- 老闆 12-10 回 1：三張大紙另訂上限 ----
+
+def _with_override(root: Path, text: str) -> None:
+    card = root / PAPER_CARD
+    body = card.read_text(encoding="utf-8")
+    start = body.index("max_lines_per_paper_overrides = ")
+    end = body.index("\n", start)
+    card.write_text(body[:start] + f"max_lines_per_paper_overrides = {text}" + body[end:], encoding="utf-8")
+
+
+def test_card_lists_the_three_big_papers_at_180() -> None:
+    import tomllib
+    raw = tomllib.loads((REPO / PAPER_CARD).read_text(encoding="utf-8"))["settings"]
+    assert raw["max_lines_per_paper_overrides"] == {
+        "docs/decisions/stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md": 180,
+        "docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md": 180,
+        "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md": 180,
+    }
+
+
+@pytest.mark.parametrize("count,want", [(151, False), (180, False), (181, True)])
+def test_override_raises_limit_only_for_listed_paper(tmp_path: Path, count: int, want: bool) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
+    _write(tmp_path, PAPER_PATH, "一行\n" * count)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert bool(hits) is want
+    if want:
+        assert any(PAPER_PATH.as_posix() in hit and "180" in hit for hit in hits)
+
+
+def test_unlisted_paper_keeps_default_limit(tmp_path: Path) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
+    other = Path("docs") / "decisions" / "other.md"
+    _write(tmp_path, other, "一行\n" * 151)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert hits and all(other.as_posix() in hit for hit in hits)
+
+
+@pytest.mark.parametrize("text", ['{ "docs/decisions/paper.md" = 0 }', '{ "docs/decisions/paper.md" = "180" }', '[180]', '{ "docs/decisions/paper.md" = true }'])
+def test_bad_override_is_tool_broken(tmp_path: Path, text: str) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, text)
+    with pytest.raises(ToolBroken):
+        papers.check(tmp_path, _files(tmp_path))
