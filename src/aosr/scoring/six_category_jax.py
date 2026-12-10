@@ -198,6 +198,7 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
     objective = low_frequency(pressures)
     raw = jnp.stack((timbre.category_costs[0], timbre.category_costs[1], reflection, reverb, timbre.category_costs[2], product))
     valid = jnp.isfinite(raw).at[-1].set(pressure_valid & jnp.isfinite(product) & jnp.isfinite(objective))
+    valid = valid.at[4].set(valid[4] & ~jnp.any(timbre.matching_components[1] > 0.0))
     values, product_total, objective_total = category_totals(raw, valid, objective, jnp.asarray(c.category_weights, dtype=energy.dtype))
     return SixCategoryArrays(values[0], values[1], values[2], values[3], values[4], values[5],
         valid[0], valid[1], valid[2], valid[3], valid[4], valid[5], jnp.where(valid[-1], objective, jnp.nan),

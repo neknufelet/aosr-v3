@@ -172,7 +172,8 @@ def _flutter_alert(
         duration = decay_db / loss.value * pair.round_trip_delay_s.value
         if duration != band.decay_duration_s.value:
             raise ValueError("評估器與代價設定使用的顫動衰減量不同")
-        if band.room_t20_s.value is None or duration <= band.room_t20_s.value:
+        # room_t20_s 是擬合後外推至 60 dB 的時間；牆對與房間要比同一段衰減。
+        if band.room_t20_s.value is None or duration <= band.room_t20_s.value * decay_db / 60.0:
             return None
         note = "顫動持續度長過本房同帶 T20，待複核"
     if band.room_t20_s.value is None:

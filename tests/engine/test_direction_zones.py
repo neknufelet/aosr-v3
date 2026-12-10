@@ -234,3 +234,15 @@ def test_mirrored_reflections_share_zone() -> None:
     right = listening_angles((1.0, 1.0, 0.0), axis)
     assert left[0] == pytest.approx(-right[0])
     assert classify(*left, limits) is classify(*right, limits)
+
+
+def test_r6b_22_integer_degree_setting_is_accepted() -> None:
+    from aosr.config.quality_targets import SettingEntry
+
+    base = load_quality_targets(config_path("quality_targets.toml")).purpose(_PURPOSE)
+    key = "direction_zones.front_max_abs_azimuth_deg"
+    original = base.entry(key)
+    integer = SettingEntry.model_validate({**original.model_dump(), "value": 30, "unit": "deg"})
+    altered = base.model_copy(update={"setting": tuple(integer if item.key == key else item for item in base.setting)})
+    limits, _ = zone_limits(altered)
+    assert limits.front_max_abs_azimuth_deg == 30.0

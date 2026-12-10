@@ -137,7 +137,7 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
     result = {'response_'+name: np.asarray(value) for name, value in zip(timbre.responses._fields, timbre.responses, strict=True)}
     for key in ('input_layout', 'primary', 'measured', 'channel_pairs', 'importance'):
         result['timbre_'+key] = np.asarray(getattr(timbre, key))
-    for key in ('timbre_weights', 'listening_weights', 'matching_weights', 'sound_speed_m_s'):
+    for key in ('timbre_weights', 'listening_weights', 'matching_weights', 'sound_speed_m_s', 'matching_enabled'):
         result[key] = np.asarray(getattr(timbre, key))
     for prefix, pair in (('primary_pairs', timbre.primary_pairs), ('peer_pairs', timbre.peer_pairs)):
         result['timbre_'+prefix+'_indices'] = pair.indices

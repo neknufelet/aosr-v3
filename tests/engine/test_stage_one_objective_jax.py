@@ -488,3 +488,16 @@ def test_mutant_beyond_tolerance_is_red() -> None:
     for factor, accepted in ((1.0 - MUTANT_MARGIN, True), (1.0 + MUTANT_MARGIN, False)):
         assert _within_contract(np.full(2, factor * tolerance), zero, tolerance, line_zero=True) == accepted
     assert not _within_contract(np.full(2, np.nan), np.ones(2), tolerance)
+
+
+def test_r6b_06_rejects_scoring_range_gap() -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.stage_one_low_frequency import axis_reason_not_measurable
+    from aosr.scoring.stage_one_objective_jax import objective_constants
+
+    axis, _ = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)
+    settings = replace(_settings(), scored_range_hz=(20.0, 500.0))
+    reason = axis_reason_not_measurable(axis, LowFrequencyAxis.SEARCH, settings.scored_range_hz)
+    assert reason is not None and reason.value == "scoring_range_gap"
+    with pytest.raises(ValueError):
+        objective_constants(axis, settings, _receivers(), 2)

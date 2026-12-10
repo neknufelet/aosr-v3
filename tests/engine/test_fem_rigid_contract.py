@@ -246,3 +246,35 @@ def test_result_table_prints_only_complete_bands_and_names_unassigned_points() -
 
     assert printed_centers == complete_centers
     assert printed_unassigned == pytest.approx(expected_unassigned)
+
+
+def test_r6b_m2_each_frequency_belongs_to_at_most_one_band() -> None:
+    from collections import Counter
+
+    bands = fem_rigid.third_octave_band_energies(FEM_LANE_FREQUENCIES_HZ, [1.] * len(FEM_LANE_FREQUENCIES_HZ))
+    counts = Counter(frequency for band in bands for frequency in band.frequencies_hz)
+    assert max(counts.values()) == 1, {frequency: count for frequency, count in counts.items() if count > 1}
+
+
+def test_r6b_m3_mesh_header_describes_actual_mesh(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.geometry.shoebox import Room
+    from aosr.geometry.shoebox_mesh import ShoeboxMesh
+
+    captured: list[float] = []
+    class MeshCaptured(Exception):
+        pass
+    def capture(room: Room, *, max_frequency_hz: float, elements_per_wavelength: int,
+                sound_speed_m_s: float, random_seed: int) -> ShoeboxMesh:
+        captured.append(max_frequency_hz)
+        raise MeshCaptured
+    monkeypatch.setattr(fem_rigid, "generate_shoebox_mesh", capture)
+    case = fem_rigid.load_rigid_reference_case(ANSWER_PATH)
+    with pytest.raises(MeshCaptured):
+        fem_rigid._solve_rigid_frequencies(case, case.frequencies_hz[:1])
+    header = json.loads(ANSWER_PATH.read_text(encoding="utf-8"))["parameters"]["mesh"]["f_max_cap_hz"]
+    assert captured == [header]
+
+
+def test_r6b_l4_empty_contract_report_cannot_pass() -> None:
+    report = fem_rigid.RigidContractReport(points=(), tolerance_rel=TOLERANCE_REL)
+    assert not report.within_contract

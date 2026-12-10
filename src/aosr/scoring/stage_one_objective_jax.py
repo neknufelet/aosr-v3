@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import DTypeLike, NDArray
 
 from aosr.scoring import timbre
+from aosr.scoring.stage_one_low_frequency import _RAW_CURVE_WIDTH_OCTAVE
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.stage_one_low_frequency_contract import STAGE_ONE_SURROUNDING_DIRECTIONS
 from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, StageOneScoreSettings
@@ -70,6 +71,9 @@ def objective_constants(
     inside = (frequencies >= settings.scored_range_hz[0]) & (frequencies <= settings.scored_range_hz[1])
     if np.count_nonzero(inside) < 2:
         raise ValueError("計分範圍內至少要有兩個頻點")
+    with_bounds = np.asarray((settings.scored_range_hz[0], *frequencies[inside], settings.scored_range_hz[1]))
+    if timbre._has_gap(with_bounds, _RAW_CURVE_WIDTH_OCTAVE):
+        raise ValueError("計分頻率範圍有缺段（scoring_range_gap）")
     if isinstance(speaker_count, bool) or not isinstance(speaker_count, int) or speaker_count < 1:
         raise ValueError("喇叭數必須是正整數")
     surrounding = [index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.SURROUNDING]

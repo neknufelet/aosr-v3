@@ -1,0 +1,85 @@
+"""六乙 6-25：聲道匹配硬底線經六類組裝仍要淘汰。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from aosr.physics.crossover_jax import CheckedBands
+from aosr.scoring import six_category_jax as six
+from aosr.scoring.timbre_cost_jax import cost_arrays
+from tests.engine import _six_category_jax_cases as cases
+
+
+def test_r6b_25_matching_floor_invalidates_six_category_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 只替換三路接合的輸出，給一個周圍座位左聲道 +6 dB；量測、代價、六類合分都走真入口。
+    with jax.enable_x64():
+        scheme = cases.scheme_case("whole")
+        constants = cases.constants(scheme)
+        energies = jnp.ones((*constants.direct_distances_m.shape, len(constants.frequencies_hz)))
+        energies = energies.at[0, 1, :].set(10.0 ** (6.0 / 10.0))
+        measured = cost_arrays(constants.timbre(), energies, jnp.asarray(constants.direct_distances_m))
+        assert np.any(np.asarray(measured.matching_components)[1] > 0.0)
+        def stitched(weights: object, fem: jax.Array, geometric: jax.Array) -> CheckedBands:
+            return CheckedBands(energies, jnp.zeros_like(energies, dtype=jnp.bool_))
+        monkeypatch.setattr(six, "stitched_energy_arrays", stitched)
+        result = six.six_category_costs(constants, *cases.array_inputs(scheme, constants))
+        assert not bool(result.matching_valid), (result.matching_cost, result.product_total)
+        assert np.isnan(float(result.product_total))
+
+
+def test_r6b_matching_switch_changes_objective_fingerprint(tmp_path: Path) -> None:
+    import hashlib
+    import json
+    from aosr.gradient.material_gradient_ledger import (
+        DEVICE_DEPENDENT_FIELDS, FINGERPRINT_SKIPPED_FIELDS, objective_fingerprint,
+    )
+    from aosr.scoring._six_category_constants import PLAN_ONLY_FIELDS
+
+    with jax.enable_x64():
+        constants = cases.constants(cases.scheme_case("whole"))
+    digest = hashlib.sha256()
+    for name, value in zip(constants._fields, constants, strict=True):
+        if name == "matching_enabled" or name in FINGERPRINT_SKIPPED_FIELDS:
+            continue
+        array = np.asarray(value)
+        if name in PLAN_ONLY_FIELDS and array.size == 0:
+            continue
+        values = b"" if name in DEVICE_DEPENDENT_FIELDS else np.ascontiguousarray(array).tobytes()
+        for part in (name.encode("utf-8"), str(array.dtype).encode("ascii"),
+                     ",".join(str(size) for size in array.shape).encode("ascii"), values):
+            digest.update(len(part).to_bytes(8, "big"))
+            digest.update(part)
+    legacy = digest.hexdigest()
+    current = objective_fingerprint(constants)
+    enabled = constants.matching_enabled.copy()
+    enabled[-1] = ~enabled[-1]
+    switched = objective_fingerprint(constants._replace(matching_enabled=enabled))
+    assert legacy != current and current != switched
+    evidence = {"legacy_without_switch": legacy, "current_with_switch": current,
+                "direct_time_switch_toggled": switched, "matching_enabled": constants.matching_enabled.tolist()}
+    (tmp_path / "objective-fingerprint-effect.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+
+
+def test_r6b_enabled_time_measurement_survives_zero_weight() -> None:
+    from aosr.scoring.timbre_cost_jax import cost_constants
+    from tests.engine._timbre_cost_jax_cases import PURPOSE, TARGETS, curves
+
+    with jax.enable_x64():
+        data = curves()
+        constants = cost_constants(data.frequencies, data.receivers, data.group,
+            quality_targets_path=TARGETS, purpose=PURPOSE, sound_speed_m_s=data.sound_speed)
+        energies = jnp.ones_like(jnp.asarray(data.energies))
+        distances = jnp.ones_like(jnp.asarray(data.distances)).at[0].add(data.sound_speed)
+        disabled = cost_arrays(constants, energies, distances)
+        enabled = constants.matching_enabled.copy()
+        enabled[-1] = True
+        weights = constants.matching_weights.copy()
+        weights[-1] = 0.0
+        measured = cost_arrays(constants._replace(matching_enabled=enabled, matching_weights=weights), energies, distances)
+        assert np.all(np.asarray(disabled.matching_components)[:, -1] == 0.0)
+        assert np.all(np.asarray(measured.matching_components)[:, -1] > 0.0)
+        assert float(measured.category_costs[2]) == 0.0
