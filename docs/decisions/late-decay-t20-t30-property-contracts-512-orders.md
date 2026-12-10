@@ -1,7 +1,7 @@
 ---
 title: 晚期衰減 T20 與 T30 的獨立性質契約；衰減曲線取 512 階
 date_created: 2026-11-10
-date_modified: 2026-11-10
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "late-decay-t20-t30-property-contracts.md"
@@ -39,7 +39,7 @@ summary: "上一代 T20 答案只作相容紀錄；均勻材料房間的 T20、T
 
 **T30 的 12 組合成衰減性質採 `2^-30`（2026-09-15）**
 
-採 `2^-30` 方案，設定名是 `LATE_DECAY_SYNTHETIC_PROPERTY_REL`（晚期合成衰減性質相對界線），值為 `2^-30`。
+採 `2^-30` 方案。（2026-12-10 對程式補記，#1762）原寫的設定名 `LATE_DECAY_SYNTHETIC_PROPERTY_REL` 程式裡已沒有，門檻只住登記簿的 `late_decay_t30_property`（見本節下方登記簿那一條）。
 
 - 12 組合成衰減由 T60（衰減六十分貝推算的殘響時間）0.1／0.3／1.0／3.0 秒，交叉有效反射頻率 `f_e`（每秒有效反射次數）50／128.625／400 Hz 組成；T20 與 T30 對已知 T60 的相對差都不得超過 `2^-30`。
 - 這份考卷只判斷擬合能否回到已知 T60；正式入口的 T30 接線與 −35 dB（分貝）下緣常數由另外兩份考卷守。

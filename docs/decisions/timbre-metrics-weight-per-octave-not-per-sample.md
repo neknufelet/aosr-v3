@@ -1,7 +1,7 @@
 ---
 title: 音色的積分量每八度等權，不讓取樣密度變成票數
 date_created: 2026-09-23
-date_modified: 2026-09-25
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -36,7 +36,7 @@ raw（原始）峰谷照 #432 保留：`_features`（峰谷找法）、半深度
 原始曲線逐點，不為擬合降回粗軸，也不重取樣。加密若真的找到粗軸沒抓到的窄峰，峰谷清單
 與起伏均方根本來就應該變。
 
-**同一原則延伸到聲道匹配的寬頻音量差（#450，聲道匹配評估器 v5）**：左右聲道各自的寬頻能量改成
+**同一原則延伸到聲道匹配的寬頻音量差（#450，當時聲道匹配評估器 v5；現行版本以 `src/aosr/scoring/channel_matching.py` 的 `CHANNEL_MATCHING_EVALUATOR_VERSION` 為準）**：左右聲道各自的寬頻能量改成
 每點乘它在寬頻範圍（登記簿 `channel_matching.broadband_range_hz`）內代表的八度寬度再加總，
 兩者相比取 dB。格子只由範圍內的點組成：內點以鄰居中點為界，兩端各往外延半個鄰距、再切到
 範圍邊界——不像音色那樣直接伸到邊界，因為這一類不要求資料蓋滿範圍，資料只到 100–200 Hz 時

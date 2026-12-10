@@ -1,7 +1,7 @@
 ---
 title: 聆聽區逐聲道平均排名，三條最差差距線只作待複核警戒
 date_created: 2026-09-28
-date_modified: 2026-10-01
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -53,7 +53,7 @@ summary: "聆聽區每個聲道各自評估並保留完整單支結果，類代�
 
 ## 代價
 
-- 每支都要量一次，結果檔改為 `aosr.scheme_result.v2` 交換格式；不再保存「選哪一支」兩欄。
+- 每支都要量一次，結果檔改為 `aosr.scheme_result.v2` 交換格式（當時；現行版本以 `src/aosr/reporting/result.py` 的 `RESULT_SCHEMA_VERSION` 為準）；不再保存「選哪一支」兩欄。
 - 新彙總器版本是 `aosr.scoring.listening_area_channels.v1`；單支聆聽區 v6、契約 v3、排名 v1
   不升版，交換格式變更另依票 #411 處理。
 - 淘汰原因列舉（`EliminationReason`，受控理由代碼）保留六個聆聽區代碼，

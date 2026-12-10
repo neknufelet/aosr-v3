@@ -1,7 +1,7 @@
 ---
 title: 主線鎖死並以兩個必要檢查守合併門口
 date_created: 2026-09-28
-date_modified: 2026-12-05
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "main-branch-locked-gate-read-back.md"
@@ -46,8 +46,8 @@ GitHub 以 job（工作）的 `name`（檢查名稱；未寫才用 id 識別）�
 收尾名稱等於識別，禁止矩陣；所在工作流程只准有收尾與它的分片。
 分片仍禁前置依賴、工作層條件與矩陣，每段命令須包抄寫員或屬登記的水管。
 收尾登記缺欄或登記簿不可讀、不可解、分片清單形狀不對時回 2；本步只讀分片清單，其他鍵尚未判。
-#595 切換：必要檢查 `verify` 就是收尾，前置依賴是登記簿的兩片 `shard-a`、`shard-b`，兩片各跑一半考卷與治理檢查。
-單機 `verify` 與並跑那份 `verify-shards` 都刪了；必要檢查名單仍是 `verify` 與 `acceptance`。
+#595 切換：必要檢查 `verify` 就是收尾，前置依賴是登記簿的兩片 `shard-a`、`shard-b`，兩片各跑一半考卷與治理檢查（當時兩片；後來加到幾片見下面各段，現行片數以 `governance/verify-shards.toml` 的 `shards` 為準）。
+單機 `verify` 工作與並跑那份 `verify-shards` 工作流程都刪了（登記簿 `governance/verify-shards.toml` 照留）；必要檢查名單仍是 `verify` 與 `acceptance`。
 
 改目標分支不會重跑 `verify`。`acceptance` 在改目標分支的那一個事件紅，但之後只改內文會把它洗綠，所以真正擋住的是 `commit-author-allowlisted` 在 `verify` 裡判「這一跑對應的分支不是預設分支就紅」（合併請求看目標、推送看推到的分支，手動觸發等其他事件一律紅）：任何一跑綠的 `verify` 都是對預設分支算的；先開向別條分支再改回主線，舊的紅還掛著，要推新提交或關掉再重開合併請求讓它重跑。
 
