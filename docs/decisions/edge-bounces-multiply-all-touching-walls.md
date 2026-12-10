@@ -1,7 +1,7 @@
 ---
 title: 反彈點落在交線時乘上 identity 尚欠牆面的反射係數
 date_created: 2026-09-20
-date_modified: 2026-11-04
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "鏡像路徑的反彈點若恰落在牆面交界，同一點只記下�
 ---
 
 # 反彈點落在交線時乘上 identity 尚欠牆面的反射係數
+
+> **現在的決定**：反彈點落在牆面交線時，只乘同時命中且 identity 尚欠的牆的反射係數，該點消化相同數量的反射階數。
+> **拍板**：老闆 2026-09-20：「A」
+> **以這幾張為準**：`blueprint/precision_contracts.toml`
 
 ## 問題
 

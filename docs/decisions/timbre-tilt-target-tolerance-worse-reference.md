@@ -1,7 +1,7 @@
 ---
 title: 音色傾斜的目標、容許帶與較差參考
 date_created: 2026-09-21
-date_modified: 2026-09-21
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "timbre-target-tilt-is-flat-from-standards.md, timbre-tilt-tolerance-and-worse-reference.md"
@@ -10,6 +10,10 @@ summary: "音色傾斜的目標為 0 dB／八度、容許帶為 1.0 dB／八度�
 ---
 
 # 音色傾斜的目標、容許帶與較差參考
+
+> **現在的決定**：音色傾斜的目標、容許帶與較差參考升為正式數字（數字見品質登記簿），出處種類標產品選擇。
+> **拍板**：老闆 2026-09-20：「376 A」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`
 
 ## 問題
 

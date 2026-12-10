@@ -1,7 +1,7 @@
 ---
 title: 不立的候選卡：五張砍掉、身分字串那張收窄改寫（四張舊紙合成一張）
 date_created: 2026-09-21
-date_modified: 2026-10-29
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "drop-handoff-replayable-card.md, drop-review-findings-card.md, drop-text-format-consistent-card.md, drop-two-ticket-cards-keep-identity-strings.md"
@@ -10,6 +10,10 @@ summary: "五張候選卡不立（文字格式一致、交接單可重播、審�
 ---
 
 # 不立的候選卡：五張砍掉、身分字串那張收窄改寫
+
+> **現在的決定**：五張候選卡不立（文字格式、交接可重播、審查可追溯、兩張票務）；identity-strings 收窄改寫後立卡，2026-10-29 再退兩張已立的卡。
+> **拍板**：老闆 2026-10-29：「補、關、退兩張。」
+> **以這幾張為準**：`governance/rules/identity-strings-generated.toml`
 
 ## 問題
 

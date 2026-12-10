@@ -11,6 +11,10 @@ summary: "公開主線只收兩個必要檢查全綠的合併請求；規則組�
 
 # 主線鎖死並以兩個必要檢查守合併門口
 
+> **現在的決定**：主線鎖死，只收 verify 與 acceptance 兩個必要檢查全綠的 PR；ruleset 由機器唯讀回讀，管理員不得繞過。
+> **拍板**：老闆 2026-09-27：「PR 說明檢查與完整測試使用不同名稱，兩者都納入必要檢查；切換期間不能有保護空窗。」
+> **以這幾張為準**：`governance/rules/merge-gate-read-back.toml`、`governance/rules/acceptance-verdict-points-at-head.toml`、`governance/rules/ci-jobs-cannot-die-quietly.toml`、`governance/verify-shards.toml`
+
 ## 問題
 
 第一張舊紙決定主線必須鎖到無人可繞；第二張補上可執行的回讀方式，避免版控裡只寫期望、GitHub 上的 ruleset（規則組）卻漂掉。這兩張是同一扇合併門的政策與驗證方式。

@@ -1,7 +1,7 @@
 ---
 title: 票的一生：待辦與帶回的結論都進票、狀態由機器現算、票只由合進主線的合併請求關
 date_created: 2026-10-05
-date_modified: 2026-11-13
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "backlog-in-issues-status-page-computed.md, fork-results-return-via-issue.md, issues-closed-only-by-merged-pr-hand-closed-blocks.md"
@@ -10,6 +10,10 @@ summary: "一張票從開到關的規則收在一處：待辦與在外面產生�
 ---
 
 # 票的一生：待辦與帶回的結論都進票、狀態由機器現算、票只由合進主線的合併請求關
+
+> **現在的決定**：待辦與帶回結論都進 GitHub issue；狀態由機器現算、不進主線；票只由合進主線的 PR 寫 Closes #n 關，三層守。
+> **拍板**：老闆 2026-09-09：「應該是先進去 issue」；2026-09-10 關票規則原話「把人收那個規則給關掉，都正統走 issue」
+> **以這幾張為準**：`governance/rules/issues-closed-only-by-merged-pr.toml`、`governance/rules/status-page-computed-not-typed.toml`
 
 ## 問題
 
