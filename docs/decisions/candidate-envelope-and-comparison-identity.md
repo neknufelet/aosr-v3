@@ -1,7 +1,7 @@
 ---
 title: 候選包與比較身分：排名層收件前要核什麼
 date_created: 2026-10-06
-date_modified: 2026-10-16
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "aggregate-identity-includes-upstream-and-layout.md, assessed-support-is-comparison-identity.md, candidate-envelope-checks-scene-not-report.md, one-id-one-position-within-a-candidate.md"
@@ -54,7 +54,7 @@ summary: "排名層收一個候選前要核的四件事收在一處：彙總類�
 ### 三、候選包認場景、不認同一份報表；各類自己帶自己的出身（#408 採 A）
 
 8. **場景指紋由物理那一側給**：三路接合報表的輸出有「場景」一節（票 #415），是同一個候選每一份報表都一樣的輸入的指紋。直接吃報表的評估器（音色、殘響）只從報表拿，不自己算，也沒有讓呼叫端覆寫的參數。
-   - 現在收的欄位以程式 `src/aosr/physics/report_io.py` 的 `SCENE_FINGERPRINT_FIELDS` 為準：房間、聲源模型、聲速、密度、各面牆的阻抗與散射、反射階數、低頻軸。
+   - 現在收的欄位以程式 `src/aosr/physics/report_io.py` 的 `SCENE_FINGERPRINT_FIELDS` 為準（下列是寫紙當時，後來又加了分區、家具、平面三格，以程式清單為準）：房間、聲源模型、聲速、密度、各面牆的阻抗與散射、反射階數、低頻軸。
    - 聲源模型由 `source-directivity-two-parameter-axisymmetric-baseline.md` 加進來；低頻軸由 `docs/archive/verification-report-is-a-whole-second-report.md` 決定第 3 條加進來（2026-09-23，#435；那張紙已被 `shared-search-flow-v1-stage-two-subset.md` 整張取代，這一條原文搬進它第六節第 3 條），同一個候選的搜尋報表與驗證報表不會被當成同一個場景。
 9. **聲源與接收點座標不進場景指紋**：左聲道與右聲道是兩份報表、聲源位置本來就不同，它們必須屬於同一個場景。所以場景指紋不守擺位：聲道組指紋是角色、喇叭代號、比較對與峰谷配對容差，沒有座標；接收點相對佈局指紋不含聲源。擺位由第四節守「同代號同座標」；兩類各用不同代號的情形第四節也不咬（見代價·擺位第一點）。這一條是主對話在老闆回「a」之後的判斷，見拍板段。
 10. **每一類評估多一格場景指紋**：

@@ -1,7 +1,7 @@
 ---
 title: 什麼東西夠格立卡——四條判準與過門檻的程序
 date_created: 2026-09-11
-date_modified: 2026-09-21
+date_modified: 2026-12-10
 status: proposed
 kind: governance
 supersedes: ""
@@ -78,7 +78,7 @@ summary: "一張候選要過四條判準才立卡：對得回一筆 v2 事故、
 **範圍**：這道門檻只管規矩卡（`governance/rules/`）。入口檔的手寫段（`handoff.md` 第一節、`DIRECTION.md`、
 `CLAUDE.md` 標記外那幾段）今天**不受**這四條管。
 
-**舊卡怎麼處理**：這張紙不回頭重判已立的 27 張卡。唯一的例外是那兩顆新牙運作所必需的最小資料，
+**舊卡怎麼處理**：這張紙不回頭重判已立的舊卡（當時寫 27 張；名單以 `governance/checks/rule_card_required_fields.py` 的 `LEGACY_CARD_NAMES` 為準，現為 26 個）。唯一的例外是那兩顆新牙運作所必需的最小資料，
 跟牙同一個 PR 一起進，不然樹會紅著進不了主線（今天需要的是：樣本樹自帶一份小號 `v2-audit/lessons.json`）。
 紙上不准寫一個做不到的承諾——把新牙限定成「只咬新卡、不咬舊卡」，檢查是對整棵樹跑的，
 做不到；要讓舊卡暫時不算，得走 `[[settings.allow]]` 那種帶理由與到期日的具名放行，
@@ -88,7 +88,7 @@ summary: "一張候選要過四條判準才立卡：對得回一筆 v2 事故、
 
 - **第一條不是新發明。** `reset-from-v2-lessons.md` 2026-09-09 就拍了「每一張規矩卡都要對回
   `v2-audit/lessons.json` 的某筆事故，或者明白標示沒有 v2 血債」。這張紙把它與另外三條收在一處，
-  並且**當場發現它今天沒有牙**：`loader.py` 把 `blood_debt` 列在選填欄位（`:85`），缺欄位就當空值（`:729`），
+  並且**當場發現它今天沒有牙**：`governance/loader.py` 把 `blood_debt` 列在選填欄位（`OPTIONAL_LIST_FIELDS`），缺欄位就當空值（行號會漂，以符號為準），
   27 支檢查裡 `blood_debt` 出現 **0 次**。卡面填一串編出來的事故編號，loader 收下、全部檢查照樣綠——
   那是事故 `verifier-trusts-self-reported-fields`（驗證器信自報欄位、不從原始檔重算）的形狀，
   實例是本 repo 自己的一次稽核（`DIRECTION.md`：合併那步自稱引用 59 個教訓編號，回原始檔對過真的只有 24 個）。

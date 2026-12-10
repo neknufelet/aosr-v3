@@ -1,7 +1,7 @@
 ---
 title: 新家第一塊 config 的形狀：只做自己家的 21 支、共用型別沉到第 2 層、考卷跟治理層同一個必要檢查
 date_created: 2026-09-11
-date_modified: 2026-10-26
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -34,7 +34,7 @@ summary: "第一塊只做自己家的 21 支（一張票做完、交付切兩刀
 
 ## 決定
 
-1. **範圍選甲。** 這一塊只做自己家的 **21 支**，一張票做完（不分成好幾張票、不順手做材料與
+1. **範圍選甲。** （2026-12-10 對程式補記，#1762）本節是 2026-09 第一塊當時的支數與題數；現在 `src/aosr/config/` 的支數以目錄為準，籃子與地板以 `governance/rules/green-must-be-real-green.toml` 為準，`governance/loader.py` 的多籃形狀已落地。這一塊只做自己家的 **21 支**，一張票做完（不分成好幾張票、不順手做材料與
    scoring）。另外 3 支（`freq_axis`、`experiment_schema`、`material_loader`）跟著材料那一塊長；
    2 支（`fixed_anchor`、`scoring_v2_stage1`）跟著 scoring 那一塊長。設定檔全部住第 2 層裡面。
    交付切成兩刀，按「有沒有讀檔」切：前半是不讀檔的 11 支，加上路徑層 `paths.py` 與早期反射型別
