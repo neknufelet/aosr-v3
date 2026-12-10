@@ -36,7 +36,7 @@ from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers, 
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel, boundary_sum,
-    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, recorded_points, system_coefficients,
+    checked_axis, elapsed_since, even_indices, fixed_fields, group_digest, impedance_rows, input_hash, recorded_points, system_coefficients,
     walls_at,
 )
 from aosr.physics.fem_reduced_subspace import GrowingSubspace
@@ -336,7 +336,8 @@ class ReducedModelBuilder:
             input_hash=input_hash(operators, self.axis, build.training, settings), ledger=ledger,
             patch_keys=operators.patch_keys, fixed_layers=fixed_layers, fixed_impedances=fixed_impedances,
             source_points=recorded_points(operators.source_points, tuple(operators.sources)),
-            receiver_points=recorded_points(operators.receiver_points, tuple(operators.receivers)))
+            receiver_points=recorded_points(operators.receiver_points, tuple(operators.receivers)),
+            training_group_digests=tuple(group_digest(rows, operators.patch_keys) for rows in build.training))
 
 
 def build_reduced_model(

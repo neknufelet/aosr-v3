@@ -30,6 +30,8 @@ def _review_validation_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *
     from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
 
     model, report = _review_zero_point_report()
+    model = dataclasses.replace(model, training_group_digests=("a" * 64,))
+    report = dataclasses.replace(report, holdout_group_digests=("b" * 64,) * report.full_pressure.shape[0])
     records = (HoldoutScore("算得出", 0.0, (), (), None, None),)
     if not frequency_only:
         reduced = report.reduced_pressure.copy()
