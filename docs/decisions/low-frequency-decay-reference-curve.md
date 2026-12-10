@@ -1,7 +1,7 @@
 ---
 title: 低頻拖尾的參考曲線：專用兩聲道聆聽室以 Fazenda 2015 音樂線為工程目標
 date_created: 2026-10-06
-date_modified: 2026-10-20
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "低頻拖尾從哪裡開始算超出：專用兩聲道聆聽室的預�
 ---
 
 # 低頻拖尾的參考曲線：專用兩聲道聆聽室以 Fazenda 2015 音樂線為工程目標
+
+> **現在的決定**：專用兩聲道聆聽室的低頻拖尾目標採 Fazenda 2015 音樂線，低於最低錨點用工程延伸；錨點與延伸值見品質登記簿；範圍外記未評估。
+> **拍板**：老闆 2026-10-06：「A」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`
 
 ## 問題
 

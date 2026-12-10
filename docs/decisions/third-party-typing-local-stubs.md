@@ -1,7 +1,7 @@
 ---
 title: 第三方套件型別以本地存根與真套件簽章考卷守住
 date_created: 2026-09-14
-date_modified: 2026-09-14
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "第七段採用放在 src 底下的本地型別存根，型別警衛�
 ---
 
 # 第三方套件型別以本地存根與真套件簽章考卷守住
+
+> **現在的決定**：第三方套件型別用 src 底下的本地 .pyi 存根；型別警衛掃存根並禁抑制，另由引擎考卷對真套件簽章。
+> **拍板**：老闆 2026-09-14：「A」
+> **以這幾張為準**：`governance/rules/type-guard.toml`
 
 ## 問題
 

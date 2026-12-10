@@ -1,7 +1,7 @@
 ---
 title: 從 v2 事故重長，歷史清空，v3 先自建規矩本
 date_created: 2026-09-21
-date_modified: 2026-10-14
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "reset-from-v2-lessons.md, fresh-git-history.md, v3-own-rulebook-then-promote.md"
@@ -10,6 +10,10 @@ summary: "v3 治理層從 v2 事故與藍圖重新長，遠端版本庫以無父
 ---
 
 # 從 v2 事故重長，歷史清空，v3 先自建規矩本
+
+> **現在的決定**：從 v2 事故資料重長、清空並重建 git 歷史；v3 先自建規矩本，跑順後才上提共用標準。
+> **拍板**：老闆 2026-09-09：「一點點就東西，然後 agent 為了要保留一直遷就被影響。」
+> **以這幾張為準**：沒有設定表，決定住在本紙
 
 ## 問題
 

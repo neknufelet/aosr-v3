@@ -1,7 +1,7 @@
 ---
 title: 音色要的資料是「計分範圍加平滑半窗」，不齊或有缺段就是不可估
 date_created: 2026-09-21
-date_modified: 2026-10-27
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "timbre-gap-inside-scored-range-is-unavailable.md"
@@ -10,6 +10,10 @@ summary: "音色每個量真正讀到的頻率範圍是計分範圍往兩側各�
 ---
 
 # 音色要的資料是「計分範圍加平滑半窗」，不齊或有缺段就是不可估
+
+> **現在的決定**：音色每個量的依賴範圍是計分範圍兩側各加半個平滑窗；資料沒蓋滿或範圍內缺段就回不可估。
+> **拍板**：老闆 2026-09-21：「A」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`
 
 ## 問題
 

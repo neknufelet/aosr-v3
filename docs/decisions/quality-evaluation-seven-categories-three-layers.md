@@ -1,7 +1,7 @@
 ---
 title: 品質評估的架構：七類聆聽品質、量出來／判好壞／算取捨三層分開、缺口分四類；第九段報表降為第一批評估資料
 date_created: 2026-09-18
-date_modified: 2026-10-26
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "材料最佳化要的「哪一組候選比較好」先從品質出發�
 ---
 
 # 品質評估的架構：七類聆聽品質、三層分開、缺口分四類；第九段報表降為第一批評估資料
+
+> **現在的決定**：七類聆聽品質列為完整需求，量測、判好壞、算取捨三層分開，目標與權重住登記簿，資料不足回無法評估；本紙只拍架構與邊界，不拍任何權重或量法數字。
+> **拍板**：老闆 2026-10-25：「同意第二階段明確加入低頻自身起伏與座位差異」
+> **以這幾張為準**：`src/aosr/config/data/scoring.toml`、`src/aosr/config/data/scoring_v2.toml`、`src/aosr/config/data/perceptual.toml`
 
 ## 問題
 

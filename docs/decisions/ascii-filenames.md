@@ -1,7 +1,7 @@
 ---
 title: 檔名、路徑、參數一律英文
 date_created: 2026-09-09
-date_modified: 2026-09-09
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "檔名、目錄名、CLI 參數、欄位名全部 ASCII 英文；內�
 ---
 
 # 檔名、路徑、參數一律英文
+
+> **現在的決定**：檔名、目錄名、CLI 參數與 TOML／JSON 欄位名一律 ASCII 英文；內文維持中文。
+> **拍板**：老闆拍板，紙上沒留原話（見拍板段）
+> **以這幾張為準**：`governance/rules/file-placement-allowlist.toml`
 
 ## 問題
 

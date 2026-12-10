@@ -1,7 +1,7 @@
 ---
 title: 雲端那一跑是唯一權威，檢查與收據都圍著它走
 date_created: 2026-09-21
-date_modified: 2026-10-29
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "cloud-run-is-the-only-authority.md, only-cloud-checks-count.md, receipts-two-layers-cloud-on-status-branch.md"
@@ -10,6 +10,10 @@ summary: "只有雲端檢查有裁決權；算數的收據由 verify 那一跑�
 ---
 
 # 雲端那一跑是唯一權威，檢查與收據都圍著它走
+
+> **現在的決定**：雲端那一跑是唯一權威、本機只算宣稱；算數收據由 verify 打包進 status 分支；自架機只跑已進主線的程式。
+> **拍板**：老闆 2026-09-09：「我比較想要用雲端收據，這應該是我理解比較合理的 PR、CI 的方式，其他的配置應該要圍繞這個需求修改。」
+> **以這幾張為準**：`governance/rules/receipt-authority-is-the-cloud-run.toml`、`governance/rules/receipt-schema-complete.toml`、`governance/rules/four-roles-different-actors.toml`
 
 ## 問題
 

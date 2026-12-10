@@ -1,7 +1,7 @@
 ---
 title: 工作樹跟派工資料夾住一起，開與拆只走一支工具
 date_created: 2026-09-19
-date_modified: 2026-11-11
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "一張票一個資料夾 ~/aosr-v3-work/<票號>-<短名>/，樹住它
 ---
 
 # 工作樹跟派工資料夾住一起，開與拆只走一支工具
+
+> **現在的決定**：一票一資料夾，樹住 tree/，開列拆只走 governance/worktrees.py；拆樹三條路，第三條須明打 --bundle。
+> **拍板**：老闆 2026-11-11：「拆吧」
+> **以這幾張為準**：沒有設定表，決定住在本紙
 
 ## 問題
 

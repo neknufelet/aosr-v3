@@ -1,7 +1,7 @@
 ---
 title: 低頻模態 V1 方法驗證的範圍與三條精度契約
 date_created: 2026-10-06
-date_modified: 2026-10-06
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "指定小矩形逐共振守頻率與衰減率兩條防退步契約；�
 ---
 
 # 低頻模態 V1 方法驗證的範圍與三條精度契約
+
+> **現在的決定**：低頻模態 V1 方法驗證三條精度契約（小矩形頻率、衰減率、梯形對 FEniCS，尺見登記簿）；validated 只限能力表列明的範圍。
+> **拍板**：老闆 2026-10-05：「照建議：正式網格維持每波長 6 格，不升到 8 格；小房間的雲端測試採頻率 2^-10、衰減 2^-8。」
+> **以這幾張為準**：`blueprint/precision_contracts.toml`、`src/aosr/config/data/capabilities.toml`
 
 ## 問題
 
