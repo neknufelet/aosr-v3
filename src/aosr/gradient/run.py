@@ -674,14 +674,14 @@ def load_problem(project: GradientProject) -> GradientProblem:
     score_arrays = double_precision_score_arrays(six) if single else None
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-        device_constants=device_constants, score_arrays=score_arrays)
+        device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
             return objective
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-            device_constants=device_constants, score_arrays=score_arrays)
+            device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
 
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
 

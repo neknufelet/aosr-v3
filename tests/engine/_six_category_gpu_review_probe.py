@@ -66,9 +66,9 @@ def measure(kept_assembly: bool) -> dict[str, object]:
     if kept_assembly:
         project = project.model_copy(update={'presets':tuple('glass_wool_48k_50mm_gap50' if w.wall_name()=='xL' else None for w in Wall.all())})
     designs = run.designs_for(project.presets,settings,kept=kept)
-    single = factory(room,designs,c,True)
+    single = factory(room,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)
     assert isinstance(single,SixCategorySinglePrecisionObjective)
-    double = jax.jit(factory(room,designs,c,False))
+    double = jax.jit(factory(room,designs,c,False,scattering_by_wall=scheme.scene.scattering_by_wall))
     lower,upper = g.design_bounds(designs)
     start = np.asarray(g.descent_start(g.baseline_theta(designs),(lower,upper),g.depth_limits(designs)))
     samples = [start,*(g.project_to_limits(point,lower,upper,g.depth_limits(designs))
@@ -104,7 +104,7 @@ def trace_count(kept_assembly: bool) -> int:
     if kept_assembly:
         project = project.model_copy(update={'presets':tuple('glass_wool_48k_50mm_gap50' if w.wall_name()=='xL' else None for w in Wall.all())})
     designs = run.designs_for(project.presets,settings,kept=kept)
-    single = factory(room,designs,c,True)
+    single = factory(room,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)
     assert isinstance(single,SixCategorySinglePrecisionObjective)
     calls = []
     def observe(constants: GradientObjectiveConstants, pressures: jax.Array) -> GradientObjectiveArrays:

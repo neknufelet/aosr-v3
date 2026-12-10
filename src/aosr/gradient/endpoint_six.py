@@ -203,8 +203,8 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
     configure_calculation_jax()
     if jnp.asarray(theta, dtype=jnp.float64).dtype != np.dtype(np.float64):
         raise ValueError('六類終點評分需要中央處理器雙精度')
-    # 換上帶散射的固定材料那幾片照材料自己的散射評（同搜尋那條鏈與匯出，Astra 補審 #1103 r2-N2）；原牆那一側沒有換。
-    c = design_scattering(designs, context.constants)
+    # 換材料連散射一起換；新材料沒帶就退回牆值或產品預設，原牆那一側照舊。
+    c = design_scattering(designs, context.constants, scattering_by_wall=context.scheme.scene.scattering_by_wall)
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     if reduced is None:
         impedances, flags = baseline_impedances(designs, c, model=model)

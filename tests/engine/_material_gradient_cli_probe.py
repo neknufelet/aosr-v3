@@ -164,7 +164,7 @@ def _air(directory: Path, source: Path, surrogate: Path) -> Record:
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     six = build_constants(scheme.model_copy(update={"purpose": changed.purpose}), pair_inputs={k: v[1] for k, v in pairs.items()})
     expected = six_category_chain_objective(model, problem.designs, constants, six, air=air, ranges=ranges,
-        frequencies=model.frequencies_hz)
+        frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     theta = jnp.asarray(baseline_theta(problem.designs))
 
     def value(objective: ChainObjective) -> str:
@@ -216,7 +216,8 @@ def _control(source: Path, reference: Path) -> Record:
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     six = build_constants(scheme.model_copy(update={"purpose": project.purpose}), pair_inputs={k:v[1] for k,v in pairs.items()})
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    direct = six_category_chain_objective(model, problem.designs, six.objective(), six, air=air, ranges=ranges, frequencies=model.frequencies_hz)
+    direct = six_category_chain_objective(model, problem.designs, six.objective(), six, air=air, ranges=ranges,
+        frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     old = chain_objective(model, problem.designs, six.objective(), air=air, ranges=ranges, frequencies=model.frequencies_hz)
     _, rows = read_ledger(reference / LEDGER_FILE)
     first = rows[0]

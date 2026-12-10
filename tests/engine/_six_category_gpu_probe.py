@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import json
 import sys
 from pathlib import Path
@@ -56,10 +56,10 @@ def problem_case() -> tuple[Scheme, ReducedModel, MaterialGradientSettings, run.
 
 
 def factory(room: ReducedModel, designs: tuple[g.SurfaceDesign, ...], c: SixCategoryConstants,
-            single: bool) -> chain.SixCategoryChainObjective:
+            single: bool, *, scattering_by_wall: Mapping[str, float] | None) -> chain.SixCategoryChainObjective:
     air, ranges = construction_environment(density_kg_m3=room.density_kg_m3, sound_speed_m_s=room.sound_speed_m_s)
     return chain.six_category_chain_objective(room, designs, c.objective(), c, air=air, ranges=ranges,
-        frequencies=room.frequencies_hz, frequency_batch=16, single_precision=single)
+        frequencies=room.frequencies_hz, frequency_batch=16, single_precision=single, scattering_by_wall=scattering_by_wall)
 
 
 def kept_material_precision() -> dict[str, object]:
@@ -91,7 +91,7 @@ def kept_material_precision() -> dict[str, object]:
 
 
 def boundary_types(room: ReducedModel, designs: tuple[g.SurfaceDesign, ...], c: SixCategoryConstants,
-                   theta: jax.Array) -> dict[str, object]:
+                   theta: jax.Array, *, scattering_by_wall: Mapping[str, float] | None) -> dict[str, object]:
     inputs: list[str] = []
     materials: list[str] = []
     pressures: list[str] = []
@@ -114,7 +114,7 @@ def boundary_types(room: ReducedModel, designs: tuple[g.SurfaceDesign, ...], c: 
         pressures.append(str(result.dtype))
         return result
     with patch.object(chain,'_impedance_function',observe_impedances), patch.object(chain,'_six_category_costs',observe_score), patch.object(chain,'reduced_pressures',observe_pressure):
-        factory(room,designs,c,True)(theta)
+        factory(room,designs,c,True,scattering_by_wall=scattering_by_wall)(theta)
     return dict(input_dtypes=inputs,material_dtypes=materials,pressure_dtype=pressures[0])
 
 
@@ -151,7 +151,7 @@ def search_path(output: Path, scheme: Scheme, room: ReducedModel, settings: Mate
     run.write_json_atomic(folder/run.PROJECT_FILE,project)
     def reference(project: run.GradientProject, point: tuple[float, ...]) -> PrecisionReading:
         c = cases.constants(scheme)
-        value,aux = factory(room,problem.designs,c,False)(jnp.asarray(point))
+        value,aux = factory(room,problem.designs,c,False,scattering_by_wall=scheme.scene.scattering_by_wall)(jnp.asarray(point))
         return PrecisionReading.model_validate(dict(objective_total=float(value),product_total=float(aux.product_total),
             categories=tuple(float(x) for x in aux.categories[:6])))
     with patch.object(run,'check_inputs',return_value=(scheme,room,settings)), patch.object(gpu_preflight,'cpu_six_category_reference',side_effect=reference):
@@ -168,14 +168,14 @@ def numeric(output: Path) -> dict[str, object]:
     air, ranges = construction_environment(density_kg_m3=room.density_kg_m3, sound_speed_m_s=room.sound_speed_m_s)
     kept = {w:(scheme.scene.surface_zones_by_wall or {})[w.wall_name()][0].material for w in Wall.all()}
     designs = run.designs_for(project.presets, settings, kept=kept)
-    single = factory(room,designs,c,True)
+    single = factory(room,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)
     assert isinstance(single, SixCategorySinglePrecisionObjective)
     theta = jnp.asarray(g.baseline_theta(designs))
     old = g.chain_objective(room, designs, c.objective(), air=air, ranges=ranges,
         frequencies=room.frequencies_hz, frequency_batch=16, single_precision=True)
     (old_value, old_aux), _ = g.compiled_evaluator(old)(theta)
     (value, aux), derivative = g.compiled_evaluator(single)(theta)
-    (double, double_aux), _ = g.compiled_evaluator(factory(room,designs,c,False))(theta)
+    (double, double_aux), _ = g.compiled_evaluator(factory(room,designs,c,False,scattering_by_wall=scheme.scene.scattering_by_wall))(theta)
     assert isinstance(old_aux,GradientObjectiveArrays) and isinstance(aux,chain.SixCategoryChainAux)
     assert isinstance(double_aux,chain.SixCategoryChainAux)
     low = (aux.low_frequency.mean_own_line_ripple_rms_db, aux.low_frequency.mean_seat_robustness_rms_db, aux.low_frequency.big_peak_proxy_db)
@@ -184,14 +184,14 @@ def numeric(output: Path) -> dict[str, object]:
     mutated_matrix = room.matrices.stiffness.copy()
     mutated_matrix[0,0] *= 2
     mutant = dataclasses.replace(room,matrices=dataclasses.replace(room.matrices,stiffness=mutated_matrix))
-    mutated = factory(mutant,designs,c,True)(theta)[0]
+    mutated = factory(mutant,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)(theta)[0]
     return dict(control_equal=[np.asarray(a).tobytes()==np.asarray(b).tobytes() for a,b in zip(low,control,strict=True)],
         control_hex=[[float(a).hex(),float(b).hex()] for a,b in zip(low,control,strict=True)],
         absolute_differences=[abs(float(a)-float(b)) for a,b in zip((*aux.categories[:6],value,aux.product_total),(*double_aux.categories[:6],double,double_aux.product_total),strict=True)],
         double_j=float(double),single_j=float(value),mutated_j=float(mutated),
         gradient_dtype=str(derivative.dtype),gradient_finite=bool(jnp.all(jnp.isfinite(derivative))),
         aux_preserves_types=all(a.dtype == b.dtype for a,b in zip(leaves,expected,strict=True)),
-        **boundary_types(room,designs,c,theta),**dynamic_arrays(single,theta,value,c),
+        **boundary_types(room,designs,c,theta,scattering_by_wall=scheme.scene.scattering_by_wall),**dynamic_arrays(single,theta,value,c),
         **search_path(output,scheme,room,settings,project))
 
 
