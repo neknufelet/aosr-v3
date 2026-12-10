@@ -222,7 +222,7 @@ id = "jca"
 name = "JCA（Johnson–Champoux–Allard 五參數多孔模型）"
 why = "aosr 目前不用，列出來只為了跟外部對照時知道出處；要兩個特徵長度，型錄不給，決策紙定不列。"
 references = ["johnson_koplik_dashen_1987", "champoux_allard_1991"]
-at = "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md:57"
+at = "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md:54"
 mark = "JCA"
 
 # ---- 核過的外部書目（主對話 2026-11-28 用 Crossref 逐筆核：作者、年、題名、期刊、卷期、頁、DOI）----

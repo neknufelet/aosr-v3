@@ -1,0 +1,30 @@
+# 規矩卡：文件標記的設定值跟設定表比對；票 #1768。
+# 2026-12-10 11:58 台北，老闆「4.150 /10份好了」核准治理計畫第 4 步。
+id = "doc-numbers-match-config"
+human = "docs 文件裡用行內程式碼標記的設定值，必須跟指名的 TOML 設定表相等，否則擋合併。記號寫成 `設定 相對repo根的TOML路徑 鍵 = 值`；鍵用點記法，表陣列可用 `表名[欄=值]` 選取剛好一筆。值用 TOML 純量寫法：數字按數值比、字串按字串比、布林按 true／false 比，選取條件另准不加引號的字串。路徑不存在、表讀不開、鍵不存在、選取零筆或多筆、值讀不懂，都回 1 並指出文件、行號與記號。掃描包含封存區；程式碼圍欄裡的範例不是行內標記。沒有任何標記、卡或檢查設定讀不到，回 2 並說明這一跑不算數；零標記時照實印掃了幾份文件。"
+# 所有 TOML 路徑是可指名設定表的候選集合；只讀被標記指名那份的內容。
+# 不讀候選表就不會誤把必紅樣本裡刻意寫壞的 TOML 當成當前設定。
+scope = ["docs/**/*.md", "**/*.toml"]
+check = "governance/checks/doc_numbers_match_config.py"
+negative_fixture = "governance/fixtures/doc-numbers-match-config"
+control_fixture = "governance/fixtures/doc-numbers-match-config/control"
+tool_broken_fixture = "governance/fixtures/doc-numbers-match-config-tool-broken"
+declared_level = "blocking"
+enforcer = "github-actions-job"
+job = "verify"
+external_tools = ["git"]
+blood_debt = []
+related_lessons = ["index-docs-recopy-facts-that-drift"]
+related_lessons_why = "事故裡手抄會漂移的事實跟這張卡有關，但當時沒有本卡的行內設定標記，原事故不會被這張卡攔住，所以不算血債。本卡只守今天明確標記的設定值；未標記的敘述與狀態仍由人看 PR。"
+admission_issue = 1768
+
+[mountpoint]
+trigger = "pull_request，以及 push 到 main"
+runs_on = "cloud-authority"
+result_to = "GitHub Actions 的 verify job 結論"
+blocks_merge = true
+
+[settings]
+docs_glob = "docs/**/*.md"
+config_glob = "**/*.toml"
+marker_prefix = "設定"

@@ -4,7 +4,7 @@
 決策紙 ``docs/decisions/docs-classes-decision-papers-and-entry-files.md`` 的機器版（第二道柵欄「限數量」加上「標頭齊全」）。
 掃描面是 docs 那一層的全部檔案、卡上 ``line_extra_paths`` 列的那兩份入口檔，加上所有規矩卡
 （上限與名單只寫在卡上，這支檢查要打開每一張卡去找自己那一張）。
-五條，門檻與名單全部只寫在卡的 ``[settings]``，讀不到就回 2、不回 0：
+六條，門檻與名單全部只寫在卡的 ``[settings]``，讀不到就回 2、不回 0：
 
 1. **標頭齊全**——卡上 ``frontmatter_classes`` 列的那幾類（今天是 design 與 cairn）底下的每一份
    ``.md``，frontmatter 必填 ``required_fields`` 那幾格，少一格或值是空的都算沒填；``kind``
@@ -27,10 +27,12 @@
 5. **各類裡面不准再分層**——docs 底下的檔只准住在「類別目錄／檔名」那一層，再深一層就紅。
    決策紙寫的是「四類，平行不分層」，而 ``file-placement-allowlist`` 的白名單只看得到 docs
    根層那一格（那張卡自己的人話就寫「已核准的目錄裡面長多少子目錄它看不到」）。
+6. **單份行數上限**——只量 ``max_lines_classes`` 登記類別的文件，按 ``splitlines()`` 計行數，
+   超過卡上 ``max_lines_per_paper`` 就紅；今天不量封存區歷史摘要。
 
 **跟別的卡怎麼分工**（兩張卡掃同一件事會互相遮蔽，那是 v2 事故 guard-teeth-shadow-each-other
 的形狀，所以每一條都寫明誰在看哪一格，卡面也寫了一份）：
-``decision-paper-structure`` 判決策紙那一層的每一格，這張卡只把決策紙算進份數、不看它的欄位；
+``decision-paper-structure`` 判決策紙那一層的每一格，這張卡把決策紙算進份數、另量單份行數，不看它的欄位；
 ``file-placement-allowlist`` 判 docs 根層准出現哪些目錄名與檔名（類別封閉也是它），沒登記的
 沒登記的類別目錄由它咬，這支檢查只印一行 ``NOTE`` 說「這一類沒登記、我不判它」；
 ``entry-files-rendered-from-registry`` 判入口檔有幾行，這張卡的第④條判同兩份檔每一行多寬
@@ -66,9 +68,10 @@ FRONTMATTER_END = ("---", "...")
 
 # 卡上必須有的東西。打錯字的門檻等於沒有門檻，所以多一個鍵、少一個鍵、型別不對，一律回 2。
 CAPS_KEY = "class_caps"
-# 兩個正整數門檻：docs 的總份數上限（第③條）、每一行的字元上限（第④條）。
-INT_KEYS = ("total_cap", "max_line_chars")
-LIST_KEYS = ("frontmatter_classes", "required_fields", "line_extra_paths")
+# 正整數門檻：總份數（第③條）、單行字元（第④條）、單份行數（第⑥條）。
+INT_KEYS = ("total_cap", "max_line_chars", "max_lines_per_paper")
+OVERRIDES_KEY = "max_lines_per_paper_overrides"
+LIST_KEYS = ("frontmatter_classes", "required_fields", "line_extra_paths", "max_lines_classes")
 TEXT_KEYS = (
     "docs_prefix",
     "doc_suffix",
@@ -76,7 +79,7 @@ TEXT_KEYS = (
     "date_created_field",
     "date_modified_field",
 )
-SETTINGS_KEYS = (*TEXT_KEYS, *LIST_KEYS, *INT_KEYS, CAPS_KEY)
+SETTINGS_KEYS = (*TEXT_KEYS, *LIST_KEYS, *INT_KEYS, CAPS_KEY, OVERRIDES_KEY)
 
 
 def _card_files(scan_root: Path, files: list[Path]) -> list[Path]:
@@ -125,12 +128,16 @@ def _settings_problems(settings: dict[str, object], rel: str) -> None:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             bad.append(f"{key} 必須是正整數（那是一個上限），實際是 {value!r}")
     bad += _caps_problems(settings.get(CAPS_KEY))
+    bad += _override_problems(settings.get(OVERRIDES_KEY))
     if not bad:
         registered = _caps(settings)
-        missing = [c for c in setting_strings(settings, "frontmatter_classes") if c not in registered]
+        missing = [
+            c for key in ("frontmatter_classes", "max_lines_classes")
+            for c in setting_strings(settings, key) if c not in registered
+        ]
         if missing:
             bad.append(
-                f"frontmatter_classes 裡的 {missing} 沒有登記在 {CAPS_KEY} 裡"
+                f"frontmatter_classes 或 max_lines_classes 裡的 {missing} 沒有登記在 {CAPS_KEY} 裡"
                 "——要驗欄位的類就必須同時登記份數上限，不然那一類有幾份沒人在看"
             )
         total = setting_int(settings, "total_cap")
@@ -355,7 +362,7 @@ def _line_hits(scan_root: Path, targets: list[str], max_chars: int) -> list[str]
 
 
 def _depth_hits(rels: list[str], prefix: str, caps: dict[str, int]) -> list[str]:
-    """第③條：各類裡面不准再開子目錄（決策紙寫的是「四類，平行不分層」）。"""
+    """第⑤條：各類裡面不准再開子目錄（決策紙寫的是「四類，平行不分層」）。"""
     bad: list[str] = []
     for rel in rels:
         cls, rest = _class_of(rel, prefix)
@@ -365,6 +372,40 @@ def _depth_hits(rels: list[str], prefix: str, caps: dict[str, int]) -> list[str]
                 "——決策紙定的是「四類，平行不分層」，一份文件只准住在「類別目錄／檔名」那一層。"
                 "docs 根層的目錄白名單只看得到最上面那一層，再深一層沒有別人在看"
             )
+    return bad
+
+
+def _override_problems(value: object) -> list[str]:
+    """特例上限可以不寫；寫了就必須是「路徑 → 正整數」的表。"""
+    if value is None:
+        return []
+    if not isinstance(value, dict):
+        return [f"{OVERRIDES_KEY} 必須是「路徑 = 正整數」的表，實際是 {value!r}"]
+    return [
+        f"{OVERRIDES_KEY} 的 {key!r} 必須是正整數，實際是 {limit!r}"
+        for key, limit in value.items()
+        if not isinstance(key, str) or isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
+    ]
+
+
+def _paper_hits(
+    scan_root: Path, rels: list[str], prefix: str, suffix: str, settings: dict[str, object]
+) -> list[str]:
+    """第⑥條：只量卡上登記類別的單份行數，封存區不在今天的名單內。"""
+    classes = setting_strings(settings, "max_lines_classes")
+    limit = setting_int(settings, "max_lines_per_paper")
+    raw = settings.get(OVERRIDES_KEY)
+    overrides: dict[str, int] = {str(k): int(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    bad: list[str] = []
+    for rel in rels:
+        cls, _rest = _class_of(rel, prefix)
+        if cls not in classes or not rel.endswith(suffix):
+            continue
+        count = len(_read_text(scan_root / rel, rel).splitlines())
+        cap = overrides.get(rel, limit)
+        if count > cap:
+            where = OVERRIDES_KEY if rel in overrides else "max_lines_per_paper"
+            bad.append(f"{rel} 有 {count} 行，超過卡上 {where} 的上限 {cap} 行")
     return bad
 
 
@@ -425,6 +466,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
         setting_int(settings, "max_line_chars"),
     )
     bad += _depth_hits(rels, prefix, caps)
+    bad += _paper_hits(scan_root, rels, prefix, suffix, settings)
     for rel in rels:
         cls, _rest = _class_of(rel, prefix)
         path = scan_root / rel
