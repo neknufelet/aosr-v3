@@ -588,7 +588,7 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
             if not any(same_configuration(impedances, held) for held in configurations.values()):
                 pairs.append((item, impedances))
     training_sets, training = [item for item, _ in pairs], [impedances for _, impedances in pairs]
-    holdout_sets, holdout = sets.independent_sets(training, sets.holdout_sets())
+    holdout_sets, holdout = sets.independent_sets(training, sets.holdout_sets(), deduplicate=True)
     job.stage.mkdir(parents=True)
     _write_training(job, sets, training_sets, holdout_sets)
     return _Prepared(operators, axis, sets, training_sets, holdout_sets, training, holdout, configurations, search, expanded)
@@ -871,7 +871,7 @@ def _identity_before_loading() -> str | None:
 
 def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
               capabilities_path: Path) -> tuple[ValidationReport, float, tuple[HoldoutScore, ...], bool]:
-    """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 4 收據；回報告、耗時、逐組紀錄與准用判決。"""
+    """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 5 收據；回報告、耗時、逐組紀錄與准用判決。"""
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import validate_reduced
     from aosr.physics.fem_reduced_receipt import save_validation_receipt, scored_report_within_contract

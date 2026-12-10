@@ -467,9 +467,10 @@ class TrainingSets:
                 raise ValueError(f"「{material_set.label}」{surface_id(key)} 的阻抗不是有限數")
         return rows
 
-    def independent_sets(self, training: Sequence[FrequencyBoundaryImpedances], candidates: Sequence[MaterialSet]
+    def independent_sets(self, training: Sequence[FrequencyBoundaryImpedances], candidates: Sequence[MaterialSet],
+                         *, deduplicate: bool = False
                          ) -> tuple[list[MaterialSet], list[FrequencyBoundaryImpedances]]:
-        """以求解器面片序與逐頻阻抗身分剔除重疊，保留候選原順序；不沿用核對配置的容差。"""
+        """逐位排除訓練組；初始留出可另開 deduplicate 去重、保留首組，預設補訓練行為不變。"""
         from aosr.geometry.shoebox import Wall
         from aosr.physics.fem_reduced import group_digest, impedance_rows
 
@@ -483,9 +484,12 @@ class TrainingSets:
         impedances: list[FrequencyBoundaryImpedances] = []
         for item in candidates:
             configuration = self.impedances(item)
-            if digest(configuration) not in excluded:
+            identity = digest(configuration)
+            if identity not in excluded:
                 kept.append(item)
                 impedances.append(configuration)
+                if deduplicate:
+                    excluded.add(identity)
         return kept, impedances
 
     def require_every_family(self, training: Sequence[MaterialSet], holdout: Sequence[MaterialSet]) -> None:

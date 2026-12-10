@@ -410,3 +410,21 @@ def test_single_thickness_middle_is_not_an_independent_holdout(tmp_path: Path) -
 
 def test_extension_filter_keeps_all_holdouts_out_of_training(tmp_path: Path) -> None:
     _independence_probe("_extension_holdout_independence", tmp_path)
+
+
+def _distinct_holdout_independence() -> None:
+    from dataclasses import replace
+
+    sets = _sets()
+    first, other = sets.holdout_sets()[:2]
+    duplicate = replace(first, label="不同標籤但阻抗逐位相同")
+    candidates = [first, duplicate, other]
+    kept, impedances = sets.independent_sets([], candidates, deduplicate=True)
+    assert kept == [first, other] and len(impedances) == len(kept)
+    # 補訓練沿用預設：候選彼此相同仍保留，不改它的組數與順序。
+    extension_kept, extension_impedances = sets.independent_sets([], candidates)
+    assert extension_kept == candidates and len(extension_impedances) == len(candidates)
+
+
+def test_holdout_filter_keeps_only_the_first_identical_configuration(tmp_path: Path) -> None:
+    _independence_probe("_distinct_holdout_independence", tmp_path)

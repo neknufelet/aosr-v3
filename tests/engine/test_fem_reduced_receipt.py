@@ -743,3 +743,29 @@ def test_frozen_legacy_verdict_allows_training_only_holdouts(
     before = receipt_path(path).read_bytes(), manifest_path(path).read_bytes(), path.read_bytes()
     assert load_validated_reduced(path, rulers=scored_rulers).input_hash == model.input_hash
     assert before == (receipt_path(path).read_bytes(), manifest_path(path).read_bytes(), path.read_bytes())
+
+
+def test_v5_counts_distinct_independent_groups_and_rejects_inflation(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    import numpy as np
+
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    trained, _ = _independent_case(model, holdout_report)
+    digests = ("b" * 64, "b" * 64, "a" * 64)
+    report = dataclasses.replace(holdout_report,
+        full_pressure=np.repeat(holdout_report.full_pressure[:1], len(digests), axis=0),
+        reduced_pressure=np.repeat(holdout_report.reduced_pressure[:1], len(digests), axis=0),
+        full_solves=len(digests) * len(model.frequencies_hz), holdout_group_digests=digests)
+    path = tmp_path / "duplicate-holdouts.npz"
+    written = _save_v5(trained, report, path)
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["validation"]["holdout_sets"] == len(digests)
+    assert [row["group_sha256"] for row in document["score"]["holdouts"]] == list(digests)
+    assert [row["in_training"] for row in document["score"]["holdouts"]] == [False, False, True]
+    assert document["validation"]["independent_holdouts"] == 1
+    assert load_validated_reduced(path, rulers=scored_rulers).training_group_digests == trained.training_group_digests
+    document["validation"]["independent_holdouts"] = 2
+    written.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ReducedModelNotValidated, match="留出"):
+        load_validated_reduced(path, rulers=scored_rulers)

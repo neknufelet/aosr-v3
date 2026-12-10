@@ -293,8 +293,6 @@ def test_missing_or_string_version_is_refused(tmp_path: Path, version: object) -
 def test_v4_writer_records_evidence_and_roundtrips_the_verdict(tmp_path: Path, all_skipped: bool) -> None:
     categories = ("timbre_balance", "listening_area_stability", "channel_matching")
     skipped = HoldoutScore("略過", math.inf, categories, categories, categories, "材料或房間幾何那一路算不出")
-    finite = HoldoutScore("算得出", 0.0, (), (), None, None)
-    records = (skipped, skipped if all_skipped else finite)
     path = _frozen_v4_saved(tmp_path, all_skipped=all_skipped)
     document = json.loads(receipt_path(path).read_text(encoding="utf-8"))
     assert document["format_version"] == 4

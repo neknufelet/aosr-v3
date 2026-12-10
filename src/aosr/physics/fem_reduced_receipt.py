@@ -251,9 +251,14 @@ def _independent_computable(flags: Sequence[bool], records: Sequence[HoldoutScor
     return any(not trained and row.status == "算得出" for trained, row in zip(flags, records, strict=True))
 
 
+def _independent_group_count(digests: Sequence[str], flags: Sequence[bool]) -> int:
+    """獨立留出只數不同身分；逐列驗證與完整解組數仍保留原義。"""
+    return len({digest for digest, trained in zip(digests, flags, strict=True) if not trained})
+
+
 def _add_independence(document: dict[str, object], report: ValidationReport, flags: tuple[bool, ...]) -> None:
     """只有 v5 多記逐組身分、訓練旗標及獨立組數；總驗證組數與解次數維持原義。"""
-    _section(document, "validation")["independent_holdouts"] = flags.count(False)
+    _section(document, "validation")["independent_holdouts"] = _independent_group_count(report.holdout_group_digests, flags)
     rows = cast(list[dict[str, object]], _section(document, "score")["holdouts"])
     for row, digest, trained in zip(rows, report.holdout_group_digests, flags, strict=True):
         row.update(group_sha256=digest, in_training=trained)
@@ -493,6 +498,7 @@ def _check_v5_verdict(document: Mapping[str, object], model: ReducedModel, ruler
         raise ReducedModelNotValidated("v5 留出收據的替身沒有訓練組身分，拒用")
     rows = cast(list[dict[str, object]], _section(document, "score")["holdouts"])
     flags: list[bool] = []
+    digests: list[str] = []
     for row in rows:
         digest, recorded = row.get("group_sha256"), row.get("in_training")
         if not isinstance(digest, str) or not _is_sha(digest) or type(recorded) is not bool:
@@ -501,8 +507,9 @@ def _check_v5_verdict(document: Mapping[str, object], model: ReducedModel, ruler
         if recorded != trained:
             raise ReducedModelNotValidated("留出組的訓練旗標跟 manifest 重算結果不同，拒用")
         flags.append(trained)
+        digests.append(digest)
     independent = _section(document, "validation").get("independent_holdouts")
-    if not _is_int(independent) or independent != flags.count(False):
+    if not _is_int(independent) or independent != _independent_group_count(digests, flags):
         raise ReducedModelNotValidated("獨立留出組數跟 manifest 重算結果不同，拒用")
     if not _independent_computable(flags, _score_records(document)):
         raise ReducedModelNotValidated("沒有獨立而且算得出的留出組，拒用")
