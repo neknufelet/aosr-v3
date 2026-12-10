@@ -43,7 +43,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 - 登記簿 `blueprint/precision_contracts.toml` 新增 `amplitude_jax_vs_python`＝`2^-48`，單位 absolute，**暫定**。比的是 JAX 雙精度對現有 Python 雙精度實作。
 - 同一個基底餵進現有五支界線函式：反射乘積每分量絕對差（`reflection_tolerance`）、路徑壓力相對差（`pressure_tolerance`）、總壓力的平方相加開根（`total_pressure_tolerance`）、反射能量（`reflected_energy_tolerance`，地板取同一個基底）、直達能量相對差（`direct_energy_tolerance`，取同一個基底）。裁判與變異考卷在 `tests/engine/test_amplitude_jax.py`。
 - 雙精度只在冷子行程裡量：同程式的考卷跑在 JAX 預設精度（雙精度關），雙精度輸入會被悄悄降成單精度。
-- 單精度對雙精度只量、不登記。顯卡單精度另立一把尺，等接進第三階段計算時照 `docs/decisions/precision-contract-rulers-live-in-one-registry.md` 登記，這張紙不訂那個數字。
+- 單精度對雙精度只量、不登記。顯卡單精度另立一把尺，等接進第三階段計算時照 `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 登記，這張紙不訂那個數字。
 - 設計決定：相位因子 `exp(−i·2πf·τ)` 與 `1/dist` 只跟幾何有關，在中央處理器上用雙精度先算好（跟現有 `path_pressure` 同一種寫法），當成路徑表常數；單精度那條在進場時才轉成單精度，所以沒有「ωτ 先切成單精度」的相位誤差。這跟上一代的單精度做法不同。
 - dtype 跟著輸入走：阻抗是單精度複數就整段單精度，是雙精度就整段雙精度；這支程式不碰 JAX 的全域設定。
 
