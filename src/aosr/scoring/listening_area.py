@@ -289,12 +289,17 @@ def _require_common_broadband_axis(
     return next(iter(axes))
 
 
+def _feature_order(feature: Feature) -> tuple[str, float, float, str]:
+    """同頻特徵再按完整內容排序，完全相同的特徵交換後也沒有可觀察差異。"""
+    return (feature.kind, feature.center_frequency_hz, feature.depth_db, feature.model_dump_json())
+
+
 def _matched_pairs(
     left: Sequence[Feature], right: Sequence[Feature], tolerance_hz: float
 ) -> tuple[tuple[int, int], ...]:
     """同種類按頻率順序配對；先配最低的可行一對可保留最多配對。"""
-    left_order = sorted(range(len(left)), key=lambda i: (left[i].kind, left[i].center_frequency_hz))
-    right_order = sorted(range(len(right)), key=lambda i: (right[i].kind, right[i].center_frequency_hz))
+    left_order = sorted(range(len(left)), key=lambda i: _feature_order(left[i]))
+    right_order = sorted(range(len(right)), key=lambda i: _feature_order(right[i]))
     matches: list[tuple[int, int]] = []
     left_cursor = right_cursor = 0
     while left_cursor < len(left_order) and right_cursor < len(right_order):

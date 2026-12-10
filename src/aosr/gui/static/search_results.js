@@ -111,14 +111,18 @@ function renderList() {
 function lowChart(curves) {
   const box = byId("pr-lf");
   box.replaceChildren();
-  const points = curves.flatMap((curve) => curve.points);
-  if (!points.length) { box.textContent = "這一組沒有存頻響"; return; }
+  if (!curves.some((curve) => curve.points.length)) { box.textContent = "這一組沒有存頻響"; return; }
+  const points = curves.flatMap((curve) => curve.points).filter(([, db]) => Number.isFinite(db));
+  if (!points.length) { box.textContent = "這一組頻響量不到"; return; }
   const W = 640, H = 190, L = 40, R = 10, T = 10, B = 26;
   const lo = Math.log10(20), hi = Math.log10(200);
   const x = (f) => L + (Math.log10(f) - lo) / (hi - lo) * (W - L - R);
-  // 以主位 20～200 Hz 的平均當 0 dB（設計稿的 ±10）：看的是起伏，不是絕對聲壓。
+  // 主位可量時用主位平均當 0 dB；否則用可量點的平均，並標明主位量不到。
   const primary = curves.find((curve) => curve.primary) || curves[0];
-  const mean = primary.points.reduce((sum, [, db]) => sum + db, 0) / primary.points.length;
+  const primaryPoints = primary.points.filter(([, db]) => Number.isFinite(db));
+  const reference = primaryPoints.length ? primaryPoints : points;
+  const mean = reference.reduce((sum, [, db]) => sum + db, 0) / reference.length;
+  if (!primaryPoints.length) box.textContent = "主位量不到";
   const shifted = points.map(([, db]) => db - mean);
   const top = Math.max(10, Math.ceil(Math.max(...shifted) / 5) * 5), bottom = Math.min(-10, Math.floor(Math.min(...shifted) / 5) * 5);
   const y = (db) => T + (top - db) / (top - bottom) * (H - T - B);
@@ -129,10 +133,26 @@ function lowChart(curves) {
     chart.add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: grid});
     chart.add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, db > 0 ? `+${db}` : `${db}`);
   }
-  const path = (curve) => curve.points.map(([f, db]) => `${x(f).toFixed(1)},${y(db - mean).toFixed(1)}`).join(" ");
+  const draw = (curve, attrs) => {
+    let segment = [];
+    const finish = () => {
+      if (!segment.length) return;
+      chart.add("polyline", {points: segment.join(" "), fill: "none", ...attrs, "data-seat": curve.receiver});
+      if (segment.length === 1) {
+        const [cx, cy] = segment[0].split(",");
+        chart.add("circle", {cx, cy, r: 2, fill: attrs.stroke, "data-seat": curve.receiver});
+      }
+      segment = [];
+    };
+    for (const [f, db] of curve.points) {
+      if (Number.isFinite(db)) segment.push(`${x(f).toFixed(1)},${y(db - mean).toFixed(1)}`);
+      else finish();
+    }
+    finish();
+  };
   for (const curve of curves.filter((item) => !item.primary))
-    chart.add("polyline", {points: path(curve), fill: "none", stroke: faint, "stroke-width": 1, "stroke-opacity": 0.75, "data-seat": curve.receiver});
-  chart.add("polyline", {points: path(primary), fill: "none", stroke: ink, "stroke-width": 2, "data-seat": primary.receiver});
+    draw(curve, {stroke: faint, "stroke-width": 1, "stroke-opacity": 0.75});
+  draw(primary, {stroke: ink, "stroke-width": 2});
   box.append(chart);
 }
 

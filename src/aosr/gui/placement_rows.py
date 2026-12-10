@@ -21,6 +21,7 @@ from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _setting
 from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import reflection_words
+from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
@@ -141,8 +142,7 @@ def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
                     0.0 if point.level_db is None else 10 ** (point.level_db / 10))
     curves = []
     for receiver, levels in sorted(seats.items(), key=lambda item: (item[0] != primary, item[0])):
-        points = [[frequency, 10 * math.log10(mean)] for frequency, values in sorted(levels.items())
-                  if (mean := sum(values) / len(values)) > 0.0]
+        points = [[frequency, level_db(sum(values) / len(values))] for frequency, values in sorted(levels.items())]
         curves.append({"receiver": receiver, "primary": receiver == primary, "points": points})
     return curves
 

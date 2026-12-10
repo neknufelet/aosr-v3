@@ -399,3 +399,19 @@ def test_6_04_two_alternating_missing_points_are_a_gap() -> None:
     assert timbre.timbre_ripple_coverage_reason(
         axis[keep], settings.ripple_range_hz, settings
     ) is ReasonCode.TIMBRE_SCORING_RANGE_GAP
+
+
+@pytest.mark.parametrize("shape", ["middle-three", "head-two", "tail-two", "all-alternating"])
+def test_fix_6_04_missing_runs_use_the_normal_axis_spacing(shape: str) -> None:
+    axis = np.asarray(_report_axis(LowFrequencyAxis.SEARCH))
+    middle = int(np.argmin(abs(axis - 1000.0)))
+    removed = {"middle-three": (middle - 2, middle, middle + 2), "head-two": (1, 3),
+               "tail-two": (len(axis) - 4, len(axis) - 2),
+               "all-alternating": tuple(range(1, len(axis), 2))}[shape]
+    missing = np.delete(axis, removed)
+    assert timbre._has_gap(axis, 0.0) is False
+    assert timbre._has_gap(missing, 0.0) is True
+    if shape == "middle-three":
+        settings = _settings()
+        assert timbre.timbre_ripple_coverage_reason(
+            missing, settings.ripple_range_hz, settings) is ReasonCode.TIMBRE_SCORING_RANGE_GAP

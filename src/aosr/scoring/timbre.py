@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aosr.config.frequency_axis import octave_cells_in_range
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies, octave_cells_in_range
 from aosr.config.quality_targets import (
     QualityPurpose,
     SettingEntry,
@@ -604,17 +604,30 @@ def _unavailable(
     )
 
 
-# 起伏不平滑（寬度 0）時判洞的尺：相鄰兩點的距離超過它左右鄰近間距（取較大的一邊）的這個倍數，
-# 就是少了點。少一個軸點距離是鄰近間距的 2 倍，所以 1.5 倍剛好把「少一點」判成洞、又容得下
-# 軸自己由疏變密的地方（票 #432）。
+# 起伏不平滑（寬度 0）時的缺段尺：正式軸用宣告的正常間距，自訂軸保留既有局部判法。
+# 少一個軸點距離是正常間距的 2 倍，1.5 倍把「少一點」判成洞（票 #432）。
 _RAW_GAP_STEPS: Final[float] = 1.5
 
 
-def _raw_gap_run(steps: FloatArray) -> bool:
-    """相鄰兩大步互相遮蔽時，比外側鄰距；不跨到另一個密度區段找尺。"""
-    paired = np.minimum(steps[1:-2], steps[2:-1])
-    outside = np.maximum(steps[:-3], steps[3:])
-    return bool(np.any(paired > _RAW_GAP_STEPS * outside))
+def _declared_axis_gap(frequencies: FloatArray) -> bool | None:
+    """從實點辨認正式軸，用宣告軸的正常間距判洞，不借缺點後放大的間距。
+
+    先試較疏的正式軸，避免把合法的 24 點軸誤認成缺一半的 48 點軸。
+    實點全屬該軸即可辨認；自訂軸無法辨認時仍走原有局部判法。
+    """
+    for axis in LowFrequencyAxis:
+        declared = np.asarray(low_frequency_axis_frequencies(axis)[1], dtype=np.float64)
+        indices = np.searchsorted(declared, frequencies)
+        if np.any(indices >= len(declared)) or not np.array_equal(declared[indices], frequencies):
+            continue
+        advances = np.diff(indices)
+        octaves = np.log2(declared)
+        for index in np.flatnonzero(advances > 1):
+            steps = np.diff(octaves[indices[index]:indices[index + 1] + 1])
+            if np.sum(steps) > _RAW_GAP_STEPS * np.max(steps):
+                return True
+        return False
+    return None
 
 
 def _has_gap(frequencies: FloatArray, width_octave: float, *, check_runs: bool = True) -> bool:
@@ -623,9 +636,8 @@ def _has_gap(frequencies: FloatArray, width_octave: float, *, check_runs: bool =
     有平滑：相鄰兩點有一點的平滑視窗收不到另一點就是洞，平滑值只剩這一側（票 #401：原本的尺是
     整個視窗寬，寬一倍）。半窗（含捨入護欄）跟 :func:`_smooth_energy` 同一支
     :func:`_smoothing_half_width_octave` 算，比法也一樣是中心加減半窗再跟鄰點比——先相減再比半窗，
-    浮點上會差一個捨入，把平滑收得到的鄰點判成洞（審查席實測）。不平滑（寬度 0）：相鄰距離比它
-    左右鄰近間距的較大者還大 ``_RAW_GAP_STEPS`` 倍就是洞——原始曲線少交一點不准變成沒有那個峰，
-    而軸由疏變密不算洞。只看首末兩點會把「中間整段缺點」當成完整覆蓋（找碴席實測）。
+    浮點上會差一個捨入，把平滑收得到的鄰點判成洞（審查席實測）。不平滑（寬度 0）先辨認正式軸，
+    用宣告間距而不是缺點後的鄰距；無法辨認的自訂軸仍保留既有局部判法。尺一律是 ``_RAW_GAP_STEPS``。
     """
     octaves = np.log2(frequencies)
     steps = np.diff(octaves)
@@ -635,12 +647,14 @@ def _has_gap(frequencies: FloatArray, width_octave: float, *, check_runs: bool =
         half = _smoothing_half_width_octave(width_octave)
         left, right = octaves[:-1], octaves[1:]
         return bool(np.any((right > left + half) | (left < right - half)))
+    if check_runs and (declared_gap := _declared_axis_gap(frequencies)) is not None:
+        return declared_gap
     if len(steps) == 1:
         return False
     left = np.concatenate(([steps[1]], steps[:-1]))
     right = np.concatenate((steps[1:], [steps[-2]]))
     neighbours = np.maximum(left, right)
-    return bool(np.any(steps > _RAW_GAP_STEPS * neighbours)) or (check_runs and _raw_gap_run(steps))
+    return bool(np.any(steps > _RAW_GAP_STEPS * neighbours))
 
 
 def _dependency_range_has_gap(

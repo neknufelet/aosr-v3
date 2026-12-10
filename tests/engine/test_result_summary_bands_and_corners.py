@@ -148,3 +148,19 @@ def test_b_6_26_unassessed_category_does_not_hide_primary_peak(result: SchemeRes
     summary = build_summary(changed, view, registry)
     assert summary.issues_text != NOTHING_OVER
     assert "1000 Hz" in summary.issues_text and "凸" in summary.issues_text
+
+
+def test_fix_6_26_unassessed_without_any_peak_is_not_nothing_over(result: SchemeResult) -> None:
+    from aosr.reporting.compare import compare_results
+
+    targets = config_path("quality_targets.toml")
+    registry = load_quality_targets(targets)
+    evaluations = tuple(item for item in result.candidate.evaluations
+                        if item.category is not QualityCategory.TIMBRE_BALANCE)
+    changed = result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": evaluations})})
+    view = build_result_view(changed, quality_targets_path=targets).model_copy(update={"flutter_groups": ()})
+    changed, view = _bands(changed, view, {500.0: (0.45, "within_range"), 1000.0: (0.45, "within_range")})
+    assert compare_results((changed,), quality_targets=registry, run_date=changed.run_date).not_evaluated
+    summary = build_summary(changed, view, registry)
+    assert not summary.issues_text.startswith(NOTHING_OVER)
+    assert "還沒評估" in summary.issues_text

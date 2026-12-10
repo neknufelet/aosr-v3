@@ -217,3 +217,102 @@ def test_b_6_13_browser_draws_zone_threshold_lines(tmp_path: Path, same_threshol
             assert lines.count() == (1 if same_threshold else 4)
             assert len(set(lines.evaluate_all("nodes => nodes.map(node => node.getAttribute('y1'))"))) == lines.count()
             page.screenshot(path=str(tmp_path / "thresholds.png"))
+
+
+_FIX_PLOT_DOM = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.textContent = ""; }
+  setAttribute(key, value) { this.attrs[key] = String(value); }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; this.textContent = ""; }
+  addEventListener() {}
+}
+const boxes = Object.fromEntries(["pr-lf", "pr-refl", "pr-refl-sum"].map(id => [id, new Element("div")]));
+globalThis.document = {getElementById: id => boxes[id], createElementNS: (_, tag) => new Element(tag),
+  documentElement: new Element("html"), body: {dataset: {}}};
+globalThis.window = {addEventListener() {}};
+globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
+const source = fs.readFileSync(process.argv[1], "utf8"), end = source.lastIndexOf("})();");
+if (end < 0) throw new Error("找不到繪圖程式入口");
+vm.runInThisContext(source.slice(0, end) + "window.fixCharts = {lowChart, reflectionChart};\n})();");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+window.fixCharts[data.chart](data.input);
+process.stdout.write(JSON.stringify(boxes));
+"""
+
+
+def _fix_render(chart: str, data: object) -> Record:
+    import json
+    import subprocess
+    from aosr.gui.app import STATIC
+    from aosr.runtime import child_process_env
+    from tests.engine._cpu_pins import forward_cpu_pins
+
+    done = subprocess.run(["node", "-e", _FIX_PLOT_DOM, str(STATIC / "search_results.js")],
+        input=json.dumps({"chart": chart, "input": data}), env=forward_cpu_pins(child_process_env()),
+        capture_output=True, text=True, check=True)
+    parsed: object = json.loads(done.stdout)
+    assert isinstance(parsed, dict)
+    return cast(Record, parsed)
+
+
+def _fix_zero_document(result: SchemeResult, mode: str) -> Record:
+    primary = result.scheme.receiver_set.primary.receiver_id
+    pairs = []
+    for pair in result.pairs:
+        assert pair.report.points is not None
+        def energy(frequency: float) -> float:
+            if mode == "primary-zero":
+                return 0.0 if pair.receiver_id == primary else 1.0
+            return 0.0 if mode == "all-zero" or frequency == 100.0 else 1.0
+        points = tuple(pair.report.points[0].model_copy(update={"frequency_hz": f, "total_energy": energy(f)})
+                       for f in (100.0, 125.0))
+        pairs.append(pair.model_copy(update={"report": pair.report.model_copy(update={"points": points})}))
+    return result.model_dump(mode="python") | {"pairs": tuple(pairs)}
+
+
+@pytest.mark.parametrize("mode", ["all-zero", "primary-zero", "one-zero-point"])
+def test_fix_6_17_zero_points_are_present_but_unmeasurable(best_result: SchemeResult, mode: str) -> None:
+    from aosr.gui.placement_rows import _seat_curves
+
+    curves = _seat_curves(_fix_zero_document(best_result, mode))
+    primary = next(curve for curve in curves if curve["primary"])
+    points = cast(list[list[float | None]], primary["points"])
+    assert points[0] == [100.0, None]
+    assert points[1] == [125.0, 0.0 if mode == "one-zero-point" else None]
+
+
+def _fix_plot_nodes(node: Record) -> list[Record]:
+    children = cast(list[Record], node["children"])
+    return [node, *(part for child in children for part in _fix_plot_nodes(child))]
+
+
+@pytest.mark.parametrize("mode", ["all-zero", "primary-zero", "one-zero-point"])
+def test_fix_6_17_plot_does_not_invent_missing_data_or_nan(mode: str) -> None:
+    import json
+
+    primary = {"receiver": "main", "primary": True, "points": [[100.0, None], [125.0, None]]}
+    around = {"receiver": "front", "primary": False, "points": [[100.0, 0.0], [125.0, 1.0]]}
+    curves = [primary] if mode == "all-zero" else [primary, around]
+    if mode == "primary-zero":
+        primary["points"] = []
+    elif mode == "one-zero-point":
+        primary["points"] = [[100.0, None], [125.0, 0.0]]
+    tree = cast(Record, _fix_render("lowChart", curves)["pr-lf"])
+    serialized = json.dumps(tree)
+    assert "沒有存頻響" not in serialized
+    assert "NaN" not in serialized and "Infinity" not in serialized
+    if mode != "one-zero-point":
+        assert "量不到" in str(tree["textContent"])
+    nodes = [node for node in _fix_plot_nodes(tree) if node["tag"] == "polyline"]
+    primary_nodes = [node for node in nodes if cast(Record, node["attrs"]).get("data-seat") == "main"]
+    drawn = sum(len(str(cast(Record, node["attrs"])["points"]).split()) for node in primary_nodes)
+    assert drawn == (1 if mode == "one-zero-point" else 0)
+
+
+def test_fix_6_08_plot_summary_really_says_unmeasurable() -> None:
+    data = {"error": "", "paths": [], "flutter": [], "flutter_evaluated": False,
+            "flutter_unassessed_bands": 1, "window_ms": 20.0, "threshold_db": -10.0}
+    summary = cast(Record, _fix_render("reflectionChart", data)["pr-refl-sum"])
+    assert "顫動回音 量不到" in str(summary["textContent"])

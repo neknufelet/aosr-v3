@@ -41,7 +41,7 @@ from aosr.scoring.contract import (
     TimbrePayload,
     in_declared_order,
 )
-from aosr.scoring.listening_area import _matched_pairs
+from aosr.scoring.listening_area import _feature_order, _matched_pairs
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
 from aosr.scoring.placement import (
     Placement,
@@ -350,12 +350,14 @@ def _unmatched_features(
     return (
         *(
             ChannelFeatureDifference(present_in_role=left_role, feature=feature)
-            for index, feature in enumerate(left.features)
+            for index, feature in sorted(enumerate(left.features),
+                                         key=lambda item: (item[1].center_frequency_hz, _feature_order(item[1])))
             if index not in used_left
         ),
         *(
             ChannelFeatureDifference(present_in_role=right_role, feature=feature)
-            for index, feature in enumerate(right.features)
+            for index, feature in sorted(enumerate(right.features),
+                                         key=lambda item: (item[1].center_frequency_hz, _feature_order(item[1])))
             if index not in used_right
         ),
     )
