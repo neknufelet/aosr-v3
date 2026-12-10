@@ -1,7 +1,7 @@
 ---
 title: 引擎依可操作的房間流程逐步重建
 date_created: 2026-09-12
-date_modified: 2026-09-12
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "engine-not-imported-new-home-grows-block-by-block.md"
@@ -10,6 +10,10 @@ summary: "交付單位改為可操作功能，不再要求先補齊整個舊子�
 ---
 
 # 引擎依可操作的房間流程逐步重建
+
+> **現在的決定**：交付單位改為可操作功能，一功能一階段；第一階段只建凍結 v2 參考房間與獨立幾何核對，第二階段才建 v3 的輸入到結果流程；不搬舊引擎樹。
+> **拍板**：老闆 2026-09-12：「恩」（同意執行交接；階段邊界是助理具體化，不是老闆逐字指示）
+> **以這幾張為準**：沒有設定表，決定住在本紙
 
 ## 問題
 

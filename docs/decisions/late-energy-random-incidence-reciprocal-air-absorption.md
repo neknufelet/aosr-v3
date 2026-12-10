@@ -1,7 +1,7 @@
 ---
 title: 晚期混響用無規入射吸音率、形狀因子守互易、加空氣吸收；雙精度是中央處理器參考
 date_created: 2026-11-10
-date_modified: 2026-12-04
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "late-energy-random-incidence-reciprocal-cpu-double-reference.md"
@@ -10,6 +10,10 @@ summary: "晚期混響（ART）的牆面吸收率用 Paris 無規入射，形狀
 ---
 
 # 晚期混響用無規入射吸音率、形狀因子守互易、加空氣吸收；雙精度是中央處理器參考
+
+> **現在的決定**：晚期混響牆面吸收用 Paris 無規入射、形狀因子守面積加權互易，並加空氣吸收；numpy 雙精度是 CPU 參考。
+> **拍板**：老闆 2026-11-10：「空氣吸音可以加吧」
+> **以這幾張為準**：`blueprint/precision_contracts.toml`、`src/aosr/config/data/physics_constants.toml`
 
 ## 問題
 

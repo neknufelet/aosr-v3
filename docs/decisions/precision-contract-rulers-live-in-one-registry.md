@@ -1,7 +1,7 @@
 ---
 title: 精度契約的尺只住一份登記簿：改值帶新紙、變異考卷守公式與案例、「跑過且過」三環合守
 date_created: 2026-10-06
-date_modified: 2026-10-10
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "precision-contract-thresholds-live-in-one-registry.md, precision-contracts-third-tooth-by-collection-and-green.md"
@@ -10,6 +10,10 @@ summary: "精度契約的門檻只住 blueprint/precision_contracts.toml 一份�
 ---
 
 # 精度契約的尺只住一份登記簿：改值帶新紙、變異考卷守公式與案例、「跑過且過」三環合守
+
+> **現在的決定**：精度契約門檻只住 blueprint/precision_contracts.toml；改值帶新紙、產品程式禁契約常數、變異考卷與三環合守。
+> **拍板**：老闆 2026-09-15：「A 然然後可分享的網頁我需要」
+> **以這幾張為準**：`blueprint/precision_contracts.toml`、`governance/rules/precision-contracts-live-in-one-registry.toml`
 
 ## 問題
 

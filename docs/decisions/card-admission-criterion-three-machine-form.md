@@ -1,7 +1,7 @@
 ---
 title: 立卡判準三的機器形式：守卡本身的卡不參與，只在新候選進門時餵一次
 date_created: 2026-09-13
-date_modified: 2026-09-13
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "決策紙 card-admission-threshold 的判準三（新卡不與現有�
 ---
 
 # 立卡判準三的機器形式：守卡本身的卡不參與，只在新候選進門時餵一次
+
+> **現在的決定**：立卡判準三的機器形式採 A1：掃描面含 governance/rules 的守卡卡不參與，只對主線名單以外的新候選跑一次。
+> **拍板**：老闆 2026-09-13：「A1」
+> **以這幾張為準**：沒有設定表，決定住在本紙
 
 ## 問題
 
