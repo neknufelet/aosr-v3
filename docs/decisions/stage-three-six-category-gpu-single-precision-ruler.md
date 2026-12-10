@@ -57,8 +57,8 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 - 單精度基本運算、Mechel 1976 跳階、凍結答案溢位的量測細節與原始輸出位置原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 
 ## 代價
-
 - 顯卡單精度跟凍結答案比不到 10⁻¹²，要另立一把較寬的尺；那把尺要等接進計算時，用實際的參數範圍再量一次才訂得下。
+- Mechel 1976 在 C＝60 的跳階、#248 當初沒設矩陣乘法精度可能被 TF32 影響，這兩條代價原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 - 雲端 `verify` 沒有顯卡，顯卡路的考卷怎麼掛仍歸票 #249。
 - 最佳化會走到凍結題目沒涵蓋的參數；高損耗厚層多層連乘若在單精度下出現條件數問題，再考慮阻抗遞迴或散射矩陣，不先改。
 
@@ -66,6 +66,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 
 2026-10-11，老闆在對話裡回「選A」。同一則的原話：「感覺用miki? jca 好像不是很理想 太詳細了。 然後我們材料一定要在顯卡,目前ism/晚期混響都已經是,之前也有測過fem的方式有機會放到顯卡,全部丟一起跑」。
 
+更早的兩則原話與外部顧問同日覆核的註記原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 
 2026-11-09，#562 六類搜尋目標的單精度尺：助理問「顯卡單精度對中央處理器雙精度，J 差超過 0.001 就停」，老闆回「好」。
 
