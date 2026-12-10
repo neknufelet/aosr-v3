@@ -84,7 +84,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 
 2026-11-06 老闆核准：同一 θ、同一替身與搜尋設定，顯卡單精度鏈對中央處理器雙精度的
 `objective_total` 絕對差不得超過 0.001 dB。唯一數值來源是 `blueprint/precision_contracts.toml` 的
-`rom_search_gpu_single_vs_cpu_double`；登記單位為 absolute，truth 明記比較量的單位是 dB。
+`rom_search_gpu_single_vs_cpu_double`；登記單位為 absolute，truth 明記比較量的單位是 dB。機器對帳：`設定 blueprint/precision_contracts.toml contract[name=rom_search_gpu_single_vs_cpu_double].value = 0.001`。
 
 ### 工程依據
 
