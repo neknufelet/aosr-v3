@@ -36,7 +36,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
   - 這一條也套到鏡像法、晚期混響與有限元素在顯卡上的單精度路：同一個預設可能讓它們一樣失準（未驗，推測）。這是助理補定，老闆拍的是 TMM。
 - 材料與有限元素、鏡像法、晚期混響一起在顯卡上跑（老闆原話「全部丟一起跑」）。有限元素在顯卡上用單精度還是雙精度，照舊等票 #253 量完再拍；本紙不改表二那一格。
 - 現有雙精度的移植考卷（三份凍結答案）照舊在中央處理器上跑，守「跟原套件一致」。這一條與下一條是給老闆選的 A 原本就寫明的內容。
-- 顯卡單精度另立自己的驗收尺。尺的數字在接進計算時（票 #561）照 `docs/decisions/precision-contract-rulers-live-in-one-registry.md` 登記到 `blueprint/precision_contracts.toml`，帶一張紙與一支變異考卷。#561 搜尋的那一把見文末「#561 登記的搜尋單精度尺」。
+- 顯卡單精度另立自己的驗收尺。尺的數字在接進計算時（票 #561）照 `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 登記到 `blueprint/precision_contracts.toml`，帶一張紙與一支變異考卷。#561 搜尋的那一把見文末「#561 登記的搜尋單精度尺」。
 - 顯卡上 `JAX_PLATFORMS` 要寫成 `cuda,cpu`：TMM 在 jit 裡的輸入檢查靠 `jax.debug.callback`，它要有 CPU 裝置，只給 `cuda` 時整支呼叫會失敗（#774）。這一條是助理補定。
 
 ## 為什麼
