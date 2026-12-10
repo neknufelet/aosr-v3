@@ -285,7 +285,8 @@ class SearchStore:
     def open(cls, path: Path) -> SearchStore:
         """四份快照皆驗型別、版號、搜尋摘要與用途，拒絕混用或被改過的設定。"""
         project = Scheme.model_validate_json((path / PROJECT_FILE).read_bytes())
-        settings = _SettingsSnapshot.model_validate_json((path / SETTINGS_FILE).read_bytes()).settings
+        settings = _SettingsSnapshot.model_validate_json((path / SETTINGS_FILE).read_bytes(),
+                                                        context={"read_only_snapshot": True}).settings
         purpose = PurposeSettings.model_validate_json((path / PURPOSE_FILE).read_bytes())
         snapshot = _IdentitySnapshot.model_validate_json((path / IDENTITY_FILE).read_bytes())
         _check_purpose(project, settings, purpose)

@@ -46,6 +46,8 @@ from aosr.search.scoring import screening_outcome
 from aosr.search.store import SearchIdentity, SearchStore, candidate_name, check_search_axis, reject_stage_one
 from aosr.search.timings import RoundNumber, Seconds, WallClock
 
+IDENTITY_RESTART_NOTICE = "請新開搜尋、從頭重跑，舊資料仍可查閱"
+
 
 class ComputeFailed(Exception):
     """候選計算失敗；不自動重試或換解法。"""
@@ -259,7 +261,7 @@ def _check_identity(found: SearchIdentity, pinned: SearchIdentity, label: str) -
     different = [name for name in ("physics_identity", "program_fingerprint", "purpose_settings")
                  if getattr(found, name) != getattr(pinned, name)]
     if different:
-        raise IdentityChanged(f"{label} 跟搜尋快照不同：{'、'.join(different)}")
+        raise IdentityChanged(f"{label} 跟搜尋快照不同：{'、'.join(different)}；{IDENTITY_RESTART_NOTICE}")
 
 
 def _stop_message(convergence_run: int) -> str:
@@ -450,7 +452,7 @@ class _Runner:
     def boundary(self) -> bool:
         """每批要題前核身分與停止記號；probe（身分探針）也核評分設定。"""
         if self.probe() != self.store.identity:
-            self.save(state="interrupted", message="物理身分、整支程式指紋或評分設定跟搜尋快照不同")
+            self.save(state="interrupted", message=f"物理身分、整支程式指紋或評分設定跟搜尋快照不同；{IDENTITY_RESTART_NOTICE}")
             return False
         if self.store.stop_path.exists():
             self.save(state="user_stopped", message="使用者停止")

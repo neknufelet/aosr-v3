@@ -1,4 +1,4 @@
-"""計算指紋量套件位元組、能力表、Python 與正式依賴的執行期版本。
+"""計算指紋量套件位元組、能力表、精度契約、Python 與正式依賴的執行期版本。
 
 只扣 gui，是因為分層卡禁止計算層 import gui；那張卡只守 import 語句，
 執行時讀檔等跨層方式不在它的範圍（已知缺口）。
@@ -44,6 +44,8 @@ def calculation_fingerprint(*, capabilities_path: Path,
     for path in files:
         _feed(digest, path.relative_to(root).as_posix().encode("utf-8"), path.read_bytes())
     _feed(digest, b"capabilities", capabilities_path.read_bytes())
+    from aosr.config.precision_contracts import default_precision_contracts_path
+    _feed(digest, b"precision_contracts", default_precision_contracts_path().read_bytes())
     _feed(digest, b"python", ".".join(str(part) for part in sys.version_info[:3]).encode())
     requires = metadata.distribution(DIST_NAME).requires or ()
     parsed = (Requirement(requirement) for requirement in requires)
