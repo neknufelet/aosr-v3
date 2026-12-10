@@ -15,7 +15,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.reporting.evaluation import reevaluate
-from aosr.reporting.result import SchemeResult
+from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of
 from aosr.search.crossover_record import (
@@ -23,6 +23,7 @@ from aosr.search.crossover_record import (
     read_summary, trial_label, write_summary,
 )
 from aosr.search.outer_status import attachment_skip_reason
+from aosr.search import layout
 from aosr.search.refine import RefineLedger, RefineRow
 from aosr.search.refine_run import header_for
 from aosr.search.report import _same_settings
@@ -36,6 +37,10 @@ from aosr.search.store import SearchStore, refine_scheme_id, reject_stage_one
 
 class CrossoverUnverified(Exception):
     """決策紙列出的比較關卡未通過；重評程式本身的錯誤另記失敗。"""
+
+
+class _AnchorUnavailable(CrossoverUnverified):
+    """這個候選缺比較身分；換牆或原方案受阻時，沿帳本繼續找錨點。"""
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,10 @@ def _read_result(store: SearchStore, row: RefineRow) -> SchemeResult:
             raise CrossoverUnverified(f"{label}：身分不合（{name} 與搜尋快照不同）")
     if result.scheme.scheme_id != refine_scheme_id(store.search_id, row.trial_number):
         raise CrossoverUnverified(f"{label}：身分不合（方案代號與試算編號不同）")
+    expected = ResultOrigin(kind="search_baseline" if row.trial_number is None else "search_candidate",
+                            search_id=store.search_id, trial_number=row.trial_number)
+    if result.origin != expected:
+        raise CrossoverUnverified(f"{label}：結果出處與搜尋代號或試算編號不同")
     if not result.pairs or any(not pair.report.points for pair in result.pairs):
         raise CrossoverUnverified(f"{label}：結果讀不回：結果沒有逐點能量")
     return result
@@ -166,7 +175,7 @@ class VariantScores:
 
 def _add_variant(scores: VariantScores, result: SchemeResult, evaluator: Evaluator,
                  official_candidate: CandidateEvaluation, official_pinned: tuple[ComparisonIdentity, ...], *,
-                 baseline: bool = False) -> None:
+                 baseline: bool = False, pin_only: bool = False) -> None:
     if scores.stitching.record.reason_text or scores.reason:
         return
     changed = restitch(result, scores.stitching)
@@ -177,6 +186,8 @@ def _add_variant(scores: VariantScores, result: SchemeResult, evaluator: Evaluat
         scores.pinned = official_pinned if same else evaluator.pin(changed, candidate)
     if scores.pinned is None:
         raise CrossoverUnverified(f"此接法的{trial_label(result.origin.trial_number)}算不出比較身分")
+    if pin_only:
+        return
     outcome = evaluator.score(changed, candidate, scores.pinned)
     number = result.origin.trial_number
     if isinstance(outcome, Scored):
@@ -217,12 +228,14 @@ def _baseline(result: SchemeResult, row: RefineRow, evaluator: Evaluator,
     candidate = evaluator.evaluate(result)
     pinned = evaluator.pin(result, candidate)
     if pinned is None:
-        raise CrossoverUnverified(f"正式接法的{trial_label(row.trial_number)}算不出比較身分")
-    _self_check(result, row, evaluator, candidate, pinned)
+        raise _AnchorUnavailable(f"正式接法的{trial_label(row.trial_number)}算不出比較身分")
+    if row.outcome == "scored":
+        _self_check(result, row, evaluator, candidate, pinned)
     scores = tuple(VariantScores(s) for s in stitchings(f_s))
     for variant in scores:
         try:
-            _add_variant(variant, result, evaluator, candidate, pinned, baseline=True)
+            _add_variant(variant, result, evaluator, candidate, pinned, baseline=True,
+                         pin_only=row.outcome != "scored")
         except CrossoverUnverified as error:
             variant.reason = str(error)
     return pinned, scores
@@ -259,12 +272,13 @@ def _distances(variant: VariantRecord, official: int | None,
 
 
 def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path: Path, *,
-             baseline_blocked: bool = False) -> CrossoverSummary:
+             baseline_blocked: bool = False, capabilities_path: Path | None = None) -> CrossoverSummary:
     # 帳本身分先驗：共用入口在表頭不是這一場時交回空列，這一句若放在讀列之後就會被「少於兩列」蓋掉。
     # 帳本檔不在時照原本的流程走。
     if store.refine_ledger_path.exists() and RefineLedger.read(store.refine_ledger_path)[0] != header_for(store):
         raise CrossoverUnverified("細算帳身分與搜尋快照不同")
-    rows = tuple(row for row in read_refinement_rows(store) if row.outcome == "scored")
+    all_rows = read_refinement_rows(store)
+    rows = tuple(row for row in all_rows if row.outcome == "scored")
     if len(rows) < 2:
         raise CrossoverUnverified("有分數的細算列少於兩列，做不出比較")
     registry = load_quality_targets(quality_targets_path)
@@ -274,16 +288,31 @@ def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path
         raise CrossoverUnverified("評分設定與搜尋快照不同") from error
     if not same_settings:
         raise CrossoverUnverified("評分設定與搜尋快照不同")
-    baseline = next((row for row in rows if row.trial_number is None), None)
-    if baseline is None and not baseline_blocked:
+    baseline = next((row for row in all_rows if row.trial_number is None), None)
+    candidate_anchor = baseline_blocked or layout.turns_project(store.project, store.settings.layout)
+    if baseline is None and not candidate_anchor:
         raise CrossoverUnverified("有分數的細算表缺原方案，無法釘住比較身分")
-    anchor = rows[0] if baseline is None else baseline
-    evaluator = Evaluator(store, quality_targets_path, registry, load_capabilities(config_path("capabilities.toml")),
+    anchor = (next(row for row in all_rows if row.trial_number is not None)
+              if candidate_anchor or baseline is None else baseline)
+    capabilities = config_path("capabilities.toml") if capabilities_path is None else capabilities_path
+    evaluator = Evaluator(store, quality_targets_path, registry, load_capabilities(capabilities),
                           load_directivity_defaults(config_path("directivity_defaults.toml")))
-    result = _read_result(store, anchor)
-    f_s = result.pairs[0].report.top.f_s_hz
-    _check_f_s(result, f_s)
-    pinned, scores = _baseline(result, anchor, evaluator, f_s)
+    anchors = tuple(row for row in all_rows if row.trial_number is not None) if candidate_anchor else (anchor,)
+    missing: list[str] = []
+    for anchor in anchors:
+        result = _read_result(store, anchor)
+        f_s = result.pairs[0].report.top.f_s_hz
+        _check_f_s(result, f_s)
+        try:
+            pinned, scores = _baseline(result, anchor, evaluator, f_s)
+        except _AnchorUnavailable as error:
+            if not candidate_anchor:
+                raise
+            missing.append(str(error))
+            continue
+        break
+    else:
+        raise CrossoverUnverified("；".join(missing))
     placements: dict[int | None, Placement] = {anchor.trial_number: Placement.of(result)}
     del result
     for row in rows:
@@ -301,7 +330,8 @@ def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path
     return _finish(summary, scores, official, f_s, placements)
 
 
-def attach_crossover(store: SearchStore, *, status: SearchStatus, quality_targets_path: Path) -> CrossoverSummary:
+def attach_crossover(store: SearchStore, *, status: SearchStatus, quality_targets_path: Path,
+                     capabilities_path: Path | None = None) -> CrossoverSummary:
     """由 auto 在鎖裡呼叫；只有比較關卡記完成的未驗證，重評出錯交給命令列記失敗。"""
     reject_stage_one(store, "300 Hz 交接敏感度附件")
     summary = fresh_summary(store, status)
@@ -318,7 +348,8 @@ def attach_crossover(store: SearchStore, *, status: SearchStatus, quality_target
     else:
         try:
             summary = _compute(store, summary, quality_targets_path,
-                               baseline_blocked=status.baseline_outcome == BASELINE_BLOCKED)
+                               baseline_blocked=status.baseline_outcome == BASELINE_BLOCKED,
+                               capabilities_path=capabilities_path)
         except CrossoverUnverified as error:
             summary = summary.model_copy(update={"completed": True, "state": "done", "reason_text": str(error)})
     if status.baseline_outcome == BASELINE_BLOCKED:

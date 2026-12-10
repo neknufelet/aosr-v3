@@ -331,3 +331,38 @@ def test_version_fields_match_their_sources(tmp_path: Path) -> None:
     assert versions["python"] == sys.version
     assert versions["optuna"] == version("optuna")
     assert versions["numpy"] == version("numpy")
+
+
+def test_r6c_gpu_only_stage_does_not_require_cpu_fallback(tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.config import compute_devices
+    from aosr.config.paths import config_path
+    from aosr.search import cli
+    path = tmp_path / "devices.toml"
+    text = config_path("compute_devices.toml").read_text(encoding="utf-8")
+    text = text.replace('key = "placement_search_fem"\nname = "找擺位：低頻"\ndevice = "gpu"\ndowngrade_cpu_cores = 6',
+                        'key = "placement_search_fem"\nname = "找擺位：低頻"\ndevice = "gpu"')
+    path.write_text(text, encoding="utf-8")
+    load = compute_devices.load_compute_devices
+    monkeypatch.setattr(compute_devices, "load_compute_devices", lambda *args: load(path))
+    monkeypatch.setenv("AOSR_FEM_DEVICE", "gpu")
+    monkeypatch.setenv("AOSR_FEM_CPU_CORES", "1")
+    result = cli._fem("placement_search_fem")
+    assert result is not None and result.device == "gpu"
+
+
+def test_r6c_precision_change_changes_search_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.config.paths import config_path
+    from aosr.config.precision_contracts import default_precision_contracts_path
+    from aosr.search import cli
+    contracts = default_precision_contracts_path().resolve()
+    read = Path.read_bytes
+    changed = [False]
+    def bytes_for(path: Path) -> bytes:
+        raw = read(path)
+        return raw.replace(b'value = 9.094947017729282e-13\ndisplay = "2^-40"',
+                           b'value = 4.547473508864641e-13\ndisplay = "2^-41"') if changed[0] and path.resolve() == contracts else raw
+    monkeypatch.setattr(Path, "read_bytes", bytes_for)
+    first = cli._identity("dedicated_two_channel_listening_room", config_path("capabilities.toml"))
+    changed[0] = True
+    assert cli._identity("dedicated_two_channel_listening_room", config_path("capabilities.toml")) != first

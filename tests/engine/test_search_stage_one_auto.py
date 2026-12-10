@@ -279,3 +279,15 @@ def test_refine_marker_after_last_check_is_never_deleted(tmp_path: Path, monkeyp
     assert seen == [False, False]
     assert store.refine_stop_path.exists() and read(store).outer.conclusion == "user_stopped"
     assert not (store.path / "stage-one-check").exists()
+
+
+def test_r6c_auto_without_refine_concludes_honestly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.config.paths import config_path
+    from aosr.search.stage_one_outer import auto_stage_one_search
+    from tests.engine._search_run_cases import RUN_DATE
+    store = search.make_store(tmp_path)
+    store.status_path.write_text(SearchStatus(state="converged").model_dump_json(), encoding="utf-8")
+    result = auto_stage_one_search(store, compute=no_compute(), refine_compute=no_compute(),
+        probe=lambda: store.identity, registry_path=config_path("quality_targets.toml"),
+        run_date=RUN_DATE, engine_version=store.identity.program_fingerprint)
+    assert result.outer.conclusion == "refine_not_configured"

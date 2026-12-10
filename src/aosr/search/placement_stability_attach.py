@@ -150,6 +150,8 @@ def _pinned(store: SearchStore, status: SearchStatus, rows: tuple[RefineRow, ...
                       run_date, store.identity.program_fingerprint, status, WallClock())
     runner.check_baseline()
     for row in rows:
+        if runner.turned and row.trial_number is None:
+            continue
         candidate = runner.read_saved(row.trial_number)
         if candidate is None:
             raise ValueError("細算釘身分的結果讀不回")

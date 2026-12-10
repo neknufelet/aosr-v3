@@ -297,3 +297,29 @@ def test_search_has_no_direct_physics_imports(tmp_path: Path) -> None:
                 if any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden):
                     violations.append(f"{path.name}:{node.lineno}:{name}")
     assert not violations
+
+
+@pytest.mark.parametrize("visible", ["1", ""])
+def test_r6c_child_preserves_cuda_visibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                            visible: str, request: pytest.FixtureRequest) -> None:
+    from typing import BinaryIO
+    from tests.engine._search_worker_deadline import child_deadline
+    children: list[subprocess.Popen[bytes]] = []
+    # 復用既有 pytest 看門狗設定；只管這題，不改產品等待政策。
+    with child_deadline(children, timeout_s=float(request.config.getini("faulthandler_timeout"))):
+        worker, jobs = setup_worker(tmp_path, {}, (0,))
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+        monkeypatch.setenv("R6C_PRIVATE_ENV", "不可繼承")
+        captured: list[dict[str, str]] = []
+        spawn = subprocess.Popen
+        def capture(command: Sequence[str], *, stdout: int, stderr: BinaryIO, env: dict[str, str],
+                    start_new_session: bool, pass_fds: tuple[int, ...], cwd: Path) -> subprocess.Popen[bytes]:
+            captured.append(dict(env))
+            child = spawn(command, stdout=stdout, stderr=stderr, env=env, start_new_session=start_new_session,
+                          pass_fds=pass_fds, cwd=cwd)
+            children.append(child)
+            return child
+        monkeypatch.setattr(subprocess, "Popen", capture)
+        worker._slices(jobs, 1)
+        assert captured and all(env.get("CUDA_VISIBLE_DEVICES") == visible for env in captured), captured
+        assert all("R6C_PRIVATE_ENV" not in env for env in captured)

@@ -127,3 +127,11 @@ def test_settings_are_frozen_and_finite(tmp_path: Path) -> None:
                 "layout": settings.layout.model_dump() | {"speaker_height_m": value},
             })
     assert tmp_path.is_dir()
+
+
+def test_r6c_stage_one_rejects_unused_refine_and_feedback() -> None:
+    from aosr.search.settings import SearchSettings
+    document = settings_document() | {"stage": "stage_one_fem_only",
+        "refine": {"budget": 1, "convergence_run": 1}, "feedback": {"offset": .1}}
+    with pytest.raises(ValidationError, match="refine.*feedback"):
+        SearchSettings.model_validate(document)
