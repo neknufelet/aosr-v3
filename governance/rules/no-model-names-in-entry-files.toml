@@ -158,5 +158,4 @@ text = "CLAUDE.md"
 reason = "入口檔自己的檔名，不是一個路由選擇：那個名字是工具規定的（決策紙「規矩節生成，其餘手寫」訂了入口檔，AGENTS.md 是原稿、CLAUDE.md 是指向它的一行（2026-12-10 起），決策紙與規矩卡都得寫得出它叫什麼），改不掉也躲不掉。塗掉的只是這一段字面字串，同一行別處出現同一個名字照樣咬。"
 [by_design.files]
 "AGENTS.md" = 1
-"docs/decisions/card-admission-threshold.md" = 1
 "docs/decisions/docs-classes-decision-papers-and-entry-files.md" = 5

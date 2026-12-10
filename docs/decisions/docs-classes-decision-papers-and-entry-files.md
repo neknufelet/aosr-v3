@@ -6,7 +6,7 @@ status: accepted
 kind: governance
 supersedes: "docs-four-classes-archive-for-superseded.md, one-decision-one-paper-may-merge-many.md, entry-files-generated-rules-pointer-line-cap.md"
 superseded_by: ""
-summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ 四類（活的決策、封存的決策、設計、知識）平行不分層、限種類、限數量、算得出來的不存檔，被取代的決策紙必須搬去封存區；決策一題一檔、固定段落、同題只一份有效，一張新紙可以合併取代好幾張舊紙、份數上限 60 不調；CLAUDE.md 只生成規矩節、其餘手寫，AGENTS.md 只是指路牌，兩份各不超過 120 行。機器版是 decision-paper-structure、doc-frontmatter-and-dates、file-placement-allowlist、entry-files-rendered-from-registry 四張卡。"
+summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ 四類（活的決策、封存的決策、設計、知識）平行不分層、限種類、限數量、算得出來的不存檔，被取代的決策紙必須搬去封存區；決策一題一檔、固定段落、同題只一份有效，一張新紙可以合併取代好幾張舊紙、份數上限 60 不調；AGENTS.md 只生成規矩節、其餘手寫，CLAUDE.md 只是指路牌（一行匯入），兩份各不超過 120 行。機器版是 decision-paper-structure、doc-frontmatter-and-dates、file-placement-allowlist、entry-files-rendered-from-registry 四張卡。"
 ---
 
 # 文件怎麼放、決策紙怎麼寫、入口檔長什麼樣
