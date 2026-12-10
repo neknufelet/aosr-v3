@@ -54,6 +54,9 @@ def targets(scan_root: Path, files: list[Path]) -> list[Path]:
 
 
 def _scalar(raw: str) -> Scalar:
+    quoted = len(raw) >= 2 and raw[0] in "\"'" and raw.endswith(raw[0])
+    if "#" in raw and not quoted:
+        raise ValueError(f"值後面不准接註解：{raw!r}")
     try:
         data = tomllib.loads(f"value = {raw}")
     except tomllib.TOMLDecodeError as exc:
@@ -128,11 +131,13 @@ def _marker_parts(marker: str, prefix: str) -> tuple[str, str, str]:
     raise ValueError("記號必須寫成 TOML路徑 鍵 = 值")
 
 
-def _compare(scan_root: Path, marker: str, prefix: str) -> None:
+def _compare(scan_root: Path, marker: str, prefix: str, configs: set[str]) -> None:
     rel, key, raw = _marker_parts(marker, prefix)
     path = Path(rel)
     if path.is_absolute() or ".." in path.parts or path.suffix != ".toml":
         raise ValueError(f"路徑必須是 repo 內的相對 TOML 路徑：{rel}")
+    if path.as_posix() not in configs:
+        raise ValueError(f"{rel} 不在版控裡的設定表候選（卡上 config_glob）")
     source = scan_root / path
     if not source.resolve().is_relative_to(scan_root.resolve()):
         raise ValueError(f"路徑指到 repo 外：{rel}")
@@ -150,6 +155,10 @@ def _markers(text: str, prefix: str) -> list[tuple[int, str]]:
         match = FENCE.match(line)
         if match:
             token, tail = match.groups()
+            if not fence and token[0] == "`" and "`" in tail:
+                match = None
+        if match:
+            token, tail = match.groups()
             if not fence:
                 fence = token
             elif token[0] == fence[0] and len(token) >= len(fence) and not tail.strip():
@@ -159,7 +168,7 @@ def _markers(text: str, prefix: str) -> list[tuple[int, str]]:
             continue
         for code in INLINE_CODE.finditer(line):
             marker = code.group(1)
-            if marker == prefix or marker.startswith(prefix + " "):
+            if marker.startswith(prefix + " "):
                 found.append((number, marker))
     return found
 
@@ -169,6 +178,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     picked = targets(scan_root, files)
     docs = _picked(scan_root, picked, setting_text(settings, "docs_glob"))
     prefix = setting_text(settings, "marker_prefix")
+    configs = {p.relative_to(scan_root).as_posix() for p in _picked(scan_root, picked, setting_text(settings, "config_glob"))}
     count = 0
     bad: list[str] = []
     for path in docs:
@@ -180,7 +190,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
         for line, marker in _markers(text, prefix):
             count += 1
             try:
-                _compare(scan_root, marker, prefix)
+                _compare(scan_root, marker, prefix, configs)
             except (OSError, UnicodeError, ValueError) as exc:
                 bad.append(f"{rel}:{line} `{marker}`：{exc}")
     note(f"掃了 {len(docs)} 份文件、查了 {count} 個設定標記")
