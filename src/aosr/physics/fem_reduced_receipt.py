@@ -44,6 +44,7 @@ from typing import TypeGuard, cast
 
 import numpy as np
 
+from aosr.physics import fem_reduced_check
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import (
     HOLDOUT_STATUSES, PRESSURE_SCORE_CATEGORIES, HoldoutScore, HoldoutStatus, PointHex, ValidationReport,
@@ -123,9 +124,11 @@ def _number(value: float) -> dict[str, float | str | None]:
 
 def scored_report_within_contract(report: ValidationReport, scores: Sequence[float] | Sequence[HoldoutScore], *,
                                  band_db: float, score: float) -> bool:
-    """新建收據與建模共用的判法：逐頻不比舊尺，但每座位必須有限，與准用閘門一致。"""
+    """新建收據與建模共用的判法：逐頻不比舊尺，但每座位必須有限，與准用閘門一致。
+
+    帶與分數那一段呼叫當下才從模組取 ``scored_within_contract``：建模原本就直接叫那一支，考卷替換它時這裡照樣接得到。"""
     return (all(math.isfinite(value) for value in report.frequency_db_by_seat.values())
-            and scored_within_contract(report.band_db_by_seat, scores, band_db=band_db, score=score))
+            and fem_reduced_check.scored_within_contract(report.band_db_by_seat, scores, band_db=band_db, score=score))
 
 
 def _checked_report(report: ValidationReport, model: ReducedModel, seconds: float) -> None:
