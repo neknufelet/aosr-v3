@@ -16,8 +16,9 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import DTypeLike, NDArray
 
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.scoring import timbre
-from aosr.scoring.stage_one_low_frequency import _RAW_CURVE_WIDTH_OCTAVE
+from aosr.scoring.stage_one_low_frequency import _RAW_CURVE_WIDTH_OCTAVE, axis_reason_not_measurable
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.stage_one_low_frequency_contract import STAGE_ONE_SURROUNDING_DIRECTIONS
 from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, StageOneScoreSettings
@@ -62,8 +63,13 @@ def objective_constants(
     settings: StageOneScoreSettings,
     receiver_set: ReceiverSet,
     speaker_count: int,
+    *,
+    frequency_axis: LowFrequencyAxis | None = None,
 ) -> StageOneObjectiveConstants:
-    """雙精度準備常數，不求解聲壓；頻率有限、正值、嚴格遞增，範圍內至少兩點才可擬合直線。"""
+    """雙精度準備常數，不求解聲壓；照 CPU 宣告軸逐點核對計分範圍。
+
+    未給軸身分的舊呼叫保留相鄰間距缺段判法，允許自訂軸；明確宣告軸時才逐點核對。
+    """
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
     if (frequencies.ndim != 1 or not np.all(np.isfinite(frequencies)) or
             not np.all(frequencies > 0.0) or not np.all(np.diff(frequencies) > 0.0)):
@@ -71,9 +77,14 @@ def objective_constants(
     inside = (frequencies >= settings.scored_range_hz[0]) & (frequencies <= settings.scored_range_hz[1])
     if np.count_nonzero(inside) < 2:
         raise ValueError("計分範圍內至少要有兩個頻點")
-    with_bounds = np.asarray((settings.scored_range_hz[0], *frequencies[inside], settings.scored_range_hz[1]))
-    if timbre._has_gap(with_bounds, _RAW_CURVE_WIDTH_OCTAVE):
-        raise ValueError("計分頻率範圍有缺段（scoring_range_gap）")
+    if frequency_axis is None:
+        if timbre._has_gap(frequencies[inside], _RAW_CURVE_WIDTH_OCTAVE):
+            raise ValueError("計分頻率範圍有缺段（scoring_range_gap）")
+    else:
+        values = tuple(float(value) for value in frequencies)
+        reason = axis_reason_not_measurable(values, frequency_axis, settings.scored_range_hz)
+        if reason is not None:
+            raise ValueError(f"計分頻率軸不可估（{reason.value}）")
     if isinstance(speaker_count, bool) or not isinstance(speaker_count, int) or speaker_count < 1:
         raise ValueError("喇叭數必須是正整數")
     surrounding = [index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.SURROUNDING]
