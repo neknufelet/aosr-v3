@@ -263,8 +263,9 @@ def test_unlisted_paper_keeps_default_limit(tmp_path: Path) -> None:
     assert hits and all(other.as_posix() in hit for hit in hits)
 
 
-@pytest.mark.parametrize("text", ['{ "docs/decisions/paper.md" = 0 }', '{ "docs/decisions/paper.md" = "180" }', '[180]', '{ "docs/decisions/paper.md" = true }'])
-def test_bad_override_is_tool_broken(tmp_path: Path, text: str) -> None:
+@pytest.mark.parametrize("value", ["0", '"180"', None, "true"])
+def test_bad_override_is_tool_broken(tmp_path: Path, value: str | None) -> None:
+    text = "[180]" if value is None else f'{{ "{PAPER_PATH.as_posix()}" = {value} }}'
     _card(tmp_path, PAPER_CARD)
     _with_override(tmp_path, text)
     with pytest.raises(ToolBroken):
