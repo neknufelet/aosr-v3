@@ -100,9 +100,8 @@ scan_exempt_suffixes = [
 # ── repo 外的備份座標 ──
 [[by_design]]
 path = "~/aosr-v3-blueprint-2026-09-09/aosr-v3-full-history.bundle"
-reason = "刻意指向 repo 外、2026-10-14 已刪除的備份：清空重來前的完整 git 歷史 bundle，找不到副本（#822）。決策紙「從 v2 事故重長，歷史清空」（在 docs/decisions/ 底下）與已取代的舊紙要寫得出它原本在哪、已經不在。"
+reason = "刻意指向 repo 外、2026-10-14 已刪除的備份：清空重來前的完整 git 歷史 bundle，找不到副本（#822）。決策紙「從 v2 事故重長，歷史清空」（在 docs/decisions/ 底下）要寫得出它原本在哪、已經不在。"
 [by_design.cited_in]
-"docs/archive/fresh-git-history.md" = 1
 "docs/decisions/reset-from-v2-fresh-history-own-rulebook.md" = 1
 
 
@@ -195,8 +194,6 @@ reason = "收尾的樣本身分檔只准活在樣本樹；真 git 工作樹根�
 path = "docs/next.md"
 reason = "v2 事故現場的路徑（手寫的進度檔長成歷史帳本）。決策紙「狀態頁不進主線」與 status-page-computed-not-typed 那張卡都要引它當證據，v3 刻意沒有這個檔。跟扣掉 v2-audit/ 是同一個理由：那是證物不是引用。"
 [by_design.cited_in]
-"docs/archive/backlog-in-issues-status-page-computed.md" = 2
-"docs/archive/status-page-not-in-main.md" = 2
 "docs/decisions/issue-lifecycle-backlog-status-and-closing.md" = 2
 "governance/checks/status_page_computed_not_typed.py" = 3
 "governance/rules/status-page-computed-not-typed.toml" = 1
