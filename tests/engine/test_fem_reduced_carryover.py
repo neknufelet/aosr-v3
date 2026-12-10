@@ -29,6 +29,47 @@ from tests.engine.test_fem_reduced_receipt import RULERS, VALIDATION_SECONDS, _s
 OTHER_IDENTITY = "phys-v1:" + "1" * 64
 
 
+@pytest.mark.parametrize("damage", ("missing", "digest"))
+def test_carried_search_rechecks_the_stamp_on_resume(
+        model: ReducedModel, holdout_report: ValidationReport, operators: FullOperators, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+    """3a agy 新-03：搜尋沿用舊身分替身；開跑後指紋小檔消失或被換掉，接續必須拒用。
+
+    方案與搜尋設定用既有案例；隔離與本題無關的幾何／頻率涵蓋核對，准用閘門與指紋讀取走產品原碼。
+    """
+    from aosr.gradient import run
+    from aosr.config.paths import config_path
+    from tests.engine.test_material_gradient_cli import _schemes
+    from tests.engine.test_material_gradient_mount import _project
+
+    path, scheme_path = tmp_path / "rom.npz", tmp_path / "scheme.json"
+    stamp = _stamped(path, model, holdout_report, operators)
+    scheme_path.write_text(_schemes()["scheme.json"].model_dump_json(), encoding="utf-8")
+    points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
+    settings = run.project_settings(_project().model_copy(update={"settings_path": str(config_path("material_gradient.toml"))}))
+    project = _project().model_copy(update={
+        "scheme_path": str(scheme_path), "scheme_sha256": run.file_sha256(scheme_path), "surrogate_path": str(path),
+        "surrogate_manifest_sha256": run.manifest_sha256(path), "receipt_sha256": run.file_sha256(receipt_path(path)),
+        "source_points": points.sources, "receiver_points": points.receivers, "mesh_hash": model.mesh_hash,
+        "physics_identity": OTHER_IDENTITY, "surrogate_physics_identity": model.physics_identity,
+        "operators_digest": reduced.operators_digest(operators), "settings_fingerprint": settings.fingerprint,
+        "objective_settings_fingerprint": run.search_objective_settings(_project().purpose).fingerprint})
+    monkeypatch.setattr(run, "holdout_rulers", lambda purpose: RULERS)
+    monkeypatch.setattr(run, "scheme_points_hex", lambda scheme: points)
+    monkeypatch.setattr(run, "project_settings", lambda project: settings)
+    monkeypatch.setattr(run, "check_surrogate_matches_scheme", lambda *args: None)
+    monkeypatch.setattr(run, "check_surrogate_axis_covers_scoring", lambda *args: None)
+    assert run.check_inputs(project, allow_legacy_objective=True)[1].physics_identity == model.physics_identity
+    if damage == "missing":
+        stamp.unlink()
+    else:
+        document = json.loads(stamp.read_text(encoding="utf-8"))
+        document["operators_digest"] = "f" * 64
+        stamp.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ReducedModelNotValidated, match="指紋"):
+        run.check_inputs(project, allow_legacy_objective=True)
+
+
 def test_digest_canonical_sparse_and_identity(operators: FullOperators) -> None:
     """抓顯式零、索引寬度、映射順序或身分造成假差異；不能改動原矩陣。"""
     original = reduced.operators_digest(operators)

@@ -124,6 +124,63 @@ def test_report_from_other_model_cannot_write_receipt(
     assert not receipt_path(path).exists()
 
 
+def test_zero_reduced_pressure_writes_a_failed_receipt(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    """3c 9：完整解做齊、替身一個座位全為零；帶能量無限大是判不過，不能說沒驗完。"""
+    import numpy as np
+
+    from aosr.physics.fem_reduced_check import HoldoutScore
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    full, reduced = holdout_report.full_pressure.copy(), holdout_report.reduced_pressure.copy()
+    full[..., 0], reduced[..., 0] = 1.0, 0.0
+    assert np.all(full[..., 0] != 0) and np.all(reduced[..., 0] == 0)
+    report = dataclasses.replace(holdout_report, full_pressure=full, reduced_pressure=reduced,
+        frequency_db_by_seat={**holdout_report.frequency_db_by_seat, FIRST_SEAT: math.inf},
+        band_db_by_seat={**holdout_report.band_db_by_seat, FIRST_SEAT: math.inf})
+    records = [HoldoutScore("判不過", math.inf, (), ("low_frequency_response",), None, None)] * len(HOLDOUT)
+    path = tmp_path / "zero-pressure.npz"
+    save_reduced(model, path)
+    written = save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS, score_records=records)
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["status"] == "不通過" and document["within_contract"] is False
+    assert document["seats"][FIRST_SEAT]["band_db"] == {"decimal": None, "hex": "inf"}
+    with pytest.raises(ReducedModelNotValidated, match="不通過"):
+        load_validated_reduced(path, rulers=scored_rulers)
+
+
+def test_zero_pressure_build_publishes_not_validated_result(
+        model: ReducedModel, holdout_report: ValidationReport, operators: FullOperators, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 9：驗證判不過後，真的寫網頁讀的 result.json；無限大顯示為不可估，不讓結果模型拋例外。"""
+    import argparse
+    from types import SimpleNamespace
+
+    from aosr.gradient import run, surrogate_build as build
+    from aosr.gradient.surrogate_files import EXIT_NOT_USABLE, RESULT_FILE
+    from aosr.physics.fem_reduced_check import HoldoutScore
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    report = dataclasses.replace(holdout_report,
+        frequency_db_by_seat={**holdout_report.frequency_db_by_seat, FIRST_SEAT: math.inf},
+        band_db_by_seat={**holdout_report.band_db_by_seat, FIRST_SEAT: math.inf})
+    records = (HoldoutScore("判不過", math.inf, (), ("low_frequency_response",), None, None),) * len(HOLDOUT)
+    job = SimpleNamespace(stage=tmp_path, work=tmp_path, scheme=SimpleNamespace(purpose="music_stereo"),
+        progress=SimpleNamespace(phase=lambda *args, **kwargs: None), device="cpu", device_reason="考卷")
+    prepared = SimpleNamespace(operators=operators, axis=AXIS, holdout=HOLDOUT)
+    monkeypatch.setattr(build, "_identity_before_loading", lambda: None)
+    monkeypatch.setattr(build, "_open", lambda *args: job)
+    monkeypatch.setattr(build, "_prepare", lambda *args: prepared)
+    monkeypatch.setattr(build, "_built", lambda *args: (model, None))
+    monkeypatch.setattr(build, "_validate", lambda *args: (report, VALIDATION_SECONDS, records, False))
+    monkeypatch.setattr(run, "holdout_rulers", lambda purpose: scored_rulers)
+    assert build.build(argparse.Namespace(capabilities=tmp_path / "capabilities.toml")) == EXIT_NOT_USABLE
+    document = json.loads((tmp_path / RESULT_FILE).read_text(encoding="utf-8"))
+    assert document["verdict"] == "not_validated" and document["within_contract"] is False
+    assert document["frequency_db_by_seat"][FIRST_SEAT] is None
+    assert document["band_db_by_seat"][FIRST_SEAT] is None
+
+
 def _denser_air(model: ReducedModel) -> ReducedModel:
     return dataclasses.replace(model, density_kg_m3=model.density_kg_m3 * 13.0 / 12.0)
 
@@ -429,4 +486,71 @@ def test_receipt_refuses_seat_moved_since_the_build(
     report = validate_reduced(dataclasses.replace(model, source_points=None, receiver_points=None), elsewhere, HOLDOUT[:1])
     with pytest.raises(ValueError, match="建模時"):
         save_validation_receipt(path, report, rulers=RULERS, seconds=VALIDATION_SECONDS)
+    assert not receipt_path(path).exists()
+
+
+def _review_zero_point_report() -> tuple[ReducedModel, ValidationReport]:
+    """合成聲壓：只有軸端一點的替身為零；那點不在任何完整帶，完整帶兩側聲壓完全相同。"""
+    import numpy as np
+
+    from aosr.physics.fem_reduced_check import third_octave_bands
+    from tests.engine._material_gradient_zones_case import scheme
+    from tests.engine.test_endpoint_input_guards import _model
+
+    case = scheme()
+    model = _model(case)
+    model = dataclasses.replace(model, ledger=dataclasses.replace(model.ledger, seconds={"total": 1.0}))
+    shape = (1, len(model.frequencies_hz), len(model.source_names), len(model.receiver_names))
+    full = np.ones(shape, dtype=np.complex128)
+    reduced = full.copy()
+    reduced[0, 0, 0, 0] = 0.0
+    bands = third_octave_bands(model.frequencies_hz)
+    assert any(not band.partial for band in bands)
+    assert not any(0 in band.indices for band in bands if not band.partial)
+    with np.errstate(divide="ignore"):
+        frequency = np.max(np.abs(20.0 * np.log10(np.abs(reduced) / np.abs(full))), axis=(0, 1, 2))
+    report = ValidationReport(
+        {name: float(value) for name, value in zip(model.receiver_names, frequency, strict=True)},
+        dict.fromkeys(model.receiver_names, 0.0), {}, bands, len(model.frequencies_hz), full, reduced,
+        matrices_digest(model.matrices), computation_digest(model), points_hex(case.speakers),
+        points_hex({point.receiver_id: Point(*point.position_m) for point in case.receiver_set.points}))
+    return model, report
+
+
+@pytest.mark.parametrize("version", (3, 4))
+def test_frequency_infinity_cannot_write_a_passing_scored_receipt(tmp_path: Path, version: int) -> None:
+    """修補一輪第 1 條：帶能量與合成分數差均為零，逐頻無限大仍須寫不通過，與准用閘門一致。"""
+    from aosr.physics.fem_reduced_check import HoldoutScore
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    model, report = _review_zero_point_report()
+    path = tmp_path / "single-zero.npz"
+    save_reduced(model, path)
+    if version == 3:
+        written = save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS, score_errors=[0.0])
+    else:
+        written = save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS,
+            score_records=[HoldoutScore("算得出", 0.0, (), (), None, None)])
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["status"] == "不通過" and document["within_contract"] is False
+    assert document["seats"][model.receiver_names[0]]["frequency_db"] == {"decimal": None, "hex": "inf"}
+    with pytest.raises(ReducedModelNotValidated, match="不通過"):
+        load_validated_reduced(path, rulers=scored_rulers)
+
+
+@pytest.mark.parametrize("bad", (math.inf, -math.inf, 0.0), ids=("positive-inf", "negative-inf", "zero"))
+def test_broken_full_pressure_is_unfinished_validation(tmp_path: Path, bad: float) -> None:
+    """修補一輪第 2 條：完整解本身壞掉，不能以替身不準的名義發收據。"""
+    from aosr.physics.fem_reduced_check import HoldoutScore
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    model, report = _review_zero_point_report()
+    full, reduced = report.full_pressure.copy(), report.reduced_pressure.copy()
+    full[0, 0, 0, 0], reduced[0, 0, 0, 0] = bad, 1.0
+    report = dataclasses.replace(report, full_pressure=full, reduced_pressure=reduced)
+    path = tmp_path / "broken-full.npz"
+    save_reduced(model, path)
+    with pytest.raises(ValueError, match=UNFINISHED):
+        save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS,
+            score_records=[HoldoutScore("算得出", 0.0, (), (), None, None)])
     assert not receipt_path(path).exists()
