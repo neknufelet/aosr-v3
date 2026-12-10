@@ -14,8 +14,9 @@ from aosr.scoring.timbre_cost_jax import cost_arrays
 from tests.engine import _six_category_jax_cases as cases
 
 
-def test_r6b_25_matching_floor_invalidates_six_category_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r6b_25_matching_floor_flags_six_category_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     # 只替換三路接合的輸出，給一個周圍座位左聲道 +6 dB；量測、代價、六類合分都走真入口。
+    # 超線另立旗標、CPU 排名淘汰；代價與合分照算，起點超線的搜尋才開得了跑、有梯度往外走。
     with jax.enable_x64():
         scheme = cases.scheme_case("whole")
         constants = cases.constants(scheme)
@@ -27,8 +28,18 @@ def test_r6b_25_matching_floor_invalidates_six_category_candidate(monkeypatch: p
             return CheckedBands(energies, jnp.zeros_like(energies, dtype=jnp.bool_))
         monkeypatch.setattr(six, "stitched_energy_arrays", stitched)
         result = six.six_category_costs(constants, *cases.array_inputs(scheme, constants))
-        assert not bool(result.matching_valid), (result.matching_cost, result.product_total)
-        assert np.isnan(float(result.product_total))
+        assert bool(result.matching_floor_breached)
+        assert bool(result.matching_valid), (result.matching_cost, result.product_total)
+        assert np.isfinite(float(result.product_total)) and np.isfinite(float(result.objective_total))
+
+
+def test_r6b_25_scene_within_matching_floor_has_no_flag() -> None:
+    with jax.enable_x64():
+        scheme = cases.scheme_case("whole")
+        constants = cases.constants(scheme)
+        result = six.six_category_costs(constants, *cases.array_inputs(scheme, constants))
+        assert not bool(result.matching_floor_breached)
+        assert np.isfinite(float(result.product_total))
 
 
 def test_r6b_matching_switch_changes_objective_fingerprint(tmp_path: Path) -> None:
@@ -83,3 +94,42 @@ def test_r6b_enabled_time_measurement_survives_zero_weight() -> None:
         assert np.all(np.asarray(disabled.matching_components)[:, -1] == 0.0)
         assert np.all(np.asarray(measured.matching_components)[:, -1] > 0.0)
         assert float(measured.category_costs[2]) == 0.0
+
+
+def _floor_objective(edge: float) -> object:
+    """(θ−3)² 的合成目標：θ 超過 edge 就帶聲道匹配超線旗標；分數本身越靠近 3 越好。"""
+    from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
+    from tests.engine._six_search_helpers import six_aux
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, object]:
+        value = jnp.sum((theta - 3.0) ** 2)
+        low = GradientObjectiveArrays(value[None], value[None], value, value, value, value, value, value)
+        aux = six_aux(value, low)
+        flagged = aux.categories._replace(matching_floor_breached=jnp.any(theta > edge))
+        return value, aux._replace(categories=flagged)
+    return objective
+
+
+def _descend_floor(start: float, edge: float) -> object:
+    from aosr.config.material_gradient import DescentSettings
+    from aosr.gradient import material_gradient as search
+
+    settings = DescentSettings(max_steps=40, initial_step=0.25, backtrack_ratio=0.5, armijo_constant=1e-4,
+                               gradient_norm_stop=1e-9, min_step=1e-6, warm_start=False)
+    bounds = (np.asarray([-10.0]), np.asarray([10.0]))
+    return search.projected_descent(_floor_objective(edge), np.asarray([start]), bounds, settings, limits=())
+
+
+def test_r6b_25_descent_never_moves_into_matching_floor_breach() -> None:
+    # 沒超線的起點：分數最好的 θ=3 在超線那一側，終點不能是超線方案（改前會走到 3＝紅）。
+    with jax.enable_x64():
+        result = _descend_floor(0.0, 1.0)
+    assert 0.5 < float(result.theta[0]) <= 1.0  # 有往好的方向走，只是停在線內
+
+
+def test_r6b_25_breached_start_still_descends() -> None:
+    # 起點本來就超線：照舊只比分數，搜尋開得了跑、往好的方向走（不因超線卡死在起點）。
+    with jax.enable_x64():
+        result = _descend_floor(6.0, 1.0)
+    assert len(result.steps) > 1
+    assert abs(float(result.theta[0]) - 3.0) < abs(6.0 - 3.0)

@@ -54,6 +54,9 @@ class SixCategoryArrays(NamedTuple):
     reverberation_pair_count: jax.Array
     schroeder_frequency_hz: jax.Array
     capped_by_upper_limit: jax.Array
+    # #1468 六乙 6-25：聲道匹配最差值超硬底線（CPU 排名會淘汰）另立旗標；代價與合分照算，
+    # 不把整個方案變 NaN，否則起點超線的搜尋開跑即當、也沒有梯度可往外走。
+    matching_floor_breached: jax.Array | None = None
 
 
 def path_table(c: SixCategoryConstants, index: int) -> amplitude.PathTable:
@@ -198,9 +201,9 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
     objective = low_frequency(pressures)
     raw = jnp.stack((timbre.category_costs[0], timbre.category_costs[1], reflection, reverb, timbre.category_costs[2], product))
     valid = jnp.isfinite(raw).at[-1].set(pressure_valid & jnp.isfinite(product) & jnp.isfinite(objective))
-    valid = valid.at[4].set(valid[4] & ~jnp.any(timbre.matching_components[1] > 0.0))
     values, product_total, objective_total = category_totals(raw, valid, objective, jnp.asarray(c.category_weights, dtype=energy.dtype))
     return SixCategoryArrays(values[0], values[1], values[2], values[3], values[4], values[5],
         valid[0], valid[1], valid[2], valid[3], valid[4], valid[5], jnp.where(valid[-1], objective, jnp.nan),
         product_total, objective_total,
-        bands, pairs, fs.values, weights.capped_by_upper_limit)
+        bands, pairs, fs.values, weights.capped_by_upper_limit,
+        jnp.any(timbre.matching_components[1] > 0.0))
