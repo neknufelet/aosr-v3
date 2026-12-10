@@ -7,7 +7,7 @@
 - 收據對到那一份替身：manifest 整份摘要、``npz_sha256``、輸入雜湊、網格雜湊、物理身分從核過的 manifest 抄，
   模型內容摘要（``matrices_digest``）由載入的模型現算，不從呼叫端信；驗證報告帶的模型內容摘要必須等於它，
   別份替身的報告寫不成這份的收據。
-- 驗證要整份做完才寫得成收據：留出至少一組、完整解次數＝組數×頻點數、耗時大於零；正無限大的誤差照記、判不過。
+- 驗證要整份做完才寫得成收據：留出至少一組、完整解次數＝組數×頻點數、耗時大於零、完整解聲壓有限非零；正無限大的誤差照記、判不過。
 - 建模帳摘要（``full_solves`` 只算建模）與驗證另列（留出組數、``validation_full_solves``、``validation_seconds``）
   分兩格寫，不相加；建模預算 ``max_full_solves`` 不含驗證。
 - 每座位逐頻、完整覆蓋帶、部分覆蓋帶的 dB 差，hex 一份（權威，閘門重判用這份）、十進位一份給人看。
@@ -41,6 +41,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard, cast
+
+import numpy as np
 
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import (
@@ -119,6 +121,13 @@ def _number(value: float) -> dict[str, float | str | None]:
     return {"decimal": value if math.isfinite(value) else None, "hex": value.hex()}
 
 
+def scored_report_within_contract(report: ValidationReport, scores: Sequence[float] | Sequence[HoldoutScore], *,
+                                 band_db: float, score: float) -> bool:
+    """新建收據與建模共用的判法：逐頻不比舊尺，但每座位必須有限，與准用閘門一致。"""
+    return (all(math.isfinite(value) for value in report.frequency_db_by_seat.values())
+            and scored_within_contract(report.band_db_by_seat, scores, band_db=band_db, score=score))
+
+
 def _checked_report(report: ValidationReport, model: ReducedModel, seconds: float) -> None:
     """報告要對這份替身、而且整份做完；不然就不寫收據。"""
     if report.model_digest != matrices_digest(model.matrices):
@@ -140,6 +149,8 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
         raise ValueError(f"驗證報告的完整解次數不等於留出組數×頻點數，報告不是整份做完的：{_UNFINISHED}")
     if not math.isfinite(seconds) or seconds <= 0.0:
         raise ValueError(f"驗證耗時必須是大於零的有限數：{_UNFINISHED}")
+    if not np.all(np.isfinite(report.full_pressure)) or np.any(report.full_pressure == 0):
+        raise ValueError(f"完整解聲壓不是有限非零數：{_UNFINISHED}")
     values = (*report.frequency_db_by_seat.values(), *report.band_db_by_seat.values())
     if not all(math.isfinite(value) or value == math.inf for value in values):
         raise ValueError(f"驗證報告有座位的逐頻或帶數字不是有限數：{_UNFINISHED}")
@@ -173,7 +184,7 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
     scored = _checked_scores(report, rulers, tuple(row.error for row in records) if records is not None else score_errors)
     within = (within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
               if scored is None else
-              scored_within_contract(report.band_db_by_seat, records if records is not None else scored[0],
+              scored_report_within_contract(report, records if records is not None else scored[0],
                                      band_db=rulers.band.value, score=scored[1].value))
     ledger = model.ledger
     seats = {

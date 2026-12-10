@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from aosr import runtime
 from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
+from aosr.gradient.surrogate_validation_text import holdout_db_text
 
 if TYPE_CHECKING:
     from aosr.materials.library import LibraryEntry
@@ -871,8 +872,8 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
               capabilities_path: Path) -> tuple[ValidationReport, float, tuple[HoldoutScore, ...], bool]:
     """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 4 收據；回報告、耗時、逐組紀錄與准用判決。"""
     from aosr.gradient import run
-    from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
-    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+    from aosr.physics.fem_reduced_check import validate_reduced
+    from aosr.physics.fem_reduced_receipt import save_validation_receipt, scored_report_within_contract
 
     rulers = run.holdout_rulers(job.scheme.purpose)
     assert rulers.score is not None and rulers.score_basis is not None
@@ -882,7 +883,7 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
     scores = _holdout_scores(job, prepared, model, report, capabilities_path, rulers.score_basis.category_weights)
     seconds = time.perf_counter() - clock
     save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_records=scores)
-    within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
+    within = scored_report_within_contract(report, scores, band_db=rulers.band.value, score=rulers.score.value)
     return report, seconds, scores, within
 
 
@@ -947,8 +948,8 @@ def build(args: argparse.Namespace) -> int:
 
     if not within:
         verdict("not_validated", f"留出驗證沒過（{_failed_score_text(score_error, score_records)}，尺 {score_ruler:g}；帶能量最大差 "
-                f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
-                f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
+                f"{holdout_db_text(report.band_db_by_seat)}，尺 {rulers.band.value:g} dB；逐頻最大差 "
+                f"{holdout_db_text(report.frequency_db_by_seat)} 只報不判）：這份替身不能用，沒有放進格子。"
                 f"{_rebuild_hint(ledger.stop_reason, score_records)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
