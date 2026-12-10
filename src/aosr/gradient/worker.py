@@ -90,6 +90,7 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
         if project.device == "gpu" and jax.default_backend() != "gpu":
             raise RuntimeError("顯卡搜尋需要 GPU 裝置，不能退回 CPU")
         (run_search if mode == "start" else resume_search)(folder, should_stop=interruptible_stop)
+        _status(folder, "finished", started)
     except Unestimable as error:
         message = f"{error}；這是決定性的，接續會得到同一個結果；要換輸入或設定"
         _status(folder, "stopped", started, message, unestimable_reason=str(error))
@@ -108,7 +109,6 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
         sys.stderr.write(message + "\n")
         _status(folder, "failed", started, message)
         return EXIT_FAILED
-    _status(folder, "finished", started)
     return EXIT_DONE
 
 

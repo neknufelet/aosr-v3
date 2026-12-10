@@ -770,7 +770,7 @@ def run_search(folder: Path, *, should_stop: StopCheck | None) -> GradientResult
     """開始：帳本獨佔建檔（已有帳本就丟錯）、先寫標頭，再跑前段與迴圈、換樣板段；跑完寫 ``result.json``。"""
     project = read_project(folder)
     problem = load_problem(project)
-    ensure_start_precision(folder, project, problem)
+    ensure_start_precision(folder, project, problem, should_stop=should_stop)
     path = folder / LEDGER_FILE
     write_ledger(path, problem.header, ())
     _fresh(problem, path, should_stop)
@@ -801,7 +801,7 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
         rebuilt_id = problem.rebuilt_id
         if rebuilt_id != project.gradient_id:
             raise ValueError(f"搜尋身分不符：存檔記的是 {project.gradient_id}，按輸入與綁定表重算是 {rebuilt_id}，不接續")
-        ensure_start_precision(folder, project, problem)
+        ensure_start_precision(folder, project, problem, should_stop=should_stop)
 
     path, templates = folder / LEDGER_FILE, folder / TEMPLATES_FILE
     if templates.exists():

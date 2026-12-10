@@ -460,3 +460,70 @@ def test_settings_file_loads_and_guards(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         MaterialGradientSettings.model_validate({**settings.model_dump(), "family": [
             settings.family[0].model_dump(), {**settings.family[1].model_dump(), "presets": list(settings.family[0].presets)}]})
+
+
+@pytest.mark.parametrize('with_extra', (False, True))
+def test_infinite_trial_depths_project_to_a_finite_feasible_point(with_extra: bool) -> None:
+    values = np.array([np.inf, np.inf, 0.002] if with_extra else [np.inf, np.inf])
+    low = np.array([0.025, 0.0, 0.001] if with_extra else [0.025, 0.0])
+    high = np.array([0.10, 0.20, 0.003] if with_extra else [0.10, 0.20])
+    limit = search.DepthLimit(0, 1, 0.15, (2,) if with_extra else ())
+    projected = search.project_to_limits(values, low, high, (limit,))
+    assert np.isfinite(projected).all(), projected
+    assert np.all(projected >= low) and np.all(projected <= high)
+    assert search.limit_total(projected, limit) <= 0.15
+
+
+@pytest.mark.parametrize('gradient', ((-1e308, -1.0), (-1e308, -2e307)))
+def test_overflow_projection_cannot_reverse_descent(gradient: tuple[float, float]) -> None:
+    theta, raw = np.array([0.08, 0.07]), np.array(gradient)
+    with np.errstate(over='ignore', invalid='ignore'):
+        moved = theta - 10.0 * raw
+        point = search.project_to_limits(moved, np.array([0.025, 0.0]), np.array([0.10, 0.20]),
+                                         (search.DepthLimit(0, 1, 0.15),))
+    assert float(raw @ (point - theta)) < 0.0, point
+    if gradient == (-1e308, -1.0):
+        assert point.tobytes() == np.array([0.10, 0.04999999999999999]).tobytes()
+
+
+def _overflow_step_probe(gradient: tuple[float, float], extra: bool) -> None:
+    import jax
+    import jax.numpy as jnp
+    from tests.engine.test_material_gradient import _aux
+
+    raw = jnp.asarray([*gradient, 0.0] if extra else gradient)
+    seen: list[np.ndarray] = []
+
+    def evaluate(theta: jax.Array) -> tuple[tuple[jax.Array, search.ObjectiveAux], jax.Array]:
+        seen.append(np.asarray(theta))
+        value = jnp.asarray(0.0 if len(seen) == 1 else 1.0)
+        return (value, _aux(value)), raw
+
+    base = _settings().descent
+    settings = base.model_copy(update={'initial_step': 10.0, 'min_step': base.backtracked(10.0)})
+    low, high = np.array([0.025, 0.0]), np.array([0.10, 0.20])
+    theta = np.array([0.08, 0.07])
+    if extra:
+        low, high, theta = np.append(low, 0.001), np.append(high, 0.003), np.append(theta, 0.002)
+    limit = search.DepthLimit(0, 1, 0.15, (2,) if extra else ())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(search, 'compiled_evaluator', lambda objective: evaluate)
+        result = search._descend(lambda point: (jnp.asarray(0.0), _aux(jnp.asarray(0.0))), theta,
+                                 (low, high), settings, max_steps=1, stop_on_gradient=False, limits=(limit,))
+    assert all(float(np.asarray(raw) @ (point - seen[0])) < 0.0 for point in seen[1:]), seen
+    assert len(result.steps) == 1 and result.unestimable_trials == 0
+    assert result.stop_reason == search.STOP_STEP
+
+
+@pytest.mark.parametrize('extra', (False, True))
+@pytest.mark.parametrize('gradient', ((-1e308, -1.0), (-1e308, -2e307), (-2e307, -1e308)))
+def test_overflow_uphill_trial_is_backtracked_before_evaluation(tmp_path: Path, gradient: tuple[float, float], extra: bool) -> None:
+    import subprocess
+    import sys
+    from tests.engine.test_material_gradient_cli import _env
+
+    source = ('from tests.engine.test_material_gradient_max_depth import _overflow_step_probe; '
+              f'_overflow_step_probe({gradient!r}, {extra!r})')
+    done = subprocess.run([sys.executable, '-c', source], cwd=tmp_path, env=_env(tmp_path),
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr

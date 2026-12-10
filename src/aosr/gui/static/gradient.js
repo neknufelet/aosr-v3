@@ -662,7 +662,7 @@ async function refreshJobs() {
   for (const job of jobs) {
     body.append(el("tr", {"data-job": job.job_id, class: job.job_id === selectedJob ? "selected" : null},
       el("td", {text: when(job.created_at)}), el("td", {text: job.scheme_id}),
-      el("td", {text: job.state_text, class: ["failed", "surrogate_refused", "interrupted", "endpoint_failed"].includes(job.state) ? "notice" : null}),
+      el("td", {text: job.state_text, class: ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked"].includes(job.state) ? "notice" : null}),
       el("td", {}, el("button", {type: "button", text: "看這一跑", on: {click: () => selectJob(job.job_id)}}))));
   }
   const head = el("tr", {}, ...["開始", "方案", "狀態", ""].map((text) => el("th", {text})));
@@ -732,7 +732,7 @@ async function refreshJob() {
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
 }
 
-const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed"];
+const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"];
 const MEMORY_MARKS = ["RESOURCE_EXHAUSTED", "Out of memory", "out of memory", "MemoryError"];
 const MEMORY_SUMMARY = "記憶體不夠，沒算成。";
 const SEARCH_MEMORY_HINT = "可在「進階」把「每批頻點」填小再開跑。";
@@ -854,7 +854,7 @@ function showJob(job, detail, detailError) {
   }
   byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
-  byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted"].includes(job.state) ? "notice" : "";
+  byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked"].includes(job.state) ? "notice" : "";
   const lines = progressLines(job, detail);
   if (detailError) lines.push(`進度細節讀不到：${detailError}`);
   byId("job-progress").replaceChildren(...lines.map((text) => el("li", {text})));
@@ -862,6 +862,7 @@ function showJob(job, detail, detailError) {
   showJobDepths(job.plan, job.wall_names);
   const lastStep = job.steps[job.steps.length - 1];
   const failures = [...(detail ? detail.failures : [])];
+  if (job.state === "endpoint_blocked") failures.unshift(job.state_text);
   if (lastStep && lastStep.error) failures.unshift(`開服務那一層：${lastStep.error}`);
   const failed = FAILED_STATES.includes(job.state);
   if (failed && job.progress && job.progress.state === "failed" && job.progress.message) failures.unshift(job.progress.message);
