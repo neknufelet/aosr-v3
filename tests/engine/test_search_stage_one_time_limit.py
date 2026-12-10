@@ -694,3 +694,71 @@ def test_over_cap_candidate_that_ended_on_its_own_raises_even_before_its_stamp(
     with pytest.raises(ComputeFailed, match=expected):
         list(worker._reap(None, active, {id(item): 0.}, _StampedQueue(), tracker))
     assert active == []
+
+
+
+def test_r6e_gpu_wait_601_seconds_then_one_second_is_under_cap(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from queue import Queue
+    from threading import Lock
+    from aosr.runtime import FemCompute
+    from aosr.search.stage_one_time_limit import TimeLimitTracker
+    from aosr.search.worker import _Slice
+
+    worker, job = capped(tmp_path, monkeypatch, 600.0)
+    worker.processes.fem = FemCompute("gpu", 1)
+    script = tmp_path / "lock-child.py"
+    script.write_text("import os, sys\nfrom pathlib import Path\n"
+        "out = Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        "Path(os.environ['AOSR_FEM_LOCK_ACQUIRED_PATH']).write_text('601.0', encoding='utf-8')\n"
+        "root = Path(sys.argv[sys.argv.index('--capabilities') + 1])\n"
+        "(root / 'lock-child.pid').write_text(str(os.getpid()), encoding='utf-8')\n"
+        "out.write_text('{}', encoding='utf-8')\n", encoding="utf-8")
+    worker.processes.slice_runner = (sys.executable, str(script))
+    monkeypatch.setattr(worker.processes, "_slice_workers", lambda count: 1)
+    monkeypatch.setattr(slices, "checked_fem_compute", lambda *args, **kwargs: None)
+    now = [0.0]
+    spawn = worker.processes._spawn
+    def acquired(command: Sequence[str], stderr: Path) -> subprocess.Popen[bytes]:
+        process = spawn(command, stderr)
+        now[0] = 601.0
+        return process
+    tracker = TimeLimitTracker((job,), 600.0)
+    watch = slices._watch
+    def after_wait(item: _Slice, completed: Queue[_Slice], order: Lock) -> None:
+        assert tracker.over_cap_groups(601.0) == set()
+        assert tracker.slice_seconds(job, 601.0) == 0.0
+        watch(item, completed, order)
+    monkeypatch.setattr(worker.processes, "_spawn", acquired)
+    monkeypatch.setattr(slices, "_watch", after_wait)
+    monkeypatch.setattr(slices, "_clock", lambda: now[0] if current_thread() is main_thread() else 602.0)
+    parts = worker.processes._parts_or_abandoned((job,), 1, observe=tracker.observe)
+    assert parts[0] is not None
+    assert tracker.over_cap_groups(602.0) == set()
+    assert tracker.slice_seconds(job, 602.0) == pytest.approx(1.0)
+    assert_no_children(tmp_path)
+
+
+def test_r6e_gpu_child_reports_acquisition_after_blocking_lock(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+    from aosr.physics import fem_sweep
+
+    marker = tmp_path / "acquired"
+    monkeypatch.setenv("AOSR_FEM_LOCK_ACQUIRED_PATH", str(marker))
+    monkeypatch.setattr(fem_sweep._GpuFactory, "lock_path", tmp_path / "card.lock")
+    now = [0.0]
+    def flock(descriptor: int, operation: int) -> None:
+        if operation & fcntl.LOCK_NB:
+            raise BlockingIOError
+        assert not marker.exists()
+        now[0] = 601.0
+    monkeypatch.setattr(fcntl, "flock", flock)
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+    sweep = fem_sweep.GpuSweep(max_relative_residual=1.0)
+    try:
+        sweep._take_card()
+        assert marker.exists(), "子行程拿到鎖後沒有回報"
+        assert float(marker.read_text(encoding="utf-8")) == 601.0
+    finally:
+        sweep.close()

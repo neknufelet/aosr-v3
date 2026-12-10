@@ -274,3 +274,39 @@ def test_whole_wall_materials_reach_the_plan_lane(capabilities: CapabilityTable)
         assert pair.report.capability.status == "experimental"
     assert {item.state for item in result.candidate.evaluations
             if item.category is QualityCategory.REFLECTIONS_AND_ECHO} == {EvaluationState.MEASURED}
+
+
+
+@pytest.mark.parametrize("entry", ["table", "screen", "window"])
+def test_r6e_shell_fuse_explains_plan_remedy_and_requested_work(
+        monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+    from functools import partial
+    from aosr.physics import plan_report_paths as paths
+
+    plan = _plan(front_left=BACK_CUT, front_right=BACK_CUT, back_left=BACK_CUT, back_right=BACK_CUT)
+    room, source, receiver = Room(6.0, 4.3, 3.0), Point(1.15, 0.95, 1.2), Point(4.35, 2.05, 1.05)
+    for name in ("shell_path_table", "shell_order_lower_bound_m", "shell_window_paths"):
+        monkeypatch.setattr(paths, name, partial(getattr(paths, name), max_images=50))
+    with pytest.raises(ValueError) as caught:
+        if entry == "screen":
+            paths.plan_next_order_delay_s(plan=plan, room_m=room, source=source, receiver=receiver,
+                                          sound_speed_m_s=343.0, reflection_order_k=3)
+        else:
+            materials = dict.fromkeys(Wall.all(), ConstantImpedance(impedance_pa_s_m=4000.0))
+            model = SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL)
+            if entry == "window":
+                paths.plan_window_rows(plan=plan, room_m=room, source=source, receiver=receiver,
+                    sound_speed_m_s=343.0, reflection_order_k=3, density_kg_m3=1.2, materials_by_wall=materials,
+                    frequencies_hz=(1000.0,), scattering_coefficient=(0.1,), source_model=model, window_s=0.05)
+            else:
+                paths.plan_path_table(plan=plan, room_m=room, source=source, receiver=receiver,
+                    sound_speed_m_s=343.0, reflection_order_k=3, density_kg_m3=1.2, materials_by_wall=materials,
+                    frequencies_hz=(1000.0,), scattering_coefficient=(0.1,), source_model=model)
+    message = str(caught.value)
+    assert "面多" in message and "階數高" in message
+    assert "自訂上傳" in message and "Rhino" in message and "合併小面" in message
+    assert "切角房" in message and "方案" in message and "反射階數" in message
+    if entry == "screen":
+        assert "篩檢" in message and "K+1" in message and "4" in message
+    if entry == "window":
+        assert "反射時間窗" in message

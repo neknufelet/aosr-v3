@@ -28,7 +28,8 @@ POINT_SOURCE_STRENGTH = 4.0 * math.pi
 Impedance = float | complex
 SingleWallImpedances = Mapping[Wall, Impedance | None]
 WallImpedances = Mapping[Wall, float | None]
-FrequencyWallImpedances = Mapping[Wall, Impedance | None | Sequence[Impedance | None]]
+FrequencyWallImpedances = Mapping[
+    Wall, Impedance | None | Sequence[Impedance | None] | NDArray[np.float64] | NDArray[np.complex128]]
 FrequencyZoneImpedances = Mapping[Wall, Mapping[str, Impedance | Sequence[Impedance]]]
 
 
@@ -255,7 +256,9 @@ def checked_impedance_rows(
     rows: dict[Wall, tuple[Impedance | None, ...]] = {}
     for wall in Wall.all():
         value = wall_impedances[wall]
-        row = (tuple(value) if isinstance(value, Sequence) else (value,) * len(frequencies_hz))
+        if isinstance(value, np.ndarray) and value.ndim != 1:
+            raise ValueError(f"{wall.wall_name()} 的阻抗列必須是一維")
+        row = (tuple(value) if isinstance(value, (Sequence, np.ndarray)) else (value,) * len(frequencies_hz))
         if len(row) != len(frequencies_hz):
             raise ValueError(f"{wall.wall_name()} 在頻率 {frequencies_hz[0]} Hz 的阻抗列長度與軸不符")
         rigid = row[0] is None
