@@ -45,7 +45,8 @@ def measure(own: bool) -> dict[str, object]:
     designs = [SimpleNamespace(scattering=NEW if str(patch) == side else None) for patch in c.patch_ids]
     exported = Scheme.model_validate(scheme.model_dump(mode="json") | {"scene": scene_with_materials(
         scheme.scene, dict.fromkeys(Wall.all(), hard), scattering={side: NEW}).model_dump(mode="json")})
-    return {"searched": _rows(design_scattering(cast(list[SurfaceDesign], designs), c).scattering_by_patch),
+    return {"searched": _rows(design_scattering(cast(list[SurfaceDesign], designs), c,
+                                              scattering_by_wall=scheme.scene.scattering_by_wall).scattering_by_patch),
             "exported": _rows(constants(exported).scattering_by_patch),
             "slanted": len(c.patch_ids) + [str(name) for name in c.fixed_patch_ids].index("back_left")}
 

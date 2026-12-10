@@ -50,9 +50,11 @@ def model_for(scheme: Scheme) -> ReducedModel:
     return build_reduced_model(operators, axis, training, settings=SETTINGS)
 
 
-def factory(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants) -> chain.SixCategoryChainObjective:
+def factory(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, *,
+            scattering_by_wall: Mapping[str, float] | None) -> chain.SixCategoryChainObjective:
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    return chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges, frequencies=model.frequencies_hz)
+    return chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+        frequencies=model.frequencies_hz, scattering_by_wall=scattering_by_wall)
 
 
 def capture(objective: chain.SixCategoryChainObjective, theta: jax.Array) -> tuple[chain.SixCategoryChainAux, tuple[jax.Array, ...]]:
@@ -66,10 +68,11 @@ def capture(objective: chain.SixCategoryChainObjective, theta: jax.Array) -> tup
     return result, calls[0]
 
 
-def control(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array) -> dict[str, object]:
+def control(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array, *,
+            scattering_by_wall: Mapping[str, float] | None) -> dict[str, object]:
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     legacy = old.chain_objective(model, designs, c.objective(), air=air, ranges=ranges, frequencies=model.frequencies_hz)
-    objective = factory(model, designs, c)
+    objective = factory(model, designs, c, scattering_by_wall=scattering_by_wall)
     result: dict[str, object] = {}
     for mode, transform in (('eager', lambda x: x), ('jit', jax.jit)):
         aux = transform(objective)(theta)[1]
@@ -169,7 +172,8 @@ def single_measure(objective: chain.SixCategoryChainObjective, theta: jax.Array)
         gradient_dtype=str(gradient.dtype), finite=bool(jnp.all(jnp.isfinite(gradient)) & jnp.isfinite(r.objective_total)))
 
 
-def invalid_measure(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array) -> list[dict[str, object]]:
+def invalid_measure(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array, *,
+                    scattering_by_wall: Mapping[str, float] | None) -> list[dict[str, object]]:
     variants = [c._replace(response_insufficient_coverage=np.asarray(True)),
         c._replace(timbre_primary_pairs_weights=np.zeros_like(c.timbre_primary_pairs_weights)),
         c._replace(reflection_coverage=np.zeros_like(c.reflection_coverage)),
@@ -177,7 +181,7 @@ def invalid_measure(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...],
         c._replace(matching_weights=np.zeros_like(c.matching_weights))]
     records: list[dict[str, object]] = []
     for index, constants in enumerate(variants):
-        objective = factory(model, designs, constants)
+        objective = factory(model, designs, constants, scattering_by_wall=scattering_by_wall)
         r = objective(theta)[1]
         derivative = jax.jit(jax.grad(lambda x: jnp.nansum(jnp.stack(objective(x)[1].categories[:6]))))(theta)
         records.append(dict(product_nan=bool(jnp.isnan(r.product_total)), objective_nan=bool(jnp.isnan(r.objective_total)),
@@ -185,7 +189,8 @@ def invalid_measure(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...],
     return records
 
 
-def rejections(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants) -> dict[str, object]:
+def rejections(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, *,
+               scattering_by_wall: Mapping[str, float] | None) -> dict[str, object]:
     assembly = next(d.material for d in designs if d.material is not None)
     assert isinstance(assembly, Assembly)
     constant = ConstantImpedance(impedance_pa_s_m=2100.)
@@ -194,12 +199,13 @@ def rejections(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: S
     materials = (constant, assembly, MountedOnWall(layers=assembly.layers, wall=constant), measured)
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     calls: dict[str, Callable[[], object]] = {
-        'measured': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=measured), *designs[1:]), c),
-        'order': lambda: factory(model, designs, c._replace(patch_ids=c.patch_ids[::-1])),
-        'axis': lambda: factory(model, designs, c._replace(fem_frequencies_hz=c.fem_frequencies_hz[:-1])),
+        'measured': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=measured), *designs[1:]), c, scattering_by_wall=scattering_by_wall),
+        'order': lambda: factory(model, designs, c._replace(patch_ids=c.patch_ids[::-1]), scattering_by_wall=scattering_by_wall),
+        'axis': lambda: factory(model, designs, c._replace(fem_frequencies_hz=c.fem_frequencies_hz[:-1]), scattering_by_wall=scattering_by_wall),
         'objective': lambda: chain.six_category_chain_objective(model, designs, c.objective(),
-            c._replace(objective_proxy_weight=c.objective_proxy_weight+1), air=air, ranges=ranges, frequencies=model.frequencies_hz),
-        'rigid': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=None), *designs[1:]), c)}
+            c._replace(objective_proxy_weight=c.objective_proxy_weight+1), air=air, ranges=ranges,
+            frequencies=model.frequencies_hz, scattering_by_wall=scattering_by_wall),
+        'rigid': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=None), *designs[1:]), c, scattering_by_wall=scattering_by_wall)}
     result: dict[str, object] = dict(material_flags=scoring.constant_material_flags(materials).tolist())
     for name, call in calls.items():
         try:
@@ -233,7 +239,8 @@ def main(output: Path) -> None:
     problem = _problem(zone_model)
     zone_c = cases.constants(zone_scheme())
     zone_theta = jnp.asarray([.071, .063])
-    controls = {'existing_zoned': control(zone_model, problem.designs, zone_c, zone_theta)}
+    controls = {'existing_zoned': control(zone_model, problem.designs, zone_c, zone_theta,
+                                          scattering_by_wall=zone_scheme().scene.scattering_by_wall)}
     scheme = cases.scheme_case('zoned')
     zones = dict(scheme.scene.surface_zones_by_wall or {})
     assembly = cases.scheme_case('changed_wall').scene.surface_zones_by_wall
@@ -259,29 +266,29 @@ def main(output: Path) -> None:
         c = cases.constants(scheme)
         build_calls = calls
         theta = jnp.asarray([.071, .063])
-        rejected = rejections(model, candidate_designs(scheme, c, 'rigid'), c)
+        rejected = rejections(model, candidate_designs(scheme, c, 'rigid'), c, scattering_by_wall=scheme.scene.scattering_by_wall)
         template_axes = template_axes_measure(model, candidate_designs(scheme, c, 'rigid'), c)
         mounts: tuple[Mount, ...] = ('rigid', 'on_wall')
         for mount in mounts:
             designs = candidate_designs(scheme, c, mount)
-            objective = factory(model, designs, c)
+            objective = factory(model, designs, c, scattering_by_wall=scheme.scene.scattering_by_wall)
             row, end, inputs = material_measure(mount, model, objective, theta, scheme, designs, c)
             materials.append(row)
             end_to_end.append(end)
-            controls[mount] = control(model, designs, c, theta)
+            controls[mount] = control(model, designs, c, theta, scattering_by_wall=scheme.scene.scattering_by_wall)
             if mount == 'on_wall':
                 numpy_on_wall = numpy_measure(scheme, designs, theta, inputs, end)
         # 梯度用既有 zoned 的固定阻抗原牆（#1057 起阻抗提高一成，見 gradient_designs），與上面的保留 Assembly 案例共用同一份幾何。
         # 原牆較反射，交接停在硬上限；不把 stop_gradient 擋掉的權重變化混進差分。
         designs = gradient_designs(cases.scheme_case('zoned'), c)
-        objective = factory(model, designs, c)
+        objective = factory(model, designs, c, scattering_by_wall=scheme.scene.scattering_by_wall)
         gradient_theta = jnp.asarray(old.baseline_theta(designs))
         # 厚度用既有基準，空腔用舊鏈第一個設計的梯度探點，不另訂探點或精度尺。
         gradient_theta = gradient_theta.at[1].set(_probe_point(tuple(d for d in designs if d.material is not None))[1])
         _, inputs = capture(objective, gradient_theta)
         gradients = gradient_measure(objective, gradient_theta, c, inputs)
         single = single_measure(objective, gradient_theta)
-        invalid = invalid_measure(model, designs, c, gradient_theta)
+        invalid = invalid_measure(model, designs, c, gradient_theta, scattering_by_wall=scheme.scene.scattering_by_wall)
         after = calls
     output.write_text(json.dumps(dict(controls=controls, materials=materials, end_to_end=end_to_end, gradients=gradients,
         single=single, invalid=invalid, rejections=rejected, build_calls=build_calls, build_calls_after_candidates=after,

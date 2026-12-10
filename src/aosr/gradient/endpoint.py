@@ -63,6 +63,7 @@ from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
 from aosr.gradient.surface_design import layer_with_extras
+from aosr.gradient.six_category_chain import design_scattering_overrides
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, impedance_rows, walls_at
@@ -678,20 +679,19 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
 
 def exported_scene(scene: Scene, designs: Sequence[SurfaceDesign], theta: jax.Array | FloatVector,
                    settings: MaterialGradientSettings) -> Scene:
-    """終點匯出的場景：每片的材料（:func:`materials_from_surfaces`），換上帶散射係數的固定材料那幾片連散射一起換
-    （Astra 補審 #1103 r2-N2＝#1121 r2-N4：修前只換材料、散射留原牆的值，讀回的方案跟搜尋評的不是同一組）。"""
-    scattering = {design.surface_id: design.scattering for design in designs if design.scattering is not None}
+    """每片換上匯出的材料；散射照搜尋與終點共用的判法，新材料沒帶就拿掉，保留原牆的片照舊。"""
+    scattering = {designs[index].surface_id: item for index, item in design_scattering_overrides(designs).items()}
     return scene_with_materials(scene, materials_from_surfaces(designs, theta, settings), scattering=scattering)
 
 
 def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMaterial | None], *,
-                                         scattering: Mapping[str, MaterialScattering] | None = None) -> Scene:
+                                         scattering: Mapping[str, MaterialScattering | None] | None = None) -> Scene:
     """把六面材料寫進方案場景的牆面欄位：每面一區（``whole_wall``，#309 構造牆進方案的格式），舊的固定阻抗欄拿掉；
     「不貼」面寫回保留的原牆材料（六面全是固定阻抗時，方案格式自己折回舊欄）。
 
     方案格式沒有「剛性」的寫法（表面分區每面必須是一種材料，固定阻抗欄只收正數），所以真剛性面（None）拒收：
     替身與完整模型都把那一面當剛性算過，寫成任何別的材料，匯出的方案就不再是剛才驗過的那一組。其餘場景欄位不動。
-    ``scattering``（鍵是面片名，整面就是牆名）點名的那幾片連散射係數一起換，其餘片原本帶的照留。
+    ``scattering``（鍵是面片名，整面就是牆名）點名的片連散射一起換，None 拿掉舊值；沒點名的片照留。
     """
     replaced = dict(scattering or {})
     if any(isinstance(key, tuple) and key[1] for key in materials):
@@ -712,7 +712,10 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
                     raise ValueError(f"方案牆面要每個面片都有構造；缺或剛性：{name}")
                 row = {**zone.model_dump(), "material": material.model_dump()}
                 if name in replaced:
-                    row["scattering"] = replaced.pop(name).model_dump()
+                    item = replaced.pop(name)
+                    row.pop("scattering", None)
+                    if item is not None:
+                        row["scattering"] = item.model_dump()
                 rows.append(row)
             zones_by_wall[wall.wall_name()] = rows
         if tuple(given_by_name) != tuple(expected) or replaced:
@@ -728,7 +731,7 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
     absent = [wall.wall_name() for wall in Wall.all() if wall not in given]
     if absent:
         raise ValueError(f"方案牆面要六面都有構造；缺或剛性：{absent}（方案格式沒有剛性的寫法）")
-    # 整面一區原本帶的散射係數跟著留下（#1400），跟上面矩形那一路一樣：搜尋算分用的就是它。
+    # 沒點名的整面一區照留；換材料而沒帶散射的那面用 None 清掉，退回場景原有的牆值或產品預設。
     kept = {name: cells[0].scattering for name, cells in (scene.surface_zones_by_wall or {}).items()} | replaced
     if not set(replaced) <= {wall.wall_name() for wall in Wall.all()}:
         raise ValueError("匯出材料的面片清單與輸入方案不同")

@@ -29,6 +29,7 @@ from aosr.materials.construction_diff import (
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants, reduced_pressures, wall_impedances_from_templates
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays, GradientObjectiveConstants, gradient_objective_from_pressures
@@ -166,18 +167,39 @@ def patched_scattering(rows: NDArray[np.float64], report_hz: Sequence[float],
     return result
 
 
-def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants) -> SixCategoryConstants:
-    """換上帶散射係數的固定材料的那幾片，評分改用那份材料自己的散射（Astra 補審 #1103 r2-N2＝#1121 r2-N4：修前整場
-    共用方案原牆的散射，匯出也留舊值）；其餘片照常數原樣。面片序就是設計序（:func:`_check_inputs` 核過）。"""
-    overrides = {index: design.scattering for index, design in enumerate(designs) if design.scattering is not None}
-    # 沒給自己散射的斜牆照外框那一面整面一區繼承：那一面換上帶散射的材料，斜牆跟著換（匯出方案重新繼承的就是它；
-    # 逐塊審主線第三步 Astra 替-01：修前斜牆留舊值，搜尋與正式評分的斜牆散射不一樣）。
+def design_scattering_overrides(designs: Sequence[SurfaceDesign]) -> dict[int, MaterialScattering | None]:
+    """以面片序點名散射變更：新材料沒帶就清掉（None），保留原牆的片不列入。
+
+    正式建構入口以 preset_id 表示換家族或固定候選，保留原牆時是 None，不必讀材料內容。
+    已帶材料散射的仍沿用舊入口直接套用；候選身分是額外資訊，沒有時只套用明帶的材料散射。
+    搜尋、終點與匯出共用這一支判法；按面片序對齊，不要求舊入口額外提供面片身分欄位。
+    """
+    return {index: design.scattering for index, design in enumerate(designs)
+            if design.scattering is not None or getattr(design, 'preset_id', None) is not None}
+
+
+def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants, *,
+                      scattering_by_wall: Mapping[str, float] | None) -> SixCategoryConstants:
+    """只改共用判法點名的片：材料沒帶散射就退回整面牆，再退回產品預設，不能繼承舊材料的數字。"""
+    changed = design_scattering_overrides(designs)
+    walls = scattering_by_wall or {}
+    overrides = {}
+    for index, item in changed.items():
+        overrides[index] = item if item is not None else MaterialScattering(
+            value=walls.get(designs[index].surface_id.partition('@')[0], MATERIAL_SCATTERING_DEFAULT_S),
+            source='未指定材料散射：沿用整面牆或產品預設值')
+    # 沒給自己散射的斜牆跟著外框那面整面一區換；材料散射清掉時也跟著退回牆值或產品預設。
     overrides |= {len(designs) + slot: overrides[int(source)]
                   for slot, source in enumerate(np.asarray(c.fixed_scattering_source)) if int(source) in overrides}
     if not overrides:
         return c
-    report = np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)]
-    return c._replace(scattering_by_patch=patched_scattering(c.scattering_by_patch, tuple(report), overrides))
+    report = tuple(float(f) for f in np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)])
+    # 精確值沒變就不複製散射列或常數，單精度工廠也不會為同一份散射另建裝置陣列。
+    overrides = {index: item for index, item in overrides.items()
+                 if not np.array_equal(np.broadcast_to(c.scattering_by_patch[index], (len(report),)), item.on_axis(report))}
+    if not overrides:
+        return c
+    return c._replace(scattering_by_patch=patched_scattering(c.scattering_by_patch, report, overrides))
 
 
 def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objective: GradientObjectiveConstants,
@@ -200,7 +222,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
                                  *, air: PhysicsConstants, ranges: PorousModelRanges,
                                  frequencies: Sequence[float] | NDArray[np.float64], frequency_batch: int | None = None,
                                  single_precision: bool = False, device_constants: ReducedConstants | None = None,
-                                 score_arrays: ScoreArrays | None = None) -> SixCategoryChainObjective:
+                                 score_arrays: ScoreArrays | None = None,
+                                 scattering_by_wall: Mapping[str, float] | None) -> SixCategoryChainObjective:
     """回 θ → (六類搜尋目標, aux 分項)；可 jit／grad（編譯／微分），精度跟 θ 走。
 
     工廠必須在雙精度已開的行程裡呼叫，讓樣板在涵蓋四路頻率的聯集軸上驗合法性。
@@ -215,6 +238,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     single_precision=True 時 θ／四路材料阻抗／替身聲壓單精度；五個數值輸入升 complex128 才進六類。
     低頻分項也先升 complex128，沿用舊單精度包裝的評分界線；帳本恆等式仍用雙精度守。
     device_constants／score_arrays 讓所有候選共用裝置常數；六類評分常數不降精度。
+    scattering_by_wall 傳場景原有的牆面散射；新材料沒帶散射就退回它，牆也沒填才用產品預設。
     aux 的舊低頻小向量常數仍沿用原閉包，保留既有常量折疊的運算順序以守逐位控制；
     單精度六類低頻格與 J 共用這份低頻目標，不再建立另一份低頻目標圖。
     六類評分的大幾何、路徑、平滑矩陣與各浮點向量則由包裝明確動態傳入。
@@ -224,7 +248,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
-    c = design_scattering(frozen_designs, six_category_constants)
+    c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall)
     if score_arrays is not None and c is not six_category_constants:
         # 單精度包裝在呼叫時用共用的雙精度陣列重綁每一個數值欄：散射換過的這一份要換成自己的那一格，不然又被共用的
         # 原牆散射蓋回去（審查：顯卡那條搜尋照舊用原區散射、匯出卻寫材料的）。其餘欄照共用。
