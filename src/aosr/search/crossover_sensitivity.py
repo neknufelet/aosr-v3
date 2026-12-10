@@ -298,19 +298,21 @@ def _compute(store: SearchStore, summary: CrossoverSummary, quality_targets_path
     evaluator = Evaluator(store, quality_targets_path, registry, load_capabilities(capabilities),
                           load_directivity_defaults(config_path("directivity_defaults.toml")))
     anchors = tuple(row for row in all_rows if row.trial_number is not None) if candidate_anchor else (anchor,)
+    missing: list[str] = []
     for anchor in anchors:
         result = _read_result(store, anchor)
         f_s = result.pairs[0].report.top.f_s_hz
         _check_f_s(result, f_s)
         try:
             pinned, scores = _baseline(result, anchor, evaluator, f_s)
-        except _AnchorUnavailable:
+        except _AnchorUnavailable as error:
             if not candidate_anchor:
                 raise
+            missing.append(str(error))
             continue
         break
     else:
-        raise CrossoverUnverified("細算候選都算不出比較身分")
+        raise CrossoverUnverified("；".join(missing))
     placements: dict[int | None, Placement] = {anchor.trial_number: Placement.of(result)}
     del result
     for row in rows:

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 import optuna
 
 from aosr.config.capabilities import load_capabilities
+from aosr.config import compute_devices
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path
@@ -197,7 +198,10 @@ def _fem(stage: FemStage) -> runtime.FemCompute | None:
     compute = runtime.fem_compute()
     if not compute.explicit:
         return None
-    return compute if compute.device == "gpu" else runtime.FemCompute("cpu", fem_cores(stage))
+    if compute.device == "gpu":
+        cores = compute_devices.load_compute_devices().spec(stage).downgrade_cpu_cores
+        return runtime.FemCompute("gpu", compute.cpu_cores if cores is None else cores)
+    return runtime.FemCompute("cpu", fem_cores(stage))
 
 
 def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: int | None = None,
@@ -258,6 +262,7 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
                 (store.refine_stop_path if args.refine else store.stop_path).touch()
                 _stop_notice(store)
                 return 0
+            store.settings.require_execution()
             lock_fd = held.enter_context(_search_lock(store))
         except _SearchBusy as error:
             _stderr(f"{error}\n")

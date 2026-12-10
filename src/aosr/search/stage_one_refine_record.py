@@ -77,7 +77,7 @@ def save_stage_one_refine(store: SearchStore, status: StageOneRefineStatus) -> S
 
 def read_stage_one_refined_result(store: SearchStore, number: int) -> StageOneResult:
     """細算自己的讀回入口：出處、驗證代號、軸、方案及搜尋快照都要相符。"""
-    job = _job(store, number)
+    job = _job(store, number, readback=True)
     result = load_stage_one_result(job.result_path)
     check_stage_one_result(result, job, store.search_id, store.identity)
     if result.low_frequency_axis != LowFrequencyAxis.VERIFICATION or result.scheme != job.scheme:

@@ -4,7 +4,7 @@ import hashlib
 import json
 from typing import Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_serializer, model_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, ValidationInfo, field_serializer, model_serializer, model_validator
 
 from aosr.search.layout_settings import LayoutSettings
 from aosr.search.sampler import SamplerSettings
@@ -78,19 +78,25 @@ class SearchSettings(BaseModel):
         description="每個候選的搜尋成本上限（秒）；沒寫照 600 秒（老闆 2026-10-22 的 10 分鐘），不套細算與入選後檢查")
 
     @model_validator(mode="after")
-    def _nonblank_purpose(self) -> Self:
+    def _nonblank_purpose(self, info: ValidationInfo) -> Self:
         if not self.purpose.strip():
             raise ValueError("purpose must not be blank")
         if self.stage_one_refine is not None and self.stage is None:
             raise ValueError("stage_one_refine 必須設定 stage（第一階段）")
-        unused = [name for name in ("refine", "feedback") if getattr(self, name) is not None]
-        if self.stage is not None and unused:
-            raise ValueError(f"第一階段不使用 {'、'.join(unused)}，請移除這些設定")
+        # 舊快照仍驗欄位型別與摘要；只有這項執行限制留到新建／接續時核對。
+        if not (isinstance(info.context, dict) and info.context.get("read_only_snapshot")):
+            self.require_execution()
         if self.layout.room_range is not None and self.stage != "stage_one_fem_only":
             raise ValueError("房間範圍只准第一階段（stage_one_fem_only）")
         if self.stage is None and self.stage_one_candidate_cap_s is not None:
             raise ValueError("單題搜尋成本上限只准第一階段（stage_one_fem_only）")
         return self
+
+    def require_execution(self) -> None:
+        """舊設定可以查閱；不會生效的第一階段欄位不准帶進新的計算。"""
+        unused = [name for name in ("refine", "feedback") if getattr(self, name) is not None]
+        if self.stage is not None and unused:
+            raise ValueError(f"第一階段不使用 {'、'.join(unused)}；舊資料仍可查閱，請新開搜尋、從頭重跑，並移除這些設定")
 
     @property
     def stage_one_search_cap_s(self) -> float:
