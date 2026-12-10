@@ -592,3 +592,169 @@ def test_start_uses_new_identity_when_template_settings_or_scoring_code_changes(
     expected = "換樣板設定" if changed == "template_settings" else "評分程式"
     with pytest.raises(ValueError, match=expected + ".*從頭重跑"):
         run.check_inputs(old)
+
+
+
+
+_PHYSICS_REACHABILITY = '''
+import contextlib, io, json, sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.paths import config_path
+from aosr.gradient import cli, run, surrogate_build as sb
+from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.zone_design import DesignSettings, ZoneDesign, WHOLE_WALL_KEY, write_design
+from aosr.materials import library, search_library as sl
+from aosr.reporting.scheme import load_scheme
+from tests.engine.test_material_gradient_library import _jobs
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
+root, route, used = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'used'
+sc = load_scheme(root / 'scheme.json')
+entries = library.load_user_library(root / 'materials.json')
+base = run.load_material_gradient_settings(config_path('material_gradient.toml'))
+mats = sl.with_user_materials(base, run.presets_table(), entries)
+walls = ('floor', 'ceiling', 'x0', 'xL', 'y0', 'yL')
+allowed = {w: ('glass_wool_48k', 'none') for w in walls}
+if used: allowed['x0'] = ('glass_wool_48k', entries[0].id, 'none')
+listed = [p for w, ids in allowed.items() for p in ('--allowed', w + '=' + ','.join(ids))]
+caps = load_capabilities(config_path('capabilities.toml'))
+direc = load_directivity_defaults(config_path('directivity_defaults.toml'))
+err, warnings, refused = io.StringIO(), [], None
+class ReachedExport(Exception): pass
+def exported(*args, **kwargs): raise ReachedExport()
+try:
+    with contextlib.redirect_stderr(err):
+        if route == 'cli':
+            designs, expanded = cli.start_designs(sc, mats.settings, mats.presets,
+                ('glass_wool_48k_50mm_gap50',) * 6, mount='rigid', fixed={}, caps={}, allowed=allowed,
+                capabilities=caps, directivity=direc)
+            cli._check_start_materials(mats, SimpleNamespace(frequencies_hz=(31.5, 63.0, 125.0)), sc,
+                root / 'rom.npz', expanded, designs, {}, caps, direc)
+        elif route == 'build':
+            args = sb._parser().parse_args(['--scheme', str(root / 'scheme.json'), '--work', str(root / 'work'),
+                '--slot', str(root / 'slot'), '--materials', str(root / 'materials.json'), '--device', 'cpu',
+                '--capabilities', str(config_path('capabilities.toml')), *listed])
+            job = sb._open(args)
+            with patch('aosr.reporting.fem_reduced_scheme.export_operators', exported):
+                try: sb._prepare(job, config_path('capabilities.toml'))
+                except ReachedExport: pass
+        else:
+            data = root / 'data'
+            (data / 'schemes').mkdir(parents=True)
+            (data / 'schemes' / 'room.json').write_text(sc.model_dump_json(), encoding='utf-8')
+            (data / 'materials.json').write_bytes((root / 'materials.json').read_bytes())
+            design = DesignSettings(scheme_id='room', zones={w: {WHOLE_WALL_KEY:
+                (ZoneDesign(mode='keep_original') if w == 'floor' else
+                 ZoneDesign(mode='search', allowed=allowed[w]))} for w in walls})
+            write_design(data, design, sc)
+            reply = _jobs(data, FakeLauncher()).preview('room', GradientRequest())
+            warnings = reply.get('material_warnings', [])
+except (sl.MaterialsRefused, ValueError) as error: refused = str(error)
+print(json.dumps({'refused': refused, 'warnings': warnings, 'stderr': err.getvalue()}, ensure_ascii=False))
+'''
+
+
+@pytest.mark.parametrize("route", ["cli", "build", "web"])
+@pytest.mark.parametrize("used", [False, True])
+def test_physics_reachability_is_shared_by_start_build_and_web(tmp_path: Path, route: str, used: bool) -> None:
+    """替-18：同一筆流阻 3000 的閒置岩棉，三入口不用則提醒、用到則拒收並教修法。"""
+    porous = _optimizable().porous.model_dump(mode="json")
+    rock = _optimizable(id="idle_rock", label="閒置岩棉", porous={**porous, "flow_resistivity_pa_s_m2": 3000.0})
+    (tmp_path / "materials.json").write_text(library.dump_user_library((rock,)), encoding="utf-8")
+    (tmp_path / "scheme.json").write_text(_schemes()["scheme.json"].model_dump_json(), encoding="utf-8")
+    env = forward_cpu_pins(child_process_env(threads=1))
+    configure_jax(platforms="cpu", enable_x64=True, env=env)
+    env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(tmp_path), "1"
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
+    done = subprocess.run([sys.executable, "-c", _PHYSICS_REACHABILITY, str(tmp_path), route, "used" if used else "idle"],
+                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0, done.stdout + done.stderr
+    payload = json.loads(done.stdout.strip().splitlines()[-1])
+    if used:
+        assert payload["refused"] is not None, payload
+        note = payload["refused"]
+    else:
+        assert payload["refused"] is None, payload
+        note = "\n".join(payload["warnings"]) if route == "web" else payload["stderr"]
+    assert all(word in note for word in ("閒置岩棉", "idle_rock", "3000", "實測阻抗")), payload
+
+
+def test_web_ignores_unselected_default_family_in_preview_and_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """3b 12：選單選岩棉但每區實際只用玻璃棉，預覽與開跑放行且提醒；准用真的列岩棉則兩邊拒收。"""
+    from aosr.gui.zone_design import DesignSettings, WHOLE_WALL_KEY, ZoneDesign, write_design
+
+    from aosr.gui import gradient_jobs
+
+    data = tmp_path / "data"
+    (data / "schemes").mkdir(parents=True)
+    scheme = _schemes()["scheme.json"]
+    (data / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    rock = _optimizable(id="idle_rock", label="閒置岩棉",
+                        cavity={"adjustable": True, "range_m": [0.01, 0.1], "initial_m": 0.04})
+    (data / "materials.json").write_text(library.dump_user_library((rock,)), encoding="utf-8")
+    settings_path = tmp_path / "settings.toml"
+    settings_path.write_text(config_path("material_gradient.toml").read_text(encoding="utf-8").replace(
+        "min_cavity_m = 0.001", "min_cavity_m = 0.02", 1), encoding="utf-8")
+    design = DesignSettings(scheme_id=NAME, zones={wall: {WHOLE_WALL_KEY:
+        ZoneDesign(mode="keep_original") if wall == "floor" else ZoneDesign(mode="search", allowed=("glass_wool_48k",))}
+        for wall in ("floor", "ceiling", "x0", "xL", "y0", "yL")})
+    write_design(data, design, scheme)
+    launcher = FakeLauncher()
+    jobs = GradientJobs(data, launcher=launcher, engine_commit="test", capabilities=config_path("capabilities.toml"),
+                        scheme_lock=threading.RLock(), settings_path=settings_path)
+    monkeypatch.setattr(jobs, "_surrogate", lambda _: data / "rom.npz")
+    monkeypatch.setattr(gradient_jobs, "_not_trained", lambda *args: None)
+    monkeypatch.setattr(gradient_jobs, "_unchecked", lambda *args: None)
+    request = GradientRequest(family="idle_rock")
+    reply = jobs.preview(NAME, request)
+    note = "\n".join(cast(list[str], reply.get("material_warnings", [])))
+    assert "閒置岩棉" in note and "材料頁" in note
+    presets = cast(dict[str, object], reply["plan"])["presets"]
+    assert presets == [None, *["glass_wool_48k_50mm_gap50"] * 5]
+    jobs.start(NAME, request)
+    assert len(launcher.launched) == 1
+    used = design.model_copy(update={"zones": {**design.zones, "x0": {WHOLE_WALL_KEY:
+        ZoneDesign(mode="search", allowed=("glass_wool_48k", "idle_rock"))}}})
+    write_design(data, used, scheme)
+    for action in (jobs.preview, jobs.start):
+        with pytest.raises(PlanRefused, match="閒置岩棉.*idle_rock.*材料頁"):
+            action(NAME, request)
+
+
+def test_web_idle_material_with_preset_links_warns_without_blocking_search(tmp_path: Path) -> None:
+    """閒置材料掛構造預設只提醒略過，不同時宣稱搜尋都開不了。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, effective_modes
+
+    data = _data(tmp_path)
+    entry = _optimizable(preset_members=["glass_wool_48k_50mm"])
+    (data / "materials.json").write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    jobs = _jobs(data, FakeLauncher())
+    _, scheme, original = jobs.inputs(NAME)
+    design = DesignSettings(scheme_id=NAME, zones={
+        wall: {zone: ZoneDesign(mode="search", allowed=("glass_wool_48k",))
+               for zone, mode in zones.items() if mode == "search"}
+        for wall, zones in effective_modes(original, scheme).items() if "search" in zones.values()})
+    warnings: list[str] = []
+    plan, _, _ = jobs.plan(scheme, design, GradientRequest(), material_warnings=warnings)
+    assert plan.allowed
+    note = "\n".join(warnings)
+    assert USER in note and "略過" in note
+    assert "搜尋都開不了" not in note
+
+
+def test_web_refuses_unknown_family_even_when_every_search_zone_has_allowed_materials(tmp_path: Path) -> None:
+    """准用清單齊全仍要拒收不存在的選單代號，不能悄悄改用預設家族。"""
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, effective_modes
+
+    jobs = _jobs(_data(tmp_path), FakeLauncher())
+    _, scheme, original = jobs.inputs(NAME)
+    design = DesignSettings(scheme_id=NAME, zones={
+        wall: {zone: ZoneDesign(mode="search", allowed=("glass_wool_48k",))
+               for zone, mode in zones.items() if mode == "search"}
+        for wall, zones in effective_modes(original, scheme).items() if "search" in zones.values()})
+    with pytest.raises(PlanRefused, match="家族代號不認識：missing_family；可選："):
+        jobs.plan(scheme, design, GradientRequest(family="missing_family"))
