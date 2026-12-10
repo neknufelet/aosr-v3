@@ -31,6 +31,11 @@
    封存區裡只准有標了 superseded 的紙，兩層同一個檔名即紅。開新紙取代舊紙的那支合併請求就得
    把舊紙搬走；份數上限（標頭卡）數的是活的那一層。
 
+封存區命中卡上 ``archive_history_glob`` 的檔案是歷史摘要容器，不是鏈上的紙：只驗
+標頭必填、封存狀態與日期，免正文段落與接手者。其 ``## <檔名>.md`` 節以節首清單
+作為標頭，與獨立紙共用名字空間、套用全部取代規則；``## 舊段落：<檔名>.md`` 只指向
+真的存在的活紙，不入鏈。每節必須有格式正確的全文提交來源行，不連 git。
+
 取代關係的值寫成那份決策紙的**檔名**（不帶目錄；活的與封存的共用一個檔名空間）。刻意不寫成路徑：路徑形狀的
 token 另有規矩卡 refs-and-links-resolve 在管，同一件事不要兩張卡各判一次。
 
@@ -38,7 +43,7 @@ token 另有規矩卡 refs-and-links-resolve 在管，同一件事不要兩張�
 刻意不比 git 的提交日——squash merge 之下作者寫檔當天不可能預知合併日。
 
 血債：沒有。兩筆相關事故為什麼不算血債，寫在卡的 ``related_lessons_why``；這張卡刻意
-沒管的六件事在那張卡的檔尾。
+沒管的事在那張卡的檔尾。
 
 **沒掃到東西就回 2**
 
@@ -47,9 +52,11 @@ token 另有規矩卡 refs-and-links-resolve 在管，同一件事不要兩張�
 """
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
 from datetime import date
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from governance.exit_codes import ToolBroken, note, run
@@ -69,7 +76,13 @@ HEADING_STRIP = " \t#*_`：:（）()[]【】「」、，。.,！!？?/\\-—"
 # 卡上必須有的名單。打錯字的名單等於沒有名單，所以多一個鍵、少一個鍵、型別不對一律回 2。
 LIST_KEYS = ("required_fields", "may_be_empty", "required_sections", "status_values")
 TEXT_KEYS = ("decisions_prefix", "archive_prefix", "status_accepted", "status_superseded")
-SETTINGS_KEYS = (*LIST_KEYS, *TEXT_KEYS)
+# 舊樣本的卡未宣告摘要樣式時，只認獨立紙；有宣告才啟用摘要。
+HISTORY_GLOB_KEY = "archive_history_glob"
+SETTINGS_KEYS = (*LIST_KEYS, *TEXT_KEYS, HISTORY_GLOB_KEY)
+EXCERPT_PREFIX = "舊段落："
+HISTORY_HEADING = re.compile(r"^## (.*)$", re.MULTILINE)
+HISTORY_FIELD = re.compile(r"^- ([A-Za-z_][A-Za-z_0-9]*):\s*(.*)$")
+HISTORY_SOURCE = re.compile(r"- 全文：[0-9a-fA-F]{40} 版的 ([^/\\\s]+\.md)")
 
 FIELD_SUPERSEDES = "supersedes"
 # supersedes 那一格列好幾個檔名時的分隔字元（檔名一律 ASCII、不含逗號）。
@@ -129,6 +142,10 @@ def _assert_settings(settings: dict[str, object], rel: str) -> None:
         value = settings.get(key)
         if not isinstance(value, str) or not value.strip():
             bad.append(f"{key} 必須是非空字串，實際是 {value!r}")
+    if HISTORY_GLOB_KEY in settings:
+        pattern = settings[HISTORY_GLOB_KEY]
+        if not isinstance(pattern, str) or not pattern.strip() or "/" in pattern or "\\" in pattern:
+            bad.append(f"{HISTORY_GLOB_KEY} 必須是非空的檔名樣式，不帶目錄，實際是 {pattern!r}")
     if not bad and setting_text(settings, "decisions_prefix").rstrip("/") == setting_text(settings, "archive_prefix").rstrip("/"):
         bad.append("decisions_prefix 與 archive_prefix 一樣——活的與封存的住同一層，第 8 條就沒有東西可分")
     if not bad:
@@ -189,6 +206,73 @@ def _papers(scan_root: Path, files: list[Path], prefix: str) -> list[Path]:
     )
 
 
+def _history_front(body: str, label: str) -> dict[str, str]:
+    """節開頭的清單是標頭；全文行之後的節錄不當成欄位。讀不懂語法就回 2。"""
+    front: dict[str, str] = {}
+    for line in body.strip().splitlines():
+        if not line.strip() or line.startswith("- 全文"):
+            break
+        matched = HISTORY_FIELD.fullmatch(line)
+        if matched is None:
+            raise ToolBroken(f"{label} 的節欄位格式讀不懂：{line!r}（應為 - key: value）")
+        key, value = matched.groups()
+        key = key.casefold()
+        if key in front:
+            raise ToolBroken(f"{label} 的節欄位 {key!r} 重複，無法判定哪一個值算數")
+        front[key] = value.strip().strip("\"'").strip()
+    if not front:
+        raise ToolBroken(f"{label} 的節讀不出任何欄位（應為 - key: value）")
+    return front
+
+
+def _history_source_problems(label: str, name: str, body: str) -> list[str]:
+    """只驗全文來源行的形狀；不連 git，也不猜主線提交。"""
+    sources = [line for line in body.splitlines() if line.startswith("- 全文")]
+    if len(sources) == 1:
+        matched = HISTORY_SOURCE.fullmatch(sources[0])
+        if matched is not None and matched.group(1) == name:
+            return []
+    return [f"{label} 缺少或寫壞全文來源行：應為 - 全文：<四十位十六進位提交> 版的 {name}（單一空白、檔名不帶目錄）"]
+
+
+def _history_papers(
+    text: str, label: str, live_names: set[str],
+) -> tuple[list[tuple[str, dict[str, str]]], list[str]]:
+    """摘要容器不入鏈，舊紙節入鏈，舊段落只驗活紙與全文來源。"""
+    # 每個二級標題都先成為節邊界，不能靠副檔名過濾掉寫壞的節。
+    headings = list(HISTORY_HEADING.finditer(text))
+    preamble = text[:headings[0].start()] if headings else text
+    bad = [f"{label}:{number} 首節之前不准有欄位行：{line!r}（可能是寫壞的節）"
+           for number, line in enumerate(preamble.splitlines(), start=1)
+           if HISTORY_FIELD.fullmatch(line)]
+    if not headings:
+        if bad:
+            return [], bad
+        raise ToolBroken(f"{label} 讀不到摘要節（應為 ## <檔名>.md 或 ## {EXCERPT_PREFIX}<檔名>.md）")
+    papers: list[tuple[str, dict[str, str]]] = []
+    for index, heading in enumerate(headings):
+        title = heading.group(1)
+        excerpt = title.startswith(EXCERPT_PREFIX)
+        name = title.removeprefix(EXCERPT_PREFIX) if excerpt else title
+        if title.startswith("舊段落:") or not re.fullmatch(r"[^/\\\s]+\.md", name):
+            number = text.count("\n", 0, heading.start()) + 1
+            bad.append(
+                f"{label}:{number} 二級標題 {title!r} 寫壞："
+                f"只准 ## <檔名>.md 或 ## {EXCERPT_PREFIX}<檔名>.md（不帶斜線、前後空白，副檔名小寫）"
+            )
+            continue
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+        body = text[heading.end():end]
+        section_label = f"{label} 節 {title}"
+        bad += _history_source_problems(section_label, name, body)
+        if excerpt:
+            if name not in live_names:
+                bad.append(f"{section_label} 的舊段落指到不存在的活紙 {name!r}——必須真的住在活的決策紙目錄")
+        else:
+            papers.append((name, _history_front(body, section_label)))
+    return papers, bad
+
+
 def targets(scan_root: Path, files: list[Path]) -> list[Path]:
     """這支檢查真的會讀／會判的檔：活的與封存的決策紙那兩層的 md ＋ 所有規矩卡。"""
     settings = _card_settings(scan_root, files)
@@ -197,7 +281,7 @@ def targets(scan_root: Path, files: list[Path]) -> list[Path]:
     return sorted({*live, *archived, *_card_files(scan_root, files)})
 
 
-def _home_problems(name: str, front: dict[str, str], home: str, settings: dict[str, object]) -> list[str]:
+def _home_problems(label: str, front: dict[str, str], home: str, settings: dict[str, object]) -> list[str]:
     """第 8 條：死的不准留在活的目錄，活的不准躺在封存區。
 
     標了已被取代的紙必須住 ``archive_prefix``；``archive_prefix`` 裡只准有已被取代的紙。
@@ -209,12 +293,12 @@ def _home_problems(name: str, front: dict[str, str], home: str, settings: dict[s
     status = front.get(FIELD_STATUS, "").strip()
     if home == live and status == superseded:
         return [
-            f"{live}{name} 標了 status={superseded!r} 卻還住在活的目錄——被取代的紙要搬到 {archive}，"
+            f"{label} 標了 status={superseded!r} 卻還住在活的目錄——被取代的紙要搬到 {archive}，"
             "活的目錄只放還在生效或待拍的決定；上限數的是活的，死的留著就是佔名額又混視線"
         ]
     if home == archive and status != superseded:
         return [
-            f"{archive}{name} 的 status={status!r}，不是 {superseded!r}——封存區只收已被取代的紙，"
+            f"{label} 的 status={status!r}，不是 {superseded!r}——封存區只收已被取代的紙，"
             "還在生效或待拍的決定躺在封存區，讀的人會以為它不算數"
         ]
     return []
@@ -440,6 +524,41 @@ def _one_in_force_problems(fronts: dict[str, dict[str, str]], settings: dict[str
     return bad
 
 
+_PaperRecord = tuple[str, dict[str, str] | None, str, str]
+
+
+def _read_papers(
+    live_papers: list[Path], archived_papers: list[Path], settings: dict[str, object],
+) -> tuple[list[_PaperRecord], list[str], int]:
+    """讀獨立紙與摘要容器，回傳真正入鏈的紙、讀到的違規與摘要檔數。"""
+    prefix = setting_text(settings, "decisions_prefix")
+    archive = setting_text(settings, "archive_prefix")
+    bad: list[str] = []
+    records: list[_PaperRecord] = []
+    live_names = {path.name for path in live_papers}
+    history_count = 0
+    for home, group in ((prefix, live_papers), (archive, archived_papers)):
+        for path in group:
+            name = path.name
+            label = f"{home}{name}"
+            text = _read_text(path, label)
+            front = _frontmatter(text)
+            pattern = settings.get(HISTORY_GLOB_KEY)
+            if home == archive and isinstance(pattern, str) and fnmatchcase(name, pattern):
+                history_count += 1
+                bad += _field_problems(label, front, settings)
+                bad += _home_problems(label, front or {}, home, settings)
+                bad += _date_problems(label, front or {})
+                papers, problems = _history_papers(text, label, live_names)
+                bad += problems
+                records += [(n, f, home, f"{label} 節 {n}") for n, f in papers]
+                continue
+            bad += _section_problems(name, text, settings)
+            records.append((name, front, home, label))
+
+    return records, bad, history_count
+
+
 def check(scan_root: Path, files: list[Path]) -> list[str]:
     settings = _card_settings(scan_root, files)
     prefix = setting_text(settings, "decisions_prefix")
@@ -452,33 +571,39 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
         )
     archived_papers = _papers(scan_root, files, archive)
 
-    bad: list[str] = []
+    records, bad, history_count = _read_papers(live_papers, archived_papers, settings)
     fronts: dict[str, dict[str, str]] = {}
     homes: dict[str, str] = {}
+    locations: dict[str, str] = {}
+
+    # 容器占用檔名，但不放進 fronts，避免它變成取代鏈的目標。
     for home, group in ((prefix, live_papers), (archive, archived_papers)):
         for path in group:
-            name = path.name
-            if name in homes:
-                bad.append(
-                    f"{name} 同時住在 {homes[name]} 與 {home}——活的與封存的紙同用一個檔名空間，"
-                    "取代關係只寫檔名，兩份同名就不知道指的是哪一份"
-                )
-                continue
-            if NAME_SEPARATOR in name:
-                bad.append(
-                    f"{home}{name} 的檔名裡有 {NAME_SEPARATOR!r}——那是取代清單的分隔字元，"
-                    "這個檔名寫進清單會被拆成兩項，決策紙的檔名不准含它"
-                )
-            text = _read_text(path, f"{home}{name}")
-            front = _frontmatter(text)
-            bad += _field_problems(name, front, settings)
-            bad += _section_problems(name, text, settings)
-            fronts[name] = front if front is not None else {}
-            homes[name] = home
+            label = f"{home}{path.name}"
+            if path.name in locations:
+                bad.append(f"{path.name} 同名：同時住在 {locations[path.name]} 與 {label}——容器也共用檔名空間")
+            else:
+                locations[path.name] = label
+
+    for name, front, home, label in records:
+        bad += _field_problems(label, front, settings)
+        if NAME_SEPARATOR in name:
+            bad.append(
+                f"{label} 的檔名裡有 {NAME_SEPARATOR!r}——那是取代清單的分隔字元，"
+                "這個檔名寫進清單會被拆成兩項，決策紙的檔名不准含它"
+            )
+        if name in homes or (name in locations and locations[name] != label):
+            bad.append(
+                f"{name} 同名：同時住在 {locations[name]} 與 {label}——活紙、封存紙與摘要節同用一個檔名空間"
+            )
+            continue
+        fronts[name] = front if front is not None else {}
+        homes[name] = home
+        locations[name] = label
 
     for name, front in fronts.items():
         bad += _status_problems(name, front, settings)
-        bad += _home_problems(name, front, homes[name], settings)
+        bad += _home_problems(locations[name], front, homes[name], settings)
         bad += _link_problems(name, front, fronts)
         bad += _successor_problems(name, front, fronts)
         bad += _taken_over_problems(name, front, fronts, settings)
@@ -488,6 +613,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
 
     note(
         f"決策紙 活 {len(live_papers)} 份（{prefix}）、封存 {len(archived_papers)} 份（{archive}），"
+        f"其中歷史摘要 {history_count} 檔，紙與摘要節共 {len(fronts)} 份，"
         f"取代鏈連成 {len(_components(fronts))} 群"
     )
     return bad
