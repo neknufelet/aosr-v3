@@ -264,12 +264,12 @@ def test_reflection_rejects_internal_model_kind_mismatch(part: str) -> None:
 
 
 @pytest.mark.parametrize(("actual", "expected"), (
-    (TIMBRE_EVALUATOR_VERSION, "aosr.scoring.timbre.v11"),
+    (TIMBRE_EVALUATOR_VERSION, "aosr.scoring.timbre.v12"),
     (TIMBRE_CHANNELS_EVALUATOR_VERSION, "aosr.scoring.timbre_channels.v2"),
-    (LISTENING_AREA_EVALUATOR_VERSION, "aosr.scoring.listening_area.v6"),
-    (CHANNEL_MATCHING_EVALUATOR_VERSION, "aosr.scoring.channel_matching.v9"),
+    (LISTENING_AREA_EVALUATOR_VERSION, "aosr.scoring.listening_area.v7"),
+    (CHANNEL_MATCHING_EVALUATOR_VERSION, "aosr.scoring.channel_matching.v10"),
     (REFLECTIONS_AND_ECHO_EVALUATOR_VERSION, "aosr.scoring.reflections.v3"),
-    (REVERBERATION_EVALUATOR_VERSION, "aosr.scoring.reverberation.v4"),
+    (REVERBERATION_EVALUATOR_VERSION, "aosr.scoring.reverberation.v5"),
 ))
 def test_evaluator_version_advances_once(actual: str, expected: str) -> None:
     assert actual == expected

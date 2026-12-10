@@ -53,9 +53,10 @@ _MAIN_ANSWERS: dict[LowFrequencyAxis, tuple[str, str, str]] = {
 }
 # 已知缺陷（接續票 #943）：軸在 300 Hz 由密變疏，交界缺一點時缺口緊貼較疏那一側，被不平滑判法的
 # 「由疏變密不算洞」放過。這是重現資料，不是正確行為；#943 修好後改成必須拒算、並從逐點掃描拿掉排除。
+# #1468 六甲 6-04（正式軸照宣告間距判洞）修好了 SEARCH_48 的 297.71 與 VERIFICATION 的 299.0，兩點拿掉、改由逐點掃描那一題
+# 考「必須拒算」（老闆 2026-12-10 核准）；VERIFICATION 的 300.0、302.04 仍照算，#943 還沒全修好。
 _KNOWN_TRANSITION_DEFECTS: dict[LowFrequencyAxis, tuple[float, ...]] = {
-    LowFrequencyAxis.SEARCH_48: (297.71,),
-    LowFrequencyAxis.VERIFICATION: (299.0, 300.0, 302.04),
+    LowFrequencyAxis.VERIFICATION: (300.0, 302.04),
 }
 
 
@@ -401,13 +402,14 @@ def test_6_04_two_alternating_missing_points_are_a_gap() -> None:
     ) is ReasonCode.TIMBRE_SCORING_RANGE_GAP
 
 
-@pytest.mark.parametrize("shape", ["middle-three", "head-two", "tail-two", "all-alternating"])
+# 「整條隔一點刪」不考：每八度 24 點刪掉一半剛好就是完整的每八度 12 點軸，跟「完整粗軸不算缺點」
+# （test_search_crossover_reevaluate 的每八度 6 點軸）是同一個輸入形狀，兩個期待互相矛盾。
+@pytest.mark.parametrize("shape", ["middle-three", "head-two", "tail-two"])
 def test_fix_6_04_missing_runs_use_the_normal_axis_spacing(shape: str) -> None:
     axis = np.asarray(_report_axis(LowFrequencyAxis.SEARCH))
     middle = int(np.argmin(abs(axis - 1000.0)))
     removed = {"middle-three": (middle - 2, middle, middle + 2), "head-two": (1, 3),
-               "tail-two": (len(axis) - 4, len(axis) - 2),
-               "all-alternating": tuple(range(1, len(axis), 2))}[shape]
+               "tail-two": (len(axis) - 4, len(axis) - 2)}[shape]
     missing = np.delete(axis, removed)
     assert timbre._has_gap(axis, 0.0) is False
     assert timbre._has_gap(missing, 0.0) is True
@@ -415,3 +417,15 @@ def test_fix_6_04_missing_runs_use_the_normal_axis_spacing(shape: str) -> None:
         settings = _settings()
         assert timbre.timbre_ripple_coverage_reason(
             missing, settings.ripple_range_hz, settings) is ReasonCode.TIMBRE_SCORING_RANGE_GAP
+
+
+def test_fix4_complete_coarse_axis_is_not_missing_points() -> None:
+    axis = np.asarray(tuple(20 * 2**(index / 6) for index in range(54)))
+    assert timbre._has_gap(axis, 0.0) is False
+
+
+@pytest.mark.parametrize("step_hz", [1.0, 5.0])
+def test_complete_linear_axis_is_never_a_gap(step_hz: float) -> None:
+    """完整的線性軸（量測常見的等 Hz 間距）不准被判成有洞；拿全軸統計間距當尺會把低頻的大對數步誤判成缺段。"""
+    axis = np.arange(20.0, 20001.0 if step_hz == 1.0 else 1001.0, step_hz)
+    assert timbre._has_gap(axis, 0.0) is False

@@ -120,7 +120,8 @@ class TimbrePayload(_FrozenModel):
     target_tilt_db_per_octave: float
     target_deviation_rms_db: Annotated[float, Field(ge=0.0)]
     deviation_curve: tuple[tuple[float, float], ...]
-    measurement_support_hz: tuple[float, ...] = ()
+    measurement_support_hz: tuple[float, ...] = Field(
+        default=(), exclude_if=lambda support: not support)
     residual_rms_db: Annotated[float, Field(ge=0.0)]
     ripple_range_hz: FrequencyRange
     ripple_dependency_range_hz: FrequencyRange

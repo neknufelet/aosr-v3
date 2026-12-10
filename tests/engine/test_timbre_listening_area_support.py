@@ -374,7 +374,7 @@ def test_frequency_support_contract_and_evaluator_version() -> None:
     assert listening_area_cost.comparison_support(evaluation) == json.dumps(
         document, sort_keys=True, separators=(",", ":")
     )
-    assert LISTENING_AREA_EVALUATOR_VERSION == "aosr.scoring.listening_area.v6"
+    assert LISTENING_AREA_EVALUATOR_VERSION == "aosr.scoring.listening_area.v7"
     assert evaluation.evaluator_version == LISTENING_AREA_EVALUATOR_VERSION
 
 
@@ -469,3 +469,27 @@ def test_6_14_identity_covers_fit_points_outside_coverage(tmp_path: Path) -> Non
     assert first.category_cost is not None and second.category_cost is not None
     assert first.category_cost.value != second.category_cost.value
     assert category_identity(first) != category_identity(second)
+
+
+@pytest.mark.parametrize("narrow", [False, True])
+def test_fix4_serialized_support_only_adds_dependencies_outside_coverage(tmp_path: Path, narrow: bool) -> None:
+    import numpy as np
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.contract import TimbrePayload
+    from tests.engine.test_scoring_timbre import _registry_with
+    from tests.engine.test_timbre_dependency_range import _input_on_axis
+
+    path = (_registry_with(tmp_path, 'key = "timbre_balance.coverage_range_hz"\nvalue = [20.0, 8000.0]',
+                           'key = "timbre_balance.coverage_range_hz"\nvalue = [300.0, 8000.0]')
+            if narrow else config_path("quality_targets.toml"))
+    axis = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[1]
+    evaluation = evaluate_timbre(_input_on_axis(axis, lambda f: np.zeros_like(f)),
+                                 purpose=_PURPOSE, quality_targets_path=path)
+    assert isinstance(evaluation.payload, TimbrePayload)
+    payload = evaluation.payload
+    dumped = payload.model_dump(mode="json")
+    assert ("measurement_support_hz" in dumped) is narrow
+    restored = TimbrePayload.model_validate(dumped)
+    assert restored.frequency_support_hz == payload.frequency_support_hz
+    curve_axis = {f for f, _ in payload.deviation_curve}
+    assert bool(set(restored.frequency_support_hz) - curve_axis) is narrow

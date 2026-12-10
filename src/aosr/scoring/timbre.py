@@ -613,7 +613,7 @@ def _declared_axis_gap(frequencies: FloatArray) -> bool | None:
     """從實點辨認正式軸，用宣告軸的正常間距判洞，不借缺點後放大的間距。
 
     先試較疏的正式軸，避免把合法的 24 點軸誤認成缺一半的 48 點軸。
-    實點全屬該軸即可辨認；自訂軸無法辨認時仍走原有局部判法。
+    實點必須含原軸相鄰點，才有正常步距的證據；整條粗軸不能因恰好落格就當成缺點。
     """
     for axis in LowFrequencyAxis:
         declared = np.asarray(low_frequency_axis_frequencies(axis)[1], dtype=np.float64)
@@ -621,6 +621,8 @@ def _declared_axis_gap(frequencies: FloatArray) -> bool | None:
         if np.any(indices >= len(declared)) or not np.array_equal(declared[indices], frequencies):
             continue
         advances = np.diff(indices)
+        if not np.any(advances == 1):
+            continue
         octaves = np.log2(declared)
         for index in np.flatnonzero(advances > 1):
             steps = np.diff(octaves[indices[index]:indices[index + 1] + 1])
@@ -836,8 +838,9 @@ def _raw_quantities(payload: TimbrePayload) -> tuple[RawQuantity, ...]:
 
 
 def _measurement_support(frequencies: FloatArray, settings: TimbreSettings) -> tuple[float, ...]:
-    """記錄覆蓋、擬線、平滑與平滑權重鄰點真正依賴的輸入頻點。"""
-    selected = _in_range(frequencies, settings.coverage_range_hz)
+    """有覆蓋外依賴才另存完整支撐；否則偏差曲線已足以重建，保留舊輸出形狀。"""
+    coverage = _in_range(frequencies, settings.coverage_range_hz)
+    selected = coverage.copy()
     octaves = np.log2(frequencies)
     ranges = (settings.tilt_fit_range_hz, settings.ripple_range_hz, settings.feature_range_hz)
     for bounds, width in zip(ranges, _dependency_gap_widths(settings), strict=True):
@@ -850,6 +853,8 @@ def _measurement_support(frequencies: FloatArray, settings: TimbreSettings) -> t
             # 平滑權重由前後鄰點的中點定義，窗外鄰點也會改變平滑值。
             dependency[max(0, lower - 1):min(len(frequencies), upper + 1)] = True
         selected |= dependency
+    if not np.any(selected & ~coverage):
+        return ()
     return tuple(float(value) for value in frequencies[selected])
 
 
