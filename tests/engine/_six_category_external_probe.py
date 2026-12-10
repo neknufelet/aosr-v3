@@ -65,7 +65,7 @@ def rejection() -> dict[str, object]:
     errors: list[str | None] = []
     for single in (False, True):
         try:
-            factory(wrong, designs, c, single)
+            factory(wrong, designs, c, single, scattering_by_wall=scheme.scene.scattering_by_wall)
         except ValueError as error:
             errors.append(str(error))
         else:
@@ -122,14 +122,15 @@ def empty() -> dict[str, object]:
         assert isinstance(designs[index].material if adjustable else designs[index].kept_material, Assembly)
         theta = jnp.asarray(g.baseline_theta(designs), dtype=jnp.float64)
         for single in (False, True):
-            (value, aux), gradient = g.compiled_evaluator(factory(room, designs, c, single))(theta)
+            (value, aux), gradient = g.compiled_evaluator(factory(room, designs, c, single,
+                scattering_by_wall=scheme.scene.scattering_by_wall))(theta)
             aux = cast(SixCategoryChainAux, aux)
             rows.append(dict(adjustable=adjustable, single=single,
                 finite=bool(np.all(np.isfinite([float(value), float(aux.product_total), *np.asarray(gradient)])))))
         if not adjustable:
             z = impedance_function(designs, c, air=air, ranges=ranges)(theta, c)
             pressure = reduced_pressures(reduced_constants(room), z[0], rigid_mask=jnp.zeros(len(designs), dtype=bool))
-            aux = factory(room, designs, c, False)(theta)[1]
+            aux = factory(room, designs, c, False, scattering_by_wall=scheme.scene.scattering_by_wall)(theta)[1]
             materials = endpoint.materials_from_surfaces(designs, np.asarray(theta), settings)
             exported = scheme.model_copy(update={'scene': endpoint.scene_with_materials(scheme.scene, materials)})
             result = cases.numpy_result(exported, np.asarray(pressure).transpose(1, 2, 0))
