@@ -6,7 +6,7 @@ status: superseded
 kind: archive-history
 supersedes: ""
 superseded_by: ""
-summary: "2026 第三季建立、後來被取代的 72 份決策紙，每份一節：原本的標頭與全文所在的提交；全文用 git show 讀。"
+summary: "2026 第三季建立、後來被取代的 77 份決策紙，每份一節：原本的標頭與全文所在的提交；全文用 git show 讀。"
 ---
 
 # 封存歷史摘要 2026 第三季

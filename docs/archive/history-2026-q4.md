@@ -6,7 +6,7 @@ status: superseded
 kind: archive-history
 supersedes: ""
 superseded_by: ""
-summary: "2026 第四季建立、後來被取代的 8 份決策紙，每份一節：原本的標頭與全文所在的提交；全文用 git show 讀。另收活紙超過 150 行時搬出的舊段落。"
+summary: "2026 第四季建立、後來被取代的 11 份決策紙，每份一節：原本的標頭與全文所在的提交；全文用 git show 讀。另收活紙超過 150 行時搬出的舊段落。"
 ---
 
 # 封存歷史摘要 2026 第四季
