@@ -80,6 +80,7 @@ def _save_report(report: ValidationReport, directory: Path) -> None:
         "bands": [[band.lower_hz.hex(), band.upper_hz.hex(), list(band.indices), band.partial] for band in report.bands],
         "full_solves": report.full_solves, "model_digest": report.model_digest,
         "computation_digest": report.computation_digest,
+        "holdout_group_digests": list(report.holdout_group_digests),
         "source_points": {name: list(point) for name, point in report.source_points.items()},
         "receiver_points": {name: list(point) for name, point in report.receiver_points.items()}}
     (directory / "report.json").write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
@@ -98,6 +99,7 @@ def _load_report(directory: Path) -> ValidationReport:
         full_solves=int(document["full_solves"]), full_pressure=arrays["full_pressure"],
         reduced_pressure=arrays["reduced_pressure"], model_digest=str(document["model_digest"]),
         computation_digest=str(document["computation_digest"]),
+        holdout_group_digests=tuple(document["holdout_group_digests"]),
         source_points={name: (x, y, z) for name, (x, y, z) in document["source_points"].items()},
         receiver_points={name: (x, y, z) for name, (x, y, z) in document["receiver_points"].items()})
 

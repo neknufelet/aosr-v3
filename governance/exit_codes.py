@@ -42,7 +42,7 @@ TOOL_BROKEN = 2
 # 這種八進位跳脫碼，那串東西本身是純 ASCII，管路徑字元的檢查就瞎了（實測拿掉旗標後
 # file-placement-allowlist 的「純 ASCII」那一條抓不到中文檔名，只剩「名字被 git 加引號」
 # 那道保險在咬，訊息還看不懂）。加了旗標才拿得到真正的名字。
-# 出處：決策紙 docs/decisions/ascii-filenames.md。
+# 出處：決策紙 docs/decisions/docs-classes-decision-papers-and-entry-files.md。
 ENUMERATE_ARGV = (
     "git",
     "-c",

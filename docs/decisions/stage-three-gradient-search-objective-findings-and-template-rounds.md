@@ -1,7 +1,7 @@
 ---
 title: 第三階段梯度搜尋的目標與找法：目標從低頻那一路換成產品六類（三路都進梯度）、全牆聯合梯度為主、取規格聯合重調空腔、少量候選確認、換樣板走「候選範圍加預算」含不貼；目標 JAX 版對 Python 版另立尺；大峰以平滑代理進梯度目標（2026-10-30 試驗）
 date_created: 2026-10-30
-date_modified: 2026-12-03
+date_modified: 2026-12-10
 status: accepted
 kind: product
 supersedes: "stage-three-gradient-objective-low-frequency-lane.md"
@@ -10,6 +10,10 @@ summary: "第三階段牆面材料用梯度找。2026-11-08 起梯度目標換�
 ---
 
 # 第三階段梯度搜尋的目標與找法：目標從低頻那一路換成產品六類（三路都進梯度）、全牆聯合梯度為主、取規格聯合重調空腔、少量候選確認、換樣板走「候選範圍加預算」含不貼；目標 JAX 版對 Python 版另立尺
+
+> **現在的決定**：第三階段用梯度找牆面材料，目標已換成產品六類、三路都進梯度；全牆聯合梯度為主、取規格時聯合重調空腔、少量候選確認；換樣板走候選範圍加預算含不貼。
+> **拍板**：老闆 2026-10-15：「這樣還不如梯度棉版 然後曲最接近的材料來用 在來回饋修正」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`、`src/aosr/config/data/material_gradient.toml`、`blueprint/precision_contracts.toml`
 
 這張紙一換一取代 `stage-three-gradient-objective-low-frequency-lane.md`（活紙 60／60 已滿）：舊紙的決定逐條搬過來（第 1～8 條原文不動），加第 9 條「在樣板之間挑」——舊紙第 4 條寫「另問、另紙」的那一題。
 

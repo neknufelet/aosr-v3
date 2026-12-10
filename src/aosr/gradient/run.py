@@ -607,7 +607,7 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     points = scheme_points_hex(scheme)
     _check_same_points(SchemePoints(project.source_points, project.receiver_points), points, "project.json 記的")
     model = gated_surrogate(surrogate, mesh_hash=project.mesh_hash,
-                            physics_identity=project.surrogate_physics_identity or project.physics_identity,
+                            physics_identity=project.physics_identity,
                             points=points, purpose=project.purpose, current_operators_digest=project.operators_digest)
     if manifest_sha256(surrogate) != project.surrogate_manifest_sha256:
         raise ValueError("替身跟開始時不同（manifest 摘要變了），不接續")

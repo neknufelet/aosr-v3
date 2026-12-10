@@ -467,8 +467,33 @@ class TrainingSets:
                 raise ValueError(f"「{material_set.label}」{surface_id(key)} 的阻抗不是有限數")
         return rows
 
+    def independent_sets(self, training: Sequence[FrequencyBoundaryImpedances], candidates: Sequence[MaterialSet],
+                         *, deduplicate: bool = False
+                         ) -> tuple[list[MaterialSet], list[FrequencyBoundaryImpedances]]:
+        """逐位排除訓練組；初始留出可另開 deduplicate 去重、保留首組，預設補訓練行為不變。"""
+        from aosr.geometry.shoebox import Wall
+        from aosr.physics.fem_reduced import group_digest, impedance_rows
+
+        keys = tuple((key, "") if isinstance(key, Wall) else key for key in self.keys)
+
+        def digest(configuration: FrequencyBoundaryImpedances) -> str:
+            return group_digest(impedance_rows([configuration], self.axis, patch_keys=keys)[0], keys)
+
+        excluded = {digest(configuration) for configuration in training}
+        kept: list[MaterialSet] = []
+        impedances: list[FrequencyBoundaryImpedances] = []
+        for item in candidates:
+            configuration = self.impedances(item)
+            identity = digest(configuration)
+            if identity not in excluded:
+                kept.append(item)
+                impedances.append(configuration)
+                if deduplicate:
+                    excluded.add(identity)
+        return kept, impedances
+
     def require_every_family(self, training: Sequence[MaterialSet], holdout: Sequence[MaterialSet]) -> None:
-        """每個家族、每個固定材料候選在訓練與留出都至少貼過一片：說替身涵蓋它，訓練要見過、留出要驗過。"""
+        """只數傳入訓練與留出是否涵蓋每個家族、固定材料；呼叫端須先用 independent_sets 剔掉留出重疊，本函式不算阻抗。"""
         for word, group in (("訓練", training), ("留出", holdout)):
             seen = {face.family for item in group for face in item.faces if face.kind == "mounted"}
             missing = [family for family in self.families if family not in seen]

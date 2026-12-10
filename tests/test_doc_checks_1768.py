@@ -1,0 +1,272 @@
+"""決策紙行數與設定標記的行為考卷；每題都在隔離目錄判讀真正檔案。"""
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from governance.checks import doc_frontmatter_and_dates as papers
+from governance.checks import doc_numbers_match_config as numbers
+from governance.exit_codes import ToolBroken
+
+REPO = Path(__file__).resolve().parents[1]
+PAPER_CARD = Path("governance/rules/doc-frontmatter-and-dates.toml")
+NUMBER_CARD = Path("governance/rules/doc-numbers-match-config.toml")
+PAPER_PATH = Path("docs") / "decisions" / "paper.md"
+ARCHIVE_PATH = Path("docs") / "archive" / "numbers.md"
+CONFIG_PATH = Path("blueprint") / "config.toml"
+MISSING_PATH = Path("blueprint") / "missing.toml"
+
+
+def _write(root: Path, rel: str | Path, text: str) -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _files(root: Path) -> list[Path]:
+    return sorted(path for path in root.rglob("*") if path.is_file())
+
+
+def _card(root: Path, relative: Path) -> None:
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO / relative, target)
+
+
+@pytest.mark.parametrize("count,want", [(149, False), (150, False), (151, True)])
+def test_paper_boundary(tmp_path: Path, count: int, want: bool) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _write(tmp_path, PAPER_PATH, "一行\n" * count)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert bool(hits) is want
+    if want:
+        assert any(PAPER_PATH.as_posix() in hit and "151" in hit for hit in hits)
+
+
+def test_paper_limit_is_read_from_card_and_archive_is_excluded(tmp_path: Path) -> None:
+    _card(tmp_path, PAPER_CARD)
+    card = tmp_path / PAPER_CARD
+    card.write_text(card.read_text(encoding="utf-8").replace(
+        "max_lines_per_paper = 150", "max_lines_per_paper = 3"
+    ), encoding="utf-8")
+    _write(tmp_path, PAPER_PATH, "行\n" * 4)
+    _write(tmp_path, Path("docs") / "archive" / "history.md", "行\n" * 151)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert hits and all(PAPER_PATH.as_posix() in hit for hit in hits)
+
+
+@pytest.mark.parametrize("replacement", ["0", "true", '"150"'])
+def test_invalid_paper_limit_is_tool_broken(tmp_path: Path, replacement: str) -> None:
+    _card(tmp_path, PAPER_CARD)
+    card = tmp_path / PAPER_CARD
+    card.write_text(card.read_text(encoding="utf-8").replace(
+        "max_lines_per_paper = 150", f"max_lines_per_paper = {replacement}"
+    ), encoding="utf-8")
+    with pytest.raises(ToolBroken):
+        papers.check(tmp_path, _files(tmp_path))
+
+
+CONFIG = '''[settings]
+limit = 150
+enabled = true
+name = "測試值"
+[[contract]]
+name = "other"
+value = 0.2
+[[contract]]
+name = "rom.search"
+value = 0.001
+'''
+
+
+def _number_tree(root: Path, text: str, config: str = CONFIG) -> list[Path]:
+    _card(root, NUMBER_CARD)
+    _write(root, ARCHIVE_PATH, text)
+    _write(root, CONFIG_PATH, config)
+    return _files(root)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("settings.limit", "150.0"),
+    ("settings.enabled", "true"),
+    ("settings.name", '"測試值"'),
+    ("contract[name=rom.search].value", "1e-3"),
+    ('contract[name="rom.search"].value', "0.001"),
+])
+def test_equal_values_are_green(tmp_path: Path, key: str, value: str) -> None:
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} {key} = {value}`\n")
+    assert numbers.check(tmp_path, files) == []
+
+
+@pytest.mark.parametrize("key,value", [
+    ("settings.limit", "149"), ("settings.limit", "true"),
+    ("settings.enabled", "1"), ("settings.name", '"錯值"'),
+    ("missing.key", "150"), ("settings.limit", "讀不懂"),
+    ("settings.limit", "[150]"), ("settings.limit", "150\nother = 1"),
+    ("contract[name=missing].value", "0.001"),
+    ("contract[name=rom.search].missing", "0.001"),
+    ("settings[name=foo].limit", "150"),
+    ("settings..limit", "150"),
+])
+def test_bad_marker_is_a_located_violation(tmp_path: Path, key: str, value: str) -> None:
+    # 換行不屬於一個行內標記，另以同行的非法 TOML 賦值驗值解析失敗。
+    value = value.replace("\n", " ")
+    marker = f"`設定 {CONFIG_PATH.as_posix()} {key} = {value}`"
+    files = _number_tree(tmp_path, "# 標題\n" + marker + "\n")
+    hits = numbers.check(tmp_path, files)
+    assert hits and any(f"{ARCHIVE_PATH.as_posix()}:2" in hit and marker in hit for hit in hits)
+
+
+def test_multiple_markers_on_one_line_are_all_checked(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path,
+        f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150` "
+        f"`設定 {CONFIG_PATH.as_posix()} settings.enabled = false`\n")
+    hits = numbers.check(tmp_path, files)
+    assert hits and "settings.enabled" in hits[0]
+
+
+def test_duplicate_selector_is_red(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path,
+        f"`設定 {CONFIG_PATH.as_posix()} contract[name=rom.search].value = 0.001`\n",
+        CONFIG + '[[contract]]\nname = "rom.search"\nvalue = 0.001\n')
+    assert numbers.check(tmp_path, files)
+
+
+@pytest.mark.parametrize("config", [None, "not valid TOML", 'value = "unterminated'])
+def test_missing_or_unreadable_referenced_toml_is_red(tmp_path: Path, config: str | None) -> None:
+    files = _number_tree(tmp_path, f"`設定 {MISSING_PATH.as_posix()} x = 1`\n")
+    if config is not None:
+        files.append(_write(tmp_path, MISSING_PATH, config))
+    assert numbers.check(tmp_path, files)
+
+
+@pytest.mark.parametrize("path", [
+    Path("..") / "outside.toml", Path("/") / "tmp" / "outside.toml",
+    Path("blueprint") / "config.txt",
+])
+def test_non_repo_toml_path_is_red(tmp_path: Path, path: Path) -> None:
+    files = _number_tree(tmp_path, f"`設定 {path} settings.limit = 150`\n")
+    assert numbers.check(tmp_path, files)
+
+
+def test_missing_markers_is_tool_broken_and_reports_document_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    files = _number_tree(tmp_path, "# 沒有標記\n")
+    with pytest.raises(ToolBroken, match="0 個"):
+        numbers.check(tmp_path, files)
+    assert "1 份" in capsys.readouterr().err
+
+
+def test_missing_card_is_tool_broken(tmp_path: Path) -> None:
+    _write(tmp_path, PAPER_PATH, "`設定 x.toml v = 1`\n")
+    with pytest.raises(ToolBroken):
+        numbers.check(tmp_path, _files(tmp_path))
+
+
+@pytest.mark.parametrize("card", ["broken", 'id = "doc-numbers-match-config"'])
+def test_broken_card_or_settings_is_tool_broken(tmp_path: Path, card: str) -> None:
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n")
+    _write(tmp_path, NUMBER_CARD, card)
+    with pytest.raises(ToolBroken):
+        numbers.check(tmp_path, files)
+
+
+def test_scope_covers_docs_and_all_candidate_toml_files(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n")
+    files.append(_write(tmp_path, Path("other") / "unreferenced.toml", "unreadable TOML"))
+    files.append(_write(tmp_path, Path("docs") / "archive" / "ignored.txt", "不是文件"))
+    picked = numbers.targets(tmp_path, files)
+    assert {p.relative_to(tmp_path).as_posix() for p in picked} == {
+        ARCHIVE_PATH.as_posix(), CONFIG_PATH.as_posix(),
+        NUMBER_CARD.as_posix(), (Path("other") / "unreferenced.toml").as_posix(),
+    }
+    assert numbers.check(tmp_path, files) == []
+
+
+# ---- 審查第一輪補的考卷 ----
+
+def test_untracked_toml_is_not_a_candidate(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path, "`設定 untracked.toml x = 1`\n")
+    _write(tmp_path, "untracked.toml", "x = 1\n")
+    hits = numbers.check(tmp_path, files)
+    assert hits and "untracked.toml" in hits[0]
+
+
+def test_single_line_triple_backtick_code_does_not_open_fence(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path,
+        f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n"
+        "```範例```\n"
+        f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 999`\n")
+    hits = numbers.check(tmp_path, files)
+    assert len(hits) == 1 and f"{ARCHIVE_PATH.as_posix()}:3" in hits[0]
+
+
+def test_trailing_comment_after_value_is_red(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150 # 其實是 999`\n")
+    assert numbers.check(tmp_path, files)
+
+
+def test_hash_inside_quoted_string_is_still_a_value(tmp_path: Path) -> None:
+    config = CONFIG.replace('name = "測試值"', 'name = "a#b"')
+    files = _number_tree(tmp_path, f'`設定 {CONFIG_PATH.as_posix()} settings.name = "a#b"`\n', config)
+    assert numbers.check(tmp_path, files) == []
+
+
+def test_bare_prefix_is_not_a_marker(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path,
+        "點選 `設定` 開啟\n"
+        f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n")
+    assert numbers.check(tmp_path, files) == []
+
+
+# ---- 老闆 12-10 回 1：三張大紙另訂上限 ----
+
+def _with_override(root: Path, text: str) -> None:
+    card = root / PAPER_CARD
+    body = card.read_text(encoding="utf-8")
+    start = body.index("max_lines_per_paper_overrides = ")
+    end = body.index("\n", start)
+    card.write_text(body[:start] + f"max_lines_per_paper_overrides = {text}" + body[end:], encoding="utf-8")
+
+
+def test_card_lists_the_three_big_papers_at_180() -> None:
+    import tomllib
+    raw = tomllib.loads((REPO / PAPER_CARD).read_text(encoding="utf-8"))["settings"]
+    assert raw["max_lines_per_paper_overrides"] == {
+        "docs/decisions/stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md": 180,
+        "docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md": 180,
+        "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md": 180,
+    }
+
+
+@pytest.mark.parametrize("count,want", [(151, False), (180, False), (181, True)])
+def test_override_raises_limit_only_for_listed_paper(tmp_path: Path, count: int, want: bool) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
+    _write(tmp_path, PAPER_PATH, "一行\n" * count)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert bool(hits) is want
+    if want:
+        assert any(PAPER_PATH.as_posix() in hit and "180" in hit for hit in hits)
+
+
+def test_unlisted_paper_keeps_default_limit(tmp_path: Path) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
+    other = Path("docs") / "decisions" / "other.md"
+    _write(tmp_path, other, "一行\n" * 151)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert hits and all(other.as_posix() in hit for hit in hits)
+
+
+@pytest.mark.parametrize("value", ["0", '"180"', None, "true"])
+def test_bad_override_is_tool_broken(tmp_path: Path, value: str | None) -> None:
+    text = "[180]" if value is None else f'{{ "{PAPER_PATH.as_posix()}" = {value} }}'
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, text)
+    with pytest.raises(ToolBroken):
+        papers.check(tmp_path, _files(tmp_path))

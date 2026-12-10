@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from aosr import runtime
 from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
+from aosr.gradient.surrogate_validation_text import holdout_db_text
 
 if TYPE_CHECKING:
     from aosr.materials.library import LibraryEntry
@@ -586,9 +587,8 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
             impedances = sets.impedances(item)
             if not any(same_configuration(impedances, held) for held in configurations.values()):
                 pairs.append((item, impedances))
-    training_sets, holdout_sets = [item for item, _ in pairs], sets.holdout_sets()
-    training = [impedances for _, impedances in pairs]
-    holdout = [sets.impedances(item) for item in holdout_sets]
+    training_sets, training = [item for item, _ in pairs], [impedances for _, impedances in pairs]
+    holdout_sets, holdout = sets.independent_sets(training, sets.holdout_sets(), deduplicate=True)
     job.stage.mkdir(parents=True)
     _write_training(job, sets, training_sets, holdout_sets)
     return _Prepared(operators, axis, sets, training_sets, holdout_sets, training, holdout, configurations, search, expanded)
@@ -714,6 +714,8 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
                     impedances = prepared.sets.impedances(material_set)
                     if not any(same_configuration(impedances, held) for held in prepared.configurations.values()):
                         fresh.append((material_set, impedances))
+            fresh_sets, fresh_rows = prepared.sets.independent_sets(prepared.holdout, [item for item, _ in fresh])
+            fresh = list(zip(fresh_sets, fresh_rows, strict=True))
             batch += 1
             if not fresh:
                 continue
@@ -869,10 +871,10 @@ def _identity_before_loading() -> str | None:
 
 def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
               capabilities_path: Path) -> tuple[ValidationReport, float, tuple[HoldoutScore, ...], bool]:
-    """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 4 收據；回報告、耗時、逐組紀錄與准用判決。"""
+    """留出驗證：整條頻率軸完整解對替身、每組分數與探針證據，寫版本 5 收據；回報告、耗時、逐組紀錄與准用判決。"""
     from aosr.gradient import run
-    from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
-    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+    from aosr.physics.fem_reduced_check import validate_reduced
+    from aosr.physics.fem_reduced_receipt import save_validation_receipt, scored_report_within_contract
 
     rulers = run.holdout_rulers(job.scheme.purpose)
     assert rulers.score is not None and rulers.score_basis is not None
@@ -882,7 +884,7 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
     scores = _holdout_scores(job, prepared, model, report, capabilities_path, rulers.score_basis.category_weights)
     seconds = time.perf_counter() - clock
     save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_records=scores)
-    within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
+    within = scored_report_within_contract(report, scores, band_db=rulers.band.value, score=rulers.score.value)
     return report, seconds, scores, within
 
 
@@ -934,21 +936,21 @@ def build(args: argparse.Namespace) -> int:
     score_ruler = rulers.score.value
     extended = ("" if extension is None or not extension.added else
                 f"；開跑前那一道固定材料核對先沒過，補訓練 {len(extension.added)} 組之後過了（完整解合計 {ledger.full_solves} 次）")
-
     def verdict(kind: Verdict, message: str, *, slot_text: str | None = None, retired: str | None = None) -> None:
         _result(job.work, SurrogateResult(
             verdict=kind, message=message + (f"。{skip_text}" if skip_text else ""), stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             device_reason=job.device_reason,
-            frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
+            frequency_db_by_seat={k: v if math.isfinite(v) else None for k, v in report.frequency_db_by_seat.items()},
+            band_db_by_seat={k: v if math.isfinite(v) else None for k, v in report.band_db_by_seat.items()},
             score_error=score_error, holdout_total=len(score_records), holdout_skipped=skipped, holdout_skip_reason=skip_reason,
             rulers={"score": score_ruler, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))
 
     if not within:
         verdict("not_validated", f"留出驗證沒過（{_failed_score_text(score_error, score_records)}，尺 {score_ruler:g}；帶能量最大差 "
-                f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
-                f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
+                f"{holdout_db_text(report.band_db_by_seat)}，尺 {rulers.band.value:g} dB；逐頻最大差 "
+                f"{holdout_db_text(report.frequency_db_by_seat)} 只報不判）：這份替身不能用，沒有放進格子。"
                 f"{_rebuild_hint(ledger.stop_reason, score_records)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")

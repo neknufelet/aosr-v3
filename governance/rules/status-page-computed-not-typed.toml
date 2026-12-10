@@ -53,7 +53,7 @@ name_patterns = [
   "tracker*",
   "handoff*",
 ]
-# 檔名那一條不看這些前綴：決策紙照題目命名（封存區的 docs/archive/backlog-in-issues-status-page-computed.md
+# 檔名那一條不看這些前綴：決策紙照題目命名（例如舊紙 backlog-in-issues-status-page-computed.md
 # 會命中檔名樣式），種類與數量由 docs-four-classes-archive-for-superseded 那組守。
 # 內容那兩條（勾選框、段落標題）在這些前綴底下照管。
 # 2026-09-21（票 #412，老闆拍）：加封存區。被取代的決策紙搬進 docs/archive/ 檔名不變，名單原本沒跟上；

@@ -165,11 +165,13 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     # 進度檔的秩記交出去的替身（收過一次基底）；每輪那一格是選點時長大中的基底，只會比較大或一樣。
     assert progress.rounds and progress.rank == ledger.rank <= progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
-    assert progress.holdout_sets == 2 + sampling.holdout.random_sets
+    training = json.loads((_slot_npz(installed[0]).parent / TRAINING_FILE).read_text(encoding="utf-8"))
+    removed_holdouts = {"全部原牆"} & {item["label"] for item in training["training"]}
+    assert progress.holdout_sets == 2 + sampling.holdout.random_sets - len(removed_holdouts)
     assert progress.holdout_sets is not None and progress.axis_points is not None
     assert progress.validation_total == progress.validation_done == progress.holdout_sets * progress.axis_points
-    training = json.loads((_slot_npz(installed[0]).parent / TRAINING_FILE).read_text(encoding="utf-8"))
     assert len(training["holdout"]) == progress.holdout_sets and len(training["training"]) == progress.training_sets
+    assert "全部原牆" not in {item["label"] for item in training["holdout"]}
 
 
 def test_search_start_finds_the_built_surrogate(installed: tuple[Path, SurrogateBuilds, Record]) -> None:

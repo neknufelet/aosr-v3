@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from typing import Literal
 
@@ -11,9 +13,19 @@ import numpy as np
 
 from aosr.physics.fem_full_batch import FullSolveBatch, checked_workers, collect_refinement_steps
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, evaluate_reduced, impedance_rows, system_coefficients, walls_at
-from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
+from aosr.physics.fem_reduced import ImpedanceRows
+from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances, PatchKeys
 from aosr.physics.fem_reduced_check import ValidationReport, _band_db, _checked_pairing, points_hex, third_octave_bands
 from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
+
+
+def _holdout_group_answers(holdouts: Sequence[ImpedanceRows], keys: PatchKeys) -> tuple[str, ...]:
+    """控制組自行量每組正規 JSON 的摘要，不呼叫產品的組身分算法。"""
+    documents = [[None if row[key][0] is None else
+                  [[complex(value).real.hex(), complex(value).imag.hex()] for value in row[key] if value is not None]
+                  for key in keys] for row in holdouts]
+    return tuple(hashlib.sha256(json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                          allow_nan=False).encode("utf-8")).hexdigest() for document in documents)
 
 
 def legacy_validate(
@@ -61,4 +73,5 @@ def legacy_validate(
         model_digest=matrices_digest(model.matrices),
         computation_digest=computation_digest(model),
         source_points=points_hex({name: operators.source_points[name] for name in model.source_names}),
-        receiver_points=points_hex({name: operators.receiver_points[name] for name in names}))
+        receiver_points=points_hex({name: operators.receiver_points[name] for name in names}),
+        holdout_group_digests=_holdout_group_answers(holdouts, operators.patch_keys))

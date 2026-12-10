@@ -1,7 +1,7 @@
 ---
 title: 第三階段 TMM 在顯卡上用單精度、矩陣乘法設全精度；#561 與 #562 兩把搜尋單精度尺各 0.001
 date_created: 2026-11-09
-date_modified: 2026-11-10
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "material-stage-tmm-gpu-single-precision-search-ruler.md"
@@ -10,6 +10,10 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 ---
 
 # 第三階段 TMM 在顯卡上用單精度、矩陣乘法設全精度；#561 與 #562 兩把搜尋單精度尺各 0.001
+
+> **現在的決定**：第三階段 TMM 在顯卡用單精度複數、矩陣乘法設全精度；兩把搜尋單精度尺只守起點（尺見登記簿），終點用完整模型驗算。
+> **拍板**：老闆 2026-10-11：「選A」；2026-11-06 核准起點尺、2026-11-09 搜尋目標單精度尺回「好」（見拍板段）
+> **以這幾張為準**：`blueprint/precision_contracts.toml`
 
 ## 問題
 
@@ -32,7 +36,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
   - 這一條也套到鏡像法、晚期混響與有限元素在顯卡上的單精度路：同一個預設可能讓它們一樣失準（未驗，推測）。這是助理補定，老闆拍的是 TMM。
 - 材料與有限元素、鏡像法、晚期混響一起在顯卡上跑（老闆原話「全部丟一起跑」）。有限元素在顯卡上用單精度還是雙精度，照舊等票 #253 量完再拍；本紙不改表二那一格。
 - 現有雙精度的移植考卷（三份凍結答案）照舊在中央處理器上跑，守「跟原套件一致」。這一條與下一條是給老闆選的 A 原本就寫明的內容。
-- 顯卡單精度另立自己的驗收尺。尺的數字在接進計算時（票 #561）照 `docs/decisions/precision-contract-rulers-live-in-one-registry.md` 登記到 `blueprint/precision_contracts.toml`，帶一張紙與一支變異考卷。#561 搜尋的那一把見文末「#561 登記的搜尋單精度尺」。
+- 顯卡單精度另立自己的驗收尺。尺的數字在接進計算時（票 #561）照 `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 登記到 `blueprint/precision_contracts.toml`，帶一張紙與一支變異考卷。#561 搜尋的那一把見文末「#561 登記的搜尋單精度尺」。
 - 顯卡上 `JAX_PLATFORMS` 要寫成 `cuda,cpu`：TMM 在 jit 裡的輸入檢查靠 `jax.debug.callback`，它要有 CPU 裝置，只給 `cuda` 時整支呼叫會失敗（#774）。這一條是助理補定。
 
 ## 為什麼
@@ -50,48 +54,40 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 | 顯卡 單精度＋矩陣乘法全精度 | 0.051 s | 8.9e-6 | 5.9e-7／6.8e-4 | 0 |
 
 - A 比 B 快約 10 倍，比顯卡雙精度快約 22 倍；吸音差不到十萬分之一，上述 1115 格的梯度方向沒有翻過。快慢只代表這份 TMM 工作量。
-- 單精度的基本運算（三角、指數、開根號、複數乘除）在顯卡與中央處理器上都在 3.2×10⁻⁷ 以內（外部工作區的 opcheck 輸出）。顯卡預設失準的來源是矩陣乘法：只把矩陣乘法改成全精度、其他不動，吸音差就從 1.3e-3 降到 8.9e-6，跟中央處理器單精度一樣，而且更快。
-- 吸音差不含 Mechel 1976 在 C＝60 的跳階：模型本身在那裡跳 0.015，單精度在跳階邊上可能選到另一邊的公式（梯度差 5.8e-2）。
-- 排除 C＝60 後的梯度最大差（顯卡兩路 5.4e-2、中央處理器單精度 1.5e-2）都出在 mechel_gf_highX 流阻 10⁵ 那一案的厚度；這一格乘上參數後的梯度只有 1.1×10⁻⁶（厚層已飽和）。
-- 三份凍結答案的 186 案在單精度下都沒有溢位。
-- 量測程式與原始輸出在外部工作區 `~/aosr-v3-work/560-tmm-precision/`（`measure.py`、`compare.py`、`opcheck.py`、`out/`）；數字也貼在票 #561。
+- 單精度基本運算、Mechel 1976 跳階、凍結答案溢位的量測細節與原始輸出位置原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 
 ## 代價
-
 - 顯卡單精度跟凍結答案比不到 10⁻¹²，要另立一把較寬的尺；那把尺要等接進計算時，用實際的參數範圍再量一次才訂得下。
-- Mechel 1976 的 C＝60 跳階在單精度下更容易踩到；產品預設的多孔材模型在票 #309 定（老闆傾向 Miki）。
+- Mechel 1976 在 C＝60 的跳階、#248 當初沒設矩陣乘法精度可能被 TF32 影響，這兩條代價原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 - 雲端 `verify` 沒有顯卡，顯卡路的考卷怎麼掛仍歸票 #249。
-- 當初 #248 量三路「單精度梯度對雙精度」時沒有設矩陣乘法精度，那幾個數字可能被 TF32 放大（未驗，推測）；票 #253 量的時候要設全精度並記在證據裡。
 - 最佳化會走到凍結題目沒涵蓋的參數；高損耗厚層多層連乘若在單精度下出現條件數問題，再考慮阻抗遞迴或散射矩陣，不先改。
 
 ## 拍板
 
 2026-10-11，老闆在對話裡回「選A」。同一則的原話：「感覺用miki? jca 好像不是很理想 太詳細了。 然後我們材料一定要在顯卡,目前ism/晚期混響都已經是,之前也有測過fem的方式有機會放到顯卡,全部丟一起跑」。
 
-更早的兩則原話：「關於經度的部分 因為我們的險卡雙鯨度fp64很慢 我記得我們那時候是說 雙fp32來做 的樣子(實部,需部)」；「我們之前有測過單雙鯨度 然後之前的選擇說要做材料再來看」。
-
-助理建議 A。外部顧問同日對 #771–#773 的覆核是參考，不是拍板。
+更早的兩則原話與外部顧問同日覆核的註記原文見 `docs/archive/history-2026-q4.md` 的「舊段落：stage-three-six-category-gpu-single-precision-ruler.md」節。
 
 2026-11-09，#562 六類搜尋目標的單精度尺：助理問「顯卡單精度對中央處理器雙精度，J 差超過 0.001 就停」，老闆回「好」。
 
 ## #561 登記的搜尋單精度尺
 
-2026-11-06 那一版取代 `docs/archive/material-stage-tmm-gpu-single-precision.md`，上面各節照抄，只補這一節（登記新尺要帶新紙）。本節照 2026-11-06 原文，契約 `rom_search_gpu_single_vs_cpu_double` 的值 0.001 不變，登記簿改指本紙。
+2026-11-06 那一版取代 `docs/archive/history-2026-q4.md` 的「material-stage-tmm-gpu-single-precision.md」節，上面各節照抄，只補這一節（登記新尺要帶新紙）。本節照 2026-11-06 原文，契約 `rom_search_gpu_single_vs_cpu_double` 的值 0.001 不變，登記簿改指本紙。
 
 2026-11-06 老闆核准：同一 θ、同一替身與搜尋設定，顯卡單精度鏈對中央處理器雙精度的
 `objective_total` 絕對差不得超過 0.001 dB。唯一數值來源是 `blueprint/precision_contracts.toml` 的
-`rom_search_gpu_single_vs_cpu_double`；登記單位為 absolute，truth 明記比較量的單位是 dB。
+`rom_search_gpu_single_vs_cpu_double`；登記單位為 absolute，truth 明記比較量的單位是 dB。機器對帳：`設定 blueprint/precision_contracts.toml contract[name=rom_search_gpu_single_vs_cpu_double].value = 0.001`。
 
 ### 工程依據
 
 | 參照 | 數字 | 出處 | 0.001 dB 是它的幾分之一 |
 |---|---|---|---|
-| 搜尋換方案的改善門檻 | 0.05 dB | `src/aosr/config/data/material_gradient.toml` 的 `improvement_threshold` | 1/50 |
+| 搜尋換方案的改善門檻 | 0.05（六類目標總分的差，不是 dB） | `src/aosr/config/data/material_gradient.toml` 的 `improvement_threshold` | 單位不同，不直接比 |
 | 替身對完整模型的帶能量尺 | 0.011 dB | 登記簿 `fem_reduced_holdout_band_db` | 約 1/11 |
 | 替身對完整模型的逐頻尺 | 0.224 dB | 登記簿 `fem_reduced_holdout_frequency_db` | 約 1/224 |
 | 顯卡單精度實差（109 號房起點） | 2.0e-5 dB | 外部工作區 `~/aosr-v3-work/561-rom-gpu-search/evidence/` | 尺留 50 倍 |
 
-推論（工程暫定）：單精度誤差在 0.001 dB 以內，比搜尋做決定的門檻小 50 倍，也比替身本身被允許的誤差小一個數量級，
+推論（工程暫定）：單精度誤差在 0.001 dB 以內，比替身本身被允許的誤差小一個數量級，（2026-12-10 對程式補記，#1762）原寫「比搜尋做決定的門檻小 50 倍」不成立：門檻是總分的差、不是 dB，兩者沒換算過；單精度能不能用靠的是上表實差與尺之間的餘裕，
 大幅降低「換不換方案」被單精度翻盤的風險，但不保證不翻：兩點各差 0.001 dB 時改善量最多差 0.002 dB，
 改善量正好落在門檻邊上仍可能翻；而且把關只守起點。最後設計照舊用完整模型在中央處理器雙精度驗算，單精度不進最後的數字。
 
@@ -120,7 +116,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 
 ## #562 登記的六類搜尋目標單精度尺
 
-本紙取代 `docs/archive/material-stage-tmm-gpu-single-precision-search-ruler.md`：上面各節與「#561 登記的搜尋單精度尺」照抄，只補這一節。
+本紙取代 `docs/archive/history-2026-q4.md` 的「material-stage-tmm-gpu-single-precision-search-ruler.md」節：上面各節與「#561 登記的搜尋單精度尺」照抄，只補這一節。
 
 #562 把搜尋改用六類目標 J（`objective_total`：音色、聆聽區、早期反射、殘響、左右對稱五類加權，加上低頻類乘 0.25，低頻含代理、30～300 Hz；無因次）。
 2026-11-09 老闆核准：同一 θ、同一替身與搜尋設定，顯卡單精度鏈對中央處理器雙精度的 J 絕對差不得超過 0.001。
@@ -134,7 +130,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 | 顯卡單精度實差（109 號房 10 點最大） | 1.26e-5 | 外部工作區 562-six-search 底下 gpu-measure 的 measurement-109-r2.json（數字也貼在票 #562） | 尺留約 80 倍 |
 
 - 照 #561 留 50 倍是 6.3e-4，取整到 0.001，跟 #561 那把尺同一個數。
-- 改善門檻那一格的註解仍寫「單位同 screening_total」；J 之下搜尋設定的單位另題定，定了若改門檻，要回頭看這一格的比例。
+- 改善門檻那一格的註解已改成「六類目標 objective_total 的絕對差」（2026-12-10 對程式補記，#1762）；若改門檻，要回頭看這一格的比例。
 - 跟 #561 一樣只守起點，不保證改善量落在門檻邊上不翻；最後設計用完整模型驗算，可選顯卡求解，六類評分固定中央處理器雙精度。
 
 ### 驗證範圍

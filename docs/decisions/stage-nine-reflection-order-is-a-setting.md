@@ -1,7 +1,7 @@
 ---
 title: 第九段三路接合、細頻率軸與物理量報表（反射階數是設定、預設三階）
 date_created: 2026-09-17
-date_modified: 2026-11-10
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "stage-nine-geometric-late-split-by-order.md"
@@ -10,6 +10,10 @@ summary: "幾何路與晚期混響按反射階數分工，而**交接階數是�
 ---
 
 # 第九段三路接合、細頻率軸與物理量報表（反射階數是設定、預設三階）
+
+> **現在的決定**：三路接合，反射交接階數 K 露出成設定、預設 3；有限元素算到 300 Hz，300 Hz 以上接幾何路。
+> **拍板**：老闆 2026-09-17：「反射的階數要露出，可以調整，目前設定 3 為了和上一代比對」
+> **以這幾張為準**：`src/aosr/config/data/capabilities.toml`
 
 本紙取代 `stage-nine-geometric-late-split-by-order.md`（同一天）：把第 5 條寫死的三階改成**露出來的設定**（老闆 2026-09-17 拍），並依另一條平行量測線的證據改寫「代價」那一段的適用範圍——前一張紙那句「這具引擎分不出 1 dB 以內的擺法差異」講得比證據多，見下。其餘逐字沿用。前一張紙取代 `stage-nine-three-lane-stitch-and-report-random-incidence.md`，只改第 5 條的幾何能量定義、報表四欄算式與總和那一行；前一張紙取代 `stage-nine-three-lane-stitch-and-report-with-interference.md`，只改第 3 條的吸音率定義與第 9 條 T20 的角色（票 #306），更前一張再取代 `stage-nine-three-lane-stitch-and-report.md`。
 
@@ -35,7 +39,7 @@ summary: "幾何路與晚期混響按反射階數分工，而**交接階數是�
 4. 當 f_s ≥ 300 Hz，不跑平滑交接，直接在 300 Hz 硬切換；≤300 Hz 用有限元素，>300 Hz 用幾何路，報表標出「被上限硬切」，總和照常輸出。老闆在票 #281 最新留言明說 f_s = 300 也算這一條；「300 Hz 那一點歸有限元素」是助理補定，老闆未逐字拍板。網頁單方案與舊搜尋的頻率軸本身不另補 300 Hz 這一點：20 Hz 起的 1/24 八度點在 300 Hz 兩側是約 293.4 Hz 與 302.0 Hz，≤300 Hz 的 94 點由有限元素算、>300 Hz 的點只給幾何路；「300 Hz 那一點歸有限元素」指 300 Hz 這個邊界值落在有限元素那一側（助理補定）。先前留言所說「這間要拉高有限元素上限」已被這則最新留言取代：老闆說高於 300 Hz 的 f_s 已經不是 f_s、模態太多而不重要。
 5. 幾何路與晚期混響按**反射階數**分工：交接階數 K 以內的鏡面部分留在鏡像法，被散射掉的那一份與**K 階以上全部**交給晚期混響。逐頻的算式是
    `E_geo = |p_direct + Σ_{k=1..K} (1−s)^{k/2}·p_k|² + Σ_{k=1..K} [1 − (1−s)^k]·A_k + (E_late − Σ_{k=1..K} A_k)`。
-   **K 是露出來的設定，預設 3**（老闆 2026-09-17 拍：「反射的階數要露出，可以調整，目前設定 3 為了和上一代比對」）。所以 3 這個值是**相容性的選擇，不是精度上的選擇**——決策紙不再把它寫成常數，改值不必開新紙，但改預設值要。主線目前把鏡像法列舉的階數硬上限寫成 3、四階以上直接報錯（`src/aosr/physics/room_paths.py`），那條界線要跟著放寬，怎麼放與誰守見票 #341。
+   **K 是露出來的設定，預設 3**（老闆 2026-09-17 拍：「反射的階數要露出，可以調整，目前設定 3 為了和上一代比對」）。所以 3 這個值是**相容性的選擇，不是精度上的選擇**——決策紙不再把它寫成常數，改值不必開新紙，但改預設值要。主線目前把鏡像法列舉的階數硬上限寫成 3、四階以上直接報錯（`src/aosr/physics/room_paths.py`），那條界線要跟著放寬，怎麼放與誰守見票 #341。（2026-12-10 對程式補記，#1762）已放寬：程式收的上限以 `room_paths.SUPPORTED_MAX_ORDER` 為準，數值只有 K=3 有考卷守，見能力表 `three_lane_report` 那一節。
    `p_k` 是第 k 階全部反射路徑壓力的複數和（同階內的干涉本來就在裡面）；`(1−s)^{k/2}` 是「每次反射壓力乘 √(1−s)」連乘 k 次——能量乘 (1−s)、壓力幅值就乘 √(1−s)。`A_k` 是晚期混響精確解按反射階數展開的第 k 階分量（源項、正規化與 Eyring 比值照 `late-energy-random-incidence-reciprocal-form-factors.md`），`E_late − Σ_{k≤K} A_k` 是 K 階以上那一段。第一項是模平方、其餘兩項非負，所以總能量恆不為負。
    2026-11-10（#1057）起 A_k 與上面第 3 條 Eyring 代入的吸音率都含空氣吸收（`late-energy-random-incidence-reciprocal-air-absorption.md` 決定 7）。
    報表四欄照這條定義拆：直達 `|p_direct|²`；反射 `|Σ_{k≤K} (1−s)^{k/2}·p_k|²`；干涉 `2·Re(p_direct · conj(Σ_{k≤K} (1−s)^{k/2}·p_k))`；晚期 `Σ_{k≤K} [1−(1−s)^k]·A_k + (E_late − Σ_{k≤K} A_k)`。報表要把當次用的 K 印出來。四欄相加等於 `E_geo`。
@@ -54,7 +58,7 @@ summary: "幾何路與晚期混響按反射階數分工，而**交接階數是�
 9. 三路接合因交接區間與上一代不同，依 `docs/decisions/legacy-answers-three-roles.md` 判第二類：上一代答案照量、照留但不擋合併；擋合併的獨立性質是兩邊權重和恆為 1、交接段外只剩單一路，以及硬切換連續性，也就是 300 Hz 邊界的頻率軸與總和不得缺值或重複。把硬切換連續性列為獨立性質，以及要求 300 Hz 邊界不缺不重，都是助理補定，老闆未逐字拍板。
    T20 的上一代答案在票 #306 後降為第二類，以 `docs/decisions/late-decay-t20-t30-property-contracts-512-orders.md` 的精確常數 Eyring 性質擋合併。T30 是上一代沒有的第二類，擋合併的獨立性質是：餵入已知斜率的單一指數衰減時，T20 與 T30 都要算回同一個值；容差到實作時依量測訂，本紙不虛構。老闆在票 #251 回 A 採三類規則，票 #281、#286 與 #287 分別拍接合、擬合算法及兩種殘響時間的契約角色。
 10. 主線 `src/aosr/config/fem_lane.py` 的 `FEM_FMAX_CAP_HZ = 250.0` 是照上一代搬來的設定；引擎籃（`tests/engine/`）的設定答案考卷 `tests/engine/test_shoebox_mesh.py` 拿它對上一代凍結值，本紙不改它。v3 正式路徑另立自己的 300 Hz 上限常數，名稱到實作時再定。
-    `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 的有限元素小節中，≤250 Hz、29 點是既有考卷的凍結題目；`docs/decisions/fem-contract-fenics-frozen-answers.md` 的 FEniCS（外部有限元素程式）題目檔自帶網格；`docs/decisions/fem-numerical-tools-pydiso-cpu-cudss-gpu.md` 所記 20～250 Hz 網格量測與既有 29 點成本證據也維持有效。
+    `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 的有限元素小節中，≤250 Hz、29 點是既有考卷的凍結題目；`docs/decisions/fem-contract-fenics-frozen-answers.md` 的 FEniCS（外部有限元素程式）題目檔自帶網格；`docs/decisions/fem-reduced-model-holdout-score-ruler.md` 所記 20～250 Hz 網格量測與既有 29 點成本證據也維持有效。
     這些既有考卷與證據不因本紙失效；剛性九點考卷改用哪張網格到實作時再定，雲端時間會增加。這是票 #280 留言 2 記下的落地影響。
 
 總和以能量域計算：`E_total = w_FEM·E_FEM + w_geo·[E_direct + E_reflection + E_interference + E_late_share]`；四項就是第 5 條報表四欄（散射留存權重已經在裡面），w 是對應權重。各欄保留線性能量，顯示時才另換成所需單位；本紙不把相對值稱為聲壓級。
