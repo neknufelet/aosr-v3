@@ -309,11 +309,8 @@ def _number(node: object, where: str) -> float:
 
 
 def _positive(node: object, where: str) -> float:
-    """收窄成嚴格大於 0 的 float。0 或負數就丟 ValueError 指名在哪一格。"""
-    value = _number(node, where)
-    if value <= 0.0:
-        raise ValueError(f"{where} 必須大於 0（是 {value!r}），房間三邊與聲速不為 0")
-    return value
+    """房間三邊與聲速共用正有限數檢查，保留原本非正數的訊息。"""
+    return _positive_finite(node, where, "房間三邊與聲速不為 0")
 
 
 def _positive_finite(node: object, where: str, tail: str) -> float:
@@ -342,6 +339,9 @@ def _xyz(mapping: dict[str, object], where: str) -> Point:
     for key in _XYZ_KEYS:
         if key not in mapping:
             raise ValueError(f"{where} 缺欄位：{key}")
+        value = _number(mapping[key], f"{where}.{key}")
+        if not math.isfinite(value):
+            raise ValueError(f"{where}.{key} 不是有限的數（是 {value!r}）")
     return Point(
         x=_number(mapping["x"], f"{where}.x"),
         y=_number(mapping["y"], f"{where}.y"),

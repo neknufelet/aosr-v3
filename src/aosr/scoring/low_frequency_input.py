@@ -39,6 +39,9 @@ def low_frequency_input(
     allowed = {ReceiverRole.PRIMARY, ReceiverRole.SURROUNDING}
     if any(point.role not in allowed for point in receiver_set.points):
         raise LowFrequencyInputError("座位必須是一個主位加前後左右上下六方向", ReasonCode.LOW_FREQUENCY_SEAT_LAYOUT_INVALID)
+    positions = [point.position_m for point in receiver_set.points]
+    if len(set(positions)) != len(positions):
+        raise LowFrequencyInputError("座位座標不可重合", ReasonCode.LOW_FREQUENCY_SEAT_LAYOUT_INVALID)
     if not isinstance(frequency_hex, tuple) and set(frequency_hex) != expected:
         raise LowFrequencyInputError("每支喇叭與每個座位都必須帶頻率軸", ReasonCode.MISSING_POINTS)
     speakers = []
