@@ -359,3 +359,63 @@ def test_swallowed_signal_reappears_at_stop_check(tmp_path: Path, monkeypatch: p
     finally:
         if latch is not None:
             latch.clear()
+
+
+@pytest.mark.parametrize('mode', ('start', 'resume'))
+def test_stop_during_gpu_preflight_skips_cpu_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    import jax
+    from types import SimpleNamespace
+    from typing import cast
+    from aosr import runtime
+    from aosr.gradient import gpu_preflight, worker, material_gradient
+    from tests.engine._material_gradient_loop_probe import synthetic_objective
+    from tests.engine.test_material_gradient_max_depth import PRESET, _kept, _settings
+
+    project = _project().model_copy(update={'device': 'gpu'})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    designs = run.designs_for((PRESET,) * 6, _settings(), kept=_kept())
+    objective = synthetic_objective(designs, [0])
+    references: list[str] = []
+    def gpu_value(theta: jax.Array) -> tuple[jax.Array, material_gradient.ObjectiveAux]:
+        (tmp_path / run.STOP_FILE).touch()
+        return objective(theta)
+    problem = cast(run.GradientProblem, SimpleNamespace(designs=designs, objective=gpu_value,
+                    header=SimpleNamespace(ranges={}), rebuilt_id=project.gradient_id))
+    monkeypatch.setattr(run, 'load_problem', lambda project: problem)
+    monkeypatch.setattr(runtime, 'jax_settings', lambda: ('cuda,cpu', True))
+    monkeypatch.setattr(jax, 'default_backend', lambda: 'gpu')
+    def reference(*args: object) -> float:
+        references.append('CPU')
+        return 1e6
+    monkeypatch.setattr(gpu_preflight, 'cpu_reference', reference)
+    code = worker.run_worker(tmp_path, cast(worker.Mode, mode), should_stop=run.stop_requested(tmp_path))
+    status = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())
+    assert references == [], '按停止後仍然啟動 CPU 參考驗算'
+    assert code == worker.EXIT_STOPPED and status.state == 'stopped'
+    assert not (tmp_path / run.LEDGER_FILE).exists()
+
+
+def test_interrupt_while_writing_finished_is_caught(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr import runtime
+    from aosr.gradient import worker
+    from aosr.gradient.material_gradient import StopCheck
+
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, _project())
+    original_status = worker._status
+    def status(folder: Path, state: run.State, started: str, message: str | None = None, *,
+               unestimable_reason: str | None = None) -> None:
+        if state == 'finished':
+            raise KeyboardInterrupt
+        original_status(folder, state, started, message, unestimable_reason=unestimable_reason)
+    def searched(folder: Path, *, should_stop: StopCheck | None) -> None:
+        (folder / run.RESULT_FILE).write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(runtime, 'jax_settings', lambda: ('cpu', True))
+    monkeypatch.setattr(worker, 'run_search', searched)
+    monkeypatch.setattr(worker, '_status', status)
+    try:
+        code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)
+    except KeyboardInterrupt:
+        pytest.fail('寫 finished 時的終止訊號逃出 run_worker')
+    saved = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())
+    assert code in (worker.EXIT_DONE, worker.EXIT_STOPPED)
+    assert saved.state != 'running'

@@ -59,6 +59,9 @@ from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
 )
+from aosr.gui.gradient_completion import (
+    FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
+)
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -127,6 +130,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_stopped": "終點已停止，可以重跑終點",
     "endpoint_interrupted": "終點的服務不見了、沒留下離開碼，可以重跑終點",
     "endpoint_failed": "終點失敗，可以重跑終點",
+    "endpoint_blocked": "已有終點檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再重試終點",
     "done": "做完了：終點算好、方案已匯出",
 }
 # 替身核不過的一種（#1082 段 2-3c）：這一場的家族有替身建模時沒訓練過的；狀態照舊是 surrogate_refused（畫面有重建的路），字換這一句。
@@ -294,6 +298,7 @@ class GradientJobs:
         self.settings_path = None if settings_path is None else settings_path.resolve()
         self.python = python
         self.lock = threading.RLock()
+        self._completion = FolderChecks(self.lock)
 
     # ---- 讀輸入 ----
 
@@ -456,7 +461,7 @@ class GradientJobs:
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""
         root = self._dir(job.job_id) / "root"
-        found = sorted(path for path in root.iterdir() if (path / PROJECT_FILE).is_file()) if root.is_dir() else []
+        found = sorted(path for path in root.iterdir() if not path.name.startswith(".") and (path / PROJECT_FILE).is_file()) if root.is_dir() else []
         if len(found) > 1:
             raise RuntimeError(f"{root} 底下有 {len(found)} 個搜尋資料夾，一跑只該有一個")
         return found[0] if found else None
@@ -473,7 +478,7 @@ class GradientJobs:
         record = self._exit(job.job_id, index)
         return ("finished", record) if record is not None else ("vanished", None)
 
-    def _state(self, job: GradientJob, folder: Path | None) -> str:
+    def _state(self, job: GradientJob, folder: Path | None, *, probe: bool = True) -> str:
         if not job.steps:
             return "failed"
         step = job.steps[-1]
@@ -483,13 +488,18 @@ class GradientJobs:
             if step.stop_requested:
                 return "endpoint_stopping" if endpoint else "stopping"
             return "endpoint_running" if endpoint else ("searching" if folder is not None else "checking")
+        code = None if record is None else record.exit_code
+        if code == 0:
+            return "done" if endpoint else "searched"
+        check = self._completion.check(folder_snapshot(folder, endpoint=endpoint), probe=probe)
+        if check.completed:
+            return "done" if endpoint else "searched"
+        if endpoint and folder is not None and not check.unavailable and ((folder / ENDPOINT_FILE).exists() or check.reason is not None):
+            return "endpoint_blocked"
         if status == "vanished":
             if step.stop_requested:
                 return "endpoint_stopped" if endpoint else "stopped"
             return "endpoint_interrupted" if endpoint else "interrupted"
-        code = None if record is None else record.exit_code
-        if code == 0:
-            return "done" if endpoint else "searched"
         if code == EXIT_STOPPED:
             return "endpoint_stopped" if endpoint else "stopped"
         if endpoint:
@@ -529,7 +539,7 @@ class GradientJobs:
 
     def view(self, job: GradientJob) -> dict[str, object]:
         folder = self.folder(job)
-        state = self._state(job, folder)
+        state = self._state(job, folder, probe=False)
         progress, note = self._progress(folder)
         steps = []
         for index, step in enumerate(job.steps):
@@ -561,17 +571,26 @@ class GradientJobs:
             return dict(WALLS)
 
     def _state_text(self, job: GradientJob, state: str) -> str:
+        if state == "endpoint_blocked":
+            folder = self.folder(job)
+            if folder is not None and not (folder / ENDPOINT_FILE).exists():
+                return self._completion.check(folder_snapshot(folder, endpoint=True), probe=False).reason or STATE_TEXTS[state]
         if state == "endpoint_running":
             phase = endpoint_phase_text(self.folder(job))
             if phase is not None:
                 return f"終點計算中（{phase}）"
+        text = STATE_TEXTS[state]
         if state == "surrogate_refused":
             refusal = self._refusal(job)
             if refusal is SurrogateNotTrainedOn:
-                return NOT_TRAINED_STATE_TEXT
+                text = NOT_TRAINED_STATE_TEXT
             if refusal is FixedCandidateInaccurate:
-                return INACCURATE_STATE_TEXT
-        return STATE_TEXTS[state]
+                text = INACCURATE_STATE_TEXT
+        if job.steps and state in ("failed", "interrupted", "stopped", "endpoint_failed", "endpoint_interrupted", "endpoint_stopped", "surrogate_refused"):
+            check = self._completion.check(folder_snapshot(self.folder(job), endpoint=job.steps[-1].kind == "endpoint"), probe=False)
+            if check.unavailable:
+                return f"{text}；完成狀態一時核不出來"
+        return text
 
     def _jobs(self) -> list[GradientJob]:
         found = []
@@ -762,13 +781,26 @@ class GradientJobs:
                 return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)])),
                         **({"material_warnings": warnings} if warnings else {})}
 
+    def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
+        status, record = self._step_state(job, len(job.steps) - 1) if job.steps else ("vanished", None)
+        needed = bool(job.steps) and status != "running" and (record is None or record.exit_code != 0)
+        return folder_snapshot(self.folder(job) if needed else None,
+                               endpoint=bool(job.steps) and job.steps[-1].kind == "endpoint")
+
     def get(self, job_id: str) -> dict[str, object]:
+        with self.lock:
+            snapshot = self._completion_snapshot(self._job(job_id))
+        self._completion.check(snapshot)
         with self.lock:
             return self.view(self._job(job_id))
 
     def listing(self) -> dict[str, object]:
         """清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
         查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。"""
+        with self.lock:
+            snapshots = [self._completion_snapshot(job) for job in self._jobs()]
+        for snapshot in snapshots:
+            self._completion.check(snapshot)
         with self.lock:
             jobs = [self.view(job) for job in self._jobs()]
             try:
@@ -807,10 +839,11 @@ class GradientJobs:
             return self.view(job)
 
     def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:
+        self.get(job_id)  # 完成核對在開服務與工作鎖之外；鎖內只採用仍符合內容鍵的快取。
         with self.launching():
             job = self._job(job_id)
             folder = self.folder(job)
-            state = self._state(job, folder)
+            state = self._state(job, folder, probe=False)
             if not self._actions(job, state, folder)[action] or folder is None:
                 word = "接續" if action == "resume" else "跑終點"
                 raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能{word}")
