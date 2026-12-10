@@ -45,6 +45,7 @@ from aosr import runtime
 from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS
 
 if TYPE_CHECKING:
+    from aosr.materials.library import LibraryEntry
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.config.fem_reduced import ReducedModelSettings
@@ -315,6 +316,8 @@ class _Run:
     device_reason: str | None = None
     # 命令列的固定面展開到面片（面片 → 構造代號）：裝進格子前的閘門照它核（3a 替-19）。
     fixed_surfaces: dict[str, str] = field(default_factory=dict)
+    material_entries: tuple[LibraryEntry, ...] = ()
+    material_allowed: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -528,7 +531,8 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
         max_full_solves=settings.max_full_solves, stop_residual=settings.stop_residual))
     return _Run(work, stage, slot, replace, scheme, sampling, settings, materials, fixed, workers, args.dense_threads,
-                progress, start, device=device, device_reason=reason, fixed_surfaces=frozen)
+                progress, start, device=device, device_reason=reason, fixed_surfaces=frozen,
+                material_entries=entries, material_allowed=allowed)
 
 
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
@@ -542,6 +546,7 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     from aosr.config.paths import config_path
     from aosr.gradient import run
     from aosr.gradient.cli import keep_signal_handlers
+    from aosr.gradient.material_checks import check_build_materials
     from aosr.gradient.endpoint import checked_air
     from aosr.gradient.surrogate_coverage import untrainable_problems
     from aosr.gradient.surrogate_training import TrainingSets, same_configuration
@@ -557,8 +562,8 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     saved = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
     axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0]
     materials = job.materials
-    run.check_user_families(materials, axis, density_kg_m3=scheme.scene.density_kg_m3,
-                            sound_speed_m_s=scheme.scene.sound_speed_m_s)
+    for note in check_build_materials(materials, axis, scheme, job.material_allowed, job.fixed_surfaces, job.material_entries):
+        sys.stderr.write(f"注意：{note}\n")
     configurations, search, expanded = _configurations(job, axis, capabilities, directivity)
     with keep_signal_handlers():
         operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
