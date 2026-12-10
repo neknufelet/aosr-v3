@@ -3,7 +3,7 @@
 開工先讀這一份。「規矩」那一節由規矩卡生成、被標記包住，手改雲端即紅；標記外四節手寫，改完跑 `uv run python -m governance.render_entry` 重生（它同時寫 `AGENTS.md` 那張指路牌）。這一份有行數上限，所以每一節都不留閒話：空行也算一行。
 ## 座標
 - 這個 repo 是 v3 的治理層——規矩本身；每一條規矩都從 v2 的事故長出來，不從舊 repo 搬。
-- 產品程式（引擎）的新家是 `src/aosr/`：舊引擎**不搬進來**，一段一段長——一段＝一個跑得起來的小功能，從第一行起就被全部規矩咬；決定見 `docs/decisions/engine-grows-by-room-workflow.md`。
+- 產品程式（引擎）的新家是 `src/aosr/`：舊引擎**不搬進來**，一段一段長——一段＝一個跑得起來的小功能，從第一行起就被全部規矩咬；決定見 `docs/decisions/engine-first-block-config-shape.md`。
 - 一條規矩一張卡：卡在 `governance/rules/`、檢查程式在 `governance/checks/`、必紅樣本在 `governance/fixtures/`。
 - 拍板過的決定一題一張紙，在 `docs/decisions/`：要動契約、裁判或門檻，先去那裡找那張紙。
 - 一張票一個資料夾 `~/aosr-v3-work/<票號>-<短名>/`，worktree（第二個工作目錄）住它底下的 `tree/`、分支同名；開樹、列樹、拆樹只走 `uv run python -m governance.worktrees`（`new`／`list`／`remove`），不手打 `git worktree add`；決定見 `docs/decisions/worktrees-live-with-the-work-folder.md`。
