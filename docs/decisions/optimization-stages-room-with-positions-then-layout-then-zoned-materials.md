@@ -12,8 +12,8 @@ summary: "第一階段房型與喇叭、接收點位置一起用黑箱搜尋，�
 # 三個最佳化階段各調什麼：房型與位置一起找、房間固定後調擺位與物件、切區貼材料
 
 > **現在的決定**：第一階段房型與喇叭、接收點位置一起黑箱搜尋；第二階段房間固定，調喇叭、座位與物件，物件只進鏡像法；第三階段切區貼材料，TMM 梯度只改阻抗、先不回頭。
-> **拍板**：老闆 2026-09-30：「不用吧 如果第二階段桌板還要進去會好久 就這樣」
-> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`、`src/aosr/config/data/compute_devices.toml`
+> **拍板**：老闆 2026-09-30 回「1 ok」確認三階段重述；桌板不進網格原話「不用吧 如果第二階段桌板還要進去會好久 就這樣」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`、`src/aosr/config/data/compute_devices.toml`、`src/aosr/config/data/room_plan.toml`、`src/aosr/config/data/room_proportions.toml`、`src/aosr/gui/advanced_params.toml`
 
 ## 問題
 

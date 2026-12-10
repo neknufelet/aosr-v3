@@ -13,7 +13,7 @@ summary: "正式路徑以剛性解析解與凍結的 FEniCS 外部答案擋合�
 
 > **現在的決定**：有限元素正式路徑由兩條擋合併：剛性九點對解析解、對凍結 FEniCS 答案（尺見登記簿）；版本庫只放題目與答案，自我收斂留本機；對上一代降為相容紀錄。
 > **拍板**：老闆 2026-09-14：「A」
-> **以這幾張為準**：`governance/rules/fenics-answers-carry-provenance.toml`
+> **以這幾張為準**：`governance/rules/fenics-answers-carry-provenance.toml`、`blueprint/precision_contracts.toml`
 
 ## 問題
 

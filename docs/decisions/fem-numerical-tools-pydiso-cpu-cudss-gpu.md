@@ -12,7 +12,7 @@ summary: "沿用 scikit-fem 組裝、P2 二次元素與 gmsh 每波長六格的�
 # 低頻有限元素採 scikit-fem 組裝、P2 原網格；處理器 pydiso-MKL 雙精度，預設顯卡 cuDSS 單精度加雙精度修正
 
 > **現在的決定**：沿用 scikit-fem 組裝與 P2 原網格；低頻有限元素預設走顯卡單精度分解加雙精度修正，修正目標見登記簿；顯卡不可用就報錯、不自動退回；各段用什麼裝置見計算裝置表。
-> **拍板**：老闆 2026-12-04：「修到 1e-12（更嚴）」
+> **拍板**：老闆 2026-12-04 同意顯卡預設、用不了報錯；同日 16:43 在決策卡點選項 A 把顯卡修正做得更嚴（卡上選項文字，不是口述；數值以登記簿為準）
 > **以這幾張為準**：`src/aosr/config/data/compute_devices.toml`、`blueprint/precision_contracts.toml`、`src/aosr/config/data/fem_reduced.toml`
 
 ## 問題

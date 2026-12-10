@@ -13,7 +13,7 @@ summary: "喇叭指向性第一版是工程基線：兩個參數、對喇叭軸�
 
 > **現在的決定**：喇叭指向性第一版採兩參數三維旋轉對稱近似；低頻全向、鏡像法逐路徑乘、晚期乘同一模型功率倍率。
 > **拍板**：老闆 2026-09-26：「我選 A，兩參數版本先作第一版工程基線，不再擴大成完整喇叭仿真。」
-> **以這幾張為準**：`src/aosr/config/data/directivity_defaults.toml`、`blueprint/precision_contracts.toml`
+> **以這幾張為準**：`src/aosr/config/data/directivity_defaults.toml`、`blueprint/precision_contracts.toml`、`src/aosr/config/data/capabilities.toml`
 
 ## 問題
 

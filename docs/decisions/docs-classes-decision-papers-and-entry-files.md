@@ -13,7 +13,7 @@ summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ �
 
 > **現在的決定**：docs 四類加封存區、一題一紙可合併取代；入口檔只生成規矩節與指路牌；份數與行數上限住標頭卡與入口檔卡。
 > **拍板**：老闆 2026-09-15：「60 個一定會超過，收也一定要收」
-> **以這幾張為準**：`governance/rules/doc-frontmatter-and-dates.toml`、`governance/rules/file-placement-allowlist.toml`、`governance/rules/entry-files-rendered-from-registry.toml`
+> **以這幾張為準**：`governance/rules/doc-frontmatter-and-dates.toml`、`governance/rules/decision-paper-structure.toml`、`governance/rules/file-placement-allowlist.toml`、`governance/rules/entry-files-rendered-from-registry.toml`
 
 ## 問題
 
