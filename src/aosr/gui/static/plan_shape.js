@@ -356,18 +356,29 @@ function planCutSegments(frame, plan) {
   const {segments} = cuts;
   return Object.fromEntries(CORNERS.map(corner => [corner, segments[corner]?.map(frame.toRoom)]));
 }
+function planOutline(cuts) {
+  if (!cuts) return [];
+  const {quad, segments} = cuts;
+  // 沿房間走一圈，後左、前右兩角先接側牆，再接端牆。
+  return [
+    ...(segments.front_left ?? [quad.front_left]),
+    ...(segments.back_left?.toReversed() ?? [quad.back_left]),
+    ...(segments.back_right ?? [quad.back_right]),
+    ...(segments.front_right?.toReversed() ?? [quad.front_right]),
+  ];
+}
 const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
 const sameSegment = (a, b) => Boolean(a && b) && (
   (samePoint(a[0], b[0]) && samePoint(a[1], b[1])) ||
   (samePoint(a[0], b[1]) && samePoint(a[1], b[0]))
 );
-function cornerRangeItems(room, fw, drawnPlan) {
-  if (asymmetric()) return [];
+function cornerRangePreview(room, fw, drawnPlan) {
+  if (asymmetric()) return null;
   const lowPlan = emptyPlan(fw), highPlan = emptyPlan(fw);
   let hasRange = false;
   for (const [key] of ROWS) {
     const span = typed(key, focusedKey, focusedEnd);
-    if (span.bad) return [];
+    if (span.bad) return null;
     // 固定列先等離格確定，再把打字中的值當成搜尋範圍。
     const low = fixedRow[key] ? current(key) : span.low;
     const high = fixedRow[key] ? low : span.high;
@@ -375,19 +386,22 @@ function cornerRangeItems(room, fw, drawnPlan) {
     put(highPlan, key, high);
     hasRange ||= high > low;
   }
-  if (!hasRange) return [];
+  if (!hasRange) return null;
   const frame = planFrame(room, fw);
-  const solid = planCutSegments(frame, drawnPlan);
-  const min = planCutSegments(frame, lowPlan), max = planCutSegments(frame, highPlan);
-  const items = [];
+  const solid = planCuts(frame, drawnPlan ?? emptyPlan(fw));
+  const max = planCuts(frame, highPlan), min = planCutSegments(frame, lowPlan);
+  const maxOutline = planOutline(max), solidOutline = planOutline(solid);
+  const overlaps = maxOutline.length === solidOutline.length
+    && maxOutline.every((point, i) => samePoint(point, solidOutline[i]));
+  const minimum = [];
   for (const corner of CORNERS) {
-    const maxSeg = max[corner], minSeg = min[corner];
-    if (maxSeg && !sameSegment(maxSeg, solid[corner])) items.push({corner, bound: "max", seg: maxSeg});
-    if (minSeg && !sameSegment(minSeg, maxSeg) && !sameSegment(minSeg, solid[corner])) {
-      items.push({corner, bound: "min", seg: minSeg});
+    const minSeg = min[corner];
+    if (minSeg && !sameSegment(minSeg, max?.segments[corner]?.map(frame.toRoom))
+        && !sameSegment(minSeg, solid?.segments[corner]?.map(frame.toRoom))) {
+      minimum.push({corner, seg: minSeg});
     }
   }
-  return items;
+  return {outline: overlaps ? [] : maxOutline.map(frame.toRoom), minimum};
 }
 // 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
 function focusSegments(key, end, room, fw) {
@@ -507,20 +521,28 @@ function drawFocus() {
   // 房間座標換成畫面座標走平面圖共用的那一套（#1699 前牆朝上：x、y 兩軸會互換，不能各算各的）。
   const scr = (point) => window.planMap.toScreen(svg, point);
   const drawnPlan = previewActive ? previewSpec : scheme?.scene?.plan;
-  const rangeItems = cornerRangeItems(room, fw, drawnPlan);
-  if (rangeItems.length) {
+  const range = cornerRangePreview(room, fw, drawnPlan);
+  if (range && (range.outline.length || range.minimum.length)) {
     const rangeGroup = document.createElementNS(ns, "g");
     rangeGroup.setAttribute("class", "plan-shape-range");
     rangeGroup.setAttribute("pointer-events", "none");
-    for (const {corner, bound, seg} of rangeItems) {
+    if (range.outline.length) {
+      const outline = document.createElementNS(ns, "polygon");
+      outline.setAttribute("class", "range-max");
+      outline.setAttribute("fill", "none");
+      outline.setAttribute("points", range.outline.map(point => scr(point).join(",")).join(" "));
+      outline.setAttribute("stroke-width", String(1.5 * unit));
+      rangeGroup.append(outline);
+    }
+    for (const {corner, seg} of range.minimum) {
       const line = document.createElementNS(ns, "line");
       const [p1, p2] = [scr(seg[0]), scr(seg[1])];
       line.setAttribute("x1", p1[0]); line.setAttribute("y1", p1[1]);
       line.setAttribute("x2", p2[0]); line.setAttribute("y2", p2[1]);
       line.setAttribute("stroke-width", String(1.5 * unit));
-      line.setAttribute("class", `range-${bound}`);
+      line.setAttribute("class", "range-min");
       line.dataset.corner = corner;
-      line.dataset.bound = bound;
+      line.dataset.bound = "min";
       rangeGroup.append(line);
     }
     svg.append(rangeGroup);

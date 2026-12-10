@@ -260,26 +260,33 @@ def _range_dashed_snapshot(page: Page) -> dict[str, object]:
       }
       const bg = layers.reduce(composite, [255, 255, 255]);
       const bgLum = lum(bg);
+      const paint = (node) => {
+        const style = getComputedStyle(node);
+        const [red, green, blue, alpha = 1] = parseColor(style.stroke);
+        const fgLum = lum(composite(bg, [red, green, blue, alpha * Number(style.strokeOpacity)]));
+        const contrast = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+        return {stroke: style.stroke, dash: style.strokeDasharray, contrast};
+      };
       const lines = [...svg.querySelectorAll('g.plan-shape-range line')].map(line => {
         const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
         const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
         const pts = [a, b].sort((p, q) => (p[0] - q[0]) || (p[1] - q[1])).flat();
-        const style = getComputedStyle(line);
-        const [red, green, blue, alpha = 1] = parseColor(style.stroke);
-        const fgLum = lum(composite(bg, [red, green, blue, alpha * Number(style.strokeOpacity)]));
-        const contrast = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
-        return {
-          pts,
-          stroke: style.stroke,
-          dash: style.strokeDasharray,
-          contrast,
-          bound: line.dataset.bound ?? null,
-          corner: line.dataset.corner ?? null,
-        };
+        return {pts, ...paint(line), bound: line.dataset.bound ?? null};
       });
       lines.sort((u, v) => (u.pts[0] - v.pts[0]) || (u.pts[1] - v.pts[1]) || (u.pts[3] - v.pts[3]));
-      return {accent, outlineStroke, lines};
+      const maximum = svg.querySelector('g.plan-shape-range polygon.range-max');
+      return {accent, outlineStroke, lines, maximum: maximum ? paint(maximum) : null};
     }"""))
+
+
+def _assert_maximum_outline(page: Page, points_m: list[list[float]]) -> None:
+    outline = page.locator("#plan-xy .plan-shape-range polygon.range-max")
+    expect(outline).to_have_count(1)
+    points = cast(list[list[float]], outline.evaluate("""polygon => Array.from(polygon.points, point =>
+        window.planMap.toRoom(polygon.ownerSVGElement, [point.x, point.y]))"""))
+    assert len(points) == len(points_m)
+    for point, expected in zip(points, points_m, strict=True):
+        assert point == pytest.approx(expected, abs=1e-3)
 
 
 def _open_corner_page(page: Page) -> None:
@@ -493,9 +500,9 @@ def test_invalid_cut_range_clears_both_previews_until_fixed(
             _open_range(page, key, "0.4", "1.2")
         page.locator("#plan-front-side-max").blur()
 
-        plan = page.locator("#plan-xy .plan-shape-range line")
+        plan = page.locator("#plan-xy .plan-shape-range > *")
         legend = page.locator("#plan-shape .plan-legend-range")
-        expect(plan).to_have_count(4)
+        expect(plan).to_have_count(3)
         expect(legend).to_have_count(2)
 
         box = page.locator(f"#plan-{field}")
@@ -510,9 +517,40 @@ def test_invalid_cut_range_clears_both_previews_until_fixed(
         assert legend.count() == 0
 
         box.fill(restored)
-        assert plan.count() == 4
+        assert plan.count() == 3
         assert legend.count() == 2
         expect(page.locator("#plan-range-state")).to_be_empty()
+        _assert_quiet(watched)
+
+
+def test_maximum_chamfer_outline_closes_along_inset_walls(tmp_path: Path, browser: Browser) -> None:
+    """以回饋的六列最多值驗證左圖整圈（含內移側牆），右圖虛線比原先 2 細。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        for key, maximum in (("side-front", "0.4"), ("front-end", "0.6"), ("front-side", "1.4"),
+                             ("back-end", "1.2"), ("back-side", "1.9")):
+            _open_range(page, key, "0", maximum)
+        page.locator("#plan-back-side-max").blur()
+
+        outline = page.locator("#plan-xy .plan-shape-range polygon.range-max")
+        expect(outline).to_have_count(1)
+        expect(outline).to_have_css("fill", "none")
+        assert outline.evaluate("node => getComputedStyle(node).strokeDasharray") != "none"
+        assert page.locator("#plan-xy .plan-shape-range line.range-max").count() == 0
+        points = cast(list[list[float]], outline.evaluate("""polygon => Array.from(polygon.points, point =>
+            window.planMap.toRoom(polygon.ownerSVGElement, [point.x, point.y]))"""))
+        walls = PlanWalls.symmetric(7, 6, side=SideWall(0.4, 0), front_corner=CornerCut(0.6, 1.4),
+                                    back_corner=CornerCut(1.2, 1.9)).edges(plan_limits())
+        assert len(points) == len(walls)
+        for point, wall in zip(points, walls, strict=True):
+            assert point == pytest.approx(wall.start, abs=1e-3)
+
+        dashed = page.locator("#plan-shape .plan-legend-range")
+        expect(dashed.first).to_be_visible()
+        widths = cast(list[float], dashed.evaluate_all("nodes => nodes.map(node => parseFloat(getComputedStyle(node).strokeWidth))"))
+        assert all(0 < width < 2 for width in widths)
         _assert_quiet(watched)
 
 
@@ -528,38 +566,40 @@ def test_corner_range_draws_dashed_diagonal_tail_and_head_on_plan_xy(tmp_path: P
         page.locator("#plan-front-end-min").focus()
         expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
         snap = _range_dashed_snapshot(page)
-        lines = cast(list[dict[str, object]], snap["lines"])
-        assert len(lines) == 2
-        assert lines[0]["pts"] == pytest.approx([0.0, 1.0, 1.2, 0.0], abs=1e-3)
-        assert lines[1]["pts"] == pytest.approx([0.0, 5.0, 1.2, 6.0], abs=1e-3)
-        assert all(line["dash"] not in ("", "none") for line in lines)
-        assert all(line["stroke"] not in (snap["accent"], snap["outlineStroke"]) for line in lines)
+        assert snap["lines"] == []
+        _assert_maximum_outline(page, [[0, 1], [1.2, 0], [7, 0], [7, 6], [1.2, 6], [0, 5]])
+        maximum = cast(dict[str, object], snap["maximum"])
+        assert maximum["dash"] not in ("", "none")
+        assert maximum["stroke"] not in (snap["accent"], snap["outlineStroke"])
 
         page.locator("#plan-front-end-min").blur()
         expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(0)
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(2)
+        expect(page.locator("#plan-xy g.plan-shape-range polygon.range-max")).to_have_count(1)
 
         _set_pair(page, "front-end", "0.7", "0.7")
         _set_pair(page, "front-side", "0.7", "0.7")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _open_range(page, "front-end", "0.4", "1.2")
         _open_range(page, "front-side", "0.4", "1.2")
         page.locator("#plan-front-side-max").blur()
-        both = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
-        assert len(both) == 4
-        assert both[0]["pts"] == pytest.approx([0.0, 0.4, 0.4, 0.0], abs=1e-3)
-        assert both[1]["pts"] == pytest.approx([0.0, 1.2, 1.2, 0.0], abs=1e-3)
-        assert both[2]["pts"] == pytest.approx([0.0, 4.8, 1.2, 6.0], abs=1e-3)
-        assert both[3]["pts"] == pytest.approx([0.0, 5.6, 0.4, 6.0], abs=1e-3)
+        minimum = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
+        assert len(minimum) == 2
+        assert minimum[0]["pts"] == pytest.approx([0.0, 0.4, 0.4, 0.0], abs=1e-3)
+        assert minimum[1]["pts"] == pytest.approx([0.0, 5.6, 0.4, 6.0], abs=1e-3)
+        _assert_maximum_outline(page, [[0, 1.2], [1.2, 0], [7, 0], [7, 6], [1.2, 6], [0, 4.8]])
 
         _open_range(page, "front-end", "0.7", "1.2")
         _open_range(page, "front-side", "0.7", "1.2")
         page.locator("#plan-front-side-max").blur()
-        tail_only = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
-        assert len(tail_only) == 2
-        assert tail_only[0]["pts"] == pytest.approx([0.0, 1.2, 1.2, 0.0], abs=1e-3)
-        assert tail_only[1]["pts"] == pytest.approx([0.0, 4.8, 1.2, 6.0], abs=1e-3)
+        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        _assert_maximum_outline(page, [[0, 1.2], [1.2, 0], [7, 0], [7, 6], [1.2, 6], [0, 4.8]])
+
+        _open_range(page, "front-end", "0.4", "0.7")
+        _open_range(page, "front-side", "0.4", "0.7")
+        page.locator("#plan-front-side-max").blur()
+        expect(page.locator("#plan-xy g.plan-shape-range polygon.range-max")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range line.range-min")).to_have_count(2)
         _assert_quiet(watched)
 
 
@@ -570,36 +610,30 @@ def test_corner_range_respects_inset_back_group_and_effective_length(tmp_path: P
         page = watched.page
         _open_corner_page(page)
         _open_range(page, "front-end", "0", "1.0")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _open_range(page, "front-end", "0", "0.3")
         _open_range(page, "front-side", "0", "0.3")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _set_pair(page, "front-end", "0", "0")
         _set_pair(page, "front-side", "0", "0")
         _open_range(page, "back-end", "0", "1.0")
         _open_range(page, "back-side", "0", "1.0")
-        back_lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
-        assert len(back_lines) == 2
-        assert back_lines[0]["pts"] == pytest.approx([6.0, 0.0, 7.0, 1.0], abs=1e-3)
-        assert back_lines[1]["pts"] == pytest.approx([6.0, 6.0, 7.0, 5.0], abs=1e-3)
+        _assert_maximum_outline(page, [[0, 0], [6, 0], [7, 1], [7, 5], [6, 6], [0, 6]])
 
         _set_pair(page, "back-end", "0", "0")
         _set_pair(page, "back-side", "0", "0")
         _set_pair(page, "side-front", "0.4", "0.4")
         _open_range(page, "front-end", "0", "1.0")
         _open_range(page, "front-side", "0", "1.0")
-        inset_lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
-        assert len(inset_lines) == 2
         side_len = (7.0**2 + 0.4**2) ** 0.5
         sx = 7.0 / side_len
         sy = 0.4 - 0.4 / side_len
-        assert inset_lines[0]["pts"] == pytest.approx([0.0, 1.4, sx, sy], abs=1e-3)
-        assert inset_lines[1]["pts"] == pytest.approx([0.0, 4.6, sx, 6.0 - sy], abs=1e-3)
+        _assert_maximum_outline(page, [[0, 1.4], [sx, sy], [7, 0], [7, 6], [sx, 6 - sy], [0, 4.6]])
 
         page.locator("#room-box").click()
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
         _assert_quiet(watched)
 
 
@@ -628,6 +662,7 @@ def test_corner_range_keeps_valid_min_when_other_inset_makes_max_too_short(tmp_p
         sy = 0.02 * 2.15 / side_len
         assert lines[0]["pts"] == pytest.approx([0.0, 0.52, sx, sy], abs=1e-3)
         assert lines[1]["pts"] == pytest.approx([0.0, 5.48, sx, 6.0 - sy], abs=1e-3)
+        _assert_maximum_outline(page, [[0, 0], [7, 2.15], [7, 3.85], [0, 6]])
         _assert_quiet(watched)
 
 
@@ -639,10 +674,10 @@ def test_corner_range_skips_overflow_and_colliding_geometry(tmp_path: Path, brow
         _open_corner_page(page)
         _open_range(page, "front-end", "0", "7.0")
         _open_range(page, "front-side", "0", "1.0")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _open_range(page, "front-end", "0", "3.0")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _set_pair(page, "front-end", "0.7", "0.7")
         _set_pair(page, "front-side", "0.7", "0.7")
@@ -654,23 +689,24 @@ def test_corner_range_skips_overflow_and_colliding_geometry(tmp_path: Path, brow
         assert all(line["bound"] == "min" for line in min_only)
         assert min_only[0]["pts"] == pytest.approx([0.0, 0.5, 0.5, 0.0], abs=1e-3)
         assert min_only[1]["pts"] == pytest.approx([0.0, 5.5, 0.5, 6.0], abs=1e-3)
+        expect(page.locator("#plan-xy g.plan-shape-range polygon.range-max")).to_have_count(0)
 
         _set_pair(page, "front-end", "0", "0")
         _set_pair(page, "front-side", "0", "0")
         _open_range(page, "front-end", "0", "1.0")
         _open_range(page, "front-side", "0", "6.8")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _set_pair(page, "front-end", "0.8", "0.8")
         _set_pair(page, "front-side", "0.8", "0.8")
         _open_range(page, "side-front", "0", "2.8")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         _set_pair(page, "side-front", "0", "0")
         _open_range(page, "front-side", "0", "4.0")
         _set_pair(page, "back-end", "0.8", "0.8")
         _open_range(page, "back-side", "0", "4.0")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
         _assert_quiet(watched)
 
 
@@ -686,9 +722,11 @@ def test_corner_range_dashes_have_contrast_over_plan_background(tmp_path: Path, 
         _open_range(page, "front-side", "0.4", "1.2")
         page.locator("#plan-front-side-max").blur()
 
-        lines = cast(list[dict[str, object]], _range_dashed_snapshot(page)["lines"])
-        assert {line["bound"] for line in lines} == {"min", "max"}
-        for line in lines:
+        snap = _range_dashed_snapshot(page)
+        lines = cast(list[dict[str, object]], snap["lines"])
+        assert {line["bound"] for line in lines} == {"min"}
+        maximum = cast(dict[str, object], snap["maximum"])
+        for line in [*lines, maximum]:
             assert cast(float, line["contrast"]) >= 3.0, line
         _assert_quiet(watched)
 
@@ -701,18 +739,18 @@ def test_fixed_row_typing_never_flashes_dashed_range_lines(tmp_path: Path, brows
         _open_corner_page(page)
         _set_pair(page, "front-end", "0.6", "0.6")
         _set_pair(page, "front-side", "0.6", "0.6")
-        expect(page.locator("#plan-xy g.plan-shape-range line")).to_have_count(0)
+        expect(page.locator("#plan-xy g.plan-shape-range")).to_have_count(0)
 
         max_box = page.locator("#plan-front-end-max")
         max_box.focus()
         max_box.fill("0.9")
-        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+        assert page.locator("#plan-xy g.plan-shape-range").count() == 0
         max_box.fill("")
-        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+        assert page.locator("#plan-xy g.plan-shape-range").count() == 0
 
         max_box.fill("0.9")
         max_box.blur()
-        expect(page.locator("#plan-xy g.plan-shape-range line.range-max")).to_have_count(2)
+        expect(page.locator("#plan-xy g.plan-shape-range polygon.range-max")).to_have_count(1)
         max_box.fill("")
-        assert page.locator("#plan-xy g.plan-shape-range line").count() == 0
+        assert page.locator("#plan-xy g.plan-shape-range").count() == 0
         _assert_quiet(watched)
