@@ -1,0 +1,1 @@
+合法鏈：current.md → middle.md 摘要節 → oldest.md 摘要節；舊段落指到活紙且不入鏈。
