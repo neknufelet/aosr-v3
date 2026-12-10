@@ -141,6 +141,13 @@ def test_primary_cross_rejects_zero_offset() -> None:
         primary_cross(primary_position_m=(1.0, 1.0, 1.0), offset_m=0.0)
 
 
+@pytest.mark.parametrize("offset", [-0.1, float("nan"), float("inf")])
+def test_primary_cross_rejects_negative_or_nonfinite_offset(offset: float) -> None:
+    """偏移入口必須直接拒收，不能讓負值生成座位或把非有限數丟給下游。"""
+    with pytest.raises(ValueError, match="offset_m"):
+        primary_cross(primary_position_m=(1.0, 1.0, 1.0), offset_m=offset)
+
+
 def test_low_frequency_input_rejects_seven_coincident_seats() -> None:
     """直接匯入七個同座標也必須拒收，不能只靠生成器（6a 6-18）。"""
     from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies

@@ -710,7 +710,10 @@ def test_r6e_gpu_wait_601_seconds_then_one_second_is_under_cap(
     script = tmp_path / "lock-child.py"
     script.write_text("import os, sys\nfrom pathlib import Path\n"
         "out = Path(sys.argv[sys.argv.index('--out') + 1])\n"
-        "Path(os.environ['AOSR_FEM_LOCK_ACQUIRED_PATH']).write_text('601.0', encoding='utf-8')\n"
+        "target = Path(os.environ['AOSR_FEM_LOCK_WAIT_PATH'])\n"
+        "temporary = target.with_suffix('.tmp')\n"
+        "temporary.write_text('{\"waiting_since\": 0.0, \"acquired\": 601.0}', encoding='utf-8')\n"
+        "temporary.replace(target)\n"
         "root = Path(sys.argv[sys.argv.index('--capabilities') + 1])\n"
         "(root / 'lock-child.pid').write_text(str(os.getpid()), encoding='utf-8')\n"
         "out.write_text('{}', encoding='utf-8')\n", encoding="utf-8")
@@ -721,6 +724,7 @@ def test_r6e_gpu_wait_601_seconds_then_one_second_is_under_cap(
     spawn = worker.processes._spawn
     def acquired(command: Sequence[str], stderr: Path) -> subprocess.Popen[bytes]:
         process = spawn(command, stderr)
+        assert process.wait(timeout=10) == 0
         now[0] = 601.0
         return process
     tracker = TimeLimitTracker((job,), 600.0)
@@ -745,13 +749,13 @@ def test_r6e_gpu_child_reports_acquisition_after_blocking_lock(
     from aosr.physics import fem_sweep
 
     marker = tmp_path / "acquired"
-    monkeypatch.setenv("AOSR_FEM_LOCK_ACQUIRED_PATH", str(marker))
+    monkeypatch.setenv("AOSR_FEM_LOCK_WAIT_PATH", str(marker))
     monkeypatch.setattr(fem_sweep._GpuFactory, "lock_path", tmp_path / "card.lock")
     now = [0.0]
     def flock(descriptor: int, operation: int) -> None:
         if operation & fcntl.LOCK_NB:
             raise BlockingIOError
-        assert not marker.exists()
+        assert json.loads(marker.read_text(encoding="utf-8")) == {"waiting_since": 0.0}
         now[0] = 601.0
     monkeypatch.setattr(fcntl, "flock", flock)
     monkeypatch.setattr("time.monotonic", lambda: now[0])
@@ -759,6 +763,85 @@ def test_r6e_gpu_child_reports_acquisition_after_blocking_lock(
     try:
         sweep._take_card()
         assert marker.exists(), "子行程拿到鎖後沒有回報"
-        assert float(marker.read_text(encoding="utf-8")) == 601.0
+        assert json.loads(marker.read_text(encoding="utf-8")) == {"waiting_since": 0.0, "acquired": 601.0}
     finally:
         sweep.close()
+
+
+@pytest.mark.parametrize("record, ended, now, expected", [
+    (None, 602., 700., 602.),
+    ({"waiting_since": 0.5, "acquired": 600.5}, 602., 700., 2.),
+    ({"waiting_since": 1.}, None, 700., 1.),
+])
+def test_slice_service_subtracts_only_actual_lock_wait(
+        tmp_path: Path, record: dict[str, float] | None,
+        ended: float | None, now: float, expected: float) -> None:
+    """沒有等鎖的 602 秒不能漏算；已拿鎖與仍在等只扣等待區間。"""
+    from aosr.search.stage_one_time_limit import _Group
+    from aosr.search.worker import _Slice
+
+    marker = tmp_path / "wait.json"
+    if record is not None:
+        marker.write_text(json.dumps(record), encoding="utf-8")
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as process:
+        item = _Slice(0, process, tmp_path / "stderr", started=0., ended=ended, lock_wait_path=marker)
+        timing = _Group((1,), 1, [item]).snapshot(now)
+    assert timing.longest_slice_s == expected
+    assert timing.longest_slice_s is not None
+    assert (timing.longest_slice_s > 600.) is (expected > 600.)
+
+
+def test_slice_lock_wait_rejects_corrupt_json(tmp_path: Path) -> None:
+    """原子替換排除半寫；壞 JSON 是錯誤，不能靜默當成沒等待。"""
+    from aosr.search.stage_one_time_limit import _Group
+    from aosr.search.worker import _Slice
+
+    marker = tmp_path / "wait.json"
+    marker.write_text("{", encoding="utf-8")
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as process:
+        item = _Slice(0, process, tmp_path / "stderr", started=0., ended=602., lock_wait_path=marker)
+        with pytest.raises(json.JSONDecodeError):
+            _Group((1,), 1, [item]).snapshot(700.)
+
+
+def test_card_wait_marker_uses_real_contended_handles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """兩個真 handle 搶同一檔：第一個不寫檔，第二個阻塞前後分別回報等待與取得。"""
+    import fcntl
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from aosr.physics import fem_sweep
+
+    marker = tmp_path / "wait.json"
+    monkeypatch.setenv("AOSR_FEM_LOCK_WAIT_PATH", str(marker))
+    monkeypatch.setattr(fem_sweep._GpuFactory, "lock_path", tmp_path / "card.lock")
+    blocking = Event()
+    real_flock = fcntl.flock
+    def observed_flock(descriptor: int, operation: int) -> None:
+        if operation == fcntl.LOCK_EX:
+            blocking.set()
+        real_flock(descriptor, operation)
+    monkeypatch.setattr(fcntl, "flock", observed_flock)
+    first = fem_sweep.GpuSweep(max_relative_residual=1.)
+    second = fem_sweep.GpuSweep(max_relative_residual=1.)
+    future = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            first._take_card()
+            assert not marker.exists(), "沒等鎖不能寫等待檔"
+            future = pool.submit(second._take_card)
+            assert blocking.wait(timeout=10)
+            waiting = json.loads(marker.read_text(encoding="utf-8"))
+            assert set(waiting) == {"waiting_since"}
+            first.close()
+            future.result(timeout=10)
+            acquired = json.loads(marker.read_text(encoding="utf-8"))
+            assert set(acquired) == {"waiting_since", "acquired"}
+            assert acquired["waiting_since"] == waiting["waiting_since"]
+            assert acquired["acquired"] >= waiting["waiting_since"]
+        finally:
+            first.close()
+            try:
+                if future is not None:
+                    future.result(timeout=10)
+            finally:
+                second.close()

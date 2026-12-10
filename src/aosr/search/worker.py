@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import signal
@@ -53,17 +54,17 @@ class _Slice:
     lock: Lock = field(default_factory=Lock)
     started: float | None = None
     ended: float | None = None
-    acquired_path: Path | None = None
+    lock_wait_path: Path | None = None
 
-    @property
-    def service_started(self) -> float | None:
-        """處理器從啟動計時；顯卡從子行程真的拿到鎖計時，還在等就沒有服務時間。"""
-        if self.acquired_path is None:
-            return self.started
+    def lock_wait_s(self, until: float) -> float:
+        """只扣子行程真正等鎖的區間；沒有等鎖檔就沒有等待，壞 JSON 直接報錯。"""
+        if self.lock_wait_path is None:
+            return 0.0
         try:
-            return float(self.acquired_path.read_text(encoding="utf-8"))
+            record: dict[str, float] = json.loads(self.lock_wait_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return None
+            return 0.0
+        return max(0.0, record.get("acquired", until) - record["waiting_since"])
 
 
 class _SliceStampedQueue(Queue[_Slice]):
@@ -264,7 +265,7 @@ class SubprocessCompute:
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = self._child_env()
         if self.fem is not None and self.fem.device == "gpu":
-            env["AOSR_FEM_LOCK_ACQUIRED_PATH"] = str(stderr_path.with_suffix(".gpu-start").resolve())
+            env["AOSR_FEM_LOCK_WAIT_PATH"] = str(stderr_path.with_suffix(".gpu-wait").resolve())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -394,7 +395,7 @@ class SubprocessCompute:
                     item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
                     item.started = started
                     if observe is not None and self.fem is not None and self.fem.device == "gpu":
-                        item.acquired_path = stderr_path.with_suffix(".gpu-start")
+                        item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
                     run.add(item, key)
                     if observe is not None:
                         observe(group, len(parts_by_key[key]), item)

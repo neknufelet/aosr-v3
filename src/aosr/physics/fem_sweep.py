@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import math
 import os
 import sys
@@ -175,6 +176,19 @@ def _registered() -> tuple[FactorFactory, float, float]:
     return factory, limit, target
 
 
+def _write_lock_wait(target: Path, waiting_since: float, acquired: float | None = None) -> None:
+    """等鎖區間一次寫完再原子替換，父行程不會讀到半份 JSON。"""
+    record = {"waiting_since": waiting_since}
+    if acquired is not None:
+        record["acquired"] = acquired
+    temporary = target.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(record), encoding="utf-8")
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class GpuSweep:
     """cuDSS 單精度分解＋處理器雙精度修正；第一頻 plan，之後只換數值。非零位置跟第一頻不同就停。"""
 
@@ -205,14 +219,15 @@ class GpuSweep:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                waiting_since = time.monotonic()
                 sys.stderr.write("等顯卡：另一件低頻計算正在用，排在它後面\n")
+                report = os.getenv("AOSR_FEM_LOCK_WAIT_PATH")
+                if report is not None:
+                    _write_lock_wait(Path(report), waiting_since)
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            report = os.getenv("AOSR_FEM_LOCK_ACQUIRED_PATH")
-            if report is not None:
-                target = Path(report)
-                temporary = target.with_suffix(".tmp")
-                temporary.write_text(repr(time.monotonic()), encoding="utf-8")
-                temporary.replace(target)
+                acquired = time.monotonic()
+                if report is not None:
+                    _write_lock_wait(Path(report), waiting_since, acquired)
         except BaseException:
             handle.close()
             raise

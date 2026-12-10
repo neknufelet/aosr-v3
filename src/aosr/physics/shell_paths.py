@@ -19,6 +19,9 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from aosr.config.shell_lane import SHELL_MAX_IMAGE_SOURCES
 from aosr.geometry.shell_faces import (
@@ -170,11 +173,13 @@ def _distinct(level: _Level, traced: _Traced, tol_m: float) -> IntArray:
     if len(keep) < 2:
         return keep
     images = level.images[keep, -1, :]
-    ordered = np.lexsort(images.T[::-1])
-    distances = np.linalg.norm(np.diff(images[ordered], axis=0), axis=1)
-    starts = np.flatnonzero(np.r_[True, distances > tol_m])
-    # 同點群仍選平面序列最小的列，輸出的順序與合法路徑原有的逐位數字不變。
-    first = np.minimum.reduceat(ordered, starts)
+    pairs = cKDTree(images).query_pairs(tol_m, output_type="ndarray")
+    graph = csr_matrix((np.ones(len(pairs), dtype=np.int8), (pairs[:, 0], pairs[:, 1])),
+                       shape=(len(keep), len(keep)))
+    count, labels = connected_components(graph, directed=False)
+    # 容差內相連的整群只留 keep 裡位置最小的列，維持平面序列的代表與輸出順序。
+    first = np.full(count, len(keep), dtype=np.int64)
+    np.minimum.at(first, labels, np.arange(len(keep)))
     return np.asarray(keep[np.sort(first)], dtype=np.int64)
 
 
