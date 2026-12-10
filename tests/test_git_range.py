@@ -25,7 +25,7 @@ PRODUCT = "src/aosr/config/paths.py"
 PRODUCT_TWO = "src/aosr/config/early_reflection.py"
 EXAM = "tests/engine/test_config_cut1_paths.py"
 OUTSIDE = "governance/checks/style_guard.py"
-DOC = "docs/decisions/ascii-filenames.md"
+DOC = "docs/decisions/docs-classes-decision-papers-and-entry-files.md"
 
 
 # ── 第一組：讀差異 ──────────────────────────────────────────────────────────

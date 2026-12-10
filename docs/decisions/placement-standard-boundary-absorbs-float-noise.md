@@ -27,7 +27,7 @@ summary: "擺位標準檢查表（ITU-R BS.1116-3、EBU Tech 3276）比門檻前
 
 ## 決定
 
-採 A。精度契約登記簿 `blueprint/precision_contracts.toml` 新增一條 `placement_standard_boundary`，值 2^-40、單位相對差。`check_placement_standards` 多一個必給的參數 `boundary_rel`，由呼叫端從登記簿讀進來（照 `precision-contract-rulers-live-in-one-registry.md` 決定第 3 條：比對函式把容差當參數收、產品程式不放第二個家）；實際值離某個門檻的差小於等於「門檻絕對值 × 2^-40」時，當剛好在那個門檻上判（含等號的守、不含等號的不守，照原文）。檢查表列出的實際值照原值，被這樣判的另註明「跟門檻只差浮點尾差，照門檻值判」，免得原值（例如 3.9999999999999996 m）跟判定看起來矛盾。門檻是 0 的那一條（ITU 喇叭與耳同高）不受影響，照原值比。
+採 A。精度契約登記簿 `blueprint/precision_contracts.toml` 新增一條 `placement_standard_boundary`，值 2^-40、單位相對差。`check_placement_standards` 多一個必給的參數 `boundary_rel`，由呼叫端從登記簿讀進來（照 `precision-contracts-geometry-energy-amplitude-fem.md` 決定第 3 條：比對函式把容差當參數收、產品程式不放第二個家）；實際值離某個門檻的差小於等於「門檻絕對值 × 2^-40」時，當剛好在那個門檻上判（含等號的守、不含等號的不守，照原文）。檢查表列出的實際值照原值，被這樣判的另註明「跟門檻只差浮點尾差，照門檻值判」，免得原值（例如 3.9999999999999996 m）跟判定看起來矛盾。門檻是 0 的那一條（ITU 喇叭與耳同高）不受影響，照原值比。
 
 （2026-12-10 對程式補記，#1762）這支入口後來另加平面房的 `plan_limits` 參數。
 
