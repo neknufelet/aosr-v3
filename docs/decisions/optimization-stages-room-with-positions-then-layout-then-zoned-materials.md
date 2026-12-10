@@ -28,7 +28,7 @@ A 照老闆 09-30 的回答改表一；B 維持前紙表一；C 照顧問建議�
 
 **表一：每個最佳化階段怎麼算**
 
-（2026-12-10 對程式補記，#1762）表一的「裝置」欄與表二各階段用什麼算是寫紙當時；2026-12-04 起每一段用顯卡還是處理器、用幾核，以 `src/aosr/config/data/compute_devices.toml` 為準，規則見 `fem-numerical-tools-pydiso-cpu-cudss-gpu.md`。
+（2026-12-10 對程式補記，#1762）表一的「裝置」欄與表二各階段用什麼算是寫紙當時；2026-12-04 起每一段用顯卡還是處理器、用幾核，以 `src/aosr/config/data/compute_devices.toml` 為準，規則見 `fem-reduced-model-holdout-score-ruler.md`。
 
 | 階段 | 固定 | 在調 | 找法 | 每試一次跑 | 裝置 | 精度 | 載入 JAX（自動微分計算庫） |
 |---|---|---|---|---|---|---|---|

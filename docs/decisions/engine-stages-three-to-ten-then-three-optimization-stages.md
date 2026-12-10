@@ -54,7 +54,7 @@ summary: "第三到第十段都已交付，從舊段序紙只搬仍有效的：�
 | 第九段 | 三路接合與物理量報表 | #280 由 #300 關（2026-09-15） |
 | 第十段 | 分格材料與多接收點 | #219 由 #231 關（2026-09-13；同批 #227、#230） |
 
-各段後來照哪張活紙（主對話整理）：有限元素的頻率上限與取點照三階段紙表二及其 2026-10-16（#435）修正（算到 300 Hz），正式路徑的契約照 `docs/decisions/fem-contract-fenics-frozen-answers.md`，數值工具照 `docs/decisions/fem-numerical-tools-pydiso-cpu-cudss-gpu.md`；晚期混響照 `docs/decisions/late-energy-random-incidence-reciprocal-air-absorption.md`；三路接合與交接照 `docs/decisions/stage-nine-reflection-order-is-a-setting.md`。
+各段後來照哪張活紙（主對話整理）：有限元素的頻率上限與取點照三階段紙表二及其 2026-10-16（#435）修正（算到 300 Hz），正式路徑的契約照 `docs/decisions/fem-contract-fenics-frozen-answers.md`，數值工具照 `docs/decisions/fem-reduced-model-holdout-score-ruler.md`；晚期混響照 `docs/decisions/late-energy-random-incidence-reciprocal-air-absorption.md`；三路接合與交接照 `docs/decisions/stage-nine-reflection-order-is-a-setting.md`。
 
 ### 二、從舊紙搬過來、仍有效的
 
