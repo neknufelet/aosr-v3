@@ -516,7 +516,9 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
         if limit.extra_indices:
             indices = _limit_indices(limit)
             if limit_total(result, limit) > dtype(limit.max_total_m):
-                result[indices] = project_sum(values, low, high, indices, dtype(limit.max_total_m),
+                # 多軸溢位失去相對方向；有限輸入照舊，溢位退路仍須在求值前通過下降內積檢查。
+                finite = np.where(np.isposinf(values), high, np.where(np.isneginf(values), low, values))
+                result[indices] = project_sum(finite, low, high, indices, dtype(limit.max_total_m),
                                               lambda point: limit_total(point, limit), result,
                                               lambda total: limit_exceeds(total, limit))[indices]
             continue
@@ -545,7 +547,10 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
                 raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
             result[thickness_index], result[cavity_index] = low[thickness_index], low[cavity_index]
             continue
-        along = (values[thickness_index] + top - values[cavity_index]) / dtype(2.0)
+        with np.errstate(invalid="ignore"):
+            along = (values[thickness_index] + top - values[cavity_index]) / dtype(2.0)
+        if np.isnan(along):  # 單軸 ±inf 原本投得對，照舊；只補雙軸相減失去方向的情形。
+            along = thickness_high
         thickness = min(max(along, thickness_low), thickness_high)
         cavity = min(_depth_room(top, thickness), high[cavity_index])
         if thickness == corner:
@@ -678,11 +683,9 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
              should_stop: StopCheck | None = None, tied_cells: Cells = ()) -> DescentResult:
     start = descent_start(theta0, bounds, limits)
     check_tied_equal(np.asarray(start), tied_cells, "下降起點")
-    dtype = start.dtype
-    lower = jnp.asarray(np.asarray(bounds[0]), dtype=dtype)
-    upper = jnp.asarray(np.asarray(bounds[1]), dtype=dtype)
+    lower = jnp.asarray(np.asarray(bounds[0]), dtype=start.dtype)
+    upper = jnp.asarray(np.asarray(bounds[1]), dtype=start.dtype)
     limits = tuple(limits)
-    lower_values, upper_values = np.asarray(lower), np.asarray(upper)
     evaluate = tied_evaluator(compiled_evaluator(objective), tied_cells)
 
     def record(index: int, theta: jax.Array, value: jax.Array, aux: ObjectiveAux,
@@ -714,15 +717,18 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
         trial = first_trial(settings, steps[-1].step_size if len(steps) > 1 else None)
         accepted = False
         while trial >= settings.min_step:
-            moved = theta - jnp.asarray(trial, dtype=dtype) * gradient
+            moved = theta - jnp.asarray(trial, dtype=start.dtype) * gradient
             candidate = (jnp.clip(moved, lower, upper) if not limits else
-                         jnp.asarray(project_to_limits(np.asarray(moved), lower_values, upper_values, limits)))
+                         jnp.asarray(project_to_limits(np.asarray(moved), np.asarray(lower), np.asarray(upper), limits)))
+            predicted = float(jnp.sum(gradient * (candidate - theta)))
+            if not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0:
+                trial = settings.backtracked(trial)
+                continue
             check_stop(should_stop)
             (new_value, new_aux), new_gradient = evaluate(candidate)
             evaluations += 1
             # 投影弧上的 Armijo：梯度乘實際位移。投到凸集合上的位移跟梯度的內積不大於零（投影的性質），
             # 所以右邊不大於舊值；只守盒界時每一格位移與梯度異號或為零。
-            predicted = float(jnp.sum(gradient * (candidate - theta)))
             valid = estimable(new_value, new_aux) and bool(np.all(np.isfinite(np.asarray(new_gradient))))  # 3b 11：梯度非有限也退步
             if not valid:
                 unestimable_trials += 1
