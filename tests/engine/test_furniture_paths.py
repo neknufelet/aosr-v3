@@ -265,3 +265,13 @@ def test_furniture_modules_enter_physics_identity_but_stay_outside_modal_identit
     assert furniture_modules <= set(physics_import_closure().modules)
     assert furniture_modules.isdisjoint(modal_import_closure().modules)
     assert modal_identity() == "modal-v1:08e622af1649d6e917627b037865f450b091d6c8ecaa3dcbfc2975d1d7277133"
+
+
+
+def test_r6e_table_edge_grazing_path_is_omitted_before_finite_size_energy() -> None:
+    source, receiver = (-0.6, 0.0, 0.6 + 1e-9), (0.6, 0.0, 0.6 + 1e-9)
+    paths = single_bounce_furniture_paths(source, receiver, (table(),), c=TABLE_EXAMPLE_C, margin_m=0.0)
+    for path in paths:
+        furniture_path_amplitude(path, (125.0, 1000.0), (4000.0, 4000.0),
+                                 rho_c=PRESSURE_REFERENCE_RHO_C, c=TABLE_EXAMPLE_C)
+    assert all(path.face_direction is not FaceDirection.TOP for path in paths)

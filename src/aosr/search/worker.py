@@ -53,6 +53,17 @@ class _Slice:
     lock: Lock = field(default_factory=Lock)
     started: float | None = None
     ended: float | None = None
+    acquired_path: Path | None = None
+
+    @property
+    def service_started(self) -> float | None:
+        """處理器從啟動計時；顯卡從子行程真的拿到鎖計時，還在等就沒有服務時間。"""
+        if self.acquired_path is None:
+            return self.started
+        try:
+            return float(self.acquired_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
 
 
 class _SliceStampedQueue(Queue[_Slice]):
@@ -252,6 +263,8 @@ class SubprocessCompute:
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = self._child_env()
+        if self.fem is not None and self.fem.device == "gpu":
+            env["AOSR_FEM_LOCK_ACQUIRED_PATH"] = str(stderr_path.with_suffix(".gpu-start").resolve())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -380,6 +393,8 @@ class SubprocessCompute:
                     started = _clock() if observe is not None else None
                     item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
                     item.started = started
+                    if observe is not None and self.fem is not None and self.fem.device == "gpu":
+                        item.acquired_path = stderr_path.with_suffix(".gpu-start")
                     run.add(item, key)
                     if observe is not None:
                         observe(group, len(parts_by_key[key]), item)

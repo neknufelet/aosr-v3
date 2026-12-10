@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import fcntl
 import math
+import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TextIO
@@ -205,6 +207,12 @@ class GpuSweep:
             except BlockingIOError:
                 sys.stderr.write("等顯卡：另一件低頻計算正在用，排在它後面\n")
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            report = os.getenv("AOSR_FEM_LOCK_ACQUIRED_PATH")
+            if report is not None:
+                target = Path(report)
+                temporary = target.with_suffix(".tmp")
+                temporary.write_text(repr(time.monotonic()), encoding="utf-8")
+                temporary.replace(target)
         except BaseException:
             handle.close()
             raise

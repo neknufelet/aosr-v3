@@ -169,8 +169,12 @@ def _distinct(level: _Level, traced: _Traced, tol_m: float) -> IntArray:
     keep = keep[np.lexsort(level.chains[keep].T[::-1])]
     if len(keep) < 2:
         return keep
-    cells = np.round(level.images[keep, -1, :] / tol_m).astype(np.int64)
-    _, first = np.unique(cells, axis=0, return_index=True)
+    images = level.images[keep, -1, :]
+    ordered = np.lexsort(images.T[::-1])
+    distances = np.linalg.norm(np.diff(images[ordered], axis=0), axis=1)
+    starts = np.flatnonzero(np.r_[True, distances > tol_m])
+    # 同點群仍選平面序列最小的列，輸出的順序與合法路徑原有的逐位數字不變。
+    first = np.minimum.reduceat(ordered, starts)
     return np.asarray(keep[np.sort(first)], dtype=np.int64)
 
 
@@ -207,7 +211,7 @@ def shell_path_table(
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{max_order} 階）："
-                             "請在 Rhino 把模型簡化（合併小面）或降低反射階數")
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
         traced = _trace(level, rcv, src, faces, tol_m)
@@ -346,7 +350,8 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
     for order in range(1, max_order + 1):
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
-            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階）")
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階），反射時間窗補算時碰到上限；"
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
         distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
@@ -378,7 +383,8 @@ def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, flo
     for step in range(1, order + 1):
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
-            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階）")
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階），篩檢要算到第 K+1 階（第 {order} 階）；"
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
     if not len(level.chains):

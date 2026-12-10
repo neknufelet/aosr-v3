@@ -86,7 +86,8 @@ class _Group:
         starts = [item.started for item in self.items if item.started is not None]
         ends = [end if end is not None else now for end in ended]
         self.running = any(end is None for end in ended)
-        durations = [end - start for end, start in zip(ends, starts, strict=True)]
+        service_starts = [item.service_started for item in self.items]
+        durations = [end - start for end, start in zip(ends, service_starts, strict=True) if start is not None and start <= end]
         longest = max(durations) if durations else None
         window = max(ends) - min(starts) if starts else None
         result = SliceGroupTiming(trial_numbers=self.numbers, slices=self.count,

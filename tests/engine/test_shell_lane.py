@@ -874,3 +874,15 @@ def test_late_energy_with_one_lossless_layer_is_still_finite(settings: RoomShell
                                       frequencies_hz=FREQUENCIES, impedance_by_layer=IMPEDANCE | {"ceiling": _LOSSLESS})
     assert len(lane.late_energy) == len(FREQUENCIES)
     assert all(math.isfinite(energy) and energy > 0.0 for energy in lane.late_energy)
+
+
+
+def test_r6e_coincident_images_across_rounding_boundary_are_one_path() -> None:
+    from aosr.physics.shell_paths import _Level, _Traced, _distinct
+
+    images = np.zeros((2, 2, 3), dtype=np.float64)
+    images[:, -1, 0] = [1.5e-6 - 1e-15, 1.5e-6 + 1e-15]
+    level = _Level(np.array([[0], [1]], dtype=np.int64), images)
+    traced = _Traced(np.ones(2, dtype=np.bool_), np.zeros((2, 1), dtype=np.int64),
+                     np.ones((2, 1)), np.zeros((2, 1, 3)), np.zeros(2, dtype=np.bool_))
+    assert _distinct(level, traced, 1e-6).tolist() == [0]
