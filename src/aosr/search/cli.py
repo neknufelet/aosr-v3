@@ -262,7 +262,11 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
                 (store.refine_stop_path if args.refine else store.stop_path).touch()
                 _stop_notice(store)
                 return 0
-            store.settings.require_execution()
+            try:
+                store.settings.require_execution()
+            except ValueError as error:
+                _stderr(f"{error}\n")
+                return 1
             lock_fd = held.enter_context(_search_lock(store))
         except _SearchBusy as error:
             _stderr(f"{error}\n")

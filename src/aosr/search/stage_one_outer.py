@@ -41,6 +41,7 @@ def auto_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunctio
     """
     from aosr.search.stage_one_refine import refine_stage_one_search
 
+    store.settings.require_execution()
     while True:
         status = _read(store)
         terminal = _terminal(store, status)
