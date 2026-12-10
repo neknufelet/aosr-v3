@@ -383,3 +383,19 @@ def test_older_physics_readback_missing_the_point_past_the_bound_is_unavailable_
         state, reasons = _states(missing)[category]
         assert state is EvaluationState.UNAVAILABLE
         assert ReasonCode.TIMBRE_SCORING_RANGE_GAP in reasons
+
+
+def test_6_04_two_alternating_missing_points_are_a_gap() -> None:
+    """兩個缺口不能互當正常間距。"""
+    axis = np.asarray(_report_axis(LowFrequencyAxis.SEARCH))
+    middle = int(np.argmin(abs(axis - 1000.0)))
+    energy = np.ones_like(axis)
+    energy[[middle - 1, middle + 1]] = 100.0
+    keep = np.ones(len(axis), dtype=bool)
+    keep[[middle - 1, middle + 1]] = False
+    settings = _settings()
+    assert timbre.measure_timbre_ripple(axis[keep], energy[keep], settings.ripple_range_hz,
+                                       settings).residual_rms_db == 0.0
+    assert timbre.timbre_ripple_coverage_reason(
+        axis[keep], settings.ripple_range_hz, settings
+    ) is ReasonCode.TIMBRE_SCORING_RANGE_GAP

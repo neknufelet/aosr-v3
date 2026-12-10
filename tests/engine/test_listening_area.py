@@ -919,3 +919,12 @@ def test_target_deviation_rms_is_not_counted_again_as_position_spread() -> None:
         "peak_dip_consistency.surrounding_to_surrounding.weighted_mean_deviation",
         "peak_dip_consistency.surrounding_to_surrounding.worst_deviation",
     }
+
+
+def test_6_23_feature_pairing_maximizes_matched_count() -> None:
+    """能配兩對就不能因最近優先而捏造孤立峰。"""
+    from aosr.scoring.listening_area import _matched_pairs
+
+    left = tuple(_feature("peak", f) for f in (100., 109.))
+    right = tuple(_feature("peak", f) for f in (108., 117.))
+    assert set(_matched_pairs(left, right, 10.)) == {(0, 0), (1, 1)}

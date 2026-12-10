@@ -51,7 +51,7 @@ from aosr.scoring.source_model_identity import source_model_fingerprint, timbre_
 from aosr.scoring.furniture_model_state import furniture_model_state
 
 
-TIMBRE_EVALUATOR_VERSION: Final[str] = "aosr.scoring.timbre.v11"
+TIMBRE_EVALUATOR_VERSION: Final[str] = "aosr.scoring.timbre.v12"
 _PREFIX: Final[str] = "timbre_balance."
 _SETTING_UNITS: Final[dict[str, Unit]] = {
     "coverage_range_hz": "Hz",
@@ -305,7 +305,7 @@ def load_timbre_settings(
         min_points=min_points_entry.value,
         target=target,
         any_baseline=any(entry.status == "baseline" for entry in used),
-        fingerprint=registry.fingerprint,
+        fingerprint=registry.model_copy(update={"purposes": (purpose,)}).fingerprint,
     )
 
 
@@ -501,10 +501,18 @@ def _half_depth_crossing(
 
 def _extremum_kind(residual: FloatArray, index: int) -> Literal["peak", "dip"] | None:
     """嚴格局部極大且在線上方＝峰、嚴格局部極小且在線下方＝谷；平台取左端那一點。"""
-    left, here, right = residual[index - 1], residual[index], residual[index + 1]
-    if here > 0.0 and here > left and here >= right:
+    left, here = residual[index - 1], residual[index]
+    if here == left:
+        return None
+    end = index + 1
+    while end < len(residual) and residual[end] == here:
+        end += 1
+    if end == len(residual):
+        return None
+    right = residual[end]
+    if here > 0.0 and here > left and here > right:
         return "peak"
-    if here < 0.0 and here < left and here <= right:
+    if here < 0.0 and here < left and here < right:
         return "dip"
     return None
 
@@ -602,7 +610,14 @@ def _unavailable(
 _RAW_GAP_STEPS: Final[float] = 1.5
 
 
-def _has_gap(frequencies: FloatArray, width_octave: float) -> bool:
+def _raw_gap_run(steps: FloatArray) -> bool:
+    """相鄰兩大步互相遮蔽時，比外側鄰距；不跨到另一個密度區段找尺。"""
+    paired = np.minimum(steps[1:-2], steps[2:-1])
+    outside = np.maximum(steps[:-3], steps[3:])
+    return bool(np.any(paired > _RAW_GAP_STEPS * outside))
+
+
+def _has_gap(frequencies: FloatArray, width_octave: float, *, check_runs: bool = True) -> bool:
     """資料軸中間有沒有洞。
 
     有平滑：相鄰兩點有一點的平滑視窗收不到另一點就是洞，平滑值只剩這一側（票 #401：原本的尺是
@@ -625,7 +640,7 @@ def _has_gap(frequencies: FloatArray, width_octave: float) -> bool:
     left = np.concatenate(([steps[1]], steps[:-1]))
     right = np.concatenate((steps[1:], [steps[-2]]))
     neighbours = np.maximum(left, right)
-    return bool(np.any(steps > _RAW_GAP_STEPS * neighbours))
+    return bool(np.any(steps > _RAW_GAP_STEPS * neighbours)) or (check_runs and _raw_gap_run(steps))
 
 
 def _dependency_range_has_gap(
@@ -645,7 +660,8 @@ def _dependency_range_has_gap(
     with_boundaries = np.concatenate(([bounds[0]], scoped, [bounds[1]]))
     lower = int(np.searchsorted(frequencies, bounds[0], side="right")) - 1
     upper = int(np.searchsorted(frequencies, bounds[1], side="left"))
-    return _has_gap(with_boundaries, width_octave) or _has_gap(
+    # 虛擬界的短步只供原本逐步邊界判法；連續缺段須以真實軸兩側鄰距判定。
+    return _has_gap(with_boundaries, width_octave, check_runs=False) or _has_gap(
         frequencies[lower:upper + 1], width_octave
     )
 
@@ -805,6 +821,24 @@ def _raw_quantities(payload: TimbrePayload) -> tuple[RawQuantity, ...]:
     )
 
 
+def _measurement_support(frequencies: FloatArray, settings: TimbreSettings) -> tuple[float, ...]:
+    """記錄覆蓋、擬線、平滑與平滑權重鄰點真正依賴的輸入頻點。"""
+    selected = _in_range(frequencies, settings.coverage_range_hz)
+    octaves = np.log2(frequencies)
+    ranges = (settings.tilt_fit_range_hz, settings.ripple_range_hz, settings.feature_range_hz)
+    for bounds, width in zip(ranges, _dependency_gap_widths(settings), strict=True):
+        dependency = _in_range(frequencies, bounds)
+        if width > 0.0:
+            centers = octaves[dependency]
+            half = _smoothing_half_width_octave(width)
+            lower = int(np.searchsorted(octaves, centers[0] - half, side="left"))
+            upper = int(np.searchsorted(octaves, centers[-1] + half, side="right"))
+            # 平滑權重由前後鄰點的中點定義，窗外鄰點也會改變平滑值。
+            dependency[max(0, lower - 1):min(len(frequencies), upper + 1)] = True
+        selected |= dependency
+    return tuple(float(value) for value in frequencies[selected])
+
+
 def _measured(
     data: TimbreInput,
     settings: TimbreSettings,
@@ -860,9 +894,7 @@ def evaluate_timbre(
     # 三段依賴都守最少點數，也保留名義擬合／起伏／峰谷點數下限，鄰窗點不能冒充擬合點。
     for bounds in (*dependency_ranges, settings.tilt_fit_range_hz, settings.ripple_range_hz, settings.feature_range_hz):
         if int(np.count_nonzero(_in_range(frequencies, bounds))) < settings.min_points:
-            return _unavailable(
-                data, settings, ReasonCode.INSUFFICIENT_COVERAGE, _unique_flags(flags)
-            )
+            return _unavailable(data, settings, ReasonCode.INSUFFICIENT_COVERAGE, _unique_flags(flags))
     if _dependency_ranges_have_gap(frequencies, dependency_ranges, settings):
         return _unavailable(
             data, settings, ReasonCode.TIMBRE_SCORING_RANGE_GAP, _unique_flags(flags)
@@ -881,6 +913,7 @@ def evaluate_timbre(
         target_tilt_db_per_octave=settings.target.tilt_db_per_octave,
         target_deviation_rms_db=deviation_rms,
         deviation_curve=deviation_curve,
+        measurement_support_hz=_measurement_support(frequencies, settings),
         residual_rms_db=measurement.residual_rms_db,
         ripple_range_hz=settings.ripple_range_hz,
         ripple_dependency_range_hz=(

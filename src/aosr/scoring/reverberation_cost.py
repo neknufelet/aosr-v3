@@ -220,8 +220,10 @@ def _cost_components(
         directions[name] = direction
         interval_costs.append(cost)
     jump_costs: list[float] = []
+    centers = sorted(intervals)
+    adjacent = set(zip(centers[:-1], centers[1:], strict=True))
     for change in payload.adjacent_band_changes:
-        if change.signed_log_ratio is None:
+        if change.signed_log_ratio is None or (change.lower_center_frequency_hz, change.upper_center_frequency_hz) not in adjacent:
             continue
         cost = _shape_cost(jump_target, (change.signed_log_ratio,))
         label = f"{change.lower_center_frequency_hz:g}-{change.upper_center_frequency_hz:g}Hz"

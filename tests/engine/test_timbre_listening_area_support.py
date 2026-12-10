@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -439,3 +440,32 @@ def test_timbre_support_ignores_channel_declaration_order() -> None:
     assert isinstance(right_first.payload, TimbreChannelsPayload)
     assert [channel.role for channel in right_first.payload.channels] != ["left", "right"]
     assert timbre_support(left_first) == timbre_support(right_first)
+
+
+def test_6_14_identity_covers_fit_points_outside_coverage(tmp_path: Path) -> None:
+    """覆蓋外的窄峰改變傾斜代價，讀到的軸也必須進比較身分。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.ranking import category_identity
+    from tests.engine.test_scoring_timbre import _registry_with
+    from tests.engine.test_timbre_dependency_range import _input_on_axis
+    import numpy as np
+
+    path = _registry_with(tmp_path, 'key = "timbre_balance.coverage_range_hz"\nvalue = [20.0, 8000.0]',
+                          'key = "timbre_balance.coverage_range_hz"\nvalue = [300.0, 8000.0]')
+    registry = load_quality_targets(path)
+    costs: list[CategoryEvaluation] = []
+    for kind in (LowFrequencyAxis.SEARCH, LowFrequencyAxis.SEARCH_48):
+        axis = low_frequency_axis_frequencies(kind)[1]
+        data = _input_on_axis(axis, lambda f: np.where(abs(f - 128.839) < 0.001, 20., 0.))
+        single = evaluate_timbre(data, purpose=_PURPOSE, quality_targets_path=path)
+        assert single.state is EvaluationState.MEASURED
+        group = ChannelGroup(channels=(ChannelDefinition(role="left", speaker_id=data.speaker_id),),
+                             comparisons=(), feature_match_tolerance_hz=10.)
+        channels = evaluate_timbre_channels(group, data.receiver_id, {"left": single},
+            candidate_id=data.candidate_id, scene_fingerprint=data.scene_fingerprint,
+            timbre_settings_fingerprint=single.settings_fingerprint)
+        costs.append(cost_timbre_evaluation(channels, registry.purpose(_PURPOSE), registry.fingerprint))
+    first, second = costs
+    assert first.category_cost is not None and second.category_cost is not None
+    assert first.category_cost.value != second.category_cost.value
+    assert category_identity(first) != category_identity(second)

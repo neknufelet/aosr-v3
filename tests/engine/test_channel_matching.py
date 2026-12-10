@@ -965,3 +965,12 @@ def test_extra_channel_is_preserved_but_not_automatically_added_to_comparisons()
         "right",
         "center",
     }
+
+
+def test_6_23_feature_pairing_maximizes_matched_count() -> None:
+    """能配兩對就不能因最近優先而捏造孤立峰。"""
+    from aosr.scoring.channel_matching import _matched_features
+
+    left = tuple(_feature("peak", f) for f in (100., 109.))
+    right = tuple(_feature("peak", f) for f in (108., 117.))
+    assert _matched_features(left, right, 10.) == ({0, 1}, {0, 1})

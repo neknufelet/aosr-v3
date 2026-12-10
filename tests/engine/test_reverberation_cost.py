@@ -637,3 +637,20 @@ def test_formal_reverberation_registry_entries_are_all_provisional() -> None:
     assert entries
     assert {record.status for record in records} == {"baseline"}
     assert {record.source for record in records} == {_SOURCE}
+
+
+def test_6_05_absent_band_does_not_create_a_nonadjacent_jump() -> None:
+    """缺整列與留空 T20 的代價相同，1000 與 4000 Hz 不成相鄰帶。"""
+    from tests.engine.test_reverberation import _band, _evaluate, _report
+
+    registry = _registry(nominal_t20=0.3)
+    bands = tuple(_band(f, t20_s=None if f == 2000.0 else 0.3 if f <= 1000.0 else 0.6,
+                        t20_reason="缺帶" if f == 2000.0 else None) for f in _CENTERS)
+    evaluations = (_evaluate(_report(tuple(b for b in bands if b.center_frequency_hz != 2000.0))),
+                   _evaluate(_report(bands)))
+    costs = tuple(cost_reverberation_evaluation(e, registry.purpose(_PURPOSE), registry.fingerprint)
+                  .category_cost for e in evaluations)
+    absent, empty = costs
+    assert absent is not None and empty is not None
+    assert "adjacent_t20_jump.1000-4000Hz" not in absent.components
+    assert absent.value == empty.value
