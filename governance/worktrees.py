@@ -7,7 +7,7 @@
 三個動作：``new`` 開樹、``list`` 列樹並把不合規矩的標出來、``remove`` 拆樹。拆樹有三條路，
 樹的兩格（最後一點）每條路都要成立：
 
-- 開過 PR（合併請求）的：PR 已經合進主線（base 是主線，不是合進別條分支）、本機分支的頭就是 PR 的頭。
+- 開過 PR（合併請求）的：PR 已經合進主線（base 是主線，不是合進別條分支），本機提交都在主線或 PR 歷史裡。
 - 沒開過 PR 的（#442）：先更新 origin/main，分支上沒有任何一顆主線之外的提交。不要求分支的頭等於
   最新主線——主線往前走了，從舊主線開出來、什麼都沒做的樹照樣能拆。
 - 人看過、明確打 ``--bundle`` 的（#1076）：前兩條不成立也能拆（例：PR 關掉沒合、合了之後本機又多提交、
@@ -16,7 +16,7 @@
 - 每條路都要：樹裡沒有改過或沒進版控的檔、被 ``.gitignore`` 蓋住的檔只有重建得回來的那幾種。
 
 主線用 squash（把整條分支壓成一顆提交）合併，``git branch --merged`` 看不出合了沒，所以開過 PR 的
-去問 GitHub；壓過的分支上原本那幾顆提交不在主線上，所以「主線之外的提交」那一格只用在沒開過 PR 的。
+去問 GitHub；壓過的提交也要比對 PR 歷史，才能分辨本機是落後，還是有提交尚未進主線或 PR。
 PR 問不到、git 量不下去，一律停，不當成沒有 PR、也不當成零顆提交。「符合清理條件」只是 ``list``
 印出來給人看，不會自動拆；要拆一律走 ``remove``，這裡不加 ``--force``：``--bundle`` 跳過的只有分支那一格，
 樹的兩格照量，而且跳過之前先把會丟掉的提交打包留下。沒進版控的檔 ``git worktree remove``
@@ -46,7 +46,7 @@ from governance.exit_codes import CLEAN, TOOL_BROKEN, VIOLATION, ToolBroken, not
 WORK_FOLDER = "aosr-v3-work"
 TREE_DIR = "tree"
 DEFAULT_BASE = "origin/main"
-# 沒開過 PR 的樹拿這一格比「有沒有主線之外的提交」；main 先 fetch 過才問。
+# 先 fetch 主線，再拿這一格比「有沒有主線之外的提交」。
 MAINLINE_REF = "refs/remotes/origin/main"
 KINDS = ("feat", "fix", "docs", "card", "chore")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -257,18 +257,22 @@ def find(key: str, git: Git) -> Linked:
     return first
 
 
-def commits_outside_mainline(branch: str, git: Git) -> int:
-    """分支上有幾顆提交不在主線（剛更新過的 origin/main）裡。git 量不下去就 raise，不當成零。"""
-    out = git("rev-list", "--count", f"{MAINLINE_REF}..refs/heads/{branch}").stdout.strip()
+def _commit_count(git: Git, *revisions: str) -> int:
+    out = git("rev-list", "--count", *revisions).stdout.strip()
     if not out.isdigit():
         raise WorktreeError(f"git rev-list --count 印的不是數字：{out!r}")
     return int(out)
 
 
+def commits_outside_mainline(branch: str, git: Git) -> int:
+    """分支上有幾顆提交不在主線（剛更新過的 origin/main）裡。git 量不下去就 raise，不當成零。"""
+    return _commit_count(git, f"{MAINLINE_REF}..refs/heads/{branch}")
+
+
 def keep_reason(item: Linked, found: PullRequest | None, git: Git) -> str | None:
     """這一棵為什麼還不能拆。None＝分支這一格放行：
 
-    - 開過 PR：PR 已經合進主線、而且本機的頭就是合進去的那一顆。
+    - 開過 PR：PR 已經合進主線，而且本機提交都在主線或 PR 歷史裡（#1619）。
     - 沒開過 PR（#442）：分支上沒有主線之外的提交。
 
     這一支只管分支那一格；樹乾不乾淨、被忽略的檔那兩格在 :func:`refusal`，``list`` 與 ``remove`` 問的都是它。
@@ -285,12 +289,13 @@ def keep_reason(item: Linked, found: PullRequest | None, git: Git) -> str | None
     if found.base != MAINLINE:
         return f"PR #{found.number} 合進的是 {found.base}，不是主線 {MAINLINE}"
     local = git("rev-parse", f"refs/heads/{item.branch}").stdout.strip()
-    if local != found.head_oid:
-        return (
-            f"本機 {item.branch} 的頭 {local} 不等於 PR #{found.number} 合進去的那一顆 {found.head_oid}"
-            "——合了之後本機還有沒送出去的提交"
-        )
-    return None
+    # 如果主線已包含本機頭，不必讀 PR 頭的物件。本機可能從沒抓過 squash 前的 PR 頭。
+    if local == found.head_oid or _commit_count(git, f"{MAINLINE_REF}..{local}") == 0:
+        return None
+    outside = _commit_count(git, local, f"^{MAINLINE_REF}", f"^{found.head_oid}")
+    if outside == 0:
+        return None
+    return f"本機分支 {item.branch} 有 {outside} 顆提交還沒進主線或 PR #{found.number}，拆了就丟掉它們"
 
 
 def _rebuildable(rel: str) -> bool:
@@ -449,7 +454,7 @@ def report(items: Sequence[Linked], root: Path, pull_request: PrLookup, git: Git
                 note(f"    紅：{line}")
             continue
         if found is not None and reason is None:
-            notes.append(f"PR #{found.number} 已經合進主線、頭也對得上，該拆（走 remove）")
+            notes.append(f"PR #{found.number} 已經合進主線，本機提交都在主線或 PR 歷史裡，該拆（走 remove）")
         elif found is not None and found.state == MERGED:
             notes.append(f"PR 合了但別硬拆，先處理：{reason}")
         state = "沒有 PR" if found is None else f"PR #{found.number} {found.state}"
@@ -497,7 +502,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 git("fetch", "--quiet", "origin", MAINLINE)
             note(f"樹開在 {new(name, git, work_root(), args.base)}，分支 {name.branch}")
             return CLEAN
-        # list 與 remove 都先更新主線：沒開過 PR 的樹拿它比「有沒有主線之外的提交」。更新不了就停。
+        # list 與 remove 都先更新主線，再比對本機提交。更新不了就停。
         git("fetch", "--quiet", "origin", MAINLINE)
         if args.action == "list":
             return report(linked(git), work_root(), gh_pull_request(repo), git)
