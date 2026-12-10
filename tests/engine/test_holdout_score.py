@@ -258,7 +258,7 @@ def test_validation_wires_records_to_the_v4_writer(monkeypatch: pytest.MonkeyPat
 
     records = (object(),)
     calls: dict[str, object] = {}
-    report = SimpleNamespace(band_db_by_seat={"main": 0.0})
+    report = SimpleNamespace(band_db_by_seat={"main": 0.0}, frequency_db_by_seat={"main": 0.0})
     monkeypatch.setattr(check, "validate_reduced", lambda *a, **kw: report)
     monkeypatch.setattr(check, "scored_within_contract", lambda band, scores, **kw: scores is records)
     monkeypatch.setattr(build, "_holdout_scores", lambda *a: records)

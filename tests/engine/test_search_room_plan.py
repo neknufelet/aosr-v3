@@ -198,10 +198,10 @@ def test_cut_search_with_side_wall_door_and_own_corner_builds(tmp_path: Path,
 
 
 @pytest.mark.parametrize("mounted_fill", [False, True], ids=["measured", "mounted-on-measured"])
-def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: Path,
-                                                                       monkeypatch: pytest.MonkeyPatch,
-                                                                       mounted_fill: bool) -> None:
-    """側牆補滿區是實測表或貼在實測原牆上的構造、又有門窗：斜牆接不上，建目錄前就擋。"""
+def test_cut_search_takes_measured_fill_on_a_side_wall_with_a_door(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch,
+                                                                  mounted_fill: bool) -> None:
+    """側牆補滿區是實測表或貼在實測原牆上的構造、又有門窗：斜牆照那一側側牆，建目錄建得起來（#1446 第 1 條）。"""
     from aosr.materials.construction_models import ConstantImpedance
     from tests.engine._zone_result_cases import mounted
     from tests.engine.test_stage_one_own_walls import _door_material
@@ -214,13 +214,11 @@ def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: P
         fill = _door_material()
     item = _cut_room_with_door(door={"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}, fill=fill)
     monkeypatch.setattr(stage, "scheme", lambda: item)
-    # H7 #1446：房型範圍允許切後角（兩腿上限皆大於 0）、左側牆初始材質為實測表（含貼在實測原牆上）又沒挑後左斜牆 → 白話擋。
-    with pytest.raises(ValueError, match="先到『材質』幫後左斜牆選一個材料"):
-        search.make_store(tmp_path, layout=plan_layout({
-            "back_corner_end_m": {"low": 0.0, "high": 1.0},
-            "back_corner_side_m": {"low": 0.0, "high": 1.0},
-        }))
-    assert not (tmp_path / "searches").exists()
+    # H7 #1446：房型範圍允許切後角（兩腿上限皆大於 0）、左側牆初始材質為實測表（含貼在實測原牆上）又沒挑後左斜牆 → 照側牆建目錄。
+    assert search.make_store(tmp_path, layout=plan_layout({
+        "back_corner_end_m": {"low": 0.0, "high": 1.0},
+        "back_corner_side_m": {"low": 0.0, "high": 1.0},
+    })) is not None
 
 
 def test_ledger_accepts_zero_plan_cells_but_not_zero_distances() -> None:
@@ -387,9 +385,8 @@ def test_report_text_for_plan_cells() -> None:
 
 
 @pytest.mark.parametrize("whole_wall", [False, True], ids=["partitioned-measured", "whole-measured"])
-def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(whole_wall: bool) -> None:
-    """H7 搜尋：實測側牆＋搜房型範圍允許切某角，那個角已挑→不擋；沒挑→白話擋並帶斜牆中文名；不切角→不擋。"""
-    from aosr.reporting.validation import SchemeValidationError
+def test_check_room_plan_measured_side_wall_needs_no_pick_for_cuttable_corner(whole_wall: bool) -> None:
+    """H7 搜尋（#1446 第 1 條）：實測側牆＋搜房型範圍允許切某角，那個角挑不挑都不擋；不切角也不擋。"""
     from aosr.search.seat_lock import check_room_plan
     from tests.engine.test_stage_one_own_walls import _door_material
 
@@ -419,9 +416,458 @@ def test_check_room_plan_measured_side_wall_requires_pick_for_cuttable_corner(wh
         "front_corner_side_m": {"low": 0.0, "high": 1.0},
     })
     check_room_plan(picked, front_cut_layout, stage_one=True)
-    with pytest.raises(SchemeValidationError, match="先到『材質』幫前左斜牆選一個材料"):
-        check_room_plan(unpicked, front_cut_layout, stage_one=True)
+    check_room_plan(unpicked, front_cut_layout, stage_one=True)
 
     # 只推側牆、不切任何角：就算沒挑也不擋。
     inset_only_layout = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 0.5}})
     check_room_plan(unpicked, inset_only_layout, stage_one=True)
+
+
+def _zero_cut_conflict_setup(tmp_path: Path, scheme_id: str, *, picked: bool) -> tuple[dict[str, object], dict[str, object]]:
+    import json
+    from typing import cast
+
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from tests.engine.test_gui_plan_corners import (
+        BASE, BASE_B, OWN, Doc, _door_material, _partitioned_side_with_door, _plan,
+    )
+
+    doc = _partitioned_side_with_door(scheme_id, BASE)
+    _plan(doc)["back_left"] = _plan(doc)["back_right"] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    if picked:
+        _plan(doc)["corner_materials"] = {"back_left": {"material": OWN}}
+    room = cast(dict[str, float], cast(Doc, doc["scene"])["room_m"])
+    length, height = room["Lx"], room["Lz"]
+    cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [2.0, 3.0], "v_m": [0.0, 2.1], "material": _door_material()},
+        {"area": "rectangle", "id": "z1", "u_m": [0.0, 2.0], "v_m": [0.0, height], "material": BASE},
+        {"area": "rectangle", "id": "z2", "u_m": [3.0, length], "v_m": [0.0, height], "material": BASE_B},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 3.0], "v_m": [2.1, height], "material": BASE},
+    ]
+    design = DesignSettings(
+        scheme_id=scheme_id,
+        zones={"y0": {"z1": ZoneDesign(mode="search"), "z2": ZoneDesign(mode="search")}},
+        picked_corners=("back_left",) if picked else (),
+    )
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "designs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{scheme_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "designs" / f"{scheme_id}.json").write_text(design.model_dump_json(), encoding="utf-8")
+    return doc, design.model_dump(mode="json")
+
+
+def test_zero_plan_search_with_corner_range_refuses_when_side_wall_conflicts_unless_picked(tmp_path: Path) -> None:
+    """阻擋 2：側牆兩個 search 區底材衝突、目前切角全零但 room_range.plan 兩腿 0–1 m 會切斜角：
+    沒挑該角時 room_search_request／SearchJobs.room_search 應拒絕；挑定該角時可正常建工作。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    body: dict[str, object] = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 1.0},
+        "back_corner_side_m": {"low": 0.0, "high": 1.0},
+    }}}
+    unpicked_id = "zero-conflict-unpicked"
+    doc_u, design_u = _zero_cut_conflict_setup(tmp_path, unpicked_id, picked=False)
+    scheme_u = Scheme.model_validate(doc_u)
+    settings_u = DesignSettings.model_validate(design_u)
+    with pytest.raises(RoomSearchRefused, match="後左角斜牆"):
+        room_search_request(scheme_u, body, today=datetime.date(2026, 12, 8),
+                            library=builtin_entries(), settings=settings_u)
+    jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        jobs.room_search(unpicked_id, body)
+    assert jobs.room_search(unpicked_id, {"room_range": {"Lx": {"low": 6.5, "high": 7.5}}})["job_id"]
+
+    picked_id = "zero-conflict-picked"
+    picked_root = tmp_path / "picked"
+    _zero_cut_conflict_setup(picked_root, picked_id, picked=True)
+    picked_jobs = SearchJobs(picked_root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                             capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    assert picked_jobs.room_search(picked_id, body)["job_id"]
+
+
+def test_zero_plan_search_ignores_tiny_corner_range_below_min_wall_and_blocks_obtuse_tilt(tmp_path: Path) -> None:
+    """側牆有衝突且未挑角時，切角範圍永遠短於 min_wall_m (0.5 m) 不誤擋；加傾角或大於 0.5 m 時照擋。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    doc, design_doc = _zero_cut_conflict_setup(tmp_path / "lx", "tiny-lx", picked=False)
+    scheme = Scheme.model_validate(doc)
+    settings = DesignSettings.model_validate(design_doc)
+    today = datetime.date(2026, 12, 8)
+    tiny_lx: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    tiny_inset: dict[str, object] = {"room_range": {"plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 1.0},
+        "back_corner_end_m": {"low": 0.0, "high": 0.1}, "back_corner_side_m": {"low": 0.0, "high": 0.1}}}}
+    acute_front: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+
+    for label, body in (("tiny-lx", tiny_lx), ("tiny-inset", tiny_inset), ("acute-front", acute_front)):
+        root = tmp_path / label
+        _zero_cut_conflict_setup(root, label, picked=False)
+        jobs = SearchJobs(root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                          capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+        view = jobs.room_search(label, body)
+        assert (jobs.root / str(view["job_id"]) / "scheme.json").is_file()
+
+    obtuse_back: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_back_inset_m": {"low": 0.0, "high": 2.1},
+        "back_corner_end_m": {"low": 0.0, "high": 0.3}, "back_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    obtuse_front: dict[str, object] = {"room_range": {"Lx": {"low": 4.0, "high": 7.0}, "plan": {
+        "side_front_inset_m": {"low": 0.0, "high": 2.1},
+        "front_corner_end_m": {"low": 0.0, "high": 0.3}, "front_corner_side_m": {"low": 0.0, "high": 0.3}}}}
+    leg_04: dict[str, object] = {"room_range": {"plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.4}, "back_corner_side_m": {"low": 0.0, "high": 0.4}}}}
+
+    for body, corner_zh in ((obtuse_back, "後左角斜牆"), (leg_04, "後左角斜牆"), (obtuse_front, "前左角斜牆")):
+        with pytest.raises(RoomSearchRefused, match=corner_zh):
+            room_search_request(scheme, body, today=today, library=builtin_entries(), settings=settings)
+    blocked_jobs = SearchJobs(tmp_path / "lx", launcher=FakeLauncher(), engine_commit="c" * 40,
+                              capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="後左角斜牆"):
+        blocked_jobs.room_search("tiny-lx", obtuse_back)
+
+
+def _setup_remote_inset(root: Path, scheme_id: str, *, front_inset: float, back_inset: float) -> tuple[dict[str, object], dict[str, object]]:
+    import json
+    from typing import cast
+
+    from tests.engine.test_gui_plan_corners import Doc, _plan
+
+    doc, design_doc = _zero_cut_conflict_setup(root, scheme_id, picked=False)
+    for side in ("left", "right"):
+        cast(Doc, _plan(doc)[side])["front_inset_m"] = front_inset
+        cast(Doc, _plan(doc)[side])["back_inset_m"] = back_inset
+    (root / "schemes" / f"{scheme_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return doc, design_doc
+
+
+def test_acute_corner_with_fixed_remote_inset_uses_real_tilt_and_all_leg_endpoints(tmp_path: Path) -> None:
+    """恆為銳角時不可誤當直角：兩腿 0–0.36 m、房深 6.5–7.5 m、遠端固定內推 1.0 m 時最大斜邊約 0.474 m（不誤擋）；
+    長腿端點 0.6 m 仍達 >= 0.5 m 時照擋。"""
+    import datetime
+    import threading
+
+    from aosr.config.paths import config_path
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import builtin_entries
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    today = datetime.date(2026, 12, 8)
+    front_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "front_corner_end_m": {"low": 0.0, "high": 0.36}, "front_corner_side_m": {"low": 0.0, "high": 0.36}}}}
+    back_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "back_corner_end_m": {"low": 0.0, "high": 0.36}, "back_corner_side_m": {"low": 0.0, "high": 0.36}}}}
+    for label, front_in, back_in, body in (
+        ("acute-front-036", 0.0, 1.0, front_body),
+        ("acute-back-036", 1.0, 0.0, back_body),
+    ):
+        root = tmp_path / label
+        doc, design_doc = _setup_remote_inset(root, label, front_inset=front_in, back_inset=back_in)
+        room_search_request(Scheme.model_validate(doc), body, today=today,
+                            library=builtin_entries(), settings=DesignSettings.model_validate(design_doc))
+        jobs = SearchJobs(root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                          capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+        view = jobs.room_search(label, body)
+        assert (jobs.root / str(view["job_id"]) / "scheme.json").is_file()
+
+    long_leg_root = tmp_path / "long-leg"
+    doc_l, design_l = _setup_remote_inset(long_leg_root, "long-leg", front_inset=0.0, back_inset=1.0)
+    long_leg_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {
+        "front_corner_end_m": {"low": 0.0, "high": 0.1}, "front_corner_side_m": {"low": 0.0, "high": 0.6}}}}
+    with pytest.raises(RoomSearchRefused, match="前左角斜牆"):
+        room_search_request(Scheme.model_validate(doc_l), long_leg_body, today=today,
+                            library=builtin_entries(), settings=DesignSettings.model_validate(design_l))
+    jobs_l = SearchJobs(long_leg_root, launcher=FakeLauncher(), engine_commit="c" * 40,
+                        capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+    with pytest.raises(SettingsRefused, match="前左角斜牆"):
+        jobs_l.room_search("long-leg", long_leg_body)
+
+
+def _review1750_table(real: float = 1350.0) -> dict[str, object]:
+    return {
+        "kind": "measured_impedance", "points": [
+            {"frequency_hz": 120.0, "real_pa_s_m": real, "imag_pa_s_m": -210.0},
+            {"frequency_hz": 1200.0, "real_pa_s_m": real + 170.0, "imag_pa_s_m": -70.0}],
+        "base_assembly": {"kind": "assembly", "layers": [{"kind": "air", "thickness_m": 0.12}], "backing": "rigid"},
+        "source_and_conditions": "#1750 考卷自編", "fill_rule": "log_linear_table_base_assembly_outside_v1",
+    }
+
+
+def _review1750_mount(wall: dict[str, object]) -> dict[str, object]:
+    return {"kind": "mounted_on_wall", "wall": wall, "layers": [
+        {"kind": "porous", "material_class": "fibrous", "model": "komatsu",
+         "thickness_m": 0.045, "flow_resistivity_pa_s_m2": 14500.0}]}
+
+
+def _review1750_scheme(*, cut: bool = True, conflict: bool = False) -> Scheme:
+    document = stage.scheme().model_dump(mode="json")
+    scene = document["scene"]
+    scene["room_m"] = {"Lx": 7.0, "Ly": 6.0, "Lz": 3.0}
+    scene.pop("impedance_pa_s_per_m_by_wall", None)
+    base = _review1750_table(8300.0)
+    scene["surface_zones_by_wall"] = {
+        wall: [{"area": "whole_wall", "material": base}]
+        for wall in ("floor", "ceiling", "x0", "xL", "y0", "yL")}
+    if conflict:
+        scene["surface_zones_by_wall"]["y0"] = [
+            {"area": "rectangle", "id": "z1", "u_m": [0.0, 3.5], "v_m": [0.0, 3.0], "material": base},
+            {"area": "rectangle", "id": "z2", "u_m": [3.5, 7.0], "v_m": [0.0, 3.0],
+             "material": {"kind": "constant_impedance", "impedance_pa_s_m": 9700.0}}]
+    scene["plan"] = plan_document(front={"along_end_m": 0.8, "along_side_m": 0.8} if cut else NO)
+    return Scheme.model_validate(document)
+
+
+@pytest.mark.parametrize("same_side", [True, False], ids=["same-table", "different-table"])
+def test_review1750_1_picked_table_survives_side_backing_swap(same_side: bool) -> None:
+    """#1750 審查第 1 條：01 自選實測表不被 03 側牆換底材帶走，04 與搜尋都保留。"""
+    from aosr.gui.room_search import stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from aosr.gui.zone_result import derive_baseline
+    from aosr.physics.report_plan import PlanCornerMaterial
+
+    document = _review1750_scheme().model_dump(mode="json")
+    own = PlanCornerMaterial.model_validate({"material": _review1750_table()})
+    document["scene"]["plan"]["corner_materials"] = {"front_left": own.model_dump(mode="json")}
+    document["scene"]["surface_zones_by_wall"]["y0"][0]["material"] = _review1750_table(1350.0 if same_side else 2100.0)
+    user = Scheme.model_validate(document)
+    settings = DesignSettings(scheme_id=user.scheme_id, picked_corners=("front_left",), zones={"y0": {
+        "whole_wall": ZoneDesign.model_validate({"mode": "search", "backing_entry": "review_old_wall",
+                                                "backing_wall": _review1750_table(3200.0)})}})
+    for result in (derive_baseline(user, settings=settings).scheme, stage_one_snapshot(user, settings=settings)):
+        assert result.scene.plan is not None and result.scene.plan.corner_materials is not None
+        assert result.scene.plan.corner_materials["front_left"] == own
+
+
+def test_review1750_2_whole_mounted_side_matches_scored_corner_on_adoption() -> None:
+    """#1750 審查第 2 條：整面側牆有貼層、角未自選，搜尋與採用實際材料逐筆相等。"""
+    from aosr.gui.plan_corners import candidate_corner_surface, fill_corner_materials
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings
+
+    document = _review1750_scheme().model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["y0"][0]["material"] = _review1750_mount(_review1750_table())
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), zones={}, picked_corners=())
+    user = Scheme.model_validate(fill_corner_materials(document, settings=settings))
+    candidate = stage_one_snapshot(user, settings=settings)
+    adopted = adopt_room(user, candidate, settings=settings)
+    scored = candidate_corner_surface(candidate, "front_left", "y0")
+    actual = candidate_corner_surface(adopted, "front_left", "y0")
+    assert scored is not None and actual == scored
+    assert adopted.scene.surface_zones_by_wall is not None
+    assert adopted.scene.surface_zones_by_wall["y0"][0].material.kind == "mounted_on_wall"
+
+
+def test_review1750_2_scattering_whole_mounted_side_adopts_without_research(tmp_path: Path) -> None:
+    """#1750 審查第 2 條散射：貼層帶 S、原牆沒記散射，存檔／快照／採用都用原牆與預設散射。"""
+    import json
+
+    from aosr.gui.plan_corners import candidate_corner_surface, effective_corner_scattering, fill_corner_materials
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.scattering import MaterialScattering
+    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+
+    document = _review1750_scheme().model_dump(mode="json")
+    layer_scattering = {"value": 0.73, "source": "#1750 散射考卷自編貼層"}
+    left = document["scene"]["surface_zones_by_wall"]["y0"][0]
+    left.update(material=_review1750_mount(_review1750_table()), scattering=layer_scattering)
+    document["scene"].pop("scattering_by_wall", None)
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), zones={}, picked_corners=())
+    saved_path = tmp_path / "review1750-scattering.json"
+    saved_path.write_text(json.dumps(fill_corner_materials(document, settings=settings)), encoding="utf-8")
+    saved = Scheme.model_validate_json(saved_path.read_text(encoding="utf-8"))
+    candidate = stage_one_snapshot(saved, settings=settings)
+    adopted = adopt_room(saved, candidate, settings=settings)
+
+    surfaces = [candidate_corner_surface(item, "front_left", "y0") for item in (saved, candidate, adopted)]
+    assert all(surface is not None and not isinstance(surface[0], float)
+               and surface[0].model_dump(mode="json") == _review1750_table() for surface in surfaces)
+    assert surfaces[0] == surfaces[1] == surfaces[2]
+    for item in (saved, candidate, adopted):
+        scattering = effective_corner_scattering(item.scene, "front_left", "y0")
+        value = scattering.value if isinstance(scattering, MaterialScattering) else scattering
+        assert (MATERIAL_SCATTERING_DEFAULT_S if value is None else value) == MATERIAL_SCATTERING_DEFAULT_S
+    assert adopted.scene.surface_zones_by_wall is not None
+    retained = adopted.scene.surface_zones_by_wall["y0"][0]
+    assert retained.material.kind == "mounted_on_wall"
+    assert retained.scattering is not None and retained.scattering.model_dump(mode="json") == layer_scattering
+
+
+@pytest.mark.parametrize("wall_value", [None, 0.29], ids=["default", "wall-setting"])
+def test_review1750_2_scattering_whole_swapped_backing_adopts_without_research(
+    tmp_path: Path, wall_value: float | None,
+) -> None:
+    """#1750 審查第 2 條散射（背牆換過）：新材料帶 S、原牆無散射，三處斜牆一致且採用成功。"""
+    import json
+
+    from aosr.gui.plan_corners import (
+        candidate_corner_surface, effective_corner_scattering, fill_corner_materials, same_corner_surface,
+    )
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign
+    from aosr.materials.library import FixedEntry
+    from aosr.materials.scattering import MaterialScattering
+    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+
+    document = _review1750_scheme().model_dump(mode="json")
+    original = _review1750_table()
+    replacement = FixedEntry.model_validate({
+        "id": "review_swapped_backing", "label": "背牆散射考卷表", "kind": "fixed",
+        "material": _review1750_table(2450.0), "scattering": {"value": 0.67, "source": "#1750 背牆考卷自編"},
+        "provenance": "literature", "source": "考卷自編", "links": [], "notes": [],
+    })
+    assert replacement.scattering is not None
+    document["scene"]["surface_zones_by_wall"]["y0"][0].update(
+        material=replacement.material.model_dump(mode="json"),
+        scattering=replacement.scattering.model_dump(mode="json"),
+    )
+    document["scene"].pop("scattering_by_wall", None)
+    if wall_value is not None:
+        document["scene"]["scattering_by_wall"] = {"y0": wall_value}
+    backing = ZoneDesign.model_validate({"mode": "search", "backing_entry": replacement.id, "backing_wall": original})
+    assert backing.backing_scattering is None
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), picked_corners=(),
+                              zones={"y0": {"whole_wall": backing}})
+    saved_path = tmp_path / "review1750-swapped-backing-scattering.json"
+    saved_path.write_text(json.dumps(fill_corner_materials(document, library=(replacement,), settings=settings)),
+                          encoding="utf-8")
+    saved = Scheme.model_validate_json(saved_path.read_text(encoding="utf-8"))
+    candidate = stage_one_snapshot(saved, library=(replacement,), settings=settings)
+    adopted = adopt_room(saved, candidate, library=(replacement,), settings=settings)
+
+    surfaces = [candidate_corner_surface(item, "front_left", "y0") for item in (saved, candidate, adopted)]
+    assert all(surface is not None and not isinstance(surface[0], float)
+               and surface[0].model_dump(mode="json") == original for surface in surfaces)
+    assert surfaces[0] == surfaces[1] == surfaces[2]
+    expected = MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value
+    for item in (saved, candidate, adopted):
+        scattering = effective_corner_scattering(item.scene, "front_left", "y0")
+        value = scattering.value if isinstance(scattering, MaterialScattering) else scattering
+        assert (MATERIAL_SCATTERING_DEFAULT_S if value is None else value) == expected
+        assert same_corner_surface(item.scene, candidate, "front_left", "y0")
+    assert candidate.scene.surface_zones_by_wall is not None
+    baseline = candidate.scene.surface_zones_by_wall["y0"][0]
+    assert baseline.material.model_dump(mode="json") == original and baseline.scattering is None
+    assert adopted.scene.surface_zones_by_wall is not None
+    retained = adopted.scene.surface_zones_by_wall["y0"][0]
+    assert retained.material.model_dump(mode="json") == _review1750_table(2450.0)
+    assert retained.scattering == replacement.scattering
+
+
+def test_review1750_3_picked_mounted_corner_survives_snapshot_and_adoption() -> None:
+    """#1750 審查第 3 條：明確指定的貼層斜牆沒有改動，搜尋不拆層、採用不要求重搜。"""
+    from aosr.gui.room_search import adopt_room, stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.physics.report_plan import PlanCornerMaterial
+
+    document = _review1750_scheme().model_dump(mode="json")
+    own = PlanCornerMaterial.model_validate({"material": _review1750_mount(_review1750_table())})
+    document["scene"]["plan"]["corner_materials"] = {"front_left": own.model_dump(mode="json")}
+    user = Scheme.model_validate(document)
+    settings = DesignSettings(scheme_id=user.scheme_id, zones={}, picked_corners=("front_left",))
+    candidate = stage_one_snapshot(user, settings=settings)
+    assert candidate.scene.plan is not None and candidate.scene.plan.corner_materials is not None
+    assert candidate.scene.plan.corner_materials["front_left"] == own
+    adopted = adopt_room(user, candidate, settings=settings)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["front_left"] == own
+
+
+def test_review1750_4_search_rejects_ceiling_only_backing_as_side_base() -> None:
+    """#1750 審查第 4 條：搜尋側牆底材跟存檔／預覽共用挑法，排除只限天花的實測表。"""
+    from aosr.gui.plan_corners import fill_corner_materials
+    from aosr.gui.room_search import stage_one_snapshot
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.materials.library import FixedEntry
+
+    ceiling, wall = _review1750_table(1650.0), _review1750_table(2850.0)
+    library = tuple(FixedEntry.model_validate({"id": code, "label": label, "kind": "fixed", "material": material,
+        "provenance": "literature", "source": "考卷自編", "links": [], "notes": []})
+        for code, label, material in (("review_ceiling", "天花考卷表", ceiling), ("review_side", "側牆考卷表", wall)))
+    document = _review1750_scheme(cut=False, conflict=True).model_dump(mode="json")
+    document["scene"]["plan"] = plan_document(front={"along_end_m": 0.8, "along_side_m": 0.8})
+    cells = document["scene"]["surface_zones_by_wall"]["y0"]
+    for cell, material, name in zip(cells, (ceiling, wall), ("auto1", "z2"), strict=True):
+        cell.update(material=_review1750_mount(material), id=name)
+    settings = DesignSettings(scheme_id=str(document["scheme_id"]), zones={}, picked_corners=())
+    filled = Scheme.model_validate(fill_corner_materials(document, library=library, settings=settings))
+    assert filled.scene.plan is not None and filled.scene.plan.corner_materials is not None
+    expected = filled.scene.plan.corner_materials["front_left"].material
+    snapshot = stage_one_snapshot(filled, library=library, settings=settings)
+    assert snapshot.scene.surface_zones_by_wall is not None
+    assert snapshot.scene.surface_zones_by_wall["y0"][0].material == expected
+
+
+def test_review1750_5_short_remaining_end_wall_does_not_require_corner_material() -> None:
+    """#1750 審查第 5 條：剩餘直牆限制下切不出斜牆，不誤擋合法的無切角房。"""
+    import datetime
+    from aosr.gui.room_search import room_search_request
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.physics.report_plan import plan_limits
+
+    user = _review1750_scheme(cut=False, conflict=True)
+    body = {"room_range": {"plan": {
+        "side_front_inset_m": {"low": 2.499, "high": 2.5},
+        "front_corner_end_m": {"low": 0.1, "high": 0.36},
+        "front_corner_side_m": {"low": 0.1, "high": 0.34}}}}
+    witness = RoomPlan.model_validate(plan_document(side=(2.499, 0.0), front={"along_end_m": 0.1, "along_side_m": 0.1}))
+    assert not witness.plan_walls(user.scene.room_m).shortfalls(plan_limits())
+    assert not any(edge.wall == "front_left" for edge in witness.plan_walls(user.scene.room_m).edges(plan_limits()))
+    room_search_request(user, body, today=datetime.date(2026, 12, 10), library=(),
+                        settings=DesignSettings(scheme_id=user.scheme_id, zones={}, picked_corners=()))
+
+
+def test_review1750_5_legal_cut_still_requires_corner_material() -> None:
+    """#1750 審查第 5 條對照：同樣窄前牆但側腿加長，真的能切斜牆時照樣擋。"""
+    import datetime
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.physics.report_plan import plan_limits
+
+    user = _review1750_scheme(cut=False, conflict=True)
+    witness = RoomPlan.model_validate(plan_document(side=(2.499, 0.0), front={"along_end_m": 0.2, "along_side_m": 0.7}))
+    assert any(edge.wall == "front_left" for edge in witness.plan_walls(user.scene.room_m).edges(plan_limits()))
+    body = {"room_range": {"plan": {"side_front_inset_m": {"low": 2.499, "high": 2.5},
+        "front_corner_end_m": {"low": 0.1, "high": 0.36}, "front_corner_side_m": {"low": 0.1, "high": 0.7}}}}
+    with pytest.raises(RoomSearchRefused, match="前左角斜牆"):
+        room_search_request(user, body, today=datetime.date(2026, 12, 10), library=(),
+                            settings=DesignSettings(scheme_id=user.scheme_id, zones={}, picked_corners=()))
+
+
+def test_review1750_6_depth_only_search_checks_newly_effective_fixed_corners() -> None:
+    """#1750 審查第 6 條：只搜房深，固定腿在長房變成有效切角，開跑前就白話拒絕。"""
+    import datetime
+    from aosr.geometry.shoebox import Room
+    from aosr.gui.plan_corners import cut_corners
+    from aosr.gui.room_search import RoomSearchRefused, room_search_request
+    from aosr.gui.zone_design import DesignSettings
+
+    document = _review1750_scheme(cut=False, conflict=True).model_dump(mode="json")
+    document["scene"]["plan"] = plan_document(side=(0.0, 2.5), front={"along_end_m": 0.42, "along_side_m": 0.42})
+    user = Scheme.model_validate(document)
+    assert not cut_corners(user.scene.plan, user.scene.room_m)
+    assert "front_left" in cut_corners(user.scene.plan, Room(10.8, 6.0, 3.0))
+    with pytest.raises(RoomSearchRefused, match="前左角斜牆"):
+        room_search_request(user, {"room_range": {"Lx": {"low": 7.0, "high": 11.0}}},
+                            today=datetime.date(2026, 12, 10), library=(),
+                            settings=DesignSettings(scheme_id=user.scheme_id, zones={}, picked_corners=()))

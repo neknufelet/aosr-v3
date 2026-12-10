@@ -27,7 +27,7 @@ from aosr.geometry.shoebox import Point
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     FullOperators, ImpedanceRows, ReducedModel, checked_axis, evaluate_reduced, fixed_fields, impedance_rows,
-    operators_digest, system_coefficients,
+    group_digest, operators_digest, system_coefficients,
     walls_at,
 )
 from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
@@ -116,6 +116,7 @@ class ValidationReport:
     computation_digest: str
     source_points: Mapping[str, PointHex]
     receiver_points: Mapping[str, PointHex]
+    holdout_group_digests: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -333,7 +334,8 @@ def _compared(model: ReducedModel, operators: FullOperators, holdouts: Sequence[
         model_digest=matrices_digest(model.matrices),
         computation_digest=computation_digest(model),
         source_points=points_hex({name: operators.source_points[name] for name in model.source_names}),
-        receiver_points=points_hex({name: operators.receiver_points[name] for name in names}))
+        receiver_points=points_hex({name: operators.receiver_points[name] for name in names}),
+        holdout_group_digests=tuple(group_digest(rows, operators.patch_keys) for rows in holdouts))
 
 
 def worst_frequency_hz(report: ValidationReport, frequencies_hz: Sequence[float]) -> float:

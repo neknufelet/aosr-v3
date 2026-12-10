@@ -3,7 +3,7 @@
 開工先讀這一份。「規矩」那一節由規矩卡生成、被標記包住，手改雲端即紅；標記外四節手寫，改完跑 `uv run python -m governance.render_entry` 重生（它同時寫 `AGENTS.md` 那張指路牌）。這一份有行數上限，所以每一節都不留閒話：空行也算一行。
 ## 座標
 - 這個 repo 是 v3 的治理層——規矩本身；每一條規矩都從 v2 的事故長出來，不從舊 repo 搬。
-- 產品程式（引擎）的新家是 `src/aosr/`：舊引擎**不搬進來**，一段一段長——一段＝一個跑得起來的小功能，從第一行起就被全部規矩咬；決定見 `docs/decisions/engine-grows-by-room-workflow.md`。
+- 產品程式（引擎）的新家是 `src/aosr/`：舊引擎**不搬進來**，一段一段長——一段＝一個跑得起來的小功能，從第一行起就被全部規矩咬；決定見 `docs/decisions/engine-first-block-config-shape.md`。
 - 一條規矩一張卡：卡在 `governance/rules/`、檢查程式在 `governance/checks/`、必紅樣本在 `governance/fixtures/`。
 - 拍板過的決定一題一張紙，在 `docs/decisions/`：要動契約、裁判或門檻，先去那裡找那張紙。
 - 一張票一個資料夾 `~/aosr-v3-work/<票號>-<短名>/`，worktree（第二個工作目錄）住它底下的 `tree/`、分支同名；開樹、列樹、拆樹只走 `uv run python -m governance.worktrees`（`new`／`list`／`remove`），不手打 `git worktree add`；決定見 `docs/decisions/worktrees-live-with-the-work-folder.md`。
@@ -19,7 +19,7 @@
 1. 大包資料不塞進派給工人的指示裡，寫成檔案只給路徑。
 2. 每個數字都要帶證據，沒真的跑過就標「未驗，推測」。
 3. 交叉引用的代號都要回原始檔對一次——工人會編出很像真的代號。
-4. 寫的人先自己測但不能自行宣布通過；獨立審查一般一位，高風險兩個角度並行，修補只複查差異。
+4. 寫的人先自己測但不能自行宣布通過；審的跟寫的不同家，一般一位、高風險兩個角度並行；審一輪修一輪，修補只複查差異。
 5. 手寫的狀態檔一定會過期，寫進版控前先問機器算不算得出來。
 6. 跟老闆一次一題、四格白話（發生什麼事／結果／我建議／你回什麼）。
 7. 每個英文名詞旁邊同一句要有中文說它在做什麼。
@@ -34,8 +34,9 @@
 - **child-process-tests-forward-cpu-pins**（擋合併）：開子行程的考卷要把雲端設好的三格處理器釘選帶進子行程：`tests/` 底下呼叫 `child_process_env(...)`（建計算子行程的環境，只繼承白名單）的每一處，都必須直接寫成共用小工具的第一個引數 `forward_cpu_pins(child_process_env(...))`（小工具住 `tests/engine/_cpu_pins.py`）。
 - **ci-jobs-cannot-die-quietly**（擋合併）：雲端那一跑不准無聲死掉，九條：紅了不准不擋、離開碼不准被吞掉、job 不准漂綠也不准沒有上限、不准有只會回綠的空 job、擋得住合併的那幾個 job 每一步都要留得下離開碼、推機器分支的重試次數要跟卡上登記的一樣、必要檢查的 job 不准被跳過、冒名或過濾、同一層不准有重複的鍵、每一步要有 run 或 uses。
 - **commit-author-allowlisted**（擋合併）：本次 PR 整段提交範圍（base..head，不只 HEAD）的每一筆，author 與 committer 兩個 email 都必須在 `governance/authors.txt` 名單裡，否則紅。
-- **decision-paper-structure**（擋合併）：決策紙一題一檔，格式與取代關係由機器守。
-- **doc-frontmatter-and-dates**（擋合併）：docs 底下的設計文件與知識文件要有齊全的標頭，份數逐類有上限、全部加起來另有一個總量上限，docs 各類與兩份入口檔的每一行都有字元上限，各類裡面不准再分層。
+- **decision-paper-structure**（擋合併）：決策紙一題一檔，格式與取代關係由機器守，封存歷史摘要的舊紙節也納入同一條取代鏈。
+- **doc-frontmatter-and-dates**（擋合併）：docs 底下的設計文件與知識文件要有齊全的標頭，份數逐類有上限、全部加起來另有一個總量上限，docs 各類與兩份入口檔的每一行都有字元上限，各類裡面不准再分層，登記類別的單份決策紙另有行數上限。
+- **doc-numbers-match-config**（擋合併）：docs 文件裡用行內程式碼標記的設定值，必須跟指名的 TOML 設定表相等，否則擋合併。
 - **entry-files-rendered-from-registry**（擋合併）：入口檔的規矩節由登記簿生成，不是手寫的：標記之間的內容必須等於用 `governance/rules/` 底下每一張卡重生一次的結果，手改即紅、加了卡沒重生也紅；標記缺一個、多一個、或前後顛倒即紅（界線量不出來就不知道哪一段是產物）；卡宣告的每一份入口檔都要在，而且第二份起是**指路牌**——內容必須逐字等於卡上登記的 `pointer_text`，多一字少一字都紅（規矩與手寫段只住在原稿裡，指路牌只負責把人指去原稿）；標記之間出現卡上 `placeholder_markers` 列的那幾種佔位字樣即紅，標記外面的手寫段不管（那是人的地方）；任何一份的行數超過這張卡登記的上限即紅——歷史往決策紙與知識區沉，不往入口檔堆。
 - **exemptions-need-expiry**（擋合併）：每一筆「放行」都要寫得出為什麼、以及什麼時候失效。
 - **fenics-answers-carry-provenance**（擋合併）：FEniCS 凍結答案檔要帶出身，而且紅了不准只換數字重錄：`blueprint/` 底下任意深度的 .json，schema 命中登記前綴，或檔名命中登記樣式，就是受管答案；出身欄位要齊且非空、映像 digest 要等於登記值、題目檔的 SHA-256 要由機器重算相等。

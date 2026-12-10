@@ -91,7 +91,14 @@ def test_clean_process_success_has_empty_output(tmp_path: Path) -> None:
     try:
         stdout, stderr = process.communicate(timeout=20)
         assert process.returncode == 0, stderr.decode()
-        assert stdout == b"" and stderr == b""
+        # 成功時只印原方案一批、兩個候選一批的反射排版（#1753）。
+        assert stdout == b""
+        assert stderr == (
+            "ism_search 實際：處理器 1 核（1 行程 × 1 緒）\n"
+            "art_search 實際：處理器 1 核（1 行程 × 1 緒）\n"
+            "ism_search 實際：處理器 2 核（2 行程 × 1 緒）\n"
+            "art_search 實際：處理器 2 核（2 行程 × 1 緒）\n"
+        ).encode("utf-8")
         assert SearchStatus.model_validate_json(opened(tmp_path).status_path.read_bytes()).state == "budget_exhausted"
     finally:
         cleanup(process, tmp_path)

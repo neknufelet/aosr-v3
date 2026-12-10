@@ -50,7 +50,7 @@ from copy import deepcopy
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
-from aosr.gui.plan_corners import fill_corner_materials, measured_corner_problems
+from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import (
     RoomSearchRefused, adopt_placed, best_curve, room_curve, room_rows, room_search_request, stage_one_snapshot,
@@ -64,7 +64,7 @@ from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
-from aosr.runtime import FemCompute, child_process_env
+from aosr.runtime import FemCompute, child_process_env, default_jax_cache_dir
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
@@ -503,8 +503,9 @@ class SearchJobs:
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         try:
-            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1, fem=None if self.fem is None else self.fem()),
-                                 cwd=REPO_ROOT)
+            env = child_process_env(threads=1, fem=None if self.fem is None else self.fem(),
+                                    jax_cache_dir=default_jax_cache_dir())
+            self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
         except (LaunchFailed, OSError) as error:
             write_exit(steps_dir / f"{index}.exit.json", StepExit(exit_code=None, error=str(error), finished_at=time.time()))
             raise LaunchFailed(str(error)) from error
@@ -574,9 +575,6 @@ class SearchJobs:
                 except (OSError, ValueError) as error:
                     raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
                 refreshed_doc = fill_corner_materials(scheme.model_dump(mode="json"), library=library, settings=design)
-                corner_problems = measured_corner_problems(refreshed_doc, library=library, settings=design)
-                if corner_problems:
-                    raise RoomSearchRefused(corner_problems[0].message)
                 try:
                     scheme = Scheme.model_validate(refreshed_doc)
                 except ValueError as error:

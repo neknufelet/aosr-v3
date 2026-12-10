@@ -1,7 +1,7 @@
 ---
 title: 頻率軸：細軸到 8000 Hz 帶上緣、報表含 8000 Hz 帶、帶內密軸 0.5 Hz 一視同仁
 date_created: 2026-10-06
-date_modified: 2026-10-06
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "dense-band-axis-half-hertz-is-converged.md, geometric-axis-ceiling-is-8khz-band-upper-edge.md, report-bands-include-8khz-octave.md"
@@ -10,6 +10,10 @@ summary: "2026-09-22 同日拍的三題收在一處：幾何路細軸到 8000 Hz
 ---
 
 # 頻率軸：細軸到 8000 Hz 帶上緣、報表含 8000 Hz 帶、帶內密軸 0.5 Hz 一視同仁
+
+> **現在的決定**：幾何細軸到 8000 Hz 帶上緣並與報表帶脫鉤；報表八度帶加 8000 Hz 成七帶、殘響目標同步生效；帶內密軸量完維持 0.5 Hz、所有帶一視同仁。
+> **拍板**：老闆 2026-09-22 拍三題：細軸到 8000 Hz 原話「我們的瓶蓋要到8000所以不會只有5000」，加報表帶回「好」（見拍板段）
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`、`src/aosr/config/data/capabilities.toml`
 
 ## 問題
 
@@ -35,7 +39,7 @@ summary: "2026-09-22 同日拍的三題收在一處：幾何路細軸到 8000 Hz
 
 1. `GEOMETRIC_AXIS_UPPER_HZ`（幾何路細軸上限）是 `8000·√2` Hz，正式 1/24 八度細軸取不超過這個上限的最後一點（#347 當時 220 點，末點 11166.8 Hz）。這一條修正 `stage-nine-reflection-order-is-a-setting.md` 第 6 條原本的上緣。
 2. 細軸上限不再由最後一個報表帶反推（脫鉤）。當時報表帶清單仍是 125～4000 Hz；同日稍後由第二題加了 8000 Hz，脫鉤這一條不變。
-3. `timbre_balance.ripple_range_hz`（音色起伏計分範圍）上緣是 8000 Hz。起伏平滑寬度是零，所以不另加半窗；傾斜的 1/3 八度平滑半窗仍完整落在細軸內。
+3. `timbre_balance.ripple_range_hz`（音色起伏計分範圍）上緣是 8000 Hz（下緣 10-25 #558 改過，整段以 `src/aosr/config/data/quality_targets.toml` 為準）。起伏平滑寬度是零，所以不另加半窗；傾斜的 1/3 八度平滑半窗仍完整落在細軸內。
 4. 本紙不動 `timbre_balance.tilt_fit_range_hz`（音色傾斜擬合範圍，80～4000 Hz）。它的值住品質登記簿（測試基線，正式值等 #358）；音色傾斜容許帶 1.0 的推導以這段範圍為前提，推導寫在 `timbre-tilt-target-tolerance-worse-reference.md`。要動得老闆另拍。
 5. 本紙不改有限元素路的 300 Hz 上限與全部有限元素頻點（當時 94 點）。
 6. 能力表 `src/aosr/config/data/capabilities.toml`：
@@ -84,7 +88,7 @@ summary: "2026-09-22 同日拍的三題收在一處：幾何路細軸到 8000 Hz
 - 鏡像法 K=3 六帶約 1.7 秒、七帶 3.4 秒。一份完整報表（參考房、單緒）實跑 5 分 13 秒，跟六帶那次的 5 分 27 秒差在機器負載的雜訊內。
 - 型錄只到 4000 Hz 或 8000 Hz 時，新增的高頻細軸點照既有決策用最近端帶平坦延伸，並標記為延伸資料，不冒充量測值。
 - 既有上一代答案檔不重錄，所以 8000 Hz 沒有跨代數值比較；新帶仍有產品計算與目標區間考卷。
-- 合成一張的代價：以後這三題任何一題重決，都要取代整張合併紙（`one-decision-one-paper-may-merge-many.md`）。傾斜擬合範圍與有限元素點數寫成「本紙不改」，就是為了不讓 #339、#435 改它們時連帶取代這張紙。
+- 合成一張的代價：以後這三題任何一題重決，都要取代整張合併紙（已封存：`docs/archive/history-2026-q3.md` 的「one-decision-one-paper-may-merge-many.md」節）。傾斜擬合範圍與有限元素點數寫成「本紙不改」，就是為了不讓 #339、#435 改它們時連帶取代這張紙。
 
 ## 拍板
 
@@ -116,6 +120,6 @@ summary: "2026-09-22 同日拍的三題收在一處：幾何路細軸到 8000 Hz
 - 0.5 Hz 的原始決定：老闆在票 #302 回 A，見 `stage-nine-reflection-order-is-a-setting.md` 第 6 條。
 
 **2026-10-06 合成這一張**
-- 決策紙滿 60 張，#671 要一張新紙，照 `one-decision-one-paper-may-merge-many.md`（票 #412）一次合一族（票 #672）。
+- 決策紙滿 60 張，#671 要一張新紙，照 `docs/archive/history-2026-q3.md` 的「one-decision-one-paper-may-merge-many.md」節（票 #412，已封存）一次合一族（票 #672）。
 - 老闆送出的訊息（2026-10-05 對話，逐字節錄）：「整理要讓有效決定更好找、减少重複，不只是把幾個檔案拼成大檔。需要保留的決定、適用條件、例外、原話及其原本對應的問題，都要留完整；來源對照放在合併請求裡即可，不另建治理制度。」「遇到需要修正意思、判斷哪條規則有效的地方，請與純整理分開列明，不能當成原文搬移。」
 - 上面的出處更正與補記，以及合併請求內文列的數字與條件更正，是主對話依對話紀錄、票的修改紀錄與量測原始輸出判斷的，列給老闆看，不是老闆逐字拍板。

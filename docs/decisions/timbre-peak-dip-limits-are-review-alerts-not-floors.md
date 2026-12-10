@@ -1,7 +1,7 @@
 ---
 title: 音色峰谷數字是暫定複核警戒，不是淘汰線
 date_created: 2026-09-22
-date_modified: 2026-09-22
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: ""
@@ -10,6 +10,10 @@ summary: "峰 +6 dB、谷 −15 dB 是暫定複核警戒：踩到不淘汰，起
 ---
 
 # 音色峰谷數字是暫定複核警戒，不是淘汰線
+
+> **現在的決定**：峰谷數字是暫定複核警戒、不淘汰（數字見品質登記簿）；起伏代價照算，窄峰保留只標記。
+> **拍板**：老闆 2026-09-22：「拍 C，不採原版 A／B。峰＋6 dB、谷−15 dB 先保留為暫定複核警戒，不直接升成不分頻率、不分寬度的正式淘汰線；起伏代價照算。」
+> **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`
 
 ## 問題
 

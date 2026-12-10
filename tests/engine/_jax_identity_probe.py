@@ -64,11 +64,12 @@ def parent(route: str, directory: Path) -> None:
     pins = cold['pins']
     # 跟正式 child_process_env 同一組參數（#1639 多了 fem）：替身少收一格，開行程的那一行就先爆，考不到子行程。
     def pinned_env(*, threads: int | None = None, env: Mapping[str, str] | None = None,
-                   fem: runtime.FemCompute | None = None) -> dict[str, str]:
-        child = runtime.child_process_env(threads=threads, env=env, fem=fem)
+                   fem: runtime.FemCompute | None = None, jax_cache_dir: Path | None = None) -> dict[str, str]:
+        child = runtime.child_process_env(threads=threads, env=env, fem=fem, jax_cache_dir=jax_cache_dir)
         child.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
         return child
     if route == 'job-manager-start':
+        os.environ['XDG_CACHE_HOME'] = str(directory / 'xdg-cache')
         from aosr.gui.jobs import JobManager
         manager = JobManager(directory, runner, 'test', config_path('capabilities.toml'))
         with patch('aosr.gui.jobs.child_process_env', pinned_env):

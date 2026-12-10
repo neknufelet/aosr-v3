@@ -22,16 +22,17 @@ from threading import Lock, Thread
 from typing import TypeVar
 from uuid import uuid4
 
+from aosr.config.compute_devices import checked_reflections, stage_gpu_processes
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
-from aosr.config.compute_devices import stage_gpu_processes
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
-from aosr.runtime import FemCompute, child_process_env
+from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
 
 _clock = time.monotonic
+_WORKER_THREADS = 1
 
 
 @dataclass
@@ -241,8 +242,12 @@ class SubprocessCompute:
         """顯卡這一段同時准幾支上卡（規定表 gpu_processes，#1672）。"""
         return stage_gpu_processes(self.fem_stage)
 
+    def _child_env(self) -> dict[str, str]:
+        return child_process_env(threads=_WORKER_THREADS, fem=self._child_fem(),
+                                 jax_cache_dir=inherited_jax_cache_dir())
+
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
-        env = child_process_env(threads=1, fem=self._child_fem())
+        env = self._child_env()
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -408,6 +413,10 @@ class SubprocessCompute:
             raise ValueError("max_workers 必須為正整數")
         if not jobs:
             return
+        limit = min(max_workers, len(jobs))
+        # 核的是交給子行程的那份環境：_spawn 每次用同一支 _child_env 現算，建構後不會變。
+        for line in checked_reflections("search", env=self._child_env(), processes=limit, max_workers=max_workers):
+            sys.stderr.write(f"{line}\n")
         parts_by_job = self._parts_by_job(jobs, max_workers)
         pending = iter(zip(jobs, parts_by_job, strict=True))
         active: list[_Active] = []
@@ -416,7 +425,7 @@ class SubprocessCompute:
         exhausted = False
         try:
             while active or not exhausted:
-                while len(active) < max_workers and not exhausted:
+                while len(active) < limit and not exhausted:
                     task = next(pending, None)
                     if task is None:
                         exhausted = True

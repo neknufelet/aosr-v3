@@ -19,7 +19,7 @@ allowlist」。**漏的是深度**：這一關只看宣告的那一格（根層�
 
 **第二關 路徑必須純 ASCII**
 
-決策紙 ``docs/decisions/ascii-filenames.md`` 的機器版。整個列舉集合的每一個路徑都要是純
+決策紙 ``docs/decisions/docs-classes-decision-papers-and-entry-files.md`` 的機器版。整個列舉集合的每一個路徑都要是純
 ASCII；非 ASCII 只准出現在卡宣告的必紅樣本樹的樣本目錄底下（那是刻意的壞樣本，由後設測試
 單獨餵給檢查，不是被放過）。被放過幾個、放在哪，印一行 ``NOTE:`` 說清楚。
 列舉時 git 帶 ``-c core.quotePath=false``（見 ``governance/exit_codes.py``），不然中文名字會
@@ -171,7 +171,7 @@ def _ascii_hits(rels: list[str], prefixes: list[str]) -> list[str]:
             bad = sorted({ch for ch in rel if not ch.isascii()})
             hits.append(
                 f"路徑不是純 ASCII：{rel}（非 ASCII 字元 {bad}）"
-                "——檔名、目錄名一律英文（決策紙 docs/decisions/ascii-filenames.md）；"
+                "——檔名、目錄名一律英文（決策紙 docs/decisions/docs-classes-decision-papers-and-entry-files.md）；"
                 "內文中文沒問題，名字不行"
             )
     if scanned == 0:

@@ -69,7 +69,7 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
     theta = jnp.asarray(old.baseline_theta(designs))
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     objective = chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
-                                                   frequencies=model.frequencies_hz)
+                                                   frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     seen: list[tuple[SixCategoryConstants, tuple[jax.Array, ...]]] = []
 
     def observe(constants: SixCategoryConstants, *args: jax.Array) -> object:
@@ -90,7 +90,7 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
     # 顯卡那條（單精度包裝）：搜尋開跑時每個候選共用一份雙精度評分陣列（run.load_problem），跟自己建的那份要同一個值。
     single = {name: float(chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
                                                               frequencies=model.frequencies_hz, single_precision=True,
-                                                              score_arrays=arrays)(theta)[0])
+                                                              score_arrays=arrays, scattering_by_wall=scheme.scene.scattering_by_wall)(theta)[0])
               for name, arrays in (('shared', double_precision_score_arrays(c)), ('own', None))}
     report = np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)]
     return dict(

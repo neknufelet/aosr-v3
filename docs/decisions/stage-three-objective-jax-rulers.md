@@ -1,7 +1,7 @@
 ---
 title: 第三階段梯度目標各段 JAX 版對現有雙精度實作的尺：鏡像法 2^-48、早期三欄 2^-38、晚期一族 2^-39、殘響 T20 2^-38、五類代價 2^-39～2^-42（全部暫定，單精度只量不登記）
 date_created: 2026-11-08
-date_modified: 2026-11-08
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "amplitude-jax-vs-python-double-reference.md"
@@ -11,6 +11,10 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 
 # 第三階段梯度目標各段 JAX 版對現有雙精度實作的尺
 
+> **現在的決定**：第三階段目標各段 JAX 版對現有 numpy 雙精度另立尺，全部暫定；單精度只量不登記；尺見登記簿。
+> **拍板**：主對話依量測判斷，老闆沒逐字拍（尺與「單精度只量不登記」）；上游方向是老闆 2026-10-11 原話「然後我們材料一定要在顯卡」
+> **以這幾張為準**：`blueprint/precision_contracts.toml`
+
 這張紙一換一取代 `amplitude-jax-vs-python-double-reference.md`（活紙 60／60 已滿）：那張紙的問題、決定、為什麼、代價、拍板原文搬到第一部分，不改一字；第二部分是 #562 新增的尺。
 
 ## 問題
@@ -18,6 +22,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 第一部分（鏡像法振幅，原文）：
 
 第三階段要對牆面材料取梯度（#562）。`docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md` 表二鏡像法那一列定了：幾何的路徑、距離、到達時間與入射角用中央處理器雙精度，第三階段用 JAX（自動微分計算庫）在顯卡上用單精度。第三階段幾何不變、只改表面阻抗，所以路徑表固定，只有每條路徑的反射乘積（每次反彈 `R=(Z·cosθ−ρc)/(Z·cosθ+ρc)` 連乘）隨阻抗 Z 變。
+2026-12-10 核對補記（#1779）：正式顯卡鏈是材料與替身單精度，進六類評分前升 complex128，見 `docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md`。
 
 新的 JAX 版在 `src/aosr/physics/amplitude_jax.py`，它要跟現有 Python 雙精度實作（`src/aosr/physics/amplitude.py`、`src/aosr/physics/wall_reflections.py`、`src/aosr/physics/totals.py`）對得上。現有的逐路徑振幅契約（`docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md`，基底 2^-21）是給上一代單精度答案用的，太寬，守不住「同一條公式改寫成 JAX」這件事。所以要定 JAX 版拿什麼尺比，以及單精度那條怎麼處理。
 
@@ -38,7 +43,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 - 登記簿 `blueprint/precision_contracts.toml` 新增 `amplitude_jax_vs_python`＝`2^-48`，單位 absolute，**暫定**。比的是 JAX 雙精度對現有 Python 雙精度實作。
 - 同一個基底餵進現有五支界線函式：反射乘積每分量絕對差（`reflection_tolerance`）、路徑壓力相對差（`pressure_tolerance`）、總壓力的平方相加開根（`total_pressure_tolerance`）、反射能量（`reflected_energy_tolerance`，地板取同一個基底）、直達能量相對差（`direct_energy_tolerance`，取同一個基底）。裁判與變異考卷在 `tests/engine/test_amplitude_jax.py`。
 - 雙精度只在冷子行程裡量：同程式的考卷跑在 JAX 預設精度（雙精度關），雙精度輸入會被悄悄降成單精度。
-- 單精度對雙精度只量、不登記。顯卡單精度另立一把尺，等接進第三階段計算時照 `docs/decisions/precision-contract-rulers-live-in-one-registry.md` 登記，這張紙不訂那個數字。
+- 單精度對雙精度只量、不登記。顯卡單精度另立一把尺，等接進第三階段計算時照 `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 登記，這張紙不訂那個數字。
 - 設計決定：相位因子 `exp(−i·2πf·τ)` 與 `1/dist` 只跟幾何有關，在中央處理器上用雙精度先算好（跟現有 `path_pressure` 同一種寫法），當成路徑表常數；單精度那條在進場時才轉成單精度，所以沒有「ωτ 先切成單精度」的相位誤差。這跟上一代的單精度做法不同。
 - dtype 跟著輸入走：阻抗是單精度複數就整段單精度，是雙精度就整段雙精度；這支程式不碰 JAX 的全域設定。
 
@@ -105,9 +110,11 @@ JAX 雙精度對現有 Python 雙精度：
 - 沒在顯卡上量：本機的 JAX 沒有顯卡版，單精度數字全是中央處理器上的；顯卡單精度的差距未驗（推測同量級），那把尺另立。
 - 分格材料（逐反彈查格）不支援，路徑表遇到就拒收。
 - 路徑表是編譯常數：jit 時當閉包帶進去，換一張表就要重新編譯；只能對阻抗做 vmap，不能對路徑表做。
+  2026-12-10 核對補記（#1779）：這條描述獨立振幅考卷；正式顯卡六類鏈已把相位、距離倒數等路徑浮點陣列改成雙精度動態入參，只有結構欄留在閉包。
 - 構造牆的逐角阻抗由 `bounce_impedances_from_sources` 在中央處理器上用 numpy 求好再交進來，梯度不穿過它；對構造參數（厚度、流阻）一路微分回去，要等材料核心直接接進 JAX 那一段。
 - 速度與記憶體沒量：第三階段一輪用 jit 會快多少、顯卡上吃多少記憶體，都不知道。
-- 梯度只驗了一種目標（總壓力模平方和加反射能量）對 Z 的微分；構造參數（厚度、流阻）一路微分回去沒驗（`bounce_impedances_from_sources` 走 numpy，見上面那條）。沒用到的反彈格不管填什麼，梯度都有限而且恰為 0，有考卷守。
+- （2026-12-10 對程式補記，#1762）逐路徑振幅的 JAX 版 `src/aosr/physics/amplitude_jax.py` 已被第三階段梯度搜尋那條鏈引用（經 `geometric_early_jax`、`six_category_jax` 等）；該檔開頭「沒有任何現有程式引用」那句說明已過時。
+- 梯度驗了兩種目標對 Z 的微分（varied 用總壓力模平方和加反射能量、construction 只用總壓力模平方和，`tests/engine/_amplitude_jax_probe.py`）；構造參數（厚度、流阻）一路微分回去沒驗（`bounce_impedances_from_sources` 走 numpy，見上面那條）。沒用到的反彈格不管填什麼，梯度都有限而且恰為 0，有考卷守。
 - 總壓力用 JAX 的加總，順序跟 Python 逐條相加不同，只保證在尺內，不保證逐位相同。
 - 變異考卷只推了反射乘積與路徑壓力兩種量；總壓力、直達能量、反射能量三支界線在裁判裡被改鬆，這支變異考卷抓不到。
 

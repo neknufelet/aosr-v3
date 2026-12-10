@@ -288,6 +288,7 @@ class ReducedModel:
     fixed_impedances: tuple[tuple[Impedance | None, ...], ...] = ()
     source_points: Mapping[str, PointHex] | None = None
     receiver_points: Mapping[str, PointHex] | None = None
+    training_group_digests: tuple[str, ...] | None = None
 
     def build_points(self) -> tuple[Mapping[str, PointHex], Mapping[str, PointHex]] | None:
         """建模那份的喇叭與座位座標；沒記，或名字跟這份替身的喇叭、座位不同（換過座位名的衍生替身）就是 None、不核。"""
@@ -670,6 +671,12 @@ def _hex_rows(rows: ImpedanceRows, keys: PatchKeys) -> list[object]:
     return [None if row[0] is None else
             [[complex(value).real.hex(), complex(value).imag.hex()] for value in row if value is not None]
             for row in (rows[key] for key in keys)]
+
+
+def group_digest(rows: ImpedanceRows, keys: PatchKeys) -> str:
+    """單組逐頻阻抗的逐位身分：沿用 input_hash 的單組 hex 列與正規 JSON。"""
+    text = json.dumps(_hex_rows(rows, keys), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def input_hash(operators: FullOperators, axis: tuple[float, ...], training: tuple[ImpedanceRows, ...],

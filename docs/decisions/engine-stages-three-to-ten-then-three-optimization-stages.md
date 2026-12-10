@@ -1,7 +1,7 @@
 ---
 title: 引擎第三到第十段的交付與仍有效的邊界，接著三個最佳化階段的先後：牆面材料這批收完先做房型、再做材料、最後家具位置
 date_created: 2026-10-17
-date_modified: 2026-11-10
+date_modified: 2026-12-10
 status: accepted
 kind: governance
 supersedes: "engine-stage-order-three-to-ten.md"
@@ -10,6 +10,10 @@ summary: "第三到第十段都已交付，從舊段序紙只搬仍有效的：�
 ---
 
 # 引擎第三到第十段的交付與仍有效的邊界，接著三個最佳化階段的先後：牆面材料這批收完先做房型、再做材料、最後家具位置
+
+> **現在的決定**：第三到第十段已交付，只保留仍有效的邊界；三個最佳化階段先後：牆面材料這批收完 → 先定低音分數 → 房型（先長方形）→ 材料 → 家具位置。
+> **拍板**：老闆 2026-10-17：「想做2」；房間之後的順序第二輪回「1」
+> **以這幾張為準**：沒有設定表，決定住在本紙
 
 ## 問題
 
@@ -31,7 +35,7 @@ summary: "第三到第十段都已交付，從舊段序紙只搬仍有效的：�
 - 第一輪：主對話先問的四格（摘要在 #833 留言 6231438047）老闆回「能不能講白話」，主對話照同一題重問白話版，選項原文「1 照我建議，材料 → 家具位置 → 房間；2 牆面材料這批收完就先做房間（要先決定低音怎麼打分數）；3 你自己排順序。」（「我」是主對話、「你」是老闆）。
 - 第二輪（#833 留言 6231527425）：白話版的 2 沒寫房間之後的順序，主對話接著問，選項原文「1 照這樣，房間 → 材料 → 家具位置；2 房間做完先補家具位置，再做材料；3 你自己排順序。」
 
-紙的形式（主對話自定，老闆沒拍）：在舊紙就地補一節；一換一開新紙取代舊紙；開新紙合併取代「引擎怎麼長」那一族（`engine-grows-by-room-workflow.md`、`legacy-answers-three-roles.md`，加上舊段序紙，共三張）。
+紙的形式（主對話自定，老闆沒拍）：在舊紙就地補一節；一換一開新紙取代舊紙；開新紙合併取代「引擎怎麼長」那一族（`engine-first-block-config-shape.md`、`legacy-answers-three-roles.md`，加上舊段序紙，共三張）。
 
 ## 決定
 
@@ -50,7 +54,7 @@ summary: "第三到第十段都已交付，從舊段序紙只搬仍有效的：�
 | 第九段 | 三路接合與物理量報表 | #280 由 #300 關（2026-09-15） |
 | 第十段 | 分格材料與多接收點 | #219 由 #231 關（2026-09-13；同批 #227、#230） |
 
-各段後來照哪張活紙（主對話整理）：有限元素的頻率上限與取點照三階段紙表二及其 2026-10-16（#435）修正（算到 300 Hz），正式路徑的契約照 `docs/decisions/fem-contract-fenics-frozen-answers.md`，數值工具照 `docs/decisions/fem-numerical-tools-pydiso-cpu-cudss-gpu.md`；晚期混響照 `docs/decisions/late-energy-random-incidence-reciprocal-air-absorption.md`；三路接合與交接照 `docs/decisions/stage-nine-reflection-order-is-a-setting.md`。
+各段後來照哪張活紙（主對話整理）：有限元素的頻率上限與取點照三階段紙表二及其 2026-10-16（#435）修正（算到 300 Hz），正式路徑的契約照 `docs/decisions/fem-contract-fenics-frozen-answers.md`，數值工具照 `docs/decisions/fem-reduced-model-holdout-score-ruler.md`；晚期混響照 `docs/decisions/late-energy-random-incidence-reciprocal-air-absorption.md`；三路接合與交接照 `docs/decisions/stage-nine-reflection-order-is-a-setting.md`。
 
 ### 二、從舊紙搬過來、仍有效的
 
@@ -93,7 +97,7 @@ summary: "第三到第十段都已交付，從舊段序紙只搬仍有效的：�
 - 沒搬的舊紙段落與理由：
   - 第三、四、五段的開工順序（先參考答案、再契約、再 v3）與第五段「分格材料等有人真的需要再排」：都已走完，第十段已交付分格。
   - 第六段「採上一代的細頻率軸並到 250 Hz 上限」：現行照三階段紙表二與 `docs/decisions/stage-nine-reflection-order-is-a-setting.md` 第 1 條算到 300 Hz。
-  - 第七段「採哪一個數值函式庫另作一張決定」：已由 `docs/archive/fem-numerical-tools-scikit-fem-p2-pydiso.md` 定。
+  - 第七段「採哪一個數值函式庫另作一張決定」：已由 `docs/archive/history-2026-q3.md` 的「fem-numerical-tools-scikit-fem-p2-pydiso.md」節 定。
   - 第八段「走上一代的 ART（聲線追蹤晚期混響）路徑並含 Eyring（艾林）修正」：已交付，現行定義照 `docs/decisions/late-energy-random-incidence-reciprocal-air-absorption.md`。
   - 第九段「鏡像法與晚期混響靠能量衰減自然交接」：已由 `docs/decisions/stage-nine-reflection-order-is-a-setting.md` 改成按反射階數分工、交接階數是設定；舊紙同段「有限元素與幾何路用 Schroeder（施羅德）頻率、半個八度平滑並在能量域相加」的交接區間，也已由同一張紙第 1 條改成下端 `max(f_s, 150 Hz)`、上端 300 Hz（f_s 是 Schroeder 交接頻率）；第 2 條寫明平滑階梯沿用上一代、只換區間，總和照舊在能量域相加（同一張紙「總和以能量域計算」那段）。
   - 第六到第十段每段走的「參考答案 → 契約 → v3 → 考卷 → 找碴 → 雲端綠 → 合」：那幾段的流程，已走完；最佳化各塊的考卷怎麼建，照 `docs/decisions/legacy-answers-three-roles.md` 開工時在票上判類（主對話讀法）。

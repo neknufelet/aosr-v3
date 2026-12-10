@@ -607,7 +607,7 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     points = scheme_points_hex(scheme)
     _check_same_points(SchemePoints(project.source_points, project.receiver_points), points, "project.json 記的")
     model = gated_surrogate(surrogate, mesh_hash=project.mesh_hash,
-                            physics_identity=project.surrogate_physics_identity or project.physics_identity,
+                            physics_identity=project.physics_identity,
                             points=points, purpose=project.purpose, current_operators_digest=project.operators_digest)
     if manifest_sha256(surrogate) != project.surrogate_manifest_sha256:
         raise ValueError("替身跟開始時不同（manifest 摘要變了），不接續")
@@ -674,14 +674,14 @@ def load_problem(project: GradientProject) -> GradientProblem:
     score_arrays = double_precision_score_arrays(six) if single else None
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-        device_constants=device_constants, score_arrays=score_arrays)
+        device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
             return objective
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-            device_constants=device_constants, score_arrays=score_arrays)
+            device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
 
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
 
@@ -770,7 +770,7 @@ def run_search(folder: Path, *, should_stop: StopCheck | None) -> GradientResult
     """開始：帳本獨佔建檔（已有帳本就丟錯）、先寫標頭，再跑前段與迴圈、換樣板段；跑完寫 ``result.json``。"""
     project = read_project(folder)
     problem = load_problem(project)
-    ensure_start_precision(folder, project, problem)
+    ensure_start_precision(folder, project, problem, should_stop=should_stop)
     path = folder / LEDGER_FILE
     write_ledger(path, problem.header, ())
     _fresh(problem, path, should_stop)
@@ -801,7 +801,7 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
         rebuilt_id = problem.rebuilt_id
         if rebuilt_id != project.gradient_id:
             raise ValueError(f"搜尋身分不符：存檔記的是 {project.gradient_id}，按輸入與綁定表重算是 {rebuilt_id}，不接續")
-        ensure_start_precision(folder, project, problem)
+        ensure_start_precision(folder, project, problem, should_stop=should_stop)
 
     path, templates = folder / LEDGER_FILE, folder / TEMPLATES_FILE
     if templates.exists():

@@ -719,3 +719,72 @@ def test_resume_does_not_swallow_stop_requested_during_check_inputs(
         monkeypatch.setattr(identity_module, "physics_identity", physics_with_stop)
     code = cli._resume(argparse.Namespace(folder=folder, compute_check=False))
     assert (code == cli.EXIT_STOPPED and seen == [] and (folder / run.STOP_FILE).exists()) or seen == [True]
+
+
+
+
+@pytest.mark.parametrize("at", ["before_check", "during_check", "after_snapshot", "before_spawn"])
+def test_resume_preserves_new_stop_at_each_handoff(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: str) -> None:
+    """替-23：在核物理、核輸入、最後快照後、起子行程前按停止，新記號必須留給子行程或回停止碼。"""
+    import argparse
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from aosr.gradient import run
+    from aosr.reporting import physics_identity as identity
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    marker = folder / run.STOP_FILE
+    marker.write_text("old-stop\n", encoding="utf-8")
+    args = argparse.Namespace(folder=folder, compute_check=False)
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    project = argparse.Namespace(physics_identity=_current_identity(), capabilities_path=config_path("capabilities.toml"),
+                              device="cpu", template_settings_fingerprint=settings.full_fingerprint,
+                              program_fingerprint=run.search_program_fingerprint(config_path("capabilities.toml")))
+    monkeypatch.setattr(run, "read_project", lambda _: project)
+    original_snapshot = cli._stop_marker_state
+    checked, injected, seen = False, False, []
+    stopper: Future[None] | None = None
+    stop_codes: list[int] = []
+
+    def stop() -> None:
+        nonlocal injected
+        stop_codes.append(cli._stop(args))
+        injected = True
+
+    def physics(**kwargs: object) -> str:
+        if at == "before_check":
+            stop()
+        return str(project.physics_identity)
+
+    def check(_: object) -> None:
+        nonlocal checked
+        if at == "during_check":
+            stop()
+        checked = True
+
+    def snapshot(target: Path) -> tuple[int, int, bytes] | None:
+        nonlocal stopper
+        value = original_snapshot(target)
+        if at == "after_snapshot" and checked:
+            stopper = executor.submit(stop)
+        return value
+
+    def spawn(target: Path, mode: str, descriptor: int, **kwargs: object) -> int:
+        if at == "before_spawn":
+            stop()
+        if stopper is not None:
+            stopper.result(WAIT_S)
+        seen.append((target / run.STOP_FILE).exists())
+        return 0
+
+    monkeypatch.setattr(identity, "physics_identity", physics)
+    monkeypatch.setattr(run, "check_inputs", check)
+    monkeypatch.setattr(cli, "_stop_marker_state", snapshot)
+    monkeypatch.setattr(cli, "_spawn_and_wait", spawn)
+    with ThreadPoolExecutor() as executor:
+        code = cli._resume(args)
+    assert stop_codes == [0]
+    assert injected and marker.exists(), (at, code, seen)
+    assert seen == [True] or (code == cli.EXIT_STOPPED and seen == [])
+    assert marker.read_text(encoding="utf-8") != "old-stop\n"

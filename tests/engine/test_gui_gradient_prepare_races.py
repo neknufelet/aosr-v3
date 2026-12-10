@@ -3,6 +3,7 @@
 資料全由考卷自編，不讀真實房間資料。"""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import threading
@@ -10,12 +11,14 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import IO, cast
 
 import pytest
 
 from aosr.config.paths import config_path
 from aosr.gradient.surrogate_files import EXIT_INSTALLED
+from aosr.gui import gradient_prepare
 from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed, SystemdLauncher
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare, PendingPrepare
@@ -259,6 +262,101 @@ def test_build_launch_timeout_when_unit_actually_started_stays_running_and_stopp
         assert not ASCII_TOKEN.search(str(exc_info.value))
         failed_builds = [b for b in cast(list[Record], builds.listing()["builds"]) if b["build_id"] != build_id]
         assert len(failed_builds) == 1 and failed_builds[0]["state"] == "failed"
+    finally:
+        prep.close()
+
+
+@pytest.mark.parametrize("condition", ["transient-stat", "transient-read", "persistent-stat", "missing"])
+def test_prepare_record_at_recheck_only_retries_read_errors(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, condition: str) -> None:
+    """#1746 L1：再核遇到權限錯誤才重試，讀回原紀錄才可接續。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    armed = threading.Event()
+    retries: list[float] = []
+    blocked = False
+    real_fenced = prep._is_fenced_interrupted
+    real_stat = Path.stat
+    real_read = Path.read_text
+
+    def fenced(build_id: str, lock_handle: IO[str] | None = None) -> bool:
+        answer = real_fenced(build_id, lock_handle)
+        if lock_handle is None and not armed.is_set():  # 不重拿準備鎖的那一次就是再核
+            if condition == "missing":
+                prep.path.unlink()
+            armed.set()
+        return answer
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        nonlocal blocked
+        if path == prep.path and armed.is_set() and (
+            condition == "persistent-stat" or (condition == "transient-stat" and not blocked)
+        ):
+            blocked = True
+            raise PermissionError("所在資料夾暫時無權限")
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    def read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        nonlocal blocked
+        if path == prep.path and armed.is_set() and condition == "transient-read" and not blocked:
+            blocked = True
+            raise PermissionError("檔案暫時無權限")
+        return real_read(path, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(prep, "_is_fenced_interrupted", fenced)
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(gradient_prepare, "time", SimpleNamespace(time=time.time, sleep=retries.append))
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        prep.advance()
+        assert armed.is_set(), "沒有走到再核"
+        assert blocked == (condition != "missing")
+        if condition.startswith("transient"):
+            assert retries == [gradient_prepare.RECHECK_READ_DELAY_S]
+            assert len(launcher.launched) == 2
+            assert cast(Record, prep.status()["prepare"])["state"] == "started"
+        else:
+            expected_retries = gradient_prepare.RECHECK_READ_ATTEMPTS - 1 if condition == "persistent-stat" else 0
+            assert retries == [gradient_prepare.RECHECK_READ_DELAY_S] * expected_retries
+            assert len(launcher.launched) == 1, "準備紀錄無法核對，不可開搜尋"
+    finally:
+        prep.close()
+
+
+def test_close_during_prepare_record_recheck_retry_blocks_auto_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L1：再核等重讀時設起關閉旗標，即使讀回原紀錄也不可開搜尋。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    prep = _prepare(data_dir, launcher, poll_interval=10.0)
+    retries: list[float] = []
+    real_read = Path.read_text
+
+    def read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        contents = real_read(path, encoding=encoding, errors=errors)
+        if path == prep.path and not retries and PendingPrepare.model_validate_json(contents).start_attempted:
+            raise PermissionError("已鎖定的準備紀錄暫時無權限")
+        return contents
+
+    def close_during_sleep(delay: float) -> None:
+        retries.append(delay)
+        prep._stop.set()
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(gradient_prepare, "time", SimpleNamespace(time=time.time, sleep=close_during_sleep))
+    try:
+        started = prep.start(NAME, GradientRequest())
+        build_id = str(cast(Record, started["build"])["build_id"])
+        _place_surrogate(data_dir, _axis_scheme())
+        _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+        prep.advance()
+        assert retries == [gradient_prepare.RECHECK_READ_DELAY_S]
+        assert len(launcher.launched) == 1, "關閉旗標已設起，不可開搜尋"
     finally:
         prep.close()
 

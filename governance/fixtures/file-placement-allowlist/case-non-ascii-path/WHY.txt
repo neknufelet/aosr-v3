@@ -1,6 +1,6 @@
 壞法：版控裡有一個中文檔名的檔（notes/ 底下那一份）。
 
-這是決策紙 docs/decisions/ascii-filenames.md 的機器版：清空前 86 個版控檔案有 42 個中文
+這是決策紙 docs/decisions/docs-classes-decision-papers-and-entry-files.md 的機器版：清空前 86 個版控檔案有 42 個中文
 檔名，git ls-files 預設把它們印成 "\344\270\255..." 這種八進位跳脫碼，還有 macOS 的
 NFC／NFD 正規化地雷。
 

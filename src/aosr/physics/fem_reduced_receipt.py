@@ -7,7 +7,7 @@
 - 收據對到那一份替身：manifest 整份摘要、``npz_sha256``、輸入雜湊、網格雜湊、物理身分從核過的 manifest 抄，
   模型內容摘要（``matrices_digest``）由載入的模型現算，不從呼叫端信；驗證報告帶的模型內容摘要必須等於它，
   別份替身的報告寫不成這份的收據。
-- 驗證要整份做完才寫得成收據：留出至少一組、完整解次數＝組數×頻點數、耗時大於零、每座位兩格數字都是有限數。
+- 驗證要整份做完才寫得成收據：留出至少一組、完整解次數＝組數×頻點數、耗時大於零、完整解聲壓有限非零；正無限大的誤差照記、判不過。
 - 建模帳摘要（``full_solves`` 只算建模）與驗證另列（留出組數、``validation_full_solves``、``validation_seconds``）
   分兩格寫，不相加；建模預算 ``max_full_solves`` 不含驗證。
 - 每座位逐頻、完整覆蓋帶、部分覆蓋帶的 dB 差，hex 一份（權威，閘門重判用這份）、十進位一份給人看。
@@ -42,13 +42,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard, cast
 
+import numpy as np
+
+from aosr.physics import fem_reduced_check
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import (
     HOLDOUT_STATUSES, PRESSURE_SCORE_CATEGORIES, HoldoutScore, HoldoutStatus, PointHex, ValidationReport,
     holdout_record_valid, scored_within_contract, seats_within_contract, within_reduced_contract,
 )
 from aosr.physics.fem_reduced_store import (
-    computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
+    _is_sha, computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
     publish_exclusive,
 )
 
@@ -56,7 +59,8 @@ RECEIPT_FORMAT_VERSION = 2
 # 帶分數誤差的收據（#1603）：准用看帶能量與分數兩把尺。
 SCORED_RECEIPT_VERSION = 3
 RECORD_RECEIPT_VERSION = 4
-_READABLE_VERSIONS = (1, 2, 3, 4)
+INDEPENDENT_RECEIPT_VERSION = 5
+_READABLE_VERSIONS = (1, 2, 3, 4, 5)
 _POINT_KINDS = (("source_points", "喇叭"), ("receiver_points", "座位"))
 RECEIPT_STATUSES = ("通過", "不通過")
 _PASSED = RECEIPT_STATUSES[0]
@@ -119,6 +123,15 @@ def _number(value: float) -> dict[str, float | str | None]:
     return {"decimal": value if math.isfinite(value) else None, "hex": value.hex()}
 
 
+def scored_report_within_contract(report: ValidationReport, scores: Sequence[float] | Sequence[HoldoutScore], *,
+                                 band_db: float, score: float) -> bool:
+    """新建收據與建模共用的判法：逐頻不比舊尺，但每座位必須有限，與准用閘門一致。
+
+    帶與分數那一段呼叫當下才從模組取 ``scored_within_contract``：建模原本就直接叫那一支，考卷替換它時這裡照樣接得到。"""
+    return (all(math.isfinite(value) for value in report.frequency_db_by_seat.values())
+            and fem_reduced_check.scored_within_contract(report.band_db_by_seat, scores, band_db=band_db, score=score))
+
+
 def _checked_report(report: ValidationReport, model: ReducedModel, seconds: float) -> None:
     """報告要對這份替身、而且整份做完；不然就不寫收據。"""
     if report.model_digest != matrices_digest(model.matrices):
@@ -140,8 +153,10 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
         raise ValueError(f"驗證報告的完整解次數不等於留出組數×頻點數，報告不是整份做完的：{_UNFINISHED}")
     if not math.isfinite(seconds) or seconds <= 0.0:
         raise ValueError(f"驗證耗時必須是大於零的有限數：{_UNFINISHED}")
+    if not np.all(np.isfinite(report.full_pressure)) or np.any(report.full_pressure == 0):
+        raise ValueError(f"完整解聲壓不是有限非零數：{_UNFINISHED}")
     values = (*report.frequency_db_by_seat.values(), *report.band_db_by_seat.values())
-    if not all(math.isfinite(value) for value in values):
+    if not all(math.isfinite(value) or value == math.inf for value in values):
         raise ValueError(f"驗證報告有座位的逐頻或帶數字不是有限數：{_UNFINISHED}")
     for points, names, label in ((report.source_points, model.source_names, "喇叭"),
                                  (report.receiver_points, model.receiver_names, "座位")):
@@ -165,16 +180,18 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
 
     先 :func:`load_reduced` 核過那份替身，再核報告是對它做的、而且整份做完（見 :func:`_checked_report`）；
     收據已存在就報錯，不覆寫。給了 ``score_errors``（每組留出材料一格）就寫版本 3、准用看帶能量與分數（``rulers.score``
-    要給）；新入口給 ``score_records`` 寫版本 4、按逐組證據略過；兩者都沒給照舊寫版本 2。
+    要給）；新入口給 ``score_records`` 寫版本 5、核獨立留出與逐組略過證據；兩者都沒給照舊寫版本 2。
     """
     model = load_reduced(npz_path)
     _checked_report(report, model, seconds)
+    flags = _checked_independence(model, report, required=score_records is not None)
     records = _checked_records(score_records, score_errors)
     scored = _checked_scores(report, rulers, tuple(row.error for row in records) if records is not None else score_errors)
     within = (within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
               if scored is None else
-              scored_within_contract(report.band_db_by_seat, records if records is not None else scored[0],
+              scored_report_within_contract(report, records if records is not None else scored[0],
                                      band_db=rulers.band.value, score=scored[1].value))
+    within = within and (records is None or _independent_computable(flags, records))
     ledger = model.ledger
     seats = {
         name: {"frequency_db": _number(report.frequency_db_by_seat[name]),
@@ -183,7 +200,7 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
                                    if report.partial_band_db_by_seat else None)}
         for name in model.receiver_names}
     document: dict[str, object] = {
-        "format_version": (RECORD_RECEIPT_VERSION if records is not None else
+        "format_version": (INDEPENDENT_RECEIPT_VERSION if records is not None else
                            RECEIPT_FORMAT_VERSION if scored is None else SCORED_RECEIPT_VERSION),
         "reduced_model": {
             **_model_identity(npz_path, model),
@@ -206,10 +223,45 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
         cast(dict[str, object], document["rulers"])["score"] = {"name": score_ruler.name, "value": _number(score_ruler.value)}
         basis = cast(ScoreBasis, rulers.score_basis)
         document["score"] = _score_document(errors, basis, records)
+    if records is not None:
+        _add_independence(document, report, flags)
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
     publish_exclusive(target, text.encode("utf-8"))  # 寫到一半中斷不留半份收據（3c 6）
     return target
+
+
+def _checked_independence(model: ReducedModel, report: ValidationReport, *, required: bool) -> tuple[bool, ...]:
+    """新模型任何版本都不能全拿訓練組驗自己；產品 v5 另要求模型記得訓練組身分。"""
+    training = model.training_group_digests
+    if training is None:
+        if required:
+            raise ValueError("替身沒記訓練組身分，不能寫 v5 留出收據")
+        return ()
+    digests = report.holdout_group_digests
+    if len(digests) != report.full_pressure.shape[0] or not all(_is_sha(value) for value in digests):
+        raise ValueError("驗證報告的留出組身分缺、格式不符或組數對不上")
+    flags = tuple(value in training for value in digests)
+    if all(flags):
+        raise ValueError("留出全是訓練組，沒有獨立留出，不能寫准用收據")
+    return flags
+
+
+def _independent_computable(flags: Sequence[bool], records: Sequence[HoldoutScore]) -> bool:
+    return any(not trained and row.status == "算得出" for trained, row in zip(flags, records, strict=True))
+
+
+def _independent_group_count(digests: Sequence[str], flags: Sequence[bool]) -> int:
+    """獨立留出只數不同身分；逐列驗證與完整解組數仍保留原義。"""
+    return len({digest for digest, trained in zip(digests, flags, strict=True) if not trained})
+
+
+def _add_independence(document: dict[str, object], report: ValidationReport, flags: tuple[bool, ...]) -> None:
+    """只有 v5 多記逐組身分、訓練旗標及獨立組數；總驗證組數與解次數維持原義。"""
+    _section(document, "validation")["independent_holdouts"] = _independent_group_count(report.holdout_group_digests, flags)
+    rows = cast(list[dict[str, object]], _section(document, "score")["holdouts"])
+    for row, digest, trained in zip(rows, report.holdout_group_digests, flags, strict=True):
+        row.update(group_sha256=digest, in_training=trained)
 
 
 def _checked_records(records: Sequence[HoldoutScore] | None,
@@ -438,7 +490,35 @@ def _check_basis(document: Mapping[str, object], expected: ScoreBasis | None) ->
                                        "或現在的權重不同，分數不算數，要照這次的用途重建（重驗）替身，拒用")
 
 
+def _check_v5_verdict(document: Mapping[str, object], model: ReducedModel, rulers: HoldoutRulers) -> None:
+    """照 v4 核全部組的分數與帶能量，再由 manifest 重算身分旗標與獨立而可算的組。"""
+    _check_verdict(dict(document, format_version=RECORD_RECEIPT_VERSION), model, rulers)
+    training = model.training_group_digests
+    if training is None:
+        raise ReducedModelNotValidated("v5 留出收據的替身沒有訓練組身分，拒用")
+    rows = cast(list[dict[str, object]], _section(document, "score")["holdouts"])
+    flags: list[bool] = []
+    digests: list[str] = []
+    for row in rows:
+        digest, recorded = row.get("group_sha256"), row.get("in_training")
+        if not isinstance(digest, str) or not _is_sha(digest) or type(recorded) is not bool:
+            raise ReducedModelNotValidated("留出組身分或訓練旗標缺、格式不符，拒用")
+        trained = digest in training
+        if recorded != trained:
+            raise ReducedModelNotValidated("留出組的訓練旗標跟 manifest 重算結果不同，拒用")
+        flags.append(trained)
+        digests.append(digest)
+    independent = _section(document, "validation").get("independent_holdouts")
+    if not _is_int(independent) or independent != _independent_group_count(digests, flags):
+        raise ReducedModelNotValidated("獨立留出組數跟 manifest 重算結果不同，拒用")
+    if not _independent_computable(flags, _score_records(document)):
+        raise ReducedModelNotValidated("沒有獨立而且算得出的留出組，拒用")
+
+
 def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: HoldoutRulers) -> None:
+    if document.get("format_version") == INDEPENDENT_RECEIPT_VERSION:
+        _check_v5_verdict(document, model, rulers)
+        return
     status = document.get("status")
     if status not in RECEIPT_STATUSES:
         raise ReducedModelNotValidated(f"驗證收據狀態「{status}」不在封閉集合 {RECEIPT_STATUSES}，拒用")

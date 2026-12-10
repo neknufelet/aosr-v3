@@ -410,7 +410,7 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     except BaselineRefused as exc:
         try:
             unwrapped = derive_baseline(scheme, settings=settings)
-        except BaselineRefused:  # 例如斜牆跟著側牆換回的那一面斜牆不收：列表照拆加貼層的樣子列（審查）
+        except BaselineRefused:  # 例如斜牆跟著側牆換回的那一面當不了斜牆材料：列表照拆加貼層的樣子列（審查）
             unwrapped = derive_baseline(scheme)
         rows = zone_rows(unwrapped, settings, scheme, baseline_known=False, library=library)
         text = str(exc) if isinstance(exc, _OriginalContentRefused) else f"原牆基準推不出來：{exc}"

@@ -59,6 +59,9 @@ from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
 )
+from aosr.gui.gradient_completion import (
+    FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
+)
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -67,7 +70,7 @@ from aosr.gui.gradient_plan import (
 )
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
-from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.search_view import held_search
 from aosr.gui.surrogate_slots import missing_parts, surrogate_path
@@ -104,7 +107,7 @@ from aosr.materials.search_library import (
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_three_plan import pinned_corner_materials
-from aosr.runtime import child_process_env
+from aosr.runtime import child_process_env, default_jax_cache_dir
 
 JOBS_DIR: Final = "gradient"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -127,6 +130,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_stopped": "終點已停止，可以重跑終點",
     "endpoint_interrupted": "終點的服務不見了、沒留下離開碼，可以重跑終點",
     "endpoint_failed": "終點失敗，可以重跑終點",
+    "endpoint_blocked": "已有終點檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再重試終點",
     "done": "做完了：終點算好、方案已匯出",
 }
 # 替身核不過的一種（#1082 段 2-3c）：這一場的家族有替身建模時沒訓練過的；狀態照舊是 surrogate_refused（畫面有重建的路），字換這一句。
@@ -226,11 +230,11 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
     return reachable_families(settings, search, plan.allowed, plan.fixed_surfaces.values())
 
 
-def _listed_families(design: DesignSettings | None, request: GradientRequest) -> frozenset[str] | None:
+def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
     """每個搜尋區都明列准用材料時，組計畫前就知道哪些使用者家族可能用到。"""
     if design is None:
         return None
-    selected = set() if request.family is None else {request.family}
+    selected: set[str] = set()
     for zones in design.zones.values():
         for zone in zones.values():
             if zone.mode == "search":
@@ -294,6 +298,7 @@ class GradientJobs:
         self.settings_path = None if settings_path is None else settings_path.resolve()
         self.python = python
         self.lock = threading.RLock()
+        self._completion = FolderChecks(self.lock)
 
     # ---- 讀輸入 ----
 
@@ -318,11 +323,15 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
 
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
-             pair: bool = True, read_original: OriginalReader | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
+             pair: bool = True, read_original: OriginalReader | None = None,
+             material_warnings: list[str] | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
         只讀一次的，#1285-3）；沒給就每次現讀。"""
-        materials, entries = self._materials(required=_listed_families(design, request))
+        from aosr.gradient.material_checks import check_reachable_materials
+
+        required = _listed_families(design)
+        materials, entries = self._materials(required=required)
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
         try:
@@ -332,10 +341,22 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
                                *(entry.id for entry in entries if fixed_surface(entry) is not None)))
-        plan = plan_search(scheme, design, request, materials.settings, fixed_ids, range_check=range_check,
+        family_ids = {family.id for family in materials.settings.family} | {entry.id for entry in entries}
+        effective = (request.model_copy(update={"family": None})
+                     if required is not None and request.family not in required and request.family in family_ids else request)
+        plan = plan_search(scheme, design, effective, materials.settings, fixed_ids, range_check=range_check,
                            depth_targets=library_depth_targets(materials.settings, entries,
                                                                read_original=read_original or self._read_original),
                            tie_inputs=TieInputs(materials.presets, entries, self.capabilities), pair=pair)
+        axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH_48)[0]
+        try:
+            notes = check_reachable_materials(materials, axis, reachable=plan_reachable(plan, materials.settings),
+                                              entries=entries, density_kg_m3=scheme.scene.density_kg_m3,
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s)
+        except MaterialsRefused as error:
+            raise PlanRefused(str(error)) from error
+        if material_warnings is not None:
+            material_warnings.extend(notes)
         return plan, materials, entries
 
     def symmetry(self, document: object, design_value: object) -> dict[str, object]:
@@ -440,7 +461,7 @@ class GradientJobs:
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""
         root = self._dir(job.job_id) / "root"
-        found = sorted(path for path in root.iterdir() if (path / PROJECT_FILE).is_file()) if root.is_dir() else []
+        found = sorted(path for path in root.iterdir() if not path.name.startswith(".") and (path / PROJECT_FILE).is_file()) if root.is_dir() else []
         if len(found) > 1:
             raise RuntimeError(f"{root} 底下有 {len(found)} 個搜尋資料夾，一跑只該有一個")
         return found[0] if found else None
@@ -457,7 +478,7 @@ class GradientJobs:
         record = self._exit(job.job_id, index)
         return ("finished", record) if record is not None else ("vanished", None)
 
-    def _state(self, job: GradientJob, folder: Path | None) -> str:
+    def _state(self, job: GradientJob, folder: Path | None, *, probe: bool = True) -> str:
         if not job.steps:
             return "failed"
         step = job.steps[-1]
@@ -467,13 +488,18 @@ class GradientJobs:
             if step.stop_requested:
                 return "endpoint_stopping" if endpoint else "stopping"
             return "endpoint_running" if endpoint else ("searching" if folder is not None else "checking")
+        code = None if record is None else record.exit_code
+        if code == 0:
+            return "done" if endpoint else "searched"
+        check = self._completion.check(folder_snapshot(folder, endpoint=endpoint), probe=probe)
+        if check.completed:
+            return "done" if endpoint else "searched"
+        if endpoint and folder is not None and not check.unavailable and ((folder / ENDPOINT_FILE).exists() or check.reason is not None):
+            return "endpoint_blocked"
         if status == "vanished":
             if step.stop_requested:
                 return "endpoint_stopped" if endpoint else "stopped"
             return "endpoint_interrupted" if endpoint else "interrupted"
-        code = None if record is None else record.exit_code
-        if code == 0:
-            return "done" if endpoint else "searched"
         if code == EXIT_STOPPED:
             return "endpoint_stopped" if endpoint else "stopped"
         if endpoint:
@@ -513,7 +539,7 @@ class GradientJobs:
 
     def view(self, job: GradientJob) -> dict[str, object]:
         folder = self.folder(job)
-        state = self._state(job, folder)
+        state = self._state(job, folder, probe=False)
         progress, note = self._progress(folder)
         steps = []
         for index, step in enumerate(job.steps):
@@ -545,17 +571,26 @@ class GradientJobs:
             return dict(WALLS)
 
     def _state_text(self, job: GradientJob, state: str) -> str:
+        if state == "endpoint_blocked":
+            folder = self.folder(job)
+            if folder is not None and not (folder / ENDPOINT_FILE).exists():
+                return self._completion.check(folder_snapshot(folder, endpoint=True), probe=False).reason or STATE_TEXTS[state]
         if state == "endpoint_running":
             phase = endpoint_phase_text(self.folder(job))
             if phase is not None:
                 return f"終點計算中（{phase}）"
+        text = STATE_TEXTS[state]
         if state == "surrogate_refused":
             refusal = self._refusal(job)
             if refusal is SurrogateNotTrainedOn:
-                return NOT_TRAINED_STATE_TEXT
+                text = NOT_TRAINED_STATE_TEXT
             if refusal is FixedCandidateInaccurate:
-                return INACCURATE_STATE_TEXT
-        return STATE_TEXTS[state]
+                text = INACCURATE_STATE_TEXT
+        if job.steps and state in ("failed", "interrupted", "stopped", "endpoint_failed", "endpoint_interrupted", "endpoint_stopped", "surrogate_refused"):
+            check = self._completion.check(folder_snapshot(self.folder(job), endpoint=job.steps[-1].kind == "endpoint"), probe=False)
+            if check.unavailable:
+                return f"{text}；完成狀態一時核不出來"
+        return text
 
     def _jobs(self) -> list[GradientJob]:
         found = []
@@ -594,7 +629,7 @@ class GradientJobs:
         step = JobStep(kind=kind, unit=f"{UNIT_PREFIX}{job.job_id}-{index}", launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
-        env = child_process_env(threads=1)
+        env = child_process_env(threads=1, jax_cache_dir=default_jax_cache_dir())
         try:
             self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
         except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
@@ -634,7 +669,8 @@ class GradientJobs:
         text, scheme, design = self.inputs(scheme_id)
         # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
         reader = functools.cache(self._read_original)
-        plan, materials, entries = self.plan(scheme, design, request, read_original=reader)
+        warnings: list[str] = []
+        plan, materials, entries = self.plan(scheme, design, request, read_original=reader, material_warnings=warnings)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
@@ -652,6 +688,7 @@ class GradientJobs:
         # 有一區寫了自己的可調範圍才多這一格（#1199，給分區頁畫實際用的範圍；沒有時回覆逐位不變）。
         ranges = {"ranges": used_ranges(plan, settings)} if plan.ranges else {}
         return {**({} if reference is None else {"reference_only": reference}), **ranges,
+                **({"material_warnings": warnings} if warnings else {}),
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
                 "wall_names": wall_words(scheme),
@@ -688,7 +725,8 @@ class GradientJobs:
                                     "已照現在的內容重新預覽，看過再按一次")
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
         stale(self._library_entries())
-        plan, materials, entries = self.plan(scheme, design, request)
+        warnings: list[str] = []
+        plan, materials, entries = self.plan(scheme, design, request, material_warnings=warnings)
         stale(entries)
         # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
         # 不讓人建完替身才知道開不了；什麼都還沒寫。
@@ -740,15 +778,29 @@ class GradientJobs:
                     shutil.rmtree(directory, ignore_errors=True)  # 沒有 job.json 的資料夾清單不收，清掉不留半套
                     raise
                 self._save(job)
-                return self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)]))
+                return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)])),
+                        **({"material_warnings": warnings} if warnings else {})}
+
+    def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
+        status, record = self._step_state(job, len(job.steps) - 1) if job.steps else ("vanished", None)
+        needed = bool(job.steps) and status != "running" and (record is None or record.exit_code != 0)
+        return folder_snapshot(self.folder(job) if needed else None,
+                               endpoint=bool(job.steps) and job.steps[-1].kind == "endpoint")
 
     def get(self, job_id: str) -> dict[str, object]:
+        with self.lock:
+            snapshot = self._completion_snapshot(self._job(job_id))
+        self._completion.check(snapshot)
         with self.lock:
             return self.view(self._job(job_id))
 
     def listing(self) -> dict[str, object]:
         """清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
         查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。"""
+        with self.lock:
+            snapshots = [self._completion_snapshot(job) for job in self._jobs()]
+        for snapshot in snapshots:
+            self._completion.check(snapshot)
         with self.lock:
             jobs = [self.view(job) for job in self._jobs()]
             try:
@@ -787,10 +839,11 @@ class GradientJobs:
             return self.view(job)
 
     def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:
+        self.get(job_id)  # 完成核對在開服務與工作鎖之外；鎖內只採用仍符合內容鍵的快取。
         with self.launching():
             job = self._job(job_id)
             folder = self.folder(job)
-            state = self._state(job, folder)
+            state = self._state(job, folder, probe=False)
             if not self._actions(job, state, folder)[action] or folder is None:
                 word = "接續" if action == "resume" else "跑終點"
                 raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能{word}")

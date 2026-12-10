@@ -46,6 +46,7 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher as FakeLauncher
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, rectangle_document
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 NAME = "zoned"
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
@@ -297,9 +298,12 @@ def test_start_without_surrogate_says_build_one_first_and_leaves_nothing(tmp_pat
         "message": "要先建替身"}
 
 
-def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_path: Path) -> None:
+def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """抓命令列指向網頁會再改的方案檔、沒走包一層、少了根目錄或替身、環境沒釘單緒、服務名重複。"""
     data_dir = _data(tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     view = jobs.start(NAME, GradientRequest(max_steps=5))
@@ -321,6 +325,7 @@ def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_pat
     assert "--compute-check" in command  # 網頁開的每一跑都照規定表比對（老闆 12-04）
     assert command[-2:] == ["--max-steps", "5"]
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == env["OPENBLAS_NUM_THREADS"] == "1"
+    assert env.get(CACHE_SETTINGS[0]) == str(tmp_path / "aosr" / "jax-compile")
     assert (cwd / "pyproject.toml").is_file()
 
 
@@ -393,6 +398,56 @@ def test_one_job_at_a_time_on_the_whole_machine(tmp_path: Path) -> None:
         jobs.start(NAME, GradientRequest())
     assert busy.value.job_id == first["job_id"] and len(launcher.launched) == 1
     assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]
+
+
+def test_a_launch_timeout_whose_exit_record_cannot_be_read_still_answers_plainly(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1746 L2：開跑逾時後查離開碼檔本身失敗（exit.json 權限）時，第三階段開跑與建替身兩條路都要回白話錯誤，
+    不准讓那個 OSError 跑出去變成 500。"""
+    from aosr.gui.surrogate_builds import SurrogateBuilds, SurrogateRequest
+
+    def timing_out(unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        raise subprocess.TimeoutExpired(cmd=list(argv), timeout=30)
+
+    def unreadable(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("exit.json 權限不夠，讀不到")
+
+    launcher = FakeLauncher()
+    monkeypatch.setattr(launcher, "launch", timing_out)
+
+    jobs = _jobs(_data(tmp_path), launcher)
+    monkeypatch.setattr(jobs, "_exit", unreadable)
+    with pytest.raises(LaunchFailed) as refused:
+        jobs.start(NAME, GradientRequest())
+    assert "逾時" in str(refused.value), str(refused.value)
+
+    builds = SurrogateBuilds(_jobs(_data(tmp_path / "build", surrogate=False), launcher))
+    monkeypatch.setattr(builds, "_exit", unreadable)
+    with pytest.raises(LaunchFailed) as refused_build:
+        builds.start(NAME, SurrogateRequest(search=GradientRequest()))
+    assert "逾時" in str(refused_build.value), str(refused_build.value)
+
+
+@pytest.mark.parametrize(("service_active", "expected"), [(True, "running"), (None, "unknown")],
+                         ids=["active", "both-unreadable"])
+def test_launch_timeout_checks_the_service_even_if_exit_is_unreadable(
+        service_active: bool | None, expected: str, caplog: pytest.LogCaptureFixture) -> None:
+    def has_exit() -> bool:
+        raise OSError("讀不到 exit.json")
+
+    def is_active() -> bool:
+        if service_active is None:
+            raise OSError("查不到服務狀態")
+        return service_active
+
+    result = gradient_exec.classify_launch_error(
+        subprocess.TimeoutExpired(cmd="systemd-run", timeout=30), has_exit=has_exit, is_active=is_active,
+    )
+    assert result == expected
+    errors = [record.exc_info[1] for record in caplog.records if record.exc_info]
+    assert any("讀不到 exit.json" in str(error) for error in errors)
+    if service_active is None:
+        assert any("查不到服務狀態" in str(error) for error in errors)
 
 
 def _endpoint_clearing_stale_phase(jobs: GradientJobs, launcher: FakeLauncher, folder: Path, job_id: str,
@@ -880,3 +935,62 @@ def test_original_scheme_is_read_under_the_scheme_lock(tmp_path: Path, monkeypat
     monkeypatch.setattr(Path, "read_bytes", checked)
     assert scheme.scene.surface_zones_by_wall is not None
     assert jobs._read_original(NAME) == OriginalWalls(NAME, scheme.scene.room_m, scheme.scene.surface_zones_by_wall)
+
+
+def test_hidden_unpublished_search_folder_is_not_resumable(tmp_path: Path) -> None:
+    data_dir = _data(tmp_path)
+    jobs = _jobs(data_dir, FakeLauncher())
+    view = jobs.start(NAME, GradientRequest())
+    root = data_dir / 'gradient' / str(view['job_id']) / 'root'
+    temporary = root / '.abcd-xyz'
+    temporary.mkdir(parents=True)
+    (temporary / folder_files.PROJECT_FILE).write_text('{}', encoding='utf-8')
+    assert jobs.folder(jobs._job(str(view['job_id']))) is None
+
+
+def test_completed_endpoint_without_exit_receipt_does_not_offer_an_impossible_retry(tmp_path: Path) -> None:
+    from tests.engine.test_gradient_report_fallbacks import completed_folder
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    folder = _folder(data_dir, view)
+    completed_folder(folder)
+    _finish(data_dir, launcher, view, 0)
+    view = jobs.endpoint(str(view['job_id']))
+    launcher.active.clear()  # 所有檔案落地後服務消失，未留下離開碼。
+    job = jobs._job(str(view['job_id']))
+    assert jobs._step_state(job, len(job.steps) - 1) == ('vanished', None)
+    state = jobs._state(job, folder)
+    assert state == 'done' and not jobs._actions(job, state, folder)['endpoint']
+    (folder / folder_files.EXPORTED_SCHEME_FILE).write_text('{}', encoding='utf-8')
+    blocked = jobs._state(job, folder)
+    assert blocked != 'done' and not jobs._actions(job, blocked, folder)['endpoint']
+
+
+def test_completed_search_with_abnormal_exit_still_unlocks_endpoint(tmp_path: Path) -> None:
+    from tests.engine.test_gradient_report_fallbacks import completed_folder
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    folder = _folder(data_dir, view)
+    completed_folder(folder)
+    # 搜尋寫完結果、尚未做終點。
+    (folder / folder_files.ENDPOINT_FILE).unlink()
+    _finish(data_dir, launcher, view, 1)
+    job = jobs._job(str(view['job_id']))
+    state = jobs._state(job, folder)
+    assert state == 'searched' and jobs._actions(job, state, folder)['endpoint']
+    (folder / 'result.json').write_text('{}', encoding='utf-8')
+    assert jobs._state(job, folder) != 'searched'
+
+
+@pytest.mark.parametrize('case', ('cached', 'failed', 'timeout', 'stop'))
+def test_completion_probe_does_not_block_or_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """判完成須快取成功與失敗；核對不准鎖住清單或停止鈕。"""
+    from tests.engine._gradient_completion_cases import completion_case
+
+    completion_case(tmp_path, monkeypatch, case)
