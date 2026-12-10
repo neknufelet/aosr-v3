@@ -11,7 +11,7 @@ summary: "2026 第三季建立、後來被取代的 72 份決策紙，每份一�
 
 # 封存歷史摘要 2026 第三季
 
-每一節是一份已被取代的決策紙，節名就是它原本的檔名；全文在主線提交 `d2ac541f76c3` 的 docs 封存區，用 `git show <提交>:docs/archive/<檔名>` 讀。
+每一節是一份已被取代的決策紙，節名就是它原本的檔名；全文在主線提交 `d2ac541f76c3` 的 docs 封存區，用 `git show <提交>:docs/archive/<檔名>` 讀。#1787 併入的節，全文在該提交的 `docs/decisions/` 底下。
 
 ## agents-md-is-a-pointer.md
 - title: AGENTS.md 只是指路牌，內容住 CLAUDE.md
@@ -804,3 +804,37 @@ summary: "2026 第三季建立、後來被取代的 72 份決策紙，每份一�
 - date_modified: 2026-10-01
 - summary: "兩階段計算：搜尋報表照正式細軸；最後入選的候選另算一份驗證報表，300 Hz 以下每 1 Hz、整份一次算完、不拼接；報表註明用哪條軸並進場景指紋；頻帶摘要改每八度等權；誰進驗證是前五名加淘汰線兩側、另設總預算。"
 - 全文：d2ac541f76c35a007300965704fabcab944db102 版的 verification-report-is-a-whole-second-report.md
+
+## ascii-filenames.md
+- title: 檔名、路徑、參數一律英文
+- status: superseded
+- kind: governance
+- supersedes: ""
+- superseded_by: "docs-classes-decision-papers-and-entry-files.md"
+- date_created: 2026-09-09
+- date_modified: 2026-12-10
+- summary: "檔名、目錄名、CLI 參數、欄位名全部 ASCII 英文；內文（人話、決策紙、錯誤訊息）維持中文。"
+- 全文：1e899798c6af95f98b0cdc45495912001cbc0982 版的 ascii-filenames.md
+
+### 問題
+
+清空前 86 個版控檔案有 42 個是中文檔名。`git ls-files` 預設把中文印成 `"\344\270\273..."` 這種逃逸碼，要加 `-c core.quotePath=false` 才看得懂；macOS 的檔名正規化（NFC／NFD，同一個中文字有兩種位元組寫法）是已知地雷。
+
+### 選項
+
+1. 中文檔名，工具設定去配合。
+2. 檔名、路徑、參數、欄位名全部英文 ASCII，內文維持中文。
+
+### 為什麼
+
+機器要碰的名字用機器最不會出錯的字元集；人要讀的內容用人最快讀懂的語言。兩件事分開，不互相妥協。
+
+### 代價
+
+檔名不再一眼看出中文題目，靠 frontmatter 的 `title` 與內文標題補。macOS 那條地雷未實測（目前全在 Linux），是推測。
+
+### 拍板
+
+> **拍板**：老闆 2026-09-09 對話拍板，紙上沒留逐字原話（見拍板段）
+
+老闆，2026-09-09 對話。
