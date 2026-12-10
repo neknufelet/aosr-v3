@@ -15,7 +15,7 @@ from pathlib import Path
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
 from aosr.gui.result_views import views_file
-from aosr.runtime import FemCompute, child_process_env
+from aosr.runtime import FemCompute, child_process_env, default_jax_cache_dir
 
 
 REFERENCE_SECONDS = 360
@@ -236,7 +236,8 @@ class JobManager:
         # 執行緒與數值庫開關不繼承：MKL_CBWR 會改末位數字。三個數值函式庫執行緒變數一律給 1
         # （#577）：晚期混響的線性方程解會隨執行緒數差最後一位，網頁、考卷與搜尋的工作行程
         # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；低頻有限元素的裝置與核心數另由 fem 交給子行程（#1639）。
-        child_env = child_process_env(threads=1, fem=None if self.fem is None else self.fem())
+        child_env = child_process_env(threads=1, fem=None if self.fem is None else self.fem(),
+                                      jax_cache_dir=default_jax_cache_dir())
         child_env[RUN_ID_ENV] = run_id
         with stderr_path.open("wb") as stderr:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,

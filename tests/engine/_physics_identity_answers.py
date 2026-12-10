@@ -227,4 +227,5 @@ PYTHON_MINOR = (3, 12)
 # 沒切角又帶斜牆材料的平面照長方形算（effective_plan）；閉包與資料清單不變，接在 #1723 之後的主線正式重算。
 # #1446 第 1 條 物理變更（身分換、以前合法輸入的數字與場景指紋逐位不變）：斜牆解鎖實測阻抗表
 # （PlanCornerMaterial、measured_seams_by_wall 與 table_seams）；閉包與資料清單不變，正式重算。
-CODE_DIGEST = "0aeeba26c65bbc22a16843212bf5172094f44cb64b540dd7853adc13ef925ab3"
+# #1753：runtime 加子行程編譯快取設定與緒數讀取，更新程式摘要；閉包與資料清單相同。
+CODE_DIGEST = "e7aa2e48a4858b19d5b86a8ea8e230f4be7509b296a004ce289a54ec899e119d"

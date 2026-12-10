@@ -296,7 +296,13 @@ def checked_endpoint_compute(device: Device, workers: int) -> str:
 
 def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, device: Device = "cpu") -> int:
     """起雙精度子行程（單緒、新的行程群、繼承鎖），等它結束、把離開碼傳出來。"""
-    env = runtime.child_process_env(threads=1)
+    env = runtime.child_process_env(threads=1, jax_cache_dir=runtime.inherited_jax_cache_dir())
+    if mode == "endpoint":
+        from aosr.config.compute_devices import checked_reflections
+
+        # 終點的低頻可用顯卡，反射仍由這一支處理器行程計算。
+        for line in checked_reflections("room_run", env=env):
+            sys.stderr.write(f"算終點 {line}\n")
     runtime.configure_jax(platforms="cuda,cpu" if device == "gpu" and mode != "endpoint" else "cpu",
                           enable_x64=True, env=env)
     command = [sys.executable, "-m", "aosr.gradient.worker", str(folder), mode]

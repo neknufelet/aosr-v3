@@ -46,6 +46,7 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher as FakeLauncher
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, rectangle_document
+from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 NAME = "zoned"
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
@@ -297,9 +298,12 @@ def test_start_without_surrogate_says_build_one_first_and_leaves_nothing(tmp_pat
         "message": "要先建替身"}
 
 
-def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_path: Path) -> None:
+def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """抓命令列指向網頁會再改的方案檔、沒走包一層、少了根目錄或替身、環境沒釘單緒、服務名重複。"""
     data_dir = _data(tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     view = jobs.start(NAME, GradientRequest(max_steps=5))
@@ -321,6 +325,7 @@ def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_pat
     assert "--compute-check" in command  # 網頁開的每一跑都照規定表比對（老闆 12-04）
     assert command[-2:] == ["--max-steps", "5"]
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == env["OPENBLAS_NUM_THREADS"] == "1"
+    assert env.get(CACHE_SETTINGS[0]) == str(tmp_path / "aosr" / "jax-compile")
     assert (cwd / "pyproject.toml").is_file()
 
 
