@@ -172,14 +172,13 @@ def test_bad_names_are_refused(kind: str, issue: int, slug: str) -> None:
     [
         ("OPEN", "", "main", "還沒合"),
         ("CLOSED", "", "main", "還沒合"),
-        ("MERGED", "0" * 40, "main", "沒送出去的提交"),
         ("MERGED", "LOCAL", "feat/some-other-branch", "不是主線"),
     ],
 )
-def test_remove_refuses_unless_merged_into_mainline_at_the_local_head(
+def test_remove_refuses_a_pr_not_merged_into_mainline(
     git_sandbox: GitSandbox, tmp_path: Path, state: str | None, head: str, base: str, why: str
 ) -> None:
-    """拆錯一次就是丟工作：沒合（開著或關掉）、合了之後本機又多提交、合進的不是主線，樹與分支都要原封不動。
+    """沒合（開著或關掉）、合進的不是主線，樹與分支都要原封不動。
 
     先接好 origin：開過 PR 的分支若誤走「沒 PR」那條路，這棵空樹會被拆掉，考卷要因為樹不見了而紅，
     不是因為沙箱沒有 origin 才紅。
@@ -279,9 +278,11 @@ def test_report_never_says_remove_when_remove_itself_would_refuse(
 ) -> None:
     """合了之後本機又多提交的那一棵：list 要是照樣寫「該拆」，就是在叫人硬拆、丟掉那幾顆提交。"""
     root = tmp_path / "work"
-    _open_tree(git_sandbox, root)
+    _path, head = _open_tree(git_sandbox, root)
+    _own_commit(git_sandbox, "feat/364-worktree-home")
+    _origin(git_sandbox)
 
-    code = worktrees.report(worktrees.linked(git_sandbox.git), root, _answers("MERGED", "0" * 40), git_sandbox.git)
+    code = worktrees.report(worktrees.linked(git_sandbox.git), root, _answers("MERGED", head), git_sandbox.git)
 
     said = capsys.readouterr().err
     assert code == VIOLATION
@@ -431,6 +432,74 @@ def test_main_runs_git_from_the_main_tree_even_when_started_inside_the_tree_to_r
 
     assert asked[-1].resolve() == git_sandbox.root.resolve()
     assert "feat/364-worktree-home" not in _branches(git_sandbox)
+
+
+@pytest.mark.parametrize("local_in_mainline", [True, False], ids=["mainline-ancestor", "pr-only-ancestor"])
+def test_main_removes_a_clean_tree_behind_its_merged_pr(
+    git_sandbox: GitSandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], local_in_mainline: bool,
+) -> None:
+    """本機分支停在 PR 頭之前。若本機也有被 squash 的提交，仍可用 PR 歷史確認它們已送出。"""
+    root = tmp_path / "work"
+    path, _head = _open_tree(git_sandbox, root)
+    branch = "feat/364-worktree-home"
+    if not local_in_mainline:
+        _own_commit(git_sandbox, branch)
+    git_sandbox.git("branch", "pr-tip", branch)
+    pr_head = _own_commit(git_sandbox, "pr-tip")
+    _advance_main(git_sandbox)
+    _wire_main(monkeypatch, git_sandbox, root, _answers("MERGED", pr_head))
+
+    assert worktrees.main(["list"]) == VIOLATION
+    listing = capsys.readouterr().err
+    code = worktrees.main(["remove", "364-worktree-home"])
+    said = capsys.readouterr().err
+    assert code == CLEAN, said
+    assert "拆掉了" in said
+    assert "本機提交都在主線或 PR 歷史裡" in listing
+    assert "該拆" in listing
+    assert "別硬拆" not in listing
+    assert not path.exists()
+    assert branch not in _branches(git_sandbox)
+
+
+def test_main_removes_a_tree_already_in_mainline_when_the_pr_head_is_missing_locally(
+    git_sandbox: GitSandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """只更新主線也能證明本機提交都在主線；squash 後 PR 頭可能未曾抓下來。"""
+    root = tmp_path / "work"
+    path, _head = _open_tree(git_sandbox, root)
+    _advance_main(git_sandbox)
+    _wire_main(monkeypatch, git_sandbox, root, _answers("MERGED", "1" * 40))
+
+    code = worktrees.main(["remove", "364-worktree-home"])
+    said = capsys.readouterr().err
+    assert code == CLEAN, said
+    assert "拆掉了" in said
+    assert not path.exists()
+    assert "feat/364-worktree-home" not in _branches(git_sandbox)
+
+
+def test_main_keeps_a_tree_with_a_commit_outside_its_merged_pr_and_mainline(
+    git_sandbox: GitSandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PR 已合，但留在本機的後續提交還沒進主線或 PR，不能跟著樹刪掉。"""
+    root = tmp_path / "work"
+    path, _head = _open_tree(git_sandbox, root)
+    branch = "feat/364-worktree-home"
+    pr_head = _own_commit(git_sandbox, branch)
+    local = _own_commit(git_sandbox, branch)
+    _advance_main(git_sandbox)
+    _wire_main(monkeypatch, git_sandbox, root, _answers("MERGED", pr_head))
+
+    assert worktrees.main(["remove", "364-worktree-home"]) == TOOL_BROKEN
+    said = capsys.readouterr().err
+    assert "1 顆提交" in said
+    assert "還沒進主線或 PR #7" in said
+    assert path.is_dir()
+    assert git_sandbox.git("rev-parse", f"refs/heads/{branch}").stdout.strip() == local
 
 
 def test_real_git_raises_on_nonzero_and_ignores_ambient_git_env(
