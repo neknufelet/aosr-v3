@@ -67,7 +67,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS, fixed_target_id
 from aosr.materials.search_library import (
-    SNAPSHOT_FILE, MaterialsRefused, PresetMaterial, SearchMaterials, approximate_notes, cavity_notes, fixed_candidates,
+    SNAPSHOT_FILE, MaterialsRefused, PresetMaterial, SearchMaterials, approximate_notes, fixed_candidates,
     read_user_entries, refuse_family_clash, refuse_fixed_as_family, snapshot_bytes, user_fixed_entries, with_user_materials,
 )
 
@@ -369,7 +369,7 @@ def _start(args: argparse.Namespace) -> int:
                                 current_operators_digest=fingerprint)
     run.check_surrogate_matches_scheme(model, scheme, points)
     run.check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
-    _check_start_materials(materials, model, scheme, surrogate, expanded, designs, fixed, capabilities, directivity)
+    _check_start_materials(materials, model, scheme, surrogate, expanded, designs, fixed, capabilities, directivity, entries=None if args.materials is None else user_entries(args.materials))
     configuration = configuration_document(presets=args.presets, mount=args.mount, fixed_surfaces=fixed, max_depths=caps,
                                            allowed=allowed, scene_json=scheme.scene.model_dump_json(), ranges=ranges)
     checks = _fixed_candidate_checks(model, full_operators, designs, expanded, materials.presets, scheme, args.workers,
@@ -437,7 +437,8 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
 
 def _check_start_materials(materials: SearchMaterials, model: ReducedModel, scheme: Scheme, surrogate: Path,
                            allowed: dict[str, tuple[str, ...]], designs: tuple[SurfaceDesign, ...],
-                           fixed: dict[str, str], capabilities: CapabilityTable, directivity: DirectivityDefaults) -> None:
+                           fixed: dict[str, str], capabilities: CapabilityTable, directivity: DirectivityDefaults, *,
+                           entries: Sequence[LibraryEntry] | None = None) -> None:
     """接進來的使用者家族在這一場的頻點與空氣下逐一建得起、算得出（:func:`aosr.gradient.run.check_user_families`；
     物理拒算重建替身也救不了，先講），空腔不調的那幾筆照實印一行；再核這一場的家族都在替身訓練過的範圍裡
     （:func:`aosr.gradient.surrogate_coverage.check_covers`，#1082 段 2-3c；准用清單 ``allowed`` 的固定材料候選一起核；
@@ -446,6 +447,7 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     最後核這一次方案的原牆、固定在方案材料的片存的、走得到不貼的搜尋片存的貼面構造（3a 替-03），跟替身訓練時的同一份
     （``check_original_walls``，#1100）。"""
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+    from aosr.gradient.material_checks import check_reachable_materials, checkable_entries
     from aosr.gradient.surrogate_coverage import (
         check_covers, check_original_walls, fixed_targets, held_walls, kept_walls, original_walls_of, reachable_families,
         scheme_saved_walls,
@@ -456,16 +458,10 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     frozen = expanded_fixed_surfaces(fixed, names) if fixed else {}
     search = [name for name in names if name not in frozen]
     reachable = reachable_families(materials.settings, search, allowed, frozen.values())
-    if materials.entries:
-        import numpy as np
-
-        from aosr.gradient.run import check_user_families
-
-        check_user_families(materials, tuple(float(value) for value in np.asarray(model.frequencies_hz)),
-                            density_kg_m3=scheme.scene.density_kg_m3, sound_speed_m_s=scheme.scene.sound_speed_m_s,
-                            only=reachable)
-        used_materials = materials._replace(entries=tuple(entry for entry in materials.entries if entry.id in reachable))
-        for note in cavity_notes(used_materials):
+    if checkable_entries(materials, entries):
+        for note in check_reachable_materials(materials, tuple(float(value) for value in model.frequencies_hz),
+                                              reachable=reachable, density_kg_m3=scheme.scene.density_kg_m3,
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, entries=entries):
             sys.stderr.write(f"注意：{note}\n")
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
                  fixed_surfaces=frozen, model=surrogate)
