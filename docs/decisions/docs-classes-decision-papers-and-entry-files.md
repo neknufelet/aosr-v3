@@ -1,28 +1,33 @@
 ---
-title: 文件怎麼放、決策紙怎麼寫、入口檔長什麼樣：docs 四類加封存區、一題一紙可合併取代、入口原稿生成規矩節與指路牌
+title: 文件分類與封存、決策紙、入口檔及命名規則
 date_created: 2026-10-28
 date_modified: 2026-12-10
 status: accepted
 kind: governance
-supersedes: "docs-four-classes-archive-for-superseded.md, one-decision-one-paper-may-merge-many.md, entry-files-generated-rules-pointer-line-cap.md"
+supersedes: "docs-four-classes-archive-for-superseded.md, one-decision-one-paper-may-merge-many.md, entry-files-generated-rules-pointer-line-cap.md, ascii-filenames.md"
 superseded_by: ""
-summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ 四類（活的決策、封存的決策、設計、知識）平行不分層、限種類、限數量、算得出來的不存檔，被取代的決策紙必須搬去封存區；決策一題一檔、固定段落、同題只一份有效，一張新紙可以合併取代好幾張舊紙、份數上限 60 不調；CLAUDE.md 只生成規矩節、其餘手寫，AGENTS.md 只是指路牌，兩份各不超過 120 行。機器版是 decision-paper-structure、doc-frontmatter-and-dates、file-placement-allowlist、entry-files-rendered-from-registry 四張卡。"
+summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ 四類（活的決策、封存的決策、設計、知識）平行不分層、限種類、限數量、算得出來的不存檔，被取代的決策紙必須搬去封存區；決策一題一檔、固定段落、同題只一份有效，一張新紙可以合併取代好幾張舊紙、份數上限 60 不調；CLAUDE.md 只生成規矩節、其餘手寫，AGENTS.md 只是指路牌，兩份各不超過 120 行。機器版是 decision-paper-structure、doc-frontmatter-and-dates、file-placement-allowlist、entry-files-rendered-from-registry 四張卡。 檔名、目錄名、命令列參數、欄位名與持續整合的工作名稱用 ASCII 英文，內文維持中文。"
 ---
 
-# 文件怎麼放、決策紙怎麼寫、入口檔長什麼樣
+# 文件分類與封存、決策紙、入口檔及命名規則
 
-> **現在的決定**：docs 四類加封存區、一題一紙可合併取代；入口檔只生成規矩節與指路牌；份數與行數上限住標頭卡與入口檔卡。
+> **現在的決定**：docs 四類加封存區、一題一紙可合併取代；入口檔只生成規矩節與指路牌；份數與行數上限住標頭卡與入口檔卡。 檔名、路徑、參數、欄位名與持續整合的工作名稱用 ASCII 英文，內文維持中文。
 > **拍板**：老闆 2026-09-15：「60 個一定會超過，收也一定要收」
+> 併入的命名規則：老闆 2026-09-09 在對話拍板，紙上只記日期。
 > **以這幾張為準**：`governance/rules/doc-frontmatter-and-dates.toml`、`governance/rules/decision-paper-structure.toml`、`governance/rules/file-placement-allowlist.toml`、`governance/rules/entry-files-rendered-from-registry.toml`
 
 ## 問題
 
 三張紙各管文件的一面：東西放哪（`docs-four-classes-archive-for-superseded.md`）、決策紙怎麼寫與怎麼往封存區沉（`one-decision-one-paper-may-merge-many.md`）、入口檔從哪裡來與多長（`entry-files-generated-rules-pointer-line-cap.md`）。機器版是同一組卡。2026-10-28 活的決策紙 59 份、上限 60，第三階段要開新紙沒有位置；這三張沒有暫定項、沒有待拍的子題，合成一張空出兩個名額。逐張的完整問題、選項與原始拍板都在 `docs/archive/` 的舊紙；本紙把每一張仍然有效的決定逐條寫進來，不改任何一條。
 
+清空前的版控裡有中文檔名，列舉會跳脫，跨平台也有字元正規化差異。原文見`docs/archive/history-2026-q3.md` 的 `ascii-filenames.md` 節。
+
 ## 選項
 
 - **A**：三張合成一張，舊紙搬去封存，份數上限 60 不調（照 `one-decision-one-paper-may-merge-many.md` 自己定的合併規則）。
 - **B**：上限提到 80。舊紙那一題已經否決過：上限一提就不是上限。
+
+- 命名題比較中文檔名由工具配合，以及機器用名統一英文、內文維持中文。原文見`docs/archive/history-2026-q3.md` 的 `ascii-filenames.md` 節。
 
 ## 決定
 
@@ -55,11 +60,17 @@ summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ �
 3. `AGENTS.md` 只是指路牌：內容只住 `CLAUDE.md`；`AGENTS.md` 由同一支產生器寫固定幾行，說入口在哪、開工先讀哪裡與一行驗證指令。指路牌文本登記在 `entry-files-rendered-from-registry` 的 `[settings]`，多一字或少一字都紅。
 4. 兩份入口檔各自不得超過 120 行；唯一數值來源是那張卡的 `[settings] max_lines`，不得為單次變更過關而調，要改必須另寫決策紙。上限用來逼人留白，不是給人填滿；手寫段與規矩節共用同一空間。按卡數自動長大的上限不採用，因為它不會響。
 
+### 併入：檔名、路徑、參數一律英文（原 2026-09-09）
+
+選項 2。適用於檔名、目錄名、命令列參數、TOML／JSON 欄位名、CI 的 job 名。內文——規矩卡的人話欄、決策紙、錯誤訊息、註解——維持中文。
+
 ## 為什麼
 
 - 活的目錄只放還算數的決定，讀的人不用先看狀態欄；收不收靠機器——上一代封存了 715 份還是長回去，因為封存靠人事後盤點；「取代就得搬」做成同一支合併請求的紅綠燈。不把「死的不算」寫進計數規則：檔案混在活的目錄裡正是「有用的被埋掉」的開始。上限一提就不是上限。
 - 一換一份數永遠不會少，上限的用意是逼舊事合併下沉，不是到了就加；v2 的病就是文件越堆越多、沒有人讀得完。
 - 上一代入口原稿 432 行、九月改 31 次，程式內還有 360 處「禁裸 Any」與 88 處「禁 print」的文字規矩違反；早期 91 行長到 413 行。卡片是單一來源、入口只渲染一句，可避免規則、守衛範圍與程式三邊漂；120 行逼新增內容先做取捨。兩份逐字副本讓「開工先讀哪份」有兩個答案，指路牌只留一個。
+
+- 機器用名採 ASCII 英文降低工具出錯的機會，給人讀的內文維持中文。原文見`docs/archive/history-2026-q3.md` 的 `ascii-filenames.md` 節。
 
 ## 代價
 
@@ -67,6 +78,8 @@ summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ �
 - 「對話裡拍了板卻沒寫」機器抓不到，只能靠習慣與提醒。合併舊紙是人工活，搬漏了機器看不出來；哪幾張算「同一族」機器也不判。被合併的那一群紙在機器眼裡變成「同一題」，之後其中任何一個子題要重決，就得取代整張合併紙。
 - 卡繼續增加時規矩節會逼近 120 行，到時只能縮手寫段或另寫紙調上限，不能直接改設定值。不讀原稿的工具只看到指路牌，它必須沿指示讀原稿。
 - 合成這一張的代價：規矩卡的檔頭註解、三支檢查程式與產生器的說明、一份活的決策紙與知識紙裡指到舊紙的路徑，都改指本紙或 `docs/archive/`；卡上註解改的是說明文字，不改任何規則與數字。
+
+- 中文題意由標頭與內文標題補足，macOS 正規化情形仍是推測。原文見`docs/archive/history-2026-q3.md` 的 `ascii-filenames.md` 節。
 
 ## 拍板
 
@@ -77,3 +90,5 @@ summary: "三張管文件本身的紙合成一張、決定一條不改：docs/ �
 - **規矩節生成**：老闆，2026-09-09 對話；舊紙未記原話與票號。**120 行**：老闆，2026-09-10 對話，原話「先把 CLAUDE.md 預設上限 120 行」。**指路牌**：老闆，2026-09-10 對話，原話「AGENTS.md 就直接指引到入口檔就好」「要補（決策紙）」。**三張入口紙合成一張**：老闆 2026-09-21 對話「我想要B」（票 #412）。
 - **封存壓成季摘要、每張 150 行**：老闆 2026-12-10 核准決策文件治理六步，原話「150 /10份好了」；長紙怎麼壓回「A」（決定原文留著、細節搬去摘要）。
 - **2026-10-28 合成這一張**（票 #412）：老闆 10-28 問還有什麼能做，主對話提「決策紙騰位子」、老闆回「那如果是寫計畫呢」後接著定第三階段的做法；三張合一張是主對話依 10-05 的分族盤點（工作區 `412-paper-merge/`）與本紙第二節的規則判斷執行，不是老闆逐字拍板；合併只整理、不改決定。
+
+- 檔名、路徑、參數一律英文：老闆 2026-09-09 對話拍板，舊紙只記日期。原文見`docs/archive/history-2026-q3.md` 的 `ascii-filenames.md` 節。
