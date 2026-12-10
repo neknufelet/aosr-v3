@@ -517,7 +517,7 @@ def _review_zero_point_report() -> tuple[ReducedModel, ValidationReport]:
     return model, report
 
 
-@pytest.mark.parametrize("version", (3, 4))
+@pytest.mark.parametrize("version", (3, 5))
 def test_frequency_infinity_cannot_write_a_passing_scored_receipt(tmp_path: Path, version: int) -> None:
     """修補一輪第 1 條：帶能量與合成分數差均為零，逐頻無限大仍須寫不通過，與准用閘門一致。"""
     from aosr.physics.fem_reduced_check import HoldoutScore
@@ -525,6 +525,9 @@ def test_frequency_infinity_cannot_write_a_passing_scored_receipt(tmp_path: Path
 
     model, report = _review_zero_point_report()
     path = tmp_path / "single-zero.npz"
+    if version == 5:
+        model = dataclasses.replace(model, training_group_digests=("a" * 64,))
+        report = dataclasses.replace(report, holdout_group_digests=("b" * 64,) * report.full_pressure.shape[0])
     save_reduced(model, path)
     if version == 3:
         written = save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS, score_errors=[0.0])
@@ -532,6 +535,8 @@ def test_frequency_infinity_cannot_write_a_passing_scored_receipt(tmp_path: Path
         written = save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS,
             score_records=[HoldoutScore("算得出", 0.0, (), (), None, None)])
     document = json.loads(written.read_text(encoding="utf-8"))
+    if version == 5:
+        assert document["format_version"] == 5
     assert document["status"] == "不通過" and document["within_contract"] is False
     assert document["seats"][model.receiver_names[0]]["frequency_db"] == {"decimal": None, "hex": "inf"}
     with pytest.raises(ReducedModelNotValidated, match="不通過"):
@@ -554,3 +559,213 @@ def test_broken_full_pressure_is_unfinished_validation(tmp_path: Path, bad: floa
         save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS,
             score_records=[HoldoutScore("算得出", 0.0, (), (), None, None)])
     assert not receipt_path(path).exists()
+
+
+# #1771：每組身分逐位比較，留出不能由訓練組冒充。
+from collections.abc import Sequence
+
+from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
+
+def test_training_only_validation_cannot_authorize_a_new_surrogate(operators: FullOperators, tmp_path: Path) -> None:
+    """3c 4：只用一組材料建模，又拿同一組當唯一留出；獨立留出零組，不能發准用收據。"""
+    trained = build_reduced_model(operators, AXIS, TRAINING[:1], settings=_settings())
+    report = validate_reduced(trained, operators, TRAINING[:1])
+    path = tmp_path / "training-only.npz"
+    save_reduced(trained, path)
+    with pytest.raises(ValueError, match="留出"):
+        save_validation_receipt(path, report, rulers=RULERS, seconds=VALIDATION_SECONDS)
+        load_validated_reduced(path, rulers=RULERS)
+
+
+def _group_answers(sets: Sequence[FrequencyBoundaryImpedances], operators: FullOperators) -> tuple[str, ...]:
+    """獨立答案：沿 input_hash 的單組 JSON 格式算，不呼叫產品身分函式。"""
+    import hashlib
+
+    from aosr.physics.fem_reduced import impedance_rows
+
+    rows = impedance_rows(sets, AXIS, patch_keys=operators.patch_keys)
+    documents = [[None if row[key][0] is None else
+                  [[complex(value).real.hex(), complex(value).imag.hex()] for value in row[key] if value is not None]
+                  for key in operators.patch_keys] for row in rows]
+    return tuple(hashlib.sha256(json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                          allow_nan=False).encode("utf-8")).hexdigest() for document in documents)
+
+
+def test_group_manifest_roundtrip_extension_legacy_and_tampering(operators: FullOperators, tmp_path: Path) -> None:
+    from aosr.physics.fem_reduced_build import ReducedModelBuilder
+
+    builder = ReducedModelBuilder(operators, AXIS, TRAINING[:1], settings=_settings())
+    try:
+        first = builder.build()
+        extended = builder.extend(TRAINING[1:2], max_rounds=1)
+    finally:
+        builder.release()
+    expected = _group_answers(TRAINING[:2], operators)
+    report = validate_reduced(first, operators, TRAINING[:1])
+    assert report.holdout_group_digests == expected[:1]
+    assert first.training_group_digests == expected[:1]
+    assert extended.training_group_digests == expected
+    path = tmp_path / "groups.npz"
+    save_reduced(extended, path)
+    assert load_reduced(path).training_group_digests == expected
+    manifest = manifest_path(path)
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    assert document["training_groups_sha256"] == list(expected)
+    document["training_groups_sha256"][0] = "0" * len(expected[0])
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="雜湊"):
+        load_reduced(path)
+    legacy = dataclasses.replace(extended, training_group_digests=None)
+    old_path = tmp_path / "legacy.npz"
+    save_reduced(legacy, old_path)
+    before = manifest_path(old_path).read_bytes()
+    assert "training_groups_sha256" not in json.loads(before)
+    assert load_reduced(old_path).training_group_digests is None
+    assert manifest_path(old_path).read_bytes() == before
+
+
+def _independent_case(model: ReducedModel, report: ValidationReport) -> tuple[ReducedModel, ValidationReport]:
+    # 合成逐組身分；第一組訓練過、其餘獨立，聲壓與座位尺沿用真驗證。
+    trained = dataclasses.replace(model, training_group_digests=("a" * 64,))
+    digests = tuple(("a" if index == 0 else "b") * 64 for index in range(report.full_pressure.shape[0]))
+    return trained, dataclasses.replace(report, holdout_group_digests=digests)
+
+
+def _save_v5(model: ReducedModel, report: ValidationReport, path: Path, *, skipped: bool = False) -> Path:
+    from aosr.physics.fem_reduced_check import HoldoutScore
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    categories = ("timbre_balance",)
+    records = [HoldoutScore("略過", math.inf, categories, categories, categories, "材料或幾何算不出")
+               if skipped and index > 0 else HoldoutScore("算得出", 0.0, (), (), None, None)
+               for index in range(report.full_pressure.shape[0])]
+    save_reduced(model, path)
+    return save_validation_receipt(path, report, rulers=scored_rulers, seconds=VALIDATION_SECONDS, score_records=records)
+
+
+def test_v5_writer_records_independence_and_gate_recounts(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    trained, report = _independent_case(model, holdout_report)
+    path = tmp_path / "mixed.npz"
+    document = json.loads(_save_v5(trained, report, path).read_text(encoding="utf-8"))
+    assert document["format_version"] == 5
+    assert document["validation"]["independent_holdouts"] == len(HOLDOUT) - 1
+    assert [row["group_sha256"] for row in document["score"]["holdouts"]] == list(report.holdout_group_digests)
+    assert [row["in_training"] for row in document["score"]["holdouts"]] == [True] + [False] * (len(HOLDOUT) - 1)
+    assert load_validated_reduced(path, rulers=scored_rulers).training_group_digests == trained.training_group_digests
+
+
+@pytest.mark.parametrize("damage", ("flag", "digest", "count", "missing-digest", "non-bool"))
+def test_v5_gate_rejects_forged_independence(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path, damage: str) -> None:
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    trained, report = _independent_case(model, holdout_report)
+    path = tmp_path / "forged.npz"
+    document = json.loads(_save_v5(trained, report, path).read_text(encoding="utf-8"))
+    row = document["score"]["holdouts"][0]
+    if damage == "flag":
+        row["in_training"] = False
+    elif damage == "digest":
+        row["group_sha256"] = "c" * 64
+    elif damage == "count":
+        document["validation"]["independent_holdouts"] = len(HOLDOUT)
+    elif damage == "missing-digest":
+        row.pop("group_sha256")
+    else:
+        row["in_training"] = 1
+    receipt_path(path).write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ReducedModelNotValidated, match="留出"):
+        load_validated_reduced(path, rulers=scored_rulers)
+
+
+def test_v5_gate_requires_a_computable_independent_holdout(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    trained, report = _independent_case(model, holdout_report)
+    path = tmp_path / "independent-skipped.npz"
+    document = json.loads(_save_v5(trained, report, path, skipped=True).read_text(encoding="utf-8"))
+    assert document["within_contract"] is False
+    document.update(within_contract=True, status="通過")
+    receipt_path(path).write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ReducedModelNotValidated, match="留出"):
+        load_validated_reduced(path, rulers=scored_rulers)
+
+
+def test_v5_writer_refuses_a_model_without_training_group_identity(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    legacy = dataclasses.replace(model, training_group_digests=None)
+    with pytest.raises(ValueError, match="訓練組"):
+        _save_v5(legacy, holdout_report, tmp_path / "no-groups.npz")
+
+
+@pytest.mark.parametrize("version", (1, 2, 3, 4))
+def test_frozen_legacy_verdict_allows_training_only_holdouts(
+        model: ReducedModel, operators: FullOperators, tmp_path: Path, version: int) -> None:
+    from tests.engine.test_fem_reduced_receipt_scored import BASIS, RULERS as scored_rulers, SCORE
+
+    # 凍結舊格式文件，只有檔案綁定與真驗證的逐位數值依這次模型填入；不呼叫收據寫入端。
+    report = validate_reduced(model, operators, TRAINING[:1])
+    path = tmp_path / "old.npz"
+    save_reduced(model, path)
+    manifest = json.loads(manifest_path(path).read_text(encoding="utf-8"))
+    zero = {"decimal": 0.0, "hex": "0x0.0p+0"}
+    document: dict[str, object] = {
+        "format_version": version,
+        "reduced_model": {**{key: manifest[key] for key in IDENTITY}, "matrices_digest": report.model_digest,
+            "source_points": {name: list(point) for name, point in report.source_points.items()},
+            "receiver_points": {name: list(point) for name, point in report.receiver_points.items()}},
+        "validation": {"holdout_sets": 1, "validation_full_solves": len(AXIS), "validation_seconds": VALIDATION_SECONDS},
+        "seats": {name: {"frequency_db": {"decimal": report.frequency_db_by_seat[name],
+                                        "hex": report.frequency_db_by_seat[name].hex()},
+                         "band_db": {"decimal": report.band_db_by_seat[name], "hex": report.band_db_by_seat[name].hex()},
+                         "partial_band_db": None} for name in model.receiver_names},
+        "rulers": {key: {"name": ruler.name, "value": {"decimal": ruler.value, "hex": ruler.value.hex()}}
+                   for key, ruler in (("frequency", RULERS.frequency), ("band", RULERS.band))},
+        "status": "通過", "within_contract": True}
+    if version >= 3:
+        _section(document, "rulers").pop("frequency")
+        _section(document, "rulers")["score"] = {"name": SCORE.name, "value": {"decimal": SCORE.value, "hex": SCORE.value.hex()}}
+        document["score"] = {"basis": {"purpose": BASIS.purpose, "category_weights": [
+            {"decimal": value, "hex": value.hex()} for value in BASIS.category_weights]}, "max": zero}
+        if version == 3:
+            _section(document, "score")["holdout_errors"] = [zero]
+        else:
+            _section(document, "score")["holdouts"] = [{"status": "算得出", "error": zero, "full_failed_categories": [],
+                "reduced_failed_categories": [], "probe_failed_categories": None, "skip_reason": None}]
+    if version == 1:
+        for key in ("source_points", "receiver_points"):
+            _section(document, "reduced_model").pop(key)
+    receipt_path(path).write_text(json.dumps(document), encoding="utf-8")
+    before = receipt_path(path).read_bytes(), manifest_path(path).read_bytes(), path.read_bytes()
+    assert load_validated_reduced(path, rulers=scored_rulers).input_hash == model.input_hash
+    assert before == (receipt_path(path).read_bytes(), manifest_path(path).read_bytes(), path.read_bytes())
+
+
+def test_v5_counts_distinct_independent_groups_and_rejects_inflation(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path) -> None:
+    import numpy as np
+
+    from tests.engine.test_fem_reduced_receipt_scored import RULERS as scored_rulers
+
+    trained, _ = _independent_case(model, holdout_report)
+    digests = ("b" * 64, "b" * 64, "a" * 64)
+    report = dataclasses.replace(holdout_report,
+        full_pressure=np.repeat(holdout_report.full_pressure[:1], len(digests), axis=0),
+        reduced_pressure=np.repeat(holdout_report.reduced_pressure[:1], len(digests), axis=0),
+        full_solves=len(digests) * len(model.frequencies_hz), holdout_group_digests=digests)
+    path = tmp_path / "duplicate-holdouts.npz"
+    written = _save_v5(trained, report, path)
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["validation"]["holdout_sets"] == len(digests)
+    assert [row["group_sha256"] for row in document["score"]["holdouts"]] == list(digests)
+    assert [row["in_training"] for row in document["score"]["holdouts"]] == [False, False, True]
+    assert document["validation"]["independent_holdouts"] == 1
+    assert load_validated_reduced(path, rulers=scored_rulers).training_group_digests == trained.training_group_digests
+    document["validation"]["independent_holdouts"] = 2
+    written.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ReducedModelNotValidated, match="留出"):
+        load_validated_reduced(path, rulers=scored_rulers)
