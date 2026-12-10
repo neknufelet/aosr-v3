@@ -30,8 +30,8 @@ human = "入口檔的規矩節由登記簿生成，不是手寫的：標記之�
 # 它們是這一段內容的來源，不是旁證）。入口檔清單同時寫在 [settings].entry_files
 # ——那邊是給程式讀的，這邊是宣告掃描面；兩邊不一致會被 scan-scope-has-no-holes 咬。
 scope = [
-  "CLAUDE.md",
   "AGENTS.md",
+  "CLAUDE.md",
   "governance/rules",
 ]
 check = "governance/checks/entry_files_rendered_from_registry.py"
@@ -76,20 +76,17 @@ blocks_merge = true
 # 的第②項、governance-file-has-no-guard 的「引用外部檔只有一家看得到於是手抄」）。
 # 內容只有一個家就沒有漂的空間，要寫的也只有一個地方。
 # 代價寫在卡面上：指路牌那一份手改會被重生蓋掉，它不是原稿。
-entry_files = ["CLAUDE.md", "AGENTS.md"]
+# 2026-12-10 老闆改（#1758）：原稿改住 AGENTS.md、CLAUDE.md 只剩一行 `@AGENTS.md`，跟老闆
+# 全域規則的慣例一致（各家工具先讀 AGENTS.md；那一行讓另一家工具把原稿整份載入，不必再跟一次指路牌）。
+# 原稿與指路牌的規矩不變，只換哪一份是原稿。
+entry_files = ["AGENTS.md", "CLAUDE.md"]
 # 指路牌那幾份的固定內容（第③條）。多一字少一字都紅，重生就是把這一段寫下去。
 # 2026-09-10 老闆拍板：AGENTS.md 不再是原稿的逐字副本，改成指路牌。
 # 為什麼改：兩份長文各載入一次是雙倍的注意力，而第二份存在的唯一理由是讓另一家工具找得到
 # 入口。要防的事沒變（v2 兩份入口檔內容不同、其中一份只有一家工具看得到，於是「開工前讀
 # 哪裡」各自漂），防法從「兩份逐字相同」換成「指路牌逐字等於這一段」——內容只有一個家。
 # 代價：另一家工具直接讀 AGENTS.md 的時候看不到規矩，它得跟著那一行去讀原稿。
-pointer_text = '''
-# 這個 repo 的入口檔是 CLAUDE.md
-
-開工先讀 `CLAUDE.md`：規矩、座標、驗證指令、七條習慣都在那一份。這一份只是給其他家工具的指路牌，不放內容——它由 `uv run python -m governance.render_entry` 寫出來，手改會被重生蓋掉，也會被雲端 `verify` 擋下來。
-
-本機一行跑完 `uv run pytest --junitxml=governance/receipts/pytest.junit.xml && uv run python -m governance.checks.green_must_be_real_green --scan-root . && uv run ruff check`；本機只是宣稱，雲端綠了才算數。
-'''
+pointer_text = "@AGENTS.md\n"
 # ── 一張卡只渲染第一句：代價 ──────────────────────────────────────────────
 # 2026-09-10 把產生器改成一張卡只渲染人話的第一句（`governance/render_entry.py` 的
 # first_sentence），理由是 doc-frontmatter-and-dates 的「單行字元上限」那顆牙也咬這兩份檔，

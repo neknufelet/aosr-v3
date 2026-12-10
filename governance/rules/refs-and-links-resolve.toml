@@ -112,8 +112,6 @@ path = "governance/receipts/pytest.junit.xml"
 reason = "刻意不進版控的產出物：pytest 每一跑自己產的 junit 收據，.gitignore 有它（收據進版控就等於拿上一跑的檔當這一跑的綠）。green-must-be-real-green 那張卡的 [junit] path 與 verify 的測試步驟都必須寫得出這個路徑。"
 [by_design.cited_in]
 "AGENTS.md" = 1
-"CLAUDE.md" = 1
-"governance/rules/entry-files-rendered-from-registry.toml" = 1
 "governance/rules/green-must-be-real-green.toml" = 3
 "governance/rules/tests-isolated-from-real-env.toml" = 1
 "tests/test_green_file_collection.py" = 1
