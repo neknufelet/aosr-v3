@@ -673,8 +673,9 @@ def _has_gap(
     整個視窗寬，寬一倍）。半窗（含捨入護欄）跟 :func:`_smooth_energy` 同一支
     :func:`_smoothing_half_width_octave` 算，比法也一樣是中心加減半窗再跟鄰點比——先相減再比半窗，
     浮點上會差一個捨入，把平滑收得到的鄰點判成洞（審查席實測）。不平滑（寬度 0）先看有沒有宣告軸：
-    有就逐點核對（:func:`_declared_axis_gap`）；核對不了時不在這裡冒充有洞，交給 :func:`evaluate_timbre`
-    掛既有的覆蓋不足旗標。沒有宣告軸才由實點推認，再用局部間距判。尺一律是 ``_RAW_GAP_STEPS``。
+    有就逐點核對（:func:`_declared_axis_gap`）；核對不了（回 None）時仍保留真實相鄰頻點的
+    局部間距檢查（尺一律是 ``_RAW_GAP_STEPS``），同時由 :func:`evaluate_timbre` 照樣掛出
+    既有的覆蓋不足旗標。沒有宣告軸才由實點推認，推認不出也走同一套局部間距判法。
     """
     octaves = np.log2(frequencies)
     steps = np.diff(octaves)
@@ -688,8 +689,6 @@ def _has_gap(
         declared_gap = _declared_axis_gap(frequencies, declared_axis)
         if declared_gap is not None:
             return declared_gap
-        if declared_axis is not None:
-            return False
     if len(steps) == 1:
         return False
     left = np.concatenate(([steps[1]], steps[:-1]))
