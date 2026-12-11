@@ -296,18 +296,32 @@ function searchZoneCount() {
   }
   return count;
 }
-// 最佳化材料、清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：名字列出來，處理好之前不准開始挑材料（#1176）。
-function stuckZoneNames() {
-  const names = [];
+function effectiveAllowedFor(wall, key, allowed) {
+  return (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || allowed;
+}
+// 最佳化材料、扣掉限制檢查標成放不下的之後清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：
+// 名字與原因列出來，處理好之前不准開始挑材料（#1176、#1178）。
+function stuckZones() {
+  const items = [];
   for (const [wall, zones] of Object.entries(zoneDesign?.zones || {})) {
     const keys = new Set(zoneList(wall).map(zoneKey));
     for (const [key, setting] of Object.entries(zones)) {
-      if (keys.has(key) && setting.mode === "search" && allowedProblem(setting.allowed)) names.push(zoneCalled(wall, key));
+      if (!keys.has(key) || setting.mode !== "search") continue;
+      const allowed = setting.allowed ?? serverDefaultAllowed();
+      const problem = allowedProblem(allowed, effectiveAllowedFor(wall, key, allowed));
+      if (problem) items.push({name: zoneCalled(wall, key), problem});
     }
   }
-  return names;
+  return items;
 }
-function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料`; }
+function stuckZoneNames() { return stuckZones().map(item => item.name); }
+function stuckWords(stuck) {
+  if (!stuck.length) return "";
+  if (typeof stuck[0] === "string") return `先處理${stuck.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料`;
+  const names = stuck.map(item => item.name).join("、");
+  const reasons = [...new Set(stuck.map(item => item.problem.replace(/。$/, "")))].join("；");
+  return `先處理${names}的紅框（${reasons}），處理好才能開始挑材料`;
+}
 // 「開始挑材料」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
 // 鎖（app.js 的 holdInput）從存檔一路拿到離開這一頁（#1188 第 5 條，同「計算」把重讀清單包在鎖裡）：存好之後還要重讀清單、
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
@@ -323,7 +337,7 @@ async function sendToSearch() {
   };
   const cut = window.pendingMirrorCut?.();
   if (cut) await cut;
-  const stuck = stuckZoneNames();
+  const stuck = stuckZones();
   if (stuck.length) { searchNote(stuckWords(stuck), "notice"); return; }
   // 房間尺寸調整還在路上（#1266）：先等它落地，底下等到的限制判決才是照新尺寸重問的那一次。
   const resize = window.pendingRoomResize?.();
@@ -339,6 +353,8 @@ async function sendToSearch() {
   if (limitsRedCount()) {
     searchNote(limitsRedWords(), "notice"); await stopAtCheck("limits", press.pressed); return;
   }
+  const stuckAfter = stuckZones();
+  if (stuckAfter.length) { searchNote(stuckWords(stuckAfter), "notice"); return; }
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑一定被拒收，不存不跳，照伺服器那一句講。
   const refused = referenceRefusals();
   if (refused.length) { searchNote(refused.map(line => line.text).join("；"), "notice"); return; }
@@ -398,7 +414,7 @@ async function leaveForSearch(url, name) {
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");
-  const red = limitsRedCount(), stuck = stuckZoneNames(), refused = referenceRefusals().map(line => line.text);
+  const red = limitsRedCount(), stuck = stuckZones(), refused = referenceRefusals().map(line => line.text);
   const lockedEdit = finishedNames.has(openedId) && formHasEdits();
   button.disabled = !count || !!formRunning() || lockedEdit || red > 0 || stuck.length > 0 || refused.length > 0;
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [limitsRedWords()] : [])];
@@ -642,11 +658,16 @@ function choiceName(id) {
   const entry = libraryEntry(id);
   return id === ZONE_NONE ? "不貼" : entry ? shortLabel(entry) : `${id}（材料庫找不到）`;
 }
-// 清單裡每一種都是材料庫認得的固定成品（沒有可調材料、沒有不貼）：程式沒得選（伺服器開跑時 gradient_plan 同一句白話再擋一次）。
+// 扣掉限制檢查標成放不下的之後，清單裡每一種都是材料庫認得的固定成品（沒有可調材料、沒有不貼）：程式沒得選（伺服器開跑時 gradient_plan 再擋一次）。
 // 材料庫找不到的代號不算固定成品（材料庫沒讀全時可能是可調材料；那一種照「材料庫找不到」那一行講，開跑時伺服器點名）。
-function allowedProblem(allowed) {
-  if (!allowed?.length) return "";
-  return allowed.every(id => fixedCandidate(libraryEntry(id))) ? "只放了固定成品，程式沒得選。" : "";
+// 全都被深度上限擋光（effective 空了）回空字串，交給 depth_no_group 紅字處理。
+function allowedProblem(allowed, effective = allowed) {
+  if (!allowed?.length || !effective?.length) return "";
+  if (!effective.every(id => fixedCandidate(libraryEntry(id)))) return "";
+  const dropped = allowed.filter(id => libraryEntry(id)?.kind === "optimizable" && !effective.includes(id));
+  if (!dropped.length) return "只放了固定成品，程式沒得選。";
+  const names = dropped.map(id => window.zoneVprWords?.(choiceName(id)) ?? choiceName(id)).join("、");
+  return `${names}放不進深度上限，只剩固定成品，程式沒得選。`;
 }
 
 // 「顯示全部材料」那幾組的組標題、開關的字、「不是這一面用的」那一句：「這間房貼什麼」小框（#1265）用。

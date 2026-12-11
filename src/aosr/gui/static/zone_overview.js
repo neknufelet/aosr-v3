@@ -2659,9 +2659,19 @@ function searchGroupRow(group, index) {
   selectGroup.id = prefix + "-select";
   row.append(who, selectGroup, summary, choices);
   const refused = referenceRefusals().filter(line => ids.includes(`${line.zones[0].wall}/${line.zones[0].zone}`));
-  const problem = first.allowed && allowedProblem(first.allowed);
+  const stuck = group.zones.map(zone => ({zone, text: zone.allowed ? allowedProblem(zone.allowed, zone.effectiveAllowed) : ""}))
+    .filter(item => item.text);
+  let problem = "";
+  if (stuck.length) {
+    const reasons = [...new Set(stuck.map(item => item.text))];
+    problem = stuck.length === group.zones.length && reasons.length === 1 ? reasons[0]
+      : reasons.map(text => `${stuck.filter(item => item.text === text).map(item => zoneWhereText(item.zone)).join("、")}：${text}`).join(" ");
+  }
+  const depthDropped = stuck.some(item => item.zone.allowed.some(id => libraryEntry(id)?.kind === "optimizable" && !item.zone.effectiveAllowed.includes(id)));
+  const fixHint = (depthDropped ? "放寬最深、加可調材料或「也可以不貼」，或" : "加可調材料或「也可以不貼」，或")
+    + (editing ? "在選區改成「指定材料」。" : "選這幾區改成「指定材料」。");
   for (const [suffix, words] of [["reference", refused.map(line => line.text).join("；")],
-    ["problem", problem && problem + "加可調材料或「也可以不貼」，或" + (editing ? "在選區改成「指定材料」。" : "選這幾區改成「指定材料」。")]]) {
+    ["problem", problem && problem + fixHint]]) {
     if (!words) continue;
     const line = el("p", "zv-problem", words);
     line.id = prefix + "-" + suffix; line.setAttribute("role", "alert"); row.append(line);
@@ -2899,7 +2909,7 @@ function resultBar(cannotApply) {
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
-  const red = limitsRedCount(), stuck = stuckZoneNames();
+  const red = limitsRedCount(), stuck = stuckZones();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
     ...(red ? [limitsRedWords()] : [])];
