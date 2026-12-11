@@ -181,7 +181,9 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
         early_dtype = jnp.result_type(impedance_early.dtype, jnp.complex64)
         rows = rows+tuple(fixed[i][:, None].astype(early_dtype) for i in range(_fixed_count(c)))
         normal = jnp.concatenate((impedance_normal, fixed), axis=0)
-    geo = early.solve_geometric_early(geometric_early_table(c), rows, normal, jnp.asarray(c.scattering_by_patch))
+    table = geometric_early_table(c)
+    scattering_by_patch = jnp.asarray(c.scattering_by_patch)
+    geo = early.solve_geometric_early(table, rows, normal, scattering_by_patch)
     scattering = geo.scattering[0, 0]
     late, walls, patches = _late(c, impedance_paris, scattering, constant_material)
     t60 = eyring_t60_arrays(c.wall_areas, float(c.volume_m3), walls[:, jnp.asarray(c.midband_indices)])
@@ -192,7 +194,9 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
     padded = jnp.pad(energy, ((0, 0), (0, 0), (0, len(c.frequencies_hz)-len(c.fem_frequencies_hz))), constant_values=jnp.nan)
     stitched = stitched_energy_arrays(weights, padded, geometric)
     timbre = cost_arrays(c.timbre(), stitched.values, jnp.asarray(c.direct_distances_m, dtype=energy.dtype))
-    reflection = _reflections(c, rows, scattering)
+    # 反射計分只看各主位窗內的路徑，散射不承接第一組聲源與座位的路徑遮罩。
+    reflection_scattering, scattering_valid = early.room_scattering(table, normal, scattering_by_patch)
+    reflection = _reflections(c, rows, jnp.where(scattering_valid, reflection_scattering, jnp.nan))
     reverb, bands, pairs = _reverberation(c, patches)
     pressure_valid = jnp.all(jnp.isfinite(fem_pressures) & (energy > 0.0)) & jnp.all(jnp.isfinite(impedance_fem))
     safe_pressure = jnp.where(pressure_valid, fem_pressures, jnp.ones_like(fem_pressures))
