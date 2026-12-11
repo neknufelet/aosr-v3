@@ -31,6 +31,7 @@ from aosr.scoring.contract import (
     EvaluationState,
     Flag,
     ListeningAreaChannelsPayload,
+    ChannelMatchingPayload,
     ListeningAreaStabilityPayload,
     QualityCategory,
     TimbreChannelsPayload,
@@ -290,6 +291,8 @@ def _read_rules(registry: QualityTargets, purpose_name: str) -> _Rules:
     optional = _category_list(purpose, _OPTIONAL_KEY)
     if mandatory & optional:
         raise ValueError("同一類不能同時是必評與選評")
+    if not mandatory and not optional:
+        raise ValueError("排名至少要指定一類必評或選評類別")
     weights = {
         item.name: item.value
         for item in _weight_table(purpose, _CATEGORY_WEIGHTS_KEY).item
@@ -411,6 +414,10 @@ def _classify(
         )
     for category in sorted(rules.optional - present):
         uncovered.append(UncoveredCategory(category=category, reason_codes=()))
+    if not lines and not missing:
+        missing.extend(MissingCategory(category=category, reason=NotEvaluatedReason.COST_NOT_COMPUTED,
+                                       evaluator_reason_codes=())
+                       for category in sorted(present or rules.optional))
     return lines, uncovered, missing
 
 
@@ -457,7 +464,7 @@ def _assess(
     for evaluation in evaluations:
         payload = evaluation.payload
         if (
-            isinstance(payload, (TimbreChannelsPayload, ListeningAreaChannelsPayload))
+            isinstance(payload, (TimbreChannelsPayload, ListeningAreaChannelsPayload, ChannelMatchingPayload))
             and payload.channel_group_fingerprint
             != context.channel_group_fingerprint
         ):
