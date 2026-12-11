@@ -49,28 +49,32 @@ from aosr.scoring.placement import Placement, point_placement
 from aosr.physics.report_source import SourceModelSection
 from aosr.scoring.source_model_identity import source_model_fingerprint, timbre_directivity_flags
 from aosr.scoring.furniture_model_state import furniture_model_state
+from aosr.scoring.unit_contract import SETTING_UNITS, TIMBRE_TARGET_UNITS
 
 
 TIMBRE_EVALUATOR_VERSION: Final[str] = "aosr.scoring.timbre.v13"
 _PREFIX: Final[str] = "timbre_balance."
-_SETTING_UNITS: Final[dict[str, Unit]] = {
-    "coverage_range_hz": "Hz",
-    "tilt_fit_range_hz": "Hz",
-    "ripple_range_hz": "Hz",
-    "feature_range_hz": "Hz",
-    "smoothing_width_octave_tilt": "oct",
-    "smoothing_width_octave_ripple": "oct",
-    "feature_min_width_octave": "oct",
-    "min_points": "1",
-}
+_SETTING_NAMES: Final[tuple[str, ...]] = (
+    "coverage_range_hz",
+    "tilt_fit_range_hz",
+    "ripple_range_hz",
+    "feature_range_hz",
+    "smoothing_width_octave_tilt",
+    "smoothing_width_octave_ripple",
+    "feature_min_width_octave",
+    "min_points",
+)
 _TARGET_TILT_KEY: Final[str] = _PREFIX + "target_tilt_db_per_octave"
 # 這個評估器讀的登記簿條目；吃逐座位音色的別類照它宣告依賴（#633），不另外手抄一份。
-SETTING_KEYS: Final[tuple[str, ...]] = (*(_PREFIX + name for name in _SETTING_UNITS), _TARGET_TILT_KEY)
+SETTING_KEYS: Final[tuple[str, ...]] = (
+    *(_PREFIX + name for name in _SETTING_NAMES),
+    _TARGET_TILT_KEY,
+)
 # 這兩格准填 0：起伏不平滑、窄峰不刪（票 #432）。
 _MAY_BE_ZERO: Final[frozenset[str]] = frozenset(
     {"smoothing_width_octave_ripple", "feature_min_width_octave"}
 )
-_TARGET_TILT_UNIT: Final[Unit] = "dB/oct"
+_TARGET_TILT_UNIT: Final[Unit] = TIMBRE_TARGET_UNITS[_TARGET_TILT_KEY]
 # 分數八度視窗邊界的捨入護欄：1/24 與 1/48 八度軸上視窗邊緣剛好落在格點，對數頻率的捨入
 # 會讓同一個距離一側算進、一側算不進（視窗歪一格，平滑值就跳）。護欄只吸收機器捨入
 # （epsilon，機器精度），不是品質門檻。
@@ -258,11 +262,11 @@ def load_timbre_settings(
     registry = load_quality_targets(path)
     purpose = registry.purpose(purpose_name)
     ranges = {
-        name: _setting_entry(purpose, name, _SETTING_UNITS[name])
+        name: _setting_entry(purpose, name, SETTING_UNITS[_PREFIX + name])
         for name in ("coverage_range_hz", "tilt_fit_range_hz", "ripple_range_hz", "feature_range_hz")
     }
     widths = {
-        name: _setting_entry(purpose, name, _SETTING_UNITS[name])
+        name: _setting_entry(purpose, name, SETTING_UNITS[_PREFIX + name])
         for name in (
             "smoothing_width_octave_tilt",
             "smoothing_width_octave_ripple",
@@ -270,7 +274,7 @@ def load_timbre_settings(
         )
     }
     min_points_entry = _setting_entry(
-        purpose, "min_points", _SETTING_UNITS["min_points"]
+        purpose, "min_points", SETTING_UNITS[_PREFIX + "min_points"]
     )
     if not isinstance(min_points_entry.value, int) or min_points_entry.value < 2:
         raise ValueError(f"{min_points_entry.key} 必須是至少 2 的整數（兩點才定得出一條線）")
@@ -336,7 +340,9 @@ def smoothed_lower_edge_hz(purpose: QualityPurpose, lower_hz: float, width_name:
     平滑寬度讀登記簿 ``timbre_balance.<width_name>``（單位八度）；外擴倍數跟 :func:`_dependency_ranges` 共用 :func:`_smoothing_factor`
     （半窗含捨入護欄）。給結果頁標記「含界線以下」用（src/aosr/gui/reference_only.py），不在畫面那一支再抄一次（#1523-r1）。
     """
-    width = _scalar_value(_setting_entry(purpose, width_name, "oct"))
+    width = _scalar_value(
+        _setting_entry(purpose, width_name, SETTING_UNITS[_PREFIX + width_name])
+    )
     return lower_hz / float(_smoothing_factor(width))
 
 
@@ -829,9 +835,21 @@ def _target_deviation(
 
 def _raw_quantities(payload: TimbrePayload) -> tuple[RawQuantity, ...]:
     return (
-        RawQuantity(name="tilt_db_per_octave", value=payload.tilt_db_per_octave, unit="dB/oct"),
-        RawQuantity(name="target_deviation_rms_db", value=payload.target_deviation_rms_db, unit="dB"),
-        RawQuantity(name="residual_rms_db", value=payload.residual_rms_db, unit="dB"),
+        RawQuantity(
+            name="tilt_db_per_octave",
+            value=payload.tilt_db_per_octave,
+            unit=TIMBRE_TARGET_UNITS[_TARGET_TILT_KEY],
+        ),
+        RawQuantity(
+            name="target_deviation_rms_db",
+            value=payload.target_deviation_rms_db,
+            unit=TIMBRE_TARGET_UNITS["timbre_balance.target_deviation_rms_db"],
+        ),
+        RawQuantity(
+            name="residual_rms_db",
+            value=payload.residual_rms_db,
+            unit=TIMBRE_TARGET_UNITS["timbre_balance.residual_rms_db"],
+        ),
         RawQuantity(name="feature_count", value=float(len(payload.features)), unit="1"),
     )
 

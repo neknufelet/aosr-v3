@@ -24,6 +24,12 @@ GitHub 的紀錄裡分不開。這一層只補那個細節；紅綠的權威仍�
 這裡刻意不用 print：規矩卡 style-guard 只准輸出層 print，而這一段不是這支程式自己要說的話，
 是子程序說的話——原樣轉發，不是紀錄。
 
+**這一層自己被砍時，片段也要留得下來（#935）。** 平台取消或 job 撞上 `timeout-minutes` 時，會對這一步送訊號
+（先 SIGINT、再 SIGTERM）。沒有人接的話這一層當場死掉：子程序變孤兒、片段一片都沒有，收據裡少一格，
+log 上只剩一行「The operation was canceled.」。所以這一層把那兩個訊號接下來——先收掉子程序整棵行程樹、
+等輸出轉完、把片段寫出來，再照 128 加訊號號碼離開。片段上寫的是「這一步被訊號砍掉」，不是「跑完」：
+被砍掉的那一步不准留下一片看起來綠的收據。
+
 **片段寫在版控樹裡一個被忽略的目錄。** `governance/receipts/` 在 `.gitignore` 裡（pytest 的
 junit 收據早就住那裡），不會被任何檢查列舉到，也不會被推進主線；雲端那一跑跑完把整個目錄
 上傳成 artifact，`status.yml` 的 receipt job 再把它跟 GitHub 記的結論合成一份收據推到 `status` 分支。
@@ -35,18 +41,21 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, BinaryIO
+from types import FrameType
+from typing import IO, BinaryIO, Callable
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, stop_at
+from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, _signal_all, _stat_fields, descendants, stop_at
 
 # 判決收據那一行的形狀（governance/exit_codes.py 的 report() 印的）。
 REPORT_RE = re.compile(r"^scan_root=.* files=\d+ hits=\d+$")
@@ -56,6 +65,14 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 SIGNAL_EXIT_BASE = 128
 # 邊跑邊轉時一次最多讀多少位元組（只影響轉發的顆粒，不影響內容）。
 PUMP_CHUNK = 65536
+# 平台砍掉這一步時送來的訊號：取消與逾時都是先 SIGINT、再 SIGTERM。
+TERMINATION_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+# 被砍之後等幾秒讓子程序自己收，再強制收掉整棵子行程樹（平台下一個訊號之前要寫得完片段）。
+INTERRUPT_GRACE_S = 3.0
+# 收子行程樹時讀的行程表。
+PROC_ROOT = Path("/proc")
+# 訊號處理器的形狀（signal.signal 收的型別；這裡不寫 Any，標註位置不准出現）。
+Handler = Callable[[int, FrameType | None], object]
 FRAGMENT_SCHEMA = 2
 
 
@@ -138,6 +155,71 @@ def exit_code_of(returncode: int) -> tuple[int, int | None]:
     return returncode, None
 
 
+def tree_of(pid: int) -> dict[int, str]:
+    """子程序自己與它底下整棵；pid 對啟動時脈。跟 job_deadline 的 Watch 同一份算法，這裡不另寫一份。"""
+    tree: dict[int, str] = {}
+    fields = _stat_fields(PROC_ROOT, pid)
+    if fields is not None and len(fields) > 19:
+        tree[pid] = fields[19]
+    tree.update(descendants(pid, PROC_ROOT))
+    return tree
+
+
+class Termination:
+    """這一層被平台砍掉的紀錄與處置。
+
+    訊號一來就收掉子程序整棵行程樹（先送同一個訊號，等一下還在就強制收掉），第二次訊號直接強制收。
+    取消以第一個訊號為準。直接子程序退出後，收尾仍可能在等後代關閉管線，這時也要記下取消。
+    """
+
+    def __init__(self) -> None:
+        self.signal: int | None = None
+        self.at: float | None = None
+        self.child: int | None = None
+
+    def watch(self, pid: int) -> None:
+        """子程序開好了：從現在起訊號一來就連它一起收。"""
+        self.child = pid
+
+    def release(self) -> None:
+        """直接子程序已經結束，之後的訊號不再向它送出。"""
+        self.child = None
+
+    def waited_for(self, seconds: float) -> bool:
+        return self.at is not None and time.monotonic() - self.at > seconds
+
+    def handle(self, number: int, _frame: FrameType | None) -> None:
+        if self.signal is not None:
+            if self.child is not None:
+                _signal_all(tree_of(self.child), signal.SIGKILL, PROC_ROOT)
+            return
+        self.signal = number
+        self.at = time.monotonic()
+        if self.child is None:
+            return
+        first = tree_of(self.child)
+        _signal_all(first, number, PROC_ROOT)
+        timer = threading.Timer(INTERRUPT_GRACE_S, _signal_all,
+                                args=({**first, **tree_of(self.child)}, signal.SIGKILL, PROC_ROOT))
+        timer.daemon = True
+        timer.start()
+
+    @contextmanager
+    def installed(self) -> Iterator[None]:
+        """把兩個訊號接下來，離開時還回去。不在主緒（沒有訊號可接）就照原本那樣跑。"""
+        previous: dict[int, Handler | int | None] = {}
+        for number in TERMINATION_SIGNALS:
+            try:
+                previous[number] = signal.signal(number, self.handle)
+            except ValueError:
+                continue
+        try:
+            yield
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
 def pump(source: IO[bytes], sink: BinaryIO, kept: list[bytes], broken: list[OSError]) -> None:
     """讀到一段就原樣寫到 ``sink``、馬上沖出去，同時留一份；讀到檔尾（子程序關掉那一條）才回。
 
@@ -155,16 +237,45 @@ def pump(source: IO[bytes], sink: BinaryIO, kept: list[bytes], broken: list[OSEr
             broken.append(exc)
 
 
-def drain(thread: threading.Thread, watch: Watch | None) -> None:
-    """等轉發輸出的緒讀完。收手之後還有行程佔著管線（強制收掉也收不到的）就最多再等一下，不讓這一步卡到 job 上限。"""
+def drain(thread: threading.Thread, watch: Watch | None, interruption: Termination | None = None) -> None:
+    """等轉發輸出的緒讀完。收手之後還有行程佔著管線（強制收掉也收不到的）就最多再等一下，不讓這一步卡到 job 上限。
+    被訊號砍掉時也一樣：片段要留得下來，不等一條沒有人讀的管線。"""
     while thread.is_alive():
         thread.join(1.0)
         if watch is not None and watch.stopped_for(DRAIN_AFTER_STOP_S + watch.grace):
             return
+        if interruption is not None and interruption.waited_for(INTERRUPT_GRACE_S + DRAIN_AFTER_STOP_S):
+            return
+
+
+def build_fragment(name: str, child: Sequence[str], output: str | None, started: str, seconds: float,
+                   returncode: int, stdout: bytes, stderr: bytes, tail_lines: int,
+                   interruption: Termination | None) -> Fragment:
+    """把量到的東西組成一片。被訊號砍掉的那一步，離開碼與訊號欄記的是砍掉這一層的那個訊號，
+    不是子程序自己結束的那個數——那一步沒跑完，不准留下一片看起來綠的收據。"""
+    exit_code, signal_number = exit_code_of(returncode)
+    if interruption is not None and interruption.signal is not None:
+        exit_code, signal_number = SIGNAL_EXIT_BASE + interruption.signal, interruption.signal
+    return Fragment(
+        schema=FRAGMENT_SCHEMA,
+        name=name,
+        run_id=os.environ.get("GITHUB_RUN_ID"),
+        run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"),
+        job=os.environ.get("GITHUB_JOB"),
+        output=output_evidence(output),
+        argv=tuple(child),
+        started=started,
+        seconds=seconds,
+        exit_code=exit_code,
+        signal=signal_number,
+        report=find_report(clean_lines(stdout)),
+        stdout_tail=clean_tail(stdout, tail_lines),
+        stderr_tail=clean_tail(stderr, tail_lines),
+    )
 
 
 def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | None = None,
-              environ: Mapping[str, str] | None = None) -> Fragment:
+              environ: Mapping[str, str] | None = None, interruption: Termination | None = None) -> Fragment:
     """跑子程序、把輸出原樣轉出去、量出片段。子程序叫不動就 ToolBroken。"""
     environ = os.environ if environ is None else environ
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -191,10 +302,14 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
         note(f"這一步的收手時刻：{'沒有' if deadline is None else time.strftime('%H:%M:%S', time.gmtime(deadline)) + ' UTC'}（{why}）")
         watch = Watch(proc.pid, deadline, note)
         watch.start()
+    if interruption is not None:
+        interruption.watch(proc.pid)
     try:
         returncode = proc.wait()
+        if interruption is not None:
+            interruption.release()
         for thread in pumps:
-            drain(thread, watch)
+            drain(thread, watch, interruption)
     except BaseException:
         # 這一層自己被中斷（例如 Ctrl-C）：子程序跟著收掉，不留一支沒人等的行程。
         proc.kill()
@@ -204,31 +319,18 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
             watch.finish()
         proc.stdout.close()
         proc.stderr.close()
-    if watch is not None and watch.stopped:
-        raise ToolBroken(f"快到 job 上限，這一步被先收掉了（子程序離開碼 {returncode}），沒跑完，片段不算數")
-    if broken["stdout"] or broken["stderr"]:
-        errors = "；".join(f"{stream}：{errs[0]}" for stream, errs in broken.items() if errs)
-        raise ToolBroken(f"子程序的輸出沒有完整轉到 log（{errors}），子程序離開碼 {returncode}，這一步的片段不算數")
+    cancelled = interruption is not None and interruption.signal is not None
+    # 被砍掉的那一步不走下面兩道「不算數」：片段上已經寫明是被訊號砍掉的，這一格的用處正是留證據。
+    if not cancelled:
+        if watch is not None and watch.stopped:
+            raise ToolBroken(f"快到 job 上限，這一步被先收掉了（子程序離開碼 {returncode}），沒跑完，片段不算數")
+        if broken["stdout"] or broken["stderr"]:
+            errors = "；".join(f"{stream}：{errs[0]}" for stream, errs in broken.items() if errs)
+            raise ToolBroken(f"子程序的輸出沒有完整轉到 log（{errors}），子程序離開碼 {returncode}，這一步的片段不算數")
     seconds = round(time.monotonic() - clock, 3)
-    stdout, stderr = b"".join(kept["stdout"]), b"".join(kept["stderr"])
-    exit_code, signal = exit_code_of(returncode)
-    stdout_tail = clean_tail(stdout, tail_lines)
-    return Fragment(
-        schema=FRAGMENT_SCHEMA,
-        name=name,
-        run_id=os.environ.get("GITHUB_RUN_ID"),
-        run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"),
-        job=os.environ.get("GITHUB_JOB"),
-        output=output_evidence(output),
-        argv=tuple(child),
-        started=started,
-        seconds=seconds,
-        exit_code=exit_code,
-        signal=signal,
-        report=find_report(clean_lines(stdout)),
-        stdout_tail=stdout_tail,
-        stderr_tail=clean_tail(stderr, tail_lines),
-    )
+    # 轉發的緒可能還在收尾：先複製一份再接起來，不跟它搶同一個 list。
+    stdout, stderr = b"".join(tuple(kept["stdout"])), b"".join(tuple(kept["stderr"]))
+    return build_fragment(name, child, output, started, seconds, returncode, stdout, stderr, tail_lines, interruption)
 
 
 def output_evidence(path: str | None) -> dict[str, object] | None:
@@ -260,13 +362,19 @@ def write_fragment(out_dir: Path, fragment: Fragment) -> Path:
 def main(argv: Sequence[str] | None = None) -> int:
     """入口。回子程序的離開碼；只有「記不下來」這一種情況回 2。"""
     args = parse_args(argv)
+    guard = Termination()
     try:
-        fragment = run_child(args.child, args.name, args.tail_lines, args.output)
-        target = write_fragment(Path(args.out_dir), fragment)
+        # 訊號接著一直守到片段寫完：被砍的這一步，片段寫出來才算留得下來（#935）。
+        with guard.installed():
+            fragment = run_child(args.child, args.name, args.tail_lines, args.output, interruption=guard)
+            target = write_fragment(Path(args.out_dir), fragment)
     except ToolBroken as exc:
         note(f"這一步的收據記不下來，離開碼 2（工具自壞）：{exc}")
         return TOOL_BROKEN
-    note(f"片段 {target.name}：離開碼 {fragment.exit_code}，{fragment.seconds} 秒")
+    if guard.signal is not None and fragment.signal == guard.signal:
+        note(f"這一步被訊號 {fragment.signal} 砍掉：片段 {target.name} 照實記成離開碼 {fragment.exit_code}")
+    else:
+        note(f"片段 {target.name}：離開碼 {fragment.exit_code}，{fragment.seconds} 秒")
     return fragment.exit_code
 
 
