@@ -15,16 +15,15 @@ const GROUPS = [
   {title: "前面兩個角", note: "左右一起改", rows: ROWS.slice(0, 3), start: 1},
   {title: "後面兩個角", note: "", rows: ROWS.slice(3, 6), start: 4},
 ];
-const LEGEND_SEGS = [
-  ["side_front", 1, [30, 34, 60, 34], [45, 22]],
-  ["front_end", 2, [60, 34, 100, 34], [80, 22]],
-  ["front_side", 3, [78, 50, 78, 100], [88, 108]],
-  ["side_back", 4, [30, 346, 45, 346], [22, 346]],
-  ["back_end", 5, [45, 346, 85, 346], [65, 358]],
-  ["back_side", 6, [74, 285, 74, 330], [84, 278]],
-];
 const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
+const CORNER_NEIGHBORS = {
+  front_left: ["front_right", "back_left"],
+  front_right: ["front_left", "back_right"],
+  back_left: ["back_right", "front_left"],
+  back_right: ["back_left", "front_right"],
+};
+const MIN_WALL_M = 0.5, PLAN_TOL = 1e-9;
 const ENGINE = {side_front: "side_front_inset_m", side_back: "side_back_inset_m", front_end: "front_corner_end_m",
   front_side: "front_corner_side_m", back_end: "back_corner_end_m", back_side: "back_corner_side_m"};
 const memory = new Map(), shapeMemory = new Map();
@@ -308,21 +307,109 @@ function committed(event) {
   showState(null, null);
   applyKey(key);
 }
-// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
-function focusSegments(key, end, room, fw) {
+const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+function toward(a, b, dist, clamp = true) {
+  const len = distance(a, b);
+  if (len <= PLAN_TOL || dist <= 0) return a;
+  const t = clamp ? Math.min(1, dist / len) : dist / len;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+function planFrame(room, fw) {
   const xAxis = fw[0] === "x", depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
   const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
     y0: [room.Lx - py, px], yL: [py, room.Ly - px]}[fw]);
-  const toward = (a, b, dist) => {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len < 1e-9 || dist <= 0) return a;
-    const t = Math.min(1, dist / len);
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  };
+  const quad = (sf, sb) => ({
+    front_left: [0, sf],
+    front_right: [0, width - sf],
+    back_left: [depth, sb],
+    back_right: [depth, width - sb],
+  });
+  return {depth, width, toRoom, quad};
+}
+function cornerCutSegment(quad, corner, cut) {
+  const {along_end_m: end, along_side_m: side} = cut;
+  if (end <= PLAN_TOL || side <= PLAN_TOL) return null;
+  const [endName, sideName] = CORNER_NEIGHBORS[corner];
+  const here = quad[corner];
+  const onEnd = toward(here, quad[endName], end, false);
+  const onSide = toward(here, quad[sideName], side, false);
+  return distance(onEnd, onSide) < MIN_WALL_M - PLAN_TOL ? null : [onEnd, onSide];
+}
+function planCuts(frame, plan) {
+  const quad = frame.quad(get(plan, "side_front"), get(plan, "side_back"));
+  const {front_left: fl, front_right: fr, back_left: bl, back_right: br} = quad;
+  // 照 PlanWalls：先用原腿長量出有效斜邊，再用兩端有效的切角扣掉直牆長。
+  const segments = Object.fromEntries(CORNERS.map(corner => [corner, cornerCutSegment(quad, corner, plan[corner])]));
+  const used = (corner, leg) => segments[corner] ? plan[corner][leg] : 0;
+  const end = (corner) => used(corner, "along_end_m"), side = (corner) => used(corner, "along_side_m");
+  const remaining = [
+    fr[1] - fl[1] - end("front_right") - end("front_left"),
+    br[1] - bl[1] - end("back_left") - end("back_right"),
+    distance(fl, bl) - side("front_left") - side("back_left"),
+    distance(fr, br) - side("back_right") - side("front_right"),
+  ];
+  return remaining.some(len => len < MIN_WALL_M - PLAN_TOL) ? null : {quad, segments};
+}
+function planCutSegments(frame, plan) {
+  const cuts = plan && planCuts(frame, plan);
+  if (!cuts) return {};
+  const {segments} = cuts;
+  return Object.fromEntries(CORNERS.map(corner => [corner, segments[corner]?.map(frame.toRoom)]));
+}
+function planOutline(cuts) {
+  if (!cuts) return [];
+  const {quad, segments} = cuts;
+  // 沿房間走一圈，後左、前右兩角先接側牆，再接端牆。
+  return [
+    ...(segments.front_left ?? [quad.front_left]),
+    ...(segments.back_left?.toReversed() ?? [quad.back_left]),
+    ...(segments.back_right ?? [quad.back_right]),
+    ...(segments.front_right?.toReversed() ?? [quad.front_right]),
+  ];
+}
+const samePoint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+const sameSegment = (a, b) => Boolean(a && b) && (
+  (samePoint(a[0], b[0]) && samePoint(a[1], b[1])) ||
+  (samePoint(a[0], b[1]) && samePoint(a[1], b[0]))
+);
+function cornerRangePreview(room, fw, drawnPlan) {
+  if (asymmetric()) return null;
+  const lowPlan = emptyPlan(fw), highPlan = emptyPlan(fw);
+  let hasRange = false;
+  for (const [key] of ROWS) {
+    const span = typed(key, focusedKey, focusedEnd);
+    if (span.bad) return null;
+    // 固定列先等離格確定，再把打字中的值當成搜尋範圍。
+    const low = fixedRow[key] ? current(key) : span.low;
+    const high = fixedRow[key] ? low : span.high;
+    put(lowPlan, key, low);
+    put(highPlan, key, high);
+    hasRange ||= high > low;
+  }
+  if (!hasRange) return null;
+  const frame = planFrame(room, fw);
+  const solid = planCuts(frame, drawnPlan ?? emptyPlan(fw));
+  const max = planCuts(frame, highPlan), min = planCutSegments(frame, lowPlan);
+  const maxOutline = planOutline(max), solidOutline = planOutline(solid);
+  const overlaps = maxOutline.length === solidOutline.length
+    && maxOutline.every((point, i) => samePoint(point, solidOutline[i]));
+  const minimum = [];
+  for (const corner of CORNERS) {
+    const minSeg = min[corner];
+    if (minSeg && !sameSegment(minSeg, max?.segments[corner]?.map(frame.toRoom))
+        && !sameSegment(minSeg, solid?.segments[corner]?.map(frame.toRoom))) {
+      minimum.push({corner, seg: minSeg});
+    }
+  }
+  return {outline: overlaps ? [] : maxOutline.map(frame.toRoom), minimum};
+}
+// 游標進到某一格時，在平面圖用強調色標出它控制的左右對稱兩段（固定列一條、範圍列淡色必切段＋橘色範圍段＋兩端數字）。
+function focusSegments(key, end, room, fw) {
+  const {depth, width, toRoom, quad} = planFrame(room, fw);
   const drawnPlan = previewActive ? previewSpec : scheme?.scene?.plan;
   const sf = drawnPlan ? get(drawnPlan, "side_front") : 0;
   const sb = drawnPlan ? get(drawnPlan, "side_back") : 0;
-  const fl = [0, sf], fr = [0, width - sf], bl = [depth, sb], br = [depth, width - sb];
+  const {front_left: fl, front_right: fr, back_left: bl, back_right: br} = quad(sf, sb);
   const frontSpan = Math.max(0.2, (fr[1] - fl[1]) * 0.35), backSpan = Math.max(0.2, (br[1] - bl[1]) * 0.35);
   const leftSpan = Math.max(0.2, Math.hypot(bl[0] - fl[0], bl[1] - fl[1]) * 0.25);
   const rightSpan = Math.max(0.2, Math.hypot(br[0] - fr[0], br[1] - fr[1]) * 0.25);
@@ -416,18 +503,52 @@ function syncLegendFocus() {
     row.classList.toggle("is-active", row.dataset.key === active);
   }
 }
+const frontWall = (scene) => scene?.plan?.front_wall
+  ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
 function drawFocus() {
+  const scene = selected ? scheme?.scene : null;
+  const room = scene?.room_m;
+  const fw = frontWall(scene);
+  drawLegendFromInputs(fw);
   syncLegendFocus();
   const svg = byId("plan-xy");
   svg?.querySelector(".plan-shape-focus")?.remove();
-  if (!svg || !selected || !focusedKey || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
-  const map = JSON.parse(svg.dataset.map || "null"), room = scheme?.scene?.room_m;
-  const fw = scheme?.scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
+  svg?.querySelector(".plan-shape-range")?.remove();
+  if (!svg || !selected || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
+  const map = JSON.parse(svg.dataset.map || "null");
   if (!map || !room || !fw) return;
-  const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
   // 房間座標換成畫面座標走平面圖共用的那一套（#1699 前牆朝上：x、y 兩軸會互換，不能各算各的）。
   const scr = (point) => window.planMap.toScreen(svg, point);
+  const drawnPlan = previewActive ? previewSpec : scheme?.scene?.plan;
+  const range = cornerRangePreview(room, fw, drawnPlan);
+  if (range && (range.outline.length || range.minimum.length)) {
+    const rangeGroup = document.createElementNS(ns, "g");
+    rangeGroup.setAttribute("class", "plan-shape-range");
+    rangeGroup.setAttribute("pointer-events", "none");
+    if (range.outline.length) {
+      const outline = document.createElementNS(ns, "polygon");
+      outline.setAttribute("class", "range-max");
+      outline.setAttribute("fill", "none");
+      outline.setAttribute("points", range.outline.map(point => scr(point).join(",")).join(" "));
+      outline.setAttribute("stroke-width", String(1.5 * unit));
+      rangeGroup.append(outline);
+    }
+    for (const {corner, seg} of range.minimum) {
+      const line = document.createElementNS(ns, "line");
+      const [p1, p2] = [scr(seg[0]), scr(seg[1])];
+      line.setAttribute("x1", p1[0]); line.setAttribute("y1", p1[1]);
+      line.setAttribute("x2", p2[0]); line.setAttribute("y2", p2[1]);
+      line.setAttribute("stroke-width", String(1.5 * unit));
+      line.setAttribute("class", "range-min");
+      line.dataset.corner = corner;
+      line.dataset.bound = "min";
+      rangeGroup.append(line);
+    }
+    svg.append(rangeGroup);
+  }
+  if (!focusedKey) return;
+  const spec = focusSegments(focusedKey, focusedEnd, room, fw);
   const group = document.createElementNS(ns, "g");
   group.setAttribute("class", "plan-shape-focus");
   group.setAttribute("data-key", focusedKey);
@@ -489,58 +610,129 @@ function drawFocus() {
   svg.append(group);
   if (labelPairs.length) placeFocusLabels(svg, labelPairs, unit);
 }
+function legendElement(tag, attrs = {}, text = null) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+  if (text !== null) node.textContent = text;
+  return node;
+}
 function buildLegend() {
-  const ns = "http://www.w3.org/2000/svg";
-  const el = (tag, attrs = {}, text = null) => {
-    const node = document.createElementNS(ns, tag);
-    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
-    if (text !== null) node.textContent = text;
-    return node;
-  };
-  const svg = el("svg", {
+  const svg = legendElement("svg", {
     class: "plan-shape-legend", width: 270, height: 380, viewBox: "0 0 270 380", "aria-hidden": "true",
   });
-  const defs = el("defs");
-  const marker = el("marker", {
+  const defs = legendElement("defs");
+  const marker = legendElement("marker", {
     id: "plan-shape-arrow", viewBox: "0 0 6 6", refX: 3, refY: 3,
-    markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse",
+    markerWidth: 7, markerHeight: 7, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse",
   });
-  marker.append(el("path", {d: "M0,0 L6,3 L0,6 z", fill: "context-stroke"}));
+  marker.append(legendElement("path", {d: "M0,0 L6,3 L0,6 z", fill: "context-stroke"}));
   defs.append(marker);
-  svg.append(defs);
-  svg.append(
-    el("rect", {class: "plan-legend-box", x: 30, y: 50, width: 200, height: 280, fill: "none", "stroke-dasharray": "5 4"}),
-    el("text", {class: "plan-legend-label", x: 170, y: 40, "font-size": 15, "text-anchor": "middle"}, "前牆"),
-    el("text", {class: "plan-legend-label", x: 130, y: 366, "font-size": 15, "text-anchor": "middle"}, "後牆"),
-    el("polygon", {
-      class: "plan-legend-room",
-      points: "100,50 160,50 202.7,100 212.6,285 175,330 85,330 47.4,285 57.3,100",
-    }),
-    el("line", {class: "plan-legend-ext", x1: 57.3, y1: 100, x2: 60, y2: 50, "stroke-dasharray": "3 3"}),
-    el("line", {class: "plan-legend-ext", x1: 47.4, y1: 285, x2: 45, y2: 330, "stroke-dasharray": "3 3"}),
-    el("text", {
-      class: "plan-legend-label", x: 18, y: 200, "font-size": 14,
-      transform: "rotate(-90 18 200)", "text-anchor": "middle",
-    }, "側牆"),
-    el("text", {class: "plan-legend-slanted", x: 96, y: 82, "font-size": 14}, "斜牆"),
-    el("text", {class: "plan-legend-slanted", x: 88, y: 302, "font-size": 14}, "斜牆"),
-  );
-  for (const [x, y1, y2] of [[30, 28, 50], [60, 28, 50], [100, 28, 50], [30, 330, 352], [45, 330, 352], [85, 330, 352]]) {
-    svg.append(el("line", {class: "plan-legend-tick", x1: x, y1, x2: x, y2}));
-  }
-  for (const [key, num, [x1, y1, x2, y2], [cx, cy]] of LEGEND_SEGS) {
-    const seg = el("g", {class: "plan-legend-seg", "data-key": key});
-    seg.append(
-      el("line", {
-        class: "plan-legend-dim", x1, y1, x2, y2,
-        "marker-start": "url(#plan-shape-arrow)", "marker-end": "url(#plan-shape-arrow)",
-      }),
-      el("circle", {class: "plan-legend-dot", cx, cy, r: 8}),
-      el("text", {class: "plan-legend-num", x: cx, y: cy + 4, "font-size": 11, "text-anchor": "middle"}, String(num)),
-    );
-    svg.append(seg);
-  }
+  svg.append(defs, legendElement("g", {class: "plan-legend-drawing"}));
   return svg;
+}
+function legendLine(cls, [x1, y1], [x2, y2], attrs = {}) {
+  return legendElement("line", {class: cls, x1, y1, x2, y2, ...attrs});
+}
+function legendDimension(key, num, from, to, rail, labelOffset, {vertical = false, labelY = null} = {}) {
+  const axis = vertical ? 1 : 0;
+  const project = (point) => vertical ? [rail, point[axis]] : [point[axis], rail];
+  const first = project(from), last = project(to);
+  const middle = (from[axis] + to[axis]) / 2;
+  const [cx, cy] = vertical ? [rail + labelOffset, labelY ?? middle] : [middle, rail + labelOffset];
+  // 零長度仍標出欄位的位置，短箭頭只作定位用。
+  const zero = samePoint(from, to);
+  const start = zero ? project(vertical ? [0, middle - 5] : [middle - 5, 0]) : first;
+  const end = zero ? project(vertical ? [0, middle + 5] : [middle + 5, 0]) : last;
+  const group = legendElement("g", {class: "plan-legend-seg", "data-key": key});
+  const guides = [legendLine("plan-legend-tick", from, first)];
+  if (!zero) guides.push(legendLine("plan-legend-tick", to, last));
+  group.append(
+    legendLine("plan-legend-dim", start, end, {
+      "marker-start": "url(#plan-shape-arrow)", "marker-end": "url(#plan-shape-arrow)",
+    }),
+    legendElement("circle", {class: "plan-legend-dot", cx, cy, r: 8}),
+    legendElement("text", {class: "plan-legend-num", x: cx, y: cy + 4, "font-size": 11, "text-anchor": "middle"}, String(num)),
+  );
+  return {guides, group};
+}
+function legendMaximum(frame, fw) {
+  const plan = emptyPlan(fw);
+  for (const [key] of ROWS) {
+    if (typed(key, focusedKey, focusedEnd).bad) return null;
+    const value = number(input(key, "max"));
+    if (value === null) return null;
+    put(plan, key, value);
+  }
+  return planCuts(frame, plan);
+}
+function roomMaximum(key) {
+  const low = number(byId(`room-min-${key}`)), high = number(byId(`room-max-${key}`));
+  return low > 0 && high >= low ? high : null;
+}
+function drawLegendFromInputs(fw) {
+  if (!selected || !fw || document.body.hasAttribute("data-custom-room")) return;
+  const Lx = roomMaximum("Lx"), Ly = roomMaximum("Ly");
+  // 長寬任一邊還沒輸入完，先保留上一次完整的示意圖。
+  if (Lx === null || Ly === null) return;
+  drawLegend(planFrame({Lx, Ly}, fw), fw);
+}
+function roomDimensionsChanged(event) {
+  if (!/^room-(min|max)-L[xy]$/.test(event.target?.id ?? "")) return;
+  drawLegendFromInputs(frontWall(scheme?.scene));
+  syncLegendFocus();
+}
+function drawLegend(frame, fw) {
+  const drawing = byId("plan-shape")?.querySelector(".plan-legend-drawing");
+  if (!drawing || frame.width <= 0 || frame.depth <= 0) return;
+  const scale = Math.min(190 / frame.width, 250 / frame.depth);
+  if (!Number.isFinite(scale)) return;
+  const width = frame.width * scale, height = frame.depth * scale;
+  const center = 190, left = 135 - width / 2, top = center - height / 2, bottom = top + height;
+  const toSvg = ([depth, width]) => [left + width * scale, top + depth * scale];
+  const valid = asymmetric() ? null : legendMaximum(frame, fw);
+  const rectangle = frame.quad(0, 0);
+  const quad = valid?.quad ?? rectangle;
+  const cornerPoint = (corner) => toSvg(quad[corner]);
+  const cut = (corner) => valid?.segments[corner]?.map(toSvg);
+  const label = (text, x, y, attrs = {}) => legendElement("text", {
+    class: "plan-legend-label", x, y, "font-size": 14, "text-anchor": "middle", ...attrs,
+  }, text);
+  const wallLabelX = Math.max(160, left + width - 14);
+  drawing.replaceChildren(
+    legendElement("rect", {class: "plan-legend-box", x: left, y: top, width, height, fill: "none"}),
+    label("前牆", wallLabelX, top - 10), label("後牆", wallLabelX, bottom + 19),
+    label("側牆", 255, center, {transform: `rotate(-90 255 ${center})`}),
+  );
+  for (const side of ["left", "right"]) {
+    const front = `front_${side}`, back = `back_${side}`;
+    if (!samePoint(quad[front], rectangle[front]) || !samePoint(quad[back], rectangle[back])) {
+      drawing.append(legendLine("plan-legend-range", cut(front)?.[1] ?? cornerPoint(front), cut(back)?.[1] ?? cornerPoint(back)));
+    }
+  }
+  for (const corner of CORNERS) {
+    const segment = cut(corner);
+    if (segment) drawing.append(legendLine("plan-legend-range", ...segment, {"data-corner": corner}));
+  }
+  const dimensions = [];
+  for (const [end, index, direction] of [["front", 1, -1], ["back", 4, 1]]) {
+    const corner = `${end}_left`, start = toSvg(rectangle[corner]), joint = cornerPoint(corner);
+    const segment = cut(corner);
+    const [onEnd, onSide] = segment ?? [joint, joint];
+    const y = start[1];
+    // 橫長房的前後箭頭可以很近，標號分放在中心上下，箭頭仍對準實際端點。
+    const separate = (labelY) => direction < 0 ? Math.min(labelY, center - 12) : Math.max(labelY, center + 12);
+    if (segment) {
+      drawing.append(label("斜牆", (onEnd[0] + onSide[0]) / 2 + 20, separate((onEnd[1] + onSide[1]) / 2 + 4),
+        {class: "plan-legend-slanted"}));
+    }
+    dimensions.push(
+      legendDimension(`side_${end}`, index, start, joint, y + direction * 14, direction * 11),
+      legendDimension(`${end}_end`, index + 1, joint, onEnd, y + direction * 34, direction * 11),
+      legendDimension(`${end}_side`, index + 2, joint, onSide, Math.min(joint[0], onSide[0]) - 14, -11,
+        {vertical: true, labelY: separate((joint[1] + onSide[1]) / 2)}),
+    );
+  }
+  drawing.append(...dimensions.flatMap(dim => dim.guides), ...dimensions.map(dim => dim.group));
 }
 function build() {
   const box = document.createElement("div");
@@ -701,6 +893,7 @@ function setPlanShape(on, preview = true, priorCorners = null) {
     zoneDesign.picked_corners = [];
   }
   if (on) showPlan(); else showState();
+  if (on) drawFocus();
   window.renderInitialMaterials?.();
   if (!preview) return;
   if (changedShape) redraw();
@@ -799,6 +992,8 @@ document.addEventListener("click", (event) => {
   event.stopImmediatePropagation();
 }, true);
 build();
+byId("room-range")?.addEventListener("input", roomDimensionsChanged);
+byId("room-range")?.addEventListener("change", roomDimensionsChanged);
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
