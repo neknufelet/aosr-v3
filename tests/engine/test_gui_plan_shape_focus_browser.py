@@ -282,8 +282,12 @@ def _range_dashed_snapshot(page: Page) -> dict[str, object]:
 def _assert_maximum_outline(page: Page, points_m: list[list[float]]) -> None:
     outline = page.locator("#plan-xy .plan-shape-range polygon.range-max")
     expect(outline).to_have_count(1)
-    points = cast(list[list[float]], outline.evaluate("""polygon => Array.from(polygon.points, point =>
-        window.planMap.toRoom(polygon.ownerSVGElement, [point.x, point.y]))"""))
+    points = cast(list[list[float]], page.wait_for_function("""() => {
+      const svg = document.querySelector('#plan-xy');
+      const polygon = svg?.querySelector('.plan-shape-range polygon.range-max');
+      return polygon && Array.from(polygon.points, point =>
+        window.planMap.toRoom(svg, [point.x, point.y]));
+    }""").json_value())
     assert len(points) == len(points_m)
     for point, expected in zip(points, points_m, strict=True):
         assert point == pytest.approx(expected, abs=1e-3)
@@ -600,6 +604,26 @@ def test_corner_range_draws_dashed_diagonal_tail_and_head_on_plan_xy(tmp_path: P
         page.locator("#plan-front-side-max").blur()
         expect(page.locator("#plan-xy g.plan-shape-range polygon.range-max")).to_have_count(0)
         expect(page.locator("#plan-xy g.plan-shape-range line.range-min")).to_have_count(2)
+        _assert_quiet(watched)
+
+
+def test_maximum_outline_read_survives_range_redraw(tmp_path: Path, browser: Browser) -> None:
+    """讀取多邊形座標時圖形被重畫，仍以固定的平面圖座標系核對。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_corner_page(page)
+        _open_range(page, "front-end", "0", "1.0")
+        _open_range(page, "front-side", "0", "1.2")
+        page.evaluate("""() => {
+          const toRoom = window.planMap.toRoom;
+          window.planMap.toRoom = (svg, point) => {
+            window.planMap.toRoom = toRoom;
+            document.querySelector('#plan-xy .plan-shape-range')?.remove();
+            return toRoom(svg, point);
+          };
+        }""")
+        _assert_maximum_outline(page, [[0, 1], [1.2, 0], [7, 0], [7, 6], [1.2, 6], [0, 5]])
         _assert_quiet(watched)
 
 
