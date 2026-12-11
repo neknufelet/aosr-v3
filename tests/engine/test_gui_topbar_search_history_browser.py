@@ -1,12 +1,18 @@
-"""頂列共用搜尋清單，用假的搜尋和方案驗證四頁與操作。"""
+"""頂列共用搜尋清單，驗證四頁、操作與伺服器讀出的舊搜尋狀態。"""
+import json
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
 
+from aosr.search.run import SearchStatus
+from aosr.search.settings import SearchSettings
+from aosr.search.store import SETTINGS_FILE
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve, _shot
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_nav_running_browser import JOB, NAME, _answer, _data, _job, _listing
+from tests.engine.test_gui_search_jobs import NAME as SEARCH_SCHEME, _body, _folder, _jobs
 
 
 def _check_every_step(page: Page, base: str) -> None:
@@ -91,4 +97,91 @@ def test_search_history_on_every_step(browser: Browser, tmp_path: Path) -> None:
         replies["/api/search-jobs"] = _listing(done, stopped, failed)
         page.clock.run_for(5100)
         expect(button).not_to_contain_text("筆在跑")
+        assert watched.page_errors == []
+
+
+def test_search_history_explains_interrupted_legacy_search(browser: Browser, tmp_path: Path) -> None:
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    job_id = cast(str, jobs.start(SEARCH_SCHEME, _body())["job_id"])
+    folder = _folder(jobs, job_id, SearchStatus(state="interrupted"))
+    launcher.active.clear()
+
+    path = folder / SETTINGS_FILE
+    snapshot = json.loads(path.read_bytes())
+    legacy = SearchSettings.model_validate(
+        snapshot["settings"] | {"stage": "stage_one_fem_only", "refine": {"convergence_run": 3, "budget": 12}},
+        context={"read_only_snapshot": True},
+    )
+    path.write_text(json.dumps({"settings": legacy.model_dump(mode="json"), "fingerprint": legacy.fingerprint}),
+                    encoding="utf-8")
+
+    with _serve(tmp_path, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        with page.expect_response(f"{base}/api/search-jobs") as response:
+            page.goto(f"{base}/?scheme={SEARCH_SCHEME}")
+        assert response.value.ok
+        (job,) = response.value.json()["jobs"]
+        assert job["job_id"] == job_id
+        assert job["state"] == "interrupted"
+        assert job["actions"]["resume"] is False
+        page.get_by_role("button", name="搜過的搜尋").click()
+        row = page.locator(f'#search-history-panel .history-row[data-job="{job_id}"]')
+        expect(row.get_by_text("這筆是舊版程式存的，現在的版本接不下去。")).to_be_visible()
+        expect(row.get_by_role("button", name="接著跑")).to_have_count(0)
+        assert job["resume_snapshot_problem"] == "old"
+        assert watched.page_errors == []
+
+
+def test_search_history_explains_failed_legacy_and_unreadable_interrupted_search(
+    browser: Browser, tmp_path: Path,
+) -> None:
+    from aosr.gui.gradient_exec import StepExit, write_exit
+
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+
+    failed_job_id = cast(str, jobs.start(SEARCH_SCHEME, _body())["job_id"])
+    failed_folder = _folder(jobs, failed_job_id, SearchStatus(state="interrupted"))
+    launcher.active.clear()
+    steps_dir = jobs.root / failed_job_id / "steps"
+    write_exit(steps_dir / "0.start.exit.json", StepExit(exit_code=0, finished_at=1.0))
+    write_exit(steps_dir / "0.auto.exit.json", StepExit(exit_code=1, finished_at=2.0))
+    write_exit(steps_dir / "0.exit.json", StepExit(exit_code=1, finished_at=2.0))
+    failed_settings_path = failed_folder / SETTINGS_FILE
+    failed_snapshot = json.loads(failed_settings_path.read_bytes())
+    legacy = SearchSettings.model_validate(
+        failed_snapshot["settings"] | {"stage": "stage_one_fem_only", "refine": {"convergence_run": 3, "budget": 12}},
+        context={"read_only_snapshot": True},
+    )
+    failed_settings_path.write_text(
+        json.dumps({"settings": legacy.model_dump(mode="json"), "fingerprint": legacy.fingerprint}),
+        encoding="utf-8",
+    )
+
+    unreadable_job_id = cast(str, jobs.start(SEARCH_SCHEME, _body())["job_id"])
+    unreadable_folder = _folder(jobs, unreadable_job_id, SearchStatus(state="interrupted"))
+    launcher.active.clear()
+    (unreadable_folder / SETTINGS_FILE).write_text("{broken", encoding="utf-8")
+
+    with _serve(tmp_path, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        with page.expect_response(f"{base}/api/search-jobs") as response:
+            page.goto(f"{base}/?scheme={SEARCH_SCHEME}")
+        assert response.value.ok
+        by_id = {item["job_id"]: item for item in response.value.json()["jobs"]}
+        assert by_id[failed_job_id]["state"] == "failed"
+        assert by_id[failed_job_id]["actions"]["resume"] is False
+        assert by_id[failed_job_id]["resume_snapshot_problem"] == "old"
+        assert by_id[unreadable_job_id]["state"] == "interrupted"
+        assert by_id[unreadable_job_id]["actions"]["resume"] is False
+        assert by_id[unreadable_job_id]["resume_snapshot_problem"] == "unreadable"
+
+        page.get_by_role("button", name="搜過的搜尋").click()
+        failed_row = page.locator(f'#search-history-panel .history-row[data-job="{failed_job_id}"]')
+        expect(failed_row.get_by_text("這筆是舊版程式存的，現在的版本接不下去。")).to_be_visible()
+        expect(failed_row.get_by_role("button", name="接著跑")).to_have_count(0)
+        unreadable_row = page.locator(f'#search-history-panel .history-row[data-job="{unreadable_job_id}"]')
+        expect(unreadable_row.get_by_text("讀不到這次搜尋先前的資料，現在接不下去。")).to_be_visible()
+        expect(unreadable_row.get_by_role("button", name="接著跑")).to_have_count(0)
         assert watched.page_errors == []

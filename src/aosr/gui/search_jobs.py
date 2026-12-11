@@ -453,7 +453,7 @@ class SearchJobs:
         best = None if status is None else status.refine.best
         actions = self._actions(job, state, folder, status)
         resume_snapshot_problem = None
-        if actions["resume"] and folder is not None:
+        if folder is not None and state in ("interrupted", "failed"):
             try:
                 settings = SearchStore.open(folder).settings
             except (OSError, ValueError):
