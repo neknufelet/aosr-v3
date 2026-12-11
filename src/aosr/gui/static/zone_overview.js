@@ -2947,6 +2947,17 @@ function unsavedLine() {
   line.id = "zone-page-unsaved"; line.setAttribute("role", "status");
   return line;
 }
+// 算過（或正在算）的那一份，伺服器把它鎖住當比較基準：頁面已經沒有「儲存」「另存新名字」兩顆鈕（11-30 起自動存檔），
+// 這一頁改的會自動存成下一個名字。這裡只講原因與去處，不叫人按任何存檔鈕，免得再出現「按了被 409 拒收、以為存好了」（#1264）。
+function lockedSaveNote() {
+  const running = formRunning();
+  if (!running && !finishedNames.has(openedId)) return null;
+  const line = el("p", "zv-locked", running
+    ? "這一份正在算，伺服器把它鎖住當比較基準：這一頁改的會自動另存新名字，正在算的那一份不動。"
+    : "這一份算過了，伺服器把它鎖住當比較基準：這一頁改的會自動另存新名字，算好的那一份不動。");
+  line.id = "zone-page-locked-hint"; line.setAttribute("role", "status");
+  return line;
+}
 function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
@@ -3082,7 +3093,8 @@ function overviewParts() {
     side.append(el("div", "zv-side-label", "每一面"), faceList(faces, roles));
   }
   body.append(mapWrap, side);
-  return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
+  const locked = lockedSaveNote();
+  return [head, ...(locked ? [locked] : []), body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
 // 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
 function faceList(faces, roles) {
@@ -3179,7 +3191,8 @@ function faceParts(head, back, faces, roles, room) {
     if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
   body.append(mapWrap, side);
-  return [head, bar, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
+  const locked = lockedSaveNote();
+  return [head, bar, body, ...(locked ? [locked] : []), noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
 // 同一區隨尺寸移動，讓上次選取的幾何跟上。若先前已經真的重切，保留原快照交 #1262 判斷。
 window.zoneOverviewResized = (wall, zone, next) => {

@@ -188,6 +188,9 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-notes{margin:0 24px;font-size:14px;min-height:22px}
 #zone-page .zv-notes p{margin:2px 0}
 #zone-page .zv-notes .limit-red{color:var(--bad);font-weight:600}
+/* 算過的方案被鎖住：不叫人按「儲存」，講清楚改的會另存新名字（#1264） */
+#zone-page .zv-locked{margin:8px 24px 0;padding:8px 12px;border-left:4px solid var(--ink);
+  background:var(--search-soft);color:var(--ink);font-size:14px;line-height:1.5}
 /* 另外指定的記號、正在改的號碼、灰掉的原因、程式從哪幾種選 */
 #zone-page .zv-apart{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
 #zone-page .zv-zone.still .zv-apart,#zone-page .zv-zone.search .zv-apart{stroke:var(--ink)}
