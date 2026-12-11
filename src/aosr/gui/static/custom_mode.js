@@ -132,7 +132,7 @@ function render(force = false) {
 }
 
 // 平面圖上的範圍框：左喇叭一框（離前牆最近～最遠 × 半個間距最窄～最寬）、右喇叭鏡像、主位一段（中線上，喇叭離前牆＋座位離喇叭）。
-// 量法跟 02 的平面一樣（search_plan.js）：從前牆（搜房型同一個猜法，伺服器給）與房間中線量。
+// 喇叭搜尋框以房間中線為基準；主位範圍沿方案上兩支喇叭的中線畫。
 function frame(room, wall) {
   const axis = (wall[0] === "x" ? room.Ly : room.Lx) / 2;
   return {x0: (d, a) => [d, axis + a], xL: (d, a) => [room.Lx - d, axis + a],
@@ -161,13 +161,19 @@ function drawRanges() {
   };
   box(fd.low, fd.high, sp.low / 2, sp.high / 2);
   box(fd.low, fd.high, -sp.low / 2, -sp.high / 2);
-  const near = px(at(fd.low + ld.low, 0)), far = px(at(fd.high + ld.high, 0));
+  const lateral = wall[0] === "x" ? "y" : "x";
+  const {left, right} = scheme.speakers || {};
+  const seatOffset = Number.isFinite(left?.[lateral]) && Number.isFinite(right?.[lateral])
+    ? (left[lateral] + right[lateral]) / 2 - at(0, 0)[lateral === "x" ? 0 : 1]
+    : 0;
+  const seatNear = at(fd.low + ld.low, seatOffset), seatFar = at(fd.high + ld.high, seatOffset);
+  const near = px(seatNear), far = px(seatFar);
   add("line", {x1: near[0], y1: near[1], x2: far[0], y2: far[1], stroke: "#f4f5f7", "stroke-width": 2.5 * unit, "stroke-dasharray": `${6 * unit} ${4 * unit}`, "pointer-events": "none"});
   // 白方塊：拖哪一個改哪一格（離前牆最近／最遠、間距最窄／最寬、座位離喇叭最近／最遠）。
   const mid = (sp.low + sp.high) / 4;
   const handles = [["front_distance_m", "low", at(fd.low, mid)], ["front_distance_m", "high", at(fd.high, mid)],
                    ["spacing_m", "low", at((fd.low + fd.high) / 2, sp.low / 2)], ["spacing_m", "high", at((fd.low + fd.high) / 2, sp.high / 2)],
-                   ["listening_distance_m", "low", at(fd.low + ld.low, 0)], ["listening_distance_m", "high", at(fd.high + ld.high, 0)]];
+                   ["listening_distance_m", "low", seatNear], ["listening_distance_m", "high", seatFar]];
   for (const [key, end, point] of handles) {
     const [x, y] = px(point);
     const half = 4.5 * unit;
