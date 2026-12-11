@@ -9,6 +9,7 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route, expect
@@ -539,17 +540,61 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_the_panel(
 
 def _relisted(page: Page, act: Callable[[], None]) -> None:
     """封存、搬回要等伺服器搬完檔（那一次 POST），再依序重讀方案、結果清單，最後才是已封存那一塊（/api/archive）：
-    等搬完之後的那一次 /api/archive 回來（重讀的最後一張），再看那一列不見了沒、游標落在哪、封存區有幾包——
+    等搬完之後的那一次 /api/archive 回來且畫好新列，再看那一列不見了沒、游標落在哪、封存區有幾包——
     不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。"""
     moved: list[str] = []
 
     def archive_listed_after_move(response: Response) -> bool:
-        if response.request.method == "POST":
-            moved.append(urlsplit(response.url).path)
-        return bool(moved) and response.request.method == "GET" and urlsplit(response.url).path == "/api/archive"
+        path = urlsplit(response.url).path
+        if response.request.method == "POST" and (path.startswith("/api/archive/") or
+                                                   (path.startswith("/api/schemes/") and path.endswith("/archive"))):
+            moved.append(path)
+        return bool(moved) and response.request.method == "GET" and path == "/api/archive"
 
-    with page.expect_response(archive_listed_after_move):
+    with page.expect_response(archive_listed_after_move) as listed:
         act()
+    archive = cast(dict[str, object], listed.value.json())
+    packages = cast(list[dict[str, object]], archive["packages"])
+    results = cast(list[dict[str, object]], archive["results"])
+    expected = {"packages": [str(row["package_id"]) for row in packages],
+                "results": [str(row["run_id"]) for row in results]}
+    page.wait_for_function("""expected => {
+      const ids = selector => [...document.querySelectorAll(selector)].map(row => row.dataset);
+      const packages = ids('#archived-packages-list tr').map(row => row.packageId);
+      const results = ids('#archived-list tr').map(row => row.runId);
+      return JSON.stringify({packages, results}) === JSON.stringify(expected);
+    }""", arg=expected)
+
+
+def test_relisted_waits_for_archive_rows_after_json_parse(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """封存清單的回覆先到、JSON 晚解析時，等新列畫好才數包。"""
+    _three(tmp_path, result)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        open_results(page)
+        _dialogs(page)
+        page.evaluate("""() => {
+          const original = Response.prototype.json;
+          Response.prototype.json = async function(...args) {
+            if (new URL(this.url).pathname === '/api/archive') {
+              await new Promise(resolve => setTimeout(resolve, 300));
+            }
+            return original.apply(this, args);
+          };
+        }""")
+        page.route("**/__unrelated_post", lambda route: route.fulfill(json={}))
+
+        def archive_after_noise() -> None:
+            page.evaluate("""async () => {
+              await fetch('/__unrelated_post', {method: 'POST'});
+              await fetch('/api/archive');
+            }""")
+            result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+
+        _relisted(page, archive_after_noise)
+        assert len(_order(page, "#archived-packages-list", "packageId")) == 1
+        _assert_quiet(watched)
 
 
 def _stamp(root: Path, run_id: str, seconds: int) -> None:
