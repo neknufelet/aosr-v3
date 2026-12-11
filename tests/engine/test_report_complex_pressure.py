@@ -231,3 +231,25 @@ def test_box_report_points_carry_both_lanes(monkeypatch: pytest.MonkeyPatch) -> 
             point.direct_energy + point.reflected_energy + point.interference_energy,
             rel=1e-12,
         )
+
+
+def test_injected_fem_energies_keep_pressure_for_the_report_path() -> None:
+    """注入有限元素能量（聲壓場那一路）有相位時，報表入口不能把它正規化成純能量。"""
+    from aosr.physics.three_lane_report_batch import _injected_energies
+
+    values = {
+        ("source", "receiver"): three_lane_report.FemEnergyValues(
+            (2.5,), (complex(1.5, 0.5),)
+        )
+    }
+
+    normalized = _injected_energies(
+        values,
+        {"source": Point(1.0, 1.0, 1.0)},
+        {"receiver": Point(2.0, 2.0, 1.2)},
+        1,
+    )
+
+    value = normalized[("source", "receiver")]
+    assert isinstance(value, three_lane_report.FemEnergyValues)
+    assert value.pressures == (complex(1.5, 0.5),)
