@@ -211,6 +211,12 @@ def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: in
                              fem=_fem("placement_search_fem"))
 
 
+def _command_failure_prefix(command: str) -> str:
+    """命令列錯誤出口的動作名稱（#1811）：auto 是自動外圈、refine 細算、feedback 回饋、report 報告，
+    其餘（start／resume）是搜尋——跟 :func:`_failed` 既有的「搜尋失敗：」一致。"""
+    return {"report": "報告", "auto": "自動外圈", "refine": "細算", "feedback": "回饋"}.get(command, "搜尋")
+
+
 def _failed(store: SearchStore | None, error: Exception) -> int:
     """錯誤原文寫到標準錯誤；運行前的錯誤也留狀態；拒接已停搜尋時保留原來停止原因。"""
     _stderr(f"搜尋失敗：{error}\n")
@@ -265,7 +271,8 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
             try:
                 store.settings.require_execution()
             except ValueError as error:
-                _stderr(f"{error}\n")
+                # 舊快照被拒時不改狀態檔（f5a350576 的原意）；訊息照其他錯誤出口補動作名稱與「失敗：」（#1811）。
+                _stderr(f"{_command_failure_prefix(args.command)}失敗：{error}\n")
                 return 1
             lock_fd = held.enter_context(_search_lock(store))
         except _SearchBusy as error:
@@ -273,8 +280,7 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
             return 1
         except Exception as error:
             if args.command in ("report", "auto", "refine", "feedback"):
-                prefix = {"report": "報告", "auto": "自動外圈", "refine": "細算", "feedback": "回饋"}[args.command]
-                _stderr(f"{prefix}失敗：{error}\n")
+                _stderr(f"{_command_failure_prefix(args.command)}失敗：{error}\n")
                 return 1
             return _failed(store, error)
         if store.settings.stage is not None:
