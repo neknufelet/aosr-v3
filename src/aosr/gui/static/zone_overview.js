@@ -622,6 +622,7 @@ function startingDraft() {
 }
 let draftRevision = 0;
 let libraryRead = 0;
+let builderGeneration = 0;
 function markDraftEdited() {
   draftRevision++;
   if (draft.libraryRetry) {
@@ -743,15 +744,37 @@ function cutFace(wall) {
   const panel = $("elevation-panel"), home = document.createComment("立面圖原位");
   const toolbar = panel.querySelector(".walls-row");
   const title = el("strong", "zv-cut-title", `${wallNames[wall]}　切區`);
-  let pendingAtPress = null;
+  let pendingAtMouseDown = null;
+  let pendingAtKeyDown = null;
+  let keyHeld = null;
   const done = button("zv-cut-done", "切好了", "zone-finish-cut", event => {
-    if (event.detail && pendingAtPress?.canFinish === false) return;
+    const request = event.detail ? pendingAtMouseDown : pendingAtKeyDown;
+    pendingAtMouseDown = null;
+    if (request?.canFinish === false) return;
     finishCut();
   });
   // 等完整點擊才讓數字格失焦，避免滑鼠還沒放開，拒收的回覆就先到了。
   done.onmousedown = event => {
-    pendingAtPress = cutting.pending;
+    pendingAtMouseDown = cutting.pending;
     if (document.activeElement?.matches("#elevation-selected input")) event.preventDefault();
+  };
+  // 鍵盤按住空白鍵或 Enter 跨過拒收時，放開或連發點擊的 detail 是 0，一樣照按下那一刻記住的那一筆判。
+  done.onkeydown = event => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    if (event.repeat || keyHeld) return;
+    keyHeld = event.key;
+    pendingAtKeyDown = cutting.pending;
+  };
+  done.onkeyup = event => {
+    if (event.key !== keyHeld) return;
+    if (pendingAtKeyDown?.canFinish === false) event.preventDefault();
+    keyHeld = null;
+    pendingAtKeyDown = null;
+  };
+  done.onblur = () => {
+    keyHeld = null;
+    pendingAtKeyDown = null;
+    pendingAtMouseDown = null;
   };
   cutGeneration++;
   cutting = {wall, map, home, title, done, revision: editRevision, pending: false, finishRequested: false};
@@ -2286,6 +2309,7 @@ function openMaterialBuilder() {
   if ($("zone-builder")) return;
   const items = chosenItems(), mode = draft.mode, generation = zoneDesignGeneration;
   const revision = draftRevision;
+  const builder = ++builderGeneration;
   const ids = selected.join(",");
   const label = [...new Set(items.map(item => item.wall))].map(wall => {
     const here = items.filter(item => item.wall === wall);
@@ -2299,9 +2323,11 @@ function openMaterialBuilder() {
   const frame = el("iframe"); frame.title = "材料設計器"; frame.src = "/materials/designer?" + query;
   // refused：這一筆加不進來是材料本身的關係（種類、能貼哪一面），再讀一次材料庫也一樣；關抽屜時不再重讀、不掛「重試」（agy N5）。
   let savedId = null, loading = false, refused = false;
-  const stillHere = () => revision === draftRevision && generation === zoneDesignGeneration && selected.join(",") === ids && draft?.mode === mode;
-  const refresh = async () => {
-    if (loading || !stillHere()) return;
+  // 較後開的抽屜接手後，前一個抽屜晚到的重讀只能補進材料庫清單，不准再改草稿或把草稿版次往前推。
+  const stillHere = owner => owner === builderGeneration && revision === draftRevision &&
+    generation === zoneDesignGeneration && selected.join(",") === ids && draft?.mode === mode;
+  const refresh = async (owner = builder) => {
+    if (loading || !stillHere(owner)) return;
     loading = true;
     const read = ++libraryRead;
     try {
@@ -2310,7 +2336,7 @@ function openMaterialBuilder() {
       if (state.problem) throw new Error(state.problem);
       applyZoneLibrary(state);
       renderZoneOverview();  // 材料庫補齊後，重新算目前各區的預設候選。
-      if (!stillHere()) { if (dialog.open) dialog.close(); return; }
+      if (!stillHere(owner)) { if (dialog.open) dialog.close(); return; }
       const currentItems = chosenItems();
       const entry = libraryEntry(savedId);
       if (!entry) throw new Error("材料庫沒有這一筆");
@@ -2327,7 +2353,10 @@ function openMaterialBuilder() {
     } catch (error) {
       const message = `已存入材料庫，尚未加入：${errorText(error)}`;
       if (dialog.open) status.textContent = message;
-      else if (stillHere()) { draft.libraryRetry = {message, refresh}; renderZoneOverview(); }
+      else if (read === libraryRead && stillHere(owner)) {
+        draft.libraryRetry = {message, refresh: () => refresh(builderGeneration)};
+        renderZoneOverview();
+      }
     } finally { loading = false; }
   };
   const closeDrawer = () => {
@@ -2359,6 +2388,10 @@ function openMaterialBuilder() {
     if (event.origin !== location.origin || event.source !== frame.contentWindow ||
         event.data?.type !== "aosr-material-saved" || typeof event.data.id !== "string" || savedId) return;
     savedId = event.data.id;
+    if (draft?.libraryRetry) {
+      delete draft.libraryRetry;
+      $("zone-library-retry")?.parentElement.remove();
+    }
     frame.inert = true;
     void refresh();
   };
