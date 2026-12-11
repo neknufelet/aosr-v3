@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from aosr.geometry.plan_walls import (
-    FRONT, LEFT, NO_CUT, CornerCut, PlanLimits, PlanWalls, SideWall,
+    BACK, FRONT, LEFT, NO_CUT, RIGHT, CornerCut, PlanLimits, PlanWalls, SideWall,
 )
 
 LIMITS = PlanLimits(0.5, 1e-9)
@@ -90,3 +90,46 @@ def test_shortfalls_and_edges_use_the_same_ruler_near_boundary(
     assert [item.wall for item in scaled.shortfalls(scaled_limits)] == [LEFT]
     with pytest.raises(ValueError, match="牆太短"):
         scaled.edges(scaled_limits)
+
+
+@pytest.mark.parametrize(
+    ("wall", "plan"),
+    [
+        (
+            FRONT,
+            PlanWalls(
+                1.0, 2e-162, SideWall(0.0, 0.0), SideWall(0.0, 0.0),
+                (CornerCut(2.2e-162, 0.5), NO_CUT, NO_CUT, NO_CUT),
+            ),
+        ),
+        (
+            BACK,
+            PlanWalls(
+                1.0, 2e-162, SideWall(0.0, 0.0), SideWall(0.0, 0.0),
+                (NO_CUT, NO_CUT, CornerCut(2.2e-162, 0.5), NO_CUT),
+            ),
+        ),
+        (
+            LEFT,
+            PlanWalls(
+                2e-162, 1.0, SideWall(0.0, 0.0), SideWall(0.0, 0.0),
+                (CornerCut(0.5, 2.2e-162), NO_CUT, NO_CUT, NO_CUT),
+            ),
+        ),
+        (
+            RIGHT,
+            PlanWalls(
+                2e-162, 1.0, SideWall(0.0, 0.0), SideWall(0.0, 0.0),
+                (NO_CUT, CornerCut(0.5, 2.2e-162), NO_CUT, NO_CUT),
+            ),
+        ),
+    ],
+)
+def test_crossed_wall_at_tiny_scale_does_not_underflow_direction(wall: str, plan: PlanWalls) -> None:
+    """極小尺寸（2e-162 m）切穿對邊時，方向判定不能因乘積下溢把反向牆放行成正長度。"""
+    limits = PlanLimits(1e-163, 1e-170)
+    shortfalls = plan.shortfalls(limits)
+    assert [item.wall for item in shortfalls] == [wall]
+    assert shortfalls[0].length_m < 0.0
+    with pytest.raises(ValueError, match="牆太短"):
+        plan.edges(limits)

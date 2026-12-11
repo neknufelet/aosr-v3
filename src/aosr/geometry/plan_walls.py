@@ -367,7 +367,13 @@ def _wall_length(edge: PlanEdge, corner_start: Vec2, corner_end: Vec2) -> float:
     dx, dy = edge.end[0] - edge.start[0], edge.end[1] - edge.start[1]
     wx, wy = corner_end[0] - corner_start[0], corner_end[1] - corner_start[1]
     length = edge.length_m()
-    return -length if dx * wx + dy * wy < 0.0 else length
+    # 先把兩個向量各依最大分量縮放到 [-1, 1] 再做內積，避免極小或極大尺寸下乘積下溢／溢位（#1408）。
+    d_scale = max(abs(dx), abs(dy))
+    w_scale = max(abs(wx), abs(wy))
+    if d_scale == 0.0 or w_scale == 0.0:
+        return length
+    dot = (dx / d_scale) * (wx / w_scale) + (dy / d_scale) * (wy / w_scale)
+    return -length if dot < 0.0 else length
 
 
 def _toward(origin: Vec2, target: Vec2, distance: float) -> Vec2:
