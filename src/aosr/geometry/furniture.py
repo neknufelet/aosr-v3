@@ -489,20 +489,6 @@ def _snap_tilted_face_coordinate(coordinates: Vec3, lows: Vec3, highs: Vec3, sla
     return out[0], out[1], out[2]
 
 
-def _snap_tilted_single_face_interior(coordinates: Vec3, lows: Vec3, highs: Vec3, slack: float) -> Vec3:
-    """未指定反射面時的保守貼面：端點須在盒內且只靠近單一斜面，不貼盒外或跨邊端點。"""
-    if not all(lo <= coordinate <= hi for coordinate, lo, hi in zip(coordinates, lows, highs, strict=True)):
-        return coordinates
-    near = [index for index, (coordinate, lo, hi) in enumerate(zip(coordinates, lows, highs, strict=True))
-            if lo < coordinate <= lo + slack or hi - slack <= coordinate < hi]
-    if len(near) != 1:
-        return coordinates
-    axis = near[0]
-    if coordinates[axis] <= lows[axis] + slack:
-        return _snap_tilted_face_coordinate(coordinates, lows, highs, slack, axis, is_high=False)
-    return _snap_tilted_face_coordinate(coordinates, lows, highs, slack, axis, is_high=True)
-
-
 def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: float) -> tuple[float, float] | None:
     """線段參數 t∈[0,1] 穿過盒子（每面往內縮 shrink_m）的開區間；不穿過回 None。
 
@@ -574,21 +560,13 @@ def segment_blocked_by_reflection(start: Vec3, end: Vec3, box: FurnitureBox, *, 
 def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float) -> bool:
     """分軸夾開區間；擦面、單點相交、零長度不擋，深內部端點先拒收。
 
-    面上端點不造成遮擋；整段有任何非空區間穿過深內部仍擋，不跳過整顆反射家具。
+    一般線段不做零接觸帶斜面貼面與位差寬限；面上端點不造成遮擋，整段有任何非空區間
+    穿過深內部仍擋，不跳過整顆反射家具。
     """
     margin = _margin(margin_m)
     start, end = _point(start, "線段端點"), _point(end, "線段端點")
-    if _deep_inside(start, box, margin) or _deep_inside(end, box, margin):
+    if _deep_inside_exact(start, box, margin) or _deep_inside_exact(end, box, margin):
         raise ValueError("線段端點在家具盒子內部超過接觸界線")
-    if box.tilted and margin == 0.0:
-        if start == end:
-            return False
-        lows, highs = box.local_bounds
-        first_point = _snap_tilted_single_face_interior(box.local_coordinates(start), lows, highs,
-                                                         _boundary_slack(start))
-        last_point = _snap_tilted_single_face_interior(box.local_coordinates(end), lows, highs,
-                                                        _boundary_slack(end))
-        return _slab_interval(first_point, last_point, lows, highs, shrink_m=0.0) is not None
     return segment_interval(start, end, box, shrink_m=margin) is not None
 
 
