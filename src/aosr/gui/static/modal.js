@@ -42,15 +42,25 @@ function loadModalDiagnosis(resultId) {
       target.append(node);
     });
   }
+  // 工作已經有結果或已經收掉：不再跟著查，停止鈕也不給。
+  const FINISHED = new Set(["done", "failed", "stopped"]);
   function draw(body) {
     const job = body.job;
     jobId = job?.run_id || null;
-    const running = job?.status === "running";
-    following = running;
-    element("modal-progress").textContent = running ? job.display_text : "";
-    element("modal-stop").hidden = !(running && body.can_stop);  // 別頁開的工作只看進度、不給停（審查 4a 06）
+    const status = job?.status;
+    const running = status === "running";
+    // 工作已開、還沒進入 running、也還沒結束（#1796：慢機器上第一次進度查詢會早到）：照樣跟著查、停止鈕照樣留著。
+    const pending = Boolean(job) && !running && !FINISHED.has(status);
+    following = running || pending;
+    element("modal-progress").textContent = running || pending ? (job.display_text || "") : "";
+    // 別頁開的工作只看進度、不給停（審查 4a 06）；早到的回覆還沒說能不能停時先留著，停止端點自己會再核一次。
+    element("modal-stop").hidden = !(running ? Boolean(body.can_stop) : pending && body.can_stop !== false);
     element("modal-calculate").hidden = true; element("modal-compute-note").hidden = true;
-    if (body.view) {
+    if (pending) {
+      // 還沒 running：伺服器這時若帶了畫面也不採用（那不是這一筆工作的結果），狀態字樣有給才換。
+      if (body.state_text) element("modal-state").textContent = body.state_text;
+      element("modal-reason").textContent = "";
+    } else if (body.view) {
       const view = body.view;
       element("modal-state").textContent = view.state_text;
       element("modal-reason").textContent = view.reason_text;
@@ -59,7 +69,7 @@ function loadModalDiagnosis(resultId) {
       element("modal-compute-note").textContent = view.compute_note;
       report(view);
     } else { element("modal-state").textContent = body.state_text; element("modal-reason").textContent = ""; }
-    if (running) timer = window.setTimeout(() => request("GET"), 1000);
+    if (running || pending) timer = window.setTimeout(() => request("GET"), 1000);
   }
   async function request(method) {
     if (busy) return;
