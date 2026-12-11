@@ -211,7 +211,8 @@ def test_other_runs_list_keeps_one_request_in_flight(tmp_path: Path, browser: Br
 def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     """#972 施工二：網頁自己的狀態接線，不交給命令列考卷。假計算把收到的方案檔原文記下來再交出考卷結果：
     改了表單直接按計算（不另外存）、另存成別的名字再算，每一筆子行程收到的都是那一刻畫面上的方案，不是上一筆的參數；
-    算完的連結指向這一筆自己的計算代號，不是上一筆的。"""
+    算完的連結指向這一筆自己的計算代號，不是上一筆的。這條驗的是行為，不驗待算檔叫什麼名字：檔案只要落在這一筆
+    自己的計算資料夾、內容對得上開算那一刻的表單就夠了，檔名契約留給產品自己決定。"""
     source = tmp_path / "fixture-result.json"
     save_result(result, source)
     log = tmp_path / "received.jsonl"
@@ -242,7 +243,10 @@ def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Brows
             links.append(in_step(page, "#result-link").get_attribute("href"))
             received = [json.loads(line) for line in log.read_text().splitlines()]
             assert len(received) == step + 1
-            assert Path(received[-1]["path"]).name == f"{shown['scheme_id']}.json"
+            # 不驗檔名（待算檔固定叫什麼是產品的契約），只驗這一筆收到的是自己計算資料夾裡那一刻的表單。
+            received_path = Path(received[-1]["path"])
+            assert received_path.parent == tmp_path / "runs" / run_id
+            assert received_path.is_file()
             assert received[-1]["scheme"] == Scheme.model_validate(shown).model_dump(mode="json")
             if lx is not None:
                 assert received[-1]["scheme"]["scene"]["room_m"]["Lx"] == float(lx)
