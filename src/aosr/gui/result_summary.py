@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
+from aosr.gui.labels import LABELS
 from aosr.gui.result_view import ResultView, ReverberationBandView
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
@@ -158,14 +159,30 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
              (group.walls for group in view.flutter_groups)]
     # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
-    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
-    evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
-        and view.ranking_status in ("rankable", "eliminated") and any(
-            band.nominal_center_hz in payload.flutter_alert_band_centers_hz and _flutter_reason(band) is None
-            for pair in payload.wall_pairs for band in pair.bands)
+    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）；部分選定頻帶不可測時改標「部分未判」（#1843）。
+    payload = _payload(result, QualityCategory.REFLECTIONS_AND_ECHO)
+    active = isinstance(payload, ReflectionsAndEchoPayload) and view.ranking_status in ("rankable", "eliminated")
+    selected = set(payload.flutter_alert_band_centers_hz) if isinstance(payload, ReflectionsAndEchoPayload) else set()
+    bands = ([band for pair in payload.wall_pairs for band in pair.bands if band.nominal_center_hz in selected]
+             if active and isinstance(payload, ReflectionsAndEchoPayload) else [])
+    has_assessed = any(_flutter_reason(band) is None for band in bands)
+    unassessed = sorted({band.frequency_hz for band in bands if _flutter_reason(band) is not None})
+    all_present = (bool(selected) and isinstance(payload, ReflectionsAndEchoPayload) and bool(payload.wall_pairs)
+                   and all(selected <= {band.nominal_center_hz for band in pair.bands} for pair in payload.wall_pairs))
+    all_assessed = has_assessed and not unassessed and all_present
+    if pairs:
+        note = f"{'、'.join(pairs)}（另有 {len(unassessed)} 個頻帶量不到）" if unassessed else "、".join(pairs)
+        return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
+                             value_text=f"{len(pairs)} 對牆", target_text="", detail_text=note, verdict="above")
+    if all_assessed:
+        return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
+                             value_text="沒有", target_text="", detail_text="", verdict="within")
+    if has_assessed:
+        note = f"還有 {len(unassessed)} 個頻帶量不到" if unassessed else "還有頻帶沒判"
+        return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
+                             value_text="部分未判", target_text="", detail_text=note, verdict="none")
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
-                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
-                         detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")
+                         value_text="量不到", target_text="", detail_text="", verdict="none")
 
 
 def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAlert | None:
@@ -182,15 +199,23 @@ def _issues(result: SchemeResult, registry: QualityTargets, reverberation: Summa
                    if isinstance(alert, PeakDipReviewAlert) and alert.receiver_id == primary)
     issues = [{"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}[reverberation.verdict]] \
         if reverberation.verdict in ("below", "above", "mixed") else []
-    if ranking.not_evaluated:
+    # 淘汰優先於未評估：同時踩底線淘汰又缺必要頻帶／類別時，missing 留在 eliminated 上（#1843 第 4 條）。
+    if ranking.not_evaluated or any(row.missing for row in ranking.eliminated):
         issues.append("有項目還沒評估")
+    for row in ranking.eliminated:
+        for reason in row.reasons:
+            label = LABELS.get(reason.value, reason.value)
+            if label not in issues:
+                issues.append(label)
     for kind, word in (("dip", "凹"), ("peak", "凸")):
         alert = _worst(alerts, kind)
         if alert is not None:
             issues.append(f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB")
-    # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
+    # 顫動卡判了有，第一句也要講（4a-03）；部分頻帶未判也不准講「沒有超過警戒線的地方」（#1843 第 5 條）。
     if flutter.verdict == "above":
         issues.append(f"{flutter.value_text}有顫動回音")
+    elif flutter.value_text == "部分未判":
+        issues.append(f"顫動回音{flutter.value_text}（{flutter.detail_text}）")
     return "，".join(issues) or NOTHING_OVER
 
 

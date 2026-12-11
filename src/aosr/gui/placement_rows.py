@@ -166,13 +166,17 @@ def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[s
                           "over": path.broadband_level_db > thresholds[path.zone.value]})
     alerts, unassessed = _flutter_scan(payload, purpose)
     flutter = sorted({"–".join(names.get(wall, wall) for wall in alert.walls) for alert in alerts})
-    evaluated = any(band.nominal_center_hz in payload.flutter_alert_band_centers_hz and _flutter_reason(band) is None
-                    for pair in payload.wall_pairs for band in pair.bands)
+    selected = set(payload.flutter_alert_band_centers_hz)
+    bands = [band for pair in payload.wall_pairs for band in pair.bands if band.nominal_center_hz in selected]
+    has_assessed = any(_flutter_reason(band) is None for band in bands)
+    all_assessed = (bool(selected) and bool(payload.wall_pairs) and not unassessed and has_assessed
+                    and all(selected <= {band.nominal_center_hz for band in pair.bands} for pair in payload.wall_pairs))
     return {"error": "", "window_ms": payload.window_upper_ms,
             "threshold_db": next(iter(thresholds.values())) if len(set(thresholds.values())) == 1 else None,
             "thresholds_db": thresholds, "threshold_labels": {zone: LABELS[zone] for zone in ZONES},
             "paths": paths, "flutter": flutter,
-            "flutter_evaluated": evaluated, "flutter_unassessed_bands": len(unassessed)}
+            "flutter_evaluated": all_assessed, "flutter_partial": has_assessed and not all_assessed,
+            "flutter_unassessed_bands": len(unassessed)}
 
 
 def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:

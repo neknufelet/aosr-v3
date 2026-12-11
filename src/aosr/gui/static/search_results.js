@@ -163,8 +163,18 @@ function reflectionChart(reflections) {
   if (reflections.error) { summary.textContent = ""; box.textContent = reflections.error; return; }
   const paths = reflections.paths;
   const strongest = paths.reduce((best, path) => (!best || path.level_db > best.level_db ? path : best), null);
+  const unassessed = reflections.flutter_unassessed_bands || 0;
+  const flutterText = reflections.flutter.length
+    ? reflections.flutter.join("、") + (unassessed > 0 ? `（另有 ${unassessed} 帶量不到）` : "")
+    : reflections.flutter_partial
+      ? (unassessed > 0 ? `部分未判（還有 ${unassessed} 帶量不到）` : "部分未判")
+      : reflections.flutter_evaluated === false
+        ? "量不到"
+        : unassessed > 0
+          ? `部分未判（還有 ${unassessed} 帶量不到）`
+          : "無";
   summary.textContent = `最強 ${strongest ? `${fixed(strongest.level_db)} dB（${strongest.walls.join("→")}）` : "—"}　` +
-    `顫動回音 ${reflections.flutter.length ? reflections.flutter.join("、") : reflections.flutter_evaluated === false ? "量不到" : "無"}`;
+    `顫動回音 ${flutterText}`;
   const W = 640, H = 200, L = 40, R = 10, T = 22, B = 26, span = 20;
   const end = Math.max(span, Math.ceil(reflections.window_ms / 5) * 5);
   const x = (ms) => L + ms / end * (W - L - R), y = (db) => T + -db / 30 * (H - T - B);
