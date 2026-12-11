@@ -236,4 +236,4 @@ def test_furniture_scene_enters_physics_but_stays_outside_modal_closure() -> Non
     modules = {"aosr.physics.furniture_scene"}
     assert modules <= set(physics_import_closure().modules)
     assert modules.isdisjoint(modal_import_closure().modules)
-    assert modal_identity() == "modal-v1:08e622af1649d6e917627b037865f450b091d6c8ecaa3dcbfc2975d1d7277133"
+    assert modal_identity() == "modal-v1:e6d30e345ad978addd21315c90ecb106e4ab9e332e03a7a3e0cc070d2850c92e"

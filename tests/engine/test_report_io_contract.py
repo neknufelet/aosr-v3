@@ -725,3 +725,60 @@ def test_missing_capability_table_is_a_wiring_error_not_bad_input() -> None:
 
     assert "能力表" in str(caught.value)
     assert "輸入不合 ReportInput" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("field", "position"),
+    (("source_m", {"x": 7.0, "y": 1.3, "z": 1.1}),
+     ("receiver_m", {"x": 4.7, "y": 5.0, "z": 1.4})),
+    ids=("source_outside", "receiver_outside"),
+)
+def test_report_input_rejects_invalid_pair_at_named_field(
+    field: str, position: dict[str, float],
+) -> None:
+    """房外點要在輸入關拒收並指名那一格（6c M2；重合那一半另開票，見 report_io 的說明）。"""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as caught:
+        ReportInput.model_validate(_input_document(**{field: position}), context={"table": _table()})
+    assert field in str(caught.value)
+    assert any(getattr(error.get("ctx", {}).get("error"), "field", None) == field
+               or error["loc"] == (field,) for error in caught.value.errors())
+
+
+@pytest.mark.parametrize("field", ("source_m", "receiver_m"))
+def test_report_input_rejects_point_inside_box_outside_plan(field: str) -> None:
+    """外框內但已被內推側牆切掉的點也不能進報表（6c M2 平面房）。"""
+    from pydantic import ValidationError
+
+    plan = {
+        "front_wall": "x0",
+        "left": {"front_inset_m": 1.0, "back_inset_m": 1.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        **{corner: {"along_end_m": 0.0, "along_side_m": 0.0}
+           for corner in ("front_left", "front_right", "back_left", "back_right")},
+    }
+    document = _input_document(plan=plan, **{field: {"x": 2.0, "y": 0.5, "z": 1.1}})
+    with pytest.raises(ValidationError) as caught:
+        ReportInput.model_validate(document, context={"table": _table()})
+    assert field in str(caught.value)
+    assert any(getattr(error.get("ctx", {}).get("error"), "field", None) == field
+               or error["loc"] == (field,) for error in caught.value.errors())
+
+
+def test_default_scattering_matches_omission_preserving_legacy_fingerprint() -> None:
+    """六面明寫預設要同指紋；省略散射的主線指紋逐位不變（6c L3）。"""
+    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+
+    document = _input_document()
+    del document["scattering_by_wall"]
+    omitted = report_io.load_input_document(document, _table(), _directivity.DIRECTIVITY)
+    # 改前主線 73d4c0390，以本題 document 實算；不是由改後函式產生預期值。
+    assert report_io.scene_fingerprint(omitted) == (
+        "a1fd78238702d864382f58cd4003750a788b87f6032b466b14f9e59cbc4c5745"
+    )
+    explicit = report_io.load_input_document(
+        {**document, "scattering_by_wall": {wall: MATERIAL_SCATTERING_DEFAULT_S for wall in _WALL_NAMES}},
+        _table(), _directivity.DIRECTIVITY,
+    )
+    assert report_io.scene_fingerprint(explicit) == report_io.scene_fingerprint(omitted)

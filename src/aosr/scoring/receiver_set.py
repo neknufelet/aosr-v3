@@ -123,6 +123,8 @@ def primary_cross(
     surrounding_importance: Annotated[float, Field(ge=0.0)] = 1.0,
 ) -> ReceiverSet:
     """產生主位與前後左右上下六點的普通清單；偏移量完全由呼叫端給。"""
+    if not math.isfinite(offset_m) or offset_m <= 0.0:
+        raise ValueError("offset_m 必須是有限正數")
     x, y, z = primary_position_m
     offsets = (
         ("front", (offset_m, 0.0, 0.0)),

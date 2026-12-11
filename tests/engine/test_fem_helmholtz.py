@@ -189,3 +189,23 @@ def test_rigid_room_coarse_mesh_tracks_the_analytical_modal_pressure() -> None:
     assert solved.dtype == np.dtype(np.complex128)
     assert solved.shape == frequencies.shape
     assert float(relative.max()) < COARSE_RIGID_RELATIVE_LIMIT
+
+
+
+def test_r6e_numpy_impedance_row_is_identical_to_tuple() -> None:
+    from aosr.physics.fem_helmholtz import checked_impedance_rows
+
+    frequencies = (20.0, 40.0, 80.0)
+    values = (1600.0, 1800.0, 2000.0)
+    tuple_walls = dict.fromkeys(Wall.all(), values)
+    array_walls = {wall: np.asarray(values) if wall is Wall.X0 else values for wall in Wall.all()}
+    assert checked_impedance_rows(array_walls, frequencies) == checked_impedance_rows(tuple_walls, frequencies)
+
+
+def test_impedance_rows_reject_two_dimensional_arrays() -> None:
+    """二維 ndarray 必須在入口丟 ValueError，不能漏到下游才丟 TypeError。"""
+    from aosr.physics.fem_helmholtz import checked_impedance_rows
+
+    walls = dict.fromkeys(Wall.all(), np.array([[1600.], [1800.], [2000.]]))
+    with pytest.raises(ValueError, match="一維"):
+        checked_impedance_rows(walls, (20., 40., 80.))

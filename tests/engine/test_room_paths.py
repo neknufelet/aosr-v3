@@ -571,3 +571,37 @@ def test_importable_without_pytest_pythonpath(tmp_path: Path) -> None:
     assert installed.is_relative_to(src_aosr.resolve()), (
         f"aosr.__file__ = {printed!r} 不在 repo 的 src/aosr/ 底下（{src_aosr}）"
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (("room.Lx_m", float("nan")), ("sound_speed_m_s", float("inf")),
+     ("source_xyz_m.x", float("nan")), ("receiver_xyz_m.z", float("inf"))),
+)
+def test_load_room_input_rejects_nonfinite_at_named_field(
+    tmp_path: Path, field: str, value: float,
+) -> None:
+    """JSON 的 NaN／Infinity 要在載入時拒收並指名欄位（6c M3）。"""
+    params = _input_params(1)
+    if "." in field:
+        parent, key = field.split(".")
+        node = params[parent]
+        assert isinstance(node, dict)
+        params[parent] = {**node, key: value}
+    else:
+        params[field] = value
+    with pytest.raises(ValueError, match=field.replace(".", r"\.")):
+        load_room_input(_write_input(tmp_path, params))
+
+
+def test_integer_room_points_emit_identical_path_payload() -> None:
+    """API 的整數房間與點輸出要跟浮點輸入逐字相同（6c L4）。"""
+    from aosr.physics.room_path_output import paths_to_payload
+
+    integer_paths = image_source_paths(Room(6, 4, 3), Point(1, 1, 1), Point(4, 2, 1), 343.0)
+    float_paths = image_source_paths(
+        Room(6.0, 4.0, 3.0), Point(1.0, 1.0, 1.0), Point(4.0, 2.0, 1.0), 343.0,
+    )
+    assert json.dumps(paths_to_payload(integer_paths), sort_keys=True) == json.dumps(
+        paths_to_payload(float_paths), sort_keys=True,
+    )
