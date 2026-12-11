@@ -67,6 +67,25 @@ def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_jax_tilt(tm
     assert before_tilt == after_tilt
 
 
+def test_moving_a_valid_sample_outside_lower_tilt_dependency_does_not_change_jax_tilt(tmp_path: Path) -> None:
+    """#1784：CPU 雙精度直接與編譯路徑都不准讓下界外鄰距改變有效傾斜。"""
+    record = json.loads(_probe(tmp_path, "outside-lower-tilt-dependency"))
+    tolerance = max(contract_value(key) for key in _CONTRACTS)
+    pairs: list[tuple[float, float]] = []
+    for mode, rows in record["modes"].items():
+        (before_hz, before_valid, before_tilt), (after_hz, after_valid, after_tilt) = rows
+        logging.getLogger(__name__).info(
+            "JAX %s：傾斜依賴下界=%r Hz，移點 %r→%r Hz，valid=%r/%r，傾斜=%r/%r dB/oct",
+            mode, record["lower_hz"], before_hz, after_hz, before_valid, after_valid,
+            before_tilt, after_tilt,
+        )
+        assert before_valid is after_valid is True
+        assert before_tilt < 0.0  # 低側半窗內的 +15 dB 仍參與傾斜。
+        pairs.append((before_tilt, after_tilt))
+        np.testing.assert_allclose((before_tilt, after_tilt), record["numpy_tilts"], rtol=0, atol=tolerance)
+    assert all(before == after for before, after in pairs), pairs
+
+
 @pytest.mark.parametrize("category", range(len(CATEGORIES)), ids=CATEGORIES)
 def test_category_cost_matches_numpy_evaluator_and_cost(measured: dict[str, object], category: int) -> None:
     """抓：類代價加錯診斷項、套錯形狀／範圍／權重、逐聲道及逐配對彙總錯誤。"""

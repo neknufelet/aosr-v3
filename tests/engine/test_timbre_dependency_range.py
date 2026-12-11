@@ -182,6 +182,91 @@ def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_tilt() -> N
     assert before_tilt == after_tilt
 
 
+def _outside_lower_tilt_dependency_sample_pair() -> tuple[timbre.TimbreInput, timbre.TimbreInput, int, float]:
+    """下界外最近樣點只移四分之一鄰距，保留原本跨界缺段檢查會接受的輸入。"""
+    axis = np.asarray(GEOMETRIC_LANE_FREQUENCIES_HZ)
+    lower_hz, _ = _expected_dependency_range(
+        "timbre_balance.tilt_fit_range_hz", "timbre_balance.smoothing_width_octave_tilt"
+    )
+    fit_lower_hz, _ = _range_setting("timbre_balance.tilt_fit_range_hz")
+    index = int(np.searchsorted(axis, lower_hz, side="left")) - 1
+    inside = index + 1
+    assert lower_hz <= axis[inside] < fit_lower_hz
+    db = np.zeros_like(axis)
+    db[inside] = 15.0
+    original = _input_on_axis(tuple(float(value) for value in axis), lambda _: db)
+    moved_hz = float(axis[index] + (axis[index - 1] - axis[index]) / 4)
+    assert axis[index - 1] < moved_hz < axis[index] < lower_hz
+    moved_axis = (*original.frequencies_hz[:index], moved_hz, *original.frequencies_hz[index + 1:])
+    moved = original.model_copy(update={"frequencies_hz": moved_axis})
+    assert moved.total_energy == original.total_energy
+    return original, moved, index, lower_hz
+
+
+def test_moving_a_valid_sample_outside_lower_tilt_dependency_does_not_change_tilt() -> None:
+    """#1784：下界外鄰距若漏裁，兩份仍可估的曲線會得到不同傾斜。"""
+    original, moved, index, lower_hz = _outside_lower_tilt_dependency_sample_pair()
+    before, after = _evaluate(original), _evaluate(moved)
+    assert before.state is after.state is EvaluationState.MEASURED
+    assert isinstance(before.payload, TimbrePayload)
+    assert isinstance(after.payload, TimbrePayload)
+    before_tilt = before.payload.tilt_db_per_octave
+    after_tilt = after.payload.tilt_db_per_octave
+    flat_tilt = _payload(_official_input(np.zeros_like)).tilt_db_per_octave
+    logging.getLogger(__name__).info(
+        "傾斜依賴下界=%r Hz，移點 %r→%r Hz，兩份狀態=%s/%s，傾斜=%r/%r dB/oct，平坦基準=%r",
+        lower_hz, original.frequencies_hz[index], moved.frequencies_hz[index],
+        before.state.value, after.state.value, before_tilt, after_tilt, flat_tilt,
+    )
+    assert before_tilt < flat_tilt  # 合法低側半窗內的 +15 dB 必須仍影響傾斜。
+    assert before_tilt == after_tilt
+
+
+def test_moving_a_valid_sample_outside_all_timbre_ranges_preserves_quantities() -> None:
+    """#1784：三段依賴與診斷覆蓋以外的座標不該改變任何已量的音色量。"""
+    axis = np.asarray(GEOMETRIC_LANE_FREQUENCIES_HZ)
+    ripple = _range_setting("timbre_balance.ripple_range_hz")
+    feature = _range_setting("timbre_balance.feature_range_hz")
+    coverage = _range_setting("timbre_balance.coverage_range_hz")
+    tilt_dependency = _expected_dependency_range(
+        "timbre_balance.tilt_fit_range_hz", "timbre_balance.smoothing_width_octave_tilt"
+    )
+    union_upper_hz = max(coverage[1], *(
+        _expected_dependency_range(key, "timbre_balance.smoothing_width_octave_ripple")[1]
+        for key in ("timbre_balance.ripple_range_hz", "timbre_balance.feature_range_hz")
+    ), tilt_dependency[1])
+    index = int(np.searchsorted(axis, union_upper_hz, side="right"))
+    moved_hz = float(axis[index] + (axis[index + 1] - axis[index]) / 4)
+    assert union_upper_hz < axis[index] < moved_hz < axis[index + 1]
+    choices = np.flatnonzero((axis > max(ripple[0], feature[0])) & (axis < min(ripple[1], feature[1])))
+    db = np.zeros_like(axis)
+    db[choices[len(choices) // 3]] = 15.0
+    db[choices[2 * len(choices) // 3]] = -15.0
+    original = _input_on_axis(tuple(float(value) for value in axis), lambda _: db)
+    moved = original.model_copy(update={
+        "frequencies_hz": (*original.frequencies_hz[:index], moved_hz, *original.frequencies_hz[index + 1:]),
+    })
+    assert moved.total_energy == original.total_energy
+    before, after = _evaluate(original), _evaluate(moved)
+    assert before.state is after.state is EvaluationState.MEASURED
+    assert isinstance(before.payload, TimbrePayload)
+    assert isinstance(after.payload, TimbrePayload)
+    logging.getLogger(__name__).info(
+        "音色聯集上界=%r Hz，移點 %r→%r Hz，兩份狀態=%s/%s",
+        union_upper_hz, original.frequencies_hz[index], moved_hz, before.state.value, after.state.value,
+    )
+    assert before.payload.residual_rms_db > 0.0
+    assert before.payload.strongest_peak_index is not None
+    assert before.payload.deepest_dip_index is not None
+    assert before.payload.tilt_db_per_octave == after.payload.tilt_db_per_octave
+    assert before.payload.residual_rms_db == after.payload.residual_rms_db
+    assert before.payload.features == after.payload.features
+    assert before.payload.strongest_peak_index == after.payload.strongest_peak_index
+    assert before.payload.deepest_dip_index == after.payload.deepest_dip_index
+    assert before.payload.target_deviation_rms_db == after.payload.target_deviation_rms_db
+    assert before.payload.deviation_curve == after.payload.deviation_curve
+
+
 def _registry_with_ripple_upper(tmp_path: Path, upper_hz: float) -> Path:
     """造一份起伏上緣較低的合法設定，單獨壓測傾斜平滑半窗。"""
     lower_hz, current_upper_hz = _range_setting("timbre_balance.ripple_range_hz")
