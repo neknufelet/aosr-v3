@@ -1,0 +1,149 @@
+name: browser-flake-nightly
+
+on:
+  schedule:
+    # 台灣時間每日 03:17。
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: '畫面考卷重跑輪數'
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  PKG_CONFIG_PATH: ${{ github.workspace }}/.venv/lib/pkgconfig
+  NPY_DISABLE_CPU_FEATURES: 'X86_V4 AVX512_ICL AVX512_SPR'
+  OPENBLAS_CORETYPE: 'Haswell'
+  XLA_FLAGS: '--xla_cpu_max_isa=AVX2'
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      rounds: ${{ steps.plan.outputs.rounds }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.11.21'
+      - name: 裝依賴
+        run: uv sync --locked
+      - name: 獨立清點畫面考卷並依正式收據配平
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AOSR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BROWSER_ROUNDS: ${{ github.event.inputs.rounds || '3' }}
+        run: |
+          timing_head=$(git rev-parse "refs/remotes/origin/$AOSR_DEFAULT_BRANCH")
+          AOSR_TIMING_HEAD="$timing_head" uv run python -m governance.status.browser_flake_nightly prepare --rounds "$BROWSER_ROUNDS" --out "$RUNNER_TEMP/browser-plan" --github-output "$GITHUB_OUTPUT"
+      - name: 上傳這一跑共用的分片計畫
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-plan
+          path: ${{ runner.temp }}/browser-plan
+          overwrite: true
+          if-no-files-found: error
+
+  browser-flake-nightly:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      BROWSER_PART: ${{ matrix.part }}
+      BROWSER_JUNIT_NAME: junit.xml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 共用的 pytest 開場鉤子會讀 origin/status。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.11.21'
+      - name: 裝依賴
+        run: uv sync --locked
+      - name: 裝無頭瀏覽器
+        run: uv run playwright install --with-deps --only-shell chromium
+      - name: 取回共用分片計畫
+        uses: actions/download-artifact@v4
+        with:
+          name: browser-plan
+          path: ${{ runner.temp }}/browser-plan
+      - name: 跑這一輪的這一片
+        # 與正式分片共用 pytest 的 -n、--dist 和逾時前保全輸出的抄寫員。
+        run: |
+          part_dir="$RUNNER_TEMP/browser-part"
+          junit="$part_dir/$BROWSER_JUNIT_NAME"
+          uv run python -m governance.status.record_step --name pytest --out-dir "$part_dir" --output "$junit" -- uv run pytest "@$RUNNER_TEMP/browser-plan/pytest-$BROWSER_PART.args" --junitxml="$junit"
+      - name: 上傳這片的考卷結果
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-part-${{ matrix.round }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/browser-part
+          overwrite: true
+          if-no-files-found: error
+
+  summarize:
+    needs: [prepare, browser-flake-nightly]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.11.21'
+      - name: 裝依賴
+        run: uv sync --locked
+      - name: 取回分片計畫
+        id: plan
+        uses: actions/download-artifact@v4
+        with:
+          name: browser-plan
+          path: ${{ runner.temp }}/browser-plan
+      - name: 取回各片考卷結果
+        uses: actions/download-artifact@v4
+        with:
+          pattern: browser-part-*
+          path: ${{ runner.temp }}/browser-results
+      - name: 對帳各輪分片並彙總逐題結果
+        id: summary
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        env:
+          BROWSER_ROUNDS: ${{ needs.prepare.outputs.rounds }}
+          BROWSER_PARTS: ${{ needs.prepare.outputs.parts }}
+        run: uv run python -m governance.status.browser_flake_nightly summarize --rounds "$BROWSER_ROUNDS" --parts "$BROWSER_PARTS" --plan "$RUNNER_TEMP/browser-plan" --artifacts "$RUNNER_TEMP/browser-results" --out "$RUNNER_TEMP/browser-flake-nightly"
+      - name: 上傳逐題與逐輪分片結果
+        if: ${{ !cancelled() && steps.summary.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-flake-nightly
+          path: ${{ runner.temp }}/browser-flake-nightly
+          overwrite: true
+          if-no-files-found: error
