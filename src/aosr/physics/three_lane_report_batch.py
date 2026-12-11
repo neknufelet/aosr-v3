@@ -205,12 +205,16 @@ def _pair_report(
     if len(fem_energy) != len(shared.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
     fem_by_frequency = dict(zip(shared.fem_frequencies_hz, fem_energy, strict=True))
+    fem_pressure_by_frequency = report._fem_pressures_by_frequency(
+        fem_energy, shared.fem_frequencies_hz
+    )
     points = report.stitch_energy_points(
         frequencies_hz=shared.report_frequencies_hz,
         fem_energy_by_frequency=fem_by_frequency,
         geometric_lane=geometric,
         geometric_indices=tuple(range(len(shared.report_frequencies_hz))),
         weights=shared.full_weights,
+        fem_pressure_by_frequency=fem_pressure_by_frequency,
     )
     raw = report._report_result(
         capability=shared.capability,
@@ -242,12 +246,27 @@ def _injected_energies(
            for values in energies.values() for value in values):
         raise ValueError("fem_energies 每個值必須是 int 或 float，不能是 bool")
     try:
-        normalized = {pair: tuple(float(value) for value in values)
-                      for pair, values in energies.items()}
+        normalized: dict[tuple[str, str], tuple[float, ...]] = {}
+        for pair, values in energies.items():
+            floats = tuple(float(value) for value in values)
+            pressures = getattr(values, "pressures", None)
+            normalized[pair] = (
+                floats
+                if not pressures
+                else report.FemEnergyValues(
+                    floats,
+                    tuple(complex(value) for value in pressures),
+                )
+            )
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("fem_energies 必須是有限非負數值序列") from exc
     if any(len(values) != n for values in normalized.values()):
         raise ValueError("fem_energies 長度必須等於有限元素頻率軸")
+    if any(
+        len(getattr(values, "pressures", ())) not in (0, len(values))
+        for values in normalized.values()
+    ):
+        raise ValueError("fem_energies 的聲壓數量必須等於有限元素頻率軸")
     if any(not math.isfinite(value) or math.copysign(1.0, value) < 0.0
            for values in normalized.values() for value in values):
         raise ValueError("fem_energies 必須是有限非負能量")

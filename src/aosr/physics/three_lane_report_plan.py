@@ -360,10 +360,14 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     if len(fem_energy) != len(room.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
     fem_by_frequency = dict(zip(room.fem_frequencies_hz, fem_energy, strict=True))
+    fem_pressure_by_frequency = report._fem_pressures_by_frequency(
+        fem_energy, room.fem_frequencies_hz
+    )
     points = report.stitch_energy_points(
         frequencies_hz=room.report_frequencies_hz, fem_energy_by_frequency=fem_by_frequency,
         geometric_lane=geometric, geometric_indices=tuple(range(len(room.report_frequencies_hz))),
-        weights=room.full_weights)
+        weights=room.full_weights,
+        fem_pressure_by_frequency=fem_pressure_by_frequency)
     raw = report._report_result(
         capability=shared.capability, low_frequency_axis=room.low_frequency_axis,
         f_s_hz=room.f_s_hz, t60=room.t60, fem_frequencies=room.fem_frequencies_hz,

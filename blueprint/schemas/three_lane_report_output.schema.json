@@ -981,6 +981,70 @@
           "type": "number",
           "unit": "1",
           "validity": "可估"
+        },
+        "fem_pressure_real": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "quantity": "聲壓",
+          "reference": "4π 點音源、|p(1 m)|=1 的同一家族（題目檔 source_strength=\"4*pi\"）；與幾何路的逐位對齊沒有機器在守，這一版沒有對過。這一欄是同一頻點有限元素複數聲壓的實部；虛部在另一欄，兩欄平方和等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+          "title": "Fem Pressure Real",
+          "unit": "1",
+          "validity": "這一格可能是空的：空＝這一格沒有有限元素頻點，不必帶原因"
+        },
+        "fem_pressure_imag": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "quantity": "聲壓",
+          "reference": "4π 點音源、|p(1 m)|=1 的同一家族（題目檔 source_strength=\"4*pi\"）；與幾何路的逐位對齊沒有機器在守，這一版沒有對過。這一欄是同一頻點有限元素複數聲壓的虛部；實部在另一欄，兩欄平方和等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+          "title": "Fem Pressure Imag",
+          "unit": "1",
+          "validity": "這一格可能是空的：空＝這一格沒有有限元素頻點，不必帶原因"
+        },
+        "geometric_pressure_real": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "quantity": "聲壓",
+          "reference": "單位振幅點源、距離 1 公尺處壓力為 1 的相對能量（|p(1 m)|=1；路徑壓力不含音源強度因子，欄位不是帕）；全向時 D=1，解析近似時每條路徑複數聲壓先乘離軸倍率 D，正前方仍為 1；交接下緣以下的幾何欄位也帶 D。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）的實部；虛部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋interference_energy，不含晚期那一欄",
+          "title": "Geometric Pressure Real",
+          "unit": "1",
+          "validity": "可估（舊報表沒有這一欄時是空的，不必帶原因）"
+        },
+        "geometric_pressure_imag": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "quantity": "聲壓",
+          "reference": "單位振幅點源、距離 1 公尺處壓力為 1 的相對能量（|p(1 m)|=1；路徑壓力不含音源強度因子，欄位不是帕）；全向時 D=1，解析近似時每條路徑複數聲壓先乘離軸倍率 D，正前方仍為 1；交接下緣以下的幾何欄位也帶 D。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）的虛部；實部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋interference_energy，不含晚期那一欄",
+          "title": "Geometric Pressure Imag",
+          "unit": "1",
+          "validity": "可估（舊報表沒有這一欄時是空的，不必帶原因）"
         }
       },
       "required": [

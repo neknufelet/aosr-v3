@@ -615,6 +615,58 @@ class PointRow(_FactsModel):
     w_fem: float = Field(json_schema_extra=facts("權重", "1", FRACTION))
     w_geo: float = Field(json_schema_extra=facts("權重", "1", FRACTION))
     total_energy: float = Field(json_schema_extra=facts("能量", "1", MIXED_TOTAL))
+    fem_pressure_real: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            FEM + "。這一欄是同一頻點有限元素複數聲壓的實部；虛部在另一欄，兩欄平方和"
+            "等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+            EMPTY_WHEN,
+        ),
+    )
+    fem_pressure_imag: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            FEM + "。這一欄是同一頻點有限元素複數聲壓的虛部；實部在另一欄，兩欄平方和"
+            "等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+            EMPTY_WHEN,
+        ),
+    )
+    geometric_pressure_real: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            RELATIVE + "。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）"
+            "的實部；虛部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋"
+            "interference_energy，不含晚期那一欄",
+            "可估（舊報表沒有這一欄時是空的，不必帶原因）",
+        ),
+    )
+    geometric_pressure_imag: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            RELATIVE + "。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）"
+            "的虛部；實部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋"
+            "interference_energy，不含晚期那一欄",
+            "可估（舊報表沒有這一欄時是空的，不必帶原因）",
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _pressure_components_pair_up(self) -> Self:
+        """兩路複數聲壓的實部與虛部要同時有值或同時是空的；半個複數沒有意義。"""
+        for name in ("fem_pressure", "geometric_pressure"):
+            real = getattr(self, f"{name}_real")
+            imag = getattr(self, f"{name}_imag")
+            if (real is None) != (imag is None):
+                raise ValueError(f"{name} 的實部與虛部必須同時有值或同時是空的")
+        return self
 
 
 class ReportOutput(_FactsModel):
