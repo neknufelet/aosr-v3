@@ -154,7 +154,7 @@ function repairButton(wall, before, repair) {
     if (!window.zoneSymmetry.isOn()) { banner(); return; }  // 對稱已經關了：照這樣改只會改一邊，不送
     const {id, u_m, v_m} = repair, after = {id, u_m, v_m};
     const boxes = drawnBoxes(wall).map(b => b.id === id ? after : b);
-    action(() => cutWall(wall, boxes, () => { elevationSelected = id; }, {before, after}, true));
+    action(() => cutWall(wall, boxes, () => { elevationSelected = id; }, {before, after}, {repairing: true}));
   };
   return button;
 }
@@ -263,11 +263,11 @@ window.pendingMirrorCut = () => pendingMirror;
 
 // cut：真的切了之後、等圖面檢查之前要同步做的事（清掉的復原快照在這裡記：applyCut 結束時頁面已解鎖，等 /api/plan 的空檔
 // 人可以改別格，等檢查回來才記就會把改完的樣子當成清掉後那一刻，檢查丟錯則整個沒記到；#1265 單元 3 審查設計洞 1）。
-async function cutWall(wall, boxes, done, change, repairing = false, cut = null) {
+async function cutWall(wall, boxes, done, change, {repairing = false, cut, keepFillIds = false} = {}) {
   if (inputBusy) { note("上一個改動還在處理，請稍等再切", "notice"); return false; }
   const mirror = change && window.zoneSymmetry.isOn() ? change : null;
   const unlock = window.lockZoneCut();
-  const applied = applyCut(wall, boxes, done, mirror, repairing);
+  const applied = applyCut(wall, boxes, done, mirror, repairing, keepFillIds);
   if (mirror && !pendingMirror) pendingMirror = applied;
   let outcome;
   try {
@@ -295,7 +295,7 @@ function cutZoneSettings() {
 }
 // 這一面開著還沒套用的實測阻抗草稿就不切：放開時（applyCut）與拖著時的預覽（mirrorPreview）講同一句。
 const sourceDraftWords = wall => `${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`;
-async function applyCut(wall, boxes, done, mirror, repairing) {
+async function applyCut(wall, boxes, done, mirror, repairing, keepFillIds) {
   if (measuredDrafts[wall]) { note(sourceDraftWords(wall), "notice"); return; }
   const draft = wallDocument();
   showSelectionBanner = false; mirrorWarning = null; banner();
@@ -303,6 +303,7 @@ async function applyCut(wall, boxes, done, mirror, repairing) {
   document.querySelector("main").inert = true;
   let data, changedWalls, message = "", kind = "ok", fields = "", repairBefore = null;
   const payload = {scheme: draft, wall, boxes};
+  if (keepFillIds) payload.keep_fill_ids = true;
   const settings = cutZoneSettings();
   if (settings) payload.zone_settings = settings;
   if (mirror) payload.mirror = {...mirror, protected_walls: Object.keys(measuredDrafts)};
@@ -1109,7 +1110,7 @@ function renderClearSlot(wall) {
                      revision: editRevision, print: undoPrint()};
       renderClearSlot(wall);
     };
-    await cutWall(wall, [], () => { elevationSelected = null; }, undefined, false, cut);
+    await cutWall(wall, [], () => { elevationSelected = null; }, undefined, {cut});
   });
   slot.append(clear);
 }

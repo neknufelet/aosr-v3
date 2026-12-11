@@ -326,7 +326,7 @@ function carved(wall, opening) {
 // 「每一塊沿用誰」改材料，不再先切再換、或先換再切兩趟送——兩趟之間鎖會放開，人換了房間第二趟就改到別間，失敗還留半成品。
 // 伺服器補滿的格子照中心沿用舊區：中心落在舊門窗那一塊（搬走、刪掉）的換回這一面的初始材質，不然多一塊從地到頂的門；
 // 新加的那一區換成門窗；其他區照沿用的那一塊放回散射係數（切牆的回覆只帶材料）。
-async function cutOpening(wall, boxes, added = null) {
+async function cutOpening(wall, boxes, {added, keepFillIds = false} = {}) {
   const before = new Map(zoneList(wall).map(zone => [zoneKey(zone), zone]));
   const doors = new Set(openings().filter(item => item.wall === wall).map(item => item.zone.id));
   // 門窗以外的那幾區（切之前）：材料、散射、做法全都一樣，挪走（刪掉、移開）門窗空出來的那一塊就接著用它們那一份
@@ -360,7 +360,7 @@ async function cutOpening(wall, boxes, added = null) {
       if (surface.scattering) zone.scattering = structuredClone(surface.scattering); else delete zone.scattering;
     }
   };
-  if (await cuts().cutWall(wall, boxes, settle)) return true;
+  if (await cuts().cutWall(wall, boxes, settle, undefined, {keepFillIds})) return true;
   // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
   window.showSetupTab?.("openings");  // 右欄在別頁時（牆面圖上用方向鍵搬）那一句也要看得到
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
@@ -373,7 +373,7 @@ async function moveOpening(wall, id, place, keepSize = false) {
   // 換掉（焦點落空），或把滑鼠正按著的「刪掉」換掉（那一下點擊被吃掉，審 #1496 第二輪第 2 條）。牆面圖上拖過去的那一塊畫回原位。
   if (problem) { window.showSetupTab?.("openings"); openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
   openingSaid("");
-  await cutOpening(wall, carved(wall, box));
+  await cutOpening(wall, carved(wall, box), {keepFillIds: keepSize});
   renderInitialMaterials();
   // 切牆鎖頁（main.inert）時瀏覽器會把焦點從鎖住的格子拿掉，鎖期間這一塊又被換新，app.js 的鎖放不回去；切完焦點還在頁面
   // 本身，就放回 Tab 到的那一格。鎖著的期間人點不到別處，所以這時落在頁面本身的焦點一定是被鎖弄掉的。
@@ -414,7 +414,7 @@ async function addOpening(wall, entry) {
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
   // 加好就在牆面圖上選中它，接著直接拖。
-  if (await cutOpening(wall, carved(wall, box), {id, entry})) { showWall(wall); openingPicked = {wall, id, owner: openedId}; }
+  if (await cutOpening(wall, carved(wall, box), {added: {id, entry}})) { showWall(wall); openingPicked = {wall, id, owner: openedId}; }
   renderInitialMaterials();
 }
 // 送出一格時另外三格照方案現在那一份重算，不用畫這一塊那時候的快照：打字中這一塊延後重畫，那段時間門可能在別處被改過

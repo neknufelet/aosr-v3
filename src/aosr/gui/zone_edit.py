@@ -90,6 +90,7 @@ class ZoneCut(BaseModel):
     # 網頁每一面每一區記的做法（設計設定，牆 → 區代號 → 那一區的設定，內容不在這裡核）：重補框外時，做法不同的兩區不併成一塊
     # （Astra 再審 #1473 r1-2）。舊呼叫端不送就只看材料與散射係數。
     zone_settings: dict[str, dict[str, object]] | None = None
+    keep_fill_ids: bool = False  # 01 搬門窗：相鄰的舊補滿區各自保留。
 
 
 class ZoneCutError(ValueError):
@@ -221,17 +222,15 @@ def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, obje
 
 
 def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
-                settings: Mapping[str, object] | None) -> FillResult:
-    """補滿的每一塊沿著切之前那幾區的邊切成格，相鄰的格材料、散射係數與記的做法都一樣才併（併法同補滿：先沿 u 併最長、
-    再往 v 疊）。修前一塊跨過兩區只認中心那一區，框外另一半默默換了材料、散射或做法（Astra 再審 #1473 r1-1、r1-2、r2-N1；
-    #1272-1 只替鏡像重切對面加了檢查）。代號照補滿的規矩重編。"""
+                settings: Mapping[str, object] | None, *, keep_fill_ids: bool = False) -> FillResult:
+    """沿舊補滿區的邊切成格，按材料、散射與做法併格（先沿 u 併最長，再往 v 疊）。搬門窗時只併同一舊區的格。"""
     # 只看切之前自動補的那幾區：畫的框原樣在的話整塊都在新的框裡；搬走、改小或刪掉的框空出來的地方不另外切成一條
     # （不然搬 5 公分就剩一條窄條切不下去）；空位切出的格交 _inherited 按共邊找材料，沒共邊才查中心。
     rectangles = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not rectangles:
         return result
     def key(source: str, surface: dict[str, object]) -> str:
-        return _surface_key(source, surface, settings)
+        return source if keep_fill_ids else _surface_key(source, surface, settings)
     drawn = [zone for zone in result.zones if zone.id not in result.filled_ids]
     pieces: list[tuple[float, float, float, float]] = []
     for zone in result.zones:
@@ -397,6 +396,34 @@ def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dic
     return sources
 
 
+def _fill_ids_after_move(result: FillResult, rectangles: Sequence[MaterialBox],
+                         sources: Mapping[str, tuple[str, dict[str, object]]]) -> dict[str, str]:
+    """舊自動區留給與原區重疊最多的那一塊。另切的塊用新的代號，跳過這一刀前所有的代號。"""
+    previous = {box.id: box for box, _ in rectangles if is_fill_id(box.id)}
+    retained: dict[str, tuple[float, str]] = {}
+    for zone in result.zones:
+        if zone.id not in result.filled_ids:
+            continue
+        source = sources[zone.id][0]
+        old = previous.get(source)
+        if old is None:
+            continue
+        du = min(zone.u_m[1], old.u_m[1]) - max(zone.u_m[0], old.u_m[0])
+        dv = min(zone.v_m[1], old.v_m[1]) - max(zone.v_m[0], old.v_m[0])
+        if du > EDGE_MERGE_TOL and dv > EDGE_MERGE_TOL and du * dv > retained.get(source, (0.0, ""))[0]:
+            retained[source] = (du * dv, zone.id)
+    ids = {zone_id: source for source, (_, zone_id) in retained.items()}
+    counter = 0
+    for zone_id in result.filled_ids:
+        if zone_id in ids:
+            continue
+        counter += 1
+        while f"{FILL_PREFIX}{counter}" in previous:
+            counter += 1
+        ids[zone_id] = f"{FILL_PREFIX}{counter}"
+    return ids
+
+
 def _pull(value: float, edges: list[float]) -> float:
     for edge in edges:
         if abs(value - edge) <= EDGE_MERGE_TOL:
@@ -462,7 +489,7 @@ def _check_drawn(wall: str, boxes: Sequence[Box]) -> None:
 
 
 def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox],
-             settings: Mapping[str, Mapping[str, object]] | None = None) -> dict[str, object]:
+             settings: Mapping[str, Mapping[str, object]] | None = None, *, keep_fill_ids: bool = False) -> dict[str, object]:
     """切一面牆，回 ``zones``（這一面新的分區清單）、``filled_ids``（自動補的代號）、``inherited``（每一塊沿用誰的材料）。
     ``settings`` 是網頁每一面每一區記的做法（牆 → 區代號 → 設定）：框外重補時做法不同的區不併。"""
     room = draft_room(document)
@@ -480,7 +507,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     result = fill_wall(wall, width, height, drawn, min_side_m=0.0)
     if result.problems:
         raise ZoneCutError("；".join(result.problems), result.problems)
-    result = _kept_apart(result, previous, whole, settings.get(wall) if settings else None)
+    result = _kept_apart(result, previous, whole, settings.get(wall) if settings else None, keep_fill_ids=keep_fill_ids)
     thin = [zone for zone in result.zones if zone.id in result.filled_ids and too_small(zone)]
     if thin:
         problems = [f"牆面 {wall}：補滿後剩一條 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺的窄條，"
@@ -489,12 +516,14 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     freed: list[dict[str, object]] = []
     sources = _inherited(result, previous, whole, settings.get(wall) if settings else None, freed_from=freed)
     _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None)
+    fill_ids = _fill_ids_after_move(result, previous, sources) if keep_fill_ids else {}
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:
         source, surface = sources[zone.id]
-        inherited[zone.id] = source
-        zones.append({"area": "rectangle", "id": zone.id, "u_m": list(zone.u_m), "v_m": list(zone.v_m),
+        identifier = fill_ids.get(zone.id, zone.id)
+        inherited[identifier] = source
+        zones.append({"area": "rectangle", "id": identifier, "u_m": list(zone.u_m), "v_m": list(zone.v_m),
                       **deepcopy(surface)})
     try:
         # 只核這一面的蓋滿與不重疊（同方案那一把精確判法）；材料參數不在這裡核。
@@ -502,7 +531,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
             area="rectangle", id=zone.id, u_m=zone.u_m, v_m=zone.v_m) for zone in result.zones)})
     except ValidationError as exc:
         raise ZoneCutError("；".join(str(error["msg"]) for error in exc.errors())) from exc
-    return {"zones": zones, "filled_ids": list(result.filled_ids), "inherited": inherited,
+    return {"zones": zones, "filled_ids": [fill_ids.get(key, key) for key in result.filled_ids], "inherited": inherited,
             **({"freed_from": freed} if freed else {})}
 
 
@@ -808,7 +837,7 @@ async def zone_cut(request: Request) -> Response:
         if body.mirror is not None:
             draft_room(body.scheme)  # 跟一般切法同一把草稿驗證，再讀舊框（Astra 補審 #1272 第 7 條：修前缺 scene 回 500）
             return JSONResponse(cut_mirrored(body, body.mirror))
-        return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
+        return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings, keep_fill_ids=body.keep_fill_ids))
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
                              "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in (*exc.thin, *exc.outside)]},
