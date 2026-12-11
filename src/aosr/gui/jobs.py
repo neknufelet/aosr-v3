@@ -204,7 +204,8 @@ class JobManager:
             digest = hashlib.sha256(content).hexdigest()
             if self._scheme_running(name, digest):
                 raise SchemeAlreadyRunning(f"「{name}」這份方案正在計算，請等這一筆結束再開算")
-            snapshot = self.data_dir / "runs" / run_id / scheme_path.name
+            # 固定檔名，讓任意合法方案代號都不會撞到結果頁的比較快照。
+            snapshot = self.data_dir / "runs" / run_id / "scheme.json"
             snapshot.parent.mkdir(exist_ok=True)
             stream = snapshot.open("xb")
             try:
