@@ -39,7 +39,7 @@ from aosr.gui.gradient_prepare import GradientPrepare, gradient_prepare_routes
 from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.surrogate_builds import SurrogateBuilds, surrogate_routes
-from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus
+from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus, SchemeAlreadyRunning
 from aosr.gui.modal_jobs import ModalJobs, scheme_snapshot, stop_request_page
 from aosr.gui.compare_view import CompareView, build_compare_view, compare_run_notices, curves_csv, summary_csv
 from aosr.gui.capability_view import capability_lists
@@ -542,6 +542,8 @@ class GuiHandlers:
             if problems:
                 return _problems_response(problems, scheme)
             return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start(path))))
+        except SchemeAlreadyRunning as exc:
+            return _bad(exc, 409)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
