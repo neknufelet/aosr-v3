@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Final
 
-from aosr.config.quality_targets import EntryStatus, QualityPurpose, Unit
+from aosr.config.quality_targets import EntryStatus, QualityPurpose
 from aosr.scoring.contract import (
     CategoryCost,
     CategoryEvaluation,
@@ -25,6 +25,7 @@ from aosr.scoring.cost_shapes import (
 )
 from aosr.scoring.review_alert import PeakDipReviewAlert, ReviewAlert
 from aosr.scoring.timbre import SETTING_KEYS as _TIMBRE_SETTING_KEYS
+from aosr.scoring.unit_contract import TIMBRE_TARGET_UNITS
 
 
 _WEIGHTS_KEY: Final[str] = "timbre_balance.within_category_weights"
@@ -46,13 +47,6 @@ TIMBRE_TARGET_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "residual_rms": (_RESIDUAL_KEY,),
     "target_deviation": (_DEVIATION_KEY,),
     "peaks_dips": (_PEAK_KEY, _DIP_KEY),
-}
-TIMBRE_TARGET_UNITS: Final[dict[str, Unit]] = {
-    _TILT_KEY: "dB/oct",
-    _RESIDUAL_KEY: "dB",
-    _DEVIATION_KEY: "dB",
-    _PEAK_KEY: "dB",
-    _DIP_KEY: "dB",
 }
 
 

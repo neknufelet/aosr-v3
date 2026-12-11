@@ -39,6 +39,7 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
 from aosr.scoring.timbre import _octave_mean_level_db
+from aosr.scoring.unit_contract import LISTENING_AREA_TARGET_UNITS
 from aosr.scoring.placement import (
     PlacementMismatchError,
     merge_or_empty,
@@ -51,6 +52,12 @@ from aosr.scoring.source_model_identity import (
 )
 
 LISTENING_AREA_EVALUATOR_VERSION: Final[str] = "aosr.scoring.listening_area.v7"
+# 有登記簿目標的原始量：量法名稱對到目標鍵；峰谷一致性的單位是 1，沒有目標鍵。
+_LISTENING_AREA_METRIC_KEYS: Final[dict[str, str]] = {
+    "tilt": "listening_area_stability.tilt_weighted_mean_deviation",
+    "ripple_rms": "listening_area_stability.ripple_rms_weighted_mean_deviation",
+    "overall_level": "listening_area_stability.overall_level_weighted_mean_deviation",
+}
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 Distance = Callable[["ReceiverPointResult", "ReceiverPointResult"], float]
 
@@ -243,9 +250,21 @@ def _level_distance(bounds_hz: tuple[float, float]) -> Distance:
 def _display_distances(bounds_hz: tuple[float, float]) -> tuple[tuple[str, Unit, Distance], ...]:
     """畫面與評估器共用的三種位置差量法。"""
     return (
-        ("tilt", "dB/oct", _scalar_distance(lambda item: item.tilt_db_per_octave)),
-        ("ripple_rms", "dB", _scalar_distance(lambda item: item.residual_rms_db)),
-        ("overall_level", "dB", _level_distance(bounds_hz)),
+        (
+            "tilt",
+            LISTENING_AREA_TARGET_UNITS[_LISTENING_AREA_METRIC_KEYS["tilt"]],
+            _scalar_distance(lambda item: item.tilt_db_per_octave),
+        ),
+        (
+            "ripple_rms",
+            LISTENING_AREA_TARGET_UNITS[_LISTENING_AREA_METRIC_KEYS["ripple_rms"]],
+            _scalar_distance(lambda item: item.residual_rms_db),
+        ),
+        (
+            "overall_level",
+            LISTENING_AREA_TARGET_UNITS[_LISTENING_AREA_METRIC_KEYS["overall_level"]],
+            _level_distance(bounds_hz),
+        ),
     )
 
 
@@ -551,14 +570,16 @@ def _unavailable(
 
 
 def _raw_quantities(payload: ListeningAreaStabilityPayload) -> tuple[RawQuantity, ...]:
-    metrics: tuple[tuple[str, StabilityComparison, Unit], ...] = (
-        ("tilt", payload.tilt_stability, "dB/oct"),
-        ("ripple_rms", payload.ripple_rms_stability, "dB"),
-        ("overall_level", payload.overall_level_stability, "dB"),
-        ("peak_dip_consistency", payload.peak_dip_consistency, "1"),
+    metrics: tuple[tuple[str, StabilityComparison], ...] = (
+        ("tilt", payload.tilt_stability),
+        ("ripple_rms", payload.ripple_rms_stability),
+        ("overall_level", payload.overall_level_stability),
+        ("peak_dip_consistency", payload.peak_dip_consistency),
     )
     quantities: list[RawQuantity] = []
-    for name, metric, unit in metrics:
+    for name, metric in metrics:
+        key = _LISTENING_AREA_METRIC_KEYS.get(name)
+        unit: Unit = "1" if key is None else LISTENING_AREA_TARGET_UNITS[key]
         for comparison_name, summary in (
             ("primary_to_surrounding", metric.primary_to_surrounding),
             ("surrounding_to_surrounding", metric.surrounding_to_surrounding),

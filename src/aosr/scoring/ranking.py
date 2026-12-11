@@ -44,7 +44,6 @@ from aosr.scoring.cost_shapes import (
 from aosr.scoring.listening_area_cost import (
     _LISTENING_AREA_ROLES,
     _LISTENING_AREA_TARGET_KEYS,
-    _LISTENING_AREA_TARGET_UNITS,
     _listening_area_principal_weights,
 )
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
@@ -83,10 +82,13 @@ from aosr.scoring.ranking_models import (
 from aosr.scoring.timbre_cost import (
     TIMBRE_ROLES as _TIMBRE_ROLES,
     TIMBRE_TARGET_KEYS as _TIMBRE_TARGET_KEYS,
-    TIMBRE_TARGET_UNITS as _TIMBRE_TARGET_UNITS,
     cost_timbre_evaluation as cost_timbre_evaluation,
     counted_depths as _counted_depths,
     principal_weights as _principal_weights,
+)
+from aosr.scoring.unit_contract import (
+    LISTENING_AREA_TARGET_UNITS as _LISTENING_AREA_TARGET_UNITS,
+    TIMBRE_TARGET_UNITS as _TIMBRE_TARGET_UNITS,
 )
 
 

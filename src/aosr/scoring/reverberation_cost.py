@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Final
 
 from aosr.config.quality_targets import (
+    QUALIFICATION_UNITS,
     EntryStatus,
     QualificationEntry,
     QualityPurpose,
@@ -88,10 +89,16 @@ def _setting(
     return entry
 
 
-def _qualification(purpose: QualityPurpose, key: str) -> QualificationEntry:
+def _qualification(
+    purpose: QualityPurpose, key: str, expected_unit: Unit | None = None
+) -> QualificationEntry:
     entry = purpose.entry(key)
     if not isinstance(entry, QualificationEntry):
         raise TypeError(f"{key} 不是資格規則")
+    if expected_unit is not None and entry.unit != expected_unit:
+        raise ValueError(
+            f"{key} 單位應為 {expected_unit}，登記簿寫 {entry.unit}"
+        )
     return entry
 
 
@@ -283,7 +290,9 @@ def eligibility_rules(purpose: QualityPurpose) -> tuple[int, tuple[float, ...], 
     """三條排名資格的值：不可估帶上限、關鍵頻帶（Hz）、最低有效帶數；CPU 排名與 JAX 六類同讀這一份。"""
     target_centers = set(target_intervals(purpose))
     max_unavailable = _qualification(purpose, _MAX_UNAVAILABLE_KEY).value
-    critical_bands = _qualification(purpose, _CRITICAL_BANDS_KEY).value
+    critical_bands = _qualification(
+        purpose, _CRITICAL_BANDS_KEY, QUALIFICATION_UNITS[_CRITICAL_BANDS_KEY]
+    ).value
     min_valid = _qualification(purpose, _MIN_VALID_KEY).value
     if not isinstance(max_unavailable, int) or not isinstance(min_valid, int):
         raise TypeError("殘響不可估帶上限與最低有效帶數必須是整數")

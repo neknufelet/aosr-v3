@@ -9,7 +9,7 @@ import hashlib
 import json
 import tomllib
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
 
@@ -27,6 +27,11 @@ Unit = Literal["dB", "dB/oct", "Hz", "oct", "s", "ms", "deg", "1"]
 # 一律 Strict：TOML 的 true 在寬鬆模式會被當成 1，靜靜變成一個數字（找碴席實測）。
 NumericValue = StrictInt | StrictFloat | tuple[StrictFloat, ...]
 QualificationValue = StrictInt | StrictFloat | tuple[StrictFloat, ...] | tuple[str, ...]
+# 資格規則裡帶物理單位的鍵：預期單位只在這裡登記一次（#405）。
+# 新加一條帶單位的資格鍵，先加一行到這裡；不然它會停在「沒有單位欄」的舊形狀。
+QUALIFICATION_UNITS: Final[dict[str, Unit]] = {
+    "ranking.eligibility.critical_bands": "Hz",
+}
 
 
 class _SourceRecord(BaseModel):
@@ -151,9 +156,26 @@ class WeightTable(BaseModel):
 
 
 class QualificationEntry(_SourceEntry):
-    """必評／選評清單或候選資料資格的一條規則。"""
+    """必評／選評清單或候選資料資格的一條規則；帶物理單位的一型另有 unit。"""
 
     value: QualificationValue
+    unit: Unit | None = None
+
+    @model_validator(mode="after")
+    def _unit_matches_the_qualification_contract(self) -> Self:
+        """頻率這類帶物理單位的資格鍵，缺單位或寫錯就在載入時指名那一條。"""
+        expected = QUALIFICATION_UNITS.get(self.key)
+        if expected is not None and self.unit != expected:
+            raise ValueError(f"{self.key} 單位應為 {expected}，登記簿寫 {self.unit}")
+        if expected is None and self.unit is not None:
+            raise ValueError(f"{self.key} 不是帶物理單位的資格規則，不該有 unit")
+        return self
+
+    def canonical(self) -> dict[str, object]:
+        """資格條目的單位是契約標註，不是數值；快照與指紋保持加欄前的形狀。"""
+        content = self.model_dump(mode="json", by_alias=True)
+        content.pop("unit", None)
+        return content
 
 
 QualityEntry = SettingEntry | TargetEntry | WeightTable | QualificationEntry
@@ -199,8 +221,16 @@ class QualityPurpose(BaseModel):
         raise KeyError(f"用途 {self.name} 沒有這個品質鍵：{key}")
 
     def canonical(self) -> dict[str, object]:
-        """正規化這個用途；表與權重列排序，數列的語意順序保留。"""
-        return self._sorted_copy().model_dump(mode="json", by_alias=True)
+        """正規化這個用途；表與權重列排序，數列的語意順序保留。
+
+        資格條目的 unit 是契約標註、不是可比較的數值；快照拿掉它，加欄前後的內容逐字相同。
+        """
+        sorted_copy = self._sorted_copy()
+        content = sorted_copy.model_dump(mode="json", by_alias=True)
+        content["qualification"] = [
+            item.canonical() for item in sorted_copy.qualification
+        ]
+        return content
 
     @property
     def fingerprint(self) -> str:
@@ -286,18 +316,17 @@ class QualityTargets(BaseModel):
 
         收全部用途；第一階段那一段不收（見 ``stage_one_sections``），所以加減那一段這個值不變。
         """
-        normalized = self.model_copy(
-            update={
-                "purposes": tuple(
-                    sorted(
-                        (item._sorted_copy() for item in self.purposes),
-                        key=lambda item: item.name,
-                    )
-                )
-            }
+        purposes = tuple(
+            sorted(
+                (item._sorted_copy() for item in self.purposes),
+                key=lambda item: item.name,
+            )
         )
         canonical = json.dumps(
-            normalized.model_dump(mode="json", by_alias=True),
+            {
+                "schema_version": self.schema_version,
+                "purpose": [item.canonical() for item in purposes],
+            },
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
