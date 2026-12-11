@@ -7,11 +7,8 @@ gmsh 沒有退回路徑：任何初始化、建模、切網格或取元素錯誤
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 import math
-import signal
-from threading import current_thread, main_thread
 from typing import TypeAlias
 
 import gmsh
@@ -299,24 +296,6 @@ def _boundary_wall_indices(
     return indices
 
 
-@contextmanager
-def _mesh_session() -> Iterator[None]:
-    """網格程式庫收尾會改掉作業系統的訊號處置，照 Python 原先記下的重裝。"""
-    saved = {}
-    if current_thread() is main_thread():
-        saved = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
-    try:
-        gmsh.initialize(readConfigFiles=False)
-        try:
-            yield
-        finally:
-            gmsh.finalize()
-    finally:
-        for number, handler in saved.items():
-            if handler is not None:
-                signal.signal(number, handler)
-
-
 def generate_shoebox_mesh(
     room: Room,
     *,
@@ -329,15 +308,16 @@ def generate_shoebox_mesh(
     """產生一張單緒、固定亂數種子的鞋盒線性四面體網格。
 
     gmsh node tag 不假設連續或依回傳順序穩定：先按 tag 升冪排序，排序位置成為
-    ``0..N-1``，所有元素連接再以同一張表重排。任何 gmsh 錯誤都往上拋；
-    關掉網格程式庫後會重裝原先的訊號處置。
+    ``0..N-1``，所有元素連接再以同一張表重排。任何 gmsh 錯誤都往上拋；``finally``
+    只負責一定關掉 gmsh，不重試、不換演算法。
     """
     characteristic_length = (
         sound_speed_m_s / max_frequency_hz / elements_per_wavelength
     )
     if partitions:
         partitions = prepared_partitions(room, partitions)
-    with _mesh_session():
+    gmsh.initialize(readConfigFiles=False)
+    try:
         gmsh.option.setNumber("General.Terminal", 0.0)
         gmsh.option.setNumber("General.NumThreads", 1.0)
         gmsh.option.setNumber("Mesh.MaxNumThreads3D", 1.0)
@@ -353,6 +333,8 @@ def generate_shoebox_mesh(
         gmsh.model.mesh.generate(3)
 
         return _read_mesh(room, partitions or {}, patches)
+    finally:
+        gmsh.finalize()
 
 
 def _read_mesh(room: Room, partitions: WallPartitions, patches: Sequence[_FragmentPatch]) -> ShoeboxMesh:

@@ -23,6 +23,7 @@ from scipy.sparse import vstack as sparse_vstack
 
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_FREQUENCIES_HZ
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Point, Room
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import (
@@ -152,10 +153,11 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
     sources, receivers = inputs.sources, inputs.receivers
     if not sources or not receivers:
         raise ValueError("聲源與座位都不能是空的")
-    mesh = generate_shoebox_mesh(
-        inputs.room, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
-        elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=inputs.sound_speed_m_s,
-        random_seed=FEM_MESH_RANDOM_SEED, partitions=inputs.partitions or None)
+    with keep_signal_handlers():
+        mesh = generate_shoebox_mesh(
+            inputs.room, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
+            elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=inputs.sound_speed_m_s,
+            random_seed=FEM_MESH_RANDOM_SEED, partitions=inputs.partitions or None)
     operators = assemble_p2_operators(mesh)
     frequencies = inputs.frequencies_hz
     rows = checked_impedance_rows(inputs.wall_impedances, frequencies)
