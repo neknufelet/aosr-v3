@@ -92,7 +92,9 @@ function drawPair() {
       item.status_text,
     ]);
   const heading = node("h3", selectedPair.text);
-  $("pair-detail").append(heading, tableElement(["量", "位置差", "暫定線", "超出多少", "狀態"], rows));
+  const items = [heading, tableElement(["量", "位置差", "暫定線", "超出多少", "狀態"], rows)];
+  if (view.listening_area.detail_note) items.push(node("p", view.listening_area.detail_note));
+  $("pair-detail").append(...items);
 }
 // 目前選的那一顆按鈕看得出來（aria-pressed）；選的不是周圍點彼此時，下拉選單回到提示那一格。
 function markPairs() {
@@ -138,7 +140,8 @@ function drawPairChoices() {
 function drawListening() {
   $("listening-scope").textContent = view.listening_area.scope_note;
   $("listening-status").textContent = view.listening_area.state === "unavailable" ?
-    `不可估：${view.listening_area.reason_codes.map(label).join("、")}` : "";
+    `不可估：${view.listening_area.reason_codes.map(label).join("、")}` :
+    (view.listening_area.detail_note || "");
   drawPairChoices();
   const summaries = view.listening_area.summaries.filter((item) => item.role === selectedRole);
   const element = table($("summary"), ["喇叭", "量", "組", "重要性加權平均", "最差位置對", "最差差值", "最差差距暫定線", "超出多少"],

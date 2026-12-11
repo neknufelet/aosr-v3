@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import combinations
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 from aosr.config.capabilities import Capability, CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
+from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, Unit, load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
 from aosr.physics.report_source import SourceModelKind
@@ -29,12 +30,13 @@ from aosr.scoring.contract import (
     ReceiverPointProvenance, TimbrePayload,
 )
 from aosr.scoring.listening_area import (
-    LISTENING_AREA_EVALUATOR_VERSION, PairDeviation, ReceiverPointResult,
+    PairDeviation, ReceiverPointResult,
     evaluate_listening_area, listening_area_pair_deviations, listening_area_settings_fingerprint,
 )
 from aosr.scoring.listening_area_channels import evaluate_listening_area_channels
 from aosr.scoring.listening_area_contract import ListeningAreaChannel
 from aosr.scoring.placement import point_placement
+from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.reflections import WINDOW_KEY, evaluate_reflections
 from aosr.scoring.reverberation import evaluate_reverberation
 from aosr.scoring.reverberation_cost import LOG_BASE_KEY
@@ -269,10 +271,9 @@ def _matches_channel_broadband_range(
 def _broadband_range_for_channel(
     result: SchemeResult,
     channel: ListeningAreaChannel,
-    payload: ListeningAreaChannelsPayload,
     current_range: tuple[float, float],
-) -> tuple[float, float]:
-    """依存檔設定指紋分辨重評與照存檔顯示：重評用現行登記頻帶，照存檔顯示用存檔記錄的頻帶。"""
+) -> tuple[float, float] | None:
+    """依存檔設定指紋分辨重評與照存檔顯示：只回傳經設定指紋證實的寬頻帶；證實不了時回 None。"""
     if _matches_channel_broadband_range(result, channel, current_range):
         return current_range
     purpose_range = _purpose_broadband_range(result)
@@ -283,9 +284,54 @@ def _broadband_range_for_channel(
         axis_range = (float(axis[0]), float(axis[-1]))
         if _matches_channel_broadband_range(result, channel, axis_range):
             return axis_range
-    if payload.listening_area_evaluator_version != LISTENING_AREA_EVALUATOR_VERSION and purpose_range is not None:
-        return purpose_range
-    return current_range
+    return None
+
+
+def _timbre_pair_deviations(
+    receiver_set: ReceiverSet,
+    point_results: Sequence[ReceiverPointResult],
+) -> tuple[PairDeviation, ...]:
+    """只依已證實音色點算傾斜與起伏逐座位差值（不含無法證實寬頻帶的 overall_level）。"""
+    by_id = {item.receiver_id: item for item in point_results}
+    primary = receiver_set.primary
+    surrounding = sorted(
+        (point for point in receiver_set.points if point.role is ReceiverRole.SURROUNDING),
+        key=lambda point: point.receiver_id,
+    )
+    if primary.receiver_id not in by_id or any(point.receiver_id not in by_id for point in surrounding):
+        return ()
+    primary_payload = by_id[primary.receiver_id].timbre_evaluation.payload
+    if not isinstance(primary_payload, TimbrePayload):
+        return ()
+    specs: tuple[tuple[str, Unit, str], ...] = (
+        ("tilt", "dB/oct", "tilt_db_per_octave"),
+        ("ripple_rms", "dB", "residual_rms_db"),
+    )
+    pairs: list[PairDeviation] = []
+    for metric, unit, attr in specs:
+        primary_value = float(getattr(primary_payload, attr))
+        for point in surrounding:
+            point_payload = by_id[point.receiver_id].timbre_evaluation.payload
+            if not isinstance(point_payload, TimbrePayload):
+                return ()
+            pairs.append(PairDeviation(
+                metric=metric, group="primary_to_surrounding",
+                receiver_id=point.receiver_id, reference_id=primary.receiver_id,
+                value=abs(float(getattr(point_payload, attr)) - primary_value),
+                unit=unit, weight=point.importance,
+            ))
+        for left, right in combinations(surrounding, 2):
+            left_payload = by_id[left.receiver_id].timbre_evaluation.payload
+            right_payload = by_id[right.receiver_id].timbre_evaluation.payload
+            if not isinstance(left_payload, TimbrePayload) or not isinstance(right_payload, TimbrePayload):
+                return ()
+            pairs.append(PairDeviation(
+                metric=metric, group="surrounding_to_surrounding",
+                receiver_id=right.receiver_id, reference_id=left.receiver_id,
+                value=abs(float(getattr(right_payload, attr)) - float(getattr(left_payload, attr))),
+                unit=unit, weight=left.importance * right.importance,
+            ))
+    return tuple(pairs)
 
 
 def listening_area_deviations_by_role(
@@ -319,10 +365,14 @@ def listening_area_deviations_by_role(
             result_by_role[channel.role] = ()
             continue
         broadband_range_hz = _broadband_range_for_channel(
-            result, channel, payload, current_broadband_range,
+            result, channel, current_broadband_range,
         )
-        result_by_role[channel.role] = listening_area_pair_deviations(
-            result.scheme.receiver_set, points, broadband_range_hz=broadband_range_hz,
+        result_by_role[channel.role] = (
+            listening_area_pair_deviations(
+                result.scheme.receiver_set, points, broadband_range_hz=broadband_range_hz,
+            )
+            if broadband_range_hz is not None
+            else _timbre_pair_deviations(result.scheme.receiver_set, points)
         )
     return result_by_role
 

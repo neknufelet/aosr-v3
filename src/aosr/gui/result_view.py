@@ -21,27 +21,23 @@ from aosr.gui.capability_view import capability_lists
 from aosr.gui.caveats import CaveatItem, result_caveat, result_caveats
 from aosr.gui.furniture_view import furniture_rows, furniture_surface, has_furniture_paths
 from aosr.config.quality_targets import QualityTargets, TargetEntry, load_quality_targets
-from aosr.gui.labels import (
-    DIRECTIONS, LABELS as LABELS, FLAG_TEXTS as FLAG_TEXTS, LISTENING_POINTS, WALLS, listening_point_label, speaker_label,
-)
+from aosr.gui.labels import (DIRECTIONS, LABELS as LABELS, FLAG_TEXTS as FLAG_TEXTS, LISTENING_POINTS, WALLS,
+                             listening_point_label, speaker_label)
 from aosr.reporting.compare import compare_results
 from aosr.reporting.display import (
-    BASELINE_NOTE, LOW_FREQUENCY_DECAY_NOTE,
-    REVERBERATION_ROOM_NOTE, SPATIAL_IMPRESSION_NOTE, level_db,
-    FURNITURE_BOUNDARY_NOTE, FURNITURE_COVERAGE_NOTE, FURNITURE_DIRECTIVITY_NOTE,
-    FURNITURE_FINITE_SIZE_NOTE, FURNITURE_FLUTTER_NOTE, FURNITURE_MODEL_NOTE, FURNITURE_REASON,
-    FURNITURE_REFLECTION_NOTE, FURNITURE_REVERBERATION_NOTE, FURNITURE_TRANSMISSION_NOTE,
-    FURNITURE_SCATTERING_NOTE, FURNITURE_VALIDATION_NOTE, furniture_ranking_note,
+    BASELINE_NOTE, LOW_FREQUENCY_DECAY_NOTE, REVERBERATION_ROOM_NOTE, SPATIAL_IMPRESSION_NOTE, level_db,
+    FURNITURE_BOUNDARY_NOTE, FURNITURE_COVERAGE_NOTE, FURNITURE_DIRECTIVITY_NOTE, FURNITURE_FINITE_SIZE_NOTE,
+    FURNITURE_FLUTTER_NOTE, FURNITURE_MODEL_NOTE, FURNITURE_REASON, FURNITURE_REFLECTION_NOTE,
+    FURNITURE_REVERBERATION_NOTE, FURNITURE_TRANSMISSION_NOTE, FURNITURE_SCATTERING_NOTE, FURNITURE_VALIDATION_NOTE,
+    furniture_ranking_note,
 )
 from aosr.reporting.evaluation import listening_area_deviations_by_role
 from aosr.reporting.result import PairResult, SchemeResult, Timings
 from aosr.reporting.low_frequency_display import low_frequency_response_note
 from aosr.reporting.scheme import Scheme
 from aosr.search.labels import speaker_setup_text
-from aosr.scoring.contract import (
-    CandidateEvaluation, CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload, QualityCategory,
-    ReverberationBand, ReverberationPayload,
-)
+from aosr.scoring.contract import (CandidateEvaluation, CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload,
+                                   QualityCategory, ReverberationBand, ReverberationPayload)
 from aosr.scoring.listening_area_contract import DeviationAggregate
 from aosr.scoring.ranking_models import EliminatedRow, MissingCategory, NotEvaluatedRow, RankingResult
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
@@ -246,6 +242,7 @@ class ListeningAreaView(ViewModel):
     summaries: tuple[SummaryView, ...]
     pairs: tuple[PairView, ...]
     pair_choices: tuple[PairChoiceView, ...]
+    detail_note: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class ResultView(ViewModel):
@@ -838,22 +835,23 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
                   if point.role.value == "surrounding"), default=0.0)
     scope = f"周圍點離主位最遠 {radius:.2f} 公尺；其他座位本版未評"
     if evaluation is None or payload is None:
-        return ListeningAreaView(
-            scope_note=scope, state="not_evaluated" if evaluation is None else "unavailable",
-            reason_codes=tuple(code.value for code in evaluation.reason_codes) if evaluation is not None else (),
-            summaries=(), pairs=(), pair_choices=(),
-        )
+        return ListeningAreaView(scope_note=scope, state="not_evaluated" if evaluation is None else "unavailable",
+                                 reason_codes=tuple(c.value for c in evaluation.reason_codes) if evaluation else (),
+                                 summaries=(), pairs=(), pair_choices=())
     if not isinstance(payload, ListeningAreaChannelsPayload):
         raise ValueError("聆聽區資料格式無效")
     purpose = registry.purpose(result.scheme.purpose)
     deviations_by_role = listening_area_deviations_by_role(
-        result, evaluation, payload,
-        quality_targets_path=path, stored_candidate=stored_candidate,
-    )
+        result, evaluation, payload, quality_targets_path=path, stored_candidate=stored_candidate)
     summaries: list[SummaryView] = []
     pairs: list[PairView] = []
+    detail_note = ""
     for channel in payload.channels:
         deviations = deviations_by_role[channel.role]
+        detail_note = detail_note or (
+            "需要重算：無法確認存檔逐點音色，逐座位明細不顯示數字" if not deviations else
+            "需要重算：找不到能證實的舊寬頻帶，音量差逐座位明細不顯示數字"
+            if not any(item.metric == "overall_level" for item in deviations) else "")
         for metric, field, target_key in _METRICS:
             target = purpose.entry(f"listening_area_stability.{target_key}")
             assert isinstance(target, TargetEntry) and isinstance(target.value, float | int)
@@ -868,17 +866,16 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
                 group=item.group, receiver_id=item.receiver_id, reference_id=item.reference_id,
                 value=item.value, value_text=_measure(item.value, item.unit), unit=item.unit,
                 limit=limit, limit_text=_measure(limit, item.unit),
-                excess_text=_excess(item.value - limit, item.unit),
-                over_limit=item.value > limit,
+                excess_text=_excess(item.value - limit, item.unit), over_limit=item.value > limit,
                 baseline_note=BASELINE_NOTE if target.status == "baseline" else "",
                 status_text=("超過暫定線" if item.value > limit else "未超過") +
                 (f"；{BASELINE_NOTE}" if target.status == "baseline" else ""),
             ) for item in deviations if item.metric == metric)
+    choices = _pair_choices(tuple(pairs), result.scheme.receiver_set.primary.receiver_id, point_names)
     return ListeningAreaView(scope_note=scope, state=evaluation.state.value,
                              reason_codes=tuple(code.value for code in evaluation.reason_codes),
                              summaries=tuple(summaries), pairs=tuple(pairs),
-                             pair_choices=_pair_choices(tuple(pairs),
-                                                        result.scheme.receiver_set.primary.receiver_id, point_names))
+                             pair_choices=choices, detail_note=detail_note)
 
 
 def _ranking_text(status: str, reasons: tuple[str, ...], missing: tuple[MissingCategory, ...],
