@@ -452,7 +452,11 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         ).json_value()
         page.mouse.click(other["x"], other["y"])
         expect(page.locator("#zone-panel")).to_have_count(0)
-        assert page.locator("#zone-map").evaluate("map => Boolean(map.closest('[inert]'))")
+        assert page.evaluate("""() => {
+          const staleMap = document.querySelector('#zone-map');
+          renderZoneOverview();
+          return !staleMap.isConnected && Boolean(document.querySelector('#zone-map')) && document.body.inert;
+        }""")
         assert saved == []
         held.release()
         page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
