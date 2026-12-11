@@ -354,8 +354,8 @@ def _outside_lower_tilt_dependency_record() -> dict[str, object]:
                 np.asarray(data.frequencies_hz), settings.timbre,
                 matching_range_hz=settings.ripple_range_hz, broadband_range_hz=settings.broadband_range_hz,
             )
-            result = evaluate(fixed, jnp.asarray(data.total_energy, dtype=jnp.float64))
-            rows.append((data.frequencies_hz[index], bool(result.valid), float(result.tilt_db_per_octave)))
+            response = evaluate(fixed, jnp.asarray(data.total_energy, dtype=jnp.float64))
+            rows.append((data.frequencies_hz[index], bool(response.valid), float(response.tilt_db_per_octave)))
         modes[name] = rows
     return {"lower_hz": lower_hz, "numpy_tilts": numpy_tilts, "modes": modes}
 
