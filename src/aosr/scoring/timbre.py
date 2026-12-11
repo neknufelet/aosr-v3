@@ -612,17 +612,27 @@ def _unavailable(
 _RAW_GAP_STEPS: Final[float] = 1.5
 
 
+def _advances_have_isolated_skip(advances: NDArray[np.int64]) -> bool:
+    """缺口兩側都還是相鄰宣告點（advance 1）才算少一點；整條較粗軸的均勻跳點不算。"""
+    return any(
+        advances[index - 1] == 1 and advances[index + 1] == 1
+        for index in np.flatnonzero(advances > 1)
+        if 0 < index < len(advances) - 1
+    )
+
+
 def _declared_axis_gap(
     frequencies: FloatArray, declared_axis: LowFrequencyAxis | None = None
 ) -> bool | None:
-    """用宣告軸逐點核對資料有沒有缺段；認不出是哪一條軸就回 None，交給局部判法。
+    """用宣告軸逐點核對資料有沒有缺段；核對不了回 None，由呼叫端照實標示。
 
     有明給宣告軸（報表頂欄那一格）時，資料必須都落在這條軸上；中間少任何一個宣告點就是缺段，
     不再看缺口兩側的間距比例——300 Hz 由密變疏的交界少一點時，1 Hz 那一格只有交界步距的
     0.49 倍，兩步加起來湊不到 1.5 倍，舊尺會放過（票 #943）。整條粗軸（例如合法的每八度 6 點
     軸）跟宣告軸之間每個實點都隔著宣告點、沒有一對相鄰實點，認不出是同一條軸，回 None。
-    沒給宣告軸時保留原本由實點推認、再比間距的判法：推認出來的軸身分沒有宣告可以核對，
-    寧可不誤擋合法的舊軸或自訂軸。
+    沒給宣告軸時由實點推認：整條資料剛好落在某一條正式軸上時，缺口兩側都還是相鄰宣告點才算
+    缺段；較粗的合法軸（例如 24 點軸落在 48 點軸裡）是均勻跳點，不算缺段，交給局部判法。
+    推認不出正式軸、或宣告軸與逐點表無法逐點相等時回 None，不冒充有洞、也不默默當成完整。
     """
     axes = (declared_axis,) if declared_axis is not None else tuple(LowFrequencyAxis)
     for axis in axes:
@@ -635,6 +645,12 @@ def _declared_axis_gap(
             continue
         if declared_axis is not None:
             return bool(np.any(advances > 1))
+        if not np.any(advances > 1):
+            return False
+        # 缺口兩側都還是相鄰宣告點時，直接算缺段：300 Hz 交界那一步的兩側間距比例
+        # 湊不到 1.5 倍，不能只靠下面的比例尺。
+        if _advances_have_isolated_skip(advances):
+            return True
         octaves = np.log2(declared)
         for index in np.flatnonzero(advances > 1):
             steps = np.diff(octaves[indices[index]:indices[index + 1] + 1])
@@ -657,7 +673,8 @@ def _has_gap(
     整個視窗寬，寬一倍）。半窗（含捨入護欄）跟 :func:`_smooth_energy` 同一支
     :func:`_smoothing_half_width_octave` 算，比法也一樣是中心加減半窗再跟鄰點比——先相減再比半窗，
     浮點上會差一個捨入，把平滑收得到的鄰點判成洞（審查席實測）。不平滑（寬度 0）先看有沒有宣告軸：
-    有就逐點核對（:func:`_declared_axis_gap`），沒有才由實點推認再用局部間距判。尺一律是 ``_RAW_GAP_STEPS``。
+    有就逐點核對（:func:`_declared_axis_gap`）；核對不了時不在這裡冒充有洞，交給 :func:`evaluate_timbre`
+    掛既有的覆蓋不足旗標。沒有宣告軸才由實點推認，再用局部間距判。尺一律是 ``_RAW_GAP_STEPS``。
     """
     octaves = np.log2(frequencies)
     steps = np.diff(octaves)
@@ -667,8 +684,12 @@ def _has_gap(
         half = _smoothing_half_width_octave(width_octave)
         left, right = octaves[:-1], octaves[1:]
         return bool(np.any((right > left + half) | (left < right - half)))
-    if check_runs and (declared_gap := _declared_axis_gap(frequencies, declared_axis)) is not None:
-        return declared_gap
+    if check_runs:
+        declared_gap = _declared_axis_gap(frequencies, declared_axis)
+        if declared_gap is not None:
+            return declared_gap
+        if declared_axis is not None:
+            return False
     if len(steps) == 1:
         return False
     left = np.concatenate(([steps[1]], steps[:-1]))
@@ -900,10 +921,7 @@ def _measured(
 
 
 def evaluate_timbre(
-    data: TimbreInput,
-    *,
-    purpose: str,
-    quality_targets_path: str | Path,
+    data: TimbreInput, *, purpose: str, quality_targets_path: str | Path,
     target_curve: TargetCurve | None = None,
 ) -> CategoryEvaluation:
     """量一份曲線的傾斜、起伏與對目標偏差，回 measured 或 unavailable 的類別評估。
@@ -920,7 +938,11 @@ def evaluate_timbre(
     if not _model_is_validated(data, dependency_ranges):
         flags.append(Flag.UNVALIDATED)
     narrowest = min(settings.smoothing_width_octave_tilt, settings.smoothing_width_octave_ripple)
-    if data_range[0] > coverage[0] or data_range[1] < coverage[1] or _has_gap(
+    # 宣告軸與逐點表無法逐點相等時核對不了（None）：照實掛覆蓋不足，不默默當成完整。
+    unverifiable = data.low_frequency_axis is not None and _declared_axis_gap(
+        frequencies, data.low_frequency_axis
+    ) is None
+    if data_range[0] > coverage[0] or data_range[1] < coverage[1] or unverifiable or _has_gap(
         frequencies, narrowest, declared_axis=data.low_frequency_axis
     ):
         flags.append(Flag.DATA_COVERAGE_SHORT)
@@ -932,9 +954,7 @@ def evaluate_timbre(
     for bounds in (*dependency_ranges, settings.tilt_fit_range_hz, settings.ripple_range_hz, settings.feature_range_hz):
         if int(np.count_nonzero(_in_range(frequencies, bounds))) < settings.min_points:
             return _unavailable(data, settings, ReasonCode.INSUFFICIENT_COVERAGE, _unique_flags(flags))
-    if _dependency_ranges_have_gap(
-        frequencies, dependency_ranges, settings, data.low_frequency_axis
-    ):
+    if _dependency_ranges_have_gap(frequencies, dependency_ranges, settings, data.low_frequency_axis):
         return _unavailable(
             data, settings, ReasonCode.TIMBRE_SCORING_RANGE_GAP, _unique_flags(flags)
         )
