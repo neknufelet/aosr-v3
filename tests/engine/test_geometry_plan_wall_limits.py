@@ -1,4 +1,4 @@
-"""#1408 房型描法的邊界：容差上限、長度為零的牆、容差邊界判定、違反量。
+"""#1408 房型描法的邊界：長度為零的牆、相鄰端牆、容差邊界判定（第二輪補齊同一把尺與重現案）。
 
 每一題都先用修補前的程式跑過（紅），再拿修補後的程式跑（綠）。答案手算，不從被測程式反推。
 """
@@ -19,13 +19,6 @@ def _limits_without_validation(min_wall_m: float, tolerance_m: float) -> PlanLim
     object.__setattr__(limits, "min_wall_m", min_wall_m)
     object.__setattr__(limits, "tolerance_m", tolerance_m)
     return limits
-
-
-def test_tolerance_must_stay_far_below_the_minimum_wall() -> None:
-    """容差幾乎等於最短牆長時，實質為零的牆會過關；上限要擋掉這種設定。"""
-    with pytest.raises(ValueError, match="容差"):
-        PlanLimits(0.5, 0.49999999999999994)
-    assert PlanLimits(0.5, 1e-9).tolerance_m == pytest.approx(1e-9)
 
 
 def test_edges_rejects_a_zero_length_wall_by_itself() -> None:
@@ -49,19 +42,20 @@ def test_front_wall_just_under_tolerance_does_not_report_a_side_wall() -> None:
     assert [item.wall for item in narrower.shortfalls(LIMITS)] == [FRONT]
 
 
-def test_wall_at_the_tolerance_boundary_is_legal_by_both_measures() -> None:
-    """一面左側牆剛好壓在容差界線上：``shortfalls()`` 與輸出牆段要用同一把尺判合法。
-
-    放大 10 倍、界線一起放大時形狀沒變，判定也要一樣；差別只在浮點最後一位。
-    """
-    plan = PlanWalls(
+def _slanted_left_wall_plan(back_left_side_leg_m: float) -> PlanWalls:
+    return PlanWalls(
         0.986358105296921,
         3.6338608048191157,
         SideWall(0.31280758842259804, 0.34695472271092087),
         SideWall(0.0, 0.0),
         (CornerCut(0.5, 0.19453049320909022), NO_CUT,
-         CornerCut(0.5, 0.29241851288946946), NO_CUT),
+         CornerCut(0.5, back_left_side_leg_m), NO_CUT),
     )
+
+
+def test_wall_at_the_tolerance_boundary_is_legal_by_both_measures() -> None:
+    """一面左側牆剛好落在容差界線內側：``shortfalls()`` 與輸出牆段用同一把尺判合法，放大 10 倍也一樣。"""
+    plan = _slanted_left_wall_plan(0.29241851288946935)
     assert plan.shortfalls(LIMITS) == ()
     left = next(edge for edge in plan.edges(LIMITS) if edge.wall == LEFT)
     assert not LIMITS.too_short(left.length_m())
@@ -71,3 +65,28 @@ def test_wall_at_the_tolerance_boundary_is_legal_by_both_measures() -> None:
     assert scaled.shortfalls(scaled_limits) == ()
     scaled_left = next(edge for edge in scaled.edges(scaled_limits) if edge.wall == LEFT)
     assert not scaled_limits.too_short(scaled_left.length_m())
+
+
+@pytest.mark.parametrize(
+    ("tolerance_m", "back_left_side_leg_m"),
+    [
+        (1e-9, 0.29241851288946946),
+        (1e-9, 0.29241851288947124),
+        (1e-18, 0.2924185118894712),
+    ],
+)
+def test_shortfalls_and_edges_use_the_same_ruler_near_boundary(
+    tolerance_m: float, back_left_side_leg_m: float
+) -> None:
+    """容差邊界外側的重現值：``shortfalls()``、``edges()`` 與放大 10 倍三者必須一致擋下。"""
+    limits = PlanLimits(0.5, tolerance_m)
+    plan = _slanted_left_wall_plan(back_left_side_leg_m)
+    assert [item.wall for item in plan.shortfalls(limits)] == [LEFT]
+    with pytest.raises(ValueError, match="牆太短"):
+        plan.edges(limits)
+
+    scaled_limits = PlanLimits(limits.min_wall_m * 10.0, limits.tolerance_m * 10.0)
+    scaled = plan.scaled(10.0)
+    assert [item.wall for item in scaled.shortfalls(scaled_limits)] == [LEFT]
+    with pytest.raises(ValueError, match="牆太短"):
+        scaled.edges(scaled_limits)

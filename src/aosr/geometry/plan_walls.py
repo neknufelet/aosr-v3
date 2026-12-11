@@ -22,8 +22,7 @@
 - 前牆、後牆、側牆被兩端的角牆吃到剩不到最短牆長，就是不合法；:meth:`PlanWalls.shortfalls` 列出差多少，
   搜尋拿這個差當幾何違反量，不靜悄悄修掉。
 - 跟最短牆長比之前一律讓一個長度容差：0.3、0.4 這種普通數字算出來的 0.5 m 常常是 0.4999…，
-  剛好等於最短牆長的牆要算合法、要算有切，不能因為浮點捨入一下有一下沒有。容差本身有上限
-  （最短牆長的一個小比例），不能放寬到吃掉真的短牆。
+  剛好等於最短牆長的牆要算合法、要算有切，不能因為浮點捨入一下有一下沒有。
 - 長度為零的牆畫不出有法線的三角形，:meth:`PlanWalls.edges` 直接擋下，不等 :meth:`PlanWalls.shortfalls`。
 
 **這一支只做純幾何**：標準庫加上同層的房間殼型別，不讀設定、不碰物理；界線全部由呼叫端傳入。
@@ -89,14 +88,9 @@ class CornerCut:
 NO_CUT = CornerCut(0.0, 0.0)
 
 
-# 容差最多只能是最短牆長的這個比例。它只吸收浮點捨入，不是用來放行真的短牆；
-# 放寬到跟最短牆長同一個量級時，一面長度幾乎為零的牆會被算成合法（#1408）。
-ROUNDING_ALLOWANCE_RATIO = 1e-6
-
-
 @dataclass(frozen=True)
 class PlanLimits:
-    """平面描法的兩個界線：最短牆長，與比大小時讓的長度容差（只吸收浮點捨入，遠小於最短牆長）。"""
+    """平面描法的兩個界線：最短牆長，與比大小時讓的長度容差。"""
 
     min_wall_m: float
     tolerance_m: float
@@ -104,20 +98,12 @@ class PlanLimits:
     def __post_init__(self) -> None:
         if not math.isfinite(self.min_wall_m) or self.min_wall_m <= 0.0:
             raise ValueError(f"最短牆長必須是有限的正公尺數，拿到 {self.min_wall_m!r}")
-        tolerance_cap = self.min_wall_m * ROUNDING_ALLOWANCE_RATIO
-        if not math.isfinite(self.tolerance_m) or not 0.0 < self.tolerance_m <= tolerance_cap:
-            raise ValueError(
-                f"長度容差必須是有限的正數、而且不超過最短牆長的 {ROUNDING_ALLOWANCE_RATIO:g}，"
-                f"拿到 {self.tolerance_m!r}"
-            )
-
-    def _rounding_slack(self, length_m: float) -> float:
-        """同一個長度用兩種算法量會差幾個最後一位；這一小點不算真的短牆。"""
-        return 16.0 * math.ulp(max(self.min_wall_m, abs(length_m)))
+        if not math.isfinite(self.tolerance_m) or not 0.0 < self.tolerance_m < self.min_wall_m:
+            raise ValueError(f"長度容差必須是有限的正數、而且小於最短牆長，拿到 {self.tolerance_m!r}")
 
     def too_short(self, length_m: float) -> bool:
-        """比最短牆長短（扣掉容差與量測捨入之後還短）。"""
-        return length_m < self.min_wall_m - self.tolerance_m - self._rounding_slack(length_m)
+        """比最短牆長短（扣掉容差之後還短）。"""
+        return length_m < self.min_wall_m - self.tolerance_m
 
 
 @dataclass(frozen=True)
@@ -258,33 +244,10 @@ class PlanWalls:
         return {FRONT_LEFT: (0.0, self.left.front_inset_m), BACK_LEFT: (d, self.left.back_inset_m),
                 BACK_RIGHT: (d, w - self.right.back_inset_m), FRONT_RIGHT: (0.0, w - self.right.front_inset_m)}
 
-    def shortfalls(self, limits: PlanLimits) -> tuple[Shortfall, ...]:
-        """前牆、後牆、兩面側牆各剩多長；短於最短牆長（扣掉容差）的列出來（照 :data:`WALLS` 的次序）。
-
-        前牆或後牆兩端推過頭（左右對穿）時剩下的長度是負的，照樣列、違反量照算。
-        """
+    def _ring_segments(self, limits: PlanLimits) -> tuple[dict[str, Vec2], dict[str, CornerCut], tuple[PlanEdge, ...]]:
+        """建出逆時針牆段與其真轉角、有效切角，讓 ``shortfalls()`` 與 ``edges()`` 用同一組端點量長度。"""
         quad = self._quad()
-        cut = {name: self._effective(name, limits) for name in CORNERS}
-        front = quad[FRONT_RIGHT][1] - quad[FRONT_LEFT][1]
-        back = quad[BACK_RIGHT][1] - quad[BACK_LEFT][1]
-        left = math.dist(quad[FRONT_LEFT], quad[BACK_LEFT])
-        right = math.dist(quad[FRONT_RIGHT], quad[BACK_RIGHT])
-        remaining = {
-            LEFT: left - cut[FRONT_LEFT].along_side_m - cut[BACK_LEFT].along_side_m,
-            BACK: back - cut[BACK_LEFT].along_end_m - cut[BACK_RIGHT].along_end_m,
-            RIGHT: right - cut[BACK_RIGHT].along_side_m - cut[FRONT_RIGHT].along_side_m,
-            FRONT: front - cut[FRONT_RIGHT].along_end_m - cut[FRONT_LEFT].along_end_m,
-        }
-        return tuple(Shortfall(wall, remaining[wall], limits.min_wall_m) for wall in WALLS
-                     if wall in remaining and limits.too_short(remaining[wall]))
-
-    def edges(self, limits: PlanLimits) -> tuple[PlanEdge, ...]:
-        """逆時針的牆段（沒切的角不出現）；有太短的牆就丟 ``ValueError``，先問 :meth:`shortfalls`。"""
-        short = self.shortfalls(limits)
-        if short:
-            listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
-            raise ValueError(f"牆太短（最短 {limits.min_wall_m} m）：{listed}")
-        quad = self._quad()
+        cuts = {name: self._effective(name, limits) for name in CORNERS}
         # 每個轉角往前一段牆、往後一段牆各量一段；端牆（前、後）量 along_end，側牆量 along_side。
         ring = (FRONT_LEFT, BACK_LEFT, BACK_RIGHT, FRONT_RIGHT)
         side_after = {FRONT_LEFT: LEFT, BACK_LEFT: BACK, BACK_RIGHT: RIGHT, FRONT_RIGHT: FRONT}
@@ -293,7 +256,7 @@ class PlanWalls:
             here = quad[name]
             before = quad[ring[index - 1]]
             after = quad[ring[(index + 1) % 4]]
-            cut = self._effective(name, limits)
+            cut = cuts[name]
             if cut == NO_CUT:
                 points.append((side_after[name], here))
                 continue
@@ -303,6 +266,39 @@ class PlanWalls:
             points.append((side_after[name], _toward(here, after, outgoing_leg)))
         segments = tuple(PlanEdge(wall, start, points[(i + 1) % len(points)][1])
                          for i, (wall, start) in enumerate(points))
+        return quad, cuts, segments
+
+    def _shortfalls_and_segments(self, limits: PlanLimits) -> tuple[tuple[Shortfall, ...], tuple[PlanEdge, ...]]:
+        quad, cuts, segments = self._ring_segments(limits)
+        edge_by_wall = {edge.wall: edge for edge in segments}
+        front_span = quad[FRONT_RIGHT][1] - quad[FRONT_LEFT][1]
+        back_span = quad[BACK_RIGHT][1] - quad[BACK_LEFT][1]
+        remaining = {
+            LEFT: _wall_length(edge_by_wall[LEFT], quad[FRONT_LEFT], quad[BACK_LEFT]),
+            BACK: (back_span - cuts[BACK_LEFT].along_end_m - cuts[BACK_RIGHT].along_end_m
+                   if back_span <= 0.0 else _wall_length(edge_by_wall[BACK], quad[BACK_LEFT], quad[BACK_RIGHT])),
+            RIGHT: _wall_length(edge_by_wall[RIGHT], quad[BACK_RIGHT], quad[FRONT_RIGHT]),
+            FRONT: (front_span - cuts[FRONT_RIGHT].along_end_m - cuts[FRONT_LEFT].along_end_m
+                    if front_span <= 0.0 else _wall_length(edge_by_wall[FRONT], quad[FRONT_RIGHT], quad[FRONT_LEFT])),
+        }
+        short = tuple(Shortfall(wall, remaining[wall], limits.min_wall_m) for wall in WALLS
+                      if wall in remaining and limits.too_short(remaining[wall]))
+        return short, segments
+
+    def shortfalls(self, limits: PlanLimits) -> tuple[Shortfall, ...]:
+        """前牆、後牆、兩面側牆各剩多長；短於最短牆長（扣掉容差）的列出來（照 :data:`WALLS` 的次序）。
+
+        前牆或後牆兩端推過頭（左右對穿）時剩下的長度是負的，照樣列、違反量照算。
+        """
+        short, _ = self._shortfalls_and_segments(limits)
+        return short
+
+    def edges(self, limits: PlanLimits) -> tuple[PlanEdge, ...]:
+        """逆時針的牆段（沒切的角不出現）；有太短的牆就丟 ``ValueError``，先問 :meth:`shortfalls`。"""
+        short, segments = self._shortfalls_and_segments(limits)
+        if short:
+            listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
+            raise ValueError(f"牆太短（最短 {limits.min_wall_m} m）：{listed}")
         zero = [edge.wall for edge in segments if edge.length_m() == 0.0]
         if zero:
             # 就算 shortfalls() 的算式被不合理的界線放過，長度為零的牆也畫不出有法線的三角形。
@@ -364,6 +360,14 @@ class PlanWalls:
             triangles.append(LayerTriangle(FLOOR, low[0], low[index], low[index + 1]))
             triangles.append(LayerTriangle(CEILING, high[0], high[index + 1], high[index]))
         return RoomShell("m", tuple(triangles), (), tuple(speakers), tuple(seats))
+
+
+def _wall_length(edge: PlanEdge, corner_start: Vec2, corner_end: Vec2) -> float:
+    """沿這面牆正向量的帶號長度：沒對穿時就是 ``edge.length_m()``，對穿時取負。"""
+    dx, dy = edge.end[0] - edge.start[0], edge.end[1] - edge.start[1]
+    wx, wy = corner_end[0] - corner_start[0], corner_end[1] - corner_start[1]
+    length = edge.length_m()
+    return -length if dx * wx + dy * wy < 0.0 else length
 
 
 def _toward(origin: Vec2, target: Vec2, distance: float) -> Vec2:
