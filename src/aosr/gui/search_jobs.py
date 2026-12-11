@@ -451,9 +451,21 @@ class SearchJobs:
                           "log_tail": tail_lines(self._steps(job.job_id) / f"{index}.log")})
         summary = None if folder is None else search_line(folder)
         best = None if status is None else status.refine.best
+        actions = self._actions(job, state, folder, status)
+        resume_snapshot_problem = None
+        if actions["resume"] and folder is not None:
+            try:
+                settings = SearchStore.open(folder).settings
+            except (OSError, ValueError):
+                resume_snapshot_problem = "unreadable"
+            else:
+                try:
+                    settings.require_execution()
+                except ValueError:
+                    resume_snapshot_problem = "old"
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 "stage_one": job.stage_one, "state": state, "state_text": STATE_TEXTS[state],
-                "actions": self._actions(job, state, folder, status),
+                "actions": actions, "resume_snapshot_problem": resume_snapshot_problem,
                 "search_id": None if folder is None else folder.name,
                 "search_url": None if folder is None else f"/searches/{folder.name}",
                 "summary": summary,

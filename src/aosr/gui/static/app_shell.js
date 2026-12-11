@@ -75,9 +75,14 @@ window.durationWords = (seconds) => {
     const more = links("app-more", "其他頁", MORE, here, false);
     top.append(brand, links("app-steps", "做一間房的步驟", STEPS, here, true), title, slot, more);
     body.prepend(top);
+    const controls = document.createElement("div");
+    controls.className = "app-top-controls";
+    if (STEPS.some(([href]) => href === here)) controls.classList.add("step-controls");
+    top.insertBefore(controls, more);
+    top.insertBefore(buildHistory(), controls);
     // 頁面自己的頂列小工具（輸入頁：房間名字那顆選單、尺寸）排在材料庫左邊。
     const tools = document.querySelector("[data-top-tools]");
-    if (tools) top.insertBefore(tools, more);
+    if (tools) controls.append(tools);
     // 「開新房間」每一頁都在頂列（老闆 12-01 找不到）：輸入頁自己有那一顆（打開範本那一塊），別頁是一顆白框連結，
     // 回輸入頁、開頁就打開那一塊（app.js 看網址的 ?new）。
     if (!document.getElementById("choose-template")) {
@@ -100,15 +105,14 @@ window.durationWords = (seconds) => {
         why.textContent = "右欄有改動沒存成，先處理再開新房間";
         why.hidden = false;
       });
-      top.insertBefore(fresh, more);
-      top.insertBefore(why, more);
+      controls.append(fresh, why);
     }
-    watchGpu(top, more);
+    watchGpu(top, slot);
   }
   // 顯卡沒接上就在頂列掛一句提醒（#1591，老闆 12-03：沒用顯卡要提醒）。網頁開機時在背景查，查完之前每幾秒再問一次；
   // 句子由伺服器給，頁面不自己判斷。一直問不到（舊服務沒有這一條）就不寫字。
   const GPU_POLL_MS = 3000, GPU_POLL_LIMIT = 60;
-  async function watchGpu(top, more, tries = 0) {
+  async function watchGpu(top, before, tries = 0) {
     let status = null;
     try {
       const reply = await fetch("/api/gpu-status", {cache: "no-store"});
@@ -116,14 +120,14 @@ window.durationWords = (seconds) => {
     } catch { status = null; }
     // 還在查、或這一次沒問到（網路斷一下、伺服器忙）都再問，總次數有上限。
     if ((status === null || status.state === "checking") && tries < GPU_POLL_LIMIT) {
-      setTimeout(() => watchGpu(top, more, tries + 1), GPU_POLL_MS);
+      setTimeout(() => watchGpu(top, before, tries + 1), GPU_POLL_MS);
       return;
     }
     if (!status?.warning || top.querySelector(".gpu-warn")) return;
     const warn = Object.assign(document.createElement("span"),
       {className: "gpu-warn", textContent: status.warning, title: status.warning});
     warn.setAttribute("role", "alert");
-    top.insertBefore(warn, more);
+    top.insertBefore(warn, before);
   }
   // 頂列步驟連結（01、02、03、04）離開這一頁之前，也等這一頁排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves；
   // 逐塊審主線第五步 5a M8：修前只有「開新房間」會等，按步驟連結直接離頁，排著的那一筆沒送出去）。等的時候又排進來的一起等完
@@ -172,8 +176,7 @@ window.durationWords = (seconds) => {
     link.href = url.pathname + url.search;
   }
   document.addEventListener("click", withScheme, true);
-  // ---- 正在算的那一跑（#1735 第 1 條）：每一頁頂列一顆「正在算 …　回去看 ▸」；別的腳本共用 window.aosrRunning() ----
-  const RUNNING_SEARCH = new Set(["starting", "searching", "finishing", "stopping"]);
+  // 頂列共用搜尋清單。各頁原有的跳頁與鎖定判斷仍從 window.aosrRunning() 取最新在算的一筆。
   const RUNNING_GRADIENT = new Set(["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"]);
   const RUNNING_BUILD = new Set(["preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping"]);
   const RUNNING_POLL_MS = 5000, RUNNING_ASK_MS = 4000;
@@ -184,48 +187,78 @@ window.durationWords = (seconds) => {
     } catch { return null; }  // 問不到就不畫、不報錯
   }
   let asking = null;
-  function newest() {
+  function searches() {
     if (asking) return asking;
     const pending = (async () => {
       const [search, gradient] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs")]);
-      const found = [];
-      for (const job of search?.jobs || []) {
-        if (!RUNNING_SEARCH.has(job.state)) continue;
-        const name = encodeURIComponent(job.scheme_id), id = encodeURIComponent(job.job_id);
-        found.push(job.stage_one
-          ? {scheme: job.scheme_id, stage: "01", doing: "搜房型", label: "搜房型中", href: `/?scheme=${name}`, job: job.job_id,
-             state_text: job.state_text, created_at: job.created_at}
-          : {scheme: job.scheme_id, stage: "02", doing: "搜擺位", label: "搜擺位中", href: `/search-start?scheme=${name}&job=${id}`,
-             job: job.job_id, state_text: job.state_text, created_at: job.created_at});
-      }
+      const rows = (search?.jobs || []).map(searchRow);
       for (const job of gradient?.jobs || []) {
         if (!RUNNING_GRADIENT.has(job.state)) continue;
-        found.push({scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中",
+        rows.push({scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中",
           href: `/gradient?scheme=${encodeURIComponent(job.scheme_id)}&job=${encodeURIComponent(job.job_id)}`,
-          job: job.job_id, state_text: job.state_text, created_at: job.created_at});
+          job: job.job_id, state_text: job.state_text, created_at: job.created_at, status: "live",
+          sentence: "正在試不同的材料搭配。",
+          stop: job.actions?.stop ? `/api/gradient/jobs/${encodeURIComponent(job.job_id)}/stop` : null});
       }
       const prep = gradient?.prepare;
-      if (prep && prep.state === "preparing") {
-        found.push({scheme: prep.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
-          href: `/gradient?scheme=${encodeURIComponent(prep.scheme_id)}`,
-          job: prep.build_id, state_text: prep.progress_text || "先準備中", created_at: prep.created_at});
-      }
+      if (prep?.state === "preparing") rows.push(preparationRow(prep, true));
       for (const build of gradient?.running_builds || []) {
-        if (!RUNNING_BUILD.has(build.state)) continue;
-        if (found.some((item) => item.job === build.build_id)) continue;
-        found.push({scheme: build.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
-          href: `/gradient?scheme=${encodeURIComponent(build.scheme_id)}`,
-          job: build.build_id, state_text: build.state_text || "先準備中", created_at: build.created_at});
+        if (!RUNNING_BUILD.has(build.state) || rows.some((row) => row.job === build.build_id)) continue;
+        rows.push(preparationRow(build, false));
       }
-      found.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));  // 有好幾個就取最新的
-      return found[0] || null;
+      rows.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+      return {rows, available: search !== null, running: rows.filter((row) => row.status === "live")};
     })();
     asking = pending;
     const done = () => { if (asking === pending) asking = null; };
     pending.then(done, done);
     return pending;
   }
-  window.aosrRunning = newest;
+  window.aosrRunning = async () => (await searches()).running[0] || null;
+
+  const JOB_PRESENTATION = {
+    starting: ["live", "正在準備搜尋。"],
+    searching: ["live", "正在試不同的選擇。"],
+    finishing: ["live", "正在仔細比較表現最好的幾組。"],
+    stopping: ["live", "已收到停止要求，正在停下來。"],
+    done: ["done", "已經比完，這次搜尋做完了。"],
+    stopped: ["paused", "這次搜尋已經停下來了。"],
+    interrupted: ["paused", "這次搜尋中途被中斷。"],
+    paused_time_limit: ["paused", "有一題算得太久，這次搜尋暫停了。"],
+    concluded: ["paused", "已經收尾，這次搜尋沒有做完。"],
+    failed: ["failed", "算的時候出錯了，詳細紀錄裡有原始訊息。"],
+  };
+  const STATUS_LABEL = {live: "還在跑", done: "跑完了", paused: "跑到一半停了", failed: "失敗了"};
+  const RESUME_PROBLEM = {
+    old: "這筆是舊版程式存的，現在的版本接不下去。",
+    unreadable: "讀不到這次搜尋先前的資料，現在接不下去。",
+  };
+  function searchRow(job) {
+    const [status, sentence] = Object.hasOwn(JOB_PRESENTATION, job.state)
+      ? JOB_PRESENTATION[job.state] : ["failed", "讀不到這次搜尋的情況。"];
+    const name = encodeURIComponent(job.scheme_id), id = encodeURIComponent(job.job_id);
+    const api = `/api/search-jobs/${id}`;
+    const doing = job.stage_one ? "搜房型" : "搜擺位";
+    return {scheme: job.scheme_id, stage: job.stage_one ? "01" : "02", doing, label: doing + "中",
+      href: job.stage_one ? `/?scheme=${name}` : `/search-start?scheme=${name}&job=${id}`,
+      job: job.job_id, state_text: job.state_text, created_at: job.created_at, status, progress: job.search_url,
+      sentence: RESUME_PROBLEM[job.resume_snapshot_problem] || sentence,
+      stop: status === "live" && job.actions?.stop ? api + "/stop" : null,
+      resume: job.actions?.resume && !job.resume_snapshot_problem ? api + "/resume" : null,
+      result: status === "done" && job.refine_best != null && job.search_url ? job.search_url : null};
+  }
+
+  function preparationRow(job, preparing) {
+    const id = encodeURIComponent(job.build_id);
+    const stop = preparing ? (job.can_stop ? "/api/gradient/prepare/stop" : null)
+      : (job.state === "stopping" ? null : `/api/gradient/surrogates/${id}/stop`);
+    return {scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
+      href: `/gradient?scheme=${encodeURIComponent(job.scheme_id)}`,
+      job: job.build_id, state_text: job.state_text || job.progress_text || "先準備中",
+      created_at: job.created_at, status: "live", sentence: "正在準備挑材料需要的資料。", stop,
+      stopBody: preparing ? {build_id: job.build_id} : {}};
+  }
+
   // 跳去正在算的那一跑之前先等這一頁排隊的存檔（02 的天雲，search_cloud.js 的 pendingSaves）做完；存不成回假、留在這一頁
   // （審查 #1735 第 3 條，跟頂列「開新房間」同一條路）。
   // 等的時候又排進來的也等完（跟 search_results.js 寫回前那一段同一個迴圈）；已經在等著走的再按一次不另開一條，回 null（審查 #1736 第 3 條）。
@@ -268,33 +301,125 @@ window.durationWords = (seconds) => {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     return opened || new URLSearchParams(location.search).get("scheme") || null;
   }
-  function drawRunning(info) {
-    const top = document.querySelector(".app-top");
-    if (top) {
-      const text = info ? `正在算 ${info.scheme} · ${info.label}　回去看 ▸` : "";
-      const old = top.querySelector("#top-running");
-      // 同一跑還在算：只換滑過的字，不重建連結（重建會讓用鍵盤停在上面的人失去焦點，審查 #1735 第 9 條）。
-      if (old && info && old.textContent === text && old.getAttribute("href") === info.href) {
-        old.title = info.state_text || "";
-      } else {
-      for (const why of top.querySelectorAll(".go-why")) why.remove();  // 那一句跟著那一顆：換了或沒了就收掉（審查 #1736 第二輪 b2）
-      old?.remove();
-      for (const dot of top.querySelectorAll(".top-running-dot")) dot.remove();
-      if (info) {
-        const steps = top.querySelector(".app-steps");
-        const link = Object.assign(goLink(info.href, text), {id: "top-running", className: "top-running"});
-        if (info.state_text) link.title = info.state_text;
-        steps.after(link);
-        const cell = [...steps.querySelectorAll("a")].find((node) => node.querySelector("b")?.textContent === info.stage);
-        if (cell) {
-          const dot = Object.assign(document.createElement("span"), {className: "top-running-dot"});
-          dot.setAttribute("role", "img");
-          dot.setAttribute("aria-label", "正在算");
-          cell.append(dot);
-        }
-      }
-      }
+  function buildHistory() {
+    const anchor = Object.assign(document.createElement("div"), {className: "search-history"});
+    const toggle = Object.assign(document.createElement("button"), {type: "button", textContent: "搜過的搜尋"});
+    const count = Object.assign(document.createElement("span"), {className: "history-live-count"});
+    toggle.append(count, " ▾");
+    toggle.setAttribute("aria-controls", "search-history-panel");
+    const panel = Object.assign(document.createElement("section"), {id: "search-history-panel", hidden: true});
+    panel.setAttribute("aria-label", "搜過的搜尋");
+    const message = Object.assign(document.createElement("p"), {className: "notice", hidden: true});
+    message.setAttribute("role", "status");
+    const list = document.createElement("div");
+    panel.append(message, list);
+    anchor.append(toggle, panel);
+    function show(open) {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
     }
+    show(false);
+    toggle.addEventListener("click", () => {
+      show(panel.hidden);
+      if (!panel.hidden) void watchRunning();
+    });
+    document.addEventListener("click", (event) => {
+      if (!anchor.contains(event.target)) show(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || panel.hidden) return;
+      show(false);
+      toggle.focus();
+    });
+    list.textContent = "正在讀取搜尋紀錄…";
+    historyView = {count, message, list, toggle, rendered: null, requesting: new Set()};
+    return anchor;
+  }
+
+  let historyView = null;
+  const RECENT_SEARCHES = 3;
+  const beganAt = new Intl.DateTimeFormat("zh-TW", {month: "long", day: "numeric", hour: "2-digit", minute: "2-digit"});
+
+  function actionButton(text, path, body) {
+    const button = Object.assign(document.createElement("button"), {type: "button", textContent: text});
+    button.disabled = historyView.requesting.has(path);
+    button.addEventListener("click", async () => {
+      const {message, requesting} = historyView;
+      if (requesting.has(path)) return;
+      requesting.add(path);
+      button.disabled = true;
+      message.hidden = true;
+      try {
+        const reply = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(body)});
+        message.textContent = reply.ok ? (text === "停止" ? "已送出停止要求。" : "已送出接續要求。")
+          : "這次操作沒有送成，請確認搜尋目前的情況。";
+      } catch {
+        message.textContent = "連不上伺服器，請稍後再確認搜尋的情況。";
+      } finally {
+        message.hidden = false;
+        requesting.delete(path);
+        button.disabled = false;
+        await watchRunning();
+      }
+    });
+    return button;
+  }
+
+  function drawHistoryRow(item) {
+    const row = Object.assign(document.createElement("div"), {className: "history-row"});
+    row.dataset.job = item.job;
+    const name = Object.assign(document.createElement("strong"), {className: "history-name", textContent: item.scheme});
+    const time = item.created_at ? `${beganAt.format(item.created_at * 1000)} 開始 · ` : "";
+    const meta = Object.assign(document.createElement("span"), {className: "history-meta", textContent: time + item.doing});
+    const who = document.createElement("div");
+    who.append(name, meta);
+    const tag = Object.assign(document.createElement("span"),
+      {className: `history-status ${item.status}`, textContent: STATUS_LABEL[item.status]});
+    const description = document.createElement("div");
+    description.append(tag, item.sentence);
+    const actions = Object.assign(document.createElement("div"), {className: "history-actions"});
+    if (item.status === "live") actions.append(goLink(item.progress || item.href, "看進度"));
+    if (item.stop) actions.append(actionButton("停止", item.stop, item.stopBody || {}));
+    if (item.result) actions.append(goLink(item.result, "看結果"));
+    if (item.resume) actions.append(actionButton("接著跑", item.resume, {}));
+    row.append(who, description, actions);
+    return row;
+  }
+
+  function drawHistory({rows, running, available}) {
+    if (!historyView) return;
+    const {count, list, toggle, requesting} = historyView;
+    const words = running.length ? `・${running.length} 筆在跑` : "";
+    if (count.textContent !== words) count.textContent = words;
+    // 輪詢只在畫面內容變動時重畫。站在某筆動作上的焦點，更新後回到同一筆同一個動作。
+    const rendered = JSON.stringify([available, rows.map(({state_text, ...row}) => row), [...requesting]]);
+    if (rendered === historyView.rendered) return;
+    historyView.rendered = rendered;
+    const olderWasOpen = list.querySelector("details")?.open;
+    const focused = document.activeElement;
+    const focusedRow = focused?.closest(".history-row");
+    const hadFocus = list.contains(focused);
+    const empty = available ? "還沒有搜過。" : "暫時讀不到搜尋紀錄。";
+    list.replaceChildren();
+    if (!rows.length) list.append(empty);
+    const nodes = rows.map(drawHistoryRow);
+    list.append(...nodes.slice(0, RECENT_SEARCHES));
+    if (nodes.length > RECENT_SEARCHES) {
+      const more = Object.assign(document.createElement("details"), {open: Boolean(olderWasOpen)});
+      const summary = Object.assign(document.createElement("summary"), {textContent: `更早的 ${nodes.length - RECENT_SEARCHES} 筆`});
+      more.append(summary, ...nodes.slice(RECENT_SEARCHES));
+      list.append(more);
+    }
+    if (hadFocus) {
+      const row = nodes.find((node) => node.dataset.job === focusedRow?.dataset.job);
+      const action = [...(row?.querySelectorAll("a, button:enabled") || [])]
+        .find((node) => node.textContent === focused.textContent && node.getClientRects().length);
+      (action || (focused.matches("summary") && list.querySelector("summary")) || toggle).focus();
+    }
+  }
+
+  function drawRunning(info) {
     const box = document.getElementById("results-running");  // 04 結果：這一份方案還在算（#1735 第 6 條）
     if (box) {
       const here = pageScheme();
@@ -305,7 +430,11 @@ window.durationWords = (seconds) => {
       if (mine && !same) box.replaceChildren(words, goLink(info.href, "回去看 ▸"));
     }
   }
-  async function watchRunning() { drawRunning(await newest()); }
+  async function watchRunning() {
+    const history = await searches();
+    drawHistory(history);
+    drawRunning(history.running[0]);
+  }
   watchRunning();
   setInterval(watchRunning, RUNNING_POLL_MS);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
