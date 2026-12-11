@@ -106,13 +106,14 @@ def test_fine_and_dense_enumerate_their_own_room_paths(monkeypatch: pytest.Monke
 def test_batch_prepares_impedances_once_per_axis_and_reports_keep_absolute_furniture(
     monkeypatch: pytest.MonkeyPatch, medium_scale: float,
 ) -> None:
-    calls: list[tuple[tuple[float, ...], float]] = []
+    calls: list[tuple[tuple[float, ...], float, furniture_scene.FurnitureCurve]] = []
     original = furniture_scene.furniture_impedances
 
     def observed(items: tuple[AbsoluteFurniture, ...], frequencies: tuple[float, ...],
-                 rho_c: float) -> dict[str, FurnitureImpedanceOnAxis]:
-        calls.append((frequencies, rho_c))
-        return original(items, frequencies, rho_c)
+                 rho_c: float, *, curve: furniture_scene.FurnitureCurve = "default"
+                 ) -> dict[str, FurnitureImpedanceOnAxis]:
+        calls.append((frequencies, rho_c, curve))
+        return original(items, frequencies, rho_c, curve=curve)
 
     monkeypatch.setattr(furniture_scene, "furniture_impedances", observed)
     sources = {"left": case.SOURCE, "right": replace(case.SOURCE, y=1.8)}
@@ -125,8 +126,9 @@ def test_batch_prepares_impedances_once_per_axis_and_reports_keep_absolute_furni
         fem_energies={(s, r): (0.1,) * len(fs) for s in sources for r in receivers}, materials_by_wall=_flow_materials(case.WALLS))
     report_axis = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[1]
     union_axis = tuple(sorted(set(report_axis) | set(LATE_DECAY_FREQUENCIES_HZ) | set(SCHROEDER_T60_BANDS_HZ)))
-    assert calls == [(union_axis, case.RHO_C * medium_scale), (report_axis, case.RHO_C * medium_scale),
-                     (GEOMETRIC_BAND_FREQUENCIES_HZ, case.RHO_C * medium_scale)]
+    assert calls == [(union_axis, case.RHO_C * medium_scale, "default"),
+                     (report_axis, case.RHO_C * medium_scale, "default"),
+                     (GEOMETRIC_BAND_FREQUENCIES_HZ, case.RHO_C * medium_scale, "default")]
     for result in actual.values():
         assert result.furniture == result.geometric_lane.furniture == (case.desk(),)
     calls.clear()

@@ -236,6 +236,22 @@ def test_history_fields_before_first_section_report_file_line(tmp_path: Path) ->
     assert any(f"{HISTORY}:{number}" in p and "首節之前" in p for p in _problems(root))
 
 
+@pytest.mark.parametrize("heading", ["##\trogue.md", "##", "   ## rogue.md"])
+def test_history_alternative_headings_do_not_hide_fields(tmp_path: Path, heading: str) -> None:
+    root = _copy_tree(tmp_path)
+    _replace(root, "這段不進取代鏈。", f"這段不進取代鏈。\n{heading}\n- status: accepted")
+    lines = (root / HISTORY).read_text(encoding="utf-8").splitlines()
+    number = lines.index(heading) + 1
+    assert any(f"{HISTORY}:{number}" in p and "二級標題" in p for p in _problems(root))
+
+
+def test_two_standalone_papers_with_same_name_report_once_without_container_claim() -> None:
+    root = RED / "case-same-name-in-both-dirs"
+    problems = [p for p in _problems(root) if "anchor-first.md 同名" in p]
+    assert len(problems) == 1
+    assert "容器" not in problems[0]
+
+
 def test_history_container_filename_cannot_shadow_a_live_paper(tmp_path: Path) -> None:
     root = _copy_tree(tmp_path)
     live = root / "docs/decisions"

@@ -46,10 +46,11 @@ _STEP = 1.0 / 24.0
 # （決策紙 verification-split-stand-in-wiring-and-cross-cpu-tolerance.md 第 6 條③級，tests/engine/_cross_cpu_tolerance.py）。
 # 原本逐位比（#955）：外部審查 10-28 在另一顆處理器一般設定下差 4.44e-16～8.88e-16（每八度 48 點與 1 Hz 兩軸），
 # 同機 #944 前後的程式逐位相同；本機差 0。
+# #1784（評估器 v13）：平滑權重只讀依賴範圍內的鄰點，重錄傾斜與起伏兩欄；對目標偏差沿用原答案。
 _MAIN_ANSWERS: dict[LowFrequencyAxis, tuple[str, str, str]] = {
-    LowFrequencyAxis.SEARCH: ("-0x1.0ea7c8e951319p+0", "0x1.330f0115c3a52p+1", "0x1.ace3ba86ef771p+1"),
-    LowFrequencyAxis.SEARCH_48: ("-0x1.0e56db257deeap+0", "0x1.32fbc804db258p+1", "0x1.ace2a019c20bep+1"),
-    LowFrequencyAxis.VERIFICATION: ("-0x1.0de7d311c1436p+0", "0x1.32e135b89175bp+1", "0x1.acee1a9ac94dcp+1"),
+    LowFrequencyAxis.SEARCH: ("-0x1.0ea7c8e951317p+0", "0x1.330f0115c3a51p+1", "0x1.ace3ba86ef771p+1"),
+    LowFrequencyAxis.SEARCH_48: ("-0x1.0e56db257deecp+0", "0x1.32fbc804db25ap+1", "0x1.ace2a019c20bep+1"),
+    LowFrequencyAxis.VERIFICATION: ("-0x1.0de7e08f38f26p+0", "0x1.32e13930a3e95p+1", "0x1.acee1a9ac94dcp+1"),
 }
 # 已知缺陷（接續票 #943）：軸在 300 Hz 由密變疏，交界缺一點時缺口緊貼較疏那一側，被不平滑判法的
 # 「由疏變密不算洞」放過。這是重現資料，不是正確行為；#943 修好後改成必須拒算、並從逐點掃描拿掉排除。
@@ -214,7 +215,7 @@ def test_ripple_segment_judges_gaps_with_its_own_unsmoothed_ruler(tmp_path: Path
 
 @pytest.mark.parametrize("axis", list(LowFrequencyAxis))
 def test_complete_legal_axes_pass_every_gap_check_and_keep_main_answers(axis: LowFrequencyAxis) -> None:
-    """三種合法報表軸整條：每一段依賴範圍、左右匹配那一段都不是洞，量出來的三個數跟改動前主線在跨處理器評分容差內。"""
+    """三種合法報表軸整條：每段依賴與左右匹配範圍都無缺段，三個量都落在凍結答案的跨處理器評分容差內。"""
     frequencies = np.asarray(_report_axis(axis))
     settings = _settings()
     channel = _load_settings(channel_fixtures._TARGETS, channel_fixtures._PURPOSE)

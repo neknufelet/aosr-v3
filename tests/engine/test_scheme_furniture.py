@@ -1,4 +1,5 @@
 """#559 第四支：相對規格、手算換位、兩份既有指紋及輸入關。"""
+import json
 from aosr.physics.report_io import solver_inputs as _flow_inputs
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Point
 from aosr.physics.report_io import ReportInput
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, furniture_problems
 from aosr.search import ledger
 from aosr.search.settings import SearchSettings
@@ -69,6 +70,25 @@ def test_every_pair_uses_the_primary_furniture_scene() -> None:
                 "furniture_id": "seat", "kind": "sofa", "material": "fabric",
                 "width_m": 1.0, "depth_m": 0.5, "height_m": 0.6,
                 "bottom_center_m": [2.5, 4.0, 0.0], "yaw_deg": 0.0}]
+
+
+@pytest.mark.parametrize("other_items", [(), (cloud_item(),)], ids=["chair-only", "with-cloud"])
+def test_loaded_chair_stays_in_storage_but_not_in_calculation(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, other_items: tuple[dict[str, object], ...],
+) -> None:
+    chair = relative_item(furniture_id="legacy-chair", kind="chair",
+                          placement={"forward_m": -9.0, "left_m": 0.0, "bottom_height_m": 0.0, "yaw_deg": 0})
+    path = tmp_path / "legacy.json"
+    original = json.dumps(document(chair, *other_items))
+    path.write_text(original, encoding="utf-8")
+    scheme = load_scheme(path)
+    assert pair(scheme) == pair(Scheme.model_validate(document(*other_items)))
+    _, pairs = checked_inputs(scheme, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    _, control = checked_inputs(document(*other_items), capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    assert pairs == control
+    assert scheme.furniture and any(item.furniture_id == "legacy-chair" for item in scheme.furniture)
+    assert path.read_text(encoding="utf-8") == original
+    assert "座椅不計入" in caplog.text
 
 
 def test_relative_furniture_moves_and_turns_with_primary() -> None:

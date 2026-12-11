@@ -419,11 +419,11 @@ HEADLINE: dict[str, object] = {
 
 SECTIONS: dict[str, dict[str, object]] = {
     'wall-1/timbre_balance': {"exact": '3bf420ed77118be27a759b460f70997c3070280b345f5891177938d15ccbf7f2', "floats": FLOATS['wall-1/timbre_balance']},
-    'wall-1/reflections_and_echo': {"exact": '3f1201ebdc1a0d960d2df705a43f100834eb1cc2eabd2138ffc617e57e730905', "floats": FLOATS['wall-1/reflections_and_echo']},
+    'wall-1/reflections_and_echo': {"exact": 'f970ee635e2203b17ec18839dff0b63e0d27135ffb4d7c71061b2d06633bfda5', "floats": FLOATS['wall-1/reflections_and_echo']},
     'wall-1/channel_matching': {"exact": 'c5bb39598da1a03dcade4deb3b4f2ea40c668c34070e8096a718f7236cf17a34', "floats": FLOATS['wall-1/channel_matching']},
     'wall-1/reverberation': {"exact": '46472247aa7493bc50bed7a4005b7c8d5ab537b1f8813c62604ba2f936b9b4e7', "floats": FLOATS['wall-1/reverberation']},
     'wall-2/timbre_balance': {"exact": 'b7390e53f25c0b94affb559cc2e59994736ca7b36a22c0df38971a7c2f666bad', "floats": FLOATS['wall-2/timbre_balance']},
-    'wall-2/reflections_and_echo': {"exact": '904a7d841639b9bc1b46f6b1dada9d3dbe82ee271839e6bc497ee1dcd3e81a9a', "floats": FLOATS['wall-2/reflections_and_echo']},
+    'wall-2/reflections_and_echo': {"exact": '485f2f12c430f12a6e802710122068a38a34fe466e0c6f2e5c23a104c5164473', "floats": FLOATS['wall-2/reflections_and_echo']},
     'wall-2/channel_matching': {"exact": 'c21eae9dcbe7000003fa541e00a2fb822654eff77feb84be505ae6fc95885b2c', "floats": FLOATS['wall-2/channel_matching']},
     'wall-2/reverberation': {"exact": '492b306d0235802e722d9baddf91f79dfbf2ca1d83dd21d1dc59982ac2a7448f', "floats": FLOATS['wall-2/reverberation']},
     'wall-1/listening_area_stability/left': {"exact": 'faf3ebc0fc1a056efb93a0979a6135ca5babd9f249f996229bed5fbde0a7eb17', "floats": FLOATS['wall-1/listening_area_stability/left']},
@@ -432,15 +432,15 @@ SECTIONS: dict[str, dict[str, object]] = {
     'wall-2/listening_area_stability/right': {"exact": 'e99be712bd60642e180855a2bf36aa27edb65b25deb485a9188cdd6a5b217716', "floats": FLOATS['wall-2/listening_area_stability/right']},
     'ranking/header': {"exact": 'c8bc96827121e0a6562d7472d2136a12aa8adb8b445c4c551b434d065d58cf51', "floats": FLOATS['ranking/header']},
     'ranking/wall-1/channel_matching': {"exact": 'd64468600f68ece3f085f9295b38a6e3c848dd38da7cbf962333c307a6cc063c', "floats": FLOATS['ranking/wall-1/channel_matching']},
-    'ranking/wall-1/reflections_and_echo': {"exact": '4c722e17aba6ec9e64cd7c370ffac238ba59841d9c841b735fe33a014744b66c', "floats": FLOATS['ranking/wall-1/reflections_and_echo']},
+    'ranking/wall-1/reflections_and_echo': {"exact": 'e2729c59c93785c5e2501971b91b3e6bef52e332c82ecd75bca4bbcd6a4088e8', "floats": FLOATS['ranking/wall-1/reflections_and_echo']},
     'ranking/wall-1/reverberation': {"exact": 'ad62c728ab25de860bafae7b32faac95585bc7fb5962d80b888b2980494be0c4', "floats": FLOATS['ranking/wall-1/reverberation']},
     'ranking/wall-1/timbre_balance': {"exact": '732ac14a68e991b52d94f28f2f01024312be80ee54923f9975b52a155bd7927b', "floats": FLOATS['ranking/wall-1/timbre_balance']},
     'ranking/wall-1/row': {"exact": '16b2e8ae8b9961b4e5d83db06fb419aaa012777d61518e04c5f30a0ad8f52e33', "floats": FLOATS['ranking/wall-1/row']},
     'ranking/wall-2/channel_matching': {"exact": '0ff9ef86463ccacf39996f9311f596045fd90c439dd64b093768e74418284204', "floats": FLOATS['ranking/wall-2/channel_matching']},
-    'ranking/wall-2/reflections_and_echo': {"exact": '3c385f06c975995910f1ff40a3c1c657e210bcdbe29a87fd7d1039127451e301', "floats": FLOATS['ranking/wall-2/reflections_and_echo']},
+    'ranking/wall-2/reflections_and_echo': {"exact": '006a8f96c769b5b3237eb9680771f3a0a22d0c4157e384c5bd10116c5fba0d7f', "floats": FLOATS['ranking/wall-2/reflections_and_echo']},
     'ranking/wall-2/reverberation': {"exact": '6a199186c7c8591126acbde5519b97301993e72eae5a8a93b30fe5b17517a137', "floats": FLOATS['ranking/wall-2/reverberation']},
     'ranking/wall-2/timbre_balance': {"exact": '36c45f927630d80fbde7150a5dc8d9f7ad57234a5e7d68e8aae59df4b9e2e5c4', "floats": FLOATS['ranking/wall-2/timbre_balance']},
-    'ranking/wall-2/row': {"exact": '2b3a9ad2c06774cc0b08c2ff45c726e81eb3c415b4c3556752487080363d02c0', "floats": FLOATS['ranking/wall-2/row']},
+    'ranking/wall-2/row': {"exact": '44ccc16931ca4617772b23e472156c1101b20947ac33d1438b44786f9545cb05', "floats": FLOATS['ranking/wall-2/row']},
     'ranking/rest': {"exact": 'a97235ebbda44bcb72e0851421b5046647ed41805b11ace954732c055fdff211', "floats": FLOATS['ranking/rest']},
 }
 

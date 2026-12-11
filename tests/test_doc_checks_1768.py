@@ -216,6 +216,33 @@ def test_hash_inside_quoted_string_is_still_a_value(tmp_path: Path) -> None:
     assert numbers.check(tmp_path, files) == []
 
 
+@pytest.mark.parametrize("value", [
+    '"""a" # b"""', "'''a' # b'''", '"""a""""', '"""a"""""', "'''a''''", "'''a'''''"])
+def test_hash_inside_toml_multiline_string_is_value(tmp_path: Path, value: str) -> None:
+    config = CONFIG.replace('name = "測試值"', f"name = {value}")
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} settings.name = {value}`\n", config)
+    assert numbers.check(tmp_path, files) == []
+
+
+def test_comment_after_quoted_value_is_red_even_when_comment_ends_with_same_quote(tmp_path: Path) -> None:
+    marker = f'`設定 {CONFIG_PATH.as_posix()} settings.name = "測試值" # 其實是 "錯值"`'
+    files = _number_tree(tmp_path, marker + "\n")
+    hits = numbers.check(tmp_path, files)
+    assert len(hits) == 1 and "註解" in hits[0] and marker in hits[0]
+
+
+def test_double_backtick_example_does_not_turn_inner_marker_into_a_check(tmp_path: Path) -> None:
+    files = _number_tree(tmp_path,
+        f"`` `設定 {CONFIG_PATH.as_posix()} settings.limit = 999` ``\n"
+        f"`設定 {CONFIG_PATH.as_posix()} settings.limit = 150`\n")
+    assert numbers.check(tmp_path, files) == []
+
+
+def test_frontmatter_control_explains_all_three_compliant_background_files() -> None:
+    why = (REPO / "governance/fixtures/doc-frontmatter-and-dates/control/WHY.txt").read_text(encoding="utf-8")
+    assert "另外三份是**合規的背景**" in why
+
+
 def test_bare_prefix_is_not_a_marker(tmp_path: Path) -> None:
     files = _number_tree(tmp_path,
         "點選 `設定` 開啟\n"
