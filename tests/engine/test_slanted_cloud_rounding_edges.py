@@ -6,12 +6,23 @@
 """
 from __future__ import annotations
 
+import math
+
 import pytest
 
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.furniture import (
-    FaceDirection, FurnitureBox, FurnitureFace, point_inside_box, segment_blocked_by_box, single_bounce_point,
+    FaceDirection, FurnitureBox, FurnitureFace, contact_margin_m, point_inside_box, segment_blocked_by_box,
+    single_bounce_point,
 )
-from aosr.search.placement_stability_events import FurniturePath, PathAngles, _edge_distance
+from aosr.reporting.scheme import absolute_furniture
+from aosr.search.placement_stability_events import (
+    FurniturePath, PathAngles, _edge_distance, baseline_boundary_distances,
+)
+from tests.engine._placement_stability_cases import scheme
+from tests.engine._precision_contracts import contract_value
+from tests.engine.test_search_placement_stability_events import document, path
 
 # 與 test_cloud_tilt.py 同一顆參考天雲：6×4×3 房、yaw 90（本地 +深度＝房間 −x）。
 def _cloud(tilt: float) -> FurnitureBox:
@@ -51,3 +62,39 @@ def test_slanted_reflection_point_beyond_two_edges_uses_the_corner_distance() ->
                         direction_angles=PathAngles(elevation_deg=-25.0))
     # 修好前回 1.000e-12（只看到比較近的那一條邊）；座標回算的誤差在 0.001 pm 以下。
     assert _edge_distance(row, box) == pytest.approx(4.123105625617661e-12, abs=1e-15)
+
+
+def test_axis_aligned_positive_contact_margin_preserves_origin_main_boundary() -> None:
+    """正放盒與正值接觸帶不得被四個 ulp 捨入寬限放寬，結果須與 origin/main 一致。"""
+    margin = contact_margin_m((6.0, 4.0, 3.0), contact_rel=contract_value("furniture_geometry_contact"))
+    box = FurnitureBox(kind="desk", width_m=2.0, depth_m=2.0, height_m=0.5,
+                       bottom_center_m=(2.0, 2.0, 1.0), margin_m=margin)
+    inside = (1.0000000000054572, 2.0, 1.25)
+    assert point_inside_box(inside, box, margin_m=margin) is True
+    with pytest.raises(ValueError, match="端點.*內部"):
+        segment_blocked_by_box(inside, (0.5, 2.0, 1.25), box, margin_m=margin)
+    tiny_margin = math.ulp(1.0)
+    assert segment_blocked_by_box((0.5, 1.0000000000000004, 1.25),
+                                  (3.5, 1.0000000000000004, 1.25), box, margin_m=tiny_margin) is True
+
+
+def test_axis_aligned_table_corner_edge_distance_matches_origin_main() -> None:
+    """正放桌頂角外合法反射點的報表邊距必須維持 origin/main 的 1.000088900582341e-12 m。"""
+    base = scheme()
+    purpose = load_quality_targets(config_path("quality_targets.toml")).purpose(base.purpose)
+    contact_rel = contract_value("furniture_geometry_contact")
+    margin = contact_margin_m((base.scene.room_m.Lx, base.scene.room_m.Ly, base.scene.room_m.Lz),
+                              contact_rel=contact_rel)
+    item = next(entry for entry in (absolute_furniture(base) or ()) if entry.furniture_id == "table")
+    desk = FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m, height_m=item.height_m,
+                        bottom_center_m=item.bottom_center_m, yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg,
+                        margin_m=margin)
+    top = next(face for face in desk.faces if face.direction == FaceDirection.TOP)
+    source = (3.250000000001, 5.000000000004, 1.23)
+    receiver = (3.750000000001, 5.000000000004, 1.23)
+    hit = single_bounce_point(source, receiver, top, margin_m=margin)
+    assert hit == (3.500000000001, 5.000000000004, 0.73)
+    assert math.dist(source, hit) + math.dist(hit, receiver) == 1.118033988749895
+    result = document(base, {("left", "main"): (path("table", point=hit),)})
+    (distance,) = baseline_boundary_distances(result, purpose=purpose, contact_rel=contact_rel)
+    assert distance.edge_distance_m == 1.000088900582341e-12

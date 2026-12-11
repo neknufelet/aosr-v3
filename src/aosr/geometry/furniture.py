@@ -2,10 +2,10 @@
 
 座標單位為公尺；桌子只代表桌板，不填實板下空間。這支不讀檔、不載入物理、
 方案或搜尋。呼叫端從精度契約登記簿讀 furniture_geometry_contact，經
-contact_margin_m 換成絕對界線；所有接觸判斷必給 margin_m，沒有備份接觸容差。
+contact_margin_m 換成絕對界線；所有接觸判斷必給 margin_m，沒有備份容差。
 
-點的深內部是每軸離兩面皆超過界線；面邊界另吸收幾個 ulp 的浮點捨入，那不是
-可以放寬的接觸界線。線段穿過這個開區間才遮擋。端點在
+點的深內部是每軸離兩面皆超過界線（斜盒子在 margin=0 時面邊界另吸收幾個 ulp
+的浮點捨入，其餘情況與正放盒子逐位不加寬）；線段穿過這個開區間才遮擋。端點在
 深內部一律是輸入錯（零長度也一樣）；其餘零長度線段不擋。面上端點只免除
 接觸本身，朝外離開不擋、穿過實體仍擋。重疊看各軸共同區間的深度是否超過
 一份界線；不是把兩顆盒子各縮一份而容許兩倍穿入。
@@ -411,17 +411,17 @@ def _tilted_bounce_point(image: Vec3, receiver: Vec3, face: FurnitureFace, margi
 
 
 def _boundary_slack(point: Vec3) -> float:
-    """面邊界回算的幾個 ulp 位差；只吸收浮點捨入，不是可以放寬的接觸界線。"""
+    """斜面 margin=0 時面邊界回算的幾個 ulp 位差；只吸收浮點捨入，不放寬正式界線。"""
     return 4.0 * math.ulp(max(1.0, abs(point[0]), abs(point[1]), abs(point[2])))
 
 
 def _deep_inside(point: Vec3, box: FurnitureBox, margin: float) -> bool:
-    slack = _boundary_slack(point)
     if box.tilted:
+        slack = _boundary_slack(point) if margin == 0.0 else 0.0
         low, high = box.local_bounds
         return all(lo + margin + slack < coordinate < hi - margin - slack
                    for coordinate, lo, hi in zip(box.local_coordinates(point), low, high, strict=True))
-    return all(low + margin + slack < coordinate < high - margin - slack
+    return all(low + margin < coordinate < high - margin
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
 
 
@@ -430,19 +430,8 @@ def point_inside_box(point: Vec3, box: FurnitureBox, *, margin_m: float) -> bool
     return _deep_inside(_point(point, "待查點"), box, _margin(margin_m))
 
 
-def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: float) -> tuple[float, float] | None:
-    """線段參數 t∈[0,1] 穿過盒子（每面往內縮 shrink_m）的開區間；不穿過回 None。
-
-    逐軸夾 slab（平板）區間：正放盒子在房間座標，斜盒子在本地座標。平行軸在面上或面外、
-    單點相交、零長度都回 None。
-    """
-    if box.tilted:
-        first_point, last_point = box.local_coordinates(start), box.local_coordinates(end)
-        lows, highs = box.local_bounds
-    else:
-        first_point, last_point, lows, highs = start, end, box.minimum_m, box.maximum_m
-    if start == end:
-        return None
+def _slab_interval(first_point: Vec3, last_point: Vec3, lows: Vec3, highs: Vec3,
+                   shrink_m: float) -> tuple[float, float] | None:
     entering, leaving = 0.0, 1.0
     for first, last, low, high in zip(first_point, last_point, lows, highs, strict=True):
         low, high = low + shrink_m, high - shrink_m
@@ -460,6 +449,37 @@ def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: flo
     return entering, leaving
 
 
+def _snap_tilted_boundary(coordinates: Vec3, lows: Vec3, highs: Vec3, slack: float) -> Vec3:
+    """僅在 margin=0 的斜面上，把因回算落在面內幾個 ulp 的端點貼回該面。"""
+    if not all(lo - slack <= coordinate <= hi + slack
+               for coordinate, lo, hi in zip(coordinates, lows, highs, strict=True)):
+        return coordinates
+    return (
+        lows[0] if lows[0] < coordinates[0] <= lows[0] + slack
+        else highs[0] if highs[0] - slack <= coordinates[0] < highs[0] else coordinates[0],
+        lows[1] if lows[1] < coordinates[1] <= lows[1] + slack
+        else highs[1] if highs[1] - slack <= coordinates[1] < highs[1] else coordinates[1],
+        lows[2] if lows[2] < coordinates[2] <= lows[2] + slack
+        else highs[2] if highs[2] - slack <= coordinates[2] < highs[2] else coordinates[2],
+    )
+
+
+def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: float) -> tuple[float, float] | None:
+    """線段參數 t∈[0,1] 穿過盒子（每面往內縮 shrink_m）的開區間；不穿過回 None。
+
+    逐軸夾 slab（平板）區間：正放盒子在房間座標，斜盒子在本地座標。平行軸在面上或面外、
+    單點相交、零長度都回 None。
+    """
+    if start == end:
+        return None
+    if box.tilted:
+        first_point, last_point = box.local_coordinates(start), box.local_coordinates(end)
+        lows, highs = box.local_bounds
+    else:
+        first_point, last_point, lows, highs = start, end, box.minimum_m, box.maximum_m
+    return _slab_interval(first_point, last_point, lows, highs, shrink_m)
+
+
 def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float) -> bool:
     """分軸夾開區間；擦面、單點相交、零長度不擋，深內部端點先拒收。
 
@@ -469,10 +489,14 @@ def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_
     start, end = _point(start, "線段端點"), _point(end, "線段端點")
     if _deep_inside(start, box, margin) or _deep_inside(end, box, margin):
         raise ValueError("線段端點在家具盒子內部超過接觸界線")
-    # 端點貼在面上時回算可能落在盒內幾個 ulp；往內縮掉同一份位差，免得把接觸面
-    # 誤判成一小段穿入。正式接觸界線遠大於這份位差，所以只有 margin=0 才動到行為。
-    slack = max(_boundary_slack(start), _boundary_slack(end))
-    return segment_interval(start, end, box, shrink_m=max(margin, slack)) is not None
+    if box.tilted and margin == 0.0:
+        if start == end:
+            return False
+        lows, highs = box.local_bounds
+        first_point = _snap_tilted_boundary(box.local_coordinates(start), lows, highs, _boundary_slack(start))
+        last_point = _snap_tilted_boundary(box.local_coordinates(end), lows, highs, _boundary_slack(end))
+        return _slab_interval(first_point, last_point, lows, highs, shrink_m=0.0) is not None
+    return segment_interval(start, end, box, shrink_m=margin) is not None
 
 
 def box_within_room(box: FurnitureBox, room_size_m: Vec3, *, margin_m: float) -> bool:

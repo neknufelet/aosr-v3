@@ -107,8 +107,8 @@ def furniture_events(baseline: SchemeResult | dict[str, object],
     return tuple(events)
 
 
-def _boundary_distance(gaps: tuple[float, ...]) -> float:
-    """到矩形邊界的距離：在面內取最近的邊；同時超出兩條邊時取到角的歐氏距離。"""
+def _tilted_boundary_distance(gaps: tuple[float, ...]) -> float:
+    """斜面到矩形邊界的距離：在面內取最近的邊；同時超出兩條邊時取到角的歐氏距離。"""
     if any(gap < 0.0 for gap in gaps):
         return math.hypot(*(max(-gap, 0.0) for gap in gaps))
     return min(gaps)
@@ -121,14 +121,12 @@ def _edge_distance(row: FurniturePath, box: FurnitureBox) -> float:
         face = next(item for item in box.faces if item.direction == FaceDirection(row.furniture_face))
         # 跟正放的面一樣量到邊的距離（不帶正負）：接觸帶內落在邊外一點點的反射點也回非負值；
         # 兩條相鄰邊都超出時是到角，不是只看到比較近的那一條邊。
-        return _boundary_distance(tuple(length / 2.0 - abs(offset) for offset, length
-                                        in zip(face.edge_offsets(row.reflection_point_m), face.edge_lengths_m,
-                                               strict=True)))
+        return _tilted_boundary_distance(tuple(length / 2.0 - abs(offset) for offset, length
+                                               in zip(face.edge_offsets(row.reflection_point_m), face.edge_lengths_m,
+                                                      strict=True)))
     axes = FaceDirection(row.furniture_face).edge_axes
-    gaps = tuple(gap for axis in axes
-                 for gap in (row.reflection_point_m[axis] - box.minimum_m[axis],
-                             box.maximum_m[axis] - row.reflection_point_m[axis]))
-    return _boundary_distance(gaps)
+    return min(min(abs(row.reflection_point_m[axis] - box.minimum_m[axis]),
+                   abs(box.maximum_m[axis] - row.reflection_point_m[axis])) for axis in axes)
 
 
 def baseline_boundary_distances(result: SchemeResult | dict[str, object], *,
