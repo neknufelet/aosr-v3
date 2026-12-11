@@ -927,7 +927,7 @@ async function storeScheme(quiet = false) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
   }
   renderInputBars();
-  return {id: document.scheme_id, message: saved.message};
+  return {id: document.scheme_id, message: saved.message, version: saved.version ?? null};
 }
 // 頁底兩顆（「照現在牆上貼的算一次」、zone_modes.js 的「交給程式最佳化 ▸」）共用（第二趟發現 4）：鎖著存檔，存成了做
 // after(stored, before 拿到的東西)；存之前平面圖沒過（含連不上：storeScheme 回 null）就在鎖放開之後停在平面圖問題上
@@ -1182,7 +1182,7 @@ async function storeSchemeAs(name, quiet = false) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
   }
   renderInputBars();
-  return {id: name, message: saved.message};
+  return {id: name, message: saved.message, version: saved.version ?? null};
 }
 function markStale(event) {
   ++editRevision;
@@ -1952,7 +1952,7 @@ async function bootInputPage() {
     // 存之前那一次平面圖檢查沒過（含連不上）：沒存、沒送，storeThen 停在問題上。限制只擋搜尋，這裡不看。
     const state = await storeThen(press, async stored => {
       await refreshAfterSave(stored.message);
-      return api("/api/runs", "POST", {scheme_id: stored.id});
+      return api("/api/runs", "POST", {scheme_id: stored.id}, stored.version ? {"If-Match": stored.version} : {});
     });
     if (!state) return;
     followedState = state;
