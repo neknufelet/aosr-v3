@@ -13,6 +13,7 @@ import numpy as np
 from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring import timbre_cost_jax as costs
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
+from aosr.scoring.contract import TimbrePayload
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.channel_matching_settings import _load_settings
 from aosr.scoring.timbre_jax import response_arrays, response_constants
@@ -340,8 +341,11 @@ def _outside_lower_tilt_dependency_record() -> dict[str, object]:
     original, moved, index, lower_hz = _outside_lower_tilt_dependency_sample_pair()
     settings = _load_settings(curves().targets, PURPOSE)
     numpy_results = (_evaluate(original), _evaluate(moved))
-    assert all(result.payload is not None for result in numpy_results)
-    numpy_tilts = [result.payload.tilt_db_per_octave for result in numpy_results if result.payload is not None]
+    numpy_tilts = []
+    for result in numpy_results:
+        payload = result.payload
+        assert isinstance(payload, TimbrePayload)
+        numpy_tilts.append(payload.tilt_db_per_octave)
     modes = {}
     for name, evaluate in (("eager", response_arrays), ("jit", jax.jit(response_arrays))):
         rows = []
