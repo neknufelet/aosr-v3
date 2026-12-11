@@ -1,4 +1,4 @@
-"""#1735：在哪一頁都能一鍵回到正在算的那一跑（頂列「正在算 …　回去看 ▸」、02 沒方案不留空白、
+"""#1735：在哪一頁都能回到正在算的那一跑（頂列「搜過的搜尋」、02 沒方案不留空白、
 02 打開正在搜擺位的那一份就是算的畫面、執行紀錄「到這一跑 ▸」、04 寫明還在算）。
 
 搜尋與第三階段清單換成假的回覆（只考頁面這一段）；方案是考卷自編的書架腳架房間（flow_project），名字自編，
@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -62,23 +62,38 @@ def _idle() -> dict[str, object]:
     return {"/api/search-jobs": _listing(), "/api/gradient/jobs": _listing()}
 
 
+def _open_running_history(page: Page) -> Locator:
+    button = page.get_by_role("button", name="搜過的搜尋")
+    expect(button).to_contain_text("・1 筆在跑")
+    button.click()
+    row = page.locator(f'#search-history-panel .history-row[data-job="{JOB}"]')
+    expect(row.locator(".history-name")).to_have_text(NAME)
+    expect(row.locator(".history-status")).to_have_text("還在跑")
+    return row
+
+
 def test_every_page_shows_the_running_job_and_nothing_when_idle(browser: Browser, tmp_path: Path) -> None:
-    """有一場搜擺位在算：四頁頂列都有「正在算 …　回去看 ▸」、連到那一跑、02 那格有小橘點；沒在算時四頁都沒有。"""
+    """各頁的頂列標記和展開清單都指向同一跑；閒著時沒有標記，清單也沒有該筆。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         replies = _running()
         _answer(page, base, replies)
-        for path in ("/", "/?step=04", "/searches", f"/search-start?scheme={OTHER}"):
+        paths = ("/", "/?step=04", "/searches", f"/search-start?scheme={OTHER}", f"/gradient?scheme={OTHER}")
+        for path in paths:
             page.goto(base + path)
-            top = page.locator("#top-running")
-            expect(top).to_have_text(f"正在算 {NAME} · 搜擺位中　回去看 ▸")
-            expect(top).to_have_attribute("href", RUNNING_HREF)
-            expect(top).to_have_attribute("title", "搜尋中")
-            expect(page.locator(".app-steps a").nth(1).locator(".top-running-dot")).to_have_attribute("aria-label", "正在算")
+            row = _open_running_history(page)
+            expect(row.locator(".history-meta")).to_contain_text("搜擺位")
+            expect(row.get_by_text("正在試不同的選擇。")).to_be_visible()
+            expect(row.get_by_role("link", name="看進度")).to_have_attribute("href", RUNNING_HREF)
         replies.update(_idle())
-        for path in ("/", "/?step=04", "/searches", f"/search-start?scheme={OTHER}"):
+        for path in paths:
             page.goto(base + path)
-            expect(page.locator("#top-running")).to_have_count(0)
+            button = page.get_by_role("button", name="搜過的搜尋")
+            button.click()
+            panel = page.locator("#search-history-panel")
+            expect(panel.get_by_text("還沒有搜過。")).to_be_visible()
+            expect(button).not_to_contain_text("筆在跑")
+            expect(panel.locator(".history-row")).to_have_count(0)
         assert watched.page_errors == []
 
 
@@ -196,13 +211,16 @@ def test_review_fixes_on_the_02_page(browser: Browser, tmp_path: Path) -> None:
         expect(page.locator("#now-front")).to_be_disabled()
         page.evaluate("document.getElementById('now-front').disabled = false")  # 右欄重畫把它放開
         expect(page.locator("#now-front")).to_be_disabled()
-        top = page.locator("#top-running")
-        top.focus()
-        # 換一句狀態原文，等它真的畫上去（滑過的字換了）才看焦點：不然輪詢還沒回來就先過關（審查 #1736 第 7 條）。
-        replies["/api/search-jobs"] = _listing(_job() | {"state_text": "搜尋中（第 2 輪）"}, busy=JOB)
+        row = _open_running_history(page)
+        button = page.get_by_role("button", name="搜過的搜尋")
+        button.focus()
+        # 等同一跑的新階段真的畫出來，才檢查按鈕是否還在原處且保有焦點。
+        button.evaluate("(button) => { button.dataset.testFocus = 'kept'; }")
+        replies["/api/search-jobs"] = _listing(_job("finishing"), busy=JOB)
         page.clock.run_for(5100)
-        expect(top).to_have_attribute("title", "搜尋中（第 2 輪）")
-        expect(top).to_be_focused()
+        expect(row.get_by_text("正在仔細比較表現最好的幾組。")).to_be_visible()
+        expect(button).to_have_attribute("data-test-focus", "kept")
+        expect(button).to_be_focused()
         page.goto(f"{base}/search-start")
         expect(page.locator("#ss-empty")).to_be_visible()
         page.locator("#ss-empty p").first.click()  # 點外面：頂列自動打開的選單收起來
@@ -228,7 +246,9 @@ def test_review_fixes_on_links_and_slow_lists(browser: Browser, tmp_path: Path) 
         assert f"scheme={OTHER}" in page.url
         replies.update(_running())
         page.goto(f"{base}/?scheme={OTHER}")
-        expect(page.locator("#top-running")).to_have_attribute("data-keep-scheme", "1")
+        progress = _open_running_history(page).get_by_role("link", name="看進度")
+        expect(progress).to_have_attribute("data-keep-scheme", "1")
+        expect(progress).to_have_attribute("href", RUNNING_HREF)
         page.goto(f"{base}/searches")
         page.evaluate(f"document.body.dataset.scheme = {json.dumps(NAME)}")
         page.locator(".app-steps a").nth(1).click()
@@ -241,7 +261,7 @@ def test_review_fixes_on_links_and_slow_lists(browser: Browser, tmp_path: Path) 
 
 
 def test_go_back_from_01_with_unsaved_edits_keeps_the_running_scheme(browser: Browser, tmp_path: Path) -> None:
-    """審查 #1735 第 1 條：01 開著別份、改了沒存，按頂列「正在算 … 回去看 ▸」、選「不存走」——網址要是正在算的那一份與那一跑，
+    """審查 #1735 第 1 條：01 開著別份、改了沒存，按搜尋清單裡該筆的「看進度」、選「不存走」——網址要是正在算的那一份與那一跑，
     不准被 01 的離頁那一問換成開著的這一份（換了就帶著別份的 job 開這一份）。"""
     from tests.engine._input_page_steps import no_autosave, reveal
     from tests.engine.test_gui_zone_elevation_browser import _open_scheme
@@ -254,7 +274,7 @@ def test_go_back_from_01_with_unsaved_edits_keeps_the_running_scheme(browser: Br
         field = reveal(page, "#speaker-left-x")
         field.fill(str(round(float(field.input_value()) + 0.1, 3)))
         field.press("Tab")
-        page.locator("#top-running").click()
+        _open_running_history(page).get_by_role("link", name="看進度").click()
         expect(page.locator("#leave-edits")).to_be_visible()
         page.get_by_role("button", name="不存走", exact=True).click()
         page.wait_for_url(f"{base}{RUNNING_HREF}")
@@ -350,18 +370,24 @@ def test_the_lock_holds_until_a_scheme_is_read_and_judged(browser: Browser, tmp_
 
 
 def test_the_top_bar_note_goes_with_its_link(browser: Browser, tmp_path: Path) -> None:
-    """第二輪 b2：頂列「回去看 ▸」存不成時旁邊那一句，那一跑算完（那一顆收掉）就跟著收掉，不留在頂列。"""
+    """第二輪 b2：搜尋清單的「看進度」存不成時會顯示原因；該筆跑完後，連結、原因和在跑標記一起收掉。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
         page = watched.page
         replies = _running()
         _answer(page, base, replies)
         page.goto(f"{base}/search-start?scheme={OTHER}")
         page.evaluate("window.pendingSaves = () => Promise.resolve(false)")
-        page.locator("#top-running").click()
-        expect(page.locator(".app-top .go-why")).to_have_text("右欄有改動沒存成，先處理再走")
-        replies.update(_idle())
+        row = _open_running_history(page)
+        progress = row.get_by_role("link", name="看進度")
+        progress.click()
+        expect(row.get_by_role("status")).to_have_text("右欄有改動沒存成，先處理再走")
+        # 02 背景讀到工作後可能補上 job，方案與頁面仍須留在原處。
+        assert page.url.split("&", 1)[0] == f"{base}/search-start?scheme={OTHER}"
+        replies["/api/search-jobs"] = _listing(_job("done"))
         page.clock.run_for(5100)
-        expect(page.locator("#top-running")).to_have_count(0)
+        expect(row.locator(".history-status")).to_have_text("跑完了")
+        expect(progress).to_have_count(0)
+        expect(page.get_by_role("button", name="搜過的搜尋")).not_to_contain_text("筆在跑")
         expect(page.locator(".app-top .go-why")).to_have_count(0)
         assert watched.page_errors == []
 
