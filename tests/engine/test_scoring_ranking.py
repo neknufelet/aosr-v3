@@ -656,3 +656,37 @@ def test_declared_floors_with_empty_table_are_not_a_pass() -> None:
 
     assert result.rankable == ()
     assert result.header.overall_acceptance is ExternalAcceptance.NOT_CHECKED
+
+
+def test_6_10_empty_candidate_cannot_win_with_no_mandatory_categories() -> None:
+    """沒有任何類別評估的候選不能以空和零分拿第一。"""
+    registry = _registry()
+    purpose = registry.purpose(_PURPOSE_NAME)
+    entries = tuple(entry.model_copy(update={"value": ()})
+                    if entry.key == "ranking.mandatory_categories" else entry
+                    for entry in purpose.qualification)
+    optional = next(entry for entry in entries if entry.key == "ranking.optional_categories")
+    assert isinstance(optional.value, tuple)
+    entries = tuple(entry.model_copy(update={"value": (*optional.value, "timbre_balance")})
+                    if entry is optional else entry for entry in entries)
+    registry = registry.model_copy(update={"purposes": (purpose.model_copy(update={"qualification": entries}),)})
+    normal = _candidate(_timbre("normal"))
+    empty = normal.model_copy(update={"candidate_id": "empty", "evaluations": ()})
+    result = _rank(empty, normal, registry=registry)
+    assert "empty" not in _order(result)
+    assert result.status_of("normal") is CandidateStatus.RANKABLE
+
+
+def test_6_27_channel_matching_group_mismatch_is_not_evaluated() -> None:
+    """聲道匹配也必須核對排名要求的聲道組身分。"""
+    from tests.engine import test_channel_matching as matching
+
+    receivers, group = matching._receivers(), matching._group()
+    measured = matching._evaluate(receivers, group, matching._channel_points(receivers, group))
+    assert measured.payload is not None
+    altered = measured.model_copy(update={"payload": measured.payload.model_copy(
+        update={"channel_group_fingerprint": "b" * 64})})
+    result = _rank(_candidate(_timbre("candidate-a"), altered))
+    assert result.status_of("candidate-a") is CandidateStatus.NOT_EVALUATED
+    assert NotEvaluatedReason.CHANNEL_GROUP_FINGERPRINT_MISMATCH in {
+        item.reason for item in result.not_evaluated[0].missing}

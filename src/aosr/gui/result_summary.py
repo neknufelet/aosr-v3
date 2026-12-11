@@ -7,7 +7,7 @@
 - 最強早期反射：主位、時間窗內、兩支喇叭裡最大的那一條（相對直達），寫打到哪一面、晚多少。
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
-結論只講超過的事：殘響不在目標內、主位有超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）。
+結論標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）。
 幾處不確定照結果頁那一份 ``caveats``（第二層的字源），這裡不另算。
 """
 from __future__ import annotations
@@ -24,6 +24,8 @@ from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
+from aosr.scoring.reflections_cost import _flutter_reason
+from aosr.scoring.timbre_cost import timbre_review_alerts
 from aosr.scoring.review_alert import PeakDipReviewAlert
 from aosr.scoring.reverberation_cost import target_intervals
 
@@ -158,7 +160,9 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
     # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
     evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
-        and bool(payload.wall_pairs) and view.ranking_status in ("rankable", "eliminated")
+        and view.ranking_status in ("rankable", "eliminated") and any(
+            band.nominal_center_hz in payload.flutter_alert_band_centers_hz and _flutter_reason(band) is None
+            for pair in payload.wall_pairs for band in pair.bands)
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
                          value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
                          detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")
@@ -171,13 +175,15 @@ def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAl
 
 def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure, flutter: SummaryFigure) -> str:
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
-    rows = tuple(ranking.rankable) + tuple(ranking.eliminated)
     primary = result.scheme.receiver_set.primary.receiver_id
-    alerts = tuple(alert for row in rows if row.candidate_id == result.scheme.scheme_id
-                   for alert in row.review_alerts
+    alerts = tuple(alert for evaluation in result.candidate.evaluations
+                   if evaluation.category is QualityCategory.TIMBRE_BALANCE
+                   for alert in timbre_review_alerts(evaluation, registry.purpose(result.scheme.purpose))
                    if isinstance(alert, PeakDipReviewAlert) and alert.receiver_id == primary)
     issues = [{"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}[reverberation.verdict]] \
         if reverberation.verdict in ("below", "above", "mixed") else []
+    if ranking.not_evaluated:
+        issues.append("有項目還沒評估")
     for kind, word in (("dip", "凹"), ("peak", "凸")):
         alert = _worst(alerts, kind)
         if alert is not None:

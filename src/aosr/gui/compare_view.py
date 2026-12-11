@@ -22,7 +22,7 @@ from aosr.gui.labels import (
     DIRECTIONS, LOW_FREQUENCY_AXES, ROOM_LENGTHS, SOURCE_MODELS, SPEAKER_SETUP, WALLS, listening_point_label,
     speaker_label)
 from aosr.reporting.calculation_fingerprint import short_fingerprint
-from aosr.reporting.compare import compare_results, comparison_problems, identity_difference_groups
+from aosr.reporting.compare import compare_results, comparison_problems, identity_difference_groups, sampling_axes_differ
 from aosr.reporting.display import (
     REVERBERATION_ROOM_NOTE, APPROXIMATE_TEXT, CONDITIONS_DIFFER_TEXT,
     FURNITURE_REVERBERATION_NOTE, FURNITURE_COMPARISON_REASON, FURNITURE_FIELDS,
@@ -777,6 +777,8 @@ def _split_status(ranking: RankingResult, names: dict[str, str],
         for label, items in groups)
     reason = ("兩份不能直接比總代價：有幾類的評分條件不一樣" + (f"（{detail}）" if detail else "")
               + "；分項表裡其他類仍可逐類比較")
+    if sampling_axes_differ(ranking, incompatible[names[side]].identity):
+        reason += "；低頻取樣軸不同，代表量法不同，計算沒有壞掉"
     return TableStatus(same_table=False, a_text=NO_TOTAL_TEXT, b_text=NO_TOTAL_TEXT,
                        a_cell=NO_TOTAL_CELL, b_cell=NO_TOTAL_CELL,
                        reason_text=reason, calibration_text=calibration, verdict_text="",
