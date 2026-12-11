@@ -17,7 +17,7 @@ from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
 from aosr.reporting.scheme import (ListenerPlacement, RoomPlan, Scheme, effective_plan, expected_pairs,
-                                   pair_input_document, plan_limits)
+                                   pair_input_document, plan_limits, scheme_from_document)
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class SchemeValidationError(ValueError):
 
 def validated_scheme(document: object) -> Scheme:
     try:
-        return Scheme.model_validate(document)
+        return scheme_from_document(document)
     except ValidationError as exc:
         problems = []
         for error in exc.errors():

@@ -82,6 +82,19 @@ class InputEdit(BaseModel):
     wall: str | None = None
 
 
+class CloudLayouts(BaseModel):
+    """方案移位前後的快照，供網頁保持天雲相對規則中心的偏移。"""
+
+    model_config = ConfigDict(extra="forbid")
+    before: dict[str, object]
+    after: dict[str, object]
+
+
+def cloud_layout_centers(layouts: CloudLayouts) -> dict[str, tuple[float, float]]:
+    return {"before": cloud_center_xy(checked_scheme(layouts.before)),
+            "after": cloud_center_xy(checked_scheme(layouts.after))}
+
+
 def input_defaults() -> dict[str, object]:
     """唯讀端點：數字、准用材質、角色與擺法由伺服器給，中文名稱走名稱表。"""
     speakers = load_representative_speakers(config_path("representative_speakers.toml"))
@@ -608,7 +621,7 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
     try:
         scheme = Scheme.model_validate(document)
         front = front_wall_guess(scheme)  # 01 自訂模式在平面圖上畫範圍框，從哪面牆量起（搜房型同一個猜法）
-        for item in absolute_furniture(scheme) or ():
+        for item in absolute_furniture(scheme, include_chairs=True) or ():
             x, y, z = item.bottom_center_m
             coordinates[item.furniture_id] = [x, y, z]
         if setup and setup["mount"] == "stand" and len({point.z for point in scheme.speakers.values()}) > 1:
