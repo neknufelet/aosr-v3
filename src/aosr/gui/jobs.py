@@ -1,6 +1,7 @@
 """獨立計算行程與可重讀的狀態小檔。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -195,8 +196,25 @@ class JobManager:
                 break
         if job_fields:
             fields = {**(fields or {}), **job_fields}
-        return self._start(scheme_path, uuid.uuid4().hex if run_id is None else run_id, name,
-                           job_fields=fields, check_running_scheme=True)
+        run_id = uuid.uuid4().hex if run_id is None else run_id
+        # 查重、封存與登記一起持鎖。子行程讀封存檔，存檔再快也不會換掉這一筆的輸入。
+        with self._lock:
+            self._settle_finished()
+            content = scheme_path.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            if self._scheme_running(name, digest):
+                raise SchemeAlreadyRunning(f"「{name}」這份方案正在計算，請等這一筆結束再開算")
+            snapshot = self.data_dir / "runs" / run_id / scheme_path.name
+            snapshot.parent.mkdir(exist_ok=True)
+            stream = snapshot.open("xb")
+            try:
+                with stream:
+                    stream.write(content)
+                return self._launch(snapshot, run_id, name, extra_args=(),
+                                    job_fields={**(fields or {}), "scheme_sha256": digest})
+            finally:
+                if not self._path(run_id).is_file():
+                    snapshot.unlink(missing_ok=True)
 
     def start_snapshot(self, scheme_json: str, scheme_label: str, *, extra_args: tuple[str, ...] = (),
                        job_fields: dict[str, object] | None = None) -> dict[str, object]:
@@ -228,21 +246,18 @@ class JobManager:
                     continue
 
     def _start(self, scheme_path: Path, run_id: str, scheme_label: str, *, extra_args: tuple[str, ...] = (),
-               job_fields: dict[str, object] | None = None,
-               check_running_scheme: bool = False) -> dict[str, object]:
-        # 查重到寫入狀態檔都持鎖：下一個請求進來時，會看到第一筆已登記。
+               job_fields: dict[str, object] | None = None) -> dict[str, object]:
         with self._lock:
             self._settle_finished()
-            if check_running_scheme and self._scheme_running(scheme_label):
-                raise SchemeAlreadyRunning(f"「{scheme_label}」這份方案正在計算，請等這一筆結束再開算")
             return self._launch(scheme_path, run_id, scheme_label, extra_args=extra_args, job_fields=job_fields)
 
-    def _scheme_running(self, scheme_label: str) -> bool:
-        """也查伺服器重開前留下的紀錄；持鎖的呼叫端只需要確認行程組還活著。"""
+    def _scheme_running(self, scheme_label: str, digest: str) -> bool:
+        """也查重開前留下的紀錄；舊紀錄沒有內容雜湊，仍依方案代號防重。"""
         for path in (self.data_dir / "runs").glob("*.json"):
             try:
                 state = self._load(path.stem)
                 if (state.get("scheme_id") == scheme_label and state.get("status") == "running"
+                        and state.get("scheme_sha256", digest) == digest
                         and self._group_alive(state)):
                     return True
             except (OSError, ValueError):
