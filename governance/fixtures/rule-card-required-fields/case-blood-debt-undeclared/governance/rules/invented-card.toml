@@ -1,0 +1,17 @@
+id = "invented-card"
+human = "這張樣本卡檢查虛構的 STOP 檔。"
+scope = ["STOP"]
+check = "governance/checks/invented_check.py"
+negative_fixture = "governance/fixtures/invented-card"
+control_fixture = "governance/fixtures/invented-card/control"
+declared_level = "blocking"
+enforcer = "github-actions-job"
+job = "verify"
+external_tools = []
+admission_issue = 42
+
+[mountpoint]
+trigger = "pull_request"
+runs_on = "cloud-authority"
+result_to = "verify"
+blocks_merge = true
