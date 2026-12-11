@@ -16,7 +16,7 @@ from aosr.search.refine import RefineLedger, RefineRow
 from aosr.search.refine_run import header_for
 from aosr.search.report import build_report, render_text
 from aosr.search.run import SearchStatus
-from aosr.search.store import refine_result_name
+from aosr.search.store import SearchStore, refine_result_name
 from tests.engine._search_run_cases import RUN_DATE, make_store
 from tests.engine.test_low_frequency_response_reload import saved as saved
 
@@ -38,7 +38,7 @@ def _without(path: Path, key: str, out: Path) -> Path:
     return out
 
 
-def _store_with_scored_baseline(saved: SchemeResult, root: Path) -> tuple[object, Path]:
+def _store_with_scored_baseline(saved: SchemeResult, root: Path) -> tuple[SearchStore, Path]:
     """細算帳上一列已計分的原方案：名次段才會真的叫排名層。"""
     store, path = make_store(root)
     store.ensure_refine_dir()
