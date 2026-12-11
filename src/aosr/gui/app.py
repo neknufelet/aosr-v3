@@ -703,8 +703,7 @@ class GuiHandlers:
             loaded_result = await run_in_threadpool(self._load_result, path, targets)
             result = loaded_result.result
             loaded = time.perf_counter()
-            view = await run_in_threadpool(build_result_view, result,
-                                           quality_targets_path=targets)
+            view = await self._build_view(loaded_result, targets)
             built = time.perf_counter()
             data = view.model_dump(mode="json")
             data["plan"] = plan_for(result.scheme, self.directivity)
@@ -780,14 +779,19 @@ class GuiHandlers:
         return load_result(path, capabilities=self.capabilities, directivity=self.directivity,
                            quality_targets_path=targets, physics_identity=self.startup_physics_identity)
 
+    async def _build_view(self, loaded: LoadedResult, targets: Path) -> ResultView:
+        if loaded.shown_as_stored:
+            return await run_in_threadpool(build_result_view, loaded.result,
+                                           quality_targets_path=targets, stored_candidate=loaded.stored_candidate)
+        return await run_in_threadpool(build_result_view, loaded.result, quality_targets_path=targets)
+
     async def _compare_load(self, paths: dict[str, Path], targets: Path,
                             rerun_urls: dict[str, str], run_fields: dict[str, object]
-                            ) -> dict[str, SchemeResult] | Response:
-        results: dict[str, SchemeResult] = {}
+                            ) -> dict[str, LoadedResult] | Response:
+        results: dict[str, LoadedResult] = {}
         for side, path in paths.items():
             try:
-                loaded = await run_in_threadpool(self._load_result, path, targets)
-                results[side] = loaded.result
+                results[side] = await run_in_threadpool(self._load_result, path, targets)
             except (ValueError, ValidationError, json.JSONDecodeError) as exc:
                 return _rejected_response(exc, rerun_urls[side], side=side, old_format=(
                     await run_in_threadpool(_older_result_format, path)), run_fields=run_fields)
@@ -796,14 +800,13 @@ class GuiHandlers:
                 return _bad(ValueError(f"{side.upper()} 的結果檔讀不動：{exc}"), 404)
         return results
 
-    async def _compare_views(self, results: dict[str, SchemeResult], targets: Path,
+    async def _compare_views(self, loaded_results: dict[str, LoadedResult], targets: Path,
                              rerun_urls: dict[str, str], run_fields: dict[str, object]
                              ) -> dict[str, ResultView] | Response:
         views: dict[str, ResultView] = {}
-        for side, result in results.items():
+        for side, item in loaded_results.items():
             try:
-                views[side] = await run_in_threadpool(build_result_view, result,
-                                                      quality_targets_path=targets)
+                views[side] = await self._build_view(item, targets)
             except (ValueError, ValidationError) as exc:
                 return _rejected_response(exc, rerun_urls[side], side=side, run_fields=run_fields)
         return {side: view.model_copy(update=capability_lists(self.capabilities))
@@ -829,16 +832,15 @@ class GuiHandlers:
                 return _bad(ValueError(f"{side.upper()} 的結果檔找不到"), 404)
         targets = config_path("quality_targets.toml")
         start = time.perf_counter()
-        results = await self._compare_load(paths, targets, rerun_urls, run_fields)
-        if isinstance(results, Response):
-            return results
+        loaded_results = await self._compare_load(paths, targets, rerun_urls, run_fields)
+        if isinstance(loaded_results, Response):
+            return loaded_results
+        results = {side: item.result for side, item in loaded_results.items()}
         loaded = time.perf_counter()
         a_result, b_result = results["a"], results["b"]
-        problems = comparison_problems((a_result, b_result))
-        if problems:
-            return _problem_response(problems, results, self.startup_physics_identity, rerun_urls,
-                                     run_notices)
-        views = await self._compare_views(results, targets, rerun_urls, run_fields)
+        if problems := comparison_problems((a_result, b_result)):
+            return _problem_response(problems, results, self.startup_physics_identity, rerun_urls, run_notices)
+        views = await self._compare_views(loaded_results, targets, rerun_urls, run_fields)
         if isinstance(views, Response):
             return views
         built = time.perf_counter()

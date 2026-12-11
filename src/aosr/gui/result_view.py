@@ -33,18 +33,15 @@ from aosr.reporting.display import (
     FURNITURE_REFLECTION_NOTE, FURNITURE_REVERBERATION_NOTE, FURNITURE_TRANSMISSION_NOTE,
     FURNITURE_SCATTERING_NOTE, FURNITURE_VALIDATION_NOTE, furniture_ranking_note,
 )
-from aosr.reporting.evaluation import (
-    evaluate_point_timbres, read_registry_settings, receiver_point_results,
-)
+from aosr.reporting.evaluation import listening_area_deviations_by_role
 from aosr.reporting.result import PairResult, SchemeResult, Timings
 from aosr.reporting.low_frequency_display import low_frequency_response_note
 from aosr.reporting.scheme import Scheme
 from aosr.search.labels import speaker_setup_text
 from aosr.scoring.contract import (
-    CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload, QualityCategory,
+    CandidateEvaluation, CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload, QualityCategory,
     ReverberationBand, ReverberationPayload,
 )
-from aosr.scoring.listening_area import listening_area_pair_deviations
 from aosr.scoring.listening_area_contract import DeviationAggregate
 from aosr.scoring.ranking_models import EliminatedRow, MissingCategory, NotEvaluatedRow, RankingResult
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
@@ -669,9 +666,18 @@ def _reverberation(result: SchemeResult, registry: QualityTargets,
                    costed: CategoryEvaluation | None = None,
                    point_names: Mapping[str, str] | None = None) -> ReverberationView:
     """costed 是排名算過代價的殘響評估；它帶逐帶方向時「跟目標比」照它，否則直接比並在說明寫明。"""
-    evaluation = next(item for item in result.candidate.evaluations
-                      if item.category is QualityCategory.REVERBERATION)
-    payload = evaluation.payload
+    evaluation = next((item for item in result.candidate.evaluations
+                       if item.category is QualityCategory.REVERBERATION), None)
+    payload = None if evaluation is None else evaluation.payload
+    first = result.scheme.channel_group.channels[0].role
+    primary = result.scheme.receiver_set.primary.receiver_id
+    caption_text = (f"{REVERBERATION_ROOM_NOTE}；取自{speaker_label(first)} → {_point_label(primary, point_names)}"
+                    + (f"；{FURNITURE_REVERBERATION_NOTE}" if result.scheme.furniture else ""))
+    if payload is None:
+        return ReverberationView(
+            role=first, receiver_id=primary, note=REVERBERATION_ROOM_NOTE,
+            caption_text=caption_text, compare_note=DIRECT_VERDICT_NOTE, bands=(),
+        )
     assert isinstance(payload, ReverberationPayload)
     targets = target_intervals(registry.purpose(result.scheme.purpose))
     directions = (costed.category_cost.component_directions
@@ -691,12 +697,9 @@ def _reverberation(result: SchemeResult, registry: QualityTargets,
         model_validation_status=band.model_validation_status.value,
         verdict=verdict, verdict_text=VERDICT_TEXTS[verdict], measured_text=_measured_text(band),
     ) for band in payload.bands for verdict in (_band_verdict(band, targets, directions),))
-    first = result.scheme.channel_group.channels[0].role
-    primary = result.scheme.receiver_set.primary.receiver_id
     return ReverberationView(
         role=first, receiver_id=primary, note=REVERBERATION_ROOM_NOTE,
-        caption_text=f"{REVERBERATION_ROOM_NOTE}；取自{speaker_label(first)} → {_point_label(primary, point_names)}"
-        + (f"；{FURNITURE_REVERBERATION_NOTE}" if result.scheme.furniture else ""),
+        caption_text=caption_text,
         compare_note=EVALUATOR_VERDICT_NOTE if directions is not None else DIRECT_VERDICT_NOTE,
         bands=bands)
 
@@ -725,20 +728,21 @@ def _reflection_texts(paths: tuple[ReflectionPathView, ...], window_ms: float) -
 
 
 def _reflections(result: SchemeResult, point_names: Mapping[str, str] | None = None) -> tuple[ReflectionView, ...]:
-    evaluation = next(item for item in result.candidate.evaluations
-                      if item.category is QualityCategory.REFLECTIONS_AND_ECHO)
-    payload = evaluation.payload
+    evaluation = next((item for item in result.candidate.evaluations
+                       if item.category is QualityCategory.REFLECTIONS_AND_ECHO), None)
+    payload = None if evaluation is None else evaluation.payload
     primary = result.scheme.receiver_set.primary.receiver_id
-    flags_text = _flags_text(tuple(flag.value for flag in evaluation.flags))
-    if payload is None:
+    flags_text = _flags_text(tuple(flag.value for flag in evaluation.flags)) if evaluation is not None else ""
+    if evaluation is None or payload is None:
         return tuple(ReflectionView(
             role=channel.role, speaker_id=channel.speaker_id, receiver_id=primary,
             heading_text=f"{speaker_label(channel.role)} → {_point_label(primary, point_names)}",
-            coverage="unavailable", validation="unavailable", state="unavailable",
+            coverage="unavailable", validation="unavailable",
+            state="not_evaluated" if evaluation is None else "unavailable",
             coverage_text=_label("unavailable"), validation_text=_label("unavailable"),
-            reason_codes=tuple(code.value for code in evaluation.reason_codes),
-            flags=tuple(flag.value for flag in evaluation.flags), flags_text=flags_text,
-            window_text="", outside_summary_text="", paths=(),
+            reason_codes=tuple(code.value for code in evaluation.reason_codes) if evaluation is not None else (),
+            flags=tuple(flag.value for flag in evaluation.flags) if evaluation is not None else (),
+            flags_text=flags_text, window_text="", outside_summary_text="", paths=(),
         ) for channel in result.scheme.channel_group.channels)
     if not isinstance(payload, ReflectionsAndEchoPayload):
         raise ValueError("反射資料格式無效")
@@ -824,30 +828,32 @@ def _pair_choices(pairs: tuple[PairView, ...], primary: str,
 
 
 def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
-                    point_names: Mapping[str, str] | None = None) -> ListeningAreaView:
-    evaluation = next(item for item in result.candidate.evaluations
-                      if item.category is QualityCategory.LISTENING_AREA_STABILITY)
-    payload = evaluation.payload
+                    point_names: Mapping[str, str] | None = None,
+                    *, stored_candidate: CandidateEvaluation | None = None) -> ListeningAreaView:
+    evaluation = next((item for item in result.candidate.evaluations
+                       if item.category is QualityCategory.LISTENING_AREA_STABILITY), None)
+    payload = None if evaluation is None else evaluation.payload
     primary = result.scheme.receiver_set.primary.position_m
     radius = max((dist(primary, point.position_m) for point in result.scheme.receiver_set.points
                   if point.role.value == "surrounding"), default=0.0)
     scope = f"周圍點離主位最遠 {radius:.2f} 公尺；其他座位本版未評"
-    if payload is None:
-        return ListeningAreaView(scope_note=scope, state="unavailable",
-                                 reason_codes=tuple(code.value for code in evaluation.reason_codes),
-                                 summaries=(), pairs=(), pair_choices=())
+    if evaluation is None or payload is None:
+        return ListeningAreaView(
+            scope_note=scope, state="not_evaluated" if evaluation is None else "unavailable",
+            reason_codes=tuple(code.value for code in evaluation.reason_codes) if evaluation is not None else (),
+            summaries=(), pairs=(), pair_choices=(),
+        )
     if not isinstance(payload, ListeningAreaChannelsPayload):
         raise ValueError("聆聽區資料格式無效")
     purpose = registry.purpose(result.scheme.purpose)
-    settings = read_registry_settings(path, result.scheme.purpose)
-    pair_map = {(pair.role, pair.receiver_id): pair for pair in result.pairs}
-    timbres = evaluate_point_timbres(result, path)
+    deviations_by_role = listening_area_deviations_by_role(
+        result, evaluation, payload,
+        quality_targets_path=path, stored_candidate=stored_candidate,
+    )
     summaries: list[SummaryView] = []
     pairs: list[PairView] = []
     for channel in payload.channels:
-        points = receiver_point_results(result.scheme, pair_map, timbres, channel.role)
-        deviations = listening_area_pair_deviations(
-            result.scheme.receiver_set, points, broadband_range_hz=settings.broadband_range_hz)
+        deviations = deviations_by_role[channel.role]
         for metric, field, target_key in _METRICS:
             target = purpose.entry(f"listening_area_stability.{target_key}")
             assert isinstance(target, TargetEntry) and isinstance(target.value, float | int)
@@ -897,7 +903,8 @@ def _ranking_text(status: str, reasons: tuple[str, ...], missing: tuple[MissingC
     return "；".join(parts)
 
 
-def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> ResultView:
+def build_result_view(result: SchemeResult, *, quality_targets_path: Path,
+                      stored_candidate: CandidateEvaluation | None = None) -> ResultView:
     """只接受先經 load_result 驗證的結果；呼叫端負責拒收錯誤。"""
     from aosr.physics.report_research_text import komatsu_research_notice
 
@@ -958,7 +965,8 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         alerts=seat_alerts, flutter_groups=flutter_groups,
         reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION), point_names),
         reflections=_reflections(result, point_names),
-        listening_area=_listening_area(result, quality_targets_path, registry, point_names),
+        listening_area=_listening_area(result, quality_targets_path, registry, point_names,
+                                       stored_candidate=stored_candidate),
         reference_only=vpr_block,
         caveats=_caveats(categories, research_notice is not None, bool(construction_notes), vpr_block, registry),
     )

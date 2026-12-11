@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,10 +23,17 @@ from aosr.physics.report_validation import ReportInputError
 from aosr.scoring.category_registry import CATEGORY_REGISTRY
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
 from aosr.scoring.channel_matching_settings import BROADBAND_KEY
-from aosr.scoring.contract import (CONTRACT_SCHEMA_VERSION, CandidateEvaluation,
-                                   CategoryEvaluation, QualityCategory)
-from aosr.scoring.listening_area import ReceiverPointResult, evaluate_listening_area
+from aosr.scoring.contract import (
+    CONTRACT_SCHEMA_VERSION, CandidateEvaluation, CategoryEvaluation, ChannelMatchingPayload,
+    ChannelSourceEvaluation, EvaluationState, ListeningAreaChannelsPayload, QualityCategory,
+    ReceiverPointProvenance, TimbrePayload,
+)
+from aosr.scoring.listening_area import (
+    PairDeviation, ReceiverPointResult, evaluate_listening_area, listening_area_pair_deviations,
+)
 from aosr.scoring.listening_area_channels import evaluate_listening_area_channels
+from aosr.scoring.listening_area_contract import ListeningAreaChannel
+from aosr.scoring.placement import point_placement
 from aosr.scoring.reflections import WINDOW_KEY, evaluate_reflections
 from aosr.scoring.reverberation import evaluate_reverberation
 from aosr.scoring.reverberation_cost import LOG_BASE_KEY
@@ -118,6 +125,145 @@ def receiver_point_results(
         frequencies_hz=_curve(pairs[role, point.receiver_id].report)[0],
         total_energy=_curve(pairs[role, point.receiver_id].report)[1],
     ) for point in scheme.receiver_set.points)
+
+
+def _channel_matching_sources(
+    candidates: Sequence[CandidateEvaluation | None],
+) -> dict[tuple[str, str], ChannelSourceEvaluation]:
+    """從最先出現的聲道匹配 payload 取回當時的單點音色；(role, receiver_id) -> 評估。"""
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        matching = next(
+            (item for item in candidate.evaluations if item.category is QualityCategory.CHANNEL_MATCHING),
+            None,
+        )
+        if matching is not None and isinstance(matching.payload, ChannelMatchingPayload):
+            return {
+                (source.role, point.receiver_id): source
+                for point in matching.payload.point_sources
+                for source in point.channels
+            }
+    return {}
+
+
+def _source_as_timbre_evaluation(
+    source: ChannelSourceEvaluation,
+    pair: PairResult,
+    listening_evaluation: CategoryEvaluation,
+) -> CategoryEvaluation:
+    return CategoryEvaluation(
+        schema_version=source.schema_version,
+        candidate_id=source.candidate_id,
+        scene_fingerprint=listening_evaluation.scene_fingerprint,
+        source_model_fingerprint=listening_evaluation.source_model_fingerprint,
+        placement=point_placement(
+            source.speaker_id, pair.report.scene.source_m.as_tuple(),
+            pair.receiver_id, pair.report.scene.receiver_m.as_tuple(),
+        ),
+        category=QualityCategory.TIMBRE_BALANCE,
+        state=source.state,
+        payload=source.payload,
+        raw_quantities=source.raw_quantities,
+        category_cost=None,
+        flags=source.flags,
+        reason_codes=source.reason_codes,
+        evaluator_version=source.evaluator_version,
+        settings_fingerprint=source.settings_fingerprint,
+        provenance=source.provenance,
+    )
+
+
+def _matches_point_provenance(
+    item: ChannelSourceEvaluation | CategoryEvaluation,
+    speaker_id: str,
+    prov: ReceiverPointProvenance,
+) -> bool:
+    return (
+        item.provenance.speaker_id == speaker_id
+        and item.state is EvaluationState.MEASURED
+        and isinstance(item.payload, TimbrePayload)
+        and item.provenance.report_id == prov.report_id
+        and item.evaluator_version == prov.evaluator_version
+        and item.settings_fingerprint == prov.settings_fingerprint
+    )
+
+
+def _channel_points_matching_provenance(
+    result: SchemeResult,
+    pair_map: Mapping[tuple[str, str], PairResult],
+    channel: ListeningAreaChannel,
+    listening_evaluation: CategoryEvaluation,
+    stored_sources: Mapping[tuple[str, str], ChannelSourceEvaluation],
+    fresh_timbres_loader: Callable[[], dict[tuple[str, str], CategoryEvaluation]],
+) -> tuple[ReceiverPointResult, ...] | None:
+    """依 point_provenance 取對得上版次與設定的逐點音色；對不上時寧可不畫明細也不重算冒充。"""
+    provenances = channel.payload.point_provenance
+    stored: list[ReceiverPointResult] = []
+    if listening_evaluation.source_model_fingerprint is not None:
+        for prov in provenances:
+            src = stored_sources.get((channel.role, prov.receiver_id))
+            pair = pair_map.get((channel.role, prov.receiver_id))
+            if src is None or pair is None or not _matches_point_provenance(src, channel.speaker_id, prov):
+                stored = []
+                break
+            freq, energy = _curve(pair.report)
+            stored.append(ReceiverPointResult(
+                receiver_id=prov.receiver_id,
+                receiver_set_fingerprint=result.scheme.receiver_set.fingerprint,
+                timbre_evaluation=_source_as_timbre_evaluation(src, pair, listening_evaluation),
+                frequencies_hz=freq, total_energy=energy,
+            ))
+    if stored:
+        return tuple(stored)
+    fresh = fresh_timbres_loader()
+    matched: list[ReceiverPointResult] = []
+    for prov in provenances:
+        ev = fresh.get((channel.role, prov.receiver_id))
+        pair = pair_map.get((channel.role, prov.receiver_id))
+        if ev is None or pair is None or not _matches_point_provenance(ev, channel.speaker_id, prov):
+            return None
+        freq, energy = _curve(pair.report)
+        matched.append(ReceiverPointResult(
+            receiver_id=prov.receiver_id,
+            receiver_set_fingerprint=result.scheme.receiver_set.fingerprint,
+            timbre_evaluation=ev, frequencies_hz=freq, total_energy=energy,
+        ))
+    return tuple(matched)
+
+
+def listening_area_deviations_by_role(
+    result: SchemeResult,
+    listening_evaluation: CategoryEvaluation,
+    payload: ListeningAreaChannelsPayload,
+    *,
+    quality_targets_path: Path,
+    stored_candidate: CandidateEvaluation | None = None,
+) -> dict[str, tuple[PairDeviation, ...]]:
+    """依各聲道 point_provenance 取同版音色算逐座位差值（優先取存檔 point_sources）。"""
+    pair_map = {(pair.role, pair.receiver_id): pair for pair in result.pairs}
+    stored_sources = _channel_matching_sources((result.candidate, stored_candidate))
+    fresh_cache: dict[tuple[str, str], CategoryEvaluation] | None = None
+
+    def load_fresh() -> dict[tuple[str, str], CategoryEvaluation]:
+        nonlocal fresh_cache
+        if fresh_cache is None:
+            fresh_cache = evaluate_point_timbres(result, quality_targets_path)
+        return fresh_cache
+
+    result_by_role: dict[str, tuple[PairDeviation, ...]] = {}
+    for channel in payload.channels:
+        points = _channel_points_matching_provenance(
+            result, pair_map, channel, listening_evaluation, stored_sources, load_fresh,
+        )
+        if points is None:
+            result_by_role[channel.role] = ()
+            continue
+        axis = channel.payload.frequency_support.overall_level_frequencies_hz
+        result_by_role[channel.role] = listening_area_pair_deviations(
+            result.scheme.receiver_set, points, broadband_range_hz=(axis[0], axis[-1]),
+        )
+    return result_by_role
 
 
 def evaluate_point_timbres(
@@ -435,6 +581,32 @@ def _shown_as_stored(document: dict[str, object], stored: CandidateEvaluation,
     return shown, f"{STORED_SHOWN_NOTE}；這幾類現在的評分不認得，先不顯示：{dropped}"
 
 
+def _has_legacy_chair(result: SchemeResult) -> bool:
+    return any(
+        isinstance(furniture, list)
+        and any(isinstance(item, dict) and item.get("kind") == "chair" for item in furniture)
+        for pair in result.pairs
+        if (furniture := pair.input_document.get("furniture")) is not None
+    )
+
+
+def _chair_fallback(
+    document: dict[str, object],
+    result: SchemeResult,
+    stored_document: dict[str, object],
+    quality_targets_path: Path,
+) -> LoadedResult:
+    # 舊結果的報表與反射窗是含椅子的物理輸出；保留原檔，只展示當時的候選包，
+    # 不把舊椅子再交給現行重評，並要求以不計椅子的物理重新計算。
+    stored = _stored_candidate(stored_document)
+    note = "座椅不計入；舊結果含座椅，物理要重算"
+    if stored is None:
+        return LoadedResult(result, ResultStanding.NEEDS_PHYSICS, None, note=note)
+    shown, stored_note = _shown_as_stored(document, stored, quality_targets_path)
+    return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored,
+                        shown_as_stored=True, note=f"{stored_note}；{note}")
+
+
 def load_result(path: Path, *, capabilities: CapabilityTable,
                 directivity: DirectivityDefaults, quality_targets_path: Path,
                 physics_identity: str) -> LoadedResult:
@@ -443,31 +615,27 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         document = json.load(handle)
     _check_result_version(document)
     result, stored_document = SchemeResult.validate_saved_parts(document)
-    # 舊結果的報表與反射窗是含椅子的物理輸出；保留原檔，只展示當時的候選包，
-    # 不把舊椅子再交給現行重評，並要求以不計椅子的物理重新計算。
-    if any(isinstance(furniture, list) and any(
-        isinstance(item, dict) and item.get("kind") == "chair" for item in furniture)
-        for pair in result.pairs if (furniture := pair.input_document.get("furniture")) is not None):
-        stored = _stored_candidate(stored_document)
-        note = "座椅不計入；舊結果含座椅，物理要重算"
-        if stored is None:
-            return LoadedResult(result, ResultStanding.NEEDS_PHYSICS, None, note=note)
-        shown, stored_note = _shown_as_stored(document, stored, quality_targets_path)
-        return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored,
-                            shown_as_stored=True, note=f"{stored_note}；{note}")
+    has_chair = _has_legacy_chair(result)
     rejected = _rejected_inputs(result, capabilities, directivity)
     if rejected:
         # 物理身分已不同、而且每一個拒收都只是現行能力表停用了當時的聲源（#1468 第四步 4-08）：現版重評不了，
         # 照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
-        # 其他拒收是存檔本身壞了，物理身分不同也照舊報第一個錯。
+        # 其他拒收是存檔本身壞了，物理身分不同也照舊報第一個錯；含椅子的舊結果也一樣只放行已撤銷聲源。
+        if result.physics_identity == physics_identity or not all(
+            _source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected
+        ):
+            raise rejected[0][1]
+        if has_chair:
+            return _chair_fallback(document, result, stored_document, quality_targets_path)
         stored = _stored_candidate(stored_document)
-        if (result.physics_identity == physics_identity or stored is None
-                or not all(_source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected)):
+        if stored is None:
             raise rejected[0][1]
         shown, note = _shown_as_stored(document, stored, quality_targets_path)
         return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored, shown_as_stored=True, note=note)
     if result.physics_identity == physics_identity:
         check_declared_axes(result)
+    if has_chair:
+        return _chair_fallback(document, result, stored_document, quality_targets_path)
     current_settings = purpose_settings(quality_targets_path, result.scheme.purpose)
     remeasured = reevaluate(result, quality_targets_path=quality_targets_path,
                            capabilities=capabilities, directivity=directivity)

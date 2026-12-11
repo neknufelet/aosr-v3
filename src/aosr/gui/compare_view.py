@@ -935,8 +935,14 @@ def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
         view_a, view_b, {"a": _side_seat_names(a), "b": _side_seat_names(b)},
         (_directions(a), _directions(b)))
     table, differing = _table(a, b, quality_targets, run_date)
-    supports = tuple(comparison_support(next(item for item in result.candidate.evaluations
-                     if item.category is QualityCategory.REFLECTIONS_AND_ECHO)) for result in (a, b))
+    supports = tuple(
+        "" if reflection is None else comparison_support(reflection)
+        for reflection in (
+            next((item for item in result.candidate.evaluations
+                  if item.category is QualityCategory.REFLECTIONS_AND_ECHO), None)
+            for result in (a, b)
+        )
+    )
     categories, pending = _category_rows(view_a, view_b, differing, reflection_models_differ(*supports))
     pending_text = _pending_text(pending, bool(table.verdict_text))
     notices = compare_run_notices(a_status, b_status)
