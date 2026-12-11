@@ -415,6 +415,15 @@ def _boundary_slack(point: Vec3) -> float:
     return 4.0 * math.ulp(max(1.0, abs(point[0]), abs(point[1]), abs(point[2])))
 
 
+def _deep_inside_exact(point: Vec3, box: FurnitureBox, margin: float) -> bool:
+    if box.tilted:
+        low, high = box.local_bounds
+        return all(low + margin < coordinate < high - margin
+                   for coordinate, low, high in zip(box.local_coordinates(point), low, high, strict=True))
+    return all(low + margin < coordinate < high - margin
+               for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
+
+
 def _deep_inside(point: Vec3, box: FurnitureBox, margin: float) -> bool:
     if box.tilted:
         slack = _boundary_slack(point) if margin == 0.0 else 0.0
@@ -449,19 +458,49 @@ def _slab_interval(first_point: Vec3, last_point: Vec3, lows: Vec3, highs: Vec3,
     return entering, leaving
 
 
-def _snap_tilted_boundary(coordinates: Vec3, lows: Vec3, highs: Vec3, slack: float) -> Vec3:
-    """僅在 margin=0 的斜面上，把因回算落在面內幾個 ulp 的端點貼回該面。"""
+def _tilted_face_boundary(box: FurnitureBox, direction: FaceDirection) -> tuple[int, bool]:
+    """斜盒子某一面在本地座標對應的軸與上下界（True 代表上界）。"""
+    if direction == FaceDirection.TOP:
+        return 2, True
+    if direction == FaceDirection.BOTTOM:
+        return 2, False
+    width, _depth, _height = box.axes
+    local = 0 if abs(_dot(width, _unit(direction.axis))) == 1.0 else 1
+    sign = direction.sign * _dot(_hint(local, box.yaw_deg), _unit(direction.axis))
+    return local, sign > 0.0
+
+
+def _snap_tilted_face_coordinate(coordinates: Vec3, lows: Vec3, highs: Vec3, slack: float,
+                                 axis: int, is_high: bool) -> Vec3:
+    """只把落在指定反射斜面內側幾個 ulp 的端點貼回該面那一側，不動其餘兩軸。"""
     if not all(lo - slack <= coordinate <= hi + slack
-               for coordinate, lo, hi in zip(coordinates, lows, highs, strict=True)):
+               for index, (coordinate, lo, hi) in enumerate(zip(coordinates, lows, highs, strict=True))
+               if index != axis):
         return coordinates
-    return (
-        lows[0] if lows[0] < coordinates[0] <= lows[0] + slack
-        else highs[0] if highs[0] - slack <= coordinates[0] < highs[0] else coordinates[0],
-        lows[1] if lows[1] < coordinates[1] <= lows[1] + slack
-        else highs[1] if highs[1] - slack <= coordinates[1] < highs[1] else coordinates[1],
-        lows[2] if lows[2] < coordinates[2] <= lows[2] + slack
-        else highs[2] if highs[2] - slack <= coordinates[2] < highs[2] else coordinates[2],
-    )
+    value = coordinates[axis]
+    if is_high and highs[axis] - slack <= value < highs[axis]:
+        snapped = highs[axis]
+    elif not is_high and lows[axis] < value <= lows[axis] + slack:
+        snapped = lows[axis]
+    else:
+        return coordinates
+    out = list(coordinates)
+    out[axis] = snapped
+    return out[0], out[1], out[2]
+
+
+def _snap_tilted_single_face_interior(coordinates: Vec3, lows: Vec3, highs: Vec3, slack: float) -> Vec3:
+    """未指定反射面時的保守貼面：端點須在盒內且只靠近單一斜面，不貼盒外或跨邊端點。"""
+    if not all(lo <= coordinate <= hi for coordinate, lo, hi in zip(coordinates, lows, highs, strict=True)):
+        return coordinates
+    near = [index for index, (coordinate, lo, hi) in enumerate(zip(coordinates, lows, highs, strict=True))
+            if lo < coordinate <= lo + slack or hi - slack <= coordinate < hi]
+    if len(near) != 1:
+        return coordinates
+    axis = near[0]
+    if coordinates[axis] <= lows[axis] + slack:
+        return _snap_tilted_face_coordinate(coordinates, lows, highs, slack, axis, is_high=False)
+    return _snap_tilted_face_coordinate(coordinates, lows, highs, slack, axis, is_high=True)
 
 
 def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: float) -> tuple[float, float] | None:
@@ -480,6 +519,58 @@ def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: flo
     return _slab_interval(first_point, last_point, lows, highs, shrink_m)
 
 
+def segment_blocked_by_box_direct(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float) -> bool:
+    """一般線段遮擋檢查：不做零接觸帶斜面貼面與位差寬限，與主線嚴格開區間判定一致。"""
+    margin = _margin(margin_m)
+    start, end = _point(start, "線段端點"), _point(end, "線段端點")
+    if _deep_inside_exact(start, box, margin) or _deep_inside_exact(end, box, margin):
+        raise ValueError("線段端點在家具盒子內部超過接觸界線")
+    return segment_interval(start, end, box, shrink_m=margin) is not None
+
+
+def _reflection_endpoint_deep_inside(point: Vec3, box: FurnitureBox, margin: float,
+                                     axis: int, is_high: bool) -> bool:
+    if not (box.tilted and margin == 0.0):
+        return _deep_inside_exact(point, box, margin)
+    low, high = box.local_bounds
+    slack = _boundary_slack(point)
+    for index, (coordinate, lo, hi) in enumerate(zip(box.local_coordinates(point), low, high, strict=True)):
+        lo_bound = lo + slack if (index == axis and not is_high) else lo
+        hi_bound = hi - slack if (index == axis and is_high) else hi
+        if not lo_bound < coordinate < hi_bound:
+            return False
+    return True
+
+
+def segment_blocked_by_reflection(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float,
+                                  reflection_point: Vec3, reflection_face: FurnitureFace) -> bool:
+    """反射線段對該反射家具的遮擋檢查：僅允許正在查的反射點貼回它所在的反射面。"""
+    margin = _margin(margin_m)
+    start, end = _point(start, "線段端點"), _point(end, "線段端點")
+    point = _point(reflection_point, "反射點")
+    if reflection_face not in box.faces:
+        raise ValueError("反射面不屬於該家具盒子")
+    axis, is_high = _tilted_face_boundary(box, reflection_face.direction) if box.tilted else (0, False)
+    start_inside = (_reflection_endpoint_deep_inside(start, box, margin, axis, is_high)
+                    if start == point else _deep_inside_exact(start, box, margin))
+    end_inside = (_reflection_endpoint_deep_inside(end, box, margin, axis, is_high)
+                  if end == point else _deep_inside_exact(end, box, margin))
+    if start_inside or end_inside:
+        raise ValueError("線段端點在家具盒子內部超過接觸界線")
+    if box.tilted and margin == 0.0:
+        if start == end:
+            return False
+        lows, highs = box.local_bounds
+        first_point = box.local_coordinates(start)
+        last_point = box.local_coordinates(end)
+        if start == point:
+            first_point = _snap_tilted_face_coordinate(first_point, lows, highs, _boundary_slack(start), axis, is_high)
+        if end == point:
+            last_point = _snap_tilted_face_coordinate(last_point, lows, highs, _boundary_slack(end), axis, is_high)
+        return _slab_interval(first_point, last_point, lows, highs, shrink_m=0.0) is not None
+    return segment_interval(start, end, box, shrink_m=margin) is not None
+
+
 def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float) -> bool:
     """分軸夾開區間；擦面、單點相交、零長度不擋，深內部端點先拒收。
 
@@ -493,8 +584,10 @@ def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_
         if start == end:
             return False
         lows, highs = box.local_bounds
-        first_point = _snap_tilted_boundary(box.local_coordinates(start), lows, highs, _boundary_slack(start))
-        last_point = _snap_tilted_boundary(box.local_coordinates(end), lows, highs, _boundary_slack(end))
+        first_point = _snap_tilted_single_face_interior(box.local_coordinates(start), lows, highs,
+                                                         _boundary_slack(start))
+        last_point = _snap_tilted_single_face_interior(box.local_coordinates(end), lows, highs,
+                                                        _boundary_slack(end))
         return _slab_interval(first_point, last_point, lows, highs, shrink_m=0.0) is not None
     return segment_interval(start, end, box, shrink_m=margin) is not None
 
