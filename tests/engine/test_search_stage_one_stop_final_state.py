@@ -176,6 +176,28 @@ def test_stop_final_state_preserves_scheme_files(
         _cleanup_pids(cap_root)
 
 
+def _make_replace_hook(
+    store: SearchStore,
+    target: Path,
+    *,
+    planning: bool,
+    cut: str,
+    stops: list[str],
+    before_snapshot: list[tuple[bytes, int]],
+) -> object:
+    original_replace = Path.replace
+
+    def replace_and_stop(src: Path, dst: Path) -> Path:
+        if cut == "before_replace" and dst == target and not stops and (planning or target.is_file()):
+            if not planning:
+                before_snapshot.append((target.read_bytes(), target.stat().st_ino))
+            _trigger_cli_stop(store)
+            stops.append(cut)
+        return original_replace(src, dst)
+
+    return replace_and_stop
+
+
 def _install_scheme_hooks(
     monkeypatch: pytest.MonkeyPatch,
     store: SearchStore,
@@ -193,7 +215,6 @@ def _install_scheme_hooks(
     observed_target_bytes: list[bytes],
 ) -> None:
     original_dump = Scheme.model_dump_json
-    original_replace = Path.replace
     original_write_scheme = worker.processes._write_scheme
     original_start = worker.processes._start
 
@@ -205,14 +226,6 @@ def _install_scheme_hooks(
             _trigger_cli_stop(store)
             stops.append(cut)
         return serialized
-
-    def replace_and_stop(src: Path, dst: Path) -> Path:
-        if cut == "before_replace" and dst == target and not stops and (planning or target.is_file()):
-            if not planning:
-                before_snapshot.append((target.read_bytes(), target.stat().st_ino))
-            _trigger_cli_stop(store)
-            stops.append(cut)
-        return original_replace(src, dst)
 
     def write_scheme_and_stop(path: Path, job: CandidateJob) -> None:
         original_write_scheme(path, job)
@@ -244,7 +257,11 @@ def _install_scheme_hooks(
             stops=stops, before_snapshot=before_snapshot, observed_target_bytes=observed_target_bytes,
         ),
     )
-    monkeypatch.setattr(Path, "replace", replace_and_stop)
+    monkeypatch.setattr(
+        Path,
+        "replace",
+        _make_replace_hook(store, target, planning=planning, cut=cut, stops=stops, before_snapshot=before_snapshot),
+    )
     monkeypatch.setattr(worker.processes, "_write_scheme", write_scheme_and_stop)
     monkeypatch.setattr(worker.processes, "_start", start_and_stop)
 
