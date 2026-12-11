@@ -32,9 +32,15 @@ def test_subbands_share_exact_octave_edges_and_display_names_do_not_set_edges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bands = third_octave_bands()
+    previous_center: float | None = None
     for center in frequency_axis.GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
         rows = tuple(row for row in bands if row.octave_center_hz == center)
-        assert rows[0].lower_hz == center / math.sqrt(2.0)
+        # #1783：最低八度的下界用自己的中心算；其餘八度的下界就是上一個八度的上界（同一個數）。
+        expected_lower = (
+            center / math.sqrt(2.0) if previous_center is None else previous_center * math.sqrt(2.0)
+        )
+        assert rows[0].lower_hz == expected_lower
+        previous_center = center
         assert rows[-1].upper_hz == center * math.sqrt(2.0)
         assert rows[0].upper_hz == rows[1].lower_hz
         assert rows[1].upper_hz == rows[2].lower_hz
