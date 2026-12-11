@@ -9,7 +9,7 @@ from typing import cast
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, Route, expect
+from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import no_autosave, set_room, wait_settled
@@ -261,4 +261,91 @@ def test_calculate_refuses_to_start_when_save_reply_version_is_unusable(
         assert page.locator("#messages").get_attribute("class") == "notice"
         assert not marker.exists(), "拿不到可用版號時不准啟動計算行程"
         expect(in_step(page, "#calculate")).to_be_visible()
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def _saved_height(page: Page, base: str) -> float:
+    loaded = page.request.get(f"{base}/api/schemes/{NAME}")
+    assert loaded.ok, loaded.text()
+    scheme = cast(dict[str, object], cast(dict[str, object], loaded.json())["scheme"])
+    room = cast(dict[str, object], cast(dict[str, object], scheme["scene"])["room_m"])
+    return float(cast(int | float, room["Lz"]))
+
+
+@pytest.mark.parametrize("bad_version", [123, None])
+def test_calculate_retry_after_unusable_save_version_retains_if_match_and_keeps_other_tab_save(
+    tmp_path: Path, browser: Browser, bad_version: object,
+) -> None:
+    """審查 r2 發現情境：甲從 3.0 m 改存 3.1 m、首次回覆版號為不可用值（如 123 或 null）且暫扣結果清單；
+    乙分頁以有效版號改存為 3.2 m。甲第一次提示重看後，不重新載入就在原頁再按一次計算：
+    第二次存檔仍必須帶上 If-Match 而被伺服器 409 擋下，磁碟保留 3.2 m，且不得啟動計算子行程。"""
+    marker = tmp_path / "ran-height.txt"
+    _prepare(tmp_path, height=3.0)
+    with _serve(tmp_path, _runner_script(tmp_path, marker)) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, NAME)
+        no_autosave(page)
+        set_room(page, "Lz", "3.1")
+        wait_settled(page)
+
+        held_results: list[Route] = []
+        run_requests: list[Request] = []
+        injected = False
+
+        def on_results(route: Route) -> None:
+            if injected and not held_results:
+                held_results.append(route)
+            else:
+                route.continue_()
+
+        def on_scheme(route: Route) -> None:
+            nonlocal injected
+            if route.request.method != "PUT" or injected:
+                route.continue_()
+                return
+            fetched = route.fetch()
+            body = cast(dict[str, object], fetched.json())
+            body["version"] = bad_version
+            injected = True
+            route.fulfill(
+                status=fetched.status,
+                content_type="application/json",
+                body=json.dumps(body, ensure_ascii=False),
+            )
+
+        def is_save_response(response: Response) -> bool:
+            return response.request.method == "PUT" and urlsplit(response.url).path == f"/api/schemes/{NAME}"
+
+        page.route("**/api/results", on_results)
+        page.route(f"**/api/schemes/{NAME}", on_scheme)
+        page.on("request", lambda r: run_requests.append(r) if r.method == "POST" and urlsplit(r.url).path == "/api/runs" else None)
+
+        with page.expect_response(is_save_response) as first_save:
+            in_step(page, "#calculate").click()
+        assert first_save.value.ok, first_save.value.text()
+        assert first_save.value.json()["version"] == bad_version
+
+        _wait_for_route(page, held_results)
+        _save_from_second_tab(page, base, height=3.2)
+
+        held_results[0].continue_()
+        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
+        assert run_requests == [], "首次回覆版號不可用時，前端不得送出起算請求"
+        assert _saved_height(page, base) == 3.2
+        assert not marker.exists()
+
+        with page.expect_response(is_save_response) as retry_save:
+            in_step(page, "#calculate").click()
+        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
+
+        retry_header = retry_save.value.request.headers.get("if-match")
+        assert retry_header is not None and retry_header != "", "原頁再按一次計算時，存檔請求仍必須帶上 If-Match"
+        assert retry_save.value.status == 409, retry_save.value.text()
+        assert run_requests == [], "再按一次計算被 409 擋下後，不得送出起算請求"
+        expect(page.locator("#messages")).to_contain_text("改過")
+        assert page.locator("#messages").get_attribute("class") == "notice"
+        assert _saved_height(page, base) == 3.2, "原頁再按一次計算不准覆蓋乙分頁存下的 3.2 m"
+        assert not marker.exists(), "原頁再按一次計算不准啟動計算子行程"
+        expect(in_step(page, "#calculate")).to_be_visible()
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         assert watched.page_errors == [] and watched.console_errors == []

@@ -916,7 +916,11 @@ async function storeScheme(quiet = false) {
     zone ? {...document, zone_design: zone} : document, headers);
   const version = usableVersion(saved.version);
   if (taken.samePage()) {
-    openedId = document.scheme_id; openedVersion = version;
+    // 存檔回覆沒帶可用版號時不准把頁面版號清成 null（否則原頁再按一次計算會省略 If-Match 蓋掉別頁存檔）；
+    // 同名原本有版號就保留原值，新建原本沒版號就記成一定對不上的 "unknown"，下一次仍帶 If-Match 被 409 擋下。
+    const sameOpened = openedId === document.scheme_id;
+    openedId = document.scheme_id;
+    openedVersion = version ?? (sameOpened && openedVersion ? openedVersion : "unknown");
     linkFollowsOpened(openedId);
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
