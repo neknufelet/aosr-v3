@@ -28,10 +28,6 @@ class ResultMoveConflict(ValueError):
     """同代號已在目的位置，或結果仍在計算中，不能搬動。"""
 
 
-class SchemeAlreadyRunning(ValueError):
-    """同一方案已有尚未結束的計算。"""
-
-
 @dataclass(frozen=True)
 class ResultStatus:
     """結果產物的計算身分；沒有可讀紀錄時沿用舊結果的完成待遇。"""
@@ -195,8 +191,7 @@ class JobManager:
                 break
         if job_fields:
             fields = {**(fields or {}), **job_fields}
-        return self._start(scheme_path, uuid.uuid4().hex if run_id is None else run_id, name,
-                           job_fields=fields, check_running_scheme=True)
+        return self._start(scheme_path, uuid.uuid4().hex if run_id is None else run_id, name, job_fields=fields)
 
     def start_snapshot(self, scheme_json: str, scheme_label: str, *, extra_args: tuple[str, ...] = (),
                        job_fields: dict[str, object] | None = None) -> dict[str, object]:
@@ -228,29 +223,8 @@ class JobManager:
                     continue
 
     def _start(self, scheme_path: Path, run_id: str, scheme_label: str, *, extra_args: tuple[str, ...] = (),
-               job_fields: dict[str, object] | None = None,
-               check_running_scheme: bool = False) -> dict[str, object]:
-        # 查重到寫入狀態檔都持鎖：下一個請求進來時，會看到第一筆已登記。
-        with self._lock:
-            self._settle_finished()
-            if check_running_scheme and self._scheme_running(scheme_label):
-                raise SchemeAlreadyRunning(f"「{scheme_label}」這份方案正在計算，請等這一筆結束再開算")
-            return self._launch(scheme_path, run_id, scheme_label, extra_args=extra_args, job_fields=job_fields)
-
-    def _scheme_running(self, scheme_label: str) -> bool:
-        """也查伺服器重開前留下的紀錄；持鎖的呼叫端只需要確認行程組還活著。"""
-        for path in (self.data_dir / "runs").glob("*.json"):
-            try:
-                state = self._load(path.stem)
-                if (state.get("scheme_id") == scheme_label and state.get("status") == "running"
-                        and self._group_alive(state)):
-                    return True
-            except (OSError, ValueError):
-                continue
-        return False
-
-    def _launch(self, scheme_path: Path, run_id: str, scheme_label: str, *, extra_args: tuple[str, ...],
-                job_fields: dict[str, object] | None) -> dict[str, object]:
+               job_fields: dict[str, object] | None = None) -> dict[str, object]:
+        self._settle_finished()
         result_path = self.data_dir / "results" / f"{run_id}.json"
         stderr_path = self.data_dir / "runs" / f"{run_id}.stderr"
         command = [*self.runner, str(scheme_path), "--out", str(result_path),
