@@ -16,10 +16,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Collection, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Lock, Thread
+from threading import Lock, Thread, current_thread, main_thread
+from types import FrameType
 from typing import TypeVar
 from uuid import uuid4
 
@@ -77,6 +79,34 @@ class _SliceStampedQueue(Queue[_Slice]):
 
 
 _Process = TypeVar("_Process", _Active, _Slice)
+
+
+@contextmanager
+def _defer_spawn_interrupts() -> Generator[None, None, None]:
+    """主緒先登記行程群組，再把收到的停止訊號交回原處理函式。"""
+    if current_thread() is not main_thread():
+        yield
+        return
+
+    handlers: dict[int, Callable[[int, FrameType | None], None]] = {}
+    pending: list[tuple[int, FrameType | None]] = []
+
+    def defer(signum: int, frame: FrameType | None) -> None:
+        pending.append((signum, frame))
+
+    # Python 在主緒處理訊號，即使訊號送到了其他緒。暫換處理函式也讓子行程照常接收訊號。
+    try:
+        for termination in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(termination)
+            if callable(handler):
+                handlers[termination] = handler
+                signal.signal(termination, defer)
+        yield
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+        for signum, frame in pending:
+            handlers[signum](signum, frame)
 
 
 def _kill_group(item: _Active | _Slice) -> None:
@@ -393,11 +423,12 @@ class SubprocessCompute:
                         continue
                     stderr_path = SearchStore.stderr_path_for(part)
                     started = _clock() if observe is not None else None
-                    item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
+                    with _defer_spawn_interrupts():
+                        item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
+                        run.add(item, key)
                     item.started = started
                     if observe is not None and self.fem is not None and self.fem.device == "gpu":
                         item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
-                    run.add(item, key)
                     if observe is not None:
                         observe(group, len(parts_by_key[key]), item)
                     _watch(item, completed, order)
@@ -452,8 +483,9 @@ class SubprocessCompute:
                         exhausted = True
                     else:
                         job, parts = task
-                        item = self._start(job, parts)
-                        active.append(item)
+                        with _defer_spawn_interrupts():
+                            item = self._start(job, parts)
+                            active.append(item)
                         _watch(item, completed, order)
                 if not active:
                     break
