@@ -22,7 +22,8 @@
 在 CPU 上照 :class:`aosr.physics.wall_reflections.WallReflectionSources` 同一條路（同一組去重後的 cos、同一個
 求值函式）求好再交進來。矩形分區用逐反彈點查面片，舊分格材料仍拒收。
 
-**這一支沒有任何現有程式引用。** 它不在物理身分的引用閉包裡，固定牆那條路也照舊不載入 JAX。
+**這一支已接進第三階段梯度鏈。** :mod:`aosr.physics.geometric_early_jax` 與
+:mod:`aosr.scoring.six_category_jax` 等模組會引用它；它也在物理身分的引用閉包裡。
 """
 from __future__ import annotations
 
