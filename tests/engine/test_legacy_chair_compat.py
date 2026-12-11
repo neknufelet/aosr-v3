@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from aosr.config.capabilities import load_capabilities
+from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.result_summary import build_summary
 from aosr.gui.result_view import ResultView, build_result_view
+from aosr.physics.report_validation import ReportInputError
 from aosr.reporting.evaluation import (
     LoadedResult,
     ResultStanding,
@@ -23,6 +24,7 @@ from aosr.reporting.evaluation import (
     read_registry_settings,
     receiver_point_results,
 )
+from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import Scheme, absolute_furniture
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
@@ -30,11 +32,12 @@ from aosr.scoring.contract import (
     CONTRACT_SCHEMA_VERSION,
     CandidateEvaluation,
     CategoryEvaluation,
+    ListeningAreaChannelsPayload,
     QualityCategory,
     RawQuantity,
     TimbrePayload,
 )
-from aosr.scoring.listening_area import evaluate_listening_area
+from aosr.scoring.listening_area import evaluate_listening_area, listening_area_pair_deviations
 from aosr.scoring.listening_area_channels import evaluate_listening_area_channels
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.scoring.timbre import evaluate_timbre, timbre_input_from_report
@@ -42,7 +45,7 @@ from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import relative_item
-from tests.engine.test_scheme_pipeline import shared_control_result
+from tests.engine.test_scheme_pipeline import _analytic_scheme, shared_control_result, shared_control_scheme_result
 
 OLD_PHYSICS = "phys-v1:" + "f" * 64
 
@@ -395,3 +398,130 @@ def test_legacy_chair_with_obsolete_candidate_opens_result_and_provides_rerun(
         data = response.json()
         assert data["standing"] == "needs_physics"
         assert data["rerun_url"] == f"/api/results/{run_id}/rerun"
+
+
+@pytest.fixture(scope="module")
+def analytic_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeResult:
+    return shared_control_scheme_result(tmp_path_factory, worker_id, "compat-analytic", _analytic_scheme())
+
+
+def _withdrawn_directivity_table() -> CapabilityTable:
+    table = load_capabilities(config_path("capabilities.toml"))
+    entry = table.for_entry("source_directivity")
+    updated_caps = tuple(
+        row.model_copy(update={"status": "unsupported", "note": "compat test: withdrawn source"})
+        if row.materials == "analytic_axisymmetric_two_parameter_v1" else row
+        for row in entry.capability
+    )
+    updated_entry = entry.model_copy(update={"capability": updated_caps})
+    return table.model_copy(update={
+        "entry": tuple(updated_entry if item.name == "source_directivity" else item for item in table.entry)
+    })
+
+
+def _with_partial_chair(document: dict[str, object], chair_index: int) -> dict[str, object]:
+    updated = _with_legacy_chair(document)
+    pairs = updated["pairs"]
+    assert isinstance(pairs, list)
+    for index, pair in enumerate(pairs):
+        if index != chair_index:
+            assert isinstance(pair, dict)
+            inp = pair["input_document"]
+            assert isinstance(inp, dict)
+            inp.pop("furniture", None)
+    return updated
+
+
+@pytest.mark.parametrize("control_name", ["wall-1", "wall-2"])
+def test_normal_control_listening_area_pairs_match_registered_broadband_bounds(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str, control_name: str,
+) -> None:
+    """#1838 補充 A：無座椅正常結果的逐座位音量差必須用登記的 20–8000 Hz 邊界，與主線逐位相同。"""
+    result = shared_control_result(tmp_path_factory, worker_id, control_name)
+    path = tmp_path / f"{control_name}.json"
+    save_result(result, path)
+    loaded = load_result(
+        path, capabilities=load_capabilities(config_path("capabilities.toml")),
+        directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
+        physics_identity=result.physics_identity,
+    )
+    assert loaded.standing is ResultStanding.CURRENT
+    assert loaded.shown_as_stored is False
+    view = build_result_view(loaded.result, quality_targets_path=control.TARGETS)
+    settings = read_registry_settings(control.TARGETS, loaded.result.scheme.purpose)
+    assert settings.broadband_range_hz == (20.0, 8000.0)
+    pair_map = {(pair.role, pair.receiver_id): pair for pair in loaded.result.pairs}
+    timbres = evaluate_point_timbres(loaded.result, control.TARGETS)
+    listening = next(
+        item for item in loaded.result.candidate.evaluations
+        if item.category is QualityCategory.LISTENING_AREA_STABILITY
+    )
+    assert isinstance(listening.payload, ListeningAreaChannelsPayload)
+    for channel in listening.payload.channels:
+        points = receiver_point_results(loaded.result.scheme, pair_map, timbres, channel.role)
+        expected = listening_area_pair_deviations(
+            loaded.result.scheme.receiver_set, points, broadband_range_hz=settings.broadband_range_hz,
+        )
+        actual_by_key = {
+            (p.metric, p.group, p.receiver_id, p.reference_id): p
+            for p in view.listening_area.pairs if p.role == channel.role
+        }
+        assert len(actual_by_key) == len(expected)
+        for item in expected:
+            seen = actual_by_key[item.metric, item.group, item.receiver_id, item.reference_id]
+            assert seen.value == item.value
+        level_pairs = [
+            p.value for p in view.listening_area.pairs
+            if p.role == channel.role and p.metric == "overall_level" and p.group == "primary_to_surrounding"
+        ]
+        assert max(level_pairs) == channel.payload.overall_level_stability.primary_to_surrounding.worst_deviation.value
+
+
+@pytest.mark.parametrize("with_chair", [False, True])
+@pytest.mark.parametrize("bad_input", ["beta_limit", "aim_m"])
+def test_withdrawn_source_still_validates_non_chair_physics_inputs(
+    tmp_path: Path, analytic_result: SchemeResult, with_chair: bool, bad_input: str,
+) -> None:
+    """#1838 補充 B：能力表停用聲源時，有效參數對照照存檔顯示，越界或損壞的非座椅物理輸入必須拒收。"""
+    withdrawn = _withdrawn_directivity_table()
+    withdrawn_identity = physics_identity(capabilities=withdrawn, directivity=DIRECTIVITY)
+    base_doc = (
+        _with_partial_chair(analytic_result.model_dump(mode="json"), chair_index=0)
+        if with_chair
+        else _copy_doc(analytic_result.model_dump(mode="json"))
+    )
+    control_path = tmp_path / "withdrawn_valid.json"
+    control_path.write_text(json.dumps(base_doc), encoding="utf-8")
+    loaded = load_result(
+        control_path, capabilities=withdrawn, directivity=DIRECTIVITY,
+        quality_targets_path=control.TARGETS, physics_identity=withdrawn_identity,
+    )
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert loaded.shown_as_stored is True
+    view = build_result_view(
+        loaded.result, quality_targets_path=control.TARGETS, stored_candidate=loaded.stored_candidate,
+    )
+    assert view.ranking_status == "rankable"
+
+    corrupted_doc = _copy_doc(base_doc)
+    pairs = corrupted_doc["pairs"]
+    assert isinstance(pairs, list)
+    target_pair = pairs[-1]
+    assert isinstance(target_pair, dict)
+    inp = target_pair["input_document"]
+    assert isinstance(inp, dict)
+    source = inp["source_model"]
+    assert isinstance(source, dict)
+    if bad_input == "beta_limit":
+        params = source["parameters"]
+        assert isinstance(params, dict)
+        params["beta_limit"] = DIRECTIVITY.allowed_range.beta_max + 1.0
+    else:
+        source["aim_m"] = {"x": -1.0, "y": 4.0, "z": 1.2}
+    bad_path = tmp_path / "withdrawn_bad.json"
+    bad_path.write_text(json.dumps(corrupted_doc), encoding="utf-8")
+    with pytest.raises(ReportInputError, match=bad_input):
+        load_result(
+            bad_path, capabilities=withdrawn, directivity=DIRECTIVITY,
+            quality_targets_path=control.TARGETS, physics_identity=withdrawn_identity,
+        )

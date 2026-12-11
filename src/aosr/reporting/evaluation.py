@@ -12,7 +12,7 @@ from typing import Final, NamedTuple
 
 from pydantic import ValidationError
 
-from aosr.config.capabilities import CapabilityTable
+from aosr.config.capabilities import Capability, CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
@@ -243,6 +243,9 @@ def listening_area_deviations_by_role(
     """依各聲道 point_provenance 取同版音色算逐座位差值（優先取存檔 point_sources）。"""
     pair_map = {(pair.role, pair.receiver_id): pair for pair in result.pairs}
     stored_sources = _channel_matching_sources((result.candidate, stored_candidate))
+    broadband_range_hz = read_registry_settings(
+        quality_targets_path, result.scheme.purpose
+    ).broadband_range_hz
     fresh_cache: dict[tuple[str, str], CategoryEvaluation] | None = None
 
     def load_fresh() -> dict[tuple[str, str], CategoryEvaluation]:
@@ -259,9 +262,8 @@ def listening_area_deviations_by_role(
         if points is None:
             result_by_role[channel.role] = ()
             continue
-        axis = channel.payload.frequency_support.overall_level_frequencies_hz
         result_by_role[channel.role] = listening_area_pair_deviations(
-            result.scheme.receiver_set, points, broadband_range_hz=(axis[0], axis[-1]),
+            result.scheme.receiver_set, points, broadband_range_hz=broadband_range_hz,
         )
     return result_by_role
 
@@ -536,6 +538,44 @@ def _source_withdrawn(pair_input: Mapping[str, object], error: ReportInputError,
     return not rows or any(row.status == "unsupported" for row in rows)
 
 
+def _capabilities_allowing_source(capabilities: CapabilityTable, kind: str) -> CapabilityTable:
+    """回傳暫時開放指定指向聲源種類的能力表複本，用來驗證停用聲源以外的物理輸入。"""
+    entry = capabilities.for_entry("source_directivity")
+    rows = tuple(
+        item.model_copy(update={"status": "experimental", "evidence": ()})
+        if item.materials == kind else item
+        for item in entry.capability
+    )
+    if not any(item.materials == kind for item in rows):
+        rows = (*rows, Capability(
+            room="none", materials=kind, frequency_hz=(20.0, 11166.0),
+            outputs=("scene.source_model",), status="experimental",
+            evidence=(), note="withdrawn source input check",
+        ))
+    updated_entry = entry.model_copy(update={"capability": rows})
+    return capabilities.model_copy(update={
+        "entry": tuple(updated_entry if item.name == "source_directivity" else item for item in capabilities.entry)
+    })
+
+
+def _rejection_blocker(
+    rejected: Sequence[tuple[Mapping[str, object], ReportInputError]],
+    capabilities: CapabilityTable,
+    directivity: DirectivityDefaults,
+) -> ReportInputError | None:
+    """檢查全部拒收是否只有停用聲源；停用聲源以外的輸入或參數越界一律回傳應擋下的錯誤。"""
+    kind = SourceModelKind.ANALYTIC_AXISYMMETRIC_TWO_PARAMETER_V1.value
+    allowing = _capabilities_allowing_source(capabilities, kind)
+    for pair_input, exc in rejected:
+        if not _source_withdrawn(pair_input, exc, capabilities):
+            return exc
+        try:
+            load_input_document(pair_input, allowing, directivity)
+        except ReportInputError as inner_exc:
+            return inner_exc
+    return None
+
+
 def _rejected_inputs(result: SchemeResult, capabilities: CapabilityTable,
                      directivity: DirectivityDefaults) -> list[tuple[Mapping[str, object], ReportInputError]]:
     """每一對用現行能力表重驗一次，收下所有拒收（不在第一個就停，才判得出是不是每一對都只是停用聲源）。"""
@@ -620,11 +660,12 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
     if rejected:
         # 物理身分已不同、而且每一個拒收都只是現行能力表停用了當時的聲源（#1468 第四步 4-08）：現版重評不了，
         # 照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
-        # 其他拒收是存檔本身壞了，物理身分不同也照舊報第一個錯；含椅子的舊結果也一樣只放行已撤銷聲源。
-        if result.physics_identity == physics_identity or not all(
-            _source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected
-        ):
+        # 其他拒收或停用聲源下的參數越界／非座椅物理輸入錯誤，物理身分不同也照舊擋下。
+        if result.physics_identity == physics_identity:
             raise rejected[0][1]
+        blocker = _rejection_blocker(rejected, capabilities, directivity)
+        if blocker is not None:
+            raise blocker
         if has_chair:
             return _chair_fallback(document, result, stored_document, quality_targets_path)
         stored = _stored_candidate(stored_document)
