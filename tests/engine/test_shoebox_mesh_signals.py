@@ -15,7 +15,6 @@ from tests.engine._modal_cases import scheme
 _MESH_PROBE = """
 import signal
 
-from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Room
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 
@@ -28,6 +27,8 @@ def mesh():
 
 _HANDLER_PROBE = """
 import sys
+
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 
 def handle(signum, frame):
     print(signal.Signals(signum).name, flush=True)
@@ -60,6 +61,8 @@ sys.exit(scheme_cli.main(sys.argv[1:]))
 _NESTED_SIGPIPE_PROBE = """
 import inspect
 import gmsh
+
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 
 def sigpipe_ignored():
     with open("/proc/self/status", encoding="utf-8") as status_file:
