@@ -428,8 +428,9 @@ function collectInputSetup() {
 }
 async function updateInputPreview() {
   if (inputBusy) return;
-  await afterRoomResize();
-  if (inputBusy) return;
+  // 等尺寸改定的 change 開始調分區。調整中的預覽由最後一次調整收尾補送。
+  await null;
+  if (inputBusy || window.pendingRoomResize?.()) return;
   requireInputMatch(true);
   const asked = ++previewAsked;
   const sentScheme = scheme;
