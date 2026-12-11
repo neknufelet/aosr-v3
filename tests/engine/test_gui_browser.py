@@ -26,6 +26,8 @@ from aosr.gui.app import GuiSettings, create_app, repo_root
 from aosr.gui.gpu_status import GpuCheck
 from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine._construction_gui_server import _stop_calculations
+from tests.engine._copy_result_runner import _copy_runner as _copy_runner
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
@@ -120,8 +122,13 @@ def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
     try:
         yield f"http://127.0.0.1:{port}"
     finally:
-        server.should_exit = True
-        thread.join(timeout=30)
+        try:
+            # 假計算可能還在等放行。趁伺服器仍能確認行程身分時停止並等它回收。
+            if runner is not None and str(data_dir / "copy-result.py") in runner:
+                _stop_calculations(data_dir, f"http://127.0.0.1:{port}")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=30)
 
 
 NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直開著的那一條 route
@@ -228,18 +235,6 @@ def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     assert all(item == "422 /api/plan" for item in watched.failed_responses), watched.failed_responses
     assert len(watched.console_errors) == len(watched.failed_responses), (watched.console_errors, watched.failed_responses)
     assert all("422" in text for text in watched.console_errors), watched.console_errors
-
-
-def _copy_runner(tmp_path: Path, result: SchemeResult, *, wait: bool = False) -> tuple[str, ...]:
-    """假計算：需要等待時由考卷放行，再把考卷結果抄到 --out。"""
-    source = tmp_path / "fixture-result.json"
-    save_result(result, source)
-    script = tmp_path / "copy-result.py"
-    release = tmp_path / "release"
-    script.write_text("import shutil,sys,time\nfrom pathlib import Path\n"
-                      f"while {wait!r} and not Path({str(release)!r}).is_file():\n    time.sleep(0.02)\n"
-                      f"shutil.copyfile({str(source)!r}, sys.argv[sys.argv.index('--out') + 1])\n")
-    return (sys.executable, str(script))
 
 
 def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: Browser,
