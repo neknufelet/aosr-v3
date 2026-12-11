@@ -243,6 +243,7 @@ class ListeningAreaView(ViewModel):
     pairs: tuple[PairView, ...]
     pair_choices: tuple[PairChoiceView, ...]
     detail_note: str = Field(default="", exclude_if=lambda value: not value)
+    detail_notes: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class ResultView(ViewModel):
@@ -845,13 +846,15 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
         result, evaluation, payload, quality_targets_path=path, stored_candidate=stored_candidate)
     summaries: list[SummaryView] = []
     pairs: list[PairView] = []
-    detail_note = ""
+    detail_notes: dict[str, str] = {}
     for channel in payload.channels:
         deviations = deviations_by_role[channel.role]
-        detail_note = detail_note or (
+        role_note = (
             "需要重算：無法確認存檔逐點音色，逐座位明細不顯示數字" if not deviations else
             "需要重算：找不到能證實的舊寬頻帶，音量差逐座位明細不顯示數字"
             if not any(item.metric == "overall_level" for item in deviations) else "")
+        if role_note:
+            detail_notes[channel.role] = role_note
         for metric, field, target_key in _METRICS:
             target = purpose.entry(f"listening_area_stability.{target_key}")
             assert isinstance(target, TargetEntry) and isinstance(target.value, float | int)
@@ -872,10 +875,12 @@ def _listening_area(result: SchemeResult, path: Path, registry: QualityTargets,
                 (f"；{BASELINE_NOTE}" if target.status == "baseline" else ""),
             ) for item in deviations if item.metric == metric)
     choices = _pair_choices(tuple(pairs), result.scheme.receiver_set.primary.receiver_id, point_names)
+    shared_note = (next(iter(detail_notes.values()))
+                   if len(detail_notes) == len(payload.channels) and len(set(detail_notes.values())) == 1 else "")
     return ListeningAreaView(scope_note=scope, state=evaluation.state.value,
                              reason_codes=tuple(code.value for code in evaluation.reason_codes),
                              summaries=tuple(summaries), pairs=tuple(pairs),
-                             pair_choices=choices, detail_note=detail_note)
+                             pair_choices=choices, detail_note=shared_note, detail_notes=detail_notes)
 
 
 def _ranking_text(status: str, reasons: tuple[str, ...], missing: tuple[MissingCategory, ...],
