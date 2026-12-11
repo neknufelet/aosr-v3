@@ -722,9 +722,7 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             candidate = (jnp.clip(moved, lower, upper) if not limits else
                          jnp.asarray(project_to_limits(np.asarray(moved), np.asarray(lower), np.asarray(upper), limits)))
             predicted = float(jnp.sum(gradient * (candidate - theta)))
-            # 重調段投影回原點（走不動）不算通過 Armijo，不求值、不記步（#995）。
-            if (not stop_on_gradient and not bool(jnp.any(candidate != theta))) or (
-                    not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0):
+            if not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0:
                 trial = settings.backtracked(trial)
                 continue
             check_stop(should_stop)
@@ -989,7 +987,6 @@ def retune_cavities(objective: ChainObjective, theta_feasible: jax.Array | Float
 
     不因梯度小提早停；線搜尋退到步長下限仍沒過就不走這一步、停在「步長到下限」（起點就不可下降時是 0 步、
     θ 原樣），停止原因與最後一次試的步長都交回、進帳本；走滿上限停在「步數到上限」。不硬湊步數。
-    投影位移為 0（走不動）的試探不算通過 Armijo：不求值、不記步，步長退到下限後同樣停在「步長到下限」（#995）；沿路已經真的動過的步照舊留著。
     厚度的上下界相等，投影把它釘回原值、逐位不變；空腔上界收在總深度內，所以每一步都可行。
     ``should_stop`` 同 :func:`projected_descent`：每次求值之前查一次。``ties`` 是綁定表（#1206）：成對兩片的空腔用平均梯度
     一起走，進來時與每一步都檢查逐位相等。
