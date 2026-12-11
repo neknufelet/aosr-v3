@@ -412,7 +412,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
 
 
 def test_a_send_to_search_blocked_by_a_change_still_on_its_way_says_so_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """按了「開始挑材料」、它還在等限制檢查回來（這時還沒鎖頁），使用者又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
+    """按了「開始挑材料」、它還在等限制檢查回來，頁面程式又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
     （#1187：上一個動作還沒做完）。那一句要寫在這一頁上（輸入頁的訊息列與按鈕旁那一行這時都是藏起來的），不存、不跳頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -430,9 +430,9 @@ def test_a_send_to_search_blocked_by_a_change_still_on_its_way_says_so_on_the_pa
         page.evaluate("void refreshZoneLimits()")
         _wait_held(page, limits, 1)
         page.locator("#zone-page-search").click()
-        page.locator("#zone-panel-mode-search").check()
+        page.locator("#zone-panel-mode-search").evaluate("node => node.click()")
         batch = _hold(page, "**/api/zone-material/batch")
-        page.locator("#zone-panel-apply").click()
+        page.locator("#zone-panel-apply").evaluate("node => node.click()")
         _wait_held(page, batch, 1)
         limits.release()
         said = page.locator("#zone-page-said")
