@@ -8,14 +8,15 @@ import subprocess
 import threading
 import time
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import IO, TypedDict
 
 import pytest
 
 from aosr.config.paths import config_path
 from aosr.reporting.result import ResultOrigin
+from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import run_stage_one
 from aosr.runtime import FemCompute
 from aosr.search import cli, stage_one_worker
@@ -615,6 +616,110 @@ def test_stop_after_second_wave_scheme_write_blocks_child_spawn(
         with pytest.raises(UserStopped):
             list(worker((jobs[0],), 1))
         assert spawns == [("fem-slice", False)]
+        assert not list(cap_root.glob("stage-one-*.pid"))
+    finally:
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+@pytest.mark.parametrize("wave", ["planning", "candidate"])
+def test_stop_after_serialization_before_scheme_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None, wave: str,
+) -> None:
+    """方案轉成資料字串之後、寫檔之前送出停止：第一波不寫出 other-scheme.json、第二波不重寫 result-scheme.json。"""
+    store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    planned = jobs[1] if wave == "planning" else jobs[0]
+    batch: tuple[CandidateJob, ...] = jobs if wave == "planning" else (jobs[0],)
+    expected_spawns = [] if wave == "planning" else [("fem-slice", False)]
+    target = store.scheme_path_for(planned.result_path)
+    original_dump = Scheme.model_dump_json
+    original_write = Path.write_text
+    writes_after_stop: list[str] = []
+    stops: list[str] = []
+
+    def dump_and_stop(scheme: Scheme, *, indent: int | None = None) -> str:
+        serialized = original_dump(scheme, indent=indent)
+        if scheme is planned.scheme and spawns == expected_spawns:
+            if wave == "planning":
+                assert not target.exists()
+            _trigger_cli_stop(store)
+            stops.append(target.name)
+        return serialized
+
+    def record_write(path: Path, data: str, encoding: str | None = None,
+                     errors: str | None = None, newline: str | None = None) -> int:
+        if path == target and store.stop_path.exists():
+            writes_after_stop.append(path.name)
+        return original_write(path, data, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Scheme, "model_dump_json", dump_and_stop)
+    monkeypatch.setattr(Path, "write_text", record_write)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker(batch, 1))
+        assert stops == [target.name]
+        assert spawns == expected_spawns
+        assert writes_after_stop == []
+        if wave == "planning":
+            assert not target.exists()
+            assert not list(cap_root.glob("*.pid"))
+        else:
+            assert not list(cap_root.glob("stage-one-*.pid"))
+    finally:
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+@pytest.mark.parametrize("next_phase", ["fem-slice", "stage-one"])
+def test_stop_during_child_environment_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None, next_phase: str,
+) -> None:
+    """子行程環境準備好、建立子行程（Popen）之前送出停止：不建立下一片或第二波候選子行程。"""
+    store, cap_root, worker, jobs, _ = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    batch: tuple[CandidateJob, ...] = jobs if next_phase == "fem-slice" else (jobs[0],)
+    original_environment = worker.processes._child_env
+    original_popen = subprocess.Popen
+    launches: list[tuple[str, bool]] = []
+    stops: list[str] = []
+
+    def environment_and_stop() -> dict[str, str]:
+        prepared = original_environment()
+        if len(launches) == 1:
+            _trigger_cli_stop(store)
+            stops.append(next_phase)
+        return prepared
+
+    def record_launch(
+        command: Sequence[str],
+        *,
+        stdout: int | None = None,
+        stderr: IO[bytes] | int | None = None,
+        env: Mapping[str, str] | None = None,
+        start_new_session: bool = False,
+        pass_fds: Sequence[int] = (),
+        cwd: Path | None = None,
+    ) -> subprocess.Popen[bytes]:
+        process = original_popen(
+            command,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            start_new_session=start_new_session,
+            pass_fds=pass_fds,
+            cwd=cwd,
+        )
+        if len(command) >= 3 and command[1] == str(cap_root / "child.py"):
+            launches.append((command[2], store.stop_path.exists()))
+        return process
+
+    monkeypatch.setattr(worker.processes, "_child_env", environment_and_stop)
+    monkeypatch.setattr(subprocess, "Popen", record_launch)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker(batch, 1))
+        assert stops == [next_phase]
+        assert launches == [("fem-slice", False)]
+        assert len(list(cap_root.glob("fem-slice-*.pid"))) == 1
         assert not list(cap_root.glob("stage-one-*.pid"))
     finally:
         _cleanup_pids(cap_root)

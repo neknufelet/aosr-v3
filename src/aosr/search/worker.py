@@ -274,11 +274,18 @@ class SubprocessCompute:
         env = self._child_env()
         if self.fem is not None and self.fem.device == "gpu":
             env["AOSR_FEM_LOCK_WAIT_PATH"] = str(stderr_path.with_suffix(".gpu-wait").resolve())
+        _raise_if_stopped(self.should_stop)
         with stderr_path.open("wb") as stderr:
+            _raise_if_stopped(self.should_stop)
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
                                     pass_fds=() if self.lock_fd is None else (self.lock_fd,),
                                     cwd=Path(__file__).resolve().parents[3])
+
+    def _write_scheme(self, path: Path, job: CandidateJob) -> None:
+        payload = job.scheme.model_dump_json() + "\n"
+        _raise_if_stopped(self.should_stop)
+        path.write_text(payload, encoding="utf-8")
 
     def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
         _raise_if_stopped(self.should_stop)
@@ -286,7 +293,7 @@ class SubprocessCompute:
         result_path = job.result_path.resolve()
         scheme_path = SearchStore.scheme_path_for(result_path)
         stderr_path = SearchStore.stderr_path_for(result_path)
-        scheme_path.write_text(job.scheme.model_dump_json() + "\n", encoding="utf-8")
+        self._write_scheme(scheme_path, job)
         command = [*self.runner, str(scheme_path), "--out", str(result_path),
                    "--engine-commit", self.engine_commit, "--search-id", self.search_id,
                    "--capabilities", str(self.capabilities_path.resolve())]
@@ -312,7 +319,7 @@ class SubprocessCompute:
         schemes = tuple(SearchStore.scheme_path_for(job.result_path.resolve()) for job in jobs)
         for job, path in zip(jobs, schemes, strict=True):
             _raise_if_stopped(self.should_stop)
-            path.write_text(job.scheme.model_dump_json() + "\n", encoding="utf-8")
+            self._write_scheme(path, job)
         _raise_if_stopped(self.should_stop)
         axis = jobs[0].scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
         count = self._slice_count(len(low_frequency_axis_frequencies(axis)[0]), max_workers)
