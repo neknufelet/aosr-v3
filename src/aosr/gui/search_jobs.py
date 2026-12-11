@@ -422,6 +422,17 @@ class SearchJobs:
             return "interrupted"
         return "failed"
 
+    def _snapshot_refusal(self, folder: Path | None) -> str | None:
+        """這場接不下去的原因：快照讀不回來、或還帶著這一版不用的設定（舊快照，`require_execution` 拒收）。
+        命令列接續與 auto 進去的第一道關就是這兩道，先問同一支；沒有原因就是 None。"""
+        if folder is None:
+            return None
+        try:
+            SearchStore.open(folder).settings.require_execution()
+        except (OSError, ValueError) as error:
+            return str(error) or type(error).__name__
+        return None
+
     def _actions(self, job: SearchJob, state: str, folder: Path | None, status: SearchStatus | None) -> dict[str, bool]:
         """接續：外圈還沒結論、搜尋與細算都沒判失敗或中斷、也沒放停止記號——auto 接得下去才給。
         放進結果清單：外圈有結論、細算有第一名就給（收尾附件被停或被殺，搜尋結果照樣拿得出來）；第一階段還沒接入選。"""
@@ -431,6 +442,9 @@ class SearchJobs:
                      and status.state not in ("failed", "interrupted", "user_stopped", "paused_time_limit")
                      and status.refine.state not in ("failed", "interrupted")
                      and not (folder / STOP_FILE).exists() and not (folder / REFINE_STOP_FILE).exists())
+        # 舊快照命令列與 auto 一進去就拒收（#1811）：不要給一顆按了每次都被拒的接續鈕。
+        if resumable and state in ("interrupted", "failed") and self._snapshot_refusal(folder) is not None:
+            resumable = False
         return {"stop": running,
                 "resume": resumable and state in ("interrupted", "failed"),
                 "select": (not running and not job.stage_one and status is not None and conclusion is not None
@@ -806,7 +820,10 @@ class SearchJobs:
             folder = self.folder(job)
             state = self._state(job, folder)
             if not self._actions(job, state, folder, self._status(folder))["resume"] or folder is None:
-                raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能接續")
+                # 舊快照被拒的原因照命令列同一句話帶出來；其餘就是這個狀態不能接續（#1811：訊息要有「…失敗：」開頭）。
+                refusal = self._snapshot_refusal(folder)
+                reason = refusal if refusal is not None else f"現在是「{STATE_TEXTS[state]}」，不能接續"
+                raise ActionRefused(f"接續失敗：{reason}")
             busy = self.active()
             if busy is not None:
                 raise SearchBusy(busy)
