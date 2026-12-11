@@ -9,7 +9,7 @@ from playwright.sync_api import Browser, expect
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from aosr.gui.zone_edit import zone_edit_routes
+from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, zone_edit_routes
 from tests.engine._input_page_steps import wait_settled
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import DOOR, WINDOW, _material, _open_openings, _pick
@@ -113,3 +113,80 @@ def test_arrow_keys_move_the_door_left_and_right_keeping_fill_ids_and_design(tmp
         assert front["z1"]["u_m"] == [0.4, 1.3]
         assert _stored(tmp_path, "designs")["zones"] == {"x0": WALL_SETTINGS}
         _assert_quiet(watched)
+
+
+def _split_below_window_wall() -> Doc:
+    document = _room_with_front({"material": WALL})
+    walls = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    walls["x0"] = [
+        {"area": "rectangle", "id": key, "u_m": u, "v_m": v, "material": material}
+        for key, u, v, material in (
+            ("auto1", [0.0, 3.0], [0.0, 1.0], WALL),
+            ("auto8", [3.0, 6.0], [0.0, 1.0], WALL),
+            ("auto2", [0.0, 1.0], [1.0, 3.2], WALL),
+            ("z1", [1.0, 2.0], [1.0, 2.0], _material(WINDOW)),
+            ("auto3", [2.0, 6.0], [1.0, 3.2], WALL),
+            ("auto4", [1.0, 2.0], [2.0, 3.2], WALL),
+        )
+    ]
+    return document
+
+
+@pytest.mark.parametrize(("bottom", "top"), [(0.9, 1.9), (1.1, 2.1)], ids=["down", "up"])
+@pytest.mark.parametrize("with_settings", [False, True], ids=["no-design", "same-design"])
+def test_moving_a_window_vertically_with_an_independent_seam_below_keeps_all_seams_and_ids(
+        bottom: float, top: float, with_settings: bool) -> None:
+    expected = {
+        "auto1": ([0.0, 3.0], [0.0, bottom]),
+        "auto8": ([3.0, 6.0], [0.0, bottom]),
+        "auto2": ([0.0, 1.0], [bottom, 3.2]),
+        "auto3": ([2.0, 6.0], [bottom, 3.2]),
+        "auto4": ([1.0, 2.0], [top, 3.2]),
+        "z1": ([1.0, 2.0], [bottom, top]),
+    }
+    payload: Doc = {"scheme": _split_below_window_wall(), "wall": "x0", "keep_fill_ids": True,
+                    "boxes": [{"id": "z1", "u_m": [1.0, 2.0], "v_m": [bottom, top]}]}
+    if with_settings:
+        payload["zone_settings"] = {"x0": {key: SAME_DESIGN for key in expected if key != "z1"}}
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json=payload)
+    assert response.status_code == 200, response.text
+    cut = cast(Doc, response.json())
+    assert cut["inherited"] == {key: key for key in expected}
+    zones = cast(list[Doc], cut["zones"])
+    assert {str(zone["id"]): (zone["u_m"], zone["v_m"]) for zone in zones} == expected
+    for zone in zones:
+        for axis in ("u_m", "v_m"):
+            start, end = cast(list[float], zone[axis])
+            assert end - start >= MIN_SIDE_M - EDGE_MERGE_TOL
+
+
+@pytest.mark.parametrize(("bottom", "top"), [(0.9, 1.9), (1.1, 2.1)], ids=["down", "up"])
+def test_moving_a_window_across_an_independent_seam_with_different_design_still_refuses(
+        bottom: float, top: float) -> None:
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json={
+            "scheme": _split_below_window_wall(), "wall": "x0", "keep_fill_ids": True,
+            "boxes": [{"id": "z1", "u_m": [1.0, 2.0], "v_m": [bottom, top]}],
+            "zone_settings": {"x0": {"auto8": SAME_DESIGN}}})
+    assert response.status_code == 400, response.text
+    assert "auto8" in str(response.json()["error"])
+
+
+@pytest.mark.parametrize(("left", "expected_status"), [(0.19, 400), (0.2, 200)])
+def test_moving_a_door_near_wall_end_still_refuses_below_min_side(left: float, expected_status: int) -> None:
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json={
+            "scheme": _door_wall(), "wall": "x0", "keep_fill_ids": True,
+            "boxes": [{"id": "z1", "u_m": [left, left + 0.9], "v_m": [0.0, 2.1]}]})
+    assert response.status_code == expected_status, response.text
+    cut = cast(Doc, response.json())
+    if expected_status == 400:
+        assert "補滿後剩一條" in str(cut["error"])
+        assert cut["thin"] == [{"u_m": [0.0, left], "v_m": [0.0, 3.2]}]
+        return
+    assert cut["inherited"] == {key: key for key in ("auto7", "auto2", "auto9", "z1")}
+    for zone in cast(list[Doc], cut["zones"]):
+        for axis in ("u_m", "v_m"):
+            start, end = cast(list[float], zone[axis])
+            assert end - start >= MIN_SIDE_M - EDGE_MERGE_TOL

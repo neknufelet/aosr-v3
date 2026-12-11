@@ -346,10 +346,16 @@ def _shared_edge_length(first: Box, second: Box) -> float:
     return vertical + horizontal
 
 
+def _across_seam(first: tuple[float, float], second: tuple[float, float], seam: float) -> bool:
+    """兩區在同一軸上分居 ``seam`` 兩側且都貼著這條線（容差內）。"""
+    return ((abs(first[0] - seam) <= EDGE_MERGE_TOL and abs(second[1] - seam) <= EDGE_MERGE_TOL)
+            or (abs(first[1] - seam) <= EDGE_MERGE_TOL and abs(second[0] - seam) <= EDGE_MERGE_TOL))
+
+
 def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
                              retained: set[str], moves: Sequence[tuple[Box, Box]],
                              settings: Mapping[str, object] | None) -> bool:
-    """門框的舊延長線貼近新框時，只挪同材同做法且兩邊代號都留得住的分界。"""
+    """門框的舊延長線貼近新框時，只挪同材同做法且兩邊代號都留得住的分界（含延長線另一側不直接共邊的區）。"""
     if old not in autos or new not in autos or old not in retained or new not in retained or not too_small(strip):
         return False
     old_fill, old_surface = autos[old]
@@ -357,15 +363,15 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
     if _surface_key(old, old_surface, settings) != _surface_key(new, new_surface, settings):
         return False
     for before, after in moves:
-        if not (_shared_edge_length(before, old_fill) and _shared_edge_length(before, new_fill)):
-            continue
-        for span, old_span, new_span in zip(
-                (strip.u_m, strip.v_m), (before.u_m, before.v_m), (after.u_m, after.v_m)):
+        for span, old_span, new_span, fill_old, fill_new in zip(
+                (strip.u_m, strip.v_m), (before.u_m, before.v_m), (after.u_m, after.v_m),
+                (old_fill.u_m, old_fill.v_m), (new_fill.u_m, new_fill.v_m)):
             if span[1] - span[0] >= MIN_SIDE_M - EDGE_MERGE_TOL:
                 continue
             for start, end in (span, span[::-1]):
                 if (any(abs(start - edge) <= EDGE_MERGE_TOL for edge in old_span)
-                        and any(abs(end - edge) <= EDGE_MERGE_TOL for edge in new_span)):
+                        and any(abs(end - edge) <= EDGE_MERGE_TOL for edge in new_span)
+                        and _across_seam(fill_old, fill_new, start)):
                     return True
     return False
 
