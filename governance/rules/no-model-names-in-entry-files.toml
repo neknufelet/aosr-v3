@@ -45,8 +45,8 @@ human = "每次開工都會載入的檔——兩份入口檔，加上 `docs/deci
 # 各自宣告；同一個門檻不准有兩個家（thresholds-live-only-in-registry 罰的是數字，
 # 而這兩張清單不是同一個判準的兩份抄本）。
 scope = [
-  "CLAUDE.md",
   "AGENTS.md",
+  "CLAUDE.md",
   "docs/decisions",
 ]
 check = "governance/checks/no_model_names_in_entry_files.py"
@@ -78,7 +78,7 @@ blocks_merge = true
 #     底線算在裡面是為了不咬到程式裡的識別字（這張卡自己的鍵名 `quota_words` 就是一個）。
 [settings]
 # 掃描面：入口檔（有序，跟另一張卡的原稿順序一致）＋整個目錄。
-entry_files = ["CLAUDE.md", "AGENTS.md"]
+entry_files = ["AGENTS.md", "CLAUDE.md"]
 scan_dirs = ["docs/decisions"]
 
 # 模型的名字。前段是今天在用的幾家與它們的系列名，後段是 v2 事故現場真的在漂的那幾個代號
@@ -155,8 +155,7 @@ quota_words = [
 # 沒有對象（這一跑用到 0 次），#1154 刪掉；要再寫進決策紙就連卡一起改。
 [[by_design]]
 text = "CLAUDE.md"
-reason = "入口檔自己的檔名，不是一個路由選擇：那個名字是工具規定的（決策紙「規矩節生成，其餘手寫」訂了入口檔，CLAUDE.md 是原稿、AGENTS.md 是指向它的指路牌，決策紙與規矩卡都得寫得出它叫什麼），改不掉也躲不掉。塗掉的只是這一段字面字串，同一行別處出現同一個名字照樣咬。"
+reason = "入口檔自己的檔名，不是一個路由選擇：那個名字是工具規定的（決策紙「規矩節生成，其餘手寫」訂了入口檔，AGENTS.md 是原稿、CLAUDE.md 是指向它的一行（2026-12-10 起），決策紙與規矩卡都得寫得出它叫什麼），改不掉也躲不掉。塗掉的只是這一段字面字串，同一行別處出現同一個名字照樣咬。"
 [by_design.files]
-"AGENTS.md" = 2
-"docs/decisions/card-admission-threshold.md" = 1
-"docs/decisions/docs-classes-decision-papers-and-entry-files.md" = 4
+"AGENTS.md" = 1
+"docs/decisions/docs-classes-decision-papers-and-entry-files.md" = 5

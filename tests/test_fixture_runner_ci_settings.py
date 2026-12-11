@@ -100,6 +100,18 @@ def test_every_ci_check_step_with_settings_is_fed_here() -> None:
     assert with_settings <= set(META_COVERED), f"帶設定卻沒人餵樣本的卡：{sorted(with_settings - set(META_COVERED))}"
 
 
+def test_status_receipt_checks_out_main() -> None:
+    """手動補收據時，選到的分支不能決定收據讀的登記簿。"""
+    workflow = yaml.safe_load((WORKFLOWS / "status.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["receipt"]["steps"]
+    refs = [
+        step.get("with", {}).get("ref")
+        for step in steps
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert refs == ["main"]
+
+
 def test_finalizer_identity_settings_are_fed_by_finalizer_fixture() -> None:
     """拿掉收尾身分樣本的覆蓋，這題不能仍聲稱收尾鍵有人餵過。"""
     card = next(card for card in CARDS if card.id == "green-must-be-real-green")

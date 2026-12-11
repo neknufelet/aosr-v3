@@ -21,8 +21,8 @@ on:
   workflow_dispatch:
     inputs:
       verify_run_id:
-        # 手動替某一跑補收據（PR 上改了這份 workflow 而還沒合進主線時，只有這條路試得到
-        # receipt job——workflow_run 永遠跑主線上的那份 workflow 檔）。留空就是重算狀態頁。
+        # 手動替某一跑補收據。手動可選工作流程所在的分支，收據工作仍從主線讀登記簿。
+        # 留空就是重算狀態頁。
         description: "要補收據的 verify run id（留空＝只重算狀態頁）"
         required: false
         default: ""
@@ -64,6 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # 自動與手動補收據都從主線的登記簿取得分片 junit 路徑。
+          ref: main
           # 推 status 分支要這個 checkout 留下來的憑證（GITHUB_TOKEN）；整條歷史是為了 status
           # 分支切得過去（淺 clone 上 fetch 別的分支再 switch，實測會踩到孤兒物件的坑）。
           fetch-depth: 0
