@@ -83,6 +83,11 @@ def _stored(tmp_path: Path) -> Doc:
     return cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
 
 
+def _side_car(tmp_path: Path) -> Doc:
+    """門向存的側檔：與方案同名、放在方案旁邊的另一個資料夾（#1830 修一輪）。"""
+    return cast(Doc, json.loads((tmp_path / "scheme-views" / f"{ROOM}.json").read_text(encoding="utf-8")))
+
+
 def _doors(tmp_path: Path) -> list[Doc]:
     zones = cast(Doc, cast(Doc, _stored(tmp_path)["scene"]).get("surface_zones_by_wall", {}))
     return [zone for zone in cast(list[Doc], zones.get("x0", [])) if zone["material"] == _material(DOOR)]
@@ -118,7 +123,8 @@ def test_a_door_is_dragged_along_its_wall_on_the_plan_and_the_left_field_follows
         _save(page)
         door, = _doors(tmp_path)
         assert [round(value, 6) for value in cast(list[float], door["u_m"])] == [1.3, 2.2]
-        assert "door_swings" not in _stored(tmp_path)  # 只是拖動：沒有存過開門方向就不多這一格
+        assert "door_swings" not in _stored(tmp_path)  # 只是拖動：門向不在方案裡，也沒有側檔
+        assert not (tmp_path / "scheme-views" / f"{ROOM}.json").exists()
         _assert_quiet(watched)
 
 
@@ -169,8 +175,10 @@ def test_a_click_cycles_the_four_swings_the_arc_follows_and_the_swing_is_saved(t
         # 再點一下（內開右）→ 存檔 → 重開：還是同一個方向，方案裡也存著。
         _click_door(page)
         expect(group).to_have_attribute("data-swing", "in_right")
+        page.wait_for_function("!window.doorSwings.busy()")
         _save(page)
-        assert _stored(tmp_path)["door_swings"] == {"x0:z1": "in_right"}
+        assert "door_swings" not in _stored(tmp_path)  # 門向不進方案檔
+        assert _side_car(tmp_path) == {"door_swings": {"x0:z1": "in_right"}}
         page.reload()
         _opened(page, ROOM)
         show_setup_tab(page, "openings")

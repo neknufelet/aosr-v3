@@ -391,10 +391,11 @@ function putBack(wall, id) {
 async function removeOpening(wall, id) {
   if (!await idle()) return false;
   openingSaid("");
-  if (scheme.door_swings) delete scheme.door_swings[`${wall}:${id}`];  // 門刪了，開門方向那筆也拿掉（#1830）
+  if (doorSwings[`${wall}:${id}`]) { doorSwings = {...doorSwings}; delete doorSwings[`${wall}:${id}`]; }  // 門刪了，開門方向那筆也拿掉（#1830）
   if (openingPicked?.wall === wall && openingPicked.id === id) openingPicked = null;
   await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
+  syncDoorSwings(openedId);  // 只寫側檔（#1830）
 }
 // 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。那裡已經有門窗就往右挪到它右邊 30 公分試，都放不下才講。
 async function addOpening(wall, entry) {
@@ -673,12 +674,43 @@ document.addEventListener("focusin", event => {
   if (boxes().some(item => item.contains(event.target))) lastSizeFocus = event.target.dataset?.key;
 });
 // 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
-// 開門方向（#1830）：只給平面圖畫門弧用，存進方案（door_swings，鍵是「牆名:分區代號」），不進任何聲學計算。
-// 沒有存過時照原本畫法：內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上是右邊）。
+// 開門方向（#1830）：只給平面圖畫門弧用。存方案旁邊的側檔（/api/schemes/<名字>/view），不進方案本身，
+// 所以不算表單改動：不標過期、不另存新方案，也不影響任何計算。沒有存過時照原本畫法：
+// 內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上是右邊）。
 const SWING_ORDER = ["in_left", "in_right", "out_right", "out_left"];
+let doorSwings = {};        // 這一頁現在這一份的門向（畫面用，鍵是「牆名:分區代號」）
+let doorSwingsSynced = "";  // 側檔現在存的是哪個代號的哪一份：一樣就不再寫
+let swingsSaving = null;    // 正在寫側檔的那一次（考卷等它做完）
+const swingsText = () => JSON.stringify(doorSwings);
 function swingOf(wall, id) {
-  return scheme.door_swings?.[`${wall}:${id}`] ?? (geometry()?.views?.[wall]?.flipU ? "in_right" : "in_left");
+  return doorSwings[`${wall}:${id}`] ?? (geometry()?.views?.[wall]?.flipU ? "in_right" : "in_left");
 }
+// 開一份方案時讀它的側檔；讀不到只講一句，不擋開方案。
+async function loadDoorSwings(name) {
+  doorSwings = {}; doorSwingsSynced = ""; swingsSaving = null;
+  try {
+    const data = await api(`/api/schemes/${encodeURIComponent(name)}/view`);
+    doorSwings = data.door_swings ?? {};
+    doorSwingsSynced = `${name}|${swingsText()}`;
+  } catch (error) { say(`開門方向讀不到：${errorText(error)}`, "notice"); }
+}
+// 把現在的門向寫進這一份的側檔；沒改過、名字沒換就不寫。寫不成只講一句，不擋存方案。
+// 連點幾下時一次只送一個：先送的那一筆晚到，會把後來的方向蓋回去（考卷抓過）。
+function syncDoorSwings(name) {
+  if (!name || doorSwingsSynced === `${name}|${swingsText()}`) return swingsSaving ?? Promise.resolve();
+  const run = (swingsSaving ?? Promise.resolve()).then(async () => {
+    const text = `${name}|${swingsText()}`;  // 輪到這一次時送現在的這一組
+    if (doorSwingsSynced === text) return;
+    try {
+      await api(`/api/schemes/${encodeURIComponent(name)}/view`, "PUT", {door_swings: doorSwings});
+      doorSwingsSynced = text;
+    } catch (error) { say(`開門方向沒存成：${errorText(error)}`, "notice"); }
+  });
+  swingsSaving = run;
+  run.finally(() => { if (swingsSaving === run) swingsSaving = null; });
+  return run;
+}
+window.doorSwings = {load: loadDoorSwings, sync: syncDoorSwings, busy: () => Boolean(swingsSaving), of: () => ({...doorSwings})};
 window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
@@ -696,14 +728,14 @@ window.initialOpenings = {
   },
   move: (wall, id, place, keepSize = false) => action(() => moveOpening(wall, id, place, keepSize)),
   swing: (wall, id) => swingOf(wall, id),
-  // 平面圖上點一下門：輪流切換四種開門方向，存進方案（自動存檔照舊）。窗不換。
+  // 平面圖上點一下門：輪流切換四種開門方向，只寫側檔（不算表單改動、不標過期）。窗不換。
   cycleSwing(wall, id) {
     const item = openings().find(entry => entry.wall === wall && entry.zone.id === id);
     if (!item || !item.entry.label.includes("門")) return;
     const next = SWING_ORDER[(SWING_ORDER.indexOf(swingOf(wall, id)) + 1) % SWING_ORDER.length];
-    scheme.door_swings = {...(scheme.door_swings ?? {}), [`${wall}:${id}`]: next};
-    markStale();
+    doorSwings = {...doorSwings, [`${wall}:${id}`]: next};
     renderInitialMaterials();
+    syncDoorSwings(openedId);  // 還沒存成方案（openedId 是 null）就先留著，存好那一次再寫進側檔
   },
 };
 // 3D 圖上點一面（room3d.js 送來）：右欄換到「材質」那一頁、那一面的那一列框起來；點空白就放掉。

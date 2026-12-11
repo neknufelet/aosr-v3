@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, St
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.furniture import FurnitureKind
-from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
 from aosr.physics.report_plan import (
     effective_plan as effective_plan,
@@ -30,10 +30,6 @@ from aosr.scoring.receiver_set import ReceiverSet
 
 
 SCHEME_SCHEMA_VERSION = "aosr.scheme.v1"
-# 開門方向只給平面圖畫門弧用（#1830）：內開／外開 × 鉸鏈在畫面左邊／右邊。
-# 這四個字只影響顯示，不進任何計算輸入（pair_input_document 只拿 scene）。
-DOOR_SWINGS = ("in_left", "in_right", "out_right", "out_left")
-DoorSwing = Literal["in_left", "in_right", "out_right", "out_left"]
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 logger = logging.getLogger(__name__)
 
@@ -177,21 +173,6 @@ class Scheme(BaseModel):
     receiver_set: ReceiverSet
     furniture: tuple[FurnitureSpec, ...] | None = None
     speaker_setup: SpeakerSetup | None = Field(default=None, exclude_if=lambda value: value is None)
-    # 門的開門方向（#1830）：鍵是「牆名:分區代號」（例：x0:z1），值是 DOOR_SWINGS 之一。
-    # 舊方案沒有這一格：照原本畫法（內開、鉸鏈在沿牆座標小的那一頭）。
-    door_swings: dict[str, DoorSwing] | None = Field(default=None, exclude_if=lambda value: value is None)
-
-    @field_validator("door_swings")
-    @classmethod
-    def _door_swing_keys(cls, value: dict[str, DoorSwing] | None) -> dict[str, DoorSwing] | None:
-        if value is None:
-            return None
-        walls = set(Wall.wall_names())
-        for key in value:
-            wall, _, zone = key.partition(":")
-            if wall not in walls or not zone:
-                raise ValueError(f"開門方向的鍵要是「牆名:分區代號」，現在是 {key!r}")
-        return value
 
     @field_validator("furniture")
     @classmethod

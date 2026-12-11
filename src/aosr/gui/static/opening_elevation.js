@@ -462,6 +462,8 @@ window.addEventListener("DOMContentLoaded", () => {
     const group = event.target.closest?.("g[data-plan-opening]");
     if (!group) return;
     if (suppressPlanClick) { suppressPlanClick = false; return; }
+    // 圖上是搜出來的那一間（候選）時，點門窗不改任何東西：候選的分區代號不是目前方案的，也不切門向（#1830）。
+    if (window.searchShownPlan?.()) return;
     window.initialOpenings?.select(group.dataset.wall, group.dataset.planOpening);
     window.showSetupTab?.("openings");
     // 點一下門：輪流切換開門方向（內開左 → 內開右 → 外開右 → 外開左）；窗沒有這回事。

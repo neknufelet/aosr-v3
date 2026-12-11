@@ -63,6 +63,7 @@ from aosr.gui.result_missing import (_older_result_format, _rejection_reason as 
                                      _rejected_response, missing_result_response)
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
 from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, store_scheme, take_design
+from aosr.gui.scheme_view import view_routes
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -957,6 +958,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/validate", handlers.validate, methods=["POST"]),
         Route("/api/schemes", handlers.schemes),
         Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]),
+        *view_routes(handlers.data_dir),  # 開門方向等只給畫面看的側檔（#1830）
         Route("/api/plan", handlers.plan, methods=["POST"]),
         Route("/api/plan/{name}", handlers.plan),
         Route("/api/runs", handlers.runs, methods=["GET", "POST"]),

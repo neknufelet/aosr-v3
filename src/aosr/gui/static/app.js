@@ -918,6 +918,7 @@ async function storeScheme(quiet = false) {
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
   }
+  await window.doorSwings?.sync(document.scheme_id);  // 開門方向（#1830）跟著這一份的名字寫進側檔；沒改過就不寫
   if (!quiet) say(saved.message, "ok");
   // 每一區的做法跟著方案存（#1105）：換上版本、清標記。只有做法讀不到、這次沒送的那一種會丟錯：方案已經存好，照講、不算存檔失敗。
   try {
@@ -1006,6 +1007,7 @@ async function openScheme(name, held = false, quiet = false) {
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
   openedId = name; openedVersion = version;
+  await window.doorSwings?.load(name);  // 開門方向（#1830）在方案旁邊的側檔：讀不到只講一句，不擋開方案
   // 開好頁之後從選單打開別份：網址的 ?scheme=／?zones= 還指著上一份，重新整理（或換到 03 再重新整理）又開回它（第五步 5a M3）。
   // 改成這一份，不多一筆瀏覽紀錄。開頁那一串（還沒就緒）不動網址：網址帶的那一份沒打開時，「打開」旁邊講的就是網址那一份。
   const link = new URL(location.href);
@@ -1174,6 +1176,7 @@ async function storeSchemeAs(name, quiet = false) {
     if (!quiet) window.forgetClearUndo();
     $("result-link").hidden = true; $("result-stale").hidden = true;
   }
+  await window.doorSwings?.sync(name);  // 開門方向（#1830）跟著新名字寫進側檔；沒改過就不寫
   if (!quiet) say(saved.message, "ok");
   try {
     taken.design.finish(saved);
