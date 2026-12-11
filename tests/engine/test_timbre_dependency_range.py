@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 from pathlib import Path
 from typing import Callable
 
@@ -136,6 +137,49 @@ def _payload(input_data: timbre.TimbreInput, registry: Path = _QUALITY_TARGETS) 
     assert evaluation.state is EvaluationState.MEASURED
     assert isinstance(evaluation.payload, TimbrePayload)
     return evaluation.payload
+
+
+def _outside_tilt_dependency_sample_pair() -> tuple[timbre.TimbreInput, timbre.TimbreInput, int, float]:
+    """兩份合成輸入只有傾斜依賴上界外的單點座標不同。"""
+    original = _official_input(
+        lambda frequencies: -np.log2(frequencies / 1000.0)
+        + 3.0 * np.exp(-np.log2(frequencies / 4000.0) ** 2)
+    )
+    _, upper_hz = _expected_dependency_range(
+        "timbre_balance.tilt_fit_range_hz", "timbre_balance.smoothing_width_octave_tilt"
+    )
+    index = int(np.searchsorted(original.frequencies_hz, upper_hz, side="right"))
+    original_hz = original.frequencies_hz[index]
+    moved_hz = 4575.09
+    assert round(original_hz, 2) == 4561.40
+    assert upper_hz < original_hz < moved_hz < original.frequencies_hz[index + 1]
+    moved = original.model_copy(update={
+        "frequencies_hz": (
+            *original.frequencies_hz[:index], moved_hz, *original.frequencies_hz[index + 1:],
+        ),
+    })
+    return original, moved, index, upper_hz
+
+
+def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_tilt() -> None:
+    """#1784：窗內最後一點的權重若讀了範圍外鄰點，單搬那個鄰點就會改變傾斜。"""
+    original, moved, index, upper_hz = _outside_tilt_dependency_sample_pair()
+    before = _evaluate(original)
+    after = _evaluate(moved)
+    assert before.state is after.state is EvaluationState.MEASURED
+    assert isinstance(before.payload, TimbrePayload)
+    assert isinstance(after.payload, TimbrePayload)
+    before_tilt = before.payload.tilt_db_per_octave
+    after_tilt = after.payload.tilt_db_per_octave
+    logging.getLogger(__name__).info(
+        "傾斜依賴上界=%r Hz，單點位置索引=%d，該點能量=%r\n"
+        "移動前 %r Hz，%s，傾斜=%r dB/oct\n"
+        "移動後 %r Hz，%s，傾斜=%r dB/oct",
+        upper_hz, index, original.total_energy[index],
+        original.frequencies_hz[index], before.state.value, before_tilt,
+        moved.frequencies_hz[index], after.state.value, after_tilt,
+    )
+    assert before_tilt == after_tilt
 
 
 def _registry_with_ripple_upper(tmp_path: Path, upper_hz: float) -> Path:
