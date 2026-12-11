@@ -370,6 +370,20 @@ def test_adopt_accepts_equal_band_and_scalar_scattering_on_slanted_wall() -> Non
     assert adopted.scene.plan.corner_materials["front_left"].scattering.value == 0.4
 
 
+def test_adopt_refuses_corner_scattering_difference_on_dense_reflection_axis() -> None:
+    """候選用單值 0.4，手選斜牆在頻帶鏡像法使用的 1000 Hz 為 0.9，採用須拒絕。"""
+    user, candidate, design = _whole_wall_scattering_pair(
+        "adopt-dense-reflection-scattering-mismatch",
+        corner_scattering={"bands": [
+            {"frequency_hz": 999.5, "value": 0.4},
+            {"frequency_hz": 1000.0, "value": 0.9},
+            {"frequency_hz": 1000.5, "value": 0.4},
+        ], "source": "考卷手選斜牆"},
+    )
+    with pytest.raises(RoomSearchRefused, match="前左斜牆.*重新搜尋"):
+        adopt_room(user, candidate, library=builtin_entries(), settings=design)
+
+
 def test_readopt_computed_zero_plan_scheme_succeeds_without_409(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser, result: SchemeResult,
 ) -> None:

@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import cast
 
-from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ, LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
 from aosr.gui.construction_input import drop_optional_nulls
@@ -386,8 +386,12 @@ def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, sid
         return False
     actual_s = effective_corner_scattering(scene, corner, side)
     expected_s = effective_corner_scattering(candidate.scene, corner, side)
-    frequencies_hz = low_frequency_axis_frequencies(candidate.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)[1]
-    return _scattering_numbers(actual_s, frequencies_hz) == _scattering_numbers(expected_s, frequencies_hz)
+    _, report_hz = low_frequency_axis_frequencies(candidate.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)
+    # 逐點報表與頻帶鏡像法用不同取樣軸，兩條都要核對。
+    return all(
+        _scattering_numbers(actual_s, frequencies_hz) == _scattering_numbers(expected_s, frequencies_hz)
+        for frequencies_hz in (report_hz, GEOMETRIC_BAND_FREQUENCIES_HZ)
+    )
 
 
 def fill_corner_materials(
