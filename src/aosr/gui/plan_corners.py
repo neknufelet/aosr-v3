@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import cast
 
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
 from aosr.gui.construction_input import drop_optional_nulls
@@ -15,7 +16,7 @@ from aosr.gui.plan_corner_rules import max_legal_corner_length
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
-from aosr.materials.scattering import MaterialScattering, ScatteringBand
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WallScattering, WholeWallZone, wall_scattering
@@ -363,10 +364,11 @@ def effective_corner_scattering(scene: Scene, corner: CornerName, side: str) -> 
     return (wall_scattering(scene.scattering_by_wall, scene.surface_zones_by_wall) or {}).get(side)
 
 
-def _scattering_numbers(scattering: WallScattering | None) -> tuple[float | None, tuple[ScatteringBand, ...] | None]:
+def _scattering_numbers(scattering: WallScattering | None, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
     if isinstance(scattering, MaterialScattering):
-        return scattering.value, scattering.bands
-    return (MATERIAL_SCATTERING_DEFAULT_S if scattering is None else float(scattering)), None
+        return scattering.on_axis(frequencies_hz)
+    value = MATERIAL_SCATTERING_DEFAULT_S if scattering is None else float(scattering)
+    return (value,) * len(frequencies_hz)
 
 
 def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, side: str) -> bool:
@@ -384,7 +386,8 @@ def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, sid
         return False
     actual_s = effective_corner_scattering(scene, corner, side)
     expected_s = effective_corner_scattering(candidate.scene, corner, side)
-    return _scattering_numbers(actual_s) == _scattering_numbers(expected_s)
+    frequencies_hz = low_frequency_axis_frequencies(candidate.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)[1]
+    return _scattering_numbers(actual_s, frequencies_hz) == _scattering_numbers(expected_s, frequencies_hz)
 
 
 def fill_corner_materials(

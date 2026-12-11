@@ -344,6 +344,32 @@ def test_adopt_refuses_picked_corner_when_effective_scattering_differs() -> None
     assert "重新搜尋" in str(caught.value)
 
 
+def test_adopt_accepts_equal_band_and_scalar_scattering_on_slanted_wall() -> None:
+    """矩形填區的逐頻散射與場景單值相同時，採用手選斜牆不要求重搜。"""
+    doc = copy.deepcopy(_front_cut_user_4000("adopt-equal-scattering-formats").model_dump(mode="json"))
+    scene = cast(Doc, doc["scene"])
+    scene["scattering_by_wall"] = {"y0": 0.4}
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    for zone in zones["y0"]:
+        if str(zone.get("id", "")).startswith("auto"):
+            zone["scattering"] = {"bands": [
+                {"frequency_hz": 125.0, "value": 0.4},
+                {"frequency_hz": 4000.0, "value": 0.4},
+            ], "source": "考卷矩形填區"}
+    bands = cast(Doc, zones["y0"][1]["scattering"])
+    corner = cast(Doc, cast(Doc, scene["plan"])["corner_materials"])
+    cast(Doc, corner["front_left"])["scattering"] = copy.deepcopy(bands)
+    candidate = stage_one_snapshot(Scheme.model_validate(doc), library=builtin_entries())
+    cast(Doc, corner["front_left"])["scattering"] = {"value": 0.4, "source": "考卷手選斜牆"}
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, picked_corners=("front_left",))
+
+    adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["front_left"].scattering is not None
+    assert adopted.scene.plan.corner_materials["front_left"].scattering.value == 0.4
+
+
 def test_readopt_computed_zero_plan_scheme_succeeds_without_409(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: Browser, result: SchemeResult,
 ) -> None:
