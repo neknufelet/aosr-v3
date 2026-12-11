@@ -371,6 +371,19 @@ def _scattering_numbers(scattering: WallScattering | None, frequencies_hz: tuple
     return (value,) * len(frequencies_hz)
 
 
+def same_scattering_on_axes(
+    first: WallScattering | None,
+    second: WallScattering | None,
+    axis: LowFrequencyAxis | None = None,
+) -> bool:
+    """比較兩邊在逐點報表與頻帶鏡像法兩條頻率軸上的實際散射係數是否相等（忽略出處文字）。"""
+    _, report_hz = low_frequency_axis_frequencies(axis or LowFrequencyAxis.SEARCH)
+    return all(
+        _scattering_numbers(first, frequencies_hz) == _scattering_numbers(second, frequencies_hz)
+        for frequencies_hz in (report_hz, GEOMETRIC_BAND_FREQUENCIES_HZ)
+    )
+
+
 def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, side: str) -> bool:
     """採用後的切角斜牆與候選算分用的斜牆是否相同：材料與引擎實際散射（忽略出處文字）都要對得上。"""
     actual = _scene_corner_surface(scene, corner, side)
@@ -386,12 +399,8 @@ def same_corner_surface(scene: Scene, candidate: Scheme, corner: CornerName, sid
         return False
     actual_s = effective_corner_scattering(scene, corner, side)
     expected_s = effective_corner_scattering(candidate.scene, corner, side)
-    _, report_hz = low_frequency_axis_frequencies(candidate.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)
     # 逐點報表與頻帶鏡像法用不同取樣軸，兩條都要核對。
-    return all(
-        _scattering_numbers(actual_s, frequencies_hz) == _scattering_numbers(expected_s, frequencies_hz)
-        for frequencies_hz in (report_hz, GEOMETRIC_BAND_FREQUENCIES_HZ)
-    )
+    return same_scattering_on_axes(actual_s, expected_s, candidate.scene.low_frequency_axis)
 
 
 def fill_corner_materials(

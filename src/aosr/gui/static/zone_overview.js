@@ -30,6 +30,7 @@ let unsavedMark = 0;
 function markUnsaved() { unsaved = true; unsavedMark += 1; }
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
 let keptSaid = "";              // 「開始挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
+let lastOverviewRunning = false;  // 上一次畫底列時這一份是不是正在算：算完／開算時重畫總覽更新按鈕狀態
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
 let pairing = null;             // 最近一次整理好的左右對稱配對（readPairing）
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
@@ -2887,8 +2888,10 @@ function resultBar(cannotApply) {
     } finally { document.body.inert = false; }
   }));
   // 按不下去時旁邊一句講為什麼（細節在上面那一行紅字）。
+  const running = typeof formRunning === "function" && Boolean(formRunning());
+  lastOverviewRunning = running;
   const remaining = all.some(item => pending && draft.mode !== null && selected.includes(item.id) ? draft.mode === "search" : item.shown === "search");
-  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? limitsRedWhy() : "";
+  const why = running ? "等這一次算完" : pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? limitsRedWhy() : "";
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
@@ -3189,6 +3192,11 @@ window.zoneOverviewResized = (wall, zone, next) => {
     prior.zone = {...zone, ...next};
 };
 window.renderZoneOverview = renderZoneOverview;
+window.syncZoneOverviewRunning = () => {
+  if (!overviewOpen || cutting) return;
+  const running = typeof formRunning === "function" && Boolean(formRunning());
+  if (running !== lastOverviewRunning) renderZoneOverview();
+};
 // 候選清單那一次判決（candidatePreview）回來了沒：沒在問、回來了、或問壞了都算。這支程式包在函式裡，外面讀不到那個變數；
 // 考卷點列上的東西、量尺寸之前靠這一支等重畫做完（#1436：讀不到時「等判決」永遠當成已經回來）。
 window.zoneCandidatesSettled = () => candidatePreview === null || candidatePreview.rows !== undefined || candidatePreview.problem !== undefined;

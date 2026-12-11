@@ -312,6 +312,10 @@ function stuckWords(names) { return `先處理${names.join("、")}的紅框（�
 // 鎖（app.js 的 holdInput）從存檔一路拿到離開這一頁（#1188 第 5 條，同「計算」把重讀清單包在鎖裡）：存好之後還要重讀清單、
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
 async function sendToSearch() {
+  if (typeof formRunning === "function" && formRunning()) {
+    searchNote("這一份正在算，這一次沒有開始挑材料；等這一次算完，或先按「停止」", "notice", false);
+    return;
+  }
   const press = bottomPressed();
   // 按下那一刻開著的是哪一份：底下等縮放、等判決的時候人可能換開了別份，換了就不存不跳
   // （Astra 補審 #1268 第 4 條：在 A 按、等的時候開好 B，修前存 B、跳 B 的搜尋頁）。
@@ -342,6 +346,10 @@ async function sendToSearch() {
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑一定被拒收，不存不跳，照伺服器那一句講。
   const refused = referenceRefusals();
   if (refused.length) { searchNote(refused.map(line => line.text).join("；"), "notice"); return; }
+  if (typeof formRunning === "function" && formRunning()) {
+    searchNote("這一份正在算，這一次沒有開始挑材料；等這一次算完，或先按「停止」", "notice", false);
+    return;
+  }
   if (inputBusy) {
     // 等限制檢查的時候又送了一批改動、還在路上：這一次不存不跳。那一批落地後平面圖檢查會換掉訊息列，
     // 「這間房貼什麼」那一頁另外留著這一句（zone_overview.js 的 zonePageKeep，#1188 第 6 條）。

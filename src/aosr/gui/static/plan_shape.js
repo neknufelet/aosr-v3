@@ -131,8 +131,11 @@ function spanOf(saved, key) {
   return Number.isFinite(span?.low) && Number.isFinite(span?.high) && span.low >= 0 && span.high >= span.low
     ? {low: span.low, high: span.high} : null;
 }
+function isShapeSelected() {
+  return shownFor === schemeName() ? selected : Boolean(scheme?.scene?.plan || readShape());
+}
 function ranges() {
-  if (asymmetric()) return {};
+  if (!isShapeSelected() || document.body.hasAttribute("data-custom-room") || asymmetric()) return {};
   const saved = read(), out = {};
   for (const [key] of ROWS) {
     const span = spanOf(saved, key);
@@ -885,6 +888,7 @@ function setPlanShape(on, preview = true, priorCorners = null) {
   byId("room-plan").setAttribute("aria-pressed", String(selected));
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
+  if (!on) write({});
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
   if (on) {
     ensurePickedCorners(legacyCorners);
@@ -895,6 +899,7 @@ function setPlanShape(on, preview = true, priorCorners = null) {
   if (on) showPlan(); else showState();
   if (on) drawFocus();
   window.renderInitialMaterials?.();
+  window.renderRoomSearch?.();
   if (!preview) return;
   if (changedShape) redraw();
   else if (on) action(() => refreshPlan());  // 全零不改方案，但平面仍換成多角形這一種外框畫法
@@ -997,7 +1002,7 @@ byId("room-range")?.addEventListener("change", roomDimensionsChanged);
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
-window.planShapeSelected = () => (shownFor === schemeName() ? selected : Boolean(scheme?.scene?.plan || readShape()));
+window.planShapeSelected = isShapeSelected;
 // 採用候選房那一刻的表單預覽已算舊資料；標成已採用，之後同一物件重畫不再寫回斜牆材質。
 window.planShapeAdopted = (plan = typeof shownPlan === "undefined" ? null : shownPlan) => { adoptedPlan = plan; };
 window.planPreviewSpec = () => (previewActive ? previewSpec : null);

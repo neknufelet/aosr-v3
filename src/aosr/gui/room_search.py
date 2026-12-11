@@ -21,13 +21,15 @@ from typing import cast
 
 from pydantic import TypeAdapter
 
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import (
     cut_corners, fill_corner_materials, is_wall_base_zone, missing_potential_corners, opening_matcher,
-    picked_corner_materials, plan_has_shape, same_corner_surface, wall_base_candidates, zero_plan_document,
+    picked_corner_materials, plan_has_shape, same_corner_surface, same_scattering_on_axes, wall_base_candidates,
+    zero_plan_document,
 )
 from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
@@ -39,7 +41,6 @@ from aosr.gui.zone_result import BaselineRefused, derive_baseline
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import PlanCornerMaterial, plan_limits
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
@@ -656,8 +657,8 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
                     listed: Mapping[str, ZoneDesign],
                     blank_base: tuple[SurfaceMaterial, MaterialScattering | None] | None = None,
                     scored: Sequence[tuple[SurfaceMaterial | float, MaterialScattering | None]] = (),
-                    wall_value: float | None = None,
-                    ) -> tuple[SurfaceZone, ...]:
+                    wall_value: float | None = None, cand_wall_value: float | None = None,
+                    axis: LowFrequencyAxis | None = None) -> tuple[SurfaceZone, ...]:
     """單一面牆採用：只碰 01 打新尺寸、手拖門窗會碰的牆；尺寸沒變且門窗未挪逐位元原樣；永不合併 autoN 分區。"""
     if not any(isinstance(zone, RectangleZone) for zone in orig_zones):
         return tuple(orig_zones)
@@ -681,7 +682,7 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
             grown = [zone for zone in resized if isinstance(zone, RectangleZone) and zone not in orig_zones
                      and (zone.u_m[1] > old_size[0] or zone.v_m[1] > old_size[1]) and blank_base is not None
                      and _is_plain_fill(zone, blank_base[0], blank_base[1], _zone_setting(listed, zone))]
-            _check_new_gaps(wall_label, grown, scored, wall_value)
+            _check_new_gaps(wall_label, grown, scored, wall_value, cand_wall_value, axis)
             return resized
     opening_ids = {zone.id for zone in origin_map.values()}
     kept, dismantled = _collect_kept_zones(wall_label, orig_zones, old_size, moved_openings,
@@ -689,7 +690,7 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
     filled = fill_wall(wall_label, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
     if filled.problems:
         raise RoomSearchRefused(f"{wall_label}套不進這一間房：{'；'.join(filled.problems)}")
-    if dismantled and base is not None and blank_base is not None and not _same_surface(blank_base, base, wall_value):
+    if dismantled and base is not None and blank_base is not None and not _same_surface(blank_base, base, wall_value, axis=axis):
         # 重補的一塊會跨過兩種空白材料，分不開：寧可白話拒絕，不存錯材料（sol 審第八輪複查與找碴）。
         raise RoomSearchRefused(f"{wall_label}的門窗要挪、空白的地方要重補，但這面牆的空白有兩種材質，"
                                 "分不清重補要用哪一種；先把這面牆的空白改成同一種初始材質再採用")
@@ -701,7 +702,7 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
     added = tuple(RectangleZone(area="rectangle", id=box.id, u_m=box.u_m, v_m=box.v_m,
                                 material=base[0], scattering=base[1])
                   for box in filled.zones if box.id in filled.filled_ids)
-    _check_new_gaps(wall_label, added, scored, wall_value)
+    _check_new_gaps(wall_label, added, scored, wall_value, cand_wall_value, axis)
     return (*kept, *added)
 
 
@@ -712,7 +713,8 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
     assert user_zones is not None
     is_opening = _opening_ids(library)
     names = wall_words(user)
-    wall_values = user.scene.scattering_by_wall or {}
+    wall_values, cand_wall_values = user.scene.scattering_by_wall or {}, candidate.scene.scattering_by_wall or {}
+    axis = candidate.scene.low_frequency_axis or user.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
     opening_only: dict[str, tuple[SurfaceZone, ...]] = {}
     origin_maps: dict[str, dict[str, RectangleZone]] = {}
     base_by_wall: dict[str, tuple[SurfaceMaterial, MaterialScattering | None] | None] = {}
@@ -746,21 +748,21 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
             wall_size_m(candidate.scene.room_m, wall), refitted_walls.get(wall, ()),
             origin_maps[wall], base_by_wall[wall],
             settings.zones.get(wall, {}) if settings is not None else {},
-            blank_by_wall[wall], _candidate_blanks(candidate, wall), wall_values.get(wall),
-        )
+            blank_by_wall[wall], _candidate_blanks(candidate, wall), wall_values.get(wall), cand_wall_values.get(wall), axis)
         for wall, orig_zones in user_zones.items()
     }
 
 
 def _same_surface(first: tuple[SurfaceMaterial, MaterialScattering | None],
-                  second: tuple[SurfaceMaterial, MaterialScattering | None], wall_value: float | None = None) -> bool:
-    """算起來是不是同一面牆：材料一樣、散射係數數值一樣；散射的出處文字不算（sol 最後複查第 2 條）。沒填散射的照引擎的取法
-    （``scattering_row``）算成那面牆填的數、沒填就是產品預設值（sol 第三次最後複查）。"""
-    def numbers(scattering: MaterialScattering | None) -> object:
-        if scattering is None:
-            return (MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value), None
-        return scattering.value, scattering.bands
-    return first[0] == second[0] and numbers(first[1]) == numbers(second[1])
+                  second: tuple[SurfaceMaterial, MaterialScattering | None],
+                  wall_values: float | None | tuple[float | None, float | None] = None,
+                  *, axis: LowFrequencyAxis | None = None) -> bool:
+    """算起來是不是同一面牆：材料一樣、頻率軸上散射係數數值一樣；散射的出處文字不算（sol 最後複查第 2 條）。沒填散射的照引擎的取法
+    算成那面牆填的數、沒填就是產品預設值（sol 第三次最後複查）。"""
+    first_wall, second_wall = wall_values if isinstance(wall_values, tuple) else (wall_values, wall_values)
+    first_s = first_wall if first[1] is None else first[1]
+    second_s = second_wall if second[1] is None else second[1]
+    return first[0] == second[0] and same_scattering_on_axes(first_s, second_s, axis)
 
 
 def _scored_fills(zones: Sequence[SurfaceZone]) -> list[tuple[SurfaceMaterial, MaterialScattering | None]]:
@@ -779,20 +781,23 @@ def _candidate_blanks(candidate: Scheme, wall: str) -> list[tuple[SurfaceMateria
 
 
 def _matches_scored(zone: RectangleZone, item: tuple[SurfaceMaterial | float, MaterialScattering | None],
-                    wall_value: float | None) -> bool:
+                    wall_value: float | None, cand_wall_value: float | None = None,
+                    axis: LowFrequencyAxis | None = None) -> bool:
     scored, scattering = item  # 候選是六面固定阻抗格式時只有阻抗數字可比
+    pair = (wall_value, cand_wall_value)
     if isinstance(scored, float):
         return (isinstance(zone.material, ConstantImpedance) and zone.material.impedance_pa_s_m == scored
-                and _same_surface((zone.material, zone.scattering), (zone.material, scattering), wall_value))
-    return _same_surface((zone.material, zone.scattering), (scored, scattering), wall_value)
+                and _same_surface((zone.material, zone.scattering), (zone.material, scattering), pair, axis=axis))
+    return _same_surface((zone.material, zone.scattering), (scored, scattering), pair, axis=axis)
 
 
 def _check_new_gaps(wall_label: str, added: Sequence[RectangleZone],
                     scored: Sequence[tuple[SurfaceMaterial | float, MaterialScattering | None]],
-                    wall_value: float | None = None) -> None:
+                    wall_value: float | None = None, cand_wall_value: float | None = None,
+                    axis: LowFrequencyAxis | None = None) -> None:
     """採用補出來的空白（只看這一次補的，01 調整尺寸縮放的原區不算），材料要跟搜尋算分那一間的空白一樣；不一樣（例如搜尋
     之後改過牆面設定）就白話拒絕、請重新搜尋，不存一個沒算過的材料（sol 最後複查第 1 條）。"""
-    if scored and any(not any(_matches_scored(zone, item, wall_value) for item in scored)
+    if scored and any(not any(_matches_scored(zone, item, wall_value, cand_wall_value, axis) for item in scored)
                       for zone in added):
         raise RoomSearchRefused(f"{wall_label}要補的空白跟搜尋算分那一間用的材料不一樣（可能是搜尋之後改過牆面設定），"
                                 "請重新搜尋再採用")

@@ -318,7 +318,7 @@ function renderInputBars() {
   $("next-note").textContent = running ? "算的是按下那一刻存好的版本。可以離開這頁，回來再看。" :
     failed ? "方案已經存好。先看出錯紀錄，再決定要不要再算。" :
     done ? "這一份留著比較；改了會自動存成新的一份。" : locked ? "沒改過可以直接再算；改了會自動存成新的一份。" : "";
-  if (scheme) renderSearchAction();
+  if (scheme) { renderSearchAction(); window.syncZoneOverviewRunning?.(); }
   // 第 1 段右卡（room_facts.js）：結果那一行跟這一條同一份狀態與原因（有沒有改過也是頂條那一份 dirty）；
   // 總厚度上限、改造前跟著設計設定換字。
   renderRoomResult(running, failed, reason, dirty);
