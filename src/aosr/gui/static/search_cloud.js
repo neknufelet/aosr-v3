@@ -182,16 +182,13 @@ const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪�
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
 function moveLayout({wall, changes}) {
   later(async () => {
-    const next = structuredClone(await current());
+    const before = await current(), next = structuredClone(before);
     const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
     const left = next.speakers[roles.left], right = next.speakers[roles.right];
     const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary");
     const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
     const now = window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall);
-    // 天雲水平中心的規則（search.layout.cloud_center_xy）：兩喇叭水平中點與主位的中間；先記下搬之前那一點。
-    const ruled = () => [0, 1].map((i) => ((xyz(left)[i] + xyz(right)[i]) / 2 + primary.position_m[i]) / 2);
-    const ruledBefore = ruled();
     const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
     const front = "front" in changes ? changes.front - now.front_distance_m : 0;
     if (front) for (const speaker of [left, right]) speaker[keys[axis]] = tidy(speaker[keys[axis]] + inward * front);
@@ -210,10 +207,13 @@ function moveLayout({wall, changes}) {
     }
     // 喇叭或主位搬了，天雲跟著規則那一點平移同一段，高度不動（逐塊審主線 02 A5：修前存回的天雲留在舊位置）。
     // 平移不是放到規則那一點：01 手放偏的天雲照留那段偏移；只改耳高時規則那一點不動，天雲也不動。
-    const ruledAfter = ruled();
-    for (const item of (next.furniture || []).filter((thing) => thing.kind === "ceiling_cloud")) {
-      const bottom = item.placement.bottom_center_m;
-      for (const i of [0, 1]) if (ruledAfter[i] !== ruledBefore[i]) bottom[i] = tidy(bottom[i] + ruledAfter[i] - ruledBefore[i]);
+    const clouds = (next.furniture || []).filter((item) => item.kind === "ceiling_cloud");
+    if (clouds.length) {
+      const centers = await call("/api/cloud-centers", "POST", {before, after: next});
+      for (const cloud of clouds) {
+        const bottom = cloud.placement.bottom_center_m;
+        for (const i of [0, 1]) if (centers.after[i] !== centers.before[i]) bottom[i] = tidy(bottom[i] + centers.after[i] - centers.before[i]);
+      }
     }
     await save(next);
   }, "now-message");

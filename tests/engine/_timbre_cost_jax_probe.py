@@ -13,10 +13,14 @@ import numpy as np
 from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring import timbre_cost_jax as costs
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
+from aosr.scoring.contract import TimbrePayload
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.channel_matching_settings import _load_settings
-from aosr.scoring.timbre_jax import response_constants
+from aosr.scoring.timbre_jax import response_arrays, response_constants
 from tests.engine._timbre_cost_jax_cases import Case, PURPOSE, curves, numpy_evaluations, numpy_metrics, small_room
+from tests.engine.test_timbre_dependency_range import (
+    _evaluate, _outside_lower_tilt_dependency_sample_pair, _outside_tilt_dependency_sample_pair,
+)
 
 _COMPILED = jax.jit(costs.cost_arrays)
 
@@ -318,7 +322,51 @@ def _mutants(case: Case) -> dict[str, list[float]]:
             for name, changed in mutants.items()}
 
 
+def _outside_tilt_dependency_record() -> dict[str, object]:
+    original, moved, index, upper_hz = _outside_tilt_dependency_sample_pair()
+    settings = _load_settings(curves().targets, PURPOSE)
+    rows = []
+    evaluate = jax.jit(response_arrays)
+    for data in (original, moved):
+        fixed = response_constants(
+            np.asarray(data.frequencies_hz), settings.timbre,
+            matching_range_hz=settings.ripple_range_hz, broadband_range_hz=settings.broadband_range_hz,
+        )
+        result = evaluate(fixed, jnp.asarray(data.total_energy))
+        rows.append((data.frequencies_hz[index], bool(result.valid), float(result.tilt_db_per_octave)))
+    return {"upper_hz": upper_hz, "rows": rows}
+
+
+def _outside_lower_tilt_dependency_record() -> dict[str, object]:
+    original, moved, index, lower_hz = _outside_lower_tilt_dependency_sample_pair()
+    settings = _load_settings(curves().targets, PURPOSE)
+    numpy_results = (_evaluate(original), _evaluate(moved))
+    numpy_tilts = []
+    for result in numpy_results:
+        payload = result.payload
+        assert isinstance(payload, TimbrePayload)
+        numpy_tilts.append(payload.tilt_db_per_octave)
+    modes = {}
+    for name, evaluate in (("eager", response_arrays), ("jit", jax.jit(response_arrays))):
+        rows = []
+        for data in (original, moved):
+            fixed = response_constants(
+                np.asarray(data.frequencies_hz), settings.timbre,
+                matching_range_hz=settings.ripple_range_hz, broadband_range_hz=settings.broadband_range_hz,
+            )
+            response = evaluate(fixed, jnp.asarray(data.total_energy, dtype=jnp.float64))
+            rows.append((data.frequencies_hz[index], bool(response.valid), float(response.tilt_db_per_octave)))
+        modes[name] = rows
+    return {"lower_hz": lower_hz, "numpy_tilts": numpy_tilts, "modes": modes}
+
+
 def main() -> None:
+    if sys.argv[2:] == ["outside-tilt-dependency"]:
+        Path(sys.argv[1]).write_text(json.dumps(_outside_tilt_dependency_record()), encoding="utf-8")
+        return
+    if sys.argv[2:] == ["outside-lower-tilt-dependency"]:
+        Path(sys.argv[1]).write_text(json.dumps(_outside_lower_tilt_dependency_record()), encoding="utf-8")
+        return
     directory = Path(sys.argv[1]).parent
     cases = _cases(directory)
     data = {"x64": bool(getattr(jax.config, "x64_enabled")), "cases": {name: _record(case) for name, case in cases.items()},

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.geometry.shoebox import Point
+from aosr.geometry.furniture import FurnitureKind
 from aosr.physics.reflection_window import ReflectionWindow
 from aosr.scoring.contract import (
     CONTRACT_SCHEMA_VERSION, CandidateEvaluation, InputProvenance,
@@ -20,7 +21,7 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.reflections import ReflectionInput
 from aosr.reporting.physics_stage import PhysicsPair
-from aosr.reporting.scheme import Scheme, expected_pairs, pair_input_document
+from aosr.reporting.scheme import Scheme, absolute_furniture, expected_pairs, pair_input_document
 
 
 RESULT_SCHEMA_VERSION: Literal["aosr.scheme_result.v4"] = "aosr.scheme_result.v4"
@@ -242,7 +243,12 @@ class SchemeResult(BaseModel):
             receiver = Point(*receivers[pair.receiver_id])
             expected = pair_input_document(self.scheme, source, receiver, source_model)
             if pair.input_document != expected:
-                raise ValueError("input_document 的場景或喇叭座位座標與方案不同")
+                legacy_furniture = absolute_furniture(self.scheme, include_chairs=True)
+                legacy = dict(expected)
+                if legacy_furniture and any(item.kind is FurnitureKind.CHAIR for item in legacy_furniture):
+                    legacy["furniture"] = [item.model_dump(mode="json") for item in legacy_furniture]
+                if pair.input_document != legacy:
+                    raise ValueError("input_document 的場景或喇叭座位座標與方案不同")
 
 
 def save_result(result: SchemeResult, path: Path) -> None:

@@ -210,18 +210,18 @@ def test_three_results_mark_only_the_incompatible_candidates_own_categories(
     furnished = scheme_pair[1]
     text = _compare_text((plain, moved, furnished), tmp_path, capsys)
     blocks = _blocks(text)
-    # #558：新登記簿指紋讓等人數分表的主表換邊；#419：音色版號 v11 進比較身分，又換回 moved 這邊；
-    # #1468 六甲：四類版號一起進比較身分，主表換回 plain 這邊（老闆 2026-12-10 拍板接受）。
-    # 三次都只換主表，各方案自己的類代價未變（_furniture_cli_control 檔頭有錄法）。
-    assert blocks[plain.scheme.scheme_id][0].endswith("：rankable")
-    assert "評分條件不同" not in "\n".join(blocks[plain.scheme.scheme_id])
+    # #558：新登記簿指紋讓等人數分表的主表換邊；#419：音色版號 v11 進比較身分，換回 moved。
+    # #1468 六甲的四類版號換到 plain；#1784 音色版號 v13 又換回 moved。
+    # 主表換邊由版號指紋造成；各方案代價另由 _furniture_cli_control 的凍結答案核對。
+    assert blocks[moved.scheme.scheme_id][0].endswith("：rankable")
+    assert "評分條件不同" not in "\n".join(blocks[moved.scheme.scheme_id])
     for category in ("timbre_balance", "reflections_and_echo"):
-        line = next(line for line in blocks[moved.scheme.scheme_id] if line.startswith(f"  {category} | "))
+        line = next(line for line in blocks[plain.scheme.scheme_id] if line.startswith(f"  {category} | "))
         assert "評分條件不同" not in line
         assert "兩者計算涵蓋範圍不同" not in line
-        assert "評分條件不同" not in _table_cells(text, category)[moved.scheme.scheme_id]
+        assert "評分條件不同" not in _table_cells(text, category)[plain.scheme.scheme_id]
     for category in ("listening_area_stability", "channel_matching"):
-        line = next(line for line in blocks[moved.scheme.scheme_id] if line.startswith(f"  {category} | "))
+        line = next(line for line in blocks[plain.scheme.scheme_id] if line.startswith(f"  {category} | "))
         assert " | 評分條件不同" in line
         assert "兩者計算涵蓋範圍不同" not in line
     reflection = next(line for line in blocks[furnished.scheme.scheme_id] if line.startswith("  reflections_and_echo | "))

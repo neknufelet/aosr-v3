@@ -510,9 +510,10 @@ def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: 
         from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
         from aosr.gui.surrogate_slots import SLOTS_DIR
         build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
-        launcher.active.discard(unit)
+        assert launcher.is_active(unit), "服務已消失，伺服器可能把失敗誤判成中斷"
         gradient_exec.write_exit(data_dir / SLOTS_DIR / "builds" / build_id / "steps" / "0.exit.json",
                                  gradient_exec.StepExit(exit_code=1, error=None, finished_at=1.0))
+        launcher.active.discard(unit)
         _tick(page)
         held[0].continue_()
         expect(page.locator("#max-full-solves")).to_have_value("1000")

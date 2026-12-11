@@ -24,6 +24,10 @@ from tests.engine._input_step import in_step
 FRONT = ["yL/z1", "yL/z2", "yL/z3", "yL/auto1", "yL/auto2"]
 RIGHT_WITHOUT_OPENINGS = [f"xL/auto{n}" for n in range(1, 7)]
 ONLY_48K = ["glass_wool_48k", "none"]
+_CURVE_DRAWN = """() => {
+    const plot = document.querySelector('#zone-panel-options-glass_wool_48k .zv-detail-curve');
+    return Boolean(plot?.dataset.detailCurve) && Boolean(plot.querySelector('.zv-curve-chart'));
+}"""
 FLOOR_ONLY = "sample_carpet_11mm"  # 假材料庫裡只有地板能用的那一筆（考卷裡再跟網頁讀到的核一次）
 # 一筆一般的固定成品（內建）：沒被哪一種可調玻璃棉包含、也不是「鋼板直接貼在棉上」的構造（#1208 起那一類勾不進清單，另有考卷）。
 PLAIN_PRODUCT = "slotted_wood_typ9_absorber40_gap98"
@@ -190,12 +194,28 @@ def test_apply_after_saving_in_the_designer_refuses_a_later_material_version(tmp
         assert watched.page_errors == []
 
 
+def test_curve_wait_rejects_failed_curve(browser: Browser) -> None:
+    """失敗訊息不能當成曲線已畫好，否則後面的點擊會量到錯的版面。"""
+    page = browser.new_page()
+    try:
+        page.set_content('<div id="zone-panel-options-glass_wool_48k"><div class="zv-detail-curve" '
+                         'data-detail-curve="glass_wool_48k">畫不出曲線</div></div>')
+        assert page.evaluate(_CURVE_DRAWN) is False
+    finally:
+        page.close()
+
+
 def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_five_actions(tmp_path: Path, browser: Browser) -> None:
     """選整面、選做法、只留 48K、輸入 15、套用。五個動作後存檔核對每區。"""
     _boss_room(tmp_path)
     before = _materials_before()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
+        # 這題考選單撐高後的五個動作；曲線的物理計算另有考卷。回一張真正畫得出的圖，
+        # 避免本機網頁行程未開雙精度時把失敗字句誤當成「畫好了」。
+        page.route("**/api/material-curve", lambda route: route.fulfill(json={
+            "status": "drawn", "frequencies_hz": [80, 160], "absorption": [0.2, 0.4], "warnings": [], "spans": [],
+        }))
         _open_overview(page)
         actions = _Actions()
         actions.click(page.locator("#zone-whole-yL"), "前牆「選整面」")
@@ -210,10 +230,7 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         only = page.locator("#zone-panel-only-glass_wool_48k")
         page.locator("#zone-panel-row-glass_wool_48k").hover()
         summary.hover()
-        page.wait_for_function("""() => {
-            const plot = document.querySelector('#zone-panel-options-glass_wool_48k .zv-detail-curve');
-            return Boolean(plot?.dataset.detailCurve) && !plot.textContent.includes('計算吸音曲線中');
-        }""")
+        page.wait_for_function(_CURVE_DRAWN)
         only.focus()
         actions.click(only, "清掉其他候選")
         actions.fill(page.locator("#zone-panel-depth"), "15")

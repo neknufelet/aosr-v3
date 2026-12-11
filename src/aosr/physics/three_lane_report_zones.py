@@ -5,10 +5,10 @@ from dataclasses import replace
 
 from aosr.config.frequency_axis import LATE_DECAY_FREQUENCIES_HZ
 from aosr.config.three_lane_crossover import SCHROEDER_T60_BANDS_HZ
-from aosr.geometry.shoebox import Room
+from aosr.geometry.shoebox import Room, Wall
 from aosr.physics import three_lane_report as report
 from aosr.physics.air_absorption import air_adjusted_absorption, room_air_absorption_fraction
-from aosr.physics.furniture_scene import furniture_absorption_area_m2, furniture_adjusted_absorption, furniture_absorption_fraction
+from aosr.physics.furniture_scene import apply_furniture_absorption, furniture_absorption_area_m2, furniture_absorption_fraction
 from aosr.physics.geometric_lane import solve_geometric_late_energy
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.report_furniture import AbsoluteFurniture
@@ -29,12 +29,11 @@ def prepare_zoned_late_family(
     if furniture:
         af = furniture_absorption_area_m2(furniture, axis, rho_c)
         base = surfaces.equivalent.absorption_by_wall
-        adjusted = furniture_adjusted_absorption(room, axis, base, af)
         # 同一個整房 ε 套逐區剩餘反射率，沿用家具決策紙與原整面公式。
         fractions = furniture_absorption_fraction(room, axis, base, af)
-        zone_rows = {name: tuple(replace(cell, absorption=tuple(a+(1.0-a)*e for a, e in
-            zip(cell.absorption, fractions, strict=True))) for cell in cells)
-            for name, cells in surfaces.absorption_by_zone.items()}
+        adjusted = {wall: apply_furniture_absorption(base[wall], fractions) for wall in Wall.all()}
+        zone_rows = {name: tuple(replace(cell, absorption=apply_furniture_absorption(cell.absorption, fractions))
+                                for cell in cells) for name, cells in surfaces.absorption_by_zone.items()}
         late_surfaces = replace(surfaces, equivalent=replace(surfaces.equivalent, absorption_by_wall=adjusted),
                                 absorption_by_zone=zone_rows)
     epsilon = room_air_absorption_fraction(room, axis)
