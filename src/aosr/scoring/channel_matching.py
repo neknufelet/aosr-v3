@@ -41,6 +41,7 @@ from aosr.scoring.contract import (
     TimbrePayload,
     in_declared_order,
 )
+from aosr.scoring.listening_area import _feature_order, _matched_pairs
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
 from aosr.scoring.placement import (
     Placement,
@@ -57,7 +58,7 @@ from aosr.scoring.source_model_identity import (
     distinct_source_model_fingerprints, unique_source_model_fingerprint,
 )
 
-CHANNEL_MATCHING_EVALUATOR_VERSION: Final[str] = "aosr.scoring.channel_matching.v9"
+CHANNEL_MATCHING_EVALUATOR_VERSION: Final[str] = "aosr.scoring.channel_matching.v10"
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 INPUT = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=True)
 
@@ -332,20 +333,8 @@ def _source(response: ChannelResponse) -> ChannelSourceEvaluation:
 def _matched_features(
     left: Sequence[Feature], right: Sequence[Feature], tolerance_hz: float
 ) -> tuple[set[int], set[int]]:
-    candidates = sorted(
-        (abs(a.center_frequency_hz - b.center_frequency_hz), left_i, right_i)
-        for left_i, a in enumerate(left)
-        for right_i, b in enumerate(right)
-        if a.kind == b.kind
-        and abs(a.center_frequency_hz - b.center_frequency_hz) <= tolerance_hz
-    )
-    used_left: set[int] = set()
-    used_right: set[int] = set()
-    for _, left_i, right_i in candidates:
-        if left_i not in used_left and right_i not in used_right:
-            used_left.add(left_i)
-            used_right.add(right_i)
-    return used_left, used_right
+    pairs = _matched_pairs(left, right, tolerance_hz)
+    return {i for i, _ in pairs}, {j for _, j in pairs}
 
 
 def _unmatched_features(
@@ -361,12 +350,14 @@ def _unmatched_features(
     return (
         *(
             ChannelFeatureDifference(present_in_role=left_role, feature=feature)
-            for index, feature in enumerate(left.features)
+            for index, feature in sorted(enumerate(left.features),
+                                         key=lambda item: (item[1].center_frequency_hz, _feature_order(item[1])))
             if index not in used_left
         ),
         *(
             ChannelFeatureDifference(present_in_role=right_role, feature=feature)
-            for index, feature in enumerate(right.features)
+            for index, feature in sorted(enumerate(right.features),
+                                         key=lambda item: (item[1].center_frequency_hz, _feature_order(item[1])))
             if index not in used_right
         ),
     )
@@ -874,13 +865,8 @@ def evaluate_channel_matching(
         raise ValueError("聲道匹配至少要一組比較對；單聲道的聲道組只給聲道音色彙總用")
     settings = _checked_timbre_settings(points, quality_targets_path, purpose)
     fingerprint = _settings_fingerprint(
-        settings,
-        receiver_set,
-        points,
-        channel_group,
-        timbre_settings_fingerprint,
-        listening_area_settings_fingerprint,
-        reflections,
+        settings, receiver_set, points, channel_group,
+        timbre_settings_fingerprint, listening_area_settings_fingerprint, reflections,
     )
     reasons = _identity_reasons(
         receiver_set,

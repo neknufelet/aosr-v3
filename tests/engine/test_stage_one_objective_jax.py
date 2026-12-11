@@ -488,3 +488,86 @@ def test_mutant_beyond_tolerance_is_red() -> None:
     for factor, accepted in ((1.0 - MUTANT_MARGIN, True), (1.0 + MUTANT_MARGIN, False)):
         assert _within_contract(np.full(2, factor * tolerance), zero, tolerance, line_zero=True) == accepted
     assert not _within_contract(np.full(2, np.nan), np.ones(2), tolerance)
+
+
+def test_r6b_06_rejects_scoring_range_gap() -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.stage_one_low_frequency import axis_reason_not_measurable
+    from aosr.scoring.stage_one_objective_jax import objective_constants
+
+    axis, _ = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)
+    settings = replace(_settings(), scored_range_hz=(20.0, 500.0))
+    reason = axis_reason_not_measurable(axis, LowFrequencyAxis.SEARCH, settings.scored_range_hz)
+    assert reason is not None and reason.value == "scoring_range_gap"
+    with pytest.raises(ValueError):
+        objective_constants(axis, settings, _receivers(), 2, frequency_axis=LowFrequencyAxis.SEARCH)
+
+
+def test_r6b_06_sparse_axis_cannot_hide_missing_declared_points() -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.scoring.stage_one_low_frequency import axis_reason_not_measurable
+    from aosr.scoring.stage_one_low_frequency_contract import StageOneReasonCode
+    from aosr.scoring.stage_one_objective_jax import objective_constants, objective_from_energies
+
+    frequencies = np.asarray([20.0, 80.0])
+    settings = replace(_settings(), scored_range_hz=(20.0, 300.0))
+    receivers = _receivers()
+    reason = axis_reason_not_measurable(tuple(float(value) for value in frequencies), LowFrequencyAxis.SEARCH,
+                                      settings.scored_range_hz)
+    assert reason is StageOneReasonCode.MISSING_DECLARED_POINT
+    with pytest.raises(ValueError, match=reason.value):
+        constants = objective_constants(frequencies, settings, receivers, 2, frequency_axis=LowFrequencyAxis.SEARCH)
+        energies = jnp.ones((2, len(receivers.points), len(frequencies)))
+        assert float(objective_from_energies(constants, energies).screening_total) == 0.0
+
+
+@pytest.mark.parametrize("axis_name", ("SEARCH", "SEARCH_48", "VERIFICATION"))
+def test_r6b_06_complete_declared_axes_remain_usable(axis_name: str) -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.stage_one_objective_jax import objective_constants, objective_from_energies
+
+    axis = LowFrequencyAxis[axis_name]
+    frequencies, _ = low_frequency_axis_frequencies(axis)
+    settings = replace(_settings(), scored_range_hz=(20.0, 300.0))
+    constants = objective_constants(frequencies, settings, _receivers(), 2, frequency_axis=axis)
+    energies = jnp.ones((2, len(_receivers().points), len(frequencies)))
+    assert float(objective_from_energies(constants, energies).screening_total) == 0.0
+
+
+def test_r6b_06_search_axis_cannot_impersonate_declared_search_48() -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+    from aosr.scoring.stage_one_objective_jax import objective_constants
+
+    frequencies, _ = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)
+    settings = replace(_settings(), scored_range_hz=(20.0, 300.0))
+    with pytest.raises(ValueError, match="missing_declared_point"):
+        objective_constants(frequencies, settings, _receivers(), 2, frequency_axis=LowFrequencyAxis.SEARCH_48)
+
+
+@pytest.mark.parametrize("frequencies", (np.asarray([20.0, 40.0, 80.0, 160.0, 300.0]),
+                                         np.asarray([40.0, 50.0, 63.0, 80.0])), ids=("full_span", "short_span"))
+def test_r6b_06_undeclared_custom_axis_keeps_legacy_gap_check(frequencies: FloatArray) -> None:
+    from aosr.scoring.gradient_objective_jax import gradient_objective_constants, gradient_objective_from_energies
+    from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+    from aosr.scoring.stage_one_objective_jax import objective_constants, objective_from_energies
+
+    receivers = _receivers()
+    energies = jnp.ones((2, len(receivers.points), len(frequencies)))
+    constants = objective_constants(frequencies, _settings(), receivers, 2)
+    assert float(objective_from_energies(constants, energies).screening_total) == 0.0
+    settings = gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")),
+                                           "dedicated_two_channel_listening_room")
+    gradient = gradient_objective_constants(frequencies, settings, receivers, 2)
+    assert float(gradient_objective_from_energies(gradient, energies).screening_total) == 0.0
+
+
+def test_r6b_06_gradient_forwards_declared_axis() -> None:
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.scoring.gradient_objective_jax import gradient_objective_constants
+    from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+
+    settings = gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")),
+                                           "dedicated_two_channel_listening_room")
+    with pytest.raises(ValueError, match="missing_declared_point"):
+        gradient_objective_constants([40.0, 80.0, 160.0], settings, _receivers(), 2,
+                                     frequency_axis=LowFrequencyAxis.SEARCH)

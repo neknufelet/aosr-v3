@@ -50,7 +50,7 @@ from aosr.scoring.source_model_identity import (
     distinct_source_model_fingerprints, unique_source_model_fingerprint,
 )
 
-LISTENING_AREA_EVALUATOR_VERSION: Final[str] = "aosr.scoring.listening_area.v6"
+LISTENING_AREA_EVALUATOR_VERSION: Final[str] = "aosr.scoring.listening_area.v7"
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 Distance = Callable[["ReceiverPointResult", "ReceiverPointResult"], float]
 
@@ -289,31 +289,30 @@ def _require_common_broadband_axis(
     return next(iter(axes))
 
 
+def _feature_order(feature: Feature) -> tuple[str, float, float, str]:
+    """同頻特徵再按完整內容排序，完全相同的特徵交換後也沒有可觀察差異。"""
+    return (feature.kind, feature.center_frequency_hz, feature.depth_db, feature.model_dump_json())
+
+
 def _matched_pairs(
     left: Sequence[Feature], right: Sequence[Feature], tolerance_hz: float
 ) -> tuple[tuple[int, int], ...]:
-    candidates = sorted(
-        (
-            (
-                abs(a.center_frequency_hz - b.center_frequency_hz),
-                left_index,
-                right_index,
-            )
-            for left_index, a in enumerate(left)
-            for right_index, b in enumerate(right)
-            if a.kind == b.kind
-            and abs(a.center_frequency_hz - b.center_frequency_hz) <= tolerance_hz
-        )
-    )
-    used_left: set[int] = set()
-    used_right: set[int] = set()
+    """同種類按頻率順序配對；先配最低的可行一對可保留最多配對。"""
+    left_order = sorted(range(len(left)), key=lambda i: _feature_order(left[i]))
+    right_order = sorted(range(len(right)), key=lambda i: _feature_order(right[i]))
     matches: list[tuple[int, int]] = []
-    for _, left_index, right_index in candidates:
-        if left_index in used_left or right_index in used_right:
-            continue
-        used_left.add(left_index)
-        used_right.add(right_index)
-        matches.append((left_index, right_index))
+    left_cursor = right_cursor = 0
+    while left_cursor < len(left_order) and right_cursor < len(right_order):
+        left_index, right_index = left_order[left_cursor], right_order[right_cursor]
+        a, b = left[left_index], right[right_index]
+        if a.kind == b.kind and abs(a.center_frequency_hz - b.center_frequency_hz) <= tolerance_hz:
+            matches.append((left_index, right_index))
+            left_cursor += 1
+            right_cursor += 1
+        elif (a.kind, a.center_frequency_hz) < (b.kind, b.center_frequency_hz):
+            left_cursor += 1
+        else:
+            right_cursor += 1
     return tuple(matches)
 
 
@@ -726,10 +725,7 @@ def evaluate_listening_area(
         broadband_range_hz,
     )
     fingerprint = _settings_fingerprint(
-        settings,
-        receiver_set,
-        point_results,
-        timbre_settings_fingerprint,
+        settings, receiver_set, point_results, timbre_settings_fingerprint,
     )
     reasons = _identity_reasons(
         receiver_set,

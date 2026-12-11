@@ -203,3 +203,12 @@ def test_decay_scan_has_no_operands_with_three_or_more_dimensions() -> None:
     assert dots, "scan 本體及子運算圖必須至少包含一個 dot_general"
     for equation in dots:
         assert equation.params["precision"] == (jax.lax.Precision.HIGHEST, jax.lax.Precision.HIGHEST)
+
+
+def test_r6b_20_lossless_room_has_no_finite_decay() -> None:
+    from aosr.geometry.shoebox import Room
+
+    geometry = late_decay_jax.late_decay_geometry(Room(4., 4., 4.), 1, sound_speed_m_s=343.)
+    result = late_decay_jax.late_decay_arrays(geometry, jnp.zeros((6, 1)))
+    assert not np.any(np.asarray(result.valid)), np.asarray(result.t20_s)
+    assert np.all(np.isnan(np.asarray(result.t20_s)))

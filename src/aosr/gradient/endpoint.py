@@ -635,7 +635,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     axis = tuple(float(value) for value in model.frequencies_hz)
     specs = surface_specs(designs, values)
     materials = materials_from_surfaces(designs, values, settings)
-    constants = gradient_objective_constants(axis, objective_settings, receiver_set, len(model.source_names))
+    constants = gradient_objective_constants(axis, objective_settings, receiver_set, len(model.source_names), frequency_axis=low_frequency_axis)
     exported = exported_theta(designs, values, settings)
     reduced_result = _reduced_objective(model, designs, constants, exported, air=air, ranges=ranges, frequencies=axis,
                                        frequency_batch=frequency_batch)

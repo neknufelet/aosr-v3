@@ -34,6 +34,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.scoring.stage_one_objective_jax import (
@@ -100,9 +101,12 @@ def gradient_objective_constants(
     settings: GradientObjectiveSettings,
     receiver_set: ReceiverSet,
     speaker_count: int,
+    *,
+    frequency_axis: LowFrequencyAxis | None = None,
 ) -> GradientObjectiveConstants:
     """雙精度準備常數；第一階段那八欄照 :func:`objective_constants`，計分範圍內至少要三個頻點（至少一個內部點）。"""
-    base = objective_constants(frequencies_hz, settings.stage_one, receiver_set, speaker_count)
+    base = objective_constants(frequencies_hz, settings.stage_one, receiver_set, speaker_count,
+                               frequency_axis=frequency_axis)
     inside = base.frequency_indices.shape[0]
     if inside < 3:
         raise ValueError("計分範圍內至少要有三個頻點：大峰代理只看去掉兩端之後的內部點")

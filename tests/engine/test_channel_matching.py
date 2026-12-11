@@ -965,3 +965,28 @@ def test_extra_channel_is_preserved_but_not_automatically_added_to_comparisons()
         "right",
         "center",
     }
+
+
+def test_6_23_feature_pairing_maximizes_matched_count() -> None:
+    """能配兩對就不能因最近優先而捏造孤立峰。"""
+    from aosr.scoring.channel_matching import _matched_features
+
+    left = tuple(_feature("peak", f) for f in (100., 109.))
+    right = tuple(_feature("peak", f) for f in (108., 117.))
+    assert _matched_features(left, right, 10.) == ({0, 1}, {0, 1})
+
+
+@pytest.mark.parametrize("tie_detail", ["depth", "flags"])
+def test_fix_6_23_equal_frequency_pairing_ignores_input_order(tie_detail: str) -> None:
+    from aosr.scoring.channel_matching import _matched_features
+
+    left = tuple(_feature("peak", 100.0).model_copy(update={"depth_db": depth}) for depth in (1.0, 9.0))
+    if tie_detail == "flags":
+        flags = (Flag.FEATURE_TOO_NARROW, Flag.FEATURE_NARROWER_THAN_AXIS)
+        left = tuple(left[0].model_copy(update={"flags": order}) for order in (flags, flags[::-1]))
+    right = (_feature("peak", 100.0),)
+    unmatched = []
+    for ordered in (left, left[::-1]):
+        used, _ = _matched_features(ordered, right, 10.0)
+        unmatched.append(tuple(item.model_dump_json() for index, item in enumerate(ordered) if index not in used))
+    assert unmatched[0] == unmatched[1]

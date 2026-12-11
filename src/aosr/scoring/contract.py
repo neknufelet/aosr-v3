@@ -120,6 +120,8 @@ class TimbrePayload(_FrozenModel):
     target_tilt_db_per_octave: float
     target_deviation_rms_db: Annotated[float, Field(ge=0.0)]
     deviation_curve: tuple[tuple[float, float], ...]
+    measurement_support_hz: tuple[float, ...] = Field(
+        default=(), exclude_if=lambda support: not support)
     residual_rms_db: Annotated[float, Field(ge=0.0)]
     ripple_range_hz: FrequencyRange
     ripple_dependency_range_hz: FrequencyRange
@@ -135,12 +137,9 @@ class TimbrePayload(_FrozenModel):
 
     @property
     def frequency_support_hz(self) -> tuple[float, ...]:
-        """#489 實際支撐：覆蓋範圍內的輸入軸全點，正好保留在 deviation_curve。
-
-        音色每個分數讀到的頻率都在 coverage_range_hz 內；覆蓋外的點不改分數（最多差浮點捨入那一級），
-        但資料齊不齊的判定（覆蓋不足標記、計分範圍有洞）仍看整條軸。這是衍生唯讀值，不改評估器輸出欄位。
-        """
-        return tuple(frequency for frequency, _ in self.deviation_curve)
+        """實際支撐含擬線、平滑與其權重讀到的頻點；舊資料保留偏差曲線支撐。"""
+        return tuple(sorted({frequency for frequency, _ in self.deviation_curve}
+                            | set(self.measurement_support_hz)))
 
     @model_validator(mode="after")
     def _ranges_ascend(self) -> Self:
