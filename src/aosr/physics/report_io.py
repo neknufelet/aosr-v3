@@ -341,23 +341,6 @@ class ReportInput(_FactsModel):
         return self
 
     @model_validator(mode="after")
-    def _source_and_receiver_are_inside_room_and_distinct(self) -> Self:
-        """報表入口拒收房外點與重合點，錯誤保留座標欄位身分。"""
-        lengths = (self.room_m.Lx, self.room_m.Ly, self.room_m.Lz)
-        for field, point in (("source_m", self.source_m), ("receiver_m", self.receiver_m)):
-            if any(not 0.0 <= coordinate <= length
-                   for coordinate, length in zip(point.as_tuple(), lengths, strict=True)):
-                raise FieldValueError(field, f"{field} 必須在房間的閉區間內", pair_specific=True)
-            if self.plan is not None:
-                limits = plan_limits()
-                xy = self.plan.frame(self.room_m).to_plan((point.x, point.y))
-                if self.plan.plan_walls(self.room_m).inside_distance(xy, limits) < -limits.tolerance_m:
-                    raise FieldValueError(field, f"{field} 必須在房間平面內", pair_specific=True)
-        if self.receiver_m == self.source_m:
-            raise FieldValueError("receiver_m", "receiver_m 不可與 source_m 重合", pair_specific=True)
-        return self
-
-    @model_validator(mode="after")
     def _analytic_aim_is_inside_room_and_not_source(self) -> Self:
         if not isinstance(self.source_model, AnalyticAxisymmetricInput):
             return self
@@ -368,6 +351,24 @@ class ReportInput(_FactsModel):
         if self.source_model.aim_m == self.source_m:
             raise FieldValueError("source_model.aim_m", "source_model.aim_m 不可與 source_m 重合",
                                   pair_specific=True)
+        return self
+
+    @model_validator(mode="after")
+    def _source_and_receiver_are_inside_room(self) -> Self:
+        """報表入口拒收房外與平面外的聲源、接收點，錯誤保留座標欄位身分。
+
+        聲源與接收點重合不在這裡擋：畫面刻意讓喇叭疊在周圍座位上照畫、標出重疊（test_gui_browser
+        的 plan_collision 那題），入口一擋就整張圖畫不出來；要不要擋、畫面怎麼講，另開票定（#1468 六戊）。"""
+        lengths = (self.room_m.Lx, self.room_m.Ly, self.room_m.Lz)
+        for field, point in (("source_m", self.source_m), ("receiver_m", self.receiver_m)):
+            if any(not 0.0 <= coordinate <= length
+                   for coordinate, length in zip(point.as_tuple(), lengths, strict=True)):
+                raise FieldValueError(field, f"{field} 必須在房間的閉區間內", pair_specific=True)
+            if self.plan is not None:
+                limits = plan_limits()
+                xy = self.plan.frame(self.room_m).to_plan((point.x, point.y))
+                if self.plan.plan_walls(self.room_m).inside_distance(xy, limits) < -limits.tolerance_m:
+                    raise FieldValueError(field, f"{field} 必須在房間平面內", pair_specific=True)
         return self
 
 

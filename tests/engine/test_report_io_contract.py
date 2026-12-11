@@ -730,14 +730,13 @@ def test_missing_capability_table_is_a_wiring_error_not_bad_input() -> None:
 @pytest.mark.parametrize(
     ("field", "position"),
     (("source_m", {"x": 7.0, "y": 1.3, "z": 1.1}),
-     ("receiver_m", {"x": 4.7, "y": 5.0, "z": 1.4}),
-     ("receiver_m", {"x": 1.2, "y": 1.3, "z": 1.1})),
-    ids=("source_outside", "receiver_outside", "coincident"),
+     ("receiver_m", {"x": 4.7, "y": 5.0, "z": 1.4})),
+    ids=("source_outside", "receiver_outside"),
 )
 def test_report_input_rejects_invalid_pair_at_named_field(
     field: str, position: dict[str, float],
 ) -> None:
-    """房外點與聲源接收點重合要在輸入關拒收並指名那一格（6c M2）。"""
+    """房外點要在輸入關拒收並指名那一格（6c M2；重合那一半另開票，見 report_io 的說明）。"""
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as caught:
