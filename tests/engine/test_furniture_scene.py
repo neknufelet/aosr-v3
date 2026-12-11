@@ -30,18 +30,27 @@ def item(identifier: str = "table", *, kind: FurnitureKind = FurnitureKind.DESK,
 def test_absolute_furniture_becomes_sorted_boxes_and_contact_margin() -> None:
     room = (5.3, 3.7, 2.9)
     relative = contract_value("furniture_geometry_contact")
-    records = (item("z"), item("a", kind=FurnitureKind.CHAIR, material="fabric", z=0.0, yaw=0.0))
+    records = (item("z"), item("a", kind=FurnitureKind.SOFA, material="fabric", z=0.0, yaw=0.0))
     got, margin = core.furniture_scene(records, room, contact_rel=relative)
     assert margin == contact_margin_m(room, contact_rel=relative)
     assert tuple(furniture.furniture_id for furniture in got) == ("a", "z")
     expected = (
-        FurnitureBox(kind="chair", width_m=0.8, depth_m=1.6, height_m=0.1,
+        FurnitureBox(kind="sofa", width_m=0.8, depth_m=1.6, height_m=0.1,
                      bottom_center_m=(2.0, 3.0, 0.0), yaw_deg=0.0, margin_m=margin),
         FurnitureBox(kind="desk", width_m=0.8, depth_m=1.6, height_m=0.1,
                      bottom_center_m=(2.0, 3.0, 0.5), yaw_deg=90.0, margin_m=margin),
     )
     assert tuple(furniture.box for furniture in got) == expected
     assert core.furniture_scene(tuple(reversed(records)), room, contact_rel=relative) == (got, margin)
+
+
+def test_chair_does_not_form_a_reflection_box() -> None:
+    room = (5.3, 3.7, 2.9)
+    relative = contract_value("furniture_geometry_contact")
+    chair = item("legacy-chair", kind=FurnitureKind.CHAIR, material="fabric", z=0.0)
+    boxes, _ = core.furniture_scene((chair, item()), room, contact_rel=relative)
+    assert tuple(box.furniture_id for box in boxes) == ("table",)
+    assert core.furniture_lane_inputs((chair,), room, (125.0,), PRESSURE_REFERENCE_RHO_C, contact_rel=None) is None
 
 
 @pytest.mark.parametrize(("record", "message"), [
