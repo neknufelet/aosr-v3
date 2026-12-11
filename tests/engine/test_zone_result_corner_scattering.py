@@ -40,6 +40,11 @@ RECORDED_SCATTERING: dict[str, dict[str, object]] = {
     "y0": {"value": 0.37, "source": "考卷自填，不是真材料的數字"},
     "yL": {"value": 0.44, "source": "考卷自填，不是真材料的數字"},
 }
+# 換上去那一筆（新背牆）自己帶的散射：跟原牆記的那一份、跟牆面填的數都不一樣，兩個角拿錯一份就看得出來。
+NEW_BACKING_SCATTERING: dict[str, dict[str, object]] = {
+    "y0": {"value": 0.71, "source": "考卷自填，不是真材料的數字"},
+    "yL": {"value": 0.58, "source": "考卷自填，不是真材料的數字"},
+}
 LAYERS: list[dict[str, object]] = [
     {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]
 SIDES: tuple[str, ...] = ("y0", "yL")
@@ -79,9 +84,12 @@ def _pasted(side: str) -> Doc:
             "scattering": PASTED_SCATTERING[side]}
 
 
-def _backed(side: str) -> Doc:
-    """背牆換過那一區：現在放的是換上去的那一筆，原牆記在設計設定裡。"""
-    return {"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}}
+def _backed(side: str, new_scattering: dict[str, dict[str, object]] | None = None) -> Doc:
+    """背牆換過那一區：現在放的是換上去的那一筆，原牆記在設計設定裡；``new_scattering`` 是換上去那一筆自己帶的散射。"""
+    zone: Doc = {"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}}
+    if new_scattering is not None:
+        zone["scattering"] = new_scattering[side]
+    return zone
 
 
 def _settings(sides: dict[str, Doc]) -> DesignSettings:
@@ -129,11 +137,17 @@ def test_whole_wall_paste_without_a_wall_value_falls_back_to_the_default(corner:
     assert item.scattering is not None and item.scattering.value == MATERIAL_SCATTERING_DEFAULT_S, item
 
 
+@pytest.mark.parametrize("new_scattering", [None, NEW_BACKING_SCATTERING], ids=["新背牆不帶散射", "新背牆帶不同散射"])
 @pytest.mark.parametrize("corner", CORNERS)
-def test_backing_with_a_recorded_wall_scattering_keeps_it(corner: str) -> None:
-    """缺口 6：背牆換過、設計設定記著原牆自己的散射時，斜牆拿記的那一份，不是換上去那一筆的、也不是牆面填的數。"""
+def test_backing_with_a_recorded_wall_scattering_keeps_it(
+    corner: str, new_scattering: dict[str, dict[str, object]] | None,
+) -> None:
+    """缺口 6：背牆換過、設計設定記著原牆自己的散射時，斜牆拿記的那一份，不是換上去那一筆的、也不是牆面填的數。
+
+    換上去那一筆（新背牆）自己帶散射也一樣：兩份散射同時存在時，原牆記錄優先。
+    """
     side = SIDE[corner]
-    document = _document({name: [_backed(name)] for name in SIDES}, WALL_SCATTERING)
+    document = _document({name: [_backed(name, new_scattering)] for name in SIDES}, WALL_SCATTERING)
     settings = _settings({
         name: {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"], "max_depth_m": 0.25,
                              "backing_entry": "back_plate", "backing_wall": WALL[name],
