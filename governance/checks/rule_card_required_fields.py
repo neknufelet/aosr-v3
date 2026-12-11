@@ -23,7 +23,8 @@
 在真 repo 上 CI 那一步以上限深度執行，只驗欄位與掛載（血債編號、票號照驗）；
 「樣本真的會咬」由後設測試第 2 回逐張卡守，單份樣本逾時由後設測試的看門狗守。
 
-**第三關（血債編號要解析得到）**
+**第三關（明示血債出處，事故編號要解析得到）**
+每張卡都要登記至少一個事故編號，或明寫 ``blood_debt = []`` 表示無 v2 血債。
 卡面 ``blood_debt`` 與 ``related_lessons`` 是自報欄位：填一串編出來的編號，載入器收下、
 所有檢查照樣綠，那是事故 ``verifier-trusts-self-reported-fields`` 的形狀。這一關把那些
 編號拿回 ``<掃描根>/v2-audit/lessons.json`` 的 ``incidents[*].id`` 對，對不到就紅。
@@ -180,7 +181,13 @@ def _incident_ids(scan_root: Path) -> set[str]:
 
 
 def _blood_debt_problems(card: Card, data: dict[str, object], known: set[str]) -> list[str]:
-    """第三關：``blood_debt`` 與 ``related_lessons`` 裡每一個編號都要解析得到。"""
+    """第三關：卡面要明示血債出處，寫了的編號都要解析得到。"""
+    if "blood_debt" not in data and not card.related_lessons:
+        return [
+            f"卡 {card.id} 缺事故編號：請填 blood_debt 或 related_lessons 的事故編號，"
+            "無 v2 血債請明寫 blood_debt = []"
+        ]
+
     bad: list[str] = []
     for field in ("blood_debt", "related_lessons"):
         value = data.get(field, [])
