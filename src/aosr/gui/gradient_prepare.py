@@ -390,7 +390,7 @@ class GradientPrepare:
     def _current_input_version(self, scheme_id: str) -> str | None:
         try:
             text, _scheme, design = self.jobs.inputs(scheme_id)
-            _materials, entries = self.jobs._materials()
+            entries = self.jobs._library_entries()
             return input_version(text, design, entries)
         except (OSError, ValueError, PlanRefused, FileNotFoundError):
             return None
@@ -706,7 +706,7 @@ class GradientPrepare:
         """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
-        _materials_pre, entries_pre = self.jobs._materials()
+        entries_pre = self.jobs._library_entries()
         if checked is not None and checked != input_version(text, design, entries_pre):
             raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
                                 "已照現在的內容重新預覽，看過再按一次")
