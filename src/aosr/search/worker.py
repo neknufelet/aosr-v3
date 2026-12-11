@@ -14,6 +14,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Collection, Generator, Sequence
 from dataclasses import dataclass, field
@@ -82,6 +83,14 @@ def _raise_if_stopped(should_stop: Callable[[], bool] | None) -> None:
 
 
 _Process = TypeVar("_Process", _Active, _Slice)
+
+
+def _kill_new_process(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    process.wait()
 
 
 def _kill_group(item: _Active | _Slice) -> None:
@@ -277,15 +286,29 @@ class SubprocessCompute:
         _raise_if_stopped(self.should_stop)
         with stderr_path.open("wb") as stderr:
             _raise_if_stopped(self.should_stop)
-            return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    env=env, start_new_session=True,
-                                    pass_fds=() if self.lock_fd is None else (self.lock_fd,),
-                                    cwd=Path(__file__).resolve().parents[3])
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
+                                       env=env, start_new_session=True,
+                                       pass_fds=() if self.lock_fd is None else (self.lock_fd,),
+                                       cwd=Path(__file__).resolve().parents[3])
+        try:
+            _raise_if_stopped(self.should_stop)
+        except BaseException:
+            _kill_new_process(process)
+            raise
+        return process
 
     def _write_scheme(self, path: Path, job: CandidateJob) -> None:
         payload = job.scheme.model_dump_json() + "\n"
         _raise_if_stopped(self.should_stop)
-        path.write_text(payload, encoding="utf-8")
+        descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        temporary = Path(temp_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+            _raise_if_stopped(self.should_stop)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
         _raise_if_stopped(self.should_stop)
@@ -389,7 +412,13 @@ class SubprocessCompute:
         stderr_path = SearchStore.stderr_path_for(part)
         started = _clock() if observe is not None else None
         _raise_if_stopped(stop_check)
-        item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
+        process = self._spawn(command, stderr_path)
+        try:
+            _raise_if_stopped(stop_check)
+        except BaseException:
+            _kill_new_process(process)
+            raise
+        item = _Slice(index, process, stderr_path)
         item.started = started
         if observe is not None and self.fem is not None and self.fem.device == "gpu":
             item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
