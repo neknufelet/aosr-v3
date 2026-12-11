@@ -147,6 +147,34 @@ def test_three_wall_corner_uses_the_same_accounting_rule() -> None:
     assert sum(len(bounce.walls) for bounce in bounces) == order_of(identity)
 
 
+def test_two_wall_edge_stays_one_point_when_crossing_parameters_round_differently() -> None:
+    """#1783：同一條線在 x0、y0 的精確交點相同，兩個浮點參數卻不同。"""
+    bounces = expand_bounces(
+        Room(6.0, 6.0, 3.0),
+        _EDGE_IDENTITY,
+        Point(0.5, 0.58, 0.75),
+        Point(1.0, 1.16, 1.5),
+    )
+
+    assert [(bounce.walls, bounce.point) for bounce in bounces] == [
+        (("x0", "y0"), (0.0, 0.0, 1.0)),
+    ]
+
+
+def test_three_wall_corner_stays_one_point_when_crossing_parameters_round_differently() -> None:
+    """#1783：三面同時命中時，同一點各記 floor、x0、y0 一次。"""
+    bounces = expand_bounces(
+        Room(6.0, 6.0, 3.0),
+        (0, -1, 0, -1, 0, -1),
+        Point(0.5, 0.58, 0.58),
+        Point(1.0, 1.16, 1.16),
+    )
+
+    assert [(bounce.walls, bounce.point) for bounce in bounces] == [
+        (("floor", "x0", "y0"), (0.0, 0.0, 0.0)),
+    ]
+
+
 def test_patch_reflection_product_multiplies_both_edge_walls() -> None:
     """分格材料也要逐牆查值；交線的一點不能只乘其中一面。"""
     source = Point(0.5, 0.5, 1.0)

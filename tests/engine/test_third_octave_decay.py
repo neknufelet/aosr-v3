@@ -54,6 +54,18 @@ def test_subbands_share_exact_octave_edges_and_display_names_do_not_set_edges(
     )
 
 
+def test_all_adjacent_subbands_share_bit_identical_edges() -> None:
+    """#1783：半開區間的交界只能有一個數，跨母八度也一樣。"""
+    bands = third_octave_bands()
+    mismatches = [
+        (lower.nominal_center_hz, upper.nominal_center_hz, lower.upper_hz.hex(), upper.lower_hz.hex())
+        for lower, upper in zip(bands, bands[1:])
+        if lower.upper_hz.hex() != upper.lower_hz.hex()
+    ]
+
+    assert mismatches == []
+
+
 def _inputs() -> report_io.ReportInput:
     document = {
         "room_m": {"Lx": 4.5, "Ly": 3.5, "Lz": 2.6},
