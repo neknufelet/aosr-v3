@@ -55,19 +55,32 @@ def targets(scan_root: Path, files: list[Path]) -> list[Path]:
 
 def _scalar(raw: str) -> Scalar:
     quote = ""
-    escaped = False
-    for char in raw:
+    index = 0
+    while index < len(raw):
+        char = raw[index]
         if quote:
-            if quote == '"' and char == "\\" and not escaped:
-                escaped = True
+            if quote[0] == '"' and char == "\\":
+                index += 2
                 continue
-            if char == quote and not escaped:
+            if len(quote) == 3 and char == quote[0]:
+                end = index
+                while end < len(raw) and raw[end] == char:
+                    end += 1
+                if end - index >= 3:
+                    index = end
+                    quote = ""
+                    continue
+            if raw.startswith(quote, index):
+                index += len(quote)
                 quote = ""
-            escaped = False
+                continue
         elif char in "\"'":
-            quote = char
+            quote = char * 3 if raw.startswith(char * 3, index) else char
+            index += len(quote)
+            continue
         elif char == "#":
             raise ValueError(f"值後面不准接註解：{raw!r}")
+        index += 1
     if quote:
         raise ValueError(f"值讀不懂：{raw!r}")
     try:

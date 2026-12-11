@@ -216,6 +216,14 @@ def test_hash_inside_quoted_string_is_still_a_value(tmp_path: Path) -> None:
     assert numbers.check(tmp_path, files) == []
 
 
+@pytest.mark.parametrize("value", [
+    '"""a" # b"""', "'''a' # b'''", '"""a""""', '"""a"""""', "'''a''''", "'''a'''''"])
+def test_hash_inside_toml_multiline_string_is_value(tmp_path: Path, value: str) -> None:
+    config = CONFIG.replace('name = "測試值"', f"name = {value}")
+    files = _number_tree(tmp_path, f"`設定 {CONFIG_PATH.as_posix()} settings.name = {value}`\n", config)
+    assert numbers.check(tmp_path, files) == []
+
+
 def test_comment_after_quoted_value_is_red_even_when_comment_ends_with_same_quote(tmp_path: Path) -> None:
     marker = f'`設定 {CONFIG_PATH.as_posix()} settings.name = "測試值" # 其實是 "錯值"`'
     files = _number_tree(tmp_path, marker + "\n")
