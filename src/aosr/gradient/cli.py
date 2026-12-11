@@ -454,11 +454,7 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     （``check_original_walls``，#1100）。"""
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
     from aosr.gradient.material_checks import check_reachable_materials, checkable_entries
-    from aosr.gradient.surrogate_coverage import (
-        check_covers, check_original_walls, fixed_targets, held_walls, kept_walls, original_walls_of, reachable_families,
-        scheme_saved_walls,
-    )
-    from aosr.gradient.surrogate_files import TRAINING_FILE
+    from aosr.gradient.surrogate_coverage import check_search_coverage, reachable_families
 
     names = [design.surface_id for design in designs]
     frozen = expanded_fixed_surfaces(fixed, names) if fixed else {}
@@ -469,11 +465,8 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
                                               reachable=reachable, density_kg_m3=scheme.scene.density_kg_m3,
                                               sound_speed_m_s=scheme.scene.sound_speed_m_s, entries=entries):
             sys.stderr.write(f"注意：{note}\n")
-    check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
-                 fixed_surfaces=frozen, model=surrogate)
-    saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
-    check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved), held_walls(saved, frozen),
-                         kept_walls(saved, search, allowed), materials, model=surrogate)
+    check_search_coverage(surrogate, scheme, materials, allowed, frozen, search, reachable,
+                          capabilities=capabilities, directivity=directivity)
 
 
 @dataclass(frozen=True)

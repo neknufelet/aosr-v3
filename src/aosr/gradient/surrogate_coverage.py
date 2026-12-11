@@ -340,7 +340,7 @@ def read_coverage(training: Path, *, model: Path | None = None) -> Coverage | No
             raise ValueError("訓練說明是 v2 卻沒有 coverage 那一節")
         coverage = None if section is None else Coverage.model_validate(section)
     except (OSError, ValueError, ValidationError) as error:
-        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂（{type(error).__name__}），"
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂，"
                                     "看不出訓練過哪些材料") from error
     _require_bound(training, document.get(MODEL_KEY) if isinstance(document, dict) else None, model)
     return coverage
@@ -600,6 +600,21 @@ def scheme_saved_walls(scheme: Scheme, *, capabilities: CapabilityTable,
 
     saved = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
     return {surface_id(key): material for key, material in saved.items()}
+
+
+def check_search_coverage(surrogate: Path, scheme: Scheme, materials: SearchMaterials,
+                          allowed: Mapping[str, Sequence[str]], frozen: Mapping[str, str], search: Sequence[str],
+                          reachable: Collection[str], *, capabilities: CapabilityTable,
+                          directivity: DirectivityDefaults) -> None:
+    """開跑與接續共用材料涵蓋及牆面核對，訓練說明跟著這次實際載入的替身。"""
+    from aosr.gradient.surrogate_files import TRAINING_FILE
+
+    training = surrogate.parent / TRAINING_FILE
+    check_covers(training, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
+                 fixed_surfaces=frozen, model=surrogate)
+    saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
+    check_original_walls(training, original_walls_of(saved), held_walls(saved, frozen),
+                         kept_walls(saved, search, allowed), materials, model=surrogate)
 
 
 def scheme_original_walls(scheme: Scheme, *, capabilities: CapabilityTable,
