@@ -80,7 +80,7 @@ summary: "一張候選要過四條判準才立卡：對得回一筆 v2 事故、
 因為立卡是一張卡一個 PR，第一張卡的 PR 一合併就會把整組票關掉，後面還沒動的候選跟著消失）。
 
 **範圍**：這道門檻只管規矩卡（`governance/rules/`）。入口檔的手寫段（`handoff.md` 第一節、`DIRECTION.md`、
-`CLAUDE.md` 標記外那幾段）今天**不受**這四條管。
+`AGENTS.md` 標記外那幾段）今天**不受**這四條管。
 
 **舊卡怎麼處理**：這張紙不回頭重判已立的舊卡（當時寫 27 張；名單以 `governance/checks/rule_card_required_fields.py` 的 `LEGACY_CARD_NAMES` 為準）。唯一的例外是那兩顆新牙運作所必需的最小資料，
 跟牙同一個 PR 一起進，不然樹會紅著進不了主線（今天需要的是：樣本樹自帶一份小號 `v2-audit/lessons.json`）。
