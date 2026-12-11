@@ -43,16 +43,11 @@ function fits(box, plan) {
 }
 function bind(svg, host) {
   let picked = null, drag = null, plan = null, unit = 1;
-  // 畫面上那一件現在在哪：拖完、圖還沒重畫之前，伺服器那份 plan 還停在舊位置；使用者看到的是上一次放開留下的那一格。
-  // 下一次拖要從看到的那一格起算（#1703：連拖兩次，第一次的存檔回覆晚到，第二次的移動才不會從舊圖重算而少掉）。
-  // 圖重畫（plan-drawn）時兩張都清掉，交回伺服器那一份。
-  const shown = new Map(), localPlacement = new Map();
   const screen = (x, y) => window.planMap.toScreen(svg, [x, y]);
   const roomDelta = delta => window.planMap.screenToRoomDelta(svg, delta);
   // 圖、存的位置、面向都照伺服器同一份回覆（plan.js 畫完發 plan-drawn）：那一件畫在哪、當時存的是哪一組數，一起換算。
   const drawn = (id) => (plan?.furniture || []).find(item => item.id === id);
-  const placed = (id) => localPlacement.get(id) ?? drawn(id)?.placement;
-  const visualBox = (id) => shown.get(id) ?? (drawn(id) ? bounds(drawn(id).polygon) : null);
+  const placed = (id) => drawn(id)?.placement;
   const roomPlaced = (id) => Array.isArray(placed(id)?.bottom_center_m);
   const tilted = (id) => Boolean(placed(id)?.tilt_deg);
   // 只有房間座標的家具能轉（天雲）；跟著主位的家具朝向跟著人，不另外轉。
@@ -88,9 +83,8 @@ function bind(svg, host) {
     for (const group of svg.querySelectorAll("g[data-furniture]"))
       group.classList.toggle("picked", group.dataset.furniture === picked);
     const item = picked && drawn(picked);
-    const b = box || (picked && visualBox(picked));
-    if (!item || !b) return;
-    const pad = 3 * unit, layer = node("g", {class: "furniture-pick"});
+    if (!item) return;
+    const b = box || bounds(item.polygon), pad = 3 * unit, layer = node("g", {class: "furniture-pick"});
     const [a, c] = [screen(b.x0, b.y0), screen(b.x1, b.y1)];
     const [left, top] = [Math.min(a[0], c[0]), Math.min(a[1], c[1])];
     const [right, bottom] = [Math.max(a[0], c[0]), Math.max(a[1], c[1])];
@@ -143,8 +137,7 @@ function bind(svg, host) {
       out.width_m = alongX ? ex : ey; out.depth_m = alongX ? ey : ex;
     }
     // 位置一律寫房間座標 x、y（老闆 12-02）：天雲照它存的底面中心加位移，跟著主位那幾件照圖上那一件的中心加位移
-    // （存檔時 app.js 換回前方、左方）。位移的起點是這一次拖的 from：畫面上看到的那一格（可能上一次拖完、圖還沒重畫），
-    // 不是圖上過時的舊位置，連拖兩次才不會少掉第一次（#1703）。
+    // （存檔時 app.js 換回前方、左方）。位置照畫這張圖的那一份加位移，連按兩次、圖還沒回來也不會疊兩次。
     for (const axis of [0, 1]) {
       const [low, high, size] = axis ? [to.y0, to.y1, plan.room.Ly] : [to.x0, to.x1, plan.room.Lx];
       const before = (axis ? from.y0 + from.y1 : from.x0 + from.x1) / 2, d = (low + high) / 2 - before;
@@ -182,69 +175,37 @@ function bind(svg, host) {
     }
     return out;
   }
-  // 寫回成功：下一次拖、下一次排版都從這一格起算，不等伺服器重畫（#1703）。
-  function remember(id, changes, box) {
-    shown.set(id, {...box});
-    const place = placed(id);
-    if (!place || !roomPlaced(id)) return;  // 跟著主位的家具存的是前方、左方，下一次拖用盒子換算就夠
-    const next = {...place, bottom_center_m: [...place.bottom_center_m]};
-    if ("x" in changes) next.bottom_center_m[0] = changes.x;
-    if ("y" in changes) next.bottom_center_m[1] = changes.y;
-    if ("yaw_deg" in changes) next.yaw_deg = changes.yaw_deg;
-    localPlacement.set(id, next);
-  }
   function commit(id, from, to, resized) {
     const changes = values(id, from, to, resized);
-    if (changes && Object.keys(changes).length) {
-      remember(id, changes, to);
-      host.write(id, changes);
-    } else {
-      shown.set(id, {...to});
-    }
+    if (changes && Object.keys(changes).length) host.write(id, changes);
   }
   // 拖的當下只挪畫面（那一件的框與選取框），放開才寫回、等伺服器排好再整張重畫。
   const shape = (id) => svg.querySelector(`g[data-furniture="${CSS.escape(id)}"]`);
-  // 畫面上那一件從圖上的位置（drawn）搬到 box：圖重畫過、基準換了，也用同一個絕對盒子重畫，不會再套一次位移。
-  function placeGroup(id, box) {
-    const group = shape(id), item = drawn(id);
-    if (!group) return;
-    group.removeAttribute("transform");
-    if (!item) return;
-    const base = bounds(item.polygon);
-    const a = screen(box.x0, box.y0), b = screen(base.x0, base.y0);
-    if (Math.abs(a[0] - b[0]) > 1e-9 || Math.abs(a[1] - b[1]) > 1e-9)
-      group.setAttribute("transform", `translate(${a[0] - b[0]} ${a[1] - b[1]})`);
-  }
   function preview(state, box) {
     const group = shape(state.id);
-    if (state.mode === "move") placeGroup(state.id, box);
-    else {
-      group?.removeAttribute("transform");
+    if (state.mode === "move") {
+      const a = screen(box.x0, box.y0), b = screen(state.box.x0, state.box.y0);
+      group?.setAttribute("transform", `translate(${a[0] - b[0]} ${a[1] - b[1]})`);
+    } else {
       const ring = [[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]].map(p => screen(...p).join(","));
       group?.querySelector("polygon")?.setAttribute("points", ring.join(" "));
     }
-    shown.set(state.id, {...box});
     decorate(box);
   }
-  // 手勢被瀏覽器取消：不寫回，圖放回按下時那一格（可能是上一次拖完、還沒重畫的位置）。
+  // 手勢被瀏覽器取消：不寫回，圖放回原樣。
   function restore(state) {
     const group = shape(state.id);
-    if (state.mode === "move") placeGroup(state.id, state.box);
-    else {
-      group?.removeAttribute("transform");
-      const ring = [[state.box.x0, state.box.y0], [state.box.x1, state.box.y0],
-        [state.box.x1, state.box.y1], [state.box.x0, state.box.y1]].map(p => screen(...p).join(","));
-      group?.querySelector("polygon")?.setAttribute("points", ring.join(" "));
-    }
-    shown.set(state.id, {...state.box});
+    group?.removeAttribute("transform");
+    const item = drawn(state.id);
+    if (item && state.mode !== "move")
+      group?.querySelector("polygon")?.setAttribute("points", item.polygon.map(point => screen(...point)).join(" "));
     decorate();
   }
   // 轉 90 度：中心不動、寬深對調；轉完超出房間就整塊推回來，推回來還放不下（比房間寬、壓到切角）就不轉。
   function turn(id) {
     const item = drawn(id);
-    const b = item && visualBox(id);
-    if (!item || !b || !turnable(id)) return;
-    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    if (!item || !turnable(id)) return;
+    const b = bounds(item.polygon), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
     const hx = (b.y1 - b.y0) / 2, hy = (b.x1 - b.x0) / 2;
     let next = {x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy};
     const push = (low, high, size) => low < 0 ? -low : high > size ? size - high : 0;
@@ -252,7 +213,6 @@ function bind(svg, host) {
     if (!fits(next, plan)) return;
     const changes = values(id, b, next, false) || {};
     changes.yaw_deg = (placed(id).yaw_deg + 90) % 360;
-    remember(id, changes, next);
     host.write(id, changes);
   }
   // 兩支喇叭的中線：沿聆聽者左右那一軸（面向沿 x 時是 y）取兩支喇叭的中點；定不出面向時看兩支喇叭哪一軸隔得遠；
@@ -267,9 +227,9 @@ function bind(svg, host) {
   }
   // 對中：整塊沿房間左右方向挪到兩支喇叭的中線（沒有兩支就是房間正中），前後不動。
   function centre(id = picked) {
-    const item = id && drawn(id), b = item && visualBox(id);
-    if (!item || !b || host.busy()) return;
-    const line = centreLine();
+    const item = id && drawn(id);
+    if (!item || host.busy()) return;
+    const line = centreLine(), b = bounds(item.polygon);
     const gap = line.at - (line.axis === 0 ? (b.x0 + b.x1) / 2 : (b.y0 + b.y1) / 2);
     if (Math.abs(gap) < 1e-9) return;
     const [mx, my] = clampShift(b, line.axis === 0 ? gap : 0, line.axis === 1 ? gap : 0, plan.room);
@@ -280,13 +240,10 @@ function bind(svg, host) {
     if (event.target !== svg || event.detail.vertical || event.detail.zoomed) return;
     const front = plan?.front_wall;
     plan = event.detail.plan; unit = event.detail.unit || 1;
-    // 新的圖是伺服器排好的那一份：圖上畫哪就從哪裡起算，上一次拖完留下的本機位置收掉。
-    // 晚到的舊回覆由 app.js 的序號與改動版次擋掉，不會走到這裡把新的位置蓋回去（#1703）。
-    shown.clear(); localPlacement.clear();
     // 那一件被拿掉（或換了一份方案）選取才清掉；圖畫不出來時照樣留著，右欄那組數字還能補。
     if (picked && !host.editable(picked)) { picked = null; host.selected(null); }
     const current = drag && drawn(drag.id);
-    // 重畫後那一件的位置變了也照主線的行為不取消拖曳；拖到一半的位移改用重畫後的基準重畫，畫面不跳。
+    // 重畫後那一件的位置變了也照主線的行為不取消拖曳；這個競態本身交給 #1703。
     if (drag && (picked !== drag.id || !current || front !== plan.front_wall)) drag = null;
     // 重畫時接著顯示已拖到的位置，等放開才寫回。
     if (drag?.moved) {
@@ -313,9 +270,7 @@ function bind(svg, host) {
     const item = drawn(drag.id);
     if (!item || !svg.dataset.map) { drag = null; return; }
     const edges = drag.mode === "move" ? null : roomDelta(CORNERS[drag.mode]);
-    // 上一次拖完、圖還沒重畫的家具：從畫面上那一格起算（visualBox），不是從舊圖那一格。
-    const box = visualBox(drag.id) ?? bounds(item.polygon);
-    Object.assign(drag, {box, pointer: event.pointerId, moved: false,
+    Object.assign(drag, {box: bounds(item.polygon), pointer: event.pointerId, moved: false,
                          pixel: [event.clientX, event.clientY], delta: [0, 0], edges});
     event.preventDefault();
   });
@@ -367,8 +322,7 @@ function bind(svg, host) {
     event.preventDefault();
     const {scale} = JSON.parse(svg.dataset.map);
     const [dx, dy] = roomDelta(step.map(value => value * scale));
-    const b = visualBox(picked) ?? bounds(item.polygon);
-    const [mx, my] = clampShift(b, dx, dy, plan.room), next = shift(b, mx, my);
+    const b = bounds(item.polygon), [mx, my] = clampShift(b, dx, dy, plan.room), next = shift(b, mx, my);
     if ((mx || my) && (fits(next, plan) || !fits(b, plan))) commit(picked, b, next, false);
   });
   return {select, centre, turn, picked: () => picked};
