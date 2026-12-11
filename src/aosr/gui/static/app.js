@@ -1772,7 +1772,7 @@ async function checkPlan(sent, latest, settle, auto, quiet, said, designPayload 
   }
   // 每次確定的改動都走到這裡：順手重判超過限制的區（#1111；不等它、不鎖頁，晚到的回覆自己丟掉）。
   refreshZoneLimits();
-  const asked = scheme;
+  const asked = scheme, revisionAtSend = editRevision;
   const {response, data: plan} = await reply(fetch("/api/plan", {method: "POST",
     headers: {"Content-Type": "application/json"}, body: JSON.stringify(planWithDesign(sent ?? collect(), designPayload))}));
   if (!sent && (!latest() || asked !== scheme)) return response.ok;
@@ -1796,6 +1796,10 @@ async function checkPlan(sent, latest, settle, auto, quiet, said, designPayload 
     if (latest() && samePlanProblems($("messages").textContent)) $("messages").dataset.echo = "check";
     return false;
   }
+  // 存檔、另存送出的那一份是按下那一刻抄的：回覆回來時表單又改過（例如同一件家具又拖了一次），
+  // 這張圖是舊的，不准拿它重畫、把新的位置蓋回去（#1703）。伺服器收不收照樣回給呼叫的人，
+  // 頂條與訊息列交給那次改動自己的檢查（autoCheck）寫。
+  if (sent && editRevision !== revisionAtSend) return true;
   shownPlan = plan;
   drawShownPlan();
   // 「檢查通過」晚回來時不蓋掉它出發之後才寫的那一句（按鈕的回話、警告），按了才問的那一次也一樣：
