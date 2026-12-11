@@ -236,3 +236,19 @@ def test_alert_uses_exact_center_room_t20_and_no_multiplier() -> None:
     assert [alert.center_frequency_hz for alert in selected] == [band.frequency_hz]
     assert [alert.room_t20_s for alert in selected] == [t20]
     assert [alert.decay_duration_s for alert in selected] == [duration]
+
+
+@pytest.mark.parametrize("decay_db", (30.0, 60.0))
+def test_r6b_09_flutter_compares_same_decay_span(decay_db: float) -> None:
+    from aosr.scoring.reflections_cost import _flutter_alert
+
+    measured = fixtures._evaluate(_fine_pair())
+    assert isinstance(measured.payload, ReflectionsAndEchoPayload)
+    pair = measured.payload.wall_pairs[0]
+    band = next(item for item in pair.bands if item.nominal_center_hz == 1000)
+    def cell(value: float) -> MetricCell:
+        return MetricCell(value=value, state=MetricState.MEASURED, reason_codes=())
+    pair = pair.model_copy(update={"round_trip_delay_s": cell(0.01)})
+    band = band.model_copy(update={"round_trip_loss_db": cell(1.0),
+                                  "room_t20_s": cell(0.5), "decay_duration_s": cell(decay_db * 0.01)})
+    assert _flutter_alert(pair, band, decay_db) is not None

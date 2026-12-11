@@ -460,3 +460,11 @@ def test_nonpositive_energy_alone_turns_flag_false() -> None:
     beyond = late_energy_jax.late_energy_arrays(geometry, _single_alpha(1.5, len(_FLAG_FREQUENCIES_HZ)))
     assert np.all(np.asarray(beyond.late_reverberant_energy) <= 0.0)
     assert not np.any(np.asarray(beyond.dissipation_resolved))
+
+
+def test_r6b_21_lossless_room_dissipation_is_unresolved() -> None:
+    from aosr.geometry.shoebox import Room
+
+    geometry = late_energy_jax.late_energy_geometry(Room(2., 4., 3.), 1)
+    result = late_energy_jax.late_energy_arrays(geometry, jnp.zeros((6, 1)))
+    assert not np.any(np.asarray(result.dissipation_resolved)), np.asarray(result.late_reverberant_energy)

@@ -225,7 +225,7 @@ def _channel_measured(*, tilt_worst: float, tilt_mean: float = 0.0) -> CategoryE
                 "receiver_set_fingerprint": "receiver-set-fixture",
                 "timbre_settings_fingerprint": "timbre-settings-fixture",
                 "listening_area_settings_fingerprint": "listening-settings-fixture",
-                "channel_group_fingerprint": "channel-group-fixture",
+                "channel_group_fingerprint": _CONTEXT.channel_group_fingerprint,  # 六甲起排名核聲道組，樣本要跟情境同組
                 "channels": [
                     {"role": "left", "speaker_id": "speaker-left"},
                     {"role": "right", "speaker_id": "speaker-right"},

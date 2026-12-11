@@ -73,8 +73,9 @@ def test_pinning_writes_each_cut_corner_from_its_side_wall() -> None:
             assert item.material.model_dump() == {"kind": "constant_impedance", "impedance_pa_s_m": fixed[wall]}
         else:
             assert item.material == expected
-        assert item.scattering is not None and item.scattering.value == scattering[wall]
-        assert item.scattering.source == SIDE_WALL_SCATTERING_SOURCE
+        # #1468 六乙 6e L5：斜牆散射不再寫死，照外框那一面的設計面片繼承（老闆 2026-12-10 核准改；
+        # 第三階段樣本分數 1.6091486258359542 → 1.6094157183266877）。
+        assert item.scattering is None, (corner, scattering.get(wall), SIDE_WALL_SCATTERING_SOURCE)
     # 兩面側牆不同：兩面斜牆各跟自己那一側。
     assert corners["back_left"] != corners["back_right"]
     assert _pin(pinned) is pinned
@@ -206,3 +207,53 @@ def test_web_stage_three_snapshot_pins_the_slanted_walls(tmp_path: Path) -> None
     assert scheme.scene.plan is not None and sorted(scheme.scene.plan.corner_materials or {}) == ["back_left", "back_right"]
     assert Scheme.model_validate_json(text) == scheme
     assert Scheme.model_validate_json(path.read_text(encoding="utf-8")) == raw
+
+
+def test_r6b_l5_pinned_material_keeps_scattering_inherited() -> None:
+    raw = _raw()
+    pinned = _pin(raw)
+    assert pinned.scene.plan is not None
+    corners = pinned.scene.plan.corner_materials or {}
+    assert corners and all(item.scattering is None for item in corners.values())
+
+
+def test_r6b_l5_scattering_change_records_score_effect(tmp_path: Path) -> None:
+    import json
+    import jax
+    import jax.numpy as jnp
+    from aosr.materials.scattering import MaterialScattering
+    from aosr.scoring.six_category_jax import six_category_costs
+    from tests.engine._six_category_plan_probe import constants as plan_constants
+    from tests.engine.test_six_category_jax import _tolerances
+
+    pinned = _pin(_raw())
+    assert pinned.scene.plan is not None
+    frame = pinned.scene.plan.frame(pinned.scene.room_m)
+    original = pinned.scene.scattering_by_wall or {}
+    corners = pinned.scene.plan.corner_materials or {}
+    legacy_corners = {name: item.model_copy(update={"scattering": MaterialScattering(
+        value=original[frame.box_wall(name)], source="修前開跑時固定散射")}) for name, item in corners.items()}
+    changed = {wall: 1.0 - value for wall, value in original.items()}
+    scene = pinned.scene.model_copy(update={"scattering_by_wall": changed})
+    following = pinned.model_copy(update={"scene": scene})
+    fixed_plan = pinned.scene.plan.model_copy(update={"corner_materials": legacy_corners})
+    fixed = pinned.model_copy(update={"scene": scene.model_copy(update={"plan": fixed_plan})})
+    pressure = np.ones((2, len(pinned.receiver_set.points), len(_axis(pinned))))
+    old_values, old_total = cases.numpy_costs(cases.numpy_result(fixed, pressure))
+    new_values, new_total = cases.numpy_costs(cases.numpy_result(following, pressure))
+    assert old_total != new_total
+    evidence = {"category_names": cases.NAMES, "legacy_fixed": old_values.tolist(),
+                "following_design": new_values.tolist(), "legacy_total": old_total, "following_total": new_total,
+                "initial_wall_scattering": original, "design_wall_scattering": changed}
+    with jax.enable_x64():
+        for label, candidate, expected, expected_total in (
+                ("jax_legacy_fixed", fixed, old_values, old_total),
+                ("jax_following_design", following, new_values, new_total)):
+            constants = plan_constants(candidate)
+            inputs = list(cases.array_inputs(candidate, constants))
+            inputs[4] = jnp.asarray(pressure, dtype=jnp.complex128)
+            result = six_category_costs(constants, *inputs)
+            assert abs(float(result.product_total) - expected_total) <= np.dot(constants.category_weights, _tolerances(expected))
+            evidence[label] = {"category_costs": [float(value) for value in result[:6]],
+                               "product_total": float(result.product_total)}
+    (tmp_path / "l5-score-effect.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -902,3 +902,32 @@ def test_tilt_fit_range_rejects_registry_unit_mismatch(tmp_path: Path) -> None:
         match="timbre_balance.tilt_fit_range_hz 單位應為 Hz，登記簿寫 oct",
     ):
         _evaluate(_flat_input(), registry=registry)
+
+
+def test_6_15_two_purposes_have_distinct_measurement_fingerprints(tmp_path: Path) -> None:
+    """同一本登記簿選不同用途，實際量法不同就要不同指紋。"""
+    text = _REGISTRY.read_text(encoding="utf-8")
+    start = text.index("[[purpose]]")
+    purpose = text[start:].replace(f'name = "{_PURPOSE}"', 'name = "alternate"', 1)
+    marker = 'key = "timbre_balance.ripple_range_hz"\nvalue = '
+    assert marker + '[300.0, 8000.0]' in purpose
+    purpose = purpose.replace(marker + '[300.0, 8000.0]', marker + '[20.0, 8000.0]', 1)
+    path = tmp_path / "two-purposes.toml"
+    path.write_text(text + "\n" + purpose, encoding="utf-8")
+    data = _flat_input()
+    first = timbre.evaluate_timbre(data, purpose=_PURPOSE, quality_targets_path=path)
+    second = timbre.evaluate_timbre(data, purpose="alternate", quality_targets_path=path)
+    assert first.state is second.state is EvaluationState.MEASURED
+    assert first.settings_fingerprint != second.settings_fingerprint
+
+
+@pytest.mark.parametrize(("curve", "centers"), [([0., 7., 7., 9., 0.], [130.]),
+                                                   ([0., 1., 1., 2., 3.], []),
+                                                   ([0., -7., -7., -9., 0.], [130.]),
+                                                   ([0., 7., 7., 0., 0.], [110.])])
+def test_6_16_plateau_must_turn_before_becoming_an_extremum(
+    curve: list[float], centers: list[float],
+) -> None:
+    """平台後繼續上升或下降不成峰谷；真正平台峰保留左端。"""
+    features = timbre._features(np.array([100., 110., 120., 130., 140.]), np.array(curve), 0.)
+    assert [feature.center_frequency_hz for feature in features] == centers

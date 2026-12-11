@@ -30,6 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
+from aosr.gradient.matching_floor import crosses_matching_floor
 from aosr.config.material_gradient import (
     DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed,
 )
@@ -732,7 +733,8 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             valid = estimable(new_value, new_aux) and bool(np.all(np.isfinite(np.asarray(new_gradient))))  # 3b 11：梯度非有限也退步
             if not valid:
                 unestimable_trials += 1
-            if valid and float(new_value) <= float(value) + settings.armijo_constant * predicted:
+            # 6-25：沒超線的位置不走進聲道匹配超線（CPU 排名會淘汰），旗標見 matching_floor。
+            if valid and not crosses_matching_floor(aux, new_aux) and float(new_value) <= float(value) + settings.armijo_constant * predicted:
                 accepted = True
                 break
             trial = settings.backtracked(trial)

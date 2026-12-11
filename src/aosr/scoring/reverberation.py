@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Final, Literal
 
+from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ
 from aosr.physics.report_io import BandRow, ReportOutput
 from aosr.scoring.contract import (
     CONTRACT_SCHEMA_VERSION,
@@ -27,7 +28,7 @@ from aosr.scoring.contract import (
 from aosr.scoring.placement import point_placement
 
 
-REVERBERATION_EVALUATOR_VERSION: Final[str] = "aosr.scoring.reverberation.v4"
+REVERBERATION_EVALUATOR_VERSION: Final[str] = "aosr.scoring.reverberation.v5"
 # 這是物理層目前輸出的上游散文，不是機器契約；後續票應改成物理層提供原因代碼。
 _UPSTREAM_DECAY_RANGE_PROSE_MARKER: Final[str] = "未達下緣"
 
@@ -162,6 +163,16 @@ def _adjacent_change(
     upper: ReverberationBand,
     logarithm_base: float,
 ) -> AdjacentBandChange:
+    centers = GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ
+    if (lower.center_frequency_hz, upper.center_frequency_hz) not in tuple(zip(centers[:-1], centers[1:], strict=True)):
+        return AdjacentBandChange(
+            lower_center_frequency_hz=lower.center_frequency_hz,
+            upper_center_frequency_hz=upper.center_frequency_hz,
+            signed_log_ratio=None,
+            state=MetricState.NOT_COMPUTABLE,
+            reason_codes=(ReasonCode.BAND_ROW_MISSING,),
+            reason="兩帶之間缺少正式八度帶，無法計算相鄰帶變化",
+        )
     if lower.t20.value is not None and upper.t20.value is not None:
         signed = math.log(upper.t20.value / lower.t20.value, logarithm_base)
         return AdjacentBandChange(

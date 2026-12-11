@@ -46,9 +46,10 @@ def zone_limits(purpose: QualityPurpose) -> tuple[ZoneLimits, dict[str, EntrySta
     statuses: dict[str, EntryStatus] = {}
     for key in ZONE_KEYS:
         entry = purpose.entry(key)
-        if not isinstance(entry, SettingEntry) or entry.unit != "deg" or not isinstance(entry.value, float):
+        if (not isinstance(entry, SettingEntry) or entry.unit != "deg"
+                or isinstance(entry.value, bool) or not isinstance(entry.value, (int, float))):
             raise ValueError(f"{key} 必須是 deg 浮點設定")
-        values[key.removeprefix("direction_zones.")] = entry.value
+        values[key.removeprefix("direction_zones.")] = float(entry.value)
         statuses[key] = entry.status
     return ZoneLimits.model_validate(values), statuses
 

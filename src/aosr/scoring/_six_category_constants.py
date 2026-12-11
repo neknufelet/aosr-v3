@@ -87,6 +87,8 @@ class SixCategoryConstants(NamedTuple):
     timbre_weights: NDArray[np.float64]
     listening_weights: NDArray[np.float64]
     matching_weights: NDArray[np.float64]
+    # #1468 六乙：量測開關獨立於主分權重；新增葉子沿既有做法改變評分常數指紋。
+    matching_enabled: NDArray[np.bool_]
     sound_speed_m_s: NDArray[np.float64]
     timbre_shape_center: NDArray[np.float64]
     timbre_shape_tolerance: NDArray[np.float64]
@@ -207,4 +209,5 @@ class SixCategoryConstants(NamedTuple):
                            self.listening_shape_worse_reference, self.listening_shape_linear),
             ShapeConstants(self.matching_shape_center, self.matching_shape_tolerance,
                            self.matching_shape_worse_reference, self.matching_shape_linear),
-            self.timbre_weights, self.listening_weights, self.matching_weights, self.sound_speed_m_s)
+            self.timbre_weights, self.listening_weights, self.matching_weights, self.sound_speed_m_s,
+            self.matching_enabled)

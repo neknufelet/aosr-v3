@@ -196,17 +196,21 @@ def test_mutant_beyond_tolerance_is_red() -> None:
 
 
 def test_third_octave_bands_use_literal_edges_and_mean_pressure_squared() -> None:
-    """抓最近頻帶、插值、平均振幅或對能量用 20log10 都會紅。"""
+    """抓最近頻帶、插值、平均振幅或對能量用 20log10 都會紅。
+
+    #1468 六乙 6d M2 起帶界是 20 Hz 錨點的精確三分之一八度、半開區間（16 Hz 帶 [14.142, 17.818)）：
+    14.14 落 12.5 Hz 帶、17.82 只落 20 Hz 帶，不再被兩帶重複算（老闆 2026-12-10 核准改預期）。
+    """
     frequencies = (14.14, 15.87, 17.82, 20.0)
     pressures = np.asarray((99.0, 1.0, 3.0, 1.0), dtype=np.complex128)
     bands = fem_rigid.third_octave_band_energies(frequencies, pressures)
     by_center = {band.center_hz: band for band in bands}
 
-    assert by_center[12.5].frequencies_hz == ()
-    assert by_center[12.5].energy_db is None
-    assert by_center[16.0].frequencies_hz == (15.87, 17.82)
+    assert by_center[12.5].frequencies_hz == (14.14,)
+    assert by_center[12.5].energy_db == pytest.approx(10.0 * np.log10(99.0 ** 2))
+    assert by_center[16.0].frequencies_hz == (15.87,)
     assert by_center[20.0].frequencies_hz == (17.82, 20.0)
-    assert by_center[16.0].energy_db == pytest.approx(10.0 * np.log10(5.0))
+    assert by_center[16.0].energy_db == pytest.approx(0.0)
     assert by_center[20.0].energy_db == pytest.approx(10.0 * np.log10(5.0))
 
 
@@ -246,3 +250,35 @@ def test_result_table_prints_only_complete_bands_and_names_unassigned_points() -
 
     assert printed_centers == complete_centers
     assert printed_unassigned == pytest.approx(expected_unassigned)
+
+
+def test_r6b_m2_each_frequency_belongs_to_at_most_one_band() -> None:
+    from collections import Counter
+
+    bands = fem_rigid.third_octave_band_energies(FEM_LANE_FREQUENCIES_HZ, [1.] * len(FEM_LANE_FREQUENCIES_HZ))
+    counts = Counter(frequency for band in bands for frequency in band.frequencies_hz)
+    assert max(counts.values()) == 1, {frequency: count for frequency, count in counts.items() if count > 1}
+
+
+def test_r6b_m3_mesh_header_describes_actual_mesh(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.geometry.shoebox import Room
+    from aosr.geometry.shoebox_mesh import ShoeboxMesh
+
+    captured: list[float] = []
+    class MeshCaptured(Exception):
+        pass
+    def capture(room: Room, *, max_frequency_hz: float, elements_per_wavelength: int,
+                sound_speed_m_s: float, random_seed: int) -> ShoeboxMesh:
+        captured.append(max_frequency_hz)
+        raise MeshCaptured
+    monkeypatch.setattr(fem_rigid, "generate_shoebox_mesh", capture)
+    case = fem_rigid.load_rigid_reference_case(ANSWER_PATH)
+    with pytest.raises(MeshCaptured):
+        fem_rigid._solve_rigid_frequencies(case, case.frequencies_hz[:1])
+    header = json.loads(ANSWER_PATH.read_text(encoding="utf-8"))["parameters"]["mesh"]["f_max_cap_hz"]
+    assert captured == [header]
+
+
+def test_r6b_l4_empty_contract_report_cannot_pass() -> None:
+    report = fem_rigid.RigidContractReport(points=(), tolerance_rel=TOLERANCE_REL)
+    assert not report.within_contract

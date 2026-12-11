@@ -143,6 +143,7 @@ def late_decay_arrays(geometry: LateDecayGeometry, alpha: jax.Array) -> LateDeca
     collision = jnp.asarray(geometry.collision_frequency_hz, dtype=values.dtype)
     invalid = jnp.any(~jnp.isfinite(values) | (values < 0.0) | (values >= 1.0)
                       | ((values > 0.0) & ((1.0 - values) == 1.0)), axis=0)
+    invalid = invalid | ~jnp.any(values > 0.0, axis=0)
     safe_alpha = jnp.where(invalid[None, :], 0.5, values)
     reflection = 1.0 - safe_alpha
     roots = _exact_roots(form, areas, reflection)
