@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -21,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
-from typing import TypeVar
+from typing import BinaryIO, IO, Literal, TypeVar, overload
 from uuid import uuid4
 
 from aosr.config.compute_devices import checked_reflections, stage_gpu_processes
@@ -35,6 +36,7 @@ from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
 
 _clock = time.monotonic
 _WORKER_THREADS = 1
+_PATH_REPLACE = Path.replace
 
 
 @dataclass
@@ -221,6 +223,161 @@ class _SliceRun:
             self.settle(finished)
 
 
+def _snapshot_existing(path: Path) -> tuple[Path | None, bytes | None]:
+    """換名前保留既有正式方案檔的同目錄硬連結（失敗時改留原位元組），讓換名後查到停止時能原狀還原。"""
+    backup = path.parent / f".{path.name}.{uuid4().hex}.bak"
+    try:
+        os.link(path, backup)
+        return backup, None
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        try:
+            return None, path.read_bytes()
+        except FileNotFoundError:
+            return None, None
+
+
+def _restore_scheme(path: Path, backup: Path | None, previous_bytes: bytes | None) -> None:
+    """換名後若才看到停止記號，還原既有正式檔（原 inode）或刪掉剛換上的新檔。"""
+    if backup is not None:
+        _PATH_REPLACE(backup, path)
+        return
+    if previous_bytes is not None:
+        descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".restore", dir=path.parent)
+        restore_temp = Path(temp_name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(previous_bytes)
+            _PATH_REPLACE(restore_temp, path)
+        finally:
+            restore_temp.unlink(missing_ok=True)
+        return
+    path.unlink(missing_ok=True)
+
+
+class _StagedSchemePath(Path):
+    """讓 Path.write_text 掛鉤看到目標方案路徑，實際開啟並寫入同目錄暫存檔而不截斷原檔。"""
+
+    temporary: Path | None = None
+
+    @overload
+    def open(
+        self,
+        mode: Literal[
+            "r+", "+r", "rt+", "r+t", "+rt", "tr+", "t+r", "+tr",
+            "w+", "+w", "wt+", "w+t", "+wt", "tw+", "t+w", "+tw",
+            "a+", "+a", "at+", "a+t", "+at", "ta+", "t+a", "+ta",
+            "x+", "+x", "xt+", "x+t", "+xt", "tx+", "t+x", "+tx",
+            "w", "wt", "tw", "a", "at", "ta", "x", "xt", "tx",
+            "r", "rt", "tr", "U", "rU", "Ur", "rtU", "rUt", "Urt", "trU", "tUr", "Utr",
+        ] = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> io.TextIOWrapper: ...
+
+    @overload
+    def open(
+        self,
+        mode: Literal[
+            "rb+", "r+b", "+rb", "br+", "b+r", "+br",
+            "wb+", "w+b", "+wb", "bw+", "b+w", "+bw",
+            "ab+", "a+b", "+ab", "ba+", "b+a", "+ba",
+            "xb+", "x+b", "+xb", "bx+", "b+x", "+bx",
+            "rb", "br", "rbU", "rUb", "Urb", "brU", "bUr", "Ubr",
+            "wb", "bw", "ab", "ba", "xb", "bx",
+        ],
+        buffering: Literal[0],
+        encoding: None = None,
+        errors: None = None,
+        newline: None = None,
+    ) -> io.FileIO: ...
+
+    @overload
+    def open(
+        self,
+        mode: Literal[
+            "rb+", "r+b", "+rb", "br+", "b+r", "+br",
+            "wb+", "w+b", "+wb", "bw+", "b+w", "+bw",
+            "ab+", "a+b", "+ab", "ba+", "b+a", "+ba",
+            "xb+", "x+b", "+xb", "bx+", "b+x", "+bx",
+        ],
+        buffering: Literal[-1, 1] = -1,
+        encoding: None = None,
+        errors: None = None,
+        newline: None = None,
+    ) -> io.BufferedRandom: ...
+
+    @overload
+    def open(
+        self,
+        mode: Literal["wb", "bw", "ab", "ba", "xb", "bx"],
+        buffering: Literal[-1, 1] = -1,
+        encoding: None = None,
+        errors: None = None,
+        newline: None = None,
+    ) -> io.BufferedWriter: ...
+
+    @overload
+    def open(
+        self,
+        mode: Literal["rb", "br", "rbU", "rUb", "Urb", "brU", "bUr", "Ubr"],
+        buffering: Literal[-1, 1] = -1,
+        encoding: None = None,
+        errors: None = None,
+        newline: None = None,
+    ) -> io.BufferedReader: ...
+
+    @overload
+    def open(
+        self,
+        mode: Literal[
+            "rb+", "r+b", "+rb", "br+", "b+r", "+br",
+            "wb+", "w+b", "+wb", "bw+", "b+w", "+bw",
+            "ab+", "a+b", "+ab", "ba+", "b+a", "+ba",
+            "xb+", "x+b", "+xb", "bx+", "b+x", "+bx",
+            "rb", "br", "rbU", "rUb", "Urb", "brU", "bUr", "Ubr",
+            "wb", "bw", "ab", "ba", "xb", "bx",
+        ],
+        buffering: int = -1,
+        encoding: None = None,
+        errors: None = None,
+        newline: None = None,
+    ) -> BinaryIO: ...
+
+    @overload
+    def open(
+        self,
+        mode: str,
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[str] | IO[bytes]: ...
+
+    def open(
+        self,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[str] | IO[bytes]:
+        descriptor, temp_name = tempfile.mkstemp(prefix=f".{self.name}.", suffix=".tmp", dir=self.parent)
+        self.temporary = Path(temp_name)
+        try:
+            stream = os.fdopen(descriptor, mode, buffering=buffering, encoding=encoding, errors=errors, newline=newline)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        if not isinstance(stream, io.TextIOWrapper):
+            stream.close()
+            raise ValueError(f"暫存方案檔只支援文字模式：{mode}")
+        return stream
+
+
 class SubprocessCompute:
     """兩波計算介面；取樣、帳本與排名都由呼叫端負責。
 
@@ -300,15 +457,25 @@ class SubprocessCompute:
     def _write_scheme(self, path: Path, job: CandidateJob) -> None:
         payload = job.scheme.model_dump_json() + "\n"
         _raise_if_stopped(self.should_stop)
-        descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        temporary = Path(temp_name)
+        staged = _StagedSchemePath(path)
+        backup: Path | None = None
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(payload)
+            staged.write_text(payload, encoding="utf-8")
+            _raise_if_stopped(self.should_stop)
+            temporary = staged.temporary
+            if temporary is None:
+                raise RuntimeError(f"寫入方案暫存檔未建立：{path}")
+            backup, previous_bytes = _snapshot_existing(path)
             _raise_if_stopped(self.should_stop)
             temporary.replace(path)
+            if self.should_stop is not None and self.should_stop():
+                _restore_scheme(path, backup, previous_bytes)
+                raise UserStopped()
         finally:
-            temporary.unlink(missing_ok=True)
+            if staged.temporary is not None:
+                staged.temporary.unlink(missing_ok=True)
+            if backup is not None:
+                backup.unlink(missing_ok=True)
 
     def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
         _raise_if_stopped(self.should_stop)

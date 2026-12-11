@@ -101,9 +101,6 @@ def _make_scheme_open_hook(
                 observed_target_bytes.append(target.read_bytes())
             return handle
         handle = _open_file(path, mode, buffering, encoding, errors, newline)
-        if planning and cut == "handover" and path == first_scheme and mode in ("w", "x") and not stops:
-            _trigger_cli_stop(store)
-            stops.append(cut)
         return handle
 
     return open_and_stop
@@ -144,11 +141,11 @@ def _make_fdopen_hook(
 
 @pytest.mark.parametrize("search_cap_s", [None, 600.0])
 @pytest.mark.parametrize("wave", ["planning", "candidate"])
-@pytest.mark.parametrize("cut", ["serialization", "file_open", "handover"])
+@pytest.mark.parametrize("cut", ["serialization", "file_open", "before_replace", "handover"])
 def test_stop_final_state_preserves_scheme_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None, wave: str, cut: str,
 ) -> None:
-    """方案序列化、開暫存/方案檔前或波次交接送出停止：正式方案檔位元組與 inode 不變、不多出新方案檔、不留暫存檔。"""
+    """方案序列化、開暫存/方案檔前、換名前或波次交接送出停止：正式方案檔位元組與 inode 不變、不多出新方案檔、不留暫存檔。"""
     store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
     planning = wave == "planning"
     planned_job = jobs[0]
@@ -197,6 +194,7 @@ def _install_scheme_hooks(
 ) -> None:
     original_dump = Scheme.model_dump_json
     original_replace = Path.replace
+    original_write_scheme = worker.processes._write_scheme
     original_start = worker.processes._start
 
     def dump_and_stop(scheme: Scheme, *, indent: int | None = None) -> str:
@@ -209,11 +207,18 @@ def _install_scheme_hooks(
         return serialized
 
     def replace_and_stop(src: Path, dst: Path) -> Path:
-        replaced = original_replace(src, dst)
-        if planning and cut == "handover" and dst == first_scheme and not stops:
+        if cut == "before_replace" and dst == target and not stops and (planning or target.is_file()):
+            if not planning:
+                before_snapshot.append((target.read_bytes(), target.stat().st_ino))
             _trigger_cli_stop(store)
             stops.append(cut)
-        return replaced
+        return original_replace(src, dst)
+
+    def write_scheme_and_stop(path: Path, job: CandidateJob) -> None:
+        original_write_scheme(path, job)
+        if planning and cut == "handover" and path == first_scheme and not stops:
+            _trigger_cli_stop(store)
+            stops.append(cut)
 
     def start_and_stop(job: CandidateJob, parts: Sequence[Path] = ()) -> worker_module._Active:
         if not planning and cut == "handover":
@@ -240,6 +245,7 @@ def _install_scheme_hooks(
         ),
     )
     monkeypatch.setattr(Path, "replace", replace_and_stop)
+    monkeypatch.setattr(worker.processes, "_write_scheme", write_scheme_and_stop)
     monkeypatch.setattr(worker.processes, "_start", start_and_stop)
 
 
@@ -273,6 +279,42 @@ def _assert_scheme_final_state(
         assert observed_target_bytes == [before_bytes], "寫檔過程中不得把正式方案檔截成零"
     assert _scheme_files(tmp_path) == {target}
     _assert_all_children_dead(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+def test_stop_before_replace_restores_different_existing_scheme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None,
+) -> None:
+    """既有正式方案檔內容不同時，換名前送停止後仍保留原內容與原 inode、不留暫存檔。"""
+    store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    target = store.scheme_path_for(jobs[0].result_path)
+    previous = (jobs[1].scheme.model_dump_json() + "\n").encode("utf-8")
+    assert previous != (jobs[0].scheme.model_dump_json() + "\n").encode("utf-8")
+    target.write_bytes(previous)
+    before_ino = target.stat().st_ino
+
+    original_replace = Path.replace
+    stops: list[str] = []
+
+    def replace_and_stop(src: Path, dst: Path) -> Path:
+        if dst == target and not stops:
+            _trigger_cli_stop(store)
+            stops.append("before_replace")
+        return original_replace(src, dst)
+
+    monkeypatch.setattr(Path, "replace", replace_and_stop)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker((jobs[0],), 1))
+        assert stops == ["before_replace"]
+        assert spawns == []
+        assert not _temp_scheme_files(tmp_path)
+        assert _scheme_files(tmp_path) == {target}
+        assert target.read_bytes() == previous
+        assert target.stat().st_ino == before_ino
+        assert not list(cap_root.glob("*.pid"))
+    finally:
+        _cleanup_pids(cap_root)
 
 
 def _make_spawn_open_hook(
