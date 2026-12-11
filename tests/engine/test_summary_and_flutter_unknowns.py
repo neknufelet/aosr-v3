@@ -1,6 +1,7 @@
 """#1843 迴歸考卷：淘汰＋缺測的結果總結，以及部分頻帶不可測時的顫動回音（04 頁與 02 頁）。"""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -14,7 +15,7 @@ from aosr.gui.result_view import build_result_view
 from aosr.physics.report_io import BandRow
 from aosr.physics.third_octave_decay import ThirdOctaveDecayRow
 from aosr.reporting.compare import compare_results
-from aosr.reporting.evaluation import reevaluate
+from aosr.reporting.evaluation import load_result, reevaluate
 from aosr.reporting.result import PairResult, SchemeResult
 from aosr.scoring.category_registry import EliminationReason, NotEvaluatedReason
 from tests.engine._directivity import DIRECTIVITY
@@ -145,3 +146,42 @@ def test_issue_1843_partial_unassessed_flutter_page02_backend_and_frontend(resul
                          "window_ms": 20.0, "threshold_db": -10.0}
     alert_text = str(cast(Record, _fix_render("reflectionChart", alert_and_partial)["pr-refl-sum"])["textContent"])
     assert "前牆–後牆" in alert_text and "1 帶量不到" in alert_text
+
+
+def test_issue_1843_partial_flutter_preserved_when_not_evaluated_after_roundtrip(
+    result: SchemeResult, tmp_path: Path
+) -> None:
+    """#1843 補審：125 Hz 必要殘響缺測＋只有 1000 Hz T20 不可用，經存檔讀回後 04 頁仍保留未評估並標出顫動部分未判。"""
+    targets = config_path("quality_targets.toml")
+    registry = load_quality_targets(targets)
+    changed = _reevaluate_clean(result, unavailable_reverb_bands=(125.0,), unavailable_flutter_bands=(1000,))
+    saved = tmp_path / "result.json"
+    saved.write_text(changed.model_dump_json(), encoding="utf-8")
+    loaded = load_result(
+        saved,
+        capabilities=load_capabilities(config_path("capabilities.toml")),
+        directivity=DIRECTIVITY,
+        quality_targets_path=targets,
+        physics_identity=changed.physics_identity,
+    ).result
+
+    ranking = compare_results((loaded,), quality_targets=registry, run_date=loaded.run_date)
+    assert len(ranking.not_evaluated) == 1 and not ranking.eliminated
+    assert any(item.reason is NotEvaluatedReason.REVERBERATION_CRITICAL_BAND_UNAVAILABLE
+               for item in ranking.not_evaluated[0].missing)
+
+    detail = _reflections({"candidate": loaded.candidate, "scheme": loaded.scheme},
+                          registry.purpose(loaded.scheme.purpose))
+    assert detail["flutter"] == [] and detail["flutter_partial"] is True and detail["flutter_unassessed_bands"] == 1
+    rendered = str(cast(Record, _fix_render("reflectionChart", detail)["pr-refl-sum"])["textContent"])
+    assert "部分未判（還有 1 帶量不到）" in rendered
+
+    view = build_result_view(loaded, quality_targets_path=targets)
+    assert view.ranking_status == "not_evaluated"
+    summary = build_summary(loaded, view, registry)
+    assert "還沒評估" in summary.issues_text
+    assert "部分未判" in summary.issues_text and "1 個頻帶量不到" in summary.issues_text
+    flutter = summary.figures[-1]
+    assert flutter.key == "flutter"
+    assert flutter.value_text == "部分未判" and flutter.verdict == "none"
+    assert "1" in flutter.detail_text and "量不到" in flutter.detail_text

@@ -159,12 +159,12 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
              (group.walls for group in view.flutter_groups)]
     # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
-    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）；部分選定頻帶不可測時改標「部分未判」（#1843）。
+    # 的方案才算過（有類別還沒評的方案沒有警報那一格），全測卻未算警報仍標「量不到」（複審 M1）；
+    # 但部分選定頻帶不可測時不論排名狀態都依已有反射資料標「部分未判」（#1843）。
     payload = _payload(result, QualityCategory.REFLECTIONS_AND_ECHO)
-    active = isinstance(payload, ReflectionsAndEchoPayload) and view.ranking_status in ("rankable", "eliminated")
     selected = set(payload.flutter_alert_band_centers_hz) if isinstance(payload, ReflectionsAndEchoPayload) else set()
     bands = ([band for pair in payload.wall_pairs for band in pair.bands if band.nominal_center_hz in selected]
-             if active and isinstance(payload, ReflectionsAndEchoPayload) else [])
+             if isinstance(payload, ReflectionsAndEchoPayload) else [])
     has_assessed = any(_flutter_reason(band) is None for band in bands)
     unassessed = sorted({band.frequency_hz for band in bands if _flutter_reason(band) is not None})
     all_present = (bool(selected) and isinstance(payload, ReflectionsAndEchoPayload) and bool(payload.wall_pairs)
@@ -174,10 +174,10 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
         note = f"{'、'.join(pairs)}（另有 {len(unassessed)} 個頻帶量不到）" if unassessed else "、".join(pairs)
         return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
                              value_text=f"{len(pairs)} 對牆", target_text="", detail_text=note, verdict="above")
-    if all_assessed:
+    if all_assessed and view.ranking_status in ("rankable", "eliminated"):
         return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
                              value_text="沒有", target_text="", detail_text="", verdict="within")
-    if has_assessed:
+    if has_assessed and not all_assessed:
         note = f"還有 {len(unassessed)} 個頻帶量不到" if unassessed else "還有頻帶沒判"
         return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
                              value_text="部分未判", target_text="", detail_text=note, verdict="none")
