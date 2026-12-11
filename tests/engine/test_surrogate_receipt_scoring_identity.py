@@ -77,6 +77,25 @@ def _mutate_scoring_formula(six_category_file: Path) -> None:
     six_category_file.write_text(text.replace(target, replacement, 1), encoding="utf-8")
 
 
+def _mutate_builtin_swap_flag(surrogate_training_file: Path) -> None:
+    """只改 TrainingSets.scoring_designs 內建家族的換材標記（從 True 改成 False），其餘檔案與門檻都不動。"""
+    text = surrogate_training_file.read_text(encoding="utf-8")
+    target = (
+        '            elif face.kind == "mounted":\n'
+        '                preset_id = None\n'
+        '                scattering = design.scattering\n'
+        '                replaced = True\n'
+    )
+    replacement = (
+        '            elif face.kind == "mounted":\n'
+        '                preset_id = None\n'
+        '                scattering = design.scattering\n'
+        '                replaced = False\n'
+    )
+    assert text.count(target) == 1
+    surrogate_training_file.write_text(text.replace(target, replacement, 1), encoding="utf-8")
+
+
 _BUILD_SURROGATE_TEMPLATE = """
 import dataclasses
 import json
@@ -323,4 +342,215 @@ with pytest.raises(ReducedModelNotValidated):
     )
 """
     done = _run_probe(code, workdir=work)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+_BUILD_SCATTERING_SURROGATE_TEMPLATE = """
+import dataclasses
+import json
+from pathlib import Path
+import jax
+import jax.numpy as jnp
+import numpy as np
+from aosr.config.capabilities import load_capabilities
+from aosr.config.construction_environment import construction_environment
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.frequency_axis import low_frequency_axis_frequencies
+from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
+from aosr.config.paths import config_path
+from aosr.config.surrogate_training import load_surrogate_training_settings
+from aosr.gradient import endpoint_six, run
+from aosr.gradient.holdout_score import holdout_score_records
+from aosr.gradient.six_category_chain import design_scattering
+from aosr.gradient.surrogate_training import SAVED, FaceSpec, MaterialSet, TrainingSets
+from aosr.physics.fem_reduced_check import ValidationReport, points_hex
+from aosr.physics.fem_reduced_receipt import save_validation_receipt
+from aosr.physics.fem_reduced_store import computation_digest, matrices_digest, save_reduced
+from aosr.runtime import configure_calculation_jax
+from aosr.scoring.six_category_jax import six_category_costs
+from tests.engine.test_endpoint_input_guards import _model
+from tests.engine.test_holdout_score_scattering import _build_scattered_scheme
+
+scheme = _build_scattered_scheme()
+purpose = scheme.purpose
+model = dataclasses.replace(_model(scheme), training_group_digests=("a" * 64,))
+caps = load_capabilities(config_path("capabilities.toml"))
+directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+context = endpoint_six.scoring_context(
+    scheme, model, purpose, capabilities=caps, directivity=directivity,
+    capabilities_path=config_path("capabilities.toml"), engine_commit="test",
+)
+saved = run.scene_wall_materials(scheme, capabilities=caps, directivity=directivity)
+settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
+air, ranges = construction_environment(
+    density_kg_m3=scheme.scene.density_kg_m3,
+    sound_speed_m_s=scheme.scene.sound_speed_m_s,
+)
+assert scheme.scene.low_frequency_axis is not None
+axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0]
+sets = TrainingSets(saved, settings, sampling, air=air, ranges=ranges, frequencies_hz=axis)
+patch_index = [str(item) for item in context.constants.patch_ids].index("x0@left")
+holdout_item = MaterialSet(
+    "builtin-swap",
+    MOUNT_ON_WALL,
+    tuple(FaceSpec("mounted", "glass_wool_48k", 0.05, 0.05) if idx == patch_index else SAVED for idx in range(len(sets.keys))),
+)
+designs = sets.scoring_designs(holdout_item)
+c_new = design_scattering(designs, context.constants, scattering_by_wall=scheme.scene.scattering_by_wall)
+
+rng = np.random.default_rng(184107)
+shape = (1, len(model.frequencies_hz), len(model.source_names), len(model.receiver_names))
+full = rng.uniform(0.05, 0.2, shape) * np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, shape))
+noise = rng.normal(0.0, 0.25, shape)
+
+configure_calculation_jax()
+impedances, flags = endpoint_six.baseline_impedances(designs, c_new, model=model)
+z_cpu = tuple(jnp.asarray(arr, dtype=jnp.complex128) for arr in impedances)
+s_new = jnp.asarray(c_new.scattering_by_patch, dtype=jnp.float64)
+p_weights = jnp.asarray([float(c_new.category_weights[idx]) for idx in (0, 1, 4, 5)], dtype=jnp.float64)
+
+@jax.jit
+def _pair_terms(pressures_2: jax.Array, s_arr: jax.Array) -> jax.Array:
+    c_used = c_new._replace(scattering_by_patch=s_arr)
+    def one(p: jax.Array) -> jax.Array:
+        costs = six_category_costs(c_used, z_cpu[0], z_cpu[1], z_cpu[2], z_cpu[3], p, flags)
+        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
+    return jax.vmap(one)(pressures_2)
+
+def error_for(scale: float) -> float:
+    reduced_cand = full * (1.0 + scale * noise)
+    both = jnp.asarray(np.stack((full[0], reduced_cand[0])).transpose(0, 2, 3, 1), dtype=jnp.complex128)
+    vals = np.asarray(_pair_terms(both, s_new), dtype=np.float64)
+    return abs(float(np.sum(np.asarray(p_weights) * (vals[0] - vals[1]))))
+
+rulers = run.holdout_rulers(purpose)
+assert rulers.score is not None
+ruler = rulers.score.value
+low_s, high_s = 0.0, 0.5
+while error_for(high_s) <= ruler:
+    high_s *= 2.0
+for _ in range(40):
+    mid = 0.5 * (low_s + high_s)
+    if error_for(mid) < 0.9996 * ruler:
+        low_s = mid
+    else:
+        high_s = mid
+reduced = full * (1.0 + low_s * noise)
+records = holdout_score_records(context, model, [designs], full, reduced)
+assert records[0].status == "算得出" and records[0].error < ruler, records
+
+report = ValidationReport(
+    frequency_db_by_seat={name: 0.0 for name in model.receiver_names},
+    band_db_by_seat={name: 0.0 for name in model.receiver_names},
+    partial_band_db_by_seat={},
+    bands=(),
+    holdout_group_digests=("b" * 64,),
+    full_solves=len(model.frequencies_hz),
+    full_pressure=full,
+    reduced_pressure=reduced,
+    model_digest="",
+    computation_digest="",
+    source_points=points_hex(scheme.speakers),
+    receiver_points=points_hex(
+        {p.receiver_id: dataclasses.replace(list(scheme.speakers.values())[0], x=p.position_m[0], y=p.position_m[1], z=p.position_m[2])
+         for p in scheme.receiver_set.points}
+    ),
+)
+report = dataclasses.replace(report, model_digest=matrices_digest(model.matrices), computation_digest=computation_digest(model))
+
+rom_path = Path("rom.npz")
+save_reduced(model, rom_path)
+save_validation_receipt(rom_path, report, rulers=rulers, seconds=1.0, score_records=records)
+points = run.scheme_points_hex(scheme)
+loaded = run.gated_surrogate(rom_path, mesh_hash=model.mesh_hash, physics_identity=model.physics_identity,
+                             points=points, purpose=purpose)
+assert loaded.input_hash == model.input_hash
+np.savez("pressures.npz", full=full, reduced=reduced)
+Path("meta.json").write_text(json.dumps({
+    "mesh_hash": model.mesh_hash,
+    "physics_identity": model.physics_identity,
+    "initial_error": records[0].error,
+    "ruler": ruler,
+}), encoding="utf-8")
+"""
+
+
+_CHECK_SCATTERING_TEMPLATE = """
+import json
+from pathlib import Path
+import numpy as np
+import pytest
+import aosr
+from aosr.config.capabilities import load_capabilities
+from aosr.config.construction_environment import construction_environment
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.frequency_axis import low_frequency_axis_frequencies
+from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
+from aosr.config.paths import config_path
+from aosr.config.surrogate_training import load_surrogate_training_settings
+from aosr.gradient import endpoint_six, run
+from aosr.gradient.holdout_score import holdout_score_records
+from aosr.gradient.surrogate_training import SAVED, FaceSpec, MaterialSet, TrainingSets
+from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated, receipt_path
+from aosr.physics.fem_reduced_store import load_reduced
+from tests.engine.test_holdout_score_scattering import _build_scattered_scheme
+
+assert str(Path(aosr.__file__).resolve()).startswith(__PYTHON_SRC__), aosr.__file__
+meta = json.loads(Path("meta.json").read_text(encoding="utf-8"))
+before_receipt = receipt_path(Path("rom.npz")).read_bytes()
+
+scheme = _build_scattered_scheme()
+model = load_reduced(Path("rom.npz"))
+caps = load_capabilities(config_path("capabilities.toml"))
+directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+context = endpoint_six.scoring_context(
+    scheme, model, scheme.purpose, capabilities=caps, directivity=directivity,
+    capabilities_path=config_path("capabilities.toml"), engine_commit="test",
+)
+saved = run.scene_wall_materials(scheme, capabilities=caps, directivity=directivity)
+settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
+air, ranges = construction_environment(
+    density_kg_m3=scheme.scene.density_kg_m3,
+    sound_speed_m_s=scheme.scene.sound_speed_m_s,
+)
+assert scheme.scene.low_frequency_axis is not None
+axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0]
+sets = TrainingSets(saved, settings, sampling, air=air, ranges=ranges, frequencies_hz=axis)
+patch_index = [str(item) for item in context.constants.patch_ids].index("x0@left")
+holdout_item = MaterialSet(
+    "builtin-swap",
+    MOUNT_ON_WALL,
+    tuple(FaceSpec("mounted", "glass_wool_48k", 0.05, 0.05) if idx == patch_index else SAVED for idx in range(len(sets.keys))),
+)
+designs = sets.scoring_designs(holdout_item)
+arrays = np.load("pressures.npz")
+recomputed, = holdout_score_records(context, model, [designs], arrays["full"], arrays["reduced"])
+assert meta["initial_error"] < meta["ruler"] < recomputed.error, (meta, recomputed)
+
+points = run.scheme_points_hex(scheme)
+with pytest.raises(ReducedModelNotValidated):
+    run.gated_surrogate(
+        Path("rom.npz"),
+        mesh_hash=meta["mesh_hash"],
+        physics_identity=meta["physics_identity"],
+        points=points,
+        purpose=scheme.purpose,
+    )
+assert receipt_path(Path("rom.npz")).read_bytes() == before_receipt
+"""
+
+
+def test_stale_v5_receipt_is_rejected_when_holdout_scattering_assembly_changes(tmp_path: Path) -> None:
+    """只改 TrainingSets.scoring_designs 內建家族換材標記使重算跨過 0.025：同一份未改動舊收據必須被准用閘門拒收。"""
+    workdir = tmp_path / "scattering-receipt"
+    workdir.mkdir()
+    built = _run_probe(_BUILD_SCATTERING_SURROGATE_TEMPLATE, workdir=workdir)
+    assert built.returncode == 0, built.stdout + built.stderr
+
+    python_src = _copy_aosr_source(tmp_path)
+    _mutate_builtin_swap_flag(python_src / "aosr" / "gradient" / "surrogate_training.py")
+    check_code = _CHECK_SCATTERING_TEMPLATE.replace("__PYTHON_SRC__", repr(str(python_src.resolve())))
+    done = _run_probe(check_code, workdir=workdir, python_src=python_src)
     assert done.returncode == 0, done.stdout + done.stderr

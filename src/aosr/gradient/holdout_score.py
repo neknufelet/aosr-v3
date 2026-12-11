@@ -15,10 +15,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, Final, cast
 
 import jax
 import jax.numpy as jnp
@@ -35,8 +36,16 @@ from aosr.reporting.display import LABELS
 from aosr.runtime import configure_calculation_jax
 from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
 
+if TYPE_CHECKING:
+    from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
+
 # category_weights 的順序是（音色、聆聽、反射、殘響、匹配、低頻）；跟聲壓有關的是這四格。
 _PRESSURE_CATEGORIES = (0, 1, 4, 5)
+_SCORE_CLOSURE_ENTRIES: Final[tuple[str, ...]] = (
+    "aosr.gradient.holdout_score",
+    "aosr.gradient.surrogate_training",
+    "aosr.gradient.surrogate_build",
+)
 
 
 def failed_category_names(categories: Sequence[str]) -> tuple[str, ...]:
@@ -80,7 +89,8 @@ def score_basis(purpose: str, *, package_root: Path | None = None) -> ScoreBasis
     寫進驗證收據、准用時再算一次比，用途、權重、類內參數或評分公式任一換了，舊收據記的分數就不算數。"""
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
-    from aosr.reporting.closure_code import closure_code_digest
+    from aosr.reporting.closure_code import scan_import_closure_code
+    from aosr.reporting.import_closure import feed_segment
     from aosr.scoring.gradient_objective_settings import gradient_objective_settings
     from aosr.scoring.ranking import read_ranking_rules
 
@@ -88,13 +98,28 @@ def score_basis(purpose: str, *, package_root: Path | None = None) -> ScoreBasis
     weights = read_ranking_rules(registry, purpose).category_weights
     objective = gradient_objective_settings(registry, purpose)
     root = package_root if package_root is not None else Path(__file__).resolve().parents[1]
-    _, code_digest = closure_code_digest(root, "aosr.gradient.holdout_score")
+    dumps: dict[str, str] = {}
+    for entry in _SCORE_CLOSURE_ENTRIES:
+        _, entry_dumps = scan_import_closure_code(root, entry)
+        dumps.update(entry_dumps)
+    digest = hashlib.sha256()
+    for name in sorted(dumps):
+        feed_segment(digest, name.encode(), dumps[name].encode("utf-8"))
     return ScoreBasis(
         purpose,
         tuple(float(weights[name]) for name in CATEGORY_NAMES),
         objective_fingerprint=objective.fingerprint,
-        formula_digest=f"holdout-score-v1:{code_digest}",
+        formula_digest=f"holdout-score-v2:{digest.hexdigest()}",
     )
+
+
+def holdout_set_score_records(
+    context: ScoringContext, model: ReducedModel, sets: TrainingSets, holdout_sets: Sequence[MaterialSet],
+    full: NDArray[np.complex128], reduced: NDArray[np.complex128],
+) -> tuple[HoldoutScore, ...]:
+    """由留出材料群組組出評分設計後計算分數誤差紀錄（#1841），讓分數計算與材料散射組裝共用同一個閉包入口。"""
+    designs = [sets.scoring_designs(item) for item in holdout_sets]
+    return holdout_score_records(context, model, designs, full, reduced)
 
 
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],

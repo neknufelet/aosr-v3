@@ -17,15 +17,17 @@ from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
 
+    from aosr.gradient.boundary import BoundaryKey
     from aosr.gradient.endpoint_six import ScoringContext
     from aosr.gradient.material_gradient import SurfaceDesign
     from aosr.gradient.surrogate_training import TrainingSets
-    from aosr.materials.search_library import SearchMaterials
+    from aosr.materials.construction_models import SurfaceMaterial
+    from aosr.materials.search_library import PresetMaterial, SearchMaterials
     from aosr.physics.fem_reduced import ReducedModel
     from aosr.reporting.scheme import Scheme
     from aosr.scoring.six_category_jax import SixCategoryConstants
@@ -49,8 +51,10 @@ def _build_scattered_scheme() -> Scheme:
     return Scheme.model_validate(raw)
 
 
-def _build_training_sets(scheme: Scheme, context: ScoringContext) -> tuple[TrainingSets, SearchMaterials, tuple[SurfaceDesign, ...]]:
-    """建立包含產品家族、逐頻帶使用者材料與兩種固定候選的留出材料群組工具。"""
+def _build_training_sets(
+    scheme: Scheme, context: ScoringContext,
+) -> tuple[TrainingSets, SearchMaterials, list[tuple[SurfaceDesign, ...]]]:
+    """建立包含產品家族、逐頻帶使用者材料與兩種固定候選的留出材料群組工具，並用正式搜尋入口組出對照設計。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.construction_environment import construction_environment
     from aosr.config.directivity_defaults import load_directivity_defaults
@@ -103,48 +107,54 @@ def _build_training_sets(scheme: Scheme, context: ScoringContext) -> tuple[Train
         presets=materials.presets, user_families=("user_band_wool",), fixed=fixed_list,
     )
     patch_index = [str(item) for item in context.constants.patch_ids].index(_TARGET_SURFACE)
-    formal_builtin = run.designs_for(
-        tuple(settings.family_by_id("glass_wool_48k").template_preset if idx == patch_index else None
-              for idx in range(len(sets.keys))),
-        materials.settings, kept=saved, mount=MOUNT_ON_WALL, table=materials.presets,
+    formal_designs = _formal_designs_for_cases(saved, materials, candidates, patch_index, len(sets.keys))
+    return sets, materials, formal_designs
+
+
+def _formal_designs_for_cases(
+    saved: Mapping[BoundaryKey, SurfaceMaterial],
+    materials: SearchMaterials,
+    candidates: Sequence[PresetMaterial],
+    patch_index: int,
+    patch_count: int,
+) -> list[tuple[SurfaceDesign, ...]]:
+    from aosr.config.material_gradient import MOUNT_ON_WALL
+    from aosr.gradient import run
+
+    targets = (
+        materials.settings.family_by_id("glass_wool_48k").template_preset,
+        materials.settings.family_by_id("user_band_wool").template_preset,
+        "fixed:panel_plain",
+        "fixed:panel_scattered",
+        None,
     )
-    return sets, materials, formal_builtin
+    table = (*materials.presets, *candidates)
+    return [
+        run.designs_for(
+            tuple(target if idx == patch_index else None for idx in range(patch_count)),
+            materials.settings, kept=saved, mount=MOUNT_ON_WALL, table=table,
+        )
+        for target in targets
+    ]
 
 
 def _expected_formal_constants(
     scheme: Scheme,
     context: ScoringContext,
-    sets: TrainingSets,
-    formal_builtin: tuple[SurfaceDesign, ...],
+    formal_designs: list[tuple[SurfaceDesign, ...]],
     patch_index: int,
 ) -> list[SixCategoryConstants]:
-    from dataclasses import replace
-
     from aosr.gradient.six_category_chain import design_scattering
     from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-    from aosr.materials.search_library import LibraryPreset
 
     walls = scheme.scene.scattering_by_wall
-    formal_c_builtin = design_scattering(formal_builtin, context.constants, scattering_by_wall=walls)
-    assert float(formal_c_builtin.scattering_by_patch[patch_index]) == MATERIAL_SCATTERING_DEFAULT_S == 0.1
-    assert sets.presets is not None and sets.fixed_scattering is not None
-    user_scattering = next(
-        preset.scattering for preset in sets.presets if isinstance(preset, LibraryPreset) and preset.id == "user_band_wool"
-    )
-    formal_c_bands = design_scattering(
-        tuple(replace(formal_builtin[idx], scattering=user_scattering) if idx == patch_index else formal_builtin[idx]
-              for idx in range(len(sets.keys))),
-        context.constants, scattering_by_wall=walls,
-    )
-    assert formal_c_bands.scattering_by_patch.ndim == 2
-    formal_c_fixed_val = design_scattering(
-        tuple(replace(formal_builtin[idx], preset_id="fixed:panel_scattered",
-                      scattering=sets.fixed_scattering["fixed:panel_scattered"])
-              if idx == patch_index else formal_builtin[idx] for idx in range(len(sets.keys))),
-        context.constants, scattering_by_wall=walls,
-    )
-    assert float(formal_c_fixed_val.scattering_by_patch[patch_index]) == 0.85
-    return [formal_c_builtin, formal_c_bands, formal_c_builtin, formal_c_fixed_val, context.constants]
+    expected = [design_scattering(designs, context.constants, scattering_by_wall=walls) for designs in formal_designs]
+    assert float(expected[0].scattering_by_patch[patch_index]) == MATERIAL_SCATTERING_DEFAULT_S == 0.1
+    assert expected[1].scattering_by_patch.ndim == 2
+    assert float(expected[2].scattering_by_patch[patch_index]) == MATERIAL_SCATTERING_DEFAULT_S == 0.1
+    assert float(expected[3].scattering_by_patch[patch_index]) == 0.85
+    assert float(expected[4].scattering_by_patch[patch_index]) == 0.9
+    return expected
 
 
 def _make_formal_error_evaluator(
@@ -209,8 +219,8 @@ def _check_holdout_scattering_parity() -> None:
     patch_index = [str(item) for item in context.constants.patch_ids].index(_TARGET_SURFACE)
     assert float(context.constants.scattering_by_patch[patch_index]) == 0.9
 
-    sets, _, formal_builtin = _build_training_sets(scheme, context)
-    expected_cs = _expected_formal_constants(scheme, context, sets, formal_builtin, patch_index)
+    sets, _, formal_designs = _build_training_sets(scheme, context)
+    expected_cs = _expected_formal_constants(scheme, context, formal_designs, patch_index)
     faces = (
         (FaceSpec("mounted", "glass_wool_48k", 0.05, 0.05), "builtin-swap"),
         (FaceSpec("mounted", "user_band_wool", 0.05, 0.05), "band-swap"),
