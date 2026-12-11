@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import json
+import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -282,3 +285,122 @@ def test_reused_fem_shards_keep_pressure(monkeypatch: pytest.MonkeyPatch) -> Non
             assert abs(complex(pressure.real, pressure.imag)) ** 2 == pytest.approx(
                 energy, rel=1e-12
             )
+
+
+def test_stitch_keeps_geometric_pressure_for_indexed_subset() -> None:
+    """接合用索引取幾何軸子集或重排時，鏡像法複數聲壓必須依幾何索引對號保留。"""
+    geometric = GeometricLaneResult(
+        source_model=_OMNIDIRECTIONAL,
+        frequencies_hz=(80.0, 100.0, 125.0),
+        direct_energy=(1.0, 4.0, 9.0),
+        reflected_energy=(2.0, 5.0, 8.0),
+        interference_energy=(0.0, 1.0, 0.0),
+        late_energy=(1.0, 1.0, 1.0),
+        scattering=(0.1, 0.1, 0.1),
+        geometric_energy=(4.0, 11.0, 18.0),
+        reflection_order_k=REFLECTION_ORDER_K,
+        geometric_pressure=(
+            complex(1.0, -2.0),
+            complex(3.0, 4.0),
+            complex(-4.0, 1.0),
+        ),
+    )
+    points = three_lane_report.stitch_energy_points(
+        frequencies_hz=(125.0, 80.0),
+        fem_energy_by_frequency={125.0: 2.0, 80.0: 3.0},
+        geometric_lane=geometric,
+        geometric_indices=(2, 0),
+        weights=CrossoverWeights(
+            w_fem=(0.25, 0.75), w_geo=(0.75, 0.25), capped_by_upper_limit=False
+        ),
+    )
+    assert (points[0].geometric_pressure_real, points[0].geometric_pressure_imag) == (
+        -4.0,
+        1.0,
+    )
+    assert (points[1].geometric_pressure_real, points[1].geometric_pressure_imag) == (
+        1.0,
+        -2.0,
+    )
+
+
+def test_mixed_pressure_shards_rejected_without_silently_dropping_phase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """一片有選配聲壓、一片沒有時，合併必須明確拒絕，不准悄悄丟掉已有相位。"""
+    from aosr.config import frequency_axis
+    from aosr.reporting.fem_slices import FemShard, energies_from_shards
+    from tests.engine import _fem_shared_cases as cases
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine.test_fem_slices import FEM, IDENTITY, _shards, _table
+
+    monkeypatch.setattr(frequency_axis, "FEM_LANE_FREQUENCIES_HZ", cases.FREQUENCIES)
+    scheme = cases.small_scheme()
+    shards = _shards((scheme,), 2)
+    stripped = shards[1].model_dump(mode="json")
+    for pair in stripped["candidates"][scheme.scheme_id]["energies"]:
+        pair.pop("pressure_real_hex", None)
+        pair.pop("pressure_imag_hex", None)
+    mixed = [shards[0], FemShard.model_validate(stripped)]
+
+    with pytest.raises(ValueError, match="複數聲壓"):
+        energies_from_shards(
+            mixed,
+            scheme=scheme,
+            capabilities=_table(),
+            directivity=DIRECTIVITY,
+            physics_identity=IDENTITY,
+            fem_identity=FEM,
+        )
+
+
+def test_cli_run_rejects_mixed_pressure_fem_parts_and_keeps_all_present_pressures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """正式 run --fem-parts：整組都有聲壓時完整帶入結果；混用缺聲壓分片時明確拒收且不寫檔。"""
+    from aosr.reporting import scheme_cli
+    from tests.engine import _fem_cli_cases as cli
+
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    outputs = cli.parts(tmp_path, paths, common)
+
+    # 全組都省略選配聲壓欄（同身分）時照常重用能量、聲壓留 None
+    omitted_out = tmp_path / "omitted-result.json"
+    calls = cli.forbid_fem(monkeypatch)
+    assert scheme_cli.main(cli.run_args(paths[0], common, omitted_out, outputs)) == 0
+    assert calls == []
+    omitted_point = json.loads(omitted_out.read_text(encoding="utf-8"))["pairs"][0]["report"]["points"][0]
+    assert omitted_point["fem_pressure_real"] is None
+    assert omitted_point["fem_pressure_imag"] is None
+    capsys.readouterr()
+
+    def add_pressures(path: Path) -> None:
+        envelope = json.loads(path.read_text(encoding="utf-8"))
+        for candidate in envelope["shard"]["candidates"].values():
+            for pair in candidate["energies"]:
+                energies = [float.fromhex(h) for h in pair["energy_hex"]]
+                pair["pressure_real_hex"] = [math.sqrt(e).hex() for e in energies]
+                pair["pressure_imag_hex"] = [(0.0).hex() for _ in energies]
+        path.write_text(json.dumps(envelope), encoding="utf-8")
+
+    add_pressures(outputs[0])
+    mixed_out = tmp_path / "mixed-result.json"
+    code = scheme_cli.main(cli.run_args(paths[0], common, mixed_out, outputs))
+    assert code != 0
+    assert not mixed_out.exists()
+    assert calls == []
+    assert "複數聲壓" in capsys.readouterr().err
+
+    for path in outputs[1:]:
+        add_pressures(path)
+    full_out = tmp_path / "full-result.json"
+    assert scheme_cli.main(cli.run_args(paths[0], common, full_out, outputs)) == 0
+    saved = json.loads(full_out.read_text(encoding="utf-8"))
+    point0 = saved["pairs"][0]["report"]["points"][0]
+    assert point0["fem_pressure_real"] is not None
+    assert point0["fem_pressure_imag"] == 0.0
+    assert abs(complex(point0["fem_pressure_real"], point0["fem_pressure_imag"])) ** 2 == (
+        pytest.approx(point0["fem_energy"], rel=1e-12)
+    )

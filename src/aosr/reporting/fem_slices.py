@@ -487,7 +487,8 @@ def energies_from_shards(
         (source, receiver): [0.0] * n for source in inputs.sources for receiver in inputs.receivers}
     pressures: dict[tuple[str, str], list[complex | None]] = {
         pair: [None] * n for pair in values}
-    pressure_complete = True
+    saw_pressure = False
+    missing_pressure = False
     seen: set[int] = set()
     slices = shards[0].slices
     shard_device(shards)
@@ -505,8 +506,9 @@ def energies_from_shards(
             for index, value in zip(shard.indices, pair.energy_hex, strict=True):
                 values[pair_key][index] = _hex_value(value)
             if pair.pressure_real_hex is None or pair.pressure_imag_hex is None:
-                pressure_complete = False
+                missing_pressure = True
             else:
+                saw_pressure = True
                 real_values = (_hex_value(value) for value in pair.pressure_real_hex)
                 imag_values = (_hex_value(value) for value in pair.pressure_imag_hex)
                 for index, real, imag in zip(shard.indices, real_values, imag_values, strict=True):
@@ -514,7 +516,9 @@ def energies_from_shards(
         seen.update(shard.indices)
     if seen != set(range(n)):
         raise ValueError("分片頻率索引有洞，必須覆蓋整條軸")
-    if pressure_complete and all(
+    if saw_pressure and missing_pressure:
+        raise ValueError("分片混用有複數聲壓與無複數聲壓的資料，無法合併；請整組重算")
+    if saw_pressure and all(
         pressure is not None for row in pressures.values() for pressure in row
     ):
         return {

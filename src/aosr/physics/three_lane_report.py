@@ -249,7 +249,7 @@ def stitch_energy_points(
     ):
         raise ValueError("接合頻率、幾何索引與權重長度不同")
     geometric_pressures = geometric_lane.geometric_pressure
-    if len(geometric_pressures) != size:
+    if len(geometric_pressures) != len(geometric_lane.frequencies_hz):
         geometric_pressures = ()
     points = []
     for index, frequency in enumerate(frequencies_hz):
@@ -264,38 +264,25 @@ def stitch_energy_points(
         geometric_value = geometric_lane.geometric_energy[geometric_index]
         fem_contribution = 0.0 if fem_value is None else w_fem * fem_value
         total = fem_contribution + weights.w_geo[index] * geometric_value
-        fem_pressure = (
-            None if fem_pressure_by_frequency is None
-            else fem_pressure_by_frequency.get(frequency)
-        )
-        geometric_pressure = geometric_pressures[index] if geometric_pressures else None
+        fem_pressure = None if fem_pressure_by_frequency is None else fem_pressure_by_frequency.get(frequency)
+        geometric_pressure = geometric_pressures[geometric_index] if geometric_pressures else None
         points.append(
             ThreeLanePoint(
                 frequency_hz=frequency,
                 fem_energy=fem_value,
                 direct_energy=geometric_lane.direct_energy[geometric_index],
                 reflected_energy=geometric_lane.reflected_energy[geometric_index],
-                interference_energy=(
-                    geometric_lane.interference_energy[geometric_index]
-                ),
+                interference_energy=geometric_lane.interference_energy[geometric_index],
                 late_energy=geometric_lane.late_energy[geometric_index],
                 scattering=geometric_lane.scattering[geometric_index],
                 geometric_energy=geometric_value,
                 w_fem=w_fem,
                 w_geo=weights.w_geo[index],
                 total_energy=total,
-                fem_pressure_real=(
-                    None if fem_pressure is None else float(fem_pressure.real)
-                ),
-                fem_pressure_imag=(
-                    None if fem_pressure is None else float(fem_pressure.imag)
-                ),
-                geometric_pressure_real=(
-                    None if geometric_pressure is None else float(geometric_pressure.real)
-                ),
-                geometric_pressure_imag=(
-                    None if geometric_pressure is None else float(geometric_pressure.imag)
-                ),
+                fem_pressure_real=None if fem_pressure is None else float(fem_pressure.real),
+                fem_pressure_imag=None if fem_pressure is None else float(fem_pressure.imag),
+                geometric_pressure_real=None if geometric_pressure is None else float(geometric_pressure.real),
+                geometric_pressure_imag=None if geometric_pressure is None else float(geometric_pressure.imag),
             )
         )
     return tuple(points)
