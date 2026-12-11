@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -25,6 +27,7 @@ from numpy.typing import NDArray
 
 from aosr.gradient.endpoint_six import CATEGORY_NAMES, ScoringContext, baseline_impedances
 from aosr.gradient.material_gradient import SurfaceDesign
+from aosr.gradient.six_category_chain import design_scattering, design_scattering_overrides
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import HoldoutScore, holdout_status
 from aosr.physics.fem_reduced_receipt import ScoreBasis
@@ -47,12 +50,12 @@ def _failed(values: NDArray[np.float64]) -> tuple[str, ...]:
 
 
 def _probe_terms(terms: Callable[..., jax.Array], impedances: tuple[jax.Array, ...], pressures: jax.Array,
-                 flags: jax.Array) -> NDArray[np.float64]:
+                 flags: jax.Array, *extra: jax.Array) -> NDArray[np.float64]:
     """固定全 1 的有限非零複數聲壓，形狀照原聲壓；同材料、同常數重算，排除聲壓造成失效。
 
     1 是合成輸入的選擇，並非精度尺或門檻。另跑探針，例外時無法證明材料路徑失效，不能略過。
     """
-    return np.asarray(terms(*impedances, jnp.ones_like(pressures[:1]), flags)[0], dtype=np.float64)
+    return np.asarray(terms(*impedances, jnp.ones_like(pressures[:1]), flags, *extra)[0], dtype=np.float64)
 
 
 def _score_record(values: NDArray[np.float64], weights: NDArray[np.float64], probe: tuple[str, ...] | None) -> HoldoutScore:
@@ -72,15 +75,26 @@ def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
     return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
 
 
-def score_basis(purpose: str) -> ScoreBasis:
-    """這個用途現在的六類權重（照 ``CATEGORY_NAMES`` 的序，跟評分常數 ``category_weights`` 同一份登記簿、同一個序）；
-    寫進驗證收據、准用時再算一次比，用途或權重換了，收據記的分數就不算數。"""
+def score_basis(purpose: str, *, package_root: Path | None = None) -> ScoreBasis:
+    """這個用途現在的完整評分身分：用途與六類權重、階段與類內目標設定指紋、以及留出評分閉包公式摘要（#1603、#1841）；
+    寫進驗證收據、准用時再算一次比，用途、權重、類內參數或評分公式任一換了，舊收據記的分數就不算數。"""
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
+    from aosr.reporting.closure_code import closure_code_digest
+    from aosr.scoring.gradient_objective_settings import gradient_objective_settings
     from aosr.scoring.ranking import read_ranking_rules
 
-    weights = read_ranking_rules(load_quality_targets(config_path("quality_targets.toml")), purpose).category_weights
-    return ScoreBasis(purpose, tuple(float(weights[name]) for name in CATEGORY_NAMES))
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    weights = read_ranking_rules(registry, purpose).category_weights
+    objective = gradient_objective_settings(registry, purpose)
+    root = package_root if package_root is not None else Path(__file__).resolve().parents[1]
+    _, code_digest = closure_code_digest(root, "aosr.gradient.holdout_score")
+    return ScoreBasis(
+        purpose,
+        tuple(float(weights[name]) for name in CATEGORY_NAMES),
+        objective_fingerprint=objective.fingerprint,
+        formula_digest=f"holdout-score-v1:{code_digest}",
+    )
 
 
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
@@ -101,25 +115,49 @@ def holdout_score_records(context: ScoringContext, model: ReducedModel, holdouts
             raise ValueError("留出材料的面片順序跟評分常數的面片清單不同，阻抗會對錯面")
     weights = np.asarray([float(c.category_weights[index]) for index in _PRESSURE_CATEGORIES])
 
-    # 兩份聲壓（完整解、替身）沿第一軸一起算：跟聲壓無關的幾何、反射路徑只算一次；同一份常數整次建模只編譯一次。
+    # 兩份聲壓（完整解、替身）沿第一軸一起算：跟聲壓無關的幾何、反射路徑只算一次；同一份散射常數形狀整次建模只編譯一次。
     def pair(z_fem: jax.Array, z_normal: jax.Array, z_early: jax.Array, z_paris: jax.Array, pressures: jax.Array,
              flags: jax.Array) -> jax.Array:
         return _pressure_terms(six_category_costs(c, z_fem, z_normal, z_early, z_paris, pressures, flags))
 
-    terms = jax.jit(jax.vmap(pair, in_axes=(None, None, None, None, 0, None)))
+    def pair_with_scattering(z_fem: jax.Array, z_normal: jax.Array, z_early: jax.Array, z_paris: jax.Array,
+                             pressures: jax.Array, flags: jax.Array, scattering_by_patch: jax.Array) -> jax.Array:
+        return _pressure_terms(six_category_costs(
+            c._replace(scattering_by_patch=cast("NDArray[np.float64]", scattering_by_patch)),
+            z_fem, z_normal, z_early, z_paris, pressures, flags,
+        ))
+
+    terms: Callable[..., jax.Array] = jax.jit(jax.vmap(pair, in_axes=(None, None, None, None, 0, None)))
+    dynamic_terms: dict[tuple[int, ...], Callable[..., jax.Array]] = {}
     cpu = jax.local_devices(backend="cpu")[0]
     records: list[HoldoutScore] = []
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
-        impedances, flags = baseline_impedances(tuple(designs), c, model=model)
+        frozen = tuple(designs)
+        changed = design_scattering_overrides(frozen)
+        c_set = design_scattering(frozen, c, scattering_by_wall=context.scheme.scene.scattering_by_wall) if changed else c
+        impedances, flags = baseline_impedances(frozen, c_set, model=model)
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
         both = np.stack((full_pressure, reduced_pressure)).transpose(0, 2, 3, 1)
         p = jax.device_put(jnp.asarray(both, dtype=jnp.complex128), device=cpu)
         cpu_flags = jax.device_put(flags, device=cpu)
-        values = np.asarray(terms(*z, p, cpu_flags), dtype=np.float64)
+        extra: tuple[jax.Array, ...] = ()
+        runner: Callable[..., jax.Array]
+        if c_set is c:
+            runner = terms
+        else:
+            scattering_arr = jax.device_put(jnp.asarray(c_set.scattering_by_patch, dtype=jnp.float64), device=cpu)
+            shape = tuple(int(dim) for dim in scattering_arr.shape)
+            if shape not in dynamic_terms:
+                dynamic_terms[shape] = jax.jit(
+                    jax.vmap(pair_with_scattering, in_axes=(None, None, None, None, 0, None, None))
+                )
+            runner = dynamic_terms[shape]
+            extra = (scattering_arr,)
+        values = np.asarray(runner(*z, p, cpu_flags, *extra), dtype=np.float64)
         probe = None
         if _failed(values[0]):
             try:
-                probe = _failed(_probe_terms(terms, z, p, cpu_flags))
+                probe = _failed(_probe_terms(runner, z, p, cpu_flags, *extra))
             except Exception:
                 # 例外不是非有限類別的證據；不以探針故障換取略過資格。
                 probe = None

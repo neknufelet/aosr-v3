@@ -94,13 +94,16 @@ class HoldoutRulers:
 
 @dataclass(frozen=True)
 class ScoreBasis:
-    """分數誤差是在哪一個用途、哪一組六類權重下算的（#1603 審查）：權重跟用途走、也可能改，換了就不是同一個分數。
+    """分數誤差是在哪一個用途、哪一組六類權重、階段與類內設定、以及評分公式下算的（#1603 審查、#1841）。
 
-    寫版本 3、4 收據要給；准用時給了就要跟收據記的逐位相同（用途字串、權重的 hex），不同就拒（分數要照現在的用途重驗）。
+    寫版本 3–5 收據要給；准用時給了就要跟收據記的逐位相同（用途字串、權重的 hex、目標設定指紋、評分閉包摘要），
+    任一不同或新版預期對上缺少完整身分的舊收據都拒（分數要照現在的設定重驗）。
     """
 
     purpose: str
     category_weights: tuple[float, ...]
+    objective_fingerprint: str | None = None
+    formula_digest: str | None = None
 
 
 def receipt_path(npz_path: Path) -> Path:
@@ -277,8 +280,15 @@ def _checked_records(records: Sequence[HoldoutScore] | None,
 
 def _score_document(errors: tuple[float, ...], basis: ScoreBasis,
                     records: tuple[HoldoutScore, ...] | None) -> dict[str, object]:
-    document: dict[str, object] = {"basis": {"purpose": basis.purpose,
-        "category_weights": [_number(value) for value in basis.category_weights]}}
+    basis_document: dict[str, object] = {
+        "purpose": basis.purpose,
+        "category_weights": [_number(value) for value in basis.category_weights],
+    }
+    if basis.objective_fingerprint is not None:
+        basis_document["objective_fingerprint"] = basis.objective_fingerprint
+    if basis.formula_digest is not None:
+        basis_document["formula_digest"] = basis.formula_digest
+    document: dict[str, object] = {"basis": basis_document}
     if records is None:
         document.update(holdout_errors=[_number(value) for value in errors], max=_number(max(errors)))
         return document
@@ -479,15 +489,25 @@ def _score_records(document: Mapping[str, object]) -> tuple[HoldoutScore, ...]:
 
 
 def _check_basis(document: Mapping[str, object], expected: ScoreBasis | None) -> None:
-    """版本 3、4 收據記的用途與六類權重要齊；這次給了預期就逐位比（權重比 hex），不同就拒。"""
+    """版本 3–5 收據記的用途、六類權重、目標設定指紋與評分公式摘要；這次給了預期就逐位比（權重比 hex），不同或缺就拒。"""
     basis = _section(document, "score").get("basis")
     weights = basis.get("category_weights") if isinstance(basis, dict) else None
     if not isinstance(basis, dict) or not isinstance(basis.get("purpose"), str) or not isinstance(weights, list) or not weights:
         raise ReducedModelNotValidated("驗證收據沒記分數是哪個用途、哪組權重算的，拒用")
+    recorded_objective = basis.get("objective_fingerprint")
+    recorded_formula = basis.get("formula_digest")
+    if recorded_objective is not None and (not isinstance(recorded_objective, str) or not recorded_objective):
+        raise ReducedModelNotValidated("驗證收據記的目標設定指紋格式不符，拒用")
+    if recorded_formula is not None and (not isinstance(recorded_formula, str) or not recorded_formula):
+        raise ReducedModelNotValidated("驗證收據記的評分公式摘要格式不符，拒用")
     recorded = (basis["purpose"], tuple(_hex_value(f"第 {i + 1} 類", "category_weights", w).hex() for i, w in enumerate(weights)))
     if expected is not None and recorded != (expected.purpose, tuple(value.hex() for value in expected.category_weights)):
         raise ReducedModelNotValidated(f"驗證收據的分數是用途「{recorded[0]}」那組權重算的，跟這次的用途「{expected.purpose}」"
                                        "或現在的權重不同，分數不算數，要照這次的用途重建（重驗）替身，拒用")
+    if expected is not None and expected.objective_fingerprint is not None and recorded_objective != expected.objective_fingerprint:
+        raise ReducedModelNotValidated("驗證收據記的目標與類內評分設定跟現在不同（或缺少目標設定指紋），分數不算數，要照現在的設定重驗替身，拒用")
+    if expected is not None and expected.formula_digest is not None and recorded_formula != expected.formula_digest:
+        raise ReducedModelNotValidated("驗證收據記的評分公式摘要跟現在不同（或缺少評分公式摘要），分數不算數，要照現在的程式重驗替身，拒用")
 
 
 def _check_v5_verdict(document: Mapping[str, object], model: ReducedModel, rulers: HoldoutRulers) -> None:
