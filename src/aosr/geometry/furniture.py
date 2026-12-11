@@ -2,9 +2,10 @@
 
 座標單位為公尺；桌子只代表桌板，不填實板下空間。這支不讀檔、不載入物理、
 方案或搜尋。呼叫端從精度契約登記簿讀 furniture_geometry_contact，經
-contact_margin_m 換成絕對界線；所有接觸判斷必給 margin_m，沒有備份容差。
+contact_margin_m 換成絕對界線；所有接觸判斷必給 margin_m，沒有備份接觸容差。
 
-點的深內部是每軸離兩面皆超過界線；線段穿過這個開區間才遮擋。端點在
+點的深內部是每軸離兩面皆超過界線；面邊界另吸收幾個 ulp 的浮點捨入，那不是
+可以放寬的接觸界線。線段穿過這個開區間才遮擋。端點在
 深內部一律是輸入錯（零長度也一樣）；其餘零長度線段不擋。面上端點只免除
 接觸本身，朝外離開不擋、穿過實體仍擋。重疊看各軸共同區間的深度是否超過
 一份界線；不是把兩顆盒子各縮一份而容許兩倍穿入。
@@ -409,12 +410,18 @@ def _tilted_bounce_point(image: Vec3, receiver: Vec3, face: FurnitureFace, margi
     return _point(hit, "反射點")
 
 
+def _boundary_slack(point: Vec3) -> float:
+    """面邊界回算的幾個 ulp 位差；只吸收浮點捨入，不是可以放寬的接觸界線。"""
+    return 4.0 * math.ulp(max(1.0, abs(point[0]), abs(point[1]), abs(point[2])))
+
+
 def _deep_inside(point: Vec3, box: FurnitureBox, margin: float) -> bool:
+    slack = _boundary_slack(point)
     if box.tilted:
         low, high = box.local_bounds
-        return all(lo + margin < coordinate < hi - margin
+        return all(lo + margin + slack < coordinate < hi - margin - slack
                    for coordinate, lo, hi in zip(box.local_coordinates(point), low, high, strict=True))
-    return all(low + margin < coordinate < high - margin
+    return all(low + margin + slack < coordinate < high - margin - slack
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
 
 
@@ -462,7 +469,10 @@ def segment_blocked_by_box(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_
     start, end = _point(start, "線段端點"), _point(end, "線段端點")
     if _deep_inside(start, box, margin) or _deep_inside(end, box, margin):
         raise ValueError("線段端點在家具盒子內部超過接觸界線")
-    return segment_interval(start, end, box, shrink_m=margin) is not None
+    # 端點貼在面上時回算可能落在盒內幾個 ulp；往內縮掉同一份位差，免得把接觸面
+    # 誤判成一小段穿入。正式接觸界線遠大於這份位差，所以只有 margin=0 才動到行為。
+    slack = max(_boundary_slack(start), _boundary_slack(end))
+    return segment_interval(start, end, box, shrink_m=max(margin, slack)) is not None
 
 
 def box_within_room(box: FurnitureBox, room_size_m: Vec3, *, margin_m: float) -> bool:
