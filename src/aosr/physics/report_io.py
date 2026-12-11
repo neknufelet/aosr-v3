@@ -54,9 +54,10 @@ from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, effective_plan, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import RoomPlan, effective_plan, plan_limits, plan_shortfall_text, plan_zone_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -352,6 +353,24 @@ class ReportInput(_FactsModel):
                                   pair_specific=True)
         return self
 
+    @model_validator(mode="after")
+    def _source_and_receiver_are_inside_room(self) -> Self:
+        """報表入口拒收房外與平面外的聲源、接收點，錯誤保留座標欄位身分。
+
+        聲源與接收點重合不在這裡擋：畫面刻意讓喇叭疊在周圍座位上照畫、標出重疊（test_gui_browser
+        的 plan_collision 那題），入口一擋就整張圖畫不出來；要不要擋、畫面怎麼講，另開票定（#1468 六戊）。"""
+        lengths = (self.room_m.Lx, self.room_m.Ly, self.room_m.Lz)
+        for field, point in (("source_m", self.source_m), ("receiver_m", self.receiver_m)):
+            if any(not 0.0 <= coordinate <= length
+                   for coordinate, length in zip(point.as_tuple(), lengths, strict=True)):
+                raise FieldValueError(field, f"{field} 必須在房間的閉區間內", pair_specific=True)
+            if self.plan is not None:
+                limits = plan_limits()
+                xy = self.plan.frame(self.room_m).to_plan((point.x, point.y))
+                if self.plan.plan_walls(self.room_m).inside_distance(xy, limits) < -limits.tolerance_m:
+                    raise FieldValueError(field, f"{field} 必須在房間平面內", pair_specific=True)
+        return self
+
 
 # 報表輸入的每一格只准屬於下面兩張清單之一；考卷守「兩張加起來等於全部欄位」，
 # 所以替 ``ReportInput`` 新增一格的人一定得回答：它是整個場景共用的，還是每一份報表自己的。
@@ -387,6 +406,10 @@ def scene_fingerprint(inputs: ReportInput) -> str:
     兩間房指紋不同（#1403）。
     """
     shared = inputs.model_dump(mode="json", include=set(SCENE_FINGERPRINT_FIELDS))
+    if inputs.scattering_by_wall is not None and all(
+        value == MATERIAL_SCATTERING_DEFAULT_S for value in inputs.scattering_by_wall.values()
+    ):
+        shared["scattering_by_wall"] = None
     if inputs.furniture is None:
         shared.pop("furniture", None)
     if inputs.plan is None:

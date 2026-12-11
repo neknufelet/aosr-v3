@@ -215,10 +215,12 @@ def test_zone_limits_rejects_wrong_registry_unit(tmp_path: Path) -> None:
         zone_limits(purpose)
 
 
-def test_zone_limits_rejects_nonfloat_registry_value(tmp_path: Path) -> None:
+def test_zone_limits_accepts_integer_registry_value(tmp_path: Path) -> None:
+    """#1468 六乙 6-22：登記簿收 TOML 整數 30，算反射時也要收、當 30.0（老闆 2026-12-10 核准改預期，原本斷言拒收）。"""
     purpose = load_quality_targets(_small_registry(tmp_path, status="baseline", value=30)).purpose(_PURPOSE)
-    with pytest.raises(ValueError, match="必須是 deg 浮點設定"):
-        zone_limits(purpose)
+    limits, _ = zone_limits(purpose)
+    assert limits.vertical_min_abs_elevation_deg == 30.0
+    assert isinstance(limits.vertical_min_abs_elevation_deg, float)
 
 
 def test_zone_limits_rejects_missing_registry_key(tmp_path: Path) -> None:
@@ -234,3 +236,15 @@ def test_mirrored_reflections_share_zone() -> None:
     right = listening_angles((1.0, 1.0, 0.0), axis)
     assert left[0] == pytest.approx(-right[0])
     assert classify(*left, limits) is classify(*right, limits)
+
+
+def test_r6b_22_integer_degree_setting_is_accepted() -> None:
+    from aosr.config.quality_targets import SettingEntry
+
+    base = load_quality_targets(config_path("quality_targets.toml")).purpose(_PURPOSE)
+    key = "direction_zones.front_max_abs_azimuth_deg"
+    original = base.entry(key)
+    integer = SettingEntry.model_validate({**original.model_dump(), "value": 30, "unit": "deg"})
+    altered = base.model_copy(update={"setting": tuple(integer if item.key == key else item for item in base.setting)})
+    limits, _ = zone_limits(altered)
+    assert limits.front_max_abs_azimuth_deg == 30.0

@@ -101,3 +101,218 @@ def test_detail_names_furniture_reflections_in_chinese(tmp_path: Path, best_resu
              for wall in cast(list[str], path["walls"])]
     assert "家具" in walls
     assert "furniture" not in walls
+
+
+def _b_unmeasurable_flutter(result: SchemeResult) -> SchemeResult:
+    from aosr.scoring.contract import MetricState, ReasonCode
+    from aosr.scoring.reflections_contract import MetricCell
+
+    payload = _payload(result, QualityCategory.REFLECTIONS_AND_ECHO)
+    assert isinstance(payload, ReflectionsAndEchoPayload)
+    pair = payload.wall_pairs[0]
+    band = next(band for band in pair.bands if band.nominal_center_hz == 500)
+    missing = MetricCell(value=None, state=MetricState.UNAVAILABLE,
+                         reason_codes=(ReasonCode.T20_BAND_UNAVAILABLE,))
+    pair = pair.model_copy(update={"bands": (band.model_copy(update={"room_t20_s": missing}),)})
+    payload = payload.model_copy(update={"wall_pairs": (pair,), "flutter_alert_band_centers_hz": (500,)})
+    evaluations = tuple(item.model_copy(update={"payload": payload})
+                        if item.category is QualityCategory.REFLECTIONS_AND_ECHO else item
+                        for item in result.candidate.evaluations)
+    return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": evaluations})})
+
+
+def test_b_6_08_unmeasurable_flutter_is_reported(best_result: SchemeResult) -> None:
+    from aosr.config.paths import config_path
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui.placement_rows import _reflections
+
+    changed = _b_unmeasurable_flutter(best_result)
+    detail = _reflections({"candidate": changed.candidate, "scheme": changed.scheme},
+                          load_quality_targets(config_path("quality_targets.toml")).purpose(changed.scheme.purpose))
+    assert detail.get("flutter_unassessed_bands") == 1
+    assert detail.get("flutter_evaluated") is False
+
+
+def test_b_6_11_ties_keep_the_first_refined_winner(tmp_path: Path, best_result: SchemeResult) -> None:
+    from aosr.search.refine import RefineLedger, RefineRow
+    from aosr.search.refine_run import _progress, header_for
+    from aosr.search.store import refine_result_name
+
+    store = best_store(tmp_path, best_result)
+    store.ensure_refine_dir()
+    rows = tuple(RefineRow(round=1, trial_number=trial, result_file=refine_result_name(trial),
+                           outcome="scored", total_cost=0.5, seconds=1.0) for trial in (9, 2))
+    book = RefineLedger.create(store.refine_ledger_path, header_for(store))
+    for row in rows:
+        book.append(row)
+    first = cast(list[Record], placement_rows(store.path)["rows"])[0]
+    assert first["trial"] == _progress(rows, 1).best == 9
+
+
+def test_b_6_13_reflections_return_each_zone_threshold(best_result: SchemeResult) -> None:
+    from aosr.config.paths import config_path
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui.placement_rows import _reflections
+    from aosr.scoring.direction_zones import DirectionZone
+
+    purpose = load_quality_targets(config_path("quality_targets.toml")).purpose(best_result.scheme.purpose)
+    thresholds = {"front": -10.0, "lateral": -15.0, "rear": -18.0, "vertical": -21.0}
+    purpose = purpose.model_copy(update={"setting": tuple(entry.model_copy(update={"value": thresholds[zone]})
+        if (zone := entry.key.removeprefix("reflections_and_echo.zone_threshold_db.")) in thresholds else entry
+        for entry in purpose.setting)})
+    payload = _payload(best_result, QualityCategory.REFLECTIONS_AND_ECHO)
+    assert isinstance(payload, ReflectionsAndEchoPayload)
+    channel = next(channel for channel in payload.channels if channel.is_primary)
+    path = next(path for path in channel.reflections if path.within_window and path.broadband_level_db is not None)
+    path = path.model_copy(update={"zone": DirectionZone.FRONT, "broadband_level_db": -12.0})
+    payload = payload.model_copy(update={"channels": (channel.model_copy(update={"reflections": (path,)}),)})
+    candidate = best_result.candidate.model_copy(update={"evaluations": tuple(item.model_copy(update={"payload": payload})
+        if item.category is QualityCategory.REFLECTIONS_AND_ECHO else item for item in best_result.candidate.evaluations)})
+    detail = _reflections({"candidate": candidate, "scheme": best_result.scheme}, purpose)
+    assert cast(list[Record], detail["paths"])[0]["over"] is False
+    assert detail.get("thresholds_db") == thresholds
+    assert detail.get("threshold_db") is None
+
+
+def test_b_6_17_silent_channel_stays_in_the_energy_average(best_result: SchemeResult) -> None:
+    from aosr.gui.placement_rows import _seat_curves
+
+    primary = best_result.scheme.receiver_set.primary.receiver_id
+    pairs = []
+    for pair in best_result.pairs:
+        assert pair.report.points is not None
+        points = (pair.report.points[0].model_copy(update={
+            "frequency_hz": 100.0, "total_energy": 1.0 if pair.role == "left" else 0.0}),)
+        pairs.append(pair.model_copy(update={"report": pair.report.model_copy(update={"points": points})}))
+    responses = frequency_responses_for(best_result.scheme, tuple(pairs))
+    assert any(point.level_db is None for row in responses for point in row.points)
+    document = best_result.model_dump(mode="python") | {"pairs": tuple(pairs)}
+    curves = _seat_curves(document)
+    row = next(row for row in curves if row["receiver"] == primary)
+    seat_points = cast(list[list[float]], row["points"])
+    assert seat_points[0][0] == 100.0
+    assert seat_points[0][1] == pytest.approx(10.0 * math.log10(0.5))
+
+
+@pytest.mark.parametrize("same_threshold", [False, True])
+def test_b_6_13_browser_draws_zone_threshold_lines(tmp_path: Path, same_threshold: bool) -> None:
+    from playwright.sync_api import sync_playwright
+    from aosr.gui.app import STATIC
+
+    source = (STATIC / "search_results.js").read_text(encoding="utf-8")
+    assert source.endswith("})();\n")
+    exposed = source.removesuffix("})();\n") + "window.bReflectionChart = reflectionChart;\n})();\n"
+    thresholds = {zone: -10.0 if same_threshold else value for zone, value in
+                  zip(("front", "lateral", "rear", "vertical"), (-10.0, -15.0, -18.0, -21.0), strict=True)}
+    with sync_playwright() as runner:
+        with runner.chromium.launch() as browser:
+            page = browser.new_page(viewport={"width": 900, "height": 360})
+            page.set_content('<div id="pr-refl-sum"></div><div id="pr-refl"></div>')
+            page.add_script_tag(content=exposed)
+            page.evaluate("data => window.bReflectionChart(data)", {
+                "error": "", "paths": [], "flutter": [], "window_ms": 20.0,
+                "threshold_db": -10.0, "thresholds_db": thresholds,
+                "threshold_labels": {"front": "前方", "lateral": "側向", "rear": "後方", "vertical": "上下方"}})
+            lines = page.locator('#pr-refl line[stroke-dasharray]')
+            assert lines.count() == (1 if same_threshold else 4)
+            assert len(set(lines.evaluate_all("nodes => nodes.map(node => node.getAttribute('y1'))"))) == lines.count()
+            page.screenshot(path=str(tmp_path / "thresholds.png"))
+
+
+_FIX_PLOT_DOM = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.textContent = ""; }
+  setAttribute(key, value) { this.attrs[key] = String(value); }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; this.textContent = ""; }
+  addEventListener() {}
+}
+const boxes = Object.fromEntries(["pr-lf", "pr-refl", "pr-refl-sum"].map(id => [id, new Element("div")]));
+globalThis.document = {getElementById: id => boxes[id], createElementNS: (_, tag) => new Element(tag),
+  documentElement: new Element("html"), body: {dataset: {}}};
+globalThis.window = {addEventListener() {}};
+globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
+const source = fs.readFileSync(process.argv[1], "utf8"), end = source.lastIndexOf("})();");
+if (end < 0) throw new Error("找不到繪圖程式入口");
+vm.runInThisContext(source.slice(0, end) + "window.fixCharts = {lowChart, reflectionChart};\n})();");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+window.fixCharts[data.chart](data.input);
+process.stdout.write(JSON.stringify(boxes));
+"""
+
+
+def _fix_render(chart: str, data: object) -> Record:
+    import json
+    import subprocess
+    from aosr.gui.app import STATIC
+    from aosr.runtime import child_process_env
+    from tests.engine._cpu_pins import forward_cpu_pins
+
+    done = subprocess.run(["node", "-e", _FIX_PLOT_DOM, str(STATIC / "search_results.js")],
+        input=json.dumps({"chart": chart, "input": data}), env=forward_cpu_pins(child_process_env()),
+        capture_output=True, text=True, check=True)
+    parsed: object = json.loads(done.stdout)
+    assert isinstance(parsed, dict)
+    return cast(Record, parsed)
+
+
+def _fix_zero_document(result: SchemeResult, mode: str) -> Record:
+    primary = result.scheme.receiver_set.primary.receiver_id
+    pairs = []
+    for pair in result.pairs:
+        assert pair.report.points is not None
+        def energy(frequency: float) -> float:
+            if mode == "primary-zero":
+                return 0.0 if pair.receiver_id == primary else 1.0
+            return 0.0 if mode == "all-zero" or frequency == 100.0 else 1.0
+        points = tuple(pair.report.points[0].model_copy(update={"frequency_hz": f, "total_energy": energy(f)})
+                       for f in (100.0, 125.0))
+        pairs.append(pair.model_copy(update={"report": pair.report.model_copy(update={"points": points})}))
+    return result.model_dump(mode="python") | {"pairs": tuple(pairs)}
+
+
+@pytest.mark.parametrize("mode", ["all-zero", "primary-zero", "one-zero-point"])
+def test_fix_6_17_zero_points_are_present_but_unmeasurable(best_result: SchemeResult, mode: str) -> None:
+    from aosr.gui.placement_rows import _seat_curves
+
+    curves = _seat_curves(_fix_zero_document(best_result, mode))
+    primary = next(curve for curve in curves if curve["primary"])
+    points = cast(list[list[float | None]], primary["points"])
+    assert points[0] == [100.0, None]
+    assert points[1] == [125.0, 0.0 if mode == "one-zero-point" else None]
+
+
+def _fix_plot_nodes(node: Record) -> list[Record]:
+    children = cast(list[Record], node["children"])
+    return [node, *(part for child in children for part in _fix_plot_nodes(child))]
+
+
+@pytest.mark.parametrize("mode", ["all-zero", "primary-zero", "one-zero-point"])
+def test_fix_6_17_plot_does_not_invent_missing_data_or_nan(mode: str) -> None:
+    import json
+
+    primary = {"receiver": "main", "primary": True, "points": [[100.0, None], [125.0, None]]}
+    around = {"receiver": "front", "primary": False, "points": [[100.0, 0.0], [125.0, 1.0]]}
+    curves = [primary] if mode == "all-zero" else [primary, around]
+    if mode == "primary-zero":
+        primary["points"] = []
+    elif mode == "one-zero-point":
+        primary["points"] = [[100.0, None], [125.0, 0.0]]
+    tree = cast(Record, _fix_render("lowChart", curves)["pr-lf"])
+    serialized = json.dumps(tree)
+    assert "沒有存頻響" not in serialized
+    assert "NaN" not in serialized and "Infinity" not in serialized
+    if mode != "one-zero-point":
+        assert "量不到" in str(tree["textContent"])
+    nodes = [node for node in _fix_plot_nodes(tree) if node["tag"] == "polyline"]
+    primary_nodes = [node for node in nodes if cast(Record, node["attrs"]).get("data-seat") == "main"]
+    drawn = sum(len(str(cast(Record, node["attrs"])["points"]).split()) for node in primary_nodes)
+    assert drawn == (1 if mode == "one-zero-point" else 0)
+
+
+def test_fix_6_08_plot_summary_really_says_unmeasurable() -> None:
+    data = {"error": "", "paths": [], "flutter": [], "flutter_evaluated": False,
+            "flutter_unassessed_bands": 1, "window_ms": 20.0, "threshold_db": -10.0}
+    summary = cast(Record, _fix_render("reflectionChart", data)["pr-refl-sum"])
+    assert "顫動回音 量不到" in str(summary["textContent"])

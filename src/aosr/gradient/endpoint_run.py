@@ -364,7 +364,8 @@ def _baseline_for[K: BoundaryKey](scheme: Scheme, model: ReducedModel, objective
     pressures = full_model_pressures(operators, kept, axis, air=air, ranges=ranges,
         max_relative_residual=model.ledger.settings.full_solve_max_relative_residual,
         workers=workers, device=device, refinement_steps=refinement_steps)
-    constants = gradient_objective_constants(axis, objective, scheme.receiver_set, len(model.source_names))
+    constants = gradient_objective_constants(axis, objective, scheme.receiver_set, len(model.source_names),
+                                            frequency_axis=scheme.scene.low_frequency_axis)
     peaks = big_peaks(pressures, speaker_ids=model.source_names, receiver_set=scheme.receiver_set,
         frequencies_hz=axis, low_frequency_axis=scheme.scene.low_frequency_axis, scoring_range_hz=objective.stage_one.scored_range_hz)
     baseline, reading = _full_baseline(constants, pressures, peaks)

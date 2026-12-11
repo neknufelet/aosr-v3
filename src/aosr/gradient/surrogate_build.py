@@ -985,12 +985,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     runtime.configure_calculation_jax()
     try:
         return build(args)
-    except KeyboardInterrupt:
-        sys.stderr.write("建替身被停止（不接續，要重來）\n")
-        return EXIT_STOPPED
-    except Exception as error:
-        sys.stderr.write(f"建替身失敗：{type(error).__name__}：{error}\n")
-        return EXIT_FAILED
+    except (KeyboardInterrupt, Exception) as error:
+        # 外部驗證器可能把停止訊號包成 SchemaError（#1799）。
+        stopped = isinstance(error, KeyboardInterrupt) or STOPS.requested is not None
+        message = "建替身被停止（不接續，要重來）\n" if stopped else f"建替身失敗：{type(error).__name__}：{error}\n"
+        sys.stderr.write(message)
+        return EXIT_STOPPED if stopped else EXIT_FAILED
 
 
 if __name__ == "__main__":

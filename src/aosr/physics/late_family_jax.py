@@ -50,8 +50,8 @@ def paris_absorption_arrays(impedance_pa_s_m: jax.Array, incidence_angles_deg: j
     safe_z, safe_rho = jnp.where(valid[..., None], z, 1.0 + 0j), jnp.where(valid_rho, rho, 1.0)
     theta = jnp.deg2rad(safe_angles)
     projected = safe_z * jnp.cos(theta)
-    reflection = (projected - safe_rho) / (projected + safe_rho)
-    alpha = 1.0 - jnp.abs(reflection) ** 2
+    # 與 1−|R|² 等價；直接算耗散，避免純虛阻抗相減留下負吸音率。
+    alpha = 4.0 * safe_rho * projected.real / jnp.abs(projected + safe_rho) ** 2
     weights = paris_angular_weights(safe_angles)
     result = trapezoidal_integral(alpha * weights, theta) / trapezoidal_integral(weights, theta)
     valid = valid & jnp.isfinite(result)

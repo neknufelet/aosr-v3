@@ -27,7 +27,7 @@ def aux(value: jax.Array, valid: jax.Array) -> chain.SixCategoryChainAux:
     cost = jnp.where(valid, value, jnp.nan)
     low = GradientObjectiveArrays(zero[None], zero[None], zero, zero, zero, zero, zero, zero)
     categories = SixCategoryArrays(cost, zero, zero, zero, zero, zero, valid, valid, valid, valid, valid, valid,
-        zero, cost, cost, jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False))
+        zero, cost, cost, jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False), jnp.asarray(False))
     # 故意保留有限 J/product，證明逐類閘門會拒收，不能只靠總分的 NaN 比較。
     return chain.SixCategoryChainAux(categories, low, value, value)
 

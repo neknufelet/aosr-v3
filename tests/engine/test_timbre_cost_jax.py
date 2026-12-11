@@ -235,3 +235,35 @@ def test_channel_matching_cost_jax_mutant_beyond_tolerance_is_red(measured: dict
     reference = np.asarray(_record(measured, "small_room")["python"])[2]
     mutant = np.asarray(cast(dict[str, object], measured["mutants"])["matching_scale"])[2]
     assert abs(mutant - reference) > contract_value(_CONTRACTS[2])
+
+
+def test_r6b_19_zero_weight_retains_measured_matching_components() -> None:
+    import jax
+
+    with jax.enable_x64():
+        _r6b_zero_weight_matching_components()
+
+
+def _r6b_zero_weight_matching_components() -> None:
+    import jax.numpy as jnp
+    from aosr.scoring.channel_matching_cost import _metric_components
+    from aosr.scoring.contract import ChannelMatchingPayload
+    from aosr.scoring.timbre_cost_jax import cost_arrays, cost_constants
+    from tests.engine._timbre_cost_jax_cases import TARGETS, numpy_evaluations
+
+    data = curves()
+    energies = np.ones_like(data.energies)
+    energies[0] *= 10.0 ** (12.0 / 10.0)
+    constants = cost_constants(data.frequencies, data.receivers, data.group,
+        quality_targets_path=TARGETS, purpose=PURPOSE, sound_speed_m_s=data.sound_speed)
+    constants = constants._replace(matching_weights=np.asarray([1., 1., 0., 0.]))
+    distances = np.ones_like(data.distances)
+    result = cost_arrays(constants, jnp.asarray(energies), jnp.asarray(distances))
+    from dataclasses import replace
+    cpu = numpy_evaluations(replace(data, distances=distances), energies)[2]
+    assert isinstance(cpu.payload, ChannelMatchingPayload)
+    expected = _metric_components(cpu.payload, load_quality_targets(TARGETS).purpose(PURPOSE),
+                                  "broadband_level_difference")
+    assert expected is not None
+    np.testing.assert_allclose(np.asarray(result.matching_components)[:, 2], expected[:2],
+                               rtol=0, atol=contract_value("channel_matching_cost_jax_vs_python"))

@@ -32,6 +32,8 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main svg .plan-shape-focus line.faint{stroke:var(--acc);stroke-opacity:.38}
 .input-main svg .plan-shape-focus circle{fill:var(--acc)}
 .input-main svg .plan-shape-focus text{fill:var(--acc);font-variant-numeric:tabular-nums}
+.input-main svg .plan-shape-range :is(line,polygon){stroke:var(--c1);stroke-opacity:.78;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:6 4}
+.input-main svg .plan-shape-range line.range-min{stroke-opacity:.72;stroke-dasharray:3 3}
 /* 立面圖的字：比外框的 .app svg text 具體，下面各條（區名、自動補的區、鏡子、提示）的顏色才算數。 */
 .input-main #elevation .zone text,.input-main #elevation .elevation-marker text,.input-main #elevation .elevation-edge{fill:var(--ink)}
 .input-main #elevation .zone-auto text{fill:var(--soft)}
@@ -604,9 +606,9 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #plan-shape{display:flex;flex-direction:column;gap:8px;font-size:13px;margin-top:12px;padding:12px 0 4px;border-top:1px solid var(--line)}
 #plan-shape[hidden]{display:none}
 #plan-shape .plan-shape-legend{display:block;width:300px;max-width:100%;height:auto;margin:0 auto}
-#plan-shape .plan-shape-legend .plan-legend-box,#plan-shape .plan-shape-legend .plan-legend-tick{stroke:var(--line-strong);stroke-width:1}
-#plan-shape .plan-shape-legend .plan-legend-room{fill:rgba(243,154,91,.07);stroke:var(--ink);stroke-width:2}
-#plan-shape .plan-shape-legend .plan-legend-ext{stroke:var(--soft);stroke-width:1}
+#plan-shape .plan-shape-legend .plan-legend-box{stroke:var(--ink);stroke-width:1.5}
+#plan-shape .plan-shape-legend .plan-legend-tick{stroke:var(--line-strong);stroke-width:1}
+#plan-shape .plan-shape-legend .plan-legend-range{stroke:var(--c1);stroke-width:1.25;stroke-dasharray:6 4;stroke-linecap:round}
 #plan-shape .plan-shape-legend text.plan-legend-label{fill:var(--soft)}
 #plan-shape .plan-shape-legend text.plan-legend-slanted{fill:var(--ink)}
 #plan-shape .plan-shape-legend .plan-legend-seg line.plan-legend-dim{stroke:var(--soft);stroke-width:1.5}

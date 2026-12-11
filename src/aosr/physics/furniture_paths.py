@@ -106,6 +106,13 @@ def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: Fur
     d_refl = math.dist(hit, receiver)
     direction: Vec3 = ((hit[0] - source[0]) / d_inc, (hit[1] - source[1]) / d_inc,
                        (hit[2] - source[2]) / d_inc)
+    # 沿有限面修正的同一正規化與投影算式，捨入成零的邊沒有鏡面路徑；不改留下路徑的方向或數字。
+    length = math.sqrt(sum(value * value for value in direction))
+    unit = tuple(value / length for value in direction)
+    for size, edge in zip(face.edge_lengths_m, face.edge_units, strict=True):
+        projection = size * math.sqrt(1.0 - sum(a * b for a, b in zip(edge, unit, strict=True)) ** 2)
+        if projection == 0.0:
+            return None
     # 斜面的法向與方向都是浮點單位向量，正入射時內積可能捨入成略大於 1；正放的面不受影響。
     cosine = min(1.0, abs(sum(normal * ray for normal, ray in zip(face.normal, direction, strict=True))))
     dist_m = d_inc + d_refl

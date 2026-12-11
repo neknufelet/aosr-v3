@@ -641,7 +641,7 @@ def search_objective_constants(project: GradientProject, scheme: Scheme,
                                model: ReducedModel) -> GradientObjectiveConstants:
     """這一次搜尋的目標常數：替身的頻率軸、``project.purpose`` 的梯度目標設定、方案座位組、替身的喇叭數。"""
     return gradient_objective_constants(np.asarray(model.frequencies_hz), search_objective_settings(project.purpose),
-                                        scheme.receiver_set, len(model.source_names))
+                                        scheme.receiver_set, len(model.source_names), frequency_axis=scheme.scene.low_frequency_axis)
 
 
 def load_problem(project: GradientProject) -> GradientProblem:

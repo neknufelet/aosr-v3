@@ -16,16 +16,18 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from aosr.config.quality_targets import QualityPurpose
+from aosr.gui.labels import LABELS
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _setting
 from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import reflection_words
+from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from aosr.scoring.reflections_cost import _flutter_scan
+from aosr.scoring.reflections_cost import _flutter_reason, _flutter_scan
 from aosr.search import ledger
 from aosr.search.refine import RefineLedger
 from aosr.search.run import SearchStatus
@@ -109,7 +111,7 @@ def placement_rows(folder: Path) -> dict[str, object]:
     except FileNotFoundError:
         return {"rows": [], **progress}
     scored = sorted((row for row in book.rows if row.outcome == "scored" and row.total_cost is not None),
-                    key=lambda row: (row.total_cost, -1 if row.trial_number is None else row.trial_number))
+                    key=lambda row: (row.total_cost,))
     params = _params(store)
     rows: list[dict[str, object]] = []
     for row in scored[:TOP]:
@@ -135,12 +137,12 @@ def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
     for response in responses:
         bucket = seats.setdefault(response.receiver_id, {})
         for point in response.points:
-            if LOW_HZ <= point.frequency_hz <= HIGH_HZ and point.level_db is not None and math.isfinite(point.level_db):
-                bucket.setdefault(point.frequency_hz, []).append(point.level_db)
+            if LOW_HZ <= point.frequency_hz <= HIGH_HZ and (point.level_db is None or math.isfinite(point.level_db)):
+                bucket.setdefault(point.frequency_hz, []).append(
+                    0.0 if point.level_db is None else 10 ** (point.level_db / 10))
     curves = []
     for receiver, levels in sorted(seats.items(), key=lambda item: (item[0] != primary, item[0])):
-        points = [[frequency, 10 * math.log10(sum(10 ** (db / 10) for db in values) / len(values))]
-                  for frequency, values in sorted(levels.items())]
+        points = [[frequency, level_db(sum(values) / len(values))] for frequency, values in sorted(levels.items())]
         curves.append({"receiver": receiver, "primary": receiver == primary, "points": points})
     return curves
 
@@ -162,10 +164,15 @@ def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[s
             paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db,
                           "order": path.order, "walls": [names.get(wall, wall) for wall in path.wall_sequence],
                           "over": path.broadband_level_db > thresholds[path.zone.value]})
-    alerts, _ = _flutter_scan(payload, purpose)
+    alerts, unassessed = _flutter_scan(payload, purpose)
     flutter = sorted({"–".join(names.get(wall, wall) for wall in alert.walls) for alert in alerts})
-    return {"error": "", "window_ms": payload.window_upper_ms, "threshold_db": min(thresholds.values()),
-            "paths": paths, "flutter": flutter}
+    evaluated = any(band.nominal_center_hz in payload.flutter_alert_band_centers_hz and _flutter_reason(band) is None
+                    for pair in payload.wall_pairs for band in pair.bands)
+    return {"error": "", "window_ms": payload.window_upper_ms,
+            "threshold_db": next(iter(thresholds.values())) if len(set(thresholds.values())) == 1 else None,
+            "thresholds_db": thresholds, "threshold_labels": {zone: LABELS[zone] for zone in ZONES},
+            "paths": paths, "flutter": flutter,
+            "flutter_evaluated": evaluated, "flutter_unassessed_bands": len(unassessed)}
 
 
 def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:

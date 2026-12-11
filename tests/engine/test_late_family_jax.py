@@ -257,3 +257,26 @@ def test_constant_absorption_takes_zero_real_part_like_cpu() -> None:
     assert np.asarray(result.invalid).tolist() == [False, False, True, True, False]
     assert values[:2].tolist() == [complex_random_incidence_absorption(z / rho_c) for z in lossless] == [0.0, 0.0]
     assert np.isnan(values[2]) and np.isnan(values[3]) and np.isfinite(values[4])
+
+
+def test_r6b_07_lossless_air_paris_is_nonnegative() -> None:
+    import jax
+    import jax.numpy as jnp
+    from aosr.config.paths import config_path
+    from aosr.config.physics_constants import load_physics_constants
+    from aosr.config.porous_model_ranges import load_porous_model_ranges
+    from aosr.materials.construction import surface_impedance_at_angles
+    from aosr.materials.construction_models import AirLayer, Assembly
+    from aosr.materials.transfer_matrix import diffuse_incidence_angles_deg
+    from aosr.physics.late_family_jax import paris_absorption_arrays
+
+    with jax.enable_x64():
+        air = load_physics_constants(config_path("physics_constants.toml"))
+        ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
+        angles = diffuse_incidence_angles_deg(method="paris")
+        material = Assembly(layers=(AirLayer(kind="air", thickness_m=0.1),), backing="rigid")
+        z, _ = surface_impedance_at_angles(material, jnp.asarray([125., 250., 500., 1000., 2000., 4000.]),
+                                           angles, air=air, ranges=ranges)
+        result = paris_absorption_arrays(z, angles, air.rho_c)
+        assert np.all(np.asarray(result.values) >= 0.0), np.asarray(result.values)
+        assert not np.any(np.asarray(result.invalid))

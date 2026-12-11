@@ -375,3 +375,24 @@ def test_same_damping_degenerate_pair_is_one_group_whose_sum_is_mesh_stable() ->
         single.append(rows[0].resonance_magnitude)
         grouped.append(rows[0].group_magnitude)
     assert max(grouped) / min(grouped) < max(single) / min(single)
+
+
+
+def test_r6e_near_rigid_modal_sum_rejects_unreliable_cancellation() -> None:
+    spectrum, operators = _spectrum(1e-6)
+    expansion = _prepare(spectrum, operators, 1e-6)
+    with pytest.raises(ArithmeticError, match="近剛性.*直接解"):
+        expansion.at_positions([SOURCE], [RECEIVER]).pressures([20, 40, 61.3, 80])
+
+
+def test_r6e_beta_002_modal_sum_still_converges_to_direct_solution() -> None:
+    frequencies = [20, 40, 61.3, 80]
+    errors = []
+    for cap in (85, 175, 270):
+        spectrum, operators = _spectrum(0.02, cap)
+        direct = solve_frequency_responses(operators, right_hand_side=point_source_load(operators, SOURCE),
+            receiver=RECEIVER, frequencies_hz=frequencies, wall_impedances=_walls(0.02),
+            density_kg_m3=RHO, sound_speed_m_s=C)
+        modal = _prepare(spectrum, operators, 0.02).at_positions([SOURCE], [RECEIVER]).pressures(frequencies)[0, 0]
+        errors.append(np.linalg.norm(modal - direct))
+    assert errors[-1] < errors[-2] < errors[0]

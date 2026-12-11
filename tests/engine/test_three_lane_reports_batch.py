@@ -392,3 +392,25 @@ def test_candidate_fem_wrapper_equals_per_pair_fem_bitwise_on_a_small_room() -> 
             wall_impedances=walls, frequencies_hz=frequencies,
             density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED,
         )
+
+
+def test_solve_reports_checks_materials_even_with_legacy_impedance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """給了合法舊阻抗格，材料六面仍要照驗（6c L5）；兩份數值不同是刻意允許的（物理一律從材料取，見 test_material_flow）。"""
+    from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
+    from aosr.materials.construction_models import ConstantImpedance
+
+    monkeypatch.setattr(three_lane_report, "_solve_fem_energies", _fake_many_fem)
+    monkeypatch.setattr(three_lane_report, "_solve_report_late_decay", _fast_late_decay)
+    materials = _flow_materials(WALLS)
+    materials[Wall.FLOOR] = ConstantImpedance.model_construct(impedance_pa_s_m=-1.0)
+    with pytest.raises(ValueError, match="floor 必須是正有限實數阻抗"):
+        three_lane_report_batch.solve_reports(
+            source_model=SourceModelSpec(kind=SourceModelKind.OMNIDIRECTIONAL),
+            room=ROOM, sources={"left": SOURCES["left"]}, receivers={"front": RECEIVERS["front"]},
+            sound_speed_m_s=SOUND_SPEED, density_kg_m3=DENSITY,
+            impedance_by_wall=WALLS, materials_by_wall=materials, scattering_by_wall=None,
+            capability=None, reflection_order_k=REFLECTION_ORDER_K,
+            low_frequency_axis=LowFrequencyAxis.SEARCH, batch_fem=True,
+        )
