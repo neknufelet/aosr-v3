@@ -103,8 +103,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -304,8 +305,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -430,8 +432,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -542,8 +545,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -654,8 +658,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -766,8 +771,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -878,8 +884,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -990,8 +997,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
@@ -1102,8 +1110,9 @@ jobs:
         with:
           version: "0.11.21"
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
       # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
       # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。

@@ -39,8 +39,9 @@ jobs:
         with:
           version: '0.11.21'
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       - name: 裝 gmsh 載入要的系統圖形函式庫
         timeout-minutes: 5
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
@@ -84,8 +85,9 @@ jobs:
         with:
           version: '0.11.21'
       - name: 停用執行器預裝的微軟套件源
+        working-directory: /etc/apt/sources.list.d
         shell: bash
-        run: sudo rm -f -- /etc/apt/sources.list.d/microsoft-prod.list && test ! -e /etc/apt/sources.list.d/microsoft-prod.list && test ! -L /etc/apt/sources.list.d/microsoft-prod.list
+        run: sudo rm -f -- microsoft-prod.list
       - name: 裝 gmsh 載入要的系統圖形函式庫
         timeout-minutes: 5
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1

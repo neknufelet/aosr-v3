@@ -104,6 +104,14 @@ reason = "刻意指向 repo 外、2026-10-14 已刪除的備份：清空重來�
 [by_design.cited_in]
 "docs/archive/history-2026-q3.md" = 1
 
+# ── 雲端執行器外部系統目錄 ──
+[[by_design]]
+path = "/etc/apt/sources.list.d"
+reason = "雲端執行器預裝套件源目錄（停用微軟套件源步驟的工作目錄，執行器外部絕對路徑，#1324）。"
+[by_design.cited_in]
+".github/workflows/verify.yml" = 9
+".github/workflows/browser-flake-nightly.yml" = 2
+
 
 # ── 刻意不進版控的產出物（.gitignore 有它，執行期才長出來） ──
 [[by_design]]

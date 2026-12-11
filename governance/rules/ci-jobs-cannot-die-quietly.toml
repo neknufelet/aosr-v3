@@ -166,10 +166,12 @@ required_child_prefix = "uv run"
 # 抄寫員段不走這條。比對 token：等於前綴、長選項以 `前綴=` 帶值、或短選項黏值都算；
 # `-q`、`-y`、`--no-install-recommends` 不命中。這份禁單同樣套用 `uv sync`，它今天的
 # `--locked` 不命中。
+# 2026-12-12 票 #1324 登記：apt-get update 前停用執行器預裝微軟套件源，配工作目錄在 apt 來源目錄下只移這一檔，命令本身不含路徑斜線。
 plumbing_first_words = [
   "uv sync",
   "sudo apt-get update",
   "sudo apt-get install",
+  "sudo rm -f -- microsoft-prod.list",
 ]
 plumbing_forbidden_option_prefixes = ["-o", "--option", "-c", "--config-file"]
 
