@@ -51,10 +51,30 @@ def _finish_build(data_dir: Path, launcher: FakeLauncher, build_id: str, *, exit
             build_seconds=10.0, validation_seconds=5.0, within_contract=verdict == "installed", finished_at=time.time(),
         )
         (work / RESULT_FILE).write_text(result.model_dump_json(), encoding="utf-8")
-    launcher.active.discard(unit)
     if not vanished:
         gradient_exec.write_exit(build_dir / "steps" / "0.exit.json",
                                  gradient_exec.StepExit(exit_code=exit_code, error=None, finished_at=time.time()))
+    launcher.active.discard(unit)
+
+
+def test_finish_build_records_exit_before_launcher_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """假服務不在時必須已寫好這一步的離開碼。"""
+    launcher = FakeLauncher()
+    build_id = "example"
+    unit = f"{BUILD_UNIT_PREFIX}{build_id}"
+    launcher.active.add(unit)
+    exit_path = tmp_path / SLOTS_DIR / "builds" / build_id / "steps" / "0.exit.json"
+    exit_path.parent.mkdir(parents=True)
+    write_exit = gradient_exec.write_exit
+
+    def record_exit(path: Path, step: gradient_exec.StepExit) -> None:
+        assert launcher.is_active(unit), "服務已消失，伺服器可能把失敗誤判成中斷"
+        write_exit(path, step)
+
+    monkeypatch.setattr(gradient_exec, "write_exit", record_exit)
+    _finish_build(tmp_path, launcher, build_id, exit_code=EXIT_FAILED)
+    assert exit_path.is_file()
+    assert not launcher.is_active(unit)
 
 
 def _prepare(data_dir: Path, launcher: FakeLauncher, *, poll_interval: float = 0.05) -> GradientPrepare:
