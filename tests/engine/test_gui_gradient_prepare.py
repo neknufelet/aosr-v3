@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -23,7 +24,7 @@ from aosr.gradient.surrogate_files import (
 from aosr.gui import gradient_exec
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_plan import GradientRequest
-from aosr.gui.gradient_prepare import GradientPrepare
+from aosr.gui.gradient_prepare import GradientPrepare, PendingPrepare
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX, SurrogateBuilds
 from aosr.gui.surrogate_slots import SLOTS_DIR
@@ -71,11 +72,21 @@ def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
     raise AssertionError("等待伺服器自動接續逾時")
 
 
-def test_prepare_builds_surrogate_and_auto_starts_search_once(tmp_path: Path) -> None:
+def test_prepare_builds_surrogate_and_auto_starts_search_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """沒有替身時先建替身；建好放進格子後伺服器背景自動接續開跑一次，不重複開。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     prep = _prepare(data_dir, launcher)
+    commit_waiting = threading.Event()
+    release_commit = threading.Event()
+    original_commit = prep._commit_after_launch
+
+    def hold_commit(target_build_id: str, updated: PendingPrepare, *, claimed: bool) -> None:
+        commit_waiting.set()
+        release_commit.wait()
+        original_commit(target_build_id, updated, claimed=claimed)
+
+    monkeypatch.setattr(prep, "_commit_after_launch", hold_commit)
     try:
         started = prep.start(NAME, GradientRequest(max_steps=42), max_full_solves=1200)
         assert started["preparing"] is True
@@ -90,15 +101,21 @@ def test_prepare_builds_surrogate_and_auto_starts_search_once(tmp_path: Path) ->
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
         _wait_until(lambda: len(launcher.launched) == 2)
+        _wait_until(commit_waiting.is_set)
         search_unit, search_argv, _, _ = launcher.launched[1]
         assert "surrogate" not in search_unit
         assert search_argv[search_argv.index("--max-steps") + 1] == "42"
 
+        pending = cast(Record, prep.status()["prepare"])
+        assert pending["state"] == "preparing" and pending["job_id"] is None
+        release_commit.set()
+        _wait_until(lambda: cast(Record, prep.status()["prepare"])["state"] == "started")
         status = cast(Record, prep.status()["prepare"])
         assert status["state"] == "started" and isinstance(status["job_id"], str)
         assert prep.advance() is False
         assert len(launcher.launched) == 2
     finally:
+        release_commit.set()
         prep.close()
 
 
