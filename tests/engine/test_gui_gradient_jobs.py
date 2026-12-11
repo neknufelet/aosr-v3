@@ -994,3 +994,24 @@ def test_completion_probe_does_not_block_or_repeat(tmp_path: Path, monkeypatch: 
     from tests.engine._gradient_completion_cases import completion_case
 
     completion_case(tmp_path, monkeypatch, case)
+
+
+def test_empty_user_library_never_reads_the_frequency_axis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1813：資料目錄沒有 materials.json（空使用者材料庫）時，建漸進搜尋計畫不准讀頻點；其餘計畫建立照走產品程式。
+
+    考卷把頻點讀取函式換成「一讀就報錯」的觀察守衛；輸入是合法的兩區方案與搜尋設計。"""
+    from aosr.gui import gradient_jobs
+    from aosr.gui.material_editor import user_library_path
+
+    data_dir = _data(tmp_path)
+    assert not user_library_path(data_dir).exists(), "夾具必須是沒有使用者材料庫的資料目錄"
+
+    def guard(*args: object, **kwargs: object) -> tuple[object, ...]:
+        raise AssertionError("empty material library read frequency axis")
+
+    monkeypatch.setattr(gradient_jobs, "low_frequency_axis_frequencies", guard)
+    warnings: list[str] = []
+    plan, _materials, entries = _jobs(data_dir, FakeLauncher()).plan(
+        _scheme(), _design(SEARCH), GradientRequest(), material_warnings=warnings)
+    assert entries == () and warnings == []
+    assert plan.surfaces == surface_ids(scheme_patch_keys(_scheme()))

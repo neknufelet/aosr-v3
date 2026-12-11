@@ -348,13 +348,17 @@ class GradientJobs:
                            depth_targets=library_depth_targets(materials.settings, entries,
                                                                read_original=read_original or self._read_original),
                            tie_inputs=TieInputs(materials.presets, entries, self.capabilities), pair=pair)
-        axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH_48)[0]
-        try:
-            notes = check_reachable_materials(materials, axis, reachable=plan_reachable(plan, materials.settings),
-                                              entries=entries, density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s)
-        except MaterialsRefused as error:
-            raise PlanRefused(str(error)) from error
+        # 空使用者材料庫（資料目錄沒有 materials.json）沒有材料要核對：不讀頻點，也不叫材料檢查（#1813）。
+        # 有材料庫時照舊讀軸、照舊核對，行為不變。
+        notes: Sequence[str] = ()
+        if entries:
+            axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH_48)[0]
+            try:
+                notes = check_reachable_materials(materials, axis, reachable=plan_reachable(plan, materials.settings),
+                                                  entries=entries, density_kg_m3=scheme.scene.density_kg_m3,
+                                                  sound_speed_m_s=scheme.scene.sound_speed_m_s)
+            except MaterialsRefused as error:
+                raise PlanRefused(str(error)) from error
         if material_warnings is not None:
             material_warnings.extend(notes)
         return plan, materials, entries
