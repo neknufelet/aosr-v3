@@ -220,7 +220,19 @@ function previewHolds() {
 function loadPlan() {
   const pick = byId("scheme-pick");
   const name = pick.value;
-  if (!name) { pick.value = schemeId || ""; return false; }
+  if (!name) {
+    // 下拉有「選一份方案…」那一項：人自己選回空白，照舊保留上一次明確選擇。
+    if (pick.querySelector('option[value=""]')) { pick.value = schemeId || ""; return false; }
+    // 下拉沒有這一項、值卻是空的：這一場的方案不在清單裡（重建替身時那一份已經被刪掉）。
+    // 換成沒有方案的狀態，讓 readPlan 收掉舊的四塊並講一句，不把舊的那份留在畫面上（#1205）。
+    schemeId = "";
+    ++selectionSeq;
+    linkToInput("");
+    const query = new URLSearchParams();
+    if (selectedJob) query.set("job", selectedJob);
+    history.replaceState(null, "", `/gradient${query.toString() ? `?${query}` : ""}`);
+    return readPlan();
+  }
   ++selectionSeq;
   if (name !== schemeId) {
     budgetTyped = false;
@@ -245,7 +257,6 @@ function markDefault(id, value) {
 }
 
 async function readPlan() {
-  if (!schemeId) return false;
   const seq = ++planSeq;
   clearTimeout(previewTimer);
   for (const id of PLAN_BLOCKS) byId(id).hidden = true;
@@ -261,6 +272,11 @@ async function readPlan() {
   say("form-message", "");
   restoreStartMessage();
   refreshStart();
+  // 沒有方案代號：四塊已經收起來，這裡只留一句白話，不拿舊的那份或空代號去問伺服器（#1205）。
+  if (!schemeId) {
+    say("scheme-message", "這一場的方案不在清單裡，先重新整理網頁，再選一次方案。", true);
+    return false;
+  }
   say("scheme-message", "正在讀這份方案的開跑選項…");
   const installedSlots = new Set();
   installsDuringPlan = installedSlots;
