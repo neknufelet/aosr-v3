@@ -287,17 +287,17 @@ def _joined_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: st
 
 def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                             sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
-                            settings: Mapping[str, object] | None) -> None:
+                            settings: Mapping[str, object] | None, *, keep_fill_ids: bool = False) -> None:
     """新框與舊畫框以外的地方，材料、散射與做法都要跟切之前一樣（逐塊審主線第五步 Astra 高 H1）。補滿時離新框不到最小邊的
     舊分界不切（不然剩一條窄條），那一條照中心所在的原區認：兩邊不一樣就是默默換掉框外的東西（修前右上 0.2 m² 從 15000 變
-    12000、做法與深度上限也跟著掉）。這種一刀就拒收，點名哪一塊、標出位置；舊分界兩邊一樣、或只差浮點那一絲的照切。"""
+    12000、做法與深度上限也跟著掉）。搬門窗時，同材同做法的舊區也要保留分界；被新框完全蓋住的舊區沒有框外的格可比。"""
     autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not autos:
         return
     kept = [box for box, _ in rectangles if not is_fill_id(box.id)] + list(drawn)
 
     def key(source: str, surface: dict[str, object]) -> str:
-        return _surface_key(source, surface, settings)
+        return source if keep_fill_ids else _surface_key(source, surface, settings)
 
     def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
         return sorted({low, high, *(edge for edge in edges if low < edge < high)})
@@ -322,8 +322,9 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 if key(old_source, old_surface) == key(new_source, new_surface):
                     continue
                 _joined_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
+    change = "併入「{new}」" if keep_fill_ids else "換成「{new}」的材料或做法"
     problems = [f"牆面 {wall}：這一刀會把框外 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺那一塊從「{old}」"
-                f"換成「{new}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
+                f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
     if problems:
         raise ZoneCutError("；".join(problems), problems, outside=[box for box, _, _ in marks])
@@ -515,7 +516,8 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
         raise ZoneCutError("；".join(problems), problems, thin)
     freed: list[dict[str, object]] = []
     sources = _inherited(result, previous, whole, settings.get(wall) if settings else None, freed_from=freed)
-    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None)
+    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None,
+                            keep_fill_ids=keep_fill_ids)
     fill_ids = _fill_ids_after_move(result, previous, sources) if keep_fill_ids else {}
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
