@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import threading
 import time
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TypedDict
 
@@ -18,10 +19,11 @@ from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import run_stage_one
 from aosr.runtime import FemCompute
 from aosr.search import cli, stage_one_worker
-from aosr.search.run import CandidateJob, SearchStatus
+from aosr.search.run import CandidateJob, SearchStatus, UserStopped
 from aosr.search.settings import SearchSettings
 from aosr.search.stage_one_worker import StageOneCompute
 from aosr.search.store import SearchIdentity, SearchStore
+from aosr.search.worker import _Active
 from tests.engine import _search_stage_one_cases as search
 from tests.engine import _stage_one_cases as cases
 from tests.engine._search_room_loop_cases import layout_for
@@ -480,4 +482,139 @@ def test_stage_one_compute_should_stop_aborts_both_waves(
         _assert_all_children_dead(cap_root)
     finally:
         stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)
+
+
+def _prepare_stop_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, search_cap_s: float | None,
+) -> tuple[SearchStore, Path, StageOneCompute, tuple[CandidateJob, CandidateJob], list[tuple[str, bool]]]:
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, identity = _prepare_child(cap_root, monkeypatch, sleep_s=0.0)
+    store = search.make_store(tmp_path / "store", layout=layout_for())
+    doc0 = json.loads((cap_root / "template").read_bytes())
+    doc0["origin"]["trial_number"] = 0
+    (cap_root / "template-0").write_text(json.dumps(doc0), encoding="utf-8")
+    job0 = CandidateJob(0, cases.scheme(), tmp_path / "result.json")
+    second = _second_job(cap_root, job0)
+    other_scene = second.scheme.scene.model_copy(update={"reflection_order_k": 3})
+    job1 = CandidateJob(1, second.scheme.model_copy(update={"scene": other_scene}), tmp_path / "other.json")
+    worker = StageOneCompute(
+        capabilities_path=cap_root,
+        engine_commit="test",
+        search_id="test",
+        fem_root=tmp_path / "fem",
+        identity=identity,
+        runner=(sys.executable, str(script), "stage-one"),
+        slice_runner=(sys.executable, str(script), "fem-slice"),
+        poll_s=0.1,
+        search_cap_s=search_cap_s,
+        should_stop=store.stop_path.exists,
+    )
+    spawns: list[tuple[str, bool]] = []
+    real_spawn = worker.processes._spawn
+
+    def record_spawn(command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
+        spawns.append((command[2], store.stop_path.exists()))
+        return real_spawn(command, stderr_path)
+
+    monkeypatch.setattr(worker.processes, "_spawn", record_spawn)
+    return store, cap_root, worker, (job0, job1), spawns
+
+
+def _trigger_cli_stop(store: SearchStore) -> None:
+    assert cli.main(["stop", str(store.path)]) == 0
+    assert store.stop_path.is_file()
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+def test_stop_during_first_wave_planning_blocks_next_group_scheme_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None,
+) -> None:
+    """第一波規劃每組方案時寫入停止記號：立即退出，不寫出下一組方案檔、不啟動任何子行程。"""
+    store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    first_scheme = store.scheme_path_for(jobs[0].result_path)
+    second_scheme = store.scheme_path_for(jobs[1].result_path)
+    writes_after_stop: list[str] = []
+    real_write = Path.write_text
+
+    def stop_between_groups(path: Path, data: str, encoding: str | None = None,
+                            errors: str | None = None, newline: str | None = None) -> int:
+        if store.stop_path.exists() and path in (first_scheme, second_scheme):
+            writes_after_stop.append(path.name)
+        written = real_write(path, data, encoding=encoding, errors=errors, newline=newline)
+        if path == first_scheme:
+            assert not second_scheme.exists()
+            _trigger_cli_stop(store)
+        return written
+
+    monkeypatch.setattr(Path, "write_text", stop_between_groups)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker(jobs, 1))
+        assert writes_after_stop == []
+        assert not second_scheme.exists(), f"停止記號已存在，不准寫出 {second_scheme.name}"
+        assert spawns == []
+        assert not list(cap_root.glob("*.pid"))
+    finally:
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+def test_stop_before_second_wave_start_blocks_scheme_rewrite_and_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None,
+) -> None:
+    """第二波啟動函式寫檔前已存在停止記號：不重寫 result-scheme.json、不啟動子行程。"""
+    store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    scheme_path = store.scheme_path_for(jobs[0].result_path)
+    writes_after_stop: list[str] = []
+    real_write = Path.write_text
+    real_start = worker.processes._start
+
+    def record_write(path: Path, data: str, encoding: str | None = None,
+                     errors: str | None = None, newline: str | None = None) -> int:
+        if store.stop_path.exists() and path == scheme_path:
+            writes_after_stop.append(path.name)
+        return real_write(path, data, encoding=encoding, errors=errors, newline=newline)
+
+    def stop_on_start(job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
+        _trigger_cli_stop(store)
+        return real_start(job, parts)
+
+    monkeypatch.setattr(Path, "write_text", record_write)
+    monkeypatch.setattr(worker.processes, "_start", stop_on_start)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker((jobs[0],), 1))
+        assert writes_after_stop == []
+        assert spawns == [("fem-slice", False)]
+        assert not list(cap_root.glob("stage-one-*.pid"))
+    finally:
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+def test_stop_after_second_wave_scheme_write_blocks_child_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None,
+) -> None:
+    """第二波寫出方案後、建立子行程前寫入停止記號：立即退出，不啟動子行程。"""
+    store, cap_root, worker, jobs, spawns = _prepare_stop_probe(tmp_path, monkeypatch, search_cap_s=search_cap_s)
+    scheme_path = store.scheme_path_for(jobs[0].result_path)
+    real_write = Path.write_text
+
+    def stop_at_rewrite(path: Path, data: str, encoding: str | None = None,
+                        errors: str | None = None, newline: str | None = None) -> int:
+        existed = path == scheme_path and path.exists()
+        written = real_write(path, data, encoding=encoding, errors=errors, newline=newline)
+        if existed:
+            _trigger_cli_stop(store)
+        return written
+
+    monkeypatch.setattr(Path, "write_text", stop_at_rewrite)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker((jobs[0],), 1))
+        assert spawns == [("fem-slice", False)]
+        assert not list(cap_root.glob("stage-one-*.pid"))
+    finally:
         _cleanup_pids(cap_root)

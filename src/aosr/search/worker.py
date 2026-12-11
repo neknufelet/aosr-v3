@@ -222,7 +222,8 @@ class SubprocessCompute:
                  runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "run"),
                  slice_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "fem-slice"),
                  poll_s: float = 0.5, lock_fd: int | None = None, fem: FemCompute | None = None,
-                 fem_stage: FemStage = "placement_search_fem") -> None:
+                 fem_stage: FemStage = "placement_search_fem",
+                 should_stop: Callable[[], bool] | None = None) -> None:
         if not math.isfinite(poll_s) or poll_s <= 0:
             raise ValueError("poll_s 必須有限且為正數")
         # 低頻有限元素裝置（#1639）：不給是舊排版（分片數＝同時工作數、子行程單緒處理器），只留給考卷與手動命令列。
@@ -237,6 +238,7 @@ class SubprocessCompute:
         self.slice_runner = tuple(slice_runner)
         self.poll_s = poll_s
         self.lock_fd = lock_fd
+        self.should_stop = should_stop
 
     def _child_fem(self) -> FemCompute | None:
         """每支子行程拿到的裝置設定：顯卡照原樣；處理器每支一核（同時開幾支由父行程排）。"""
@@ -279,6 +281,7 @@ class SubprocessCompute:
                                     cwd=Path(__file__).resolve().parents[3])
 
     def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
+        _raise_if_stopped(self.should_stop)
         # 子行程的工作目錄是 repo 根，相對路徑在那裡會指到別處，一律先轉成絕對路徑。
         result_path = job.result_path.resolve()
         scheme_path = SearchStore.scheme_path_for(result_path)
@@ -293,6 +296,7 @@ class SubprocessCompute:
             command.extend(("--placement-shift", job.shift_name))
         if parts:
             command.extend(("--fem-parts", *(str(path) for path in parts)))
+        _raise_if_stopped(self.should_stop)
         process = self._spawn(command, stderr_path)
         return _Active(job, process, stderr_path)
 
@@ -307,7 +311,9 @@ class SubprocessCompute:
         """為一組場景寫方案並規劃命令；版面、軸預設與分片公式沿用單組行為。"""
         schemes = tuple(SearchStore.scheme_path_for(job.result_path.resolve()) for job in jobs)
         for job, path in zip(jobs, schemes, strict=True):
+            _raise_if_stopped(self.should_stop)
             path.write_text(job.scheme.model_dump_json() + "\n", encoding="utf-8")
+        _raise_if_stopped(self.should_stop)
         axis = jobs[0].scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
         count = self._slice_count(len(low_frequency_axis_frequencies(axis)[0]), max_workers)
         self.fem_root.mkdir(parents=True, exist_ok=True)
@@ -328,13 +334,15 @@ class SubprocessCompute:
         return ("--gpu-slots", str(self._card_processes()))
 
     def _plan_parts(self, jobs: Sequence[CandidateJob], max_workers: int,
-                    observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None
+                    observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None,
+                    *, should_stop: Callable[[], bool] | None = None,
                     ) -> tuple[tuple[tuple[Path, ...], ...], dict[str, tuple[Path, ...]],
                                list[tuple[int, Path, tuple[str, ...], list[CandidateJob]]]]:
         """沿用場景位元組分組與指令順序；觀測者另收到每組的完整題號與片數。
 
         與候選對齊的路徑用規劃時那一次序列化的鍵查，不在分片跑完後重新序列化場景。
         """
+        stop_check = self.should_stop if should_stop is None else should_stop
         keys = tuple(job.scheme.scene.model_dump_json() for job in jobs)
         groups: dict[str, list[CandidateJob]] = {}
         for key, job in zip(keys, jobs, strict=True):
@@ -342,6 +350,7 @@ class SubprocessCompute:
         parts_by_key: dict[str, tuple[Path, ...]] = {}
         commands: list[tuple[int, Path, tuple[str, ...], list[CandidateJob]]] = []
         for key, group in groups.items():
+            _raise_if_stopped(stop_check)
             parts, group_commands = self._slice_commands(group, max_workers)
             parts_by_key[key] = parts
             if observe is not None:
@@ -366,6 +375,22 @@ class SubprocessCompute:
             raise RuntimeError("沒有上限的分片不應該有被放棄的組")
         return parts
 
+    def _launch_slice(self, index: int, part: Path, command: Sequence[str], group: Sequence[CandidateJob],
+                      key: str, group_slices: int, run: _SliceRun, completed: Queue[_Slice], order: Lock,
+                      observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None,
+                      stop_check: Callable[[], bool] | None) -> None:
+        stderr_path = SearchStore.stderr_path_for(part)
+        started = _clock() if observe is not None else None
+        _raise_if_stopped(stop_check)
+        item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
+        item.started = started
+        if observe is not None and self.fem is not None and self.fem.device == "gpu":
+            item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
+        run.add(item, key)
+        if observe is not None:
+            observe(group, group_slices, item)
+        _watch(item, completed, order)
+
     def _parts_or_abandoned(self, jobs: Sequence[CandidateJob], max_workers: int, *,
                             observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None,
                             wake: Callable[[float], Collection[str]] | None = None,
@@ -374,8 +399,9 @@ class SubprocessCompute:
         """同 :meth:`_parts_by_job`；另收 ``wake``：每次醒來問它哪幾組（場景鍵）超過上限，那幾組的分片當場停掉、
         還沒開的不開，那幾組的候選回 ``None``（#1646 單題超時跳過），其他組照算。被停掉的分片離開碼非零，不當成失敗。
         """
-        _raise_if_stopped(should_stop)
-        by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe)
+        stop_check = self.should_stop if should_stop is None else should_stop
+        _raise_if_stopped(stop_check)
+        by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe, should_stop=stop_check)
         keys = tuple(job.scheme.scene.model_dump_json() for job in jobs)
         limit = self._slice_workers(max_workers)
         if self.fem is not None:
@@ -390,7 +416,7 @@ class SubprocessCompute:
         try:
             while run.active or not exhausted:
                 while len(run.active) < limit and not exhausted:
-                    _raise_if_stopped(should_stop)
+                    _raise_if_stopped(stop_check)
                     run.drain(completed)
                     task = next(pending, None)
                     if task is None:
@@ -400,28 +426,20 @@ class SubprocessCompute:
                     key = group[0].scheme.scene.model_dump_json()
                     if key in run.abandoned:
                         continue
-                    stderr_path = SearchStore.stderr_path_for(part)
-                    started = _clock() if observe is not None else None
-                    item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
-                    item.started = started
-                    if observe is not None and self.fem is not None and self.fem.device == "gpu":
-                        item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
-                    run.add(item, key)
-                    if observe is not None:
-                        observe(group, len(parts_by_key[key]), item)
-                    _watch(item, completed, order)
+                    self._launch_slice(index, part, command, group, key, len(parts_by_key[key]),
+                                       run, completed, order, observe, stop_check)
                 if not run.active:
                     break
-                _raise_if_stopped(should_stop)
+                _raise_if_stopped(stop_check)
                 try:
                     finished = completed.get(timeout=self.poll_s)
                 except Empty:
-                    _raise_if_stopped(should_stop)
+                    _raise_if_stopped(stop_check)
                     run.woke()
                     continue
-                _raise_if_stopped(should_stop)
+                _raise_if_stopped(stop_check)
                 run.settle(finished)
-            _raise_if_stopped(should_stop)
+            _raise_if_stopped(stop_check)
             return tuple(None if key in run.abandoned else parts for key, parts in zip(keys, by_job, strict=True))
         finally:
             _stop_all(run.active)

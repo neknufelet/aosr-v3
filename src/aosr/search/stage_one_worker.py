@@ -82,10 +82,13 @@ class StageOneCompute:
         self.identity, self.search_id = identity, search_id
         self.processes = SubprocessCompute(capabilities_path=capabilities_path, engine_commit=engine_commit,
             search_id=search_id, fem_root=fem_root, runner=runner, slice_runner=slice_runner, poll_s=poll_s, lock_fd=lock_fd,
-            fem=fem, fem_stage="room_search_fem")
+            fem=fem, fem_stage="room_search_fem", should_stop=self._is_stopped)
+
+    def _is_stopped(self) -> bool:
+        return self.should_stop is not None and self.should_stop()
 
     def _check_stop(self) -> None:
-        if self.should_stop is not None and self.should_stop():
+        if self._is_stopped():
             raise UserStopped()
 
     def _result(self, item: _Active, seconds: float) -> StageOneComputed:
