@@ -94,12 +94,19 @@ class ModalPositionResult:
     position_seconds: float
     sound_speed_m_s: float
     rigid: bool
+    component_zero_rad_s: float
 
     def pressures(self, frequencies_hz: Sequence[float] | NDArray[np.float64]) -> ComplexArray:
         """含負頻鏡像、靜態及純衰減的截斷模態和；不作任何頻域求解。"""
         frequencies = np.asarray(frequencies_hz, dtype=np.float64)
         if frequencies.ndim != 1 or not frequencies.size or np.any(~np.isfinite(frequencies)) or np.any(frequencies <= 0):
             raise ValueError("頻率必須是一維非空、正有限 Hz")
+        # 衰減根的絕對誤差為 component_zero；靜態與衰減兩項相消後，相對誤差放大成
+        # component_zero * ω / |ω_decay|²。達到解本身的量級就拒收，不另訂精度尺。
+        if not self.rigid and any(row.mode.kind is ModalKind.NONOSCILLATING_DECAY
+                and abs(row.mode.omega)**2 <= self.component_zero_rad_s * (2 * math.pi * float(frequencies.max()))
+                for row in self.entries):
+            raise ArithmeticError("牆近剛性，模態和相消後不可信，請用直接解")
         k = np.asarray(2 * math.pi * frequencies / self.sound_speed_m_s, dtype=np.complex128)
         pressure = np.zeros((len(self.sources), len(self.receivers), len(k)), dtype=np.complex128)
         for row in self.entries:
@@ -170,7 +177,7 @@ class ModalExpansion:
                     entries.append(ModalParticipation(source_index, receiver_index, i, mode, residue, magnitude, db,
                                                       double_pole, group, group_magnitude))
         return ModalPositionResult(source_points, receiver_points, tuple(entries), perf_counter() - started,
-                                   self.sound_speed_m_s, self.rigid)
+                                   self.sound_speed_m_s, self.rigid, self.spectrum.component_zero_rad_s)
 
     def _group_magnitude(self, group: tuple[int, ...], residues: ComplexArray, at: FemMode) -> float:
         """整群完整項在 at 這個共振頻率（Re ω）相加的大小；單一成員時等於自己的共振大小。"""

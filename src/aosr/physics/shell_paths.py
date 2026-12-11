@@ -19,6 +19,9 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from aosr.config.shell_lane import SHELL_MAX_IMAGE_SOURCES
 from aosr.geometry.shell_faces import (
@@ -169,8 +172,14 @@ def _distinct(level: _Level, traced: _Traced, tol_m: float) -> IntArray:
     keep = keep[np.lexsort(level.chains[keep].T[::-1])]
     if len(keep) < 2:
         return keep
-    cells = np.round(level.images[keep, -1, :] / tol_m).astype(np.int64)
-    _, first = np.unique(cells, axis=0, return_index=True)
+    images = level.images[keep, -1, :]
+    pairs = cKDTree(images).query_pairs(tol_m, output_type="ndarray")
+    graph = csr_matrix((np.ones(len(pairs), dtype=np.int8), (pairs[:, 0], pairs[:, 1])),
+                       shape=(len(keep), len(keep)))
+    count, labels = connected_components(graph, directed=False)
+    # 容差內相連的整群只留 keep 裡位置最小的列，維持平面序列的代表與輸出順序。
+    first = np.full(count, len(keep), dtype=np.int64)
+    np.minimum.at(first, labels, np.arange(len(keep)))
     return np.asarray(keep[np.sort(first)], dtype=np.int64)
 
 
@@ -207,7 +216,7 @@ def shell_path_table(
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{max_order} 階）："
-                             "請在 Rhino 把模型簡化（合併小面）或降低反射階數")
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
         traced = _trace(level, rcv, src, faces, tol_m)
@@ -346,7 +355,8 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
     for order in range(1, max_order + 1):
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
-            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階）")
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階），反射時間窗補算時碰到上限；"
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
         distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
@@ -378,7 +388,8 @@ def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, flo
     for step in range(1, order + 1):
         mirrored = _mirror(level, faces, tol_m, max_images - total)
         if mirrored is None:
-            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階）")
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階），篩檢要算到第 K+1 階（第 {order} 階）；"
+                             "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         level = mirrored
         total += len(level.chains)
     if not len(level.chains):

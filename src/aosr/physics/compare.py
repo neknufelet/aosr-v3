@@ -142,6 +142,7 @@ def wall_name_seq_from_identity(identity: tuple[int, int, int, int, int, int]) -
 
 def _dec_hex(value: float) -> dict[str, str]:
     """一個浮點同時存十進位與十六進位兩格（跟答案檔的 ``dec``／``hex`` 同形）。"""
+    value = float(value)
     return {"dec": repr(value), "hex": value.hex()}
 
 

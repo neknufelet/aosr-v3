@@ -79,7 +79,7 @@ def _prepare(
     # 舊實數格只守已驗輸入的契約；物理求值一律從材料取。
     if impedance_by_wall is not None:
         report._wall_impedances(impedance_by_wall)
-    elif surface_zones_by_wall is None:
+    if surface_zones_by_wall is None:
         _checked_material_walls(materials_by_wall)
     else:
         validate_surface_partition(room, surface_zones_by_wall)

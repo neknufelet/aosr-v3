@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import signal
@@ -53,6 +54,18 @@ class _Slice:
     lock: Lock = field(default_factory=Lock)
     started: float | None = None
     ended: float | None = None
+    lock_wait_path: Path | None = None
+
+    def lock_wait_s(self, until: float) -> float:
+        """只扣子行程真正等鎖的區間；沒有等鎖檔就沒有等待，壞 JSON 直接報錯。"""
+        if self.lock_wait_path is None:
+            return 0.0
+        try:
+            record: dict[str, float] = json.loads(self.lock_wait_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return 0.0
+        # 父行程的快照時間可能早於子行程寫下的拿鎖時間：等待終點截在 until，不扣未來的等待。
+        return max(0.0, min(record.get("acquired", until), until) - record["waiting_since"])
 
 
 class _SliceStampedQueue(Queue[_Slice]):
@@ -252,6 +265,8 @@ class SubprocessCompute:
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = self._child_env()
+        if self.fem is not None and self.fem.device == "gpu":
+            env["AOSR_FEM_LOCK_WAIT_PATH"] = str(stderr_path.with_suffix(".gpu-wait").resolve())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -380,6 +395,8 @@ class SubprocessCompute:
                     started = _clock() if observe is not None else None
                     item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
                     item.started = started
+                    if observe is not None and self.fem is not None and self.fem.device == "gpu":
+                        item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
                     run.add(item, key)
                     if observe is not None:
                         observe(group, len(parts_by_key[key]), item)

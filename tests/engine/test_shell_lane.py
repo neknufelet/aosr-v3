@@ -21,7 +21,7 @@ from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Solid, check_room_shell
 from aosr.geometry import shell_faces as shell_faces_module
-from aosr.geometry.shell_faces import ShellFaces, shell_faces
+from aosr.geometry.shell_faces import FloatArray, IntArray, ShellFaces, make_occluders, shell_faces
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.amplitude import Materials
 from aosr.physics.geometric_lane import solve_geometric_lane
@@ -36,7 +36,7 @@ from aosr.physics.shell_geometric_lane import (
 from aosr.physics.shell_late_energy import (
     normalized_form_factors, shell_late_geometry, solve_shell_late_energy_by_order,
 )
-from aosr.physics.shell_paths import load_path_table, path_pressures, save_path_table, shell_path_table
+from aosr.physics.shell_paths import _Level, _Traced, _distinct, load_path_table, path_pressures, save_path_table, shell_path_table
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 
 
@@ -874,3 +874,87 @@ def test_late_energy_with_one_lossless_layer_is_still_finite(settings: RoomShell
                                       frequencies_hz=FREQUENCIES, impedance_by_layer=IMPEDANCE | {"ceiling": _LOSSLESS})
     assert len(lane.late_energy) == len(FREQUENCIES)
     assert all(math.isfinite(energy) and energy > 0.0 for energy in lane.late_energy)
+
+
+
+def test_r6e_coincident_images_across_rounding_boundary_are_one_path() -> None:
+    from aosr.physics.shell_paths import _Level, _Traced, _distinct
+
+    images = np.zeros((2, 2, 3), dtype=np.float64)
+    images[:, -1, 0] = [1.5e-6 - 1e-15, 1.5e-6 + 1e-15]
+    level = _Level(np.array([[0], [1]], dtype=np.int64), images)
+    traced = _Traced(np.ones(2, dtype=np.bool_), np.zeros((2, 1), dtype=np.int64),
+                     np.ones((2, 1)), np.zeros((2, 1, 3)), np.zeros(2, dtype=np.bool_))
+    assert _distinct(level, traced, 1e-6).tolist() == [0]
+
+
+def _mainline_distinct(level: "_Level", traced: "_Traced", tol_m: float) -> "IntArray":
+    """控制組：主線 73d4c0390 的 shell_paths._distinct，取自審查 cmd0.sh 的 old。"""
+    keep = np.flatnonzero(traced.valid)
+    keep = keep[np.lexsort(level.chains[keep].T[::-1])]
+    if len(keep) < 2:
+        return keep
+    _, first = np.unique(np.round(level.images[keep, -1, :] / tol_m).astype(np.int64),
+                         axis=0, return_index=True)
+    return keep[np.sort(first)]
+
+
+def _rotated_cube() -> tuple[ShellFaces, "FloatArray"]:
+    """審查 cmd0.sh 的 4×4×4 方盒與平面順序，整體繞 z 軸轉 0.1 弧度。"""
+    c, s = math.cos(0.1), math.sin(0.1)
+    rot = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.]])
+    corners, normals, offsets = [], [], []
+    for axis in range(3):
+        other = [i for i in range(3) if i != axis]
+        for side in (0., 4.):
+            q = np.zeros(3)
+            q[axis] = side
+            u, v = np.eye(3)[other[0]] * 4, np.eye(3)[other[1]] * 4
+            normal = np.eye(3)[axis] * (1 if side == 0 else -1)
+            if np.dot(np.cross(u, v), normal) < 0:
+                u, v = v, u
+            corners.extend([np.array([q, q + u, q + u + v]) @ rot.T,
+                            np.array([q, q + u + v, q + v]) @ rot.T])
+            normals.append(rot @ normal)
+            offsets.append(float(normal @ q))
+    faces = ShellFaces(np.array(corners), tuple("abcdef"), np.repeat(np.arange(6), 2),
+                       np.repeat(np.arange(6), 2), np.array(normals), np.array(offsets),
+                       make_occluders(()), True, 12, np.ones(6, dtype=bool), np.zeros(6))
+    return faces, rot
+
+
+def test_rotated_cube_keeps_mainline_paths_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+    """相鄰點去重會把旋轉方盒的 63 條算成 65 條；代表列也必須逐位不變。"""
+    from dataclasses import fields
+    from aosr.physics import shell_paths
+
+    faces, rot = _rotated_cube()
+    source, receiver = tuple(rot @ (1., 1., 1.)), tuple(rot @ (3., 3., 1.))
+    actual = shell_path_table(faces, source, receiver, max_order=3, tol_m=1e-6)
+    monkeypatch.setattr(shell_paths, "_distinct", _mainline_distinct)
+    control = shell_path_table(faces, source, receiver, max_order=3, tol_m=1e-6)
+    assert control.path_count == actual.path_count == 63
+    for item in fields(actual):
+        left, right = getattr(actual, item.name), getattr(control, item.name)
+        if isinstance(left, np.ndarray):
+            assert left.shape == right.shape and left.dtype == right.dtype
+            assert left.tobytes() == right.tobytes(), item.name
+        else:
+            assert left == right, item.name
+
+
+@pytest.mark.parametrize("points, expected", [
+    ([(0., 0., 0.), (0.5e-6, 1., 0.), (1e-6, 0., 0.)], [0, 1]),
+    ([(0., 0., 0.), (1e-6, 0., 0.), (2e-6, 0., 0.)], [0]),
+])
+def test_distinct_merges_connected_images_despite_interleaving(
+        points: list[Corner], expected: list[int]) -> None:
+    """遠點插在 A、C 中間不能拆群；鏈式相連也須整群保留平面序列最小列。"""
+    images = np.zeros((3, 2, 3), dtype=np.float64)
+    images[:, -1, :] = points
+    level = _Level(np.array([[2], [0], [1]], dtype=np.int64), images)
+    traced = _Traced(np.ones(3, dtype=np.bool_), np.zeros((3, 1), dtype=np.int64),
+                     np.ones((3, 1)), np.zeros((3, 1, 3)), np.zeros(3, dtype=np.bool_))
+    # 預期位置以平面序列排好後計：插在中間的遠點是原列 1，A/C 群代表是原列 2。
+    ordered = np.array([1, 2, 0], dtype=np.int64)
+    assert _distinct(level, traced, 1e-6).tolist() == ordered[expected].tolist()
