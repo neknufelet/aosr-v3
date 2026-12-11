@@ -1,7 +1,12 @@
-"""多候選共用一張正式網格與頻域分解；能量逐個純量計算保留末位。"""
+"""多候選共用一張正式網格與頻域分解；能量逐個純量計算保留末位。
+
+回傳值仍是能量 tuple；:class:`FemEnergyValues` 額外帶著同批複數聲壓供報表逐點保存（#434），
+能量排序、逐位公式與計分都不變。
+"""
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import cast
 
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -19,6 +24,24 @@ from aosr.physics.fem_helmholtz import (
 from aosr.physics.fem_sweep_systems import solve_frequency_responses_many
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
+
+
+class FemEnergyValues(tuple[float, ...]):
+    """逐頻能量 tuple，另帶產生它的有限元素複數聲壓（#434）。
+
+    ``tuple`` 的部分仍是原本的 ``float(abs(value) ** 2)`` 序列，所以既有消費者與
+    考卷把它當一般 tuple 比對逐位不變；``pressures`` 只供報表多存實部／虛部，
+    不參與能量或計分。
+    """
+
+    pressures: tuple[complex, ...]
+
+    def __new__(
+        cls, energies: Iterable[float], pressures: Iterable[complex]
+    ) -> FemEnergyValues:
+        result = super().__new__(cls, (float(value) for value in energies))
+        result.pressures = tuple(complex(value) for value in pressures)
+        return result
 
 
 def solve_fem_energies_many(
@@ -55,11 +78,13 @@ def solve_fem_energies_many(
         frequencies_hz=frequencies_hz, wall_impedances=wall_impedances,
         density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
         frequency_indices=frequency_indices, zone_impedances=zone_impedances)
-    return {
-        candidate: {(source, receiver): tuple(float(abs(value) ** 2) for value in
+    return cast(dict[str, dict[tuple[str, str], tuple[float, ...]]], {
+        candidate: {(source, receiver): FemEnergyValues(
+                        tuple(float(abs(value) ** 2) for value in
+                              pressures[(candidate, source), (candidate, receiver)]),
                         pressures[(candidate, source), (candidate, receiver)])
                     for source in sources for receiver in receivers}
-        for candidate, (sources, receivers) in candidates.items()}
+        for candidate, (sources, receivers) in candidates.items()})
 
 
 def solve_plan_fem_energies_many(
@@ -110,10 +135,12 @@ def solve_plan_fem_energies_many(
         receivers={(c, n): p.as_tuple() for c, (_, receivers) in candidates.items() for n, p in receivers.items()},
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
         frequency_indices=frequency_indices)
-    return {candidate: {(source, receiver): tuple(float(abs(value) ** 2)
-                                                  for value in pressures[(candidate, source), (candidate, receiver)])
+    return cast(dict[str, dict[tuple[str, str], tuple[float, ...]]], {candidate: {(source, receiver): FemEnergyValues(
+                            tuple(float(abs(value) ** 2)
+                                  for value in pressures[(candidate, source), (candidate, receiver)]),
+                            pressures[(candidate, source), (candidate, receiver)])
                         for source in sources for receiver in receivers}
-            for candidate, (sources, receivers) in candidates.items()}
+            for candidate, (sources, receivers) in candidates.items()})
 
 
 def _layer_impedance(name: str, frame: PlanFrame, wall_impedances: FrequencyWallImpedances,

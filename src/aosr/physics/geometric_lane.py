@@ -83,6 +83,8 @@ class GeometricLaneResult:
     已經含散射留存；``late_energy`` 是晚期混響交給幾何路的**那一份**
     ``Σ_{k≤K}[1−(1−s)^k]·A_k + (E_late − Σ_{k≤K}A_k)``，不是晚期混響總量 ``E_late``。
     四欄相加等於 ``geometric_energy``。``reflection_order_k`` 是這一跑用的交接階數。
+    ``geometric_pressure`` 是早期鏡像法的複數總壓力（直達＋逐階縮放後的反射同調和，
+    #434）；它的模平方對應早期三欄相加，不含晚期。
     被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；(1−K) 不去任何地方。
     家具吸音以整件吸音量進晚期一族（家具紙第 23 條），不逐路徑分配 (1−|R|²)；家具不進有限元素。
     """
@@ -97,6 +99,7 @@ class GeometricLaneResult:
     reflection_order_k: int
     source_model: SourceModelSpec
     furniture: tuple[AbsoluteFurniture, ...] | None = None
+    geometric_pressure: tuple[complex, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,8 @@ class GeometricEarlyResult:
     三欄早期能量與 :class:`GeometricLaneResult` 同名那三欄同一個定義（含散射留存），
     反射欄是 ``|Σ_{k≤K}(1−s)^{k/2}·p_k + Σ_f p_f|²``，干涉欄是其與直達的交叉項。
     三欄相加等於 ``|p_direct + Σ_{k≤K}(1−s)^{k/2}·p_k + Σ_f p_f|²``。
+    ``geometric_pressure`` 是這個總和的複數本人（#434）；空 tuple 表示呼叫端自行建構的
+    舊結果沒帶相位。
     被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；(1−K) 不去任何地方。
     家具吸音以整件吸音量進晚期一族（家具紙第 23 條），不逐路徑分配 (1−|R|²)；家具不進有限元素。
     """
@@ -118,6 +123,7 @@ class GeometricEarlyResult:
     reflection_order_k: int
     source_model: SourceModelSpec
     furniture: tuple[AbsoluteFurniture, ...] | None = None
+    geometric_pressure: tuple[complex, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -586,6 +592,49 @@ def _partition_scattering(
                       else sum(w*s for w, s in zip(weights, values, strict=True))/denominator)
     return tuple(result)
 
+
+def _apply_source_directivity(
+    paths: list[RoomPath],
+    source_model: SourceModelSpec,
+    source: Point,
+    receiver: Point,
+    frequencies_hz: tuple[float, ...],
+) -> list[RoomPath]:
+    """解析近似時逐路徑乘 D；全向原樣回傳。"""
+    directivity = directivity_to_apply(source_model)
+    if directivity is None:
+        return paths
+    curve, aim = directivity
+    return apply_pressure_factor(
+        paths, receiver, frequencies_hz, SourceModel.TWO_PARAMETER,
+        source=source, aim=aim, params=curve,
+    )
+
+
+def _total_pressure(
+    direct_pressure: tuple[complex, ...],
+    reflected_pressure: tuple[complex, ...],
+) -> tuple[complex, ...]:
+    """直達與逐階縮放後反射同調和的複數總和（#434）。"""
+    return tuple(
+        direct + reflected
+        for direct, reflected in zip(direct_pressure, reflected_pressure, strict=True)
+    )
+
+
+def _apply_late_power_ratio(
+    late_energy: tuple[float, ...],
+    source_model: SourceModelSpec,
+    frequencies_hz: tuple[float, ...],
+) -> tuple[float, ...]:
+    """解析近似時晚期能量乘一次 g；全向原樣回傳。"""
+    directivity = directivity_to_apply(source_model)
+    if directivity is None:
+        return late_energy
+    g = two_parameter_power_ratio(frequencies_hz, directivity[0])
+    return tuple(value * float(ratio) for value, ratio in zip(late_energy, g, strict=True))
+
+
 def solve_geometric_early_lane(
     *,
     source_model: SourceModelSpec,
@@ -608,6 +657,7 @@ def solve_geometric_early_lane(
     丟 ``ValueError``（界線住那一支，這裡不抄第二份）。
     給了 ``reflection_sources`` 時，路徑反射與房間散射的阻抗都從它拿，``impedance_by_wall`` 只過格式檢查；
     它的頻率軸與 ρc 要跟這一路相同，不同就丟 ``ValueError``。
+    ``geometric_pressure`` 是早期總壓力（#434）；密軸與細軸都用同一支，讓報表逐點有相位。
     """
     impedance_rows = (_impedance_rows(impedance_by_wall, frequencies_hz)
                       if reflection_sources is None or not reflection_sources.has_rectangle_zones else {})
@@ -626,13 +676,7 @@ def solve_geometric_early_lane(
     )
     if furniture is not None:
         paths = list(_unblocked_room_paths(tuple(paths), source, receiver, furniture))
-    directivity = directivity_to_apply(source_model)
-    if directivity is not None:
-        curve, aim = directivity
-        paths = apply_pressure_factor(
-            paths, receiver, frequencies_hz, SourceModel.TWO_PARAMETER,
-            source=source, aim=aim, params=curve,
-        )
+    paths = _apply_source_directivity(paths, source_model, source, receiver, frequencies_hz)
     path_totals, pressure_sums = totals_and_pressure_sums_from_paths(paths)
     scattering = (_partition_scattering(room, reflection_sources, scattering_rows)
         if reflection_sources is not None and reflection_sources.has_rectangle_zones else _room_scattering(
@@ -649,6 +693,9 @@ def solve_geometric_early_lane(
     if furniture is not None:
         reflected_pressure = _add_furniture_pressure(reflected_pressure, furniture, source, receiver,
             frequencies_hz, rho_c_pa_s_per_m, sound_speed_m_s, source_model)
+    geometric_pressure = _total_pressure(
+        pressure_sums.direct_pressure, reflected_pressure
+    )
     return GeometricEarlyResult(
         frequencies_hz=frequencies_hz,
         direct_energy=path_totals.direct_energy,
@@ -661,6 +708,7 @@ def solve_geometric_early_lane(
         reflection_order_k=reflection_order_k,
         source_model=source_model,
         furniture=None if furniture is None else furniture.absolute_furniture,
+        geometric_pressure=geometric_pressure,
     )
 
 
@@ -719,10 +767,7 @@ def solve_geometric_lane(
     ) != frequencies_hz:
         raise ValueError("晚期混響的交接階數或頻率軸與幾何路不符")
     late_energy = _late_share_energy(late_result.bands, early.scattering)
-    directivity = directivity_to_apply(source_model)
-    if directivity is not None:
-        g = two_parameter_power_ratio(frequencies_hz, directivity[0])
-        late_energy = tuple(value * float(ratio) for value, ratio in zip(late_energy, g, strict=True))
+    late_energy = _apply_late_power_ratio(late_energy, source_model, frequencies_hz)
     return GeometricLaneResult(
         frequencies_hz=frequencies_hz,
         direct_energy=early.direct_energy,
@@ -739,6 +784,7 @@ def solve_geometric_lane(
         reflection_order_k=reflection_order_k,
         source_model=source_model,
         furniture=early.furniture,
+        geometric_pressure=early.geometric_pressure,
     )
 
 
