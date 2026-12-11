@@ -272,6 +272,40 @@ def _saved_height(page: Page, base: str) -> float:
     return float(cast(int | float, room["Lz"]))
 
 
+def _is_save_response(response: Response) -> bool:
+    return response.request.method == "PUT" and urlsplit(response.url).path == f"/api/schemes/{NAME}"
+
+
+def _intercept_first_save_bad_version(page: Page, bad_version: object) -> list[Route]:
+    held_results: list[Route] = []
+    injected = False
+
+    def on_results(route: Route) -> None:
+        if injected and not held_results:
+            held_results.append(route)
+        else:
+            route.continue_()
+
+    def on_scheme(route: Route) -> None:
+        nonlocal injected
+        if route.request.method != "PUT" or injected:
+            route.continue_()
+            return
+        fetched = route.fetch()
+        body = cast(dict[str, object], fetched.json())
+        body["version"] = bad_version
+        injected = True
+        route.fulfill(
+            status=fetched.status,
+            content_type="application/json",
+            body=json.dumps(body, ensure_ascii=False),
+        )
+
+    page.route("**/api/results", on_results)
+    page.route(f"**/api/schemes/{NAME}", on_scheme)
+    return held_results
+
+
 @pytest.mark.parametrize("bad_version", [123, None])
 def test_calculate_retry_after_unusable_save_version_retains_if_match_and_keeps_other_tab_save(
     tmp_path: Path, browser: Browser, bad_version: object,
@@ -288,53 +322,22 @@ def test_calculate_retry_after_unusable_save_version_retains_if_match_and_keeps_
         set_room(page, "Lz", "3.1")
         wait_settled(page)
 
-        held_results: list[Route] = []
+        held_results = _intercept_first_save_bad_version(page, bad_version)
         run_requests: list[Request] = []
-        injected = False
-
-        def on_results(route: Route) -> None:
-            if injected and not held_results:
-                held_results.append(route)
-            else:
-                route.continue_()
-
-        def on_scheme(route: Route) -> None:
-            nonlocal injected
-            if route.request.method != "PUT" or injected:
-                route.continue_()
-                return
-            fetched = route.fetch()
-            body = cast(dict[str, object], fetched.json())
-            body["version"] = bad_version
-            injected = True
-            route.fulfill(
-                status=fetched.status,
-                content_type="application/json",
-                body=json.dumps(body, ensure_ascii=False),
-            )
-
-        def is_save_response(response: Response) -> bool:
-            return response.request.method == "PUT" and urlsplit(response.url).path == f"/api/schemes/{NAME}"
-
-        page.route("**/api/results", on_results)
-        page.route(f"**/api/schemes/{NAME}", on_scheme)
         page.on("request", lambda r: run_requests.append(r) if r.method == "POST" and urlsplit(r.url).path == "/api/runs" else None)
 
-        with page.expect_response(is_save_response) as first_save:
+        with page.expect_response(_is_save_response) as first_save:
             in_step(page, "#calculate").click()
-        assert first_save.value.ok, first_save.value.text()
-        assert first_save.value.json()["version"] == bad_version
+        assert first_save.value.ok and first_save.value.json()["version"] == bad_version
 
         _wait_for_route(page, held_results)
         _save_from_second_tab(page, base, height=3.2)
-
         held_results[0].continue_()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         assert run_requests == [], "首次回覆版號不可用時，前端不得送出起算請求"
-        assert _saved_height(page, base) == 3.2
-        assert not marker.exists()
+        assert _saved_height(page, base) == 3.2 and not marker.exists()
 
-        with page.expect_response(is_save_response) as retry_save:
+        with page.expect_response(_is_save_response) as retry_save:
             in_step(page, "#calculate").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
