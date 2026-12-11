@@ -30,7 +30,9 @@ def test_moving_the_speakers_carries_the_ceiling_cloud_centre(browser: Browser, 
         expect(page.locator("#now-front")).to_have_value("1")
         before = json.loads(path.read_text(encoding="utf-8"))
         on_tab(page, "#now-front").fill("1.4")
-        on_tab(page, "#now-front").press("Tab")
+        with page.expect_response(lambda response: response.url.endswith("/api/cloud-centers")) as centers:
+            on_tab(page, "#now-front").press("Tab")
+        assert centers.value.ok
         page.wait_for_function("window.pendingSaves() === null")
         page.wait_for_load_state("networkidle")
         document = cast(Record, json.loads(path.read_text(encoding="utf-8")))

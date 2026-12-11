@@ -19,7 +19,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.physics import furniture_scene, late_energy, three_lane_report as report, three_lane_report_batch as batch
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.crossover import _room_measures, eyring_t60_by_band
-from aosr.physics.furniture_scene import furniture_absorption_area_m2, furniture_adjusted_absorption
+from aosr.physics.furniture_scene import FurnitureCurve, furniture_absorption_area_m2, furniture_adjusted_absorption
 from tests.engine import _furniture_energy_cases as case
 from tests.engine._furniture_absorption_cases import ITEMS, late_kwargs
 from tests.engine._precision_contracts import contract_value
@@ -45,15 +45,30 @@ def _catalog_alpha(material: str, frequency_hz: float) -> float:
     return float(curve["absorption"][curve["band_center_hz"].index(frequency_hz)])
 
 
-@pytest.mark.parametrize("kind", tuple(FurnitureKind), ids=str)
+@pytest.mark.parametrize("kind", tuple(kind for kind in FurnitureKind if kind != FurnitureKind.CHAIR), ids=str)
 def test_every_kind_uses_its_own_closed_form(kind: FurnitureKind) -> None:
-    """抓把「貼地」寫成只認沙發：椅子會被當懸空、多算底面；書桌少算一面也抓。"""
-    material = {"sofa": "fabric", "chair": "fabric", "ceiling_cloud": "absorptive_cloud"}.get(kind, "wood")
+    """抓沙發多算底面、書桌少算一面。"""
+    material = {"sofa": "fabric", "ceiling_cloud": "absorptive_cloud"}.get(kind, "wood")
     item = ITEMS[0].model_copy(update={"kind": kind, "material": material, "width_m": 1.1, "depth_m": 0.7, "height_m": 0.4})
-    # 考卷自己寫哪兩種貼地，不讀產品的 grounded。
+    # 考卷自己寫哪種貼地，不讀產品的 grounded。
     w, d, h = 1.1, 0.7, 0.4
-    area = w * d + 2.0 * h * (w + d) if kind in ("sofa", "chair") else 2.0 * w * d + 2.0 * h * (w + d)
+    area = w * d + 2.0 * h * (w + d) if kind == "sofa" else 2.0 * w * d + 2.0 * h * (w + d)
     assert furniture_absorption_area_m2((item,), (1000.0,), case.RHO_C) == (area * _catalog_alpha(material, 1000.0),)
+
+
+def test_chair_does_not_contribute_absorption() -> None:
+    chair = ITEMS[0].model_copy(update={"furniture_id": "legacy-chair", "kind": FurnitureKind.CHAIR})
+    frequencies = (125.0, 1000.0)
+    assert furniture_absorption_area_m2((chair,), frequencies, case.RHO_C) == (0.0, 0.0)
+    assert furniture_absorption_area_m2((*ITEMS, chair), frequencies, case.RHO_C) == (
+        furniture_absorption_area_m2(ITEMS, frequencies, case.RHO_C))
+
+
+@pytest.mark.parametrize(("curve", "alpha"), [("default", 0.59), ("lower", 0.32), ("upper", 0.70)])
+def test_furniture_absorption_area_uses_the_selected_curve(curve: FurnitureCurve, alpha: float) -> None:
+    sofa = ITEMS[0]
+    area = 1.80 * 0.75 + 2.0 * 0.65 * (1.80 + 0.75)
+    assert furniture_absorption_area_m2((sofa,), (1000.0,), case.RHO_C, curve=curve) == (area * alpha,)
 
 
 def test_several_items_sum_by_furniture_id_from_left() -> None:

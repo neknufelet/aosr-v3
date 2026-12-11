@@ -8,7 +8,7 @@ from aosr.geometry.furniture import FurnitureBox, contact_margin_m
 from aosr.geometry.shoebox import Point
 from aosr.gui.labels import speaker_label
 from aosr.physics.furniture_paths import Furniture
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.physics.report_furniture import AbsoluteFurniture, calculation_furniture
 from aosr.reporting.display import furniture_name
 from aosr.reporting.furniture_layout import FurnitureLayout, _box, direct_blockers
 from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, project_facing
@@ -155,9 +155,10 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
     """舊方案不加任何鍵；家具換算不了由輸入端點回問題，箱體失敗單獨降級。"""
     if not scheme.furniture and scheme.speaker_setup is None:
         return {}
-    items = absolute_furniture(scheme) or ()
+    items = absolute_furniture(scheme, include_chairs=True) or ()
     furniture = [_furniture(item, scheme) for item in items]
-    paths = _blocked_paths(scheme, items) if mark_blockers and items else []
+    modeled = calculation_furniture(items)
+    paths = _blocked_paths(scheme, modeled) if mark_blockers and modeled else []
     blocked = {name for path in paths for name in cast(tuple[str, ...], path["furniture_ids"])}
     for item in furniture:
         item["blocked"] = item["id"] in blocked
@@ -185,7 +186,7 @@ def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:
         return tuple(sorted(tuple(round(value, 9) + 0.0 for value in corner) for corner in _tilted_corners(item)))
 
     def boxes(scheme: Scheme) -> dict[str, tuple[object, ...]]:
-        return {item.furniture_id: shape(item) for item in absolute_furniture(scheme) or ()}
+        return {item.furniture_id: shape(item) for item in absolute_furniture(scheme, include_chairs=True) or ()}
     first, second = boxes(a), boxes(b)
     return tuple(f"furniture:{name}" for name in sorted(first.keys() | second.keys())
                  if first.get(name) != second.get(name))

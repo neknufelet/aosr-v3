@@ -11,6 +11,8 @@ from aosr.config.paths import config_path
 from aosr.reporting import evaluation
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import Scheme, absolute_furniture
+from tests.engine._furniture_cases import relative_item
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_repair import result
@@ -47,6 +49,37 @@ def test_obsolete_candidate_remeasures_without_rejecting_parts(
                                else ResultStanding.REMEASURED)
     assert loaded.result.candidate == result.candidate
     assert SchemeResult.model_validate_json(loaded.result.model_dump_json()) == loaded.result
+
+
+def test_saved_chair_input_loads_as_old_physics_without_erasing_file(
+    tmp_path: Path, result: SchemeResult,
+) -> None:
+    """舊結果逐對輸入含椅：方案仍保存椅子，讀回要明講不計入並要求重算。"""
+    document = result.model_dump(mode="json")
+    document["scheme"]["furniture"] = [relative_item(furniture_id="old-chair", kind="chair")]
+    scheme = Scheme.model_validate(document["scheme"])
+    chairs = absolute_furniture(scheme, include_chairs=True)
+    assert chairs is not None
+    for pair in document["pairs"]:
+        pair["input_document"]["furniture"] = [chair.model_dump(mode="json") for chair in chairs]
+    old_physics = "phys-v1:" + "f" * 64
+    assert result.physics_identity != old_physics
+    document["physics_identity"] = old_physics
+    path = tmp_path / "saved.json"
+    original = json.dumps(document)
+    path.write_text(original, encoding="utf-8")
+
+    loaded = load_document(tmp_path, document, result.physics_identity)
+
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert "座椅不計入" in loaded.note
+    assert loaded.result.scheme.furniture == scheme.furniture
+    assert path.read_text(encoding="utf-8") == original
+
+    tampered = json.loads(original)
+    tampered["pairs"][0]["input_document"]["furniture"][0]["material"] = "leather"
+    with pytest.raises(ValueError, match="input_document 的場景"):
+        SchemeResult.model_validate(tampered)
 
 
 @pytest.mark.parametrize("candidate", [None, [], "broken", {"candidate_id": "wrong"}, {}])

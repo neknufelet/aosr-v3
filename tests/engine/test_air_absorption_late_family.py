@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from collections.abc import Mapping
 
 import numpy as np
 from numpy.typing import NDArray
@@ -13,9 +14,10 @@ from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.source_reference import DIFFUSE_MONOPOLE_4PI
 from aosr.config.three_lane_crossover import EYRING_COEFFICIENT_S_PER_M
-from aosr.geometry.shoebox import Wall
+from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
 from aosr.physics import air_absorption, late_energy, three_lane_report_batch as batch
+from aosr.physics import furniture_scene, three_lane_report_zones
 from aosr.physics.furniture_scene import furniture_absorption_area_m2
 from aosr.physics.three_lane_report_zones import prepare_zoned_late_family
 from tests.engine import _furniture_energy_cases as case
@@ -86,6 +88,23 @@ def test_furniture_area_is_added_before_air() -> None:
         exact_energy = 4.0*DIFFUSE_MONOPOLE_4PI*(1.0-want)/(-surface*math.log1p(-want))
         assert band.late_reverberant_energy == pytest.approx(exact_energy, rel=tolerance, abs=0.0)
         assert abs(reversed_order-want)/want > tolerance
+
+
+def test_zoned_report_computes_furniture_epsilon_once_per_frequency(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = furniture_scene.furniture_absorption_fraction
+    seen: list[float] = []
+
+    def observe(room: Room, axis: tuple[float, ...], walls: Mapping[Wall, tuple[float, ...]],
+                area: tuple[float, ...]) -> tuple[float, ...]:
+        seen.extend(axis)
+        return original(room, axis, walls, area)
+
+    monkeypatch.setattr(furniture_scene, "furniture_absorption_fraction", observe)
+    monkeypatch.setattr(three_lane_report_zones, "furniture_absorption_fraction", observe)
+    surfaces, *_ = prepare_zoned_late_family(room=case.ROOM, zones=zones(Wall.FLOOR),
+        density_kg_m3=case.DENSITY, sound_speed_m_s=case.SPEED,
+        report_frequencies_hz=case.FREQUENCIES, reflection_order_k=1, furniture=ITEMS)
+    assert tuple(seen) == surfaces.frequencies_hz
 
 
 def test_air_conditions_are_loaded_and_serialization_stays_four_fields() -> None:
