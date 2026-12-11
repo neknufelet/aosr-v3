@@ -443,6 +443,18 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         document = json.load(handle)
     _check_result_version(document)
     result, stored_document = SchemeResult.validate_saved_parts(document)
+    # 舊結果的報表與反射窗是含椅子的物理輸出；保留原檔，只展示當時的候選包，
+    # 不把舊椅子再交給現行重評，並要求以不計椅子的物理重新計算。
+    if any(isinstance(furniture, list) and any(
+        isinstance(item, dict) and item.get("kind") == "chair" for item in furniture)
+        for pair in result.pairs if (furniture := pair.input_document.get("furniture")) is not None):
+        stored = _stored_candidate(stored_document)
+        note = "座椅不計入；舊結果含座椅，物理要重算"
+        if stored is None:
+            return LoadedResult(result, ResultStanding.NEEDS_PHYSICS, None, note=note)
+        shown, stored_note = _shown_as_stored(document, stored, quality_targets_path)
+        return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored,
+                            shown_as_stored=True, note=f"{stored_note}；{note}")
     rejected = _rejected_inputs(result, capabilities, directivity)
     if rejected:
         # 物理身分已不同、而且每一個拒收都只是現行能力表停用了當時的聲源（#1468 第四步 4-08）：現版重評不了，
