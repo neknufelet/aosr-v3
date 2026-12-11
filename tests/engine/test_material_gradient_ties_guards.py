@@ -33,8 +33,9 @@ from tests.engine.test_material_gradient_ties import (
 )
 
 MIDDLE = probe.MIDDLE_TIES
-# 改綁 y0@a＝y0@b 那一場兩本帳的列數（庚二、換樣板）；本機量的，候選從錯的格算就會變。
-MIDDLE_ROWS = (63, 57)
+# 改綁 y0@a＝y0@b 那一場兩本帳的列數（庚二、換樣板）；候選從錯的格算就會變。
+# #995 拿掉無空腔重調的假步後，templates.jsonl 五段全房無空腔重調各少 3 列（57→42），ledger.jsonl 63 列不變。
+MIDDLE_ROWS = (63, 42)
 
 
 # ---- 一、守衛 ----
