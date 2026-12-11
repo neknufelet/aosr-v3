@@ -674,25 +674,31 @@ def test_report_marks_only_unreached_decay_windows_unavailable(
     assert (t20_lower is None) is t20_available
     assert t30_lower == "-35 dB"
     unavailable20 = unavailable30 = 0
+    margins25: list[float] = []
+    margins35: list[float] = []
     for band in report.bands:
         axis = tuple(f for f in _report_decay_frequencies()
                      if band.center_frequency_hz/math.sqrt(2) <= f < band.center_frequency_hz*math.sqrt(2))
         alpha = _random_absorption(impedance_multiple*RHO_C_PA_S_PER_M)
         minimums = 10.0*(LATE_DECAY_ORDERS-1)*np.log10((1.0-alpha)*(1.0-_air_epsilon(axis)))
-        t20_available = bool(np.all(minimums <= -25.0))
-        t30_available = bool(np.all(minimums <= -35.0))
-        t20_lower = None if t20_available else "-25 dB"
-        unavailable20 += not t20_available
-        unavailable30 += not t30_available
+        # 迴圈裡不改參數名：逐帶的判定另取名字，參數仍是這一題宣告的那一組。
+        band_t20_available = bool(np.all(minimums <= -25.0))
+        band_t30_available = bool(np.all(minimums <= -35.0))
+        band_t20_lower = None if band_t20_available else "-25 dB"
+        worst = float(np.max(minimums))
+        margins25.append(worst + 25.0)
+        margins35.append(worst + 35.0)
+        unavailable20 += not band_t20_available
+        unavailable30 += not band_t30_available
         assert math.isfinite(band.total_energy)
         assert math.isfinite(band.geometric_energy)
-        assert (band.t20_s is not None) is t20_available
-        assert (band.t20_unavailable_reason is None) is t20_available
-        if t20_lower is not None:
+        assert (band.t20_s is not None) is band_t20_available
+        assert (band.t20_unavailable_reason is None) is band_t20_available
+        if band_t20_lower is not None:
             assert band.t20_unavailable_reason is not None
-            assert t20_lower in band.t20_unavailable_reason
+            assert band_t20_lower in band.t20_unavailable_reason
             assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t20_unavailable_reason
-        if t30_available:
+        if band_t30_available:
             assert band.t30_s is not None and math.isfinite(band.t30_s)
             assert band.t30_unavailable_reason is None
         else:
@@ -700,9 +706,12 @@ def test_report_marks_only_unreached_decay_windows_unavailable(
             assert band.t30_unavailable_reason is not None
             assert t30_lower in band.t30_unavailable_reason
             assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t30_unavailable_reason
-    assert unavailable30 > 0
+    # 紅的時候看得到離下緣多遠：印不出來（寫法警衛只准輸出層 print），就掛在斷言訊息上。
+    closest25 = min(margins25, key=abs)
+    closest35 = min(margins35, key=abs)
+    assert unavailable30 > 0, f"離 -35 dB 最近的邊際 {closest35:+.6f} dB；各帶 {margins35}"
     if baseline_minimum > -25.0:
-        assert unavailable20 > 0
+        assert unavailable20 > 0, f"離 -25 dB 最近的邊際 {closest25:+.6f} dB；各帶 {margins25}"
 
 
 def test_report_does_not_catch_unrelated_late_decay_value_error(
