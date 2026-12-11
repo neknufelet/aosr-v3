@@ -445,3 +445,20 @@ def test_mutant_beyond_tolerance_is_red(runs: dict[str, CaseRun]) -> None:
             mutant = actual.copy()
             mutant[index] = truth[index] + (1 + MUTANT_MARGIN) * tolerance
             assert not _within(mutant, truth, tolerance), (quantity, index)
+
+
+def test_r6b_12_rejects_seconds_in_millisecond_setting() -> None:
+    from aosr.scoring.reflections import _entry
+
+    base = purpose()
+    key = "reflections_and_echo.window_upper_ms"
+    entry = base.entry(key)
+    assert isinstance(entry, SettingEntry)
+    altered = base.model_copy(update={"setting": tuple(
+        item.model_copy(update={"value": 0.02, "unit": "s"}) if item.key == key else item
+        for item in base.setting)})
+    with pytest.raises(ValueError, match="必須是 ms 量法設定"):
+        _entry(altered, key, "ms")
+    data = case("room")
+    with pytest.raises(ValueError, match="必須是 ms 量法設定"):
+        reflection_geometry(data.tables[0], data.directions[0], data.axis, altered)

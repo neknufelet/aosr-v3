@@ -146,7 +146,7 @@ def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
     late = raw * ratio
     # 看實際參與求解的那一份反射率，不另算 1−α：「工作精度下分不分得開」就是這一份說了算。
     absorption_lost = jnp.any((patch_alpha > 0.0) & (reflectance >= 1.0), axis=1)
-    resolved = ~absorption_lost & jnp.isfinite(late) & (late > 0.0)
+    resolved = jnp.any(patch_alpha > 0.0, axis=1) & ~absorption_lost & jnp.isfinite(late) & (late > 0.0)
     return LateEnergyArrays(
         alpha_bar=alpha_bar,
         raw_reverberant_energy=raw,

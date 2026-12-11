@@ -1,4 +1,11 @@
 {
+  "header_correction": {
+    "generated_at": "2026-12-10T13:23:55.882914+00:00",
+    "producer": "v3 header-only correction for step6 6d M3",
+    "command": "UV_CACHE_DIR=/tmp/6b/uv-cache uv run python /tmp/6b/correct_rigid_header.py",
+    "scope": "Only parameters.mesh.f_max_cap_hz corrected to actual v3 mesh cap; no solver rerun or answer number changes.",
+    "donor_provenance": "Original donor, command, env, mesh dimensions and all pressure answers retained unchanged."
+  },
   "command": {
     "argv": [
       "/home/florian/ghq/aosr-v3-213/blueprint/generate_fem_answers.py",
@@ -124,7 +131,7 @@
     },
     "mesh": {
       "elements_per_wavelength": 6,
-      "f_max_cap_hz": 250.0,
+      "f_max_cap_hz": 300.0,
       "n_nodes": 7980,
       "nx": 27,
       "ny": 18,

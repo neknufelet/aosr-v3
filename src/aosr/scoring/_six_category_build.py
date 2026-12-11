@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     import jax
 
 from aosr.config.art_lane import ART_N_PER_WALL_DEFAULT
-from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ, LATE_DECAY_FREQUENCIES_HZ, low_frequency_axis_frequencies
+from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ, LATE_DECAY_FREQUENCIES_HZ, LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import load_quality_targets
@@ -130,22 +130,25 @@ def _geometry(inputs: ReportInput, patch_ids: tuple[str, ...]) -> dict[str, np.n
         collision_frequency_hz=np.asarray(decay.collision_frequency_hz))
 
 
-def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...], path: Path, sound_speed_m_s: float) -> dict[str, np.ndarray]:
+def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...], path: Path, sound_speed_m_s: float,
+           *, frequency_axis: LowFrequencyAxis) -> dict[str, np.ndarray]:
     registry = load_quality_targets(path)
     timbre = cost_constants(frequencies, scheme.receiver_set, scheme.channel_group, quality_targets_path=path,
                            purpose=scheme.purpose, sound_speed_m_s=sound_speed_m_s)
     result = {'response_'+name: np.asarray(value) for name, value in zip(timbre.responses._fields, timbre.responses, strict=True)}
     for key in ('input_layout', 'primary', 'measured', 'channel_pairs', 'importance'):
         result['timbre_'+key] = np.asarray(getattr(timbre, key))
-    for key in ('timbre_weights', 'listening_weights', 'matching_weights', 'sound_speed_m_s'):
+    for key in ('timbre_weights', 'listening_weights', 'matching_weights', 'sound_speed_m_s', 'matching_enabled'):
         result[key] = np.asarray(getattr(timbre, key))
     for prefix, pair in (('primary_pairs', timbre.primary_pairs), ('peer_pairs', timbre.peer_pairs)):
         result['timbre_'+prefix+'_indices'] = pair.indices
         result['timbre_'+prefix+'_weights'] = pair.weights
     for prefix, shape in (('timbre_shape', timbre.timbre_shapes), ('listening_shape', timbre.listening_shapes), ('matching_shape', timbre.matching_shapes)):
         result.update({prefix+'_'+name: np.asarray(item) for name, item in zip(shape._fields, shape, strict=True)})
-    product = objective_constants(fem, stage_one_score_settings(registry, scheme.purpose), scheme.receiver_set, len(scheme.channel_group.channels))
-    objective = gradient_objective_constants(fem, gradient_objective_settings(registry, scheme.purpose), scheme.receiver_set, len(scheme.channel_group.channels))
+    product = objective_constants(fem, stage_one_score_settings(registry, scheme.purpose), scheme.receiver_set,
+                                  len(scheme.channel_group.channels), frequency_axis=frequency_axis)
+    objective = gradient_objective_constants(fem, gradient_objective_settings(registry, scheme.purpose), scheme.receiver_set,
+                                             len(scheme.channel_group.channels), frequency_axis=frequency_axis)
     reverb = reverberation_cost_settings(registry.purpose(scheme.purpose))
     for prefix, constants in (('product', product), ('objective', objective), ('reverb', reverb)):
         result.update({prefix+'_'+name: np.asarray(value) for name, value in zip(constants._fields, constants, strict=True)})
@@ -311,7 +314,8 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
     else:
         values, coverage = _box_values(first, solved, len(channels), len(points), primary_inputs, expected, zones,
                                        report, union, rho, furniture, window, scheme.purpose, quality_targets_path)
-    values.update(_costs(scheme, np.asarray(report), fem, quality_targets_path, first.sound_speed_m_s))
+    values.update(_costs(scheme, np.asarray(report), fem, quality_targets_path, first.sound_speed_m_s,
+                         frequency_axis=first.low_frequency_axis))
     ratios = [np.ones(len(report)) if s.source_model.parameters is None else two_parameter_power_ratio(report, s.source_model.parameters) for s in solved[::len(points)]]
     values.update(frequencies_hz=np.asarray(report), fem_frequencies_hz=np.asarray(fem), union_frequencies_hz=np.asarray(union),
         source_ids=np.asarray([channel.speaker_id for channel in channels], dtype=np.str_),

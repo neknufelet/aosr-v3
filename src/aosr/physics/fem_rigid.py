@@ -25,7 +25,6 @@ from numpy.typing import NDArray
 
 from aosr.config.fem_lane import (
     FEM_ELEMENTS_PER_WAVELENGTH,
-    FEM_FMAX_CAP_HZ,
     FEM_MESH_RANDOM_SEED,
 )
 from aosr.config.capabilities import (
@@ -36,6 +35,7 @@ from aosr.config.precision_contracts import load_precision_contracts
 from aosr.config.frequency_axis import (
     FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
     FEM_LANE_FREQUENCIES_HZ,
+    V3_AXIS_START_HZ,
 )
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, generate_shoebox_mesh
@@ -134,7 +134,7 @@ class RigidContractReport:
     @property
     def within_contract(self) -> bool:
         """只有逐點全數在界線內才為真。"""
-        return all(point.within_contract for point in self.points)
+        return bool(self.points) and all(point.within_contract for point in self.points)
 
 
 @dataclass(frozen=True)
@@ -316,7 +316,7 @@ def _validated_parameters(root: dict[str, object]) -> tuple[Room, Point, Point, 
     rho_c = _number(params.get("rho_c_pa_s_per_m"), "parameters.rho_c_pa_s_per_m")
     mesh = _mapping(params.get("mesh"), "parameters.mesh")
     expected_header = (
-        FEM_FMAX_CAP_HZ,
+        FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
         float(FEM_ELEMENTS_PER_WAVELENGTH),
     )
     actual_header = (
@@ -632,20 +632,26 @@ def solve_fenics_contract(
     )
 
 
+def _third_octave_edges() -> tuple[tuple[float, float, float], ...]:
+    """20 Hz 共用軸錨點的精確三分之一八度界；標稱中心只作帶名。"""
+    anchor = THIRD_OCTAVE_CENTERS_HZ.index(V3_AXIS_START_HZ)
+    edges = tuple(V3_AXIS_START_HZ * 2.0 ** ((index - anchor - 0.5) / 3.0)
+                  for index in range(len(THIRD_OCTAVE_CENTERS_HZ) + 1))
+    return tuple(zip(THIRD_OCTAVE_CENTERS_HZ, edges[:-1], edges[1:], strict=True))
+
+
 def third_octave_band_energies(
     frequencies_hz: Sequence[float],
     pressures: Sequence[complex] | NDArray[np.complex128],
 ) -> tuple[ThirdOctaveBandEnergy, ...]:
-    """依固定中心與 ``fc·2^(±1/6)`` 分帶，平均帶內 ``|p|²``。"""
+    """以精確共用帶界的半開區間分帶，平均帶內 ``|p|²``。"""
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
     values = np.asarray(pressures, dtype=np.complex128)
     if frequencies.shape != values.shape or frequencies.ndim != 1:
         raise ValueError("頻率與壓力必須是同長度的一維序列")
     bands: list[ThirdOctaveBandEnergy] = []
-    for center in THIRD_OCTAVE_CENTERS_HZ:
-        lower = center * 2.0 ** (-1.0 / 6.0)
-        upper = center * 2.0 ** (1.0 / 6.0)
-        indices = np.flatnonzero((frequencies >= lower) & (frequencies <= upper))
+    for center, lower, upper in _third_octave_edges():
+        indices = np.flatnonzero((frequencies >= lower) & (frequencies < upper))
         if indices.size == 0:
             bands.append(ThirdOctaveBandEnergy(center, (), None, None))
             continue
@@ -678,11 +684,12 @@ def rigid_result_table(
             f"{frequency:.12g}  {abs(pressure):.12g}  {phase:.9f}"
         )
     lines.extend(("", "third_octave_center_hz  frequencies_hz  mean_energy  energy_db_re_1"))
+    bounds = {center: (lower, upper) for center, lower, upper in _third_octave_edges()}
     complete_bands = tuple(
         band
         for band in third_octave_band_energies(case.fem_lane_frequencies_hz, values)
-        if band.center_hz * 2.0 ** (-1.0 / 6.0) >= case.fem_lane_frequencies_hz[0]
-        and band.center_hz * 2.0 ** (1.0 / 6.0) <= case.fem_lane_frequencies_hz[-1]
+        if bounds[band.center_hz][0] >= case.fem_lane_frequencies_hz[0]
+        and bounds[band.center_hz][1] <= case.fem_lane_frequencies_hz[-1]
     )
     for band in complete_bands:
         if band.mean_energy is None or band.energy_db is None:

@@ -20,6 +20,7 @@ from aosr.physics.amplitude_jax import PathTable
 from aosr.physics.reflection_energy_jax import ReflectionEnergyArrays, reflection_path_energy
 from aosr.scoring.cost_shapes import target
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, zone_limits
+from aosr.scoring.reflections import _entry
 from aosr.scoring.reflections_cost import _weights, _zone_threshold
 
 
@@ -67,10 +68,8 @@ class ReflectionArrays(NamedTuple):
 
 
 def _setting(purpose: QualityPurpose, key: str) -> SettingEntry:
-    entry = purpose.entry("reflections_and_echo." + key)
-    if not isinstance(entry, SettingEntry):
-        raise TypeError(f"{key} 必須是量法設定")
-    return entry
+    units = {"window_upper_ms": "ms", "frequency_range_hz": "Hz"}
+    return _entry(purpose, "reflections_and_echo." + key, units[key])
 
 
 def reflection_geometry(

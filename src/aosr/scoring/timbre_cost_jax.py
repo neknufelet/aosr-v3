@@ -85,6 +85,7 @@ class CostConstants(NamedTuple):
     listening_weights: NDArray[np.float64]
     matching_weights: NDArray[np.float64]
     sound_speed_m_s: NDArray[np.float64]
+    matching_enabled: NDArray[np.bool_]
 
 
 def _seat_pairs(receivers: ReceiverSet) -> tuple[PairConstants, PairConstants]:
@@ -129,6 +130,7 @@ def cost_constants(frequencies_hz: NDArray[np.float64], receivers: ReceiverSet, 
         np.asarray([listening_weights[f"{metric}_weighted_mean_deviation"] for metric in _AREA_METRICS], dtype=np.float64),
         np.asarray([matching_weights[name] if name != "direct_time_difference" or settings.direct_time_cost_enabled else 0.0
                     for name in _MATCHING_METRICS], dtype=np.float64), np.asarray(sound_speed_m_s, dtype=np.float64),
+        np.asarray([True, True, True, settings.direct_time_cost_enabled], dtype=np.bool_),
     )
 
 
@@ -220,7 +222,7 @@ def _matching(constants: CostConstants, response: ResponseArrays, distances: jax
     zero = assessed & (total <= 0.0)
     unavailable = (count == 0) | jnp.any(zero) | jnp.any(~point_valid) | ~speed_valid
     components = jnp.stack((mean_costs, worst_costs))
-    active = jnp.asarray(constants.matching_weights) > 0.0
+    active = jnp.asarray(constants.matching_enabled)
     components = jnp.where(active, components, 0.0)
     return (jnp.where(unavailable, jnp.nan, components),
             jnp.where(point_valid[..., None], difference, jnp.nan), ~point_valid, zero, unavailable)
