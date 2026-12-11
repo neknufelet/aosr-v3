@@ -179,10 +179,11 @@ INT_KEYS = ("max_timeout_minutes", "push_max_attempts")
 # 第 5 條的一格：抄寫員那一串命令（比的是命令開頭，所以登記的是整串命令不是一個字樣）。
 # 「哪幾個 job 適用」刻意不在這裡——那一格的家是 governance/required-status-checks.txt。
 TEXT_KEYS = ("wrapper_command", "required_child_prefix")
+PLUMBING_EXACT_KEY = "plumbing_exact_commands"
 REQUIRED_EVENTS_KEY = "required_pull_request_events"
 FORBIDDEN_FILTERS_KEY = "forbidden_pull_request_filters"
 STEP_IF_KEY = "allowed_required_step_ifs"
-SETTINGS_KEYS = (*LIST_KEYS, ARGUMENT_MARKERS_KEY, *INT_KEYS, *TEXT_KEYS, REQUIRED_EVENTS_KEY, FORBIDDEN_FILTERS_KEY, STEP_IF_KEY, FINALIZER_KEY, 'prepare_run')
+SETTINGS_KEYS = (*LIST_KEYS, PLUMBING_EXACT_KEY, ARGUMENT_MARKERS_KEY, *INT_KEYS, *TEXT_KEYS, REQUIRED_EVENTS_KEY, FORBIDDEN_FILTERS_KEY, STEP_IF_KEY, FINALIZER_KEY, 'prepare_run')
 
 
 def _card_files(scan_root: Path, files: list[Path]) -> list[Path]:
@@ -269,8 +270,31 @@ def _card_settings(scan_root: Path, files: list[Path]) -> dict[str, object]:
     if not isinstance(settings, dict):
         raise ToolBroken(f"{rel} 沒有 [settings] 表（上限與名單都寫在那裡）")
     _settings_problems(settings, rel)
+    _exact_plumbing_settings_problems(settings, rel)
     _finalizer_settings_problems(settings, rel)
     return settings
+
+
+def _exact_plumbing_settings_problems(settings: dict[str, object], rel: str) -> None:
+    """獨立驗精確水管清單（選填）：有寫就必須是非空的單行無頭尾空白字串 list。"""
+    if PLUMBING_EXACT_KEY not in settings:
+        return
+    value = settings.get(PLUMBING_EXACT_KEY)
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(item, str)
+            and item.strip()
+            and item == item.strip()
+            and "\n" not in item
+            and "\r" not in item
+            for item in value
+        )
+    ):
+        raise ToolBroken(
+            f"{rel} 的 {PLUMBING_EXACT_KEY} 必須是非空的單行無頭尾空白字串 list，實際是 {value!r}"
+        )
 
 
 def _finalizer_settings_problems(settings: dict[str, object], rel: str) -> None:
