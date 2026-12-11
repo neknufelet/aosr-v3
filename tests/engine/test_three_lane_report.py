@@ -5,6 +5,7 @@ from tests.engine._material_flow_cases import fixed_materials as _flow_materials
 
 import inspect
 import math
+import sys
 from functools import partial
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -676,7 +677,7 @@ def test_report_marks_only_unreached_decay_windows_unavailable(
     unavailable20 = unavailable30 = 0
     margins25: list[float] = []
     margins35: list[float] = []
-    for band in report.bands:
+    for band_index, band in enumerate(report.bands):
         axis = tuple(f for f in _report_decay_frequencies()
                      if band.center_frequency_hz/math.sqrt(2) <= f < band.center_frequency_hz*math.sqrt(2))
         alpha = _random_absorption(impedance_multiple*RHO_C_PA_S_PER_M)
@@ -688,25 +689,28 @@ def test_report_marks_only_unreached_decay_windows_unavailable(
         worst = float(np.max(minimums))
         margins25.append(worst + 25.0)
         margins35.append(worst + 35.0)
+        # 每一帶的邊際同時進 -rA 紀錄與這一帶每一條斷言的失敗訊息；不靠最後那兩條總計。
+        band_margin = f"第 {band_index} 帶 {band.center_frequency_hz:g} Hz：離 -25 dB {margins25[-1]:+.6f} dB、離 -35 dB {margins35[-1]:+.6f} dB"
+        sys.stdout.write(f"衰減邊際（{impedance_multiple:g}×ρc）{band_margin}\n")
         unavailable20 += not band_t20_available
         unavailable30 += not band_t30_available
-        assert math.isfinite(band.total_energy)
-        assert math.isfinite(band.geometric_energy)
-        assert (band.t20_s is not None) is band_t20_available
-        assert (band.t20_unavailable_reason is None) is band_t20_available
+        assert math.isfinite(band.total_energy), band_margin
+        assert math.isfinite(band.geometric_energy), band_margin
+        assert (band.t20_s is not None) is band_t20_available, band_margin
+        assert (band.t20_unavailable_reason is None) is band_t20_available, band_margin
         if band_t20_lower is not None:
-            assert band.t20_unavailable_reason is not None
-            assert band_t20_lower in band.t20_unavailable_reason
-            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t20_unavailable_reason
+            assert band.t20_unavailable_reason is not None, band_margin
+            assert band_t20_lower in band.t20_unavailable_reason, band_margin
+            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t20_unavailable_reason, band_margin
         if band_t30_available:
-            assert band.t30_s is not None and math.isfinite(band.t30_s)
-            assert band.t30_unavailable_reason is None
+            assert band.t30_s is not None and math.isfinite(band.t30_s), band_margin
+            assert band.t30_unavailable_reason is None, band_margin
         else:
-            assert band.t30_s is None
-            assert band.t30_unavailable_reason is not None
-            assert t30_lower in band.t30_unavailable_reason
-            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t30_unavailable_reason
-    # 紅的時候看得到離下緣多遠：印不出來（寫法警衛只准輸出層 print），就掛在斷言訊息上。
+            assert band.t30_s is None, band_margin
+            assert band.t30_unavailable_reason is not None, band_margin
+            assert t30_lower in band.t30_unavailable_reason, band_margin
+            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t30_unavailable_reason, band_margin
+    # 總計斷言也帶最近的邊際與各帶清單，兩層都看得到同一個數字。
     closest25 = min(margins25, key=abs)
     closest35 = min(margins35, key=abs)
     assert unavailable30 > 0, f"離 -35 dB 最近的邊際 {closest35:+.6f} dB；各帶 {margins35}"
