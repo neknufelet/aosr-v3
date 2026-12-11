@@ -9,6 +9,7 @@ declared_level = "blocking"
 enforcer = "github-actions-job"
 job = "verify"
 external_tools = []
+blood_debt = []
 
 [mountpoint]
 trigger = "pull_request"
