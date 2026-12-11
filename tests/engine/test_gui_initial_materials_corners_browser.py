@@ -319,10 +319,10 @@ def _mount(wall: Doc) -> Doc:
     }
 
 
-def test_review1750_3_corner_picker_lists_and_saves_construction_on_original_wall(
+def test_existing_corner_construction_on_original_wall_survives_open_and_save(
     tmp_path: Path, browser: Browser,
 ) -> None:
-    """#1750 審查第 3 條：01 斜牆列出貼在原牆上的構造，選取後保留完整貼層與實測原牆。"""
+    """#1829：已有的貼層照樣顯示、存回完整貼層與實測原牆。"""
     document = _room(ROOM)
     scene = cast(Doc, document["scene"])
     values = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
@@ -331,7 +331,8 @@ def test_review1750_3_corner_picker_lists_and_saves_construction_on_original_wal
         for wall, value in values.items()}
     zones["y0"] = [{"area": "whole_wall", "material": _measured_table()}]
     scene["surface_zones_by_wall"] = zones
-    scene["plan"] = _zero_plan({})
+    saved_material = _mount(_measured_table())
+    scene["plan"] = _zero_plan({"front_left": {"material": saved_material}})
     _write(tmp_path, document)
     label = "考卷自編貼原牆構造"
     entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python([{
@@ -342,14 +343,14 @@ def test_review1750_3_corner_picker_lists_and_saves_construction_on_original_wal
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        expect(_row(page, "front_left")).to_contain_text(label)
         _row(page, "front_left").click()
         choice = page.locator("#initial-materials .initial-pick button").get_by_text(label, exact=True)
-        expect(choice).to_have_count(1)
-        choice.click()
-        expect(_row(page, "front_left")).to_contain_text(label)
+        expect(choice).to_have_count(0)
         _save(page)
-        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
-        assert stored["scene"]["plan"]["corner_materials"]["front_left"]["material"] == _mount(_measured_table())
+        stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
+        plan = cast(Doc, cast(Doc, stored["scene"])["plan"])
+        assert plan["corner_materials"] == {"front_left": {"material": saved_material}}
         page.reload(wait_until="networkidle")
         _opened(page, ROOM)
         expect(_row(page, "front_left")).to_contain_text(label)
