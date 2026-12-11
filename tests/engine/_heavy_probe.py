@@ -24,6 +24,7 @@ from pathlib import Path
 HEAVY_PROBES = frozenset({
     "tests.engine._endpoint_six_numeric_probe",
     "tests.engine._fixed_scattering_probe",
+    "tests.engine._fixed_scattering_replacement_probe",
     "tests.engine._six_category_chain_probe",
     "tests.engine._six_category_endpoint_probe",
     "tests.engine._six_category_external_probe",

@@ -11,28 +11,20 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import numpy as np
 import pytest
 
 from aosr.gradient.six_category_chain import patched_scattering
-from aosr.materials.library import FixedEntry
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import fixed_candidates
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._fixed_scattering_cases import CARRIED, _fixed_entry
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_jax import _tolerances
-
-CARRIED = MaterialScattering(value=0.85, source='合成考卷：材料庫那一筆帶的散射')
-
-if TYPE_CHECKING:
-    from aosr.gradient.surface_design import SurfaceDesign
-    from aosr.physics.fem_reduced import ReducedModel
-    from aosr.reporting.scheme import Scheme
-    from aosr.scoring.six_category_jax import SixCategoryConstants
 
 
 @pytest.fixture(scope='module')
@@ -52,15 +44,6 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     result = cast(dict[str, dict[str, object]], json.loads(shared_json(tmp_path_factory, worker_id, 'fixed-scattering', produce)))
     assert 'probe_error' not in result, result.get('probe_error')
     return result
-
-
-def _fixed_entry(scattering: MaterialScattering | None) -> FixedEntry:
-    document: dict[str, object] = {
-        'id': 'panel_scatter', 'label': '散射板', 'kind': 'fixed', 'provenance': 'model', 'source': '合成考卷',
-        'material': {'kind': 'constant_impedance', 'impedance_pa_s_m': 1646.4}}
-    if scattering is not None:
-        document['scattering'] = scattering.model_dump(mode='json')
-    return FixedEntry.model_validate(document)
 
 
 def test_a_user_fixed_material_brings_its_own_scattering_into_the_candidate() -> None:
@@ -142,153 +125,3 @@ def test_gpu_chain_with_shared_score_arrays_keeps_the_materials_scattering(measu
     single = cast(dict[str, float], measured[form]['single'])
     assert single['shared'] == single['own'], single
     assert single['own'] != cast(dict[str, float], measured['none']['single'])['own']
-
-
-def _replacement_scheme(layout: str, wall_value: float | None = None) -> tuple[Scheme, str]:
-    from aosr.reporting.scheme import Scheme
-    from tests.engine import _six_category_jax_cases as cases
-
-    scheme = cases.scheme_case('zoned' if layout == 'rectangle' else 'changed_wall')
-    original = MaterialScattering(value=0.7, source='合成考卷：換材料前的擴散板')
-    zones = {wall: tuple(zone.model_copy(update={'scattering': original}) for zone in cells)
-             for wall, cells in (scheme.scene.surface_zones_by_wall or {}).items()}
-    walls = None if wall_value is None else dict.fromkeys(zones, wall_value)
-    scene = scheme.scene.model_copy(update={'surface_zones_by_wall': zones, 'scattering_by_wall': walls})
-    return Scheme.model_validate({**scheme.model_dump(), 'scene': scene.model_dump()}), 'x0@a' if layout == 'rectangle' else 'x0'
-
-
-def _replacement_designs(scheme: Scheme, constants: SixCategoryConstants, target: str, kind: str) -> tuple[SurfaceDesign, ...]:
-    from aosr.gradient import material_gradient as old
-    from aosr.materials.search_library import FixedCandidate
-    from tests.engine.test_material_gradient import _presets, _settings
-
-    zones = scheme.scene.surface_zones_by_wall or {}
-    kept = {str(name): next(zone.material for zone in zones[str(name).partition('@')[0]]
-                           if getattr(zone, 'id', '') == str(name).partition('@')[2]) for name in constants.patch_ids}
-    preset = 'glass_wool_48k_50mm_gap50' if kind == 'family' else None
-    designs = old.designs_from_presets(tuple((str(name), preset if str(name) == target else None)
-                                           for name in constants.patch_ids), _settings(), _presets(), kept=kept)
-    if kind in ('carried', 'bands', 'fixed_none'):
-        scattering = CARRIED if kind == 'carried' else MaterialScattering.model_validate({
-            'source': '合成考卷：新材料逐頻帶散射', 'bands': [
-                {'frequency_hz': 250.0, 'value': 0.2}, {'frequency_hz': 4000.0, 'value': 0.9}]}) if kind == 'bands' else None
-        candidate = FixedCandidate(id='fixed:replacement', material=_fixed_entry(None).material.model_dump(mode='json'),
-                                   scattering=scattering)
-        designs = tuple(old.fixed_candidate_design(target, candidate.id, {candidate.id: candidate}, 'rigid')
-                        if design.surface_id == target else design for design in designs)
-    return designs
-
-
-def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCategoryConstants,
-                         target: str, kind: str) -> dict[str, object]:
-    from unittest.mock import patch
-
-    import jax
-    import jax.numpy as jnp
-
-    from aosr.config.construction_environment import construction_environment
-    from aosr.gradient import endpoint, endpoint_six, material_gradient as old, six_category_chain as chain
-    from aosr.gui.zone_result import derive_baseline
-    from aosr.materials.scattering import scattering_row
-    from aosr.reporting.scheme import Scheme
-    from aosr.scoring.six_category_jax import SixCategoryConstants, six_category_costs
-    from tests.engine._directivity import DIRECTIVITY
-    from tests.engine._furniture_cases import CAPABILITIES
-    from tests.engine.test_material_gradient import _settings
-
-    designs = _replacement_designs(scheme, constants, target, kind)
-    theta = jnp.asarray(old.baseline_theta(designs))
-    seen: list[SixCategoryConstants] = []
-    pressures: list[np.ndarray] = []
-
-    def observe(c: SixCategoryConstants, *args: jax.Array) -> object:
-        seen.append(c)
-        pressures.append(np.asarray(args[4]).transpose(2, 0, 1))
-        return six_category_costs(c, *args)
-
-    air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    objective = chain.six_category_chain_objective(model, designs, constants.objective(), constants,
-        air=air, ranges=ranges, frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
-    exported = Scheme.model_validate({**scheme.model_dump(),
-        'scene': endpoint.exported_scene(scheme.scene, designs, np.asarray(theta), _settings()).model_dump()})
-    with patch.object(chain, 'six_category_costs', observe):
-        objective(theta)
-    context = endpoint_six.ScoringContext(scheme, constants, CAPABILITIES, DIRECTIVITY,
-                                         'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
-    with patch.object(endpoint_six, 'six_category_costs', observe):
-        endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressures[0], pressures[0], exported)
-    report = tuple(float(f) for f in np.asarray(constants.union_frequencies_hz)[constants.report_indices])
-    index = list(constants.patch_ids).index(target)
-    wall, _, zone_id = target.partition('@')
-    zone = next(zone for zone in (exported.scene.surface_zones_by_wall or {})[wall] if getattr(zone, 'id', '') == zone_id)
-    page = next(zone for zone in derive_baseline(exported).zones if zone.wall == wall and zone.zone_id == (zone_id or 'whole_wall'))
-    wall_value = (exported.scene.scattering_by_wall or {}).get(wall)
-
-    def row(c: SixCategoryConstants, position: int) -> list[float]:
-        values = np.asarray(c.scattering_by_patch)[position]
-        return [float(value) for value in np.broadcast_to(values, (len(report),))]
-
-    return {'search': row(seen[0], index), 'endpoint': row(seen[1], index),
-        'export': list(scattering_row(zone.scattering, wall_value, report)),
-        'page': list(scattering_row(page.design_scattering, wall_value, report)),
-        'removed': 'scattering' not in zone.model_dump(), 'report': list(report),
-        'kept': [row(c, i) for c in (seen[0], seen[1]) for i in range(len(designs)) if i != index]}
-
-
-def _write_replacement_measurement(output: Path) -> None:
-    from tests.engine import _six_category_jax_cases as cases
-    from tests.engine._six_category_chain_probe import model_for
-
-    results = {}
-    for layout in ('rectangle', 'whole'):
-        scheme, target = _replacement_scheme(layout)
-        model = model_for(scheme)
-        for wall_value in (None, 0.23):
-            scheme, target = _replacement_scheme(layout, wall_value)
-            constants = cases.constants(scheme)
-            for kind in ('family', 'fixed_none', 'carried', 'bands', 'keep'):
-                results[f'{layout}:{kind}:{wall_value}'] = _measure_replacement(scheme, model, constants, target, kind)
-    output.write_text(json.dumps(results, allow_nan=False), encoding='utf-8')
-
-
-@pytest.fixture(scope='module')
-def replacements(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str, dict[str, object]]:
-    def produce() -> str:
-        directory = tmp_path_factory.mktemp('replacement-scattering')
-        output = directory / 'measure.json'
-        env = forward_cpu_pins(child_process_env(threads=1)).copy()
-        configure_jax(platforms='cpu', enable_x64=True, env=env)
-        env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
-        script = ('from pathlib import Path; from tests.engine.test_fixed_candidate_scattering '
-                  'import _write_replacement_measurement; import sys; _write_replacement_measurement(Path(sys.argv[1]))')
-        with heavy_probe_slot():
-            run = subprocess.run([sys.executable, '-c', script, str(output)], cwd=directory, env=env,
-                                 capture_output=True, text=True, timeout=1800)
-        if run.returncode != 0:
-            return json.dumps({'probe_error': run.stdout + run.stderr})
-        return output.read_text(encoding='utf-8')
-    result = cast(dict[str, dict[str, object]], json.loads(shared_json(tmp_path_factory, worker_id, 'replacement-scattering', produce)))
-    assert 'probe_error' not in result, result.get('probe_error')
-    return result
-
-
-@pytest.mark.parametrize('layout', ('rectangle', 'whole'))
-@pytest.mark.parametrize('kind', ('family', 'fixed_none', 'carried', 'bands', 'keep'))
-@pytest.mark.parametrize('wall_value', (None, 0.23))
-def test_replacement_scattering_agrees_in_search_endpoint_export_and_result_page(
-        replacements: dict[str, dict[str, object]], layout: str, kind: str, wall_value: float | None) -> None:
-    """抓換玻璃棉或沒帶散射的固定材料仍留舊擴散板 0.7；四路同值，保留原牆與自帶散射作對照。"""
-    from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-
-    record = replacements[f'{layout}:{kind}:{wall_value}']
-    report = tuple(cast(list[float], record['report']))
-    expected = ([0.7] * len(report) if kind == 'keep' else list(CARRIED.on_axis(report)) if kind == 'carried'
-                else list(MaterialScattering.model_validate({'source': '合成考卷的獨立預期', 'bands': [
-                    {'frequency_hz': 250.0, 'value': 0.2}, {'frequency_hz': 4000.0, 'value': 0.9}]}).on_axis(report))
-                if kind == 'bands' else [MATERIAL_SCATTERING_DEFAULT_S if wall_value is None else wall_value] * len(report))
-    actual = {name: record[name] for name in ('search', 'endpoint', 'export', 'page')}
-    assert all(value == expected for value in actual.values()), actual
-    if kind in ('family', 'fixed_none'):
-        assert all(0.7 not in cast(list[float], value) for value in actual.values()), actual
-        assert record['removed'] is True
-    assert all(row == [0.7] * len(report) for row in cast(list[list[float]], record['kept']))
