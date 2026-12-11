@@ -70,7 +70,10 @@ from aosr.gradient.start_config import (
     _uncapped_designs_for, _wall_materials_from_inputs, designs_for as designs_for, presets_table as presets_table,
     scene_wall_materials as scene_wall_materials,
 )
-from aosr.gradient.surrogate_guard import check_surrogate_axis_covers_scoring as check_surrogate_axis_covers_scoring, require_matching_patches
+from aosr.gradient.surrogate_guard import (
+    SchemePoints as SchemePoints, check_same_points as _check_same_points, scheme_points_hex as scheme_points_hex,
+    check_surrogate_axis_covers_scoring as check_surrogate_axis_covers_scoring, require_matching_patches,
+)
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
 from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.depth_fit import ZoneRange
@@ -106,11 +109,11 @@ from aosr.materials.search_library import (
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, partition_identity, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced_boundary import boundary_patches, PatchKeys
 from aosr.physics.fem_reduced import ReducedModel, checked_axis
-from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
+from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gradient.surrogate_retired import located_surrogate
-from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
+from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
@@ -312,13 +315,6 @@ class GradientResult(BaseModel):
         return MOUNT_ON_WALL if self.format_version in (MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION) else MOUNT_RIGID
 
 
-class SchemePoints(NamedTuple):
-    """方案的喇叭與座位座標：名字 → 三個 ``float.hex()``。"""
-
-    sources: dict[str, PointHex]
-    receivers: dict[str, PointHex]
-
-
 class GradientProblem(NamedTuple):
     """重建好的一次搜尋：每面設計（``project.presets`` 的起點配置）、搜尋設定、目標函式、庚二帳本標頭、
     方案原本六面的牆、換樣板要的固定材料（設計清單 → 目標函式的工廠）。"""
@@ -479,12 +475,6 @@ def write_json_atomic(path: Path, value: BaseModel) -> None:
 
 # ---- 替身與方案 ----
 
-def scheme_points_hex(scheme: Scheme) -> SchemePoints:
-    """方案的喇叭與座位座標（跟匯出完整模型算子同一個取法）。"""
-    sources, receivers = scheme_points(scheme)
-    return SchemePoints(points_hex(sources), points_hex(receivers))
-
-
 def gated_surrogate(surrogate: Path, *, mesh_hash: str, physics_identity: str, points: SchemePoints, purpose: str,
                     current_operators_digest: str | None = None) -> ReducedModel:
     """准用閘門：尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標、分數的用途與權重都要跟驗證收據對上。"""
@@ -531,14 +521,6 @@ def search_program_fingerprint(capabilities_path: Path | str) -> str:
     from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 
     return calculation_fingerprint(capabilities_path=Path(capabilities_path))
-
-
-def _check_same_points(given: SchemePoints, scheme: SchemePoints, what: str) -> None:
-    """逐名逐座標比，第一個不同的就點名是哪一支喇叭或哪一個座位。"""
-    for label, recorded, wanted in (("喇叭", given.sources, scheme.sources), ("座位", given.receivers, scheme.receivers)):
-        for name in sorted(set(recorded) | set(wanted)):
-            if recorded.get(name) != wanted.get(name):
-                raise ValueError(f"{label} {name} 的座標：{what}是 {recorded.get(name)}，方案是 {wanted.get(name)}，拒收")
 
 
 def project_materials(project: GradientProject) -> SearchMaterials:
@@ -589,10 +571,27 @@ def project_presets(project: GradientProject) -> tuple[PresetMaterial, ...]:
     return (*table, *candidates)
 
 
+def _check_project_coverage(project: GradientProject, scheme: Scheme, surrogate: Path) -> None:
+    """用開跑時留下的准用清單、固定面與材料快照重核替身。"""
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+    from aosr.gradient.surrogate_coverage import check_search_coverage, reachable_families
+
+    names = surface_ids(scheme_patch_keys(scheme))
+    allowed = project_allowed(project, names) or {}
+    frozen = expanded_fixed_surfaces(project.fixed_surfaces, names)
+    search = [name for name in names if name not in frozen]
+    materials = project_materials(project)
+    if fixed_targets_of(allowed):
+        materials = materials._replace(presets=project_presets(project))
+    reachable = reachable_families(materials.settings, search, allowed, frozen.values())
+    check_search_coverage(surrogate, scheme, materials, allowed, frozen, search, reachable,
+                          capabilities=load_capabilities(project.capabilities_path),
+                          directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+
+
 def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
     """接續前逐格核輸入（父行程起子行程前、子行程重建目標前各核一次）：方案檔雜湊、方案座標跟 ``project.json`` 記的、
-    替身過閘門（網格雜湊、物理身分、座標）、manifest 與收據摘要、設定指紋、替身對得上方案、替身頻率軸算得了
-    這一次的計分。任何一格不同就拒收。"""
+    替身准用閘門、manifest 與收據摘要、設定指紋、方案與替身匹配、計分頻率軸，以及搜尋材料涵蓋與牆面。"""
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
@@ -628,6 +627,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
                          f"{SCORED_RANGE_RERUN_TEXT}，不接續")
     check_surrogate_matches_scheme(model, scheme, points)
     check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
+    if not allow_legacy_objective:
+        _check_project_coverage(project, scheme, surrogate)
     return scheme, model, settings
 
 

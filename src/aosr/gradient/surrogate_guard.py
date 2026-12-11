@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,11 +11,34 @@ from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.gradient.boundary import design_patch_keys
 from aosr.physics.fem_reduced import FullOperators, ReducedModel
 from aosr.physics.fem_reduced_boundary import PatchKeys, checked_patch_keys
+from aosr.physics.fem_reduced_check import PointHex, points_hex
+from aosr.reporting.fem_reduced_scheme import scheme_points
 from aosr.scoring.stage_one_low_frequency import axis_reason_not_measurable
 
 if TYPE_CHECKING:
     from aosr.reporting.scheme import Scheme
     from aosr.scoring.stage_one_score import StageOneScoreSettings
+
+
+class SchemePoints(NamedTuple):
+    """方案的喇叭與座位座標：名字 → 三個 ``float.hex()``。"""
+
+    sources: dict[str, PointHex]
+    receivers: dict[str, PointHex]
+
+
+def scheme_points_hex(scheme: Scheme) -> SchemePoints:
+    """方案的喇叭與座位座標（跟匯出完整模型算子同一個取法）。"""
+    sources, receivers = scheme_points(scheme)
+    return SchemePoints(points_hex(sources), points_hex(receivers))
+
+
+def check_same_points(given: SchemePoints, scheme: SchemePoints, what: str) -> None:
+    """逐名逐座標比，第一個不同的就點名是哪一支喇叭或哪一個座位。"""
+    for label, recorded, wanted in (("喇叭", given.sources, scheme.sources), ("座位", given.receivers, scheme.receivers)):
+        for name in sorted(set(recorded) | set(wanted)):
+            if recorded.get(name) != wanted.get(name):
+                raise ValueError(f"{label} {name} 的座標：{what}是 {recorded.get(name)}，方案是 {wanted.get(name)}，拒收")
 
 
 def require_matching_sources(model: ReducedModel, source_ids: NDArray[np.str_]) -> None:
