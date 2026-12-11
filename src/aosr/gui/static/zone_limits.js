@@ -10,6 +10,8 @@ let zoneLimitsReceived = 0;  // 收下的是第幾次的判決（最新那次回
 let zoneLimitsShown = 0;     // 畫面上畫的是第幾次的判決；等於 zoneLimitsGeneration 表示最新的一次已經畫上去
 let zoneLimitsRequest = Promise.resolve();
 let zoneLimitsAfterDrag = 0; // 拖框中收下、放開滑鼠才畫的那一次
+let zoneLimitsAfterTyping = 0; // 游標在立面圖輸入格中收下、離開才畫的那一次
+let limitPointerDown = false;
 // 判決在路上（#1265 單元 3 之二第二趟追加第 1 條）：切牆、清掉、復原、改做法這幾條路先重畫、後重問（refreshPlan 才叫
 // refreshZoneLimits），中間那一下收著的判決對的是舊切法、舊做法。重畫之前先 staleZoneLimits() 標好：這之前收的判決不算數，
 // 要等之後新問的那一次回來。配對（zone_overview.js 的 readPairing）、立面圖的鏡像（elevation.js 的 symmetryResult）、
@@ -23,18 +25,20 @@ const LIMIT_TYPING_AREAS = "#elevation-panel";
 // 牆面表單（第 2 段「換原本的牆」打開的那一塊，#1265 搬進立面圖那一區）不在內：判決重畫不換它的格子，
 // 以前它在立面圖那一區外面，打字不延後判決、也不被放回焦點反白。
 function inLimitArea(node) { return Boolean(node?.closest?.(LIMIT_TYPING_AREAS)) && !node.closest("#walls"); }
-// 正在打字＝焦點在上面那一區的某一格、而且那一格有還沒確定的字（跟畫出來時或上次確定的值不同；
-// 數字格打了「.」這種還不成數字的字時，值讀起來是空的，瀏覽器另外標 badInput，也算）。
-// 按 Tab 換到別格、按 Enter 確定之後那一格是乾淨的：照畫，畫完把焦點放回同一格，並把那一格整格反白（showZoneLimits）。
+// 游標在立面圖那一區的輸入格裡（不論值改過沒有，照 #1145 不變式）：先不重畫，離開這些格子才補畫；
+// 格間移動（Tab、點另一格標籤）仍在輸入格裡，也不換掉那一格，原本的反白與游標位置都保住。
+function limitTypingBox(node) {
+  return (node instanceof HTMLInputElement && node.type !== "checkbox"
+    || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) && inLimitArea(node);
+}
 function typingInElevation() {
   const active = document.activeElement;
-  return active instanceof HTMLInputElement && active.type !== "checkbox" && inLimitArea(active)
-    && (active.value !== active.defaultValue || active.validity.badInput) ? active : null;
+  return limitTypingBox(active) ? active : null;
 }
-function showZoneLimits(generation) {
+function showZoneLimits(generation, nextFocus = null) {
   if (generation !== zoneLimitsGeneration) return;
   zoneLimitsShown = generation;
-  const active = document.activeElement;
+  const active = nextFocus instanceof Element ? nextFocus : document.activeElement;
   const focused = active?.id && inLimitArea(active) ? active.id : null;
   if (typeof renderElevation === "function") renderElevation();
   // 01 門窗那一列認自製門窗要看 03 選料的判決（picked_constructions）：判決到了也重畫，不然開頁那一下判決還沒到、
@@ -43,10 +47,13 @@ function showZoneLimits(generation) {
   if (!focused) return;
   const again = document.getElementById(focused);
   again?.focus();
-  // 放回去的是新畫的一格，原本那一格的反白與游標位置帶不過來（數字格讀不到選取範圍）：打字的格子一律整格反白，
-  // 跟 Tab 進去時一樣，接著打的字是換掉舊值。不反白的話游標落在最前面，打的字會黏在舊值前面：
-  // 「0.45」打 0.50 變成 0500.45，送出去就是一個超出牆面的框（#1231）。
-  if (again instanceof HTMLInputElement && again.type !== "checkbox") again.select();
+}
+function flushDeferredZoneLimits(target = document.activeElement) {
+  const generation = zoneLimitsAfterTyping;
+  if (!generation || limitPointerDown || limitTypingBox(target)) return;
+  zoneLimitsAfterTyping = 0;
+  if (window.elevationDrawing?.()) { zoneLimitsAfterDrag = generation; return; }
+  showZoneLimits(generation, target);
 }
 
 // 頂條那一句（check_state.js）跟著這三個點換：標「之前收的不算數」、送出新的一次、收下最新那一次。
@@ -84,7 +91,9 @@ function settledZoneLimits() {
 function zoneLimitsDragEnded() {
   const generation = zoneLimitsAfterDrag;
   zoneLimitsAfterDrag = 0;
-  if (generation) showZoneLimits(generation);
+  if (!generation) return;
+  if (typingInElevation()) { zoneLimitsAfterTyping = generation; return; }
+  showZoneLimits(generation);
 }
 async function checkZoneLimits() {
   zoneLimitsGeneration += 1;
@@ -104,8 +113,7 @@ async function checkZoneLimits() {
   zoneLimitsReceived = generation;
   wakeZoneLimitsWaiters();  // 等判決的（settledZoneLimits）照這一份判要不要醒
   renderCheckState();
-  const typing = typingInElevation();
-  if (typing) { typing.addEventListener("focusout", () => showZoneLimits(generation), {once: true}); return; }
+  if (typingInElevation()) { zoneLimitsAfterTyping = generation; return; }
   if (window.elevationDrawing?.()) { zoneLimitsAfterDrag = generation; return; }
   showZoneLimits(generation);
 }
@@ -278,3 +286,20 @@ function limitsSummary(wall, keys) {
   return line;
 }
 window.refreshZoneLimits = refreshZoneLimits;
+window.addEventListener("DOMContentLoaded", () => {
+  const panel = document.getElementById("elevation-panel");
+  if (!panel) return;
+  panel.addEventListener("focusout", event => {
+    if (!zoneLimitsAfterTyping || limitPointerDown || limitTypingBox(event.relatedTarget)) return;
+    // 仍在立面圖那一區裡換到鈕或摺疊列時，等焦點真的落定再重畫並放回那一顆的焦點。
+    if (inLimitArea(event.relatedTarget)) { setTimeout(() => flushDeferredZoneLimits(), 0); return; }
+    flushDeferredZoneLimits(event.relatedTarget);
+  });
+  document.addEventListener("pointerdown", () => { limitPointerDown = true; }, true);
+  for (const kind of ["pointerup", "pointercancel"]) {
+    document.addEventListener(kind, () => {
+      limitPointerDown = false;
+      if (zoneLimitsAfterTyping) setTimeout(() => flushDeferredZoneLimits(), 0);
+    }, true);
+  }
+});
