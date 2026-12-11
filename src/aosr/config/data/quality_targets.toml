@@ -750,6 +750,7 @@ source = "測試基線，未查證；正式值等 #358"
 [[purpose.qualification]]
 key = "ranking.eligibility.critical_bands"
 value = [125.0, 250.0]
+unit = "Hz"
 status = "baseline"
 source_kind = "engineering_recommendation"
 source = "測試基線，未查證；正式值等 #358"

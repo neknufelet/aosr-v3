@@ -12,7 +12,6 @@ from typing import Final, Literal, Self
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aosr.config.quality_targets import Unit
 from aosr.scoring.channel_group import ChannelComparison, ChannelGroup
 from aosr.scoring.channel_matching_reflections import check_reflections_input, reflection_asymmetry
 from aosr.scoring.channel_matching_settings import _Settings, _load_settings
@@ -42,6 +41,7 @@ from aosr.scoring.contract import (
     in_declared_order,
 )
 from aosr.scoring.listening_area import _feature_order, _matched_pairs
+from aosr.scoring.unit_contract import CHANNEL_MATCHING_METRIC_UNITS
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
 from aosr.scoring.placement import (
     Placement,
@@ -658,13 +658,8 @@ def _aggregates(
 
 
 def _raw_quantities(payload: ChannelMatchingPayload) -> tuple[RawQuantity, ...]:
-    # 型別標成契約那一格的受控單位，不要讓它退化成任意字串（標錯單位就傳得進去了）。
-    units: dict[str, Unit] = {
-        "tilt_difference": "dB/oct",
-        "ripple_rms_difference": "dB",
-        "broadband_level_difference": "dB",
-        "direct_time_difference": "ms",
-    }
+    # 單位從唯一契約拿；型別仍是契約那一格的受控單位，不讓它退化成任意字串。
+    units = CHANNEL_MATCHING_METRIC_UNITS
     quantities = [
         RawQuantity(
             name="assessed_point_count",
