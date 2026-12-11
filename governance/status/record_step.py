@@ -169,14 +169,12 @@ class Termination:
     """這一層被平台砍掉的紀錄與處置。
 
     訊號一來就收掉子程序整棵行程樹（先送同一個訊號，等一下還在就強制收掉），第二次訊號直接強制收。
-    「killed_child」說的是「訊號打到時子程序還在跑」——那一步沒跑完，片段要照實記成被訊號砍掉；
-    子程序已經結束之後才來的訊號不改這一步的結果。
+    取消以第一個訊號為準。直接子程序退出後，收尾仍可能在等後代關閉管線，這時也要記下取消。
     """
 
     def __init__(self) -> None:
         self.signal: int | None = None
         self.at: float | None = None
-        self.killed_child = False
         self.child: int | None = None
 
     def watch(self, pid: int) -> None:
@@ -184,7 +182,7 @@ class Termination:
         self.child = pid
 
     def release(self) -> None:
-        """子程序已經結束：之後才來的訊號不再改這一步的結果。"""
+        """直接子程序已經結束，之後的訊號不再向它送出。"""
         self.child = None
 
     def waited_for(self, seconds: float) -> bool:
@@ -199,7 +197,6 @@ class Termination:
         self.at = time.monotonic()
         if self.child is None:
             return
-        self.killed_child = True
         first = tree_of(self.child)
         _signal_all(first, number, PROC_ROOT)
         timer = threading.Timer(INTERRUPT_GRACE_S, _signal_all,
@@ -247,7 +244,7 @@ def drain(thread: threading.Thread, watch: Watch | None, interruption: Terminati
         thread.join(1.0)
         if watch is not None and watch.stopped_for(DRAIN_AFTER_STOP_S + watch.grace):
             return
-        if interruption is not None and interruption.killed_child and interruption.waited_for(INTERRUPT_GRACE_S + DRAIN_AFTER_STOP_S):
+        if interruption is not None and interruption.waited_for(INTERRUPT_GRACE_S + DRAIN_AFTER_STOP_S):
             return
 
 
@@ -257,7 +254,7 @@ def build_fragment(name: str, child: Sequence[str], output: str | None, started:
     """把量到的東西組成一片。被訊號砍掉的那一步，離開碼與訊號欄記的是砍掉這一層的那個訊號，
     不是子程序自己結束的那個數——那一步沒跑完，不准留下一片看起來綠的收據。"""
     exit_code, signal_number = exit_code_of(returncode)
-    if interruption is not None and interruption.killed_child and interruption.signal is not None:
+    if interruption is not None and interruption.signal is not None:
         exit_code, signal_number = SIGNAL_EXIT_BASE + interruption.signal, interruption.signal
     return Fragment(
         schema=FRAGMENT_SCHEMA,
@@ -322,9 +319,9 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
             watch.finish()
         proc.stdout.close()
         proc.stderr.close()
-    killed = interruption is not None and interruption.killed_child
+    cancelled = interruption is not None and interruption.signal is not None
     # 被砍掉的那一步不走下面兩道「不算數」：片段上已經寫明是被訊號砍掉的，這一格的用處正是留證據。
-    if not killed:
+    if not cancelled:
         if watch is not None and watch.stopped:
             raise ToolBroken(f"快到 job 上限，這一步被先收掉了（子程序離開碼 {returncode}），沒跑完，片段不算數")
         if broken["stdout"] or broken["stderr"]:
@@ -374,8 +371,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ToolBroken as exc:
         note(f"這一步的收據記不下來，離開碼 2（工具自壞）：{exc}")
         return TOOL_BROKEN
-    if guard.killed_child:
-        note(f"這一步被訊號 {guard.signal} 砍掉：子程序已收掉，片段 {target.name} 照實記成離開碼 {fragment.exit_code}")
+    if guard.signal is not None and fragment.signal == guard.signal:
+        note(f"這一步被訊號 {fragment.signal} 砍掉：片段 {target.name} 照實記成離開碼 {fragment.exit_code}")
     else:
         note(f"片段 {target.name}：離開碼 {fragment.exit_code}，{fragment.seconds} 秒")
     return fragment.exit_code
