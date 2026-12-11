@@ -15,7 +15,7 @@ from governance.loader import expand_scope, setting_text
 
 CARD_REL = "governance/rules/doc-numbers-match-config.toml"
 SETTING_KEYS = ("docs_glob", "config_glob", "marker_prefix")
-INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+BACKTICK_RUN = re.compile(r"`+")
 KEY_PART = re.compile(r"([^\s.\[\]=]+)(?:\[([^\s\[\]=]+)=([^\[\]]+)\])?")
 BARE_SELECTOR = re.compile(r"[\w./:-]+")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -54,9 +54,35 @@ def targets(scan_root: Path, files: list[Path]) -> list[Path]:
 
 
 def _scalar(raw: str) -> Scalar:
-    quoted = len(raw) >= 2 and raw[0] in "\"'" and raw.endswith(raw[0])
-    if "#" in raw and not quoted:
-        raise ValueError(f"值後面不准接註解：{raw!r}")
+    quote = ""
+    index = 0
+    while index < len(raw):
+        char = raw[index]
+        if quote:
+            if quote[0] == '"' and char == "\\":
+                index += 2
+                continue
+            if len(quote) == 3 and char == quote[0]:
+                end = index
+                while end < len(raw) and raw[end] == char:
+                    end += 1
+                if end - index >= 3:
+                    index = end
+                    quote = ""
+                    continue
+            if raw.startswith(quote, index):
+                index += len(quote)
+                quote = ""
+                continue
+        elif char in "\"'":
+            quote = char * 3 if raw.startswith(char * 3, index) else char
+            index += len(quote)
+            continue
+        elif char == "#":
+            raise ValueError(f"值後面不准接註解：{raw!r}")
+        index += 1
+    if quote:
+        raise ValueError(f"值讀不懂：{raw!r}")
     try:
         data = tomllib.loads(f"value = {raw}")
     except tomllib.TOMLDecodeError as exc:
@@ -166,10 +192,20 @@ def _markers(text: str, prefix: str) -> list[tuple[int, str]]:
             continue
         if fence:
             continue
-        for code in INLINE_CODE.finditer(line):
-            marker = code.group(1)
-            if marker.startswith(prefix + " "):
-                found.append((number, marker))
+        runs = list(BACKTICK_RUN.finditer(line))
+        index = 0
+        while index < len(runs):
+            opener = runs[index]
+            closing = next((i for i in range(index + 1, len(runs))
+                            if len(runs[i].group()) == len(opener.group())), None)
+            if closing is None:
+                index += 1
+                continue
+            if len(opener.group()) == 1:
+                marker = line[opener.end():runs[closing].start()]
+                if marker.startswith(prefix + " "):
+                    found.append((number, marker))
+            index = closing + 1
     return found
 
 

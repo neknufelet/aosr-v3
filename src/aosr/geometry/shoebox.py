@@ -421,14 +421,45 @@ def _first_crossing_walls(
     """把最先命中的同點牆面收成一組，並把交點釘回所有牆平面。"""
     t, wall = candidates[0]
     first_point = _pinned_point(current, image, t, (wall,), room)
+    if len(candidates) == 1:
+        return t, (wall,), first_point
+
     first_values = first_point.as_tuple()
-    touching = tuple(
-        candidate_wall
-        for candidate_t, candidate_wall in candidates
-        if candidate_t == t
-        or first_values[candidate_wall.axis()] == candidate_wall.plane(room)
-    )
-    return t, touching, _pinned_point(current, image, t, touching, room)
+    start_values = current.as_tuple()
+    end_values = image.as_tuple()
+
+    def crossing_ratio(candidate: Wall) -> tuple[int, int]:
+        """同軸的兩個座標差化成同分母，約掉分母後留下精確的整數比值。"""
+        axis = candidate.axis()
+        start_num, start_den = start_values[axis].as_integer_ratio()
+        end_num, end_den = end_values[axis].as_integer_ratio()
+        plane_num, plane_den = candidate.plane(room).as_integer_ratio()
+        # 浮點座標的分母都是 2 的冪，因此最大者就是公分母。
+        scale = max(start_den, end_den, plane_den)
+        start_scaled = start_num * (scale // start_den)
+        return (
+            plane_num * (scale // plane_den) - start_scaled,
+            end_num * (scale // end_den) - start_scaled,
+        )
+
+    first_ratio: tuple[int, int] | None = None
+    touching: list[Wall] = []
+    recovered: list[Wall] = []
+    for candidate_t, candidate in candidates:
+        if candidate_t == t or first_values[candidate.axis()] == candidate.plane(room):
+            touching.append(candidate)
+            continue
+        # 浮點減法與除法可能把相同交點算出不同 t；用端點的精確比值補判。
+        if first_ratio is None:
+            first_ratio = crossing_ratio(wall)
+        first_num, first_den = first_ratio
+        num, den = crossing_ratio(candidate)
+        if num * first_den == first_num * den:
+            recovered.append(candidate)
+    if recovered:
+        touching = [candidate for candidate in Wall.all() if candidate in touching or candidate in recovered]
+    walls = tuple(touching)
+    return t, walls, _pinned_point(current, image, t, walls, room)
 
 
 def _peel_image_layer(
@@ -459,8 +490,8 @@ def expand_bounces(
     是從接收點往回排：第一個是聲音最後碰到的牆（見 :data:`WALL_SEQUENCE_ORDER`）。
 
     找不到 ``t`` 在 (0,1) 的待消化牆面時仍丟 ``ValueError``：線段真的沒有穿牆，算不出來。
-    兩面或三面「同時命中且 identity 尚欠」的牆，其 ``t`` 相同或第一面交點精確落在另一面
-    邊界時，把它們收成同一個 :class:`Bounce`，各鏡回一次、各扣一次 identity 的牆面帳。
+    兩面或三面「同時命中且 identity 尚欠」的牆收成同一個 :class:`Bounce`，各鏡回一次、各扣
+    一次 identity 的牆面帳。當浮點 ``t`` 和釘回的交點都對不上時，再以精確線段參數補判。
     交點落在所選牆面範圍外時用另一種錯誤明說牆名與座標。直達回空 tuple。
     """
     total = order_of(identity)

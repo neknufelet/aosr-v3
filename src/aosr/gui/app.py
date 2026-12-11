@@ -53,7 +53,10 @@ from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes, user_library_path
 from aosr.gui.fem_device import FemDeviceSetting, fem_device_routes
 from aosr.gui.params_view import params_routes
-from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
+from aosr.gui.input_setup import (
+    INPUT_SHAPE_ERROR, CloudLayouts, InputEdit, InputShapeError, cloud_layout_centers, edit_input,
+    input_defaults, input_preview, new_room,
+)
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
@@ -377,6 +380,15 @@ class GuiHandlers:
             return _bad(exc)
         except ValidationError:
             return _bad(ValueError(INPUT_SHAPE_ERROR))
+
+    async def cloud_centers(self, request: Request) -> Response:
+        try:
+            layouts = CloudLayouts.model_validate(await request.json())
+            return JSONResponse(cloud_layout_centers(layouts))
+        except (ValidationError, json.JSONDecodeError):
+            return _bad(ValueError(INPUT_SHAPE_ERROR))
+        except (SchemeValidationError, ValueError) as exc:
+            return _bad(exc)
 
     async def example(self, request: Request) -> Response:
         # 範本只認登記的名字，不收路徑；沒給就是參考房（開頁預設）。
@@ -941,6 +953,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/input-defaults", handlers.input_defaults),
         Route("/api/input-edit", handlers.input_edit, methods=["POST"]),
         Route("/api/input-preview", handlers.input_preview, methods=["POST"]),
+        Route("/api/cloud-centers", handlers.cloud_centers, methods=["POST"]),
         Route("/api/validate", handlers.validate, methods=["POST"]),
         Route("/api/schemes", handlers.schemes),
         Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]),

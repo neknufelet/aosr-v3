@@ -1,9 +1,11 @@
 """伺服器填值與保留考卷；逐欄答案手寫，存檔走正式端點。"""
+import asyncio
 import json
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -53,6 +55,20 @@ def test_cloud_center_and_depth_axis_then_stays_fixed(tmp_path: Path, facing: st
         document = edit(client, document, "shortcut", "listening")
         assert next(item for item in cast(list[dict[str, object]], document["furniture"])
                     if item["furniture_id"] == "cloud") == before[0]
+
+
+def test_cloud_centers_api_returns_both_layout_centers(tmp_path: Path) -> None:
+    before = cases.document(cases.cloud_item())
+    after = cases.document(cases.cloud_item(), facing="east", primary=(2.0, 4.0, 1.3))
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path,
+        startup_fingerprint="calc-v1:" + "0" * 64, startup_physics_identity="phys-v1:" + "0" * 64))
+    async def request() -> httpx.Response:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+            return await client.post("/api/cloud-centers", json={"before": before, "after": after})
+
+    response = asyncio.run(request())
+    assert response.status_code == 200, response.text
+    assert response.json() == {"before": [3.0, 4.0], "after": [3.5, 3.5]}
 
 
 @pytest.mark.parametrize("kind", CABINETS)

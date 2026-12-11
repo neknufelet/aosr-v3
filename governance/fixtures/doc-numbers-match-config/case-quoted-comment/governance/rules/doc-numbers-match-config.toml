@@ -1,0 +1,6 @@
+id = "doc-numbers-match-config"
+check = "governance/checks/doc_numbers_match_config.py"
+[settings]
+docs_glob = "docs/**/*.md"
+config_glob = "**/*.toml"
+marker_prefix = "設定"

@@ -51,7 +51,7 @@ from aosr.scoring.source_model_identity import source_model_fingerprint, timbre_
 from aosr.scoring.furniture_model_state import furniture_model_state
 
 
-TIMBRE_EVALUATOR_VERSION: Final[str] = "aosr.scoring.timbre.v12"
+TIMBRE_EVALUATOR_VERSION: Final[str] = "aosr.scoring.timbre.v13"
 _PREFIX: Final[str] = "timbre_balance."
 _SETTING_UNITS: Final[dict[str, Unit]] = {
     "coverage_range_hz": "Hz",
@@ -340,20 +340,21 @@ def smoothed_lower_edge_hz(purpose: QualityPurpose, lower_hz: float, width_name:
     return lower_hz / float(_smoothing_factor(width))
 
 
+def _smoothing_dependency_range(bounds: FrequencyRange, width_octave: float) -> FrequencyRange:
+    factor = _smoothing_factor(width_octave)
+    return bounds[0] / factor, bounds[1] * factor
+
+
 def _dependency_ranges(settings: TimbreSettings) -> _DependencyRanges:
     """從本次登記設定現算傾斜與起伏各自真正讀到的頻率範圍。
 
     #558：判定分三段——傾斜依賴、起伏直接範圍外擴、峰谷依賴；起伏酬載另記含擬線依賴的外包。
     """
 
-    def expanded(bounds: FrequencyRange, width_octave: float) -> FrequencyRange:
-        factor = _smoothing_factor(width_octave)
-        return bounds[0] / factor, bounds[1] * factor
-
     return (
-        expanded(settings.tilt_fit_range_hz, settings.smoothing_width_octave_tilt),
-        expanded(settings.ripple_range_hz, settings.smoothing_width_octave_ripple),
-        expanded(settings.feature_range_hz, settings.smoothing_width_octave_ripple),
+        _smoothing_dependency_range(settings.tilt_fit_range_hz, settings.smoothing_width_octave_tilt),
+        _smoothing_dependency_range(settings.ripple_range_hz, settings.smoothing_width_octave_ripple),
+        _smoothing_dependency_range(settings.feature_range_hz, settings.smoothing_width_octave_ripple),
     )
 
 
@@ -361,7 +362,7 @@ def _octave_weights(octaves: FloatArray) -> FloatArray:
     """回每一點代表的八度寬度，讓每一八度等權而不是每一取樣點一票。
 
     內點以左右鄰居中點為界，首尾用單側間距；最後正規化到整條軸的八度跨度。
-    只有一點沒有跨度可量時回 1。這份整軸權重給平滑用；計分範圍內的權重另由
+    只有一點沒有跨度可量時回 1。平滑只傳入該量依賴範圍內的軸；計分範圍內的權重另由
     :func:`_weights_in_range` 把格子切到範圍邊界上算。
     """
     values = np.asarray(octaves, dtype=np.float64)
@@ -445,8 +446,6 @@ def _smooth_energy(
     octaves: FloatArray,
     energy: FloatArray,
     width_octave: float,
-    *,
-    weights: FloatArray | None = None,
 ) -> FloatArray:
     """能量域的分數八度平滑：對數頻率上以每一點為中心、寬 ``width_octave`` 的移動平均。
 
@@ -455,7 +454,7 @@ def _smooth_energy(
     if width_octave <= 0.0:
         # 不平滑就是原始曲線本身：不走加總，逐位元保留 raw（原始）曲線。
         return np.asarray(energy, dtype=np.float64)
-    point_weights = _octave_weights(octaves) if weights is None else weights
+    point_weights = _octave_weights(octaves)
     half = _smoothing_half_width_octave(width_octave)
     lower = np.searchsorted(octaves, octaves - half, side="left")
     upper = np.searchsorted(octaves, octaves + half, side="right")
@@ -721,52 +720,53 @@ def _model_is_validated(
     )
 
 
+def _smoothed_db_in_range(
+    frequencies: FloatArray,
+    relative: FloatArray,
+    bounds: FrequencyRange,
+    width_octave: float,
+) -> FloatArray:
+    """先限定支撐，再算八度權重；最外側的格子只用範圍內的單側鄰距。"""
+    support = _in_range(frequencies, _smoothing_dependency_range(bounds, width_octave))
+    scoped_frequencies = frequencies[support]
+    energy = _smooth_energy(np.log2(scoped_frequencies), relative[support], width_octave)
+    return 10.0 * np.log10(energy[_in_range(scoped_frequencies, bounds)])
+
+
 def _tilt_and_line(
     frequencies: FloatArray,
     relative: FloatArray,
-    weights: FloatArray,
     settings: TimbreSettings,
 ) -> tuple[float, float]:
     """傾斜分支：能量域平滑 → dB → 在擬合範圍對 log2(f) 擬直線；回斜率與截距。"""
     octaves = np.log2(frequencies)
-    smoothed_db = 10.0 * np.log10(
-        _smooth_energy(
-            octaves,
-            relative,
-            settings.smoothing_width_octave_tilt,
-            weights=weights,
-        )
+    bounds = settings.tilt_fit_range_hz
+    smoothed_db = _smoothed_db_in_range(
+        frequencies, relative, bounds, settings.smoothing_width_octave_tilt,
     )
-    mask = _in_range(frequencies, settings.tilt_fit_range_hz)
-    return _fit_line(
-        octaves[mask],
-        smoothed_db[mask],
-        _weights_in_range(octaves, mask, settings.tilt_fit_range_hz),
-    )
+    mask = _in_range(frequencies, bounds)
+    return _fit_line(octaves[mask], smoothed_db, _weights_in_range(octaves, mask, bounds))
 
 
 def _ripple(
     frequencies: FloatArray,
     relative: FloatArray,
-    weights: FloatArray,
     line: tuple[float, float],
     settings: TimbreSettings,
 ) -> tuple[float, tuple[Feature, ...]]:
     """起伏分支：從原始能量另起平滑 → dB → 扣傾斜擬合線 → 範圍內均方根與峰谷清單。"""
     octaves = np.log2(frequencies)
-    smoothed_db = 10.0 * np.log10(
-        _smooth_energy(
-            octaves,
-            relative,
-            settings.smoothing_width_octave_ripple,
-            weights=weights,
-        )
-    )
-    residual = smoothed_db - (line[0] * octaves + line[1])
-    mask = _in_range(frequencies, settings.ripple_range_hz)
+    line_db = line[0] * octaves + line[1]
+    width = settings.smoothing_width_octave_ripple
+    bounds = settings.ripple_range_hz
+    mask = _in_range(frequencies, bounds)
+    residual = _smoothed_db_in_range(frequencies, relative, bounds, width) - line_db[mask]
     feature_mask = _in_range(frequencies, settings.feature_range_hz)
-    features = _features(frequencies[feature_mask], residual[feature_mask], settings.feature_min_width_octave)
-    return _rms(residual[mask], _weights_in_range(octaves, mask, settings.ripple_range_hz)), features
+    feature_residual = (
+        _smoothed_db_in_range(frequencies, relative, settings.feature_range_hz, width) - line_db[feature_mask]
+    )
+    features = _features(frequencies[feature_mask], feature_residual, settings.feature_min_width_octave)
+    return _rms(residual, _weights_in_range(octaves, mask, bounds)), features
 
 
 def timbre_ripple_coverage_reason(
@@ -803,9 +803,8 @@ def measure_timbre_ripple(
     回均方根並保留本次中間量，讓音色主線的傾斜、峰谷與目標偏差也取同一次計算的原料。
     """
     relative = energy / float(np.max(energy))
-    weights = _octave_weights(np.log2(frequencies))
-    line = _tilt_and_line(frequencies, relative, weights, settings)
-    rms, features = _ripple(frequencies, relative, weights, line,
+    line = _tilt_and_line(frequencies, relative, settings)
+    rms, features = _ripple(frequencies, relative, line,
                             settings.model_copy(update={"ripple_range_hz": bounds}))
     return TimbreRippleMeasurement(rms, line[0], features, relative)
 
@@ -841,18 +840,8 @@ def _measurement_support(frequencies: FloatArray, settings: TimbreSettings) -> t
     """有覆蓋外依賴才另存完整支撐；否則偏差曲線已足以重建，保留舊輸出形狀。"""
     coverage = _in_range(frequencies, settings.coverage_range_hz)
     selected = coverage.copy()
-    octaves = np.log2(frequencies)
-    ranges = (settings.tilt_fit_range_hz, settings.ripple_range_hz, settings.feature_range_hz)
-    for bounds, width in zip(ranges, _dependency_gap_widths(settings), strict=True):
-        dependency = _in_range(frequencies, bounds)
-        if width > 0.0:
-            centers = octaves[dependency]
-            half = _smoothing_half_width_octave(width)
-            lower = int(np.searchsorted(octaves, centers[0] - half, side="left"))
-            upper = int(np.searchsorted(octaves, centers[-1] + half, side="right"))
-            # 平滑權重由前後鄰點的中點定義，窗外鄰點也會改變平滑值。
-            dependency[max(0, lower - 1):min(len(frequencies), upper + 1)] = True
-        selected |= dependency
+    for bounds in _dependency_ranges(settings):
+        selected |= _in_range(frequencies, bounds)
     if not np.any(selected & ~coverage):
         return ()
     return tuple(float(value) for value in frequencies[selected])

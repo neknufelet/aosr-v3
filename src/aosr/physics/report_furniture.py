@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Annotated, Self, TypeAlias, TypeVar
 
 from pydantic import BeforeValidator, Field, field_validator, model_validator
@@ -122,6 +123,11 @@ class AbsoluteFurniture(FurnitureRecord):
 
 
 FurnitureT = TypeVar("FurnitureT", bound=FurnitureRecord)
+
+
+def calculation_furniture(items: Sequence[FurnitureT] | None) -> tuple[FurnitureT, ...] | None:
+    """舊方案保留座椅紀錄，計算場景排除座椅。"""
+    return tuple(item for item in items or () if item.kind != FurnitureKind.CHAIR) or None
 
 
 def normalized_furniture(items: tuple[FurnitureT, ...] | None) -> tuple[FurnitureT, ...] | None:
