@@ -162,7 +162,8 @@ function drawRanges() {
   box(fd.low, fd.high, sp.low / 2, sp.high / 2);
   box(fd.low, fd.high, -sp.low / 2, -sp.high / 2);
   const lateral = wall[0] === "x" ? "y" : "x";
-  const {left, right} = scheme.speakers || {};
+  const ids = Object.fromEntries((scheme.channel_group?.channels ?? []).map(channel => [channel.role, channel.speaker_id]));
+  const left = scheme.speakers?.[ids.left], right = scheme.speakers?.[ids.right];
   const seatOffset = Number.isFinite(left?.[lateral]) && Number.isFinite(right?.[lateral])
     ? (left[lateral] + right[lateral]) / 2 - at(0, 0)[lateral === "x" ? 0 : 1]
     : 0;
