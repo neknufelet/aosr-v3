@@ -1,0 +1,73 @@
+"""#1408 房型描法的邊界：容差上限、長度為零的牆、容差邊界判定、違反量。
+
+每一題都先用修補前的程式跑過（紅），再拿修補後的程式跑（綠）。答案手算，不從被測程式反推。
+"""
+from __future__ import annotations
+
+import pytest
+
+from aosr.geometry.plan_walls import (
+    FRONT, LEFT, NO_CUT, CornerCut, PlanLimits, PlanWalls, SideWall,
+)
+
+LIMITS = PlanLimits(0.5, 1e-9)
+
+
+def _limits_without_validation(min_wall_m: float, tolerance_m: float) -> PlanLimits:
+    """刻意繞過 ``__post_init__`` 的界線，只為了單獨釘住 ``edges()`` 自己的零長度牆防線。"""
+    limits = PlanLimits.__new__(PlanLimits)
+    object.__setattr__(limits, "min_wall_m", min_wall_m)
+    object.__setattr__(limits, "tolerance_m", tolerance_m)
+    return limits
+
+
+def test_tolerance_must_stay_far_below_the_minimum_wall() -> None:
+    """容差幾乎等於最短牆長時，實質為零的牆會過關；上限要擋掉這種設定。"""
+    with pytest.raises(ValueError, match="容差"):
+        PlanLimits(0.5, 0.49999999999999994)
+    assert PlanLimits(0.5, 1e-9).tolerance_m == pytest.approx(1e-9)
+
+
+def test_edges_rejects_a_zero_length_wall_by_itself() -> None:
+    """界線若被人為繞過、``shortfalls()`` 放行，``edges()`` 仍要自己擋下長度為零的牆。"""
+    limits = _limits_without_validation(0.5, 0.5)
+    plan = PlanWalls.symmetric(6.0, 0.5, side=SideWall(0.25, 0.0))
+    assert plan.shortfalls(limits) == ()
+    with pytest.raises(ValueError, match="長度為零"):
+        plan.edges(limits)
+
+
+def test_front_wall_just_under_tolerance_does_not_report_a_side_wall() -> None:
+    """前牆兩端只差 2⁻²⁹ 或 2⁻³⁰ m：都只該報前牆，不能跨過容差就多報左側牆。"""
+    def plan_with_front(front_m: float) -> PlanWalls:
+        return PlanWalls(0.5, 0.5, SideWall(0.0, 0.0), SideWall(0.5 - front_m, 0.0),
+                         (CornerCut(0.01, 0.01), NO_CUT, NO_CUT, NO_CUT))
+
+    wider = plan_with_front(2.0**-29)
+    narrower = plan_with_front(2.0**-30)
+    assert [item.wall for item in wider.shortfalls(LIMITS)] == [FRONT]
+    assert [item.wall for item in narrower.shortfalls(LIMITS)] == [FRONT]
+
+
+def test_wall_at_the_tolerance_boundary_is_legal_by_both_measures() -> None:
+    """一面左側牆剛好壓在容差界線上：``shortfalls()`` 與輸出牆段要用同一把尺判合法。
+
+    放大 10 倍、界線一起放大時形狀沒變，判定也要一樣；差別只在浮點最後一位。
+    """
+    plan = PlanWalls(
+        0.986358105296921,
+        3.6338608048191157,
+        SideWall(0.31280758842259804, 0.34695472271092087),
+        SideWall(0.0, 0.0),
+        (CornerCut(0.5, 0.19453049320909022), NO_CUT,
+         CornerCut(0.5, 0.29241851288946946), NO_CUT),
+    )
+    assert plan.shortfalls(LIMITS) == ()
+    left = next(edge for edge in plan.edges(LIMITS) if edge.wall == LEFT)
+    assert not LIMITS.too_short(left.length_m())
+
+    scaled_limits = PlanLimits(5.0, 1e-8)
+    scaled = plan.scaled(10.0)
+    assert scaled.shortfalls(scaled_limits) == ()
+    scaled_left = next(edge for edge in scaled.edges(scaled_limits) if edge.wall == LEFT)
+    assert not scaled_limits.too_short(scaled_left.length_m())

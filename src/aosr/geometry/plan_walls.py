@@ -22,7 +22,9 @@
 - 前牆、後牆、側牆被兩端的角牆吃到剩不到最短牆長，就是不合法；:meth:`PlanWalls.shortfalls` 列出差多少，
   搜尋拿這個差當幾何違反量，不靜悄悄修掉。
 - 跟最短牆長比之前一律讓一個長度容差：0.3、0.4 這種普通數字算出來的 0.5 m 常常是 0.4999…，
-  剛好等於最短牆長的牆要算合法、要算有切，不能因為浮點捨入一下有一下沒有。
+  剛好等於最短牆長的牆要算合法、要算有切，不能因為浮點捨入一下有一下沒有。容差本身有上限
+  （最短牆長的一個小比例），不能放寬到吃掉真的短牆。
+- 長度為零的牆畫不出有法線的三角形，:meth:`PlanWalls.edges` 直接擋下，不等 :meth:`PlanWalls.shortfalls`。
 
 **這一支只做純幾何**：標準庫加上同層的房間殼型別，不讀設定、不碰物理；界線全部由呼叫端傳入。
 """
@@ -87,6 +89,11 @@ class CornerCut:
 NO_CUT = CornerCut(0.0, 0.0)
 
 
+# 容差最多只能是最短牆長的這個比例。它只吸收浮點捨入，不是用來放行真的短牆；
+# 放寬到跟最短牆長同一個量級時，一面長度幾乎為零的牆會被算成合法（#1408）。
+ROUNDING_ALLOWANCE_RATIO = 1e-6
+
+
 @dataclass(frozen=True)
 class PlanLimits:
     """平面描法的兩個界線：最短牆長，與比大小時讓的長度容差（只吸收浮點捨入，遠小於最短牆長）。"""
@@ -97,12 +104,20 @@ class PlanLimits:
     def __post_init__(self) -> None:
         if not math.isfinite(self.min_wall_m) or self.min_wall_m <= 0.0:
             raise ValueError(f"最短牆長必須是有限的正公尺數，拿到 {self.min_wall_m!r}")
-        if not math.isfinite(self.tolerance_m) or not 0.0 < self.tolerance_m < self.min_wall_m:
-            raise ValueError(f"長度容差必須是有限的正數、而且小於最短牆長，拿到 {self.tolerance_m!r}")
+        tolerance_cap = self.min_wall_m * ROUNDING_ALLOWANCE_RATIO
+        if not math.isfinite(self.tolerance_m) or not 0.0 < self.tolerance_m <= tolerance_cap:
+            raise ValueError(
+                f"長度容差必須是有限的正數、而且不超過最短牆長的 {ROUNDING_ALLOWANCE_RATIO:g}，"
+                f"拿到 {self.tolerance_m!r}"
+            )
+
+    def _rounding_slack(self, length_m: float) -> float:
+        """同一個長度用兩種算法量會差幾個最後一位；這一小點不算真的短牆。"""
+        return 16.0 * math.ulp(max(self.min_wall_m, abs(length_m)))
 
     def too_short(self, length_m: float) -> bool:
-        """比最短牆長短（扣掉容差之後還短）。"""
-        return length_m < self.min_wall_m - self.tolerance_m
+        """比最短牆長短（扣掉容差與量測捨入之後還短）。"""
+        return length_m < self.min_wall_m - self.tolerance_m - self._rounding_slack(length_m)
 
 
 @dataclass(frozen=True)
@@ -126,7 +141,12 @@ class Shortfall:
     min_wall_m: float
 
     def violation_m(self) -> float:
-        """差多少才合法；一定大於零。"""
+        """離最短牆長還差多少；一定大於零。
+
+        這是「補到最短牆長」的差，不是「補到容差界線」的差：實際只要補到
+        ``min_wall_m - tolerance_m`` 就合法，所以比這個數少一個容差（#1408 定案：保留這個定義，
+        說明寫清楚，不改數值）。
+        """
         return self.min_wall_m - self.length_m
 
 
@@ -212,9 +232,10 @@ class PlanWalls:
     def _effective(self, name: str, limits: PlanLimits) -> CornerCut:
         """真的要切的角；有一邊是零、或切出來的斜牆比最短牆長短，就當沒切。
 
-        相鄰的前（後）牆或側牆本身已經縮成一點（兩邊推到對穿或剛好碰在一起）時量不出斜牆，
+        相鄰的前（後）牆本身已經縮成一點（兩端剛好碰在一起、座標完全相同）時量不出斜牆，
         照給的兩條腿算有切：那面牆反正已經不合法，兩條腿要照實算進 :meth:`shortfalls` 的差額，
-        不能因為量不出來就當沒切、讓差額忽大忽小。
+        不能因為量不出來就當沒切、讓差額忽大忽小。只是「差一點點」還不算縮成一點：那時斜牆
+        長度照樣量得出來，用容差把它當成有切會多報一面短牆（#1408）。
         """
         cut = self.corner(name)
         if cut.along_end_m <= limits.tolerance_m or cut.along_side_m <= limits.tolerance_m:
@@ -224,7 +245,7 @@ class PlanWalls:
         end_neighbor = {FRONT_LEFT: FRONT_RIGHT, FRONT_RIGHT: FRONT_LEFT, BACK_LEFT: BACK_RIGHT, BACK_RIGHT: BACK_LEFT}
         side_neighbor = {FRONT_LEFT: BACK_LEFT, BACK_LEFT: FRONT_LEFT, FRONT_RIGHT: BACK_RIGHT, BACK_RIGHT: FRONT_RIGHT}
         end_target, side_target = quad[end_neighbor[name]], quad[side_neighbor[name]]
-        if math.dist(here, end_target) <= limits.tolerance_m:
+        if math.dist(here, end_target) == 0.0:
             return cut
         # 側牆斜的時候兩條腿不垂直，斜牆長度要照真的兩個點量，不用畢氏定理。
         on_end = _toward(here, end_target, cut.along_end_m)
@@ -280,8 +301,13 @@ class PlanWalls:
             outgoing_leg = cut.along_end_m if side_after[name] in (FRONT, BACK) else cut.along_side_m
             points.append((name, _toward(here, before, incoming_leg)))
             points.append((side_after[name], _toward(here, after, outgoing_leg)))
-        return tuple(PlanEdge(wall, start, points[(i + 1) % len(points)][1])
-                     for i, (wall, start) in enumerate(points))
+        segments = tuple(PlanEdge(wall, start, points[(i + 1) % len(points)][1])
+                         for i, (wall, start) in enumerate(points))
+        zero = [edge.wall for edge in segments if edge.length_m() == 0.0]
+        if zero:
+            # 就算 shortfalls() 的算式被不合理的界線放過，長度為零的牆也畫不出有法線的三角形。
+            raise ValueError(f"牆長度為零：{'、'.join(zero)}")
+        return segments
 
     def area_m2(self, limits: PlanLimits) -> float:
         """地板面積（鞋帶公式）。"""
