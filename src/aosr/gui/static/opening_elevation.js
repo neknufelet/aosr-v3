@@ -17,6 +17,37 @@ function node(name, attrs, text) {
   return item;
 }
 let drag = null, frame = null;  // frame：這一次畫的那一面（牆、寬高、比例）
+// 開門方向（#1830）：點一下門輪流切換。鉸鏈的左右是站在房間裡看這面牆的左右（同「離左」的方向）。
+const SWING_ORDER = ["in_left", "in_right", "out_right", "out_left"];
+// 平面圖上畫好的門窗（拖曳用）：{group, svg, wall, id, place, axis, start, end, span, u0, sign}。
+let planRecords = [], planDrag = null, suppressPlanClick = false;
+// 沒有存過開門方向時照原本畫法：內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上就是右邊）。
+const defaultSwing = (wall) => (window.elevationGeometry?.views?.[wall]?.flipU ? "in_right" : "in_left");
+// 指標在平面圖上的房間座標（公尺）。
+function planRoomPoint(svg, event) {
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return null;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  return window.planMap.toRoom(svg, [point.x, point.y]);
+}
+// 拖到這裡時門窗的「離左」（公尺）：沿牆挪、一次 0.1 m、夾在牆內（同牆面圖上整塊搬）。
+function planNextLeft(state, point) {
+  const {record} = state, size = window.elevationGeometry?.wallSize?.(record.wall);
+  const width = size?.[0];
+  if (!Number.isFinite(width)) return null;
+  const delta = snap(point[record.axis] - state.from[record.axis]);
+  return Math.min(Math.max(round(record.place.left + delta * record.sign), 0), Math.max(0, floor4(width - record.place.width)));
+}
+// 拖的時候整塊跟著走（還沒寫回方案）。
+function previewPlan(record, left) {
+  const along = (u) => {
+    const t = (u - record.start[record.axis]) / record.span;
+    return [record.start[0] + t * (record.end[0] - record.start[0]), record.start[1] + t * (record.end[1] - record.start[1])];
+  };
+  const [x0, y0] = window.planMap.toScreen(record.svg, along(record.u0));
+  const [x1, y1] = window.planMap.toScreen(record.svg, along(record.u0 + (left - record.place.left) * record.sign));
+  record.group.setAttribute("transform", `translate(${x1 - x0} ${y1 - y0})`);
+}
 
 // 畫面座標（離左 a、離地 b，公尺）換成圖上的點。
 const at = (a, b) => [frame.left + a * frame.scale, frame.base - b * frame.scale];
@@ -181,6 +212,7 @@ function drawPlanOpenings() {
   const meta = window.searchShownPlan?.() ? window.searchShownMeta?.() : null;
   const screen = point => window.planMap.toScreen(svg, point).join(",");
   const layer = node("g", {class: "plan-openings"});
+  planRecords = [];
   for (const wall of api.walls()) {
     const axis = wall[0] === "x" ? 1 : 0;
     const [start, end] = planWallSegment(wall, room, outline, meta);
@@ -201,20 +233,31 @@ function drawPlanOpenings() {
       const point = (s, depth = 0) => [p0[0] + s * along[0] + depth * inward[0], p0[1] + s * along[1] + depth * inward[1]];
       const chosen = picked?.wall === wall && picked.id === item.id;
       const width = (chosen ? 2.5 : 1.5) * unit;
-      const group = node("g", {"data-plan-opening": item.id, "data-wall": wall, style: "cursor:pointer;stroke:var(--ink,#e4e5e7);fill:none",
-                               "stroke-width": width});
+      const group = node("g", {"data-plan-opening": item.id, "data-wall": wall, "data-door": item.door ? "true" : "false",
+                               style: "cursor:pointer;stroke:var(--ink,#e4e5e7);fill:none", "stroke-width": width});
+      // 拖曳只給方案自己的門窗（圖上是搜出來的那一間時不拖）；鉸鏈左右照牆面圖的方向。
+      if (!meta && item.place) planRecords.push({group, svg, wall, id: item.id, place: item.place, axis, start, end, span, u0,
+                                                sign: window.elevationGeometry?.views?.[wall]?.flipU ? -1 : 1});
       group.append(node("title", {}, `${item.name}（${wallNames[wall] ?? wall}）：沿牆 ${u0.toFixed(2)}～${u1.toFixed(2)} 公尺；高度在「牆面」圖上調`));
       // 點得到：沿牆一條透明的粗線。
       group.append(node("polyline", {points: [point(0), point(leaf)].map(screen).join(" "), stroke: "transparent",
                                      "stroke-width": 12 * unit, "pointer-events": "stroke"}));
       if (item.door) {
+        // 開門方向（#1830）：鉸鏈在畫面左邊或右邊、往房內或房外開；沒有存過時照原本畫法。
+        const swing = (meta ? null : api.swing?.(wall, item.id)) ?? defaultSwing(wall);
+        const flip = window.elevationGeometry?.views?.[wall]?.flipU ? 1 : 0;
+        const hingeAtStart = (swing.endsWith("left") ? 1 : 0) !== flip;  // 畫面左邊：沒鏡像是座標小的那頭，鏡像是大的那頭
+        const depth = swing.startsWith("in") ? 1 : -1;
+        const hinge = hingeAtStart ? p0 : p1, dir = hingeAtStart ? along : [-along[0], -along[1]];
+        const swingPoint = (s, d = 0) => [hinge[0] + s * dir[0] + d * depth * inward[0], hinge[1] + s * dir[1] + d * depth * inward[1]];
+        group.setAttribute("data-swing", swing);
         group.append(node("polyline", {points: [point(0), point(leaf)].map(screen).join(" "), "stroke-width": width * 2}));
-        group.append(node("polyline", {points: [point(0), point(0, leaf)].map(screen).join(" ")}));
+        group.append(node("polyline", {points: [swingPoint(0), swingPoint(0, leaf)].map(screen).join(" "), "data-part": "leaf"}));
         const arc = Array.from({length: 13}, (_, k) => {
           const angle = (Math.PI / 2) * (k / 12);
-          return point(leaf * Math.cos(angle), leaf * Math.sin(angle));
+          return swingPoint(leaf * Math.cos(angle), leaf * Math.sin(angle));
         });
-        group.append(node("polyline", {points: arc.map(screen).join(" "), "stroke-dasharray": `${3 * unit} ${3 * unit}`}));
+        group.append(node("polyline", {points: arc.map(screen).join(" "), "stroke-dasharray": `${3 * unit} ${3 * unit}`, "data-part": "arc"}));
       } else {
         const gap = 3 * unit / map.scale;
         for (const depth of [-gap, gap]) group.append(node("polyline", {points: [point(0, depth), point(leaf, depth)].map(screen).join(" ")}));
@@ -365,11 +408,64 @@ window.addEventListener("DOMContentLoaded", () => {
     planShown = event.detail.plan ? {plan: event.detail.plan, unit: event.detail.unit} : null;
     drawPlanOpenings();
   });
+  // 平面圖上拖門窗（#1830）：沿所在的牆挪、一次 0.1 m、夾在牆內；放開才交給 initial_materials.js 同一條搬門窗的路
+  // （壓到別的門窗、放不下照同一句話擋下）。按下那一下不重畫，點一下（沒拖）才選中、門再輪流換開門方向。
+  const freshRecord = (wall, id) => planRecords.find(item => item.wall === wall && item.id === id) ?? null;
+  plan?.addEventListener("pointerdown", event => {
+    suppressPlanClick = false;  // 上一次拖曳若沒接著 click（放開在視窗外），別吃掉這一次的點擊
+    if (event.button !== 0 || busy()) return;
+    const group = event.target.closest?.("g[data-plan-opening]");
+    const record = group && freshRecord(group.dataset.wall, group.dataset.planOpening);
+    const from = record && planRoomPoint(plan, event);
+    if (!from) return;
+    planDrag = {wall: record.wall, id: record.id, from, pointer: event.pointerId, scheme,
+                pixel: [event.clientX, event.clientY], moved: false, next: null};
+  });
+  window.addEventListener("pointermove", event => {
+    if (!planDrag || event.pointerId !== planDrag.pointer) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) {  // 放開那一下落在視窗外：當成手勢取消，不寫回
+      planDrag = null;
+      drawPlanOpenings();
+      return;
+    }
+    if (!planDrag.moved && Math.hypot(event.clientX - planDrag.pixel[0], event.clientY - planDrag.pixel[1]) < 3) return;
+    const point = planRoomPoint(plan, event);
+    if (!point) return;
+    if (!planDrag.moved) {  // 真的開始拖了才選中（選中會重畫，之後的點擊已經不算數）
+      planDrag.moved = true;
+      window.initialOpenings.select(planDrag.wall, planDrag.id);
+      window.showSetupTab?.("openings");
+    }
+    const record = freshRecord(planDrag.wall, planDrag.id);
+    if (!record) { planDrag = null; return; }
+    planDrag.next = planNextLeft({...planDrag, record}, point);
+    if (planDrag.next !== null) previewPlan(record, planDrag.next);
+  });
+  window.addEventListener("pointerup", event => {
+    if (!planDrag || event.pointerId !== planDrag.pointer) return;
+    const done = planDrag;
+    planDrag = null;
+    if (!done.moved) return;  // 只是點一下（沒拖）：不重畫，圖上的那一個還在，接下來的 click 才點得到它
+    const record = freshRecord(done.wall, done.id);
+    if (done.scheme !== scheme || !record || done.next === null
+        || Math.abs(done.next - record.place.left) < 1e-9) { drawPlanOpenings(); return; }
+    suppressPlanClick = true;  // 拖過了：接下來那一個 click 不算點一下
+    window.noteFormEdit?.();
+    window.initialOpenings.move(done.wall, done.id, {...record.place, left: done.next}, true);
+  });
+  window.addEventListener("pointercancel", event => {
+    if (!planDrag || event.pointerId !== planDrag.pointer) return;
+    planDrag = null;
+    drawPlanOpenings();  // 手勢被取消：不寫回，圖放回原樣
+  });
   plan?.addEventListener("click", event => {
     const group = event.target.closest?.("g[data-plan-opening]");
     if (!group) return;
+    if (suppressPlanClick) { suppressPlanClick = false; return; }
     window.initialOpenings?.select(group.dataset.wall, group.dataset.planOpening);
     window.showSetupTab?.("openings");
+    // 點一下門：輪流切換開門方向（內開左 → 內開右 → 外開右 → 外開左）；窗沒有這回事。
+    if (group.dataset.door === "true") window.initialOpenings?.cycleSwing?.(group.dataset.wall, group.dataset.planOpening);
   });
 });
 window.drawOpeningWall = drawOpeningWall;

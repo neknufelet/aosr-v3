@@ -391,6 +391,7 @@ function putBack(wall, id) {
 async function removeOpening(wall, id) {
   if (!await idle()) return false;
   openingSaid("");
+  if (scheme.door_swings) delete scheme.door_swings[`${wall}:${id}`];  // 門刪了，開門方向那筆也拿掉（#1830）
   if (openingPicked?.wall === wall && openingPicked.id === id) openingPicked = null;
   await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
@@ -672,6 +673,12 @@ document.addEventListener("focusin", event => {
   if (boxes().some(item => item.contains(event.target))) lastSizeFocus = event.target.dataset?.key;
 });
 // 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
+// 開門方向（#1830）：只給平面圖畫門弧用，存進方案（door_swings，鍵是「牆名:分區代號」），不進任何聲學計算。
+// 沒有存過時照原本畫法：內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上是右邊）。
+const SWING_ORDER = ["in_left", "in_right", "out_right", "out_left"];
+function swingOf(wall, id) {
+  return scheme.door_swings?.[`${wall}:${id}`] ?? (geometry()?.views?.[wall]?.flipU ? "in_right" : "in_left");
+}
 window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
@@ -688,6 +695,16 @@ window.initialOpenings = {
     renderInitialMaterials();
   },
   move: (wall, id, place, keepSize = false) => action(() => moveOpening(wall, id, place, keepSize)),
+  swing: (wall, id) => swingOf(wall, id),
+  // 平面圖上點一下門：輪流切換四種開門方向，存進方案（自動存檔照舊）。窗不換。
+  cycleSwing(wall, id) {
+    const item = openings().find(entry => entry.wall === wall && entry.zone.id === id);
+    if (!item || !item.entry.label.includes("門")) return;
+    const next = SWING_ORDER[(SWING_ORDER.indexOf(swingOf(wall, id)) + 1) % SWING_ORDER.length];
+    scheme.door_swings = {...(scheme.door_swings ?? {}), [`${wall}:${id}`]: next};
+    markStale();
+    renderInitialMaterials();
+  },
 };
 // 3D 圖上點一面（room3d.js 送來）：右欄換到「材質」那一頁、那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
