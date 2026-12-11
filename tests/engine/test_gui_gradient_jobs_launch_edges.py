@@ -127,24 +127,28 @@ def test_the_classifier_calls_the_exit_probe_twice_and_reports_unknown() -> None
     assert verdict == "unknown" and seen == [1, 1]
 
 
-def test_a_launch_failure_wrapping_a_timeout_is_still_probed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("action", ["resume", "endpoint"])
+def test_a_launch_failure_wrapping_a_timeout_is_still_probed(
+    action: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """抓 LaunchFailed 包著 TimeoutExpired（__cause__）被當成非逾時：服務其實起來了卻被寫成失敗。"""
-    jobs, launcher, job_id, data_dir = _ready(tmp_path, "resume")
+    jobs, launcher, job_id, data_dir = _ready(tmp_path, action)
     probe = _install(monkeypatch, jobs, launcher, "wrapped-timeout")
-    answer = _attempt(jobs, job_id, "resume")
+    answer = _attempt(jobs, job_id, action)
     assert isinstance(answer, dict), answer
     assert probe.calls[:2] == ["exit", "active"]
     assert cast(list[Record], answer["steps"])[-1]["state"] == "running"
     assert not _exit_file(data_dir, job_id, 1).exists()
 
 
+@pytest.mark.parametrize("action", ["resume", "endpoint"])
 def test_a_failure_that_is_not_a_timeout_never_asks_for_the_exit_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    action: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """抓非逾時的失敗也跑去查離開碼與服務：逾時以外沒有「服務可能起來了」這回事，直接算失敗。"""
-    jobs, launcher, job_id, data_dir = _ready(tmp_path, "resume")
+    jobs, launcher, job_id, data_dir = _ready(tmp_path, action)
     probe = _install(monkeypatch, jobs, launcher, "plain-failure")
-    answer = _attempt(jobs, job_id, "resume")
+    answer = _attempt(jobs, job_id, action)
     assert isinstance(answer, LaunchFailed) and "開不了" in str(answer), answer
     assert probe.calls == [], probe.calls
     record = StepExit.model_validate_json(_exit_file(data_dir, job_id, 1).read_text(encoding="utf-8"))
