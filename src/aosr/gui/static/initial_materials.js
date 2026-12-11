@@ -679,38 +679,51 @@ document.addEventListener("focusin", event => {
 // 內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上是右邊）。
 const SWING_ORDER = ["in_left", "in_right", "out_right", "out_left"];
 let doorSwings = {};        // 這一頁現在這一份的門向（畫面用，鍵是「牆名:分區代號」）
-let doorSwingsSynced = "";  // 側檔現在存的是哪個代號的哪一份：一樣就不再寫
-let swingsSaving = null;    // 正在寫側檔的那一次（考卷等它做完）
-const swingsText = () => JSON.stringify(doorSwings);
+const swingsSynced = new Map();   // 各方案側檔最後同步的那一組門向（JSON 字串）
+const swingsSaving = new Map();   // 各方案待寫入的最後一筆（含前面排隊的工作）
+let doorSwingsLoadSeq = 0;        // 切換方案時序號遞增，晚回來的舊讀取不再蓋掉畫面
 function swingOf(wall, id) {
   return doorSwings[`${wall}:${id}`] ?? (geometry()?.views?.[wall]?.flipU ? "in_right" : "in_left");
 }
 // 開一份方案時讀它的側檔；讀不到只講一句，不擋開方案。
 async function loadDoorSwings(name) {
-  doorSwings = {}; doorSwingsSynced = ""; swingsSaving = null;
+  const seq = ++doorSwingsLoadSeq;
+  doorSwings = {};
   try {
+    // 重開同一份時，先讓上一筆寫完，免得讀回舊的門向。
+    await swingsSaving.get(name);
+    if (seq !== doorSwingsLoadSeq) return;
     const data = await api(`/api/schemes/${encodeURIComponent(name)}/view`);
+    if (seq !== doorSwingsLoadSeq) return;
     doorSwings = data.door_swings ?? {};
-    doorSwingsSynced = `${name}|${swingsText()}`;
-  } catch (error) { say(`開門方向讀不到：${errorText(error)}`, "notice"); }
+    swingsSynced.set(name, JSON.stringify(doorSwings));
+  } catch (error) {
+    if (seq === doorSwingsLoadSeq) {
+      swingsSynced.delete(name);
+      say(`開門方向讀不到：${errorText(error)}`, "notice");
+    }
+  }
 }
 // 把現在的門向寫進這一份的側檔；沒改過、名字沒換就不寫。寫不成只講一句，不擋存方案。
 // 連點幾下時一次只送一個：先送的那一筆晚到，會把後來的方向蓋回去（考卷抓過）。
 function syncDoorSwings(name) {
-  if (!name || doorSwingsSynced === `${name}|${swingsText()}`) return swingsSaving ?? Promise.resolve();
-  const run = (swingsSaving ?? Promise.resolve()).then(async () => {
-    const text = `${name}|${swingsText()}`;  // 輪到這一次時送現在的這一組
-    if (doorSwingsSynced === text) return;
+  if (!name) return Promise.resolve();
+  const pending = swingsSaving.get(name);
+  const snapshot = {...doorSwings};
+  const json = JSON.stringify(snapshot);
+  const run = (pending ?? Promise.resolve()).then(async () => {
+    const synced = swingsSynced.get(name);
+    if (synced === json || (synced === undefined && json === "{}")) return;
     try {
-      await api(`/api/schemes/${encodeURIComponent(name)}/view`, "PUT", {door_swings: doorSwings});
-      doorSwingsSynced = text;
+      await api(`/api/schemes/${encodeURIComponent(name)}/view`, "PUT", {door_swings: snapshot});
+      swingsSynced.set(name, json);
     } catch (error) { say(`開門方向沒存成：${errorText(error)}`, "notice"); }
   });
-  swingsSaving = run;
-  run.finally(() => { if (swingsSaving === run) swingsSaving = null; });
+  swingsSaving.set(name, run);
+  run.finally(() => { if (swingsSaving.get(name) === run) swingsSaving.delete(name); });
   return run;
 }
-window.doorSwings = {load: loadDoorSwings, sync: syncDoorSwings, busy: () => Boolean(swingsSaving), of: () => ({...doorSwings})};
+window.doorSwings = {load: loadDoorSwings, sync: syncDoorSwings, busy: () => swingsSaving.size > 0, of: () => ({...doorSwings})};
 window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
