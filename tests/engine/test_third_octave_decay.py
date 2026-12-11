@@ -32,9 +32,16 @@ def test_subbands_share_exact_octave_edges_and_display_names_do_not_set_edges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bands = third_octave_bands()
+    previous_center: float | None = None
     for center in frequency_axis.GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
         rows = tuple(row for row in bands if row.octave_center_hz == center)
-        assert rows[0].lower_hz == center / math.sqrt(2.0)
+        # Florian 2026-12-11 同意 #1783 六個跨八度帶界改為修正後的共用值；
+        # 最低八度的下界用自己的中心算，其餘沿用上一個八度的上界。
+        expected_lower = (
+            center / math.sqrt(2.0) if previous_center is None else previous_center * math.sqrt(2.0)
+        )
+        assert rows[0].lower_hz == expected_lower
+        previous_center = center
         assert rows[-1].upper_hz == center * math.sqrt(2.0)
         assert rows[0].upper_hz == rows[1].lower_hz
         assert rows[1].upper_hz == rows[2].lower_hz
@@ -52,6 +59,70 @@ def test_subbands_share_exact_octave_edges_and_display_names_do_not_set_edges(
     assert tuple((row.lower_hz, row.upper_hz, row.center_hz) for row in renamed) == tuple(
         (row.lower_hz, row.upper_hz, row.center_hz) for row in bands
     )
+
+
+def test_all_adjacent_subbands_share_bit_identical_edges() -> None:
+    """#1783：半開區間的交界只能有一個數，跨母八度也一樣。"""
+    bands = third_octave_bands()
+    mismatches = [
+        (lower.nominal_center_hz, upper.nominal_center_hz, lower.upper_hz.hex(), upper.lower_hz.hex())
+        for lower, upper in zip(bands, bands[1:])
+        if lower.upper_hz.hex() != upper.lower_hz.hex()
+    ]
+
+    assert mismatches == []
+
+
+def test_issue_1783_all_adjacent_edges_are_bit_identical_and_single_owner() -> None:
+    """全部相鄰帶的界前、界上、界後各只歸一帶；界上歸高頻側。"""
+    bands = third_octave_bands()
+    expected_names = tuple(
+        nominal
+        for octave in frequency_axis.GEOMETRIC_REPORT_THIRD_OCTAVE_NOMINAL_HZ
+        for nominal in octave
+    )
+    assert tuple(band.nominal_center_hz for band in bands) == expected_names
+
+    mismatches: list[tuple[int, int, str, str, tuple[tuple[int, ...], ...]]] = []
+    for low, high in zip(bands, bands[1:]):
+        edge = low.upper_hz
+        probes = (
+            math.nextafter(edge, -math.inf),
+            edge,
+            math.nextafter(edge, math.inf),
+        )
+        owners = tuple(
+            tuple(
+                band.nominal_center_hz
+                for band in bands
+                if frequency_axis.planned_band_points((probe,), band.lower_hz, band.upper_hz)
+            )
+            for probe in probes
+        )
+        expected_owners = (
+            (low.nominal_center_hz,),
+            (high.nominal_center_hz,),
+            (high.nominal_center_hz,),
+        )
+        if low.upper_hz.hex() != high.lower_hz.hex() or owners != expected_owners:
+            mismatches.append((
+                low.nominal_center_hz,
+                high.nominal_center_hz,
+                low.upper_hz.hex(),
+                high.lower_hz.hex(),
+                owners,
+            ))
+    assert mismatches == []
+
+    issue_frequency = 1414.2135623730949
+    issue_owners = tuple(
+        band.nominal_center_hz
+        for band in bands
+        if frequency_axis.planned_band_points(
+            (issue_frequency,), band.lower_hz, band.upper_hz
+        )
+    )
+    assert issue_owners == (1250,)
 
 
 def _inputs() -> report_io.ReportInput:

@@ -100,15 +100,19 @@ def third_octave_bands() -> tuple[ThirdOctaveBand, ...]:
     """依所屬八度帶與子帶序號對表標稱名，依精確八度界算帶界。"""
     root_two = math.sqrt(2.0)
     rows: list[ThirdOctaveBand] = []
+    previous_upper: float | None = None
     for octave_index, center in enumerate(
         frequency_axis.GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ
     ):
+        # 每個交界只算一次（#1783）：下一個八度的下界直接沿用上一個八度的上界，
+        # 不再用自己的中心除以 √2 另算——兩種算法會差一個尾數，讓交界上的點兩帶都收。
         edges = (
-            center / root_two,
+            center / root_two if previous_upper is None else previous_upper,
             center * 2 ** (-1.0 / 6.0),
             center * 2 ** (1.0 / 6.0),
             center * root_two,
         )
+        previous_upper = edges[-1]
         centers = (center * 2 ** (-1.0 / 3.0), center, center * 2 ** (1.0 / 3.0))
         for index, nominal in enumerate(
             frequency_axis.GEOMETRIC_REPORT_THIRD_OCTAVE_NOMINAL_HZ[octave_index]

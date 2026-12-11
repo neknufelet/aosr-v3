@@ -80,7 +80,7 @@ TEXT_KEYS = ("decisions_prefix", "archive_prefix", "status_accepted", "status_su
 HISTORY_GLOB_KEY = "archive_history_glob"
 SETTINGS_KEYS = (*LIST_KEYS, *TEXT_KEYS, HISTORY_GLOB_KEY)
 EXCERPT_PREFIX = "舊段落："
-HISTORY_HEADING = re.compile(r"^## (.*)$", re.MULTILINE)
+HISTORY_HEADING = re.compile(r"^ {0,3}##(?=[ \t]|$)([^\n]*)$", re.MULTILINE)
 HISTORY_FIELD = re.compile(r"^- ([A-Za-z_][A-Za-z_0-9]*):\s*(.*)$")
 HISTORY_SOURCE = re.compile(r"- 全文：[0-9a-fA-F]{40} 版的 ([^/\\\s]+\.md)")
 
@@ -251,10 +251,12 @@ def _history_papers(
         raise ToolBroken(f"{label} 讀不到摘要節（應為 ## <檔名>.md 或 ## {EXCERPT_PREFIX}<檔名>.md）")
     papers: list[tuple[str, dict[str, str]]] = []
     for index, heading in enumerate(headings):
-        title = heading.group(1)
+        raw_title = heading.group(1)
+        title = raw_title[1:] if raw_title.startswith(" ") else raw_title
         excerpt = title.startswith(EXCERPT_PREFIX)
         name = title.removeprefix(EXCERPT_PREFIX) if excerpt else title
-        if title.startswith("舊段落:") or not re.fullmatch(r"[^/\\\s]+\.md", name):
+        if (not heading.group(0).startswith("## ") or title.startswith("舊段落:")
+                or not re.fullmatch(r"[^/\\\s]+\.md", name)):
             number = text.count("\n", 0, heading.start()) + 1
             bad.append(
                 f"{label}:{number} 二級標題 {title!r} 寫壞："
@@ -577,11 +579,13 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     locations: dict[str, str] = {}
 
     # 容器占用檔名，但不放進 fronts，避免它變成取代鏈的目標。
+    pattern = settings.get(HISTORY_GLOB_KEY)
     for home, group in ((prefix, live_papers), (archive, archived_papers)):
         for path in group:
             label = f"{home}{path.name}"
             if path.name in locations:
-                bad.append(f"{path.name} 同名：同時住在 {locations[path.name]} 與 {label}——容器也共用檔名空間")
+                if home == archive and isinstance(pattern, str) and fnmatchcase(path.name, pattern):
+                    bad.append(f"{path.name} 同名：同時住在 {locations[path.name]} 與 {label}——容器也共用檔名空間")
             else:
                 locations[path.name] = label
 

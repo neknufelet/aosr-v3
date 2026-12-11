@@ -147,6 +147,106 @@ def test_three_wall_corner_uses_the_same_accounting_rule() -> None:
     assert sum(len(bounce.walls) for bounce in bounces) == order_of(identity)
 
 
+def test_two_wall_edge_stays_one_point_when_crossing_parameters_round_differently() -> None:
+    """#1783：同一條線在 x0、y0 的精確交點相同，兩個浮點參數卻不同。"""
+    bounces = expand_bounces(
+        Room(6.0, 6.0, 3.0),
+        _EDGE_IDENTITY,
+        Point(0.5, 0.58, 0.75),
+        Point(1.0, 1.16, 1.5),
+    )
+
+    assert [(bounce.walls, bounce.point) for bounce in bounces] == [
+        (("x0", "y0"), (0.0, 0.0, 1.0)),
+    ]
+
+
+def test_three_wall_corner_stays_one_point_when_crossing_parameters_round_differently() -> None:
+    """#1783：三面同時命中時，同一點各記 floor、x0、y0 一次。"""
+    bounces = expand_bounces(
+        Room(6.0, 6.0, 3.0),
+        (0, -1, 0, -1, 0, -1),
+        Point(0.5, 0.58, 0.58),
+        Point(1.0, 1.16, 1.16),
+    )
+
+    assert [(bounce.walls, bounce.point) for bounce in bounces] == [
+        (("floor", "x0", "y0"), (0.0, 0.0, 0.0)),
+    ]
+
+
+def _issue_1783_materials() -> Materials:
+    """兩面分區在 z=1 換材料；三面角則取各牆的第一格。"""
+    factors = dict(zip(CANONICAL_WALLS, (7.0, 8.0, 2.0, 9.0, 4.0, 10.0)))
+    walls: dict[str, tuple[complex, ...]] = {
+        wall: (complex(value * _RHO_C, 0.0),) for wall, value in factors.items()
+    }
+    grids: dict[str, WallGrid] = {
+        wall: (1, 1, (values,)) for wall, values in walls.items()
+    }
+    for wall, other in (("x0", "y0"), ("y0", "x0")):
+        grids[wall] = (3, 1, (walls[other], walls[wall], walls[other]))
+    return Materials(
+        rho_c=_RHO_C,
+        frequencies_hz=(_FREQUENCY_HZ,),
+        walls=walls,
+        wall_grids=grids,
+    )
+
+
+def _assert_issue_1783_path(
+    source: Point,
+    receiver: Point,
+    identity: tuple[int, int, int, int, int, int],
+    expected_point: tuple[float, float, float],
+    expected_cells: tuple[tuple[str, int, int], ...],
+) -> None:
+    room = Room(6.0, 6.0, 3.0)
+    materials = _issue_1783_materials()
+    path = _one_path(room, source, receiver, 343.0, identity, materials)
+
+    assert len(path.bounces) == 1
+    assert path.bounces[0].point == expected_point
+    assert tuple(wall for bounce in path.bounces for wall in bounce.walls) == tuple(
+        wall for wall, _row, _col in expected_cells
+    )
+    assert sum(len(bounce.walls) for bounce in path.bounces) == order_of(identity)
+    assert path.bounce_cells == expected_cells
+
+    image = image_from_identity(room, identity, source).as_tuple()
+    expected_product = complex(1.0, 0.0)
+    for wall, row, col in expected_cells:
+        axis = {"x0": 0, "y0": 1, "floor": 2}[wall]
+        expected_product *= reflection_coefficient(
+            materials.impedance_at(wall, row, col, 0),
+            incidence_cos(axis, path.dist_m, receiver.as_tuple(), image),
+            materials.rho_c,
+        )
+    assert path.reflection_product == (expected_product,)
+
+
+def test_issue_1783_two_wall_edge_uses_one_point_and_both_upper_cells() -> None:
+    """issue 的兩面交線落在 z=1；x0、y0 各取第二列並各乘一次。"""
+    _assert_issue_1783_path(
+        Point(0.5, 0.58, 0.75),
+        Point(1.0, 1.16, 1.5),
+        _EDGE_IDENTITY,
+        (0.0, 0.0, 1.0),
+        (("x0", 1, 0), ("y0", 1, 0)),
+    )
+
+
+def test_issue_1783_three_wall_corner_uses_one_point_and_three_factors() -> None:
+    """issue 的三面角只有原點一跳，三面第一格各乘一次。"""
+    _assert_issue_1783_path(
+        Point(0.5, 0.58, 0.58),
+        Point(1.0, 1.16, 1.16),
+        (0, -1, 0, -1, 0, -1),
+        (0.0, 0.0, 0.0),
+        (("floor", 0, 0), ("x0", 0, 0), ("y0", 0, 0)),
+    )
+
+
 def test_patch_reflection_product_multiplies_both_edge_walls() -> None:
     """分格材料也要逐牆查值；交線的一點不能只乘其中一面。"""
     source = Point(0.5, 0.5, 1.0)

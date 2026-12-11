@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Literal, Self
 
@@ -18,7 +19,8 @@ from aosr.physics.report_plan import (
     plan_zone_text,
 )
 from aosr.physics.report_furniture import (
-    AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, normalized_furniture,
+    AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, calculation_furniture,
+    normalized_furniture,
 )
 from aosr.physics.report_surfaces import (
     RectangleZone, ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
@@ -29,6 +31,7 @@ from aosr.scoring.receiver_set import ReceiverSet
 
 SCHEME_SCHEMA_VERSION = "aosr.scheme.v1"
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+logger = logging.getLogger(__name__)
 
 
 class ListenerPlacement(BaseModel):
@@ -208,7 +211,11 @@ class Scheme(BaseModel):
 
 def scheme_from_document(document: object) -> Scheme:
     """從 JSON 形狀驗成方案。"""
-    return Scheme.model_validate(document)
+    scheme = Scheme.model_validate(document)
+    chairs = [item.furniture_id for item in scheme.furniture or () if item.kind == FurnitureKind.CHAIR]
+    if chairs:
+        logger.warning("方案 %s：座椅不計入（%s）", scheme.scheme_id, "、".join(chairs))
+    return scheme
 
 
 def speaker_pair_ids(project: Scheme) -> tuple[str, str]:
@@ -243,21 +250,21 @@ def project_facing(project: Scheme) -> tuple[float, float]:
     raise ValueError("專案方案的兩喇叭中點相對主位沒有主要方向（x、y 一樣大），定不出前牆")
 
 
-def absolute_furniture(scheme: Scheme) -> tuple[AbsoluteFurniture, ...] | None:
+def absolute_furniture(scheme: Scheme, *, include_chairs: bool = False) -> tuple[AbsoluteFurniture, ...] | None:
     """一份換算規則，所有耳朵採樣點共用主位換算後的場景。
 
     底面中心＝(主位 x + forward·f_x − left·f_y, 主位 y + forward·f_y + left·f_x, 底面離地)。
     面向基準角：(0,1)→0、(−1,0)→90、(0,−1)→180、(1,0)→270。
     絕對角＝(基準角＋相對角) mod 360；相對 0 度時寬沿聆聽者左右、深沿前後。
-    天雲原樣留在房間座標；全部依 furniture_id 排序。
+    天雲原樣留在房間座標；全部依 furniture_id 排序。圖面可讀回座椅的位置。
     """
-    if scheme.furniture is None:
+    items = scheme.furniture if include_chairs else calculation_furniture(scheme.furniture)
+    if items is None:
         return None
-    facing = project_facing(scheme) if any(isinstance(item.placement, ListenerPlacement)
-                                         for item in scheme.furniture) else None
+    facing = project_facing(scheme) if any(isinstance(item.placement, ListenerPlacement) for item in items) else None
     px, py, _ = scheme.receiver_set.primary.position_m
     absolute = []
-    for item in scheme.furniture:
+    for item in items:
         placement = item.placement
         if isinstance(placement, ListenerPlacement):
             if facing is None:
