@@ -412,26 +412,46 @@ def _upstream_evaluator_versions(
     )
 
 
-def _settings_fingerprint(
-    settings: ListeningAreaSettings,
-    receiver_set: ReceiverSet,
-    results: Sequence[ReceiverPointResult],
+def listening_area_settings_fingerprint(
+    *,
+    feature_match_tolerance_hz: float,
+    broadband_range_hz: tuple[float, float],
     timbre_settings_fingerprint: str,
+    timbre_evaluator_versions: Sequence[str],
+    receiver_layout_fingerprint: str,
 ) -> str:
+    """算出聆聽區穩定性的設定指紋，供評估與照存檔顯示比對共用。"""
+    settings = ListeningAreaSettings(
+        feature_match_tolerance_hz=feature_match_tolerance_hz,
+        broadband_range_hz=broadband_range_hz,
+    )
     canonical = json.dumps(
         {
             "listening_area": settings.model_dump(mode="json"),
             "timbre_settings_fingerprint": timbre_settings_fingerprint,
-            "timbre_evaluator_versions": _upstream_evaluator_versions(
-                receiver_set, results
-            ),
-            "receiver_layout_fingerprint": receiver_set.layout_fingerprint,
+            "timbre_evaluator_versions": tuple(sorted(set(timbre_evaluator_versions))),
+            "receiver_layout_fingerprint": receiver_layout_fingerprint,
         },
         sort_keys=True,
         separators=(",", ":"),
         allow_nan=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _settings_fingerprint(
+    settings: ListeningAreaSettings,
+    receiver_set: ReceiverSet,
+    results: Sequence[ReceiverPointResult],
+    timbre_settings_fingerprint: str,
+) -> str:
+    return listening_area_settings_fingerprint(
+        feature_match_tolerance_hz=settings.feature_match_tolerance_hz,
+        broadband_range_hz=settings.broadband_range_hz,
+        timbre_settings_fingerprint=timbre_settings_fingerprint,
+        timbre_evaluator_versions=_upstream_evaluator_versions(receiver_set, results),
+        receiver_layout_fingerprint=receiver_set.layout_fingerprint,
+    )
 
 
 def _identity_reasons(

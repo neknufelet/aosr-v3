@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -21,8 +22,10 @@ from aosr.reporting.evaluation import (
     ResultStanding,
     evaluate_point_timbres,
     load_result,
+    purpose_settings,
     read_registry_settings,
     receiver_point_results,
+    reevaluate,
 )
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult, save_result
@@ -525,3 +528,117 @@ def test_withdrawn_source_still_validates_non_chair_physics_inputs(
             bad_path, capabilities=withdrawn, directivity=DIRECTIVITY,
             quality_targets_path=control.TARGETS, physics_identity=withdrawn_identity,
         )
+
+
+def _listening_eval(candidate: CandidateEvaluation) -> CategoryEvaluation:
+    return next(
+        item for item in candidate.evaluations
+        if item.category is QualityCategory.LISTENING_AREA_STABILITY
+    )
+
+
+def _historic_targets_file(tmp_path: Path, name: str, bounds_hz: tuple[float, float]) -> Path:
+    original = control.TARGETS.read_text(encoding="utf-8")
+    updated, count = re.subn(
+        r'(key = "channel_matching\.broadband_range_hz"\nvalue = )\[[^\n]+\]',
+        lambda match: f"{match[1]}[{bounds_hz[0]!r}, {bounds_hz[1]!r}]",
+        original,
+    )
+    assert count == 1
+    path = tmp_path / name
+    path.write_text(updated, encoding="utf-8")
+    return path
+
+
+def _assert_right_overall_matches_summary(
+    view: ResultView, expected_value: float,
+) -> None:
+    summary = next(
+        item for item in view.listening_area.summaries
+        if item.role == "right" and item.metric == "overall_level"
+        and item.group == "primary_to_surrounding"
+    )
+    pair = next(
+        item for item in view.listening_area.pairs
+        if item.role == "right" and item.metric == "overall_level"
+        and item.group == "primary_to_surrounding"
+    )
+    assert pair.value == expected_value
+    assert pair.value_text == summary.worst_value_text
+
+
+def test_legacy_chair_historical_broadband_summary_matches_pair(
+    tmp_path: Path, base_result: SchemeResult,
+) -> None:
+    """#1838 r3 審查情境：以舊頻帶（20–7896.119426088657 Hz）評估的舊座椅存檔，明細與摘要一致。"""
+    current = load_capabilities(config_path("capabilities.toml"))
+    payload = _listening_eval(base_result.candidate).payload
+    assert isinstance(payload, ListeningAreaChannelsPayload)
+    axis = payload.channels[0].payload.frequency_support.overall_level_frequencies_hz
+    historic_targets = _historic_targets_file(tmp_path, "historic_axis_targets.toml", (axis[0], axis[-1]))
+    stored = reevaluate(
+        base_result, quality_targets_path=historic_targets,
+        capabilities=current, directivity=DIRECTIVITY,
+    )
+    document = _with_partial_chair(
+        base_result.model_copy(update={"candidate": stored}).model_dump(mode="json"), 0,
+    )
+    path = tmp_path / "historical.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    loaded = load_result(
+        path, capabilities=current, directivity=DIRECTIVITY,
+        quality_targets_path=control.TARGETS,
+        physics_identity=physics_identity(capabilities=current, directivity=DIRECTIVITY),
+    )
+    assert loaded.shown_as_stored is True
+    assert _listening_eval(loaded.result.candidate) == _listening_eval(stored)
+    stored_payload = _listening_eval(stored).payload
+    assert isinstance(stored_payload, ListeningAreaChannelsPayload)
+    right = next(channel for channel in stored_payload.channels if channel.role == "right")
+    stored_value = right.payload.overall_level_stability.primary_to_surrounding.worst_deviation.value
+    view_with_stored = build_result_view(
+        loaded.result, quality_targets_path=control.TARGETS, stored_candidate=loaded.stored_candidate,
+    )
+    _assert_right_overall_matches_summary(view_with_stored, stored_value)
+    view_without_stored = build_result_view(loaded.result, quality_targets_path=control.TARGETS)
+    _assert_right_overall_matches_summary(view_without_stored, stored_value)
+
+
+@pytest.mark.parametrize("with_chair", [True, False])
+def test_broadband_range_follows_stored_purpose_only_when_shown_as_stored(
+    tmp_path: Path, base_result: SchemeResult, with_chair: bool,
+) -> None:
+    """#1838 r3：照存檔顯示用存檔記錄的頻帶（含 purpose_settings）；重評結果用現行登記頻帶。"""
+    current = load_capabilities(config_path("capabilities.toml"))
+    historic_targets = _historic_targets_file(tmp_path, "historic_band_targets.toml", (40.0, 4000.0))
+    stored_cand = reevaluate(
+        base_result, quality_targets_path=historic_targets,
+        capabilities=current, directivity=DIRECTIVITY,
+    )
+    stored_purpose = purpose_settings(historic_targets, base_result.scheme.purpose)
+    updated = base_result.model_copy(update={"candidate": stored_cand, "purpose_settings": stored_purpose})
+    document = (
+        _with_partial_chair(updated.model_dump(mode="json"), 0)
+        if with_chair else _copy_doc(updated.model_dump(mode="json"))
+    )
+    path = tmp_path / "historical_purpose.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    loaded = load_result(
+        path, capabilities=current, directivity=DIRECTIVITY,
+        quality_targets_path=control.TARGETS,
+        physics_identity=physics_identity(capabilities=current, directivity=DIRECTIVITY),
+    )
+    expected_cand = stored_cand if with_chair else base_result.candidate
+    expected_payload = _listening_eval(expected_cand).payload
+    assert isinstance(expected_payload, ListeningAreaChannelsPayload)
+    right = next(channel for channel in expected_payload.channels if channel.role == "right")
+    expected_value = right.payload.overall_level_stability.primary_to_surrounding.worst_deviation.value
+    if with_chair:
+        assert loaded.shown_as_stored is True
+    else:
+        assert loaded.shown_as_stored is False
+        assert loaded.standing is ResultStanding.REMEASURED
+    view = build_result_view(
+        loaded.result, quality_targets_path=control.TARGETS, stored_candidate=loaded.stored_candidate,
+    )
+    _assert_right_overall_matches_summary(view, expected_value)

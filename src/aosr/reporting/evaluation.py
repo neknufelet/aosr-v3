@@ -29,7 +29,8 @@ from aosr.scoring.contract import (
     ReceiverPointProvenance, TimbrePayload,
 )
 from aosr.scoring.listening_area import (
-    PairDeviation, ReceiverPointResult, evaluate_listening_area, listening_area_pair_deviations,
+    LISTENING_AREA_EVALUATOR_VERSION, PairDeviation, ReceiverPointResult,
+    evaluate_listening_area, listening_area_pair_deviations, listening_area_settings_fingerprint,
 )
 from aosr.scoring.listening_area_channels import evaluate_listening_area_channels
 from aosr.scoring.listening_area_contract import ListeningAreaChannel
@@ -232,6 +233,61 @@ def _channel_points_matching_provenance(
     return tuple(matched)
 
 
+def _purpose_broadband_range(result: SchemeResult) -> tuple[float, float] | None:
+    try:
+        purpose = QualityPurpose.model_validate(result.purpose_settings.content)
+        broadband = _setting(purpose, BROADBAND_KEY, "Hz")
+    except (ValidationError, KeyError, ValueError):
+        return None
+    if isinstance(broadband, tuple) and len(broadband) == 2:
+        lower, upper = float(broadband[0]), float(broadband[1])
+        if 0.0 < lower < upper:
+            return (lower, upper)
+    return None
+
+
+def _matches_channel_broadband_range(
+    result: SchemeResult,
+    channel: ListeningAreaChannel,
+    broadband_range_hz: tuple[float, float],
+) -> bool:
+    versions = tuple(
+        sorted({prov.evaluator_version for prov in channel.payload.point_provenance})
+    )
+    return (
+        listening_area_settings_fingerprint(
+            feature_match_tolerance_hz=result.scheme.channel_group.feature_match_tolerance_hz,
+            broadband_range_hz=broadband_range_hz,
+            timbre_settings_fingerprint=channel.payload.timbre_settings_fingerprint,
+            timbre_evaluator_versions=versions,
+            receiver_layout_fingerprint=result.scheme.receiver_set.layout_fingerprint,
+        )
+        == channel.payload.settings_fingerprint
+    )
+
+
+def _broadband_range_for_channel(
+    result: SchemeResult,
+    channel: ListeningAreaChannel,
+    payload: ListeningAreaChannelsPayload,
+    current_range: tuple[float, float],
+) -> tuple[float, float]:
+    """依存檔設定指紋分辨重評與照存檔顯示：重評用現行登記頻帶，照存檔顯示用存檔記錄的頻帶。"""
+    if _matches_channel_broadband_range(result, channel, current_range):
+        return current_range
+    purpose_range = _purpose_broadband_range(result)
+    if purpose_range is not None and _matches_channel_broadband_range(result, channel, purpose_range):
+        return purpose_range
+    axis = channel.payload.frequency_support.overall_level_frequencies_hz
+    if len(axis) >= 2 and axis[0] < axis[-1]:
+        axis_range = (float(axis[0]), float(axis[-1]))
+        if _matches_channel_broadband_range(result, channel, axis_range):
+            return axis_range
+    if payload.listening_area_evaluator_version != LISTENING_AREA_EVALUATOR_VERSION and purpose_range is not None:
+        return purpose_range
+    return current_range
+
+
 def listening_area_deviations_by_role(
     result: SchemeResult,
     listening_evaluation: CategoryEvaluation,
@@ -243,7 +299,7 @@ def listening_area_deviations_by_role(
     """依各聲道 point_provenance 取同版音色算逐座位差值（優先取存檔 point_sources）。"""
     pair_map = {(pair.role, pair.receiver_id): pair for pair in result.pairs}
     stored_sources = _channel_matching_sources((result.candidate, stored_candidate))
-    broadband_range_hz = read_registry_settings(
+    current_broadband_range = read_registry_settings(
         quality_targets_path, result.scheme.purpose
     ).broadband_range_hz
     fresh_cache: dict[tuple[str, str], CategoryEvaluation] | None = None
@@ -262,6 +318,9 @@ def listening_area_deviations_by_role(
         if points is None:
             result_by_role[channel.role] = ()
             continue
+        broadband_range_hz = _broadband_range_for_channel(
+            result, channel, payload, current_broadband_range,
+        )
         result_by_role[channel.role] = listening_area_pair_deviations(
             result.scheme.receiver_set, points, broadband_range_hz=broadband_range_hz,
         )
