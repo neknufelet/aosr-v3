@@ -221,10 +221,13 @@ function loadPlan() {
   const pick = byId("scheme-pick");
   const name = pick.value;
   if (!name) {
-    // 下拉有「選一份方案…」那一項：人自己選回空白，照舊保留上一次明確選擇。
-    if (pick.querySelector('option[value=""]')) { pick.value = schemeId || ""; return false; }
-    // 下拉沒有這一項、值卻是空的：這一場的方案不在清單裡（重建替身時那一份已經被刪掉）。
-    // 換成沒有方案的狀態，讓 readPlan 收掉舊的四塊並講一句，不把舊的那份留在畫面上（#1205）。
+    // 值空白有兩種：人真的選回「選一份方案…」，或選單裡根本沒有這個名字（指到不存在的選項時
+    // selectedIndex 是 -1、值也是空）。只有前者才算「人選了空白」，照舊保留上一次明確選擇；
+    // 光看下拉有沒有空白選項會把後者也當成前者，舊計畫就留在畫面上（#1205）。
+    if (pick.selectedIndex >= 0) { pick.value = schemeId || ""; return false; }
+    // 選單裡沒有這一項：這一場的方案不在清單裡（重建替身時那一份已經被刪掉）。
+    // 把下拉也放回空白，換成沒有方案的狀態，讓 readPlan 收掉舊的四塊並講一句（#1205）。
+    pick.value = "";
     schemeId = "";
     ++selectionSeq;
     linkToInput("");
