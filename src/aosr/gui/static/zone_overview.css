@@ -439,6 +439,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page #zone-groups {font-size:14px;color:var(--ink)}
 #zone-page #zone-groups > summary {cursor:pointer}
 #zone-page .zv-search-group, #zone-page .zv-group-rule, #zone-page .zv-group-exceptions {border-top:1px solid var(--line);padding:6px 0}
+#zone-page .zv-search-group.zone-red {border:2px solid var(--bad);background:var(--bad-t);padding:8px 10px}
 #zone-page .zv-group-choices {margin:4px 0;padding-left:18px}
 #zone-page .zv-group-choices small {display:block;font-size:13px}
 #zone-page .zv-owned {font-size:13px}

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from tests.engine._construction_cases import construction
 from tests.engine._construction_gui_server import real_server
@@ -62,6 +62,47 @@ def _limits_settled(page: Page) -> None:
     page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
 
 
+def _measure_group_borders(group: Locator) -> dict[str, object]:
+    return cast(
+        dict[str, object],
+        group.evaluate(
+            """el => {
+              const probe = document.createElement('span');
+              probe.style.color = 'var(--bad)';
+              (el.closest('#zone-page') || document.body).append(probe);
+              const red = getComputedStyle(probe).color;
+              probe.remove();
+              const s = getComputedStyle(el);
+              const sides = ['Top', 'Right', 'Bottom', 'Left'].map(side => ({
+                side,
+                color: s['border' + side + 'Color'],
+                width: parseFloat(s['border' + side + 'Width']),
+                style: s['border' + side + 'Style'],
+              }));
+              return {red, sides};
+            }"""
+        ),
+    )
+
+
+def _expect_group_red_frame(page: Page, *, expected: bool, selector: str = "#zone-group") -> None:
+    group = page.locator(selector)
+    expect(group).to_be_visible()
+    measured = _measure_group_borders(group)
+    red = measured["red"]
+    sides = cast(list[dict[str, object]], measured["sides"])
+    if expected:
+        assert len(sides) == 4 and all(
+            s["color"] == red and float(cast(float, s["width"])) >= 1.0 and s["style"] != "none"
+            for s in sides
+        ), measured
+    else:
+        assert not any(
+            s["color"] == red and float(cast(float, s["width"])) > 0 and s["style"] != "none"
+            for s in sides
+        ), measured
+
+
 def _expect_red_frame_and_blocked(page: Page, *, zone_part: str) -> None:
     """檢查這區在輸入頁與「這間房貼什麼」都已標出紅框與原因，且「開始挑材料」停用。"""
     expect(in_step(page, "#zone-to-search")).to_be_disabled()
@@ -83,6 +124,7 @@ def _expect_red_frame_and_blocked(page: Page, *, zone_part: str) -> None:
     problem = page.locator("#zone-group-problem")
     expect(problem).to_have_attribute("role", "alert")
     expect(problem).to_contain_text("48K 玻璃棉放不進深度上限，只剩固定成品，程式沒得選。")
+    _expect_group_red_frame(page, expected=True)
 
 
 def test_depth_cap_dropping_only_optimizable_material_shows_red_frame_and_blocks_before_start(
@@ -110,6 +152,7 @@ def test_depth_cap_dropping_only_optimizable_material_shows_red_frame_and_blocks
         expect(page.locator("#zone-group-problem")).to_have_count(0)
         expect(page.locator("#zone-page-blocked")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_enabled()
+        _expect_group_red_frame(page, expected=False)
 
         # 再改回 4 cm 套用 → 紅框與原因立即回來。
         _click_zone(page, "yL/z3")
@@ -118,6 +161,7 @@ def test_depth_cap_dropping_only_optimizable_material_shows_red_frame_and_blocks
         expect(page.locator("#zone-group-problem")).to_contain_text("48K 玻璃棉放不進深度上限，只剩固定成品，程式沒得選。")
         expect(page.locator("#zone-page-search")).to_be_disabled()
         expect(page.locator("#zone-page-search-why")).to_have_text("清單有紅框要先處理")
+        _expect_group_red_frame(page, expected=True)
         page.locator("#zone-page-close").click()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("48K 玻璃棉放不進深度上限")
@@ -152,6 +196,8 @@ def test_depth_cap_keeps_search_enabled_when_another_optimizable_material_fits(
         expect(page.locator(".zv-problem[id$='-problem']")).to_have_count(0)
         expect(page.locator("#zone-page-blocked")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_enabled()
+        _expect_group_red_frame(page, expected=False, selector="#zone-group")
+        _expect_group_red_frame(page, expected=False, selector="#zone-group-2")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -182,4 +228,5 @@ def test_same_list_group_with_mixed_depth_caps_names_only_the_blocked_zone(
         problem = page.locator("#zone-group-problem")
         expect(problem).to_contain_text("前牆 ③ 主位正前方那塊：48K 玻璃棉放不進深度上限，只剩固定成品，程式沒得選。")
         expect(problem).not_to_contain_text("左聲道喇叭後面那塊")
+        _expect_group_red_frame(page, expected=True)
         assert watched.page_errors == [] and watched.console_errors == []

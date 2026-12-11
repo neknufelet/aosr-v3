@@ -2675,6 +2675,7 @@ function searchGroupRow(group, index) {
     if (!words) continue;
     const line = el("p", "zv-problem", words);
     line.id = prefix + "-" + suffix; line.setAttribute("role", "alert"); row.append(line);
+    row.classList.add("zone-red");
   }
   return row;
 }
@@ -3007,6 +3008,7 @@ function renderZoneOverview() {
   for (const card of cards) {
     const next = $(card.id);
     if (!next || card.dataset.zones !== next.dataset.zones || card.dataset.mode !== next.dataset.mode) continue;
+    card.className = next.className;
     card.replaceChildren(...next.childNodes);
     next.replaceWith(card);
   }
