@@ -60,6 +60,10 @@ class IdentityChanged(ComputeFailed):
     """
 
 
+class UserStopped(Exception):
+    """使用者放了停止記號；當場收掉進行中工作並停在安全點。"""
+
+
 @dataclass(frozen=True)
 class CandidateJob:
     """交給計算的方案與結果路徑；None 編號是原方案。"""

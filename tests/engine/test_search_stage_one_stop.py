@@ -1,0 +1,483 @@
+"""第一階段搜尋與自動外圈按停止後，立即停下進行中分片／候選，不開下一片、不進下一波（#1674）。"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import threading
+import time
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypedDict
+
+import pytest
+
+from aosr.config.paths import config_path
+from aosr.reporting.result import ResultOrigin
+from aosr.reporting.stage_one_result import run_stage_one
+from aosr.runtime import FemCompute
+from aosr.search import cli, stage_one_worker
+from aosr.search.run import CandidateJob, SearchStatus
+from aosr.search.settings import SearchSettings
+from aosr.search.stage_one_worker import StageOneCompute
+from aosr.search.store import SearchIdentity, SearchStore
+from tests.engine import _search_stage_one_cases as search
+from tests.engine import _stage_one_cases as cases
+from tests.engine._search_room_loop_cases import layout_for
+from tests.engine._search_store_cases import purpose_settings
+from tests.engine._stage_one_refine_cases import pool
+from tests.engine.test_search_stage_one_refine import ROWS
+from tests.engine.test_search_stage_one_worker import _second_job
+
+# 時間上限來源：StageOneCompute 預設 poll_s = 0.5 秒（src/aosr/search/stage_one_worker.py）
+# 加上行程群組 SIGKILL 回收與狀態寫檔時間；對照模擬長分片的 12 秒（代表 #1674 實測最長約 141 秒的一片），
+# 設 3.0 秒上限（6 倍 poll_s），在 CI -n 2 排程下留足餘裕，若仍等分片算完必紅。
+SLICE_SLEEP_S = 12.0
+STOP_TIMEOUT_S = 3.0
+START_WAIT_S = 15.0
+
+CHILD_SCRIPT = """
+import os, sys, time
+from pathlib import Path
+
+phase = sys.argv[1]
+args = sys.argv[2:]
+root = Path(args[args.index("--capabilities") + 1])
+out = Path(args[args.index("--out") + 1])
+
+pid_file = root / f"{phase}-{os.getpid()}.pid"
+staged = pid_file.with_suffix(".pidtmp")
+staged.write_text(str(os.getpid()), encoding="utf-8")
+os.replace(staged, pid_file)
+
+claimed = root / f"{phase}-claimed-{os.getpid()}"
+sleep_flag = root / f"{phase}-sleep-once"
+is_sleeper = False
+try:
+    os.rename(sleep_flag, claimed)
+    is_sleeper = True
+except FileNotFoundError:
+    pass
+
+if is_sleeper:
+    started = root / f"{phase}-first.started"
+    started_tmp = started.with_suffix(".tmp")
+    started_tmp.write_text(str(os.getpid()), encoding="utf-8")
+    os.replace(started_tmp, started)
+    time.sleep(float((root / "sleep-seconds").read_text(encoding="utf-8")))
+else:
+    if (root / f"{phase}-hold").exists():
+        deadline = time.monotonic() + 15.0
+        while not (root / f"{phase}-go").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+(root / f"{phase}-{os.getpid()}.done").write_text("", encoding="utf-8")
+if phase == "fem-slice":
+    out.write_text("{}", encoding="utf-8")
+else:
+    number = args[args.index("--trial-number") + 1]
+    specific = root / f"template-{number}"
+    out.write_bytes((specific if specific.exists() else root / "template").read_bytes())
+"""
+
+
+def _prepare_child(root: Path, monkeypatch: pytest.MonkeyPatch, *, sleep_s: float = SLICE_SLEEP_S) -> tuple[Path, SearchIdentity]:
+    item = cases.scheme()
+    result = run_stage_one(
+        item,
+        shards=cases.shards(monkeypatch, item),
+        origin=ResultOrigin(kind="search_candidate", search_id="test", trial_number=0),
+        **cases.run_kwargs(),
+    )
+    (root / "template").write_text(result.model_dump_json(), encoding="utf-8")
+    (root / "sleep-seconds").write_text(str(sleep_s), encoding="utf-8")
+    script = root / "child.py"
+    script.write_text(CHILD_SCRIPT, encoding="utf-8")
+    identity = SearchIdentity(
+        cases.run_kwargs()["physics_identity"],
+        cases.run_kwargs()["program_fingerprint"],
+        purpose_settings(item.purpose),
+    )
+    return script, identity
+
+
+def _cleanup_pids(root: Path) -> None:
+    for path in root.glob("*.pid"):
+        try:
+            pid = int(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _assert_all_children_dead(root: Path) -> None:
+    pids = tuple(root.glob("*.pid"))
+    assert pids
+    for path in pids:
+        pid = int(path.read_text(encoding="utf-8"))
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+class _ComputeExtra(TypedDict, total=False):
+    should_stop: Callable[[], bool]
+
+
+def _patch_stage_one_compute(monkeypatch: pytest.MonkeyPatch, script: Path) -> None:
+    real_init = StageOneCompute.__init__
+
+    def patched_init(
+        self: StageOneCompute,
+        *,
+        capabilities_path: Path,
+        engine_commit: str,
+        search_id: str,
+        fem_root: Path,
+        identity: SearchIdentity,
+        poll_s: float = 0.5,
+        lock_fd: int | None = None,
+        search_cap_s: float | None = None,
+        fem: FemCompute | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
+        extra: _ComputeExtra = {}
+        if should_stop is not None:
+            extra["should_stop"] = should_stop
+        real_init(
+            self,
+            capabilities_path=capabilities_path,
+            engine_commit=engine_commit,
+            search_id=search_id,
+            fem_root=fem_root,
+            identity=identity,
+            runner=(sys.executable, str(script), "stage-one"),
+            slice_runner=(sys.executable, str(script), "fem-slice"),
+            poll_s=poll_s,
+            lock_fd=lock_fd,
+            search_cap_s=search_cap_s,
+            fem=fem,
+            **extra,
+        )
+
+    monkeypatch.setattr(stage_one_worker.StageOneCompute, "__init__", patched_init)
+
+
+def _wait_and_touch_stop(started_marker: Path, stop_path_fn: Callable[[], Path],
+                         errors: list[str], stop_at: list[float]) -> threading.Thread:
+    def trigger() -> None:
+        deadline = time.monotonic() + START_WAIT_S
+        while not started_marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not started_marker.exists():
+            errors.append(f"子行程未在 {START_WAIT_S} 秒內啟動：{started_marker}")
+            return
+        try:
+            target = stop_path_fn()
+        except Exception as error:
+            errors.append(f"找不到停止檔位置：{error}")
+            return
+        stop_at.append(time.monotonic())
+        target.touch()
+
+    thread = threading.Thread(target=trigger, daemon=True)
+    thread.start()
+    return thread
+
+
+def _write_cli_inputs(tmp_path: Path, identity: SearchIdentity, *,
+                      budget: int = 3, batch_size: int = 3,
+                      with_refine: bool = False) -> tuple[Path, Path]:
+    base = search.make_store(tmp_path / "base", workers=1, budget=budget, layout=layout_for())
+    extra: dict[str, object] = {"batch_size": batch_size}
+    if with_refine:
+        extra["stage_one_refine"] = {"top_n": 2, "far_control_min_front_distance_m": 0.8}
+    settings = SearchSettings.model_validate(base.settings.model_dump(mode="json") | extra)
+    project_path = tmp_path / "project.json"
+    settings_path = tmp_path / "settings.json"
+    project_path.write_text(base.project.model_dump_json(), encoding="utf-8")
+    settings_path.write_text(settings.model_dump_json(), encoding="utf-8")
+    del identity
+    return project_path, settings_path
+
+
+def test_cli_start_stop_during_first_wave_stops_without_waiting_for_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第一階段 start 在第一波分片期間寫入 STOP：立刻收掉進行中分片，不開下一片、不進第二波。"""
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, identity = _prepare_child(cap_root, monkeypatch)
+    (cap_root / "fem-slice-sleep-once").write_text("", encoding="utf-8")
+    project_path, settings_path = _write_cli_inputs(tmp_path, identity, budget=3, batch_size=3)
+
+    _patch_stage_one_compute(monkeypatch, script)
+    monkeypatch.setattr(cli, "_identity", lambda *a: identity)
+
+    searches_root = tmp_path / "searches"
+    id_file = tmp_path / "search.id"
+    errors: list[str] = []
+    stop_at: list[float] = []
+
+    def stop_target() -> Path:
+        deadline = time.monotonic() + 5.0
+        while not id_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        search_id = id_file.read_text(encoding="utf-8").strip()
+        return searches_root / search_id / "stop"
+
+    stopper = _wait_and_touch_stop(cap_root / "fem-slice-first.started", stop_target, errors, stop_at)
+    try:
+        code = cli.main([
+            "start",
+            "--project", str(project_path),
+            "--settings", str(settings_path),
+            "--root", str(searches_root),
+            "--id-file", str(id_file),
+            "--capabilities", str(cap_root),
+            "--engine-commit", "test",
+        ])
+        finished_at = time.monotonic()
+        stopper.join(timeout=5.0)
+        assert not errors, errors
+        assert stop_at
+        elapsed = finished_at - stop_at[0]
+        assert elapsed < STOP_TIMEOUT_S, f"按停止後等了 {elapsed:.2f}s（上限 {STOP_TIMEOUT_S}s）"
+        assert code == 0
+
+        folder = searches_root / id_file.read_text(encoding="utf-8").strip()
+        status = SearchStatus.model_validate_json((folder / "status.json").read_bytes())
+        assert status.state == "user_stopped"
+
+        slice_pids = list(cap_root.glob("fem-slice-*.pid"))
+        assert len(slice_pids) == 1, f"停止後不准再開下一片，卻開了 {len(slice_pids)} 片"
+        assert not list(cap_root.glob("fem-slice-*.done")), "進行中的分片應該直接收掉，不該算完"
+        assert not list(cap_root.glob("stage-one-*.pid")), "第一波已停止，不准寫／開第二波候選"
+        _assert_all_children_dead(cap_root)
+    finally:
+        stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)
+
+
+def test_cli_start_stop_during_second_wave_stops_without_waiting_for_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第一階段 start 在第二波候選期間寫入 STOP：立刻收掉進行中候選，不開下一題。"""
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, identity = _prepare_child(cap_root, monkeypatch)
+    (cap_root / "stage-one-sleep-once").write_text("", encoding="utf-8")
+    project_path, settings_path = _write_cli_inputs(tmp_path, identity, budget=3, batch_size=3)
+
+    _patch_stage_one_compute(monkeypatch, script)
+    monkeypatch.setattr(cli, "_identity", lambda *a: identity)
+
+    searches_root = tmp_path / "searches"
+    id_file = tmp_path / "search.id"
+    errors: list[str] = []
+    stop_at: list[float] = []
+
+    def stop_target() -> Path:
+        search_id = id_file.read_text(encoding="utf-8").strip()
+        return searches_root / search_id / "stop"
+
+    stopper = _wait_and_touch_stop(cap_root / "stage-one-first.started", stop_target, errors, stop_at)
+    try:
+        code = cli.main([
+            "start",
+            "--project", str(project_path),
+            "--settings", str(settings_path),
+            "--root", str(searches_root),
+            "--id-file", str(id_file),
+            "--capabilities", str(cap_root),
+            "--engine-commit", "test",
+        ])
+        finished_at = time.monotonic()
+        stopper.join(timeout=5.0)
+        assert not errors, errors
+        assert stop_at
+        elapsed = finished_at - stop_at[0]
+        assert elapsed < STOP_TIMEOUT_S, f"按停止後等了 {elapsed:.2f}s（上限 {STOP_TIMEOUT_S}s）"
+        assert code == 0
+
+        folder = searches_root / id_file.read_text(encoding="utf-8").strip()
+        status = SearchStatus.model_validate_json((folder / "status.json").read_bytes())
+        assert status.state == "user_stopped"
+
+        cand_pids = list(cap_root.glob("stage-one-*.pid"))
+        assert len(cand_pids) == 1, f"停止後不准再開下一題候選，卻開了 {len(cand_pids)} 題"
+        assert not list(cap_root.glob("stage-one-*.done")), "進行中的候選應該直接收掉，不該算完"
+        _assert_all_children_dead(cap_root)
+    finally:
+        stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)
+
+
+def test_cli_auto_stop_during_first_wave_concludes_user_stopped_without_refine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第一階段 auto 搜尋階段按 STOP：立即停下並收尾成 user_stopped，不開細算。"""
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, identity = _prepare_child(cap_root, monkeypatch)
+    base = search.make_store(tmp_path / "base", workers=1, budget=4, layout=layout_for())
+    settings = SearchSettings.model_validate(base.settings.model_dump(mode="json") | {
+        "batch_size": 2,
+        "stage_one_refine": {"top_n": 2, "far_control_min_front_distance_m": 0.8},
+    })
+    store = SearchStore.create(
+        tmp_path / "searches",
+        project=base.project,
+        settings=settings,
+        identity=identity,
+        versions={"python": "test", "numpy": "test", "optuna": "test"},
+    )
+    # 先用假計算跑完第 0 批後中斷，讓 auto 進第 1 批（已釘比較身分）再由真 StageOneCompute 觸發分片。
+    with pytest.raises(search.Killed):
+        search.run(store, search.FakeCompute(store, monkeypatch, kill_after=2))
+    assert SearchStatus.model_validate_json(store.status_path.read_bytes()).state == "running"
+
+    (cap_root / "fem-slice-sleep-once").write_text("", encoding="utf-8")
+    _patch_stage_one_compute(monkeypatch, script)
+    monkeypatch.setattr(cli, "_identity", lambda *a: identity)
+
+    errors: list[str] = []
+    stop_at: list[float] = []
+    stopper = _wait_and_touch_stop(cap_root / "fem-slice-first.started", lambda: store.stop_path, errors, stop_at)
+    try:
+        code = cli.main([
+            "auto",
+            str(store.path),
+            "--capabilities", str(cap_root),
+            "--engine-commit", "test",
+            "--modal-cache-dir", str(tmp_path / "cache"),
+        ])
+        finished_at = time.monotonic()
+        stopper.join(timeout=5.0)
+        assert not errors, errors
+        assert stop_at
+        elapsed = finished_at - stop_at[0]
+        assert elapsed < STOP_TIMEOUT_S, f"按停止後等了 {elapsed:.2f}s（上限 {STOP_TIMEOUT_S}s）"
+        assert code == 0
+
+        status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+        assert status.state == "user_stopped"
+        assert status.outer.conclusion == "user_stopped"
+        assert not (store.path / "stage_one_refine.json").exists()
+        assert len(list(cap_root.glob("fem-slice-*.pid"))) == 1
+        assert not list(cap_root.glob("fem-slice-*.done"))
+        assert not list(cap_root.glob("stage-one-*.pid"))
+        _assert_all_children_dead(cap_root)
+    finally:
+        stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("marker", ["search", "refine"])
+def test_cli_auto_stop_during_refine_wave_one_stops_immediately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: str,
+) -> None:
+    """第一階段 auto 進入細算後放搜尋或細算停止記號：立即收掉進行中分片並結論 user_stopped。"""
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, _ = _prepare_child(cap_root, monkeypatch)
+    store = pool(tmp_path / "pool", monkeypatch, ROWS)
+
+    (cap_root / "fem-slice-sleep-once").write_text("", encoding="utf-8")
+    _patch_stage_one_compute(monkeypatch, script)
+    monkeypatch.setattr(cli, "_identity", lambda *a: store.identity)
+
+    target = store.stop_path if marker == "search" else store.refine_stop_path
+    errors: list[str] = []
+    stop_at: list[float] = []
+    stopper = _wait_and_touch_stop(cap_root / "fem-slice-first.started", lambda: target, errors, stop_at)
+    try:
+        code = cli.main([
+            "auto",
+            str(store.path),
+            "--capabilities", str(cap_root),
+            "--engine-commit", "test",
+            "--modal-cache-dir", str(tmp_path / "cache"),
+        ])
+        finished_at = time.monotonic()
+        stopper.join(timeout=5.0)
+        assert not errors, errors
+        assert stop_at
+        elapsed = finished_at - stop_at[0]
+        assert elapsed < STOP_TIMEOUT_S, f"按停止後等了 {elapsed:.2f}s（上限 {STOP_TIMEOUT_S}s）"
+        assert code == 0
+
+        status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+        assert status.outer.conclusion == "user_stopped"
+        assert len(list(cap_root.glob("fem-slice-*.pid"))) == 1
+        assert not list(cap_root.glob("fem-slice-*.done"))
+        assert not list(cap_root.glob("stage-one-*.pid"))
+        _assert_all_children_dead(cap_root)
+    finally:
+        stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)
+
+
+@pytest.mark.parametrize("search_cap_s", [None, 600.0])
+@pytest.mark.parametrize("wave", ["slices", "candidates"])
+def test_stage_one_compute_should_stop_aborts_both_waves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_cap_s: float | None, wave: str,
+) -> None:
+    """直接呼叫 StageOneCompute（無上限與有上限兩條路）：第一波與第二波都在停止訊號後立即拋出 UserStopped 並收乾淨子行程。"""
+    from aosr.search.run import UserStopped
+
+    cap_root = tmp_path / "cap"
+    cap_root.mkdir()
+    script, identity = _prepare_child(cap_root, monkeypatch)
+    item = cases.scheme()
+    doc0 = json.loads((cap_root / "template").read_bytes())
+    job0 = CandidateJob(0, item, tmp_path / "r0.json")
+    job1 = _second_job(cap_root, job0)
+    # 讓兩題分屬不同場景，第一波就有兩片可測「不開下一片」。
+    job1 = CandidateJob(1, job1.scheme.model_copy(update={
+        "scene": job1.scheme.scene.model_copy(update={"reflection_order_k": 3}),
+    }), tmp_path / "r1.json")
+    doc0["origin"]["trial_number"] = 0
+    (cap_root / "template-0").write_text(json.dumps(doc0), encoding="utf-8")
+
+    stop_flag = tmp_path / "stop"
+    marker = cap_root / ("fem-slice-first.started" if wave == "slices" else "stage-one-first.started")
+    (cap_root / ("fem-slice-sleep-once" if wave == "slices" else "stage-one-sleep-once")).write_text("", encoding="utf-8")
+
+    worker = StageOneCompute(
+        capabilities_path=cap_root,
+        engine_commit="test",
+        search_id="test",
+        fem_root=tmp_path / "fem",
+        identity=identity,
+        runner=(sys.executable, str(script), "stage-one"),
+        slice_runner=(sys.executable, str(script), "fem-slice"),
+        poll_s=0.1,
+        search_cap_s=search_cap_s,
+        should_stop=stop_flag.exists,
+    )
+
+    errors: list[str] = []
+    stop_at: list[float] = []
+    stopper = _wait_and_touch_stop(marker, lambda: stop_flag, errors, stop_at)
+    try:
+        with pytest.raises(UserStopped):
+            list(worker((job0, job1), 1))
+        finished_at = time.monotonic()
+        stopper.join(timeout=5.0)
+        assert not errors, errors
+        assert stop_at
+        elapsed = finished_at - stop_at[0]
+        assert elapsed < STOP_TIMEOUT_S, f"按停止後等了 {elapsed:.2f}s（上限 {STOP_TIMEOUT_S}s）"
+        if wave == "slices":
+            assert len(list(cap_root.glob("fem-slice-*.pid"))) == 1
+            assert not list(cap_root.glob("stage-one-*.pid"))
+        else:
+            assert len(list(cap_root.glob("stage-one-*.pid"))) == 1
+        _assert_all_children_dead(cap_root)
+    finally:
+        stopper.join(timeout=2.0)
+        _cleanup_pids(cap_root)

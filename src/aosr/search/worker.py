@@ -29,7 +29,7 @@ from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir
-from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
+from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged, UserStopped
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
 
 _clock = time.monotonic
@@ -74,6 +74,11 @@ class _SliceStampedQueue(Queue[_Slice]):
     def put(self, item: _Slice, block: bool = True, timeout: float | None = None) -> None:
         item.ended = _clock()
         super().put(item, block, timeout)
+
+
+def _raise_if_stopped(should_stop: Callable[[], bool] | None) -> None:
+    if should_stop is not None and should_stop():
+        raise UserStopped()
 
 
 _Process = TypeVar("_Process", _Active, _Slice)
@@ -346,7 +351,8 @@ class SubprocessCompute:
         return tuple(parts_by_key[key] for key in keys), parts_by_key, commands
 
     def _parts_by_job(self, jobs: Sequence[CandidateJob], max_workers: int, *,
-                      observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None
+                      observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None,
+                      should_stop: Callable[[], bool] | None = None,
                       ) -> tuple[tuple[Path, ...], ...]:
         """按場景序列化位元組分組，所有分片成功、整群收乾淨後回傳與候選對齊的路徑。
 
@@ -354,7 +360,7 @@ class SubprocessCompute:
         搜尋層不重建有限元素鍵；若將來場景鍵變粗，分片子行程原有的核鍵拒收仍會報錯。
         組照首次出現、組內照分片序共用一條佇列，同時活著的分片不超過 max_workers。
         """
-        by_job = self._parts_or_abandoned(jobs, max_workers, observe=observe)
+        by_job = self._parts_or_abandoned(jobs, max_workers, observe=observe, should_stop=should_stop)
         parts = tuple(item for item in by_job if item is not None)
         if len(parts) != len(by_job):
             raise RuntimeError("沒有上限的分片不應該有被放棄的組")
@@ -363,10 +369,12 @@ class SubprocessCompute:
     def _parts_or_abandoned(self, jobs: Sequence[CandidateJob], max_workers: int, *,
                             observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None,
                             wake: Callable[[float], Collection[str]] | None = None,
+                            should_stop: Callable[[], bool] | None = None,
                             ) -> tuple[tuple[Path, ...] | None, ...]:
         """同 :meth:`_parts_by_job`；另收 ``wake``：每次醒來問它哪幾組（場景鍵）超過上限，那幾組的分片當場停掉、
         還沒開的不開，那幾組的候選回 ``None``（#1646 單題超時跳過），其他組照算。被停掉的分片離開碼非零，不當成失敗。
         """
+        _raise_if_stopped(should_stop)
         by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe)
         keys = tuple(job.scheme.scene.model_dump_json() for job in jobs)
         limit = self._slice_workers(max_workers)
@@ -382,6 +390,7 @@ class SubprocessCompute:
         try:
             while run.active or not exhausted:
                 while len(run.active) < limit and not exhausted:
+                    _raise_if_stopped(should_stop)
                     run.drain(completed)
                     task = next(pending, None)
                     if task is None:
@@ -403,12 +412,16 @@ class SubprocessCompute:
                     _watch(item, completed, order)
                 if not run.active:
                     break
+                _raise_if_stopped(should_stop)
                 try:
                     finished = completed.get(timeout=self.poll_s)
                 except Empty:
+                    _raise_if_stopped(should_stop)
                     run.woke()
                     continue
+                _raise_if_stopped(should_stop)
                 run.settle(finished)
+            _raise_if_stopped(should_stop)
             return tuple(None if key in run.abandoned else parts for key, parts in zip(keys, by_job, strict=True))
         finally:
             _stop_all(run.active)
