@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 
 from aosr.scoring.timbre import (
     TimbreSettings, _dependency_ranges, _dependency_ranges_have_gap, _in_range,
-    _octave_cells_in_range, _octave_weights, _smoothing_half_width_octave,
+    _octave_cells_in_range, _octave_weights, _smoothing_dependency_range, _smoothing_half_width_octave,
     _weights_in_range, timbre_ripple_coverage_reason,
 )
 
@@ -27,6 +27,7 @@ class ResponseConstants(NamedTuple):
 
     octaves: FloatArray
     tilt_smoothing: FloatArray
+    # 可共用時是一份矩陣，否則依音色起伏、左右匹配起伏的順序各放一份。
     ripple_smoothing: FloatArray
     fit_weights: FloatArray
     ripple_weights: FloatArray
@@ -60,17 +61,20 @@ class ResponseArrays(NamedTuple):
     flags: ResponseFlags
 
 
-def smoothing_matrix(octaves: FloatArray, width_octave: float) -> FloatArray:
-    """CPU 建每列一個平滑窗的常數矩陣，窗界與每八度權重沿用 numpy。"""
+def smoothing_matrix(frequencies: FloatArray, width_octave: float,
+                     dependency: tuple[float, float]) -> FloatArray:
+    """先裁到該量的依賴範圍，再用單側鄰距算邊緣權重。"""
+    matrix = np.eye(len(frequencies), dtype=np.float64)
     if width_octave <= 0.0:
-        return np.eye(len(octaves), dtype=np.float64)
+        return matrix
+    support = np.flatnonzero(_in_range(frequencies, dependency))
+    octaves = np.log2(frequencies[support])
     weights = _octave_weights(octaves)
     half = _smoothing_half_width_octave(width_octave)
     lower = np.searchsorted(octaves, octaves - half, side="left")
     upper = np.searchsorted(octaves, octaves + half, side="right")
-    matrix = np.zeros((len(octaves), len(octaves)), dtype=np.float64)
-    for row, (start, stop) in enumerate(zip(lower, upper, strict=True)):
-        matrix[row, start:stop] = weights[start:stop] / np.sum(weights[start:stop])
+    for row, start, stop in zip(support, lower, upper, strict=True):
+        matrix[row, support[start:stop]] = weights[start:stop] / np.sum(weights[start:stop])
     return matrix
 
 
@@ -95,9 +99,15 @@ def response_constants(frequencies_hz: FloatArray, settings: TimbreSettings, *,
     insufficient = any(np.count_nonzero(_in_range(frequencies, span)) < settings.min_points for span in bounds)
     gap = _dependency_ranges_have_gap(frequencies, dependencies, settings)
     octaves = np.log2(frequencies)
+    width = settings.smoothing_width_octave_ripple
+    ripple_smoothing = smoothing_matrix(frequencies, width, dependencies[1])
+    if width > 0.0 and matching_range_hz != settings.ripple_range_hz:
+        matching_dependency = _smoothing_dependency_range(matching_range_hz, width)
+        matching_smoothing = smoothing_matrix(frequencies, width, matching_dependency)
+        ripple_smoothing = np.stack((ripple_smoothing, matching_smoothing))
     return ResponseConstants(
-        octaves, smoothing_matrix(octaves, settings.smoothing_width_octave_tilt),
-        smoothing_matrix(octaves, settings.smoothing_width_octave_ripple),
+        octaves, smoothing_matrix(frequencies, settings.smoothing_width_octave_tilt, dependencies[0]),
+        ripple_smoothing,
         _range_weights(octaves, frequencies, settings.tilt_fit_range_hz),
         _range_weights(octaves, frequencies, settings.ripple_range_hz),
         _range_weights(octaves, frequencies, matching_range_hz),
@@ -145,6 +155,10 @@ def _db(energy: jax.Array) -> jax.Array:
     return 10.0 * jnp.log10(safe)
 
 
+def _invalid_smoothed_energy(energy: jax.Array) -> jax.Array:
+    return ~jnp.all(jnp.isfinite(energy) & (energy > 0.0), axis=-1)
+
+
 def _octave_mean_level_db(energy: jax.Array, weights: jax.Array) -> jax.Array:
     inside = weights > 0.0
     peak = jnp.max(jnp.where(inside, energy, 0.0), axis=-1)
@@ -164,18 +178,22 @@ def response_arrays(constants: ResponseConstants, energies: jax.Array) -> Respon
     dtype = energies.dtype
     x = jnp.asarray(constants.octaves, dtype=dtype)
     tilt_energy = _smooth_energy(relative, jnp.asarray(constants.tilt_smoothing, dtype=dtype))
-    ripple_energy = _smooth_energy(relative, jnp.asarray(constants.ripple_smoothing, dtype=dtype))
-    numerical = ~jnp.all((tilt_energy > 0.0) & (ripple_energy > 0.0)
-                         & jnp.isfinite(tilt_energy) & jnp.isfinite(ripple_energy), axis=-1)
+    ripple_matrix = jnp.asarray(constants.ripple_smoothing, dtype=dtype)
+    if ripple_matrix.ndim == 2:
+        ripple_energy = matching_energy = _smooth_energy(relative, ripple_matrix)
+    else:
+        ripple_energy = _smooth_energy(relative, ripple_matrix[0])
+        matching_energy = _smooth_energy(relative, ripple_matrix[1])
+    numerical = _invalid_smoothed_energy(tilt_energy) | _invalid_smoothed_energy(ripple_energy)
     line = _tilt_and_line(x, _db(tilt_energy), jnp.asarray(constants.fit_weights, dtype=dtype))
     ripple_db = _db(ripple_energy)
     rms = _ripple(x, ripple_db, line, jnp.asarray(constants.ripple_weights, dtype=dtype))
-    matching_rms = _ripple(x, ripple_db, line, jnp.asarray(constants.matching_weights, dtype=dtype))
+    matching_rms = _ripple(x, _db(matching_energy), line, jnp.asarray(constants.matching_weights, dtype=dtype))
     level = _octave_mean_level_db(safe, jnp.asarray(constants.broadband_weights, dtype=dtype))
     coverage, gap, matching_coverage = (jnp.asarray(flag) for flag in constants[-3:])
     valid = ~(invalid | coverage | gap | numerical)
     broadband_coverage = ~jnp.any(jnp.asarray(constants.broadband_weights) > 0.0)
-    matching_valid = valid & ~matching_coverage & ~broadband_coverage
+    matching_valid = valid & ~matching_coverage & ~broadband_coverage & ~_invalid_smoothed_energy(matching_energy)
     return ResponseArrays(
         jnp.where(valid, line[0], jnp.nan), jnp.where(valid, rms, jnp.nan),
         jnp.where(matching_valid, matching_rms, jnp.nan), jnp.where(~invalid & ~broadband_coverage, level, jnp.nan),
