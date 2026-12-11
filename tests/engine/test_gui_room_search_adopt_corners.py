@@ -197,24 +197,21 @@ def test_adopt_refuses_unsaved_corner_pick_and_leaves_scheme_untouched(
 def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """H7 第五／六輪：原房切了前角、沒挑任何角（picked_corners=[]），採用沒切角的候選 → 保留全零平面但不帶自動補的斜牆材料；
-    原房本來沒有平面（長方形）時才存成沒有平面。"""
-    from aosr.gui.plan_corners import plan_has_shape
+    """原房切角但沒挑角材時，採用同尺寸長方形候選要存成沒有平面。"""
 
     user = _front_cut_user_4000("adopt-uncut-empty-picks")
     design = DesignSettings(scheme_id=user.scheme_id, picked_corners=())
     snap = stage_one_snapshot(user, library=builtin_entries(), settings=design)
     projected = snap.model_copy(update={
-        "scene": snap.scene.model_copy(update={"room_m": Room(6.4, snap.scene.room_m.Ly, snap.scene.room_m.Lz), "plan": None}),
+        "scene": snap.scene.model_copy(update={"plan": None}),
     })
     moved, short = refit_walls(projected, snap, plan_searched=True)
     assert short == 0.0
     candidate = Scheme.model_validate(moved.model_dump(mode="json"))
 
     adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
-    assert adopted.scene.plan is not None
-    assert not plan_has_shape(adopted.scene.plan, adopted.scene.room_m)
-    assert adopted.scene.plan.corner_materials is None
+    assert adopted.scene.room_m == user.scene.room_m
+    assert adopted.scene.plan is None
 
     client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
     reply = client.post(
@@ -222,8 +219,7 @@ def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
         json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
     )
     assert reply.status_code == 200, reply.text
-    reply_plan = cast(Doc, reply.json()["plan"])
-    assert reply_plan is not None and "corner_materials" not in reply_plan
+    assert reply.json()["plan"] is None
 
     box_doc = copy.deepcopy(user.model_dump(mode="json"))
     cast(Doc, box_doc["scene"]).pop("plan", None)
