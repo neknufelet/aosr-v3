@@ -55,9 +55,30 @@ def _fail_build(data_dir: Path, launcher: FakeLauncher, unit: str) -> None:
     from aosr.gui import gradient_exec
 
     build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
-    launcher.active.discard(unit)
     gradient_exec.write_exit(data_dir / SLOTS_DIR / "builds" / build_id / "steps" / "0.exit.json",
                              gradient_exec.StepExit(exit_code=1, error=None, finished_at=1.0))
+    launcher.active.discard(unit)
+
+
+def test_fail_build_records_exit_before_launcher_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """伺服器看到服務已停時，離開碼檔必須已經存在。"""
+    from aosr.gui import gradient_exec
+
+    launcher = FakeLauncher()
+    unit = f"{BUILD_UNIT_PREFIX}example"
+    launcher.active.add(unit)
+    exit_path = tmp_path / SLOTS_DIR / "builds" / "example" / "steps" / "0.exit.json"
+    exit_path.parent.mkdir(parents=True)
+    write_exit = gradient_exec.write_exit
+
+    def record_exit(path: Path, step: gradient_exec.StepExit) -> None:
+        assert launcher.is_active(unit), "服務已消失，伺服器可能把失敗誤判成中斷"
+        write_exit(path, step)
+
+    monkeypatch.setattr(gradient_exec, "write_exit", record_exit)
+    _fail_build(tmp_path, launcher, unit)
+    assert exit_path.is_file()
+    assert not launcher.is_active(unit)
 
 
 def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schemes_budget(browser: Browser, tmp_path: Path) -> None:
