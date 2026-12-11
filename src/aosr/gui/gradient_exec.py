@@ -6,7 +6,8 @@
 
 停止：服務照 ``KillMode=mixed`` 只把 SIGTERM 送給這一層；這一層轉一次給子行程（搜尋命令列會把它轉成中斷、
 收好工作行程、回「已停止」），自己不先走，等子行程收完才照實寫離開碼。不對整組送：命令列收到兩次 SIGTERM
-會在收尾一半時再被打斷。子行程被訊號殺掉時離開碼記成負的訊號號碼（照 ``subprocess`` 的慣例）。
+會在收尾一半時再被打斷。子行程被訊號殺掉時離開碼記成負的訊號號碼（照 ``subprocess`` 的慣例）；
+若已轉送停止、子行程卻以 Python 未處理的 KeyboardInterrupt 離開，記成停止碼。
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from types import FrameType
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from aosr.gradient.surrogate_files import EXIT_STOPPED
 
 FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 _LOG = logging.getLogger(__name__)
@@ -98,6 +101,7 @@ def run_step(record: Path, log: Path, command: list[str], *, received: list[int]
             write_exit(record, StepExit(exit_code=None, error=f"{type(error).__name__}：{error}", finished_at=time.time()))
             return 1
         forwarded = False
+        code: int | None = None
         while True:
             if received and not forwarded:
                 process.send_signal(received[0])
@@ -107,6 +111,9 @@ def run_step(record: Path, log: Path, command: list[str], *, received: list[int]
                 break
             except subprocess.TimeoutExpired:
                 continue
+    assert code is not None
+    if forwarded and code == -signal.SIGINT:
+        code = EXIT_STOPPED
     write_exit(record, StepExit(exit_code=code, signals=tuple(received), finished_at=time.time()))
     return 0
 

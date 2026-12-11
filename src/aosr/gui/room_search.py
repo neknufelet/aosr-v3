@@ -826,7 +826,7 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         scene_doc.pop("surface_zones_by_wall", None)
     user_corners = picked_corner_materials(user, settings)
     if not plan_has_shape(candidate.scene.plan, room):
-        if user.scene.plan is not None:
+        if user.scene.plan is not None and (user_corners or not plan_has_shape(user.scene.plan, user.scene.room_m)):
             scene_doc["plan"] = zero_plan_document(user.scene.plan.front_wall, user_corners)
         else:
             scene_doc.pop("plan", None)

@@ -197,24 +197,21 @@ def test_adopt_refuses_unsaved_corner_pick_and_leaves_scheme_untouched(
 def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """H7 第五／六輪：原房切了前角、沒挑任何角（picked_corners=[]），採用沒切角的候選 → 保留全零平面但不帶自動補的斜牆材料；
-    原房本來沒有平面（長方形）時才存成沒有平面。"""
-    from aosr.gui.plan_corners import plan_has_shape
+    """原房切角但沒挑角材時，採用同尺寸長方形候選要存成沒有平面。"""
 
     user = _front_cut_user_4000("adopt-uncut-empty-picks")
     design = DesignSettings(scheme_id=user.scheme_id, picked_corners=())
     snap = stage_one_snapshot(user, library=builtin_entries(), settings=design)
     projected = snap.model_copy(update={
-        "scene": snap.scene.model_copy(update={"room_m": Room(6.4, snap.scene.room_m.Ly, snap.scene.room_m.Lz), "plan": None}),
+        "scene": snap.scene.model_copy(update={"plan": None}),
     })
     moved, short = refit_walls(projected, snap, plan_searched=True)
     assert short == 0.0
     candidate = Scheme.model_validate(moved.model_dump(mode="json"))
 
     adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
-    assert adopted.scene.plan is not None
-    assert not plan_has_shape(adopted.scene.plan, adopted.scene.room_m)
-    assert adopted.scene.plan.corner_materials is None
+    assert adopted.scene.room_m == user.scene.room_m
+    assert adopted.scene.plan is None
 
     client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
     reply = client.post(
@@ -222,8 +219,7 @@ def test_adopt_uncut_candidate_drops_plan_when_no_corners_are_picked(
         json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
     )
     assert reply.status_code == 200, reply.text
-    reply_plan = cast(Doc, reply.json()["plan"])
-    assert reply_plan is not None and "corner_materials" not in reply_plan
+    assert reply.json()["plan"] is None
 
     box_doc = copy.deepcopy(user.model_dump(mode="json"))
     cast(Doc, box_doc["scene"]).pop("plan", None)
@@ -342,6 +338,46 @@ def test_adopt_refuses_picked_corner_when_effective_scattering_differs() -> None
         adopt_room(user, candidate, library=builtin_entries(), settings=design)
     assert "前左斜牆" in str(caught.value)
     assert "重新搜尋" in str(caught.value)
+
+
+def test_adopt_accepts_equal_band_and_scalar_scattering_on_slanted_wall() -> None:
+    """矩形填區的逐頻散射與場景單值相同時，採用手選斜牆不要求重搜。"""
+    doc = copy.deepcopy(_front_cut_user_4000("adopt-equal-scattering-formats").model_dump(mode="json"))
+    scene = cast(Doc, doc["scene"])
+    scene["scattering_by_wall"] = {"y0": 0.4}
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    for zone in zones["y0"]:
+        if str(zone.get("id", "")).startswith("auto"):
+            zone["scattering"] = {"bands": [
+                {"frequency_hz": 125.0, "value": 0.4},
+                {"frequency_hz": 4000.0, "value": 0.4},
+            ], "source": "考卷矩形填區"}
+    bands = cast(Doc, zones["y0"][1]["scattering"])
+    corner = cast(Doc, cast(Doc, scene["plan"])["corner_materials"])
+    cast(Doc, corner["front_left"])["scattering"] = copy.deepcopy(bands)
+    candidate = stage_one_snapshot(Scheme.model_validate(doc), library=builtin_entries())
+    cast(Doc, corner["front_left"])["scattering"] = {"value": 0.4, "source": "考卷手選斜牆"}
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(scheme_id=user.scheme_id, picked_corners=("front_left",))
+
+    adopted = adopt_room(user, candidate, library=builtin_entries(), settings=design)
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    assert adopted.scene.plan.corner_materials["front_left"].scattering is not None
+    assert adopted.scene.plan.corner_materials["front_left"].scattering.value == 0.4
+
+
+def test_adopt_refuses_corner_scattering_difference_on_dense_reflection_axis() -> None:
+    """候選用單值 0.4，手選斜牆在頻帶鏡像法使用的 1000 Hz 為 0.9，採用須拒絕。"""
+    user, candidate, design = _whole_wall_scattering_pair(
+        "adopt-dense-reflection-scattering-mismatch",
+        corner_scattering={"bands": [
+            {"frequency_hz": 999.5, "value": 0.4},
+            {"frequency_hz": 1000.0, "value": 0.9},
+            {"frequency_hz": 1000.5, "value": 0.4},
+        ], "source": "考卷手選斜牆"},
+    )
+    with pytest.raises(RoomSearchRefused, match="前左斜牆.*重新搜尋"):
+        adopt_room(user, candidate, library=builtin_entries(), settings=design)
 
 
 def test_readopt_computed_zero_plan_scheme_succeeds_without_409(
