@@ -14,6 +14,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualificationEntry, TargetEntry, Unit, load_quality_targets
+from aosr.scoring import channel_matching_settings
 from aosr.scoring.channel_matching_cost import cost_channel_matching_evaluation
 from aosr.scoring.channel_matching_settings import _load_settings as _load_channel_matching_settings
 from aosr.scoring.listening_area_cost import cost_listening_area_evaluation
@@ -175,5 +176,11 @@ def test_smoothing_width_ripple_unit_has_one_owner(monkeypatch: pytest.MonkeyPat
     monkeypatch.setitem(unit_contract.SETTING_UNITS, _SMOOTHING_KEY, "s")
     with pytest.raises(ValueError, match=re.escape(_SMOOTHING_KEY)):
         load_timbre_settings(config_path("quality_targets.toml"), _PURPOSE)
+    # 隔離下游音色讀取器：它也會讀同一條鍵，不能讓它的錯替聲道匹配端證明這條守衛。
+    monkeypatch.setattr(
+        channel_matching_settings, "load_timbre_settings", lambda *args, **kwargs: object()
+    )
     with pytest.raises(ValueError, match=re.escape(_SMOOTHING_KEY)):
-        _load_channel_matching_settings(config_path("quality_targets.toml"), _PURPOSE)
+        channel_matching_settings._load_settings(
+            config_path("quality_targets.toml"), _PURPOSE
+        )

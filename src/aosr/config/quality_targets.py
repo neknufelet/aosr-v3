@@ -163,9 +163,14 @@ class QualificationEntry(_SourceEntry):
 
     @model_validator(mode="after")
     def _unit_matches_the_qualification_contract(self) -> Self:
-        """頻率這類帶物理單位的資格鍵，缺單位或寫錯就在載入時指名那一條。"""
+        """頻率這類帶物理單位的資格鍵，寫錯就在載入時指名那一條。
+
+        缺 unit 只有一個合法來源：加欄前留下的用途快照（``QualityPurpose.canonical()``
+        原本就不收契約標註）。設定檔入口 ``load_quality_targets`` 另外逐條要求它有值，
+        不讓新登記簿用「舊快照」當藉口少寫單位。
+        """
         expected = QUALIFICATION_UNITS.get(self.key)
-        if expected is not None and self.unit != expected:
+        if expected is not None and self.unit is not None and self.unit != expected:
             raise ValueError(f"{self.key} 單位應為 {expected}，登記簿寫 {self.unit}")
         if expected is None and self.unit is not None:
             raise ValueError(f"{self.key} 不是帶物理單位的資格規則，不該有 unit")
@@ -334,8 +339,25 @@ class QualityTargets(BaseModel):
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _require_qualification_units(registry: QualityTargets) -> None:
+    """設定檔入口要求帶物理單位的資格規則真的寫了 unit。
+
+    模型本身放行缺 unit，是為了讀回加欄前的既有快照；設定檔不走那條路，
+    所以缺 unit 還是在這裡指名那一條擋下。
+    """
+    for purpose in (*registry.purposes, *registry.stage_one_sections):
+        for entry in purpose.qualification:
+            expected = QUALIFICATION_UNITS.get(entry.key)
+            if expected is not None and entry.unit is None:
+                raise ValueError(
+                    f"{entry.key} 單位應為 {expected}，登記簿寫 {entry.unit}"
+                )
+
+
 def load_quality_targets(path: str | Path) -> QualityTargets:
     """從呼叫端必給的 TOML（設定表）路徑讀出並驗證品質登記簿。"""
     with Path(path).open("rb") as config_file:
         loaded = tomllib.load(config_file)
-    return QualityTargets.model_validate(loaded)
+    registry = QualityTargets.model_validate(loaded)
+    _require_qualification_units(registry)
+    return registry
