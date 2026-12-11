@@ -54,23 +54,23 @@ def _forward(page: Page) -> float:
 
 @dataclass
 class _Held:
-    """扣住的那一次 /api/plan 回覆。released 之後同一個路徑的請求照常放行。"""
+    """扣住的那一次回覆。released 之後同一個路徑的請求照常放行。"""
     route: Route | None = None
     response: APIResponse | None = None
     released: bool = False
 
 
-def _hold_first_plan_reply(page: Page) -> _Held:
-    """把第一次 /api/plan 的回覆扣住（伺服器那一份已經算好，只是不交回頁面）；之後的照放。"""
+def _hold_first(page: Page, pattern: str, method: str) -> _Held:
+    """把第一個符合的請求連回覆一起扣住（伺服器那一份已經算好，只是不交回頁面）；之後的照放。"""
     held = _Held()
 
     def handler(route: Route) -> None:
-        if held.route is None:
+        if route.request.method == method and held.route is None:
             held.route, held.response = route, route.fetch()
         else:
             route.continue_()
 
-    page.route("**/api/plan", handler)
+    page.route(pattern, handler)
     return held
 
 
@@ -86,7 +86,7 @@ def _sofa_coordinates(page: Page) -> list[float]:
 
 
 def test_the_second_drag_wins_when_the_first_save_reply_lands_late(tmp_path: Path, browser: Browser) -> None:
-    """同一件家具連拖兩次，第一次送出的平面圖檢查回覆等第二次放開之後才回來：
+    """同一件家具連拖兩次，第一次送出後的平面圖檢查回覆與存檔回覆都等第二次放開之後才回來：
     第一次那一動（0.3 m）與第二次那一動（0.5 m）都要留住，畫面、表單與磁碟上的方案都停在第二次的位置；
     晚到的回覆不准把家具搬回第一次的位置，選取框也跟著家具。"""
     _write(tmp_path, listening_document() | {"scheme_id": ROOM})
@@ -100,21 +100,24 @@ def test_the_second_drag_wins_when_the_first_save_reply_lands_late(tmp_path: Pat
         sofa = plan.locator('g[data-furniture="sofa"] polygon')
 
         before = _forward(page)
-        held = _hold_first_plan_reply(page)
+        held_plan = _hold_first(page, "**/api/plan", "POST")
+        held_save = _hold_first(page, f"**/api/schemes/{ROOM}", "PUT")
         try:
             _drag_off_centre(page, sofa, 0.3 * scale)  # 往下（朝後牆）0.3 m，離茶几遠一點才不會被判成貼在一起
             for _ in range(200):
-                if held.route is not None:
+                if held_plan.route is not None and held_save.route is not None:
                     break
                 page.wait_for_timeout(50)
-            assert held.route is not None, "第一次的平面圖回覆沒有送出"
+            assert held_plan.route is not None, "第一次的平面圖回覆沒有送出"
+            assert held_save.route is not None, "第一次的存檔回覆沒有送出"
             assert _forward(page) == pytest.approx(before - 0.3)  # 第一次那一動已經寫回表單，圖還沒重畫
 
             # 第二次：從畫面上那一格起算、再往下 0.5 m；放開之後才把第一次的回覆放回去。
             _drag_off_centre(page, sofa, 0.5 * scale)
             assert _forward(page) == pytest.approx(before - 0.8)  # 兩次移動疊起來，不是從舊圖重算
             shown = _box(sofa)
-            _release(held)
+            _release(held_plan)
+            _release(held_save)
             wait_settled(page)
 
             # 晚到的回覆回來之後，家具仍在第二次的位置，選取框也跟著。
@@ -139,4 +142,5 @@ def test_the_second_drag_wins_when_the_first_save_reply_lands_late(tmp_path: Pat
             assert cast(dict[str, float], saved["placement"])["forward_m"] == pytest.approx(before - 0.8)
             _assert_quiet(watched)
         finally:
-            _release(held)  # 失敗時也把扣住的回覆放掉，頁面收得乾淨
+            _release(held_plan)  # 失敗時也把扣住的回覆放掉，頁面收得乾淨
+            _release(held_save)
