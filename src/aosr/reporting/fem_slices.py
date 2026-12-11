@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Annotated, Literal, Self, TypedDict, NotRequired
+from typing import Annotated, Literal, Self, TypedDict, NotRequired, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -19,7 +19,7 @@ from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
-from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
+from aosr.physics.fem_batch import FemEnergyValues, solve_fem_energies_many, solve_plan_fem_energies_many
 from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
@@ -294,12 +294,28 @@ def slice_indices(n: int, slices: int, slice_index: int) -> tuple[int, ...]:
 
 
 class FemPair(BaseModel):
-    """JSON 可存讀的一對喇叭與座位；能量是純量 float 的 hex。"""
+    """JSON 可存讀的一對喇叭與座位；能量與選配的複數聲壓都是 float 的 hex（#434）。"""
 
     model_config = FROZEN
     speaker_id: str
     receiver_id: str
     energy_hex: tuple[str, ...]
+    # 新分片（#434）多存產生能量的複數聲壓；舊分片沒有這兩格，讀成 None，能量照舊。
+    pressure_real_hex: tuple[str, ...] | None = Field(default=None, exclude_if=lambda v: v is None)
+    pressure_imag_hex: tuple[str, ...] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _pressure_hex_pairs_up(self) -> Self:
+        if (self.pressure_real_hex is None) != (self.pressure_imag_hex is None):
+            raise ValueError("分片聲壓的實部與虛部必須同時存在或同時省略")
+        if self.pressure_real_hex is not None and self.pressure_imag_hex is not None:
+            if len(self.pressure_real_hex) != len(self.energy_hex) or len(
+                self.pressure_imag_hex
+            ) != len(self.energy_hex):
+                raise ValueError("分片聲壓長度必須等於能量長度")
+            for value in (*self.pressure_real_hex, *self.pressure_imag_hex):
+                _hex_value(value)
+        return self
 
 
 class FemCandidate(BaseModel):
@@ -371,6 +387,18 @@ def _coordinate_hex(points: Mapping[str, Point]) -> dict[str, HexPoint]:
             for name, point in points.items()}
 
 
+def _pair_row(source: str, receiver: str, values: tuple[float, ...]) -> FemPair:
+    """能量 hex 照舊；有複數聲壓時一起寫進分片（舊呼叫端沒有就省略）。"""
+    pressures = getattr(values, "pressures", None)
+    return FemPair(
+        speaker_id=source,
+        receiver_id=receiver,
+        energy_hex=tuple(value.hex() for value in values),
+        pressure_real_hex=(None if not pressures else tuple(value.real.hex() for value in pressures)),
+        pressure_imag_hex=(None if not pressures else tuple(value.imag.hex() for value in pressures)),
+    )
+
+
 def solve_slice(
     schemes: Sequence[Scheme], *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
     slices: int, slice_index: int, physics_identity: str, fem_identity: str | None = None,
@@ -420,8 +448,7 @@ def solve_slice(
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
         candidates={name: FemCandidate(
             speakers=_coordinate_hex(item.sources), receivers=_coordinate_hex(item.receivers),
-            energies=tuple(FemPair(speaker_id=source, receiver_id=receiver,
-                                  energy_hex=tuple(value.hex() for value in values))
+            energies=tuple(_pair_row(source, receiver, values)
                            for (source, receiver), values in energies[name].items()))
                     for name, item in inputs.items()})
 
@@ -458,6 +485,9 @@ def energies_from_shards(
     n = len(inputs.frequencies_hz)
     values: dict[tuple[str, str], list[float]] = {
         (source, receiver): [0.0] * n for source in inputs.sources for receiver in inputs.receivers}
+    pressures: dict[tuple[str, str], list[complex | None]] = {
+        pair: [None] * n for pair in values}
+    pressure_complete = True
     seen: set[int] = set()
     slices = shards[0].slices
     shard_device(shards)
@@ -471,11 +501,29 @@ def energies_from_shards(
             if frequency != float(inputs.frequencies_hz[index]).hex():
                 raise ValueError("分片頻率 hex 與方案不符")
         for pair in candidate.energies:
+            pair_key = (pair.speaker_id, pair.receiver_id)
             for index, value in zip(shard.indices, pair.energy_hex, strict=True):
-                values[pair.speaker_id, pair.receiver_id][index] = _hex_value(value)
+                values[pair_key][index] = _hex_value(value)
+            if pair.pressure_real_hex is None or pair.pressure_imag_hex is None:
+                pressure_complete = False
+            else:
+                real_values = (_hex_value(value) for value in pair.pressure_real_hex)
+                imag_values = (_hex_value(value) for value in pair.pressure_imag_hex)
+                for index, real, imag in zip(shard.indices, real_values, imag_values, strict=True):
+                    pressures[pair_key][index] = complex(real, imag)
         seen.update(shard.indices)
     if seen != set(range(n)):
         raise ValueError("分片頻率索引有洞，必須覆蓋整條軸")
+    if pressure_complete and all(
+        pressure is not None for row in pressures.values() for pressure in row
+    ):
+        return {
+            pair: FemEnergyValues(
+                tuple(energy),
+                tuple(cast(complex, pressure) for pressure in pressures[pair]),
+            )
+            for pair, energy in values.items()
+        }
     return {pair: tuple(energy) for pair, energy in values.items()}
 
 

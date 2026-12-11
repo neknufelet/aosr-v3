@@ -253,3 +253,32 @@ def test_injected_fem_energies_keep_pressure_for_the_report_path() -> None:
     value = normalized[("source", "receiver")]
     assert isinstance(value, three_lane_report.FemEnergyValues)
     assert value.pressures == (complex(1.5, 0.5),)
+
+
+def test_reused_fem_shards_keep_pressure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """--fem-parts 重用分片時，分片若有複數聲壓，報表入口要一起帶回來。"""
+    from aosr.config import frequency_axis
+    from aosr.reporting.fem_slices import energies_from_shards
+    from tests.engine import _fem_shared_cases as cases
+    from tests.engine._directivity import DIRECTIVITY
+    from tests.engine.test_fem_slices import FEM, IDENTITY, _shards, _table
+
+    monkeypatch.setattr(frequency_axis, "FEM_LANE_FREQUENCIES_HZ", cases.FREQUENCIES)
+    scheme = cases.small_scheme()
+    shards = _shards((scheme,), 1)
+
+    merged = energies_from_shards(
+        shards,
+        scheme=scheme,
+        capabilities=_table(),
+        directivity=DIRECTIVITY,
+        physics_identity=IDENTITY,
+        fem_identity=FEM,
+    )
+
+    for values in merged.values():
+        assert isinstance(values, three_lane_report.FemEnergyValues)
+        for energy, pressure in zip(values, values.pressures, strict=True):
+            assert abs(complex(pressure.real, pressure.imag)) ** 2 == pytest.approx(
+                energy, rel=1e-12
+            )
