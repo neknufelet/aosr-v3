@@ -287,17 +287,18 @@ def _joined_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: st
 
 def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                             sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
-                            settings: Mapping[str, object] | None, *, keep_fill_ids: bool = False) -> None:
+                            settings: Mapping[str, object] | None, *, fill_ids: Mapping[str, str] | None = None) -> None:
     """新框與舊畫框以外的地方，材料、散射與做法都要跟切之前一樣（逐塊審主線第五步 Astra 高 H1）。補滿時離新框不到最小邊的
     舊分界不切（不然剩一條窄條），那一條照中心所在的原區認：兩邊不一樣就是默默換掉框外的東西（修前右上 0.2 m² 從 15000 變
     12000、做法與深度上限也跟著掉）。搬門窗時，同材同做法的舊區也要保留分界；被新框完全蓋住的舊區沒有框外的格可比。"""
     autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not autos:
         return
-    kept = [box for box, _ in rectangles if not is_fill_id(box.id)] + list(drawn)
+    old_drawn = {box.id: box for box, _ in rectangles if not is_fill_id(box.id)}
+    kept = [*old_drawn.values(), *drawn]
 
     def key(source: str, surface: dict[str, object]) -> str:
-        return source if keep_fill_ids else _surface_key(source, surface, settings)
+        return source if fill_ids is not None else _surface_key(source, surface, settings)
 
     def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
         return sorted({low, high, *(edge for edge in edges if low < edge < high)})
@@ -322,7 +323,13 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 if key(old_source, old_surface) == key(new_source, new_surface):
                     continue
                 _joined_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
-    change = "併入「{new}」" if keep_fill_ids else "換成「{new}」的材料或做法"
+    if marks and fill_ids is not None:
+        autos_by_id = {box.id: (box, surface) for box, surface in autos}
+        moves = [(old_drawn[box.id], box) for box in drawn if box.id in old_drawn and old_drawn[box.id] != box]
+        retained = set(fill_ids.values())
+        marks = [(box, old, new) for box, old, new in marks
+                 if not _opening_seam_can_follow(box, old, new, autos_by_id, retained, moves, settings)]
+    change = "併入「{new}」" if fill_ids is not None else "換成「{new}」的材料或做法"
     problems = [f"牆面 {wall}：這一刀會把框外 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺那一塊從「{old}」"
                 f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
@@ -337,6 +344,30 @@ def _shared_edge_length(first: Box, second: Box) -> float:
     vertical = dv if min(abs(first.u_m[0] - second.u_m[1]), abs(first.u_m[1] - second.u_m[0])) <= EDGE_MERGE_TOL else 0.0
     horizontal = du if min(abs(first.v_m[0] - second.v_m[1]), abs(first.v_m[1] - second.v_m[0])) <= EDGE_MERGE_TOL else 0.0
     return vertical + horizontal
+
+
+def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
+                             retained: set[str], moves: Sequence[tuple[Box, Box]],
+                             settings: Mapping[str, object] | None) -> bool:
+    """門框的舊延長線貼近新框時，只挪同材同做法且兩邊代號都留得住的分界。"""
+    if old not in autos or new not in autos or old not in retained or new not in retained or not too_small(strip):
+        return False
+    old_fill, old_surface = autos[old]
+    new_fill, new_surface = autos[new]
+    if _surface_key(old, old_surface, settings) != _surface_key(new, new_surface, settings):
+        return False
+    for before, after in moves:
+        if not (_shared_edge_length(before, old_fill) and _shared_edge_length(before, new_fill)):
+            continue
+        for span, old_span, new_span in zip(
+                (strip.u_m, strip.v_m), (before.u_m, before.v_m), (after.u_m, after.v_m)):
+            if span[1] - span[0] >= MIN_SIDE_M - EDGE_MERGE_TOL:
+                continue
+            for start, end in (span, span[::-1]):
+                if (any(abs(start - edge) <= EDGE_MERGE_TOL for edge in old_span)
+                        and any(abs(end - edge) <= EDGE_MERGE_TOL for edge in new_span)):
+                    return True
+    return False
 
 
 def _freed_source(zone: Box, fills: Sequence[MaterialBox],
@@ -516,9 +547,9 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
         raise ZoneCutError("；".join(problems), problems, thin)
     freed: list[dict[str, object]] = []
     sources = _inherited(result, previous, whole, settings.get(wall) if settings else None, freed_from=freed)
-    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None,
-                            keep_fill_ids=keep_fill_ids)
     fill_ids = _fill_ids_after_move(result, previous, sources) if keep_fill_ids else {}
+    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None,
+                            fill_ids=fill_ids if keep_fill_ids else None)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:
