@@ -1,7 +1,7 @@
 ---
 title: 立卡判準三的機器形式：守卡本身的卡不參與，只在新候選進門時餵一次
 date_created: 2026-09-13
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: ""
@@ -37,7 +37,6 @@ summary: "決策紙 card-admission-threshold 的判準三（新卡不與現有�
 - 餵法跟第二回合同一條路（`--scan-root <case>`、子行程、離開碼）：回 1 才算命中、回 2 不算；控制樣本不算必紅樣本。
 - 第七回合要有自己的控制組：假卡＋假樣本走真的子行程路，且要有一題證明「回 2 不算命中」。
 - 第八回合照做，但 `scope_kind = "commits"` 的卡分流（掃描面不是路徑，比不了）。
-- `card-admission-threshold` 那張紙的「待做」改成：判準四已做（#217）、判準三的機器形式見本紙。
 
 ## 為什麼
 
