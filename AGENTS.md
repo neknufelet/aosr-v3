@@ -1,9 +1,9 @@
 # 這個 repo 怎麼工作
 
 平常開工只讀這份，按工作查索引。`CLAUDE.md` 只指到這裡。
-- 分數、權重、門檻、精度與計算裝置只有 Florian 能改。要改先問，不准為了變綠放寬標準、刪考卷或改鬆考卷（`docs/decisions/five-seats.md` 第 30 行）。
-- 新考卷先在舊程式跑出紅，再在新程式跑出綠，兩次輸出都附上（`docs/decisions/five-seats.md` 第 36 行）。
-- 停止條件 → `handoff.md` 的 #245 停止規則、`docs/decisions/five-seats.md` 第 37 行的審修輪次，兩版待 Florian 定案。
+- 分數、權重、門檻、精度與計算裝置只有 Florian 能改。要改先問，不准為了變綠放寬標準（`docs/decisions/five-seats.md` 的「決定」節）。
+- 新考卷先在舊程式跑出紅，再在新程式跑出綠，兩次輸出都附上（`docs/decisions/five-seats.md` 的「決定」節）。
+- 停止條件 → `handoff.md` 的 #245 停止規則、`docs/decisions/five-seats.md`「決定」節的審修輪次，兩版待 Florian 定案。
 - 公開 repo 不放客戶真實資料（#314）。
 ## 座標
 - 引擎在 `src/aosr/`，舊引擎不搬。每段交付一個跑得起來的小功能，從第一行起遵守全部規矩（`docs/decisions/engine-first-block-config-shape.md`）。
