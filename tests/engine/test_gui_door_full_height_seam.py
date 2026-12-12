@@ -55,8 +55,10 @@ def test_door_moves_repeatedly_on_the_right_wall(targets: tuple[float, ...], sea
             assert door["u_m"] == [u, round(u + 0.95, 2)]
             if search and targets == DRAG_TARGETS and u == DRAG_TARGETS[3]:
                 inherited = cast(dict[str, str], cut["inherited"])
-                for identifier in ("auto7", "auto8", "auto3", "auto5"):
+                for identifier in ("auto7", "auto3", "auto5"):
                     assert inherited.get(identifier) == identifier
+                # Florian 2026-12-12：「讓門過去，太窄那塊自動併到隔壁」——窗線下只剩 0.15 m 的 auto8 併進 auto7。
+                assert "auto8" not in {zone["id"] for zone in walls["xL"]}
 
 
 @pytest.mark.parametrize("difference", ["material", "design"])

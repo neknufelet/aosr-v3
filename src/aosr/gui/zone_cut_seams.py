@@ -61,3 +61,9 @@ def side_seam_meets_frame(strip: Box, old: Box, new: Box, after: Box, min_side: 
         return False
     return any(abs(end - edge) <= tol and across_seam(old.u_m, new.u_m, seam, tol)
                for seam, end in (strip.u_m, strip.u_m[::-1]) for edge in after.u_m)
+
+
+def door_covers_part_of_fill(door: Box, fill: Box, tol: float) -> bool:
+    """門往原區內移，兩軸都須有實際重疊，擦到邊不算擠窄原區。"""
+    return all(min(frame[1], zone[1]) - max(frame[0], zone[0]) > tol
+               for frame, zone in zip((door.u_m, door.v_m), (fill.u_m, fill.v_m)))

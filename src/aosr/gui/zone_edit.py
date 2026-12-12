@@ -21,7 +21,8 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
 from aosr.gui.zone_cut_seams import (
-    across_seam, door_head_strip, head_seam_meets_frame, join_marks, side_seam_meets_frame, sliding_floor_door,
+    across_seam, door_covers_part_of_fill, door_head_strip, head_seam_meets_frame, join_marks,
+    side_seam_meets_frame, sliding_floor_door,
 )
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
@@ -301,7 +302,8 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
         moves = [(old_drawn[box.id], box) for box in drawn if box.id in old_drawn and old_drawn[box.id] != box]
         retained = set(fill_ids.values())
         marks = [(box, old, new) for box, old, new in marks
-                 if not _opening_seam_can_follow(box, old, new, autos_by_id, retained, moves, settings, height)]
+                 if not _opening_seam_can_follow(box, old, new, autos_by_id, retained, moves, settings, height,
+                                                 absorbs=old not in retained and fill_ids[box.id] == new)]
     change = "併入「{new}」" if fill_ids is not None else "換成「{new}」的材料或做法"
     problems = [f"牆面 {wall}：這一刀會把框外 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺那一塊從「{old}」"
                 f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
@@ -328,9 +330,9 @@ def _shared_edge_length(first: Box, second: Box) -> float:
 
 def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
                              retained: set[str], moves: Sequence[tuple[Box, Box]],
-                             settings: Mapping[str, object] | None, height: float) -> bool:
+                             settings: Mapping[str, object] | None, height: float, *, absorbs: bool) -> bool:
     """舊框延長線兩側都須保住代號，包含沿延長線分居兩側、沒有直接共邊的區。
-    舊門楣窄條另有兩種處理：固定區可以併回；搜尋區只能把分界移到新框邊，兩區仍各自搜尋。"""
+    固定區的窄條可併回。搜尋區優先各自保號；門擠掉原區、窄條併入保號鄰區時也可放行。"""
     if old not in autos or new not in autos or not too_small(strip):
         return False
     old_fill, old_surface = autos[old]
@@ -342,14 +344,18 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
     fixed = setting is None or mode == DEFAULT_MODE
     both_retained = old in retained and new in retained
     for before, after in moves:
+        search_follows = mode == "search" and (both_retained or (
+            absorbs and after.v_m[1] < height - EDGE_MERGE_TOL
+            and door_covers_part_of_fill(after, old_fill, EDGE_MERGE_TOL)
+        ))
         if door_head_strip(strip, old_fill, new_fill, before, after, MIN_SIDE_M, EDGE_MERGE_TOL):
-            follows = mode == "search" and both_retained and head_seam_meets_frame(
+            follows = search_follows and head_seam_meets_frame(
                 strip, old_fill, new_fill, before, after, EDGE_MERGE_TOL,
             )
             if fixed or follows:
                 return True
         # 畫到牆頂的框沿用既有窄條判斷；有門楣的框才會留下分段的門側延長線。
-        if (fixed or (mode == "search" and both_retained)) and after.v_m[1] < height - EDGE_MERGE_TOL:
+        if (fixed or search_follows) and after.v_m[1] < height - EDGE_MERGE_TOL:
             if sliding_floor_door(before, after, EDGE_MERGE_TOL) and side_seam_meets_frame(
                     strip, old_fill, new_fill, after, MIN_SIDE_M, EDGE_MERGE_TOL):
                 return True
