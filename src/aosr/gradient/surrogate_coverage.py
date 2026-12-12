@@ -46,6 +46,7 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness, variable_name
@@ -107,11 +108,12 @@ class Coverage(_Frozen):
 
 
 class FixedTarget(NamedTuple):
-    """這一場（或這一次建模）的一個固定材料候選：目標字串、那份完整牆面材料（物理格式）、准用它的面片。"""
+    """這一場（或這一次建模）的一個固定材料候選：目標字串、那份完整牆面材料（物理格式）、准用它的面片與自帶散射。"""
 
     target: str
     material: Mapping[str, object]
     surfaces: tuple[str, ...]
+    scattering: MaterialScattering | None = None
 
     def coverage(self) -> FixedCoverage:
         return FixedCoverage(target=self.target, material_sha256=template_sha256(self.material), surfaces=self.surfaces)
@@ -126,8 +128,14 @@ def fixed_targets(allowed: Mapping[str, Sequence[str]], table: Sequence[PresetMa
         preset = by_id.get(target)
         if preset is None:
             raise ValueError(f"准用清單的固定材料 {target} 不在構造清單裡")
-        found.append(FixedTarget(target, preset.material,
-                                 tuple(sorted(name for name, targets in allowed.items() if target in targets))))
+        scattering = getattr(preset, "scattering", None)
+        if scattering is not None and not isinstance(scattering, MaterialScattering):
+            raise TypeError(f"固定材料 {target} 的散射係數型別不符：{type(scattering).__name__}")
+        found.append(FixedTarget(
+            target, preset.material,
+            tuple(sorted(name for name, targets in allowed.items() if target in targets)),
+            scattering,
+        ))
     return tuple(found)
 
 
