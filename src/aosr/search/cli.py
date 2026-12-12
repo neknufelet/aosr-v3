@@ -301,13 +301,14 @@ def _reject_stage_one(store: SearchStore, command: str) -> None:
 
 
 def _stage_one_compute(args: argparse.Namespace, store: SearchStore, factory: StageOneComputeFactory | None, *,
-                       lock_fd: int, search_cap_s: float | None) -> StageOneComputeFunction:
+                       lock_fd: int, search_cap_s: float | None,
+                       should_stop: Callable[[], bool] | None = None) -> StageOneComputeFunction:
     """搜尋與細算明確分開成本上限；注入工廠的既有簽名不變。"""
     from aosr.search.stage_one_worker import StageOneCompute
     return (factory(store, args.capabilities, args.engine_commit) if factory is not None else
         StageOneCompute(capabilities_path=args.capabilities, engine_commit=args.engine_commit,
             search_id=store.search_id, fem_root=store.fem_path, identity=store.identity,
-            lock_fd=lock_fd, search_cap_s=search_cap_s, fem=_fem("room_search_fem")))
+            lock_fd=lock_fd, search_cap_s=search_cap_s, fem=_fem("room_search_fem"), should_stop=should_stop))
 
 
 def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: StageOneComputeFactory | None,
@@ -320,7 +321,8 @@ def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: St
         return _stage_one_auto_command(args, store, factory, registry_path, lock_fd=lock_fd, modal_runner=modal_runner)
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=store.settings.stage_one_search_cap_s)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd,
+            search_cap_s=store.settings.stage_one_search_cap_s, should_stop=store.stop_path.exists)
         entry = start_stage_one_search if args.command == "start" else resume_stage_one_search
         status = entry(store, compute=compute, probe=lambda: _identity(store.project.purpose, args.capabilities),
             registry_path=registry_path, run_date=date.today(), engine_version=store.identity.program_fingerprint)
@@ -335,7 +337,8 @@ def _stage_one_refine_command(args: argparse.Namespace, store: SearchStore, fact
     from aosr.search.stage_one_refine import refine_stage_one_search
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=None)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=None,
+            should_stop=store.refine_stop_path.exists)
         status = refine_stage_one_search(store, compute=compute,
             probe=lambda: _identity(store.project.purpose, args.capabilities), registry_path=registry_path,
             run_date=date.today(), engine_version=store.identity.program_fingerprint)
@@ -361,9 +364,11 @@ def _stage_one_auto_command(args: argparse.Namespace, store: SearchStore, factor
     from aosr.search.stage_one_outer import auto_stage_one_search
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=store.settings.stage_one_search_cap_s)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd,
+            search_cap_s=store.settings.stage_one_search_cap_s, should_stop=store.stop_path.exists)
         refine_compute = compute if factory is not None else _stage_one_compute(args, store, None,
-            lock_fd=lock_fd, search_cap_s=None)
+            lock_fd=lock_fd, search_cap_s=None,
+            should_stop=lambda: store.stop_path.exists() or store.refine_stop_path.exists())
         status = auto_stage_one_search(store, compute=compute, refine_compute=refine_compute,
             probe=lambda: _identity(store.project.purpose, args.capabilities), registry_path=registry_path,
             run_date=date.today(), engine_version=store.identity.program_fingerprint)
