@@ -46,7 +46,7 @@ committed_paths = ["blueprint/schemas"]
 # ——不然這條放行等於「准你在版控樹裡留殘留」。
 #
 # 那一格叫 reason：放行條目的形狀只有一份定義（governance/loader.py 的 EXEMPTION_KEYS），
-# 同一件事不要在不同卡上叫不同名字。
+# 同一件事不要在不同卡上叫不同名字。由規矩卡 exemptions-need-expiry 統一。
 #
 # 本來就該這樣的那一種住在卡頂層的 [[by_design]]（#1014，老闆 2026-11-13 拍 B）：跟放行同一個
 # 形狀，多一格 writes（那個函式裡准幾筆寫入）、沒有到期日。今天一條，實跑量出來的：拿掉它，檢查會咬

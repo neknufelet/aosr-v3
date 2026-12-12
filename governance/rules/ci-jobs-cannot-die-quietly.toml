@@ -50,14 +50,17 @@ required_pull_request_events = { timing-history = ["opened", "synchronize", "reo
 forbidden_pull_request_filters = ["paths", "paths-ignore", "branches", "branches-ignore"]
 # job 的 timeout-minutes 上限（分鐘）。缺席等於沒有上限、可以無聲卡死；
 # 上限開太寬等於沒有上限。數字用實跑時間定，不是想像的。
-# 現行 30 分鐘（老闆 2026-10-29 拍 #980 A：兩片上限改 30 分鐘、不加第三片）。依據：測試減量（#972，#976）
+# 現行 30 分鐘（老闆 2026-10-29 拍 #980 A：上限改 30 分鐘；同一題的「不加第三片」已被取代，片數見
+# docs/decisions/main-branch-two-required-checks.md）。依據：測試減量（#972，#976）
 # 之後量了五跑十片（整個 job 的牆鐘）：快機器一片 15～16 分鐘，慢機器 19～24 分鐘，最慢一片 24 分 34 秒
 # （shard-a，run 40827780254）；減量合進主線的那一跑（run 40830531219）shard-a 跑考卷到 25 分 15 秒被當時的
 # 25 分鐘上限砍掉，主線沒收到那一跑的收據。原話：「這是減少正常慢跑被逾時取消、
 # 避免重跑，不宣稱加速。測試內容、精度契約與失敗判準不變，也不要為了守住 25 分鐘再砍必要考卷」；
 # 「以已記錄的 24 分 34 秒計算，30 分鐘約剩 5 分 26 秒，不把估算的七分鐘寫成保證」；
 # 「若之後正常工作仍反覆碰到 30 分鐘，再帶實測討論，不自動繼續放寬」。
-# 同一條原則老闆 10-14 回 #786 也說過：「不能靠縮短上限製造「已加速」的表象」。
+# 上限與分片配平的原則，老闆 10-14 回 #786（原話節錄）：「同意先把兩台重新配平」「分配要按歷史耗時與共用前置計算分組」
+# 「上限與配平分開處理：25 分鐘可以作這次收緊的方案，但不預先承諾下一輪必收 20 分鐘」
+# 「不能靠縮短上限製造「已加速」的表象」。
 max_timeout_minutes = 30
 
 # 「把離開碼吞掉」的字樣。清單是資料、放在卡裡，改寬要走 PR。
@@ -208,7 +211,7 @@ push_max_attempts = 5
 #      不然整行被一對引號包住的命令剝完變成空字串，被「沒有命令就沒有離開碼可記」當殘骸跳過、
 #      段數 0、不紅，而 shell 真的會執行它。必紅樣本三棵在守：
 #      case-whole-line-quoted、case-command-substitution、case-background-ampersand。
-#    - 切段器會把後面那段沒包的命令藏起來的六種寫法：字面外中間的單一 `&`、字中的 `#`、跳脫的 `\"`、
+#    - 切段器必須攔住以下六種把後面那段沒包的命令藏起來的寫法：字面外中間的單一 `&`、字中的 `#`、跳脫的 `\"`、
 #      `$'…'`、接續行接上 `#` 開頭的下一行、跨行引號在 `#` 開頭的那一行收尾。一種一棵：
 #      case-background-ampersand-mid、case-hash-inside-word-hides-command、case-escaped-quote-hides-command、
 #      case-ansi-c-quote-hides-command、case-continuation-hides-command、case-quote-not-closed-on-its-line。
