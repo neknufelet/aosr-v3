@@ -81,6 +81,8 @@ class SurfaceDesign:
     # 換上准用清單的固定材料時，材料庫那一筆自己帶的散射係數（#1400）：評分與匯出那一片都改用它
     # （Astra 補審 #1103 r2-N2＝#1121 r2-N4）。None＝這一片照方案場景原本的散射（保留原牆、樣板、沒帶散射的固定材料）。
     scattering: MaterialScattering | None = None
+    # 留出評分將換過材料的片攤成無樣板 kept_material 時（#1841），用來標記這一片已經換成新材料（即使 preset_id 與 scattering 都為 None 也不沿用原區散射）。
+    replaced_scattering: bool = False
     # 棉厚、空腔以外的設計變數（#1564），照家族列的順序接在 ``variables`` 的棉厚、空腔之後；舊家族是空的。
     extras: tuple[ExtraSpec, ...] = ()
     # 不是變數的層佔的深度（公尺，例如不調的開縫板）：總深度上限要扣掉它。舊家族只有棉與空腔，是 0。
