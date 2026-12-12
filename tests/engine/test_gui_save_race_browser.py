@@ -648,5 +648,6 @@ def test_a_save_turned_down_by_the_plan_check_says_why_even_when_a_newer_check_i
     """複查第 1 條（儲存）：訊息列是警示、寫圖面檢查的原因，不是上一次留下的綠字「檢查通過」。"""
     said = _turned_down_while_another_scheme_finishes_opening(tmp_path, browser, "save")
     assert said["messages-class"] == "notice", said
-    assert "座標超出房間" in said["messages"] and "檢查通過" not in said["messages"], said
+    # 房長 -1 先被房間尺寸 1 到 100 公尺那一關（#1848）攔下；考的是訊息列寫出攔下的原因，不是哪一條原因。
+    assert "房間長、寬、高都必須在 1 到 100 公尺之間" in said["messages"] and "檢查通過" not in said["messages"], said
 
