@@ -895,7 +895,7 @@ def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report:
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.paths import config_path
     from aosr.gradient.endpoint_six import scoring_context
-    from aosr.gradient.holdout_score import holdout_score_records
+    from aosr.gradient.holdout_score import holdout_set_score_records
 
     path = capabilities_path.resolve()
     context = scoring_context(job.scheme, model, job.scheme.purpose, capabilities=load_capabilities(path),
@@ -903,8 +903,8 @@ def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report:
                               capabilities_path=path, engine_commit=None)
     if tuple(float(value) for value in context.constants.category_weights) != weights:
         raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據")
-    designs = [prepared.sets.scoring_designs(item) for item in prepared.holdout_sets]
-    return holdout_score_records(context, model, designs, report.full_pressure, report.reduced_pressure)
+    return holdout_set_score_records(context, model, prepared.sets, prepared.holdout_sets,
+                                     report.full_pressure, report.reduced_pressure)
 
 
 def build(args: argparse.Namespace) -> int:
