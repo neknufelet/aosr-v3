@@ -189,7 +189,7 @@ note = "剛性路這一版只吃六面 gamma=0 的剛性邊界（題目 material
 [[entry]]
 name = "late_energy"
 module = "aosr.physics.late_energy_cli"
-note = "晚期混響能量逐頻核對表；上一代答案是第二類相容紀錄，差距照量、不作通過判決。"
+note = "晚期混響能量逐頻核對表；上一代答案是第二類相容紀錄，差距照量、不作通過判決。這張核對表不含空氣與家具：空氣吸收（ISO 9613-1）與家具整件吸音量只進正式三路報表的晚期一族（見 three_lane_report 那一節），這一節是對上一代的核對表、刻意直呼核心，只比牆面吸收率那一段。"
 
 [[entry.capability]]
 room = "shoebox"
