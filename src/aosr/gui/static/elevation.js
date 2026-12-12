@@ -315,7 +315,8 @@ async function applyCut(wall, boxes, done, mirror, repairing, keepFillIds) {
     if (!response.ok) {
       elevationThin = data.thin || [];
       renderElevation();
-      note(`沒有切：${data.error || problemLines(data.problems)}${elevationThin.length ? "（紅色虛線是太窄的那幾條）" : ""}`, "notice");
+      const reason = data.display_error || `${data.error || problemLines(data.problems)}${elevationThin.length ? "（紅色虛線是太窄的那幾條）" : ""}`;
+      note(`沒有切：${reason}`, "notice");
       if (mirror) banner($("elevation-note").textContent, "notice");
       return;
     }

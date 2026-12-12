@@ -1,19 +1,6 @@
-"""網頁立面圖畫框（#1091，#1082 第 1-2 段）：一面牆上「畫的框」送進來，其餘自動補滿、帶上材料，交回這一面的分區。
-
-只核被切的這一面：別面因為改了房間尺寸而超出牆面時，仍要能一面一面修——整份方案一起核的話，
-兩面以上對不上就哪一面都切不動。這一面的材料原樣搬過來、不在這裡核參數：半填的數字照舊交正式驗證列原因。
-
-邊的浮點誤差在這裡收：網頁上打 0.4 加寬 0.8 得到 1.2000000000000002，跟另一框的 1.2 差一點點就會留一條
-看不見的縫；牆寬 4.41988… 也不在 5 公分格上。所以補滿前，離牆邊或別框的邊不到 ``EDGE_MERGE_TOL`` 的邊
-一律拉到那條邊的原值。補滿本身（``zone_fill``）照舊精確比對、不加容差。
-
-材料怎麼跟：原畫框認代號，新框照中心查點；自動格蓋到舊自動區時接它，完全空出的格接共邊最長的舊自動區，
-並列時取同材料與做法合計面積最大的組，再照由下往上、同排由左往右挑，沒有共邊才照中心查點。一個框都沒有時，舊自動區材料、散射與做法相同就沿用那一份；
-不同時只在舊自動區裡照物理查點取牆中心，沒有舊自動區才查全部舊區；超出舊外框先拉回，空位取最近區。
-每一塊沿用了誰回在 ``inherited``：第 3 段要靠它把每區做法跟過重編的自動代號。
-
-吸附格距、最小邊是工程暫定（太碎的話網格與替身會爆），住進階參數清單 ``advanced_params.toml``（#1343），
-這裡開機讀一次，經 /api/input-defaults 交給網頁。
+"""網頁立面圖畫框（#1091、#1082）：驗這一面的分區，補滿空位並沿用材料與散射。
+邊先用既有容差對齊，補滿與驗分區再精確比對，別面有未修好的尺寸也可以先切這一面。
+回覆中的 inherited 讓每區做法跟著來源分區。網頁所用的吸附格距與最小邊由進階參數提供。
 """
 from __future__ import annotations
 
@@ -94,14 +81,15 @@ class ZoneCut(BaseModel):
 
 
 class ZoneCutError(ValueError):
-    """切不下去：白話原因；``thin`` 是補滿後太窄的那幾條、``outside`` 是框外會被換掉材料或做法的那幾塊（兩種都給畫面用
-    紅虛線標出位置；鏡像那一邊只把 ``thin`` 當成「放不下」，第五步複審 M6）。"""
+    """``thin`` 標補滿窄條，``outside`` 標框外變更；畫面兩者都畫紅線，鏡像只把窄條當成放不下。"""
 
-    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = (), outside: Sequence[Box] = ()) -> None:
+    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = (), outside: Sequence[Box] = (),
+                 *, display_error: str | None = None) -> None:
         super().__init__(message)
         self.problems = tuple(problems) or (message,)
         self.thin = tuple(thin)
         self.outside = tuple(outside)
+        self.display_error = display_error
 
 
 def zone_cut_defaults() -> dict[str, object]:
@@ -137,8 +125,7 @@ type MaterialBox = tuple[Box, dict[str, object]]
 
 
 def _surface(entry: dict[str, object]) -> dict[str, object]:
-    """一區除了位置以外跟著區走的東西：材料，與有寫的話那一區的散射係數（Astra 補審 #1272-3：重切只帶材料，對面沒動的
-    區散射係數就不見了）。"""
+    """切牆要一併保留材料與已設定的散射係數（#1272-3）。"""
     kept = {"material": entry["material"]}
     if entry.get("scattering") is not None:
         kept["scattering"] = entry["scattering"]
@@ -172,10 +159,8 @@ def _distance(box: Box, u: float, v: float) -> float:
 
 def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
                whole: dict[str, object]) -> tuple[str, dict[str, object]]:
-    """蓋住 (u, v) 的那一區，歸屬跟物理查點同一條（``report_surfaces.rectangle_zone_at``：左閉右開、只有牆最外緣收右端點，
-    落在交界上歸右上那一區）；點在舊分區外（房間改大了）先拉回舊分區的外框再認；沒有矩形就是整面那一區。修前照方案順序
-    取第一個碰到的（或最近的），牆中心落在四區交點時只換區的順序就換材料，也跟物理算的那一區不同（Astra 補審第十一批
-    #1104 r1-3）。舊分區蓋不滿（壞的）才照最近的取。"""
+    """同物理查點，左閉右開，牆最外緣收右端點（#1104 r1-3）。
+    超出舊外框先拉回，有空洞取最近區，沒有矩形則取整面區。"""
     if not rectangles:
         return WHOLE_WALL_KEY, whole
     width = max(box.u_m[1] for box, _ in rectangles)
@@ -189,9 +174,7 @@ def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
 
 
 def _split_lines(start: float, end: float, edges: Iterable[float]) -> list[float]:
-    """一塊補滿從 start 到 end，沿舊自動區的邊要切的線（含兩端）。離兩端或已經要切的線不到最小邊的不切：切了就剩一條
-    窄條、整個框切不下去（Fable 審 #1468 包 5–7 第 1 條：舊兩區的界線離新框 10 公分，修前照切、修後被拒）；
-    那一條窄的照中心所在的原區認，跟修前一樣。"""
+    """沿舊補滿區切線，跳過離端點或已選切線太近的邊，避免留下窄條（#1468）。"""
     reach = MIN_SIDE_M - EDGE_MERGE_TOL
     lines = [start]
     for edge in sorted(set(edges)):
@@ -224,8 +207,7 @@ def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, obje
 def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                 settings: Mapping[str, object] | None, *, keep_fill_ids: bool = False) -> FillResult:
     """沿舊補滿區的邊切成格，按材料、散射與做法併格（先沿 u 併最長，再往 v 疊）。搬門窗時只併同一舊區的格。"""
-    # 只看切之前自動補的那幾區：畫的框原樣在的話整塊都在新的框裡；搬走、改小或刪掉的框空出來的地方不另外切成一條
-    # （不然搬 5 公分就剩一條窄條切不下去）；空位切出的格交 _inherited 按共邊找材料，沒共邊才查中心。
+    # 空出的舊畫框不另切出窄條，交由 _inherited 按共邊找材料。
     rectangles = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not rectangles:
         return result
@@ -288,9 +270,8 @@ def _joined_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: st
 def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                             sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
                             settings: Mapping[str, object] | None, *, fill_ids: Mapping[str, str] | None = None) -> None:
-    """新框與舊畫框以外的地方，材料、散射與做法都要跟切之前一樣（逐塊審主線第五步 Astra 高 H1）。補滿時離新框不到最小邊的
-    舊分界不切（不然剩一條窄條），那一條照中心所在的原區認：兩邊不一樣就是默默換掉框外的東西（修前右上 0.2 m² 從 15000 變
-    12000、做法與深度上限也跟著掉）。搬門窗時，同材同做法的舊區也要保留分界；被新框完全蓋住的舊區沒有框外的格可比。"""
+    """新舊框以外維持原材料、散射與做法，避免跳過太近的舊分界時偷偷換料。
+    搬門窗時也盡量保留原本分界。"""
     autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not autos:
         return
@@ -334,7 +315,11 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
     if problems:
-        raise ZoneCutError("；".join(problems), problems, outside=[box for box, _, _ in marks])
+        raise ZoneCutError(
+            "；".join(problems), problems, outside=[box for box, _, _ in marks],
+            display_error=(f"門窗太靠近分區邊界，請貼齊邊界或留出最小邊 {MIN_SIDE_M:g} 公尺。"
+                           if fill_ids is not None else None),
+        )
 
 
 def _shared_edge_length(first: Box, second: Box) -> float:
@@ -355,14 +340,18 @@ def _across_seam(first: tuple[float, float], second: tuple[float, float], seam: 
 def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
                              retained: set[str], moves: Sequence[tuple[Box, Box]],
                              settings: Mapping[str, object] | None) -> bool:
-    """門框的舊延長線貼近新框時，只挪同材同做法且兩邊代號都留得住的分界（含延長線另一側不直接共邊的區）。"""
-    if old not in autos or new not in autos or old not in retained or new not in retained or not too_small(strip):
+    """舊框延長線可以跟著新框走；之前切出的門楣分界若只剩同材固定區的窄條，也可以併回。"""
+    if old not in autos or new not in autos or not too_small(strip):
         return False
     old_fill, old_surface = autos[old]
     new_fill, new_surface = autos[new]
     if _surface_key(old, old_surface, settings) != _surface_key(new, new_surface, settings):
         return False
     for before, after in moves:
+        if _past_door_seam(strip, old_fill, new_fill, before, after, settings):
+            return True
+        if old not in retained or new not in retained:
+            continue
         for span, old_span, new_span, fill_old, fill_new in zip(
                 (strip.u_m, strip.v_m), (before.u_m, before.v_m), (after.u_m, after.v_m),
                 (old_fill.u_m, old_fill.v_m), (new_fill.u_m, new_fill.v_m)):
@@ -374,6 +363,21 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
                         and _across_seam(fill_old, fill_new, start)):
                     return True
     return False
+
+
+def _past_door_seam(strip: Box, old: Box, new: Box, before: Box, after: Box,
+                    settings: Mapping[str, object] | None) -> bool:
+    """同材的固定區可省掉門楣延伸出的窄條；一直切到牆頂的獨立分界仍保留。"""
+    if (before.v_m != after.v_m or before.u_m == after.u_m or before.v_m[0] != 0.0
+            or abs((before.u_m[1] - before.u_m[0]) - (after.u_m[1] - after.u_m[0])) > EDGE_MERGE_TOL):
+        return False
+    setting = settings.get(old.id) if settings else None
+    if setting is not None and (not isinstance(setting, dict) or setting.get("mode") != DEFAULT_MODE):
+        return False
+    head = before.v_m[1]
+    if head not in (*old.v_m, *new.v_m) or max(old.v_m[1], new.v_m[1]) <= head:
+        return False
+    return strip.u_m[1] - strip.u_m[0] < MIN_SIDE_M - EDGE_MERGE_TOL
 
 
 def _freed_source(zone: Box, fills: Sequence[MaterialBox],
@@ -544,13 +548,18 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     # 窄條自己判（最小邊扣掉容差：0.7 − 0.5 在浮點不到 0.2，不能因此說它太窄），補滿只管不重疊、不留空。
     result = fill_wall(wall, width, height, drawn, min_side_m=0.0)
     if result.problems:
-        raise ZoneCutError("；".join(result.problems), result.problems)
+        raise ZoneCutError("；".join(result.problems), result.problems,
+                           display_error="門窗超出牆面或互相重疊，請移開一點。" if keep_fill_ids else None)
     result = _kept_apart(result, previous, whole, settings.get(wall) if settings else None, keep_fill_ids=keep_fill_ids)
     thin = [zone for zone in result.zones if zone.id in result.filled_ids and too_small(zone)]
     if thin:
         problems = [f"牆面 {wall}：補滿後剩一條 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺的窄條，"
                     f"比最小邊 {MIN_SIDE_M:g} 公尺還窄；請把畫的框貼齊牆邊或鄰框，或離開至少 {MIN_SIDE_M:g} 公尺" for box in thin]
-        raise ZoneCutError("；".join(problems), problems, thin)
+        raise ZoneCutError(
+            "；".join(problems), problems, thin,
+            display_error=(f"門窗太靠近牆邊或鄰框，請貼齊或留出最小邊 {MIN_SIDE_M:g} 公尺。"
+                           if keep_fill_ids else None),
+        )
     freed: list[dict[str, object]] = []
     sources = _inherited(result, previous, whole, settings.get(wall) if settings else None, freed_from=freed)
     fill_ids = _fill_ids_after_move(result, previous, sources) if keep_fill_ids else {}
@@ -879,6 +888,7 @@ async def zone_cut(request: Request) -> Response:
         return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings, keep_fill_ids=body.keep_fill_ids))
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
+                             **({"display_error": exc.display_error} if exc.display_error else {}),
                              "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in (*exc.thin, *exc.outside)]},
                             status_code=400)
 
