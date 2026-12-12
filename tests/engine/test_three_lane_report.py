@@ -5,6 +5,7 @@ from tests.engine._material_flow_cases import fixed_materials as _flow_materials
 
 import inspect
 import math
+import sys
 from functools import partial
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -674,35 +675,46 @@ def test_report_marks_only_unreached_decay_windows_unavailable(
     assert (t20_lower is None) is t20_available
     assert t30_lower == "-35 dB"
     unavailable20 = unavailable30 = 0
-    for band in report.bands:
-        axis = tuple(f for f in _report_decay_frequencies()
-                     if band.center_frequency_hz/math.sqrt(2) <= f < band.center_frequency_hz*math.sqrt(2))
+    margins25: list[float] = []
+    margins35: list[float] = []
+    for band_index, band in enumerate(report.bands):
+        axis = tuple(f for f in _report_decay_frequencies() if band.center_frequency_hz / math.sqrt(2) <= f < band.center_frequency_hz * math.sqrt(2))
         alpha = _random_absorption(impedance_multiple*RHO_C_PA_S_PER_M)
         minimums = 10.0*(LATE_DECAY_ORDERS-1)*np.log10((1.0-alpha)*(1.0-_air_epsilon(axis)))
-        t20_available = bool(np.all(minimums <= -25.0))
-        t30_available = bool(np.all(minimums <= -35.0))
-        t20_lower = None if t20_available else "-25 dB"
-        unavailable20 += not t20_available
-        unavailable30 += not t30_available
-        assert math.isfinite(band.total_energy)
-        assert math.isfinite(band.geometric_energy)
-        assert (band.t20_s is not None) is t20_available
-        assert (band.t20_unavailable_reason is None) is t20_available
-        if t20_lower is not None:
-            assert band.t20_unavailable_reason is not None
-            assert t20_lower in band.t20_unavailable_reason
-            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t20_unavailable_reason
-        if t30_available:
-            assert band.t30_s is not None and math.isfinite(band.t30_s)
-            assert band.t30_unavailable_reason is None
+        band_t20_available = bool(np.all(minimums <= -25.0))
+        band_t30_available = bool(np.all(minimums <= -35.0))
+        band_t20_lower = None if band_t20_available else "-25 dB"
+        worst = float(np.max(minimums))
+        margins25.append(worst + 25.0)
+        margins35.append(worst + 35.0)
+        band_margin = f"第 {band_index} 帶 {band.center_frequency_hz:g} Hz：離 -25 dB {margins25[-1]:+.6f} dB、離 -35 dB {margins35[-1]:+.6f} dB"
+        sys.stdout.write(f"衰減邊際（{impedance_multiple:g}×ρc）{band_margin}\n")
+        unavailable20 += not band_t20_available
+        unavailable30 += not band_t30_available
+        assert math.isfinite(band.total_energy), band_margin
+        assert math.isfinite(band.geometric_energy), band_margin
+        assert (band.t20_s is not None) is band_t20_available, band_margin
+        assert (band.t20_unavailable_reason is None) is band_t20_available, band_margin
+        if band_t20_lower is not None:
+            assert band.t20_unavailable_reason is not None, band_margin
+            assert band_t20_lower in band.t20_unavailable_reason, band_margin
+            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t20_unavailable_reason, band_margin
+        if band_t30_available:
+            assert band.t30_s is not None and math.isfinite(band.t30_s), band_margin
+            assert band.t30_unavailable_reason is None, band_margin
         else:
-            assert band.t30_s is None
-            assert band.t30_unavailable_reason is not None
-            assert t30_lower in band.t30_unavailable_reason
-            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t30_unavailable_reason
-    assert unavailable30 > 0
-    if baseline_minimum > -25.0:
-        assert unavailable20 > 0
+            assert band.t30_s is None, band_margin
+            assert band.t30_unavailable_reason is not None, band_margin
+            assert t30_lower in band.t30_unavailable_reason, band_margin
+            assert f"第 {LATE_DECAY_ORDERS} 階最低" in band.t30_unavailable_reason, band_margin
+    c25_i, closest25 = min(enumerate(margins25), key=lambda item: abs(item[1]))
+    c35_i, closest35 = min(enumerate(margins35), key=lambda item: abs(item[1]))
+    label25 = f"第 {c25_i} 帶 {report.bands[c25_i].center_frequency_hz:g} Hz"
+    label35 = f"第 {c35_i} 帶 {report.bands[c35_i].center_frequency_hz:g} Hz"
+    sys.stdout.write(f"衰減最近邊際（{impedance_multiple:g}×ρc）距 -25 dB 最近（{label25}）：{closest25:+.6f} dB\n衰減最近邊際（{impedance_multiple:g}×ρc）距 -35 dB 最近（{label35}）：{closest35:+.6f} dB\n")
+    assert unavailable30 > 0, f"離 -35 dB 最近的邊際（{label35}）{closest35:+.6f} dB；各帶 {margins35}"
+    msg25 = f"離 -25 dB 最近的邊際（{label25}）{closest25:+.6f} dB；各帶 {margins25}"
+    assert (unavailable20 > 0) is (baseline_minimum > -25.0), msg25
 
 
 def test_report_does_not_catch_unrelated_late_decay_value_error(
