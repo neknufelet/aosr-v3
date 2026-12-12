@@ -22,7 +22,7 @@
 - 開票、關票 `docs/decisions/issue-lifecycle-*.md`
 - 合併與雲端 `docs/decisions/main-branch-*.md`、`docs/decisions/cloud-run-*.md`、[工作流程](.github/workflows/)
 - 雲端紅燈、跨機容差 `docs/decisions/verification-split-*.md`
-- 踩坑、長計算、家目錄保護 `docs/cairn/lessons-*.md`
+- 踩坑、長計算（流水帳，查歷史才讀；家目錄保護清單例外，下一行要查）`docs/cairn/lessons-*.md`
 - 使用或重錄舊答案前先查上列家目錄保護，再讀 `docs/decisions/legacy-answers-*.md`
 - 立卡、退卡 `docs/decisions/card-admission-threshold.md`、`docs/decisions/card-admission-criterion-*.md`、`docs/decisions/candidate-cards-*.md`
 - 立卡、退卡來歷 [方向](DIRECTION.md)、`v2-audit/lessons.json`、`blueprint/cards-38.json`
