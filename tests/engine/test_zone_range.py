@@ -36,7 +36,9 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # #1121 r2-N4：起跑設計（SurfaceDesign）多了 scattering 一格（固定材料自己帶的散射），repr 每面多「, scattering=None」；
         # 拿掉這一段重算等於 5e1e5973…，其餘逐位元組不變
         # #1564：再多其他可調參數與不調層深度兩格，repr 每面多「, extras=(), fixed_depth_m=0.0」；拿掉這一段重算等於 9befbeb6…
-        "designs": "848a7e84b2bdd541a0f5b4ea701d1ed5b8e5ff120e0a892a1fda27955e079f75",
+        # #1841：起跑設計多了換材散射旗標一格，repr 每面多「, replaced_scattering=False」；拿掉這一段重算等於 848a7e84…，
+        # 其餘逐位元組不變
+        "designs": "9316a541d6a3f5654b1c5409947a01eec260dc42b9210e29f9ea1fb677e736bc",
         # #1050：搜尋設定多 descent.warm_start（產品檔開著）進設定指紋、帳本標頭跟著變；關著重算等於 baaf346e…，其餘逐位元組不變
         # 第六步 6-24：六類評分常數多了殘響三條排名資格（關鍵帶遮罩、不可估帶上限、可估帶下限），兩份標頭的
         # objective_fingerprint 跟著變；換回舊指紋重算等於 a93f4881…，其餘逐位元組不變
