@@ -14,7 +14,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.furniture import (
     FaceDirection, FurnitureBox, FurnitureFace, contact_margin_m, point_inside_box, segment_blocked_by_box,
-    segment_interval, single_bounce_point,
+    segment_blocked_by_reflection, segment_interval, single_bounce_point,
 )
 from aosr.physics.furniture_paths import Furniture, direct_path_blockers, single_bounce_furniture_paths
 from aosr.reporting.scheme import absolute_furniture
@@ -43,8 +43,12 @@ def test_zero_contact_margin_does_not_swallow_its_own_reflection_point() -> None
     assert hit is not None
     # 修好前這個點在本地高度軸上比底面高 9.7e-17 公尺，嚴格內點判定會說它在盒子裡。
     assert point_inside_box(hit, box, margin_m=0.0) is False
-    assert segment_blocked_by_box(source, hit, box, margin_m=0.0) is False
-    assert segment_blocked_by_box(hit, receiver, box, margin_m=0.0) is False
+    assert segment_blocked_by_reflection(
+        source, hit, box, margin_m=0.0, reflection_point=hit, reflection_face=_bottom_face(box),
+    ) is False
+    assert segment_blocked_by_reflection(
+        hit, receiver, box, margin_m=0.0, reflection_point=hit, reflection_face=_bottom_face(box),
+    ) is False
 
 
 def test_slanted_reflection_point_beyond_two_edges_uses_the_corner_distance() -> None:
