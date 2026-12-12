@@ -439,7 +439,9 @@ def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
     project = read_project(folder)
     if (folder / RESULT_FILE).exists():
         read_result(folder)
-    scheme, model, settings = check_inputs(project, allow_legacy_objective=True)
+    current_objective = search_objective_settings(project.purpose).fingerprint
+    scheme, model, settings = check_inputs(project, allow_legacy_objective=True,
+                                          recheck_coverage=project.objective_settings_fingerprint == current_objective)
     if not (folder / RESULT_FILE).exists():
         raise ValueError(f"資料夾 {folder} 沒有 {RESULT_FILE}：先把搜尋跑完（start 或 resume）再跑 endpoint")
     result_sha256 = file_sha256(folder / RESULT_FILE)

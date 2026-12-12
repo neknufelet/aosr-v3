@@ -589,9 +589,9 @@ def _check_project_coverage(project: GradientProject, scheme: Scheme, surrogate:
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
 
 
-def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
-    """接續前逐格核輸入（父行程起子行程前、子行程重建目標前各核一次）：方案檔雜湊、方案座標跟 ``project.json`` 記的、
-    替身准用閘門、manifest 與收據摘要、設定指紋、方案與替身匹配、計分頻率軸，以及搜尋材料涵蓋與牆面。"""
+def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False,
+                 recheck_coverage: bool | None = None) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
+    """核接續與終點輸入；省略材料涵蓋開關時沿用原先的預設，接續重核、舊目標相容模式略過。"""
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
@@ -627,7 +627,7 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
                          f"{SCORED_RANGE_RERUN_TEXT}，不接續")
     check_surrogate_matches_scheme(model, scheme, points)
     check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
-    if not allow_legacy_objective:
+    if recheck_coverage is True or (recheck_coverage is None and not allow_legacy_objective):
         _check_project_coverage(project, scheme, surrogate)
     return scheme, model, settings
 
