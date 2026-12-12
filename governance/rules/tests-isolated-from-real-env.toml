@@ -45,8 +45,8 @@ committed_paths = ["blueprint/schemas"]
 # 放行只免掉「寫入」那一條（spawn 版控工具永遠免不掉），而且路徑必須被掃描根的 .gitignore 蓋住
 # ——不然這條放行等於「准你在版控樹裡留殘留」。
 #
-# 那一格原本叫 why，改叫 reason：放行條目的形狀只有一份定義（governance/loader.py 的
-# EXEMPTION_KEYS），同一件事不要在不同卡上叫不同名字。由規矩卡 exemptions-need-expiry 統一。
+# 那一格叫 reason：放行條目的形狀只有一份定義（governance/loader.py 的 EXEMPTION_KEYS），
+# 同一件事不要在不同卡上叫不同名字。
 #
 # 本來就該這樣的那一種住在卡頂層的 [[by_design]]（#1014，老闆 2026-11-13 拍 B）：跟放行同一個
 # 形狀，多一格 writes（那個函式裡准幾筆寫入）、沒有到期日。今天一條，實跑量出來的：拿掉它，檢查會咬
@@ -59,7 +59,7 @@ path = "governance/receipts"
 writes = 2
 reason = "green-must-be-real-green 那張卡的 [junit] 宣告收據要落在 governance/receipts/pytest.junit.xml，而收據不進版控（.gitignore 第 5 行 /governance/receipts/）。tests/conftest.py 的主控只在「全套、--junitxml 指到這個正式路徑」的那一跑開跑時建立它的父目錄並 unlink 舊收據，防止沿用上一跑的檔（清點與局部跑不碰；局部跑卻指名這個路徑就拒跑，#520；關掉 conftest 的跑法 --noconftest、--confcutdir 攔不到，靠收集數地板兜底）；它不預跑 pytest，也不自己造收據，真的收據由帶 --junitxml 的 pytest 那一跑產生。這條放行只擋掉 mkdir 與 unlink：寫的東西進不了版控，跑完真 repo 的 git status --porcelain 跟跑前一樣，動態那半量得到。"
 
-# ── 這張卡本次未覆蓋的已知限制（找碴席點過，留在卡面，不要當成已完整處理）──────────
+# ── 這張卡未覆蓋的已知限制（找碴席點過，留在卡面，不要當成已完整處理）──────────
 #
 # 1) 「經過中間函式洗一手」咬不到。靜態那半只認得出「直接 spawn」與「直接寫」；把 git 呼叫
 #    收進 tests/ 外面的一支模組再 import 進來，這一關看不到。**這張卡自己就走這條縫**：
@@ -92,15 +92,15 @@ reason = "green-must-be-real-green 那張卡的 [junit] 宣告收據要落在 go
 #
 # 6) 名字綁到純字串／f-string 不解（外層）。`CMD = "git"` 之後 `subprocess.run(CMD)`、或
 #    `ALIAS_VCS = f"git -c alias.rc='!…' rc"` 這種「整句命令存進名字」的寫法，今天判不
-#    出來——拆開它會連「別名跑任意命令」那類漏網一起放寬，是另一題，不在本票範圍。
+#    出來——拆開它會連「別名跑任意命令」那類漏網一起放寬，是另一題。
 #    判準是「算不算得出 git 字面」，只認 list/tuple 第一格、精確的 `shutil.which`／
 #    `os.environ.get` 呼叫、以及指著這些的名字別名鏈；內層的 which cmd ／ environ.get
 #    default 兩格才允許解到純字串／f-string 的名字（見第 10 項那個方向不一致的缺口）。
 #
 # 7) `shutil.which`／`os.environ.get` 只認精確 dotted 名。自訂的 `.which`／`.get` 不認，
 #    `from shutil import which` 之後的裸 `which(...)`、`import shutil as sh` 之後的
-#    `sh.which(...)`、以及可選的 `os.getenv(...)` 都不認——那是本次未覆蓋的已知的洞，不是
-#    「畫下的界」：這幾種換寫法零成本，本票不收，要寬要另開一題。
+#    `sh.which(...)`、以及可選的 `os.getenv(...)` 都不認——那是未覆蓋的已知的洞，不是
+#    「畫下的界」：這幾種換寫法零成本，要寬要另開一題。
 #
 # 8) 名字綁定只做「同一個作用域裡的普通指派」那一步，不推演整支程式的資料流。方向有兩種，
 #    要分開講清楚：
@@ -111,7 +111,7 @@ reason = "green-must-be-real-green 那張卡的 [junit] 宣告收據要落在 go
 #       tool="git"` 兩邊都算），只要任一綁定解得成 git 就咬——執行期可能根本不是那一支。
 #       class 裡的綁定會一併被餵進它底下方法的掃描，而真實 Python 的方法看不到 class 本體
 #       的名字，所以「class 綁定不往外漏」不等於準確的 class 作用域推論，這裡同樣可能多咬。
-#       class／method 作用域的過度近似本次未修正，全靠 PR 審兜。
+#       class／method 作用域的過度近似未處理，全靠 PR 審兜。
 #
 # 9) 現行判準對「呼叫的第一格」一律看（不是只認 spawn 的那幾支），所以只要任何呼叫的第一格
 #    是 `shutil.which(...)`／`os.environ.get(..., "git")` 這種算得出 git 的定位表達式，就會
@@ -123,7 +123,7 @@ reason = "green-must-be-real-green 那張卡的 [junit] 宣告收據要落在 go
 # 10) 參數陣列第一格直接綁到純字串名字（`GIT = "git"` 之後 `subprocess.run([GIT, "status"])`）
 #     今天不報——外層只追 list/tuple、定位呼叫與名字別名鏈，不追純字串。但同一支純字串名字
 #     進得了內層（`subprocess.run([shutil.which(GIT), "status"])` 會報），兩個方向不一致。
-#     這是既有缺口、不是本次造成的，卡面點名但不在本票範圍；要拆它會碰到「整個命令字串存
+#     這是已知缺口，卡面點名；要拆它會碰到「整個命令字串存
 #     進名字」那類寫法（見第 6 項），得另開一題。純字串名字綁定一律不保證乾淨。
 
 # 11) 登記的產品代寫函式只咬 tests/ 裡寫出原名的直接呼叫（`regenerate_schema_files(...)`、
@@ -136,8 +136,8 @@ reason = "green-must-be-real-green 那張卡的 [junit] 宣告收據要落在 go
 #     `Path("blueprint", "schemas")`、`Path("blueprint") / "schemas"`（只認一整串登記路徑字串）；
 #     寫在函式參數預設值、裝飾器裡、或 `match` 的 case 本文裡的呼叫（遍歷遇到函式定義只走本文，
 #     也不進 case 本文）。後面這三處遍歷的洞，第①段的 spawn 判準同樣有（同日實跑：預設值、
-#     裝飾器、case 本文裡的 `subprocess.run(["git", "status"])` 都不咬），是早就在的，記在候選票 #816。
-#     靜態追別名與名字綁定試過一版，獨立審查實跑出跨作用域的誤咬（別支函式的別名、內層同名變數、字串剛好等於常數名），已收回。
+#     裝飾器、case 本文裡的 `subprocess.run(["git", "status"])` 都不咬），記在候選票 #816。
+#     靜態不追別名與名字綁定：獨立審查實跑出那種追法會跨作用域誤咬（別支函式的別名、內層同名變數、字串剛好等於常數名）。
 #     這些寫法真的改到版控檔時由動態那半接（它比跑前跑後的 git status、跟怎麼呼叫無關；
 #     直接呼叫的探針已實跑接住，經 CLI 那條沒實跑）。
 #     src/ 底下的呼叫端不在掃描面內；新種類不吃 fixture，因沙盒改不了產品路徑常數，
