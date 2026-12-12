@@ -20,7 +20,9 @@ from starlette.routing import Route
 from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
-from aosr.gui.zone_cut_seams import across_seam, door_head_strip, head_seam_meets_frame, join_marks
+from aosr.gui.zone_cut_seams import (
+    across_seam, door_head_strip, head_seam_meets_frame, join_marks, side_seam_meets_frame, sliding_floor_door,
+)
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
@@ -291,19 +293,21 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 if key(old_source, old_surface) == key(new_source, new_surface):
                     continue
                 join_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
-    if marks and fill_ids is not None:
+    if not marks:
+        return
+    height = max(box.v_m[1] for box in result.zones)
+    if fill_ids is not None:
         autos_by_id = {box.id: (box, surface) for box, surface in autos}
         moves = [(old_drawn[box.id], box) for box in drawn if box.id in old_drawn and old_drawn[box.id] != box]
         retained = set(fill_ids.values())
         marks = [(box, old, new) for box, old, new in marks
-                 if not _opening_seam_can_follow(box, old, new, autos_by_id, retained, moves, settings)]
+                 if not _opening_seam_can_follow(box, old, new, autos_by_id, retained, moves, settings, height)]
     change = "併入「{new}」" if fill_ids is not None else "換成「{new}」的材料或做法"
     problems = [f"牆面 {wall}：這一刀會把框外 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺那一塊從「{old}」"
                 f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
     if problems:
         outside = [box for box, _, _ in marks]
-        height = max(box.v_m[1] for box in result.zones)
         # 全高窄條沿用原提示，門窗局部碰到分界時由畫面顯示短句。
         raise ZoneCutError(
             "；".join(problems), problems, outside=outside,
@@ -324,7 +328,7 @@ def _shared_edge_length(first: Box, second: Box) -> float:
 
 def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
                              retained: set[str], moves: Sequence[tuple[Box, Box]],
-                             settings: Mapping[str, object] | None) -> bool:
+                             settings: Mapping[str, object] | None, height: float) -> bool:
     """舊框延長線兩側都須保住代號，包含沿延長線分居兩側、沒有直接共邊的區。
     舊門楣窄條另有兩種處理：固定區可以併回；搜尋區只能把分界移到新框邊，兩區仍各自搜尋。"""
     if old not in autos or new not in autos or not too_small(strip):
@@ -343,6 +347,11 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
                 strip, old_fill, new_fill, before, after, EDGE_MERGE_TOL,
             )
             if fixed or follows:
+                return True
+        # 畫到牆頂的框沿用既有窄條判斷；有門楣的框才會留下分段的門側延長線。
+        if (fixed or (mode == "search" and both_retained)) and after.v_m[1] < height - EDGE_MERGE_TOL:
+            if sliding_floor_door(before, after, EDGE_MERGE_TOL) and side_seam_meets_frame(
+                    strip, old_fill, new_fill, after, MIN_SIDE_M, EDGE_MERGE_TOL):
                 return True
         if not both_retained:
             continue

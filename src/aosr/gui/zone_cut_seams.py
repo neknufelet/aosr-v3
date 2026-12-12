@@ -28,13 +28,18 @@ def across_seam(first: tuple[float, float], second: tuple[float, float], seam: f
 def door_head_strip(strip: Box, old: Box, new: Box, before: Box, after: Box,
                     min_side: float, tol: float) -> bool:
     """水平平移落地門時，辨認門楣高度接出的窄條。"""
-    if (before.v_m != after.v_m or before.u_m == after.u_m or before.v_m[0] != 0.0
-            or abs((before.u_m[1] - before.u_m[0]) - (after.u_m[1] - after.u_m[0])) > tol):
+    if not sliding_floor_door(before, after, tol):
         return False
     head = before.v_m[1]
     if head not in (*old.v_m, *new.v_m) or max(old.v_m[1], new.v_m[1]) <= head:
         return False
     return strip.u_m[1] - strip.u_m[0] < min_side - tol
+
+
+def sliding_floor_door(before: Box, after: Box, tol: float) -> bool:
+    """落地框只沿水平方向平移，框的寬高維持原值。"""
+    return not (before.v_m != after.v_m or before.u_m == after.u_m or before.v_m[0] != 0.0
+            or abs((before.u_m[1] - before.u_m[0]) - (after.u_m[1] - after.u_m[0])) > tol)
 
 
 def head_seam_meets_frame(strip: Box, old: Box, new: Box, before: Box, after: Box, tol: float) -> bool:
@@ -48,3 +53,11 @@ def head_seam_meets_frame(strip: Box, old: Box, new: Box, before: Box, after: Bo
                     and across_seam(old.u_m, new.u_m, seam, tol)):
                 return True
     return False
+
+
+def side_seam_meets_frame(strip: Box, old: Box, new: Box, after: Box, min_side: float, tol: float) -> bool:
+    """窗的延長線可把門側窄條切成幾段，各段仍以同一側框邊判定。"""
+    if strip.u_m[1] - strip.u_m[0] >= min_side - tol:
+        return False
+    return any(abs(end - edge) <= tol and across_seam(old.u_m, new.u_m, seam, tol)
+               for seam, end in (strip.u_m, strip.u_m[::-1]) for edge in after.u_m)
