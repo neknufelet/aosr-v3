@@ -30,6 +30,7 @@ from aosr.config.room_shell_import import RoomShellImportSettings, load_room_she
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.dae_room import DaeRoomError
 from aosr.geometry.rhino_room import RhinoRoomError
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, Vec3, check_room_shell
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
@@ -126,9 +127,10 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
         if float(np.linalg.norm(np.subtract(speaker.position, main_seat))) < MIN_SPEAKER_SEAT_M:
             raise RoomShellRefused(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
     try:
-        mesh = generate_room_shell_mesh(room, weld_m=settings.weld_m, max_frequency_hz=max_frequency_hz,
-                                        elements_per_wavelength=ELEMENTS_PER_WAVELENGTH,
-                                        sound_speed_m_s=air.sound_speed_m_s, random_seed=MESH_RANDOM_SEED)
+        with keep_signal_handlers():
+            mesh = generate_room_shell_mesh(room, weld_m=settings.weld_m, max_frequency_hz=max_frequency_hz,
+                                            elements_per_wavelength=ELEMENTS_PER_WAVELENGTH,
+                                            sound_speed_m_s=air.sound_speed_m_s, random_seed=MESH_RANDOM_SEED)
     except ValueError as exc:
         # 切網格那一支自己只丟一種 ValueError（空氣體積對不上：造型重疊、套在一起或貼著外殼），是白話、講得出怎麼改。
         # 那一支在物理身分閉包裡，不在那裡加專用類別，在這裡照呼叫的地方轉。

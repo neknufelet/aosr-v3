@@ -32,6 +32,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.geometry.room_shell import LayerTriangle, RoomShell, welded_vertex_ids
+from aosr.geometry.shoebox_mesh import gmsh_mesh_session
 
 
 _GMSH_TRIANGLE_3_TYPE = 2
@@ -141,8 +142,7 @@ def generate_room_shell_mesh(
     # gmsh 與體積核對吃掉有效位數。同號、相差不到兩倍的浮點數相減是精確的，所以搬過去不失真。
     shell_points = _local_points(room.shell, np.zeros(3))
     origin = (shell_points.min(axis=0) + shell_points.max(axis=0)) / 2.0 if len(shell_points) else np.zeros(3)
-    gmsh.initialize(readConfigFiles=False)
-    try:
+    with gmsh_mesh_session():
         for name, value in (("General.Terminal", 0.0), ("General.NumThreads", 1.0),
                             ("Mesh.MaxNumThreads3D", 1.0), ("Mesh.RandomSeed", float(random_seed)),
                             ("Mesh.MeshSizeMin", size), ("Mesh.MeshSizeMax", size),
@@ -169,8 +169,6 @@ def generate_room_shell_mesh(
         tetrahedra = _elements(3, -1, _GMSH_TETRAHEDRON_4_TYPE, 4, sorted_tags)
         blocks = [(_elements(2, surface, _GMSH_TRIANGLE_3_TYPE, 3, sorted_tags), layer)
                   for surface, layer in sorted(surface_layer.items())]
-    finally:
-        gmsh.finalize()
     measured = [_welded_volume(piece, weld_m, origin) for piece in pieces]
     expected = -measured[0][0] - sum(volume for volume, _ in measured[1:])
     actual = float(np.abs(np.linalg.det(nodes[tetrahedra][:, 1:] - nodes[tetrahedra][:, :1])).sum() / 6.0)
