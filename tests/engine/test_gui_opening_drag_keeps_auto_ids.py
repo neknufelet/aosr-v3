@@ -1,6 +1,7 @@
 """01 搬門時，原牆面補滿區的代號、共邊和設計設定由伺服器回覆延續到存檔。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
@@ -37,13 +38,13 @@ def _partitioned_wall(seam: float = 2.0) -> Doc:
     return document
 
 
-def _moved(document: Doc, left: float, settings: Doc) -> Doc:
+def _moved(document: Doc, left: float, settings: Doc) -> tuple[Doc, Doc]:
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         response = client.post("/api/zone-cut", json={"scheme": document, "wall": "x0", "keep_fill_ids": True,
                                "boxes": [{"id": "z1", "u_m": [left, left + 1.0], "v_m": [0.0, 3.2]}],
                                "zone_settings": settings})
     assert response.status_code == 200, response.text
-    return cast(Doc, response.json())
+    return cast(Doc, response.json()), cast(Doc, json.loads(response.request.content))
 
 
 def _spans(zones: list[Doc]) -> dict[str, object]:
@@ -51,11 +52,14 @@ def _spans(zones: list[Doc]) -> dict[str, object]:
     return {str(zone["id"]): zone["u_m"] for zone in zones}
 
 
-@pytest.mark.parametrize("settings", [{}, {"x0": SETTINGS}], ids=["no-design", "different-designs"])
+@pytest.mark.parametrize("settings", [
+    {}, {"x0": dict.fromkeys(("auto7", "auto2", "auto13"), {"mode": "fixed"})}, {"x0": SETTINGS},
+], ids=["no-design", "same-fixed-design", "different-designs"])
 def test_opening_move_rebuilds_uniform_fill_and_keeps_mixed_seam_ids(settings: Doc) -> None:
-    cut = _moved(_partitioned_wall(), 3.5, settings)
-    if not settings:
-        assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+    cut, request = _moved(_partitioned_wall(), 3.5, settings)
+    if settings != {"x0": SETTINGS}:
+        assert_fresh_partition(cut, request, width=6.0, height=3.2)
+        assert cast(dict[str, str], cut["inherited"])["z1"] == "z1"
         assert _spans(cast(list[Doc], cut["zones"]))["z1"] == [3.5, 4.5]
         return
     assert _spans(cast(list[Doc], cut["zones"])) == {"auto7": [0.0, 2.0], "auto2": [2.0, 3.5], "z1": [3.5, 4.5], "auto13": [4.5, 6.0]}
@@ -64,7 +68,7 @@ def test_opening_move_rebuilds_uniform_fill_and_keeps_mixed_seam_ids(settings: D
 
 
 def test_opening_move_gives_only_the_extra_fragment_a_new_id() -> None:
-    cut = _moved(_partitioned_wall(seam=3.0), 0.5, {"x0": SETTINGS})
+    cut, _ = _moved(_partitioned_wall(seam=3.0), 0.5, {"x0": SETTINGS})
     spans = _spans(cast(list[Doc], cut["zones"]))
     assert spans["z1"] == [0.5, 1.5]
     assert spans["auto7"] == [1.5, 3.0]
@@ -73,6 +77,18 @@ def test_opening_move_gives_only_the_extra_fragment_a_new_id() -> None:
     extra, = set(cast(list[str], cut["filled_ids"])) - {"auto7", "auto2", "auto13"}
     assert spans[extra] == [0.0, 0.5]
     assert cut["inherited"] == {"auto7": "auto7", "auto2": "auto2", "z1": "z1", "auto13": "auto13", extra: "auto7"}
+
+
+@pytest.mark.parametrize("first", ["auto7", "auto2"])
+def test_opening_move_preserves_the_only_explicitly_fixed_zone(first: str) -> None:
+    document = _partitioned_wall()
+    walls = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    walls["x0"].sort(key=lambda zone: zone["id"] != first)
+    cut, _ = _moved(document, 3.5, {"x0": {"auto7": {"mode": "fixed"}}})
+    assert cut["inherited"] == {"auto7": "auto7", "auto2": "auto2", "z1": "z1", "auto13": "auto13"}
+    assert _spans(cast(list[Doc], cut["zones"])) == {
+        "auto7": [0.0, 2.0], "auto2": [2.0, 3.5], "z1": [3.5, 4.5], "auto13": [4.5, 6.0],
+    }
 
 
 @pytest.mark.parametrize("settings", [{}, SETTINGS], ids=["no-design", "different-designs"])
@@ -96,6 +112,6 @@ def test_dragging_a_door_saves_the_partition_and_mixed_design_settings(tmp_path:
             assert _stored(tmp_path, "designs")["zones"] == {"x0": settings}
         else:
             cut = cast(Doc, response.value.json())
-            assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+            assert_fresh_partition(cut, cast(Doc, response.value.request.post_data_json), width=6.0, height=3.2)
             assert stored == _spans(cast(list[Doc], cut["zones"]))
         _assert_quiet(watched)

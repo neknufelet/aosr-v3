@@ -72,8 +72,7 @@ def test_search_window_move_absorbs_narrow_strips(delta: float) -> None:
     assert reply.status_code == 200, reply.text
     cut = cast(Doc, reply.json())
     _assert_partition(cut, 0.4 + delta)
-    settings = cast(dict[str, dict[str, Doc]], payload["zone_settings"])
-    assert_fresh_partition(cut, settings["xL"], width=WIDTH, height=HEIGHT)
+    assert_fresh_partition(cut, payload, width=WIDTH, height=HEIGHT)
 
 
 @pytest.mark.parametrize("difference", ["material", "scattering", "design"])

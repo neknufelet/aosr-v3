@@ -1,6 +1,7 @@
 """#1836：搬門窗經過先前的分界時，全同做法重切。異做法分界與最小邊仍把關。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
@@ -69,7 +70,7 @@ def test_moving_a_door_past_its_old_frame_rebuilds_the_uniform_fill(left: float,
     cut = cast(Doc, response.json())
     inherited = cast(dict[str, str], cut["inherited"])
     assert inherited["z1"] == "z1"
-    assert_fresh_partition(cut, WALL_SETTINGS if with_settings else {}, width=6.0, height=3.2)
+    assert_fresh_partition(cut, payload, width=6.0, height=3.2)
     opening, = [zone for zone in cast(list[Doc], cut["zones"]) if zone["id"] == "z1"]
     assert opening["u_m"] == [left, left + 0.9]
 
@@ -91,7 +92,7 @@ def test_moving_a_window_vertically_past_its_old_frame_rebuilds_the_uniform_fill
     cut = cast(Doc, response.json())
     inherited = cast(dict[str, str], cut["inherited"])
     assert inherited["z1"] == "z1"
-    assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+    assert_fresh_partition(cut, cast(Doc, json.loads(response.request.content)), width=6.0, height=3.2)
     opening, = [zone for zone in cast(list[Doc], cut["zones"]) if zone["id"] == "z1"]
     assert opening["v_m"] == [1.1, 2.1]
 
@@ -112,7 +113,7 @@ def test_arrow_keys_move_the_door_left_and_right_keeping_design(tmp_path: Path, 
                 wall.press(key)
             assert response.value.ok, response.value.text()
             cut = cast(Doc, response.value.json())
-            assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+            assert_fresh_partition(cut, cast(Doc, response.value.request.post_data_json), width=6.0, height=3.2)
             settings = dict.fromkeys(cast(list[str], cut["filled_ids"]), SAME_DESIGN)
             page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
             wait_settled(page)
@@ -155,7 +156,7 @@ def test_moving_a_window_vertically_rebuilds_fill_below_it(
     assert response.status_code == 200, response.text
     cut = cast(Doc, response.json())
     assert cast(dict[str, str], cut["inherited"])["z1"] == "z1"
-    assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+    assert_fresh_partition(cut, payload, width=6.0, height=3.2)
     zones = cast(list[Doc], cut["zones"])
     window, = [zone for zone in zones if zone["id"] == "z1"]
     assert (window["u_m"], window["v_m"]) == ([1.0, 2.0], [bottom, top])
@@ -190,7 +191,7 @@ def test_moving_a_door_near_wall_end_still_refuses_below_min_side(left: float, e
         assert cut["thin"] == [{"u_m": [0.0, left], "v_m": [0.0, 3.2]}]
         return
     assert cast(dict[str, str], cut["inherited"])["z1"] == "z1"
-    assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+    assert_fresh_partition(cut, cast(Doc, json.loads(response.request.content)), width=6.0, height=3.2)
     for zone in cast(list[Doc], cut["zones"]):
         for axis in ("u_m", "v_m"):
             start, end = cast(list[float], zone[axis])

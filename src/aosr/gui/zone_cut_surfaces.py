@@ -19,10 +19,11 @@ def surface_key(source: str, surface: dict[str, object], settings: Mapping[str, 
 def uniform_fill_source(rectangles: Sequence[MaterialBox], settings: Mapping[str, object] | None) -> MaterialBox | None:
     """舊補滿區全同做法時，任一區都能把設定交給從頭補滿的新區。"""
     fills = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
-    if not fills:
-        return None
-    first, surface = fills[0]
-    key = surface_key(first.id, surface, settings)
-    if any(surface_key(box.id, other, settings) != key for box, other in fills[1:]):
-        return None
-    return first, surface
+    wall_settings = settings or {}
+    # 換初始牆材時，前端只保留明寫 fixed 的區，連設定有沒有寫都得相同。
+    keys = {
+        json.dumps([surface, box.id in wall_settings, wall_settings.get(box.id)],
+                   sort_keys=True, ensure_ascii=False, default=str)
+        for box, surface in fills
+    }
+    return fills[0] if len(keys) == 1 else None

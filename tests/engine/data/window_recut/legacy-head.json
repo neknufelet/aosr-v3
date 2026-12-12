@@ -57,15 +57,8 @@
       1.12
     ],
     "material": {
-      "kind": "assembly",
-      "layers": [
-        {
-          "kind": "board",
-          "surface_mass_kg_m2": 26.0,
-          "resistance_pa_s_m": 0.0
-        }
-      ],
-      "backing": "air"
+      "kind": "constant_impedance",
+      "impedance_pa_s_m": 71500.0
     }
   },
   {
@@ -128,15 +121,8 @@
       1.12
     ],
     "material": {
-      "kind": "assembly",
-      "layers": [
-        {
-          "kind": "board",
-          "surface_mass_kg_m2": 26.0,
-          "resistance_pa_s_m": 0.0
-        }
-      ],
-      "backing": "air"
+      "kind": "constant_impedance",
+      "impedance_pa_s_m": 71500.0
     }
   },
   {

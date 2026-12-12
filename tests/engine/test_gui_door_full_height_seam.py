@@ -1,4 +1,5 @@
 """#1867：右牆窗線切過舊門側線後，同一扇門仍可繼續搬。"""
+import json
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
@@ -51,15 +52,13 @@ def test_door_moves_repeatedly_on_the_right_wall(targets: tuple[float, ...], sea
     walls = cast(dict[str, list[Doc]], cast(Doc, scheme["scene"])["surface_zones_by_wall"])
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         for u in targets:
-            settings = {str(zone["id"]): SAME_DESIGN for zone in walls["xL"]
-                        if search and str(zone["id"]).startswith("auto")}
             response = _move(client, scheme, walls["xL"], u, search)
             assert response.status_code == 200, (u, response.json())
             cut = cast(Doc, response.json())
             walls["xL"] = cast(list[Doc], cut["zones"])
             door, = [zone for zone in walls["xL"] if zone["id"] == "door"]
             assert door["u_m"] == [u, round(u + 0.95, 2)]
-            assert_fresh_partition(cut, settings, width=5.5, height=3.15)
+            assert_fresh_partition(cut, cast(Doc, json.loads(response.request.content)), width=5.5, height=3.15)
 
 
 @pytest.mark.parametrize("difference", ["material", "design"])

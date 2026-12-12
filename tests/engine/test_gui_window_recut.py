@@ -15,7 +15,7 @@ from tests.engine._zone_naming_room import write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import _open_openings
 from tests.engine.test_gui_input_room_section_browser import _opened, _write
-from tests.engine.test_gui_opening_drag_keeps_auto_ids import Doc
+from tests.engine.test_gui_opening_drag_keeps_auto_ids import Doc, _moved, _partitioned_wall
 from tests.engine.test_gui_opening_drag_thin_zone import _room_with_old_seams
 from tests.engine.test_gui_opening_wall_browser import PLACE, _drag
 from tests.engine.test_gui_search_door_narrow_merge import _right_wall
@@ -43,7 +43,7 @@ def _inputs(*, original_positions: bool = True) -> tuple[Doc, dict[str, Doc]]:
     return scheme, settings
 
 
-def _move(client: TestClient, scheme: Doc, settings: dict[str, Doc], identifier: str, left: float) -> Doc:
+def _move(client: TestClient, scheme: Doc, settings: dict[str, Doc], identifier: str, left: float) -> tuple[Doc, Doc]:
     boxes = [{key: zone[key] for key in ("id", "u_m", "v_m")} for zone in _right_wall(scheme)[WALL]
              if zone["id"] in ("door", "window")]
     target, = [box for box in boxes if box["id"] == identifier]
@@ -56,7 +56,7 @@ def _move(client: TestClient, scheme: Doc, settings: dict[str, Doc], identifier:
     _right_wall(scheme)[WALL] = cast(list[Doc], cut["zones"])
     moved, = [zone for zone in _right_wall(scheme)[WALL] if zone["id"] == identifier]
     assert moved["u_m"] == pytest.approx(target["u_m"])
-    return cut
+    return cut, cast(Doc, json.loads(reply.request.content))
 
 
 @pytest.mark.parametrize("moves", [[DOOR_OPEN, *RIGHT_STEPS, *LEFT_STEPS], [DOOR_OPEN, *TYPED], INTERLEAVED],
@@ -68,12 +68,12 @@ def test_repeated_opening_moves_rebuild_the_right_wall(moves: list[tuple[str, fl
     steps = []
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         for identifier, left in moves:
-            cut = _move(client, scheme, settings, identifier, left)
-            steps.append((cut, settings))
+            cut, request = _move(client, scheme, settings, identifier, left)
+            steps.append((cut, request))
             settings = {key: settings[source] for key, source in cast(dict[str, str], cut["inherited"]).items()
                         if source in settings}
-    for cut, previous in steps:
-        assert_fresh_partition(cut, previous, width=WIDTH, height=HEIGHT)
+    for cut, request in steps:
+        assert_fresh_partition(cut, request, width=WIDTH, height=HEIGHT)
         ids = cast(list[str], cut["filled_ids"])
         assert all(zone["material"] == wall_material for zone in cast(list[Doc], cut["zones"]) if zone["id"] in ids)
 
@@ -81,13 +81,13 @@ def test_repeated_opening_moves_rebuild_the_right_wall(moves: list[tuple[str, fl
 def test_recut_saved_repro2_matches_fresh_placement() -> None:
     scheme, settings = _inputs(original_positions=False)
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
-        cut = _move(client, scheme, settings, "window", 1.8)
+        cut, request = _move(client, scheme, settings, "window", 1.8)
         zones = _right_wall(scheme)[WALL]
         boxes = [{key: zone[key] for key in ("id", "u_m", "v_m")} for zone in zones if zone["id"] in ("door", "window")]
         _right_wall(scheme)[WALL] = [{"area": "whole_wall", "material": zones[-1]["material"]}]
         fresh = client.post("/api/zone-cut", json={"scheme": scheme, "wall": WALL, "boxes": boxes})
     assert fresh.status_code == 200, fresh.text
-    assert_fresh_partition(cut, settings, width=WIDTH, height=HEIGHT)
+    assert_fresh_partition(cut, request, width=WIDTH, height=HEIGHT)
     # 同一組門窗座標送進產品的全新放置入口，逐一比對補滿區的材料與幾何。
     fresh_zones = [zone for zone in fresh.json()["zones"] if zone["id"] in fresh.json()["filled_ids"]]
     rebuilt = [zone for zone in zones if zone["id"] in cast(list[str], cut["filled_ids"])]
@@ -96,6 +96,21 @@ def test_recut_saved_repro2_matches_fresh_placement() -> None:
         assert {key: after[key] for key in ("u_m", "v_m", "material")} == {
             key: initial[key] for key in ("u_m", "v_m", "material")
         }
+
+
+@pytest.mark.parametrize("corruption", ["missing-opening-source", "unknown-fill-source", "empty-fill-ids"])
+def test_fresh_partition_rejects_an_invalid_reply(corruption: str) -> None:
+    cut, request = _moved(_partitioned_wall(), 3.5, {})
+    assert_fresh_partition(cut, request, width=6.0, height=3.2)
+    inherited = cast(dict[str, str], cut["inherited"])
+    if corruption == "missing-opening-source":
+        del inherited["z1"]
+    elif corruption == "unknown-fill-source":
+        inherited[cast(list[str], cut["filled_ids"])[0]] = "auto999"
+    else:
+        cut["filled_ids"] = []
+    with pytest.raises(AssertionError):
+        assert_fresh_partition(cut, request, width=6.0, height=3.2)
 
 
 def _check_browser_move(page: Page, response: Response, left: float, search: Doc) -> None:

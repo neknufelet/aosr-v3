@@ -1,6 +1,7 @@
 """全同做法牆搬門時重切，舊分界旁的窄條與被蓋住的舊區都接回同一份牆面。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
@@ -49,8 +50,21 @@ def test_cutting_a_door_next_to_an_old_auto_seam(settings: Doc, left: float) -> 
                                "zone_settings": {"x0": settings}})
     cut = cast(Doc, response.json())
     assert response.status_code == 200, cut
-    assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+    assert_fresh_partition(cut, cast(Doc, json.loads(response.request.content)), width=6.0, height=3.2)
+    assert cast(dict[str, str], cut["inherited"])["z1"] == "z1"
     assert _spans(cast(list[Doc], cut["zones"]))["z1"] == [left, left + 1.0]
+
+
+def test_cutting_a_door_next_to_an_explicitly_fixed_strip_is_blocked() -> None:
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = client.post("/api/zone-cut", json={
+            "scheme": _room_with_old_seams(), "wall": "x0", "keep_fill_ids": True,
+            "boxes": [{"id": "z1", "u_m": [2.1, 3.1], "v_m": [0.0, 3.2]}],
+            "zone_settings": {"x0": {"auto2": {"mode": "fixed"}}},
+        })
+    assert response.status_code == 400, response.text
+    assert "auto2" in response.json()["error"]
+    assert response.json()["thin"] == [{"u_m": [2.0, 2.1], "v_m": [0.0, 3.2]}]
 
 
 def test_drag_past_an_old_auto_seam_saves_the_rebuilt_wall(tmp_path: Path, browser: Browser, settings: Doc) -> None:
@@ -66,7 +80,7 @@ def test_drag_past_an_old_auto_seam_saves_the_rebuilt_wall(tmp_path: Path, brows
             _drag(page, (4.5, 1.6), (2.6, 1.6))
         assert response.value.status == 200, response.value.text()
         cut = cast(Doc, response.value.json())
-        assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+        assert_fresh_partition(cut, cast(Doc, response.value.request.post_data_json), width=6.0, height=3.2)
         expect(page.locator("#initial-openings-note")).to_be_empty()
         expect(page.locator(".initial-opening").get_by_label("離左")).to_have_value("2.1")
         _save(page, design=bool(settings))

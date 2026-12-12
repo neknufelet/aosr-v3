@@ -56,13 +56,12 @@ def test_search_door_drag_absorbs_the_narrow_strip() -> None:
     walls = _right_wall(scheme)
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         for u in DRAG_TARGETS:
-            settings = {str(zone["id"]): SAME_DESIGN for zone in walls["xL"] if str(zone["id"]).startswith("auto")}
             response = _move(client, scheme, walls["xL"], u, True)
             assert response.status_code == 200, (u, response.json())
             cut = cast(Doc, response.json())
             walls["xL"] = cast(list[Doc], cut["zones"])
             _assert_partition(cut, u)
-            assert_fresh_partition(cut, settings, width=5.5, height=3.15)
+            assert_fresh_partition(cut, cast(Doc, json.loads(response.request.content)), width=5.5, height=3.15)
 
 
 def test_search_door_arrow_keys_absorb_the_narrow_strip(tmp_path: Path, browser: Browser) -> None:
@@ -104,7 +103,7 @@ def test_search_door_arrow_keys_absorb_the_narrow_strip(tmp_path: Path, browser:
             assert page.evaluate(PLACE)["left"] == pytest.approx(5.5 - u - 0.95)
             cut = cast(Doc, response.json())
             _assert_partition(cut, u)
-            assert_fresh_partition(cut, sent, width=5.5, height=3.15)
+            assert_fresh_partition(cut, payload, width=5.5, height=3.15)
 
 
 LEFT_KEY_TARGETS = (0.7, 0.8, 0.9, 1.0, 1.1)
@@ -131,13 +130,22 @@ def _assert_different_head_surfaces_block(client: TestClient, scheme: Doc, u: fl
         assert "auto21" in blocked.json()["error"]
 
 
+def test_search_door_rebuilds_the_uniform_legacy_head_wall() -> None:
+    scheme = deepcopy(ZONE_NAMING_SCHEME)
+    zones = legacy_right_wall("head")
+    _right_wall(scheme)["xL"] = zones
+    with TestClient(Starlette(routes=zone_edit_routes())) as client:
+        response = _move(client, scheme, zones, 0.8, True)
+    assert response.status_code == 200, response.text
+    _assert_partition(cast(Doc, response.json()), 0.8)
+
+
 def test_search_door_takes_left_steps_after_dragging() -> None:
     scheme = deepcopy(ZONE_NAMING_SCHEME)
     walls = _right_wall(scheme)
     wall_material = deepcopy(walls["xL"][2]["material"])
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         for u in (*DRAG_TARGETS, *LEFT_KEY_TARGETS):
-            settings = {str(zone["id"]): SAME_DESIGN for zone in walls["xL"] if str(zone["id"]).startswith("auto")}
             cut_reply = _move(client, scheme, walls["xL"], u, True)
             assert cut_reply.status_code == 200, (u, cut_reply.json())
             cut = cast(Doc, cut_reply.json())
@@ -154,7 +162,7 @@ def test_search_door_takes_left_steps_after_dragging() -> None:
                 if inherited[identifier] in {"door", "window"}:
                     by_id[identifier]["material"] = deepcopy(wall_material)
                 assert by_id[identifier]["material"] == wall_material
-            assert_fresh_partition(cut, settings, width=5.5, height=3.15)
+            assert_fresh_partition(cut, cast(Doc, json.loads(cut_reply.request.content)), width=5.5, height=3.15)
 
 
 def test_search_door_drags_then_takes_left_keys_in_browser(tmp_path: Path, browser: Browser) -> None:

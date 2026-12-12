@@ -34,17 +34,18 @@ def test_repeated_moves_rebuild_search_zones_with_the_same_design(targets: tuple
         for index, left in enumerate(targets):
             target = [left, round(left + 0.9, 2)]
             fills = {str(zone["id"]): zone for zone in walls[WALL_NAME] if str(zone.get("id", "")).startswith("auto")}
-            response = client.post("/api/zone-cut", json={
+            payload: Doc = {
                 "scheme": document, "wall": WALL_NAME, "keep_fill_ids": index > 0,
                 "zone_settings": {WALL_NAME: dict.fromkeys(fills, SAME_DESIGN)},
                 "boxes": [{"id": "z1", "u_m": target, "v_m": [0.0, 2.08]}],
-            })
+            }
+            response = client.post("/api/zone-cut", json=payload)
             assert response.status_code == 200, (left, response.json())
             cut = cast(Doc, response.json())
             zones = cast(list[Doc], cut["zones"])
             opening, = [zone for zone in zones if zone["id"] == "z1"]
             assert opening["u_m"] == target
-            assert_fresh_partition(cut, dict.fromkeys(fills, SAME_DESIGN), width=6.0, height=3.2)
+            assert_fresh_partition(cut, payload, width=6.0, height=3.2)
             opening["material"] = _material(DOOR)
             walls[WALL_NAME] = zones
 
