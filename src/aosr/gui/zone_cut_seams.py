@@ -67,3 +67,13 @@ def door_covers_part_of_fill(door: Box, fill: Box, tol: float) -> bool:
     """門往原區內移，兩軸都須有實際重疊，擦到邊不算擠窄原區。"""
     return all(min(frame[1], zone[1]) - max(frame[0], zone[0]) > tol
                for frame, zone in zip((door.u_m, door.v_m), (fill.u_m, fill.v_m)))
+
+
+def frame_splits_head_fill(strip: Box, fill: Box, door: Box, tol: float) -> bool:
+    """新門側線延伸到門楣，從中間切開正貼著門頂的原區。"""
+    head = door.v_m[1]
+    if any(abs(bottom - head) > tol for bottom in (strip.v_m[0], fill.v_m[0])):
+        return False
+    return any(fill.u_m[0] + tol < edge < fill.u_m[1] - tol
+               and any(abs(end - edge) <= tol for end in strip.u_m)
+               for edge in door.u_m)

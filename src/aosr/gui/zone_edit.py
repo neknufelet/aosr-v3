@@ -21,7 +21,7 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
 from aosr.gui.zone_cut_seams import (
-    across_seam, door_covers_part_of_fill, door_head_strip, head_seam_meets_frame, join_marks,
+    across_seam, door_covers_part_of_fill, door_head_strip, frame_splits_head_fill, head_seam_meets_frame, join_marks,
     side_seam_meets_frame, sliding_floor_door,
 )
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
@@ -355,7 +355,8 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
             if fixed or follows:
                 return True
         # 畫到牆頂的框沿用既有窄條判斷；有門楣的框才會留下分段的門側延長線。
-        if (fixed or search_follows) and after.v_m[1] < height - EDGE_MERGE_TOL:
+        head_absorbs = mode == "search" and absorbs and frame_splits_head_fill(strip, old_fill, after, EDGE_MERGE_TOL)
+        if (fixed or search_follows or head_absorbs) and after.v_m[1] < height - EDGE_MERGE_TOL:
             if sliding_floor_door(before, after, EDGE_MERGE_TOL) and side_seam_meets_frame(
                     strip, old_fill, new_fill, after, MIN_SIDE_M, EDGE_MERGE_TOL):
                 return True
