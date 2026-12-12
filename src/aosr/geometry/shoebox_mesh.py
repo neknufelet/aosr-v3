@@ -7,9 +7,12 @@ gmsh 沒有退回路徑：任何初始化、建模、切網格或取元素錯誤
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import math
-from typing import TypeAlias
+import signal
+import threading
+from typing import Final, TypeAlias
 
 import gmsh
 import numpy as np
@@ -296,6 +299,41 @@ def _boundary_wall_indices(
     return indices
 
 
+PRESERVED_SIGNALS: Final[tuple[signal.Signals, ...]] = (
+    signal.SIGINT,
+    signal.SIGTERM,
+    signal.SIGHUP,
+    signal.SIGPIPE,
+)
+
+
+@contextmanager
+def preserve_gmsh_signal_handlers() -> Iterator[None]:
+    """Gmsh 會改訊號的作業系統處置；主執行緒依 Python 記的處置重新安裝。"""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    saved = {signum: signal.getsignal(signum) for signum in PRESERVED_SIGNALS}
+    try:
+        yield
+    finally:
+        for signum, handler in saved.items():
+            if handler is not None:
+                signal.signal(signum, handler)
+
+
+@contextmanager
+def gmsh_mesh_session() -> Iterator[None]:
+    """初始化與收尾都會改訊號處置；各自還原，再繼續切網格或回到呼叫端。"""
+    with preserve_gmsh_signal_handlers():
+        gmsh.initialize(readConfigFiles=False)
+    try:
+        yield
+    finally:
+        with preserve_gmsh_signal_handlers():
+            gmsh.finalize()
+
+
 def generate_shoebox_mesh(
     room: Room,
     *,
@@ -316,8 +354,7 @@ def generate_shoebox_mesh(
     )
     if partitions:
         partitions = prepared_partitions(room, partitions)
-    gmsh.initialize(readConfigFiles=False)
-    try:
+    with gmsh_mesh_session():
         gmsh.option.setNumber("General.Terminal", 0.0)
         gmsh.option.setNumber("General.NumThreads", 1.0)
         gmsh.option.setNumber("Mesh.MaxNumThreads3D", 1.0)
@@ -333,8 +370,6 @@ def generate_shoebox_mesh(
         gmsh.model.mesh.generate(3)
 
         return _read_mesh(room, partitions or {}, patches)
-    finally:
-        gmsh.finalize()
 
 
 def _read_mesh(room: Room, partitions: WallPartitions, patches: Sequence[_FragmentPatch]) -> ShoeboxMesh:

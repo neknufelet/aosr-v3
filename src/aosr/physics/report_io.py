@@ -57,7 +57,7 @@ from aosr.materials.construction_models import ConstantImpedance, SurfaceMateria
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, effective_plan, plan_limits, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import RoomPlan, effective_plan, plan_input_text, plan_limits, plan_zone_text, room_dimension_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -144,7 +144,7 @@ class ReportInput(_FactsModel):
                 "長度", "m", "房間角落為原點", names=ROOM_LENGTHS, positive=True
             )
         ),
-    ] = Field(description="鞋盒房間三軸長度（公尺），三軸都必須大於零")
+    ] = Field(description="鞋盒房間三軸長度（公尺），上下限含端點")
     source_m: Annotated[
         Point,
         WithJsonSchema(
@@ -321,6 +321,9 @@ class ReportInput(_FactsModel):
         ):
             if not _number_is_finite(length) or length <= POSITIVE_EXCLUSIVE_MINIMUM:
                 raise FieldValueError(f"room_m.{name}", f"room_m.{name} 必須是有限正數")
+        dimensions = room_dimension_text(self.room_m)
+        if dimensions is not None:
+            raise FieldValueError("room_m", dimensions)
         return self
 
     @model_validator(mode="after")
@@ -331,7 +334,7 @@ class ReportInput(_FactsModel):
         沒帶 ``corner_materials`` 的全零平面照舊走平面那一路；其餘只留切到的角的 ``corner_materials``，沒切的角一律略過。"""
         if self.plan is None:
             return self
-        short = plan_shortfall_text(self.plan, self.room_m) or plan_zone_text(
+        short = plan_input_text(self.plan, self.room_m) or plan_zone_text(
             self.plan, self.room_m, self.surface_zones_by_wall)
         if short is not None:
             raise FieldValueError("plan", short)

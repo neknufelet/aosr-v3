@@ -1,5 +1,4 @@
 """牆面材料梯度搜尋的產品接線（#561 辛一）：從資料夾裡的 ``project.json`` 重建目標、把整條鏈跑完、寫帳本與結果。
-
 整條：每面樣板當起點 → 連續下降（投影到盒界 ∩ 總深度）→ 取規格 → 空腔聯合重調 → 候選確認迴圈（庚二）
 → 換樣板（庚三，``template_segment``，寫 ``templates.jsonl``）→ 寫結果。
 前段三段照帳本的 ``_PRE_LOOP_ORDER``（descent、snap、retune）分三批寫，迴圈交給 ``material_gradient_loop``；
@@ -589,9 +588,9 @@ def _check_project_coverage(project: GradientProject, scheme: Scheme, surrogate:
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
 
 
-def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
-    """接續前逐格核輸入（父行程起子行程前、子行程重建目標前各核一次）：方案檔雜湊、方案座標跟 ``project.json`` 記的、
-    替身准用閘門、manifest 與收據摘要、設定指紋、方案與替身匹配、計分頻率軸，以及搜尋材料涵蓋與牆面。"""
+def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False,
+                 recheck_coverage: bool | Literal["current_objective"] | None = None) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
+    """核接續與終點輸入；涵蓋重核可指定只核當前目標指紋，省略時沿用舊目標相容模式的預設。"""
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
@@ -620,14 +619,15 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     objective = search_objective_settings(project.purpose)
     previous = legacy_gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), project.purpose)
     matches_legacy = allow_legacy_objective and project.objective_settings_fingerprint == previous.fingerprint
-    if project.objective_settings_fingerprint != objective.fingerprint and not matches_legacy:
+    matches_current = project.objective_settings_fingerprint == objective.fingerprint
+    if not matches_current and not matches_legacy:
         recorded = "沒記（加大峰代理之前開始的）" if project.objective_settings_fingerprint is None else "跟現在不同"
         raise ValueError(f"project.json 的梯度目標設定指紋{recorded}：六類目標換版（梯度目標 v2／帳本 v6），"
-                         f"舊資料夾只讀、要重跑；{PROXY_RERUN_TEXT}（或代理三格、第一階段設定改了）；"
-                         f"{SCORED_RANGE_RERUN_TEXT}，不接續")
+                         f"舊資料夾只讀、要重跑；{PROXY_RERUN_TEXT}（或代理三格、第一階段設定改了）；{SCORED_RANGE_RERUN_TEXT}，不接續")
     check_surrogate_matches_scheme(model, scheme, points)
     check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
-    if not allow_legacy_objective:
+    if (recheck_coverage is True or (recheck_coverage is None and not allow_legacy_objective)
+            or (recheck_coverage == "current_objective" and matches_current)):
         _check_project_coverage(project, scheme, surrogate)
     return scheme, model, settings
 

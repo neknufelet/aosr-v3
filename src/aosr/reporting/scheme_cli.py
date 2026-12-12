@@ -230,9 +230,8 @@ def _run(args: argparse.Namespace) -> int:
     from aosr.reporting import fem_slices
     from aosr.reporting.compare import compare_results
     from aosr.reporting.fem_identity import fem_identity
-    from aosr.reporting.pipeline import run_scheme
     from aosr.reporting.result import save_result
-    from aosr.reporting.scheme import effective_plan, load_scheme
+    from aosr.reporting.scheme import load_scheme
     target_path = config_path("quality_targets.toml")
     run_date = args.run_date or date.today()
     scheme = load_scheme(args.scheme)
@@ -258,17 +257,10 @@ def _run(args: argparse.Namespace) -> int:
             args.views_out.unlink(missing_ok=True)
         except OSError as exc:
             sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
-    # 非長方形房間（#1450）的聲壓切面還照外框取點：不在這裡解有限元素，結果頁少聲壓場那一張，其他照存。
-    views = (None if args.views_out is None
-             else _views_inputs(scheme, table, directivity,
-                                solve_fem=energies is None and effective_plan(scheme.scene.plan, scheme.scene.room_m) is None))
-    if views is not None and views[1] is not None:
-        energies = views[1].energies
-    result = run_scheme(scheme, capabilities=table,
-                        directivity=directivity, quality_targets_path=target_path,
-                        engine_commit=args.engine_commit, program_fingerprint=before,
-                        physics_identity=physics_before,
-                        run_date=run_date, origin=_origin(args), fem_energies=energies)
+    views, result = _solve_views_and_scheme(
+        args, scheme=scheme, table=table, directivity=directivity, target_path=target_path,
+        before=before, physics_before=physics_before, run_date=run_date, energies=energies,
+    )
     if fem_device is not None:
         from aosr.physics.fem_sweep import take_short_of_target
         short = take_short_of_target() if args.fem_parts is None else _shards_short_of_target(parts)
@@ -289,6 +281,30 @@ def _run(args: argparse.Namespace) -> int:
         _save_views(built, args.views_out)
     save_result(result, args.out)
     return 0
+
+
+def _solve_views_and_scheme(
+    args: argparse.Namespace, *, scheme: Scheme, table: CapabilityTable, directivity: DirectivityDefaults,
+    target_path: Path, before: str, physics_before: str, run_date: date, energies: dict[tuple[str, str], tuple[float, ...]] | None,
+) -> tuple[tuple[dict[tuple[str, str], ReportInput], FieldSolve | None] | None, SchemeResult]:
+    """在保護 gmsh 訊號處置下求解結果頁場量與主管線方案（不改動計算指紋與閉包順序）。"""
+    from aosr.geometry.gmsh_signals import keep_signal_handlers
+    from aosr.reporting.pipeline import run_scheme
+    from aosr.reporting.scheme import effective_plan
+
+    # 非長方形房間（#1450）的聲壓切面還照外框取點：不在這裡解有限元素，結果頁少聲壓場那一張，其他照存。
+    with keep_signal_handlers():
+        views = (None if args.views_out is None
+                 else _views_inputs(scheme, table, directivity,
+                                    solve_fem=energies is None and effective_plan(scheme.scene.plan, scheme.scene.room_m) is None))
+        if views is not None and views[1] is not None:
+            energies = views[1].energies
+        result = run_scheme(scheme, capabilities=table,
+                            directivity=directivity, quality_targets_path=target_path,
+                            engine_commit=args.engine_commit, program_fingerprint=before,
+                            physics_identity=physics_before,
+                            run_date=run_date, origin=_origin(args), fem_energies=energies)
+    return views, result
 
 
 def _shards_short_of_target(parts: list[FemShard]) -> tuple[float, ...]:
@@ -371,13 +387,15 @@ def _fem_slice(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
     _prepare_fem_device(gpu_slots=args.gpu_slots)
+    from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
-    shard = fem_slices.solve_slice(
-        [load_scheme(path) for path in args.schemes], capabilities=table,
-        directivity=directivity, slices=args.slices, slice_index=args.slice_index,
-        physics_identity=physics_before, fem_identity=fem_identity())
+    with keep_signal_handlers():
+        shard = fem_slices.solve_slice(
+            [load_scheme(path) for path in args.schemes], capabilities=table,
+            directivity=directivity, slices=args.slices, slice_index=args.slice_index,
+            physics_identity=physics_before, fem_identity=fem_identity())
     if shard.device is not None:
         # 開分片的父行程報整段的排版；這裡只留這一片自己用了哪個裝置，出錯時看 stderr 對得上。
         sys.stderr.write(f"有限元素分片 {args.slice_index}/{args.slices}：{shard.device}\n")
@@ -393,6 +411,7 @@ def _stage_one(args: argparse.Namespace) -> int:
     _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
+    from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.fem_slices import ShardIdentityMismatch
     from aosr.reporting.scheme import load_scheme
@@ -401,10 +420,11 @@ def _stage_one(args: argparse.Namespace) -> int:
     check_stage_one_prerequisites(scheme)
     parts = None if args.fem_parts is None else _read_fem_parts(args.fem_parts)
     try:
-        result = run_stage_one(scheme, capabilities=table, directivity=directivity,
-            registry=load_quality_targets(config_path("quality_targets.toml")),
-            physics_identity=physics_before, program_fingerprint=before, engine_commit=args.engine_commit,
-            run_date=args.run_date or date.today(), origin=_origin(args), shards=parts, fem_identity=fem_identity())
+        with keep_signal_handlers():
+            result = run_stage_one(scheme, capabilities=table, directivity=directivity,
+                registry=load_quality_targets(config_path("quality_targets.toml")),
+                physics_identity=physics_before, program_fingerprint=before, engine_commit=args.engine_commit,
+                run_date=args.run_date or date.today(), origin=_origin(args), shards=parts, fem_identity=fem_identity())
     except ShardIdentityMismatch as exc:
         return _changed(str(exc))
     if parts is not None:
@@ -668,14 +688,16 @@ def _exit_on_termination(signum: int, frame: object) -> None:
 
 def _modal(args: argparse.Namespace) -> int:
     """診斷四態都寫出並回 0；入口或寫檔本身炸掉則保留原文、回非零。"""
+    from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting.modal_lookup import diagnose_scheme, save_diagnosis
     from aosr.reporting.scheme import load_scheme
     previous = signal.signal(signal.SIGTERM, _exit_on_termination)
     try:
-        if not args.cache_only:
-            from aosr.reporting.fem_devices import in_process_fem_compute
-            in_process_fem_compute("modal_check")
-        diagnosis = diagnose_scheme(load_scheme(args.scheme), cache_dir=args.cache_dir, cache_only=args.cache_only)
+        with keep_signal_handlers():
+            if not args.cache_only:
+                from aosr.reporting.fem_devices import in_process_fem_compute
+                in_process_fem_compute("modal_check")
+            diagnosis = diagnose_scheme(load_scheme(args.scheme), cache_dir=args.cache_dir, cache_only=args.cache_only)
         save_diagnosis(diagnosis, args.out)
         print(f"低頻模態診斷（不計分）：{diagnosis.state.value}")
         if diagnosis.reason_text or diagnosis.reason_code:
@@ -727,6 +749,7 @@ if TYPE_CHECKING:
     from aosr.reporting.result import ResultOrigin, SchemeResult
     from aosr.reporting.run_views import RunViews
     from aosr.reporting.run_views_field import FieldSolve
+    from aosr.reporting.scheme import Scheme
     from aosr.reporting.stage_one_result import StageOneResult
     from aosr.scoring.ranking_models import RankingResult
     from aosr.scoring.contract import CategoryEvaluation, QualityCategory
