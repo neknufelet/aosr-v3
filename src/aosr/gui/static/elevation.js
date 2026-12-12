@@ -316,7 +316,10 @@ async function applyCut(wall, boxes, done, mirror, repairing, keepFillIds) {
       elevationThin = data.thin || [];
       renderElevation();
       const reason = data.display_error || `${data.error || problemLines(data.problems)}${elevationThin.length ? "（紅色虛線是太窄的那幾條）" : ""}`;
-      note(`沒有切：${reason}`, "notice");
+      const message = data.opening_near_partition
+        ? `門窗太靠近分區邊界：請貼齊邊界，或至少留 ${cutSpec().min_side_m} 公尺。`
+        : `沒有切：${reason}`;
+      note(message, "notice");
       if (mirror) banner($("elevation-note").textContent, "notice");
       return;
     }

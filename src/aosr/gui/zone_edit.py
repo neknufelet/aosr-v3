@@ -1,5 +1,6 @@
 """網頁立面圖畫框（#1091、#1082）：驗這一面的分區，補滿空位並沿用材料與散射。
 邊先用既有容差對齊，補滿與驗分區再精確比對，別面有未修好的尺寸也可以先切這一面。
+若整份方案一起核，兩面以上尺寸不合就哪面都切不動。材料原樣搬，半填的材料數字交正式方案驗證。
 回覆中的 inherited 讓每區做法跟著來源分區。網頁所用的吸附格距與最小邊由進階參數提供。
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ from starlette.routing import Route
 from aosr.geometry.shoebox import Room
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
+from aosr.gui.zone_cut_seams import across_seam, door_head_strip, head_seam_meets_frame, join_marks
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
@@ -84,12 +86,13 @@ class ZoneCutError(ValueError):
     """``thin`` 標補滿窄條，``outside`` 標框外變更；畫面兩者都畫紅線，鏡像只把窄條當成放不下。"""
 
     def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = (), outside: Sequence[Box] = (),
-                 *, display_error: str | None = None) -> None:
+                 *, display_error: str | None = None, opening_near_partition: bool = False) -> None:
         super().__init__(message)
         self.problems = tuple(problems) or (message,)
         self.thin = tuple(thin)
         self.outside = tuple(outside)
         self.display_error = display_error
+        self.opening_near_partition = opening_near_partition
 
 
 def zone_cut_defaults() -> dict[str, object]:
@@ -160,6 +163,7 @@ def _distance(box: Box, u: float, v: float) -> float:
 def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
                whole: dict[str, object]) -> tuple[str, dict[str, object]]:
     """同物理查點，左閉右開，牆最外緣收右端點（#1104 r1-3）。
+    交點若按輸入順序挑分區，換一下分區排列就可能換料。
     超出舊外框先拉回，有空洞取最近區，沒有矩形則取整面區。"""
     if not rectangles:
         return WHOLE_WALL_KEY, whole
@@ -250,23 +254,6 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     return FillResult(zones=(*drawn, *filled), filled_ids=tuple(box.id for box in filled), problems=())
 
 
-def _joined_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: str) -> None:
-    """同一對來源的相鄰矩形併成一條標記；不跨過沒變的區或畫框。"""
-    for index, (previous, before, after) in enumerate(marks):
-        if (old, new) != (before, after) or box.id != previous.id:
-            continue
-        if box.u_m == previous.u_m and (box.v_m[0] == previous.v_m[1] or box.v_m[1] == previous.v_m[0]):
-            joined = Box(id=box.id, u_m=box.u_m, v_m=(min(box.v_m[0], previous.v_m[0]), max(box.v_m[1], previous.v_m[1])))
-        elif box.v_m == previous.v_m and (box.u_m[0] == previous.u_m[1] or box.u_m[1] == previous.u_m[0]):
-            joined = Box(id=box.id, v_m=box.v_m, u_m=(min(box.u_m[0], previous.u_m[0]), max(box.u_m[1], previous.u_m[1])))
-        else:
-            continue
-        marks.pop(index)
-        _joined_marks(marks, joined, old, new)
-        return
-    marks.append((box, old, new))
-
-
 def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                             sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
                             settings: Mapping[str, object] | None, *, fill_ids: Mapping[str, str] | None = None) -> None:
@@ -303,7 +290,7 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 old_source, old_surface = _source_at(rectangles, u, v, whole)
                 if key(old_source, old_surface) == key(new_source, new_surface):
                     continue
-                _joined_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
+                join_marks(marks, Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)), old_source, new_source)
     if marks and fill_ids is not None:
         autos_by_id = {box.id: (box, surface) for box, surface in autos}
         moves = [(old_drawn[box.id], box) for box in drawn if box.id in old_drawn and old_drawn[box.id] != box]
@@ -315,10 +302,14 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                 f"{change.format(new=new)}（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺" for box, old, new in marks]
     if problems:
+        outside = [box for box, _, _ in marks]
+        height = max(box.v_m[1] for box in result.zones)
+        # 全高窄條沿用原提示，門窗局部碰到分界時由畫面顯示短句。
         raise ZoneCutError(
-            "；".join(problems), problems, outside=[box for box, _, _ in marks],
+            "；".join(problems), problems, outside=outside,
             display_error=(f"門窗太靠近分區邊界，請貼齊邊界或留出最小邊 {MIN_SIDE_M:g} 公尺。"
                            if fill_ids is not None else None),
+            opening_near_partition=fill_ids is not None and any(box.v_m != (0.0, height) for box in outside),
         )
 
 
@@ -331,26 +322,29 @@ def _shared_edge_length(first: Box, second: Box) -> float:
     return vertical + horizontal
 
 
-def _across_seam(first: tuple[float, float], second: tuple[float, float], seam: float) -> bool:
-    """兩區在同一軸上分居 ``seam`` 兩側且都貼著這條線（容差內）。"""
-    return ((abs(first[0] - seam) <= EDGE_MERGE_TOL and abs(second[1] - seam) <= EDGE_MERGE_TOL)
-            or (abs(first[1] - seam) <= EDGE_MERGE_TOL and abs(second[0] - seam) <= EDGE_MERGE_TOL))
-
-
 def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str, MaterialBox],
                              retained: set[str], moves: Sequence[tuple[Box, Box]],
                              settings: Mapping[str, object] | None) -> bool:
-    """舊框延長線可以跟著新框走；之前切出的門楣分界若只剩同材固定區的窄條，也可以併回。"""
+    """舊框延長線兩側都須保住代號，包含沿延長線分居兩側、沒有直接共邊的區。
+    舊門楣窄條另有兩種處理：固定區可以併回；搜尋區只能把分界移到新框邊，兩區仍各自搜尋。"""
     if old not in autos or new not in autos or not too_small(strip):
         return False
     old_fill, old_surface = autos[old]
     new_fill, new_surface = autos[new]
     if _surface_key(old, old_surface, settings) != _surface_key(new, new_surface, settings):
         return False
+    setting = settings.get(old) if settings else None
+    mode = setting.get("mode") if isinstance(setting, dict) else None
+    fixed = setting is None or mode == DEFAULT_MODE
+    both_retained = old in retained and new in retained
     for before, after in moves:
-        if _past_door_seam(strip, old_fill, new_fill, before, after, settings):
-            return True
-        if old not in retained or new not in retained:
+        if door_head_strip(strip, old_fill, new_fill, before, after, MIN_SIDE_M, EDGE_MERGE_TOL):
+            follows = mode == "search" and both_retained and head_seam_meets_frame(
+                strip, old_fill, new_fill, before, after, EDGE_MERGE_TOL,
+            )
+            if fixed or follows:
+                return True
+        if not both_retained:
             continue
         for span, old_span, new_span, fill_old, fill_new in zip(
                 (strip.u_m, strip.v_m), (before.u_m, before.v_m), (after.u_m, after.v_m),
@@ -360,24 +354,9 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
             for start, end in (span, span[::-1]):
                 if (any(abs(start - edge) <= EDGE_MERGE_TOL for edge in old_span)
                         and any(abs(end - edge) <= EDGE_MERGE_TOL for edge in new_span)
-                        and _across_seam(fill_old, fill_new, start)):
+                        and across_seam(fill_old, fill_new, start, EDGE_MERGE_TOL)):
                     return True
     return False
-
-
-def _past_door_seam(strip: Box, old: Box, new: Box, before: Box, after: Box,
-                    settings: Mapping[str, object] | None) -> bool:
-    """同材的固定區可省掉門楣延伸出的窄條；一直切到牆頂的獨立分界仍保留。"""
-    if (before.v_m != after.v_m or before.u_m == after.u_m or before.v_m[0] != 0.0
-            or abs((before.u_m[1] - before.u_m[0]) - (after.u_m[1] - after.u_m[0])) > EDGE_MERGE_TOL):
-        return False
-    setting = settings.get(old.id) if settings else None
-    if setting is not None and (not isinstance(setting, dict) or setting.get("mode") != DEFAULT_MODE):
-        return False
-    head = before.v_m[1]
-    if head not in (*old.v_m, *new.v_m) or max(old.v_m[1], new.v_m[1]) <= head:
-        return False
-    return strip.u_m[1] - strip.u_m[0] < MIN_SIDE_M - EDGE_MERGE_TOL
 
 
 def _freed_source(zone: Box, fills: Sequence[MaterialBox],
@@ -889,6 +868,7 @@ async def zone_cut(request: Request) -> Response:
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
                              **({"display_error": exc.display_error} if exc.display_error else {}),
+                             **({"opening_near_partition": True} if exc.opening_near_partition else {}),
                              "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in (*exc.thin, *exc.outside)]},
                             status_code=400)
 
