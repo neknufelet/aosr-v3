@@ -441,9 +441,8 @@ def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
         raise ValueError(f"資料夾 {folder} 沒有 {RESULT_FILE}：先把搜尋跑完（start 或 resume）再跑 endpoint")
     result = read_result(folder)
     legacy_result = result.format_version in (LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION)
-    current_objective = search_objective_settings(project.purpose).fingerprint
-    recheck_coverage = not legacy_result or project.objective_settings_fingerprint == current_objective
-    scheme, model, settings = check_inputs(project, allow_legacy_objective=True, recheck_coverage=recheck_coverage)
+    scheme, model, settings = check_inputs(project, allow_legacy_objective=True,
+                                           recheck_coverage="current_objective" if legacy_result else True)
     result_sha256 = file_sha256(folder / RESULT_FILE)
     _require_low_frequency_axis(scheme)
     return project, scheme, model, settings, result_sha256
