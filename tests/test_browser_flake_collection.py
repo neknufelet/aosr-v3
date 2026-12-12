@@ -36,6 +36,16 @@ from tests.test_verify_shards import write_registry
 def test_nightly_plan_uses_collected_browser_items(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, source: str, nodes: tuple[str, ...],
 ) -> None:
+    anchor = 'test_anchor_browser.py'
+    assert_nightly_plan(tmp_path, monkeypatch, {
+        anchor: 'def test_anchor(browser): pass\n',
+        file: source,
+    }, (f'{anchor}::test_anchor', *(f'{file}::{node}' for node in nodes)))
+
+
+def assert_nightly_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sources: dict[str, str], nodes: tuple[str, ...],
+) -> None:
     engine = tmp_path / 'tests' / 'engine'
     engine.mkdir(parents=True)
     (tmp_path / 'pyproject.toml').write_text(
@@ -46,9 +56,8 @@ def test_nightly_plan_uses_collected_browser_items(
         'import pytest\n@pytest.fixture\ndef browser(): pass\n'
         '@pytest.fixture\ndef page(browser): pass\n', encoding='utf-8',
     )
-    anchor = 'test_anchor_browser.py'
-    (engine / anchor).write_text('def test_anchor(browser): pass\n', encoding='utf-8')
-    (engine / file).write_text(source, encoding='utf-8')
+    for file, source in sources.items():
+        (engine / file).write_text(source, encoding='utf-8')
     registry = write_registry(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(nightly, 'load_registry', lambda path: load_registry(registry))
@@ -70,8 +79,7 @@ def test_nightly_plan_uses_collected_browser_items(
     monkeypatch.setattr(nightly, 'collect_nodeids', collect)
     out = tmp_path / 'plan'
     nightly._prepare(1, out, tmp_path / 'output')
-    expected = [f'tests/engine/{anchor}::test_anchor',
-                *(f'tests/engine/{file}::{node}' for node in nodes)]
+    expected = [f'tests/engine/{node}' for node in nodes]
     for pattern in ('expected-*.txt', 'pytest-*.args'):
         actual = sorted(line for path in out.glob(pattern) for line in path.read_text(encoding='utf-8').splitlines())
         assert actual == sorted(expected), pattern

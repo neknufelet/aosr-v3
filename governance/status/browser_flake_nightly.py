@@ -13,8 +13,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from statistics import median
 from textwrap import dedent
+from types import ModuleType
 
 import pytest
+from _pytest.python import get_direct_param_fixture_func
 
 from governance.checks.green_shard_evidence import TestKey, _mapped_files, read_junit
 from governance.exit_codes import CLEAN, TOOL_BROKEN, VIOLATION, ToolBroken, note
@@ -29,38 +31,8 @@ FALLBACK_PARTS = 4
 GITHUB_MATRIX_LIMIT = 256
 
 
-def _browser_file(root: Path, file: str) -> bool:
-    path = PurePosixPath(file)
-    if path.parts[:2] != ('tests', 'engine'):
-        return False
-    if path.name.endswith(('_browser.py', '_visual.py')):
-        return True
-    # 和分片登記簿的 browser 群用同一個辨認方式，也收自己啟動 Playwright 的考卷。
-    source = (root / file).read_text(encoding='utf-8')
-    if 'test_gui_browser' not in source and 'playwright' not in source:
-        return False
-    for node in ast.walk(ast.parse(source, filename=file)):
-        if isinstance(node, ast.ImportFrom) and node.module is not None:
-            if node.module.split('.')[-1] == 'test_gui_browser' or node.module.split('.')[0] == 'playwright':
-                return True
-        if isinstance(node, ast.Import) and any(alias.name.split('.')[0] == 'playwright' for alias in node.names):
-            return True
-    return False
-
-
 def _test_file(nodeid: str) -> str:
     return nodeid.partition('::')[0]
-
-
-def select_nodeids(root: Path, collected: Iterable[str]) -> tuple[str, ...]:
-    """保留原有檔案選題介面，供只有測項代號的呼叫端使用。"""
-    nodes = tuple(collected)
-    files = {_test_file(node) for node in nodes}
-    browser_files = {file for file in files if _browser_file(root, file)}
-    selected = tuple(sorted(node for node in nodes if _test_file(node) in browser_files))
-    if not selected:
-        raise ToolBroken('全套清點沒有找到畫面考卷')
-    return selected
 
 
 _PLAYWRIGHT_STARTERS = {'playwright.sync_api.sync_playwright', 'playwright.async_api.async_playwright'}
@@ -80,6 +52,30 @@ def _playwright_imports(nodes: Iterable[ast.AST]) -> dict[str, str]:
     return imports
 
 
+def _bound_playwright_aliases(module: ModuleType) -> dict[str, str]:
+    starters = {}
+    for qualified in _PLAYWRIGHT_STARTERS:
+        module_name, _, attr = qualified.rpartition('.')
+        api = sys.modules.get(module_name)
+        if api is not None and attr in vars(api):
+            starters[id(vars(api)[attr])] = qualified
+    aliases = {}
+    for name, value in vars(module).items():
+        if isinstance(value, ModuleType) and value.__name__.partition('.')[0] == 'playwright':
+            aliases[name] = value.__name__
+        elif id(value) in starters:
+            aliases[name] = starters[id(value)]
+    return aliases
+
+
+def _uses_browser_fixture(item: pytest.Function) -> bool:
+    if 'browser' not in item.fixturenames:
+        return False
+    # pytest 會替直接參數建立同名的替身，其餘夾具保留實際定義。
+    definitions = item._fixtureinfo.name2fixturedefs.get('browser', ())
+    return bool(definitions) and definitions[-1].func is not get_direct_param_fixture_func
+
+
 class BrowserCollection:
     def __init__(self) -> None:
         self.nodeids: set[str] = set()
@@ -90,10 +86,9 @@ class BrowserCollection:
 
     def _starts_playwright(self, item: pytest.Function) -> bool:
         if item.path not in self.module_imports:
+            aliases = _bound_playwright_aliases(item.module)
             source = item.path.read_text(encoding='utf-8')
-            self.module_imports[item.path] = (
-                _playwright_imports(ast.parse(source).body) if 'playwright' in source else None
-            )
+            self.module_imports[item.path] = aliases if aliases or 'playwright' in source else None
         imports = self.module_imports[item.path]
         if imports is None:
             return False
@@ -110,7 +105,7 @@ class BrowserCollection:
         for item in session.items:
             if not isinstance(item, pytest.Function) or PurePosixPath(item.nodeid).parts[:2] != ('tests', 'engine'):
                 continue
-            if 'browser' in item.fixturenames or self._starts_playwright(item):
+            if _uses_browser_fixture(item) or self._starts_playwright(item):
                 self.nodeids.add(item.nodeid)
 
 
