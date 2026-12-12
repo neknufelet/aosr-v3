@@ -38,8 +38,8 @@ class PlanCorner(BaseModel):
     """一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。"""
 
     model_config = FROZEN
-    along_end_m: float = Field(ge=0.0)
-    along_side_m: float = Field(ge=0.0)
+    along_end_m: float = Field(ge=0.0, json_schema_extra={"maximum": room_input_bounds().max_length_m})
+    along_side_m: float = Field(ge=0.0, json_schema_extra={"maximum": room_input_bounds().max_length_m})
 
 
 CornerName = Literal["front_left", "front_right", "back_left", "back_right"]

@@ -144,7 +144,7 @@ class ReportInput(_FactsModel):
                 "長度", "m", "房間角落為原點", names=ROOM_LENGTHS, positive=True
             )
         ),
-    ] = Field(description="鞋盒房間三軸長度（公尺），三軸都必須大於零")
+    ] = Field(description="鞋盒房間三軸長度（公尺），上下限含端點")
     source_m: Annotated[
         Point,
         WithJsonSchema(
