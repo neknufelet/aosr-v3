@@ -1,6 +1,7 @@
 # 規矩卡：環境交給 uv 管，`uv run` 是唯一入口
 # 拍板：issue #7（decision-e），老闆 2026-09-09「現在立」。
 id = "uv-single-entrypoint"
+title = "環境由 uv 管理，uv run 是唯一入口"
 human = "環境交給 uv 管，`uv run` 是唯一入口，三條。①命令位置不准直接叫直譯器與工具：`.github/workflows/*.yml` 的 `run:`（含 `run: |` 區塊）、版控裡的 `*.sh`／`Makefile`、`pyproject.toml` 裡放指令的表（表名結尾是 scripts／tasks），只要某個命令的第一個字是 `python`／`python3`／`pytest`／`mypy`／`ruff` 就紅；`uv run python …` 合法，`uv` 開頭的任何子命令（`uv sync`、`uv lock`）也合法。②Python 原始碼不准硬插模組搜尋路徑：AST 判 `sys.path.append`／`insert`／`extend` 與對 `sys.path` 本身的指派，不是字串比對。「那是 sys.path」也是**解析出來的、不是比字面**（共用零件 `governance/names.py`）：`import sys as s` 之後的 `s.path`、`from sys import path` 之後的 `path`、`p = sys.path` 之後的 `p`（接力幾手都追）全部算，三種都是實測戳出來的洞、各有一份必紅樣本；`from sys import *` 之後看不見綁定，那條照實記在卡的檔尾。**一律紅，沒有放行的寫法**——摻進字串字面值、`os.environ`／`getenv`、cwd、`sys.argv`／`sys.prefix`，以及「路徑完全由 `__file__` 推出來」的自我定位（`Path(__file__).resolve().parents[2]`，經模組層的名字轉一手也算），四種都紅，只是訊息不同。要宣告模組搜尋路徑就寫進 `pyproject.toml` 的 `[tool.pytest.ini_options]` 的 `pythonpath`：那是設定，只有一份、走 PR 看得到，不是每支程式各自插一行。③鎖檔要在、同步要鎖死：`uv.lock` 必須進版控，掃描面裡至少要有一步 `uv sync`，而且每一處 `uv sync` 都得帶 `--locked`；只寫 `uv sync` 或改成 `--frozen` 都紅（`--frozen` 跳過鎖檔新鮮度檢查，鎖檔可以跟 pyproject 漂開，環境就又是變數了）。名單與門檻只寫在這張卡的 `[settings]`，讀不到、形狀不對、或 `.github/workflows` 底下一份 workflow 都沒有，一律回 2 不回 0。"
 scope = [
   ".github/workflows",

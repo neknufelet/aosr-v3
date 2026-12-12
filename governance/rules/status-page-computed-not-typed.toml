@@ -4,6 +4,7 @@
 # 後來被待辦紙收掉（「repo 內不再有 next-intent 這類手寫待辦檔」），
 # 所以這張卡連 next-intent.md 這種檔名一起咬（放在 docs/ 底下也一樣）。
 id = "status-page-computed-not-typed"
+title = "進度、待辦與狀態由機器現算"
 human = "進度、待辦、狀態一律由機器現算，不准手寫進版控。`git ls-files` 裡出現檔名像進度／待辦／狀態檔（next、todo、task、status、progress、checkpoint、roadmap、backlog、tracker、handoff 開頭）、frontmatter 把自己標成 todo／progress／status 這類、md 裡勾選框超過卡上登記的個數、或出現「待辦／已完成／進度」這種段落標題，一律紅。准許的只有 handoff.md 一個檔（卡頂層的 [[by_design]]，決策紙明文允許、沒有到期日），而且它有行數上限，超過照樣紅。決策紙照題目命名（活的在 docs/decisions/ 底下、被取代的在封存區 docs/archive/ 底下）不受檔名那一條管，但內容那兩條照管。"
 
 # 掃描面：版控裡的全樹（`git ls-files`），扣掉樣本道具。
