@@ -13,7 +13,7 @@ from typing import TypeAlias
 
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
-from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
+from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
 from aosr.runtime import FemCompute
 from aosr.search.store import SearchIdentity
 from aosr.search.worker import SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
@@ -74,14 +74,22 @@ class StageOneCompute:
                  runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "stage-one"),
                  slice_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "fem-slice"),
                  poll_s: float = .5, lock_fd: int | None = None, search_cap_s: float | None = None,
-                 fem: FemCompute | None = None) -> None:
+                 fem: FemCompute | None = None, should_stop: Callable[[], bool] | None = None) -> None:
         if search_cap_s is not None and (not math.isfinite(search_cap_s) or search_cap_s <= 0):
             raise ValueError("search_cap_s 必須有限且為正數")
         self.search_cap_s = search_cap_s
+        self.should_stop = should_stop
         self.identity, self.search_id = identity, search_id
         self.processes = SubprocessCompute(capabilities_path=capabilities_path, engine_commit=engine_commit,
             search_id=search_id, fem_root=fem_root, runner=runner, slice_runner=slice_runner, poll_s=poll_s, lock_fd=lock_fd,
-            fem=fem, fem_stage="room_search_fem")
+            fem=fem, fem_stage="room_search_fem", should_stop=self._is_stopped)
+
+    def _is_stopped(self) -> bool:
+        return self.should_stop is not None and self.should_stop()
+
+    def _check_stop(self) -> None:
+        if self._is_stopped():
+            raise UserStopped()
 
     def _result(self, item: _Active, seconds: float) -> StageOneComputed:
         _check_exit(item, f"試算 {item.job.trial_number}")
@@ -100,10 +108,12 @@ class StageOneCompute:
             return
         if any(job.trial_number is None or job.shift_name is not None for job in jobs):
             raise ValueError("第一階段搜尋只收候選試算")
+        self._check_stop()
         if self.search_cap_s is not None:
             yield from self._capped(jobs, max_workers, self.search_cap_s)
             return
-        parts_by_job = self.processes._parts_by_job(jobs, max_workers)
+        parts_by_job = self.processes._parts_by_job(jobs, max_workers, should_stop=self.should_stop)
+        self._check_stop()
         pending = iter(zip(jobs, parts_by_job, strict=True))
         active: list[_Active] = []
         starts: dict[int, float] = {}
@@ -113,6 +123,7 @@ class StageOneCompute:
         try:
             while active or not exhausted:
                 while len(active) < max_workers and not exhausted:
+                    self._check_stop()
                     task = next(pending, None)
                     if task is None:
                         exhausted = True
@@ -125,10 +136,13 @@ class StageOneCompute:
                         _watch(item, completed, order)
                 if not active:
                     break
+                self._check_stop()
                 try:
                     finished = completed.get(timeout=self.processes.poll_s)
                 except Empty:
+                    self._check_stop()
                     continue
+                self._check_stop()
                 result = self._result(finished, completed.ended.pop(id(finished)) - starts.pop(id(finished)))
                 _stop_all((finished,))
                 active.remove(finished)
@@ -140,7 +154,7 @@ class StageOneCompute:
                        tracker: TimeLimitTracker) -> tuple[tuple[Path, ...] | None, ...]:
         """分片段：哪一組的分片超過上限就只停那一組（那一組的題回 ``None``），其他組照算。"""
         return self.processes._parts_or_abandoned(jobs, max_workers, observe=tracker.observe,
-                                                  wake=tracker.over_cap_groups)
+                                                  wake=tracker.over_cap_groups, should_stop=self.should_stop)
 
     def _capped(self, jobs: Sequence[CandidateJob], max_workers: int,
                 cap_s: float) -> Generator[StageOneComputed | StageOneTimedOut, None, None]:
@@ -148,12 +162,14 @@ class StageOneCompute:
         :class:`StageOneTimedOut`，其他題照算、沒開的照開；已交回但服務秒數超過上限的同樣算超時，上限照舊。"""
         tracker = TimeLimitTracker(jobs, cap_s)
         parts = self._limited_parts(jobs, max_workers, tracker)
+        self._check_stop()
         runnable: list[tuple[CandidateJob, tuple[Path, ...]]] = []
         for job, paths in zip(jobs, parts, strict=True):
             if paths is None:
                 yield StageOneTimedOut(job, tracker.slice_seconds(job, _clock()))
             else:
                 runnable.append((job, paths))
+        self._check_stop()
         pending = iter(runnable)
         active: list[_Active] = []
         starts: dict[int, float] = {}
@@ -163,6 +179,7 @@ class StageOneCompute:
         try:
             while active or not exhausted:
                 while len(active) < max_workers and not exhausted:
+                    self._check_stop()
                     task = next(pending, None)
                     if task is None:
                         exhausted = True
@@ -174,10 +191,12 @@ class StageOneCompute:
                         _watch(item, completed, order)
                 if not active:
                     break
+                self._check_stop()
                 try:
                     finished = completed.get(timeout=self.processes.poll_s)
                 except Empty:
                     finished = None
+                self._check_stop()
                 yield from self._reap(finished, active, starts, completed, tracker)
         finally:
             _stop_all(active)
