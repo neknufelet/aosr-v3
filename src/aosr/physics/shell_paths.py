@@ -70,7 +70,7 @@ class _Level:
     images: FloatArray
 
 
-def _mirror(level: _Level, faces: ShellFaces, tol_m: float, room: int) -> _Level | None:
+def _mirror(level: _Level, faces: ShellFaces, room: int) -> _Level | None:
     """對每一個平面鏡射一次；同一平面連續兩次、或鏡像源不在平面朝空氣那一側的都不鏡射。
 
     新的鏡像源超過 ``room`` 個就回 None、什麼都不配置：第一趟一段一段只數（每段只配置「這段鏡像源 × 平面數」
@@ -82,7 +82,8 @@ def _mirror(level: _Level, faces: ShellFaces, tol_m: float, room: int) -> _Level
 
     def allowed_in(begin: int) -> tuple[FloatArray, BoolArray]:
         heights = last[begin:begin + step] @ faces.plane_normals.T - faces.plane_offsets[None, :]
-        allowed = heights > tol_m
+        # 正高度就能反射，擦牆的鏡像源也交給 _trace 按原本的幾何容差驗證。
+        allowed = heights > 0.0
         if level.chains.shape[1]:
             allowed[np.arange(len(heights)), level.chains[begin:begin + step, -1]] = False
         return heights, allowed
@@ -213,7 +214,7 @@ def shell_path_table(
     blocked_count = 0
     total = 0
     for order in range(1, max_order + 1):
-        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        mirrored = _mirror(level, faces, max_images - total)
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{max_order} 階）："
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
@@ -353,7 +354,7 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
     total = 0
     pruned = float("inf")
     for order in range(1, max_order + 1):
-        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        mirrored = _mirror(level, faces, max_images - total)
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階），反射時間窗補算時碰到上限；"
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
@@ -386,7 +387,7 @@ def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, flo
     level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
     total = 0
     for step in range(1, order + 1):
-        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        mirrored = _mirror(level, faces, max_images - total)
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階），篩檢要算到第 K+1 階（第 {order} 階）；"
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")

@@ -118,6 +118,7 @@ DATA_FILES = (
     config_path('furniture_materials.toml').name,
     config_path('physics_constants.toml').name,
     config_path('porous_model_ranges.toml').name,
+    config_path('room_input_bounds.toml').name,
     config_path('room_plan.toml').name,
     config_path('room_shell_import.toml').name,
 )
@@ -236,4 +237,7 @@ PYTHON_MINOR = (3, 12)
 # #434 物理變更（身分換、既有能量／分數／名次逐位不變）：報表與分片逐點保留有限元素與鏡像法複數聲壓（實部／虛部）、
 # 能力表 source_directivity.outputs 補列 points.geometric_pressure_real／imag、分片混用選配聲壓拒收與索引接合修正；
 # 閉包與資料清單不變，依正式 physics_identity_parts 重錄（舊分片與舊第一階段結果需重算物理）。
-CODE_DIGEST = "b502a36caa09c3339fddd0eadf5337fa1bee644dac3518eff88ed86a4d3a9f94"
+# 第八批 c 物理變更（Florian 2026-12-12 核准重錄）：#1853 切網格後還原終止／中斷處理器（連同重新套回的 #970）、
+# #1848 房型輸入關讀 room_input_bounds.toml（資料清單多一份）、#1444 鏡像源擦牆路徑不再漏收、#1162 fem_lane.toml 註解改指新位置、#1850 斜天雲零接觸帶通用遮擋不貼面；
+# 依正式 physics_identity_parts 重錄（舊存的物理結果與低頻快取需重算）。
+CODE_DIGEST = "ece8680da2e093393bba33e016bd76bd9b7a3f9faa763f4564fc31a3cb2be2d0"

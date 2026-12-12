@@ -15,8 +15,9 @@ from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanS
 from aosr.physics.report_plan import (
     effective_plan as effective_plan,
     plan_limits as plan_limits,
-    plan_shortfall_text,
+    plan_input_text,
     plan_zone_text,
+    room_dimension_text,
 )
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, calculation_furniture,
@@ -88,9 +89,12 @@ class Scene(BaseModel):
     @classmethod
     def _normalized_surfaces(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
         result = handler(normalized_surfaces(value))
+        dimensions = room_dimension_text(result.room_m)
+        if dimensions is not None:
+            raise ValueError(dimensions)
         validate_surface_partition(result.room_m, result.surface_zones_by_wall)
         if result.plan is not None:
-            short = plan_shortfall_text(result.plan, result.room_m) or plan_zone_text(
+            short = plan_input_text(result.plan, result.room_m) or plan_zone_text(
                 result.plan, result.room_m, result.surface_zones_by_wall)
             if short is not None:
                 raise ValueError(short)

@@ -237,19 +237,15 @@ def _terminate(process: subprocess.Popen[bytes]) -> None:
 
 @contextmanager
 def keep_signal_handlers() -> Iterator[None]:
-    """區塊結束時照 Python 記的處置把 SIGINT、SIGTERM、SIGHUP 重裝一次。
+    """透過共用幾何入口保留 Python 訊號處置，涵蓋切網格與離開區塊時。
 
-    匯出完整模型會叫網格程式庫（gmsh），它收尾時在 C 層把訊號處置改回預設，Python 這邊卻還以為轉換裝著：
-    之後父行程一收到 SIGTERM 就直接死、子行程變孤兒（修補一的端到端考卷量到的）。終點子行程匯出完整模型也包這一層
-    （不然匯出後 SIGTERM 不再轉成中斷）。
+    匯出完整模型會叫網格程式庫（gmsh），它在初始化／收尾時會改掉訊號處置，Python 這邊卻還以為轉換裝著：
+    之後父行程一收到 SIGTERM 就直接死、子行程變孤兒（修補一的端到端考卷量到的）。終點子行程匯出完整模型也包這一層。
     """
-    saved = {number: signal.getsignal(number) for number in FORWARDED_SIGNALS}
-    try:
+    from aosr.geometry.gmsh_signals import keep_signal_handlers as _keep_gmsh_signals
+
+    with _keep_gmsh_signals():
         yield
-    finally:
-        for number, handler in saved.items():
-            if handler is not None:
-                signal.signal(number, handler)
 
 
 def checked_search_compute(device: Device) -> str:

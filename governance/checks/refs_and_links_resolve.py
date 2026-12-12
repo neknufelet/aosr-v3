@@ -103,6 +103,7 @@ LINK_RE = re.compile(r"!?\[[^\]\n]*\]\(\s*(?P<target>[^)\s]+)")
 #   或是至少一個目錄（沒有前綴的相對路徑至少要有一個斜線，不然「檔名.副檔名」滿地都是）。
 #   兩頭的 lookbehind／lookahead 是為了不把一個 token 截半：`>` 在裡面，`<占位>/a/b.c`
 #   脫不掉的時候不會被讀成絕對路徑；`-` 在裡面，`blueprint/.engine-foo/` 不會被截成 `.engine`。
+#   句尾英文句點留在擷取群組外，後面的邊界仍擋住副檔名與路徑的延續。
 SEGMENT = r"[A-Za-z0-9_.*?-]"
 TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_./~>-])"
@@ -110,6 +111,7 @@ TOKEN_RE = re.compile(
     rf"(?:(?:\.\.?/|~/|/)(?:{SEGMENT}+/)*|(?:{SEGMENT}+/)+)"
     rf"{SEGMENT}*\.[A-Za-z0-9*?]{{1,8}}"
     r")"
+    r"\.?"
     r"(?![A-Za-z0-9_./*?-])"
 )
 
