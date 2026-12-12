@@ -1,9 +1,10 @@
-"""用正式分片的全套清點與檔案參數跑畫面考卷，保留每輪 JUnit 和統計。"""
+"""用正式分片的全套清點選出畫面測項，保留每輪 JUnit 和統計。"""
 from __future__ import annotations
 
 import argparse
 import ast
 import csv
+import inspect
 import json
 import os
 import sys
@@ -11,6 +12,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from statistics import median
+from textwrap import dedent
+
+import pytest
 
 from governance.checks.green_shard_evidence import TestKey, _mapped_files, read_junit
 from governance.exit_codes import CLEAN, TOOL_BROKEN, VIOLATION, ToolBroken, note
@@ -49,7 +53,7 @@ def _test_file(nodeid: str) -> str:
 
 
 def select_nodeids(root: Path, collected: Iterable[str]) -> tuple[str, ...]:
-    """按全套清點中實際出現的檔案選題，讓新檔沿用分片的收集設定。"""
+    """保留原有檔案選題介面，供只有測項代號的呼叫端使用。"""
     nodes = tuple(collected)
     files = {_test_file(node) for node in nodes}
     browser_files = {file for file in files if _browser_file(root, file)}
@@ -57,6 +61,57 @@ def select_nodeids(root: Path, collected: Iterable[str]) -> tuple[str, ...]:
     if not selected:
         raise ToolBroken('全套清點沒有找到畫面考卷')
     return selected
+
+
+_PLAYWRIGHT_STARTERS = {'playwright.sync_api.sync_playwright', 'playwright.async_api.async_playwright'}
+
+
+def _playwright_imports(nodes: Iterable[ast.AST]) -> dict[str, str]:
+    imports: dict[str, str] = {}
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name.partition('.')[0]
+                if name == 'playwright':
+                    imports[alias.asname or name] = alias.name if alias.asname else name
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if node.module.partition('.')[0] == 'playwright':
+                imports.update((alias.asname or alias.name, f'{node.module}.{alias.name}') for alias in node.names)
+    return imports
+
+
+class BrowserCollection:
+    def __init__(self) -> None:
+        self.nodeids: set[str] = set()
+        self.module_imports: dict[Path, dict[str, str] | None] = {}
+
+    def run(self, args: list[str], *, plugins: list[object]) -> int:
+        return pytest.main(args, plugins=[*plugins, self])
+
+    def _starts_playwright(self, item: pytest.Function) -> bool:
+        if item.path not in self.module_imports:
+            source = item.path.read_text(encoding='utf-8')
+            self.module_imports[item.path] = (
+                _playwright_imports(ast.parse(source).body) if 'playwright' in source else None
+            )
+        imports = self.module_imports[item.path]
+        if imports is None:
+            return False
+        function = ast.parse(dedent(inspect.getsource(item.function)))
+        aliases = {**imports, **_playwright_imports(ast.walk(function))}
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call):
+                name, dot, suffix = ast.unparse(node.func).partition('.')
+                if f'{aliases.get(name, name)}{dot}{suffix}' in _PLAYWRIGHT_STARTERS:
+                    return True
+        return False
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        for item in session.items:
+            if not isinstance(item, pytest.Function) or PurePosixPath(item.nodeid).parts[:2] != ('tests', 'engine'):
+                continue
+            if 'browser' in item.fixturenames or self._starts_playwright(item):
+                self.nodeids.add(item.nodeid)
 
 
 def partition(
@@ -91,8 +146,7 @@ def write_plan(out: Path, parts: tuple[tuple[str, ...], ...], rounds: int, githu
     out.mkdir(parents=True)
     for index, nodes in enumerate(parts, 1):
         (out / f'expected-{index}.txt').write_text(''.join(f'{node}\n' for node in nodes), encoding='utf-8')
-        files = sorted({_test_file(node) for node in nodes})
-        (out / f'pytest-{index}.args').write_text(''.join(f'{file}\n' for file in files), encoding='utf-8')
+        (out / f'pytest-{index}.args').write_text(''.join(f'{node}\n' for node in nodes), encoding='utf-8')
     matrix = {'round': list(range(1, rounds + 1)), 'part': list(range(1, len(parts) + 1))}
     with github_output.open('a', encoding='utf-8') as stream:
         stream.write(f'rounds={rounds}\nparts={len(parts)}\nmatrix={json.dumps(matrix, separators=(",", ":"))}\n')
@@ -211,7 +265,11 @@ def _prepare(rounds: int, out: Path, github_output: Path) -> None:
         if os.environ.get(name, '').strip():
             raise ToolBroken(f'全套清點不收環境帶進來的選項或外掛：{name}')
     root = Path.cwd()
-    selected = select_nodeids(root, collect_nodeids(root=root))
+    browser = BrowserCollection()
+    collected = collect_nodeids(root=root, runner=browser.run)
+    selected = tuple(sorted(node for node in collected if node in browser.nodeids))
+    if not selected:
+        raise ToolBroken('全套清點沒有找到畫面考卷')
     files = tuple(sorted({_test_file(node) for node in selected}))
     repository, branch = os.environ['GITHUB_REPOSITORY'], os.environ['AOSR_DEFAULT_BRANCH']
     # 首次手動驗收即使指定分支，仍取主線的正式歷史耗時。
