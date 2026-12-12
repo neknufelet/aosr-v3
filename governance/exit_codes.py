@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
@@ -212,7 +213,7 @@ def run(
     """每支檢查的外殼：解析參數、列舉檔案、印報告行、決定 0／1／2。
 
     ``check(scan_root, files)`` 回傳違規訊息的 list，空 list 就是乾淨。
-    它可以 raise ToolBroken 表示「這一跑不算數」。
+    它可以 raise ToolBroken 表示「這一跑不算數」。未預期的例外也回 2，並保留追蹤訊息。
 
     ``targets`` 是那支檢查的掃描面（它真的會讀／會判的檔）。帶 ``--list-files`` 跑的時候
     只叫它、不叫 ``check``——列舉模式不下判斷，所以也不會跑動態探針、不會遞迴。
@@ -234,11 +235,15 @@ def run(
         if args.list_files:
             return _list_only(root, files, targets)
         hits = check(root, files)
-    except ToolBroken as exc:
+    except Exception as exc:
         # 列舉模式不印報告行（那一行是判決的收據，這一跑沒有判決），其餘照舊。
         if not args.list_files:
             report(args.scan_root, len(files), 0)
-        print(f"FAIL(2) 工具自壞：{exc}", file=sys.stderr)
+        message = str(exc)
+        if not isinstance(exc, ToolBroken):
+            message = f"未預期的例外 {type(exc).__name__}：{message}"
+            traceback.print_exc()
+        print(f"FAIL(2) 工具自壞：{message}", file=sys.stderr)
         return TOOL_BROKEN
 
     for hit in hits:
