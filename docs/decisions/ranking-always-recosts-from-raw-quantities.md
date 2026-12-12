@@ -1,7 +1,7 @@
 ---
 title: 排名層從原始量重算代價，排名列分開呈現名次、外部驗收、複核與推薦
 date_created: 2026-09-21
-date_modified: 2026-12-11
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: "ranking-row-separates-rank-acceptance-review-recommendation.md"
@@ -14,8 +14,6 @@ summary: "排名層只用這一跑的登記簿與評估原始量重算類代價�
 > **現在的決定**：排名層用本次登記簿從原始量重算類代價；排名列分開呈現名次、外部驗收、複核與推薦，帶複核警戒的候選仍可排名。
 > **拍板**：老闆 2026-09-21：「A」
 > **以這幾張為準**：代價來源以本紙為準；排名列見 `src/aosr/scoring/ranking_models.py`、推薦狀態見 `src/aosr/scoring/recommendation.py`。
-
-排名列的四格另見老闆 2026-09-23 對 #449 的看法，拍板段保留當時的摘要。
 
 ## 問題
 
@@ -33,7 +31,6 @@ summary: "排名層只用這一跑的登記簿與評估原始量重算類代價�
 2. **B：驗過才收。** 保留上游代價，但要求登記簿指紋等於這一跑、每一類的必備分項齊全，不合才重算。
 
 排名列的選擇是維持外部驗收原義，把複核和推薦分開記錄。
-原文見[第三季封存摘要的排名列舊紙節](../archive/history-2026-q3.md#ranking-row-separates-rank-acceptance-review-recommendationmd)。
 
 ## 決定
 
@@ -61,7 +58,6 @@ summary: "排名層只用這一跑的登記簿與評估原始量重算類代價�
 代價是「原始量」加「這一跑的規則」的函數，兩樣排名層手上都有，重算很便宜；留著第二個來源，就要另外維護一份「每一類必備哪些分項」的清單去驗它，新增一類時那份清單最容易漏，漏了就回到同一個洞。只留一個來源，洞直接不存在。
 
 外部驗收判已知問題，複核狀態交代待確認事項；受控狀態和原因清單讓後續複核有據可查。
-原文見[第三季封存摘要的排名列舊紙節](../archive/history-2026-q3.md#ranking-row-separates-rank-acceptance-review-recommendationmd)。
 
 ## 代價
 
@@ -70,7 +66,6 @@ summary: "排名層只用這一跑的登記簿與評估原始量重算類代價�
 - 這一張不處理「比較身分不夠完整」（票 #393）與「缺資料反而得利」（票 #394、#395），那是另外的洞。
 
 排名輸出需要提供複核與推薦狀態和原因；警戒解除的證據和流程留待後續決定。
-原文見[第三季封存摘要的排名列舊紙節](../archive/history-2026-q3.md#ranking-row-separates-rank-acceptance-review-recommendationmd)。
 
 ## 拍板
 
