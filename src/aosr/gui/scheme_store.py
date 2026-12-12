@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -62,6 +62,42 @@ def read_scheme_and_version(path: Path) -> tuple[Scheme, str]:
     """打開一份：內容與版本取自同一次讀的位元組（分兩次讀，中間別的分頁存了，就會拿舊內容配新版本，再存回去蓋掉那邊）。"""
     raw = path.read_bytes()
     return checked_scheme(json.loads(raw.decode("utf-8"))), file_version(raw)
+
+
+def run_wanted_version(body: Mapping[object, object], header_version: str | None) -> str | None:
+    """從起算請求（內文 version 或標頭 If-Match）取呼叫端要核對的方案版本；都沒帶回 None（舊呼叫端照舊）。"""
+    body_version = body.get("version")
+    if body_version is not None and not isinstance(body_version, str):
+        raise ValueError("版本必須是字串")
+    if body_version is not None and header_version is not None and body_version != header_version:
+        raise ValueError("標頭與內文的版本不一致")
+    return body_version if body_version is not None else header_version
+
+
+def run_scheme_if_current(
+    lock: AbstractContextManager[object],
+    data_dir: Path,
+    path: Path,
+    body: Mapping[object, object],
+    header_version: str | None,
+    start: Callable[[Scheme], Response],
+) -> Response:
+    """同一把工作鎖裡先核換檔紀錄與方案版本（有帶 ``wanted`` 才核），過了才在鎖內開算並登記執行中（#1845）。"""
+    wanted = run_wanted_version(body, header_version)
+    with lock:
+        if (words := unfinished_words(data_dir, path.stem)) is not None:
+            return _refused(words)
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            if wanted is not None:
+                return _refused(f"方案「{path.stem}」已經不在了（可能是別的分頁刪掉了），"
+                                "這一次沒有開算；請重新整理這一頁重看")
+            raise
+        if wanted is not None and wanted != file_version(raw):
+            return _refused(f"方案「{path.stem}」在存好之後又被改過（可能是別的分頁存的），"
+                            "這一次沒有開算；請重新打開或重新整理這一頁重看過再算")
+        return start(checked_scheme(json.loads(raw.decode("utf-8"))))
 
 
 def same_saved_scheme(path: Path, scheme: Scheme) -> bool:
