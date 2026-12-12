@@ -3,7 +3,7 @@
 - 分數、權重、門檻、精度與計算裝置只有 Florian 能改。要改先問，不准為過關放寬。
 - 新考卷先在舊程式跑出紅，再在新程式跑出綠，附兩次輸出。
 - 公開專案不放客戶真實資料（#314）。
-- 停止條件 → `handoff.md` 的 #245 停止規則、`docs/decisions/five-seats.md`「決定」節的審修輪次，兩版待 Florian 定案。
+- 停止條件 → `docs/decisions/five-seats.md`「決定」節。
 - 引擎在 `src/aosr/`，舊引擎不搬。每段交付能跑的小功能，從第一行起遵守全部規矩。
 - 一票一樹，開、列、拆只走 `uv run python -m governance.worktrees`。
 - 規矩節不手改。改卡後跑 `uv run python -m governance.render_entry`。
