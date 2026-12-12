@@ -1,7 +1,7 @@
 ---
 title: 分工：老闆、指揮、工人、驗收，有時對抗
 date_created: 2026-09-09
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: ""

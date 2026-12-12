@@ -1,7 +1,7 @@
 ---
 title: 不立的候選卡：五張砍掉、身分字串那張收窄改寫（四張舊紙合成一張）
 date_created: 2026-09-21
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: "drop-handoff-replayable-card.md, drop-review-findings-card.md, drop-text-format-consistent-card.md, drop-two-ticket-cards-keep-identity-strings.md"

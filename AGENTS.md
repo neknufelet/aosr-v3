@@ -1,39 +1,37 @@
 # 開工只讀這份
 `CLAUDE.md` 只指向這裡。動契約、裁判或門檻先查決策紙。
 - 分數、權重、門檻、精度與計算裝置只有 Florian 能改。要改先問，不准為過關放寬。
-- 新考卷先在舊程式跑出紅，再在新程式跑出綠，附兩次輸出。
+- 新考卷先在舊程式跑紅，再在新程式跑綠，附兩次輸出。
 - 公開專案不放客戶真實資料（#314）。
 - 停止條件 → `docs/decisions/five-seats.md`「決定」節。
-- 引擎在 `src/aosr/`，舊引擎不搬。每段交付能跑的小功能，從第一行起遵守全部規矩。
+- 引擎在 `src/aosr/`，舊引擎不搬。每段交付可跑的小功能，從第一行起遵守全部規矩。
 - 一票一樹，開、列、拆只走 `uv run python -m governance.worktrees`。
 - 規矩節不手改。改卡後跑 `uv run python -m governance.render_entry`。
 ## 驗證
-- 推前跑 `uv run python -m governance.run_checks`。要計入本機全套測試，先用 `uv run pytest --junitxml=governance/receipts/pytest.junit.xml` 產收據。
+- 推前跑 `uv run python -m governance.run_checks`。本機全套測試要計入，先跑 `uv run pytest --junitxml=governance/receipts/pytest.junit.xml` 產收據。
 - 本機只是宣稱，雲端 `verify`（程式與完整測試）和 `acceptance`（驗收行）都綠才算。
 - `tests/engine/slow_*.py` 雲端不收，合併前由驗收者在本機跑。
-## 做什麼事讀哪份
-決策紙在 `docs/decisions/`，一題一檔，`*` 省略檔名後段。
-- 查狀態 → <https://neknufelet.github.io/aosr-v3/>
-- 查待辦 → <https://github.com/neknufelet/aosr-v3/issues>
-- 待拍板、暫緩卡 → 票標籤 `decision`、`deferred-cards`
-- 接手全案 → `handoff.md`
-- 引擎交付 → `engine-first-*`
-- 派工、審查、驗收與重跑 → `five-seats.md`
-- 工作樹 → `worktrees-*`
-- 開票、關票 → `issue-lifecycle-*`
-- 合併與雲端 → `main-branch-*`、`cloud-run-*`、`.github/workflows/`
-- 雲端紅燈、跨機器容差 → `verification-split-*`
-- 使用或重錄舊答案前先查家目錄保護 → `docs/cairn/lessons-*`
-- 使用或重錄舊答案 → `legacy-answers-*`
-- 立卡、退卡 → `card-admission-threshold.md`、`card-admission-criterion-*`、`candidate-cards-*`
-- 查立卡、退卡來歷 → `DIRECTION.md`、`v2-audit/lessons.json`、`blueprint/cards-38.json`
-- 查規矩檢查與必紅樣本 → `governance/checks/`、`governance/fixtures/`
-- 寫決策紙 → `docs-classes-*`
-- 改精度、分數或排名前先停問 Florian → `precision-contracts-*`、`quality-evaluation-*`、`ranking-*`、`candidate-envelope-*`
-- 改房型或搜尋 → `optimization-stages-*`、`shared-search-*`
-- 改第三階段或顯卡精度 → `stage-three-*`、`docs/cairn/fem-stage3-*`
-- 查踩過的坑與長計算 → `docs/cairn/lessons-*`
-- 查封存決定 → `docs/archive/history-2026-q*`
+## 索引（決策紙一題一檔）
+- 狀態 <https://neknufelet.github.io/aosr-v3/>
+- 待辦 <https://github.com/neknufelet/aosr-v3/issues>
+- [全案交接](handoff.md)
+- 待拍板、暫緩卡看票標籤 `decision`、`deferred-cards`
+- 引擎交付 `docs/decisions/engine-first-*.md`
+- 派工、審查、驗收、重跑 `docs/decisions/five-seats.md`
+- 工作樹 `docs/decisions/worktrees-*.md`
+- 開票、關票 `docs/decisions/issue-lifecycle-*.md`
+- 合併與雲端 `docs/decisions/main-branch-*.md`、`docs/decisions/cloud-run-*.md`、[工作流程](.github/workflows/)
+- 雲端紅燈、跨機容差 `docs/decisions/verification-split-*.md`
+- 踩坑、長計算、家目錄保護 `docs/cairn/lessons-*.md`
+- 使用或重錄舊答案前先查上列家目錄保護，再讀 `docs/decisions/legacy-answers-*.md`
+- 立卡、退卡 `docs/decisions/card-admission-threshold.md`、`docs/decisions/card-admission-criterion-*.md`、`docs/decisions/candidate-cards-*.md`
+- 立卡、退卡來歷 [方向](DIRECTION.md)、`v2-audit/lessons.json`、`blueprint/cards-38.json`
+- [規矩檢查](governance/checks/)與[必紅樣本](governance/fixtures/)
+- 寫決策紙 `docs/decisions/docs-classes-*.md`
+- 改精度、分數或排名前先停問 Florian → `docs/decisions/precision-contracts-*.md`、`docs/decisions/quality-evaluation-*.md`、`docs/decisions/ranking-*.md`、`docs/decisions/candidate-envelope-*.md`
+- 房型或搜尋 `docs/decisions/optimization-stages-*.md`、`docs/decisions/shared-search-*.md`
+- 第三階段或顯卡精度 `docs/decisions/stage-three-*.md`、`docs/cairn/fem-stage3-*.md`
+- 封存決定 `docs/archive/history-2026-q*.md`
 ## 習慣（靠人守）
 - 大包資料寫檔，派工只給路徑。代號回原檔核對。
 - 數字附證據，沒跑標「未驗，推測」。狀態入版控前先問能否現算。
