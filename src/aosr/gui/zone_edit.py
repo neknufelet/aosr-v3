@@ -22,7 +22,7 @@ from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
 from aosr.gui.zone_cut_seams import (
     across_seam, door_covers_part_of_fill, door_head_strip, frame_splits_head_fill, head_seam_meets_frame, join_marks,
-    side_seam_meets_frame, sliding_floor_door,
+    side_seam_meets_frame, sliding_floor_door, window_seam_meets_frame,
 )
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
@@ -344,6 +344,9 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
     fixed = setting is None or mode == DEFAULT_MODE
     both_retained = old in retained and new in retained
     for before, after in moves:
+        if mode == "search" and (both_retained or absorbs) and window_seam_meets_frame(
+                strip, old_fill, new_fill, before, after, MIN_SIDE_M, EDGE_MERGE_TOL):
+            return True
         search_follows = mode == "search" and (both_retained or (
             absorbs and after.v_m[1] < height - EDGE_MERGE_TOL
             and door_covers_part_of_fill(after, old_fill, EDGE_MERGE_TOL)
