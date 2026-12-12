@@ -1,7 +1,7 @@
 ---
 title: 頻率軸：細軸到 8000 Hz 帶上緣、報表含 8000 Hz 帶、帶內密軸 0.5 Hz 一視同仁
 date_created: 2026-10-06
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: "dense-band-axis-half-hertz-is-converged.md, geometric-axis-ceiling-is-8khz-band-upper-edge.md, report-bands-include-8khz-octave.md"
@@ -38,13 +38,13 @@ summary: "2026-09-22 同日拍的三題收在一處：幾何路細軸到 8000 Hz
 ### 一、細軸上限與脫鉤（#347 採 A）
 
 1. `GEOMETRIC_AXIS_UPPER_HZ`（幾何路細軸上限）是 `8000·√2` Hz，正式 1/24 八度細軸取不超過這個上限的最後一點（#347 當時 220 點，末點 11166.8 Hz）。這一條修正 `stage-nine-reflection-order-is-a-setting.md` 第 6 條原本的上緣。
-2. 細軸上限不再由最後一個報表帶反推（脫鉤）。當時報表帶清單仍是 125～4000 Hz；同日稍後由第二題加了 8000 Hz，脫鉤這一條不變。
-3. `timbre_balance.ripple_range_hz`（音色起伏計分範圍）上緣是 8000 Hz（下緣 10-25 #558 改過，整段以 `src/aosr/config/data/quality_targets.toml` 為準）。起伏平滑寬度是零，所以不另加半窗；傾斜的 1/3 八度平滑半窗仍完整落在細軸內。
+2. 細軸上限不再由最後一個報表帶反推（脫鉤）；報表帶清單另由第二題定。
+3. `timbre_balance.ripple_range_hz`（音色起伏計分範圍）上緣是 8000 Hz（下緣由 #558 另定，整段以 `src/aosr/config/data/quality_targets.toml` 為準）。起伏平滑寬度是零，所以不另加半窗；傾斜的 1/3 八度平滑半窗仍完整落在細軸內。
 4. 本紙不動 `timbre_balance.tilt_fit_range_hz`（音色傾斜擬合範圍，80～4000 Hz）。它的值住品質登記簿（測試基線，正式值等 #358）；音色傾斜容許帶 1.0 的推導以這段範圍為前提，推導寫在 `timbre-tilt-target-tolerance-worse-reference.md`。要動得老闆另拍。
 5. 本紙不改有限元素路的 300 Hz 上限與全部有限元素頻點（當時 94 點）。
 6. 能力表 `src/aosr/config/data/capabilities.toml`：
-   - 宣告整條細軸的列，`frequency_hz` 上限寫細軸末點取整 11166。#347 當時是五列（三路報表三種材料形式、型錄反推、音色評估器），由 5583 改成 11166。
-   - 逐帶入口 `late_energy` 那列寫報表帶範圍：#347 當時仍是 125～4000；第二題加帶時改成 125～8000，由考卷 `test_report_bands_8khz.py::test_late_energy_capability_row_spans_exactly_the_report_band_centers` 守。
+   - 宣告整條細軸的列，`frequency_hz` 上限寫細軸末點取整 11166（#347 改的是五列：三路報表三種材料形式、型錄反推、音色評估器）。
+   - 逐帶入口 `late_energy` 那列寫報表帶範圍 125～8000，由考卷 `test_report_bands_8khz.py::test_late_energy_capability_row_spans_exactly_the_report_band_centers` 守。
 7. 評估器邊界：`src/aosr/scoring/timbre.py` 的半窗在平滑寬度 0 時回 0。不平滑就沒有視窗、也就沒有捨入護欄；否則依賴上界會比計分上界高一根頭髮，資料剛好量到 8000.0 Hz 的曲線會被判「計分範圍有缺」。
 
 ### 二、報表八度帶納入 8000 Hz（#437 採 B）
