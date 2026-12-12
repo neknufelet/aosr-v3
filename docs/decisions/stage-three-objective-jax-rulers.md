@@ -17,7 +17,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 
 ## 問題
 
-第一部分（鏡像法振幅）：
+第一部分（鏡像法振幅，原文）：
 
 第三階段要對牆面材料取梯度（#562）。`docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md` 表二鏡像法那一列定了：幾何的路徑、距離、到達時間與入射角用中央處理器雙精度，第三階段用 JAX（自動微分計算庫）在顯卡上用單精度。第三階段幾何不變、只改表面阻抗，所以路徑表固定，只有每條路徑的反射乘積（每次反彈 `R=(Z·cosθ−ρc)/(Z·cosθ+ρc)` 連乘）隨阻抗 Z 變。
 正式顯卡鏈是材料與替身單精度，進六類評分前升 complex128（#1779），見 `docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md`。
@@ -36,7 +36,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 
 採選項 A。
 
-### 第一部分：鏡像法振幅（2026-10-28）
+### 第一部分：鏡像法振幅（2026-10-28，原文）
 
 - 登記簿 `blueprint/precision_contracts.toml` 新增 `amplitude_jax_vs_python`＝`2^-48`，單位 absolute，**暫定**。比的是 JAX 雙精度對現有 Python 雙精度實作。
 - 同一個基底餵進現有五支界線函式：反射乘積每分量絕對差（`reflection_tolerance`）、路徑壓力相對差（`pressure_tolerance`）、總壓力的平方相加開根（`total_pressure_tolerance`）、反射能量（`reflected_energy_tolerance`，地板取同一個基底）、直達能量相對差（`direct_energy_tolerance`，取同一個基底）。裁判與變異考卷在 `tests/engine/test_amplitude_jax.py`。
@@ -68,7 +68,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 
 ## 為什麼
 
-第一部分：
+第一部分（原文）：
 
 2026-10-28 在本機（中央處理器、JAX 0.10.1）實測，四組三階 63 條路徑的案例：兩組振幅答案的輸入（flat、varied，6 個頻點）、同一間房配 220 點幾何路頻率軸與隨頻率變的阻抗（dense）、兩面構造牆的逐角阻抗（construction，對照現有 `WallReflectionSources.apply`）。
 
@@ -102,7 +102,7 @@ JAX 雙精度對現有 Python 雙精度：
 
 ## 代價
 
-第一部分：
+第一部分（原文）：
 
 - 數字只在一台中央處理器上量過；別台中央處理器或換函式庫版本時會不會吃掉 8 倍餘裕，未驗。
 - 沒在顯卡上量：本機的 JAX 沒有顯卡版，單精度數字全是中央處理器上的；顯卡單精度的差距未驗（推測同量級），那把尺另立。
