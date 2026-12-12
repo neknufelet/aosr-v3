@@ -1,4 +1,4 @@
-"""搬門留下不足最小邊的舊補滿區時，整次搬動退回。恰好完全蓋住舊區則可以搬。"""
+"""全同做法牆搬門時重切，舊分界旁的窄條與被蓋住的舊區都接回同一份牆面。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,12 +10,16 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import zone_edit_routes
+from tests.engine._opening_partition import assert_fresh_partition
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import DOOR, _material, _open_openings, _pick
 from tests.engine.test_gui_initial_openings_design_browser import _design, _room_with_front, _stored, _stored_front
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _save, _write
 from tests.engine.test_gui_opening_drag_keeps_auto_ids import WALL, Doc, _spans
 from tests.engine.test_gui_opening_wall_browser import _drag
+
+# Florian 2026-12-13：「A 每次重新切（代號會重編）」「A 重新切（跟一開始放在那裡一樣）」。
+# 取代 #1710 對全同做法牆保留補滿區代號的決定。
 
 BEFORE = {"auto7": [0.0, 2.0], "auto2": [2.0, 3.0], "auto9": [3.0, 4.0], "z1": [4.0, 5.0], "auto13": [5.0, 6.0]}
 AUTOS = ("auto7", "auto2", "auto9", "auto13")
@@ -44,17 +48,12 @@ def test_cutting_a_door_next_to_an_old_auto_seam(settings: Doc, left: float) -> 
                                "boxes": [{"id": "z1", "u_m": [left, left + 1.0], "v_m": [0.0, 3.2]}],
                                "zone_settings": {"x0": settings}})
     cut = cast(Doc, response.json())
-    if left == 2.1:
-        assert response.status_code == 400, cut
-        assert cut["thin"] == [{"u_m": [2.0, 2.1], "v_m": [0.0, 3.2]}]
-        assert "auto2" in str(cut["error"])
-        return
     assert response.status_code == 200, cut
-    assert _spans(cast(list[Doc], cut["zones"])) == {"auto7": [0.0, 2.0], "z1": [2.0, 3.0], "auto9": [3.0, 5.0], "auto13": [5.0, 6.0]}
-    assert cut["inherited"] == {"auto7": "auto7", "z1": "z1", "auto9": "auto9", "auto13": "auto13"}
+    assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+    assert _spans(cast(list[Doc], cut["zones"]))["z1"] == [left, left + 1.0]
 
 
-def test_drag_that_would_merge_a_thin_strip_leaves_the_saved_wall_as_it_was(tmp_path: Path, browser: Browser, settings: Doc) -> None:
+def test_drag_past_an_old_auto_seam_saves_the_rebuilt_wall(tmp_path: Path, browser: Browser, settings: Doc) -> None:
     _write(tmp_path, _room_with_old_seams())
     if settings:
         _design(tmp_path, {"x0": settings})
@@ -65,11 +64,13 @@ def test_drag_that_would_merge_a_thin_strip_leaves_the_saved_wall_as_it_was(tmp_
         _pick(page, 0)
         with page.expect_response("**/api/zone-cut") as response:
             _drag(page, (4.5, 1.6), (2.6, 1.6))
-        assert response.value.status == 400, response.value.text()
-        expect(page.locator("#initial-openings-note")).to_contain_text("最小邊")
-        expect(page.locator(".initial-opening").get_by_label("離左")).to_have_value("4")
+        assert response.value.status == 200, response.value.text()
+        cut = cast(Doc, response.value.json())
+        assert_fresh_partition(cut, settings, width=6.0, height=3.2)
+        expect(page.locator("#initial-openings-note")).to_be_empty()
+        expect(page.locator(".initial-opening").get_by_label("離左")).to_have_value("2.1")
         _save(page, design=bool(settings))
-        assert _spans(_stored_front(tmp_path)) == BEFORE
+        assert _spans(_stored_front(tmp_path)) == _spans(cast(list[Doc], cut["zones"]))
         if settings:
-            assert _stored(tmp_path, "designs")["zones"] == {"x0": settings}
+            assert _stored(tmp_path, "designs")["zones"] == {"x0": dict.fromkeys(cast(list[str], cut["filled_ids"]), settings["auto7"])}
         assert watched.page_errors == []

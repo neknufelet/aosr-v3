@@ -10,6 +10,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import zone_edit_routes
+from tests.engine._opening_partition import assert_fresh_partition, legacy_right_wall
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -18,6 +19,9 @@ from tests.engine.test_gui_input_room_section_browser import _opened, _write
 from tests.engine.test_gui_opening_drag_keeps_auto_ids import Doc
 from tests.engine.test_gui_opening_move_near_frame import SAME_DESIGN
 from tests.engine.test_gui_opening_wall_browser import PLACE, SCREEN
+
+# Florian 2026-12-13：「A 每次重新切（代號會重編）」「A 重新切（跟一開始放在那裡一樣）」。
+# 取代 #1710 對全同做法牆保留補滿區代號的決定。
 
 # 右牆鏡像，畫面向左時 u 增加。第二次往右 0.6 依既有吸附貼牆。
 DRAG_TARGETS = (2.45, 2.15, 1.85, 1.55, 1.25, 0.65, 0.0, 0.3, 0.6)
@@ -47,29 +51,24 @@ def test_door_moves_repeatedly_on_the_right_wall(targets: tuple[float, ...], sea
     walls = cast(dict[str, list[Doc]], cast(Doc, scheme["scene"])["surface_zones_by_wall"])
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
         for u in targets:
+            settings = {str(zone["id"]): SAME_DESIGN for zone in walls["xL"]
+                        if search and str(zone["id"]).startswith("auto")}
             response = _move(client, scheme, walls["xL"], u, search)
             assert response.status_code == 200, (u, response.json())
             cut = cast(Doc, response.json())
             walls["xL"] = cast(list[Doc], cut["zones"])
             door, = [zone for zone in walls["xL"] if zone["id"] == "door"]
             assert door["u_m"] == [u, round(u + 0.95, 2)]
-            if search and targets == DRAG_TARGETS and u == DRAG_TARGETS[3]:
-                inherited = cast(dict[str, str], cut["inherited"])
-                for identifier in ("auto7", "auto3", "auto5"):
-                    assert inherited.get(identifier) == identifier
-                # Florian 2026-12-12：「讓門過去，太窄那塊自動併到隔壁」——窗線下只剩 0.15 m 的 auto8 併進 auto7。
-                assert "auto8" not in {zone["id"] for zone in walls["xL"]}
+            assert_fresh_partition(cut, settings, width=5.5, height=3.15)
 
 
 @pytest.mark.parametrize("difference", ["material", "design"])
 def test_nearby_side_seam_with_different_surface_still_blocks(difference: str) -> None:
     scheme = deepcopy(ZONE_NAMING_SCHEME)
     walls = cast(dict[str, list[Doc]], cast(Doc, scheme["scene"])["surface_zones_by_wall"])
+    # 混做法仍須保留既有分界，直接用基準版留有該分界的牆面。
+    walls["xL"] = legacy_right_wall("side")
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
-        for u in DRAG_TARGETS[:3]:
-            response = _move(client, scheme, walls["xL"], u, False)
-            assert response.status_code == 200, response.text
-            walls["xL"] = cast(list[Doc], response.json()["zones"])
 
         zones = walls["xL"]
         adjacent, = [zone for zone in zones if zone["u_m"] == [1.4, 1.85] and zone["v_m"] == [0.0, 1.12]]
@@ -90,11 +89,9 @@ def test_nearby_side_seam_with_different_surface_still_blocks(difference: str) -
 def test_search_seam_above_window_sill_follows_frame_with_both_ids() -> None:
     scheme = deepcopy(ZONE_NAMING_SCHEME)
     walls = cast(dict[str, list[Doc]], cast(Doc, scheme["scene"])["surface_zones_by_wall"])
+    # 混做法仍須保留既有分界，直接用基準版留有該分界的牆面。
+    walls["xL"] = legacy_right_wall("side")
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
-        for u in DRAG_TARGETS[:3]:
-            response = _move(client, scheme, walls["xL"], u, False)
-            assert response.status_code == 200, response.text
-            walls["xL"] = cast(list[Doc], response.json()["zones"])
         response = client.post("/api/zone-cut", json={
             "scheme": scheme, "wall": "xL", "keep_fill_ids": True,
             "zone_settings": {"xL": {"auto3": SAME_DESIGN, "auto5": SAME_DESIGN}},

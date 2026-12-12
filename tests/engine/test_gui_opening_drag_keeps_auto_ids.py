@@ -10,11 +10,15 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import zone_edit_routes
+from tests.engine._opening_partition import assert_fresh_partition
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import DOOR, _material, _open_openings, _pick
 from tests.engine.test_gui_initial_openings_design_browser import _design, _room_with_front, _stored, _stored_front
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _save, _write
 from tests.engine.test_gui_opening_wall_browser import _drag
+
+# Florian 2026-12-13：「A 每次重新切（代號會重編）」「A 重新切（跟一開始放在那裡一樣）」。
+# 取代 #1710 對全同做法牆保留補滿區代號的決定。
 
 Doc = dict[str, object]
 WALL = {"kind": "constant_impedance", "impedance_pa_s_m": 7654.0}
@@ -48,8 +52,12 @@ def _spans(zones: list[Doc]) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("settings", [{}, {"x0": SETTINGS}], ids=["no-design", "different-designs"])
-def test_opening_move_keeps_adjacent_fill_seam_and_ids(settings: Doc) -> None:
+def test_opening_move_rebuilds_uniform_fill_and_keeps_mixed_seam_ids(settings: Doc) -> None:
     cut = _moved(_partitioned_wall(), 3.5, settings)
+    if not settings:
+        assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+        assert _spans(cast(list[Doc], cut["zones"]))["z1"] == [3.5, 4.5]
+        return
     assert _spans(cast(list[Doc], cut["zones"])) == {"auto7": [0.0, 2.0], "auto2": [2.0, 3.5], "z1": [3.5, 4.5], "auto13": [4.5, 6.0]}
     assert set(cast(list[str], cut["filled_ids"])) == {"auto7", "auto2", "auto13"}
     assert cut["inherited"] == {"auto7": "auto7", "auto2": "auto2", "z1": "z1", "auto13": "auto13"}
@@ -68,7 +76,7 @@ def test_opening_move_gives_only_the_extra_fragment_a_new_id() -> None:
 
 
 @pytest.mark.parametrize("settings", [{}, SETTINGS], ids=["no-design", "different-designs"])
-def test_dragging_a_door_saves_the_original_ids_and_design_settings(tmp_path: Path, browser: Browser, settings: Doc) -> None:
+def test_dragging_a_door_saves_the_partition_and_mixed_design_settings(tmp_path: Path, browser: Browser, settings: Doc) -> None:
     _write(tmp_path, _partitioned_wall())
     if settings:
         _design(tmp_path, {"x0": settings})
@@ -82,7 +90,12 @@ def test_dragging_a_door_saves_the_original_ids_and_design_settings(tmp_path: Pa
         assert response.value.ok, response.value.text()
         expect(page.locator(".initial-opening").get_by_label("離左")).to_have_value("3.5")
         _save(page, design=bool(settings))
-        assert _spans(_stored_front(tmp_path)) == {"auto7": [0.0, 2.0], "auto2": [2.0, 3.5], "z1": [3.5, 4.5], "auto13": [4.5, 6.0]}
+        stored = _spans(_stored_front(tmp_path))
         if settings:
+            assert stored == {"auto7": [0.0, 2.0], "auto2": [2.0, 3.5], "z1": [3.5, 4.5], "auto13": [4.5, 6.0]}
             assert _stored(tmp_path, "designs")["zones"] == {"x0": settings}
+        else:
+            cut = cast(Doc, response.value.json())
+            assert_fresh_partition(cut, {}, width=6.0, height=3.2)
+            assert stored == _spans(cast(list[Doc], cut["zones"]))
         _assert_quiet(watched)

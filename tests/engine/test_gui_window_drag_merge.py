@@ -10,6 +10,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, zone_edit_routes
+from tests.engine._opening_partition import assert_fresh_partition
 from tests.engine._zone_naming_room import write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import _open_openings
@@ -17,6 +18,9 @@ from tests.engine.test_gui_input_room_section_browser import _opened, _write
 from tests.engine.test_gui_opening_drag_keeps_auto_ids import Doc
 from tests.engine.test_gui_opening_wall_browser import PLACE, _drag
 from tests.engine.test_gui_search_door_narrow_merge import _right_wall
+
+# Florian 2026-12-13：「A 每次重新切（代號會重編）」「A 重新切（跟一開始放在那裡一樣）」。
+# 取代 #1710 對全同做法牆保留補滿區代號的決定。
 
 DATA = Path(__file__).with_name("data") / "window_drag_merge"
 WIDTH, HEIGHT = 5.5, 3.15
@@ -62,15 +66,14 @@ def _assert_partition(cut: Doc, left: float) -> None:
 
 @pytest.mark.parametrize("delta", [-0.1, 0.1, 0.3, 0.5, 1.0])
 def test_search_window_move_absorbs_narrow_strips(delta: float) -> None:
+    payload = _request(delta)
     with TestClient(Starlette(routes=zone_edit_routes())) as client:
-        reply = client.post("/api/zone-cut", json=_request(delta))
+        reply = client.post("/api/zone-cut", json=payload)
     assert reply.status_code == 200, reply.text
     cut = cast(Doc, reply.json())
     _assert_partition(cut, 0.4 + delta)
-    if delta == 0.1:
-        inherited = cast(dict[str, str], cut["inherited"])
-        assert {"auto17", "auto26", "auto35"}.isdisjoint(inherited.values())
-        assert all(inherited.get(key) == key for key in ("auto1", "auto9", "auto10", "auto11", "auto36"))
+    settings = cast(dict[str, dict[str, Doc]], payload["zone_settings"])
+    assert_fresh_partition(cut, settings["xL"], width=WIDTH, height=HEIGHT)
 
 
 @pytest.mark.parametrize("difference", ["material", "scattering", "design"])
