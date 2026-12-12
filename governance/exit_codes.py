@@ -239,9 +239,13 @@ def run(
         # 列舉模式不印報告行（那一行是判決的收據，這一跑沒有判決），其餘照舊。
         if not args.list_files:
             report(args.scan_root, len(files), 0)
-        message = str(exc)
-        if not isinstance(exc, ToolBroken):
-            message = f"未預期的例外 {type(exc).__name__}：{message}"
+        try:
+            message = str(exc)
+        except Exception:
+            message = None
+        if message is None or not isinstance(exc, ToolBroken):
+            detail = "例外訊息無法轉成文字" if message is None else message
+            message = f"未預期的例外 {type(exc).__name__}：{detail}"
             traceback.print_exc()
         print(f"FAIL(2) 工具自壞：{message}", file=sys.stderr)
         return TOOL_BROKEN
