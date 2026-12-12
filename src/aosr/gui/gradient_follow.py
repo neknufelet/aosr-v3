@@ -42,7 +42,7 @@ from starlette.routing import Route
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
-from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
+from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
@@ -353,7 +353,7 @@ class GradientFollow:
         failures: list[str] = []
         adoption = self._adoption(job_id)
         if steps and isinstance(steps[-1], dict) and steps[-1].get("state") == "finished" and steps[-1].get("exit_code") != 0:
-            failures = _lines(logs[-1], lambda line: FAILURE_MARK in line)
+            failures = [public_coverage_failure(line) for line in _lines(logs[-1], lambda line: FAILURE_MARK in line)]
         tries, names = ([], None) if folder is None else self._tries(job_id, Path(str(folder)))
         reference = self._reference_only(job_id, adoption)
         return {**({} if reference is None else {"reference_only": reference}),

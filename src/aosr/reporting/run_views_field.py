@@ -25,6 +25,7 @@ from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SE
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_FREQUENCIES_HZ
 from aosr.geometry.shoebox import Point, Room
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
+from aosr.physics.fem_batch import FemEnergyValues
 from aosr.physics.fem_helmholtz import (
     P2Operators, _point_operator, assemble_p2_operators, checked_impedance_rows, checked_zone_impedance_rows,
     point_source_load,
@@ -185,7 +186,9 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
     finally:
         sweep.close()
     return FieldSolve(
-        energies={pair: tuple(float(abs(value) ** 2) for value in values) for pair, values in pressures.items()},
+        energies={pair: FemEnergyValues(
+            (float(abs(value) ** 2) for value in values), values)
+            for pair, values in pressures.items()},
         planes=planes, frequencies_hz=tuple(frequencies[index] for index in sorted(keep)),
         energy_by_speaker={name: np.asarray(rows_, dtype=np.float64) for name, rows_ in fields.items()})
 

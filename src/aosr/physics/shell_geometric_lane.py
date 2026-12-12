@@ -336,6 +336,10 @@ def solve_shell_geometric_lane(
         reflection_order_k=paths.max_order,
         source_model=source_model,
         furniture=furniture,
+        geometric_pressure=tuple(
+            direct_value + reflected_value
+            for direct_value, reflected_value in zip(direct, reflected, strict=True)
+        ),
     )
 
 

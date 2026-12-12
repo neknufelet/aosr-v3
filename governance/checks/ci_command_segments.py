@@ -35,6 +35,7 @@ PROCESS_SUBSTITUTION_MARKS = ("<(", ">(")
 
 ARGUMENT_MARKERS_KEY = "plumbing_forbidden_argument_markers"
 ARGUMENT_MARKER_COMPARISONS = ("token_contains", "token_ends_with")
+PLUMBING_EXACT_KEY = "plumbing_exact_commands"
 
 
 def _uv_child(tokens: list[str]) -> list[str]:
@@ -230,6 +231,18 @@ def _is_plumbing(line: str, prefixes: list[str]) -> bool:
     return any(words[: len(head)] == head for head in (prefix.split() for prefix in prefixes) if head)
 
 
+def _exact_plumbing_commands(settings: dict[str, object]) -> list[str]:
+    """取整段精確比對的水管命令清單（選填，未登記則回空清單）。"""
+    if PLUMBING_EXACT_KEY not in settings:
+        return []
+    return setting_strings(settings, PLUMBING_EXACT_KEY)
+
+
+def _is_exact_plumbing(command: str, exact_commands: list[str]) -> bool:
+    """這一段是不是卡上登記的精確水管命令：整段必須逐字相等，多帶其他參數或檔名即不命中。"""
+    return command in exact_commands
+
+
 
 def _forbidden_plumbing_option_verdict(command: str, prefixes: list[str]) -> str:
     """水管段有沒有帶能改寫行為的禁用選項；空字串代表乾淨。
@@ -331,6 +344,7 @@ def _segment_verdict(
     command: str,
     wrapper: str,
     plumbing: list[str],
+    exact_plumbing: list[str],
     forbidden_plumbing_options: list[str],
     forbidden_argument_contains: list[str],
     forbidden_argument_ends_with: list[str],
@@ -382,7 +396,7 @@ def _segment_verdict(
         )
     if _is_wrapped(command, wrapper):
         return ""
-    if _is_plumbing(command, plumbing):
+    if _is_exact_plumbing(command, exact_plumbing) or _is_plumbing(command, plumbing):
         option_verdict = _forbidden_plumbing_option_verdict(command, forbidden_plumbing_options)
         if option_verdict:
             return option_verdict
@@ -393,7 +407,8 @@ def _segment_verdict(
         )
     return (
         f"開頭不是抄寫員（卡上登記的 {wrapper!r}），"
-        f"前幾個字也不在卡上登記的水管名單 {plumbing} 裡——這一段我認不出是什麼。"
+        f"前幾個字也不在卡上登記的水管名單 {plumbing} 裡，"
+        f"整段也未命中精確水管名單 {exact_plumbing}——這一段我認不出是什麼。"
         "認不出就紅（fail-closed）：離開碼進不了收據時，"
         "0（乾淨）／1（抓到違規）／2（這一跑不算數）在雲端記的紅綠裡分不開，"
         "等於那一步只留下一個顏色。"
@@ -425,6 +440,7 @@ def _receipt_step_problems(
     wrapper = setting_text(settings, "wrapper_command")
     child_prefix = setting_text(settings, "required_child_prefix")
     plumbing = setting_strings(settings, "plumbing_first_words")
+    exact_plumbing = _exact_plumbing_commands(settings)
     forbidden_plumbing_options = setting_strings(
         settings, "plumbing_forbidden_option_prefixes"
     )
@@ -448,6 +464,7 @@ def _receipt_step_problems(
                 command,
                 wrapper,
                 plumbing,
+                exact_plumbing,
                 forbidden_plumbing_options,
                 forbidden_argument_contains,
                 forbidden_argument_ends_with,
