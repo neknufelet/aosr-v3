@@ -48,7 +48,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import FrameType
@@ -176,6 +176,7 @@ class Termination:
         self.signal: int | None = None
         self.at: float | None = None
         self.child: int | None = None
+        self._kill_timer: threading.Timer | None = None
 
     def watch(self, pid: int) -> None:
         """子程序開好了：從現在起訊號一來就連它一起收。"""
@@ -199,10 +200,11 @@ class Termination:
             return
         first = tree_of(self.child)
         _signal_all(first, number, PROC_ROOT)
-        timer = threading.Timer(INTERRUPT_GRACE_S, _signal_all,
-                                args=({**first, **tree_of(self.child)}, signal.SIGKILL, PROC_ROOT))
-        timer.daemon = True
-        timer.start()
+        self._kill_timer = threading.Timer(
+            INTERRUPT_GRACE_S, _signal_all, args=({**first, **tree_of(self.child)}, signal.SIGKILL, PROC_ROOT),
+        )
+        self._kill_timer.daemon = True
+        self._kill_timer.start()
 
     @contextmanager
     def installed(self) -> Iterator[None]:
@@ -216,6 +218,9 @@ class Termination:
         try:
             yield
         finally:
+            # 直接子程序和管線都可能先結束，已記下的後代仍要等強殺送完。
+            if self._kill_timer is not None:
+                self._kill_timer.join()
             for signum, handler in previous.items():
                 signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
@@ -346,6 +351,10 @@ def output_evidence(path: str | None) -> dict[str, object] | None:
     return {"path": path, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
 
 
+def _save_fragment(target: Path, fragment: Fragment) -> None:
+    target.write_text(json.dumps(asdict(fragment), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def write_fragment(out_dir: Path, fragment: Fragment) -> Path:
     """一步一片，同名第二片就是 workflow 寫錯了，不覆蓋、回 2。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -355,7 +364,7 @@ def write_fragment(out_dir: Path, fragment: Fragment) -> Path:
             f"片段 {target} 已經存在——同一跑裡兩步用了同一個 --name {fragment.name!r}，"
             "分不出哪一片是哪一步，這一跑的收據不算數"
         )
-    target.write_text(json.dumps(asdict(fragment), ensure_ascii=False, indent=1), encoding="utf-8")
+    _save_fragment(target, fragment)
     return target
 
 
@@ -368,6 +377,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         with guard.installed():
             fragment = run_child(args.child, args.name, args.tail_lines, args.output, interruption=guard)
             target = write_fragment(Path(args.out_dir), fragment)
+            # 證據蒐集與寫檔都可能收到第一個取消訊號。只修正這一跑剛寫的片段，保留已蒐集的證據。
+            if guard.signal is not None and fragment.signal != guard.signal:
+                fragment = replace(fragment, exit_code=SIGNAL_EXIT_BASE + guard.signal, signal=guard.signal)
+                _save_fragment(target, fragment)
     except ToolBroken as exc:
         note(f"這一步的收據記不下來，離開碼 2（工具自壞）：{exc}")
         return TOOL_BROKEN
