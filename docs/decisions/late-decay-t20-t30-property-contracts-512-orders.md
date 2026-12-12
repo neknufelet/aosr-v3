@@ -35,7 +35,7 @@ summary: "上一代 T20 答案只作相容紀錄；均勻材料房間的 T20、T
 票 #306 決定晚期混響改用無規入射吸音率並讓形狀因子守互易後，參考房 T20 比上一代縮短三到四成，舊的每頻帶 `≤2^-20` 上一代相容契約不再代表同一算法。因此採降級方案：
 
 - 上一代 T20 答案 `blueprint/reference_art_decay_{flat,varied,lowabs}.json` 依 `legacy-answers-three-roles.md` 降為第二類相容紀錄：照量、照留，但不擋合併。
-- T20 擬合算法不變：使用同一條晚期混響衰減曲線，在 −5～−25 dB（分貝）作加權直線擬合，採 512 階（老闆 2026-11-10 定，#1062），擬合無效就報錯。階數住 `src/aosr/config/art_lane.py` 的 `LATE_DECAY_ORDERS`；上一代的 `ART_NEUMANN_K_MAX`＝256 照留，只當上一代設定的比對紀錄。
+- T20 擬合算法不變：使用同一條晚期混響衰減曲線，在 −5～−25 dB（分貝）作加權直線擬合，採 512 階（2026-11-10 起，#1062；歸屬見拍板），擬合無效就報錯。階數住 `src/aosr/config/art_lane.py` 的 `LATE_DECAY_ORDERS`；上一代的 `ART_NEUMANN_K_MAX`＝256 照留，只當上一代設定的比對紀錄。
 - 擋合併的獨立性質是均勻材料房間的 T20 與 T30，各自必須等於考卷自行寫出的精確常數 Eyring（艾林）公式 `T = 24·ln(10)/c · V / (−S·ln(1−ᾱ_d))`，相對差不得超過 `2^-30`。
   同一題另有「均勻牆面加家具」的案例（#703）：家具整件吸音量 A_f 照 `late-energy-random-incidence-reciprocal-air-absorption.md` 決定 1 分到每格後，式中 ᾱ_d 換成 (S·α_d＋A_f)/S；碰撞頻率只用六面牆面積，不變。掛在既有契約 `late_energy_physical_property` 底下，不加新列。
   同一題另有「均勻牆面加空氣」的案例（#1057）：照 `late-energy-random-incidence-reciprocal-air-absorption.md` 決定 7，式中分母換成 −S·ln(1−ᾱ_d)＋4mV（m 是空氣的能量衰減係數）；有家具時家具先、空氣後。同樣掛在 `late_energy_physical_property` 底下，不加新列。
