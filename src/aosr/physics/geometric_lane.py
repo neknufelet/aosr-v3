@@ -736,6 +736,11 @@ def solve_geometric_lane(
     ``late_energy`` 那一欄；鏡像法那三欄只留 K 階以內沒被散射掉的部分。不給就是產品設定
     ``REFLECTION_ORDER_K``。可傳入同房間、同細軸、同 K 已算好的 ``late_result`` 共用；
     不給時以 absorption_by_wall（逐面吸音率）求解；舊阻抗呼叫由牆面響應換算。
+
+    沒給 ``late_result`` 而由本函式自己算晚期的那一支**不含空氣與家具**：空氣吸收與家具整件
+    吸音量都由呼叫端先算進吸音率列、再放進 ``late_result`` 帶進來（見
+    :mod:`aosr.physics.three_lane_report_batch` 的 ``_prepare_late_family``）。產品唯一的呼叫點
+    一定帶 ``late_result``，只有考卷走得到自己算的那一支。
     """
     if absorption_by_zone and (reflection_sources is None or not reflection_sources.has_rectangle_zones):
         raise ValueError("分區吸音率必須同時提供分區反射來源，不能用整面阻抗代替早期反射")

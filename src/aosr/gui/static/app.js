@@ -898,6 +898,9 @@ function linkFollowsOpened(name) {
 }
 // 存方案與每一區做法（呼叫的人已經拿著鎖）；存成回方案代號與伺服器那一句，圖面檢查沒過回 null。
 // quiet 是自動存檔那一次：平面圖檢查照自動檢查的規矩寫訊息列，存好了不另外講（頁底那一格寫時間）。
+function usableVersion(version) {
+  return typeof version === "string" && version.trim() !== "" ? version.trim() : null;
+}
 async function storeScheme(quiet = false) {
   const taken = pressedCopy();
   const document = taken.document;
@@ -911,8 +914,13 @@ async function storeScheme(quiet = false) {
   const zone = taken.design.payload();
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT",
     zone ? {...document, zone_design: zone} : document, headers);
+  const version = usableVersion(saved.version);
   if (taken.samePage()) {
-    openedId = document.scheme_id; openedVersion = saved.version ?? null;
+    // 存檔回覆沒帶可用版號時不准把頁面版號清成 null（否則原頁再按一次計算會省略 If-Match 蓋掉別頁存檔）；
+    // 同名原本有版號就保留原值，新建原本沒版號就記成一定對不上的 "unknown"，下一次仍帶 If-Match 被 409 擋下。
+    const sameOpened = openedId === document.scheme_id;
+    openedId = document.scheme_id;
+    openedVersion = version ?? (sameOpened && openedVersion ? openedVersion : "unknown");
     linkFollowsOpened(openedId);
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
@@ -927,7 +935,7 @@ async function storeScheme(quiet = false) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
   }
   renderInputBars();
-  return {id: document.scheme_id, message: saved.message};
+  return {id: document.scheme_id, message: saved.message, version};
 }
 // 頁底兩顆（「照現在牆上貼的算一次」、zone_modes.js 的「交給程式最佳化 ▸」）共用（第二趟發現 4）：鎖著存檔，存成了做
 // after(stored, before 拿到的東西)；存之前平面圖沒過（含連不上：storeScheme 回 null）就在鎖放開之後停在平面圖問題上
@@ -1182,7 +1190,7 @@ async function storeSchemeAs(name, quiet = false) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
   }
   renderInputBars();
-  return {id: name, message: saved.message};
+  return {id: name, message: saved.message, version: saved.version ?? null};
 }
 function markStale(event) {
   ++editRevision;
@@ -1952,7 +1960,10 @@ async function bootInputPage() {
     // 存之前那一次平面圖檢查沒過（含連不上）：沒存、沒送，storeThen 停在問題上。限制只擋搜尋，這裡不看。
     const state = await storeThen(press, async stored => {
       await refreshAfterSave(stored.message);
-      return api("/api/runs", "POST", {scheme_id: stored.id});
+      const version = usableVersion(stored.version);
+      if (!version) throw new Error(
+        `方案「${stored.id}」在存好之後又被改過（可能是別的分頁存的），這一次沒有開算；請重新打開或重新整理這一頁重看過再算`);
+      return api("/api/runs", "POST", {scheme_id: stored.id}, {"If-Match": version});
     });
     if (!state) return;
     followedState = state;

@@ -62,7 +62,7 @@ from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
                                      _rejected_response, missing_result_response)
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
-from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, store_scheme, take_design
+from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, run_scheme_if_current, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -536,14 +536,16 @@ class GuiHandlers:
             return _bad(ValueError("需要 scheme_id"))
         try:
             path = _scheme_path(self.data_dir, body["scheme_id"])
-            scheme = _read_scheme(path)
-            problems = validate_scheme(scheme, capabilities=self.capabilities,
-                                       directivity=self.directivity)
-            if problems:
-                return _problems_response(problems, scheme)
-            return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start(path))))
+            return await run_in_threadpool(
+                run_scheme_if_current, self.jobs._lock, self.data_dir, path, body, request.headers.get("if-match"),
+                lambda scheme: self._start_checked_run(path, scheme))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _start_checked_run(self, path: Path, scheme: Scheme) -> Response:
+        if (problems := validate_scheme(scheme, capabilities=self.capabilities, directivity=self.directivity)):
+            return _problems_response(problems, scheme)
+        return JSONResponse(with_baseline(self.baseline_deps, scheme, self.jobs.start(path)))
 
     async def run_item(self, request: Request) -> Response:
         run_id = request.path_params["run_id"]
