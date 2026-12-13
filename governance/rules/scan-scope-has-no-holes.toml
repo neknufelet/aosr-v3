@@ -20,7 +20,7 @@ related_lessons = [
   "guard-teeth-shadow-each-other",
   "homemade-contract-tool-missed-alias-imports",
 ]
-related_lessons_why = "兩筆都判在事故當下咬不到。guard-teeth-shadow-each-other：那筆事故的病是**同一支檢查內部的條件互相遮蔽**（前一個條件先回、後面那顆牙永遠沒機會咬），這張卡量的是「掃描面的邊界」，量不到一支檢查內部的分支有沒有互相遮住；找碴席另外點出這張卡與 check-exit-code-honest 湊起來曾在「集合 vs 計數」留過同一種同構的縫（報告行只承諾 files=<整數>，照字面實作最多做到數字相等），這一輪把共用外殼補成吐得出清單，那個縫補掉了，但事故本體仍不在這張卡的形狀裡。homemade-contract-tool-missed-alias-imports：它的承接條款本來是「語法檢查必須真的解析、不准用正則猜」（自家寫的契約工具用正則掃 import，漏掉 alias import），而「用正則猜」不是機器可判定的性質——同一支檢查可以又解析又順手用正則，也可以用正則做完全正確的事——所以這一輪把那條降級成寫法慣例拿掉了，沒有承接條款就不該認領。留在這裡當線索：同一種病要另立一張卡（例如「契約工具的判準必須有反例樣本」），今天沒有卡在守。"
+related_lessons_why = "兩筆都判在事故當下咬不到。guard-teeth-shadow-each-other：那筆事故的病是**同一支檢查內部的條件互相遮蔽**（前一個條件先回、後面那顆牙永遠沒機會咬），這張卡量的是「掃描面的邊界」，量不到一支檢查內部的分支有沒有互相遮住；找碴席另外點出這張卡與 check-exit-code-honest 湊起來曾在「集合 vs 計數」留過同一種同構的縫（報告行只承諾 files=<整數>，照字面實作最多做到數字相等），共用外殼已補成吐得出清單，那個縫已補掉，但事故本體仍不在這張卡的形狀裡。homemade-contract-tool-missed-alias-imports：它的承接條款本來是「語法檢查必須真的解析、不准用正則猜」（自家寫的契約工具用正則掃 import，漏掉 alias import），而「用正則猜」不是機器可判定的性質——同一支檢查可以又解析又順手用正則，也可以用正則做完全正確的事——所以那條降級成寫法慣例、不在這張卡裡，沒有承接條款就不該認領。留在這裡當線索：同一種病要另立一張卡（例如「契約工具的判準必須有反例樣本」），今天沒有卡在守。"
 
 [mountpoint]
 trigger = "pull_request，以及 push 到 main"

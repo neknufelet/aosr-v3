@@ -26,9 +26,9 @@ job = "verify"
 external_tools = ["git", "ruff"]
 
 # 0 血債。這張卡不認領任何 v2 事故：找碴席把 66 筆重掃一次，沒有一筆的本體是寫法規則。
-# 原稿曾掛 interpreter-environment-never-machine-bound，被找碴席判 unrelated 拿掉了
+# 不掛 interpreter-environment-never-machine-bound（找碴席判 unrelated）
 # ——那筆事故的五個失敗形狀全在 repo 原始碼之外（啟動方式、ambient path、site-packages、
-# 套件清單），真正承接它的是 uv-single-entrypoint 那張卡。這裡不重掛。
+# 套件清單），真正承接它的是 uv-single-entrypoint 那張卡。
 blood_debt = []
 related_lessons = []
 
@@ -104,7 +104,6 @@ allow = []
 # 一筆一個檔：那個檔裡的 print 是它的產品（CLI 輸出／收據行），不是拿來當 log。
 # 判準是「這一行 print 是不是這支程式要交出去的東西」：是就在這裡具名准許，
 # 不是就改寫法——治理層要對人說話走 governance/exit_codes.py 的 note()。
-# 立卡那個 PR 就是照這個判準把 13 處「拿 print 當 NOTE」改成走 note()，清單才縮到三筆。
 #
 # [by_design.prints] 寫死「哪幾個函式各准幾處 print」（函式全名用點連起來，模組層寫 "<module>"）：
 # 同一支檔裡沒登記的函式出現 print、登記的函式多一處或少一處、這支檔不在了，都紅。
@@ -192,7 +191,7 @@ _stage_one_comparison_table = 3
 
 # ── 這張卡刻意沒管的事（留在卡面，不要當成漏掉）────────────────────────────────
 #
-# 1) 原稿的「禁 sys.path」那條整條拿掉，不是漏掉。uv-single-entrypoint 那張卡的第二條
+# 1) 這張卡不禁 sys.path，不是漏掉。uv-single-entrypoint 那張卡的第二條
 #    已經在守它（AST 判 sys.path 的 append／insert／extend 與指派，一律紅）。兩張卡掃同一
 #    個對象、判同一件事，就是 v2 事故 guard-teeth-shadow-each-other 的形狀：改壞了不知道
 #    是哪一張在咬，改對了也不知道是誰放的。一個對象一張卡。
@@ -202,8 +201,8 @@ _stage_one_comparison_table = 3
 #    只有三件事——清單在卡上看得見、每一筆要寫理由、每一筆有到期日（過期即紅，由
 #    exemptions-need-expiry 判）。「這一筆該不該存在」要人看 PR。
 #
-# 3) ① 認的是「這個呼叫對象回指 builtins.print」，不是比字面（issue #47）。立卡當天只比
-#    攤平後的字面，實測三種繞法全部 hits=0：`p = print` 之後 `p(...)`、`import builtins`
+# 3) ① 認的是「這個呼叫對象回指 builtins.print」，不是比字面（issue #47）。只比
+#    攤平後的字面的話，實測三種繞法全部 hits=0：`p = print` 之後 `p(...)`、`import builtins`
 #    之後 `builtins.print(...)`、`from builtins import print as w` 之後 `w(...)`。
 #    解析走共用零件 `governance/names.py`（三張卡同一份），三種各有一份必紅樣本盯著。
 #    字面那一層留著當地板：別人寫 `from rich import print` 把它換成別的模組的同名函式，

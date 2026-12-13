@@ -1,7 +1,6 @@
 # 規矩卡：進度／待辦／狀態一律現算，不准手寫進版控
 # 決策紙：docs/decisions/issue-lifecycle-backlog-status-and-closing.md（待辦全走 issue，
-#         狀態頁由機器算、不進主線）。合併前的狀態頁紙曾留一個「手寫的下一步意圖，上限 20 行」的位子，
-# 後來被待辦紙收掉（「repo 內不再有 next-intent 這類手寫待辦檔」），
+#         狀態頁由機器算、不進主線）。待辦紙定「repo 內不再有 next-intent 這類手寫待辦檔」，
 # 所以這張卡連 next-intent.md 這種檔名一起咬（放在 docs/ 底下也一樣）。
 id = "status-page-computed-not-typed"
 human = "進度、待辦、狀態一律由機器現算，不准手寫進版控。`git ls-files` 裡出現檔名像進度／待辦／狀態檔（next、todo、task、status、progress、checkpoint、roadmap、backlog、tracker、handoff 開頭）、frontmatter 把自己標成 todo／progress／status 這類、md 裡勾選框超過卡上登記的個數、或出現「待辦／已完成／進度」這種段落標題，一律紅。准許的只有 handoff.md 一個檔（卡頂層的 [[by_design]]，決策紙明文允許、沒有到期日），而且它有行數上限，超過照樣紅。決策紙照題目命名（活的在 docs/decisions/ 底下、被取代的在封存區 docs/archive/ 底下）不受檔名那一條管，但內容那兩條照管。"
@@ -28,7 +27,7 @@ related_lessons = [
   "index-docs-recopy-facts-that-drift",
   "work-stranded-on-branch-never-merged",
 ]
-related_lessons_why = "三筆都判 lesson_bites = false。原卡把五句綁在一起，這輪收窄成「手寫的進度／待辦／狀態檔不進版控」一句，另外四句的對象今天零存在，整句拿掉：guard-of-guards-silently-dies 要的是排程 job 的心跳檔與登記期限表（今天沒有排程 job）、work-stranded-on-branch-never-merged 要的是「宣稱 delivered 的 commit 必須是 main 的祖先」（今天沒有 delivered 宣稱，而且要上網讀 GitHub）、index-docs-recopy-facts-that-drift 是內文事實漂移（文件抄了現況、原始資料改了文件沒改），這張卡查的是檔名形狀、frontmatter 與待辦清單的形狀，查不到「抄進來的那句話還對不對」。承接那三句的：exemptions-need-expiry 已經立了；「內文事實漂移」那一句原本排給 derived-content-rendered-not-handwritten，2026-09-10 老闆拍板那張卡不另立（它「生成物不准留佔位」那顆牙併進 entry-files-rendered-from-registry），所以那一句今天沒有機器在守，靠人看 PR。"
+related_lessons_why = "三筆都判 lesson_bites = false。這張卡只守「手寫的進度／待辦／狀態檔不進版控」一句；原卡另外四句的對象今天零存在，不在這張卡上：guard-of-guards-silently-dies 要的是排程 job 的心跳檔與登記期限表（今天沒有排程 job）、work-stranded-on-branch-never-merged 要的是「宣稱 delivered 的 commit 必須是 main 的祖先」（今天沒有 delivered 宣稱，而且要上網讀 GitHub）、index-docs-recopy-facts-that-drift 是內文事實漂移（文件抄了現況、原始資料改了文件沒改），這張卡查的是檔名形狀、frontmatter 與待辦清單的形狀，查不到「抄進來的那句話還對不對」。承接那三句的：exemptions-need-expiry 已經立了；「內文事實漂移」那一句原本排給 derived-content-rendered-not-handwritten，2026-09-10 老闆拍板那張卡不另立（它「生成物不准留佔位」那顆牙併進 entry-files-rendered-from-registry），所以那一句今天沒有機器在守，靠人看 PR。"
 
 [mountpoint]
 trigger = "pull_request，以及 push 到 main"
@@ -56,7 +55,7 @@ name_patterns = [
 # 檔名那一條不看這些前綴：決策紙照題目命名（例如舊紙 backlog-in-issues-status-page-computed.md
 # 會命中檔名樣式），種類與數量由 docs-four-classes-archive-for-superseded 那組守。
 # 內容那兩條（勾選框、段落標題）在這些前綴底下照管。
-# 2026-09-21（票 #412，老闆拍）：加封存區。被取代的決策紙搬進 docs/archive/ 檔名不變，名單原本沒跟上；
+# 封存區（2026-09-21，票 #412，老闆拍）：被取代的決策紙搬進 docs/archive/ 檔名不變。
 # 封存區只准放已被取代的決策紙，由 decision-paper-structure 第八條守。
 name_exempt_prefixes = ["docs/decisions/", "docs/archive/"]
 # 三條都不看這個前綴：樣本道具是別的掃描根。

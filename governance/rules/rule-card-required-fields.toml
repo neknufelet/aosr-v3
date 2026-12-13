@@ -16,7 +16,7 @@ scope = [
   "governance/required-status-checks.txt",
   ".github/workflows",
   # 第三關真的打開來讀的那份原始檔：血債編號對回事故清單。只宣告這一個檔，不宣告整個
-  # v2-audit/（旁邊的 lessons.md 一個字都沒讀）。舊卡名單改成程式裡寫死的常數之後，這支
+  # v2-audit/（旁邊的 lessons.md 一個字都沒讀）。舊卡名單是程式裡寫死的常數，這支
   # 檢查一個字都沒讀 blueprint/cards-38.json，宣告它就是洞；掃了沒宣告才是越權。
   "v2-audit/lessons.json",
 ]
