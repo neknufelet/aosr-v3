@@ -449,22 +449,25 @@ def test_fixed_products_stay_folded_and_the_line_says_how_many_there_are_and_how
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        count = cast(int, page.evaluate("() => zoneLibrary.filter(entry => entry.kind !== 'optimizable').length"))
-        assert count > 4
+        catalog_count = cast(int, page.evaluate("() => zoneLibrary.filter(entry => entry.kind !== 'optimizable').length"))
+        assert catalog_count > 4
         _click_zone(page, "yL/auto1")
         _pick_search(page)
         products = page.locator("#zone-material-fixed")
         head = products.locator(":scope > summary")
-        expect(head).to_contain_text(f"已選 0／共 {count}")
+        expect(head).to_contain_text("已選 0／共 24")
         assert products.get_attribute("open") is None
         head.click()
         expect(products.get_by_role("checkbox")).to_have_count(4)
         products.get_by_role("button", name="再顯示").click()
         assert products.get_by_role("checkbox").count() > 4
+        expect(products.get_by_role("checkbox")).to_have_count(24)
         page.locator("#zone-panel-picker-search").fill(PLAIN_PRODUCT)
         page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}").click()
-        expect(head).to_contain_text(f"已選 1／共 {count}")
+        expect(head).to_contain_text("已選 1／共 1")
         expect(page.locator(f"#zone-panel-row-{PLAIN_PRODUCT}")).to_be_visible()
+        page.locator("#zone-panel-picker-search").fill("")
+        expect(head).to_contain_text("已選 1／共 24")
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 5 種裡選，每一區各自最佳化。")
         assert watched.page_errors == [] and watched.console_errors == []
 

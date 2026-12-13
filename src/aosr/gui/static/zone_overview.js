@@ -1848,17 +1848,23 @@ function thicknessBounds(entry, pairs) {
   if (!porous || !cavity) return null;
   return porous.map((value, index) => value + cavity[index] + (entry.front_depth_m?.[index] ?? 0));  // 棉前面的層也算（#1564）
 }
-function adjustableDescription(entry, pairs) {
+function adjustableDescription(entry, pairs, zoneLimit = Infinity) {
   const adjustable = rangeParts(entry), parts = [];
+  const bounds = thicknessBounds(entry, pairs);
+  const limited = bounds && zoneLimit >= bounds[0] - 1e-9 && zoneLimit < bounds[1] - 1e-9;
+  const room = limited ? Math.max(0, zoneLimit - bounds[0]) : Infinity;
   if (adjustable.porous && pairs.porous) {
     const [low, high] = pairs.porous;
-    const choices = adjustable.porous.filter(value => low <= value && value <= high);
+    const choices = adjustable.porous.filter(value => low <= value && value <= high && value - low <= room + 1e-9);
     const name = entry.source_kind === "tunable_layers" ? "背襯厚" : "棉厚";
     if (choices.length) parts.push(`${name} ${choices.map(millimetres).join("／")} mm`);
   }
-  if (adjustable.cavity && pairs.cavity) parts.push(`空腔 ${mmPair(pairs.cavity)} mm`);
+  if (adjustable.cavity && pairs.cavity) {
+    const [low, high] = pairs.cavity;
+    parts.push(`空腔 ${mmPair([low, Math.min(high, low + room)])} mm`);
+  }
   if (entry.front_tuned?.length) parts.push(...entry.front_tuned.map(part => `${part.label} ${mmPair(part.range_m)} mm`));
-  if (parts.length) return `程式調：${parts.join("、")}`;
+  if (parts.length) return `${limited ? `可以在這一區的 ${millimetres(zoneLimit)} mm 內調` : "程式調"}：${parts.join("、")}`;
   return Object.values(adjustable).some(Boolean) ? "可調範圍各區不同" : "厚度與空腔照材料設定";
 }
 function describeRange(line, items, ticks, entry) {
@@ -1888,8 +1894,9 @@ function describeRange(line, items, ticks, entry) {
     const source = limit === zoneLimit ? (items.length === 1 ? "這一區最深" : "這幾區最深") : "材料本身";
     cap = `${entry.cavity?.initial_m ? "兩個加起來" : "總厚"}最多 ${millimetres(limit)} mm（${source}）`;
   }
-  const summary = line.closest(".zv-candidate")?.querySelector(".zv-description");
-  if (summary) summary.textContent = adjustableDescription(entry, pairs);
+  const summary = line.closest(".zv-candidate,.zv-available")?.querySelector(".zv-material > .zv-description");
+  if (summary) summary.firstChild.textContent = adjustableDescription(entry, pairs,
+    items.length === 1 && limit === zoneLimit ? zoneLimit : Infinity);
   line.replaceChildren(...parameterRows(entry, pairs));
   if (cap) line.append(el("div", null, cap));
   if (narrowed) line.append(el("strong", "zv-narrow", "改窄了"));
@@ -2134,16 +2141,16 @@ function candidateRow(id, items, ticks, members, sync, tooDeep, covering, pendin
     $(check.id)?.focus({preventScroll: true});
   };
   row.append(check);
-  if (entry) {
-    row.append(window.materialPreferences.star(entry));
-    if (draft.materialFresh?.id === id && performance.now() - draft.materialFresh.at < 850) row.classList.add("mp-fresh");
-  }
+  if (entry) row.append(window.materialPreferences.star(entry));
   if (tooDeep?.length) {
     row.classList.add("mp-too-deep");
     for (const {item, cap, needed} of tooDeep) {
       const who = items.length > 1 ? zoneWhereText(item) + "：" : "";
       const total = entry.kind === "optimizable" ? "最淺排法" : "總厚";
-      row.append(el("small", "mp-warning", `${who}${total} ${millimetres(needed)} mm，比最深 ${millimetres(cap)} mm 多 ${millimetres(needed - cap)} mm，這次不參與。勾選留著。`));
+      const inheritedCap = Math.min(zoneDesign?.room_max_depth_m ?? Infinity, zoneDesign?.wall_max_depth_m?.[item.wall] ?? Infinity);
+      const depth = Math.ceil(Math.round(needed * 1e9) / 1e6);
+      const recovery = inheritedCap < needed ? "牆面或全室的最深也要一起調整。" : "";
+      row.append(el("small", "mp-warning", `${who}${total} ${millimetres(needed)} mm，比最深 ${millimetres(cap)} mm 多 ${millimetres(needed - cap)} mm，這次不參與。勾選留著；最深改到 ${depth} mm 以上就會回來。${recovery}`));
     }
   }
   if (members.length) {
@@ -2660,7 +2667,9 @@ function panelCard() {
   const canKeepMaterial = items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
   const choose = (mode, materialId = "") => { draft = {...untouched(), ...draft, query: draft?.mode === mode ? draft.query : "", mode, materialId, modeChanged: true, materialChanged: Boolean(materialId), rangeRefused: ""}; markDraftEdited(); renderZoneOverview(); };
   // 套用鈕與它上面那一句「為什麼不能套用」：在小框裡打字（最深那一格）時就地更新這兩樣，不重畫整頁（重畫會換掉正在打的那一格）。
-  const apply = button("zv-btn zv-main-btn", `套用到 ${items.length} 區`, "zone-panel-apply", () => action(applyDraft));
+  const applyWords = items.length === 1 && items[0].key !== "whole_wall"
+    ? `套用到第 ${items[0].label.number} 區` : `套用到 ${items.length} 區`;
+  const apply = button("zv-btn zv-main-btn", applyWords, "zone-panel-apply", () => action(applyDraft));
   const problem = el("p", "zv-problem zv-panel-problem"); problem.id = "zone-panel-problem"; problem.setAttribute("role", "alert");
   const sync = () => {
     const why = draftProblem(items);
@@ -3236,7 +3245,11 @@ function renderZoneOverview() {
   const prior = page.querySelector("#zone-panel");
   const scrollZone = prior?.dataset.zones, scrollMode = prior?.dataset.mode;
   const panelScroll = prior?.querySelector(".zv-panel-body")?.scrollTop ?? 0;
-  const sideScroll = prior?.closest(".zv-side")?.scrollTop ?? 0;
+  const priorSide = prior?.closest(".zv-side");
+  const sideScroll = priorSide?.scrollTop ?? 0;
+  // 點摘要跳到材料後，晚回的候選判決可能增減上方的列或提示。記住這列在右欄的位置。
+  const rowOffset = focused.startsWith("zone-panel-pick-") && prior?.contains(active) && priorSide
+    ? active.getBoundingClientRect().top - priorSide.getBoundingClientRect().top : null;
   visibleCurves.disconnect(); pendingSparks.clear();
   // 背景檢查回來時仍是同一組區，保留正在操作的面板或清單卡，只換這次算出的內容。
   const cards = page.querySelectorAll("#zone-panel, .zv-search-group");
@@ -3251,12 +3264,19 @@ function renderZoneOverview() {
   const mapPane = page.querySelector(".zv-mapwrap");
   if (mapPane) mapPane.scrollTop = mapScroll;
   const scrollBody = page.querySelector(".zv-panel-body");
-  if (scrollBody && scrollZone === selected.join(" ") && scrollMode === draft?.mode) {
+  const samePanel = scrollBody && scrollZone === selected.join(" ") && scrollMode === draft?.mode;
+  const focusedRow = samePanel && rowOffset !== null ? $(focused) : null;
+  if (samePanel) {
     scrollBody.scrollTop = panelScroll;
     const side = scrollBody.closest(".zv-side");
-    if (side) side.scrollTop = sideScroll;
+    if (side) {
+      side.scrollTop = sideScroll;
+      if (focusedRow?.getClientRects().length) {
+        side.scrollTop += focusedRow.getBoundingClientRect().top - side.getBoundingClientRect().top - rowOffset;
+      }
+    }
   }
-  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
+  const again = focusedRow ?? (typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null);
   again?.focus({preventScroll: true});
   // 放回去的是新畫的一格，原本的反白帶不過來（數字格讀不到選取範圍）。那一格畫的是原值（草稿裡沒有它的字，沒有 typed 記號）
   // ＝使用者進了格子還沒打字：整格反白，跟 Tab 進去時一樣，接著打的字換掉舊值——不然黏在舊值後面，12.5 打 20 變成 12.520（#1231）。

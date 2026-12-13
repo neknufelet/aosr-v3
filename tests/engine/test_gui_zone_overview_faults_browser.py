@@ -253,7 +253,7 @@ def test_walls_made_only_of_doors_and_windows_still_let_the_ceiling_be_picked(tm
         open_groups(page)
         expect(page.locator("#zone-rule-mode")).to_have_count(0)
         _click_zone(page, "ceiling/auto1")
-        expect(page.locator("#zone-panel-apply")).to_have_text("套用到 1 區")
+        expect(page.locator("#zone-panel-apply")).to_have_text("套用到第 3 區")
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
@@ -693,7 +693,7 @@ def test_a_zone_that_is_gone_after_a_recut_drops_out_of_the_selection_with_what_
         expect(page.locator("#zone-slot")).to_be_visible()
         assert page.evaluate(_SELECTED) == []
         _click_zone(page, "yL/z1")
-        expect(page.locator("#zone-panel-apply")).to_have_text("套用到 1 區")
+        expect(page.locator("#zone-panel-apply")).to_have_text("套用到第 1 區")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-mode-keep_original")).not_to_be_checked()
         assert watched.page_errors == [] and watched.console_errors == []

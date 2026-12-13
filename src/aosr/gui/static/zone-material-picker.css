@@ -1,4 +1,9 @@
 #zone-page .zv-edit:has(.mp-view) .zv-panel-body{overflow:visible;flex:none}
+/* 頂列換行時也照它的實際高度留空間，兩列操作鈕各在自己的欄位。 */
+@media(min-width:901px){
+  body.app.zone-page-open:has(> #zone-page .mp-view){height:100dvh;min-height:0;grid-template-rows:auto minmax(0,1fr)}
+  body.app.zone-page-open > #zone-page:has(.mp-view){height:auto}
+}
 #zone-page .mp-view{display:grid;gap:7px}
 #zone-page .mp-zone-size{margin-left:8px;color:var(--soft);font-size:13px;font-weight:400}
 #zone-page .mp-depth-hint{grid-column:1/-1;color:var(--soft);font-size:13px}
@@ -26,6 +31,7 @@
 #zone-page .mp-group :is(.zv-candidate,.zv-available){border-bottom:1px solid var(--line)}
 #zone-page .mp-group .zv-material[role=checkbox]{grid-template-columns:16px minmax(0,1fr);align-items:start;gap:0 7px;padding-right:58px;border-bottom:0}
 #zone-page .mp-group .zv-material .zv-description{grid-column:2;max-width:none;text-align:left}
+#zone-page .mp-search-state{white-space:nowrap}
 #zone-page .mp-group .zv-material .zv-kind,#zone-page .mp-group .zv-material .zv-spark{display:none}
 #zone-page .mp-group details.zv-row-options > summary{clip-path:none!important;pointer-events:auto!important;padding:0 6px;border:0;background:transparent;top:4px;font-size:18px}
 #zone-page .mp-group details.zv-row-options[open] > summary{transform:rotate(90deg)}

@@ -8,6 +8,7 @@ window.zoneMaterialPicker = (() => {
     ["adjustable", "可以調整", "程式會調厚度或空腔"],
     ["fixed", "固定不動", "照產品原樣，不調"],
   ];
+  const quickFilters = [["favorites", "★ 我的收藏"], ["recent", "最近使用"]];
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -62,10 +63,10 @@ window.zoneMaterialPicker = (() => {
     return summary;
   }
 
-  function shortcuts(state, prefs, callbacks, repaint) {
+  function shortcuts(state, prefs, counts, callbacks, repaint) {
     const bar = node("div", "mp-quick");
-    for (const [key, title] of [["favorites", "★ 我的收藏"], ["recent", "最近使用"]]) {
-      bar.append(control(`${title} ${prefs[key].length}`, () => {
+    for (const [key, title] of quickFilters) {
+      bar.append(control(`${title} ${counts[key]}`, () => {
         state[key] = !state[key];
         repaint();
       }, Boolean(state[key])));
@@ -84,7 +85,7 @@ window.zoneMaterialPicker = (() => {
     return bar;
   }
 
-  function pickedSummary(ids, usable, tooDeep, callbacks, reveal) {
+  function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal) {
     const box = node("div", "mp-picked");
     box.id = "zone-panel-picked";
     const head = node("div", "mp-picked-head");
@@ -97,6 +98,13 @@ window.zoneMaterialPicker = (() => {
     for (const id of ids) {
       const name = callbacks.name(id);
       const tag = node("span", tooDeep.has(id) ? "mp-tag mp-out" : "mp-tag");
+      if (fresh?.id === id) {
+        const elapsed = performance.now() - fresh.at;
+        if (elapsed < 850) {
+          tag.classList.add("mp-fresh");
+          tag.style.animationDelay = `-${elapsed}ms`;
+        }
+      }
       const remove = control("✕", () => callbacks.remove(id));
       remove.setAttribute("aria-label", `拿掉 ${name}`);
       tag.append(control(name, () => reveal(id)), remove);
@@ -106,6 +114,12 @@ window.zoneMaterialPicker = (() => {
     const words = callbacks.previous ? `沿用上一塊（${callbacks.previous}），改了只動這一塊。` : "";
     if (words || ids.length) box.append(node("p", "", words + (ids.length ? "點標籤會跳到清單上那一列。" : "")));
     return box;
+  }
+
+  function searchStatus(row, id, picked, previous, recent) {
+    const status = picked.has(id) ? (previous && !previous.includes(id) ? "剛勾的" : "已在這一區") :
+      recent.includes(id) ? "最近用過" : "";
+    if (status) row.querySelector(".zv-material > .zv-description")?.append(node("span", "mp-search-state", ` · ${status}`));
   }
 
   function build({catalog, ids, beforeGroups, usable, tooDeep, state, callbacks}) {
@@ -122,6 +136,7 @@ window.zoneMaterialPicker = (() => {
     found.setAttribute("role", "status");
     const quick = node("div");
     const picked = new Set(ids);
+    const beforeEdits = state.history[0]?.order;
     const entries = catalog.map(entry => {
       const family = construction(entry);
       return {entry, family, type: entry.kind === "optimizable" ? "adjustable" : "fixed", words: searchText(entry, family)};
@@ -148,22 +163,30 @@ window.zoneMaterialPicker = (() => {
     const paint = () => {
       const query = input.value.trim().toLowerCase();
       const prefs = window.materialPreferences.current();
-      quick.replaceChildren(shortcuts(state, prefs, callbacks, paint));
-      const matches = entries.filter(item => {
-        const id = item.entry.id, isPicked = picked.has(id);
+      const quickMode = Boolean(state.favorites || state.recent);
+      const filterKey = (type, useQuick) => (query ? "search-" : "") + (useQuick ? "quick-" : "") + type;
+      const filtersFor = (type, useQuick) => filters[filterKey(type, useQuick)] ?? (query || useQuick ? [] : selectedFamilies(type));
+      const available = entries.filter(item => {
+        const id = item.entry.id;
         return (query ? item.words.includes(query) : id === state.materialReveal || callbacks.browse(item.entry)) &&
-          (!state.favorites || prefs.favorites.includes(id)) && (!state.recent || prefs.recent.includes(id)) &&
-          (!state.candidatesOnly || callbacks.usable(id)) &&
-          (!callbacks.nested.has(id) || query || state.favorites || state.recent || id === state.materialReveal || isPicked);
+          (!state.candidatesOnly || callbacks.usable(id));
       });
-      const filterKey = type => query ? `search-${type}` : type;
-      const filtersFor = type => filters[filterKey(type)] ?? (query ? [] : selectedFamilies(type));
+      const passesShortcuts = (id, enabled) => quickFilters.every(([key]) => !enabled[key] || prefs[key].includes(id));
+      const constructionMatches = (item, active) => !active.length || active.includes(item.family);
+      const counts = Object.fromEntries(quickFilters.map(([key]) => {
+        const enabled = {favorites: state.favorites, recent: state.recent, [key]: true};
+        return [key, available.filter(item => passesShortcuts(item.entry.id, enabled) &&
+          constructionMatches(item, filtersFor(item.type, true))).length];
+      }));
+      quick.replaceChildren(shortcuts(state, prefs, counts, callbacks, paint));
+      const matches = available.filter(({entry: {id}}) => passesShortcuts(id, state) &&
+        (!callbacks.nested.has(id) || query || quickMode || id === state.materialReveal || picked.has(id)));
       const groups = types.map(data => {
-        const [type] = data, key = filterKey(type);
+        const [type] = data, key = filterKey(type, quickMode);
         const rows = matches.filter(item => item.type === type);
         const selected = entries.filter(item => item.type === type && picked.has(item.entry.id));
-        const active = filtersFor(type);
-        const visible = rows.filter(item => !active.length || active.includes(item.family));
+        const active = filtersFor(type, quickMode);
+        const visible = rows.filter(item => constructionMatches(item, active));
         return {data, type, key, rows, selected, active, visible};
       });
       const totalShown = groups.reduce((sum, group) => sum + group.visible.length, 0);
@@ -176,10 +199,10 @@ window.zoneMaterialPicker = (() => {
         const {data, type, key, rows, selected, active, visible} = group;
         const section = node("details", "mp-group");
         section.id = `zone-material-${type}`;
-        section.open = opened[key] ?? Boolean(query || state.favorites || state.recent ? rows.length : selected.length);
+        section.open = opened[key] ?? Boolean(query || quickMode ? rows.length : selected.length);
         const missed = selected.filter(item => tooDeep.has(item.entry.id)).length;
         const heading = groupSummary(data, selected.length, missed,
-          {total: entries.filter(item => item.type === type).length, visible: visible.length}, query);
+          {total: rows.length, visible: visible.length}, query);
         heading.onclick = () => { opened[key] = !section.open; };
         section.append(heading);
         const chips = node("div", "mp-chips");
@@ -206,6 +229,7 @@ window.zoneMaterialPicker = (() => {
         for (const {entry} of limited) {
           const row = callbacks.row(entry);
           markName(row, query);
+          if (query) searchStatus(row, entry.id, picked, beforeEdits, prefs.recent);
           section.append(row);
         }
         if (ordered.length > 4) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - 4} 種 ▾`, () => {
@@ -218,10 +242,10 @@ window.zoneMaterialPicker = (() => {
     };
     input.oninput = () => {
       if (state.query !== input.value) {
-        for (const [type] of types) {
-          delete opened[`search-${type}`];
-          delete filters[`search-${type}`];
-          delete shownAll[`search-${type}`];
+        for (const [type] of types) for (const key of [`search-${type}`, `search-quick-${type}`]) {
+          delete opened[key];
+          delete filters[key];
+          delete shownAll[key];
         }
       }
       state.query = input.value;
@@ -242,7 +266,7 @@ window.zoneMaterialPicker = (() => {
         document.getElementById(input.id)?.focus({preventScroll: true});
       }
     };
-    root.append(pickedSummary(ids, usable, tooDeep, callbacks, reveal), input, quick, found);
+    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal), input, quick, found);
     if (beforeGroups) root.append(beforeGroups);
     root.append(listing);
     paint();

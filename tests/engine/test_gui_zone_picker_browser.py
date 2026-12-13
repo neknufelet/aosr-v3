@@ -544,7 +544,7 @@ def test_range_description_names_fixed_parts_and_the_tighter_depth_limit(tmp_pat
         row_options(page, wool)
         page.locator(f"#zone-panel-remove-{wool}").click()
         page.locator("#zone-panel-picker-search").fill(wool)
-        expect(page.locator(f"#zone-panel-pick-{wool} .zv-description")).to_have_text("程式調：空腔 0–120 mm")
+        expect(page.locator(f"#zone-panel-pick-{wool} .zv-description")).to_have_text("可以在這一區的 120 mm 內調：空腔 0–45 mm")
 
 
 def test_depth_limit_is_shown_only_when_it_restricts_the_stack(tmp_path: Path, browser: Browser) -> None:
