@@ -6,6 +6,7 @@
 const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
 let documentName = null;  // documentNow 是哪一份方案（load 讀進來時記下）
+let documentSymmetry = null;
 let saved = 0;            // 存過幾次：讀檔讀到一半又存了，讀回來的那份就舊了、不用
 let queue = Promise.resolve();  // 改動排隊一件一件存，存到一半再改不會被吃掉
 
@@ -35,8 +36,22 @@ function say(text, bad = false, where = sayAt) {
 // 頁面方案暫時是 null（存好之後重讀那一段）不算：那時改的格子仍是畫面上這一份的。
 const stale = () => Boolean(window.searchSchemeName()) && window.searchSchemeName() !== documentName;
 
+async function symmetryOn(name) {
+  const {design} = await call(`/api/designs/${encodeURIComponent(name)}`, "GET");
+  return design.left_right_symmetry !== "off";
+}
+
+function drawSymmetry() {
+  const line = byId("seat-symmetry");
+  line.hidden = !documentNow || stale() || documentSymmetry === null;
+  if (!line.hidden) line.textContent = documentSymmetry
+    ? "左右對稱已開。調整擺位時，主位會跟著喇叭中線。"
+    : "左右對稱已關。";
+}
+
 function render() {
   drawSpeakerKind();
+  drawSymmetry();
   const box = byId("cloud-block");
   if (!box) return;
   box.hidden = !documentNow || stale();
@@ -70,7 +85,9 @@ let readProblem = null;  // 最新那一次右欄讀方案讀不到的原因（�
 async function load() {
   const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName(), mine = ++loads;
   readProblem = null;
+  if (name !== documentName) documentSymmetry = null;
   if (!facts) { documentNow = null; documentName = null; render(); return; }
+  const symmetry = symmetryOn(name).catch(() => null);
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
     if (mine !== loads) return;  // 讀的路上又讀了一次：歸後來那一次管
@@ -85,6 +102,11 @@ async function load() {
     if (since === saved) say(`方案讀不到：${error.message}`, true, stale() ? "speaker-kind-message" : sayAt);
   }
   render();
+  const enabled = await symmetry;
+  if (mine === loads && name === documentName && name === window.searchSchemeName()) {
+    documentSymmetry = enabled;
+    drawSymmetry();
+  }
 }
 window.loadSearchCloud = load;
 window.searchSaveCount = () => saved;  // 讀方案的路上存好過一次，讀回來的那份就舊了（search_start.js 重讀）
@@ -176,46 +198,74 @@ window.pendingSaves = () => waiting ? queue.then(() => !lastFailed) : null;
 // ---- 喇叭與主位現在在哪 ----
 // 只動人改過的那幾格（changes：front／spacing／listen／ear），從伺服器現在那一份量起（search_start.js 的 measureLayout，
 // 跟「現在」那幾格同一條式子、同一面前牆）：離前牆改了兩支一起沿面向軸平移、主位跟著（離喇叭不變）；間距改了兩支沿前牆
-// 對稱拉開或收攏；離喇叭、耳高改了只搬主位。沒改的座標不動、不取位（不對稱的兩支保持原樣，Astra 審包三第 4 條）。
+// 對稱拉開或收攏；離喇叭、耳高改了只搬主位。左右對稱開著時，主位沿牆的位置跟著兩支喇叭的中點。
 // 主位搬了，跟著平移的只有周圍那幾點；別的座位不動（同 01，Astra 審包三第 5 條）。
 const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪一軸、往房內是正還是負
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
+const XY = ["x", "y"];
+const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
+const mainAndSurrounding = (points) => points.filter((point) => point.role === "primary" || point.role === "surrounding");
+
+async function followClouds(before, next) {
+  const clouds = (next.furniture || []).filter((item) => item.kind === "ceiling_cloud");
+  if (!clouds.length) return;
+  // 保留手放天雲到規則中心的偏移與高度，照喇叭與主位移動前後的差平移。
+  const centers = await call("/api/cloud-centers", "POST", {before, after: next});
+  for (const cloud of clouds) {
+    const bottom = cloud.placement.bottom_center_m;
+    for (const i of [0, 1]) if (centers.after[i] !== centers.before[i]) bottom[i] = tidy(bottom[i] + centers.after[i] - centers.before[i]);
+  }
+}
+
+async function alignPlacement(next, name, wall, before = null) {
+  const [left, right] = Object.values(next.speakers);
+  const lateral = 1 - WALL[wall][0];
+  const key = XY[lateral], points = next.receiver_set.points;
+  const primary = points.find((point) => point.role === "primary");
+  const middle = (left[key] + right[key]) / 2, shift = middle - primary.position_m[lateral];
+  // 要寫回時重讀設定，照這一份方案現在的對稱開關；切換或排隊時不沿用另一份的開關。
+  const align = shift !== 0 && await symmetryOn(name);
+  const from = before ?? (align && cloudOf(next) ? structuredClone(next) : null);
+  if (align) {
+    for (const point of mainAndSurrounding(points)) {
+      point.position_m = point.position_m.map((value, index) => index === lateral ? value + shift : value);
+    }
+    primary.position_m[lateral] = middle;
+  }
+  if (from) await followClouds(from, next);
+}
+window.alignSearchPlacement = alignPlacement;
+
+async function savePlacement(next, wall, before = null) {
+  await alignPlacement(next, owner, wall, before);
+  return save(next);
+}
+
 function moveLayout({wall, changes}) {
   later(async () => {
     const before = await current(), next = structuredClone(before);
-    const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
+    const [axis, inward] = WALL[wall], across = 1 - axis;
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
     const left = next.speakers[roles.left], right = next.speakers[roles.right];
     const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary");
     const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
     const now = window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall);
-    const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
     const front = "front" in changes ? changes.front - now.front_distance_m : 0;
-    if (front) for (const speaker of [left, right]) speaker[keys[axis]] = tidy(speaker[keys[axis]] + inward * front);
+    if (front) for (const speaker of [left, right]) speaker[XY[axis]] = tidy(speaker[XY[axis]] + inward * front);
     if ("spacing" in changes) {
-      const half = (changes.spacing - now.spacing_m) / 2, side = Math.sign(left[keys[across]] - right[keys[across]]) || LEFT[wall];
-      left[keys[across]] = tidy(left[keys[across]] + side * half);
-      right[keys[across]] = tidy(right[keys[across]] - side * half);
+      const half = (changes.spacing - now.spacing_m) / 2, side = Math.sign(left[XY[across]] - right[XY[across]]) || LEFT[wall];
+      left[XY[across]] = tidy(left[XY[across]] + side * half);
+      right[XY[across]] = tidy(right[XY[across]] - side * half);
     }
     const shift = [0, 0, 0];
     shift[axis] = inward * (front + ("listen" in changes ? changes.listen - now.listening_distance_m : 0));
     if ("ear" in changes) shift[2] = changes.ear - primary.position_m[2];
     if (shift.some((value) => value)) {
-      for (const point of points.filter((item) => item.role === "primary" || item.role === "surrounding")) {
+      for (const point of mainAndSurrounding(points)) {
         point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
       }
     }
-    // 喇叭或主位搬了，天雲跟著規則那一點平移同一段，高度不動（逐塊審主線 02 A5：修前存回的天雲留在舊位置）。
-    // 平移不是放到規則那一點：01 手放偏的天雲照留那段偏移；只改耳高時規則那一點不動，天雲也不動。
-    const clouds = (next.furniture || []).filter((item) => item.kind === "ceiling_cloud");
-    if (clouds.length) {
-      const centers = await call("/api/cloud-centers", "POST", {before, after: next});
-      for (const cloud of clouds) {
-        const bottom = cloud.placement.bottom_center_m;
-        for (const i of [0, 1]) if (centers.after[i] !== centers.before[i]) bottom[i] = tidy(bottom[i] + centers.after[i] - centers.before[i]);
-      }
-    }
-    await save(next);
+    await savePlacement(next, wall, before);
   }, "now-message");
 }
 window.moveSearchLayout = moveLayout;
@@ -236,10 +286,12 @@ function pickPosture(name) {
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
+  const wall = window.searchFrontWall();  // 前牆跟方案名稱一起在這次操作時取定。
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     const base = await current();
-    const stored = await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    const edited = await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name});
+    const stored = await savePlacement(await followHeight(edited.scheme), wall);
     if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
@@ -352,16 +404,18 @@ function standAtEar(before, next) {
 
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
+  const wall = window.searchFrontWall();
   later(async () => {
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
     const before = next.speaker_setup?.mount;
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     next = (await call("/api/input-edit", "POST", {scheme: next, action: "speaker_kind", value: kind})).scheme;
-    await save(standAtEar(before, await followHeight(next)));
+    await savePlacement(standAtEar(before, await followHeight(next)), wall);
   }, "speaker-kind-message");
 }
 function pickMount(mount) {
+  const wall = window.searchFrontWall();
   later(async () => {
     let next = await current();
     if (next.speaker_setup?.mount === mount) return;
@@ -371,7 +425,7 @@ function pickMount(mount) {
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     if (next.speaker_setup.mount !== mount) next = (await call("/api/input-edit", "POST", {scheme: next, action: "mount", value: mount})).scheme;
     // 從落地或桌面換回腳架：兩支放到主位耳高（主線 standAtEar，逐塊審主線 02 A6）；沒設過喇叭的照擺法給的高度。
-    await save(standAtEar(before, await followHeight(next)));
+    await savePlacement(standAtEar(before, await followHeight(next)), wall);
   }, "speaker-kind-message");
 }
 
