@@ -448,7 +448,7 @@ def test_using_a_placement_takes_its_cloud_tilt_but_not_its_old_furniture_list(b
     tilted = {**cloud, "placement": {**cast(Record, cloud["placement"]), "tilt_deg": 5.0}}
     placed = {"speakers": moved, "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
               "primary_m": document["receiver_set"]["points"][0]["position_m"],
-              "furniture": [tilted, default_furniture("sofa", document)]}
+              "furniture": [tilted, default_furniture("sofa", document)], "front_wall": "x0"}
     replies: dict[str, Record] = {
         "/api/search-jobs": {"jobs": [{"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1,
                                                 "state": "done", "search_id": "s1", "actions": {}}]},

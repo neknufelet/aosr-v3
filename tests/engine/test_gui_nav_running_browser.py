@@ -267,7 +267,7 @@ def _two_runs(data_dir: Path, older_state: str) -> dict[str, object]:
     points = document["receiver_set"]["points"]
     placed = {"speakers": {key: {**point, "x": round(point["x"] + 0.1, 6)} for key, point in document["speakers"].items()},
               "receivers": {point["receiver_id"]: point["position_m"] for point in points},
-              "primary_m": points[0]["position_m"], "furniture": []}
+              "primary_m": points[0]["position_m"], "furniture": [], "front_wall": "x0"}
     newer = _job("done") | {"job_id": "j-new", "created_at": 20.0, "search_id": "s-new", "actions": {}}
     older = _job(older_state) | {"job_id": "j-old", "created_at": 10.0, "search_id": "s-old"}
     rows = {"trials": [[0, 0.5]], "rows": [{"trial": 0, "total": 0.25, "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0,

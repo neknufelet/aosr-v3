@@ -726,6 +726,7 @@ function measureLayout(room, left, right, primary, wall) {
 }
 window.measureLayout = measureLayout;
 const frontWall = () => byId("front-wall").value || facts.front_wall_guess;
+window.searchFrontWall = frontWall;
 // 兩支喇叭照選的前牆量，各比平均淺多少、深多少（同 search_plan.js 拖「現在的喇叭」用的 view.now.spread）；不是兩支就當一樣深。
 function nowSpread() {
   if (facts?.speakers_m?.length !== 2) return [0, 0];
