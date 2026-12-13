@@ -14,6 +14,7 @@
   <script src="/static/search_source.js" defer></script>
   <script src="/static/search_cloud.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
+  <script src="/static/placement_progress.js" defer></script>
   <script src="/static/search_results.js" defer></script>
   <script src="/static/search_tabs.js" defer></script>
 </head>
@@ -35,6 +36,34 @@
       <a id="source-back" class="ss-back" href="/">回 01 換一間 ▸</a>
     </div></div>
 </div>
+<nav class="placement-nav" aria-label="搜擺位"><a id="placement-history-link" href="/search-start/runs">‹ 搜過的紀錄</a>
+  <span id="pr-run-name"></span><a id="pr-restart" class="button-link" hidden>重新開一次</a>
+</nav>
+<section id="pr-top" aria-label="搜尋進度與收斂" hidden>
+  <div><div class="pr-head"><h1 id="pr-title">搜擺位中</h1><progress id="pr-meter" aria-label="已算題數"></progress>
+    <span id="pr-progress" hidden><span id="pr-progress-text" class="num"></span></span><span id="pr-end-count"></span>
+    <button id="pr-stop" type="button" hidden>停止</button>
+    <button id="pr-resume" type="button" hidden>接著跑</button>
+  </div><p id="pr-conv" aria-live="polite"></p><p id="pr-reason"></p></div>
+  <span id="pr-conv-chart"></span>
+</section>
+<section id="pr-visuals" aria-label="擺法與頻率曲線" hidden>
+  <article id="pr-room"><h2 id="pr-room-title">目前最好的擺法</h2><p id="pr-pick"></p>
+    <div id="pr-room-picture"></div><p id="pr-room-empty">這一次沒有存下擺法。</p>
+  </article>
+  <article id="pr-frequency"><h2>這一組的頻率曲線</h2>
+    <p class="hint">主位（白）與周圍座位（灰） · 20–200 Hz</p><div id="pr-lf"></div>
+    <p id="pr-original-note" class="hint"></p><p id="pr-facts"></p>
+  </article>
+</section>
+<section id="placement-result" aria-labelledby="pr-ranking-title" hidden>
+  <div id="pr-cols" class="pr-cols">
+    <div id="pr-ranking"><h2 id="pr-ranking-title">前幾名</h2><ol id="pr-list"></ol></div>
+    <details id="pr-detail" class="fold"><summary>早期反射</summary>
+      <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div>
+    </details>
+  </div>
+</section>
 <div class="app-cols ss-cols">
   <main class="app-center ss-main">
     <div id="ss-empty" hidden>
@@ -44,30 +73,8 @@
     <div class="ss-views"><span class="seg" role="group" aria-label="圖"><button type="button" id="view-plan" aria-pressed="true">平面</button><button type="button" id="view-3d" aria-pressed="false" title="按住拖曳旋轉">3D</button></span>
       <button id="add-keep-out" type="button" disabled>＋ 禁區</button><span id="plan-note" class="ss-note"></span></div>
     <svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg>
-    <canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas>
+    <div id="ss-room-picture"><canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas></div>
     <p id="ss-size"><span class="k">房間</span><span id="ss-room-size" class="num"></span></p>
-  <details id="run-log" class="fold"><summary>執行紀錄 ▸</summary>
-  <section id="jobs-block">
-    <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a> <span id="connection" class="ss-note" aria-live="polite">正在讀取…</span></h2>
-    <div id="job-list"><p>還沒有從網頁開的擺位搜尋。</p></div>
-    <p id="go-message" aria-live="polite"></p>
-  </section>
-  <section id="job-block" hidden>
-    <h2 id="job-title">這一跑</h2>
-    <p id="job-state"></p>
-    <p id="job-summary"></p>
-    <p id="job-outer"></p>
-    <p id="job-progress-link" hidden><a id="job-progress" href="#">打開這場的搜尋進度頁（每一批、目前最佳、細算、附件）</a></p>
-    <p class="actions">
-      <button id="job-stop" type="button" class="danger" hidden>停止</button>
-      <button id="job-resume" type="button" hidden>接續</button>
-      <button id="job-select" type="button" hidden>把細算第一名放進結果清單、打開結果頁</button>
-    </p>
-    <p id="job-result" hidden></p>
-    <p id="job-message" aria-live="polite"></p>
-    <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>
-  </section>
-  </details>
   </main>
   <aside class="app-right ss-panel" data-tab="place">
   <!-- 右欄分頁（老闆 12-05，同 01）：頂上一排方格，樣子跟左邊平面／3D 那一排同一套；點哪一格下面只出現那一項（search_tabs.js）。 -->
@@ -215,22 +222,35 @@
   </section>
   </aside>
 </div>
-  <section id="placement-result" aria-labelledby="pr-title" hidden>
-    <div class="pr-head"><h3 id="pr-title">搜擺位結果</h3><span id="pr-conv"></span><span id="pr-conv-chart"></span></div>
-    <div id="pr-cols" class="pr-cols">
-      <div><p class="lbl">前 5 組 · 合分 · 低頻起伏 · 最強反射</p><ol id="pr-list"></ol></div>
-      <div id="pr-detail"><p id="pr-pick"></p><p id="pr-facts"></p>
-        <p class="lbl">主位（白）與周圍座位（灰）頻響 · 20–200 Hz</p><div id="pr-lf"></div>
-        <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div></div>
-    </div>
+  <details id="run-log" class="fold"><summary>詳細</summary>
+  <p id="pr-saved-details" hidden><a id="pr-saved-details-link">全部明細</a></p>
+  <pre id="pr-read-issue"></pre>
+  <section id="jobs-block">
+    <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a> <span id="connection" class="ss-note" aria-live="polite">正在讀取…</span></h2>
+    <div id="job-list"><p>還沒有從網頁開的擺位搜尋。</p></div>
+    <p id="go-message" aria-live="polite"></p>
   </section>
+  <section id="job-block" hidden>
+    <h2 id="job-title">這一跑</h2>
+    <p id="job-state"></p>
+    <p id="job-summary"></p>
+    <p id="job-outer"></p>
+    <p id="job-progress-link" hidden><a id="job-progress" href="#">打開這場的搜尋進度頁（每一批、目前最佳、細算、附件）</a></p>
+    <p class="actions">
+      <button id="job-stop" type="button" class="danger" hidden>停止</button>
+      <button id="job-resume" type="button" hidden>接續</button>
+      <button id="job-select" type="button" hidden>把細算第一名放進結果清單、打開結果頁</button>
+    </p>
+    <p id="job-result" hidden></p>
+    <p id="job-message" aria-live="polite"></p>
+    <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>
+  </section>
+  </details>
 <footer id="ss-go" class="ss-go">
   <p id="form-message" aria-live="polite"></p>
   <p id="start-message" aria-live="polite"></p>
   <p id="busy-line" class="notice" hidden></p>
   <p id="pr-note" aria-live="polite"></p>
-  <span id="pr-progress" class="prog-box" hidden><span class="prog" role="presentation"></span><span id="pr-progress-text" class="num"></span></span>
-  <button id="pr-stop" type="button" hidden>停止</button>
   <label id="budget-box">最多<input id="budget" type="number" min="1" step="1" aria-label="搜擺位最多幾題">題</label>
   <span id="ss-eta" class="num" aria-live="polite"></span>
   <button id="start" type="button" class="primary">開始搜擺位</button>

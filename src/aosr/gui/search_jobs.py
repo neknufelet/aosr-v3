@@ -49,7 +49,8 @@ from aosr.gui.gradient_jobs import (
 from copy import deepcopy
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_editor import plain_error, user_library_path
-from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
+from aosr.gui.placement_history import placement_history_routes, saved_records, web_record
+from aosr.gui.placement_rows import PlacementRefused, placement_for_trial, placement_rows
 from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import (
@@ -732,13 +733,29 @@ class SearchJobs:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 
     def placement(self, job_id: str, trial: str) -> dict[str, object]:
-        """選中那一組（試算編號，或 baseline＝原方案）的座位頻響與早期反射。"""
-        if trial != "baseline" and not trial.isdigit():
-            raise ActionRefused("試算編號要是整數或 baseline")
+        """選中那一組的曲線與位置。"""
         try:
-            return placement_detail(self._placement_folder(job_id), None if trial == "baseline" else int(trial))
-        except (PlacementRefused, OSError, ValueError) as error:
+            return placement_for_trial(self._placement_folder(job_id), trial)
+        except (OSError, ValueError, KeyError) as error:
             raise ActionRefused(str(error)) from error
+
+    def placement_history(self) -> dict[str, object]:
+        with self.lock:
+            jobs = [job for job in self._jobs() if not job.stage_one]
+            folders = [(job, self.folder(job)) for job in jobs]
+            linked = {folder.name for _, folder in folders if folder is not None}
+            records = []
+            for job, folder in folders:
+                view = self.view(job)
+                if view["state"] in LIVE_STATES or not (self._dir(job.job_id) / ARCHIVED_MARK).exists():
+                    records.append(web_record(view, folder))
+        return {"runs": records + saved_records(self.searches, linked, self._history_held())}
+
+    def _history_held(self) -> str | None:
+        try:
+            return self._held_search()
+        except LaunchFailed:
+            return ""
 
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
@@ -955,7 +972,9 @@ async def _page(request: Request) -> Response:
 
 def search_job_routes(jobs: SearchJobs) -> list[Route]:
     handlers = SearchJobHandlers(jobs)
-    return [Route("/search-start", _page), Route("/api/search-jobs", handlers.listing),
+    return [Route("/search-start", _page),
+            *placement_history_routes(jobs.searches, jobs.placement_history, jobs._history_held, handlers._respond),
+            Route("/api/search-jobs", handlers.listing),
             Route("/api/search-jobs/previous", handlers.previous),
             Route("/api/search-jobs/schemes/{name}", handlers.facts),
             Route("/api/search-jobs/schemes/{name}/preview", handlers.preview, methods=["POST"]),
