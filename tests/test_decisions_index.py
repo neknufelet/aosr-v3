@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from governance import exit_codes, render_entry
+from governance import exit_codes, render_decisions, render_entry
 from tests.conftest import GitSandbox
 
 ENTRY_FIXTURE = (
@@ -47,6 +47,60 @@ def test_regenerate_lists_each_decision_once_in_filename_order(decision_tree: Pa
         "- [另一題](aaa.md) — 選丙。",
         r"- [「題目」\[甲\]](first.md) — 選甲，不選乙。",
     ]
+
+
+def test_regenerate_lists_papers_with_mixed_case_suffixes(decision_tree: Path) -> None:
+    root = decision_tree
+    _write(root, DECISIONS / "upper.MD", "---\ntitle: 大寫\nsummary: 選乙。\n---\n")
+    _write(root, DECISIONS / "mixed.mD", "---\ntitle: 混合大小寫\nsummary: 選丙。\n---\n")
+
+    assert render_entry.main(["--scan-root", str(root)]) == 0
+    assert (root / INDEX).read_text(encoding="utf-8").splitlines() == [
+        r"- [「題目」\[甲\]](first.md) — 選甲，不選乙。",
+        "- [混合大小寫](mixed.mD) — 選丙。",
+        "- [大寫](upper.MD) — 選乙。",
+    ]
+
+
+@pytest.mark.parametrize("entrypoint", ["regenerate", "check", "rule"])
+@pytest.mark.parametrize("field", ["title", "summary"])
+@pytest.mark.parametrize("marker", [">-", "|"])
+def test_entrypoints_reject_multiline_index_fields(
+    decision_tree: Path, capsys: pytest.CaptureFixture[str], entrypoint: str, field: str, marker: str,
+) -> None:
+    root = decision_tree
+    title = f"{marker}\n  每週檢查日" if field == "title" else "每週檢查日"
+    summary = f"{marker}\n  每週五檢查一次。" if field == "summary" else "每週五檢查一次。"
+    _write(root, FIRST_PAPER, f"---\ntitle: {title}\nsummary: {summary}\n---\n")
+    # 舊產生器曾把標頭符號寫進目錄。即使現有目錄與這個錯誤結果一致，也要擋下。
+    old_title = marker if field == "title" else title
+    old_summary = marker if field == "summary" else summary
+    previous = f"- [{old_title}](first.md) — {old_summary}\n"
+    _write(root, INDEX, previous)
+    args = ["--scan-root", str(root)]
+    capsys.readouterr()
+
+    if entrypoint == "rule":
+        code = exit_codes.run(render_decisions.problems, args, targets=render_decisions.targets)
+    elif entrypoint == "check":
+        code = render_entry.main(["--check", *args])
+    else:
+        code = render_entry.main(args)
+
+    assert code == 1
+    message = capsys.readouterr().err
+    assert FIRST_PAPER.as_posix() in message
+    assert field in message
+    assert "單行" in message
+    assert (root / INDEX).read_text(encoding="utf-8") == previous
+
+
+def test_regenerate_accepts_quoted_block_markers_as_text(decision_tree: Path) -> None:
+    root = decision_tree
+    _write(root, FIRST_PAPER, '---\ntitle: "|"\nsummary: ">-"\n---\n')
+
+    assert render_entry.main(["--scan-root", str(root)]) == 0
+    assert (root / INDEX).read_text(encoding="utf-8") == "- [|](first.md) — >-\n"
 
 
 def test_regenerate_uses_the_pointer_files_role_in_the_summary(decision_tree: Path) -> None:

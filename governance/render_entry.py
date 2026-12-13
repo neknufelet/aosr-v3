@@ -42,6 +42,7 @@ from governance import render_decisions
 from governance.exit_codes import (
     CLEAN,
     TOOL_BROKEN,
+    VIOLATION,
     ToolBroken,
     enumerate_files,
     note,
@@ -372,7 +373,7 @@ def _write_entry_files(
 
 
 def regenerate(raw_root: str) -> int:
-    """重生模式。0 就是「寫完了」，2 就是「這一跑不算數」。"""
+    """重生模式。0 表示完成，1 表示標頭違規，2 表示工具出錯。"""
     try:
         root = resolve_scan_root(raw_root)
         files = enumerate_files(root)
@@ -385,6 +386,9 @@ def regenerate(raw_root: str) -> int:
             setting_text(settings, POINTER_KEY),
         )
         changed += render_decisions.write_index(root, index)
+    except render_decisions.MultilineIndexField as exc:
+        note(str(exc))
+        return VIOLATION
     except ToolBroken as exc:
         note(f"FAIL(2) 工具自壞：{exc}")
         return TOOL_BROKEN

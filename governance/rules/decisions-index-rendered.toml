@@ -1,6 +1,6 @@
 # Florian 2026-12-13 同意由治理程式產生決策紙總目錄（#1885）。
 id = "decisions-index-rendered"
-human = "決策紙總目錄由決策紙標頭重生，每份紙一行，含相對連結、標題與摘要。只列決策紙目錄第一層的 .md，依檔名排序。總目錄缺檔或與重生結果不同就紅，跑 `uv run python -m governance.render_entry` 重生。"
+human = "決策紙總目錄由決策紙標頭重生，每份紙一行，含相對連結、標題與摘要。只列決策紙目錄第一層的 .md，副檔名大小寫都算，依檔名排序。標題或摘要使用 YAML 多行寫法就紅，請改成單行。總目錄缺檔或與重生結果不同就紅，跑 `uv run python -m governance.render_entry` 重生。"
 scope = ["docs/decisions/*.md", "docs/decisions/index.markdown"]
 check = "governance/checks/decisions_index_rendered.py"
 negative_fixture = "governance/fixtures/decisions-index-rendered"
