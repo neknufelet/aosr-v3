@@ -230,7 +230,7 @@ function limitsRedWhy() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
   return !missing ? "有超過限制的區要先改" : missing === codes.length ? "准用清單有找不到的材料要先處理" : "有超過限制或找不到材料的區要先改";
 }
-function limitGroups(skip = () => false) {
+function limitGroups(skip = () => false, describe = line => limitParts(line).head) {
   const groups = new Map();
   const add = (wall, text, name) => {
     const at = `${wall}\u0000${text}`;
@@ -240,7 +240,7 @@ function limitGroups(skip = () => false) {
   for (const line of zoneLimits?.design ?? []) if (line.level === "red") add("", line.text, "");
   for (const [wall, lines] of Object.entries(zoneLimits?.walls ?? {})) {
     if (skip(wall, null)) continue;
-    for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, "");
+    for (const line of lines) if (line.level === "red") add(wall, describe(line), "");
   }
   for (const [wall, items] of Object.entries(zoneLimits?.zones ?? {})) {
     const number = key => zoneLabels(wall).get(key)?.number ?? 0;
@@ -248,7 +248,7 @@ function limitGroups(skip = () => false) {
       if (skip(wall, key)) continue;
       const label = key === "whole_wall" ? null : zoneLabels(wall).get(key);
       const name = key === "whole_wall" ? "整面" : label ? `${label.numberText}「${label.name}」` : "一區";
-      for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, name);
+      for (const line of lines) if (line.level === "red") add(wall, describe(line), name);
     }
   }
   return [...groups.values()].map(({wall, text, names}) =>

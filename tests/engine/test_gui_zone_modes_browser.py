@@ -179,7 +179,7 @@ def test_old_scheme_opens_with_every_zone_fixed_and_saving_writes_no_design(tmp_
 
 def test_zone_number_stays_inside_a_narrow_strip(tmp_path: Path, browser: Browser) -> None:
     """窄條裡的號碼圓（#1176 起不寫「自動」，畫號碼）放得下才畫、畫了就整個在那一條裡面，不擠出界壓到隔壁區；
-    滑過去看 title 照樣有號碼、位置名與代號。"""
+    滑過去看 title 照樣有號碼與位置名。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -191,7 +191,7 @@ def test_zone_number_stays_inside_a_narrow_strip(tmp_path: Path, browser: Browse
                      if cast(list[float], zone["u_m"])[0] > LY - 0.3)
         # 先等立面圖畫好這一條（title 有位置名），再在頁面裡一次量完每一區的框與號碼圓：分開量的話中間重畫一次，
         # 量到的是被換掉的舊節點（本機紅過一次：框量出 None）。
-        expect(in_step(page, f"#elevation [data-zone-id={strip}] title")).to_contain_text(f"靠右牆那條（代號 {strip}）")
+        expect(in_step(page, f"#elevation [data-zone-id={strip}] title")).to_have_text("③ 靠右牆那條：指定材料")
         measured = cast(dict[str, dict[str, list[list[float]]]], page.evaluate(
             """() => {
               const edges = node => { const box = node.getBoundingClientRect(); return [box.left, box.right, box.top, box.bottom]; };
@@ -226,7 +226,7 @@ def test_zone_number_is_left_out_when_the_strip_is_narrower_than_the_circle(tmp_
         page = watched.page
         _open_scheme(page, str(document["scheme_id"]))
         in_step(page, "#elevation-wall-x0").click()
-        expect(in_step(page, "#elevation [data-zone-id=auto1] title")).to_contain_text("代號 auto1")
+        expect(in_step(page, "#elevation [data-zone-id=auto1] title")).to_have_text("② 靠後牆那條：指定材料")
         measured = cast(dict[str, float], page.evaluate("""() => {
           const strip = document.querySelector("#elevation [data-zone-id=auto1]");
           const big = document.querySelector("#elevation [data-zone-id=z1] .zone-number circle");

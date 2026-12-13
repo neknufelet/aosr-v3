@@ -2886,7 +2886,7 @@ function groupDetails() {
 function detailTable() {
   const {faces, roles} = view;
   const wrap = el("div", "zv-more");
-  const details = fold("zone-details", "每一區的尺寸與代號");
+  const details = fold("zone-details", "每一區的尺寸");
   const table = el("table");
   for (const wall of [...WALL_ORDER.map(role => roles[role]), "ceiling", "floor"]) {
     for (const item of faces[wall]) {
@@ -2895,7 +2895,7 @@ function detailTable() {
       const size = !item.box ? "" : flat ? `${shownMetres(item.box[1] - item.box[0], 2)} × ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`
         : `寬 ${shownMetres(item.box[1] - item.box[0], 2)} × 高 ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`;
       const what = item.shown === "unknown" ? uncertainWords(item.construction) : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed : "初始材質";
-      row.append(el("td", null, zoneWhereText(item)), el("td", null, item.key === "whole_wall" ? "" : `代號 ${item.key}`), el("td", null, size), el("td", null, what));
+      row.append(el("td", null, zoneWhereText(item)), el("td", null, size), el("td", null, what));
       table.append(row);
     }
   }
@@ -3165,13 +3165,13 @@ function openDimensions(wall) {
 function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
-  // 尺寸與代號表留在詳細頁；切區一律在 03 就地打開立面圖。
+  // 尺寸表留在詳細頁；切區一律在 03 就地打開立面圖。
   const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", event => {
     if (!cutting) return openDimensions(faceOpen);
     const wall = cutting.wall;
     requestCutNavigation(event, () => openDimensions(wall));
   });
-  back.title = "每一區的位置、尺寸與代號";
+  back.title = "每一區的位置與尺寸";
   return {head, back};
 }
 // 整頁先在旁邊組好，組得出來才一次換上去：組到一半丟例外（程式的錯）時畫面留在上一次的樣子、最上面加一句，

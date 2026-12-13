@@ -128,7 +128,7 @@ def test_zone_range_search_zoned_plan_carries_the_range_to_the_start_designs() -
     assert _box(ceiling) == ((0.05, 0.0), (0.1, 0.08), (0.05, 0.1))
     assert SearchPlan.model_validate_json(plan.model_dump_json()) == plan
     # 開跑計畫照分區頁標紅那一把擋（同一句、點名哪一區哪一種材料）。
-    with pytest.raises(PlanRefused, match="立面圖上標紅.*天花「c」：48K 玻璃棉.*的可調範圍：棉厚 5～40 cm 超出材料頁的範圍.*要放寬請到材料頁改那份材料"):
+    with pytest.raises(PlanRefused, match="立面圖上標紅.*天花「c」：48K 玻璃棉.*的可調範圍：棉厚 50～400 mm 超出材料頁的範圍.*要放寬請到材料頁改那份材料"):
         control_plan(_ranged({"ceiling@c": {"ranges": {WOOL: {"porous_m": [0.05, 0.4]}}}}))
     with pytest.raises(PlanRefused, match="立面圖上標紅.*左牆「s」：可調範圍的材料 demo_unknown_wool 材料庫裡沒有"):
         control_plan(_ranged({"y0@s": {"ranges": {"demo_unknown_wool": {"porous_m": [0.05, 0.1]}}}}))
@@ -717,7 +717,7 @@ def test_zone_range_search_zone_page_red_and_engine_refuse_the_same_depth_case(l
 
 # ---- 第三階段頁另填的上限：收窄後放不下，網頁先擋（修補 2，審查第 1 條） ----
 
-REQUEST_WORDS = ("天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 14 cm（這一跑另填的上限）比這一組最淺排法 15 cm 還淺"
+REQUEST_WORDS = ("天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 140 mm（這一跑另填的上限）比這一組最淺排法 150 mm 還淺"
                  "（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
 
 
@@ -773,7 +773,7 @@ def test_zone_range_search_request_cap_refusal_comes_before_the_symmetry_check(m
         return real(scheme, plan, settings, inputs)
 
     monkeypatch.setattr(gradient_plan, "_engine_check", engine_check)
-    with pytest.raises(PlanRefused, match="^天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 8 cm（這一跑另填的上限）比這一組最淺排法 10 cm 還淺"):
+    with pytest.raises(PlanRefused, match="^天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 80 mm（這一跑另填的上限）比這一組最淺排法 100 mm 還淺"):
         plan_search(control_scheme(), design, GradientRequest(max_steps=5, max_depths={"ceiling": {"c": 0.08}}), SETTINGS)
     assert asked == []
     plan = plan_search(control_scheme(), design, GradientRequest(max_steps=5, max_depths={"ceiling": {"c": 0.1}}), SETTINGS)

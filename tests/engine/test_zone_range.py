@@ -200,7 +200,7 @@ def test_zone_range_on_a_user_material_is_checked_against_that_material() -> Non
     bad = _ranged({"y0@s": {"ranges": {STEPS: {"porous_m": [0.04, 0.08]}}}})
     lines = _red(_limits(bad, _targets()), "y0", "s")
     assert [line["code"] for line in lines] == ["range_invalid"] and lines[0]["text"] == (
-        "示範階梯棉（自編）的可調範圍：棉厚的下、上要是產品厚度之一，4 cm 不是（材料頁的產品厚度是 3、5、8、12 cm）")
+        "示範階梯棉（自編）的可調範圍：棉厚的下、上要是產品厚度之一，40 mm 不是（材料頁的產品厚度是 30、50、80、120 mm）")
 
 
 # ---- 深度：收窄後的最淺排法（分區頁與開跑同一把） ----
@@ -212,7 +212,7 @@ def test_zone_range_narrowed_shallowest_that_does_not_fit_the_cap_is_red_on_the_
     reply = _limits(_ranged({"y0@s": {"ranges": {WOOL: given}}}))
     lines = _red(reply, "y0", "s")
     assert [line["code"] for line in lines] == ["range_depth"]
-    assert lines[0]["text"] == ("48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 20 cm（這一塊的上限）比這一組最淺排法 22 cm 還淺"
+    assert lines[0]["text"] == ("48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 200 mm（這一塊的上限）比這一組最淺排法 220 mm 還淺"
                                 "（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
     caps = cast(dict[str, dict[str, dict[str, list[dict[str, object]]]]], reply["caps"])
     usable = {line["target"]: line["usable"] for line in caps["y0"]["s"]["targets"]}

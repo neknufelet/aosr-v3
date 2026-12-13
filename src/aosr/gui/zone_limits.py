@@ -50,13 +50,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, centimeters, fixed_target, is_fixed_target
+from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, fixed_target, is_fixed_target
 from aosr.geometry.shoebox import Room
 from aosr.gradient.depth_fit import (
     TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, layers_total_m, material_boards_unmeasured, narrowed_family, range_problem,
     ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
+from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
@@ -559,7 +560,7 @@ def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTa
             continue
         problem = range_problem(family, given, targets.settings.export)
         if problem is not None:
-            problems.append(Problem(code="range_invalid", level="red", text=f"{name}的可調範圍：{problem}"))
+            problems.append(Problem(code="range_invalid", level="red", text=f"{name}的可調範圍：{range_problem_mm(problem)}"))
             continue
         valid[code] = given
     return problems, valid
@@ -596,10 +597,9 @@ def no_group_words(lines: Sequence[Mapping[str, object]]) -> str:
 
 def ranged_misfit_words(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_words: str | None = None) -> str:
     """寫了範圍、收窄後放不下的那一組擋下的那一句（頁面紅、網頁開跑擋同一句）。``fit`` 是 ``depth_fit.ranged_misfits``
-    挑出來的那一組（家族、比最淺排法淺）。寫法同 :func:`target_line` 那一句，數字換成公分（:func:`~aosr.config.material_gradient.
-    centimeters`，第 2 支的範圍格子是公分）；沒寫範圍的組那一句照舊是公尺。"""
-    case = f"{centimeters(cap.value_m)} cm（{level_words or LEVEL_WORDS[cap.level]}的上限）"
-    return (f"{targets.label(fit.target)}：不可用——深度上限 {case}比這一組最淺排法 {centimeters(cast(float, fit.shallowest_m))} cm "
+    挑出來的那一組（家族、比最淺排法淺）。有範圍的拒絕訊息以毫米顯示。"""
+    case = f"{cap.value_m * 1000:g} mm（{level_words or LEVEL_WORDS[cap.level]}的上限）"
+    return (f"{targets.label(fit.target)}：不可用——深度上限 {case}比這一組最淺排法 {cast(float, fit.shallowest_m) * 1000:g} mm "
             "還淺（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
 
 

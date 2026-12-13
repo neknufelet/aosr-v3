@@ -213,10 +213,13 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 0 區")
         expect(page.locator("#zone-result-still")).to_have_text("初始材質：牆面 13 區、天花 4 區、地板、門 1 扇、窗 1 扇")
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        # 代號與尺寸平常收著，點開才有。
+        # 區名與尺寸平常收著，點開才有。
         expect(page.locator("#zone-details table")).to_be_hidden()
         page.locator("#zone-details summary").click()
-        expect(page.locator("#zone-details tr[data-zone='yL/z3']")).to_contain_text("代號 z3")
+        detail = page.locator("#zone-details tr[data-zone='yL/z3']")
+        expect(detail).to_contain_text("前牆 ③ 主位正前方那塊")
+        expect(detail).to_contain_text("公尺")
+        expect(detail).not_to_contain_text("z3")
         page.screenshot(path=str(tmp_path / "overview-as-saved.png"))
         # 只看不改；回到原本那一頁照樣在。
         assert page.evaluate(_STATE) == before

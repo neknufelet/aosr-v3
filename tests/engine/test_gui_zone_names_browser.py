@@ -1,5 +1,5 @@
 """真瀏覽器考區名與號碼（#1176 第 B 支，老闆 11-15「自動 auto3」看不出是牆上哪一塊）：立面圖與做法表每一區同一個號碼
-①②③…和一句位置名，表上名字底下小字代號（伺服器的訊息還寫代號）。
+①②③…和一句位置名，同名加區號。
 
 假房間六面（``_zone_naming_room`` 的 zone-naming-sample，數字是考卷自己編的）每一區的號碼與名字釘死：前牆（yL）5 區、
 後牆 5 區（鏡像：畫面左緣是右牆）、右牆 8 區含門與窗（鏡像）、左牆整面一區、地板 4 區含地毯、天花 6 區含雲板與吊櫃。
@@ -7,9 +7,11 @@
 另外幾個手造的直接考純函式 ``nameZones``：喇叭在左邊那塊、整面寬的長條、兩塊中間的直條、牆名定不出前後時不用喇叭與主位。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -22,7 +24,7 @@ SAMPLE = "zone-naming-sample"
 # 每一面照號碼排：（區代號、號碼、位置名）。左右照立面圖上看到的（站在房間裡看那一面），「靠○牆」是那一邊印的牆名。
 SAMPLE_NAMES: dict[str, list[tuple[str, int, str]]] = {
     "yL": [("z1", 1, "左聲道喇叭後面那塊"), ("z2", 2, "右聲道喇叭後面那塊"), ("z3", 3, "主位正前方那塊"),
-           ("auto2", 4, "兩支喇叭中間那塊"), ("auto1", 5, "兩支喇叭中間那塊")],
+           ("auto2", 4, "兩支喇叭中間那塊（第 4 區）"), ("auto1", 5, "兩支喇叭中間那塊（第 5 區）")],
     "y0": [("z1", 1, "主位正後方那塊"), ("auto3", 2, "靠右牆那條"), ("auto4", 3, "靠天花那條"), ("auto2", 4, "靠左牆那條"),
            ("auto1", 5, "靠地板那條")],
     "xL": [("window", 1, "窗"), ("door", 2, "門"), ("auto4", 3, "靠前牆那條"), ("auto6", 4, "左上那塊"), ("auto3", 5, "窗和門中間那塊"),
@@ -34,8 +36,7 @@ SAMPLE_NAMES: dict[str, list[tuple[str, int, str]]] = {
 }
 CIRCLED = "①②③④⑤⑥⑦⑧"
 # 表上每一列（照畫出來的順序）：區代號、「區」那一格的號碼與名字。舊做法表（#zone-table-）拆了（#1265 單元 3 之二第二趟），
-# 改讀第 2 段「每一區的位置與大小」那張表（#zoned-list-，同一份 zoneLabels，也照號碼排）；舊表那一格底下的小字代號那張表不寫，
-# 代號改在立面圖每一塊滑過去的 title 裡考（伺服器的限制訊息寫代號，要對得起來）。
+# 改讀第 2 段「每一區的位置與大小」那張表（#zoned-list-，同一份 zoneLabels，也照號碼排）。
 _TABLE_ROWS = """wall => [...document.querySelectorAll(`#zoned-list-${wall} tr[id^=zone-size-]`)].map(row => {
     const key = row.id.replace(`zone-size-${wall}-`, '');
     return {key, label: row.querySelector('td').textContent}; })"""
@@ -54,27 +55,20 @@ def test_every_zone_of_the_sample_room_has_one_number_and_a_place_name_on_both_t
         for wall, expected in SAMPLE_NAMES.items():
             in_step(page, f"#elevation-wall-{wall}").click()
             rows = cast(list[dict[str, object]], page.evaluate(_TABLE_ROWS, wall))
-            # 表照號碼排，「區」那一格寫「① 位置名」，底下小字代號（整面一區伺服器也叫整面，不另寫）。
+            # 表照號碼排，「區」那一格寫「① 位置名」。
             assert [(row["key"], row["label"]) for row in rows] == [
                 (key, f"{CIRCLED[number - 1]} {name}") for key, number, name in expected], wall
-            for key, _, _ in expected:  # 舊表小字代號 → 每一塊的 title（整面一區不另寫代號）
+            for key, number, name in expected:
                 hover = in_step(page, f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
-                if key == "whole_wall":
-                    expect(hover).not_to_contain_text("代號")
-                else:
-                    expect(hover).to_contain_text(f"（代號 {key}）")
+                expect(hover).to_contain_text(f"{CIRCLED[number - 1]} {name}")
+                expect(hover).not_to_contain_text("代號")
+                expect(hover).not_to_contain_text(re.compile(r"\b(?:z|auto)\d+\b"))
             # 立面圖上同一個號碼；不再畫「z1」「自動」。
             badges = cast(dict[str, dict[str, object]], page.evaluate(_BADGES))
             assert {key: badge["number"] for key, badge in badges.items()} == {key: number for key, number, _ in expected}, wall
             assert all(badge["text"] == str(badge["number"]) for badge in badges.values())
             words = in_step(page, "#elevation-svg text").all_text_contents()
             assert not [word for word in words if "自動" in word or word.startswith(("z1", "auto"))], words
-            # 滑過去看得到號碼、位置名與代號（伺服器的限制訊息寫代號，要對得起來）。
-            key, number, name = expected[0]
-            title = in_step(page, f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
-            expect(title).to_contain_text(f"{CIRCLED[number - 1]} {name}")
-            if key != "whole_wall":
-                expect(title).to_contain_text(f"（代號 {key}）")
             in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / f"names-{wall}.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -166,3 +160,31 @@ def test_a_drawn_box_over_the_whole_face_is_whole_and_exactly_three_to_one_is_a_
         exact = _names(page, _face([("a", True, [0.0, 0.6, 0.0, 0.2]), ("b", True, [1.0, 1.6, 1.0, 1.2])]))
         assert sorted(exact) == ["a", "b"] and all(name.endswith("那條") for name in exact.values()), exact
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+@pytest.mark.parametrize("view", ["names", "codes"])
+def test_five_zones_show_distinct_names_without_codes(tmp_path: Path, browser: Browser, view: str) -> None:
+    _write(tmp_path, ZONE_NAMING_SCHEME)
+    write_zone_naming_library(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_scheme(page, SAMPLE)
+        in_step(page, "#elevation-wall-yL").click()
+        names = page.locator('[id^="wall-zone-name-yL-"]')
+        expect(names).to_have_count(5)
+        if view == "names":
+            assert len(set(names.all_text_contents())) == 5, names.all_text_contents()
+            assert len({row["label"].split(" ", 1)[1] for row in page.evaluate(_TABLE_ROWS, "yL")}) == 5
+        else:
+            in_step(page, "#zone-page-open").click()
+            page.locator("#zone-cut-yL").click()
+            page.locator("#elevation .zone[data-zone-id=z1]").click()
+            selection = page.locator("#elevation-selected-name")
+            expect(selection).to_contain_text("① 左聲道喇叭後面那塊")
+            internal_code = re.compile(r"\b(?:z|auto)\d+\b")
+            expect(selection).not_to_contain_text(internal_code)
+            expect(page.locator("#zoned-list-yL")).not_to_contain_text(internal_code)
+            expect(page.locator("#elevation .zone[data-zone-id=z1] title")).not_to_contain_text(internal_code)
+            selection.scroll_into_view_if_needed()
+            page.screenshot(path=str(tmp_path / "03-five-zones.png"))

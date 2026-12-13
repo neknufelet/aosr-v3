@@ -876,7 +876,7 @@ function selectedEditor(wall, view, width, height) {
   const [a0, a1, b0, b1] = screenBox(view, width, height, current);
   const heading = document.createElement("p"); heading.id = "elevation-selected-name";
   const label = zoneLabels(wall).get(current.id);
-  heading.textContent = `選取：${label.numberText} ${label.name}（代號 ${current.id}；照畫面方向，公尺）`; area.append(heading);
+  heading.textContent = `選取：${label.numberText} ${label.name}（照畫面方向，公尺）`; area.append(heading);
   const partner = symmetryResult()?.partners?.[`${wall}@${current.id}`]?.split("@");
   const fields = document.createElement("div"); fields.className = "fields";
   for (const [field, label, value] of [["left", "離左緣", a0], ["bottom", "離下緣", b0], ["width", "寬", a1 - a0], ["height", "高", b1 - b0]]) {
@@ -945,12 +945,12 @@ function markerItems() {
 // 牆名定得出前後左右時（#1134）牆的角色；地板天花沒有。只認伺服器排出來的這四個字，座標名一律回 null（不猜）。
 const WALL_ROLES = {"前牆": "front", "後牆": "back", "左牆": "side", "右牆": "side"};
 // 這一面每一區的號碼與位置名（#1176）：立面圖、第 2 段右欄與「這間房貼什麼」那一頁共用。畫面座標（鏡像翻好）、四邊隔壁那一面的名字、喇叭與主位的投影
-// 交給 zone_names.js 的 nameZones 算；房間尺寸填不出數字時照列表順序編號、名字退回代號（畫不出這一面，也就看不出位置）。
+// 交給 zone_names.js 的 nameZones 算；房間尺寸填不出數字時照列表順序編號、名稱用區號（畫不出這一面，也就看不出位置）。
 function zoneLabels(wall) {
   const zones = wallZones(wall), size = wallSize(wall);
   if (!size) {
     return new Map(zones.map((zone, index) => [zone.area === "rectangle" ? zone.id : "whole_wall", {number: index + 1,
-      numberText: zoneNumberText(index + 1), name: zone.area !== "rectangle" ? "整面" : isFillId(zone.id, cutSpec().fill_prefix) ? `自動 ${zone.id}` : zone.id}]));
+      numberText: zoneNumberText(index + 1), name: zone.area !== "rectangle" ? "整面" : `第 ${index + 1} 區`}]));
   }
   const view = views[wall], [width, height] = size;
   const surface = wall === "floor" || wall === "ceiling" ? wall : "wall";
@@ -1042,10 +1042,9 @@ function zoneBadge(key, label, box, geometry, layout) {
     node("text", {x: centerX, y, "text-anchor": "middle", "dominant-baseline": "central"}, String(label.number)));
   return badge;
 }
-// 滑過去看到的那一句：號碼、位置名、代號（伺服器的訊息寫代號）、做法、超過的限制。
-function zoneHoverText(label, key, mode, limits) {
-  const code = key === "whole_wall" ? "" : `（代號 ${key}）`;
-  return `${label.numberText} ${label.name}${code}：${ZONE_MODE_WORDS[mode]}${limits}`;
+// 滑過去看到的那一句：號碼、位置名、做法、超過的限制。
+function zoneHoverText(label, mode, limits) {
+  return `${label.numberText} ${label.name}：${ZONE_MODE_WORDS[mode]}${limits}`;
 }
 // 牆名鈕上的小字（#1265 單元 3）：這一面現在幾區；只有一區寫「整面」；門、窗、地毯這種整塊就是材料庫那一筆的區
 // 照區名那一支（zone_names.js 的 zoneSpecialName）點名、其餘寫幾區（「門、窗＋4 區」）。
@@ -1218,12 +1217,12 @@ function renderElevation() {
   if (wallIsRed(wall)) svg.lastChild.classList.add("wall-red");
   const layout = markerLayout(wall, view, geometry);
   const outside = zones.some(zone => zone.area === "rectangle" && (zone.u_m[1] > width + cutSpec().edge_merge_tol_m || zone.v_m[1] > height + cutSpec().edge_merge_tol_m));
-  // 每一區畫號碼（#1176，跟下面表的「區」那一欄同一個號碼；不再畫「z1」「自動」），滑過去看號碼、位置名與代號。
+  // 每一區畫號碼（#1176，跟下面表的「區」那一欄同一個號碼；不再畫「z1」「自動」），滑過去看號碼與位置名。
   const labels = zoneLabels(wall);
   const limitsOf = key => zoneLimitLines(wall, key).map(line => `\n${line.text}`).join("");
   if (!zones.some(zone => zone.area === "rectangle")) {
     const mode = zoneSetting(wall, "whole_wall").mode;
-    svg.lastChild.append(node("title", {}, zoneHoverText(labels.get("whole_wall"), "whole_wall", mode, limitsOf("whole_wall"))));
+    svg.lastChild.append(node("title", {}, zoneHoverText(labels.get("whole_wall"), mode, limitsOf("whole_wall"))));
     const badge = zoneBadge("whole_wall", labels.get("whole_wall"), [0, width, 0, height], geometry, layout);
     if (badge && zoneIsRed(wall, "whole_wall")) badge.classList.add("zone-red");
     if (badge) svg.append(badge);
@@ -1235,7 +1234,7 @@ function renderElevation() {
     const red = zoneIsRed(wall, zone.id);
     const group = node("g", {class: `zone ${auto ? "zone-auto" : "zone-drawn"} zone-mode-${mode}${red ? " zone-red" : ""}${zone.id === elevationSelected ? " selected" : ""}`, "data-zone-id": zone.id});
     group.append(node("rect", {x: pad + a0 * scale, y: pad + (height - b1) * scale, width: (a1 - a0) * scale, height: (b1 - b0) * scale}),
-      node("title", {}, zoneHoverText(labels.get(zone.id), zone.id, mode, limitsOf(zone.id))));
+      node("title", {}, zoneHoverText(labels.get(zone.id), mode, limitsOf(zone.id))));
     const badge = zoneBadge(zone.id, labels.get(zone.id), box, geometry, layout);
     if (badge) group.append(badge);
     svg.append(group);

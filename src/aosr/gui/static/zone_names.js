@@ -156,11 +156,16 @@ function nameZones(face) {
     }
     return `${ZONE_GRID_WALL[third(fromEdge.top)][third(fromEdge.left)]}那${shape(zone.box)}`;
   };
-  const named = new Map();
+  const named = new Map(), counts = new Map();
   numbered.forEach((zone, index) => {
     const number = index + 1;
     const name = zone.whole || fills(zone.box) ? "整面" : subjects.get(zone.key)?.name ?? strip(zone) ?? grid(zone);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
     named.set(zone.key, {number, numberText: zoneNumberText(number), name});
   });
+  // 同一面重名時加上圖上的區號，讓只讀名字的清單也分得出是哪一塊。
+  for (const label of named.values()) {
+    if (counts.get(label.name) > 1) label.name += `（第 ${label.number} 區）`;
+  }
   return named;
 }

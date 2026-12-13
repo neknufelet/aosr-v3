@@ -170,9 +170,9 @@ function zoneMapItems(data) {
 
 // ---- 右欄那張卡的剖面小圖（老闆 11-29「右邊看文字不直覺，有沒有圖形」）----
 // 從原牆往房間畫：左邊原牆（斜線、比層高一截，看得出是牆）、中間一層一層照比例、右邊是房間。
-// 程式挑的區：背後換上去的那一筆（例如 VPR）灰色、底下括號寫它的名字與厚度；程式能放的那一段橘色、底下寫還剩幾公分；
-// 最深從原牆量（含背後那一筆），上面一條從牆面拉到虛線的尺寸線。指定的區畫貼上去的那幾層。字只留一兩個字與公分數。
-function cm(metres) { return String(Math.round(metres * 1000) / 10); }
+// 程式挑的區：背後換上去的那一筆（例如 VPR）灰色、底下括號寫它的名字與厚度；程式能放的那一段橘色、底下寫還剩幾毫米；
+// 最深從原牆量（含背後那一筆），上面一條從牆面拉到虛線的尺寸線。指定的區畫貼上去的那幾層。字只留一兩個字與毫米數。
+function sectionMillimetres(metres) { return String(Math.round(metres * 1000)); }
 function drawZoneSection({layers = [], backing = null, band = null, limit = null}) {
   const W = 300, WALL = 34, TOP = 34, H = 46, RIGHT = 32, UNDER = TOP + H + 14, BRACKET = TOP + H + 22;
   const outward = [...layers].reverse(), back = backing ? [...(backing.layers || [])].reverse() : [];
@@ -192,7 +192,7 @@ function drawZoneSection({layers = [], backing = null, band = null, limit = null
     const group = s("g", {class: `zs-layer ${layer.kind}${extra}`});
     group.append(s("rect", {x, y: TOP, width, height: H}));
     if (width >= 24) group.append(s("text", {class: "zs-word", x: x + width / 2, y: TOP + H / 2 + 4}, fit(layer.word, width - 4, 11)));
-    if (!extra && layer.m > 0 && width >= 30) group.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `${cm(layer.m)} cm`));
+    if (!extra && layer.m > 0 && width >= 30) group.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `${sectionMillimetres(layer.m)} mm`));
     svg.append(group);
     x += width;
   };
@@ -201,7 +201,7 @@ function drawZoneSection({layers = [], backing = null, band = null, limit = null
     // 背後那一筆整塊一個括號：名字（VPR）＋總厚；它算在最深裡面，前面那幾層只能用剩下的。
     const x1 = WALL + backingM * scale;
     svg.append(s("path", {class: "zs-bracket", d: `M${WALL + 1} ${BRACKET - 6}V${BRACKET}H${x1 - 1}V${BRACKET - 6}`}),
-      s("text", {class: "zs-backing-word", x: (WALL + x1) / 2, y: BRACKET + 13}, `${backing.name} ${cm(backingM)} cm`));
+      s("text", {class: "zs-backing-word", x: (WALL + x1) / 2, y: BRACKET + 13}, `${backing.name} ${sectionMillimetres(backingM)} mm`));
     if (!back.length) x = x1;
   }
   for (const layer of outward) lay(layer, "");
@@ -209,7 +209,7 @@ function drawZoneSection({layers = [], backing = null, band = null, limit = null
     const width = band.to * scale;
     svg.append(s("rect", {class: limit === null ? "zs-band open" : "zs-band", x, y: TOP, width, height: H}));
     if (width >= 40) svg.append(s("text", {class: "zs-band-word", x: x + width / 2, y: TOP + H / 2 + 4}, "程式挑"));
-    if (limit !== null && width >= 30) svg.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `剩 ${cm(band.to)} cm`));
+    if (limit !== null && width >= 30) svg.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `剩 ${sectionMillimetres(band.to)} mm`));
     x += width;
   }
   if (limit !== null) {
@@ -218,7 +218,7 @@ function drawZoneSection({layers = [], backing = null, band = null, limit = null
     const lx = WALL + limit * scale, cls = over ? " over" : "";
     svg.append(s("line", {class: `zs-limit${cls}`, x1: lx, y1: TOP - 20, x2: lx, y2: TOP + H + 6}),
       s("path", {class: `zs-dim${cls}`, d: `M${WALL} ${TOP - 12}H${lx}M${WALL + 5} ${TOP - 15}L${WALL} ${TOP - 12}L${WALL + 5} ${TOP - 9}M${lx - 5} ${TOP - 15}L${lx} ${TOP - 12}L${lx - 5} ${TOP - 9}`}),
-      s("text", {class: `zs-limit-word${cls}`, x: (WALL + lx) / 2, y: TOP - 17}, `最深 ${cm(limit)} cm${over ? "，放不下" : ""}`));
+      s("text", {class: `zs-limit-word${cls}`, x: (WALL + lx) / 2, y: TOP - 17}, `最深 ${sectionMillimetres(limit)} mm${over ? "，放不下" : ""}`));
   } else if (band) {
     svg.append(s("text", {class: "zs-limit-word none", x: W - 4, y: TOP - 17, "text-anchor": "end"}, "最深沒設"));
   }
