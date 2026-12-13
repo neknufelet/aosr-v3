@@ -116,7 +116,7 @@ def test_cards_show_their_choices_depth_and_only_a_group_selection_button(tmp_pa
         hint = page.locator("#zone-groups .zv-editing")
         cards = page.locator("#zone-page .zv-search-group")
         expect(cards).to_have_count(3)
-        expected = [(set(FRONT), ONLY_48K, "最深 12.5 cm"), ({"ceiling/z1", "ceiling/auto1"}, WOOLS, "最深各區不同"),
+        expected = [(set(FRONT), ONLY_48K, "最深 125 mm"), ({"ceiling/z1", "ceiling/auto1"}, WOOLS, "最深各區不同"),
                     ({"floor/auto1"}, ["none"], "最深不限")]
         for card, (zones, choices, depth) in zip(cards.all(), expected, strict=True):
             assert set((card.get_attribute("data-zones") or "").split()) == zones
@@ -127,7 +127,7 @@ def test_cards_show_their_choices_depth_and_only_a_group_selection_button(tmp_pa
             expect(card.locator("button")).to_have_id(f"{card.get_attribute('id')}-select")
             expect(card.locator("button")).to_have_text("選這幾區")
         expect(hint).to_have_count(0)
-        for index, panel_depth in enumerate(("12.5", "")):
+        for index, panel_depth in enumerate(("125", "")):
             card = cards.nth(index)
             card.get_by_role("button", name="選這幾區").click()
             _expect_selected(page, expected[index][0])
@@ -175,7 +175,7 @@ def test_changing_only_the_deepest_keeps_a_code_this_face_cannot_take_in_the_lis
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto1")
-        page.locator("#zone-panel-depth").fill("9")
+        page.locator("#zone-panel-depth").fill("90")
         _apply(page)
         assert page.evaluate("() => zoneDesign.zones.yL.auto1") == {"mode": "search", "allowed": on_wall, "max_depth_m": 0.09}
         assert watched.page_errors == [] and watched.console_errors == []
@@ -287,7 +287,7 @@ def test_the_panel_opens_on_the_picked_zones_own_lists_and_a_half_ticked_materia
         expect(page.locator("#zone-panel-list [data-choice=glass_wool_24k]")).to_contain_text("選中的 2 區裡 1 區有")
         expect(page.locator("#zone-panel-list [data-choice=glass_wool_48k]")).not_to_contain_text("選中的")
         expect(page.locator("#zone-panel-search-from")).to_have_text("選中的 2 區清單不一樣：沒動的勾，各區照目前的。每一區各自最佳化。")
-        page.locator("#zone-panel-depth").fill("10")
+        page.locator("#zone-panel-depth").fill("100")
         _apply(page)
         zones = cast(dict[str, dict[str, object]], page.evaluate("() => zoneDesign.zones.y0"))
         assert zones["auto1"] == {"mode": "search", "allowed": SHORT, "max_depth_m": 0.1}
@@ -370,9 +370,9 @@ def test_the_deepest_for_the_picked_zones_is_written_in_metres_and_only_when_it_
         _click_zone(page, "yL/auto1")
         _pick_search(page)
         expect(page.locator("#zone-panel-depth")).to_have_value("")
-        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "空白＝不限")
-        expect(page.locator("#zone-panel-deepest label")).to_have_text("最深（含空腔）")
-        page.locator("#zone-panel-depth").fill("20")
+        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "不限")
+        expect(page.locator("#zone-panel-deepest label")).to_have_text("這一區最深")
+        page.locator("#zone-panel-depth").fill("200")
         _apply(page)
         _click_zone(page, "yL/z3")
         _pick_search(page)
@@ -383,7 +383,7 @@ def test_the_deepest_for_the_picked_zones_is_written_in_metres_and_only_when_it_
         assert zones["auto2"] == {"mode": "search", "allowed": ONLY_48K, "max_depth_m": 0.125}
         # 原本有上限的那一區：打開看得到 12.5；不碰就套用，那一格一個位元都不變；清空再套用就拿掉。
         _click_zone(page, "yL/auto2")
-        expect(page.locator("#zone-panel-depth")).to_have_value("12.5")
+        expect(page.locator("#zone-panel-depth")).to_have_value("125")
         _apply(page)
         assert page.evaluate("() => zoneDesign.zones.yL.auto2.max_depth_m") == 0.125
         _click_zone(page, "yL/auto2")
@@ -392,7 +392,7 @@ def test_the_deepest_for_the_picked_zones_is_written_in_metres_and_only_when_it_
         assert page.evaluate("() => zoneDesign.zones.yL.auto2") == {"mode": "search", "allowed": ONLY_48K}
         # 不是正數就不收：照講，不能套用。
         _click_zone(page, "yL/auto2")
-        page.locator("#zone-panel-depth").fill("-3")
+        page.locator("#zone-panel-depth").fill("-30")
         page.locator("#zone-panel-depth").press("Tab")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         expect(page.locator("#zone-panel-problem")).to_contain_text("要填大於 0 的數字")
@@ -403,8 +403,8 @@ def test_the_deepest_for_the_picked_zones_is_written_in_metres_and_only_when_it_
             page.locator("#zone-panel-depth").press_sequentially(typed)
             expect(page.locator("#zone-panel-apply")).to_be_disabled()
             expect(page.locator("#zone-panel-problem")).to_contain_text("要填大於 0 的數字")
-        # 存公尺、記到公釐：33.3 cm 是 0.333，不是除出來帶尾巴的那個數。
-        page.locator("#zone-panel-depth").fill("33.3")
+        # 存公尺、記到公釐：333 mm 是 0.333，不是除出來帶尾巴的那個數。
+        page.locator("#zone-panel-depth").fill("333")
         _apply(page)
         assert page.evaluate("() => JSON.stringify(zoneDesign.zones.yL.auto2.max_depth_m)") == "0.333"
         assert watched.page_errors == [] and watched.console_errors == []
@@ -424,24 +424,40 @@ def test_constructions_can_be_assigned_but_only_standalone_ones_can_be_checked(t
         select = page.locator("#zone-panel-material")
         assert not any(identifier.startswith("panel_") for identifier in page.evaluate("serverDefaultAllowed()"))
         for backing in ("zone_wall", "rigid", "air"):
-            expect(select.locator(f"[role=radio][value='panel_{backing}']")).to_have_count(1)
-            with page.expect_response(lambda response: response.url.endswith("/api/material-curve")) as curve:
-                select.locator(f"#zone-panel-material-panel_{backing}").click()
+            identifier = f"panel_{backing}"
+            with page.expect_response(lambda response: response.url.endswith("/api/material-curve") and
+                                      cast(dict[str, object], response.request.post_data_json)["id"] == identifier) as curve:
+                page.get_by_role("searchbox", name="找材料").fill(identifier)
+                expect(select.locator(f"[role=radio][value='{identifier}']")).to_have_count(1)
+                select.locator(f"#zone-panel-material-{identifier}").click()
             assert curve.value.json()["status"] == "drawn"
         _apply(page)
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel")).to_contain_text("自編面板 air")
         expect(page.locator("#zone-panel-now-fixed")).to_have_count(1)
         expect(select.locator("[aria-checked=true]")).to_have_attribute("value", "panel_air")
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "yL/z1")
         _pick_search(page)
         for backing in ("rigid", "air"):
-            page.locator("#zone-panel-picker-search").focus()
+            page.locator("#zone-panel-picker-search").fill(f"panel_{backing}")
             choice = page.locator(f"#zone-panel-pick-panel_{backing}")
             expect(choice).to_be_enabled()
             expect(page.locator(f"#zone-panel-row-panel_{backing}")).to_have_count(0)
             choice.click()
-        page.locator("#zone-panel-picker-search").focus()
-        expect(page.locator("#zone-panel-pick-panel_zone_wall")).to_have_count(0)
+        page.locator("#zone-panel-picker-search").fill("panel_zone_wall")
+        forbidden = page.locator("#zone-panel-pick-panel_zone_wall")
+        expect(forbidden).to_be_visible()
+        expect(forbidden).to_be_disabled()
+        expect(forbidden).not_to_be_checked()
+        forbidden.evaluate("button => button.click()")
+        page.get_by_role("searchbox", name="找材料").press("Enter")
+        expect(forbidden).not_to_be_checked()
+        expect(page.locator("#zone-panel-row-panel_zone_wall")).to_have_count(0)
+        _apply(page)
+        saved_choices = set(page.evaluate("zoneDesign.zones.yL.z1.allowed"))
+        assert {"panel_rigid", "panel_air"} <= saved_choices
+        assert "panel_zone_wall" not in saved_choices
         assert watched.page_errors == [] and watched.console_errors == []
 
 

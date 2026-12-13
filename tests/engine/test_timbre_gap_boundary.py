@@ -4,7 +4,7 @@
 只判①，界不落在格點上時，界內緊貼界那一點缺了，前一點到虛擬界還不到鄰距 1.5 倍就放過（正式細軸 8000 Hz
 前那一點）；只判②，界外那一點離得遠時，界內緊貼界的缺點會被當成由疏變密放過。另守對目標偏差讀的範圍
 （覆蓋範圍）完整落在不平滑的缺段檢查範圍內——讀實際設定，不要求兩個範圍相等，也不寫死頻率。
-曲線直接造在指定的軸上，不跑物理。300 Hz 疏密交界四點是已知缺陷（接續票 #943），不是正確行為。
+曲線直接造在指定的軸上，不跑物理。300 Hz 疏密交界四點（#1468 與 #943）已全部轉為必拒算的回歸測試。
 """
 from __future__ import annotations
 
@@ -51,13 +51,6 @@ _MAIN_ANSWERS: dict[LowFrequencyAxis, tuple[str, str, str]] = {
     LowFrequencyAxis.SEARCH: ("-0x1.0ea7c8e951317p+0", "0x1.330f0115c3a51p+1", "0x1.ace3ba86ef771p+1"),
     LowFrequencyAxis.SEARCH_48: ("-0x1.0e56db257deecp+0", "0x1.32fbc804db25ap+1", "0x1.ace2a019c20bep+1"),
     LowFrequencyAxis.VERIFICATION: ("-0x1.0de7e08f38f26p+0", "0x1.32e13930a3e95p+1", "0x1.acee1a9ac94dcp+1"),
-}
-# 已知缺陷（接續票 #943）：軸在 300 Hz 由密變疏，交界缺一點時缺口緊貼較疏那一側，被不平滑判法的
-# 「由疏變密不算洞」放過。這是重現資料，不是正確行為；#943 修好後改成必須拒算、並從逐點掃描拿掉排除。
-# #1468 六甲 6-04（正式軸照宣告間距判洞）修好了 SEARCH_48 的 297.71 與 VERIFICATION 的 299.0，兩點拿掉、改由逐點掃描那一題
-# 考「必須拒算」（老闆 2026-12-10 核准）；VERIFICATION 的 300.0、302.04 仍照算，#943 還沒全修好。
-_KNOWN_TRANSITION_DEFECTS: dict[LowFrequencyAxis, tuple[float, ...]] = {
-    LowFrequencyAxis.VERIFICATION: (300.0, 302.04),
 }
 
 
@@ -238,13 +231,12 @@ def test_complete_legal_axes_pass_every_gap_check_and_keep_main_answers(axis: Lo
 
 @pytest.mark.parametrize("axis", list(LowFrequencyAxis))
 def test_every_single_missing_point_the_deviation_reads_is_unavailable(axis: LowFrequencyAxis) -> None:
-    """偏差讀的範圍裡任一點單獨缺了，整份音色不可估、不出分數（只扣掉接續票 #943 那幾個已知缺陷）。"""
+    """偏差讀的範圍裡任一點單獨缺了，整份音色不可估、不出分數。"""
     frequencies = _report_axis(axis)
     low, high = _settings().coverage_range_hz
-    known = _KNOWN_TRANSITION_DEFECTS.get(axis, ())
     slipped = []
     for index, frequency in enumerate(frequencies):
-        if not low <= frequency <= high or round(frequency, 2) in known:
+        if not low <= frequency <= high:
             continue
         evaluation = _evaluate(_input_on_axis(frequencies[:index] + frequencies[index + 1:], _room_curve))
         if evaluation.state is not EvaluationState.UNAVAILABLE or evaluation.reason_codes != (
@@ -257,20 +249,19 @@ def test_every_single_missing_point_the_deviation_reads_is_unavailable(axis: Low
 
 @pytest.mark.parametrize(
     ("axis", "frequency"),
-    [(axis, frequency) for axis, frequencies in _KNOWN_TRANSITION_DEFECTS.items() for frequency in frequencies],
+    [(LowFrequencyAxis.VERIFICATION, 300.0), (LowFrequencyAxis.VERIFICATION, 302.04)],
 )
-def test_known_defect_943_transition_missing_point_is_still_scored(axis: LowFrequencyAxis, frequency: float) -> None:
-    """已知缺陷，不是正確行為（接續票 #943）：300 Hz 疏密交界缺一點，今天照算、連覆蓋不足旗標都沒有。
-
-    這一題紅了，表示 #943 修好了：改成「缺點必須拒算」的回歸測試，並把逐點掃描那一題的排除清單拿掉。
-    """
+def test_943_transition_missing_point_is_unavailable(axis: LowFrequencyAxis, frequency: float) -> None:
+    """回歸測試（票 #943）：300 Hz 疏密交界缺一點時不可估、不出分數，不再照算。"""
     frequencies = _report_axis(axis)
     index = next(i for i, value in enumerate(frequencies) if round(value, 2) == frequency)
 
     evaluation = _evaluate(_input_on_axis(frequencies[:index] + frequencies[index + 1:], _room_curve))
 
-    assert evaluation.state is EvaluationState.MEASURED
-    assert Flag.DATA_COVERAGE_SHORT not in evaluation.flags
+    assert evaluation.state is EvaluationState.UNAVAILABLE
+    assert evaluation.reason_codes == (ReasonCode.TIMBRE_SCORING_RANGE_GAP,)
+    assert Flag.DATA_COVERAGE_SHORT in evaluation.flags
+    assert evaluation.payload is None
 
 
 def _regression_cases() -> dict[str, Callable[[float], bool]]:

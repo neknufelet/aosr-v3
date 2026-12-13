@@ -50,6 +50,7 @@ from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
 from aosr.gui.labels import RESULT_SCHEME_CHANGED_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
+from aosr.gui.material_preferences import material_preference_routes
 from aosr.gui.material_editor import material_routes, user_library_path
 from aosr.gui.fem_device import FemDeviceSetting, fem_device_routes
 from aosr.gui.params_view import params_routes
@@ -62,7 +63,7 @@ from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
                                      _rejected_response, missing_result_response)
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
-from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, store_scheme, take_design
+from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, run_scheme_if_current, store_scheme, take_design
 from aosr.gui.scheme_view import view_routes
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
@@ -100,7 +101,7 @@ STANDING_TEXT = {
     ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
     ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
                 "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_tabs.js", "search_start.css",
@@ -537,14 +538,16 @@ class GuiHandlers:
             return _bad(ValueError("需要 scheme_id"))
         try:
             path = _scheme_path(self.data_dir, body["scheme_id"])
-            scheme = _read_scheme(path)
-            problems = validate_scheme(scheme, capabilities=self.capabilities,
-                                       directivity=self.directivity)
-            if problems:
-                return _problems_response(problems, scheme)
-            return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start(path))))
+            return await run_in_threadpool(
+                run_scheme_if_current, self.jobs._lock, self.data_dir, path, body, request.headers.get("if-match"),
+                lambda scheme: self._start_checked_run(path, scheme))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _start_checked_run(self, path: Path, scheme: Scheme) -> Response:
+        if (problems := validate_scheme(scheme, capabilities=self.capabilities, directivity=self.directivity)):
+            return _problems_response(problems, scheme)
+        return JSONResponse(with_baseline(self.baseline_deps, scheme, self.jobs.start(path)))
 
     async def run_item(self, request: Request) -> Response:
         run_id = request.path_params["run_id"]
@@ -974,7 +977,8 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
         Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
-        *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
+        *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_preference_routes(handlers.data_dir),
+        *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),
         *fem_device_routes(handlers.fem_device), *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities,
             handlers.directivity, handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result)),

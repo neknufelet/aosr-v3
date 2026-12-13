@@ -1101,11 +1101,13 @@
       "description": "一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。",
       "properties": {
         "along_end_m": {
+          "maximum": 100.0,
           "minimum": 0.0,
           "title": "Along End M",
           "type": "number"
         },
         "along_side_m": {
+          "maximum": 100.0,
           "minimum": 0.0,
           "title": "Along Side M",
           "type": "number"
@@ -1972,18 +1974,21 @@
   "properties": {
     "room_m": {
       "additionalProperties": false,
-      "description": "鞋盒房間三軸長度（公尺），三軸都必須大於零",
+      "description": "鞋盒房間三軸長度（公尺），上下限含端點",
       "properties": {
         "Lx": {
-          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "minimum": 1.0,
           "type": "number"
         },
         "Ly": {
-          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "minimum": 1.0,
           "type": "number"
         },
         "Lz": {
-          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "minimum": 1.0,
           "type": "number"
         }
       },

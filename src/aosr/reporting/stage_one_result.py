@@ -17,6 +17,7 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.quality_targets import QualityTargets
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Wall
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_slices import FemKey, FemShard
@@ -259,9 +260,13 @@ def run_stage_one(
 ) -> StageOneResult:
     """無分片時在本行程一段解完整軸；有分片只合併，拒收不退回求解。"""
     check_stage_one_prerequisites(scheme)
-    parts = shards if shards is not None else [fem_slices.solve_slice(
-        [scheme], capabilities=capabilities, directivity=directivity, slices=1, slice_index=0,
-        physics_identity=physics_identity, fem_identity=fem_identity)]
+    if shards is not None:
+        parts = shards
+    else:
+        with keep_signal_handlers():
+            parts = [fem_slices.solve_slice(
+                [scheme], capabilities=capabilities, directivity=directivity, slices=1, slice_index=0,
+                physics_identity=physics_identity, fem_identity=fem_identity)]
     if not parts:
         raise ValueError("分片不能為空")
     # 每一片的頻率由合併逐點對方案的軸核，不同就拒收；組輸入時再對 fem_key 核一次。

@@ -396,7 +396,6 @@ html.zone-page-open{scroll-padding-bottom:112px}
   text-align:left;padding:7px 5px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:14px}
 #zone-page .zv-material[hidden],#zone-page .zv-candidate[hidden]{display:none}
 #zone-page .zv-material:hover,#zone-page .zv-material:focus-visible{background:var(--sunk)}
-#zone-page .zv-material[role=radio][aria-checked=true]{background:var(--sunk)}
 #zone-page .zv-mark{width:16px;height:16px;border:1.5px solid var(--ink);border-radius:0;display:grid;place-content:center}
 #zone-page .zv-material[role=radio] .zv-mark{border-radius:50%}
 #zone-page .zv-material[aria-checked=true] .zv-mark{background:var(--ink);color:var(--sunk)}
@@ -469,9 +468,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page #elevation-note{margin:4px 0}
 #zone-page #elevation-note[data-repeated]{display:none}
 
-#zone-page details.zv-material-family{margin:0;padding:0;border:0;border-top:1px solid var(--line)}
-#zone-page .zv-material-family > summary{padding:7px 2px;color:var(--ink);font-size:14px;font-weight:600}
-#zone-page .zv-family-count{margin-left:8px;color:var(--soft);font-weight:400}
 
 /* 同一列的厚度與曲線對齊；勾選只改左線與名稱字重。 */
 #zone-page :is(.zv-candidate,.zv-available){position:relative;padding-right:0;background:var(--panel)}

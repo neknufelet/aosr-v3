@@ -7,20 +7,21 @@ from typing import Final
 
 from aosr.config.quality_targets import QualityPurpose, SettingEntry, Unit, load_quality_targets
 from aosr.scoring.timbre import TimbreSettings, load_timbre_settings
+from aosr.scoring.unit_contract import SETTING_UNITS
 
 _PREFIX: Final[str] = "channel_matching."
 BROADBAND_KEY: Final[str] = _PREFIX + "broadband_range_hz"
 RIPPLE_KEY: Final[str] = _PREFIX + "ripple_range_hz"
 _SMOOTHING_KEY: Final[str] = "timbre_balance.smoothing_width_octave_ripple"
 _SWITCH_KEY: Final[str] = _PREFIX + "direct_time_cost_enabled"
-_SETTING_UNITS: Final[dict[str, Unit]] = {
-    BROADBAND_KEY: "Hz",
-    RIPPLE_KEY: "Hz",
-    _SMOOTHING_KEY: "oct",
-    _SWITCH_KEY: "1",
-}
 # 這個評估器讀的登記簿條目（含音色那一格平滑寬度）；聲道匹配照它宣告依賴（#633）。
-SETTING_KEYS: Final[tuple[str, ...]] = tuple(_SETTING_UNITS)
+# 預期單位不另外抄：平滑寬度那一格跟音色讀同一個 SETTING_UNITS 主人。
+SETTING_KEYS: Final[tuple[str, ...]] = (
+    BROADBAND_KEY,
+    RIPPLE_KEY,
+    _SMOOTHING_KEY,
+    _SWITCH_KEY,
+)
 @dataclass(frozen=True)
 class _Settings:
     broadband_range_hz: tuple[float, float]
@@ -63,10 +64,10 @@ def _range(entry: SettingEntry) -> tuple[float, float]:
 def _load_settings(path: str | Path, purpose_name: str) -> _Settings:
     registry = load_quality_targets(path)
     purpose = registry.purpose(purpose_name)
-    broadband = _setting(purpose, BROADBAND_KEY, _SETTING_UNITS[BROADBAND_KEY])
-    ripple = _setting(purpose, RIPPLE_KEY, _SETTING_UNITS[RIPPLE_KEY])
-    smoothing = _setting(purpose, _SMOOTHING_KEY, _SETTING_UNITS[_SMOOTHING_KEY])
-    switch = _setting(purpose, _SWITCH_KEY, _SETTING_UNITS[_SWITCH_KEY])
+    broadband = _setting(purpose, BROADBAND_KEY, SETTING_UNITS[BROADBAND_KEY])
+    ripple = _setting(purpose, RIPPLE_KEY, SETTING_UNITS[RIPPLE_KEY])
+    smoothing = _setting(purpose, _SMOOTHING_KEY, SETTING_UNITS[_SMOOTHING_KEY])
+    switch = _setting(purpose, _SWITCH_KEY, SETTING_UNITS[_SWITCH_KEY])
     if switch.value not in (0, 1):
         raise ValueError(f"{switch.key} 必須是 0 或 1")
     # 左右差異曲線用的是音色那一格「起伏的平滑寬度」：0＝看原始曲線（票 #432，老闆拍「用原始檔」），負的紅。

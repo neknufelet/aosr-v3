@@ -479,20 +479,20 @@ function shortLabel(entry) { return entry.kind === "optimizable" ? entry.label.r
 function centimetres(metres) { return shownNumber(Math.round(metres * 1000) / 10); }
 // 可調的到底調什麼（#1176）：照條目的多孔層厚度與空腔寫；空腔起點沒有（null 或 0）搜尋就沒有空腔這一格，寫「空腔：沒有（直接貼牆）」（#1199 用語表：「空腔不調」被讀成棉厚也不調）。
 // 材料自己的總深上限只在真的會擋時寫：比厚度上限加空腔上限（或固定空腔）還淺才寫「加起來最深」（審查 11-15：24K 空腔不調、
-// 最深就是 20 cm，寫 30 cm 是錯的）。
+// 最深就是 200 mm，寫 300 mm 是錯的）。
 function adjustWords(entry) {
   const thick = entry.porous_thickness, cavity = entry.cavity;
   const thickTuned = thick.adjustable && thick.range_m[1] > thick.range_m[0];
   const thickText = thickTuned
-    ? `厚 ${centimetres(thick.range_m[0])}～${centimetres(thick.range_m[1])} cm` : `厚度不調（${centimetres(entry.porous.thickness_m)} cm）`;
+    ? `厚 ${millimetres(thick.range_m[0])}～${millimetres(thick.range_m[1])} mm` : `厚度不調（${millimetres(entry.porous.thickness_m)} mm）`;
   const noCavity = !cavity || !cavity.initial_m;
   const cavityTuned = !noCavity && cavity.adjustable && cavity.range_m[1] > cavity.range_m[0];
   const cavityText = noCavity ? "空腔：沒有（直接貼牆）"
-    : cavityTuned ? `空腔 ${centimetres(cavity.range_m[0])}～${centimetres(cavity.range_m[1])} cm` : `空腔不調（${centimetres(cavity.initial_m)} cm）`;
+    : cavityTuned ? `空腔 ${millimetres(cavity.range_m[0])}～${millimetres(cavity.range_m[1])} mm` : `空腔不調（${millimetres(cavity.initial_m)} mm）`;
   const deepest = (thickTuned ? thick.range_m[1] : entry.porous.thickness_m) + (noCavity ? 0 : cavityTuned ? cavity.range_m[1] : cavity.initial_m)
     + (entry.front_depth_m?.[1] ?? 0);
   const cap = entry.max_total_depth_m;
-  const depth = cap && cap < deepest - 1e-9 ? `，加起來最深 ${centimetres(cap)} cm` : "";
+  const depth = cap && cap < deepest - 1e-9 ? `，加起來最深 ${millimetres(cap)} mm` : "";
   return `可調：${[thickText, cavityText, ...frontWords(entry)].join("、")}${depth}`;
 }
 function millimetres(metres) { return shownNumber(Math.round(metres * 1e5) / 100); }
@@ -587,12 +587,12 @@ function plainNow(material, wall, key) {
   return material.kind === "mounted_on_wall" ? `已貼 ${nowWords(material, wall, key)}` : `沒貼東西（${originalWords(material, wall, key)}）`;
 }
 // 固定成品的總厚（每層有厚度的加起來，所以寫「約」）：薄板填了板厚就算進去，有沒填板厚的薄板才註明不含（不然跟顯示名裡
-// 「總厚約 14 cm」這種把鋼板算進去的數字打架）；不是多層構造的（固定阻抗、實測表）沒有厚度可寫，回空字串。
+// 「總厚約 140 mm」這種把鋼板算進去的數字打架）；不是多層構造的（固定阻抗、實測表）沒有厚度可寫，回空字串。
 function fixedDepthWords(entry) {
   const layers = fixedLayers(entry);
   const depth = layers.reduce((sum, layer) => sum + (typeof layer.thickness_m === "number" ? layer.thickness_m : 0), 0);
   if (!(depth > 0)) return "";
-  return `總厚約 ${centimetres(depth)} cm${layers.some(layer => layer.kind === "board" && typeof layer.thickness_m !== "number") ? "（不含薄板）" : ""}`;
+  return `總厚約 ${millimetres(depth)} mm${layers.some(layer => layer.kind === "board" && typeof layer.thickness_m !== "number") ? "（不含薄板）" : ""}`;
 }
 
 async function afterZoneChange() {

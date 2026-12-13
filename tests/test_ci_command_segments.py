@@ -145,6 +145,9 @@ def adversarial() -> tuple[Row, ...]:
         ),
         Row(f"{scribe_line} && uv run ruff check", True, "抄寫員 `--` 後面被 && 切出來的下一段是 shell 層的另一個命令，照判"),
         Row(f"{PLUMBING} && {CHECK}", True, "#103 修掉的那條：水管開頭不再讓整行過關（回歸）"),
+        Row("sudo rm -f -- microsoft-prod.list", False, "票 #1324 精確水管命令：只移除微軟套件源這單一檔案"),
+        Row("sudo rm -f -- microsoft-prod.list other.list", True, "票 #1324 精確水管命令只認整段精確相等：多帶第二個檔名 other.list 必須被擋"),
+        Row("sudo rm -f -- other.list", True, "換成其他檔名不在精確水管名單內，必須被擋"),
     )
 
 
@@ -511,3 +514,72 @@ def test_rule_card_mount_reads_lines_with_the_same_ruler() -> None:
     commented = {"steps": [{"run": f"{PLUMBING}  # {wrapper} -- {prefix} {module}\n"}]}
     assert cards._job_calls_check(continued, module, REPO) is True
     assert cards._job_calls_check(commented, module, REPO) is False
+
+
+def _run_ci_with_verify_rm(tmp_path: Path, subdir: str, allowed: str, run_body: str) -> list[str]:
+    """用主卡與主流程在暫存目錄重跑 ci_jobs_cannot_die_quietly，只替換 verify.yml 的那一行 rm 命令。"""
+    root = tmp_path / subdir
+    workflows = root / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    for workflow in (REPO / ".github" / "workflows").glob("*.yml"):
+        content = workflow.read_text(encoding="utf-8")
+        if workflow.name == "verify.yml":
+            assert f"run: {allowed}" in content
+            content = content.replace(f"run: {allowed}", f"run: {run_body}", 1)
+        (workflows / workflow.name).write_text(content, encoding="utf-8")
+    (root / "governance" / "rules").mkdir(parents=True)
+    card_text = CARD.read_text(encoding="utf-8")
+    (root / "governance" / "rules" / "ci-jobs-cannot-die-quietly.toml").write_text(card_text, encoding="utf-8")
+    for name in ("required-status-checks.txt", "verify-shards.toml"):
+        text = (REPO / "governance" / name).read_text(encoding="utf-8")
+        (root / "governance" / name).write_text(text, encoding="utf-8")
+    return ci.check(root, [p for p in root.rglob("*") if p.is_file()])
+
+
+def test_exact_plumbing_command_allows_only_registered_single_file_removal(tmp_path: Path) -> None:
+    """票 #1324：只放行刪除指定檔案的完整命令；多帶第二個檔名或改寫參數一律擋下。"""
+    allowed = "sudo rm -f -- microsoft-prod.list"
+    assert problems(allowed) == []
+
+    variants = [
+        "sudo rm -f -- microsoft-prod.list other.list",
+        "sudo rm -f -- other.list",
+        "sudo rm -rf -- microsoft-prod.list",
+        "sudo rm -f -v -- microsoft-prod.list",
+        "sudo rm -f  -- microsoft-prod.list",
+        'sudo rm -f -- "microsoft-prod.list"',
+        "sudo rm -f -- microsoft-prod.list && rm -f other.list",
+        "sudo rm -f -- microsoft-prod.list & true",
+        f"sudo rm -f -- {SLASH}etc{SLASH}apt{SLASH}sources.list.d{SLASH}microsoft-prod.list",
+    ]
+    for command in variants:
+        assert problems(command), f"精確水管命令變體不該放行：{command!r}"
+
+    # 端到端對整支 ci_jobs_cannot_die_quietly.check 驗證：指定命令通過，多帶 second.list 必紅。
+    assert _run_ci_with_verify_rm(tmp_path, "ok", allowed, allowed) == []
+    assert _run_ci_with_verify_rm(tmp_path, "extra", allowed, "sudo rm -f -- microsoft-prod.list other.list")
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "sudo rm -f -- microsoft-prod.list",
+        [],
+        [""],
+        ["  "],
+        [" sudo rm -f -- microsoft-prod.list"],
+        ["sudo rm -f -- microsoft-prod.list\necho hi"],
+    ],
+)
+def test_exact_plumbing_settings_validation(bad_value: object) -> None:
+    """精確水管清單選填；有寫時必須是非空單行無頭尾空白字串 list，壞形狀回 2。"""
+    valid = settings().copy()
+    ci._exact_plumbing_settings_problems(valid, "sample.toml")
+    omitted = valid.copy()
+    omitted.pop("plumbing_exact_commands", None)
+    ci._exact_plumbing_settings_problems(omitted, "sample.toml")
+
+    malformed = valid.copy()
+    malformed["plumbing_exact_commands"] = bad_value
+    with pytest.raises(ToolBroken, match="plumbing_exact_commands"):
+        ci._exact_plumbing_settings_problems(malformed, "sample.toml")

@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.config.room_plan import room_plan_settings
+from aosr.config.room_plan import room_input_bounds, room_plan_settings
 from aosr.geometry.plan_walls import CORNERS, CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import SurfaceMaterial
@@ -38,8 +38,8 @@ class PlanCorner(BaseModel):
     """一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。"""
 
     model_config = FROZEN
-    along_end_m: float = Field(ge=0.0)
-    along_side_m: float = Field(ge=0.0)
+    along_end_m: float = Field(ge=0.0, json_schema_extra={"maximum": room_input_bounds().max_length_m})
+    along_side_m: float = Field(ge=0.0, json_schema_extra={"maximum": room_input_bounds().max_length_m})
 
 
 CornerName = Literal["front_left", "front_right", "back_left", "back_right"]
@@ -114,16 +114,29 @@ def plan_zone_text(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Seque
     return None
 
 
-def plan_shortfall_text(plan: RoomPlan, room: Room) -> str | None:
-    """平面不合法就回一句人話：有牆短於最短牆長（逐面列出剩多長）；都沒事回 None。
+def room_dimension_text(room: Room) -> str | None:
+    """外框三軸必須在輸入範圍內，含端點。"""
+    bounds = room_input_bounds()
+    if not all(bounds.min_dimension_m <= length <= bounds.max_length_m for length in (room.Lx, room.Ly, room.Lz)):
+        return f"房間長、寬、高都必須在 {bounds.min_dimension_m:g} 到 {bounds.max_length_m:g} 公尺之間（含兩端）"
+    return None
 
-    沒切到的角帶了斜牆材質不再擋下（使用者可先挑好，切到才用，沒切到一律略過）。"""
+
+def plan_input_text(plan: RoomPlan, room: Room) -> str | None:
+    """輸入時先查切角長度，再檢查建出的牆段。"""
+
+    maximum = room_input_bounds().max_length_m
+    corners = (plan.front_left, plan.front_right, plan.back_left, plan.back_right)
+    if any(max(corner.along_end_m, corner.along_side_m) > maximum for corner in corners):
+        return f"切角的兩段長度都不得超過 {maximum:g} 公尺"
     limits = plan_limits()
     walls = plan.plan_walls(room)
     short = walls.shortfalls(limits)
     if short:
         listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
         return f"房間平面有牆短於 {limits.min_wall_m} m：{listed}"
+    if any(edge.length_m() > maximum for edge in walls.edges(limits)):
+        return f"每段牆的長度都不得超過 {maximum:g} 公尺"
     return None
 
 

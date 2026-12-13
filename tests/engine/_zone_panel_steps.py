@@ -1,10 +1,11 @@
 """從輸入頁第 2 段右欄「改這一區 ▸」開啟單區小框，套用後回輸入頁（#1265 單元 3 之二第二趟起舊做法表拆了，做法、材料都在這裡改）。"""
 import re
+from decimal import Decimal
 from typing import cast
 
 from playwright.sync_api import Page, expect
 
-from tests.engine._zone_material_steps import LIMITS_SHOWN, pick_fixed_row, row_options
+from tests.engine._zone_material_steps import LIMITS_SHOWN, pick_fixed_row, row_options, show_fixed_rows
 from tests.engine.test_gui_zone_material_pick_browser import _add_candidate
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply
 from tests.engine._input_step import in_step
@@ -57,7 +58,7 @@ def edit_candidates(page: Page, wall: str, key: str, *, remove: tuple[str, ...] 
 
 def edit_depth(page: Page, wall: str, key: str, cm: str) -> None:
     open_panel(page, wall, key)
-    page.locator("#zone-panel-depth").fill(cm)
+    page.locator("#zone-panel-depth").fill(format(Decimal(cm) * 10, "f") if cm else "")
     apply_and_return(page)
 
 
@@ -103,7 +104,7 @@ def expect_mode(page: Page, wall: str, key: str, mode: str) -> None:
     expect(in_step(page, f"#wall-zone-{wall}-{key}")).to_have_class(re.compile(rf"(^|\s)zone-mode-{mode}(\s|$)"))
 
 
-def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False) -> object:
+def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False, show_all: bool = False) -> object:
     """點「改這一區 ▸」打開小框、讀一樣東西，不按套用就回輸入頁（只看，不寫設計）。左右對稱開著時小框可能連另一邊一起選，
     只要選的裡面有這一區就讀。"""
     _goto(page, wall, key)
@@ -111,6 +112,8 @@ def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False) 
     expect(panel).to_have_attribute("data-zones", re.compile(rf"(^|\s){re.escape(wall)}/{re.escape(key)}(\s|$)"))
     if fixed:
         page.locator("#zone-panel-mode-fixed").check()
+    if show_all:
+        show_fixed_rows(page)
     found = panel.evaluate(script)
     page.locator("#zone-page-close").click()
     expect(page.locator("#zone-page")).to_be_hidden()
@@ -133,7 +136,8 @@ def mode_words(page: Page, wall: str, key: str) -> list[str]:
 def material_values(page: Page, wall: str, key: str) -> list[str]:
     """指定材料能選的那幾筆（值）：舊做法表的下拉（`#zone-fixed-<牆>-<區> option`）→ 小框的材料下拉。"""
     return cast(list[str], _peek(page, wall, key,
-                                 "panel => [...panel.querySelectorAll('#zone-panel-material [role=radio]')].map(node => node.value)", fixed=True))
+                                 "panel => [...panel.querySelectorAll('#zone-panel-material [role=radio]')].map(node => node.value)",
+                                 fixed=True, show_all=True))
 
 
 def fixed_value(page: Page, wall: str, key: str) -> str:

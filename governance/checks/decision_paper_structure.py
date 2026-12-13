@@ -161,10 +161,11 @@ def _assert_settings(settings: dict[str, object], rel: str) -> None:
         raise ToolBroken(f"{rel} 的 [settings] 形狀不對：" + "；".join(bad))
 
 
-def _frontmatter(text: str) -> dict[str, str] | None:
+def _frontmatter(text: str, *, keep_quotes: bool = False) -> dict[str, str] | None:
     """md 開頭的 ``---`` 區塊攤成 {鍵: 值}。整份沒有那個區塊就回 None。
 
     刻意只認一層 ``鍵: 值``，不引 yaml 依賴（理由與代價寫在卡面）。
+    需要分辨引號內的文字和 YAML 語法時，可保留值的引號。
     """
     lines = text.splitlines()
     if not lines or lines[0].strip() != FRONTMATTER_FENCE:
@@ -176,7 +177,8 @@ def _frontmatter(text: str) -> dict[str, str] | None:
         if ":" not in line or line.startswith((" ", "\t", "-", "#")):
             continue
         key, _, value = line.partition(":")
-        out[key.strip().casefold()] = value.strip().strip("\"'").strip()
+        value = value.strip()
+        out[key.strip().casefold()] = value if keep_quotes else value.strip("\"'").strip()
     return None  # 有開頭沒有結尾的區塊當成沒有 frontmatter
 
 

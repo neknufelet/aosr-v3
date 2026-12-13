@@ -37,6 +37,7 @@ from aosr.config.frequency_axis import (
     FEM_LANE_FREQUENCIES_HZ,
     V3_AXIS_START_HZ,
 )
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, generate_shoebox_mesh
 from aosr.physics import capability_report
@@ -489,13 +490,14 @@ def _solve_rigid_frequencies(
     frequencies_hz: Sequence[float],
 ) -> NDArray[np.complex128]:
     """以有限元素路網格與固定種子組裝一次，整批求解指定頻點。"""
-    mesh = generate_shoebox_mesh(
-        case.room,
-        max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
-        elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
-        sound_speed_m_s=case.sound_speed_m_s,
-        random_seed=FEM_MESH_RANDOM_SEED,
-    )
+    with keep_signal_handlers():
+        mesh = generate_shoebox_mesh(
+            case.room,
+            max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
+            elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
+            sound_speed_m_s=case.sound_speed_m_s,
+            random_seed=FEM_MESH_RANDOM_SEED,
+        )
     rigid_walls = {wall: None for wall in Wall.all()}
     return solve_fem_helmholtz(
         mesh,

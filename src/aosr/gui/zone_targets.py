@@ -6,11 +6,27 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from pydantic import BaseModel
+
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
 from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
 from aosr.gui.material_surfaces import Placement, placement
 from aosr.gui.zone_construction import OriginalReader
 from aosr.materials.library import LibraryEntry, builtin_entries, catalog_stand_in
+
+
+class CandidateSelection(BaseModel):
+    """一區原來的勾選、草稿可調範圍、當下生效的總深上限。"""
+
+    allowed: tuple[str, ...]
+    ranges: dict[str, ZoneRange] | None = None
+    cap: float | None = None
+
+
+class EffectiveCandidates(BaseModel):
+    allowed: tuple[str, ...]
+    covered: dict[str, str]
+    too_deep: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -102,3 +118,12 @@ def target_fits(allowed: Sequence[str] | None, cap: float, targets: DepthTargets
     fixed = {fixed_target(key): material for key, material in targets.fixed.items()}
     return tuple(catalog_fixed_fit(target, fixed[target], cap) if target in fixed else target_fit(target, cap, targets.settings, fixed, ranges)
                  for target in listed if target != NONE_TARGET)
+
+def depths_outside_cap(fits: Sequence[TargetFit], cap: float) -> dict[str, float]:
+    """供材料選擇顯示已判定放不下的厚度。放不下但厚度未知的理由仍由原判決處理。"""
+    depths = {}
+    for fit in fits:
+        needed = fit.shallowest_m if fit.reason == "shallower_than_family" else fit.material_m
+        if fit.reason in ("shallower_than_family", "fixed_too_deep") and needed is not None and math.isfinite(needed) and needed > cap:
+            depths[fit.target.removeprefix("fixed:")] = needed
+    return depths

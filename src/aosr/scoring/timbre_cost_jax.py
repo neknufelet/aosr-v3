@@ -20,13 +20,17 @@ from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.channel_matching_cost import _targets, _weights
 from aosr.scoring.channel_matching_settings import _load_settings
 from aosr.scoring.listening_area_cost import (
-    _LISTENING_AREA_TARGET_KEYS, _LISTENING_AREA_TARGET_UNITS,
+    _LISTENING_AREA_TARGET_KEYS,
     _listening_area_principal_weights,
 )
 from aosr.scoring.cost_shapes import target
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
-from aosr.scoring.timbre_cost import TIMBRE_TARGET_UNITS, principal_weights
+from aosr.scoring.timbre_cost import principal_weights
 from aosr.scoring.timbre_jax import ResponseArrays, ResponseConstants, response_arrays, response_constants
+from aosr.scoring.unit_contract import (
+    LISTENING_AREA_TARGET_UNITS as _LISTENING_AREA_TARGET_UNITS,
+    TIMBRE_TARGET_UNITS,
+)
 
 _MATCHING_METRICS = ("tilt_difference", "ripple_rms_difference", "broadband_level_difference", "direct_time_difference")
 _AREA_METRICS = ("tilt", "ripple_rms", "overall_level")

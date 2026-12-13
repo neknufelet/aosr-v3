@@ -67,8 +67,8 @@ from aosr.gui.zone_construction import (
     different_from_original, mismatch_words,
 )
 from aosr.gui.zone_targets import (
-    DepthTargets as DepthTargets, catalog_candidates, catalog_fixed_fit, default_candidates, target_fits as target_fits,
-    unknown_codes,
+    CandidateSelection as CandidateSelection, DepthTargets as DepthTargets, EffectiveCandidates, catalog_candidates,
+    catalog_fixed_fit, default_candidates, depths_outside_cap, target_fits as target_fits, unknown_codes,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
@@ -87,19 +87,6 @@ WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 _SCENE_NUMBER: TypeAdapter[float] = TypeAdapter(float, config=SCHEME_CONFIG)
 RangeCheck = Callable[[SurfaceMaterial], dict[str, object]]
-
-
-class CandidateSelection(BaseModel):
-    """一區原來的勾選、草稿可調範圍、當下生效的總深上限。"""
-
-    allowed: tuple[str, ...]
-    ranges: dict[str, ZoneRange] | None = None
-    cap: float | None = None
-
-
-class EffectiveCandidates(BaseModel):
-    allowed: tuple[str, ...]
-    covered: dict[str, str]
 
 
 def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -> EffectiveCandidates:
@@ -121,11 +108,14 @@ def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -
             if wool in bounds.thicknesses_m and cavity[0] <= air <= cavity[1] and wool + air <= cap + 1e-12:
                 covered[member] = family.id
     excluded = set(covered) | set(catalog_candidates(selection.allowed, targets))
+    too_deep: dict[str, float] = {}
     if selection.cap is not None:
         _, valid = zone_range_problems(selection.ranges, targets)
         fits = target_fits(selection.allowed, selection.cap, targets, valid)
         excluded.update(fit.target.removeprefix("fixed:") for fit in fits if not fit.usable)
-    return EffectiveCandidates(allowed=tuple(code for code in selection.allowed if code not in excluded), covered=covered)
+        too_deep = depths_outside_cap(fits, selection.cap)
+    return EffectiveCandidates(allowed=tuple(code for code in selection.allowed if code not in excluded),
+                               covered=covered, too_deep=too_deep or None)
 
 
 @dataclass(frozen=True)
@@ -797,7 +787,7 @@ class _ZoneCatalog(ZoneLimitContext):
         selection = CandidateSelection(allowed=allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         effective = effective_candidates(selection, self.targets)
         if include_candidate_rows or effective.allowed != allowed:
-            self.candidates.setdefault(wall, {})[key] = effective.model_dump()
+            self.candidates.setdefault(wall, {})[key] = effective.model_dump(exclude_none=True)
 
     @cached_property
     def targets(self) -> DepthTargets | None:
@@ -991,7 +981,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
         try:
             selections = TypeAdapter(list[CandidateSelection]).validate_python(await request.json())
             targets = await run_in_threadpool(depth_targets)
-            return JSONResponse([effective_candidates(selection, targets).model_dump() for selection in selections])
+            return JSONResponse([effective_candidates(selection, targets).model_dump(exclude_none=True) for selection in selections])
         except (ValueError, OSError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 

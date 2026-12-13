@@ -1,6 +1,6 @@
 # 規矩卡：文件裡的路徑與連結都要解析得到，不准指到 repo 外（收窄版，只留今天有對象的兩條）
 id = "refs-and-links-resolve"
-human = "文件裡的路徑與連結都要解析得到，也不准指到 repo 外。兩條：①版控的文字檔（副檔名由這張卡登記：md／toml／yaml／py／json；py 只看字串與註解、json 只看字串值，會跑的程式碼本身不看）裡形如 `目錄/…/檔名.副檔名` 的路徑 token，加上 md 的 markdown link 目標，都必須在 `git ls-files` 的集合裡解析得到——glob 算解析得到（`governance/checks/*.py` 有東西命中就過），markdown link 指到目錄也算（有檔住在那個前綴底下）；解不到就紅。②不准指到 repo 外：`../` 逃出樹、開頭是 `/` 的絕對路徑、開頭是 `~/` 的家目錄路徑，一律紅——這一條不去讀那些路徑，只判它的形狀。blueprint 底下只納入 `*.py` 而且收窄成：只解析 docstring 與註解（程式碼字串是執行期的事，不管），並且只認「長得像這一棵 repo 的相對路徑」的 token——前綴限 docs/、governance/、blueprint/、src/、tests/，副檔名限 .md、.py、.json、.toml（那批產生器／case 表的 docstring 與註解裡滿是上一代 donor 樹與示範性死路徑，不收窄乾淨樹當場紅）；blueprint 底下的 .json 是資料不是引用，整批扣掉。刻意要指到解析不到的東西（repo 外的備份座標、刻意不進版控的產出物、只活在必紅樣本樹裡的宣告檔、v2 事故現場的路徑、上一代原樣搬來的出處標註）住在卡頂層的 `[[by_design]]`：一筆一個 token、寫一句理由、沒有到期日，`cited_in` 寫死哪幾份檔准引它、各准幾處，兩個方向都守——名單外的檔引它就紅（登記一次不等於到處都能寫），名單裡的檔處數對不上也紅（多寫一次是新的同類、那一行拿掉了也要跟著改），登記的路徑在樹裡解析得到了也紅，這張卡自己不必列；只是暫時的才寫進 `[[settings.allow]]`，一條一個路徑、每條必須寫理由與到期日（過期即紅那一關由 exemptions-need-expiry 判），哪一份檔引它都放。兩種清單都是資料、放在這張卡裡，不寫死在檢查程式，要放寬就得改卡走 PR。沒有副檔名的裸目錄 token（`docs/`、`.github/`）不當引用看，錨點（`#小節`）與 http(s) 連結這一版不管。"
+human = "文件裡的路徑與連結都要解析得到，也不准指到 repo 外。兩條：①版控的文字檔（副檔名由這張卡登記：md／toml／yaml／py／json；py 只看字串與註解、json 只看字串值，會跑的程式碼本身不看）裡形如 `目錄/…/檔名.副檔名` 的路徑 token，加上 md 的 markdown link 目標，都必須在 `git ls-files` 的集合裡解析得到——glob 算解析得到（`governance/checks/*.py` 有東西命中就過），markdown link 指到目錄也算（有檔住在那個前綴底下）；解不到就紅。②不准指到 repo 外：`../` 逃出樹、開頭是 `/` 的絕對路徑、開頭是 `~/` 的家目錄路徑，一律紅——這一條不去讀那些路徑，只判它的形狀。blueprint 底下只納入 `*.py` 而且收窄成：只解析 docstring 與註解（程式碼字串是執行期的事，不管），並且只認「長得像這一棵 repo 的相對路徑」的 token——前綴限 docs/、governance/、blueprint/、src/、tests/，副檔名限 .md、.py、.json、.toml（那批產生器／case 表的 docstring 與註解裡滿是上一代 donor 樹與示範性死路徑，不收窄乾淨樹當場紅）；blueprint 底下的 .json 是資料不是引用，整批扣掉。刻意要指到解析不到的東西（repo 外的備份座標、刻意不進版控的產出物、只活在必紅樣本樹裡的宣告檔、v2 事故現場的路徑、上一代原樣搬來的出處標註）住在卡頂層的 `[[by_design]]`：一筆一個 token、寫一句理由、沒有到期日，`cited_in` 寫死哪幾份檔准引它、各准幾處，兩個方向都守——名單外的檔引它就紅（登記一次不等於到處都能寫），名單裡的檔處數對不上也紅（多寫一次是新的同類、那一行拿掉了也要跟著改），登記的路徑在樹裡解析得到了也紅，這張卡自己不必列；只是暫時的才寫進 `[[settings.allow]]`，一條一個路徑、每條必須寫理由與到期日（過期即紅那一關由 exemptions-need-expiry 判），哪一份檔引它都放。兩種清單都是資料、放在這張卡裡，不寫死在檢查程式，要放寬就得改卡走 PR。沒有副檔名的裸目錄 token（`docs/`、`.github/`）不當引用看，錨點（`#小節`）與 http(s) 連結不管。"
 
 # 掃描面：版控裡的全樹（`git ls-files`，含未被忽略的未追蹤檔），扣掉四個前綴。
 # 扣掉的理由寫在 [settings] 的 scan_exempt_prefixes 上面，一個一句。
@@ -68,7 +68,7 @@ text_suffixes = [".md", ".toml", ".yaml", ".yml", ".py", ".json"]
 # .claude/     ——本機 agent 工具目錄，雲端 checkout 不會有；file-placement-allowlist 那張卡
 #                已為同一個理由把它列進根層白名單。底下是各家工具自己的設定與工作樹副本。
 #
-# blueprint/ 不再整批扣掉：只扣 .json（見 scan_exempt_suffixes），*.py 收窄後納入。
+# blueprint/ 不整批扣掉：只扣 .json（見 scan_exempt_suffixes），*.py 收窄後納入。
 scan_exempt_prefixes = [
   "v2-audit/",
   "governance/fixtures/",
@@ -103,6 +103,14 @@ path = "~/aosr-v3-blueprint-2026-09-09/aosr-v3-full-history.bundle"
 reason = "刻意指向 repo 外、2026-10-14 已刪除的備份：清空重來前的完整 git 歷史 bundle，找不到副本（#822）。決策紙「從 v2 事故重長，歷史清空」（在 docs/decisions/ 底下）要寫得出它原本在哪、已經不在。"
 [by_design.cited_in]
 "docs/archive/history-2026-q3.md" = 1
+
+# ── 雲端執行器外部系統目錄 ──
+[[by_design]]
+path = "/etc/apt/sources.list.d"
+reason = "雲端執行器預裝套件源目錄（停用微軟套件源步驟的工作目錄，執行器外部絕對路徑，#1324）。"
+[by_design.cited_in]
+".github/workflows/verify.yml" = 9
+".github/workflows/browser-flake-nightly.yml" = 2
 
 
 # ── 刻意不進版控的產出物（.gitignore 有它，執行期才長出來） ──

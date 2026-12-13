@@ -832,3 +832,9 @@ function revealReturned() {
 }
 loadListing().then((listed) => { if (listed) revealReturned(); })
   .catch((error) => { byId("list-state").textContent = `讀不到材料庫：${error.message}`; byId("list-state").className = "notice"; });
+
+window.materialPreferences.load();
+document.addEventListener("material-preferences-error", event => {
+  byId("list-state").textContent = event.detail;
+  byId("list-state").className = "notice";
+});

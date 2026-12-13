@@ -65,7 +65,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
-        assert mode_words(page, "x0", "whole_wall") == ["最佳化材料", "指定材料", "不圈，用初始材質"]
+        assert mode_words(page, "x0", "whole_wall") == ["最佳化材料", "指定材料", "不貼（原本的牆）"]
         # 指定材料：牆上能貼的固定成品（含合成的 VPR），門、窗、天花構造、地毯、示範房一筆都沒有；原牆不寫阻抗數字。
         fixed = material_values(page, "x0", "whole_wall")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
@@ -81,9 +81,11 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page.locator("#zone-panel-picker-search").focus()
         for choice in HIDDEN_ON_WALLS:
             expect(page.locator(f"#zone-panel-pick-{choice}")).to_have_count(0)
-        expect(page.locator("#zone-panel-pick-fabric_pet_a_gap100 .zv-description")).to_have_text("10 cm")
+        page.locator("#zone-panel-picker-search").fill("fabric_pet_a_gap100")
+        expect(page.locator("#zone-panel-pick-fabric_pet_a_gap100 .zv-description")).to_have_text("照產品原樣，總厚 100 mm")
+        page.locator("#zone-panel-picker-search").fill("slotted18_pet45_vpr_steel2p25mm_foam70_sample")
         expect(page.locator("#zone-panel-pick-slotted18_pet45_vpr_steel2p25mm_foam70_sample .zv-description")).to_have_text(
-            "13.3 cm（不含薄板）")
+            "照產品原樣，總厚 133 mm（不含薄板）")
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-floor").click()
@@ -92,7 +94,10 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         assert _chips(page, "floor", "whole_wall") == ["none"]
         open_panel(page, "floor", "whole_wall")
         expect(page.locator("#zone-panel-form")).to_contain_text("這裡沒有可調的材料：程式只能從「不貼」開始")
-        page.locator("#zone-panel-picker-search").focus()
+        page.locator("#zone-material-fixed > summary").click()
+        more = page.locator("#zone-material-fixed").get_by_role("button", name="再顯示")
+        if more.count():
+            more.click()
         assert _values(page, "#zone-panel-picker [role=checkbox][aria-checked=false]") == FLOOR_CHOICES
         expect(page.locator("#zone-panel-pick-carpet_on_concrete")).to_be_enabled()
         assert watched.page_errors == [] and watched.console_errors == []
@@ -585,7 +590,7 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         choose_fixed(page, "floor", "rug", "carpet_on_concrete")
         expect(said).to_have_text("1 區改成「指定材料：地毯直接鋪混凝土（文獻擬合）」")
         expect(said).not_to_contain_text("原牆")
-        assert mode_words(page, "floor", "rug") == ["最佳化材料", "指定材料", "不圈，用初始材質"]
+        assert mode_words(page, "floor", "rug") == ["最佳化材料", "指定材料", "不貼（原本的地板）"]
         assert "原牆" not in zones.inner_text()
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "floor-words.png"))
 
@@ -619,18 +624,20 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
     _old_search_design(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        # 縮圖送回材料庫原本那一筆（送「交給搜尋」那一份會被曲線介面拒收）；回覆照實是「沒有精度」不畫線。
-        # 從開頁就開始等：縮圖看得到就取，整檔平行跑時它可能在打開小框之前就取完了（只包住打開小框那一段會等不到）。
+        _open_scheme(page, "room109")
+        in_step(page, "#elevation-wall-x0").click()
+        assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
+        assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 60～100 mm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
+        open_panel(page, "x0", "whole_wall")
+        page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示").click()
+        # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
+        selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
+        assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+        row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
+        # 明細取曲線時送材料庫那一筆，而不是交給搜尋的資料。
         with page.expect_response(lambda response: response.url.endswith("/api/material-curve")
                                   and json.loads(response.request.post_data or "{}").get("id") == VPR) as answer:
-            _open_scheme(page, "room109")
-            in_step(page, "#elevation-wall-x0").click()
-            assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
-            assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
-            assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 6～10 cm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
-            open_panel(page, "x0", "whole_wall")
-            row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
-            row.scroll_into_view_if_needed()
+            row.locator(".zv-row-options > summary").press("Enter")
         assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
         assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
         expect(row).to_contain_text("鋼板 VPR（自編）")
@@ -662,7 +669,7 @@ def test_old_mounted_door_changes_only_depth_after_save(tmp_path: Path, browser:
         in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
-        page.locator("#zone-panel-depth").fill("22")
+        page.locator("#zone-panel-depth").fill("220")
         apply_and_return(page)
         _save(page, "room109")
     assert json.loads(path.read_bytes())["scene"]["surface_zones_by_wall"]["x0"][0]["material"] == before
@@ -689,7 +696,7 @@ def test_expanding_door_depth_edit_preserves_methods_until_a_material_is_chosen(
             in_step(page, "#zone-page-open").click()
             _click_zone(page, "x0/whole_wall")
             expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
-            page.locator("#zone-panel-depth").fill("24" if replace else "22")
+            page.locator("#zone-panel-depth").fill("240" if replace else "220")
             _click_zone(page, "xL/whole_wall")
             expect(page.locator("#zone-panel [role=radio][aria-checked=true]")).to_have_count(0)
             if replace:
@@ -761,7 +768,7 @@ def test_depth_only_keeps_mounted_door_and_replacement_window(tmp_path: Path, br
         in_step(page, "#zone-page-open").click()
         _click_zone(page, "x0/whole_wall")
         expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
-        page.locator("#zone-panel-depth").fill("22")
+        page.locator("#zone-panel-depth").fill("220")
         _click_zone(page, "xL/whole_wall")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()

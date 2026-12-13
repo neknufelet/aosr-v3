@@ -53,16 +53,17 @@ function baseEntries() {
   return libraryEntries("fixed").filter(entry => !isOpening(entry) && (entry.placement?.group === "surface_itself"
     || (entry.placement?.group === "ceiling_build" && !zoneBuiltinIds.has(entry.id))));
 }
-function choices(walls, corner = false) {
-  const entries = corner ? assignableEntries().filter(entry => !isOpening(entry)
-    && (fixedSurface(entry) || (entry.kind === "construction" && entry.backing === "zone_wall"))) : baseEntries();
-  return entries.filter(entry => walls.every(wall => usableHere(entry, wall)));
+function choices(walls) {
+  return baseEntries().filter(entry => walls.every(wall => usableHere(entry, wall)));
 }
 // 一面現在的材料是材料庫哪一筆：先找這一面能當初始材質的那幾筆（自己做的固定阻抗也在裡面，老闆 12-04：選了「木地板 貼混凝土」
 // 卻寫成「固定阻抗 61,740」），再找其他固定材料；固定阻抗只認這一面選得到的（Fable 審 #1631 低：牆的阻抗剛好等於自己做的
 // 地板那一筆，不寫成地板的名字）。
 function knownEntry(material, walls, corner = false) {
-  const here = choices(walls, corner).find(item => sameAsEntry(item, material));
+  // 舊方案已存的斜牆處理材仍要認得名字；新選單只用 choices 的空房面材。
+  const entries = corner ? assignableEntries().filter(entry => !isOpening(entry)
+    && walls.every(wall => usableHere(entry, wall))) : choices(walls);
+  const here = entries.find(item => sameAsEntry(item, material));
   if (here || material.kind === "constant_impedance") return here ?? null;
   return libraryEntries("fixed").find(item => sameAsEntry(item, material)) ?? null;
 }
@@ -326,7 +327,7 @@ function carved(wall, opening) {
 // 「每一塊沿用誰」改材料，不再先切再換、或先換再切兩趟送——兩趟之間鎖會放開，人換了房間第二趟就改到別間，失敗還留半成品。
 // 伺服器補滿的格子照中心沿用舊區：中心落在舊門窗那一塊（搬走、刪掉）的換回這一面的初始材質，不然多一塊從地到頂的門；
 // 新加的那一區換成門窗；其他區照沿用的那一塊放回散射係數（切牆的回覆只帶材料）。
-async function cutOpening(wall, boxes, added = null) {
+async function cutOpening(wall, boxes, {added, keepFillIds = false} = {}) {
   const before = new Map(zoneList(wall).map(zone => [zoneKey(zone), zone]));
   const doors = new Set(openings().filter(item => item.wall === wall).map(item => item.zone.id));
   // 門窗以外的那幾區（切之前）：材料、散射、做法全都一樣，挪走（刪掉、移開）門窗空出來的那一塊就接著用它們那一份
@@ -360,7 +361,7 @@ async function cutOpening(wall, boxes, added = null) {
       if (surface.scattering) zone.scattering = structuredClone(surface.scattering); else delete zone.scattering;
     }
   };
-  if (await cuts().cutWall(wall, boxes, settle)) return true;
+  if (await cuts().cutWall(wall, boxes, settle, undefined, {keepFillIds})) return true;
   // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
   window.showSetupTab?.("openings");  // 右欄在別頁時（牆面圖上用方向鍵搬）那一句也要看得到
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
@@ -373,7 +374,7 @@ async function moveOpening(wall, id, place, keepSize = false) {
   // 換掉（焦點落空），或把滑鼠正按著的「刪掉」換掉（那一下點擊被吃掉，審 #1496 第二輪第 2 條）。牆面圖上拖過去的那一塊畫回原位。
   if (problem) { window.showSetupTab?.("openings"); openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
   openingSaid("");
-  await cutOpening(wall, carved(wall, box));
+  await cutOpening(wall, carved(wall, box), {keepFillIds: keepSize});
   renderInitialMaterials();
   // 切牆鎖頁（main.inert）時瀏覽器會把焦點從鎖住的格子拿掉，鎖期間這一塊又被換新，app.js 的鎖放不回去；切完焦點還在頁面
   // 本身，就放回 Tab 到的那一格。鎖著的期間人點不到別處，所以這時落在頁面本身的焦點一定是被鎖弄掉的。
@@ -416,7 +417,7 @@ async function addOpening(wall, entry) {
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
   // 加好就在牆面圖上選中它，接著直接拖。
-  if (await cutOpening(wall, carved(wall, box), {id, entry})) { showWall(wall); openingPicked = {wall, id, owner: openedId}; }
+  if (await cutOpening(wall, carved(wall, box), {added: {id, entry}})) { showWall(wall); openingPicked = {wall, id, owner: openedId}; }
   renderInitialMaterials();
 }
 // 送出一格時另外三格照方案現在那一份重算，不用畫這一塊那時候的快照：打字中這一塊延後重畫，那段時間門可能在別處被改過
@@ -519,8 +520,7 @@ function row(name, now) {
 function picker(group, now) {
   const list = document.createElement("div");
   list.className = "initial-pick"; list.setAttribute("role", "group"); list.setAttribute("aria-label", `${group.name}換成`);
-  // 斜牆跟六面同一份選單（#1446 第 1 條：實測表也收）。
-  const entries = choices(group.walls, Boolean(group.corner));
+  const entries = choices(group.walls);
   // 寫全名（老闆 12-04：「木地板」跟「木地板 16 mm＋40 mm 龍骨」看不出差在哪；全名寫了墊木條鋪在混凝土上）。
   const options = [...entries.map(entry => ({id: entry.id, text: entry.label, title: entry.label, entry})),
                    {id: CONSTANT, text: "固定阻抗", title: "帕·秒／公尺", entry: null}];
@@ -587,12 +587,7 @@ function changed(document, group, entry, swapped = [], backed = [], pickedBefore
       const fw = (typeof inputPreview !== "undefined" ? inputPreview?.room_facts?.front_wall : null) ?? frontWall();
       document.scene.plan = emptyPlan(fw);
     }
-    let material = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]};
-    if (entry?.kind === "construction" && entry.backing === "zone_wall") {
-      const base = wallBaseInfo(group.walls[0]);
-      if (!base?.material || base.conflict) throw new Error("側牆底材互相衝突或沒有原牆，無法確定這個貼層背後的原牆；請先選定側牆底材");
-      material = {kind: "mounted_on_wall", layers: structuredClone(entry.layers), wall: structuredClone(base.material)};
-    }
+    const material = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]};
     const own = {material};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};

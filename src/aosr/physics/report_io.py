@@ -57,7 +57,7 @@ from aosr.materials.construction_models import ConstantImpedance, SurfaceMateria
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, effective_plan, plan_limits, plan_shortfall_text, plan_zone_text
+from aosr.physics.report_plan import RoomPlan, effective_plan, plan_input_text, plan_limits, plan_zone_text, room_dimension_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -144,7 +144,7 @@ class ReportInput(_FactsModel):
                 "長度", "m", "房間角落為原點", names=ROOM_LENGTHS, positive=True
             )
         ),
-    ] = Field(description="鞋盒房間三軸長度（公尺），三軸都必須大於零")
+    ] = Field(description="鞋盒房間三軸長度（公尺），上下限含端點")
     source_m: Annotated[
         Point,
         WithJsonSchema(
@@ -321,6 +321,9 @@ class ReportInput(_FactsModel):
         ):
             if not _number_is_finite(length) or length <= POSITIVE_EXCLUSIVE_MINIMUM:
                 raise FieldValueError(f"room_m.{name}", f"room_m.{name} 必須是有限正數")
+        dimensions = room_dimension_text(self.room_m)
+        if dimensions is not None:
+            raise FieldValueError("room_m", dimensions)
         return self
 
     @model_validator(mode="after")
@@ -331,7 +334,7 @@ class ReportInput(_FactsModel):
         沒帶 ``corner_materials`` 的全零平面照舊走平面那一路；其餘只留切到的角的 ``corner_materials``，沒切的角一律略過。"""
         if self.plan is None:
             return self
-        short = plan_shortfall_text(self.plan, self.room_m) or plan_zone_text(
+        short = plan_input_text(self.plan, self.room_m) or plan_zone_text(
             self.plan, self.room_m, self.surface_zones_by_wall)
         if short is not None:
             raise FieldValueError("plan", short)
@@ -615,6 +618,58 @@ class PointRow(_FactsModel):
     w_fem: float = Field(json_schema_extra=facts("權重", "1", FRACTION))
     w_geo: float = Field(json_schema_extra=facts("權重", "1", FRACTION))
     total_energy: float = Field(json_schema_extra=facts("能量", "1", MIXED_TOTAL))
+    fem_pressure_real: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            FEM + "。這一欄是同一頻點有限元素複數聲壓的實部；虛部在另一欄，兩欄平方和"
+            "等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+            EMPTY_WHEN,
+        ),
+    )
+    fem_pressure_imag: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            FEM + "。這一欄是同一頻點有限元素複數聲壓的虛部；實部在另一欄，兩欄平方和"
+            "等於 fem_energy（同一條 float(abs(value) ** 2) 公式）",
+            EMPTY_WHEN,
+        ),
+    )
+    geometric_pressure_real: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            RELATIVE + "。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）"
+            "的實部；虛部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋"
+            "interference_energy，不含晚期那一欄",
+            "可估（舊報表沒有這一欄時是空的，不必帶原因）",
+        ),
+    )
+    geometric_pressure_imag: float | None = Field(
+        default=None,
+        json_schema_extra=facts(
+            "聲壓",
+            "1",
+            RELATIVE + "。這一欄是鏡像法早期總壓力（直達＋逐階散射留存後的反射同調和）"
+            "的虛部；實部在另一欄，兩欄平方和等於 direct_energy＋reflected_energy＋"
+            "interference_energy，不含晚期那一欄",
+            "可估（舊報表沒有這一欄時是空的，不必帶原因）",
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _pressure_components_pair_up(self) -> Self:
+        """兩路複數聲壓的實部與虛部要同時有值或同時是空的；半個複數沒有意義。"""
+        for name in ("fem_pressure", "geometric_pressure"):
+            real = getattr(self, f"{name}_real")
+            imag = getattr(self, f"{name}_imag")
+            if (real is None) != (imag is None):
+                raise ValueError(f"{name} 的實部與虛部必須同時有值或同時是空的")
+        return self
 
 
 class ReportOutput(_FactsModel):

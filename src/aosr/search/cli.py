@@ -211,6 +211,12 @@ def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: in
                              fem=_fem("placement_search_fem"))
 
 
+def _command_failure_prefix(command: str) -> str:
+    """命令列錯誤出口的動作名稱（#1811）：auto 是自動外圈、refine 細算、feedback 回饋、report 報告，
+    其餘（start／resume）是搜尋——跟 :func:`_failed` 既有的「搜尋失敗：」一致。"""
+    return {"report": "報告", "auto": "自動外圈", "refine": "細算", "feedback": "回饋"}.get(command, "搜尋")
+
+
 def _failed(store: SearchStore | None, error: Exception) -> int:
     """錯誤原文寫到標準錯誤；運行前的錯誤也留狀態；拒接已停搜尋時保留原來停止原因。"""
     _stderr(f"搜尋失敗：{error}\n")
@@ -265,7 +271,8 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
             try:
                 store.settings.require_execution()
             except ValueError as error:
-                _stderr(f"{error}\n")
+                # 舊快照被拒時不改狀態檔（f5a350576 的原意）；訊息照其他錯誤出口補動作名稱與「失敗：」（#1811）。
+                _stderr(f"{_command_failure_prefix(args.command)}失敗：{error}\n")
                 return 1
             lock_fd = held.enter_context(_search_lock(store))
         except _SearchBusy as error:
@@ -273,8 +280,7 @@ def main(argv: list[str] | None = None, *, compute_factory: ComputeFactory | Sta
             return 1
         except Exception as error:
             if args.command in ("report", "auto", "refine", "feedback"):
-                prefix = {"report": "報告", "auto": "自動外圈", "refine": "細算", "feedback": "回饋"}[args.command]
-                _stderr(f"{prefix}失敗：{error}\n")
+                _stderr(f"{_command_failure_prefix(args.command)}失敗：{error}\n")
                 return 1
             return _failed(store, error)
         if store.settings.stage is not None:
@@ -295,13 +301,14 @@ def _reject_stage_one(store: SearchStore, command: str) -> None:
 
 
 def _stage_one_compute(args: argparse.Namespace, store: SearchStore, factory: StageOneComputeFactory | None, *,
-                       lock_fd: int, search_cap_s: float | None) -> StageOneComputeFunction:
+                       lock_fd: int, search_cap_s: float | None,
+                       should_stop: Callable[[], bool] | None = None) -> StageOneComputeFunction:
     """搜尋與細算明確分開成本上限；注入工廠的既有簽名不變。"""
     from aosr.search.stage_one_worker import StageOneCompute
     return (factory(store, args.capabilities, args.engine_commit) if factory is not None else
         StageOneCompute(capabilities_path=args.capabilities, engine_commit=args.engine_commit,
             search_id=store.search_id, fem_root=store.fem_path, identity=store.identity,
-            lock_fd=lock_fd, search_cap_s=search_cap_s, fem=_fem("room_search_fem")))
+            lock_fd=lock_fd, search_cap_s=search_cap_s, fem=_fem("room_search_fem"), should_stop=should_stop))
 
 
 def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: StageOneComputeFactory | None,
@@ -314,7 +321,8 @@ def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: St
         return _stage_one_auto_command(args, store, factory, registry_path, lock_fd=lock_fd, modal_runner=modal_runner)
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=store.settings.stage_one_search_cap_s)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd,
+            search_cap_s=store.settings.stage_one_search_cap_s, should_stop=store.stop_path.exists)
         entry = start_stage_one_search if args.command == "start" else resume_stage_one_search
         status = entry(store, compute=compute, probe=lambda: _identity(store.project.purpose, args.capabilities),
             registry_path=registry_path, run_date=date.today(), engine_version=store.identity.program_fingerprint)
@@ -329,7 +337,8 @@ def _stage_one_refine_command(args: argparse.Namespace, store: SearchStore, fact
     from aosr.search.stage_one_refine import refine_stage_one_search
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=None)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=None,
+            should_stop=store.refine_stop_path.exists)
         status = refine_stage_one_search(store, compute=compute,
             probe=lambda: _identity(store.project.purpose, args.capabilities), registry_path=registry_path,
             run_date=date.today(), engine_version=store.identity.program_fingerprint)
@@ -355,9 +364,11 @@ def _stage_one_auto_command(args: argparse.Namespace, store: SearchStore, factor
     from aosr.search.stage_one_outer import auto_stage_one_search
 
     try:
-        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd, search_cap_s=store.settings.stage_one_search_cap_s)
+        compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd,
+            search_cap_s=store.settings.stage_one_search_cap_s, should_stop=store.stop_path.exists)
         refine_compute = compute if factory is not None else _stage_one_compute(args, store, None,
-            lock_fd=lock_fd, search_cap_s=None)
+            lock_fd=lock_fd, search_cap_s=None,
+            should_stop=lambda: store.stop_path.exists() or store.refine_stop_path.exists())
         status = auto_stage_one_search(store, compute=compute, refine_compute=refine_compute,
             probe=lambda: _identity(store.project.purpose, args.capabilities), registry_path=registry_path,
             run_date=date.today(), engine_version=store.identity.program_fingerprint)

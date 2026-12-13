@@ -151,7 +151,7 @@ function rangeText(entry) {
 
 function rowActions(row) {
   const {entry, builtin} = row;
-  const actions = el("div", {class: "catalog-actions"});
+  const actions = el("div", {class: "catalog-actions"}, window.materialPreferences.star(entry));
   const locked = !!listing.user_file_problem;
   if (tunableLayers(entry)) actions.append(el("small", {text: "這一頁還不能看內容與編輯"}));
   else if (entry.kind === "construction" || entry.kind === "optimizable") {

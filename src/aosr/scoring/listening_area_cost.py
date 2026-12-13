@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Final, Literal, cast
 
-from aosr.config.quality_targets import EntryStatus, QualityPurpose, TargetEntry, Unit
+from aosr.config.quality_targets import EntryStatus, QualityPurpose, TargetEntry
 from aosr.scoring.contract import (
     CategoryCost,
     CategoryEvaluation,
@@ -27,6 +27,7 @@ from aosr.scoring.cost_shapes import (
 from aosr.scoring.channel_matching_settings import BROADBAND_KEY as _BROADBAND_KEY
 from aosr.scoring.review_alert import ListeningAreaReviewAlert, ReviewAlert
 from aosr.scoring.timbre import SETTING_KEYS as _TIMBRE_SETTING_KEYS
+from aosr.scoring.unit_contract import LISTENING_AREA_TARGET_UNITS as _LISTENING_AREA_TARGET_UNITS
 
 
 _LISTENING_AREA_WEIGHTS_KEY: Final[str] = (
@@ -42,14 +43,6 @@ _LISTENING_AREA_ROLES: Final[dict[str, ComponentRole]] = {
 }
 _LISTENING_AREA_TARGET_KEYS: Final[dict[str, str]] = {
     name: f"listening_area_stability.{name}" for name in _LISTENING_AREA_ROLES
-}
-_LISTENING_AREA_TARGET_UNITS: Final[dict[str, Unit]] = {
-    _LISTENING_AREA_TARGET_KEYS["tilt_weighted_mean_deviation"]: "dB/oct",
-    _LISTENING_AREA_TARGET_KEYS["ripple_rms_weighted_mean_deviation"]: "dB",
-    _LISTENING_AREA_TARGET_KEYS["overall_level_weighted_mean_deviation"]: "dB",
-    _LISTENING_AREA_TARGET_KEYS["tilt_worst_deviation"]: "dB/oct",
-    _LISTENING_AREA_TARGET_KEYS["ripple_rms_worst_deviation"]: "dB",
-    _LISTENING_AREA_TARGET_KEYS["overall_level_worst_deviation"]: "dB",
 }
 
 

@@ -87,9 +87,9 @@ def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(
         _shot(page, "backing-plain.png")
         page.locator("#zone-panel-backing-pick").select_option(VPR)
         expect(page.locator("#zone-panel-backing-strip")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-depth").fill("250")
         expect(page.locator("#zone-panel-deepest .zv-extra-name")).to_contain_text("最深（含 VPR")
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 14.9 cm")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 149 mm")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         expect(page.locator("#zone-panel-list")).to_contain_text("也可以不貼（只有 VPR")
         _shot(page, "backing-vpr.png")
@@ -109,7 +109,7 @@ def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(
         page.reload()
         _open_search_panel(page)
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(VPR)
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 14.9 cm")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 149 mm")
         page.locator("#zone-panel-backing-pick").select_option("")
         expect(page.locator("#zone-panel-backing-strip")).to_have_count(0)
         _apply(page)
@@ -127,7 +127,7 @@ def test_backing_deeper_than_the_depth_cannot_be_applied(tmp_path: Path, browser
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
-        page.locator("#zone-panel-depth").fill("8")
+        page.locator("#zone-panel-depth").fill("80")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         expect(page.locator("#zone-panel")).to_contain_text("最深沒有比背後的VPR深")
         assert base
@@ -154,8 +154,8 @@ def test_measured_backing_counts_its_base_construction_like_the_server(tmp_path:
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option("door_wood_solid")
-        page.locator("#zone-panel-depth").fill("25")
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 24.9 cm")
+        page.locator("#zone-panel-depth").fill("250")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 249 mm")
         assert base
 
 
@@ -167,14 +167,14 @@ def test_changing_only_the_backing_rechecks_the_candidates(tmp_path: Path, brows
         page = watched.page
         _open_search_panel(page)
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
-        expect(page.locator("#zone-panel-list")).to_contain_text("含 4 款")
+        expect(page.locator("#zone-panel-list")).to_contain_text("目前範圍含 4 款")
         page.locator("#zone-panel-backing-pick").select_option(VPR)
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
-        expect(page.locator("#zone-panel-list")).to_contain_text("含 1 款")
+        expect(page.locator("#zone-panel-list")).to_contain_text("目前範圍含 1 款")
         assert base
 
 
-def _vpr_applied(page: Page, depth: str = "25") -> None:
+def _vpr_applied(page: Page, depth: str = "250") -> None:
     _open_search_panel(page)
     page.locator("#zone-panel-backing-pick").select_option(VPR)
     page.locator("#zone-panel-depth").fill(depth)
@@ -189,7 +189,7 @@ def test_depth_only_apply_keeps_the_saved_backing_material(tmp_path: Path, brows
         page = watched.page
         _vpr_applied(page)
         _click_zone(page, "/".join(ZONE))
-        page.locator("#zone-panel-depth").fill("30")
+        page.locator("#zone-panel-depth").fill("300")
         with page.expect_request(lambda r: r.url.endswith("/api/zone-material/batch")) as sent:
             _apply(page)
         change, = json.loads(cast(str, sent.value.post_data))["changes"]
@@ -228,8 +228,8 @@ def test_own_rigid_construction_as_backing_reads_as_a_normal_search_zone(tmp_pat
         _open_search_panel(page)
         expect(page.locator('#zone-panel-backing-pick optgroup[label="我組的"] option[value="lab_rigid"]')).to_have_count(1)
         page.locator("#zone-panel-backing-pick").select_option("lab_rigid")
-        page.locator("#zone-panel-depth").fill("25")
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 18.7 cm")
+        page.locator("#zone-panel-depth").fill("250")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 187 mm")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         _apply(page)
         zone = page.locator(f"#zone-map [data-wall='{ZONE[0]}'][data-zone='{ZONE[1]}']")
@@ -278,7 +278,7 @@ def test_long_backing_name_is_cut_inside_the_zone(tmp_path: Path, browser: Brows
         assert page.request.put(f"{base}/api/materials/lab_wide", data=own).ok
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option("lab_wide")
-        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-depth").fill("250")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         _apply(page)
         zone = page.locator(f"#zone-map [data-wall='{ZONE[0]}'][data-zone='{ZONE[1]}']")
@@ -298,7 +298,7 @@ def test_ceiling_with_a_backing_names_it_on_the_plan(tmp_path: Path, browser: Br
         pick = page.locator("#zone-panel-backing-pick")
         expect(pick).to_be_visible()
         pick.select_option(VPR)
-        page.locator("#zone-panel-depth").fill("60")
+        page.locator("#zone-panel-depth").fill("600")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         _apply(page)
         zone = page.locator("#zone-map [data-wall='ceiling'][data-zone='auto1']")
@@ -399,7 +399,7 @@ def test_backing_and_a_narrowed_range_apply_together_on_a_zone_with_a_mounted_la
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
-        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-depth").fill("250")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         page.locator(_cell(page, "glass_wool_48k", "porous", "low")).select_option("0.1")
         page.locator(_cell(page, "glass_wool_48k", "porous", "high")).select_option("0.1")
@@ -499,7 +499,7 @@ def test_a_picked_construction_is_not_moved_behind_a_backing(tmp_path: Path, bro
         assert page.request.put(f"{base}/api/materials/picked_panel", data=entry).ok
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
-        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-depth").fill("250")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-page")).to_contain_text("是之前選上去的")
         _leave_and_save(page)

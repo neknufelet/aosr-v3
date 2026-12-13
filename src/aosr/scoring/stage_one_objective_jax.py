@@ -66,7 +66,7 @@ def objective_constants(
     *,
     frequency_axis: LowFrequencyAxis | None = None,
 ) -> StageOneObjectiveConstants:
-    """雙精度準備常數，不求解聲壓；照 CPU 宣告軸逐點核對計分範圍。
+    """雙精度準備常數，不求解聲壓；照 CPU 宣告軸逐點核對計分範圍，並核座位座標不得重合。
 
     未給軸身分的舊呼叫保留相鄰間距缺段判法，允許自訂軸；明確宣告軸時才逐點核對。
     """
@@ -93,6 +93,9 @@ def objective_constants(
             len(surrounding) != len(STAGE_ONE_SURROUNDING_DIRECTIONS) or
             set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS):
         raise ValueError("座位必須是一個主位加前後左右上下六個周圍點")
+    positions = [point.position_m for point in receiver_set.points]
+    if len(set(positions)) != len(positions):
+        raise ValueError("座位座標不可重合")
     primary = next(index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.PRIMARY)
     octaves = np.log2(frequencies)
     return StageOneObjectiveConstants(
