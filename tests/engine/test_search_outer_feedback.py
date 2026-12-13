@@ -71,8 +71,9 @@ def test_auto_no_remaining_feedback_points(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_auto_previous_feedback_points_not_finished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 回饋點要拉開至夠三題可細算，第二輪才會在回饋點尚有剩餘時達到穩定。
     store, registry = make_store(tmp_path, batch=2, budget=40, convergence=3,
-                                 refine={"budget": 30, "convergence_run": 2}, feedback={"offset": 0.125})
+                                 refine={"budget": 30, "convergence_run": 2}, feedback={"offset": 0.30})
     run(store, registry, SearchCompute(store, flat=True, persist_baseline=True))
     refine(store, registry, RefineCompute(store, {None: 4.0, 1: 0.1}))
     feedback_search(store)

@@ -1247,7 +1247,10 @@ function drawJob() {
   byId("job-state").textContent = `狀態：${job.state_text}`;
   byId("job-state").className = ["failed", "interrupted", "paused_time_limit"].includes(job.state) ? "notice" : "";
   byId("job-summary").textContent = job.summary ? `進度：${job.summary}` : "進度：搜尋資料夾還沒建好";
+  byId("job-summary").hidden = Boolean(job.resume_refusal);
   byId("job-outer").textContent = job.outer ? `外圈結論：${job.outer}` : "";
+  byId("job-resume-refusal").textContent = job.resume_refusal || "";
+  byId("job-resume-refusal").hidden = !job.resume_refusal;
   byId("job-progress-link").hidden = !job.search_url;
   if (job.search_url) byId("job-progress").href = job.search_url;
   byId("job-stop").hidden = !job.actions.stop;

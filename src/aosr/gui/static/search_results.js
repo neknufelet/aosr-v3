@@ -394,8 +394,11 @@ async function follow() {
     if (turn !== follows) return;
     note(`搜擺位結果讀不到：${error.message}`);
   }
-  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length));
+  const alternatives = data?.alternatives_note || "";
+  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length || alternatives));
   byId("placement-result").hidden = !shown;
+  byId("pr-alternatives-note").textContent = alternatives;
+  byId("pr-alternatives-note").hidden = !alternatives;
   if (shown) {
     convergence();
     byId("pr-cols").hidden = !(data.rows || []).length;

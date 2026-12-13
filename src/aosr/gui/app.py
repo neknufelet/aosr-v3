@@ -265,12 +265,12 @@ class GuiHandlers:
                                      scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings)
         self.surrogates = SurrogateBuilds(self.gradient)
         self.gradient_prepare = GradientPrepare(self.gradient, self.surrogates)
+        self.startup_fingerprint = settings.startup_fingerprint or calculation_fingerprint(capabilities_path=capabilities_path)
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
                                       capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job(),
-                                      fem=lambda: self.fem_device.compute("placement_search_fem"))
-        self.startup_fingerprint = (settings.startup_fingerprint or
-                                    calculation_fingerprint(capabilities_path=capabilities_path))
+                                      fem=lambda: self.fem_device.compute("placement_search_fem"),
+                                      program_fingerprint=self.startup_fingerprint)
         self.startup_physics_identity = (settings.startup_physics_identity or
                                          physics_identity(capabilities=self.capabilities,
                                                           directivity=self.directivity))
