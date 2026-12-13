@@ -57,7 +57,7 @@ summary: "一張候選要過四條判準才立卡：對得回一筆 v2 事故、
   以及四條判準各自過了沒。不另立檔案，待辦走 issue 由 `backlog-in-github-issues.md` 拍過。
 - 指揮提、找碴席獨立否決、爭議才上老闆。**找碴席就是五席制度裡「對抗」那一席**（`five-seats.md`），
   每一張候選都要派，而且不能由提的人自己當。
-- 過了就以一個 PR 立卡（卡的 TOML、檢查程式、必紅樣本），PR 內文寫 `Closes #n` 關票，照 `handoff.md` 的做法。
+- 過了就以一個 PR 立卡（卡的 TOML、檢查程式、必紅樣本），PR 內文寫 `Closes #n` 關票，照 `docs/decisions/issue-lifecycle-backlog-status-and-closing.md` 的做法。
 - **卡面多一格 `admission_issue`**：寫那張候選票的號碼。**新卡沒填就紅**（「新卡」＝卡名不在下面那份舊卡名單裡）；
   寫了也要是正整數。這一格是程序唯一強制的痕跡；它**不驗那張票存不存在**（那要上網），
   所以一顆亂填的票號要靠人看 PR 認出來。
