@@ -14,7 +14,7 @@
 #zone-page .mp-tag{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line-strong);background:var(--sunk)}
 #zone-page .mp-tag button{background:transparent;border:0;color:inherit;overflow-wrap:anywhere;text-align:left}
 #zone-page .mp-out button:first-child,#zone-page .mp-too-deep strong{text-decoration:line-through}
-#zone-page .mp-quick button,#zone-page .mp-quick select,#zone-page .mp-chips button,#zone-page .mp-group > button,#zone-page .mp-picked-head button{
+#zone-page .mp-quick button,#zone-page .mp-quick select,#zone-page .mp-chips button,#zone-page .mp-group > button,#zone-page .mp-picked-head > button{
   font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:4px 7px
 }
 #zone-page .mp-quick button[aria-pressed=true],#zone-page .mp-chips button[aria-pressed=true]{color:var(--sunk);background:var(--ink)}

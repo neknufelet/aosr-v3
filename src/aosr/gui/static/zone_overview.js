@@ -2650,6 +2650,7 @@ function panelCard() {
   };
   // 三種做法依右欄顯示順序排列。
   const optionRows = {};
+  let fixedPane;
   const original = walls.length === 1 && ["floor", "ceiling"].includes(walls[0]) ? originalFace(walls[0]) :
     walls.every(wall => wall !== "floor" && wall !== "ceiling") ? "原本的牆" : "原本的面";
   for (const [mode, label] of [["keep_original", `不貼（${original}）`], ["fixed", "指定材料"], ["search", ZONE_MODE_WORDS.search]]) {
@@ -2675,9 +2676,11 @@ function panelCard() {
       else content.append(mark);
     }
     if (draft?.mode !== mode) continue;
-    if (mode === "fixed") content.append(fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose));
+    if (mode === "fixed") fixedPane = fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose);
     if (mode === "search" && draft?.mode === "search") content.append(...searchForm(items, walls, sync, id => choose("fixed", id)));
   }
+  // 已套用的做法放在指定材料的草稿前，切換做法後仍看得到目前設定。
+  if (fixedPane) content.append(fixedPane);
   modesBar.append(optionRows.search, optionRows.fixed, optionRows.keep_original);
   if (draft && draft.mode === null) content.append(deepestRow(items, walls, sync));
   const foot = el("div", "zv-editfoot");

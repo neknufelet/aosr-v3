@@ -44,6 +44,33 @@ def _fixed_row(page: Page, material: str) -> None:
     page.locator(f"#zone-panel-material-{material}").click()
 
 
+def test_fixed_picker_shows_materials_before_any_selection(materials_page: Page) -> None:
+    page = materials_page
+    page.locator("#zone-panel-mode-fixed").check()
+    group = page.locator("#zone-material-fixed")
+    expect(group.get_by_role("radio").first).to_be_visible()
+    expect(group.locator("[aria-checked=true]")).to_have_count(0)
+
+    heading = group.locator(":scope > summary")
+    heading.click()
+    expect(group.get_by_role("radio")).to_have_count(0)
+    search = page.get_by_role("searchbox", name="找材料")
+    search.fill(FIXED_WOOL)
+    expect(group.locator(f"#zone-panel-material-{FIXED_WOOL}")).to_be_visible()
+    search.clear()
+    expect(group.get_by_role("radio")).to_have_count(0)
+
+
+def test_fixed_picker_keeps_the_applied_method_above_the_draft_and_the_builder_available(materials_page: Page) -> None:
+    page = materials_page
+    page.locator("#zone-panel-mode-fixed").check()
+    _fixed_row(page, FIXED_WOOL)
+    applied = page.locator("#zone-panel-now-search")
+    expect(applied).to_have_text("目前最佳化材料")
+    expect(page.get_by_role("button", name="＋ 組一個新的")).to_be_visible()
+    assert applied.evaluate("mark => mark.compareDocumentPosition(document.querySelector('#zone-panel-picked')) & Node.DOCUMENT_POSITION_FOLLOWING")
+
+
 def test_fixed_picker_searches_and_filters_assignable_materials(materials_page: Page) -> None:
     page = materials_page
     page.locator("#zone-panel-mode-fixed").check()
@@ -92,19 +119,21 @@ def test_material_row_shows_section_and_absorption_curve(
 def test_fixed_selection_replaces_the_summary_and_can_be_cleared(materials_page: Page) -> None:
     page = materials_page
     page.locator("#zone-panel-mode-fixed").check()
+    summary = page.locator("#zone-panel-picked")
+    expect(summary.locator(".mp-picked-head")).to_have_text("還沒指定材料")
     _fixed_row(page, PRODUCT)
     expect(page.locator("#zone-panel-picked .mp-tag")).to_have_count(1, timeout=2000)
     _fixed_row(page, FIXED_WOOL)
     expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_attribute("value", FIXED_WOOL)
     expect(page.locator(f"#zone-panel-material-{FIXED_WOOL} .mp-search-state")).to_contain_text("剛選的")
-    summary = page.locator("#zone-panel-picked")
-    expect(summary).to_contain_text("這一區已選 1 種")
+    expect(summary.locator(".mp-picked-head")).to_have_text("已指定：48K 玻璃棉 50 mm 貼牆✕")
     expect(summary.locator(".mp-tag")).to_have_count(1)
     expect(summary.locator(".mp-tag")).to_contain_text("48K")
     summary.locator(".mp-tag button").first.click()
     expect(page.locator(f"#zone-panel-material-{FIXED_WOOL}")).to_be_focused()
     summary.get_by_role("button", name="拿掉").click()
-    expect(summary).to_contain_text("這一區已選 0 種")
+    expect(summary.locator(".mp-picked-head")).to_have_text("還沒指定材料")
+    expect(summary.locator(".mp-tag")).to_have_count(0)
 
 
 def test_switching_modes_preserves_candidate_checks_without_importing_the_fixed_pick(materials_page: Page) -> None:

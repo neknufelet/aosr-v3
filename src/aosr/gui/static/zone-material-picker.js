@@ -91,18 +91,23 @@ window.zoneMaterialPicker = (() => {
     return bar;
   }
 
-  function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal) {
+  function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal, single) {
     const box = node("div", "mp-picked");
     box.id = "zone-panel-picked";
     const head = node("div", "mp-picked-head");
-    const count = `這一區已選 ${ids.length} 種`;
-    head.append(node("strong", "", usable === null || usable === ids.length ? count : `${count}，實際可用 ${usable} 種`));
+    const tags = node("div", "mp-tags");
+    if (single) {
+      tags.append(node("strong", "", ids.length ? "已指定：" : "還沒指定材料"));
+      head.append(tags);
+    } else {
+      const count = `這一區已選 ${ids.length} 種`;
+      head.append(node("strong", "", usable === null || usable === ids.length ? count : `${count}，實際可用 ${usable} 種`));
+    }
     if (callbacks.save) {
       const menu = control("⋯", callbacks.save);
       menu.setAttribute("aria-label", "存成材料組");
       head.append(menu);
     }
-    const tags = node("div", "mp-tags");
     for (const id of ids) {
       const name = callbacks.name(id);
       const tag = node("span", tooDeep.has(id) ? "mp-tag mp-out" : "mp-tag");
@@ -118,7 +123,8 @@ window.zoneMaterialPicker = (() => {
       tag.append(control(name, () => reveal(id)), remove);
       tags.append(tag);
     }
-    box.append(head, tags);
+    box.append(head);
+    if (!single) box.append(tags);
     const words = callbacks.previous ? `沿用上一塊（${callbacks.previous}），改了只動這一塊。` : "";
     if (words || ids.length) box.append(node("p", "", words + (ids.length ? "點標籤會跳到清單上那一列。" : "")));
     return box;
@@ -240,7 +246,8 @@ window.zoneMaterialPicker = (() => {
         const {data, type, key, rows, selected, active, visible} = group;
         const section = node("details", "mp-group");
         section.id = `zone-material-${type}`;
-        section.open = opened[key] ?? Boolean(query || quickMode ? rows.length : selected.length);
+        const openByDefault = query || quickMode ? rows.length > 0 : single || selected.length > 0;
+        section.open = opened[key] ?? openByDefault;
         const missed = selected.filter(item => tooDeep.has(item.entry.id)).length;
         const heading = groupSummary(data, selected.length, missed,
           {total: rows.length, visible: visible.length}, query);
@@ -319,7 +326,7 @@ window.zoneMaterialPicker = (() => {
         document.getElementById(input.id)?.focus({preventScroll: true});
       }
     };
-    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal), input, quick, found);
+    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single), input, quick, found);
     if (beforeGroups) choices.append(beforeGroups);
     choices.append(listing);
     if (single) root.append(choices);

@@ -214,8 +214,9 @@ def test_unpasted_zone_requires_a_real_fixed_material(tmp_path: Path, browser: B
         expect(rows.get_by_text("選要貼哪一種")).to_have_count(0)
         expect(rows.locator("[aria-checked=true]")).to_have_count(0)
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        page.locator("#zone-material-fixed > summary").click()
-        rows.get_by_role("radio").first.click()
+        first = rows.get_by_role("radio").first
+        expect(first).to_be_visible()
+        first.click()
         expect(rows.locator("[aria-checked=true]")).to_have_count(1)
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
 
