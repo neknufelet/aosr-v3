@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>搜過的紀錄</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/search_start.css">
+  <script src="/static/app_shell.js" defer></script>
+  <script src="/static/placement_progress.js" defer></script>
+  <script src="/static/placement_history.js" defer></script>
+</head>
+<body class="app">
+<main class="placement-history">
+  <div class="placement-history-head"><h1>搜過的紀錄</h1><a id="history-start" class="button-link primary" href="/search-start">開始搜擺位</a></div>
+  <p id="history-action-message" role="status"></p>
+  <p id="history-message" role="status">正在載入搜尋紀錄…</p>
+  <table id="history-table" hidden><thead><tr>
+    <th scope="col">方案與開始時間</th><th scope="col">現在怎樣</th><th scope="col">最好的擺法</th><th scope="col">下一步</th>
+  </tr></thead><tbody></tbody></table>
+</main>
+</body>
+</html>
