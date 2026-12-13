@@ -167,17 +167,20 @@ def test_measured_tables_with_and_without_imaginary_parts_round_trip_with_their_
 
 
 def test_the_page_and_its_static_files_are_served(tmp_path: Path) -> None:
+    chart_script, chart_style = (path.removeprefix(STATIC) for path in CHART_LIBRARY)
+    # #1351 換新外框；#1899 材料庫與 03 共用收藏程式，先於材料清單載入。
+    scripts = [
+        "app_shell.js", chart_script, "material-cutaway.js", "material-ui.js", "material-kind.js",
+        "material-preferences.js", "material-list.js", "material-elements.js", "materials.js",
+    ]
+    files = [*scripts, chart_style, "materials.css"]
     with _client(tmp_path) as client:
         page = client.get("/materials")
-        assets = [client.get(f"/static/{name}") for name in ("material-cutaway.js", "material-ui.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", *(path.removeprefix(STATIC) for path in CHART_LIBRARY))]
-        home, = (client.get(f"/static/{name}") for name in ("app_shell.js",))  # #1342 起頂列由全站共用那一支畫，「材料庫」在那裡
+        assets = {name: client.get(f"/static/{name}") for name in files}
     assert page.status_code == 200
-    # 段 2-2b 起多載入畫吸音曲線的圖表庫（跟結果頁同一份內附檔）
-    # #1351 起換新外框：第一支是全站共用的頂列與功能列
-    assert re.findall(r'<script src="/static/([^"]+)"', page.text) == ["app_shell.js",
-        CHART_LIBRARY[0].removeprefix(STATIC), "material-cutaway.js", "material-ui.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js"]
-    assert [asset.status_code for asset in assets] == [200] * 9
-    assert '["/materials", "材料庫"' in home.text
+    assert re.findall(r'<script src="/static/([^"]+)"', page.text) == scripts
+    assert {name: asset.status_code for name, asset in assets.items()} == dict.fromkeys(files, 200)
+    assert '["/materials", "材料庫"' in assets["app_shell.js"].text
 
 
 def _errors(document: object) -> str:

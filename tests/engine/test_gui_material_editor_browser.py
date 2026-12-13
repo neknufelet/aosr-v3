@@ -605,7 +605,7 @@ def test_closing_the_editor_during_a_save_says_only_that_it_was_saved(tmp_path: 
 
 
 def test_a_tunable_vpr_in_the_library_is_listed_and_does_not_break_the_page(tmp_path: Path, browser: Browser) -> None:
-    """#1200 第 1 支：材料庫有一筆可調 VPR，兩張清單照樣畫得出來、那一列寫得出種類、只能刪（這一頁還不能看內容與編輯）；
+    """#1200 第 1 支：材料庫有一筆可調 VPR，兩張清單照樣畫得出來、那一列寫得出種類、可收藏與刪除（這一頁還不能看內容與編輯）；
     別筆照樣打得開。"""
     from tests.engine.test_material_library_vpr import PANEL, VPR, _write_library
 
@@ -618,7 +618,10 @@ def test_a_tunable_vpr_in_the_library_is_listed_and_does_not_break_the_page(tmp_
         row.get_by_text("細節", exact=True).click()
         expect(row).to_contain_text("可調多層構造：可調 VPR（鋼板＋黏住的背襯）")
         expect(row).to_contain_text("這一頁還不能看內容與編輯")
-        assert row.locator("button").evaluate_all("nodes => nodes.map(node => node.className)") == ["delete danger"]
+        assert row.locator("button").evaluate_all("nodes => nodes.map(node => node.className)") == [
+            "material-star", "delete danger",
+        ]
+        expect(row.locator(f'button[data-favorite="{VPR}"]')).to_be_enabled()
         _row(page, "fixed", PANEL, "open")
         expect(page.locator("#editor-title")).to_contain_text("薄吸音板（自編）")
         assert (watched.console_errors, watched.page_errors) == ([], [])

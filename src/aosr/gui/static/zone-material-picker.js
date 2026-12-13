@@ -246,7 +246,7 @@ window.zoneMaterialPicker = (() => {
       listing.replaceChildren(...groups.map(group => {
         const {data, type, key, rows, selected, active, visible} = group;
         const section = node("details", "mp-group");
-        section.id = `zone-material-${type}`;
+        section.id = type === "adjustable" ? "zone-material-adjustable" : "zone-material-fixed";
         const openByDefault = query || quickMode ? rows.length > 0 : single || selectedFamilies(type).length > 0;
         section.open = opened[key] ?? openByDefault;
         const missed = selected.filter(item => tooDeep.has(item.entry.id)).length;

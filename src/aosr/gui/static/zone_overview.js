@@ -3180,6 +3180,7 @@ function renderZoneOverview() {
   const active = document.activeElement;
   const focused = active?.id ?? "";
   const typing = focused === "zone-panel-depth" || focused === "zone-panel-picker-search" || focused.startsWith("zone-panel-range-") ? focused : null;
+  const optionsId = active?.matches(".zv-row-options > summary") ? active.parentElement.id : null;
   const prior = page.querySelector("#zone-panel");
   const scrollZone = prior?.dataset.zones, scrollMode = prior?.dataset.mode;
   const panelScroll = prior?.querySelector(".zv-panel-body")?.scrollTop ?? 0;
@@ -3214,7 +3215,9 @@ function renderZoneOverview() {
       }
     }
   }
-  const again = focusedRow ?? (typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null);
+  // 材料偏好或判決晚到時，鍵盤仍能在同一區的材料列打開選項。
+  const focusedOptions = samePanel && optionsId ? $(optionsId)?.firstElementChild : null;
+  const again = focusedRow ?? focusedOptions ?? (typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null);
   again?.focus({preventScroll: true});
   // 放回去的是新畫的一格，原本的反白帶不過來（數字格讀不到選取範圍）。那一格畫的是原值（草稿裡沒有它的字，沒有 typed 記號）
   // ＝使用者進了格子還沒打字：整格反白，跟 Tab 進去時一樣，接著打的字換掉舊值——不然黏在舊值後面，12.5 打 20 變成 12.520（#1231）。
