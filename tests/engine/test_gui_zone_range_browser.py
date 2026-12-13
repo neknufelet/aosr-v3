@@ -99,8 +99,8 @@ def test_a_narrowed_range_is_written_in_metres_into_the_picked_zones_only(tmp_pa
         expect(page.locator("#zone-panel-materials")).to_have_attribute("href", "/materials")
         options = page.locator(_cell(page, WOOL, "porous", "low") + " option")
         assert options.evaluate_all("items => items.map(item => [item.textContent, item.value])") == [
-            ["5", "0.05"], ["10", "0.1"], ["20", "0.2"]]
-        for part, end, value in (("porous", "low", "0.05"), ("porous", "high", "0.2"), ("cavity", "low", "0"), ("cavity", "high", "25")):
+            ["50", "0.05"], ["100", "0.1"], ["200", "0.2"]]
+        for part, end, value in (("porous", "low", "0.05"), ("porous", "high", "0.2"), ("cavity", "low", "0"), ("cavity", "high", "250")):
             expect(page.locator(_cell(page, WOOL, part, end))).to_have_value(value)
         row_options(page, THIN)
         page.locator(f"#zone-panel-range-toggle-{THIN}").click()
@@ -108,7 +108,7 @@ def test_a_narrowed_range_is_written_in_metres_into_the_picked_zones_only(tmp_pa
         expect(page.locator(f"#zone-panel-range-{THIN}-cavity")).to_have_count(0)
         expect(page.locator(f"#zone-panel-range-{WOOL}")).to_contain_text("棉厚從")
         page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.1")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _apply(page)
         _close_and_save(page)
@@ -142,7 +142,7 @@ def test_one_zone_panel_offers_cells_only_under_ticked_tunable_materials(tmp_pat
         page.locator("#zone-panel-range-toggle-glass_wool_96k").click()
         expect(page.locator("#zone-panel-range-glass_wool_96k")).to_be_visible()
         page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.1")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         rows = cast(list[dict[str, object]], page.locator("#zone-panel").evaluate(_TEXT_STYLES))
         assert rows and not [row for row in rows if cast(float, row["size"]) < 13 or cast(float, row["contrast"]) < 4.5], [row for row in rows if cast(float, row["size"]) < 13 or cast(float, row["contrast"]) < 4.5]
         page.locator("#zone-panel").scroll_into_view_if_needed()
@@ -159,10 +159,10 @@ def test_a_range_typed_back_to_the_material_page_is_kept_as_typed(tmp_path: Path
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z1")
-        for part, end, value in (("porous", "low", "0.05"), ("porous", "high", "0.1"), ("cavity", "low", "0"), ("cavity", "high", "15")):
+        for part, end, value in (("porous", "low", "0.05"), ("porous", "high", "0.1"), ("cavity", "low", "0"), ("cavity", "high", "150")):
             expect(page.locator(_cell(page, WOOL, part, end))).to_have_value(value)
         page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.2")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("25")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("250")
         _apply(page)
         _close_and_save(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -191,7 +191,7 @@ def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_
         expect(page.locator(".zv-search-group[data-zones='yL/z2'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 5～20 cm、空腔 0～10 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
         expect(page.locator(".zv-search-group[data-zones*='yL/z3'] [data-ranged]")).to_have_count(0)
         _shot(page, tmp_path, "2-zones-differ")
-        page.locator("#zone-panel-depth").fill("28")
+        page.locator("#zone-panel-depth").fill("280")
         _apply(page)
         zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
         assert zones["yL"]["z1"] == {**SEARCH, "ranges": {WOOL: NARROW}, "max_depth_m": 0.28}
@@ -219,14 +219,14 @@ def test_widening_past_the_material_page_or_from_above_to_is_refused_on_the_spot
         _open_overview(page)
         before = page.evaluate("() => JSON.stringify(zoneDesign)")
         _click_zone(page, "yL/z1")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("30")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("300")
         page.locator("#zone-panel-apply").click()
         problem = page.locator("#zone-panel-problem")
         expect(problem).to_contain_text("可調範圍：空腔 0～30 cm 超出材料頁的範圍（0～25 cm）；這裡只准收窄，要放寬請到材料頁改那份材料")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         _shot(page, tmp_path, "3-widening-refused")
         assert page.evaluate("() => JSON.stringify(zoneDesign)") == before
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("25")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("250")
         expect(problem).to_be_hidden()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         page.locator(_cell(page, WOOL, "porous", "low")).select_option("0.2")
@@ -247,8 +247,8 @@ def test_a_range_that_no_longer_fits_the_deepest_is_refused_with_the_server_sent
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z1")
-        page.locator(_cell(page, WOOL, "cavity", "low")).fill("8")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+        page.locator(_cell(page, WOOL, "cavity", "low")).fill("80")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel-problem")).to_contain_text("這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
@@ -321,7 +321,7 @@ def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, b
         _open_overview(page)
         _click_zone(page, "yL/z3")
         page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.1")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         page.locator(_cell(page, THIN, "porous", "low")).select_option("0.1")
         _apply(page)
         _send_to_search(page)
@@ -356,7 +356,7 @@ def test_a_mirrored_pair_with_different_ranges_says_why_in_the_symmetry_box(tmp_
             _settled(page)
             _click_zone(page, zone)
             page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.1")
-            page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+            page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
             _apply(page)
             page.locator("#zone-symmetry-on").click()
             _settled(page)
@@ -385,7 +385,7 @@ def test_a_range_on_one_whole_wall_of_a_pair_is_written_on_its_mirror_too(tmp_pa
         in_step(page, "#zone-page-open").click()
         _settled(page)
         expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
-        for high, cavity, want in (("0.1", "15", NARROW), ("0.2", "25", {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]})):
+        for high, cavity, want in (("0.1", "150", NARROW), ("0.2", "250", {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]})):
             _click_zone(page, "y0/whole_wall")
             expect(page.locator("#zone-map [data-selected=true]")).to_have_count(1)
             expect(page.locator("#zone-map [data-wall='y0'][data-selected=true]")).to_have_count(1)
@@ -460,21 +460,21 @@ _CONTROL_KEPT = (
 
 
 def test_control_without_touching_ranges_the_saved_design_is_byte_for_byte_part_one(tmp_path: Path, browser: Browser) -> None:
-    """控制組（只用第 1 支就有的畫面）：前牆兩區拿掉 24K、最深 25 cm；左牆改最佳化材料；清單卡第一張拿掉 96K；存檔。
+    """控制組（只用第 1 支就有的畫面）：先把左牆改最佳化材料；前牆兩區拿掉 24K、最深 250 mm；清單卡第一張拿掉 96K；存檔。
     設計檔逐位等於第 1 支的前端跑同一條路存出來的那一份。"""
     path = _prepare(tmp_path, _design())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        _click_zone(page, "x0/whole_wall")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
         _click_zone(page, "yL/z1")
         _click_zone(page, "yL/z2")
         page.locator("#zone-panel-mode-search").check()
         row_options(page, THIN)
         page.locator(f"#zone-panel-remove-{THIN}").click()
-        page.locator("#zone-panel-depth").fill("25")
-        _apply(page)
-        _click_zone(page, "x0/whole_wall")
-        page.locator("#zone-panel-mode-search").check()
+        page.locator("#zone-panel-depth").fill("250")
         _apply(page)
         open_groups(page)
         page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
@@ -495,7 +495,7 @@ def test_control_a_range_already_stored_survives_edits_elsewhere_byte_for_byte(t
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
-        page.locator("#zone-panel-depth").fill("30")
+        page.locator("#zone-panel-depth").fill("300")
         _apply(page)
         _close_and_save(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -511,7 +511,7 @@ def test_when_the_range_check_cannot_reach_the_server_nothing_is_applied_and_the
         _open_overview(page)
         before = page.evaluate("() => JSON.stringify(zoneDesign)")
         _click_zone(page, "yL/z1")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("15")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         page.route("**/api/zone-limits", lambda route: route.abort())
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-page-note")).to_contain_text("範圍沒檢查成，這次沒有套用")
@@ -564,7 +564,7 @@ def test_the_apply_check_needs_a_checked_answer_with_no_design_red_and_ignores_r
         _click_zone(page, "yL/z1")
         row_options(page, WOOL)
         page.locator(f"#zone-panel-range-toggle-{WOOL}").click()
-        page.locator(high).fill("15")
+        page.locator(high).fill("150")
         _fake_limits(page, {"status": "room", "message": "考卷編的：房間尺寸讀不出來", "zones": {}, "walls": {}, "caps": {},
                             "red": 0, "refusals": []})
         page.locator("#zone-panel-apply").click()
@@ -579,7 +579,7 @@ def test_the_apply_check_needs_a_checked_answer_with_no_design_red_and_ignores_r
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert page.evaluate("() => JSON.stringify(zoneDesign)") == before
 
-        _retype(page, high, "15")
+        _retype(page, high, "150")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _fake_limits(page, {"status": "checked", "design": [], "walls": {}, "caps": {}, "red": 1, "refusals": [],
                             "zones": {"yL": {"z1": [{"code": "depth_over", "level": "red", "text": "考卷編的：這一區的最深放不下"}]}}})
@@ -594,7 +594,7 @@ def test_the_apply_check_needs_a_checked_answer_with_no_design_red_and_ignores_r
 
 
 def test_cells_that_are_negative_or_not_numbers_are_refused_on_the_spot(tmp_path: Path, browser: Browser) -> None:
-    """空腔打負數（-5）：當場寫「要填 0 以上的數字（公分）」、不能套用（S3）。各區不同、兩格空著時打「.」（不成數字，
+    """空腔打負數（-5）：當場寫「要填 0 以上的數字（毫米）」、不能套用（S3）。各區不同、兩格空著時打「.」（不成數字，
     格子讀起來是空的）：照樣算改了——只打一格寫要兩格都填，兩格都打寫要填數字；不會被當成沒動而放行。"""
     _prepare(tmp_path, _design({"z1": {WOOL: NARROW}, "z2": {WOOL: SHALLOW}}))
     low, high = _cell_id(WOOL, "cavity", "low"), _cell_id(WOOL, "cavity", "high")
@@ -604,8 +604,8 @@ def test_cells_that_are_negative_or_not_numbers_are_refused_on_the_spot(tmp_path
         _click_zone(page, "yL/z3")
         row_options(page, WOOL)
         page.locator(f"#zone-panel-range-toggle-{WOOL}").click()
-        page.locator(low).fill("-5")
-        expect(page.locator("#zone-panel-problem")).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（公分）")
+        page.locator(low).fill("-50")
+        expect(page.locator("#zone-panel-problem")).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（毫米）")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         page.locator("#zone-panel-cancel").click()
         _click_zone(page, "yL/z1")
@@ -619,7 +619,7 @@ def test_cells_that_are_negative_or_not_numbers_are_refused_on_the_spot(tmp_path
         expect(page.locator("#zone-panel-problem")).to_have_text("48K 玻璃棉的空腔：各區不同，要改就「從」「到」兩格都填")
         page.locator(high).focus()
         page.keyboard.type(".")
-        expect(page.locator("#zone-panel-problem")).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（公分）")
+        expect(page.locator("#zone-panel-problem")).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（毫米）")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -634,14 +634,14 @@ def test_a_late_limits_answer_redraws_the_page_but_keeps_the_cursor_in_the_range
         _click_zone(page, "yL/z1")
         row_options(page, WOOL)
         page.locator(f"#zone-panel-range-toggle-{WOOL}").click()
-        page.locator(high).fill("1")
+        page.locator(high).fill("10")
         page.locator(high).evaluate("cell => { cell.dataset.old = 'yes'; }")
         with page.expect_response("**/api/zone-limits"):
             page.evaluate("() => refreshZoneLimits()")
         _settled(page)
         assert page.locator(high).evaluate("cell => cell.dataset.old === undefined")   # 真的換成重畫後的新元件
         expect(page.locator(high)).to_be_focused()
-        expect(page.locator(high)).to_have_value("1")
+        expect(page.locator(high)).to_have_value("10")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -756,10 +756,10 @@ def test_a_verdict_landing_after_entering_the_deepest_box_never_glues_the_typed_
         _open_overview(page)
         _settled(page)
         _click_zone(page, "yL/z2")
-        expect(page.locator("#zone-panel-depth")).to_have_value("12.5")
+        expect(page.locator("#zone-panel-depth")).to_have_value("125")
         _late_verdict_redraws(page, "#zone-panel-depth", lambda: _tab_into(page, "#zone-panel-depth"))
-        page.keyboard.type("20")
-        expect(page.locator("#zone-panel-depth")).to_have_value("20")
+        page.keyboard.type("200")
+        expect(page.locator("#zone-panel-depth")).to_have_value("200")
         _apply(page)
         assert page.evaluate("zoneDesign.zones.yL.z2.max_depth_m") == 0.2
         assert watched.page_errors == [] and watched.console_errors == []
@@ -776,10 +776,10 @@ def test_a_verdict_landing_after_entering_a_cavity_box_never_glues_the_typed_num
         _click_zone(page, "yL/z2")
         row_options(page, WOOL)
         page.locator(f"#zone-panel-range-toggle-{WOOL}").click()
-        expect(page.locator(box)).to_have_value("25")
+        expect(page.locator(box)).to_have_value("250")
         _late_verdict_redraws(page, box, lambda: _tab_into(page, box))
-        page.keyboard.type("15")
-        expect(page.locator(box)).to_have_value("15")
+        page.keyboard.type("150")
+        expect(page.locator(box)).to_have_value("150")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -818,7 +818,7 @@ def test_a_range_typed_equal_to_a_material_page_another_tab_since_widened_is_kep
         _open_overview(page)
         _click_zone(page, "yL/z1")
         page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.2")
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("25")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("250")
 
         def widened(route: Route) -> None:
             answer = route.fetch()
@@ -833,7 +833,7 @@ def test_a_range_typed_equal_to_a_material_page_another_tab_since_widened_is_kep
         _settled(page)
         expect(page.locator("#zone-panel")).to_have_count(1)
         expect(page.locator("#zone-page")).to_contain_text("材料頁剛改過")
-        expect(page.locator(_cell_id(WOOL, "cavity", "high"))).to_have_value("25")
+        expect(page.locator(_cell_id(WOOL, "cavity", "high"))).to_have_value("250")
         _apply(page)
         _close_and_save(page)
         assert watched.page_errors == [] and watched.console_errors == []

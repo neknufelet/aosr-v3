@@ -44,11 +44,11 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
             e.backing !== 'zone_wall' && !e.placement.surfaces.includes('yL')).length""")
         expect(page.locator(".zv-picker-foot")).to_contain_text(f"只能貼在別面的 {elsewhere} 筆不列")
         search.fill("玻璃")
-        options = page.get_by_role("group", name="多孔吸音", exact=True).get_by_role("checkbox")
-        assert {"fixed", "optimizable"} == set(options.evaluate_all("rows => rows.map(row => row.dataset.entryKind)"))
-        for option in options.all():
-            expect(option.locator("mark").first).to_have_text("玻璃")
-            expect(option.locator("xpath=..").locator(".zv-description").first).to_be_visible()
+        for group, kind in (("#zone-material-fixed", "fixed"), ("#zone-material-adjustable", "optimizable")):
+            options = page.locator(group).get_by_role("checkbox")
+            assert options.count() and kind in options.evaluate_all("rows => rows.map(row => row.dataset.entryKind)")
+            expect(options.locator("mark").first).to_have_text("玻璃")
+            expect(options.locator(".zv-description").first).to_be_visible()
         search.fill("NoMatch")
         expect(page.locator("#zone-panel-form")).to_contain_text("沒有符合「NoMatch」的")
         search.press("Escape")
@@ -69,7 +69,11 @@ def _visible_candidate_texts(page: Page, rows: Locator) -> list[str]:
     for menu in rows.locator(".zv-row-options").all():
         if menu.get_attribute("open") is None:
             menu.locator("summary").press("Enter")
-    return rows.all_inner_texts()
+    return cast(list[str], rows.evaluate_all("""rows => rows.map(row => {
+        const copy = row.cloneNode(true);
+        copy.querySelectorAll(".zv-detail-curve").forEach(plot => plot.remove());
+        return copy.textContent;
+    })"""))
 
 
 def test_only_and_undo_restore_each_zones_draft_and_ranges(tmp_path: Path, browser: Browser) -> None:
@@ -319,7 +323,9 @@ def test_stored_covered_product_can_be_removed_after_unchecking_family(tmp_path:
         page.locator(f"#zone-panel-pick-{WOOLS[0]}").click()
         expect(row.get_by_role("checkbox")).to_be_checked()
         row.get_by_role("checkbox").click()
+        page.get_by_role("searchbox", name="找材料").fill(WOOLS[0])
         page.locator(f"#zone-panel-pick-{WOOLS[0]}").click()
+        page.get_by_role("searchbox", name="找材料").fill("")
         expect(page.locator(f"#zone-panel-pick-{product}")).to_have_count(0)
         detail = page.locator(f"#zone-panel-members-{WOOLS[0]}")
         detail.locator("summary").click()
@@ -345,14 +351,14 @@ def test_picking_another_card_keeps_draft_depth_and_method_and_loads_its_saved_l
         page.locator("#zone-group-2-select").click()
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
-        page.locator("#zone-panel-depth").fill("12.5")
+        page.locator("#zone-panel-depth").fill("125")
         fixed = page.locator("#zone-panel-mode-fixed")
         fixed.check()
         page.locator("#zone-group-select").click()
         assert set(page.evaluate(_SELECTED)) == set(FRONT)
         expect(fixed).to_be_checked()
         page.locator("#zone-panel-mode-search").check()
-        expect(page.locator("#zone-panel-depth")).to_have_value("12.5")
+        expect(page.locator("#zone-panel-depth")).to_have_value("125")
         expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
         assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == ["none", WOOLS[0]]
         _apply(page)
@@ -439,7 +445,7 @@ def test_selection_change_drops_range_only_draft_but_keeps_depth_and_mode(
         _open_overview(page)
         _click_zone(page, "yL/z3")
         _click_zone(page, "yL/auto1")
-        page.locator("#zone-panel-depth").fill("16")
+        page.locator("#zone-panel-depth").fill("160")
         row_options(page, "glass_wool_48k")
         toggle = page.locator("#zone-panel-range-toggle-glass_wool_48k")
         toggle.click()
@@ -451,7 +457,7 @@ def test_selection_change_drops_range_only_draft_but_keeps_depth_and_mode(
         else:
             _click_zone(page, "yL/auto1")
         expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
-        expect(page.locator("#zone-panel-depth")).to_have_value("16")
+        expect(page.locator("#zone-panel-depth")).to_have_value("160")
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
         expect(toggle).to_have_attribute("aria-expanded", "false")
         toggle.click()
@@ -492,7 +498,7 @@ def test_previous_reference_reminder_gives_the_disabled_options_reason(tmp_path:
         _apply(page)
         click_reference_zone(page, "x0/a")
         page.locator("#zone-panel-mode-search").check()
-        page.locator("#zone-panel-picker-search").focus()
+        page.locator("#zone-panel-picker-search").fill(HIT)
         option = page.locator(f"#zone-panel-pick-{HIT}")
         expect(option).to_be_disabled()
         note = page.locator(".zv-start-note").filter(has_text="沒放進清單")
@@ -528,17 +534,17 @@ def test_range_description_names_fixed_parts_and_the_tighter_depth_limit(tmp_pat
         _open_overview(page)
         _click_zone(page, "yL/z3")
         words = page.locator(f"#zone-panel-row-{wool} .zv-range")
-        expected = "棉厚 7.5 cm 不調背後空腔 0–12 cm"
-        expect(words).to_have_text(expected + "兩個加起來最多 18 cm（材料本身）")
+        expected = "棉厚 75 mm 不調背後空腔 0–120 mm"
+        expect(words).to_have_text(expected + "兩個加起來最多 180 mm（材料本身）")
         depth = page.locator("#zone-panel-depth")
-        depth.fill("20")
-        expect(words).to_have_text(expected + "兩個加起來最多 18 cm（材料本身）")
-        depth.fill("12")
-        expect(words).to_have_text(expected + "兩個加起來最多 12 cm（這一區最深）")
+        depth.fill("200")
+        expect(words).to_have_text(expected + "兩個加起來最多 180 mm（材料本身）")
+        depth.fill("120")
+        expect(words).to_have_text(expected + "兩個加起來最多 120 mm（這一區最深）")
         row_options(page, wool)
         page.locator(f"#zone-panel-remove-{wool}").click()
-        page.locator("#zone-panel-picker-search").focus()
-        expect(page.locator(f"#zone-panel-pick-{wool} .zv-description")).to_have_text("7.5–19.5 cm")
+        page.locator("#zone-panel-picker-search").fill(wool)
+        expect(page.locator(f"#zone-panel-pick-{wool} .zv-description")).to_have_text("程式調：空腔 0–120 mm")
 
 
 def test_depth_limit_is_shown_only_when_it_restricts_the_stack(tmp_path: Path, browser: Browser) -> None:
@@ -549,19 +555,19 @@ def test_depth_limit_is_shown_only_when_it_restricts_the_stack(tmp_path: Path, b
         _click_zone(page, "yL/z3")
         direct = page.locator("#zone-panel-row-glass_wool_24k .zv-range")
         cavity = page.locator("#zone-panel-row-glass_wool_48k .zv-range")
-        direct_words = "棉厚 5–20 cm背後空腔 沒有（直接貼牆）"
-        cavity_words = "棉厚 5–20 cm背後空腔 0–25 cm"
+        direct_words = "棉厚 50–200 mm背後空腔 沒有（直接貼牆）"
+        cavity_words = "棉厚 50–200 mm背後空腔 0–250 mm"
         expect(direct).to_have_text(direct_words)
         depth = page.locator("#zone-panel-depth")
-        depth.fill("15")
-        expect(cavity).to_have_text(cavity_words + "兩個加起來最多 15 cm（這一區最深）")
-        expect(direct).to_have_text(direct_words + "總厚最多 15 cm（這一區最深）")
-        for limit in ("20", "25"):
+        depth.fill("150")
+        expect(cavity).to_have_text(cavity_words + "兩個加起來最多 150 mm（這一區最深）")
+        expect(direct).to_have_text(direct_words + "總厚最多 150 mm（這一區最深）")
+        for limit in ("200", "250"):
             depth.fill(limit)
             expect(direct).to_have_text(direct_words)
-            expect(cavity).to_have_text(cavity_words + f"兩個加起來最多 {limit} cm（這一區最深）")
+            expect(cavity).to_have_text(cavity_words + f"兩個加起來最多 {limit} mm（這一區最深）")
         _click_zone(page, "yL/auto2")
-        expect(cavity).to_have_text(cavity_words + "兩個加起來最多 25 cm（這幾區最深）")
+        expect(cavity).to_have_text(cavity_words + "兩個加起來最多 250 mm（這幾區最深）")
 
 
 def test_rows_only_offer_range_and_only_buttons_when_they_can_act(tmp_path: Path, browser: Browser) -> None:
@@ -580,7 +586,7 @@ def test_rows_only_offer_range_and_only_buttons_when_they_can_act(tmp_path: Path
         expect(page.locator(f"#zone-panel-range-toggle-{still}")).to_have_count(0)
         expect(page.locator(f"#zone-panel-only-{FLOOR_ONLY}")).to_have_count(0)
         words = page.locator(f"#zone-panel-row-{still} .zv-range")
-        expect(words).to_have_text("棉厚 7.5 cm 不調背後空腔 10 cm 不調")
+        expect(words).to_have_text("棉厚 75 mm 不調背後空腔 100 mm 不調")
 
 
 def test_cross_face_footer_counts_only_candidates_omitted_for_placement(tmp_path: Path, browser: Browser) -> None:
@@ -610,6 +616,7 @@ def test_picker_can_restore_removed_wall_candidate_across_wall_and_floor(tmp_pat
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
         page.locator("#zone-panel-picker-search").focus()
+        page.locator("#zone-panel-picker-search").fill("glass_wool_48k")
         option = page.locator("#zone-panel-pick-glass_wool_48k")
         expect(option).to_be_enabled()
         expect(page.locator("#zone-panel")).not_to_contain_text("這裡沒有可調的材料")
@@ -704,7 +711,7 @@ def test_enter_skips_the_first_disabled_match(tmp_path: Path, browser: Browser) 
         page.locator("#zone-panel-picker-search").focus()
         search = page.locator("#zone-panel-picker-search")
         search.fill("48K 玻璃棉")
-        options = page.locator("#zone-panel-picker button[role=checkbox][aria-checked=false]:visible")
+        options = page.locator("#zone-panel-picker button[role=checkbox][aria-checked=false]:enabled:visible")
         expect(options).to_have_count(1)
         expect(options.first).to_have_id("zone-panel-pick-keyboard_sample")
         expect(page.locator("#zone-panel-pick-keyboard_sample")).to_be_enabled()
@@ -730,12 +737,12 @@ def test_notice_undo_open_layers_and_mixed_range_text_meet_readability_minimum(t
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-range-toggle-glass_wool_48k").click()
         samples = page.locator("#zone-panel").evaluate(_TEXT_STYLES)
-        for words in ("拿掉 也可以不貼", "復原", "每一層現在還不能調", "各區不同；不動它", "③ 5–20、④ 5–10 cm"):
+        for words in ("拿掉 也可以不貼", "復原", "每一層現在還不能調", "各區不同；不動它", "③ 50–200、④ 50–100 mm"):
             assert any(words in row["words"] for row in samples), words
         assert [row for row in samples if row["size"] < 13 or row["contrast"] < 4.5] == []
 
 
-@pytest.mark.parametrize("depth", ["19.96", "0.04"])
+@pytest.mark.parametrize("depth", ["199.6", "0.4"])
 def test_depth_caption_uses_the_same_millimetres_as_apply(tmp_path: Path, browser: Browser, depth: str) -> None:
     _boss_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -906,6 +913,6 @@ def test_enter_on_a_partly_listed_covered_product_preserves_its_zones(tmp_path: 
         search.fill(name)
         search.press("Enter")
         expect(search).to_have_value(name)
-        expect(row).to_have_count(0)
+        expect(row.locator("xpath=..")).to_contain_text("已經包含")
         _apply(page)
         assert page.evaluate(_ALLOWED) == {"yL/" + key: choices for key, choices in allowed.items()}

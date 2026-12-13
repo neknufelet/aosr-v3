@@ -771,7 +771,7 @@ def test_fixed_depth_only_keeps_every_material_and_other_zone(tmp_path: Path, br
         pick_fixed_row(page, "")
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_text("照現在貼的，不換")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         _apply(page)
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
@@ -791,9 +791,9 @@ def test_fixed_depth_refuses_a_value_that_rounds_to_zero(tmp_path: Path, browser
         _open_overview(page)
         _click_zone(page, "yL/z1")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("0.04")
+        page.locator("#zone-panel-depth").fill("0.4")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        expect(page.locator("#zone-panel-problem")).to_have_text("「最深」要填大於 0 的數字（公分，最少 0.1）；空白＝不限")
+        expect(page.locator("#zone-panel-problem")).to_have_text("「最深」要填大於 0 的數字（毫米，最少 1）；空白＝不限")
 
 
 def test_keep_original_ignores_the_unapplied_search_depth(tmp_path: Path, browser: Browser) -> None:
@@ -802,7 +802,7 @@ def test_keep_original_ignores_the_unapplied_search_depth(tmp_path: Path, browse
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         page.locator("#zone-panel-mode-keep_original").check()
         expect(page.locator("#zone-panel-depth")).to_have_count(0)
         _apply(page)
@@ -820,7 +820,7 @@ def test_fixed_depth_allows_apply_and_displays_the_server_refusal(tmp_path: Path
         _click_zone(page, "yL/z3")
         pick_fixed_row(page, "glass_wool_48k_50mm_gap100")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         _apply(page)
         expect(page.locator("#zone-page-blocked")).to_contain_text("超過限制")
         expect(page.locator("#zone-page-blocked")).to_contain_text("0.15 公尺")

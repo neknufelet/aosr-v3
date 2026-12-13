@@ -69,9 +69,9 @@ def _red_zone_lines(page: Page, zone: str, *words: str) -> None:
     expect(in_step(page, f"#wall-zone-x0-{zone} .limit-lines p")).to_have_text([_head(text) for text in served])
 
 
-@pytest.mark.parametrize(("typed_cm", "expected_m"), [("0.04", None), ("0.05", None), ("0.09", None), ("0.1", 0.001)])
-def test_zone_depth_checks_the_typed_centimetres_before_rounding(tmp_path: Path, browser: Browser,
-                                                                typed_cm: str, expected_m: float | None) -> None:
+@pytest.mark.parametrize(("typed_mm", "expected_m"), [("0.4", None), ("0.5", None), ("0.9", None), ("1", 0.001)])
+def test_zone_depth_checks_the_typed_millimetres_before_rounding(tmp_path: Path, browser: Browser,
+                                                                typed_mm: str, expected_m: float | None) -> None:
     """打開前牆整面的「最深」格，低於下限擋套用，恰好等於下限就寫成一公釐。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -80,10 +80,10 @@ def test_zone_depth_checks_the_typed_centimetres_before_rounding(tmp_path: Path,
         in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         pick_fixed_row(page, PRESET)
-        page.locator("#zone-panel-depth").fill(typed_cm)
+        page.locator("#zone-panel-depth").fill(typed_mm)
         if expected_m is None:
             expect(page.locator("#zone-panel-apply")).to_be_disabled()
-            expect(page.locator("#zone-panel-problem")).to_contain_text("公分，最少 0.1")
+            expect(page.locator("#zone-panel-problem")).to_contain_text("毫米，最少 1")
         else:
             expect(page.locator("#zone-panel-problem")).to_be_hidden()
             apply_and_return(page)

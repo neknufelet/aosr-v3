@@ -1,0 +1,78 @@
+#zone-page .zv-edit:has(.mp-view) .zv-panel-body{overflow:visible;flex:none}
+#zone-page .mp-view{display:grid;gap:7px}
+#zone-page .mp-zone-size{margin-left:8px;color:var(--soft);font-size:13px;font-weight:400}
+#zone-page .mp-depth-hint{grid-column:1/-1;color:var(--soft);font-size:13px}
+#zone-page .mp-picked{position:sticky;top:0;z-index:2;border:1px solid var(--fix);background:var(--panel);padding:9px}
+#zone-page .mp-picked-head,.mp-tags,.mp-quick,.mp-chips{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+#zone-page .mp-picked-head{justify-content:space-between;gap:8px;margin-bottom:6px}
+#zone-page .mp-picked p{margin:5px 0 0;color:var(--soft);font-size:13px}
+#zone-page .mp-tag{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line-strong);background:var(--sunk)}
+#zone-page .mp-tag button{background:transparent;border:0;color:inherit;overflow-wrap:anywhere;text-align:left}
+#zone-page .mp-out button:first-child,#zone-page .mp-too-deep strong{text-decoration:line-through}
+#zone-page .mp-quick button,#zone-page .mp-quick select,#zone-page .mp-chips button,#zone-page .mp-group > button,#zone-page .mp-picked-head button{
+  font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:4px 7px
+}
+#zone-page .mp-quick button[aria-pressed=true],#zone-page .mp-chips button[aria-pressed=true]{color:var(--sunk);background:var(--ink)}
+#zone-page .mp-view input[type=search]{width:100%;margin:0}
+#zone-page .mp-found{color:var(--soft);margin:0;font-size:13px}
+#zone-page details.mp-group{margin:0 0 10px;padding:0;border:1px solid var(--line-strong)}
+#zone-page details.mp-group summary{padding:7px;color:var(--ink);background:var(--sunk)}
+#zone-page .mp-group summary > small{margin-left:6px;color:var(--soft);font-size:13px;font-weight:400}
+#zone-page .mp-count{float:right;text-align:right;margin-left:5px;font-size:13px;font-weight:400}
+#zone-page .mp-count small{display:block}
+#zone-page .mp-chips{padding:6px;border-bottom:1px solid var(--line)}
+#zone-page .mp-chips button{padding:2px 6px}
+#zone-page .mp-group > button{width:100%;text-align:left;border:0;border-top:1px solid var(--line)}
+#zone-page .mp-group :is(.zv-candidate,.zv-available){border-bottom:1px solid var(--line)}
+#zone-page .mp-group .zv-material[role=checkbox]{grid-template-columns:16px minmax(0,1fr);align-items:start;gap:0 7px;padding-right:58px;border-bottom:0}
+#zone-page .mp-group .zv-material .zv-description{grid-column:2;max-width:none;text-align:left}
+#zone-page .mp-group .zv-material .zv-kind,#zone-page .mp-group .zv-material .zv-spark{display:none}
+#zone-page .mp-group details.zv-row-options > summary{clip-path:none!important;pointer-events:auto!important;padding:0 6px;border:0;background:transparent;top:4px;font-size:18px}
+#zone-page .mp-group details.zv-row-options[open] > summary{transform:rotate(90deg)}
+#zone-page .mp-group .zv-row-options > summary::before{content:none}
+#zone-page .mp-group .material-star{position:absolute;top:6px;right:26px}
+.material-star{border:0;background:transparent;color:inherit;padding:1px 4px;font:inherit;cursor:pointer}
+.material-star[aria-pressed=true]{color:var(--acc)}
+#zone-page .mp-warning{display:block;padding:0 6px 4px 25px;color:var(--acc);font-size:13px}
+#zone-page .mp-count .mp-warning{padding:0}
+#zone-page .mp-fresh{animation:mp-just-picked .85s ease-out}
+@keyframes mp-just-picked{from{box-shadow:inset 0 0 0 2px var(--acc)}to{box-shadow:none}}
+#zone-page .mp-figures{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:6px;align-items:start}
+#zone-page .mp-section{padding:5px;border:1px solid var(--line);background:var(--sunk)}
+#zone-page .mp-fixed-only{border:1px solid var(--acc);padding:8px;margin:5px 0 8px}
+#zone-page .mp-fixed-only p{margin:2px 0 5px}
+#zone-page .mp-fixed-only button{margin:2px 4px 0 0}
+#zone-page .mp-group .zv-candidate:has(> .zv-members){display:block}
+#zone-page .mp-group details.zv-members{display:block;padding:0 0 4px 24px;background:transparent}
+#zone-page .mp-group details.zv-members > summary{background:transparent}
+#zone-page .zv-spk{fill:none;stroke:var(--ink)}
+#zone-page .mp-speaker{pointer-events:none}
+#zone-page .mp-speaker rect:first-child{stroke-dasharray:5 4}
+#zone-page .mp-speaker text{fill:var(--ink);stroke:var(--sunk);stroke-width:3px;paint-order:stroke;font-size:13px}
+.mp-save-dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:16px}
+.mp-save-dialog::backdrop{background:var(--mask)}
+.mp-save-dialog input{display:block;width:100%;margin:5px 0}
+.mp-save-dialog button{margin-right:6px}
+#zone-page .mp-fixed-row{position:relative}
+#zone-page .mp-fixed-row .zv-material{padding-right:28px}
+#zone-page .mp-fixed-row .material-star{position:absolute;right:2px;top:5px}
+#zone-page .mp-fixed-row[hidden]{display:none}
+#zone-page .mp-group mark{background:var(--acc-t);color:var(--ink)}
+#zone-page .mp-tags{max-height:min(20vh,8rem);overflow:auto}
+#zone-page .mp-quick select{min-width:0;max-width:100%}
+@media(prefers-reduced-motion:reduce){#zone-page .mp-fresh{animation:none}}
+#zone-page .zv-main:has(#zone-panel){grid-template-columns:minmax(0,1fr) clamp(380px,32vw,460px)}
+#zone-page .zv-modes .zv-opt-words{text-align:center;font-size:13px}
+#zone-page .mp-depth-hint{flex-basis:100%;line-height:1.45}
+#zone-page .mp-picked{border-color:var(--good)}
+#zone-page .mp-picked-head strong{color:var(--good)}
+#zone-page .mp-tag button{padding:2px 6px;font-size:13px}
+#zone-page .mp-tag.mp-out{border-color:var(--acc);border-style:dashed;color:var(--acc)}
+#zone-page .mp-group .material-star,#zone-page .mp-fixed-row .material-star{background:transparent;border:0;padding:2px 4px}
+#zone-page .mp-group details.zv-row-options > summary{list-style:none}
+#zone-page .mp-group details.zv-row-options > summary::-webkit-details-marker{display:none}
+#zone-page .mp-fixed-only{border-color:var(--bad)}
+#zone-page .mp-fixed-only strong{color:var(--bad)}
+#zone-page .mp-section .zv-cutaway{width:100%;height:28px}
+#zone-page .mp-section figcaption{color:var(--soft);font-size:13px;margin-top:4px}
+#zone-page .mp-figures svg.zv-curve-chart{width:100%;height:auto}

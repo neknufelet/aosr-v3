@@ -22,6 +22,8 @@ def wait_candidates_shown(page: Page) -> None:
 def row_options(page: Page, choice: str) -> None:
     wait_candidates_shown(page)
     menu = page.locator(f"#zone-panel-options-{choice}")
+    if choice != "none" and not menu.locator(":scope > summary").is_visible():
+        page.locator("#zone-panel-picker-search").fill(choice)
     if menu.get_attribute("open") is None:
         menu.locator("xpath=..").hover()
         menu.locator(":scope > summary").click()

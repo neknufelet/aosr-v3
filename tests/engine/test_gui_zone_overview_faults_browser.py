@@ -548,7 +548,7 @@ def test_a_pick_that_is_the_wall_itself_writes_no_depth(tmp_path: Path, browser:
         _settled(page)
         _click_zone(page, "xL/auto1")
         pick_fixed_row(page, VPR)
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         _apply(page)
         assert page.evaluate("structuredClone(zoneDesign.zones.xL.auto1)") == {"mode": "keep_original"}
         assert watched.page_errors == [] and watched.console_errors == []

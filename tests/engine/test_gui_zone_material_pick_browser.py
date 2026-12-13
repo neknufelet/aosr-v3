@@ -103,8 +103,15 @@ def _boss_room(tmp_path: Path) -> None:
 
 
 def _add_candidate(page: Page, choice: str) -> None:
-    page.locator("#zone-panel-picker-search").focus()
-    page.locator(f"#zone-panel-pick-{choice}").click()
+    pick = page.locator(f"#zone-panel-pick-{choice}")
+    if pick.is_visible():
+        pick.click()
+        return
+    search = page.locator("#zone-panel-picker-search")
+    query = search.input_value()
+    search.fill(choice)
+    pick.click()
+    search.fill(query)
 
 
 _STATES_HELD = """wanted => Object.entries(wanted).every(([choice, state]) => {
@@ -233,7 +240,7 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         page.wait_for_function(_CURVE_DRAWN)
         only.focus()
         actions.click(only, "清掉其他候選")
-        actions.fill(page.locator("#zone-panel-depth"), "15")
+        actions.fill(page.locator("#zone-panel-depth"), "150")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 5 區")
         actions.click(page.locator("#zone-panel-apply"), "套用")
         _settled(page)  # 套用要等伺服器寫材料：等頁面做完再看小框（同 _apply，#1436）
@@ -311,7 +318,7 @@ def test_the_panel_marks_what_each_picked_zone_is_now_and_cancel_changes_nothing
         expect(page.locator("#zone-panel-now-fixed")).to_have_text("目前指定材料")
         expect(page.locator("#zone-panel-now-fixed")).to_have_attribute("data-zones", "yL/z1")
         expect(page.locator("#zone-panel-now-fixed + .zv-now-what")).to_contain_text("160 mm")
-        assert "原本" not in page.locator("#zone-panel").inner_text()
+        assert "原本" not in page.locator("#zone-panel .zv-now").inner_text()
         # 再加選一區最佳化材料的、一區不貼的：三項各掛一個「目前」，各寫是哪一區的號碼。
         _click_zone(page, "yL/z3")
         _click_zone(page, "x0/whole_wall")
@@ -346,10 +353,10 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
         rows = page.locator("#zone-panel-list .zv-candidate[data-kind='optimizable']")
         assert rows.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
         expect(rows.nth(0)).to_contain_text("48K 玻璃棉")
-        expect(rows.nth(0).locator(".zv-range")).to_have_text("棉厚 5–20 cm背後空腔 0–25 cm兩個加起來最多 30 cm（材料本身）")
-        expect(rows.nth(1).locator(".zv-range")).to_have_text("棉厚 5–20 cm背後空腔 沒有（直接貼牆）")
-        expect(rows.nth(2).locator(".zv-range")).to_have_text("棉厚 5–20 cm背後空腔 沒有（直接貼牆）")
-        cells = page.locator("#zone-panel-list input, #zone-panel-list select, #zone-panel-list textarea")
+        expect(rows.nth(0).locator(".zv-range")).to_have_text("棉厚 50–200 mm背後空腔 0–250 mm兩個加起來最多 300 mm（材料本身）")
+        expect(rows.nth(1).locator(".zv-range")).to_have_text("棉厚 50–200 mm背後空腔 沒有（直接貼牆）")
+        expect(rows.nth(2).locator(".zv-range")).to_have_text("棉厚 50–200 mm背後空腔 沒有（直接貼牆）")
+        cells = page.locator("#zone-panel-picker input, #zone-panel-picker select, #zone-panel-picker textarea")
         expect(cells).to_have_count(0)
         for choice in WOOLS[:-1]:
             row_options(page, choice)
@@ -364,7 +371,7 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
         expect(page.locator("#zone-panel-list #zone-panel-none-row")).to_contain_text("也可以不貼")
         expect(page.locator("#zone-panel-pick-none")).to_have_text("也可以不貼")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        expect(page.locator("#zone-panel-deepest label")).to_have_text("最深（含空腔）")
+        expect(page.locator("#zone-panel-deepest label")).to_have_text("這一區最深")
         _click_zone(page, "yL/auto2")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 2 區")
         # 「材料的勾全拿掉」不動「也可以不貼」；一種都沒勾（連不貼也拿掉）就不能套用。
@@ -397,22 +404,26 @@ def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Pa
         page.locator("#zone-panel-picker-search").focus()
         for family in WOOLS[:-1]:
             detail = page.locator(f"#zone-panel-members-{family}")
-            expect(detail.locator("summary")).to_have_text(f"含 {len(covered[family])} 款")
+            expect(detail.locator("summary")).to_have_text(f"查看 {len(covered[family])} 種現成尺寸")
             detail.locator("summary").click()
             assert detail.locator("[data-member]").evaluate_all("els => els.map(e => e.dataset.member)") == covered[family]
             for product in covered[family]:
                 expect(page.locator(f"#zone-panel-pick-{product}")).to_have_count(0)
                 expect(detail.locator(f"[data-member={product}]")).to_be_visible()
-            expect(detail.locator("button,input")).to_have_count(0)
+                expect(detail.locator(f"[data-member={product}] button")).to_be_disabled()
+        page.locator("#zone-panel-picker-search").fill(PLAIN_PRODUCT)
         expect(page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}")).to_be_enabled()
+        page.locator("#zone-panel-picker-search").fill("")
         # 取消 48K：它那四筆勾得到了，24K、96K 的照舊灰著。
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
         page.locator("#zone-panel-picker-search").focus()
         for product in covered["glass_wool_48k"]:
+            page.locator("#zone-panel-picker-search").fill(product)
             expect(page.locator(f"#zone-panel-pick-{product}")).to_be_enabled()
             expect(page.locator(f"#zone-panel-pick-{product} .zv-covered-why")).to_have_count(0)
         expect(page.locator(f"#zone-panel-pick-{covered['glass_wool_24k'][0]}")).to_have_count(0)
+        page.locator("#zone-panel-picker-search").fill(covered["glass_wool_48k"][0])
         page.locator(f"#zone-panel-pick-{covered['glass_wool_48k'][0]}").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED))["yL/auto1"] == [
@@ -423,34 +434,37 @@ def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Pa
         inside = covered["glass_wool_24k"][0]
         expect(page.locator(f"#zone-panel-pick-{inside}")).to_have_count(0)
         detail = page.locator("#zone-panel-members-glass_wool_24k")
-        expect(detail.locator("summary")).to_have_text("含 1 款")
+        expect(detail.locator("summary")).to_have_text("查看 1 種現成尺寸")
         if detail.get_attribute("open") is None:
             detail.locator("summary").click()
         expect(detail.locator(f"[data-member={inside}]")).to_be_visible()
+        page.locator("#zone-panel-picker-search").fill(covered["glass_wool_48k"][1])
         expect(page.locator(f"#zone-panel-pick-{covered['glass_wool_48k'][1]}")).to_be_enabled()
         assert watched.page_errors == [] and watched.console_errors == []
 
 
 def test_fixed_products_stay_folded_and_the_line_says_how_many_there_are_and_how_many_are_ticked(tmp_path: Path, browser: Browser) -> None:
-    """固定成品平常收著，那一行寫這一面用得到的有幾種、勾了幾種（照材料庫算）；點開勾一種，數字跟著變，重畫後照樣開著。"""
+    """固定成品先收著。展開先看到四種，選中後仍顯示正確的計數與已選內容。"""
     _prepare(tmp_path)
-    vpr = PLAIN_PRODUCT
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        count = cast(int, page.evaluate("() => zoneLibrary.filter(entry => entry.kind === 'fixed' && entry.placement.surfaces.includes('yL') && !zoneLibrary.some(f => f.preset_members?.includes(entry.id))).length"))
+        count = cast(int, page.evaluate("() => zoneLibrary.filter(entry => entry.kind !== 'optimizable').length"))
         assert count > 4
         _click_zone(page, "yL/auto1")
         _pick_search(page)
-        expect(page.locator("#zone-panel-picker")).to_be_visible()
-        expect(page.locator(f"#zone-panel-row-{vpr}")).to_have_count(0)
-        page.locator("#zone-panel-picker-search").focus()
-        assert page.locator("#zone-panel-picker [data-entry-kind='fixed'][aria-checked=false]").count() == count
-        page.locator(f"#zone-panel-pick-{vpr}").click()
-        expect(page.locator("#zone-panel-picker")).to_be_visible()
-        expect(page.locator(f"#zone-panel-row-{vpr}")).to_be_visible()
-        page.locator("#zone-panel-picker-search").focus()
-        assert page.locator("#zone-panel-picker [data-entry-kind='fixed'][aria-checked=false]").count() == count - 1
+        products = page.locator("#zone-material-fixed")
+        head = products.locator(":scope > summary")
+        expect(head).to_contain_text(f"已選 0／共 {count}")
+        assert products.get_attribute("open") is None
+        head.click()
+        expect(products.get_by_role("checkbox")).to_have_count(4)
+        products.get_by_role("button", name="再顯示").click()
+        assert products.get_by_role("checkbox").count() > 4
+        page.locator("#zone-panel-picker-search").fill(PLAIN_PRODUCT)
+        page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}").click()
+        expect(head).to_contain_text(f"已選 1／共 {count}")
+        expect(page.locator(f"#zone-panel-row-{PLAIN_PRODUCT}")).to_be_visible()
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 5 種裡選，每一區各自最佳化。")
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -507,7 +521,7 @@ def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to
         assert len(panel) > 30 and len(card) > 5
         assert any("含 4 款" in cast(str, row["words"]) for row in panel)
         depth = page.locator("#zone-panel-depth")
-        expect(depth).to_have_attribute("placeholder", "空白＝不限")
+        expect(depth).to_have_attribute("placeholder", "不限")
         assert page.locator("#zone-panel input[type=number][placeholder]:not(#zone-panel-depth)").count() == 0
         assert depth.evaluate("e => getComputedStyle(e, '::placeholder').color") == "rgb(196, 199, 203)"  # 色票 --soft（#1342 深灰）
         expect(page.get_by_role("searchbox", name="找材料")).to_be_visible()
@@ -553,7 +567,7 @@ def test_picking_a_whole_face_changing_the_draft_then_cancelling_stores_both_fil
             page.locator("#zone-panel-remove-glass_wool_24k").click()
             row_options(page, "none")
             page.locator("#zone-panel-remove-none").click()
-            page.locator("#zone-panel-depth").fill("12")
+            page.locator("#zone-panel-depth").fill("120")
             page.locator("#zone-panel-depth").press("Tab")
             page.locator("#zone-panel-cancel").click()
             expect(page.locator("#zone-panel")).to_have_count(0)
@@ -622,20 +636,20 @@ def test_two_zones_with_different_deepest_keep_their_own_when_the_box_is_typed_i
         _click_zone(page, "yL/auto2")
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
         expect(page.locator("#zone-panel-depth")).to_have_value("")
-        page.locator("#zone-panel-depth").fill("5")
+        page.locator("#zone-panel-depth").fill("50")
         page.locator("#zone-panel-depth").fill("")
         _apply(page)
         zones = cast(dict[str, dict[str, object]], page.evaluate("() => zoneDesign.zones.yL"))
         assert zones == {"auto1": {"mode": "search", "allowed": ONLY_48K}, "auto2": {"mode": "search", "allowed": ONLY_48K, "max_depth_m": 0.125}}
         _click_zone(page, "yL/auto1")
         _click_zone(page, "yL/auto2")
-        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "空白＝各區照目前的")
+        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "各區照目前的")
         assert "原本" not in cast(str, page.locator("#zone-panel-deepest").text_content())
         # 不收的時候那一句講的空白也要是同一個意思（各區不同時空白不是「不限」）。
-        page.locator("#zone-panel-depth").fill("-3")
+        page.locator("#zone-panel-depth").fill("-30")
         expect(page.locator("#zone-panel-problem")).to_contain_text("空白＝各區照目前的")
         assert "不限" not in cast(str, page.locator("#zone-panel-problem").text_content())
-        page.locator("#zone-panel-depth").fill("5")
+        page.locator("#zone-panel-depth").fill("50")
         _apply(page)
         zones = cast(dict[str, dict[str, object]], page.evaluate("() => zoneDesign.zones.yL"))
         assert zones == {key: {"mode": "search", "allowed": ONLY_48K, "max_depth_m": 0.05} for key in ("auto1", "auto2")}

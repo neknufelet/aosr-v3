@@ -86,7 +86,7 @@ def test_result_button_applies_before_search(tmp_path: Path, browser: Browser) -
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-search").check()
-        page.locator("#zone-panel-depth").fill("24")
+        page.locator("#zone-panel-depth").fill("240")
         expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         _send_to_search(page)
     settings = _saved_settings(tmp_path)
@@ -102,7 +102,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
         _open_zone(page)
         _click_zone(page, "yL/z2")
         page.locator(f"#zone-panel-mode-{mode}").check()
-        page.locator("#zone-panel-depth").fill("15")
+        page.locator("#zone-panel-depth").fill("150")
         before = page.request.get(f"{base}/api/materials").json()["materials"]
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
@@ -117,7 +117,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
             expect(reason).to_be_in_viewport()
         else:
             expect(original).to_be_enabled()
-        expect(frame.locator("#zone-depth")).to_have_text("貼在 前牆 ①② 只用到 15 cm 以內")
+        expect(frame.locator("#zone-depth")).to_have_text("貼在 前牆 ①② 只用到 150 mm 以內")
         # 保持內嵌框的視窗身分，僅換掉來源，以免另一道檢查掩蓋同源檢查失效。
         refreshed = page.evaluate("""id => {
             const fetch = window.fetch;
@@ -257,8 +257,8 @@ def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, brows
         page.locator("#zone-panel-mode-fixed").check()
         expect(page.locator("#zone-panel-material details > summary")).to_have_count(4)
         expect(page.locator(".zv-show-all")).to_have_count(0)
-        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "空白＝不限")
-        expect(page.locator("#zone-panel-deepest")).not_to_contain_text("空白＝不限")
+        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "不限")
+        expect(page.locator("#zone-panel-deepest")).to_contain_text("空白＝不限")
 
 
 def test_original_method_is_beside_the_zone_heading(tmp_path: Path, browser: Browser) -> None:

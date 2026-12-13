@@ -1,5 +1,6 @@
 """從輸入頁第 2 段右欄「改這一區 ▸」開啟單區小框，套用後回輸入頁（#1265 單元 3 之二第二趟起舊做法表拆了，做法、材料都在這裡改）。"""
 import re
+from decimal import Decimal
 from typing import cast
 
 from playwright.sync_api import Page, expect
@@ -57,7 +58,7 @@ def edit_candidates(page: Page, wall: str, key: str, *, remove: tuple[str, ...] 
 
 def edit_depth(page: Page, wall: str, key: str, cm: str) -> None:
     open_panel(page, wall, key)
-    page.locator("#zone-panel-depth").fill(cm)
+    page.locator("#zone-panel-depth").fill(format(Decimal(cm) * 10, "f") if cm else "")
     apply_and_return(page)
 
 

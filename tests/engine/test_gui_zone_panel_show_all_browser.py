@@ -36,7 +36,7 @@ def _apply(page: Page) -> None:
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy && !document.getElementById('zone-page').inert")
 
 
-def test_both_pickers_group_rows_and_remember_folds(tmp_path: Path, browser: Browser) -> None:
+def test_fixed_picker_groups_rows_and_remembers_folds(tmp_path: Path, browser: Browser) -> None:
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -46,36 +46,28 @@ def test_both_pickers_group_rows_and_remember_folds(tmp_path: Path, browser: Bro
         fixed = _values(page, "#zone-panel-material [role=radio]")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
         assert not set(HIDDEN_ON_WALLS) & set(fixed)
-        for mode, container in (("fixed", "material"), ("search", "picker")):
-            page.locator(f"#zone-panel-mode-{mode}").check()
-            groups = page.locator(f"#zone-panel-{container} details[data-material-group]")
-            expect(groups.locator(":scope > summary")).to_have_count(4)
-            assert groups.evaluate_all("els => els.map(e => e.getAttribute('aria-label'))") == ["多孔吸音", "共振吸音", "門、窗、一般牆面", "我組的"]
-            expect(groups.last.locator(":scope > summary")).to_have_text("我組的0")
-            assert not groups.last.evaluate("e => e.open")
-            for group in groups.all():
-                assert int(group.locator(".zv-family-count").inner_text()) == group.locator(".zv-material").count()
-            if mode == "search":
-                wool = groups.first.locator("#zone-panel-pick-glass_wool_48k")
-                expect(wool).to_be_checked()
-                groups.first.locator(":scope > summary").click()
-                expect(wool).to_be_hidden()
-                groups.first.locator(":scope > summary").click()
-                expect(wool).to_be_visible()
-            expect(groups.nth(2).locator(f"[value={DOOR}]")).to_be_visible()
-            groups.nth(2).locator(":scope > summary").click()
-            expect(groups.nth(2).locator(f"[value={DOOR}]")).to_be_hidden()
-            page.locator("#zone-panel-mode-keep_original").check()
-            page.locator(f"#zone-panel-mode-{mode}").check()
-            expect(groups.nth(2).locator(f"[value={DOOR}]")).to_be_hidden()
-            if mode == "fixed":
-                groups.first.locator(":scope > summary").click()
-                visible = groups.nth(1).get_by_role("radio")
-                expect(visible.first).to_have_attribute("tabindex", "0")
-                visible.last.focus()
-                page.keyboard.press("ArrowRight")
-                expect(visible.first).to_be_checked()
-                expect(visible.first).to_be_focused()
+        groups = page.locator("#zone-panel-material details[data-material-group]")
+        expect(groups.locator(":scope > summary")).to_have_count(4)
+        assert groups.evaluate_all("els => els.map(e => e.getAttribute('aria-label'))") == ["多孔吸音", "共振吸音", "門、窗、一般牆面", "我組的"]
+        expect(groups.last.locator(":scope > summary")).to_have_text("我組的0")
+        assert not groups.last.evaluate("e => e.open")
+        for group in groups.all():
+            assert int(group.locator(".zv-family-count").inner_text()) == group.locator(".zv-material").count()
+        door = groups.nth(2).locator(f"[value={DOOR}]")
+        expect(door).to_be_visible()
+        groups.nth(2).locator(":scope > summary").click()
+        expect(door).to_be_hidden()
+        page.locator("#zone-panel-mode-keep_original").check()
+        page.locator("#zone-panel-mode-fixed").check()
+        expect(door).to_be_hidden()
+        groups.first.locator(":scope > summary").click()
+        visible = groups.nth(1).get_by_role("radio")
+        expect(visible.first).to_have_attribute("tabindex", "0")
+        visible.last.focus()
+        page.keyboard.press("ArrowRight")
+        expect(visible.first).to_be_checked()
+        expect(visible.first).to_be_focused()
+
         expect(page.locator("#zone-panel-show-all")).to_have_count(0)
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
@@ -86,6 +78,30 @@ def test_both_pickers_group_rows_and_remember_folds(tmp_path: Path, browser: Bro
         assert _values(page, "#zone-panel-material [data-material-group=surface] [role=radio]") == FLOOR_CHOICES
         expect(groups.first.locator(f"[value={FLOOR_WOOD}]")).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_search_expands_matching_groups_and_restores_the_users_fold(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, room109_document())
+    _sample_library(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        _fixed_panel(page, "x0")
+        page.locator("#zone-panel-mode-search").check()
+        adjustable = page.locator("#zone-material-adjustable")
+        products = page.locator("#zone-material-fixed")
+        expect(adjustable.locator(":scope > summary")).to_contain_text("可以調整")
+        expect(products.locator(":scope > summary")).to_contain_text("固定不動")
+        wool = adjustable.locator("#zone-panel-pick-glass_wool_48k")
+        expect(wool).to_be_checked()
+        adjustable.locator(":scope > summary").click()
+        expect(wool).to_be_hidden()
+        page.get_by_role("searchbox", name="找材料").fill("glass_wool_48k")
+        expect(wool).to_be_visible()
+        page.get_by_role("searchbox", name="找材料").fill("")
+        expect(wool).to_be_hidden()
+        assert watched.page_errors == [] and watched.console_errors == []
+
 
 
 def test_picked_door_reopens_with_its_own_backing(tmp_path: Path, browser: Browser) -> None:
@@ -142,8 +158,7 @@ def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: 
 
 def test_an_unreadable_depth_stays_refused_and_says_so_after_show_all_redraws_the_panel(tmp_path: Path, browser: Browser) -> None:
     """#1265 單元 3 之二第二趟追加設計洞：小框「最深」打了讀不出來的字（「--1」，數字格讀成空字串、另標不成數字），再選另一筆材料
-    （整個小框重畫、換一個新格子）：新格子放不回那幾個字，但那一次照樣不收、套用照擋，格子旁照講是怎麼回事，不讓空白的格子
-    看起來像沒填卻報錯；重打一個數字，那一句收掉、套用按得下去。"""
+    （整個小框重畫、換一個新格子）：新格子保留原字，等使用者改成數字才准套用。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -153,18 +168,14 @@ def test_an_unreadable_depth_stays_refused_and_says_so_after_show_all_redraws_th
         pick_fixed_row(page, "glass_wool_48k_50mm")
         page.locator("#zone-panel-depth").press_sequentially("--1")
         problem = page.locator("#zone-panel-problem")
-        expect(problem).to_contain_text("「最深」要填大於 0 的數字（公分，最少 0.1）")
+        expect(problem).to_contain_text("「最深」要填大於 0 的數字（毫米，最少 1）")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        expect(page.locator("#zone-panel-depth-lost")).to_have_count(0)  # 還是同一格、看得到打的字：不另講
         pick_fixed_row(page, "fabric_pet_a_gap100")
-        expect(page.locator("#zone-panel-depth")).to_have_value("")
-        lost = page.locator("#zone-panel-depth-lost")
-        expect(lost).to_have_text("剛才打的還不成數字，小框重畫後格子顯示不出來：這一次不收；重打一次，或按退格鍵、刪除鍵清成空白（空白＝不限）")
+        expect(page.locator("#zone-panel-depth")).to_have_value("--1")
         expect(page.locator("#zone-panel-depth")).to_have_attribute("aria-invalid", "true")
-        expect(problem).to_contain_text("「最深」要填大於 0 的數字（公分，最少 0.1）")
+        expect(problem).to_contain_text("「最深」要填大於 0 的數字（毫米，最少 1）")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        page.locator("#zone-panel-depth").press_sequentially("12")
-        expect(lost).to_have_count(0)
+        page.locator("#zone-panel-depth").fill("120")
         expect(page.locator("#zone-panel-depth")).not_to_have_attribute("aria-invalid", "true")
         expect(problem).to_be_hidden()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
@@ -172,9 +183,8 @@ def test_an_unreadable_depth_stays_refused_and_says_so_after_show_all_redraws_th
 
 
 @pytest.mark.parametrize("key", ["Backspace", "Delete"])
-def test_an_unreadable_depth_lost_in_a_redraw_can_be_cleared_back_to_blank_with_one_key(tmp_path: Path, browser: Browser, key: str) -> None:
-    """同一個情況的出口（#1265 單元 3 之二收尾追加第 6 條）：重畫後格子是空的，對它按退格或刪除就是人要的空白——不必亂打一個字，
-    那一句收掉、套用按得下去，套用之後那一區沒有最深（空白＝不限）。沒按之前照樣不收（不默默換成空白）。"""
+def test_an_unreadable_depth_preserved_on_redraw_can_be_cleared_back_to_blank(tmp_path: Path, browser: Browser, key: str) -> None:
+    """把重畫後保留的不合法文字刪乾淨，空白照樣可套用成不限。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -185,13 +195,11 @@ def test_an_unreadable_depth_lost_in_a_redraw_can_be_cleared_back_to_blank_with_
         depth = page.locator("#zone-panel-depth")
         depth.press_sequentially("--1")
         pick_fixed_row(page, "fabric_pet_a_gap100")
-        lost = page.locator("#zone-panel-depth-lost")
-        expect(lost).to_be_visible()  # 那一句的字（講出口）上一題逐字考
+        expect(depth).to_have_value("--1")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        depth.click()
+        depth.select_text()
         page.keyboard.press(key)
         expect(depth).to_have_value("")
-        expect(lost).to_have_count(0)
         expect(depth).not_to_have_attribute("aria-invalid", "true")
         expect(page.locator("#zone-panel-problem")).to_be_hidden()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
