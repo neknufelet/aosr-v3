@@ -41,7 +41,7 @@ blood_debt = ["interpreter-environment-never-machine-bound"]
 
 # 這張卡擋不住這筆事故的哪一半（照實寫）。
 related_lessons = []
-related_lessons_why = "血債那筆事故有一半這張卡碰不到，不要當成已經關掉。(1) R5 那一段——「經 89 tests/54-case EPP/zero-work preflight 全綠，child 0 任何 solve 前 REJECT-CHILD pydiso-import exit 1——用 current worktree .venv，主 worktree 有 0.2.0」——病灶是「.venv 裡少了 solver 套件」，那是**環境內容**而不是啟動方式；`uv sync --locked` 讓內容可重現，但「這個直譯器有沒有 solver 能力」要由引擎介面的零工作 `probe()` 回報 interpreter／backend 版本與 origin 才擋得住，引擎今天還不在 repo 裡，那張卡還沒立。(2) 每個 worktree 各自一個 `.venv`（root_cause 的「每 worktree 各自 .venv 使 interpreter 成變數」）這件事本身，機器在 repo 內看不到——`.venv/` 在 .gitignore 裡，掃描面上不存在。這張卡只保證「進版控的跑法只有 uv run 一種」，不保證跑的人真的照它跑。(3) 事故裡那些 `-I exact-file bootstrap+origin gate`、`禁 PYTHONPATH` 的臨時處置也不在掃描面上：寫 `os.environ[\"PYTHONPATH\"] = ...` 這張卡不咬（見檔尾「刻意沒管的事」第 5 條）。"
+related_lessons_why = "血債那筆事故有一半這張卡碰不到，不要當成已經關掉。(1) R5 那一段——「經 89 tests/54-case EPP/zero-work preflight 全綠，child 0 任何 solve 前 REJECT-CHILD pydiso-import exit 1——用 current worktree .venv，主 worktree 有 0.2.0」——病灶是「.venv 裡少了 solver 套件」，那是**環境內容**而不是啟動方式；`uv sync --locked` 讓內容可重現，但「這個直譯器有沒有 solver 能力」要由引擎介面的零工作 `probe()` 回報 interpreter／backend 版本與 origin 才擋得住，那張卡還沒立。(2) 每個 worktree 各自一個 `.venv`（root_cause 的「每 worktree 各自 .venv 使 interpreter 成變數」）這件事本身，機器在 repo 內看不到——`.venv/` 在 .gitignore 裡，掃描面上不存在。這張卡只保證「進版控的跑法只有 uv run 一種」，不保證跑的人真的照它跑。(3) 事故裡那些 `-I exact-file bootstrap+origin gate`、`禁 PYTHONPATH` 的臨時處置也不在掃描面上：寫 `os.environ[\"PYTHONPATH\"] = ...` 這張卡不咬（見檔尾「刻意沒管的事」第 5 條）。"
 
 [mountpoint]
 trigger = "pull_request，以及 push 到 main"
