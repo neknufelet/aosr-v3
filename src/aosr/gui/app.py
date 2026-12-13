@@ -60,8 +60,7 @@ from aosr.gui.input_setup import (
 )
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
-from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
-                                     _rejected_response, missing_result_response)
+from aosr.gui.result_missing import _older_result_format, _rejection_reason as _rejection_reason, _rejected_response, missing_result_response
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
 from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, run_scheme_if_current, store_scheme, take_design
 from aosr.gui.scheme_view import view_routes
@@ -960,8 +959,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/cloud-centers", handlers.cloud_centers, methods=["POST"]),
         Route("/api/validate", handlers.validate, methods=["POST"]),
         Route("/api/schemes", handlers.schemes),
-        Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]),
-        *view_routes(handlers.data_dir),  # 開門方向等只給畫面看的側檔（#1830）
+        Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]), *view_routes(handlers.data_dir),  # 開門方向側檔（#1830）
         Route("/api/plan", handlers.plan, methods=["POST"]),
         Route("/api/plan/{name}", handlers.plan),
         Route("/api/runs", handlers.runs, methods=["GET", "POST"]),
