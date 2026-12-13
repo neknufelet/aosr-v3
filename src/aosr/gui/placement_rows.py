@@ -20,7 +20,7 @@ from aosr.gui.labels import LABELS
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _setting
 from aosr.gui.search_clock import search_clock
-from aosr.gui.wall_words import reflection_words
+from aosr.gui.wall_words import front_wall_guess, reflection_words
 from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
@@ -201,14 +201,16 @@ def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:
         raise PlacementRefused(f"試算 {trial} 沒有細算結果")
     document = _document(store, trial)
     purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
+    front = None if trial is None else store.settings.layout.front_wall
     return {"curves": _seat_curves(document), "reflections": _reflections(document, purpose),
-            "placed": _placed(document)}
+            "placed": _placed(document, front)}
 
 
-def _placed(document: dict[str, object]) -> dict[str, object]:
-    """「用這一組」寫回方案要的：兩支喇叭與每一個座位點（那一組方案自己的座標）。"""
+def _placed(document: dict[str, object], front: str | None) -> dict[str, object]:
+    """寫回方案用的前牆、喇叭與座位座標。原方案的前牆沿用 02 依主位面向判定的規則。"""
     scheme = Scheme.model_validate(document["scheme"])
-    return {"speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
+    return {"front_wall": front or front_wall_guess(scheme),
+            "speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
             "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
             "primary_m": list(scheme.receiver_set.primary.position_m),
             "furniture": [item.model_dump(mode="json") for item in scheme.furniture or ()]}
