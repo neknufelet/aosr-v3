@@ -14,7 +14,7 @@ summary: "2026-10-12 起從交接檔搬來的引擎背景、已拍板細節、�
 
 全文在主線提交 fe3fccd46814bddb8643c2861f62b556e7724acc 版的這份檔，讀法：`git show <提交>:docs/cairn/lessons-and-standing-context-2026-10.md`。每條標題後面的行號是那一版的行號。全文是當時的紀錄，不是現況：數字看狀態頁，拍板看決策紙與票。
 
-2026-12-13（#1886）改成標題清單之前，仍有效、別處沒寫的規則已原文搬走：家目錄保護、重計算隔間、客戶資料三句、驗收行順序、判紅綠讀 junit 搬進 `docs/decisions/five-seats.md`「機器與合併」第 5～9 條，「新的精細度預設只進驗證」補進同一張流程分級第 7 條；跟上一代比的補強不再投入、相容考卷不刪不放寬搬進 `docs/decisions/legacy-answers-three-roles.md`「決定」節最後一條；合併舊紙逐句對回舊紙搬進 `docs/decisions/docs-classes-decision-papers-and-entry-files.md` 第二節第 8 條。
+2026-12-13（#1886）改成標題清單之前，仍有效、別處沒寫的規則已原文搬走：家目錄保護、重計算隔間、客戶資料三句、驗收行順序、判紅綠讀 junit 搬進 `docs/decisions/five-seats.md`「機器與合併」第 5～7 條及第 8、9 條，「新的精細度預設只進驗證」補進同一張流程分級第 7 條；跟上一代比的補強不再投入、相容考卷不刪不放寬搬進 `docs/decisions/legacy-answers-three-roles.md`「決定」節最後一條；合併舊紙逐句對回舊紙搬進 `docs/decisions/docs-classes-decision-papers-and-entry-files.md` 第二節第 8 條。
 
 ## 引擎與治理層背景
 
