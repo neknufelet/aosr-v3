@@ -417,11 +417,19 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
 /* 03 尺寸表沿用主頁的 380px 右欄。清單自行捲動，換面時工具列留在手邊。 */
 #wall-step-title{margin:0;padding:0 24px;align-items:center;border-bottom:1px solid var(--line);font-size:16px}
-#wall-section .cutrow{border-top:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr);grid-template-columns:minmax(0,1fr) 380px;height:clamp(520px,calc(100dvh - var(--top) - 148px),730px)}
-#wall-section .card.elev{grid-column:1;grid-row:2;min-height:0;overflow:auto}
-#wall-section #elevation-list{grid-column:2;grid-row:1/3;height:auto;align-self:stretch;position:static;border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
+#wall-section .cutrow{border-top:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr);grid-template-columns:minmax(0,1fr) 380px;--cut-height:clamp(520px,calc(100dvh - var(--top) - 148px),730px);min-height:var(--cut-height)}
+#wall-section .card.elev{grid-column:1;grid-row:2;max-height:calc(var(--cut-height) - var(--zone-info-height));overflow:auto}
+/* 放開拖框後若有修正鈕，讓圖隨頁面捲動，提示才能停在頂列下方。 */
+#wall-section .card.elev:has(#elevation-banner button){max-height:none;overflow:visible}
+#wall-section #elevation-banner{top:var(--top)}
+#wall-section #elevation-list{grid-column:2;grid-row:1/3;height:var(--cut-height);border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
 #wall-section #elevation svg{width:100%;height:auto;max-height:min(55dvh,490px)}
 #zone-methods-row{position:sticky;top:0;z-index:2;padding:18px 0 14px;background:var(--panel)}
+/* 頂列下放不下最小欄高時，清單改隨整頁捲動，工具列仍固定。 */
+@media (max-height:560px){
+  #wall-section #elevation-list{height:auto;position:static;overflow:visible}
+  #zone-methods-row{top:var(--top)}
+}
 #dimension-controls{margin-bottom:14px}
 #dimension-controls #elevation-symmetry{align-items:stretch;text-align:left}
 #dimension-controls .mirror-switch{justify-content:space-between}
