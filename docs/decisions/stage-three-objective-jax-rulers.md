@@ -1,7 +1,7 @@
 ---
 title: 第三階段梯度目標各段 JAX 版對現有雙精度實作的尺：鏡像法 2^-48、早期三欄 2^-38、晚期一族 2^-39、殘響 T20 2^-38、五類代價 2^-39～2^-42（全部暫定，單精度只量不登記）
 date_created: 2026-11-08
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: "amplitude-jax-vs-python-double-reference.md"
@@ -15,14 +15,12 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 > **拍板**：主對話依量測判斷，老闆沒逐字拍（尺與「單精度只量不登記」）；上游方向是老闆 2026-10-11 原話「然後我們材料一定要在顯卡」
 > **以這幾張為準**：`blueprint/precision_contracts.toml`
 
-這張紙一換一取代 `amplitude-jax-vs-python-double-reference.md`（活紙 60／60 已滿）：那張紙的問題、決定、為什麼、代價、拍板原文搬到第一部分，不改一字；第二部分是 #562 新增的尺。
-
 ## 問題
 
 第一部分（鏡像法振幅，原文）：
 
 第三階段要對牆面材料取梯度（#562）。`docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md` 表二鏡像法那一列定了：幾何的路徑、距離、到達時間與入射角用中央處理器雙精度，第三階段用 JAX（自動微分計算庫）在顯卡上用單精度。第三階段幾何不變、只改表面阻抗，所以路徑表固定，只有每條路徑的反射乘積（每次反彈 `R=(Z·cosθ−ρc)/(Z·cosθ+ρc)` 連乘）隨阻抗 Z 變。
-2026-12-10 核對補記（#1779）：正式顯卡鏈是材料與替身單精度，進六類評分前升 complex128，見 `docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md`。
+正式顯卡鏈是材料與替身單精度，進六類評分前升 complex128（#1779），見 `docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md`。
 
 新的 JAX 版在 `src/aosr/physics/amplitude_jax.py`，它要跟現有 Python 雙精度實作（`src/aosr/physics/amplitude.py`、`src/aosr/physics/wall_reflections.py`、`src/aosr/physics/totals.py`）對得上。現有的逐路徑振幅契約（`docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md`，基底 2^-21）是給上一代單精度答案用的，太寬，守不住「同一條公式改寫成 JAX」這件事。所以要定 JAX 版拿什麼尺比，以及單精度那條怎麼處理。
 
@@ -56,7 +54,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 | `geometric_early_jax_vs_python` | 2^-38 | 絕對 | 早期三欄（直達、逐階縮放反射、干涉）與房間散射 s(f)，`geometric_lane.py` 整面與分區 | 3.55e-15（109 原牆） | 約 1024 倍 |
 | `reflection_path_energy_jax_vs_python` | 2^-39 | 相對 | 早期反射窗內逐路徑 (1−s)^k·\|p\|²／\|p_direct\|²，`report_path_table.py` | 2.07e-15 | 約 879 倍 |
 | `late_family_jax_vs_python` | 2^-39 | 相對 | 無規入射吸音、逐階晚期 A_k 與尾巴、晚期那一欄、Eyring T60、f_s、交接權重、接合能量 | 2.39e-15 | 約 761 倍 |
-| `late_decay_t20_jax_vs_numpy` | 2^-38 | 相對 | 逐帶 T20（512 階，#1062 前 256 階；精確根尾巴改對稱化最大特徵值、軟視窗擬合），`late_decay.py` | 5.33e-15（#1062 重量五個小房案例；256 階時記 3.29e-15） | 約 680 倍 |
+| `late_decay_t20_jax_vs_numpy` | 2^-38 | 相對 | 逐帶 T20（512 階；精確根尾巴用對稱化最大特徵值、軟視窗擬合），`late_decay.py` | 5.33e-15（#1062 量五個小房案例） | 約 680 倍 |
 | `reverberation_cost_jax_vs_python` | 2^-41 | 絕對 | 殘響類代價（區間超出、相鄰突變），`reverberation_cost.py` | 4.44e-16 | 約 1024 倍 |
 | `reflections_cost_jax_vs_python` | 2^-39 | 絕對 | 早期反射類代價與逐區超標，`reflections.py`＋`reflections_cost.py` | 1.78e-15 | 約 1024 倍 |
 | `timbre_cost_jax_vs_python` | 2^-40 | 絕對 | 音色類代價，`timbre.py`＋`timbre_cost.py` | 8.88e-16 | 約 1024 倍 |
@@ -66,7 +64,7 @@ summary: "第三階段梯度目標換成產品六類（第三階段目標紙第 
 - 共通：數字只在本機中央處理器量過（AMD Ryzen 7 5700X、JAX 0.10.1），案例是各考卷的小房夾具＋109 號房原牆整面正式結果（一次性比對、不進考卷）。單精度對雙精度只量、不登記；顯卡單精度等接進梯度鏈用顯卡實量再另立尺。
 - 梯度對中央差分的尺住考卷（沿用既有考卷的步長與相對／絕對尺），不是產品契約。
 - 定義差不算等價：numpy 會丟錯或回不可用、JAX 改旗標回 NaN 的情況（例如吸音率到 1、T20 不大於 0、殘響帶不可估）照第三階段目標紙第 11 條處理，那幾格不在尺的比對範圍內，各條 `truth` 寫明。
-- 交接權重在 f_s 到 300 Hz 上限以上時照 numpy 的硬切（第 11 條，2026-11-08 修正），權重本身包 stop_gradient。
+- 交接權重在 f_s 到 300 Hz 上限以上時照 numpy 的硬切（第 11 條，2026-11-08），權重本身包 stop_gradient。
 
 ## 為什麼
 
@@ -109,11 +107,10 @@ JAX 雙精度對現有 Python 雙精度：
 - 數字只在一台中央處理器上量過；別台中央處理器或換函式庫版本時會不會吃掉 8 倍餘裕，未驗。
 - 沒在顯卡上量：本機的 JAX 沒有顯卡版，單精度數字全是中央處理器上的；顯卡單精度的差距未驗（推測同量級），那把尺另立。
 - 分格材料（逐反彈查格）不支援，路徑表遇到就拒收。
-- 路徑表是編譯常數：jit 時當閉包帶進去，換一張表就要重新編譯；只能對阻抗做 vmap，不能對路徑表做。
-  2026-12-10 核對補記（#1779）：這條描述獨立振幅考卷；正式顯卡六類鏈已把相位、距離倒數等路徑浮點陣列改成雙精度動態入參，只有結構欄留在閉包。
+- 路徑表是編譯常數：jit 時當閉包帶進去，換一張表就要重新編譯；只能對阻抗做 vmap，不能對路徑表做。這條只對獨立振幅考卷成立；正式顯卡六類鏈的相位、距離倒數等路徑浮點陣列是雙精度動態入參，只有結構欄留在閉包（#1779）。
 - 構造牆的逐角阻抗由 `bounce_impedances_from_sources` 在中央處理器上用 numpy 求好再交進來，梯度不穿過它；對構造參數（厚度、流阻）一路微分回去，要等材料核心直接接進 JAX 那一段。
 - 速度與記憶體沒量：第三階段一輪用 jit 會快多少、顯卡上吃多少記憶體，都不知道。
-- （2026-12-10 對程式補記，#1762）逐路徑振幅的 JAX 版 `src/aosr/physics/amplitude_jax.py` 已被第三階段梯度搜尋那條鏈引用（經 `geometric_early_jax`、`six_category_jax` 等）；該檔開頭「沒有任何現有程式引用」那句說明已過時。
+- 逐路徑振幅的 JAX 版 `src/aosr/physics/amplitude_jax.py` 已被第三階段梯度搜尋那條鏈引用（經 `geometric_early_jax`、`six_category_jax` 等；#1762）。
 - 梯度驗了兩種目標對 Z 的微分（varied 用總壓力模平方和加反射能量、construction 只用總壓力模平方和，`tests/engine/_amplitude_jax_probe.py`）；構造參數（厚度、流阻）一路微分回去沒驗（`bounce_impedances_from_sources` 走 numpy，見上面那條）。沒用到的反彈格不管填什麼，梯度都有限而且恰為 0，有考卷守。
 - 總壓力用 JAX 的加總，順序跟 Python 逐條相加不同，只保證在尺內，不保證逐位相同。
 - 變異考卷只推了反射乘積與路徑壓力兩種量；總壓力、直達能量、反射能量三支界線在裁判裡被改鬆，這支變異考卷抓不到。
