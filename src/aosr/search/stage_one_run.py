@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -16,7 +16,7 @@ from aosr.reporting.stage_one_walls import refit_walls
 from aosr.search.sampler import RankingZone
 from aosr.search import constraints, layout, ledger
 from aosr.search.run import (
-    CandidateJob, ComputedCandidate, IdentityChanged, IdentityProbe, SearchStatus, _Runner, _adapter,
+    CandidateJob, ComputedCandidate, IdentityChanged, IdentityProbe, SearchStatus, UserStopped, _Runner, _adapter,
     _has_candidate_rows, _resume_inputs,
 )
 from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Scored, TimedOut
@@ -153,19 +153,29 @@ class _StageOneRunner(_Runner):
         pending = dict(jobs)
         completed: dict[int, StageOneComputed | StageOneTimedOut] = {}
         assert self.stage_compute is not None
-        # 一題交回就落帳一列（逐題串著讀，不先收齊）：中途被砍時已交回的照樣留得住。
-        for result in self.stage_compute(tuple(jobs.values()), self.store.settings.max_workers) if jobs else ():
-            returned = result.job.trial_number
-            if returned is None or returned not in pending:
-                raise ValueError("計算交回重複或未要求的試算編號")
-            number = returned
-            pending.pop(number)
-            if unpinned:
-                completed[number] = result
-            else:
-                outcome, seconds, result_file = self._settled(result, jobs[number])
-                self.record(index, by_number[number], meters[number], outcome, seconds, result_file)
-                outcomes[number] = outcome
+        if jobs:
+            if self.store.stop_path.exists():
+                raise UserStopped()
+            # 一題交回就落帳一列（逐題串著讀，不先收齊）：中途被砍時已交回的照樣留得住。
+            results = self.stage_compute(tuple(jobs.values()), self.store.settings.max_workers)
+            try:
+                for result in results:
+                    returned = result.job.trial_number
+                    if returned is None or returned not in pending:
+                        raise ValueError("計算交回重複或未要求的試算編號")
+                    number = returned
+                    pending.pop(number)
+                    if unpinned:
+                        completed[number] = result
+                    else:
+                        outcome, seconds, result_file = self._settled(result, jobs[number])
+                        self.record(index, by_number[number], meters[number], outcome, seconds, result_file)
+                        outcomes[number] = outcome
+                    if self.store.stop_path.exists():
+                        raise UserStopped()
+            finally:
+                if isinstance(results, Generator):
+                    results.close()
         if pending:
             raise ValueError("計算沒有交回整批候選")
         if unpinned:
@@ -195,6 +205,9 @@ def _execute(runner: _StageOneRunner, recorded: ledger.LedgerRead | None = None)
         runner.baseline(resume=recorded is not None)
         index, partial = (0, ()) if recorded is None else runner.replay(recorded)
         return runner.loop(index, partial)
+    except UserStopped:
+        runner.refresh()
+        return runner.save(state="user_stopped", message="使用者停止")
     except (IdentityChanged, ReplayMismatch) as error:
         runner.refresh()
         return runner.save(state="interrupted", message=f"搜尋中斷：{error}")

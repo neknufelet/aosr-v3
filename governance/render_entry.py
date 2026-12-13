@@ -3,7 +3,7 @@
 
 決策紙 `docs/decisions/docs-classes-decision-papers-and-entry-files.md` 的機器版。那張紙說：
 規矩節由卡片生成、用標記包住、CI 重生比對、手改即紅；標記外手寫（座標、一行驗證指令、
-狀態與決策入口、七條習慣）；全檔硬上限寫成登記簿常數——登記簿就是卡，所以上限住在
+狀態與決策入口、習慣）；全檔硬上限寫成登記簿常數——登記簿就是卡，所以上限住在
 `governance/rules/entry-files-rendered-from-registry.toml` 的 `[settings]`，不寫在這裡。
 
 **兩個入口檔的關係（2026-09-10 老闆改過一次）。** 卡上 `[settings] entry_files` 是一張有序
@@ -17,11 +17,7 @@
 enforcer-declared-but-never-installed 與 governance-file-has-no-guard）——只是防法從
 「逐字相同」換成「指路牌逐字等於登記的那一段」。
 
-**一張卡渲染成幾寬。** 只取人話的第一句（切點是句號，見 :func:`first_sentence`）。卡的
-`human` 欄是規格的家，越寫越長是對的；入口檔那一段是產物，多寬由這支產生器決定，不是由
-卡的作者寫多長決定。這一句就是規矩卡 `derived-content-rendered-not-handwritten` 併進來的
-那半精神（衍生內容不手寫、形狀由生成器定），也是入口檔過得了「單行字元上限」那道閘的方式
-——那顆牙住在 `doc-frontmatter-and-dates`，咬 docs 各類與這兩份入口檔的每一行。
+**規矩節只印一行。** 從卡片統計總數、擋合併與只提醒的張數，完整規格留在卡的 human 欄。
 
 **判決只有一個家。** 這個模組交出 :func:`problems` 與 :func:`targets`，規矩卡的檢查程式
 `governance/checks/entry_files_rendered_from_registry.py` 直接把它們餵進共用外殼；
@@ -61,36 +57,16 @@ CHECK_REL = "governance/checks/entry_files_rendered_from_registry.py"
 MARKER_BEGIN = "<!-- rules:begin generated from governance/rules - do not edit -->"
 MARKER_END = "<!-- rules:end -->"
 
-# 規矩節的固定開頭（生成的一部分，不是手寫段）。
-SECTION_HEADING = "## 規矩"
-SECTION_LEAD = (
-    "一條規矩一張卡，卡住在 `governance/rules/`，每張卡自帶檢查程式與必紅樣本。"
-    "下面一行是一張卡人話的第一句（整段住在卡上），括號裡是它擋不擋合併。"
-)
-
 # 卡的 `[settings]` 只認這四格。打錯字的門檻等於沒有門檻，所以多一格、少一格都回 2。
 SETTINGS_KEYS = ("entry_files", "max_lines", "placeholder_markers", "pointer_text")
 MARKERS_KEY = "placeholder_markers"
 POINTER_KEY = "pointer_text"
 
-# 渲染一張卡要讀到的三格。缺一格就回 2：讀不出人話就渲染不出規矩節，不猜。
+# 保留代號與人話的非空檢查，計數只用掛載點的合併限制。
 CARD_ID = "id"
 CARD_HUMAN = "human"
 CARD_MOUNTPOINT = "mountpoint"
 CARD_BLOCKS = "blocks_merge"
-
-GATE_LABELS = {True: "擋合併", False: "只會叫"}
-
-# 一張卡只渲染人話的**第一句**，切點就是這個句號。
-#
-# 為什麼不整段渲染：卡的 human 欄是規格的家，越寫越長是對的（今天最長那一張一千多字），
-# 可是整段渲染出來就是入口檔裡一行一千多字元的一行。那正是 v2 事故
-# governance-file-has-no-guard 記的形狀之一（frontmatter 版本史一行 1,027 字元）。
-# 「單行字元上限」那顆牙住在 doc-frontmatter-and-dates，它咬的是 docs 各類與這兩份入口檔；
-# 要讓入口檔過得了那道閘，做法有兩種：規矩節那一段放行，或者渲染時每張卡只取第一句。
-# 選後者——這正是「衍生內容不手寫、由生成器決定形狀」：入口檔那一段是產物，它多寬由這支
-# 產生器決定，不是由卡的作者寫多長決定。要看整段就去讀卡，卡的路徑就印在規矩節的開頭。
-SENTENCE_END = "。"
 
 
 def _read_text(path: Path, rel: str) -> str:
@@ -185,19 +161,8 @@ def card_settings(scan_root: Path, files: list[Path]) -> dict[str, object]:
     return settings
 
 
-def first_sentence(human: str) -> str:
-    """一張卡的人話取到第一個句號為止（含句號）；整段沒有句號就整段。
-
-    空白先正規化成一個半形空格，所以卡上折行寫的人話渲染出來是一行。
-    理由見 :data:`SENTENCE_END` 上面那一段。
-    """
-    flat = " ".join(human.split())
-    head, sep, _rest = flat.partition(SENTENCE_END)
-    return head + sep if sep else flat
-
-
-def _card_row(data: dict[str, object], rel: str) -> tuple[str, str, bool]:
-    """一張卡渲染成一行要的三格：卡 id、人話、擋不擋合併。"""
+def _blocks_merge(data: dict[str, object], rel: str) -> bool:
+    """核對卡的代號與人話，讀出是否擋合併。"""
     cid = data.get(CARD_ID)
     human = data.get(CARD_HUMAN)
     mount = data.get(CARD_MOUNTPOINT)
@@ -207,38 +172,35 @@ def _card_row(data: dict[str, object], rel: str) -> tuple[str, str, bool]:
         raise ToolBroken(f"{rel} 讀不出 {CARD_HUMAN}（人話一句）——渲染不出規矩節就不出結論")
     if not isinstance(mount, dict) or not isinstance(mount.get(CARD_BLOCKS), bool):
         raise ToolBroken(f"{rel} 的 [{CARD_MOUNTPOINT}] 讀不出 {CARD_BLOCKS}（擋不擋合併）")
-    return cid.strip(), first_sentence(human), bool(mount[CARD_BLOCKS])
+    return bool(mount[CARD_BLOCKS])
 
 
-def card_rows(scan_root: Path, files: list[Path]) -> list[tuple[str, str, bool]]:
-    """掃描根底下每一張卡的 (卡 id, 人話, 擋不擋合併)，照卡 id 排序。
+def card_rows(scan_root: Path, files: list[Path]) -> list[bool]:
+    """掃描根底下每張卡是否擋合併。
 
     刻意自己讀 toml、不走載入器的 ``load_card``：載入器會把整張卡的必填欄位一次驗完
-    （那是規矩卡 rule-card-required-fields 的工作），而這裡只要渲染得出那三格。
+    （那是規矩卡 rule-card-required-fields 的工作），這裡只核對人話與渲染所需的欄位。
     """
     rows = [
-        _card_row(_load_toml(p, p.relative_to(scan_root).as_posix()), p.relative_to(scan_root).as_posix())
+        _blocks_merge(_load_toml(p, p.relative_to(scan_root).as_posix()), p.relative_to(scan_root).as_posix())
         for p in _rule_files(scan_root, files)
     ]
     if not rows:
         raise ToolBroken(
             f"{scan_root}/{RULES_DIR} 底下一張卡都沒有——渲染出空的規矩節等於宣稱這個 repo 沒有規矩"
         )
-    return sorted(rows)
+    return rows
 
 
-def render_section(rows: list[tuple[str, str, bool]]) -> str:
-    """把卡渲染成規矩節（含前後兩個標記）。
-
-    刻意不在標記與標題、標題與引言之間留空行：入口檔的行數上限住在卡上，那幾行空白也在
-    上限裡面，而 markdown 那三個區塊不靠空行就分得開（清單前面那一行空白留著，
-    清單要接在段落後面得先斷開）。
-    """
-    lines = [MARKER_BEGIN, SECTION_HEADING, SECTION_LEAD, ""]
-    for cid, human, blocks in rows:
-        lines.append(f"- **{cid}**（{GATE_LABELS[blocks]}）：{human}")
-    lines.append(MARKER_END)
-    return "\n".join(lines)
+def render_section(rows: list[bool]) -> str:
+    """標記之間只印一行，卡片增減或合併限制改變時重生。"""
+    total = len(rows)
+    blocking = sum(rows)
+    summary = (
+        f"規矩共 {total} 張，擋合併 {blocking} 張，只提醒 {total - blocking} 張，都有機器檢查。"
+        "紅了讀 `governance/rules/<id>.toml`。"
+    )
+    return "\n".join([MARKER_BEGIN, summary, MARKER_END])
 
 
 def marker_problems(text: str, rel: str) -> list[str]:
@@ -299,9 +261,7 @@ def placeholder_hits(where: str, block: str, markers: list[str]) -> list[str]:
         return []
     return [
         f"{where}出現卡上登記的佔位字樣 {found}"
-        "——生成段是產物，產物還沒填完就不該進版控；"
-        "這一條不會被「等於重生結果」蓋住：佔位寫在某張卡的 human 裡，重生出來的那一段"
-        "本來就帶著它，逐字比對照樣回綠"
+        "——即使跟重生結果逐字相同，生成段也不能留著沒填完的佔位"
     ]
 
 
@@ -373,9 +333,7 @@ def problems(scan_root: Path, files: list[Path]) -> list[str]:
     pointer = setting_text(settings, POINTER_KEY)
     section = render_section(card_rows(scan_root, files))
 
-    # 先咬來源：重生結果裡就有佔位，代表某張卡的人話自己還沒填完。這一筆跟入口檔在不在、
-    # 有沒有被手改無關，所以單獨記一筆（不然「加了卡還沒重生」的時候這顆牙會看不到它）。
-    # 指路牌那一段也是產物，同一顆牙一起量。
+    # 重生結果和指路牌文本都要獨立查佔位，即使原稿缺檔或尚未重生。
     bad: list[str] = placeholder_hits(
         "重生結果（來源是 governance/rules/ 底下的卡）裡", section, markers
     )

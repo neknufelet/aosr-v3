@@ -40,3 +40,19 @@ def load_room_plan_settings(path: str | Path) -> RoomPlanSettings:
 def room_plan_settings() -> RoomPlanSettings:
     """產品那一份（``src/aosr/config/data/room_plan.toml``），整個行程只讀一次。"""
     return load_room_plan_settings(config_path("room_plan.toml"))
+
+
+class RoomInputBounds(BaseModel):
+    """房型輸入的尺寸範圍，與平面幾何的長度容差分開。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    min_dimension_m: float
+    max_length_m: float
+
+
+@cache
+def room_input_bounds() -> RoomInputBounds:
+    """載入產品房型輸入的長度界線。"""
+    with config_path("room_input_bounds.toml").open("rb") as config_file:
+        return RoomInputBounds.model_validate(tomllib.load(config_file))

@@ -170,12 +170,18 @@ def patched_scattering(rows: NDArray[np.float64], report_hz: Sequence[float],
 def design_scattering_overrides(designs: Sequence[SurfaceDesign]) -> dict[int, MaterialScattering | None]:
     """以面片序點名散射變更：新材料沒帶就清掉（None），保留原牆的片不列入。
 
-    正式建構入口以 preset_id 表示換家族或固定候選，保留原牆時是 None，不必讀材料內容。
+    正式建構入口以 preset_id 表示換家族或固定候選，保留原牆時是 None，不必讀材料內容；
+    留出評分把換材面攤成無樣板 kept_material 時以 replaced_scattering 標記（#1841）。
     已帶材料散射的仍沿用舊入口直接套用；候選身分是額外資訊，沒有時只套用明帶的材料散射。
     搜尋、終點與匯出共用這一支判法；按面片序對齊，不要求舊入口額外提供面片身分欄位。
     """
-    return {index: design.scattering for index, design in enumerate(designs)
-            if design.scattering is not None or getattr(design, 'preset_id', None) is not None}
+    return {
+        index: getattr(design, "scattering", None)
+        for index, design in enumerate(designs)
+        if getattr(design, "scattering", None) is not None
+        or getattr(design, "preset_id", None) is not None
+        or bool(getattr(design, "replaced_scattering", False))
+    }
 
 
 def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants, *,

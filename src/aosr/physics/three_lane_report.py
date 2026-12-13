@@ -53,7 +53,7 @@ from aosr.physics.crossover import (
     eyring_t60_by_band,
     schroeder_frequency_hz,
 )
-from aosr.physics.fem_batch import solve_fem_energies_many
+from aosr.physics.fem_batch import FemEnergyValues as FemEnergyValues, solve_fem_energies_many
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances,
     solve_fem_helmholtz,
@@ -85,6 +85,8 @@ class ThreeLanePoint:
 
     ``reflected_energy``、``interference_energy`` 已經含散射留存，``late_energy`` 是
     晚期混響交給幾何路的那一份（不是晚期混響總量）；四欄相加等於 ``geometric_energy``。
+    ``fem_pressure_*`` 與 ``geometric_pressure_*`` 是 #434 的複數聲壓（實部／虛部）；
+    舊呼叫端或替身沒有提供時是 ``None``，能量欄不受影響。
     """
 
     frequency_hz: float
@@ -98,6 +100,10 @@ class ThreeLanePoint:
     w_fem: float
     w_geo: float
     total_energy: float
+    fem_pressure_real: float | None = None
+    fem_pressure_imag: float | None = None
+    geometric_pressure_real: float | None = None
+    geometric_pressure_imag: float | None = None
 
 
 @dataclass(frozen=True)
@@ -227,8 +233,14 @@ def stitch_energy_points(
     geometric_lane: GeometricLaneResult,
     geometric_indices: tuple[int, ...],
     weights: CrossoverWeights,
+    fem_pressure_by_frequency: Mapping[float, complex] | None = None,
 ) -> tuple[ThreeLanePoint, ...]:
-    """逐點接合能量；正 FEM 權重沒有 FEM 值時直接報錯。"""
+    """逐點接合能量；正 FEM 權重沒有 FEM 值時直接報錯。
+
+    ``fem_pressure_by_frequency`` 是 #434 的複數聲壓；不給時（舊呼叫端與替身）逐點
+    壓力欄留 ``None``，既有的能量接合與計分不受影響。幾何壓力從
+    ``geometric_lane.geometric_pressure`` 取，長度對不上時同樣留空。
+    """
     size = len(frequencies_hz)
     if not (
         len(geometric_indices) == size
@@ -236,6 +248,9 @@ def stitch_energy_points(
         and len(weights.w_geo) == size
     ):
         raise ValueError("接合頻率、幾何索引與權重長度不同")
+    geometric_pressures = geometric_lane.geometric_pressure
+    if len(geometric_pressures) != len(geometric_lane.frequencies_hz):
+        geometric_pressures = ()
     points = []
     for index, frequency in enumerate(frequencies_hz):
         geometric_index = geometric_indices[index]
@@ -249,21 +264,25 @@ def stitch_energy_points(
         geometric_value = geometric_lane.geometric_energy[geometric_index]
         fem_contribution = 0.0 if fem_value is None else w_fem * fem_value
         total = fem_contribution + weights.w_geo[index] * geometric_value
+        fem_pressure = None if fem_pressure_by_frequency is None else fem_pressure_by_frequency.get(frequency)
+        geometric_pressure = geometric_pressures[geometric_index] if geometric_pressures else None
         points.append(
             ThreeLanePoint(
                 frequency_hz=frequency,
                 fem_energy=fem_value,
                 direct_energy=geometric_lane.direct_energy[geometric_index],
                 reflected_energy=geometric_lane.reflected_energy[geometric_index],
-                interference_energy=(
-                    geometric_lane.interference_energy[geometric_index]
-                ),
+                interference_energy=geometric_lane.interference_energy[geometric_index],
                 late_energy=geometric_lane.late_energy[geometric_index],
                 scattering=geometric_lane.scattering[geometric_index],
                 geometric_energy=geometric_value,
                 w_fem=w_fem,
                 w_geo=weights.w_geo[index],
                 total_energy=total,
+                fem_pressure_real=None if fem_pressure is None else float(fem_pressure.real),
+                fem_pressure_imag=None if fem_pressure is None else float(fem_pressure.imag),
+                geometric_pressure_real=None if geometric_pressure is None else float(geometric_pressure.real),
+                geometric_pressure_imag=None if geometric_pressure is None else float(geometric_pressure.imag),
             )
         )
     return tuple(points)
@@ -511,7 +530,7 @@ def _solve_fem_energy(
     frequencies_hz: tuple[float, ...],
     density_kg_m3: float,
     sound_speed_m_s: float,
-) -> tuple[float, ...]:
+) -> FemEnergyValues:
     mesh = generate_shoebox_mesh(
         room,
         max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
@@ -528,7 +547,10 @@ def _solve_fem_energy(
         density_kg_m3=density_kg_m3,
         sound_speed_m_s=sound_speed_m_s,
     )
-    return tuple(float(abs(value) ** 2) for value in pressure)
+    return FemEnergyValues(
+        (float(abs(value) ** 2) for value in pressure),
+        pressure,
+    )
 
 
 def _solve_fem_energies(
@@ -547,6 +569,21 @@ def _solve_fem_energies(
         wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
         density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
     )["candidate"]
+
+
+def _fem_pressures_by_frequency(
+    fem_energy: Sequence[float], frequencies_hz: tuple[float, ...]
+) -> dict[float, complex] | None:
+    """從 FEM 能量 tuple 取出同批複數聲壓（#434）；舊替身沒有就回 ``None``。"""
+    pressures = getattr(fem_energy, "pressures", None)
+    if not pressures:
+        return None
+    if len(pressures) != len(frequencies_hz):
+        raise ValueError("有限元素聲壓數量必須等於當次有限元素頻率軸")
+    return {
+        frequency: complex(value)
+        for frequency, value in zip(frequencies_hz, pressures, strict=True)
+    }
 
 
 def _solve_report_late_decay(

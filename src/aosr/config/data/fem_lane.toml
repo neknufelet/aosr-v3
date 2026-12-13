@@ -18,7 +18,7 @@ default_height_m = 1.2
 centerline_tol_m = 0.0001
 
 # Generic non-stereo array spacing floor. The mirrored stereo-pair gate has its
-# separate policy in config/stereo_layout.toml.
+# separate policy in src/aosr/config/data/stereo_layout.toml.
 min_source_source_m = 0.25
 
 # Shared flatness/RFZ objective rule defaults.

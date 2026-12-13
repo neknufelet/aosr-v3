@@ -115,8 +115,16 @@ def stage_one_score_settings(registry: QualityTargets, purpose_name: str) -> Sta
 
 
 def stage_one_settings_from_section(section: QualityPurpose) -> StageOneScoreSettings:
-    """同一份第一階段條目讀法，供排名註冊表從已保存的設定段取尺。"""
+    """同一份第一階段條目讀法，供排名註冊表從已保存的設定段取尺。
+
+    這一段少一格是設定錯（票 #921）：這裡先點名缺哪一格報 ``ValueError``，不讓 ``entry`` 的缺鍵錯誤
+    往外漏——名次段只接設定錯，接不住的話整份搜尋報告會一行都印不出來。不補零、不給預設權重。
+    """
     purpose_name = section.name
+    present = {item.key for item in section.entries}
+    missing = [key for key in SETTING_KEYS if key not in present]
+    if missing:
+        raise ValueError(f"評分設定缺這一格：{'、'.join(missing)}（用途 {purpose_name} 的第一階段那一段）")
     scored = section.entry(SCORED_RANGE_KEY)
     if not isinstance(scored, SettingEntry):
         raise TypeError(f"{SCORED_RANGE_KEY} 不是量法設定")

@@ -18,6 +18,7 @@ from aosr.physics import report_validation
 
 
 import json
+from math import inf
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from pydantic import ValidationError
 
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
+from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.shoebox import Wall
 from aosr.physics import report_facts, report_io
 from tests.engine import _directivity
@@ -148,14 +150,76 @@ def test_every_input_field_declares_its_limits_in_the_schema() -> None:
     assert set(_WITHOUT_BOUNDS) <= set(report_io.ReportInput.model_fields)
 
 
-def test_room_lengths_must_be_positive_in_the_schema_too() -> None:
-    """房的三軸長在格式檔裡也要寫得出「必須大於零」，不是只有後端知道。"""
+def _schema_accepts_length(cell: dict[str, object], length: float) -> bool:
+    minimum = cell.get("minimum", -inf)
+    maximum = cell.get("maximum", inf)
+    exclusive_minimum = cell.get("exclusiveMinimum", -inf)
+    assert isinstance(minimum, (float, int))
+    assert isinstance(maximum, (float, int))
+    assert isinstance(exclusive_minimum, (float, int))
+    return minimum <= length <= maximum and exclusive_minimum < length
+
+
+@pytest.mark.parametrize("axis", ("Lx", "Ly", "Lz"))
+@pytest.mark.parametrize(("length", "accepted"), ((0.99, False), (1.0, True), (100.0, True), (101.0, False)))
+def test_room_lengths_match_the_loader(axis: str, length: float, accepted: bool) -> None:
+    dimensions = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
+    dimensions[axis] = length
+    document = _document(
+        room_m=dimensions, source_m={"x": 0.25, "y": 0.25, "z": 0.25},
+        receiver_m={"x": 0.5, "y": 0.5, "z": 0.5},
+    )
+    if accepted:
+        report_io.load_input_document(document, _table(), _directivity.DIRECTIVITY)
+    else:
+        with pytest.raises(ValueError, match="房間長、寬、高都必須"):
+            report_io.load_input_document(document, _table(), _directivity.DIRECTIVITY)
+
     room = _properties()["room_m"]
-    for name in ("Lx", "Ly", "Lz"):
-        assert _cell(room, name)["exclusiveMinimum"] == (
-            report_facts.POSITIVE_EXCLUSIVE_MINIMUM
-        )
+    cell = _cell(room, axis)
+    assert _schema_accepts_length(cell, length) is accepted, f"格式檔與後端對 {axis}={length} 的判斷不同"
     assert room["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("leg", ("along_end_m", "along_side_m"))
+def test_corner_lengths_match_the_loader(leg: str) -> None:
+    corner = {"along_end_m": 1.0, "along_side_m": 1.0}
+    plan = {
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        **{name: {"along_end_m": 0.0, "along_side_m": 0.0}
+           for name in ("front_left", "front_right", "back_left", "back_right")},
+        "front_left": corner,
+    }
+    document = _document(plan=plan)
+    report_io.load_input_document(document, _table(), _directivity.DIRECTIVITY)
+
+    corner[leg] = 101.0
+    with pytest.raises(ValueError, match="切角的兩段長度都不得超過"):
+        report_io.load_input_document(document, _table(), _directivity.DIRECTIVITY)
+
+    definitions = _input_schema()["$defs"]
+    assert isinstance(definitions, dict)
+    cell = _cell(definitions["PlanCorner"], leg)
+    assert not _schema_accepts_length(cell, corner[leg]), f"格式檔仍接受 {leg}={corner[leg]}，後端拒收"
+    assert _schema_accepts_length(cell, 1.0)
+
+
+def test_room_and_corner_schema_use_registered_bounds() -> None:
+    bounds = room_input_bounds()
+    room = _properties()["room_m"]
+    for axis in ("Lx", "Ly", "Lz"):
+        cell = _cell(room, axis)
+        assert cell["minimum"] == bounds.min_dimension_m
+        assert cell["maximum"] == bounds.max_length_m
+
+    definitions = _input_schema()["$defs"]
+    assert isinstance(definitions, dict)
+    for leg in ("along_end_m", "along_side_m"):
+        cell = _cell(definitions["PlanCorner"], leg)
+        assert cell["minimum"] == 0.0
+        assert cell["maximum"] == bounds.max_length_m
 
 
 def test_an_extra_key_in_room_or_point_is_rejected() -> None:

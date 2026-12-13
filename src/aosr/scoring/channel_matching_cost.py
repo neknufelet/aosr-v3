@@ -27,6 +27,7 @@ from aosr.scoring.cost_shapes import (
 from aosr.scoring.channel_matching_settings import SETTING_KEYS as _SETTING_KEYS
 from aosr.scoring.reflections import SETTING_KEYS as _REFLECTIONS_SETTING_KEYS
 from aosr.scoring.timbre import SETTING_KEYS as _TIMBRE_SETTING_KEYS
+from aosr.scoring.unit_contract import CHANNEL_MATCHING_METRIC_UNITS as _METRIC_UNITS
 
 
 _SWITCH_KEY: Final[str] = "channel_matching.direct_time_cost_enabled"
@@ -48,12 +49,6 @@ _FLOOR_REASONS: Final[dict[str, str]] = {
     "ripple_rms_difference": "channel_matching_ripple_worst_beyond_limit",
     "broadband_level_difference": "channel_matching_level_worst_beyond_limit",
     "direct_time_difference": "channel_matching_direct_time_worst_beyond_limit",
-}
-_METRIC_UNITS: Final[dict[str, Unit]] = {
-    "tilt_difference": "dB/oct",
-    "ripple_rms_difference": "dB",
-    "broadband_level_difference": "dB",
-    "direct_time_difference": "ms",
 }
 _SWITCH_UNIT: Final[Unit] = "1"
 

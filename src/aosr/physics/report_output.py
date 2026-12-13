@@ -164,6 +164,10 @@ def _point_rows(report: object) -> tuple[PointRow, ...]:
             w_fem=point.w_fem,
             w_geo=point.w_geo,
             total_energy=point.total_energy,
+            fem_pressure_real=point.fem_pressure_real,
+            fem_pressure_imag=point.fem_pressure_imag,
+            geometric_pressure_real=point.geometric_pressure_real,
+            geometric_pressure_imag=point.geometric_pressure_imag,
         )
         for point in report.points  # type: ignore[attr-defined]  # expires=2027-03-08 reason=同上
     )

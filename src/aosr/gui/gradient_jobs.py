@@ -207,6 +207,11 @@ def write_snapshot_atomic(path: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def public_coverage_failure(text: str) -> str:
+    """涵蓋拒收的回覆保留白話原因，原始紀錄留給工作狀態判定。"""
+    return text.replace(f"失敗：{SurrogateNotTrainedOn.__name__}：", "失敗：", 1)
+
+
 def tail_lines(path: Path) -> list[str]:
     if not path.is_file():
         return []
@@ -535,6 +540,8 @@ class GradientJobs:
             status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8")).model_dump(mode="json")
         except (OSError, ValueError) as error:
             return None, f"狀態檔讀不懂：{type(error).__name__}"
+        if isinstance(message := status.get("message"), str):
+            status["message"] = public_coverage_failure(message)
         try:
             return live_progress(folder, status), None
         except OSError:
@@ -553,7 +560,7 @@ class GradientJobs:
                           "exit_code": None if record is None else record.exit_code,
                           "error": None if record is None else record.error,
                           "finished_at": None if record is None else record.finished_at,
-                          "log_tail": tail_lines(self._log_path(job.job_id, index))})
+                          "log_tail": [public_coverage_failure(line) for line in tail_lines(self._log_path(job.job_id, index))]})
         endpoint = None
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
