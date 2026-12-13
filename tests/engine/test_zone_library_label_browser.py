@@ -30,7 +30,7 @@ def test_two_entries_differing_only_in_scattering_keep_the_one_picked(tmp_path: 
         page.reload()
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        page.get_by_placeholder("找材料").fill("試驗室")
+        page.get_by_role("searchbox", name="找材料").fill("試驗室")
         page.locator("#zone-panel-material-sample_board_b").click()
         _apply(page)
         zone = page.evaluate(ZONE)

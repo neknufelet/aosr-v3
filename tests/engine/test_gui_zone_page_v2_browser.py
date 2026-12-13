@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_cases import construction
+from tests.engine._zone_material_steps import show_fixed_rows
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
@@ -54,7 +55,7 @@ def test_fixed_row_writes_chosen_material(tmp_path: Path, browser: Browser) -> N
         page.reload()
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        page.get_by_placeholder("找材料").fill("試驗室")
+        page.get_by_role("searchbox", name="找材料").fill("試驗室")
         expect(page.locator("#zone-panel-material [role=radio]:visible")).to_have_count(1)
         page.locator("#zone-panel-material-sample_layered_panel").click()
         _apply(page)
@@ -71,6 +72,9 @@ def test_candidate_checks_write_exact_list(tmp_path: Path, browser: Browser) -> 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_zone(page)
+        adjustable = page.locator("#zone-material-adjustable")
+        expect(adjustable).not_to_have_attribute("open", "")
+        adjustable.locator("summary").first.click()
         for choice in [WOOLS[0], WOOLS[1], WOOLS[0]]:
             page.locator(f"#zone-panel-pick-{choice}").click()
         _apply(page)
@@ -86,7 +90,7 @@ def test_result_button_applies_before_search(tmp_path: Path, browser: Browser) -
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-search").check()
-        page.locator("#zone-panel-depth").fill("24")
+        page.locator("#zone-panel-depth").fill("240")
         expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         _send_to_search(page)
     settings = _saved_settings(tmp_path)
@@ -102,7 +106,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
         _open_zone(page)
         _click_zone(page, "yL/z2")
         page.locator(f"#zone-panel-mode-{mode}").check()
-        page.locator("#zone-panel-depth").fill("15")
+        page.locator("#zone-panel-depth").fill("150")
         before = page.request.get(f"{base}/api/materials").json()["materials"]
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
@@ -117,7 +121,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
             expect(reason).to_be_in_viewport()
         else:
             expect(original).to_be_enabled()
-        expect(frame.locator("#zone-depth")).to_have_text("貼在 前牆 ①② 只用到 15 cm 以內")
+        expect(frame.locator("#zone-depth")).to_have_text("貼在 前牆 ①② 只用到 150 mm 以內")
         # 保持內嵌框的視窗身分，僅換掉來源，以免另一道檢查掩蓋同源檢查失效。
         refreshed = page.evaluate("""id => {
             const fetch = window.fetch;
@@ -169,7 +173,10 @@ def test_candidate_options_follow_pointer_and_keyboard(tmp_path: Path, browser: 
         row = page.locator(f"#zone-panel-row-{WOOLS[0]}")
         toggle = row.locator(".zv-row-options > summary")
         page.locator("#zone-panel h2").hover()
-        expect(toggle).to_have_css("pointer-events", "none")
+        expect(toggle).to_have_text("›")
+        expect(toggle).to_have_css("clip-path", "none")
+        expect(toggle).to_have_css("pointer-events", "auto")
+        expect(row.locator(".zv-remove")).to_be_hidden()
         row.hover()
         expect(toggle).to_have_css("pointer-events", "auto")
         # 使用者瞄準收合時的「詳情」，移上去再原地按一下，離開後明細仍固定展開。
@@ -185,6 +192,8 @@ def test_candidate_options_follow_pointer_and_keyboard(tmp_path: Path, browser: 
         toggle.press("Enter")
         expect(row.locator(".zv-remove")).to_be_hidden()
         row.get_by_role("checkbox").focus()
+        page.keyboard.press("Tab")
+        expect(row.get_by_role("button", name="收藏 48K 玻璃棉（可調厚度與空腔）")).to_be_focused()
         page.keyboard.press("Tab")
         expect(row.locator(".zv-members > summary")).to_be_focused()
         page.keyboard.press("Tab")
@@ -205,7 +214,9 @@ def test_unpasted_zone_requires_a_real_fixed_material(tmp_path: Path, browser: B
         expect(rows.get_by_text("選要貼哪一種")).to_have_count(0)
         expect(rows.locator("[aria-checked=true]")).to_have_count(0)
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        rows.get_by_role("radio").first.click()
+        first = rows.get_by_role("radio").first
+        expect(first).to_be_visible()
+        first.click()
         expect(rows.locator("[aria-checked=true]")).to_have_count(1)
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
 
@@ -216,8 +227,8 @@ def test_segment_shows_only_its_label_and_remains_keyboard_operable(tmp_path: Pa
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto1")
-        # 二選一在前（最佳化材料、指定材料），「不圈，用初始材質」排在後面的小選項（#1342）；方向鍵照這個順序走。
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
+        # 方向鍵依序走過最佳化材料、指定材料、不貼（原本的牆）。
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不貼（原本的牆）")
         option = page.locator("#zone-panel-option-search")
         expect(option).to_have_text("最佳化材料")
         expect(option.locator(".zv-sw")).to_have_count(0)
@@ -241,12 +252,15 @@ def test_fixed_material_arrows_select_and_wrap(tmp_path: Path, browser: Browser)
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         rows = page.get_by_role("radiogroup", name="指定材料哪一種").get_by_role("radio")
+        targets = {index: rows.nth(index).get_attribute("id") for index in (0, 1, -1)}
         rows.first.focus()
         for key, index in (("ArrowDown", 1), ("ArrowLeft", 0), ("ArrowUp", -1), ("ArrowRight", 0)):
             page.keyboard.press(key)
-            expect(rows.nth(index)).to_be_focused()
-            expect(rows.nth(index)).to_be_checked()
+            row = page.locator(f"#{targets[index]}")
+            expect(row).to_be_focused()
+            expect(row).to_be_checked()
 
 
 def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, browser: Browser) -> None:
@@ -255,10 +269,12 @@ def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, brows
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        expect(page.locator("#zone-panel-material details > summary")).to_have_count(4)
+        categories = page.locator("#zone-panel-picker > details > summary")
+        expect(categories).to_have_count(1)
+        expect(categories).to_contain_text("固定不動")
         expect(page.locator(".zv-show-all")).to_have_count(0)
-        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "空白＝不限")
-        expect(page.locator("#zone-panel-deepest")).not_to_contain_text("空白＝不限")
+        expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "不限")
+        expect(page.locator("#zone-panel-deepest")).to_contain_text("空白＝不限")
 
 
 def test_original_method_is_beside_the_zone_heading(tmp_path: Path, browser: Browser) -> None:
@@ -352,11 +368,18 @@ def test_drawer_reread_preserves_the_later_pick(tmp_path: Path, browser: Browser
             page.locator("#zone-builder-close").click()
         prefix = "material" if mode == "fixed" else "pick"
         chosen = page.locator(f"#zone-panel-{prefix}-{PRODUCT}")
+        search = page.get_by_role("searchbox", name="找材料")
+        search.fill(PRODUCT)
         chosen.click()
+        expect(chosen).to_have_attribute("aria-checked", "true")
         with page.expect_response("**/api/materials"):
             held[0].continue_()
+        expect(search).to_have_value(PRODUCT)
+        expect(chosen).to_have_attribute("aria-checked", "true")
+        search.fill("自編延遲回覆板")
         new_row = page.get_by_role("radio" if mode == "fixed" else "checkbox", name="自編延遲回覆板")
         expect(new_row).to_have_attribute("aria-checked", "false")
+        search.fill(PRODUCT)
         expect(chosen).to_have_attribute("aria-checked", "true")
 
 
@@ -432,7 +455,7 @@ def test_a_material_with_scattering_writes_it_into_the_zone_and_one_without_take
             if material_id == "sample_plain_panel":
                 _click_zone(page, "yL/z1")
             page.locator("#zone-panel-mode-fixed").check()
-            page.get_by_placeholder("找材料").fill("試驗室")
+            page.get_by_role("searchbox", name="找材料").fill("試驗室")
             page.locator(f"#zone-panel-material-{material_id}").click()
             _apply(page)
             assert page.evaluate(zone).get("scattering") == expected, material_id

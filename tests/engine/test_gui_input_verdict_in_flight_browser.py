@@ -277,7 +277,7 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         open_alone(page, "x0", "whole_wall")
-        page.locator("#zone-panel-depth").fill("10")
+        page.locator("#zone-panel-depth").fill("100")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.wait_for_function("""() => { const zones = document.getElementById('zone-page');
@@ -311,7 +311,7 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         open_alone(page, "x0", "whole_wall")
-        page.locator("#zone-panel-depth").fill("5")
+        page.locator("#zone-panel-depth").fill("50")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.wait_for_function("""() => { const zones = document.getElementById('zone-page');

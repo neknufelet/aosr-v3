@@ -372,7 +372,7 @@ if (zoneEmbed) {
   byId("curve-notes").after(curveConditions);
   for (const id of ["curve-key", "curve-basis", "condition", "curve-notes"]) curveConditions.append(byId(id));
   const depth = Number(zoneParams.get("depth"));
-  if (Number.isFinite(depth) && depth > 0) byId("zone-depth").textContent = `貼在 ${zoneParams.get("label")} 只用到 ${depth} cm 以內`;
+  if (Number.isFinite(depth) && depth > 0) byId("zone-depth").textContent = `貼在 ${zoneParams.get("label")} 只用到 ${depth} mm 以內`;
 }
 
 function freshConstruction() {

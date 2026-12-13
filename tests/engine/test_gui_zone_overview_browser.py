@@ -279,11 +279,11 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == SHORT
         # 可調的各自能調多少直接寫在那一列底下（#1199：不再收在「玻璃棉各自能調多厚」後面）。
         expect(page.locator("#zone-group [data-ranged]")).to_have_count(0)
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_48k] .zv-range")).to_have_text("可調：厚 5～20 cm、空腔 0～25 cm，加起來最深 30 cm")
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_24k] .zv-range")).to_have_text("可調：厚 5～20 cm、空腔：沒有（直接貼牆）")
+        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_48k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
+        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_24k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
         # 96K 那一句、名字拿掉「（可調厚度與空腔）」：舊做法表方塊上那兩條的新家是這張清單卡（adjustWords、shortLabel；
         # #1265 單元 3 之二收尾追加設計洞：第二趟判成丙，src 裡兩支都還在用，補回來）。
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_96k] .zv-range")).to_have_text("可調：厚 5～20 cm、空腔：沒有（直接貼牆）")
+        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_96k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
         for wool in ("glass_wool_48k", "glass_wool_24k", "glass_wool_96k"):
             expect(page.locator(f"#zone-group-choices > [data-choice={wool}]")).not_to_contain_text("（可調")
         expect(page.locator("#zone-map [data-wall=ceiling][data-shown=fixed]")).to_have_count(1)
