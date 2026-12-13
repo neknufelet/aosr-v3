@@ -89,7 +89,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-floor").click()
-        assert sorted(material_values(page, "floor", "whole_wall")) == sorted(FLOOR_CHOICES)
+        assert material_values(page, "floor", "whole_wall") == FLOOR_CHOICES
         choose_mode(page, "floor", "whole_wall", "search")
         assert _chips(page, "floor", "whole_wall") == ["none"]
         open_panel(page, "floor", "whole_wall")
@@ -627,7 +627,7 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
         assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
-        assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 6～10 cm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
+        assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 60～100 mm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
         open_panel(page, "x0", "whole_wall")
         page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示").click()
         # 兩大類預設先列四種，展開後還是原本照面別列出的候選。

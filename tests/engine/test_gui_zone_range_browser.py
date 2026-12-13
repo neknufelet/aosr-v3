@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.zone_design import DesignSettings, write_design
@@ -187,8 +188,8 @@ def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_
             for end in ("low", "high"):
                 expect(page.locator(_cell(page, WOOL, part, end))).to_have_value("")
         # 選著區時右欄的清單卡收起來：清單一樣、範圍不同的兩張也寫出各自的範圍，不是只差區名。
-        expect(page.locator(".zv-search-group[data-zones='yL/z1'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 5～10 cm、空腔 0～15 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
-        expect(page.locator(".zv-search-group[data-zones='yL/z2'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 5～20 cm、空腔 0～10 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
+        expect(page.locator(".zv-search-group[data-zones='yL/z1'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
+        expect(page.locator(".zv-search-group[data-zones='yL/z2'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 50～200 mm、空腔 0～100 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
         expect(page.locator(".zv-search-group[data-zones*='yL/z3'] [data-ranged]")).to_have_count(0)
         _shot(page, tmp_path, "2-zones-differ")
         page.locator("#zone-panel-depth").fill("280")
@@ -271,18 +272,18 @@ def test_list_cards_split_by_range_and_read_out_the_range_each_group_uses(tmp_pa
         cards = page.locator("#zone-page .zv-search-group").evaluate_all("cards => cards.map(card => [card.id, card.dataset.zones.split(' ').sort()])")
         assert cards == [["zone-group", ["yL/auto1", "yL/auto2", "yL/z3"]], ["zone-group-2", ["yL/z1", "yL/z2"]]], cards
         expect(page.locator(f"#zone-group-choices > [data-choice={WOOL}] .zv-range")).to_have_text(
-            "可調：厚 5～20 cm、空腔 0～25 cm，加起來最深 30 cm")
+            "可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
         ranged = page.locator(f"#zone-group-2-choices > [data-choice={WOOL}] .zv-range")
-        expect(ranged).to_have_text("這幾區自己的範圍：棉 5～10 cm、空腔 0～15 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
+        expect(ranged).to_have_text("這幾區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
         expect(ranged).to_have_attribute("data-ranged", "true")
-        expect(page.locator(f"#zone-group-2-choices > [data-choice={THIN}] .zv-range")).to_have_text("可調：厚 5～20 cm、空腔：沒有（直接貼牆）")
+        expect(page.locator(f"#zone-group-2-choices > [data-choice={THIN}] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
         groups = page.locator("#zone-special .zv-group").evaluate_all("groups => groups.map(group => group.dataset.zones.split(' ').sort())")
         assert ["yL/auto1", "yL/auto2", "yL/z1", "yL/z2", "yL/z3"] in groups, groups
         page.locator("#zone-group-2").scroll_into_view_if_needed()
         _shot(page, tmp_path, "4-cards-read-ranges")
         page.locator("#zone-group-2-select").click()
         expect(page.locator("#zone-group-2 [data-ranged]")).to_have_text(
-            "這幾區自己的範圍：棉 5～10 cm、空腔 0～15 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
+            "這幾區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
         expect(page.locator("#zone-group-2")).to_contain_text("1 筆範圍改窄了")
         row_options(page, WOOL)
         page.locator(f"#zone-panel-remove-{WOOL}").click()
@@ -459,33 +460,52 @@ _CONTROL_KEPT = (
     b'ol_48k","glass_wool_24k","glass_wool_96k","none"]}}},"original_scheme_id":null}')
 
 
-def test_control_without_touching_ranges_the_saved_design_is_byte_for_byte_part_one(tmp_path: Path, browser: Browser) -> None:
-    """控制組（只用第 1 支就有的畫面）：先把左牆改最佳化材料；前牆兩區拿掉 24K、最深 250 mm；清單卡第一張拿掉 96K；存檔。
-    設計檔逐位等於第 1 支的前端跑同一條路存出來的那一份。"""
+# 先改前牆時，左牆沿用前牆①②的清單（#1871），同屬第一張卡。從第一張卡拿掉 96K 就動這三區。
+_CONTROL_CARRIED = (
+    b'{"schema_version":"aosr.zone_design.v1","scheme_id":"zone-naming-sample","zones":{"yL":{"z1":{"mode"'
+    b':"search","allowed":["glass_wool_48k","none"],"max_depth_m":0.25},"z2":{"mode":"search","allowed":'
+    b'["glass_wool_48k","none"],"max_depth_m":0.25},"z3":{"mode":"search","allowed":["glass_wool_48k",'
+    b'"glass_wool_24k","glass_wool_96k","none"]},"auto1":{"mode":"search","allowed":["glass_wool_48k",'
+    b'"glass_wool_24k","glass_wool_96k","none"]},"auto2":{"mode":"search","allowed":["glass_wool_48k",'
+    b'"glass_wool_24k","glass_wool_96k","none"]}},"x0":{"whole_wall":{"mode":"search","allowed":'
+    b'["glass_wool_48k","none"]}}},"original_scheme_id":null}')
+
+
+@pytest.mark.parametrize("front_first", [True, False], ids=["front-then-left", "left-then-front"])
+def test_control_without_touching_ranges_the_saved_design_is_byte_for_byte_part_one(
+    tmp_path: Path, browser: Browser, front_first: bool,
+) -> None:
+    """先改前牆再改左牆的原流程、以及反過來改的流程，都比對整份設計檔。"""
     path = _prepare(tmp_path, _design())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        _click_zone(page, "x0/whole_wall")
-        page.locator("#zone-panel-mode-search").check()
+        for wall in ("front", "left") if front_first else ("left", "front"):
+            _control_edit_wall(page, wall)
+        open_groups(page)
+        page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
+        front = {"yL/z1", "yL/z2"} if front_first else {"yL/z3", "yL/auto1", "yL/auto2"}
+        assert set((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == front | {"x0/whole_wall"}
+        row_options(page, "glass_wool_96k")
+        page.locator("#zone-panel-remove-glass_wool_96k").click()
         _apply(page)
+        _close_and_save(page)
+        assert watched.page_errors == [] and watched.console_errors == []
+    assert path.read_bytes() == (_CONTROL_CARRIED if front_first else _CONTROL_PLAIN)
+
+
+def _control_edit_wall(page: Page, wall: str) -> None:
+    if wall == "front":
         _click_zone(page, "yL/z1")
         _click_zone(page, "yL/z2")
         page.locator("#zone-panel-mode-search").check()
         row_options(page, THIN)
         page.locator(f"#zone-panel-remove-{THIN}").click()
         page.locator("#zone-panel-depth").fill("250")
-        _apply(page)
-        open_groups(page)
-        page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
-        assert set((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == {
-            "yL/z3", "yL/auto1", "yL/auto2", "x0/whole_wall"}
-        row_options(page, "glass_wool_96k")
-        page.locator("#zone-panel-remove-glass_wool_96k").click()
-        _apply(page)
-        _close_and_save(page)
-        assert watched.page_errors == [] and watched.console_errors == []
-    assert path.read_bytes() == _CONTROL_PLAIN
+    else:
+        _click_zone(page, "x0/whole_wall")
+        page.locator("#zone-panel-mode-search").check()
+    _apply(page)
 
 
 def test_control_a_range_already_stored_survives_edits_elsewhere_byte_for_byte(tmp_path: Path, browser: Browser) -> None:

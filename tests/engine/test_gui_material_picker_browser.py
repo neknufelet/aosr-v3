@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import wait_candidates_shown
+from tests.engine._zone_material_steps import open_groups, row_options, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import (
@@ -124,6 +124,100 @@ def test_new_zone_inherits_previous_candidate_list(picker: Page) -> None:
     expect(picker.locator("#zone-panel-picked")).to_contain_text("沿用上一塊", timeout=2000)
     _apply(picker)
     assert picker.evaluate("zoneDesign.zones.yL.auto1.allowed") == [WOOL, "none"]
+
+
+def _save_group(page: Page, name: str, allowed: list[str], ranges: dict[str, object]) -> None:
+    page.evaluate("data => window.materialPreferences.request(data)", {
+        "action": "group", "name": name, "group": {"allowed": allowed, "ranges": ranges},
+    })
+
+
+def test_switching_groups_twice_does_not_restore_removed_material(picker: Page) -> None:
+    first = "glass_wool_24k"
+    last = "glass_wool_96k"
+    _save_group(picker, "第一組", [first, "none"], {})
+    _save_group(picker, "第二組", [last, "none"], {})
+    _click_zone(picker, "yL/z1")
+    menu = picker.get_by_label("我的材料組", exact=True)
+    menu.select_option(label="第一組")
+    expect(picker.locator("#zone-panel-picked .mp-tag")).to_have_text(["24K 玻璃棉✕"])
+    menu.select_option(label="第二組")
+    expect(picker.locator("#zone-panel-picked .mp-tag")).to_have_text(["96K 玻璃棉✕"])
+    _apply(picker)
+    assert set(picker.evaluate("zoneDesign.zones.yL.z1.allowed")) == {last, "none"}
+
+
+def test_group_draft_does_not_change_another_zones_saved_range_card(picker: Page) -> None:
+    _click_zone(picker, "yL/z1")
+    row_options(picker, WOOL)
+    picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
+    picker.locator(f"#zone-panel-range-{WOOL}-cavity-high").fill("150")
+    _apply(picker)
+    _save_group(picker, "窄空腔", [WOOL, "none"], {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0, 0.1]}})
+    open_groups(picker)
+    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
+    summary = picker.locator('.zv-search-group[data-zones="yL/z1"] .zv-group-summary')
+    saved_text, saved_summary = card.inner_text(), summary.inner_text()
+    _click_zone(picker, "yL/z3")
+    picker.get_by_label("我的材料組", exact=True).select_option(label="窄空腔")
+    row_options(picker, WOOL)
+    picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
+    expect(picker.locator(f"#zone-panel-range-{WOOL}-cavity-high")).to_have_value("100")
+    expect(card).to_have_text(saved_text)
+    expect(summary).to_have_text(saved_summary)
+    assert picker.evaluate("zoneDesign.zones.yL.z1.ranges.glass_wool_48k.cavity_m") == [0, 0.15]
+
+
+def test_search_group_count_uses_the_same_rows_for_selected_and_total(picker: Page) -> None:
+    _save_group(picker, "三種棉", ["glass_wool_24k", WOOL, "glass_wool_96k", "none"], {})
+    _click_zone(picker, "yL/z1")
+    picker.get_by_label("我的材料組", exact=True).select_option(label="三種棉")
+    group = picker.locator("#zone-material-adjustable")
+    expect(group.locator(".mp-count")).to_have_text("已選 3／共 3")
+    search = picker.get_by_role("searchbox", name="找材料")
+    search.fill(WOOL)
+    expect(group.locator(".mp-count")).to_have_text("已選 1／共 1符合 1 種")
+    expect(group.get_by_role("checkbox")).to_have_count(1)
+    expect(group.get_by_role("checkbox")).to_be_checked()
+    expect(picker.locator("#zone-panel-picked .mp-tag")).to_have_count(3)
+    search.fill("")
+    expect(group.locator(".mp-count")).to_have_text("已選 3／共 3")
+
+
+@pytest.mark.parametrize("name", ["玻璃", "岩棉"])
+def test_search_for_named_material_excludes_pet_fabric(picker: Page, name: str) -> None:
+    _click_zone(picker, "yL/z1")
+    wait_candidates_shown(picker)
+    search = picker.get_by_role("searchbox", name="找材料")
+    pet = picker.locator("#zone-panel-pick-fabric_pet_a_gap100")
+    search.fill("fabric_pet_a_gap100")
+    expect(pet).to_be_visible()
+    search.fill(name)
+    expect(pet).to_have_count(0)
+
+
+def test_range_fields_and_saved_cards_show_millimetres(picker: Page) -> None:
+    _click_zone(picker, "yL/z1")
+    row_options(picker, WOOL)
+    picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
+    fields = picker.locator(f"#zone-panel-range-{WOOL}")
+    expect(fields.locator(".zv-unit")).to_have_text(["mm", "mm"])
+    expect(fields.locator("select").first.locator("option")).to_have_text(["50", "100", "200"])
+    fields.locator("#zone-panel-range-glass_wool_48k-porous-high").select_option(label="100")
+    fields.locator("#zone-panel-range-glass_wool_48k-cavity-high").fill("150")
+    _apply(picker)
+    assert picker.evaluate("zoneDesign.zones.yL.z1.ranges.glass_wool_48k") == {
+        "porous_m": [0.05, 0.1], "cavity_m": [0, 0.15],
+    }
+    open_groups(picker)
+    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
+    expect(card).to_have_text("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
+
+
+def test_default_range_card_also_shows_millimetres(picker: Page) -> None:
+    open_groups(picker)
+    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
+    expect(card).to_have_text("可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
 
 
 def test_300_materials_keep_the_list_short_and_search_by_model(tmp_path: Path, browser: Browser) -> None:

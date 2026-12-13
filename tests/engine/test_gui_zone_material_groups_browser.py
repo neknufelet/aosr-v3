@@ -436,6 +436,8 @@ def test_constructions_can_be_assigned_but_only_standalone_ones_can_be_checked(t
         expect(page.locator("#zone-panel")).to_contain_text("自編面板 air")
         expect(page.locator("#zone-panel-now-fixed")).to_have_count(1)
         expect(select.locator("[aria-checked=true]")).to_have_attribute("value", "panel_air")
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "yL/z1")
         _pick_search(page)
         for backing in ("rigid", "air"):
             page.locator("#zone-panel-picker-search").fill(f"panel_{backing}")
@@ -444,7 +446,18 @@ def test_constructions_can_be_assigned_but_only_standalone_ones_can_be_checked(t
             expect(page.locator(f"#zone-panel-row-panel_{backing}")).to_have_count(0)
             choice.click()
         page.locator("#zone-panel-picker-search").fill("panel_zone_wall")
-        expect(page.locator("#zone-panel-pick-panel_zone_wall")).to_be_disabled()
+        forbidden = page.locator("#zone-panel-pick-panel_zone_wall")
+        expect(forbidden).to_be_visible()
+        expect(forbidden).to_be_disabled()
+        expect(forbidden).not_to_be_checked()
+        forbidden.evaluate("button => button.click()")
+        page.get_by_role("searchbox", name="找材料").press("Enter")
+        expect(forbidden).not_to_be_checked()
+        expect(page.locator("#zone-panel-row-panel_zone_wall")).to_have_count(0)
+        _apply(page)
+        saved_choices = set(page.evaluate("zoneDesign.zones.yL.z1.allowed"))
+        assert {"panel_rigid", "panel_air"} <= saved_choices
+        assert "panel_zone_wall" not in saved_choices
         assert watched.page_errors == [] and watched.console_errors == []
 
 

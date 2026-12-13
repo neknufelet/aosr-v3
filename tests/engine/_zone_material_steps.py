@@ -51,6 +51,15 @@ def show_fixed_rows(page: Page) -> None:
         more.click()
 
 
+def show_all_picker_matches(page: Page) -> None:
+    """展開搜尋結果的首批上限，讓考卷能驗每一筆。"""
+    groups = page.locator("#zone-panel-picker > details[open]")
+    for group in groups.all():
+        more = group.get_by_role("button", name="再顯示")
+        if more.count():
+            more.click()
+
+
 def open_groups(page: Page) -> None:
     groups = page.locator("#zone-groups")
     if groups.get_attribute("open") is None:

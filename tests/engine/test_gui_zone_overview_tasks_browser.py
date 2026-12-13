@@ -436,8 +436,8 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
     「＝其他牆面」只在選到的都是算進規則的牆區時才標。"""
     _prepare(tmp_path)
     usable = """walls => zoneLibrary.filter(entry => entry.kind === 'fixed' &&
-        walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id).sort()"""
-    options = "options => options.map(option => option.value).filter(Boolean).sort()"
+        walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id)"""
+    options = "options => options.map(option => option.value).filter(Boolean)"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)

@@ -1147,16 +1147,17 @@ function rangeParts(entry) {
 // 材料頁那一份（公尺）：棉厚最薄到最厚、空腔下上（沒有空腔是 null）。
 function pageRange(entry) { return {porous: entry.porous_thickness.range_m, cavity: entry.cavity?.initial_m ? entry.cavity.range_m : null}; }
 // 一區那一種現在實際用的範圍：寫了就是它（沒寫空腔照材料頁），沒寫就是材料頁那一份。
-function ownRange(item, entry) {
-  const page = pageRange(entry), own = ownKey(draft?.groupRanges ?? item.ranges, entry.id);
+function ownRange(item, entry, ranges = item.ranges) {
+  const page = pageRange(entry), own = ownKey(ranges, entry.id);
   return {porous: own?.porous_m ?? page.porous, cavity: own?.cavity_m ?? page.cavity};
 }
+function editingRange(item, entry) { return ownRange(item, entry, draft.groupRanges ?? item.ranges); }
 // 格子裡的字：棉厚是下拉的值（產品厚度的原數，公尺，存檔逐位照它），空腔寫毫米。
 function rangeText(part, metres) { return part === "porous" ? String(metres) : String(Math.round(metres * 1000)); }  // 空腔是數字格：不帶逗號
 // 小框打開時每一對格子帶出什麼：會拿到這一種的區（套用後清單裡有它的）現在用的都一樣，就是那一對（values 是原數、texts 是格子裡的字）；
 // 不一樣是 null（兩格空著）。
 function shownRange(items, lists, entry) {
-  const having = items.filter((item, index) => lists[index].includes(entry.id)).map(item => ownRange(item, entry));
+  const having = items.filter((item, index) => lists[index].includes(entry.id)).map(item => editingRange(item, entry));
   const pair = part => {
     const same = having.length && having.every(range => JSON.stringify(range[part]) === JSON.stringify(having[0][part]));
     return same && having[0][part] ? {values: having[0][part], texts: having[0][part].map(metres => rangeText(part, metres))} : null;
@@ -1214,7 +1215,7 @@ function rangeEdits(items, ticks) {
 function samePair(left, right) { return Boolean(left) && Boolean(right) && left[0] === right[0] && left[1] === right[1]; }
 // 每一區套用後的範圍：只寫套用後清單裡有那一種的區；一種都不剩是 null（整格拿掉）。
 // 小框裡親手改過的那一格就記下來，跟材料頁一樣也記（老闆 12-02 選「記住我填的數字」，Astra 再審 #1473 r1-6：修前跟材料頁
-// 一樣就不寫，之後材料頁從 25 cm 放寬到 30 cm，這一區跟著變 30 cm）。沒改過、也沒記過的照舊跟材料頁走。
+// 一樣就不寫，之後材料頁從 250 mm 放寬到 300 mm，這一區跟著變 300 mm）。沒改過、也沒記過的照舊跟材料頁走。
 // 回 Map（區 → 那一份或 null）；一格都沒改回 undefined（各區的範圍一個字都不碰）。
 function plannedRanges(items, lists, edits) {
   if (!edits.size && !draft.groupRanges) return undefined;
@@ -1224,7 +1225,7 @@ function plannedRanges(items, lists, edits) {
       : {...(item.ranges ?? {})};
     for (const [id, edit] of edits) {
       if (!lists[index].includes(id)) continue;
-      const own = ownRange(item, edit.entry), stored = ownKey(draft.groupRanges ?? item.ranges, id);
+      const own = editingRange(item, edit.entry), stored = ownKey(draft.groupRanges ?? item.ranges, id);
       const porous = edit.porous ?? own.porous, cavity = edit.cavity ?? own.cavity;
       // 棉厚是必填的那一格：只改空腔也要連棉厚一起寫（寫的是這一區現在用的那一份）。
       const keepCavity = Boolean(cavity) && (Boolean(edit.cavity) || Boolean(stored?.cavity_m));
@@ -1681,11 +1682,11 @@ function rangeRow(entry, items, ticks, sync) {
   };
   for (const part of ["porous", "cavity"].filter(key => parts[key])) {
     const group = el("span", "zv-rpart"); group.id = `zone-panel-range-${entry.id}-${part}`;
-    group.append(el("span", "zv-rname", RANGE_WORDS[part]), "從", cell(part, 0), "到", cell(part, 1), el("span", "zv-unit", "cm"));
+    group.append(el("span", "zv-rname", RANGE_WORDS[part]), "從", cell(part, 0), "到", cell(part, 1), el("span", "zv-unit", "mm"));
     if (!shown[part]) { const mixed = el("small", "zv-mixed", "各區不同；不動它，各區照目前的"); mixed.id = `${group.id}-mixed`; group.append(mixed); }
     if (!shown[part]) {
       const values = items.flatMap((item, index) => ticks.lists[index].includes(entry.id)
-        ? [`${item.label.numberText} ${mmPair(ownRange(item, entry)[part])}`] : []);
+        ? [`${item.label.numberText} ${mmPair(editingRange(item, entry)[part])}`] : []);
       group.append(el("small", "zv-current-ranges", values.join("、") + " mm"));
     }
     row.append(group);
@@ -1873,7 +1874,7 @@ function describeRange(line, items, ticks, entry) {
   for (const part of ["porous", "cavity"].filter(key => parts[key])) {
     const pair = draftPair(entry, part, shown[part]).pair ?? shown[part]?.values;
     pairs[part] = pair;
-    narrowed ||= pair ? !samePair(pair, page[part]) : items.some((item, i) => ticks.lists[i].includes(entry.id) && !samePair(ownRange(item, entry)[part], page[part]));
+    narrowed ||= pair ? !samePair(pair, page[part]) : items.some((item, i) => ticks.lists[i].includes(entry.id) && !samePair(editingRange(item, entry)[part], page[part]));
   }
   const edited = draftDepth(items);
   const selecting = items.filter((item, i) => ticks.lists[i].includes(entry.id));
@@ -1885,7 +1886,7 @@ function describeRange(line, items, ticks, entry) {
   const limit = Math.min(zoneLimit, entry.max_total_depth_m ?? Infinity);
   let cap = "";
   if (!mixed && applicable.length && applicable.every(item => {
-    const own = ownRange(item, entry);
+    const own = editingRange(item, entry);
     const thick = parts.porous ? (pairs.porous ?? own.porous)[1] : entry.porous.thickness_m;
     const cavity = parts.cavity ? (pairs.cavity ?? own.cavity)[1] : (entry.cavity?.initial_m ?? 0);
     return limit < thick + cavity + (entry.front_depth_m?.[1] ?? 0) - 1e-9;
@@ -2294,7 +2295,8 @@ function saveMaterialGroup(items, raw) {
 }
 
 function useMaterialGroup(items, raw, name, group) {
-  const ids = [...new Set([...raw.ids, ...group.allowed])];
+  // 勾選會從各區原來的清單重算，換組時仍要處理前一組已經拿掉的代號。
+  const ids = [...new Set([...raw.ids, ...items.flatMap(ownList), ...group.allowed])];
   const unavailable = new Set();
   draft.ticks = Object.fromEntries(ids.map(id => [id, Object.fromEntries(items.map(item => {
     const wanted = group.allowed.includes(id);
@@ -2786,10 +2788,10 @@ function ruleCard(group) {
   const rule = view.inferred.rule;
   return rule?.mode === "search" && rule.key === group.key && rule.zones.every(item => group.zones.includes(item));
 }
-// 一段範圍寫成字（公分）：兩端一樣寫一個數。
-function spanWords(pair) { return pair[0] === pair[1] ? `${centimetres(pair[0])}` : `${centimetres(pair[0])}～${centimetres(pair[1])}`; }
-// 「棉 5～10 cm、空腔 0～15 cm」（#1199）：材料沒有空腔就只寫棉。第三階段頁的預覽寫法同這一句（gradient.js）。
-function rangeWords(range) { return [`棉 ${spanWords(range.porous)} cm`, ...(range.cavity ? [`空腔 ${spanWords(range.cavity)} cm`] : [])].join("、"); }
+// 一段範圍寫成毫米：兩端一樣寫一個數。
+function spanWords(pair) { return pair[0] === pair[1] ? millimetres(pair[0]) : `${millimetres(pair[0])}～${millimetres(pair[1])}`; }
+// 「棉 50～100 mm、空腔 0～150 mm」：材料沒有空腔就只寫棉。
+function rangeWords(range) { return [`棉 ${spanWords(range.porous)} mm`, ...(range.cavity ? [`空腔 ${spanWords(range.cavity)} mm`] : [])].join("、"); }
 function zoneRangeDescription(setting, entry, who = "這一區") {
   return `${who}自己的範圍：${rangeWords(ownRange(setting, entry))}（材料頁是${rangeWords(pageRange(entry))}）`;
 }

@@ -42,10 +42,10 @@ window.zoneMaterialPicker = (() => {
   }
   function searchText(entry, family, wall) {
     const types = {
-      porous: "棉 布 多孔吸音 玻璃棉 岩棉",
+      porous: "棉 布 多孔吸音",
       perforated: "穿孔 開孔 微孔板 共振吸音",
       slotted: "開縫 開槽 共振吸音",
-      board: "薄板 鋼板 共振吸音",
+      board: "薄板 共振吸音",
       other: "其他",
     };
     const windowEntry = entry.placement?.group === "door_window" ||
@@ -231,7 +231,7 @@ window.zoneMaterialPicker = (() => {
       const groups = listedTypes.map(data => {
         const [type] = data, key = filterKey(type, quickMode);
         const rows = matches.filter(item => item.type === type);
-        const selected = entries.filter(item => item.type === type && picked.has(item.entry.id));
+        const selected = rows.filter(item => picked.has(item.entry.id));
         const active = filtersFor(type, quickMode);
         const visible = rows.filter(item => constructionMatches(item, active));
         return {data, type, key, rows, selected, active, visible};
@@ -247,7 +247,7 @@ window.zoneMaterialPicker = (() => {
         const {data, type, key, rows, selected, active, visible} = group;
         const section = node("details", "mp-group");
         section.id = `zone-material-${type}`;
-        const openByDefault = query || quickMode ? rows.length > 0 : single || selected.length > 0;
+        const openByDefault = query || quickMode ? rows.length > 0 : single || selectedFamilies(type).length > 0;
         section.open = opened[key] ?? openByDefault;
         const missed = selected.filter(item => tooDeep.has(item.entry.id)).length;
         const heading = groupSummary(data, selected.length, missed,

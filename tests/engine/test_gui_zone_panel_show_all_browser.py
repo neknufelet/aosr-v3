@@ -78,8 +78,8 @@ def test_fixed_picker_groups_rows_and_remembers_folds(tmp_path: Path, browser: B
         page.locator("#zone-page-close").click()
         _fixed_panel(page, "floor")
         show_fixed_rows(page)
-        assert sorted(_values(page, "#zone-panel-material [role=radio]")) == sorted(FLOOR_CHOICES)
-        assert sorted(_values(page, "#zone-material-fixed [role=radio]")) == sorted(FLOOR_CHOICES)
+        assert _values(page, "#zone-panel-material [role=radio]") == FLOOR_CHOICES
+        assert _values(page, "#zone-material-fixed [role=radio]") == FLOOR_CHOICES
         expect(page.locator(f"#zone-material-fixed [value={FLOOR_WOOD}]")).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -96,6 +96,7 @@ def test_search_expands_matching_groups_and_restores_the_users_fold(tmp_path: Pa
         products = page.locator("#zone-material-fixed")
         expect(adjustable.locator(":scope > summary")).to_contain_text("可以調整")
         expect(products.locator(":scope > summary")).to_contain_text("固定不動")
+        expect(page.locator("#zone-panel-picker > details")).to_have_count(2)
         wool = adjustable.locator("#zone-panel-pick-glass_wool_48k")
         expect(wool).to_be_checked()
         adjustable.locator(":scope > summary").click()
@@ -104,6 +105,11 @@ def test_search_expands_matching_groups_and_restores_the_users_fold(tmp_path: Pa
         expect(wool).to_be_visible()
         page.get_by_role("searchbox", name="找材料").fill("")
         expect(wool).to_be_hidden()
+        page.locator("#zone-panel-mode-keep_original").check()
+        page.locator("#zone-panel-mode-search").check()
+        expect(wool).to_be_hidden()
+        adjustable.locator(":scope > summary").click()
+        expect(wool).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
 
 

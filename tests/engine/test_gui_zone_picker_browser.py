@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Locator, Page, expect
 
-from tests.engine._zone_material_steps import open_groups
+from tests.engine._zone_material_steps import open_groups, show_all_picker_matches
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._construction_cases import construction
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
@@ -44,11 +44,15 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
             e.backing !== 'zone_wall' && !e.placement.surfaces.includes('yL')).length""")
         expect(page.locator(".zv-picker-foot")).to_contain_text(f"只能貼在別面的 {elsewhere} 筆不列")
         search.fill("玻璃")
+        show_all_picker_matches(page)
         for group, kind in (("#zone-material-fixed", "fixed"), ("#zone-material-adjustable", "optimizable")):
             options = page.locator(group).get_by_role("checkbox")
             assert options.count() and kind in options.evaluate_all("rows => rows.map(row => row.dataset.entryKind)")
-            expect(options.locator("mark").first).to_have_text("玻璃")
-            expect(options.locator(".zv-description").first).to_be_visible()
+            for option in options.all():
+                highlight = option.locator("strong mark")
+                expect(highlight, f"{option.get_attribute('id')} 應標亮「玻璃」").to_have_text("玻璃")
+                expect(highlight).to_be_visible()
+                expect(option.locator(".zv-description")).to_be_visible()
         search.fill("NoMatch")
         expect(page.locator("#zone-panel-form")).to_contain_text("沒有符合「NoMatch」的")
         search.press("Escape")
@@ -70,9 +74,11 @@ def _visible_candidate_texts(page: Page, rows: Locator) -> list[str]:
         if menu.get_attribute("open") is None:
             menu.locator("summary").press("Enter")
     return cast(list[str], rows.evaluate_all("""rows => rows.map(row => {
-        const copy = row.cloneNode(true);
-        copy.querySelectorAll(".zv-detail-curve").forEach(plot => plot.remove());
-        return copy.textContent;
+        let text = row.innerText;
+        for (const plot of row.querySelectorAll(".zv-detail-curve")) {
+            if (plot.getClientRects().length && plot.innerText) text = text.replace(plot.innerText, "");
+        }
+        return text.split("\\n").filter(Boolean).join("\\n");
     })"""))
 
 
@@ -711,9 +717,13 @@ def test_enter_skips_the_first_disabled_match(tmp_path: Path, browser: Browser) 
         page.locator("#zone-panel-picker-search").focus()
         search = page.locator("#zone-panel-picker-search")
         search.fill("48K 玻璃棉")
-        options = page.locator("#zone-panel-picker button[role=checkbox][aria-checked=false]:enabled:visible")
-        expect(options).to_have_count(1)
-        expect(options.first).to_have_id("zone-panel-pick-keyboard_sample")
+        show_all_picker_matches(page)
+        options = page.locator("#zone-panel-picker button[role=checkbox][aria-checked=false]:visible")
+        expected = page.evaluate("""() => zoneLibrary.filter(entry => entry.label.includes("48K 玻璃棉") &&
+          entry.kind !== "optimizable").map(entry => entry.id).sort()""")
+        assert len(expected) > 1
+        assert options.evaluate_all("rows => rows.map(row => row.value).sort()") == expected
+        expect(options.locator("xpath=self::button[not(@disabled)]")).to_have_count(1)
         expect(page.locator("#zone-panel-pick-keyboard_sample")).to_be_enabled()
         search.press("Enter")
         expect(search).to_have_value("")
@@ -911,8 +921,12 @@ def test_enter_on_a_partly_listed_covered_product_preserves_its_zones(tmp_path: 
         name = detail.locator(f"[data-member={product}] span").first.inner_text()
         search = page.get_by_role("searchbox", name="找材料")
         search.fill(name)
+        expect(row).to_be_visible()
+        expect(row).to_have_attribute("data-remove-only", "")
+        expect(row).to_have_attribute("aria-checked", "mixed")
         search.press("Enter")
         expect(search).to_have_value(name)
         expect(row.locator("xpath=..")).to_contain_text("已經包含")
+        expect(row).to_have_attribute("aria-checked", "mixed")
         _apply(page)
         assert page.evaluate(_ALLOWED) == {"yL/" + key: choices for key, choices in allowed.items()}

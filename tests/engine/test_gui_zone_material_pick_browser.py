@@ -389,6 +389,19 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
         assert watched.page_errors == [] and watched.console_errors == []
 
 
+def _expect_read_only_members(page: Page, family: str, products: list[str]) -> None:
+    detail = page.locator(f"#zone-panel-members-{family}")
+    expect(detail.locator("summary")).to_have_text(f"查看 {len(products)} 種現成尺寸")
+    if detail.get_attribute("open") is None:
+        detail.locator("summary").click()
+    assert detail.locator("[data-member]").evaluate_all("els => els.map(e => e.dataset.member)") == products
+    for product in products:
+        expect(page.locator(f"#zone-panel-pick-{product}")).to_have_count(0)
+        nested = detail.locator(f"[data-member={product}]")
+        expect(nested).to_be_visible()
+        expect(nested.get_by_role("button")).to_be_disabled()
+
+
 def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Path, browser: Browser) -> None:
     """三種玻璃棉各自展開唯讀規格；取消家族後可單選成品，套用後保留選擇。"""
     _prepare(tmp_path)
@@ -403,14 +416,7 @@ def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Pa
         _pick_search(page)
         page.locator("#zone-panel-picker-search").focus()
         for family in WOOLS[:-1]:
-            detail = page.locator(f"#zone-panel-members-{family}")
-            expect(detail.locator("summary")).to_have_text(f"查看 {len(covered[family])} 種現成尺寸")
-            detail.locator("summary").click()
-            assert detail.locator("[data-member]").evaluate_all("els => els.map(e => e.dataset.member)") == covered[family]
-            for product in covered[family]:
-                expect(page.locator(f"#zone-panel-pick-{product}")).to_have_count(0)
-                expect(detail.locator(f"[data-member={product}]")).to_be_visible()
-                expect(detail.locator(f"[data-member={product}] button")).to_be_disabled()
+            _expect_read_only_members(page, family, covered[family])
         page.locator("#zone-panel-picker-search").fill(PLAIN_PRODUCT)
         expect(page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}")).to_be_enabled()
         page.locator("#zone-panel-picker-search").fill("")
@@ -422,7 +428,9 @@ def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Pa
             page.locator("#zone-panel-picker-search").fill(product)
             expect(page.locator(f"#zone-panel-pick-{product}")).to_be_enabled()
             expect(page.locator(f"#zone-panel-pick-{product} .zv-covered-why")).to_have_count(0)
-        expect(page.locator(f"#zone-panel-pick-{covered['glass_wool_24k'][0]}")).to_have_count(0)
+        page.locator("#zone-panel-picker-search").clear()
+        for family in WOOLS[1:-1]:
+            _expect_read_only_members(page, family, covered[family])
         page.locator("#zone-panel-picker-search").fill(covered["glass_wool_48k"][0])
         page.locator(f"#zone-panel-pick-{covered['glass_wool_48k'][0]}").click()
         _apply(page)
@@ -449,25 +457,37 @@ def test_fixed_products_stay_folded_and_the_line_says_how_many_there_are_and_how
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        catalog_count = cast(int, page.evaluate("() => zoneLibrary.filter(entry => entry.kind !== 'optimizable').length"))
+        catalog_count = cast(int, page.evaluate("""() => {
+            const nested = new Set(zoneLibrary.filter(entry => entry.kind === 'optimizable' &&
+                entry.placement.surfaces.includes('yL')).flatMap(entry => entry.preset_members ?? []));
+            return zoneLibrary.filter(entry => (entry.kind === 'fixed' || (entry.kind === 'construction' &&
+                entry.backing !== 'zone_wall')) && entry.placement.surfaces.includes('yL') && !nested.has(entry.id)).length;
+        }"""))
         assert catalog_count > 4
         _click_zone(page, "yL/auto1")
         _pick_search(page)
         products = page.locator("#zone-material-fixed")
         head = products.locator(":scope > summary")
-        expect(head).to_contain_text("已選 0／共 24")
+        expect(head.locator(".mp-count")).to_have_text(f"已選 0／共 {catalog_count}")
         assert products.get_attribute("open") is None
         head.click()
         expect(products.get_by_role("checkbox")).to_have_count(4)
         products.get_by_role("button", name="再顯示").click()
-        assert products.get_by_role("checkbox").count() > 4
-        expect(products.get_by_role("checkbox")).to_have_count(24)
-        page.locator("#zone-panel-picker-search").fill(PLAIN_PRODUCT)
+        expect(products.get_by_role("checkbox")).to_have_count(catalog_count)
+        unchecked = products.locator("[role=checkbox][aria-checked=false]:visible")
+        expect(unchecked).to_have_count(catalog_count)
         page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}").click()
-        expect(head).to_contain_text("已選 1／共 1")
+        pressed = products.locator(".mp-chips button[aria-pressed=true]")
+        while pressed.count():
+            pressed.first.click()
+        more = products.get_by_role("button", name="再顯示")
+        if more.count():
+            more.click()
+        expect(products.locator("[role=checkbox]:visible")).to_have_count(catalog_count)
+        expect(unchecked).to_have_count(catalog_count - 1)
+        expect(products.locator("[role=checkbox][aria-checked=true]")).to_have_id(f"zone-panel-pick-{PLAIN_PRODUCT}")
         expect(page.locator(f"#zone-panel-row-{PLAIN_PRODUCT}")).to_be_visible()
-        page.locator("#zone-panel-picker-search").fill("")
-        expect(head).to_contain_text("已選 1／共 24")
+        expect(head.locator(".mp-count")).to_have_text(f"已選 1／共 {catalog_count}")
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 5 種裡選，每一區各自最佳化。")
         assert watched.page_errors == [] and watched.console_errors == []
 
