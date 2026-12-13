@@ -50,6 +50,26 @@ def _runs(folder: Path) -> list[Path]:
     return sorted((folder / "runs").glob("*.json"))
 
 
+@pytest.mark.parametrize(("status", "words"), [
+    ("failed", "原牆上一次沒算完。"),
+    ("stopped", "原牆上一次的計算已停止。"),
+])
+def test_baseline_that_did_not_finish_uses_plain_words(
+        tmp_path: Path, design_text: str, status: str, words: str) -> None:
+    _put(tmp_path, DESIGN_RUN, design_text)
+    design = SchemeResult.model_validate_json(design_text)
+    baseline = derive_baseline(design.scheme).scheme
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        (tmp_path / "runs" / f"{OLD_RUN}.json").write_text(json.dumps({
+            "run_id": OLD_RUN, "status": status, "scheme_id": baseline.scheme_id, "started_at": 1,
+            "physics_identity": design.physics_identity, "attempt": 2, "stderr_path": str(tmp_path / "missing.stderr"),
+        }), encoding="utf-8")
+        reply = client.get(f"/api/results/{DESIGN_RUN}/zones")
+    assert reply.status_code == 200, reply.text
+    assert (reply.json()["state"], reply.json()["auto_start"]) == ("failed", False)
+    assert reply.json()["state_text"] == words
+
+
 @pytest.mark.parametrize(("fault", "reason"), [
     ("scattering", "原方案「before」讀不進來：前牆散射係數：要在 0 到 1 之間"),
     ("purpose", "原方案「before」讀不進來：方案用途：缺這一格"),
@@ -177,7 +197,9 @@ def _first_layer(page: Page, *, baseline_done: bool) -> None:
     expect(cards.locator(".rs-before")).to_have_count(cards.count())
     expect(cards.locator(".rs-arrow")).to_have_text(["→"] * cards.count())
     baseline_id = page.evaluate("() => document.querySelector('#zone-baseline-link a').getAttribute('href').split('/').pop()")
-    reply = httpx.get(f"{page.url.split('/results/')[0]}/api/results/{baseline_id}", trust_env=False, timeout=120).json()
+    baseline_url = f"{page.url.split('/results/')[0]}/api/results/{baseline_id}"
+    assert page.evaluate("(url) => performance.getEntriesByName(url).length", baseline_url) == 0
+    reply = httpx.get(baseline_url, trust_env=False, timeout=120).json()
     before = {figure["key"]: figure["value_text"] for figure in reply["summary"]["figures"]}
     keys = cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)")
     expect(cards.locator(".rs-before")).to_have_text([before[key] for key in keys])

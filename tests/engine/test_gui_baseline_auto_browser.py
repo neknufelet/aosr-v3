@@ -70,7 +70,7 @@ def test_a_run_the_page_started_that_fails_is_started_once_more_then_the_reason_
     伺服器又說還能開就再送一次（帶新的那一筆）；到次數了照伺服器那一句講，不再送。"""
     _save(tmp_path, result)
     sent: list[object] = []
-    gave_up = "原牆基準上一次沒算完（failed）。"
+    gave_up = "原牆上一次沒算完。"
     views = [_zones("failed", can_start=True, auto_start=True, baseline_run_id=FIRST),
              _zones("running", running=True, baseline_run_id=SECOND),
              _zones("failed", can_start=True, auto_start=True, baseline_run_id=SECOND),

@@ -1,6 +1,7 @@
 """從同一場已存細算與擺位檢查，整理 04 可以切換的方案。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from aosr.gui.result_view import ResultView, _frequency_plot_data, frequency_res
 from aosr.gui.search_view import search_path
 from aosr.gui.zone_result import BaselineRefused, derive_baseline, is_zoned
 from aosr.reporting.result import SchemeResult
-from aosr.search.labels import STABILITY_LIMITATION, trial_label
+from aosr.search.labels import STABILITY_LIMITATION
 from aosr.search.placement_stability import StabilityArithmetic
 from aosr.search.placement_stability_attach import _read_refined, fresh_summary
 from aosr.search.placement_stability_record import is_stale, read_summary
@@ -19,6 +20,16 @@ from aosr.search.refine import RefineRow
 from aosr.search.report_comparison import read_refinement_rows, scored_refinements
 from aosr.search.run import SearchStatus
 from aosr.search.store import SearchStore
+
+
+GROUP_NAMES = ("A 組", "B 組", "C 組")
+
+
+@dataclass(frozen=True)
+class _ChoiceSet:
+    ranked: tuple[RefineRow, ...]
+    arithmetic: StabilityArithmetic | None
+    available: tuple[tuple[str, RefineRow, SchemeResult], ...]
 
 
 def _stability(store: SearchStore) -> StabilityArithmetic | None:
@@ -78,59 +89,73 @@ def _comparison(row: RefineRow, recommended: RefineRow, worst: dict[int | None, 
     return f"優點 {'、'.join(better) or '這兩項沒有領先'}，代價 {'、'.join(worse) or '這兩項沒有較差'}。"
 
 
-def _stability_note(arithmetic: StabilityArithmetic | None) -> str:
+def _stability_note(arithmetic: StabilityArithmetic | None, groups: dict[int | None, str]) -> str:
     winner = arithmetic.minimax_winner if arithmetic else None
     if winner is None or arithmetic is None:
         return "沒有存下可用的 2 公分擺位檢查。"
     bounds = next((item for item in arithmetic.finalists if item.finalist == winner), None)
     costs = f"（原擺位扣分 {winner.original_cost:.4f}，挪動後最差 {bounds.worst:.4f}）" if bounds else ""
-    return f"擺位搜尋時 {trial_label(winner.trial_number)} 最穩{costs}。貼材後尚未另存擺位檢查。{STABILITY_LIMITATION}"
+    name = groups.get(winner.trial_number, "另一組")
+    return f"擺位搜尋時 {name} 最穩{costs}。貼材後尚未另存擺位檢查。{STABILITY_LIMITATION}"
 
 
-def _cards(store: SearchStore, opened: SchemeResult, ranked: tuple[RefineRow, ...],
-           arithmetic: StabilityArithmetic | None) -> dict[str, object]:
+def _ordered_choices(store: SearchStore, ranked: tuple[RefineRow, ...],
+                     arithmetic: StabilityArithmetic | None) -> _ChoiceSet:
     winner = arithmetic.minimax_winner if arithmetic else None
     stable_row = next((row for row in ranked if winner is not None and row.trial_number == winner.trial_number), None)
     ordered = (stable_row, *(row for row in ranked if row != stable_row)) if stable_row is not None else ranked
-    available = [(row, saved) for row in ordered[:3] if (saved := _saved(store, row.trial_number)) is not None]
-    if not available:
-        return {}
-    recommended = available[0][0]
-    stable = stable_row is not None and recommended == stable_row
+    available = ((row, saved) for row in ordered[:len(GROUP_NAMES)] if (saved := _saved(store, row.trial_number)) is not None)
+    return _ChoiceSet(ranked, arithmetic, tuple((name, row, saved) for name, (row, saved) in zip(GROUP_NAMES, available)))
+
+
+def _cards(opened: SchemeResult, choices: _ChoiceSet) -> dict[str, object]:
+    recommended = choices.available[0][1]
+    arithmetic = choices.arithmetic
+    winner = arithmetic.minimax_winner if arithmetic else None
+    stable = winner is not None and recommended.trial_number == winner.trial_number
     incomplete = {item.finalist.trial_number for item in arithmetic.minimax_incomplete} if arithmetic else set()
     worst = {item.finalist.trial_number: item.worst for item in arithmetic.finalists
              if item.finalist.trial_number not in incomplete and isfinite(item.worst)} if arithmetic else {}
     cards: list[dict[str, object]] = []
-    for row, saved in available:
+    for name, row, saved in choices.available:
         current = saved.origin == opened.origin
         recommendation = "挪 2 公分時最差扣分最少。" if stable else "讀得到的細算裡分數最高。"
         note = recommendation if row == recommended else _comparison(row, recommended, worst)
-        cards.append({"label": trial_label(row.trial_number), "current": current, "recommended": row == recommended,
-                      "top_score": row == ranked[0], "note": note, "preview": None if current else _preview(saved)})
-    return {"cards": cards, "stability_note": _stability_note(arithmetic)}
+        cards.append({"label": name, "current": current, "recommended": row == recommended,
+                      "top_score": row == choices.ranked[0], "note": note, "preview": None if current else _preview(saved)})
+    groups = {row.trial_number: name for name, row, _saved_result in choices.available}
+    return {"cards": cards, "stability_note": _stability_note(arithmetic, groups)}
 
 
-def _result_choices(data_dir: Path, opened: SchemeResult) -> dict[str, object]:
+def _result_choices(data_dir: Path, opened: SchemeResult) -> _ChoiceSet | None:
     """只有結果出處能對上同一場、同一組細算，才帶回其他候選。單跑不靠房名猜配對。"""
     origin = opened.origin
     if origin.search_id is None or origin.kind not in ("search_candidate", "search_baseline"):
-        return {}
+        return None
     try:
         store = SearchStore.open(search_path(data_dir / "searches", origin.search_id))
         saved = _saved(store, origin.trial_number)
         if saved is None or (saved.scheme, saved.pairs, saved.physics_identity, saved.purpose_settings) != (
                 opened.scheme, opened.pairs, opened.physics_identity, opened.purpose_settings):
-            return {}
+            return None
         ranked = tuple(row for row in scored_refinements(read_refinement_rows(store))
                        if row.total_cost is not None and isfinite(row.total_cost))
-        return _cards(store, opened, ranked, _stability(store))
+        choices = _ordered_choices(store, ranked, _stability(store))
+        return choices if choices.available else None
     except (OSError, ValueError):
-        return {}
+        return None
+
+
+def result_group(data_dir: Path, opened: SchemeResult) -> str:
+    choices = _result_choices(data_dir, opened)
+    if choices is None:
+        return GROUP_NAMES[0]
+    return next((name for name, _row, saved in choices.available if saved.origin == opened.origin), "")
 
 
 def result_summary_fields(data_dir: Path, result: SchemeResult, view: ResultView,
                           registry: QualityTargets) -> dict[str, object]:
     fields: dict[str, object] = {"summary": build_summary(result, view, registry).model_dump()}
     if choices := _result_choices(data_dir, result):
-        fields["result_choices"] = choices
+        fields["result_choices"] = _cards(result, choices)
     return fields

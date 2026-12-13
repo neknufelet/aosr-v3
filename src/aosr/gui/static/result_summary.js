@@ -116,7 +116,7 @@ function pickChoice(choice) {
 }
 function drawChoices() {
   const choices = first.view.result_choices;
-  const cards = choices?.cards || [{label: "本次方案", recommended: true, current: true,
+  const cards = choices?.cards || [{label: "A 組", recommended: true, current: true,
     note: "這一跑只存了這一組結果。"}];
   const box = byId("result-choice-box"), group = byId("result-choices");
   byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有存下 2 公分擺位檢查。";
@@ -132,7 +132,7 @@ function drawChoices() {
     radio.setAttribute("aria-label", choice.label);
     radio.addEventListener("change", () => pickChoice(choice));
     const words = element("span", "rs-choice-text");
-    const badge = choice.recommended ? "推薦" : choice.top_score ? "備選 · 分數最高" : "備選";
+    const badge = choice.recommended ? "推薦" : choice.top_score ? "分數最好" : "備選";
     words.append(element("b", "", choice.label), element("span", "rs-choice-badge", badge));
     if (choice.current && cards.length > 1) words.append(element("span", "rs-cap", "這一跑"));
     words.append(element("small", "", choice.note));
@@ -149,8 +149,12 @@ function drawPieces() {
   picture.toggleAttribute("hidden", !pieces || Boolean(pickedChoice));
   list.replaceChildren(...(build?.rows || []).map((row) =>
     element("li", "", `${row.where_text} · ${row.method_text}`)));
-  const note = pieces ? "" : pickedChoice ? "這一組沒有存下可列的貼材清單。"
-    : first.zones?.state === "same" ? "這一跑的牆面和原牆相同。" : "這一跑沒有存下可列的貼材清單。";
+  let note = "";
+  if (!pieces) {
+    if (pickedChoice) note = "這一組沒有存下可列的貼材清單。";
+    else if (!first.zones) note = window.zoneBaselineProblem ? "貼材清單讀不到，重新整理這一頁再試" : "貼材清單讀取中";
+    else note = first.zones.state === "same" ? "這一跑的牆面和原牆相同。" : "這一跑沒有存下可列的貼材清單。";
+  }
   byId("result-pieces-note").textContent = note;
   if (pieces && !pickedChoice) drawPiecesPlan(picture, build.rows, first.view.plan);
 }
@@ -702,13 +706,13 @@ function fallBackWithoutBuild() {
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box"), problem = window.zoneBaselineProblem;
-  const show = !pickedChoice && first.tab === "overview" && (Boolean(problem) || (Boolean(zones?.zoned) && zones.state !== "same"));
+  const show = !pickedChoice && first.tab === "overview" && (problem || !zones || (zones.zoned && zones.state !== "same"));
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
   byId("baseline-say").textContent = zones?.state === "done"
     ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
-    : problem ? problem : zones.running || zones.auto_start ? "原牆還在算" : zones.state_text;
+    : problem || (!zones ? "原牆讀取中" : zones.running || zones.auto_start ? "原牆還在算" : zones.state_text);
 }
 // 讀原牆那一份的數字；讀不到就照講、下一次讀到附表時再試（不記成讀過）。
 async function loadBaseline() {
@@ -721,7 +725,7 @@ async function loadBaseline() {
     response = await fetch(`/api/results/${id}`);
     if (response.ok) got = await response.json();
   } catch { got = null; }
-  if (first.baselineFor !== id) return;  // 讀的時候換了一份
+  if (first.baselineFor !== id || first.zones?.baseline_preview) return;  // 讀的時候換了一份，或附表已送來數字
   first.baseline = got;
   if (!got) {
     first.baselineFor = null;
@@ -808,23 +812,31 @@ window.drawFirstLayer = (view) => {
   drawChoices();
   fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawPieces(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
-  if (first.zones || window.zoneBaselineProblem) { drawBaseline(); loadBaseline(); }  // 附表比結果先到或第一次就讀不到時補畫原牆那一格
+  drawBaseline();
+  loadBaseline();
   syncTabVisibility();
   showView(first.view3);
 };
-window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
+window.drawFirstLayerBaseline = () => {
+  if (first.view) { drawBaseline(); drawPieces(); }
+};
 window.drawFirstLayerZones = (zones) => {
   const baselineId = zones.state === "done" ? zones.baseline_run_id : null;
   if (first.baselineFor && first.baselineFor !== baselineId) {
     first.baseline = null;
     first.baselineFor = null;
   }
+  if (baselineId && zones.baseline_preview) {
+    first.baseline = zones.baseline_preview;
+    first.baselineFor = baselineId;
+    first.baselineError = "";
+  }
   first.zones = zones;
   if (!first.view) return;
   const shown = first.tab;
   fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawPieces(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
-  if (first.tab !== shown) drawPane();  // 附表到了只有換了分頁才重畫左圖：不把正在看（放大過）的圖洗掉
+  if (first.tab !== shown || zones.baseline_preview) drawPane();  // 有新的原牆曲線才重畫，避免洗掉正在看的圖
   syncTabVisibility();
 };
 window.addEventListener("DOMContentLoaded", () => {

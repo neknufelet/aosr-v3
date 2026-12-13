@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.app import GuiHandlers
 from aosr.gui.result_view import ResultView, build_result_view
@@ -62,13 +62,40 @@ def test_treatment_is_visible_before_opening_details(
         _screenshot(page, "04-result.png" if ready else "04-result-pending.png")
 
 
+def test_treatment_says_it_is_loading_until_the_zone_table_arrives(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    _save(tmp_path, result)
+    pending_routes: list[Route] = []
+
+    def hold_zones(route: Route) -> None:
+        pending_routes.append(route)
+
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.route(f"**/api/results/{RUN_ID}/zones", hold_zones)
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.locator("#result-figures .rs-number")).to_have_count(5, timeout=60_000)
+        expect(page.locator("#result-pieces-note")).to_have_text("貼材清單讀取中", timeout=1_500)
+        expect(page.locator("#baseline-say")).to_have_text("原牆讀取中")
+        expect(page.locator("#result-figures .rs-before")).to_have_count(0)
+        patch = {"wall": "x0", "u_m": [0, 1], "v_m": [0, 1]}
+        pending_routes[0].fulfill(json=_zones("running", running=True, build={
+            "lead_text": "貼 1.0 m² 以後", "rows": [{"where_text": "前牆", "method_text": "玻璃棉", "patches": [patch]}]}))
+        expect(page.locator("#result-pieces li")).to_have_text(["前牆 · 玻璃棉"])
+        expect(page.locator("#baseline-say")).to_have_text("原牆還在算")
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("surface", ["cards", "list"])
 def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
-        tmp_path: Path, browser: Browser, result: SchemeResult, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, browser: Browser, result: SchemeResult, monkeypatch: pytest.MonkeyPatch, surface: str) -> None:
     store, registry, status, _, compute = report_case(tmp_path, monkeypatch)
     add_backfill_finalist(store, status)
     attach(store, registry, status, compute)
     selected = SchemeResult.model_validate_json(store.refine_result_path(7).read_bytes())
     _save(tmp_path, selected)
+    recommended_run = "a" * 32
+    (tmp_path / "results" / f"{recommended_run}.json").write_bytes(store.refine_result_path(9).read_bytes())
 
     def load(_self: GuiHandlers, path: Path, _targets: Path) -> LoadedResult:
         saved = SchemeResult.model_validate_json(path.read_bytes())
@@ -81,20 +108,31 @@ def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
     monkeypatch.setattr("aosr.gui.app.build_result_view", view)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
+        if surface == "list":
+            page.goto(f"{base}/?step=04", wait_until="domcontentloaded")
+            for run_id, name in ((recommended_run, "A 組"), (RUN_ID, "B 組")):
+                cells = page.locator(f'#results-list tr[data-run-id="{run_id}"] td')
+                expect(cells.nth(4)).to_have_text(name, timeout=10_000)
+            expect(page.locator("#results-list")).not_to_contain_text("試算 ")
+            return
         page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
         expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
         choices = page.locator("#result-choices")
         expect(choices.get_by_role("radio")).to_have_count(3)
-        expect(choices.locator("[data-recommended=true]")).to_contain_text("試算 9")
-        expect(choices.locator("[data-recommended=false]").first).to_contain_text("試算 7")
+        expect(choices.locator(".rs-choice b")).to_have_text(["A 組", "B 組", "C 組"])
+        expect(choices.locator("[data-recommended=true] b")).to_have_text("A 組")
+        expect(choices.locator("[data-recommended=true] .rs-choice-badge")).to_have_text("推薦")
+        expect(choices.locator("[data-recommended=false]").first.locator("b")).to_have_text("B 組")
+        expect(choices.locator("[data-recommended=false]").first.locator(".rs-choice-badge")).to_have_text("分數最好")
         expect(choices.locator("[data-recommended=false] small")).to_have_count(2)
         for line in choices.locator("[data-recommended=false] small").all():
             expect(line).to_contain_text("優點")
             expect(line).to_contain_text("代價")
-        expect(choices.get_by_role("radio", name="試算 7")).to_be_checked()
-        choices.get_by_role("radio", name="試算 9").check()
-        expect(choices.get_by_role("radio", name="試算 9")).to_be_checked()
+        expect(choices.get_by_role("radio", name="B 組")).to_be_checked()
+        choices.get_by_role("radio", name="A 組").check()
+        expect(choices.get_by_role("radio", name="A 組")).to_be_checked()
         expect(page.get_by_text("擺位挪 2 公分的檢查", exact=True)).to_be_visible()
+        expect(page.locator("#result-stability-note")).to_contain_text("擺位搜尋時 A 組 最穩")
 
 
 @pytest.mark.parametrize("check_text", [True, False], ids=["plain-list", "open-row"])
