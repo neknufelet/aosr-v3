@@ -25,6 +25,7 @@ _SEAT = '#ss-plan polygon.now[data-drag="now-seat"]'
 _SPEAKER = '#ss-plan polygon.now[data-drag="now-speaker"]'
 _SAVE = f"/api/schemes/{NAME}"
 _FACTS = f"/api/search-jobs/schemes/{NAME}"
+_WALL = {"x0": "y0", "y0": "x0"}
 
 
 def _scheme(path: Path) -> Scheme:
@@ -239,3 +240,125 @@ def test_a_y_front_uses_the_speakers_midpoint_x_even_with_a_different_search_axi
         moved = _show_and_read(page, url, path)
         assert moved.receiver_set.primary.position_m == pytest.approx((2.5, 3.1, 1.2))
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def _room_position(wall: str, depth: float, across: float, height: float) -> tuple[float, float, float]:
+    return (depth, across, height) if wall == "x0" else (across, depth, height)
+
+
+def _staggered(path: Path, wall: str, *, stagger: bool = True) -> None:
+    """兩支喇叭前後差 1 m，沿牆相距 0.8 m。主位和周圍點同時偏 0.2 m。"""
+    document = _scheme(path).model_dump(mode="json")
+    room = document["scene"]["room_m"]
+    if wall == "y0":
+        room["Lx"], room["Ly"] = room["Ly"], room["Lx"]
+    for key, depth, across in (("left", 1.0 if stagger else 1.5, 1.6), ("right", 2.0 if stagger else 1.5, 2.4)):
+        document["speakers"][key] = dict(zip(("x", "y", "z"), _room_position(wall, depth, across, 1.2), strict=True))
+    for point, depth in zip(document["receiver_set"]["points"], (3.7, 3.8), strict=True):
+        point["position_m"] = _room_position(wall, depth, 1.8, 1.2)
+    path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
+
+
+def _assert_seat_and_surrounding(saved: Scheme, wall: str, depth: float, across: float, height: float) -> None:
+    assert saved.receiver_set.primary.position_m == pytest.approx(_room_position(wall, depth, across, height))
+    surrounding, = [point for point in saved.receiver_set.points if point.role == "surrounding"]
+    assert surrounding.position_m == pytest.approx(_room_position(wall, depth + 0.1, across, height))
+
+
+@pytest.mark.parametrize("wall", ["x0", "y0"])
+@pytest.mark.parametrize(("action", "depth", "height", "speaker_shift"), [
+    ('#posture [data-posture="listening"]', 3.7, 1.05, 0.0),
+    ('#speaker-kind [data-kind="floorstanding"]', 3.7, 1.2, 0.0),
+    ('#speaker-mount [data-mount="desk"]', 3.7, 1.2, 0.0),
+    ("#now-listen=2.4", 3.9, 1.2, 0.0),
+    ("seat-drag", 4.2, 1.2, 0.0),
+    ("speaker-drag", 4.2, 1.2, 0.5),
+], ids=["mode", "kind", "mount", "distance", "seat-drag", "speaker-drag"])
+def test_staggered_speakers_keep_depth_when_aligning_manual_edits(
+    browser: Browser, tmp_path: Path, wall: str, action: str, depth: float, height: float, speaker_shift: float,
+) -> None:
+    data = _data(tmp_path)
+    if not action.startswith("#speaker-mount"):
+        _no_mode(data)
+    path = data / "schemes" / f"{NAME}.json"
+    _staggered(path, wall)
+    with _serve(data, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", viewport_width=1440) as watched:
+        page = watched.page
+        expect(page.locator("#now-listen")).to_have_value("2.2")
+        assert page.locator("#front-wall").input_value() == wall
+        with page.expect_response(lambda response: response.request.method == "PUT" and response.url.endswith(_SAVE)) as reply:
+            if action == "speaker-drag":
+                x, y, scale = _grab_left(page)
+                _drag(page, x, y, 0.0, 0.5 * scale)
+            else:
+                _edit(page, action)
+        assert reply.value.ok
+        page.wait_for_function("window.pendingSaves() === null")
+        saved = _show_and_read(page, url, path)
+        _LOG.info("%s %s → PUT %s，主位 %s", wall, action, reply.value.status, saved.receiver_set.primary.position_m)
+        _assert_seat_and_surrounding(saved, wall, depth, 2.0, height)
+        for key, before_depth, across in (("left", 1.0, 1.6), ("right", 2.0, 2.4)):
+            speaker = saved.speakers[key]
+            assert speaker.as_tuple()[:2] == pytest.approx(_room_position(wall, before_depth + speaker_shift, across, 0)[:2])
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_speaker_kind_uses_the_selected_front_wall(browser: Browser, tmp_path: Path) -> None:
+    data = _no_mode(_data(tmp_path))
+    path = data / "schemes" / f"{NAME}.json"
+    _staggered(path, "x0", stagger=False)
+    with _serve(data, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}") as watched:
+        page = watched.page
+        expect(page.locator("#now-listen")).to_have_value("2.2")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        on_tab(page, "#front-wall").select_option("y0")
+        kind = on_tab(page, '#speaker-kind [data-kind="floorstanding"]')
+        with page.expect_response(lambda response: response.request.method == "PUT" and response.url.endswith(_SAVE)) as reply:
+            kind.click()
+        assert reply.value.ok
+        saved = _show_and_read(page, url, path)
+        assert saved.receiver_set.primary.position_m == pytest.approx((1.5, 1.8, 1.2))
+
+
+@pytest.mark.parametrize("wall", ["x0", "y0"])
+@pytest.mark.parametrize(("baseline", "symmetry", "stagger"), [
+    (False, True, True), (True, True, True), (False, True, False), (True, False, True),
+], ids=["candidate", "original", "offset-candidate", "asymmetric-original"])
+def test_using_a_result_uses_its_own_front_wall(
+    browser: Browser, tmp_path: Path, wall: str, baseline: bool, symmetry: bool, stagger: bool,
+) -> None:
+    data = _no_mode(_data(tmp_path))
+    path = data / "schemes" / f"{NAME}.json"
+    _staggered(path, wall, stagger=stagger)
+    placed = _placed(data, 0.0) | {"front_wall": wall}
+    _staggered(path, _WALL[wall])  # 現在的方案與歷史結果面向不同。
+    rows = _rows()
+    row, = cast(list[Record], rows["rows"])
+    if baseline:
+        row["trial"] = None
+    label = "baseline" if baseline else "0"
+    replies = {
+        "/api/search-jobs": {"jobs": [_job("j1")]},
+        "/api/search-jobs/j1/placements": rows,
+        f"/api/search-jobs/j1/placements/{label}": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed},
+    }
+    with _serve(data, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        if not symmetry:
+            response = page.request.put(f"{url}/api/designs/{NAME}", data={"scheme_id": NAME, "left_right_symmetry": "off"})
+            assert response.ok
+        _answer(page, url, replies, {})
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        assert page.locator("#front-wall").input_value() == _WALL[wall]
+        with page.expect_response(lambda response: response.request.method == "PUT" and response.url.endswith(_SAVE)) as reply:
+            go.click()
+        assert reply.value.ok
+        page.wait_for_url(lambda address: "step=03" in address)
+        saved = _show_and_read(page, url, path)
+        _LOG.info("%s 對稱 %s，歷史前牆 %s → PUT %s，主位 %s", label, symmetry, wall, reply.value.status,
+                  saved.receiver_set.primary.position_m)
+        _assert_seat_and_surrounding(saved, wall, 3.7, 2.0 if symmetry else 1.8, 1.2)
+        for key, point in cast(dict[str, Record], placed["speakers"]).items():
+            assert saved.speakers[key].as_tuple() == (point["x"], point["y"], point["z"])

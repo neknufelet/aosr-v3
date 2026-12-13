@@ -217,10 +217,9 @@ async function followClouds(before, next) {
   }
 }
 
-async function alignPlacement(next, name, wall = null, before = null) {
+async function alignPlacement(next, name, wall, before = null) {
   const [left, right] = Object.values(next.speakers);
-  // 手調照現在擺位採用的前牆。沒有可用的前牆（各做法的舊結果、只改高度），照兩支喇叭分開的方向。
-  const lateral = wall ? 1 - WALL[wall][0] : (Math.abs(left.x - right.x) > Math.abs(left.y - right.y) ? 0 : 1);
+  const lateral = 1 - WALL[wall][0];
   const key = XY[lateral], points = next.receiver_set.points;
   const primary = points.find((point) => point.role === "primary");
   const middle = (left[key] + right[key]) / 2, shift = middle - primary.position_m[lateral];
@@ -237,7 +236,7 @@ async function alignPlacement(next, name, wall = null, before = null) {
 }
 window.alignSearchPlacement = alignPlacement;
 
-async function savePlacement(next, wall = null, before = null) {
+async function savePlacement(next, wall, before = null) {
   await alignPlacement(next, owner, wall, before);
   return save(next);
 }
@@ -266,7 +265,7 @@ function moveLayout({wall, changes}) {
         point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
       }
     }
-    await savePlacement(next, now.spacing_m > 0 && now.listening_distance_m > 0 ? wall : null, before);
+    await savePlacement(next, wall, before);
   }, "now-message");
 }
 window.moveSearchLayout = moveLayout;
@@ -287,10 +286,12 @@ function pickPosture(name) {
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
+  const wall = window.searchFrontWall();  // 前牆跟方案名稱一起在這次操作時取定。
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     const base = await current();
-    const stored = await savePlacement(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    const edited = await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name});
+    const stored = await savePlacement(await followHeight(edited.scheme), wall);
     if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
@@ -403,16 +404,18 @@ function standAtEar(before, next) {
 
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
+  const wall = window.searchFrontWall();
   later(async () => {
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
     const before = next.speaker_setup?.mount;
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     next = (await call("/api/input-edit", "POST", {scheme: next, action: "speaker_kind", value: kind})).scheme;
-    await savePlacement(standAtEar(before, await followHeight(next)));
+    await savePlacement(standAtEar(before, await followHeight(next)), wall);
   }, "speaker-kind-message");
 }
 function pickMount(mount) {
+  const wall = window.searchFrontWall();
   later(async () => {
     let next = await current();
     if (next.speaker_setup?.mount === mount) return;
@@ -422,7 +425,7 @@ function pickMount(mount) {
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     if (next.speaker_setup.mount !== mount) next = (await call("/api/input-edit", "POST", {scheme: next, action: "mount", value: mount})).scheme;
     // 從落地或桌面換回腳架：兩支放到主位耳高（主線 standAtEar，逐塊審主線 02 A6）；沒設過喇叭的照擺法給的高度。
-    await savePlacement(standAtEar(before, await followHeight(next)));
+    await savePlacement(standAtEar(before, await followHeight(next)), wall);
   }, "speaker-kind-message");
 }
 

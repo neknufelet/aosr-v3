@@ -324,7 +324,7 @@ async function use(event) {
       if (found.placement.bottom_center_m) item.placement.bottom_center_m = [...found.placement.bottom_center_m];
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
-    await window.alignSearchPlacement(scheme, name);
+    await window.alignSearchPlacement(scheme, name, placed.front_wall);
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     leaving = true;
