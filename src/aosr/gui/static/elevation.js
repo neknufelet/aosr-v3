@@ -838,7 +838,7 @@ function pairWords(wall, key) {
   return partner ? `位置和${zoneCalled(...partner)}左右對稱` : "";
 }
 // 開關底下那一句與立面圖上那條線的字（#1265 單元 3 之二第 A 條，示意圖 input-page-v3 第 2 段）：講成鏡子；
-// 在不在房間正中照伺服器的判斷（axis.centred），不另算。只改輸入頁，「這間房貼什麼」那一頁的「左右對稱」字樣照舊。
+// 在不在房間正中照伺服器的判斷（axis.centred），不另算。尺寸表和切區共用同一組開關。
 // 輸入頁上自己寫的幾句（還在等、選取框裡那兩句）也一起叫鏡子（第二趟決定第 6 條）；伺服器回來的原因字（跨在對稱軸上…、
 // 定不出對稱軸…）照原樣接上，不在這裡改字（下面 startsWith 那一行比的就是伺服器的字）。
 const MIRROR_LINE_WORDS = "鏡子：兩支喇叭的中線";
@@ -861,7 +861,7 @@ function refreshAxisControl() {
     lastMirror.set(scheme, {layout: mirrorLayout(), partners: result.partners, left: result.axis.left, complete: true});
   }
   const sideOnly = elevationWall && result?.axis && !result.axis.centred && result.projections[elevationWall][0] !== elevationWall;
-  const title = $("elevation-panel").closest("#zone-page") ? "左右對稱" : "兩邊一起畫";
+  const title = "兩邊一起畫";
   $("elevation-symmetry-title").textContent = sideOnly ? `${title}（只切${wallNames[elevationWall]}）` : title;
   $("elevation-axis-words").textContent = on ? inputAxisWords(result) : "";
   $("elevation-centre-axis").hidden = !sideOnly;
@@ -1090,6 +1090,11 @@ function renderClearSlot(wall) {
   // 存檔那一路（forgetClearUndo）只在還能復原時叫。房間高度清空那一刻先重畫立面圖（markStale 先叫 renderInputBars），那一句已經不在。
   // 以前清掉鈕在等圖面檢查回來之後才畫，空檔裡清空高度會被塞回去（#1265 單元 3 之二第二趟追加第 2 條），所以改到 cut 裡。
   const slot = $("elevation-clear-slot"); slot.replaceChildren();
+  const count = wallZones(wall).filter(zone => zone.area === "rectangle").length;
+  if ($("zone-face-whole")) {
+    $("zone-face-whole").setAttribute("aria-pressed", String(!count));
+    $("zone-face-cut").setAttribute("aria-pressed", String(Boolean(count)));
+  }
   if (clearedWall?.wall === wall && clearUndoable()) {
     const said = document.createElement("span"); said.id = "elevation-cleared"; said.setAttribute("role", "status");
     said.textContent = `已清掉${wallNames[wall]} ${clearedWall.count} 區｜`;
@@ -1099,9 +1104,8 @@ function renderClearSlot(wall) {
     said.append(undo); slot.append(said);
     return;
   }
-  const count = wallZones(wall).filter(zone => zone.area === "rectangle").length;
   const clear = document.createElement("button"); clear.type = "button"; clear.id = "elevation-clear"; clear.className = "danger";
-  clear.textContent = slot.closest("#zone-page") ? "清掉這面" : "清掉這一面的切法";
+  clear.textContent = slot.closest("#zone-page") ? "清掉這一面" : "清掉這一面的切法";
   clear.disabled = !count;
   clear.onclick = () => action(async () => {
     const zones = structuredClone(wallZones(wall)), design = structuredClone(zoneDesign?.zones?.[wall] ?? null);
@@ -1143,6 +1147,12 @@ function showElevationWall(name) {
   renderElevation();
 }
 window.showElevationWall = showElevationWall;
+window.startElevationBox = () => {
+  elevationSelected = null;
+  renderElevation();
+  $("zone-face-cut").setAttribute("aria-pressed", "true");
+  $("zone-face-whole").setAttribute("aria-pressed", "false");
+};
 // 打開一份方案時第 2 段先看前牆（#1265 單元 5c）：牆名照伺服器依喇叭與座位排的那一套（WALL_ROLES 認的「前牆」）。
 // 分不出前後（牆名是座標名）就不換：開頁那一份沒選任何一面，換方案時留著上一份選的那一面。只在打開那一下叫，
 // 之後搬喇叭、牆名換了都不搶使用者選的那一面。回選了哪一面，沒換回 null。
@@ -1172,6 +1182,7 @@ function renderElevation() {
   if (!on) showSelectionBanner = false;
   if (bannerOwner && (!on || bannerOwner !== scheme)) banner();
   if (mirrorWarning) { note(mirrorWarning.message, mirrorWarning.kind); resultBanner(mirrorWarning); }
+  window.renderDimensionTabs?.();
   const buttons = $("elevation-walls"); buttons.replaceChildren();
   for (const name of Object.keys(wallNames)) {
     const button = document.createElement("button"); button.id = `elevation-wall-${name}`; button.type = "button"; button.className = "wall";

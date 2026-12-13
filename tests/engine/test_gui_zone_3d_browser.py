@@ -41,13 +41,13 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         face = page.locator("#zone-face-map")
         expect(face.locator(f".zv-zone[data-wall={name}][data-selected=true]")).not_to_have_count(0)
         expect(picture).to_have_count(0)
-        expect(page.locator(".zv-tabs")).to_have_count(0)  # 選了區：右欄整個是小框，分頁那排收起來、「切區」還在
+        expect(page.locator("#zone-page .zv-tabs:visible #zone-tab-cut")).to_have_attribute("aria-pressed", "false")
         expect(page.locator("#zone-page-close")).to_be_visible()
         page.locator("#zone-face-back").click()  # 回 3D：選的那一塊放掉
         expect(picture).to_be_visible()
         expect(picture.locator("polygon[data-selected=true]")).to_have_count(0)
         expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator(".zv-tabs #zone-page-close")).to_have_text("切區")
+        expect(page.locator(".zv-tabs #zone-tab-cut, .zv-tabs #zone-page-close")).to_have_text(["切區", "尺寸表"])
         page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
         expect(face).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)

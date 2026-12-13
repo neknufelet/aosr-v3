@@ -407,7 +407,7 @@ def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Br
         open_fold(page, "zone-numbers-fold")
         places = {"#material-kind-x0": "#wall-original-editor", "#zone-page-open": "#elevation-list",
                   "#zoned-list-x0": "#zone-numbers-fold", "#zone-goto-x0-whole_wall": "#elevation-list",
-                  "#elevation-clear": "#elevation-wall-line", "#elevation-symmetry-on": "#elevation-panel"}
+                  "#elevation-clear": "#dimension-controls", "#elevation-symmetry-on": "#dimension-controls"}
         for box, holder in places.items():
             expect(page.locator(box)).to_have_count(1)
             expect(page.locator(f"{holder} {box}")).to_have_count(1)
@@ -418,7 +418,8 @@ def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Br
             expect(page.get_by_label(label)).to_have_count(1)
             assert page.get_by_label(label).evaluate("node => '#' + node.id") == box, label
         expect(page.locator("#depth-room, [id^='depth-wall-']")).to_have_count(0)
-        expect(page.get_by_role("button", name="◂ 回貼什麼")).to_have_count(1)
+        expect(page.get_by_role("button", name="◂ 回貼什麼")).to_have_count(0)
+        expect(page.get_by_role("button", name="展開圖", exact=True)).to_have_count(1)
         expect(page.locator("#scheme-zone-open")).to_have_count(0)
         expect(page.locator("#zone-table-fold")).to_have_count(0)  # 舊做法表整張拆了（#1265 單元 3 之二第二趟）
         duplicated = page.evaluate("""() => { const ids = [...document.querySelectorAll('[id]')].map(node => node.id);

@@ -370,7 +370,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 /* 視窗高度先留給標題、狀態與結果列，中間兩欄各自捲動。 */
 #zone-page:not([hidden]){height:100dvh;min-height:0;display:flex;flex-direction:column}
 #zone-page .zv-head,#zone-page .zv-foot{flex:none}
-#zone-page .zv-main{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+#zone-page .zv-main{flex:1;min-height:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr)}
 #zone-page .zv-mapwrap{overflow:auto}
 #zone-page .zv-side{min-height:0;padding:0}
 #zone-page .zv-notes{min-height:0;max-height:15vh;overflow:auto}
@@ -446,21 +446,22 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 
 #zone-page #zone-groups .zv-num {font-size:13px}
 
-/* 分區頁借用輸入頁的立面圖；左欄可捲，完成鈕在同一欄頂端。 */
-#zone-page :is(.zv-side,.zv-foot)[inert]{opacity:.55}
+/* 分區頁借用輸入頁的立面圖，右欄保留換面和切區工具。 */
+#zone-page :is(.zv-prior,.zv-foot)[inert]{opacity:.55}
 #zone-page #elevation-panel{overflow:auto;min-width:0}
 #zone-page .cutrow{display:block}
 #zone-page #elevation-walls,#zone-page #elevation-list,#zone-page .fact-editor,
 #zone-page #elevation-original-line{display:none}
-#zone-page .walls-row{position:sticky;top:0;z-index:2;align-items:center;gap:10px;padding:2px 0 8px;background:var(--paper)}
-#zone-page .zv-cut-title{font-size:17px}
+#zone-page .zv-cut-title,#zone-page .zv-tabs #zone-tab-cut[aria-pressed=true]{background:#f5c96b;color:#241d11}
+#zone-page .zv-cut-title{padding:3px 10px;font-size:14px;white-space:nowrap}
+#zone-page .zv-facebar #elevation-size{overflow:auto;max-height:100%}
 #zone-page #elevation-symmetry{margin:0;display:grid;column-gap:.6rem;align-items:center}
 #zone-page #elevation-centre-axis{grid-column:2;grid-row:1}
 #zone-page #elevation-axis-words{grid-column:1/-1;grid-row:2}
 #zone-page #elevation-symmetry:has(#elevation-centre-axis[hidden]) #elevation-axis-words{display:none}
-#zone-page #elevation-clear,#zone-page .zv-cut-done{padding:5px 12px;border-radius:0;font-size:14px}
+#zone-page #elevation-clear{padding:5px 12px;border-radius:0;font-size:14px}
 #zone-page #elevation-clear{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);text-decoration:none}
-#zone-page .zv-cut-done{margin-left:auto;background:var(--ink);color:var(--sunk)}
+#zone-page .zv-prior > :not(#zone-panel),#zone-page .zv-prior:not(:has(#zone-panel)),#zone-page #wall-step-title{display:none}
 #zone-page .wallline{margin:2px 0;color:var(--soft)}
 #zone-page #elevation svg{width:100%;height:auto;max-height:65dvh;margin:2.75rem 0 0;border:0;background:transparent}
 /* 提示與圖疊在同一格，拖曳中提示出現或收起都不能推動滑鼠下的牆面。 */
@@ -563,7 +564,8 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-main{grid-template-columns:minmax(0,1fr) 380px;gap:0;padding:0;min-height:0;border-bottom:1px solid var(--line)}
 #zone-page .zv-mapwrap{width:auto;min-width:0;padding:18px 24px 20px}
 #zone-page svg.zv-map{width:100%;max-width:898px}
-#zone-page .zv-side{border-left:1px solid var(--line);padding:18px 20px 20px;gap:14px}
+#zone-page .zv-side > .zv-tabs{position:sticky;top:0;z-index:4;background:var(--bg);box-shadow:0 -18px var(--bg)}
+#zone-page .zv-side{scroll-padding-top:90px;grid-column:2;grid-row:1/3;border-left:1px solid var(--line);padding:18px 20px 20px;gap:14px}
 #zone-page .zv-mapwrap > .zv-legend{margin:0 0 12px;font-size:13px;color:var(--soft);gap:6px 22px}
 #zone-page .zv-3d-bar{gap:12px;margin:0 0 6px}
 #zone-page button.zv-3d-toggle{background:none;border:1px solid var(--ctl-line);padding:6px 14px 6px 12px;font-size:13px;display:inline-flex;align-items:center;gap:8px}
@@ -649,6 +651,8 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-sym-fold[open] > summary{margin-bottom:4px}
 #zone-page .zv-side .zv-sym-row{gap:4px 10px}
 #zone-page .zv-side{overflow:auto}
+/* 主頁和尺寸表都預留一般捲軸的位置，換頁時工具列不會忽寬忽窄。 */
+#zone-page .zv-side,#wall-section #elevation-list{scrollbar-gutter:stable}
 #zone-page .zv-side .zv-edit{height:auto;flex:1 0 auto;min-height:460px}
 #zone-page .zv-zone.search .zv-fill{fill:rgba(228,229,231,.82);stroke:var(--bg)}
 #zone-page .zv-zone.search text,#zone-page .zv-zone.search .zv-badge text{fill:var(--sunk)}
@@ -658,5 +662,5 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}
 #zone-page .zv-side:has(.zv-editfoot){scroll-padding-bottom:72px}
 /* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
-#zone-page .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box}
-#zone-page .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
+:is(#zone-page,#zone-methods-row) .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box;line-height:1.55;font-size:15px;flex:none}
+:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}

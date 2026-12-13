@@ -216,7 +216,7 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
         expect(page.locator("#zone-symmetry-missed")).to_contain_text("左右牆不配對，各自調")
         page.screenshot(path=shots / "after-materials.png")
         page.locator("#zone-cut-yL").click()
-        expect(in_step(page, "#elevation-symmetry-title")).to_have_text("左右對稱（只切右牆）")
+        expect(in_step(page, "#elevation-symmetry-title")).to_have_text("兩邊一起畫（只切右牆）")
         expect(in_step(page, "#elevation-axis-words")).to_be_visible()
         page.screenshot(path=shots / "after-right.png")
         page.get_by_role("button", name="將喇叭與座位一起置中").click()
@@ -227,7 +227,7 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
         expect(page.locator("#receiver-left-y")).to_have_value("1.76")
         next_step = "已置中。要補上既有的框，請在原牆選取那一塊，按「補畫另一邊」。"
         expect(in_step(page, "#elevation-banner")).to_have_text(next_step)
-        page.locator("#zone-finish-cut").click()
+        page.locator("#zone-tab-flat").click()
         expect(right).to_have_count(1)
         expect(page.locator("#zone-page-note")).to_have_text(next_step)
         _complete_window_frame(page)

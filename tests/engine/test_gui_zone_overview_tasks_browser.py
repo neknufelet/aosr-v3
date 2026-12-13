@@ -662,11 +662,11 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         expect(in_step(page, "#elevation-zones")).to_have_count(0)
         expect(enter).to_be_visible()
-        # 按鈕講的是動作（去設定），不是去看。
-        expect(enter).to_have_text("◂ 回貼什麼")
+        # 尺寸表從同一排工具列回到展開圖。
+        expect(enter).to_have_text("展開圖")
         # #1265 說明字瘦身：按鈕底下那一行說明拿掉，那一列只剩按鈕。
         expect(in_step(page, "#zone-methods-row small")).to_have_count(0)
-        # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單底下），跟立面圖並排。
+        # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單上方），跟立面圖並排。
         expect(in_step(page, "#elevation-panel .card.side #zone-page-open")).to_have_count(1)
         top = "selector => document.querySelector(selector).getBoundingClientRect().top"
         assert cast(float, page.evaluate(top, "#elevation-panel")) <= cast(float, page.evaluate(top, "#zone-page-open"))
