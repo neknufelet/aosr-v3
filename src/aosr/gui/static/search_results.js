@@ -236,7 +236,9 @@ function renderPlacement(detail, caption, facts = detail) {
     .map(([label, value]) => `${label} ${fixed(value)} dB`).join("　");
   byId("pr-original-note").textContent = detail?.original ? "灰虛線為原本的位置。" :
     detail?.curves?.some((curve) => curve.points.length) ? "這一次沒有存下原本位置的頻率曲線。" : "";
-  byId("pr-room-empty").hidden = Boolean(detail?.placed);
+  const empty = byId("pr-room-empty");
+  empty.hidden = Boolean(detail?.placed);
+  empty.textContent = detail?.problem || "這一次沒有存下擺法。";
   byId("room-3d").hidden = !detail?.placed;
   lowChart(detail?.curves, detail?.original);
   if (detail?.reflections) reflectionChart(detail.reflections);
@@ -273,8 +275,9 @@ async function choose(index) {
     }
   }
   if (still()) {
-    showIssue("");
-    renderPlacement(details.get(key), caption, row);
+    const detail = details.get(key);
+    showIssue(detail?.detail || "");
+    renderPlacement(detail, caption, row);
   }
 }
 
@@ -290,7 +293,7 @@ async function drawSearchBest(turn) {
     const found = await getJson(`${rowsUrl()}/search-${trial}`);
     if (turn !== follows) return;
     preview = found;
-    showIssue("");
+    showIssue(found.detail || "");
   } catch (error) {
     if (turn !== follows) return;
     preview = null;
@@ -316,7 +319,7 @@ function renderGo() {
   byId("budget-box").hidden = running();
   byId("start").hidden = running();
   byId("pr-stop").hidden = !running() || !job.actions?.stop;
-  byId("pr-resume").hidden = !job?.actions?.resume;
+  byId("pr-resume").hidden = !summary.canResume(job);
 }
 
 function renderProgress() {
@@ -538,7 +541,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("pr-stop").addEventListener("click", stop);
   byId("pr-resume").addEventListener("click", async () => {
     const button = byId("pr-resume");
-    if (!job?.actions?.resume) return;
+    if (!summary.canResume(job)) return;
     if (!historyMode && job.scheme_id !== pageScheme()) {
       note("搜尋結果還在換成這一份方案，等一下再按。");
       return;

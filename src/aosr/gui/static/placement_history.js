@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {describe, date, resultUrl, restartUrl, resume} = window.placementProgress;
+  const {describe, date, resultUrl, restartUrl, canResume, resume} = window.placementProgress;
   const byId = (id) => document.getElementById(id);
   const el = (tag, text = "") => Object.assign(document.createElement(tag), {textContent: text});
   const link = (text, href) => Object.assign(el("a", text), {href, className: "button-link"});
@@ -57,7 +57,7 @@
     }
     if (!info.isRunning && run.scheme_id) buttons.append(link("重新開一次", restartUrl(run)));
     const fold = details(run, progress);
-    if (!info.isRunning && run.actions?.resume) buttons.append(resumeButton(run, fold));
+    if (canResume(run)) buttons.append(resumeButton(run, fold));
     actions.append(buttons, fold);
     tr.append(identity, status, best, actions);
     return tr;

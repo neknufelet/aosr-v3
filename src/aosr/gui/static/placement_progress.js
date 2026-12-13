@@ -51,6 +51,10 @@
     return `/search-start?${query}`;
   }
 
+  function canResume(run) {
+    return run?.state === "interrupted" && run.actions?.resume === true;
+  }
+
   async function resume(run) {
     const reply = await fetch(`/api/search-jobs/${encodeURIComponent(run.job_id)}/resume`, {
       method: "POST", headers: {"content-type": "application/json"}, body: "{}",
@@ -59,5 +63,5 @@
     return reply.json();
   }
 
-  window.placementProgress = {describe, date, resultUrl, restartUrl, resume};
+  window.placementProgress = {describe, date, resultUrl, restartUrl, canResume, resume};
 })();

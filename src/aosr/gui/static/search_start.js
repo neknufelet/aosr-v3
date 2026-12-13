@@ -1258,7 +1258,7 @@ function drawJob() {
   byId("job-progress-link").hidden = !job.search_url;
   if (job.search_url) byId("job-progress").href = job.search_url;
   byId("job-stop").hidden = !job.actions.stop;
-  byId("job-resume").hidden = !job.actions.resume;
+  byId("job-resume").hidden = !(job.stage_one ? job.actions.resume : window.placementProgress.canResume(job));
   byId("job-select").hidden = !job.actions.select;
   // 沒完成的那幾種結論（細算用完上限、使用者停止…）細算第一名照樣拿得出來，但要講清楚是未完成的結果。
   byId("job-select").textContent = job.state === "done" ? "把細算第一名放進結果清單、打開結果頁"
