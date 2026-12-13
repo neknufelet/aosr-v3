@@ -48,8 +48,8 @@ def test_new_search_zone_saves_explicit_builtin_candidates(tmp_path: Path, brows
         in_step(page, "#elevation-wall-yL").click()
         choose_mode(page, "yL", "z3", "search")
         open_panel(page, "yL", "z3")
-        page.locator("#zone-panel-picker-search").focus()
         for choice in ("sample_tunable", "sample_rigid", "sample_product"):
+            page.locator("#zone-panel-picker-search").fill(choice)
             box = page.locator(f"#zone-panel-pick-{choice}")
             expect(box).to_be_visible()
             expect(box).to_be_enabled()
@@ -96,7 +96,7 @@ def test_whole_candidate_cost_follows_the_choice_only_in_the_panel(tmp_path: Pat
             _click_zone(page, "yL/z3")
             _pick_search(page)
             if checked:
-                page.locator("#zone-panel-picker-search").focus()
+                page.locator("#zone-panel-picker-search").fill(choice)
                 page.locator(f"#zone-panel-pick-{choice}").click()
             else:
                 row_options(page, choice)
@@ -130,7 +130,7 @@ def test_only_tunable_candidates_and_none_show_no_cost_in_all_three_views(tmp_pa
         open_groups(page)
         _click_zone(page, "yL/z3")
         _pick_search(page)
-        page.locator("#zone-panel-picker-search").focus()
+        page.locator("#zone-panel-picker-search").fill("sample_tunable")
         page.locator("#zone-panel-pick-sample_tunable").click()
         expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
         _expect_candidate_cost(page.locator("#zone-panel-form"), False)

@@ -20,7 +20,7 @@ from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
-from tests.engine._zone_material_steps import pick_fixed_row, row_options
+from tests.engine._zone_material_steps import pick_fixed_row, row_options, show_fixed_rows
 from tests.engine._input_page_steps import open_scheme, open_zone_page, press_save
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -234,7 +234,7 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         page.locator("#zone-special-edit-1").click()
         assert page.evaluate(_SELECTED) == ["y0/auto1"]
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不貼（原本的牆）")
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
@@ -313,6 +313,15 @@ def _prepare_fixed_only_group(tmp_path: Path, searching: set[str]) -> None:
     _prepare(tmp_path, {**SAMPLE_DESIGN, "zones": fixed})
 
 
+def _check_reference_vpr_in_candidate_search(page: Page) -> None:
+    """合成庫的 VPR 仍能找到，但勾不了。"""
+    page.get_by_role("searchbox", name="找材料").fill(VPR)
+    vpr = page.locator(f"#zone-panel-pick-{VPR}")
+    expect(vpr).to_be_visible()
+    expect(vpr).to_contain_text("VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
+    expect(vpr).to_be_disabled()
+
+
 def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_no_other(tmp_path: Path, browser: Browser) -> None:
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -338,9 +347,8 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
         shorter_everywhere = {**dict.fromkeys(searching, shorter), "y0/auto1": [*SHORT, "glass_wool_24k"]}
         # 從合併後的卡選區，小框加一筆普通成品，套用到整組。
         page.locator("#zone-group-select").click()
-        page.locator("#zone-panel-picker-search").focus()
-        # （#1208 起合成庫那幾筆 VPR 列著但勾不了，另有考卷；這裡加的是一筆一般的固定成品。）
-        expect(page.locator(f"#zone-panel-pick-{VPR}")).to_contain_text("VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
+        _check_reference_vpr_in_candidate_search(page)
+        page.get_by_role("searchbox", name="找材料").fill(PRODUCT)
         page.locator(f"#zone-panel-pick-{PRODUCT}").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {zone: [*own, PRODUCT] for zone, own in shorter_everywhere.items()}
@@ -427,12 +435,8 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
     """天花、地板也點得到，同一個面板；材料只列那一面能貼的（伺服器每一筆給的「能用在哪幾面」），地板能貼的跟牆不一樣。
     「＝其他牆面」只在選到的都是算進規則的牆區時才標。"""
     _prepare(tmp_path)
-    usable = """walls => {
-        const families = walls.length === 1 && ['floor', 'ceiling'].includes(walls[0])
-            ? ['surface', 'porous', 'resonant', 'custom'] : ['porous', 'resonant', 'surface', 'custom'];
-        return families.flatMap(family => zoneLibrary.filter(entry => entry.kind === 'fixed' &&
-            entry.placement.family === family && walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id));
-    }"""
+    usable = """walls => zoneLibrary.filter(entry => entry.kind === 'fixed' &&
+        walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id)"""
     options = "options => options.map(option => option.value).filter(Boolean)"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -440,18 +444,23 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         on_ceiling, on_floor, on_wall = (cast(list[str], page.evaluate(usable, [wall])) for wall in ("ceiling", "floor", "yL"))
         assert on_ceiling and on_wall and set(on_floor) != set(on_wall)
         _click_zone(page, "ceiling/auto1")
-        expect(page.locator("#zone-panel h2")).to_have_text("天花 3")
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name("天花 3")
+        expect(page.locator("#zone-panel .mp-zone-size")).to_have_text("寬 5.2 × 深 2.25 m")
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == on_ceiling
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.screenshot(path=str(tmp_path / "ceiling-picked.png"))
         page.locator("#zone-panel-cancel").click()
         _click_zone(page, "floor/auto1")
-        expect(page.locator("#zone-panel h2")).to_have_text("地板 4")
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name("地板 4")
+        expect(page.locator("#zone-panel .mp-zone-size")).to_be_visible()
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == on_floor
         # 地板與牆一起選：只列兩面都能貼的。
         _click_zone(page, "yL/auto1")
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == cast(list[str], page.evaluate(usable, ["floor", "yL"]))
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -475,6 +484,7 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-same")).to_have_count(0)
+        show_fixed_rows(page)
         marked = [value for value, words in cast(list[list[str]], page.locator("#zone-panel-material [role=radio]").evaluate_all(option_words))
                   if words.endswith("（＝其他牆面）")]
         assert marked == [VPR]
@@ -690,13 +700,17 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         _click_zone(page, "yL/z3")
         _expect_value(page, marked, ["yL/z3"])
         number = page.locator("#zone-map [data-wall='yL'][data-zone='z3'] .zv-badge text").text_content()
-        expect(page.locator("#zone-panel h2")).to_have_text(f"前牆 {number}")
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name(f"前牆 {number}")
+        expect(page.locator("#zone-panel .mp-zone-size")).to_have_text("寬 1.2 × 高 1.3 m")
         assert "（正在改）" not in page.locator("#zone-panel h2").inner_text()
         # 選到最佳化材料：底下講從哪幾種裡挑；套用後那一區的清單就是那幾種。
         expect(page.locator("#zone-panel-search-from")).to_have_count(0)
         page.locator("#zone-panel-mode-search").check()
+        expect(page.locator("#zone-panel-picked strong")).to_have_text("這一區已選 3 種")
+        page.locator("#zone-panel-candidate-info > summary").click()
         # （#1199：是哪幾種改在底下的材料框一種一列勾著，這一句只講幾種。）
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 4 種裡選，每一區各自最佳化。")
+        expect(page.locator("#zone-panel-search-from")).to_be_visible()
         assert page.locator("#zone-panel-list [data-state=all]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == [
             "none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
         page.screenshot(path=str(tmp_path / "first-time-reader.png"))
@@ -771,7 +785,7 @@ def test_fixed_depth_only_keeps_every_material_and_other_zone(tmp_path: Path, br
         pick_fixed_row(page, "")
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_text("照現在貼的，不換")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         _apply(page)
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
@@ -791,9 +805,9 @@ def test_fixed_depth_refuses_a_value_that_rounds_to_zero(tmp_path: Path, browser
         _open_overview(page)
         _click_zone(page, "yL/z1")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("0.04")
+        page.locator("#zone-panel-depth").fill("0.4")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        expect(page.locator("#zone-panel-problem")).to_have_text("「最深」要填大於 0 的數字（公分，最少 0.1）；空白＝不限")
+        expect(page.locator("#zone-panel-problem")).to_have_text("「最深」要填大於 0 的數字（毫米，最少 1）；空白＝不限")
 
 
 def test_keep_original_ignores_the_unapplied_search_depth(tmp_path: Path, browser: Browser) -> None:
@@ -802,7 +816,7 @@ def test_keep_original_ignores_the_unapplied_search_depth(tmp_path: Path, browse
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         page.locator("#zone-panel-mode-keep_original").check()
         expect(page.locator("#zone-panel-depth")).to_have_count(0)
         _apply(page)
@@ -820,7 +834,7 @@ def test_fixed_depth_allows_apply_and_displays_the_server_refusal(tmp_path: Path
         _click_zone(page, "yL/z3")
         pick_fixed_row(page, "glass_wool_48k_50mm_gap100")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
-        page.locator("#zone-panel-depth").fill("12")
+        page.locator("#zone-panel-depth").fill("120")
         _apply(page)
         expect(page.locator("#zone-page-blocked")).to_contain_text("超過限制")
         expect(page.locator("#zone-page-blocked")).to_contain_text("0.15 公尺")

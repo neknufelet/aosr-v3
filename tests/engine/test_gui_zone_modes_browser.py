@@ -86,8 +86,9 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
         page.locator(f"#zone-panel-remove-{wool}").click()
     page.locator("#zone-panel-picker-search").focus()
     expect(page.locator("#zone-panel-pick-carpet_on_concrete")).to_have_count(0)
+    page.locator("#zone-panel-picker-search").fill(WALL_FIXED)
     page.locator(f"#zone-panel-pick-{WALL_FIXED}").click()
-    page.locator("#zone-panel-picker-search").focus()
+    page.locator("#zone-panel-picker-search").fill("glass_wool_48k")
     page.locator("#zone-panel-pick-glass_wool_48k").click()
     # 舊做法表底下那一行（#zone-note）講的那一句，表拆了改看那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀。
     apply_and_return(page, said="1 區改成「最佳化材料」")

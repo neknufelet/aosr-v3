@@ -61,8 +61,10 @@ def test_03_side_wall_picker_keeps_absorption_candidates_in_a_cut_room(tmp_path:
         _click_zone(page, "y0/whole_wall")
         page.locator("#zone-panel-mode-search").check()
         expect(page.locator("#zone-panel-row-glass_wool_48k")).to_be_visible()
-        page.locator("#zone-panel-picker-search").focus()
-        expect(page.locator("#zone-panel-pick-slotted_wood_typ9_absorber40_gap98")).to_be_enabled()
+        page.locator("#zone-panel-picker-search").fill("Typ 9")
+        panel = page.locator("#zone-material-fixed #zone-panel-pick-slotted_wood_typ9_absorber40_gap98")
+        expect(panel).to_be_visible()
+        expect(panel).to_be_enabled()
         _assert_quiet(watched)
 
 

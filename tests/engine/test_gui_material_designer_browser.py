@@ -176,8 +176,8 @@ def test_saved_rigid_construction_is_selectable_in_zone(tmp_path: Path, browser:
         _open_overview(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-fixed").check()
-        select = page.locator("#zone-panel-material")
-        option = select.get_by_role("radio").filter(has_text=name)
+        page.get_by_role("searchbox", name="找材料").fill(name)
+        option = page.locator("#zone-panel-material").get_by_role("radio").filter(has_text=name)
         value = option.get_attribute("value")
         assert value
         option.click()
