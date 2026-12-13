@@ -8,9 +8,9 @@
 - 一票一樹，開、列、拆只走 `uv run python -m governance.worktrees`。
 - 規矩節不手改。改卡後跑 `uv run python -m governance.render_entry`。
 ## 驗證
-- 推前跑 `uv run python -m governance.run_checks`。本機全套測試要計入，先跑 `uv run pytest --junitxml=governance/receipts/pytest.junit.xml` 產收據。
+- 推前跑 `uv run python -m governance.run_checks`。整套測試交雲端 `verify`，本機不跑（Florian 2026-12-11）；本機沒有全套收據 `governance/receipts/pytest.junit.xml` 時，`green-must-be-real-green` 那支算本機不算。
 - 本機只是宣稱，雲端 `verify`（程式與完整測試）和 `acceptance`（驗收行）都綠才算。
-- `tests/engine/slow_*.py` 雲端不收，合併前由驗收者在本機跑。
+- `tests/engine/slow_*.py` 雲端不收，改到相關的由驗收者合併前在本機跑（排隊與行程數見 `docs/decisions/five-seats.md`「機器與合併」）。
 ## 索引（決策紙一題一檔）
 - 狀態 <https://neknufelet.github.io/aosr-v3/>
 - 待辦 <https://github.com/neknufelet/aosr-v3/issues>

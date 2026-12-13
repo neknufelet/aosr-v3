@@ -39,7 +39,7 @@ blocks_merge = true
 [settings]
 # 準備命令只收單行字面樣板；多行接續、行尾註解或多加參數一律不合格，認不出就紅。
 prepare_run = "uv run python -m governance.status.record_step --name prepare --out-dir governance/receipts/steps -- uv run python -m governance.status.shard_prepare --shard {shard}"
-# #595 兩台分攤：必要檢查 verify 是收尾，needs 登記簿裡的兩片（shard-a、shard-b）。
+# 必要檢查 verify 是收尾，needs 登記簿（governance/verify-shards.toml）裡的每一片。
 # 收尾每一步的條件由這裡的 step_if 整串管。
 # 每筆須帶 registry、job_if、step_if、verdict_env_name、verdict_env_value、verdict_run。
 # registry 路徑也要加到 scope；判準的整串字面值只住在這張卡上。
@@ -264,7 +264,7 @@ push_max_attempts = 5
 #     於是它會出現在收據裡，而 receipt-schema-complete 會要求它印判決行——那一格要在**同一個
 #     PR**登記進 governance/rules/receipt-schema-complete.toml 的 report_optional_names。
 #     那張卡的檔尾寫了這件事的完整版與一個實例。
-# 11) 這張卡守的是習慣性、無意的削弱形狀（上面七條列的字面形狀）。蓄意改寫 workflow 或檢查程式的合併請求，
+# 11) 這張卡守的是習慣性、無意的削弱形狀（人話 human 列的那幾條字面形狀）。蓄意改寫 workflow 或檢查程式的合併請求，
 #     同一支也改得動這支檢查與這張卡——pull_request 跑的是合併請求自己那一份——版控裡的機器擋不住，
 #     靠獨立審查看每一個動到 .github/workflows/ 與 governance/ 的差異。#520 第四支審查實測過、這裡刻意不追的
 #     字面外繞法：抄寫員 -- 之後在正確的命令後面多接參數（--help、--scan-root 指到綠樣本）、自訂 shell、
@@ -277,7 +277,7 @@ push_max_attempts = 5
 
 [settings.allowed_required_step_ifs.acceptance]
 
-# 兩片的失敗證據上傳（收尾的步驟條件不在這裡，由 finalizer_jobs 的 step_if 管）。
+# 各片的失敗證據上傳（收尾的步驟條件不在這裡，由 finalizer_jobs 的 step_if 管）。
 [settings.allowed_required_step_ifs.shard-a]
 "上傳收據片段（前面紅了也要傳——那正是要留證據的時候）" = "${{ !cancelled() }}"
 # #928：官方快取不可覆寫，只有完全未命中才儲存；安裝與驗收步驟不加條件。
