@@ -392,9 +392,11 @@ function putBack(wall, id) {
 async function removeOpening(wall, id) {
   if (!await idle()) return false;
   openingSaid("");
+  if (doorSwings[`${wall}:${id}`]) { doorSwings = {...doorSwings}; delete doorSwings[`${wall}:${id}`]; }  // 門刪了，開門方向那筆也拿掉（#1830）
   if (openingPicked?.wall === wall && openingPicked.id === id) openingPicked = null;
   await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
+  syncDoorSwings(openedId);  // 只寫側檔（#1830）
 }
 // 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。那裡已經有門窗就往右挪到它右邊 30 公分試，都放不下才講。
 async function addOpening(wall, entry) {
@@ -667,6 +669,56 @@ document.addEventListener("focusin", event => {
   if (boxes().some(item => item.contains(event.target))) lastSizeFocus = event.target.dataset?.key;
 });
 // 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
+// 開門方向（#1830）：只給平面圖畫門弧用。存方案旁邊的側檔（/api/schemes/<名字>/view），不進方案本身，
+// 所以不算表單改動：不標過期、不另存新方案，也不影響任何計算。沒有存過時照原本畫法：
+// 內開、鉸鏈在沿牆座標小的那一頭（鏡像的那面牆在畫面上是右邊）。
+const SWING_ORDER = ["in_left", "in_right", "out_right", "out_left"];
+let doorSwings = {};        // 這一頁現在這一份的門向（畫面用，鍵是「牆名:分區代號」）
+const swingsSynced = new Map();   // 各方案側檔最後同步的那一組門向（JSON 字串）
+const swingsSaving = new Map();   // 各方案待寫入的最後一筆（含前面排隊的工作）
+let doorSwingsLoadSeq = 0;        // 切換方案時序號遞增，晚回來的舊讀取不再蓋掉畫面
+function swingOf(wall, id) {
+  return doorSwings[`${wall}:${id}`] ?? (geometry()?.views?.[wall]?.flipU ? "in_right" : "in_left");
+}
+// 開一份方案時讀它的側檔；讀不到只講一句，不擋開方案。
+async function loadDoorSwings(name) {
+  const seq = ++doorSwingsLoadSeq;
+  doorSwings = {};
+  try {
+    // 重開同一份時，先讓上一筆寫完，免得讀回舊的門向。
+    await swingsSaving.get(name);
+    if (seq !== doorSwingsLoadSeq) return;
+    const data = await api(`/api/schemes/${encodeURIComponent(name)}/view`);
+    if (seq !== doorSwingsLoadSeq) return;
+    doorSwings = data.door_swings ?? {};
+    swingsSynced.set(name, JSON.stringify(doorSwings));
+  } catch (error) {
+    if (seq === doorSwingsLoadSeq) {
+      swingsSynced.delete(name);
+      say(`開門方向讀不到：${errorText(error)}`, "notice");
+    }
+  }
+}
+// 把現在的門向寫進這一份的側檔；沒改過、名字沒換就不寫。寫不成只講一句，不擋存方案。
+// 連點幾下時一次只送一個：先送的那一筆晚到，會把後來的方向蓋回去（考卷抓過）。
+function syncDoorSwings(name) {
+  if (!name) return Promise.resolve();
+  const pending = swingsSaving.get(name);
+  const snapshot = {...doorSwings};
+  const json = JSON.stringify(snapshot);
+  const run = (pending ?? Promise.resolve()).then(async () => {
+    const synced = swingsSynced.get(name);
+    if (synced === json || (synced === undefined && json === "{}")) return;
+    try {
+      await api(`/api/schemes/${encodeURIComponent(name)}/view`, "PUT", {door_swings: snapshot});
+      swingsSynced.set(name, json);
+    } catch (error) { say(`開門方向沒存成：${errorText(error)}`, "notice"); }
+  });
+  swingsSaving.set(name, run);
+  run.finally(() => { if (swingsSaving.get(name) === run) swingsSaving.delete(name); });
+  return run;
+}
+window.doorSwings = {load: loadDoorSwings, sync: syncDoorSwings, busy: () => swingsSaving.size > 0, of: () => ({...doorSwings})};
 window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
@@ -683,6 +735,16 @@ window.initialOpenings = {
     renderInitialMaterials();
   },
   move: (wall, id, place, keepSize = false) => action(() => moveOpening(wall, id, place, keepSize)),
+  swing: (wall, id) => swingOf(wall, id),
+  // 平面圖上點一下門：輪流切換四種開門方向，只寫側檔（不算表單改動、不標過期）。窗不換。
+  cycleSwing(wall, id) {
+    const item = openings().find(entry => entry.wall === wall && entry.zone.id === id);
+    if (!item || !item.entry.label.includes("門")) return;
+    const next = SWING_ORDER[(SWING_ORDER.indexOf(swingOf(wall, id)) + 1) % SWING_ORDER.length];
+    doorSwings = {...doorSwings, [`${wall}:${id}`]: next};
+    renderInitialMaterials();
+    syncDoorSwings(openedId);  // 還沒存成方案（openedId 是 null）就先留著，存好那一次再寫進側檔
+  },
 };
 // 3D 圖上點一面（room3d.js 送來）：右欄換到「材質」那一頁、那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
