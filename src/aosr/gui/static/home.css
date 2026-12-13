@@ -611,12 +611,10 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #scheme-section #fact-room>.v{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:6px 4px;align-items:center;font-size:13px}
 #scheme-section #fact-room #room-range{display:contents}
 #fact-room .room-min{grid-column:1;display:flex;align-items:center;white-space:nowrap}
-#fact-room .room-min::before{flex:none;width:28px;font-size:13px;color:var(--fix)}
+#fact-room .room-min::before{content:attr(data-label);flex:none;width:28px;font-size:13px;color:var(--fix)}
 #fact-room .room-min::after{content:"～";flex:none;width:20px;text-align:center;font-size:13px;color:var(--faint)}
-#fact-room .room-min[data-key=Lx]::before{content:"長"}#fact-room .room-min[data-key=Ly]::before{content:"寬"}#fact-room .room-min[data-key=Lz]::before{content:"高"}
 #scheme-section #fact-room input{flex:1;min-width:0;width:auto;max-width:none;font-size:13px;text-align:right;padding:8px 12px}
 #fact-room .room-max{grid-column:2;display:flex;align-items:center;gap:4px;color:var(--faint)}
-#fact-room :is(.room-min,.room-max)[data-key=Lx]{grid-row:1}#fact-room :is(.room-min,.room-max)[data-key=Ly]{grid-row:2}#fact-room :is(.room-min,.room-max)[data-key=Lz]{grid-row:3}
 #fact-room .room-max::after{content:"";width:12px}
 #room-range::before{content:"兩格一樣＝固定";grid-column:1/-1;grid-row:6;font-size:12px;color:var(--faint)}
 #fact-room #room-range .room-area{grid-column:1/-1;grid-row:4;margin:2px 0 0;font-size:13px;color:var(--fix);gap:8px}

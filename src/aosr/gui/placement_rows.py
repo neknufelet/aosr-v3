@@ -17,10 +17,12 @@ from pydantic import TypeAdapter
 
 from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.labels import LABELS
+from aosr.gui.plan_objects import plan_objects
+from aosr.gui.plan_view import plan_outline
 from aosr.gui.result_view import frequency_responses_for
-from aosr.gui.search_best import _setting
+from aosr.gui.search_best import _check_origin, _setting
 from aosr.gui.search_clock import search_clock
-from aosr.gui.wall_words import reflection_words
+from aosr.gui.wall_words import front_wall_guess, reflection_words
 from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
@@ -49,21 +51,13 @@ def _status(store: SearchStore) -> SearchStatus:
         return SearchStatus()
 
 
-def _trials(store: SearchStore) -> list[list[float]]:
-    """每一題 [編號, 分數]；沒分數（不合法、排除）的不列。帳還沒建就是空的。"""
+def _read_trials(store: SearchStore) -> tuple[ledger.LedgerRow, ...]:
+    """帳還沒建就是空的。"""
     try:
         _, rows = ledger.Ledger.read(store.ledger_path)
     except FileNotFoundError:
-        return []
-    return [[row.trial_number, row.score] for row in rows if row.outcome == "scored" and row.score is not None]
-
-
-def _params(store: SearchStore) -> dict[int, dict[str, float]]:
-    try:
-        _, rows = ledger.Ledger.read(store.ledger_path)
-    except FileNotFoundError:
-        return {}
-    return {row.trial_number: dict(row.params_m) for row in rows}
+        return ()
+    return tuple(rows)
 
 
 def _document(store: SearchStore, trial: int | None) -> dict[str, object]:
@@ -99,20 +93,37 @@ def _strongest(document: dict[str, object]) -> float | None:
     return max(levels) if levels else None
 
 
+def placement_progress(store: SearchStore, status: SearchStatus) -> dict[str, object]:
+    """畫面需要的題數與最佳紀錄，保留搜尋自己存下的判斷。"""
+    return {"asked": status.asked, "budget": store.settings.budget, "best_trial": status.best_trial,
+            "best_score": status.best_score, "streak": status.streak, "search_state": status.state,
+            "scored": status.computed - sum(status.excluded.values()), "skipped": status.illegal,
+            "search_seconds": sum(status.search_seconds.values()) if status.timed_from_start else None,
+            "excluded": sum(status.excluded.values()), "timed_out": len(status.timed_out),
+            **search_clock(status, store.settings.budget)}
+
+
+def read_placement_progress(folder: Path) -> dict[str, object]:
+    store = SearchStore.open(folder)
+    return placement_progress(store, SearchStatus.model_validate_json(store.status_path.read_bytes()))
+
+
 def placement_rows(folder: Path) -> dict[str, object]:
-    """收斂與細算前 5 組；細算還沒有結果就只回收斂。某一組讀不回就那一列帶原因、不補數字。"""
+    """顯示收斂、搜尋與細算的前幾組；某組結果無法載入就只在該列帶原因。"""
     store = SearchStore.open(folder)
     status = _status(store)
-    progress: dict[str, object] = {"asked": status.asked, "budget": store.settings.budget, "best_trial": status.best_trial,
-                                   "streak": status.streak, "trials": _trials(store),
-                                   **search_clock(status, store.settings.budget)}
+    trials = _read_trials(store)
+    params = {row.trial_number: dict(row.params_m) for row in trials}
+    scored_trials = [(row.trial_number, row.score) for row in trials if row.outcome == "scored" and row.score is not None]
+    ranking = sorted(scored_trials, key=lambda item: (item[1], item[0]))[:TOP]
+    progress = {**placement_progress(store, status), "trials": [[trial, score] for trial, score in scored_trials],
+                "search_rows": [{"trial": trial, "total": score, "params": params[trial]} for trial, score in ranking]}
     try:
         book = RefineLedger.read_status(store.refine_ledger_path)
     except FileNotFoundError:
         return {"rows": [], **progress}
     scored = sorted((row for row in book.rows if row.outcome == "scored" and row.total_cost is not None),
                     key=lambda row: (row.total_cost,))
-    params = _params(store)
     rows: list[dict[str, object]] = []
     for row in scored[:TOP]:
         item: dict[str, object] = {"trial": row.trial_number, "total": row.total_cost,
@@ -186,14 +197,58 @@ def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:
         raise PlacementRefused(f"試算 {trial} 沒有細算結果")
     document = _document(store, trial)
     purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
-    return {"curves": _seat_curves(document), "reflections": _reflections(document, purpose),
-            "placed": _placed(document)}
+    front = None if trial is None else store.settings.layout.front_wall
+    return _placement_view(document, store, purpose, front)
 
 
-def _placed(document: dict[str, object]) -> dict[str, object]:
-    """「用這一組」寫回方案要的：兩支喇叭與每一個座位點（那一組方案自己的座標）。"""
+def search_placement(folder: Path, trial: int) -> dict[str, object]:
+    """搜尋中目前最好的那一題，用已存的資料畫。"""
+    store = SearchStore.open(folder)
+    document = json.loads(store.candidate_path(trial).read_bytes())
+    if not isinstance(document, dict):
+        raise PlacementRefused("搜尋結果檔不是一份結果")
+    _check_origin(document, store.search_id, str(trial))
+    purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
+    return _placement_view(document, store, purpose, store.settings.layout.front_wall)
+
+
+def placement_for_trial(folder: Path, trial: str) -> dict[str, object]:
+    search_trial = trial.removeprefix("search-")
+    if search_trial != trial and search_trial.isascii() and search_trial.isdigit():
+        return search_placement(folder, int(search_trial))
+    if trial == "baseline" or (trial.isascii() and trial.isdigit()):
+        return placement_detail(folder, None if trial == "baseline" else int(trial))
+    raise PlacementRefused("試算編號要是整數或 baseline")
+
+
+def _placement_view(
+    document: dict[str, object], store: SearchStore, purpose: QualityPurpose, front: str | None,
+) -> dict[str, object]:
+    ripple, seats = _low_frequency(document)
+    result = {"curves": _seat_curves(document), "reflections": _reflections(document, purpose),
+              "placed": _placed(document, front), "ripple_db": ripple, "seats_db": seats,
+              "reflection_db": _strongest(document)}
+    try:
+        baseline = json.loads(store.baseline_path.read_bytes())
+        if not isinstance(baseline, dict):
+            raise PlacementRefused("原方案結果檔不是一份結果")
+        _check_origin(baseline, store.search_id, "baseline")
+        original = next((curve for curve in _seat_curves(baseline) if curve["primary"]), None)
+    except (OSError, ValueError, KeyError):
+        original = None
+    return {**result, "original": original}
+
+
+def _placed(document: dict[str, object], front: str | None) -> dict[str, object]:
+    """寫回方案用的前牆、喇叭與座位座標。原方案的前牆沿用 02 依主位面向判定的規則。"""
     scheme = Scheme.model_validate(document["scheme"])
-    return {"speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
+    return {"front_wall": front or front_wall_guess(scheme),
+            "speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
             "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
             "primary_m": list(scheme.receiver_set.primary.position_m),
+            "scene": scheme.scene.model_dump(mode="json"),
+            "channel_group": scheme.channel_group.model_dump(mode="json"),
+            "receiver_set": scheme.receiver_set.model_dump(mode="json"),
+            "speaker_setup": scheme.speaker_setup.model_dump(mode="json") if scheme.speaker_setup else None,
+            "plan": {"outline": plan_outline(scheme), **plan_objects(scheme)},
             "furniture": [item.model_dump(mode="json") for item in scheme.furniture or ()]}
