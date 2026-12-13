@@ -84,7 +84,7 @@ from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult
 from aosr.gui.result_view import ResultView, build_result_view
-from aosr.gui.result_summary import build_summary
+from aosr.gui.result_choices import result_summary_fields
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validate_scheme
 
@@ -713,7 +713,7 @@ class GuiHandlers:
             data["plan"] = plan_for(result.scheme, self.directivity)
             if result.scheme.speaker_setup is not None:
                 data["speaker_setup"] = result.scheme.speaker_setup.model_dump(mode="json")
-            data["summary"] = (await run_in_threadpool(build_summary, result, view, load_quality_targets(targets))).model_dump()
+            data.update(await run_in_threadpool(result_summary_fields, self.data_dir, result, view, load_quality_targets(targets)))
             data.update(capability_lists(self.capabilities), **run_fields)
             data["fingerprint_text"] = short_fingerprint(result.physics_identity)
             data["standing"] = loaded_result.standing.value

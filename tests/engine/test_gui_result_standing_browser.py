@@ -1,7 +1,7 @@
 """#577 真瀏覽器檢查四級提示、重算按鈕與首頁欄名。"""
 from pathlib import Path
 
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._input_page_steps import open_example_scheme, open_results
@@ -26,7 +26,7 @@ def test_browser_standing_and_rerun(tmp_path: Path, browser: Browser, result: Sc
         _assert_quiet(watched)
 
 
-def test_browser_home_physics_and_settings_columns(tmp_path: Path, browser: Browser,
+def test_browser_home_lists_each_saved_run_without_version_columns(tmp_path: Path, browser: Browser,
                                                     result: SchemeResult) -> None:
     _save(tmp_path, result)
     for standing, digit in (("remeasured", "a"), ("needs_physics", "b")):
@@ -36,12 +36,15 @@ def test_browser_home_physics_and_settings_columns(tmp_path: Path, browser: Brow
         save_result(renamed, tmp_path / "results" / f"{digit * 32}{'.json'}")
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         open_example_scheme(watched.page, base, tmp_path)
-        # #1265 單元 4：結果清單搬進結果抽屜，欄名變成每一列小字裡的「評分：」「物理：」兩段。
+        # #1864：新舊結果都能從清單打開，技術狀態留在個別結果。
         open_results(watched.page)
-        watched.page.locator("#results-list tr").first.wait_for()
+        rows = watched.page.locator("#results-list tr")
+        expect(rows).to_have_count(3)
         section = watched.page.locator("#results-list").locator("xpath=ancestor::section")
         assert section.evaluate("element => element.scrollWidth <= element.clientWidth")
-        for line in watched.page.locator("#results-list .res-line").all_inner_texts():
-            assert "物理：" in line and "評分：" in line
-            assert "計算版本" not in line and "品質登記簿" not in line
+        assert watched.page.locator("#results-table th").all_inner_texts()[1:5] == ["計算時間", "房間", "計算內容", "選定方案"]
+        assert {row.get_by_role("link", name="看").get_attribute("href") for row in rows.all()} == {
+            f"/results/{run_id}" for run_id in ("a" * 32, "b" * 32, RUN_ID)}
+        for line in rows.all_inner_texts():
+            assert all(word not in line for word in ("物理", "評分", "計算版本", "品質登記簿"))
         _assert_quiet(watched)

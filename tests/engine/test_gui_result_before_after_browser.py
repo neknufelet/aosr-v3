@@ -1,0 +1,125 @@
+"""04 先看當次貼法、原牆對照及可用的搜尋候選。"""
+import os
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Browser, Page, expect
+
+from aosr.gui.app import GuiHandlers
+from aosr.gui.result_view import ResultView, build_result_view
+from aosr.reporting.evaluation import LoadedResult, ResultStanding
+from aosr.reporting.result import SchemeResult
+from tests.engine._input_page_steps import open_example_scheme, open_results
+from tests.engine._stability_attach_cases import attach
+from tests.engine._stability_report_cases import add_backfill_finalist, report_case
+from tests.engine.test_gui_baseline_auto_browser import _routes, _zones
+from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
+
+
+def _screenshot(page: Page, filename: str) -> None:
+    if evidence := os.environ.get("AOSR_SHOTS"):
+        page.screenshot(path=str(Path(evidence) / filename))
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["貼前貼後", "原牆還在算"])
+def test_treatment_is_visible_before_opening_details(
+        tmp_path: Path, browser: Browser, result: SchemeResult, ready: bool) -> None:
+    _save(tmp_path, result)
+    baseline = "b" * 32
+    (tmp_path / "results" / f"{baseline}.json").write_text(result.model_dump_json(), encoding="utf-8")
+    patch = {"wall": "x0", "u_m": [0, 1], "v_m": [0, 1]}
+    build = {"lead_text": "貼 1.0 m² 以後", "rows": [
+        {"depth_text": "5 公分", "method_text": "玻璃棉", "where_text": "前牆", "area_text": "1.0 m²",
+         "patches": [patch]}]}
+    changes = {"rows": [
+        {"category": "低頻頻響", "baseline": "1.2", "design": "0.8", "change": "改善", "verdict": "better"},
+        {"category": "殘響", "baseline": "0.2", "design": "0.3", "change": "變差", "verdict": "worse"}],
+        "total": None, "total_note": "", "note": ""}
+    zones = (_zones("done", baseline_run_id=baseline, build=build, improvement=changes) if ready
+             else _zones("running", baseline_run_id=baseline, running=True, build=build))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.add_init_script("localStorage.setItem('aosr-result-more', 'closed')")
+        _routes(page, [zones], [], [])
+        page.route(f"**/api/runs/{baseline}", lambda route: route.fulfill(json={"status": "running"}))
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        notice = page.locator("#baseline-say")
+        if ready:
+            expect(page.locator("#result-figures .rs-arrow")).to_have_count(5, timeout=60_000)
+        else:
+            expect(page.locator('#baseline-box[data-state="running"]')).to_be_visible(timeout=60_000)
+            expect(notice).to_have_text("原牆還在算")
+            expect(page.locator("#result-figures .rs-before")).to_have_count(0)
+        expect(page.get_by_role("heading", name="貼前貼後", exact=True)).to_be_visible()
+        expect(page.locator("#result-headline")).not_to_be_empty()
+        if ready:
+            expect(page.locator("#result-headline")).to_contain_text("低頻頻響改善，殘響變差")
+        expect(page.locator("#result-figures .rs-number")).to_have_count(5)
+        expect(page.get_by_role("heading", name="貼了 1 塊")).to_be_visible()
+        expect(page.locator("#result-pieces li")).to_have_text(["前牆 · 玻璃棉"])
+        expect(page.locator("#result-more")).to_be_hidden()
+        _screenshot(page, "04-result.png" if ready else "04-result-pending.png")
+
+
+def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
+        tmp_path: Path, browser: Browser, result: SchemeResult, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, registry, status, _, compute = report_case(tmp_path, monkeypatch)
+    add_backfill_finalist(store, status)
+    attach(store, registry, status, compute)
+    selected = SchemeResult.model_validate_json(store.refine_result_path(7).read_bytes())
+    _save(tmp_path, selected)
+
+    def load(_self: GuiHandlers, path: Path, _targets: Path) -> LoadedResult:
+        saved = SchemeResult.model_validate_json(path.read_bytes())
+        return LoadedResult(saved, ResultStanding.CURRENT, saved.candidate)
+
+    def view(_saved: SchemeResult, *, quality_targets_path: Path) -> ResultView:
+        return build_result_view(result, quality_targets_path=quality_targets_path)
+
+    monkeypatch.setattr(GuiHandlers, "_load_result", load)
+    monkeypatch.setattr("aosr.gui.app.build_result_view", view)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
+        choices = page.locator("#result-choices")
+        expect(choices.get_by_role("radio")).to_have_count(3)
+        expect(choices.locator("[data-recommended=true]")).to_contain_text("試算 9")
+        expect(choices.locator("[data-recommended=false]").first).to_contain_text("試算 7")
+        expect(choices.locator("[data-recommended=false] small")).to_have_count(2)
+        for line in choices.locator("[data-recommended=false] small").all():
+            expect(line).to_contain_text("優點")
+            expect(line).to_contain_text("代價")
+        expect(choices.get_by_role("radio", name="試算 7")).to_be_checked()
+        choices.get_by_role("radio", name="試算 9").check()
+        expect(choices.get_by_role("radio", name="試算 9")).to_be_checked()
+        expect(page.get_by_text("擺位挪 2 公分的檢查", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize("check_text", [True, False], ids=["plain-list", "open-row"])
+def test_clicking_a_row_opens_that_run_and_checks_only_choose_comparison(
+        tmp_path: Path, browser: Browser, result: SchemeResult, check_text: bool) -> None:
+    _save(tmp_path, result)
+    other = "a" * 32
+    (tmp_path / "results" / f"{other}.json").write_text(result.model_dump_json(), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        open_example_scheme(page, base, tmp_path)
+        open_results(page)
+        rows = page.locator("#results-list tr")
+        expect(rows).to_have_count(2)
+        before = page.url
+        rows.first.get_by_role("checkbox").check()
+        rows.last.get_by_role("checkbox").check()
+        assert page.url == before
+        expect(page.locator("#compare-go")).to_have_attribute(
+            "href", f"/compare/{rows.first.get_attribute('data-run-id')}/{rows.last.get_attribute('data-run-id')}")
+        if check_text:
+            expect(rows.first).not_to_contain_text("跟現在相同")
+            expect(rows.last).not_to_contain_text("物理改過")
+            _screenshot(page, "04-list.png")
+        else:
+            page.locator(f'#results-list tr[data-run-id="{other}"] .res-main').click()
+            expect(page).to_have_url(f"{base}/results/{other}")

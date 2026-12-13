@@ -160,7 +160,7 @@ def test_the_improvement_table_gets_the_block_above_it_and_tags_five_rows_and_th
         page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#zone-result")).to_be_visible(timeout=READ_BACK_MS)
         # 原牆自動算（KKT 12-01）：頁面自己開，沒有按鈕；還沒有改善表時這一節沒有說明。
-        expect(page.locator("#baseline-say")).to_have_text("原牆計算中", timeout=READ_BACK_MS)
+        expect(page.locator("#baseline-say")).to_have_text("原牆還在算", timeout=READ_BACK_MS)
         assert page.locator("#zone-result .ref-note, #zone-result .ref-tag").count() == 0
         expect(page.locator("#zone-improvement tr.zone-total")).to_be_visible(timeout=600_000)
         reply = json.loads(httpx.get(f"{base}/api/results/{HIT_RUN}/zones", trust_env=False, timeout=120).text)

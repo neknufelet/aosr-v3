@@ -508,13 +508,11 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         page.locator("#results-list tr").first.wait_for()
         assert result.scheme.scheme_id in page.locator("#results-list tr").first.inner_text()
         _assert_text_is_formatted(page)
-        # 「物理」格只講白話（跟現在的物理同不同）；物理身分與提交代號只在滑鼠停留的說明裡。
-        # （#1265 單元 4：結果抽屜裡「物理」是那一列小字裡的一段 .res-physics。）
-        version = page.locator("#results-list tr").first.locator(".res-physics")
-        assert version.inner_text() in {"跟現在相同", "物理改過，要重算"}
-        assert not re.search(r"[0-9a-f]{7}|指紋|引擎|提交", version.inner_text())
-        tip = version.get_attribute("title") or ""
-        assert "物理身分" in tip and "程式提交" in tip
+        # #1864：清單直接看計算項目，舊版指紋與提交碼都不進這一列。
+        row_text = page.locator("#results-list tr").first.inner_text()
+        assert "照牆上貼的算一次" in row_text
+        assert not re.search(r"跟現在相同|物理改過|指紋|引擎|提交", row_text)
+        assert page.locator("#results-list tr").first.locator("[title]").count() == 0
         # 「看」仍是連結（連到結果頁），但外觀跟同一列的「封存」按鈕一樣：底色、字色、圓角、
         # 內距、高度都相同，沒有底線（以前是藍色底線字，跟旁邊的按鈕不像同一組動作）。
         row = page.locator("#results-list tr").first

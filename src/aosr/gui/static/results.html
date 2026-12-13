@@ -22,12 +22,16 @@
 <div class="app-cols rs-page">
   <main class="app-center">
     <p id="server-notice" class="notice" hidden></p><p id="run-notice" class="notice" hidden></p>
-    <p id="loading">正在讀取並核對結果（讀回時用存下的資料重評一次，確認分數沒被改過）…</p>
+    <p id="loading">正在讀取這次的結果…</p>
     <section id="rejection" hidden><h2 id="rejection-title">結果讀取失敗</h2><p id="reject-reason"></p>
       <p id="reject-next" hidden><a id="reject-restart" href="/"></a></p>
       <details id="reject-detail" hidden><summary>技術細節</summary><p id="reject-technical"></p></details>
       <button id="rerun" hidden>用現在的程式重算</button><p id="rerun-state"></p></section>
     <div id="content" hidden>
+      <header class="rs-subhead"><a href="/?step=04">‹ 算過的結果</a><strong id="result-overview"></strong>
+        <a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a>
+        <button type="button" id="result-more-open" class="rs-deeper">全部明細 ▸</button>
+      </header>
       <div id="standing-box" class="rs-standing" hidden><p id="fingerprint-status" aria-live="polite"></p>
         <button id="fingerprint-rerun" hidden>用現在的程式重算</button><p id="fingerprint-rerun-state"></p></div>
       <div id="rs-cols" class="rs-cols" data-tab="overview">
@@ -45,7 +49,23 @@
             <p class="rs-cap" id="result-room-cap">實心＝要貼的位置</p>
           </div>
           <section id="result-data" class="rs-data" aria-label="聲學數據">
+            <div id="result-response-controls" class="rs-response-controls">
+              <span class="seg" role="group" aria-label="頻率範圍">
+                <button type="button" data-range="low" aria-pressed="true">低頻</button>
+                <button type="button" data-range="all" aria-pressed="false">全頻</button>
+              </span>
+              <span class="seg" role="group" aria-label="看哪一支喇叭">
+                <button type="button" data-channel="left" aria-pressed="false">左</button>
+                <button type="button" data-channel="right" aria-pressed="false">右</button>
+                <button type="button" data-channel="both" aria-pressed="true">左右</button>
+              </span>
+              <span>主位</span>
+              <label id="result-overlay-label" hidden><input type="checkbox" id="result-overlay" checked> 原牆</label>
+            </div>
             <div class="rs-tabbody"><div class="rs-pane" id="rs-pane"></div></div>
+            <details class="rs-stability" id="result-stability">
+              <summary>擺位挪 2 公分的檢查</summary><p id="result-stability-note"></p>
+            </details>
             <div class="rs-more-bar" id="result-more-bar"></div>
           </section>
           <section id="build-block" class="rs-build" hidden>
@@ -56,12 +76,8 @@
           </section>
         </div>
         <section id="result-first" class="rs-first" aria-label="結果第一層">
-          <p class="rs-overview"><span id="result-overview"></span>
-            <span class="rs-go"><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></span></p>
-          <p id="back-note" class="notice" aria-live="polite" hidden></p>
-          <div class="rs-headrow"><h2 id="result-headline"></h2><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
           <div id="result-tabs" class="rs-seg-tabs" role="tablist" aria-label="右欄看哪一項"><span class="seg">
-            <button type="button" role="tab" data-tab="overview">總覽</button>
+            <button type="button" role="tab" data-tab="overview">貼前貼後</button>
             <button type="button" role="tab" data-tab="response">頻響</button>
             <button type="button" role="tab" data-tab="low">低頻</button>
             <button type="button" role="tab" data-tab="reflect">反射</button>
@@ -70,12 +86,27 @@
             <button type="button" role="tab" data-tab="unsure">不確定</button>
             <button type="button" role="tab" data-tab="build">施工</button>
           </span></div>
+          <section id="result-choice-box" class="rs-choice-box" aria-labelledby="result-choice-title" hidden>
+            <h2 id="result-choice-title">挑方案</h2><div id="result-choices" role="radiogroup" aria-labelledby="result-choice-title"></div>
+            <button id="result-opened" type="button" hidden>看這一跑</button>
+          </section>
+          <h2 id="result-treatment-title">貼前貼後</h2>
+          <p id="result-choice-context" class="rs-cap" hidden></p>
+          <div class="rs-headrow"><p id="result-headline"></p><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
           <div class="rs-grid">
+            <div id="result-figure-head" class="rs-figure-head"><span>項目</span><span id="result-figure-before" hidden>原牆</span><span>貼後</span></div>
             <div id="result-figures" class="rs-figures"></div>
             <div id="baseline-box" class="rs-baseline" hidden><p id="baseline-say" aria-live="polite"></p></div>
           </div>
+          <section id="result-pieces" class="rs-pieces" aria-labelledby="result-pieces-title">
+            <h3 id="result-pieces-title">貼了哪幾塊</h3>
+            <div class="rs-pieces-body"><svg id="result-pieces-plan" role="img" aria-label="貼材位置" hidden></svg>
+              <ol id="result-pieces-list" hidden></ol></div>
+            <p class="rs-cap" id="result-pieces-note"></p>
+          </section>
+          <p id="back-note" class="notice" aria-live="polite" hidden></p>
           <aside class="rs-unsure" id="unsure-section"><p class="rs-cap" id="unsure-title">不確定的地方</p><ol id="unsure-list"></ol></aside>
-          <p class="rs-foot" id="result-foot"><a id="back-to-input" href="/">回 01 改方案</a><button type="button" id="result-more-open" class="rs-deeper">全部明細 ▸</button></p>
+          <p class="rs-foot" id="result-foot"><a id="back-to-input" href="/">回 01 改方案</a></p>
         </section>
       </div>
 <div id="result-more" hidden>

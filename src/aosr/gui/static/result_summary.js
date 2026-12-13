@@ -12,6 +12,8 @@ const VIEWS = ["3d", "plan", "side"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
 const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, role: null, path: null};
+const overviewResponse = {range: "low", channel: "both"};
+let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
@@ -63,22 +65,94 @@ function figureCard(figure, before) {
   card.dataset.key = figure.key; card.dataset.verdict = figure.verdict;
   const value = element("p", "rs-value");
   if (before) value.append(element("span", "rs-before", before.value_text), element("span", "rs-arrow", "→"));
-  value.append(element("span", "rs-number", figure.value_text), ...tagsFor(figure.category).map(({index}) => tag(index)));
-  const notes = [figure.target_text, figure.detail_text].filter(Boolean);
+  value.append(element("span", "rs-number", figure.value_text), ...(pickedChoice ? [] : tagsFor(figure.category).map(({index}) => tag(index))));
+  const example = first.tab === "overview" && first.zones?.build ? {
+    low_frequency: "越小越好", seats: "越小越好", reflection: "建議低於 −10 dB（待定）",
+    reverberation: "建議 0.3～0.6 秒（待定）", flutter: "越少越好",
+  }[figure.key] : null;
+  const notes = [example || figure.target_text, figure.detail_text].filter(Boolean);
   card.append(element("p", "rs-label", figure.label), value, element("p", "rs-note", notes.join(" · ")));
   return card;
 }
+function headline() {
+  if (pickedChoice) return "搜尋時存下的數字，這一組沒有可對照的原牆結果。";
+  const summary = first.view.summary;
+  if (!first.zones?.build) return summary.issues_text;
+  const changes = first.zones.improvement?.rows || [];
+  const direction = [["better", "改善"], ["worse", "變差"]];
+  const parts = direction.flatMap(([verdict, text]) => {
+    const categories = changes.filter((row) => row.verdict === verdict).map((row) => row.category);
+    return categories.length ? [`${categories.join("、")}${text}`] : [];
+  });
+  if (parts.length && first.baseline) return `${parts.join("，")}。`;
+  if (first.baseline && changes.some((row) => row.verdict === "same")) return `可比的項目沒有變化，${summary.issues_text}。`;
+  const known = summary.figures.filter((figure) => figure.value_text !== "量不到").slice(0, 2);
+  if (!known.length) return summary.issues_text;
+  return `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}，${summary.issues_text}。`;
+}
 function drawFigures() {
-  const summary = first.view.summary, before = first.baseline?.summary;
-  const figures = first.tab === "overview" ? summary.figures
+  const summary = first.view.summary, before = pickedChoice ? null : first.baseline?.summary;
+  const figures = first.tab === "overview" ? pickedChoice?.preview.figures || summary.figures
     : summary.figures.filter((figure) => FIGURE_KEYS[first.tab]?.includes(figure.key));
+  byId("result-figure-before").hidden = !before;
   byId("result-figures").replaceChildren(...figures.map((figure) =>
     figureCard(figure, before?.figures.find((item) => item.key === figure.key))), byId("baseline-box"));
-  byId("result-headline").textContent = summary.issues_text;
-  // 第一層只報一個數，跟點開後的標題同一個（#1425 上線後看到「5 個數字」和「10 處」並存）。
-  const count = unsure().length, link = byId("unsure-button");
+  byId("result-headline").textContent = headline();
+  const count = pickedChoice ? 0 : unsure().length, link = byId("unsure-button");
   link.hidden = !count;
   link.textContent = `${count} 處可能不準 ▸`;
+}
+function pickChoice(choice) {
+  pickedChoice = choice?.preview ? choice : null;
+  const selection = byId("result-choice-context");
+  selection.hidden = !pickedChoice;
+  selection.textContent = pickedChoice ? `正在看 ${pickedChoice.label}` : "";
+  byId("rs-cols").classList.toggle("rs-previewing", Boolean(pickedChoice));
+  for (const label of byId("result-choices").querySelectorAll("label")) {
+    label.querySelector("input").checked = pickedChoice ? label.choice === pickedChoice : label.choice.current;
+  }
+  byId("result-opened").hidden = !pickedChoice;
+  drawFigures(); drawBaseline(); drawPieces(); drawPane();
+}
+function drawChoices() {
+  const choices = first.view.result_choices;
+  const cards = choices?.cards || [{label: "本次方案", recommended: true, current: true,
+    note: "這一跑只存了這一組結果。"}];
+  const box = byId("result-choice-box"), group = byId("result-choices");
+  byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有存下 2 公分擺位檢查。";
+  byId("result-opened").hidden = true;
+  group.replaceChildren();
+  box.hidden = false;
+  for (const choice of cards) {
+    const label = element("label", "rs-choice");
+    label.dataset.recommended = String(choice.recommended);
+    label.choice = choice;
+    const radio = element("input");
+    radio.type = "radio"; radio.name = "rs-choice"; radio.checked = choice.current;
+    radio.setAttribute("aria-label", choice.label);
+    radio.addEventListener("change", () => pickChoice(choice));
+    const words = element("span", "rs-choice-text");
+    const badge = choice.recommended ? "推薦" : choice.top_score ? "備選 · 分數最高" : "備選";
+    words.append(element("b", "", choice.label), element("span", "rs-choice-badge", badge));
+    if (choice.current && cards.length > 1) words.append(element("span", "rs-cap", "這一跑"));
+    words.append(element("small", "", choice.note));
+    label.append(radio, words);
+    group.append(label);
+  }
+}
+function drawPieces() {
+  const build = pickedChoice ? pickedChoice.preview.build : first.zones?.build;
+  const pieces = build?.rows.reduce((count, row) => count + row.patches.length, 0) || 0;
+  byId("result-pieces-title").textContent = pieces ? `貼了 ${pieces} 塊` : "貼了哪幾塊";
+  const list = byId("result-pieces-list"), picture = byId("result-pieces-plan");
+  list.hidden = !pieces;
+  picture.toggleAttribute("hidden", !pieces || Boolean(pickedChoice));
+  list.replaceChildren(...(build?.rows || []).map((row) =>
+    element("li", "", `${row.where_text} · ${row.method_text}`)));
+  const note = pieces ? "" : pickedChoice ? "這一組沒有存下可列的貼材清單。"
+    : first.zones?.state === "same" ? "這一跑的牆面和原牆相同。" : "這一跑沒有存下可列的貼材清單。";
+  byId("result-pieces-note").textContent = note;
+  if (pieces && !pickedChoice) drawPiecesPlan(picture, build.rows, first.view.plan);
 }
 function drawOverview() {
   const size = first.view.plan.room, build = first.zones?.build;
@@ -136,6 +210,39 @@ function patchPoint(patch, size, u, v) {
   const [[ax, ay], [bx, by]] = patch.ends_m, t = patch.u_m[1] > 0 ? u / patch.u_m[1] : 0;
   return [ax + (bx - ax) * t, ay + (by - ay) * t, v];
 }
+function drawPiecesPlan(picture, rows, plan) {
+  const {Lx, Ly} = plan.room;
+  const rotate = ([x, y]) => ({
+    x0: [Ly - y, x], xL: [y, Lx - x], y0: [x, y], yL: [Lx - x, Ly - y],
+  })[plan.front_wall] || [x, y];
+  const wide = ["x0", "xL"].includes(plan.front_wall);
+  const span = wide ? [Ly, Lx] : [Lx, Ly];
+  const scale = Math.min(112 / span[0], 126 / span[1]);
+  const project = (point) => rotate(point).map((value, axis) =>
+    (axis ? 72 : 66) + (value - span[axis] / 2) * scale);
+  const outline = plan.outline || [[0, 0], [Lx, 0], [Lx, Ly], [0, Ly]];
+  const points = (path) => path.map(project).join(" ");
+  picture.setAttribute("viewBox", "0 0 132 144");
+  const marks = [svg("polygon", {points: points(outline), class: "rs-piece-outline"})];
+  rows.forEach((row, index) => {
+    for (const patch of row.patches) {
+      const [u0, u1] = patch.u_m, [v0, v1] = patch.v_m;
+      const area = patch.wall === "ceiling" || patch.wall === "floor";
+      const path = patch.polygon_m || [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
+        .map(([u, v]) => patchPoint(patch, plan.room, u, v)).filter(Boolean);
+      if (!path.length) continue;
+      const tag = path.map(project).reduce(([x, y], [u, v]) => [x + u, y + v], [0, 0]);
+      const name = svg("text", {x: tag[0] / path.length, y: tag[1] / path.length, class: "rs-piece-index"}, index + 1);
+      marks.push(svg("polygon", {points: points(path), class: area ? "rs-piece-area" : "rs-piece-edge"}), name);
+    }
+  });
+  for (const item of [...plan.speakers, ...plan.receivers.filter((seat) => seat.role === "primary")]) {
+    const [cx, cy] = project([item.point.x, item.point.y]);
+    marks.push(svg("circle", {cx, cy, r: 2.6, class: "rs-piece-point"}));
+  }
+  picture.replaceChildren(...marks);
+}
+
 function drawRoom() {
   const picture = byId("result-room"), size = first.view.plan.room;
   const width = 560, height = 400, c = [size.Lx / 2, size.Ly / 2, size.Lz / 2];
@@ -278,7 +385,7 @@ function chart(target, lines, height = 320, spread = null) {
   }
   first.charts.push(new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
-    axes: [{...AXIS(), space: 30, splits: (u) => {
+    axes: [{...AXIS(), space: 30, filter: (_plot, values) => values, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
       return high / low > 30 ? inside.filter((value) => ![30, 40, 60, 80, 150, 300, 20000].includes(value)) : inside;
     }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...AXIS()}], series}, data, target));
@@ -310,6 +417,35 @@ function paneResponse(pane) {
     ...before.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: shade(index), width: 1, dash: [5, 4]}))]);
   pane.append(moreLink("response-section", "每個位置的頻響"));
 }
+function paneOverview(pane) {
+  const box = element("div", "rs-chart rs-overview-chart");
+  box.id = "summary-chart";
+  pane.append(box);
+  const read = pickedChoice?.preview || first.view;
+  const registered = read.frequency_responses;
+  const upTo = overviewResponse.range === "low" ? 300 : Infinity;
+  const channel = overviewResponse.channel;
+  const chosen = (item) => item.receiver_role === "primary" && (channel === "both" || item.role === channel);
+  const after = curves(read, chosen, upTo).filter((curve) => curve.x.length > 1);
+  const original = !pickedChoice && first.baseline && byId("result-overlay").checked;
+  const before = original ? curves(first.baseline, chosen, upTo) : [];
+  const matching = before.filter((curve) => after.length && sameAxis(curve.x, after[0].x));
+  const parts = [
+    ...after.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（${pickedChoice?.label || "貼後"}）`,
+      stroke: shade(index), width: 2})),
+    ...matching.map((curve) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: soft(), width: 1, dash: [5, 4]})),
+  ];
+  chart(box, parts, 420);
+  if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
+  if (after.length && before.length !== matching.length)
+    pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
+  byId("result-overlay-label").hidden = pickedChoice || !first.baseline;
+  for (const button of byId("result-response-controls").querySelectorAll("[data-channel]")) {
+    const role = button.dataset.channel;
+    button.hidden = role !== "both" && !registered.some((item) => item.role === role);
+  }
+}
+
 // 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz：主位白線、淡帶＝主位與周圍各點的範圍（REDI 樣本報告那一種）；左右喇叭切換。
 function paneLow(pane) {
   const figures = Object.fromEntries(first.view.summary.figures.map((figure) => [figure.key, figure]));
@@ -512,7 +648,7 @@ function paneDecay(pane) {
   pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 折線＝本方案、淡帶＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }
 
-const PANES = {overview: paneResponse, response: paneResponse, low: paneLow, reflect: paneReflect,
+const PANES = {overview: paneOverview, response: paneResponse, low: paneLow, reflect: paneReflect,
   decay: paneDecay, seats: paneSeats, unsure: paneResponse};
 function drawPane() {
   for (const made of first.charts) made.destroy();
@@ -520,6 +656,8 @@ function drawPane() {
   const pane = byId("rs-pane");
   pane.replaceChildren();
   pane.dataset.pane = first.tab;
+  byId("result-response-controls").hidden = first.tab !== "overview";
+  byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
   for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
     tab.setAttribute("aria-selected", String(tab.dataset.tab === first.tab));
@@ -528,7 +666,11 @@ function drawPane() {
 }
 function syncTabVisibility() {
   const build = Boolean(first.zones?.build);
-  byId("rs-cols").dataset.tab = first.tab;  // 排法跟著分頁：總覽大圖在上，其他分頁圖表在上（寬螢幕兩者並排）
+  const overview = first.tab === "overview";
+  byId("result-choice-box").toggleAttribute("data-other-tab", !overview);
+  for (const id of ["result-treatment-title", "result-pieces", "result-figure-head"])
+    byId(id).hidden = !overview;
+  byId("rs-cols").dataset.tab = first.tab;
   byId("unsure-section").hidden = first.tab === "overview";
   byId("build-block").hidden = !build || first.tab !== "build";
   byId("result-data").hidden = first.tab === "build";
@@ -536,6 +678,7 @@ function syncTabVisibility() {
   document.querySelector('#result-tabs [data-tab="build"]').hidden = !build;
 }
 function selectTab(tab) {
+  if (tab !== "overview" && pickedChoice) pickChoice(null);
   first.tab = tab === "build" && !first.zones?.build ? "overview" : tab;
   first.wantBuild = false;
   remember(TAB_KEY, first.tab);
@@ -559,13 +702,13 @@ function fallBackWithoutBuild() {
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box"), problem = window.zoneBaselineProblem;
-  const show = first.tab === "overview" && (Boolean(problem) || (Boolean(zones?.zoned) && zones.state !== "same"));
+  const show = !pickedChoice && first.tab === "overview" && (Boolean(problem) || (Boolean(zones?.zoned) && zones.state !== "same"));
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
   byId("baseline-say").textContent = zones?.state === "done"
     ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
-    : problem ? problem : zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
+    : problem ? problem : zones.running || zones.auto_start ? "原牆還在算" : zones.state_text;
 }
 // 讀原牆那一份的數字；讀不到就照講、下一次讀到附表時再試（不記成讀過）。
 async function loadBaseline() {
@@ -631,7 +774,8 @@ function plotBox() {
 function alignPictures() {
   const pictures = [byId("result-room"), byId("result-view-plan"), byId("result-view-side")];
   for (const picture of pictures) for (const name of ["margin-top", "height", "max-height"]) picture.style.removeProperty(name);
-  const shown = pictures.find((picture) => !picture.hasAttribute("hidden")), plot = SIDE?.matches && first.tab !== "build" ? plotBox() : null;
+  const beside = SIDE?.matches && first.tab !== "overview" && first.tab !== "build";
+  const shown = pictures.find((picture) => !picture.hasAttribute("hidden")), plot = beside ? plotBox() : null;
   const frame = shown?.viewBox?.baseVal;
   if (!shown || !plot || plot.height < 40 || !frame?.width || !frame.height) return;
   let inner;
@@ -660,19 +804,26 @@ SIDE?.addEventListener?.("change", () => resizeCharts());
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {
   first.view = view;
+  pickedChoice = null;
+  drawChoices();
   fallBackWithoutBuild();
-  drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
+  drawOverview(); drawFigures(); drawPieces(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
   if (first.zones || window.zoneBaselineProblem) { drawBaseline(); loadBaseline(); }  // 附表比結果先到或第一次就讀不到時補畫原牆那一格
   syncTabVisibility();
   showView(first.view3);
 };
 window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
 window.drawFirstLayerZones = (zones) => {
+  const baselineId = zones.state === "done" ? zones.baseline_run_id : null;
+  if (first.baselineFor && first.baselineFor !== baselineId) {
+    first.baseline = null;
+    first.baselineFor = null;
+  }
   first.zones = zones;
   if (!first.view) return;
   const shown = first.tab;
   fallBackWithoutBuild();
-  drawOverview(); drawFigures(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
+  drawOverview(); drawFigures(); drawPieces(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
   if (first.tab !== shown) drawPane();  // 附表到了只有換了分頁才重畫左圖：不把正在看（放大過）的圖洗掉
   syncTabVisibility();
 };
@@ -686,7 +837,19 @@ window.addEventListener("DOMContentLoaded", () => {
     button.onclick = () => selectTab(button.dataset.tab);
   for (const button of document.querySelectorAll("#room-views [data-view]"))
     button.onclick = () => showView(button.dataset.view);
-  byId("result-more-open").onclick = () => goMore("result-more");
+  byId("result-more-open").onclick = () => { if (pickedChoice) pickChoice(null); goMore("result-more"); };
+  byId("result-opened").onclick = () => pickChoice(null);
+  byId("result-overlay").onchange = drawPane;
+  const controls = byId("result-response-controls");
+  for (const button of controls.querySelectorAll("[data-range], [data-channel]")) {
+    const key = button.hasAttribute("data-range") ? "range" : "channel";
+    button.onclick = () => {
+      overviewResponse[key] = button.dataset[key];
+      for (const other of controls.querySelectorAll(`[data-${key}]`))
+        other.setAttribute("aria-pressed", String(other === button));
+      drawPane();
+    };
+  }
   byId("result-more-close").onclick = () => { showMore(false); byId("result-first").scrollIntoView({block: "start"}); };
   byId("build-more").onclick = () => goMore("zone-result");
   byId("unsure-button").onclick = () => selectTab("unsure");

@@ -143,7 +143,7 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 /* 舊的單筆封存：代號、「搬回」不折行；時間可在日期與時刻之間折行；物理那一格字長，讓它折。
    物理那一格滑鼠停上去有技術細節（物理身分、程式提交），游標改成問號提示有東西可看。 */
 table:has(#archived-list) th,#archived-list td:not(:nth-child(2)):not(:nth-child(3)){white-space:nowrap}
-#archived-list td[title],#results-list .res-physics[title]{cursor:help}
+#archived-list td[title]{cursor:help}
 /* 這一格折行只在標點後折（「，要重算」整段換到下一行），不在字中間折出一個落單的字。 */
 #archived-list td:nth-child(3){word-break:keep-all}
 /* 時間允許在日期與時刻中間換行；兩小段各自完整，日期不在連字號斷開。方案代號保持完整，不從字中間切斷。 */
@@ -424,7 +424,7 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .zone-sizes td:nth-child(2),.zone-sizes td:nth-child(3),.zone-sizes td:nth-child(4){text-align:right;white-space:nowrap}
 
 /* 04 結果：算過的結果與比較（#1265 單元 4 的抽屜，#1264 IA01c 第三刀起是輸入頁的第三步，整頁一欄）。
-   一列＝一筆結果：勾選格（勾了標 A／B）、名字與一行小字、看與刪掉；評分設定不同的兩筆勾在一起時兩列標紅。 */
+   一列就是一筆計算，勾選只用來比較。 */
 #results-drawer[hidden]{display:none}
 body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-start){display:none}
 #results-panel{box-sizing:border-box;max-width:960px;margin:24px auto;padding:0 16px;background:none}
@@ -437,18 +437,20 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #results-note{white-space:pre-line}
 #results-note:empty{display:none}
 #results-table{margin:0}
-#results-table td{padding:.7rem .35rem;border-bottom:0;border-top:1px solid var(--line-strong)}
+#results-table :is(td,th){padding:.7rem .5rem;border-bottom:0;border-top:1px solid var(--line)}
+#results-table th{color:var(--soft);font-size:.8125rem;font-weight:500;text-align:left}
+#results-list tr{cursor:pointer}
+#results-list tr:is(:hover,:focus-within){background:var(--ctl)}
+#results-list tr:has(:checked){background:var(--sunk)}
+#results-list .res-finished{color:var(--soft);font-variant-numeric:tabular-nums}
 #results-list .res-pick{width:2.6rem;white-space:nowrap}
 #results-list .res-pick input{margin:.2rem .15rem 0 0;width:1rem;height:1rem;vertical-align:top}
 .compare-mark{font-weight:700;color:var(--ink);font-size:.85rem}
-#results-list .res-main{overflow-wrap:anywhere}
+#results-list .res-main{width:min(14rem,37vw);overflow-wrap:anywhere}
 #results-list .opened-mark{color:var(--soft)}
-#results-list .res-line{display:block;color:var(--soft);font-size:.8125rem;margin-top:.15rem;word-break:keep-all}
 #results-list .res-acts{white-space:nowrap;text-align:right}
 #results-list .res-acts>*{margin-left:.4rem}
-#results-list tr.not-finished .res-line{color:var(--bad)}
 #results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 var(--bad)}
-#results-list tr.registry-differs .res-registry{color:var(--bad);font-weight:600}
 #compare-row:not([hidden]){display:flex;align-items:center;gap:.75rem;margin-top:.5rem;padding-top:.75rem;border-top:1px solid var(--line-strong);color:var(--soft)}
 #compare-hint{flex:1;font-size:.8125rem}
 #compare-go[aria-disabled="true"]{opacity:.45;cursor:default}

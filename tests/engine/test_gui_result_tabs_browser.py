@@ -20,7 +20,7 @@ def test_the_right_column_has_eight_square_tabs_and_overview_is_first(
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             tabs = page.locator("#result-tabs [data-tab]")
-            expect(tabs).to_have_text(["總覽", "頻響", "低頻", "反射", "衰減", "聽位", "不確定", "施工"])
+            expect(tabs).to_have_text(["貼前貼後", "頻響", "低頻", "反射", "衰減", "聽位", "不確定", "施工"])
             expect(page.locator('#result-tabs [data-tab="build"]')).to_be_hidden()
             expect(page.locator('#result-tabs [data-tab="overview"]')).to_have_attribute("aria-selected", "true")
             expect(page.locator("#result-figures .rs-figure")).to_have_count(5)
@@ -36,7 +36,7 @@ def test_the_right_column_has_eight_square_tabs_and_overview_is_first(
                 assert abs(box["y"] - first["y"]) <= 1
                 assert abs(box["width"] - first["width"]) <= 1
             expect(page.locator("#result-foot #back-to-input")).to_be_visible()
-            expect(page.locator("#result-foot #result-more-open")).to_be_visible()
+            expect(page.locator(".rs-subhead #result-more-open")).to_be_visible()
             assert errors == []
         finally:
             page.close()

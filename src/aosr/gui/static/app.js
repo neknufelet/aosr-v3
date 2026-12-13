@@ -1283,15 +1283,14 @@ function runNotes(cell, item, statusLine) {
     cell.append(changed);
   }
 }
-// 結果抽屜的一列＝一筆結果（一次計算）：勾選格（勾了標 A／B）、方案名字（現在開著的那一份加註）、
-// 一行小字「算完時間；評分：評分設定；物理：…」、看、封存。全程時間在結果頁「技術細節」裡，這裡不放；
-// 「物理」那一格的判定（跟現在同不同）照留在小字裡，物理身分與程式提交仍只在滑鼠停留的說明。
+// 點這一列就看這次計算。勾選、連結和刪掉仍可各自用鍵盤操作。
 function drawerRow(item) {
   const row = document.createElement("tr");
   row.dataset.runId = item.run_id;
   const finished = runFinished(item);
   row.classList.toggle("not-finished", !finished);
   const pick = document.createElement("td"), main = document.createElement("td"), acts = document.createElement("td");
+  const when = document.createElement("td"), kind = document.createElement("td"), selected = document.createElement("td");
   pick.className = "res-pick"; main.className = "res-main"; acts.className = "res-acts";
   const box = document.createElement("input"), mark = document.createElement("span");
   box.type = "checkbox"; mark.className = "compare-mark";
@@ -1304,31 +1303,30 @@ function drawerRow(item) {
     else drawCompareChoice();
   };
   pick.append(box, mark);
-  main.append(document.createTextNode(item.scheme_id));
+  when.className = "res-finished"; when.textContent = item.finished_text;
+  finishedCell(when, item.finished_text);
+  kind.textContent = item.calculation_label || "計算結果";
+  selected.textContent = item.selected_label || "—";
+  main.textContent = item.scheme_id;
   if (item.scheme_id === openedId) {
     const opened = document.createElement("span");
     opened.className = "opened-mark"; opened.textContent = "（現在開著）";
     main.append(opened);
   }
-  const line = document.createElement("small"), when = document.createElement("span");
-  line.className = "res-line"; when.className = "res-finished"; when.textContent = item.finished_text;
-  finishedCell(when, item.finished_text);
-  const registry = document.createElement("span"), physics = document.createElement("span");
-  registry.className = "res-registry"; registry.textContent = item.registry_text;
-  physics.className = "res-physics"; physics.textContent = item.calculation_text;
-  if (item.calculation_detail) physics.title = item.calculation_detail;
-  line.append(when, document.createTextNode(" 算完；評分："), registry, document.createTextNode("；物理："), physics);
-  main.append(line);
   runNotes(main, item, !finished);
   const link = document.createElement("a");
-  // 「看」是連到結果頁的連結，外觀跟同一列的「封存」按鈕一樣（home.css）。
   link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
   const archive = document.createElement("button");
   archive.type = "button"; archive.textContent = "刪掉"; archive.className = "res-archive";
   archive.setAttribute("aria-label", `刪掉 ${item.scheme_id}（${item.finished_text}）`);
   archive.onclick = () => action(() => moveResult(item));
+  row.addEventListener("click", (event) => {
+    if (event.target.closest("a, button, input, .res-pick, .res-acts") ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    link.click();
+  });
   acts.append(link, archive);
-  row.append(pick, main, acts);
+  row.append(pick, when, main, kind, selected, acts);
   return row;
 }
 

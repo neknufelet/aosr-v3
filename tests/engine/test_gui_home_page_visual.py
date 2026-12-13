@@ -292,23 +292,22 @@ def test_open_failure_is_said_right_at_the_open_button(tmp_path: Path, browser: 
         assert watched.page_errors == []
 
 
-def test_only_the_calculation_cell_carries_the_technical_tooltip(tmp_path: Path, browser: Browser) -> None:
-    # 讀不出的結果檔那一列，四格都寫「讀不出」：滑鼠說明只能掛在「計算版本」那一格，不跟著字一樣的格子跑。
+def test_unreadable_result_stays_in_the_list_without_a_technical_tooltip(tmp_path: Path, browser: Browser) -> None:
+    """#1864：壞檔仍能在清單找到該跑，找不到的時間留白話，技術狀態移出清單。"""
+    run_id = "d" * 32
     (tmp_path / "results").mkdir(parents=True)
-    (tmp_path / "results" / f"{'d' * 32}.json").write_text(json.dumps(
+    (tmp_path / "results" / f"{run_id}.json").write_text(json.dumps(
         {"scheme": {"scheme_id": "unreadable"}, "schema_version": "aosr.scheme_result.v4"}))
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        # #1265 單元 4：結果清單搬進結果抽屜，一列的算完時間、評分設定、物理收成小字裡的三段（全程時間不在抽屜，
-        # 在結果頁）；滑鼠說明只准掛在「物理」那一段。
         open_results(page)
         row = page.locator("#results-list tr", has_text="unreadable")
         row.wait_for()
-        cells = row.locator(".res-finished, .res-registry, .res-physics").evaluate_all(
-            "cells => cells.map(cell => [cell.textContent, cell.title])")
-        assert len(cells) == 3 and {text for text, _ in cells} == {"讀不出"}
-        assert row.locator("[title]").evaluate_all("nodes => nodes.map(node => node.className)") == ["res-physics"]
+        assert row.locator(".res-finished").inner_text() == "讀不出"
+        assert row.locator('a').get_attribute("href") == f"/results/{run_id}"
+        assert row.locator("[title]").count() == 0
+        assert all(word not in row.inner_text() for word in ("物理", "評分", "欄位"))
         _assert_quiet(watched)
 
 

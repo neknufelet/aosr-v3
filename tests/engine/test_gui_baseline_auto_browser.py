@@ -2,7 +2,7 @@
 
 真算的那一條在 test_gui_zone_result_browser；這裡分區附表、開算與原牆那一份的回覆都由考卷自己編（page.route），
 只考頁面：同一筆只送一次、帶著它看到的那一筆（seen）；自己開的那一跑沒算成、伺服器說還能再開時再送一次；
-伺服器要重開（409 帶 server_notice）、次數到了、算好卻讀不到，第一層都照講原因，不停在「原牆計算中」（astra #4–#6）。
+伺服器要重開（409 帶 server_notice）、次數到了、算好卻讀不到，第一層都照講原因，不停在「原牆還在算」（astra #4–#6）。
 結果本身是整面牆那一份（不是分區），只為了讓頁面畫得出第一層。
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _routes(page: Page, views: Sequence[dict[str, object] | tuple[int, dict[str,
 
 def test_a_restarting_server_is_said_once_on_the_first_layer_not_left_as_computing(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """還沒有原牆：頁面自己送一次（seen 是 null）；伺服器回 409 要重開，第一層原牆那一行寫那一句，不寫「原牆計算中」。"""
+    """還沒有原牆：頁面自己送一次（seen 是 null）；伺服器回 409 要重開，第一層原牆那一行寫那一句，不寫「原牆還在算」。"""
     _save(tmp_path, result)
     sent: list[object] = []
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
@@ -66,7 +66,7 @@ def test_a_restarting_server_is_said_once_on_the_first_layer_not_left_as_computi
 
 def test_a_run_the_page_started_that_fails_is_started_once_more_then_the_reason_is_said(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """上一次沒算成、伺服器說還能自己開：送一次（帶那一筆）；開了的那一跑在算時寫「原牆計算中」、輪詢到它沒算成，
+    """上一次沒算成、伺服器說還能自己開：送一次（帶那一筆）；開了的那一跑在算時寫「原牆還在算」、輪詢到它沒算成，
     伺服器又說還能開就再送一次（帶新的那一筆）；到次數了照伺服器那一句講，不再送。"""
     _save(tmp_path, result)
     sent: list[object] = []
@@ -84,7 +84,7 @@ def test_a_run_the_page_started_that_fails_is_started_once_more_then_the_reason_
         page = watched.page
         _routes(page, views, [(200, {"run_id": SECOND}), (200, {"run_id": THIRD})], sent, runs)
         page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
-        expect(page.locator("#baseline-say")).to_have_text("原牆計算中", timeout=60_000)
+        expect(page.locator("#baseline-say")).to_have_text("原牆還在算", timeout=60_000)
         page.clock.run_for(6_000)  # 輪詢那一跑：沒算成
         expect(page.locator("#baseline-say")).to_have_text(gave_up, timeout=30_000)
         assert sent == [FIRST, SECOND]
@@ -114,7 +114,7 @@ def test_a_finished_baseline_that_cannot_be_read_says_so_instead_of_computing(
 def test_someone_else_started_it_but_the_table_then_cannot_be_read_says_why(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     """自己送開算，伺服器回一般的 409（別人剛開了）就重讀附表；附表那一次讀不到（500），第一層照講那一句，
-    不停在「原牆計算中」（astra 複查 #5 殘留）。"""
+    不停在「原牆還在算」（astra 複查 #5 殘留）。"""
     _save(tmp_path, result)
     sent: list[object] = []
     broken = "分區附表讀不出來：考卷故意的"
