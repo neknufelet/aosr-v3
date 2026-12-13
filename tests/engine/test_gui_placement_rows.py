@@ -145,6 +145,7 @@ def test_b_6_11_ties_keep_the_first_refined_winner(tmp_path: Path, best_result: 
     book = RefineLedger.create(store.refine_ledger_path, header_for(store))
     for row in rows:
         book.append(row)
+        store.refine_result_path(row.trial_number).write_text(best_result.model_dump_json(), encoding="utf-8")
     first = cast(list[Record], placement_rows(store.path)["rows"])[0]
     assert first["trial"] == _progress(rows, 1).best == 9
 

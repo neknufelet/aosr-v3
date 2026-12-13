@@ -101,7 +101,7 @@ def _strongest(document: dict[str, object]) -> float | None:
 
 
 def placement_rows(folder: Path) -> dict[str, object]:
-    """收斂與細算前 5 組；細算還沒有結果就只回收斂。某一組讀不回就那一列帶原因、不補數字。"""
+    """回收斂、可用的細算擺位，以及讀不回的細算名次與原因。"""
     store = SearchStore.open(folder)
     status = _status(store)
     progress: dict[str, object] = {"asked": status.asked, "budget": store.settings.budget, "best_trial": status.best_trial,
@@ -115,23 +115,21 @@ def placement_rows(folder: Path) -> dict[str, object]:
                     key=lambda row: (row.total_cost,))
     params = _params(store)
     rows: list[dict[str, object]] = []
-    unreadable: list[dict[str, object]] = []
+    read_errors: list[dict[str, object]] = []
     selected: list[PlacementCm] = []
     locked = store.settings.layout.seat_locked
-    for row in scored:
+    for rank, row in enumerate(scored, start=1):
         item: dict[str, object] = {"trial": row.trial_number, "total": row.total_cost,
                                    "params": params.get(row.trial_number) if row.trial_number is not None else None}
         try:
             document = _document(store, row.trial_number)
             points = placement_cm(Scheme.model_validate(document["scheme"]), seat_locked=locked)
-            if not is_distinct(points, selected):
-                continue
             ripple, seats = _low_frequency(document)
             item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document)}
         except (OSError, ValueError, KeyError) as error:
-            item["problem"] = f"細算結果讀不到：{error}"
-            if len(unreadable) < TOP:
-                unreadable.append(item)
+            read_errors.append({"rank": rank, "trial": row.trial_number, "problem": f"細算結果讀不到：{error}"})
+            continue
+        if not is_distinct(points, selected):
             continue
         selected.append(points)
         rows.append(item)
@@ -139,8 +137,9 @@ def placement_rows(folder: Path) -> dict[str, object]:
             break
     note = ""
     if status.refine.state == "stopped" and len(rows) < TOP:
-        note = ("其餘" if len(rows) > 1 else "") + "沒有明顯不同的備選"
-    return {"rows": [*rows, *unreadable[:TOP - len(rows)]], "alternatives_note": note, **progress}
+        has_alternative = len(rows) > 1 or bool(rows and read_errors and read_errors[0]["rank"] == 1)
+        note = ("其餘" if has_alternative else "") + "沒有明顯不同的備選"
+    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress}
 
 
 def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:

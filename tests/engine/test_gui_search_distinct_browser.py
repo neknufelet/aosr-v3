@@ -86,3 +86,47 @@ def test_unfinished_old_search_explains_why_it_must_restart(browser: Browser, tm
         assert len(launcher.launched) == launches and store.status_path.read_bytes() == saved
         assert watched.page_errors == []
         _shot(page, "1874-unfinished-old-search")
+
+
+def _finished_with_unreadable_result(tmp_path: Path, shifts: tuple[float, ...], broken: int) -> tuple[FakeLauncher, str]:
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    job_id = cast(str, jobs.start(NAME, _body())["job_id"])
+    store = SearchStore.open(_folder(jobs, job_id, _done_status(best=0)))
+    _write_results(store, shifts)
+    store.refine_result_path(broken).write_text("{}", encoding="utf-8")
+    _finish(jobs, job_id, 0, start=0, auto=0)
+    launcher.active.clear()
+    return launcher, job_id
+
+
+def test_unreadable_winner_requires_an_explicit_alternative_choice(browser: Browser, tmp_path: Path) -> None:
+    launcher, job_id = _finished_with_unreadable_result(tmp_path, (0.0, 0.3, 0.6, 0.9, 1.2, 1.5), 0)
+    with _serve(tmp_path, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}&job={job_id}") as watched:
+        page = watched.page
+        choices = page.locator("#pr-list button")
+        expect(choices).to_have_count(5)
+        expect(page.get_by_text("細算第一名（試算 0）", exact=False)).to_contain_text("讀不到")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "true")
+        expect(page.locator("#pr-list [aria-pressed=true]")).to_have_count(0)
+        expect(choices.first).to_contain_text("備選 1")
+        choices.first.click()
+        expect(go).to_contain_text("用備選 1")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#pr-facts")).to_contain_text("合分 1.00")
+        assert watched.page_errors == []
+        _shot(page, "1874-unreadable-winner")
+
+
+def test_unreadable_result_is_reported_outside_the_alternatives(browser: Browser, tmp_path: Path) -> None:
+    launcher, job_id = _finished_with_unreadable_result(tmp_path, (0.0, 0.07, 0.08), 2)
+    with _serve(tmp_path, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}&job={job_id}") as watched:
+        page = watched.page
+        expect(page.get_by_text("沒有明顯不同的備選", exact=True)).to_be_visible()
+        expect(page.locator("#pr-list button")).to_have_count(1)
+        expect(page.get_by_text("細算第 3 名（試算 2）", exact=False)).to_contain_text("讀不到")
+        expect(page.locator("#use-first")).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#pr-facts")).to_contain_text("合分 0.00")
+        assert watched.page_errors == []
+        _shot(page, "1874-unreadable-alternative")

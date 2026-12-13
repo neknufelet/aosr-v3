@@ -80,32 +80,52 @@ function convergence() {
 
 // ---- 前 5 組 ----
 
-function rowName(row, index) {
+const winnerUnreadable = () => data?.read_errors?.[0]?.rank === 1;
+const choiceLabel = (index) => winnerUnreadable() ? `備選 ${index + 1}` : `第 ${index + 1} 組`;
+
+function rowPosition(row) {
   const params = row.params;
-  return params ? `第 ${index + 1} 組 · 離前牆 ${metres(params.front_distance)} · 間距 ${metres(params.spacing)} · 聆聽 ${metres(params.listening_distance)}`
-    : `第 ${index + 1} 組 · 原方案位置`;
+  return params ? `離前牆 ${metres(params.front_distance)} · 間距 ${metres(params.spacing)} · 聆聽 ${metres(params.listening_distance)}`
+    : "原方案位置";
+}
+
+function renderReadErrors(errors) {
+  const list = byId("pr-read-errors");
+  list.hidden = !errors.length;
+  list.replaceChildren(...errors.map(({rank, trial, problem}) => {
+    const item = document.createElement("li");
+    const name = rank === 1 ? "細算第一名" : `細算第 ${rank} 名`;
+    item.textContent = `${name}（${trial === null ? "原方案" : `試算 ${trial}`}）：${problem}`;
+    return item;
+  }));
 }
 
 function renderList() {
   const rows = data.rows || [];
-  const key = `${job.job_id}:${rows.map((row) => row.trial).join(",")}`;
+  const key = `${job.job_id}:${winnerUnreadable()}:${rows.map((row) => row.trial ?? "baseline").join(",")}`;
   if (key === drawnFor) return;
   drawnFor = key;
-  chosen = Math.min(chosen, Math.max(rows.length - 1, 0));
+  // 第一名讀不到時，名單換了就等使用者選備選。
+  chosen = winnerUnreadable() ? -1 : Math.max(0, Math.min(chosen, rows.length - 1));
   byId("pr-list").replaceChildren(...rows.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
     button.setAttribute("aria-pressed", String(index === chosen));
     const name = document.createElement("span"), numbers = document.createElement("span");
-    name.textContent = rowName(row, index);
+    name.textContent = `${choiceLabel(index)} · ${rowPosition(row)}`;
     numbers.className = "num";
-    numbers.textContent = row.problem ? "讀不到" : `${fixed(row.total, 2)} · ${fixed(row.ripple_db)} dB · ${fixed(row.reflection_db)} dB`;
+    numbers.textContent = `${fixed(row.total, 2)} · ${fixed(row.ripple_db)} dB · ${fixed(row.reflection_db)} dB`;
     button.append(name, numbers);
     button.onclick = () => choose(index);
     item.append(button);
     return item;
   }));
-  if (rows.length) choose(chosen);
+  if (rows[chosen]) choose(chosen);
+  else {
+    byId("pr-detail").hidden = true;
+    window.drawSearchPlan?.();
+    window.drawRoom3d?.();
+  }
 }
 
 function lowChart(curves) {
@@ -218,18 +238,18 @@ async function choose(index) {
   const row = data.rows[index];
   for (const [i, button] of [...byId("pr-list").querySelectorAll("button")].entries())
     button.setAttribute("aria-pressed", String(i === index));
-  byId("pr-pick").textContent = `${rowName(row, index).replace(/^第 \d+ 組 · /, "")}${row.params ? " m" : ""}`;
-  byId("pr-pick").dataset.index = `第 ${index + 1} 組`;
-  byId("pr-facts").textContent = row.problem ||
+  byId("pr-detail").hidden = false;
+  byId("pr-pick").textContent = `${rowPosition(row)}${row.params ? " m" : ""}`;
+  byId("pr-pick").dataset.index = choiceLabel(index);
+  byId("pr-facts").textContent =
     `合分 ${fixed(row.total, 2)}　主位起伏 ${fixed(row.ripple_db)} dB　座位間差異 ${fixed(row.seats_db)} dB　最強反射 ${fixed(row.reflection_db)} dB`;
   renderGo();
-  if (row.problem) return;
   const key = `${job.job_id}:${row.trial ?? "baseline"}`, asked = job.job_id;
   // 回來時還是同一場、同一組才畫或講：只核第幾組的話，前一場同一名次的圖晚到會蓋掉這一場的（主線審查第一步第 22 條）。
   const still = () => chosen === index && job?.job_id === asked && (data?.rows?.[index]?.trial ?? "baseline") === (row.trial ?? "baseline");
   try {
     if (!details.has(key)) details.set(key, await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`));
-  } catch (error) { if (still()) note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
+  } catch (error) { if (still()) note(`${choiceLabel(index)}的圖讀不到：${error.message}`); return; }
   if (!still()) return;
   const detail = details.get(key);
   window.drawSearchPlan?.();
@@ -248,8 +268,9 @@ const pageScheme = () => window.searchSchemeName?.() ?? (byId("scheme-pick")?.va
 
 function renderGo() {
   const go = byId("use-first"), rows = data?.rows || [];
-  const usable = !running() && rows.length && !rows[chosen]?.problem;
-  go.textContent = usable ? `用第 ${chosen + 1} 組，下一步` : "用第 1 組，下一步";
+  const usable = !running() && Boolean(rows[chosen]);
+  const pendingLabel = rows.length ? "選一組備選後繼續" : "沒有可採用的擺位";
+  go.textContent = usable ? `用${choiceLabel(chosen)}，下一步` : winnerUnreadable() ? pendingLabel : "用第 1 組，下一步";
   go.setAttribute("aria-disabled", String(!usable));
   const progress = byId("pr-progress");
   progress.hidden = !running();
@@ -395,10 +416,12 @@ async function follow() {
     note(`搜擺位結果讀不到：${error.message}`);
   }
   const alternatives = data?.alternatives_note || "";
-  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length || alternatives));
+  const errors = data?.read_errors || [];
+  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length || alternatives || errors.length));
   byId("placement-result").hidden = !shown;
   byId("pr-alternatives-note").textContent = alternatives;
   byId("pr-alternatives-note").hidden = !alternatives;
+  renderReadErrors(errors);
   if (shown) {
     convergence();
     byId("pr-cols").hidden = !(data.rows || []).length;
