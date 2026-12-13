@@ -64,17 +64,31 @@ def test_regenerate_lists_papers_with_mixed_case_suffixes(decision_tree: Path) -
 
 @pytest.mark.parametrize("entrypoint", ["regenerate", "check", "rule"])
 @pytest.mark.parametrize("field", ["title", "summary"])
-@pytest.mark.parametrize("marker", [">-", "|"])
+@pytest.mark.parametrize(
+    ("value", "old_value"),
+    [
+        pytest.param(">-\n  每週五檢查一次。", ">-", id="folded"),
+        pytest.param("|\n  每週五檢查一次。", "|", id="literal"),
+        pytest.param('"例行檢查\n  每週五檢查一次。"', "例行檢查", id="double-quoted"),
+        pytest.param("'例行檢查\n  每週五檢查一次。'", "例行檢查", id="single-quoted"),
+        pytest.param("例行檢查\n\n  每週五檢查一次。", "例行檢查", id="plain-continuation"),
+        pytest.param('"例行檢查"\n\t每週五檢查一次。', "例行檢查", id="closed-quote-continuation"),
+        pytest.param('"例行檢查\'', "例行檢查", id="mismatched-quotes"),
+        pytest.param(r'"例行檢查\"', "例行檢查\\", id="escaped-double-quote"),
+        pytest.param("'例行檢查''", "例行檢查", id="escaped-single-quote"),
+    ],
+)
 def test_entrypoints_reject_multiline_index_fields(
-    decision_tree: Path, capsys: pytest.CaptureFixture[str], entrypoint: str, field: str, marker: str,
+    decision_tree: Path, capsys: pytest.CaptureFixture[str], entrypoint: str, field: str,
+    value: str, old_value: str,
 ) -> None:
     root = decision_tree
-    title = f"{marker}\n  每週檢查日" if field == "title" else "每週檢查日"
-    summary = f"{marker}\n  每週五檢查一次。" if field == "summary" else "每週五檢查一次。"
+    title = value if field == "title" else "每週檢查日"
+    summary = value if field == "summary" else "每週五檢查一次。"
     _write(root, FIRST_PAPER, f"---\ntitle: {title}\nsummary: {summary}\n---\n")
-    # 舊產生器曾把標頭符號寫進目錄。即使現有目錄與這個錯誤結果一致，也要擋下。
-    old_title = marker if field == "title" else title
-    old_summary = marker if field == "summary" else summary
+    # 即使目錄與舊產生器截斷的結果一致，也要擋下。
+    old_title = old_value.replace("\\", "\\\\") if field == "title" else title
+    old_summary = old_value if field == "summary" else summary
     previous = f"- [{old_title}](first.md) — {old_summary}\n"
     _write(root, INDEX, previous)
     args = ["--scan-root", str(root)]
@@ -97,7 +111,7 @@ def test_entrypoints_reject_multiline_index_fields(
 
 def test_regenerate_accepts_quoted_block_markers_as_text(decision_tree: Path) -> None:
     root = decision_tree
-    _write(root, FIRST_PAPER, '---\ntitle: "|"\nsummary: ">-"\n---\n')
+    _write(root, FIRST_PAPER, '---\ntitle: "|"\nsummary: \'>-\'\ntags:\n  - 檢查\n---\n  正文\n')
 
     assert render_entry.main(["--scan-root", str(root)]) == 0
     assert (root / INDEX).read_text(encoding="utf-8") == "- [|](first.md) — >-\n"

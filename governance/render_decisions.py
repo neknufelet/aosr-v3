@@ -5,17 +5,19 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from governance.checks.decision_paper_structure import MARKDOWN_SUFFIX, _frontmatter
+from governance.checks.decision_paper_structure import FRONTMATTER_END, FRONTMATTER_FENCE, MARKDOWN_SUFFIX
 from governance.exit_codes import ToolBroken
 
 # .md 留給決策紙，.markdown 讓總目錄也能用 Markdown 顯示。
 INDEX_PATH = Path("docs/decisions/index.markdown")
 # 多行文字的開頭符號可帶縮排數字、換行修飾符和註解。
 _BLOCK_SCALAR = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?")
+# 單引號以兩個單引號跳脫，雙引號以反斜線跳脫。
+_QUOTED_SCALAR = re.compile(r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")(?:[ \t]+#.*)?""")
 
 
 class MultilineIndexField(ValueError):
-    """標題或摘要使用多行文字，無法產出一行目錄。"""
+    """標題或摘要無法讀成一行文字。"""
 
 
 def _papers(root: Path, files: list[Path]) -> list[Path]:
@@ -40,16 +42,53 @@ def _read(path: Path, root: Path) -> str | None:
         raise ToolBroken(f"讀不到 {path.relative_to(root)}：{exc}") from exc
 
 
-def _row(path: Path, root: Path, text: str) -> str:
-    front = _frontmatter(text, keep_quotes=True) or {}
-    for field in ("title", "summary"):
-        value = front.get(field, "")
+def _invalid_field(path: Path, field: str) -> MultilineIndexField:
+    return MultilineIndexField(f"{path} 的 {field} 必須是單行文字，引號須在同一行成對閉合。")
+
+
+def _index_fields(path: Path, text: str) -> dict[str, str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != FRONTMATTER_FENCE:
+        return {}
+
+    fields: dict[str, str] = {}
+    field = ""
+    for raw in lines[1:]:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if raw.startswith((" ", "\t")) and field:
+            raise _invalid_field(path, field)
+        if line in FRONTMATTER_END:
+            return fields
+        if raw.startswith((" ", "\t", "-")):
+            continue
+
+        key, colon, value = line.partition(":")
+        field = key.rstrip().casefold()
+        if not colon or field not in ("title", "summary"):
+            field = ""
+            continue
+
+        value = value.strip()
         if _BLOCK_SCALAR.fullmatch(value):
-            raise MultilineIndexField(f"{path.relative_to(root)} 的 {field} 用了 YAML 多行寫法，請改成單行文字。")
-    title = front.get("title", "").strip("\"'").strip()
-    summary = front.get("summary", "").strip("\"'").strip()
+            raise _invalid_field(path, field)
+        if value.startswith(('"', "'")):
+            quoted = _QUOTED_SCALAR.fullmatch(value)
+            if quoted is None:
+                raise _invalid_field(path, field)
+            value = quoted[1][1:-1].strip()
+        fields[field] = value
+    return {}
+
+
+def _row(path: Path, root: Path, text: str) -> str:
+    relative = path.relative_to(root)
+    front = _index_fields(relative, text)
+    title = front.get("title", "")
+    summary = front.get("summary", "")
     if not title or not summary:
-        raise ToolBroken(f"{path.relative_to(root)} 讀不到標頭的 title 或 summary")
+        raise ToolBroken(f"{relative} 讀不到標頭的 title 或 summary")
     label = title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
     # 決策紙可在具名位置寫工具的入口檔名，總目錄沿用指路檔的角色來稱呼它。
     summary = summary.replace("CLAUDE.md", "另一份入口檔")
