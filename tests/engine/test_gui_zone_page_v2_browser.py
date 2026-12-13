@@ -71,6 +71,9 @@ def test_candidate_checks_write_exact_list(tmp_path: Path, browser: Browser) -> 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_zone(page)
+        adjustable = page.locator("#zone-material-adjustable")
+        expect(adjustable).not_to_have_attribute("open", "")
+        adjustable.locator("summary").first.click()
         for choice in [WOOLS[0], WOOLS[1], WOOLS[0]]:
             page.locator(f"#zone-panel-pick-{choice}").click()
         _apply(page)
@@ -169,7 +172,10 @@ def test_candidate_options_follow_pointer_and_keyboard(tmp_path: Path, browser: 
         row = page.locator(f"#zone-panel-row-{WOOLS[0]}")
         toggle = row.locator(".zv-row-options > summary")
         page.locator("#zone-panel h2").hover()
-        expect(toggle).to_have_css("pointer-events", "none")
+        expect(toggle).to_have_text("›")
+        expect(toggle).to_have_css("clip-path", "none")
+        expect(toggle).to_have_css("pointer-events", "auto")
+        expect(row.locator(".zv-remove")).to_be_hidden()
         row.hover()
         expect(toggle).to_have_css("pointer-events", "auto")
         # 使用者瞄準收合時的「詳情」，移上去再原地按一下，離開後明細仍固定展開。
@@ -185,6 +191,8 @@ def test_candidate_options_follow_pointer_and_keyboard(tmp_path: Path, browser: 
         toggle.press("Enter")
         expect(row.locator(".zv-remove")).to_be_hidden()
         row.get_by_role("checkbox").focus()
+        page.keyboard.press("Tab")
+        expect(row.get_by_role("button", name="收藏 48K 玻璃棉（可調厚度與空腔）")).to_be_focused()
         page.keyboard.press("Tab")
         expect(row.locator(".zv-members > summary")).to_be_focused()
         page.keyboard.press("Tab")
@@ -216,8 +224,8 @@ def test_segment_shows_only_its_label_and_remains_keyboard_operable(tmp_path: Pa
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto1")
-        # 二選一在前（最佳化材料、指定材料），「不圈，用初始材質」排在後面的小選項（#1342）；方向鍵照這個順序走。
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
+        # 方向鍵依序走過最佳化材料、指定材料、不貼（原本的牆）。
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不貼（原本的牆）")
         option = page.locator("#zone-panel-option-search")
         expect(option).to_have_text("最佳化材料")
         expect(option.locator(".zv-sw")).to_have_count(0)
@@ -352,11 +360,21 @@ def test_drawer_reread_preserves_the_later_pick(tmp_path: Path, browser: Browser
             page.locator("#zone-builder-close").click()
         prefix = "material" if mode == "fixed" else "pick"
         chosen = page.locator(f"#zone-panel-{prefix}-{PRODUCT}")
+        search = page.get_by_role("searchbox", name="找材料")
+        if mode == "search":
+            search.fill(PRODUCT)
         chosen.click()
+        expect(chosen).to_have_attribute("aria-checked", "true")
         with page.expect_response("**/api/materials"):
             held[0].continue_()
+        if mode == "search":
+            expect(search).to_have_value(PRODUCT)
+            expect(chosen).to_have_attribute("aria-checked", "true")
+            search.fill("自編延遲回覆板")
         new_row = page.get_by_role("radio" if mode == "fixed" else "checkbox", name="自編延遲回覆板")
         expect(new_row).to_have_attribute("aria-checked", "false")
+        if mode == "search":
+            search.fill(PRODUCT)
         expect(chosen).to_have_attribute("aria-checked", "true")
 
 
