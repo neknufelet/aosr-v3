@@ -72,7 +72,7 @@ from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
 from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
-from aosr.search.run import SearchStatus
+from aosr.search.run import IDENTITY_RESTART_NOTICE, SearchStatus
 from aosr.search.select import select_refined
 from aosr.search.settings import SearchSettings
 from aosr.search.store import (
@@ -216,7 +216,8 @@ class SearchJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], others: Callable[[], str | None] = lambda: None,
-                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None) -> None:
+                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None,
+                 program_fingerprint: str | None = None) -> None:
         # 低頻有限元素用哪個裝置（#1639）：每開一步現讀網頁那一個設定，經環境交給搜尋行程，由它排分片。
         self.fem = fem
         self.data_dir = data_dir.resolve()
@@ -226,6 +227,7 @@ class SearchJobs:
         self.modal_cache = self.data_dir / MODAL_CACHE_DIR
         self.launcher = launcher
         self.engine_commit = engine_commit
+        self.program_fingerprint = program_fingerprint
         self.capabilities = capabilities.resolve()
         self.scheme_lock = scheme_lock
         # 同一個網頁裡別的重計算（第三階段搜尋、建替身）有沒有在跑；它們的服務也在共用的服務清單裡，這裡只多看自己的工作檔。
@@ -413,30 +415,30 @@ class SearchJobs:
         return "failed"
 
     def _snapshot_refusal(self, folder: Path | None) -> str | None:
-        """這場接不下去的原因：快照讀不回來、或還帶著這一版不用的設定（舊快照，`require_execution` 拒收）。
-        命令列接續與 auto 進去的第一道關就是這兩道，先問同一支；沒有原因就是 None。"""
+        """只預檢接續；讀舊結果可繼續用它自己的快照。"""
         if folder is None:
             return None
         try:
-            SearchStore.open(folder).settings.require_execution()
+            store = SearchStore.open(folder)
+            store.settings.require_execution()
         except (OSError, ValueError) as error:
             return str(error) or type(error).__name__
+        if self.program_fingerprint is not None and store.identity.program_fingerprint != self.program_fingerprint:
+            return f"這場搜尋用的是舊版程式。{IDENTITY_RESTART_NOTICE}"
         return None
 
-    def _actions(self, job: SearchJob, state: str, folder: Path | None, status: SearchStatus | None) -> dict[str, bool]:
+    def _actions(self, job: SearchJob, state: str, folder: Path | None, status: SearchStatus | None,
+                 *, refusal: str | None = None) -> dict[str, bool]:
         """接續：外圈還沒結論、搜尋與細算都沒判失敗或中斷、也沒放停止記號——auto 接得下去才給。
         放進結果清單：外圈有結論、細算有第一名就給（收尾附件被停或被殺，搜尋結果照樣拿得出來）；第一階段還沒接入選。"""
         running = state in ("starting", "searching", "finishing", "stopping")
         conclusion = current_conclusion(status)
-        resumable = (folder is not None and status is not None and conclusion is None
+        resumable = (refusal is None and folder is not None and status is not None and conclusion is None
                      and status.state not in ("failed", "interrupted", "user_stopped", "paused_time_limit")
                      and status.refine.state not in ("failed", "interrupted")
                      and not (folder / STOP_FILE).exists() and not (folder / REFINE_STOP_FILE).exists())
-        # 舊快照命令列與 auto 一進去就拒收（#1811）：不要給一顆按了每次都被拒的接續鈕。
-        if resumable and state in ("interrupted", "failed") and self._snapshot_refusal(folder) is not None:
-            resumable = False
         return {"stop": running,
-                "resume": resumable and state in ("interrupted", "failed"),
+                "resume": resumable and (state == "interrupted" or (job.stage_one and state == "failed")),
                 "select": (not running and not job.stage_one and status is not None and conclusion is not None
                            and status.refine.best is not None)}
 
@@ -444,6 +446,7 @@ class SearchJobs:
         folder = self.folder(job)
         state = self._state(job, folder)
         status = self._status(folder)
+        refusal = self._snapshot_refusal(folder) if state in ("interrupted", "failed") and current_conclusion(status) is None else None
         steps = []
         for index, step in enumerate(job.steps):
             kind, record = self._step_state(job, index)
@@ -457,7 +460,8 @@ class SearchJobs:
         best = None if status is None else status.refine.best
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 "stage_one": job.stage_one, "state": state, "state_text": STATE_TEXTS[state],
-                "actions": self._actions(job, state, folder, status),
+                "actions": self._actions(job, state, folder, status, refusal=refusal),
+                "resume_refusal": refusal,
                 "search_id": None if folder is None else folder.name,
                 "search_url": None if folder is None else f"/searches/{folder.name}",
                 "summary": summary,
@@ -834,9 +838,10 @@ class SearchJobs:
             job = self._job(job_id)
             folder = self.folder(job)
             state = self._state(job, folder)
-            if not self._actions(job, state, folder, self._status(folder))["resume"] or folder is None:
+            status = self._status(folder)
+            refusal = self._snapshot_refusal(folder) if current_conclusion(status) is None else None
+            if not self._actions(job, state, folder, status, refusal=refusal)["resume"] or folder is None:
                 # 舊快照被拒的原因照命令列同一句話帶出來；其餘就是這個狀態不能接續（#1811：訊息要有「…失敗：」開頭）。
-                refusal = self._snapshot_refusal(folder)
                 reason = refusal if refusal is not None else f"現在是「{STATE_TEXTS[state]}」，不能接續"
                 raise ActionRefused(f"接續失敗：{reason}")
             busy = self.active()

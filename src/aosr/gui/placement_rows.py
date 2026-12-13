@@ -1,7 +1,7 @@
 """02「搜擺位結果」（#1342 設計稿 IA02）：一場第二階段搜擺位的收斂、細算前 5 組，與選中那一組的兩張圖。
 
 收斂：搜尋帳裡每一題的分數（越低越好）、目前第一名是第幾題、之後連續幾題沒更好（照搜尋狀態檔）。
-前 5 組：細算帳裡有分數的照總代價排（原方案也在帳裡就一起排，標「原方案」）；每組列三個距離、合分、
+前 5 組：細算帳裡有分數的照總代價排，逐組挑相隔至少 20 公分的擺位（原方案有分也一起排）；每組列三個距離、合分、
 主位低頻起伏（兩支取較差）、座位間差異（兩支取較差）、主位窗內最強反射（兩支取較強）。
 選中那一組：主位與每一個周圍座位 20～200 Hz 頻響（左右兩支能量平均成一條），主位早期反射每一條一根（牆名照前後左右），
 顫動回音照評分那一道的警戒列出是哪兩面牆。數字都是細算結果檔自己的，這裡不重算。
@@ -31,6 +31,7 @@ from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePay
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.reflections_cost import _flutter_reason, _flutter_scan
 from aosr.search import ledger
+from aosr.search.placement_distance import PlacementCm, is_distinct, placement_cm
 from aosr.search.refine import RefineLedger
 from aosr.search.run import SearchStatus
 from aosr.search.store import SearchStore
@@ -109,7 +110,7 @@ def read_placement_progress(folder: Path) -> dict[str, object]:
 
 
 def placement_rows(folder: Path) -> dict[str, object]:
-    """顯示收斂、搜尋與細算的前幾組；某組結果無法載入就只在該列帶原因。"""
+    """回收斂、初搜與可用的細算擺位，以及讀不回的細算名次與原因。"""
     store = SearchStore.open(folder)
     status = _status(store)
     trials = _read_trials(store)
@@ -125,17 +126,31 @@ def placement_rows(folder: Path) -> dict[str, object]:
     scored = sorted((row for row in book.rows if row.outcome == "scored" and row.total_cost is not None),
                     key=lambda row: (row.total_cost,))
     rows: list[dict[str, object]] = []
-    for row in scored[:TOP]:
+    read_errors: list[dict[str, object]] = []
+    selected: list[PlacementCm] = []
+    locked = store.settings.layout.seat_locked
+    for rank, row in enumerate(scored, start=1):
         item: dict[str, object] = {"trial": row.trial_number, "total": row.total_cost,
                                    "params": params.get(row.trial_number) if row.trial_number is not None else None}
         try:
             document = _document(store, row.trial_number)
+            points = placement_cm(Scheme.model_validate(document["scheme"]), seat_locked=locked)
             ripple, seats = _low_frequency(document)
             item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document)}
         except (OSError, ValueError, KeyError) as error:
-            item["problem"] = f"細算結果讀不到：{error}"
+            read_errors.append({"rank": rank, "trial": row.trial_number, "problem": f"細算結果讀不到：{error}"})
+            continue
+        if not is_distinct(points, selected):
+            continue
+        selected.append(points)
         rows.append(item)
-    return {"rows": rows, **progress}
+        if len(rows) == TOP:
+            break
+    note = ""
+    if status.refine.state == "stopped" and len(rows) < TOP:
+        has_alternative = len(rows) > 1 or bool(rows and read_errors and read_errors[0]["rank"] == 1)
+        note = ("其餘" if has_alternative else "") + "沒有明顯不同的備選"
+    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress}
 
 
 def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
