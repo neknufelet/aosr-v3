@@ -140,6 +140,8 @@ jobs:
         run: uv run python -m governance.status.record_step --name entry_files_rendered_from_registry --out-dir governance/receipts/steps -- uv run python -m governance.checks.entry_files_rendered_from_registry --scan-root .
       - name: 決策紙一題一檔、取代關係雙向、鏈不成環——自己跑一次乾淨樹
         run: uv run python -m governance.status.record_step --name decision_paper_structure --out-dir governance/receipts/steps -- uv run python -m governance.checks.decision_paper_structure --scan-root .
+      - name: 決策紙總目錄必須等於重生結果
+        run: uv run python -m governance.status.record_step --name decisions_index_rendered --out-dir governance/receipts/steps -- uv run python -m governance.checks.decisions_index_rendered --scan-root .
       - name: docs 的標頭要齊、逐類與總量份數有上限、每一行有字元上限、三類裡面不准再分層——自己跑一次乾淨樹
         run: uv run python -m governance.status.record_step --name doc_frontmatter_and_dates --out-dir governance/receipts/steps -- uv run python -m governance.checks.doc_frontmatter_and_dates --scan-root .
       - name: 文件標記的設定值必須跟 TOML 設定表一致
