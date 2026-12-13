@@ -1,12 +1,12 @@
 # 開工只讀這份
-`CLAUDE.md` 只指向這裡。動契約、裁判或門檻先查決策紙。
+`CLAUDE.md` 只指向這裡。動契約、裁判或門檻先查[決策紙總目錄](docs/decisions/index.markdown)。
 - 分數、權重、門檻、精度與計算裝置只有 Florian 能改。要改先問，不准為過關放寬。
 - 新考卷先在舊程式跑紅，再在新程式跑綠，附兩次輸出。
 - 公開專案不放客戶真實資料（#314）。
 - 停止條件 → `docs/decisions/five-seats.md`「決定」節。
 - 引擎在 `src/aosr/`，舊引擎不搬。每段交付可跑的小功能，從第一行起遵守全部規矩。
 - 一票一樹，開、列、拆只走 `uv run python -m governance.worktrees`。
-- 規矩節不手改。改卡後跑 `uv run python -m governance.render_entry`。
+- 規矩節與決策紙總目錄由程式產生。改卡、增刪決策紙或改標題與摘要後，跑 `uv run python -m governance.render_entry`。
 ## 驗證
 - 推前跑 `uv run python -m governance.run_checks`。整套測試交雲端 `verify`，本機不跑（Florian 2026-12-11）；本機沒有全套收據 `governance/receipts/pytest.junit.xml` 時，`green-must-be-real-green` 那支算本機不算。
 - 本機只是宣稱，雲端 `verify`（程式與完整測試）和 `acceptance`（驗收行）都綠才算。
@@ -38,5 +38,5 @@
 - 作者先自測。高風險審查並行。
 - 跟老闆一次一題，四格白話（發生什麼事／結果／我建議／你回什麼）。英文名詞同句用中文說明用途。
 <!-- rules:begin generated from governance/rules - do not edit -->
-規矩共 36 張，擋合併 36 張，只提醒 0 張，都有機器檢查。紅了讀 `governance/rules/<id>.toml`。
+規矩共 37 張，擋合併 37 張，只提醒 0 張，都有機器檢查。紅了讀 `governance/rules/<id>.toml`。
 <!-- rules:end -->

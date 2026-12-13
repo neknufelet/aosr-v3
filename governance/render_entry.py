@@ -23,7 +23,7 @@ enforcer-declared-but-never-installed 與 governance-file-has-no-guard）——�
 `governance/checks/entry_files_rendered_from_registry.py` 直接把它們餵進共用外殼；
 這支自己的 ``--check`` 也是同一個呼叫。所以「重生比對」這件事沒有第二份實作可以漂。
 
-用法（`uv` 是 Python 的環境與執行工具，`uv run` 是這個 repo 唯一的入口）：
+命令列也重生與比對決策紙總目錄（#1885）。用法如下。
 
 * `uv run python -m governance.render_entry`——重生（會改檔）。
 * `uv run python -m governance.render_entry --check`——只比對，不同就回 1。
@@ -38,6 +38,7 @@ import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
+from governance import render_decisions
 from governance.exit_codes import (
     CLEAN,
     TOOL_BROKEN,
@@ -376,37 +377,42 @@ def regenerate(raw_root: str) -> int:
         root = resolve_scan_root(raw_root)
         files = enumerate_files(root)
         settings = card_settings(root, files)
+        index = render_decisions.render(root, files)
         changed = _write_entry_files(
             root,
             setting_strings(settings, "entry_files"),
             render_section(card_rows(root, files)),
             setting_text(settings, POINTER_KEY),
         )
+        changed += render_decisions.write_index(root, index)
     except ToolBroken as exc:
         note(f"FAIL(2) 工具自壞：{exc}")
         return TOOL_BROKEN
     if changed:
         note(f"重生了：{'、'.join(changed)}")
     else:
-        note("入口檔的規矩節已經跟卡一致，沒有東西要改")
+        note("入口檔與決策紙總目錄已經跟來源一致")
     return CLEAN
 
 
+def _generated_problems(root: Path, files: list[Path]) -> list[str]:
+    return problems(root, files) + render_decisions.problems(root, files)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="入口檔的規矩節產生器（重生／比對）")
+    parser = argparse.ArgumentParser(description="入口檔規矩節與決策紙總目錄產生器（重生／比對）")
     parser.add_argument("--scan-root", default=".", help="要重生或比對的樹根（必須在 repo 裡）")
     parser.add_argument(
         "--check",
         action="store_true",
-        help="只比對不改檔：標記之間的內容不等於重生結果就回 1（規矩卡走的就是這一條）",
+        help="只比對，產物和重生結果不同就回 1",
     )
     args = parser.parse_args(argv)
     if args.check:
         return run(
-            problems,
+            _generated_problems,
             ["--scan-root", args.scan_root],
-            description="入口檔的規矩節必須等於重生結果",
-            targets=targets,
+            description="入口檔與決策紙總目錄必須等於重生結果",
         )
     return regenerate(args.scan_root)
 
