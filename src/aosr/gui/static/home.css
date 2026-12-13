@@ -415,6 +415,8 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
 .tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
+/* 03 各畫面都預留整頁捲軸的位置，尺寸表出現修正提示時右欄才不會左移。 */
+html:has(> body.app[data-step="03"]){scrollbar-gutter:stable}
 /* 03 尺寸表沿用主頁的 380px 右欄。清單自行捲動，換面時工具列留在手邊。 */
 #wall-step-title{margin:0;padding:0 24px;align-items:center;border-bottom:1px solid var(--line);font-size:16px}
 #wall-section .cutrow{border-top:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr);grid-template-columns:minmax(0,1fr) 380px;--cut-height:clamp(520px,calc(100dvh - var(--top) - 148px),730px);min-height:var(--cut-height)}

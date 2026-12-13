@@ -427,3 +427,30 @@ def test_side_wall_offers_one_centring_action(tmp_path: Path, browser: Browser) 
         _settled(page)
         expect(in_step(page, "#elevation-axis-words")).to_contain_text("2.60")
         expect(in_step(page, "#elevation-axis-words")).not_to_contain_text("不在正中")
+
+
+@pytest.mark.parametrize("height", [700, 900])
+def test_toolbar_with_repair_banner(tmp_path: Path, browser: Browser, height: int) -> None:
+    """#1900 一般捲軸佔寬時，尺寸表的修正提示不能推動右欄工具列。"""
+    with (
+        browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"]) as chromium,
+        _room(tmp_path, chromium) as page,
+    ):
+        page.set_viewport_size({"width": 1440, "height": height})
+        tabs = page.locator(".zv-tabs:visible")
+        expect(tabs.get_by_role("button", name="尺寸表")).to_have_attribute("aria-pressed", "true")
+        repair = page.locator("#elevation-banner button", has_text="照這樣改")
+        expect(repair).to_be_hidden()
+        before = tabs.bounding_box()
+        assert before
+        _drag(page, W, H, RIGHT_START, RIGHT_END)
+        _settled(page)
+        expect(repair).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollHeight > innerHeight")
+        assert page.evaluate("innerWidth > document.documentElement.clientWidth")
+        assert tabs.bounding_box() == before
+        for name in ("全部", "前牆", "展開圖", "切區", "地板"):
+            button = tabs.get_by_role("button", name=name, exact=True)
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            assert tabs.bounding_box() == before, name
