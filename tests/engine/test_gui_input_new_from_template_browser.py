@@ -89,8 +89,11 @@ def test_a_new_scheme_from_the_menu_is_saved_before_it_opens(tmp_path: Path, bro
         expect(page.locator("#template-box")).to_be_hidden()
         expect(page.locator("#open-note")).to_contain_text(f"開一份新的「{name}」，存好了")
         expect(page.locator("#save-state")).to_have_text("都存好了")
-        # 只看方案本身的讀寫；開門方向側檔（GET …/view，#1830）另走自己的路由，不算在這個先後裡。
-        order = [line for line in seen if line.startswith(("GET /api/example", f"PUT /api/schemes/{name}")) or line == f"GET /api/schemes/{name}"]
+        # 開門方向側檔（GET …/view，#1830）另走自己的路由，不算在這個先後裡；方案本身帶查詢參數的讀取照樣要抓。
+        side = f"GET /api/schemes/{name}/view"
+        order = [line for line in seen
+                 if line.startswith(("GET /api/example", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"))
+                 and not line.startswith(side)]
         fresh = "&new=1" if template == "reference" else ""
         assert order == [f"GET /api/example?template={template}{fresh}", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"]
         _assert_quiet(watched)
