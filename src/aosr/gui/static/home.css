@@ -1,6 +1,6 @@
 /* 方案輸入頁自己的樣式；共用的在 app.css（#1360 換新外框：深底色票，同一個意思同一個色家族）。 */
 /* 外框：body 是 app.css 的格子（頂列＋內容）；主頁與分區頁輪流佔內容那一格。
-   兩段各自是一組 .app-cols：左欄是設定（第 1 段「這間房現在」、第 2 段這一面的區清單），中間是圖。 */
+   兩段各自是一組 .app-cols：左欄是圖，右欄是設定與清單。 */
 /* 這一頁（含分區頁）自己的色票：警示淡底、參考範圍、遮罩與陰影。三種做法的淡底／濃底已搬到 app.css 全站共用。 */
 body.app{--bad-t:rgba(243,154,140,.14);   /* --bad */
   --ref-band:rgba(60,120,210,.16);   /* 參考範圍：跟材料曲線（material-ui.js）同一個藍 */
@@ -358,7 +358,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #input-footer:not([data-state=failed]) #calculate,#input-footer #stop,#run-log summary{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong)}
 #run-log summary{padding:.55rem .75rem;border-radius:6px}
 
-/* 第 2 段「牆上切區」（#1265 單元 3，示意圖 input-page-v3 第 2 段）：左邊立面圖卡（牆名鈕、兩邊一起畫、選中那一面的一行、
+/* 第 2 段「牆上切區」（#1265 單元 3，示意圖 input-page-v3 第 2 段）：左邊立面圖卡（選中那一面的一行、
    圖、圖例），右邊這一面每一區的唯讀清單卡；字級同第 1 段四級。 */
 .cutrow{display:grid}
 .room-step .card.elev{padding:.875rem 1.125rem .75rem;min-width:0}
@@ -416,8 +416,18 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
 .tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
-#zone-methods-row{margin:.75rem 0 0}
-#zone-methods-row button.go{display:block;width:100%;padding:.65rem .875rem;border-radius:8px;border:0;background:var(--ink);color:var(--sunk);font-weight:600;font-size:.9375rem;text-align:left}
+/* 03 尺寸表沿用主頁的 380px 右欄。清單自行捲動，換面時工具列留在手邊。 */
+#wall-section .cutrow{grid-template-columns:minmax(0,1fr) 380px;height:clamp(520px,calc(100dvh - var(--top) - 148px),730px)}
+#wall-section .card.elev{grid-column:1;min-height:0;overflow:auto}
+#wall-section #elevation-list{grid-column:2;grid-row:1;height:auto;align-self:stretch;position:static;border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
+#wall-section #elevation svg{width:100%;height:auto;max-height:min(55dvh,490px)}
+#zone-methods-row{position:sticky;top:0;z-index:2;padding:18px 0 14px;background:var(--panel)}
+#dimension-controls{margin-bottom:14px}
+#dimension-controls #elevation-symmetry{align-items:stretch;text-align:left}
+#dimension-controls .mirror-switch{justify-content:space-between}
+#dimension-controls #elevation-clear-slot{margin-top:8px}
+#dimension-walls-title{margin-top:18px}
+#zone-numbers-fold{overflow:auto}
 #zone-numbers .note{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes th,.zone-sizes td{padding:.3rem .35rem}

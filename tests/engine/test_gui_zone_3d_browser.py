@@ -41,7 +41,7 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         face = page.locator("#zone-face-map")
         expect(face.locator(f".zv-zone[data-wall={name}][data-selected=true]")).not_to_have_count(0)
         expect(picture).to_have_count(0)
-        expect(page.locator(".zv-tabs")).to_have_count(0)  # 選了區：右欄整個是小框，分頁那排收起來、「尺寸表」還在
+        expect(page.locator("#zone-page .zv-tabs, .zv-tabs:visible")).to_have_count(0)  # 選了區：右欄整個是小框，分頁那排收起來、「尺寸表」還在
         expect(page.locator("#zone-page-close")).to_be_visible()
         page.locator("#zone-face-back").click()  # 回 3D：選的那一塊放掉
         expect(picture).to_be_visible()

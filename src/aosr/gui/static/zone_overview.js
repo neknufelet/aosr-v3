@@ -758,7 +758,7 @@ function cutFace(wall, returnId = `zone-cut-${wall}`) {
   panel.before(home);
   map.replaceWith(panel);
   toolbar.prepend(title);
-  toolbar.append($("elevation-clear-slot"), done);
+  toolbar.append($("elevation-symmetry"), $("elevation-clear-slot"), done);
   // 舊選取顯示到切完，再按新座標核對；這段時間不能把草稿套到已重編的代號。
   for (const region of page.querySelectorAll(".zv-side, .zv-foot, .zv-facebar")) {
     region.inert = true;
@@ -777,7 +777,7 @@ function restoreElevation(switched = false) {
   const panel = $("elevation-panel");
   panel.replaceWith(map);
   home.replaceWith(panel);
-  $("elevation-wall-line").append($("elevation-clear-slot"));
+  $("dimension-controls").append($("elevation-symmetry"), $("elevation-clear-slot"));
   title.remove(); done.remove();
   if (!switched && revision !== editRevision) markUnsaved();
   renderElevation();
@@ -2926,7 +2926,7 @@ function pendingNote(show) {
   if (!note && show) {
     note = el("small", "notice", "分區頁右欄還有沒套用的改動，儲存不會帶上：回去按「套用到」");
     note.id = "zone-pending-note"; note.setAttribute("role", "status");
-    $("zone-page-open")?.after(note);
+    $("zone-methods-row").after(note);
   }
   if (note) note.hidden = !show;
 }
@@ -2952,7 +2952,11 @@ function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
   // 尺寸與代號表留在詳細頁；切區一律在 03 就地打開立面圖。
-  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", closeOverview);
+  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", () => {
+    const wall = faceOpen;
+    closeOverview();
+    if (wall) window.showElevationWall(wall);
+  });
   back.title = "每一區的位置、尺寸與代號";
   return {head, back};
 }
@@ -3102,20 +3106,30 @@ function faceList(faces, roles) {
 // 右欄頂上一排方格（老闆 12-05：01–04 同一套版面，樣子跟 01、02 右欄那一排一樣；不要三角形那種摺疊）：
 // 全部（房間 3D）、六面、展開圖、切區。點哪一面左邊就換成那一面的正視（3D 上點牆也一樣，openFace）；
 // 正視圖切正在看的面；全部與展開圖沒有指定面，從前牆開始。
-function tabRow(current, roles, back) {
+function tabRow(current, roles, back, dimensionWall = null) {
   const row = el("div", "zv-tabs seg"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "右欄看哪一面");
+  const dimensions = current === "dimensions";
   const tab = (label, id, onclick, on) => {
-    const item = button("zv-tab", label, id, onclick); item.setAttribute("aria-pressed", String(on));
+    const key = dimensions ? (id === "zone-tab-flat" ? "zone-page-open" : "dimension-" + id) : id;
+    const item = button("zv-tab", label, key, () => {
+      if (dimensions) window.openZoneOverview();
+      onclick();
+    });
+    item.setAttribute("aria-pressed", String(on));
     return item;
   };
   row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
   for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"])
     row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall));
   if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
-  const wall = faceOpen ?? roles.front;
-  const cut = tab("切區", "zone-tab-cut", () => cutFace(wall, "zone-tab-cut"), false);
+  const wall = dimensionWall ?? faceOpen ?? roles.front;
+  const cut = tab("切區", "zone-tab-cut", () => {
+    if (dimensions) openFace(wall);
+    cutFace(wall, "zone-tab-cut");
+  }, false);
   cut.title = `在${wallNames[wall]}畫框切區`;
   back.className = "zv-tab";
+  back.setAttribute("aria-pressed", String(dimensions));
   row.append(cut, back);
   return row;
 }
@@ -3249,7 +3263,9 @@ function forgetKept(event) {
 }
 window.zonePageKeep = text => { keptSaid = text; renderZoneOverview(); };
 document.addEventListener("click", forgetKept, true);
-// 入口兩顆，同一件事：立面圖那一段最上面的（切區時就在手邊），與方案那一節的（打開方案後第一屏就看得到，#1198）。
-// 進這一頁的鈕只留第 2 段右欄那一顆（#1265；第 1 段頂上那一顆拿掉了，頂條導覽「這間房貼什麼」照舊）。
-window.addEventListener("DOMContentLoaded", () => { $("zone-page-open").onclick = () => window.openZoneOverview(); });
+// 尺寸表共用主頁的工具列。立面重畫時同步牆名與「切區」的目標。
+window.renderDimensionTabs = wall => {
+  const here = button("zv-tab", "尺寸表", "dimension-current", () => {});
+  $("zone-methods-row").replaceChildren(tabRow("dimensions", overviewRoles(), here, wall));
+};
 })();

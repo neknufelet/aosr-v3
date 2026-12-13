@@ -1172,6 +1172,7 @@ function renderElevation() {
   if (!on) showSelectionBanner = false;
   if (bannerOwner && (!on || bannerOwner !== scheme)) banner();
   if (mirrorWarning) { note(mirrorWarning.message, mirrorWarning.kind); resultBanner(mirrorWarning); }
+  window.renderDimensionTabs?.(elevationWall);
   const buttons = $("elevation-walls"); buttons.replaceChildren();
   for (const name of Object.keys(wallNames)) {
     const button = document.createElement("button"); button.id = `elevation-wall-${name}`; button.type = "button"; button.className = "wall";

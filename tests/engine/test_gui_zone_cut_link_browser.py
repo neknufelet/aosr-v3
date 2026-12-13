@@ -15,7 +15,7 @@ from tests.engine._input_page_steps import open_scheme, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
-from tests.engine.test_gui_zone_elevation_browser import _drag, _write
+from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
 from tests.engine._input_step import in_step
 
@@ -302,4 +302,43 @@ def test_cut_entry_returns_to_the_same_view(tmp_path: Path, browser: Browser, st
         expect(trigger).to_be_focused()
         tabs.locator("#zone-tab-yL").click()
         expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "前牆正視")
+        assert watched.page_errors == []
+
+
+def test_dimension_sidebar_navigates_and_edits_the_drawing(tmp_path: Path, browser: Browser) -> None:
+    """尺寸表沿用 03 工具列，右欄操作左圖，換面或看展開圖回到主頁。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _settled(page)
+        labels = page.locator("#zone-page .zv-tabs button").all_text_contents()
+        assert len(labels) == 10
+        page.locator("#zone-page-close").click()
+        side = page.locator("#wall-section #elevation-list")
+        tabs = side.get_by_role("group", name="右欄看哪一面")
+        expect(tabs.locator("button")).to_have_text(labels)
+        expect(tabs.locator('[aria-pressed="true"]')).to_have_text("尺寸表")
+        expect(page.get_by_role("button", name="◂ 回貼什麼")).to_have_count(0)
+        drawing = page.locator("#elevation-svg")
+        expect(drawing).to_have_attribute("data-wall", "yL")
+        left, right = drawing.bounding_box(), side.bounding_box()
+        assert left and right and left["x"] + left["width"] <= right["x"]
+        side.locator("#elevation-symmetry-off").click()
+        expect(side.locator("#elevation-symmetry-off")).to_have_attribute("aria-pressed", "true")
+        _cut_by(page, "#elevation-list #elevation-clear")
+        expect(side.locator("#elevation-undo-clear")).to_be_visible()
+        expect(side.locator("[id^=zone-goto-]")).to_have_count(1)
+        _drag(page, *FRONT_SIZE, (0.5, 0.5), (1.5, 1.5))
+        expect(side.locator("[id^=zone-goto-]").nth(1)).to_be_visible()
+        side.locator("#zone-numbers-fold summary").click()
+        expect(side.locator("#zone-numbers tr").first).to_be_visible()
+        tabs.get_by_role("button", name="地板").click()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "地板正視")
+        expect(page.locator("#zone-tab-floor")).to_have_attribute("aria-pressed", "true")
+        page.locator("#zone-page-close").click()
+        tabs.get_by_role("button", name="展開圖").click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        expect(page.locator("#zone-tab-flat")).to_have_attribute("aria-pressed", "true")
         assert watched.page_errors == []
