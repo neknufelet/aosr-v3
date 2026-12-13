@@ -65,11 +65,12 @@ def _jobs(tmp_path: Path, launcher: FakeLauncher | None = None, others: str | No
                       scheme_lock=threading.Lock(), others=lambda: others, python="py")
 
 
-def _folder(jobs: SearchJobs, job_id: str, status: SearchStatus | None = SearchStatus()) -> Path:
+def _folder(jobs: SearchJobs, job_id: str, status: SearchStatus | None = SearchStatus(), *,
+            program_fingerprint: str = "calc-test") -> Path:
     """照命令列建一個真的搜尋資料夾（快照都在，SearchStore.open 讀得回），寫代號檔；status 給了就寫狀態檔。"""
     project = flow_project("stand")
     settings = SearchSettings.model_validate(json.loads((jobs.root / job_id / "settings.json").read_text(encoding="utf-8")))
-    identity = SearchIdentity("phys-test", "calc-test",
+    identity = SearchIdentity("phys-test", program_fingerprint,
                               purpose_settings(config_path("quality_targets.toml"), project.purpose))
     store = SearchStore.create(jobs.searches, project=project, settings=settings, identity=identity,
                                versions={"python": "t", "optuna": "t", "numpy": "t"})

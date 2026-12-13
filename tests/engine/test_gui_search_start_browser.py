@@ -17,6 +17,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui import search_jobs as search_jobs_module
 from aosr.gui.input_setup import default_furniture
 from aosr.gui.search_jobs import SearchJobs
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.scheme import Scheme
 from aosr.search.select import SelectOutcome
 from aosr.search.store import SearchStore
@@ -544,7 +545,8 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
     launcher.active.clear()
     _finish(jobs, done, 0, start=0, auto=0)
     cut = cast(str, jobs.start(NAME, _body())["job_id"])
-    _folder(jobs, cut)
+    # 要驗的是同版中斷能接續，快照要帶真正的程式指紋。
+    _folder(jobs, cut, program_fingerprint=calculation_fingerprint(capabilities_path=jobs.capabilities))
     launcher.active.clear()
     # 舊的單跑連結（只帶 job、不帶方案）照舊露出執行紀錄那一跑（審查 #1735 第 6 條）。
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?job={done}", fake_clock=True) as watched:

@@ -57,6 +57,8 @@
   </article>
 </section>
 <section id="placement-result" aria-labelledby="pr-ranking-title" hidden>
+  <ul id="pr-read-errors" class="notice" aria-live="polite" hidden></ul>
+  <p id="pr-alternatives-note" class="ss-small" hidden></p>
   <div id="pr-cols" class="pr-cols">
     <div id="pr-ranking"><h2 id="pr-ranking-title">前幾名</h2><ol id="pr-list"></ol></div>
     <details id="pr-detail" class="fold"><summary>早期反射</summary>
@@ -236,6 +238,7 @@
     <p id="job-state"></p>
     <p id="job-summary"></p>
     <p id="job-outer"></p>
+    <p id="job-resume-refusal" class="notice" hidden></p>
     <p id="job-progress-link" hidden><a id="job-progress" href="#">打開這場的搜尋進度頁（每一批、目前最佳、細算、附件）</a></p>
     <p class="actions">
       <button id="job-stop" type="button" class="danger" hidden>停止</button>

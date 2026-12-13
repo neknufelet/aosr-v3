@@ -12,6 +12,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.search_exec import Chain
 from aosr.gui.search_jobs import SearchJobs
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.search import ledger
 from aosr.search.outer import conclude
@@ -43,7 +44,8 @@ def _image(page: Page, name: str) -> None:
 def _start(data: Path, launcher: FakeLauncher, result: SchemeResult, *, streak: int, phase: str) -> str:
     jobs = _jobs(data, launcher)
     job_id = cast(str, jobs.start(NAME, _body() | {"budget": 150})["job_id"])
-    store = SearchStore.open(_folder(jobs, job_id))
+    fingerprint = calculation_fingerprint(capabilities_path=jobs.capabilities)
+    store = SearchStore.open(_folder(jobs, job_id, program_fingerprint=fingerprint))
     state: State = "budget_exhausted" if phase == "done" else "running"
     done = {"live": 86, "done": 150, "interrupted": 63}[phase]
     best = done - streak - 1
@@ -183,6 +185,7 @@ def test_resume_action_matches_the_run_state_and_eligibility(
         page = watched.page
         view = page.request.get(f"{base}/api/search-jobs/{job_id}").json()
         assert view["state"] == expected_state
+        assert view["actions"]["resume"] is resumable
         row = page.get_by_role("row").filter(has_text=reason)
         expect(row).to_be_visible()
         history_button = row.get_by_role("button", name="接著跑").is_visible()

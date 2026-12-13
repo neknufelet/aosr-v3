@@ -26,7 +26,8 @@ let preview = null;
 let latestJobId = null;
 const rowsUrl = () => saved ? `/api/placement-runs/${encodeURIComponent(saved)}/placements`
   : `/api/search-jobs/${encodeURIComponent(job.job_id)}/placements`;
-const showPreview = () => Number.isInteger(data?.best_trial) && (running() || !data?.rows?.length);
+const showPreview = () => Number.isInteger(data?.best_trial)
+  && (running() || (!data?.rows?.length && !data?.read_errors?.length));
 const jobKey = (item) => item?.job_id ?? item?.search_id;
 
 
@@ -89,26 +90,41 @@ function convergence() {
 
 // ---- 前 5 組 ----
 
-function rowName(row, index) {
+const winnerUnreadable = () => data?.read_errors?.[0]?.rank === 1;
+const choiceLabel = (index) => winnerUnreadable() ? `備選 ${index + 1}` : `第 ${index + 1} 組`;
+
+function rowPosition(row) {
   const params = row.params;
   const distance = (value) => Number.isFinite(value) ? `${metres(value)} m` : "—";
-  return params ? `第 ${index + 1} 組 · 離前牆 ${distance(params.front_distance)} · 間距 ${distance(params.spacing)} · 聆聽 ${distance(params.listening_distance)}`
-    : `第 ${index + 1} 組 · 原方案位置`;
+  return params ? `離前牆 ${distance(params.front_distance)} · 間距 ${distance(params.spacing)} · 聆聽 ${distance(params.listening_distance)}`
+    : "原方案位置";
+}
+
+function renderReadErrors(errors) {
+  const list = byId("pr-read-errors");
+  list.hidden = !errors.length;
+  list.replaceChildren(...errors.map(({rank, trial, problem}) => {
+    const item = document.createElement("li");
+    const name = rank === 1 ? "細算第一名" : `細算第 ${rank} 名`;
+    item.textContent = `${name}（${trial === null ? "原方案" : `試算 ${trial}`}）：${problem}`;
+    return item;
+  }));
 }
 
 function renderList() {
   const raw = showPreview(), rows = (raw ? data.search_rows : data.rows) || [];
-  const key = JSON.stringify([jobKey(job), raw, rows]);
+  const key = JSON.stringify([jobKey(job), raw, winnerUnreadable(), rows]);
   if (key === drawnFor) return;
   drawnFor = key;
-  chosen = Math.min(chosen, Math.max(rows.length - 1, 0));
+  chosen = winnerUnreadable() ? -1 : Math.max(0, Math.min(chosen, rows.length - 1));
   byId("pr-ranking-title").textContent = running() ? "目前前幾名" : "前幾名";
   byId("pr-list").replaceChildren(...rows.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
     button.setAttribute("aria-pressed", String(index === chosen));
     const name = document.createElement("span"), numbers = document.createElement("span");
-    name.textContent = rowName(row, index) + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
+    const label = raw ? `第 ${index + 1} 組` : choiceLabel(index);
+    name.textContent = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
     numbers.className = "num";
     numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `扣分 ${fixed(row.total, 3)}`;
     if (raw) item.append(name, numbers);
@@ -119,13 +135,18 @@ function renderList() {
     }
     return item;
   }));
-  if (rows.length && !showPreview()) choose(chosen);
+  if (raw) return;
+  if (rows[chosen]) choose(chosen);
+  else renderPlacement({problem: "請先選一組備選。"}, "");
 }
 
 function lowChart(curves, original = null) {
   const box = byId("pr-lf");
   box.replaceChildren();
-  if (!curves?.some((curve) => curve.points.length)) { box.textContent = "這一次沒有存下頻率曲線"; return; }
+  if (!curves?.some((curve) => curve.points.length)) {
+    box.textContent = curves ? "這一組沒有存頻響" : "這一次沒有存下頻率曲線";
+    return;
+  }
   const points = [...curves, ...(original ? [original] : [])].flatMap((curve) => curve.points).filter(([, db]) => Number.isFinite(db));
   if (!points.length) { box.textContent = "這一組頻響量不到"; return; }
   const W = 640, H = 330, L = 40, R = 10, T = 10, B = 26;
@@ -232,8 +253,11 @@ function renderPlacement(detail, caption, facts = detail) {
   byId("pr-pick").textContent = caption;
   const metrics = [["主位低頻起伏", facts?.ripple_db], ["座位之間差多少", facts?.seats_db],
     ["最強早期反射", facts?.reflection_db]];
-  byId("pr-facts").textContent = metrics.filter(([, value]) => Number.isFinite(value))
-    .map(([label, value]) => `${label} ${fixed(value)} dB`).join("　");
+  const measured = metrics.filter(([, value]) => Number.isFinite(value))
+    .map(([label, value]) => `${label} ${fixed(value)} dB`);
+  if (Number.isFinite(facts?.total)) measured.unshift(`合分 ${fixed(facts.total, 2)}`);
+  byId("pr-facts").textContent = measured.join("　");
+  byId("pr-detail").hidden = !detail && !facts;
   byId("pr-original-note").textContent = detail?.original ? "灰虛線為原本的位置。" :
     detail?.curves?.some((curve) => curve.points.length) ? "這一次沒有存下原本位置的頻率曲線。" : "";
   const empty = byId("pr-room-empty");
@@ -255,10 +279,10 @@ async function choose(index) {
   const row = data.rows[index];
   for (const [i, button] of [...byId("pr-list").querySelectorAll("button")].entries())
     button.setAttribute("aria-pressed", String(i === index));
-  const caption = rowName(row, index);
+  const caption = `${choiceLabel(index)} · ${rowPosition(row)}`;
   renderGo();
   if (row.problem) {
-    renderPlacement(null, caption);
+    renderPlacement(null, caption, row);
     showIssue(row.problem);
     return;
   }
@@ -266,7 +290,7 @@ async function choose(index) {
   const still = () => chosen === index && jobKey(job) === asked && !showPreview()
     && (data?.rows?.[index]?.trial ?? "baseline") === trial;
   if (!details.has(key)) {
-    renderPlacement(null, caption);
+    renderPlacement(null, caption, row);
     try {
       details.set(key, await getJson(`${rowsUrl()}/${trial}`));
     } catch (error) {
@@ -287,7 +311,7 @@ function showIssue(text) {
 
 async function drawSearchBest(turn) {
   const trial = data.best_trial, best = data.search_rows?.find((row) => row.trial === trial);
-  const distances = best?.params ? rowName(best, 0).replace("第 1 組 · ", "") : "";
+  const distances = best?.params ? rowPosition(best) : "";
   const caption = [`第 ${trial + 1} 題`, distances].filter(Boolean).join(" · ");
   try {
     const found = await getJson(`${rowsUrl()}/search-${trial}`);
@@ -312,9 +336,10 @@ const pageScheme = () => window.searchSchemeName?.() ?? (byId("scheme-pick")?.va
 
 function renderGo() {
   const go = byId("use-first"), rows = data?.rows || [];
-  const usable = !saved && !restart && !running() && rows.length && !rows[chosen]?.problem
+  const usable = !saved && !restart && !running() && rows[chosen] && !rows[chosen].problem
     && (!pinned || job?.job_id === latestJobId);
-  go.textContent = usable ? `用第 ${chosen + 1} 組，下一步` : "用第 1 組，下一步";
+  const pendingLabel = rows.length ? "選一組備選後繼續" : "沒有可採用的擺位";
+  go.textContent = usable ? `用${choiceLabel(chosen)}，下一步` : winnerUnreadable() ? pendingLabel : "用第 1 組，下一步";
   go.setAttribute("aria-disabled", String(!usable));
   byId("budget-box").hidden = running();
   byId("start").hidden = running();
@@ -351,7 +376,8 @@ function renderProgress() {
   top.dataset.tone = info.ended ? "stopped" : info.isRunning ? (info.settled ? "settled" : "live") : "done";
   byId("pr-title").textContent = info.heading;
   byId("pr-conv").textContent = info.verdict;
-  byId("pr-reason").textContent = info.reason;
+  const refusal = job.state === "interrupted" && query.get("job") !== job.job_id ? job.resume_refusal : null;
+  byId("pr-reason").textContent = [info.reason, refusal].filter(Boolean).join("。");
   const ran = info.isRunning && Number.isFinite(data?.elapsed_s) ? ` · 跑了 ${window.durationWords(data.elapsed_s)}` : "";
   const left = info.isRunning && Number.isFinite(data?.remaining_s) && data.finished < data.budget
     ? ` · 約剩 ${window.durationWords(data.remaining_s)}` : "";
@@ -501,16 +527,21 @@ async function follow() {
     if (turn !== follows) return;
     showIssue(error.message);
   }
-  renderGo();
-  renderProgress();
   const raw = showPreview(), ranking = raw ? data.search_rows : data?.rows;
   const showRows = Boolean(!restart && job && ranking?.length);
-  byId("placement-result").hidden = !(showRows || raw);
+  const errors = !restart ? data?.read_errors || [] : [];
+  const alternatives = !restart ? data?.alternatives_note || "" : "";
+  byId("placement-result").hidden = !(showRows || raw || errors.length || alternatives);
   byId("pr-ranking").hidden = !showRows;
+  byId("pr-alternatives-note").textContent = alternatives;
+  byId("pr-alternatives-note").hidden = !alternatives;
+  renderReadErrors(errors);
   if (!historyMode && running() && job.scheme_id === name) document.body.dataset.ssRunning = "1";
   else delete document.body.dataset.ssRunning;
   if (running() || historyMode) timer = setTimeout(follow, POLL_MS);
   if (showRows) renderList();
+  renderGo();
+  renderProgress();
   if (job && raw) await drawSearchBest(turn);
   else if (job && !restart && !showRows) renderPlacement(null, "");
 }

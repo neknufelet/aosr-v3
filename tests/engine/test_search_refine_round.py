@@ -89,10 +89,10 @@ def test_round_two_order_skips_prior_rows_baseline_and_batches(tmp_path: Path) -
     compute = RefineCompute(store, {})
     status = refine(store, registry, compute)
     rows = RefineLedger.read(store.refine_ledger_path)[1]
-    # 這組固定種子的手排答案：兩題較好新題先走，再接尚未細算的舊題。
-    assert [row.trial_number for row in rows if row.round == 2] == [8, 9, 6, 7, 10, 11]
-    assert compute.batches == [(8, 9), (6, 7), (10, 11)]
-    assert [job.trial_number for job in compute.jobs] == [8, 9, 6, 7, 10, 11]
+    # 兩題較好的新題先走，再接尚未細算的舊題。10、11 都離首輪的 1 只有 9.375 公分。
+    assert [row.trial_number for row in rows if row.round == 2] == [8, 9, 6, 7, 12, 13]
+    assert compute.batches == [(8, 9), (6, 7), (12, 13)]
+    assert [job.trial_number for job in compute.jobs] == [8, 9, 6, 7, 12, 13]
     assert status.refine.best == before.refine.best
     assert rows[0].trial_number is None and rows[0].round == 1
 
@@ -113,7 +113,8 @@ def test_global_best_and_current_round_streak(tmp_path: Path, improved: bool) ->
 @pytest.mark.parametrize("reason,budget,convergence,expected", [
     ("stable", 4, 3, [8, 9, 4, 5]),
     ("refine_budget", 4, 50, [8, 9, 4, 5]),
-    ("candidates_exhausted", 30, 50, [8, 9, 10, 11, 12, 13, 14, 15]),
+    # 預算仍有餘裕。10、11 太靠近首輪已細算的 1，照候選用盡停止。
+    ("candidates_exhausted", 30, 50, [8, 9, 12, 13, 14, 15]),
     ("user_stopped", 4, 50, [8, 9]),
 ])
 def test_round_two_stop_conditions(tmp_path: Path, reason: str, budget: int,
@@ -237,8 +238,9 @@ def test_round_three_excludes_every_earlier_round(tmp_path: Path) -> None:
     compute = ObserveCompute(store, {})
     final = refine(store, registry, compute)
     rows = RefineLedger.read(store.refine_ledger_path)[1]
-    assert [row.trial_number for row in rows if row.round == third.round] == [6, 7, 10, 11]
-    assert [job.trial_number for job in compute.jobs] == [6, 7, 10, 11]
+    # 仍須避開首輪的 1。10、11 不會因為到了第三輪就進細算。
+    assert [row.trial_number for row in rows if row.round == third.round] == [6, 7, 12, 13]
+    assert [job.trial_number for job in compute.jobs] == [6, 7, 12, 13]
     assert compute.observed[0].refine.best == second.refine.best
     assert final.refine.round == third.round and final.refine.best == second.refine.best
     assert final.refine.streak == final.refine.refined
