@@ -89,7 +89,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-floor").click()
-        assert material_values(page, "floor", "whole_wall") == FLOOR_CHOICES
+        assert sorted(material_values(page, "floor", "whole_wall")) == sorted(FLOOR_CHOICES)
         choose_mode(page, "floor", "whole_wall", "search")
         assert _chips(page, "floor", "whole_wall") == ["none"]
         open_panel(page, "floor", "whole_wall")

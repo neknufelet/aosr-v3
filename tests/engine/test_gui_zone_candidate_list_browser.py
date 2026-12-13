@@ -166,21 +166,20 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
     for mode in ("search", "fixed"):
         panel.locator(f"#zone-panel-mode-{mode}").check()
         find = panel.get_by_role("searchbox", name="找材料")
-        if mode == "fixed":
-            surface = panel.get_by_role("group", name="門、窗、一般牆面")
-            total = int(surface.locator(".zv-family-count").inner_text())
-            assert total >= len(GLASS)
-            for name in ("窗", "門"):
-                find.fill(name)
-                expect(surface.locator(".zv-material:visible")).to_have_count(total)
-                expect(panel.locator("[data-material-group=porous]")).to_be_hidden()
         find.fill("玻璃窗")
         prefix = "pick" if mode == "search" else "material"
+        fixed = panel.locator("#zone-material-fixed")
+        more = fixed.get_by_role("button", name="再顯示")
+        if mode == "fixed":
+            if more.count():
+                more.click()
+            for key in GLASS:
+                expect(fixed.locator(f"#zone-panel-material-{key}")).to_be_visible()
+            expect(panel.locator(f"#zone-panel-material-{MEMBERS[0]}")).to_have_count(0)
         for key in GLASS:
+            # 用代號縮到單筆，兩種做法都逐字比原材料名稱。
+            find.fill(key)
             row = panel.locator(f"#zone-panel-{prefix}-{key}")
-            if mode == "search":
-                # 搜尋仍可用材料代號把同名資料縮到一筆。
-                find.fill(key)
             expect(row).to_be_visible()
             expect(row.locator("strong")).to_have_text(panel.evaluate("id => libraryEntry(id).label", key))
         find.fill("玻璃")
@@ -189,11 +188,21 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
     panel.locator("#zone-panel-cancel").click()
     _click_zone(panel, "floor/auto1")
     panel.locator("#zone-panel-mode-fixed").check()
-    floor = panel.get_by_role("group", name="地板", exact=True)
-    total = int(floor.locator(".zv-family-count").inner_text())
-    assert total > 0
-    panel.get_by_role("searchbox").fill("地板")
-    expect(floor.locator(".zv-material:visible")).to_have_count(total)
+    find = panel.get_by_role("searchbox", name="找材料")
+    find.fill("地板")
+    floor = panel.locator("#zone-material-fixed")
+    more = floor.get_by_role("button", name="再顯示")
+    if more.count():
+        more.click()
+    rows = floor.get_by_role("radio")
+    expected = panel.evaluate("""() => zoneLibrary.filter(entry => ['fixed', 'construction'].includes(entry.kind) &&
+        entry.placement.surfaces.includes('floor') &&
+        (entry.placement.family === 'surface' || entry.placement.surfaces.length === 1 || entry.label.includes('地板'))
+    ).map(entry => entry.id).sort()""")
+    assert expected
+    assert rows.evaluate_all("items => items.map(item => item.value).sort()") == expected
+    expect(floor.locator("#zone-panel-material-exam_floor")).to_be_visible()
+
 
 
 def _assert_start_arguments(page: Page, choices: list[str], fixed: tuple[str, ...] = ()) -> None:

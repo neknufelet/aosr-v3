@@ -173,7 +173,7 @@ def test_apply_after_another_tab_changed_the_material_does_not_write_the_unseen_
         _open_overview(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-fixed").check()
-        page.get_by_placeholder("找材料").fill("版號測試棉")
+        page.get_by_role("searchbox", name="找材料").fill("版號測試棉")
         page.locator("#zone-panel-material-versioned_panel").click()
         _change_material_and_refuse_unseen_version(page, base, entry)
         assert watched.page_errors == []

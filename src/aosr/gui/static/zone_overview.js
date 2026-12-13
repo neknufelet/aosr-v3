@@ -16,7 +16,6 @@ let cutGeneration = 0;
 let overviewReturnY = 0;        // 打開這一頁之前輸入頁捲到哪裡（回來時捲回去）
 let followed = [];              // 由左右對稱代選的區
 let selected = [];              // 選了哪幾區（「牆/區代號」，照點的先後）
-const familyOpen = new Map();   // 本頁按面別、做法記住使用者展開的材料組。
 let draft = null;               // 面板上現在點的：{mode, materialId, ticks, depthText, depthBad}；還沒點是 null（後三格見 untouched）
 let previousZone = null;
 let draftTouched = false;       // 面板上的選項是使用者自己點的（再加選別區時不重算）
@@ -1970,9 +1969,6 @@ function materialRow({entry, name, description, role, state, id, activate}) {
   const row = button("zv-material", "", id, activate);
   row.value = entry?.id ?? "";
   row.dataset.materialName = name;
-  const windowEntry = entry && ["door_window", "surface_itself"].includes(entry.placement.group) && (entry.label.includes("窗") || /(?:^|_)window(?:_|$)/.test(entry.id) ||
-    (entry.placement.group === "door_window" && ["glass_single_3mm", "glass_double_gap30"].includes(entry.id)));
-  if (windowEntry && /玻璃|glass/i.test(entry.id + entry.label)) row.dataset.searchAlias = "玻璃窗";
   if (entry) row.dataset.entryKind = entry.kind;
   row.setAttribute("role", role);
   row.setAttribute("aria-checked", state);
@@ -1983,17 +1979,15 @@ function materialRow({entry, name, description, role, state, id, activate}) {
   if (entry?.kind === "optimizable" && (Object.values(rangeParts(entry)).some(Boolean) || entry.front_tuned?.length)) {
     text.append(el("span", "zv-kind", "可調"));
   }
-  if (description && role === "radio") text.append(el("small", "zv-description", description));
-  const chart = svg("svg", {class: "zv-spark", viewBox: "0 0 72 26", "aria-hidden": true});
+  row.append(mark);
+  if (entry) row.append(candidateCutaway(entry));
+  row.append(text);
+  if (description) row.append(el("small", "zv-description", description));
   if (entry) {
+    const chart = svg("svg", {class: "zv-spark", viewBox: "0 0 72 26", "aria-hidden": true});
     chart.dataset.curve = entry.id;
     renderSpark(chart, cachedCurve(entry));
-  }
-  if (role === "radio") row.append(mark, entry ? candidateCutaway(entry) : el("span"), text, chart);
-  else {
-    row.append(mark, text);
-    if (description) row.append(el("small", "zv-description", description));
-    if (entry) row.append(chart);
+    row.append(chart);
   }
   return row;
 }
@@ -2030,94 +2024,60 @@ const visibleCurves = new IntersectionObserver(entries => {
   void drawVisibleSparks();
 });
 
-function visibleRadios(container) {
-  return [...container.querySelectorAll('[role="radio"]:not([hidden])')].filter(row => !row.closest("details:not([open])"));
+// 搜尋、構造與快捷篩選只重畫清單，整個右欄留在原位。
+function watchPickerSparks(container) {
+  container.querySelectorAll(".zv-spark[data-curve]:not(:has(polyline))").forEach(chart => visibleCurves.observe(chart));
 }
-function radioTabStop(container) {
-  const visible = visibleRadios(container);
-  const stop = visible.find(row => row.getAttribute("aria-checked") === "true") ?? visible[0];
-  for (const row of container.querySelectorAll('[role="radio"]')) row.tabIndex = row === stop ? 0 : -1;
-}
-
-function materialFamilies(container, walls, rows) {
-  const face = walls.every(wall => wall === "floor") ? "floor" : walls.every(wall => wall === "ceiling") ? "ceiling" :
-    walls.every(wall => wall !== "floor" && wall !== "ceiling") ? "wall" : "mixed";
-  const labels = {porous: "多孔吸音", resonant: "共振吸音", custom: "我組的",
-    surface: {floor: "地板", ceiling: "天花構造", wall: "門、窗、一般牆面", mixed: "門窗與一般面"}[face]};
-  const order = face === "floor" || face === "ceiling"
-    ? ["surface", "porous", "resonant", "custom"] : ["porous", "resonant", "surface", "custom"];
-  for (const family of order) {
-    const members = rows.filter(([entry]) => entry.placement.family === family);
-    const group = el("details", "zv-material-family"), label = labels[family];
-    group.dataset.materialGroup = family;
-    group.setAttribute("aria-label", label);
-    const summary = el("summary", null, label);
-    summary.append(el("span", "zv-family-count", String(members.length)));
-    const key = [container.id, face, family].join("/");
-    group.open = members.length > 0 && (familyOpen.get(key) ?? true);
-    group.dataset.expanded = String(group.open);
-    summary.onclick = event => {
-      if (!members.length) { event.preventDefault(); return; }
-      if (draft.query?.trim()) draft.queryFolds = {...draft.queryFolds, [family]: !group.open};
-      familyOpen.set(key, !group.open);
-      group.dataset.expanded = String(!group.open);
-    };
-    group.append(summary, ...members.map(([, row]) => row));
-    container.append(group);
+function unwatchPickerSparks(container) {
+  for (const chart of container.querySelectorAll(".zv-spark[data-curve]")) {
+    pendingSparks.delete(chart);
+    visibleCurves.unobserve(chart);
   }
 }
 
-function materialFilter(container) {
-  const input = el("input", "zv-find");
-  input.type = "search"; input.placeholder = "找材料"; input.setAttribute("aria-label", "找材料");
-  input.id = "zone-panel-picker-search"; input.value = draft.query ?? "";
-  const empty = el("p", "zv-list-hint");
-  empty.setAttribute("role", "status");
-  container.append(empty);
-  const update = () => {
-    if (draft.query !== input.value) draft.queryFolds = {};
-    draft.query = input.value;
-    const query = input.value.trim().toLowerCase();
-    let matches = 0;
-    for (const row of container.querySelectorAll("[data-material-name]")) {
-      const holder = row.closest(".zv-candidate,.zv-available,.mp-fixed-row") ?? row;
-      const family = row.closest("[data-material-group]")?.getAttribute("aria-label") ?? "";
-      holder.hidden = !row.dataset.materialName.toLowerCase().includes(query) && !family.includes(query) && !(row.dataset.searchAlias ?? "").includes(query) && !(row.dataset.model ?? "").toLowerCase().includes(query);
-      if (!holder.hidden) {
-        matches++;
-        const label = row.querySelector("strong"), name = row.dataset.materialName;
-        const at = name.toLowerCase().indexOf(query);
-        if (query && at >= 0) label.replaceChildren(name.slice(0, at), el("mark", null, name.slice(at, at + query.length)), name.slice(at + query.length));
-        else label.textContent = name;
-      }
-    }
-    for (const group of container.querySelectorAll("[data-material-group]")) {
-      const count = group.querySelectorAll(":scope > :not(summary):not([hidden])").length;
-      const matched = count > 0;
-      group.querySelector(".zv-family-count").textContent = String(count);
-      group.hidden = Boolean(query && !matched);
-      group.open = matched && (query ? (draft.queryFolds?.[group.dataset.materialGroup] ?? true) : group.dataset.expanded === "true");
-    }
-    if (container.getAttribute("role") === "radiogroup") radioTabStop(container);
-    empty.hidden = !query || matches > 0;
-    empty.textContent = empty.hidden ? "" : `沒有符合「${input.value.trim()}」的材料`;
+function pickerOptions(row, optionId, entry) {
+  const options = fold(optionId, entry ? "›" : "選項");
+  if (entry) options.firstElementChild.setAttribute("aria-label", "展開細節");
+  options.classList.add("zv-row-options");
+  // 滑到「選項」可直接選動作；點一下固定展開，觸控和鍵盤仍可直接開關。
+  const toggle = options.firstElementChild;
+  // 只把使用者點開的明細帶過重畫。滑入的暫時預覽不能變成「本來已開」，
+  // 否則候選回覆剛好重畫後，第一下點擊反而會把明細收掉。
+  options.ontoggle = null;
+  toggle.onpointerenter = event => {
+    if (event.pointerType === "mouse") options.open = true;
   };
-  input.oninput = update;
-  input.onkeydown = event => {
-    if (event.isComposing) return;
-    if (event.key === "Escape") { input.value = ""; update(); }
-    if (event.key === "Enter" && input.value.trim()) {
-      event.preventDefault();
-      const match = [...container.querySelectorAll(".zv-material:enabled")]
-        .find(row => !row.closest("[hidden], details:not([open])") && !row.hasAttribute("data-remove-only") && row.getAttribute("aria-checked") !== "true");
-      if (match) {
-        input.value = ""; update();
-        match.click();
-      }
+  options.addEventListener("click", event => {
+    if (toggle.contains(event.target)) {
+      if (!event.detail || !options.open || openDetails.has(options.id)) return;
+      event.preventDefault();  // 固定滑入的預覽，保留展開。
     }
+    openDetails.add(options.id);
+  }, true);
+  row.onpointerleave = () => {
+    if (!openDetails.has(options.id) && !options.contains(document.activeElement)) options.open = false;
   };
-  update();
-  return input;
+  row.append(options);
+  return options;
+}
+function pickerDetails(options, entry) {
+  const id = entry.id, toggle = options.firstElementChild;
+  const plot = el("div", "zv-detail-curve");
+  const figs = el("div", "mp-figures");
+  figs.append(pickerSection(entry), plot);
+  toggle.after(figs);
+  const link = el("a", "zv-link", "看完整資料");
+  link.href = "/materials?show=" + encodeURIComponent(id); link.target = "_blank"; link.rel = "noopener";
+  options.append(link);
+  // 大曲線只在展開時取；縮圖與明細共用同一份吸音資料。
+  const showCurve = () => {
+    if (plot.dataset.detailCurve) return;
+    plot.dataset.detailCurve = entry.id;
+    plot.replaceChildren(...curveBlock(entry, `zone-panel-curve-${id}`, true));
+  };
+  toggle.addEventListener("click", () => { if (!options.open) showCurve(); });
+  options.addEventListener("toggle", () => { if (options.open) showCurve(); });
+  if (options.open) showCurve();
 }
 
 function candidateRow(id, items, ticks, members, sync, tooDeep, covering, pendingMembers) {
@@ -2172,28 +2132,7 @@ function candidateRow(id, items, ticks, members, sync, tooDeep, covering, pendin
     }
     row.append(details);
   }
-  const options = fold(`zone-panel-options-${id}`, entry ? "›" : "選項");
-  if (entry) options.firstElementChild.setAttribute("aria-label", "展開細節");
-  options.classList.add("zv-row-options");
-  // 滑到「選項」可直接選動作；點一下固定展開，觸控和鍵盤仍可直接開關。
-  const toggle = options.firstElementChild;
-  // 只把使用者點開的明細帶過重畫。滑入的暫時預覽不能變成「本來已開」，
-  // 否則候選回覆剛好重畫後，第一下點擊反而會把明細收掉。
-  options.ontoggle = null;
-  toggle.onpointerenter = event => {
-    if (event.pointerType === "mouse") options.open = true;
-  };
-  options.addEventListener("click", event => {
-    if (toggle.contains(event.target)) {
-      if (!event.detail || !options.open || openDetails.has(options.id)) return;
-      event.preventDefault();  // 固定滑入的預覽，保留展開。
-    }
-    openDetails.add(options.id);
-  }, true);
-  row.onpointerleave = () => {
-    if (!openDetails.has(options.id) && !options.contains(document.activeElement)) options.open = false;
-  };
-  row.append(options);
+  const options = pickerOptions(row, `zone-panel-options-${id}`, entry);
   if (count) {
     const remove = button("zv-remove", "×", `zone-panel-remove-${id}`, () => candidateAction(items, ticks, id, "remove"));
     remove.setAttribute("aria-label", `拿掉 ${name}`); options.append(remove);
@@ -2214,24 +2153,7 @@ function candidateRow(id, items, ticks, members, sync, tooDeep, covering, pendin
     if (thickness) options.append(depthAxis([thickness, thickness]));
     options.append(el("div", "zv-cap", fixedDescription(entry)));
   }
-  if (entry) {
-    const plot = el("div", "zv-detail-curve");
-    const figs = el("div", "mp-figures");
-    figs.append(pickerSection(entry), plot);
-    toggle.after(figs);
-    const link = el("a", "zv-link", "看完整資料");
-    link.href = "/materials?show=" + encodeURIComponent(id); link.target = "_blank"; link.rel = "noopener";
-    options.append(link);
-    // 大曲線只在展開時取；縮圖與明細共用同一份吸音資料。
-    const showCurve = () => {
-      if (plot.dataset.detailCurve) return;
-      plot.dataset.detailCurve = entry.id;
-      plot.replaceChildren(...curveBlock(entry, `zone-panel-curve-${id}`, true));
-    };
-    toggle.addEventListener("click", () => { if (!options.open) showCurve(); });
-    options.addEventListener("toggle", () => { if (options.open) showCurve(); });
-    if (options.open) showCurve();
-  }
+  if (entry) pickerDetails(options, entry);
   if (!listed) return row;
   if (items.length > 1) {
     const dots = el("div", "zv-dots");
@@ -2476,11 +2398,11 @@ function searchForm(items, walls, sync, chooseFixed) {
   };
   const previous = items.length === 1 && previousList(items[0]) && !draft.groupRanges ? previousZone.name : "";
   const picker = window.zoneMaterialPicker.build({
-    catalog, ids: candidateIds(raw),
+    catalog, ids: candidateIds(raw), wall: walls.length === 1 ? walls[0] : null,
     beforeGroups: !draft.candidatesOnly || ticks.count(ZONE_NONE) ? candidateRow(ZONE_NONE, items, editable, [], sync) : null,
     usable: preview.rows ? candidateIds(ticks).length : null, tooDeep, state: draft,
     callbacks: {
-      previous, browse, nested, usable: id => ticks.count(id),
+      previous, browse, nested, watch: watchPickerSparks, unwatch: unwatchPickerSparks, usable: id => ticks.count(id),
       selectable: entry => !pendingMembers.has(entry.id) && pickerFits(entry, walls, editable) &&
         !candidateRestriction(entry, covered.get(entry.id), false),
       row: makeRow, name: candidateName, remove: id => candidateAction(items, raw, id, "remove"),
@@ -2555,7 +2477,7 @@ function openMaterialBuilder() {
         candidateAction(currentItems, panelTicks(currentItems), savedId, "add");
       } else {
         if (!assignableEntries().includes(entry)) { refused = true; throw new Error("這筆材料只能最佳化材料"); }
-        draft.modeChanged = true; draft.materialChanged = true; draft.materialId = savedId; draft.query = ""; markDraftEdited();
+        draft.modeChanged = true; draft.materialChanged = true; draft.materialId = savedId; if (draft.fixedPicker) draft.fixedPicker.query = ""; markDraftEdited();
         renderZoneOverview();
       }
       if (dialog.open) dialog.close();
@@ -2616,6 +2538,40 @@ function nowMark(items, mode) {
   const line = el("div", "zv-now"); line.append(tag, what);
   return [line];
 }
+function fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose) {
+  const state = draft.fixedPicker ??= {};
+  const catalog = assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
+  const option = entry => materialRow({
+    entry,
+    name: entry ? vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "") : "照現在貼的，不換",
+    description: entry && fixedDescription(entry),
+    role: "radio", state: String(draft.materialId === (entry?.id ?? "")),
+    id: `zone-panel-material-${entry?.id ?? ""}`, activate: () => choose("fixed", entry?.id ?? ""),
+  });
+  const picker = window.zoneMaterialPicker.build({
+    catalog, ids: draft.materialId ? [draft.materialId] : [], single: true, state, wall: walls.length === 1 ? walls[0] : null,
+    savedFixedId: startingDraft()?.materialId,
+    beforeGroups: canKeepMaterial ? option(null) : null,
+    callbacks: {
+      name: candidateName, remove: () => choose("fixed"), watch: watchPickerSparks, unwatch: unwatchPickerSparks,
+      row: entry => {
+        const row = el("div", "mp-fixed-row");
+        row.append(option(entry), window.materialPreferences.star(entry));
+        pickerDetails(pickerOptions(row, `zone-panel-fixed-options-${entry.id}`, entry), entry);
+        return row;
+      },
+    },
+  });
+  const form = el("section", "zv-form");
+  form.append(deepestRow(items, walls, sync), ...awayLines(items), picker);
+  const entry = libraryEntry(draft.materialId);
+  if (entry) {
+    const details = fold("zone-panel-preview", "材料詳情");
+    details.append(materialShow(entry, walls[0]));
+    form.append(details);
+  }
+  return form;
+}
 function panelCard() {
   const items = chosenItems(), rule = view.inferred.rule;
   const card = el("div", "zv-edit"); card.id = "zone-panel";
@@ -2665,7 +2621,12 @@ function panelCard() {
   const ruled = new Set(ruleZones(view.faces, view.roles).map(item => item.id));
   const sameAs = rule && items.every(item => ruled.has(item.id)) ? rule.mode : null;
   const canKeepMaterial = items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
-  const choose = (mode, materialId = "") => { draft = {...untouched(), ...draft, query: draft?.mode === mode ? draft.query : "", mode, materialId, modeChanged: true, materialChanged: Boolean(materialId), rangeRefused: ""}; markDraftEdited(); renderZoneOverview(); };
+  const choose = (mode, materialId = "") => {
+    if (draft?.fixedPicker && draft.mode !== mode) draft.fixedPicker.query = "";
+    draft = {...untouched(), ...draft, query: draft?.mode === mode ? draft.query : "", mode, materialId, modeChanged: true, materialChanged: Boolean(materialId), rangeRefused: ""};
+    markDraftEdited();
+    renderZoneOverview();
+  };
   // 套用鈕與它上面那一句「為什麼不能套用」：在小框裡打字（最深那一格）時就地更新這兩樣，不重畫整頁（重畫會換掉正在打的那一格）。
   const applyWords = items.length === 1 && items[0].key !== "whole_wall"
     ? `套用到第 ${items[0].label.number} 區` : `套用到 ${items.length} 區`;
@@ -2714,40 +2675,7 @@ function panelCard() {
       else content.append(mark);
     }
     if (draft?.mode !== mode) continue;
-    if (mode === "fixed") {
-      const material = el("div"); material.id = "zone-panel-material"; material.setAttribute("role", "radiogroup");
-      material.setAttribute("aria-label", "指定材料哪一種");
-      material.onkeydown = event => {
-        const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-        if (!step || event.isComposing) return;
-        const rows = visibleRadios(material);
-        const index = rows.indexOf(event.target);
-        if (index < 0) return;
-        event.preventDefault();
-        const next = rows[(index + step + rows.length) % rows.length];
-        next.focus(); next.click();
-      };
-      material.addEventListener("toggle", () => radioTabStop(material), true);
-      const option = entry => materialRow({entry, name: entry ? vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "") : "照現在貼的，不換",
-        description: entry && fixedDescription(entry), role: "radio", state: String(draft.materialId === (entry?.id ?? "")),
-        id: `zone-panel-material-${entry?.id ?? ""}`, activate: () => choose("fixed", entry?.id ?? "")});
-      if (canKeepMaterial) material.append(option(null));
-      const rows = assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
-      const fixedRows = rows.map(entry => {
-        const check = option(entry);
-        check.dataset.model = entry.id;
-        const row = el("div", "mp-fixed-row");
-        row.append(check, window.materialPreferences.star(entry));
-        return [entry, row];
-      });
-      materialFamilies(material, walls, fixedRows);
-      content.append(deepestRow(items, walls, sync), materialFilter(material), ...awayLines(items), material);
-      const entry = libraryEntry(draft.materialId);
-      if (entry) {
-        const details = fold("zone-panel-preview", "材料詳情");
-        details.append(materialShow(entry, walls[0])); content.append(details);
-      }
-    }
+    if (mode === "fixed") content.append(fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose));
     if (mode === "search" && draft?.mode === "search") content.append(...searchForm(items, walls, sync, id => choose("fixed", id)));
   }
   modesBar.append(optionRows.search, optionRows.fixed, optionRows.keep_original);
@@ -3189,7 +3117,6 @@ function closeOverview() {
   faceOpen = null;
   if (cutting) restoreElevation();
   overviewOpen = false;
-  familyOpen.clear();
   renderZoneOverview();
   // 這一頁開著時輸入頁是藏起來的：那時重畫的平面圖，字量不到寬度、避不開彼此。回來看得到了，照同一份再畫一次。
   drawShownPlan();
@@ -3248,7 +3175,7 @@ function renderZoneOverview() {
   const priorSide = prior?.closest(".zv-side");
   const sideScroll = priorSide?.scrollTop ?? 0;
   // 點摘要跳到材料後，晚回的候選判決可能增減上方的列或提示。記住這列在右欄的位置。
-  const rowOffset = focused.startsWith("zone-panel-pick-") && prior?.contains(active) && priorSide
+  const rowOffset = active?.classList.contains("zv-material") && prior?.contains(active) && priorSide
     ? active.getBoundingClientRect().top - priorSide.getBoundingClientRect().top : null;
   visibleCurves.disconnect(); pendingSparks.clear();
   // 背景檢查回來時仍是同一組區，保留正在操作的面板或清單卡，只換這次算出的內容。
@@ -3260,7 +3187,7 @@ function renderZoneOverview() {
     card.replaceChildren(...next.childNodes);
     next.replaceWith(card);
   }
-  page.querySelectorAll(".zv-spark[data-curve]").forEach(chart => visibleCurves.observe(chart));
+  watchPickerSparks(page);
   const mapPane = page.querySelector(".zv-mapwrap");
   if (mapPane) mapPane.scrollTop = mapScroll;
   const scrollBody = page.querySelector(".zv-panel-body");
@@ -3465,7 +3392,7 @@ window.zoneOverviewResized = (wall, zone, next) => {
 };
 window.renderZoneOverview = renderZoneOverview;
 document.addEventListener("material-preferences", () => {
-  if (overviewOpen && draft?.mode === "search") renderZoneOverview();
+  if (overviewOpen && ["search", "fixed"].includes(draft?.mode)) renderZoneOverview();
 });
 document.addEventListener("material-preferences-error", event => {
   if (overviewOpen) zoneNote(event.detail, "notice");

@@ -52,21 +52,20 @@ def test_a_zone_newly_handed_to_the_program_starts_from_the_list_most_zones_use_
 
 
 def test_cavity_cells_are_judged_on_the_typed_numbers_before_rounding_to_millimetres(tmp_path: Path, browser: Browser) -> None:
-    """#1225-b（Astra 補審 #1225 第 3 條，負數與反向那一半）：空腔「從」打 -0.04（公分）：當場寫要填 0 以上的數字、不能套用
-    （修前先捨到公釐變成 -0，-0 不算小於 0，放行）。「從」10.04、「到」10.01：當場寫「從」要不大於「到」
-    （修前兩格都捨成 10 公分，放行）。"""
+    """#1225-b：空腔「從」打 -0.4 mm 就不能套用，不能先把負數捨成 0。
+    「從」100.4 mm、「到」100.1 mm 即使捨成整數都一樣，也要先判斷「從」比「到」大。"""
     _prepare_front(tmp_path, _design())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z1")
         problem = page.locator("#zone-panel-problem")
-        page.locator(_cell(page, WOOL, "cavity", "low")).fill("-0.04")
-        expect(problem).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（公分）")
+        page.locator(_cell(page, WOOL, "cavity", "low")).fill("-0.4")
+        expect(problem).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（毫米）")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        page.locator(_cell(page, WOOL, "cavity", "low")).fill("10.04")
+        page.locator(_cell(page, WOOL, "cavity", "low")).fill("100.4")
         expect(problem).to_be_hidden()
-        page.locator(_cell(page, WOOL, "cavity", "high")).fill("10.01")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("100.1")
         expect(problem).to_have_text("48K 玻璃棉的空腔：「從」要不大於「到」")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert watched.page_errors == [] and watched.console_errors == []
@@ -74,16 +73,15 @@ def test_cavity_cells_are_judged_on_the_typed_numbers_before_rounding_to_millime
 
 def test_typing_one_cavity_cell_equal_to_the_other_untouched_non_whole_centimetre_cell_can_be_applied(
         tmp_path: Path, browser: Browser) -> None:
-    """#1468 分區 P3 M1（#1225-b 修法帶出來的誤擋）：前牆 z1 存的空腔是 0～2.2 cm、z2 是 1.4～25 cm（考卷編的數字）。
-    z1 只在「從」打 2.2、z2 只在「到」打 1.4（跟沒動的那一格一樣）：都不跳「從」要不大於「到」、套用鈕亮著，套用後寫進那一區
-    （修前打的那一格是公分換公尺沒捨入、沒動的那一格是存的原數，2.2／100 比 0.022 多一個浮點尾數、1.4／100 比 0.014 少一個，被擋）。"""
+    """#1468 分區 P3 M1：前牆 z1 存的空腔是 0～22 mm、z2 是 14～250 mm。
+    z1 只在「從」打 22、z2 只在「到」打 14（跟沒動的那一格一樣）：都能套用，存下兩端相同的範圍。"""
     narrowed: dict[str, Doc] = {"z1": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.022]}},
                 "z2": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.014, 0.25]}}}
     _prepare_front(tmp_path, _design(narrowed))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        for zone, end, typed, written in (("z1", "low", "2.2", [0.022, 0.022]), ("z2", "high", "1.4", [0.014, 0.014])):
+        for zone, end, typed, written in (("z1", "low", "22", [0.022, 0.022]), ("z2", "high", "14", [0.014, 0.014])):
             _click_zone(page, f"yL/{zone}")
             page.locator(_cell(page, WOOL, "cavity", end)).fill(typed)
             expect(page.locator("#zone-panel-problem")).to_be_hidden()
@@ -122,7 +120,7 @@ def test_a_tunable_material_whose_id_is_constructor_gets_its_range_cells_and_the
         expect(page.locator("#zone-panel-row-constructor")).to_have_count(1)
         low = page.locator(_cell(page, "constructor", "porous", "low"))
         assert low.locator("option").evaluate_all("items => items.map(item => item.value)") == ["0.05", "0.1"]
-        page.locator(_cell(page, "constructor", "cavity", "high")).fill("10")
+        page.locator(_cell(page, "constructor", "cavity", "high")).fill("100")
         expect(page.locator("#zone-panel-problem")).to_be_hidden()
         page.locator("#zone-panel-apply").click()
         _settled(page)

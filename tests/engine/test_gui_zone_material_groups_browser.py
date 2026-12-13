@@ -424,9 +424,12 @@ def test_constructions_can_be_assigned_but_only_standalone_ones_can_be_checked(t
         select = page.locator("#zone-panel-material")
         assert not any(identifier.startswith("panel_") for identifier in page.evaluate("serverDefaultAllowed()"))
         for backing in ("zone_wall", "rigid", "air"):
-            expect(select.locator(f"[role=radio][value='panel_{backing}']")).to_have_count(1)
-            with page.expect_response(lambda response: response.url.endswith("/api/material-curve")) as curve:
-                select.locator(f"#zone-panel-material-panel_{backing}").click()
+            identifier = f"panel_{backing}"
+            with page.expect_response(lambda response: response.url.endswith("/api/material-curve") and
+                                      cast(dict[str, object], response.request.post_data_json)["id"] == identifier) as curve:
+                page.get_by_role("searchbox", name="找材料").fill(identifier)
+                expect(select.locator(f"[role=radio][value='{identifier}']")).to_have_count(1)
+                select.locator(f"#zone-panel-material-{identifier}").click()
             assert curve.value.json()["status"] == "drawn"
         _apply(page)
         _click_zone(page, "yL/z3")

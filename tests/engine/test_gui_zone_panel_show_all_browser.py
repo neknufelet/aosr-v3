@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._zone_material_steps import pick_fixed_row
+from tests.engine._zone_material_steps import pick_fixed_row, show_fixed_rows
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._surface_zone_cases import room109_document
@@ -43,40 +43,45 @@ def test_fixed_picker_groups_rows_and_remembers_folds(tmp_path: Path, browser: B
         page = watched.page
         _open_scheme(page, "room109")
         _fixed_panel(page, "x0")
+        group = page.locator("#zone-panel-picker > details")
+        expect(group).to_have_count(1)
+        heading = group.locator(":scope > summary")
+        expect(heading).to_contain_text("固定不動")
+        assert not group.evaluate("element => element.open")
+        heading.click()
+        expect(group.get_by_role("radio")).to_have_count(4)
+        expect(group.get_by_role("button", name="再顯示")).to_be_visible()
+        show_fixed_rows(page)
         fixed = _values(page, "#zone-panel-material [role=radio]")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
         assert not set(HIDDEN_ON_WALLS) & set(fixed)
-        groups = page.locator("#zone-panel-material details[data-material-group]")
-        expect(groups.locator(":scope > summary")).to_have_count(4)
-        assert groups.evaluate_all("els => els.map(e => e.getAttribute('aria-label'))") == ["多孔吸音", "共振吸音", "門、窗、一般牆面", "我組的"]
-        expect(groups.last.locator(":scope > summary")).to_have_text("我組的0")
-        assert not groups.last.evaluate("e => e.open")
-        for group in groups.all():
-            assert int(group.locator(".zv-family-count").inner_text()) == group.locator(".zv-material").count()
-        door = groups.nth(2).locator(f"[value={DOOR}]")
+        total = int(group.locator(".mp-count").inner_text().split("共 ")[1])
+        counts = group.locator(".mp-chips button").all_text_contents()
+        assert total == group.locator(".zv-material").count() == sum(int(label.rsplit(" ", 1)[1]) for label in counts)
+        door = group.locator(f"[value={DOOR}]")
         expect(door).to_be_visible()
-        groups.nth(2).locator(":scope > summary").click()
+        heading.click()
         expect(door).to_be_hidden()
         page.locator("#zone-panel-mode-keep_original").check()
         page.locator("#zone-panel-mode-fixed").check()
         expect(door).to_be_hidden()
-        groups.first.locator(":scope > summary").click()
-        visible = groups.nth(1).get_by_role("radio")
-        expect(visible.first).to_have_attribute("tabindex", "0")
+        heading.click()
+        visible = page.locator("#zone-panel-material [role=radio]:visible")
+        first = page.locator(f"#{visible.first.get_attribute('id')}")
+        expect(first).to_have_attribute("tabindex", "0")
         visible.last.focus()
         page.keyboard.press("ArrowRight")
-        expect(visible.first).to_be_checked()
-        expect(visible.first).to_be_focused()
+        expect(first).to_be_checked()
+        expect(first).to_be_focused()
 
         expect(page.locator("#zone-panel-show-all")).to_have_count(0)
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
         _fixed_panel(page, "floor")
-        groups = page.locator("#zone-panel-material details")
-        assert groups.evaluate_all("els => els.map(e => e.getAttribute('aria-label'))") == ["地板", "多孔吸音", "共振吸音", "我組的"]
-        assert _values(page, "#zone-panel-material [role=radio]") == FLOOR_CHOICES
-        assert _values(page, "#zone-panel-material [data-material-group=surface] [role=radio]") == FLOOR_CHOICES
-        expect(groups.first.locator(f"[value={FLOOR_WOOD}]")).to_be_visible()
+        show_fixed_rows(page)
+        assert sorted(_values(page, "#zone-panel-material [role=radio]")) == sorted(FLOOR_CHOICES)
+        assert sorted(_values(page, "#zone-material-fixed [role=radio]")) == sorted(FLOOR_CHOICES)
+        expect(page.locator(f"#zone-material-fixed [value={FLOOR_WOOD}]")).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -115,7 +120,8 @@ def test_picked_door_reopens_with_its_own_backing(tmp_path: Path, browser: Brows
         page = watched.page
         _open_scheme(page, "room109")
         _fixed_panel(page, "x0")
-        expect(page.get_by_role("group", name="門、窗、一般牆面").locator(f"[value={DOOR}]")).to_be_visible()
+        page.get_by_role("searchbox", name="找材料").fill(DOOR)
+        expect(page.locator(f"#zone-material-fixed [value={DOOR}]")).to_be_visible()
         pick_fixed_row(page, DOOR)
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_attribute("value", DOOR)
         page.locator("#zone-panel-preview > summary").click()
@@ -146,6 +152,7 @@ def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: 
         _open_scheme(page, "room109")
         _fixed_panel(page, "ceiling")
         # 天花可直接選整片吊頂。
+        show_fixed_rows(page)
         assert CEILING in _values(page, "#zone-panel-material [role=radio]")
         pick_fixed_row(page, CEILING)
         _apply(page)

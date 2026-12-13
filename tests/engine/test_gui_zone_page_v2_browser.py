@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_cases import construction
+from tests.engine._zone_material_steps import show_fixed_rows
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
@@ -54,7 +55,7 @@ def test_fixed_row_writes_chosen_material(tmp_path: Path, browser: Browser) -> N
         page.reload()
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        page.get_by_placeholder("找材料").fill("試驗室")
+        page.get_by_role("searchbox", name="找材料").fill("試驗室")
         expect(page.locator("#zone-panel-material [role=radio]:visible")).to_have_count(1)
         page.locator("#zone-panel-material-sample_layered_panel").click()
         _apply(page)
@@ -213,6 +214,7 @@ def test_unpasted_zone_requires_a_real_fixed_material(tmp_path: Path, browser: B
         expect(rows.get_by_text("選要貼哪一種")).to_have_count(0)
         expect(rows.locator("[aria-checked=true]")).to_have_count(0)
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
+        page.locator("#zone-material-fixed > summary").click()
         rows.get_by_role("radio").first.click()
         expect(rows.locator("[aria-checked=true]")).to_have_count(1)
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
@@ -249,12 +251,15 @@ def test_fixed_material_arrows_select_and_wrap(tmp_path: Path, browser: Browser)
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         rows = page.get_by_role("radiogroup", name="指定材料哪一種").get_by_role("radio")
+        targets = {index: rows.nth(index).get_attribute("id") for index in (0, 1, -1)}
         rows.first.focus()
         for key, index in (("ArrowDown", 1), ("ArrowLeft", 0), ("ArrowUp", -1), ("ArrowRight", 0)):
             page.keyboard.press(key)
-            expect(rows.nth(index)).to_be_focused()
-            expect(rows.nth(index)).to_be_checked()
+            row = page.locator(f"#{targets[index]}")
+            expect(row).to_be_focused()
+            expect(row).to_be_checked()
 
 
 def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, browser: Browser) -> None:
@@ -263,7 +268,9 @@ def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, brows
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        expect(page.locator("#zone-panel-material details > summary")).to_have_count(4)
+        categories = page.locator("#zone-panel-picker > details > summary")
+        expect(categories).to_have_count(1)
+        expect(categories).to_contain_text("固定不動")
         expect(page.locator(".zv-show-all")).to_have_count(0)
         expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "不限")
         expect(page.locator("#zone-panel-deepest")).to_contain_text("空白＝不限")
@@ -361,20 +368,17 @@ def test_drawer_reread_preserves_the_later_pick(tmp_path: Path, browser: Browser
         prefix = "material" if mode == "fixed" else "pick"
         chosen = page.locator(f"#zone-panel-{prefix}-{PRODUCT}")
         search = page.get_by_role("searchbox", name="找材料")
-        if mode == "search":
-            search.fill(PRODUCT)
+        search.fill(PRODUCT)
         chosen.click()
         expect(chosen).to_have_attribute("aria-checked", "true")
         with page.expect_response("**/api/materials"):
             held[0].continue_()
-        if mode == "search":
-            expect(search).to_have_value(PRODUCT)
-            expect(chosen).to_have_attribute("aria-checked", "true")
-            search.fill("自編延遲回覆板")
+        expect(search).to_have_value(PRODUCT)
+        expect(chosen).to_have_attribute("aria-checked", "true")
+        search.fill("自編延遲回覆板")
         new_row = page.get_by_role("radio" if mode == "fixed" else "checkbox", name="自編延遲回覆板")
         expect(new_row).to_have_attribute("aria-checked", "false")
-        if mode == "search":
-            search.fill(PRODUCT)
+        search.fill(PRODUCT)
         expect(chosen).to_have_attribute("aria-checked", "true")
 
 
@@ -450,7 +454,7 @@ def test_a_material_with_scattering_writes_it_into_the_zone_and_one_without_take
             if material_id == "sample_plain_panel":
                 _click_zone(page, "yL/z1")
             page.locator("#zone-panel-mode-fixed").check()
-            page.get_by_placeholder("找材料").fill("試驗室")
+            page.get_by_role("searchbox", name="找材料").fill("試驗室")
             page.locator(f"#zone-panel-material-{material_id}").click()
             _apply(page)
             assert page.evaluate(zone).get("scattering") == expected, material_id

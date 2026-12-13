@@ -27,7 +27,7 @@ def test_a_fixed_impedance_that_replaced_the_wall_is_shown_as_a_picked_material(
         page.reload()
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        page.get_by_placeholder("找材料").fill("實心板")
+        page.get_by_role("searchbox", name="找材料").fill("實心板")
         page.locator("#zone-panel-material-solid_q").click()
         _apply(page)
         zone = page.evaluate("() => scheme.scene.surface_zones_by_wall.yL.find(entry => entry.id === 'z1')")

@@ -20,7 +20,7 @@ from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
-from tests.engine._zone_material_steps import pick_fixed_row, row_options
+from tests.engine._zone_material_steps import pick_fixed_row, row_options, show_fixed_rows
 from tests.engine._input_page_steps import open_scheme, open_zone_page, press_save
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -435,13 +435,9 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
     """天花、地板也點得到，同一個面板；材料只列那一面能貼的（伺服器每一筆給的「能用在哪幾面」），地板能貼的跟牆不一樣。
     「＝其他牆面」只在選到的都是算進規則的牆區時才標。"""
     _prepare(tmp_path)
-    usable = """walls => {
-        const families = walls.length === 1 && ['floor', 'ceiling'].includes(walls[0])
-            ? ['surface', 'porous', 'resonant', 'custom'] : ['porous', 'resonant', 'surface', 'custom'];
-        return families.flatMap(family => zoneLibrary.filter(entry => entry.kind === 'fixed' &&
-            entry.placement.family === family && walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id));
-    }"""
-    options = "options => options.map(option => option.value).filter(Boolean)"
+    usable = """walls => zoneLibrary.filter(entry => entry.kind === 'fixed' &&
+        walls.every(wall => entry.placement.surfaces.includes(wall))).map(entry => entry.id).sort()"""
+    options = "options => options.map(option => option.value).filter(Boolean).sort()"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
@@ -451,6 +447,7 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         expect(page.locator("#zone-panel h2")).to_have_accessible_name("天花 3")
         expect(page.locator("#zone-panel .mp-zone-size")).to_have_text("寬 5.2 × 深 2.25 m")
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == on_ceiling
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.screenshot(path=str(tmp_path / "ceiling-picked.png"))
@@ -459,9 +456,11 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         expect(page.locator("#zone-panel h2")).to_have_accessible_name("地板 4")
         expect(page.locator("#zone-panel .mp-zone-size")).to_be_visible()
         page.locator("#zone-panel-mode-fixed").check()
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == on_floor
         # 地板與牆一起選：只列兩面都能貼的。
         _click_zone(page, "yL/auto1")
+        show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == cast(list[str], page.evaluate(usable, ["floor", "yL"]))
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -485,6 +484,7 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-same")).to_have_count(0)
+        show_fixed_rows(page)
         marked = [value for value, words in cast(list[list[str]], page.locator("#zone-panel-material [role=radio]").evaluate_all(option_words))
                   if words.endswith("（＝其他牆面）")]
         assert marked == [VPR]

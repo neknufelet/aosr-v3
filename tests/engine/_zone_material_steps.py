@@ -31,7 +31,24 @@ def row_options(page: Page, choice: str) -> None:
 
 def pick_fixed_row(page: Page, choice: str) -> None:
     page.locator("#zone-panel-mode-fixed").check()
-    page.locator(f"#zone-panel-material-{choice}").click()
+    row = page.locator(f"#zone-panel-material-{choice}")
+    if not row.is_visible():
+        page.locator("#zone-panel-picker-search").fill(choice)
+    row.click()
+
+
+def show_fixed_rows(page: Page) -> None:
+    """展開固定不動，清掉預帶的構造篩選，再顯示完整清單。"""
+    page.locator("#zone-panel-picker-search").fill("")
+    group = page.locator("#zone-material-fixed")
+    if group.get_attribute("open") is None:
+        group.locator(":scope > summary").click()
+    pressed = group.locator(".mp-chips button[aria-pressed=true]")
+    while pressed.count():
+        pressed.first.click()
+    more = group.get_by_role("button", name="再顯示")
+    if more.count():
+        more.click()
 
 
 def open_groups(page: Page) -> None:
