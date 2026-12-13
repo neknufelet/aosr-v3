@@ -203,6 +203,34 @@ def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_
             page.close()
 
 
+def test_opening_a_saved_scheme_does_not_autosave_the_startup_edit_while_loading_door_swings(
+        tmp_path: Path, browser: Browser) -> None:
+    """開機範本的改動跟著範本丟掉，等門向時也不替剛打開的方案另存。"""
+    _prepare(tmp_path, SAMPLE)
+    with _serve(tmp_path) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        view_reads: list[str] = []
+
+        def edit_before_results(route: Route) -> None:
+            page.evaluate("() => { action(() => editInput('furniture', 'sofa')); }")
+            route.continue_()
+
+        def autosave_before_door_swings_arrive(route: Route) -> None:
+            view_reads.append(route.request.method)
+            # 在門向請求還沒回來時跑一次自動存檔，固定重現計時器可能插進來的順序。
+            page.evaluate("() => runAutosave()")
+            route.continue_()
+
+        page.route("**/api/results", edit_before_results, times=1)
+        page.route(f"**/api/schemes/{SAMPLE}/view", autosave_before_door_swings_arrive, times=1)
+        page.goto(f"{base}/?zones={SAMPLE}", wait_until="commit")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        assert view_reads == ["GET"]
+        _on_zone_page(page, SAMPLE, SAMPLE_ROOM)
+        assert {path.stem for path in (tmp_path / "schemes").glob("*.json")} == {WHOLE, SAMPLE}
+        _assert_quiet(watched)
+
+
 def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, browser: Browser,
                                                                result: SchemeResult) -> None:
     """結果頁「這一間挑材料」：字不再寫第三階段搜尋，連到首頁帶名字的那條路，按下去進那一份的那一頁。

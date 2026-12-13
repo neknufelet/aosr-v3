@@ -1015,7 +1015,6 @@ async function openScheme(name, held = false, quiet = false) {
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
   openedId = name; openedVersion = version;
-  await window.doorSwings?.load(name);  // 開門方向（#1830）在方案旁邊的側檔：讀不到只講一句，不擋開方案
   // 開好頁之後從選單打開別份：網址的 ?scheme=／?zones= 還指著上一份，重新整理（或換到 03 再重新整理）又開回它（第五步 5a M3）。
   // 改成這一份，不多一筆瀏覽紀錄。開頁那一串（還沒就緒）不動網址：網址帶的那一份沒打開時，「打開」旁邊講的就是網址那一份。
   const link = new URL(location.href);
@@ -1030,6 +1029,8 @@ async function openScheme(name, held = false, quiet = false) {
   $("result-link").hidden = true;
   $("result-stale").hidden = true;
   renderInputBars();
+  // 換好方案和清掉上一份的改動之間不能等待，否則自動存檔會把剛打開的方案當成改過。
+  await window.doorSwings?.load(name);
   const running = formRunning();
   // 接回計算進度失敗也照樣檢查（#1265 單元 3 之二收尾第二趟 B3）：上一份的判決在 changeInputScheme 已作廢、要靠這一次 refreshPlan
   // 重問限制。兩邊的錯各自接住、最後一起寫（第三趟 E2）：圖面檢查丟錯不吞掉進度那一句，圖面檢查寫好的那一句也不被進度那一句蓋掉。
