@@ -321,9 +321,10 @@ async function use(event) {
     for (const item of scheme.furniture || []) {
       const found = searched.get(item.furniture_id);
       if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
-      if (found.placement.bottom_center_m) item.placement.bottom_center_m = found.placement.bottom_center_m;
+      if (found.placement.bottom_center_m) item.placement.bottom_center_m = [...found.placement.bottom_center_m];
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
+    await window.alignSearchPlacement(scheme, name, placed.front_wall);
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     leaving = true;

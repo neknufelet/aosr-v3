@@ -44,7 +44,8 @@ def _placed(data_dir: Path, shift: float) -> Record:
     document = cast(Record, json.loads(_scheme(data_dir).read_text(encoding="utf-8")))
     speakers = cast(dict[str, Record], document["speakers"])
     points = cast(list[Record], cast(Record, document["receiver_set"])["points"])
-    return {"speakers": {key: {**point, "x": round(cast(float, point["x"]) + shift, 6)} for key, point in speakers.items()},
+    return {"front_wall": "x0",
+            "speakers": {key: {**point, "x": round(cast(float, point["x"]) + shift, 6)} for key, point in speakers.items()},
             "receivers": {point["receiver_id"]: point["position_m"] for point in points},
             "primary_m": points[0]["position_m"], "furniture": []}
 
