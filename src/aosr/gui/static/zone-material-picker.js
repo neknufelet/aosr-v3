@@ -9,6 +9,7 @@ window.zoneMaterialPicker = (() => {
     ["fixed", "固定不動", "照產品原樣，不調"],
   ];
   const quickFilters = [["favorites", "★ 我的收藏"], ["recent", "最近使用"]];
+  const firstBatchSize = 4;
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -252,6 +253,9 @@ window.zoneMaterialPicker = (() => {
         const heading = groupSummary(data, selected.length, missed,
           {total: rows.length, visible: visible.length}, query);
         heading.onclick = () => { opened[key] = !section.open; };
+        section.addEventListener("toggle", () => {
+          if (section.open && section.isConnected) callbacks.watch(section);
+        });
         section.append(heading);
         const chips = node("div", "mp-chips");
         for (const [family, label] of Object.entries(constructions)) {
@@ -273,14 +277,15 @@ window.zoneMaterialPicker = (() => {
           return query && callbacks.selectable && !callbacks.selectable(entry) ? 2 : 1;
         };
         const ordered = [...visible].sort((left, right) => rank(left) - rank(right));
-        const limited = shownAll[key] ? ordered : ordered.slice(0, 4);
+        const limited = shownAll[key] ? ordered : ordered.slice(0, firstBatchSize);
         // 單選時保留搜尋結果的順序，讓方向鍵從這一筆接著往下走。
         if (single && !shownAll[key] && !limited.some(({entry}) => picked.has(entry.id))) {
           const checked = ordered.find(({entry}) => picked.has(entry.id));
           if (checked) limited[limited.length - 1] = checked;
         }
-        for (const {entry} of limited) {
+        for (const [index, {entry}] of limited.entries()) {
           const row = callbacks.row(entry);
+          if (index < firstBatchSize) row.dataset.pickerFirstBatch = "";
           if (single) row.querySelector('[role="radio"]').addEventListener("click", () => {
             // 換選時保持剛才正在看的分類及構造，尤其是從整份清單按方向鍵時。
             opened[key] = section.open;
@@ -290,7 +295,7 @@ window.zoneMaterialPicker = (() => {
           if (query) searchStatus(row, entry.id, picked, beforeEdits, prefs.recent, single ? "剛選的" : "剛勾的");
           section.append(row);
         }
-        if (ordered.length > 4) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - 4} 種 ▾`, () => {
+        if (ordered.length > firstBatchSize) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - firstBatchSize} 種 ▾`, () => {
           shownAll[key] = !shownAll[key];
           paint();
           listing.querySelector(`#${section.id} > button:last-child`)?.focus({preventScroll: true});

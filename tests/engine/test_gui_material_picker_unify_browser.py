@@ -4,10 +4,13 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urljoin
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
+from aosr.materials.library import builtin_entries
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import wait_candidates_shown
@@ -114,6 +117,33 @@ def test_material_row_shows_section_and_absorption_curve(
     row.scroll_into_view_if_needed()
     expect(row.locator(".zv-cutaway .zv-slab").first).to_be_visible(timeout=2000)
     expect(row.locator(".zv-spark polyline")).to_be_visible(timeout=10000)
+
+
+@pytest.mark.parametrize("materials_page", [True], indirect=True, ids=["real-curves"])
+@pytest.mark.parametrize(("mode", "group", "role", "material_ids"), [
+    pytest.param("fixed", "fixed", "radio", [
+        FIXED_WOOL, "glass_wool_48k_50mm_gap50", "glass_wool_48k_50mm_gap100", "glass_wool_48k_100mm",
+    ], id="fixed"),
+    pytest.param("search", "adjustable", "checkbox", [WOOL, "glass_wool_24k", "glass_wool_96k"], id="search"),
+])
+def test_initial_material_rows_each_draw_their_absorption_curve(
+    materials_page: Page, mode: str, group: str, role: Literal["radio", "checkbox"], material_ids: list[str],
+) -> None:
+    page = materials_page
+    page.locator(f"#zone-panel-mode-{mode}").check()
+    rows = page.locator(f"#zone-material-{group}").get_by_role(role)
+    assert rows.evaluate_all("(rows, n) => rows.slice(0, n).map(row => row.value)", len(material_ids)) == material_ids
+
+    # 只向真伺服器確認資料，不捲動右欄。第一批列應在使用者捲到前就畫好。
+    entries = {entry.id: entry for entry in builtin_entries()}
+    curve_url = urljoin(page.url, "/api/material-curve")
+    for material_id in material_ids:
+        result = page.request.post(curve_url, data=entries[material_id].model_dump(mode="json"))
+        assert result.ok and result.json()["status"] == "drawn", (material_id, result.json())
+    for material_id in material_ids:
+        row = rows.and_(page.locator(f'[value="{material_id}"]'))
+        expect(row.locator(".zv-cutaway .zv-slab").first).to_be_visible()
+        expect(row.locator(".zv-spark polyline[points]:not([points=''])")).to_be_visible(timeout=10000)
 
 
 def test_fixed_selection_replaces_the_summary_and_can_be_cleared(materials_page: Page) -> None:

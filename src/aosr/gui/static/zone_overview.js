@@ -1998,16 +1998,16 @@ function renderSpark(chart, state) {
     [`${1 + 70 * Math.log(hz / 20) / Math.log(400)},${25 - 24 * Math.min(1, Math.max(0, state.absorption[i]))}`]);
   chart.replaceChildren(svg("polyline", {points: points.join(" "), fill: "none", stroke: "currentColor", "stroke-width": 1.6}));
 }
-// 縮圖依序取，讓套用與存檔有連線可用；滑出畫面或被重畫的縮圖不再排隊。
+// 縮圖依序取，讓套用與存檔有連線可用。
 const pendingSparks = new Set();
 let drawingSpark = false;
-async function drawVisibleSparks() {
+async function drawPendingSparks() {
   if (drawingSpark) return;
   drawingSpark = true;
   try {
     for (const chart of pendingSparks) {
       pendingSparks.delete(chart);
-      if (!chart.isConnected) continue;
+      if (!chart.isConnected || chart.closest(".mp-group:not([open])")) continue;
       visibleCurves.unobserve(chart);
       const entry = libraryEntry(chart.dataset.curve);
       if (!entry) continue;
@@ -2021,12 +2021,18 @@ const visibleCurves = new IntersectionObserver(entries => {
     if (isIntersecting && target.isConnected) pendingSparks.add(target);
     else pendingSparks.delete(target);
   }
-  void drawVisibleSparks();
+  void drawPendingSparks();
 });
 
 // 搜尋、構造與快捷篩選只重畫清單，整個右欄留在原位。
 function watchPickerSparks(container) {
-  container.querySelectorAll(".zv-spark[data-curve]:not(:has(polyline))").forEach(chart => visibleCurves.observe(chart));
+  for (const chart of container.querySelectorAll(".zv-spark[data-curve]:not(:has(polyline))")) {
+    if (chart.closest("[data-picker-first-batch]")) {
+      // 展開的分類先補齊預設列出的第一批；「再顯示」的額外列仍在捲到時才取。
+      if (chart.closest(".mp-group[open]")) pendingSparks.add(chart);
+    } else visibleCurves.observe(chart);
+  }
+  void drawPendingSparks();
 }
 function unwatchPickerSparks(container) {
   for (const chart of container.querySelectorAll(".zv-spark[data-curve]")) {
