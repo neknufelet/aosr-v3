@@ -376,8 +376,11 @@ window.drawSearchPlan = later;
 // 3D 畫這份方案；搜擺位結果選了一組，就畫那一組的喇叭、座位與家具（同平面圖上的實心那一組）。
 window.room3dScheme = () => {
   const doc = window.searchSchemeDocument?.();
-  const placed = doc && window.searchChosenPlacement?.();
-  if (!placed) return doc ?? null;
+  const placed = window.searchChosenPlacement?.();
+  if (placed?.scene) return {scene: placed.scene, speakers: placed.speakers,
+    receiver_set: placed.receiver_set, channel_group: placed.channel_group,
+    speaker_setup: placed.speaker_setup, furniture: placed.furniture};
+  if (!placed || !doc) return doc ?? null;
   const speakers = Object.fromEntries(Object.entries(doc.speakers || {}).map(([key, value]) => [key, {...value, ...(placed.speakers?.[key] || {})}]));
   const points = (doc.receiver_set?.points || []).map((point) => ({...point, position_m: placed.receivers?.[point.receiver_id] ?? point.position_m}));
   return {...doc, speakers, receiver_set: {...doc.receiver_set, points}, furniture: placed.furniture ?? doc.furniture};
@@ -385,7 +388,7 @@ window.room3dScheme = () => {
 function show(view) {
   for (const [id, name] of [["view-plan", "plan"], ["view-3d", "3d"]]) byId(id)?.setAttribute("aria-pressed", String(view === name));
   byId("ss-plan").toggleAttribute("hidden", view !== "plan");  // svg 沒有 .hidden 這個屬性
-  byId("room-3d").hidden = view !== "3d";
+  if (byId("pr-visuals").hidden) byId("room-3d").hidden = view !== "3d";
   byId("add-keep-out").hidden = view !== "plan";
   if (view === "3d") window.drawRoom3d?.(); else later();
 }
