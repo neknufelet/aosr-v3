@@ -1,6 +1,7 @@
 """01 切角高亮畫法：範圍列畫淡色固定段＋橘色範圍段＋兩端數字標註，非法輸入退回單條。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import cast
 
@@ -317,6 +318,39 @@ def _legend_ratio(page: Page) -> float:
     return cast(float, page.locator("#plan-shape rect.plan-legend-box").evaluate(
         "rect => rect.width.baseVal.value / rect.height.baseVal.value",
     ))
+
+
+@pytest.mark.parametrize(("min_width", "max_width"), [("4.5", "4.5"), ("4.2", "4.8")])
+@pytest.mark.parametrize("facing", ["west", "south"])
+def test_legend_grows_front_to_back_when_the_length_maximum_increases(
+    tmp_path: Path, browser: Browser, min_width: str, max_width: str, facing: str,
+) -> None:
+    """#1862：前後長 5.4 → 7.5，寬不變，示意圖前後距離變長且長寬等比。"""
+    document = cases.document(facing=facing) | {"scheme_id": ROOM}
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 4.5, "Ly": 4.5, "Lz": 3.2}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_corner_page(page)
+        page.get_by_role("spinbutton", name=re.compile(r"^寬 .* 最少")).fill(min_width)
+        page.get_by_role("spinbutton", name=re.compile(r"^寬 .* 最多")).fill(max_width)
+        length = page.get_by_role("spinbutton", name=re.compile(r"^長 .* 最多"))
+        outline = page.locator("#plan-shape rect.plan-legend-box")
+        expect(outline).to_be_visible()
+        # 量牆線中心的螢幕尺寸，排除外框筆畫本身的厚度。
+        dimensions = """rect => {
+          const {width, height} = rect.getBBox(), {a, d} = rect.getScreenCTM();
+          return [width * a, height * d];
+        }"""
+        length.fill("5.4")
+        short_width, short_depth = cast(list[float], outline.evaluate(dimensions))
+        length.fill("7.5")
+        long_width, long_depth = cast(list[float], outline.evaluate(dimensions))
+        assert long_depth > short_depth, f"5.4 m: {short_depth:g} px, 7.5 m: {long_depth:g} px"
+        assert short_width / short_depth == pytest.approx(float(max_width) / 5.4)
+        assert long_width / long_depth == pytest.approx(float(max_width) / 7.5)
+        _assert_quiet(watched)
 
 
 def test_legend_room_ratio_tracks_maximum_inputs_before_blur(tmp_path: Path, browser: Browser) -> None:
