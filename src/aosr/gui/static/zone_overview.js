@@ -741,50 +741,60 @@ function faceTools(places) {
 function cutFace(wall, returnId = `zone-cut-${wall}`) {
   const page = $("zone-page"), map = page.querySelector(".zv-mapwrap");
   const panel = $("elevation-panel"), home = document.createComment("立面圖原位");
-  const toolbar = panel.querySelector(".walls-row");
-  const title = el("strong", "zv-cut-title", `${wallNames[wall]}　切區`);
-  let pendingAtPress = null;
-  const done = button("zv-cut-done", "切好了，回貼什麼", "zone-finish-cut", event => {
-    if (event.detail && pendingAtPress?.canFinish === false) return;
-    finishCut();
-  });
-  // 等完整點擊才讓數字格失焦，避免滑鼠還沒放開，拒收的回覆就先到了。
-  done.onmousedown = event => {
-    pendingAtPress = cutting.pending;
+  const side = page.querySelector(".zv-side"), tabs = side.querySelector(".zv-tabs");
+  const done = $("zone-tab-cut"), bar = page.querySelector(".zv-facebar");
+  const prior = el("div", "zv-prior");
+  prior.append(...Array.from(side.children).filter(child => child !== tabs));
+  side.append($("elevation-symmetry"), $("elevation-clear-slot"), prior);
+  side.scrollTop = 0;
+  // 等完整點擊才讓數字格失焦，拒收時不換頁。
+  tabs.onmousedown = event => {
+    cutting.pendingAtPress = cutting.pending;
     if (document.activeElement?.matches("#elevation-selected input")) event.preventDefault();
   };
   cutGeneration++;
-  cutting = {returnId, map, home, title, done, revision: editRevision, pending: false, finishRequested: false};
+  cutting = {returnId, map, home, done, wall, revision: editRevision, pending: false};
   panel.before(home);
   map.replaceWith(panel);
-  toolbar.prepend(title);
-  toolbar.append($("elevation-symmetry"), $("elevation-clear-slot"), done);
+  const how = el("span", "zv-seg zv-cut-seg"); how.setAttribute("role", "group"); how.setAttribute("aria-label", "切法");
+  const drag = button("zv-seg-item", "拖框切塊", "zone-face-cut", window.startElevationBox);
+  const whole = button("zv-seg-item", "整面一塊", "zone-face-whole", () => $("elevation-clear")?.click());
+  how.append(drag, whole);
+  bar.replaceChildren($("elevation-size"), el("strong", "zv-cut-title", "切區中"), el("span", "zv-facebar-gap"), how);
   // 舊選取顯示到切完，再按新座標核對；這段時間不能把草稿套到已重編的代號。
-  for (const region of page.querySelectorAll(".zv-side, .zv-foot, .zv-facebar")) {
+  for (const region of [prior, page.querySelector(".zv-foot")]) {
     region.inert = true;
     region.setAttribute("aria-disabled", "true");
   }
-  window.showElevationWall(wall);
+  switchCutWall(wall);
   done.focus({preventScroll: true});
+}
+
+function switchCutWall(wall) {
+  cutting.wall = wall;
+  for (const tab of cutting.done.parentElement.children)
+    tab.setAttribute("aria-pressed", String(tab === cutting.done || tab.id === `zone-tab-${wall}`));
+  cutting.done.title = `收起切區，設定${wallNames[wall]}貼什麼`;
+  window.showElevationWall(wall);
 }
 
 // switched：切區中換了方案才收（renderZoneOverview）：那一刀是上一份的，不把新開的這一份標成沒存（agy N3）。
 // 收的途中重畫立面圖會繞回 renderZoneOverview：先記「正在收」，那一次照舊不重畫，收完才照新的這一份畫。
 function restoreElevation(switched = false) {
-  const {map, home, title, done, revision} = cutting;
+  const {map, home, revision} = cutting;
   cutting.closing = true;
   if (window.elevationDrawing()) renderElevation();  // 中途離開：撤掉指標監聽，放開不會送出
   const panel = $("elevation-panel");
   panel.replaceWith(map);
   home.replaceWith(panel);
   $("dimension-controls").append($("elevation-symmetry"), $("elevation-clear-slot"));
-  title.remove(); done.remove();
+  $("elevation-wall-line").prepend($("elevation-size"));
   if (!switched && revision !== editRevision) markUnsaved();
   renderElevation();
   cutting = null;
 }
 
-// 送出中保留完成鈕。從它逐層往外鎖住旁支，解鎖時保留切區原本就鎖住的右欄與底列。
+// 送出中保留切區開關，解鎖時保留原本就鎖住的草稿與底列。
 window.lockZoneCut = () => {
   const page = $("zone-page"), editor = cutting;
   if (!editor) {
@@ -806,26 +816,33 @@ window.lockZoneCut = () => {
     for (const element of locked) element.inert = false;
     editor.pending = false;
     if (cutting !== editor) return;
-    if (canFinish && editor.finishRequested) finishCut();
+    if (canFinish && editor.finishRequested) finishCut(editor.finishRequested);
     else editor.done.focus({preventScroll: true});
     editor.finishRequested = false;
   };
 };
 
-function finishCut() {
+function requestCutNavigation(event, navigate, nextWall = null) {
+  if (event.detail && cutting.pendingAtPress?.canFinish === false) return;
+  finishCut({navigate, nextWall});
+}
+
+function finishCut(destination = {}) {
   const field = document.activeElement;
   if (field?.matches("#elevation-selected input") && field.value !== field.defaultValue) {
     cutting.done.focus({preventScroll: true});  // 失焦會送出數字；格子本身拒收時留下原因
     if (!cutting.pending) return;
   }
-  if (cutting.pending) { cutting.finishRequested = true; return; }
+  if (cutting.pending) { cutting.finishRequested = destination; return; }
   const invalid = $("elevation-selected").querySelector('[aria-invalid="true"]');
   if (invalid) { invalid.focus(); return; }
   if (inputBusy) return;
-  const {returnId} = cutting;
+  const {navigate, nextWall} = destination;
+  if (nextWall) { switchCutWall(nextWall); return; }
+  const {returnId} = cutting, focus = document.activeElement?.id;
   restoreElevation();
-  renderZoneOverview();
-  $(returnId)?.focus({preventScroll: true});
+  if (navigate) navigate(); else renderZoneOverview();
+  $(navigate ? focus : returnId)?.focus({preventScroll: true});
 }
 
 document.addEventListener("keydown", event => {
@@ -2948,14 +2965,19 @@ function unsavedLine() {
   line.id = "zone-page-unsaved"; line.setAttribute("role", "status");
   return line;
 }
+function openDimensions(wall) {
+  closeOverview();
+  if (wall) window.showElevationWall(wall);
+}
+
 function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
   // 尺寸與代號表留在詳細頁；切區一律在 03 就地打開立面圖。
-  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", () => {
-    const wall = faceOpen;
-    closeOverview();
-    if (wall) window.showElevationWall(wall);
+  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", event => {
+    if (!cutting) return openDimensions(faceOpen);
+    const wall = cutting.wall;
+    requestCutNavigation(event, () => openDimensions(wall));
   });
   back.title = "每一區的位置、尺寸與代號";
   return {head, back};
@@ -3076,16 +3098,17 @@ function overviewParts() {
   }
   // 右欄（設計稿 IA03）：左右對稱在最上面；沒選區時列每一面，選了就是那幾區的小框；底下兩格虛線是更深一層。
   const side = el("div", "zv-side");
-  // 選了區時右欄整個是那幾區的小框（同原本）：分頁那排先收起來，小框才放得下；按「不選」「取消」回來就在（「尺寸表」照樣在最下面）。
-  if (!selected.length) side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
+  side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
   side.append(symmetryBox());
   if (symmetryDetail) under.append(symmetryDetailCard());
   under.append(groupDetails(), detailTable());
-  if (selected.length) side.append(panelCard(), back);
+  if (selected.length) side.append(panelCard());
   else {
     side.append(el("div", "zv-side-label", "每一面"), faceList(faces, roles));
   }
-  body.append(mapWrap, side);
+  const bar = el("div", "zv-facebar");
+  bar.append(el("strong", null, flat ? "展開圖" : "全部"), el("span", "zv-facebar-label", flat ? "六面攤平" : "六面立體圖"));
+  body.append(bar, mapWrap, side);
   return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
 // 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
@@ -3106,12 +3129,16 @@ function faceList(faces, roles) {
 // 右欄頂上一排方格（老闆 12-05：01–04 同一套版面，樣子跟 01、02 右欄那一排一樣；不要三角形那種摺疊）：
 // 全部（房間 3D）、六面、展開圖、切區。點哪一面左邊就換成那一面的正視（3D 上點牆也一樣，openFace）；
 // 正視圖切正在看的面；全部與展開圖沒有指定面，從前牆開始。
-function tabRow(current, roles, back, dimensionWall = null) {
+function tabRow(current, roles, back) {
   const row = el("div", "zv-tabs seg"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "右欄看哪一面");
   const dimensions = current === "dimensions";
-  const tab = (label, id, onclick, on) => {
+  const tab = (label, id, onclick, on, nextWall = null) => {
     const key = dimensions ? (id === "zone-tab-flat" ? "zone-page-open" : "dimension-" + id) : id;
-    const item = button("zv-tab", label, key, () => {
+    const item = button("zv-tab", label, key, event => {
+      if (cutting) {
+        const wall = cutting.wall;
+        return requestCutNavigation(event, id === "zone-tab-cut" ? () => openFace(wall) : onclick, nextWall);
+      }
       if (dimensions) window.openZoneOverview();
       onclick();
     });
@@ -3120,9 +3147,9 @@ function tabRow(current, roles, back, dimensionWall = null) {
   };
   row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
   for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"])
-    row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall));
+    row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall, wall));
   if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
-  const wall = dimensionWall ?? faceOpen ?? roles.front;
+  const wall = dimensions ? roles.front : faceOpen ?? roles.front;
   const cut = tab("切區", "zone-tab-cut", () => {
     if (dimensions) openFace(wall);
     cutFace(wall, "zone-tab-cut");
@@ -3172,31 +3199,24 @@ function faceParts(head, back, faces, roles, room) {
   const {map, width, height} = faceDrawing(wall, faces, roles, room);
   const body = el("div", "zv-main zv-face-view");
   const bar = el("div", "zv-facebar");
-  // 「← 回 3D」留著：選了區時右欄分頁收起來，要回上一張圖就按這一顆。
   const out = button("zv-face-back", "← 回 3D", "zone-face-back", closeFace);
   const title = el("span", "zv-facebar-title", `${wallNames[wall]} · ${shownMetres(width, 2)} × ${shownMetres(height, 2)} m`);
-  const how = el("span", "zv-seg zv-cut-seg"); how.setAttribute("role", "group"); how.setAttribute("aria-label", "切法");
-  const drag = button("zv-seg-item", "拖框切塊", "zone-face-cut", () => cutFace(wall));
-  const whole = button("zv-seg-item", "整面一塊", "zone-face-whole", () => { cutFace(wall); $("elevation-clear")?.click(); });
-  const cut = (faces[wall] ?? []).some(item => item.key !== "whole_wall" && !item.opening);
-  drag.setAttribute("aria-pressed", String(cut)); whole.setAttribute("aria-pressed", String(!cut));
-  how.append(drag, whole);
-  bar.append(out, title, el("span", "zv-facebar-gap"), el("span", "zv-facebar-label", "切法"), how);
+  bar.append(out, title);
   const mapWrap = el("div", "zv-mapwrap");
   const caption = el("div", "zv-face-caption");
   caption.append(el("span", null, `${wallNames[wall]} · 正視`), legend(false));
   mapWrap.append(caption, map);
   const side = el("div", "zv-side");
-  if (!selected.length) side.append(tabRow(wall, roles, back));  // 選了區先收起來（同上）
+  side.append(tabRow(wall, roles, back));
   side.append(symmetryBox());
   if (symmetryDetail && pairing?.missed?.length) side.append(symmetryDetailCard());  // 正視圖上按「配對細節」也看得到內容
-  if (selected.length) side.append(panelCard(), back);
+  if (selected.length) side.append(panelCard());
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
     if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
-  body.append(mapWrap, side);
-  return [head, bar, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
+  body.append(bar, mapWrap, side);
+  return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
 // 同一區隨尺寸移動，讓上次選取的幾何跟上。若先前已經真的重切，保留原快照交 #1262 判斷。
 window.zoneOverviewResized = (wall, zone, next) => {
@@ -3263,9 +3283,9 @@ function forgetKept(event) {
 }
 window.zonePageKeep = text => { keptSaid = text; renderZoneOverview(); };
 document.addEventListener("click", forgetKept, true);
-// 尺寸表共用主頁的工具列。立面重畫時同步牆名與「切區」的目標。
-window.renderDimensionTabs = wall => {
+// 尺寸表共用主頁的工具列。立面重畫時同步牆名，按切區一律從前牆開始。
+window.renderDimensionTabs = () => {
   const here = button("zv-tab", "尺寸表", "dimension-current", () => {});
-  $("zone-methods-row").replaceChildren(tabRow("dimensions", overviewRoles(), here, wall));
+  $("zone-methods-row").replaceChildren(tabRow("dimensions", overviewRoles(), here));
 };
 })();

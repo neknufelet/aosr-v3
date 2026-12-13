@@ -2,7 +2,7 @@
 /* 外框：body 是 app.css 的格子（頂列＋內容）；主頁與分區頁輪流佔內容那一格。
    兩段各自是一組 .app-cols：左欄是圖，右欄是設定與清單。 */
 /* 這一頁（含分區頁）自己的色票：警示淡底、參考範圍、遮罩與陰影。三種做法的淡底／濃底已搬到 app.css 全站共用。 */
-body.app{--bad-t:rgba(243,154,140,.14);   /* --bad */
+body.app{--zone-info-height:60px;--bad-t:rgba(243,154,140,.14);   /* --bad */
   --ref-band:rgba(60,120,210,.16);   /* 參考範圍：跟材料曲線（material-ui.js）同一個藍 */
   --shade:rgba(10,16,28,.4);--mask:rgba(10,16,28,.6)}
 body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
@@ -362,7 +362,6 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
    圖、圖例），右邊這一面每一區的唯讀清單卡；字級同第 1 段四級。 */
 .cutrow{display:grid}
 .room-step .card.elev{padding:.875rem 1.125rem .75rem;min-width:0}
-.walls-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem 1rem}
 #elevation-walls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
 #elevation-walls button.wall{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);border-radius:7px;padding:.3rem .75rem;font-size:.9375rem}
 #elevation-walls button.wall small{color:var(--soft);margin-left:.3rem;font-size:.8125rem}
@@ -417,9 +416,10 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
 /* 03 尺寸表沿用主頁的 380px 右欄。清單自行捲動，換面時工具列留在手邊。 */
-#wall-section .cutrow{grid-template-columns:minmax(0,1fr) 380px;height:clamp(520px,calc(100dvh - var(--top) - 148px),730px)}
-#wall-section .card.elev{grid-column:1;min-height:0;overflow:auto}
-#wall-section #elevation-list{grid-column:2;grid-row:1;height:auto;align-self:stretch;position:static;border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
+#wall-step-title{margin:0;padding:0 24px;align-items:center;border-bottom:1px solid var(--line);font-size:16px}
+#wall-section .cutrow{border-top:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr);grid-template-columns:minmax(0,1fr) 380px;height:clamp(520px,calc(100dvh - var(--top) - 148px),730px)}
+#wall-section .card.elev{grid-column:1;grid-row:2;min-height:0;overflow:auto}
+#wall-section #elevation-list{grid-column:2;grid-row:1/3;height:auto;align-self:stretch;position:static;border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
 #wall-section #elevation svg{width:100%;height:auto;max-height:min(55dvh,490px)}
 #zone-methods-row{position:sticky;top:0;z-index:2;padding:18px 0 14px;background:var(--panel)}
 #dimension-controls{margin-bottom:14px}

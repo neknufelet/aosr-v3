@@ -61,16 +61,16 @@ def test_every_face_has_a_cut_link_that_opens_its_elevation(tmp_path: Path, brow
         expect(page.locator("#zone-page")).to_be_visible()
         expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#zone-page #elevation-frame")).to_be_in_viewport()
-        page.get_by_role("button", name="切好了").click()
-        expect(page.locator("#zone-cut-floor")).to_be_focused()
+        page.locator("#zone-tab-flat").click()
+        expect(page.locator("#zone-tab-flat")).to_be_focused()
         before = page.locator("#zone-map [data-wall='yL'][data-zone]").count()
         page.locator("#zone-cut-yL").click()
         expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
-        expect(page.get_by_role("button", name="切好了")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
+        expect(page.locator("#zone-tab-cut")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
         expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
         expect(in_step(page, "#elevation-frame")).to_be_in_viewport()
         _cut_front_inside_auto2(page)
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
         expect(page.locator("#zone-map [data-wall='yL'][data-zone='z4']")).to_have_count(1)
@@ -120,7 +120,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-cut-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         expect(page.locator("#zone-map [data-wall='x0'][data-zone='z1']")).to_have_count(1)
         assert page.evaluate(_SELECTED) == []
@@ -132,7 +132,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         expect(page.locator("#zone-panel-mode-search")).not_to_be_checked()  # 上一段丟掉的草稿沒有帶過來
         page.locator("#zone-cut-yL").click()
         _drag(page, *FRONT_SIZE, (2.35, 0.2), (2.85, 0.6))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         assert page.evaluate(_SELECTED) == ["xL/auto3"]
         expect(page.locator("#zone-panel")).to_be_visible()
@@ -150,7 +150,7 @@ def test_all_dropped_with_an_untouched_panel_says_nothing_about_changes(tmp_path
         expect(page.locator("#zone-panel")).to_be_visible()
         page.locator("#zone-cut-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         assert page.evaluate(_SELECTED) == []
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -273,8 +273,8 @@ def test_face_titles_make_room_for_their_buttons(tmp_path: Path, browser: Browse
     ("flat", "toolbar", "前牆"),
     ("all", "toolbar", "前牆"),
 ])
-def test_cut_entry_returns_to_the_same_view(tmp_path: Path, browser: Browser, start: str, entry: str, wall: str) -> None:
-    """#1900 兩個入口共用頁內立面圖。沒指定面時從前牆切，完成仍回原圖。"""
+def test_cut_entry_returns_to_the_current_face(tmp_path: Path, browser: Browser, start: str, entry: str, wall: str) -> None:
+    """#1900 兩個入口共用頁內立面圖。沒指定面時從前牆切，收起時回到正在切的那一面。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -288,18 +288,22 @@ def test_cut_entry_returns_to_the_same_view(tmp_path: Path, browser: Browser, st
         trigger.click()
         panel = page.locator("#zone-page #elevation-panel")
         expect(panel).to_be_visible()
-        expect(panel.locator(".zv-cut-title")).to_have_text(f"{wall} 切區")
-        done = panel.get_by_role("button", name="切好了，回貼什麼", exact=True)
+        expect(page.locator(".zv-facebar #elevation-size b")).to_have_text(wall)
+        expect(page.locator(".zv-facebar .zv-cut-title")).to_have_text("切區中")
+        expect(page.get_by_role("button", name="切好了，回貼什麼")).to_have_count(0)
+        done = tabs.locator("#zone-tab-cut")
         expect(done).to_be_in_viewport()
+        expect(done).to_have_attribute("aria-pressed", "true")
         done.click()
         expect(panel).to_have_count(0)
-        expect(tab).to_be_visible()
+        expect(tabs.get_by_role("button", name=wall, exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#zone-face-map")).to_be_visible()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", f"{wall}正視")
+        expect(done).to_be_focused()
+        tab.click()
         expect(tab).to_have_attribute("aria-pressed", "true")
         picture = {"flat": "#zone-map", "all": "#zone-3d", "floor": "#zone-face-map"}[start]
         expect(page.locator(picture)).to_be_visible()
-        if start == "floor":
-            expect(page.locator(picture)).to_have_attribute("aria-label", "地板正視")
-        expect(trigger).to_be_focused()
         tabs.locator("#zone-tab-yL").click()
         expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "前牆正視")
         assert watched.page_errors == []
@@ -341,4 +345,64 @@ def test_dimension_sidebar_navigates_and_edits_the_drawing(tmp_path: Path, brows
         tabs.get_by_role("button", name="展開圖").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-tab-flat")).to_have_attribute("aria-pressed", "true")
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("height", [900, 1100])
+def test_stable_toolbar_bounds(tmp_path: Path, browser: Browser, height: int) -> None:
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": height})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        boxes = {}
+        headers = {}
+        for name in ("全部", "前牆", "展開圖", "切區", "尺寸表", "地板", "後牆", "左牆", "右牆", "天花"):
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
+            boxes[name] = tabs.bounding_box()
+            headers[name] = page.locator(".zv-facebar:visible, #wall-step-title:visible").bounding_box()
+            assert boxes[name] and boxes[name] == boxes["全部"], boxes
+        assert headers["全部"] and all(box == headers["全部"] for box in headers.values()), headers
+        assert watched.page_errors == []
+
+
+def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        cut = tabs.get_by_role("button", name="切區", exact=True)
+        face = page.locator("#zone-face-map")
+        for name in ("前牆", "左牆", "右牆", "地板", "天花", "後牆"):
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(face).to_have_attribute("aria-label", f"{name}正視")
+            expect(page.locator("#zone-page #elevation-panel")).to_have_count(0)
+            expect(cut).to_have_attribute("aria-pressed", "false")
+        tabs.get_by_role("button", name="前牆").click()
+        cut.click()
+        tabs.get_by_role("button", name="後牆").click(timeout=3000)
+        expect(cut).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "y0")
+        expect(page.locator("#elevation .zone[data-zone-id=z2]")).to_have_count(0)
+        _drag(page, *FRONT_SIZE, (1.0, 2.5), (2.0, 2.95))
+        cut.click()
+        expect(cut).to_have_attribute("aria-pressed", "false")
+        expect(face).to_have_attribute("aria-label", "後牆正視")
+        expect(face.locator(".zv-zone[data-wall=y0][data-zone=z2]")).to_be_visible()
+        for name in ("全部", "展開圖", "尺寸表"):
+            cut.click()
+            if name == "尺寸表":
+                tabs.get_by_role("button", name="地板").click()
+                expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "floor")
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(cut).to_have_attribute("aria-pressed", "false")
+            expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "floor")
+        cut.click()
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "yL")
         assert watched.page_errors == []
