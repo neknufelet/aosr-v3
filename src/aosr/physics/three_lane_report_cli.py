@@ -69,6 +69,7 @@ from pathlib import Path
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Wall
 from aosr.physics import capability_report, report_io, report_output
 from aosr.physics.report_io import ReportOutput
@@ -407,19 +408,20 @@ def main(argv: list[str]) -> int:
             raise ValueError("命令列不收非長方形房間（plan）：請走方案入口 aosr.reporting.scheme_cli run")
         solved = report_io.solver_inputs(inputs)
         capability = report_output.report_capability(table, solved.materials_by_wall)
-        report = solve_three_lane_report(
-            source_model=solved.source_model,
-            room=solved.room,
-            source=solved.source,
-            receiver=solved.receiver,
-            sound_speed_m_s=solved.sound_speed_m_s,
-            density_kg_m3=solved.density_kg_m3,
-            impedance_by_wall=solved.impedance_by_wall, materials_by_wall=solved.materials_by_wall,
-            scattering_by_wall=solved.scattering_by_wall,
-            capability=capability,
-            reflection_order_k=solved.reflection_order_k,
-            low_frequency_axis=solved.low_frequency_axis,
-        )
+        with keep_signal_handlers():
+            report = solve_three_lane_report(
+                source_model=solved.source_model,
+                room=solved.room,
+                source=solved.source,
+                receiver=solved.receiver,
+                sound_speed_m_s=solved.sound_speed_m_s,
+                density_kg_m3=solved.density_kg_m3,
+                impedance_by_wall=solved.impedance_by_wall, materials_by_wall=solved.materials_by_wall,
+                scattering_by_wall=solved.scattering_by_wall,
+                capability=capability,
+                reflection_order_k=solved.reflection_order_k,
+                low_frequency_axis=solved.low_frequency_axis,
+            )
         if args.format == "json":
             parsed = report_output.output_from_report(
                 report,

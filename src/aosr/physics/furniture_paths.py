@@ -28,6 +28,8 @@ from aosr.geometry.furniture import (
     Vec3,
     mirror_point,
     segment_blocked_by_box,
+    segment_blocked_by_box_direct,
+    segment_blocked_by_reflection,
     single_bounce_point,
 )
 from aosr.physics.amplitude import reflection_coefficient
@@ -87,9 +89,29 @@ def _checked_margin(margin_m: float) -> float:
 
 def _segment_blockers(start: Vec3, end: Vec3, furniture: tuple[Furniture, ...],
                       margin_m: float) -> tuple[str, ...]:
-    """每件都查；端點在深內部的幾何輸入錯不被先遇到的遮擋短路藏起來。"""
+    """每件都查；一般直達與牆面線段不貼面，端點在深內部的幾何輸入錯不被短路藏起來。"""
     return tuple(item.furniture_id for item in furniture
-                 if segment_blocked_by_box(start, end, item.box, margin_m=margin_m))
+                 if segment_blocked_by_box_direct(start, end, item.box, margin_m=margin_m))
+
+
+def _reflection_segment_blockers(start: Vec3, end: Vec3, furniture: tuple[Furniture, ...],
+                                 margin_m: float, *, reflecting_id: str,
+                                 reflection_point: Vec3, reflection_face: FurnitureFace) -> tuple[str, ...]:
+    """反射線段逐件查遮擋；僅允許正在查的反射點貼回它所在的反射家具面。"""
+    blockers: list[str] = []
+    for item in furniture:
+        if item.furniture_id == reflecting_id and item.box.tilted and margin_m == 0.0:
+            blocked = segment_blocked_by_reflection(
+                start, end, item.box, margin_m=margin_m,
+                reflection_point=reflection_point, reflection_face=reflection_face,
+            )
+        elif item.box.tilted and margin_m == 0.0:
+            blocked = segment_blocked_by_box_direct(start, end, item.box, margin_m=margin_m)
+        else:
+            blocked = segment_blocked_by_box(start, end, item.box, margin_m=margin_m)
+        if blocked:
+            blockers.append(item.furniture_id)
+    return tuple(blockers)
 
 
 def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: FurnitureFace,
@@ -98,8 +120,14 @@ def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: Fur
     if hit is None:
         return None
     # 兩段都逐件查，含自己；面上端點僅免接觸，沒有免除整顆盒子。
-    incident_blockers = _segment_blockers(source, hit, furniture, margin_m)
-    reflected_blockers = _segment_blockers(hit, receiver, furniture, margin_m)
+    incident_blockers = _reflection_segment_blockers(
+        source, hit, furniture, margin_m, reflecting_id=item.furniture_id,
+        reflection_point=hit, reflection_face=face,
+    )
+    reflected_blockers = _reflection_segment_blockers(
+        hit, receiver, furniture, margin_m, reflecting_id=item.furniture_id,
+        reflection_point=hit, reflection_face=face,
+    )
     if incident_blockers or reflected_blockers:
         return None
     d_inc = math.dist(source, hit)

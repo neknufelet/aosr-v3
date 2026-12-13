@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, Page
 
 from aosr.physics.fem_modal_check import FemModalCheck
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
@@ -26,6 +26,14 @@ from tests.engine.test_gui_modal_view import checked_sample
 # 失敗原因用多行錯誤原文（原本殺行程那一題的錯誤輸出），抓網頁只印第一行或把換行吃掉。
 FAILED_REASON = ("ValueError('查位置原始錯誤')\nTransforming over 1000 vertices to C_CONTIGUOUS.\n"
                  "Transforming over 1000 elements to C_CONTIGUOUS.")
+# 結果內容畫出來之前，伺服器還在讀回結果（閒置約 2.4 秒、16 核滿載約 7 秒），第一筆模態查詢排在內容之後；
+# 等模態／停止鈕的期限從內容出現才開始算（#1796）。這一格只管內容，題目原本的期限一個都不加長。
+RESULT_CONTENT_TIMEOUT = 30_000
+
+
+def _wait_for_result_content(page: Page) -> None:
+    """打開結果頁後先等結果內容出現，再做題目原本的斷言。"""
+    page.locator("#content").wait_for(state="visible", timeout=RESULT_CONTENT_TIMEOUT)
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +57,7 @@ def test_result_modal_four_states_screenshot(tmp_path: Path, browser: Browser, r
     with _serve(tmp_path, modal_runner=runner(tmp_path, diagnosis)) as base, _open(
             browser, f"{base}/results/{RUN_ID}", viewport_width=1440) as watched:
         page = watched.page
+        _wait_for_result_content(page)
         page.wait_for_function("() => !['查快取中', '計算低頻模態診斷中'].includes(document.querySelector('#modal-state').textContent)")
         expected = {ModalDiagnosisState.DIAGNOSED_NOT_SCORED: "已診斷不計分", ModalDiagnosisState.NOT_COMPUTED: "未計算",
                     ModalDiagnosisState.FAILED: "失敗", ModalDiagnosisState.OUT_OF_SCOPE: "範圍外"}[state]
@@ -83,6 +92,7 @@ def test_button_computes_without_hiding_original_result(tmp_path: Path, browser:
     command = runner(tmp_path, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
     with _serve(tmp_path, modal_runner=command) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
         page = watched.page
+        _wait_for_result_content(page)
         page.locator("#modal-calculate").wait_for(state="visible")
         assert "--cache-only" in json.loads((tmp_path / "modal-args.json").read_text())
         before = page.locator("#ranking-state").inner_text()
@@ -133,6 +143,7 @@ def test_progress_poll_survives_one_dropped_request(tmp_path: Path, browser: Bro
             page.add_init_script(RESULT_MORE_OPEN)  # 模態區住在「全部明細」裡，先記成打開（同 _open）
             page.route(re.compile(rf"/api/results/{RUN_ID}/modal"), drop_second)
             page.goto(f"{base}/results/{RUN_ID}")
+            _wait_for_result_content(page)
             expect(page.locator("#modal-stop")).to_be_visible()
             deadline = time.monotonic() + 10
             while len(polls) < 3:

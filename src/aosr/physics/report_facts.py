@@ -98,6 +98,7 @@ from __future__ import annotations
 
 from typing import Final, NamedTuple
 
+from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.shoebox import Wall
 from pydantic import BaseModel, ConfigDict
 from pydantic.config import JsonDict
@@ -218,15 +219,17 @@ def coordinate_object_facts(
     names: tuple[str, ...],
     positive: bool,
 ) -> JsonDict:
-    """房與座標那幾格的四件事加上形狀：座標名都必填、不認識的鍵不收，正數的那一種帶界限。
+    """房與座標那幾格加上形狀：座標名都必填、不認識的鍵不收，房間尺寸帶登記的上下限。
 
     ``Room``／``Point`` 是普通的凍結 dataclass，Pydantic 生出來的是一個 ``$ref``、身上沒有
     界限也沒有「不准多給鍵」。這一支把形狀寫出來，配上 :class:`WithJsonSchema` 換掉那個
-    ``$ref``，格式檔才說得出後端真的擋的東西（房的三軸長必須大於零、多打一個鍵要報錯）。
+    ``$ref``，格式檔才說得出房間三軸的尺寸範圍（含端點）及允許的鍵。
     """
     cell: JsonDict = {"type": "number"}
     if positive:
-        cell["exclusiveMinimum"] = POSITIVE_EXCLUSIVE_MINIMUM
+        bounds = room_input_bounds()
+        cell["minimum"] = bounds.min_dimension_m
+        cell["maximum"] = bounds.max_length_m
     extra = facts(quantity, unit, reference)
     extra["type"] = "object"
     extra["properties"] = {name: dict(cell) for name in names}

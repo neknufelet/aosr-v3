@@ -1,5 +1,5 @@
 # 規矩卡：基礎物理量單一來源
-# 票 #296（改窄後三條；原草案「答案檔頭要等於設定檔」刪掉——凍結案例用案例自己的條件）。
+# 票 #296。三條；不要求答案檔頭等於設定檔——凍結案例用案例自己的條件。
 # 上一代事故 physics-constants-duplicated-without-ssot：ρ₀ 三處三值、考卷拿實作值當期望自證。
 # 分工：精度契約的門檻歸 precision-contracts-live-in-one-registry；這張守聲速、密度、參考聲壓、黏度、ρc 這幾個基礎物理量。
 id = "physics-constants-single-source"

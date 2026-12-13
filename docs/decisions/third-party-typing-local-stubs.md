@@ -1,7 +1,7 @@
 ---
 title: 第三方套件型別以本地存根與真套件簽章考卷守住
 date_created: 2026-09-14
-date_modified: 2026-12-10
+date_modified: 2026-12-13
 status: accepted
 kind: governance
 supersedes: ""
@@ -42,7 +42,7 @@ A 還有一個洞：存根是自己寫的靜態宣告，型別檢查器不會把
 
 `type-guard`（型別警衛）的掃描面擴到 `.pyi`（型別存根檔）：第①層把 `.py`（Python 程式檔）與 `.pyi`（型別存根檔）放進同一組交給 `mypy`（型別檢查器），第②層用與 `.py` 完全相同的判準抓明寫或繞寫的 `Any`（不檢查的任意型別）。另外，`.pyi` 裡任何 `# type: ignore`（抑制型別錯誤的註解）一律紅，帶不帶錯誤碼都不准；`.py` 原本只禁止沒帶錯誤碼的判準不變。
 
-本次只先完成型別警衛的前置守門；存根內容、第三方依賴與 `mypy_path` 設定由第七段後續工作加入。
+存根住 `src/typings/`；簽章考卷是 `tests/engine/test_third_party_stub_signatures.py`。
 
 ## 為什麼
 

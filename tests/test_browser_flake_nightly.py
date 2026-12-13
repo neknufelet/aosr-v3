@@ -7,28 +7,33 @@ from pathlib import Path
 import pytest
 
 from governance.exit_codes import TOOL_BROKEN, VIOLATION, ToolBroken
-from governance.status.browser_flake_nightly import partition, select_nodeids, summarize
+from governance.status.browser_flake_nightly import partition, summarize
 from governance.verify_shards import load_registry
+from tests.test_browser_flake_collection import assert_nightly_plan
 from tests.test_verify_shards import write_registry
 
 
-def test_selection_uses_collected_browser_files_and_includes_mixed_files(tmp_path: Path) -> None:
-    engine = tmp_path / "tests" / "engine"
-    engine.mkdir(parents=True)
-    sources = {
-        "test_new_browser.py": "",
-        "test_chart_visual.py": "",
-        "test_mixed.py": "from tests.engine.test_gui_browser import browser",
-        "test_embedded.py": "def test_a():\n    from playwright.sync_api import sync_playwright",
-        "test_server.py": "# playwright is only mentioned here",
-        "slow_excluded_browser.py": "",
-    }
-    for name, source in sources.items():
-        (engine / name).write_text(source, encoding="utf-8")
-    collected = tuple(f"tests/engine/{name}::test_a" for name in sources if not name.startswith("slow_"))
-    assert select_nodeids(tmp_path, collected) == tuple(sorted(collected[:-1]))
-    with pytest.raises(ToolBroken, match="畫面考卷"):
-        select_nodeids(tmp_path, collected[-1:])
+def test_selection_uses_collected_browser_items_in_mixed_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert_nightly_plan(tmp_path, monkeypatch, {
+        'test_new_browser.py': '',
+        'test_chart_visual.py': 'def test_plain(): pass\n',
+        'test_import_only.py': 'from playwright.sync_api import Browser\n',
+        'test_mixed.py': 'def test_browser(browser): pass\ndef test_plain(): pass\n',
+        'test_embedded.py': 'from playwright.sync_api import sync_playwright\n'
+                            'def test_start():\n    with sync_playwright(): pass\n',
+        'test_server.py': 'def test_plain(): pass  # playwright\n',
+        'slow_excluded_browser.py': 'def test_browser(browser): pass\n',
+    }, ('test_mixed.py::test_browser', 'test_embedded.py::test_start'))
+
+
+def test_selection_rejects_a_collection_without_browser_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ToolBroken, match='全套清點沒有找到畫面考卷'):
+        assert_nightly_plan(tmp_path, monkeypatch, {'test_plain_visual.py': 'def test_plain(): pass\n'}, ())
+    assert not (tmp_path / 'plan').exists()
 
 
 NODES = (

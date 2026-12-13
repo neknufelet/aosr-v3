@@ -2,9 +2,8 @@
 
 標記外面這一段是手寫的。
 
-<!-- rules:begin generated from governance/rules - do not edit -->
-## 規矩
-一條規矩一張卡，卡住在 `governance/rules/`，每張卡自帶檢查程式與必紅樣本。下面一行是一張卡人話的第一句（整段住在卡上），括號裡是它擋不擋合併。
+再加這段手寫文字，讓原稿超過行數上限。
 
-- **entry-files-rendered-from-registry**（擋合併）：樣本用的人話：入口檔的規矩節由登記簿生成，手改即紅。
+<!-- rules:begin generated from governance/rules - do not edit -->
+規矩共 1 張，擋合併 1 張，只提醒 0 張，都有機器檢查。紅了讀 `governance/rules/<id>.toml`。
 <!-- rules:end -->

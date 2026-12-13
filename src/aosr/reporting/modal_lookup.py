@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import mkstemp
 
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics.fem_helmholtz import assemble_p2_operators
 from aosr.physics.fem_modal_participation import prepare_modal_expansion
@@ -133,7 +134,7 @@ def _placement_lock(path: Path) -> Iterator[None]:
 
 def _cache_only(scheme: Scheme, *, cache_dir: Path, key: ModalKey, identity: str) -> ModalDiagnosis:
     """房間鎖內讀快取、核網格、展開與查位置；整條路沒有求解呼叫。"""
-    with modal_cache_lock(cache_dir=cache_dir, key=key):
+    with modal_cache_lock(cache_dir=cache_dir, key=key), keep_signal_handlers():
         cached = load_modal_cache(cache_dir=cache_dir, key=key, modal_identity=identity)
         if cached is None:
             return ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED, key=key, modal_identity=identity)
@@ -151,10 +152,11 @@ def _cache_only(scheme: Scheme, *, cache_dir: Path, key: ModalKey, identity: str
 
 def _calculate(scheme: Scheme, *, cache_dir: Path) -> ModalDiagnosis:
     scene = scheme.scene
-    return diagnose_modes(room=scene.room_m, wall_impedances=_walls(scheme),
-        density_kg_m3=scene.density_kg_m3, sound_speed_m_s=scene.sound_speed_m_s,
-        sources=scheme.speakers, receivers={r.receiver_id: Point(*r.position_m) for r in scheme.receiver_set.points},
-        cache_dir=cache_dir)
+    with keep_signal_handlers():
+        return diagnose_modes(room=scene.room_m, wall_impedances=_walls(scheme),
+            density_kg_m3=scene.density_kg_m3, sound_speed_m_s=scene.sound_speed_m_s,
+            sources=scheme.speakers, receivers={r.receiver_id: Point(*r.position_m) for r in scheme.receiver_set.points},
+            cache_dir=cache_dir)
 
 
 def diagnose_scheme(scheme: Scheme, *, cache_dir: Path, cache_only: bool) -> ModalDiagnosis:
@@ -171,8 +173,9 @@ def diagnose_scheme(scheme: Scheme, *, cache_dir: Path, cache_only: bool) -> Mod
             saved = read_placement(scheme, cache_dir=cache_dir, identity=identity)
             if saved is not None:
                 return saved
-            diagnosis = (_cache_only(scheme, cache_dir=cache_dir, key=key, identity=identity)
-                         if cache_only else _calculate(scheme, cache_dir=cache_dir))
+            with keep_signal_handlers():
+                diagnosis = (_cache_only(scheme, cache_dir=cache_dir, key=key, identity=identity)
+                             if cache_only else _calculate(scheme, cache_dir=cache_dir))
             if diagnosis.state is ModalDiagnosisState.DIAGNOSED_NOT_SCORED:
                 save_diagnosis(diagnosis, path)
             return diagnosis

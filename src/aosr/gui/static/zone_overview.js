@@ -2873,11 +2873,12 @@ function resultBar(cannotApply) {
   // 「開始挑材料」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區最佳化材料、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
   const pending = hasPendingDraft();
   const go = button("zv-go", pending ? "套用並開始挑材料" : "開始挑材料", "zone-page-search", () => action(async () => {
-    if (!pending) { await sendToSearch(); return; }
+    if (document.body.inert) return;
     const generation = zoneDesignGeneration;
-    // 外層鎖涵蓋套用、重查、存檔與跳頁，各步驟仍自行管理內層的輸入鎖。
+    // 有沒有草稿都先鎖住總覽操作，涵蓋檢查、存檔與跳頁。套用及存檔仍自行管理內層的輸入鎖。
     document.body.inert = true;
     try {
+      if (!pending) { await sendToSearch(); return; }
       if (!await applyDraft()) return;
       if (generation !== zoneDesignGeneration || !overviewOpen) {
         searchNote("頁面已切換，這次沒有開始挑材料", "notice"); return;
