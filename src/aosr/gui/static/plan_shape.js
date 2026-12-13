@@ -315,7 +315,8 @@ function toward(a, b, dist, clamp = true) {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 function planFrame(room, fw) {
-  const xAxis = fw[0] === "x", depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
+  const [lengthKey, widthKey] = window.roomPlanDimensionKeys(fw);
+  const depth = room[lengthKey], width = room[widthKey];
   const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
     y0: [room.Lx - py, px], yL: [py, room.Ly - px]}[fw]);
   const quad = (sf, sb) => ({
@@ -503,12 +504,10 @@ function syncLegendFocus() {
     row.classList.toggle("is-active", row.dataset.key === active);
   }
 }
-const frontWall = (scene) => scene?.plan?.front_wall
-  ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
 function drawFocus() {
   const scene = selected ? scheme?.scene : null;
   const room = scene?.room_m;
-  const fw = frontWall(scene);
+  const fw = window.inputRoomFrontWall();
   drawLegendFromInputs(fw);
   syncLegendFocus();
   const svg = byId("plan-xy");
@@ -678,7 +677,7 @@ function drawLegendFromInputs(fw) {
 }
 function roomDimensionsChanged(event) {
   if (!/^room-(min|max)-L[xy]$/.test(event.target?.id ?? "")) return;
-  drawLegendFromInputs(frontWall(scheme?.scene));
+  drawLegendFromInputs(window.inputRoomFrontWall());
   syncLegendFocus();
 }
 function drawLegend(frame, fw) {

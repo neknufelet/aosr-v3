@@ -61,10 +61,10 @@ function topRoomSize() {
     return;
   }
   const room = scheme?.scene?.room_m;
-  const sizes = room ? [room.Lx, room.Ly, room.Lz] : [];
+  const keys = window.roomPlanDimensionKeys();
   const spans = window.roomRanges?.() || {};
-  target.textContent = sizes.every(Number.isFinite) && sizes.length
-    ? `${["Lx", "Ly", "Lz"].map((key, i) => spans[key] ? `${sizeText(spans[key].low)}–${sizeText(spans[key].high)}` : sizeText(sizes[i])).join(" × ")} m`
+  target.textContent = keys.every(key => Number.isFinite(room?.[key]))
+    ? `${keys.map(key => spans[key] ? `${sizeText(spans[key].low)}–${sizeText(spans[key].high)}` : sizeText(room[key])).join(" × ")} m`
     : "";
 }
 
