@@ -406,3 +406,33 @@ def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
         cut.click()
         expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "yL")
         assert watched.page_errors == []
+
+
+def test_toolbar_with_classic_scrollbar(tmp_path: Path, browser: Browser) -> None:
+    """#1900 尺寸表右欄出現占寬的捲軸，切區沒有，工具列仍在同一處、同樣大。"""
+    _prepare(tmp_path)
+    with (
+        browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"]) as chromium,
+        _serve(tmp_path) as base,
+        _open(chromium, base, viewport_width=1440) as watched,
+    ):
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 700})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        boxes = {}
+        for name in ("全部", "前牆", "切區", "尺寸表", "地板"):
+            button = tabs.get_by_role("button", name=name, exact=True)
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            boxes[name] = tabs.bounding_box()
+            if name == "切區":
+                assert page.locator(".zv-side:visible").evaluate("e => e.scrollHeight <= e.clientHeight")
+            if name == "尺寸表":
+                assert page.locator("#elevation-list:visible").evaluate("""e =>
+                    getComputedStyle(e).overflowY === "auto" && e.scrollHeight > e.clientHeight &&
+                    e.offsetWidth - e.clientWidth >
+                    parseFloat(getComputedStyle(e).borderLeftWidth) + parseFloat(getComputedStyle(e).borderRightWidth)""")
+        assert boxes["全部"] and all(box == boxes["全部"] for box in boxes.values()), boxes
+        assert watched.page_errors == []

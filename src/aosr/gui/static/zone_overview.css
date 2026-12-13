@@ -655,6 +655,8 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-sym-fold[open] > summary{margin-bottom:4px}
 #zone-page .zv-side .zv-sym-row{gap:4px 10px}
 #zone-page .zv-side{overflow:auto}
+/* 主頁和尺寸表都預留一般捲軸的位置，換頁時工具列不會忽寬忽窄。 */
+#zone-page .zv-side,#wall-section #elevation-list{scrollbar-gutter:stable}
 #zone-page .zv-side .zv-edit{height:auto;flex:1 0 auto;min-height:460px}
 #zone-page .zv-zone.search .zv-fill{fill:rgba(228,229,231,.82);stroke:var(--bg)}
 #zone-page .zv-zone.search text,#zone-page .zv-zone.search .zv-badge text{fill:var(--sunk)}
