@@ -738,13 +738,13 @@ function faceTools(places) {
   });
 }
 // 整塊搬，讓原有的拖曳、數字格與延後重畫監聽仍共用同一個立面圖。
-function cutFace(wall) {
+function cutFace(wall, returnId = `zone-cut-${wall}`) {
   const page = $("zone-page"), map = page.querySelector(".zv-mapwrap");
   const panel = $("elevation-panel"), home = document.createComment("立面圖原位");
   const toolbar = panel.querySelector(".walls-row");
   const title = el("strong", "zv-cut-title", `${wallNames[wall]}　切區`);
   let pendingAtPress = null;
-  const done = button("zv-cut-done", "切好了", "zone-finish-cut", event => {
+  const done = button("zv-cut-done", "切好了，回貼什麼", "zone-finish-cut", event => {
     if (event.detail && pendingAtPress?.canFinish === false) return;
     finishCut();
   });
@@ -754,7 +754,7 @@ function cutFace(wall) {
     if (document.activeElement?.matches("#elevation-selected input")) event.preventDefault();
   };
   cutGeneration++;
-  cutting = {wall, map, home, title, done, revision: editRevision, pending: false, finishRequested: false};
+  cutting = {returnId, map, home, title, done, revision: editRevision, pending: false, finishRequested: false};
   panel.before(home);
   map.replaceWith(panel);
   toolbar.prepend(title);
@@ -822,10 +822,10 @@ function finishCut() {
   const invalid = $("elevation-selected").querySelector('[aria-invalid="true"]');
   if (invalid) { invalid.focus(); return; }
   if (inputBusy) return;
-  const wall = cutting.wall;
+  const {returnId} = cutting;
   restoreElevation();
   renderZoneOverview();
-  $(`zone-cut-${wall}`)?.focus({preventScroll: true});
+  $(returnId)?.focus({preventScroll: true});
 }
 
 document.addEventListener("keydown", event => {
@@ -2951,10 +2951,9 @@ function unsavedLine() {
 function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
-  // 第三層（#1342）：切區工具、每一區的尺寸與代號表在「牆上切區」那一段；這一頁是 03 貼什麼的第一層。
-  // 設計稿 IA03 沒有標題列（房間大小在頂列）：標題只留給讀螢幕的人，「切區與尺寸」放右欄最下面那一格。
-  const back = button("zv-link zv-deeper", "", "zone-page-close", closeOverview);
-  back.append("切區與尺寸 ▸");
+  // 尺寸與代號表留在詳細頁；切區一律在 03 就地打開立面圖。
+  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", closeOverview);
+  back.title = "每一區的位置、尺寸與代號";
   return {head, back};
 }
 // 整頁先在旁邊組好，組得出來才一次換上去：組到一半丟例外（程式的錯）時畫面留在上一次的樣子、最上面加一句，
@@ -2977,7 +2976,7 @@ function renderZoneOverview() {
   try { parts = overviewParts(); } catch (error) {
     if (!page.querySelector("#zone-page-close")) { const {head, back} = pageHead(); head.append(back); page.replaceChildren(head); }
     if (!page.querySelector("#zone-page-broken")) {
-      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區」（切區與尺寸），重新整理網頁再試。");
+      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「尺寸表」，重新整理網頁再試。");
       line.id = "zone-page-broken"; line.setAttribute("role", "alert");
       page.firstElementChild.after(line);
     }
@@ -3073,7 +3072,7 @@ function overviewParts() {
   }
   // 右欄（設計稿 IA03）：左右對稱在最上面；沒選區時列每一面，選了就是那幾區的小框；底下兩格虛線是更深一層。
   const side = el("div", "zv-side");
-  // 選了區時右欄整個是那幾區的小框（同原本）：分頁那排先收起來，小框才放得下；按「不選」「取消」回來就在（「切區」照樣在最下面）。
+  // 選了區時右欄整個是那幾區的小框（同原本）：分頁那排先收起來，小框才放得下；按「不選」「取消」回來就在（「尺寸表」照樣在最下面）。
   if (!selected.length) side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
   side.append(symmetryBox());
   if (symmetryDetail) under.append(symmetryDetailCard());
@@ -3102,7 +3101,7 @@ function faceList(faces, roles) {
 }
 // 右欄頂上一排方格（老闆 12-05：01–04 同一套版面，樣子跟 01、02 右欄那一排一樣；不要三角形那種摺疊）：
 // 全部（房間 3D）、六面、展開圖、切區。點哪一面左邊就換成那一面的正視（3D 上點牆也一樣，openFace）；
-// 「切區」就是原本右欄最下面那一格「切區與尺寸」（同一顆，進第三層牆上切區）。
+// 正視圖切正在看的面；全部與展開圖沒有指定面，從前牆開始。
 function tabRow(current, roles, back) {
   const row = el("div", "zv-tabs seg"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "右欄看哪一面");
   const tab = (label, id, onclick, on) => {
@@ -3113,8 +3112,11 @@ function tabRow(current, roles, back) {
   for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"])
     row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall));
   if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
-  back.className = "zv-tab"; back.textContent = "切區"; back.title = "切區與尺寸（牆上切區）"; back.setAttribute("aria-pressed", "false");
-  row.append(back);
+  const wall = faceOpen ?? roles.front;
+  const cut = tab("切區", "zone-tab-cut", () => cutFace(wall, "zone-tab-cut"), false);
+  cut.title = `在${wallNames[wall]}畫框切區`;
+  back.className = "zv-tab";
+  row.append(cut, back);
   return row;
 }
 // 「全部」「展開圖」：關掉正視（選的那幾區放掉，同原本「← 回 3D」），換 3D 或攤平那一張。

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
+import pytest
 
 from tests.engine._input_page_steps import open_scheme, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -264,3 +265,41 @@ def test_face_titles_make_room_for_their_buttons(tmp_path: Path, browser: Browse
         _check_rows(page)
         doors = page.locator("#zone-map [data-face='floor'] text.zv-tiny", has_text="門")
         expect(doors).to_have_count(2)  # 右牆、後牆各一扇（後牆那扇的字在小圖下緣外）
+
+
+@pytest.mark.parametrize(("start", "entry", "wall"), [
+    ("flat", "map", "地板"),
+    ("floor", "toolbar", "地板"),
+    ("flat", "toolbar", "前牆"),
+    ("all", "toolbar", "前牆"),
+])
+def test_cut_entry_returns_to_the_same_view(tmp_path: Path, browser: Browser, start: str, entry: str, wall: str) -> None:
+    """#1900 兩個入口共用頁內立面圖。沒指定面時從前牆切，完成仍回原圖。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs")
+        tab = tabs.locator(f"#zone-tab-{start}")
+        tab.click()
+        trigger = page.locator("#zone-cut-floor") if entry == "map" else tabs.get_by_role("button", name="切區", exact=True)
+        trigger.click()
+        panel = page.locator("#zone-page #elevation-panel")
+        expect(panel).to_be_visible()
+        expect(panel.locator(".zv-cut-title")).to_have_text(f"{wall} 切區")
+        done = panel.get_by_role("button", name="切好了，回貼什麼", exact=True)
+        expect(done).to_be_in_viewport()
+        done.click()
+        expect(panel).to_have_count(0)
+        expect(tab).to_be_visible()
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        picture = {"flat": "#zone-map", "all": "#zone-3d", "floor": "#zone-face-map"}[start]
+        expect(page.locator(picture)).to_be_visible()
+        if start == "floor":
+            expect(page.locator(picture)).to_have_attribute("aria-label", "地板正視")
+        expect(trigger).to_be_focused()
+        tabs.locator("#zone-tab-yL").click()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "前牆正視")
+        assert watched.page_errors == []

@@ -631,6 +631,8 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-under.zv-under-3d summary{font-size:13px;color:var(--soft)}
 /* 03「點了一面之後」（設計稿 IA03b）：上面一條（回 3D、面名尺寸、切法），左邊那一面正視、右欄那一塊的設定 */
 #zone-page .zv-facebar{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line)}
+/* 切區期間只顯示能用的返回鈕，切完再顯示「回 3D」。 */
+#zone-page .zv-facebar[inert]{display:none}
 #zone-page button.zv-face-back{background:none;border:1px solid var(--ctl-line);color:var(--ink);font:inherit;font-size:14px;padding:7px 16px;cursor:pointer}
 #zone-page button.zv-face-back:hover{background:var(--ctl)}
 #zone-page .zv-facebar-title{font-size:16px}
