@@ -1,4 +1,4 @@
-"""#1865：重複搬門，交給搜尋的補滿區仍各自有代號。"""
+"""#1865：重複搬門，交給搜尋的補滿區重切後仍各自有代號與做法。"""
 from pathlib import Path
 from typing import cast
 
@@ -8,6 +8,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import zone_edit_routes
+from tests.engine._opening_partition import assert_fresh_partition
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_initial_openings_browser import DOOR, _material, _open_openings, _pick
 from tests.engine.test_gui_initial_openings_design_browser import _design
@@ -17,12 +18,15 @@ from tests.engine.test_gui_opening_move_near_frame import SAME_DESIGN, _door_wal
 from tests.engine.test_gui_opening_repeat_move import WALL_NAME
 from tests.engine.test_gui_opening_wall_browser import _drag
 
+# Florian 2026-12-13：「A 每次重新切（代號會重編）」「A 重新切（跟一開始放在那裡一樣）」。
+# 取代 #1710 對全同做法牆保留補滿區代號的決定。
+
 
 @pytest.mark.parametrize("targets", [(4.1, 2.1, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.5, 4.55),
                                      (4.1, 2.1, 2.4, 2.7, 3.0, 3.3, 3.9, 4.5),
                                      tuple(round(2.1 + step * 0.1, 2) for step in range(11))],
                          ids=["every-stop", "original-drag", "arrow-keys"])
-def test_repeated_moves_keep_each_surviving_search_zone(targets: tuple[float, ...]) -> None:
+def test_repeated_moves_rebuild_search_zones_with_the_same_design(targets: tuple[float, ...]) -> None:
     document = _door_wall()
     walls = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
     walls[WALL_NAME] = [{"area": "whole_wall", "material": WALL}]
@@ -30,26 +34,18 @@ def test_repeated_moves_keep_each_surviving_search_zone(targets: tuple[float, ..
         for index, left in enumerate(targets):
             target = [left, round(left + 0.9, 2)]
             fills = {str(zone["id"]): zone for zone in walls[WALL_NAME] if str(zone.get("id", "")).startswith("auto")}
-            response = client.post("/api/zone-cut", json={
+            payload: Doc = {
                 "scheme": document, "wall": WALL_NAME, "keep_fill_ids": index > 0,
                 "zone_settings": {WALL_NAME: dict.fromkeys(fills, SAME_DESIGN)},
                 "boxes": [{"id": "z1", "u_m": target, "v_m": [0.0, 2.08]}],
-            })
+            }
+            response = client.post("/api/zone-cut", json=payload)
             assert response.status_code == 200, (left, response.json())
             cut = cast(Doc, response.json())
             zones = cast(list[Doc], cut["zones"])
-            inherited = cast(dict[str, str], cut["inherited"])
             opening, = [zone for zone in zones if zone["id"] == "z1"]
             assert opening["u_m"] == target
-            for identifier, old in fills.items():
-                start, end = cast(list[float], old["u_m"])
-                _, top = cast(list[float], old["v_m"])
-                if not (target[0] <= start and end <= target[1] and top <= 2.08):
-                    assert inherited.get(identifier) == identifier, (left, identifier, cut)
-            if left == 3.3:
-                by_id = {str(zone["id"]): zone for zone in zones}
-                assert by_id["auto12"]["u_m"] == [3.9, 4.2]
-                assert by_id["auto3"]["u_m"] == [4.2, 5.0]
+            assert_fresh_partition(cut, payload, width=6.0, height=3.2)
             opening["material"] = _material(DOOR)
             walls[WALL_NAME] = zones
 

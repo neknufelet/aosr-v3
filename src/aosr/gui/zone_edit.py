@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
@@ -22,9 +21,10 @@ from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.params_view import advanced_number
 from aosr.gui.zone_cut_seams import (
     across_seam, door_covers_part_of_fill, door_head_strip, frame_splits_head_fill, head_seam_meets_frame, join_marks,
-    side_seam_meets_frame, sliding_floor_door,
+    side_seam_meets_frame, sliding_floor_door, window_seam_meets_frame,
 )
-from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
+from aosr.gui.zone_cut_surfaces import MaterialBox, surface_key, uniform_fill_source
+from aosr.gui.zone_design import DEFAULT_MODE
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import Scheme
@@ -82,7 +82,7 @@ class ZoneCut(BaseModel):
     # 網頁每一面每一區記的做法（設計設定，牆 → 區代號 → 那一區的設定，內容不在這裡核）：重補框外時，做法不同的兩區不併成一塊
     # （Astra 再審 #1473 r1-2）。舊呼叫端不送就只看材料與散射係數。
     zone_settings: dict[str, dict[str, object]] | None = None
-    keep_fill_ids: bool = False  # 01 搬門窗：相鄰的舊補滿區各自保留。
+    keep_fill_ids: bool = False  # 01 搬門窗：做法有差異的牆保留舊補滿區代號。
 
 
 class ZoneCutError(ValueError):
@@ -125,9 +125,6 @@ def _old_entries(document: dict[str, object], wall: str) -> list[dict[str, objec
             isinstance(entry, dict) and "material" in entry for entry in entries):
         raise ZoneCutError(SHAPE_ERROR)
     return cast(list[dict[str, object]], entries)
-
-
-type MaterialBox = tuple[Box, dict[str, object]]
 
 
 def _surface(entry: dict[str, object]) -> dict[str, object]:
@@ -190,14 +187,6 @@ def _split_lines(start: float, end: float, edges: Iterable[float]) -> list[float
     return [*lines, end]
 
 
-def _surface_key(source: str, surface: dict[str, object], settings: Mapping[str, object] | None) -> str:
-    """沒寫做法與產品預設同義；已寫的其餘設定原樣比較，不把保留原牆當成固定材料。"""
-    setting = settings.get(source) if settings else None
-    if setting is None:
-        setting = ZoneDesign(mode=DEFAULT_MODE).model_dump(mode="json")
-    return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
-
-
 def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, object] | None,
                   width: float, height: float, whole: dict[str, object]) -> tuple[str, dict[str, object]]:
     """刪到沒有框時取一致的舊自動區；不同則只在舊自動區裡查牆中心，全是畫框才查全部舊區（#1104）。"""
@@ -205,8 +194,8 @@ def _wall_default(rectangles: Sequence[MaterialBox], settings: Mapping[str, obje
     if not autos:
         return _source_at(rectangles, width / 2, height / 2, whole)
     first, surface = autos[0]
-    key = _surface_key(first.id, surface, settings)
-    if any(_surface_key(box.id, other, settings) != key for box, other in autos[1:]):
+    key = surface_key(first.id, surface, settings)
+    if any(surface_key(box.id, other, settings) != key for box, other in autos[1:]):
         return _source_at(autos, width / 2, height / 2, whole)
     return first.id, surface
 
@@ -219,7 +208,7 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     if not rectangles:
         return result
     def key(source: str, surface: dict[str, object]) -> str:
-        return source if keep_fill_ids else _surface_key(source, surface, settings)
+        return source if keep_fill_ids else surface_key(source, surface, settings)
     drawn = [zone for zone in result.zones if zone.id not in result.filled_ids]
     pieces: list[tuple[float, float, float, float]] = []
     for zone in result.zones:
@@ -269,7 +258,7 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
     kept = [*old_drawn.values(), *drawn]
 
     def key(source: str, surface: dict[str, object]) -> str:
-        return source if fill_ids is not None else _surface_key(source, surface, settings)
+        return source if fill_ids is not None else surface_key(source, surface, settings)
 
     def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
         return sorted({low, high, *(edge for edge in edges if low < edge < high)})
@@ -337,13 +326,16 @@ def _opening_seam_can_follow(strip: Box, old: str, new: str, autos: Mapping[str,
         return False
     old_fill, old_surface = autos[old]
     new_fill, new_surface = autos[new]
-    if _surface_key(old, old_surface, settings) != _surface_key(new, new_surface, settings):
+    if surface_key(old, old_surface, settings) != surface_key(new, new_surface, settings):
         return False
     setting = settings.get(old) if settings else None
     mode = setting.get("mode") if isinstance(setting, dict) else None
     fixed = setting is None or mode == DEFAULT_MODE
     both_retained = old in retained and new in retained
     for before, after in moves:
+        if mode == "search" and (both_retained or absorbs) and window_seam_meets_frame(
+                strip, old_fill, new_fill, before, after, MIN_SIDE_M, EDGE_MERGE_TOL):
+            return True
         search_follows = mode == "search" and (both_retained or (
             absorbs and after.v_m[1] < height - EDGE_MERGE_TOL
             and door_covers_part_of_fill(after, old_fill, EDGE_MERGE_TOL)
@@ -388,7 +380,7 @@ def _freed_source(zone: Box, fills: Sequence[MaterialBox],
     tied.sort(key=lambda item: (item[0].v_m[0], item[0].u_m[0], item[0].v_m[1], item[0].u_m[1], item[0].id))
     first, surface = _largest_surface_group(None, tied, settings)
     # 只有原本會因異材或異做法並列而拒收的空塊才附來源；其餘回覆維持原位元組。
-    if freed_from is not None and len({_surface_key(box.id, other, settings) for box, other in tied}) > 1:
+    if freed_from is not None and len({surface_key(box.id, other, settings) for box, other in tied}) > 1:
         freed_from.append({"u_m": list(zone.u_m), "v_m": list(zone.v_m), "source": first.id})
     return first.id, surface
 
@@ -401,7 +393,7 @@ def _largest_surface_group(zone: Box | None, overlapping: Sequence[MaterialBox],
         area = ((box.u_m[1] - box.u_m[0]) * (box.v_m[1] - box.v_m[0]) if zone is None else
                 (min(zone.u_m[1], box.u_m[1]) - max(zone.u_m[0], box.u_m[0]))
                 * (min(zone.v_m[1], box.v_m[1]) - max(zone.v_m[0], box.v_m[0])))
-        groups.setdefault(_surface_key(box.id, surface, settings), []).append((box, surface, area))
+        groups.setdefault(surface_key(box.id, surface, settings), []).append((box, surface, area))
     group = max(groups.values(), key=lambda members: sum(area for _, _, area in members))
     box, surface, _ = max(group, key=lambda member: member[2])
     return box, surface
@@ -409,7 +401,8 @@ def _largest_surface_group(zone: Box | None, overlapping: Sequence[MaterialBox],
 
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
                settings: Mapping[str, object] | None = None, *,
-               freed_from: list[dict[str, object]] | None = None) -> dict[str, tuple[str, dict[str, object]]]:
+               freed_from: list[dict[str, object]] | None = None,
+               uniform: MaterialBox | None = None) -> dict[str, tuple[str, dict[str, object]]]:
     """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框認同材料與設定合計面積最大的舊自動區組（``_kept_apart`` 併格就是
     照它併的，一塊裡每一格的材料與做法都一樣）。整塊在舊框空位時接共邊最長的舊自動區，沒共邊才認中心所在的原區。
     修前一律認中心：框改小或刪掉，空出來的地方跟旁邊的自動區併成一塊、中心落在舊框裡，整塊連框外那一區都換成舊框的材料
@@ -418,6 +411,9 @@ def _inherited(result: FillResult, rectangles: Sequence[MaterialBox], whole: dic
     fills = [(box, material) for box, material in rectangles if is_fill_id(box.id)]
     sources = {}
     for zone in result.zones:
+        if uniform is not None and zone.id in result.filled_ids:
+            sources[zone.id] = (uniform[0].id, uniform[1])
+            continue
         if zone.id not in result.filled_ids and zone.id in old:
             sources[zone.id] = (zone.id, old[zone.id])
             continue
@@ -536,8 +532,9 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     _check_drawn(wall, drawn)
     previous = _old_rectangles(entries)
     whole = _surface(entries[0])
+    wall_settings = settings.get(wall) if settings else None
     if not drawn:
-        source, surface = _wall_default(previous, settings.get(wall) if settings else None, width, height, whole)
+        source, surface = _wall_default(previous, wall_settings, width, height, whole)
         return {"zones": [{"area": "whole_wall", **deepcopy(surface)}], "filled_ids": [],
                 "inherited": {WHOLE_WALL_KEY: source}}
     # 窄條自己判（最小邊扣掉容差：0.7 − 0.5 在浮點不到 0.2，不能因此說它太窄），補滿只管不重疊、不留空。
@@ -545,7 +542,9 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     if result.problems:
         raise ZoneCutError("；".join(result.problems), result.problems,
                            display_error="門窗超出牆面或互相重疊，請移開一點。" if keep_fill_ids else None)
-    result = _kept_apart(result, previous, whole, settings.get(wall) if settings else None, keep_fill_ids=keep_fill_ids)
+    uniform = uniform_fill_source(previous, wall_settings) if keep_fill_ids else None
+    if uniform is None:
+        result = _kept_apart(result, previous, whole, wall_settings, keep_fill_ids=keep_fill_ids)
     thin = [zone for zone in result.zones if zone.id in result.filled_ids and too_small(zone)]
     if thin:
         problems = [f"牆面 {wall}：補滿後剩一條 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺的窄條，"
@@ -556,10 +555,12 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
                            if keep_fill_ids else None),
         )
     freed: list[dict[str, object]] = []
-    sources = _inherited(result, previous, whole, settings.get(wall) if settings else None, freed_from=freed)
-    fill_ids = _fill_ids_after_move(result, previous, sources) if keep_fill_ids else {}
-    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None,
-                            fill_ids=fill_ids if keep_fill_ids else None)
+    sources = _inherited(result, previous, whole, wall_settings, freed_from=freed, uniform=uniform)
+    preserve_ids = keep_fill_ids and uniform is None
+    fill_ids = _fill_ids_after_move(result, previous, sources) if preserve_ids else {}
+    if uniform is None:
+        _refuse_outside_changes(wall, result, previous, whole, sources, drawn, wall_settings,
+                                fill_ids=fill_ids if preserve_ids else None)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:

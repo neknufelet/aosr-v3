@@ -77,3 +77,19 @@ def frame_splits_head_fill(strip: Box, fill: Box, door: Box, tol: float) -> bool
     return any(fill.u_m[0] + tol < edge < fill.u_m[1] - tol
                and any(abs(end - edge) <= tol for end in strip.u_m)
                for edge in door.u_m)
+
+
+def window_seam_meets_frame(strip: Box, old: Box, new: Box, before: Box, after: Box,
+                            min_side: float, tol: float) -> bool:
+    """平移離地框時，窄條的一端是新框延長線，另一端是兩個舊補滿區共用的分界。"""
+    axes = tuple(zip((strip.u_m, strip.v_m), (old.u_m, old.v_m), (new.u_m, new.v_m),
+                     (before.u_m, before.v_m), (after.u_m, after.v_m), strict=True))
+    if before.v_m[0] <= tol or any(abs((target[1] - origin[1]) - (target[0] - origin[0])) > tol
+                                   for _, _, _, origin, target in axes):
+        return False
+    return any(
+        span[1] - span[0] < min_side - tol and abs(target[0] - origin[0]) > tol
+        and any(abs(end - edge) <= tol and across_seam(first, second, seam, tol)
+                for seam, end in (span, span[::-1]) for edge in target)
+        for span, first, second, origin, target in axes
+    )
