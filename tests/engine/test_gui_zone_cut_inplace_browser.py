@@ -15,7 +15,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _ready_
 from aosr.gui.zone_edit import CutBox
 from tests.engine.test_gui_zone_mirror_draw_browser import END, FIRST, H, SECOND, START, W, _drawn, _matches_mirror, _room
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_zone_overview_browser import WOOLS
 
@@ -286,6 +286,26 @@ def test_invalid_offset_is_marked_without_sending_a_cut(tmp_path: Path, browser:
             page.locator("#zone-tab-cut").click()
             expect(page.locator("#zone-map")).to_be_hidden()
         assert sent == [] and _drawn(page) == original
+
+
+@pytest.mark.parametrize(("step", "target"), [("01", "#plan-frame"), ("04", "#results-drawer")])
+def test_top_step_closes_cut_with_invalid_width(tmp_path: Path, browser: Browser, step: str, target: str) -> None:
+    """寬度不合法會擋住切區鈕，但頂列換步驟仍要關掉 03、露出目的頁。"""
+    raised = CutBox(id="z1", u_m=(0.5, 1.5), v_m=(0.5, 1.5))
+    with _room(tmp_path, browser, (raised,)) as page:
+        in_step(page, "#zone-page-open").click()
+        _enter(page)
+        page.mouse.click(*_ready_pixel(page, W, H)((0.9, 0.9)))
+        width = page.locator("#elevation-width")
+        width.fill("")
+        width.press("-")
+        page.locator("#zone-tab-cut").click()
+        expect(width).to_have_attribute("aria-invalid", "true")
+        expect(width).to_be_visible()
+
+        show_step(page, step)
+        expect(page.locator("#zone-page")).to_be_hidden()
+        expect(page.locator(target)).to_be_visible()
 
 
 @pytest.mark.parametrize("gesture", ["mouse", "Escape", "one_wall"])
