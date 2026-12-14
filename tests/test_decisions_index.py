@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 from governance import exit_codes, render_decisions, render_entry
+from governance.checks import decision_paper_structure, scan_scope_has_no_holes
 from tests.conftest import GitSandbox
 
+REPO = Path(__file__).resolve().parents[1]
 ENTRY_FIXTURE = (
-    Path(__file__).resolve().parents[1]
-    / "governance/fixtures/entry-files-rendered-from-registry/control"
+    REPO / "governance/fixtures/entry-files-rendered-from-registry/control"
 )
 DECISIONS = Path("docs") / "decisions"
 INDEX = DECISIONS / "index.markdown"
@@ -49,7 +50,7 @@ def test_regenerate_lists_each_decision_once_in_filename_order(decision_tree: Pa
     ]
 
 
-def test_regenerate_lists_papers_with_mixed_case_suffixes(decision_tree: Path) -> None:
+def test_regenerate_ignores_mixed_case_suffixes(decision_tree: Path) -> None:
     root = decision_tree
     _write(root, DECISIONS / "upper.MD", "---\ntitle: 大寫\nsummary: 選乙。\n---\n")
     _write(root, DECISIONS / "mixed.mD", "---\ntitle: 混合大小寫\nsummary: 選丙。\n---\n")
@@ -57,8 +58,6 @@ def test_regenerate_lists_papers_with_mixed_case_suffixes(decision_tree: Path) -
     assert render_entry.main(["--scan-root", str(root)]) == 0
     assert (root / INDEX).read_text(encoding="utf-8").splitlines() == [
         r"- [「題目」\[甲\]](first.md) — 選甲，不選乙。",
-        "- [混合大小寫](mixed.mD) — 選丙。",
-        "- [大寫](upper.MD) — 選乙。",
     ]
 
 
@@ -144,3 +143,93 @@ def test_check_flags_stale_index_until_regenerated(decision_tree: Path, stale: s
     assert (index.read_bytes() if index.exists() else None) == previous
     assert render_entry.main(["--scan-root", str(root)]) == 0
     assert render_entry.main(["--check", "--scan-root", str(root)]) == 0
+
+
+def _copy_governance_for_scope_check(root: Path) -> None:
+    """只複製兩張決策紙相關卡與治理程式，驗證實際列舉集合對齊卡上宣告的 scope。"""
+    source = REPO / "governance"
+    destination = root / "governance"
+    destination.mkdir(parents=True, exist_ok=True)
+    for module in sorted(source.glob("*.py")):
+        shutil.copy2(module, destination / module.name)
+    shutil.copytree(
+        source / "checks",
+        destination / "checks",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    rules = destination / "rules"
+    rules.mkdir(parents=True, exist_ok=True)
+    for card in ("decisions-index-rendered.toml", "decision-paper-structure.toml"):
+        shutil.copy2(source / "rules" / card, rules / card)
+
+
+def _seed_uppercase_md_tree(root: Path) -> list[Path]:
+    valid_paper = (
+        "---\n"
+        "title: 每週檢查日\n"
+        "date_created: 2026-12-01\n"
+        "date_modified: 2026-12-01\n"
+        "status: accepted\n"
+        "kind: governance\n"
+        'supersedes: ""\n'
+        'superseded_by: ""\n'
+        "summary: 每週五檢查一次。\n"
+        "---\n"
+        "## 問題\n## 選項\n## 決定\n## 為什麼\n## 代價\n## 拍板\n"
+    )
+    _write(root, FIRST_PAPER, valid_paper)
+    _write(root, DECISIONS / "upper.MD", valid_paper.replace("每週檢查日", "大寫"))
+    _write(root, DECISIONS / "mixed.mD", valid_paper.replace("每週檢查日", "混合"))
+    _write(root, Path("docs") / "archive" / "old.MD", valid_paper.replace("accepted", "superseded"))
+    files = exit_codes.enumerate_files(root)
+    render_decisions.write_index(root, render_decisions.render(root, files))
+    return exit_codes.enumerate_files(root)
+
+
+def test_scan_scope_has_no_holes_agrees_with_decision_checks_on_uppercase_md(
+    git_sandbox: GitSandbox, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """存在 .MD／.mD 檔時，目錄產生器與決策紙結構檢查實際列舉集合必須與卡上 scope 一致。"""
+    root = git_sandbox.root
+    monkeypatch.setattr(exit_codes, "repo_root", lambda: root)
+    _copy_governance_for_scope_check(root)
+    files = _seed_uppercase_md_tree(root)
+
+    assert scan_scope_has_no_holes.check(root, files) == []
+
+
+@pytest.mark.parametrize("entrypoint", ["regenerate", "check", "rule"])
+def test_non_lowercase_md_files_are_ignored_across_index_and_structure_entrypoints(
+    decision_tree: Path, entrypoint: str,
+) -> None:
+    """非小寫 .md 檔在重生、比對、規矩檢查與決策紙結構檢查都一致不當作決策紙。"""
+    root = decision_tree
+    upper = DECISIONS / "upper.MD"
+    mixed = DECISIONS / "mixed.mD"
+    archived_upper = Path("docs") / "archive" / "old.MD"
+    _write(root, upper, "不是合法標頭也不應被當成決策紙。\n")
+    _write(root, mixed, "---\ntitle: >-\n  多行\nsummary: 選丙。\n---\n")
+    _write(root, archived_upper, "封存目錄的大寫副檔名也不算決策紙。\n")
+    args = ["--scan-root", str(root)]
+
+    if entrypoint == "rule":
+        code = exit_codes.run(render_decisions.problems, args, targets=render_decisions.targets)
+    elif entrypoint == "check":
+        code = render_entry.main(["--check", *args])
+    else:
+        code = render_entry.main(args)
+
+    assert code == 0
+    assert (root / INDEX).read_text(encoding="utf-8") == r"- [「題目」\[甲\]](first.md) — 選甲，不選乙。" + "\n"
+    files = exit_codes.enumerate_files(root)
+    assert render_decisions.targets(root, files) == [root / FIRST_PAPER, root / INDEX]
+    shutil.copy2(
+        REPO / "governance/rules/decision-paper-structure.toml",
+        root / "governance/rules/decision-paper-structure.toml",
+    )
+    files = exit_codes.enumerate_files(root)
+    structure_targets = set(decision_paper_structure.targets(root, files))
+    assert root / upper not in structure_targets
+    assert root / mixed not in structure_targets
+    assert root / archived_upper not in structure_targets
+

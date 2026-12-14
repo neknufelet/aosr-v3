@@ -200,11 +200,11 @@ def _read_text(path: Path, rel: str) -> str:
         raise ToolBroken(f"讀不到 {rel}：{exc}") from exc
 
 
-def _papers(scan_root: Path, files: list[Path], prefix: str) -> list[Path]:
-    """卡上登記的那一層底下的決策紙（那一層，不含子目錄）。"""
+def markdown_papers(scan_root: Path, files: list[Path], prefix: str) -> list[Path]:
+    """卡上登記的那一層底下的決策紙（那一層，不含子目錄，只認小寫 .md）。"""
     base = scan_root / prefix.rstrip("/")
     return sorted(
-        f for f in files if f.parent == base and f.suffix.casefold() == MARKDOWN_SUFFIX
+        {f for f in files if f.parent == base and f.suffix == MARKDOWN_SUFFIX}
     )
 
 
@@ -280,8 +280,8 @@ def _history_papers(
 def targets(scan_root: Path, files: list[Path]) -> list[Path]:
     """這支檢查真的會讀／會判的檔：活的與封存的決策紙那兩層的 md ＋ 所有規矩卡。"""
     settings = _card_settings(scan_root, files)
-    live = _papers(scan_root, files, setting_text(settings, "decisions_prefix"))
-    archived = _papers(scan_root, files, setting_text(settings, "archive_prefix"))
+    live = markdown_papers(scan_root, files, setting_text(settings, "decisions_prefix"))
+    archived = markdown_papers(scan_root, files, setting_text(settings, "archive_prefix"))
     return sorted({*live, *archived, *_card_files(scan_root, files)})
 
 
@@ -567,13 +567,13 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     settings = _card_settings(scan_root, files)
     prefix = setting_text(settings, "decisions_prefix")
     archive = setting_text(settings, "archive_prefix")
-    live_papers = _papers(scan_root, files, prefix)
+    live_papers = markdown_papers(scan_root, files, prefix)
     if not live_papers:
         raise ToolBroken(
             f"{scan_root}/{prefix} 底下一份決策紙都沒有——這一跑沒有量到任何對象，"
             "「格式都對」這句話不算數"
         )
-    archived_papers = _papers(scan_root, files, archive)
+    archived_papers = markdown_papers(scan_root, files, archive)
 
     records, bad, history_count = _read_papers(live_papers, archived_papers, settings)
     fronts: dict[str, dict[str, str]] = {}
