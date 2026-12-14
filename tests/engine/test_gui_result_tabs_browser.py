@@ -36,7 +36,7 @@ def test_the_right_column_has_eight_square_tabs_and_overview_is_first(
                 assert abs(box["y"] - first["y"]) <= 1
                 assert abs(box["width"] - first["width"]) <= 1
             expect(page.locator("#result-foot #back-to-input")).to_be_visible()
-            expect(page.locator("#result-foot #result-more-open")).to_be_visible()
+            expect(page.locator(".rs-subhead #result-more-open")).to_be_visible()
             assert errors == []
         finally:
             page.close()

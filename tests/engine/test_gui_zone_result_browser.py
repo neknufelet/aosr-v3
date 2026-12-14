@@ -1,8 +1,8 @@
 """#1092 分區結果頁走正式網頁行程（貼棉那一區要雙精度讀回，pytest 本身不開雙精度，見 tests/engine/conftest.py）。
 
 一題真瀏覽器走完整條路：查附表（GET）不開算；打開設計的結果頁先看到逐區表，原牆沒有可比的那一份，頁面自己開一次
-（原牆自動算，KKT 12-01，沒有按鈕），正式網頁行程開正式計算（真算，不替身），第一層原牆那一行只寫「原牆計算中」；
-算完這一節自己換成改善多少，數字等於拿兩份結果檔獨立算的那一份，第一層每一格寫「原牆 → 改後」。
+（原牆自動算，KKT 12-01，沒有按鈕），正式網頁行程開正式計算（真算，不替身），第一層原牆那一行只寫「原牆還在算」；
+算完這一節自己換成改善多少，數字等於拿兩份結果檔獨立算的那一份，第一層每一格寫「原牆 → 貼後」。
 算好之後再改檔走過其餘狀態：較舊的紀錄不蓋掉最新的、基準方案對不上、基準或設計在正式讀回被拒收、舊版物理、讀不出、沒算完。
 另一題只打入口：整面一區的結果沒有這一節、舊版物理的設計不給開、原方案切線劃過設計的一區照實拒收、原方案不在了、
 設計設定讀壞了都照講。
@@ -48,6 +48,26 @@ def _put(folder: Path, run_id: str, text: str) -> None:
 
 def _runs(folder: Path) -> list[Path]:
     return sorted((folder / "runs").glob("*.json"))
+
+
+@pytest.mark.parametrize(("status", "words"), [
+    ("failed", "原牆上一次沒算完。"),
+    ("stopped", "原牆上一次的計算已停止。"),
+])
+def test_baseline_that_did_not_finish_uses_plain_words(
+        tmp_path: Path, design_text: str, status: str, words: str) -> None:
+    _put(tmp_path, DESIGN_RUN, design_text)
+    design = SchemeResult.model_validate_json(design_text)
+    baseline = derive_baseline(design.scheme).scheme
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        (tmp_path / "runs" / f"{OLD_RUN}.json").write_text(json.dumps({
+            "run_id": OLD_RUN, "status": status, "scheme_id": baseline.scheme_id, "started_at": 1,
+            "physics_identity": design.physics_identity, "attempt": 2, "stderr_path": str(tmp_path / "missing.stderr"),
+        }), encoding="utf-8")
+        reply = client.get(f"/api/results/{DESIGN_RUN}/zones")
+    assert reply.status_code == 200, reply.text
+    assert (reply.json()["state"], reply.json()["auto_start"]) == ("failed", False)
+    assert reply.json()["state_text"] == words
 
 
 @pytest.mark.parametrize(("fault", "reason"), [
@@ -158,8 +178,8 @@ def _nothing_started_by_looking(base: str, folder: Path) -> None:
 
 def _first_layer(page: Page, *, baseline_done: bool) -> None:
     """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。整頁沒有開算原牆的按鈕。
-    原牆在算：原牆那一行只寫「原牆計算中」，五格只有改後的數字、不逐格講原牆；算好了那一行講一次怎麼讀，
-    五格每一格「原牆 → 改後」，原牆那個數字等於原牆那一份結果頁的同一格（主位頻響多疊原牆那幾條虛線）。"""
+    原牆在算：原牆那一行只寫「原牆還在算」，五格只有貼後的數字、不逐格講原牆；算好了那一行講一次怎麼讀，
+    五格每一格「原牆 → 貼後」，原牆那個數字等於原牆那一份結果頁的同一格（主位頻響多疊原牆那幾條虛線）。"""
     expect(page.locator("#result-overview")).to_contain_text("貼 1 塊（1.0 m²）")
     expect(page.locator("#build-list tr")).to_have_count(1 + 1)
     expect(page.locator("#result-room polygon")).to_have_count(1)
@@ -167,17 +187,19 @@ def _first_layer(page: Page, *, baseline_done: bool) -> None:
     expect(page.get_by_role("button", name="算原牆基準")).to_have_count(0)
     cards = page.locator("#result-figures .rs-figure")
     if not baseline_done:
-        expect(page.locator("#baseline-say")).to_have_text("原牆計算中", timeout=60_000)
+        expect(page.locator("#baseline-say")).to_have_text("原牆還在算", timeout=60_000)
         expect(cards.locator(".rs-before")).to_have_count(0)
         assert all("原牆" not in text for text in cards.all_inner_texts())
         _shot(page, "baseline-auto-running.png")
         return
     expect(page.locator("#baseline-box")).to_have_attribute("data-state", "done")
-    expect(page.locator("#baseline-say")).to_have_text("每一格：原牆 → 改後 · 頻響虛線＝原牆", timeout=120_000)
+    expect(page.locator("#baseline-say")).to_have_text("每一格：原牆 → 貼後 · 頻響虛線＝原牆", timeout=120_000)
     expect(cards.locator(".rs-before")).to_have_count(cards.count())
     expect(cards.locator(".rs-arrow")).to_have_text(["→"] * cards.count())
     baseline_id = page.evaluate("() => document.querySelector('#zone-baseline-link a').getAttribute('href').split('/').pop()")
-    reply = httpx.get(f"{page.url.split('/results/')[0]}/api/results/{baseline_id}", trust_env=False, timeout=120).json()
+    baseline_url = f"{page.url.split('/results/')[0]}/api/results/{baseline_id}"
+    assert page.evaluate("(url) => performance.getEntriesByName(url).length", baseline_url) == 0
+    reply = httpx.get(baseline_url, trust_env=False, timeout=120).json()
     before = {figure["key"]: figure["value_text"] for figure in reply["summary"]["figures"]}
     keys = cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)")
     expect(cards.locator(".rs-before")).to_have_text([before[key] for key in keys])

@@ -3,18 +3,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
 
 
+@pytest.mark.parametrize(("width", "height"), [(1440, 1000), (1780, 900)])
 def test_the_result_page_is_a_big_drawing_left_and_a_380_px_column_right(
-        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """確認左側大圖與圖表不越界，右欄固定且數字卡直排。"""
+        tmp_path: Path, browser: Browser, result: SchemeResult, width: int, height: int) -> None:
+    """預設頻響在房間大圖之前，左側兩張圖不越界，右欄固定且數字卡直排。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
-        page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page: Page = browser.new_page(viewport={"width": width, "height": height})
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-first")).to_be_visible()
@@ -30,6 +32,7 @@ def test_the_result_page_is_a_big_drawing_left_and_a_380_px_column_right(
             assert 379 <= right["width"] <= 381
             assert room["x"] + room["width"] <= right["x"]
             assert pane["x"] + pane["width"] <= right["x"]
+            assert room["y"] >= pane["y"] + pane["height"]
             assert figures["x"] >= right["x"]
             assert room["width"] > 900
 
@@ -167,21 +170,21 @@ def test_the_reflection_chart_stays_readable_on_both_sides_of_the_side_by_side_s
 
 def test_a_laptop_screen_puts_the_picked_chart_above_the_drawing(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """筆電寬度放不下並排：選了總覽以外的分頁，整張圖表在大圖上面、不用捲；回總覽大圖回到最上面。"""
+    """筆電開頁先看貼前貼後頻響，切其他分頁也在首屏看到圖表；回貼前貼後仍先畫頻響。"""
     _save(tmp_path, result)
     with _serve(tmp_path) as base:
         page: Page = browser.new_page(viewport={"width": 1440, "height": 900})
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-room")).to_be_visible()
-            assert _top(page, "#result-room") < _top(page, "#result-data")
+            assert _top(page, "#result-data") < _top(page, "#result-room")
             for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
                                ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
                 _chart_on_first_screen(page, tab, chart, 900)
                 assert _top(page, "#result-data") < _top(page, "#result-room")
             page.locator('#result-tabs [data-tab="overview"]').click()
-            expect(page.locator('#rs-pane[data-pane="overview"]')).to_be_visible()
-            assert _top(page, "#result-room") < _top(page, "#result-data")
+            expect(page.locator('#rs-pane[data-pane="overview"] #summary-chart .uplot')).to_be_in_viewport()
+            assert _top(page, "#result-data") < _top(page, "#result-room")
         finally:
             page.close()
 

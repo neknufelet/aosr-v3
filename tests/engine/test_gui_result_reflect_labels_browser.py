@@ -39,6 +39,7 @@ def test_only_the_strongest_reflections_carry_short_labels_that_never_overlap(
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             page.locator('#result-tabs [data-tab="reflect"]').click()
+            page.locator('#result-response-controls [data-channel="right"]').click()
             chart = page.locator("#reflect-chart")
             expect(chart.locator(".rs-stem-group")).to_have_count(24)
             labels = chart.locator("text.rs-stem-label")
@@ -101,6 +102,7 @@ def test_a_reflection_right_under_the_top_still_gets_its_label(
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             page.locator('#result-tabs [data-tab="reflect"]').click()
+            page.locator('#result-response-controls [data-channel="right"]').click()
             chart = page.locator("#reflect-chart")
             expect(chart.locator('[data-selected="true"]')).to_have_attribute("data-index", "0")  # 同分同延遲：原順序第一條
             expect(chart.locator("text.rs-stem-label")).to_have_count(3)

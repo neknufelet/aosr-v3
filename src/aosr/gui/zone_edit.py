@@ -707,7 +707,7 @@ def _edit_without_axis(body: ZoneCut, change: MirrorChange, problem: str) -> str
     return f"只改了選取的框，另一邊沒跟著改：{problem}"
 
 
-def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -> dict[str, object]:
+def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False, repair: bool = False) -> dict[str, object]:
     """檢查鏡像畫框。拖曳預覽只回放置判決；放開才切牆、回傳新的分區。"""
     from aosr.gui.zone_symmetry import Frame, ZoneFrame, drawn_partners, same_frame, symmetry_axis
 
@@ -764,7 +764,7 @@ def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -
         return {**reply, "centred": True}
     if change.after and (refused := frame.mirror_refusal(shape)):
         return {**source_only(refused[1]), "reason": refused[1], "refusal": refused[0]}
-    reply = _cut_partner(body, change, source, partners, partner, target, u, v, preview=preview)
+    reply = _cut_partner(body, change, source, partners, partner, target, u, v, preview=preview, repair=repair)
     if not preview and (reply.get("paired") or reply.get("completed")):
         reply["left_wall"] = axis.left
     return reply
@@ -772,7 +772,7 @@ def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -
 
 def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], partners: dict[str, str],
                  partner: str | None, target: WallName, u: tuple[float, float], v: tuple[float, float],
-                 *, preview: bool) -> dict[str, object]:
+                 *, preview: bool, repair: bool) -> dict[str, object]:
     from aosr.gui.zone_symmetry import ZoneFrame, overlap_area, same_frame
 
     wall, doc = body.wall, body.scheme
@@ -804,6 +804,8 @@ def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], part
     try:
         other_cut = cut_wall(doc, target, boxes, body.zone_settings)
     except ZoneCutError as exc:
+        if repair:
+            raise  # 試修保留分區問題，全部失敗時才一併換成畫面上的名稱。
         return source_only(f"翻過去切不成（{exc}）", fix="請調整框邊後再試。")
     spared = [(box.u_m, box.v_m) for box in (change.before, change.after) if box is not None and target == wall]
     spared += [(u, v)] + [(box.u_m, box.v_m) for box in peers if box.id == partner_id]
@@ -823,6 +825,7 @@ def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], part
 
 def cut_mirrored(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -> dict[str, object]:
     """先判原操作。幾何不合時，從放開後的牆面試每種修法，保留能配對或自己置中的。"""
+    from aosr.gui.zone_block_names import mirror_repair_failures
     from aosr.gui.zone_symmetry import Frame, ZoneFrame, symmetry_axis
 
     reply = _try_mirror(body, change, preview=preview)
@@ -847,27 +850,24 @@ def cut_mirrored(body: ZoneCut, change: MirrorChange, *, preview: bool = False) 
     boxes = _drawn(document, wall)
     before = next(box for box in boxes if box.id == change.after.id)
     shape = ZoneFrame(f"{wall}@{before.id}", wall, before.u_m, before.v_m)
-    repairs, errors = [], []
+    repairs = []
+    errors: list[ZoneCutError | dict[str, object]] = []
     for words, candidate in frame.repair_candidates(shape, str(reply["refusal"])):
         trial = MirrorChange(before=before, after=candidate, protected_walls=change.protected_walls)
         updated = [candidate if box.id == before.id else box for box in boxes]
         try:
             verdict = _try_mirror(ZoneCut(scheme=document, wall=wall, boxes=updated, mirror=trial, zone_settings=body.zone_settings),
-                                  trial, preview=True)
+                                  trial, preview=True, repair=True)
         except ZoneCutError as exc:
-            errors.append(str(exc))
+            errors.append(exc)
             continue
         if verdict.get("paired") or (reply["refusal"] == "跨軸" and verdict.get("centred")):
             repairs.append({**candidate.model_dump(), "action": words})
         else:
-            errors.append(str(verdict.get("reason") or "沒有對應框").replace("{other}", "別的框"))
+            errors.append(verdict)
     reason = str(reply["reason"])
-    # 詳細列保留實際通過的兩種操作；橫幅優先顯示第一個候選的畫面欄位。
-    if repairs:
-        detail = "，或".join(str(r["action"]) for r in reversed(repairs))
-    else:
-        causes = ("補滿後會剩窄條" if "窄條" in error else error for error in errors)
-        detail = "試過挪和收都不行（" + "；".join(dict.fromkeys(causes)) + "）"
+    detail = ("，或".join(str(r["action"]) for r in reversed(repairs)) if repairs
+              else mirror_repair_failures(document, scheme.scene.room_m, wall, errors))
     full = reason + "：" + detail
     if "message" in reply and not repairs:
         # 有試過放得下的修法時，提示列只留原因，修法由畫面用欄位數字寫一次（「改成：…」），不重複講兩種說法。

@@ -1,9 +1,68 @@
-// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 改後）加原牆那一行，
+// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 貼後）加原牆那一行，
 // 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
-// node／tableElement／speakerName／pointName／AXIS 借 results.js 的（同一頁的一般腳本共用全域）。
+// 施工表沿用 results.js 的 tableElement。
 // 原牆自動算（KKT 12-01）：開算設計時一起開、結果頁打開時沒有就由 zone_result.js 自己開；這裡沒有按鈕，只照狀態寫一行。
+// 結果頁的圖區與頻響明細共用按鈕、色票及至少留一個聲道的規則。
+const resultChannelLetter = (role) => ({left: "L", right: "R"})[role] ?? role;
+function setupResultChannels(holder, onChange, groupLabel = "看哪一支喇叭") {
+  const template = document.getElementById("result-channel-template");
+  const group = template.content.firstElementChild.cloneNode(true);
+  group.setAttribute("aria-label", groupLabel);
+  holder.append(group);
+  const buttons = [...group.querySelectorAll("[data-channel]")];
+  const selected = new Set(buttons.map((button) => button.dataset.channel));
+  for (const button of buttons) {
+    const role = button.dataset.channel;
+    button.style.setProperty("--rs-channel-color", frequencyStroke(role));
+    button.onclick = () => {
+      if (button.disabled || button.hidden) return;
+      if (!selected.delete(role)) selected.add(role);
+      onChange();
+    };
+  }
+  return (roles) => {
+    const available = new Set(roles);
+    const enabled = new Set([...available].filter((role) => selected.has(role)));
+    // 頻段或方案只剩另一聲道時，仍顯示有資料的曲線。
+    const shown = enabled.size ? enabled : available;
+    for (const button of buttons) {
+      const role = button.dataset.channel, pressed = shown.has(role);
+      button.hidden = !available.has(role);
+      button.disabled = pressed && shown.size === 1;
+      button.setAttribute("aria-pressed", String(pressed));
+    }
+    return shown;
+  };
+}
+
+// 頻響：每支喇叭到某些位置的曲線（照 results.js 對齊好的那一份）；upTo 只留這個頻率以下。
+function resultFrequencyCurves(view, keep, upTo = Infinity) {
+  const out = [];
+  for (const role of new Set(view.frequency_responses.map((item) => item.role))) {
+    const all = view.frequency_responses.filter((item) => item.role === role), data = view.frequency_plot_data[role];
+    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], y: data[index + 1]}); });
+  }
+  if (upTo === Infinity) return out;
+  return out.map((curve) => {
+    const last = curve.x.findLastIndex((value) => value <= upTo) + 1;
+    return {...curve, x: curve.x.slice(0, last), y: curve.y.slice(0, last)};
+  });
+}
+const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
+
+// 兩聲道頻率點不同時並列原有頻率點，不內插。undefined 是另一聲道的點，null 仍保留原曲線的缺口。
+function resultPlotData(lines) {
+  const x = lines[0].x;
+  if (lines.every((line) => sameAxis(line.x, x))) return [x, ...lines.map((line) => line.y)];
+  const union = [...new Set(lines.flatMap((line) => line.x))].sort((a, b) => a - b);
+  return [union, ...lines.map((line) => {
+    const values = new Map(line.x.map((frequency, index) => [frequency, line.y[index]]));
+    return union.map((frequency) => values.get(frequency));
+  })];
+}
+
 (() => {
 const NS = "http://www.w3.org/2000/svg";
 const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab", VIEW_KEY = "aosr-result-view";
@@ -11,10 +70,12 @@ const TABS = ["overview", "response", "low", "reflect", "decay", "seats", "unsur
 const VIEWS = ["3d", "plan", "side"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
-const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, role: null, path: null};
+const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, path: null};
+let responseRange = "low";
+let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
-const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
+const showMainChannels = setupResultChannels(byId("result-channels"), drawPane);
 
 function svg(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
@@ -57,28 +118,114 @@ function tagsFor(category) {
 }
 function tag(index) { return element("span", "rs-tag", `N${index + 1}`); }
 
-// 原牆算好了：數字寫成「原牆 → 改後」（原牆那個小一號、淡一點）；還沒算好只寫改後，原牆的狀態只在原牆那一格講一次。
+// 原牆算好了：數字寫成「原牆 → 貼後」（原牆那個小一號、淡一點）；還沒算好只寫貼後，原牆的狀態只在原牆那一格講一次。
 function figureCard(figure, before) {
   const card = element("div", "rs-figure");
   card.dataset.key = figure.key; card.dataset.verdict = figure.verdict;
   const value = element("p", "rs-value");
   if (before) value.append(element("span", "rs-before", before.value_text), element("span", "rs-arrow", "→"));
-  value.append(element("span", "rs-number", figure.value_text), ...tagsFor(figure.category).map(({index}) => tag(index)));
-  const notes = [figure.target_text, figure.detail_text].filter(Boolean);
+  value.append(element("span", "rs-number", figure.value_text), ...(pickedChoice ? [] : tagsFor(figure.category).map(({index}) => tag(index))));
+  const example = first.tab === "overview" && first.zones?.build ? {
+    low_frequency: "越小越好", seats: "越小越好", reflection: "建議低於 −10 dB（待定）",
+    flutter: "越少越好",
+  }[figure.key] : null;
+  const notes = [example || figure.target_text, figure.detail_text].filter(Boolean);
   card.append(element("p", "rs-label", figure.label), value, element("p", "rs-note", notes.join(" · ")));
   return card;
 }
+function headline() {
+  if (pickedChoice) return "搜尋時存下的數字，這一組沒有可對照的原牆結果。";
+  const summary = first.view.summary;
+  if (!first.zones?.build) return summary.issues_text;
+  const changes = first.zones.improvement?.rows || [];
+  const direction = [["better", "改善"], ["worse", "變差"]];
+  const parts = direction.flatMap(([verdict, text]) => {
+    const categories = changes.filter((row) => row.verdict === verdict).map((row) => row.category);
+    return categories.length ? [`${categories.join("、")}${text}`] : [];
+  });
+  if (parts.length && first.baseline) return `${parts.join("，")}。`;
+  if (first.baseline && changes.some((row) => row.verdict === "same")) return `可比的項目沒有變化，${summary.issues_text}。`;
+  const known = summary.figures.filter((figure) => figure.value_text !== "量不到").slice(0, 2);
+  if (!known.length) return summary.issues_text;
+  return `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}，${summary.issues_text}。`;
+}
 function drawFigures() {
-  const summary = first.view.summary, before = first.baseline?.summary;
-  const figures = first.tab === "overview" ? summary.figures
+  const summary = first.view.summary, before = pickedChoice ? null : first.baseline?.summary;
+  const figures = first.tab === "overview" ? pickedChoice?.preview.figures || summary.figures
     : summary.figures.filter((figure) => FIGURE_KEYS[first.tab]?.includes(figure.key));
+  byId("result-figure-before").hidden = !before;
   byId("result-figures").replaceChildren(...figures.map((figure) =>
     figureCard(figure, before?.figures.find((item) => item.key === figure.key))), byId("baseline-box"));
-  byId("result-headline").textContent = summary.issues_text;
-  // 第一層只報一個數，跟點開後的標題同一個（#1425 上線後看到「5 個數字」和「10 處」並存）。
-  const count = unsure().length, link = byId("unsure-button");
+  byId("result-headline").textContent = headline();
+  const count = pickedChoice ? 0 : unsure().length, link = byId("unsure-button");
   link.hidden = !count;
   link.textContent = `${count} 處可能不準 ▸`;
+}
+function drawChoiceScope() {
+  const selection = byId("result-choice-context");
+  selection.hidden = !pickedChoice;
+  selection.textContent = pickedChoice ? `正在看 ${pickedChoice.label}` : "";
+  byId("rs-cols").classList.toggle("rs-previewing", Boolean(pickedChoice));
+  const details = byId("result-more-scope");
+  const opened = first.view.result_choices?.cards.find((card) => card.current);
+  details.hidden = !pickedChoice;
+  details.textContent = pickedChoice ? `全部明細只顯示這一跑${opened ? `（${opened.label}）` : ""}。` : "";
+}
+function pickChoice(choice) {
+  pickedChoice = choice?.preview ? choice : null;
+  drawChoiceScope();
+  for (const label of byId("result-choices").querySelectorAll("label")) {
+    label.querySelector("input").checked = pickedChoice ? label.choice === pickedChoice : label.choice.current;
+  }
+  byId("result-opened").hidden = !pickedChoice;
+  drawFigures(); drawBaseline(); drawPieces(); drawPane();
+}
+function drawChoices() {
+  const choices = first.view.result_choices;
+  const cards = choices?.cards || [];
+  const box = byId("result-choice-box"), group = byId("result-choices");
+  const notice = byId("result-choice-notice");
+  notice.textContent = choices?.notice || "";
+  notice.hidden = !notice.textContent;
+  byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有可顯示的 2 公分擺位檢查。";
+  byId("result-opened").hidden = true;
+  group.replaceChildren();
+  group.hidden = !cards.length;
+  box.hidden = group.hidden && notice.hidden;
+  for (const choice of cards) {
+    const label = element("label", "rs-choice");
+    label.dataset.recommended = String(choice.recommended);
+    label.choice = choice;
+    const radio = element("input");
+    radio.type = "radio"; radio.name = "rs-choice"; radio.checked = choice.current;
+    radio.setAttribute("aria-label", choice.label);
+    radio.addEventListener("change", () => pickChoice(choice));
+    const words = element("span", "rs-choice-text");
+    const badge = choice.recommended ? "推薦" : choice.top_score ? "分數最好" : "備選";
+    words.append(element("b", "", choice.label), element("span", "rs-choice-badge", badge));
+    if (choice.current && cards.length > 1) words.append(element("span", "rs-cap", "這一跑"));
+    words.append(element("small", "", choice.note));
+    label.append(radio, words);
+    group.append(label);
+  }
+}
+function drawPieces() {
+  const build = pickedChoice ? pickedChoice.preview.build : first.zones?.build;
+  const pieces = build?.rows.reduce((count, row) => count + row.patches.length, 0) || 0;
+  byId("result-pieces-title").textContent = pieces ? `貼了 ${pieces} 塊` : "貼了哪幾塊";
+  const list = byId("result-pieces-list"), picture = byId("result-pieces-plan");
+  list.hidden = !pieces;
+  picture.toggleAttribute("hidden", !pieces || Boolean(pickedChoice));
+  list.replaceChildren(...(build?.rows || []).map((row) =>
+    element("li", "", `${row.where_text} · ${row.method_text}`)));
+  let note = "";
+  if (!pieces) {
+    if (pickedChoice) note = "這一組沒有存下可列的貼材清單。";
+    else if (!first.zones) note = window.zoneBaselineProblem ? "貼材清單讀不到，重新整理這一頁再試" : "貼材清單讀取中";
+    else note = first.zones.state === "same" ? "這一跑的牆面和原牆相同。" : "這一跑沒有存下可列的貼材清單。";
+  }
+  byId("result-pieces-note").textContent = note;
+  if (pieces && !pickedChoice) drawPiecesPlan(picture, build.rows, first.view.plan);
 }
 function drawOverview() {
   const size = first.view.plan.room, build = first.zones?.build;
@@ -136,6 +283,39 @@ function patchPoint(patch, size, u, v) {
   const [[ax, ay], [bx, by]] = patch.ends_m, t = patch.u_m[1] > 0 ? u / patch.u_m[1] : 0;
   return [ax + (bx - ax) * t, ay + (by - ay) * t, v];
 }
+function drawPiecesPlan(picture, rows, plan) {
+  const {Lx, Ly} = plan.room;
+  const rotate = ([x, y]) => ({
+    x0: [Ly - y, x], xL: [y, Lx - x], y0: [x, y], yL: [Lx - x, Ly - y],
+  })[plan.front_wall] || [x, y];
+  const wide = ["x0", "xL"].includes(plan.front_wall);
+  const span = wide ? [Ly, Lx] : [Lx, Ly];
+  const scale = Math.min(112 / span[0], 126 / span[1]);
+  const project = (point) => rotate(point).map((value, axis) =>
+    (axis ? 72 : 66) + (value - span[axis] / 2) * scale);
+  const outline = plan.outline || [[0, 0], [Lx, 0], [Lx, Ly], [0, Ly]];
+  const points = (path) => path.map(project).join(" ");
+  picture.setAttribute("viewBox", "0 0 132 144");
+  const marks = [svg("polygon", {points: points(outline), class: "rs-piece-outline"})];
+  rows.forEach((row, index) => {
+    for (const patch of row.patches) {
+      const [u0, u1] = patch.u_m, [v0, v1] = patch.v_m;
+      const area = patch.wall === "ceiling" || patch.wall === "floor";
+      const path = patch.polygon_m || [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
+        .map(([u, v]) => patchPoint(patch, plan.room, u, v)).filter(Boolean);
+      if (!path.length) continue;
+      const tag = path.map(project).reduce(([x, y], [u, v]) => [x + u, y + v], [0, 0]);
+      const name = svg("text", {x: tag[0] / path.length, y: tag[1] / path.length, class: "rs-piece-index"}, index + 1);
+      marks.push(svg("polygon", {points: points(path), class: area ? "rs-piece-area" : "rs-piece-edge"}), name);
+    }
+  });
+  for (const item of [...plan.speakers, ...plan.receivers.filter((seat) => seat.role === "primary")]) {
+    const [cx, cy] = project([item.point.x, item.point.y]);
+    marks.push(svg("circle", {cx, cy, r: 2.6, class: "rs-piece-point"}));
+  }
+  picture.replaceChildren(...marks);
+}
+
 function drawRoom() {
   const picture = byId("result-room"), size = first.view.plan.room;
   const width = 560, height = 400, c = [size.Lx / 2, size.Ly / 2, size.Lz / 2];
@@ -221,21 +401,6 @@ function dragRoom(picture) {
   picture.addEventListener("pointercancel", stop);
 }
 
-// 頻響：每支喇叭到某些位置的曲線（照 results.js 對齊好的那一份）；upTo 只留這個頻率以下。
-function curves(view, keep, upTo = Infinity) {
-  const out = [];
-  for (const role of new Set(view.frequency_responses.map((item) => item.role))) {
-    const all = view.frequency_responses.filter((item) => item.role === role), data = view.frequency_plot_data[role];
-    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], y: data[index + 1]}); });
-  }
-  if (upTo === Infinity) return out;
-  return out.map((curve) => {
-    const last = curve.x.findLastIndex((value) => value <= upTo) + 1;
-    return {...curve, x: curve.x.slice(0, last), y: curve.y.slice(0, last)};
-  });
-}
-const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
-// spread：給一組曲線，畫成上下包絡中間一條淡帶（座位間差多少一眼看得出來），不一條一條畫。
 // 頻率軸刻度照設計稿（20、50、100、200、500、1k…）；只留資料範圍裡的。
 const TICKS = [20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 20000];
 const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000}k` : String(value);
@@ -257,135 +422,170 @@ if (typeof ResizeObserver !== "undefined") {
   if (pane) new ResizeObserver(() => resizeCharts()).observe(pane);
 }
 window.addEventListener("resize", () => resizeCharts());
-function chart(target, lines, height = 320, spread = null) {
-  const shown = lines.filter(Boolean);
-  if (!shown.length || typeof uPlot === "undefined") return;
-  const x = shown[0].x, series = [{}], data = [x], bands = [];
-  const usable = (spread ?? []).filter((line) => sameAxis(line.x, x));
-  if (usable.length > 1) {
-    const pick = (how) => x.map((_, at) => {
-      const values = usable.map((line) => line.y[at]).filter((value) => value !== null && Number.isFinite(value));
+function chart(target, lines, height = 320, spreads = []) {
+  if (!lines.length || typeof uPlot === "undefined") return;
+  const plotted = [...lines], bands = [], keys = [];
+  for (const {role, curves} of spreads) {
+    if (curves.length < 2) continue;
+    const x = curves[0].x, stroke = frequencyStroke(role);
+    const envelope = (how) => x.map((_, at) => {
+      const values = curves.map((line) => line.y[at]).filter(Number.isFinite);
       return values.length ? how(...values) : null;
     });
-    series.push({label: "座位範圍（上緣）", stroke: soft(), width: 0.6}, {label: "座位範圍（下緣）", stroke: soft(), width: 0.6});
-    data.push(pick(Math.max), pick(Math.min));
-    bands.push({series: [1, 2], fill: "rgba(196,199,203,.18)"});
+    const upper = plotted.length + 1;
+    plotted.push({x, y: envelope(Math.max), stroke, width: 0.6},
+      {x, y: envelope(Math.min), stroke, width: 0.6});
+    const fill = `color-mix(in srgb, ${stroke} 24%, transparent)`;
+    bands.push({series: [upper, upper + 1], fill});
+    keys.push({label: `${resultChannelLetter(role)} 座位範圍`, fill});
   }
-  for (const line of shown) {
-    if (!sameAxis(line.x, x)) continue;  // 頻率軸不一樣就不疊，不內插
-    series.push({label: line.label, stroke: line.stroke, width: line.width ?? 1.5, dash: line.dash});
-    data.push(line.y);
-  }
-  first.charts.push(new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
-    scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
-    axes: [{...AXIS(), space: 30, splits: (u) => {
+  const series = [{}, ...plotted.map(({label, stroke, width = 1.5, dash}) => ({label, stroke, width, dash}))];
+  const made = new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
+    scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands, series,
+    axes: [{...frequencyAxis(), space: 30, filter: (_plot, values) => values, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
       return high / low > 30 ? inside.filter((value) => ![30, 40, 60, 80, 150, 300, 20000].includes(value)) : inside;
-    }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...AXIS()}], series}, data, target));
-  // 圖例：一條線一個短樣子＋名字（設計稿：「— 改造後  --- 原牆」），不用 uPlot 那排框框。
-  const key = element("p", "rs-key");
-  for (const item of series.slice(1)) {
-    if (item.label.startsWith("座位範圍")) { if (item.label.endsWith("（上緣）")) key.append(swatch(null), element("span", "", "座位範圍")); continue; }
-    key.append(swatch(item), element("span", "", item.label));
-  }
-  target.append(key);
-  const made = first.charts.at(-1);
-  if (made) made.baseHeight = height;
+    }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...frequencyAxis()}]}, resultPlotData(plotted), target);
+  made.baseHeight = height;
+  first.charts.push(made);
+  target.append(chartKey([...lines, ...keys]));
 }
-function swatch(item) {
-  const mark = element("i", "rs-swatch");
-  if (item) mark.style.borderTop = `${Math.max(1.5, item.width ?? 1.5)}px ${item.dash ? "dashed" : "solid"} ${item.stroke}`;
-  else mark.classList.add("rs-swatch-band");
-  return mark;
-}
-const shade = (index) => index === 0 ? ink() : soft();
 
-function paneResponse(pane) {
+function chartKey(entries) {
+  const key = element("p", "rs-key");
+  for (const item of entries) {
+    const mark = element("i", "rs-swatch");
+    if (item.fill) {
+      mark.classList.add("rs-swatch-band");
+      mark.style.background = item.fill;
+    } else {
+      mark.style.borderTop = `${Math.max(1.5, item.width ?? 1.5)}px ${item.dash ? "dashed" : "solid"} ${item.stroke}`;
+    }
+    key.append(mark, element("span", "", item.label));
+  }
+  return key;
+}
+
+const isPrimary = (item) => item.receiver_role === "primary";
+const isSurrounding = (item) => item.receiver_role === "surrounding";
+function responseLine(curve, original) {
+  const treatment = original ? "原牆" : "貼後";
+  const label = `${resultChannelLetter(curve.role)} ${treatment}`;
+  return {...curve, label, stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
+}
+
+function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} = {}) {
+  const baseline = pickedChoice ? null : first.baseline;
+  byId("result-overlay-label").hidden = !baseline;
+  const roles = new Set(after.map((curve) => curve.role));
+  const before = baseline && byId("result-overlay").checked
+    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
+  const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
+  chart(box, [...after.map((curve) => responseLine(curve, false)),
+    ...matching.map((curve) => responseLine(curve, true))], height, spreads);
+  if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
+  if (before.length !== matching.length)
+    pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
+}
+
+function panePrimaryResponse(pane) {
+  const overview = first.tab === "overview";
+  const read = pickedChoice?.preview || first.view;
+  const upTo = overview && responseRange === "low" ? 300 : Infinity;
+  const lines = resultFrequencyCurves(read, isPrimary, upTo).filter((curve) => curve.x.length > 1);
+  const roles = showMainChannels(lines.map((curve) => curve.role));
+  const after = lines.filter((curve) => roles.has(curve.role));
   const box = element("div", "rs-chart");
   box.id = "summary-chart";
-  pane.append(element("p", "rs-cap", "主位頻響 · 每支喇叭一條"), box);
-  const after = curves(first.view, (item) => item.receiver_role === "primary");
-  const before = first.baseline ? curves(first.baseline, (item) => item.receiver_role === "primary") : [];
-  chart(box, [...after.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（改造後）`, stroke: shade(index)})),
-    ...before.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: shade(index), width: 1, dash: [5, 4]}))]);
-  pane.append(moreLink("response-section", "每個位置的頻響"));
-}
-// 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz：主位白線、淡帶＝主位與周圍各點的範圍（REDI 樣本報告那一種）；左右喇叭切換。
-function paneLow(pane) {
-  const figures = Object.fromEntries(first.view.summary.figures.map((figure) => [figure.key, figure]));
-  const roles = [...new Set(first.view.frequency_responses.map((item) => item.role))];
-  if (!roles.includes(first.role)) first.role = roles[0];
-  pane.append(speakerSwitch(roles, () => drawPane()));
-  const numbers = element("p", "rs-big");
-  for (const key of ["low_frequency", "seats"]) {
-    const figure = figures[key];
-    // 選了哪一支就印那一支自己的（4a-04）；舊結果沒有逐聲道那一格才退回兩聲道平均。
-    if (figure) numbers.append(element("span", "rs-cap", key === "low_frequency" ? "起伏 " : "座位差異 "),
-      element("b", "", figure.channels?.[first.role] ?? figure.value_text));
-  }
-  const lines = curves(first.view, (item) => item.role === first.role &&
-    (item.receiver_role === "primary" || item.receiver_role === "surrounding"), 300);
-  const seats = lines.filter((curve) => curve.item.receiver_role === "surrounding").length;
-  const box = element("div", "rs-chart");
-  box.id = "low-chart";
-  pane.append(element("p", "rs-cap", `${speakerName(first.role)} · 主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · 淡帶＝主位與周圍 ${seats} 點的範圍`), numbers, box);
-  const before = first.baseline ? curves(first.baseline, (item) => item.role === first.role && item.receiver_role === "primary", 300) : [];
-  chart(box, [...lines.filter((curve) => curve.item.receiver_role === "primary").map((curve) =>
-    ({...curve, label: "主位（改造後）", stroke: ink(), width: 1.8})),
-    ...before.map((curve) => ({...curve, label: "主位（原牆）", stroke: soft(), width: 1, dash: [5, 4]}))], 320, lines);
-  pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
-}
-// 聽位＝座位差異（KKT 12-05「不是 deviation 喔」）：周圍各點減主位（dB），0 dB 線＝主位，淡帶＝各點差的範圍，20–300 Hz；
-// 跟 01 搜房型的「周圍 6 點差」同一種圖，數字是右欄那一格「座位差異」。左右喇叭各看各的。
-function paneSeats(pane) {
-  const figure = first.view.summary.figures.find((item) => item.key === "seats");
-  const roles = [...new Set(first.view.frequency_responses.map((item) => item.role))];
-  if (!roles.includes(first.role)) first.role = roles[0];
-  pane.append(speakerSwitch(roles, () => drawPane()));
-  const lines = curves(first.view, (item) => item.role === first.role &&
-    (item.receiver_role === "primary" || item.receiver_role === "surrounding"), 300);
-  const main = lines.find((curve) => curve.item.receiver_role === "primary");
-  const others = lines.filter((curve) => curve.item.receiver_role === "surrounding" && main && sameAxis(curve.x, main.x));
-  const box = element("div", "rs-chart");
-  box.id = "seats-chart";
-  const numbers = element("p", "rs-big");
-  if (figure) numbers.append(element("span", "rs-cap", "座位差異 "), element("b", "", figure.channels?.[first.role] ?? figure.value_text));
-  pane.append(element("p", "rs-cap", `${speakerName(first.role)} · 周圍 ${others.length} 點減主位 · 0 dB 線＝主位、淡帶＝各點差的範圍`), numbers, box);
-  if (main) {
-    const minus = others.map((curve) => ({...curve, y: curve.y.map((value, at) =>
-      value === null || main.y[at] === null ? null : value - main.y[at])}));
-    // 只有一個周圍點就畫那一條差（帶要兩點以上才圍得出來）
-    const single = minus.length === 1 ? [{...minus[0], label: "周圍點減主位", stroke: soft(), width: 1.2}] : [];
-    chart(box, [{x: main.x, y: main.x.map(() => 0), label: "主位（0 dB）", stroke: ink(), width: 1.8}, ...single], 320, minus);
-  }
-  pane.append(moreLink("listening-section", "各座位逐點比較"));
-}
-function speakerSwitch(roles, after) {
-  const bar = element("div", "rs-seg");
-  for (const role of roles) {
-    const pick = element("button", "", speakerName(role));
-    pick.type = "button"; pick.dataset.role = role;
-    pick.setAttribute("aria-pressed", String(role === first.role));
-    pick.onclick = () => { first.role = role; first.path = null; after(); };
-    bar.append(pick);
-  }
-  return bar;
+  if (!overview) pane.append(element("p", "rs-cap", "主位頻響 · 全頻"));
+  pane.append(box);
+  chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320});
+  if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
-// 反射：主位這一支喇叭的早期反射，橫軸直達後幾毫秒、縱軸相對直達；點一條看細節。時間窗外的畫虛線。
+function seatChannels() {
+  const lines = resultFrequencyCurves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
+  const mains = lines.filter((line) => isPrimary(line.item) && line.x.length > 1);
+  const roles = showMainChannels(mains.map((curve) => curve.role));
+  return mains.filter((main) => roles.has(main.role)).map((main) => ({
+    role: main.role, main,
+    others: lines.filter((line) => line.role === main.role && isSurrounding(line.item) && sameAxis(line.x, main.x)),
+  }));
+}
+
+function surroundingPointCount(groups) {
+  return new Set(groups.flatMap(({others}) => others.map(({item}) => item.receiver_id))).size;
+}
+
+function channelNumbers(groups, figures) {
+  const numbers = element("div", "rs-big");
+  for (const {role} of groups) {
+    const line = element("span", "rs-channel-values");
+    line.dataset.channel = resultChannelLetter(role);
+    line.style.setProperty("--rs-channel-color", frequencyStroke(role));
+    line.append(element("strong", "rs-channel-name", resultChannelLetter(role)));
+    for (const [name, figure] of figures) {
+      const metric = element("span", "rs-cap", name);
+      metric.append(element("b", "", figure?.channels?.[role] ?? "量不到"));
+      line.append(metric);
+    }
+    numbers.append(line);
+  }
+  // 舊結果若只有合在一起的數字，仍列一次，避免把同一個數標成兩個聲道各自量到。
+  if (groups.length) for (const [name, figure] of figures) {
+    if (figure?.value_text && figure.value_text !== "量不到" && groups.some(({role}) => !figure.channels?.[role]))
+      numbers.append(element("small", "rs-cap", `整體${name} ${figure.value_text}`));
+  }
+  return numbers;
+}
+
+// 低頻：每聲道的主位頻響及主位與周圍各點的範圍，仍用 20–300 Hz。
+function paneLow(pane) {
+  const figures = Object.fromEntries(first.view.summary.figures.map((figure) => [figure.key, figure]));
+  const groups = seatChannels();
+  const box = element("div", "rs-chart");
+  box.id = "low-chart";
+  pane.append(element("p", "rs-cap", `主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
+    channelNumbers(groups, [["起伏", figures.low_frequency], ["座位差異", figures.seats]]), box);
+  const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
+  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads});
+  pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
+}
+
+// 聽位：每聲道的周圍點減同一聲道的主位，0 dB 是主位。只有一個周圍點時畫一條差值線。
+function paneSeats(pane) {
+  const figure = first.view.summary.figures.find((item) => item.key === "seats");
+  const groups = seatChannels();
+  const box = element("div", "rs-chart");
+  box.id = "seats-chart";
+  pane.append(element("p", "rs-cap", `${surroundingPointCount(groups)} 個周圍點各自減主位 · 0 dB 線＝主位、淡帶＝各點差的範圍`),
+    channelNumbers(groups, [["座位差異", figure]]), box);
+  const lines = [], spreads = [];
+  for (const {role, main, others} of groups) {
+    const name = resultChannelLetter(role), stroke = frequencyStroke(role);
+    const differences = others.map((curve) => ({...curve, y: curve.y.map((value, at) =>
+      value === null || main.y[at] === null ? null : value - main.y[at])}));
+    // 左、右的 0 dB 重合，底下的線略寬，讓兩個顏色都看得見。
+    lines.push({x: main.x, y: main.x.map(() => 0), label: `${name} 主位（0 dB）`, stroke,
+      width: groups.length === 1 ? 1.8 : (lines.length ? 1.2 : 2.6)});
+    if (differences.length === 1) lines.push({...differences[0], label: `${name} 周圍點減主位`, stroke});
+    spreads.push({role, curves: differences});
+  }
+  chart(box, lines, 320, spreads);
+  pane.append(moreLink("listening-section", "各座位逐點比較"));
+}
+
+// 反射：主位在顯示的聲道上的早期反射。點一條看細節，時間窗外的畫虛線。
 function paneReflect(pane) {
   const channels = first.view.reflections;
-  const roles = channels.map((channel) => channel.role);
-  if (!roles.includes(first.role)) first.role = roles[0];
-  pane.append(speakerSwitch(roles, () => drawPane()));
-  const channel = channels.find((item) => item.role === first.role);
-  const paths = (channel?.paths ?? []).map((path, index) => ({
-    path, index, ms: parseFloat(path.delay_text),
-    db: Number.isFinite(path.level_db_raw) ? path.level_db_raw : parseFloat(path.level_text),
-  })).filter((item) => Number.isFinite(item.ms) && Number.isFinite(item.db));
+  const roles = showMainChannels(channels.map((channel) => channel.role));
+  const paths = channels.filter((channel) => roles.has(channel.role)).flatMap(({role, paths}) =>
+    paths.map((path, index) => ({path, role, index, key: `${role}:${index}`, ms: parseFloat(path.delay_text),
+      db: Number.isFinite(path.level_db_raw) ? path.level_db_raw : parseFloat(path.level_text)}))
+  ).filter((item) => Number.isFinite(item.ms) && Number.isFinite(item.db));
   const row = element("div", "rs-split");
   const left = element("div"), right = element("div", "rs-picked");
-  left.append(element("p", "rs-cap", `${channel?.heading_text ?? ""} · 直達＝0 dB`));
+  left.append(element("p", "rs-cap", "主位早期反射 · 直達＝0 dB"));
   const width = 620, height = 300, pad = {l: 34, r: 10, t: 14, b: 34};
   const minDb = -30, maxMs = Math.max(20, ...paths.filter((item) => item.db >= minDb).map((item) => Math.ceil(item.ms / 5) * 5));
   const X = (ms) => pad.l + (width - pad.l - pad.r) * ms / maxMs, Y = (db) => pad.t + (height - pad.t - pad.b) * Math.min(1, db / minDb);
@@ -399,20 +599,21 @@ function paneReflect(pane) {
     svg("line", {x1: X(0), x2: X(0), y1: Y(0), y2: Y(minDb), class: "rs-stem rs-direct"}));
   const inside = paths.filter((item) => item.path.within_window);
   const strongest = (inside.length ? inside : paths).reduce((best, item) => !best || item.db > best.db ? item : best, null);
-  if (first.path === null && strongest) first.path = strongest.index;
+  if (!paths.some((item) => item.key === first.path)) first.path = strongest?.key ?? null;
   const shown = paths.filter((path) => path.db >= minDb);
   const frame = element("div", "rs-stem-frame"), tip = element("div", "rs-tip");
   tip.hidden = true;
   for (const item of shown) {
-    const group = svg("g", {class: "rs-stem-group", "data-index": item.index, "data-selected": String(item.index === first.path),
-      "data-window": String(item.path.within_window)});
+    const group = svg("g", {class: "rs-stem-group", "data-index": item.index, "data-channel": item.role,
+      "data-selected": String(item.key === first.path), "data-window": String(item.path.within_window)});
+    group.style.setProperty("--rs-channel-color", frequencyStroke(item.role));
     group.append(svg("line", {x1: X(item.ms), x2: X(item.ms), y1: Y(minDb), y2: Y(Math.max(item.db, minDb)), class: "rs-stem"}),
       svg("circle", {cx: X(item.ms), cy: Y(Math.max(item.db, minDb)), r: 3.5, class: "rs-stem-dot"}),
       svg("line", {x1: X(item.ms), x2: X(item.ms), y1: Y(minDb), y2: Y(0), class: "rs-stem-hit"}));
-    group.onclick = () => { first.path = item.index; drawPane(); };
+    group.onclick = () => { first.path = item.key; drawPane(); };
     // 滑過：浮出全名、延遲、大小（老闆 12-06：字疊在一起，其他條滑過再看）。
     group.onpointerenter = () => {
-      tip.replaceChildren(element("strong", "", pathName(item.path)), element("span", "", `${item.path.delay_text} · ${item.path.level_text}`));
+      tip.replaceChildren(element("strong", "", `${resultChannelLetter(item.role)} · ${pathName(item.path)}`), element("span", "", `${item.path.delay_text} · ${item.path.level_text}`));
       tip.hidden = false;
       // 圖有上限寬度、不一定佔滿外框：照圖實際畫在哪裡換算，不用外框的百分比。
       const area = plot.getBoundingClientRect(), box = frame.getBoundingClientRect();
@@ -425,12 +626,12 @@ function paneReflect(pane) {
   for (const mark of stemLabels(shown, X, Y, minDb, {left: pad.l, right: width - pad.r, top: 0, bottom: Y(minDb)})) plot.append(mark);
   frame.append(plot, tip);
   new ResizeObserver(() => { tip.hidden = true; }).observe(frame);  // 圖一縮放，浮窗的位置就不準了：收起來，滑過再出
-  left.append(frame);
-  const picked = paths.find((item) => item.index === first.path);
+  left.append(frame, chartKey([...roles].map((role) => ({label: resultChannelLetter(role), stroke: frequencyStroke(role)}))));
+  const picked = paths.find((item) => item.key === first.path);
   right.append(element("p", "rs-cap", "選中的反射"));
   if (picked) {
     right.append(element("h3", "", pathName(picked.path)));
-    const facts = [["延遲", picked.path.delay_text], ["大小", picked.path.level_text], ["反射次數", `${picked.path.wall_sequence.length} 次`],
+    const facts = [["聲道", resultChannelLetter(picked.role)], ["延遲", picked.path.delay_text], ["大小", picked.path.level_text], ["反射次數", `${picked.path.wall_sequence.length} 次`],
       ["方向", `${label(picked.path.zone)} · 水平 ${picked.path.azimuth_text} · 仰角 ${picked.path.elevation_text}`],
       ["時間窗", picked.path.within_window ? "窗內" : "窗外"]];
     const list = element("dl");
@@ -456,7 +657,7 @@ function shortWalls(path) {
 // 字寬按一格 12（字級 12、中文全形一字一格）再多留一成；先放點上方，上方滿了或頂到圖頂再放下方，下緣不准過繪圖區底線（時間刻度在底線下）。
 const STEM_LABELS = 5;
 function stemLabels(shown, X, Y, minDb, bounds) {
-  const picked = shown.find((item) => item.index === first.path);
+  const picked = shown.find((item) => item.key === first.path);
   const ranked = [...shown].sort((a, b) => b.db - a.db || a.ms - b.ms || a.index - b.index).slice(0, STEM_LABELS);
   const order = picked ? [picked, ...ranked.filter((item) => item !== picked)] : ranked;
   const boxes = [], marks = [];
@@ -469,7 +670,7 @@ function stemLabels(shown, X, Y, minDb, bounds) {
       if (box.l < bounds.left || box.r > bounds.right || box.t < bounds.top || box.b > bounds.bottom) continue;
       if (boxes.some((other) => box.l < other.r && other.l < box.r && box.t < other.b && other.t < box.b)) continue;
       boxes.push(box);
-      marks.push(svg("text", {x: tx, y: ty, class: "rs-tick rs-stem-label", "text-anchor": anchor, "data-index": item.index}, text));
+      marks.push(svg("text", {x: tx, y: ty, class: "rs-tick rs-stem-label", "text-anchor": anchor, "data-index": item.index, "data-channel": item.role}, text));
       break;
     }
   }
@@ -512,14 +713,19 @@ function paneDecay(pane) {
   pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 折線＝本方案、淡帶＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }
 
-const PANES = {overview: paneResponse, response: paneResponse, low: paneLow, reflect: paneReflect,
-  decay: paneDecay, seats: paneSeats, unsure: paneResponse};
+const PANES = {overview: panePrimaryResponse, response: panePrimaryResponse, low: paneLow, reflect: paneReflect,
+  decay: paneDecay, seats: paneSeats, unsure: panePrimaryResponse};
 function drawPane() {
   for (const made of first.charts) made.destroy();
   first.charts = [];
   const pane = byId("rs-pane");
   pane.replaceChildren();
   pane.dataset.pane = first.tab;
+  const controls = byId("result-response-controls");
+  controls.hidden = first.tab === "decay" || first.tab === "build";
+  byId("result-overlay-label").hidden = true;
+  for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
+  byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
   for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
     tab.setAttribute("aria-selected", String(tab.dataset.tab === first.tab));
@@ -528,7 +734,11 @@ function drawPane() {
 }
 function syncTabVisibility() {
   const build = Boolean(first.zones?.build);
-  byId("rs-cols").dataset.tab = first.tab;  // 排法跟著分頁：總覽大圖在上，其他分頁圖表在上（寬螢幕兩者並排）
+  const overview = first.tab === "overview";
+  byId("result-choice-box").toggleAttribute("data-other-tab", !overview);
+  for (const id of ["result-treatment-title", "result-pieces", "result-figure-head"])
+    byId(id).hidden = !overview;
+  byId("rs-cols").dataset.tab = first.tab;
   byId("unsure-section").hidden = first.tab === "overview";
   byId("build-block").hidden = !build || first.tab !== "build";
   byId("result-data").hidden = first.tab === "build";
@@ -536,6 +746,7 @@ function syncTabVisibility() {
   document.querySelector('#result-tabs [data-tab="build"]').hidden = !build;
 }
 function selectTab(tab) {
+  if (tab !== "overview" && pickedChoice) pickChoice(null);
   first.tab = tab === "build" && !first.zones?.build ? "overview" : tab;
   first.wantBuild = false;
   remember(TAB_KEY, first.tab);
@@ -555,17 +766,17 @@ function fallBackWithoutBuild() {
   }
 }
 
-// 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
+// 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 貼後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box"), problem = window.zoneBaselineProblem;
-  const show = first.tab === "overview" && (Boolean(problem) || (Boolean(zones?.zoned) && zones.state !== "same"));
+  const show = !pickedChoice && first.tab === "overview" && (problem || !zones || (zones.zoned && zones.state !== "same"));
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
   byId("baseline-say").textContent = zones?.state === "done"
-    ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
-    : problem ? problem : zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
+    ? (first.baseline ? "每一格：原牆 → 貼後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
+    : problem || (!zones ? "原牆讀取中" : zones.running || zones.auto_start ? "原牆還在算" : zones.state_text);
 }
 // 讀原牆那一份的數字；讀不到就照講、下一次讀到附表時再試（不記成讀過）。
 async function loadBaseline() {
@@ -578,7 +789,7 @@ async function loadBaseline() {
     response = await fetch(`/api/results/${id}`);
     if (response.ok) got = await response.json();
   } catch { got = null; }
-  if (first.baselineFor !== id) return;  // 讀的時候換了一份
+  if (first.baselineFor !== id || first.zones?.baseline_preview) return;  // 讀的時候換了一份，或附表已送來數字
   first.baseline = got;
   if (!got) {
     first.baselineFor = null;
@@ -631,7 +842,8 @@ function plotBox() {
 function alignPictures() {
   const pictures = [byId("result-room"), byId("result-view-plan"), byId("result-view-side")];
   for (const picture of pictures) for (const name of ["margin-top", "height", "max-height"]) picture.style.removeProperty(name);
-  const shown = pictures.find((picture) => !picture.hasAttribute("hidden")), plot = SIDE?.matches && first.tab !== "build" ? plotBox() : null;
+  const beside = SIDE?.matches && first.tab !== "overview" && first.tab !== "build";
+  const shown = pictures.find((picture) => !picture.hasAttribute("hidden")), plot = beside ? plotBox() : null;
   const frame = shown?.viewBox?.baseVal;
   if (!shown || !plot || plot.height < 40 || !frame?.width || !frame.height) return;
   let inner;
@@ -660,20 +872,36 @@ SIDE?.addEventListener?.("change", () => resizeCharts());
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {
   first.view = view;
+  pickedChoice = null;
+  drawChoices();
+  drawChoiceScope();
   fallBackWithoutBuild();
-  drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
-  if (first.zones || window.zoneBaselineProblem) { drawBaseline(); loadBaseline(); }  // 附表比結果先到或第一次就讀不到時補畫原牆那一格
+  drawOverview(); drawFigures(); drawPieces(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
+  drawBaseline();
+  loadBaseline();
   syncTabVisibility();
   showView(first.view3);
 };
-window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
+window.drawFirstLayerBaseline = () => {
+  if (first.view) { drawBaseline(); drawPieces(); }
+};
 window.drawFirstLayerZones = (zones) => {
+  const baselineId = zones.state === "done" ? zones.baseline_run_id : null;
+  if (first.baselineFor && first.baselineFor !== baselineId) {
+    first.baseline = null;
+    first.baselineFor = null;
+  }
+  if (baselineId && zones.baseline_preview) {
+    first.baseline = zones.baseline_preview;
+    first.baselineFor = baselineId;
+    first.baselineError = "";
+  }
   first.zones = zones;
   if (!first.view) return;
   const shown = first.tab;
   fallBackWithoutBuild();
-  drawOverview(); drawFigures(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
-  if (first.tab !== shown) drawPane();  // 附表到了只有換了分頁才重畫左圖：不把正在看（放大過）的圖洗掉
+  drawOverview(); drawFigures(); drawPieces(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
+  if (first.tab !== shown || zones.baseline_preview) drawPane();  // 有新的原牆曲線才重畫，避免洗掉正在看的圖
   syncTabVisibility();
 };
 window.addEventListener("DOMContentLoaded", () => {
@@ -687,6 +915,18 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const button of document.querySelectorAll("#room-views [data-view]"))
     button.onclick = () => showView(button.dataset.view);
   byId("result-more-open").onclick = () => goMore("result-more");
+  byId("result-opened").onclick = () => pickChoice(null);
+  byId("result-overlay").onchange = drawPane;
+  const controls = byId("result-response-controls");
+  const ranges = controls.querySelectorAll("[data-range]");
+  for (const button of ranges) {
+    button.onclick = () => {
+      responseRange = button.dataset.range;
+      for (const other of ranges)
+        other.setAttribute("aria-pressed", String(other === button));
+      drawPane();
+    };
+  }
   byId("result-more-close").onclick = () => { showMore(false); byId("result-first").scrollIntoView({block: "start"}); };
   byId("build-more").onclick = () => goMore("zone-result");
   byId("unsure-button").onclick = () => selectTab("unsure");

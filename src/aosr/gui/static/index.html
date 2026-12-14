@@ -298,10 +298,14 @@
       <section id="results-panel" aria-labelledby="results-title" aria-describedby="results-say" tabindex="-1">
         <p id="results-running" hidden></p>
         <div class="drawer-head"><h2 id="results-title">算過的結果與比較</h2><a id="results-searches" href="/searches">查舊的搜尋紀錄 ▸</a></div>
-        <p class="say" id="results-say">每算一次多一列，新的在上面。勾兩筆就能並排比，先勾的是 A。</p>
+        <p class="say" id="results-say">點一列看那次結果。勾兩筆可以比較。</p>
         <p id="results-note" aria-live="polite"></p>
         <p id="results-empty" hidden>還沒有算過的結果；在 03 頁底按「照現在牆上貼的算一次」，算好就列在這裡。</p>
-        <table id="results-table"><tbody id="results-list"></tbody></table>
+        <table id="results-table">
+          <thead><tr><th scope="col" aria-label="勾選比較"></th><th scope="col">計算時間</th><th scope="col">房間</th>
+            <th scope="col">計算內容</th><th scope="col">選定方案</th><th scope="col" aria-label="操作"></th></tr></thead>
+          <tbody id="results-list"></tbody>
+        </table>
         <div id="compare-row"><span id="compare-hint" aria-live="polite"></span><a id="compare-go" class="button-link" aria-disabled="true">比較 ▸</a></div>
         <p id="compare-warning" hidden>評分設定不同，放在一起比會不準</p>
         <p class="say" id="archive-say">刪掉的收在下面，救得回來。</p>

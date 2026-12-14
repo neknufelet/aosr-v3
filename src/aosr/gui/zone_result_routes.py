@@ -43,6 +43,8 @@ from aosr.gui.build_list import BuildList, build_list
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.modal_jobs import scheme_snapshot
+from aosr.gui.result_summary import ResultSummary, build_summary
+from aosr.gui.result_view import FrequencyResponse, _frequency_plot_data, build_result_view
 from aosr.gui.zone_construction import OriginalProblem, read_original_document, resolve_original_walls
 from aosr.gui.zone_design import DesignSettings, read_design
 from aosr.gui.zone_result import (
@@ -94,6 +96,15 @@ class BaselineDeps:
     physics_identity: str
 
 
+class BaselinePreview(BaseModel):
+    """沿用附表已驗過的原牆結果，給貼前貼後的數字與主位曲線。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    summary: ResultSummary
+    frequency_responses: tuple[FrequencyResponse, ...]
+    frequency_plot_data: dict[str, tuple[tuple[float | None, ...], ...]]
+
+
 class ZoneResultView(BaseModel):
     """結果頁分區附表整份；``zoned`` 是假時其餘都是空的、頁面整節不出。"""
 
@@ -112,6 +123,7 @@ class ZoneResultView(BaseModel):
     baseline_run_id: str | None = None
     baseline_result_url: str | None = None
     improvement: Improvement | None = None
+    baseline_preview: BaselinePreview | None = None
     # 結果頁第一層的施工清單（#1342 04）：改過的區照做法併行；沒有改過的區時是 None。
     build: BuildList | None = None
 
@@ -298,7 +310,8 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
             return "failed", f"原牆基準沒算成：{device}", found
         lines = found.state.get("stderr_tail")
         tail = "；".join(str(line) for line in lines) if isinstance(lines, list) else ""
-        return "failed", f"原牆基準上一次沒算完（{status}）。{tail}", found
+        text = "原牆上一次的計算已停止。" if status == "stopped" else "原牆上一次沒算完。"
+        return "failed", text + tail, found
     if found.result is None:
         return "baseline_rejected", f"原牆基準的結果讀不出來：{found.rejected}", found
     if found.result.physics_identity != design.physics_identity:
@@ -327,7 +340,16 @@ def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, base
     if problems:
         return view.model_copy(update={"state": "cannot_compare", "state_text": "比不得：" + "；".join(problems)})
     registry = load_quality_targets(targets)
-    return view.model_copy(update={"improvement": improvement(design, baseline, registry)})
+    changes = improvement(design, baseline, registry)
+    try:
+        baseline_view = build_result_view(baseline, quality_targets_path=targets)
+        responses = tuple(item for item in baseline_view.frequency_responses if item.receiver_role == "primary")
+        preview = BaselinePreview(summary=build_summary(baseline, baseline_view, registry), frequency_responses=responses,
+                                  frequency_plot_data=_frequency_plot_data(responses))
+    except (OSError, ValueError):
+        # 改善表已驗過，仍照出。原牆的個別明細由原入口講讀不出的原因。
+        preview = None
+    return view.model_copy(update={"improvement": changes, "baseline_preview": preview})
 
 
 def attempts_so_far(deps: BaselineDeps | ZoneResultDeps, baseline_id: str) -> int:

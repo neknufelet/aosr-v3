@@ -9,14 +9,19 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from aosr.gui.gradient_follow import ADOPTED_FROM
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.labels import RESULT_RUN_LABELS
+from aosr.gui.result_choices import result_group
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.evaluation import stage_one_scoped_categories
-from aosr.reporting.result import RESULT_SCHEMA_VERSION
+from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.stage_one_score import stage_one_settings_from_section
+
+
+SEARCH_RESULT_LABELS = {"search_candidate": "擺位搜尋", "search_baseline": "原擺位計算"}
 
 
 class ResultSummary(BaseModel):
@@ -38,6 +43,8 @@ class ResultSummary(BaseModel):
     run_status: str = "none"
     status_text: str = RESULT_RUN_LABELS["none"][0]
     scheme_text: str = ""
+    calculation_label: str = "計算結果"
+    selected_label: str = ""
 
 
 def _format_detail(version: object) -> str:
@@ -80,6 +87,22 @@ def _stage_one_changed(candidate: object, current: str | None) -> bool:
     scoped = stage_one_scoped_categories()
     return any(isinstance(item, dict) and item.get("category") in scoped
                and item.get("settings_fingerprint") != current for item in evaluations)
+
+
+def _description(path: Path, result: dict[str, object]) -> tuple[str, str]:
+    try:
+        origin = ResultOrigin.model_validate(result.get("origin"))
+    except ValueError:
+        return "計算結果", ""
+    if origin.kind in SEARCH_RESULT_LABELS:
+        try:
+            group = result_group(path.parent.parent, SchemeResult.model_validate(result))
+        except ValueError:
+            group = ""
+        return SEARCH_RESULT_LABELS[origin.kind], group
+    if origin.kind == "search_placement_shift":
+        return "擺位挪動檢查", ""
+    return "照牆上貼的算一次", ""
 
 
 def summarize_result(path: Path, current_physics_identity: str,
@@ -129,7 +152,9 @@ def summarize_result(path: Path, current_physics_identity: str,
     # 欄名已經是「評分設定」，格子裡不再重說一次。
     registry = ("跟現在相同" if settings == settings_fingerprints.get(purpose) and not stage_one_changed
                 else "改過：打開時自動重新排名或重量，不用重算")
+    calculation_label, selected_label = _description(path, result)
     return ResultSummary(**base, scheme_id=scheme_id, finished_text=finished,
+                         calculation_label=calculation_label, selected_label=selected_label,
                          duration_text=f"{duration:.3f} 秒", calculation_text=version,
                          calculation_detail=(f"物理身分前 12 碼 {short_fingerprint(physics)}"
                                              f"（現在 {short_fingerprint(current_physics_identity)}）；"
@@ -139,6 +164,21 @@ def summarize_result(path: Path, current_physics_identity: str,
 # #755：封存後放開名字，同名方案可以改；結果帶的方案副本跟現在存著的不一樣時，清單在代號底下標這一句。
 SCHEME_CHANGED_TEXT = "改之前的方案算的"
 SchemeLookup = Callable[[str], dict[str, object] | None]
+
+
+def _run_label(path: Path, fallback: str) -> str:
+    """採用材料和原牆基準的來歷存在這一跑的同名紀錄裡。"""
+    try:
+        state: object = json.loads((path.parent.parent / "runs" / path.name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return fallback
+    if not isinstance(state, dict):
+        return fallback
+    if isinstance(state.get("zone_baseline_for"), str):
+        return "原牆計算"
+    if isinstance(state.get(ADOPTED_FROM), str):
+        return "挑材料後計算"
+    return fallback
 
 
 def scheme_snapshot(path: Path) -> dict[str, object] | None:
@@ -196,7 +236,8 @@ class ResultList:
                 continue
             key = (stat.st_mtime_ns, stat.st_size)
             cached = self._cache.get(path)
-            if cached is None or cached[0] != key:
+            # 搜尋帳和檢查結果可能在這一跑之後才補齊，組名跟著結果頁現讀。
+            if cached is None or cached[0] != key or cached[1].calculation_label in SEARCH_RESULT_LABELS.values():
                 cached = (key, summarize_result(path, self.startup_physics_identity, self.settings_fingerprints,
                                                 self.stage_one_fingerprints), scheme_snapshot(path))
                 self._cache[path] = cached
@@ -209,5 +250,6 @@ class ResultList:
             changed = snapshot is not None and saved_now is not None and snapshot != saved_now
             found.append(summary.model_copy(update={
                 "run_status": status.status, "status_text": status.status_text,
+                "calculation_label": _run_label(path, summary.calculation_label),
                 "scheme_text": SCHEME_CHANGED_TEXT if changed else ""}))
         return found
