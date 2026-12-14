@@ -695,7 +695,7 @@ def test_when_ranges_split_the_rule_group_no_card_claims_the_zones_that_follow_t
             assert any("沒另外指定的牆區" in line for line in who) is claimed, who
             if not claimed:
                 expect(page.locator("#zone-page .zv-range[data-ranged]")).to_have_count(1)
-                assert sum(line.startswith("這組有 6 區：右牆整面") for line in who) == 1, who
+                assert sum(line.startswith("這組有 6 區：B 右牆整面") for line in who) == 1, who
             assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -881,7 +881,7 @@ def test_depth_refusal_footer_calls_the_zone_by_its_visible_name(tmp_path: Path,
         in_step(page, "#elevation-wall-yL").click()
         footer = page.locator("#check-limits")
         expect(footer).to_be_visible()
-        reason = re.compile(r"前牆 ①「左聲道喇叭後面那塊」.*深度上限 120 mm.*最淺排法 130 mm.*請調小範圍的下限或放寬上限")
+        reason = re.compile(r"A-1.*深度上限 120 mm.*最淺排法 130 mm.*請調小範圍的下限或放寬上限")
         for attribute in ("title", "aria-label"):
             expect(footer).to_have_attribute(attribute, reason)
             expect(footer).not_to_have_attribute(attribute, re.compile(r"\bz1\b"))

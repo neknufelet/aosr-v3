@@ -199,7 +199,7 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         assert all(cast(str, group["what"]).startswith("指定材料：") for group in groups)
         expect(page.locator("#zone-special h2")).to_have_text("另外指定的 4 區")
         expect(page.locator("#zone-special-reset")).to_have_text("這 4 區改回跟其他牆面一樣")
-        expect(page.locator("#zone-special .zv-group").first.locator(".zv-where-line").first).to_have_text("前牆 1 左聲道喇叭後面那塊")
+        expect(page.locator("#zone-special .zv-group").first.locator(".zv-where-line").first).to_have_text("A-1")
         # 圖：貼了東西的六塊是指定材料的顏色，門窗畫斜線，沒有哪一區最佳化材料；地毯算初始材質。
         assert _shown(page, "fixed") == {"yL/z1", "yL/z2", "yL/z3", "y0/z1", "ceiling/z1", "ceiling/z2"}
         assert _shown(page, "opening") == {"xL/door", "xL/window"}
@@ -217,7 +217,7 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         expect(page.locator("#zone-details table")).to_be_hidden()
         page.locator("#zone-details summary").click()
         detail = page.locator("#zone-details tr[data-zone='yL/z3']")
-        expect(detail).to_contain_text("前牆 ③ 主位正前方那塊")
+        expect(detail).to_contain_text("A-3")
         expect(detail).to_contain_text("公尺")
         expect(detail).not_to_contain_text("z3")
         page.screenshot(path=str(tmp_path / "overview-as-saved.png"))
@@ -271,13 +271,13 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         expect(page.locator("#zone-group")).to_have_attribute("data-count", "14")
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")
         expect(page.locator("#zone-group-who")).to_be_visible()
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 14 區：沒另外指定的牆區、天花 1 主位上面那塊")
+        expect(page.locator("#zone-group-who")).to_have_text("這組有 14 區：沒另外指定的牆區、F-1")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
         expect(page.locator("#zone-group-choices > [data-choice]").last).to_have_text("也可以不貼（初始材質）")
         assert _dataset_zones(page, "#zone-group") == searching - {"y0/auto1"}
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-group-2")).to_have_attribute("data-count", "1")
-        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：後牆 5 靠地板那條")
+        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：C-5")
         assert _dataset_zones(page, "#zone-group-2") == {"y0/auto1"}
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == SHORT
         # 可調的各自能調多少直接寫在那一列底下（#1199：不再收在「玻璃棉各自能調多厚」後面）。

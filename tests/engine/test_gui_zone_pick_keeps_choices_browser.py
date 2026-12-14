@@ -35,7 +35,7 @@ def test_a_wall_material_is_not_carried_onto_the_floor(tmp_path: Path, browser: 
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _click_zone(page, "floor/auto1")
         _expect_selected(page, ["yL/auto1", "floor/auto1"])
-        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在地板")
+        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在 E-4")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         # 拿掉地板就又能套用（只擋用不上的那一面，不是把選的材料丟掉）。
         _click_zone(page, "floor/auto1")
@@ -60,6 +60,6 @@ def test_a_chosen_backing_survives_adding_a_zone(tmp_path: Path, browser: Browse
         _expect_selected(page, ["yL/auto1", "yL/auto2"])
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(backing)
         _click_zone(page, "floor/auto1")
-        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在地板")
+        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在 E-4")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert watched.page_errors == [] and watched.console_errors == []

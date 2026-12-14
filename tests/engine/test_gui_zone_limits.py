@@ -651,7 +651,7 @@ def test_the_page_and_the_search_preview_judge_picks_from_the_web_library(tmp_pa
     design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}, "auto1": {"mode": "search"}}})
     client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
     body = client.post("/api/zone-limits", json={"scheme": document, "design": design.model_dump(mode="json")}).json()
-    assert body["red"] == 1 and body["refusals"][0].startswith("前牆「z1」：實測吸音板（自填）：不可用——總深 0.05 公尺")
+    assert body["red"] == 1 and body["refusals"][0].startswith("A-1：實測吸音板（自填）：不可用——總深 0.05 公尺")
     (tmp_path / "schemes" / "room109.json").write_text(_scheme(document).model_dump_json(), encoding="utf-8")
     (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
     response = client.post("/api/gradient/schemes/room109/plan", json={})
@@ -827,7 +827,7 @@ def test_saved_construction_verdict_agrees_across_page_launch_preview_and_materi
     refused = saved_refusals(current, design, depth_targets=targets)
     preview = fixed_depths(plan, scheme, design, targets)
     red = {f"{wall}@{key}" for wall, zones in page["zones"].items() for key, lines in zones.items() if any(line["level"] == "red" for line in lines)}
-    assert refused == page["refusals"]
+    assert page["refusals"] == [line.replace("前牆「z1」：", "A-1：", 1) for line in refused]
     assert len(refused) == len(red) and all(line.startswith("前牆「z1」") for line in refused)
     assert red == {surface for surface, row in preview.items() if any(line["level"] == "red" for line in cast(list[Doc], row["lines"]))}
     assert red == ({"x0@z1"} if state == "picked" else set())
@@ -915,13 +915,14 @@ def test_recorded_pick_across_page_launch_and_preview(tmp_path: Path, case: str)
     jobs = _jobs(tmp_path, FakeLauncher())
     _, scheme, design = jobs.inputs("room109")
     targets = jobs.depth_targets()
-    assert page["refusals"] == saved_refusals(current, design, depth_targets=targets)
+    assert page["refusals"] == [line.replace("前牆「z1」：", "A-1：", 1)
+                                for line in saved_refusals(current, design, depth_targets=targets)]
     lines = _lines(page, "x0", "z1")
     preview = fixed_depths(plan, scheme, design, targets)
     assert preview["x0@z1"]["lines"] == [{"text": line["text"], "level": line["level"]} for line in lines]
     if case in ("none", "none_rigid", "gone", "crossed", "resized"):
         assert page["picked_constructions"]["x0"]["z1"] == {"state": "picked", "id": "chosen", "label": entry["label"]}
-        assert page["red"] == 1 and page["refusals"] == ["前牆「z1」：" + lines[0]["text"]]
+        assert page["red"] == 1 and page["refusals"] == ["A-1：" + lines[0]["text"]]
         assert lines[0]["code"] == "depth_over"
         with pytest.raises(PlanRefused, match="前牆「z1」"):
             jobs.plan(scheme, design, GradientRequest())
@@ -929,7 +930,7 @@ def test_recorded_pick_across_page_launch_and_preview(tmp_path: Path, case: str)
         assert page["picked_constructions"]["x0"]["z1"]["state"] == "original" and lines == []
     else:
         red, = [line for line in lines if line["level"] == "red"]
-        assert page["red"] == 1 and page["refusals"] == ["前牆「z1」：" + red["text"]]
+        assert page["red"] == 1 and page["refusals"] == ["A-1：" + red["text"]]
         assert red["code"] == ("depth_unknown" if case == "changed_surface" else "depth_over")
         label = entry["label"] if case != "deleted" else "chosen"
         assert any(f"設計設定記的那一筆「{label}」跟這一區現在的材料對不上" in line["text"] for line in lines)

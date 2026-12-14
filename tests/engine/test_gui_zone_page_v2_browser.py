@@ -121,7 +121,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
             expect(reason).to_be_in_viewport()
         else:
             expect(original).to_be_enabled()
-        expect(frame.locator("#zone-depth")).to_have_text("貼在 前牆 ①② 只用到 150 mm 以內")
+        expect(frame.locator("#zone-depth")).to_have_text("貼在 A-1、A-2 只用到 150 mm 以內")
         # 保持內嵌框的視窗身分，僅換掉來源，以免另一道檢查掩蓋同源檢查失效。
         refreshed = page.evaluate("""id => {
             const fetch = window.fetch;

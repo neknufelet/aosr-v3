@@ -128,9 +128,9 @@ def test_switched_on_paired_zones_carry_the_same_shape_and_name_each_other(tmp_p
         assert corners["x0/b"] == corners["x0/a"] and corners["y0/s"] == corners["yL/s"]
         assert corners["x0/b"] != corners["y0/s"] and min(corners.values()) >= 3
         assert all(mark["missed"] is None for mark in marks.values())
-        assert re.fullmatch(r"和前牆.+一對", cast(str, marks["x0/b"]["words"]))
-        assert re.fullmatch(r"和右牆.+一對", cast(str, marks["y0/s"]["words"]))
-        assert re.fullmatch(r"和左牆.+一對", cast(str, marks["yL/s"]["words"]))
+        assert marks["x0/b"]["words"] == "和 A-2 一對"
+        assert marks["y0/s"]["words"] == "和 B-1 一對"
+        assert marks["yL/s"]["words"] == "和 D-1 一對"
         # 記號要真的看得見（審查 B 第 1 條：只讀屬性與字，藏起來也讀得到）：每一區的圖形與「和○牆○一對」那一句。
         for wall, zone in (("x0", "b"), ("x0", "a"), ("y0", "s"), ("yL", "s")):
             shape = page.locator(f"#zone-map [data-wall='{wall}'][data-zone='{zone}']")
@@ -272,7 +272,7 @@ def test_half_a_pair_is_marked_missed_and_the_reason_only_shows_in_the_details(t
         expect(detail.locator(".zv-sym-why[data-kind='no_zone']")).to_contain_text("鏡像位置沒有一樣大小的區")
         expect(detail.locator(".zv-sym-why[data-kind='no_zone']")).to_contain_text("離左牆 2.50～3.60 公尺")
         expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text("鏡像位置那一區不是最佳化材料")
-        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text(re.compile("把.*右牆.*也改成最佳化材料"))
+        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text(re.compile(r"把.*B-\d+.*也改成最佳化材料"))
         expect(detail).not_to_contain_text("{")
         rows = cast(list[dict[str, object]], detail.evaluate(_TEXT_STYLES))
         assert rows and all(cast(float, row["size"]) >= 12 and cast(float, row["contrast"]) >= 4.5 for row in rows), rows
@@ -574,13 +574,13 @@ def test_heading_distinguishes_both_added_partners(tmp_path: Path, browser: Brow
         expect(page.locator("#zone-map [data-selected=true]")).to_have_count(4)
         panel = page.locator("#zone-panel")
         follows = panel.locator("h2 small")
-        for wall, zone, face in (("x0", "a", "前牆"), ("yL", "s", "右牆")):
+        for wall, zone, label in (("x0", "a", "A-2"), ("yL", "s", "B-1")):
             chip = panel.locator(f".zv-chip[data-zone='{wall}/{zone}'] .zv-num")
             number = chip.text_content()
-            assert number and number.isdigit()
-            expect(follows).to_contain_text(face + " " + number)
+            assert number == label
+            expect(follows).to_contain_text(label)
         expect(follows).to_contain_text("跟著選")
-        expect(follows).not_to_contain_text("左牆")
+        expect(follows).not_to_contain_text("D-")
 
 
 def test_both_missed_pair_summaries_point_to_the_face_cut_button(tmp_path: Path, browser: Browser) -> None:

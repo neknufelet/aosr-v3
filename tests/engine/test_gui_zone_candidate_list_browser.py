@@ -377,8 +377,8 @@ def test_mixed_depth_axis_names_each_zone_and_limit(tmp_path: Path, browser: Bro
         options.locator("summary").press("Enter")
         axis = options.locator(".zv-depth-axis")
         expect(axis).to_contain_text("各區不同")
-        expect(axis).to_contain_text("前牆 ① 左聲道喇叭後面那塊：120 mm")
-        expect(axis).to_contain_text("前牆 ③ 主位正前方那塊：250 mm")
+        expect(axis).to_contain_text("A-1：120 mm")
+        expect(axis).to_contain_text("A-3：250 mm")
 
 
 def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path, browser: Browser) -> None:

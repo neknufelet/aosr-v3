@@ -1,7 +1,5 @@
-/* 區名與號碼（#1176 第 B 支，老闆 11-15「自動 auto3 看不出是牆上哪一塊」）：一面牆上每一區一個號碼①②③…和一句位置名
-   （「左聲道喇叭後面那塊」「靠天花那條」），立面圖、第 2 段右欄與「這間房貼什麼」那一頁共用這一份（立面圖那邊把畫面座標交進來，這裡只算字）。
-   伺服器的訊息與搜尋頁還在用區代號（z1、auto3），所以立面圖每一塊滑過去的說明與選取框標題另外寫代號
-   （以前寫在舊做法表名字底下的小字，#1265 單元 3 之二第二趟表拆了）。
+/* 搜尋頁的位置名（#1176）沿用「① 左聲道喇叭後面那塊」這種寫法。
+   03 改用 zone_block_names.js 的字母與分塊號，繼續共用這裡的畫面方向、分塊次序及門窗地毯辨認。
 
    座標一律是畫面上看到的方向（站在房間裡看那一面；鏡像的牆已經翻好）：a 從左緣往右、b 從下緣往上，公尺。
    號碼：先畫的框、再自動補的格子，各自照畫面由上到下、同一排由左到右（上緣高的先，上緣一樣高的左緣靠左的先）。
@@ -42,6 +40,12 @@ function isFillId(id, prefix) { return id.startsWith(prefix) && /^[0-9]+$/.test(
 // ①…⑳，超過 20 用「(21)」。
 function zoneNumberText(number) { return number >= 1 && number <= 20 ? String.fromCodePoint(0x245f + number) : `(${number})`; }
 
+function orderedZones(zones, tolerance) {
+  const order = (left, right) => Math.abs(left.box[3] - right.box[3]) > tolerance
+    ? right.box[3] - left.box[3] : left.box[0] - right.box[0];
+  return [...zones.filter(zone => zone.drawn).sort(order), ...zones.filter(zone => !zone.drawn).sort(order)];
+}
+
 // 材料庫那一筆是不是門、窗、地毯（分組照材料庫那邊的規則：門窗是背後是空氣的那一組，地毯是地板組裡代號含 carpet 的）；不是回 null。
 function zoneSpecialName(entry) {
   if (!entry?.placement) return null;
@@ -73,11 +77,7 @@ function zoneSpecialName(entry) {
 function nameZones(face) {
   const tol = face.tolerance;
   const near = (x, y) => Math.abs(x - y) <= tol;
-  const order = (left, right) => {
-    if (!near(left.box[3], right.box[3])) return right.box[3] - left.box[3];
-    return left.box[0] - right.box[0];
-  };
-  const numbered = [...face.zones.filter(zone => zone.drawn).sort(order), ...face.zones.filter(zone => !zone.drawn).sort(order)];
+  const numbered = orderedZones(face.zones, tol);
   const covers = (box, [a, b]) => a >= box[0] - tol && a <= box[1] + tol && b >= box[2] - tol && b <= box[3] + tol;
   // 長邊／短邊剛好 3 倍（5 公分格上常見）照容差算「條」，不跟著浮點誤差一下條一下塊。
   const shape = ([a0, a1, b0, b1]) => {

@@ -61,6 +61,7 @@ from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
+from aosr.gui.zone_block_names import FaceLabel, limit_block_name, show_limit_faces
 from aosr.gui.zone_limit_context import ZoneLimitContext, has_effective_area
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
@@ -316,7 +317,7 @@ def _zone_order(scheme: Mapping[str, object]) -> list[tuple[str, str]]:
 
 
 def reference_only_refusals(scheme: Mapping[str, object], design: DesignSettings | None, targets: DepthTargets,
-                            names: Mapping[str, str]) -> list[dict[str, object]]:
+                            names: Mapping[str, str], *, display: Callable[[str, str], str] | None = None) -> list[dict[str, object]]:
     """准用清單原文裡的「鋼板直接貼在棉上」的固定材料（#1208）：照（哪一筆, 那一區清單去重排序）分組，一組一句
     （分區頁的清單卡也是照清單去重排序分的，同一張卡的區在同一組）。每一組回 ``id``、``zones``（``{wall, zone}``）與
     ``text``（開跑會拒收的那一句，區名用「、」接）。只收方案裡現在有的區（:func:`_zone_order`；設計設定裡方案沒有的區
@@ -330,8 +331,9 @@ def reference_only_refusals(scheme: Mapping[str, object], design: DesignSettings
         for identifier in dict.fromkeys(allowed):
             if identifier not in targets.standalone_constructions and reference_only(targets.fixed.get(identifier)):
                 groups.setdefault((identifier, tuple(sorted(set(allowed)))), []).append((wall, zone))
+    display_name = display or (lambda wall, zone: zone_words(wall, zone, names))
     return [{"id": identifier, "zones": [{"wall": wall, "zone": zone} for wall, zone in listed],
-             "text": plan_refused("、".join(zone_words(wall, zone, names) for wall, zone in listed), targets.label(identifier))}
+             "text": plan_refused("、".join(display_name(wall, zone) for wall, zone in listed), targets.label(identifier))}
             for (identifier, _), listed in groups.items()]
 
 
@@ -906,7 +908,7 @@ def saved_refusals(scheme_document: Mapping[str, object], design: DesignSettings
 
 
 def _draft_reference_only(scheme: Mapping[str, object], design_value: object,
-                          depth_targets: Callable[[], DepthTargets] | None) -> list[dict[str, object]]:
+                          depth_targets: Callable[[], DepthTargets] | None, faces: Mapping[str, FaceLabel] | None = None) -> list[dict[str, object]]:
     """草稿那一份的 :func:`reference_only_refusals`。沒有一區寫准用清單就不讀材料庫；設計設定格式不對、材料庫讀不進來
     都回空的（那兩件事限制檢查自己會講）。"""
     if depth_targets is None or design_value is None:
@@ -921,7 +923,9 @@ def _draft_reference_only(scheme: Mapping[str, object], design_value: object,
         targets = depth_targets()
     except ValueError:
         return []
-    return reference_only_refusals(scheme, design, targets, draft_wall_words(scheme))
+    if faces is None:
+        return reference_only_refusals(scheme, design, targets, draft_wall_words(scheme))
+    return reference_only_refusals(scheme, design, targets, {}, display=lambda wall, key: limit_block_name(scheme, faces, wall, key, depth_targets))
 
 
 def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], DepthTargets] | None:
@@ -955,7 +959,9 @@ def zone_limit_routes(range_check: RangeCheck | None,
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)
         result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows)
-        refused = _draft_reference_only(scheme, design, snapshot)
+        if result["status"] == "checked":
+            show_limit_faces(scheme, result, snapshot)
+        refused = _draft_reference_only(scheme, design, snapshot, cast(dict[str, FaceLabel], result.get("face_labels", {})))
         if refused:
             result["reference_only"] = refused
         flagged = reference_zones(scheme)

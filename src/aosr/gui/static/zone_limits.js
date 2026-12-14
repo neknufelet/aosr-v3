@@ -89,6 +89,7 @@ function zoneLimitsDragEnded() {
 async function checkZoneLimits() {
   zoneLimitsGeneration += 1;
   const generation = zoneLimitsGeneration;
+  const owner = scheme;
   renderCheckState();
   let result;
   try {
@@ -100,6 +101,7 @@ async function checkZoneLimits() {
     result = {status: "error", message: `限制檢查沒有做成：${errorText(error)}`, red: 0, zones: {}, walls: {}, caps: {}, refusals: []};
   }
   if (generation !== zoneLimitsGeneration) return;
+  acceptZoneFaces(owner, result.face_labels);
   zoneLimits = result;
   zoneLimitsReceived = generation;
   wakeZoneLimitsWaiters();  // 等判決的（settledZoneLimits）照這一份判要不要醒
@@ -246,13 +248,12 @@ function limitGroups(skip = () => false, describe = line => limitParts(line).hea
     const number = key => zoneLabels(wall).get(key)?.number ?? 0;
     for (const [key, lines] of Object.entries(items).sort(([a], [b]) => number(a) - number(b))) {
       if (skip(wall, key)) continue;
-      const label = key === "whole_wall" ? null : zoneLabels(wall).get(key);
-      const name = key === "whole_wall" ? "整面" : label ? `${label.numberText}「${label.name}」` : "一區";
+      const name = zoneLabels(wall).get(key)?.name ?? (key === "whole_wall" ? zoneBlockLabel(wall, 1, null).name : "一區");
       for (const line of lines) if (line.level === "red") add(wall, describe(line), name);
     }
   }
   return [...groups.values()].map(({wall, text, names}) =>
-    wall ? `${wallNames[wall]}${names.length ? " " + names.join("、") : ""}：${text}` : text);
+    wall ? `${names.length ? names.join("、") : zoneFaceName(wall)}：${text}` : text);
 }
 function limitsDetails(lines, title = `看是哪幾處（${lines.length}）`) {
   if (!lines.length) return null;

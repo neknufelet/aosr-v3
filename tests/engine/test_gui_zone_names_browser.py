@@ -1,5 +1,4 @@
-"""真瀏覽器考區名與號碼（#1176 第 B 支，老闆 11-15「自動 auto3」看不出是牆上哪一塊）：立面圖與做法表每一區同一個號碼
-①②③…和一句位置名，同名加區號。
+"""真瀏覽器核對 03 的立面、尺寸表與選取名稱。搜尋頁的舊位置名另以純函式考。
 
 假房間六面（``_zone_naming_room`` 的 zone-naming-sample，數字是考卷自己編的）每一區的號碼與名字釘死：前牆（yL）5 區、
 後牆 5 區（鏡像：畫面左緣是右牆）、右牆 8 區含門與窗（鏡像）、左牆整面一區、地板 4 區含地毯、天花 6 區含雲板與吊櫃。
@@ -21,20 +20,15 @@ from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine._input_step import in_step
 
 SAMPLE = "zone-naming-sample"
-# 每一面照號碼排：（區代號、號碼、位置名）。左右照立面圖上看到的（站在房間裡看那一面），「靠○牆」是那一邊印的牆名。
-SAMPLE_NAMES: dict[str, list[tuple[str, int, str]]] = {
-    "yL": [("z1", 1, "左聲道喇叭後面那塊"), ("z2", 2, "右聲道喇叭後面那塊"), ("z3", 3, "主位正前方那塊"),
-           ("auto2", 4, "兩支喇叭中間那塊（第 4 區）"), ("auto1", 5, "兩支喇叭中間那塊（第 5 區）")],
-    "y0": [("z1", 1, "主位正後方那塊"), ("auto3", 2, "靠右牆那條"), ("auto4", 3, "靠天花那條"), ("auto2", 4, "靠左牆那條"),
-           ("auto1", 5, "靠地板那條")],
-    "xL": [("window", 1, "窗"), ("door", 2, "門"), ("auto4", 3, "靠前牆那條"), ("auto6", 4, "左上那塊"), ("auto3", 5, "窗和門中間那塊"),
-           ("auto5", 6, "右上那塊"), ("auto1", 7, "靠後牆那條"), ("auto2", 8, "靠地板那條")],
-    "x0": [("whole_wall", 1, "整面")],
-    "floor": [("rug", 1, "地毯"), ("auto2", 2, "靠左牆那條"), ("auto3", 3, "靠右牆那條"), ("auto1", 4, "主位底下那塊")],
-    "ceiling": [("z1", 1, "主位上面那塊"), ("z2", 2, "兩支喇叭上面那條"), ("auto1", 3, "靠後牆那塊"), ("auto2", 4, "左邊中間那塊"),
-                ("auto3", 5, "右邊中間那塊"), ("auto4", 6, "主位和兩支喇叭中間那塊")],
+SAMPLE_NAMES: dict[str, list[tuple[str, str]]] = {
+    "yL": [("z1", "A-1"), ("z2", "A-2"), ("z3", "A-3"), ("auto2", "A-4"), ("auto1", "A-5")],
+    "y0": [("z1", "C-1"), ("auto3", "C-2"), ("auto4", "C-3"), ("auto2", "C-4"), ("auto1", "C-5")],
+    "xL": [("window", "B-1（窗）"), ("door", "B-2（門）"), ("auto4", "B-3"), ("auto6", "B-4"), ("auto3", "B-5"),
+           ("auto5", "B-6"), ("auto1", "B-7"), ("auto2", "B-8")],
+    "x0": [("whole_wall", "D-1")],
+    "floor": [("rug", "E-1（地毯）"), ("auto2", "E-2"), ("auto3", "E-3"), ("auto1", "E-4")],
+    "ceiling": [("z1", "F-1"), ("z2", "F-2"), ("auto1", "F-3"), ("auto2", "F-4"), ("auto3", "F-5"), ("auto4", "F-6")],
 }
-CIRCLED = "①②③④⑤⑥⑦⑧"
 # 表上每一列（照畫出來的順序）：區代號、「區」那一格的號碼與名字。舊做法表（#zone-table-）拆了（#1265 單元 3 之二第二趟），
 # 改讀第 2 段「每一區的位置與大小」那張表（#zoned-list-，同一份 zoneLabels，也照號碼排）。
 _TABLE_ROWS = """wall => [...document.querySelectorAll(`#zoned-list-${wall} tr[id^=zone-size-]`)].map(row => {
@@ -42,10 +36,10 @@ _TABLE_ROWS = """wall => [...document.querySelectorAll(`#zoned-list-${wall} tr[i
     return {key, label: row.querySelector('td').textContent}; })"""
 # 立面圖上每一個號碼圓：區代號 → {號碼, 圓心離畫面左緣幾 px}；另外畫面上的字（不准再出現「自動」「z1」）。
 _BADGES = """() => Object.fromEntries([...document.querySelectorAll('#elevation .zone-number')].map(g => [g.dataset.zoneKey,
-    {number: Number(g.dataset.number), text: g.textContent, x: g.querySelector('circle').getBoundingClientRect().x}]))"""
+    {number: Number(g.dataset.number), text: g.textContent, x: g.querySelector('ellipse').getBoundingClientRect().x}]))"""
 
 
-def test_every_zone_of_the_sample_room_has_one_number_and_a_place_name_on_both_the_elevation_and_the_table(
+def test_every_zone_of_the_sample_room_has_one_name_on_both_the_elevation_and_the_table(
         tmp_path: Path, browser: Browser) -> None:
     _write(tmp_path, ZONE_NAMING_SCHEME)
     write_zone_naming_library(tmp_path)
@@ -55,18 +49,16 @@ def test_every_zone_of_the_sample_room_has_one_number_and_a_place_name_on_both_t
         for wall, expected in SAMPLE_NAMES.items():
             in_step(page, f"#elevation-wall-{wall}").click()
             rows = cast(list[dict[str, object]], page.evaluate(_TABLE_ROWS, wall))
-            # 表照號碼排，「區」那一格寫「① 位置名」。
-            assert [(row["key"], row["label"]) for row in rows] == [
-                (key, f"{CIRCLED[number - 1]} {name}") for key, number, name in expected], wall
-            for key, number, name in expected:
+            assert [(row["key"], row["label"]) for row in rows] == expected, wall
+            for key, name in expected:
                 hover = in_step(page, f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
-                expect(hover).to_contain_text(f"{CIRCLED[number - 1]} {name}")
+                expect(hover).to_contain_text(name)
                 expect(hover).not_to_contain_text("代號")
                 expect(hover).not_to_contain_text(re.compile(r"\b(?:z|auto)\d+\b"))
             # 立面圖上同一個號碼；不再畫「z1」「自動」。
             badges = cast(dict[str, dict[str, object]], page.evaluate(_BADGES))
-            assert {key: badge["number"] for key, badge in badges.items()} == {key: number for key, number, _ in expected}, wall
-            assert all(badge["text"] == str(badge["number"]) for badge in badges.values())
+            assert {key: badge["number"] for key, badge in badges.items()} == {key: index for index, (key, _) in enumerate(expected, 1)}, wall
+            assert {key: badge["text"] for key, badge in badges.items()} == dict(expected), wall
             words = in_step(page, "#elevation-svg text").all_text_contents()
             assert not [word for word in words if "自動" in word or word.startswith(("z1", "auto"))], words
             in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / f"names-{wall}.png"))
@@ -86,9 +78,9 @@ def test_left_and_right_follow_what_the_elevation_shows_on_the_mirrored_back_wal
             left_word = in_step(page, "#elevation-edge-left").text_content()
             right_word = in_step(page, "#elevation-edge-right").text_content()
             assert badges[toward_left]["x"] < badges[toward_right]["x"], wall
-            # 舊表「區」那一格（#zone-label-）→ 第 2 段右欄那一區的名字（同一份 zoneLabels）。
-            expect(in_step(page, f"#wall-zone-name-{wall}-{toward_left}")).to_contain_text(f"靠{left_word}")
-            expect(in_step(page, f"#wall-zone-name-{wall}-{toward_right}")).to_contain_text(f"靠{right_word}")
+            assert (left_word, right_word) == {"y0": ("右牆", "左牆"), "xL": ("前牆", "後牆"), "floor": ("左牆", "右牆")}[wall]
+            for key in (toward_left, toward_right):
+                expect(in_step(page, f"#wall-zone-name-{wall}-{key}")).to_have_text(dict(SAMPLE_NAMES[wall])[key])
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -175,13 +167,13 @@ def test_five_zones_show_distinct_names_without_codes(tmp_path: Path, browser: B
         expect(names).to_have_count(5)
         if view == "names":
             assert len(set(names.all_text_contents())) == 5, names.all_text_contents()
-            assert len({row["label"].split(" ", 1)[1] for row in page.evaluate(_TABLE_ROWS, "yL")}) == 5
+            assert {row["label"] for row in page.evaluate(_TABLE_ROWS, "yL")} == {"A-1", "A-2", "A-3", "A-4", "A-5"}
         else:
             in_step(page, "#zone-page-open").click()
             page.locator("#zone-cut-yL").click()
             page.locator("#elevation .zone[data-zone-id=z1]").click()
             selection = page.locator("#elevation-selected-name")
-            expect(selection).to_contain_text("① 左聲道喇叭後面那塊")
+            expect(selection).to_contain_text("選取：A-1")
             internal_code = re.compile(r"\b(?:z|auto)\d+\b")
             expect(selection).not_to_contain_text(internal_code)
             expect(page.locator("#zoned-list-yL")).not_to_contain_text(internal_code)

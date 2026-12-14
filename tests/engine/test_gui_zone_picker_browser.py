@@ -100,7 +100,7 @@ def test_only_and_undo_restore_each_zones_draft_and_ranges(tmp_path: Path, brows
         row_options(page, "glass_wool_24k")
         page.locator("#zone-panel-only-glass_wool_24k").click()
         notice = page.locator("#zone-panel-notice")
-        for words in ("③", "④", "⑤", "48K 玻璃棉（2 區有）", "96K 玻璃棉（1 區有）", "「也可以不貼」沒動"):
+        for words in ("A-3", "A-4", "A-5", "48K 玻璃棉（2 區有）", "96K 玻璃棉（1 區有）", "「也可以不貼」沒動"):
             expect(notice).to_contain_text(words)
         first_step = _visible_candidate_texts(page, rows)
         expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
@@ -135,12 +135,12 @@ def test_partial_none_and_material_actions_save_only_the_affected_zones(tmp_path
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
         notice = page.locator("#zone-panel-notice")
-        for words in ("③", "④", "48K 玻璃棉", "「也可以不貼」沒動"):
+        for words in ("A-3", "A-4", "48K 玻璃棉", "「也可以不貼」沒動"):
             expect(notice).to_contain_text(words)
-        expect(notice).not_to_contain_text("⑤")
+        expect(notice).not_to_contain_text("A-5")
         row_options(page, "glass_wool_24k")
         page.locator("#zone-panel-addto-glass_wool_24k").click()
-        expect(notice).to_contain_text("④")
+        expect(notice).to_contain_text("A-4")
         row_options(page, "none")
         page.locator("#zone-panel-remove-none").click()
         expect(page.locator("#zone-panel-pick-none")).not_to_be_checked()
@@ -168,11 +168,11 @@ def test_mixed_methods_name_the_actual_starting_list_and_previous_product(tmp_pa
         panel = page.locator("#zone-panel")
         expect(panel).to_contain_text("現在：2 區指定材料、3 區最佳化材料")
         page.locator("#zone-panel-mode-search").check()
-        for number in ("1", "2"):
+        for number in ("A-1", "A-2"):
             choices = panel.locator(".zv-candidate").evaluate_all("""(rows, n) => rows.filter(row =>
                 [...row.querySelectorAll(".zv-num.has")].some(dot => dot.textContent === n)).map(row => row.dataset.choice)""", number)
             assert set(choices) == {WOOLS[0], WOOLS[1], "none"}
-        expect(panel).to_contain_text("①② 原本指定材料的 自編前牆吸音板 沒放進清單")
+        expect(panel).to_contain_text("A-1、A-2 原本指定材料的 自編前牆吸音板 沒放進清單")
         assert watched.page_errors == []
 
 
@@ -223,8 +223,8 @@ def test_only_names_the_face_that_cannot_take_it_and_keeps_that_faces_none(tmp_p
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-only-glass_wool_48k").click()
         notice = page.locator("#zone-panel-notice")
-        expect(notice).to_contain_text("②那一面貼不了 48K 玻璃棉")
-        expect(notice).to_contain_text("②只剩「也可以不貼」")
+        expect(notice).to_contain_text("E-2 貼不了 48K 玻璃棉")
+        expect(notice).to_contain_text("E-2 只剩「也可以不貼」")
         _apply(page)
         assert page.evaluate(_ALLOWED) == {"floor/auto2": ["none"], "yL/z3": ONLY_48K}
 
@@ -277,14 +277,14 @@ def test_adding_the_previously_pasted_product_clears_its_reminder_until_undo(tmp
         page.locator("#zone-whole-yL").click()
         page.locator("#zone-panel-mode-search").check()
         missing = page.locator("#zone-panel .zv-start-note").filter(has_text="沒放進清單")
-        expect(missing).to_contain_text("①② 原本指定材料的 自編前牆吸音板")
+        expect(missing).to_contain_text("A-1、A-2 原本指定材料的 自編前牆吸音板")
         _add_candidate(page, "sample_front_panel")
         expect(missing).to_have_count(0)
         expect(page.locator("#zone-panel-row-sample_front_panel")).to_have_attribute("data-state", "all")
         for choice in (WOOLS[0], WOOLS[1], "none"):
-            assert {"1", "2"} <= set(page.locator(f"#zone-panel-options-{choice} .zv-num.has").all_text_contents())
+            assert {"A-1", "A-2"} <= set(page.locator(f"#zone-panel-options-{choice} .zv-num.has").all_text_contents())
         page.locator("#zone-panel-undo").click()
-        expect(missing).to_contain_text("①② 原本指定材料的 自編前牆吸音板")
+        expect(missing).to_contain_text("A-1、A-2 原本指定材料的 自編前牆吸音板")
 
 
 def test_pasted_reference_explanation_meets_the_panel_font_and_contrast_minimum(tmp_path: Path, browser: Browser) -> None:
@@ -521,7 +521,7 @@ def test_starting_list_names_the_other_face_that_cannot_take_the_previous_produc
         _click_zone(page, "floor/auto1")
         page.locator("#zone-panel-mode-search").check()
         note = page.locator(".zv-start-note").filter(has_text="原本指定材料的 自編前牆吸音板")
-        expect(note).to_have_text("① 原本指定材料的 自編前牆吸音板 沒放進清單，選中的另一面（地板）貼不了這一筆")
+        expect(note).to_have_text("A-1 原本指定材料的 自編前牆吸音板 沒放進清單，選中的另一面（地板）貼不了這一筆")
 
 
 def _append_material(tmp_path: Path, entry: dict[str, object]) -> None:
@@ -747,7 +747,7 @@ def test_notice_undo_open_layers_and_mixed_range_text_meet_readability_minimum(t
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-range-toggle-glass_wool_48k").click()
         samples = page.locator("#zone-panel").evaluate(_TEXT_STYLES)
-        for words in ("拿掉 也可以不貼", "復原", "每一層現在還不能調", "各區不同；不動它", "③ 50–200、④ 50–100 mm"):
+        for words in ("拿掉 也可以不貼", "復原", "每一層現在還不能調", "各區不同；不動它", "A-3 50–200、A-4 50–100 mm"):
             assert any(words in row["words"] for row in samples), words
         assert [row for row in samples if row["size"] < 13 or row["contrast"] < 4.5] == []
 
@@ -779,7 +779,7 @@ def test_starting_list_groups_two_pasted_zones_by_the_ineligible_wall(tmp_path: 
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-search").check()
         reason = page.locator(".zv-start-note").filter(has_text="沒放進清單")
-        expect(reason).to_have_text("①② 原本指定材料的 自編前牆吸音板 沒放進清單，前牆那一面貼不了這一筆")
+        expect(reason).to_have_text("A-1、A-2 原本指定材料的 自編前牆吸音板 沒放進清單，前牆那一面貼不了這一筆")
 
 
 def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_path: Path, browser: Browser) -> None:

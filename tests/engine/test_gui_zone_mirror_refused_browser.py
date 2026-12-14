@@ -449,7 +449,7 @@ def test_toolbar_with_repair_banner(tmp_path: Path, browser: Browser, height: in
         assert page.evaluate("document.documentElement.scrollHeight > innerHeight")
         assert page.evaluate("innerWidth > document.documentElement.clientWidth")
         assert tabs.bounding_box() == before
-        for name in ("全部", "前牆", "展開圖", "切區", "地板"):
+        for name in ("全部", "A 前牆", "展開圖", "切區", "E 地板"):
             button = tabs.get_by_role("button", name=name, exact=True)
             button.click()
             expect(button).to_have_attribute("aria-pressed", "true")

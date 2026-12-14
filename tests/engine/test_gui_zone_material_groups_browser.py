@@ -224,8 +224,9 @@ def test_apply_is_blocked_when_one_of_the_picked_zones_would_be_left_with_nothin
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        number = int(cast(str, page.locator("#zone-panel .zv-chip[data-zone='yL/auto1'] .zv-num").text_content()))
-        expect(page.locator("#zone-panel-problem")).to_contain_text(f"前牆 {'①②③④⑤'[number - 1]} ")
+        number = cast(str, page.locator("#zone-panel .zv-chip[data-zone='yL/auto1'] .zv-num").text_content())
+        assert number == "A-5"
+        expect(page.locator("#zone-panel-problem")).to_contain_text(f"{number}：")
         expect(page.locator("#zone-panel-problem")).to_contain_text("至少勾一種材料")
         row_options(page, "none")
         page.locator("#zone-panel-addto-none").click()
@@ -321,8 +322,8 @@ def test_zones_with_different_lists_get_one_list_card_each_and_a_tick_on_a_card_
         expect(page.locator("#zone-group-2")).to_have_attribute("data-count", "1")
         assert set(cast(str, page.locator("#zone-group").get_attribute("data-zones")).split()) == set(FRONT)
         assert page.locator("#zone-group-2").get_attribute("data-zones") == "ceiling/z1"
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：前牆整面 12345")
-        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：天花 1 主位上面那塊")
+        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：A 前牆整面 A-1、A-2、A-3、A-4、A-5")
+        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：F-1")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all(choices) == ONLY_48K
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all(choices) == WOOLS
         # 前牆那張拿掉「也可以不貼」：只有前牆五區少一種，天花那一區的「不貼」還在；再加回去。

@@ -137,11 +137,9 @@ def _allowed(page: Page) -> dict[str, list[str]]:
     return cast(dict[str, list[str]], page.evaluate(_ALLOWED))
 
 
-def _refused(page: Page, zone: str) -> str:
-    """開跑會拒收的那一句（伺服器的原文）：區的叫法照頁面自己的牆名。"""
-    wall, key = zone.split("/")
-    name = cast(str, page.evaluate("wall => wallNames[wall]", wall))
-    return reference_only.plan_refused(f"{name}「{key}」", HIT_LABEL)
+def _refused(zone: str) -> str:
+    """03 的拒收句照假房間前牆這兩個分塊的位置編號。"""
+    return reference_only.plan_refused({"x0/b": "A-1", "x0/a": "A-2"}[zone], HIT_LABEL)
 
 
 def _map_words(page: Page, zone: str) -> list[str]:
@@ -268,7 +266,7 @@ def test_a_stored_list_with_such_a_construction_shows_red_and_the_tick_can_only_
         page = watched.page
         _open_page(page)
         open_groups(page)
-        refused = _refused(page, "x0/a")
+        refused = _refused("x0/a")
         card = page.locator(f"#zone-page .zv-search-group [data-choice='{HIT}']")
         expect(card).to_have_attribute("data-reference", "listed")
         expect(card.locator("input,button")).to_have_count(0)

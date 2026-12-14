@@ -463,7 +463,7 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
         expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
         in_step(page, "#elevation-wall-y0").click()
-        assert limits_summary(page) == ["前牆 整面：" + _head(refusal[0].removeprefix("前牆「整面」："))]
+        assert limits_summary(page) == ["A-1：" + _head(refusal[0].removeprefix("A-1："))]
         in_step(page, "#elevation-wall-x0").click()
         edit_depth(page, "x0", "whole_wall", "6")
         limits_all_clear(page)
@@ -488,7 +488,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
         expect(in_step(page, "#wall-zone-x0-whole_wall")).to_have_count(0)
-        line = "前牆 整面：" + _head(refusal[0].removeprefix("前牆「整面」："))
+        line = "A-1：" + _head(refusal[0].removeprefix("A-1："))
         assert limits_summary(page) == [line]
         _release(held)
         page.unroute("**/api/zone-limits")
@@ -533,10 +533,10 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         left = cast(list[str], page.evaluate("zoneLimits.zones.y0.whole_wall.filter(l => l.level === 'red').map(l => l.text)"))
         assert [len(mine["2"]), len(mine["10"]), len(left)] == [1, 1, 1] and len(refusal) == 3, (mine, left, refusal)
         order = cast(list[str], page.evaluate("window.zoneFaceZones('x0').filter(i => ['2', '10'].includes(i.key)).map(i => i.key)"))
-        names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")).removeprefix("前牆 ") for key in order]
+        names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")) for key in order]
         # 正在看前牆：前牆兩區寫在各區底下，點開的清單只列左牆那一條；不露代號。
         summary = page.locator("#zone-limits-summary")
-        assert limits_summary(page) == [f"左牆 整面：{_head(left[0])}"]
+        assert limits_summary(page) == [f"D-1：{_head(left[0])}"]
         # 三區的那一條原文一字不差（都是房間預設擋住、同一張清單），所以不數整欄出現幾次：總述上面已逐字比過，這裡比每一區底下
         # 各自一條、就是它自己那一條；前牆兩條帶區名的 refusals 原文不在總述裡（上面逐字比已經排除，這裡明寫一次）。
         for key in ("2", "10"):
@@ -546,7 +546,7 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         _settled(page)
         # 換到左牆：前牆兩區同一句，併成一句、照號碼列名。
         assert mine["2"] == mine["10"]
-        assert limits_summary(page) == [f"前牆 {'、'.join(names)}：{_head(mine['2'][0])}"]
+        assert limits_summary(page) == [f"{'、'.join(names)}：{_head(mine['2'][0])}"]
         expect(in_step(page, "#wall-zone-y0-whole_wall #limit-y0-whole_wall-0 > p")).to_have_text(_head(left[0]))
         assert watched.page_errors == [] and watched.console_errors == []
 

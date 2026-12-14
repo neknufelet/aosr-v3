@@ -603,11 +603,9 @@ async function afterZoneChange() {
   action(updateInputPreview);
   await refreshPlan();
 }
-// 訊息與選單旁白裡叫一區（#1176）：牆名、號碼、位置名，例如「前牆 ④「左聲道喇叭後面那塊」」（跟立面圖與表上同一個號碼）。
+// 訊息與選單旁白沿用立面圖上的分塊名稱。
 function zoneCalled(wall, key) {
-  if (key === "whole_wall") return `${wallNames[wall]}「整面」`;  // 一面只有一區，不必號碼
-  const label = zoneLabels(wall).get(key);
-  return `${wallNames[wall]} ${label.numberText}「${label.name}」`;
+  return zoneLabels(wall).get(key)?.name ?? `${zoneFaceName(wall)}上一區`;
 }
 
 // 選的跟這一區原牆一模一樣（#1175）那一句：「這間房貼什麼」小框套用的回話（#1265 單元 3 之二第 E 條）。
