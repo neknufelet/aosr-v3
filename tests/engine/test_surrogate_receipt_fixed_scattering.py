@@ -363,6 +363,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import contextlib
+import io
+
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.gradient import cli
@@ -397,15 +400,18 @@ with (
     patch.object(fem_reduced, "operators_digest", return_value=meta["operators_digest"]),
     patch.object(cli, "_spawn_and_wait", side_effect=lambda *a, **kw: (spawned.append(a), 0)[1]),
 ):
-    # 控制組：原散射 0.1 必須放行
+    # 控制組：建替身時的原散射（materials_old.json）必須放行
     code_old = cli.main([*base_args, "--root", str(Path("root_old").resolve()),
                          "--materials", str(Path("materials_old.json").resolve())])
     assert code_old == 0 and len(spawned) == 1, (code_old, spawned)
 
-    # 實驗組：只改散射為 0.9（留出誤差跨過門檻），必須拒收且不可起跑
-    code_new = cli.main([*base_args, "--root", str(Path("root_new").resolve()),
-                         "--materials", str(Path("materials_new.json").resolve())])
+    # 實驗組：只改散射（materials_new.json，留出誤差跨過門檻），必須拒收、講散射，且不可起跑
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        code_new = cli.main([*base_args, "--root", str(Path("root_new").resolve()),
+                             "--materials", str(Path("materials_new.json").resolve())])
     assert code_new != 0 and len(spawned) == 1, f"只改固定材料散射係數後 cli.start 仍放行舊收據：code={{code_new}}, spawned={{len(spawned)}}"
+    assert "散射係數跟建替身時不同" in errors.getvalue(), errors.getvalue()
     assert not list(Path("root_new").glob("*")) if Path("root_new").exists() else True
 """
 
@@ -546,15 +552,21 @@ def make_folder(name: str, materials_file: Path) -> tuple[Path, run.GradientProj
 folder_old, project_old = make_folder("folder_old", Path("materials_old.json"))
 folder_new, project_new = make_folder("folder_new", Path("materials_new.json"))
 
-# 控制組（原散射 0.1）：接續與終點輸入閘門皆應通過
+# 控制組（建替身時的原散射，materials_old.json）：接續與終點輸入閘門皆應通過
 assert run.check_inputs(project_old)[1].mesh_hash == meta["mesh_hash"]
 assert endpoint_run._endpoint_inputs(folder_old, workers=1, device="cpu")[2].mesh_hash == meta["mesh_hash"]
 
-# 實驗組（只改散射 0.9）：接續與終點輸入閘門皆必須拒收舊收據
-with pytest.raises(ReducedModelNotValidated):
-    run.check_inputs(project_new)
-with pytest.raises(ReducedModelNotValidated):
-    endpoint_run._endpoint_inputs(folder_new, workers=1, device="cpu")
+# 實驗組（只改散射，materials_new.json）：接續與終點各自都必須拒收、講散射（分開記，前一個沒擋也看得到後一個）
+outcomes = {{}}
+for name, call in (("resume", lambda: run.check_inputs(project_new)),
+                   ("endpoint", lambda: endpoint_run._endpoint_inputs(folder_new, workers=1, device="cpu"))):
+    try:
+        call()
+    except ReducedModelNotValidated as error:
+        outcomes[name] = str(error)
+    else:
+        outcomes[name] = None
+assert all(text is not None and "散射係數跟建替身時不同" in text for text in outcomes.values()), outcomes
 """
 
 
@@ -622,6 +634,16 @@ def test_gate_ignores_scattering_source_text(tmp_path: Path) -> None:
     """只改散射的出處文字（數值逐位相同）不影響分數，照舊放行。"""
     surrogate = _trained_with(tmp_path, _entry(_LOW))
     assert _gate_problem(surrogate, _entry({"value": 0.1, "source": "改過的出處"})) is None
+
+
+def test_gate_treats_signed_zero_as_same_scattering(tmp_path: Path) -> None:
+    """散射 0 與 -0 評分相同（審查 r1 建議）：只差零的符號不必重建。"""
+    surrogate = _trained_with(tmp_path, _entry({"value": 0.0, "source": "零"}))
+    assert _gate_problem(surrogate, _entry({"value": -0.0, "source": "負零"})) is None
+    bands = {"bands": [{"frequency_hz": 100.0, "value": 0.0}, {"frequency_hz": 1000.0, "value": 0.5}], "source": "逐頻帶"}
+    surrogate = _trained_with(tmp_path, _entry(bands))
+    negative = {"bands": [{"frequency_hz": 100.0, "value": -0.0}, {"frequency_hz": 1000.0, "value": 0.5}], "source": "逐頻帶"}
+    assert _gate_problem(surrogate, _entry(negative)) is None
 
 
 def test_gate_legacy_record_without_scattering(tmp_path: Path) -> None:

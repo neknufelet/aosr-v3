@@ -146,10 +146,15 @@ def fixed_targets(allowed: Mapping[str, Sequence[str]], table: Sequence[PresetMa
 
 def scattering_sha256(scattering: MaterialScattering | None) -> str | None:
     """固定材料自帶散射係數的摘要：只取數值（``value`` 或 ``bands``）的正規化 JSON 做 SHA-256，出處（``source``）
-    不影響分數、不算；沒帶散射是 None。"""
+    不影響分數、不算；零的正負號也不影響分數，一律寫成 0（審查 r1）。沒帶散射是 None。"""
     if scattering is None:
         return None
-    return template_sha256(scattering.model_dump(mode="json", exclude={"source"}))
+    content: dict[str, object] = {}
+    if scattering.value is not None:
+        content["value"] = scattering.value + 0.0
+    if scattering.bands is not None:
+        content["bands"] = [{"frequency_hz": band.frequency_hz, "value": band.value + 0.0} for band in scattering.bands]
+    return template_sha256(content)
 
 
 def template_sha256(material: Mapping[str, object]) -> str:
