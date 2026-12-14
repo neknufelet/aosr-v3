@@ -1,7 +1,7 @@
 ---
 title: 第三階段 TMM 在顯卡上用單精度、矩陣乘法設全精度；#561 與 #562 兩把搜尋單精度尺各 0.001
 date_created: 2026-11-09
-date_modified: 2026-12-13
+date_modified: 2026-12-14
 status: accepted
 kind: governance
 supersedes: "material-stage-tmm-gpu-single-precision-search-ruler.md"
@@ -34,7 +34,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 - 第三階段 TMM 在顯卡上用單精度複數（實部、虛部各一個 fp32）。
 - JAX 的單精度矩陣乘法一律設全精度（`jax_default_matmul_precision="highest"`，或在每次乘法指定），不准走 TF32。
   - 這一條也套到鏡像法、晚期混響與有限元素在顯卡上的單精度路：同一個預設可能讓它們一樣失準（未驗，推測）。這是助理補定，老闆拍的是 TMM。
-- 材料與有限元素、鏡像法、晚期混響一起在顯卡上跑（老闆原話「全部丟一起跑」）。有限元素在顯卡上用單精度還是雙精度：#253 已量（2026-10-11），還沒拍板；顯卡完整解現行是單精度分解加中央處理器雙精度殘差修正（#1030，見段序紙表二那一格）。本紙不改表二那一格。
+- 材料與有限元素、鏡像法、晚期混響一起在顯卡上跑（老闆原話「全部丟一起跑」）。有限元素的顯卡完整解依[段序紙表二](optimization-stages-room-with-positions-then-layout-then-zoned-materials.md)的有限元素③格執行（Florian 2026-12-14 定案，量測 #253、實作 #1030）。
 - 現有雙精度的移植考卷（三份凍結答案）照舊在中央處理器上跑，守「跟原套件一致」。這一條與下一條是給老闆選的 A 原本就寫明的內容。
 - 顯卡單精度另立自己的驗收尺，照 `docs/decisions/precision-contracts-geometry-energy-amplitude-fem.md` 登記到 `blueprint/precision_contracts.toml`，帶一張紙與一支變異考卷（票 #561）。搜尋的兩把見文末「#561 登記的搜尋單精度尺」與「#562 登記的六類搜尋目標單精度尺」。
 - 顯卡上 `JAX_PLATFORMS` 要寫成 `cuda,cpu`：TMM 在 jit 裡的輸入檢查靠 `jax.debug.callback`，它要有 CPU 裝置，只給 `cuda` 時整支呼叫會失敗（#774）。這一條是助理補定。
