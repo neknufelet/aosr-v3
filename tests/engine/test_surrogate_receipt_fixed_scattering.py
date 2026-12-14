@@ -10,14 +10,16 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
+from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient import run
 from aosr.gradient.surrogate_coverage import (
-    SurrogateNotTrainedOn, check_covers, fixed_targets, read_coverage,
+    FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, read_coverage,
 )
 from aosr.gradient.surrogate_files import MODEL_FILE
 from aosr.gui.gradient_jobs import _not_trained
@@ -355,11 +357,7 @@ def built_fixed_scattering_case(tmp_path_factory: pytest.TempPathFactory) -> Pat
     return workdir
 
 
-def test_cli_start_rejects_stale_receipt_when_fixed_material_scattering_changes(
-    built_fixed_scattering_case: Path,
-) -> None:
-    """開跑入口（cli._start）：只改固定材料散射係數時必須拒收舊收據，未改散射時應正常通過開跑前閘門。"""
-    code = f"""
+_START_PROBE = f"""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -410,15 +408,17 @@ with (
     assert code_new != 0 and len(spawned) == 1, f"只改固定材料散射係數後 cli.start 仍放行舊收據：code={{code_new}}, spawned={{len(spawned)}}"
     assert not list(Path("root_new").glob("*")) if Path("root_new").exists() else True
 """
-    done = _run_probe(code, workdir=built_fixed_scattering_case)
+
+
+def test_cli_start_rejects_stale_receipt_when_fixed_material_scattering_changes(
+    built_fixed_scattering_case: Path,
+) -> None:
+    """開跑入口（cli._start）：只改固定材料散射係數時必須拒收舊收據，未改散射時應正常通過開跑前閘門。"""
+    done = _run_probe(_START_PROBE, workdir=built_fixed_scattering_case)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def test_resume_and_endpoint_reject_stale_receipt_when_fixed_material_scattering_changes(
-    built_fixed_scattering_case: Path,
-) -> None:
-    """接續入口（run.check_inputs）與終點入口（endpoint_run._endpoint_inputs）：只改固定材料散射時皆必須拒收舊收據。"""
-    code = f"""
+_RESUME_PROBE = f"""
 import hashlib
 import json
 from pathlib import Path
@@ -556,7 +556,13 @@ with pytest.raises(ReducedModelNotValidated):
 with pytest.raises(ReducedModelNotValidated):
     endpoint_run._endpoint_inputs(folder_new, workers=1, device="cpu")
 """
-    done = _run_probe(code, workdir=built_fixed_scattering_case)
+
+
+def test_resume_and_endpoint_reject_stale_receipt_when_fixed_material_scattering_changes(
+    built_fixed_scattering_case: Path,
+) -> None:
+    """接續入口（run.check_inputs）與終點入口（endpoint_run._endpoint_inputs）：只改固定材料散射時皆必須拒收舊收據。"""
+    done = _run_probe(_RESUME_PROBE, workdir=built_fixed_scattering_case)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
@@ -565,14 +571,14 @@ with pytest.raises(ReducedModelNotValidated):
 _ALLOWED = {_TARGET_SURFACE: ("glass_wool_48k", _FIXED_TARGET, "none")}
 
 
-def _entry(scattering: dict[str, object] | None) -> FixedEntry:
+def _entry(scattering: Mapping[str, object] | None) -> FixedEntry:
     update: dict[str, object] = {"id": _FIXED_ID}
     update["scattering"] = None if scattering is None else MaterialScattering.model_validate(scattering)
     return _fixed().model_copy(update=update)
 
 
-def _gate_inputs(entry: FixedEntry) -> tuple[SearchMaterials, tuple]:
-    settings = run.load_material_gradient_settings(config_path("material_gradient.toml"))
+def _gate_inputs(entry: FixedEntry) -> tuple[SearchMaterials, tuple[FixedTarget, ...]]:
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     materials = with_user_materials(settings, run.presets_table(), (entry,))
     candidates = fixed_candidates((_FIXED_TARGET,), materials.presets, (entry,))
     return materials, fixed_targets(_ALLOWED, candidates)
@@ -598,9 +604,9 @@ def _gate_problem(surrogate: Path, entry: FixedEntry) -> str | None:
     return cli_problem
 
 
-_LOW = {"value": 0.1, "source": "合成考卷散射 0.1"}
-_HIGH = {"value": 0.9, "source": "合成考卷散射 0.9"}
-_BANDS = {"bands": [{"frequency_hz": 100.0, "value": 0.1}, {"frequency_hz": 1000.0, "value": 0.9}], "source": "逐頻帶"}
+_LOW: dict[str, object] = {"value": 0.1, "source": "合成考卷散射 0.1"}
+_HIGH: dict[str, object] = {"value": 0.9, "source": "合成考卷散射 0.9"}
+_BANDS: dict[str, object] = {"bands": [{"frequency_hz": 100.0, "value": 0.1}, {"frequency_hz": 1000.0, "value": 0.9}], "source": "逐頻帶"}
 
 
 def test_gate_rejects_fixed_material_scattering_change(tmp_path: Path) -> None:
