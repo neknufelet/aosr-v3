@@ -24,13 +24,13 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.room_search import RoomSearchRefused, room_search_settings
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, plan_limits
 from aosr.search import cli
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import ledger
 from aosr.search.constraints import Reason, check
 from aosr.search.labels import COUNT_REASONS
-from aosr.search.layout import place, plan_from_unit, project_in, space_for
+from aosr.search.layout import place, plan_from_cells, plan_from_unit, project_in, space_for
 from aosr.search.layout_settings import LayoutSettings, PlanRange, RoomRange
 from aosr.search.run import CandidateJob
 from aosr.search.stage_one_worker import StageOneComputed
@@ -303,9 +303,10 @@ def test_room_search_keeps_its_own_wording_for_a_non_numeric_plan_cell(key: str)
     assert str(refused.value) == "切角範圍的上限與下限要是數字"
 
 
-def _side_wall_layout(back_inset: dict[str, float], depth: dict[str, float], **cells: dict[str, float]) -> LayoutSettings:
-    """前牆 x0（前後長是 Lx）、寬 19～20 m、側牆前端不推、後端照給的範圍推；另可加切角格。"""
-    return layout_for(room_range={"Lx": depth, "Ly": {"low": 19.0, "high": 20.0},
+def _side_wall_layout(back_inset: dict[str, float], depth: dict[str, float], *,
+                      width: dict[str, float] | None = None, **cells: dict[str, float]) -> LayoutSettings:
+    """前牆 x0（前後長是 Lx）、寬預設 19～20 m、側牆前端不推、後端照給的範圍推；另可加切角格。"""
+    return layout_for(room_range={"Lx": depth, "Ly": width or {"low": 19.0, "high": 20.0},
                                   "plan": {"side_back_inset_m": back_inset, **cells}})
 
 
@@ -313,6 +314,10 @@ def _side_wall_layout(back_inset: dict[str, float], depth: dict[str, float], **c
     {},
     # 後角沿後牆那條腿固定 0：角永遠不切，沿側牆的腿不會讓側牆變短。
     {"back_corner_side_m": {"low": 0.5, "high": 1.0}},
+    # 兩條腿都最多 0.2 m：斜牆最多 0.4 m，短於最短牆 0.5 m，整個範圍都不切（astra 複審反例）。
+    {"back_corner_side_m": {"low": 0.0, "high": 0.2}, "back_corner_end_m": {"low": 0.0, "high": 0.2}},
+    # 沿後牆那條腿最多 1e-10 m，不超過長度容差，照樣當零、不切（astra 複審反例）。
+    {"back_corner_side_m": {"low": 0.0, "high": 1.0}, "back_corner_end_m": {"low": 0.0, "high": 1e-10}},
 ])
 def test_store_refuses_a_range_whose_side_walls_are_always_over_100m(
         tmp_path: Path, cells: dict[str, dict[str, float]]) -> None:
@@ -321,6 +326,24 @@ def test_store_refuses_a_range_whose_side_walls_are_always_over_100m(
     with pytest.raises(SchemeValidationError, match=r"側牆都超過 100 公尺（最短也有 100\.080 m）"):
         search.make_store(tmp_path, budget=24, layout=chosen)
     assert not (tmp_path / "searches").exists()
+
+
+def test_store_keeps_a_range_whose_best_side_wall_measures_exactly_100m(tmp_path: Path) -> None:
+    """前後長 99.12 m、後端內推 15.34 m、後角沿側牆切 0.3 m：實數上側牆剛好 √(99.12²+15.34²) − 0.3 = 100 m，
+    逐題量出來也是 100.0 m、合法；下界帶浮點捨入多出 1e-14 m 級，不准因此拒收（astra 複審反例，指揮 12-14 選 A）。"""
+    from aosr.geometry.shoebox import Room
+
+    chosen = _side_wall_layout({"low": 15.34, "high": 16.0}, {"low": 99.12, "high": 100.0},
+                               width={"low": 39.0, "high": 40.0},
+                               back_corner_side_m={"low": 0.0, "high": 0.3}, back_corner_end_m={"low": 0.0, "high": 1.0})
+    best = {"plan_side_front_inset": 0.0, "plan_side_back_inset": 15.34, "plan_front_corner_end": 0.0,
+            "plan_front_corner_side": 0.0, "plan_back_corner_end": 1.0, "plan_back_corner_side": 0.3}
+    plan = plan_from_cells(best, "x0")
+    assert plan is not None
+    side_walls = [edge.length_m() for edge in plan.plan_walls(Room(99.12, 40.0, 2.9)).edges(plan_limits())
+                  if edge.wall in ("left", "right")]
+    assert side_walls == [100.0, 100.0]
+    assert search.make_store(tmp_path, budget=24, layout=chosen).settings.layout.room_range is not None
 
 
 def test_store_keeps_a_side_wall_range_that_a_real_corner_cut_can_bring_under_100m(tmp_path: Path) -> None:
