@@ -81,10 +81,17 @@ def test_legend_names_each_line_without_cursor_values(tmp_path: Path, browser: B
         assert isinstance(speakers, dict) and isinstance(points, dict)
         assert set(_legend_labels(page)) == {
             f"{speakers[item['role']]} → {points[item['receiver_id']]}" for item in responses}
-        # 每條線在圖例上有自己的顏色記號（記號框的邊色），不是只剩字。
-        colours = page.locator("#chart .u-legend .u-marker").evaluate_all(
+        # 同一聲道的線同色。位置各有圖例，指到哪個位置就凸顯那條曲線。
+        entries = page.locator("#chart .u-legend .u-series")
+        colours = entries.locator(".u-marker").evaluate_all(
             "nodes => nodes.map((node) => getComputedStyle(node).borderColor)")
-        assert colours and len(set(colours)) == len(colours)
+        assert colours and set(colours) == {"rgb(127, 178, 232)"}
+        first, second = entries.nth(0), entries.nth(1)
+        first.locator(".u-label").hover()
+        assert float(second.evaluate("node => getComputedStyle(node).opacity")) < 1
+        second.locator(".u-label").hover()
+        assert float(first.evaluate("node => getComputedStyle(node).opacity")) < 1
+        assert second.evaluate("node => getComputedStyle(node).opacity") == "1"
         # 喇叭按鈕也是顯示名，目前選的那一顆標著。
         assert page.locator("#speaker-buttons button").all_inner_texts() == list(dict.fromkeys(
             speakers[item["role"]] for item in data["frequency_responses"]))

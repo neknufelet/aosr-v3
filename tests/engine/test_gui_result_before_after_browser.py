@@ -21,7 +21,7 @@ def _screenshot(page: Page, filename: str) -> None:
         page.screenshot(path=str(Path(evidence) / filename))
 
 
-@pytest.mark.parametrize("ready", [True, False], ids=["貼前貼後", "原牆還在算"])
+@pytest.mark.parametrize("ready", [True, False], ids=["原牆對貼後", "原牆還在算"])
 def test_treatment_is_visible_before_opening_details(
         tmp_path: Path, browser: Browser, result: SchemeResult, ready: bool) -> None:
     _save(tmp_path, result)
@@ -51,7 +51,7 @@ def test_treatment_is_visible_before_opening_details(
             expect(page.locator('#baseline-box[data-state="running"]')).to_be_visible(timeout=60_000)
             expect(notice).to_have_text("原牆還在算")
             expect(page.locator("#result-figures .rs-before")).to_have_count(0)
-        expect(page.get_by_role("heading", name="貼前貼後", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="原牆 → 貼後", exact=True)).to_be_visible()
         expect(page.locator("#result-headline")).not_to_be_empty()
         if ready:
             expect(page.locator("#result-headline")).to_contain_text("低頻頻響改善，殘響變差")

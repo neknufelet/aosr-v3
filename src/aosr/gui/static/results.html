@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/result.css">
   <script src="/static/app_shell.js" defer></script>
   <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/frequency_chart.js" defer></script>
   <script src="/static/capabilities.js" defer></script>
   <script src="/static/modal.js" defer></script>
   <script src="/static/plan.js" defer></script>
@@ -50,7 +51,7 @@
           </div>
           <section id="result-data" class="rs-data" aria-label="聲學數據">
             <div id="result-response-controls" class="rs-response-controls">
-              <span class="seg" role="group" aria-label="頻率範圍">
+              <span class="seg" role="group" aria-label="頻率範圍" data-overview-only>
                 <button type="button" data-range="low" aria-pressed="true">低頻</button>
                 <button type="button" data-range="all" aria-pressed="false">全頻</button>
               </span>
@@ -59,7 +60,7 @@
                 <button type="button" data-channel="right" aria-pressed="false">右</button>
                 <button type="button" data-channel="both" aria-pressed="true">左右</button>
               </span>
-              <span>主位</span>
+              <span data-overview-only>主位</span>
               <label id="result-overlay-label" hidden><input type="checkbox" id="result-overlay" checked> 原牆</label>
             </div>
             <div class="rs-tabbody"><div class="rs-pane" id="rs-pane"></div></div>
@@ -77,7 +78,7 @@
         </div>
         <section id="result-first" class="rs-first" aria-label="結果第一層">
           <div id="result-tabs" class="rs-seg-tabs" role="tablist" aria-label="右欄看哪一項"><span class="seg">
-            <button type="button" role="tab" data-tab="overview">貼前貼後</button>
+            <button type="button" role="tab" data-tab="overview">總覽</button>
             <button type="button" role="tab" data-tab="response">頻響</button>
             <button type="button" role="tab" data-tab="low">低頻</button>
             <button type="button" role="tab" data-tab="reflect">反射</button>
@@ -90,7 +91,7 @@
             <h2 id="result-choice-title">挑方案</h2><div id="result-choices" role="radiogroup" aria-labelledby="result-choice-title"></div>
             <button id="result-opened" type="button" hidden>看這一跑</button>
           </section>
-          <h2 id="result-treatment-title">貼前貼後</h2>
+          <h2 id="result-treatment-title">原牆 → 貼後</h2>
           <p id="result-choice-context" class="rs-cap" hidden></p>
           <div class="rs-headrow"><p id="result-headline"></p><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
           <div class="rs-grid">
@@ -115,7 +116,7 @@
       <section><h2>各類結果</h2><p id="ranking-state"></p><p id="ranking-approximation" hidden></p><p id="ideal-source-note"></p><p id="cost-note"></p><div id="categories"></div>
         <details id="category-details"><summary>技術細節（評估器版本、原因碼）</summary><div id="category-technical"></div></details></section>
       <section id="zone-result" hidden><h2>逐區表與改善多少</h2>
-        <h3>改善多少（跟原牆基準比；每一區的原牆怎麼來，看逐區表最後一欄）</h3><p id="zone-state" aria-live="polite"></p>
+        <h3>改善多少（原牆 → 貼後。每一區的原牆怎麼來，看逐區表最後一欄）</h3><p id="zone-state" aria-live="polite"></p>
         <p id="zone-start-state" aria-live="polite"></p>
         <p id="zone-baseline-link" hidden><a href="#">打開原牆基準那一份結果</a></p>
         <div id="zone-improvement"></div><p id="zone-total-note"></p><p id="zone-improvement-note"></p>

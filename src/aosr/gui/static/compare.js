@@ -6,12 +6,8 @@ let currentPair;
 const [aId, bId] = location.pathname.split("/").slice(-2);
 // A、B 兩條線的顏色與線型（只為分得出哪一條）；圖上與匯出圖片的圖例共用這一份。
 // 不讀 uPlot 畫完的 series.stroke：畫完後那一格被換成函式，拿去當顏色會退回黑色。
-// 顏色從外框的色票讀（app.css，#1350），深底上分得開；讀不到才用後面的備用色。
-const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-const LINE_COLORS = [css("--c1", "#6fa8dc"), css("--c2", "#ef8a2e")];
-const AXIS = () => ({stroke: css("--soft", "#a0a7ad"), grid: {stroke: css("--line", "#363b40"), width: 1},
-                      ticks: {stroke: css("--line", "#363b40"), width: 1}});
-const LINE_DASHES = [[], [8, 5]];
+const LINE_COLORS = [FREQUENCY_COLORS.left, FREQUENCY_COLORS.right];
+const LINE_DASHES = [[], FREQUENCY_DASH];
 
 function node(name, value) {
   const element = document.createElement(name);
@@ -45,7 +41,7 @@ function drawChart(pair) {
     // 圖例記號跟線一樣分實線、虛線，不只靠顏色分 A、B。
     legend: {live: false, markers: {dash: (u, i) => (u.series[i].dash || []).length ? "dashed" : "solid"}},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}},
-    axes: [{label: view.labels.frequency_axis, ...AXIS()}, {label: view.labels.level_axis, ...AXIS()}],
+    axes: [{label: view.labels.frequency_axis, ...frequencyAxis()}, {label: view.labels.level_axis, ...frequencyAxis()}],
     series: [{}, ...lines.map((item, index) => ({
       label: item.legend_text, stroke: LINE_COLORS[index], width: 1.5,
       dash: LINE_DASHES[index], spanGaps: true}))]},

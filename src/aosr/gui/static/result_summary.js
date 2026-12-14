@@ -1,8 +1,8 @@
-// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 改後）加原牆那一行，
+// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 貼後）加原牆那一行，
 // 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
-// node／tableElement／speakerName／pointName／AXIS 借 results.js 的（同一頁的一般腳本共用全域）。
+// node／tableElement／speakerName／pointName 借 results.js 的（同一頁的一般腳本共用全域）。
 // 原牆自動算（KKT 12-01）：開算設計時一起開、結果頁打開時沒有就由 zone_result.js 自己開；這裡沒有按鈕，只照狀態寫一行。
 (() => {
 const NS = "http://www.w3.org/2000/svg";
@@ -12,7 +12,7 @@ const VIEWS = ["3d", "plan", "side"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
 const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, role: null, path: null};
-const overviewResponse = {range: "low", channel: "both"};
+const mainResponse = {range: "low", channel: "both"};
 let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
@@ -59,7 +59,7 @@ function tagsFor(category) {
 }
 function tag(index) { return element("span", "rs-tag", `N${index + 1}`); }
 
-// 原牆算好了：數字寫成「原牆 → 改後」（原牆那個小一號、淡一點）；還沒算好只寫改後，原牆的狀態只在原牆那一格講一次。
+// 原牆算好了：數字寫成「原牆 → 貼後」（原牆那個小一號、淡一點）；還沒算好只寫貼後，原牆的狀態只在原牆那一格講一次。
 function figureCard(figure, before) {
   const card = element("div", "rs-figure");
   card.dataset.key = figure.key; card.dataset.verdict = figure.verdict;
@@ -389,11 +389,11 @@ function chart(target, lines, height = 320, spread = null) {
   }
   first.charts.push(new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
-    axes: [{...AXIS(), space: 30, filter: (_plot, values) => values, splits: (u) => {
+    axes: [{...frequencyAxis(), space: 30, filter: (_plot, values) => values, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
       return high / low > 30 ? inside.filter((value) => ![30, 40, 60, 80, 150, 300, 20000].includes(value)) : inside;
-    }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...AXIS()}], series}, data, target));
-  // 圖例：一條線一個短樣子＋名字（設計稿：「— 改造後  --- 原牆」），不用 uPlot 那排框框。
+    }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...frequencyAxis()}], series}, data, target));
+  // 圖例與曲線用同一組顏色、線型。
   const key = element("p", "rs-key");
   for (const item of series.slice(1)) {
     if (item.label.startsWith("座位範圍")) { if (item.label.endsWith("（上緣）")) key.append(swatch(null), element("span", "", "座位範圍")); continue; }
@@ -409,48 +409,41 @@ function swatch(item) {
   else mark.classList.add("rs-swatch-band");
   return mark;
 }
-const shade = (index) => index === 0 ? ink() : soft();
-
-function paneResponse(pane) {
-  const box = element("div", "rs-chart");
-  box.id = "summary-chart";
-  pane.append(element("p", "rs-cap", "主位頻響 · 每支喇叭一條"), box);
-  const after = curves(first.view, (item) => item.receiver_role === "primary");
-  const before = first.baseline ? curves(first.baseline, (item) => item.receiver_role === "primary") : [];
-  chart(box, [...after.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（改造後）`, stroke: shade(index)})),
-    ...before.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: shade(index), width: 1, dash: [5, 4]}))]);
-  pane.append(moreLink("response-section", "每個位置的頻響"));
+function responseLine(curve, original = false) {
+  const treatment = original ? "原牆" : "貼後";
+  return {...curve, label: `${speakerName(curve.role)}（${treatment}）`,
+    stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
-function paneOverview(pane) {
-  const box = element("div", "rs-chart rs-overview-chart");
-  box.id = "summary-chart";
-  pane.append(box);
+
+function panePrimaryResponse(pane) {
+  const overview = first.tab === "overview", filterChannels = overview || first.tab === "unsure";
   const read = pickedChoice?.preview || first.view;
-  const registered = read.frequency_responses;
-  const upTo = overviewResponse.range === "low" ? 300 : Infinity;
-  const channel = overviewResponse.channel;
+  const upTo = overview && mainResponse.range === "low" ? 300 : Infinity;
+  const channel = filterChannels ? mainResponse.channel : "both";
   const chosen = (item) => item.receiver_role === "primary" && (channel === "both" || item.role === channel);
   const after = curves(read, chosen, upTo).filter((curve) => curve.x.length > 1);
-  const original = !pickedChoice && first.baseline && byId("result-overlay").checked;
+  const original = !pickedChoice && first.baseline && (!overview || byId("result-overlay").checked);
   const before = original ? curves(first.baseline, chosen, upTo) : [];
   const matching = before.filter((curve) => after.length && sameAxis(curve.x, after[0].x));
-  const parts = [
-    ...after.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（${pickedChoice?.label || "貼後"}）`,
-      stroke: shade(index), width: 2})),
-    ...matching.map((curve) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: soft(), width: 1, dash: [5, 4]})),
-  ];
-  chart(box, parts, 420);
+  const box = element("div", "rs-chart");
+  box.id = "summary-chart";
+  if (!overview) pane.append(element("p", "rs-cap", "主位頻響 · 全頻"));
+  pane.append(box);
+  chart(box, [...after.map((curve) => responseLine(curve)), ...matching.map((curve) => responseLine(curve, true))],
+    overview ? 420 : 320);
   if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (after.length && before.length !== matching.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
-  byId("result-overlay-label").hidden = pickedChoice || !first.baseline;
+  if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
+
+  byId("result-overlay-label").hidden = !overview || Boolean(pickedChoice) || !first.baseline;
   for (const button of byId("result-response-controls").querySelectorAll("[data-channel]")) {
     const role = button.dataset.channel;
-    button.hidden = role !== "both" && !registered.some((item) => item.role === role);
+    button.hidden = role !== "both" && !read.frequency_responses.some((item) => item.role === role);
   }
 }
 
-// 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz：主位白線、淡帶＝主位與周圍各點的範圍（REDI 樣本報告那一種）；左右喇叭切換。
+// 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz 的主位頻響、淡帶＝主位與周圍各點的範圍。
 function paneLow(pane) {
   const figures = Object.fromEntries(first.view.summary.figures.map((figure) => [figure.key, figure]));
   const roles = [...new Set(first.view.frequency_responses.map((item) => item.role))];
@@ -470,9 +463,9 @@ function paneLow(pane) {
   box.id = "low-chart";
   pane.append(element("p", "rs-cap", `${speakerName(first.role)} · 主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · 淡帶＝主位與周圍 ${seats} 點的範圍`), numbers, box);
   const before = first.baseline ? curves(first.baseline, (item) => item.role === first.role && item.receiver_role === "primary", 300) : [];
-  chart(box, [...lines.filter((curve) => curve.item.receiver_role === "primary").map((curve) =>
-    ({...curve, label: "主位（改造後）", stroke: ink(), width: 1.8})),
-    ...before.map((curve) => ({...curve, label: "主位（原牆）", stroke: soft(), width: 1, dash: [5, 4]}))], 320, lines);
+  const primary = lines.filter((curve) => curve.item.receiver_role === "primary");
+  chart(box, [...primary.map((curve) => responseLine(curve)), ...before.map((curve) => responseLine(curve, true))],
+    320, lines);
   pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
 // 聽位＝座位差異（KKT 12-05「不是 deviation 喔」）：周圍各點減主位（dB），0 dB 線＝主位，淡帶＝各點差的範圍，20–300 Hz；
@@ -652,15 +645,17 @@ function paneDecay(pane) {
   pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 折線＝本方案、淡帶＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }
 
-const PANES = {overview: paneOverview, response: paneResponse, low: paneLow, reflect: paneReflect,
-  decay: paneDecay, seats: paneSeats, unsure: paneResponse};
+const PANES = {overview: panePrimaryResponse, response: panePrimaryResponse, low: paneLow, reflect: paneReflect,
+  decay: paneDecay, seats: paneSeats, unsure: panePrimaryResponse};
 function drawPane() {
   for (const made of first.charts) made.destroy();
   first.charts = [];
   const pane = byId("rs-pane");
   pane.replaceChildren();
   pane.dataset.pane = first.tab;
-  byId("result-response-controls").hidden = first.tab !== "overview";
+  const controls = byId("result-response-controls");
+  controls.hidden = first.tab !== "overview" && first.tab !== "unsure";
+  for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
   byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
   for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
@@ -702,7 +697,7 @@ function fallBackWithoutBuild() {
   }
 }
 
-// 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
+// 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 貼後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box"), problem = window.zoneBaselineProblem;
@@ -711,7 +706,7 @@ function drawBaseline() {
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
   byId("baseline-say").textContent = zones?.state === "done"
-    ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
+    ? (first.baseline ? "每一格：原牆 → 貼後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
     : problem || (!zones ? "原牆讀取中" : zones.running || zones.auto_start ? "原牆還在算" : zones.state_text);
 }
 // 讀原牆那一份的數字；讀不到就照講、下一次讀到附表時再試（不記成讀過）。
@@ -856,7 +851,7 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const button of controls.querySelectorAll("[data-range], [data-channel]")) {
     const key = button.hasAttribute("data-range") ? "range" : "channel";
     button.onclick = () => {
-      overviewResponse[key] = button.dataset[key];
+      mainResponse[key] = button.dataset[key];
       for (const other of controls.querySelectorAll(`[data-${key}]`))
         other.setAttribute("aria-pressed", String(other === button));
       drawPane();

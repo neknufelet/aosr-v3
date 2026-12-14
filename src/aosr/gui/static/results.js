@@ -55,13 +55,6 @@ function visibleResponses() {
   return selectedPair ? candidates.filter((item) =>
     item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id) : candidates;
 }
-// 曲線顏色（只是畫面上分得出哪一條，不帶任何意義），八條線色都在色票（#1350）。
-// 顏色從外框的色票讀（app.css，#1350），深底上分得開；讀不到才用後面的備用色。
-const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-const LINE_COLORS = [["--c1", "#6fa8dc"], ["--c2", "#ef8a2e"], ["--c3", "#8fbf7f"], ["--c4", "#b39ddb"],
-  ["--c5", "#e88fb4"], ["--c6", "#5fc3d6"], ["--c7", "#d4c95a"], ["--c8", "#c0c4c8"]].map(([name, fallback]) => css(name, fallback));
-const AXIS = () => ({stroke: css("--soft", "#a0a7ad"), grid: {stroke: css("--line", "#363b40"), width: 1},
-                      ticks: {stroke: css("--line", "#363b40"), width: 1}});
 function drawChart() {
   const responses = visibleResponses();
   if (plot) plot.destroy();
@@ -74,11 +67,13 @@ function drawChart() {
   plot = new uPlot({width: Math.min($("chart").clientWidth || 900, 900), height: 420,
     // 圖例只列每條線的名字與顏色，不跟著游標印數值（uPlot 預設會多一格英文「Value」和一排「--」）。
     legend: {live: false},
+    // 同聲道的線同色。指到位置的圖例時，先凸顯該位置的線。
+    cursor: {focus: {prox: 0}},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}},
-    axes: [{label: view.labels.frequency_axis, ...AXIS()}, {label: view.labels.level_axis, ...AXIS()}],
-    series: [{}, ...responses.map((item, index) => ({
+    axes: [{label: view.labels.frequency_axis, ...frequencyAxis()}, {label: view.labels.level_axis, ...frequencyAxis()}],
+    series: [{}, ...responses.map((item) => ({
       label: `${speakerName(item.role)} → ${pointName(item.receiver_id)}`,
-      stroke: LINE_COLORS[index % LINE_COLORS.length], width: 1.5}))]},
+      stroke: frequencyStroke(item.role), width: 1.5}))]},
     [aligned[0], ...series], $("chart"));
 }
 function drawPair() {

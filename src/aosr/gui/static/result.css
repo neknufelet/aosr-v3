@@ -213,7 +213,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-tip{position:absolute;transform:translate(-50%,calc(-100% - 10px));pointer-events:none;background:var(--panel,#2f3135);border:1px solid var(--line-strong);padding:4px 8px;font-size:12px;white-space:nowrap;display:flex;flex-direction:column;gap:2px;z-index:2}
 .rs-tip[hidden]{display:none}
 
-/* 貼前貼後：主位頻響放在最前面，右欄先挑方案再看數字與貼材。 */
+/* 總覽：主位頻響放在最前面，右欄先挑方案再看數字與貼材。 */
 .rs-subhead{display:flex;align-items:center;gap:16px;padding:10px 28px;border-bottom:1px solid var(--line);font-size:13px}
 .rs-subhead strong{font-weight:500;overflow-wrap:anywhere}
 .rs-subhead .rs-deeper{margin-inline-start:auto}
@@ -222,8 +222,6 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols[data-tab=overview] .rs-left{display:flex;align-items:stretch}
 .rs-cols[data-tab=overview] .rs-roomcol{order:1;margin-top:16px}
 .rs-cols[data-tab=overview] .rs-tabbody{padding:8px 0 0}
-.rs-overview-chart{background:var(--sunk);border:1px solid var(--line);padding:4px 0 2px}
-.rs-overview-chart>.rs-cap{padding:12px}
 .rs-stability{margin:14px 0 0;padding:8px 12px;font-size:13px}
 .rs-stability p{margin:.45rem 0 0;color:var(--soft)}
 .rs-cols .rs-choice-box{margin:0 0 17px}

@@ -45,7 +45,7 @@ function materialCell(cell, name, facts, detail, tail) {
   }
 }
 function zoneRowsTable(rows) {
-  const element = tableElement(["牆", "區", "位置與尺寸（公尺）", "做法", "設計的材料", "原牆基準的材料（怎麼來）"],
+  const element = tableElement(["牆", "區", "位置與尺寸（公尺）", "做法", "貼後的材料", "原牆的材料（怎麼來）"],
     rows.map((row) => [row.wall, row.zone, `${row.place}\n${row.size}，${row.area}`, row.mode, row.design,
       `${row.baseline}\n（${row.baseline_source}）`]));
   rows.forEach((row, index) => {
@@ -60,7 +60,7 @@ function zoneRowsTable(rows) {
 }
 function zoneImprovementTable(improvement) {
   const lines = [...improvement.rows, ...(improvement.total ? [improvement.total] : [])];
-  const element = tableElement(["類別", "原牆基準（扣分）", "這一套（扣分）", "差多少（扣分越低越好，綠色＝改善）"],
+  const element = tableElement(["類別", "原牆（扣分）", "貼後（扣分）", "差多少（扣分越低越好，綠色＝改善）"],
     lines.map((row) => [row.category, row.baseline, row.design, row.change]));
   lines.forEach((row, index) => { element.rows[index + 1].cells[3].dataset.verdict = row.verdict; });
   if (improvement.total) element.rows[lines.length].classList.add("zone-total");
