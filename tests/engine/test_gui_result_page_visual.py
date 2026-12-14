@@ -75,27 +75,27 @@ def test_legend_names_each_line_without_cursor_values(tmp_path: Path, browser: B
         # uPlot 跟游標的圖例會多一格英文「Value」，每條線後面掛「: --」。
         assert "Value" not in legend and "--" not in legend
         responses = [item for item in data["frequency_responses"]
-                     if item["role"] == data["frequency_responses"][0]["role"]
-                     and item["receiver_role"] in {"primary", "surrounding"}]
+                     if item["receiver_role"] in {"primary", "surrounding"}]
         speakers, points = data["speaker_names"], data["point_names"]
         assert isinstance(speakers, dict) and isinstance(points, dict)
         assert set(_legend_labels(page)) == {
             f"{speakers[item['role']]} → {points[item['receiver_id']]}" for item in responses}
         # 同一聲道的線同色。位置各有圖例，指到哪個位置就凸顯那條曲線。
         entries = page.locator("#chart .u-legend .u-series")
-        colours = entries.locator(".u-marker").evaluate_all(
-            "nodes => nodes.map((node) => getComputedStyle(node).borderColor)")
-        assert colours and set(colours) == {"rgb(127, 178, 232)"}
+        colours = entries.evaluate_all("""nodes => Object.fromEntries(nodes.map(node => [
+            node.innerText, getComputedStyle(node.querySelector(".u-marker")).borderColor]))""")
+        rgb = {"left": "rgb(127, 178, 232)", "right": "rgb(243, 154, 91)"}
+        assert colours == {f"{speakers[item['role']]} → {points[item['receiver_id']]}": rgb[item["role"]]
+                           for item in responses}
         first, second = entries.nth(0), entries.nth(1)
         first.locator(".u-label").hover()
         assert float(second.evaluate("node => getComputedStyle(node).opacity")) < 1
         second.locator(".u-label").hover()
         assert float(first.evaluate("node => getComputedStyle(node).opacity")) < 1
         assert second.evaluate("node => getComputedStyle(node).opacity") == "1"
-        # 喇叭按鈕也是顯示名，目前選的那一顆標著。
-        assert page.locator("#speaker-buttons button").all_inner_texts() == list(dict.fromkeys(
-            speakers[item["role"]] for item in data["frequency_responses"]))
-        assert page.locator("#speaker-buttons button").first.get_attribute("aria-pressed") == "true"
+        # 總覽與全部明細同一種開關，詳細頻響預設顯示左右。
+        assert page.locator("#speaker-buttons button").all_inner_texts() == ["L", "R"]
+        assert page.locator('#speaker-buttons button[aria-pressed="true"]').count() == 2
         _assert_text_is_formatted(page)
         _assert_quiet(watched)
 
@@ -322,10 +322,11 @@ def test_rerun_that_does_not_start_says_why_and_can_be_pressed_again(tmp_path: P
 
 # 考卷資料只有主位與一個周圍點，沒有周圍點彼此的配對：把主位那一對換成「周圍點彼此」塞進去，考下拉選單接得上。
 ADD_PEER_PAIR_JS = """() => {
-  const choice = view.listening_area.pair_choices.find((item) => item.role === selectedRole);
+  const role = view.frequency_responses[0].role;
+  const choice = view.listening_area.pair_choices.find((item) => item.role === role);
   const swap = (item) => ({...item, group: "surrounding_to_surrounding",
     reference_id: item.receiver_id, receiver_id: item.reference_id});
-  view.listening_area.pairs.push(...view.listening_area.pairs.filter((item) => item.role === selectedRole &&
+  view.listening_area.pairs.push(...view.listening_area.pairs.filter((item) => item.role === role &&
     item.receiver_id === choice.receiver_id && item.reference_id === choice.reference_id).map(swap));
   view.listening_area.pair_choices.push({...swap(choice), text: "考卷用的一對"});
   drawListening();

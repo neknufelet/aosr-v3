@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_baseline_auto_browser import _routes, _zones
@@ -64,11 +64,13 @@ def test_response_chart_uses_the_page_background_and_channel_line_styles(treated
     strokes = canvas.evaluate("node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
     colors = {tuple(stroke) for stroke in strokes or []}
     assert {(BLUE, False), (BLUE, True)} <= colors
+    assert {(ORANGE, False), (ORANGE, True)} <= colors
     if tab == "low":
-        treated_page.locator('#rs-pane [data-role="right"]').click()
+        treated_page.locator('#result-response-controls [data-channel="left"]').click()
         strokes = canvas.evaluate("node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
         colors = {tuple(stroke) for stroke in strokes or []}
-    assert {(ORANGE, False), (ORANGE, True)} <= colors
+        assert {(ORANGE, False), (ORANGE, True)} <= colors
+        assert all(color != BLUE for color, _ in colors)
     actual, page_background = canvas.evaluate(BACKGROUNDS)
     assert actual == page_background
 
@@ -154,9 +156,10 @@ def test_frequency_details_keep_the_channel_color_at_each_position(treated_page:
     chart = treated_page.locator("#chart")
     canvas = chart.locator("canvas")
     expect(canvas).to_be_visible()
-    for role, rgb, color, other in (("left", "rgb(127, 178, 232)", BLUE, ORANGE),
-                                    ("right", "rgb(243, 154, 91)", ORANGE, BLUE)):
-        treated_page.locator(f'#speaker-buttons [data-role="{role}"]').click()
+    for hidden, rgb, color, other in (("right", "rgb(127, 178, 232)", BLUE, ORANGE),
+                                      ("left", "rgb(243, 154, 91)", ORANGE, BLUE)):
+        toggle = treated_page.locator(f'#speaker-buttons [data-channel="{hidden}"]')
+        toggle.click()
         markers = chart.locator(".u-series .u-marker").evaluate_all(
             "nodes => nodes.map(node => [getComputedStyle(node).borderTopColor, getComputedStyle(node).borderTopStyle])")
         assert len(markers) > 1
@@ -164,3 +167,126 @@ def test_frequency_details_keep_the_channel_color_at_each_position(treated_page:
         strokes = canvas.evaluate("node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
         assert [color, False] in strokes
         assert all(stroke[0] != other for stroke in strokes)
+        toggle.click()
+
+
+@pytest.mark.parametrize("tab", ["頻響", "不確定", "低頻"])
+def test_r4_original_wall_checkbox_controls_each_overlay(treated_page: Page, tab: str) -> None:
+    overlay = treated_page.get_by_role("checkbox", name="原牆", exact=True)
+    original_position = overlay.bounding_box()
+    assert original_position is not None
+    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    expect(overlay).to_be_checked(timeout=2_000)
+    position = overlay.bounding_box()
+    assert position is not None and position["x"] == original_position["x"]
+    canvas = treated_page.locator("#rs-pane canvas")
+    legend = treated_page.locator("#rs-pane .rs-key")
+    for checked in (False, True):
+        overlay.set_checked(checked)
+        strokes = canvas.evaluate("node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
+        assert {tuple(stroke) for stroke in strokes if stroke[0] in (BLUE, ORANGE) and stroke[1]} == (
+            {(BLUE, True), (ORANGE, True)} if checked else set())
+        expect(legend.get_by_text("原牆")).to_have_count(2 if checked else 0)
+    overlay.uncheck()
+    treated_page.get_by_role("tab", name="總覽", exact=True).click()
+    expect(overlay).not_to_be_checked()
+
+
+# 用真的結果頁和兩組不同數值的曲線。原本一個周圍點會畫單線，這裡加一個周圍點才有兩條真正的淡帶。
+def _extra_surrounding_point(route: Route) -> None:
+    data = route.fetch().json()
+    for role, values in (("left", (3.2, 1.1)), ("right", (5.7, 2.4))):
+        extra = next(item for item in data["frequency_responses"]
+                     if item["role"] == role and item["receiver_role"] == "surrounding")
+        data["frequency_responses"].append({**extra, "receiver_id": "extra-test-seat"})
+        plots = data["frequency_plot_data"][role]
+        plots.append([level + values[1] if level is not None else None for level in plots[-1]])
+        for key, value in zip(("low_frequency", "seats"), values, strict=True):
+            figure = next(entry for entry in data["summary"]["figures"] if entry["key"] == key)
+            figure.setdefault("channels", {})[role] = f"{value} dB"
+    route.fulfill(json=data)
+
+
+BAND_PAINT = """() => {
+    const fill = CanvasRenderingContext2D.prototype.fill;
+    const sample = document.createElement("canvas").getContext("2d");
+    CanvasRenderingContext2D.prototype.fill = function (...args) {
+        sample.clearRect(0, 0, 1, 1);
+        sample.fillStyle = this.fillStyle;
+        sample.fillRect(0, 0, 1, 1);
+        (this.canvas.fills ??= []).push([...sample.getImageData(0, 0, 1, 1).data]);
+        return fill.apply(this, args);
+    };
+}"""
+
+
+@pytest.mark.parametrize("tab, l_values, r_values", [
+    ("聽位", ("1.1 dB",), ("2.4 dB",)),
+    ("低頻", ("3.2 dB", "1.1 dB"), ("5.7 dB", "2.4 dB")),
+])
+def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
+        treated_page: Page, tab: str, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
+    treated_page.route(f"**/api/results/{RUN_ID}", _extra_surrounding_point)
+    treated_page.add_init_script(f"({BAND_PAINT})()")
+    treated_page.reload(wait_until="domcontentloaded")
+    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    group = treated_page.get_by_role("group", name="看哪一支喇叭")
+    expect(group.get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
+    left, right = group.get_by_role("button").all()
+    expect(left).to_have_css("background-color", "rgb(127, 178, 232)")
+    expect(right).to_have_css("background-color", "rgb(243, 154, 91)")
+    _assert_bands_and_values(treated_page, l_values, r_values)
+    right.click()
+    expect(left).to_be_disabled()
+    _assert_bands_and_values(treated_page, l_values, ())
+    right.click()
+    left.click()
+    expect(right).to_be_disabled()
+    _assert_bands_and_values(treated_page, (), r_values)
+
+
+def _assert_bands_and_values(page: Page, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
+    numbers = page.locator("#rs-pane .rs-big")
+    legend = page.locator("#rs-pane .rs-key")
+    canvas = page.locator("#rs-pane canvas")
+    paint = canvas.evaluate("""node => new Promise(resolve => requestAnimationFrame(() => resolve({
+        fills: node.fills || [], strokes: node.strokes || []
+    })))""")
+    for role, values, rgb, hex_color in (("L", l_values, (127, 178, 232), BLUE),
+                                          ("R", r_values, (243, 154, 91), ORANGE)):
+        expect(numbers.locator(f'[data-channel="{role}"] b')).to_have_text(list(values))
+        assert any(max(abs(actual - wanted) for actual, wanted in zip(
+            paint_rgb, rgb, strict=True)) < 6 and 0 < alpha < 255 for *paint_rgb, alpha in paint["fills"]) == bool(values)
+        assert any(color == hex_color for color, _ in paint["strokes"]) == bool(values)
+        marks = legend.get_by_text(re.compile(rf"^{role} "))
+        if values:
+            expect(marks.first).to_be_visible()
+        else:
+            expect(marks).to_have_count(0)
+
+
+def test_r4_reflection_channels_filter_stems_in_the_shared_toolbar(treated_page: Page) -> None:
+    treated_page.get_by_role("tab", name="反射", exact=True).click()
+    buttons = treated_page.get_by_role("group", name="看哪一支喇叭").get_by_role("button")
+    expect(buttons).to_have_text(["L", "R"], timeout=2_000)
+    left, right = buttons.all()
+    for role, rgb in (("left", "rgb(127, 178, 232)"), ("right", "rgb(243, 154, 91)")):
+        stems = treated_page.locator(f'#reflect-chart g[data-channel="{role}"] .rs-stem')
+        expect(stems.first).to_have_css("stroke", rgb)
+    left.click()
+    expect(right).to_be_disabled()
+    expect(treated_page.locator('#reflect-chart g[data-channel="left"]')).to_have_count(0)
+    expect(treated_page.locator('#reflect-chart g[data-channel="right"]').first).to_be_visible()
+
+
+def test_r4_frequency_details_default_to_both_channels(treated_page: Page) -> None:
+    chart = treated_page.locator("#chart .u-legend")
+    buttons = treated_page.locator("#speaker-buttons button")
+    expect(buttons).to_have_text(["L", "R"], timeout=2_000)
+    left, right = buttons.all()
+    expect(chart).to_contain_text("左聲道")
+    expect(chart).to_contain_text("右聲道")
+    right.click()
+    expect(left).to_be_disabled()
+    expect(chart).to_contain_text("左聲道")
+    expect(chart).not_to_contain_text("右聲道")

@@ -20,6 +20,12 @@
   <script src="/static/results.js" defer></script>
 </head>
 <body class="app">
+<template id="result-channel-template">
+  <span class="rs-channels" role="group">
+    <button type="button" data-channel="left" aria-pressed="true" title="左聲道">L</button>
+    <button type="button" data-channel="right" aria-pressed="true" title="右聲道">R</button>
+  </span>
+</template>
 <div class="app-cols rs-page">
   <main class="app-center">
     <p id="server-notice" class="notice" hidden></p><p id="run-notice" class="notice" hidden></p>
@@ -51,16 +57,13 @@
           </div>
           <section id="result-data" class="rs-data" aria-label="聲學數據">
             <div id="result-response-controls" class="rs-response-controls">
+              <span id="result-channels"></span>
+              <label id="result-overlay-label" hidden><input type="checkbox" id="result-overlay" checked> 原牆</label>
               <span class="seg" role="group" aria-label="頻率範圍" data-overview-only>
                 <button type="button" data-range="low" aria-pressed="true">低頻</button>
                 <button type="button" data-range="all" aria-pressed="false">全頻</button>
               </span>
-              <span class="rs-channels" role="group" aria-label="看哪一支喇叭">
-                <button type="button" data-channel="left" aria-pressed="true" title="左聲道">L</button>
-                <button type="button" data-channel="right" aria-pressed="true" title="右聲道">R</button>
-              </span>
               <span data-overview-only>主位</span>
-              <label id="result-overlay-label" hidden><input type="checkbox" id="result-overlay" checked> 原牆</label>
             </div>
             <div class="rs-tabbody"><div class="rs-pane" id="rs-pane"></div></div>
             <details class="rs-stability" id="result-stability">

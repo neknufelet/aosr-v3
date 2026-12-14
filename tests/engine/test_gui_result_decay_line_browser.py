@@ -50,7 +50,9 @@ def test_the_seats_tab_is_the_surrounding_points_minus_the_main_seat(
             expect(chart).not_to_have_class("rs-pending")
             expect(page.locator("#rs-pane")).not_to_contain_text("之後的計算才有")
             expect(page.locator("#rs-pane")).to_contain_text("座位差異")
-            expect(page.locator("#rs-pane .rs-seg button")).to_have_count(2)  # 左右喇叭各看各的
+            buttons = page.locator("#result-response-controls .rs-channels button")
+            expect(buttons).to_have_text(["L", "R"])
+            expect(page.locator('#result-response-controls .rs-channels button[aria-pressed="true"]')).to_have_count(2)
             expect(page.locator("#rs-pane")).to_contain_text("減主位")
         finally:
             page.close()

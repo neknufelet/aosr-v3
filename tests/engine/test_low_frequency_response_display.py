@@ -6,15 +6,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from playwright.sync_api import Browser, Route, expect
 
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import (
     QualityPurpose, QualityTargets, SettingEntry, TargetEntry, WeightTable, load_quality_targets,
 )
+from aosr.gui.app import GuiHandlers
 from aosr.gui.result_view import build_result_view
 from aosr.reporting import scheme_cli
 from aosr.reporting.compare import compare_results
+from aosr.reporting.evaluation import LoadedResult, ResultStanding
 from aosr.reporting.result import SchemeResult
 from aosr.scoring import ranking
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
@@ -26,6 +29,7 @@ from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, SCORED_RANGE_KEY, WEIGHTS_KEY
 from tests.engine._cross_cpu_tolerance import SCORING_ABS, SCORING_REL
 from tests.engine._stage_one_low_frequency_curves import DIRECTIONS, candidate, speaker
+from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser
 from tests.engine.test_gui_compare_view import _renamed, _view
 from tests.engine.test_low_frequency_response_reload import saved as saved
 
@@ -178,9 +182,9 @@ def test_worst_channel_names_the_right_speaker_when_it_is_worse(saved: SchemeRes
     assert_details(row.note, low_frequency(changed))
 
 
-def test_each_speaker_has_its_own_numbers_on_the_result_page(saved: SchemeResult) -> None:
-    """抓結果頁低頻那一格切左右喇叭時兩個數仍是兩聲道平均（逐塊審主線第四步 Astra 高 4a-04）：每支喇叭帶自己那一支的
-    起伏與座位差異（照聲道角色），左右造得不一樣印出來也不一樣；平均那一格照舊。答案直接讀每支喇叭自己的評估。"""
+def test_each_speaker_has_its_own_numbers_on_the_result_page(
+        saved: SchemeResult, tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
+    """各聲道的畫面數字照自己的評估，舊資料只有整體數字時也標明是整體。"""
     from aosr.gui.result_summary import build_summary
     ripple = 3.0 * np.sin(np.arange(len(ZEROS)))
     changed = measured(saved, speaker(ZEROS, {name: ZEROS + 1.0 for name in DIRECTIONS}, speaker_id="left"),
@@ -195,8 +199,42 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(saved: SchemeResult
     assert low.channels == {roles[key]: f"{value.own_line_ripple_rms_db:.1f} dB" for key, value in own.items() if value}
     assert seats.channels == {roles[key]: f"{value.seat_robustness_rms_db:.1f} dB" for key, value in own.items() if value}
     assert len(set(low.channels.values())) == len(set(seats.channels.values())) == 2
-    script = (Path(__file__).parents[2] / "src/aosr/gui/static/result_summary.js").read_text(encoding="utf-8")
-    assert "figure.channels?.[first.role] ?? figure.value_text" in script
+    _save(tmp_path, changed)
+
+    def load_current(_self: GuiHandlers, _path: Path, _targets: Path) -> LoadedResult:
+        # 保留考卷刻意放進這次結果的逐聲道評估，頁面資料和畫圖仍走正式路徑。
+        return LoadedResult(changed, ResultStanding.CURRENT, changed.candidate)
+
+    def remove_channel_figures(route: Route) -> None:
+        data = route.fetch().json()
+        for figure in data["summary"]["figures"]:
+            if figure["key"] in {"low_frequency", "seats"}:
+                figure.pop("channels", None)
+        route.fulfill(json=data)
+
+    monkeypatch.setattr(GuiHandlers, "_load_result", load_current)
+    with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
+        page = watched.page
+        tab = page.get_by_role("tab", name="低頻", exact=True)
+        tab.click()
+        numbers = page.locator("#rs-pane .rs-big")
+        expected = {letter: [low.channels[role], seats.channels[role]]
+                    for letter, role in (("L", "left"), ("R", "right"))}
+        for letter in expected:
+            expect(numbers.locator(f'[data-channel="{letter}"] b')).to_have_text(expected[letter])
+        for hidden, shown in (("R", "L"), ("L", "R")):
+            toggle = page.locator("#result-channels").get_by_role("button", name=hidden, exact=True)
+            toggle.click()
+            expect(numbers.locator("b")).to_have_text(expected[shown])
+            toggle.click()
+
+        page.route(f"**/api/results/{RUN_ID}", remove_channel_figures)
+        page.reload(wait_until="domcontentloaded")
+        expect(tab).to_have_attribute("aria-selected", "true")
+        expect(numbers.locator("b")).to_have_text(["量不到"] * 4)
+        expect(numbers.locator("small")).to_have_text(
+            [f"整體起伏 {low.value_text}", f"整體座位差異 {seats.value_text}"])
+        assert watched.page_errors == []
 
 
 @pytest.mark.parametrize("reason,chinese", [

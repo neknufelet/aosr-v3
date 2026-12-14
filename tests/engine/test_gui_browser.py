@@ -901,19 +901,21 @@ def test_results_page_draws_lines_for_every_speaker(tmp_path: Path, browser: Bro
         page = watched.page
         _wait_for_lines(page)
         speakers = in_step(page, "#speaker-buttons button")
-        assert speakers.all_inner_texts(), "沒有可切換的喇叭"
-        for index, name in enumerate(speakers.all_inner_texts()):
-            speakers.nth(index).click()
+        assert speakers.all_inner_texts() == ["L", "R"]
+        data = page.request.get(f"{base}/api/results/{RUN_ID}").json()
+        for hidden, active in ((0, "right"), (1, "left")):
+            speakers.nth(hidden).click()
             _wait_for_lines(page)
-            # 點了有反應：圖例換成這一支喇叭的線（「喇叭顯示名 → 座位顯示名」）。
+            # 關掉另一顆後，圖例只留開著的聲道，仍用伺服器的喇叭和位置顯示名。
+            name = data["speaker_names"][active]
             labels = _legend_labels(page)
             assert labels and all(label.startswith(f"{name} → ") for label in labels), (name, labels)
+            speakers.nth(hidden).click()
         _open_raw_folds(page)
         for section in ("#categories", "#alerts", "#reverb", "#reflections", "#summary"):
             assert page.locator(section).inner_text().strip(), section
         # 警戒標題照印伺服器拼好的字串，網頁不自己拼：先逐筆的峰谷與聆聽區，再按牆對合併的顫動。
         # 兩種都要有（考卷的峰谷是真的、顫動是塞的），順序與「顫動那幾塊才有 flutter 樣式」才量得出來。
-        data = page.request.get(f"{base}/api/results/{RUN_ID}").json()
         seats, flutter = data["alerts"], data["flutter_groups"]
         assert seats and flutter
         assert page.locator("#alerts h3").all_inner_texts() == [

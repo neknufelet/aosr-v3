@@ -1,7 +1,8 @@
 /* 結果頁只排版伺服器資料；聲學數值、暫定線與文字都由伺服器給。 */
 const $ = (id) => document.getElementById(id);
 let view;
-let selectedRole;
+let detailRoles = new Set();
+const showDetailChannels = setupResultChannels($("speaker-buttons"), drawDetailedFrequency, "明細頻響聲道");
 let selectedPair;
 let plot;
 const resultId = location.pathname.split("/").pop();
@@ -49,20 +50,14 @@ function button(target, caption, handler) {
   target.append(element);
   return element;
 }
-function visibleResponses() {
-  const candidates = view.frequency_responses.filter((item) => item.role === selectedRole &&
-    (item.receiver_role === "primary" || item.receiver_role === "surrounding"));
-  return selectedPair ? candidates.filter((item) =>
-    item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id) : candidates;
-}
+const hasDetailedResponse = (item) => item.receiver_role === "primary" || item.receiver_role === "surrounding";
 function drawChart() {
-  const responses = visibleResponses();
+  const lines = resultFrequencyCurves(view, (item) => detailRoles.has(item.role) && hasDetailedResponse(item) &&
+    (!selectedPair || item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id));
   if (plot) plot.destroy();
+  plot = null;
   $("chart").replaceChildren();
-  if (!responses.length) return;
-  const all = view.frequency_responses.filter((item) => item.role === selectedRole);
-  const aligned = view.frequency_plot_data[selectedRole];
-  const series = responses.map((item) => aligned[all.indexOf(item) + 1]);
+  if (!lines.length) return;
   // 每條線要指定顏色：uPlot 的曲線沒給 stroke 就不畫線。x 軸範圍照資料頭尾，不讓對數刻度自動拉到整十倍。
   plot = new uPlot({width: Math.min($("chart").clientWidth || 900, 900), height: 420,
     // 圖例只列每條線的名字與顏色，不跟著游標印數值（uPlot 預設會多一格英文「Value」和一排「--」）。
@@ -71,23 +66,23 @@ function drawChart() {
     cursor: {focus: {prox: 0}},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}},
     axes: [{label: view.labels.frequency_axis, ...frequencyAxis()}, {label: view.labels.level_axis, ...frequencyAxis()}],
-    series: [{}, ...responses.map((item) => ({
+    series: [{}, ...lines.map(({item}) => ({
       label: `${speakerName(item.role)} → ${pointName(item.receiver_id)}`,
       stroke: frequencyStroke(item.role), width: 1.5}))]},
-    [aligned[0], ...series], $("chart"));
+    resultPlotData(lines), $("chart"));
 }
 function drawPair() {
   $("pair-detail").replaceChildren();
   if (!selectedPair) return;
-  const rows = view.listening_area.pairs.filter((item) => item.role === selectedRole &&
+  const rows = view.listening_area.pairs.filter((item) => detailRoles.has(item.role) &&
     item.group === selectedPair.group && item.receiver_id === selectedPair.receiver_id &&
     item.reference_id === selectedPair.reference_id).map((item) => [
-      label(item.metric), `${item.value_text} ${item.unit}`,
+      resultChannelLetter(item.role), label(item.metric), `${item.value_text} ${item.unit}`,
       `${item.limit_text} ${item.unit}`, item.over_limit ? `${item.excess_text} ${item.unit}` : item.excess_text,
       item.status_text,
     ]);
   const heading = node("h3", selectedPair.text);
-  $("pair-detail").append(heading, tableElement(["量", "位置差", "暫定線", "超出多少", "狀態"], rows));
+  $("pair-detail").append(heading, tableElement(["聲道", "量", "位置差", "暫定線", "超出多少", "狀態"], rows));
 }
 // 目前選的那一顆按鈕看得出來（aria-pressed）；選的不是周圍點彼此時，下拉選單回到提示那一格。
 function markPairs() {
@@ -102,7 +97,9 @@ function markPairs() {
 function choosePair(pair) { selectedPair = pair; markPairs(); drawChart(); drawPair(); }
 function drawPairChoices() {
   const holder = $("pair-buttons"); holder.replaceChildren();
-  const choices = view.listening_area.pair_choices.filter((item) => item.role === selectedRole);
+  const active = view.listening_area.pair_choices.filter((item) => detailRoles.has(item.role));
+  // 同一對座位共用按鈕，量到的差值仍依聲道列出。
+  const choices = [...new Map(active.map((item) => [JSON.stringify([item.group, item.receiver_id, item.reference_id]), item])).values()];
   if (!choices.length) return;
   button(holder, "全部位置", () => choosePair(null));
   // 主位對周圍點：前面寫一次組名，按鈕只寫周圍點那一端（伺服器給的 button_text），六顆加選單才排得進一列。
@@ -135,7 +132,7 @@ function drawListening() {
   $("listening-status").textContent = view.listening_area.state === "unavailable" ?
     `不可估：${view.listening_area.reason_codes.map(label).join("、")}` : "";
   drawPairChoices();
-  const summaries = view.listening_area.summaries.filter((item) => item.role === selectedRole);
+  const summaries = view.listening_area.summaries.filter((item) => detailRoles.has(item.role));
   const element = table($("summary"), ["喇叭", "量", "組", "重要性加權平均", "最差位置對", "最差差值", "最差差距暫定線", "超出多少"],
     summaries.map((item) => [speakerName(item.role), label(item.metric), label(item.group),
       `${item.weighted_mean_text} ${item.unit}`, item.worst_pair_text,
@@ -149,19 +146,11 @@ function drawListening() {
   });
   drawPair();
 }
-function markSpeakers() {
-  for (const element of $("speaker-buttons").children)
-    element.setAttribute("aria-pressed", String(element.dataset.role === selectedRole));
-}
-function drawSpeakers() {
-  const target = $("speaker-buttons"); target.replaceChildren();
-  for (const role of [...new Set(view.frequency_responses.map((item) => item.role))]) {
-    const element = button(target, speakerName(role), () => {
-      selectedRole = role; selectedPair = null; markSpeakers(); drawChart(); drawListening();
-    });
-    element.dataset.role = role;
-  }
-  markSpeakers();
+function drawDetailedFrequency() {
+  detailRoles = showDetailChannels(view.frequency_responses.filter(hasDetailedResponse).map((item) => item.role));
+  selectedPair = null;
+  drawChart();
+  drawListening();
 }
 function drawCategories() {
   $("ranking-state").textContent = view.ranking_text;
@@ -415,8 +404,7 @@ async function load() {
   $("fingerprint-rerun").hidden = !view.rerun_url;
   if (view.rerun_url) $("fingerprint-rerun").onclick = () =>
     rerun(view.rerun_url, "fingerprint-rerun-state", $("fingerprint-rerun"));
-  selectedRole = view.frequency_responses[0]?.role;
-  drawSpeakers(); drawChart(); drawListening(); drawCategories(); drawAlerts(); drawReverb(); drawReflections(); drawFurniture(); drawConstructionNotes(); drawMeasuredWalls();
+  drawDetailedFrequency(); drawCategories(); drawAlerts(); drawReverb(); drawReflections(); drawFurniture(); drawConstructionNotes(); drawMeasuredWalls();
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);

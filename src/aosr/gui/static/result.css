@@ -118,7 +118,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-key{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:6px 0 0;color:var(--soft);font-size:13px}
 .rs-key span{margin-right:12px}
 .rs-key .rs-swatch{display:inline-block;width:24px;height:0;vertical-align:middle}
-.rs-key .rs-swatch-band{height:9px;background:rgba(196,199,203,.3)}
+.rs-key .rs-swatch-band{height:9px}
 .rs-unsure ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
 .rs-unsure li{display:flex;gap:10px;align-items:center}
 .app .rs-why{box-shadow:none !important;background:none;border:0;color:var(--ink);font:inherit;font-size:15px;text-align:left;padding:0;cursor:pointer}
@@ -127,22 +127,18 @@ td[data-verdict="within_range"]{color:var(--good)}
 .app .rs-deeper:hover{color:var(--ink)}
 .rs-big{display:flex;gap:6px 22px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px}
 .rs-big b{font-size:26px;font-weight:500;font-variant-numeric:tabular-nums;margin-left:4px}
-.rs-seg{display:inline-flex;border:1px solid var(--ctl-line);margin-bottom:12px}
-.app .rs-seg button{background:var(--ctl);border:0;border-radius:0;color:var(--ink);font:inherit;padding:6px 18px;cursor:pointer}
-.app .rs-seg button+button{border-left:1px solid var(--ctl-line)}
-.app .rs-seg button[aria-pressed="true"]{background:var(--ink);color:var(--sunk);
-  clip-path:polygon(var(--notch) 0,100% 0,100% 100%,0 100%,0 var(--notch))}
+.rs-channel-values{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
+.rs-channel-name{color:var(--rs-channel-color)}
 .rs-split{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:20px}
 .rs-stems{display:block;width:100%;height:auto}
 .rs-stems .rs-grid-line{stroke:var(--line);stroke-width:1}
 .rs-stems .rs-tick{fill:var(--faint);font-size:12px}
-.rs-stems .rs-stem{stroke:var(--soft);stroke-width:1.4}
+.rs-stems .rs-stem{stroke:var(--rs-channel-color,var(--soft));stroke-width:1.4}
 .rs-stems .rs-direct{stroke:var(--ink);stroke-width:2}
-.rs-stems .rs-stem-dot{fill:var(--soft)}
+.rs-stems .rs-stem-dot{fill:var(--rs-channel-color,var(--soft))}
 .rs-stems .rs-stem-hit{stroke:transparent;stroke-width:12;cursor:pointer}
 .rs-stems [data-window="false"] .rs-stem{stroke-dasharray:3 3}
-.rs-stems [data-selected="true"] .rs-stem{stroke:var(--ink);stroke-width:2.2}
-.rs-stems [data-selected="true"] .rs-stem-dot{fill:var(--ink)}
+.rs-stems [data-selected="true"] .rs-stem{stroke-width:2.2}
 .rs-stems .rs-target{fill:rgba(228,229,231,.07);stroke:var(--line-strong);stroke-dasharray:3 3}
 .rs-stems .rs-decay-line{fill:none;stroke:var(--ink);stroke-width:2}
 .rs-stems .rs-decay-dot{fill:var(--ink)}
