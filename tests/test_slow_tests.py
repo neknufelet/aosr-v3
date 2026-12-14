@@ -23,8 +23,14 @@ CPU_FILE_B = "tests/engine/slow_six_category_search.py"
 GPU_FILE_A = "tests/engine/slow_fem_gpu_fenics.py"
 GPU_FILE_B = "tests/engine/slow_material_gradient_gpu.py"
 
+SOLO_FILE = "tests/engine/slow_material_gradient_endpoint_cli.py"
+
 NODE_A = f"{CPU_FILE_A}::test_rejects_other_physics_identity"
 NODE_B = f"{CPU_FILE_B}::test_six_category_search_improves"
+
+
+def _quiet_machine() -> slow_tests.MachineLoad:
+    return slow_tests.MachineLoad(load_1min=0.5, other_pytest=0)
 
 
 def _junit_xml(*cases: str) -> bytes:
@@ -130,9 +136,11 @@ def test_render_summary_includes_commit_counts_elapsed_and_failed_names() -> Non
         commit=FAKE_COMMIT,
         ref="origin/main",
         workers=8,
+        solo_files=(),
+        machine=_quiet_machine(),
         elapsed_seconds=125.4,
         run_time=FIXED_NOW,
-        junit_path=Path("junit.xml"),
+        junit_paths=(Path("junit.xml"),),
     )
 
     assert FAKE_COMMIT in text
@@ -204,6 +212,7 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
         timeout=30,
         base_env={"PATH": "bin", "VIRTUAL_ENV": "other-venv"},
         now=FIXED_NOW,
+        machine_probe=_quiet_machine,
         pytest_runner=_recording_pytest(junit_bytes, 0, pytest_calls),
     )
 
@@ -266,6 +275,7 @@ def test_run_exam_red_returns_violation_and_lists_failed_tests(
         timeout=30,
         base_env={"PATH": "bin"},
         now=FIXED_NOW,
+        machine_probe=_quiet_machine,
         pytest_runner=fake_pytest,
     )
 
@@ -317,6 +327,7 @@ def test_run_exam_rejects_nonzero_exit_without_recorded_failures(
             timeout=30,
             base_env={"PATH": "bin"},
             now=FIXED_NOW,
+            machine_probe=_quiet_machine,
             pytest_runner=fake_pytest,
         )
 
@@ -329,3 +340,161 @@ def test_main_maps_tool_broken_to_exit_code_two(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(slow_tests, "run_exam", boom)
     assert slow_tests.main(["--ref", "origin/main"]) == TOOL_BROKEN
+
+
+def test_default_workers_is_four_to_avoid_probe_timeouts() -> None:
+    """16 核雲端機 -n 8 會讓終點探針撞 1200 秒逾時（假紅），預設要是 -n 4。"""
+    assert slow_tests.parse_args([]).workers == 4
+
+
+def _ls_files_fake(listing: str) -> FakeSubprocess:
+    return FakeSubprocess([
+        (0, "true\n", ""),  # rev-parse --is-inside-work-tree
+        (0, "", ""),  # git status --porcelain
+        (0, "", ""),  # git checkout --detach（--no-fetch）
+        (0, f"{FAKE_COMMIT}\n", ""),  # git rev-parse HEAD
+        (0, "", ""),  # uv sync --locked
+        (0, f"{listing}\n", ""),  # git ls-files
+    ])
+
+
+def _junit_for(argv: Sequence[str]) -> bytes:
+    """依這一跑收的檔案回一題綠的 JUnit。"""
+    cases = []
+    for arg in argv:
+        if arg.startswith("tests/"):
+            module = arg.removesuffix(".py").replace("/", ".")
+            cases.append(f'<testcase classname="{module}" name="test_ok" time="2.0"/>')
+    return _junit_xml(*cases)
+
+
+def _phase_runner(calls: list[FakeCall]) -> slow_tests.PytestRunner:
+    def _runner(argv: Sequence[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
+        calls.append(FakeCall(tuple(argv), cwd, dict(env)))
+        junit_arg = next(arg for arg in argv if arg.startswith("--junitxml="))
+        Path(junit_arg.split("=", 1)[1]).write_bytes(_junit_for(argv))
+        log_path.write_text("done\n", encoding="utf-8")
+        return 0
+
+    return _runner
+
+
+def test_solo_first_files_are_listed_with_reasons() -> None:
+    """要單獨先跑的檔明列在腳本裡，每支都寫明原因。"""
+    assert SOLO_FILE in slow_tests.SOLO_FIRST_FILES
+    assert all(reason.strip() for reason in slow_tests.SOLO_FIRST_FILES.values())
+
+
+def test_run_exam_runs_solo_file_alone_with_one_worker_before_the_rest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """終點命令列那支先單獨 -n 1 跑完，其餘慢考卷再用 -n 4，兩份收據合併成一份摘要。"""
+    worktree = tmp_path / "tree"
+    worktree.mkdir()
+    results_dir = tmp_path / "results"
+    monkeypatch.setattr(subprocess, "run", _ls_files_fake(f"{CPU_FILE_A}\n{SOLO_FILE}\n{CPU_FILE_B}"))
+    calls: list[FakeCall] = []
+
+    code = slow_tests.run_exam(
+        worktree=worktree,
+        ref="origin/main",
+        results_dir=results_dir,
+        workers=4,
+        fetch=False,
+        timeout=30,
+        base_env={"PATH": "bin"},
+        now=FIXED_NOW,
+        machine_probe=_quiet_machine,
+        pytest_runner=_phase_runner(calls),
+    )
+
+    assert code == CLEAN
+    assert len(calls) == 2
+    solo, rest = calls
+    assert solo.argv[4:6] == ("-n", "1")
+    assert [a for a in solo.argv if a.startswith("tests/")] == [SOLO_FILE]
+    assert rest.argv[4:6] == ("-n", "4")
+    assert [a for a in rest.argv if a.startswith("tests/")] == [CPU_FILE_A, CPU_FILE_B]
+    run_dir = next(results_dir.iterdir())
+    assert (run_dir / "junit-solo.xml").is_file() and (run_dir / "junit.xml").is_file()
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert saved["total"] == 3 and saved["passed"] == 3
+    assert saved["solo_files"] == [SOLO_FILE]
+    assert [phase["workers"] for phase in saved["phases"]] == [1, 4]
+
+
+def test_solo_first_files_exist_and_need_no_gpu() -> None:
+    """明列要單獨先跑的檔都還在 repo 裡、是不用顯卡的慢考卷（改名或刪檔時這題紅，逼人回來改清單）。"""
+    root = Path(__file__).resolve().parents[1]
+    for path in slow_tests.SOLO_FIRST_FILES:
+        assert (root / path).is_file(), path
+        assert slow_tests.select_cpu_slow_files([path]) == (path,)
+
+
+def test_split_solo_files_skips_entries_absent_from_old_commits() -> None:
+    """考舊提交時明列的檔還不存在：照跑其餘，不拒跑。"""
+    assert slow_tests.split_solo_files((CPU_FILE_A, SOLO_FILE, CPU_FILE_B)) == ((SOLO_FILE,), (CPU_FILE_A, CPU_FILE_B))
+    assert slow_tests.split_solo_files((CPU_FILE_B,)) == ((), (CPU_FILE_B,))
+
+
+def _run_with_machine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machine: slow_tests.MachineLoad
+) -> tuple[int, Path]:
+    worktree = tmp_path / "tree"
+    worktree.mkdir()
+    results_dir = tmp_path / "results"
+    monkeypatch.setattr(subprocess, "run", _ls_files_fake(f"{CPU_FILE_B}\n{SOLO_FILE}"))
+    code = slow_tests.run_exam(
+        worktree=worktree,
+        ref="origin/main",
+        results_dir=results_dir,
+        workers=4,
+        fetch=False,
+        timeout=30,
+        base_env={"PATH": "bin"},
+        now=FIXED_NOW,
+        machine_probe=lambda: machine,
+        pytest_runner=_phase_runner([]),
+    )
+    return code, next(results_dir.iterdir())
+
+
+def test_run_exam_warns_and_marks_unreliable_when_other_pytest_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """開跑前機上有別的 pytest：照跑不擋，印警告，收據記下負載與行程數並註明這次不準。"""
+    code, run_dir = _run_with_machine(monkeypatch, tmp_path, slow_tests.MachineLoad(load_1min=9.25, other_pytest=2))
+
+    assert code == CLEAN
+    assert "警告" in capsys.readouterr().err
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert saved["machine"] == {"load_1min": 9.25, "other_pytest": 2}
+    assert saved["reliable"] is False
+    text = (run_dir / "summary.txt").read_text(encoding="utf-8")
+    assert "9.25" in text and "這次不準" in text
+
+
+def test_run_exam_quiet_machine_is_reliable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """機上沒有別的 pytest 時收據記下負載、標為準。"""
+    code, run_dir = _run_with_machine(monkeypatch, tmp_path, slow_tests.MachineLoad(load_1min=0.5, other_pytest=0))
+
+    assert code == CLEAN
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert saved["machine"] == {"load_1min": 0.5, "other_pytest": 0}
+    assert saved["reliable"] is True
+    assert "這次不準" not in (run_dir / "summary.txt").read_text(encoding="utf-8")
+
+
+def test_count_other_pytest_skips_self_launchers_and_workers() -> None:
+    """只數別人的 pytest 主行程：不數自己與祖先、不數 uv 啟動器、不數 xdist 工人與無關行程。"""
+    processes = [
+        (10, ("/venv/bin/python", "/venv/bin/pytest", "-n", "4")),
+        (11, ("uv", "run", "--locked", "pytest", "-n", "4")),
+        (12, ("/venv/bin/python", "-u", "-c", "import sys;exec(eval(sys.stdin.readline()))")),
+        (13, ("/venv/bin/python", "-m", "pytest", "tests")),
+        (14, ("/venv/bin/python", "-m", "governance.status.slow_tests")),
+        (15, ("/venv/bin/pytest", "tests/engine")),
+        (16, ("vim", "pytest.ini")),
+    ]
+
+    assert slow_tests.count_other_pytest(processes, exclude={15}) == 2

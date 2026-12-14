@@ -5,6 +5,9 @@
     uv run python -m governance.status.slow_tests --ref origin/main --worktree <乾淨工作樹> --results-dir <收據資料夾>
 
 只跑、只記結果，不自動開票、不留言（紅了由湊批的人判斷是這批造成的還是主線原本就紅）。
+
+分兩段跑：``SOLO_FIRST_FILES`` 明列的檔先各自單獨 ``-n 1`` 跑完，其餘再用 ``-n``（預設 4）一起跑。
+開跑前記下一分鐘負載與機上別的 pytest 行程數；有別的 pytest 在跑就警告（不擋），收據註明這次的耗時與逾時不準。
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
@@ -33,6 +36,16 @@ GPU_EXCLUDED_FILES: frozenset[str] = frozenset({
     "slow_fem_gpu_fenics.py",
     "slow_material_gradient_gpu.py",
 })
+
+# 要先單獨 -n 1 跑完的慢考卷（路徑 → 原因）。檔名改了或刪了，tests/test_slow_tests.py 會紅，逼人回來改這裡。
+SOLO_FIRST_FILES: dict[str, str] = {
+    "tests/engine/slow_material_gradient_endpoint_cli.py": (
+        "全檔共用一份 full_runs 夾具（shared_json 檔案鎖，一個工人算、其他等），夾具裡的雙精度探針在 16 核 CPU 雲端機上"
+        "幾乎單跑就要約 18 分鐘，逼近探針 1200 秒（WAIT_S * 2）上限；跟別的慢考卷同時跑就逾時成假紅"
+        "（#1927：-n 8 時 10 題全逾時，-n 4 時仍 4 題逾時）。單獨 -n 1 跑讓夾具只算一次、不跟別的考卷搶核。"
+    ),
+}
+SOLO_WORKERS = 1
 
 type PytestRunner = Callable[..., int]
 
@@ -68,6 +81,78 @@ class ParsedJUnit:
     skipped: int
     failures: tuple[TestFailure, ...]
     file_stats: dict[str, FileStat]
+
+
+@dataclass(frozen=True)
+class MachineLoad:
+    """開跑前的機器負載：一分鐘平均負載與機上別的 pytest 主行程數。"""
+
+    load_1min: float
+    other_pytest: int
+
+
+@dataclass(frozen=True)
+class Phase:
+    """一段 pytest：收哪些檔、幾個工人、收據與結果。"""
+
+    files: tuple[str, ...]
+    workers: int
+    junit_path: Path
+    log_path: Path
+    exit_code: int
+    elapsed_seconds: float
+
+
+def _is_pytest_argv(argv: Sequence[str]) -> bool:
+    """這組命令列是不是 pytest 主行程（不算 uv 啟動器、不算 xdist 工人）。"""
+    if not argv or PurePosixPath(argv[0]).name == UV:
+        return False
+    names = [PurePosixPath(arg).name for arg in argv[:2]]
+    if any(name in {"pytest", "py.test"} for name in names):
+        return True
+    return any(argv[i] == "-m" and argv[i + 1] == "pytest" for i in range(len(argv) - 1))
+
+
+def count_other_pytest(processes: Iterable[tuple[int, Sequence[str]]], *, exclude: set[int]) -> int:
+    """數機上別人的 pytest 主行程；exclude 放自己與祖先的行程號。"""
+    return sum(1 for pid, argv in processes if pid not in exclude and _is_pytest_argv(argv))
+
+
+def _read_processes() -> list[tuple[int, tuple[str, ...]]]:
+    """從 /proc 讀每個行程的命令列；讀不到的（已結束、沒權限）跳過。"""
+    found: list[tuple[int, tuple[str, ...]]] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        argv = tuple(part.decode("utf-8", "replace") for part in raw.split(b"\0") if part)
+        if argv:
+            found.append((int(entry.name), argv))
+    return found
+
+
+def _self_and_ancestors() -> set[int]:
+    pids: set[int] = set()
+    pid = os.getpid()
+    while pid > 1 and pid not in pids:
+        pids.add(pid)
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            pid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return pids
+
+
+def probe_machine() -> MachineLoad:
+    """量開跑前的一分鐘負載與別的 pytest 行程數。"""
+    return MachineLoad(
+        load_1min=round(os.getloadavg()[0], 2),
+        other_pytest=count_other_pytest(_read_processes(), exclude=_self_and_ancestors()),
+    )
 
 
 def is_gpu_slow_file(path: str) -> bool:
@@ -305,19 +390,27 @@ def render_summary(
     commit: str,
     ref: str,
     workers: int,
+    solo_files: Sequence[str],
+    machine: MachineLoad,
     elapsed_seconds: float,
     run_time: datetime,
-    junit_path: Path,
+    junit_paths: Sequence[Path],
 ) -> str:
     """產生人看的簡短摘要文字。"""
+    solo = f"先單獨跑 {len(solo_files)} 支（-n {SOLO_WORKERS}），其餘 -n {workers}" if solo_files else f"-n {workers}"
     lines = [
         "慢速考卷摘要（GCP CPU 中考）",
         f"提交：{commit}（參考：{ref}）",
         f"時間：{run_time.astimezone(TAIPEI).strftime('%Y-%m-%d %H:%M')} +08:00",
-        f"平行工人：-n {workers}",
+        f"平行工人：{solo}",
+        f"開跑前：一分鐘負載 {machine.load_1min}；機上別的 pytest 行程 {machine.other_pytest} 個",
+    ]
+    if machine.other_pytest:
+        lines.append("警告：開跑時機上有別的 pytest 在跑，耗時與逾時這次不準")
+    lines += [
         f"結果：共 {parsed.total} 題｜過 {parsed.passed} 題｜紅 {len(parsed.failures)} 題｜跳過 {parsed.skipped} 題",
         f"總用時：{_format_duration(elapsed_seconds)}（{elapsed_seconds:.1f} 秒）",
-        f"收據：{junit_path}",
+        f"收據：{'、'.join(str(path) for path in junit_paths)}",
         "",
         "各檔結果（秒數為逐題累計工時）：",
     ]
@@ -372,16 +465,31 @@ def _default_pytest_runner(argv: Sequence[str], *, cwd: Path, env: dict[str, str
         raise ToolBroken(f"{argv[0]} 不在 PATH 上（執行 pytest）") from exc
 
 
+def merge_parsed(parts: Sequence[ParsedJUnit]) -> ParsedJUnit:
+    """把各段的結果合成一份；各段收的檔不重疊。"""
+    stats: dict[str, FileStat] = {}
+    for part in parts:
+        stats.update(part.file_stats)
+    return ParsedJUnit(
+        total=sum(part.total for part in parts),
+        passed=sum(part.passed for part in parts),
+        skipped=sum(part.skipped for part in parts),
+        failures=tuple(item for part in parts for item in part.failures),
+        file_stats=dict(sorted(stats.items())),
+    )
+
+
 def _write_outputs(
     *,
     run_dir: Path,
-    junit_path: Path,
+    phases: Sequence[Phase],
     parsed: ParsedJUnit,
     commit: str,
     ref: str,
     workers: int,
+    solo_files: Sequence[str],
+    machine: MachineLoad,
     elapsed: float,
-    exit_code: int,
     slow_files: Sequence[str],
     run_time: datetime,
 ) -> str:
@@ -391,9 +499,11 @@ def _write_outputs(
         commit=commit,
         ref=ref,
         workers=workers,
+        solo_files=solo_files,
+        machine=machine,
         elapsed_seconds=elapsed,
         run_time=run_time,
-        junit_path=junit_path,
+        junit_paths=[phase.junit_path for phase in phases],
     )
     (run_dir / "summary.txt").write_text(summary_text, encoding="utf-8")
     payload = {
@@ -401,8 +511,21 @@ def _write_outputs(
         "ref": ref,
         "run_time": run_time.astimezone(TAIPEI).isoformat(),
         "workers": workers,
+        "solo_files": list(solo_files),
+        "machine": asdict(machine),
+        "reliable": machine.other_pytest == 0,
         "elapsed_seconds": round(elapsed, 3),
-        "pytest_exit_code": exit_code,
+        "phases": [
+            {
+                "files": list(phase.files),
+                "workers": phase.workers,
+                "junit": phase.junit_path.name,
+                "log": phase.log_path.name,
+                "pytest_exit_code": phase.exit_code,
+                "elapsed_seconds": round(phase.elapsed_seconds, 3),
+            }
+            for phase in phases
+        ],
         "files": list(slow_files),
         "total": parsed.total,
         "passed": parsed.passed,
@@ -415,6 +538,38 @@ def _write_outputs(
     return summary_text
 
 
+def split_solo_files(slow_files: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """分出要單獨先跑的檔與其餘；考舊提交時明列的檔還不存在就略過（清單是否過期由快考卷守）。"""
+    solo = tuple(path for path in slow_files if path in SOLO_FIRST_FILES)
+    rest = tuple(path for path in slow_files if path not in SOLO_FIRST_FILES)
+    return solo, rest
+
+
+def _run_phase(
+    *,
+    files: Sequence[str],
+    workers: int,
+    junit_path: Path,
+    log_path: Path,
+    tree: Path,
+    env: dict[str, str],
+    pytest_runner: PytestRunner,
+) -> tuple[Phase, ParsedJUnit]:
+    """跑一段 pytest 並解析收據；離開碼與失敗數對不上一律 ToolBroken。"""
+    argv = [UV, "run", "--locked", "pytest", "-n", str(workers), f"--junitxml={junit_path}", *files]
+    note(f"開始跑 {len(files)} 支慢速考卷（-n {workers}）：{'、'.join(files)}")
+    started = time.monotonic()
+    exit_code = pytest_runner(argv, cwd=tree, env=env, log_path=log_path)
+    phase = Phase(tuple(files), workers, junit_path, log_path, exit_code, time.monotonic() - started)
+    if not junit_path.is_file():
+        raise ToolBroken(f"pytest 離開碼 {exit_code}，且沒有產生 JUnit 收據：{junit_path}")
+    parsed = parse_junit(junit_path.read_bytes(), files=files)
+    consistent = (exit_code == 0 and not parsed.failures) or (exit_code in {1, 2} and bool(parsed.failures))
+    if not consistent:
+        raise ToolBroken(f"pytest 離開碼 {exit_code} 與 JUnit 失敗數 {len(parsed.failures)} 不一致（見 {log_path}）")
+    return phase, parsed
+
+
 def run_exam(
     *,
     worktree: Path,
@@ -425,9 +580,10 @@ def run_exam(
     timeout: int,
     base_env: Mapping[str, str] | None = None,
     now: datetime | None = None,
+    machine_probe: Callable[[], MachineLoad] = probe_machine,
     pytest_runner: PytestRunner = _default_pytest_runner,
 ) -> int:
-    """在乾淨工作樹切到指定提交、鎖定同步、跑 CPU 慢考卷，寫出 JUnit 與摘要。"""
+    """在乾淨工作樹切到指定提交、鎖定同步，先單獨跑明列的檔、再跑其餘 CPU 慢考卷，寫出 JUnit 與摘要。"""
     if workers < 1:
         raise ToolBroken(f"--workers 必須是正整數，實際 {workers}")
     tree = worktree.resolve()
@@ -444,38 +600,54 @@ def run_exam(
         env=_uv_env(tree, env_source, for_pytest=False),
     )
     slow_files = discover_slow_files(tree, timeout=timeout)
+    solo_files, rest_files = split_solo_files(slow_files)
     run_dir = _allocate_run_dir(out_base, run_time, commit)
-    junit_path = run_dir / "junit.xml"
-    log_path = run_dir / "pytest.log"
 
-    pytest_argv = [UV, "run", "--locked", "pytest", "-n", str(workers), f"--junitxml={junit_path}", *slow_files]
-    note(f"開始跑 {len(slow_files)} 支慢速考卷（提交 {commit[:12]}，-n {workers}）")
+    machine = machine_probe()
+    note(f"開跑前：一分鐘負載 {machine.load_1min}；機上別的 pytest 行程 {machine.other_pytest} 個")
+    if machine.other_pytest:
+        note("警告：機上有別的 pytest 在跑，照跑不擋，但這次的耗時與逾時不準（收據會註明）")
+
+    env = _uv_env(tree, env_source, for_pytest=True)
+    plan = [
+        (solo_files, SOLO_WORKERS, "junit-solo.xml", "pytest-solo.log"),
+        (rest_files, workers, "junit.xml", "pytest.log"),
+    ]
     started = time.monotonic()
-    exit_code = pytest_runner(pytest_argv, cwd=tree, env=_uv_env(tree, env_source, for_pytest=True), log_path=log_path)
+    phases: list[Phase] = []
+    parts: list[ParsedJUnit] = []
+    for files, phase_workers, junit_name, log_name in plan:
+        if not files:
+            continue
+        phase, parsed_phase = _run_phase(
+            files=files,
+            workers=phase_workers,
+            junit_path=run_dir / junit_name,
+            log_path=run_dir / log_name,
+            tree=tree,
+            env=env,
+            pytest_runner=pytest_runner,
+        )
+        phases.append(phase)
+        parts.append(parsed_phase)
     elapsed = time.monotonic() - started
 
-    if not junit_path.is_file():
-        raise ToolBroken(f"pytest 離開碼 {exit_code}，且沒有產生 JUnit 收據：{junit_path}")
-    parsed = parse_junit(junit_path.read_bytes(), files=slow_files)
+    parsed = merge_parsed(parts)
     summary_text = _write_outputs(
         run_dir=run_dir,
-        junit_path=junit_path,
+        phases=phases,
         parsed=parsed,
         commit=commit,
         ref=ref,
         workers=workers,
+        solo_files=solo_files,
+        machine=machine,
         elapsed=elapsed,
-        exit_code=exit_code,
         slow_files=slow_files,
         run_time=run_time,
     )
     note(summary_text.rstrip("\n"))
-
-    if exit_code == 0 and not parsed.failures:
-        return CLEAN
-    if exit_code in {1, 2} and parsed.failures:
-        return VIOLATION
-    raise ToolBroken(f"pytest 離開碼 {exit_code} 與 JUnit 失敗數 {len(parsed.failures)} 不一致（見 {log_path}）")
+    return VIOLATION if parsed.failures else CLEAN
 
 
 def _default_results_dir(worktree: Path) -> Path:
@@ -495,7 +667,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=None,
         help=f"收據與摘要存放資料夾（預設讀 {RESULTS_DIR_ENV} 或工作樹內被忽略的收據目錄）",
     )
-    parser.add_argument("-n", "--workers", type=int, default=8, help="pytest 平行工人數（預設 8）")
+    # 16 核雲端機跑 -n 8 會讓 slow_material_gradient_endpoint_cli.py 的終點探針撞 1200 秒逾時（假紅，#1927）。
+    parser.add_argument("-n", "--workers", type=int, default=4, help="pytest 平行工人數（預設 4）")
     parser.add_argument("--no-fetch", action="store_true", help="跳過 git fetch，直接 checkout 本機已有參考")
     parser.add_argument("--timeout", type=int, default=120, help="git 指令逾時秒數（預設 120）")
     return parser.parse_args(argv)
