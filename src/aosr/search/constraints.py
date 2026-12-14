@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
+from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.furniture import contact_margin_m
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, distance
@@ -40,13 +41,15 @@ class Reason(StrEnum):
     FURNITURE_IN_KEEP_OUT = "furniture_in_keep_out"
     FLOOR_AREA_BELOW_MINIMUM = "floor_area_below_minimum"
     PLAN_WALL_TOO_SHORT = "plan_wall_too_short"
+    # 房型輸入每段牆不得超過 room_input_bounds 的長度上限（#1848）；側牆斜推、切角後的牆段可能超過（#1933）。
+    PLAN_WALL_TOO_LONG = "plan_wall_too_long"
     # 第一階段用這間房自己的牆（老闆 12-04）：房間變小、門窗照原大小放不進牆面；量的是差多少公尺。
     OPENINGS_DO_NOT_FIT = "openings_do_not_fit"
 
 
 # 只在房間進搜尋時才會出現的原因；固定房間的第一版帳本不收。
 ROOM_REASONS: frozenset[Reason] = frozenset({Reason.FLOOR_AREA_BELOW_MINIMUM, Reason.PLAN_WALL_TOO_SHORT,
-                                             Reason.OPENINGS_DO_NOT_FIT})
+                                             Reason.PLAN_WALL_TOO_LONG, Reason.OPENINGS_DO_NOT_FIT})
 
 
 @dataclass(frozen=True)
@@ -289,10 +292,16 @@ def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
     room, plan = project.scene.room_m, project.scene.plan
     walls_plan = plan if plan is not None else _searched_rectangle(settings)
     if walls_plan is not None:
-        short = walls_plan.plan_walls(room).shortfalls(plan_limits())
+        walls = walls_plan.plan_walls(room)
+        short = walls.shortfalls(plan_limits())
         if short:
             # 牆太短的平面圍不出房間：只記這一條（加上與房型無關的夾角），其餘幾何量不出來。
             _record(amounts, Reason.PLAN_WALL_TOO_SHORT, max(item.violation_m() for item in short))
+            return tuple(Violation(reason, amounts[reason]) for reason in sorted(amounts))
+        # 牆段超過房型輸入上限的平面建不成方案（report_plan.plan_input_text 同一條）：照樣只記這一條，不往下建。
+        over = max(edge.length_m() for edge in walls.edges(plan_limits())) - room_input_bounds().max_length_m
+        if over > 0.0:
+            _record(amounts, Reason.PLAN_WALL_TOO_LONG, over)
             return tuple(Violation(reason, amounts[reason]) for reason in sorted(amounts))
     shape = _shape(room, plan)
     _record(amounts, Reason.FLOOR_AREA_BELOW_MINIMUM, _floor_area_amount(room, plan, settings))

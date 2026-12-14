@@ -312,16 +312,16 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
             "area_control_min_difference": advanced_number("room_search.area_difference"),
         },
     }
+    caps: dict[str, float] = {}
+    plan_range = room_range.get("plan")
+    for raw in plan_range.values() if isinstance(plan_range, dict) else ():
+        _plan_ends(raw, 0.0)  # 切角格先照 01 的用字驗是不是數字，再驗範圍界線，最後才縮上限（#1933）
     try:  # 門窗縮切角上限前，先照搜尋設定同一份模型驗（含房型輸入界線），超界輸入不能被縮掉後開跑（#1933）
         RoomRange.model_validate(room_range)
     except ValidationError as exc:
         raise RoomSearchRefused(plain_error(exc)) from exc
-    caps: dict[str, float] = {}
-    plan_range = room_range.get("plan")
-    low: dict[str, float] = {}
-    for edge in EDGES:
-        span = room_range.get(edge)
-        low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
+    low = {edge: float(span["low"]) if isinstance(span := room_range.get(edge), dict) else float(getattr(room, edge))
+           for edge in EDGES}
     if isinstance(plan_range, dict):
         caps = _plan_caps(scheme, plan_range, low[depth], low[width], library, settings)
         if not any(isinstance(room_range.get(edge), dict) for edge in EDGES) and not _plan_varies(scheme, plan_range):

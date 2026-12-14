@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import threading
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -24,14 +26,24 @@ from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import Scheme
 from aosr.search import cli
-from aosr.search.layout_settings import PlanRange, RoomRange
+from aosr.reporting.validation import SchemeValidationError
+from aosr.search import ledger
+from aosr.search.constraints import Reason, check
+from aosr.search.labels import COUNT_REASONS
+from aosr.search.layout import place, plan_from_unit, project_in, space_for
+from aosr.search.layout_settings import LayoutSettings, PlanRange, RoomRange
+from aosr.search.run import CandidateJob
+from aosr.search.stage_one_worker import StageOneComputed
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore, fill_settings_document
+from tests.engine import _search_stage_one_cases as search, _stage_one_cases as stage
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._search_room_loop_cases import layout_for
 from tests.engine._search_room_cases import settings
 from tests.engine._search_store_cases import settings_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_room_search import NAME, _cut_room_with_a_side_door, ready_project
+from tests.engine.test_search_room_plan import _plan_slices
 
 DAY = datetime.date(2026, 12, 14)
 CAPABILITIES = config_path("capabilities.toml")
@@ -277,3 +289,85 @@ def test_web_api_accepts_boundary_room_range_up_to_100m(tmp_path: Path) -> None:
     assert preview.status_code == 200, preview.text
     assert started.status_code == 200, started.text
     assert len(launcher.launched) == 1
+
+
+# ── 返工第 1 輪（astra 審 #1941）：切角後側牆超過 100 m、01 切角格式用字 ──
+
+
+@pytest.mark.parametrize("key", ("low", "high"))
+def test_room_search_keeps_its_own_wording_for_a_non_numeric_plan_cell(key: str) -> None:
+    """切角格填錯字照舊回 01 的用字「切角範圍的上限與下限要是數字」，不換成模型的欄位代號。"""
+    span: dict[str, object] = {"low": 0, "high": 2, key: "x"}
+    with pytest.raises(RoomSearchRefused) as refused:
+        room_search_settings(ready_project(), {"room_range": {"plan": {"front_corner_side_m": span}}}, today=DAY)
+    assert str(refused.value) == "切角範圍的上限與下限要是數字"
+
+
+def _side_wall_layout(back_inset: dict[str, float], depth: dict[str, float], **cells: dict[str, float]) -> LayoutSettings:
+    """前牆 x0（前後長是 Lx）、寬 19～20 m、側牆前端不推、後端照給的範圍推；另可加切角格。"""
+    return layout_for(room_range={"Lx": depth, "Ly": {"low": 19.0, "high": 20.0},
+                                  "plan": {"side_back_inset_m": back_inset, **cells}})
+
+
+@pytest.mark.parametrize("cells", [
+    {},
+    # 後角沿後牆那條腿固定 0：角永遠不切，沿側牆的腿不會讓側牆變短。
+    {"back_corner_side_m": {"low": 0.5, "high": 1.0}},
+])
+def test_store_refuses_a_range_whose_side_walls_are_always_over_100m(
+        tmp_path: Path, cells: dict[str, dict[str, float]]) -> None:
+    """前後長 99.9～100 m、後端內推 6～7 m：最短的候選側牆也有 √(99.9²+6²) ≈ 100.08 m，建目錄前就拒收。"""
+    chosen = _side_wall_layout({"low": 6.0, "high": 7.0}, {"low": 99.9, "high": 100.0}, **cells)
+    with pytest.raises(SchemeValidationError, match=r"側牆都超過 100 公尺（最短也有 100\.080 m）"):
+        search.make_store(tmp_path, budget=24, layout=chosen)
+    assert not (tmp_path / "searches").exists()
+
+
+def test_store_keeps_a_side_wall_range_that_a_real_corner_cut_can_bring_under_100m(tmp_path: Path) -> None:
+    """控制組：後角兩條腿都可到 0.5～1 m，切角能把側牆扣回 100 m 內，不是必然超長，照樣建目錄。"""
+    chosen = _side_wall_layout({"low": 6.0, "high": 7.0}, {"low": 99.9, "high": 100.0},
+                               back_corner_side_m={"low": 0.5, "high": 1.0}, back_corner_end_m={"low": 0.5, "high": 1.0})
+    assert search.make_store(tmp_path, budget=24, layout=chosen).settings.layout.room_range is not None
+
+
+def test_constraints_record_an_overlong_side_wall_as_illegal() -> None:
+    """側牆 √(100²+7²) m 超過 100 m：限制檢查記成這一題不合法、量超出多少，不讓建方案時丟例外。"""
+    from aosr.geometry.shoebox import Room
+    from aosr.search.layout import params_from_unit
+
+    original = stage.scheme()
+    chosen = _side_wall_layout({"low": 0.0, "high": 7.0}, {"low": 99.0, "high": 100.0})
+    unit = dict.fromkeys(space_for(chosen), 0.5) | {"plan_side_back_inset": 1.0}
+    candidate = project_in(original, Room(100.0, 20.0, original.scene.room_m.Lz),
+                           plan_from_unit(unit, chosen, original), replace_plan=True)
+    violations = check(candidate, chosen, place(candidate, chosen, params_from_unit(unit, chosen, project=original)))
+    assert [item.reason for item in violations] == [Reason.PLAN_WALL_TOO_LONG]
+    assert violations[0].amount_m == pytest.approx(math.hypot(100.0, 7.0) - 100.0, rel=1e-9)
+    assert COUNT_REASONS[Reason.PLAN_WALL_TOO_LONG] == "房型有牆太長"
+
+
+def test_a_range_mixing_legal_and_overlong_side_walls_keeps_running(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """前後長 99.99～100 m、後端內推 0～3 m：內推過約 1.42 m 的題側牆超過 100 m，只記不合法、不求解，整場照跑完。"""
+    from aosr.reporting import fem_slices
+    from aosr.search.stage_one_run import start_stage_one_search
+
+    chosen = _side_wall_layout({"low": 0.0, "high": 3.0}, {"low": 99.99, "high": 100.0})
+    store = search.make_store(tmp_path, budget=24, layout=chosen)
+    fake = search.FakeCompute(store, monkeypatch)
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _plan_slices)
+    solved: set[int] = set()
+
+    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        solved.update(job.trial_number for job in jobs if job.trial_number is not None)
+        yield from fake(jobs, workers)
+
+    status = start_stage_one_search(store, compute=compute, probe=lambda: store.identity,
+        registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
+        engine_version=store.identity.program_fingerprint)
+    assert status.state == "budget_exhausted"
+    rows = ledger.read_for(store).rows
+    long = [row for row in rows if math.hypot(row.params_m["room_Lx"], row.params_m["plan_side_back_inset"]) > 100.0]
+    assert long and all(row.outcome == "illegal" and row.reason == "plan_wall_too_long"
+                        and row.trial_number not in solved for row in long)
+    assert solved
