@@ -4,7 +4,7 @@
 決策紙 ``docs/decisions/docs-classes-decision-papers-and-entry-files.md`` 的機器版（第二道柵欄「限數量」加上「標頭齊全」）。
 掃描面是 docs 那一層的全部檔案、卡上 ``line_extra_paths`` 列的那兩份入口檔，加上所有規矩卡
 （上限與名單只寫在卡上，這支檢查要打開每一張卡去找自己那一張）。
-六條，門檻與名單全部只寫在卡的 ``[settings]``，讀不到就回 2、不回 0：
+七條，門檻與名單全部只寫在卡的 ``[settings]``，讀不到就回 2、不回 0：
 
 1. **標頭齊全**——卡上 ``frontmatter_classes`` 列的那幾類（今天是 design 與 cairn）底下的每一份
    ``.md``，frontmatter 必填 ``required_fields`` 那幾格，少一格或值是空的都算沒填；``kind``
@@ -29,6 +29,9 @@
    根層那一格（那張卡自己的人話就寫「已核准的目錄裡面長多少子目錄它看不到」）。
 6. **單份行數上限**——只量 ``max_lines_classes`` 登記類別的文件，按 ``splitlines()`` 計行數，
    超過卡上 ``max_lines_per_paper`` 就紅；今天不量封存區歷史摘要。
+7. **副檔名只認小寫 ``.md``**——docs 底下副檔名轉小寫後是 ``.md``、本身卻不是 ``.md`` 的檔
+   （``.MD``、``.mD``、``.Md``）直接紅（#1935）。決策紙目錄產生器、決策紙結構檢查與這張卡的
+   份數、行寬、標頭都只認小寫 ``.md``，大小寫不同的檔會被每一支默默當成「不是文件」而漏掉。
 
 **跟別的卡怎麼分工**（兩張卡掃同一件事會互相遮蔽，那是 v2 事故 guard-teeth-shadow-each-other
 的形狀，所以每一條都寫明誰在看哪一格，卡面也寫了一份）：
@@ -55,7 +58,7 @@ from __future__ import annotations
 import sys
 import tomllib
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from governance.exit_codes import ToolBroken, note, run
 from governance.loader import RULES_DIR, setting_int, setting_strings, setting_text
@@ -375,6 +378,20 @@ def _depth_hits(rels: list[str], prefix: str, caps: dict[str, int]) -> list[str]
     return bad
 
 
+def _suffix_case_hits(rels: list[str], suffix: str) -> list[str]:
+    """第⑦條：副檔名只認小寫 ``doc_suffix``；大小寫不同的寫法（``.MD``、``.mD``）直接紅。"""
+    bad: list[str] = []
+    for rel in rels:
+        actual = PurePosixPath(rel).suffix
+        if actual != suffix and actual.casefold() == suffix.casefold():
+            bad.append(
+                f"{rel} 的副檔名寫成 {actual!r}，docs 底下只認小寫 {suffix}"
+                "——大小寫不同的檔不會被當成文件：決策紙目錄產生器、決策紙結構檢查與這張卡的"
+                f"份數、標頭、行寬都看不到它，改名成 {PurePosixPath(rel).stem}{suffix}"
+            )
+    return bad
+
+
 def _override_problems(value: object) -> list[str]:
     """特例上限可以不寫；寫了就必須是「路徑 → 正整數」的表。"""
     if value is None:
@@ -467,6 +484,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     )
     bad += _depth_hits(rels, prefix, caps)
     bad += _paper_hits(scan_root, rels, prefix, suffix, settings)
+    bad += _suffix_case_hits(rels, suffix)
     for rel in rels:
         cls, _rest = _class_of(rel, prefix)
         path = scan_root / rel
