@@ -223,7 +223,7 @@ def test_widening_past_the_material_page_or_from_above_to_is_refused_on_the_spot
         page.locator(_cell(page, WOOL, "cavity", "high")).fill("300")
         page.locator("#zone-panel-apply").click()
         problem = page.locator("#zone-panel-problem")
-        expect(problem).to_contain_text("可調範圍：空腔 0～30 cm 超出材料頁的範圍（0～25 cm）；這裡只准收窄，要放寬請到材料頁改那份材料")
+        expect(problem).to_contain_text("可調範圍：空腔 0～300 mm 超出材料頁的範圍（0～250 mm）；這裡只准收窄，要放寬請到材料頁改那份材料")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         _shot(page, tmp_path, "3-widening-refused")
         assert page.evaluate("() => JSON.stringify(zoneDesign)") == before
@@ -252,6 +252,13 @@ def test_a_range_that_no_longer_fits_the_deepest_is_refused_with_the_server_sent
         page.locator(_cell(page, WOOL, "cavity", "high")).fill("150")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel-problem")).to_contain_text("這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
+        problem = page.locator("#zone-panel-problem")
+        expect(problem).to_contain_text("深度上限 120 mm")
+        expect(problem).to_contain_text("最淺排法 130 mm")
+        expect(problem).not_to_contain_text(" cm")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        problem.scroll_into_view_if_needed()
+        page.screenshot(path=str(tmp_path / "03-depth-refusal.png"))
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         page.locator(_cell(page, WOOL, "cavity", "low")).fill("0")
         _apply(page)
@@ -312,7 +319,7 @@ def test_switching_a_ranged_zone_away_from_the_program_drops_its_range(tmp_path:
 
 def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, browser: Browser) -> None:
     """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「開始挑材料」：第三階段頁房間圖點那一區，右欄那張卡的「範圍」
-    一種一行「48K 玻璃棉…：棉 5～10 cm、空腔 0～15 cm」「24K 玻璃棉…：棉 10～20 cm」（不調空腔的不寫空腔）；
+    一種一行「48K 玻璃棉…：棉 50～100 mm、空腔 0～150 mm」「24K 玻璃棉…：棉 100～200 mm」（不調空腔的不寫空腔）；
     沒寫範圍的區沒有這一行（截一張：第三階段預覽）。"""
     # 範例方案前牆 z1 是貼在原牆上的構造、這份設計卻交給搜尋：引擎建起跑配置時拒收。逐塊審主線第五步 agy 5B-05 起左右對稱
     # 開著時開跑計畫照實拒（修前默默拆掉綁定、開到第三階段頁）；這一題要看的是範圍那一行，不核綁定，對稱關掉。
@@ -330,10 +337,13 @@ def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, b
         card = page.locator("#zone-card")
         page.locator('.zm-zone[data-zone="yL/z3"]').click()
         expect(card.locator(".range-line")).to_have_count(2)
-        expect(card.locator(f".range-line[data-family={WOOL}]")).to_contain_text("：棉 5～10 cm、空腔 0～15 cm")
-        expect(card.locator(f".range-line[data-family={THIN}]")).to_contain_text("：棉 10～20 cm")
-        assert card.locator(f".range-line[data-family={THIN}]").inner_text().rsplit("：", 1)[1] == "棉 10～20 cm"
-        _shot(page, tmp_path, "5-stage-three-preview")
+        expect(card.locator(f".range-line[data-family={WOOL}]")).to_contain_text("：棉 50～100 mm、空腔 0～150 mm")
+        expect(card.locator(f".range-line[data-family={THIN}]")).to_contain_text("：棉 100～200 mm")
+        assert card.locator(f".range-line[data-family={THIN}]").inner_text().rsplit("：", 1)[1] == "棉 100～200 mm"
+        expect(card).not_to_contain_text(" cm")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        card.scroll_into_view_if_needed()
+        page.screenshot(path=str(tmp_path / "03-stage-three-preview.png"))
         page.locator('.zm-zone[data-zone="yL/z1"]').click()
         expect(page.locator('.zm-zone[data-zone="yL/z1"]')).to_have_class(re.compile(r"\bselected\b"))
         expect(card.locator(".range-line")).to_have_count(0)
@@ -685,7 +695,7 @@ def test_when_ranges_split_the_rule_group_no_card_claims_the_zones_that_follow_t
             assert any("沒另外指定的牆區" in line for line in who) is claimed, who
             if not claimed:
                 expect(page.locator("#zone-page .zv-range[data-ranged]")).to_have_count(1)
-                assert sum(line.startswith("這組有 6 區：右牆整面") for line in who) == 1, who
+                assert sum(line.startswith("這組有 6 區：B 右牆整面") for line in who) == 1, who
             assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -859,3 +869,19 @@ def test_a_range_typed_equal_to_a_material_page_another_tab_since_widened_is_kep
         assert watched.page_errors == [] and watched.console_errors == []
     zones, _ = _stored(tmp_path)
     assert zones["yL"]["z1"] == {**SEARCH, "ranges": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]}}}
+
+
+def test_depth_refusal_footer_calls_the_zone_by_its_visible_name(tmp_path: Path, browser: Browser) -> None:
+    design = _design({"z1": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.08, 0.15]}}})
+    cast(dict[str, dict[str, Doc]], design["zones"])["yL"]["z1"]["max_depth_m"] = 0.12
+    _prepare(tmp_path, design)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SAMPLE)
+        in_step(page, "#elevation-wall-yL").click()
+        footer = page.locator("#check-limits")
+        expect(footer).to_be_visible()
+        reason = re.compile(r"A-1.*深度上限 120 mm.*最淺排法 130 mm.*請調小範圍的下限或放寬上限")
+        for attribute in ("title", "aria-label"):
+            expect(footer).to_have_attribute(attribute, reason)
+            expect(footer).not_to_have_attribute(attribute, re.compile(r"\bz1\b"))

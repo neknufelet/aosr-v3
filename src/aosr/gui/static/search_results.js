@@ -1,12 +1,16 @@
 "use strict";
-// 02「搜擺位結果」（#1342 設計稿 IA02）：跟著這份方案最近一場搜擺位；搜的時候頁底換成進度與停止，
-// 搜完列收斂一行（小圖：灰點每一題、白線到目前最好、虛線找到第 1 名那一題）、細算前 5 組，點一組看兩張圖：
-// 主位（白）與周圍座位（灰）20～200 Hz 頻響、主位早期反射（每一根一道，超過門檻的用強調色）。
-// 「用第 N 組，下一步」把那一組的喇叭、座位、天雲位置寫回方案、存好再去 03。數字都是伺服器讀細算結果檔給的。
+// 02 搜擺位：顯示選定的一場，或跟著這份方案最近的搜尋。
 (() => {
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const POLL_MS = 5000;
+const summary = window.placementProgress;
+const query = new URLSearchParams(window.location?.search);
+const pinned = query.get("run");
+const saved = query.get("saved");
+const historyMode = Boolean(pinned || saved);
+let restart = query.has("restart");
+if (historyMode) document.body.dataset.placementDetail = "";
 const RUNNING = new Set(["starting", "searching", "finishing", "stopping"]);
 let job = null;
 let data = null;
@@ -18,6 +22,14 @@ let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那�
 let applying = false; // 正在把選的那一組寫回方案（等完右欄存檔之後、到進 03 為止）：右欄這段時間不收新改動（包一複查 L-b）
 const WRITING = "寫回方案中…";  // 寫回那一段頁底那一句：去 03 沒成、放下旗子時只清這一句，別的訊息不動（Fable 複查第 1 點）
 const details = new Map();
+let preview = null;
+let latestJobId = null;
+const rowsUrl = () => saved ? `/api/placement-runs/${encodeURIComponent(saved)}/placements`
+  : `/api/search-jobs/${encodeURIComponent(job.job_id)}/placements`;
+const showPreview = () => Number.isInteger(data?.best_trial)
+  && (running() || (!data?.rows?.length && !data?.read_errors?.length));
+const jobKey = (item) => item?.job_id ?? item?.search_id;
+
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
 const metres = (value) => (Number.isFinite(value) ? String(Number(value.toFixed(2))) : "—");
@@ -52,16 +64,13 @@ function note(text) { byId("pr-note").textContent = text; }
 // ---- 收斂 ----
 
 function convergence() {
-  const trials = data.trials || [];
-  const words = byId("pr-conv");
+  const trials = data?.trials || [];
   const box = byId("pr-conv-chart");
   box.replaceChildren();
-  if (data.best_trial === null || data.best_trial === undefined) { words.textContent = trials.length ? "" : "還沒有算完的題"; return; }
-  words.textContent = `收斂 · 第 ${data.best_trial + 1} 題找到第 1 名，之後 ${data.streak} 題沒更好`;
-  if (trials.length < 2) return;
+  if (!Number.isInteger(data?.best_trial) || trials.length < 2) return;
   const W = 300, H = 40, scores = trials.map(([, score]) => score);
   const low = Math.min(...scores), high = Math.max(...scores), span = high - low || 1;
-  const last = Math.max(...trials.map(([n]) => n), 1);
+  const last = Math.max(...trials.map(([n]) => n), (data.finished || 1) - 1, 1);
   const x = (n) => 2 + n / last * (W - 4), y = (score) => 4 + (score - low) / span * (H - 8);   // 分數越低越好：好的在上面
   const chart = svg(W, H, "收斂：每一題的分數與到目前最好");
   const faint = css("--faint", "#a3a7ae"), ink = css("--ink", "#e4e5e7");
@@ -73,6 +82,7 @@ function convergence() {
     if (score < best) { if (line.length) line.push(`${x(n).toFixed(1)},${y(best).toFixed(1)}`); best = score; }
     line.push(`${x(n).toFixed(1)},${y(best).toFixed(1)}`);
   }
+  line.push(`${x(last).toFixed(1)},${y(best).toFixed(1)}`);
   chart.add("polyline", {points: line.join(" "), fill: "none", stroke: ink, "stroke-width": 1.4});
   chart.add("line", {x1: x(data.best_trial), x2: x(data.best_trial), y1: 0, y2: H, stroke: ink, "stroke-dasharray": "2 2"});
   box.append(chart);
@@ -80,41 +90,66 @@ function convergence() {
 
 // ---- 前 5 組 ----
 
-function rowName(row, index) {
+const winnerUnreadable = () => data?.read_errors?.[0]?.rank === 1;
+const choiceLabel = (index) => winnerUnreadable() ? `備選 ${index + 1}` : `第 ${index + 1} 組`;
+
+function rowPosition(row) {
   const params = row.params;
-  return params ? `第 ${index + 1} 組 · 離前牆 ${metres(params.front_distance)} · 間距 ${metres(params.spacing)} · 聆聽 ${metres(params.listening_distance)}`
-    : `第 ${index + 1} 組 · 原方案位置`;
+  const distance = (value) => Number.isFinite(value) ? `${metres(value)} m` : "—";
+  return params ? `離前牆 ${distance(params.front_distance)} · 間距 ${distance(params.spacing)} · 聆聽 ${distance(params.listening_distance)}`
+    : "原方案位置";
+}
+
+function renderReadErrors(errors) {
+  const list = byId("pr-read-errors");
+  list.hidden = !errors.length;
+  list.replaceChildren(...errors.map(({rank, trial, problem}) => {
+    const item = document.createElement("li");
+    const name = rank === 1 ? "細算第一名" : `細算第 ${rank} 名`;
+    item.textContent = `${name}（${trial === null ? "原方案" : `試算 ${trial}`}）：${problem}`;
+    return item;
+  }));
 }
 
 function renderList() {
-  const rows = data.rows || [];
-  const key = `${job.job_id}:${rows.map((row) => row.trial).join(",")}`;
+  const raw = showPreview(), rows = (raw ? data.search_rows : data.rows) || [];
+  const key = JSON.stringify([jobKey(job), raw, winnerUnreadable(), rows]);
   if (key === drawnFor) return;
   drawnFor = key;
-  chosen = Math.min(chosen, Math.max(rows.length - 1, 0));
+  chosen = winnerUnreadable() ? -1 : Math.max(0, Math.min(chosen, rows.length - 1));
+  byId("pr-ranking-title").textContent = running() ? "目前前幾名" : "前幾名";
   byId("pr-list").replaceChildren(...rows.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
     button.setAttribute("aria-pressed", String(index === chosen));
     const name = document.createElement("span"), numbers = document.createElement("span");
-    name.textContent = rowName(row, index);
+    const label = raw ? `第 ${index + 1} 組` : choiceLabel(index);
+    name.textContent = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
     numbers.className = "num";
-    numbers.textContent = row.problem ? "讀不到" : `${fixed(row.total, 2)} · ${fixed(row.ripple_db)} dB · ${fixed(row.reflection_db)} dB`;
-    button.append(name, numbers);
-    button.onclick = () => choose(index);
-    item.append(button);
+    numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `扣分 ${fixed(row.total, 3)}`;
+    if (raw) item.append(name, numbers);
+    else {
+      button.append(name, numbers);
+      button.onclick = () => choose(index);
+      item.append(button);
+    }
     return item;
   }));
-  if (rows.length) choose(chosen);
+  if (raw) return;
+  if (rows[chosen]) choose(chosen);
+  else renderPlacement({problem: "請先選一組備選。"}, "");
 }
 
-function lowChart(curves) {
+function lowChart(curves, original = null) {
   const box = byId("pr-lf");
   box.replaceChildren();
-  if (!curves.some((curve) => curve.points.length)) { box.textContent = "這一組沒有存頻響"; return; }
-  const points = curves.flatMap((curve) => curve.points).filter(([, db]) => Number.isFinite(db));
+  if (!curves?.some((curve) => curve.points.length)) {
+    box.textContent = curves ? "這一組沒有存頻響" : "這一次沒有存下頻率曲線";
+    return;
+  }
+  const points = [...curves, ...(original ? [original] : [])].flatMap((curve) => curve.points).filter(([, db]) => Number.isFinite(db));
   if (!points.length) { box.textContent = "這一組頻響量不到"; return; }
-  const W = 640, H = 190, L = 40, R = 10, T = 10, B = 26;
+  const W = 640, H = 330, L = 40, R = 10, T = 10, B = 26;
   const lo = Math.log10(20), hi = Math.log10(200);
   const x = (f) => L + (Math.log10(f) - lo) / (hi - lo) * (W - L - R);
   // 主位可量時用主位平均當 0 dB；否則用可量點的平均，並標明主位量不到。
@@ -126,7 +161,7 @@ function lowChart(curves) {
   const shifted = points.map(([, db]) => db - mean);
   const top = Math.max(10, Math.ceil(Math.max(...shifted) / 5) * 5), bottom = Math.min(-10, Math.floor(Math.min(...shifted) / 5) * 5);
   const y = (db) => T + (top - db) / (top - bottom) * (H - T - B);
-  const chart = svg(W, H, "主位與周圍座位頻響 20 到 200 Hz");
+  const chart = svg(W, H, "主位與周圍座位頻率曲線 20 到 200 Hz");
   const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), ink = css("--ink", "#e4e5e7");
   for (const f of [20, 50, 100, 200]) chart.add("text", {x: x(f), y: H - 8, "font-size": 11, fill: faint, "text-anchor": f === 200 ? "end" : "middle"}, f === 200 ? "200 Hz" : `${f}`);
   for (let db = bottom; db <= top; db += 10) {
@@ -152,6 +187,7 @@ function lowChart(curves) {
   };
   for (const curve of curves.filter((item) => !item.primary))
     draw(curve, {stroke: faint, "stroke-width": 1, "stroke-opacity": 0.75});
+  if (original) draw(original, {stroke: faint, "stroke-width": 1.6, "stroke-dasharray": "4 4"});
   draw(primary, {stroke: ink, "stroke-width": 2});
   box.append(chart);
 }
@@ -213,29 +249,81 @@ function reflectionChart(reflections) {
   box.append(chart);
 }
 
+function renderPlacement(detail, caption, facts = detail) {
+  byId("pr-pick").textContent = caption;
+  const metrics = [["主位低頻起伏", facts?.ripple_db], ["座位之間差多少", facts?.seats_db],
+    ["最強早期反射", facts?.reflection_db]];
+  const measured = metrics.filter(([, value]) => Number.isFinite(value))
+    .map(([label, value]) => `${label} ${fixed(value)} dB`);
+  if (Number.isFinite(facts?.total)) measured.unshift(`合分 ${fixed(facts.total, 2)}`);
+  byId("pr-facts").textContent = measured.join("　");
+  byId("pr-detail").hidden = !detail && !facts;
+  byId("pr-original-note").textContent = detail?.original ? "灰虛線為原本的位置。" :
+    detail?.curves?.some((curve) => curve.points.length) ? "這一次沒有存下原本位置的頻率曲線。" : "";
+  const empty = byId("pr-room-empty");
+  empty.hidden = Boolean(detail?.placed);
+  empty.textContent = detail?.problem || "這一次沒有存下擺法。";
+  byId("room-3d").hidden = !detail?.placed;
+  lowChart(detail?.curves, detail?.original);
+  if (detail?.reflections) reflectionChart(detail.reflections);
+  else {
+    byId("pr-refl").textContent = "這一次沒有存下早期反射";
+    byId("pr-refl-sum").textContent = "";
+  }
+  window.drawSearchPlan?.();
+  window.drawRoom3d?.();
+}
+
 async function choose(index) {
   chosen = index;
   const row = data.rows[index];
   for (const [i, button] of [...byId("pr-list").querySelectorAll("button")].entries())
     button.setAttribute("aria-pressed", String(i === index));
-  byId("pr-pick").textContent = `${rowName(row, index).replace(/^第 \d+ 組 · /, "")}${row.params ? " m" : ""}`;
-  byId("pr-pick").dataset.index = `第 ${index + 1} 組`;
-  byId("pr-facts").textContent = row.problem ||
-    `合分 ${fixed(row.total, 2)}　主位起伏 ${fixed(row.ripple_db)} dB　座位間差異 ${fixed(row.seats_db)} dB　最強反射 ${fixed(row.reflection_db)} dB`;
+  const caption = `${choiceLabel(index)} · ${rowPosition(row)}`;
   renderGo();
-  if (row.problem) return;
-  const key = `${job.job_id}:${row.trial ?? "baseline"}`, asked = job.job_id;
-  // 回來時還是同一場、同一組才畫或講：只核第幾組的話，前一場同一名次的圖晚到會蓋掉這一場的（主線審查第一步第 22 條）。
-  const still = () => chosen === index && job?.job_id === asked && (data?.rows?.[index]?.trial ?? "baseline") === (row.trial ?? "baseline");
+  if (row.problem) {
+    renderPlacement(null, caption, row);
+    showIssue(row.problem);
+    return;
+  }
+  const trial = row.trial ?? "baseline", asked = jobKey(job), key = `${asked}:${trial}`;
+  const still = () => chosen === index && jobKey(job) === asked && !showPreview()
+    && (data?.rows?.[index]?.trial ?? "baseline") === trial;
+  if (!details.has(key)) {
+    renderPlacement(null, caption, row);
+    try {
+      details.set(key, await getJson(`${rowsUrl()}/${trial}`));
+    } catch (error) {
+      if (still()) showIssue(error.message);
+      return;
+    }
+  }
+  if (still()) {
+    const detail = details.get(key);
+    showIssue(detail?.detail || "");
+    renderPlacement(detail, caption, row);
+  }
+}
+
+function showIssue(text) {
+  byId("pr-read-issue").textContent = text;
+}
+
+async function drawSearchBest(turn) {
+  const trial = data.best_trial, best = data.search_rows?.find((row) => row.trial === trial);
+  const distances = best?.params ? rowPosition(best) : "";
+  const caption = [`第 ${trial + 1} 題`, distances].filter(Boolean).join(" · ");
   try {
-    if (!details.has(key)) details.set(key, await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`));
-  } catch (error) { if (still()) note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
-  if (!still()) return;
-  const detail = details.get(key);
-  window.drawSearchPlan?.();
-  window.drawRoom3d?.();
-  lowChart(detail.curves);
-  reflectionChart(detail.reflections);
+    const found = await getJson(`${rowsUrl()}/search-${trial}`);
+    if (turn !== follows) return;
+    preview = found;
+    showIssue(found.detail || "");
+  } catch (error) {
+    if (turn !== follows) return;
+    preview = null;
+    showIssue(error.message);
+  }
+  renderPlacement(preview, caption);
 }
 
 // ---- 頁底：搜的時候進度與停止；搜完「用第 N 組，下一步」 ----
@@ -248,26 +336,67 @@ const pageScheme = () => window.searchSchemeName?.() ?? (byId("scheme-pick")?.va
 
 function renderGo() {
   const go = byId("use-first"), rows = data?.rows || [];
-  const usable = !running() && rows.length && !rows[chosen]?.problem;
-  go.textContent = usable ? `用第 ${chosen + 1} 組，下一步` : "用第 1 組，下一步";
+  const usable = !saved && !restart && !running() && rows[chosen] && !rows[chosen].problem
+    && (!pinned || job?.job_id === latestJobId);
+  const pendingLabel = rows.length ? "選一組備選後繼續" : "沒有可採用的擺位";
+  go.textContent = usable ? `用${choiceLabel(chosen)}，下一步` : winnerUnreadable() ? pendingLabel : "用第 1 組，下一步";
   go.setAttribute("aria-disabled", String(!usable));
-  const progress = byId("pr-progress");
-  progress.hidden = !running();
   byId("budget-box").hidden = running();
   byId("start").hidden = running();
   byId("pr-stop").hidden = !running() || !job.actions?.stop;
-  if (running()) {
-    // 已算＝算完交回的題（一批派出去還在算的不算）；跑了多久照伺服器的鐘，約剩多久照這一場實際每題平均時間估（search_clock.py）。
-    const done = data?.finished ?? 0, budget = data?.budget ?? 0;
-    const ran = Number.isFinite(data?.elapsed_s) ? ` · 跑了 ${window.durationWords(data.elapsed_s)}` : "";
-    const left = Number.isFinite(data?.remaining_s) && done < budget ? ` · 約剩 ${window.durationWords(data.remaining_s)}` : "";
-    progress.style.setProperty("--p", String(budget ? Math.min(1, done / budget) : 0));
-    const text = byId("pr-progress-text");
-    text.textContent = job.state === "finishing" ? `細算前 ${rows.length || 5} 組中${ran}`
-      : job.state === "stopping" ? "停止中" : `搜擺位中 · 已算 ${done}／${budget} 題${ran}${left}`;
-    text.title = job.state === "searching"
-      ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾組" : "";
+  byId("pr-resume").hidden = !summary.canResume(job);
+}
+
+function renderProgress() {
+  const top = byId("pr-top"), visuals = byId("pr-visuals"), canvas = byId("room-3d");
+  const show = Boolean(job && (!restart || running()));
+  top.hidden = !show && !historyMode;
+  if (visuals.hidden === show) {
+    visuals.hidden = !show;
+    byId(show ? "pr-room-picture" : "ss-room-picture").append(canvas);
+    canvas.hidden = show ? !window.searchChosenPlacement() : byId("view-3d").getAttribute("aria-pressed") !== "true";
   }
+  if (!show) {
+    byId("pr-run-name").textContent = "";
+    byId("pr-restart").hidden = true;
+    if (historyMode) {
+      byId("pr-title").textContent = "暫時無法顯示這次搜尋";
+      byId("pr-meter").hidden = true;
+      for (const id of ["pr-conv", "pr-reason", "pr-end-count", "pr-conv-chart"]) byId(id).textContent = "";
+    }
+    return;
+  }
+  const progressData = data || job.progress;
+  const info = summary.describe(job, progressData);
+  const meter = byId("pr-meter");
+  meter.max = data?.budget || job.progress?.budget || 1;
+  if (Number.isInteger(progressData?.finished)) meter.value = progressData.finished;
+  else meter.removeAttribute("value");
+  meter.hidden = !Number.isInteger(progressData?.budget) && !info.isRunning;
+  top.dataset.tone = info.ended ? "stopped" : info.isRunning ? (info.settled ? "settled" : "live") : "done";
+  byId("pr-title").textContent = info.heading;
+  byId("pr-conv").textContent = info.verdict;
+  const refusal = job.state === "interrupted" && query.get("job") !== job.job_id ? job.resume_refusal : null;
+  byId("pr-reason").textContent = [info.reason, refusal].filter(Boolean).join("。");
+  const ran = info.isRunning && Number.isFinite(data?.elapsed_s) ? ` · 跑了 ${window.durationWords(data.elapsed_s)}` : "";
+  const left = info.isRunning && Number.isFinite(data?.remaining_s) && data.finished < data.budget
+    ? ` · 約剩 ${window.durationWords(data.remaining_s)}` : "";
+  const finishing = job.state === "finishing" ? " · 正在仔細重算" : "";
+  byId("pr-progress").hidden = !info.isRunning;
+  byId("pr-progress-text").textContent = [info.count, ran, left, finishing].join("");
+  const endedAt = summary.date(job.steps?.at(-1)?.finished_at);
+  const duration = Number.isFinite(data?.search_seconds) ? `搜尋共 ${window.durationWords(data.search_seconds)}` : "";
+  byId("pr-end-count").textContent = info.isRunning ? "" :
+    [info.count, endedAt && `${endedAt} 結束`, duration].filter(Boolean).join(" · ");
+  byId("pr-room-title").textContent = info.ended ? "停之前最好的擺法" : info.isRunning ? "目前最好的擺法" : "最好的擺法";
+  byId("pr-run-name").textContent = [job.scheme_id, summary.date(job.created_at)].filter(Boolean).join(" · ");
+  if (saved && job.search_id) {
+    byId("pr-saved-details").hidden = false;
+    byId("pr-saved-details-link").href = `/searches/${encodeURIComponent(job.search_id)}`;
+  }
+  byId("pr-restart").href = summary.restartUrl(job);
+  byId("pr-restart").hidden = info.isRunning || !job.scheme_id;
+  convergence();
 }
 
 async function use(event) {
@@ -321,9 +450,10 @@ async function use(event) {
     for (const item of scheme.furniture || []) {
       const found = searched.get(item.furniture_id);
       if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
-      if (found.placement.bottom_center_m) item.placement.bottom_center_m = found.placement.bottom_center_m;
+      if (found.placement.bottom_center_m) item.placement.bottom_center_m = [...found.placement.bottom_center_m];
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
+    await window.alignSearchPlacement(scheme, name, placed.front_wall);
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     leaving = true;
@@ -348,12 +478,12 @@ window.searchApplying = () => applying;
 window.addEventListener("pageshow", (event) => { if (event.persisted) settle(); });
 
 async function stop() {
-  if (!job) return;
+  if (!job?.job_id) return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：記著的還是上一份那一場，不准停到它（主線審查第一步第 20 條）。
   // 頁面方案名字暫時是空的時照 pageScheme 的規矩：重讀同一份才退回頁底最後追的那一份（包一審查 M1、包一複查 N1）。
-  if (job.scheme_id !== pageScheme()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
+  if (!historyMode && job.scheme_id !== pageScheme()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
-  catch (error) { note(error.message); }
+  catch (error) { showIssue(error.message); note("暫時停不下來，原因放在詳細。"); }
   follow();
 }
 
@@ -369,57 +499,96 @@ window.placementNewest = newestOf;
 async function follow() {
   clearTimeout(timer);
   timer = null;
-  // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
   const name = pageScheme();
-  // 鎖（data-ss-running）只在替讀好的那一份判定之後才放：讀新方案的路上、讀失敗都留著——放早了，天雲那一塊會在讀的路上
-  // 解開、改動照舊存回正在搜擺位的那一份（審查 #1736 第二輪 b1）。讀好了 readScheme 會再叫這裡。
-  if (!name) return;
+  if (!name && !historyMode) return;
   followed = name;
-  const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
+  const turn = ++follows;
   try {
-    const listing = await getJson("/api/search-jobs");
-    const mine = newestOf(listing.jobs, name);
-    if (pageScheme() !== name || turn !== follows) return;  // 鎖照上面那條規矩留著，等讀好的那一份來判
-    // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
-    // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
-    if (mine?.job_id !== job?.job_id) {
-      drawnFor = null; chosen = 0; data = null;
-      window.drawSearchPlan?.(); window.drawRoom3d?.();
+    const list = saved ? null : (await getJson("/api/search-jobs")).jobs;
+    const latest = newestOf(list, name);
+    const mine = saved ? await getJson(`/api/placement-runs/${encodeURIComponent(saved)}`)
+      : pinned ? list.find((item) => item.job_id === pinned && !item.stage_one) : latest;
+    if (turn !== follows || (!historyMode && pageScheme() !== name)) return;
+    latestJobId = latest?.job_id;
+    if (jobKey(mine) !== jobKey(job)) {
+      drawnFor = null;
+      chosen = 0;
+      data = null;
+      preview = null;
+      showIssue("");
+      window.drawSearchPlan?.();
     }
     job = mine;
-    const found = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
-    if (turn !== follows) return;  // 讀排名的路上又追了一次：歸後來那一次管
-    data = found;
+    if (running()) restart = false;
+    const rows = await rowsForJob(turn);
+    if (turn !== follows || (!historyMode && pageScheme() !== name)) return;
+    data = rows;
   } catch (error) {
     if (turn !== follows) return;
-    note(`搜擺位結果讀不到：${error.message}`);
+    showIssue(error.message);
   }
-  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length));
-  byId("placement-result").hidden = !shown;
-  if (shown) {
-    convergence();
-    byId("pr-cols").hidden = !(data.rows || []).length;
-    renderList();
-  }
-  // 每次都重畫下方按鈕：清單讀不到（或還沒有搜尋資料夾）時也要照這一份現在的狀態，不留上一份的「用第 N 組」、
-  // 也不在這一份停下之後還顯示搜擺位中與停止鈕（審查回合）。
-  renderGo();
-  // 這一頁這一份正在搜擺位：右欄鎖住（#1735 第 4 條）；停止或算完就解開。
-  if (running() && job.scheme_id === name) document.body.dataset.ssRunning = "1";
+  const raw = showPreview(), ranking = raw ? data.search_rows : data?.rows;
+  const showRows = Boolean(!restart && job && ranking?.length);
+  const errors = !restart ? data?.read_errors || [] : [];
+  const alternatives = !restart ? data?.alternatives_note || "" : "";
+  byId("placement-result").hidden = !(showRows || raw || errors.length || alternatives);
+  byId("pr-ranking").hidden = !showRows;
+  byId("pr-alternatives-note").textContent = alternatives;
+  byId("pr-alternatives-note").hidden = !alternatives;
+  renderReadErrors(errors);
+  if (!historyMode && running() && job.scheme_id === name) document.body.dataset.ssRunning = "1";
   else delete document.body.dataset.ssRunning;
-  if (running()) timer = setTimeout(follow, POLL_MS);
+  if (running() || historyMode) timer = setTimeout(follow, POLL_MS);
+  if (showRows) renderList();
+  renderGo();
+  renderProgress();
+  if (job && raw) await drawSearchBest(turn);
+  else if (job && !restart && !showRows) renderPlacement(null, "");
 }
+
+async function rowsForJob(turn) {
+  if (!job?.search_id) return null;
+  try {
+    const found = await getJson(rowsUrl());
+    return found;
+  } catch (error) {
+    if (turn === follows) showIssue(error.message);
+    return null;
+  }
+}
+
 window.followPlacementSearch = follow;
 window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
 window.placementRunning = () => Boolean(job && RUNNING.has(job.state) && job.scheme_id === pageScheme());  // 02 這一頁這一份正在搜擺位（#1735）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
 window.searchChosenPlacement = () => {
+  if (restart) return null;
   const row = data?.rows?.[chosen];
-  return row && job ? details.get(`${job.job_id}:${row.trial ?? "baseline"}`)?.placed ?? null : null;
+  if (showPreview()) return preview?.placed ?? null;
+  return row && job ? details.get(`${jobKey(job)}:${row.trial ?? "baseline"}`)?.placed ?? null : null;
 };
 
 window.addEventListener("DOMContentLoaded", () => {
   byId("use-first").addEventListener("click", use);
   byId("pr-stop").addEventListener("click", stop);
+  byId("pr-resume").addEventListener("click", async () => {
+    const button = byId("pr-resume");
+    if (!summary.canResume(job)) return;
+    if (!historyMode && job.scheme_id !== pageScheme()) {
+      note("搜尋結果還在換成這一份方案，等一下再按。");
+      return;
+    }
+    button.disabled = true;
+    try {
+      await summary.resume(job);
+      follow();
+    } catch (error) {
+      note("這次接不起來，原因放在詳細。");
+      showIssue(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  if (historyMode) follow();
 });
 })();

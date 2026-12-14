@@ -12,7 +12,7 @@ const RUNNING = new Set(["starting", "searching", "finishing", "stopping"]);
 const byId = (id) => document.getElementById(id);
 const params = new URLSearchParams(window.location.search);
 let schemeId = params.get("scheme");
-let selectedJob = params.get("job");
+let selectedJob = params.get("job") || params.get("run");
 // 02 只搜擺位（老闆 12-01：搜房型只在 01 按「開始搜房型」）：01 下一步連結帶來的房型範圍（?Lx=…）不再接，第一階段那幾格收著不顯示。
 let roomFromInput = null;
 const rangeLink = "";
@@ -593,6 +593,13 @@ async function loadPrevious(read) {
       byId("previous-menu").open = false;
     }}}))));
   const skipped = reply.body.skipped.length ? `；${reply.body.skipped.length} 場讀不懂、沒列出來` : "";
+  const restart = new URLSearchParams(location.search).get("restart");
+  const requested = restart && previous.find((item) => item.search_id === restart && item.scheme_id === read.scheme_id && !item.stage_one);
+  if (requested) {
+    pick.value = requested.search_id;
+    loadPreviousChoice();
+    return;
+  }
   const same = previous.find((item) => item.scheme_id === read.scheme_id && !item.stage_one);
   if (same) {
     pick.value = same.search_id;
@@ -719,6 +726,7 @@ function measureLayout(room, left, right, primary, wall) {
 }
 window.measureLayout = measureLayout;
 const frontWall = () => byId("front-wall").value || facts.front_wall_guess;
+window.searchFrontWall = frontWall;
 // 兩支喇叭照選的前牆量，各比平均淺多少、深多少（同 search_plan.js 拖「現在的喇叭」用的 view.now.spread）；不是兩支就當一樣深。
 function nowSpread() {
   if (facts?.speakers_m?.length !== 2) return [0, 0];
@@ -1247,11 +1255,14 @@ function drawJob() {
   byId("job-state").textContent = `狀態：${job.state_text}`;
   byId("job-state").className = ["failed", "interrupted", "paused_time_limit"].includes(job.state) ? "notice" : "";
   byId("job-summary").textContent = job.summary ? `進度：${job.summary}` : "進度：搜尋資料夾還沒建好";
+  byId("job-summary").hidden = Boolean(job.resume_refusal);
   byId("job-outer").textContent = job.outer ? `外圈結論：${job.outer}` : "";
+  byId("job-resume-refusal").textContent = job.resume_refusal || "";
+  byId("job-resume-refusal").hidden = !job.resume_refusal;
   byId("job-progress-link").hidden = !job.search_url;
   if (job.search_url) byId("job-progress").href = job.search_url;
   byId("job-stop").hidden = !job.actions.stop;
-  byId("job-resume").hidden = !job.actions.resume;
+  byId("job-resume").hidden = !(job.stage_one ? job.actions.resume : window.placementProgress.canResume(job));
   byId("job-select").hidden = !job.actions.select;
   // 沒完成的那幾種結論（細算用完上限、使用者停止…）細算第一名照樣拿得出來，但要講清楚是未完成的結果。
   byId("job-select").textContent = job.state === "done" ? "把細算第一名放進結果清單、打開結果頁"
@@ -1301,7 +1312,7 @@ async function refresh() {
     // 頁底那一場不在清單上了（方案封存後建了同名的新方案）也要換：不然頁底還能把封存前那一場寫進新方案。
     // 同一場被「接續」又算起來（job id 沒變）也要叫頁底重追：不然頁底停在中斷、右欄也不鎖（審查 #1735 第 4 條）。
     const resumed = Boolean(newest && RUNNING.has(newest.state) && !window.placementRunning?.());
-    if (facts && ((newest?.job_id ?? null) !== (window.placementJobId?.() ?? null) || resumed)) window.followPlacementSearch?.();
+    if (!params.has("run") && !params.has("saved") && facts && ((newest?.job_id ?? null) !== (window.placementJobId?.() ?? null) || resumed)) window.followPlacementSearch?.();
     drawList();
     drawJob();
     drawBusy();
@@ -1312,6 +1323,14 @@ async function refresh() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  byId("placement-history-link").addEventListener("click", async (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const query = schemeId ? `?scheme=${encodeURIComponent(schemeId)}` : "";
+    if (await window.aosrGo(`/search-start/runs${query}`) === false) {
+      say("start-message", "右欄有改動沒存成，先處理再換頁", true);
+    }
+  });
   byId("load-scheme").addEventListener("click", loadScheme);
   byId("load-previous").addEventListener("click", loadPreviousChoice);
   // ＋ 禁區：先放一塊 1 × 1 m、整個高度的在房間一角（畫得出來、拖得動），人再拖到門口、拉大小。
@@ -1348,7 +1367,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("job-stop").addEventListener("click", () => act("stop"));
   byId("job-resume").addEventListener("click", () => act("resume"));
   byId("job-select").addEventListener("click", () => act("select"));
-  if (selectedJob) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
+  if (params.has("job")) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
   // 鎖著的時候右欄重畫（例：喇叭類型按鈕晚一點回來又被放開）也要再鎖回去：盯著三塊裡的節點與停用狀態（審查 #1735 第 2 條）。
   const lockWatch = new MutationObserver(applyLock);
   lockWatch.observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});

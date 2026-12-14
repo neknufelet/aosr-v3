@@ -49,7 +49,10 @@ from aosr.gui.gradient_jobs import (
 from copy import deepcopy
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_editor import plain_error, user_library_path
-from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
+from aosr.gui.placement_history import (
+    CONCLUSION_STATES, current_conclusion, linked_folder, placement_history_routes, saved_records, unavailable_record, web_record,
+)
+from aosr.gui.placement_rows import PlacementRefused, placement_for_trial, placement_rows
 from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import (
@@ -69,8 +72,7 @@ from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
 from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
-from aosr.search.outer_status import snapshot_of
-from aosr.search.run import SearchStatus
+from aosr.search.run import IDENTITY_RESTART_NOTICE, SearchStatus
 from aosr.search.select import select_refined
 from aosr.search.settings import SearchSettings
 from aosr.search.store import (
@@ -104,11 +106,6 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "failed": "失敗（原因看下面的輸出）",
     "concluded": "收尾了，但沒有完成（原因看外圈結論）",
     "done": "做完了：細算完成",
-}
-# 外圈結論 → 這一頁的狀態；沒列的（細算用完上限、第一名是原方案…）都是「收尾了，但沒有完成」。
-CONCLUSION_STATES: Final[dict[str, str]] = {
-    "complete": "done", "user_stopped": "stopped", "search_failed": "failed", "refine_failed": "failed",
-    "search_interrupted": "interrupted", "refine_interrupted": "interrupted", "search_paused_time_limit": "paused_time_limit",
 }
 
 
@@ -219,7 +216,8 @@ class SearchJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], others: Callable[[], str | None] = lambda: None,
-                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None) -> None:
+                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None,
+                 program_fingerprint: str | None = None) -> None:
         # 低頻有限元素用哪個裝置（#1639）：每開一步現讀網頁那一個設定，經環境交給搜尋行程，由它排分片。
         self.fem = fem
         self.data_dir = data_dir.resolve()
@@ -229,6 +227,7 @@ class SearchJobs:
         self.modal_cache = self.data_dir / MODAL_CACHE_DIR
         self.launcher = launcher
         self.engine_commit = engine_commit
+        self.program_fingerprint = program_fingerprint
         self.capabilities = capabilities.resolve()
         self.scheme_lock = scheme_lock
         # 同一個網頁裡別的重計算（第三階段搜尋、建替身）有沒有在跑；它們的服務也在共用的服務清單裡，這裡只多看自己的工作檔。
@@ -338,18 +337,18 @@ class SearchJobs:
 
     def folder(self, job: SearchJob) -> Path | None:
         """命令列建好的搜尋資料夾（照代號檔）；還沒建好、或代號檔指的不是合法的資料夾就是 None。"""
-        try:
-            name = (self._dir(job.job_id) / ID_FILE).read_text(encoding="utf-8").strip()
-        except (OSError, ValueError):
-            return None
-        path = self.searches / name
-        return path if SEARCH_ID.fullmatch(name) and path.is_dir() and not path.is_symlink() else None
+        return linked_folder(self.searches, self._dir(job.job_id) / ID_FILE)
 
-    def _jobs(self) -> list[SearchJob]:
+    def _jobs(self, *, invalid: dict[str, Exception] | None = None) -> list[SearchJob]:
         found = []
         for path in self.root.iterdir():
             if JOB_ID.fullmatch(path.name) and (path / "job.json").is_file():
-                found.append(SearchJob.model_validate_json((path / "job.json").read_text(encoding="utf-8")))
+                try:
+                    found.append(self._job(path.name))
+                except (OSError, ValueError) as error:
+                    if invalid is None:
+                        raise
+                    invalid[path.name] = error
         return sorted(found, key=lambda job: job.created_at, reverse=True)
 
     # ---- 狀態 ----
@@ -372,13 +371,6 @@ class SearchJobs:
             return SearchStatus.model_validate_json((folder / "status.json").read_bytes())
         except (OSError, ValueError):
             return None
-
-    @staticmethod
-    def _conclusion(status: SearchStatus | None) -> str | None:
-        """外圈結論，而且是對著現在這份狀態下的（快照對得上；命令列 stop 的提示也這樣判）；舊的不算。"""
-        if status is None or status.outer.conclusion is None or status.outer.snapshot != snapshot_of(status):
-            return None
-        return status.outer.conclusion
 
     def _state(self, job: SearchJob, folder: Path | None) -> str:
         if not job.steps:
@@ -404,14 +396,14 @@ class SearchJobs:
             # （修前一律判中斷、又不給接續，頁面卡住；主線審查第一步第 46 條）。
             auto = self._record(self._steps(job.job_id) / f"{index}.auto.exit.json") if auto_ran else None
             concluded = auto is not None and auto.exit_code == 0 and not auto.signals
-            conclusion = self._conclusion(self._status(folder)) if concluded else None
+            conclusion = current_conclusion(self._status(folder)) if concluded else None
             return "interrupted" if conclusion is None else CONCLUSION_STATES.get(conclusion, "concluded")
         code = None if record is None else record.exit_code
         if step.stop_requested:
             return "stopped"
         if record is not None and record.signals:
             return "interrupted"  # 不是網頁按停：外面停了服務、登出或關機
-        conclusion = self._conclusion(self._status(folder))
+        conclusion = current_conclusion(self._status(folder))
         if auto_ran and conclusion is not None:
             return CONCLUSION_STATES.get(conclusion, "concluded")
         if code == 0:
@@ -423,30 +415,30 @@ class SearchJobs:
         return "failed"
 
     def _snapshot_refusal(self, folder: Path | None) -> str | None:
-        """這場接不下去的原因：快照讀不回來、或還帶著這一版不用的設定（舊快照，`require_execution` 拒收）。
-        命令列接續與 auto 進去的第一道關就是這兩道，先問同一支；沒有原因就是 None。"""
+        """只預檢接續；讀舊結果可繼續用它自己的快照。"""
         if folder is None:
             return None
         try:
-            SearchStore.open(folder).settings.require_execution()
+            store = SearchStore.open(folder)
+            store.settings.require_execution()
         except (OSError, ValueError) as error:
             return str(error) or type(error).__name__
+        if self.program_fingerprint is not None and store.identity.program_fingerprint != self.program_fingerprint:
+            return f"這場搜尋用的是舊版程式。{IDENTITY_RESTART_NOTICE}"
         return None
 
-    def _actions(self, job: SearchJob, state: str, folder: Path | None, status: SearchStatus | None) -> dict[str, bool]:
+    def _actions(self, job: SearchJob, state: str, folder: Path | None, status: SearchStatus | None,
+                 *, refusal: str | None = None) -> dict[str, bool]:
         """接續：外圈還沒結論、搜尋與細算都沒判失敗或中斷、也沒放停止記號——auto 接得下去才給。
         放進結果清單：外圈有結論、細算有第一名就給（收尾附件被停或被殺，搜尋結果照樣拿得出來）；第一階段還沒接入選。"""
         running = state in ("starting", "searching", "finishing", "stopping")
-        conclusion = self._conclusion(status)
-        resumable = (folder is not None and status is not None and conclusion is None
+        conclusion = current_conclusion(status)
+        resumable = (refusal is None and folder is not None and status is not None and conclusion is None
                      and status.state not in ("failed", "interrupted", "user_stopped", "paused_time_limit")
                      and status.refine.state not in ("failed", "interrupted")
                      and not (folder / STOP_FILE).exists() and not (folder / REFINE_STOP_FILE).exists())
-        # 舊快照命令列與 auto 一進去就拒收（#1811）：不要給一顆按了每次都被拒的接續鈕。
-        if resumable and state in ("interrupted", "failed") and self._snapshot_refusal(folder) is not None:
-            resumable = False
         return {"stop": running,
-                "resume": resumable and state in ("interrupted", "failed"),
+                "resume": resumable and (state == "interrupted" or (job.stage_one and state == "failed")),
                 "select": (not running and not job.stage_one and status is not None and conclusion is not None
                            and status.refine.best is not None)}
 
@@ -454,6 +446,7 @@ class SearchJobs:
         folder = self.folder(job)
         state = self._state(job, folder)
         status = self._status(folder)
+        refusal = self._snapshot_refusal(folder) if state in ("interrupted", "failed") and current_conclusion(status) is None else None
         steps = []
         for index, step in enumerate(job.steps):
             kind, record = self._step_state(job, index)
@@ -467,7 +460,8 @@ class SearchJobs:
         best = None if status is None else status.refine.best
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 "stage_one": job.stage_one, "state": state, "state_text": STATE_TEXTS[state],
-                "actions": self._actions(job, state, folder, status),
+                "actions": self._actions(job, state, folder, status, refusal=refusal),
+                "resume_refusal": refusal,
                 "search_id": None if folder is None else folder.name,
                 "search_url": None if folder is None else f"/searches/{folder.name}",
                 "summary": summary,
@@ -484,7 +478,8 @@ class SearchJobs:
     def active(self) -> str | None:
         """還在算的那一件：這個資料夾的搜尋工作、整台機器的重計算服務（第三階段、建替身、別處開的搜尋）、
         網頁裡別的重計算、命令列開著的搜尋。"""
-        for job in self._jobs():
+        # 工作檔讀不到的服務仍會出現在整台機器的服務清單，命令列則照資料夾鎖判斷。
+        for job in self._jobs(invalid={}):
             if job.steps and self._step_state(job, len(job.steps) - 1)[0] == "running":
                 return job.job_id
         units = sorted(self.launcher.active_units())
@@ -732,13 +727,37 @@ class SearchJobs:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 
     def placement(self, job_id: str, trial: str) -> dict[str, object]:
-        """選中那一組（試算編號，或 baseline＝原方案）的座位頻響與早期反射。"""
-        if trial != "baseline" and not trial.isdigit():
-            raise ActionRefused("試算編號要是整數或 baseline")
+        """選中那一組的曲線與位置。"""
         try:
-            return placement_detail(self._placement_folder(job_id), None if trial == "baseline" else int(trial))
-        except (PlacementRefused, OSError, ValueError) as error:
+            return placement_for_trial(self._placement_folder(job_id), trial)
+        except (OSError, ValueError, KeyError) as error:
             raise ActionRefused(str(error)) from error
+
+    def placement_history(self) -> dict[str, object]:
+        with self.lock:
+            invalid: dict[str, Exception] = {}
+            jobs = [job for job in self._jobs(invalid=invalid) if not job.stage_one]
+            folders = [(job, self.folder(job)) for job in jobs]
+            linked = {folder.name for _, folder in folders if folder is not None}
+            records = []
+            for job, folder in folders:
+                view = self.view(job)
+                if view["state"] in LIVE_STATES or not (self._dir(job.job_id) / ARCHIVED_MARK).exists():
+                    records.append(web_record(view, folder))
+            for job_id, error in invalid.items():
+                path = self._dir(job_id)
+                folder = linked_folder(self.searches, path / ID_FILE)
+                if folder is not None:
+                    linked.add(folder.name)
+                if not (path / ARCHIVED_MARK).exists():
+                    records.append(unavailable_record(error, job_id=job_id))
+        return {"runs": records + saved_records(self.searches, linked, self._history_held())}
+
+    def _history_held(self) -> str | None:
+        try:
+            return self._held_search()
+        except LaunchFailed:
+            return ""
 
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
@@ -748,7 +767,7 @@ class SearchJobs:
         """清單＋整台忙不忙；查不到服務清單或鎖清單時清單照給，``busy_problem`` 照講原因、網頁照樣不准開。
         跟著方案封存掉的那幾場不列（還在算的照列，人才停得到）。"""
         with self.lock:
-            views = [(self.view(job), (self._dir(job.job_id) / ARCHIVED_MARK).exists()) for job in self._jobs()]
+            views = [(self.view(job), (self._dir(job.job_id) / ARCHIVED_MARK).exists()) for job in self._jobs(invalid={})]
             jobs = [view for view, archived in views if not archived or view["state"] in LIVE_STATES]
             try:
                 busy, problem = self.active(), None
@@ -805,23 +824,24 @@ class SearchJobs:
         """外圈還沒結論就放兩個記號；放完再讀一次狀態——這中間剛好下了結論（開始補附件，記號停不到）就回假、改停服務。
         資料夾還沒建好、狀態讀不到、記號放不下去，一樣回假。"""
         status = self._status(folder)
-        if folder is None or status is None or self._conclusion(status) is not None:
+        if folder is None or status is None or current_conclusion(status) is not None:
             return False
         try:
             (folder / STOP_FILE).touch()
             (folder / REFINE_STOP_FILE).touch()
         except OSError:
             return False
-        return self._conclusion(self._status(folder)) is None
+        return current_conclusion(self._status(folder)) is None
 
     def resume(self, job_id: str) -> dict[str, object]:
         with self.launching():
             job = self._job(job_id)
             folder = self.folder(job)
             state = self._state(job, folder)
-            if not self._actions(job, state, folder, self._status(folder))["resume"] or folder is None:
+            status = self._status(folder)
+            refusal = self._snapshot_refusal(folder) if current_conclusion(status) is None else None
+            if not self._actions(job, state, folder, status, refusal=refusal)["resume"] or folder is None:
                 # 舊快照被拒的原因照命令列同一句話帶出來；其餘就是這個狀態不能接續（#1811：訊息要有「…失敗：」開頭）。
-                refusal = self._snapshot_refusal(folder)
                 reason = refusal if refusal is not None else f"現在是「{STATE_TEXTS[state]}」，不能接續"
                 raise ActionRefused(f"接續失敗：{reason}")
             busy = self.active()
@@ -955,7 +975,9 @@ async def _page(request: Request) -> Response:
 
 def search_job_routes(jobs: SearchJobs) -> list[Route]:
     handlers = SearchJobHandlers(jobs)
-    return [Route("/search-start", _page), Route("/api/search-jobs", handlers.listing),
+    return [Route("/search-start", _page),
+            *placement_history_routes(jobs.searches, jobs.placement_history, jobs._history_held, handlers._respond),
+            Route("/api/search-jobs", handlers.listing),
             Route("/api/search-jobs/previous", handlers.previous),
             Route("/api/search-jobs/schemes/{name}", handlers.facts),
             Route("/api/search-jobs/schemes/{name}/preview", handlers.preview, methods=["POST"]),

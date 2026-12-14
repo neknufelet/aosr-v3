@@ -93,7 +93,7 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     # 舊做法表底下那一行（#zone-note）講的那一句，表拆了改看那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀。
     apply_and_return(page, said="1 區改成「最佳化材料」")
     # 用號碼與位置名叫那一區（#1176）：109 號房的兩支喇叭都投影在右邊那一大塊。
-    expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改前牆 ③「兩支喇叭後面那塊」")
+    expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改A-3")
     reveal(page, "#original-scheme").select_option("room109-original")  # #1265 起在第 1 段「指定一份方案當改造前」裡
     expect(in_step(page, "#elevation [data-zone-id=auto1]")).to_have_class("zone zone-auto zone-mode-search")
 
@@ -179,7 +179,7 @@ def test_old_scheme_opens_with_every_zone_fixed_and_saving_writes_no_design(tmp_
 
 def test_zone_number_stays_inside_a_narrow_strip(tmp_path: Path, browser: Browser) -> None:
     """窄條裡的號碼圓（#1176 起不寫「自動」，畫號碼）放得下才畫、畫了就整個在那一條裡面，不擠出界壓到隔壁區；
-    滑過去看 title 照樣有號碼、位置名與代號。"""
+    滑過去看 title 照樣有號碼與位置名。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -191,13 +191,13 @@ def test_zone_number_stays_inside_a_narrow_strip(tmp_path: Path, browser: Browse
                      if cast(list[float], zone["u_m"])[0] > LY - 0.3)
         # 先等立面圖畫好這一條（title 有位置名），再在頁面裡一次量完每一區的框與號碼圓：分開量的話中間重畫一次，
         # 量到的是被換掉的舊節點（本機紅過一次：框量出 None）。
-        expect(in_step(page, f"#elevation [data-zone-id={strip}] title")).to_contain_text(f"靠右牆那條（代號 {strip}）")
+        expect(in_step(page, f"#elevation [data-zone-id={strip}] title")).to_have_text("A-3：指定材料")
         measured = cast(dict[str, dict[str, list[list[float]]]], page.evaluate(
             """() => {
               const edges = node => { const box = node.getBoundingClientRect(); return [box.left, box.right, box.top, box.bottom]; };
               return Object.fromEntries([...document.querySelectorAll("#elevation [data-zone-id]")].map(zone => [
                 zone.dataset.zoneId,
-                {rect: [edges(zone.querySelector("rect"))], circles: [...zone.querySelectorAll(".zone-number circle")].map(edges)}]));
+                {rect: [edges(zone.querySelector("rect"))], circles: [...zone.querySelectorAll(".zone-number ellipse")].map(edges)}]));
             }"""))
         assert strip in measured, measured
         # 每一區最多一個號碼圓、畫了就整個在那一區的框裡（窄條這一格這裡被喇叭的字擋住、沒畫，照樣算）；
@@ -226,10 +226,10 @@ def test_zone_number_is_left_out_when_the_strip_is_narrower_than_the_circle(tmp_
         page = watched.page
         _open_scheme(page, str(document["scheme_id"]))
         in_step(page, "#elevation-wall-x0").click()
-        expect(in_step(page, "#elevation [data-zone-id=auto1] title")).to_contain_text("代號 auto1")
+        expect(in_step(page, "#elevation [data-zone-id=auto1] title")).to_have_text("D-2：指定材料")
         measured = cast(dict[str, float], page.evaluate("""() => {
           const strip = document.querySelector("#elevation [data-zone-id=auto1]");
-          const big = document.querySelector("#elevation [data-zone-id=z1] .zone-number circle");
+          const big = document.querySelector("#elevation [data-zone-id=z1] .zone-number ellipse");
           return {width: strip.querySelector("rect").getBoundingClientRect().width, circles: strip.querySelectorAll(".zone-number").length,
                   diameter: big ? big.getBoundingClientRect().width : -1};
         }"""))

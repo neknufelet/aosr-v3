@@ -76,7 +76,7 @@ def _list_sentences(page: Page, wall: str) -> dict[str, str]:
 
 
 def test_the_list_names_the_same_pairs_as_the_zone_page(tmp_path: Path, browser: Browser) -> None:
-    """審查真錯 5 之一：右欄每一區講「和○牆○一對」「沒配成一對」照「這間房貼什麼」那一頁圖上掛的同一份；
+    """審查真錯 5 之一：右欄每一區講「和 A-1 一對」「沒配成一對」照「這間房貼什麼」那一頁圖上掛的同一份；
     幾何對稱但做法不同的 z1 不說成一對，自動補的 auto1 與左右整面配成的照寫。"""
     _pair_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -91,16 +91,14 @@ def test_the_list_names_the_same_pairs_as_the_zone_page(tmp_path: Path, browser:
         in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
+        partner_words = {"x0/auto1": "和 A-3 一對", "x0/auto2": "和 A-7 一對", "yL/whole_wall": "和 B-1 一對"}
         checked = 0
         for wall, sentences in said.items():
             for key, sentence in sentences.items():
                 spot = page.locator(f"#zone-map [data-wall='{wall}'][data-zone='{key}']")
                 partner, missed = spot.get_attribute("data-pair"), spot.get_attribute("data-missed")
                 if partner:
-                    other_wall, other_key = partner.split("/")
-                    words = cast(str, page.evaluate("([w, k]) => k === 'whole_wall' ? `和${wallNames[w]}整面一對` : `和${wallNames[w]}${zoneLabels(w).get(k).numberText}一對`",
-                                                    [other_wall, other_key]))
-                    assert words in sentence, (wall, key, sentence)
+                    assert partner_words[partner] in sentence, (wall, key, sentence)
                     checked += 1
                 elif missed:
                     assert "沒配成一對" in sentence and "左右對稱" not in sentence, (wall, key, sentence)
@@ -135,7 +133,7 @@ def test_the_list_does_not_say_no_cap_while_the_limits_are_unknown(tmp_path: Pat
         page.evaluate("refreshZoneLimits()")
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits?.status === 'checked'")
         # 舊存檔的房間預設讀進來時折進每一區（老闆 11-29：深度只在每一區設），所以是這一塊自己的上限。
-        expect(what).to_contain_text("總厚度最多 15 公分")
+        expect(what).to_contain_text("總厚度最多 150 mm")
         assert watched.page_errors == []  # 故意回 500，主控台會記一筆載入失敗，這一題只看頁面錯誤
 
 
@@ -356,8 +354,8 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         expect(line).to_have_text(GAP_TEXT)
         expect(line).to_have_class(re.compile(r"\blimit-red\b"))
         expect(line).to_be_visible()
-        assert cast(list[str], page.evaluate("zoneLimits.refusals")) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
-        assert limits_summary(page) == [f"左牆：{GAP_TEXT}"]
+        assert cast(list[str], page.evaluate("zoneLimits.refusals")) == [f"A：{GAP_TEXT}", f"D：{GAP_TEXT}"]
+        assert limits_summary(page) == [f"D 左牆：{GAP_TEXT}"]
         order = cast(list[str], notes.evaluate("area => [...area.querySelectorAll('[id]')].map(node => node.id)"))
         assert order[:2] == ["zone-limits-summary", "limit-wall-x0-0"], order
         assert notes.inner_text().count(GAP_TEXT) == 1  # 看得到的只有前牆底下那一行；左牆那一句收在點開裡
@@ -366,13 +364,13 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         _settled(page)
         expect(notes.locator("#limit-wall-y0-0")).to_have_text(GAP_TEXT)
         expect(page.locator("#limit-wall-x0-0")).to_have_count(0)
-        assert limits_summary(page) == [f"前牆：{GAP_TEXT}"]
+        assert limits_summary(page) == [f"A 前牆：{GAP_TEXT}"]
         assert notes.inner_text().count(GAP_TEXT) == 1
         # 換到沒問題的後牆：底下沒有整面那幾行，總結兩句都寫（總結講整份方案）。
         in_step(page, "#elevation-wall-xL").click()
         _settled(page)
         expect(page.locator("[id^=limit-wall-]")).to_have_count(0)
-        assert limits_summary(page) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
+        assert limits_summary(page) == [f"A 前牆：{GAP_TEXT}", f"D 左牆：{GAP_TEXT}"]
         assert notes.inner_text().count(GAP_TEXT) == 0  # 兩句都收在點開裡
         _assert_quiet(watched)
 

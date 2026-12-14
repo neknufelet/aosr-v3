@@ -26,7 +26,7 @@ function limitsVerdict() {
   if (!zoneLimitsFresh()) return {state: "pending", count: 0, words: ""};
   if (zoneLimits.status !== "checked") return {state: "error", count: 1, words: zoneLimits.message};
   const red = limitsRedCount();
-  return red ? {state: "problem", count: red, words: zoneLimits.refusals.join("；")} : {state: "ok", count: 0, words: ""};
+  return red ? {state: "problem", count: red, words: limitGroups(undefined, line => line.text).join("；")} : {state: "ok", count: 0, words: ""};
 }
 // 平面圖問題直接寫第一條原因：伺服器組好的短句（problems 每條的 short，problem_text.py 的 _short_line：分號前那一截、拿掉句尾的
 // 括號說明，例如「左聲道喇叭：座標超出房間」），不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。

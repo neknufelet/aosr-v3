@@ -314,7 +314,7 @@ def test_opening_a_scheme_shows_the_front_wall_first(tmp_path: Path, browser: Br
             page = watched.page
             _opened(page, LATEST)
             assert _pressed(page) == [front]
-            expect(in_step(page, f"#elevation-wall-{front} .wall-name")).to_have_text("前牆")
+            expect(in_step(page, f"#elevation-wall-{front} .wall-name")).to_have_text("A 前牆")
             expect(in_step(page, "#elevation-svg")).to_have_attribute("data-wall", front)
             expect(in_step(page, "#elevation-size b")).to_have_text("前牆")
             # 換一面看，再打開另一份（前牆在另一面）：又是那一份的前牆。
@@ -323,7 +323,7 @@ def test_opening_a_scheme_shows_the_front_wall_first(tmp_path: Path, browser: Br
             _opened(page, OLDEST)
             turned = "y0" if front == "x0" else "x0"
             assert _pressed(page) == [turned]
-            expect(in_step(page, f"#elevation-wall-{turned} .wall-name")).to_have_text("前牆")
+            expect(in_step(page, f"#elevation-wall-{turned} .wall-name")).to_have_text("A 前牆")
             _assert_quiet(watched)
 
 
@@ -346,7 +346,7 @@ def test_without_a_front_wall_nothing_is_picked_and_a_picked_wall_stays(tmp_path
             _opened(page, LATEST)
             assert _pressed(page) == []
             expect(in_step(page, "#elevation-size")).to_have_text("選一面牆打開立面圖。")
-            expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("x 起點牆")
+            expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("A x 起點牆")
             open_scheme(page, OLDEST)
             _opened(page, OLDEST)
             assert _pressed(page) == ["x0"]

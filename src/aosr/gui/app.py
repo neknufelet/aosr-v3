@@ -60,10 +60,10 @@ from aosr.gui.input_setup import (
 )
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
-from aosr.gui.result_missing import (_older_result_format, _rejection_reason as _rejection_reason,
-                                     _rejected_response, missing_result_response)
+from aosr.gui.result_missing import _older_result_format, _rejection_reason as _rejection_reason, _rejected_response, missing_result_response
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
 from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, run_scheme_if_current, store_scheme, take_design
+from aosr.gui.scheme_view import view_routes
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -100,10 +100,10 @@ STANDING_TEXT = {
     ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
     ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
-                "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_tabs.js", "search_start.css",
+                "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_tabs.js", "search_start.css", "placement_progress.js", "placement_history.js",
                 "room_model.js", "room_model.css", "room_model_high.js", "room_model_high.css", "app.css", "app_shell.js",
                 "report_frame.css", "params.js", "params.css", "result_summary.js", "frequency_chart.js"}
 
@@ -265,12 +265,12 @@ class GuiHandlers:
                                      scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings)
         self.surrogates = SurrogateBuilds(self.gradient)
         self.gradient_prepare = GradientPrepare(self.gradient, self.surrogates)
+        self.startup_fingerprint = settings.startup_fingerprint or calculation_fingerprint(capabilities_path=capabilities_path)
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
                                       capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job(),
-                                      fem=lambda: self.fem_device.compute("placement_search_fem"))
-        self.startup_fingerprint = (settings.startup_fingerprint or
-                                    calculation_fingerprint(capabilities_path=capabilities_path))
+                                      fem=lambda: self.fem_device.compute("placement_search_fem"),
+                                      program_fingerprint=self.startup_fingerprint)
         self.startup_physics_identity = (settings.startup_physics_identity or
                                          physics_identity(capabilities=self.capabilities,
                                                           directivity=self.directivity))
@@ -959,7 +959,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/cloud-centers", handlers.cloud_centers, methods=["POST"]),
         Route("/api/validate", handlers.validate, methods=["POST"]),
         Route("/api/schemes", handlers.schemes),
-        Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]),
+        Route("/api/schemes/{name}", handlers.scheme_item, methods=["GET", "PUT"]), *view_routes(handlers.data_dir),  # 開門方向側檔（#1830）
         Route("/api/plan", handlers.plan, methods=["POST"]),
         Route("/api/plan/{name}", handlers.plan),
         Route("/api/runs", handlers.runs, methods=["GET", "POST"]),

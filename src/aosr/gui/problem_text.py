@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import cast, get_args
 
 from pydantic import BaseModel
@@ -856,3 +857,16 @@ def _short_line(fields: list[str], *, message: str, codes: frozenset[str]) -> st
     cut = _opaque(message, codes).find("；")
     words = _drop_tail_note(message[:cut] if cut >= 0 else message, codes)
     return (f"{'、'.join(names)}：" if names else "") + words
+
+
+_RANGE_NUMBER = r"\d+(?:\.\d+)?(?:e[+-]?\d+)?"
+_RANGE_CM = re.compile(rf"({_RANGE_NUMBER}(?:[～、]{_RANGE_NUMBER})*) cm\b")
+
+
+def range_problem_mm(problem: str) -> str:
+    """引擎的範圍拒絕句只在網頁改單位，含列舉的產品厚度與上下限。"""
+    def in_mm(match: re.Match[str]) -> str:
+        numbers = re.sub(_RANGE_NUMBER, lambda number: format(Decimal(number[0]).scaleb(1).normalize(), "f"), match[1])
+        return f"{numbers} mm"
+
+    return _RANGE_CM.sub(in_mm, problem)

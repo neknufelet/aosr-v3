@@ -57,13 +57,15 @@ def test_deleting_picked_panel_keeps_saved_depth_refusal(tmp_path: Path) -> None
         assert (page["red"], preview.status_code, start.status_code, len(launcher.launched)) == (1, 400, 400, 0)
         refusal, = page["refusals"]
         assert all(word in refusal for word in ("總深 0.081 公尺", "超過", "0.05 公尺", "這一塊"))
-        assert refusal in preview.json()["error"] == start.json()["error"]
+        assert refusal.startswith("A-1：")
+        planned = refusal.replace("A-1：", "前牆「整面」：", 1)
+        assert planned in preview.json()["error"] == start.json()["error"]
     jobs = _jobs(tmp_path, launcher)
     _, saved_scheme, saved_design = jobs.inputs(name)
     assert saved_design is not None and saved_design.zones["x0"]["whole_wall"].picked_entry == entry["id"]
     with pytest.raises(PlanRefused) as caught:
         jobs.plan(saved_scheme, saved_design, GradientRequest())
-    assert refusal in str(caught.value)
+    assert planned in str(caught.value)
 
 
 @pytest.mark.parametrize(("case", "code"), [

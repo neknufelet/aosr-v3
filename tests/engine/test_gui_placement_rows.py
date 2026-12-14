@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.result_view import frequency_responses_for
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
@@ -52,6 +53,25 @@ def test_no_refinement_yet_lists_only_the_convergence(tmp_path: Path, best_resul
     assert data["rows"] == [] and data["trials"] == [[0, 0.5]]
     with pytest.raises(PlacementRefused, match="還沒有細算結果"):
         placement_detail(store.path, 0)
+
+
+@pytest.mark.parametrize(("refined", "trial", "wall"), [("baseline", None, "y0"), (0, 0, "x0")])
+def test_detail_retains_the_front_wall_for_each_kind_of_placement(
+    tmp_path: Path, best_result: SchemeResult, refined: int | Literal["baseline"], trial: int | None, wall: str,
+) -> None:
+    """原方案從存下的座位辨識前牆，候選帶回該場設定（這場選 x0）。"""
+    document = best_result.scheme.model_dump(mode="json")
+    room = document["scene"]["room_m"]
+    room["Lx"], room["Ly"] = room["Ly"], room["Lx"]
+    for speaker in document["speakers"].values():
+        speaker["x"], speaker["y"] = speaker["y"], speaker["x"]
+    for point in document["receiver_set"]["points"]:
+        x, y, z = point["position_m"]
+        point["position_m"] = (y, x, z)
+    result = best_result.model_copy(update={"scheme": Scheme.model_validate(document)})
+    store = best_store(tmp_path, result, refined=refined)
+    placed = cast(Record, placement_detail(store.path, trial)["placed"])
+    assert placed.get("front_wall") == wall
 
 
 def test_detail_seat_curves_average_the_two_speakers_and_list_primary_reflections(tmp_path: Path, best_result: SchemeResult) -> None:
@@ -145,6 +165,7 @@ def test_b_6_11_ties_keep_the_first_refined_winner(tmp_path: Path, best_result: 
     book = RefineLedger.create(store.refine_ledger_path, header_for(store))
     for row in rows:
         book.append(row)
+        store.refine_result_path(row.trial_number).write_text(best_result.model_dump_json(), encoding="utf-8")
     first = cast(list[Record], placement_rows(store.path)["rows"])[0]
     assert first["trial"] == _progress(rows, 1).best == 9
 

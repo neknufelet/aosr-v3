@@ -137,9 +137,8 @@ def test_move_resize_delete_preserve_other(tmp_path: Path, browser: Browser) -> 
         adjusted = _drawn(page)
         assert adjusted["z2"]["u_m"] == pytest.approx([3.1, 4.15])
         assert adjusted["stay"] == moved["stay"] == original["stay"]
-        labels = page.evaluate("""['z1','z2'].map(k=>zoneLabels('yL').get(k)).map(l=>l.numberText+'（'+l.name+'）')""")
         _cut_by(page, "#elevation-delete")
-        expect(in_step(page, "#elevation-note.ok")).to_have_text(f"刪掉 {labels[0]}，{labels[1]} 因為左右對稱一起刪了")
+        expect(in_step(page, "#elevation-note.ok")).to_have_text("刪掉 A-2，A-3 因為左右對稱一起刪了")
         assert _drawn(page) == {"stay": original["stay"]}
         _shot(page, tmp_path, "deleted-pair")
 
@@ -165,9 +164,8 @@ def test_blocked_then_repair(tmp_path: Path, browser: Browser) -> None:
         top = in_step(page, "#elevation-note").evaluate("e=>e.getBoundingClientRect().top")
         _cut_by(page, "#elevation-complete")
         _settled(page)
-        label = page.evaluate("() => { const l = zoneLabels('yL').get('z2'); return l.numberText+'（'+l.name+'）'; }")
         assert in_step(page, "#elevation-note").evaluate("e=>e.getBoundingClientRect().top") == pytest.approx(top, abs=1)
-        expect(in_step(page, "#elevation-note.ok")).to_have_text(f"補好了：{label}")
+        expect(in_step(page, "#elevation-note.ok")).to_have_text("補好了：A-4")
         _shot(page, tmp_path, "completed-pair")
         assert _drawn(page)["z2"]["u_m"] == pytest.approx(SECOND.u_m)
 

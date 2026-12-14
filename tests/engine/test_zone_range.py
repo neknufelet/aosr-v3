@@ -14,13 +14,15 @@ from typing import cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
 
 from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.depth_fit import ZoneRange, narrowed_family, range_problem, target_fit
 from aosr.gradient.start_config import presets_table
 from aosr.gui.gradient_plan import builtin_depth_targets, library_depth_targets
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.gui.zone_limits import DepthTargets, zone_limits
+from aosr.gui.zone_limits import DepthTargets, zone_limit_routes, zone_limits
 from aosr.materials import library
 from aosr.materials.search_library import with_user_materials
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
@@ -93,6 +95,38 @@ def _limits(document: dict[str, object], targets: DepthTargets | None = None) ->
 def _red(reply: dict[str, object], wall: str, zone: str) -> list[dict[str, str]]:
     zones = cast(dict[str, dict[str, list[dict[str, str]]]], reply["zones"])
     return [line for line in zones.get(wall, {}).get(zone, []) if line["level"] == "red"]
+
+
+_USER_LABEL = "示範棉（5 cm）：對照（8 cm）"
+
+
+def _post_custom_range(given: dict[str, list[float]], cap: float) -> dict[str, object]:
+    entry = _steps_entry().model_copy(update={"label": _USER_LABEL})
+    entries = (entry,)
+    settings = with_user_materials(SETTINGS, presets_table(), entries).settings
+    targets = library_depth_targets(settings, entries)
+    design = _ranged({"y0@s": {"ranges": {STEPS: given}, "allowed": [STEPS, "none"], "max_depth_m": cap}})
+    with TestClient(Starlette(routes=zone_limit_routes(None, lambda: targets))) as client:
+        response = client.post("/api/zone-limits", json={"scheme": control_scheme().model_dump(mode="json"), "design": design})
+    assert response.status_code == 200, response.text
+    return cast(dict[str, object], response.json())
+
+
+def test_invalid_range_in_03_converts_thicknesses_and_preserves_the_user_material_name() -> None:
+    result = _post_custom_range({"porous_m": [0.04, 0.08]}, 0.2)
+    expected = (f"{_USER_LABEL}的可調範圍：棉厚的下、上要是產品厚度之一，40 mm 不是"
+                "（材料頁的產品厚度是 30、50、80、120 mm）")
+    assert _red(result, "y0", "s") == [{"code": "range_invalid", "level": "red", "text": expected}]
+    assert any(line.endswith(f"：{expected}") for line in cast(list[str], result["refusals"]))
+
+
+def test_ranged_depth_refusal_in_03_converts_depths_and_preserves_the_user_material_name() -> None:
+    result = _post_custom_range({"porous_m": [0.05, 0.08], "cavity_m": [0.06, 0.09]}, 0.1)
+    expected = (f"{_USER_LABEL}：不可用——深度上限 100 mm（這一塊的上限）比這一組最淺排法 110 mm 還淺"
+                "（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
+    ranged = [line for line in _red(result, "y0", "s") if line["code"] == "range_depth"]
+    assert ranged == [{"code": "range_depth", "level": "red", "text": expected}]
+    assert any(line.endswith(f"：{expected}") for line in cast(list[str], result["refusals"]))
 
 
 # ---- 格式（設計設定那一格） ----

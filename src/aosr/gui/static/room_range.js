@@ -6,7 +6,8 @@
 // 頁底「確認，開始搜房型」（room_search.js）照它開整間房搜；「下一步」的連結也帶著它去 02（?Lx=7.5&Lx_low=5&area=40）。
 (() => {
 const byId = (id) => document.getElementById(id);
-const KEYS = [["Lx", "長"], ["Ly", "寬"], ["Lz", "高"]];
+const KEYS = ["Lx", "Ly", "Lz"];
+const DIMENSION_NAMES = ["長", "寬", "高"];
 const memory = new Map();  // 方案名 → {Lx: {low, high}, …, area}；分頁存不了時以這裡為準
 let bad = null;  // 填錯的那一格（空的、不是正數、最多比最少小）的 id，下一步先擋下
 // 地板面積那一格填了、但不是正數（打錯、負的）：記著的那一個不動、下一步先擋下；只有清空才是不限
@@ -15,6 +16,9 @@ let areaBad = false;
 let base = null;  // 開始改範圍那一刻的房間尺寸：房間從這一份夾進範圍
 let shownFor = null;  // 格子現在畫的是哪一份方案：換了方案，上一份填錯的那一格、開始改那時的尺寸都不算數
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
+const roomFrontWall = () => scheme?.scene?.plan?.front_wall ?? inputPreview?.room_facts?.front_wall;
+// 示意圖前牆朝上，所以長是前後距離，會隨前牆換軸。
+const dimensionKeys = (front = roomFrontWall()) => front?.[0] === "y" ? ["Ly", "Lx", "Lz"] : KEYS;
 function read(name = schemeName()) {
   if (memory.has(name)) return {...memory.get(name)};
   try { return JSON.parse(sessionStorage.getItem(`room-range:${name}`) || "{}"); } catch { return {}; }
@@ -41,7 +45,7 @@ function spanOf(saved, key) {
 // 真的是範圍的那幾邊：{Lx: {low, high}}；兩格一樣就是固定，不在這裡。
 function ranges() {
   const saved = read(), out = {};
-  for (const [key] of KEYS) {
+  for (const key of KEYS) {
     const span = spanOf(saved, key);
     if (span && span.high > span.low) out[key] = span;
   }
@@ -63,10 +67,9 @@ function refreshLink() {
   for (const key of ["Lx", "Ly", "Lz", "Lx_low", "Ly_low", "Lz_low", "area"]) url.searchParams.delete(key);
   link.href = url.pathname + url.search + (url.search ? query() : query().replace(/^&/, "?"));
 }
-function box(kind, key, label) {
+function box(kind, key) {
   const input = document.createElement("input");
   input.id = `room-${kind}-${key}`; input.type = "number"; input.step = "0.1";  // 公尺：上下鍵一次 0.1 m，打兩位小數照收
-  input.setAttribute("aria-label", label);
   const cell = document.createElement("span");
   cell.className = `room-${kind}`; cell.dataset.key = key;
   cell.append(input);
@@ -74,9 +77,7 @@ function box(kind, key, label) {
   return cell;
 }
 function build(where) {
-  // 一列「長 [最少] ～ [最多] m」（home.css 照輸入代號排到同一列）。
-  for (const [key, word] of KEYS)
-    where.append(box("min", key, `${word} ${key} 最少（公尺）`), box("max", key, `${word} ${key} 最多（公尺；兩格一樣＝固定）`));
+  for (const key of KEYS) where.append(box("min", key), box("max", key));
   const area = document.createElement("label");
   area.className = "room-area";
   area.append("地板最少");
@@ -90,13 +91,29 @@ function build(where) {
   where.append(area, state);
   where.addEventListener("input", changed);
   where.addEventListener("change", committed);
-  where.addEventListener("focusin", () => { base ??= Object.fromEntries(KEYS.map(([key]) => [key, roomOf(key)])); });
+  where.addEventListener("focusin", () => { base ??= Object.fromEntries(KEYS.map(key => [key, roomOf(key)])); });
   // 離開這幾格：改定已經做完（change 先到），補畫一次中途略過的重畫。
   where.addEventListener("focusout", (event) => { if (!where.contains(event.relatedTarget)) { base = null; render(); } });
 }
+function labelDimensions(where) {
+  const keys = dimensionKeys();
+  if (where.dataset.lengthKey === keys[0]) return;
+  where.dataset.lengthKey = keys[0];
+  const area = byId("room-min-area").parentElement;
+  for (const [index, key] of keys.entries()) {
+    const word = DIMENSION_NAMES[index];
+    const min = byId(`room-min-${key}`), max = byId(`room-max-${key}`);
+    min.parentElement.dataset.label = word;
+    min.setAttribute("aria-label", `${word} ${key} 最少（公尺）`);
+    max.setAttribute("aria-label", `${word} ${key} 最多（公尺；兩格一樣＝固定）`);
+    // 只移動既有格子，Tab 順序跟畫面的長、寬、高一致。
+    where.insertBefore(min.parentElement, area);
+    where.insertBefore(max.parentElement, area);
+  }
+}
 function showState() {
   const open = Object.keys(ranges()).length > 0, state = byId("room-range-state");
-  for (const [key] of KEYS) for (const kind of ["min", "max"])
+  for (const key of KEYS) for (const kind of ["min", "max"])
     byId(`room-${kind}-${key}`).toggleAttribute("aria-invalid", bad === `room-${kind}-${key}`);
   byId("room-min-area").toggleAttribute("aria-invalid", areaBad);
   state.textContent = bad ? "兩格都要填正數，右邊不比左邊小（一樣就是固定）" : areaWrong(open) ? "地板最少要填正數；空著就是不限" : "";
@@ -114,9 +131,10 @@ function render() {
   // 正在改範圍（游標在這幾格裡，base 記著）：房間要等改定才夾進去，這一段房間本來就可能在範圍外。
   // 中途來的重畫（預覽回覆、分區縮放、另存新名字）不丟範圍、不改格子，只更新狀態（Fable 審查第 1 條）。
   if (base) { showState(); return; }
+  labelDimensions(where);
   const saved = read();
   let rewritten = false;
-  for (const [key] of KEYS) {
+  for (const key of KEYS) {
     if (!(key in saved)) continue;
     const span = spanOf(saved, key), room = roomOf(key);
     if (room === null) continue;  // 房間那一格空著（還沒填好）：量不出在不在範圍裡，範圍先留著
@@ -127,7 +145,7 @@ function render() {
     rewritten = true;
   }
   if (rewritten) write(saved);
-  for (const [key] of KEYS) {
+  for (const key of KEYS) {
     const span = spanOf(saved, key), room = roomOf(key);
     for (const kind of ["min", "max"]) {
       const input = byId(`room-${kind}-${key}`);
@@ -157,7 +175,7 @@ function changed(event) {
     return;
   }
   bad = null;
-  for (const [key] of KEYS) {
+  for (const key of KEYS) {
     const span = typed(key);
     if (span.bad) { bad ??= span.bad; continue; }
     if (span.high > span.low) saved[key] = {low: span.low, high: span.high}; else delete saved[key];
@@ -204,6 +222,8 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("room-fields")?.addEventListener("input", () => render());
 });
 window.renderRoomRange = render;
+window.inputRoomFrontWall = roomFrontWall;
+window.roomPlanDimensionKeys = dimensionKeys;
 window.roomRanges = ranges;
 window.roomRangeQuery = query;
 window.roomRangeRenamed = renamed;

@@ -239,12 +239,12 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
         _click_zone(page, "xL/auto4")
-        expect(page.locator("#zone-panel .zv-chip")).to_have_text("右牆 3 靠前牆那條不選這區")
+        expect(page.locator("#zone-panel .zv-chip")).to_have_text("B-3不選這區")
         expect(page.locator("#zone-panel-mode-keep_original")).to_be_checked()
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"], ["xL/auto4"]]
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 2 區：右牆 3 靠前牆那條、天花 1 主位上面那塊")
+        expect(page.locator("#zone-group-who")).to_have_text("這組有 2 區：B-3、F-1")
         expect(page.locator("#zone-result-still")).to_contain_text("牆面 14 區")
         page.screenshot(path=str(tmp_path / "task-two-done.png"))
         _send_to_search(page)
@@ -444,7 +444,7 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         on_ceiling, on_floor, on_wall = (cast(list[str], page.evaluate(usable, [wall])) for wall in ("ceiling", "floor", "yL"))
         assert on_ceiling and on_wall and set(on_floor) != set(on_wall)
         _click_zone(page, "ceiling/auto1")
-        expect(page.locator("#zone-panel h2")).to_have_accessible_name("天花 3")
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name("F-3")
         expect(page.locator("#zone-panel .mp-zone-size")).to_have_text("寬 5.2 × 深 2.25 m")
         page.locator("#zone-panel-mode-fixed").check()
         show_fixed_rows(page)
@@ -453,7 +453,7 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         page.screenshot(path=str(tmp_path / "ceiling-picked.png"))
         page.locator("#zone-panel-cancel").click()
         _click_zone(page, "floor/auto1")
-        expect(page.locator("#zone-panel h2")).to_have_accessible_name("地板 4")
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name("E-4")
         expect(page.locator("#zone-panel .mp-zone-size")).to_be_visible()
         page.locator("#zone-panel-mode-fixed").check()
         show_fixed_rows(page)
@@ -662,11 +662,11 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         expect(in_step(page, "#elevation-zones")).to_have_count(0)
         expect(enter).to_be_visible()
-        # 按鈕講的是動作（去設定），不是去看。
-        expect(enter).to_have_text("◂ 回貼什麼")
+        # 尺寸表從同一排工具列回到展開圖。
+        expect(enter).to_have_text("展開圖")
         # #1265 說明字瘦身：按鈕底下那一行說明拿掉，那一列只剩按鈕。
         expect(in_step(page, "#zone-methods-row small")).to_have_count(0)
-        # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單底下），跟立面圖並排。
+        # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單上方），跟立面圖並排。
         expect(in_step(page, "#elevation-panel .card.side #zone-page-open")).to_have_count(1)
         top = "selector => document.querySelector(selector).getBoundingClientRect().top"
         assert cast(float, page.evaluate(top, "#elevation-panel")) <= cast(float, page.evaluate(top, "#zone-page-open"))
@@ -700,7 +700,8 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         _click_zone(page, "yL/z3")
         _expect_value(page, marked, ["yL/z3"])
         number = page.locator("#zone-map [data-wall='yL'][data-zone='z3'] .zv-badge text").text_content()
-        expect(page.locator("#zone-panel h2")).to_have_accessible_name(f"前牆 {number}")
+        assert number == "A-3"
+        expect(page.locator("#zone-panel h2")).to_have_accessible_name(number)
         expect(page.locator("#zone-panel .mp-zone-size")).to_have_text("寬 1.2 × 高 1.3 m")
         assert "（正在改）" not in page.locator("#zone-panel h2").inner_text()
         # 選到最佳化材料：底下講從哪幾種裡挑；套用後那一區的清單就是那幾種。
@@ -790,7 +791,7 @@ def test_fixed_depth_only_keeps_every_material_and_other_zone(tmp_path: Path, br
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
-        expect(in_step(page, "#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 120 mm（這一塊）")
         _save(page, design=True)
         zones, materials = _stored(tmp_path)
         before = cast(dict[str, dict[str, object]], SAMPLE_DESIGN["zones"])

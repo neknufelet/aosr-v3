@@ -163,7 +163,7 @@ function drawRoom3d() {
   stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
   stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
   // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮。
-  const laid = window.room3dScheme?.() ? window.searchShownPlan?.() : planShown;
+  const laid = window.searchChosenPlacement?.()?.plan ?? (window.room3dScheme?.() ? window.searchShownPlan?.() : planShown);
   const outline = laid?.outline?.length ? laid.outline : null;
   const faces = {x0: [[0, 0, 0], [0, Ly, 0], [0, Ly, Lz], [0, 0, Lz]], xL: [[Lx, 0, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [Lx, 0, Lz]],
     y0: [[0, 0, 0], [Lx, 0, 0], [Lx, 0, Lz], [0, 0, Lz]], yL: [[0, Ly, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [0, Ly, Lz]],

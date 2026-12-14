@@ -211,7 +211,7 @@ def test_freed_piece_note_uses_the_previous_wall_and_zone_display_name(tmp_path:
         page = watched.page
         _open_scheme(page, "sym-sample")
         name = cast(str, page.evaluate("zoneCalled('x0', 'auto1')"))
-        assert "前牆" in name and "靠地板那條" in name
+        assert name == "A-9"
         with page.expect_response("**/api/zone-cut") as response:
             assert page.evaluate("boxes => elevationCut.cutWall('x0', boxes)", [box.model_dump() for box in boxes])
         assert response.value.status == 200

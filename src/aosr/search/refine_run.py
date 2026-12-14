@@ -17,6 +17,7 @@ from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
 from aosr.search import constraints, furniture_prefilter, layout, ledger
 from aosr.search.labels import BASELINE_BLOCKED
+from aosr.search.placement_distance import is_distinct, placement_cm
 from aosr.search.refine import REFINE_LEDGER_VERSION, RefineHeader, RefineLedger, RefineRow, refine_order
 from aosr.search.run import (
     CandidateJob, Compute, ComputedCandidate, IdentityChanged, IdentityProbe, RefineState,
@@ -60,14 +61,18 @@ def header_for(store: SearchStore) -> RefineHeader:
     return RefineHeader.model_validate(fields | {"ledger_version": REFINE_LEDGER_VERSION})
 
 
-def _job(store: SearchStore, number: int | None, *, readback: bool = False) -> CandidateJob:
-    """新計算先核候選代號；唯讀重建工作後，由讀取端核已存結果的出處、方案與軸。"""
-    project = (store.project if number is None else
-               Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes()))
-    if number is not None and not readback:
+def _candidate_scheme(store: SearchStore, number: int, *, readback: bool = False) -> Scheme:
+    project = Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes())
+    if not readback:
         expected = f"{store.search_id}-trial-{number:06d}"
         if project.scheme_id != expected:
             raise ValueError(f"候選方案代號不同：預期 {expected}，讀到 {project.scheme_id}")
+    return project
+
+
+def _job(store: SearchStore, number: int | None, *, readback: bool = False) -> CandidateJob:
+    """新計算先核候選代號；唯讀重建工作後，由讀取端核已存結果的出處、方案與軸。"""
+    project = store.project if number is None else _candidate_scheme(store, number, readback=readback)
     scene = project.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION})
     scheme = Scheme.model_validate(project.model_dump() | {
         "scene": scene.model_dump(), "scheme_id": refine_scheme_id(store.search_id, number),
@@ -91,12 +96,26 @@ def _progress(rows: Sequence[RefineRow], current_round: int) -> RefineStatus:
                         best=best, best_total_cost=cost, streak=streak)
 
 
-def _round_order(rows: Sequence[ledger.LedgerRow], status: SearchStatus, round_number: int,
-                 earlier: set[int | None]) -> tuple[int, ...]:
+def _round_order(store: SearchStore, rows: Sequence[ledger.LedgerRow], status: SearchStatus, round_number: int,
+                 earlier: set[int]) -> tuple[int, ...]:
     """用已保存的搜尋停止邊界還原當輪帳本；後來插隊的新候選不改舊輪的順序。"""
     end = next((record.asked for record in status.rounds if record.round == round_number), status.asked)
     available = tuple(row for row in rows if row.trial_number < end)
-    return tuple(number for number in refine_order(available) if number not in earlier)
+    locked = store.settings.layout.seat_locked
+    selected = [placement_cm(_candidate_scheme(store, number), seat_locked=locked) for number in sorted(earlier)]
+    settings = store.settings.refine
+    assert settings is not None
+    order = []
+    for number in refine_order(available):
+        if number in earlier:
+            continue
+        points = placement_cm(_candidate_scheme(store, number), seat_locked=locked)
+        if is_distinct(points, selected):
+            selected.append(points)
+            order.append(number)
+            if len(order) == settings.budget:
+                break
+    return tuple(order)
 
 
 def _stop_reason(store: SearchStore, status: RefineStatus, order: Sequence[int]) -> RefineStopReason | None:
@@ -185,16 +204,16 @@ class _Refiner:
         scored = set(refine_order(search_rows))
         if any(row.trial_number is not None and row.trial_number not in scored for row in self.rows):
             raise ValueError("細算帳編號不在搜尋帳本有分數的試算裡")
-        earlier: set[int | None] = set()
+        earlier: set[int] = set()
         for round_number, group in groupby(self.rows, key=lambda row: row.round):
             if round_number > self.status.refine.round:
                 raise ValueError("細算帳輪次超過目前細算輪次")
             rows = tuple(group)
             numbers = tuple(row.trial_number for row in rows if row.trial_number is not None)
-            order = _round_order(search_rows, self.status, round_number, earlier)
+            order = _round_order(self.store, search_rows, self.status, round_number, earlier)
             if numbers != order[:len(numbers)]:
                 raise ValueError(f"細算帳第 {round_number} 輪不是剩下細算順序的前段")
-            earlier.update(row.trial_number for row in rows)
+            earlier.update(numbers)
 
     def open_book(self, search_rows: Sequence[ledger.LedgerRow]) -> None:
         expected = header_for(self.store)
@@ -212,8 +231,9 @@ class _Refiner:
             self.book = RefineLedger(self.store.refine_ledger_path)
         else:
             self.book = RefineLedger.create(self.store.refine_ledger_path, expected)
-        earlier = {row.trial_number for row in self.rows if row.round < self.status.refine.round}
-        self.order = _round_order(search_rows, self.status, self.status.refine.round, earlier)
+        earlier = {row.trial_number for row in self.rows
+                   if row.trial_number is not None and row.round < self.status.refine.round}
+        self.order = _round_order(self.store, search_rows, self.status, self.status.refine.round, earlier)
         self.loaded = True
 
     def screen(self, candidate: CandidateEvaluation, job: CandidateJob, seconds: float,

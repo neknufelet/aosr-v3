@@ -926,6 +926,7 @@ async function storeScheme(quiet = false) {
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
   }
+  await window.doorSwings?.sync(document.scheme_id);  // 開門方向（#1830）跟著這一份的名字寫進側檔；沒改過就不寫
   if (!quiet) say(saved.message, "ok");
   // 每一區的做法跟著方案存（#1105）：換上版本、清標記。只有做法讀不到、這次沒送的那一種會丟錯：方案已經存好，照講、不算存檔失敗。
   try {
@@ -1028,6 +1029,8 @@ async function openScheme(name, held = false, quiet = false) {
   $("result-link").hidden = true;
   $("result-stale").hidden = true;
   renderInputBars();
+  // 換好方案和清掉上一份的改動之間不能等待，否則自動存檔會把剛打開的方案當成改過。
+  await window.doorSwings?.load(name);
   const running = formRunning();
   // 接回計算進度失敗也照樣檢查（#1265 單元 3 之二收尾第二趟 B3）：上一份的判決在 changeInputScheme 已作廢、要靠這一次 refreshPlan
   // 重問限制。兩邊的錯各自接住、最後一起寫（第三趟 E2）：圖面檢查丟錯不吞掉進度那一句，圖面檢查寫好的那一句也不被進度那一句蓋掉。
@@ -1182,6 +1185,7 @@ async function storeSchemeAs(name, quiet = false) {
     if (!quiet) window.forgetClearUndo();
     $("result-link").hidden = true; $("result-stale").hidden = true;
   }
+  await window.doorSwings?.sync(name);  // 開門方向（#1830）跟著新名字寫進側檔；沒改過就不寫
   if (!quiet) say(saved.message, "ok");
   try {
     taken.design.finish(saved);

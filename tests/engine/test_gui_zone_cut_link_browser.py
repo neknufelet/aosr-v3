@@ -9,17 +9,21 @@ from pathlib import Path
 from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
+import pytest
 
 from tests.engine._input_page_steps import open_scheme, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
-from tests.engine.test_gui_zone_elevation_browser import _drag, _write
+from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
 from tests.engine._input_step import in_step
 
 FACES = ["ceiling", "floor", "x0", "xL", "y0", "yL"]
 WALLS = ["x0", "xL", "y0", "yL"]
+FACE_BUTTONS = {"前牆": "A 前牆", "右牆": "B 右牆", "後牆": "C 後牆", "左牆": "D 左牆", "地板": "E 地板", "天花": "F 天花"}
+FACE_TITLES = {"yL": ("A", "前牆"), "xL": ("B", "右牆"), "y0": ("C", "後牆"), "x0": ("D", "左牆"),
+               "floor": ("E", "地板"), "ceiling": ("F", "天花")}
 FRONT_SIZE = (5.2, 3.15)  # 假房間前牆（yL）在立面圖上的寬與高（公尺）
 # 每一面的鈕、牆名那一行（旁白寫了什麼）、圖上每一段字各占多大（視窗像素：左、右、上、下）。
 _ROWS = """() => { const box = item => { const rect = item.getBoundingClientRect(); return [rect.left, rect.right, rect.top, rect.bottom]; };
@@ -27,7 +31,9 @@ _ROWS = """() => { const box = item => { const rect = item.getBoundingClientRect
             texts: [...document.querySelectorAll('#zone-map text')].map(text => ({words: text.textContent, box: box(text)})),
             rows: [...document.querySelectorAll('#zone-page .zv-face-tools')].map(tools => {
               const wall = tools.dataset.wall, title = document.getElementById(`zone-face-title-${wall}`);
-              return {wall, tools: box(tools), aside: title.querySelector('tspan')?.textContent ?? null}; })}; }"""
+              return {wall, tools: box(tools), letter: title.firstChild?.textContent,
+                      natural: title.querySelector('tspan:not(.zv-quiet)')?.textContent,
+                      aside: title.querySelector('tspan.zv-quiet')?.textContent ?? null}; })}; }"""
 
 
 def _shape(page: Page, zone: str) -> list[float] | None:
@@ -60,16 +66,16 @@ def test_every_face_has_a_cut_link_that_opens_its_elevation(tmp_path: Path, brow
         expect(page.locator("#zone-page")).to_be_visible()
         expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#zone-page #elevation-frame")).to_be_in_viewport()
-        page.get_by_role("button", name="切好了").click()
-        expect(page.locator("#zone-cut-floor")).to_be_focused()
+        page.locator("#zone-tab-flat").click()
+        expect(page.locator("#zone-tab-flat")).to_be_focused()
         before = page.locator("#zone-map [data-wall='yL'][data-zone]").count()
         page.locator("#zone-cut-yL").click()
         expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
-        expect(page.get_by_role("button", name="切好了")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
+        expect(page.locator("#zone-tab-cut")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
         expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
         expect(in_step(page, "#elevation-frame")).to_be_in_viewport()
         _cut_front_inside_auto2(page)
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
         expect(page.locator("#zone-map [data-wall='yL'][data-zone='z4']")).to_have_count(1)
@@ -119,7 +125,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-cut-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         expect(page.locator("#zone-map [data-wall='x0'][data-zone='z1']")).to_have_count(1)
         assert page.evaluate(_SELECTED) == []
@@ -131,7 +137,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         expect(page.locator("#zone-panel-mode-search")).not_to_be_checked()  # 上一段丟掉的草稿沒有帶過來
         page.locator("#zone-cut-yL").click()
         _drag(page, *FRONT_SIZE, (2.35, 0.2), (2.85, 0.6))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         assert page.evaluate(_SELECTED) == ["xL/auto3"]
         expect(page.locator("#zone-panel")).to_be_visible()
@@ -149,7 +155,7 @@ def test_all_dropped_with_an_untouched_panel_says_nothing_about_changes(tmp_path
         expect(page.locator("#zone-panel")).to_be_visible()
         page.locator("#zone-cut-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.get_by_role("button", name="切好了").click()
+        page.locator("#zone-tab-flat").click()
         _settled(page)
         assert page.evaluate(_SELECTED) == []
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -206,6 +212,7 @@ def _check_rows(page: Page) -> dict[str, str | None]:
     texts = cast(list[dict[str, object]], found["texts"])
     assert sorted(cast(str, row["wall"]) for row in rows) == FACES
     for row in rows:
+        assert (row["letter"], row["natural"]) == FACE_TITLES[cast(str, row["wall"])], row
         tools = cast(list[float], row["tools"])
         assert map_box[0] - 1 <= tools[0] and tools[1] <= map_box[1] + 1 and tools[3] <= map_box[3] + 1, row  # 鈕不跑出圖外
         for text in texts:
@@ -242,7 +249,7 @@ def _back_door_scheme() -> dict[str, object]:
 
 
 def test_face_titles_make_room_for_their_buttons(tmp_path: Path, browser: Browser) -> None:
-    """一般與窄房間的四面牆都省去方向旁白，地板與天花保留方向。三間房的切區鈕都避開圖上的字，
+    """一般與窄房間六面都有字母及小字面名。四面牆省去方向旁白，地板與天花保留方向。三間房的切區鈕都避開圖上的字，
     包括後牆靠右的門在地板小圖下緣標出的「門」。"""
     _prepare(tmp_path)
     narrow = _narrow_scheme()
@@ -264,3 +271,174 @@ def test_face_titles_make_room_for_their_buttons(tmp_path: Path, browser: Browse
         _check_rows(page)
         doors = page.locator("#zone-map [data-face='floor'] text.zv-tiny", has_text="門")
         expect(doors).to_have_count(2)  # 右牆、後牆各一扇（後牆那扇的字在小圖下緣外）
+
+
+@pytest.mark.parametrize(("start", "entry", "wall"), [
+    ("flat", "map", "地板"),
+    ("floor", "toolbar", "地板"),
+    ("flat", "toolbar", "前牆"),
+    ("all", "toolbar", "前牆"),
+])
+def test_cut_entry_returns_to_the_current_face(tmp_path: Path, browser: Browser, start: str, entry: str, wall: str) -> None:
+    """#1900 兩個入口共用頁內立面圖。沒指定面時從前牆切，收起時回到正在切的那一面。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs")
+        tab = tabs.locator(f"#zone-tab-{start}")
+        tab.click()
+        trigger = page.locator("#zone-cut-floor") if entry == "map" else tabs.get_by_role("button", name="切區", exact=True)
+        trigger.click()
+        panel = page.locator("#zone-page #elevation-panel")
+        expect(panel).to_be_visible()
+        expect(page.locator(".zv-facebar #elevation-size b")).to_have_text(wall)
+        expect(page.locator(".zv-facebar .zv-cut-title")).to_have_text("切區中")
+        expect(page.get_by_role("button", name="切好了，回貼什麼")).to_have_count(0)
+        done = tabs.locator("#zone-tab-cut")
+        expect(done).to_be_in_viewport()
+        expect(done).to_have_attribute("aria-pressed", "true")
+        done.click()
+        expect(panel).to_have_count(0)
+        expect(tabs.get_by_role("button", name=FACE_BUTTONS[wall], exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#zone-face-map")).to_be_visible()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", f"{wall}正視")
+        expect(done).to_be_focused()
+        tab.click()
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        picture = {"flat": "#zone-map", "all": "#zone-3d", "floor": "#zone-face-map"}[start]
+        expect(page.locator(picture)).to_be_visible()
+        tabs.locator("#zone-tab-yL").click()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "前牆正視")
+        assert watched.page_errors == []
+
+
+def test_dimension_sidebar_navigates_and_edits_the_drawing(tmp_path: Path, browser: Browser) -> None:
+    """尺寸表沿用 03 工具列，右欄操作左圖，換面或看展開圖回到主頁。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _settled(page)
+        labels = page.locator("#zone-page .zv-tabs button").all_text_contents()
+        assert len(labels) == 10
+        page.locator("#zone-page-close").click()
+        side = page.locator("#wall-section #elevation-list")
+        tabs = side.get_by_role("group", name="右欄看哪一面")
+        expect(tabs.locator("button")).to_have_text(labels)
+        expect(tabs.locator('[aria-pressed="true"]')).to_have_text("尺寸表")
+        expect(page.get_by_role("button", name="◂ 回貼什麼")).to_have_count(0)
+        drawing = page.locator("#elevation-svg")
+        expect(drawing).to_have_attribute("data-wall", "yL")
+        left, right = drawing.bounding_box(), side.bounding_box()
+        assert left and right and left["x"] + left["width"] <= right["x"]
+        side.locator("#elevation-symmetry-off").click()
+        expect(side.locator("#elevation-symmetry-off")).to_have_attribute("aria-pressed", "true")
+        _cut_by(page, "#elevation-list #elevation-clear")
+        expect(side.locator("#elevation-undo-clear")).to_be_visible()
+        expect(side.locator("[id^=zone-goto-]")).to_have_count(1)
+        _drag(page, *FRONT_SIZE, (0.5, 0.5), (1.5, 1.5))
+        expect(side.locator("[id^=zone-goto-]").nth(1)).to_be_visible()
+        side.locator("#zone-numbers-fold summary").click()
+        expect(side.locator("#zone-numbers tr").first).to_be_visible()
+        tabs.get_by_role("button", name="E 地板", exact=True).click()
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "地板正視")
+        expect(page.locator("#zone-tab-floor")).to_have_attribute("aria-pressed", "true")
+        page.locator("#zone-page-close").click()
+        tabs.get_by_role("button", name="展開圖").click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        expect(page.locator("#zone-tab-flat")).to_have_attribute("aria-pressed", "true")
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("height", [900, 1100])
+def test_stable_toolbar_bounds(tmp_path: Path, browser: Browser, height: int) -> None:
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": height})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        boxes = {}
+        headers = {}
+        for name in ("全部", "A 前牆", "展開圖", "切區", "尺寸表", "E 地板", "C 後牆", "D 左牆", "B 右牆", "F 天花"):
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
+            boxes[name] = tabs.bounding_box()
+            headers[name] = page.locator(".zv-facebar:visible, #wall-step-title:visible").bounding_box()
+            assert boxes[name] and boxes[name] == boxes["全部"], boxes
+        assert headers["全部"] and all(box == headers["全部"] for box in headers.values()), headers
+        assert watched.page_errors == []
+
+
+def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        cut = tabs.get_by_role("button", name="切區", exact=True)
+        face = page.locator("#zone-face-map")
+        for name in ("前牆", "左牆", "右牆", "地板", "天花", "後牆"):
+            tabs.get_by_role("button", name=FACE_BUTTONS[name], exact=True).click()
+            expect(face).to_have_attribute("aria-label", f"{name}正視")
+            expect(page.locator("#zone-page #elevation-panel")).to_have_count(0)
+            expect(cut).to_have_attribute("aria-pressed", "false")
+        tabs.get_by_role("button", name="A 前牆", exact=True).click()
+        cut.click()
+        tabs.get_by_role("button", name="C 後牆", exact=True).click(timeout=3000)
+        expect(cut).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "y0")
+        expect(page.locator("#elevation .zone[data-zone-id=z2]")).to_have_count(0)
+        _drag(page, *FRONT_SIZE, (1.0, 2.5), (2.0, 2.95))
+        cut.click()
+        expect(cut).to_have_attribute("aria-pressed", "false")
+        expect(face).to_have_attribute("aria-label", "後牆正視")
+        expect(face.locator(".zv-zone[data-wall=y0][data-zone=z2]")).to_be_visible()
+        for name in ("全部", "展開圖", "尺寸表"):
+            cut.click()
+            if name == "尺寸表":
+                tabs.get_by_role("button", name="E 地板", exact=True).click()
+                expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "floor")
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(cut).to_have_attribute("aria-pressed", "false")
+            expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "floor")
+        cut.click()
+        expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "yL")
+        assert watched.page_errors == []
+
+
+def test_toolbar_with_classic_scrollbar(tmp_path: Path, browser: Browser) -> None:
+    """#1900 尺寸表右欄出現占寬的捲軸，切區沒有，工具列仍在同一處、同樣大。"""
+    _prepare(tmp_path)
+    with (
+        browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"]) as chromium,
+        _serve(tmp_path) as base,
+        _open(chromium, base, viewport_width=1440) as watched,
+    ):
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 700})
+        _open_overview(page)
+        _settled(page)
+        tabs = page.locator(".zv-tabs:visible")
+        boxes = {}
+        for name in ("全部", "A 前牆", "切區", "尺寸表", "E 地板"):
+            button = tabs.get_by_role("button", name=name, exact=True)
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            boxes[name] = tabs.bounding_box()
+            if name == "切區":
+                assert page.locator(".zv-side:visible").evaluate("e => e.scrollHeight <= e.clientHeight")
+            if name == "尺寸表":
+                assert page.locator("#elevation-list:visible").evaluate("""e =>
+                    getComputedStyle(e).overflowY === "auto" && e.scrollHeight > e.clientHeight &&
+                    e.offsetWidth - e.clientWidth >
+                    parseFloat(getComputedStyle(e).borderLeftWidth) + parseFloat(getComputedStyle(e).borderRightWidth)""")
+        assert boxes["全部"] and all(box == boxes["全部"] for box in boxes.values()), boxes
+        assert watched.page_errors == []

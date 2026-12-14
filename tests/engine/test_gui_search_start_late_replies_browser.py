@@ -208,7 +208,7 @@ def test_a_newer_run_whose_list_cannot_be_read_does_not_offer_the_older_runs_pla
     before = path.read_bytes()
     moved = {key: {**point, "x": round(point["x"] + 0.1, 6)} for key, point in document["speakers"].items()}
     placed = {"speakers": moved, "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
-              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": []}
+              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": [], "front_wall": "x0"}
     older = {"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1, "state": "done", "search_id": "s1", "actions": {}}
     replies: dict[str, object] = {
         "/api/search-jobs": {"jobs": [older]},
@@ -274,7 +274,7 @@ def test_a_finished_run_on_screen_gives_way_to_a_newer_run_started_in_another_ta
     document = json.loads(_scheme_path(data_dir).read_text(encoding="utf-8"))
     placed = {"speakers": document["speakers"],
               "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
-              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": []}
+              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": [], "front_wall": "x0"}
     older = {"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1, "state": "done", "search_id": "s1", "actions": {}}
     replies: dict[str, object] = {
         "/api/search-jobs": {"jobs": [older]},

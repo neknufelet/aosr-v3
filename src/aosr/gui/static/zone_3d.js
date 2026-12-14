@@ -5,7 +5,7 @@
 (() => {
 const NS = "http://www.w3.org/2000/svg";
 const WIDTH = 898, HEIGHT = 560;
-const state = {yaw: -2.35, pitch: 0.55, ceiling: false, near: false};
+const state = {yaw: -2.35, pitch: 0.55, ceiling: false, near: false, plan: false};
 let drag = null, moved = false, lastShown = null;
 function roomOutline(room, plan) {
   const shown = typeof shownPlan !== "undefined" ? shownPlan : null;
@@ -75,6 +75,11 @@ function wallEdge(wall, room, outline, plan) {
   return best;
 }
 function zonePolygon(wall, room, [u0, u1, v0, v1], outline, plan) {
+  const namedEdge = zoneFaces()[wall]?.edge;
+  if (zoneCorner(wall)) {
+    const [a, b] = namedEdge;
+    return [[...a, 0], [...b, 0], [...b, room.Lz], [...a, room.Lz]];
+  }
   if (u1 <= u0 || v1 <= v0) return [];
   if (!outline) return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => onFace(wall, room, u, v));
   if (wall === "floor" || wall === "ceiling") {
@@ -87,7 +92,7 @@ function zonePolygon(wall, room, [u0, u1, v0, v1], outline, plan) {
     const z = wall === "floor" ? 0 : room.Lz;
     return ring.map(([x, y]) => [x, y, z]);
   }
-  const edge = wallEdge(wall, room, outline, plan);
+  const edge = namedEdge ?? wallEdge(wall, room, outline, plan);
   if (!edge) return [];
   const [start, end] = edge;
   const axis = wall === "x0" || wall === "xL" ? 1 : 0;
@@ -114,8 +119,8 @@ function faceSize(wall, room) {
   return wall[0] === "x" ? [room.Ly, room.Lz] : wall[0] === "y" ? [room.Lx, room.Lz] : [room.Lx, room.Ly];
 }
 // 轉過之後的畫面座標與遠近（depth 越小越靠近看的人）。
-function camera(room) {
-  const {yaw, pitch} = state, c = [room.Lx / 2, room.Ly / 2, room.Lz / 2];
+function camera(room, yaw = state.yaw, pitch = state.pitch) {
+  const c = [room.Lx / 2, room.Ly / 2, room.Lz / 2];
   const turn = ([x, y, z]) => {
     const dx = x - c[0], dy = y - c[1], dz = z - c[2];
     const u = dx * Math.cos(yaw) - dy * Math.sin(yaw), w = dx * Math.sin(yaw) + dy * Math.cos(yaw);
@@ -144,6 +149,12 @@ function zoneBox(item, wall, room) {
   const u = Array.isArray(zone.u_m) ? zone.u_m : [0, w], v = Array.isArray(zone.v_m) ? zone.v_m : [0, h];
   return [u[0], u[1], v[0], v[1]];
 }
+function facePoint(wall, room, atHeight = 0.5) {
+  const edge = zoneFaces()[wall]?.edge;
+  if (edge) return [(edge[0][0] + edge[1][0]) / 2, (edge[0][1] + edge[1][1]) / 2, room.Lz * atHeight];
+  const [width, height] = faceSize(wall, room);
+  return onFace(wall, room, width / 2, height * atHeight);
+}
 function button(text, pressed, onclick, id) {
   const item = document.createElement("button");
   item.type = "button"; item.id = id; item.className = "zv-3d-toggle"; item.textContent = text;
@@ -151,16 +162,33 @@ function button(text, pressed, onclick, id) {
   item.onclick = onclick;
   return item;
 }
+function planHeadings(target, at, room) {
+  const [cx, cy] = at([room.Lx / 2, room.Ly / 2, 0]);
+  for (const [wall, {edge, letter, name}] of Object.entries(zoneFaces())) {
+    if (!edge) continue;
+    const [[ax, ay], [bx, by]] = edge.map(point => at([...point, 0]));
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
+    const length = Math.hypot(mx - cx, my - cy) || 1;
+    target.append(svg("line", {x1: ax, y1: ay, x2: bx, y2: by, class: "zv-outline"}));
+    const heading = svg("text", {x: mx + 19 * (mx - cx) / length, y: my + 19 * (my - cy) / length,
+      class: "zv3-block", "data-face": wall, "text-anchor": "middle", "dominant-baseline": "central"}, letter);
+    heading.append(svg("tspan", {dx: 4, "font-size": 10}, name));
+    target.append(heading);
+  }
+}
 function draw(target, data) {
-  const {faces, room, names, selected, toggle, words, markers} = data;
-  const {at, depth} = camera(room);
+  const {faces, room, selected, toggle, words, markers} = data;
+  const front = zoneFaceKeys()[0];
+  const angle = {x0: -Math.PI / 2, xL: Math.PI / 2, y0: Math.PI, yL: 0}[front] ?? 0;
+  const {at, depth} = state.plan ? camera(room, angle, Math.PI / 2) : camera(room);
   const hidden = new Set([...(state.ceiling ? [] : ["ceiling"]), ...(state.near ? [] : nearWalls(room, depth))]);
   const defs = svg("defs"), hatch = svg("pattern", {id: "zv3-hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
   hatch.append(svg("line", {x1: 0, y1: 0, x2: 0, y2: 7, class: "zv3-hatch-line"}));
   defs.append(hatch);
   target.replaceChildren(defs);
   const plan = data.scene?.scene?.plan ?? null;
-  const outline = roomOutline(room, plan);
+  const edgeRing = Object.values(zoneFaces()).flatMap(({edge}) => edge ? [edge[1]] : []);
+  const outline = plan && edgeRing.length ? edgeRing : roomOutline(room, plan);
   // 房間邊線（淡線）：帶平面輪廓照真的地板與天花輪廓畫，長方形照外框 12 條邊。
   const edges = svg("g", {class: "zv3-edges"});
   if (outline) {
@@ -178,35 +206,45 @@ function draw(target, data) {
       edges.append(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1]}));
     }
   }
-  target.append(edges);
+  if (!state.plan) target.append(edges);
   // 遠的面先畫、近的後畫；地板一定先畫（看的人在上面）。
-  const walls = Object.keys(faces).filter(wall => !hidden.has(wall));
-  const centre = wall => { const [w, h] = faceSize(wall, room); return depth(onFace(wall, room, w / 2, h / 2)); };
+  const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall));
+  const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
   for (const wall of walls) {
     const face = svg("g", {class: "zv3-face", "data-wall": wall});
     for (const item of faces[wall]) {
       const poly = zonePolygon(wall, room, zoneBox(item, wall, room), outline, plan);
       if (poly.length < 3) continue;
-      const points = poly.map(pt => at(pt).map(n => n.toFixed(1)).join(","));
+      const projected = poly.map(at), points = projected.map(pt => pt.map(n => n.toFixed(1)).join(","));
       const chosen = selected.includes(item.id);
       const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}`,
         "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
         "aria-label": words(item)});
       zone.append(svg("title", {}, words(item)));
-      zone.addEventListener("click", () => { if (!moved) toggle(item.id); });
-      zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(item.id); } });
+      const pick = () => toggle(item.id, wall);
+      zone.addEventListener("click", () => { if (!moved) pick(); });
+      zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); } });
       face.append(zone);
       if (item.shown === "opening") face.append(svg("polygon", {points: points.join(" "), class: "zv3-open-inner"}));  // 門窗畫雙線框
+      const [x, y] = projected.reduce(([sx, sy], [px, py]) => [sx + px / projected.length, sy + py / projected.length], [0, 0]);
+      face.append(svg("text", {x, y, class: "zv3-block", "text-anchor": "middle", "dominant-baseline": "central"}, item.label.name));
     }
-    const [w, h] = faceSize(wall, room);
-    const edge = outline ? wallEdge(wall, room, outline, plan) : null;
-    const labelPoint = edge
-      ? [(edge[0][0] + edge[1][0]) / 2, (edge[0][1] + edge[1][1]) / 2, room.Lz * 0.88]
-      : onFace(wall, room, w / 2, wall === "floor" ? h * 0.12 : h * 0.88);
+    const side = Boolean(zoneFaces()[wall]?.edge);
+    const labelPoint = facePoint(wall, room, side ? 1 : wall === "floor" ? 0.12 : 0.88);
     const [x, y] = at(labelPoint);
-    face.append(svg("text", {x, y, class: "zv3-name", "text-anchor": "middle"}, names[wall]));
+    const heading = svg("text", {x, y: side ? y - 7 : y, class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(wall));
+    heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(wall)));
+    face.append(heading);
     target.append(face);
+  }
+  if (state.plan) {
+    planHeadings(target, at, room);
+    for (const {point, label} of markers) {
+      const [x, y] = at(point);
+      target.append(svg("circle", {cx: x, cy: y, r: 4, class: "zv3-mark"}), svg("text", {x: x + 7, y: y - 6, class: "zv3-mark-word"}, label));
+    }
+    return;
   }
   // 喇叭與主位照 01 的 3D 畫成箱子、腳架與椅子（room3d.js 的 room3dParts）；那一支沒載到就退回點。
   const parts = window.room3dParts, scene = data.scene;
@@ -246,16 +284,20 @@ function view(data) {
   box.className = "zv-3d"; box.id = "zone-3d-view";
   const bar = document.createElement("div");
   bar.className = "zv-3d-bar";
-  const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group", "aria-label": "3D 房間：點一塊選它"});
+  const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group",
+    "aria-label": state.plan ? "房間平面圖" : "3D 房間：點一塊選它"});
   const redraw = () => draw(picture, data);
   lastShown = {picture, redraw};
   // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。展開圖在右欄頂上那一排方格。
   bar.append(
-    button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
+    button("3D", !state.plan, () => { state.plan = false; data.rerender(); }, "zone-3d-perspective"),
+    button("平面", state.plan, () => { state.plan = true; data.rerender(); }, "zone-3d-plan"),
+    button("側面", null, data.side, "zone-3d-side"));
+  if (!state.plan) bar.append(button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
     button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"));
   picture.append(svg("title", {}, "拖曳可以轉；沒顯示的面點不到"));
   picture.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || state.plan) return;
     drag = {x: event.clientX, y: event.clientY, yaw: state.yaw, pitch: state.pitch, id: event.pointerId}; moved = false;
   });
   picture.addEventListener("pointermove", event => {

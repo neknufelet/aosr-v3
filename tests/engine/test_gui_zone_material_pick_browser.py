@@ -254,8 +254,8 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 5 區")
         # 右欄把這五區寫成一行「前牆整面」，清單卡只剩 48K 玻璃棉與也可以不貼。
         open_groups(page)
-        expect(page.locator("#zone-special [data-whole='yL']")).to_have_text("前牆整面 12345")
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：前牆整面 12345")
+        expect(page.locator("#zone-special [data-whole='yL']")).to_have_text("A 前牆整面 A-1、A-2、A-3、A-4、A-5")
+        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：A 前牆整面 A-1、A-2、A-3、A-4、A-5")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == ONLY_48K
         _send_to_search(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -283,7 +283,7 @@ def test_select_whole_face_takes_every_zone_of_that_wall_except_doors_and_window
         page.locator("#zone-whole-xL").click()
         _expect_selected(page, RIGHT_WITHOUT_OPENINGS)
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 6 區")
-        expect(page.locator("#zone-panel h2")).to_have_text("右牆 345678 整面")
+        expect(page.locator("#zone-panel h2")).to_have_text("B-3、B-4、B-5、B-6、B-7、B-8 整面")
         assert page.locator("#zone-panel h2 .zv-num").count() == 6
         # 一區一行的那幾列收在摺疊裡；點開拿掉一區，就不再是整面。
         expect(page.locator("#zone-panel-zones summary")).to_have_text("整面選區")
@@ -326,8 +326,9 @@ def test_the_panel_marks_what_each_picked_zone_is_now_and_cancel_changes_nothing
         for mode, zone in (("fixed", "yL/z1"), ("search", "yL/z3"), ("keep_original", "x0/whole_wall")):
             expect(page.locator(f"#zone-panel-now-{mode}")).to_have_attribute("data-zones", zone)
         number = page.locator("#zone-map [data-wall='yL'][data-zone='z3'] .zv-badge text").text_content()
-        expect(page.locator("#zone-panel-now-search + .zv-now-what")).to_have_text(f"前牆 {number}")
-        expect(page.locator("#zone-panel-now-keep_original + .zv-now-what")).to_have_text("左牆整面")
+        assert number == "A-3"
+        expect(page.locator("#zone-panel-now-search + .zv-now-what")).to_have_text(number)
+        expect(page.locator("#zone-panel-now-keep_original + .zv-now-what")).to_have_text("D-1")
         # 點別的選項，「目前」不跟著跑（它講的是打開時的樣子）。
         page.locator("#zone-panel-mode-keep_original").check()
         expect(page.locator("#zone-panel-now-fixed")).to_have_attribute("data-zones", "yL/z1")

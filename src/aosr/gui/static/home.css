@@ -1,8 +1,8 @@
 /* 方案輸入頁自己的樣式；共用的在 app.css（#1360 換新外框：深底色票，同一個意思同一個色家族）。 */
 /* 外框：body 是 app.css 的格子（頂列＋內容）；主頁與分區頁輪流佔內容那一格。
-   兩段各自是一組 .app-cols：左欄是設定（第 1 段「這間房現在」、第 2 段這一面的區清單），中間是圖。 */
+   兩段各自是一組 .app-cols：左欄是圖，右欄是設定與清單。 */
 /* 這一頁（含分區頁）自己的色票：警示淡底、參考範圍、遮罩與陰影。三種做法的淡底／濃底已搬到 app.css 全站共用。 */
-body.app{--bad-t:rgba(243,154,140,.14);   /* --bad */
+body.app{--zone-info-height:60px;--bad-t:rgba(243,154,140,.14);   /* --bad */
   --ref-band:rgba(60,120,210,.16);   /* 參考範圍：跟材料曲線（material-ui.js）同一個藍 */
   --shade:rgba(10,16,28,.4);--mask:rgba(10,16,28,.6)}
 body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
@@ -228,9 +228,11 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone-auto text{fill:var(--soft)}
 /* 區號碼（#1176）：深色圓白字，跟下面表的「區」那一欄同一個號碼；超過限制的區圓變紅。不接滑鼠（按下去照樣是畫框或搬框）。 */
 #elevation .zone-number{pointer-events:none}
-#elevation .zone-number circle{fill:var(--ink);stroke:var(--sunk);stroke-width:1.5}
+#elevation .zone-number ellipse{fill:var(--ink);stroke:var(--sunk);stroke-width:1.5}
 #elevation .zone-number text{fill:var(--sunk);font-size:12px;font-weight:700}
-#elevation .zone-red .zone-number circle,#elevation .zone-number.zone-red circle{fill:var(--bad)}
+#elevation .zone-red .zone-number ellipse,#elevation .zone-number.zone-red ellipse{fill:var(--bad)}
+.zone-face-heading{fill:var(--ink);font-weight:700;font-size:15px}
+.zone-face-heading tspan{font-weight:400}
 .zone-drawn{cursor:move}
 .zone.moving rect{fill-opacity:.7;stroke-dasharray:6 3}
 /* 每一區的做法（#1105）：指定材料＝青綠（--fix）、保留原牆＝灰、最佳化材料＝橘（--acc，#1360 起）；立面圖、圖例、第 2 段右欄清單同一套。 */
@@ -358,11 +360,10 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #input-footer:not([data-state=failed]) #calculate,#input-footer #stop,#run-log summary{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong)}
 #run-log summary{padding:.55rem .75rem;border-radius:6px}
 
-/* 第 2 段「牆上切區」（#1265 單元 3，示意圖 input-page-v3 第 2 段）：左邊立面圖卡（牆名鈕、兩邊一起畫、選中那一面的一行、
+/* 第 2 段「牆上切區」（#1265 單元 3，示意圖 input-page-v3 第 2 段）：左邊立面圖卡（選中那一面的一行、
    圖、圖例），右邊這一面每一區的唯讀清單卡；字級同第 1 段四級。 */
 .cutrow{display:grid}
 .room-step .card.elev{padding:.875rem 1.125rem .75rem;min-width:0}
-.walls-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem 1rem}
 #elevation-walls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
 #elevation-walls button.wall{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);border-radius:7px;padding:.3rem .75rem;font-size:.9375rem}
 #elevation-walls button.wall small{color:var(--soft);margin-left:.3rem;font-size:.8125rem}
@@ -401,8 +402,8 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .room-step .card.side{padding:1rem 1.25rem}
 .side h3{font-size:1rem;margin:0 0 .15rem;font-weight:600}
 .side p.say{color:var(--soft);font-size:.8125rem;margin:0 0 .5rem;line-height:1.5}
-.zone-item{display:grid;grid-template-columns:1.75rem minmax(0,1fr);gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line);font-size:.9375rem}
-.zone-item .zone-num{display:inline-grid;place-items:center;width:1.5rem;height:1.5rem;border-radius:5px;background:var(--ink);color:var(--sunk);font-size:.8125rem}
+.zone-item{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line);font-size:.9375rem}
+.zone-item .zone-num{display:inline-grid;place-items:center;min-width:1.5rem;padding:0 .3rem;height:1.5rem;border-radius:5px;background:var(--ink);color:var(--sunk);font-size:.8125rem}
 .zone-item.zone-mode-keep_original .zone-num,.zone-group[data-group=still] .zone-num{background:var(--sunk);color:var(--ink);border:1px solid var(--line-strong)}
 .zone-item.zone-red .zone-num{background:var(--bad);color:var(--sunk);border:0}
 .zone-item b{font-weight:600}
@@ -416,11 +417,38 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
 .tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
-#zone-methods-row{margin:.75rem 0 0}
-#zone-methods-row button.go{display:block;width:100%;padding:.65rem .875rem;border-radius:8px;border:0;background:var(--ink);color:var(--sunk);font-weight:600;font-size:.9375rem;text-align:left}
+/* 03 各畫面都預留整頁捲軸的位置，尺寸表出現修正提示時右欄才不會左移。 */
+html:has(> body.app[data-step="03"]){scrollbar-gutter:stable}
+/* 03 尺寸表沿用主頁的 380px 右欄。清單自行捲動，換面時工具列留在手邊。 */
+#wall-step-title{margin:0;padding:0 24px;align-items:center;border-bottom:1px solid var(--line);font-size:16px}
+#wall-section .cutrow{border-top:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr);grid-template-columns:minmax(0,1fr) 380px;--cut-height:clamp(520px,calc(100dvh - var(--top) - 148px),730px);min-height:var(--cut-height)}
+#wall-section .card.elev{grid-column:1;grid-row:2;max-height:calc(var(--cut-height) - var(--zone-info-height));overflow:auto}
+/* 放開拖框後若有修正鈕，讓圖隨頁面捲動，提示才能停在頂列下方。 */
+#wall-section .card.elev:has(#elevation-banner button){max-height:none;overflow:visible}
+#wall-section #elevation-banner{top:var(--top)}
+#wall-section #elevation-list{grid-column:2;grid-row:1/3;height:var(--cut-height);border-radius:0;border-width:0 0 0 1px;padding:0 20px 20px}
+#wall-section #elevation svg{width:100%;height:auto;max-height:min(55dvh,490px)}
+#zone-methods-row{position:sticky;top:0;z-index:2;padding:18px 0 14px;background:var(--panel)}
+/* 窄螢幕沿用單欄，清單排在圖下方，避免固定右欄蓋住換牆按鈕。 */
+@media (max-width:900px){
+  #wall-section .cutrow{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--zone-info-height) auto auto}
+  #wall-section #elevation-list{grid-column:1;grid-row:3;height:auto;border-width:1px 0 0}
+}
+/* 頂列下放不下最小欄高時，清單改隨整頁捲動，工具列仍固定。 */
+@media (max-height:560px){
+  #wall-section #elevation-list{height:auto;position:static;overflow:visible}
+  #zone-methods-row{top:var(--top)}
+}
+#dimension-controls{margin-bottom:14px}
+#dimension-controls #elevation-symmetry{align-items:stretch;text-align:left}
+#dimension-controls .mirror-switch{justify-content:space-between}
+#dimension-controls #elevation-clear-slot{margin-top:8px}
+#dimension-walls-title{margin-top:18px}
+#zone-numbers-fold{overflow:auto}
 #zone-numbers .note{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes th,.zone-sizes td{padding:.3rem .35rem}
+.zone-sizes td:first-child{white-space:nowrap}
 .zone-sizes td:nth-child(2),.zone-sizes td:nth-child(3),.zone-sizes td:nth-child(4){text-align:right;white-space:nowrap}
 
 /* 04 結果：算過的結果與比較（#1265 單元 4 的抽屜，#1264 IA01c 第三刀起是輸入頁的第三步，整頁一欄）。
@@ -593,12 +621,10 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #scheme-section #fact-room>.v{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:6px 4px;align-items:center;font-size:13px}
 #scheme-section #fact-room #room-range{display:contents}
 #fact-room .room-min{grid-column:1;display:flex;align-items:center;white-space:nowrap}
-#fact-room .room-min::before{flex:none;width:28px;font-size:13px;color:var(--fix)}
+#fact-room .room-min::before{content:attr(data-label);flex:none;width:28px;font-size:13px;color:var(--fix)}
 #fact-room .room-min::after{content:"～";flex:none;width:20px;text-align:center;font-size:13px;color:var(--faint)}
-#fact-room .room-min[data-key=Lx]::before{content:"長"}#fact-room .room-min[data-key=Ly]::before{content:"寬"}#fact-room .room-min[data-key=Lz]::before{content:"高"}
 #scheme-section #fact-room input{flex:1;min-width:0;width:auto;max-width:none;font-size:13px;text-align:right;padding:8px 12px}
 #fact-room .room-max{grid-column:2;display:flex;align-items:center;gap:4px;color:var(--faint)}
-#fact-room :is(.room-min,.room-max)[data-key=Lx]{grid-row:1}#fact-room :is(.room-min,.room-max)[data-key=Ly]{grid-row:2}#fact-room :is(.room-min,.room-max)[data-key=Lz]{grid-row:3}
 #fact-room .room-max::after{content:"";width:12px}
 #room-range::before{content:"兩格一樣＝固定";grid-column:1/-1;grid-row:6;font-size:12px;color:var(--faint)}
 #fact-room #room-range .room-area{grid-column:1/-1;grid-row:4;margin:2px 0 0;font-size:13px;color:var(--fix);gap:8px}

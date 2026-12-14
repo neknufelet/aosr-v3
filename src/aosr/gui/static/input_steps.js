@@ -47,7 +47,7 @@ function showInputStep(step, {push = false} = {}) {
 // 04 結果：換到那一步就打開「算過的結果與比較」（重讀現在那一份的列），換走就收起來（home.js）。
 function showResults(step) {
   // 「這間房貼什麼」那一頁開著時整個 main 藏著，結果清單也住在 main 裡：到 04 先關那一頁（上一頁／下一頁、選單「救回刪掉的」，Fable 審查第 2 條）。
-  if (step === "04" && document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
+  if (step === "04") window.closeZoneOverview?.();
   const open = !document.getElementById("results-drawer")?.hidden;
   if (step === "04" && !open) window.openResults?.();
   else if (step !== "04" && open) window.closeResults?.();
@@ -67,8 +67,8 @@ window.addEventListener("DOMContentLoaded", () => {
     if (url.pathname !== "/") return;
     event.preventDefault();
     event.stopPropagation();
-    // 「這間房貼什麼」那一頁開著時整個輸入頁藏著：照它自己的「回房間方案輸入」關掉再換。
-    if (document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
+    // 頂列換步驟直接關掉「這間房貼什麼」，避免被「尺寸表」的切區欄位檢查擋住。
+    window.closeZoneOverview?.();
     const step = url.searchParams.get("step") || "01";
     showInputStep(step, {push: true});
     // 03 的第一層是「這間房貼什麼」（#1342）；切區與尺寸是第三層，從那一頁進去。
@@ -86,7 +86,7 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("popstate", () => {
     const step = stepFromUrl();
     if (step === document.body.dataset.step) return;
-    if (step === "01" && document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
+    if (step === "01") window.closeZoneOverview?.();
     document.body.dataset.step = step;
     placeDocBar(step);
     markTop(step);

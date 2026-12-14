@@ -183,7 +183,7 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #ss-empty a,#ss-empty button{display:inline-flex;align-items:center;margin:0 12px 0 0;padding:6px 16px;border:1.5px solid var(--ctl-line);
   background:var(--ctl);color:var(--ink);font-size:13px;text-decoration:none;cursor:pointer}
 #ss-empty a.ss-running{border-color:var(--acc)}
-body[data-ss-empty] #ss-plan,body[data-ss-empty] #room-3d,body[data-ss-empty] .ss-views,body[data-ss-empty] #ss-size,
+body[data-ss-empty] #ss-plan,body[data-ss-empty] #ss-room-picture #room-3d,body[data-ss-empty] .ss-views,body[data-ss-empty] #ss-size,
 body[data-ss-empty="1"] #run-log{display:none}
 /* #1735 第 4 條：這一頁這一份正在搜擺位時右欄三塊最上面那一行（白框細線、橘字）。 */
 .ss-locked{margin:0 0 12px;padding:8px 12px;border:1.5px solid var(--ctl-line);font-size:13px;color:var(--ink)}
@@ -206,3 +206,62 @@ body[data-ss-empty="1"] #run-log{display:none}
 #ss-size:has(#ss-room-size:empty){display:none}
 .app .ss-panel details#more[open]>.ss-more{margin:0}
 .ss-tabs .seg>button[data-bad]::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:middle;background:var(--bad)}   /* 那一格裡有要改的地方 */
+
+/* 02 搜擺位的進度與結果（#1872、#1868、#1832）。 */
+.placement-nav{display:flex;align-items:center;gap:16px;margin:8px 22px 0;min-height:32px}
+.placement-nav a:first-child{color:var(--soft)}
+.placement-nav #pr-restart{margin-left:auto}
+#pr-top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;margin:8px 22px 12px;
+  padding:14px 18px;border:1px solid var(--line-strong);border-left:4px solid var(--acc);background:var(--panel)}
+#pr-top[hidden],#pr-visuals[hidden]{display:none}
+#pr-top[data-tone=settled],#pr-top[data-tone=done]{border-left-color:#84b59c}
+#pr-top[data-tone=stopped]{border-left-color:#d4aa6a}
+#pr-top .pr-head{margin:0;gap:12px}
+#pr-top h1{margin:0;font-size:18px}
+#pr-top p{margin:6px 0 0;color:var(--soft)}
+#pr-top p:empty{display:none}
+#pr-meter{height:8px;width:150px;accent-color:var(--acc)}
+#pr-top[data-tone=settled] #pr-meter,#pr-top[data-tone=done] #pr-meter{accent-color:#84b59c}
+#pr-visuals{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0 22px 12px;gap:12px}
+#pr-visuals article{min-width:0;padding:14px 16px;border:1px solid var(--line-strong);background:var(--panel)}
+#pr-visuals h2,#pr-ranking-title{margin:0 0 6px;font-size:15px}
+#pr-visuals article>p{min-height:1.3em;margin:0 0 6px;color:var(--soft);font-size:13px}
+#pr-room #room-3d,#pr-lf{height:360px}
+#pr-lf svg{height:100%;margin:0}
+#pr-lf,#pr-room-empty{color:var(--soft)}
+#pr-lf:not(:has(svg)),#pr-room-empty{display:grid;place-content:center;background:var(--sunk)}
+#pr-room-empty{height:360px}
+#pr-room-empty[hidden]{display:none}
+#pr-run-name,.placement-history small{color:var(--soft)}
+#run-log{margin:12px 22px}
+body[data-placement-detail] :is(.ss-cols,.ss-source),body[data-placement-detail] #ss-go :is(#start,#budget-box,#ss-eta,#busy-line),
+body[data-placement-detail] #use-first[aria-disabled=true]{display:none}
+.placement-history{margin:20px 22px}
+.placement-history-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.placement-history-head h1{margin:0;font-size:23px}
+#history-message,#history-action-message{color:var(--soft)}
+#history-message:empty,#history-action-message:empty{display:none}
+#history-table{width:100%;border-collapse:collapse;table-layout:fixed}
+#history-table[hidden]{display:none}
+#history-table :is(td,th){padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+#history-table thead th:first-child{width:22%}
+#history-table thead th:nth-child(2){width:34%}
+#history-table thead th:nth-child(3){width:17%}
+#history-table tbody th{border-left:4px solid var(--line-strong)}
+#history-table tr:is([data-state=done],[data-state=concluded],[data-state=settled]) th{border-left-color:#84b59c}
+#history-table tr:is([data-state=stopped],[data-state=interrupted],[data-state=paused_time_limit]) th{border-left-color:#d4aa6a}
+#history-table tr[data-state=failed] th{border-left-color:var(--bad)}
+#history-table tr:is([data-state=searching],[data-state=finishing]) th{border-left-color:var(--acc)}
+#history-table small{display:block;margin-top:5px}
+#history-table pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.placement-run-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+
+#pr-read-issue:empty{display:none}
+
+#pr-list li:has(>span){display:flex;justify-content:space-between;gap:12px;padding:8px 12px;font-size:13px}
+#pr-read-issue{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.placement-history a.button-link,.placement-nav a.button-link{display:inline-flex;align-items:center;padding:6px 12px;
+  border:1.5px solid var(--ctl-line);color:var(--ink);text-decoration:none;background:var(--ctl);font-size:13px}
+.placement-history a.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:700}
+.placement-history a.button-link:hover,.placement-nav a.button-link:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
