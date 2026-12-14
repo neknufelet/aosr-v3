@@ -121,6 +121,9 @@ required_child_prefix = "uv run"
 # 水管步驟。2026-09-14 老闆拍板：verify 為 gmsh 的 PyPI 套件補 libGLU 等系統函式庫，因此
 # 加 `sudo apt-get update` 與 `sudo apt-get install`。兩筆都登記到三個字；只登記
 # `sudo apt-get`、更不用說只登記 `sudo`，都會把其他子命令一起放進不用抄收據的洞。
+# #1112（2026-12-15）起 gmsh 那一步改由抄寫員包住的 governance.status.gmsh_libs 叫 apt 與 dpkg，
+# 受管 job 裡已沒有這兩筆的實際對象；名單暫不收窄（tests/test_ci_command_segments.py 拿這張真卡判 apt 那幾列），
+# 要收窄另開票，連同那幾列考卷一起改。
 #
 # `git`、`gh` 不在名單（2026-09-11 老闆當場拍板收窄）：這一條比的是命令**開頭**，
 # 所以 `git` 與 `gh` 這兩個入口整個字放行等於放行任意命令——
