@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 import json
 from pathlib import Path
 from typing import cast
@@ -659,7 +659,8 @@ def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str
         in_step(page, "#elevation-wall-x0").click()
         assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
         assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 60～100 mm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
-        with _hold_other_curves(page, VPR) if curve_order == "detail_first" else nullcontext([]) as held:
+        hold: AbstractContextManager[list[str]] = _hold_other_curves(page, VPR) if curve_order == "detail_first" else nullcontext([])
+        with hold as held:
             open_panel(page, "x0", "whole_wall")
             show_more = page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示")
             # VPR 曲線只取一次（zone_overview.js）：「再顯示」露出的縮圖（visibleCurves → drawPendingSparks）或展開明細
