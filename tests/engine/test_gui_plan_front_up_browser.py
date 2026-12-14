@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Request, expect
 
 from aosr.gui.plan_view import plan_for
 from aosr.gui.wall_words import front_wall
@@ -420,12 +420,7 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
             page.evaluate(RESIZED)
             width_before = cast(float, page.evaluate("document.getElementById('plan-xy').getBoundingClientRect().width"))
             page.set_viewport_size({"width": width, "height": height})
-            # 先等瀏覽器真的送出 resize 事件（input_steps.js 此時才排好 150 ms debounce），再快轉假時鐘：
-            # 若在 resize 到之前就 run_for(200)，150 ms debounce 還沒排上，快轉會撲空（#1706）。
-            page.wait_for_function(
-                "([w, h]) => window.__resizeWait.resizeSeen > 0 && window.innerWidth === w && window.innerHeight === h",
-                arg=[width, height],
-            )
+            # 快轉過 resize 之後 150 ms 的 debounce（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）：那一張重畫就在這裡發生。
             page.clock.run_for(200)
             show_view(page, "plan-xy")
             # 等縮窗後 debounce 那一張真的畫完、而且連續三格動畫沒有再重畫才量（量到的就是最後那一張，不會量到一半被換掉）。
@@ -447,6 +442,20 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
         _assert_quiet(watched)
 
 
+# 重現題用：把 /api/plan 攔在頁面的 fetch 裡（app.js 呼叫時才查 window.fetch），攔下幾個記在頁面上，考卷等得到；
+# release() 之後照常送出、之後的也不再攔。
+HOLD_PLAN = """() => {
+  const real = window.fetch;
+  const hold = window.__holdPlan = {held: [], holding: true};
+  window.fetch = (input, init) => {
+    const path = new URL(typeof input === 'string' ? input : input.url, location.href).pathname;
+    if (!hold.holding || path !== '/api/plan') return real(input, init);
+    return new Promise((resolve, reject) => { hold.held.push(() => real(input, init).then(resolve, reject)); });
+  };
+  hold.release = () => { hold.holding = false; hold.held.splice(0).forEach(send => send()); };
+}"""
+
+
 def test_narrow_drawing_wait_ignores_earlier_plan_reply_before_resize_debounce(browser: Browser, tmp_path: Path) -> None:
     """#1706 重現與回歸：縮窗後的等待不准被比 resize debounce（input_steps.js 的 150 ms）早到的 /api/plan 回覆騙過而提早放行。"""
     _write(tmp_path, _room(ROOM))
@@ -454,31 +463,20 @@ def test_narrow_drawing_wait_ignores_earlier_plan_reply_before_resize_debounce(b
         page = watched.page
         _opened_drawn(page, ROOM)
         show_view(page, "plan-xy")
-        held: list[Route] = []
-        holding = [True]
-
-        def hold(route: Route) -> None:
-            if holding[0]:
-                held.append(route)
-            else:
-                route.continue_()
-
-        page.route("**/api/plan", hold)
+        page.evaluate(HOLD_PLAN)
         try:
             recheck(page)
-            page.wait_for_function("() => document.getElementById('check-state').dataset.kind === 'pending'")
-            assert len(held) == 1
+            page.wait_for_function("() => window.__holdPlan.held.length > 0")
+            assert page.evaluate("window.__holdPlan.held.length") == 1
             page.evaluate(RESIZED)
             width_before = cast(float, page.evaluate("document.getElementById('plan-xy').getBoundingClientRect().width"))
             page.evaluate("() => { window.__probeResizes = 0; window.addEventListener('resize', () => { window.__probeResizes += 1; }); }")
-            page.clock.pause_at(cast(int, page.evaluate("Date.now()")))
+            # pause_at 的數字是秒（playwright 的 parse_time 會再乘 1000）、而且不准停在過去：停在頁面時鐘再過一秒，留時間給這一趟呼叫。
+            page.clock.pause_at(cast(float, page.evaluate("Date.now()")) / 1000 + 1)
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_function("() => window.__probeResizes > 0")
-            # 150 ms 的 resize debounce 還沒到點，先把在路上的 /api/plan 放回來（app.js 會叫 drawShownPlan）。
-            holding[0] = False
-            for route in held:
-                route.continue_()
-            held.clear()
+            # 150 ms 的 resize debounce 還沒到點，先把攔下的 /api/plan 放出去（回覆到了 app.js 會叫 drawShownPlan）。
+            page.evaluate("window.__holdPlan.release()")
             page.wait_for_function("() => document.getElementById('check-state').dataset.kind !== 'pending'")
             page.evaluate(f"""w => {{
               window.__waitSettled = false;
@@ -502,10 +500,7 @@ def test_narrow_drawing_wait_ignores_earlier_plan_reply_before_resize_debounce(b
                 expect(label).to_be_visible()
                 _inside(_box(label), _box(plan))
         finally:
-            holding[0] = False
-            for route in held:
-                route.continue_()
-            held.clear()
+            page.evaluate("window.__holdPlan.release()")
         _assert_quiet(watched)
 
 
