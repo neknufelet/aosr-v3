@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from aosr.materials.library import LibraryEntry, dump_user_library
 import re
 
-from tests.engine._zone_material_steps import pick_fixed_row, row_options, wait_candidates_shown
+from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._input_page_steps import new_from_template, open_zone_page
 from tests.engine._zone_panel_steps import (apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, fixed_value,
                                             listed, material_values, mode_words, open_alone, open_panel)
@@ -678,7 +678,6 @@ def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str
                 row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
                 if curve_order == "detail_first":
                     assert held, "沒扣到任何縮圖曲線，這一組沒有排除縮圖先取"
-                wait_candidates_shown(page)  # 限制檢查晚到會整個重畫面板，展開的明細要在重畫之後打開才留得住。
                 row.locator(".zv-row-options > summary").press("Enter")
             assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
             assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
