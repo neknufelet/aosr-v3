@@ -662,20 +662,22 @@ def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str
         with _hold_other_curves(page, VPR) if curve_order == "detail_first" else nullcontext([]) as held:
             open_panel(page, "x0", "whole_wall")
             show_more = page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示")
-            if curve_order == "spark_first":
-                with page.expect_response(lambda response: _is_curve_of(response, VPR)):
-                    show_more.click()
-            else:
-                show_more.click()
-            # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
-            selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
-            assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
-            row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
-            if curve_order == "detail_first":
-                assert held, "沒扣到任何縮圖曲線，這一組沒有排除縮圖先取"
-            wait_candidates_shown(page)  # 限制檢查晚到會整個重畫面板，展開的明細要在重畫之後打開才留得住。
-            # 明細取曲線時送材料庫那一筆，而不是交給搜尋的資料。
+            # VPR 曲線只取一次（zone_overview.js）：「再顯示」露出的縮圖（visibleCurves → drawPendingSparks）或展開明細
+            # （pickerDetails 的 showCurve → curveBlock），誰先誰取，後到的讀 cachedCurve 不再送。所以從按「再顯示」前就聽，
+            # 收的是那唯一一次回覆。兩條都經 loadCurve 送材料庫那一筆，而不是交給搜尋的資料。
             with page.expect_response(lambda response: _is_curve_of(response, VPR)) as answer:
+                if curve_order == "spark_first":
+                    with page.expect_response(lambda response: _is_curve_of(response, VPR)):
+                        show_more.click()
+                else:
+                    show_more.click()
+                # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
+                selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
+                assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+                row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
+                if curve_order == "detail_first":
+                    assert held, "沒扣到任何縮圖曲線，這一組沒有排除縮圖先取"
+                wait_candidates_shown(page)  # 限制檢查晚到會整個重畫面板，展開的明細要在重畫之後打開才留得住。
                 row.locator(".zv-row-options > summary").press("Enter")
             assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
             assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
