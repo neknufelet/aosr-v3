@@ -19,7 +19,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gradient import cli, material_gradient as g, material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop, report, run, template_ledger as tl
 from aosr.gradient import template_rounds as tr, template_segment as ts, worker
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_settings import legacy_gradient_objective_settings
 from tests.engine._material_gradient_loop_probe import synthetic_header, _start_ledger
 from tests.engine._material_gradient_templates_probe import synthetic_header as template_header
@@ -174,9 +174,10 @@ def cli_cases(directory: Path) -> dict[str,object]:
     def capture(root: Path, project: run.GradientProject) -> int:
         folder = root/project.gradient_id
         folder.mkdir(parents=True)
-        with patch.object(run,'checked_inputs',wraps=checked_inputs) as checked:
+        with (patch.object(run,'checked_scheme_inputs',wraps=checked_scheme_inputs) as checked,
+              patch.object(run,'scene_wall_materials',wraps=run.scene_wall_materials) as wall_materials):
             problem = run.load_problem(project)
-            calls.append(checked.call_count)
+            calls.append(checked.call_count+wall_materials.call_count)
         scheme,model,settings = run.check_inputs(project)
         low = run.search_objective_constants(project,scheme,model)
         old_header = ledger.header_for(model,problem.designs,settings,objective_constants=low)
