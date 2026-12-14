@@ -18,7 +18,7 @@ from governance.test_picker.git_tree import GitTree
 GENERIC = {"app", "cli", "index", "init", "main", "paths", "runtime", "style", "types"}
 ASSET_SUFFIXES = {".js", ".html", ".css", ".toml"}
 WORD = re.compile(r"[\w./-]+")
-PAPER_LINE = re.compile(r"(?<![\w./-])(docs/decisions/[\w./-]+\.md):[0-9]+(?![\w.-])")
+PAPER_LINE = re.compile(r"(?<![\w./-])(?:\./)*(docs/decisions/[\w./-]+\.md):[0-9]+(?![\w.-])")
 
 Links = dict[str, set[str]]
 Relationships = dict[str, Links]
@@ -62,6 +62,13 @@ def matching_names(source: str, test: str) -> bool:
     return source == test or ("_" in source and (test.startswith(f"{source}_") or test.endswith(f"_{source}")))
 
 
+def plain_path(word: str) -> str:
+    """開頭帶 `./` 與不帶的完整路徑指同一個檔：比對前去掉開頭的 `./`。"""
+    while word.startswith("./"):
+        word = word[2:]
+    return word
+
+
 @dataclass(frozen=True)
 class Facts:
     imports: set[str]
@@ -80,7 +87,7 @@ def read_facts(git: GitTree, path: str, oid: str) -> Facts:
     papers: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            words.update(WORD.findall(node.value))
+            words.update(plain_path(word) for word in WORD.findall(node.value))
             papers.update(PAPER_LINE.findall(node.value))
     return Facts(imported(tree, module_name(path)), words, papers)
 
@@ -131,25 +138,22 @@ class References:
 def follow_test(test: str, graph: Relationships) -> Links:
     """沿考卷與輔助檔往下追，每種關係只留一條最短、排序最前的經由路徑。
 
-    底線開頭的輔助檔整條透明。被匯入的 `test_*.py` 也照輔助檔追，但經過它之後只再收
-    考卷樹裡的 Python 檔：它匯入的程式、資源與資料不算到匯入者頭上，那支考卷自己會因
-    直接關係入選。不設這道界線時，一支被兩百多支考卷匯入的共用考卷會把它碰到的每支程式
-    都擴成半套考卷。
+    底線開頭的輔助檔與被別支考卷匯入的 `test_*.py` 同一套追法：外層考卷從共用考卷拿到的
+    產品程式、資源與資料，一樣算外層的關係。
     """
     reached: dict[str, dict[str, str]] = defaultdict(dict)
-    seen = {(test, False)}
-    pending = deque([(test, "", False)])
+    seen = {test}
+    pending = deque([(test, "")])
     while pending:
-        current, via, narrowed = pending.popleft()
+        current, via = pending.popleft()
         for target, rules in sorted(graph[current].items()):
-            if target != test and (not narrowed or test_module(target)):
+            if target != test:
                 for rule in sorted(rules):
                     reached[target].setdefault(rule, f"{via}{rule}")
-            state = (target, narrowed or is_test(target))
-            if target in graph and state not in seen:
-                seen.add(state)
+            if target in graph and target not in seen:
+                seen.add(target)
                 link = "、".join(sorted(rules))
-                pending.append((target, f"{via}經輔助檔 {target}（{link}） → ", state[1]))
+                pending.append((target, f"{via}經輔助檔 {target}（{link}） → "))
     return {target: set(chains.values()) for target, chains in reached.items()}
 
 

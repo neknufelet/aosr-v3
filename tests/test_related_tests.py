@@ -175,8 +175,8 @@ def test_chain_of_imported_tests_reaches_the_outer_test(repo: GitSandbox) -> Non
     assert_picked(result, SHARED, inner, "匯入")
 
 
-def test_imported_test_does_not_spread_its_program_imports(repo: GitSandbox) -> None:
-    """共用考卷自己匯入的程式只選那支共用考卷，不擴到每支匯入它的考卷。"""
+def test_imported_test_carries_its_program_imports_to_importers(repo: GitSandbox) -> None:
+    """外層考卷從共用考卷拿到產品程式的值：產品改了，外層也要入選（審查 #1945 擋合併 1）。"""
     base = commit(repo, {
         SOURCE: "SPEED = 1",
         SHARED: "from aosr.velocity import SPEED",
@@ -185,7 +185,24 @@ def test_imported_test_does_not_spread_its_program_imports(repo: GitSandbox) -> 
     commit(repo, {SOURCE: "SPEED = 2"})
     result = invoke(repo, base)
     assert_picked(result, SHARED, SOURCE, "匯入")
-    assert not listed(result, READER), output(result)
+    assert_picked(result, READER, SOURCE, f"經輔助檔 {SHARED}")
+
+
+@pytest.mark.parametrize(("path", "literal", "rule"), [
+    (p("blueprint", "speed.txt"), "./" + p("blueprint", "speed.txt"), "資料路徑"),
+    (p("tests", "engine", "data", "speed.csv"), "./" + p("tests", "engine", "data", "speed.csv"), "資料路徑"),
+    (PROBE, "./" + PROBE, "探針"),
+    (p("docs", "decisions", "speed.md"), "./" + p("docs", "decisions", "speed.md") + ":3", "行號"),
+], ids=["blueprint", "test-data", "probe", "paper-line"])
+def test_dot_slash_paths_match_like_plain_paths(repo: GitSandbox, path: str, literal: str, rule: str) -> None:
+    """寫成 ./ 開頭的完整路徑與不帶 ./ 的同一個檔，兩支讀者都要入選（審查 #1945 擋合併 2）。"""
+    plain = p("tests", "engine", "test_plain.py")
+    bare = literal.removeprefix("./")
+    base = commit(repo, {path: "1", plain: f"FILE = {bare!r}", READER: f"FILE = {literal!r}"})
+    commit(repo, {path: "2"})
+    result = invoke(repo, base)
+    assert_picked(result, plain, path, rule)
+    assert_picked(result, READER, path, rule)
 
 
 def test_each_rule_keeps_one_shortest_chain(repo: GitSandbox) -> None:
@@ -288,6 +305,25 @@ def test_builtin_mapping_rows_all_match_files_in_this_tree() -> None:
         if path.is_file() and "__pycache__" not in path.parts
     }
     manual.validate(files)
+
+
+# 正式人工表裡這幾組配對是歷史紅燈找出來的；從表上誤刪時要紅，不能只靠縮小樣本（審查 #1945 建議 1）。
+BUILTIN_PAIRS = [
+    ("src/aosr/gui/static/home.css", "tests/engine/test_gui_construction_input_browser.py", False),
+    ("src/aosr/gui/static/home.css", "tests/engine/test_gui_measured_input_browser.py", False),
+    ("src/aosr/gui/static/home.css", "tests/engine/test_gui_zone_choices_browser.py", False),
+    ("src/aosr/gui/static/zone_overview.js", "tests/engine/test_gui_material_picker_preview_browser.py", False),
+    ("src/aosr/gui/static/elevation.js", "tests/engine/test_gui_input_open_last_browser.py", False),
+    ("docs/decisions/five-seats.md", "tests/engine/test_model_catalogue.py", False),
+    ("tests/engine/conftest.py", "tests/test_browser_release_before_unroute.py", True),
+]
+
+
+@pytest.mark.parametrize(("path", "test", "scan"), BUILTIN_PAIRS, ids=[f"{pair[0]}->{pair[1]}" for pair in BUILTIN_PAIRS])
+def test_builtin_mapping_keeps_history_pairs(path: str, test: str, scan: bool) -> None:
+    assert (ROOT / path).is_file() and (ROOT / test).is_file()
+    links = ManualMap(MAPPING).associations({path}, {test}, scan=scan)
+    assert test in links.get(path, {}), f"{MAPPING} 沒有把 {path} 對到 {test}"
 
 
 def test_probe_names_and_data_paths_match_whole_references(repo: GitSandbox) -> None:
