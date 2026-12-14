@@ -75,6 +75,17 @@ def _own_listening_port(pid: int) -> int | None:
     return None
 
 
+def server_env() -> dict[str, str]:
+    """正式網頁子行程的環境：照計算子行程的白名單，另補考卷隔離好的 XDG_CACHE_HOME（#1759）。
+
+    白名單不帶 XDG_CACHE_HOME、只帶 HOME；不補這一格，網頁開的計算會從 HOME 推回真的家目錄編譯快取。
+    這一格由 tests/engine/conftest.py 的 isolated_jax_cache 設好；沒設就是夾具沒套上，直接報錯不猜。
+    """
+    env = child_process_env(threads=1)
+    env["XDG_CACHE_HOME"] = os.environ["XDG_CACHE_HOME"]
+    return env
+
+
 @contextmanager
 def real_server(folder: Path, *, fem_device: str = "cpu") -> Iterator[str]:
     """起正式網頁（``python -m aosr.gui``）；低頻有限元素裝置照「所有參數」頁那一格設好（#1645）。
@@ -86,7 +97,7 @@ def real_server(folder: Path, *, fem_device: str = "cpu") -> Iterator[str]:
     with log.open("wb") as stream:
         child = subprocess.Popen([sys.executable, "-B", "-m", "aosr.gui", "--engine-commit", "a" * 40,
             "--data-dir", str(folder), "--port", "0"], cwd=folder,
-            env=child_process_env(threads=1), stdout=subprocess.DEVNULL, stderr=stream)
+            env=server_env(), stdout=subprocess.DEVNULL, stderr=stream)
         try:
             deadline = time.monotonic() + 30
             with httpx.Client(trust_env=False) as client:

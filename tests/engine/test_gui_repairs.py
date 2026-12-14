@@ -121,6 +121,30 @@ def test_gui_test_jax_cache_is_isolated_from_outer_cache(
     assert (cache_dir / marker_name).read_text(encoding="utf-8") == "ok"
 
 
+def test_real_gui_server_child_keeps_the_isolated_compile_cache(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1759 第 4 項：真算的瀏覽器考卷把正式網頁開成子行程（real_server），子行程環境走白名單、只帶 HOME。
+    它開的計算用網頁行程推出來的快取目錄，所以交給網頁子行程的環境推出來的也要落在本輪 pytest 暫存區，不是真的家目錄。"""
+    from tests.engine import _construction_gui_server
+
+    seen: dict[str, object] = {}
+
+    class Launched(Exception):
+        """拿到環境就停：這題只考交給子行程的環境，不真的起網頁。"""
+
+    def fake_popen(*args: object, **kwargs: object) -> None:
+        seen.update(kwargs)
+        raise Launched
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    with pytest.raises(Launched), _construction_gui_server.real_server(tmp_path):
+        pass
+    child_env = cast(dict[str, str], seen["env"])
+    child_cache = default_jax_cache_dir(env=child_env)
+    assert child_cache == default_jax_cache_dir()
+    assert child_cache.is_relative_to(tmp_path_factory.getbasetemp())
+
+
 def test_js_uses_one_scale_for_both_axes(browser: Browser, tmp_path: Path) -> None:
     script = (STATIC / "plan.js").read_text()
     assert "innerHTML" not in script
