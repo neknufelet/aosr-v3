@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
@@ -49,6 +49,7 @@ from aosr.reporting.stage_one_walls import CORNER_ZH, refit_walls
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.stage_one_score import StageOneScore
 from aosr.search import ledger
+from aosr.search.layout_settings import RoomRange
 from aosr.search.run import SearchStatus
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.stage_one_shortlist import stage_one_shortlist
@@ -311,6 +312,10 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
             "area_control_min_difference": advanced_number("room_search.area_difference"),
         },
     }
+    try:  # 門窗縮切角上限前，先照搜尋設定同一份模型驗（含房型輸入界線），超界輸入不能被縮掉後開跑（#1933）
+        RoomRange.model_validate(room_range)
+    except ValidationError as exc:
+        raise RoomSearchRefused(plain_error(exc)) from exc
     caps: dict[str, float] = {}
     plan_range = room_range.get("plan")
     low: dict[str, float] = {}
