@@ -1,0 +1,140 @@
+# 人工對照由考卷維護者更新。自動關係由兩端 Git 樹現算。
+
+[[map]]
+paths = ["src/aosr/gui/static/home.css", "src/aosr/gui/static/style.css"]
+tests = ["tests/engine/test_gui_home*", "tests/engine/test_gui_input_*browser.py", "tests/engine/test_gui_zone_cut*browser.py", "tests/engine/test_gui_zone_page*browser.py", "tests/engine/test_gui_zone_choices_browser.py", "tests/engine/test_gui_measured_input_browser.py", "tests/engine/test_gui_construction_input_browser.py"]
+source = "人工"
+reason = "首頁共用尺寸、捲動與操作控制，三個頁籤共用首頁樣式。"
+
+[[map]]
+paths = ["src/aosr/gui/static/index.html", "src/aosr/gui/static/app.js", "src/aosr/gui/static/app_shell.js"]
+tests = ["tests/engine/test_gui_app_shell*", "tests/engine/test_gui_home*", "tests/engine/test_gui_input_steps*", "tests/engine/test_gui_input_setup*", "tests/engine/test_gui_input_transition*", "tests/engine/test_gui_zone_page_entry_browser.py"]
+source = "人工"
+reason = "首頁共用頁殼與切頁入口。"
+
+[[map]]
+paths = ["src/aosr/gui/static/home.js", "src/aosr/gui/static/input_steps.js", "src/aosr/gui/static/setup_tabs.js", "src/aosr/gui/static/check_state.js"]
+tests = ["tests/engine/test_gui_input_*", "tests/engine/test_gui_home*", "tests/engine/test_gui_zone_page_entry_browser.py"]
+source = "人工"
+reason = "首頁編輯、保存、開案、分步與檢查狀態。"
+
+[[map]]
+paths = ["src/aosr/gui/static/elevation.js", "src/aosr/gui/static/opening_elevation.js", "src/aosr/gui/static/wall_section.js", "src/aosr/gui/static/walls.js", "src/aosr/gui/static/room_shape.js"]
+tests = ["tests/engine/test_gui_*elevation*", "tests/engine/test_gui_*opening*", "tests/engine/test_gui_input_*wall*", "tests/engine/test_gui_zone_cut*", "tests/engine/test_gui_input_open_last*", "tests/engine/test_gui_zone_face_letters_browser.py"]
+source = "人工"
+reason = "首頁的牆面圖、開口、切區與案件換頁後的牆面狀態。"
+
+[[map]]
+paths = ["src/aosr/gui/static/zone_overview.*", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/static/zone_block_names.js", "src/aosr/gui/static/zone_names.js", "src/aosr/gui/static/zone_rules.js", "src/aosr/gui/zone_block_names.py"]
+tests = ["tests/engine/test_gui_zone_overview*", "tests/engine/test_gui_material_picker_preview_browser.py", "tests/engine/test_gui_zone_page*", "tests/engine/test_gui_zone_names*", "tests/engine/test_gui_zone_candidate*", "tests/engine/test_gui_zone_cut*browser.py"]
+source = "人工"
+reason = "03 頁共用分區清單、候選連動及切區開關。"
+
+[[map]]
+paths = ["src/aosr/gui/static/zone-material-picker.*", "src/aosr/gui/static/material-preferences.js", "src/aosr/gui/static/material-ui.js"]
+tests = ["tests/engine/test_gui_*material_pick*", "tests/engine/test_gui_zone_candidate*", "tests/engine/test_gui_zone_overview*", "tests/engine/test_gui_material_list*", "tests/engine/test_gui_material_store_guards.py"]
+source = "人工"
+reason = "挑料浮層及最近使用材料更新會回到分區候選清單。"
+
+[[map]]
+paths = ["src/aosr/gui/static/material-designer.*", "src/aosr/gui/static/material-tuning.js", "src/aosr/gui/static/material-kind.js", "src/aosr/gui/static/material-elements.js", "src/aosr/gui/static/material-cutaway.js"]
+tests = ["tests/engine/test_gui_material_design*", "tests/engine/test_gui_material_element*", "tests/engine/test_gui_material_tuning*", "tests/engine/test_gui_material_editor*", "tests/engine/test_gui_material_save_races_browser.py"]
+source = "人工"
+reason = "自訂材料編輯、參數調整與存檔互動。"
+
+[[map]]
+paths = ["src/aosr/gui/static/material-list.js", "src/aosr/gui/static/materials.*", "src/aosr/gui/material_names.py", "src/aosr/gui/material_surfaces.py"]
+tests = ["tests/engine/test_gui_material_list*", "tests/engine/test_gui_material_editor*", "tests/engine/test_gui_material_surface*", "tests/engine/test_gui_material_two_tabs_browser.py", "tests/engine/test_gui_material_legacy_preset_links_browser.py"]
+source = "人工"
+reason = "材料庫列表的資料、名稱、編輯與相容入口。"
+
+[[map]]
+paths = ["src/aosr/gui/static/search_start.*", "src/aosr/gui/static/search_tabs.js", "src/aosr/gui/static/search_source.js", "src/aosr/gui/static/search_plan.js"]
+tests = ["tests/engine/test_gui_search_start*", "tests/engine/test_gui_search_speaker_setup_browser.py", "tests/engine/test_gui_search_page_visual.py"]
+source = "人工"
+reason = "開始搜尋頁的設定、喇叭和配置圖即時更新。"
+
+[[map]]
+paths = ["src/aosr/gui/static/searches.*", "src/aosr/gui/static/search_best.js", "src/aosr/gui/static/search_cloud.js", "src/aosr/gui/static/search_results.js"]
+tests = ["tests/engine/test_gui_search*", "tests/engine/test_gui_stage_one*", "tests/engine/test_gui_running_jobs*", "tests/engine/test_gui_surrogate*", "tests/engine/test_gui_low_frequency_browser.py"]
+source = "人工"
+reason = "搜尋狀態、結果以及同頁的建模區相互更新。"
+
+[[map]]
+paths = ["src/aosr/gui/static/results.*", "src/aosr/gui/static/result.css", "src/aosr/gui/static/result_summary.js", "src/aosr/gui/static/report_frame.css", "src/aosr/gui/static/frequency_chart.js"]
+tests = ["tests/engine/test_gui_result*", "tests/engine/test_gui_vpr*", "tests/engine/test_gui_compare*", "tests/engine/test_furniture_result_view.py"]
+source = "人工"
+reason = "結果、比較頁及報告框共用圖表。"
+
+[[map]]
+paths = ["src/aosr/gui/static/room_model*", "src/aosr/gui/static/room3d.js", "src/aosr/gui/static/room_facts.js"]
+tests = ["tests/engine/test_gui_room_model*", "tests/engine/test_gui_zone_3d*", "tests/engine/test_gui_zone_page*", "tests/engine/test_gui_room_facts*", "tests/engine/test_gui_plan*browser.py"]
+source = "人工"
+reason = "房型匯入、立體預覽和頁面間共用的房間資料。"
+
+[[map]]
+paths = ["src/aosr/gui/static/gradient.*", "src/aosr/gui/gradient_*.py"]
+tests = ["tests/engine/test_gui_gradient*", "tests/engine/test_gradient_*identity*", "tests/engine/slow_gui_gradient_jobs.py"]
+source = "人工"
+reason = "梯度頁與工作狀態。"
+
+[[map]]
+paths = ["src/aosr/gradient/*.py", "src/aosr/config/data/material_gradient.toml"]
+tests = ["tests/engine/test_material_gradient*", "tests/engine/slow_material_gradient*", "tests/engine/slow_gradient_endpoint_range_migration.py", "tests/engine/slow_six_category_endpoint.py"]
+source = "人工"
+reason = "梯度共用程式與預設資料，由材料梯度命令列考卷及慢速端到端考卷使用。"
+
+[[map]]
+paths = ["src/aosr/physics/fem_*.py", "src/aosr/config/data/fem_reduced.toml"]
+tests = ["tests/engine/test_fem_reduced*", "tests/engine/slow_fem_gpu_fenics.py"]
+source = "人工"
+reason = "有限元素縮減模型讀寫與全尺寸 GPU 考卷。"
+
+[[map]]
+paths = ["src/aosr/config/data/capabilities.toml", "src/aosr/config/capabilities.py"]
+tests = ["tests/engine/test_*capabilit*", "tests/engine/test_report_path_table.py", "tests/engine/test_gui_app_shell.py"]
+source = "人工"
+reason = "能力欄是共用資料表，頁面與報表會間接讀取。"
+
+[[map]]
+paths = [".github/workflows/verify.yml", "governance/verify-shards.toml"]
+tests = ["tests/test_verify_shards*", "tests/test_receipt*", "tests/test_green*", "tests/test_cloud_receipts.py"]
+source = "人工"
+reason = "驗證計畫、資料分片、逐題收據與總裁判。"
+
+[[map]]
+paths = ["governance/rules/*.toml", "governance/fixtures/*"]
+tests = ["tests/test_fixture_runner.py", "tests/test_exemptions_by_design_fixtures_pin_one_fault.py"]
+source = "人工"
+reason = "規矩卡與樣本共用的後設考卷。"
+
+[[map]]
+paths = ["src/aosr/gui/static/furniture_edit.js"]
+tests = ["tests/engine/test_gui_furniture*", "tests/engine/test_gui_home_page_visual.py", "tests/engine/test_furniture_compare_view.py"]
+source = "人工"
+reason = "首頁的家具操作與含家具的畫面。"
+
+[[map]]
+paths = ["src/aosr/gui/static/initial_materials.js", "src/aosr/gui/static/custom_mode.js"]
+tests = ["tests/engine/test_gui_initial_*", "tests/engine/test_gui_custom_*", "tests/engine/test_gui_input_verdict_*", "tests/engine/test_gui_input_auto_check*"]
+source = "人工"
+reason = "初始材料、開口與從初始編輯進入檢查的首頁行為。"
+
+[[map]]
+paths = ["docs/decisions/*.md"]
+tests = ["tests/engine/test_model_catalogue.py"]
+source = "人工"
+reason = "模型目錄依資料表讀取決策紙的指定行，文件增刪一行就可能改動引用。"
+
+[[map]]
+paths = ["tests/*.py"]
+tests = ["tests/test_browser_release_before_unroute.py"]
+source = "人工"
+reason = "瀏覽器清理順序的考卷會掃描整棵考卷樹，新增、刪除與改名都影響掃描。"
+scan = true
+
+[[map]]
+paths = ["governance/test_picker/*"]
+tests = ["tests/test_related_tests.py"]
+source = "人工"
+reason = "相關考卷工具透過命令列啟動，由臨時 Git 倉庫考卷驗證。"

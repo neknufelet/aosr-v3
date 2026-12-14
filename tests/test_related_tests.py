@@ -1,0 +1,390 @@
+"""用沙盒 Git 提交驗證相關考卷工具的命令列，樣本檔本身不會被執行。
+
+樣本路徑一律用片段拼出來：寫成整段的話，引用檢查會把它當成這棵樹裡的死引用。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from governance.test_picker.manual import MAPPING, ManualMap
+from tests.conftest import GitSandbox
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = "governance.test_picker"
+
+
+def p(*parts: str) -> str:
+    return "/".join(parts)
+
+
+READER = p("tests", "engine", "test_reader.py")
+SOURCE = p("src", "aosr", "velocity.py")
+SHARED = p("tests", "engine", "test_shared.py")
+PROBE = p("tests", "engine", "_speed_probe.py")
+SLOW = p("tests", "engine", "slow_velocity.py")
+UNRELATED = p("tests", "engine", "test_unrelated_browser.py")
+
+
+def commit(repo: GitSandbox, files: dict[str, str | None]) -> str:
+    for path, content in files.items():
+        target = repo.root / path
+        if content is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+    repo.git("add", "--", *files)
+    repo.git("commit", "-qm", "sample")
+    return repo.git("rev-parse", "HEAD").stdout.strip()
+
+
+@pytest.fixture
+def repo(git_sandbox: GitSandbox) -> GitSandbox:
+    return git_sandbox
+
+
+def manual_map(path: str, test: str, why: str, *, scan: bool = False) -> str:
+    return (
+        "[[map]]\n"
+        f"paths = [{json.dumps(path)}]\n"
+        f"tests = [{json.dumps(test)}]\n"
+        f"source = {json.dumps('人工', ensure_ascii=False)}\n"
+        f"reason = {json.dumps(why, ensure_ascii=False)}\n"
+        + ("scan = true\n" if scan else "")
+    )
+
+
+def invoke(
+    repo: GitSandbox,
+    base: str,
+    mapping: str = "map = []\n",
+    *,
+    timing: dict[str, object] | None = None,
+    head: str = "HEAD",
+    seed: str = "1",
+) -> subprocess.CompletedProcess[bytes]:
+    config = repo.root.parent / "mapping.toml"
+    config.write_text(mapping, encoding="utf-8")
+    argv = [sys.executable, "-m", MODULE, "--base", base, "--head", head, "--mapping", str(config)]
+    if timing is not None:
+        snapshot = repo.root.parent / "timing.json"
+        snapshot.write_text(json.dumps(timing), encoding="utf-8")
+        argv.extend(("--timing", str(snapshot)))
+    # 跟沙盒一樣：不帶外面的 GIT_*、不讀全域與系統設定，工具自己從工作目錄找到沙盒那棵樹。
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_") and key != "AOSR_TIMING_SNAPSHOT"}
+    env.update(
+        PYTHONPATH=str(ROOT),
+        PYTHONHASHSEED=seed,
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CEILING_DIRECTORIES=str(repo.root.parent),
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    return subprocess.run(argv, cwd=repo.root, env=env, capture_output=True, check=False)
+
+
+def output(result: subprocess.CompletedProcess[bytes]) -> str:
+    return (result.stdout + result.stderr).decode("utf-8")
+
+
+def reasons(report: str, test: str) -> list[str]:
+    """某支入選考卷底下的理由行（不含估時行）。"""
+    lines = report.splitlines()
+    index = lines.index(f"  {test}")
+    found = []
+    for line in lines[index + 1:]:
+        if not line.startswith("    "):
+            break
+        if " → " in line:
+            found.append(line)
+    return found
+
+
+def assert_picked(result: subprocess.CompletedProcess[bytes], test: str, path: str, rule: str) -> None:
+    report = output(result)
+    assert result.returncode == 0, report
+    assert any(path in line and rule in line for line in reasons(report, test)), report
+
+
+def listed(result: subprocess.CompletedProcess[bytes], test: str) -> bool:
+    return f"  {test}" in output(result).splitlines()
+
+
+@pytest.mark.parametrize(("files", "path", "rule"), [
+    ({SOURCE: "SPEED = 1", READER: "from aosr.velocity import SPEED"}, SOURCE, "匯入"),
+    ({
+        SOURCE: "SPEED = 1",
+        p("tests", "engine", "_shared.py"): "from aosr.velocity import SPEED",
+        READER: "from ._shared import SPEED",
+    }, SOURCE, "輔助檔"),
+    ({
+        SHARED: "EXAMPLE = 1",
+        READER: "from tests.engine.test_shared import EXAMPLE",
+    }, SHARED, "匯入"),
+    ({
+        PROBE: "SPEED = 1",
+        READER: "ARGV = ['python', '-m', 'tests.engine._speed_probe']",
+    }, PROBE, "探針"),
+    ({
+        SOURCE: "SPEED = 1",
+        PROBE: "from aosr.velocity import SPEED",
+        READER: "ARGV = 'python -m tests.engine._speed_probe'",
+    }, SOURCE, "探針"),
+    ({
+        p("tests", "engine", "data", "velocities.csv"): "1",
+        READER: f"FILE = {p('tests', 'engine', 'data', 'velocities.csv')!r}",
+    }, p("tests", "engine", "data", "velocities.csv"), "資料路徑"),
+    ({p("blueprint", "velocity.json"): "[]", READER: f"FILE = {p('blueprint', 'velocity.json')!r}"},
+     p("blueprint", "velocity.json"), "資料路徑"),
+    ({p("docs", "decisions", "velocity.md"): "detail",
+      READER: f"AT = {p('docs', 'decisions', 'velocity.md') + ':1'!r}"},
+     p("docs", "decisions", "velocity.md"), "行號"),
+    ({SOURCE: "SPEED = 1", p("tests", "engine", "test_velocity.py"): "assert True"}, SOURCE, "檔名"),
+    ({
+        p("src", "aosr", "gui", "static", "front-page.css"): "body {}",
+        READER: f"SCRIPT = {p('assets', 'front-page.css')!r}",
+    }, p("src", "aosr", "gui", "static", "front-page.css"), "資源檔名"),
+], ids=["import", "helper", "import-test", "probe", "probe-import", "test-data", "blueprint", "line",
+        "filename", "asset"])
+def test_follows_each_relationship(repo: GitSandbox, files: dict[str, str], path: str, rule: str) -> None:
+    base = commit(repo, dict(files))
+    commit(repo, {path: files[path] + "\n# Edited\n"})
+    test = p("tests", "engine", "test_velocity.py") if rule == "檔名" else READER
+    assert_picked(invoke(repo, base), test, path, rule)
+
+
+def test_chain_of_imported_tests_reaches_the_outer_test(repo: GitSandbox) -> None:
+    """考卷匯入考卷、再匯入考卷：改最裡面那支，最外面的也要入選。"""
+    inner = p("tests", "engine", "test_base.py")
+    base = commit(repo, {
+        inner: "EXAMPLE = 1",
+        SHARED: "from tests.engine.test_base import EXAMPLE",
+        READER: "from tests.engine.test_shared import EXAMPLE",
+    })
+    commit(repo, {inner: "EXAMPLE = 2"})
+    result = invoke(repo, base)
+    assert_picked(result, READER, inner, f"經輔助檔 {SHARED}")
+    assert_picked(result, SHARED, inner, "匯入")
+
+
+def test_imported_test_does_not_spread_its_program_imports(repo: GitSandbox) -> None:
+    """共用考卷自己匯入的程式只選那支共用考卷，不擴到每支匯入它的考卷。"""
+    base = commit(repo, {
+        SOURCE: "SPEED = 1",
+        SHARED: "from aosr.velocity import SPEED",
+        READER: "from tests.engine.test_shared import SPEED",
+    })
+    commit(repo, {SOURCE: "SPEED = 2"})
+    result = invoke(repo, base)
+    assert_picked(result, SHARED, SOURCE, "匯入")
+    assert not listed(result, READER), output(result)
+
+
+def test_each_rule_keeps_one_shortest_chain(repo: GitSandbox) -> None:
+    """同一種關係經兩支輔助檔到同一個改動，只印排序最前的那一條。"""
+    base = commit(repo, {
+        SOURCE: "SPEED = 1",
+        p("tests", "engine", "_left.py"): "from aosr.velocity import SPEED",
+        p("tests", "engine", "_right.py"): "from aosr.velocity import SPEED",
+        READER: "from ._left import SPEED\nfrom ._right import SPEED as OTHER",
+    })
+    commit(repo, {SOURCE: "SPEED = 2"})
+    result = invoke(repo, base)
+    lines = [line for line in reasons(output(result), READER) if SOURCE in line]
+    assert result.returncode == 0, output(result)
+    assert len(lines) == 1 and p("tests", "engine", "_left.py") in lines[0], output(result)
+
+
+@pytest.mark.parametrize("new_path", [None, p("src", "aosr", "new_velocity.py")], ids=["delete", "rename"])
+def test_keeps_relationships_from_before_a_source_disappeared(repo: GitSandbox, new_path: str | None) -> None:
+    base = commit(repo, {SOURCE: "SPEED = 1", READER: "from aosr.velocity import SPEED"})
+    changes: dict[str, str | None] = {SOURCE: None, READER: "assert True"}
+    if new_path:
+        changes[new_path] = "SPEED = 1"
+        changes[READER] = "from aosr.new_velocity import SPEED"
+    commit(repo, changes)
+    assert_picked(invoke(repo, base), READER, SOURCE, "匯入")
+
+
+@pytest.mark.parametrize("path", [
+    "tests/conftest.py", "tests/engine/conftest.py", "pyproject.toml", "uv.lock",
+    ".python-version", ".github/workflows/verify.yml", "governance/verify-shards.toml",
+])
+def test_global_file_requests_full_cloud_suite(repo: GitSandbox, path: str) -> None:
+    base = commit(repo, {path: "# before", READER: "assert True"})
+    commit(repo, {path: "# after"})
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert all(item in output(result) for item in (path, "全域", "交雲端全套"))
+
+
+@pytest.mark.parametrize("path", ["extra.bin", p("src", "aosr", "unchecked.py"), p("docs", "decisions", "unlinked.md")])
+def test_unknown_file_requests_full_cloud_suite(repo: GitSandbox, path: str) -> None:
+    base = commit(repo, {READER: "assert True"})
+    commit(repo, {path: "# unknown addition"})
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert all(item in output(result) for item in (path, "不認得", "交雲端全套"))
+
+
+def test_tree_scan_rule_lists_its_test_but_does_not_count_as_a_user(repo: GitSandbox) -> None:
+    """掃描整棵考卷樹的人工列：考卷照樣列出，但沒人用的探針仍是不認得、交雲端。"""
+    scan = p("tests", "test_scan_all.py")
+    orphan = p("tests", "engine", "_orphan_probe.py")
+    base = commit(repo, {scan: "assert True", orphan: "VALUE = 1"})
+    commit(repo, {orphan: "VALUE = 2"})
+    result = invoke(repo, base, manual_map("tests/*.py", scan, "掃描整棵考卷樹", scan=True))
+    report = output(result)
+    assert result.returncode == 1, report
+    assert any(orphan in line and "掃描整棵考卷樹" in line for line in reasons(report, scan)), report
+    assert f"  不認得　{orphan}" in report, report
+
+
+def test_readme_change_is_explicitly_ignored(repo: GitSandbox) -> None:
+    base = commit(repo, {"README.md": "before"})
+    commit(repo, {"README.md": "after"})
+    result = invoke(repo, base)
+    assert result.returncode == 0, output(result)
+    assert "  可忽略　README.md　" in output(result)
+
+
+def test_changed_test_itself_is_listed(repo: GitSandbox) -> None:
+    base = commit(repo, {READER: "assert True"})
+    commit(repo, {READER: "assert 1 == 1"})
+    assert_picked(invoke(repo, base), READER, READER, "考卷本身")
+
+
+@pytest.mark.parametrize(("path", "test"), [("missing/*", READER), (SOURCE, "tests/test_missing*")])
+def test_each_manual_pattern_must_match_an_existing_file(repo: GitSandbox, path: str, test: str) -> None:
+    base = commit(repo, {SOURCE: "SPEED = 1", READER: "assert True"})
+    commit(repo, {SOURCE: "SPEED = 2"})
+    mapping = (
+        "[[map]]\n"
+        f"paths = [{json.dumps(SOURCE)}, {json.dumps(path)}]\n"
+        f"tests = [{json.dumps(READER)}, {json.dumps(test)}]\n"
+        "source = '人工'\nreason = '人工補線'\n"
+    )
+    result = invoke(repo, base, mapping)
+    assert result.returncode == 2, output(result)
+    assert (path if path != SOURCE else test) in output(result)
+
+
+def test_builtin_mapping_rows_all_match_files_in_this_tree() -> None:
+    """版控的人工對照表：每列每個樣式都要對得到這棵樹裡現存的檔。"""
+    manual = ManualMap(MAPPING)
+    heads = {glob.split("/", 1)[0] for rule in manual.rules for glob in (*rule.paths, *rule.tests)}
+    files = {
+        path.relative_to(ROOT).as_posix()
+        for head in sorted(heads)
+        for path in ((ROOT / head).rglob("*") if (ROOT / head).is_dir() else [ROOT / head])
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    manual.validate(files)
+
+
+def test_probe_names_and_data_paths_match_whole_references(repo: GitSandbox) -> None:
+    file = p("tests", "engine", "data", "speed.json")
+    base = commit(repo, {
+        PROBE: "SPEED = 1", file: "[]",
+        READER: f"ARGV = ['tests.engine._speed_probe_other', {file + '.bak'!r}]",
+    })
+    commit(repo, {PROBE: "SPEED = 2", file: "[1]"})
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert not listed(result, READER), output(result)
+
+
+def test_deleted_tests_are_never_suggested(repo: GitSandbox) -> None:
+    base = commit(repo, {SOURCE: "SPEED = 1", READER: "from aosr.velocity import SPEED"})
+    commit(repo, {SOURCE: "SPEED = 2", READER: None})
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert not listed(result, READER), output(result)
+
+
+def test_bad_git_reference_is_tool_failure(repo: GitSandbox) -> None:
+    commit(repo, {SOURCE: "SPEED = 1"})
+    result = invoke(repo, "does-not-exist")
+    assert result.returncode == 2, output(result)
+    assert "does-not-exist" in output(result)
+
+
+def test_dirty_checkout_cannot_give_complete_list_for_head(repo: GitSandbox) -> None:
+    base = commit(repo, {READER: "assert True"})
+    (repo.root / READER).write_text("assert False", encoding="utf-8")
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert f"  未提交　{READER}　" in output(result)
+
+
+def test_repeated_input_is_byte_identical_even_with_different_hash_seeds(repo: GitSandbox) -> None:
+    base = commit(repo, {SOURCE: "SPEED = 1", READER: "from aosr.velocity import SPEED",
+                         SLOW: "from aosr.velocity import SPEED"})
+    commit(repo, {SOURCE: "SPEED = 2", "README.md": "description"})
+    first = invoke(repo, base)
+    second = invoke(repo, base, seed="2")
+    assert first.returncode == second.returncode == 0
+    assert first.stdout == second.stdout and first.stderr == second.stderr
+    assert "慢速考卷" in output(first) and "可忽略" in output(first)
+
+
+def test_reads_verify_timing_snapshot_and_keeps_unknown_slow_time_separate(repo: GitSandbox) -> None:
+    base = commit(repo, {SOURCE: "SPEED = 1", READER: "from aosr.velocity import SPEED",
+                         SLOW: "from aosr.velocity import SPEED"})
+    commit(repo, {SOURCE: "SPEED = 2"})
+    timing: dict[str, object] = {
+        "timing_source": "history", "run_id": "123", "sha": base, "reason": "", "times": {READER: 12.5},
+    }
+    result = invoke(repo, base, timing=timing)
+    report = output(result)
+    assert_picked(result, READER, SOURCE, "匯入")
+    assert_picked(result, SLOW, SOURCE, "匯入")
+    assert "12.5" in report and "verify #123" in report
+    assert f"  {SLOW}" in report.split("慢速考卷")[-1]
+    assert "無估時" in report.split("慢速考卷")[-1]
+
+
+def test_1913_home_css_reaches_indirect_browser_reader(repo: GitSandbox) -> None:
+    css = p("src", "aosr", "gui", "static", "home.css")
+    test = p("tests", "engine", "test_gui_construction_input_browser.py")
+    base = commit(repo, {css: "body {}", test: "assert True", UNRELATED: "assert True"})
+    commit(repo, {css: "body {width: 30em}"})
+    result = invoke(repo, base, manual_map(css, test, "窄螢幕首頁樣式"))
+    assert_picked(result, test, css, "窄螢幕首頁樣式")
+    assert not listed(result, UNRELATED), output(result)
+
+
+def test_1919_ui_copy_selects_its_manual_reader_and_drops_old_word_matching(repo: GitSandbox) -> None:
+    page = p("src", "aosr", "gui", "static", "zone_overview.js")
+    test = p("tests", "engine", "test_gui_material_picker_preview_browser.py")
+    base = commit(repo, {page: "label = 'Old label'", test: "assert True", UNRELATED: "assert 'Old label'"})
+    commit(repo, {page: "label = 'New label'"})
+    result = invoke(repo, base, manual_map(page, test, "分區挑料刻度文字"))
+    assert_picked(result, test, page, "分區挑料刻度文字")
+    assert not listed(result, UNRELATED), output(result)
+
+
+def test_1766_manual_rule_connects_changed_decision_to_catalogue(repo: GitSandbox) -> None:
+    paper = p("docs", "decisions", "model.md")
+    test = p("tests", "engine", "test_model_catalogue.py")
+    base = commit(repo, {paper: "source", test: "assert True"})
+    commit(repo, {paper: "new line\nsource"})
+    result = invoke(repo, base, manual_map("docs/decisions/*.md", test, "目錄釘住決策紙行號"))
+    assert_picked(result, test, paper, "目錄釘住決策紙行號")
+
+
+def test_manual_scan_rule_connects_new_test_to_tree_scan(repo: GitSandbox) -> None:
+    scan = p("tests", "test_browser_scan.py")
+    added = p("tests", "engine", "test_new_browser.py")
+    base = commit(repo, {scan: "assert True"})
+    commit(repo, {added: "assert True"})
+    result = invoke(repo, base, manual_map("tests/*.py", scan, "掃描整棵考卷樹", scan=True))
+    assert_picked(result, scan, added, "掃描整棵考卷樹")
