@@ -262,6 +262,14 @@ def test_zone_cells_thinner_than_a_weld_still_mesh(corners: dict[str, object], w
     （PLC 自交）。界線改成可貼到兩個焊接距離內的錨點：窄格整格貼掉，網格照常建得出來。"""
     from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 
-    _, shell = _shell(_plan(**corners), {wall: zones})
-    generate_room_shell_mesh(shell, weld_m=WELD_M, max_frequency_hz=60.0, elements_per_wavelength=6,
-                             sound_speed_m_s=343.0, random_seed=1)
+    room, shell = _shell(_plan(**corners), {wall: zones})
+    mesh = generate_room_shell_mesh(shell, weld_m=WELD_M, max_frequency_hz=60.0, elements_per_wavelength=6,
+                                    sound_speed_m_s=343.0, random_seed=1)
+    whole = _layer_areas(room.plan.room_shell(room.height_m, room.limits, frame=room.frame))
+    wide = {cell.id for cell in zones
+            if cell.u_m[1] - cell.u_m[0] > 2 * WELD_M and cell.v_m[1] - cell.v_m[0] > 2 * WELD_M}
+    wall_layers = [layer for layer in mesh.layer_names if plan_wall_of(layer) == wall]
+    assert len(mesh.tetrahedra) > 0
+    assert {zone_of(layer) for layer in wall_layers} == wide
+    assert math.isclose(mesh.volume_m3(), whole["floor"] * room.height_m, rel_tol=1e-12)
+    assert math.isclose(sum(mesh.layer_area_m2(layer) for layer in wall_layers), whole[wall], rel_tol=1e-12)

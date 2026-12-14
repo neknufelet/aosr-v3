@@ -1,6 +1,5 @@
 """搜尋總表的考卷：必填停止條件、取樣設定與內容指紋。"""
 
-import importlib.util
 import hashlib
 import json
 import math
@@ -10,12 +9,6 @@ import pytest
 from pydantic import ValidationError
 
 from tests.engine._search_store_cases import settings_document
-
-
-def test_settings_contract_is_available(tmp_path: Path) -> None:
-    """缺少搜尋總表時明確失敗，不把收集失敗當成有效紅燈。"""
-    assert tmp_path.is_dir()
-    assert importlib.util.find_spec("aosr.search.settings") is not None
 
 
 @pytest.mark.parametrize("field", ["budget", "convergence_run"])
@@ -98,7 +91,15 @@ def test_seeds_at_both_ends_reach_the_sampler(seed: int) -> None:
     from aosr.search.settings import SearchSettings
 
     settings = SearchSettings.model_validate(settings_document() | {"seed": seed})
-    SamplerAdapter({"x": (0.0, 1.0)}, settings.sampler_settings())
+    sampler_settings = settings.sampler_settings()
+    assert sampler_settings.seed == seed
+    first = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
+    again = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
+    other_settings = SearchSettings.model_validate(settings_document() | {"seed": seed ^ 1}).sampler_settings()
+    other = SamplerAdapter({"x": (0.0, 1.0)}, other_settings).ask_batch(1)
+    assert first == again
+    assert first != other
+    assert 0.0 <= first[0].params["x"] <= 1.0
 
 
 def test_params_page_shows_the_seed_range_the_settings_accept() -> None:
