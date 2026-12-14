@@ -91,16 +91,14 @@ def test_the_list_names_the_same_pairs_as_the_zone_page(tmp_path: Path, browser:
         in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
+        partner_words = {"x0/auto1": "和 A-3 一對", "x0/auto2": "和 A-7 一對", "yL/whole_wall": "和 B-1 一對"}
         checked = 0
         for wall, sentences in said.items():
             for key, sentence in sentences.items():
                 spot = page.locator(f"#zone-map [data-wall='{wall}'][data-zone='{key}']")
                 partner, missed = spot.get_attribute("data-pair"), spot.get_attribute("data-missed")
                 if partner:
-                    other_wall, other_key = partner.split("/")
-                    words = cast(str, page.evaluate("([w, k]) => `和 ${zoneLabels(w).get(k).name} 一對`",
-                                                    [other_wall, other_key]))
-                    assert words in sentence, (wall, key, sentence)
+                    assert partner_words[partner] in sentence, (wall, key, sentence)
                     checked += 1
                 elif missed:
                     assert "沒配成一對" in sentence and "左右對稱" not in sentence, (wall, key, sentence)

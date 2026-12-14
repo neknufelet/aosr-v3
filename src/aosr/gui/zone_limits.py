@@ -57,6 +57,7 @@ from aosr.gradient.depth_fit import (
     ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
+from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
@@ -543,7 +544,8 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     return [_board_unknown(cap)] if isinstance(material, MountedOnWall) and unmeasured_boards(material.layers) else []
 
 
-def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTargets) -> tuple[list[Problem], dict[str, ZoneRange]]:
+def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTargets, *,
+                        range_mm: bool = False) -> tuple[list[Problem], dict[str, ZoneRange]]:
     """一區的可調範圍對材料庫核（#1199，判法 ``depth_fit.range_problem``）：回紅的那幾條與核過的那幾種（給深度判法用）。
     代號要是這一場的可最佳化材料（家族代號就是材料庫代號）；不合的每一種一條紅，句子點名是哪一種材料。"""
     families = {family.id: family for family in targets.settings.family}
@@ -561,7 +563,8 @@ def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTa
             continue
         problem = range_problem(family, given, targets.settings.export)
         if problem is not None:
-            problems.append(Problem(code="range_invalid", level="red", text=f"{name}的可調範圍：{problem}"))
+            detail = range_problem_mm(problem) if range_mm else problem
+            problems.append(Problem(code="range_invalid", level="red", text=f"{name}的可調範圍：{detail}"))
             continue
         valid[code] = given
     return problems, valid
@@ -596,21 +599,23 @@ def no_group_words(lines: Sequence[Mapping[str, object]]) -> str:
     return "程式能選的材料沒有一種放得進深度上限，這一區什麼都貼不上（「不貼」不算）：" + "；".join(str(line["text"]) for line in lines)
 
 
-def ranged_misfit_words(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_words: str | None = None) -> str:
+def ranged_misfit_words(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *,
+                        level_words: str | None = None, range_mm: bool = False) -> str:
     """寫了範圍、收窄後放不下的那一組擋下的那一句（頁面紅、網頁開跑擋同一句）。``fit`` 是 ``depth_fit.ranged_misfits``
-    挑出來的那一組（家族、比最淺排法淺）。保留開跑原文，03 回應組字時轉成毫米。"""
+    挑出比最淺排法淺的家族。03 只轉換拒絕原因的單位，材料名照原樣接上。"""
     case = f"{centimeters(cap.value_m)} cm（{level_words or LEVEL_WORDS[cap.level]}的上限）"
-    return (f"{targets.label(fit.target)}：不可用——深度上限 {case}比這一組最淺排法 {centimeters(cast(float, fit.shallowest_m))} cm "
-            "還淺（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
+    detail = (f"不可用——深度上限 {case}比這一組最淺排法 {centimeters(cast(float, fit.shallowest_m))} cm "
+              "還淺（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
+    return f"{targets.label(fit.target)}：{range_problem_mm(detail) if range_mm else detail}"
 
 
 def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: DepthTargets,
-                     ranges: Mapping[str, ZoneRange] | None = None) -> tuple[list[Problem], list[dict[str, object]]]:
+                     ranges: Mapping[str, ZoneRange] | None, *, range_mm: bool) -> tuple[list[Problem], list[dict[str, object]]]:
     fits = target_fits(allowed, cap.value_m, targets, ranges)
     if not fits:
         return [], []
     lines = [target_line(fit, cap, targets) for fit in fits]
-    problems = [Problem(code="range_depth", level="red", text=ranged_misfit_words(fit, cap, targets))
+    problems = [Problem(code="range_depth", level="red", text=ranged_misfit_words(fit, cap, targets, range_mm=range_mm))
                 for fit in ranged_misfits(fits, ranges)]
     if not any(fit.usable for fit in fits):
         return [*problems, Problem(code="depth_no_group", level="red", text=no_group_words(lines))], lines
@@ -618,7 +623,7 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
 
 
 def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None],
-                     wall: str) -> tuple[list[Problem], list[dict[str, object]]]:
+                     wall: str, *, range_mm: bool) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
     材料組（``targets``）每一個搜尋區都讀（同一份快取）：材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）記一條紅，
     不當成通過——開跑那邊（``GradientJobs._materials``）不管寫沒寫清單、範圍或上限一律拒收（Astra 補審 #1216 第 2 條；
@@ -641,13 +646,13 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
                                   "不能當最佳化候選：請在清單裡拿掉它")
                      for code in catalog_candidates(item.allowed, listed)]
     if ranges and (found := targets()) is not None:
-        found_problems, ranges = zone_range_problems(ranges, found)
+        found_problems, ranges = zone_range_problems(ranges, found, range_mm=range_mm)
         problems = [*problems, *found_problems]
     if cap is None or (found := targets()) is None:
         return problems, []
     # 沒寫清單的區照面別濾過的預設候選判（5-06 收窄：濾掉不能用在這一面那一面的可調材料）；寫了清單的照清單。
     allowed = item.allowed if item is not None and item.allowed is not None else default_candidates(found, wall)
-    depth, lines = _target_problems(allowed, cap, found, ranges)
+    depth, lines = _target_problems(allowed, cap, found, ranges, range_mm=range_mm)
     return [*problems, *depth], lines
 
 
@@ -696,8 +701,8 @@ def _design_of(value: object, scheme_id: str) -> tuple[DesignSettings | None, li
 
 
 def zone_limits(document: Mapping[str, object], design_value: object = None,
-                range_check: RangeCheck | None = None,
-                depth_targets: Callable[[], DepthTargets] | None = None, *, include_candidate_rows: bool = False) -> dict[str, object]:
+                range_check: RangeCheck | None = None, depth_targets: Callable[[], DepthTargets] | None = None, *,
+                include_candidate_rows: bool = False, range_mm: bool = False) -> dict[str, object]:
     """一份方案（草稿也可以）逐面逐區的限制檢查；回 ``zones``（牆 → 區 → 幾條）、``walls``（整面的）、``caps``（每區生效上限；
     搜尋區另有 ``targets``：每一組的生效上限與哪一條擋住）、``red``（擋下的條數）與 ``refusals``（擋下的每一條，給開跑與
     「開始挑材料」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
@@ -745,7 +750,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                                          blocked=catalog.blocked_original(construction), replaced=replaced))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
-                problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall)
+                problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall, range_mm=range_mm)
                 lines.extend([*backing_problems(design, wall, key, material, catalog.label, lambda: catalog.fixed_in_front(setting, cap)),
                               *problems])
                 if lines_by_group:
@@ -957,7 +962,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
 
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)
-        result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows)
+        result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows, range_mm=True)
         if result["status"] == "checked":
             show_limit_faces(scheme, result, snapshot)
         refused = _draft_reference_only(scheme, design, snapshot, cast(dict[str, FaceLabel], result.get("face_labels", {})))
