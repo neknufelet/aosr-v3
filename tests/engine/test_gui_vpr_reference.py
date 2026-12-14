@@ -418,7 +418,7 @@ def test_the_limits_route_hands_the_page_the_refusal_sentence_only_when_there_is
     _write_user_library(tmp_path)
     client = _client(tmp_path)
     hit = _limits(client, ["glass_wool_48k", HIT, "none"])
-    assert hit["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": REFUSED}]
+    assert hit["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": _sentence("A-2")}]
     assert "reference_only" not in _limits(client, ["glass_wool_48k", PLAIN_ID, "none"])
     assert "reference_only" not in _limits(client, ["glass_wool_48k", "none"])
     monkeypatch.setattr(zone_limits, "reference_only", lambda material: False)
@@ -440,7 +440,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
-from tests.engine.test_gui_vpr_reference import HIT, REFUSED, _design, _write_user_library
+from tests.engine.test_gui_vpr_reference import HIT, REFUSED, _design, _sentence, _write_user_library
 
 assert "jax" not in sys.modules, "載入期就有 JAX（另一題在守）"
 data = Path(sys.argv[1])
@@ -452,7 +452,7 @@ assert client.get("/").status_code == 200
 listing = client.get("/api/materials").json()
 assert listing["reference_only"]["ids"] == [*FITTED_VPR_IDS, HIT], listing.get("reference_only")
 limits = client.post("/api/zone-limits", json={"scheme": document, "design": design.model_dump(mode="json")}).json()
-assert limits["reference_only"][0]["text"] == REFUSED, limits.get("reference_only")
+assert limits["reference_only"][0]["text"] == _sentence("A-2"), limits.get("reference_only")
 after_page = "jax" in sys.modules
 jobs = GradientJobs(data, launcher=FakeLauncher(), engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
                     scheme_lock=threading.RLock())
@@ -500,10 +500,10 @@ def test_zones_sharing_one_list_get_one_sentence_naming_them_all(tmp_path: Path)
     client = _client(tmp_path)
     shared = _limits(client, [], _zones_design({"x0": {"a": ["glass_wool_48k", HIT, "none"], "b": ["none", HIT, "glass_wool_48k"]}}))
     assert shared["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "b"}, {"wall": "x0", "zone": "a"}],
-                                         "text": _sentence("前牆「b」、前牆「a」")}]
+                                         "text": _sentence("A-1、A-2")}]
     apart = _limits(client, [], _zones_design({"x0": {"a": ["glass_wool_48k", HIT, "none"], "b": [HIT, "none"]}}))
-    assert apart["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "b"}], "text": _sentence("前牆「b」")},
-                                        {"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": REFUSED}]
+    assert apart["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "b"}], "text": _sentence("A-1")},
+                                        {"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": _sentence("A-2")}]
     assert _sentence("前牆「a」") == REFUSED
 
 
@@ -516,15 +516,15 @@ def test_the_order_of_zones_in_the_design_file_changes_neither_the_sentences_nor
                         scheme_lock=threading.RLock())
     scheme = Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR}))
     lists = {"a": ["glass_wool_48k", HIT, "none"], "b": ["glass_wool_48k", SECOND, "none"]}
-    expected = [{"id": SECOND, "zones": [{"wall": "x0", "zone": "b"}], "text": _sentence("前牆「b」", SECOND_LABEL)},
-                {"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": REFUSED}]
+    expected = [{"id": SECOND, "zones": [{"wall": "x0", "zone": "b"}], "text": _sentence("A-1", SECOND_LABEL)},
+                {"id": HIT, "zones": [{"wall": "x0", "zone": "a"}], "text": _sentence("A-2")}]
     for order in (("a", "b"), ("b", "a")):
         design = _zones_design({"x0": {zone: lists[zone] for zone in order}})
         assert list(cast(Doc, cast(Doc, design["zones"])["x0"])) == list(order)
         assert _limits(client, [], design)["reference_only"] == expected, order
         with pytest.raises(PlanRefused) as caught:
             jobs.plan(scheme, DesignSettings.model_validate(design), GradientRequest())
-        assert str(caught.value) == expected[0]["text"], order
+        assert str(caught.value) == _sentence("前牆「b」", SECOND_LABEL), order
 
 
 def _no_band(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -664,7 +664,7 @@ def test_zones_are_named_in_the_order_of_the_command_line_patches_across_walls(t
     groups = cast(list[Doc], reply.json()["reference_only"])
     assert [group["zones"] for group in groups] == [
         [{"wall": "ceiling", "zone": "c"}, {"wall": "x0", "zone": "a"}, {"wall": "yL", "zone": "s"}], [{"wall": "x0", "zone": "b"}]]
-    assert groups[0]["text"] == _sentence("天花「c」、前牆「a」、右牆「s」") and groups[1]["text"] == _sentence("前牆「b」")
+    assert groups[0]["text"] == _sentence("F-1、A-2、B-1") and groups[1]["text"] == _sentence("A-1")
 
 
 # ---- 修補 2：方案裡沒有的區不進分組；壞草稿哪些區算在方案裡 ----
@@ -691,7 +691,7 @@ def test_a_design_zone_the_scheme_does_not_have_is_in_no_group_and_no_sentence(t
     scheme = symmetry_document({"x0": FRONT_PAIR})
     reply = _reply(tmp_path, scheme, _zones_design({"x0": {"ghost": shared, "a": shared, "b": shared}}))
     assert reply["reference_only"] == [{"id": HIT, "zones": [{"wall": "x0", "zone": "b"}, {"wall": "x0", "zone": "a"}],
-                                        "text": _sentence("前牆「b」、前牆「a」")}]
+                                        "text": _sentence("A-1、A-2")}]
     alone = _reply(tmp_path, scheme, _zones_design({"x0": {"ghost": shared, "a": ["glass_wool_48k", "none"]}}))
     assert "reference_only" not in alone
 
@@ -734,8 +734,8 @@ def test_two_hits_in_one_list_come_in_the_order_the_first_zone_wrote_them(tmp_pa
     for order in (("a", "b"), ("b", "a")):
         reply = _reply(tmp_path, symmetry_document({"x0": FRONT_PAIR}), _zones_design({"x0": {zone: lists[zone] for zone in order}}))
         assert reply["reference_only"] == [
-            {"id": SECOND, "zones": zones, "text": _sentence("前牆「b」、前牆「a」", SECOND_LABEL)},
-            {"id": HIT, "zones": zones, "text": _sentence("前牆「b」、前牆「a」")}], order
+            {"id": SECOND, "zones": zones, "text": _sentence("A-1、A-2", SECOND_LABEL)},
+            {"id": HIT, "zones": zones, "text": _sentence("A-1、A-2")}], order
 
 
 @pytest.mark.parametrize("broken", ["wall_is_a_number", "zone_is_a_string"])
@@ -748,7 +748,7 @@ def test_a_half_broken_draft_names_only_the_zones_it_still_has(tmp_path: Path, b
     shared = ["glass_wool_48k", HIT, "none"]
     both = _reply(tmp_path, scheme, _zones_design({"y0": {"s": shared, "whole_wall": shared}, "x0": {"a": shared, "b": shared}}))
     assert _named(both) == [["x0/b", "x0/a"]]
-    assert cast(list[Doc], both["reference_only"])[0]["text"] == _sentence("前牆「b」、前牆「a」")
+    assert cast(list[Doc], both["reference_only"])[0]["text"] == _sentence("A-1、A-2")
     only_bad = _reply(tmp_path, scheme, _zones_design({"y0": {"s": shared, "whole_wall": shared}, "x0": {"a": ["glass_wool_48k", "none"]}}))
     assert "reference_only" not in only_bad
 

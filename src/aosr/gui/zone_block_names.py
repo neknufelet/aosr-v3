@@ -1,0 +1,202 @@
+"""03 的面字母、分塊號與真牆段。結果只用於顯示。"""
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from functools import cmp_to_key
+from typing import TypedDict, cast
+
+from pydantic import TypeAdapter, ValidationError
+
+from aosr.geometry.plan_walls import PlanEdge, PlanFrame, Vec2
+from aosr.geometry.shoebox import Room
+from aosr.gui.material_names import registered_entry
+from aosr.gui.material_surfaces import placement
+from aosr.gui.wall_words import BACK, CORNER_WORDS, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, draft_wall_words
+from aosr.gui.zone_edit import EDGE_MERGE_TOL, draft_room
+from aosr.gui.zone_targets import DepthTargets
+from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.library import LibraryEntry, builtin_entries
+from aosr.physics.zone_fill import is_fill_id
+from aosr.reporting.scheme import RoomPlan, plan_limits
+
+
+class FaceLabel(TypedDict):
+    letter: str
+    name: str
+    edge: tuple[Vec2, Vec2] | None
+
+
+def _letter(index: int) -> str:
+    """零起算，Z 後接 AA。"""
+    if index < 26:
+        return chr(ord("A") + index)
+    return _letter(index // 26 - 1) + _letter(index % 26)
+
+
+def _rectangle_edges(frame: PlanFrame) -> tuple[PlanEdge, ...]:
+    depth, width = frame.depth_width()
+    return (PlanEdge("left", (0, 0), (depth, 0)), PlanEdge("back", (depth, 0), (depth, width)),
+            PlanEdge("right", (depth, width), (0, width)), PlanEdge("front", (0, width), (0, 0)))
+
+
+def face_labels(document: Mapping[str, object], room: Room) -> dict[str, FaceLabel]:
+    """從前牆起，沿房間輪廓順時針，最後才排地板與天花。"""
+    scene = document.get("scene")
+    raw = scene.get("plan") if isinstance(scene, Mapping) else None
+    words = draft_wall_words(document)
+    front = next((wall for wall, word in words.items() if word == FRONT), None)
+    frame = PlanFrame(front or "x0", room)
+    edges = _rectangle_edges(frame)
+    if raw is not None:
+        try:
+            plan = RoomPlan.model_validate(raw)
+            edges = plan.plan_walls(room).edges(plan_limits())
+        except ValueError:
+            pass  # 房型草稿還沒填好，六個矩形編輯面仍可用。
+        else:
+            frame = plan.frame(room)
+            front = frame.front_wall
+            left = LEFT_OF[front]
+            words.update({front: FRONT, OPPOSITE[front]: BACK, left: LEFT, OPPOSITE[left]: RIGHT})
+
+    def key(wall: str) -> str:
+        return wall if wall in CORNER_WORDS else frame.box_wall(wall)
+
+    clockwise = list(reversed(edges))
+    first = next(index for index, edge in enumerate(clockwise) if edge.wall == "front")
+    walls = [(key(edge.wall), (frame.to_room(edge.start), frame.to_room(edge.end)))
+             for edge in clockwise[first:] + clockwise[:first]]
+    return {wall: FaceLabel(letter=_letter(index), name=words.get(wall, CORNER_WORDS.get(wall, "")), edge=edge)
+            for index, (wall, edge) in enumerate([*walls, ("floor", None), ("ceiling", None)])}
+
+
+def _pair(value: object) -> tuple[float, float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    try:
+        if not all(isinstance(n, (int, float)) and math.isfinite(n) for n in value):
+            return None
+    except OverflowError:
+        return None
+    return float(value[0]), float(value[1])
+
+
+def _screen_order(wall: str, entry: Mapping[str, object]) -> tuple[int, float, float]:
+    u, v = _pair(entry.get("u_m")), _pair(entry.get("v_m"))
+    identifier = entry.get("id")
+    if u is None or v is None or not isinstance(identifier, str):
+        return 2, 0, 0
+    # 與立面圖同方向。鏡像時省略尺寸常數，排序結果相同。
+    return int(is_fill_id(identifier)), v[0] if wall == "ceiling" else -v[1], -u[1] if wall in {"xL", "y0"} else u[0]
+
+
+def block_numbers(document: Mapping[str, object], wall: str) -> dict[str, int]:
+    scene = document.get("scene")
+    surfaces = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
+    entries = surfaces.get(wall) if isinstance(surfaces, Mapping) else None
+    if not isinstance(entries, list) or not entries:
+        return {"whole_wall": 1}
+
+    def compare(left: Mapping[str, object], right: Mapping[str, object]) -> int:
+        group, top, x = _screen_order(wall, left)
+        other_group, other_top, other_x = _screen_order(wall, right)
+        difference = (group - other_group) or (top - other_top if abs(top - other_top) > EDGE_MERGE_TOL else x - other_x)
+        return (difference > 0) - (difference < 0)
+
+    ordered = sorted((entry for entry in entries if isinstance(entry, Mapping)), key=cmp_to_key(compare))
+    keys = (entry.get("id") if entry.get("area") == "rectangle" else "whole_wall" for entry in ordered)
+    return {key: index for index, key in enumerate(keys, 1) if isinstance(key, str)}
+
+
+def special_block(material: SurfaceMaterial | None, entries: Sequence[LibraryEntry]) -> str | None:
+    """材料庫沿用門窗和地毯的分類，顯示名稱改過仍可認。"""
+    entry = registered_entry(material, entries) if material is not None else None
+    if entry is None:
+        return None
+    group = placement(entry, builtin=any(item.id == entry.id for item in builtin_entries())).group
+    label, code = entry.label, entry.id
+    if group == "door_window":
+        return "門" if "門" in label else "窗" if "窗" in label else "門" if "door" in code.lower() else "窗"
+    if group == "surface_itself":
+        if "門" in label or re.search(r"(?:^|_)door(?:_|$)", code, re.I):
+            return "門"
+        if "窗" in label or re.search(r"(?:^|_)window(?:_|$)", code, re.I):
+            return "窗"
+    return "地毯" if group == "floor" and "carpet" in code else None
+
+
+def block_name(document: Mapping[str, object], faces: Mapping[str, FaceLabel], wall: str, key: str) -> str:
+    number = block_numbers(document, wall).get(key)
+    letter = faces[wall]["letter"]
+    return f"{letter}-{number}" if number is not None else f"{letter} 上一區"
+
+
+def cut_display_problems(document: Mapping[str, object], room: Room, wall: str, problems: Sequence[str]) -> str:
+    """切區不成立時，點名圖上原有的區。新框還沒有分塊號。"""
+    faces = face_labels(document, room)
+    letter = faces[wall]["letter"]
+    numbers = block_numbers(document, wall)
+    prefix = f"牆面 {wall} 分區 "
+    lines = []
+    for problem in problems:
+        keys, _, reason = problem.removeprefix(prefix).partition("：")
+        names = [f"{letter}-{numbers[key]}" if key in numbers else f"{letter} 面新畫的框" for key in keys.split("、")]
+        lines.append(f"{'、'.join(dict.fromkeys(names))}：{reason}" if problem.startswith(prefix) and reason else "這一面的畫框無法切區")
+    return "；".join(lines)
+
+
+_MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+
+
+def _special_for(document: Mapping[str, object], wall: str, key: str, provider: Callable[[], DepthTargets] | None) -> str | None:
+    scene = document.get("scene")
+    walls = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
+    entries = walls.get(wall) if isinstance(walls, Mapping) else None
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if not isinstance(entry, Mapping) or (entry.get("id") if entry.get("area") == "rectangle" else "whole_wall") != key:
+            continue
+        try:
+            material = _MATERIAL.validate_python(entry.get("material"))
+            library = provider().entries if provider else ()
+        except (ValidationError, ValueError):
+            return None
+        return special_block(material, library or builtin_entries())
+    return None
+
+
+def limit_block_name(document: Mapping[str, object], faces: Mapping[str, FaceLabel], wall: str, key: str,
+                     provider: Callable[[], DepthTargets] | None) -> str:
+    if wall not in faces:
+        return "有問題的一區"
+    base = block_name(document, faces, wall, key)
+    special = _special_for(document, wall, key, provider)
+    return f"{base}（{special}）" if special else base
+
+
+def show_limit_faces(document: dict[str, object], reply: dict[str, object],
+                     provider: Callable[[], DepthTargets] | None) -> dict[str, FaceLabel]:
+    """用限制判決的結構組字，保留原有的拒絕原因與順序。"""
+    faces = face_labels(document, draft_room(document))
+    walls = cast(dict[str, list[dict[str, str]]], reply["walls"])
+    zones = cast(dict[str, dict[str, list[dict[str, str]]]], reply["zones"])
+    design = cast(list[dict[str, str]], reply["design"])
+    refusals = [line["text"] for line in design]
+    refusals.extend(f"{faces[wall]['letter']}：{line['text']}"
+                    for wall, lines in walls.items() for line in lines if line["level"] == "red")
+    for wall, items in zones.items():
+        for key, lines in items.items():
+            red = [line for line in lines if line["level"] == "red"]
+            if not red:
+                continue
+            title = limit_block_name(document, faces, wall, key, provider)
+            for line in red:
+                if line["code"] == "overlap":
+                    peer = line["text"].removeprefix("跟 ").removesuffix(" 重疊")
+                    line["text"] = f"跟 {limit_block_name(document, faces, wall, peer, provider)} 重疊"
+                refusals.append(f"{title}：{line['text']}")
+    reply["refusals"] = refusals
+    return faces

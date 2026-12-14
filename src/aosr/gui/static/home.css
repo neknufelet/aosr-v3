@@ -228,9 +228,11 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone-auto text{fill:var(--soft)}
 /* 區號碼（#1176）：深色圓白字，跟下面表的「區」那一欄同一個號碼；超過限制的區圓變紅。不接滑鼠（按下去照樣是畫框或搬框）。 */
 #elevation .zone-number{pointer-events:none}
-#elevation .zone-number circle{fill:var(--ink);stroke:var(--sunk);stroke-width:1.5}
+#elevation .zone-number ellipse{fill:var(--ink);stroke:var(--sunk);stroke-width:1.5}
 #elevation .zone-number text{fill:var(--sunk);font-size:12px;font-weight:700}
-#elevation .zone-red .zone-number circle,#elevation .zone-number.zone-red circle{fill:var(--bad)}
+#elevation .zone-red .zone-number ellipse,#elevation .zone-number.zone-red ellipse{fill:var(--bad)}
+.zone-face-heading{fill:var(--ink);font-weight:700;font-size:15px}
+.zone-face-heading tspan{font-weight:400}
 .zone-drawn{cursor:move}
 .zone.moving rect{fill-opacity:.7;stroke-dasharray:6 3}
 /* 每一區的做法（#1105）：指定材料＝青綠（--fix）、保留原牆＝灰、最佳化材料＝橘（--acc，#1360 起）；立面圖、圖例、第 2 段右欄清單同一套。 */
@@ -400,8 +402,8 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .room-step .card.side{padding:1rem 1.25rem}
 .side h3{font-size:1rem;margin:0 0 .15rem;font-weight:600}
 .side p.say{color:var(--soft);font-size:.8125rem;margin:0 0 .5rem;line-height:1.5}
-.zone-item{display:grid;grid-template-columns:1.75rem minmax(0,1fr);gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line);font-size:.9375rem}
-.zone-item .zone-num{display:inline-grid;place-items:center;width:1.5rem;height:1.5rem;border-radius:5px;background:var(--ink);color:var(--sunk);font-size:.8125rem}
+.zone-item{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line);font-size:.9375rem}
+.zone-item .zone-num{display:inline-grid;place-items:center;min-width:1.5rem;padding:0 .3rem;height:1.5rem;border-radius:5px;background:var(--ink);color:var(--sunk);font-size:.8125rem}
 .zone-item.zone-mode-keep_original .zone-num,.zone-group[data-group=still] .zone-num{background:var(--sunk);color:var(--ink);border:1px solid var(--line-strong)}
 .zone-item.zone-red .zone-num{background:var(--bad);color:var(--sunk);border:0}
 .zone-item b{font-weight:600}
@@ -446,6 +448,7 @@ html:has(> body.app[data-step="03"]){scrollbar-gutter:stable}
 #zone-numbers .note{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes th,.zone-sizes td{padding:.3rem .35rem}
+.zone-sizes td:first-child{white-space:nowrap}
 .zone-sizes td:nth-child(2),.zone-sizes td:nth-child(3),.zone-sizes td:nth-child(4){text-align:right;white-space:nowrap}
 
 /* 04 結果：算過的結果與比較（#1265 單元 4 的抽屜，#1264 IA01c 第三刀起是輸入頁的第三步，整頁一欄）。

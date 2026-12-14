@@ -245,8 +245,9 @@ def set_aside_broken_places(data_dir: Path, scheme_id: str) -> str:
     return f"分區位置檔壞了，已經照現在的方案重建；壞掉的那份另存成 {backup.relative_to(data_dir).as_posix()}"
 
 
-def moved_text(wall: str, zone_id: str) -> str:
-    return f"設計設定的 {wall} 分區 {zone_id} 是在牆上另一個位置存的（重新切過區），做法不套到現在這一區"
+def moved_text(wall: str, zone_id: str, *, display: str | None = None) -> str:
+    name = display if display is not None else f"{wall} 分區 {zone_id}"
+    return f"設計設定的 {name} 是在牆上另一個位置存的（重新切過區），做法不套到現在這一區"
 
 
 def without_zones(settings: DesignSettings, dropped: list[tuple[str, str]]) -> DesignSettings:
@@ -271,16 +272,34 @@ def zone_keys(scheme: Scheme) -> dict[str, list[str]]:
             for wall, zones in zones_by_wall.items()}
 
 
-def mismatches(settings: DesignSettings, scheme: Scheme) -> list[str]:
+def mismatches(settings: DesignSettings, scheme: Scheme, *, face_name: Callable[[str], str] | None = None) -> list[str]:
     """設定裡對不上方案的牆或區，白話一條一句。"""
     keys = zone_keys(scheme)
-    problems = [f"設計設定給了 {wall} 這面牆的深度上限，方案裡沒有這面牆" for wall in settings.wall_max_depth_m if wall not in keys]
+    problems = [(f"設計設定給了 {wall} 這面牆的深度上限，方案裡沒有這面牆" if face_name is None
+                 else f"設計設定給了{face_name(wall)}的深度上限，方案裡已經沒有這一面")
+                for wall in settings.wall_max_depth_m if wall not in keys]
     for wall, zones in settings.zones.items():
         if wall not in keys:
-            problems.append(f"設計設定的牆 {wall} 方案裡沒有")
+            problems.append(f"設計設定的牆 {wall} 方案裡沒有" if face_name is None
+                            else f"設計設定用了{face_name(wall)}，方案裡已經沒有這一面")
             continue
-        problems.extend(f"設計設定的 {wall} 分區 {zone_id} 方案裡沒有" for zone_id in zones if zone_id not in keys[wall])
+        problems.extend((f"設計設定的 {wall} 分區 {zone_id} 方案裡沒有" if face_name is None
+                         else f"{face_name(wall)}有一個舊分塊，方案裡已經沒有") for zone_id in zones if zone_id not in keys[wall])
     return problems
+
+
+def _display_design_problems(settings: DesignSettings, scheme: Scheme, moved: list[tuple[str, str]]) -> list[str]:
+    from aosr.gui.zone_block_names import block_name, face_labels
+
+    document = scheme.model_dump(mode="json")
+    faces = face_labels(document, scheme.scene.room_m)
+
+    def name(wall: str) -> str:
+        face = faces.get(wall)
+        return f"{face['letter']} {face['name']}" if face is not None else "一個舊面"
+
+    return [*mismatches(settings, scheme, face_name=name),
+            *(moved_text(wall, key, display=block_name(document, faces, wall, key)) for wall, key in moved)]
 
 
 def effective_modes(settings: DesignSettings | None, scheme: Scheme) -> dict[str, dict[str, ZoneMode]]:
@@ -797,12 +816,14 @@ class DesignHandlers:
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
                     # scheme_version：讀這一份做法時方案是哪一版（同一把鎖裡，存方案進不來）。網頁打開方案是先讀方案、再另外讀做法，
                     # 中間別的分頁存了就拼成兩版；拿這一格跟先讀到的方案版本比，不同就整組重讀（第五步 5b 5-11，app.js 的 openScheme）。
+                    problems = [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)] if settings else []
+                    display = _display_design_problems(settings, scheme, moved) if settings and problems else []
                     return JSONResponse({
                         "design": shown.model_dump(mode="json"), "version": file_version(self.data_dir / design_relative(name)),
                         "scheme_version": file_version(self.data_dir / "schemes" / f"{name}.json"),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
-                        "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
-                        if settings is not None else [], **({"notice": PLACES_BROKEN_WORDS} if broken else {})})
+                        "problems": problems, **({"display_problems": display} if display else {}),
+                        **({"notice": PLACES_BROKEN_WORDS} if broken else {})})
                 settings = DesignSettings.model_validate(body)
                 # 單獨存做法也要核「打開這一份做法時方案是哪一版」（GET 回的 ``scheme_version``，存回來放 ``Scheme-Version`` 這格標頭；
                 # 沒帶不核，跟 If-Match 一樣）：別的分頁把同名的區重切、連同內容不變的做法一起存過，做法位元組與做法版本都沒變，

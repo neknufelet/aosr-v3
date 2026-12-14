@@ -90,7 +90,7 @@ def test_a_construction_that_needs_the_zone_wall_is_red_on_the_zone_page_like_th
         raise AssertionError("開跑應該拒收背後接原牆的構造")
     assert plain["red"] == 0, plain
     assert listed["red"] == 1, json.dumps(listed, ensure_ascii=False)
-    assert cast(list[str], listed["refusals"])[0].endswith(refused), (listed["refusals"], refused)
+    assert cast(list[str], listed["refusals"]) == [f"A-2：{refused}"], (listed["refusals"], refused)
 
 
 def test_the_zone_wall_refusal_names_the_material_without_its_library_code(tmp_path: Path) -> None:

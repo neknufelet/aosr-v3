@@ -80,9 +80,11 @@ def test_each_wall_button_says_how_many_zones_that_wall_has(tmp_path: Path, brow
         expected = {wall: f"{count} 區" for wall, count in counts.items()}
         expected |= {"x0": "整面", "xL": f"門、窗＋{counts['xL'] - 2} 區", "floor": f"地毯＋{counts['floor'] - 1} 區"}
         names = cast(dict[str, str], page.evaluate("structuredClone(wallNames)"))
+        letters = {"yL": "A", "xL": "B", "y0": "C", "x0": "D", "floor": "E", "ceiling": "F"}
         for wall in WALLS:
             button = in_step(page, f"#elevation-wall-{wall}")
-            expect(button.locator(".wall-name")).to_have_text(names[wall])
+            expect(button.locator(".wall-name")).to_have_text(f"{letters[wall]} {names[wall]}")
+            expect(button.locator(".wall-name small")).to_have_text(names[wall])
             expect(in_step(page, f"#elevation-wall-count-{wall}")).to_have_text(expected[wall])
         _assert_quiet(watched)
 
@@ -285,7 +287,7 @@ def test_the_list_puts_each_zone_in_its_group_with_words_from_the_data(tmp_path:
         words = cast(dict[str, str], page.evaluate("structuredClone(ZONE_MODE_WORDS)"))
         expect(row.locator(".tag")).to_have_text({"search": words["search"], "fixed": words["fixed"], "still": "初始材質"}[group])
         badge = in_step(page, f"#elevation .zone-number[data-zone-key={key}]")
-        expect(row.locator(".zone-num")).to_have_text(cast(str, badge.get_attribute("data-number")))
+        expect(row.locator(".zone-num")).to_have_text(f"A-{badge.get_attribute('data-number')}")
         expect(row.locator(f"#wall-zone-name-x0-{key}")).to_have_text(
             cast(str, page.evaluate("key => zoneLabels('x0').get(key).name", key)))
         what = row.locator(f"#wall-zone-what-x0-{key}")
@@ -335,7 +337,8 @@ def test_the_numbers_fold_matches_the_drawing(tmp_path: Path, browser: Browser) 
                 cells = page.locator(f"#zone-size-{wall}-{key} td").all_inner_texts()
                 number = in_step(page, f"#wall-zone-{wall}-{key} .zone-num").inner_text()
                 label = in_step(page, f"#wall-zone-name-{wall}-{key}").inner_text()
-                assert cells[0] == f"{chr(0x2460 + int(number) - 1)} {label}", cells
+                letter = "A" if wall == "yL" else "B"
+                assert cells[0] == number == label and label.startswith(f"{letter}-"), cells
                 box = cast(dict[str, float], in_step(page, f"#elevation [data-zone-id={key}] > rect").evaluate(
                     "rect => ({x: rect.x.baseVal.value, y: rect.y.baseVal.value, w: rect.width.baseVal.value, h: rect.height.baseVal.value})"))
                 left, bottom = (box["x"] - frame["x"]) * per, (frame["y"] + frame["h"] - box["y"] - box["h"]) * per

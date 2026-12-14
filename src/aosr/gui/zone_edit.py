@@ -540,8 +540,11 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     # 窄條自己判（最小邊扣掉容差：0.7 − 0.5 在浮點不到 0.2，不能因此說它太窄），補滿只管不重疊、不留空。
     result = fill_wall(wall, width, height, drawn, min_side_m=0.0)
     if result.problems:
-        raise ZoneCutError("；".join(result.problems), result.problems,
-                           display_error="門窗超出牆面或互相重疊，請移開一點。" if keep_fill_ids else None)
+        from aosr.gui.zone_block_names import cut_display_problems
+
+        display = ("門窗超出牆面或互相重疊，請移開一點。" if keep_fill_ids
+                   else cut_display_problems(document, room, wall, result.problems))
+        raise ZoneCutError("；".join(result.problems), result.problems, display_error=display)
     uniform = uniform_fill_source(previous, wall_settings) if keep_fill_ids else None
     if uniform is None:
         result = _kept_apart(result, previous, whole, wall_settings, keep_fill_ids=keep_fill_ids)
@@ -907,7 +910,7 @@ async def zone_mirror_check(request: Request) -> Response:
     except MirrorChangeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except ZoneCutError as exc:
-        return JSONResponse({"reason": f"這一面切不成（{exc}）", "source_refused": True})
+        return JSONResponse({"reason": f"這一面切不成（{exc.display_error or exc}）", "source_refused": True})
 
 
 def _at_moving_edge(value: float, old: float, new: float) -> bool:

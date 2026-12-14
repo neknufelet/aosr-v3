@@ -61,7 +61,7 @@ def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_pat
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_class("limit-red")
-        expect(in_step(page, "#zone-to-search-note")).to_have_text(_refused(page, "x0/a"))
+        expect(in_step(page, "#zone-to-search-note")).to_have_text(_refused("x0/a"))
         edit_candidates(page, "x0", "a", remove=(HIT,))
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
@@ -83,7 +83,8 @@ def test_zones_sharing_a_list_are_named_in_one_sentence_on_the_card_and_at_the_b
         served = _served_refusals(page)
         assert len(served) == 1 and len(cast(list[object], served[0]["zones"])) == 18
         text = cast(str, served[0]["text"])
-        assert text.count(KIND) == 1 and text.count("、") == 17 and text.endswith(_refused(page, "x0/a").split("」", 1)[1])
+        detail = "的准用" + _refused("x0/a").split("的准用", 1)[1]
+        assert text.count(KIND) == 1 and text.count("、") == 17 and text.endswith(detail), text
         expect(page.locator("#zone-group-reference")).to_have_text(text)
         expect(page.locator("#zone-page-blocked")).to_have_text(text)
         assert (watched.console_errors, watched.page_errors) == ([], [])
@@ -93,7 +94,7 @@ def test_zones_sharing_a_list_are_named_in_one_sentence_on_the_card_and_at_the_b
         page = watched.page
         _open_page(page)
         open_groups(page)
-        first, second = _refused(page, "x0/b"), _refused(page, "x0/a")  # 方案裡 b 排在 a 前面
+        first, second = _refused("x0/b"), _refused("x0/a")  # 方案裡 b 排在 a 前面
         assert [row["text"] for row in _served_refusals(page)] == [first, second]
         cards = {cast(str, card.get_attribute("id")): card.text_content() for card in page.locator("#zone-page .zv-search-group .zv-problem[id$='-reference']").all()}
         assert sorted(cast(str, text) for text in cards.values()) == sorted([first, second]) and len(cards) == 2, cards
@@ -314,7 +315,7 @@ def test_splitting_a_shared_list_hides_the_old_sentence_everywhere_until_the_new
         _no_old_sentence_anywhere(page)
         limits.release()
         _settled(page)
-        first, second = _refused(page, "x0/b"), _refused(page, "x0/a")
+        first, second = _refused("x0/b"), _refused("x0/a")
         assert sorted(page.locator(_CARD_SENTENCES).all_text_contents()) == sorted([first, second])
         expect(page.locator("#zone-page-blocked")).to_have_text(f"{first}；{second}")
         expect(page.locator("#zone-page-search-why")).to_have_text("清單有紅框要先處理")
@@ -329,7 +330,7 @@ def test_a_sentence_for_a_list_that_no_longer_has_it_is_hidden_until_the_new_che
         page = watched.page
         _open_page(page)
         open_groups(page)
-        expect(page.locator(_CARD_SENTENCES)).to_have_text([_refused(page, "x0/a")])
+        expect(page.locator(_CARD_SENTENCES)).to_have_text([_refused("x0/a")])
         limits = _HeldLimits(page)
         _click_zone(page, "x0/a")
         row_options(page, HIT)
@@ -384,8 +385,8 @@ def test_a_design_zone_the_scheme_does_not_have_keeps_the_red_box_on_the_card(tm
         page = watched.page
         _open_page(page)
         open_groups(page)
-        name = cast(str, page.evaluate("wallNames.x0"))
-        text = reference_only.plan_refused(f"{name}「b」、{name}「a」", HIT_LABEL)
+
+        text = reference_only.plan_refused("A-1、A-2", HIT_LABEL)
         expect(page.locator(_CARD_SENTENCES)).to_have_text([text])
         expect(page.locator("#zone-page-blocked")).to_have_text(text)
         expect(page.locator("#zone-page-search-why")).to_have_text("清單有紅框要先處理")
@@ -489,7 +490,7 @@ def test_a_sentence_naming_a_zone_that_no_longer_lists_it_is_hidden_until_the_ne
         expect(page.locator("#zone-page .zv-problem[id$='-reference']")).to_have_count(0)
         limits.release()
         _settled(page)
-        expect(page.locator("#zone-page-blocked")).to_have_text(_refused(page, "x0/b"))
+        expect(page.locator("#zone-page-blocked")).to_have_text(_refused("x0/b"))
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 

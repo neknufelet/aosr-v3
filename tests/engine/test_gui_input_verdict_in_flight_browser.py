@@ -92,7 +92,7 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
         _open_scheme(page, "room109")
         _verdict_shown(page)
         in_step(page, "#elevation-wall-y0").click()
-        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和 B-1 一對")
         before = cast(int, page.evaluate("zoneLimitsGeneration"))
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -141,7 +141,7 @@ def test_undoing_a_clear_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browse
         _cut_by(page, "#elevation-clear")
         _settled(page)
         _verdict_shown(page)
-        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和 B-1 一對")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         in_step(page, "#elevation-undo-clear").click()
@@ -232,7 +232,7 @@ def test_keep_to_search_says_the_cap_is_being_checked_not_that_there_is_none(tmp
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(what).to_contain_text("總厚度最多 15 公分（這一塊）")
+        expect(what).to_contain_text("總厚度最多 150 mm（這一塊）")
         _assert_quiet(watched)
 
 
@@ -261,8 +261,8 @@ def test_search_to_fixed_drops_the_group_caps_before_the_verdict_comes_back(tmp_
 
 
 def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """第 3 條同一個訊號（右欄那一區的上限 capWords）：前牆整面最佳化材料、照房間預設最多 15 公分；在小框把「最深」改成 10。
-    判決回來之前右欄不准還寫上一版的「最多 15 公分」，寫還在核對；回來才寫 10 公分（這一塊）。"""
+    """第 3 條同一個訊號（右欄那一區的上限 capWords）：前牆整面最佳化材料、照房間預設最多 150 mm；在小框把「最深」改成 10。
+    判決回來之前右欄不准還寫上一版的「最多 150 mm」，寫還在核對；回來才寫 100 mm（這一塊）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.15,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": WOOL}}}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -271,7 +271,7 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
         in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
         what = in_step(page, "#wall-zone-what-x0-whole_wall")
-        expect(what).to_contain_text("總厚度最多 15 公分（這一塊）")
+        expect(what).to_contain_text("總厚度最多 150 mm（這一塊）")
         depths = in_step(page, "#wall-zone-depths-x0-whole_wall")
         expect(depths).to_have_count(1)  # 上一版判決寫了逐組上限（審查建議這一題順手釘住逐組上限那一道）
         held: list[Route] = []
@@ -285,12 +285,12 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
         page.locator("#zone-page-close").click()
         _until_held(page, held, "限制檢查應該還在路上")
         expect(what).to_contain_text("總厚度上限還在核對")
-        expect(what).not_to_contain_text("15 公分")
+        expect(what).not_to_contain_text("150 mm")
         expect(depths).to_have_count(0)
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(what).to_contain_text("總厚度最多 10 公分（這一塊）")
+        expect(what).to_contain_text("總厚度最多 100 mm（這一塊）")
         _assert_quiet(watched)
 
 
@@ -399,7 +399,7 @@ def test_a_room_resize_does_not_reuse_the_verdict_while_the_new_one_is_on_its_wa
         _verdict_shown(page)
         in_step(page, "#elevation-wall-y0").click()
         what = in_step(page, "#wall-zone-what-y0-whole_wall")
-        expect(what).to_contain_text("和右牆整面一對")
+        expect(what).to_contain_text("和 B-1 一對")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         set_room(page, "Lx", "6.2")
@@ -411,7 +411,7 @@ def test_a_room_resize_does_not_reuse_the_verdict_while_the_new_one_is_on_its_wa
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(what).to_contain_text("和右牆整面一對")
+        expect(what).to_contain_text("和 B-1 一對")
         _assert_quiet(watched)
 
 
@@ -441,7 +441,7 @@ def test_opening_another_scheme_never_pairs_its_zones_with_the_last_schemes_verd
         _open_scheme(page, "room109")
         _verdict_shown(page)
         in_step(page, "#elevation-wall-y0").click()
-        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和 B-1 一對")
         page.evaluate(_RECORD_PAIR_MARKS)
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))

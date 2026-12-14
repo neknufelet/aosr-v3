@@ -5,7 +5,7 @@
 - 「換原本的牆」打開著，這一面切了區：那一塊收起來、鈕也收起來（分區的牆不從表單改）。
 - 有一區的構造跟材料庫哪一筆一樣、看不出是原牆還是貼的：清單分到「看不出現在是哪一種」那一組，照那一句寫。
 - 材料庫讀不全、最佳化材料的區又沒寫清單：寫從全部可調材料與「不貼」裡挑、列不出是哪幾種。
-- 指定材料的區有總厚度上限：那一句接「；總厚度最多 N 公分（哪一層）」。
+- 指定材料的區有總厚度上限：那一句接「；總厚度最多 N mm（哪一層）」。
 - 清掉之後把房間高度清空：清掉鈕與復原都不擺（畫不出這一面）。清掉鈕那一格開頭「畫不出就不擺」那一行拿掉了
   （實測走不到：立面圖重畫自己先清空那一格），這一題釘住拿掉之後照樣不擺。
 
@@ -130,7 +130,7 @@ def test_a_fixed_zone_with_a_cap_names_the_cap(tmp_path: Path, browser: Browser)
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.locator("#zone-page-close").click()
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
-        expect(in_step(page, "#elevation-list #wall-zones-fixed #wall-zone-what-x0-whole_wall")).to_contain_text("；總厚度最多 15 公分（這一塊）。")
+        expect(in_step(page, "#elevation-list #wall-zones-fixed #wall-zone-what-x0-whole_wall")).to_contain_text("；總厚度最多 150 mm（這一塊）。")
         _assert_quiet(watched)
 
 

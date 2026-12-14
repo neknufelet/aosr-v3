@@ -1,6 +1,6 @@
 """每一區自己的可調範圍（#1199 範圍第 2 支）在頁面裡的純函式：清單卡怎麼照範圍分張（``zone_rules.js::zoneSearchList``）、
 做法換掉或清單拿掉一種時範圍跟著拿掉（``zone_modes.js::settledSetting``）、第三階段頁預覽怎麼唸範圍（``gradient.js::rangeLines``）。
-小框裡套用時每一區寫什麼、公分與公尺怎麼換住在 ``zone_overview.js`` 的閉包裡（頁面外叫不到），由 ``test_gui_zone_range_browser``
+小框裡套用時每一區寫什麼、毫米與公尺怎麼換住在 ``zone_overview.js`` 的閉包裡（頁面外叫不到），由 ``test_gui_zone_range_browser``
 照畫面按、比寫死的公尺。函式在頁面裡餵手造的區與材料（數字是考卷自己編的），比的是具名的區與寫死的數字。"""
 from __future__ import annotations
 
@@ -59,8 +59,8 @@ def test_a_range_goes_away_with_its_material_or_with_the_program_choosing(tmp_pa
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_preview_lines_read_out_centimetres_and_leave_out_the_cavity_when_it_is_null(tmp_path: Path, browser: Browser) -> None:
-    """第三階段頁 ``gradient.js::rangeLines``：預覽回的 ``ranges``（公尺）一種一行唸成公分；不調空腔的那一種 ``cavity_m`` 是 null，
+def test_preview_lines_read_out_millimetres_and_leave_out_the_cavity_when_it_is_null(tmp_path: Path, browser: Browser) -> None:
+    """第三階段頁 ``gradient.js::rangeLines``：預覽回的 ``ranges``（公尺）一種一行唸成毫米；不調空腔的那一種 ``cavity_m`` 是 null，
     只寫棉；沒寫範圍的一片沒有這一行。"""
     _write(tmp_path, ZONE_NAMING_SCHEME)
     preview = {"labels": {"deep": "深的那種", "flat": "平的那種"},
@@ -70,6 +70,8 @@ def test_preview_lines_read_out_centimetres_and_leave_out_the_cavity_when_it_is_
     with _serve(tmp_path) as base, _open(browser, f"{base}/gradient") as watched:
         page = watched.page
         page.evaluate("preview => { lastPreview = preview; }", preview)
-        assert page.evaluate(lines, "yL@z3") == [["deep", "深的那種：棉 4～8 cm、空腔 0～15 cm"], ["flat", "平的那種：棉 12 cm"]]
+        assert page.evaluate(lines, "yL@z3") == [
+            ["deep", "深的那種：棉 40～80 mm、空腔 0～150 mm"], ["flat", "平的那種：棉 120 mm"],
+        ]
         assert page.evaluate(lines, "yL@z1") == []
         assert watched.page_errors == [] and watched.console_errors == []

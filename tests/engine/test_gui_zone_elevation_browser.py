@@ -310,9 +310,11 @@ def test_drawn_box_drags_as_a_whole_snaps_to_the_wall_edge_and_springs_back_on_o
 
         # 拖去疊住 z2：伺服器拒、分區不變、框畫回原位。
         before = _zones(page, "xL")
+        labels = [in_step(page, f"#wall-zone-name-xL-{key}").inner_text() for key in ("z1", "z2")]
+        assert len(set(labels)) == 2 and all(label[0].isupper() and label[1:2] == "-" for label in labels), labels
         _drag(page, LY, LZ, (0.5, 1.1), (2.8, 1.1), ok=False)
         assert _zones(page, "xL") == before
-        expect(in_step(page, "#elevation-note")).to_contain_text("重疊")
+        expect(in_step(page, "#elevation-note")).to_have_text(f"沒有切：{'、'.join(labels)}：矩形重疊")
         assert in_step(page, "#elevation [data-zone-id=z1]").get_attribute("transform") is None
         in_step(page, "#elevation").screenshot(path=str(shots / "1168-overlap.png"))
 

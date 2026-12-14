@@ -159,12 +159,12 @@ function when(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-TW", {hour12: false});
 }
 
-function centimetres(metres) { return shownNumber(Math.round(metres * 1000) / 10); }
-function spanWords(pair) { return pair[0] === pair[1] ? centimetres(pair[0]) : `${centimetres(pair[0])}～${centimetres(pair[1])}`; }
+function rangeMillimetres(metres) { return shownNumber(Math.round(metres * 1000)); }
+function spanWords(pair) { return pair[0] === pair[1] ? rangeMillimetres(pair[0]) : `${rangeMillimetres(pair[0])}～${rangeMillimetres(pair[1])}`; }
 function rangeLines(surface) {
   const found = ((lastPreview && lastPreview.ranges) || {})[surface] || {};
   return Object.entries(found).map(([code, used]) => el("span", {class: "range-line block", "data-family": code,
-    text: `${materialLabel(code)}：${[`棉 ${spanWords(used.porous_m)} cm`, ...(used.cavity_m ? [`空腔 ${spanWords(used.cavity_m)} cm`] : [])].join("、")}`}));
+    text: `${materialLabel(code)}：${[`棉 ${spanWords(used.porous_m)} mm`, ...(used.cavity_m ? [`空腔 ${spanWords(used.cavity_m)} mm`] : [])].join("、")}`}));
 }
 
 function materialLabel(id) {

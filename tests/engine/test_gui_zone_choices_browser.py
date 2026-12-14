@@ -403,15 +403,15 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_only_fixed(page, "x0")
-        front, side = cast(list[str], page.evaluate("[wallNames.x0, wallNames.y0]"))
+        front, side = "A-1", "D-1"
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_text(
-            f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
+            f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
         _open_only_fixed(page, "x0", "y0")
         in_step(page, "#elevation-wall-y0").click()
         note = in_step(page, "#zone-to-search-note")
-        expect(note).to_contain_text(f"先處理{front}「整面」、{side}「整面」的紅框")
+        expect(note).to_contain_text(f"先處理{front}、{side}的紅框")
         expect(note).to_have_class("limit-red")
         # 停用的按鈕照樣看得清楚（審查 11-15：白字淺底太淡）：字與底的對比至少 4.5:1、不靠透明度變淡；跟紅字留間隔。
         # 找按鈕和量顏色寫在同一段裡：伺服器回應晚到會整塊重畫、換一顆新按鈕，先拿到的那顆量到一半就不在頁面上了（顏色變空字串）。
@@ -423,12 +423,12 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "send-blocked-by-red-box.png"))
         page.evaluate("sendToSearch()")
         # 舊表底下那一行拆了：送出那一路的回話寫在頁底那顆鈕底下（searchNote → #zone-to-search-note）。
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text(f"先處理{front}「整面」、{side}「整面」的紅框")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text(f"先處理{front}、{side}的紅框")
         assert page.url.startswith(base) and "/gradient" not in page.url
         assert not (tmp_path / "designs" / "room109.json").exists()
 
         edit_candidates(page, "y0", "whole_wall", add=("none",))
-        expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
+        expect(note).to_have_text(f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
@@ -843,7 +843,7 @@ def test_search_leaves_a_picked_bare_panel_alone_when_the_original_wall_is_unkno
             page.locator("#zone-panel-apply").click()
         assert batch.value.json()["changes"][0]["origin"] == "unknown"
         note = page.locator("#zone-page-note")
-        expect(note).to_contain_text("前牆整面")
+        expect(note).to_contain_text("A-1")
         expect(note).to_contain_text("「自編整塊面板」是之前選上去的")
         expect(note).not_to_contain_text("改成「最佳化材料」")
         setting = page.evaluate("zoneSetting('x0', 'whole_wall')")
@@ -866,7 +866,7 @@ def test_search_uses_the_assigned_door_as_backing_and_names_its_zone(tmp_path: P
         page.locator("#zone-panel-apply").click()
         note = page.locator("#zone-page-note")
         expect(note).to_contain_text("1 區改成「最佳化材料」")
-        expect(note).to_contain_text("前牆整面")
+        expect(note).to_contain_text("A-1")
         expect(note).to_contain_text(f"「{name}」當作最佳化時背後的牆面")
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.locator("#zone-page-close").click()

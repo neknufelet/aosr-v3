@@ -195,7 +195,8 @@ async function fetchZoneDesign(name) {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
     // notice：伺服器另外講的一句（分區位置檔壞了、存一次就會重建），跟對不上那一句寫在同一處。
-    const note = [data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "",
+    const problems = data.display_problems ?? [];
+    const note = [data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）${problems.length ? "：" + problems.join("；") : ""}` : "",
       data.notice ?? ""].filter(Boolean).join("；");
     // schemeVersion：讀這一份做法時伺服器上的方案是哪一版（打開方案時拿來跟先讀到的方案比，app.js 的 openScheme）。
     return {design: data.design, stored, broken: false, placesBroken: Boolean(data.notice), note,
@@ -476,7 +477,6 @@ function usableHere(entry, wall) { return entry.placement.surfaces.includes(wall
 
 // 可調材料的顯示名拿掉尾巴的「（可調厚度與空腔）」：能調什麼另外照條目寫（24K、96K 空腔其實不調）。
 function shortLabel(entry) { return entry.kind === "optimizable" ? entry.label.replace(/（可調[^）]*）$/, "") : entry.label; }
-function centimetres(metres) { return shownNumber(Math.round(metres * 1000) / 10); }
 // 可調的到底調什麼（#1176）：照條目的多孔層厚度與空腔寫；空腔起點沒有（null 或 0）搜尋就沒有空腔這一格，寫「空腔：沒有（直接貼牆）」（#1199 用語表：「空腔不調」被讀成棉厚也不調）。
 // 材料自己的總深上限只在真的會擋時寫：比厚度上限加空腔上限（或固定空腔）還淺才寫「加起來最深」（審查 11-15：24K 空腔不調、
 // 最深就是 200 mm，寫 300 mm 是錯的）。
@@ -603,11 +603,9 @@ async function afterZoneChange() {
   action(updateInputPreview);
   await refreshPlan();
 }
-// 訊息與選單旁白裡叫一區（#1176）：牆名、號碼、位置名，例如「前牆 ④「左聲道喇叭後面那塊」」（跟立面圖與表上同一個號碼）。
+// 訊息與選單旁白沿用立面圖上的分塊名稱。
 function zoneCalled(wall, key) {
-  if (key === "whole_wall") return `${wallNames[wall]}「整面」`;  // 一面只有一區，不必號碼
-  const label = zoneLabels(wall).get(key);
-  return `${wallNames[wall]} ${label.numberText}「${label.name}」`;
+  return zoneLabels(wall).get(key)?.name ?? `${zoneFaceName(wall)}上一區`;
 }
 
 // 選的跟這一區原牆一模一樣（#1175）那一句：「這間房貼什麼」小框套用的回話（#1265 單元 3 之二第 E 條）。
@@ -650,7 +648,7 @@ function allowedProblem(allowed) {
 }
 
 // 「顯示全部材料」那幾組的組標題、開關的字、「不是這一面用的」那一句：「這間房貼什麼」小框（#1265）用。
-function awayWords(entry, wall) { return `「${entry.label}」不是${wallNames[wall]}用的：${entry.placement.reason}`; }
+function awayWords(entry, wall) { return `「${entry.label}」不是${zoneFaceNaturalName(wall)}用的：${entry.placement.reason}`; }
 function sameList(left, right) { return left.length === right.length && left.every(id => right.includes(id)); }
 function originalSchemeRow() {
   const row = document.createElement("div"); row.className = "fields";
