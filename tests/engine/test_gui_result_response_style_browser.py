@@ -95,8 +95,9 @@ def test_uncertainty_can_switch_channels_without_showing_the_overview_cards(trea
     expect(legend).to_have_text(["L 貼後", "R 貼後", "L 原牆", "R 原牆"])
 
 
-def test_uncertainty_legend_matches_the_visible_response_lines(treated_page: Page) -> None:
-    treated_page.get_by_role("tab", name="不確定", exact=True).click()
+@pytest.mark.parametrize("tab", ["總覽", "頻響", "不確定"], ids=["overview", "response", "unsure"])
+def test_primary_legend_matches_the_visible_response_lines(treated_page: Page, tab: str) -> None:
+    treated_page.get_by_role("tab", name=tab, exact=True).click()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
     left = controls.get_by_role("button", name="L", exact=True)
     right = controls.get_by_role("button", name="R", exact=True)
@@ -163,8 +164,6 @@ def test_primary_frequency_channels_stay_on_until_toggled(treated_page: Page, ta
 
 def _assert_visible_channels(page: Page, left: Locator, right: Locator, active: set[str]) -> None:
     colors = {"L": BLUE, "R": ORANGE}
-    unsure = page.locator('#result-tabs [data-tab="unsure"]').get_attribute("aria-selected") == "true"
-    names = {"L": r"^L ", "R": r"^R "} if unsure else {"L": "左聲道", "R": "右聲道"}
     legend = page.locator("#summary-chart .rs-key span")
     strokes = page.locator("#summary-chart canvas").evaluate(
         "node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
@@ -173,7 +172,7 @@ def _assert_visible_channels(page: Page, left: Locator, right: Locator, active: 
     expect(legend).to_have_count(2 * len(active))
     for side, button in (("L", left), ("R", right)):
         expect(button).to_have_attribute("aria-pressed", str(side in active).lower())
-        expect(legend.filter(has_text=re.compile(names[side]))).to_have_count(2 if side in active else 0)
+        expect(legend.filter(has_text=re.compile(rf"^{side} "))).to_have_count(2 if side in active else 0)
 
 
 def test_primary_frequency_channel_selection_persists_across_tabs(treated_page: Page) -> None:

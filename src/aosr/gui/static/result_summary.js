@@ -2,7 +2,7 @@
 // 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
-// node／tableElement／speakerName／pointName 借 results.js 的（同一頁的一般腳本共用全域）。
+// 施工表沿用 results.js 的 tableElement。
 // 原牆自動算（KKT 12-01）：開算設計時一起開、結果頁打開時沒有就由 zone_result.js 自己開；這裡沒有按鈕，只照狀態寫一行。
 // 結果頁的圖區與頻響明細共用按鈕、色票及至少留一個聲道的規則。
 const resultChannelLetter = (role) => ({left: "L", right: "R"})[role] ?? role;
@@ -468,21 +468,21 @@ function chartKey(entries) {
 
 const isPrimary = (item) => item.receiver_role === "primary";
 const isSurrounding = (item) => item.receiver_role === "surrounding";
-function responseLine(curve, original, compact) {
+function responseLine(curve, original) {
   const treatment = original ? "原牆" : "貼後";
-  const label = compact ? `${resultChannelLetter(curve.role)} ${treatment}` : `${speakerName(curve.role)}（${treatment}）`;
+  const label = `${resultChannelLetter(curve.role)} ${treatment}`;
   return {...curve, label, stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
 
-function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = [], compact = false} = {}) {
+function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} = {}) {
   const baseline = pickedChoice ? null : first.baseline;
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
   const before = baseline && byId("result-overlay").checked
     ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
-  chart(box, [...after.map((curve) => responseLine(curve, false, compact)),
-    ...matching.map((curve) => responseLine(curve, true, compact))], height, spreads);
+  chart(box, [...after.map((curve) => responseLine(curve, false)),
+    ...matching.map((curve) => responseLine(curve, true))], height, spreads);
   if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (before.length !== matching.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
@@ -499,7 +499,7 @@ function panePrimaryResponse(pane) {
   box.id = "summary-chart";
   if (!overview) pane.append(element("p", "rs-cap", "主位頻響 · 全頻"));
   pane.append(box);
-  chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320, compact: first.tab === "unsure"});
+  chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320});
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
@@ -548,7 +548,7 @@ function paneLow(pane) {
   pane.append(element("p", "rs-cap", `主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
     channelNumbers(groups, [["起伏", figures.low_frequency], ["座位差異", figures.seats]]), box);
   const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
-  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads, compact: true});
+  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads});
   pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
 
