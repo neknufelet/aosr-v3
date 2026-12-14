@@ -6,7 +6,8 @@
 
 只跑、只記結果，不自動開票、不留言（紅了由湊批的人判斷是這批造成的還是主線原本就紅）。
 
-分兩段跑：``SOLO_FIRST_FILES`` 明列的檔先各自單獨 ``-n 1`` 跑完，其餘再用 ``-n``（預設 4）一起跑。
+分兩段跑：``SOLO_FIRST_FILES`` 明列的檔先在同一段 ``-n 1`` 依序跑完，其餘再用 ``-n``（預設 4）一起跑。
+每段只收「離開碼 0 配零紅」或「離開碼 1 配有紅」，而且每支預定的檔在收據裡都要有題；其餘一律回 2（中考沒跑完不算紅）。
 開跑前記下一分鐘負載與機上別的 pytest 行程數；有別的 pytest 在跑就警告（不擋），收據註明這次的耗時與逾時不準。
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -24,11 +26,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
 from governance.exit_codes import CLEAN, TOOL_BROKEN, VIOLATION, ToolBroken, note
+from governance.repo_residue import injected_env
 
 VCS = "git"
 UV = "uv"
 TAIPEI = timezone(timedelta(hours=8))
-SLOW_GLOB = "tests/**/slow_*.py"
+# `:(glob)` 讓 `**/` 也配零層目錄，tests/ 根下的 slow_*.py 一樣收進來。
+SLOW_GLOB = ":(glob)tests/**/slow_*.py"
+PROC = Path("/proc")
+PYTEST_NAMES = frozenset({"pytest", "py.test"})
+# 外層帶進來會改變收題或讓 pytest 只清點不執行的變數，跑考卷前一律拿掉（同 governance/pin_tests.py）。
+DROPPED_PYTEST_ENV = ("PYTEST_ADDOPTS",)
 RESULTS_DIR_ENV = "AOSR_SLOW_TESTS_DIR"
 
 # 明確排除需要顯卡的慢考卷；未來檔名含 `_gpu_` 或結尾 `_gpu.py` 的也一併排除。
@@ -104,13 +112,29 @@ class Phase:
 
 
 def _is_pytest_argv(argv: Sequence[str]) -> bool:
-    """這組命令列是不是 pytest 主行程（不算 uv 啟動器、不算 xdist 工人）。"""
-    if not argv or PurePosixPath(argv[0]).name == UV:
+    """這組命令列是不是 pytest 主行程：直接執行 pytest，或 Python 解譯器跳過選項後執行 pytest 腳本或 ``-m pytest``。"""
+    if not argv:
         return False
-    names = [PurePosixPath(arg).name for arg in argv[:2]]
-    if any(name in {"pytest", "py.test"} for name in names):
+    name = PurePosixPath(argv[0]).name
+    if name in PYTEST_NAMES:
         return True
-    return any(argv[i] == "-m" and argv[i + 1] == "pytest" for i in range(len(argv) - 1))
+    if not re.fullmatch(r"python[0-9.]*", name):
+        return False
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "-m":
+            return index + 1 < len(argv) and argv[index + 1] == "pytest"
+        if arg == "-c":
+            return False
+        if arg in {"-W", "-X"}:
+            index += 2
+            continue
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return PurePosixPath(arg).name in PYTEST_NAMES
+    return False
 
 
 def count_other_pytest(processes: Iterable[tuple[int, Sequence[str]]], *, exclude: set[int]) -> int:
@@ -118,10 +142,10 @@ def count_other_pytest(processes: Iterable[tuple[int, Sequence[str]]], *, exclud
     return sum(1 for pid, argv in processes if pid not in exclude and _is_pytest_argv(argv))
 
 
-def _read_processes() -> list[tuple[int, tuple[str, ...]]]:
-    """從 /proc 讀每個行程的命令列；讀不到的（已結束、沒權限）跳過。"""
+def _read_processes(proc: Path = PROC) -> list[tuple[int, tuple[str, ...]]]:
+    """從 /proc 讀每個行程的命令列（NUL 分隔）；讀不到的（已結束、沒權限）跳過。"""
     found: list[tuple[int, tuple[str, ...]]] = []
-    for entry in Path("/proc").iterdir():
+    for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
         try:
@@ -134,14 +158,15 @@ def _read_processes() -> list[tuple[int, tuple[str, ...]]]:
     return found
 
 
-def _self_and_ancestors() -> set[int]:
+def _self_and_ancestors(pid: int | None = None, proc: Path = PROC) -> set[int]:
+    """自己與一路往上的祖先行程號（含 PID 1）；stat 的行程名可能帶括號與空白，從最後一個右括號後面切。"""
     pids: set[int] = set()
-    pid = os.getpid()
-    while pid > 1 and pid not in pids:
-        pids.add(pid)
+    current = os.getpid() if pid is None else pid
+    while current > 0 and current not in pids:
+        pids.add(current)
         try:
-            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-            pid = int(stat.rsplit(")", 1)[1].split()[1])
+            stat = (proc / str(current) / "stat").read_text(encoding="utf-8")
+            current = int(stat.rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             break
     return pids
@@ -201,6 +226,8 @@ def _uv_env(worktree: Path, base_env: Mapping[str, str], *, for_pytest: bool) ->
     """組裝子行程環境：清除外層 VIRTUAL_ENV、指到目標樹的 pkg-config，並鎖定 CPU 參數。"""
     env = dict(base_env)
     env.pop("VIRTUAL_ENV", None)
+    for name in DROPPED_PYTEST_ENV:
+        env.pop(name, None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     pkgconfig = str(worktree / ".venv" / "lib" / "pkgconfig")
     existing = env.get("PKG_CONFIG_PATH", "").strip()
@@ -212,14 +239,43 @@ def _uv_env(worktree: Path, base_env: Mapping[str, str], *, for_pytest: bool) ->
 
 
 def _has_commit(worktree: Path, rev: str, *, timeout: int) -> bool:
-    probe = subprocess.run(
-        [VCS, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
-        cwd=worktree,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    """查提交在不在：0 在、1 不在；git 自己壞（其他離開碼）、找不到 git 或逾時一律 ToolBroken。"""
+    try:
+        probe = subprocess.run(
+            [VCS, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError as exc:
+        raise ToolBroken(f"{VCS} 不在 PATH 上（查提交 {rev}）") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ToolBroken(f"{VCS} 超過 {timeout} 秒沒回應（查提交 {rev}）") from exc
+    if probe.returncode not in {0, 1}:
+        raise ToolBroken(f"{VCS} 回 {probe.returncode}（查提交 {rev}）：{(probe.stderr or '').strip()[:300]}")
     return probe.returncode == 0
+
+
+def _branch_refspec(branch: str) -> str:
+    """明寫遠端來源與本機追蹤目的，單分支複製也抓得到 origin/<branch>。"""
+    return f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+
+
+def _fetch_target(worktree: Path, ref: str, *, timeout: int) -> None:
+    """抓要考的參考，並一併抓 origin/status（pytest 開場鉤子會鏡像它）。
+
+    ``origin/<分支>`` 抓遠端分支；其他寫法當成本機已有的參考或提交號，本機沒有才整包抓 origin。"""
+    if ref.startswith("origin/"):
+        branch = ref.removeprefix("origin/")
+        specs = [_branch_refspec(branch)] + ([] if branch == "status" else [_branch_refspec("status")])
+        _run_cmd([VCS, "fetch", "origin", *specs], cwd=worktree, what=f"抓取 {ref}", timeout=timeout)
+        return
+    if not _has_commit(worktree, ref, timeout=timeout):
+        _run_cmd([VCS, "fetch", "origin"], cwd=worktree, what="抓取遠端提交", timeout=timeout)
+    if not _has_commit(worktree, "origin/status", timeout=timeout):
+        _run_cmd([VCS, "fetch", "origin", _branch_refspec("status")], cwd=worktree, what="抓取 origin/status",
+                 timeout=timeout)
 
 
 def checkout_ref(
@@ -232,22 +288,14 @@ def checkout_ref(
     """確認工作樹乾淨後，更新並以 detached HEAD 切到指定提交或分支，回傳完整提交號。"""
     if not worktree.is_dir():
         raise ToolBroken(f"工作樹目錄不存在：{worktree}")
-    inside = _run_cmd([VCS, "rev-parse", "--is-inside-work-tree"], cwd=worktree, what="確認工作樹", timeout=timeout)
-    if inside.stdout.strip() != "true":
-        raise ToolBroken(f"指定目錄不是 git 工作樹：{worktree}")
+    top = _run_cmd([VCS, "rev-parse", "--show-toplevel"], cwd=worktree, what="確認工作樹頂層", timeout=timeout)
+    if not top.stdout.strip() or Path(top.stdout.strip()).resolve() != worktree.resolve():
+        raise ToolBroken(f"指定目錄不是 git 工作樹的頂層（{worktree}；頂層是 {top.stdout.strip() or '讀不到'}），拒絕切換")
     dirty = _run_cmd([VCS, "status", "--porcelain"], cwd=worktree, what="檢查工作樹乾淨", timeout=timeout)
     if dirty.stdout.strip():
         raise ToolBroken(f"工作樹不乾淨，拒絕自動 checkout（{worktree}）：\n{dirty.stdout.strip()[:300]}")
     if fetch:
-        if ref.startswith("origin/"):
-            branch = ref.removeprefix("origin/")
-            # pytest 開場鉤子會鏡像 origin/status，順手一起抓齊，避免全新 clone 起跑就撞缺 ref。
-            targets = [branch] if branch == "status" else [branch, "status"]
-            _run_cmd([VCS, "fetch", "origin", *targets], cwd=worktree, what=f"抓取 origin/{branch}", timeout=timeout)
-        elif not _has_commit(worktree, ref, timeout=timeout):
-            _run_cmd([VCS, "fetch", "origin"], cwd=worktree, what="抓取遠端提交", timeout=timeout)
-        elif not _has_commit(worktree, "origin/status", timeout=timeout):
-            _run_cmd([VCS, "fetch", "origin", "status"], cwd=worktree, what="抓取 origin/status", timeout=timeout)
+        _fetch_target(worktree, ref, timeout=timeout)
     _run_cmd([VCS, "checkout", "--detach", ref], cwd=worktree, what=f"切到 {ref}", timeout=timeout)
     head = _run_cmd([VCS, "rev-parse", "HEAD"], cwd=worktree, what="讀取提交號", timeout=timeout).stdout.strip()
     if not head:
@@ -564,9 +612,15 @@ def _run_phase(
     if not junit_path.is_file():
         raise ToolBroken(f"pytest 離開碼 {exit_code}，且沒有產生 JUnit 收據：{junit_path}")
     parsed = parse_junit(junit_path.read_bytes(), files=files)
-    consistent = (exit_code == 0 and not parsed.failures) or (exit_code in {1, 2} and bool(parsed.failures))
+    consistent = (exit_code == 0 and not parsed.failures) or (exit_code == 1 and bool(parsed.failures))
     if not consistent:
-        raise ToolBroken(f"pytest 離開碼 {exit_code} 與 JUnit 失敗數 {len(parsed.failures)} 不一致（見 {log_path}）")
+        raise ToolBroken(
+            f"pytest 離開碼 {exit_code} 配 JUnit 失敗數 {len(parsed.failures)}：中考沒跑完或收據不對，不算紅也不算綠"
+            f"（原始收據與日誌留在 {junit_path.parent}）"
+        )
+    unseen = [path for path in files if parsed.file_stats.get(path) is None or parsed.file_stats[path].total == 0]
+    if unseen:
+        raise ToolBroken(f"收據裡這些預定的檔一題都沒有（被篩掉或沒跑到），不能報綠：{'、'.join(unseen)}")
     return phase, parsed
 
 
@@ -628,9 +682,12 @@ def run_exam(
     """在乾淨工作樹切到指定提交、鎖定同步，先單獨跑明列的檔、再跑其餘 CPU 慢考卷，寫出 JUnit 與摘要。"""
     if workers < 1:
         raise ToolBroken(f"--workers 必須是正整數，實際 {workers}")
+    env_source = os.environ if base_env is None else base_env
+    injected = injected_env(env_source)
+    if injected:
+        raise ToolBroken(f"環境裡有改寫 git 目標的變數 {'、'.join(injected)}，可能切到別棵樹，拒跑")
     tree = worktree.resolve()
     out_base = results_dir.resolve()
-    env_source = os.environ if base_env is None else base_env
     run_time = datetime.now(TAIPEI) if now is None else now
 
     commit = checkout_ref(worktree=tree, ref=ref, fetch=fetch, timeout=timeout)
@@ -685,7 +742,7 @@ def _default_results_dir(worktree: Path) -> Path:
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="在 GCP 雲端機跑不用顯卡的慢速考卷並產出 JUnit 與摘要")
-    parser.add_argument("--ref", default="origin/main", help="要考的提交號或分支（預設 origin/main）")
+    parser.add_argument("--ref", default="origin/main", help="要考的參考（預設 origin/main）；遠端分支寫 origin/<分支>，其他寫法當本機參考或提交號")
     parser.add_argument("--worktree", type=Path, default=Path.cwd(), help="乾淨工作樹路徑（預設目前目錄）")
     parser.add_argument(
         "--results-dir",

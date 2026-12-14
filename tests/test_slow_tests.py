@@ -25,6 +25,8 @@ GPU_FILE_B = "tests/engine/slow_material_gradient_gpu.py"
 
 SOLO_FILE = "tests/engine/slow_material_gradient_endpoint_cli.py"
 
+TOP = "@toplevel@"  # 假回應：換成呼叫時 cwd 的實際路徑（模擬 git rev-parse --show-toplevel）
+
 NODE_A = f"{CPU_FILE_A}::test_rejects_other_physics_identity"
 NODE_B = f"{CPU_FILE_B}::test_six_category_search_improves"
 
@@ -67,6 +69,8 @@ class FakeSubprocess:
         if not self._responses:
             raise AssertionError(f"多出未預期的子程序呼叫：{list(argv)}")
         code, stdout, stderr = self._responses.pop(0)
+        if stdout == TOP:
+            stdout = f"{Path(cwd).resolve() if cwd is not None else ''}\n"
         return subprocess.CompletedProcess(list(argv), code, stdout, stderr)
 
 
@@ -153,7 +157,7 @@ def test_render_summary_includes_commit_counts_elapsed_and_failed_names() -> Non
 def test_prepare_worktree_refuses_dirty_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """工作樹不乾淨時拒絕 checkout 目標提交，回 ToolBroken。"""
     fake = FakeSubprocess([
-        (0, "true\n", ""),
+        (0, TOP, ""),
         (0, " M AGENTS.md\n", ""),
     ])
     monkeypatch.setattr(subprocess, "run", fake)
@@ -192,7 +196,7 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
         'name="test_six_category_search_improves" time="10.0"/>',
     )
     fake = FakeSubprocess([
-        (0, "true\n", ""),
+        (0, TOP, ""),
         (0, "", ""),
         (0, "", ""),
         (0, "", ""),
@@ -210,14 +214,22 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
         workers=8,
         fetch=True,
         timeout=30,
-        base_env={"PATH": "bin", "VIRTUAL_ENV": "other-venv"},
+        base_env={"PATH": "bin", "VIRTUAL_ENV": "other-venv", "PYTEST_ADDOPTS": "-k endpoint"},
         now=FIXED_NOW,
         machine_probe=_quiet_machine,
         pytest_runner=_recording_pytest(junit_bytes, 0, pytest_calls),
     )
 
     assert code == CLEAN
-    assert any(c.argv == ("git", "fetch", "origin", "batch/1214-05", "status") for c in fake.calls)
+    assert any(
+        c.argv == (
+            "git", "fetch", "origin",
+            "+refs/heads/batch/1214-05:refs/remotes/origin/batch/1214-05",
+            "+refs/heads/status:refs/remotes/origin/status",
+        )
+        for c in fake.calls
+    )
+    assert any(c.argv == ("git", "ls-files", "--", ":(glob)tests/**/slow_*.py") for c in fake.calls)
     assert any(c.argv == ("git", "checkout", "--detach", "origin/batch/1214-05") for c in fake.calls)
     sync_call = next(c for c in fake.calls if c.argv[:2] == ("uv", "sync"))
     assert "--locked" in sync_call.argv and "gpu" not in " ".join(sync_call.argv)
@@ -227,6 +239,7 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
     assert CPU_FILE_B in pcall.argv and GPU_FILE_A not in pcall.argv
     assert pcall.env is not None and pcall.env["JAX_PLATFORMS"] == "cpu"
     assert pcall.env["XLA_PYTHON_CLIENT_PREALLOCATE"] == "false" and "VIRTUAL_ENV" not in pcall.env
+    assert "PYTEST_ADDOPTS" not in pcall.env
     assert not any(c.argv[0] == "gh" for c in fake.calls)
     run_dir = next(results_dir.iterdir())
     assert run_dir.name == f"2026-12-14_2310_{FAKE_SHORT}" and (run_dir / "junit.xml").is_file()
@@ -249,7 +262,7 @@ def test_run_exam_red_returns_violation_and_lists_failed_tests(
     )
 
     fake = FakeSubprocess([
-        (0, "true\n", ""),  # rev-parse --is-inside-work-tree
+        (0, TOP, ""),  # rev-parse --show-toplevel
         (0, "", ""),  # git status --porcelain
         (0, f"{FAKE_COMMIT}\n", ""),  # rev-parse --verify commit
         (0, f"{FAKE_COMMIT}\n", ""),  # rev-parse --verify origin/status
@@ -302,7 +315,7 @@ def test_run_exam_rejects_nonzero_exit_without_recorded_failures(
     )
 
     fake = FakeSubprocess([
-        (0, "true\n", ""),
+        (0, TOP, ""),
         (0, "", ""),
         (0, "", ""),
         (0, f"{FAKE_COMMIT}\n", ""),
@@ -349,7 +362,7 @@ def test_default_workers_is_four_to_avoid_probe_timeouts() -> None:
 
 def _ls_files_fake(listing: str) -> FakeSubprocess:
     return FakeSubprocess([
-        (0, "true\n", ""),  # rev-parse --is-inside-work-tree
+        (0, TOP, ""),  # rev-parse --show-toplevel
         (0, "", ""),  # git status --porcelain
         (0, "", ""),  # git checkout --detach（--no-fetch）
         (0, f"{FAKE_COMMIT}\n", ""),  # git rev-parse HEAD
@@ -486,7 +499,7 @@ def test_run_exam_quiet_machine_is_reliable(monkeypatch: pytest.MonkeyPatch, tmp
 
 
 def test_count_other_pytest_skips_self_launchers_and_workers() -> None:
-    """只數別人的 pytest 主行程：不數自己與祖先、不數 uv 啟動器、不數 xdist 工人與無關行程。"""
+    """只數別人的 pytest 主行程：不數自己與祖先、不數 uv 啟動器、不數 xdist 工人與只是提到 pytest 的行程。"""
     processes = [
         (10, ("/venv/bin/python", "/venv/bin/pytest", "-n", "4")),
         (11, ("uv", "run", "--locked", "pytest", "-n", "4")),
@@ -495,6 +508,196 @@ def test_count_other_pytest_skips_self_launchers_and_workers() -> None:
         (14, ("/venv/bin/python", "-m", "governance.status.slow_tests")),
         (15, ("/venv/bin/pytest", "tests/engine")),
         (16, ("vim", "pytest.ini")),
+        (17, ("git", "commit", "-m", "pytest")),
+        (18, ("less", "/bin/pytest")),
+        (19, ("/usr/bin/python3.12", "-u", "-X", "dev", "/venv/bin/pytest", "tests")),
+        (20, ("python3", "-c", "import pytest", "pytest")),
+        (21, ("/venv/bin/py.test",)),
     ]
 
-    assert slow_tests.count_other_pytest(processes, exclude={15}) == 2
+    assert slow_tests.count_other_pytest(processes, exclude={15}) == 4
+
+
+def test_read_processes_and_ancestors_from_fake_proc(tmp_path: Path) -> None:
+    """假 /proc：命令列以 NUL 分隔、消失的行程略過、stat 行程名帶括號與空白也解得出父行程，祖先鏈含 PID 1。"""
+    proc = tmp_path / "proc"
+
+    def make(pid: int, cmdline: bytes | None, comm: str, ppid: int) -> None:
+        entry = proc / str(pid)
+        entry.mkdir(parents=True)
+        if cmdline is not None:
+            (entry / "cmdline").write_bytes(cmdline)
+        (entry / "stat").write_text(f"{pid} ({comm}) S {ppid} 0 0\n", encoding="utf-8")
+
+    make(1, b"/sbin/init\0", "init", 0)
+    make(40, b"/venv/bin/python\0-m\0pytest\0tests\0", "py (x) y", 1)
+    make(41, None, "gone", 1)
+    make(50, b"/venv/bin/pytest\0-n\0004\0", "pytest", 40)
+    (proc / "self").mkdir()
+
+    processes = slow_tests._read_processes(proc)
+
+    assert (40, ("/venv/bin/python", "-m", "pytest", "tests")) in processes
+    assert all(pid != 41 for pid, _ in processes)
+    assert slow_tests._self_and_ancestors(50, proc) == {50, 40, 1}
+
+
+def _git_checkout_fake(toplevel: str) -> FakeSubprocess:
+    return FakeSubprocess([(0, toplevel, "")])
+
+
+def test_checkout_refuses_subdirectory_of_worktree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """指定的是工作樹子目錄（頂層是別處）：在任何 fetch／checkout 前拒跑。"""
+    sub = tmp_path / "tree" / "tests"
+    sub.mkdir(parents=True)
+    fake = _git_checkout_fake(f"{tmp_path / 'tree'}\n")
+    monkeypatch.setattr(subprocess, "run", fake)
+
+    with pytest.raises(ToolBroken, match="頂層"):
+        slow_tests.checkout_ref(worktree=sub, ref="origin/main", fetch=True, timeout=10)
+    assert [c.argv[:2] for c in fake.calls] == [("git", "rev-parse")]
+
+
+def test_run_exam_refuses_injected_git_env_before_any_git_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """外層設了 GIT_DIR／GIT_WORK_TREE：一個 git 指令都不跑就回 2。"""
+    worktree = tmp_path / "tree"
+    worktree.mkdir()
+    fake = FakeSubprocess([])
+    monkeypatch.setattr(subprocess, "run", fake)
+
+    for name in ("GIT_DIR", "GIT_WORK_TREE"):
+        with pytest.raises(ToolBroken, match=name):
+            slow_tests.run_exam(
+                worktree=worktree,
+                ref="origin/main",
+                results_dir=tmp_path / "results",
+                workers=4,
+                fetch=True,
+                timeout=30,
+                base_env={"PATH": "bin", name: "/elsewhere/.git"},
+                now=FIXED_NOW,
+                machine_probe=_quiet_machine,
+                pytest_runner=_phase_runner([]),
+            )
+    assert fake.calls == []
+
+
+def test_has_commit_maps_timeout_and_git_errors_to_tool_broken(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """查提交：找不到回 False，git 自己壞（非 0/1）或逾時一律 ToolBroken，入口回 2 而不是冒充紅題。"""
+    monkeypatch.setattr(subprocess, "run", FakeSubprocess([(1, "", "")]))
+    assert slow_tests._has_commit(tmp_path, "deadbeef", timeout=5) is False
+    monkeypatch.setattr(subprocess, "run", FakeSubprocess([(128, "", "fatal: not a git repository")]))
+    with pytest.raises(ToolBroken):
+        slow_tests._has_commit(tmp_path, "deadbeef", timeout=5)
+
+    def hang(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired("git", 5)
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    with pytest.raises(ToolBroken, match="逾時|秒"):
+        slow_tests._has_commit(tmp_path, "deadbeef", timeout=5)
+
+
+def test_main_returns_two_when_commit_probe_times_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """入口：查提交逾時回 2。"""
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(argv: Sequence[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(tuple(argv))
+        if "--verify" in argv:
+            raise subprocess.TimeoutExpired("git", 1)
+        out = f"{tmp_path.resolve()}\n" if "--show-toplevel" in argv else ""
+        out = "true\n" if "--is-inside-work-tree" in argv else out
+        return subprocess.CompletedProcess(list(argv), 0, out, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    monkeypatch.delenv("GIT_WORK_TREE", raising=False)
+    monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
+    code = slow_tests.main(["--ref", "a2b3b217", "--worktree", str(tmp_path), "--results-dir", str(tmp_path / "r")])
+    assert code == TOOL_BROKEN
+    assert not any(c[:2] == ("git", "checkout") for c in calls)
+
+
+def _scripted_runner(results: Sequence[tuple[int, bytes]], calls: list[FakeCall]) -> slow_tests.PytestRunner:
+    queue = list(results)
+
+    def _runner(argv: Sequence[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> int:
+        calls.append(FakeCall(tuple(argv), cwd, dict(env)))
+        code, junit = queue.pop(0)
+        junit_arg = next(arg for arg in argv if arg.startswith("--junitxml="))
+        Path(junit_arg.split("=", 1)[1]).write_bytes(junit)
+        log_path.write_text("log\n", encoding="utf-8")
+        return code
+
+    return _runner
+
+
+SOLO_RED = _junit_xml(
+    '<testcase classname="tests.engine.slow_material_gradient_endpoint_cli" name="test_x" time="1.0">'
+    '<failure message="boom">boom</failure></testcase>'
+)
+SOLO_GREEN = _junit_xml('<testcase classname="tests.engine.slow_material_gradient_endpoint_cli" name="test_x" time="1.0"/>')
+REST_GREEN = _junit_xml(
+    '<testcase classname="tests.engine.slow_material_gradient_cli" name="test_a" time="1.0"/>',
+    '<testcase classname="tests.engine.slow_six_category_search" name="test_b" time="1.0"/>',
+)
+
+
+def _two_phase_exam(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, results: Sequence[tuple[int, bytes]], calls: list[FakeCall]
+) -> int:
+    worktree = tmp_path / "tree"
+    worktree.mkdir()
+    monkeypatch.setattr(subprocess, "run", _ls_files_fake(f"{CPU_FILE_A}\n{SOLO_FILE}\n{CPU_FILE_B}"))
+    return slow_tests.run_exam(
+        worktree=worktree,
+        ref="origin/main",
+        results_dir=tmp_path / "results",
+        workers=4,
+        fetch=False,
+        timeout=30,
+        base_env={"PATH": "bin"},
+        now=FIXED_NOW,
+        machine_probe=_quiet_machine,
+        pytest_runner=_scripted_runner(results, calls),
+    )
+
+
+def test_run_exam_first_phase_red_second_green_is_red_overall(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """單獨段紅、其餘段綠：兩段都跑、兩份收據都在、各段離開碼照記，最後回 1，紅題不被第二段蓋掉。"""
+    calls: list[FakeCall] = []
+    code = _two_phase_exam(monkeypatch, tmp_path, [(1, SOLO_RED), (0, REST_GREEN)], calls)
+
+    assert code == VIOLATION
+    assert len(calls) == 2
+    run_dir = next((tmp_path / "results").iterdir())
+    assert (run_dir / "junit-solo.xml").is_file() and (run_dir / "junit.xml").is_file()
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert [phase["pytest_exit_code"] for phase in saved["phases"]] == [1, 0]
+    assert saved["total"] == 3 and saved["passed"] == 2 and saved["failed"] == 1
+    assert saved["failures"][0]["nodeid"] == f"{SOLO_FILE}::test_x"
+
+
+@pytest.mark.parametrize(("exit_code", "junit"), [(2, SOLO_RED), (0, SOLO_RED), (1, SOLO_GREEN), (5, SOLO_GREEN)])
+def test_run_exam_inconsistent_exit_is_tool_broken_and_stops(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, exit_code: int, junit: bytes
+) -> None:
+    """只收 0 配零紅、1 配有紅；中斷（2）帶紅、0 帶紅、1 零紅、其他碼一律回 2，且不啟動下一段、原始收據留著。"""
+    calls: list[FakeCall] = []
+    with pytest.raises(ToolBroken, match="離開碼"):
+        _two_phase_exam(monkeypatch, tmp_path, [(exit_code, junit), (0, REST_GREEN)], calls)
+
+    assert len(calls) == 1
+    run_dir = next((tmp_path / "results").iterdir())
+    assert (run_dir / "junit-solo.xml").is_file() and (run_dir / "pytest-solo.log").is_file()
+
+
+def test_run_exam_file_missing_from_junit_is_tool_broken(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """一段收了兩支檔、收據只見一支的題（被外層篩掉或沒跑到）：不能報綠，回 2 並列出缺的檔。"""
+    only_a = _junit_xml('<testcase classname="tests.engine.slow_material_gradient_cli" name="test_a" time="1.0"/>')
+    calls: list[FakeCall] = []
+    with pytest.raises(ToolBroken, match=CPU_FILE_B):
+        _two_phase_exam(monkeypatch, tmp_path, [(0, SOLO_GREEN), (0, only_a)], calls)
