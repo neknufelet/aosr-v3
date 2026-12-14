@@ -379,15 +379,20 @@ def _depth_hits(rels: list[str], prefix: str, caps: dict[str, int]) -> list[str]
 
 
 def _suffix_case_hits(rels: list[str], suffix: str) -> list[str]:
-    """第⑦條：副檔名只認小寫 ``doc_suffix``；大小寫不同的寫法（``.MD``、``.mD``）直接紅。"""
+    """第⑦條：副檔名只認小寫 ``doc_suffix``；大小寫不同的寫法（``.MD``、``.mD``）直接紅。
+
+    比檔名結尾而不是 ``Path.suffix``，跟這張卡第②③④條的 ``endswith`` 與 scope 的 ``*.md`` 同一個判準
+    （只有「.MD」當檔名時 ``Path.suffix`` 是空字串，會漏判）。
+    """
     bad: list[str] = []
     for rel in rels:
-        actual = PurePosixPath(rel).suffix
-        if actual != suffix and actual.casefold() == suffix.casefold():
+        name = PurePosixPath(rel).name
+        actual = name[-len(suffix):]
+        if len(name) >= len(suffix) and actual != suffix and actual.casefold() == suffix.casefold():
             bad.append(
                 f"{rel} 的副檔名寫成 {actual!r}，docs 底下只認小寫 {suffix}"
                 "——大小寫不同的檔不會被當成文件：決策紙目錄產生器、決策紙結構檢查與這張卡的"
-                f"份數、標頭、行寬都看不到它，改名成 {PurePosixPath(rel).stem}{suffix}"
+                f"份數、標頭、行寬都看不到它，改名成 {name[:-len(suffix)]}{suffix}"
             )
     return bad
 

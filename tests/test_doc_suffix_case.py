@@ -43,6 +43,7 @@ def _tree(root: Path, *extra: Path) -> list[Path]:
         DECISIONS / "upper.MD",
         DECISIONS / "mixed.mD",
         DECISIONS / "title.Md",
+        DECISIONS / ".MD",
         DOCS / "archive" / "old.MD",
         DOCS / "cairn" / "note.MD",
     ],

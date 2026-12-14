@@ -201,10 +201,14 @@ def _read_text(path: Path, rel: str) -> str:
 
 
 def markdown_papers(scan_root: Path, files: list[Path], prefix: str) -> list[Path]:
-    """卡上登記的那一層底下的決策紙（那一層，不含子目錄，只認小寫 .md）。"""
+    """卡上登記的那一層底下的決策紙（那一層，不含子目錄，只認小寫 .md）。
+
+    比檔名結尾而不是 ``Path.suffix``：卡上 scope 的 ``*.md`` 也比結尾（``*`` 可以是零個字元），
+    只有「.md」當檔名時 ``Path.suffix`` 是空字串，兩邊會對不上。
+    """
     base = scan_root / prefix.rstrip("/")
     return sorted(
-        {f for f in files if f.parent == base and f.suffix == MARKDOWN_SUFFIX}
+        {f for f in files if f.parent == base and f.name.endswith(MARKDOWN_SUFFIX)}
     )
 
 

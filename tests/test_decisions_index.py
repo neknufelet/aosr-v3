@@ -233,3 +233,17 @@ def test_non_lowercase_md_files_are_ignored_across_index_and_structure_entrypoin
     assert root / mixed not in structure_targets
     assert root / archived_upper not in structure_targets
 
+
+
+@pytest.mark.parametrize("prefix", ["docs/decisions/", "docs/archive/"])
+def test_markdown_papers_match_card_scope_glob_including_bare_suffix_names(prefix: str) -> None:
+    """列舉決策紙與卡上 ``<目錄>/*.md`` 的 glob 是同一個判準：只有「.md」當檔名（主體為空）也一樣。"""
+    from governance.loader import scope_matches
+
+    root = Path("/scan-root")
+    names = [".md", ".MD", "a.md", "a.MD", "a.mD", "b.markdown", "c.md.txt"]
+    files = [root / prefix / name for name in names]
+    picked = decision_paper_structure.markdown_papers(root, files, prefix)
+    declared = [root / prefix / name for name in names if scope_matches(f"{prefix}*.md", f"{prefix}{name}")]
+    assert picked == sorted(declared)
+    assert root / prefix / ".md" in picked
