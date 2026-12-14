@@ -127,7 +127,7 @@ function figureCard(figure, before) {
   value.append(element("span", "rs-number", figure.value_text), ...(pickedChoice ? [] : tagsFor(figure.category).map(({index}) => tag(index))));
   const example = first.tab === "overview" && first.zones?.build ? {
     low_frequency: "越小越好", seats: "越小越好", reflection: "建議低於 −10 dB（待定）",
-    reverberation: "建議 0.3～0.6 秒（待定）", flutter: "越少越好",
+    flutter: "越少越好",
   }[figure.key] : null;
   const notes = [example || figure.target_text, figure.detail_text].filter(Boolean);
   card.append(element("p", "rs-label", figure.label), value, element("p", "rs-note", notes.join(" · ")));
@@ -161,12 +161,19 @@ function drawFigures() {
   link.hidden = !count;
   link.textContent = `${count} 處可能不準 ▸`;
 }
-function pickChoice(choice) {
-  pickedChoice = choice?.preview ? choice : null;
+function drawChoiceScope() {
   const selection = byId("result-choice-context");
   selection.hidden = !pickedChoice;
   selection.textContent = pickedChoice ? `正在看 ${pickedChoice.label}` : "";
   byId("rs-cols").classList.toggle("rs-previewing", Boolean(pickedChoice));
+  const details = byId("result-more-scope");
+  const opened = first.view.result_choices?.cards.find((card) => card.current);
+  details.hidden = !pickedChoice;
+  details.textContent = pickedChoice ? `全部明細只顯示這一跑${opened ? `（${opened.label}）` : ""}。` : "";
+}
+function pickChoice(choice) {
+  pickedChoice = choice?.preview ? choice : null;
+  drawChoiceScope();
   for (const label of byId("result-choices").querySelectorAll("label")) {
     label.querySelector("input").checked = pickedChoice ? label.choice === pickedChoice : label.choice.current;
   }
@@ -175,13 +182,16 @@ function pickChoice(choice) {
 }
 function drawChoices() {
   const choices = first.view.result_choices;
-  const cards = choices?.cards || [{label: "A 組", recommended: true, current: true,
-    note: "這一跑只存了這一組結果。"}];
+  const cards = choices?.cards || [];
   const box = byId("result-choice-box"), group = byId("result-choices");
-  byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有存下 2 公分擺位檢查。";
+  const notice = byId("result-choice-notice");
+  notice.textContent = choices?.notice || "";
+  notice.hidden = !notice.textContent;
+  byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有可顯示的 2 公分擺位檢查。";
   byId("result-opened").hidden = true;
   group.replaceChildren();
-  box.hidden = false;
+  group.hidden = !cards.length;
+  box.hidden = group.hidden && notice.hidden;
   for (const choice of cards) {
     const label = element("label", "rs-choice");
     label.dataset.recommended = String(choice.recommended);
@@ -503,6 +513,10 @@ function seatChannels() {
   }));
 }
 
+function surroundingPointCount(groups) {
+  return new Set(groups.flatMap(({others}) => others.map(({item}) => item.receiver_id))).size;
+}
+
 function channelNumbers(groups, figures) {
   const numbers = element("div", "rs-big");
   for (const {role} of groups) {
@@ -531,7 +545,7 @@ function paneLow(pane) {
   const groups = seatChannels();
   const box = element("div", "rs-chart");
   box.id = "low-chart";
-  pane.append(element("p", "rs-cap", `主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · 淡帶＝主位與周圍點的範圍`),
+  pane.append(element("p", "rs-cap", `主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
     channelNumbers(groups, [["起伏", figures.low_frequency], ["座位差異", figures.seats]]), box);
   const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
   chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads, compact: true});
@@ -544,7 +558,7 @@ function paneSeats(pane) {
   const groups = seatChannels();
   const box = element("div", "rs-chart");
   box.id = "seats-chart";
-  pane.append(element("p", "rs-cap", "周圍點減主位 · 0 dB 線＝主位、淡帶＝各點差的範圍"),
+  pane.append(element("p", "rs-cap", `${surroundingPointCount(groups)} 個周圍點各自減主位 · 0 dB 線＝主位、淡帶＝各點差的範圍`),
     channelNumbers(groups, [["座位差異", figure]]), box);
   const lines = [], spreads = [];
   for (const {role, main, others} of groups) {
@@ -860,6 +874,7 @@ window.drawFirstLayer = (view) => {
   first.view = view;
   pickedChoice = null;
   drawChoices();
+  drawChoiceScope();
   fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawPieces(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
   drawBaseline();
@@ -899,7 +914,7 @@ window.addEventListener("DOMContentLoaded", () => {
     button.onclick = () => selectTab(button.dataset.tab);
   for (const button of document.querySelectorAll("#room-views [data-view]"))
     button.onclick = () => showView(button.dataset.view);
-  byId("result-more-open").onclick = () => { if (pickedChoice) pickChoice(null); goMore("result-more"); };
+  byId("result-more-open").onclick = () => goMore("result-more");
   byId("result-opened").onclick = () => pickChoice(null);
   byId("result-overlay").onchange = drawPane;
   const controls = byId("result-response-controls");

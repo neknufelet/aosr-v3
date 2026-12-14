@@ -512,6 +512,7 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         row_text = page.locator("#results-list tr").first.inner_text()
         assert "照牆上貼的算一次" in row_text
         assert not re.search(r"跟現在相同|物理改過|指紋|引擎|提交", row_text)
+        assert not re.search(r"[0-9a-f]{7}", row_text), f"清單顯示七碼雜湊：{row_text}"
         assert page.locator("#results-list tr").first.locator("[title]").count() == 0
         # 「看」仍是連結（連到結果頁），但外觀跟同一列的「封存」按鈕一樣：底色、字色、圓角、
         # 內距、高度都相同，沒有底線（以前是藍色底線字，跟旁邊的按鈕不像同一組動作）。

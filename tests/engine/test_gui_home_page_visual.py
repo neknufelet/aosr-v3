@@ -297,7 +297,7 @@ def test_unreadable_result_stays_in_the_list_without_a_technical_tooltip(tmp_pat
     run_id = "d" * 32
     (tmp_path / "results").mkdir(parents=True)
     (tmp_path / "results" / f"{run_id}.json").write_text(json.dumps(
-        {"scheme": {"scheme_id": "unreadable"}, "schema_version": "aosr.scheme_result.v4"}))
+        {"scheme": {"scheme_id": "unreadable"}, "schema_version": "aosr.scheme_result.v4"}), encoding="utf-8")
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)

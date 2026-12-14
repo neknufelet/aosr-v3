@@ -23,6 +23,7 @@ from aosr.search.store import SearchStore
 
 
 GROUP_NAMES = ("A 組", "B 組", "C 組")
+_SEARCH_ORIGINS = ("search_candidate", "search_baseline")
 
 
 @dataclass(frozen=True)
@@ -104,8 +105,13 @@ def _ordered_choices(store: SearchStore, ranked: tuple[RefineRow, ...],
     winner = arithmetic.minimax_winner if arithmetic else None
     stable_row = next((row for row in ranked if winner is not None and row.trial_number == winner.trial_number), None)
     ordered = (stable_row, *(row for row in ranked if row != stable_row)) if stable_row is not None else ranked
-    available = ((row, saved) for row in ordered[:len(GROUP_NAMES)] if (saved := _saved(store, row.trial_number)) is not None)
-    return _ChoiceSet(ranked, arithmetic, tuple((name, row, saved) for name, (row, saved) in zip(GROUP_NAMES, available)))
+    available = []
+    for name, row in zip(GROUP_NAMES, ordered):
+        saved = _saved(store, row.trial_number)
+        # 逐點資料是預覽的必要條件；略過讀不全的一組也保留其他組的名稱。
+        if saved is not None and all(pair.report.points is not None for pair in saved.pairs):
+            available.append((name, row, saved))
+    return _ChoiceSet(ranked, arithmetic, tuple(available))
 
 
 def _cards(opened: SchemeResult, choices: _ChoiceSet) -> dict[str, object]:
@@ -130,7 +136,7 @@ def _cards(opened: SchemeResult, choices: _ChoiceSet) -> dict[str, object]:
 def _result_choices(data_dir: Path, opened: SchemeResult) -> _ChoiceSet | None:
     """只有結果出處能對上同一場、同一組細算，才帶回其他候選。單跑不靠房名猜配對。"""
     origin = opened.origin
-    if origin.search_id is None or origin.kind not in ("search_candidate", "search_baseline"):
+    if origin.search_id is None or origin.kind not in _SEARCH_ORIGINS:
         return None
     try:
         store = SearchStore.open(search_path(data_dir / "searches", origin.search_id))
@@ -149,7 +155,7 @@ def _result_choices(data_dir: Path, opened: SchemeResult) -> _ChoiceSet | None:
 def result_group(data_dir: Path, opened: SchemeResult) -> str:
     choices = _result_choices(data_dir, opened)
     if choices is None:
-        return GROUP_NAMES[0]
+        return ""
     return next((name for name, _row, saved in choices.available if saved.origin == opened.origin), "")
 
 
@@ -158,4 +164,6 @@ def result_summary_fields(data_dir: Path, result: SchemeResult, view: ResultView
     fields: dict[str, object] = {"summary": build_summary(result, view, registry).model_dump()}
     if choices := _result_choices(data_dir, result):
         fields["result_choices"] = _cards(result, choices)
+    elif result.origin.kind in _SEARCH_ORIGINS:
+        fields["result_choices"] = {"cards": [], "notice": "讀不到搜尋推薦。"}
     return fields

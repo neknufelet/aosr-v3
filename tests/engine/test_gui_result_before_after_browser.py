@@ -9,6 +9,7 @@ from aosr.gui.app import GuiHandlers
 from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting.evaluation import LoadedResult, ResultStanding
 from aosr.reporting.result import SchemeResult
+from aosr.search.store import SearchStore
 from tests.engine._input_page_steps import open_example_scheme, open_results
 from tests.engine._stability_attach_cases import attach
 from tests.engine._stability_report_cases import add_backfill_finalist, report_case
@@ -133,6 +134,106 @@ def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
         expect(choices.get_by_role("radio", name="A 組")).to_be_checked()
         expect(page.get_by_text("擺位挪 2 公分的檢查", exact=True)).to_be_visible()
         expect(page.locator("#result-stability-note")).to_contain_text("擺位搜尋時 A 組 最穩")
+
+
+@pytest.fixture
+def saved_result_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: SchemeResult) -> SearchStore:
+    store, registry, status, _, compute = report_case(tmp_path, monkeypatch)
+    add_backfill_finalist(store, status)
+    attach(store, registry, status, compute)
+    selected = SchemeResult.model_validate_json(store.refine_result_path(7).read_bytes())
+    _save(tmp_path, selected)
+
+    def load(_self: GuiHandlers, path: Path, _targets: Path) -> LoadedResult:
+        saved = SchemeResult.model_validate_json(path.read_bytes())
+        return LoadedResult(saved, ResultStanding.CURRENT, saved.candidate)
+
+    def view(_saved: SchemeResult, *, quality_targets_path: Path) -> ResultView:
+        # 搜尋帳替身只評了部分類別，當次的完整明細沿用瀏覽器考卷的控制組。
+        return build_result_view(result, quality_targets_path=quality_targets_path)
+
+    monkeypatch.setattr(GuiHandlers, "_load_result", load)
+    monkeypatch.setattr("aosr.gui.app.build_result_view", view)
+    return store
+
+
+def test_incomplete_alternate_does_not_reject_the_opened_result(
+        tmp_path: Path, browser: Browser, saved_result_search: SearchStore) -> None:
+    bad_file = saved_result_search.refine_result_path(9)
+    known = SchemeResult.model_validate_json(bad_file.read_bytes())
+    pair, *other_pairs = known.pairs
+    assert pair.report.points
+    damaged = pair.model_copy(update={"report": pair.report.model_copy(update={"points": None})})
+    bad_file.write_text(known.model_copy(update={"pairs": (damaged, *other_pairs)}).model_dump_json(), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        detail = page.request.get(f"{base}/api/results/{RUN_ID}")
+        assert detail.ok, detail.text()
+        assert detail.json()["frequency_responses"]
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        choices = page.locator("#result-choices")
+        expect(choices.locator(".rs-choice b")).to_have_text(["B 組", "C 組"])
+        expect(choices.get_by_role("radio", name="B 組")).to_be_checked()
+        choices.get_by_role("radio", name="C 組").check()
+        expect(page.locator("#result-choice-context")).to_have_text("正在看 C 組")
+        page.get_by_role("radio", name="B 組").check()
+        _screenshot(page, "01-壞備選不擋當次.png")
+
+
+def test_missing_search_ledger_does_not_invent_a_recommendation(
+        tmp_path: Path, browser: Browser, saved_result_search: SearchStore) -> None:
+    saved_result_search.refine_ledger_path.write_text("損壞的細算帳\n", encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
+        box = page.locator("#result-choice-box")
+        assert box.get_by_role("radio").count() == 0, box.inner_text()
+        expect(box).to_contain_text("讀不到搜尋推薦")
+        expect(box).not_to_contain_text("只存了這一組")
+        _screenshot(page, "02-讀不到搜尋推薦.png")
+        items = page.request.get(f"{base}/api/results").json()["results"]
+        saved = next(item for item in items if item["run_id"] == RUN_ID)
+        assert saved["selected_label"] == ""
+
+
+def test_open_details_identify_the_opened_result_when_an_alternate_is_selected(
+        tmp_path: Path, browser: Browser, saved_result_search: SearchStore) -> None:
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.add_init_script("localStorage.setItem('aosr-result-more', 'closed')")
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        opened = page.get_by_role("radio", name="B 組")
+        expect(opened).to_be_checked(timeout=60_000)
+        page.locator("#result-more-open").click()
+        details = page.locator("#result-more")
+        expect(details).to_be_visible()
+        page.get_by_role("radio", name="A 組").check()
+        expect(page.locator("#result-choice-context")).to_have_text("正在看 A 組")
+        scope = details.get_by_text("全部明細只顯示這一跑（B 組）。", exact=True)
+        expect(scope).to_be_visible(timeout=2_000)
+        _screenshot(page, "03-備選與當次明細.png")
+        page.locator("#result-more-close").click()
+        page.locator("#result-more-open").click()
+        expect(scope).to_be_visible()
+        expect(page.get_by_role("radio", name="A 組")).to_be_checked()
+        opened.check()
+        expect(scope).to_be_hidden()
+
+
+def test_overview_uses_the_served_reverberation_target_with_treatment(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        figures = page.request.get(f"{base}/api/results/{RUN_ID}").json()["summary"]["figures"]
+        target = next(figure["target_text"] for figure in figures if figure["key"] == "reverberation")
+        assert target
+        _routes(page, [_zones("same", build={"rows": [], "lead_text": "測試清單"})], [], [])
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.get_by_role("tab", name="施工", exact=True)).to_be_visible(timeout=60_000)
+        note = page.locator('[data-key="reverberation"] .rs-note')
+        expect(note).to_contain_text(target, timeout=2_000)
 
 
 @pytest.mark.parametrize("check_text", [True, False], ids=["plain-list", "open-row"])

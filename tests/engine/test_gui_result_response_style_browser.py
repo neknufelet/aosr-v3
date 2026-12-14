@@ -270,6 +270,7 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
     expect(left).to_have_css("background-color", "rgb(127, 178, 232)")
     expect(right).to_have_css("background-color", "rgb(243, 154, 91)")
     _assert_bands_and_values(treated_page, l_values, r_values)
+    expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text("2 個周圍點", timeout=2_000)
     right.click()
     expect(left).to_be_disabled()
     _assert_bands_and_values(treated_page, l_values, ())
