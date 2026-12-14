@@ -71,8 +71,11 @@ def plain_path(word: str) -> str:
 
 @dataclass(frozen=True)
 class Facts:
+    """words 是字串裡的原字，只拿來比模組名；paths 是去掉開頭 `./` 的同一批字，只拿來比檔案路徑。"""
+
     imports: set[str]
     words: set[str]
+    paths: set[str]
     paper_lines: set[str]
 
 
@@ -87,9 +90,9 @@ def read_facts(git: GitTree, path: str, oid: str) -> Facts:
     papers: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            words.update(plain_path(word) for word in WORD.findall(node.value))
+            words.update(WORD.findall(node.value))
             papers.update(PAPER_LINE.findall(node.value))
-    return Facts(imported(tree, module_name(path)), words, papers)
+    return Facts(imported(tree, module_name(path)), words, {plain_path(word) for word in words}, papers)
 
 
 class References:
@@ -97,7 +100,8 @@ class References:
 
     def __init__(self, files: Collection[str], programs: Collection[str]) -> None:
         self.modules: dict[str, set[str]] = defaultdict(set)
-        self.probes: dict[str, str] = {}
+        self.probe_modules: dict[str, str] = {}
+        self.probe_paths: set[str] = set()
         self.assets: dict[str, set[str]] = defaultdict(set)
         self.data = {path for path in files if path.startswith(("tests/engine/data/", "blueprint/"))}
         self.papers = {path for path in files if path.startswith("docs/decisions/")}
@@ -106,8 +110,8 @@ class References:
                 module = module_name(path)
                 self.modules[module.removesuffix(".__init__")].add(path)
                 if test_module(path) and PurePosixPath(path).match("_*_probe.py"):
-                    self.probes[module] = path
-                    self.probes[path] = path
+                    self.probe_modules[module] = path
+                    self.probe_paths.add(path)
             if path in programs and path.startswith("src/") and PurePosixPath(path).suffix in ASSET_SUFFIXES:
                 self.assets[PurePosixPath(path).name].add(path)
 
@@ -123,13 +127,15 @@ class References:
         for name in facts.imports & self.modules.keys():
             for path in self.modules[name]:
                 links[path].add("Python 匯入")
-        for word in facts.words & self.probes.keys():
-            links[self.probes[word]].add("探針模組名或路徑")
-        for path in facts.words & self.data:
+        for word in facts.words & self.probe_modules.keys():
+            links[self.probe_modules[word]].add("探針模組名或路徑")
+        for path in facts.paths & self.probe_paths:
+            links[path].add("探針模組名或路徑")
+        for path in facts.paths & self.data:
             links[path].add("資料路徑")
         for path in facts.paper_lines & self.papers:
             links[path].add("決策紙行號")
-        for word in facts.words:
+        for word in facts.paths:
             for path in self.asset_paths(word):
                 links[path].add("資源檔名")
         return links

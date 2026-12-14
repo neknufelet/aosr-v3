@@ -307,6 +307,17 @@ def test_builtin_mapping_rows_all_match_files_in_this_tree() -> None:
     manual.validate(files)
 
 
+def test_dot_slash_file_named_like_a_probe_module_is_not_a_probe_user(repo: GitSandbox) -> None:
+    """`./tests.engine._speed_probe` 是根目錄的一般檔，不是探針模組名；沒人用的探針仍要回 1（審查 #1945 第二輪）。"""
+    lookalike = "tests.engine._speed_probe"
+    base = commit(repo, {PROBE: "SPEED = 1", lookalike: "1", READER: f"FILE = {'./' + lookalike!r}"})
+    commit(repo, {PROBE: "SPEED = 2"})
+    result = invoke(repo, base)
+    assert result.returncode == 1, output(result)
+    assert not listed(result, READER), output(result)
+    assert f"  不認得　{PROBE}　" in output(result), output(result)
+
+
 # 正式人工表裡這幾組配對是歷史紅燈找出來的；從表上誤刪時要紅，不能只靠縮小樣本（審查 #1945 建議 1）。
 BUILTIN_PAIRS = [
     ("src/aosr/gui/static/home.css", "tests/engine/test_gui_construction_input_browser.py", False),
