@@ -86,15 +86,48 @@ def test_uncertainty_can_switch_channels_without_showing_the_overview_cards(trea
     expect(treated_page.locator("#unsure-section")).to_be_visible()
     expect(treated_page.locator("#result-treatment-title")).to_be_hidden()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
-    legend = treated_page.locator("#summary-chart .rs-key")
-    for channel, word, other in (("L", "右聲道", "左聲道"), ("R", "左聲道", "右聲道")):
+    legend = treated_page.locator("#summary-chart .rs-key span")
+    for channel, shown in (("L", "R"), ("R", "L")):
         button = controls.get_by_role("button", name=channel, exact=True)
         button.click(timeout=2_000)
-        expect(legend).to_contain_text(word)
-        expect(legend).not_to_contain_text(other)
+        expect(legend).to_have_text([f"{shown} 貼後", f"{shown} 原牆"])
         button.click(timeout=2_000)
-    expect(legend).to_contain_text("左聲道")
-    expect(legend).to_contain_text("右聲道")
+    expect(legend).to_have_text(["L 貼後", "R 貼後", "L 原牆", "R 原牆"])
+
+
+def test_uncertainty_legend_matches_the_visible_response_lines(treated_page: Page) -> None:
+    treated_page.get_by_role("tab", name="不確定", exact=True).click()
+    controls = treated_page.get_by_role("group", name="看哪一支喇叭")
+    left = controls.get_by_role("button", name="L", exact=True)
+    right = controls.get_by_role("button", name="R", exact=True)
+    original = treated_page.get_by_role("checkbox", name="原牆", exact=True)
+    entries = treated_page.locator("#summary-chart .rs-key span")
+    left_after = ("L 貼後", "rgb(127, 178, 232)", "solid")
+    right_after = ("R 貼後", "rgb(243, 154, 91)", "solid")
+    left_original = ("L 原牆", "rgb(127, 178, 232)", "dashed")
+    right_original = ("R 原牆", "rgb(243, 154, 91)", "dashed")
+
+    def assert_legend(*expected: tuple[str, str, str]) -> None:
+        expect(entries).to_have_text([label for label, _, _ in expected], timeout=2_000)
+        for label, color, line_style in expected:
+            entry = entries.filter(has_text=re.compile(f"^{label}$"))
+            mark = entry.locator("xpath=preceding-sibling::i[1]")
+            expect(mark).to_be_visible()
+            expect(mark).to_have_css("border-top-color", color)
+            expect(mark).to_have_css("border-top-style", line_style)
+
+    assert_legend(left_after, right_after, left_original, right_original)
+    left.click()
+    assert_legend(right_after, right_original)
+    original.uncheck()
+    assert_legend(right_after)
+    left.click()
+    right.click()
+    assert_legend(left_after)
+    original.check()
+    assert_legend(left_after, left_original)
+    right.click()
+    assert_legend(left_after, right_after, left_original, right_original)
 
 
 @pytest.mark.parametrize("tab", ["總覽", "頻響", "不確定"])
@@ -129,17 +162,18 @@ def test_primary_frequency_channels_stay_on_until_toggled(treated_page: Page, ta
 
 
 def _assert_visible_channels(page: Page, left: Locator, right: Locator, active: set[str]) -> None:
-    expected = {"L": ("左聲道", BLUE), "R": ("右聲道", ORANGE)}
+    colors = {"L": BLUE, "R": ORANGE}
+    unsure = page.locator('#result-tabs [data-tab="unsure"]').get_attribute("aria-selected") == "true"
+    names = {"L": r"^L ", "R": r"^R "} if unsure else {"L": "左聲道", "R": "右聲道"}
     legend = page.locator("#summary-chart .rs-key span")
     strokes = page.locator("#summary-chart canvas").evaluate(
         "node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
     assert {tuple(stroke) for stroke in strokes or [] if stroke[0] in (BLUE, ORANGE)} == {
-        (color, dashed) for side, (_, color) in expected.items() if side in active for dashed in (False, True)}
+        (color, dashed) for side, color in colors.items() if side in active for dashed in (False, True)}
     expect(legend).to_have_count(2 * len(active))
     for side, button in (("L", left), ("R", right)):
-        speaker, _ = expected[side]
         expect(button).to_have_attribute("aria-pressed", str(side in active).lower())
-        expect(legend.filter(has_text=speaker)).to_have_count(2 if side in active else 0)
+        expect(legend.filter(has_text=re.compile(names[side]))).to_have_count(2 if side in active else 0)
 
 
 def test_primary_frequency_channel_selection_persists_across_tabs(treated_page: Page) -> None:

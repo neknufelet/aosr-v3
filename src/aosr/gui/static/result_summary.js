@@ -489,7 +489,7 @@ function panePrimaryResponse(pane) {
   box.id = "summary-chart";
   if (!overview) pane.append(element("p", "rs-cap", "主位頻響 · 全頻"));
   pane.append(box);
-  chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320});
+  chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320, compact: first.tab === "unsure"});
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
