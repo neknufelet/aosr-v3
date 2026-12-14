@@ -105,8 +105,11 @@ def test_seeds_at_both_ends_reach_the_sampler(seed: int, monkeypatch: pytest.Mon
     assert sampler_settings.seed == seed
     first = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
     again = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
-    assert received == [seed, seed]
+    other_settings = SearchSettings.model_validate(settings_document() | {"seed": seed ^ 1}).sampler_settings()
+    other = SamplerAdapter({"x": (0.0, 1.0)}, other_settings).ask_batch(1)
+    assert received == [seed, seed, seed ^ 1]
     assert first == again
+    assert first != other
     assert 0.0 <= first[0].params["x"] <= 1.0
 
 
