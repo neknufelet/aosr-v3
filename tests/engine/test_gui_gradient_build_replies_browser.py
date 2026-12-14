@@ -81,8 +81,37 @@ def test_fail_build_records_exit_before_launcher_stops(tmp_path: Path, monkeypat
     assert not launcher.is_active(unit)
 
 
-def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schemes_budget(browser: Browser, tmp_path: Path) -> None:
-    """1126 r1-1：甲填 99 按開始先準備，回覆扣住；換到乙、乙填 777；放甲的回覆回來：乙那一格還是 777、沒被鎖。"""
+def _defaults_path(name: str) -> str:
+    return f"/api/gradient/schemes/{name}/surrogate/plan"
+
+
+# #1817：頁內攔住某一份的建模預設回覆（伺服器已經回了，頁面先拿不到），等到預算格拿到焦點才交給頁面。
+# Playwright 的 fill 對數字格分兩步：頁內「全選＋焦點」一段同步跑完，再另外送一次插字；焦點事件放行的回覆
+# 在那一段跑完、插字送到之前就落地，等於重演雲端那一次「預設剛好落在 fill 兩步中間」。
+# 也可以用 window.__landDefaults() 明講放行。回給頁面的只有頁面 api() 讀的 ok、status、json()。
+_LAND_DEFAULTS_AT_BUDGET_FOCUS = """(path) => {
+  const realFetch = window.fetch.bind(window);
+  let land;
+  const gate = new Promise((resolve) => { land = resolve; });
+  window.__landDefaults = () => land();
+  document.getElementById("max-full-solves").addEventListener("focus", () => land(), {once: true});
+  window.fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    if (url.pathname !== path) return realFetch(input, init);
+    const reply = await realFetch(input, init);
+    const data = await reply.json();
+    await gate;
+    return {ok: reply.ok, status: reply.status, json: async () => data};
+  };
+}"""
+
+
+@pytest.mark.parametrize("defaults_land", ["as_served", "at_budget_focus"])
+def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schemes_budget(
+    browser: Browser, tmp_path: Path, defaults_land: str,
+) -> None:
+    """1126 r1-1：甲填 99 按開始先準備，回覆扣住；換到乙、乙填 777；放甲的回覆回來：乙那一格還是 777、沒被鎖。
+    #1817 ``at_budget_focus``：乙的建模預設晚到、剛好在填 777 拿到焦點那一刻落地（雲端 1000777 那一次）。"""
     data_dir = _data(tmp_path, surrogate=False)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -94,6 +123,8 @@ def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schem
         page.route(f"**/api/gradient/schemes/{NAME}/start*", lambda route: held.append(route), times=1)
         page.locator("#start").click()
         route = _wait(page, held)
+        if defaults_land == "at_budget_focus":
+            page.evaluate(_LAND_DEFAULTS_AT_BUDGET_FOCUS, _defaults_path(SECOND))
         _switch(page, SECOND)
         expect(page.locator("#start")).to_be_enabled()
         _typed(page, "777")
