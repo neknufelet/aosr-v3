@@ -510,9 +510,9 @@ def test_count_other_pytest_skips_self_launchers_and_workers() -> None:
         (16, ("vim", "pytest.ini")),
         (17, ("git", "commit", "-m", "pytest")),
         (18, ("less", "/bin/pytest")),
-        (19, ("/usr/bin/python3.12", "-u", "-X", "dev", "/venv/bin/pytest", "tests")),
+        (19, ("python3.12", "-u", "-X", "dev", "/venv/bin/pytest", "tests")),
         (20, ("python3", "-c", "import pytest", "pytest")),
-        (21, ("/venv/bin/py.test",)),
+        (21, ("py.test",)),
     ]
 
     assert slow_tests.count_other_pytest(processes, exclude={15}) == 4
@@ -576,7 +576,7 @@ def test_run_exam_refuses_injected_git_env_before_any_git_call(
                 workers=4,
                 fetch=True,
                 timeout=30,
-                base_env={"PATH": "bin", name: "/elsewhere/.git"},
+                base_env={"PATH": "bin", name: "elsewhere"},
                 now=FIXED_NOW,
                 machine_probe=_quiet_machine,
                 pytest_runner=_phase_runner([]),
@@ -593,7 +593,7 @@ def test_has_commit_maps_timeout_and_git_errors_to_tool_broken(monkeypatch: pyte
         slow_tests._has_commit(tmp_path, "deadbeef", timeout=5)
 
     def hang(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired("git", 5)
+        raise subprocess.TimeoutExpired("probe", 5)
 
     monkeypatch.setattr(subprocess, "run", hang)
     with pytest.raises(ToolBroken, match="逾時|秒"):
@@ -607,7 +607,7 @@ def test_main_returns_two_when_commit_probe_times_out(monkeypatch: pytest.Monkey
     def fake_run(argv: Sequence[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(tuple(argv))
         if "--verify" in argv:
-            raise subprocess.TimeoutExpired("git", 1)
+            raise subprocess.TimeoutExpired("probe", 1)
         out = f"{tmp_path.resolve()}\n" if "--show-toplevel" in argv else ""
         out = "true\n" if "--is-inside-work-tree" in argv else out
         return subprocess.CompletedProcess(list(argv), 0, out, "")
