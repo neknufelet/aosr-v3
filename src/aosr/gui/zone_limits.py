@@ -955,8 +955,8 @@ def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], Dept
 def zone_limit_routes(range_check: RangeCheck | None,
                       depth_targets: Callable[[], DepthTargets] | None = None,
                       symmetry: Callable[[object, object], dict[str, object]] | None = None) -> list[Route]:
-    """方案與設計的限制檢查，選填 ``symmetry`` 一起回左右配對（#1206）。
-    分區畫面可傳 include_candidate_rows 取得每個搜尋區的候選，或傳 include_face_labels 取得牆面字母和牆段。"""
+    """請求格式錯回 400，草稿內容有問題一律回 200 照實說明。分區頁每次確定改動後都會重查方案與設計限制。
+    選填 ``symmetry`` 時，左右配對跟同一份草稿回來，前端依世代號過濾（#1206）。include_candidate_rows 取各搜尋區候選，include_face_labels 取牆面字母和牆段。"""
 
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool, include_face_labels: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)

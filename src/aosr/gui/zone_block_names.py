@@ -14,7 +14,7 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.wall_words import BACK, CORNER_WORDS, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, draft_wall_words
-from aosr.gui.zone_edit import EDGE_MERGE_TOL, draft_room
+from aosr.gui.zone_edit import EDGE_MERGE_TOL, ZoneCutError, draft_room
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
@@ -145,6 +145,27 @@ def cut_display_problems(document: Mapping[str, object], room: Room, wall: str, 
         names = [f"{letter}-{numbers[key]}" if key in numbers else f"{letter} 面新畫的框" for key in keys.split("、")]
         lines.append(f"{'、'.join(dict.fromkeys(names))}：{reason}" if problem.startswith(prefix) and reason else "這一面的畫框無法切區")
     return "；".join(lines)
+
+
+def mirror_repair_failures(document: Mapping[str, object], room: Room, wall: str,
+                           errors: Sequence[ZoneCutError | Mapping[str, object]]) -> str:
+    """照手畫完、還沒試修的立面圖點名。試修的框可能已經換了位置。"""
+    faces = face_labels(document, room)
+
+    def cause(error: ZoneCutError | Mapping[str, object]) -> str:
+        if isinstance(error, ZoneCutError):
+            if error.thin:
+                return "補滿後會剩窄條"
+            if error.outside:
+                return "會改到框外別的區的材料或做法"
+            return error.display_error or cut_display_problems(document, room, wall, error.problems)
+        reason = str(error.get("reason") or "沒有對應框")
+        if other := error.get("other"):
+            target, _, key = str(other).partition("@")
+            return reason.replace("{other}", block_name(document, faces, target, key))
+        return reason
+
+    return "試過挪和收都不行（" + "；".join(dict.fromkeys(map(cause, errors))) + "）"
 
 
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
