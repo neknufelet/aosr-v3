@@ -176,8 +176,8 @@ def test_miss_installs_only_missing_never_upgrades_installed_and_stashes_new_deb
     manifest = json.loads((cache / MANIFEST_FILENAME).read_text(encoding='utf-8'))
     assert manifest == {'packages': list(PACKAGES), 'missing': ['libglu1-mesa'], 'debs': sorted(DEBS)}
     err = capsys.readouterr().err
-    assert 'MISS' in err and 'HIT' not in err
-    assert f'PACKAGE\tlibglu1-mesa\t{INSTALLED}' in err
+    assert 'MISS' in err and 'STASHED\t2 支' in err and 'HIT' not in err
+    assert f'PACKAGE\tlibglu1-mesa\t9.0.2-1.1build1\t{INSTALLED}' in err
 
 
 def test_hit_installs_with_dpkg_and_never_touches_apt(
@@ -228,10 +228,11 @@ def test_untrusted_or_unusable_cache_falls_back_to_mirror_with_reason(
         system.dpkg_fails = True
     fill_cache(environment, debs)
     assert install(environment, system) == CLEAN
-    assert ('sudo', 'apt-get', 'update', '-q') in system.streamed
-    assert {path.name: path.read_bytes() for path in cache_dir(environment).glob('*.deb')} == DEBS
+    assert system.streamed[-2:] == [('sudo', 'apt-get', 'update', '-q'),
+                                    ('sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', 'libglu1-mesa')]
+    assert not cache_dir(environment).exists()
     err = capsys.readouterr().err
-    assert reason in err and 'MISS' in err and 'HIT\t' not in err
+    assert reason in err and 'FALLBACK\t丟掉快取' in err and 'HIT\t' not in err
 
 
 def test_nothing_missing_installs_nothing_and_still_leaves_a_manifest(
@@ -249,12 +250,14 @@ def test_still_missing_after_install_fails(
 ) -> None:
     system.apt_installs_nothing = True
     assert install(environment, system) != CLEAN
-    assert 'libglu1-mesa' in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert '裝完仍缺：libglu1-mesa' in err and 'NOT-STASHED' in err
 
 
-def test_installed_package_without_archive_cannot_be_cached(
+def test_installed_package_without_archive_is_not_stashed_but_the_step_stays_green(
     environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """封存不影響紅綠：存不齊就整個不存（刪掉快取目錄），不留一份不完整的快取給下一跑。"""
     original = system.stream
 
     def stream_then_drop_archives(argv: Sequence[str]) -> None:
@@ -263,8 +266,9 @@ def test_installed_package_without_archive_cannot_be_cached(
             path.unlink()
 
     assert main(['install'], environ=environment, archives=system.archives,
-                run_command=system.run, stream_command=stream_then_drop_archives) != CLEAN
-    assert 'archives 卻沒有它的安裝包' in capsys.readouterr().err
+                run_command=system.run, stream_command=stream_then_drop_archives) == CLEAN
+    assert not cache_dir(environment).exists()
+    assert f'NOT-STASHED\tarchives 沒有 {GLU}、{OPENGL}' in capsys.readouterr().err
 
 
 def test_apt_failure_fails_the_step(
@@ -295,3 +299,68 @@ def test_dependency_upgraded_by_apt_is_cached_and_reported(
                 run_command=system.run, stream_command=stream_with_upgrade) == CLEAN
     assert (cache_dir(environment) / upgraded).read_bytes() == b'x11'
     assert 'UPGRADED\tlibx11-6:amd64\t1.0 → 2.0' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('case', ['partial', 'malformed', 'wrong-arch', 'absent'])
+def test_any_cache_problem_discards_the_cache_and_falls_back_green(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], case: str,
+) -> None:
+    """#1950 審查第 1 輪的探針：快取用不了或只裝一半時丟掉快取走套件站，回退成功就綠（修前四種都回 1）。"""
+    debs = dict(DEBS)
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        if case == 'partial' and 'dpkg' in argv:
+            # dpkg 裝到一半：相依那支裝上了、主角沒裝上；套件站那條路就不會再下載相依那支。
+            system.database[('libopengl0', 'amd64')] = ('1.7.0-1build1', INSTALLED)
+            raise subprocess.CalledProcessError(1, list(argv))
+        original(argv)
+        if case == 'partial' and 'install' in argv:
+            (system.archives / OPENGL).unlink()
+        if case == 'absent' and 'dpkg' in argv:
+            del system.database[('libglu1-mesa', 'amd64')]
+
+    if case == 'malformed':
+        debs['bad.deb'] = b''
+    if case == 'wrong-arch':
+        debs[GLU.replace('amd64', 'i386')] = debs.pop(GLU)
+        system.index['libglu1-mesa:i386=9.0.2-1.1build1'] = stanza(DEBS[GLU])
+    fill_cache(environment, debs)
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) == CLEAN
+    assert system.database[('libglu1-mesa', 'amd64')] == ('9.0.2-1.1build1', INSTALLED)
+    assert system.streamed[-1] == ('sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', 'libglu1-mesa')
+    assert not cache_dir(environment).exists()
+    err = capsys.readouterr().err
+    reason = {'partial': 'dpkg 裝快取的包失敗', 'malformed': 'bad.deb\t檔名認不出',
+              'wrong-arch': '架構 i386 不是本機的 amd64', 'absent': 'dpkg 裝完快取的包仍缺 libglu1-mesa'}[case]
+    assert reason in err and 'FALLBACK\t丟掉快取' in err and 'HIT\t' not in err
+
+
+def test_cache_from_an_older_mirror_version_is_used_and_its_version_is_printed(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """探針 drift：索引仍認得快取那一版時照用、不另承諾跟套件站最新版一致，裝了哪一版要印出來。"""
+    old = 'libglu1-mesa_8_amd64.deb'
+    system.index['libglu1-mesa:amd64=8'] = stanza(b'old')
+    fill_cache(environment, {old: b'old', OPENGL: DEBS[OPENGL]})
+    assert install(environment, system) == CLEAN
+    err = capsys.readouterr().err
+    assert f'RESTORED\t{old}' in err
+    assert f'PACKAGE\tlibglu1-mesa\t8\t{INSTALLED}' in err
+
+
+def test_blank_native_architecture_fails_before_touching_anything(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """探針 blank-arch：dpkg 講不出本機架構就判斷不了哪一支裝好了，什麼都不動、明確紅。"""
+    fill_cache(environment, DEBS)
+
+    def run(argv: Sequence[str]) -> str:
+        return '' if argv[0] == 'dpkg' else system.run(argv)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=run, stream_command=system.stream) != CLEAN
+    assert system.streamed == []
+    assert sorted(path.name for path in cache_dir(environment).glob('*.deb')) == sorted(DEBS)
+    assert '沒有傳回本機架構' in capsys.readouterr().err

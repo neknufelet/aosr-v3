@@ -6,10 +6,17 @@ ubuntu 映像沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。
 
 為什麼只補缺的：清單裡大多已在映像上。原本整串交給 `apt-get install`，已裝的只要套件站有新版就會跟著升級；
 2026-12-14 起 gcc-14 出了安全更新，清單裡的 libgomp1 連帶升 28 支、每片多抓 81.5 MB，套件站慢時撞 5 分上限
-（同一版映像 12-08、12-11 只抓 185 kB）。只補缺的，已裝的停在映像那一版，命中與未命中兩條路裝出來的一樣。
+（同一版映像 12-08、12-11 只抓 185 kB）。只補缺的，已裝的停在映像那一版。
 
-命中快取時不跑 `apt-get update`、不連套件站：逐支跟本機 apt 索引核 SHA256（索引的簽章在映像建置或上一次
-update 時就核過），全部對上才用 dpkg 裝；查不到、對不上或 dpkg 失敗就逐支印原因、改走套件站。
+三條路分開（#1950 審查第 1 輪）：
+* 用快取：快取裡每一支都認得出檔名、是本機架構或不分架構、跟本機 apt 索引核過 SHA256、蓋得住缺的，
+  才用 dpkg 一次裝；裝完清單每一支都在才算命中。不跑 `apt-get update`、不連套件站。
+* 回退：快取有任何一條不對（缺檔、檔名認不得、架構不對、雜湊不符、dpkg 失敗或只裝一半、裝完仍缺），
+  整批丟掉快取，改走一般的 `apt-get update` 加 `apt-get install` 那幾支；回退也失敗才紅。
+* 封存：只在這一跑本來就沒有快取時做（有快取的那一跑，存快取那一步本來就不跑）。存不齊就整個不存
+  （刪掉快取目錄，官方存快取那一步只會印警告），不讓一份不完整的快取留給下一跑；封存不影響這一步紅綠。
+版本：快取裝的是存快取那一跑套件站給的版本；之後套件站若出新版，命中的跑仍裝快取那一版（不另承諾一致），
+裝了哪一版逐支印在 PACKAGE 行。鑰匙帶映像版本，映像一換就重存。
 .deb 的安裝腳本能跑任意命令，所以這一步不是水管、由抄寫員包住（規矩卡 ci-jobs-cannot-die-quietly 第⑤條）。
 """
 from __future__ import annotations
@@ -63,9 +70,11 @@ def cache_key(environ: Mapping[str, str], architecture: Callable[[], str]) -> st
     return 'gmsh-apt-v1/' + '/'.join(quote(value, safe='') for value in values) + '/end'
 
 
-def _present(installed: Installed, native: str) -> set[str]:
-    return {package for (package, architecture), (_, status) in installed.items()
-            if status == INSTALLED and architecture in (native, 'all')}
+def _absent(installed: Installed, native: str) -> list[str]:
+    """清單裡沒有以本機架構或不分架構裝好的那幾支，照清單順序。"""
+    present = {package for (package, architecture), (_, status) in installed.items()
+               if status == INSTALLED and architecture in (native, 'all')}
+    return [package for package in PACKAGES if package not in present]
 
 
 def _archive_name(package: str, version: str, architecture: str) -> str:
@@ -73,38 +82,50 @@ def _archive_name(package: str, version: str, architecture: str) -> str:
     return f'{package}_{version.replace(":", "%3a")}_{architecture}.deb'
 
 
-def _from_cache(cache: Path, missing: Sequence[str], run_command: RunCommand,
-                stream_command: StreamCommand) -> bool:
-    """快取裡每一支都核過雜湊、而且蓋得住缺的那幾支，才用 dpkg 一次裝；任一條不成立就回 False 走套件站。"""
+def _unusable(path: Path, native: str, run_command: RunCommand) -> str:
+    """這一支快取包不能用的原因；能用回空字串。"""
+    try:
+        package, _, architecture = _deb_fields(path)
+    except ValueError:
+        return '檔名認不出套件、版本、架構'
+    if architecture not in (native, 'all'):
+        return f'架構 {architecture} 不是本機的 {native}'
+    try:
+        expected = _index_sha256(path, run_command)
+    except subprocess.CalledProcessError as exc:
+        return f'索引裡查不到 {package}（apt-cache 回 {exc.returncode}：{str(exc.stderr).strip()}）'
+    if not expected:
+        return '索引裡沒有這一版'
+    if hashlib.sha256(path.read_bytes()).hexdigest() not in expected:
+        return '雜湊跟索引不同'
+    return ''
+
+
+def _from_cache(cache: Path, missing: Sequence[str], native: str,
+                run_command: RunCommand, stream_command: StreamCommand) -> bool:
+    """用快取：每一條都成立才算命中；任何一條不成立就印原因、回 False 交給回退。"""
     debs = sorted(cache.glob('*.deb'))
     if not debs:
-        note('MISS\t沒有快取，走套件站')
+        note('MISS\t快取裡沒有安裝包')
         return False
-    trusted = True
-    for path in debs:
-        try:
-            expected = _index_sha256(path, run_command)
-        except subprocess.CalledProcessError as exc:
-            note(f'SKIPPED\t{path.name}\t索引裡查不到（apt-cache 回 {exc.returncode}：{str(exc.stderr).strip()}）')
-            trusted = False
-            continue
-        if not expected:
-            note(f'SKIPPED\t{path.name}\t索引裡沒有這一版')
-            trusted = False
-        elif hashlib.sha256(path.read_bytes()).hexdigest() not in expected:
-            note(f'SKIPPED\t{path.name}\t雜湊跟索引不同')
-            trusted = False
-    if not trusted:
-        note(f'MISS\t快取 {len(debs)} 支有不可信的，整批不用，走套件站')
+    reasons = {path.name: reason for path in debs if (reason := _unusable(path, native, run_command))}
+    for name, reason in reasons.items():
+        note(f'SKIPPED\t{name}\t{reason}')
+    if reasons:
+        note(f'MISS\t快取 {len(debs)} 支裡有 {len(reasons)} 支不能用')
         return False
     uncovered = sorted(set(missing) - {_deb_fields(path)[0] for path in debs})
     if uncovered:
-        note(f'MISS\t快取裡沒有 {"、".join(uncovered)}，走套件站')
+        note(f'MISS\t快取裡沒有 {"、".join(uncovered)}')
         return False
     try:
         stream_command(['sudo', 'dpkg', '-i', '--', *(str(path) for path in debs)])
     except subprocess.CalledProcessError as exc:
-        note(f'MISS\tdpkg 裝快取的包失敗（回 {exc.returncode}），走套件站')
+        note(f'MISS\tdpkg 裝快取的包失敗（回 {exc.returncode}），可能只裝了一半')
+        return False
+    absent = _absent(_installed(run_command), native)
+    if absent:
+        note(f'MISS\tdpkg 裝完快取的包仍缺 {"、".join(absent)}')
         return False
     for path in debs:
         note(f'RESTORED\t{path.name}\t{path.stat().st_size}')
@@ -112,56 +133,76 @@ def _from_cache(cache: Path, missing: Sequence[str], run_command: RunCommand,
     return True
 
 
-def _from_mirror(cache: Path, archives: Path, missing: Sequence[str], before: Installed,
-                 run_command: RunCommand, stream_command: StreamCommand) -> None:
-    """套件站只補缺的那幾支；裝完把這一跑新裝或換了版本的每一支安裝包存進快取目錄。"""
+def _from_mirror(missing: Sequence[str], stream_command: StreamCommand) -> None:
+    """一般的套件站安裝，只交缺的那幾支；失敗就丟出去讓這一步紅。"""
     stream_command(['sudo', 'apt-get', 'update', '-q'])
     stream_command(['sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', *missing])
-    after = _installed(run_command)
+
+
+def _stash(cache: Path, archives: Path, missing: list[str], before: Installed, after: Installed) -> None:
+    """把這一跑新裝或換了版本的每一支安裝包放進快取目錄；缺一支就整個不存，只印原因。"""
     changed = sorted(key for key, (version, status) in after.items()
                      if status == INSTALLED and before.get(key) != (version, status))
-    if not changed:
-        raise ValueError('apt 說裝完了，dpkg 資料庫卻沒有任何一支新裝或換版本')
+    sources = [archives / _archive_name(package, after[(package, architecture)][0], architecture)
+               for package, architecture in changed]
+    lacking = [path.name for path in sources if not path.is_file()]
+    if not changed or lacking:
+        if cache.exists():
+            shutil.rmtree(cache)
+        why = 'dpkg 資料庫沒有新裝或換版本的' if not changed else f'archives 沒有 {"、".join(lacking)}'
+        note(f'NOT-STASHED\t{why}；這一跑不存快取（快取目錄已刪，存快取那一步只會印警告）')
+        return
     cache.mkdir(parents=True, exist_ok=True)
-    for stale in cache.glob('*.deb'):
-        stale.unlink()
+    for path in sources:
+        shutil.copyfile(path, cache / path.name)
+        note(f'DEB\t{path.name}\t{path.stat().st_size}')
     for package, architecture in changed:
-        version = after[(package, architecture)][0]
-        source = archives / _archive_name(package, version, architecture)
-        if not source.is_file():
-            raise ValueError(f'{package}:{architecture}={version} 裝上了，archives 卻沒有它的安裝包，快取存不了')
-        shutil.copyfile(source, cache / source.name)
-        note(f'DEB\t{source.name}\t{source.stat().st_size}')
         if (package, architecture) in before:
-            note(f'UPGRADED\t{package}:{architecture}\t{before[(package, architecture)][0]} → {version}')
-    note(f'MISS\t走套件站補了 {len(changed)} 支，已放進快取目錄等未命中那一步存起來')
+            note(f'UPGRADED\t{package}:{architecture}\t{before[(package, architecture)][0]} → '
+                 f'{after[(package, architecture)][0]}')
+    _write_manifest(cache, missing, [path.name for path in sources])
+    note(f'STASHED\t{len(sources)} 支放進快取目錄，等存快取那一步存起來')
+
+
+def _write_manifest(cache: Path, missing: list[str], debs: list[str]) -> None:
+    """快取目錄永遠帶一份清單：映像什麼都不缺時快取也不是空目錄，內容看得出那一跑補了什麼。"""
+    cache.mkdir(parents=True, exist_ok=True)
+    manifest = {'packages': list(PACKAGES), 'missing': missing, 'debs': sorted(debs)}
+    (cache / MANIFEST_FILENAME).write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
 
 
 def install(runner_temp: Path, archives: Path, run_command: RunCommand, stream_command: StreamCommand) -> None:
-    """只補映像缺的；命中走 dpkg、未命中走套件站並留安裝包；最後核清單每一支都裝好。"""
+    """只補映像缺的；先試快取、不行就回退到套件站；最後核清單每一支都裝好，這一步的紅綠只看這一條。"""
     native = run_command(['dpkg', '--print-architecture']).strip()
     if not native:
-        raise ValueError('dpkg 沒有傳回本機架構')
+        raise ValueError('dpkg 沒有傳回本機架構，判斷不了哪一支裝好了；什麼都沒動')
     before = _installed(run_command)
-    missing = [package for package in PACKAGES if package not in _present(before, native)]
+    missing = _absent(before, native)
     cache = runner_temp / CACHE_SUBDIR
-    cache.mkdir(parents=True, exist_ok=True)
     if not missing:
         note(f'映像上 {len(PACKAGES)} 支都在，不裝、不連套件站')
+        _write_manifest(cache, [], [])
     else:
         note(f'映像缺 {len(missing)} 支：{"、".join(missing)}；已裝的不升級')
-        if not _from_cache(cache, missing, run_command, stream_command):
-            _from_mirror(cache, archives, missing, before, run_command, stream_command)
-    present = _present(_installed(run_command), native)
-    absent = [package for package in PACKAGES if package not in present]
+        had_cache = any(cache.glob('*.deb'))
+        if not had_cache:
+            note('MISS\t沒有快取，走套件站')
+            _from_mirror(missing, stream_command)
+            _stash(cache, archives, missing, before, _installed(run_command))
+        elif not _from_cache(cache, missing, native, run_command, stream_command):
+            shutil.rmtree(cache)
+            still = _absent(_installed(run_command), native)
+            note(f'FALLBACK\t丟掉快取，走套件站補 {"、".join(still) or "（快取已裝齊，只核對）"}')
+            if still:
+                _from_mirror(still, stream_command)
+    final = _installed(run_command)
+    absent = _absent(final, native)
     if absent:
         raise ValueError(f'裝完仍缺：{"、".join(absent)}')
-    # 清單永遠在：映像什麼都不缺時快取目錄也不是空的（官方快取不收空目錄），內容看得出這一跑補了什麼。
-    manifest = {'packages': list(PACKAGES), 'missing': missing,
-                'debs': sorted(path.name for path in cache.glob('*.deb'))}
-    (cache / MANIFEST_FILENAME).write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
     for package in PACKAGES:
-        note(f'PACKAGE\t{package}\t{INSTALLED}')
+        version, status = next(found for (name, architecture), found in final.items()
+                               if name == package and architecture in (native, 'all') and found[1] == INSTALLED)
+        note(f'PACKAGE\t{package}\t{version}\t{status}')
 
 
 def main(argv: Sequence[str] | None = None, *, environ: Mapping[str, str] | None = None,
