@@ -542,14 +542,15 @@ def _relisted(page: Page, act: Callable[[], None]) -> None:
     """封存、搬回要等伺服器搬完檔（那一次 POST），再依序重讀方案、結果清單，最後才是已封存那一塊（/api/archive）：
     等搬完之後的那一次 /api/archive 回來且畫好新列，再看那一列不見了沒、游標落在哪、封存區有幾包——
     不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。
-    「搬完之後」看的是請求什麼時候發，不看回覆什麼時候到：進 04 那一下背景重讀（home.js openResults）在搬之前就發出的
-    /api/archive，回覆可能晚於 POST 才到，內容是搬之前的；拿它當答案，畫面早已畫好搬後的列，就永遠對不上（#1834）。"""
+    「搬完之後」看的是請求什麼時候發，不看回覆什麼時候到：只認 POST 回覆之後才發出的那一次。進 04 那一下背景重讀
+    （home.js openResults）在搬之前（甚至在叫這支之前）就發出的 /api/archive，回覆可能晚於 POST 才到，內容是搬之前的；
+    拿它當答案，畫面早已畫好搬後的列，就永遠對不上（#1834）。"""
     moved: list[str] = []
-    sent_before_move: list[Request] = []
+    sent_after_move: list[Request] = []
 
     def note_archive_request(request: Request) -> None:
-        if not moved and request.method == "GET" and urlsplit(request.url).path == "/api/archive":
-            sent_before_move.append(request)
+        if moved and request.method == "GET" and urlsplit(request.url).path == "/api/archive":
+            sent_after_move.append(request)
 
     def archive_listed_after_move(response: Response) -> bool:
         path = urlsplit(response.url).path
@@ -557,7 +558,7 @@ def _relisted(page: Page, act: Callable[[], None]) -> None:
                                                    (path.startswith("/api/schemes/") and path.endswith("/archive"))):
             moved.append(path)
         return (bool(moved) and response.request.method == "GET" and path == "/api/archive"
-                and response.request not in sent_before_move)
+                and response.request in sent_after_move)
 
     page.on("request", note_archive_request)
     try:
