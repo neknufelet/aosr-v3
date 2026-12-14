@@ -85,20 +85,28 @@ def test_settings_reject_invalid_fields(tmp_path: Path, field: str, value: objec
 
 
 @pytest.mark.parametrize("seed", [0, 2**32 - 1])
-def test_seeds_at_both_ends_reach_the_sampler(seed: int) -> None:
+def test_seeds_at_both_ends_reach_the_sampler(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1358 審查：種子範圍的兩端，設定收下、取樣器也建得起來（範圍跟取樣器真正收的一樣）。"""
+    from optuna.samplers import TPESampler
+
+    from aosr.search import sampler as sampler_module
     from aosr.search.sampler import SamplerAdapter
     from aosr.search.settings import SearchSettings
 
+    received: list[int | None] = []
+
+    def recording(*, seed: int | None, n_startup_trials: int, constant_liar: bool) -> TPESampler:
+        received.append(seed)
+        return TPESampler(seed=seed, n_startup_trials=n_startup_trials, constant_liar=constant_liar)
+
+    monkeypatch.setattr(sampler_module, "TPESampler", recording)
     settings = SearchSettings.model_validate(settings_document() | {"seed": seed})
     sampler_settings = settings.sampler_settings()
     assert sampler_settings.seed == seed
     first = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
     again = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
-    other_settings = SearchSettings.model_validate(settings_document() | {"seed": seed ^ 1}).sampler_settings()
-    other = SamplerAdapter({"x": (0.0, 1.0)}, other_settings).ask_batch(1)
+    assert received == [seed, seed]
     assert first == again
-    assert first != other
     assert 0.0 <= first[0].params["x"] <= 1.0
 
 
