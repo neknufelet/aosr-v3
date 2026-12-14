@@ -126,6 +126,17 @@ def _uv_env(worktree: Path, base_env: Mapping[str, str], *, for_pytest: bool) ->
     return env
 
 
+def _has_commit(worktree: Path, rev: str, *, timeout: int) -> bool:
+    probe = subprocess.run(
+        [VCS, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+        cwd=worktree,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    return probe.returncode == 0
+
+
 def checkout_ref(
     *,
     worktree: Path,
@@ -145,17 +156,13 @@ def checkout_ref(
     if fetch:
         if ref.startswith("origin/"):
             branch = ref.removeprefix("origin/")
-            _run_cmd([VCS, "fetch", "origin", branch], cwd=worktree, what=f"抓取 origin/{branch}", timeout=timeout)
-        else:
-            probe = subprocess.run(
-                [VCS, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-                cwd=worktree,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-            if probe.returncode != 0:
-                _run_cmd([VCS, "fetch", "origin"], cwd=worktree, what="抓取遠端提交", timeout=timeout)
+            # pytest 開場鉤子會鏡像 origin/status，順手一起抓齊，避免全新 clone 起跑就撞缺 ref。
+            targets = [branch] if branch == "status" else [branch, "status"]
+            _run_cmd([VCS, "fetch", "origin", *targets], cwd=worktree, what=f"抓取 origin/{branch}", timeout=timeout)
+        elif not _has_commit(worktree, ref, timeout=timeout):
+            _run_cmd([VCS, "fetch", "origin"], cwd=worktree, what="抓取遠端提交", timeout=timeout)
+        elif not _has_commit(worktree, "origin/status", timeout=timeout):
+            _run_cmd([VCS, "fetch", "origin", "status"], cwd=worktree, what="抓取 origin/status", timeout=timeout)
     _run_cmd([VCS, "checkout", "--detach", ref], cwd=worktree, what=f"切到 {ref}", timeout=timeout)
     head = _run_cmd([VCS, "rev-parse", "HEAD"], cwd=worktree, what="讀取提交號", timeout=timeout).stdout.strip()
     if not head:

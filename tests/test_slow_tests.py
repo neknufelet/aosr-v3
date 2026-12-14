@@ -208,7 +208,7 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
     )
 
     assert code == CLEAN
-    assert any(c.argv == ("git", "fetch", "origin", "batch/1214-05") for c in fake.calls)
+    assert any(c.argv == ("git", "fetch", "origin", "batch/1214-05", "status") for c in fake.calls)
     assert any(c.argv == ("git", "checkout", "--detach", "origin/batch/1214-05") for c in fake.calls)
     sync_call = next(c for c in fake.calls if c.argv[:2] == ("uv", "sync"))
     assert "--locked" in sync_call.argv and "gpu" not in " ".join(sync_call.argv)
@@ -243,6 +243,7 @@ def test_run_exam_red_returns_violation_and_lists_failed_tests(
         (0, "true\n", ""),  # rev-parse --is-inside-work-tree
         (0, "", ""),  # git status --porcelain
         (0, f"{FAKE_COMMIT}\n", ""),  # rev-parse --verify commit
+        (0, f"{FAKE_COMMIT}\n", ""),  # rev-parse --verify origin/status
         (0, "", ""),  # git checkout --detach <commit>
         (0, f"{FAKE_COMMIT}\n", ""),  # git rev-parse HEAD
         (0, "", ""),  # uv sync --locked
