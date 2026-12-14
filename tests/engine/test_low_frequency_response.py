@@ -86,6 +86,9 @@ def test_two_channels_independent_formula_and_stage_one_components(axis: LowFreq
 
 
 def test_pipeline_produces_low_frequency_without_stage_one_scene_prerequisites() -> None:
+    from aosr.scoring.contract import EvaluationState
+    from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+    from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
     from tests.engine._stage_one_cases import scheme
     from tests.engine.test_scheme_pipeline import _run_control
     item = scheme().model_copy(update={"source_model": "product_default"})
@@ -93,7 +96,25 @@ def test_pipeline_produces_low_frequency_without_stage_one_scene_prerequisites()
     category = next((e for e in result.candidate.evaluations
                      if e.category is QualityCategory.LOW_FREQUENCY_RESPONSE), None)
     assert category is not None, "evaluate_parts 漏接低頻頻響"
-    assert category.payload is not None, category.reason_codes
+    assert category.state is EvaluationState.MEASURED, category.reason_codes
+    assert category.reason_codes == ()
+    assert category.source_model_fingerprint is None
+    assert isinstance(category.payload, LowFrequencyResponsePayload)
+    curves: dict[tuple[str, str], tuple[float, ...]] = {}
+    frequencies: dict[tuple[str, str], tuple[float, ...]] = {}
+    for pair in result.pairs:
+        assert pair.report.points is not None
+        curves[pair.speaker_id, pair.receiver_id] = tuple(
+            p.fem_energy for p in pair.report.points if p.fem_energy is not None)
+        frequencies[pair.speaker_id, pair.receiver_id] = tuple(
+            p.frequency_hz for p in pair.report.points if p.fem_energy is not None)
+    settings = stage_one_score_settings(load_quality_targets(TARGETS), item.purpose)
+    expected = evaluate_stage_one_low_frequency(_expected_input(result, curves, frequencies),
+                                                scoring_range_hz=settings.scored_range_hz)
+    assert category.payload.evaluation == expected
+    first = score_stage_one(expected, settings)
+    assert {q.name: q.value for q in category.raw_quantities} == {
+        component.name: component.value_db for component in first.components}
 
 
 def test_low_frequency_cost_flips_ranking_without_affecting_other_costs() -> None:

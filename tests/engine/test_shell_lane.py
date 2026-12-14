@@ -824,7 +824,8 @@ def test_single_precision_room_away_from_the_origin_still_merges(settings: RoomS
     room = _shoebox_shell(16)
     shell = RoomShell("m", tuple(LayerTriangle(t.layer, moved(t.a), moved(t.b), moved(t.c)) for t in room.shell),
                       (), (), ())
-    shell_late_geometry(_faces(shell, settings), patch_edge_m=2.0, max_patches=900)
+    geometry = shell_late_geometry(_faces(shell, settings), patch_edge_m=2.0, max_patches=900)
+    assert geometry.patch_count == 832
 
 
 def _stacked_triangle_partitions(settings: RoomShellImportSettings, shift: float) -> set[frozenset[frozenset[float]]]:
