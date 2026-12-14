@@ -955,17 +955,16 @@ def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], Dept
 def zone_limit_routes(range_check: RangeCheck | None,
                       depth_targets: Callable[[], DepthTargets] | None = None,
                       symmetry: Callable[[object, object], dict[str, object]] | None = None) -> list[Route]:
-    """``POST /api/zone-limits``：收 ``{"scheme": 草稿, "design": 設計設定或 null}``，內容有問題一律回 200 照講。
-    ``symmetry`` 給了就順便回左右對稱的配對（#1206，鍵 ``symmetry``；算法在 ``zone_symmetry``，網頁只照著畫）：
-    分區頁每次改動後本來就會問這一支，配對跟著同一份草稿、同一個世代號回來。
-    分區畫面傳 include_candidate_rows 取得每個搜尋區算好的候選；其他呼叫沿用只傳清單有變的區。"""
+    """方案與設計的限制檢查，選填 ``symmetry`` 一起回左右配對（#1206）。
+    分區畫面可傳 include_candidate_rows 取得每個搜尋區的候選，或傳 include_face_labels 取得牆面字母和牆段。"""
 
-    def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool) -> dict[str, object]:
+    def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool, include_face_labels: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)
         result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows, range_mm=True)
-        if result["status"] == "checked":
-            show_limit_faces(scheme, result, snapshot)
-        refused = _draft_reference_only(scheme, design, snapshot, cast(dict[str, FaceLabel], result.get("face_labels", {})))
+        faces = show_limit_faces(scheme, result, snapshot) if result["status"] == "checked" else {}
+        if include_face_labels and faces:
+            result["face_labels"] = faces
+        refused = _draft_reference_only(scheme, design, snapshot, faces)
         if refused:
             result["reference_only"] = refused
         flagged = reference_zones(scheme)
@@ -983,7 +982,8 @@ def zone_limit_routes(range_check: RangeCheck | None,
             return JSONResponse({"error": "限制檢查的請求不是 JSON"}, status_code=400)
         if not isinstance(body, dict) or not isinstance(body.get("scheme"), dict):
             return JSONResponse({"error": "限制檢查的請求要有 scheme（整份方案）"}, status_code=400)
-        return JSONResponse(await run_in_threadpool(judged, body["scheme"], body.get("design"), body.get("include_candidate_rows") is True))
+        return JSONResponse(await run_in_threadpool(judged, body["scheme"], body.get("design"),
+                                                    body.get("include_candidate_rows") is True, body.get("include_face_labels") is True))
 
     async def candidates(request: Request) -> Response:
         if depth_targets is None:

@@ -177,7 +177,8 @@ def limit_block_name(document: Mapping[str, object], faces: Mapping[str, FaceLab
     return f"{base}（{special}）" if special else base
 
 
-def show_limit_faces(document: dict[str, object], reply: dict[str, object], provider: Callable[[], DepthTargets] | None) -> None:
+def show_limit_faces(document: dict[str, object], reply: dict[str, object],
+                     provider: Callable[[], DepthTargets] | None) -> dict[str, FaceLabel]:
     """用限制判決的結構組字，保留原有的拒絕原因與順序。"""
     faces = face_labels(document, draft_room(document))
     walls = cast(dict[str, list[dict[str, str]]], reply["walls"])
@@ -197,4 +198,5 @@ def show_limit_faces(document: dict[str, object], reply: dict[str, object], prov
                     peer = line["text"].removeprefix("跟 ").removesuffix(" 重疊")
                     line["text"] = f"跟 {limit_block_name(document, faces, wall, peer, provider)} 重疊"
                 refusals.append(f"{title}：{line['text']}")
-    reply.update(face_labels=faces, refusals=refusals)
+    reply["refusals"] = refusals
+    return faces

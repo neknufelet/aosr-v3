@@ -169,7 +169,7 @@ def test_new_check_flashes_the_summary_tag(front_picker: Page) -> None:
 
 
 def test_apply_button_names_the_selected_zone(front_picker: Page) -> None:
-    expect(front_picker.locator("#zone-panel-apply")).to_have_text("套用到第 1 區", timeout=1200)
+    expect(front_picker.locator("#zone-panel-apply")).to_have_text("套用到 A-1", timeout=1200)
     front_picker.locator("#zone-panel-cancel").click()
     _click_zone(front_picker, "yL/z3")
-    expect(front_picker.locator("#zone-panel-apply")).to_have_text("套用到第 3 區")
+    expect(front_picker.locator("#zone-panel-apply")).to_have_text("套用到 A-3")
