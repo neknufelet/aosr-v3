@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_baseline_auto_browser import _routes, _zones
@@ -85,13 +85,69 @@ def test_uncertainty_can_switch_channels_without_showing_the_overview_cards(trea
     expect(treated_page.locator("#result-treatment-title")).to_be_hidden()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
     legend = treated_page.locator("#summary-chart .rs-key")
-    for channel, word, other in (("右", "右聲道", "左聲道"), ("左", "左聲道", "右聲道")):
-        controls.get_by_role("button", name=channel, exact=True).click(timeout=2_000)
+    for channel, word, other in (("L", "右聲道", "左聲道"), ("R", "左聲道", "右聲道")):
+        button = controls.get_by_role("button", name=channel, exact=True)
+        button.click(timeout=2_000)
         expect(legend).to_contain_text(word)
         expect(legend).not_to_contain_text(other)
-    controls.get_by_role("button", name="左右", exact=True).click()
+        button.click(timeout=2_000)
     expect(legend).to_contain_text("左聲道")
     expect(legend).to_contain_text("右聲道")
+
+
+@pytest.mark.parametrize("tab", ["總覽", "頻響", "不確定"])
+def test_primary_frequency_channels_stay_on_until_toggled(treated_page: Page, tab: str) -> None:
+    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    controls = treated_page.get_by_role("group", name="看哪一支喇叭")
+    buttons = controls.get_by_role("button")
+    expect(buttons).to_have_text(["L", "R"], timeout=2_000)
+    left, right = buttons.all()
+    expect(left).to_have_css("background-color", "rgb(127, 178, 232)")
+    expect(right).to_have_css("background-color", "rgb(243, 154, 91)")
+    _assert_visible_channels(treated_page, left, right, {"L", "R"})
+
+    left.click()
+    _assert_visible_channels(treated_page, left, right, {"R"})
+    expect(left).to_have_css("border-top-color", "rgb(127, 178, 232)")
+    expect(right).to_be_disabled()
+    right.evaluate("node => node.click()")
+    _assert_visible_channels(treated_page, left, right, {"R"})
+
+    left.click()
+    _assert_visible_channels(treated_page, left, right, {"L", "R"})
+    right.click()
+    _assert_visible_channels(treated_page, left, right, {"L"})
+    expect(right).to_have_css("border-top-color", "rgb(243, 154, 91)")
+    expect(left).to_be_disabled()
+    left.evaluate("node => node.click()")
+    _assert_visible_channels(treated_page, left, right, {"L"})
+
+    right.click()
+    _assert_visible_channels(treated_page, left, right, {"L", "R"})
+
+
+def _assert_visible_channels(page: Page, left: Locator, right: Locator, active: set[str]) -> None:
+    expected = {"L": ("左聲道", BLUE), "R": ("右聲道", ORANGE)}
+    legend = page.locator("#summary-chart .rs-key span")
+    strokes = page.locator("#summary-chart canvas").evaluate(
+        "node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
+    assert {tuple(stroke) for stroke in strokes or [] if stroke[0] in (BLUE, ORANGE)} == {
+        (color, dashed) for side, (_, color) in expected.items() if side in active for dashed in (False, True)}
+    expect(legend).to_have_count(2 * len(active))
+    for side, button in (("L", left), ("R", right)):
+        speaker, _ = expected[side]
+        expect(button).to_have_attribute("aria-pressed", str(side in active).lower())
+        expect(legend.filter(has_text=speaker)).to_have_count(2 if side in active else 0)
+
+
+def test_primary_frequency_channel_selection_persists_across_tabs(treated_page: Page) -> None:
+    controls = treated_page.get_by_role("group", name="看哪一支喇叭")
+    left, right = (controls.get_by_role("button", name=name, exact=True) for name in ("L", "R"))
+    expect(right).to_be_visible(timeout=2_000)
+    right.click()
+    for tab in ("頻響", "不確定", "總覽"):
+        treated_page.get_by_role("tab", name=tab, exact=True).click()
+        _assert_visible_channels(treated_page, left, right, {"L"})
 
 
 def test_frequency_details_keep_the_channel_color_at_each_position(treated_page: Page) -> None:

@@ -12,7 +12,7 @@ const VIEWS = ["3d", "plan", "side"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
 const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, role: null, path: null};
-const mainResponse = {range: "low", channel: "both"};
+const mainResponse = {range: "low", channels: new Set(["left", "right"])};
 let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
@@ -415,15 +415,30 @@ function responseLine(curve, original = false) {
     stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
 
+function visibleResponseChannels(lines) {
+  const available = new Set(lines.map((curve) => curve.role));
+  const selected = new Set([...available].filter((role) => mainResponse.channels.has(role)));
+  // 切到只有另一個聲道有資料的頻段或方案時，仍畫出有資料的聲道。
+  const shown = selected.size ? selected : available;
+  for (const button of byId("result-response-controls").querySelectorAll("[data-channel]")) {
+    const role = button.dataset.channel, pressed = shown.has(role);
+    button.hidden = !available.has(role);
+    button.disabled = pressed && shown.size === 1;
+    button.setAttribute("aria-pressed", String(pressed));
+  }
+  return shown;
+}
+
 function panePrimaryResponse(pane) {
-  const overview = first.tab === "overview", filterChannels = overview || first.tab === "unsure";
+  const overview = first.tab === "overview";
   const read = pickedChoice?.preview || first.view;
   const upTo = overview && mainResponse.range === "low" ? 300 : Infinity;
-  const channel = filterChannels ? mainResponse.channel : "both";
-  const chosen = (item) => item.receiver_role === "primary" && (channel === "both" || item.role === channel);
-  const after = curves(read, chosen, upTo).filter((curve) => curve.x.length > 1);
+  const primary = (item) => item.receiver_role === "primary";
+  const lines = curves(read, primary, upTo).filter((curve) => curve.x.length > 1);
+  const channels = visibleResponseChannels(lines);
+  const after = lines.filter((curve) => channels.has(curve.role));
   const original = !pickedChoice && first.baseline && (!overview || byId("result-overlay").checked);
-  const before = original ? curves(first.baseline, chosen, upTo) : [];
+  const before = original ? curves(first.baseline, (item) => primary(item) && channels.has(item.role), upTo) : [];
   const matching = before.filter((curve) => after.length && sameAxis(curve.x, after[0].x));
   const box = element("div", "rs-chart");
   box.id = "summary-chart";
@@ -437,10 +452,6 @@ function panePrimaryResponse(pane) {
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 
   byId("result-overlay-label").hidden = !overview || Boolean(pickedChoice) || !first.baseline;
-  for (const button of byId("result-response-controls").querySelectorAll("[data-channel]")) {
-    const role = button.dataset.channel;
-    button.hidden = role !== "both" && !read.frequency_responses.some((item) => item.role === role);
-  }
 }
 
 // 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz 的主位頻響、淡帶＝主位與周圍各點的範圍。
@@ -654,7 +665,7 @@ function drawPane() {
   pane.replaceChildren();
   pane.dataset.pane = first.tab;
   const controls = byId("result-response-controls");
-  controls.hidden = first.tab !== "overview" && first.tab !== "unsure";
+  controls.hidden = PANES[first.tab] !== panePrimaryResponse;
   for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
   byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
@@ -848,12 +859,22 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("result-opened").onclick = () => pickChoice(null);
   byId("result-overlay").onchange = drawPane;
   const controls = byId("result-response-controls");
-  for (const button of controls.querySelectorAll("[data-range], [data-channel]")) {
-    const key = button.hasAttribute("data-range") ? "range" : "channel";
+  const ranges = controls.querySelectorAll("[data-range]");
+  for (const button of ranges) {
     button.onclick = () => {
-      mainResponse[key] = button.dataset[key];
-      for (const other of controls.querySelectorAll(`[data-${key}]`))
+      mainResponse.range = button.dataset.range;
+      for (const other of ranges)
         other.setAttribute("aria-pressed", String(other === button));
+      drawPane();
+    };
+  }
+  for (const button of controls.querySelectorAll("[data-channel]")) {
+    const role = button.dataset.channel;
+    button.style.setProperty("--rs-channel-color", frequencyStroke(role));
+    button.onclick = () => {
+      if (button.disabled || button.hidden) return;
+      if (mainResponse.channels.has(role)) mainResponse.channels.delete(role);
+      else mainResponse.channels.add(role);
       drawPane();
     };
   }
