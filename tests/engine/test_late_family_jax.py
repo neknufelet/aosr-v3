@@ -1,7 +1,6 @@
 """晚期一族與交接的 CPU 冷子行程考卷；參考、差分與契約裁判獨立於 JAX 實作。"""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -16,11 +15,6 @@ from aosr.runtime import child_process_env, configure_jax
 from tests.engine._late_family_cases import CASES, air_fraction, alpha_rows, furniture_area, problem, reference, with_alpha
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
-
-
-def test_public_array_entries_exist() -> None:
-    assert importlib.util.find_spec("aosr.physics.late_family_jax") is not None
-    assert importlib.util.find_spec("aosr.physics.crossover_jax") is not None
 
 
 @pytest.fixture(scope="module")

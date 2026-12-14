@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
 import os
@@ -20,12 +19,6 @@ if TYPE_CHECKING:
     from aosr.search.ledger import Ledger, LedgerHeader, LedgerRow
     from aosr.search.settings import SearchSettings
     from aosr.search.store import SearchStore
-
-
-def test_ledger_contract_is_available(tmp_path: Path) -> None:
-    """缺少帳本介面時明確失敗。"""
-    assert tmp_path.is_dir()
-    assert importlib.util.find_spec("aosr.search.ledger") is not None
 
 
 @pytest.fixture

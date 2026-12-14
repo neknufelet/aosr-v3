@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -17,12 +16,6 @@ from tests.engine._search_store_cases import purpose_settings, reference_project
 
 if TYPE_CHECKING:
     from aosr.search.store import SearchStore
-
-
-def test_store_contract_is_available(tmp_path: Path) -> None:
-    """缺少搜尋存放介面時明確失敗。"""
-    assert tmp_path.is_dir()
-    assert importlib.util.find_spec("aosr.search.store") is not None
 
 
 @pytest.fixture

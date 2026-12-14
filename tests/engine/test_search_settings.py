@@ -1,6 +1,5 @@
 """搜尋總表的考卷：必填停止條件、取樣設定與內容指紋。"""
 
-import importlib.util
 import hashlib
 import json
 import math
@@ -10,12 +9,6 @@ import pytest
 from pydantic import ValidationError
 
 from tests.engine._search_store_cases import settings_document
-
-
-def test_settings_contract_is_available(tmp_path: Path) -> None:
-    """缺少搜尋總表時明確失敗，不把收集失敗當成有效紅燈。"""
-    assert tmp_path.is_dir()
-    assert importlib.util.find_spec("aosr.search.settings") is not None
 
 
 @pytest.mark.parametrize("field", ["budget", "convergence_run"])
@@ -92,13 +85,32 @@ def test_settings_reject_invalid_fields(tmp_path: Path, field: str, value: objec
 
 
 @pytest.mark.parametrize("seed", [0, 2**32 - 1])
-def test_seeds_at_both_ends_reach_the_sampler(seed: int) -> None:
+def test_seeds_at_both_ends_reach_the_sampler(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1358 審查：種子範圍的兩端，設定收下、取樣器也建得起來（範圍跟取樣器真正收的一樣）。"""
+    from optuna.samplers import TPESampler
+
+    from aosr.search import sampler as sampler_module
     from aosr.search.sampler import SamplerAdapter
     from aosr.search.settings import SearchSettings
 
+    received: list[int | None] = []
+
+    def recording(*, seed: int | None, n_startup_trials: int, constant_liar: bool) -> TPESampler:
+        received.append(seed)
+        return TPESampler(seed=seed, n_startup_trials=n_startup_trials, constant_liar=constant_liar)
+
+    monkeypatch.setattr(sampler_module, "TPESampler", recording)
     settings = SearchSettings.model_validate(settings_document() | {"seed": seed})
-    SamplerAdapter({"x": (0.0, 1.0)}, settings.sampler_settings())
+    sampler_settings = settings.sampler_settings()
+    assert sampler_settings.seed == seed
+    first = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
+    again = SamplerAdapter({"x": (0.0, 1.0)}, sampler_settings).ask_batch(1)
+    other_settings = SearchSettings.model_validate(settings_document() | {"seed": seed ^ 1}).sampler_settings()
+    other = SamplerAdapter({"x": (0.0, 1.0)}, other_settings).ask_batch(1)
+    assert received == [seed, seed, seed ^ 1]
+    assert first == again
+    assert first != other
+    assert 0.0 <= first[0].params["x"] <= 1.0
 
 
 def test_params_page_shows_the_seed_range_the_settings_accept() -> None:
