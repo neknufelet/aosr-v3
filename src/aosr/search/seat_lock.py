@@ -234,42 +234,68 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
             check_clear_of_shell(project)
 
 
+_Pair = tuple[float, float]  # 一格的（下限, 上限）公尺
+
+
 def _shortest_side_wall_m(project: Scheme, settings: LayoutSettings) -> float:
     """整個房型範圍裡「較長那一面」側牆最短可能多長（下界）：任一面側牆超過上限，這間房就建不成。
 
     側牆是前後兩個真轉角連成的斜線（plan_walls 的轉角）：前後長取下限、兩端內推取最接近的一對；
-    切角沿側牆的腿從兩端照實扣（沒真的切時牆更長），只扣可能真切的角。照 plan_walls._effective，
-    任一條腿最多不超過長度容差、或兩條腿加起來（斜牆長度的上界）都還比最短牆短的角，整個範圍都不切。
+    切角沿側牆的腿從兩端照實扣（沒真的切時牆更長），只扣可能真切的角（見 ``leg``）。
     """
     limits = settings.room_range
     assert limits is not None
-    axis = "Lx" if settings.front_wall in ("x0", "xL") else "Ly"
-    depth_span = getattr(limits, axis)
-    depth: float = getattr(project.scene.room_m, axis) if depth_span is None else depth_span.low
+    depth_axis, width_axis = ("Lx", "Ly") if settings.front_wall in ("x0", "xL") else ("Ly", "Lx")
+
+    def bounds(axis: str) -> tuple[float, float]:
+        span, fixed = getattr(limits, axis), getattr(project.scene.room_m, axis)
+        return (fixed, fixed) if span is None else (span.low, span.high)
+
+    (depth, depth_high), (width_low, _) = bounds(depth_axis), bounds(width_axis)
     plan, walls = project.scene.plan, plan_limits()
-
-    def leg(end_high: float, side_high: float) -> float:
-        never = end_high <= walls.tolerance_m or side_high <= walls.tolerance_m or walls.too_short(end_high + side_high)
-        return 0.0 if never else side_high
-
     if limits.plan is None:
         if plan is None:
             return depth
-        sides = [((side.front_inset_m,) * 2, (side.back_inset_m,) * 2, leg(front.along_end_m, front.along_side_m),
-                  leg(back.along_end_m, back.along_side_m))
-                 for side, front, back in ((plan.left, plan.front_left, plan.back_left),
-                                           (plan.right, plan.front_right, plan.back_right))]
+
+        def fixed(value: float) -> _Pair:
+            return value, value
+
+        sides: list[tuple[_Pair, _Pair, tuple[_Pair, _Pair], tuple[_Pair, _Pair]]] = [
+            (fixed(side.front_inset_m), fixed(side.back_inset_m), (fixed(front.along_end_m), fixed(front.along_side_m)),
+             (fixed(back.along_end_m), fixed(back.along_side_m)))
+            for side, front, back in ((plan.left, plan.front_left, plan.back_left),
+                                      (plan.right, plan.front_right, plan.back_right))]
+        end_insets = {"front": plan.left.front_inset_m + plan.right.front_inset_m,
+                      "back": plan.left.back_inset_m + plan.right.back_inset_m}
     else:
         cells = {name: (value, value) for name, value in zip(layout.PLAN_QUANTITIES, layout.plan_values(plan), strict=True)}
         cells |= {name: (span.low, span.high) for name, span in zip(layout.PLAN_QUANTITIES, limits.plan.spans(), strict=True)
                   if span is not None}
-        front_leg, back_leg = (leg(cells[f"plan_{end}_corner_end"][1], cells[f"plan_{end}_corner_side"][1])
-                               for end in ("front", "back"))
-        sides = [(cells["plan_side_front_inset"], cells["plan_side_back_inset"], front_leg, back_leg)]
+        sides = [(cells["plan_side_front_inset"], cells["plan_side_back_inset"],
+                  (cells["plan_front_corner_end"], cells["plan_front_corner_side"]),
+                  (cells["plan_back_corner_end"], cells["plan_back_corner_side"]))]
+        end_insets = {"front": 2.0 * cells["plan_side_front_inset"][1], "back": 2.0 * cells["plan_side_back_inset"][1]}
 
-    def shortest(front: tuple[float, float], back: tuple[float, float], front_leg: float, back_leg: float) -> float:
+    def leg(end: str, corner: tuple[_Pair, _Pair], near: _Pair, far: _Pair) -> float:
+        """這個角沿側牆的腿最多扣多少；照 plan_walls._effective，整個範圍都不切的角不扣。
+
+        任一條腿最多不超過長度容差就不切。端牆可能縮成一點時 _effective 照給的腿算有切，照扣。其餘用斜牆長度的上界：
+        端牆方向固定、側牆傾角隨內推差變，斜牆平方是 e² + s² + 2·e·s·c，c 是側牆傾角的餘弦項、取整個範圍最大值；
+        對 e、s 是凸的，最大值落在兩腿上限的頂點。上界再加長度容差吸收浮點捨入（同建檔預檢的選項 A），還短於最短牆就不切。
+        """
+        e, s = corner[0][1], corner[1][1]
+        if e <= walls.tolerance_m or s <= walls.tolerance_m:
+            return 0.0
+        if width_low - end_insets[end] <= 0.0:
+            return s
+        gap = near[1] - far[0]
+        cosine = gap / math.hypot(depth if gap >= 0.0 else depth_high, gap)
+        reach = math.sqrt(max(e * e + s * s + 2.0 * e * s * cosine, e * e, s * s))
+        return 0.0 if walls.too_short(reach + walls.tolerance_m) else s
+
+    def shortest(front: _Pair, back: _Pair, front_corner: tuple[_Pair, _Pair], back_corner: tuple[_Pair, _Pair]) -> float:
         gap = max(0.0, back[0] - front[1], front[0] - back[1])
-        return math.hypot(depth, gap) - front_leg - back_leg
+        return math.hypot(depth, gap) - leg("front", front_corner, front, back) - leg("back", back_corner, back, front)
 
     return max(shortest(*side) for side in sides)
 

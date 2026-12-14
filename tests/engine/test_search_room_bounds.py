@@ -318,6 +318,9 @@ def _side_wall_layout(back_inset: dict[str, float], depth: dict[str, float], *,
     {"back_corner_side_m": {"low": 0.0, "high": 0.2}, "back_corner_end_m": {"low": 0.0, "high": 0.2}},
     # 沿後牆那條腿最多 1e-10 m，不超過長度容差，照樣當零、不切（astra 複審反例）。
     {"back_corner_side_m": {"low": 0.0, "high": 1.0}, "back_corner_end_m": {"low": 0.0, "high": 1e-10}},
+    # 兩條腿都最多 0.3 m：加起來 0.6 m，但側牆只斜 7 m／99.9 m，斜牆最多 √(0.18+0.18·7/√(99.9²+7²)) ≈ 0.439 m，
+    # 短於最短牆，整個範圍都不切（astra 第二次複審反例）。
+    {"back_corner_side_m": {"low": 0.0, "high": 0.3}, "back_corner_end_m": {"low": 0.0, "high": 0.3}},
 ])
 def test_store_refuses_a_range_whose_side_walls_are_always_over_100m(
         tmp_path: Path, cells: dict[str, dict[str, float]]) -> None:
