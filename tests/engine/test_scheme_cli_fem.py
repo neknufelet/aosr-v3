@@ -94,11 +94,13 @@ def test_room_run_stops_when_reflection_table_changes(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.parametrize(("settings", "message"), [
-    (("2", "2", "2"), "實際是 1 行程 × 2 緒"),
-    (("1", "2", "1"), "緒數"),
-    (("1", "0", "1"), "緒數"),
-    (("1", "oops", "1"), "緒數"),
-    (("1", None, "1"), "緒數"),
+    (("2", "2", "2", "2"), "實際是 1 行程 × 2 緒"),
+    (("1", "2", "1", "1"), "緒數"),
+    (("1", "1", "1", "2"), "緒數"),
+    (("1", "0", "1", "1"), "緒數"),
+    (("1", "oops", "1", "1"), "緒數"),
+    (("1", None, "1", "1"), "緒數"),
+    (("1", "1", "1", None), "緒數"),
 ])
 def test_room_run_rejects_incompatible_thread_settings(
     monkeypatch: pytest.MonkeyPatch, settings: tuple[str | None, ...], message: str,

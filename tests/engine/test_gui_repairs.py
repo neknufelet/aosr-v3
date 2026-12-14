@@ -46,7 +46,7 @@ def _object_cell(document: dict[str, object], key: str) -> dict[str, object]:
 
 
 def test_calculation_child_receives_only_safe_environment_and_repo_cwd(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
 
     class Child:
@@ -56,36 +56,69 @@ def test_calculation_child_receives_only_safe_environment_and_repo_cwd(
         seen.update(kwargs)
         return Child()
 
-    for name in ("MKL_CBWR", "OMP_NUM_THREADS", "KMP_SETTINGS", "OPENBLAS_NUM_THREADS",
-                 "JAX_ENABLE_X64", "XLA_FLAGS", "PYTHONPATH"):
+    for name in ("PJRT_NPROC", "PJRT_EXTRA", "MKL_CBWR", "OMP_NUM_THREADS", "KMP_SETTINGS", "OPENBLAS_NUM_THREADS",
+                 "JAX_ENABLE_X64", "XLA_FLAGS", "PYTHONPATH", "JAX_PLATFORMS",
+                 "JAX_DEFAULT_MATMUL_PRECISION", "XLA_PYTHON_CLIENT_PREALLOCATE",
+                 COMPILATION_CACHE_DIR_VAR, PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR,
+                 PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR):
         monkeypatch.setenv(name, "inherited")
     outside = tmp_path / "foreign"
     monkeypatch.setenv("PYTHONPATH", str(outside))
-    # 編譯快取目錄跟著 XDG_CACHE_HOME 走，指到暫存區，永遠不碰真的家目錄。
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setattr("aosr.gui.jobs.subprocess.Popen", fake_popen)
     monkeypatch.setattr(JobManager, "get", lambda self, run_id: {"run_id": run_id})
     manager = JobManager(tmp_path, ("runner",), COMMIT, tmp_path / "capabilities")
     manager.start(tmp_path / "scheme")
     child_env = cast(dict[str, str], seen["env"])
     assert seen["cwd"] == repo_root()
-    threads = {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"}
-    # 三個執行緒變數由計算入口自己給 1，不繼承呼叫端的值；其餘數值庫開關一律不帶。
-    assert all(child_env[name] == "1" for name in threads)
-    # 編譯快取三格是 runtime 自己寫的，值要剛好等於預設快取目錄那一組；
-    # 繼承來的 JAX_ENABLE_X64、XLA_FLAGS 與其他數值庫開關一律不帶。
-    cache_dir = tmp_path / "xdg-cache" / "aosr" / "jax-compile"
-    assert default_jax_cache_dir() == cache_dir
+    threads = {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PJRT_NPROC"}
+    # 四個執行緒變數由計算入口自己給 1，不繼承呼叫端的值；其餘數值庫與 PJRT 開關一律不帶。
+    assert all(child_env.get(name) == "1" for name in threads)
+    # 編譯快取三格是 runtime 自己寫的，值要剛好等於本輪 pytest 暫存區裡的預設快取目錄那一組；
+    # 繼承來的快取三格、JAX_ENABLE_X64、XLA_FLAGS 與其他數值庫開關一律不帶。
+    cache_dir = default_jax_cache_dir()
+    assert cache_dir.is_relative_to(tmp_path_factory.getbasetemp())
     cache = {COMPILATION_CACHE_DIR_VAR: str(cache_dir),
              PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR: "0",
              PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR: "-1"}
     assert {name: child_env.get(name) for name in cache} == cache
     assert "JAX_ENABLE_X64" not in child_env and "XLA_FLAGS" not in child_env
-    assert all(not name.startswith(("MKL_", "OMP_", "KMP_", "OPENBLAS_", "JAX_", "XLA_"))
+    assert all(not name.startswith(("MKL_", "OMP_", "KMP_", "OPENBLAS_", "JAX_", "XLA_", "PJRT_"))
                for name in set(child_env) - threads - set(cache))
     import aosr
     assert child_env["PYTHONPATH"] == str(Path(aosr.__file__).resolve().parent.parent)
     assert str(outside) not in child_env["PYTHONPATH"]
+
+
+def test_gui_test_jax_cache_is_isolated_from_outer_cache(
+        request: pytest.FixtureRequest, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """#1759 第 4 項：介面考卷自動把 XDG_CACHE_HOME 指到 pytest 暫存區，子行程寫入快取不碰真的家目錄。"""
+    assert "isolated_jax_cache" in request.fixturenames
+    cache_dir = default_jax_cache_dir()
+    assert cache_dir.is_relative_to(tmp_path_factory.getbasetemp())
+    assert cache_dir.parts[-2:] == ("aosr", "jax-compile")
+    marker_name = f"probe-{tmp_path.name}.marker"
+    script = tmp_path / "cache_probe.py"
+    script.write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        f"assert os.environ.get('PJRT_NPROC') == '1'\n"
+        f"target = Path(os.environ[{COMPILATION_CACHE_DIR_VAR!r}])\n"
+        "target.mkdir(parents=True, exist_ok=True)\n"
+        f"(target / {marker_name!r}).write_text('ok', encoding='utf-8')\n"
+        "out = Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        "out.write_text('{}', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    manager = JobManager(tmp_path, (sys.executable, str(script)), COMMIT, tmp_path / "capabilities.toml")
+    state = manager.start(tmp_path / "scheme.json")
+    run_id = str(state["run_id"])
+    try:
+        assert manager.processes[run_id].wait(timeout=10) == 0
+    finally:
+        if manager.processes[run_id].poll() is None:
+            manager.processes[run_id].kill()
+            manager.processes[run_id].wait(timeout=2)
+    assert (cache_dir / marker_name).read_text(encoding="utf-8") == "ok"
 
 
 def test_js_uses_one_scale_for_both_axes(browser: Browser, tmp_path: Path) -> None:

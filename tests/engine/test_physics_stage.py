@@ -293,7 +293,7 @@ def test_build_pair_window_refuses_missing_path_table(parts: _Parts) -> None:
 
 def test_child_process_env_threads() -> None:
     inherited = {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "VIRTUAL_ENV", "TMPDIR"}
-    thread_vars = {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"}
+    thread_vars = {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PJRT_NPROC"}
     env = {name: f"fixture-{name}" for name in inherited} | dict.fromkeys(thread_vars, "99")
     default = child_process_env(env=env)
     assert set(default) == inherited | {"PYTHONPATH"}

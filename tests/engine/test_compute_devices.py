@@ -20,7 +20,7 @@ from aosr.gradient import cli, surrogate_build
 from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 FEM_STAGES = ("room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem")
-THREAD_SETTINGS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+THREAD_SETTINGS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PJRT_NPROC")
 
 TABLE = """
 [machine]

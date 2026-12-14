@@ -240,4 +240,5 @@ PYTHON_MINOR = (3, 12)
 # 第八批 c 物理變更（Florian 2026-12-12 核准重錄）：#1853 切網格後還原終止／中斷處理器（連同重新套回的 #970）、
 # #1848 房型輸入關讀 room_input_bounds.toml（資料清單多一份）、#1444 鏡像源擦牆路徑不再漏收、#1162 fem_lane.toml 註解改指新位置、#1850 斜天雲零接觸帶通用遮擋不貼面；
 # 依正式 physics_identity_parts 重錄（舊存的物理結果與低頻快取需重算）。
-CODE_DIGEST = "ece8680da2e093393bba33e016bd76bd9b7a3f9faa763f4564fc31a3cb2be2d0"
+# #1759 物理變更（數字逐位不變）：runtime 的 _THREAD_ENV 加入 PJRT_NPROC 釘住 OpenXLA CPU 執行緒池；閉包與資料清單不變，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "6114288ae30d5a0cd842f9048a081d33db760ccad380be00acc20b1b7f213a63"
