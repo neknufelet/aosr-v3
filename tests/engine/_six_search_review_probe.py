@@ -177,7 +177,8 @@ def cli_cases(directory: Path) -> dict[str,object]:
         with (patch.object(run,'checked_scheme_inputs',wraps=checked_scheme_inputs) as checked,
               patch.object(run,'scene_wall_materials',wraps=run.scene_wall_materials) as wall_materials):
             problem = run.load_problem(project)
-            calls.append(checked.call_count+wall_materials.call_count)
+            calls.append(checked.call_count)
+            wall_materials.assert_not_called()
         scheme,model,settings = run.check_inputs(project)
         low = run.search_objective_constants(project,scheme,model)
         old_header = ledger.header_for(model,problem.designs,settings,objective_constants=low)
