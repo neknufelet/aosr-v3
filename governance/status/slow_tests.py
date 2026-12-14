@@ -570,6 +570,48 @@ def _run_phase(
     return phase, parsed
 
 
+def _note_machine(machine: MachineLoad) -> MachineLoad:
+    """印出開跑前的負載；有別的 pytest 在跑就警告（不擋）。"""
+    note(f"開跑前：一分鐘負載 {machine.load_1min}；機上別的 pytest 行程 {machine.other_pytest} 個")
+    if machine.other_pytest:
+        note("警告：機上有別的 pytest 在跑，照跑不擋，但這次的耗時與逾時不準（收據會註明）")
+    return machine
+
+
+def _run_phases(
+    *,
+    solo_files: Sequence[str],
+    rest_files: Sequence[str],
+    workers: int,
+    run_dir: Path,
+    tree: Path,
+    env: dict[str, str],
+    pytest_runner: PytestRunner,
+) -> tuple[list[Phase], list[ParsedJUnit]]:
+    """先單獨跑明列的檔（-n 1），再跑其餘；沒有檔的那段略過。"""
+    plan = [
+        (solo_files, SOLO_WORKERS, "junit-solo.xml", "pytest-solo.log"),
+        (rest_files, workers, "junit.xml", "pytest.log"),
+    ]
+    phases: list[Phase] = []
+    parts: list[ParsedJUnit] = []
+    for files, phase_workers, junit_name, log_name in plan:
+        if not files:
+            continue
+        phase, parsed = _run_phase(
+            files=files,
+            workers=phase_workers,
+            junit_path=run_dir / junit_name,
+            log_path=run_dir / log_name,
+            tree=tree,
+            env=env,
+            pytest_runner=pytest_runner,
+        )
+        phases.append(phase)
+        parts.append(parsed)
+    return phases, parts
+
+
 def run_exam(
     *,
     worktree: Path,
@@ -603,33 +645,17 @@ def run_exam(
     solo_files, rest_files = split_solo_files(slow_files)
     run_dir = _allocate_run_dir(out_base, run_time, commit)
 
-    machine = machine_probe()
-    note(f"開跑前：一分鐘負載 {machine.load_1min}；機上別的 pytest 行程 {machine.other_pytest} 個")
-    if machine.other_pytest:
-        note("警告：機上有別的 pytest 在跑，照跑不擋，但這次的耗時與逾時不準（收據會註明）")
-
-    env = _uv_env(tree, env_source, for_pytest=True)
-    plan = [
-        (solo_files, SOLO_WORKERS, "junit-solo.xml", "pytest-solo.log"),
-        (rest_files, workers, "junit.xml", "pytest.log"),
-    ]
+    machine = _note_machine(machine_probe())
     started = time.monotonic()
-    phases: list[Phase] = []
-    parts: list[ParsedJUnit] = []
-    for files, phase_workers, junit_name, log_name in plan:
-        if not files:
-            continue
-        phase, parsed_phase = _run_phase(
-            files=files,
-            workers=phase_workers,
-            junit_path=run_dir / junit_name,
-            log_path=run_dir / log_name,
-            tree=tree,
-            env=env,
-            pytest_runner=pytest_runner,
-        )
-        phases.append(phase)
-        parts.append(parsed_phase)
+    phases, parts = _run_phases(
+        solo_files=solo_files,
+        rest_files=rest_files,
+        workers=workers,
+        run_dir=run_dir,
+        tree=tree,
+        env=_uv_env(tree, env_source, for_pytest=True),
+        pytest_runner=pytest_runner,
+    )
     elapsed = time.monotonic() - started
 
     parsed = merge_parsed(parts)
