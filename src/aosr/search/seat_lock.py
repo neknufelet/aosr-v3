@@ -281,7 +281,8 @@ def _shortest_side_wall_m(project: Scheme, settings: LayoutSettings) -> float:
 
         任一條腿最多不超過長度容差就不切。端牆可能縮成一點時 _effective 照給的腿算有切，照扣。其餘用斜牆長度的上界：
         端牆方向固定、側牆傾角隨內推差變，斜牆平方是 e² + s² + 2·e·s·c，c 是側牆傾角的餘弦項、取整個範圍最大值；
-        對 e、s 是凸的，最大值落在兩腿上限的頂點。上界再加長度容差吸收浮點捨入（同建檔預檢的選項 A），還短於最短牆就不切。
+        對 e、s 是凸的，最大值落在兩腿範圍（下限、上限）的四個頂點。上界再加長度容差吸收浮點捨入（同建檔預檢的選項 A），
+        還短於最短牆就不切。
         """
         e, s = corner[0][1], corner[1][1]
         if e <= walls.tolerance_m or s <= walls.tolerance_m:
@@ -290,7 +291,7 @@ def _shortest_side_wall_m(project: Scheme, settings: LayoutSettings) -> float:
             return s
         gap = near[1] - far[0]
         cosine = gap / math.hypot(depth if gap >= 0.0 else depth_high, gap)
-        reach = math.sqrt(max(e * e + s * s + 2.0 * e * s * cosine, e * e, s * s))
+        reach = math.sqrt(max(max(0.0, a * a + b * b + 2.0 * a * b * cosine) for a in corner[0] for b in corner[1]))
         return 0.0 if walls.too_short(reach + walls.tolerance_m) else s
 
     def shortest(front: _Pair, back: _Pair, front_corner: tuple[_Pair, _Pair], back_corner: tuple[_Pair, _Pair]) -> float:

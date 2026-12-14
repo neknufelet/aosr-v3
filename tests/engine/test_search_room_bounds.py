@@ -33,6 +33,7 @@ from aosr.search.labels import COUNT_REASONS
 from aosr.search.layout import place, plan_from_cells, plan_from_unit, project_in, space_for
 from aosr.search.layout_settings import LayoutSettings, PlanRange, RoomRange
 from aosr.search.run import CandidateJob
+from aosr.search.seat_lock import check_room_range
 from aosr.search.stage_one_worker import StageOneComputed
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore, fill_settings_document
@@ -329,6 +330,22 @@ def test_store_refuses_a_range_whose_side_walls_are_always_over_100m(
     with pytest.raises(SchemeValidationError, match=r"側牆都超過 100 公尺（最短也有 100\.080 m）"):
         search.make_store(tmp_path, budget=24, layout=chosen)
     assert not (tmp_path / "searches").exists()
+
+
+def test_store_refuses_an_acute_corner_whose_legs_never_reach_a_cut() -> None:
+    """銳角前角：沿前牆 0.49～0.50 m、沿側牆 0.07～0.08 m，後端內推 10～11 m。兩腿範圍四個頂點的斜牆上界最多約 0.4984 m，
+    短於最短牆，整個範圍都不切；側牆最短 √(99.55²+10²) ≈ 100.051 m，建目錄前就拒收（astra 第三次複審反例）。"""
+    chosen = _side_wall_layout({"low": 10.0, "high": 11.0}, {"low": 99.55, "high": 100.0}, width={"low": 29.0, "high": 30.0},
+                               front_corner_end_m={"low": 0.49, "high": 0.50}, front_corner_side_m={"low": 0.07, "high": 0.08})
+    with pytest.raises(SchemeValidationError, match=r"側牆都超過 100 公尺（最短也有 100\.051 m）"):
+        check_room_range(stage.scheme(), chosen)
+
+
+def test_store_keeps_an_acute_corner_whose_longest_legs_do_cut(tmp_path: Path) -> None:
+    """控制組：同一個銳角，沿側牆改成 0.09～0.10 m，兩腿上限的斜牆約 0.500005 m 會真切，扣掉 0.10 m 後可能落回 100 m 內，照樣建檔。"""
+    chosen = _side_wall_layout({"low": 10.0, "high": 11.0}, {"low": 99.55, "high": 100.0}, width={"low": 29.0, "high": 30.0},
+                               front_corner_end_m={"low": 0.49, "high": 0.50}, front_corner_side_m={"low": 0.09, "high": 0.10})
+    assert search.make_store(tmp_path, budget=24, layout=chosen).settings.layout.room_range is not None
 
 
 def test_store_keeps_a_range_whose_best_side_wall_measures_exactly_100m(tmp_path: Path) -> None:
