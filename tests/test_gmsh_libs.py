@@ -1,0 +1,297 @@
+"""#1112 的 gmsh 系統函式庫快取契約；dpkg、apt 與套件站一律用替身，檔案只寫 pytest 暫存樹。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from governance.exit_codes import CLEAN
+from governance.status import gmsh_libs
+from governance.status.gmsh_libs import CACHE_SUBDIR, INSTALLED, MANIFEST_FILENAME, PACKAGES, main
+
+GLU = 'libglu1-mesa_9.0.2-1.1build1_amd64.deb'
+OPENGL = 'libopengl0_1.7.0-1build1_amd64.deb'
+DEBS = {GLU: b'glu', OPENGL: b'opengl'}
+
+
+@pytest.fixture
+def environment(tmp_path: Path) -> dict[str, str]:
+    return {'ImageOS': 'ubuntu24', 'ImageVersion': '20261129.29.1',
+            'GITHUB_OUTPUT': str(tmp_path / 'output'), 'RUNNER_TEMP': str(tmp_path / 'runner')}
+
+
+def read_key(environment: dict[str, str]) -> str:
+    return Path(environment['GITHUB_OUTPUT']).read_text(encoding='utf-8').splitlines()[-1].removeprefix('key=')
+
+
+def key_for(environment: dict[str, str], architecture: str = 'x86_64') -> str:
+    assert main(['key'], environ=environment, architecture=lambda: architecture,
+                run_command=forbidden, stream_command=forbidden_stream) == CLEAN
+    return read_key(environment)
+
+
+def forbidden(argv: Sequence[str]) -> str:
+    raise AssertionError(f'這條路不該叫外部命令：{argv}')
+
+
+def forbidden_stream(argv: Sequence[str]) -> None:
+    raise AssertionError(f'這條路不該叫安裝命令：{argv}')
+
+
+def stanza(data: bytes) -> str:
+    return f'Package: x\nSHA256: {hashlib.sha256(data).hexdigest()}\n'
+
+
+class FakeSystem:
+    """映像上 gmsh 清單除了 libglu1-mesa 都在；libgomp1 在套件站有新版（12-14 那種情形）。"""
+
+    def __init__(self, archives: Path) -> None:
+        self.archives = archives
+        self.database = {(package, 'amd64'): ('1.0', INSTALLED) for package in PACKAGES if package != 'libglu1-mesa'}
+        self.database[('libgomp1', 'amd64')] = ('14.2.0-4ubuntu2~24.04', INSTALLED)
+        self.index = {'libglu1-mesa:amd64=9.0.2-1.1build1': stanza(DEBS[GLU]),
+                      'libopengl0:amd64=1.7.0-1build1': stanza(DEBS[OPENGL])}
+        self.streamed: list[tuple[str, ...]] = []
+        self.dpkg_fails = False
+        self.apt_installs_nothing = False
+
+    def run(self, argv: Sequence[str]) -> str:
+        if list(argv) == ['dpkg', '--print-architecture']:
+            return 'amd64\n'
+        if list(argv[:2]) == ['dpkg-query', '-W']:
+            return ''.join(f'{package}\t{arch}\t{version}\t{status}\n'
+                           for (package, arch), (version, status) in self.database.items())
+        if list(argv[:3]) == ['apt-cache', 'show', '--']:
+            if argv[3] not in self.index:
+                raise subprocess.CalledProcessError(100, list(argv), stderr='E: No packages found\n')
+            return self.index[argv[3]]
+        raise AssertionError(f'沒預期的查詢：{argv}')
+
+    def stream(self, argv: Sequence[str]) -> None:
+        self.streamed.append(tuple(argv))
+        if list(argv) == ['sudo', 'apt-get', 'update', '-q']:
+            return
+        if list(argv[:5]) == ['sudo', 'apt-get', 'install', '-y', '-q']:
+            if self.apt_installs_nothing:
+                return
+            # 套件站補 libglu1-mesa 時連帶拉它的相依 libopengl0，安裝包留在 archives。
+            for name, data in DEBS.items():
+                (self.archives / name).write_bytes(data)
+                package, version, arch = name.removesuffix('.deb').split('_')
+                self.database[(package, arch)] = (version, INSTALLED)
+            return
+        if list(argv[:4]) == ['sudo', 'dpkg', '-i', '--']:
+            if self.dpkg_fails:
+                raise subprocess.CalledProcessError(1, list(argv))
+            for source in argv[4:]:
+                package, version, arch = Path(source).name.removesuffix('.deb').split('_')
+                self.database[(package, arch)] = (version, INSTALLED)
+            return
+        raise AssertionError(f'沒預期的安裝命令：{argv}')
+
+
+@pytest.fixture
+def system(tmp_path: Path) -> FakeSystem:
+    archives = tmp_path / 'archives'
+    archives.mkdir()
+    return FakeSystem(archives)
+
+
+def install(environment: dict[str, str], system: FakeSystem) -> int:
+    return main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=system.stream)
+
+
+def cache_dir(environment: dict[str, str]) -> Path:
+    return Path(environment['RUNNER_TEMP']) / CACHE_SUBDIR
+
+
+def fill_cache(environment: dict[str, str], debs: dict[str, bytes]) -> None:
+    cache = cache_dir(environment)
+    cache.mkdir(parents=True)
+    for name, data in debs.items():
+        (cache / name).write_bytes(data)
+
+
+def test_package_list_is_the_one_gmsh_needs() -> None:
+    """清單搬進模組後一支都沒少（原本九片與夜跑各寫一份的那串）。"""
+    assert PACKAGES == ('libglu1-mesa', 'libgl1', 'libxrender1', 'libxcursor1', 'libxfixes3', 'libxext6',
+                        'libxft2', 'libfontconfig1', 'libxinerama1', 'libx11-6', 'libgomp1')
+
+
+def test_key_is_stable_and_separates_image_architecture_and_package_list(
+    environment: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = key_for(environment)
+    assert key.startswith('gmsh-apt-v1/') and key.endswith('/end')
+    assert all(value in key for value in ('ubuntu24', '20261129.29.1', 'x86_64'))
+    assert key_for(environment) == key
+    others = [key_for({**environment, 'ImageVersion': '20261129.29.2'}), key_for(environment, 'aarch64')]
+    monkeypatch.setattr(gmsh_libs, 'PACKAGES', (*PACKAGES, 'libextra'))
+    others.append(key_for(environment))
+    for other in others:
+        assert other != key
+        assert not other.startswith(key) and not key.startswith(other)
+
+
+@pytest.mark.parametrize('field', ['ImageOS', 'ImageVersion', 'CPU 架構'])
+def test_key_missing_field_fails_with_its_name(
+    environment: dict[str, str], capsys: pytest.CaptureFixture[str], field: str,
+) -> None:
+    if field in environment:
+        environment[field] = ' '
+    result = main(['key'], environ=environment, architecture=lambda: '' if field == 'CPU 架構' else 'x86_64',
+                  run_command=forbidden, stream_command=forbidden_stream)
+    assert result != CLEAN
+    assert field in capsys.readouterr().err
+    assert not Path(environment['GITHUB_OUTPUT']).exists()
+
+
+@pytest.mark.parametrize('command,field', [('key', 'GITHUB_OUTPUT'), ('install', 'RUNNER_TEMP')])
+def test_required_paths_are_not_guessed(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], command: str, field: str,
+) -> None:
+    del environment[field]
+    assert main([command], environ=environment, architecture=lambda: 'x86_64', archives=system.archives,
+                run_command=system.run, stream_command=system.stream) != CLEAN
+    assert field in capsys.readouterr().err
+    assert system.streamed == []
+
+
+def test_miss_installs_only_missing_never_upgrades_installed_and_stashes_new_debs(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """12-14 的紅：整串交給 apt，已裝的 libgomp1 連帶升整套 gcc-14。只准把缺的那一支交給 apt。"""
+    gomp = system.database[('libgomp1', 'amd64')]
+    assert install(environment, system) == CLEAN
+    assert system.streamed == [('sudo', 'apt-get', 'update', '-q'),
+                               ('sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', 'libglu1-mesa')]
+    assert system.database[('libgomp1', 'amd64')] == gomp
+    cache = cache_dir(environment)
+    assert {path.name: path.read_bytes() for path in cache.glob('*.deb')} == DEBS
+    manifest = json.loads((cache / MANIFEST_FILENAME).read_text(encoding='utf-8'))
+    assert manifest == {'packages': list(PACKAGES), 'missing': ['libglu1-mesa'], 'debs': sorted(DEBS)}
+    err = capsys.readouterr().err
+    assert 'MISS' in err and 'HIT' not in err
+    assert f'PACKAGE\tlibglu1-mesa\t{INSTALLED}' in err
+
+
+def test_hit_installs_with_dpkg_and_never_touches_apt(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    fill_cache(environment, DEBS)
+    assert install(environment, system) == CLEAN
+    cache = cache_dir(environment)
+    assert system.streamed == [('sudo', 'dpkg', '-i', '--', str(cache / GLU), str(cache / OPENGL))]
+    assert system.database[('libglu1-mesa', 'amd64')] == ('9.0.2-1.1build1', INSTALLED)
+    assert {path.name: path.read_bytes() for path in cache.glob('*.deb')} == DEBS
+    assert list(system.archives.iterdir()) == []
+    err = capsys.readouterr().err
+    assert 'HIT\t命中快取' in err and '沒連套件站' in err
+    assert 'MISS' not in err
+
+
+def test_hit_and_miss_end_in_the_same_installed_versions(environment: dict[str, str], tmp_path: Path) -> None:
+    """命中與未命中兩條路裝出來的 dpkg 資料庫一樣，同一份程式不會在兩種函式庫上跑。"""
+    first = FakeSystem(tmp_path / 'a')
+    first.archives.mkdir()
+    assert install(environment, first) == CLEAN
+    second = FakeSystem(tmp_path / 'b')
+    second.archives.mkdir()
+    assert install(environment, second) == CLEAN
+    assert second.streamed[0][:3] == ('sudo', 'dpkg', '-i')
+    assert first.database == second.database
+
+
+@pytest.mark.parametrize('case', ['hash-differs', 'not-in-index', 'version-not-in-index', 'missing-not-covered',
+                                  'dpkg-fails'])
+def test_untrusted_or_unusable_cache_falls_back_to_mirror_with_reason(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], case: str,
+) -> None:
+    debs = dict(DEBS)
+    reason = {'hash-differs': '雜湊跟索引不同', 'not-in-index': '索引裡查不到',
+              'version-not-in-index': '索引裡沒有這一版', 'missing-not-covered': '快取裡沒有 libglu1-mesa',
+              'dpkg-fails': 'dpkg 裝快取的包失敗'}[case]
+    if case == 'hash-differs':
+        debs[GLU] = b'tampered'
+    elif case == 'not-in-index':
+        del system.index['libglu1-mesa:amd64=9.0.2-1.1build1']
+    elif case == 'version-not-in-index':
+        system.index['libglu1-mesa:amd64=9.0.2-1.1build1'] = ''
+    elif case == 'missing-not-covered':
+        del debs[GLU]
+    else:
+        system.dpkg_fails = True
+    fill_cache(environment, debs)
+    assert install(environment, system) == CLEAN
+    assert ('sudo', 'apt-get', 'update', '-q') in system.streamed
+    assert {path.name: path.read_bytes() for path in cache_dir(environment).glob('*.deb')} == DEBS
+    err = capsys.readouterr().err
+    assert reason in err and 'MISS' in err and 'HIT\t' not in err
+
+
+def test_nothing_missing_installs_nothing_and_still_leaves_a_manifest(
+    environment: dict[str, str], system: FakeSystem,
+) -> None:
+    system.database[('libglu1-mesa', 'amd64')] = ('9.0.2-1.1build1', INSTALLED)
+    assert install(environment, system) == CLEAN
+    assert system.streamed == []
+    manifest = json.loads((cache_dir(environment) / MANIFEST_FILENAME).read_text(encoding='utf-8'))
+    assert manifest['missing'] == [] and manifest['debs'] == []
+
+
+def test_still_missing_after_install_fails(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    system.apt_installs_nothing = True
+    assert install(environment, system) != CLEAN
+    assert 'libglu1-mesa' in capsys.readouterr().err
+
+
+def test_installed_package_without_archive_cannot_be_cached(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    original = system.stream
+
+    def stream_then_drop_archives(argv: Sequence[str]) -> None:
+        original(argv)
+        for path in system.archives.glob('*.deb'):
+            path.unlink()
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream_then_drop_archives) != CLEAN
+    assert 'archives 卻沒有它的安裝包' in capsys.readouterr().err
+
+
+def test_apt_failure_fails_the_step(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(argv: Sequence[str]) -> None:
+        raise subprocess.CalledProcessError(100, list(argv), stderr='E: Failed to fetch')
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=broken) != CLEAN
+    assert 'Failed to fetch' in capsys.readouterr().err
+
+
+def test_dependency_upgraded_by_apt_is_cached_and_reported(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """套件站補缺的時候若連帶升了已裝的一支，那一支也進快取，命中那條路才裝得出同一版。"""
+    original = system.stream
+    upgraded = 'libx11-6_2.0_amd64.deb'
+
+    def stream_with_upgrade(argv: Sequence[str]) -> None:
+        original(argv)
+        if 'install' in argv:
+            (system.archives / upgraded).write_bytes(b'x11')
+            system.database[('libx11-6', 'amd64')] = ('2.0', INSTALLED)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream_with_upgrade) == CLEAN
+    assert (cache_dir(environment) / upgraded).read_bytes() == b'x11'
+    assert 'UPGRADED\tlibx11-6:amd64\t1.0 → 2.0' in capsys.readouterr().err

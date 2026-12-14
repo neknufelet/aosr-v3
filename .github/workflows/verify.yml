@@ -106,17 +106,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       - name: 把 status 分支上的機器收據鏡到被忽略的目錄（三張收據卡與後設測試讀這裡；不上網，checkout 已帶 origin/status）
         run: uv run python -m governance.status.record_step --name mirror_receipts --out-dir governance/receipts/steps -- uv run python -m governance.status.mirror_receipts
       - name: 規矩卡——驗欄位、掛載、血債編號、票號；附的樣本真的會咬由後設測試第 2 回守
@@ -310,17 +326,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       - name: 掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹
         run: uv run python -m governance.status.record_step --name scan_scope_has_no_holes --out-dir governance/receipts/steps -- uv run python -m governance.checks.scan_scope_has_no_holes --scan-root .
       - name: 密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹
@@ -437,17 +469,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -550,17 +598,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -663,17 +727,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -776,17 +856,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -889,17 +985,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -1002,17 +1114,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
@@ -1115,17 +1243,33 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      # gmsh（網格產生器）的 PyPI 套件帶著圖形介面，它的 libgmsh.so 在載入時就要這串系統圖形
-      # 函式庫；ubuntu-latest 沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。清單是本機
-      # `ldd libgmsh.so` 列出、非 glibc 那幾支對應的 apt 套件。水管步驟：失敗就讓整個 job 紅。
-      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         # 試過預編第三方：校正機器快慢後看不出效益、裝依賴反而多幾秒，
         # #586 第 3 支拿掉。
         run: uv sync --locked
+      # gmsh（網格產生器）的 PyPI 套件載入時要一串系統圖形函式庫（清單與來由在 governance.status.gmsh_libs）。
+      # #1112：只補映像缺的、已裝的不升級（12-14 起清單裡已裝的 libgomp1 連帶升整套 gcc-14、每片多抓 81.5 MB，
+      # 慢套件站撞 5 分上限）；補到的安裝包存快取，命中就核雜湊後用 dpkg 裝、不連套件站。要 uv run，所以排在裝依賴之後。
+      # 鑰匙區分作業系統、映像版本、架構與套件清單；沒有完全相符的快取就走套件站。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.record_step --name gmsh_libs_key --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      # 步驟層 5 分上限（#1062）：11-10 主線那跑卡在 apt-get update 30 分被砍，正常 2～3 分。失敗就讓整個 job 紅。
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.record_step --name gmsh_libs_install --out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
