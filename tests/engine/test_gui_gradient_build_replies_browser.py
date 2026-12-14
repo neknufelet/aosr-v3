@@ -127,12 +127,20 @@ def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schem
         route = _wait(page, held)
         if defaults_land == "at_budget_focus":
             page.evaluate(_LAND_DEFAULTS_AT_BUDGET_FOCUS, _defaults_path(SECOND))
-        _switch(page, SECOND)
+        with page.expect_response(lambda response: urlsplit(response.url).path == _defaults_path(SECOND)) as served:
+            _switch(page, SECOND)
         if defaults_land == "at_budget_focus":
             # 排程的一部分（不是修法）：回覆要先到頁內被扣住，焦點那一刻才有東西可落地；
             # 沒等這一步時回覆偶爾晚於整個 fill 才到，就重演不到（第一次三跑有一次綠）。
             page.wait_for_function("() => window.__defaultsHeld === true")
         expect(page.locator("#start")).to_be_enabled()
+        # #1817 修法：開始鈕在乙的開跑選項回來時就放開（gradient.js readPlan 的 showPreview），乙的建模預設是之後另一個請求
+        # （loadSurrogateDefaults），落地時把空的預算格填上預設；fill 對數字格分「全選＋焦點」與「插字」兩步，
+        # 預設落在中間就變 1000777。先等乙自己的預設真的寫進格子再填。扣住那一組由考卷扮演網路先放行。
+        if defaults_land == "at_budget_focus":
+            page.evaluate("() => window.__landDefaults()")
+        _open_advanced(page)
+        expect(page.locator("#max-full-solves")).to_have_value(str(served.value.json()["defaults"]["max_full_solves"]))
         _typed(page, "777")
         with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/start") as event:
             route.continue_()
