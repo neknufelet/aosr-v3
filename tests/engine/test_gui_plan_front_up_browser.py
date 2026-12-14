@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, Request, expect
+from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 
 from aosr.gui.plan_view import plan_for
 from aosr.gui.wall_words import front_wall
@@ -11,7 +11,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._gui_furniture_drawings import listening_document
-from tests.engine._input_page_steps import pick_furniture, show_view, wait_settled
+from tests.engine._input_page_steps import pick_furniture, recheck, show_view, wait_settled
 from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -227,31 +227,57 @@ HIDDEN_HITS = """() => {
 }"""
 
 
-# 改視窗大小之前先裝這隻耳朵：把「debounce 到點那一張」記下來（審查第 7 輪第 6 條）。
-# 頁面在 resize 之後 150 ms 才會照新寬度重畫（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）；開案那一趟檢查回來、
-# 清空圖面也會發同一個 plan-drawn，所以不能只看「有沒有重畫過」：只記「drawShownPlan 被叫過之後才畫完的那幾張」的寬度。
+# 改視窗大小之前先裝這隻耳朵（同一頁只掛一次，重複呼叫只重設狀態，不疊加監聽器）：
+# 頁面在 resize 之後 150 ms 才會照新寬度重畫（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）；
+# input_steps.js 在 DOMContentLoaded 註冊 resize 監聽，早於這裡，所以這裡在 resize 裡排同樣 150 ms 的 sentinel，
+# 必排在它的 debounce 回呼後面——只有縮窗那一次 debounce 真的跑完、且 #plan-xy 在 resize 之後有畫出實際平面圖，才算數；
+# 開案或途中晚到的 /api/plan 回覆、其他三張圖或清空圖面（plan: null）都不會提早放行（#1706）。
 RESIZED = """() => {
-  window.__drawnWidth = null;
-  window.__drawShown = 0;
-  window.__drawsAfterDebounce = 0;
-  const draw = window.drawShownPlan;
-  window.drawShownPlan = (...args) => { window.__drawShown += 1; return draw(...args); };
-  document.addEventListener('plan-drawn', () => {
-    if (window.__drawShown === 0) return;
-    window.__drawsAfterDebounce += 1;
-    window.__drawnWidth = document.getElementById('plan-xy').getBoundingClientRect().width;
+  const prev = window.__resizeWait;
+  if (prev) clearTimeout(prev.sentinel);
+  const state = prev || {installed: false, sentinel: 0};
+  state.resizeSeen = 0;
+  state.debounceDone = false;
+  state.planXYDrawsAfterResize = 0;
+  state.drawnWidth = null;
+  state.sentinel = 0;
+  window.__resizeWait = state;
+  if (state.installed) return;
+  state.installed = true;
+  window.addEventListener('resize', () => {
+    state.resizeSeen += 1;
+    state.debounceDone = false;
+    state.planXYDrawsAfterResize = 0;
+    state.drawnWidth = null;
+    clearTimeout(state.sentinel);
+    state.sentinel = setTimeout(() => { state.debounceDone = true; }, 150);
+  });
+  document.addEventListener('plan-drawn', event => {
+    if (event.target?.id !== 'plan-xy' || !event.detail?.plan) return;
+    if (state.resizeSeen === 0) return;
+    state.planXYDrawsAfterResize += 1;
+    state.drawnWidth = event.target.getBoundingClientRect().width;
   });
 }"""
-# 等「debounce 到點那一張」真的畫完、而且連續三格動畫沒有再重畫：量到的就是最後那一張，不會量到一半被換掉；
+# 等「縮窗後的 150 ms debounce 那一張」真的畫完、畫出來的寬度對上現在圖框寬度、而且連續三格動畫沒有再 resize 或重畫；
 # 五秒內等不到就失敗，不會一直排下一格動畫。
 RESIZED_DRAWN = """w => new Promise((done, fail) => {
   const deadline = performance.now() + 5000;
-  let last = window.__drawsAfterDebounce, quiet = 0;
+  let lastResize = -1, lastDraw = -1, quiet = 0;
   const tick = () => {
-    const now = window.__drawsAfterDebounce;
-    if (now !== last) { last = now; quiet = 0; }
-    else if (now > 0 && window.__drawnWidth !== null && window.__drawnWidth !== w) { if (++quiet >= 3) return done(); }
-    else quiet = 0;
+    const state = window.__resizeWait;
+    const boxWidth = document.getElementById('plan-xy').getBoundingClientRect().width;
+    const ready = Boolean(state && state.resizeSeen > 0 && state.debounceDone
+      && state.planXYDrawsAfterResize > 0
+      && state.drawnWidth !== null && state.drawnWidth !== w
+      && state.drawnWidth === boxWidth);
+    if (!ready || state.resizeSeen !== lastResize || state.planXYDrawsAfterResize !== lastDraw) {
+      lastResize = state ? state.resizeSeen : -1;
+      lastDraw = state ? state.planXYDrawsAfterResize : -1;
+      quiet = 0;
+    } else if (++quiet >= 3) {
+      return done();
+    }
     if (performance.now() > deadline) return fail(new Error('等不到縮窗後那一張重畫'));
     requestAnimationFrame(tick);
   };
@@ -394,10 +420,15 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
             page.evaluate(RESIZED)
             width_before = cast(float, page.evaluate("document.getElementById('plan-xy').getBoundingClientRect().width"))
             page.set_viewport_size({"width": width, "height": height})
-            # 快轉過 resize 之後 150 ms 的 debounce（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）：那一張重畫就在這裡發生。
+            # 先等瀏覽器真的送出 resize 事件（input_steps.js 此時才排好 150 ms debounce），再快轉假時鐘：
+            # 若在 resize 到之前就 run_for(200)，150 ms debounce 還沒排上，快轉會撲空（#1706）。
+            page.wait_for_function(
+                "([w, h]) => window.__resizeWait.resizeSeen > 0 && window.innerWidth === w && window.innerHeight === h",
+                arg=[width, height],
+            )
             page.clock.run_for(200)
             show_view(page, "plan-xy")
-            # 等 debounce 之後那一張真的畫完、而且連續三格動畫沒有再重畫才量（量到的就是最後那一張，不會量到一半被換掉）。
+            # 等縮窗後 debounce 那一張真的畫完、而且連續三格動畫沒有再重畫才量（量到的就是最後那一張，不會量到一半被換掉）。
             page.evaluate(RESIZED_DRAWN, width_before)
             plan = page.locator("#plan-xy")
             labels = plan.locator(".plan-wall-name")
@@ -413,6 +444,68 @@ def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Bro
                 expect(label).to_be_visible()
                 _inside(_box(label), _box(wall))
             assert _box(tabs)["width"] <= _box(wall)["width"]
+        _assert_quiet(watched)
+
+
+def test_narrow_drawing_wait_ignores_earlier_plan_reply_before_resize_debounce(browser: Browser, tmp_path: Path) -> None:
+    """#1706 重現與回歸：縮窗後的等待不准被比 resize debounce（input_steps.js 的 150 ms）早到的 /api/plan 回覆騙過而提早放行。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _opened_drawn(page, ROOM)
+        show_view(page, "plan-xy")
+        held: list[Route] = []
+        holding = [True]
+
+        def hold(route: Route) -> None:
+            if holding[0]:
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/plan", hold)
+        try:
+            recheck(page)
+            page.wait_for_function("() => document.getElementById('check-state').dataset.kind === 'pending'")
+            assert len(held) == 1
+            page.evaluate(RESIZED)
+            width_before = cast(float, page.evaluate("document.getElementById('plan-xy').getBoundingClientRect().width"))
+            page.evaluate("() => { window.__probeResizes = 0; window.addEventListener('resize', () => { window.__probeResizes += 1; }); }")
+            page.clock.pause_at(cast(int, page.evaluate("Date.now()")))
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_function("() => window.__probeResizes > 0")
+            # 150 ms 的 resize debounce 還沒到點，先把在路上的 /api/plan 放回來（app.js 會叫 drawShownPlan）。
+            holding[0] = False
+            for route in held:
+                route.continue_()
+            held.clear()
+            page.wait_for_function("() => document.getElementById('check-state').dataset.kind !== 'pending'")
+            page.evaluate(f"""w => {{
+              window.__waitSettled = false;
+              window.__waitError = null;
+              ({RESIZED_DRAWN})(w).then(() => {{ window.__waitSettled = true; }}, err => {{ window.__waitError = String(err); }});
+            }}""", width_before)
+            # 推進 60 ms（跨過 3 格動畫、仍早於 150 ms resize debounce）：此時不准放行。
+            page.clock.run_for(60)
+            assert not page.evaluate("window.__waitSettled"), "resize debounce 尚未到點，等待卻被 /api/plan 的重畫提早放行"
+            # 再推過 150 ms debounce 與穩定動畫格：此時才放行，且之後不再被未跑完的 resize debounce 換掉節點。
+            page.clock.run_for(200)
+            assert page.evaluate("window.__waitError") is None
+            assert page.evaluate("window.__waitSettled") is True
+            page.evaluate("() => { window.__grabbed = [...document.querySelectorAll('#plan-xy .plan-wall-name')]; }")
+            assert page.evaluate("window.__grabbed.length") == 4
+            assert page.evaluate("window.__grabbed.every(node => node.isConnected)") is True
+            page.clock.run_for(200)
+            assert page.evaluate("window.__grabbed.every(node => node.isConnected)") is True
+            plan = page.locator("#plan-xy")
+            for label in plan.locator(".plan-wall-name").all():
+                expect(label).to_be_visible()
+                _inside(_box(label), _box(plan))
+        finally:
+            holding[0] = False
+            for route in held:
+                route.continue_()
+            held.clear()
         _assert_quiet(watched)
 
 
