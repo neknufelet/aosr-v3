@@ -1,12 +1,14 @@
 """用自編材料庫驗證各面的候選、指定材料，以及套用後的分區用語。"""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 import json
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Page, Response, Route, expect
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
@@ -613,10 +615,39 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_path: Path, browser: Browser) -> None:
-    """#1564 第 4 支（以前 #1200 第 1 支藏起來）：材料庫有一筆可調 VPR，搜尋收它了，分區頁也要列得出來、可以不勾：
-    牆面的現成清單排在使用者可最佳化材料後面；小框那一列寫鋼板板厚的範圍、背襯厚、剖面多畫鋼板那一層、深度條算進鋼板；
-    地板那一面（它不是地板用的）不列。曲線照材料庫原本那一筆畫得出來，頁面不壞。"""
+def _is_curve_of(response: Response, material_id: str) -> bool:
+    return response.url.endswith("/api/material-curve") and json.loads(response.request.post_data or "{}").get("id") == material_id
+
+
+@contextmanager
+def _hold_other_curves(page: Page, allow_id: str) -> Iterator[list[str]]:
+    """扣住 allow_id 以外材料的 /api/material-curve（交回被扣住的代號）。縮圖逐筆取（zone_overview.js drawPendingSparks），
+    扣住第一批的第一筆，後面的縮圖就排不到，曲線只會由展開明細去取。離開時全部放行。"""
+    held: list[Route] = []
+    held_ids: list[str] = []
+    released = False
+
+    def handle(route: Route) -> None:
+        material_id = json.loads(route.request.post_data or "{}").get("id")
+        if released or material_id == allow_id:
+            route.continue_()
+        else:
+            held.append(route)
+            held_ids.append(material_id)
+
+    page.route("**/api/material-curve", handle)
+    try:
+        yield held_ids
+    finally:
+        released = True
+        while held:
+            held.pop(0).continue_()
+        page.unroute("**/api/material-curve")
+
+
+def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str = "as_it_comes") -> None:
+    """curve_order：as_it_comes 照頁面自己跑；spark_first 等「再顯示」露出的縮圖先把 VPR 曲線取回來再展開明細
+    （慢機器上考卷比頁面慢時的順序，#1925）；detail_first 扣住其他縮圖，讓展開明細一定是第一個取 VPR 曲線的。"""
     from tests.engine.test_material_library_vpr import VPR, WOOL, _write_library
 
     _write(tmp_path, room109_document())
@@ -628,18 +659,30 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
         in_step(page, "#elevation-wall-x0").click()
         assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
         assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 60～100 mm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
-        open_panel(page, "x0", "whole_wall")
-        page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示").click()
-        # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
-        selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
-        assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
-        row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
-        # 明細取曲線時送材料庫那一筆，而不是交給搜尋的資料。
-        with page.expect_response(lambda response: response.url.endswith("/api/material-curve")
-                                  and json.loads(response.request.post_data or "{}").get("id") == VPR) as answer:
-            row.locator(".zv-row-options > summary").press("Enter")
-        assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
-        assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
+        hold: AbstractContextManager[list[str]] = _hold_other_curves(page, VPR) if curve_order == "detail_first" else nullcontext([])
+        with hold as held:
+            open_panel(page, "x0", "whole_wall")
+            show_more = page.locator("#zone-material-adjustable").get_by_role("button", name="再顯示")
+            # VPR 曲線只取一次（zone_overview.js）：「再顯示」露出的縮圖（visibleCurves → drawPendingSparks）或展開明細
+            # （pickerDetails 的 showCurve → curveBlock），誰先誰取，後到的讀 cachedCurve 不再送。所以從按「再顯示」前就聽，
+            # 收的是那唯一一次回覆。兩條都經 loadCurve 送材料庫那一筆，而不是交給搜尋的資料。
+            with page.expect_response(lambda response: _is_curve_of(response, VPR)) as answer:
+                if curve_order == "spark_first":
+                    with page.expect_response(lambda response: _is_curve_of(response, VPR)):
+                        show_more.click()
+                else:
+                    show_more.click()
+                # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
+                selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
+                assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+                row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
+                if curve_order == "detail_first":
+                    assert held, "沒扣到任何縮圖曲線，這一組沒有排除縮圖先取"
+                row.locator(".zv-row-options > summary").press("Enter")
+            assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
+            assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
+            expect(row.locator(".zv-row-options")).to_have_attribute("open", "")
+            expect(row.locator(".zv-detail-curve")).to_contain_text(answer.value.json()["message"])
         expect(row).to_contain_text("鋼板 VPR（自編）")
         expect(row).to_contain_text("可調")
         page.locator("#zone-panel").screenshot(path=str(tmp_path / "vpr-zone-panel.png"))
@@ -651,6 +694,20 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
             in_step(page, f"#elevation-wall-{wall}").click()
             assert VPR not in material_values(page, wall, "whole_wall")
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_path: Path, browser: Browser) -> None:
+    """#1564 第 4 支（以前 #1200 第 1 支藏起來）：材料庫有一筆可調 VPR，搜尋收它了，分區頁也要列得出來、可以不勾：
+    牆面的現成清單排在使用者可最佳化材料後面；小框那一列寫鋼板板厚的範圍、背襯厚、剖面多畫鋼板那一層、深度條算進鋼板；
+    地板那一面（它不是地板用的）不列。曲線照材料庫原本那一筆畫得出來，頁面不壞。"""
+    _check_tunable_vpr_choice(tmp_path, browser)
+
+
+@pytest.mark.parametrize("curve_order", ["spark_first", "detail_first"])
+def test_tunable_vpr_curve_check_holds_whichever_takes_the_curve_first(tmp_path: Path, browser: Browser, curve_order: str) -> None:
+    """#1925：縮圖與明細共用同一份曲線（zone_overview.js curves），VPR 的曲線只取一次。「再顯示」露出的縮圖先取完、
+    或明細先取，考卷都要收到那一次回覆，而且明細照它畫出結果。"""
+    _check_tunable_vpr_choice(tmp_path, browser, curve_order)
 
 
 def test_old_mounted_door_changes_only_depth_after_save(tmp_path: Path, browser: Browser) -> None:
