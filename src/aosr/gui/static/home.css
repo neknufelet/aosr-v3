@@ -230,7 +230,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #elevation .zone-number{pointer-events:none}
 #elevation .zone-number ellipse{fill:var(--ink);stroke:var(--sunk);stroke-width:1.5}
 #elevation .zone-number text{fill:var(--sunk);font-size:12px;font-weight:700}
-#elevation .zone-red .zone-number ellipse,#elevation .zone-number.zone-red rect{fill:var(--bad)}
+#elevation .zone-red .zone-number ellipse,#elevation .zone-number.zone-red ellipse{fill:var(--bad)}
 .zone-face-heading{fill:var(--ink);font-weight:700;font-size:15px}
 .zone-face-heading tspan{font-weight:400}
 .zone-drawn{cursor:move}

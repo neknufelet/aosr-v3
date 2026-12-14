@@ -83,7 +83,8 @@ def test_zones_sharing_a_list_are_named_in_one_sentence_on_the_card_and_at_the_b
         served = _served_refusals(page)
         assert len(served) == 1 and len(cast(list[object], served[0]["zones"])) == 18
         text = cast(str, served[0]["text"])
-        assert text.count(KIND) == 1 and text.count("、") == 17 and text.endswith(_refused("x0/a").split("的准用", 1)[1])
+        detail = "的准用" + _refused("x0/a").split("的准用", 1)[1]
+        assert text.count(KIND) == 1 and text.count("、") == 17 and text.endswith(detail), text
         expect(page.locator("#zone-group-reference")).to_have_text(text)
         expect(page.locator("#zone-page-blocked")).to_have_text(text)
         assert (watched.console_errors, watched.page_errors) == ([], [])

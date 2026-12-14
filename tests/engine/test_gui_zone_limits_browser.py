@@ -128,7 +128,7 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         assert limits_summary(page) == []  # 那一條寫在 z1 底下，點開的清單不再列
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定材料那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
-        expect(in_step(page, "#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 120 mm（這一塊）")
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "limits-zone-red.png"))
         # 放寬到 20 公分就解除。
         edit_depth(page, "x0", "z1", "20")
@@ -461,7 +461,9 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         for sentence in sentences:
             assert _times_in_right_column(page, sentence) == 1, sentence
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
-        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
+        badge = in_step(page, "#elevation .zone-number.zone-red ellipse")
+        expect(badge).to_have_css("fill", "rgb(247, 173, 162)")
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 30 mm（這一塊）")
         in_step(page, "#elevation-wall-y0").click()
         assert limits_summary(page) == ["A-1：" + _head(refusal[0].removeprefix("A-1："))]
         in_step(page, "#elevation-wall-x0").click()

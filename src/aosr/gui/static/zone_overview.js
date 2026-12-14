@@ -83,7 +83,7 @@ window.zoneVprWords = vprWords;
 
 // 哪一面是前、後、左、右牆：照伺服器排的牆名認；定不出來（還是座標名）就照座標順序排，圖上照樣寫座標名。
 function overviewRoles() {
-  const find = word => Object.keys(wallNames).find(wall => wallNames[wall] === word);
+  const find = word => zoneFaceKeys().find(wall => zoneFaceNaturalName(wall) === word);
   const named = {front: find("前牆"), back: find("後牆"), left: find("左牆"), right: find("右牆")};
   return Object.values(named).every(Boolean) ? named : {front: "x0", back: "xL", left: "y0", right: "yL"};
 }
@@ -486,7 +486,7 @@ function drawWall(map, role, wall, items, ox, oy, scale, miniSize) {
   }
   face.append(svg("rect", {class: "zv-outline", x: ox, y: oy, width: width * scale, height: height * scale}),
     svg("line", {class: "zv-floorline", x1: ox - 1, x2: ox + width * scale + 1, y1: floorY + 1.5, y2: floorY + 1.5}),
-    svg("text", {class: "zv-quiet", x: ox + width * scale, y: floorY + 18, "text-anchor": "end"}, wallNames[views[wall].bottom]),
+    svg("text", {class: "zv-quiet", x: ox + width * scale, y: floorY + 18, "text-anchor": "end"}, zoneFaceNaturalName(views[wall].bottom)),
     ...miniPlan({front: "top", back: "bottom", left: "left", right: "right"}[role], ox + 2, oy - 5.5 - miniSize[1], ...miniSize),
     ...(role === "front" ? frontSpeakers(wall, ox, oy, width, height, scale) : wallMarks(role, wall, ox, floorY, scale)));
   const title = svg("text", {class: "zv-face-name big", id: `zone-face-title-${wall}`, x: ox + miniSize[0] + 6, y: oy - 8}, zoneFaceLetter(wall));
@@ -563,10 +563,10 @@ function drawTile(map, wall, items, plan, roles, room, faces, heading, note) {
       svg("text", {class: "zv-tiny", x: px + plan.width / 2, y: py + plan.height * 0.3 + 18, "text-anchor": "middle"}, note[1]));
   }
   face.append(svg("rect", {class: "zv-outline", x: px, y: py, width: plan.width, height: plan.height}),
-    svg("text", {class: "zv-edge-name", x: px + plan.width / 2, y: py + 12, "text-anchor": "middle"}, wallNames[roles.front]),
-    svg("text", {class: "zv-edge-name", x: px + plan.width / 2, y: py + plan.height - 5, "text-anchor": "middle"}, wallNames[roles.back]),
-    svg("text", {class: "zv-edge-name", x: px + 5, y: py + plan.height / 2 + 4}, wallNames[roles.left]),
-    svg("text", {class: "zv-edge-name", x: px + plan.width - 5, y: py + plan.height / 2 + 4, "text-anchor": "end"}, wallNames[roles.right]));
+    svg("text", {class: "zv-edge-name", x: px + plan.width / 2, y: py + 12, "text-anchor": "middle"}, zoneFaceNaturalName(roles.front)),
+    svg("text", {class: "zv-edge-name", x: px + plan.width / 2, y: py + plan.height - 5, "text-anchor": "middle"}, zoneFaceNaturalName(roles.back)),
+    svg("text", {class: "zv-edge-name", x: px + 5, y: py + plan.height / 2 + 4}, zoneFaceNaturalName(roles.left)),
+    svg("text", {class: "zv-edge-name", x: px + plan.width - 5, y: py + plan.height / 2 + 4, "text-anchor": "end"}, zoneFaceNaturalName(roles.right)));
   const title = svg("text", {class: "zv-face-name", id: `zone-face-title-${wall}`, x: px, y: py - 8}, zoneFaceLetter(wall));
   title.append(svg("tspan", {dx: 5, "font-size": 11}, zoneFaceNaturalName(wall)));
   title.append(svg("tspan", {class: "zv-quiet", dx: 10}, heading));
@@ -760,11 +760,11 @@ function faceTools(places) {
     const tools = el("div", "zv-face-tools"); tools.id = `zone-tools-${place.wall}`; tools.dataset.wall = place.wall;
     if (place.titleRow) tools.dataset.titleRow = "true";
     const cut = button("zv-whole", "切區 ▸", `zone-cut-${place.wall}`, () => cutFace(place.wall));
-    cut.setAttribute("aria-label", `${wallNames[place.wall]}切區：在這一頁的立面圖畫框`);
+    cut.setAttribute("aria-label", `${zoneFaceNaturalName(place.wall)}切區：在這一頁的立面圖畫框`);
     tools.append(cut);
     if (place.titleRow && wholeFace(place.wall).length) {
       const whole = button("zv-whole", "選整面", `zone-whole-${place.wall}`, () => pickWholeFace(place.wall));
-      whole.setAttribute("aria-label", `${wallNames[place.wall]}選整面`);
+      whole.setAttribute("aria-label", `${zoneFaceNaturalName(place.wall)}選整面`);
       tools.append(whole);
     }
     tools.style.left = `${place.right.toFixed(1)}px`; tools.style.top = `${place.top.toFixed(1)}px`;
@@ -808,7 +808,7 @@ function switchCutWall(wall) {
   cutting.wall = wall;
   for (const tab of cutting.done.parentElement.children)
     tab.setAttribute("aria-pressed", String(tab === cutting.done || tab.id === `zone-tab-${wall}`));
-  cutting.done.title = `收起切區，設定${wallNames[wall]}貼什麼`;
+  cutting.done.title = `收起切區，設定${zoneFaceNaturalName(wall)}貼什麼`;
   window.showElevationWall(wall);
 }
 
@@ -932,7 +932,7 @@ function stays(method, change) { return (method.mode === "keep_original" && chan
 async function applyMethod(items, method, written = () => {}) {
   const generation = zoneDesignGeneration;
   const drafted = items.find(item => measuredDrafts[item.wall]);
-  if (drafted) { zoneNote(`${wallNames[drafted.wall]}有還沒套用的實測阻抗草稿：先套用或取消`, "notice"); return false; }
+  if (drafted) { zoneNote(`${zoneFaceNaturalName(drafted.wall)}有還沒套用的實測阻抗草稿：先套用或取消`, "notice"); return false; }
   const preserve = method.mode === null;
   // 背後（#1330）：最佳化材料的區背後要換成材料庫一筆就送 backing（method.backing 沒給＝各區照存的）；背後換過的區不管改成什麼，
   // 原牆都照設計設定記的那一份找（backing_wall）。
@@ -2242,9 +2242,9 @@ function startingListNotes(items, walls, ticks, covered) {
     const entry = libraryEntry(id);
     let why = candidateRestriction(entry, covered.get(id), false);
     if (!why && !usableHere(entry, item.wall)) {
-      why = `${wallNames[item.wall]}那一面貼不了這一筆`;
+      why = `${zoneFaceNaturalName(item.wall)}那一面貼不了這一筆`;
     } else if (!why && !pickerFits(entry, walls, ticks)) {
-      const names = walls.filter(wall => !usableHere(entry, wall)).map(wall => wallNames[wall]);
+      const names = walls.filter(wall => !usableHere(entry, wall)).map(zoneFaceNaturalName);
       why = `選中的另一面（${names.join("、")}）貼不了這一筆`;
     }
     const message = `原本指定材料的 ${vprWords(pastedWords(item))} 沒放進清單，${why || "要用可勾選這筆材料"}`;
@@ -2634,7 +2634,7 @@ function panelCard() {
   if (items.length > 1 || (face.length > 1 && !isWhole)) {
     const each = fold("zone-panel-zones", isWhole ? "整面選區" : "選區明細");
     // 按下去跟牆圖上的「選整面」同一條路（Astra M6）：等限制檢查回來、認出設計器做的窗之後才算整面，不拿畫右欄那一刻的清單。
-    if (face.length && !isWhole) each.append(button("zv-link", `改選${wallNames[walls[0]]}整面（${face.length} 區）`, "zone-panel-whole", () => pickWholeFace(walls[0])));
+    if (face.length && !isWhole) each.append(button("zv-link", `改選${zoneFaceNaturalName(walls[0])}整面（${face.length} 區）`, "zone-panel-whole", () => pickWholeFace(walls[0])));
     for (const item of items) {
       const chip = el("div", "zv-chip"); chip.dataset.zone = item.id;
       chip.append(zoneWhere(item), button("zv-link zv-x", "不選這區", `zone-panel-drop-${item.wall}-${item.key}`, () => toggleSelected(item.id)));
@@ -2990,7 +2990,7 @@ function missFigure(entry) {
   const {wall} = entry.figure, [width, height] = wallSize(wall);
   const scale = Math.min(300 / width, 150 / height), left = 6, top = 20;
   const figure = svg("svg", {class: "zv-sym-figure", width: width * scale + 12, height: height * scale + 28,
-                             viewBox: `0 0 ${width * scale + 12} ${height * scale + 28}`, role: "img", "aria-label": `${wallNames[wall]}上這兩區的位置`});
+                             viewBox: `0 0 ${width * scale + 12} ${height * scale + 28}`, role: "img", "aria-label": `${zoneFaceNaturalName(wall)}上這兩區的位置`});
   const rectOf = (u_m, v_m) => { const [a0, a1, b0, b1] = screenBox(views[wall], width, height, {u_m, v_m});
     return {x: left + a0 * scale, y: top + (height - b1) * scale, width: (a1 - a0) * scale, height: (b1 - b0) * scale}; };
   figure.append(svg("rect", {class: "zv-fig-wall", x: left, y: top, width: width * scale, height: height * scale}),
@@ -3075,7 +3075,7 @@ function resultBar(cannotApply) {
   if (stillWalls) still.push(`牆面 ${stillWalls} 區`);
   for (const wall of ["ceiling", "floor"]) {
     const count = faces[wall].filter(item => item.shown === "still").length;
-    if (count) still.push(count === faces[wall].length ? wallNames[wall] : `${wallNames[wall]} ${count} 區`);
+    if (count) still.push(count === faces[wall].length ? zoneFaceNaturalName(wall) : `${zoneFaceNaturalName(wall)} ${count} 區`);
   }
   const doors = walls.filter(item => item.shown === "opening" && item.special === "門").length;
   const windows = walls.filter(item => item.shown === "opening" && item.special === "窗").length;
@@ -3314,7 +3314,7 @@ function overviewParts() {
       .map(item => ({point: [item.x, item.y, item.z], label: "喇叭"})), ...(seat ? [{point: seat, label: "主位"}] : [])];
     const corners = zoneFaceKeys().filter(zoneCorner).map(wall => [wall, [{wall, id: `${wall}/whole_wall`, key: "whole_wall",
       label: zoneBlockLabel(wall, 1, null), shown: "still"}]]);
-    const picture = window.zone3d.view({faces: {...faces, ...Object.fromEntries(corners)}, room, names: wallNames, selected,
+    const picture = window.zone3d.view({faces: {...faces, ...Object.fromEntries(corners)}, room, selected,
       toggle: (id, wall) => openFace(wall, zoneCorner(wall) ? null : id), words: item => zoneCorner(item.wall) ? item.label.name : hoverWords(item), markers, scene: scheme,
       rerender: renderZoneOverview, side: () => openFace(roles.right), flat: () => { window.zone3d.chooseFlat(true); renderZoneOverview(); }});
     mapWrap.append(legend(false), picture, under);
@@ -3407,7 +3407,7 @@ function faceDrawing(wall, faces, roles, room) {
   const [width, height] = role ? wallSize(wall) : [wallSize(roles.front)[0], wallSize(roles.left)[0]];
   const scale = Math.min((W - 2 * pad) / width, (H - 2 * pad - 24) / height);
   const ox = (W - width * scale) / 2, oy = pad + 10;
-  const map = svg("svg", {id: "zone-face-map", class: "zv-map zv-face-map", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${wallNames[wall]}正視`});
+  const map = svg("svg", {id: "zone-face-map", class: "zv-map zv-face-map", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${zoneFaceNaturalName(wall)}正視`});
   const defs = svg("defs"), pattern = svg("pattern", {id: "zv-hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
   pattern.append(svg("line", {x1: 0, y1: 0, x2: 0, y2: 7, class: "zv-hatch-line"}));
   defs.append(pattern); map.append(defs);

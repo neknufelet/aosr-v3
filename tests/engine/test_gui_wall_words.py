@@ -121,14 +121,14 @@ def test_home_form_renames_walls_when_the_speakers_move_to_the_other_end(tmp_pat
         expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         expect(in_step(page, "#wall-editor-y0")).to_contain_text("左牆材料")
         # #1265 單元 3 起牆名鈕寫「牆名＋幾區」：牆名在鈕裡的 .wall-name。
-        expect(in_step(page, "#elevation-wall-xL .wall-name")).to_have_text("後牆")
+        expect(in_step(page, "#elevation-wall-xL .wall-name")).to_have_text("C 後牆")
         # 兩支喇叭搬到主位另一邊、靠 xL：前後左右整組換過來，表單與立面圖按鈕都跟著改。
         for name in ("left", "right"):
             reveal(page, f"#speaker-{name}-x").fill("5")
         expect(in_step(page, "#wall-editor-xL")).to_contain_text("前牆材料")
         expect(in_step(page, "#wall-editor-x0")).to_contain_text("後牆材料")
         expect(in_step(page, "#wall-editor-yL")).to_contain_text("左牆材料")
-        expect(in_step(page, "#elevation-wall-y0 .wall-name")).to_have_text("右牆")
+        expect(in_step(page, "#elevation-wall-y0 .wall-name")).to_have_text("B 右牆")
         expect(page.locator("#scatter-xL").locator("xpath=..")).to_contain_text("前牆散射")
         # 重畫牆面表單會清空「約 ρc 的幾倍」那幾格：換名之後要重問、填回來（審查實測三次都被洗掉）。
         expect(page.locator("#multiple-x0")).to_contain_text("ρc")
@@ -315,9 +315,9 @@ def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Pa
         page.unroute("**/api/input-preview")
         page.wait_for_function("() => wallNames.x0 === '後牆'")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
-        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("前牆")
+        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("A 前牆")
         in_step(page, "#room-min-Lx").focus()
-        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("後牆")
+        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("C 後牆")
         _assert_quiet_but_plan_refused(watched)
 
 

@@ -76,7 +76,7 @@ def test_each_group_cap_sits_under_its_zone_in_the_list_once(tmp_path: Path, bro
 
 def test_a_design_that_does_not_match_the_scheme_is_said_above_the_list(tmp_path: Path, browser: Browser) -> None:
     """設計設定有一區方案裡沒有：那一句寫在第 2 段右欄清單上方，沒選牆就看得到，字跟 zoneDesignNote 一樣。"""
-    _write_room109_design(tmp_path, {"left_right_symmetry": "off", "zones": {"x0": {"ghost": {"mode": "keep_original"}}}})
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off", "zones": {"x0": {"z1": {"mode": "keep_original"}}}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
@@ -86,8 +86,12 @@ def test_a_design_that_does_not_match_the_scheme_is_said_above_the_list(tmp_path
         expect(line).to_have_count(1)
         expect(line).to_be_visible()
         expect(line).to_have_text(said)
+        expect(line).to_contain_text("A 前牆有一個舊分塊，方案裡已經沒有")
+        expect(line).not_to_contain_text("z1")
         in_step(page, "#elevation-wall-x0").click()
         expect(line).to_have_text(said)
+        in_step(page, "#zone-page-open").click()
+        expect(page.locator("#zone-page .notice").filter(has_text=said)).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
 
 

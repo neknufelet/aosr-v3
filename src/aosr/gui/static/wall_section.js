@@ -66,8 +66,8 @@ function renderWallLine(wall) {
 // 判決在路上（zoneLimitsFresh 不成立）就不寫上一版的上限（#1265 單元 3 之二第二趟追加第 3 條）。
 function capWords(wall, key) {
   const cap = zoneLimitsFresh() ? zoneCap(wall, key) : null;
-  if (cap?.backing_m) return `前面最多 ${centimetres(cap.value_m)} 公分（${DEPTH_LEVEL_WORDS[cap.level]}扣掉背後 ${centimetres(cap.backing_m)} 公分）`;
-  return cap ? `總厚度最多 ${centimetres(cap.value_m)} 公分（${DEPTH_LEVEL_WORDS[cap.level]}）` : "";
+  if (cap?.backing_m) return `前面最多 ${millimetres(cap.value_m)} mm（${DEPTH_LEVEL_WORDS[cap.level]}扣掉背後 ${millimetres(cap.backing_m)} mm）`;
+  return cap ? `總厚度最多 ${millimetres(cap.value_m)} mm（${DEPTH_LEVEL_WORDS[cap.level]}）` : "";
 }
 // 最佳化材料的區沒有上限時那一句：只有最新那一次限制檢查回來、而且做成了，才講「沒給上限」；還在路上、沒做成照實講
 // （左邊牆那一行照設計設定寫上限，這裡不能說沒有；#1265 單元 3 審查真錯 5）。
@@ -151,7 +151,8 @@ function renderList(wall) {
   }
   const marks = window.zonePairMarks();
   // 交給搜尋的區那一句底下接逐組生效上限（zone_limits.js 的 depthTargetLines）。
-  title.textContent = items.length === 1 ? `${wallNames[wall]}整面一區` : `${wallNames[wall]}這 ${items.length} 區`;
+  const name = zoneFaceNaturalName(wall);
+  title.textContent = items.length === 1 ? `${name}整面一區` : `${name}這 ${items.length} 區`;
   for (const [group, words] of GROUPS) {
     const here = items.filter(item => (item.shown === "opening" ? "still" : item.shown) === group);
     if (!here.length) continue;
@@ -179,7 +180,7 @@ function renderNumbers(wall) {
   const [width, height] = size, labels = zoneLabels(wall);
   const zones = zoneList(wall).toSorted((left, right) => labels.get(zoneKey(left)).number - labels.get(zoneKey(right)).number);
   if (zonedWall(wall)) {
-    const caption = el("p", "note", `${wallNames[wall]}：分成 ${zones.length} 區（分區在立面圖上改，這張表單不改這一面）`);
+    const caption = el("p", "note", `${zoneFaceNaturalName(wall)}：分成 ${zones.length} 區（分區在立面圖上改，這張表單不改這一面）`);
     caption.id = `zoned-${wall}`;
     area.append(caption);
   }

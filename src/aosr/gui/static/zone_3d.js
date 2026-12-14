@@ -177,7 +177,7 @@ function planHeadings(target, at, room) {
   }
 }
 function draw(target, data) {
-  const {faces, room, names, selected, toggle, words, markers} = data;
+  const {faces, room, selected, toggle, words, markers} = data;
   const front = zoneFaceKeys()[0];
   const angle = {x0: -Math.PI / 2, xL: Math.PI / 2, y0: Math.PI, yL: 0}[front] ?? 0;
   const {at, depth} = state.plan ? camera(room, angle, Math.PI / 2) : camera(room);
@@ -234,7 +234,7 @@ function draw(target, data) {
     const labelPoint = facePoint(wall, room, side ? 1 : wall === "floor" ? 0.12 : 0.88);
     const [x, y] = at(labelPoint);
     const heading = svg("text", {x, y: side ? y - 7 : y, class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(wall));
-    heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(wall) || names[wall]));
+    heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(wall)));
     face.append(heading);
     target.append(face);
   }

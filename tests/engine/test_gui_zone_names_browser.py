@@ -154,6 +154,13 @@ def test_a_drawn_box_over_the_whole_face_is_whole_and_exactly_three_to_one_is_a_
         assert watched.page_errors == [] and watched.console_errors == []
 
 
+def test_search_keeps_repeated_position_names_with_the_original_circled_numbers(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, ZONE_NAMING_SCHEME)
+    face = _face([("a", True, [0.25, 0.6, 2.1, 2.5]), ("b", True, [0.75, 1.1, 2.1, 2.5])])
+    with _serve(tmp_path) as base, _open(browser, f"{base}/gradient") as watched:
+        assert _names(watched.page, face) == {"a": "① 左上那塊", "b": "② 左上那塊"}
+
+
 @pytest.mark.parametrize("view", ["names", "codes"])
 def test_five_zones_show_distinct_names_without_codes(tmp_path: Path, browser: Browser, view: str) -> None:
     _write(tmp_path, ZONE_NAMING_SCHEME)

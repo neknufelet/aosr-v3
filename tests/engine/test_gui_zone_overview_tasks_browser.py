@@ -791,7 +791,7 @@ def test_fixed_depth_only_keeps_every_material_and_other_zone(tmp_path: Path, br
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
-        expect(in_step(page, "#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 120 mm（這一塊）")
         _save(page, design=True)
         zones, materials = _stored(tmp_path)
         before = cast(dict[str, dict[str, object]], SAMPLE_DESIGN["zones"])

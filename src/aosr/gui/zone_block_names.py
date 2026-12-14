@@ -13,6 +13,7 @@ from aosr.geometry.plan_walls import PlanEdge, PlanFrame, Vec2
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
+from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.wall_words import BACK, CORNER_WORDS, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, draft_wall_words
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, draft_room
 from aosr.gui.zone_targets import DepthTargets
@@ -133,6 +134,20 @@ def block_name(document: Mapping[str, object], faces: Mapping[str, FaceLabel], w
     return f"{letter}-{number}" if number is not None else f"{letter} 上一區"
 
 
+def cut_display_problems(document: Mapping[str, object], room: Room, wall: str, problems: Sequence[str]) -> str:
+    """切區不成立時，點名圖上原有的區。新框還沒有分塊號。"""
+    faces = face_labels(document, room)
+    letter = faces[wall]["letter"]
+    numbers = block_numbers(document, wall)
+    prefix = f"牆面 {wall} 分區 "
+    lines = []
+    for problem in problems:
+        keys, _, reason = problem.removeprefix(prefix).partition("：")
+        names = [f"{letter}-{numbers[key]}" if key in numbers else f"{letter} 面新畫的框" for key in keys.split("、")]
+        lines.append(f"{'、'.join(dict.fromkeys(names))}：{reason}" if problem.startswith(prefix) and reason else "這一面的畫框無法切區")
+    return "；".join(lines)
+
+
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 
 
@@ -182,5 +197,7 @@ def show_limit_faces(document: dict[str, object], reply: dict[str, object], prov
                 if line["code"] == "overlap":
                     peer = line["text"].removeprefix("跟 ").removesuffix(" 重疊")
                     line["text"] = f"跟 {limit_block_name(document, faces, wall, peer, provider)} 重疊"
+                if line["code"] in {"range_invalid", "range_depth"}:
+                    line["text"] = range_problem_mm(line["text"])
                 refusals.append(f"{title}：{line['text']}")
     reply.update(face_labels=faces, refusals=refusals)

@@ -831,7 +831,7 @@ def test_saved_zone_depths_read_back_on_the_input_page_with_no_table_to_edit(tmp
     舊表沒有輸入格、只留做法兩個下拉、唯讀那一句、三格「這一區給／沒給／不加層」與方塊上的範圍那幾件跟著表走（丙；
     輸入頁整頁沒有逐區控制項由 test_gui_input_wall_list_browser.py 新加那一題考；方塊上範圍那一句的寫法只有舊表有，
     「這間房貼什麼」那一頁的範圍是另一個寫法、由 test_gui_zone_range_browser.py 考，不算逐字蓋到）。
-    留下的：存著的這一區最深 0.12 讀回輸入頁右欄那一區那一句（改字：公尺→公分）。「這一面另設」那一塊連同三層說明拿掉了
+    留下的：存著的這一區最深 0.12 讀回輸入頁右欄那一區那一句（顯示毫米）。「這一面另設」那一塊連同三層說明拿掉了
     （深度只在每一區設，老闆 11-29），這裡考它不在。"""
     _prepare(tmp_path, _design({"yL": {
         "z3": {"mode": "search", "allowed": WOOLS, "max_depth_m": 0.12,
@@ -846,7 +846,7 @@ def test_saved_zone_depths_read_back_on_the_input_page_with_no_table_to_edit(tmp
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         expect(page.locator("#depth-limits")).to_have_count(0)
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration && zoneLimitsReceived === zoneLimitsGeneration")
-        expect(in_step(page, "#wall-zone-what-yL-z3")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-yL-z3")).to_contain_text("總厚度最多 120 mm（這一塊）")
 
 
 def test_only_fixed_card_points_to_the_editor_while_selected(tmp_path: Path, browser: Browser) -> None:

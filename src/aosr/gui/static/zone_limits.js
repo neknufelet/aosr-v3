@@ -101,7 +101,8 @@ async function checkZoneLimits() {
     result = {status: "error", message: `限制檢查沒有做成：${errorText(error)}`, red: 0, zones: {}, walls: {}, caps: {}, refusals: []};
   }
   if (generation !== zoneLimitsGeneration) return;
-  acceptZoneFaces(owner, result.face_labels);
+  // 房間尺寸還沒填齊時，舊方案的前牆已不能判。面名退回座標，尺寸補齊再用新的面字母。
+  acceptZoneFaces(owner, result.status === "room" ? {} : result.face_labels);
   zoneLimits = result;
   zoneLimitsReceived = generation;
   wakeZoneLimitsWaiters();  // 等判決的（settledZoneLimits）照這一份判要不要醒
