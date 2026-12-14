@@ -45,8 +45,10 @@ function bind(svg, host) {
   let picked = null, drag = null, plan = null, unit = 1;
   const screen = (x, y) => window.planMap.toScreen(svg, [x, y]);
   const roomDelta = delta => window.planMap.screenToRoomDelta(svg, delta);
-  // 圖、存的位置、面向都照伺服器同一份回覆（plan.js 畫完發 plan-drawn）：那一件畫在哪、當時存的是哪一組數，一起換算。
-  const drawn = (id) => (plan?.furniture || []).find(item => item.id === id);
+  // 放開到新圖回來之間，下一次拖從畫面上剛放下的位置起算。保留每一件的外框與天雲底面中心，
+  // 不改伺服器那份共用的圖（#1703）。
+  const pending = new Map();
+  const drawn = (id) => pending.get(id) ?? plan?.furniture?.find(item => item.id === id);
   const placed = (id) => drawn(id)?.placement;
   const roomPlaced = (id) => Array.isArray(placed(id)?.bottom_center_m);
   const tilted = (id) => Boolean(placed(id)?.tilt_deg);
@@ -126,7 +128,6 @@ function bind(svg, host) {
     });
   }
   // 新外框換回那一件要寫的值：位移照面向換成前方／左方（天雲直接是房間 x、y），尺寸照寬沿哪一軸換成寬、深。
-  // 位置照畫這張圖時存的那一組數加位移（不是頁面上已經又改過的數），連按兩次、圖還沒回來也不會疊兩次。
   function values(id, from, to, resized) {
     const place = placed(id), cloud = roomPlaced(id), out = {};
     if (!place) return null;
@@ -137,7 +138,7 @@ function bind(svg, host) {
       out.width_m = alongX ? ex : ey; out.depth_m = alongX ? ey : ex;
     }
     // 位置一律寫房間座標 x、y（老闆 12-02）：天雲照它存的底面中心加位移，跟著主位那幾件照圖上那一件的中心加位移
-    // （存檔時 app.js 換回前方、左方）。位置照畫這張圖的那一份加位移，連按兩次、圖還沒回來也不會疊兩次。
+    // （存檔時 app.js 換回前方、左方）。
     for (const axis of [0, 1]) {
       const [low, high, size] = axis ? [to.y0, to.y1, plan.room.Ly] : [to.x0, to.x1, plan.room.Lx];
       const before = (axis ? from.y0 + from.y1 : from.x0 + from.x1) / 2, d = (low + high) / 2 - before;
@@ -175,30 +176,36 @@ function bind(svg, host) {
     }
     return out;
   }
-  function commit(id, from, to, resized) {
+  function commit(id, from, to, resized, polygon) {
     const changes = values(id, from, to, resized);
-    if (changes && Object.keys(changes).length) host.write(id, changes);
+    if (!changes || !Object.keys(changes).length) return;
+    if (polygon) {
+      const item = drawn(id), place = item.placement;
+      const [x, y, z] = place.bottom_center_m ?? [];
+      const placement = roomPlaced(id)
+        ? {...place, bottom_center_m: [changes.x ?? x, changes.y ?? y, z]} : place;
+      pending.set(id, {...item, polygon, placement});
+    }
+    host.write(id, changes);
   }
   // 拖的當下只挪畫面（那一件的框與選取框），放開才寫回、等伺服器排好再整張重畫。
   const shape = (id) => svg.querySelector(`g[data-furniture="${CSS.escape(id)}"]`);
+  function paint(id, polygon) {
+    shape(id)?.querySelector("polygon")?.setAttribute("points", polygon.map(point => screen(...point)).join(" "));
+  }
   function preview(state, box) {
-    const group = shape(state.id);
-    if (state.mode === "move") {
-      const a = screen(box.x0, box.y0), b = screen(state.box.x0, state.box.y0);
-      group?.setAttribute("transform", `translate(${a[0] - b[0]} ${a[1] - b[1]})`);
-    } else {
-      const ring = [[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]].map(p => screen(...p).join(","));
-      group?.querySelector("polygon")?.setAttribute("points", ring.join(" "));
-    }
+    // 從按下時的輪廓平移，保留傾斜天雲的形狀。中途重畫也只套一次位移。
+    const dx = box.x0 - state.box.x0, dy = box.y0 - state.box.y0;
+    state.polygon = state.mode === "move"
+      ? state.start.map(([x, y]) => [x + dx, y + dy])
+      : [[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]];
+    paint(state.id, state.polygon);
     decorate(box);
   }
   // 手勢被瀏覽器取消：不寫回，圖放回原樣。
   function restore(state) {
-    const group = shape(state.id);
-    group?.removeAttribute("transform");
     const item = drawn(state.id);
-    if (item && state.mode !== "move")
-      group?.querySelector("polygon")?.setAttribute("points", item.polygon.map(point => screen(...point)).join(" "));
+    if (item) paint(state.id, item.polygon);
     decorate();
   }
   // 轉 90 度：中心不動、寬深對調；轉完超出房間就整塊推回來，推回來還放不下（比房間寬、壓到切角）就不轉。
@@ -239,11 +246,13 @@ function bind(svg, host) {
   svg.addEventListener("plan-drawn", event => {
     if (event.target !== svg || event.detail.vertical || event.detail.zoomed) return;
     const front = plan?.front_wall;
+    // app.js 依請求序號丟棄過期的圖。只在換新圖時交回伺服器，視窗縮放重畫同一張仍保留本機位置。
+    if (plan !== event.detail.plan) pending.clear();
     plan = event.detail.plan; unit = event.detail.unit || 1;
+    for (const [id, item] of pending) paint(id, item.polygon);
     // 那一件被拿掉（或換了一份方案）選取才清掉；圖畫不出來時照樣留著，右欄那組數字還能補。
     if (picked && !host.editable(picked)) { picked = null; host.selected(null); }
     const current = drag && drawn(drag.id);
-    // 重畫後那一件的位置變了也照主線的行為不取消拖曳；這個競態本身交給 #1703。
     if (drag && (picked !== drag.id || !current || front !== plan.front_wall)) drag = null;
     // 重畫時接著顯示已拖到的位置，等放開才寫回。
     if (drag?.moved) {
@@ -270,7 +279,7 @@ function bind(svg, host) {
     const item = drawn(drag.id);
     if (!item || !svg.dataset.map) { drag = null; return; }
     const edges = drag.mode === "move" ? null : roomDelta(CORNERS[drag.mode]);
-    Object.assign(drag, {box: bounds(item.polygon), pointer: event.pointerId, moved: false,
+    Object.assign(drag, {start: item.polygon, box: bounds(item.polygon), pointer: event.pointerId, moved: false,
                          pixel: [event.clientX, event.clientY], delta: [0, 0], edges});
     event.preventDefault();
   });
@@ -304,7 +313,7 @@ function bind(svg, host) {
     if (!drag || event.pointerId !== drag.pointer) return;
     const done = drag;
     drag = null;
-    if (done.moved && done.next) commit(done.id, done.box, done.next, done.mode !== "move");
+    if (done.moved && done.next) commit(done.id, done.box, done.next, done.mode !== "move", done.polygon);
   });
   window.addEventListener("pointercancel", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
