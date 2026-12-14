@@ -88,7 +88,8 @@ def _defaults_path(name: str) -> str:
 # #1817：頁內攔住某一份的建模預設回覆（伺服器已經回了，頁面先拿不到），等到預算格拿到焦點才交給頁面。
 # Playwright 的 fill 對數字格分兩步：頁內「全選＋焦點」一段同步跑完，再另外送一次插字；焦點事件放行的回覆
 # 在那一段跑完、插字送到之前就落地，等於重演雲端那一次「預設剛好落在 fill 兩步中間」。
-# 也可以用 window.__landDefaults() 明講放行。回給頁面的只有頁面 api() 讀的 ok、status、json()。
+# 回覆整份讀進頁內、扣住時設 window.__defaultsHeld；也可以用 window.__landDefaults() 明講放行。
+# 回給頁面的只有頁面 api() 讀的 ok、status、json()。
 _LAND_DEFAULTS_AT_BUDGET_FOCUS = """(path) => {
   const realFetch = window.fetch.bind(window);
   let land;
@@ -100,6 +101,7 @@ _LAND_DEFAULTS_AT_BUDGET_FOCUS = """(path) => {
     if (url.pathname !== path) return realFetch(input, init);
     const reply = await realFetch(input, init);
     const data = await reply.json();
+    window.__defaultsHeld = true;
     await gate;
     return {ok: reply.ok, status: reply.status, json: async () => data};
   };
@@ -126,6 +128,10 @@ def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schem
         if defaults_land == "at_budget_focus":
             page.evaluate(_LAND_DEFAULTS_AT_BUDGET_FOCUS, _defaults_path(SECOND))
         _switch(page, SECOND)
+        if defaults_land == "at_budget_focus":
+            # 排程的一部分（不是修法）：回覆要先到頁內被扣住，焦點那一刻才有東西可落地；
+            # 沒等這一步時回覆偶爾晚於整個 fill 才到，就重演不到（第一次三跑有一次綠）。
+            page.wait_for_function("() => window.__defaultsHeld === true")
         expect(page.locator("#start")).to_be_enabled()
         _typed(page, "777")
         with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/start") as event:
