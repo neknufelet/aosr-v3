@@ -112,7 +112,7 @@ model {
     runtime = layer 'runtime（第 1 層・機器設定）' {
       description '''
         唯一准碰 JAX 全域設定與環境變數的地方：決定用顯卡或處理器、要不要 64 位元、編譯快取、緒數。
-        只寫環境變數，不 import jax。
+        設定靠寫環境變數，在 JAX 載入之前寫好；這一支載入時不會帶進 JAX。
       '''
       metadata { source 'src/aosr/runtime.py' }
     }
@@ -268,7 +268,7 @@ model {
 
   exam = machine '雲端考場（Google Cloud，16 核）' {
     description '一台 Google Cloud 上的 16 核雲端機器，只用來跑審查和整批考試；閒置 30 分鐘自動關機。它從 GitHub 拉程式。'
-    metadata { source 'Florian 2026-12-15 告知（不在 repo）' }
+    metadata { source 'Florian 2026-12-15 告知；16 核與在上面跑的慢速考卷見 governance/status/slow_tests.py' }
 
     orca_server = service 'Orca 伺服器' {
       description '跟 florian-coder 配對。這台只用來跑 florian-coder 派來的審查和整批考試；閒置 30 分鐘自動關機。'
@@ -501,7 +501,7 @@ views {
   view deployment {
     title '4. 跑在哪裡：florian-coder、顯卡、雲端考場、GitHub 雲端檢查'
     description '''
-      網頁與所有重計算都在 florian-coder；整套考卷只在 GitHub 雲端跑，雲端綠才算數。
+      網頁與所有重計算都在 florian-coder；整套考卷不在這台跑，算數的只有 GitHub 雲端 verify 的結果。
       審查與整批考試由 florian-coder 經 Orca 派到雲端考場（閒置 30 分鐘自動關機）。
       狀態頁由 status 工作流程推到 status 分支，GitHub Pages 掛出來。
     '''
