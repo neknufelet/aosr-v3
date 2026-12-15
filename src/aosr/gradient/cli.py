@@ -821,6 +821,17 @@ def _stop_marker_lock(folder: Path) -> Iterator[None]:
         yield
 
 
+def _write_stop_marker(marker: Path) -> None:
+    """停止記號整份換上去：同資料夾暫存檔寫完再換名（#1922）。接續第一次讀記號不拿鎖，換名讓它只會讀到完整的舊檔或新檔；
+    新記號是另一個 inode，核輸入期間按的停止一定跟開頭那份快照不同，不會被當成舊記號清掉。"""
+    temporary = marker.with_name(f".{marker.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
+        temporary.replace(marker)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _resume(args: argparse.Namespace) -> int:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
@@ -833,8 +844,9 @@ def _resume(args: argparse.Namespace) -> int:
         sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
         marker = folder / run.STOP_FILE
-        with _stop_marker_lock(folder):
-            before_stop = _stop_marker_state(marker)
+        # 第一次只讀、不拿停止記號鎖：拿鎖要建 .stop-lock，核對拒收的接續就在資料夾多留一個檔（#1922）。
+        # 停止記號是整份換上去的（_write_stop_marker），不拿鎖也讀不到寫一半的記號。
+        before_stop = _stop_marker_state(marker)
         current = physics_identity(capabilities=load_capabilities(project.capabilities_path),
                                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
         if current != project.physics_identity:
@@ -859,7 +871,7 @@ def _stop(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
     run.read_project(folder)
     with _stop_marker_lock(folder):
-        (folder / run.STOP_FILE).write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
+        _write_stop_marker(folder / run.STOP_FILE)
     sys.stdout.write(f"已建停止記號 {folder / run.STOP_FILE}；子行程在下一次求值之前停\n")
     return 0
 
