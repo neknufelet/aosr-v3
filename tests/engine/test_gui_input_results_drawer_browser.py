@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route, expect
+from playwright.sync_api import Browser, Dialog, Locator, Page, Request, Response, Route, expect
 
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
@@ -541,18 +541,31 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_the_panel(
 def _relisted(page: Page, act: Callable[[], None]) -> None:
     """封存、搬回要等伺服器搬完檔（那一次 POST），再依序重讀方案、結果清單，最後才是已封存那一塊（/api/archive）：
     等搬完之後的那一次 /api/archive 回來且畫好新列，再看那一列不見了沒、游標落在哪、封存區有幾包——
-    不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。"""
+    不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。
+    「搬完之後」看的是請求什麼時候發，不看回覆什麼時候到：只認 POST 回覆之後才發出的那一次。進 04 那一下背景重讀
+    （home.js openResults）在搬之前（甚至在叫這支之前）就發出的 /api/archive，回覆可能晚於 POST 才到，內容是搬之前的；
+    拿它當答案，畫面早已畫好搬後的列，就永遠對不上（#1834）。"""
     moved: list[str] = []
+    sent_after_move: list[Request] = []
+
+    def note_archive_request(request: Request) -> None:
+        if moved and request.method == "GET" and urlsplit(request.url).path == "/api/archive":
+            sent_after_move.append(request)
 
     def archive_listed_after_move(response: Response) -> bool:
         path = urlsplit(response.url).path
         if response.request.method == "POST" and (path.startswith("/api/archive/") or
                                                    (path.startswith("/api/schemes/") and path.endswith("/archive"))):
             moved.append(path)
-        return bool(moved) and response.request.method == "GET" and path == "/api/archive"
+        return (bool(moved) and response.request.method == "GET" and path == "/api/archive"
+                and response.request in sent_after_move)
 
-    with page.expect_response(archive_listed_after_move) as listed:
-        act()
+    page.on("request", note_archive_request)
+    try:
+        with page.expect_response(archive_listed_after_move) as listed:
+            act()
+    finally:
+        page.remove_listener("request", note_archive_request)
     archive = cast(dict[str, object], listed.value.json())
     packages = cast(list[dict[str, object]], archive["packages"])
     results = cast(list[dict[str, object]], archive["results"])
@@ -759,4 +772,61 @@ def test_results_note_keeps_line_breaks_like_messages(tmp_path: Path, browser: B
         page.evaluate("() => say('第一行\\n第二行', 'notice')")
         assert page.locator("#messages").inner_text() == "第一行\n第二行"
         assert page.locator("#results-note").inner_text() == "第一行\n第二行"
+        _assert_quiet(watched)
+
+
+def test_show_archived_relisted_ignores_stale_archive_from_open_results(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """#1834 重現：「看已封存的」進 04 時 openResults 背景重讀（home.js openResults → loadResultList → loadArchiveList）
+    在刪掉之前就發出 GET /api/archive，它的回覆卻在刪掉的 POST 回覆之後才到（下面把它扣住，等刪後那一次重讀發出才放）。
+    _relisted 不准拿這張刪前的空清單當答案：考卷程序慢一拍時（雲端），回頭看畫面時刪後那一次早已畫好一包，
+    拿空清單去比就永遠對不上、等 30 秒逾時。按刪掉那一步就等到新的一包畫上去才交回，重現「慢一拍」。"""
+    _bundle(tmp_path, _renamed(result, "room-one"), FIRST)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=600) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        _dialogs(page)
+        stale_archive = page.request.get(f"{base}/api/archive").json()
+        held: list[Route] = []
+        seen_first = False
+        released = 0
+
+        def intercept_archive(route: Route) -> None:
+            nonlocal seen_first, released
+            if not seen_first:
+                seen_first = True
+                held.append(route)
+                return
+            if held:
+                fresh = route.fetch()
+                held.pop(0).fulfill(json=stale_archive)
+                released += 1
+                route.fulfill(response=fresh)
+                return
+            route.continue_()
+
+        page.route("**/api/archive", intercept_archive)
+        try:
+            with page.expect_request("**/api/archive"):
+                open_other_schemes(page)
+                page.locator("#show-archived").click()
+            expect(page.locator("#results-panel")).to_be_visible()
+            expect(page.locator("#archive-none")).to_be_visible()
+            def delete_and_lag() -> None:
+                result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+                page.wait_for_function("document.querySelectorAll('#archived-packages-list tr').length === 1")
+
+            _relisted(page, delete_and_lag)
+            assert released == 1
+            assert len(_order(page, "#archived-packages-list", "packageId")) == 1
+            expect(result_row(page, FIRST)).to_have_count(0)
+            expect(page.locator("#archive-none")).to_be_hidden()
+            open_archived(page)
+            expect(page.locator("#archive-say")).to_be_visible()
+            expect(page.locator(".archive-scroll-note")).to_be_visible()
+        finally:
+            for route in held:
+                route.fulfill(json=stale_archive)
+            held.clear()
+            page.unroute("**/api/archive")
         _assert_quiet(watched)
