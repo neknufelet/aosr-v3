@@ -142,10 +142,10 @@ def test_only_a_read_older_than_the_drawn_one_is_dropped(
             _send(page, held, lambda: page.evaluate(f"() => {{ window.older = {settled}; }}"))
             page.route(f"**{path}", refuse)
             assert page.evaluate(f"() => {settled}") == "暫時讀不到"
-            page.unroute(f"**{path}", refuse)
             expect(drawn).to_have_count(before)
             held.pop().continue_()
             assert page.evaluate("() => window.older") == ""
+            page.unroute(f"**{path}", refuse)
             expect(drawn).to_have_count(after)
         with _first_held(page, path) as held:
             _send(page, held, lambda: page.evaluate(f"() => {{ window.older = {settled}; }}"))
@@ -187,12 +187,12 @@ def test_finished_run_judges_by_the_drawn_list_not_its_own_late_reply(
                 }""", FIRST))
             page.route("**/api/results", answer_later)
             page.evaluate("() => loadResultList().then(() => null)")
-            page.unroute("**/api/results", answer_later)
             changed = result_row(page, FIRST).locator(".scheme-changed")
             marks = [drawn_mark] if drawn_mark else []
             expect(changed).to_have_text(marks)
             held.pop().fulfill(json=early)
             page.evaluate("() => window.polled")
+            page.unroute("**/api/results", answer_later)
             expect(changed).to_have_text(marks)
             expect(page.locator("#messages")).to_contain_text(said)
             link = page.locator("#result-link")
