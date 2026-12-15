@@ -101,6 +101,7 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 #ss-plan .remove:hover{fill:var(--ink)}
 #ss-plan .dim-line{stroke:var(--soft);stroke-width:1}
 #ss-plan .seat-rear-limit{stroke:var(--ink);stroke-width:1.5}
+#seat-rear-02{margin-top:10px}
 .ss-cloud{margin-top:18px;padding-top:4px;border-top:1px solid var(--line-strong)}
 .ss-cloud .ss-group{border-top:0;margin-top:10px}
 .ss-switch{display:flex;align-items:center;gap:12px;margin:6px 0 12px;font-size:14px}
