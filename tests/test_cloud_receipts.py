@@ -300,6 +300,12 @@ def test_a_fork_branch_called_main_is_still_a_pull_request() -> None:
     assert schema_judge(main_receipt(), fake_main, other) == []
 
 
+def test_a_push_to_another_branch_is_not_evidence_of_what_main_printed() -> None:
+    """推到別條分支的收據不是主線收據：它印過判決行，不代表主線的卡認得這一步。"""
+    elsewhere = receipt_from("41000000003-1.json", "push", "release", [step_row(NEW_STEP, VERDICT)])
+    assert schema_judge(main_receipt(), elsewhere, pull_receipt(step_row(NEW_STEP, None))) == []
+
+
 @pytest.mark.parametrize("event", [None, "workflow_dispatch", "pull_request_target", ""])
 def test_unknown_or_missing_event_is_judged_in_full(event: str | None) -> None:
     odd = receipt_from(NAME, event, "feat/not-merged", [step_row(NEW_STEP, None)])
