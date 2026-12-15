@@ -129,17 +129,14 @@ function draw() {
     }
   }
   const locked = byId("seat-locked").checked, listen = span("listen-low", "listen-high", true);
-  // 座位離後牆至少（#1414）：主位那條線正後方那面牆往前量，畫一條界線與一條尺寸線；座位的範圍收到界線為止。
-  const rear = window.seatRear?.typed(byId("seat-rear")).value, across0 = along / 2 + offset;
+  // 座位離後牆至少（#1414）：座位範圍收到界線為止；只有自訂模式畫出界線。
+  const {value: rear, custom} = window.searchSeatRear();
   const seatAcross = locked ? facts.primary_m[wall[0] === "x" ? 1 : 0] : (window.seatRear?.centre(room, wall, outline) ?? along / 2) + offset;
   const behind = rear ? window.seatRear.wallBehind(room, wall, outline, seatAcross) : deep;
   view.seatLimit = rear ? Math.max(0, behind - rear) : deep;
-  if (rear && behind > rear) {
-    const line = (from, to, name) => svg.append(node("line", {x1: px(from)[0], y1: px(from)[1], x2: px(to)[0], y2: px(to)[1], class: name}));
-    const aside = seatAcross - across0;
-    line(at(view.seatLimit, aside - SEAT), at(view.seatLimit, aside + SEAT), "seat-rear-limit");
-    line(at(view.seatLimit, aside), at(behind, aside), "dim-line");
-    text(at((view.seatLimit + behind) / 2, aside), `離後牆 ${exact(rear)} m`, {class: "dim", dx: 8, dy: 4});
+  if (custom && rear && behind > rear) {
+    const aside = seatAcross - (along / 2 + offset);
+    window.seatRear.drawLimits(svg, [px(at(view.seatLimit, aside))]);
   }
   if (locked) {
     const [x, y] = px(facts.primary_m);

@@ -798,19 +798,15 @@ svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{c
 .custom-row .k{color:var(--soft)}
 .custom-row .dash,.custom-row .unit{color:var(--faint);text-align:center}
 .custom-row input{width:100%;max-width:none;text-align:right}
-.custom-row:has(input:only-of-type) input{grid-column:2/5}
-.seat-rear-row{grid-template-columns:8em minmax(0,1fr) 2em;margin-top:12px}
+.custom-row .unit{grid-column:5}
 .seat-rear-row label{margin:0}
-.app .custom-row.seat-rear-row input{grid-column:2}
 .app .seat-rear-row input[aria-invalid=true]{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
 #fact-mode #seat-rear-state{margin:4px 0 0;font-size:12.5px;color:var(--bad)}
 #fact-mode #seat-rear-state.skips{color:var(--ink)}
-#fact-mode #seat-rear-note{margin:4px 0 0;font-size:12.5px}
-:is(#seat-rear-state,#seat-rear-note):empty{display:none}
+#seat-rear-state:empty{display:none}
 /* 最短、最長那兩面後牆：跟房型範圍（plan-shape-range）同一種虛線。 */
 .input-main svg :is(.seat-rear-wall,.seat-rear-side){stroke:var(--c1);stroke-opacity:.78;stroke-linecap:round;stroke-dasharray:6 4}
 .input-main svg .seat-rear-wall.shortest{stroke-opacity:.72;stroke-dasharray:3 3}
-.input-main svg .seat-rear text{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
 #custom-ranges-state{margin:4px 0 0;font-size:12.5px;color:var(--bad)}
 #custom-ranges-state:empty{display:none}
 /* 01 房型「自訂」（room_shape.js，老闆 12-05）：左邊圖框留著，模型還沒讀進來是一個虛線框寫「等待匯入模型」，大小跟 3D 那一張一樣；

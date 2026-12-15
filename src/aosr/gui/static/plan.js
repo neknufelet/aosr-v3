@@ -163,7 +163,12 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
     svg.append(svgNode("rect", {class: "plan-outline", ...rect({u: [low, high], v: range.v}),
       fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   }
-  if (named) wallLabels(svg, front, shape ? boxOf(shape.map(px)) : roomBox, unit, plan.wall_names);
+  if (named) {
+    const bounds = shape ? boxOf(shape.map(px)) : roomBox;
+    // 自訂房長超過方案本身時，把後牆名稱留在圖框外。
+    if (reach.length) bounds.height = Math.max(bounds.height, px(reach[0])[1] - bounds.y);
+    wallLabels(svg, front, bounds, unit, plan.wall_names);
+  }
   // 01 只看房間：喇叭與座位淡淡畫、按不到，不畫聆聽區那一框（老闆 12-01：喇叭、座位在 02 設）。
   // 圖上是搜房型搜出來的那一間（room_search.js）點就照常的亮度：那是搜出來的擺位，淡到看不見等於沒標（老闆 12-05）；
   // 按不到、不畫那一框照舊（Fable 審 #1685 第 4 條）。

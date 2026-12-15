@@ -213,8 +213,9 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         expect(page.locator("#preview-list")).to_contain_text("禁區 1 塊；喇叭可用區 1 塊")
         wanted = cast(Record, _without_none(SearchStore.open(folder).settings.model_dump(mode="json")))
         cast(Record, wanted["layout"])["ear_height_m"] = flow_project("stand").receiver_set.primary.position_m[2]
-        cast(Record, wanted["layout"])["seat_rear_wall_min_m"] = 1.0  # 那一場還沒有這一格：開頁照預設填、講一句（#1414）
-        expect(page.locator("#previous-message")).to_contain_text("座位離後牆至少：那一場沒設，照預設 1 m")
+        cast(Record, wanted["layout"])["seat_rear_wall_min_m"] = 1.0  # 那一場還沒有這一格：開頁照內建值（#1414）
+        expect(page.locator("#previous-message")).not_to_contain_text("離後牆")
+        expect(page.locator("#preview-list")).not_to_contain_text("離後牆")
         assert _shown(page) == wanted
         # 手填的小時照乘 3600 送秒數。
         page.locator("#advanced").evaluate("details => { details.open = true; }")

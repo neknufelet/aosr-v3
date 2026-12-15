@@ -173,7 +173,8 @@ function readForm() {
       height_m: num("cabinet-height", {required: true}), acoustic_center_behind_front_m: num("cabinet-behind") ?? 0,
       acoustic_center_above_bottom_m: num("cabinet-above")};
   }
-  const rear = window.seatRear.typed(byId("seat-rear"));
+  const rear = searchSeatRear();
+  if (!rear.custom && rear.value === null) throw new FormProblem("模式預設值讀不到，請重新整理再試");
   if (rear.problem) throw new FormProblem(`「座位離後牆至少」${rear.problem}`, "seat-rear");
   if (rear.value !== null) layout.seat_rear_wall_min_m = rear.value;  // 空白或 0＝不限：不送
   const range = span("range-low", "range-high");
@@ -245,6 +246,7 @@ function clearForm() {
   byId("keep-out").replaceChildren();
   byId("speaker-areas").replaceChildren();
   loadedTime = null;
+  pickedRear = false;
   delete byId("form-block").dataset.previous;
   byId("front-wall").value = facts.front_wall_guess;
   rangesTouched = false;
@@ -255,19 +257,24 @@ function clearForm() {
   if (facts.has_cloud) putSpan("cloud-tilt-low", "cloud-tilt-high", facts.cloud_tilt_default);
 }
 
-// 之前一場的設定填回表單；表單沒有的格不偷偷帶，回傳帶不進來的那幾樣（照講給人看）。
-// picked：人自己點了那一場（沿用之前的設定、重跑那一場）——「座位離後牆至少」完全照那一場，沒有就是不限；開頁自動帶入時
-// 先照這份方案記著的，再照那一場，那一場也沒有就照預設，並講一句（#1414：不替舊的那一場偷偷補數字）。
-function fillRear(layout, picked) {
-  const then = layout.seat_rear_wall_min_m ?? null, kept = window.seatRear.read(schemeId);
-  if (picked) {
-    put("seat-rear", then);
-    return then === null ? "；座位離後牆至少：那一場沒設，照那一場不限" : "";
-  }
-  put("seat-rear", kept !== undefined ? kept : then ?? rearDefault());
-  return kept === undefined && then === null && rearDefault() !== null ? `；座位離後牆至少：那一場沒設，照預設 ${rearDefault()} m` : "";
-}
+// 手動沿用或重跑的場次若不是內建距離，就以自訂顯示（舊場沒設＝不限）。
+// 只影響這份表單，按任一模式即回到該模式的設定，不覆蓋另存的自訂值。
+let pickedRear = false;
 const rearDefault = () => advancedDefaults?.["seat_range.rear_wall_min_m"] ?? null;
+function fillRear(layout = {}, picked = false) {
+  const then = layout.seat_rear_wall_min_m ?? null, kept = window.seatRear.read(schemeId);
+  pickedRear = picked && then !== rearDefault();
+  const custom = pickedRear || Boolean(customTable());
+  put("seat-rear", picked ? then : custom && kept !== undefined ? kept : rearDefault());
+  drawPosture();
+}
+// 送出、檢查與圖面讀同一個值，工作／聆聽不讀隱藏的自訂欄位。
+function searchSeatRear() {
+  const custom = !byId("seat-rear-02").hidden;
+  return custom ? {custom, ...window.seatRear.typed(byId("seat-rear"))} : {custom, value: rearDefault()};
+}
+
+// 之前一場的設定填回表單；表單沒有的格不偷偷帶，回傳帶不進來的那幾樣（照講給人看）。
 function fillForm(settings, {picked = false} = {}) {
   const layout = settings.layout;
   const dropped = [];
@@ -298,7 +305,7 @@ function fillForm(settings, {picked = false} = {}) {
     put("cabinet-above", layout.cabinet.acoustic_center_above_bottom_m);
   }
   put("wall-gap", layout.wall_gap_m);
-  const rearNote = fillRear(layout, picked);
+  fillRear(layout, picked);
   putSpan("range-low", "range-high", layout.listening_range_m);
   putSpan("angle-low", "angle-high", layout.base_angle_deg);
   // 天雲角度照那一場：那一場有搜就帶它的範圍，沒搜就清空（空白＝這次也不搜），不偷偷換成預設範圍。
@@ -336,7 +343,7 @@ function fillForm(settings, {picked = false} = {}) {
   byId("liar").checked = settings.constant_liar !== false;
   showStage();
   changed();
-  return (dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "") + tiltNote + rearNote;
+  return (dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "") + tiltNote;
 }
 
 function showStage() {
@@ -346,7 +353,7 @@ function showStage() {
   byId("stage-two-budget").hidden = one;
   window.drawSearchCloud?.();  // 天雲角度：固定或程式搜，照兩格有沒有填
   byId("free-seat").hidden = byId("seat-locked").checked;
-  byId("seat-range-title").hidden = byId("seat-locked").checked;
+  byId("seat-range-title").hidden = byId("seat-locked").checked && byId("seat-rear-02").hidden;
   byId("start").textContent = one ? "開始搜房型" : "開始搜擺位";
   window.drawSearchPlan?.();
 }
@@ -587,7 +594,7 @@ async function loadPrevious(read) {
   pick.replaceChildren();
   byId("previous-list").replaceChildren();
   byId("previous-menu").hidden = true;
-  fillRear({}, false);  // 沒有之前那一場也要有數字：這份方案記著的，沒有就照預設
+  fillRear();
   byId("form-block").dataset.previous = "read";  // 這一份方案的「之前的搜尋」處理完了（考卷等這個，不等那一行字）
   // 回 200 但內容不是清單（例如不是 JSON）也當讀失敗：照講一句、補預設，表單照樣亮得出來。
   if (!reply.ok || !Array.isArray(reply.body.searches) || !Array.isArray(reply.body.skipped)) {
@@ -695,7 +702,8 @@ function customTable() {
 const modeTable = () => customTable() ?? facts.mode_ranges;
 const modeName = () => (customTable() ? "custom" : facts.posture ?? null);
 function drawPosture() {
-  const name = facts ? modeName() : null;
+  const name = pickedRear ? "custom" : facts ? modeName() : null;
+  byId("seat-rear-02").hidden = name !== "custom";
   for (const button of document.querySelectorAll("#posture button")) button.setAttribute("aria-pressed", String(name === button.dataset.posture));
 }
 window.searchCustomOff = () => {
@@ -887,7 +895,7 @@ function modeRanges(mode, low) {
 function followMode(force = false) {
   if (!facts) return;
   const mode = modeName();
-  if (force) { rangesTouched = false; angleTouched = false; }
+  if (force) { rangesTouched = false; angleTouched = false; fillRear(); }
   else if (mode !== rangesFrom && !angleTouched) {
     // 只改耳高進出模式：手改的距離留著；夾角沒手改過就跟著模式（進模式帶入、離開清掉）。
     putSpan("angle-low", "angle-high", mode ? modeTable().base_angle_deg : null);
@@ -984,10 +992,10 @@ function checkRanges() {
       const ear = value("ear-height");
       if (ear !== null && (ear <= 0 || ear >= facts.room_m.Lz)) flag(["ear-height"], "耳高不在房間裡");
     }
-    const rear = window.seatRear.typed(byId("seat-rear"));
+    const rear = searchSeatRear();
     if (rear.problem) flag(["seat-rear"], `座位離後牆至少：${rear.problem}`);
     else if (rear.value !== null && !words.length) {  // 別的格先改好再核這一條：它要用離前牆、離喇叭最近那一端
-      const word = rearProblem(rear.value, value("front-low"), value("listen-low"));
+      const word = rearProblem(rear, value("front-low"), value("listen-low"));
       if (word) flag(["seat-rear"], word);
     }
   }
@@ -1003,16 +1011,18 @@ function checkRanges() {
 
 // 座位離後牆至少（#1414）放不放得下：座位不能搬就量它現在離正後方那面牆多遠、只講差多少（不搬）；
 // 不然看範圍最近那一端。最遠那一端超過界線不擋，搜尋自己跳過那幾題。伺服器開跑前核同一件事（seat_lock.py :: check_seat_rear）。
-function rearProblem(rear, front, listen) {
+function rearProblem({value: rear, custom}, front, listen) {
   const {wallBehind, centre, depthOf, tooShort, exact} = window.seatRear;
   const room = facts.room_m, wall = frontWall(), outline = facts.plan_m;
   if (byId("seat-locked").checked) {
     const now = wallBehind(room, wall, outline, facts.primary_m[wall[0] === "x" ? 1 : 0]) - depthOf(room, wall, facts.primary_m);
-    return rear - now > 1e-9
-      ? `座位鎖定，現在離後牆 ${exact(now)} 公尺，少於要求的 ${exact(rear)} 公尺（差 ${exact(rear - now)} 公尺）；座位不會自動搬` : "";
+    if (rear - now <= 1e-9) return "";
+    return custom
+      ? `座位鎖定，現在離後牆 ${exact(now)} 公尺，少於要求的 ${exact(rear)} 公尺（差 ${exact(rear - now)} 公尺）；座位不會自動搬`
+      : `座位已鎖定，離後牆只有 ${exact(now)} m，至少要留 ${exact(rear)} m。`;
   }
   if (front === null || listen === null) return "";
-  return tooShort(front, listen, rear, wallBehind(room, wall, outline, centre(room, wall, outline) + (Number(byId("axis-offset").value) || 0)));
+  return tooShort(front, listen, rear, wallBehind(room, wall, outline, centre(room, wall, outline) + (Number(byId("axis-offset").value) || 0)), custom);
 }
 
 // 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回量得出來的前牆就清空（空的不佔位）。
@@ -1035,7 +1045,7 @@ function defaultAdvanced(defaults) {
   if (!defaults) {
     for (const id of ["startup", "batch", "workers", "budget", "convergence", "refine-budget", "refine-convergence"]) put(id, null);
     byId("liar").checked = false;
-    say("advanced-message", "進階參數清單讀不到，題數、停止、取樣、工作行程與座位離後牆至少那幾格要自己填", true);
+    say("advanced-message", "進階參數清單讀不到，題數、停止、取樣與工作行程那幾格要自己填", true);
     if (facts) defaultRanges(null);  // 模式的範圍不靠清單（Astra 審 #1485 中 15）
     return;
   }
@@ -1071,7 +1081,7 @@ function previewLines(scheme, settings) {
     `離前牆 ${spanText(layout.front_distance_m, "公尺")}；間距 ${spanText(layout.spacing_m, "公尺")}`,
     layout.seat_locked ? facts.seat_locked_note : `聆聽距離 ${spanText(layout.listening_distance_m, "公尺")}；耳高 ${layout.ear_height_m} 公尺`,
     `喇叭聲學中心高 ${layout.speaker_height_m} 公尺；箱體 寬 ${layout.cabinet.width_m} × 深 ${layout.cabinet.depth_m} × 高 ${layout.cabinet.height_m} 公尺`,
-    `座位離後牆${layout.seat_rear_wall_min_m ? `至少 ${layout.seat_rear_wall_min_m} 公尺` : "不限"}`,
+    ...(searchSeatRear().custom ? [`座位離後牆${layout.seat_rear_wall_min_m ? `至少 ${layout.seat_rear_wall_min_m} 公尺` : "不限"}`] : []),
     `離牆至少 ${layout.wall_gap_m} 公尺；禁區 ${layout.keep_out.length} 塊；喇叭可用區 ${layout.speaker_areas ? `${layout.speaker_areas.length} 塊` : "不限"}`,
     `型號適用聆聽距離 ${spanText(layout.listening_range_m, "公尺")}；水平夾角 ${spanText(layout.base_angle_deg, "度")}`,
     ...(layout.cloud_tilt_deg ? [`天雲前後傾角 ${spanText(layout.cloud_tilt_deg, "度")}（靠喇叭那端往下為正）`] : []),

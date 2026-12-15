@@ -1,5 +1,5 @@
 /* 01 自訂模式（老闆 12-05：「多一個自訂模式，我可以指定喇叭和聆聽的高度距離」）：用途那一排工作、聆聽旁邊第三顆。
-   按下去，右欄出四個範圍「最少 ～ 最多」（喇叭離前牆、喇叭間距、座位離喇叭、夾角）與兩個高度（喇叭高、耳高，老闆 12-05 選
+   按下去，右欄出四個範圍「最少 ～ 最多」（喇叭離前牆、喇叭間距、座位離喇叭、夾角）、座位離後牆下限與兩個高度（喇叭高、耳高，老闆 12-05 選
    「固定一個數字」）；平面圖上同一組範圍畫成虛線框，白方塊拖了就改那幾格（02 同一種畫法）。頁底「確認，開始搜房型」
    （room_search.js）照這四個範圍搜，不照工作／聆聽那張表（room_search_spans.py :: custom_ranges）。
    範圍不是方案的一部分（跟長寬高的範圍一樣）：記在這台瀏覽器、以方案名分開，另存新名字跟著走。高度直接改方案
@@ -84,6 +84,7 @@ function setHeight(ids, value, name) {
 }
 // 格子只在換了方案、或第一次打開時整排重做；平常只換數字，打字中那一格不動（整排重做會把 Tab 要去的那一格換掉，焦點掉回頁面本身）。
 function build(box) {
+  const rear = byId("seat-rear-01");
   box.replaceChildren(
     ...ROWS.map(([key, name, unit]) => line(name, unit,
       field(`custom-${key}-low`, `${name}最少`, null, value => setRange(key, "low", value)),
@@ -92,6 +93,7 @@ function build(box) {
       value => setHeight(speakerIds().map(id => `speaker-${id}-z`), value, "喇叭高"))),
     line("耳高", "m", field("custom-ear-z", "耳高（主位）", null,
       value => { const point = primaryPoint(); setHeight(point ? [`receiver-${point.receiver_id}-z`] : [], value, "耳高"); })));
+  byId("custom-listening_distance_m-low").closest(".custom-row").after(rear);
   const note = document.createElement("p"); note.id = "custom-ranges-state"; note.className = "note bad"; note.setAttribute("aria-live", "polite");
   box.append(note);
   box.dataset.for = schemeName();
