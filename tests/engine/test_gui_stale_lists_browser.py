@@ -21,6 +21,9 @@ from tests.engine.test_gui_input_results_drawer_browser import FIRST, _dialogs, 
 
 __all__ = ["browser", "result"]
 
+HELD = "考卷扣到了那一張"  # 攔截扣到請求那一刻，由頁面寫進主控台的一句；_send 等的就是這個事件
+CHANGED = "改之前的方案算的"
+
 
 @contextmanager
 def _first_held(page: Page, path: str) -> Iterator[list[Route]]:
@@ -35,6 +38,7 @@ def _first_held(page: Page, path: str) -> Iterator[list[Route]]:
             return
         seen = True
         held.append(route)
+        page.evaluate("text => console.debug(text)", HELD)
 
     page.route(f"**{path}", intercept)
     try:
@@ -46,11 +50,8 @@ def _first_held(page: Page, path: str) -> Iterator[list[Route]]:
 
 def _send(page: Page, held: list[Route], act: Callable[[], object]) -> None:
     """做 ``act``，等它發出的那張真的扣到了才往下：請求的事件比攔截先到，太早掛別的攔截會被它搶走那一張。"""
-    act()
-    for _ in range(100):
-        if held:
-            break
-        page.wait_for_timeout(50)
+    with page.expect_console_message(lambda message: message.text == HELD):
+        act()
     assert len(held) == 1
 
 
@@ -156,10 +157,14 @@ def test_only_a_read_older_than_the_drawn_one_is_dropped(
         assert watched.failed_responses == [f"500 {path}"] * 2
 
 
+@pytest.mark.parametrize(("drawn_mark", "late_mark", "linked", "said"), [
+    (CHANGED, "", False, "「room-one」算完了；表單上現在不是算的那一份"),
+    ("", CHANGED, True, "「room-one」算完了，按頁底的「算好了 ▸ 看結果」看結果")], ids=["drawn-changed", "late-changed"])
 def test_finished_run_judges_by_the_drawn_list_not_its_own_late_reply(
-        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """#1949：算完那一刻重讀清單（app.js poll）的回覆晚到、畫面上已經是更新的一份，那一列標著「改之前的方案算的」：
-    照畫面上那一份判，「看結果」連結不掛，也不說成清單讀不到。"""
+        tmp_path: Path, browser: Browser, result: SchemeResult,
+        drawn_mark: str, late_mark: str, linked: bool, said: str) -> None:
+    """#1949：算完那一刻重讀清單（app.js poll）的回覆晚到、畫面上已經是更新的一份：兩份同一列的「改之前的方案算的」標記相反，
+    照畫面上那一份判。畫面上有標就不掛「看結果」連結；畫面上沒標就要找得到那一列、掛上它的連結（回空的或回自己讀到的都不行）。"""
     _bundle(tmp_path, _renamed(result, "room-one"), FIRST)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -167,8 +172,8 @@ def test_finished_run_judges_by_the_drawn_list_not_its_own_late_reply(
         no_autosave(page)
         _settled_results(page)
         early = page.request.get(f"{base}/api/results").json()
-        early["results"][0]["scheme_text"] = ""
-        later = {**early, "results": [{**early["results"][0], "scheme_text": "改之前的方案算的"}]}
+        early["results"][0]["scheme_text"] = late_mark
+        later = {**early, "results": [{**early["results"][0], "scheme_text": drawn_mark}]}
 
         def answer_later(route: Route) -> None:
             route.fulfill(json=later)
@@ -184,10 +189,14 @@ def test_finished_run_judges_by_the_drawn_list_not_its_own_late_reply(
             page.evaluate("() => loadResultList().then(() => null)")
             page.unroute("**/api/results", answer_later)
             changed = result_row(page, FIRST).locator(".scheme-changed")
-            expect(changed).to_have_text("改之前的方案算的")
+            marks = [drawn_mark] if drawn_mark else []
+            expect(changed).to_have_text(marks)
             held.pop().fulfill(json=early)
             page.evaluate("() => window.polled")
-            expect(changed).to_have_text("改之前的方案算的")
-            expect(page.locator("#result-link")).to_have_js_property("hidden", True)
-            expect(page.locator("#messages")).to_contain_text("「room-one」算完了；表單上現在不是算的那一份")
+            expect(changed).to_have_text(marks)
+            expect(page.locator("#messages")).to_contain_text(said)
+            link = page.locator("#result-link")
+            expect(link).to_have_js_property("hidden", not linked)
+            if linked:
+                expect(link).to_have_attribute("href", f"/results/{FIRST}")
         _assert_quiet(watched)
