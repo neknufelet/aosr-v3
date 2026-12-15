@@ -6,6 +6,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aosr.config.room_plan import room_input_bounds
+
 
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
@@ -59,6 +61,9 @@ class PlanRange(BaseModel):
             raise ValueError("room_range.plan 至少一格可調")
         if any(span.low < 0.0 for span in spans):
             raise ValueError("room_range.plan 的範圍不可小於 0（牆只往外框裡推）")
+        maximum = room_input_bounds().max_length_m
+        if any(span.high > maximum for span in spans):
+            raise ValueError(f"room_range.plan 的範圍上限不得超過 {maximum:g} 公尺")
         return self
 
 
@@ -77,8 +82,11 @@ class RoomRange(BaseModel):
         spans = tuple(span for span in (self.Lx, self.Ly, self.Lz) if span is not None)
         if not spans and self.plan is None:
             raise ValueError("room_range 至少一邊或一格房型可調")
-        if any(span.low <= 0.0 for span in spans):
-            raise ValueError("room_range 可調邊的 low 必須大於 0")
+        bounds = room_input_bounds()
+        if any(span.low < bounds.min_dimension_m or span.high > bounds.max_length_m for span in spans):
+            raise ValueError(
+                f"房間長、寬、高搜尋範圍都必須在 {bounds.min_dimension_m:g} 到 {bounds.max_length_m:g} 公尺之間（含兩端）"
+            )
         return self
 
 

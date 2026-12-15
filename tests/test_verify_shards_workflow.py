@@ -193,8 +193,11 @@ def test_browser_archive_cache_order_and_exact_restore() -> None:
     jobs = _jobs()
     steps = _steps(jobs['shard-a'])
     records = _recorded(jobs['shard-a'])
-    restore = next(step for step in steps if step.get('uses') == 'actions/cache/restore@v4')
-    save = next(step for step in steps if step.get('uses') == 'actions/cache/save@v4')
+    browser_key = '${{ steps.apt_archives_key.outputs.key }}'
+    restore = next(step for step in steps if step.get('uses') == 'actions/cache/restore@v4'
+                   and cast(dict[str, str], step['with'])['key'] == browser_key)
+    save = next(step for step in steps if step.get('uses') == 'actions/cache/save@v4'
+                and cast(dict[str, str], step['with'])['key'] == browser_key)
     sequence = [records['apt_archives_key'], restore, records['apt_archives_restore'],
                 records['install_browser'], records['apt_archives_stash'], save]
     start = steps.index(sequence[0])
@@ -232,8 +235,9 @@ def test_browser_archive_cache_path_matches_module() -> None:
     from governance.status.apt_archives import CACHE_SUBDIR
 
     steps = _steps(_jobs()['shard-a'])
-    cache_steps = [step for step in steps if str(step.get('uses', '')).startswith('actions/cache/')]
-    assert cache_steps
+    cache_steps = [step for step in steps if str(step.get('uses', '')).startswith('actions/cache/')
+                   and cast(dict[str, str], step['with'])['key'] == '${{ steps.apt_archives_key.outputs.key }}']
+    assert len(cache_steps) == 2
     for step in cache_steps:
         assert cast(dict[str, str], step['with'])['path'] == f'${{{{ runner.temp }}}}/{CACHE_SUBDIR}'
 
@@ -246,6 +250,79 @@ def test_browser_archive_records_are_registered_without_verdict_lines() -> None:
         name = f'apt_archives_{command}'
         assert name in _recorded(_jobs()['shard-a'])
         assert name in names
+
+
+GMSH_KEY = '${{ steps.gmsh_libs_key.outputs.key }}'
+GMSH_SAVE_IF = "steps.gmsh_libs_cache.outputs.cache-hit != 'true'"
+
+
+def _gmsh_sequence(steps: list[dict[str, object]]) -> list[dict[str, object]]:
+    """裝依賴之後緊接的四步：鑰匙、讀快取、安裝、未命中才存。"""
+    sync = next(index for index, step in enumerate(steps) if step.get('run') == 'uv sync --locked')
+    return steps[sync + 1:sync + 5]
+
+
+def test_gmsh_libs_cache_steps_in_every_shard() -> None:
+    """#1112：九片都在裝依賴之後、任何治理檢查與考卷之前補 gmsh 系統函式庫；命中不連套件站，5 分上限照舊。"""
+    from governance.status.gmsh_libs import CACHE_SUBDIR
+
+    ci = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
+    jobs = _jobs()
+    sequences = []
+    for shard in _shards():
+        steps = _steps(jobs[shard])
+        key, restore, install, save = _gmsh_sequence(steps)
+        assert key['id'] == 'gmsh_libs_key'
+        assert key['run'] == ('uv run python -m governance.status.record_step --name gmsh_libs_key '
+                              '--out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs key')
+        assert restore['id'] == 'gmsh_libs_cache'
+        assert restore['uses'] == 'actions/cache/restore@v4'
+        assert save['uses'] == 'actions/cache/save@v4'
+        for step in (restore, save):
+            assert step['with'] == {'path': f'${{{{ runner.temp }}}}/{CACHE_SUBDIR}', 'key': GMSH_KEY}
+        assert install['name'] == '裝 gmsh 載入要的系統圖形函式庫'
+        assert install['timeout-minutes'] == 5
+        assert install['run'] == (
+            'uv run python -m governance.status.record_step --name gmsh_libs_install '
+            '--out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install')
+        assert save['if'] == GMSH_SAVE_IF == ci['settings']['allowed_required_step_ifs'][shard][save['name']]
+        assert all('if' not in step for step in (key, restore, install))
+        assert steps.index(save) < steps.index(_recorded(jobs[shard])['pytest'])
+        assert not [step for step in steps if 'apt-get' in str(step.get('run', ''))]
+        sequences.append([key, restore, install, save])
+    assert all(sequence == sequences[0] for sequence in sequences)
+
+
+def test_gmsh_libs_records_are_registered_without_verdict_lines() -> None:
+    """#1112：新抄寫的兩步登記成不印判決行，不冒充治理判決。"""
+    settings = tomllib.loads((ROOT / 'governance/rules/receipt-schema-complete.toml').read_text(encoding='utf-8'))
+    names = set(settings['settings']['report_optional_names'])
+    for shard in _shards():
+        recorded = _recorded(_jobs()[shard])
+        for name in ('gmsh_libs_key', 'gmsh_libs_install'):
+            assert name in recorded
+            assert name in names
+
+
+def test_browser_flake_nightly_uses_the_same_gmsh_libs_steps() -> None:
+    """#1112：夜跑兩個 job 也不再把整串清單交給 apt，用同一把鑰匙與同一個快取目錄。"""
+    from governance.status.gmsh_libs import CACHE_SUBDIR
+
+    nightly = cast(dict[str, dict[str, object]], yaml.safe_load(
+        (ROOT / '.github/workflows/browser-flake-nightly.yml').read_text(encoding='utf-8'))['jobs'])
+    assert {'prepare', 'browser-flake-nightly'} <= set(nightly)
+    for name, job in nightly.items():
+        steps = _steps(job)
+        assert not [step for step in steps if 'apt-get' in str(step.get('run', ''))]
+        if name not in {'prepare', 'browser-flake-nightly'}:
+            continue
+        key, restore, install, save = _gmsh_sequence(steps)
+        assert key['run'] == 'uv run python -m governance.status.gmsh_libs key'
+        assert install['run'] == 'uv run python -m governance.status.gmsh_libs install'
+        assert install['timeout-minutes'] == 5
+        for step in (restore, save):
+            assert step['with'] == {'path': f'${{{{ runner.temp }}}}/{CACHE_SUBDIR}', 'key': GMSH_KEY}
+        assert save['if'] == GMSH_SAVE_IF
 
 
 def test_nine_explicit_shards_keep_two_required_checks() -> None:

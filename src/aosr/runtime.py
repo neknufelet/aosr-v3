@@ -46,7 +46,10 @@ TRUE_TEXT = "true"
 FALSE_TEXT = "false"
 DEFAULT_PARDISO_THREADS = 1
 _CHILD_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "VIRTUAL_ENV", "TMPDIR")
-_THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+# OpenXLA（jaxlib 0.10.1 的 xla::DefaultThreadPoolSize）讀 PJRT_NPROC 決定 CPU 執行緒池大小；
+# 舊文件常寫的 XLA_FLAGS --xla_cpu_multi_thread_eigen=false 與 intra_op_parallelism_threads 在此版不縮執行緒池。
+PJRT_NPROC_VAR = "PJRT_NPROC"
+_THREAD_ENV = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", PJRT_NPROC_VAR)
 # 低頻有限元素用哪個裝置算（#1639）：父行程（網頁、搜尋）決定，經 child_process_env 交給子行程，子行程只在這裡讀。
 FEM_DEVICE_VAR = "AOSR_FEM_DEVICE"
 FEM_CPU_CORES_VAR = "AOSR_FEM_CPU_CORES"
@@ -100,7 +103,7 @@ def inherited_jax_cache_dir() -> Path | None:
 
 
 def thread_count(*, env: Mapping[str, str] | None = None) -> int | None:
-    """讀三個數值庫的緒數設定；全沒寫回 None，只寫一部分或互相不合就報錯。"""
+    """讀四個執行緒設定（OpenMP、MKL、OpenBLAS、OpenXLA）；全沒寫回 None，只寫一部分或互相不合就報錯。"""
     source = os.environ if env is None else env
     values = tuple(source.get(name) for name in _THREAD_ENV)
     if all(value is None for value in values):
@@ -117,8 +120,8 @@ def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | No
                       fem: FemCompute | None = None, jax_cache_dir: Path | None = None) -> dict[str, str]:
     """計算子行程只繼承執行所需環境，並固定使用伺服器的套件來源。
 
-    ``threads`` 不給時維持既有環境；正整數時另設 OpenMP、MKL、OpenBLAS 的
-    執行緒數。搜尋的工作行程之後會用 1；小於 1 拒收。
+    ``threads`` 不給時維持既有環境；正整數時另設 OpenMP、MKL、OpenBLAS 與
+    OpenXLA CPU 執行緒池（``PJRT_NPROC``）的執行緒數。搜尋的工作行程用 1；小於 1 拒收。
     ``fem`` 給了就寫低頻有限元素的裝置與核心數兩格（#1639）；不給就不寫，子行程走舊的單緒處理器路線。
     ``jax_cache_dir`` 給了才開磁碟編譯快取，包括短小的編譯項目。
     ``env`` 供測試注入繼承來源；JAX 的裝置與精度由子行程正式入口設定。

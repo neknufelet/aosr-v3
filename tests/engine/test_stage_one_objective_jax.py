@@ -26,6 +26,7 @@ from aosr.scoring.stage_one_score import (
     PRINCIPAL, ROBUSTNESS, StageOneScoreSettings, score_stage_one, stage_one_score_settings,
 )
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
+from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import (
     AXIS_HZ, DIRECTIONS, candidate, demo_curve_db, gaussian_db, speaker, tilted_db,
 )
@@ -193,8 +194,9 @@ def _within_contract(actual: FloatArray, expected: FloatArray, tolerance: float,
                 np.all(_contract_fractions(actual, expected, tolerance, line_zero=line_zero) <= 1.0))
 
 
-def _run_probe(directory: Path) -> dict[str, CaseRun]:
-    """序列化原始題目，不把 numpy 答案送入子行程；十六進位往返不丟位元。"""
+def _run_probe(directory: Path) -> str:
+    """序列化原始題目，不把 numpy 答案送入子行程；十六進位往返不丟位元。回傳子行程寫出的 JSON 原文。"""
+    directory.mkdir(parents=True, exist_ok=True)
     problem = {}
     for name in _CASES:
         settings = _settings(name)
@@ -216,12 +218,18 @@ def _run_probe(directory: Path) -> dict[str, CaseRun]:
     process = subprocess.run([sys.executable, str(_PROBE), str(problem_path), str(output_path)],
                              cwd=directory, env=env, capture_output=True, text=True, timeout=180)
     assert process.returncode == 0, process.stdout + process.stderr
-    return cast(dict[str, CaseRun], json.loads(output_path.read_text(encoding="utf-8")))
+    return output_path.read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
-def jax_runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, CaseRun]:
-    return _run_probe(tmp_path_factory.mktemp("stage-one-objective-jax"))
+def jax_runs(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str, CaseRun]:
+    """一場 pytest 只跑一次子行程，平行的工人共用（照 ``_scheme_cache.shared_json``）；``-n 0`` 用自己的暫存目錄。
+
+    #1955：worksteal 把這檔的題分給幾個工人，原本就重算幾次（每次 35～60 秒），雲端 shard-g 因此撞 30 分上限。"""
+    directory = (tmp_path_factory.mktemp("stage-one-objective-jax") if worker_id == "master"
+                 else tmp_path_factory.getbasetemp().parent / "stage-one-objective-jax-shared")
+    return cast(dict[str, CaseRun], json.loads(shared_json(tmp_path_factory, worker_id, "stage-one-objective-jax",
+                                                         lambda: _run_probe(directory))))
 
 
 def test_identical_flat_curves_have_zero_objective() -> None:

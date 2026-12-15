@@ -590,7 +590,7 @@ def _check_project_coverage(project: GradientProject, scheme: Scheme, surrogate:
 
 def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False,
                  recheck_coverage: bool | Literal["current_objective"] | None = None) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
-    """核接續與終點輸入；涵蓋重核可指定只核當前目標指紋，省略時沿用舊目標相容模式的預設。"""
+    """核接續與終點輸入；涵蓋重核可指定只核當前目標指紋，省略時沿用舊目標相容模式的預設。搜尋設定指紋先核、換樣板設定指紋後核：前者是後者扣掉換樣板那幾格，先核寬的會把「設定指紋變了」蓋掉（#1922）。"""
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
@@ -612,10 +612,10 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if file_sha256(receipt_path(surrogate)) != project.receipt_sha256:
         raise ValueError("替身的驗證收據跟開始時不同（SHA-256 變了），不接續")
     settings = project_settings(project)
-    if project.template_settings_fingerprint not in (None, settings.full_fingerprint) and not allow_legacy_objective:
-        raise ValueError("換樣板設定跟開始時不同，要從頭重跑")
     if settings.fingerprint != project.settings_fingerprint:
         raise ValueError("搜尋設定跟開始時不同（設定指紋變了），不接續")
+    if project.template_settings_fingerprint not in (None, settings.full_fingerprint) and not allow_legacy_objective:
+        raise ValueError("換樣板設定跟開始時不同，要從頭重跑")
     objective = search_objective_settings(project.purpose)
     previous = legacy_gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), project.purpose)
     matches_legacy = allow_legacy_objective and project.objective_settings_fingerprint == previous.fingerprint

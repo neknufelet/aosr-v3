@@ -488,7 +488,7 @@ def _has_gap(
     浮點上會差一個捨入，把平滑收得到的鄰點判成洞（審查席實測）。不平滑（寬度 0）先看有沒有宣告軸：
     有就逐點核對（:func:`_declared_axis_gap`）；核對不了（回 None）時仍保留真實相鄰頻點的
     局部間距檢查（尺一律是 ``_RAW_GAP_STEPS``），同時由 :func:`evaluate_timbre` 照樣掛出
-    既有的覆蓋不足旗標。沒有宣告軸才由實點推認，推認不出也走同一套局部間距判法。
+    既有的覆蓋不足旗標。沒有宣告軸才由實點推認，推認不出也走同一套局部間距判法並同樣掛覆蓋不足旗標。
     """
     octaves = np.log2(frequencies)
     steps = np.diff(octaves)
@@ -762,10 +762,8 @@ def evaluate_timbre(
     if not _model_is_validated(data, dependency_ranges):
         flags.append(Flag.UNVALIDATED)
     narrowest = min(settings.smoothing_width_octave_tilt, settings.smoothing_width_octave_ripple)
-    # 宣告軸與逐點表無法逐點相等時核對不了（None）：照實掛覆蓋不足，不默默當成完整。
-    unverifiable = data.low_frequency_axis is not None and _declared_axis_gap(
-        frequencies, data.low_frequency_axis
-    ) is None
+    # 有宣告核對宣告軸、未宣告從實點推認正式軸；核對不了（None）時照實掛覆蓋不足，不默默當成完整。
+    unverifiable = _declared_axis_gap(frequencies, data.low_frequency_axis) is None
     if data_range[0] > coverage[0] or data_range[1] < coverage[1] or unverifiable or _has_gap(
         frequencies, narrowest, declared_axis=data.low_frequency_axis
     ):

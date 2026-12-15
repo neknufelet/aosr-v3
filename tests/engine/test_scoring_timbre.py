@@ -38,6 +38,7 @@ from aosr.scoring.contract import (
     TimbrePayload,
 )
 from tests.engine._source_model import OMNI_SOURCE_MODEL
+from tests.engine.test_timbre_dependency_range import _official_input
 
 
 _REGISTRY = config_path("quality_targets.toml")
@@ -417,7 +418,7 @@ def test_missing_wide_dip_is_unavailable_instead_of_perfectly_measured() -> None
 
 def test_hole_inside_scored_range_is_unavailable_and_flagged_short_coverage() -> None:
     """中間的洞不能被當成完整覆蓋；落在計分範圍時要帶旗標並回不可估。"""
-    full = _flat_input()
+    full = _official_input(np.zeros_like)
     evaluation = _evaluate(_without_span(full, 2500.0, 5000.0))
 
     assert evaluation.state is EvaluationState.UNAVAILABLE
@@ -558,8 +559,11 @@ def test_short_data_range_is_flagged_but_remains_measured(tmp_path: Path) -> Non
 
 
 def test_full_data_range_is_not_flagged_short() -> None:
-    """若覆蓋判斷寫反，資料蓋滿要求範圍時也會亂標覆蓋不到。"""
-    assert Flag.DATA_COVERAGE_SHORT not in _evaluate(_flat_input()).flags
+    """正式軸蓋滿要求範圍時不誤掛覆蓋不足；未宣告且核對不上正式軸的自訂軸仍須掛旗標（#1858）。"""
+    assert Flag.DATA_COVERAGE_SHORT not in _evaluate(_official_input(np.zeros_like)).flags
+    custom = _evaluate(_flat_input())
+    assert custom.state is EvaluationState.MEASURED
+    assert Flag.DATA_COVERAGE_SHORT in custom.flags
 
 
 def test_insufficient_intersection_is_unavailable_without_fabricated_payload() -> None:

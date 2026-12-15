@@ -42,11 +42,27 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         run: uv sync --locked
+      # #1112：跟 verify 同一套（只補映像缺的、命中快取就不連套件站），同一把鑰匙。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       - name: 獨立清點畫面考卷並依正式收據配平
         id: plan
         env:
@@ -88,11 +104,27 @@ jobs:
         working-directory: /etc/apt/sources.list.d
         shell: bash
         run: sudo rm -f -- microsoft-prod.list
-      - name: 裝 gmsh 載入要的系統圖形函式庫
-        timeout-minutes: 5
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
       - name: 裝依賴
         run: uv sync --locked
+      # #1112：跟 verify 同一套（只補映像缺的、命中快取就不連套件站），同一把鑰匙。
+      - name: 計算 gmsh 系統函式庫快取鑰匙
+        id: gmsh_libs_key
+        run: uv run python -m governance.status.gmsh_libs key
+      - name: 讀取 gmsh 系統函式庫快取
+        id: gmsh_libs_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
+      - name: 裝 gmsh 載入要的系統圖形函式庫
+        timeout-minutes: 5
+        run: uv run python -m governance.status.gmsh_libs install
+      - name: 儲存 gmsh 系統函式庫快取（僅未命中）
+        if: steps.gmsh_libs_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gmsh-apt-archives
+          key: ${{ steps.gmsh_libs_key.outputs.key }}
       - name: 裝無頭瀏覽器
         run: uv run playwright install --with-deps --only-shell chromium
       - name: 取回共用分片計畫

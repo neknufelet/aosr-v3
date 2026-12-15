@@ -10,9 +10,16 @@ from __future__ import annotations
 import pytest
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.scoring.contract import EvaluationState, Flag
+from aosr.config.quality_targets import load_quality_targets
+from aosr.scoring.contract import EvaluationState, Flag, TimbrePayload
 from aosr.scoring.timbre import TimbreInput
-from tests.engine.test_timbre_dependency_range import _evaluate, _input_on_axis
+from aosr.scoring.timbre_cost import cost_timbre_evaluation
+from tests.engine.test_timbre_dependency_range import (
+    _PURPOSE,
+    _QUALITY_TARGETS,
+    _evaluate,
+    _input_on_axis,
+)
 from tests.engine.test_timbre_gap_boundary import _report_axis, _room_curve
 
 
@@ -74,4 +81,93 @@ def test_unmatched_declared_axis_keeps_a_complete_curves_measurement() -> None:
     assert result.state is EvaluationState.MEASURED
     assert Flag.DATA_COVERAGE_SHORT in result.flags
     assert result.payload is not None
+    assert result.payload == baseline.payload
+
+
+def _shifted_verification_axis(missing: float | None = None) -> tuple[float, ...]:
+    """沿用不同來源軸的做法：正式驗證軸首尾不變、內點乘 1+1e-9，可選刪掉一點。"""
+    full = _report_axis(LowFrequencyAxis.VERIFICATION)
+    shifted = (full[0], *(frequency * (1.0 + 1e-9) for frequency in full[1:-1]), full[-1])
+    if missing is None:
+        return shifted
+    return tuple(frequency for frequency in shifted if round(frequency, 2) != missing)
+
+
+@pytest.mark.parametrize(
+    ("frequencies", "declared_axis", "coverage_short", "rms_hex", "cost_hex"),
+    [
+        (
+            _shifted_verification_axis(302.04),
+            None,
+            True,
+            "0x1.32e857e089327p+1",
+            "0x1.40ca0a6b16c0cp-1",
+        ),
+        (
+            _shifted_verification_axis(None),
+            None,
+            True,
+            "0x1.32e13930b743dp+1",
+            "0x1.40c919bfa7b9dp-1",
+        ),
+        (
+            _shifted_verification_axis(302.04),
+            LowFrequencyAxis.VERIFICATION,
+            True,
+            "0x1.32e857e089327p+1",
+            "0x1.40ca0a6b16c0cp-1",
+        ),
+        (
+            _report_axis(LowFrequencyAxis.VERIFICATION),
+            None,
+            False,
+            "0x1.32e13930a3e95p+1",
+            "0x1.40c919bfdcdbbp-1",
+        ),
+    ],
+    ids=[
+        "foreign-missing-302-undeclared",
+        "foreign-complete-undeclared",
+        "foreign-missing-302-declared",
+        "official-complete-undeclared",
+    ],
+)
+def test_unmatched_undeclared_axis_flags_short_coverage_and_keeps_scores_bit_for_bit(
+    frequencies: tuple[float, ...],
+    declared_axis: LowFrequencyAxis | None,
+    coverage_short: bool,
+    rms_hex: str,
+    cost_hex: str,
+) -> None:
+    """重現 #1858：未宣告軸且核對不上任何正式軸時必須掛覆蓋不足；對照組逐位不變。"""
+    data = _input_on_axis(frequencies, _room_curve).model_copy(
+        update={"low_frequency_axis": declared_axis}
+    )
+
+    result = _evaluate(data)
+    purpose = load_quality_targets(_QUALITY_TARGETS).purpose(_PURPOSE)
+    costed = cost_timbre_evaluation(result, purpose, result.settings_fingerprint)
+
+    assert result.state is EvaluationState.MEASURED
+    assert isinstance(result.payload, TimbrePayload)
+    assert result.payload.residual_rms_db.hex() == rms_hex
+    assert costed.category_cost is not None
+    assert costed.category_cost.value.hex() == cost_hex
+    assert (Flag.DATA_COVERAGE_SHORT in result.flags) is coverage_short
+
+
+@pytest.mark.parametrize("axis", list(LowFrequencyAxis))
+def test_complete_official_axis_without_declaration_stays_unflagged_and_identical(
+    axis: LowFrequencyAxis,
+) -> None:
+    """三種正式完整軸未宣告時都不誤掛覆蓋不足，酬載與宣告軸版本逐位相同。"""
+    undeclared = _input_on_axis(_report_axis(axis), _room_curve)
+    declared = undeclared.model_copy(update={"low_frequency_axis": axis})
+
+    result = _evaluate(undeclared)
+    baseline = _evaluate(declared)
+
+    assert result.state is EvaluationState.MEASURED
+    assert Flag.DATA_COVERAGE_SHORT not in result.flags
+    assert result.flags == baseline.flags
     assert result.payload == baseline.payload
