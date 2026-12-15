@@ -286,9 +286,12 @@ def _analytic_evaluation(
 
 
 def test_timbre_analytic_flags_follow_report_flags_before_validation_flags() -> None:
+    import numpy as np
     from tests.engine import test_scoring_timbre as fixtures
+    from tests.engine.test_timbre_dependency_range import _official_input
 
-    data = fixtures._flat_input().model_copy(update={
+    base = _official_input(np.zeros_like)
+    data = base.model_copy(update={
         "source_model": _analytic(), "report_flags": (Flag.CROSSOVER_BAND,),
     })
     result = fixtures._evaluate(data)
@@ -305,7 +308,7 @@ def test_timbre_analytic_flags_follow_report_flags_before_validation_flags() -> 
         Flag.CROSSOVER_BAND, Flag.ANALYTIC_DIRECTIVITY_UNVALIDATED, Flag.UNVALIDATED,
         Flag.BASELINE_SETTINGS,
     )
-    omni = fixtures._evaluate(fixtures._flat_input())
+    omni = fixtures._evaluate(base)
     assert Flag.NO_DIRECTIVITY not in omni.flags
     assert Flag.ANALYTIC_DIRECTIVITY_UNVALIDATED not in omni.flags
     assert result.settings_fingerprint == omni.settings_fingerprint
