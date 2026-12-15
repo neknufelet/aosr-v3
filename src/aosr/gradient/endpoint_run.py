@@ -24,8 +24,9 @@ import json
 import hashlib
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import replace
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, Self, TypeVar
 
@@ -419,6 +420,17 @@ def _leave_phase(phase: EndpointPhaseName, start: float) -> float:
     return seconds
 
 
+@contextmanager
+def _refusal_drops_phase(folder: Path) -> Iterator[None]:
+    """匯出完整算子到核完結果檔這一段拒收（身分、摘要對不上、結果檔跟帳本對不上）時，收掉這一跑剛寫的段落檔：
+    開跑已先清掉上一跑的段落檔，拒收的終點不在資料夾多留任何檔（#1922）。網頁只在「終點計算中」才讀段落檔。"""
+    try:
+        yield
+    except ValueError:
+        (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
+        raise
+
+
 def _timed(folder: Path, phase: EndpointPhaseName, compute: Callable[[], _T]) -> tuple[_T, float]:
     """一段算完：進段（寫段落檔、印開始）、算、當場結算秒數（印做完）；回 (結果, 秒數)。"""
     start = _enter_phase(folder, phase)
@@ -459,25 +471,26 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
     capabilities = load_capabilities(project.capabilities_path)
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     kept = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
-    start = _enter_phase(folder, "export")
-    with keep_signal_handlers():
-        operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
-    export_seconds = _leave_phase("export", start)
-    if operators.mesh_hash != project.mesh_hash or operators.physics_identity != project.physics_identity:
-        raise ValueError("方案匯出的完整模型跟開始時記的網格雜湊或物理身分不同，拒收")
-    check_operators_digest(project, operators)
-    operators = _ordered_operators(operators, model)
-    context = scoring_context(scheme, model, project.purpose, capabilities=capabilities, directivity=directivity,
-                               capabilities_path=Path(project.capabilities_path), engine_commit=project.engine_commit)
-    table = project_presets(project)
-    initial = designs_for(project.presets, settings, kept=kept, mount=project.mount,
-                          fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths, table=table, ranges=project.ranges)
-    result = checked_result(folder, given, header_for(model, initial, settings,
-        objective_constants=context.constants if current else search_objective_constants(project, scheme, model),
-        ties=project.ties, ranges=expanded_ranges(project.ranges, tuple(design.surface_id for design in initial)), table=table,
-        program_fingerprint=project.program_fingerprint),
-        settings, kept,
-        table=table, allowed=project_allowed(project, tuple(design.surface_id for design in initial)))
+    with _refusal_drops_phase(folder):
+        start = _enter_phase(folder, "export")
+        with keep_signal_handlers():
+            operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
+        export_seconds = _leave_phase("export", start)
+        if operators.mesh_hash != project.mesh_hash or operators.physics_identity != project.physics_identity:
+            raise ValueError("方案匯出的完整模型跟開始時記的網格雜湊或物理身分不同，拒收")
+        check_operators_digest(project, operators)
+        operators = _ordered_operators(operators, model)
+        context = scoring_context(scheme, model, project.purpose, capabilities=capabilities, directivity=directivity,
+                                   capabilities_path=Path(project.capabilities_path), engine_commit=project.engine_commit)
+        table = project_presets(project)
+        initial = designs_for(project.presets, settings, kept=kept, mount=project.mount,
+                              fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths, table=table, ranges=project.ranges)
+        result = checked_result(folder, given, header_for(model, initial, settings,
+            objective_constants=context.constants if current else search_objective_constants(project, scheme, model),
+            ties=project.ties, ranges=expanded_ranges(project.ranges, tuple(design.surface_id for design in initial)), table=table,
+            program_fingerprint=project.program_fingerprint),
+            settings, kept,
+            table=table, allowed=project_allowed(project, tuple(design.surface_id for design in initial)))
     designs = final_designs([(spec.surface_id, spec.preset_id) for spec in result.surfaces], settings, kept,
                             mount=project.mount, fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths,
                             table=table, ranges=project.ranges)

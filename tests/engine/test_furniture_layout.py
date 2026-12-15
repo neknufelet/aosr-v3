@@ -162,5 +162,5 @@ def test_direct_blockers_grazing_uses_registered_margin(depth_in_margins: float,
 def test_furniture_layout_is_outside_modal_identity_closure() -> None:
     from aosr.reporting.modal_diagnosis import modal_identity, modal_import_closure
 
-    assert modal_identity() == "modal-v1:c1cbe8efa381e8b626efba78f6769b8cb2281ec4ce8a894b2267cfdbf29926e5"
+    assert modal_identity() == "modal-v1:b94f1efba31251d4378f3a1e0bd3787d758a5c0b531ab3ac3ab63288435bc314"
     assert "aosr.reporting.furniture_layout" not in modal_import_closure().modules

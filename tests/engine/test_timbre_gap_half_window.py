@@ -167,7 +167,9 @@ def test_even_axis_at_exactly_the_half_window_is_complete() -> None:
     assert bool(np.all(smoothed != alternating))  # 每一點的視窗都收到鄰點
     assert evaluation.state is EvaluationState.MEASURED
     assert evaluation.reason_codes == ()
-    assert Flag.DATA_COVERAGE_SHORT not in evaluation.flags
+    assert not timbre._has_gap(np.asarray(axis), 0.0)
+    assert not timbre._has_gap(np.asarray(axis), _tilt_width())
+    assert Flag.DATA_COVERAGE_SHORT in evaluation.flags  # 未宣告的自訂等距軸核對不上正式軸（#1858）
     assert timbre.timbre_ripple_coverage_reason(
         np.asarray(axis), settings.ripple_range_hz, settings.timbre
     ) is None
@@ -176,7 +178,7 @@ def test_even_axis_at_exactly_the_half_window_is_complete() -> None:
 def test_even_axis_coarser_than_the_half_window_is_unavailable_not_a_score() -> None:
     """相鄰距離在半窗與整窗之間：傾斜平滑每一點都只剩自己，主位音色標不可估，不給分數。
 
-    覆蓋旗標取兩個寬度較窄的那一個（起伏 0），走不平滑那一支：等距軸沒少點，不掛覆蓋不足。
+    不平滑那一支（起伏 0）的局部鄰距判法對等距軸沒發現缺點，但未宣告的自訂軸無法核對正式軸，仍掛覆蓋不足（#1858）。
     """
     axis = _even_axis(_coarse_per_octave())
     alternating = np.where(np.arange(len(axis)) % 2 == 0, 1.0, 4.0)
@@ -190,7 +192,8 @@ def test_even_axis_coarser_than_the_half_window_is_unavailable_not_a_score() -> 
     assert evaluation.payload is None
     assert evaluation.raw_quantities == ()
     assert evaluation.category_cost is None
-    assert Flag.DATA_COVERAGE_SHORT not in evaluation.flags
+    assert not timbre._has_gap(np.asarray(axis), 0.0)
+    assert Flag.DATA_COVERAGE_SHORT in evaluation.flags
 
 
 def test_channel_matching_on_the_coarse_axis_reports_the_gap_reason() -> None:

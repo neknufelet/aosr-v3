@@ -19,6 +19,7 @@ from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import WAIT_S, _command, _env, _start_args
 from tests.engine.test_material_gradient_endpoint_cli import _inputs, _surrogate
+from tests.engine._surrogate_coverage import trained_on
 
 FIXED = {"floor": "glass_wool_24k_50mm", "ceiling": "slotted_wood_typ9_absorber40_gap98"}
 
@@ -28,10 +29,32 @@ def _command_run(directory: Path, args: list[str]) -> None:
     assert process.returncode == 0, process.stdout + process.stderr
 
 
+def _ceiling_trained(directory: Path) -> None:
+    """替身樁旁補一份訓練說明：天花板那幾片放過固定的槽木板（#1922）。
+
+    145bb8ab3（#1113 r2-A）起，不屬任何家族的固定面材料要替身在那幾片訓練過才准開跑，沒有訓練說明的舊替身一律拒收。
+    這份替身樁是隨機阻抗建的，沒真的放過這份材料；這幾題考的是固定設定一路傳到子行程、接續與終點，不考涵蓋閘門
+    （閘門由 ``test_surrogate_fixed_surface_coverage`` 考），所以照 ``slow_material_gradient_allowed_cli`` 的寫法補說明，
+    材料與面片照命令列開跑那一條組（``fixed_candidates``、``expanded_fixed_surfaces``）。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+    from aosr.gradient.surrogate_coverage import fixed_targets
+    from aosr.materials.search_library import SearchMaterials, fixed_candidates
+
+    target = f"fixed:{FIXED['ceiling']}"
+    patches = expanded_fixed_surfaces(FIXED, surface_ids(scheme_patch_keys(load_scheme(directory / "scheme.json"))))
+    allowed = {patch: (target,) for patch, material in patches.items() if material == FIXED["ceiling"]}
+    table = run.presets_table()
+    materials = SearchMaterials(load_material_gradient_settings(directory / "settings.toml"), table, ())
+    trained_on(directory / "good" / "rom.npz", materials, fixed_targets(allowed, fixed_candidates([target], table, ())))
+
+
 def _start(directory: Path, request: pytest.FixtureRequest) -> str:
     directory.mkdir(parents=True, exist_ok=True)
     _inputs(directory)
     _surrogate(directory, request)
+    _ceiling_trained(directory)
     args = _start_args(directory, directory / "out", presets="none,none,glass_wool_24k_50mm,none,none,none")
     args.extend(("--mount", "on_wall"))
     for face, material in FIXED.items():
