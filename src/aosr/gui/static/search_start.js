@@ -1018,14 +1018,15 @@ function checkRanges() {
 // 座位離後牆至少（#1414）放不放得下：座位不能搬就量它現在離正後方那面牆多遠、只講差多少（不搬）；
 // 不然看範圍最近那一端。最遠那一端超過界線不擋，搜尋自己跳過那幾題。伺服器開跑前核同一件事（seat_lock.py :: check_seat_rear）。
 function rearProblem({value: rear, custom}, front, listen) {
-  const {wallBehind, centre, depthOf, tooShort, exact} = window.seatRear;
+  const {wallBehind, centre, depthOf, tooShort, exact, apart} = window.seatRear;
   const room = facts.room_m, wall = frontWall(), outline = facts.plan_m;
   if (byId("seat-locked").checked) {
     const now = wallBehind(room, wall, outline, facts.primary_m[wall[0] === "x" ? 1 : 0]) - depthOf(room, wall, facts.primary_m);
     if (rear - now <= 1e-9) return "";
+    const metres = apart(rear, now);
     return custom
-      ? `座位鎖定，現在離後牆 ${exact(now)} 公尺，少於要求的 ${exact(rear)} 公尺（差 ${exact(rear - now)} 公尺）；座位不會自動搬`
-      : `座位已鎖定，離後牆只有 ${exact(now)} m，至少要留 ${exact(rear)} m。`;
+      ? `座位鎖定，現在離後牆 ${metres(now)} 公尺，少於要求的 ${metres(rear)} 公尺（差 ${metres(rear - now)} 公尺）；座位不會自動搬`
+      : `座位已鎖定，離後牆只有 ${metres(now)} m，至少要留 ${metres(rear)} m。`;
   }
   if (front === null || listen === null) return "";
   const words = tooShort(front, listen, rear, wallBehind(room, wall, outline, centre(room, wall, outline) + (Number(byId("axis-offset").value) || 0)), custom);

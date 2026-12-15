@@ -349,9 +349,15 @@ def check_seat_lock(project: Scheme, settings: LayoutSettings) -> None:
         raise SchemeValidationError(problems)
 
 
-def _metres(value: float) -> str:
-    """給人看的公尺：取到公釐、去掉尾零。"""
-    return f"{value:.3f}".rstrip("0").rstrip(".")
+def _metres(value: float, digits: int = 3) -> str:
+    """給人看的公尺：平常取到公釐、去掉尾零。"""
+    return f"{value:.{digits}f}".rstrip("0").rstrip(".")
+
+
+def _digits_apart(more: float, less: float) -> int:
+    """同一句裡兩個數字寫幾位：平常公釐；寫到公釐會變成「差 0」或兩個一樣的，就多寫到看得出差別（同 seat_rear.js 的 apart）。"""
+    return next((digits for digits in range(3, 9)
+                 if _metres(more - less, digits) != "0" and _metres(more, digits) != _metres(less, digits)), 9)
 
 
 def check_seat_rear(project: Scheme, settings: LayoutSettings) -> None:
@@ -373,9 +379,10 @@ def check_seat_rear(project: Scheme, settings: LayoutSettings) -> None:
         primary = Point(*project.receiver_set.primary.position_m)
         rear = constraints.seat_rear_distance_m(project, settings.front_wall, primary)
         if minimum - rear > margin:
+            digits = _digits_apart(minimum, rear)
             raise SchemeValidationError((SchemeProblem(path,
-                f"座位鎖定，現在離後牆 {_metres(rear)} 公尺，少於要求的 {_metres(minimum)} 公尺"
-                f"（差 {_metres(minimum - rear)} 公尺）；座位不會自動搬"),))
+                f"座位鎖定，現在離後牆 {_metres(rear, digits)} 公尺，少於要求的 {_metres(minimum, digits)} 公尺"
+                f"（差 {_metres(minimum - rear, digits)} 公尺）；座位不會自動搬"),))
         return
     front, listening = settings.front_distance_m, settings.listening_distance_m
     assert listening is not None  # 設定驗證已保證未鎖定時必填。

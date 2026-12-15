@@ -55,6 +55,13 @@ function wallBehind(room, wall, outline, across) {
   return Math.max(...depths);
 }
 const exact = (value) => String(Number(value.toFixed(3)));
+// 同一句裡只差一點點的兩個數字：平常寫到公釐；寫到公釐會變成「差 0」或兩個一樣的，就多寫幾位到看得出差別。
+function apart(more, less) {
+  let digits = 3;
+  const words = (value) => value.toFixed(digits).replace(/\.?0+$/, "");
+  while (digits < 9 && (words(more - less) === "0" || words(more) === words(less))) digits += 1;
+  return words;
+}
 // 最近那一端（離前牆最近＋離喇叭最近＋這一格）都放不下就是整場放不下；放得下回空字串。
 function tooShort(front, listen, rear, depth, custom, longest = false) {
   const need = front + listen + rear;
@@ -80,7 +87,7 @@ function drawLimits(parent, points, unit = 1) {
   points.forEach(([x, y], index) => add(parent, "line", {class: "seat-rear-limit", x1: x - half, x2: x + half, y1: y, y2: y,
     stroke: "var(--c1)", "stroke-width": 1.5 * unit, "stroke-dasharray": index < points.length - 1 ? `${3 * unit} ${3 * unit}` : "none"}));
 }
-window.seatRear = {read, write, renamed, typed, centre, wallBehind, depthOf, tooShort, exact, drawLimits};
+window.seatRear = {read, write, renamed, typed, centre, wallBehind, depthOf, tooShort, exact, apart, drawLimits};
 
 // ---- 01 用途 ----
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
@@ -175,7 +182,7 @@ function render() {
   // 打字中、或打錯還沒改好的那一格不換字；換了方案就照新那一份。
   if (!custom || filledFor !== name || (input !== document.activeElement && !typed(input).problem)) {
     const value = wanted();
-    input.value = typeof value === "number" ? exact(value) : "";
+    input.value = typeof value === "number" ? String(value) : "";  // 照原值：看到的就是送出的
     filledFor = name;
   }
   const {problem = "", skips = ""} = name ? verdict() : {}, state = byId("seat-rear-state");

@@ -176,6 +176,26 @@ def test_room_custom_draws_the_limit_keeps_a_change_and_sends_it(tmp_path: Path,
         assert watched.page_errors == []
 
 
+@pytest.mark.parametrize("value", ["1.0004", "0.0004"])
+def test_room_custom_shows_the_very_number_it_sends(tmp_path: Path, browser: Browser, value: str) -> None:
+    """切到工作再切回來：1.0004 不可以變成 1（剛好 1 公尺的座位會被擋），0.0004 不可以變成 0（0 是不限，送的卻有限制）。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve_input(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "mode")
+        _mode_01(page, "custom")
+        page.locator("#seat-rear").fill(value)
+        _mode_01(page, "working")
+        _mode_01(page, "custom")
+        expect(page.locator("#seat-rear")).to_have_value(value)
+        sent = _sent(page)
+        _search(page)
+        expect(page.locator("#messages")).to_contain_text("考卷攔下")
+        assert sent[-1]["seat_rear_min_m"] == float(value)
+        assert watched.page_errors == []
+
+
 def _limit_01(page: Page) -> float:
     """平面圖上「離後牆至少」那條界線離前牆幾公尺（照圖自己的換算讀回來，前牆是 x 起點牆）。"""
     return cast(float, page.locator("#plan-xy .seat-rear-limit").evaluate(
@@ -560,6 +580,9 @@ def test_both_pages_share_the_number_of_the_same_scheme(browser: Browser, tmp_pa
         show_setup_tab(page, "mode")
         _mode_01(page, "custom")
         page.locator("#seat-rear").fill("1.4")
+        rear.fill("2.8004")  # 只差 0.4 公釐也要講得出差多少，不寫「差 0 公尺」
+        expect(page.locator("#range-message")).to_have_text(
+            "座位鎖定，現在離後牆 2.8 公尺，少於要求的 2.8004 公尺（差 0.0004 公尺）；座位不會自動搬")
         page.goto(f"{base}/search-start?scheme={ROOM}")
         expect(page.locator("#seat-rear")).to_have_value("1.4")
         page.locator("#seat-rear").fill("1.2")
