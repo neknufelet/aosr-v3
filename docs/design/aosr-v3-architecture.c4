@@ -187,10 +187,10 @@ model {
 
     gui = layer 'gui（第 9 層・本機網頁）' {
       description '''
-        只收輸入、下指令、顯示引擎算好的結果；計算與評分一律走引擎。
-        重計算不在網頁行程裡算，開成使用者層 systemd 服務。網頁行程自己固定用處理器。
+        只收輸入、下指令、顯示引擎算好的結果；計算與評分一律走引擎。網頁行程自己固定用處理器。
+        搜尋、建替身、第三階段開成使用者層 systemd 服務；算一份方案、低頻模態附算由網頁直接開子行程。
       '''
-      metadata { source 'src/aosr/gui/__init__.py、app.py、systemd_launcher.py、gpu_status.py' }
+      metadata { source 'src/aosr/gui/__init__.py、app.py、jobs.py、systemd_launcher.py、gpu_status.py' }
     }
   }
 
@@ -203,7 +203,7 @@ model {
     web = service 'aosr 網頁服務' {
       description '''
         python -m aosr.gui；程式預設埠 8000、只聽 127.0.0.1，可改聽這台的 Tailscale 位址。
-        算一份方案、低頻模態附算由網頁直接開 scheme_cli 子行程。正式那一台開在 8765。怎麼開機、怎麼重開：工作區的 restart-only 腳本，不在 repo，細節未知。
+        正式那一台開在 8765。怎麼開機、怎麼重開：工作區的 restart-only 腳本，不在 repo，細節未知。
       '''
       technology 'starlette＋uvicorn'
       metadata { source 'src/aosr/gui/__main__.py（--port 8000、--listen）；handoff.md（8765、restart-only）' }
@@ -217,17 +217,25 @@ model {
       metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py、gradient_jobs.py、surrogate_builds.py' }
     }
 
+    runs = service '單次計算子行程（scheme_cli）' {
+      description '網頁直接開的子行程（不經 systemd）：算一份方案（run）、低頻模態附算（modal）。'
+      metadata { source 'src/aosr/gui/app.py（runner、modal_runner）、src/aosr/gui/jobs.py（subprocess.Popen）' }
+    }
+
     gpu = device '顯卡 RTX 3060' {
       description '''
-        JAX（CUDA 12）與 nvmath 的 cuDSS 分解器。規定表上大多數段用顯卡，
-        只有「低頻模態附算」用處理器。規定顯卡卻用不了就報錯，不默默改處理器。
+        JAX（CUDA 12）與 nvmath 的 cuDSS 分解器。規定表上用顯卡的：低頻有限元素（找房型、找擺位、算這間房、
+        自訂房間模型）、建替身、開跑前固定材料核對、第三階段搜材料、算終點。規定顯卡卻用不了就報錯，不默默改處理器。
       '''
       technology 'jax[cuda12]、nvmath-python[cu12]'
       metadata { source 'pyproject.toml [gpu]；src/aosr/config/data/compute_devices.toml；docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md（RTX 3060）' }
     }
 
     cpu = device '處理器 8 核 16 緒' {
-      description '最多用 8 核，預設 6 核；搜尋候選子行程每支 1 緒。處理器路線用 pydiso（MKL PARDISO）雙精度。'
+      description '''
+        最多用 8 核，預設 6 核。規定表上用處理器的：鏡像法、ART 晚期能量（每個候選 1 緒、平行開好幾支）、低頻模態附算（6 核）。
+        有限元素退回處理器時用 pydiso（MKL PARDISO）雙精度。
+      '''
       metadata { source 'src/aosr/config/data/compute_devices.toml [machine]；src/aosr/search/worker.py' }
     }
 
@@ -288,6 +296,11 @@ model {
     issue_guard = job 'issue-guard（關票守衛）' {
       description '票只准由合進主線的合併請求關；手動關掉的會被重開並留一句話。'
       metadata { source '.github/workflows/issue-guard.yml' }
+    }
+
+    exam = job '雲端考場' {
+      description '票上列的名稱。repo 裡查不到「雲端考場」這個詞，指的是哪一個：未知。'
+      metadata { source '2026-12-15 在整個 repo 的 md、toml、yml、py 搜「考場」，除本檔外沒有結果' }
     }
 
     nightly = job 'browser-flake-nightly（每晚畫面考卷）' {
@@ -371,8 +384,12 @@ model {
   coder.web -[launches]-> coder.units 'systemd-run --user'
   coder.web -[runson]-> coder.cpu '網頁行程固定用處理器'
   coder.web -[launches]-> coder.gpu '開機時另開子行程查顯卡接不接得上'
+  coder.web -[launches]-> coder.runs '直接開子行程'
+  coder.runs -[runson]-> coder.gpu '算這間房：低頻有限元素'
+  coder.runs -[runson]-> coder.cpu '鏡像法、ART、低頻模態附算'
+  coder.runs -[flow]-> coder.data '寫結果'
   coder.units -[runson]-> coder.gpu '照規定表：有限元素、替身、第三階段、終點'
-  coder.units -[runson]-> coder.cpu '低頻模態附算、搜尋候選子行程'
+  coder.units -[runson]-> coder.cpu '鏡像法、ART（每個候選 1 緒）'
   coder.web -[flow]-> coder.data '讀寫'
   coder.units -[flow]-> coder.data '寫結果'
   coder.workdir -[ci]-> coder.local_checks '推前檢查'
