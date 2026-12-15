@@ -7,10 +7,12 @@
 2. ``pytest`` 不是 null 時它的必填欄位都在；登記了 ``evidence`` 的版本，evidence 裡要有 junit 的雜湊與大小
    ——數字是從那一份算的，沒有雜湊就是一個沒有證據的數字（v2 事故 verified-command-with-falsified-number）。
 3. 每一支檢查的 ``exit_code`` 是整數；``report``（判決收據那一行）是字串，只有卡上登記「本來就不印那一行」
-   的那幾支准是 null——離開碼是數字，那一行是它的證據。唯一的例外（#1953）：收據是合併請求那一跑的、而且沒有任何
-   主線收據替這個步驟名印過判決行，那是還沒合併的新步驟，這棵樹的卡沒有它的尺——記一句話、不算紅。步驟名由合併請求
-   自己的 workflow 決定，拿主線的卡判它，主線與所有別的合併請求會一起紅，直到它合併。收據其餘每一欄照判；鏡像裡沒有
-   主線收據就分不出哪一步是新的，照舊全判。新步驟忘了登記由 tests/test_verify_shards_workflow.py 在它自己那一跑擋。
+   的那幾支准是 null——離開碼是數字，那一行是它的證據。唯一的例外（#1953）：收據是合併請求那一跑的、而且那一跑之前
+   主線沒替這個步驟名印過判決行，那是還沒合併的新步驟，這棵樹的卡沒有它的尺——記一句話、不算紅。步驟名由合併請求
+   自己的 workflow 決定，拿主線的卡判它，主線與所有別的合併請求會一起紅，直到它合併。「之前」比的是 run id（GitHub 發的、
+   只會變大、重跑同一跑也不變），不比時間：主線後來才印的判決行，不回頭改判以前放過的收據。收據其餘每一欄照判；
+   沒有比它早的主線收據就分不出哪一步是新的，照舊全判。新步驟忘了登記由 tests/test_verify_shards_workflow.py
+   在它自己那一跑擋。
 4. 檔名 ``<run id>-<attempt>.json`` 要等於收據裡的 ``run.run_id`` 與 ``run.attempt``：檔名是索引，內文是宣稱，
    兩邊要一致。
 5. ``run.head_sha`` 要是完整的十六進位 commit id（長度登記在卡上）——被截短的 sha 對不回那棵樹。
@@ -24,6 +26,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -59,29 +62,44 @@ def _run_field(receipt: Receipt, key: str) -> object:
     return run_block.get(key) if isinstance(run_block, dict) else None
 
 
-def names_printed_on_main(mirror: Mirror) -> frozenset[str] | None:
-    """主線收據印過判決行的步驟名。鏡像裡一份主線收據都沒有就回 None：沒有依據分辨新舊，全判。"""
-    mains = [one for one in mirror.receipts
-             if _run_field(one, "event") == MAIN_EVENT and _run_field(one, "head_branch") == MAIN_BRANCH]
-    if not mains:
-        return None
-    names: set[str] = set()
-    for receipt in mains:
+@dataclass(frozen=True)
+class MainHistory:
+    """主線收據的先後，用 run id 排：最早那一跑，與每個步驟名第一次印出判決行的那一跑。"""
+
+    first_run: int
+    first_printed: Mapping[str, int]
+
+
+def main_history(mirror: Mirror) -> MainHistory | None:
+    """鏡像裡一份讀得出 run id 的主線收據都沒有就回 None：沒有依據分辨新舊，全判。"""
+    runs: list[int] = []
+    printed: dict[str, int] = {}
+    for receipt in mirror.receipts:
+        run_id = _run_field(receipt, "run_id")
+        if (_run_field(receipt, "event") != MAIN_EVENT or _run_field(receipt, "head_branch") != MAIN_BRANCH
+                or not is_int(run_id)):
+            continue
+        runs.append(run_id)
         checks = receipt.body.get("checks")
         for row in checks if isinstance(checks, list) else []:
             if isinstance(row, dict) and isinstance(row.get("report"), str):
-                names.add(str(row.get("name")))
-    return frozenset(names)
+                name = str(row.get("name"))
+                printed[name] = min(run_id, printed.get(name, run_id))
+    return MainHistory(min(runs), printed) if runs else None
 
 
-def _is_new_step(receipt: Receipt, name: object, printed_on_main: frozenset[str] | None) -> bool:
-    """合併請求帶來、主線收據從沒替它印過判決行的步驟名（第③條的例外）。"""
-    return (printed_on_main is not None and _run_field(receipt, "event") == PULL_REQUEST_EVENT
-            and isinstance(name, str) and name not in printed_on_main)
+def _is_new_step(receipt: Receipt, name: object, history: MainHistory | None) -> bool:
+    """合併請求帶來、那一跑之前主線沒替它印過判決行的步驟名（第③條的例外）。"""
+    run_id = _run_field(receipt, "run_id")
+    if history is None or _run_field(receipt, "event") != PULL_REQUEST_EVENT or not is_int(run_id):
+        return False
+    if history.first_run >= run_id:
+        return False  # 沒有比它早的主線收據：分不出新舊，全判
+    return isinstance(name, str) and history.first_printed.get(name, run_id) >= run_id
 
 
 def _check_rows(
-    receipt: Receipt, settings: Mapping[str, object], where: str, printed_on_main: frozenset[str] | None,
+    receipt: Receipt, settings: Mapping[str, object], where: str, history: MainHistory | None,
 ) -> list[str]:
     """第①條的 checks[] 半段與第③條。"""
     hits: list[str] = []
@@ -101,8 +119,8 @@ def _check_rows(
             hits.append(f"{label} 的 exit_code 不是整數：{row['exit_code']!r}")
         report = row.get("report")
         if "report" in row and report is None and str(row.get("name")) not in optional_report:
-            if _is_new_step(receipt, row.get("name"), printed_on_main):
-                note(f"放過（合併請求的新步驟，不算紅）：{label} 沒有判決行——沒有任何主線收據替這個步驟名印過判決行，{where} 沒有它的尺")
+            if _is_new_step(receipt, row.get("name"), history):
+                note(f"放過（合併請求的新步驟，不算紅）：{label} 沒有判決行——那一跑之前，主線收據沒替這個步驟名印過判決行，{where} 沒有它的尺")
             else:
                 hits.append(f"{label} 的 report 是 null——離開碼是數字，判決收據那一行是它的證據；本來就不印那一行的要登記在卡上")
         elif report is not None and not isinstance(report, str):
@@ -212,16 +230,16 @@ def _identity(receipt: Receipt, settings: Mapping[str, object], where: str) -> l
 
 
 def receipt_hits(
-    receipt: Receipt, settings: Mapping[str, object], where: str, printed_on_main: frozenset[str] | None = None,
+    receipt: Receipt, settings: Mapping[str, object], where: str, history: MainHistory | None = None,
 ) -> list[str]:
-    """一份收據的全部違規。沒給主線印過的步驟名就全判，不放過任何一步。"""
+    """一份收據的全部違規。沒給主線的先後就全判，不放過任何一步。"""
     hits = _missing(receipt.body, by_schema(settings, "required_top", receipt.schema, where), receipt.name)
     if "jobs" in by_schema(settings, "required_top", receipt.schema, where) and "jobs" in receipt.body:
         hits += _jobs_block(receipt, settings, where)
     if "run" in receipt.body and "written_by" in receipt.body:
         hits += _identity(receipt, settings, where)
     if "checks" in receipt.body:
-        hits += _check_rows(receipt, settings, where, printed_on_main)
+        hits += _check_rows(receipt, settings, where, history)
     if "pytest" in receipt.body:
         hits += _pytest_block(receipt, settings, where)
     return hits
@@ -230,13 +248,13 @@ def receipt_hits(
 def judge(mirror: Mirror, settings: Mapping[str, object], where: str, *, today: date) -> list[str]:
     """今天由呼叫者給：判決這一層不讀時鐘，考卷才釘得住放行的到期日（#1014）。"""
     skip = allowed_names(settings, today)
-    printed_on_main = names_printed_on_main(mirror)
+    history = main_history(mirror)
     hits: list[str] = []
     for receipt in mirror.receipts:
         if receipt.name in skip:
             note(f"放行（卡上具名）：{receipt.name}")
             continue
-        hits += receipt_hits(receipt, settings, where, printed_on_main)
+        hits += receipt_hits(receipt, settings, where, history)
     return hits
 
 

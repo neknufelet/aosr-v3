@@ -201,7 +201,9 @@ def test_old_receipts_keep_their_own_required_fields(schema: int) -> None:
 # ── 未合併合併請求的新步驟（#1953）────────────────────────────────────────────
 
 NEW_STEP = "brand_new_step"
-MAIN_NAME = "41000000001-1.json"
+# 主線那一跑排在合併請求 NAME 之前：只有更早的主線收據能拿來判它。LATER_MAIN 是它之後才跑的主線。
+MAIN_NAME = "34000000001-1.json"
+LATER_MAIN = "41000000001-1.json"
 VERDICT = "scan_root=. files=1 hits=0"
 
 
@@ -268,6 +270,45 @@ def test_a_check_that_prints_its_verdict_on_main_may_not_lose_it_in_a_pull_reque
     assert hits and all(NAME in hit and "style_guard" in hit for hit in hits)
 
 
+def test_a_step_main_printed_before_the_pull_request_ran_may_not_lose_its_verdict() -> None:
+    """主線先印過、合併請求後來才少了判決行：紅。不管之後又來幾份主線收據，這一筆都還在。"""
+    before = main_receipt(step_row(NEW_STEP, VERDICT))
+    lost = pull_receipt(step_row(NEW_STEP, None))
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row(NEW_STEP, VERDICT)])
+    for mirror in ((before, lost), (before, lost, after), (after, lost, before)):
+        hits = schema_judge(*mirror)
+        assert hits and all(NAME in hit and NEW_STEP in hit for hit in hits)
+
+
+def test_a_later_main_verdict_does_not_turn_an_already_passed_pull_request_red(capsys: pytest.CaptureFixture[str]) -> None:
+    """合併請求第一跑壞到沒印判決行、被放過；修好合併後主線開始印。那份舊收據不准回頭把主線弄紅。"""
+    passed = pull_receipt(step_row(NEW_STEP, None))
+    assert schema_judge(main_receipt(), passed) == []
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row("style_guard", VERDICT), step_row(NEW_STEP, VERDICT)])
+    for mirror in ((main_receipt(), passed, after), (after, passed, main_receipt())):
+        capsys.readouterr()
+        assert schema_judge(*mirror) == []
+        assert NAME in capsys.readouterr().err, "安靜放過了"
+
+
+def test_only_later_main_receipts_are_no_basis_to_call_a_step_new() -> None:
+    """比它早的主線收據一份都沒有：分不出哪一步是新的，照舊全判。"""
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row("style_guard", VERDICT)])
+    assert [hit for hit in schema_judge(after, pull_receipt(step_row(NEW_STEP, None))) if NEW_STEP in hit]
+
+
+@pytest.mark.parametrize("run_id", [None, "34000000001", True], ids=["空的", "字串", "布林"])
+def test_a_run_id_that_is_not_a_number_is_no_basis_to_pass_a_step(run_id: object) -> None:
+    """先後靠 run id 比；主線那一份的 run id 讀不成整數就不當依據，合併請求自己的讀不成就不放過。"""
+    def broken(receipt: cloud_receipts.Receipt) -> cloud_receipts.Receipt:
+        run = {**cloud_receipts.table(receipt.body["run"], "run"), "run_id": run_id}
+        return cloud_receipts.Receipt(name=receipt.name, body={**receipt.body, "run": run}, schema=3)
+
+    pull = pull_receipt(step_row(NEW_STEP, None))
+    for mirror in ((broken(main_receipt()), pull), (main_receipt(), broken(pull))):
+        assert [hit for hit in schema_judge(*mirror) if NEW_STEP in hit]
+
+
 def without(key: str) -> dict[str, object]:
     return {name: value for name, value in step_row(NEW_STEP, None).items() if name != key}
 
@@ -295,14 +336,13 @@ def test_really_broken_pull_request_receipts_are_still_red(change: dict[str, obj
 def test_a_fork_branch_called_main_is_still_a_pull_request() -> None:
     """別人複本的分支可以叫 main；認事件不認分支名。它也不能拿來當「主線印過」的依據。"""
     assert schema_judge(main_receipt(), pull_receipt(step_row(NEW_STEP, None), branch="main")) == []
-    fake_main = pull_receipt(step_row(NEW_STEP, VERDICT), branch="main")
-    other = receipt_from("41000000002-1.json", "pull_request", "feat/x", [step_row(NEW_STEP, None)])
-    assert schema_judge(main_receipt(), fake_main, other) == []
+    fake_main = receipt_from("34000000002-1.json", "pull_request", "main", [step_row(NEW_STEP, VERDICT)])
+    assert schema_judge(main_receipt(), fake_main, pull_receipt(step_row(NEW_STEP, None))) == []
 
 
 def test_a_push_to_another_branch_is_not_evidence_of_what_main_printed() -> None:
     """推到別條分支的收據不是主線收據：它印過判決行，不代表主線的卡認得這一步。"""
-    elsewhere = receipt_from("41000000003-1.json", "push", "release", [step_row(NEW_STEP, VERDICT)])
+    elsewhere = receipt_from("34000000003-1.json", "push", "release", [step_row(NEW_STEP, VERDICT)])
     assert schema_judge(main_receipt(), elsewhere, pull_receipt(step_row(NEW_STEP, None))) == []
 
 
