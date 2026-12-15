@@ -1550,8 +1550,25 @@ async function clearArchive(preview) {
   const note = skipped ? `\n另有 ${skipped} 份已跳過，請助理檢查。` : "";
   await refreshMovedLists(data.message + note, skipped || data.skipped.length || data.failed.length ? "notice" : "ok");
 }
+// 結果清單、封存清單的讀取照發出的順序認（#1949）：回來時畫面上已經是更晚發出的那一次，這一次就作廢，不畫；自己讀不到也不丟錯
+// （畫面上的比它新）。比的是「已經畫上去的那一次」，不是「最新發出的那一次」：最新那一次讀不到時，早發、讀到了的照畫——
+// 丟掉它，畫面與「算過沒」會停在更舊的一份，自動存檔也等不到鎖住那一格換。刪掉的列不會因此回來：列要等刪後那一次讀到了才拿掉。
+const resultReads = {sent: 0, drawn: 0}, archiveReads = {sent: 0, drawn: 0};
+async function readInOrder(reads, path, draw) {
+  const mine = ++reads.sent;
+  let data;
+  try { data = await api(path); } catch (error) {
+    if (mine < reads.drawn) return;
+    throw error;
+  }
+  if (mine < reads.drawn) return;
+  reads.drawn = mine;
+  draw(data);
+}
 async function loadArchiveList() {
-  const data = await api("/api/archive");
+  await readInOrder(archiveReads, "/api/archive", drawArchiveList);
+}
+function drawArchiveList(data) {
   const archive = $("archived");
   const packages = data.packages || [];
   const preview = data.clear_preview;
@@ -1613,18 +1630,22 @@ function drawArchiveRows(packages, results) {
     list.append(row);
   }
 }
+// 回的是畫面上現在那一份：這一次作廢時，畫面上的比它自己讀到的新，呼叫的人照新的判（poll 找算完那一列）。
+// 作廢了也照樣往下讀封存清單：那是現在才發出的新讀取；蓋過這一次的那一方，它的封存清單不一定讀得到。
 async function loadResultList() {
   // 選單每份方案底下那一句白話跟著重讀（算完之後「電腦挑過材料」之類會變）；它讀不到只少那一句，不擋清單。
   if (typeof refreshHome === "function") refreshHome();
-  const data = await api("/api/results");
+  await readInOrder(resultReads, "/api/results", drawResultList);
+  await loadArchiveList();
+  return resultRows;
+}
+function drawResultList(data) {
   $("server-notice").hidden = !data.server_notice;
   $("server-notice").textContent = data.server_notice || "";
   finishedNames = new Set(data.results.filter(runFinished).map(row => row.scheme_id));
   resultRows = data.results; resultsListed = true;
   renderInputBars();
   drawResultRows();
-  await loadArchiveList();
-  return data.results;
 }
 // 抽屜裡的結果列：每次重讀清單、打開抽屜（「現在開著」跟著換）都重畫；勾選跟著計算代號留住（清單裡沒有了就放掉），
 // 游標放回同一列的同一顆（那一列不在了放原本在它下面、還在的第一列，home.js 的 keepDrawerFocus）。
