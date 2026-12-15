@@ -247,6 +247,7 @@ function clearForm() {
   byId("speaker-areas").replaceChildren();
   loadedTime = null;
   pickedRear = false;
+  carriedRear = null;
   delete byId("form-block").dataset.previous;
   byId("front-wall").value = facts.front_wall_guess;
   rangesTouched = false;
@@ -260,9 +261,14 @@ function clearForm() {
 // 手動沿用或重跑的場次若不是內建距離，就以自訂顯示（舊場沒設＝不限）。
 // 只影響這份表單，按任一模式即回到該模式的設定，不覆蓋另存的自訂值。
 let pickedRear = false;
+// 自訂開著、這台瀏覽器沒記過這份方案的數字：開頁自動帶入的那一場有這一格就照那一場，範圍重放、切換模式再回來也照它。
+// 只在這一頁；人改過才記住。
+let carriedRear = null;
 const rearDefault = () => advancedDefaults?.["seat_range.rear_wall_min_m"] ?? null;
 function fillRear(layout = {}, picked = false) {
-  const then = layout.seat_rear_wall_min_m ?? null, kept = window.seatRear.read(schemeId);
+  const then = layout.seat_rear_wall_min_m ?? null, stored = window.seatRear.read(schemeId);
+  if (!picked && then !== null && customTable()) carriedRear = then;
+  const kept = stored === undefined && carriedRear !== null ? carriedRear : stored;
   pickedRear = picked && then !== rearDefault();
   const custom = pickedRear || Boolean(customTable());
   put("seat-rear", picked ? then : custom && kept !== undefined ? kept : rearDefault());
@@ -1022,7 +1028,9 @@ function rearProblem({value: rear, custom}, front, listen) {
       : `座位已鎖定，離後牆只有 ${exact(now)} m，至少要留 ${exact(rear)} m。`;
   }
   if (front === null || listen === null) return "";
-  return tooShort(front, listen, rear, wallBehind(room, wall, outline, centre(room, wall, outline) + (Number(byId("axis-offset").value) || 0)), custom);
+  const words = tooShort(front, listen, rear, wallBehind(room, wall, outline, centre(room, wall, outline) + (Number(byId("axis-offset").value) || 0)), custom);
+  // 02 改不了房長：工作、聆聽模式請人改範圍，不叫人加長房間。
+  return words && !custom ? `座位離後牆要留 ${exact(rear)} m，現在放不下；請把離前牆或離喇叭的範圍改小。` : words;
 }
 
 // 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回量得出來的前牆就清空（空的不佔位）。

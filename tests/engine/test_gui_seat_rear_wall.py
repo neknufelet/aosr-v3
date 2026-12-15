@@ -578,7 +578,7 @@ def test_seat_preset_warns_only_if_the_nearest_seat_is_too_far_back(browser: Bro
         page.locator("#front-low").fill("2")
         page.locator("#listen-high").fill("3.5")
         page.locator("#listen-low").fill("3.1")
-        expect(page.locator("#range-message")).to_have_text("座位離後牆要留 1 m，房間至少要長 6.1 m。")
+        expect(page.locator("#range-message")).to_have_text("座位離後牆要留 1 m，現在放不下；請把離前牆或離喇叭的範圍改小。")
         expect(page.locator("#start")).to_be_disabled()
         page.locator("#listen-low").fill("3")
         expect(page.locator("#range-message")).to_have_text("")
@@ -604,4 +604,37 @@ def test_seat_preset_ignores_last_distance_but_restart_uses_it(browser: Browser,
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("座位離後牆至少 1.7 公尺")
         assert cast(Record, _shown(page)["layout"])[KEY] == 1.7
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("last,stored,shown", [
+    (1.7, None, "1.7"),  # 沒記過：照上一場
+    (None, None, "1"),  # 上一場沒有這一格（不限）：照預設
+    (1.7, 2.2, "2.2"),  # 這台瀏覽器記過：照記得的
+])
+def test_seat_custom_opens_with_the_last_distance_when_none_is_remembered(
+    browser: Browser, tmp_path: Path, last: float | None, stored: float | None, shown: str,
+) -> None:
+    """自訂開著開頁、自動帶入上一場：畫面寫「已帶入」，離後牆那一格就要是那一場的數字；切到工作再回來還在，送出的也是它。"""
+    settings, data_dir = _body(), _data(tmp_path)
+    if last is not None:
+        cast(Record, settings["layout"])[KEY] = last
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
+        page.evaluate("""([name, ranges, stored]) => {
+          localStorage.setItem(`custom-mode:${name}`, JSON.stringify({on: true, ranges}));
+          if (stored !== null) localStorage.setItem(`seat-rear:${name}`, JSON.stringify({min_m: stored}));
+        }""", [NAME, _custom()["custom_ranges"], stored])
+        _load_scheme(page)
+        expect(page.locator("#previous-message")).to_contain_text("已帶入")
+        expect(page.locator("#posture [data-posture=custom]")).to_have_attribute("aria-pressed", "true")
+        rear = page.locator("#seat-rear")
+        expect(rear).to_have_value(shown)
+        _mode_02(page, "working")
+        _mode_02(page, "custom")
+        expect(rear).to_have_value(shown)
+        on_tab(page, "#start").click()
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        assert cast(Record, _settings(data_dir)["layout"])[KEY] == float(shown)
         _clean(page, watched.page_errors + watched.console_errors)
