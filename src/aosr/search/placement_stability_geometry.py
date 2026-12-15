@@ -28,7 +28,8 @@ PLACEMENT_SHIFT_M: Final = 0.02
 _BASE_YAW: Final[dict[tuple[float, float], float]] = {
     (0.0, 1.0): 0.0, (-1.0, 0.0): 90.0, (0.0, -1.0): 180.0, (1.0, 0.0): 270.0,
 }
-SPEC_REASONS = frozenset((Reason.BASE_ANGLE_OUT_OF_RANGE, Reason.LISTENING_DISTANCE_OUT_OF_RANGE))
+SPEC_REASONS = frozenset((Reason.BASE_ANGLE_OUT_OF_RANGE, Reason.LISTENING_DISTANCE_OUT_OF_RANGE,
+                          Reason.SEAT_TOO_CLOSE_TO_REAR_WALL))
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.room_plan import room_input_bounds
@@ -45,6 +46,8 @@ class Reason(StrEnum):
     PLAN_WALL_TOO_LONG = "plan_wall_too_long"
     # 第一階段用這間房自己的牆（老闆 12-04）：房間變小、門窗照原大小放不進牆面；量的是差多少公尺。
     OPENINGS_DO_NOT_FIT = "openings_do_not_fit"
+    # 主位離正後方那面牆至少（Florian 2026-11-30 選 A，#1414）；量差幾公尺，固定房間也用。
+    SEAT_TOO_CLOSE_TO_REAR_WALL = "seat_too_close_to_rear_wall"
 
 
 # 只在房間進搜尋時才會出現的原因；固定房間的第一版帳本不收。
@@ -280,6 +283,29 @@ def _searched_rectangle(settings: LayoutSettings) -> RoomPlan | None:
                     front_right=corner, back_left=corner, back_right=corner)
 
 
+def seat_rear_distance_m(project: Scheme, front_wall: Literal["x0", "xL", "y0", "yL"], seat: Point) -> float:
+    """座位沿正後方走到第一面牆的水平距離（公尺）；已經在那面牆外面就是負的。
+
+    在平面框裡量：前牆是 x=0、正後方是 +x。長方形的後牆是外框深度；有平面時取橫向位置那條線上最遠的牆
+    （房間是凸的，線上最遠的那一面就是後面那面），切角、斜側牆擋在前面就量到它。
+    """
+    room, plan = project.scene.room_m, project.scene.plan
+    frame = PlanFrame(front_wall, room)
+    along, across = frame.to_plan((seat.x, seat.y))
+    if plan is None:
+        return frame.depth_width()[0] - along
+    edges = plan.plan_walls(room).edges(plan_limits())
+    sides = tuple(edge.start[1] for edge in edges)
+    across = min(max(across, min(sides)), max(sides))  # 座位橫向已經出房間：照最靠近的那一邊量，越界另外記。
+    crossings = []
+    for edge in edges:
+        (x0, y0), (x1, y1) = edge.start, edge.end
+        if not min(y0, y1) <= across <= max(y0, y1):
+            continue
+        crossings.append(max(x0, x1) if y0 == y1 else x0 + (across - y0) / (y1 - y0) * (x1 - x0))
+    return max(crossings) - along
+
+
 def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
           shell_clearance: bool = True) -> tuple[Violation, ...]:
     """空 tuple＝合法；每種原因只回最大違反量，不建方案、不求解、不評分。
@@ -321,6 +347,10 @@ def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
         _record(amounts, Reason.RECEIVER_AHEAD_OF_SPEAKERS, _receiver_ahead_amount(seat, placement, margin))
         for box in settings.keep_out:
             _record(amounts, Reason.SEAT_IN_KEEP_OUT, _seat_penetration(seat, box))
+    if settings.seat_rear_wall_min_m is not None:
+        # 只管主位（#1414）；接觸界線只吸收浮點尾差，剛好等於下限算合法。
+        short_m = settings.seat_rear_wall_min_m - seat_rear_distance_m(project, settings.front_wall, placement.primary)
+        _record(amounts, Reason.SEAT_TOO_CLOSE_TO_REAR_WALL, short_m if short_m > margin else 0.0)
     for center in speakers:
         if plan is not None and shell_clearance:
             # 箱體在牆裡不保證聲學中心離天花夠遠（中心在箱頂、箱頂貼天花）；求解入口照聲學中心擋，這裡同一條。

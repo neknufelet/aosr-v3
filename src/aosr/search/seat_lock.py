@@ -347,3 +347,46 @@ def check_seat_lock(project: Scheme, settings: LayoutSettings) -> None:
         raise SchemeValidationError((SchemeProblem("settings.layout.seat_locked", str(error)),)) from error
     if problems:
         raise SchemeValidationError(problems)
+
+
+def _metres(value: float) -> str:
+    """給人看的公尺：取到公釐、去掉尾零。"""
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def check_seat_rear(project: Scheme, settings: LayoutSettings) -> None:
+    """座位離後牆至少（#1414）：整場一定放不下就在建目錄之前講清楚；接觸界線跟逐題判定同一把。
+
+    座位鎖定時量鎖定的位置，不足只講差多少、不搬座位。沒鎖定時看離前牆、離喇叭都取最近那一端放不放得下；
+    房間尺寸也在搜時用外框最深的那一邊（有平面時實際只會更淺），只擋必定全滅的。
+    """
+    minimum = settings.seat_rear_wall_min_m
+    if minimum is None:
+        return
+    original, limits = project.scene.room_m, settings.room_range
+    room = original if limits is None else Room(*(edge if span is None else span.high for edge, span in zip(
+        (original.Lx, original.Ly, original.Lz), (limits.Lx, limits.Ly, limits.Lz), strict=True)))
+    margin = contact_margin_m((room.Lx, room.Ly, room.Lz),
+                              contact_rel=furniture_contact_rel(default_precision_contracts_path()))
+    path = "settings.layout.seat_rear_wall_min_m"
+    if settings.seat_locked:
+        primary = Point(*project.receiver_set.primary.position_m)
+        rear = constraints.seat_rear_distance_m(project, settings.front_wall, primary)
+        if minimum - rear > margin:
+            raise SchemeValidationError((SchemeProblem(path,
+                f"座位鎖定，現在離後牆 {_metres(rear)} 公尺，少於要求的 {_metres(minimum)} 公尺"
+                f"（差 {_metres(minimum - rear)} 公尺）；座位不會自動搬"),))
+        return
+    front, listening = settings.front_distance_m, settings.listening_distance_m
+    assert listening is not None  # 設定驗證已保證未鎖定時必填。
+    ahead = front.low + listening.low
+    if limits is None:
+        nearest = layout.place(project, settings, LayoutParams(front.low, settings.spacing_m.low, listening.low))
+        depth = ahead + constraints.seat_rear_distance_m(project, settings.front_wall, nearest.primary)
+    else:
+        depth = room.length(Wall.from_name(settings.front_wall).axis())
+    if ahead + minimum - depth > margin:
+        raise SchemeValidationError((SchemeProblem(path,
+            f"房間太短，座位放不下：喇叭離前牆至少 {_metres(front.low)} 公尺、"
+            f"座位離喇叭至少 {_metres(listening.low)} 公尺、座位離後牆至少 {_metres(minimum)} 公尺，"
+            f"加起來要 {_metres(ahead + minimum)} 公尺，前後只有 {_metres(depth)} 公尺"),))
