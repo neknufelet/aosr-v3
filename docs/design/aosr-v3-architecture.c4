@@ -81,7 +81,7 @@ model {
   // ═══════════════════════ 人 ═══════════════════════
 
   florian = person 'Florian（老闆）' {
-    description '只用網頁、不打指令；分數、權重、門檻、精度與計算裝置由他定。'
+    description '只用網頁、不打指令；分數、權重、門檻、精度與計算裝置由 Florian 決定。'
     metadata { source 'handoff.md「老闆不打指令」；AGENTS.md 第一條' }
   }
 
@@ -418,6 +418,13 @@ model {
 }
 
 views {
+
+  // ── 0. 全貌 ──
+  view index {
+    title '0. 全貌：誰連到誰'
+    description '最外層的大方塊：Florian、輸入檔、引擎、本機、GitHub、雲端考場。細節看後面四張。'
+    include *
+  }
 
   // ── 1. 模組關係 ──
   view modules of aosr {
