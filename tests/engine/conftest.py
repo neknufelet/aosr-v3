@@ -1,10 +1,11 @@
-"""引擎考卷共用的兩個自動夾具：搜尋考卷的牆鐘凍住；物理身分與模態身分按完整呼叫記憶。
+"""引擎考卷共用夾具：隔離編譯快取、固定計算環境、凍住搜尋牆鐘、記憶物理與模態身分。
 
 牆鐘：時間照樣走真的累加流程，但每段都是零秒，逐位狀態斷言不受實際時間影響。
 時間的實際數值由 test_search_timings.py 的可控假時鐘驗證；這裡不關掉累加，免得上千題考卷都沒走到時間那條路。
 只換時間模組自己的入口，不碰全域單調時鐘（子行程逾時還要靠它）。
 """
 
+import os
 import sys
 from collections.abc import Iterator, Mapping
 from functools import partial
@@ -14,6 +15,18 @@ import pytest
 from aosr import runtime
 from aosr.search import timings
 from tests.engine._identity_memo import apply_identity_memo
+
+
+@pytest.fixture(autouse=True, scope="session")
+def isolated_jax_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """會啟動計算的考卷把 XDG_CACHE_HOME 指到本輪 pytest 暫存目錄，不寫進真的家目錄快取（#1759）。"""
+    with pytest.MonkeyPatch.context() as patch:
+        if sys.platform.startswith("linux") and not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+            # Linux 的 Playwright 也讀 XDG_CACHE_HOME，保留已安裝瀏覽器的位置。
+            original_cache = runtime.default_jax_cache_dir().parent.parent
+            patch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(original_cache / "ms-playwright"))
+        patch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("xdg-cache")))
+        yield
 
 
 @pytest.fixture(autouse=True, scope='session')

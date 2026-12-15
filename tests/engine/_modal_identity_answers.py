@@ -39,7 +39,8 @@ PYTHON_MINOR = (3, 12)
 # #1468 六戊 模態快取作廢：fem_modal_participation 帶 component_zero 並在近剛性相消時拒收、fem_helmholtz 入口收一維
 # numpy 阻抗列、fem_sweep 記等鎖區間；閉包相同，合法輸入的模態數字不變。
 # #1783 模態快取作廢：靜態閉包含 shoebox，該模組補判鏡射交線；模態求解程式與閉包相同。
-CODE_DIGEST = "5865549a2ec3873e99a5658a1326b48e7c161c98f7b895550aa7615e866f7b82"
+# #1759 模態快取作廢（模態數字逐位不變）：runtime 的 _THREAD_ENV 加入 PJRT_NPROC 釘住 OpenXLA CPU 執行緒池；閉包相同，依正式入口重錄。
+CODE_DIGEST = "30b14d94eef321fcd513ea25a1fe49d3b67056cbaee30a30502206b55c542a3f"
 
 # #693 老闆 2026-10-10 拍：改模態程式之前必須先修 #693（快取鑰匙或路徑納入模態身分，不同版本並存、不互相覆寫）。
 # 這是修 #693 之前的模態程式摘要。快取還不能讓兩個身分並存時，模態程式只准是這一份：
