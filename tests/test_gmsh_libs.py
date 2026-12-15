@@ -58,6 +58,9 @@ class FakeSystem:
         self.streamed: list[tuple[str, ...]] = []
         self.dpkg_fails = False
         self.apt_installs_nothing = False
+        # 不帶套件名模擬 --fix-broken 的輸出與真的修時的效果；預設沒有破損。
+        self.fix_plan = ''
+        self.fixed: dict[tuple[str, str], tuple[str, str]] = {}
 
     def run(self, argv: Sequence[str]) -> str:
         if list(argv) == ['dpkg', '--print-architecture']:
@@ -65,6 +68,9 @@ class FakeSystem:
         if list(argv[:2]) == ['dpkg-query', '-W']:
             return ''.join(f'{package}\t{arch}\t{version}\t{status}\n'
                            for (package, arch), (version, status) in self.database.items())
+        if list(argv[:2]) == ['apt-get', '-s']:
+            assert '--fix-broken' in argv and '--no-remove' in argv and argv[-1] == 'install'
+            return self.fix_plan
         if list(argv[:3]) == ['apt-cache', 'show', '--']:
             if argv[3] not in self.index:
                 raise subprocess.CalledProcessError(100, list(argv), stderr='E: No packages found\n')
@@ -74,6 +80,10 @@ class FakeSystem:
     def stream(self, argv: Sequence[str]) -> None:
         self.streamed.append(tuple(argv))
         if list(argv) == ['sudo', 'apt-get', 'update', '-q']:
+            return
+        if '--fix-broken' in argv:
+            assert argv[-1] == '--no-install-recommends' and '--no-remove' in argv
+            self.database.update(self.fixed)
             return
         if list(argv[:5]) == ['sudo', 'apt-get', 'install', '-y', '-q']:
             if self.apt_installs_nothing:
@@ -364,3 +374,135 @@ def test_blank_native_architecture_fails_before_touching_anything(
     assert system.streamed == []
     assert sorted(path.name for path in cache_dir(environment).glob('*.deb')) == sorted(DEBS)
     assert '沒有傳回本機架構' in capsys.readouterr().err
+
+
+def test_unreadable_cache_file_falls_back_green(
+    environment: dict[str, str], system: FakeSystem, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """複審第 2 輪探針 dangling：檔名在、檔讀不到（斷掉的連結）算快取不能用，丟掉快取走套件站（修前直接紅 Errno 2）。"""
+    fill_cache(environment, DEBS)
+    (cache_dir(environment) / GLU).unlink()
+    (cache_dir(environment) / GLU).symlink_to(tmp_path / 'gone')
+    assert install(environment, system) == CLEAN
+    assert system.streamed[-1] == ('sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', 'libglu1-mesa')
+    err = capsys.readouterr().err
+    assert f'SKIPPED\t{GLU}\t讀不到' in err and 'FALLBACK\t丟掉快取' in err
+
+
+def test_stash_copy_failure_leaves_no_partial_cache_and_stays_green(
+    environment: dict[str, str], system: FakeSystem, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """複審第 2 輪探針 copy：第二支複製失敗時不留第一支在快取目錄（修前紅、留下 libglu1-mesa）。"""
+    original = gmsh_libs.shutil.copyfile
+
+    def copy(source: Path, target: Path) -> object:
+        if Path(source).name == OPENGL:
+            raise OSError('copy failed')
+        return original(source, target)
+
+    monkeypatch.setattr(gmsh_libs.shutil, 'copyfile', copy)
+    assert install(environment, system) == CLEAN
+    cache = cache_dir(environment)
+    assert not cache.exists() and not cache.with_name(cache.name + '.staging').exists()
+    assert 'NOT-STASHED\t複製安裝包失敗' in capsys.readouterr().err
+
+
+def test_dpkg_error_with_everything_installed_does_not_touch_the_mirror(
+    environment: dict[str, str], system: FakeSystem,
+) -> None:
+    """複審第 2 輪探針 all-installed-error：dpkg 回錯但清單 11 支都裝好了，就不連套件站，綠。"""
+    fill_cache(environment, DEBS)
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        original(argv)
+        if 'dpkg' in argv:
+            raise subprocess.CalledProcessError(1, list(argv))
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) == CLEAN
+    assert [argv[:3] for argv in system.streamed] == [('sudo', 'dpkg', '-i')]
+
+
+@pytest.mark.parametrize('case', ['apt-fails', 'apt-installs-nothing'])
+def test_fallback_failure_is_red(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], case: str,
+) -> None:
+    """複審第 2 輪探針 fallback-fail／fallback-absent：回退也失敗才紅。"""
+    system.dpkg_fails = True
+    system.apt_installs_nothing = case == 'apt-installs-nothing'
+    fill_cache(environment, DEBS)
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        if case == 'apt-fails' and tuple(argv[:3]) == ('sudo', 'apt-get', 'install'):
+            raise subprocess.CalledProcessError(100, list(argv))
+        original(argv)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) != CLEAN
+    err = capsys.readouterr().err
+    assert ('returned non-zero exit status 100' if case == 'apt-fails' else '裝完仍缺：libglu1-mesa') in err
+
+
+def test_fallback_recomputes_what_is_still_missing(environment: dict[str, str], system: FakeSystem) -> None:
+    """複審第 2 輪探針 two-missing：原本缺兩支、dpkg 失敗前裝上一支，回退只補還缺的那一支（沿用舊缺項要紅）。"""
+    del system.database[('libgl1', 'amd64')]
+    debs = {**DEBS, 'libgl1_1_amd64.deb': b'gl'}
+    system.index['libgl1:amd64=1'] = stanza(b'gl')
+    fill_cache(environment, debs)
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        if 'dpkg' in argv:
+            system.database[('libgl1', 'amd64')] = ('1', INSTALLED)
+            raise subprocess.CalledProcessError(1, list(argv))
+        original(argv)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) == CLEAN
+    assert system.streamed[-1] == ('sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', 'libglu1-mesa')
+
+
+def test_unpacked_main_package_with_missing_dependency_is_repaired_first(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """複審第 2 輪第 4 點：主套件已解開、缺清單外相依時，點名主套件的 install 會回 100；
+    先不帶套件名修相依（只新裝與設定），修完清單齊了就不再點名安裝。模擬輸出照 apt 2.8.4 的格式。"""
+    fill_cache(environment, DEBS)
+    system.fix_plan = ('Inst libopengl0 (1.7.0-1build1 Ubuntu:24.04/noble [amd64])\n'
+                       'Conf libopengl0 (1.7.0-1build1 Ubuntu:24.04/noble [amd64])\n'
+                       'Conf libglu1-mesa (9.0.2-1.1build1 Ubuntu:24.04/noble [amd64])\n')
+    system.fixed = {('libopengl0', 'amd64'): ('1.7.0-1build1', INSTALLED),
+                    ('libglu1-mesa', 'amd64'): ('9.0.2-1.1build1', INSTALLED)}
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        if 'dpkg' in argv:
+            system.database[('libglu1-mesa', 'amd64')] = ('9.0.2-1.1build1', 'install ok unpacked')
+            raise subprocess.CalledProcessError(1, list(argv))
+        if tuple(argv[:3]) == ('sudo', 'apt-get', 'install') and '--fix-broken' not in argv:
+            raise subprocess.CalledProcessError(100, list(argv), stderr='E: Unmet dependencies.')
+        original(argv)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) == CLEAN
+    assert system.streamed[-2:] == [('sudo', 'apt-get', 'update', '-q'),
+                                    ('sudo', 'apt-get', 'install', '-y', '-q', '--fix-broken', '--no-remove',
+                                     '--no-install-recommends')]
+    assert 'REPAIR\tInst libopengl0' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('line', ['Inst libstdc++6 [14.2.0-4ubuntu2~24.04] (14.2.0-4ubuntu2~24.04.2 Ubuntu [amd64])',
+                                  'Remv libfoo [1.0]'])
+def test_repair_that_would_upgrade_or_remove_is_refused_red(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], line: str,
+) -> None:
+    """修相依若要升級或移除已裝的套件就不修、這一步紅；不准把只補缺的變成連帶升級。"""
+    system.dpkg_fails = True
+    system.fix_plan = f'Inst libopengl0 (1.7.0-1build1 Ubuntu:24.04/noble [amd64])\n{line}\n'
+    fill_cache(environment, DEBS)
+    assert install(environment, system) != CLEAN
+    assert not any('--fix-broken' in argv for argv in system.streamed)
+    assert '修相依會升級或移除已裝的套件' in capsys.readouterr().err
