@@ -12,12 +12,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Request, Route, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
 from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _write
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _ready, _reopen, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
 
 JOB = "9" * 32
@@ -50,6 +50,18 @@ def _top(folder: Path) -> list[int]:
     ranks = {seat["trial_number"]: seat["refine_rank"] for seat in raw["results"]}
     return sorted((seat["trial_number"] for seat in raw["selection"]["candidates"] if "top_n" in seat["roles"]),
                   key=lambda number: ranks[number])
+
+
+def _opened_and_checked(page: Page) -> None:
+    """打開 ROOM，等到打開那一次自己的平面圖檢查也回來、頂條記下了才放手（``_opened`` 只等到頁面解鎖）。
+    解鎖之後頁面還要先讀完開門方向（``/view``）才問這一次檢查（app.js 的 openScheme）；伺服器慢時這一次會夾進後面的動作：
+    換模式那一題把它當成換模式問的那一次壓住，號碼就差兩號（雲端 8≠6，#1951）。
+    開頁時同一份已經開過一次，所以要連方案物件也換了新的才算，不會拿按下去之前的舊記號放行。"""
+    _ready(page)
+    before = page.evaluate_handle("scheme")
+    _opened(page, ROOM)
+    page.wait_for_function("before => scheme !== before && planShownFor.scheme === scheme && planShownFor.revision === editRevision",
+                           arg=before)
 
 
 def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path, browser: Browser) -> None:
@@ -119,7 +131,7 @@ def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_change
     searched = SearchStore.open(folder).settings.layout.ear_height_m
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_and_checked(page)
         expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
         other = "listening" if searched != 1.05 else "working"
         with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):
@@ -149,7 +161,7 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
     searched = SearchStore.open(folder).settings.layout.ear_height_m
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
-        _opened(page, ROOM)
+        _opened_and_checked(page)
         expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
         other = "listening" if searched != 1.05 else "working"
         held: list[Route] = []
@@ -175,6 +187,9 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
         page.wait_for_function("!inputBusy")
         assert len(held) == 1
+        # 壓到的要是換模式問的那一次（耳高已經是新模式的），不是更早的動作晚送出來的。
+        points = json.loads(held[0].request.post_data or "{}")["receiver_set"]["points"]
+        assert next(point for point in points if point["role"] == "primary")["position_m"][2] != pytest.approx(searched)
         page.locator("#to-step-02").click()
         warning = "這幾間是照另一個模式搜的"
         expect(page.locator("#messages")).to_contain_text(warning)

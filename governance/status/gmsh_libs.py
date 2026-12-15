@@ -15,8 +15,9 @@ ubuntu 映像沒有 libGLU，`import gmsh` 直接 OSError（#264 第一跑）。
   整批丟掉快取，改走一般的 `apt-get update` 加 `apt-get install` 那幾支；回退也失敗才紅。
   快取一支都不缺就裝齊時不連套件站；dpkg 裝到一半留下破損相依時，先不帶套件名模擬 `--fix-broken --no-remove`，
   只接受新裝與設定才修，再重算缺哪幾支。
-* 封存：只在這一跑本來就沒有快取時做（有快取的那一跑，存快取那一步本來就不跑）。存不齊就整個不存
-  （刪掉快取目錄，官方存快取那一步只會印警告），不讓一份不完整的快取留給下一跑；封存不影響這一步紅綠。
+* 封存：只在這一跑本來就沒有快取時做（有快取的那一跑，存快取那一步本來就不跑）。存不齊，或複製、改名失敗，
+  就整個不存（刪掉快取目錄與暫存目錄，官方存快取那一步只會印警告；清不掉就印原因），不讓一份不完整的快取
+  留給下一跑；封存不影響這一步紅綠（#1956）。
 版本：快取裝的是存快取那一跑套件站給的版本；之後套件站若出新版，命中的跑仍裝快取那一版（不另承諾一致），
 裝了哪一版逐支印在 PACKAGE 行。鑰匙帶映像版本，映像一換就重存。
 .deb 的安裝腳本能跑任意命令，所以這一步不是水管、由抄寫員包住（規矩卡 ci-jobs-cannot-die-quietly 第⑤條）。
@@ -169,39 +170,59 @@ def _from_mirror(native: str, run_command: RunCommand, stream_command: StreamCom
         stream_command(['sudo', 'apt-get', 'install', '-y', '-q', '--no-install-recommends', *still])
 
 
+def _clear(path: Path) -> None:
+    """清掉這個路徑：目錄整個刪，普通檔或連結（含斷掉的）只刪它自己；本來就沒有不算錯，清不掉丟 OSError。"""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _not_stashed(why: str, *leftovers: Path) -> None:
+    """這一跑不存快取：清掉沒發佈的與舊的目錄、印原因；清不掉也只印原因，不影響這一步紅綠。"""
+    stuck = []
+    for path in leftovers:
+        try:
+            _clear(path)
+        except OSError as exc:
+            stuck.append(f'{path.name} 清不掉：{exc}')
+    state = '；'.join(stuck) if stuck else '快取目錄已刪，存快取那一步只會印警告'
+    note(f'NOT-STASHED\t{why}；這一跑不存快取（{state}）')
+
+
+def _publish(cache: Path, staging: Path, sources: Sequence[Path], missing: list[str]) -> dict[str, int]:
+    """先寫同層暫存目錄，整批複製完才改名成正式目錄，半途失敗不留半套；哪一步失敗都丟 OSError。回各支的位元組數。"""
+    _clear(staging)
+    staging.mkdir(parents=True)
+    sizes = {}
+    for path in sources:
+        shutil.copyfile(path, staging / path.name)
+        sizes[path.name] = (staging / path.name).stat().st_size
+    _write_manifest(staging, missing, list(sizes))
+    _clear(cache)
+    staging.rename(cache)
+    return sizes
+
+
 def _stash(cache: Path, archives: Path, missing: list[str], before: Installed, after: Installed) -> None:
-    """把這一跑新裝或換了版本的每一支安裝包放進快取目錄；缺一支就整個不存，只印原因。"""
+    """把這一跑新裝或換了版本的每一支安裝包放進快取目錄；缺一支或封存失敗就整個不存，只印原因。"""
     changed = sorted(key for key, (version, status) in after.items()
                      if status == INSTALLED and before.get(key) != (version, status))
     sources = [archives / _archive_name(package, after[(package, architecture)][0], architecture)
                for package, architecture in changed]
-    lacking = [path.name for path in sources if not path.is_file()]
-    if not changed or lacking:
-        if cache.exists():
-            shutil.rmtree(cache)
-        why = 'dpkg 資料庫沒有新裝或換版本的' if not changed else f'archives 沒有 {"、".join(lacking)}'
-        note(f'NOT-STASHED\t{why}；這一跑不存快取（快取目錄已刪，存快取那一步只會印警告）')
-        return
-    # 先寫同層暫存目錄，整批複製完才換成正式目錄；複製到一半失敗不留半套。
     staging = cache.with_name(cache.name + '.staging')
-    if staging.exists():
-        shutil.rmtree(staging)
     try:
-        staging.mkdir(parents=True)
-        for path in sources:
-            shutil.copyfile(path, staging / path.name)
-        _write_manifest(staging, missing, [path.name for path in sources])
+        lacking = [path.name for path in sources if not path.is_file()]
+        if not changed or lacking:
+            _not_stashed('dpkg 資料庫沒有新裝或換版本的' if not changed else f'archives 沒有 {"、".join(lacking)}',
+                         staging, cache)
+            return
+        sizes = _publish(cache, staging, sources, missing)
     except OSError as exc:
-        shutil.rmtree(staging, ignore_errors=True)
-        if cache.exists():
-            shutil.rmtree(cache)
-        note(f'NOT-STASHED\t複製安裝包失敗（{exc}）；這一跑不存快取（快取目錄已刪，存快取那一步只會印警告）')
+        _not_stashed(f'複製安裝包失敗或換不成正式目錄（{exc}）', staging, cache)
         return
-    if cache.exists():
-        shutil.rmtree(cache)
-    staging.rename(cache)
-    for path in sources:
-        note(f'DEB\t{path.name}\t{path.stat().st_size}')
+    for name, size in sizes.items():
+        note(f'DEB\t{name}\t{size}')
     for package, architecture in changed:
         if (package, architecture) in before:
             note(f'UPGRADED\t{package}:{architecture}\t{before[(package, architecture)][0]} → '
