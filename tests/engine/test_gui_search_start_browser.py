@@ -162,7 +162,9 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
         job_id = cast(str, cast(list[Record], jobs.listing()["jobs"])[0]["job_id"])
         settings = json.loads((data_dir / "search-jobs" / job_id / "settings.json").read_text(encoding="utf-8"))
         # 整份比：表單每一格都照填的送（間距與聆聽距離對調、漏一格都會紅）。
-        assert _without_none(settings) == _without_none(jobs.preview(NAME, body | {"budget": 12})["settings"])
+        # 座位離後牆至少沒填過＝預設 1 公尺（#1414）。
+        wanted_body = body | {"budget": 12, "layout": cast(Record, body["layout"]) | {"seat_rear_wall_min_m": 1.0}}
+        assert _without_none(settings) == _without_none(jobs.preview(NAME, wanted_body)["settings"])
         folder = _folder(jobs, job_id)
         _tick(page)
         expect(page.locator("#job-state")).to_contain_text("搜尋中")
@@ -211,6 +213,9 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         expect(page.locator("#preview-list")).to_contain_text("禁區 1 塊；喇叭可用區 1 塊")
         wanted = cast(Record, _without_none(SearchStore.open(folder).settings.model_dump(mode="json")))
         cast(Record, wanted["layout"])["ear_height_m"] = flow_project("stand").receiver_set.primary.position_m[2]
+        cast(Record, wanted["layout"])["seat_rear_wall_min_m"] = 1.0  # 那一場還沒有這一格：開頁照內建值（#1414）
+        expect(page.locator("#previous-message")).not_to_contain_text("離後牆")
+        expect(page.locator("#preview-list")).not_to_contain_text("離後牆")
         assert _shown(page) == wanted
         # 手填的小時照乘 3600 送秒數。
         page.locator("#advanced").evaluate("details => { details.open = true; }")

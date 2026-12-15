@@ -7,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
@@ -119,6 +119,7 @@ class RestrictionsReport(_FrozenModel):
     speaker_areas: tuple[Box, ...] | None
     listening_range_m: Span | None
     base_angle_deg: Span | None
+    seat_rear_wall_min_m: float | None = Field(default=None, exclude_if=lambda value: value is None)
     speaker_setup_line: str | None = None
 
 
@@ -441,6 +442,7 @@ def _restrictions_text(report: RestrictionsReport) -> str:
         f"喇叭可用區：{_boxes_text(report.speaker_areas)}",
         f"型號適用聆聽距離（喇叭聲學中心到主位的三維距離）：{'未限制' if report.listening_range_m is None else _span_text(report.listening_range_m, '公尺')}",
         f"水平夾角：{'未限制' if report.base_angle_deg is None else _span_text(report.base_angle_deg, '度')}",
+        *(() if report.seat_rear_wall_min_m is None else (f"座位離後牆至少：{report.seat_rear_wall_min_m} 公尺",)),
         *((report.speaker_setup_line,) if report.speaker_setup_line is not None else ()),
         *((SEAT_LOCKED_NOTE,) if report.seat_locked else ()),
     ))

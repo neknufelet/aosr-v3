@@ -14,7 +14,7 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.gui.app import STATIC, GuiSettings, create_app
 from aosr.gui.input_setup import InputEdit, InputShapeError, edit_input, mode_ranges
-from aosr.gui.room_search import _spans
+from aosr.gui.room_search_spans import search_spans
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_input_answers import CABINETS, FURNITURE
@@ -476,7 +476,7 @@ def test_a_turned_desk_still_counts_as_the_working_mode(tmp_path: Path) -> None:
         facts = client.post("/api/input-preview", json=document).json()["room_facts"]
     assert facts["posture"] == "working"
     working = cast(dict[str, object], mode_ranges("working"))
-    assert _spans(Scheme.model_validate(document), 6.0, 4.0)["spacing_m"] == working["spacing_m"]
+    assert search_spans(Scheme.model_validate(document), 6.0, 4.0)["spacing_m"] == working["spacing_m"]
 
 
 def test_a_mode_does_not_add_a_second_table_beside_the_desk_holding_the_speakers(tmp_path: Path) -> None:

@@ -257,7 +257,12 @@ def test_the_surrounding_points_distance_is_one_field_and_points_leaving_the_roo
         page.wait_for_function("Math.abs(window.searchFacts()?.surrounding_m?.[0]?.offset_m?.[0] - 0.5) < 1e-9")
         assert side() == [3.7, 2.0, 1.2]
         expect(page.locator("#around-message")).to_have_text("")
+        on_tab(page, "#posture [data-posture=custom]").click()
+        on_tab(page, "#front-high").fill("1.5")
         on_tab(page, "#listen-high").fill("4.4")  # 喇叭最遠 1.5 + 4.4 = 5.9，周圍點再往後 0.5 就出了 6 m 的後牆
+        page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        expect(page.locator("#around-message")).to_have_text("")  # 座位離後牆至少 1 m（預設，#1414）：座位最遠到 5 m，周圍點還在房內
+        on_tab(page, "#seat-rear").fill("")  # 不限
         expect(page.locator("#around-message")).to_have_text("左那一點會跑出房間")
         expect(page.locator("#ss-plan circle.around.out")).to_have_count(1)
         expect(page.locator("#start")).to_be_enabled()  # 只標出來，不擋開跑

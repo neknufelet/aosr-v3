@@ -129,6 +129,15 @@ function draw() {
     }
   }
   const locked = byId("seat-locked").checked, listen = span("listen-low", "listen-high", true);
+  // 座位離後牆至少（#1414）：座位範圍收到界線為止；只有自訂模式畫出界線。
+  const {value: rear, custom} = window.searchSeatRear();
+  const seatAcross = locked ? facts.primary_m[wall[0] === "x" ? 1 : 0] : (window.seatRear?.centre(room, wall, outline) ?? along / 2) + offset;
+  const behind = rear ? window.seatRear.wallBehind(room, wall, outline, seatAcross) : deep;
+  view.seatLimit = rear ? Math.max(0, behind - rear) : deep;
+  if (custom && rear && behind > rear) {
+    const aside = seatAcross - (along / 2 + offset);
+    window.seatRear.drawLimits(svg, [px(at(view.seatLimit, aside))]);
+  }
   if (locked) {
     const [x, y] = px(facts.primary_m);
     svg.append(node("circle", {cx: x, cy: y, r: 5, class: "seat"}));
@@ -148,14 +157,17 @@ function draw() {
     // 搜尋範圍的兩端照搜尋真的放座位的那一條線（前牆正中＋中軸偏移，同 search/layout.py 的 place；逐塊審主線第一步 #6）。
     const seatAt = (s, searched = false) => (locked ? facts.primary_m
       : [...(searched ? at(s, 0) : point(s, facts.primary_m[across] - mid)), number("ear-height") ?? facts.primary_m[2]]);
-    const ends = !locked && nowL > 0 ? [nowF + nowL, ...(front && listen ? [front[0] + listen[0], front[1] + listen[1]] : [])] : locked ? [0] : [];
+    // 最遠那一端：有「離後牆至少」就到界線為止（再後面的搜尋不收，周圍點也不用核）。
+    const nearest = front && listen ? front[0] + listen[0] : 0, farthest = front && listen ? front[1] + listen[1] : 0;
+    const reach = rear ? Math.max(nearest, Math.min(farthest, view.seatLimit)) : farthest;
+    const ends = !locked && nowL > 0 ? [nowF + nowL, ...(front && listen ? [nearest, reach] : [])] : locked ? [0] : [];
     view.now = {mid, across, seatAt: ends.length ? {at: seatAt, ends} : null};
     const cab = facts.cabinet_m, d = (cab?.depth_m ?? 0.25) / 2, w = (cab?.width_m ?? 0.25) / 2;
     const square = ([x, y], a, b, attrs) => box([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]], attrs);
     // 座位的範圍：從現在的喇叭往後「離喇叭最近～最遠」，一張椅子寬的淡框；兩端各一個把手（跟喇叭框的把手不在同一處）。
     // 橫向畫在搜尋放座位的那一條線（前牆正中＋中軸偏移），不是方案主位現在的橫向位置（逐塊審主線第一步 #6）。
     if (!locked && listen) {
-      const end = (value) => Math.min(nowF + value, deep);
+      const end = (value) => Math.min(nowF + value, view.seatLimit);
       const [n1, n2] = [end(listen[0]), end(listen[1])];
       box([at(n1, -SEAT / 2), at(n2, -SEAT / 2), at(n2, SEAT / 2), at(n1, SEAT / 2)], {class: "range seat-range"});
       handle(at(n1, 0), "listen-low");
@@ -306,7 +318,7 @@ function moveTo(raw) {
   else if (kind === "spacing-high") setField("spacing-high", clamp(snap(2 * Math.abs(raw.a)), number("spacing-low") + gap, wide));
   // 座位範圍從現在的喇叭量起（畫的時候也是）：拖哪一端就是那一端離喇叭多遠，往前往後都拖得動。
   else if (kind === "listen-low") setField("listen-low", clamp(at.d - (number("now-front") ?? 0), min, number("listen-high") - gap));
-  else if (kind === "listen-high") setField("listen-high", clamp(at.d - (number("now-front") ?? 0), number("listen-low") + gap, deep - (number("now-front") ?? 0)));
+  else if (kind === "listen-high") setField("listen-high", clamp(at.d - (number("now-front") ?? 0), number("listen-low") + gap, Math.max(number("listen-low") + gap, view.seatLimit - (number("now-front") ?? 0))));
   else if (kind === "now-speaker" && view.now && drag.start) {
     // 照按下之後指標移了多少搬（按下時存的 drag.from 與那時兩格的值），不照指標停在哪一點：不對稱的兩支各畫在自己的深度、
     // 抓在箱子邊上，按一下都不准跳（第 44 條）。對齊後沒移的那一軸照按下時的值放回，不經過夾（本來出界的不被偷改）。

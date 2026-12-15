@@ -162,6 +162,11 @@ class LayoutSettings(BaseModel):
         default=None, description="主位看左右兩支喇叭聲學中心的水平夾角範圍（度）；"
         "專案規格、每個專案自己設，None＝未限制；不代表空間感已評估",
     )
+    seat_rear_wall_min_m: float | None = Field(
+        default=None, gt=0.0, exclude_if=lambda value: value is None,
+        description="主位離正後方那面牆至少（公尺，Florian 2026-11-30 選 A，#1414）；第一、二階段共用，網頁預設在進階參數清單；"
+        "None＝沒有限制，舊設定沒有這一格就是這個意思，不自動補",
+    )
     cloud_tilt_deg: Span | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description="第二階段天雲前後傾角的搜尋範圍（度，靠喇叭那一端往下為正）；None＝天雲照方案存的角度不搜（#695、#838）",

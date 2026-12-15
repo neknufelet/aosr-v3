@@ -92,7 +92,7 @@ def test_only_plan_ranges_start_a_search_and_send_the_six_engine_names(tmp_path:
             "front_corner_side_m": {"low": 0.2, "high": 0.4},
             "back_corner_end_m": {"low": 0.2, "high": 0.4},
             "back_corner_side_m": {"low": 0.2, "high": 0.4},
-        }}, "budget": 150}]
+        }}, "budget": 150, "seat_rear_min_m": 1}]  # 座位離後牆至少的預設（#1414）
         assert watched.page_errors == []
         assert all("409" in text for text in watched.console_errors), watched.console_errors
 
@@ -115,7 +115,7 @@ def test_empty_plan_ranges_are_read_but_not_sent(tmp_path: Path, browser: Browse
         page.route("**/room-search", fake)
         page.locator("#room-search").click()
         expect(page.locator("#messages")).to_contain_text("考卷攔下")
-        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 150}]
+        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 150, "seat_rear_min_m": 1}]
         assert page.evaluate("window.planRangeReads") > 0
         assert watched.page_errors == []
         assert all("409" in text for text in watched.console_errors), watched.console_errors
