@@ -56,6 +56,7 @@ class FakeSystem:
         self.database[('libgomp1', 'amd64')] = ('14.2.0-4ubuntu2~24.04', INSTALLED)
         self.index = {'libglu1-mesa:amd64=9.0.2-1.1build1': stanza(DEBS[GLU]),
                       'libopengl0:amd64=1.7.0-1build1': stanza(DEBS[OPENGL])}
+        self.queried: list[tuple[str, ...]] = []
         self.streamed: list[tuple[str, ...]] = []
         self.dpkg_fails = False
         self.apt_installs_nothing = False
@@ -64,6 +65,7 @@ class FakeSystem:
         self.fixed: dict[tuple[str, str], tuple[str, str]] = {}
 
     def run(self, argv: Sequence[str]) -> str:
+        self.queried.append(tuple(argv))
         if list(argv) == ['dpkg', '--print-architecture']:
             return 'amd64\n'
         if list(argv[:2]) == ['dpkg-query', '-W']:
@@ -119,6 +121,11 @@ def install(environment: dict[str, str], system: FakeSystem) -> int:
 
 def cache_dir(environment: dict[str, str]) -> Path:
     return Path(environment['RUNNER_TEMP']) / CACHE_SUBDIR
+
+
+def staging_dir(environment: dict[str, str]) -> Path:
+    """封存時先寫的同層暫存路徑。"""
+    return cache_dir(environment).with_name(CACHE_SUBDIR + '.staging')
 
 
 def fill_cache(environment: dict[str, str], debs: dict[str, bytes]) -> None:
@@ -409,6 +416,79 @@ def test_stash_copy_failure_leaves_no_partial_cache_and_stays_green(
     assert 'NOT-STASHED\t複製安裝包失敗' in capsys.readouterr().err
 
 
+def test_stash_rename_failure_cleans_up_and_stays_green(
+    environment: dict[str, str], system: FakeSystem, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1956 A：複製都成功、最後換成正式目錄那一下改名失敗，套件已裝齊就要綠（修前紅、留下暫存目錄）。"""
+    original = Path.rename
+    refused: list[Path] = []
+
+    def rename(self: Path, target: Path) -> Path:
+        if Path(target) != cache_dir(environment):
+            return original(self, target)
+        refused.append(self)
+        raise OSError('rename failed')
+
+    monkeypatch.setattr(Path, 'rename', rename)
+    assert install(environment, system) == CLEAN
+    assert refused == [staging_dir(environment)]
+    assert not cache_dir(environment).exists() and not staging_dir(environment).exists()
+    err = capsys.readouterr().err
+    assert 'NOT-STASHED\t' in err and 'rename failed' in err and 'NOTE: STASHED\t' not in err
+    assert f'PACKAGE\tlibglu1-mesa\t9.0.2-1.1build1\t{INSTALLED}' in err
+
+
+@pytest.mark.parametrize('kind', ['file', 'dangling-link', 'directory'])
+def test_stale_staging_path_is_cleared_before_stashing(
+    environment: dict[str, str], system: FakeSystem, tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str,
+) -> None:
+    """#1956 A／B：同名暫存路徑已經在（普通檔、斷掉的連結、上次留下的目錄）就先清掉再照常封存，舊東西不混進快取。"""
+    staging = staging_dir(environment)
+    staging.parent.mkdir()
+    if kind == 'file':
+        staging.write_text('舊的', encoding='utf-8')
+    elif kind == 'dangling-link':
+        staging.symlink_to(tmp_path / 'gone')
+    else:
+        staging.mkdir()
+        (staging / 'stale_1_amd64.deb').write_bytes(b'stale')
+    assert install(environment, system) == CLEAN
+    assert not staging.exists() and not staging.is_symlink()
+    assert sorted(path.name for path in cache_dir(environment).iterdir()) == sorted([*DEBS, MANIFEST_FILENAME])
+    assert 'NOTE: STASHED\t2 支' in capsys.readouterr().err
+
+
+def test_stale_staging_that_cannot_be_cleared_prints_why_and_stays_green(
+    environment: dict[str, str], system: FakeSystem, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1956 A：舊暫存目錄清不掉時不封存、印出清不掉的原因、照樣綠，也不說成已經刪掉。"""
+    staging = staging_dir(environment)
+    staging.mkdir(parents=True)
+
+    def rmtree(path: Path, ignore_errors: bool = False) -> None:
+        assert Path(path) == staging
+        if not ignore_errors:
+            raise PermissionError(13, 'Permission denied', str(path))
+
+    monkeypatch.setattr(shutil, 'rmtree', rmtree)
+    assert install(environment, system) == CLEAN
+    assert not cache_dir(environment).exists()
+    err = capsys.readouterr().err
+    assert 'NOT-STASHED\t' in err and f'{staging.name} 清不掉：[Errno 13] Permission denied' in err
+    assert '快取目錄已刪' not in err and 'NOTE: STASHED\t' not in err
+
+
+def test_first_run_without_cache_never_simulates_a_repair(environment: dict[str, str], system: FakeSystem) -> None:
+    """#1956 B：沒有快取就沒跑過 dpkg、沒有半套要修，不准先模擬修相依；映像自帶的破損計畫也不該擋這條路。"""
+    system.fix_plan = 'Remv libfoo [1.0]\n'
+    assert install(environment, system) == CLEAN
+    assert ('dpkg', '--print-architecture') in system.queried
+    assert [argv for argv in system.queried if argv[0] == 'apt-get'] == []
+    assert not any('--fix-broken' in argv for argv in system.streamed)
+
+
 def test_dpkg_error_with_everything_installed_does_not_touch_the_mirror(
     environment: dict[str, str], system: FakeSystem,
 ) -> None:
@@ -495,12 +575,36 @@ def test_unpacked_main_package_with_missing_dependency_is_repaired_first(
     assert 'REPAIR\tInst libopengl0' in capsys.readouterr().err
 
 
+def test_repair_plan_that_only_configures_is_carried_out(
+    environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1956 B：相依都在、主套件只差設定時，計畫裡只有 Conf；這也是破損，要照修，不准當成沒事略過。"""
+    fill_cache(environment, DEBS)
+    system.fix_plan = 'Conf libglu1-mesa (9.0.2-1.1build1 Ubuntu:24.04/noble [amd64])\n'
+    system.fixed = {('libglu1-mesa', 'amd64'): ('9.0.2-1.1build1', INSTALLED)}
+    original = system.stream
+
+    def stream(argv: Sequence[str]) -> None:
+        if 'dpkg' in argv:
+            system.database[('libopengl0', 'amd64')] = ('1.7.0-1build1', INSTALLED)
+            system.database[('libglu1-mesa', 'amd64')] = ('9.0.2-1.1build1', 'install ok unpacked')
+            raise subprocess.CalledProcessError(1, list(argv))
+        original(argv)
+
+    assert main(['install'], environ=environment, archives=system.archives,
+                run_command=system.run, stream_command=stream) == CLEAN
+    assert system.streamed == [('sudo', 'apt-get', 'update', '-q'),
+                               ('sudo', 'apt-get', 'install', '-y', '-q', '--fix-broken', '--no-remove',
+                                '--no-install-recommends')]
+    assert 'REPAIR\tConf libglu1-mesa' in capsys.readouterr().err
+
+
 @pytest.mark.parametrize('line', ['Inst libstdc++6 [14.2.0-4ubuntu2~24.04] (14.2.0-4ubuntu2~24.04.2 Ubuntu [amd64])',
-                                  'Remv libfoo [1.0]'])
+                                  'Remv libfoo [1.0]', 'Purg libfoo [1.0]'])
 def test_repair_that_would_upgrade_or_remove_is_refused_red(
     environment: dict[str, str], system: FakeSystem, capsys: pytest.CaptureFixture[str], line: str,
 ) -> None:
-    """修相依若要升級或移除已裝的套件就不修、這一步紅；不准把只補缺的變成連帶升級。"""
+    """修相依若要升級或移除（連設定檔清掉的 Purg 也算）已裝的套件就不修、這一步紅；不准把只補缺的變成連帶升級。"""
     system.dpkg_fails = True
     system.fix_plan = f'Inst libopengl0 (1.7.0-1build1 Ubuntu:24.04/noble [amd64])\n{line}\n'
     fill_cache(environment, DEBS)
