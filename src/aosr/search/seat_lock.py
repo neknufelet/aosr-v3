@@ -1,9 +1,12 @@
 """座位鎖定、喇叭放桌面與型號適用聆聽距離的建檔前核對；只在搜尋層拒收整場不可能成立的輸入。"""
+import math
+
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
+from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
-from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, project_facing
+from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, plan_limits, project_facing
 
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
@@ -231,11 +234,85 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
             check_clear_of_shell(project)
 
 
+_Pair = tuple[float, float]  # 一格的（下限, 上限）公尺
+
+
+def _shortest_side_wall_m(project: Scheme, settings: LayoutSettings) -> float:
+    """整個房型範圍裡「較長那一面」側牆最短可能多長（下界）：任一面側牆超過上限，這間房就建不成。
+
+    側牆是前後兩個真轉角連成的斜線（plan_walls 的轉角）：前後長取下限、兩端內推取最接近的一對；
+    切角沿側牆的腿從兩端照實扣（沒真的切時牆更長），只扣可能真切的角（見 ``leg``）。
+    """
+    limits = settings.room_range
+    assert limits is not None
+    depth_axis, width_axis = ("Lx", "Ly") if settings.front_wall in ("x0", "xL") else ("Ly", "Lx")
+
+    def bounds(axis: str) -> tuple[float, float]:
+        span, fixed = getattr(limits, axis), getattr(project.scene.room_m, axis)
+        return (fixed, fixed) if span is None else (span.low, span.high)
+
+    (depth, depth_high), (width_low, _) = bounds(depth_axis), bounds(width_axis)
+    plan, walls = project.scene.plan, plan_limits()
+    if limits.plan is None:
+        if plan is None:
+            return depth
+
+        def fixed(value: float) -> _Pair:
+            return value, value
+
+        sides: list[tuple[_Pair, _Pair, tuple[_Pair, _Pair], tuple[_Pair, _Pair]]] = [
+            (fixed(side.front_inset_m), fixed(side.back_inset_m), (fixed(front.along_end_m), fixed(front.along_side_m)),
+             (fixed(back.along_end_m), fixed(back.along_side_m)))
+            for side, front, back in ((plan.left, plan.front_left, plan.back_left),
+                                      (plan.right, plan.front_right, plan.back_right))]
+        end_insets = {"front": plan.left.front_inset_m + plan.right.front_inset_m,
+                      "back": plan.left.back_inset_m + plan.right.back_inset_m}
+    else:
+        cells = {name: (value, value) for name, value in zip(layout.PLAN_QUANTITIES, layout.plan_values(plan), strict=True)}
+        cells |= {name: (span.low, span.high) for name, span in zip(layout.PLAN_QUANTITIES, limits.plan.spans(), strict=True)
+                  if span is not None}
+        sides = [(cells["plan_side_front_inset"], cells["plan_side_back_inset"],
+                  (cells["plan_front_corner_end"], cells["plan_front_corner_side"]),
+                  (cells["plan_back_corner_end"], cells["plan_back_corner_side"]))]
+        end_insets = {"front": 2.0 * cells["plan_side_front_inset"][1], "back": 2.0 * cells["plan_side_back_inset"][1]}
+
+    def leg(end: str, corner: tuple[_Pair, _Pair], near: _Pair, far: _Pair) -> float:
+        """這個角沿側牆的腿最多扣多少；照 plan_walls._effective，整個範圍都不切的角不扣。
+
+        任一條腿最多不超過長度容差就不切。端牆可能縮成一點時 _effective 照給的腿算有切，照扣。其餘用斜牆長度的上界：
+        端牆方向固定、側牆傾角隨內推差變，斜牆平方是 e² + s² + 2·e·s·c，c 是側牆傾角的餘弦項、取整個範圍最大值；
+        對 e、s 是凸的，最大值落在兩腿範圍（下限、上限）的四個頂點。上界再加長度容差吸收浮點捨入（同建檔預檢的選項 A），
+        還短於最短牆就不切。
+        """
+        e, s = corner[0][1], corner[1][1]
+        if e <= walls.tolerance_m or s <= walls.tolerance_m:
+            return 0.0
+        if width_low - end_insets[end] <= 0.0:
+            return s
+        gap = near[1] - far[0]
+        cosine = gap / math.hypot(depth if gap >= 0.0 else depth_high, gap)
+        reach = math.sqrt(max(max(0.0, a * a + b * b + 2.0 * a * b * cosine) for a in corner[0] for b in corner[1]))
+        return 0.0 if walls.too_short(reach + walls.tolerance_m) else s
+
+    def shortest(front: _Pair, back: _Pair, front_corner: tuple[_Pair, _Pair], back_corner: tuple[_Pair, _Pair]) -> float:
+        gap = max(0.0, back[0] - front[1], front[0] - back[1])
+        return math.hypot(depth, gap) - leg("front", front_corner, front, back) - leg("back", back_corner, back, front)
+
+    return max(shortest(*side) for side in sides)
+
+
 def check_room_range(project: Scheme, settings: LayoutSettings) -> None:
-    """建目錄前只擋外框必定全滅的面積或耳距；專案房間本身不必落在外框內。"""
+    """建目錄前只擋外框必定全滅的面積、側牆長度或耳距；專案房間本身不必落在外框內。"""
     limits = settings.room_range
     if limits is None:
         return
+    maximum, shortest = room_input_bounds().max_length_m, _shortest_side_wall_m(project, settings)
+    # 每一題的側牆都超過房型輸入上限（#1848），開跑後每題都建不成方案；建目錄前就擋（#1933）。下界是實數算的，
+    # 逐題量牆是浮點：剛好 100 m 的候選下界可能多出 1e-14 m 級的捨入，所以多讓已登記、只吸收浮點捨入的平面長度容差
+    # 才拒收（指揮 2026-12-14 選 A）；逐題判定照舊嚴格大於上限，漏過的不到 1 奈米範圍逐題記不合法。
+    if shortest > maximum + plan_limits().tolerance_m:
+        raise SchemeValidationError((SchemeProblem("settings.layout.room_range",
+            f"房型範圍裡每個候選的側牆都超過 {maximum:g} 公尺（最短也有 {shortest:.3f} m）：每段牆的長度都不得超過 {maximum:g} 公尺"),))
     room = project.scene.room_m
     minimum = limits.min_floor_area_m2
     if minimum is not None:

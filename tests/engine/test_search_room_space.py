@@ -283,11 +283,11 @@ def test_listening_precheck_uses_largest_room_contact_boundary(monkeypatch: pyte
     from aosr.search.layout import Placement
     from aosr.search.seat_lock import check_listening_reach, check_room_range
 
-    chosen = settings(room_range={"Lx": {"low": 0.1189, "high": 63.9}},
+    chosen = settings(room_range={"Lx": {"low": 1.0046, "high": 63.9}},
         spacing_m={"low": 1.0, "high": 2.0}, listening_distance_m={"low": 0.375, "high": 0.75},
         listening_range_m={"low": 1.25 + 1e-11, "high": 4.0})
     # 最大房必須直接取 high；單位端點反算可能略低於 high。
-    assert 0.1189 + (63.9 - 0.1189) < 63.9
+    assert 1.0046 + (63.9 - 1.0046) < 63.9
     seen: list[Room] = []
 
     def observe(candidate: Scheme, layout_settings: LayoutSettings, params: LayoutParams) -> Placement:

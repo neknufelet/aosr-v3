@@ -328,15 +328,15 @@ def test_seat_on_a_plan_wall_is_legal_for_room_search_only() -> None:
 @pytest.mark.parametrize("endpoint", [0.0, 1.0])
 def test_all_zero_plan_still_checks_short_walls(endpoint: float) -> None:
     """外框寬 0.4 m：前後牆都比最短牆 0.5 m 短 0.1 m。六格全零換回長方形，也一樣要記短牆。"""
-    from aosr.search.layout import params_from_unit, room_from_unit
+    from aosr.geometry.shoebox import Room
+    from aosr.search.layout import params_from_unit
 
     original = stage.scheme()
-    chosen = layout_for(room_range={"Ly": {"low": 0.4, "high": 0.6},
-                                    "plan": {"front_corner_end_m": {"low": 0.0, "high": 0.1}}},
+    chosen = layout_for(room_range={"plan": {"front_corner_end_m": {"low": 0.0, "high": 0.1}}},
                         spacing_m={"low": 0.1, "high": 0.2},
                         cabinet={"width_m": 0.05, "depth_m": 0.05, "height_m": 0.1})
-    unit = dict.fromkeys(space_for(chosen), 0.5) | {"room_Ly": 0.0, "plan_front_corner_end": endpoint}
-    room = room_from_unit(unit, chosen, original)
+    unit = dict.fromkeys(space_for(chosen), 0.5) | {"plan_front_corner_end": endpoint}
+    room = Room(original.scene.room_m.Lx, 0.4, original.scene.room_m.Lz)
     candidate = project_in(original, room, plan_from_unit(unit, chosen, original), replace_plan=True)
     placed = place(candidate, chosen, params_from_unit(unit, chosen, project=original))
     violations = check(candidate, chosen, placed)

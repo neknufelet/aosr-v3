@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
-from playwright.sync_api import Browser, Locator, Page, expect
+import pytest
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import row_options
@@ -12,6 +14,7 @@ from tests.engine._zone_panel_steps import choose_mode, open_panel
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_material_pick_browser import PLAIN_PRODUCT, _TEXT_STYLES, _design, _pick_search
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
@@ -60,6 +63,16 @@ def test_new_search_zone_saves_explicit_builtin_candidates(tmp_path: Path, brows
     assert zones["yL"]["z3"] == {"mode": "search", "allowed": WOOLS}
 
 
+# #1914：文字和樣式要讀同一版。Playwright 的 locator.evaluate 先找元素、再另一趟執行，中間面板可能因
+# material-preferences 重畫、整個表單被換掉；這時拿到的舊表單已離開頁面，所有字都被當成看不見。
+# 所以文字和樣式在同一次頁面內執行裡一起讀，舊表單已離開就改讀現在同 id 的那一版（同一塊面板重畫後的樣子）。
+_COST_NOTE_AND_STYLES = f"""root => {{
+    const live = root.isConnected ? root : document.getElementById(root.id);
+    const note = live?.querySelector('.zone-candidate-cost');
+    return {{words: note ? note.innerText : null, rows: live ? ({_TEXT_STYLES})(live) : []}};
+}}"""
+
+
 def _expect_candidate_cost(surface: Locator, present: bool) -> None:
     expect(surface).to_be_visible()
     # 面板先畫暫定列、伺服器判決回來再畫一次：等畫的是判決後那一版再讀（慢的機器上兩版之間會被讀到一半）。
@@ -77,13 +90,16 @@ def _expect_candidate_cost(surface: Locator, present: bool) -> None:
         expect(note).to_be_hidden()
         details.locator("summary").click()
     expect(note).to_be_visible()
-    words = note.inner_text()
+    seen = cast(dict[str, object], surface.evaluate(_COST_NOTE_AND_STYLES))
+    assert seen["words"] is not None, seen
+    words = cast(str, seen["words"])
     for phrase in ("整塊貼上去的材料", "每筆都要放進訓練", "再多核對一次", "清單、深度上限、裝法或方案有改",
                    "就要重建替身", "第三階段搜尋頁", "「預覽轉好的參數」", "是否需要重建及原因"):
         assert phrase in words
     assert not any(char.isdecimal() for char in words)
-    style = next(row for row in surface.evaluate(_TEXT_STYLES) if row["words"] == words)
-    assert style["size"] >= 12 and style["contrast"] >= 4.5, style
+    rows = cast(list[dict[str, object]], seen["rows"])
+    style = next(row for row in rows if row["words"] == words)
+    assert cast(float, style["size"]) >= 12 and cast(float, style["contrast"]) >= 4.5, style
 
 
 def test_whole_candidate_cost_follows_the_choice_only_in_the_panel(tmp_path: Path, browser: Browser) -> None:
@@ -164,3 +180,66 @@ def test_panel_shows_cost_when_only_one_selected_zone_has_a_fixed_product(tmp_pa
         expect(product).to_have_attribute("data-state", "all")
         form.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}").click()
         _expect_candidate_cost(form, False)
+
+
+def _read_after_preferences_redraw(
+    page: Page, held: list[Route], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """把最近使用的回應排在 Playwright 取得元素之後、執行讀取之前。"""
+    def evaluate(locator: Locator, expression: str) -> object:
+        target = locator.element_handle()
+        try:
+            old_form = page.locator("#zone-panel-form").element_handle()
+            try:
+                assert held, "最近使用的寫入應仍扣在路上"
+                _release(held)
+                held.clear()
+                page.wait_for_function("(form) => !form.isConnected", arg=old_form).dispose()
+                return target.evaluate(expression)
+            finally:
+                old_form.dispose()
+        finally:
+            target.dispose()
+
+    monkeypatch.setattr(Locator, "evaluate", evaluate)
+
+
+def test_candidate_cost_check_survives_material_preferences_redraw_mid_read(
+    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1914：套用後背景寫「最近使用」晚回，回來時派發 material-preferences 重畫面板、換掉 #zone-panel-form。
+    重畫剛好落在 locator.evaluate 找到元素之後、執行之前（雲端慢機器上碰巧發生的那個縫，這裡用扣住回應固定排出來），
+    讀樣式不應因拿到已離開頁面的舊表單而拋 StopIteration。"""
+    _prepare_candidates(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        open_groups(page)
+        _click_zone(page, "yL/z3")
+        _pick_search(page)
+        page.locator("#zone-panel-picker-search").fill("sample_product")
+        page.locator("#zone-panel-pick-sample_product").click()
+        form = page.locator("#zone-panel-form")
+        _expect_candidate_cost(form, True)
+        held: list[Route] = []
+
+        def hold_post(route: Route) -> None:
+            if route.request.method == "POST":
+                held.append(route)
+            else:
+                route.continue_()
+
+        endpoint = "**/api/material-preferences"
+        page.route(endpoint, hold_post)
+        try:
+            with page.expect_request(lambda req: req.url.endswith("/api/material-preferences") and req.method == "POST"):
+                _apply(page)
+            page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
+            with monkeypatch.context() as during_read:
+                _read_after_preferences_redraw(page, held, during_read)
+                _expect_candidate_cost(form, True)
+            assert not held
+        finally:
+            _release(held)
+            page.unroute(endpoint, hold_post)
+        assert watched.page_errors == [] and watched.console_errors == []
