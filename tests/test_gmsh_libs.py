@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -394,14 +395,14 @@ def test_stash_copy_failure_leaves_no_partial_cache_and_stays_green(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """複審第 2 輪探針 copy：第二支複製失敗時不留第一支在快取目錄（修前紅、留下 libglu1-mesa）。"""
-    original = gmsh_libs.shutil.copyfile
+    original = shutil.copyfile
 
     def copy(source: Path, target: Path) -> object:
         if Path(source).name == OPENGL:
             raise OSError('copy failed')
         return original(source, target)
 
-    monkeypatch.setattr(gmsh_libs.shutil, 'copyfile', copy)
+    monkeypatch.setattr(shutil, 'copyfile', copy)
     assert install(environment, system) == CLEAN
     cache = cache_dir(environment)
     assert not cache.exists() and not cache.with_name(cache.name + '.staging').exists()
