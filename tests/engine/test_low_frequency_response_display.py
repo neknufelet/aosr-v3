@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 import pytest
@@ -229,7 +230,9 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(
             toggle.click()
 
         page.route(f"**/api/results/{RUN_ID}", remove_channel_figures)
-        page.reload(wait_until="domcontentloaded")
+        # 等頁面真的收到改過的那份結果才核畫面；domcontentloaded 回來時它還在路上，機器忙時光等回覆就會用完 expect 的時間（#1952）。
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/results/{RUN_ID}"):
+            page.reload(wait_until="domcontentloaded")
         expect(tab).to_have_attribute("aria-selected", "true")
         expect(numbers.locator("b")).to_have_text(["量不到"] * 4)
         expect(numbers.locator("small")).to_have_text(
