@@ -1,6 +1,6 @@
 // aosr-v3 架構模型（LikeC4：用文字寫模型，工具自動出圖）
 //
-// 四張圖：1. 模組關係（誰 import 誰）  2、3. 資料流（一份方案怎麼算；最佳化怎麼跑）  4. 跑在哪裡。
+// 五張圖：0. 全貌  1. 模組關係（誰 import 誰）  2、3. 資料流（一份方案怎麼算；最佳化怎麼跑）  4. 跑在哪裡。
 // 資料來源：2026-12-15 讀 src/aosr 的程式與文件字串、pyproject.toml、src/aosr/config/data/compute_devices.toml、
 // .github/workflows/、governance/rules/layers-import-downward-only.toml、handoff.md 與 docs/decisions/ 的決策紙。
 // 每個元素的 metadata 的 source 欄寫它對到哪個檔。查不到的寫「未知」，不猜。
@@ -32,7 +32,7 @@ specification {
     style { shape rectangle; color fog }
   }
   element layer {
-    notation '引擎的一層（一個資料夾）'
+    notation '引擎的一塊（標題寫第幾層）'
     style { shape component; color mist }
   }
   element part {
@@ -90,14 +90,15 @@ model {
   room_file = input '房間模型檔' {
     description '''
       SketchUp 匯出的 COLLADA（.dae）或 Rhino 標準檔（.3dm）。
-      ROOM 放外殼的面、TREAT 開頭放房內造型、REF 不讀；材質名或子圖層名＝材料圖層名。
+      SketchUp：ROOM 群組放外殼的面，TREAT 開頭的群組放房內造型，材質名＝材料圖層名。
+      Rhino：上層圖層固定叫 ROOM、TREAT，子圖層名＝材料圖層名。兩種都不讀 REF。
     '''
     metadata { source 'src/aosr/geometry/dae_room.py、src/aosr/geometry/rhino_room.py' }
   }
 
   settings_files = input '設定檔（TOML）' {
-    description '材料、評分、目標、精度、計算裝置等規定，一份一題，由 config 層讀進來。'
-    metadata { source 'src/aosr/config/data/*.toml；路徑只住 src/aosr/config/paths.py' }
+    description '材料、評分、目標、計算裝置等規定住 config 層的 data 資料夾；精度契約住 blueprint 資料夾。都由 config 層讀進來。'
+    metadata { source 'src/aosr/config/data/*.toml（路徑住 src/aosr/config/paths.py）；blueprint/precision_contracts.toml（路徑住 src/aosr/config/precision_contracts.py）' }
   }
 
   // ═══════════════════════ 引擎 ═══════════════════════
@@ -149,7 +150,7 @@ model {
       }
       late = part '晚期混響：能量衰減' {
         description '隨機入射吸音加空氣吸收，算晚期能量與殘響時間。'
-        metadata { source 'src/aosr/physics/late_energy.py、late_decay.py' }
+        metadata { source 'src/aosr/physics/late_energy.py、late_decay.py、three_lane_report_batch.py、air_absorption.py' }
       }
     }
 
@@ -172,16 +173,16 @@ model {
     search = layer 'search（第 8 層・第一、二階段搜尋）' {
       description '''
         第一階段：房型與喇叭、座位位置一起找（黑箱搜尋，只用有限元素、低頻打分）。
-        第二階段：房間固定，找喇叭、座位與家具位置。取樣器用 optuna。
+        第二階段：房間固定，找喇叭與座位；家具跟著擺，天雲傾角可選擇一起搜。取樣器用 optuna。
         不直接拿物理：每個候選交給 scheme_cli 子行程算。
       '''
-      metadata { source 'src/aosr/search/cli.py、sampler.py、worker.py；docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md' }
+      metadata { source 'src/aosr/search/cli.py、sampler.py、worker.py；docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md、shared-search-flow-v1-stage-two-subset.md' }
     }
 
     gradient = layer 'gradient（第 8 層・第三階段材料）' {
       description '''
         牆面切區貼材料，用 JAX 自動微分對整條可微鏈做梯度搜尋；先建「替身」（降階的有限元素模型）。
-        跑完用完整模型重算同一套分數（終點）。跟 search 同一層，可以拿物理。
+        搜尋完可另外開一跑，用完整模型重算同一套分數（終點）。跟 search 同一層，可以拿物理。
       '''
       metadata { source 'src/aosr/gradient/__init__.py、cli.py、surrogate_build.py、endpoint_run.py；docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md' }
     }
@@ -213,7 +214,7 @@ model {
     units = service '重計算服務（systemd 使用者單元）' {
       description '''
         網頁用 systemd-run --user 開：名字 aosr-search- 開頭的是第一、二階段搜尋，aosr-gradient- 開頭的是建替身與第三階段。
-        每個上限 32G 記憶體；整台一次一件。
+        每個上限 32G 記憶體；同一個使用者這幾類合起來一次一件。
       '''
       metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py、gradient_jobs.py、surrogate_builds.py' }
     }
@@ -242,7 +243,8 @@ model {
 
     data = store '使用者資料夾 ~/room-acoustic-data' {
       description '''
-        schemes（方案）、designs、runs、results（結果）、searches（搜尋資料夾）、modal-cache、modal-jobs、archive。
+        schemes（方案）、designs、runs、results（結果）、searches（搜尋資料夾）、
+        search-jobs、gradient（第三階段）、surrogates（替身）、modal-cache、modal-jobs、archive。
         不准在 repo 裡面；網頁開著時鎖住整個資料夾。
       '''
       metadata { source 'src/aosr/gui/app.py（GuiSettings.data_dir）、src/aosr/gui/__main__.py（hold_data_folder）' }
@@ -297,8 +299,8 @@ model {
     }
 
     acceptance = job 'acceptance（驗收行）' {
-      description '只核合併請求內文的驗收結論有沒有指到目前這顆提交。'
-      metadata { source '.github/workflows/acceptance.yml' }
+      description '核合併請求內文的驗收結論有沒有指到目前這顆提交；中途改了目標分支也會判紅。'
+      metadata { source '.github/workflows/acceptance.yml；governance/checks/acceptance_verdict_points_at_head.py' }
     }
 
     status_wf = job 'status（收據與狀態頁）' {
@@ -414,7 +416,7 @@ model {
   github.main_branch -[ci]-> coder.workdir '拉回主線'
   florian -[flow]-> github.status_branch '看狀態頁'
   coder.orca -[launches]-> exam.orca_server '經 Orca 派審查、整批考試'
-  exam -[flow]-> github.main_branch '拉程式'
+  github.main_branch -[flow]-> exam '考場拉取程式'
 }
 
 views {
@@ -430,15 +432,15 @@ views {
   view modules of aosr {
     title '1. 模組關係：引擎由上到下的層次'
     description '''
-      只畫每層往下一層的主要呼叫；箭頭從拿東西的那層指向被拿的那層，反方向會被規矩卡擋。
-      跨好幾層的 import（例如 gui、gradient 直接拿 physics）模型裡都有，這張不畫。
+      只畫主要依賴與底座連線；箭頭從拿東西的那層指向被拿的那層，反方向會被規矩卡擋。
+      大部分跨層的 import（例如 gui、gradient 直接拿 physics）省略，完整關係保留在模型裡。
       config 與 runtime 是底座：config 上面每一層都會讀；runtime 管機器設定，materials、geometry、scoring 不直接用它。
       search 不直接 import physics（每個候選交給 reporting 的子行程算）。
     '''
     include
       aosr.materials, aosr.geometry, aosr.physics,
       aosr.scoring, aosr.reporting, aosr.search, aosr.gradient, aosr.gui
-    group '底座：上面每一層都會讀' {
+    group '底座：共用設定與機器設定' {
       color fog
       include aosr.config, aosr.runtime
     }
@@ -486,8 +488,9 @@ views {
   view optimization {
     title '3. 資料流（二）：最佳化怎麼跑——第一、二階段搜尋與第三階段梯度'
     description '''
-      第一、二階段（search）：每個候選開一支 reporting 的子行程，走跟一份方案同一條計算核心，結果回饋搜尋。
-      第三階段（gradient）：在自己的行程裡拿物理與評分做自動微分，跑完用完整模型重算終點。
+      第一、二階段（search）：都由 reporting 的子行程求解，結果回饋搜尋。
+      第一階段只算低頻有限元素；第二階段走跟一份方案同一條三路計算。
+      第三階段（gradient）：在自己的行程裡拿物理與評分做自動微分；搜尋完可另外開一跑，用完整模型重算終點。
     '''
     include
       aosr.gui, aosr.search, aosr.gradient, aosr.reporting, aosr.physics, aosr.scoring,
@@ -511,7 +514,7 @@ views {
       exam, exam.*,
       github, github.*
     exclude * -[imports]-> *
-    // 「網頁開機時查顯卡」那條在這張省略（線會穿過別的標籤）；說明寫在顯卡與 gui 的描述裡。
+    // 「網頁開機時查顯卡」那條在這張省略（線會穿過別的標籤）；關係保留在模型裡。
     exclude coder.web -> coder.gpu
     autoLayout LeftRight
   }
