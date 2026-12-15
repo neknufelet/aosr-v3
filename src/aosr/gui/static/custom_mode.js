@@ -84,16 +84,15 @@ function setHeight(ids, value, name) {
 }
 // 格子只在換了方案、或第一次打開時整排重做；平常只換數字，打字中那一格不動（整排重做會把 Tab 要去的那一格換掉，焦點掉回頁面本身）。
 function build(box) {
-  const rear = byId("seat-rear-01");
-  box.replaceChildren(
-    ...ROWS.map(([key, name, unit]) => line(name, unit,
-      field(`custom-${key}-low`, `${name}最少`, null, value => setRange(key, "low", value)),
-      field(`custom-${key}-high`, `${name}最多`, null, value => setRange(key, "high", value)))),
+  const rows = ROWS.map(([key, name, unit]) => line(name, unit,
+    field(`custom-${key}-low`, `${name}最少`, null, value => setRange(key, "low", value)),
+    field(`custom-${key}-high`, `${name}最多`, null, value => setRange(key, "high", value))));
+  rows.splice(ROWS.findIndex(([key]) => key === "listening_distance_m") + 1, 0, byId("seat-rear-01"));  // 離後牆排在座位離喇叭下面
+  box.replaceChildren(...rows,
     line("喇叭高", "m", field("custom-speaker-z", "喇叭高（兩支一起）", null,
       value => setHeight(speakerIds().map(id => `speaker-${id}-z`), value, "喇叭高"))),
     line("耳高", "m", field("custom-ear-z", "耳高（主位）", null,
       value => { const point = primaryPoint(); setHeight(point ? [`receiver-${point.receiver_id}-z`] : [], value, "耳高"); })));
-  byId("custom-listening_distance_m-low").closest(".custom-row").after(rear);
   const note = document.createElement("p"); note.id = "custom-ranges-state"; note.className = "note bad"; note.setAttribute("aria-live", "polite");
   box.append(note);
   box.dataset.for = schemeName();
