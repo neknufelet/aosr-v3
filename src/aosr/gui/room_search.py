@@ -226,8 +226,9 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
         raise RoomSearchRefused("方案平面記的前牆跟主位推定的前牆不一樣，沒辦法搜房型")
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
-    budget, rear = _budget(body), seat_rear(body)
-    spans = search_spans(scheme, largest[depth], largest[width], custom_ranges(body))
+    budget, custom = _budget(body), custom_ranges(body)
+    rear = seat_rear(scheme, body, custom)
+    spans = search_spans(scheme, largest[depth], largest[width], custom)
     check_seat_rear(spans, rear, largest[depth])
     layout: dict[str, object] = {
         "front_wall": front, "axis_offset_m": 0.0, **spans, **({} if rear is None else {"seat_rear_wall_min_m": rear}),

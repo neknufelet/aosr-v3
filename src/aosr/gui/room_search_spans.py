@@ -52,16 +52,18 @@ def custom_ranges(body: dict[str, object]) -> dict[str, dict[str, float]] | None
     return checked
 
 
-def seat_rear(body: dict[str, object]) -> float | None:
-    """01「座位離後牆至少」（#1414）：沒送照清單的預設；空白（null）或 0＝不限，回 None。"""
-    if "seat_rear_min_m" not in body:
-        return advanced_number("seat_range.rear_wall_min_m")
-    value = body["seat_rear_min_m"]
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value < math.inf:
+def seat_rear(scheme: Scheme, body: dict[str, object], custom: dict[str, dict[str, float]] | None) -> float | None:
+    """01「座位離後牆至少」（#1414）：沒送照清單的預設；空白（null）或 0＝不限，回 None。
+
+    工作、聆聽模式一律用清單的預設，請求裡送別的數字也不算數（Florian 12-16：自訂才有後牆距離的設定）。
+    """
+    default = advanced_number("seat_range.rear_wall_min_m")
+    value = body.get("seat_rear_min_m", default)
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value < math.inf):
         raise RoomSearchRefused("「座位離後牆至少」要是 0 以上的數字（公尺；空白＝不限）")
-    return float(value) or None
+    if custom is None and current_posture(scheme.model_dump(mode="json")) is not None:
+        return default
+    return None if value is None else float(value) or None
 
 
 def check_seat_rear(spans: dict[str, object], rear: float | None, largest_depth: float) -> None:

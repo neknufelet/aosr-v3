@@ -22,7 +22,7 @@ from tests.engine.test_gui_custom_mode_browser import _drag, _search, _sent
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
-from tests.engine.test_gui_room_search import DAY, RANGE, _mode, ready_project
+from tests.engine.test_gui_room_search import DAY, RANGE, _jobs, _mode, _mode_table, ready_project
 from tests.engine.test_gui_search_jobs import NAME, Record, _body
 from tests.engine.test_gui_search_plan_cut_corner_browser import _cut_corner
 from tests.engine.test_gui_search_start_browser import _preview, _shown
@@ -35,10 +35,19 @@ KEY = "seat_rear_wall_min_m"
 DEFAULT = 1.0  # Florian 2026-11-30 選 A
 
 
-def _minimum(body: dict[str, object]) -> object:
-    layout = room_search_settings(_mode("working"), {"room_range": RANGE} | body, today=DAY)["layout"]
+NO_LIMIT = "沒有這一格"
+
+
+def _custom(mode: str = "working") -> Record:
+    """自訂模式送的四個範圍：數字照那個模式的表（跟第一次按自訂抄到的一樣）。"""
+    return {"custom_ranges": {key: _mode_table()[mode][key]
+                              for key in ("front_distance_m", "spacing_m", "listening_distance_m", "base_angle_deg")}}
+
+
+def _minimum(body: Record) -> object:
+    layout = room_search_settings(_mode("working"), {"room_range": RANGE} | _custom() | body, today=DAY)["layout"]
     assert isinstance(layout, dict)
-    return layout.get(KEY, "沒有這一格")
+    return layout.get(KEY, NO_LIMIT)
 
 
 def test_the_default_lives_in_the_one_parameter_list_and_room_search_uses_it() -> None:
@@ -46,7 +55,22 @@ def test_the_default_lives_in_the_one_parameter_list_and_room_search_uses_it() -
     assert _minimum({}) == DEFAULT  # 沒送＝照清單
     assert _minimum({"seat_rear_min_m": 1.6}) == 1.6
     for unlimited in (None, 0):
-        assert _minimum({"seat_rear_min_m": unlimited}) == "沒有這一格"
+        assert _minimum({"seat_rear_min_m": unlimited}) == NO_LIMIT
+
+
+@pytest.mark.parametrize("mode", ["working", "listening"])
+@pytest.mark.parametrize("asked", [0, None, 1.2])
+def test_a_preset_room_search_keeps_the_default_whatever_the_request_says(tmp_path: Path, mode: str, asked: float | None) -> None:
+    """Florian 2026-12-16：工作、聆聽內建 1 公尺，自訂才有後牆距離的設定。請求裡夾了別的數字（例如沒重新整理的舊頁面）
+    也不算數；看的是開跑時真的寫下去的設定檔。同一個數字改用自訂送就照它。"""
+    def written(folder: str, extra: Record) -> object:
+        jobs = _jobs(tmp_path / folder, project=_mode(mode))
+        job = jobs.room_search(NAME, {"room_range": RANGE, "seat_rear_min_m": asked} | extra)
+        document = json.loads((jobs.root / str(job["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+        return cast(Record, document["layout"]).get(KEY, NO_LIMIT)
+
+    assert written("preset", {}) == DEFAULT
+    assert written("custom", _custom(mode)) == (asked or NO_LIMIT)
 
 
 @pytest.mark.parametrize("bad", [-0.1, "1", True, float("nan"), [1.0]])
@@ -59,9 +83,9 @@ def test_room_search_refuses_a_room_too_short_for_the_three_distances() -> None:
     """工作模式離前牆 0.1、離喇叭 0.9：房型最長 6.5 m 時後面最多剩 5.5 m。方案前牆不在 x 那兩面就換另一邊。"""
     project = _mode("working")
     ranges = {"Lx": {"low": 5.0, "high": 6.5}, "Ly": {"low": 5.0, "high": 6.5}}
-    room_search_settings(project, {"room_range": ranges, "seat_rear_min_m": 5.5}, today=DAY)
+    room_search_settings(project, {"room_range": ranges, "seat_rear_min_m": 5.5} | _custom(), today=DAY)
     with pytest.raises(RoomSearchRefused, match="座位放不下.*加起來要 6.6 公尺.*最長只有 6.5 公尺"):
-        room_search_settings(project, {"room_range": ranges, "seat_rear_min_m": 5.6}, today=DAY)
+        room_search_settings(project, {"room_range": ranges, "seat_rear_min_m": 5.6} | _custom(), today=DAY)
     assert ready_project().scene.plan is None
 
 
