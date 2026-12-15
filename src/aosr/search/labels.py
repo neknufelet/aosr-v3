@@ -100,6 +100,7 @@ REFINE_STOP_REASONS = {
 }
 COUNT_REASONS = {
     "floor_area_below_minimum": "地板面積不足", "plan_wall_too_short": "房型有牆太短",
+    "plan_wall_too_long": "房型有牆太長",
     "openings_do_not_fit": "門窗放不進這間房",
     "cabinet_outside_room": "箱體越界", "wall_gap": "離牆間隙不足",
     "cabinets_overlap": "箱體重疊", "cabinet_in_keep_out": "箱體進入禁區",
