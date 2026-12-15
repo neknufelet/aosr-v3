@@ -162,14 +162,15 @@ function drawRanges() {
   };
   box(fd.low, fd.high, sp.low / 2, sp.high / 2);
   box(fd.low, fd.high, -sp.low / 2, -sp.high / 2);
-  // 座位那一段收到「離後牆至少」那條界線（seat_rear.js）；界線以後的搜尋不收。
-  const near = px(at(fd.low + ld.low, 0)), far = px(at(Math.max(fd.low + ld.low, Math.min(fd.high + ld.high, window.seatRearLimit?.() ?? Infinity)), 0));
+  // 座位那一段（連最遠那個方塊）收到「離後牆至少」那條界線（seat_rear.js），同 02；界線以後的搜尋不收。
+  const seatFar = Math.max(fd.low + ld.low, Math.min(fd.high + ld.high, window.seatRearLimit?.() ?? Infinity));
+  const near = px(at(fd.low + ld.low, 0)), far = px(at(seatFar, 0));
   add("line", {x1: near[0], y1: near[1], x2: far[0], y2: far[1], stroke: "#f4f5f7", "stroke-width": 2.5 * unit, "stroke-dasharray": `${6 * unit} ${4 * unit}`, "pointer-events": "none"});
   // 白方塊：拖哪一個改哪一格（離前牆最近／最遠、間距最窄／最寬、座位離喇叭最近／最遠）。
   const mid = (sp.low + sp.high) / 4;
   const handles = [["front_distance_m", "low", at(fd.low, mid)], ["front_distance_m", "high", at(fd.high, mid)],
                    ["spacing_m", "low", at((fd.low + fd.high) / 2, sp.low / 2)], ["spacing_m", "high", at((fd.low + fd.high) / 2, sp.high / 2)],
-                   ["listening_distance_m", "low", at(fd.low + ld.low, 0)], ["listening_distance_m", "high", at(fd.high + ld.high, 0)]];
+                   ["listening_distance_m", "low", at(fd.low + ld.low, 0)], ["listening_distance_m", "high", at(seatFar, 0)]];
   for (const [key, end, point] of handles) {
     const [x, y] = px(point);
     const half = 4.5 * unit;
@@ -210,7 +211,8 @@ function dragTo(event) {
   // 最遠拖到房間（範圍裡最大那一間）那一邊為止：搜尋本來就裁到那裡，框不畫到房外。
   const sizes = window.roomRanges?.() || {}, deep = drag.wall[0] === "x" ? "Lx" : "Ly", wide = deep === "Lx" ? "Ly" : "Lx";
   const most = (key) => sizes[key]?.high ?? drag.room[key];
-  const cap = drag.key === "spacing_m" ? most(wide) : drag.key === "front_distance_m" ? most(deep) : most(deep) - ranges.front_distance_m[drag.end];
+  const cap = drag.key === "spacing_m" ? most(wide) : drag.key === "front_distance_m" ? most(deep)
+    : most(deep) - ranges.front_distance_m[drag.end] - (window.seatRearWanted?.() ?? 0);  // 座位還要留離後牆那一段
   value = drag.end === "low" ? Math.min(Math.max(STEP, value), span.high - STEP) : Math.min(Math.max(value, span.low + STEP), Math.max(cap, span.low + STEP));
   value = Number(value.toFixed(3));
   if (value === span[drag.end]) return;

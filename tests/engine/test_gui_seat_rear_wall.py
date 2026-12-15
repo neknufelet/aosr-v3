@@ -17,7 +17,7 @@ from tests.engine._input_page_steps import show_view
 from tests.engine._input_step import show_setup_tab
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve as _serve_input, browser as browser
-from tests.engine.test_gui_custom_mode_browser import _search, _sent
+from tests.engine.test_gui_custom_mode_browser import _drag, _search, _sent
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
@@ -89,6 +89,9 @@ def test_room_page_shows_the_default_in_every_mode_keeps_a_change_and_sends_it(t
         expect(page.locator("#seat-rear-state")).to_have_text("")
         assert _limit_01(page) == pytest.approx(5.0, abs=0.01)
         assert _seat_end_01(page) == pytest.approx(5.0, abs=0.01)  # 座位那一段收到界線
+        # 最遠那個白方塊也在界線上；往後牆拖 1 m 停在界線（7 − 2 − 離前牆最遠 2 ＝ 3），不拖進界線後面。
+        _drag(page, page.locator('.custom-handle[data-range="listening_distance_m"][data-end="high"]'), 1.0)
+        expect(page.locator("#custom-listening_distance_m-high")).to_have_value("3")
         page.reload()
         _opened(page, ROOM)
         show_setup_tab(page, "mode")
