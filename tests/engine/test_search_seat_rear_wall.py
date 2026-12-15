@@ -22,11 +22,13 @@ from aosr.search.labels import COUNT_REASONS
 from aosr.search.layout import LayoutParams, Placement, place, project_in
 from aosr.search.layout_settings import LayoutSettings
 from aosr.search.settings import SearchSettings
-from tests.engine import _search_stage_one_cases as one, _stage_one_cases as stage
+from aosr.search.placement_stability_geometry import check_shift, generate_shifts
+from tests.engine import _placement_stability_cases as stability, _search_stage_one_cases as one, _stage_one_cases as stage
 from tests.engine._search_room_loop_cases import layout_for
 from tests.engine._search_run_cases import ENGINE, RUN_DATE, FakeCompute, Killed, make_store, rows, run
 from tests.engine._search_store_cases import settings_document
 from tests.engine._seat_locked_cases import LOCKED
+from tests.engine.test_search_placement_stability_geometry import CAPABILITIES, CONTACT_REL, DIRECTIVITY
 from tests.engine.test_search_layout import project, settings  # 共用暫存方案與型別設定 fixture（測試輸入）。
 from tests.engine.test_search_room_plan import plan_document
 
@@ -274,8 +276,27 @@ def test_a_locked_seat_that_is_too_close_says_so_and_stays_put(tmp_path: Path) -
     assert not (tmp_path / "close" / "searches").exists()
 
 
-def test_a_shifted_seat_past_the_limit_is_out_of_spec_not_unplaceable() -> None:
-    """擺位穩定性把座位往後挪 2 公分：第一名坐在剛好 1 m 時會差 0.02 m。那是超出規格照算，不是擺不出來。"""
-    from aosr.search.placement_stability_geometry import SPEC_REASONS
+def test_a_locked_seat_short_by_a_hair_still_says_how_much(tmp_path: Path) -> None:
+    """差 0.4 公釐：寫到公釐會變成「2.8 少於 2.8（差 0）」，要多寫到看得出差別。"""
+    with pytest.raises(SchemeValidationError) as caught:
+        make_store(tmp_path, layout_changes=LOCKED | {KEY: 2.8004})
+    problem, = caught.value.problems
+    assert problem.message == "座位鎖定，現在離後牆 2.8 公尺，少於要求的 2.8004 公尺（差 0.0004 公尺）；座位不會自動搬"
 
-    assert REASON in {reason.value for reason in SPEC_REASONS}
+
+def test_a_shifted_seat_past_the_limit_is_out_of_spec_not_unplaceable() -> None:
+    """擺位穩定性把座位往後挪 2 公分：下限設成剛好是現在離後牆那一段，往後那一點就差 0.02 m。
+    那是超出規格照算，不是擺不出來；記的原因與差額都要在，往前那一點沒有這一條。"""
+    base = stability.scheme(furniture=False)  # 房間長 8、面西（後牆 xL），主位 x=3：離後牆 5 m
+    original = stability.settings(base)
+    rear = base.scene.room_m.Lx - base.receiver_set.primary.position_m[0]
+    limited = original.model_copy(update={"layout": original.layout.model_copy(update={KEY: rear})})
+    shifts = {shift.name: shift for shift in generate_shifts(base, limited, base)}
+
+    def marked(name: str) -> dict[str, float]:
+        verdict = check_shift(base, shifts[name], contact_rel=CONTACT_REL, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+        assert (verdict.outcome, verdict.violations) == ("ready", ())
+        return {violation.reason.value: violation.amount_m for violation in verdict.out_of_spec}
+
+    assert marked("seat_backward") == {REASON: pytest.approx(0.02)}
+    assert marked("seat_forward") == {}

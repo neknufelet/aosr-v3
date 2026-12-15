@@ -424,6 +424,63 @@ def _mode_02(page: Page, mode: str) -> None:
     expect(button).to_have_attribute("aria-pressed", "true")
 
 
+@pytest.mark.parametrize("value", ["1.0004", "0.0004"])
+def test_seat_custom_shows_the_very_number_it_sends(browser: Browser, tmp_path: Path, value: str) -> None:
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _mode_02(page, "custom")
+        page.locator("#seat-rear").fill(value)
+        _mode_02(page, "working")
+        _mode_02(page, "custom")
+        expect(page.locator("#seat-rear")).to_have_value(value)
+        on_tab(page, "#start").click()
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        assert cast(Record, _settings(data_dir)["layout"])[KEY] == float(value)
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("mode,nearest", [("working", 1.9), ("listening", 2.5)])
+def test_seat_presets_stop_the_seat_range_at_the_built_in_distance(
+    browser: Browser, tmp_path: Path, mode: str, nearest: float,
+) -> None:
+    """離喇叭最遠放到 4.5 m：喇叭在 1 m，沒收的話座位框到 5.5 m。房間 6 m、內建留 1 m，框到 5 m 為止；界線照樣不畫。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _mode_02(page, mode)
+        on_tab(page, "#front-high").fill("1.5")
+        page.locator("#listen-high").fill("4.5")
+        assert list(_seat_range_02(page)) == pytest.approx([nearest, 5.0], abs=0.01)
+        expect(page.locator("#range-message")).to_have_text("")
+        _preset(page)
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("mode", ["working", "listening"])
+def test_seat_presets_say_when_the_locked_seat_is_too_close(browser: Browser, tmp_path: Path, mode: str) -> None:
+    """座位搬到離喇叭 4.6 m（離前牆 5.6、離後牆 0.4）再鎖定：內建的 1 公尺放不下，講一句、擋開跑；搬回 4 m 剛好 1 m 就放行。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _mode_02(page, mode)
+        on_tab(page, "#seat-locked").check()
+        expect(page.locator("#range-message")).to_have_text("")
+        _move_seat(page, "4.6")
+        expect(page.locator("#range-message")).to_have_text("座位已鎖定，離後牆只有 0.4 m，至少要留 1 m。")
+        expect(page.locator("#start")).to_be_disabled()
+        _move_seat(page, "4")
+        expect(page.locator("#range-message")).to_have_text("")
+        expect(page.locator("#start")).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def _move_seat(page: Page, distance: str) -> None:
+    """「現在」那一格的座位離喇叭改成這個數字，等它存回方案。"""
+    now = on_tab(page, "#now-listen")
+    now.fill(distance)
+    now.press("Tab")
+    _settled(page)
+
+
 @pytest.mark.parametrize("mode", ["working", "listening"])
 def test_seat_presets_hide_the_custom_distance_and_send_the_default(browser: Browser, tmp_path: Path, mode: str) -> None:
     data_dir = _data(tmp_path)
@@ -523,6 +580,9 @@ def test_a_locked_seat_too_close_is_told_and_not_moved(browser: Browser, tmp_pat
         expect(page.locator("#range-message")).to_have_text(
             "座位鎖定，現在離後牆 2.8 公尺，少於要求的 3 公尺（差 0.2 公尺）；座位不會自動搬")
         expect(page.locator("#start")).to_be_disabled()
+        rear.fill("2.8004")  # 只差 0.4 公釐也要講得出差多少，不寫「差 0 公尺」
+        expect(page.locator("#range-message")).to_have_text(
+            "座位鎖定，現在離後牆 2.8 公尺，少於要求的 2.8004 公尺（差 0.0004 公尺）；座位不會自動搬")
         rear.fill("2.8")
         expect(page.locator("#range-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
@@ -580,9 +640,6 @@ def test_both_pages_share_the_number_of_the_same_scheme(browser: Browser, tmp_pa
         show_setup_tab(page, "mode")
         _mode_01(page, "custom")
         page.locator("#seat-rear").fill("1.4")
-        rear.fill("2.8004")  # 只差 0.4 公釐也要講得出差多少，不寫「差 0 公尺」
-        expect(page.locator("#range-message")).to_have_text(
-            "座位鎖定，現在離後牆 2.8 公尺，少於要求的 2.8004 公尺（差 0.0004 公尺）；座位不會自動搬")
         page.goto(f"{base}/search-start?scheme={ROOM}")
         expect(page.locator("#seat-rear")).to_have_value("1.4")
         page.locator("#seat-rear").fill("1.2")
