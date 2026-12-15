@@ -65,6 +65,17 @@ blurb = "每一區的寬與高都要至少這麼長；太碎的話網格與替�
 # docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md），這裡照抄成一鍵的預設。
 
 [[param]]
+key = "seat_range.rear_wall_min_m"
+page = "search_start"
+field = "seat-rear"
+name = "座位離後牆至少"
+unit = "公尺"
+kind = "number"
+default = 1.0
+min = 0
+blurb = "主位離正後方那面牆最少這麼遠，搜房型（01）和搜喇叭座位（02）都照它找；兩頁的座位範圍都看得到、可改，空白或 0＝不限（Florian 11-30 定 1 公尺，#1414）。"
+
+[[param]]
 key = "room_search.budget"
 page = "input"
 field = "room-search"

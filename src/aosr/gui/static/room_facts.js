@@ -83,6 +83,7 @@ function renderRoomFacts() {
   topRoomSize();
   window.drawRoom3d();  // 3D 圖跟著表單現在那一份重畫（藏著的時候量不到寬度就不畫，切過去時再畫）
   window.renderRoomRange?.();  // 房型範圍那一排（room_range.js）跟著方案那三格
+  window.renderSeatRear?.();  // 座位離後牆至少（seat_rear.js）：換了方案、房間或模式都重核一次
   window.renderRoomSearch?.();
   window.renderInitialMaterials?.();
   window.renderSpeakerSketch?.();  // 頁底搜房型那一組與搜房型結果（room_search.js）

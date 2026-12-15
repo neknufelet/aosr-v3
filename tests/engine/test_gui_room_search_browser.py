@@ -88,7 +88,7 @@ def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path
         page.route("**/room-search", fake)
         go.click()
         expect(page.locator("#messages")).to_contain_text("考卷攔下")
-        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 40}]
+        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 40, "seat_rear_min_m": 1}]  # 座位離後牆至少的預設（#1414）
         assert watched.page_errors == []
         assert all("409" in text for text in watched.console_errors), watched.console_errors  # 只有考卷攔下的那一次
 

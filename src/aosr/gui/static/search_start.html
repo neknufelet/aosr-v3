@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/gradient.css">
   <link rel="stylesheet" href="/static/search_start.css">
   <script src="/static/app_shell.js" defer></script>
+  <script src="/static/seat_rear.js" defer></script>
   <script src="/static/search_start.js" defer></script>
   <script src="/static/search_plan.js" defer></script>
   <script src="/static/room3d.js" defer></script>
@@ -112,6 +113,9 @@
     <p class="ss-sub" id="seat-range-title">搜尋範圍</p>
     <div class="ss-span-grid" id="free-seat">
       <label for="listen-low">離喇叭</label><input id="listen-low" type="number" step="0.1" aria-label="主位離喇叭最近（公尺）"><span>～</span><input id="listen-high" type="number" step="0.1" aria-label="主位離喇叭最遠（公尺）"><span class="u">m</span>
+    </div>
+    <div class="ss-span-grid" id="seat-rear-02">
+      <label for="seat-rear">離後牆至少</label><input id="seat-rear" class="one" type="number" min="0" step="0.1" placeholder="不限" aria-label="座位離後牆至少（公尺）"><span class="u wide">m</span>
     </div>
     <p id="now-message" class="ss-small" aria-live="polite"></p>
     <p id="range-message" class="ss-small notice" aria-live="polite"></p>

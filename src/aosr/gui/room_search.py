@@ -22,7 +22,7 @@ from typing import cast
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
-from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
+from aosr.gui.input_setup import default_speaker_setup
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import (
@@ -30,6 +30,8 @@ from aosr.gui.plan_corners import (
     picked_corner_materials, plan_has_shape, same_corner_surface, wall_base_candidates, zero_plan_document,
 )
 from aosr.gui.problem_text import plain_plan_message
+from aosr.gui.room_search_spans import RoomSearchRefused as RoomSearchRefused
+from aosr.gui.room_search_spans import check_seat_rear, custom_ranges, search_spans, seat_rear
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import front_wall_guess, wall_words
@@ -57,10 +59,6 @@ from aosr.search.store import SearchStore
 
 DEPTH_AXIS = {"x0": "Lx", "xL": "Lx", "y0": "Ly", "yL": "Ly"}
 EDGES = ("Lx", "Ly", "Lz")
-
-
-class RoomSearchRefused(ValueError):
-    """一鍵搜房型開不了的原因（白話，直接給人看）。"""
 
 
 def _integer(key: str) -> int:
@@ -103,71 +101,6 @@ def _budget(body: dict[str, object]) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise RoomSearchRefused("「最多幾題」要是 1 以上的整數")
     return value
-
-
-CUSTOM_KEYS = ("front_distance_m", "spacing_m", "listening_distance_m", "base_angle_deg")
-
-
-def _custom_ranges(body: dict[str, object]) -> dict[str, dict[str, float]] | None:
-    """01 自訂模式（老闆 12-05）送來的四個範圍：喇叭離前牆、兩支間距、座位離喇叭（公尺）與夾角（度），各 {low, high}。
-
-    沒送就是沒選自訂模式（照工作／聆聽模式那張表）。數字不對直接擋、講哪一格：一樣（固定）不收，搜尋的範圍要有寬度。
-    """
-    ranges = body.get("custom_ranges")
-    if ranges is None:
-        return None
-    if not isinstance(ranges, dict):
-        raise RoomSearchRefused("自訂模式的範圍要是一個 JSON 物件")
-    words = {**MODE_WORDS, "base_angle_deg": "夾角"}
-    checked: dict[str, dict[str, float]] = {}
-    for key in CUSTOM_KEYS:
-        span = ranges.get(key)
-        values = [span.get(end) for end in ("low", "high")] if isinstance(span, dict) and set(span) == {"low", "high"} else []
-        try:
-            numbers = [float(value) for value in values
-                       if not isinstance(value, bool) and isinstance(value, int | float)]
-        except OverflowError:  # 大到 float 裝不下的整數：當成不是數字
-            numbers = []
-        if len(numbers) != 2 or not all(math.isfinite(value) for value in numbers):
-            raise RoomSearchRefused(f"自訂模式的「{words[key]}」要填兩個數字")
-        low, high = numbers
-        if not 0 < low < high or (key == "base_angle_deg" and high >= 180):
-            unit = "度，小於 180" if key == "base_angle_deg" else "公尺"
-            raise RoomSearchRefused(f"自訂模式的「{words[key]}」要大於 0（{unit}），右邊比左邊大")
-        checked[key] = {"low": low, "high": high}
-    if extra := sorted(set(ranges) - set(CUSTOM_KEYS)):
-        raise RoomSearchRefused(f"自訂模式多了認不得的格子：{'、'.join(map(str, extra))}")
-    return checked
-
-
-def _spans(scheme: Scheme, largest_depth: float, largest_width: float,
-           custom: dict[str, dict[str, float]] | None = None) -> dict[str, object]:
-    """三個距離與夾角：自訂模式照自訂（老闆 12-05），不然有模式照模式；上限裁到房間最大那一邊；裁完放不下就擋
-    （不跑一整輪全不合法）；都沒有就整間房。"""
-    posture = current_posture(scheme.model_dump(mode="json"))
-    low = advanced_number("room_search.min_distance_m")
-    largest = {"front_distance_m": largest_depth, "spacing_m": largest_width, "listening_distance_m": largest_depth}
-    if custom is None and posture is None:
-        return {key: {"low": low, "high": high} for key, high in largest.items()}
-    table = custom if custom is not None else mode_ranges(posture)
-    assert isinstance(table, dict)
-    label = "自訂" if custom is not None else SHORTCUTS[str(posture)]["label"]
-    spans: dict[str, object] = {"base_angle_deg": dict(table["base_angle_deg"])}
-    fix = "把範圍改小" if custom is not None else "換一個模式"
-    for key, high in largest.items():
-        wanted = table[key]
-        # 下限碰到房間那一邊就沒得搜（裁完上下限一樣，搜尋設定收不下沒有寬度的範圍）。
-        if wanted["low"] >= high:
-            side = "寬" if key == "spacing_m" else "長"
-            raise RoomSearchRefused(f"{label}模式{MODE_WORDS[key]}至少 {wanted['low']:g} 公尺，"
-                                    f"這個房型範圍最{side}只有 {high:g} 公尺：{fix}，或把房間放大")
-        spans[key] = {"low": wanted["low"], "high": min(wanted["high"], high)}
-    # 喇叭離前牆與座位離喇叭疊在同一個方向：兩個下限加起來比房間最長那一邊還長，主位一定落在房外（Astra 審 #1557 第 8 條）。
-    least = table["front_distance_m"]["low"] + table["listening_distance_m"]["low"]
-    if least > largest_depth:
-        raise RoomSearchRefused(f"{label}模式喇叭離前牆加座位離喇叭至少 {least:g} 公尺，"
-                                f"這個房型範圍最長只有 {largest_depth:g} 公尺：{fix}，或把房間放大")
-    return spans
 
 
 def _front_wall(scheme: Scheme) -> str:
@@ -293,9 +226,11 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
         raise RoomSearchRefused("方案平面記的前牆跟主位推定的前牆不一樣，沒辦法搜房型")
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
-    budget = _budget(body)
+    budget, rear = _budget(body), seat_rear(body)
+    spans = search_spans(scheme, largest[depth], largest[width], custom_ranges(body))
+    check_seat_rear(spans, rear, largest[depth])
     layout: dict[str, object] = {
-        "front_wall": front, "axis_offset_m": 0.0, **_spans(scheme, largest[depth], largest[width], _custom_ranges(body)),
+        "front_wall": front, "axis_offset_m": 0.0, **spans, **({} if rear is None else {"seat_rear_wall_min_m": rear}),
         "ear_height_m": scheme.receiver_set.primary.position_m[2],
         "room_range": room_range,
     }

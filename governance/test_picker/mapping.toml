@@ -121,6 +121,12 @@ source = "人工"
 reason = "初始材料、開口與從初始編輯進入檢查的首頁行為。"
 
 [[map]]
+paths = ["src/aosr/gui/static/seat_rear.js"]
+tests = ["tests/engine/test_gui_seat_rear*", "tests/engine/test_gui_custom_*", "tests/engine/test_gui_room_search*", "tests/engine/test_gui_search_start*", "tests/engine/test_gui_search_plan*"]
+source = "人工"
+reason = "座位離後牆至少那一格由 01 搜房型與 02 喇叭和座位共用，平面圖的座位範圍也照它畫。"
+
+[[map]]
 paths = ["docs/decisions/*.md"]
 tests = ["tests/engine/test_model_catalogue.py"]
 source = "人工"

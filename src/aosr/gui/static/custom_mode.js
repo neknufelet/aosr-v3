@@ -1,7 +1,7 @@
 /* 01 自訂模式（老闆 12-05：「多一個自訂模式，我可以指定喇叭和聆聽的高度距離」）：用途那一排工作、聆聽旁邊第三顆。
    按下去，右欄出四個範圍「最少 ～ 最多」（喇叭離前牆、喇叭間距、座位離喇叭、夾角）與兩個高度（喇叭高、耳高，老闆 12-05 選
    「固定一個數字」）；平面圖上同一組範圍畫成虛線框，白方塊拖了就改那幾格（02 同一種畫法）。頁底「確認，開始搜房型」
-   （room_search.js）照這四個範圍搜，不照工作／聆聽那張表（room_search.py :: _custom_ranges）。
+   （room_search.js）照這四個範圍搜，不照工作／聆聽那張表（room_search_spans.py :: custom_ranges）。
    範圍不是方案的一部分（跟長寬高的範圍一樣）：記在這台瀏覽器、以方案名分開，另存新名字跟著走。高度直接改方案
    （喇叭、主位那幾格藏著的座標，app.js 照舊讀寫、預覽、自動存）。 */
 (() => {
@@ -129,6 +129,7 @@ function render(force = false) {
   const state = byId("custom-ranges-state"), bad = on ? firstBad(read().ranges) : null;
   if (state) state.textContent = bad ? `${bad[1]}：${problem(bad[0], read().ranges[bad[0]])}` : heightSaid;
   drawRanges();
+  window.renderSeatRear?.();  // 放不放得下看的是這一組的最近那一端
 }
 
 // 平面圖上的範圍框：左喇叭一框（離前牆最近～最遠 × 半個間距最窄～最寬）、右喇叭鏡像、主位一段（中線上，喇叭離前牆＋座位離喇叭）。
@@ -161,7 +162,8 @@ function drawRanges() {
   };
   box(fd.low, fd.high, sp.low / 2, sp.high / 2);
   box(fd.low, fd.high, -sp.low / 2, -sp.high / 2);
-  const near = px(at(fd.low + ld.low, 0)), far = px(at(fd.high + ld.high, 0));
+  // 座位那一段收到「離後牆至少」那條界線（seat_rear.js）；界線以後的搜尋不收。
+  const near = px(at(fd.low + ld.low, 0)), far = px(at(Math.max(fd.low + ld.low, Math.min(fd.high + ld.high, window.seatRearLimit?.() ?? Infinity)), 0));
   add("line", {x1: near[0], y1: near[1], x2: far[0], y2: far[1], stroke: "#f4f5f7", "stroke-width": 2.5 * unit, "stroke-dasharray": `${6 * unit} ${4 * unit}`, "pointer-events": "none"});
   // 白方塊：拖哪一個改哪一格（離前牆最近／最遠、間距最窄／最寬、座位離喇叭最近／最遠）。
   const mid = (sp.low + sp.high) / 4;

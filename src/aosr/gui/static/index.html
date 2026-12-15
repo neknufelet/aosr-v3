@@ -37,6 +37,7 @@
   <script src="/static/room_search.js" defer></script>
   <script src="/static/initial_materials.js" defer></script>
   <script src="/static/setup_tabs.js" defer></script>
+  <script src="/static/seat_rear.js" defer></script>
   <script src="/static/custom_mode.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
@@ -153,7 +154,9 @@
           <div class="setup-panel" data-setup-panel="mode" role="group" aria-label="用途">
           <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button><button type="button" id="shortcut-custom" aria-pressed="false">自訂模式</button></span>
             <p id="fact-mode-text" class="note"></p>
-            <div id="custom-ranges" class="custom-ranges" role="group" aria-label="自訂模式的範圍" hidden></div></div>
+            <div id="custom-ranges" class="custom-ranges" role="group" aria-label="自訂模式的範圍" hidden></div>
+            <div id="seat-rear-01" class="custom-row seat-rear-row"><label class="k" for="seat-rear">座位離後牆至少</label><input id="seat-rear" type="number" min="0" step="0.1" placeholder="不限" aria-label="座位離後牆至少（公尺）" aria-describedby="seat-rear-state"><span class="unit">m</span></div>
+            <p id="seat-rear-state" class="note" aria-live="polite"></p></div>
           </div>
           <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
           <!-- 「自訂」留在 01（老闆 12-05：整頁跳走不對）：右欄換成上傳與圖層→材料，左邊圖框寫「等待匯入模型」（room_shape.js）；
