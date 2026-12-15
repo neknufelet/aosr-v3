@@ -16,6 +16,7 @@ specification {
   color sage    #dcebdc   // 淺綠
   color fog     #e6e6e6   // 淺灰
   color midgray #707070   // 線與標籤用的中灰（標籤白字要讀得到，不用更淺）
+  color paper   #ffffff   // 只給第 1 張的排版錨線用（出圖會壓暗成淺灰）
 
   // ── 元素種類 ──────────────────────────────────────────────
   element person {
@@ -252,9 +253,26 @@ model {
       metadata { source 'handoff.md；docs/decisions/five-seats.md「機器與合併」；AGENTS.md' }
     }
 
+    orca = service 'Orca（派工）' {
+      description '在 florian-coder 上派工作；跟雲端考場的 Orca 伺服器配對，把審查和整批考試派過去。'
+      metadata { source 'Florian 2026-12-15 告知（不在 repo）' }
+    }
+
     local_checks = service '推前本機檢查' {
       description '推之前跑 governance.run_checks（規矩檢查）；整套考卷不在本機跑，交雲端 verify。'
       metadata { source 'AGENTS.md「驗證」' }
+    }
+  }
+
+  // ═══════════════════════ 雲端考場 ═══════════════════════
+
+  exam = machine '雲端考場（Google Cloud，16 核）' {
+    description '一台 Google Cloud 上的 16 核雲端機器，只用來跑審查和整批考試；閒置 30 分鐘自動關機。它從 GitHub 拉程式。'
+    metadata { source 'Florian 2026-12-15 告知（不在 repo）' }
+
+    orca_server = service 'Orca 伺服器' {
+      description '跟 florian-coder 配對。這台只用來跑 florian-coder 派來的審查和整批考試；閒置 30 分鐘自動關機。'
+      metadata { source 'Florian 2026-12-15 告知（不在 repo）' }
     }
   }
 
@@ -296,11 +314,6 @@ model {
     issue_guard = job 'issue-guard（關票守衛）' {
       description '票只准由合進主線的合併請求關；手動關掉的會被重開並留一句話。'
       metadata { source '.github/workflows/issue-guard.yml' }
-    }
-
-    exam = job '雲端考場' {
-      description '票上列的名稱。repo 裡查不到「雲端考場」這個詞，指的是哪一個：未知。'
-      metadata { source '2026-12-15 在整個 repo 的 md、toml、yml、py 搜「考場」，除本檔外沒有結果' }
     }
 
     nightly = job 'browser-flake-nightly（每晚畫面考卷）' {
@@ -400,21 +413,47 @@ model {
   github.acceptance -[ci]-> github.main_branch '必要檢查'
   github.main_branch -[ci]-> coder.workdir '拉回主線'
   florian -[flow]-> github.status_branch '看狀態頁'
+  coder.orca -[launches]-> exam.orca_server '經 Orca 派審查、整批考試'
+  exam -[flow]-> github.main_branch '拉程式'
 }
 
 views {
 
   // ── 1. 模組關係 ──
   view modules of aosr {
-    title '1. 模組關係：引擎裡誰 import 誰'
+    title '1. 模組關係：引擎由上到下的層次'
     description '''
-      箭頭從拿東西的那層指向被拿的那層。上層可以拿下層，反過來會被規矩卡擋。
+      只畫每層往下一層的主要呼叫；箭頭從拿東西的那層指向被拿的那層，反方向會被規矩卡擋。
+      跨好幾層的 import（例如 gui、gradient 直接拿 physics）模型裡都有，這張不畫。
+      config 與 runtime 是底座：config 上面每一層都會讀；runtime 管機器設定，materials、geometry、scoring 不直接用它。
       search 不直接 import physics（每個候選交給 reporting 的子行程算）。
     '''
     include
-      aosr.runtime, aosr.config, aosr.materials, aosr.geometry, aosr.physics,
+      aosr.materials, aosr.geometry, aosr.physics,
       aosr.scoring, aosr.reporting, aosr.search, aosr.gradient, aosr.gui
-    exclude * -[flow]-> *, * -[launches]-> *
+    group '底座：上面每一層都會讀' {
+      color fog
+      include aosr.config, aosr.runtime
+    }
+    exclude * -> *
+    include
+      aosr.gui -> aosr.search,
+      aosr.gui -> aosr.gradient,
+      aosr.search -> aosr.reporting,
+      aosr.gradient -> aosr.reporting,
+      aosr.reporting -> aosr.scoring,
+      aosr.scoring -> aosr.physics,
+      aosr.physics -> aosr.materials,
+      aosr.physics -> aosr.geometry
+    // 只留 import 線（gui 開子行程、資料流的線在第 2～4 張）
+    exclude * -[launches]-> *, * -[flow]-> *
+    // 排版錨線：materials、geometry 真的 import config，config 真的 import runtime。
+    // 畫成最淡的點線、不加標籤，只為了讓排版工具把底座放到最下面（沒接線的方塊會被放到最上排）。
+    // 不能拿掉箭頭：沒有箭頭的線不參與排層。工具會把線色壓暗約四分之一，白色出來是淺灰，所以還看得到一點。
+    include
+      aosr.materials -[imports]-> aosr.config with { color paper; line dotted; title '' },
+      aosr.geometry -[imports]-> aosr.config with { color paper; line dotted; title '' },
+      aosr.config -[imports]-> aosr.runtime with { color paper; line dotted; title '' }
     autoLayout TopBottom
   }
 
@@ -453,16 +492,20 @@ views {
 
   // ── 4. 跑在哪裡 ──
   view deployment {
-    title '4. 跑在哪裡：florian-coder、顯卡、GitHub 雲端檢查'
+    title '4. 跑在哪裡：florian-coder、顯卡、雲端考場、GitHub 雲端檢查'
     description '''
       網頁與所有重計算都在 florian-coder；整套考卷只在 GitHub 雲端跑，雲端綠才算數。
+      審查與整批考試由 florian-coder 經 Orca 派到雲端考場（閒置 30 分鐘自動關機）。
       狀態頁由 status 工作流程推到 status 分支，GitHub Pages 掛出來。
     '''
     include
       florian,
       coder, coder.*,
+      exam, exam.*,
       github, github.*
     exclude * -[imports]-> *
-    autoLayout TopBottom
+    // 「網頁開機時查顯卡」那條在這張省略（線會穿過別的標籤）；說明寫在顯卡與 gui 的描述裡。
+    exclude coder.web -> coder.gpu
+    autoLayout LeftRight
   }
 }
