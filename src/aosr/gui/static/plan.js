@@ -114,17 +114,19 @@ function drawObjects(svg, plan, vertical, px, unit, changedKeys, detailTarget) {
   }
 }
 // 畫框撐到容得下家具、箱體，與跑出房間的點（伺服器列在 outside_keys，#1265）；合法方案沒有那一格，畫框跟以前一樣。
-function drawingRange(range, plan, vertical, markers, outside) {
+// reach：01 開了長度範圍時最長那一間的後牆（seat_rear.js），也要畫得下。
+function drawingRange(range, plan, vertical, markers, outside, reach) {
   const points = [...(plan.furniture || []), ...(plan.cabinets || [])]
     .flatMap(item => vertical ? item.side_polygon : item.polygon)
-    .concat(markers.filter(item => item.drawn && item.keys.some(key => outside.has(key))).map(item => [item.u, item.v]));
+    .concat(markers.filter(item => item.drawn && item.keys.some(key => outside.has(key))).map(item => [item.u, item.v]), reach);
   return {u: [Math.min(range.u[0], ...points.map(p => p[0])), Math.max(range.u[1], ...points.map(p => p[0]))],
     v: [Math.min(range.v[0], ...points.map(p => p[1])), Math.max(range.v[1], ...points.map(p => p[1]))]};
 }
 function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detailTarget, scaleRoom, changedKeys, plan) {
   svg.replaceChildren();
   const outside = new Set(plan.outside_keys || []);
-  const rangeToFit = zoomed ? range : drawingRange(range, plan, vertical, markers, outside);
+  const reach = svg.id === "plan-xy" ? window.planReach?.() ?? [] : [];
+  const rangeToFit = zoomed ? range : drawingRange(range, plan, vertical, markers, outside, reach);
   const front = vertical ? "yL" : plan.front_wall ?? "yL";
   const basis = screenFrame(front, rangeToFit);
   const shared = scaleRoom && screenFrame(front, {u: [0, scaleRoom.Lx], v: [0, scaleRoom[vertical ? "Lz" : "Ly"]]});

@@ -70,36 +70,64 @@ const preview = () => (typeof inputPreview === "undefined" ? null : inputPreview
 let defaults = null, filledFor = null, unit = 1;
 const onInput = () => Boolean(byId("seat-rear-01"));
 const wanted = () => { const value = read(schemeName()); return value === undefined ? defaults?.["seat_range.rear_wall_min_m"] : value; };
-function problem() {
+const onPlan = () => (typeof scheme === "undefined" ? null : scheme?.scene?.room_m);
+// 前後方向的房型範圍（room_range.js）：固定就沒有。搜房型每一間的後牆各在自己的深度，量的也是自己那一面。
+const depthSpan = (wall) => window.roomRanges?.()[axisOf(wall) === 0 ? "Lx" : "Ly"];
+// {problem: 擋下的那一句, skips: 只講一聲的那一句}：最長那一間都放不下才擋；只有短的放不下，那些題會記成不合法跳過。
+function verdict() {
   const now = typed(byId("seat-rear"));
-  if (now.problem) return `座位離後牆至少：${now.problem}`;
-  const facts = preview()?.room_facts, wall = facts?.front_wall, room = scheme?.scene?.room_m, rear = wanted();
-  if (!wall || !room || !rear) return "";
+  if (now.problem) return {problem: `座位離後牆至少：${now.problem}`};
+  const facts = preview()?.room_facts, wall = facts?.front_wall, room = onPlan(), rear = wanted();
+  if (!wall || !room || !rear) return {};
   const least = defaults?.["room_search.min_distance_m"];
   const table = window.customRanges?.() || inputDefaults?.mode_ranges?.[facts.posture]
     || {front_distance_m: {low: least}, listening_distance_m: {low: least}};
   const front = table.front_distance_m?.low, listen = table.listening_distance_m?.low;
-  const key = axisOf(wall) === 0 ? "Lx" : "Ly", span = window.roomRanges?.()[key], depth = span?.high ?? room[key];
-  return [front, listen, depth].every(Number.isFinite) ? tooShort(front, listen, rear, depth, Boolean(span)) : "";
+  const span = depthSpan(wall), depth = span?.high ?? sideOf(room, axisOf(wall));
+  if (![front, listen, depth].every(Number.isFinite)) return {};
+  const words = tooShort(front, listen, rear, depth, Boolean(span)), need = front + listen + rear;
+  if (words) return {problem: words};
+  return span && need > span.low + 1e-9 ? {skips: `短於 ${exact(need)} m 的房間放不下，會跳過`} : {};
 }
-// 平面圖上的界線：離前牆幾公尺（沒有限制、量不準時是無限遠）。圖上畫的是搜出來的別一間時不畫。
-function limit() {
-  const wall = preview()?.room_facts?.front_wall, room = typeof scheme === "undefined" ? null : scheme?.scene?.room_m, rear = wanted();
-  if (!wall || !room || !rear || window.searchShownPlan?.()) return null;
+// 平面圖上要畫的後牆：長度固定是這一間那一面；開了範圍是最短與最長兩面（前牆對齊，切角、斜牆只照這一間示意）。
+// 圖上畫的是搜出來的別一間時不畫。
+function rearWalls() {
+  const wall = preview()?.room_facts?.front_wall, room = onPlan();
+  if (!wall || !room || window.searchShownPlan?.()) return null;
   const outline = (typeof shownPlan === "undefined" ? null : shownPlan)?.outline, across = centre(room, wall, outline);
-  const behind = wallBehind(room, wall, outline, across);
-  return behind - rear > 0 ? {at: behind - rear, behind, across, wall, room, rear} : null;
+  const depth = sideOf(room, axisOf(wall)), behind = wallBehind(room, wall, outline, across), span = depthSpan(wall);
+  const ends = span ? [{name: "最短", depth: span.low}, {name: "最長", depth: span.high}] : [{name: "", depth}];
+  return {wall, room, across, depth, outline, ranged: Boolean(span), ends: ends.map((end) => ({...end, behind: end.depth + behind - depth}))};
+}
+// 座位最遠能到離前牆幾公尺（有範圍時是最長那一間的）；沒有限制、量不準時沒有這條。
+function farthest() {
+  const rear = wanted(), at = rear ? (rearWalls()?.ends.at(-1).behind ?? 0) - rear : 0;
+  return at > 0 ? at : Infinity;
+}
+const onScreen = (svg, {wall, room}, depth, side) => {
+  const along = wall[1] === "0" ? depth : sideOf(room, axisOf(wall)) - depth;
+  return window.planMap.toScreen(svg, axisOf(wall) === 0 ? [along, side] : [side, along]);
+};
+// 最長那一間比圖上這一間長：plan.js 畫之前問這裡，畫布撐到那面牆（房間座標兩點）。
+let reached = null;  // 現在這張圖撐到多深
+function reach() {
+  const found = onInput() ? rearWalls() : null, far = found?.ends.at(-1).depth;
+  return found && far > found.depth ? {...found, far} : null;
+}
+function planReach() {
+  const found = reach();
+  reached = found?.far ?? null;
+  if (!found) return [];
+  const axis = axisOf(found.wall), along = found.wall[1] === "0" ? found.far : found.depth - found.far;
+  return [0, sideOf(found.room, 1 - axis)].map((side) => (axis === 0 ? [along, side] : [side, along]));
 }
 function draw() {
   const svg = byId("plan-xy");
   svg?.querySelector(".seat-rear")?.remove();
-  const found = svg?.dataset.map && onInput() ? limit() : null;
-  if (!found) return;
-  const {wall, room, across} = found;
-  const point = (depth, side) => {
-    const along = wall[1] === "0" ? depth : sideOf(room, axisOf(wall)) - depth;
-    return window.planMap.toScreen(svg, axisOf(wall) === 0 ? [along, side] : [side, along]);
-  };
+  const found = svg?.dataset.map && onInput() ? rearWalls() : null, rear = wanted();
+  if (!found || (!found.ranged && !rear)) return;
+  const {across, ranged} = found, wide = sideOf(found.room, 1 - axisOf(found.wall));
+  const point = (depth, side) => onScreen(svg, found, depth, side);
   const group = document.createElementNS(SVG, "g");
   group.setAttribute("class", "seat-rear"); group.setAttribute("pointer-events", "none");
   const add = (tag, attrs, words) => {
@@ -109,11 +137,27 @@ function draw() {
     group.append(item);
   };
   const line = (from, to, extra) => add("line", {x1: from[0], y1: from[1], x2: to[0], y2: to[1], stroke: "#c4c7cb", "stroke-width": unit, ...extra});
-  line(point(found.at, across - 0.6), point(found.at, across + 0.6), {class: "seat-rear-limit", "stroke-width": 1.5 * unit});
-  const [from, to] = [point(found.at, across), point(found.behind, across)];
-  line(from, to, {});
-  add("text", {x: (from[0] + to[0]) / 2 + 8 * unit, y: (from[1] + to[1]) / 2 + 4 * unit, "font-size": 16 * unit, fill: "#c4c7cb"},
-    `離後牆 ${exact(found.rear)} m`);
+  const middle = point(0, across)[0];
+  // 最長那一間比圖上這一間長：兩邊側牆也用虛線接過去（有切角、斜牆時不知道接在哪，只畫後牆）。
+  const longest = found.ends.at(-1).depth;
+  if (longest > found.depth && !found.outline) for (const side of [0, wide])
+    line(point(found.depth, side), point(longest, side), {class: "seat-rear-side", "stroke-width": 1.5 * unit});
+  found.ends.forEach(({name, depth, behind}, index) => {
+    // 有範圍時兩組分開站中線左右，不然兩段量線會疊在同一條上。
+    const side = ranged ? across + (index ? 1 : -1) * wide / 6 : across, half = ranged ? Math.min(0.6, wide / 8) : 0.6;
+    const foot = point(behind, side), left = foot[0] < middle - 1e-6;
+    const label = (x, y, words) => add("text", {x: x + (left ? -8 : 8) * unit, y, "font-size": 16 * unit, fill: "#c4c7cb",
+      ...(left ? {"text-anchor": "end"} : {})}, words);
+    if (ranged) {
+      line(point(depth, 0), point(depth, wide), {class: index ? "seat-rear-wall" : "seat-rear-wall shortest", "stroke-width": 1.5 * unit});
+      label(foot[0], foot[1] + 18 * unit, `${name} ${exact(depth)} m`);
+    }
+    if (!rear || behind - rear <= 0) return;
+    line(point(behind - rear, side - half), point(behind - rear, side + half), {class: "seat-rear-limit", "stroke-width": 1.5 * unit});
+    const from = point(behind - rear, side);
+    line(from, foot, {});
+    label(foot[0], (from[1] + foot[1]) / 2 + 4 * unit, `離後牆 ${exact(rear)} m`);
+  });
   svg.append(group);
 }
 function render() {
@@ -126,14 +170,19 @@ function render() {
     input.value = typeof value === "number" ? exact(value) : "";
     filledFor = name;
   }
-  const words = name ? problem() : "";
-  byId("seat-rear-state").textContent = words;
-  if (words) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+  const {problem = "", skips = ""} = name ? verdict() : {}, state = byId("seat-rear-state");
+  state.textContent = problem || skips;
+  state.classList.toggle("skips", !problem && Boolean(skips));
+  if (problem) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+  byId("seat-rear-note").textContent = wanted() && rearWalls()?.ranged ? "每間房從它自己的後牆量" : "";
+  // 範圍改了、最長那面牆落在現在的畫布外（或不必再撐）：先整張重畫，再畫這一層。
+  if (byId("plan-xy")?.dataset.map && (reach()?.far ?? null) !== reached) window.drawShownPlan?.();
   draw();
 }
 // 搜房型送的那一個數字：null＝不限；清單讀不到又沒設過就不送（伺服器照同一份清單）。
 window.seatRearWanted = () => wanted();
-window.seatRearLimit = () => limit()?.at ?? Infinity;
+window.seatRearLimit = farthest;
+window.planReach = planReach;
 window.renderSeatRear = render;
 window.addEventListener("DOMContentLoaded", async () => {
   if (!onInput()) return;
@@ -148,7 +197,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("plan-xy")?.addEventListener("plan-drawn", (event) => { unit = event.detail?.unit || 1; draw(); });
   // 這一格有問題：搜房型先擋下、換回「用途」那一頁、游標回那一格（固定房只是算這一間，不擋）。
   document.addEventListener("click", (event) => {
-    if (!event.target.closest?.("#room-search") || !problem()) return;
+    if (!event.target.closest?.("#room-search") || !verdict().problem) return;
     if (!Object.keys(window.roomRanges?.() || {}).length && !Object.keys(window.planRanges?.() || {}).length) return;
     event.preventDefault();
     event.stopImmediatePropagation();

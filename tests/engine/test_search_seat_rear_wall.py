@@ -145,6 +145,20 @@ def test_a_shorter_stage_one_room_is_rejected_with_the_same_distances() -> None:
     assert found(4.9) == {REASON: pytest.approx(0.1, rel=1e-9)}
 
 
+@pytest.mark.parametrize("length", [4.9, 6.0])
+def test_shortest_and_longest_stage_one_rooms_each_measure_from_their_own_rear_wall(length: float) -> None:
+    """長度範圍 4.9～6.0 m：最短、最長兩間各自的後牆往前 0.99 m 差 0.01、1.0 m 剛好合法，同一個數字量的不是同一面牆。"""
+    item = stage.scheme()
+    chosen = layout_for(room_range={"Lx": {"low": 4.9, "high": 6.0}}, listening_distance_m={"low": 0.5, "high": 6.0}, **{KEY: 1.0})
+    room = project_in(item, Room(length, 4.1, 2.9), None, replace_plan=True)
+
+    def found(rear: float) -> dict[str, float]:
+        return _amounts(check(room, chosen, place(room, chosen, LayoutParams(1.0, 1.0, length - 1.0 - rear)), shell_clearance=False))
+
+    assert found(0.99) == {REASON: pytest.approx(0.01, rel=1e-9)}
+    assert found(1.0) == {}
+
+
 @pytest.mark.parametrize("minimum", [1.0, 2.4])
 def test_stage_one_search_follows_the_number_that_was_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, minimum: float,
