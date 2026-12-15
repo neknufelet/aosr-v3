@@ -5,6 +5,7 @@ run id 那一半餵一個手造的 Mirror。判準（長度、位數、塗法）
 """
 from __future__ import annotations
 
+import json
 import tomllib
 from pathlib import Path
 
@@ -51,3 +52,16 @@ def test_run_ids_in_the_mirror_are_known_and_others_are_not(tmp_path: Path) -> N
     assert {"34439894217", "34440152750"} <= known
     assert isg.run_id_candidates("run 34439894217 綠了、run 99999999999 沒有", rules()) == ["34439894217", "99999999999"]
     assert "99999999999" not in known
+
+
+def test_run_ids_of_pull_request_receipts_stay_known(tmp_path: Path) -> None:
+    """文件引用合併請求那一跑也對得回去：#1953 的放過只住在 receipt-schema-complete 的判決層，鏡像不濾收據。"""
+    receipts = tmp_path / "cloud" / "receipts"
+    receipts.mkdir(parents=True)
+    for run_id, event, branch in ((41000000001, "push", "main"), (34439894217, "pull_request", "feat/x")):
+        body = {"schema": 3, "run": {"run_id": run_id, "event": event, "head_branch": branch}, "written_by": {"run_id": "7"}}
+        (receipts / f"{run_id}-1.json").write_text(json.dumps(body), encoding="utf-8")
+    (receipts.parent / "provenance.json").write_text("{}", encoding="utf-8")
+    settings = {"mirror_dir": "cloud", "receipts_subdir": "receipts", "provenance_file": "provenance.json", "newest_schema": 3}
+    mirror = cloud_receipts.read_mirror(tmp_path, settings, "卡")
+    assert {"41000000001", "34439894217"} <= isg.receipt_run_ids(mirror)

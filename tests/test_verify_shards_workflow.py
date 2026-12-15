@@ -1,23 +1,29 @@
 """兩台分攤的 verify 契約：兩片與收尾同一份環境、每支治理檢查恰好跑一次、pytest 命令及收尾登記對帳。"""
 from __future__ import annotations
 
+import argparse
 import fnmatch
 import json
 import os
+import re
 import shlex
 import tomllib
 from collections import Counter
 from pathlib import Path
 from typing import cast
 
+import pytest
 import yaml
 
+from governance.checks.ci_command_segments import _uv_child
 from governance.loader import load_all_cards
-from governance.status import build_receipt
+from governance.status import build_receipt, record_step
 from governance.status.collect import VERIFY_WORKFLOW
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'verify.yml'
+RECORD = 'uv run python -m governance.status.record_step'
+RECORD_MENTION_RE = re.compile(r'governance[./]status[./]record_step')
 SETUP_PREFIXES = ('actions/checkout@', 'astral-sh/setup-uv@')
 
 
@@ -33,15 +39,42 @@ def _steps(job: dict[str, object]) -> list[dict[str, object]]:
     return cast(list[dict[str, object]], job['steps'])
 
 
+def _segments(run: str) -> list[list[str]]:
+    """把一步的 shell 切成一段一段命令；引號裡的字不切。引號沒收就拋錯，不猜。"""
+    lexer = shlex.shlex(run, posix=True, punctuation_chars='();|&\n')
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    segments: list[list[str]] = [[]]
+    for token in lexer:
+        if set(token) <= set('();|&\n'):
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return segments
+
+
+def _wrapped(step: dict[str, object]) -> list[argparse.Namespace]:
+    """一步裡每一段抄寫員命令，用抄寫員自己的參數解析讀（#1953 審查：自己找 --name 會漏掉等號寫法）。
+
+    提到抄寫員卻讀不出來就失敗，不當成沒有。只讀工作流程裡直接寫的命令。"""
+    run = str(step.get('run', '')).replace('\\\n', '')  # 反斜線換行照 shell 直接拿掉，數次數之前就要做
+    mentions = len(RECORD_MENTION_RE.findall(run))
+    if not mentions:
+        return []
+    prefix = shlex.split(RECORD)
+    found = [record_step.parse_args(words[len(prefix):]) for words in _segments(run) if words[:len(prefix)] == prefix]
+    assert len(found) == mentions, f'這一步提到抄寫員 {mentions} 次、讀得懂 {len(found)} 段，命令要以 {RECORD} 開頭：{run}'
+    return found
+
+
 def _recorded(job: dict[str, object]) -> dict[str, dict[str, object]]:
     """用抄寫員的名字找原步驟；不得同一工作內重複登記。"""
     result: dict[str, dict[str, object]] = {}
     for step in _steps(job):
-        argv = shlex.split(str(step.get('run', '')))
-        if '--name' in argv:
-            name = argv[argv.index('--name') + 1]
-            assert name not in result, f'重複抄寫步驟 {name}'
-            result[name] = step
+        for wrapped in _wrapped(step):
+            assert wrapped.name not in result, f'重複抄寫步驟 {wrapped.name}'
+            result[wrapped.name] = step
     return result
 
 
@@ -250,6 +283,90 @@ def test_browser_archive_records_are_registered_without_verdict_lines() -> None:
         name = f'apt_archives_{command}'
         assert name in _recorded(_jobs()['shard-a'])
         assert name in names
+
+
+def _runs_a_check(child: list[str], modules: set[str]) -> bool:
+    """子命令真的在跑一支治理檢查：執行位置是 python -m，後面接卡上登記的檢查模組。參數裡提到檢查名字不算。"""
+    words = _uv_child(child) if child[:2] == ['uv', 'run'] else child
+    return words[:2] == ['python', '-m'] and bool(modules.intersection(words[2:3]))
+
+
+def _step_kinds(jobs: dict[str, dict[str, object]]) -> tuple[set[str], set[str]]:
+    """所有抄寫步驟分兩堆：跑治理檢查的（會印判決行）、其他的（不印）。"""
+    modules = {card.check_module for card in load_all_cards(ROOT)}
+    checks: set[str] = set()
+    others: set[str] = set()
+    for job in jobs.values():
+        for step in _steps(job):
+            for wrapped in _wrapped(step):
+                (checks if _runs_a_check(wrapped.child, modules) else others).add(wrapped.name)
+    return checks, others
+
+
+def _registered_without_verdict() -> set[str]:
+    """卡上登記「本來就不印判決行」的步驟名。"""
+    card = tomllib.loads((ROOT / 'governance/rules/receipt-schema-complete.toml').read_text(encoding='utf-8'))
+    return set(card['settings']['report_optional_names'])
+
+
+def test_steps_without_a_verdict_line_are_exactly_the_non_check_steps() -> None:
+    """#1953：新步驟沒登記，要在它自己那支合併請求的第一跑就紅，不拖到合併後由主線收據來紅。
+
+    不是治理檢查的抄寫步驟不印判決行，一律要登記；治理檢查一支都不准登記，登記了它就可以不附判決行。"""
+    registered = _registered_without_verdict()
+    checks, others = _step_kinds(_jobs())
+    assert checks and others, '兩種步驟有一種一個都沒讀到：讀法壞了，這一題就沒在考'
+    assert not others - registered, f'這幾步不印判決行，要登記進 report_optional_names：{sorted(others - registered)}'
+    assert not checks & registered, f'治理檢查不准登記成不印判決行：{sorted(checks & registered)}'
+
+
+STEPS_DIR = '--out-dir governance/receipts/steps'
+
+
+# 只給下面幾題合成題用的步驟名；真工作流程與卡上的登記由上面那題對帳，這幾題都不讀。
+MADE_UP = 'made_up_step_of_this_exam'
+
+
+def _only(run: str) -> dict[str, dict[str, object]]:
+    """只有一步的合成工作流程。"""
+    return {'made_up_job': {'steps': [{'run': run}]}}
+
+
+@pytest.mark.parametrize('run', [
+    f'{RECORD} --name={MADE_UP} {STEPS_DIR} -- uv run python --version',
+    f'{RECORD} --name "{MADE_UP}" {STEPS_DIR} -- uv run python -c "print(1)" governance.checks.style_guard',
+    f'{RECORD} --name {MADE_UP} {STEPS_DIR} -- echo governance.checks.style_guard',
+    f'{RECORD} --name {MADE_UP} {STEPS_DIR} -- uv run python -m governance.checks.no_such_check --scan-root .',
+    f'{RECORD} {STEPS_DIR} --name {MADE_UP} \\\n  -- uv run python --version',
+    f'{RECORD} --name {MADE_UP}_before {STEPS_DIR} -- uv run ruff check\n{RECORD} --name {MADE_UP} {STEPS_DIR} -- uv run python --version',
+    f'uv run ruff check && {RECORD} --name={MADE_UP} {STEPS_DIR} -- uv run python --version',
+    f'uv run python -m governance.status.\\\nrecord_step --name={MADE_UP} {STEPS_DIR} -- uv run python --version',
+], ids=['等號', '參數裡有檢查名', '印出檢查名', '不認得的檢查', '換行續寫', '一步兩段', '接在別的命令後面', '模組名寫到一半換行'])
+def test_an_unregistered_step_is_seen_however_it_is_written(run: str) -> None:
+    """#1953 審查：抄寫員收得下的寫法，這一題都要讀得到；只是提到檢查名字不算在跑檢查。"""
+    checks, others = _step_kinds(_only(run))
+    assert MADE_UP in others and not checks
+
+
+def test_a_check_written_with_equals_is_still_a_check() -> None:
+    """反過來不准誤紅：執行位置真的是治理檢查，換個寫法照樣算檢查。"""
+    run = f'{RECORD} --name={MADE_UP} {STEPS_DIR} -- uv run --locked python -m governance.checks.style_guard --scan-root .'
+    checks, others = _step_kinds(_only(run))
+    assert checks == {MADE_UP} and not others
+
+
+@pytest.mark.parametrize('run', [
+    f'{RECORD} --name "$STEP" {STEPS_DIR} -- uv run python --version',
+    f'{RECORD} {STEPS_DIR} -- uv run python --version',
+    f'{RECORD} --name {MADE_UP} {STEPS_DIR}',
+    f'uv run --locked python -m governance.status.record_step --name {MADE_UP} {STEPS_DIR} -- uv run python --version',
+    f'uv run python governance/status/record_step.py --name {MADE_UP} {STEPS_DIR} -- uv run python --version',
+    f'{RECORD} --name {MADE_UP} {STEPS_DIR} -- uv run python -c "print(1)',
+], ids=['名字是變數', '沒有名字', '沒有子命令', '包裝前綴不同', '直接跑檔案', '引號沒收'])
+def test_a_recorder_command_that_cannot_be_read_is_an_error(run: str) -> None:
+    """讀不懂的包裝命令不准當成沒有：整份對帳要直接失敗。"""
+    with pytest.raises((SystemExit, AssertionError, ValueError)):
+        _step_kinds(_only(run))
 
 
 GMSH_KEY = '${{ steps.gmsh_libs_key.outputs.key }}'

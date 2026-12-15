@@ -196,3 +196,174 @@ def test_old_receipts_keep_their_own_required_fields(schema: int) -> None:
     body["checks"] = [check]
     body["pytest"] = None
     assert schema_hits(body) == []
+
+
+# ── 未合併合併請求的新步驟（#1953）────────────────────────────────────────────
+
+NEW_STEP = "brand_new_step"
+# 主線那一跑排在合併請求 NAME 之前：只有更早的主線收據能拿來判它。LATER_MAIN 是它之後才跑的主線。
+MAIN_NAME = "34000000001-1.json"
+LATER_MAIN = "41000000001-1.json"
+VERDICT = "scan_root=. files=1 hits=0"
+
+
+def receipt_from(name: str, event: str | None, branch: str, checks: list[dict[str, object]]) -> cloud_receipts.Receipt:
+    """欄位齊全的 schema 3 收據，只換事件、分支與檢查清單；檔名跟內文一致。"""
+    body = schema_three_body()
+    run_id, attempt = (int(part) for part in name.removesuffix(".json").split("-"))
+    run = {**cloud_receipts.table(body["run"], "run"), "run_id": run_id, "attempt": attempt, "head_branch": branch,
+           "url": f"https://github.com/neknufelet/aosr-v3/actions/runs/{run_id}"}
+    if event is None:
+        del run["event"]
+    else:
+        run["event"] = event
+    return cloud_receipts.Receipt(name=name, body={**body, "run": run, "checks": checks}, schema=3)
+
+
+def step_row(name: str, report: str | None, job: str = "shard-a") -> dict[str, object]:
+    return {"name": name, "job": job, "exit_code": 0, "signal": None, "report": report, "seconds": 1, "stderr_tail": []}
+
+
+def main_receipt(*extra: dict[str, object]) -> cloud_receipts.Receipt:
+    return receipt_from(MAIN_NAME, "push", "main", [step_row("style_guard", VERDICT), *extra])
+
+
+def pull_receipt(*extra: dict[str, object], branch: str = "feat/not-merged") -> cloud_receipts.Receipt:
+    return receipt_from(NAME, "pull_request", branch, [step_row("type_guard", VERDICT), *extra])
+
+
+def several(*receipts: cloud_receipts.Receipt) -> cloud_receipts.Mirror:
+    files = {one.name: {"commit": "z", "author_email": BOT, "committer_email": BOT} for one in receipts}
+    return cloud_receipts.Mirror(receipts=receipts, provenance={"ref": "x", "commit": "y", "files": files}, folder=Path())
+
+
+def schema_judge(*receipts: cloud_receipts.Receipt) -> list[str]:
+    """拿真卡的登記簿判；真卡沒有登記 NEW_STEP，正是「主線還不認得這一步」的樣子。"""
+    settings = tomllib.loads(SCHEMA_CARD.read_text(encoding="utf-8"))["settings"]
+    assert NEW_STEP not in settings["report_optional_names"]
+    return receipt_schema_complete.judge(several(*receipts), settings, "卡", today=TODAY)
+
+
+def test_new_step_of_an_unmerged_pull_request_is_noted_not_red(capsys: pytest.CaptureFixture[str]) -> None:
+    """主線的卡沒有這個新步驟的尺：不算紅，但一定要留下一句看得到的話，寫明哪一份、哪一步、為什麼。"""
+    assert schema_judge(main_receipt(), pull_receipt(step_row(NEW_STEP, None))) == []
+    said = [line for line in capsys.readouterr().err.splitlines() if NEW_STEP in line]
+    assert said, "安靜放過了"
+    assert all(NAME in line and "合併請求" in line and "主線收據" in line for line in said), said
+
+
+def test_the_1112_incident_shape_goes_from_red_to_noted(capsys: pytest.CaptureFixture[str]) -> None:
+    """2026-12-15 那一次：九片各兩步沒登記的名字，主線一次紅 18 筆。用造的名字，真卡之後登記什麼都不影響這一題。"""
+    rows = [step_row(f"{NEW_STEP}_{part}", None) for _ in range(9) for part in ("key", "install")]
+    assert schema_judge(main_receipt(), pull_receipt(*rows)) == []
+    said = capsys.readouterr().err
+    assert said.count(f"{NEW_STEP}_key") == said.count(f"{NEW_STEP}_install") == 9
+
+
+def test_same_new_step_on_a_main_receipt_is_still_red() -> None:
+    hits = schema_judge(main_receipt(step_row(NEW_STEP, None)), pull_receipt())
+    assert hits and all(MAIN_NAME in hit and NEW_STEP in hit for hit in hits)
+
+
+def test_a_check_that_prints_its_verdict_on_main_may_not_lose_it_in_a_pull_request() -> None:
+    hits = schema_judge(main_receipt(), pull_receipt(step_row("style_guard", None)))
+    assert hits and all(NAME in hit and "style_guard" in hit for hit in hits)
+
+
+def test_a_step_main_printed_before_the_pull_request_ran_may_not_lose_its_verdict() -> None:
+    """主線先印過、合併請求後來才少了判決行：紅。不管之後又來幾份主線收據，這一筆都還在。"""
+    before = main_receipt(step_row(NEW_STEP, VERDICT))
+    lost = pull_receipt(step_row(NEW_STEP, None))
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row(NEW_STEP, VERDICT)])
+    for mirror in ((before, lost), (before, lost, after), (after, lost, before)):
+        hits = schema_judge(*mirror)
+        assert hits and all(NAME in hit and NEW_STEP in hit for hit in hits)
+
+
+def test_a_later_main_verdict_does_not_turn_an_already_passed_pull_request_red(capsys: pytest.CaptureFixture[str]) -> None:
+    """合併請求第一跑壞到沒印判決行、被放過；修好合併後主線開始印。那份舊收據不准回頭把主線弄紅。"""
+    passed = pull_receipt(step_row(NEW_STEP, None))
+    assert schema_judge(main_receipt(), passed) == []
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row("style_guard", VERDICT), step_row(NEW_STEP, VERDICT)])
+    for mirror in ((main_receipt(), passed, after), (after, passed, main_receipt())):
+        capsys.readouterr()
+        assert schema_judge(*mirror) == []
+        assert NAME in capsys.readouterr().err, "安靜放過了"
+
+
+def test_only_later_main_receipts_are_no_basis_to_call_a_step_new() -> None:
+    """比它早的主線收據一份都沒有：分不出哪一步是新的，照舊全判。"""
+    after = receipt_from(LATER_MAIN, "push", "main", [step_row("style_guard", VERDICT)])
+    assert [hit for hit in schema_judge(after, pull_receipt(step_row(NEW_STEP, None))) if NEW_STEP in hit]
+
+
+@pytest.mark.parametrize("run_id", [None, "34000000001", True], ids=["空的", "字串", "布林"])
+def test_a_run_id_that_is_not_a_number_is_no_basis_to_pass_a_step(run_id: object) -> None:
+    """先後靠 run id 比；主線那一份的 run id 讀不成整數就不當依據，合併請求自己的讀不成就不放過。"""
+    def broken(receipt: cloud_receipts.Receipt) -> cloud_receipts.Receipt:
+        run = {**cloud_receipts.table(receipt.body["run"], "run"), "run_id": run_id}
+        return cloud_receipts.Receipt(name=receipt.name, body={**receipt.body, "run": run}, schema=3)
+
+    pull = pull_receipt(step_row(NEW_STEP, None))
+    for mirror in ((broken(main_receipt()), pull), (main_receipt(), broken(pull))):
+        assert [hit for hit in schema_judge(*mirror) if NEW_STEP in hit]
+
+
+def without(key: str) -> dict[str, object]:
+    return {name: value for name, value in step_row(NEW_STEP, None).items() if name != key}
+
+
+@pytest.mark.parametrize("change", [
+    {"checks": []},
+    {"checks": [{**step_row(NEW_STEP, None), "exit_code": "0"}]},
+    {"checks": [{**step_row(NEW_STEP, None), "report": 3}]},
+    {"checks": [{**step_row(NEW_STEP, None), "job": "impostor"}]},
+    {"checks": [without("name")]},
+    {"checks": [without("report")]},
+    {"run": {"head_sha": "abc"}},
+    {"run": {"run_id": 1}},
+    {"pytest": {"parts": [{"job": "shard-a", "tests": 1, "failures": 0, "errors": 0, "skipped": 0, "junit": "j", "bytes": 1}]}},
+], ids=["空清單", "離開碼不是整數", "判決行不是字串", "job不在名單", "沒有步驟名", "缺判決欄", "提交號截短", "檔名對不上", "考卷沒雜湊"])
+def test_really_broken_pull_request_receipts_are_still_red(change: dict[str, object]) -> None:
+    good = pull_receipt(step_row(NEW_STEP, None))
+    body = dict(good.body)
+    for key, value in change.items():
+        body[key] = {**cloud_receipts.table(body["run"], "run"), **cloud_receipts.table(value, "run")} if key == "run" else value
+    hits = schema_judge(main_receipt(), cloud_receipts.Receipt(name=good.name, body=body, schema=3))
+    assert hits and all(NAME in hit for hit in hits)
+
+
+def test_a_fork_branch_called_main_is_still_a_pull_request() -> None:
+    """別人複本的分支可以叫 main；認事件不認分支名。它也不能拿來當「主線印過」的依據。"""
+    assert schema_judge(main_receipt(), pull_receipt(step_row(NEW_STEP, None), branch="main")) == []
+    fake_main = receipt_from("34000000002-1.json", "pull_request", "main", [step_row(NEW_STEP, VERDICT)])
+    assert schema_judge(main_receipt(), fake_main, pull_receipt(step_row(NEW_STEP, None))) == []
+
+
+def test_a_push_to_another_branch_is_not_evidence_of_what_main_printed() -> None:
+    """推到別條分支的收據不是主線收據：它印過判決行，不代表主線的卡認得這一步。"""
+    elsewhere = receipt_from("34000000003-1.json", "push", "release", [step_row(NEW_STEP, VERDICT)])
+    assert schema_judge(main_receipt(), elsewhere, pull_receipt(step_row(NEW_STEP, None))) == []
+
+
+@pytest.mark.parametrize("event", [None, "workflow_dispatch", "pull_request_target", ""])
+def test_unknown_or_missing_event_is_judged_in_full(event: str | None) -> None:
+    odd = receipt_from(NAME, event, "feat/not-merged", [step_row(NEW_STEP, None)])
+    assert [hit for hit in schema_judge(main_receipt(), odd) if NEW_STEP in hit]
+
+
+@pytest.mark.parametrize("others", [(), ("workflow_dispatch",)], ids=["只有合併請求", "另一份也不是主線"])
+def test_without_any_main_receipt_everything_is_judged_in_full(others: tuple[str, ...]) -> None:
+    """沒有主線收據就分不出哪一步是新的，不准因此放寬。"""
+    rest = [receipt_from(MAIN_NAME, event, "main", [step_row("style_guard", VERDICT)]) for event in others]
+    assert [hit for hit in schema_judge(*rest, pull_receipt(step_row(NEW_STEP, None))) if NEW_STEP in hit]
+
+
+def test_the_other_two_cards_still_judge_pull_request_receipts() -> None:
+    """放過只住在 receipt-schema-complete：離開碼被吞、寫收據的就是被查的那一跑，合併請求的照樣紅。"""
+    swallowed = pull_receipt({**step_row(NEW_STEP, VERDICT), "exit_code": 1})
+    assert receipt_authority_is_the_cloud_run.judge(several(main_receipt(), swallowed), settings_with(None), today=TODAY)
+    own = pull_receipt()
+    run_id = cloud_receipts.table(own.body["run"], "run")["run_id"]
+    self_written = cloud_receipts.Receipt(name=own.name, body={**own.body, "written_by": {"run_id": run_id, "attempt": 1}}, schema=3)
+    assert four_roles_different_actors.judge(several(main_receipt(), self_written), settings_with(None), today=TODAY)
