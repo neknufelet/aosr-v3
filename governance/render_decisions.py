@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from governance.checks.decision_paper_structure import FRONTMATTER_END, FRONTMATTER_FENCE, MARKDOWN_SUFFIX
+from governance.checks.decision_paper_structure import FRONTMATTER_END, FRONTMATTER_FENCE, markdown_papers
 from governance.exit_codes import ToolBroken
 
 # .md 留給決策紙，.markdown 讓總目錄也能用 Markdown 顯示。
@@ -21,8 +21,7 @@ class MultilineIndexField(ValueError):
 
 
 def _papers(root: Path, files: list[Path]) -> list[Path]:
-    directory = root / INDEX_PATH.parent
-    return sorted({path for path in files if path.parent == directory and path.suffix.casefold() == MARKDOWN_SUFFIX})
+    return markdown_papers(root, files, INDEX_PATH.parent.as_posix())
 
 
 def targets(root: Path, files: list[Path]) -> list[Path]:

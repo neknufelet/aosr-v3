@@ -23,8 +23,9 @@
 （只有產品家族也寫），之後建的替身換了內容就拒收。
 
 每區准用清單裡的固定材料候選（#1082 段 2-3b 的 ``fixed:<代號>``，整塊取代那一片的牆）也一樣（主對話 11-12 定）：
-建模照設計設定的准用清單把每個候選放進訓練與留出，記下「哪一個、材料內容摘要、准用在哪幾片」；開跑時這一場的每個候選
-都要同代號、同內容，准用的面片也要在訓練放過的裡面，不然拒收、要重建。2-3b 開跑前每個候選的完整解留出驗證照做。
+建模照設計設定的准用清單把每個候選放進訓練與留出，記下「哪一個、材料內容摘要、散射係數摘要、准用在哪幾片」；開跑時這一場的
+每個候選都要同代號、同內容、同散射，准用的面片也要在訓練放過的裡面，不然拒收、要重建。散射不進替身的阻抗，卻進留出分數誤差
+（#1841 起留出評分套用固定材料自帶的散射）：只改散射、阻抗逐位不變，驗收時算的分數誤差也已經不是這一份（#1934）。2-3b 開跑前每個候選的完整解留出驗證照做。
 
 訓練說明不在替身 manifest 的雜湊裡：它跟替身同一個資料夾整份換名進格子，事後被手改閘門看不出來（照實記下，非阻塞）。
 """
@@ -91,11 +92,14 @@ class FamilyCoverage(_Frozen):
 
 
 class FixedCoverage(_Frozen):
-    """一個固定材料候選（``fixed:<代號>``）：材料內容摘要、訓練時放過它的面片（照名字排）。"""
+    """一個固定材料候選（``fixed:<代號>``）：材料內容摘要、散射係數摘要、訓練時放過它的面片（照名字排）。"""
 
     target: str = Field(pattern=r"^fixed:[a-z][a-z0-9_]*$")
     material_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     surfaces: tuple[str, ...] = Field(min_length=1)
+    # 留出分數誤差用的那一份散射係數（#1934，:func:`scattering_sha256`）。沒帶散射（內建固定材料）是 None、不寫出來，
+    # 那種紀錄逐位照舊；修前建的替身也沒有這一格，照「沒帶散射」比，現在帶了散射就拒收、要重建。
+    scattering_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
 
 
 class Coverage(_Frozen):
@@ -116,7 +120,8 @@ class FixedTarget(NamedTuple):
     scattering: MaterialScattering | None = None
 
     def coverage(self) -> FixedCoverage:
-        return FixedCoverage(target=self.target, material_sha256=template_sha256(self.material), surfaces=self.surfaces)
+        return FixedCoverage(target=self.target, material_sha256=template_sha256(self.material), surfaces=self.surfaces,
+                             scattering_sha256=scattering_sha256(self.scattering))
 
 
 def fixed_targets(allowed: Mapping[str, Sequence[str]], table: Sequence[PresetMaterial]) -> tuple[FixedTarget, ...]:
@@ -137,6 +142,19 @@ def fixed_targets(allowed: Mapping[str, Sequence[str]], table: Sequence[PresetMa
             scattering,
         ))
     return tuple(found)
+
+
+def scattering_sha256(scattering: MaterialScattering | None) -> str | None:
+    """固定材料自帶散射係數的摘要：只取數值（``value`` 或 ``bands``）的正規化 JSON 做 SHA-256，出處（``source``）
+    不影響分數、不算；零的正負號也不影響分數，一律寫成 0（審查 r1）。沒帶散射是 None。"""
+    if scattering is None:
+        return None
+    content: dict[str, object] = {}
+    if scattering.value is not None:
+        content["value"] = scattering.value + 0.0
+    if scattering.bands is not None:
+        content["bands"] = [{"frequency_hz": band.frequency_hz, "value": band.value + 0.0} for band in scattering.bands]
+    return template_sha256(content)
 
 
 def template_sha256(material: Mapping[str, object]) -> str:
@@ -457,6 +475,9 @@ def _fixed_problems(wanted: Sequence[FixedTarget], trained: Sequence[FixedCovera
             problems.append(f"固定材料 {item.target} 沒訓練過")
         elif seen.material_sha256 != template_sha256(item.material):
             problems.append(f"固定材料 {item.target} 的內容跟訓練時不同")
+        elif seen.scattering_sha256 != scattering_sha256(item.scattering):
+            problems.append(f"固定材料 {item.target} 的散射係數跟建替身時不同（留出驗收的分數誤差是照那時的散射算的，"
+                            "現在的不算數，要照現在的散射重建替身）")
         elif not set(item.surfaces) <= set(seen.surfaces):
             problems.append(f"固定材料 {item.target} 准用在 {sorted(set(item.surfaces) - set(seen.surfaces))}，"
                             f"訓練只放過 {list(seen.surfaces)}")
