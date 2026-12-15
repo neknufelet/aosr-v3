@@ -31,3 +31,14 @@ def test_schema_three_single_job_control_is_green(
     shutil.copytree(FIXTURES / (card + "-green") / "schema-3", root)
     files = sorted(path for path in root.rglob("*") if path.is_file())
     assert check(root, files) == []
+
+
+def test_new_step_of_an_unmerged_pull_request_control_is_green(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1953：一份主線收據加一份帶新步驟的合併請求收據，整支檢查 0 筆違規，而且說出放過了哪一步。"""
+    root = tmp_path / "case"
+    shutil.copytree(FIXTURES / "receipt-schema-complete-green" / "pull-request-new-step", root)
+    files = sorted(path for path in root.rglob("*") if path.is_file())
+    assert receipt_schema_complete.check(root, files) == []
+    assert "brand_new_step" in capsys.readouterr().err

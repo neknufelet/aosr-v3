@@ -1,0 +1,70 @@
+{
+ "schema": 3,
+ "authority": "cloud-run",
+ "run": {
+  "run_id": 41000000002,
+  "attempt": 1,
+  "event": "pull_request",
+  "head_branch": "feat/not-merged",
+  "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "conclusion": "success",
+  "url": "https://github.com/neknufelet/aosr-v3/actions/runs/41000000002",
+  "started": "2026-12-15T00:00:00Z",
+  "completed": "2026-12-15T00:10:00Z"
+ },
+ "job": {
+  "conclusion": "success",
+  "seconds": 1,
+  "steps": []
+ },
+ "jobs": [
+  {
+   "name": "verify",
+   "conclusion": "success",
+   "seconds": 1,
+   "steps": []
+  }
+ ],
+ "checks": [
+  {
+   "name": "style_guard",
+   "job": "verify",
+   "exit_code": 0,
+   "signal": null,
+   "report": "scan_root=. files=1 hits=0",
+   "seconds": 1,
+   "stderr_tail": []
+  },
+  {
+   "name": "brand_new_step",
+   "job": "verify",
+   "exit_code": 0,
+   "signal": null,
+   "report": null,
+   "seconds": 1,
+   "stderr_tail": []
+  }
+ ],
+ "pytest": {
+  "parts": [
+   {
+    "job": "verify",
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit": "pytest.junit.xml",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 1
+   }
+  ]
+ },
+ "consistency": {
+  "ok": true,
+  "notes": []
+ },
+ "written_by": {
+  "run_id": "7",
+  "attempt": "1"
+ }
+}

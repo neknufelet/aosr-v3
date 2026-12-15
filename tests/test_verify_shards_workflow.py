@@ -252,6 +252,24 @@ def test_browser_archive_records_are_registered_without_verdict_lines() -> None:
         assert name in names
 
 
+def test_steps_without_a_verdict_line_are_exactly_the_non_check_steps() -> None:
+    """#1953：新步驟沒登記，要在它自己那支合併請求的第一跑就紅，不拖到合併後由主線收據來紅。
+
+    不是治理檢查的抄寫步驟不印判決行，一律要登記；治理檢查一支都不准登記，登記了它就可以不附判決行。"""
+    card = tomllib.loads((ROOT / 'governance/rules/receipt-schema-complete.toml').read_text(encoding='utf-8'))
+    registered = set(card['settings']['report_optional_names'])
+    checks: set[str] = set()
+    others: set[str] = set()
+    for job in _jobs().values():
+        for name, step in _recorded(job).items():
+            argv = shlex.split(str(step['run']))
+            child = argv[argv.index('--') + 1:]
+            (checks if any(word.startswith('governance.checks.') for word in child) else others).add(name)
+    assert checks and others, '兩種步驟有一種一個都沒讀到：讀法壞了，這一題就沒在考'
+    assert not others - registered, f'這幾步不印判決行，要登記進 report_optional_names：{sorted(others - registered)}'
+    assert not checks & registered, f'治理檢查不准登記成不印判決行：{sorted(checks & registered)}'
+
+
 GMSH_KEY = '${{ steps.gmsh_libs_key.outputs.key }}'
 GMSH_SAVE_IF = "steps.gmsh_libs_cache.outputs.cache-hit != 'true'"
 
