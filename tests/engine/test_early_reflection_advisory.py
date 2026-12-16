@@ -247,7 +247,8 @@ def test_only_paths_inside_the_window_are_listed() -> None:
 def test_reflection_at_exactly_twenty_ms_is_listed_wherever_the_seat_is() -> None:
     """喇叭離前牆 x、主位在同一條軸線上：前牆一次反射永遠多走 2x，主位前後挪不影響；2 × 3.43 m ÷ 343 m/s 剛好 20 ms。
 
-    浮點算出來會是 20 差一兩個末位，列不列得到不能看主位放哪；真的超過的（多 0.4 奈米也是）照樣不列。"""
+    浮點算出來會是 20 差一兩個末位（主位 5.5 偏少、5.53 偏多），列不列得到、記成多少都不能看主位放哪：一律剛好記 20.0；
+    真的超過的（多 0.4 奈米也是）照樣不列，真的不到的照原值記。"""
     box = (8.0, 6.0, 3.2)
     for x in (3.429999, 3.43, 3.4300000002, 3.430001):
         for seat_x in (5.5, 5.53, 4.07, 6.01, 7.39):
@@ -255,6 +256,7 @@ def test_reflection_at_exactly_twenty_ms_is_listed_wherever_the_seat_is() -> Non
             front = [p.delay_ms for p in got.paths if p.speaker_role == "left" and _walls_of(p) == ("front",)]
             assert len(front) == (x <= 3.43), (x, seat_x)
             assert all(delay == pytest.approx(2000.0 * x / C, abs=TOL) and delay <= WINDOW_MS for delay in front)
+            assert all((delay == WINDOW_MS) == (x == 3.43) for delay in front), (x, seat_x, front)
             assert EarlyReflectionAdvisory.model_validate_json(got.model_dump_json()) == got
 
 
@@ -658,6 +660,14 @@ def _pair_for_one_speaker(document: Document) -> None:
     document["ceiling"]["both"] = pair
 
 
+def _squeeze_below_the_short_axis(document: Document, narrow: str, wide: str) -> None:
+    """天花處理圈的一邊縮成短軸的一半、另一邊補大到寬深平方和不變：橢圓怎麼轉，外框每一邊都只能在短軸與長軸之間。"""
+    spot = document["ceiling"]["spots"][0]
+    diagonal = math.hypot(spot["zone_width_m"], spot["zone_depth_m"])
+    spot[narrow] = spot["zone_diameter_m"] / 2.0
+    spot[wide] = math.sqrt(diagonal ** 2 - spot[narrow] ** 2)
+
+
 TAMPERED: dict[str, tuple[Callable[[Document], object], str]] = {
     "ceiling-spots-emptied": (lambda d: d.update(ceiling={"spots": [], "both": None}), "天花"),
     "ceiling-one-spot-missing": (lambda d: d["ceiling"].update(spots=d["ceiling"]["spots"][:1], both=None), "天花"),
@@ -665,6 +675,8 @@ TAMPERED: dict[str, tuple[Callable[[Document], object], str]] = {
     "ceiling-point-moved": (lambda d: d["ceiling"]["spots"][0]["point_m"].__setitem__(0, 1.0), "天花"),
     "ceiling-diameter-changed": (lambda d: d["ceiling"]["spots"][1].update(zone_diameter_m=0.5), "天花"),
     "ceiling-width-changed": (lambda d: d["ceiling"]["spots"][1].update(zone_width_m=0.5), "天花"),
+    "ceiling-width-below-short-axis": (lambda d: _squeeze_below_the_short_axis(d, "zone_width_m", "zone_depth_m"), "短軸與長軸之間"),
+    "ceiling-depth-below-short-axis": (lambda d: _squeeze_below_the_short_axis(d, "zone_depth_m", "zone_width_m"), "短軸與長軸之間"),
     "both-missing": (lambda d: d["ceiling"].update(both=None), "一起蓋"),
     "both-for-one-speaker": (_pair_for_one_speaker, "一起蓋"),
     "cut-walls-emptied": (lambda d: d["corners"].update(cut_walls=[]), "切到的角裡沒有它"),

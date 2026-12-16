@@ -7,7 +7,7 @@
 
 **每個量的定義（獨立核對用）。**
 
-- ``delay_ms``＝（反射總長 − 直達距離）／聲速；剛好 20 ms 算在內，浮點捨入多出來的不到 1e-12 ms 記成 20。``geometric_level_db``＝20·log10（直達距離／反射總長），永遠不大於零；
+- ``delay_ms``＝（反射總長 − 直達距離）／聲速；剛好 20 ms 算在內，跟 20 差不到 1e-12 ms（多或少）的是浮點捨入，記成 20。``geometric_level_db``＝20·log10（直達距離／反射總長），永遠不大於零；
   **沒有**算牆面吸音、喇叭指向性、空氣與散射，家具與天雲的遮擋也不算。
 - 處理圈＝第一菲涅耳區：短軸全長 ``2·√(λ·d₁·d₂／(d₁+d₂))``，``d₁``、``d₂`` 是沿反射路徑到喇叭、到主位的長度
   （2 階的每個落點照攤開的總路徑算）；長軸＝短軸／cos 入射角，順著入射面在牆上的方向。這是斜射拉長的近似橢圓，
@@ -68,7 +68,7 @@ ADVISORY_WINDOW_MS: Final = 20.0
 ADVISORY_FREQUENCY_HZ: Final = 500.0
 ADVISORY_CLOUD_M: Final = 2.0
 ADVISORY_MAX_ORDER: Final = 2
-# 剛好 20 ms 的反射，算出來會是 20 差一兩個末位（約 4e-15 ms）；多出來不到這麼多的是捨入，記成 20。不是把時間窗放寬。
+# 剛好 20 ms 的反射，算出來會是 20 差一兩個末位（約 4e-15 ms）；多或少不到這麼多的是捨入，記成 20。不是把時間窗放寬。
 _WINDOW_ROUNDING_MS: Final = 1e-12
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -322,6 +322,10 @@ def _check_ceiling(advice: CeilingAdvice, paths: Sequence[AdvisoryPath]) -> None
         # 橢圓不管朝哪個方向，外框兩邊的平方和都等於長短軸的平方和。
         if not math.isclose(math.hypot(spot.zone_width_m, spot.zone_depth_m), math.hypot(hit.zone_diameter_m, hit.zone_long_axis_m), rel_tol=1e-9):
             raise ValueError("天花處理圈的外框跟逐條路徑的圈徑對不上")
+        # 平方和對得上還不夠：外框每一邊都不會小於短軸、也不會大於長軸（容差同上，只給浮點捨入）。
+        tol = 1e-9 * hit.zone_long_axis_m
+        if not all(hit.zone_diameter_m - tol <= size <= hit.zone_long_axis_m + tol for size in (spot.zone_width_m, spot.zone_depth_m)):
+            raise ValueError("天花處理圈外框的寬與深都要在逐條路徑的短軸與長軸之間")
     if (advice.both is not None) != (len(hits) == 2):
         raise ValueError("兩支喇叭都有天花一次反射時才有「一起蓋」那一筆，而且一定要有")
 
@@ -417,14 +421,16 @@ def _speaker_paths(role: SpeakerRole, speaker_id: str, table: ShellPathTable, fa
     for index in range(1, table.path_count):
         length = float(table.dist_m[index])
         delay = 1000.0 * (length - direct) / sound_speed_m_s
-        if delay > ADVISORY_WINDOW_MS + _WINDOW_ROUNDING_MS:
+        if abs(delay - ADVISORY_WINDOW_MS) <= _WINDOW_ROUNDING_MS:
+            delay = ADVISORY_WINDOW_MS
+        if delay > ADVISORY_WINDOW_MS:
             continue
         zones = _path_zones(table, index, faces, sound_speed_m_s / ADVISORY_FREQUENCY_HZ)
         if len(zones) == 1 and zones[0].bounce.wall == CEILING:
             ceiling = zones[0]
         paths.append(AdvisoryPath.model_validate({
             "speaker_role": role, "speaker_id": speaker_id, "order": len(zones), "bounces": tuple(zone.bounce for zone in zones),
-            "length_m": length, "delay_ms": min(ADVISORY_WINDOW_MS, max(0.0, delay)), "geometric_level_db": min(0.0, 20.0 * math.log10(direct / length)),
+            "length_m": length, "delay_ms": max(0.0, delay), "geometric_level_db": min(0.0, 20.0 * math.log10(direct / length)),
             "hits_opening": any(zone.bounce.opening_id is not None for zone in zones)}))
     return tuple(paths), ceiling
 
