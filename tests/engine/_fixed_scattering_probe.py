@@ -82,11 +82,16 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
     exported = Scheme.model_validate({**scheme.model_dump(),
                                       'scene': endpoint.exported_scene(scheme.scene, designs, np.asarray(theta), _settings()).model_dump()})
     zone = next(z for z in (exported.scene.surface_zones_by_wall or {})['x0'] if getattr(z, 'id', '') == 'a')
-    costs, total = cases.numpy_costs(cases.numpy_result(exported, np.asarray(inputs[4])))
+    reference = cases.numpy_result(exported, np.asarray(inputs[4]))
+    costs, total = cases.numpy_costs(reference)
     # 終點評分那一條（endpoint_six.score_comparison）：同一份聲壓、同一份匯出方案，JAX 與 numpy 兩邊。
     pressure = np.transpose(np.asarray(inputs[4]), (2, 0, 1))
     context = endpoint_six.ScoringContext(scheme, c, CAPABILITIES, DIRECTIVITY, 'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
     ending = endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressure, pressure, exported)
+    # 終點的 numpy 那一欄低頻是正式的三項低頻尺；比 JAX 之前換成梯度目標那把尺的獨立重算（#1986）。
+    assert ending.numpy_total is not None
+    ending_costs, ending_total = cases.on_objective_ruler(np.asarray(ending.numpy_categories, dtype=float), ending.numpy_total,
+                                                          cases.objective_low_frequency_cost(reference), c.category_weights)
     # 顯卡那條（單精度包裝）：搜尋開跑時每個候選共用一份雙精度評分陣列（run.load_problem），跟自己建的那份要同一個值。
     single = {name: float(chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
                                                               frequencies=model.frequencies_hz, single_precision=True,
@@ -103,7 +108,8 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
         chain=np.asarray(result.categories[:6]).tolist(), chain_product=float(result.product_total),
         reference=costs.tolist(), reference_product=total, weights=c.category_weights.tolist(),
         endpoint=list(ending.full.categories), endpoint_product=ending.full.product_total,
-        endpoint_numpy=list(ending.numpy_categories), endpoint_numpy_product=ending.numpy_total, single=single)
+        endpoint_numpy=ending_costs.tolist(), endpoint_numpy_product=ending_total,
+        endpoint_difference=ending.implementation_difference, endpoint_differences=list(ending.implementation_categories), single=single)
 
 
 def main(output: Path) -> None:

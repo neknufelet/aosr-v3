@@ -59,7 +59,9 @@ def test_implementation_differences_and_single_material_crossover(measured: dict
     six = record.six_category
     assert six is not None
     for item in (six.endpoint, six.baseline):
-        assert all(d == j - n for j, n, d in zip(item.full.categories, item.numpy_categories, item.implementation_categories, strict=True) if j is not None and n is not None)
+        *same, low = zip(item.full.categories, item.numpy_categories, item.implementation_categories, strict=True)
+        assert all(d == j - n for j, n, d in same if j is not None and n is not None)
+        assert low[2] is None  # 低頻兩邊的尺不同（#1986），不相減
     text = str(measured['report'])
     assert 'Σ w·tol' not in text and '超界' not in text
     assert text.count('f_s（') == 2

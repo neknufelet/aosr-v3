@@ -4,23 +4,33 @@ from __future__ import annotations
 from aosr.gradient.endpoint_six import EndpointSix, SixComparison
 
 _LABELS = ('音色平衡', '聆聽區穩定性', '反射與回聲', '殘響', '聲道匹配', '低頻響應（產品頻帶、無代理）')
+_NOT_COMPARED = '兩邊的尺不同，不比'
 
 
 def _number(value: float | None) -> str:
     return '不可估' if value is None else f'{value:.12g}'
 
 
+def _ruler_differs(full: float | None, reference: float | None, difference: float | None) -> bool:
+    """兩邊都有值卻沒有差：那一類兩邊不是同一把尺（#1986 起的低頻）；舊檔存了差就照印。"""
+    return difference is None and full is not None and reference is not None
+
+
 def _comparison(label: str, value: SixComparison, search: str, product: str) -> list[str]:
+    rows = tuple(zip(_LABELS, value.reduced.categories, value.full.categories, value.numpy_categories,
+                     value.implementation_categories, strict=True))
+    differs = any(_ruler_differs(*row[2:]) for row in rows)
+    scope, ruler = ('（只算同一把尺的五類）', '，低頻用三項低頻尺') if differs else ('', '')
     lines = [f'  {label}替身誤差：J（含代理、低頻 {search} 的搜尋目標），'
         f'替身 {_number(value.reduced.objective_total)}、完整 {_number(value.full.objective_total)}；'
         f'完整減替身 {_number(value.surrogate_difference)}',
         f'  {label}實作差：product_total（完整聲壓的無代理產品總分、低頻 {product}），'
-        f'JAX（雙精度評分）{_number(value.full.product_total)}、numpy（正式六類評分）{_number(value.numpy_total)}；'
-        f'JAX 減 numpy {_number(value.implementation_difference)}',
+        f'JAX（雙精度評分）{_number(value.full.product_total)}、numpy（正式六類評分{ruler}）{_number(value.numpy_total)}；'
+        f'JAX 減 numpy{scope or " "}{_number(value.implementation_difference)}',
         f'  {label}逐類表：類別｜替身產品代價｜完整產品代價｜numpy（正式評分）代價｜JAX 減 numpy']
-    for name, reduced, full, reference, difference in zip(_LABELS, value.reduced.categories, value.full.categories,
-                                             value.numpy_categories, value.implementation_categories, strict=True):
-        lines.append(f'    {name}｜{_number(reduced)}｜{_number(full)}｜{_number(reference)}｜{_number(difference)}')
+    for name, reduced, full, reference, difference in rows:
+        compared = _NOT_COMPARED if _ruler_differs(full, reference, difference) else _number(difference)
+        lines.append(f'    {name}｜{_number(reduced)}｜{_number(full)}｜{_number(reference)}｜{compared}')
     if value.numpy_unavailable_reason is not None:
         lines.append(f'  {label}numpy（正式評分）不可估：{value.numpy_unavailable_reason}')
     for name, scores in (('替身', value.reduced), ('完整', value.full)):
