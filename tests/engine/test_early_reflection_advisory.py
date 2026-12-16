@@ -474,7 +474,7 @@ def test_openings_outside_the_room_box_are_refused(wall: BoxWallName, u: Vec2, v
     scheme = _scheme(box=(8.0, 6.0, 3.2), plan=_plan())
     whole = (_opening("y0", (0.0, 8.0), (0.0, 3.2)), _opening("x0", (0.0, 6.0), (0.0, 3.2)), _opening("ceiling", (0.0, 8.0), (0.0, 6.0)))
     with pytest.raises(ValueError, match=f"{wall}.*skewed.*超出"):
-        early_reflection_advisory(scheme, openings=(*whole, _opening(wall, u, v, "skewed")))
+        early_reflection_advisory(scheme, openings=(*(item for item in whole if item.room_wall != wall), _opening(wall, u, v, "skewed")))
     document = early_reflection_advisory(scheme).model_dump(mode="json")
     document["openings"] = [_opening(wall, u, v, "skewed").model_dump(mode="json")]
     with pytest.raises(ValidationError, match=f"{wall}.*skewed.*超出"):
