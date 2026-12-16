@@ -377,8 +377,11 @@ def _set_in_payload(name: str, where: str, key: str, value: str) -> Callable[[di
     """量測裡引用的曲線、座位或喇叭換成這份結果沒有的；分數不受影響，只有引用核對擋得住。"""
     def damage(data: dict[str, object]) -> None:
         payload = _part(_part(data, name), "payload")
-        owner = {"curve": lambda: _rows(payload, "curves")[0], "seat": lambda: _rows(_rows(payload, "curves")[0], "seats")[0],
-                 "worst": lambda: _part(payload, "worst_raw_peak_low"), "worst-seat": lambda: _part(payload, "worst_seat")}[where]()
+        worst_seat = _part(payload, "worst_seat")
+        # 挑一個不是最差的座位來改，不然「最差座位要在清單裡」那一條會先擋下。
+        owner = {"curve": lambda: _rows(payload, "curves")[0],
+                 "seat": lambda: next(seat for seat in _rows(_rows(payload, "curves")[0], "seats") if seat != worst_seat),
+                 "worst": lambda: _part(payload, "worst_raw_peak_low"), "worst-seat": lambda: worst_seat}[where]()
         assert owner[key] != value
         owner[key] = value
     return damage
@@ -437,6 +440,34 @@ def test_tampered_result_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=document["physics_identity"])
 
 
+def test_pressures_on_only_some_curves_are_refused_even_without_the_summed_ruler(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
+    for name in ("three_axis_coherent_sum_evaluation", "three_axis_coherent_sum"):
+        del document[name]
+    StageOneResult.model_validate(document)
+    _drop_from_first_seat(*PRESSURE_KEYS)(document)
+    with pytest.raises(ValidationError, match="只有一部分帶複數聲壓"):
+        StageOneResult.model_validate(document)
+
+
+@pytest.mark.parametrize(("pressure", "reason"), [
+    ({"fem_pressure_real": (3.0,)}, "同時存在或同時省略"), ({"fem_pressure_imag": (4.0,)}, "同時存在或同時省略"),
+    ({"fem_pressure_real": (3.0, 3.0), "fem_pressure_imag": (4.0, 4.0)}, "等長"),
+    ({"fem_pressure_real": (math.inf,), "fem_pressure_imag": (4.0,)}, "有限值"),
+    ({"fem_pressure_real": (3.0,), "fem_pressure_imag": (math.nan,)}, "有限值"),
+    ({"fem_pressure_real": (3.0,), "fem_pressure_imag": (5.0,)}, "逐位相等"),
+    ({"fem_pressure_real": (1e200,), "fem_pressure_imag": (1e308,)}, "逐位相等"),
+])
+def test_one_curve_names_what_is_wrong_with_its_pressure(pressure: dict[str, tuple[float, ...]], reason: str) -> None:
+    """單獨一條曲線：3＋4i 配能量 25；每一種壞法各說各的原因，大到溢位也是拒收、不是程式當掉。"""
+    curve = {"receiver_id": "main", "direction_relative_to_primary": None, "report_id": "fem-left-main",
+             "frequencies_hz": (50.0,), "fem_energy": (25.0,)}
+    good = StageOneSeatCurve.model_validate({**curve, "fem_pressure_real": (3.0,), "fem_pressure_imag": (4.0,)})
+    assert _seat_pressures(good) == [3 + 4j]
+    with pytest.raises(ValidationError, match=reason):
+        StageOneSeatCurve.model_validate({**curve, **pressure})
+
+
 def test_curve_order_is_not_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """左右兩支的曲線倒過來存是同一份結果，不當壞檔（第一階段評估那一半本來就這樣收）。"""
     document = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
@@ -488,6 +519,16 @@ def test_reload_rescores_the_ruler_with_the_current_registry(
     for name in ("three_axis", "three_axis_coherent_sum", "three_axis_settings"):
         assert getattr(loaded.result, name) != getattr(stored, name), name
     assert loaded.result.score == stored.score and loaded.stored == stored
+
+
+def test_reload_remeasures_the_per_speaker_ruler_on_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """沒有複數聲壓的檔只有左右各自量那一份：量法換了照樣要說重量，不能靠疊加版那一份代勞。"""
+    stored = _run(monkeypatch, cases.scheme(), pressures=False)
+    path = tmp_path / "result.json"
+    save_stage_one_result(stored, path)
+    loaded = reload_stage_one_result(path, registry=_changed_registry("range"), physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.REMEASURED
+    assert getattr(loaded.result, "three_axis") != getattr(stored, "three_axis")
 
 
 def test_flipped_phase_keeps_the_energy_but_reload_remeasures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
