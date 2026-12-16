@@ -17,6 +17,7 @@ from aosr.config.quality_targets import EntryStatus
 from aosr.scoring.contract_base import FrequencyRange
 from aosr.scoring.contract_base import FrozenModel as _FrozenModel
 from aosr.scoring.stage_one_low_frequency_contract import (
+    STAGE_ONE_SURROUNDING_DIRECTIONS,
     IdealSourceAssumption,
     IdealSourceAssumptionText,
     StageOneLowFrequencyInput,
@@ -43,6 +44,8 @@ AXIS_COMPONENTS: Final[dict[AxisName, tuple[ComponentName, ...]]] = {
 # 兩種的軸 2 少一項，分數不能互相比。
 Basis = Literal["speaker_pair", "coherent_sum"]
 COHERENT_SUM_ID: Final = "coherent_sum"
+# 每種量法剛好幾條曲線：左右各一條；相干疊加是兩支相加後的那一條，不是只有一支喇叭。
+_CURVE_COUNT: Final[dict[Basis, int]] = {"speaker_pair": 2, "coherent_sum": 1}
 _NonNegative = Annotated[float, Field(ge=0.0)]
 _CurveInputConfig = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=True)
 
@@ -179,6 +182,25 @@ class ThreeAxisCurveMeasures(_FrozenModel):
     seat_rms_db: _NonNegative
     seats: tuple[ThreeAxisSeatDifference, ...] = Field(min_length=1)
 
+    @property
+    def seat_group(self) -> frozenset[tuple[str, str]]:
+        """周圍點的（代號、方向）；同一份量測的每條曲線要一樣。"""
+        return frozenset((seat.receiver_id, seat.direction_relative_to_primary) for seat in self.seats)
+
+    @model_validator(mode="after")
+    def _seats_add_up(self) -> Self:
+        """周圍點剛好六個方向各一次、都是這條曲線的；平均跟六點逐位對得上（評估器同一條算式，JSON 來回不掉位數）。"""
+        directions = [seat.direction_relative_to_primary for seat in self.seats]
+        if len(directions) != len(STAGE_ONE_SURROUNDING_DIRECTIONS) or set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS:
+            raise ValueError(f"量測的周圍方向必須剛好是 {sorted(STAGE_ONE_SURROUNDING_DIRECTIONS)} 各一次，收到 {sorted(directions)}")
+        if len({seat.receiver_id for seat in self.seats}) != len(self.seats):
+            raise ValueError("量測的周圍座位代號不可重複")
+        if any(seat.speaker_id != self.speaker_id for seat in self.seats):
+            raise ValueError("量測的周圍座位記的喇叭不是這條曲線的喇叭")
+        if self.seat_rms_db != math.fsum(seat.difference_rms_db for seat in self.seats) / len(self.seats):
+            raise ValueError("座位差必須等於周圍六點的平均")
+        return self
+
 
 class ThreeAxisPayload(_FrozenModel):
     """每條曲線各自的量、左右差，與四個最差點、最差座位。"""
@@ -191,6 +213,17 @@ class ThreeAxisPayload(_FrozenModel):
     worst_raw_peak_low: CurveExtreme
     worst_raw_peak_mid: CurveExtreme
     worst_seat: ThreeAxisSeatDifference
+
+    @model_validator(mode="after")
+    def _points_belong_to_the_curves(self) -> Self:
+        """每條曲線同一組周圍點（一條缺件不准被另一條遮住）；最差點與最差座位都指得回這幾條曲線。"""
+        if len({curve.seat_group for curve in self.curves}) != 1:
+            raise ValueError("每條曲線必須是同一組周圍點（代號、方向）")
+        names = {curve.speaker_id for curve in self.curves}
+        worst = (self.worst_wide_dip_low, self.worst_wide_dip_mid, self.worst_raw_peak_low, self.worst_raw_peak_mid)
+        if any(point.speaker_id not in names for point in worst) or not any(self.worst_seat in curve.seats for curve in self.curves):
+            raise ValueError("最差點的喇叭或最差座位不在量到的曲線裡")
+        return self
 
 
 class ThreeAxisUnavailable(_FrozenModel):
@@ -228,6 +261,20 @@ class ThreeAxisEvaluation(_FrozenModel):
             raise ValueError("左右各自量必帶左右差；相干疊加沒有左右差")
         return self
 
+    @model_validator(mode="after")
+    def _curves_fit_the_basis(self) -> Self:
+        """左右各自量剛好兩支不同的喇叭各一條；相干疊加剛好一條，代號是疊加那一條自己的。"""
+        if self.payload is None:
+            return self
+        names = [curve.speaker_id for curve in self.payload.curves]
+        if len(names) != _CURVE_COUNT[self.basis]:
+            raise ValueError(f"{self.basis} 必須剛好 {_CURVE_COUNT[self.basis]} 條曲線，收到 {len(names)} 條")
+        if len(set(names)) != len(names):
+            raise ValueError("左右各自量必須是兩支不同的喇叭")
+        if self.basis == "coherent_sum" and names != [COHERENT_SUM_ID]:
+            raise ValueError(f"相干疊加那一條的代號必須是 {COHERENT_SUM_ID}，收到 {names}")
+        return self
+
 
 class ThreeAxisComponent(_FrozenModel):
     """一個細項：原始 dB、較差參考、權重與它在那一軸裡的份量（權重 × dB ÷ 較差參考）。"""
@@ -236,8 +283,15 @@ class ThreeAxisComponent(_FrozenModel):
     axis: AxisName
     value_db: _NonNegative
     worse_reference_db: Annotated[float, Field(gt=0.0)]
-    weight: _NonNegative
+    weight: Annotated[float, Field(gt=0.0)]
     weighted_cost: _NonNegative
+
+    @model_validator(mode="after")
+    def _cost_follows_the_parts(self) -> Self:
+        """份量跟合分那一步同一條算式（先除較差參考、再乘權重），逐位相等。"""
+        if self.weighted_cost != self.weight * (self.value_db / self.worse_reference_db):
+            raise ValueError(f"{self.name} 的份量跟它的權重、dB 與較差參考對不上")
+        return self
 
 
 class ThreeAxisScore(_FrozenModel):
@@ -251,6 +305,8 @@ class ThreeAxisScore(_FrozenModel):
     axis_low: _NonNegative | None
     axis_mid: _NonNegative | None
     axis_seat: _NonNegative | None
+    # 三軸相加時各軸的權重：少了它，單獨一份分數核不出 ``sum3`` 有沒有被改過。
+    axis_weights: tuple[tuple[AxisName, _NonNegative], ...]
     sum3: _NonNegative | None
     reason_codes: tuple[ThreeAxisReasonCode, ...]
     settings_status: EntryStatus
@@ -264,4 +320,34 @@ class ThreeAxisScore(_FrozenModel):
         filled = (bool(self.components), *(value is not None for value in (self.axis_low, self.axis_mid, self.axis_seat, self.sum3)))
         if any(item != scored for item in filled) or scored == bool(self.reason_codes):
             raise ValueError("scored 必帶細項、三軸與三項和且無原因；unavailable 反過來")
+        return self
+
+    @model_validator(mode="after")
+    def _components_fit_the_basis(self) -> Self:
+        """細項剛好是這一種量法該有的那幾個、各一次、歸對軸：左右各自量有左右差，相干疊加沒有。"""
+        want = [(name, axis) for axis, names in AXIS_COMPONENTS.items() for name in names
+                if self.basis == "speaker_pair" or name != LR_DIFFERENCE]
+        if self.state == "scored" and [(item.name, item.axis) for item in self.components] != want:
+            raise ValueError(f"{self.basis} 的細項必須剛好是 {[name for name, _ in want]} 各一次，而且歸對軸")
+        return self
+
+    @model_validator(mode="after")
+    def _totals_add_up(self) -> Self:
+        """軸分是那一軸細項份量的加總，三項和是三軸乘軸權重的加總；跟合分同一條算式、逐位相等。
+
+        只守得住自己前後一致：整份一起改成另一套數字，要拿存下的量測與設定重算才看得出來（第一階段結果檔就是這樣核）。
+        """
+        if tuple(name for name, _ in self.axis_weights) != tuple(AXIS_COMPONENTS):
+            raise ValueError("三軸相加的權重必須剛好是三軸各一次")
+        totals = {"axis_low": self.axis_low, "axis_mid": self.axis_mid, "axis_seat": self.axis_seat}
+        parts: list[float] = []
+        for axis, weight in self.axis_weights:
+            total = totals[axis]
+            if total is None:
+                return self
+            if total != math.fsum(item.weighted_cost for item in self.components if item.axis == axis):
+                raise ValueError(f"{axis} 的軸分跟它的細項加起來不同")
+            parts.append(weight * total)
+        if self.sum3 != math.fsum(parts):
+            raise ValueError("三項和跟三軸乘軸權重加起來不同")
         return self

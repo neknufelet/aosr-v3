@@ -125,9 +125,9 @@ def test_result_list_sees_stage_one_weight_change(tmp_path: Path, result: Scheme
     registry.write_text(text, encoding="utf-8")
     rows = ResultList(result.physics_identity, registry)
     assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "跟現在相同"
-    old = 'name = "own_line_ripple_rms_db"\nvalue = 1.0'
+    old = 'name = "wide_dip_rms_low_db"\nvalue = 2.5'
     assert old in text
-    registry.write_text(text.replace(old, 'name = "own_line_ripple_rms_db"\nvalue = 2.0', 1), encoding="utf-8")
+    registry.write_text(text.replace(old, 'name = "wide_dip_rms_low_db"\nvalue = 3.0', 1), encoding="utf-8")
     assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "改過：打開時自動重新排名或重量，不用重算"
 
 

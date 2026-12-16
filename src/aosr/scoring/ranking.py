@@ -14,7 +14,6 @@ from aosr.config.quality_targets import (
     QualityPurpose,
     QualityTargets,
     Unit,
-    WeightTable,
 )
 from aosr.scoring.category_registry import (
     CATEGORY_REGISTRY,
@@ -47,7 +46,7 @@ from aosr.scoring.listening_area_cost import (
     _listening_area_principal_weights,
 )
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
-from aosr.scoring.stage_one_score import WEIGHTS_KEY
+from aosr.scoring.low_frequency_response_cost import component_weights as low_frequency_component_weights
 from aosr.scoring import recommendation as rec
 from aosr.scoring.ranking_alerts import collect_review_alerts
 from aosr.scoring.review_alert import ReviewAlert
@@ -238,10 +237,7 @@ def _component_lines(
     if isinstance(payload, TimbreChannelsPayload):
         return _timbre_channel_lines(cost, payload, purpose)
     if isinstance(payload, LowFrequencyResponsePayload):
-        table = purpose.entry(WEIGHTS_KEY)
-        if not isinstance(table, WeightTable):
-            raise TypeError(f"{WEIGHTS_KEY} 必須是權重表")
-        weights = {item.name: item.value for item in table.item}
+        weights = low_frequency_component_weights(purpose)
         raw = {item.name: item.value for item in evaluation.raw_quantities}
         return tuple(ComponentLine(name=name, role="principal", raw_value=raw.get(name), raw_unit="dB",
                                    cost=value, weight=weights[name])

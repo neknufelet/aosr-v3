@@ -23,7 +23,7 @@ from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting import evaluation as reporting_evaluation
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from aosr.scoring import channel_matching_settings, reflections, reverberation_cost, stage_one_score, timbre
+from aosr.scoring import channel_matching_settings, low_frequency_three_axis_settings, reflections, reverberation_cost, timbre
 from aosr.scoring.contract import QualityCategory, TimbrePayload
 from aosr.scoring.listening_area_cost import cost_listening_area_evaluation
 from aosr.scoring.timbre_cost import cost_timbre_evaluation
@@ -365,11 +365,13 @@ def test_the_table_names_the_keys_the_scoring_code_reads() -> None:
     table = {category: [(section, key) for section, key, _ in spans] for category, spans in reference_only.RESULT_RANGES.items()}
     timbre_ranges = [key for key in timbre.SETTING_KEYS if key.endswith("_range_hz")]
     assert len(timbre_ranges) == 4
+    assert len([key for key in low_frequency_three_axis_settings.SETTING_KEYS if key.endswith("_hz")]) == 6
     assert table == {
         "timbre_balance": [("purpose", key) for key in timbre_ranges],
         "listening_area_stability": [("purpose", channel_matching_settings.BROADBAND_KEY),
                                      *(("purpose", key) for key in timbre_ranges if "coverage" not in key)],
-        "low_frequency_response": [("stage_one", stage_one_score.SCORED_RANGE_KEY)],
+        "low_frequency_response": [("stage_one", key) for key in low_frequency_three_axis_settings.SETTING_KEYS
+                                   if key.endswith(("_range_hz", "_band_hz"))],
         "low_frequency_decay": [],
         "reflections_and_echo": [("purpose", reflections._FREQUENCY_KEY)],
         "reverberation": [("purpose", reverberation_cost._CENTERS_KEY)],

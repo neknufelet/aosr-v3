@@ -45,7 +45,9 @@ from aosr.reporting.pipeline import run_scheme
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, ReasonCode, TimbreChannelsPayload
 from aosr.reporting.validation import checked_inputs
-from tests.engine._six_category_jax_cases import numpy_result, scheme_case
+from tests.engine._six_category_jax_cases import (
+    numpy_result, objective_low_frequency_cost, on_objective_ruler, scheme_case,
+)
 from tests.engine.test_fem_reduced import _settings
 from tests.engine.test_material_gradient_cli import (
     BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, _run, _settings_text, _start_args,
@@ -220,9 +222,11 @@ def _oracle(folder: Path, checked: endpoint.EndpointResult, baseline: np.ndarray
         reference, costs, total = _numpy_reference(material_scheme, full)
         assert saved.numpy_total is not None
         numpy_equal.append(np.asarray(saved.numpy_categories).tobytes() == costs.tobytes() and saved.numpy_total.hex() == total.hex())
-        bound = float(np.dot(c.category_weights, _tolerances(costs)))
+        # 正式那一類低頻是三項低頻尺（#1986）；比 JAX 之前換成梯度目標那把尺的獨立重算，容差不變。
+        ours, our_total = on_objective_ruler(costs, total, objective_low_frequency_cost(reference), c.category_weights)
+        bound = float(np.dot(c.category_weights, _tolerances(ours)))
         assert saved.full.product_total is not None
-        bound_equal.append(abs(saved.full.product_total - total) <= bound)
+        bound_equal.append(abs(saved.full.product_total - our_total) <= bound)
     context = endpoint_six.ScoringContext(scheme, c, caps, directivity, 'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
     failures = _unavailable_controls(context, scheme, baseline, reference, arrays)
     return direct, numpy_equal, bound_equal, axes_distinct, failures

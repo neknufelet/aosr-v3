@@ -31,7 +31,9 @@ from aosr.scoring.six_category_jax import SixCategoryConstants
 from aosr.scoring.six_category_jax import constant_absorption_mask, six_category_costs
 from tests.engine._frequency_batch_probe import problem
 from tests.engine._six_category_endpoint_probe import _baseline_inputs
-from tests.engine._six_category_jax_cases import array_inputs, numpy_result, scheme_case
+from tests.engine._six_category_jax_cases import (
+    array_inputs, numpy_result, objective_low_frequency_cost, on_objective_ruler, scheme_case,
+)
 from tests.engine._six_category_measured_probe import tables
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_fem_reduced import _settings
@@ -51,21 +53,30 @@ def _with_measured_floor(scheme: Scheme) -> Scheme:
 
 
 def _ranked(scheme: Scheme, items: tuple[SurfaceDesign, ...], values: np.ndarray, pressure: np.ndarray,
-            settings: MaterialGradientSettings) -> RankingResult:
-    """正式 numpy 排名：照設計匯出材料、用這份聲壓重算一次（獨立於終點自己的 numpy 那一條）。"""
+            settings: MaterialGradientSettings) -> tuple[RankingResult, float]:
+    """正式 numpy 排名：照設計匯出材料、用這份聲壓重算一次（獨立於終點自己的 numpy 那一條）；另附梯度目標那把低頻尺的值。"""
     from aosr.gradient.endpoint import materials_from_surfaces, scene_with_materials
 
     exported = scheme.model_copy(update={'scene': scene_with_materials(scheme.scene, materials_from_surfaces(items, values, settings))})
-    return compare_results((numpy_result(exported, pressure.transpose(1, 2, 0)),),
-        quality_targets=load_quality_targets(config_path('quality_targets.toml')), run_date=date.today())
+    result = numpy_result(exported, pressure.transpose(1, 2, 0))
+    return compare_results((result,), quality_targets=load_quality_targets(config_path('quality_targets.toml')),
+                           run_date=date.today()), objective_low_frequency_cost(result)
 
 
-def _within_bound(c: SixCategoryConstants, saved: endpoint_six.SixComparison, ranked: RankingResult) -> bool:
-    """JAX 終點分數對正式 numpy 排名總分，差在登記的六類容差加權和內（沿用 slow_six_category_endpoint 那一把）。"""
-    costs = np.asarray([next(line.category_cost for line in ranked.rankable[0].categories
+def _within_bound(c: SixCategoryConstants, saved: endpoint_six.SixComparison, ranked: RankingResult, low: float) -> bool:
+    """JAX 終點分數對正式 numpy 排名總分，差在登記的六類容差加權和內（沿用 slow_six_category_endpoint 那一把）。
+
+    正式那一類低頻是三項低頻尺（#1986），比之前換成梯度目標那把尺的獨立重算 ``low``；容差不變。終點存下的 numpy 欄照留
+    正式值、低頻那一格的差記空值、總差只算其餘五類，在這裡一起核。"""
+    formal = np.asarray([next(line.category_cost for line in ranked.rankable[0].categories
         if line.identity.category.value == name) for name in endpoint_six.CATEGORY_NAMES])
-    assert saved.full.product_total is not None
-    return abs(saved.full.product_total - ranked.rankable[0].total_cost) <= float(np.dot(c.category_weights, _tolerances(costs)))
+    costs, total = on_objective_ruler(formal, ranked.rankable[0].total_cost, low, c.category_weights)
+    bounds = c.category_weights * _tolerances(costs)
+    assert saved.full.product_total is not None and saved.implementation_difference is not None
+    assert saved.numpy_categories == tuple(formal.tolist()) and formal[-1] != low
+    assert saved.implementation_categories[-1] is None and None not in saved.implementation_categories[:-1]
+    assert abs(saved.implementation_difference) <= float(np.sum(bounds[:-1]))
+    return abs(saved.full.product_total - total) <= float(np.sum(bounds))
 
 
 def main(output: Path, measured: bool = False) -> None:
@@ -114,14 +125,14 @@ def main(output: Path, measured: bool = False) -> None:
         actual.append(np.asarray([*saved.full.categories, saved.full.objective_total, saved.full.product_total]).tobytes() ==
             np.asarray([*(float(v) for v in expected[:6]), float(expected.objective_total), float(expected.product_total)]).tobytes())
     # 終點那一場的正式排名只算一次：數值相等與容差那兩項比的是同一份匯出與同一份聲壓（#1363：重算一場約占這支六分之一）。
-    ranking = _ranked(scheme, designs, theta, full, settings)
+    ranking, low = _ranked(scheme, designs, theta, full, settings)
     numpy_equal = six.endpoint.numpy_total == ranking.rankable[0].total_cost
     gain = six.improvement.full
     improved = [*gain.categories, gain.objective_total, gain.product_total]
     expected_gain = np.asarray([*six.baseline.full.categories, six.baseline.full.objective_total, six.baseline.full.product_total]) - np.asarray([*six.endpoint.full.categories, six.endpoint.full.objective_total, six.endpoint.full.product_total])
     improvement = np.asarray(improved).tobytes() == expected_gain.tobytes()
-    bounds = [_within_bound(c, six.endpoint, ranking),
-              _within_bound(c, six.baseline, _ranked(scheme, originals, np.empty(0), baseline, settings))]
+    bounds = [_within_bound(c, six.endpoint, ranking, low),
+              _within_bound(c, six.baseline, *_ranked(scheme, originals, np.empty(0), baseline, settings))]
     kinds = sorted({type(material).__name__ for material in design_materials(originals)})
     output.write_text(json.dumps({'jax_bitwise': actual, 'numpy_bitwise': numpy_equal, 'improvement_bitwise': improvement,
                                   'within_registered_sum_bound': bounds, 'measured_kept': MeasuredImpedance.__name__ in kinds}))

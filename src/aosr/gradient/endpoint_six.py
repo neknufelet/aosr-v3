@@ -1,6 +1,7 @@
 """六類終點的三組數；只消費既有聲壓，不求解完整模型。"""
 from __future__ import annotations
 
+import math
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -40,6 +41,8 @@ _FROZEN = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 type Categories = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
 CATEGORY_NAMES = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo',
                   'reverberation', 'channel_matching', 'low_frequency_response')
+# JAX（第三階段梯度目標）續用原本兩個低頻分項，正式評分 #1986 起用三項低頻尺：這一列兩邊的尺不同，絕不相減。
+_DIFFERENT_RULER = CATEGORY_NAMES.index('low_frequency_response')
 
 
 class SixScores(BaseModel):
@@ -61,7 +64,10 @@ class CrossoverNotes(BaseModel):
 
 
 class SixComparison(BaseModel):
-    """一套材料的替身誤差、實作差及兩邊逐類值；正差為完整較高或 JAX 較高。"""
+    """一套材料的替身誤差、實作差及兩邊逐類值；正差為完整較高或 JAX 較高。
+
+    實作差只比同一把尺的五類：低頻那一格記空值，總差是五類差照登記簿類權重加總（#1986）。在那之前存的檔六類都有值。
+    """
     model_config = _FROZEN
     reduced: SixScores
     full: SixScores
@@ -196,6 +202,16 @@ def _difference(base: float | None, end: float | None) -> float | None:
     return None if base is None or end is None else base - end
 
 
+def _same_ruler_differences(full: SixScores, numpy_categories: Categories, numpy_total: float | None,
+                            weights: NDArray[np.float64]) -> tuple[Categories, float | None]:
+    """JAX 減 numpy：逐類差（低頻兩邊的尺不同，記空值）與其餘五類照類權重加總的差；任一邊沒有總分就不給總差。"""
+    each = tuple(None if index == _DIFFERENT_RULER else _difference(jax_cost, reference)
+                 for index, (jax_cost, reference) in enumerate(zip(full.categories, numpy_categories, strict=True)))
+    parts = [float(weight) * value for weight, value in zip(weights, each, strict=True) if value is not None]
+    complete = full.product_total is not None and numpy_total is not None and len(parts) == len(each) - 1
+    return _categories(each), math.fsum(parts) if complete else None
+
+
 def score_comparison(context: ScoringContext, model: ReducedModel, designs: tuple[SurfaceDesign, ...],
                      theta: NDArray[np.float64], full: NDArray[np.complex128],
                      reduced: NDArray[np.complex128] | None, material_scheme: Scheme) -> SixComparison:
@@ -228,12 +244,12 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
     reduced_arrays, full_arrays = evaluate(reduced), evaluate(full)
     reduced_scores, full_scores = _reading(reduced_arrays, reduced, c), _reading(full_arrays, full, c)
     numpy_categories, numpy_total, unavailable = numpy_scores(context, material_scheme, full)
-    difference = _difference(full_scores.product_total, numpy_total)
+    differences, difference = _same_ruler_differences(full_scores, numpy_categories, numpy_total, c.category_weights)
     return SixComparison(reduced=reduced_scores, full=full_scores,
         surrogate_difference=_difference(full_scores.objective_total, reduced_scores.objective_total),
         numpy_categories=numpy_categories, numpy_total=numpy_total, numpy_unavailable_reason=unavailable,
         implementation_difference=difference,
-        implementation_categories=_categories(tuple(_difference(j, n) for j, n in zip(full_scores.categories, numpy_categories, strict=True))),
+        implementation_categories=differences,
         crossover=_notes(full_arrays))
 
 

@@ -14,17 +14,16 @@ from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_qua
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import PurposeSettings, SchemeResult
-from aosr.reporting.low_frequency_display import low_frequency_response_lines
+from aosr.reporting.low_frequency_display import low_frequency_response_description, low_frequency_response_lines
 from aosr.scoring.contract import QualityCategory
 from aosr.reporting.furniture_display import furniture_report_notes
 from aosr.reporting.display import (
     LABELS,
     LOW_FREQUENCY_DECAY_NOTE,
-    low_frequency_response_description,
 )
 from aosr.scoring.ranking_models import CandidateStatus, RankingHeader, RankingResult
 from aosr.scoring.recommendation import NotFinalReason, RecommendationStatus, ReviewStatus
-from aosr.scoring.stage_one_score import stage_one_settings_from_section
+from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint
 from aosr.search.layout_settings import Box, Span
 from aosr.search.outer_status import conclusion_message
 from aosr.search.report_calibration import CalibrationProgress, calibration_lines, calibration_progress
@@ -199,7 +198,7 @@ def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) ->
     """
     scoped = stage_one_scoped_categories()
     try:
-        current = stage_one_settings_from_section(registry.stage_one(store.settings.purpose)).fingerprint
+        current = low_frequency_settings_fingerprint(registry.stage_one(store.settings.purpose))
     except (KeyError, TypeError, ValueError):
         return False
     result = _read_result(store.baseline_path)

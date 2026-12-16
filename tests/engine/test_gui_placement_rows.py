@@ -35,9 +35,9 @@ def test_rows_and_convergence_come_from_the_ledgers(tmp_path: Path, best_result:
     assert row["params"] == {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0}
     low = _payload(best_result, QualityCategory.LOW_FREQUENCY_RESPONSE)
     if isinstance(low, LowFrequencyResponsePayload):
-        measured = [speaker.payload for speaker in low.evaluation.speakers if speaker.payload is not None]
-        assert row["ripple_db"] == max(item.own_line_ripple_rms_db for item in measured)
-        assert row["seats_db"] == max(item.seat_robustness_rms_db for item in measured)
+        assert low.evaluation.payload is not None
+        assert row["ripple_db"] == max(low.primary_ripple_rms_db)
+        assert row["seats_db"] == max(curve.seat_rms_db for curve in low.evaluation.payload.curves)
     else:  # 控制組沒算低頻有限元素：這一類沒有酬載就空著，不補 0
         assert row["ripple_db"] is None and row["seats_db"] is None
     reflections = _payload(best_result, QualityCategory.REFLECTIONS_AND_ECHO)

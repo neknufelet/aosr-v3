@@ -1,6 +1,6 @@
 """#921：第一階段那一段少一格時，源頭報設定錯並指名缺哪一格，名次段照常印得出整份報告。
 
-四格各少一次：計分範圍、兩個目標、權重表。設定完整時報告輸出照舊（對照組）。
+第二階段低頻頻響讀的三項低頻尺每一格各少一次：頻段、平滑、截尾、七個目標、四張權重表。設定完整時報告輸出照舊（對照組）。
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.scoring.stage_one_score import SETTING_KEYS
+from aosr.scoring.low_frequency_three_axis_settings import SETTING_KEYS
 from aosr.search.refine import RefineLedger, RefineRow
 from aosr.search.refine_run import header_for
 from aosr.search.report import build_report, render_text
@@ -52,7 +52,7 @@ def _store_with_scored_baseline(saved: SchemeResult, root: Path) -> tuple[Search
 
 
 def test_full_settings_report_still_prints_ranks(saved: SchemeResult, tmp_path: Path) -> None:
-    """對照組：四格齊全時報告照常印出名次，沒有排名失敗字樣。"""
+    """對照組：整段齊全時報告照常印出名次，沒有排名失敗字樣。"""
     store, path = _store_with_scored_baseline(saved, tmp_path / "search")
     text = render_text(build_report(store, quality_targets_path=path, run_date=RUN_DATE))
     assert "排名失敗" not in text

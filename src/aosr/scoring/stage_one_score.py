@@ -12,7 +12,8 @@
 不可估，不拿另一支湊。左右相干疊加今天算不了（報表只存能量），結果標「未評估」。
 
 登記簿條目住第一階段那一段（``QualityTargets.stage_one``），不另開用途、也不複製到第二階段的用途。
-從 2026-10-25（#558，老闆決定第二階段總分加入低頻）起，第二階段低頻頻響類讀同一段設定，
+從 2026-10-25（#558，老闆決定第二階段總分加入低頻）起，第二階段低頻頻響類也讀這一段；#1986 起它讀的是
+``low_frequency_three_axis.*`` 那幾格，這一支的 ``stage_one_low_frequency.*`` 改由第一階段與第三階段梯度目標讀。
 身分由新類自己的評估與代價設定指紋收；第一階段那一段仍不進整份登記簿指紋。原先分開存放的理由仍是：
 音色設定指紋（``timbre.py`` 的 ``fingerprint=registry.fingerprint``）、排名表頭（``ranking.py`` 的 ``_read_rules``）
 與聲道匹配（``channel_matching_settings.py`` 的 ``registry_fingerprint``）都抄整份登記簿指紋，另開一個用途照樣會

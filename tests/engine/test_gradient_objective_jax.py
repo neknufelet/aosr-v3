@@ -71,7 +71,10 @@ STAGE_ONE_FINGERPRINT = "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc
 # #1468（2026-12-05）早期反射窗 15→20 ms、出處字串補一句：整份登記簿指紋照新登記簿重錄；低頻類代價指紋是
 # sha256(整份登記簿指紋:第一階段指紋)，跟著重算；第一階段設定指紋不變。
 REGISTRY_FINGERPRINT = "1e224ad7d11a78c73b01f79b7f62037611e086a0b2c133d89090d25819e28903"
-LOW_FREQUENCY_COST_FINGERPRINT = "44f7f3ae59a27a3bd19de5fde71dd2b9e02acc143efb5e41b670159dd1a8a7ae"
+# #1986 第二階段低頻頻響改用三項低頻尺：這一類的設定指紋換成那把尺自己的，代價指紋（sha256(整份登記簿指紋:那把尺的指紋)）
+# 跟著重算；上面第一階段與整份登記簿兩個值都不變。
+THREE_AXIS_FINGERPRINT = "56796291a716aea00025e7666f54382486aa154a1b7693836418bb9d45726b07"
+LOW_FREQUENCY_COST_FINGERPRINT = "60ea9e5e3c300b67644cb10afa81d82086b02d8d582894d4fabc9fc8fc26faf5"
 # #1032：前三階段共用範圍已拆開；下列前七組改釘第三階段專用範圍，第一階段控制組指紋仍在上方。
 # 控制組（審查第 3 條）：原先以主線 a1be64b5 的第一階段原函式（``objective_constants`` ＋ ``objective_from_energies``）對
 # 這一支考卷每一組能量算的舊合分（直接、編譯後，``float.hex``），在主線那一份原始碼上先算好再釘（考卷不叫 git）。
@@ -568,8 +571,8 @@ def test_value_matches_numpy_reference(probe: Record) -> None:
 # ---- 5. 控制組 ----
 
 def test_control_fingerprints_unchanged() -> None:
-    """抓加代理三格動到第一階段名次或第二階段比較身分：第一階段設定指紋、整份登記簿指紋、第二階段低頻頻響類的
-    評估設定指紋與類代價指紋，都等於主線（加三格之前）的值。低頻頻響那條照主對話在主線量的那一組輸入重算。"""
+    """抓加代理三格動到第一階段名次或第二階段比較身分：第一階段設定指紋、整份登記簿指紋都等於主線（加三格之前）的值；
+    第二階段低頻頻響類的評估設定指紋與類代價指紋釘在 #1986 換成三項低頻尺之後的值（換尺本來就該換這兩個）。"""
     registry = load_quality_targets(config_path("quality_targets.toml"))
     assert stage_one_score_settings(registry, PURPOSE).fingerprint == STAGE_ONE_FINGERPRINT
     assert registry.fingerprint == REGISTRY_FINGERPRINT
@@ -583,7 +586,7 @@ def test_control_fingerprints_unchanged() -> None:
         candidate(*speakers, axis=LowFrequencyAxis.SEARCH_48), registry=registry, purpose=PURPOSE,
         scene_fingerprint="a" * 64, placement=POINT_PLACEMENT, provenance=_PROVENANCE)
     payload = measured.payload
-    assert isinstance(payload, LowFrequencyResponsePayload) and payload.settings_fingerprint == STAGE_ONE_FINGERPRINT
+    assert isinstance(payload, LowFrequencyResponsePayload) and payload.settings_fingerprint == THREE_AXIS_FINGERPRINT
     costed = cost_evaluation(measured, registry.stage_one(PURPOSE), registry.fingerprint)
     assert costed.category_cost is not None
     assert costed.category_cost.cost_settings_fingerprint == LOW_FREQUENCY_COST_FINGERPRINT

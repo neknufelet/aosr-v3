@@ -24,20 +24,30 @@ from aosr.scoring import ranking
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
 from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+from aosr.reporting.low_frequency_display import LOW_FREQUENCY_LABELS, low_frequency_response_description
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.ranking_models import ComponentLine
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
-from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, SCORED_RANGE_KEY, WEIGHTS_KEY
 from tests.engine._cross_cpu_tolerance import SCORING_ABS, SCORING_REL
-from tests.engine._stage_one_low_frequency_curves import DIRECTIONS, candidate, speaker
+from tests.engine._stage_one_low_frequency_curves import (
+    DIRECTIONS, candidate, independent_own_line_answer, speaker,
+)
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser
 from tests.engine.test_gui_compare_view import _renamed, _view
 from tests.engine.test_low_frequency_response_reload import saved as saved
 
 TARGETS = config_path("quality_targets.toml")
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
-NAMES: dict[str, str] = {PRINCIPAL: "主位起伏", ROBUSTNESS: "座位差異"}
-# 最差聲道照喇叭代號印中文；代號不在表裡就照印代號。
+PREFIX = "low_frequency_three_axis."
+WIDE_DIP_LOW = "wide_dip_rms_low_db"
+# 細項代號 → 畫面上的字，照軸分；權重是「細項權重 × 那一軸的權重」，兩張表都直接讀登記簿。
+AXES: dict[str, dict[str, str]] = {
+    "axis_low": {WIDE_DIP_LOW: "超低頻寬凹洞", "raw_peak_rms_low_db": "超低頻窄峰", "bass_deficit_db": "缺低頻"},
+    "axis_mid": {"wide_dip_rms_mid_db": "中低頻寬凹洞", "raw_peak_rms_mid_db": "中低頻窄峰",
+                 "lr_diff_rms_mid_db": "中低頻左右差"},
+    "axis_seat": {"seat_rms_db": "座位穩定度"}}
+NAMES: dict[str, str] = {name: text for items in AXES.values() for name, text in items.items()}
+# 最差點照喇叭代號印中文；代號不在表裡就照印代號。
 SPEAKER_NAMES: dict[str, str] = {"left": "左聲道喇叭", "right": "右聲道喇叭"}
 ZEROS = np.zeros(len(low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH_48)[0]))
 
@@ -58,23 +68,32 @@ def measured(result: SchemeResult, *speakers: StageOneSpeakerCurves) -> SchemeRe
         changed if item.category is LF else item for item in result.candidate.evaluations)})})
 
 
+def _table(section: QualityPurpose, key: str) -> dict[str, float]:
+    entry = section.entry(key)
+    assert isinstance(entry, WeightTable)
+    return {item.name: item.value for item in entry.item}
+
+
+def _band(section: QualityPurpose, name: str) -> str:
+    entry = section.entry(PREFIX + name)
+    assert isinstance(entry, SettingEntry) and isinstance(entry.value, tuple)
+    low, high = entry.value
+    return f"{low:g}～{high:g} Hz"
+
+
 def expected_description(registry: QualityTargets, purpose: str) -> str:
-    """說明句的答案直接讀登記簿兩格，不呼叫被測的說明函式。"""
-    bounds = registry.stage_one(purpose).entry(SCORED_RANGE_KEY)
-    weights = registry.purpose(purpose).entry("ranking.category_weights")
-    assert isinstance(bounds, SettingEntry) and isinstance(bounds.value, tuple)
-    assert isinstance(weights, WeightTable)
-    weight = next(item.value for item in weights.item if item.name == LF.value)
-    low, high = bounds.value
-    return (f"{low:g}～{high:g} Hz 的主位起伏與座位差異，量法沿用第一階段；"
+    """說明句的答案直接讀登記簿那幾格，不呼叫被測的說明函式。"""
+    section = registry.stage_one(purpose)
+    weight = _table(registry.purpose(purpose), "ranking.category_weights")[LF.value]
+    return (f"超低頻 {_band(section, 'low_band_hz')}、中低頻 {_band(section, 'mid_band_hz')}、"
+            f"座位穩定度 {_band(section, 'seat_range_hz')}，三項相加、越小越好；"
             f"類權重 {weight:g} 是暫定工程選擇，不宣稱聽感校準")
 
 
 def test_shared_labels_and_description_read_registry(saved: SchemeResult, tmp_path: Path) -> None:
-    from aosr.reporting.display import LABELS, low_frequency_response_description
     from tests.engine.test_stage_one_score import _rewrite
-    assert {key: LABELS[key] for key in NAMES} == NAMES
-    paths = (TARGETS, _rewrite(tmp_path, f'key = "{SCORED_RANGE_KEY}"', "value", [35.0, 240.0]))
+    assert {key: LOW_FREQUENCY_LABELS[key] for key in NAMES} == NAMES
+    paths = (TARGETS, _rewrite(tmp_path, f'key = "{PREFIX}seat_range_hz"', "value", [35.0, 240.0]))
     registries = [load_quality_targets(path) for path in paths]
     original = registries[0]
     purpose = original.purpose(saved.scheme.purpose)
@@ -94,19 +113,17 @@ def test_shared_labels_and_description_read_registry(saved: SchemeResult, tmp_pa
 def test_component_values_weights_and_unchanged_ranking(saved: SchemeResult, monkeypatch: pytest.MonkeyPatch,
                                                          tmp_path: Path, own_weight: float | None) -> None:
     from tests.engine.test_stage_one_score import _rewrite
-    path = TARGETS if own_weight is None else _rewrite(tmp_path, f'name = "{PRINCIPAL}"', "value", own_weight)
+    path = TARGETS if own_weight is None else _rewrite(tmp_path, f'name = "{WIDE_DIP_LOW}"', "value", own_weight)
     registry = load_quality_targets(path)
     pair = (saved, _renamed(saved, "other"))
     after = compare_results(pair, quality_targets=registry, run_date=saved.run_date)
     section = registry.stage_one(saved.scheme.purpose)
-    table = section.entry(WEIGHTS_KEY)
-    assert isinstance(table, WeightTable)
-    weights = {item.name: item.value for item in table.item}
-    if own_weight is not None:
-        assert weights[PRINCIPAL] == own_weight
+    sums = _table(section, f"{PREFIX}sum3_weights")
+    weights = {name: value * sums[axis] for axis in AXES for name, value in _table(section, f"{PREFIX}{axis}_weights").items()}
+    assert weights[WIDE_DIP_LOW] == (2.5 if own_weight is None else own_weight)
     references: dict[str, float] = {}
     for name in NAMES:
-        entry = section.entry(f"stage_one_low_frequency.{name}")
+        entry = section.entry(PREFIX + name)
         assert isinstance(entry, TargetEntry) and entry.cost_shape == "less_is_better" and entry.value == 0.0
         references[name] = entry.worse_reference
     for row in after.rankable:
@@ -143,14 +160,18 @@ def test_component_values_weights_and_unchanged_ranking(saved: SchemeResult, mon
 
 
 def assert_details(text: str, evaluation: CategoryEvaluation) -> None:
+    """七個細項各印一次原始 dB，最差的座位指名是哪一支喇叭；最差的座位從存下的逐座位數字另外找。"""
+    assert {item.name for item in evaluation.raw_quantities} == set(NAMES)
     for item in evaluation.raw_quantities:
-        assert f"{NAMES[item.name]} {item.value:.3f} dB（逐聲道平均）" in text
+        how = "左右相減" if item.name == "lr_diff_rms_mid_db" else "逐聲道平均"
+        assert f"{NAMES[item.name]} {item.value:.3f} dB（{how}）" in text
     payload = evaluation.payload
-    assert isinstance(payload, LowFrequencyResponsePayload)
-    worst = payload.worst_channel.speaker_id
-    assert f"最差聲道 {SPEAKER_NAMES.get(worst, worst)}（只提醒、不淘汰）" in text
-    low, high = payload.scored_range_hz
-    assert f"計分範圍 {low:g}～{high:g} Hz" in text
+    assert isinstance(payload, LowFrequencyResponsePayload) and payload.evaluation.payload is not None
+    seats = [seat for curve in payload.evaluation.payload.curves for seat in curve.seats]
+    worst = max(seats, key=lambda seat: seat.difference_rms_db)
+    assert f"座位差最大 {worst.difference_rms_db:.3f} dB" in text
+    assert f"（{SPEAKER_NAMES.get(worst.speaker_id, worst.speaker_id)}）" in text
+    assert "寬凹洞最差 " in text and "窄峰最差 " in text
     assert payload.channel_summation_text in text
 
 
@@ -171,15 +192,17 @@ def test_result_and_comparison_details(saved: SchemeResult) -> None:
         f"A：{description}", f"B：{description}"}
 
 
-def test_worst_channel_names_the_right_speaker_when_it_is_worse(saved: SchemeResult) -> None:
-    # 右聲道六方向偏得比左聲道多，最差聲道就該印右聲道；只造左聲道最差的題分不出「永遠印左」（審查補）。
+def test_worst_seat_names_the_right_speaker_when_it_is_worse(saved: SchemeResult) -> None:
+    # 右聲道六方向偏得比左聲道多，座位差最大那一句就該指右聲道；只造左聲道最差的題分不出「永遠印左」（審查補）。
     changed = measured(saved, speaker(ZEROS, {name: ZEROS + 1.0 for name in DIRECTIONS}, speaker_id="left"),
                        speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}, speaker_id="right"))
     payload = low_frequency(changed).payload
-    assert isinstance(payload, LowFrequencyResponsePayload) and payload.worst_channel.speaker_id == "right"
+    assert isinstance(payload, LowFrequencyResponsePayload) and payload.evaluation.payload is not None
+    assert payload.evaluation.payload.worst_seat.speaker_id == "right"
     row = next(item for item in build_result_view(changed, quality_targets_path=TARGETS).categories
                if item.category == LF.value)
-    assert "最差聲道 右聲道喇叭（只提醒、不淘汰）" in row.note
+    line, = (item for item in row.note.split("\n") if item.startswith("座位差最大"))
+    assert line.startswith("座位差最大 6.000 dB") and line.endswith("（右聲道喇叭）")
     assert_details(row.note, low_frequency(changed))
 
 
@@ -190,15 +213,16 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(
     ripple = 3.0 * np.sin(np.arange(len(ZEROS)))
     changed = measured(saved, speaker(ZEROS, {name: ZEROS + 1.0 for name in DIRECTIONS}, speaker_id="left"),
                        speaker(ripple, {name: ripple + 6.0 for name in DIRECTIONS}, speaker_id="right"))
-    payload = low_frequency(changed).payload
-    assert isinstance(payload, LowFrequencyResponsePayload)
-    own = {item.speaker_id: item.payload for item in payload.evaluation.speakers}
-    assert all(value is not None for value in own.values()) and set(own) == {"left", "right"}
+    # 答案另外算：主位起伏是扣掉自己那條直線（30–300 Hz）剩下的均方根，座位差異是造好的固定偏移。
+    frequencies = np.asarray(low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH_48)[0])
+    ripples = {side: independent_own_line_answer(frequencies, curve, (30.0, 300.0))[0]
+               for side, curve in (("left", ZEROS), ("right", ripple))}
+    offsets = {"left": 1.0, "right": 6.0}
     roles = {channel.speaker_id: channel.role for channel in changed.scheme.channel_group.channels}
     view = build_result_view(changed, quality_targets_path=TARGETS)
     _, low, seats, _, _ = build_summary(changed, view, load_quality_targets(TARGETS)).figures
-    assert low.channels == {roles[key]: f"{value.own_line_ripple_rms_db:.1f} dB" for key, value in own.items() if value}
-    assert seats.channels == {roles[key]: f"{value.seat_robustness_rms_db:.1f} dB" for key, value in own.items() if value}
+    assert low.channels == {roles[key]: f"{value:.1f} dB" for key, value in ripples.items()}
+    assert seats.channels == {roles[key]: f"{value:.1f} dB" for key, value in offsets.items()}
     assert len(set(low.channels.values())) == len(set(seats.channels.values())) == 2
     _save(tmp_path, changed)
 
@@ -245,6 +269,7 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(
     (ReasonCode.INSUFFICIENT_POINTS, "低頻資料點不足"),
     (ReasonCode.SCORING_RANGE_GAP, "低頻計分範圍有缺段"),
     (ReasonCode.LOW_FREQUENCY_SEAT_LAYOUT_INVALID, "低頻量法需要主位加前後左右上下六方向"),
+    (ReasonCode.SPEAKER_PAIR_REQUIRED, "低頻量法需要左右各一支喇叭"),
 ])
 def test_unavailable_reason_visible(saved: SchemeResult, reason: ReasonCode, chinese: str,
                                     capsys: pytest.CaptureFixture[str]) -> None:
@@ -326,10 +351,10 @@ def test_capability_description_and_outputs_include_low_frequency() -> None:
 
 
 def test_missing_raw_quantity_leaves_the_component_raw_value_blank(saved: SchemeResult) -> None:
-    # 原始量缺一項時分項列留空，不讓展示欄擋住整次排名；類代價照第一階段合分（審查補）。
+    # 原始量缺一項時分項列留空，不讓展示欄擋住整次排名；類代價照三項低頻尺合分（審查補）。
     evaluation = low_frequency(saved)
     partial = evaluation.model_copy(update={"raw_quantities": tuple(
-        item for item in evaluation.raw_quantities if item.name == PRINCIPAL)})
+        item for item in evaluation.raw_quantities if item.name == WIDE_DIP_LOW)})
     changed = saved.model_copy(update={"candidate": saved.candidate.model_copy(update={"evaluations": tuple(
         partial if item.category is LF else item for item in saved.candidate.evaluations)})})
     registry = load_quality_targets(TARGETS)
@@ -338,4 +363,5 @@ def test_missing_raw_quantity_leaves_the_component_raw_value_blank(saved: Scheme
                       if line.identity.category is LF) for result in (saved, changed))
     assert cut.category_cost == full.category_cost
     assert {item.name: item.raw_value for item in cut.components} == {
-        PRINCIPAL: next(item.value for item in evaluation.raw_quantities if item.name == PRINCIPAL), ROBUSTNESS: None}
+        **dict.fromkeys(NAMES),
+        WIDE_DIP_LOW: next(item.value for item in evaluation.raw_quantities if item.name == WIDE_DIP_LOW)}

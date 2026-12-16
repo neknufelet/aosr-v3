@@ -2,8 +2,8 @@
 
 只讀結果裡已經算好的評估與結果頁那一份（:class:`~aosr.gui.result_view.ResultView`），不另立量法也不另訂線：
 - 殘響：500 與 1000 Hz 兩帶 T20 的平均，目標與「太短／太長」照那兩帶的逐帶判定（跟殘響表同一份）。
-- 主位低頻起伏：低頻頻響評估的「主位起伏」原值（逐聲道平均），計分範圍照評估。沒有登記目標線，所以不判好壞。
-- 座位間差異：同一份評估的「座位間差異」原值（逐聲道平均，主位與周圍點）。同樣不判好壞。
+- 主位低頻起伏：低頻頻響評估存下的主位起伏（逐聲道平均），範圍照評估；只給人看，不是那一類的分數。沒有目標線，不判好壞。
+- 座位間差異：同一份評估周圍點對主位的差（逐聲道平均）。同樣不判好壞。
 - 最強早期反射：主位、時間窗內、兩支喇叭裡最大的那一條（相對直達），寫打到哪一面、晚多少。
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -101,31 +102,25 @@ def _mixed_text(bands: list[ReverberationBandView]) -> str:
 
 
 def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "seats"]) -> SummaryFigure:
-    evaluation = next((item for item in result.candidate.evaluations
-                       if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE), None)
-    name = "own_line_ripple_rms_db" if key == "low_frequency" else "seat_robustness_rms_db"
-    value = None if evaluation is None else next(
-        (item.value for item in evaluation.raw_quantities if item.name == name), None)
-    payload = None if evaluation is None else evaluation.payload
-    span = (f"{payload.scored_range_hz[0]:g}–{payload.scored_range_hz[1]:g} Hz"
-            if isinstance(payload, LowFrequencyResponsePayload) else "")
+    payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
+    own, span = dict[str, float](), ""
+    if isinstance(payload, LowFrequencyResponsePayload):
+        own = payload.ripples_db if key == "low_frequency" else payload.seat_differences_db
+        low, high = payload.ripple_range_hz
+        span = f"{low:g}–{high:g} Hz · 不計分"  # 三項低頻尺不含主位起伏，這一格只列出。
     around = sum(1 for point in result.scheme.receiver_set.points if point.role.value == "surrounding")
     detail = span if key == "low_frequency" else f"主位與周圍 {around} 點"
     return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value,
                          label="主位低頻起伏" if key == "low_frequency" else "座位間差異",
-                         value_text="量不到" if value is None else f"{value:.1f} dB",
+                         value_text=f"{math.fsum(own.values()) / len(own):.1f} dB" if own else "量不到",
                          target_text="", detail_text=detail, verdict="none",
-                         channels=_channel_texts(result, payload, name))
+                         channels=_channel_texts(result, own))
 
 
-def _channel_texts(result: SchemeResult, payload: object, name: str) -> dict[str, str]:
+def _channel_texts(result: SchemeResult, own: dict[str, float]) -> dict[str, str]:
     """各聲道自己的那一個數（聲道角色 → 字）；沒有低頻評估是空的。"""
-    if not isinstance(payload, LowFrequencyResponsePayload):
-        return {}
     roles = {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels}
-    return {str(roles.get(speaker.speaker_id, speaker.speaker_id)):
-            "量不到" if speaker.payload is None else f"{getattr(speaker.payload, name):.1f} dB"
-            for speaker in payload.evaluation.speakers}
+    return {str(roles.get(speaker, speaker)): f"{value:.1f} dB" for speaker, value in own.items()}
 
 
 def _strongest(result: SchemeResult) -> ReflectionPath | None:
