@@ -6,7 +6,7 @@ status: accepted
 kind: product
 supersedes: ""
 superseded_by: ""
-summary: "Florian 2026-12-16 三題都回「照建議」。早期反射 0→20 ms 的權重線性從 1.0 降到 0.5；專業控制室（RFZ）四區門檻 −15 dB，家用前、後、上下 −10 dB、側牆 −6 dB。配擺位時每個門窗三選一（原樣、厚窗簾、活動板），配材料時預設只准可拆的做法。先解板邊平滑過渡，再加左右成對的固定側反射板，自動搜角度之後再談。反射這一棒已施工，門窗與側板兩棒未施工。"
+summary: "Florian 2026-12-16 三題都回「照建議」。早期反射 0→20 ms 的權重線性從 1.0 降到 0.5；專業控制室（RFZ）四區門檻 −15 dB，家用前、後、上下 −10 dB、側牆 −6 dB。配擺位時每個門窗三選一（原樣、厚窗簾、活動板），配材料時預設只准可拆的做法。先解板邊平滑過渡，再加左右成對的固定側反射板，自動搜角度之後再談。反射已施工；門窗的材料與後端檢查已施工、畫面未施工；側板未施工。"
 ---
 
 # 第 3 波：早期反射越早罰越重、分家用與專業兩套門檻，門窗三選一，先解板邊跳動再加固定側反射板
@@ -61,7 +61,7 @@ summary: "Florian 2026-12-16 三題都回「照建議」。早期反射 0→20 m
 - `設定 src/aosr/config/data/quality_targets.toml purpose[name=dedicated_two_channel_listening_room].setting[key=reflections_and_echo.zone_threshold_db.lateral].value = -6.0`
 - `設定 src/aosr/config/data/quality_targets.toml purpose[name=professional_control_room_rfz].setting[key=reflections_and_echo.zone_threshold_db.lateral].value = -15.0`
 
-### 二、門窗處置（已拍板、未施工）
+### 二、門窗處置（材料、資料格式與後端檢查已施工，#1979；畫面未施工）
 
 第二階段（配擺位）每個門窗給三種處置，不動它的尺寸和位置：
 
@@ -82,7 +82,7 @@ summary: "Florian 2026-12-16 三題都回「照建議」。早期反射 0→20 m
 | 棒 | 內容 | 狀態 |
 |---|---|---|
 | W3-B（#1984） | 時間權重、家用與專業兩套門檻、評分與可微版同步、這張紙 | 這支施工 |
-| W3-A（#1979，另有畫面預覽） | 門窗三選一、配材料時預設只准可拆做法 | 未施工 |
+| W3-A（#1979，另有畫面預覽） | 門窗三選一、配材料時預設只准可拆做法 | 材料與後端檢查已合進主線，畫面未施工 |
 | W3-C（#702 與固定側板） | 板邊平滑過渡、左右成對固定側反射板 | 未施工 |
 
 ### 五、取代與承接
