@@ -36,6 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--trial-number", type=int)
     run.add_argument("--placement-shift", help="搜尋擺位移位點的具名移位")
     run.add_argument("--fem-parts", type=Path, nargs="+")
+    run.add_argument("--room-prep", type=Path, help="同一間房已經算好的房間預備檔（room-prep 存的）；不給就自己算")
     run.add_argument("--views-out", type=Path, help="另存結果頁要畫的資料（反射路徑、聽位能量、低頻聲壓場）")
     stage = sub.add_parser("stage-one", help="單一方案只算有限元素並存第一階段分數")
     stage.add_argument("scheme", type=Path)
@@ -55,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     sliced.add_argument("--capabilities", type=Path, required=True)
     sliced.add_argument("--engine-commit", required=True)
     sliced.add_argument("--gpu-slots", type=int, default=1, help="這一段同時准幾支上卡（開分片的父行程照規定表寫）")
+    _add_room_prep(sub.add_parser("room-prep", help="先算好只看房間與材料的那一段並原子存檔，給同一間房的其他擺位共用"))
     compare = sub.add_parser("compare", help="並排比較多份已存結果")
     compare.add_argument("results", type=Path, nargs="+")
     compare.add_argument("--capabilities", type=Path, required=True)
@@ -72,6 +74,14 @@ def _parser() -> argparse.ArgumentParser:
     modal.add_argument("--engine-commit")
     modal.add_argument("--capabilities", type=Path)
     return parser
+
+
+def _add_room_prep(prep: argparse.ArgumentParser) -> None:
+    prep.add_argument("scheme", type=Path)
+    prep.add_argument("--out", type=Path, required=True)
+    prep.add_argument("--capabilities", type=Path, required=True)
+    prep.add_argument("--engine-commit", required=True)
+    prep.add_argument("--physics-identity", help="搜尋快照的物理身分；開跑時量到的不同就不算、不寫檔")
 
 
 def _print_result(result: SchemeResult, ranking: RankingResult, *, emit_furniture_reason: bool = True,
@@ -251,6 +261,13 @@ def _run(args: argparse.Namespace) -> int:
         # 這一跑自己解有限元素（算這間房）：單一行程，在這裡報實際用了什麼（#1639）。
         from aosr.reporting.fem_devices import in_process_fem_compute
         in_process_fem_compute("room_run_fem")
+    preparation = None
+    if args.room_prep is not None:
+        from aosr.reporting.room_prep_store import RoomPrepIdentityMismatch, load_room_preparation
+        try:
+            preparation = load_room_preparation(args.room_prep, physics_identity=physics_before)
+        except RoomPrepIdentityMismatch as exc:
+            return _changed(str(exc))
     if args.views_out is not None:
         # 同一路徑重跑時，上一跑留下的圖不能冒充這一跑的；清不掉只講原因，主結果照算（寫圖那一步會再講一次）。
         try:
@@ -259,7 +276,7 @@ def _run(args: argparse.Namespace) -> int:
             sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
     views, result = _solve_views_and_scheme(
         args, scheme=scheme, table=table, directivity=directivity, target_path=target_path,
-        before=before, physics_before=physics_before, run_date=run_date, energies=energies,
+        before=before, physics_before=physics_before, run_date=run_date, energies=energies, preparation=preparation,
     )
     if fem_device is not None:
         from aosr.physics.fem_sweep import take_short_of_target
@@ -286,6 +303,7 @@ def _run(args: argparse.Namespace) -> int:
 def _solve_views_and_scheme(
     args: argparse.Namespace, *, scheme: Scheme, table: CapabilityTable, directivity: DirectivityDefaults,
     target_path: Path, before: str, physics_before: str, run_date: date, energies: dict[tuple[str, str], tuple[float, ...]] | None,
+    preparation: RoomPreparation | None = None,
 ) -> tuple[tuple[dict[tuple[str, str], ReportInput], FieldSolve | None] | None, SchemeResult]:
     """在保護 gmsh 訊號處置下求解結果頁場量與主管線方案（不改動計算指紋與閉包順序）。"""
     from aosr.geometry.gmsh_signals import keep_signal_handlers
@@ -303,7 +321,7 @@ def _solve_views_and_scheme(
                             directivity=directivity, quality_targets_path=target_path,
                             engine_commit=args.engine_commit, program_fingerprint=before,
                             physics_identity=physics_before,
-                            run_date=run_date, origin=_origin(args), fem_energies=energies)
+                            run_date=run_date, origin=_origin(args), fem_energies=energies, preparation=preparation)
     return views, result
 
 
@@ -402,6 +420,23 @@ def _fem_slice(args: argparse.Namespace) -> int:
     if _identities_changed(args.capabilities, before, physics_before):
         return PROGRAM_CHANGED_EXIT
     _write_fem_part(shard, args.out, time.perf_counter() - start)
+    return 0
+
+
+def _room_prep(args: argparse.Namespace) -> int:
+    """只算跟擺位無關的那一段：開跑與寫檔前各量一次身分，都穩定才原子寫檔；成功不印字。"""
+    before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    if args.physics_identity is not None and args.physics_identity != physics_before:
+        return _changed(f"物理身分跟搜尋快照不同：快照 {args.physics_identity}，本次 {physics_before}；房間預備不算")
+    from aosr.reporting.physics_stage import prepare_checked_room
+    from aosr.reporting.room_prep_store import save_room_preparation
+    from aosr.reporting.scheme import load_scheme
+    from aosr.reporting.validation import checked_scheme_inputs
+    _scheme, documents = checked_scheme_inputs(load_scheme(args.scheme), capabilities=table, directivity=directivity)
+    preparation = prepare_checked_room(documents)
+    if _identities_changed(args.capabilities, before, physics_before):
+        return PROGRAM_CHANGED_EXIT
+    save_room_preparation(preparation, args.out, physics_identity=physics_before)
     return 0
 
 
@@ -642,7 +677,7 @@ def _origin(args: argparse.Namespace) -> ResultOrigin:
 def main(argv: list[str] | None = None) -> int:
     """選擇 run 或 compare；日期只在此層從時鐘取得。亦可印 identity 物理身分。
 
-    fem-slice 存批次分片；run --fem-parts 讀包裝注入，拒收時不退回有限元素求解。
+    fem-slice 存批次分片、room-prep 存同一間房共用的預備；run --fem-parts 讀包裝注入，拒收時不退回有限元素求解。
     """
     runtime.configure_calculation_jax()
     parser = _parser()
@@ -664,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
             except ValidationError as error:
                 parser.error(str(error))
         return _execute_calculation(args)
-    if args.command in ("fem-slice", "stage-one"):
+    if args.command in ("fem-slice", "room-prep"):
         return _execute_calculation(args)
     if args.command == "identity":
         return _identity(args)
@@ -713,11 +748,13 @@ def _modal(args: argparse.Namespace) -> int:
 def _execute_calculation(args: argparse.Namespace) -> int:
     """輸入、分片或檔案錯誤留下原因並非零離開；顯卡不能用（#1639）一律照實報錯，不改用處理器。"""
     try:
-        if args.command == "run" and args.fem_parts is None:
+        if args.command == "run" and args.fem_parts is None and args.room_prep is None:
             return _run(args)
         try:
             if args.command == "stage-one":
                 return _stage_one(args)
+            if args.command == "room-prep":
+                return _room_prep(args)
             return _fem_slice(args) if args.command == "fem-slice" else _run(args)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             sys.stderr.write(f"{exc}\n")
@@ -745,6 +782,7 @@ if TYPE_CHECKING:
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.physics.report_io import ReportInput
+    from aosr.physics.room_preparation import RoomPreparation
     from aosr.reporting.fem_slices import FemShard
     from aosr.reporting.result import ResultOrigin, SchemeResult
     from aosr.reporting.run_views import RunViews

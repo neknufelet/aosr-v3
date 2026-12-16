@@ -360,6 +360,17 @@ def _check_direct_paths(shared: _Shared, sources: Mapping[str, Point], receivers
         raise ValueError("直達路徑被家具擋住，不符合擺位要求；" + "；".join(reasons))
 
 
+def _one_by_one_energies(shared: _Shared, sources: Mapping[str, Point], receivers: Mapping[str, Point],
+                         ) -> dict[tuple[str, str], tuple[float, ...]]:
+    """單份入口：每一對各解一次有限元素。"""
+    return {
+        (source_name, receiver_name): report._solve_fem_energy(
+            room=shared.room, source=source, receiver=receiver, wall_impedances=shared.fem_wall_impedances,
+            frequencies_hz=shared.fem_frequencies_hz, density_kg_m3=shared.density_kg_m3,
+            sound_speed_m_s=shared.sound_speed_m_s)
+        for source_name, source in sources.items() for receiver_name, receiver in receivers.items()}
+
+
 def solve_reports(
     *, source_model: SourceModelSpec, room: Room, sources: Mapping[str, Point], receivers: Mapping[str, Point],
     sound_speed_m_s: float, density_kg_m3: float,
@@ -410,16 +421,7 @@ def solve_reports(
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
         )
     else:
-        energies = {
-            (source_name, receiver_name): report._solve_fem_energy(
-                room=room, source=source, receiver=receiver,
-                wall_impedances=shared.fem_wall_impedances,
-                frequencies_hz=shared.fem_frequencies_hz,
-                density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
-            )
-            for source_name, source in sources.items()
-            for receiver_name, receiver in receivers.items()
-        }
+        energies = _one_by_one_energies(shared, sources, receivers)
     dense, dense_notes = _dense_early(shared, sources, receivers)
     shared = _with_normal_rows(shared)
     return {
