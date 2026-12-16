@@ -61,6 +61,7 @@ from aosr.scoring.timbre import (
     evaluate_timbre,
     timbre_input_from_report,
 )
+from aosr.scoring.timbre_settings import load_timbre_settings
 from aosr.scoring.timbre_channels import (
     TIMBRE_CHANNELS_EVALUATOR_VERSION,
     evaluate_timbre_channels,
