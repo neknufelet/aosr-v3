@@ -10,8 +10,11 @@ from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, symmetry_document
 Doc = dict[str, object]
 DOOR, WINDOW, GYPSUM = "door_wood_solid", "glass_double_gap30", "gypsum_double_13mm_stud"
 CURTAIN = "curtain_heavy_cotton_draped"
+GLASS = "glass_single_3mm"
 PANEL, OTHER_PANEL = "glass_wool_48k_50mm", "perforated_0p8mm_d10_gw24k_50mm"
 WOOL = "glass_wool_48k"
+# 不是材料庫任何一筆的整面阻抗：程式單看它認不出是牆還是門窗。
+PLAIN: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 71500.0}
 
 
 def surface(code: str) -> Doc:

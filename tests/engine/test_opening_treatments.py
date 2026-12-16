@@ -11,7 +11,9 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.gui.opening_contract import ORIGINAL, TREATMENT_WORDS, OpeningTreatment, OpeningZone
+from aosr.gui.opening_lock import OpeningScene
 from aosr.gui.opening_treatments import OpeningTreatmentError, resolve_treatment, treat_openings
+from aosr.gui.zone_construction import comparison_walls
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, FixedEntry, builtin_entries, fixed_surface
@@ -20,7 +22,7 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._opening_cases import (
-    CURTAIN, DOOR, GYPSUM, OTHER_PANEL, PANEL, WOOL, Doc, design, front_zones, mounted, room, surface,
+    CURTAIN, DOOR, GLASS, GYPSUM, OTHER_PANEL, PANEL, PLAIN, WOOL, Doc, design, front_zones, mounted, room, surface,
 )
 
 LIBRARY = builtin_entries()
@@ -69,6 +71,23 @@ def test_empty_extra_or_unknown_choices_are_refused(bad: Doc) -> None:
 def test_a_malformed_opening_record_is_refused(bad: Doc) -> None:
     with pytest.raises(ValidationError):
         OpeningZone.model_validate(bad)
+
+
+def test_the_record_takes_every_builtin_opening_and_no_other_builtin_material() -> None:
+    """處置之前那一片只收門窗（PR #1983 第一輪審查必改 2）：內建每一筆逐筆核，收不收跟門窗鎖認門窗的判法一致。"""
+    scene, taken = OpeningScene(_scheme().scene.room_m), []
+    for entry in LIBRARY:
+        material = fixed_surface(entry)
+        if material is None:
+            continue
+        try:
+            OpeningZone.model_validate({"original": material.model_dump(mode="json")})
+        except ValidationError as refused:
+            assert entry.label in str(refused) and not scene.is_opening_material(material), entry.id
+        else:
+            assert scene.is_opening_material(material), f"「{entry.label}」不是門窗，紀錄卻收了"
+            taken.append(entry.id)
+    assert {DOOR, GLASS} <= set(taken) and OpeningZone.model_validate({"original": PLAIN}).original is not None
 
 
 def test_each_choice_gives_its_material() -> None:
@@ -143,6 +162,31 @@ def test_what_is_not_an_opening_or_cannot_be_traced_is_refused_whole() -> None:
         treat_openings(_scheme(surface(CURTAIN)), {"x0": {"a": ORIGINAL}}, LIBRARY)
     with pytest.raises(OpeningTreatmentError, match="已經貼了一層"):
         resolve_treatment(MountedOnWall.model_validate(mounted(PANEL, surface(DOOR))), CURTAINED, LIBRARY)
+
+
+@pytest.mark.parametrize("treatment", [ORIGINAL, CURTAINED, PANELLED])
+@pytest.mark.parametrize("forged", ["builtin_wall", "own_wall"])
+def test_a_forged_record_never_turns_the_glass_into_a_wall(forged: str, treatment: OpeningTreatment) -> None:
+    """現在是玻璃、紀錄卻說處置之前是一面牆：不准照紀錄還原成牆，也不准把牆記下去。"""
+    own = ConstructionEntry.model_validate(construction(id="exam_own_wall", label="自編隔間牆"))
+    wall = surface(GYPSUM) if forged == "builtin_wall" else own.preview_assembly().model_dump(mode="json")
+    with pytest.raises(ValueError, match="不是門窗"):
+        record = OpeningZone.model_validate({"original": wall})
+        treat_openings(_scheme(surface(GLASS)), {"x0": {"a": treatment}}, (*LIBRARY, own), records={"x0": {"a": record}})
+
+
+def test_the_original_scheme_settles_what_the_opening_was() -> None:
+    """給了原方案就照它核（跟第三階段的鎖同一支）：認不出的牆、別種門都不收；對得上的照還原；沒紀錄時照原方案找回那一片。"""
+    prior = comparison_walls(_scheme(surface(GLASS)))
+    treat = {"x0": {"a": ORIGINAL}}
+    for wrong in (PLAIN, surface(DOOR)):
+        records = {"x0": {"a": OpeningZone.model_validate({"original": wrong})}}
+        with pytest.raises(OpeningTreatmentError, match="對不上"):
+            treat_openings(_scheme(surface(CURTAIN)), treat, LIBRARY, records=records, original=prior)
+    right = {"x0": {"a": OpeningZone.model_validate({"original": surface(GLASS)})}}
+    for now, records in ((CURTAIN, right), (GYPSUM, right), (GYPSUM, {})):
+        after, made = treat_openings(_scheme(surface(now)), treat, LIBRARY, records=records, original=prior)
+        assert _zone(after).material == _material(GLASS) and made["x0"]["a"].original == _material(GLASS)
 
 
 def test_wool_already_glued_to_the_door_does_not_hide_the_door() -> None:
