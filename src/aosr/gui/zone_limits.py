@@ -62,7 +62,7 @@ from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_block_names import FaceLabel, limit_block_name, show_limit_faces
-from aosr.gui.zone_limit_context import ZoneLimitContext, has_effective_area
+from aosr.gui.zone_limit_context import Problem as Problem, ZoneLimitContext, has_effective_area
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
@@ -70,7 +70,7 @@ from aosr.gui.zone_construction import (
 )
 from aosr.gui.zone_targets import (
     CandidateSelection as CandidateSelection, DepthTargets as DepthTargets, EffectiveCandidates, catalog_candidates,
-    catalog_fixed_fit, default_candidates, depths_outside_cap, target_fits as target_fits, unknown_codes,
+    catalog_fixed_fit, catalog_refusal, default_candidates, depths_outside_cap, target_fits as target_fits, unknown_codes,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
@@ -83,7 +83,6 @@ from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
-Level = Literal["red", "warn", "note"]
 LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設"}
 WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
@@ -140,15 +139,6 @@ class DepthCap:
         if self.backing_m > 0:
             return f"{self.value_m:g} 公尺（{LEVEL_WORDS[self.level]}的上限扣掉背後 {self.backing_m:g} 公尺）"
         return f"{self.value_m:g} 公尺（{LEVEL_WORDS[self.level]}的上限）"
-
-
-class Problem(BaseModel):
-    """一條沒過的限制：代號、白話、輕重（紅＝擋、警告與說明只顯示）。"""
-
-    model_config = ConfigDict(frozen=True)
-    code: str
-    level: Level
-    text: str
 
 
 def depth_cap(design: DesignSettings | None, wall: str, zone: str) -> DepthCap | None:
@@ -641,9 +631,7 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
                              text=f"准用清單裡的「{code}」材料庫裡找不到（可能刪了）：請在清單裡拿掉它，或換一筆")
                      for code in (unknown_codes(item.allowed, listed) if listed.whole_library else ())]
         # 型錄表面（門、窗、石膏板牆這類原有表面）不當最佳化候選：當場標紅講白話理由（逐塊審主線第五步 Astra 5b 5-08）。
-        problems += [Problem(code="catalog_candidate", level="red",
-                             text=f"准用清單裡的「{listed.label(code)}」是型錄表面（門、窗、石膏板牆這類原有表面），"
-                                  "不能當最佳化候選：請在清單裡拿掉它")
+        problems += [Problem(code="catalog_candidate", level="red", text=f"准用清單裡的{catalog_refusal(code, listed)}")
                      for code in catalog_candidates(item.allowed, listed)]
     if ranges and (found := targets()) is not None:
         found_problems, ranges = zone_range_problems(ranges, found, range_mm=range_mm)
@@ -742,12 +730,13 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
             if catalog.outside(wall, key, mode, current, construction, lines):
                 continue
+            # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
+            setting = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting, lines)
             cap = front_cap(design, wall, key, material)
             if cap is not None and mode != "keep_original":
                 caps.setdefault(wall, {})[key] = cap.to_json()
-            replaced = catalog.replaced(setting, current)
             lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
-                                         blocked=catalog.blocked_original(construction), replaced=replaced))
+                                         blocked=catalog.blocked_original(construction), replaced=catalog.replaced(setting, current)))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
                 problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall, range_mm=range_mm)

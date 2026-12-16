@@ -43,6 +43,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import Assembly
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
+from tests.engine._opening_cases import CURTAIN
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
 from tests.engine.test_gui_zone_limits import PRESET, _cut
 from tests.engine.test_gui_zone_limits import _design as _limits_design
@@ -52,6 +53,8 @@ _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 VPR = "steel_vpr"
 WOOL = "user_wool_32k"
 PANEL = "user_panel"
+LATER_BUILTIN = (*FITTED_VPR_IDS, CURTAIN)
+"""釘值之後才進內建材料的那幾筆（擬合 VPR；#1979 厚吸音窗簾）：兩份清單先拿掉它們再比，釘值不動。"""
 
 # 主線 aff9e22e 的產品程式上 artifacts(…, with_vpr=False) 每一樣的（SHA-256, 位元組數）；樹外
 # baseline/ 存的是同一批位元組。
@@ -183,7 +186,7 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     _write_library(path, with_vpr)
     found: dict[str, bytes] = {}
     # 內建材料：dump_user_library 不收內建（代號會撞自己），照它同一套 JSON 寫法直接寫。
-    found["builtin.json"] = _canonical([entry.model_dump(mode="json") for entry in library.builtin_entries() if entry.id not in FITTED_VPR_IDS])
+    found["builtin.json"] = _canonical([entry.model_dump(mode="json") for entry in library.builtin_entries() if entry.id not in LATER_BUILTIN])
     entries = library.load_user_library(path)
     # #1202-3：比產品 dump_user_library 寫出的原始位元組，不先解析再自己排版（那樣產品少一個換行也照綠）；
     # 有可調 VPR 時連它一起寫出整份，再從文字裡拿掉 VPR 那一塊比（#1468 材料線審查 L4：修前先拿掉 VPR 再寫，
@@ -212,7 +215,7 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     # 這份材料庫那一筆固定 VPR 就是。拿掉那一格，剩下的要跟主線那一份逐位相同。
     assert cast(Doc, body.pop("reference_only"))["ids"] == [*FITTED_VPR_IDS, _fixed_vpr()["id"]]
     found["api_materials_rows.json"] = _canonical([row for row in cast(list[Doc], body.pop("materials"))
-                                                  if cast(Doc, row["entry"])["id"] not in FITTED_VPR_IDS])
+                                                  if cast(Doc, row["entry"])["id"] not in LATER_BUILTIN])
     labels = cast(dict[str, str], body.pop("entry_kind_labels"))
     found["api_materials_old_kind_labels.json"] = _canonical({kind: labels[kind] for kind in ("optimizable", "fixed")})
     # Astra 補審 #1174 r1-1 起薄板層多一格選填的板厚（thickness_m，只算總深），表單規格跟著多一格；拿掉那一格，剩下的要跟主線那一份逐位相同。

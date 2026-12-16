@@ -174,8 +174,8 @@ def test_a_folded_scheme_still_checks_builtin_placement(tmp_path: Path, choice: 
         _batch(_handler(tmp_path), document, choice=choice)
 
 
-@pytest.mark.parametrize("choice", ["fixed", "backing"])
-@pytest.mark.parametrize("keep_backing", [False, True])
+# 指定材料不准帶 keep_backing（#1979，PR #1983 第一輪審查必改 1），那一組在請求格式就拒收，考在 test_opening_phase3_lock.py。
+@pytest.mark.parametrize(("choice", "keep_backing"), [("fixed", False), ("backing", False), ("backing", True)])
 @pytest.mark.parametrize("broken", ["bad_json", "unreadable"])
 def test_a_broken_library_is_reported_even_when_keeping_a_backing(
         tmp_path: Path, choice: str, keep_backing: bool, broken: str) -> None:
