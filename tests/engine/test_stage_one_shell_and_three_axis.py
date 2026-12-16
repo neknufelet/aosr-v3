@@ -182,6 +182,9 @@ def _pressure(energy: float, speaker: str, frequency: float) -> complex:
     return cmath.rect(math.sqrt(energy), turn * frequency)
 
 
+Slices = dict[str, dict[tuple[str, str], tuple[float, ...]]]
+
+
 def pressure_slices(
     *, room: Room, candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
     wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
@@ -487,8 +490,10 @@ def test_pressures_on_only_some_curves_are_refused_even_without_the_summed_ruler
     ({"fem_pressure_real": (3.0,), "fem_pressure_imag": (math.nan,)}, "有限值"),
     ({"fem_pressure_real": (3.0,), "fem_pressure_imag": (5.0,)}, "逐位相等"),
     ({"fem_pressure_real": (1e200,), "fem_pressure_imag": (1e308,)}, "逐位相等"),
+    ({"fem_pressure_real": (1e200,), "fem_pressure_imag": (0.0,), "fem_energy": (math.inf,)}, "fem_energy 都必須是有限值"),
+    ({"fem_pressure_real": (3.0,), "fem_pressure_imag": (4.0,), "fem_energy": (None,)}, "fem_energy 都必須是有限值"),
 ])
-def test_one_curve_names_what_is_wrong_with_its_pressure(pressure: dict[str, tuple[float, ...]], reason: str) -> None:
+def test_one_curve_names_what_is_wrong_with_its_pressure(pressure: dict[str, tuple[float | None, ...]], reason: str) -> None:
     """單獨一條曲線：3＋4i 配能量 25；每一種壞法各說各的原因，大到溢位也是拒收、不是程式當掉。"""
     curve = {"receiver_id": "main", "direction_relative_to_primary": None, "report_id": "fem-left-main",
              "frequencies_hz": (50.0,), "fem_energy": (25.0,)}
@@ -498,11 +503,150 @@ def test_one_curve_names_what_is_wrong_with_its_pressure(pressure: dict[str, tup
         StageOneSeatCurve.model_validate({**curve, **pressure})
 
 
+@pytest.mark.parametrize("energy", [math.inf, math.nan, None, 0.0, -1.0])
+def test_energy_without_pressure_still_takes_what_the_ruler_calls_unavailable(energy: float | None) -> None:
+    """沒有複數聲壓的曲線照舊：量不了的能量留給評估器說不可估，建構時不擋。"""
+    curve = StageOneSeatCurve(receiver_id="main", direction_relative_to_primary=None, report_id="fem-left-main",
+                              frequencies_hz=(50.0,), fem_energy=(energy,))
+    assert repr(curve.fem_energy) == repr((energy,)) and curve.pressures is None
+
+
 def test_curve_order_is_not_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """左右兩支的曲線倒過來存是同一份結果，不當壞檔（第一階段評估那一半本來就這樣收）。"""
     document = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
     document["curves"].reverse()
     assert getattr(StageOneResult.model_validate(document), "three_axis_coherent_sum") is not None
+
+
+# ---- 引用要整串對上、設定的單位與鍵、最差點的頻率、不可估的喇叭（PR #1987 第 1 輪審查） ----
+
+def _both_readers_refuse(document: dict[str, object], path: Path, reason: str) -> None:
+    """嚴格讀法與讀回分級那一條路都要拒收，而且說的是同一個原因。"""
+    with pytest.raises(ValidationError, match=reason):
+        StageOneResult.model_validate(document)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match=reason):
+        reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=str(document["physics_identity"]))
+
+
+def _fresh(monkeypatch: pytest.MonkeyPatch, solver: Callable[..., Slices] = pressure_slices) -> dict[str, object]:
+    """一份剛算好、還沒動過手腳的結果檔內容。"""
+    item = cases.scheme()
+    result = run_stage_one(item, shards=cases.shards(monkeypatch, item, solver=solver), **cases.run_kwargs())
+    document = json.loads(result.model_dump_json())
+    assert isinstance(document, dict)
+    StageOneResult.model_validate(document)
+    return document
+
+
+@pytest.mark.parametrize("pressures", [True, False], ids=["with-pressures", "energy-only"])
+def test_primary_seat_may_have_a_plus_sign_in_its_name(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pressures: bool) -> None:
+    """主位叫 ``A+B`` 是合法代號：算得出、存得下、讀得回，讀回還是現行。"""
+    document = cases.scheme().model_dump(mode="json")
+    main = next(point for point in document["receiver_set"]["points"] if point["role"] == "primary")
+    main["receiver_id"] = "A+B"
+    result = _run(monkeypatch, Scheme.model_validate(document), pressures=pressures)
+    pair, summed = result.three_axis_evaluation, result.three_axis_coherent_sum_evaluation
+    assert pair is not None and pair.payload is not None
+    assert [curve.primary_report_id for curve in pair.payload.curves] == ["fem-left-A+B", "fem-right-A+B"]
+    if pressures:
+        assert summed is not None and summed.payload is not None
+        assert [curve.primary_report_id for curve in summed.payload.curves] == ["fem-left-A+B+fem-right-A+B"]
+    path = tmp_path / "plus.json"
+    save_stage_one_result(result, path)
+    assert load_stage_one_result(path) == result
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=result.physics_identity)
+    assert loaded.standing is ResultStanding.CURRENT and loaded.result == loaded.stored == result
+
+
+@pytest.mark.parametrize("name", ["three_axis_evaluation", "three_axis_coherent_sum_evaluation"], ids=["speaker-pair", "coherent-sum"])
+def test_report_named_twice_over_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """報表代號改成「自己＋自己」：拆開去重後看起來一樣，整串比就不是同一份。"""
+    document = _fresh(monkeypatch)
+    curve = _rows(_part(_part(document, name), "payload"), "curves")[0]
+    curve["primary_report_id"] = f"{curve['primary_report_id']}+{curve['primary_report_id']}"
+    _both_readers_refuse(document, tmp_path / "twice.json", "引用的曲線、座位或方向")
+
+
+def test_summed_report_may_name_the_two_speakers_either_way_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = _fresh(monkeypatch)
+    curve = _rows(_part(_part(document, "three_axis_coherent_sum_evaluation"), "payload"), "curves")[0]
+    assert curve["primary_report_id"] == "fem-left-main+fem-right-main"
+    curve["primary_report_id"] = "fem-right-main+fem-left-main"
+    StageOneResult.model_validate(document)
+
+
+@pytest.mark.parametrize("row", range(7))
+@pytest.mark.parametrize(("key", "reason"), [("unit", "單位必須是 dB"), ("key", "鍵必須是")])
+def test_target_row_of_another_unit_or_key_is_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, key: str, reason: str) -> None:
+    """指紋、量測、分數都沒動，只把一格目標的單位換成 Hz，或換成隔壁那一項的鍵。"""
+    document = _fresh(monkeypatch)
+    targets = _part(document, "three_axis_settings")["targets"]
+    assert isinstance(targets, list) and len(targets) == 7
+    targets[row][1][key] = "Hz" if key == "unit" else targets[(row + 1) % 7][1]["key"]
+    _both_readers_refuse(document, tmp_path / "target.json", reason)
+
+
+WORST_POINTS = {"worst_wide_dip_low": "low_band_hz", "worst_raw_peak_low": "low_band_hz",
+                "worst_wide_dip_mid": "mid_band_hz", "worst_raw_peak_mid": "mid_band_hz"}
+
+
+def _bounds(measure: dict[str, object], band: str) -> tuple[float, float]:
+    value = measure[band]
+    assert isinstance(value, list)
+    low, high = value
+    return float(low), float(high)
+
+
+def _wrong_frequency(document: dict[str, object], measure: dict[str, object], band: str, where: str) -> float:
+    """頻率軸上沒有的（軸外、段內兩點之間），或軸上有但不在那一段的；都從存下的軸與頻段現算，不寫死。"""
+    if where == "far-away":
+        return 99999.0
+    axis = _first_seat(document)["frequencies_hz"]
+    low, high = _bounds(measure, band)
+    inside = [value for value in axis if low <= value <= high]
+    if where == "between-points":
+        return (inside[0] + inside[1]) / 2.0
+    low, high = _bounds(measure, "mid_band_hz" if band == "low_band_hz" else "low_band_hz")
+    return next(value for value in axis if low <= value <= high and value not in inside)
+
+
+@pytest.mark.parametrize("where", ["far-away", "between-points", "other-band"])
+@pytest.mark.parametrize("point", sorted(WORST_POINTS))
+@pytest.mark.parametrize("name", ["three_axis_evaluation", "three_axis_coherent_sum_evaluation"], ids=["speaker-pair", "coherent-sum"])
+def test_worst_point_must_be_a_stored_frequency_of_its_own_band(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, point: str, where: str) -> None:
+    document = _fresh(monkeypatch)
+    evaluation = _part(document, name)
+    frequency = _wrong_frequency(document, _part(evaluation, "measure"), WORST_POINTS[point], where)
+    assert (frequency in _first_seat(document)["frequencies_hz"]) == (where == "other-band")
+    _part(_part(evaluation, "payload"), point)["frequency_hz"] = frequency
+    _both_readers_refuse(document, tmp_path / "worst.json", "最差點的頻率")
+
+
+def silent_slices(
+    *, candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]], frequency_indices: Sequence[int], **_: object,
+) -> Slices:
+    """整間房沒聲音：能量與聲壓都是 0，取不了 dB，每一份尺都不可估。"""
+    quiet = FemEnergyValues((0.0,) * len(frequency_indices), (0j,) * len(frequency_indices))
+    return {name: {(speaker, receiver): quiet for speaker in sources for receiver in receivers}
+            for name, (sources, receivers) in candidates.items()}
+
+
+@pytest.mark.parametrize(("name", "speaker"), [
+    ("three_axis_evaluation", "center"), ("three_axis_evaluation", "coherent_sum"),
+    ("three_axis_coherent_sum_evaluation", "center"), ("three_axis_coherent_sum_evaluation", "left")])
+def test_unavailable_ruler_must_blame_a_speaker_of_this_result(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, speaker: str) -> None:
+    """左右各自量只能點名這份結果的喇叭，左右疊加只能點名疊加那一條。"""
+    document = _fresh(monkeypatch, silent_slices)
+    blamed = {part: [item["speaker_id"] for item in _rows(_part(document, part), "unavailable")]
+              for part in ("three_axis_evaluation", "three_axis_coherent_sum_evaluation")}
+    assert blamed == {"three_axis_evaluation": ["left", "right"], "three_axis_coherent_sum_evaluation": ["coherent_sum"]}
+    _rows(_part(document, name), "unavailable")[0]["speaker_id"] = speaker
+    _both_readers_refuse(document, tmp_path / "blame.json", "不可估")
 
 
 # ---- 舊檔與讀回分級 ----

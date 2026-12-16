@@ -29,8 +29,8 @@ from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
 from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
 from aosr.scoring.low_frequency_three_axis_contract import (
-    AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisPressureInput,
-    ThreeAxisScore,
+    AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisMeasureSettings,
+    ThreeAxisPayload, ThreeAxisPressureInput, ThreeAxisScore,
 )
 from aosr.scoring.low_frequency_three_axis_settings import ThreeAxisSettings, three_axis_settings
 from aosr.scoring.receiver_set import ReceiverRole
@@ -338,23 +338,44 @@ class StageOneResult(BaseModel):
         if (evaluation.basis != basis or evaluation.candidate_id != self.scheme.scheme_id
                 or evaluation.low_frequency_axis != self.low_frequency_axis):
             raise ValueError("結果三項低頻尺的量法、方案代號或低頻軸跟這份結果不同")
-        # 曲線前後順序不算（跟上面核評估同一個規矩）：疊加版的報表代號是兩支的用加號相連，拆開來比。
-        mains = {speaker.speaker_id: {speaker.primary.report_id} for speaker in self.curves}
-        reports = mains if basis == "speaker_pair" else {COHERENT_SUM_ID: set().union(*mains.values())}
-        around = {(seat.receiver_id, seat.direction_relative_to_primary) for seat in self.curves[0].surrounding}
-        payload = evaluation.payload
-        if payload is not None:
-            seats = [seat for curve in payload.curves for seat in curve.seats]
-            worst = (payload.worst_wide_dip_low, payload.worst_wide_dip_mid, payload.worst_raw_peak_low, payload.worst_raw_peak_mid)
-            if (len(payload.curves) != len(reports)
-                    or {curve.speaker_id: set(curve.primary_report_id.split("+")) for curve in payload.curves} != reports
-                    or any(len(curve.seats) != len(around) or any(seat.speaker_id != curve.speaker_id for seat in curve.seats)
-                           or {(seat.receiver_id, seat.direction_relative_to_primary) for seat in curve.seats} != around
-                           for curve in payload.curves)
-                    or any(point.speaker_id not in reports for point in worst) or payload.worst_seat not in seats):
-                raise ValueError("結果三項低頻尺引用的曲線、座位或方向跟原始曲線對不上")
+        reports = self._three_axis_reports(basis)
+        # 沒有喇叭代號＝整個候選的問題（不是剛好兩支），照收；有點名就要點得到。
+        if any(item.speaker_id is not None and item.speaker_id not in reports for item in evaluation.unavailable):
+            raise ValueError("結果三項低頻尺說不可估的那支喇叭，不是這份結果的喇叭")
+        if evaluation.payload is not None:
+            self._check_three_axis_payload(evaluation.payload, evaluation.measure, reports)
         if score_three_axis(evaluation, settings) != score:
             raise ValueError("結果三項低頻尺的分數跟存下的量測與設定逐位重算不同")
+
+    def _three_axis_reports(self, basis: Basis) -> dict[str, tuple[str, ...]]:
+        """量測裡每條曲線的喇叭代號，配它准引用的主位報表代號。
+
+        整串比、不拆字：主位可以叫 ``A+B``。疊加版是兩支喇叭的代號用加號相連；曲線前後順序不算
+        （跟核評估同一個規矩），所以正反兩種都收。
+        """
+        mains = [speaker.primary.report_id for speaker in self.curves]
+        if basis == "speaker_pair":
+            return {speaker.speaker_id: (main,) for speaker, main in zip(self.curves, mains, strict=True)}
+        return {COHERENT_SUM_ID: ("+".join(mains), "+".join(reversed(mains))) if len(mains) == 2 else ()}
+
+    def _check_three_axis_payload(self, payload: ThreeAxisPayload, measure: ThreeAxisMeasureSettings,
+                                  reports: Mapping[str, tuple[str, ...]]) -> None:
+        """量到的東西都要指得回這份結果：曲線、座位、喇叭，以及最差點的頻率。"""
+        around = {(seat.receiver_id, seat.direction_relative_to_primary) for seat in self.curves[0].surrounding}
+        seats = [seat for curve in payload.curves for seat in curve.seats]
+        worst = ((payload.worst_wide_dip_low, measure.low_band_hz), (payload.worst_wide_dip_mid, measure.mid_band_hz),
+                 (payload.worst_raw_peak_low, measure.low_band_hz), (payload.worst_raw_peak_mid, measure.mid_band_hz))
+        if (len(payload.curves) != len(reports) or {curve.speaker_id for curve in payload.curves} != set(reports)
+                or any(curve.primary_report_id not in reports[curve.speaker_id] for curve in payload.curves)
+                or any(len(curve.seats) != len(around) or any(seat.speaker_id != curve.speaker_id for seat in curve.seats)
+                       or {(seat.receiver_id, seat.direction_relative_to_primary) for seat in curve.seats} != around
+                       for curve in payload.curves)
+                or any(point.speaker_id not in reports for point, _ in worst) or payload.worst_seat not in seats):
+            raise ValueError("結果三項低頻尺引用的曲線、座位或方向跟原始曲線對不上")
+        # 對的是這份檔自己存下的頻率軸，不是現行軸：軸改版以前的舊檔照樣讀得回。
+        axis = self.curves[0].primary.frequencies_hz
+        if any(point.frequency_hz not in axis or not lower <= point.frequency_hz <= upper for point, (lower, upper) in worst):
+            raise ValueError("結果三項低頻尺最差點的頻率，必須是存下的頻率軸上、落在它那一段頻率範圍裡的點")
 
 
 def run_stage_one(

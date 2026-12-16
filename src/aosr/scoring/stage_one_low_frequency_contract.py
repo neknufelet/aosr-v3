@@ -56,7 +56,7 @@ class StageOneReasonCode(StrEnum):
 
 
 def _pressure_energy(pressure: complex) -> float:
-    """跟有限元素那一路同一條純量公式；大到溢位時那一路得到無限大，這裡也回無限大，不讓溢位錯誤穿出驗證。"""
+    """跟有限元素那一路同一條純量公式；大到溢位時回無限大，跟任何有限的能量都對不上，不讓溢位錯誤穿出驗證。"""
     try:
         return float(abs(pressure) ** 2)
     except OverflowError:
@@ -71,6 +71,7 @@ class StageOneSeatCurve(BaseModel):
 
     複數聲壓（#1982）選配：有的話實部虛部一起給、每點有限，而且 ``float(abs(p) ** 2)`` 跟那一點的能量逐位相等
     （有限元素那一路算能量的同一條純量公式）；沒有就是舊分片或別的來源，序列化時整格不寫，舊檔逐字不變。
+    帶聲壓時能量也必須每點有限：平方溢位成無限大的那一點寫成 JSON 會變 null、讀不回來，所以在這裡就拒收。
     """
 
     model_config = _CurveInputConfig
@@ -102,8 +103,11 @@ class StageOneSeatCurve(BaseModel):
             raise ValueError("複數聲壓必須與 fem_energy 等長")
         if not all(math.isfinite(value) for value in (*real, *imag)):
             raise ValueError("複數聲壓的實部與虛部必須都是有限值")
-        if any(energy is None or _pressure_energy(complex(a, b)).hex() != energy.hex()
-               for a, b, energy in zip(real, imag, self.fem_energy, strict=True)):
+        energies = [energy for energy in self.fem_energy if energy is not None and math.isfinite(energy)]
+        if len(energies) != len(self.fem_energy):
+            raise ValueError("帶複數聲壓時，每一點的 fem_energy 都必須是有限值")
+        if any(_pressure_energy(complex(a, b)).hex() != energy.hex()
+               for a, b, energy in zip(real, imag, energies, strict=True)):
             raise ValueError("複數聲壓的大小平方必須與 fem_energy 逐位相等")
         return self
 
