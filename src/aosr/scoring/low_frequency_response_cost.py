@@ -39,6 +39,7 @@ def comparison_support(evaluation: CategoryEvaluation) -> str:
     if not isinstance(payload, LowFrequencyResponsePayload) or payload.evaluation.payload is None:
         return ""
     measured = payload.evaluation
+    # 量測契約已守住每條曲線同一組六點，所以聯集就是每一條自己的那一組，遮不住哪一條缺件。
     seats = sorted({(seat.receiver_id, seat.direction_relative_to_primary)
                     for curve in payload.evaluation.payload.curves for seat in curve.seats})
     return json.dumps(
@@ -76,6 +77,8 @@ def cost_evaluation(
         (cost_settings_fingerprint + ":" + settings.fingerprint).encode("utf-8")).hexdigest()
     return CategoryEvaluation.model_validate({**evaluation.model_dump(),
         "state": EvaluationState.COSTED,
+        # 類代價直接取核准的三項和：先在每一軸裡加總，三軸再乘軸權重加總。七個細項攤平一次加總在數學上相等，浮點上不保證
+        # 逐位相同（登記的權重實測至多差最後一位，軸權重不是 1 時更多）；要逐位重建就照這個層次。
         "category_cost": CategoryCost(value=score.sum3,
             # 分項跟別類同一個寫法：未乘權重的代價，權重另列（``component_weights``）；分項乘權重加總才是類代價。
             components={item.name: shape_cost(settings.target(item.name), (item.value_db,))

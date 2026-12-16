@@ -314,6 +314,7 @@ def score_three_axis(evaluation: ThreeAxisEvaluation, settings: ThreeAxisSetting
         "score_version": THREE_AXIS_SCORE_VERSION, "candidate_id": evaluation.candidate_id, "basis": evaluation.basis,
         "reason_codes": evaluation.reason_codes, "settings_status": settings.status, "settings_fingerprint": settings.fingerprint,
         "assumption": evaluation.assumption, "assumption_text": evaluation.assumption_text,
+        "axis_weights": settings.axis_weights,
     }
     if evaluation.payload is None:
         return ThreeAxisScore.model_validate({**common, "state": "unavailable", "components": (), "axis_low": None,

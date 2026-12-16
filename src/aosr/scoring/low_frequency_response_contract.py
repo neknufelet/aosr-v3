@@ -31,7 +31,7 @@ class LowFrequencyResponsePayload(FrozenModel):
     settings_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     primary_receiver_id: str = Field(min_length=1)
     # 量的時候交進來的喇叭；相干疊加那一版的曲線只剩一條，喇叭是誰只有這裡記得。
-    speaker_ids: tuple[str, ...] = Field(min_length=1)
+    speaker_ids: tuple[Annotated[str, Field(min_length=1)], ...]
     # 每支喇叭的主位原始線離它自己那條直線多少（均方根，擬合範圍內）：畫面的「主位低頻起伏」，只列出、不計分。
     primary_ripple_rms_db: tuple[Annotated[float, Field(ge=0.0)], ...] = Field(min_length=1)
     channel_summation: str
@@ -45,6 +45,11 @@ class LowFrequencyResponsePayload(FrozenModel):
             raise ValueError(f"basis 寫 {self.basis}，裡面的評估是 {self.evaluation.basis}")
         if (self.channel_summation, self.channel_summation_text) != CHANNEL_SUMMATION[self.basis]:
             raise ValueError("兩支喇叭怎麼合的說明跟 basis 對不上")
+        # 兩種量法放聲音的都是左右兩支；相干疊加只剩一條曲線，所以喇叭清單要在這裡自己守。
+        if len(self.speaker_ids) != 2 or len(set(self.speaker_ids)) != 2:
+            raise ValueError("喇叭清單必須剛好是兩支不同的喇叭")
+        if any(self.primary_receiver_id == seat.receiver_id for curve in self.evaluation.payload.curves for seat in curve.seats):
+            raise ValueError("主位不可以同時是周圍點")
         if len(self.primary_ripple_rms_db) != len(self.speaker_ids):
             raise ValueError("主位起伏要每支喇叭剛好一個數")
         if self.basis == "speaker_pair" and self.speaker_ids != tuple(

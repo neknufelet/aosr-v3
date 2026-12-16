@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 
 from aosr.config.capabilities import load_capabilities
@@ -26,9 +29,10 @@ from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
-from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+from aosr.scoring.low_frequency_response import evaluate_low_frequency_response, low_frequency_payload
+from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_response_cost import comparison_support, cost_evaluation
-from aosr.scoring.low_frequency_three_axis import evaluate_three_axis, score_three_axis
+from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
 from aosr.scoring.low_frequency_three_axis_contract import AXIS_COMPONENTS, ThreeAxisReasonCode, ThreeAxisScore
 from aosr.scoring.low_frequency_three_axis_settings import SETTING_KEYS, three_axis_settings
 from aosr.scoring.ranking import category_identity, rank_candidates
@@ -36,10 +40,11 @@ from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyIn
 from aosr.search.report import build_report, render_text
 from tests.engine import _low_frequency_three_axis_reference as ref
 from tests.engine._search_run_cases import RUN_DATE as REPORT_DATE
-from tests.engine._stage_one_low_frequency_curves import DIRECTIONS
+from tests.engine._stage_one_low_frequency_curves import AXIS_HZ, DIRECTIONS, candidate, speaker
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._placement import POINT_PLACEMENT
 from tests.engine.test_low_frequency_response_reload import _context, saved as saved
+from tests.engine.test_low_frequency_three_axis import _pressures, _with_phase
 from tests.engine.test_ranking_recost import _PROVENANCE
 from tests.engine.test_scoring_missing_key_report import _store_with_scored_baseline
 from tests.engine.test_stage_one_score import _rewrite, _rewrite_many
@@ -100,7 +105,7 @@ def test_category_cost_is_the_three_axis_sum(axis: LowFrequencyAxis) -> None:
     costed = _costed(data, registry)
     assert costed.category_cost is not None and costed.state is EvaluationState.COSTED
     direct = score_three_axis(evaluate_three_axis(data, settings.measure), settings).sum3
-    assert direct is not None and abs(costed.category_cost.value - direct) < TOLERANCE
+    assert direct is not None and costed.category_cost.value == direct
     hz = ref.axis_hz(axis)
     want = ref.expected(hz, (ref.rough_seats(hz, 1), ref.rough_seats(hz, 101)))
     assert abs(costed.category_cost.value - want["sum3"]) < 1e-11
@@ -112,6 +117,43 @@ def test_category_cost_is_the_three_axis_sum(axis: LowFrequencyAxis) -> None:
     weighted = math.fsum(costed.category_cost.components[name] * settings.weight(name) * settings.axis_weight(axis_name)
                          for axis_name, names in AXIS_COMPONENTS.items() for name in names)
     assert abs(weighted - costed.category_cost.value) < TOLERANCE
+
+
+def _rebuilt_by_axis(costed: CategoryEvaluation, registry: QualityTargets) -> float:
+    """照核准的層次重建：一軸裡的細項先加總，三軸再乘軸權重加總。"""
+    assert costed.category_cost is not None
+    settings, parts = three_axis_settings(registry, PURPOSE), costed.category_cost.components
+    return math.fsum(settings.axis_weight(axis) * math.fsum(settings.weight(name) * parts[name] for name in names)
+                     for axis, names in AXIS_COMPONENTS.items())
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_category_cost_rebuilds_exactly_axis_by_axis(seed: int, tmp_path: Path) -> None:
+    """逐位相等、沒有容差：類代價就是三項和，也等於存下的分項照「先軸內、再三軸」重建。
+
+    七項攤平一次加總不保證逐位相同（審查的種子 4 就差最後一位），所以攤平只在上面用容差比。
+    """
+    left, right = np.random.default_rng(seed).normal(size=(2, len(AXIS_HZ)))
+    data = candidate(speaker(left, speaker_id="a"), speaker(right, speaker_id="b"))
+    for registry in (_registry(), _registry(_rewrite(tmp_path, 'name = "axis_mid"', "value", 3.0))):
+        settings = three_axis_settings(registry, PURPOSE)
+        costed = _costed(data, registry)
+        assert costed.category_cost is not None
+        assert costed.category_cost.value == score_three_axis(evaluate_three_axis(data, settings.measure), settings).sum3
+        assert costed.category_cost.value == _rebuilt_by_axis(costed, registry)
+
+
+@pytest.mark.parametrize(("frequency_hz", "measured"), [(28.0, True), (29.0, False), (251.0, False), (300.0, False)])
+def test_how_far_outside_the_scored_bands_a_bad_point_still_matters(frequency_hz: float, measured: bool) -> None:
+    """壞點擋不擋看「讀不讀得到」，不是看計分頻段 30–250 Hz：直線擬合到 300 Hz，平滑窗再往外各讀半窗（下界約 28.3 Hz）。"""
+    data, hz = _curves(LowFrequencyAxis.VERIFICATION), ref.axis_hz(LowFrequencyAxis.VERIFICATION)
+    at, = np.flatnonzero(hz == frequency_hz)
+    right = data.speakers[1]
+    energy = tuple(0.0 if index == at else value for index, value in enumerate(right.primary.fem_energy))
+    broken = right.model_copy(update={"primary": right.primary.model_copy(update={"fem_energy": energy})})
+    result = _measured(data.model_copy(update={"speakers": (data.speakers[0], broken)}), _registry())
+    assert (result.state is EvaluationState.MEASURED, result.payload is not None) == (measured, measured)
+    assert [code.value for code in result.reason_codes] == ([] if measured else ["non_positive_energy"])
 
 
 def test_outer_weight_stays_a_quarter_and_the_table_rows_add_up(saved: SchemeResult, tmp_path: Path) -> None:
@@ -168,6 +210,63 @@ def test_score_refuses_components_that_do_not_fit_its_basis() -> None:
             ThreeAxisScore.model_validate(broken)
 
 
+# ---- 存檔被動過手腳：整份結果檔讀不回來，進不了排名（PR #1990 第 1 輪審查） ----
+
+Json = dict[str, Any]
+
+
+def _drop_a_speaker(payload: Json) -> None:
+    for rows in (payload["speaker_ids"], payload["primary_ripple_rms_db"], payload["evaluation"]["payload"]["curves"]):
+        rows.pop()
+
+
+def _same_speaker_twice(payload: Json) -> None:
+    payload["speaker_ids"][1] = payload["speaker_ids"][0]
+    for curve in payload["evaluation"]["payload"]["curves"]:
+        for item in (curve, *curve["seats"]):
+            item["speaker_id"] = payload["speaker_ids"][0]
+
+
+def _drop_a_seat(payload: Json) -> None:
+    payload["evaluation"]["payload"]["curves"][0]["seats"].pop()
+
+
+def _wrong_seat_mean(payload: Json) -> None:
+    payload["evaluation"]["payload"]["curves"][0]["seat_rms_db"] += 100.0
+
+
+def _primary_among_the_seats(payload: Json) -> None:
+    payload["primary_receiver_id"] = payload["evaluation"]["payload"]["curves"][0]["seats"][0]["receiver_id"]
+
+
+@pytest.mark.parametrize("damage", [_drop_a_speaker, _same_speaker_twice, _drop_a_seat, _wrong_seat_mean, _primary_among_the_seats])
+def test_a_tampered_result_file_never_reaches_the_ranking(saved: SchemeResult, damage: Callable[[Json], None]) -> None:
+    document = saved.model_dump(mode="json")
+    SchemeResult.model_validate_json(json.dumps(document))
+    low, = (item for item in document["candidate"]["evaluations"] if item["category"] == LF.value)
+    damage(low["payload"])
+    with pytest.raises(ValueError):
+        SchemeResult.model_validate_json(json.dumps(document))
+
+
+def _summed_payload() -> LowFrequencyResponsePayload:
+    settings, hz = three_axis_settings(_registry(), PURPOSE), ref.axis_hz()
+    data = _pressures(_with_phase(ref.rough_seats(hz, 1), 0.0), _with_phase(ref.rough_seats(hz, 101), 0.001))
+    return low_frequency_payload(evaluate_coherent_sum(data, settings.measure), data.speaker_energies(), settings)
+
+
+@pytest.mark.parametrize("names", [["left"], ["left", "left"], ["left", "right", "center"], ["left", ""]])
+def test_summed_payload_still_names_both_real_speakers(names: list[str]) -> None:
+    """左右相加後只剩一條曲線，但放聲音的還是兩支：喇叭清單少一支、多一支、同名、空名都拒收。"""
+    document = _summed_payload().model_dump(mode="json")
+    assert document["speaker_ids"] == ["left", "right"] and len(document["evaluation"]["payload"]["curves"]) == 1
+    LowFrequencyResponsePayload.model_validate_json(json.dumps(document))
+    ripple = document["primary_ripple_rms_db"][0]
+    document |= {"speaker_ids": names, "primary_ripple_rms_db": [ripple] * len(names)}
+    with pytest.raises(ValueError, match="兩支|at least 1 character"):
+        LowFrequencyResponsePayload.model_validate_json(json.dumps(document))
+
+
 # ---- 比較身分 ----
 
 def test_comparison_support_carries_the_basis_and_how_it_was_measured() -> None:
@@ -189,10 +288,6 @@ def test_comparison_support_carries_the_basis_and_how_it_was_measured() -> None:
 
 def test_left_right_and_coherent_sum_never_share_one_table() -> None:
     """同一份複數聲壓量兩種：左右各自量、左右相加後量；後者少左右差那一項，不准同表。"""
-    from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum
-    from aosr.scoring.low_frequency_response import low_frequency_payload
-    from tests.engine.test_low_frequency_three_axis import _pressures, _with_phase
-
     registry = _registry()
     settings = three_axis_settings(registry, PURPOSE)
     hz = ref.axis_hz()
