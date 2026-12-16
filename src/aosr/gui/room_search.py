@@ -239,7 +239,7 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
         "stage": "stage_one_fem_only", "layout": layout,
         "budget": budget, "convergence_run": min(budget, _integer("room_search.convergence_run")),
         "seed": today.year * 10000 + today.month * 100 + today.day,
-        "n_startup_trials": _integer("search.n_startup_trials"), "batch_size": _integer("search.batch_size"),
+        "n_startup_trials": _integer("room_search.n_startup_trials"), "batch_size": _integer("search.batch_size"),
         "max_workers": _integer("search.max_workers"), "constant_liar": advanced_default("search.constant_liar") is not False,
         "stage_one_refine": {
             "top_n": _integer("room_search.top_n"),

@@ -33,6 +33,8 @@ WEIGHTS_KEY: Final[str] = _PREFIX + "component_weights"
 SCORED_RANGE_KEY: Final[str] = _PREFIX + "scored_range_hz"
 # 這一支讀的登記簿條目（四格）；第一階段那幾格由 ``stage_one_score.SETTING_KEYS`` 管。
 SETTING_KEYS: Final[tuple[str, ...]] = (TEMPERATURE_KEY, PROXY_TARGET_KEY, WEIGHTS_KEY, SCORED_RANGE_KEY)
+# 三項低頻尺（``low_frequency_three_axis_settings.PREFIX``）；只寫字面值不匯入，那一支才不會被拉進評分公式的檔案閉包。
+_UNREAD_PREFIX: Final = "low_frequency_three_axis."
 
 
 @dataclass(frozen=True)
@@ -82,9 +84,15 @@ def gradient_objective_settings(registry: QualityTargets, purpose_name: str) -> 
                 "reverberation.", "channel_matching.", "direction_zones.")
     summary = [entry.model_dump(mode="json") for entry in sorted(section.entries, key=lambda entry: entry.key)
                if entry.key.startswith(prefixes) or entry.key == "ranking.category_weights"]
+    # 三項低頻尺（#1977）住同一段，但這個目標與第二階段低頻頻響都還不讀它：照前綴濾掉，加一把沒人用的尺不換第三階段身分。
+    # 等低頻頻響類改讀那把尺，這一行要拿掉，並決定梯度目標跟不跟著換。
+    stored = registry.stage_one(purpose_name)
+    stage_one = stored.model_copy(update={table: tuple(
+        entry for entry in getattr(stored, table) if not entry.key.startswith(_UNREAD_PREFIX))
+        for table in ("setting", "target", "weight")})
     canonical = json.dumps({"objective_version": GRADIENT_OBJECTIVE_VERSION,
         "low_frequency_fingerprint": low.fingerprint, "six_category_settings": summary,
-        "product_low_frequency": registry.stage_one(purpose_name).canonical()},
+        "product_low_frequency": stage_one.canonical()},
         sort_keys=True, separators=(",", ":"), allow_nan=False)
     return replace(low, fingerprint=hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 

@@ -59,7 +59,8 @@ min_open = true
 blurb = "每一區的寬與高都要至少這麼長；太碎的話網格與替身會爆。"
 
 # ---- 方案輸入頁：01「確認，開始搜房型」（第一階段整間房搜，#1342 設計稿 v50 起） ----
-# 取樣與工作行程四格跟開始擺位搜尋頁共用下面 search.* 那幾條；這裡只列一鍵開跑另外要的。
+# 一批幾題、工作行程、避開正在算的點跟開始擺位搜尋頁共用下面 search.* 那幾條；這裡只列一鍵開跑另外要的。
+# 起點隨機題數 01 自己一格、48（#1977 老闆 2026-12-16 第 2 波第 2 題）：房型參數多，隨機題太少起點鋪不開；02 擺位照舊 12。
 # 題數上限 150、不設時間上限是老闆 11-30 在設計稿那條線回的（「就先150次」「正式算的話 幾小時都還可以」）。
 # 細算前 5、較遠對照 0.8 m、面積對照 10%／15% 是老闆在 #558 定的數字（決策紙
 # docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md），這裡照抄成一鍵的預設。
@@ -85,6 +86,17 @@ kind = "integer"
 default = 150
 min = 1
 blurb = "按一次搜房型最多算這麼多題，算完就停、不另設時間上限（老闆 11-30 定先用 150）；正式算要更久就把這格改大。"
+
+[[param]]
+key = "room_search.n_startup_trials"
+page = "input"
+field = "room-search"
+name = "搜房型起點隨機題數"
+unit = "題"
+kind = "integer"
+default = 48
+min = 1
+blurb = "搜房型一開始先隨機出這麼多題，之後才照算過的結果挑下一題；02 搜喇叭座位另有一格。"
 
 [[param]]
 key = "room_search.minutes_per_trial"
@@ -229,7 +241,7 @@ unit = "題"
 kind = "integer"
 default = 12
 min = 1
-blurb = "搜尋一開始先隨機出這麼多題，之後才照算過的結果挑下一題。"
+blurb = "02 搜喇叭座位一開始先隨機出這麼多題，之後才照算過的結果挑下一題；01 搜房型另有一格。"
 
 [[param]]
 key = "search.batch_size"
