@@ -87,6 +87,8 @@ CLOSURE = (
     'aosr.physics.report_zone_seams',
     'aosr.physics.room_path_output',
     'aosr.physics.room_paths',
+    'aosr.physics.room_preparation',
+    'aosr.physics.shared_normal_rows',
     'aosr.physics.shell_geometric_lane',
     'aosr.physics.shell_late_energy',
     'aosr.physics.shell_paths',
@@ -241,4 +243,6 @@ PYTHON_MINOR = (3, 12)
 # #1848 房型輸入關讀 room_input_bounds.toml（資料清單多一份）、#1444 鏡像源擦牆路徑不再漏收、#1162 fem_lane.toml 註解改指新位置、#1850 斜天雲零接觸帶通用遮擋不貼面；
 # 依正式 physics_identity_parts 重錄（舊存的物理結果與低頻快取需重算）。
 # #1759 物理變更（數字逐位不變）：runtime 的 _THREAD_ENV 加入 PJRT_NPROC 釘住 OpenXLA CPU 執行緒池；閉包與資料清單不變，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "6114288ae30d5a0cd842f9048a081d33db760ccad380be00acc20b1b7f213a63"
+# #1974 物理變更（數字逐位不變）：只看房間與材料的求解拆成可共用的一份、單題內逐對重複的查表只算一次；
+# 閉包多 room_preparation 與 shared_normal_rows 兩支，資料清單不變，依正式 physics_identity_parts 重錄（舊存的物理結果需重算）。
+CODE_DIGEST = "c3244a8894065e7239b347bb52375a29ac5288d3ea5cf25baa9055420148e91b"
