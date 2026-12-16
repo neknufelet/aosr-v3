@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
@@ -54,7 +55,7 @@ def _score(data: StageOneLowFrequencyInput, settings: ThreeAxisSettings) -> Thre
 
 def _numbers(score: ThreeAxisScore) -> dict[str, float]:
     totals = {"axis_low": score.axis_low, "axis_mid": score.axis_mid, "axis_seat": score.axis_seat, "sum3": score.sum3}
-    out = {item.name: item.value_db for item in score.components}
+    out: dict[str, float] = {item.name: item.value_db for item in score.components}
     return {**out, **{name: value for name, value in totals.items() if value is not None}}
 
 
@@ -365,8 +366,8 @@ def _changed(key: str) -> QualityPurpose:
     """把一格換成另一個合法值：頻段上界縮 10%，其餘乘 0.9；權重表每列乘 0.9，目標的較差參考不動、目標值加 0.1。"""
     section = _section()
 
-    def edit(entry: object) -> object:
-        raw = entry.model_dump()  # type: ignore[attr-defined]
+    def edit(entry: BaseModel) -> BaseModel:
+        raw = entry.model_dump()
         if raw["key"] != key:
             return entry
         if "item" in raw:
@@ -377,7 +378,7 @@ def _changed(key: str) -> QualityPurpose:
             raw["value"] = raw["value"] + 0.1
         else:
             raw["value"] = raw["value"] * 0.9
-        return type(entry).model_validate(raw)  # type: ignore[attr-defined]
+        return type(entry).model_validate(raw)
 
     return section.model_copy(update={part: tuple(edit(entry) for entry in getattr(section, part))
                                       for part in ("setting", "target", "weight")})
