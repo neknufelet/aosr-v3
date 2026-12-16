@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
 from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
-from aosr.gui.material_surfaces import Placement, placement
+from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, Placement, placement
 from aosr.gui.zone_construction import OriginalReader
 from aosr.materials.library import LibraryEntry, builtin_entries, catalog_stand_in
 
@@ -85,6 +85,14 @@ def catalog_candidates(allowed: Sequence[str] | None, targets: DepthTargets) -> 
     （逐塊審主線第五步 Astra 5b 5-08；分區頁與開跑兩邊同一份）。"""
     return [item for item in dict.fromkeys(allowed or ())
             if item != NONE_TARGET and catalog_stand_in(targets.fixed.get(item))]
+
+
+def catalog_refusal(code: str, targets: DepthTargets) -> str:
+    """型錄表面不當最佳化候選的那一句（分區頁標紅與開跑拒收同一份）。厚吸音窗簾不是原有表面，另講怎麼放（#1979）。"""
+    label = targets.label(code)
+    if code == HEAVY_CURTAIN_ID:
+        return f"「{label}」是整套掛法的表面數字，程式不會自己換上去：請在清單裡拿掉它，要掛就把這一區改成「指定材料」選它"
+    return f"「{label}」是型錄表面（門、窗、石膏板牆這類原有表面），不能當最佳化候選：請在清單裡拿掉它"
 
 
 def unknown_codes(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:

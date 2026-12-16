@@ -1,0 +1,252 @@
+"""Phase 3 門窗分區的鎖（#1979）：門窗那一區預設只准可拆的做法（原樣、厚吸音窗簾、軌道活動吸音板），
+貼死在門窗上的固定構造要使用者明說解鎖（``OpeningZone.unlocked``）才放行。
+
+怎麼認門窗（看得出一樣就算，沿用 ``plan_corners.opening_matcher`` 照材料種類認，不看分區代號）：設計設定帶了門窗紀錄、
+這一區（或貼層背後、換背後之前）的材料是門窗、設計設定記的選料是門窗、或指的原方案同一個位置是門窗。
+活動板跟貼死的構造可以是材料庫同一筆，差別只在設計設定有沒有說它做成活動板（``OpeningZone.panel_entries``）。
+
+沒寫准用清單的搜尋區，預設候選是全部可調材料，放在門窗上就是貼死：沒解鎖時收窄成「不貼」加說好的活動板，舊設計設定照樣開得了；
+自己在清單寫了貼死的構造才拒收、點名哪一筆。分區頁標紅與開跑拒收都用 :meth:`OpeningScene.judge` 這一支。
+
+門窗紀錄記的「處置之前那一片」不照單全收（:meth:`OpeningScene.false_original`，第二階段套處置也用同一支）：材料庫認得出不是門窗、
+或跟原方案同一個位置看得出的門窗對不上，就拒收。材料庫認不出、又沒有原方案可以對的照收（自訂的門窗可能已經從材料庫刪了）。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from aosr.config.material_gradient import NONE_TARGET
+from aosr.geometry.shoebox import Room
+from aosr.gui.material_names import material_name, registered_entry, replaced_stale
+from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, placement
+from aosr.gui.opening_contract import OpeningZone
+from aosr.gui.plan_corners import opening_matcher
+from aosr.gui.zone_areas import zone_has_area
+from aosr.gui.zone_construction import Bounds, ComparisonWalls, different_from_original, same_build
+from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign
+from aosr.gui.zone_targets import DepthTargets
+from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
+from aosr.materials.library import (
+    ConstructionEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, builtin_entries, fixed_surface,
+)
+from aosr.physics.report_plan import RoomPlan
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.zone_fill import wall_size_m
+from aosr.reporting.scheme import Scheme
+
+REMOVABLE_WORDS = "原樣、厚吸音窗簾、軌道活動吸音板"
+_ABSORBING = ("porous", "perforated", "micro_perforated", "slotted")
+
+
+def _unwrapped(material: SurfaceMaterial) -> SurfaceMaterial:
+    return material.wall if isinstance(material, MountedOnWall) else material
+
+
+def panel_problem(entry: LibraryEntry, wall: str | None = None) -> str | None:
+    """這一筆能不能做成軌道活動吸音板：能回 None，不能回一句白話。只收材料庫裡尺寸定死、貼在牆面用的吸音構造。"""
+    name = f"「{entry.label}」"
+    if isinstance(entry, OptimizableEntry | TunableLayersEntry):
+        return f"{name}的尺寸還要程式調，不能直接當活動板；請先在材料設計器存成尺寸固定的構造"
+    found = placement(entry)
+    if found.group != "wall":
+        return f"{name}不是掛在牆面用的吸音構造（{found.reason}），不能當活動板"
+    if wall is not None and wall not in found.surfaces:
+        return f"{name}不能用在這一面，不能當活動板"
+    layers = entry.layers if isinstance(entry, ConstructionEntry) else getattr(fixed_surface(entry), "layers", ())
+    if not any(layer.kind in _ABSORBING for layer in layers):
+        return f"{name}裡面沒有吸音層（棉、孔板、縫板），不能當吸音活動板"
+    return None
+
+
+def _placed_as(material: SurfaceMaterial, entry: LibraryEntry) -> bool:
+    """這一區現在放的就是材料庫那一筆（貼在門窗前面的比那幾層，整塊換掉的比整份）。"""
+    chosen = fixed_surface(entry)
+    if isinstance(material, MountedOnWall):
+        layers = entry.layers if isinstance(entry, ConstructionEntry) else chosen.layers if isinstance(chosen, Assembly) else None
+        return layers is not None and same_build(material.layers, layers)
+    return chosen is not None and same_build(material, chosen)
+
+
+@dataclass(frozen=True)
+class OpeningJudgement:
+    """一區判完：是不是門窗、開跑實際用的設定（沒寫清單的搜尋區已收窄）、拒收的每一句。"""
+
+    opening: bool
+    setting: ZoneDesign | None
+    refusals: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OpeningScene:
+    """判一份方案的門窗要的：材料庫、房間與平面、指的原方案（要用到才讀）。"""
+
+    room: Room
+    entries: tuple[LibraryEntry, ...] = ()
+    plan: RoomPlan | None = None
+    original: Callable[[], ComparisonWalls | None] = field(default=lambda: None)
+
+    @cached_property
+    def library(self) -> tuple[LibraryEntry, ...]:
+        return self.entries or builtin_entries()
+
+    @cached_property
+    def by_id(self) -> Mapping[str, LibraryEntry]:
+        return {entry.id: entry for entry in self.library}
+
+    @cached_property
+    def curtain(self) -> LibraryEntry:
+        """內建那一筆厚吸音窗簾。"""
+        return next(entry for entry in builtin_entries() if entry.id == HEAVY_CURTAIN_ID)
+
+    @cached_property
+    def _matches(self) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
+        return opening_matcher(self.library)
+
+    def is_opening_material(self, material: SurfaceMaterial) -> bool:
+        """這一份材料本身就是門、窗，或掛在門窗前面的厚窗簾（貼了一層的不算）。"""
+        return not isinstance(material, MountedOnWall) and self._matches(material, None)
+
+    def _scheme_opening(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial) -> SurfaceMaterial | None:
+        """指的原方案同一個位置的那一片門窗（外面貼了一層的看背後那一塊）；沒指、比不出來、或那裡不是門窗回 None。"""
+        compared = different_from_original(self.original(), self.room, wall, key, box, material, self.plan).original
+        under = None if compared is None else _unwrapped(compared)
+        return under if under is not None and self.is_opening_material(under) else None
+
+    def false_original(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial,
+                       recorded: SurfaceMaterial) -> str | None:
+        """``recorded`` 說是這一區處置之前的那一片門窗，信不信得過：信得過回 None，不行回一句白話。"""
+        name = f"「{material_name(recorded, self.library).shown()}」"
+        if registered_entry(recorded, self.library) is not None and not self.is_opening_material(recorded):
+            return f"門窗紀錄把{name}記成處置之前的門窗，它在材料庫裡不是門窗；請先換回這個開口原本的門或窗，再重選一次門窗處置"
+        known = self._scheme_opening(wall, key, box, material)
+        # 原方案當時已經掛了厚窗簾的，看不出窗簾後面是哪一片，不拿窗簾去核。
+        if known is None or known == fixed_surface(self.curtain) or same_build(known, recorded):
+            return None
+        return (f"門窗紀錄記的處置之前是{name}，跟原方案同一個位置的「{material_name(known, self.library).shown()}」對不上；"
+                "請先換回原方案那一片，再重選一次門窗處置；真的改過門窗，就把「原方案」改指改過之後的那一份")
+
+    def before(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial,
+               setting: ZoneDesign | None) -> SurfaceMaterial | None:
+        """這一區處置之前的那一片門窗；看不出這一區是門窗回 None。"""
+        record = None if setting is None else setting.opening
+        if record is not None and record.original is not None:
+            return record.original
+        under = _unwrapped(material)
+        if self.is_opening_material(under):
+            return under
+        if setting is not None:
+            if setting.backing_wall is not None and self.is_opening_material(setting.backing_wall):
+                return setting.backing_wall
+            replaced = setting.replaced_entry
+            if replaced is not None and replaced_stale(material, replaced, self.library):
+                replaced = None
+            # 記的那一筆是門窗、材料庫裡後來改過內容：現在放的（或貼層背後的）那一塊就是它。
+            named = (fixed_surface(self.by_id[code]) for code in (setting.picked_entry, replaced)
+                     if code is not None and code in self.by_id)
+            if any(chosen is not None and self.is_opening_material(chosen) for chosen in named):
+                return under
+        return self._scheme_opening(wall, key, box, material)
+
+    def _panels(self, record: OpeningZone | None, wall: str) -> tuple[dict[str, LibraryEntry], list[str]]:
+        """說好當活動板的構造：能用的（代號 → 那一筆）與不能用的每一句。"""
+        usable: dict[str, LibraryEntry] = {}
+        problems: list[str] = []
+        for code in () if record is None else record.panel_entries():
+            entry = self.by_id.get(code)
+            problem = f"活動板指定的「{code}」材料庫裡找不到（可能刪了）" if entry is None else panel_problem(entry, wall)
+            if entry is None or problem is not None:
+                problems.append(f"{problem}；請換一筆吸音構造")
+            else:
+                usable[code] = entry
+        return usable, problems
+
+    def _removable(self, material: SurfaceMaterial, before: SurfaceMaterial | None, panels: Mapping[str, LibraryEntry]) -> bool:
+        """這一區現在放的是原樣、厚窗簾，或說好的活動板嗎。"""
+        if any(_placed_as(material, entry) for entry in panels.values()):
+            return True
+        if isinstance(material, MountedOnWall):
+            return False
+        if self.is_opening_material(material) or (before is not None and same_build(material, before)):
+            return True
+        # 只有紀錄說是門窗、沒記原本是哪一片：現在是材料庫認不出的整面阻抗（不是一層層的構造）就當它是原樣。
+        return before is None and not isinstance(material, Assembly) and not any(_placed_as(material, entry) for entry in self.library)
+
+    def judge(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial | None,
+              setting: ZoneDesign | None) -> OpeningJudgement:
+        record = None if setting is None else setting.opening
+        before = None if material is None else self.before(wall, key, box, material, setting)
+        if record is None and before is None:
+            return OpeningJudgement(False, setting)
+        if record is not None and record.unlocked:
+            return OpeningJudgement(True, setting)
+        panels, problems = self._panels(record, wall)
+        found = list(problems)
+        if material is not None and record is not None and record.original is not None and (
+                false := self.false_original(wall, key, box, material, record.original)) is not None:
+            found.append(false)
+        if material is not None and not found and not self._removable(material, before, panels):
+            found.append(locked_words(f"現在放的「{material_name(material, self.library).shown()}」"))
+        if setting is None or setting.mode != "search":
+            return OpeningJudgement(True, setting, tuple(found))
+        if setting.allowed is None:
+            # 可調範圍只跟著可調材料，收窄後用不到，一起拿掉（留著會變成「範圍的材料不在清單裡」的壞設定）。
+            return OpeningJudgement(True, setting.model_copy(update={"allowed": (NONE_TARGET, *panels), "ranges": None}), tuple(found))
+        # 厚窗簾不會被搜尋自己換上去，另有一句講怎麼放；材料庫裡找不到的、不能用的活動板也各有自己的一句：都不在這裡說它貼死。
+        told = {NONE_TARGET, HEAVY_CURTAIN_ID, *(() if record is None else record.panel_entries())}
+        fixed = [code for code in dict.fromkeys(setting.allowed) if code not in told and code in self.by_id]
+        if fixed:
+            found.append(locked_words(f"准用清單裡的{'、'.join(f'「{self.by_id[code].label}」' for code in fixed)}", listed=True))
+        return OpeningJudgement(True, setting, tuple(found))
+
+
+def narrowed_openings(scheme: Scheme, design: DesignSettings | None, targets: DepthTargets,
+                      areas: Mapping[str, Mapping[str, float | None]]) -> DesignSettings | None:
+    """開跑用的設計設定：沒解鎖、沒寫准用清單的門窗搜尋區補上收窄後的清單（「不貼」加說好的活動板），其餘逐位不動。
+    拒收的句子不在這裡丟：開跑前的限制檢查（``zone_limits.saved_refusals``）判的是同一支 :meth:`OpeningScene.judge`。"""
+    if design is None:
+        return None
+    room = scheme.scene.room_m
+    read, original_id = targets.read_original, design.original_scheme_id
+    scene = OpeningScene(room, targets.entries, scheme.scene.plan,
+                         lambda: read(original_id) if read is not None and original_id is not None else None)
+    found: dict[str, dict[str, ZoneDesign]] = {}
+    for wall, settings in design.zones.items():
+        width, height = wall_size_m(room, wall)
+        placed: dict[str, tuple[Bounds, SurfaceMaterial]] = {
+            zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY:
+            ((zone.u_m, zone.v_m) if isinstance(zone, RectangleZone) else ((0.0, width), (0.0, height)), zone.material)
+            for zone in (scheme.scene.surface_zones_by_wall or {}).get(wall, ())}
+        for key, setting in settings.items():
+            if setting.mode != "search" or setting.allowed is not None or not zone_has_area(areas, wall, key):
+                continue
+            box, material = placed.get(key, (None, None))
+            judged = scene.judge(wall, key, box, material, setting).setting
+            if judged is not None and judged is not setting:
+                found.setdefault(wall, {})[key] = judged
+    if not found:
+        return design
+    return design.model_copy(update={"zones": {wall: {**items, **found.get(wall, {})} for wall, items in design.zones.items()}})
+
+
+def locked_words(what: str, *, listed: bool = False) -> str:
+    """貼死在門窗上的那一句：哪一筆、為什麼不行、可以改成什麼、真的要封窗怎麼辦。"""
+    fix = "請從清單拿掉（只留「不貼」就是原樣）" if listed else f"請改成{REMOVABLE_WORDS}"
+    return (f"這一區是門窗，預設只准可拆的做法（{REMOVABLE_WORDS}）：{what}是固定貼死的做法，裝上去門窗就打不開了。{fix}；"
+            "確定要把門窗封起來，才把這一區解鎖")
+
+
+def refuse_fixed_pick(scene: OpeningScene, wall: str, before: Sequence[SurfaceMaterial], entry: LibraryEntry,
+                      record: OpeningZone | None) -> str | None:
+    """在分區頁替一區挑材料（指定或當背後）：這一區是門窗、沒解鎖、挑的不是可拆的做法就回一句，否則 None。"""
+    if record is not None and record.unlocked:
+        return None
+    if record is None and not any(scene.is_opening_material(_unwrapped(material)) for material in before):
+        return None
+    chosen = fixed_surface(entry)
+    if chosen is not None and scene.is_opening_material(chosen):
+        return None
+    if record is not None and entry.id in record.panel_entries():
+        return panel_problem(entry, wall)
+    return locked_words(f"「{entry.label}」")
