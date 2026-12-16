@@ -265,3 +265,12 @@ class ThreeAxisScore(_FrozenModel):
         if any(item != scored for item in filled) or scored == bool(self.reason_codes):
             raise ValueError("scored 必帶細項、三軸與三項和且無原因；unavailable 反過來")
         return self
+
+    @model_validator(mode="after")
+    def _components_fit_the_basis(self) -> Self:
+        """細項剛好是這一種量法該有的那幾個、各一次、歸對軸：左右各自量有左右差，相干疊加沒有。"""
+        want = [(name, axis) for axis, names in AXIS_COMPONENTS.items() for name in names
+                if self.basis == "speaker_pair" or name != LR_DIFFERENCE]
+        if self.state == "scored" and [(item.name, item.axis) for item in self.components] != want:
+            raise ValueError(f"{self.basis} 的細項必須剛好是 {[name for name, _ in want]} 各一次，而且歸對軸")
+        return self

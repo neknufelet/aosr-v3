@@ -59,7 +59,7 @@ def _copy_aosr_source(destination: Path) -> Path:
 
 def _mutate_worse_reference(quality_targets: Path) -> None:
     """只把第一個 [[stage_one]]（dedicated_two_channel_listening_room）裡評分讀的三處 worse_reference 從 1.0 改成 0.5；
-    用途、六類外層權重與還沒人讀的三項低頻尺（#1977）一個字都不動。"""
+    用途、六類外層權重與第三階段不讀的三項低頻尺（#1986 起只有第二階段低頻頻響讀）一個字都不動。"""
     text = quality_targets.read_text(encoding="utf-8")
     marker = "\n[[purpose]]\n"
     head, tail = text.split(marker, 1)

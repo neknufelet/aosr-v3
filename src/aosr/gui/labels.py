@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 from aosr.reporting.display import (
-    LABELS as LABELS, DIRECTIONS as DIRECTIONS, LISTENING_POINTS as LISTENING_POINTS, SPEAKERS as SPEAKERS,
+    LABELS as _REPORT_LABELS, DIRECTIONS as DIRECTIONS, LISTENING_POINTS as LISTENING_POINTS, SPEAKERS as SPEAKERS,
     FURNITURE_KINDS as FURNITURE_KINDS, FURNITURE_FIELDS as FURNITURE_FIELDS,
     FURNITURE_MATERIALS as FURNITURE_MATERIALS,
     listening_point_label as listening_point_label, speaker_label as speaker_label,
 )
+from aosr.reporting.low_frequency_display import LOW_FREQUENCY_LABELS
 from aosr.search.labels import SPEAKER_SETUP as SPEAKER_SETUP
 # 各類結果主表的旗標白話：字住警語登記表（src/aosr/gui/caveats.py），這裡只是轉手給原本的使用者。
 from aosr.gui.caveats import FLAG_TEXTS as FLAG_TEXTS
+# 報表共用的字加上低頻頻響那一類自己的字（三項低頻尺，#1986）。
+LABELS = {**_REPORT_LABELS, **LOW_FREQUENCY_LABELS}
 # 聲源模型：跟輸入頁下拉選單的字一樣。
 SOURCE_MODELS = {"product_default": "產品預設指向", "omnidirectional": "全向"}
 # 低頻取樣軸。

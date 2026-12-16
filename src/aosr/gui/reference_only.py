@@ -182,8 +182,9 @@ RESULT_RANGES: Final[dict[str, tuple[tuple[_Section, str, _Read], ...]]] = {
         ("purpose", "timbre_balance.ripple_range_hz", "range"),
         ("purpose", _FEATURE_RANGE_KEY, "range"),
     ),
-    # src/aosr/scoring/stage_one_score.py::stage_one_settings_from_section（第一階段那一段）
-    "low_frequency_response": (("stage_one", SCORED_RANGE_KEY, "range"),),
+    # 三項低頻尺：src/aosr/scoring/low_frequency_three_axis_settings.py::three_axis_settings_from_section（第一階段那一段）
+    "low_frequency_response": tuple(("stage_one", f"low_frequency_three_axis.{name}_hz", "range") for name in (
+        "line_fit_range", "low_band", "mid_band", "bass_range", "bass_reference_range", "seat_range")),
     "low_frequency_decay": (),  # 不計分：不標
     # src/aosr/scoring/reflections_cost.py::_checked_payload
     "reflections_and_echo": (("purpose", "reflections_and_echo.frequency_range_hz", "range"),),

@@ -25,8 +25,8 @@ CATEGORY_LABELS = {key: LABELS[key] for key in (
     "listening_area_stability", "low_frequency_response", "low_frequency_decay", "direction_zones", "ranking",
 )}
 # 搜尋快照沒存第一階段那一段，低頻頻響的尺只能讀現在的登記簿；讀到、讀不到都照實寫在進度那一行。
-LOW_FREQUENCY_SOURCE_NOTE = "低頻頻響採現在登記簿的第一階段尺；搜尋快照未保存該段"
-LOW_FREQUENCY_SOURCE_MISSING = "低頻頻響沒數：現在的登記簿沒有這個用途的第一階段尺，搜尋快照也未保存該段"
+LOW_FREQUENCY_SOURCE_NOTE = "低頻頻響採現在登記簿的三項低頻尺；搜尋快照未保存該段"
+LOW_FREQUENCY_SOURCE_MISSING = "低頻頻響沒數：現在的登記簿沒有這個用途的低頻尺，搜尋快照也未保存該段"
 
 
 class CategoryProgress(BaseModel):
@@ -90,7 +90,7 @@ def calibration_progress(purpose: QualityPurpose, *, stage_one: QualityPurpose |
             try:
                 section = stage_one if judged[name].settings_scope == "stage_one" else purpose
                 if section is None:
-                    raise KeyError("搜尋快照未保存第一階段尺")
+                    raise KeyError("搜尋快照未保存低頻尺")
                 depends = [status for _, status in judged[name].registry_sources(section)]
                 depends += [status for key in judged[name].evaluator_keys for status in _key_statuses(section, key)]
             except (KeyError, TypeError, ValueError) as error:

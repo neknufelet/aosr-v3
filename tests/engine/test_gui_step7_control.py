@@ -44,7 +44,10 @@ NEW_FIELDS = {"furniture", "furniture_reason", "furniture_notes", "furniture_flu
               "frequency_note", "ranking_approximation_text", "surface_text", "coverage_text",
               "validation_text", "a_state_text", "b_state_text", "overlay_note", "no_changes_text",
               "speaker_setup_line", "ideal_source_note", "room_line", "level_db_raw"}
-NEW_LABELS = {"direction_zones", "ranking", "own_line_ripple_rms_db", "seat_robustness_rms_db"}
+NEW_LABELS = {"direction_zones", "ranking", "own_line_ripple_rms_db", "seat_robustness_rms_db",
+              # 三項低頻尺的七個細項與「要左右各一支」（#1986）。
+              "wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db", "wide_dip_rms_mid_db",
+              "raw_peak_rms_mid_db", "lr_diff_rms_mid_db", "seat_rms_db", "speaker_pair_required"}
 
 # 原答案在「非長方形房間」後面還有一行；那一行改寫成「牆面局部分區」之後又因方案入口收分區、搬出 not_modeled（只剩命令列不收）。
 REMOVED_CAPABILITY_TEXT = ("非長方形房間", "隨頻率改變的牆面材料（這一版每面一個與頻率無關的阻抗）")
@@ -84,6 +87,10 @@ def _original_fields(value: object, root: bool = True, labels: bool = False) -> 
         # 新字句、原值與登記簿數字另由 test_low_frequency_response_display 獨立求答案。
         if value.get("category") == "low_frequency_response":
             value = {key: "" if key in {"note", "note_text"} else item for key, item in value.items()}
+            # #1986 這一類換了尺、評估器版本跟著換；先認準是現在這一版，再換回原答案那一版，別的版本照樣紅。
+            if "evaluator_version" in value:
+                assert value["evaluator_version"] == "aosr.scoring.low_frequency_response.v2"
+                value["evaluator_version"] = "aosr.scoring.low_frequency_response.v1"
         return {key: _original_fields(item, False, key == "labels") for key, item in value.items()
                 if (key not in NEW_FIELDS or key == "furniture" and not root)
                 and (not labels or key not in NEW_LABELS)}
