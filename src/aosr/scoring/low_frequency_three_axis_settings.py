@@ -49,6 +49,11 @@ class ThreeAxisSettings:
     def __post_init__(self) -> None:
         if tuple(name for name, _ in self.targets) != _COMPONENTS or tuple(name for name, _ in self.weights) != _COMPONENTS:
             raise ValueError(f"三項低頻尺的目標與權重必須剛好是 {list(_COMPONENTS)} 各一次")
+        # 指紋收單位與鍵，但存檔只留指紋字串、算不回來，所以存下的每一格自己要對得上；只看名字，不查現行登記簿。
+        if any(entry.unit != "dB" for _, entry in self.targets):
+            raise ValueError("三項低頻尺每個細項目標的單位必須是 dB")
+        if any(entry.key != PREFIX + name for name, entry in self.targets):
+            raise ValueError(f"三項低頻尺每個細項目標的鍵必須是 {PREFIX} 加上那一項自己的名字")
         if any(entry.cost_shape != "less_is_better" for _, entry in self.targets):
             raise ValueError("三項低頻尺每個細項的代價形狀都必須是 less_is_better")
         if len({entry.worse_reference for _, entry in self.targets}) != 1:

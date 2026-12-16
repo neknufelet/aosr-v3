@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Final, Literal, Self, TypedDict
 
 from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
@@ -19,6 +19,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.config.quality_targets import QualityTargets
 from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Wall
+from aosr.physics.fem_batch import FemEnergyValues
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_slices import FemKey, FemShard
 from aosr.reporting.evaluation import ResultStanding
@@ -26,11 +27,17 @@ from aosr.reporting.result import ResultOrigin
 from aosr.reporting.scheme import FROZEN, Scheme
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
+from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
+from aosr.scoring.low_frequency_three_axis_contract import (
+    AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisMeasureSettings,
+    ThreeAxisPayload, ThreeAxisPressureInput, ThreeAxisScore,
+)
+from aosr.scoring.low_frequency_three_axis_settings import ThreeAxisSettings, three_axis_settings
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
 from aosr.scoring.stage_one_low_frequency_contract import (
     STAGE_ONE_SURROUNDING_DIRECTIONS, StageOneLowFrequencyEvaluation, StageOneLowFrequencyInput,
-    StageOneSpeakerCurves,
+    StageOneSeatCurve, StageOneSpeakerCurves,
 )
 from aosr.scoring.stage_one_score import (
     StageOneScore, StageOneScoreSettings, score_stage_one, stage_one_score_settings,
@@ -138,11 +145,52 @@ def _accepted_wall_texts(scheme: Scheme) -> tuple[str, ...]:
 def stage_one_input(
     scheme: Scheme, energies: Mapping[tuple[str, str], tuple[float, ...]], fem_key: FemKey,
 ) -> StageOneLowFrequencyInput:
-    """補軸名字、座位方向與曲線代號；頻率逐位核對，能量原樣交給評估器。"""
+    """補軸名字、座位方向與曲線代號；頻率逐位核對，能量原樣交給評估器。能量帶著複數聲壓（#434）就一起放進曲線。"""
     check_stage_one_prerequisites(scheme)
+    pressures = {pair: values.pressures for pair, values in energies.items() if isinstance(values, FemEnergyValues)}
     return low_frequency_input(candidate_id=scheme.scheme_id, speaker_ids=tuple(scheme.speakers),
         receiver_set=scheme.receiver_set, axis=scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH,
-        energies=energies, frequency_hex=fem_key.frequency_hex)
+        energies=energies, frequency_hex=fem_key.frequency_hex, pressures=pressures or None)
+
+
+def _pressure_input(data: StageOneLowFrequencyInput) -> ThreeAxisPressureInput | None:
+    """曲線自己存的複數聲壓換成疊加版要的輸入；任一條沒存就是 None，不拿能量湊。"""
+
+    def seat(curve: StageOneSeatCurve) -> PressureSeatCurve | None:
+        pressures = curve.pressures
+        return None if pressures is None else PressureSeatCurve(
+            receiver_id=curve.receiver_id, direction_relative_to_primary=curve.direction_relative_to_primary,
+            report_id=curve.report_id, frequencies_hz=curve.frequencies_hz, pressure=pressures)
+
+    speakers = []
+    for speaker in data.speakers:
+        primary, around = seat(speaker.primary), [seat(curve) for curve in speaker.surrounding]
+        surrounding = tuple(curve for curve in around if curve is not None)
+        if primary is None or len(surrounding) != len(around):
+            return None
+        speakers.append(SpeakerPressures(speaker_id=speaker.speaker_id, primary=primary, surrounding=surrounding))
+    return ThreeAxisPressureInput(candidate_id=data.candidate_id, low_frequency_axis=data.low_frequency_axis,
+                                  speakers=tuple(speakers))
+
+
+class _ThreeAxisPart(TypedDict):
+    """結果檔裡三項低頻尺那五格。"""
+
+    three_axis_settings: ThreeAxisSettings
+    three_axis_evaluation: ThreeAxisEvaluation
+    three_axis: ThreeAxisScore
+    three_axis_coherent_sum_evaluation: ThreeAxisEvaluation | None
+    three_axis_coherent_sum: ThreeAxisScore | None
+
+
+def _three_axis_part(data: StageOneLowFrequencyInput, settings: ThreeAxisSettings) -> _ThreeAxisPart:
+    """左右各自量看能量曲線；左右疊加看複數聲壓，沒存聲壓那兩格留空。"""
+    pair = evaluate_three_axis(data, settings.measure)
+    pressures = _pressure_input(data)
+    summed = None if pressures is None else evaluate_coherent_sum(pressures, settings.measure)
+    return {"three_axis_settings": settings, "three_axis_evaluation": pair, "three_axis": score_three_axis(pair, settings),
+            "three_axis_coherent_sum_evaluation": summed,
+            "three_axis_coherent_sum": None if summed is None else score_three_axis(summed, settings)}
 
 
 # 讀存檔用的驗證脈絡鍵：帶它驗的是「存下來的舊結果」，只拿現在的程式重印的東西（牆面那一句）不逐字比，
@@ -176,6 +224,8 @@ class StageOneResult(BaseModel):
     計分只用 Python 浮點的乘除與 ``math.fsum``，在每步只捨入一次的機器上逐位相同，有雙重捨入的機器
     直接拒收、不判成壞檔；評估跟原始曲線的數值是否一致，由 ``reload_stage_one_result`` 從曲線重算判。存下的計分設定
     只守形狀（見 ``StageOneScoreSettings``），它是不是當時登記簿那一份，讀回時不查現行登記簿。
+    三項低頻尺（#1982）照同樣三層：分數用存下的量測與設定逐位重算，量測對不對得上曲線由讀回判——量測用到對數與陣列加總，
+    換一顆處理器或換數值函式庫版本最後一位可能不同，在這裡逐位比會把好檔判成壞檔。
     驗證脈絡帶 ``STORED_FILE`` 時是讀舊檔：牆面那一句是現在的程式印的字，印法改版不能讓舊檔變壞檔，不逐字比；
     曲線頻率只要求彼此同一組，要不要跟現行軸逐點相等由讀回照物理身分判（軸改版時物理身分跟著換）。
     """
@@ -197,6 +247,13 @@ class StageOneResult(BaseModel):
     run_date: date
     # 低頻有限元素用哪個裝置算的（#1639）：分片記了才跟著記；不參與分數與身分。
     fem_device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 三項低頻尺（#1982，老闆 2026-12-16）：左右各自量、左右複數聲壓相加各一份，分數旁邊留著重算要用的量測（含最差那一點）。
+    # 還不參與排名與比較身分；#1982 以前的檔沒有這幾格，讀回來照樣沒有、不補算。
+    three_axis_settings: ThreeAxisSettings | None = Field(default=None, exclude_if=lambda v: v is None)
+    three_axis_evaluation: ThreeAxisEvaluation | None = Field(default=None, exclude_if=lambda v: v is None)
+    three_axis: ThreeAxisScore | None = Field(default=None, exclude_if=lambda v: v is None)
+    three_axis_coherent_sum_evaluation: ThreeAxisEvaluation | None = Field(default=None, exclude_if=lambda v: v is None)
+    three_axis_coherent_sum: ThreeAxisScore | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _consistent(self, info: ValidationInfo) -> Self:
@@ -251,6 +308,75 @@ class StageOneResult(BaseModel):
             raise ValueError("結果分數跟存下的評估與計分設定逐位重算不同")
         return self
 
+    @model_validator(mode="after")
+    def _three_axis_consistent(self) -> Self:
+        """三項低頻尺：該一起有的一起有，量測指回這份結果的曲線，分數由存下的量測與設定逐位重算。"""
+        stored = [seat.pressures is not None for speaker in self.curves for seat in (speaker.primary, *speaker.surrounding)]
+        if any(stored) and not all(stored):
+            raise ValueError("結果原始曲線只有一部分帶複數聲壓；要嘛每一條都有、要嘛都沒有")
+        settings, pair, summed = self.three_axis_settings, self.three_axis_evaluation, self.three_axis_coherent_sum_evaluation
+        if len({part is None for part in (settings, pair, self.three_axis)}) != 1:
+            raise ValueError("結果的三項低頻尺分數、量測與設定必須同時存在或同時省略")
+        if (summed is None) != (self.three_axis_coherent_sum is None):
+            raise ValueError("結果的左右疊加分數與量測必須同時存在或同時省略")
+        if summed is not None and (settings is None or not all(stored)):
+            raise ValueError("左右疊加的三項低頻尺要有複數聲壓與三項尺設定才算得出來")
+        if settings is None or pair is None:
+            return self
+        if settings.purpose != self.scheme.purpose:
+            raise ValueError("結果存下的三項低頻尺設定不是這個方案用途的")
+        # 目標與分項權重的列由設定自己守；三軸相加那張表它不守，多一列少一列在這裡擋。
+        if tuple(name for name, _ in settings.axis_weights) != tuple(AXIS_COMPONENTS):
+            raise ValueError("結果存下的三項低頻尺設定，三軸相加的權重必須剛好是三軸各一次")
+        self._check_three_axis(pair, self.three_axis, settings, "speaker_pair")
+        if summed is not None:
+            self._check_three_axis(summed, self.three_axis_coherent_sum, settings, "coherent_sum")
+        return self
+
+    def _check_three_axis(self, evaluation: ThreeAxisEvaluation, score: ThreeAxisScore | None,
+                          settings: ThreeAxisSettings, basis: Basis) -> None:
+        if (evaluation.basis != basis or evaluation.candidate_id != self.scheme.scheme_id
+                or evaluation.low_frequency_axis != self.low_frequency_axis):
+            raise ValueError("結果三項低頻尺的量法、方案代號或低頻軸跟這份結果不同")
+        reports = self._three_axis_reports(basis)
+        # 量測契約准「沒有喇叭代號」（不是剛好兩支喇叭）；方案一定剛好兩支，這種檔裡不會有，所以每一筆都要點得到名。
+        if any(item.speaker_id not in reports for item in evaluation.unavailable):
+            raise ValueError("結果三項低頻尺說不可估的那支喇叭，不是這份結果的喇叭")
+        if evaluation.payload is not None:
+            self._check_three_axis_payload(evaluation.payload, evaluation.measure, reports)
+        if score_three_axis(evaluation, settings) != score:
+            raise ValueError("結果三項低頻尺的分數跟存下的量測與設定逐位重算不同")
+
+    def _three_axis_reports(self, basis: Basis) -> dict[str, tuple[str, ...]]:
+        """量測裡每條曲線的喇叭代號，配它准引用的主位報表代號。
+
+        整串比、不拆字：主位可以叫 ``A+B``。疊加版是兩支喇叭的代號用加號相連；曲線前後順序不算
+        （跟核評估同一個規矩），所以正反兩種都收。
+        """
+        if basis == "speaker_pair":
+            return {speaker.speaker_id: (speaker.primary.report_id,) for speaker in self.curves}
+        one, other = (speaker.primary.report_id for speaker in self.curves)
+        return {COHERENT_SUM_ID: (f"{one}+{other}", f"{other}+{one}")}
+
+    def _check_three_axis_payload(self, payload: ThreeAxisPayload, measure: ThreeAxisMeasureSettings,
+                                  reports: Mapping[str, tuple[str, ...]]) -> None:
+        """量到的東西都要指得回這份結果：曲線、座位、喇叭，以及最差點的頻率。"""
+        around = {(seat.receiver_id, seat.direction_relative_to_primary) for seat in self.curves[0].surrounding}
+        seats = [seat for curve in payload.curves for seat in curve.seats]
+        worst = ((payload.worst_wide_dip_low, measure.low_band_hz), (payload.worst_wide_dip_mid, measure.mid_band_hz),
+                 (payload.worst_raw_peak_low, measure.low_band_hz), (payload.worst_raw_peak_mid, measure.mid_band_hz))
+        if (len(payload.curves) != len(reports) or {curve.speaker_id for curve in payload.curves} != set(reports)
+                or any(curve.primary_report_id not in reports[curve.speaker_id] for curve in payload.curves)
+                or any(len(curve.seats) != len(around) or any(seat.speaker_id != curve.speaker_id for seat in curve.seats)
+                       or {(seat.receiver_id, seat.direction_relative_to_primary) for seat in curve.seats} != around
+                       for curve in payload.curves)
+                or any(point.speaker_id not in reports for point, _ in worst) or payload.worst_seat not in seats):
+            raise ValueError("結果三項低頻尺引用的曲線、座位或方向跟原始曲線對不上")
+        # 對的是這份檔自己存下的頻率軸，不是現行軸：軸改版以前的舊檔照樣讀得回。
+        axis = self.curves[0].primary.frequencies_hz
+        if any(point.frequency_hz not in axis or not lower <= point.frequency_hz <= upper for point, (lower, upper) in worst):
+            raise ValueError("結果三項低頻尺最差點的頻率，必須是存下的頻率軸上、落在它那一段頻率範圍裡的點")
+
 
 def run_stage_one(
     scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
@@ -275,12 +401,14 @@ def run_stage_one(
     data = stage_one_input(scheme, energies, parts[0].fem_key)
     settings = stage_one_score_settings(registry, scheme.purpose)
     evaluation = evaluate_stage_one_low_frequency(data, scoring_range_hz=settings.scored_range_hz)
+    three_axis = _three_axis_part(data, three_axis_settings(registry, scheme.purpose))
     return StageOneResult(schema_version="aosr.stage_one_result.v1", scope="stage_one_fem_only",
         scheme=scheme, origin=origin or ResultOrigin(kind="run"), engine_commit=engine_commit,
         physics_identity=physics_identity, program_fingerprint=program_fingerprint,
         low_frequency_axis=data.low_frequency_axis, curves=data.speakers, evaluation=evaluation,
         score=score_stage_one(evaluation, settings), score_settings=settings, wall_assumption_text=wall_assumption_text(scheme), run_date=run_date,
-        fem_device=fem_slices.shard_device(parts) if any(part.device is not None for part in parts) else None)
+        fem_device=fem_slices.shard_device(parts) if any(part.device is not None for part in parts) else None,
+        **three_axis)
 
 
 def save_stage_one_result(result: StageOneResult, path: Path) -> None:
@@ -349,20 +477,27 @@ def reload_stage_one_result(
         low_frequency_axis=stored.low_frequency_axis, speakers=stored.curves)
     try:
         settings = stage_one_score_settings(registry, stored.scheme.purpose)
+        # 舊檔沒有三項低頻尺就照樣沒有：不在讀回時補算，不然同一份檔會跟它自己的存檔不同。
+        three_axis = (None if stored.three_axis is None
+                      else _three_axis_part(data, three_axis_settings(registry, stored.scheme.purpose)))
     except KeyError as exc:
         raise ValueError(f"品質登記簿第一階段那一段找不到方案用途或設定：{stored.scheme.purpose}；{exc}") from exc
     evaluation = evaluate_stage_one_low_frequency(data, scoring_range_hz=settings.scored_range_hz)
     score = score_stage_one(evaluation, settings)
     if stored.physics_identity != physics_identity or misplaced:
         standing = ResultStanding.NEEDS_PHYSICS
-    elif evaluation != stored.evaluation:
+    elif evaluation != stored.evaluation or (three_axis is not None and (
+            three_axis["three_axis_evaluation"] != stored.three_axis_evaluation
+            or three_axis["three_axis_coherent_sum_evaluation"] != stored.three_axis_coherent_sum_evaluation)):
         standing = ResultStanding.REMEASURED
-    elif score != stored.score:
+    elif score != stored.score or (three_axis is not None and (
+            three_axis["three_axis"] != stored.three_axis
+            or three_axis["three_axis_coherent_sum"] != stored.three_axis_coherent_sum)):
         standing = ResultStanding.RERANKED
     else:
         standing = ResultStanding.CURRENT
     # 牆面那一句用現在的印法重印；存檔原件照樣留在 stored。
-    result = StageOneResult.model_validate({**stored.model_dump(), "evaluation": evaluation,
+    result = StageOneResult.model_validate({**stored.model_dump(), **(three_axis or {}), "evaluation": evaluation,
         "score": score, "score_settings": settings, "wall_assumption_text": wall_assumption_text(stored.scheme)},
         context={STORED_FILE: True})
     return LoadedStageOneResult(result=result, standing=standing, stored=stored, note=seats_note, comparable=not misplaced)

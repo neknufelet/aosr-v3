@@ -23,8 +23,12 @@ def low_frequency_input(
     *, candidate_id: str, speaker_ids: Sequence[str], receiver_set: ReceiverSet,
     axis: LowFrequencyAxis, energies: Mapping[tuple[str, str], tuple[float | None, ...]],
     frequency_hex: tuple[str, ...] | Mapping[tuple[str, str], tuple[str, ...]],
+    pressures: Mapping[tuple[str, str], tuple[complex, ...]] | None = None,
 ) -> StageOneLowFrequencyInput:
-    """補軸名字、座位方向與曲線代號；頻率逐位核對，能量原樣交給評估器。"""
+    """補軸名字、座位方向與曲線代號；頻率逐位核對，能量原樣交給評估器。
+
+    ``pressures`` 是產生那些能量的複數聲壓，選配；給就要每支喇叭每個座位都給，跟能量對不對得上由曲線自己驗。
+    """
     frequencies = low_frequency_axis_frequencies(axis)[0]
     expected_hex = tuple(float(value).hex() for value in frequencies)
     axes = (frequency_hex,) if isinstance(frequency_hex, tuple) else tuple(frequency_hex.values())
@@ -36,6 +40,8 @@ def low_frequency_input(
     expected = {(speaker, point.receiver_id) for speaker in speaker_ids for point in receiver_set.points}
     if set(energies) != expected:
         raise LowFrequencyInputError("有限元素能量必須剛好包含每支喇叭與每個座位", ReasonCode.MISSING_POINTS)
+    if pressures is not None and set(pressures) != expected:
+        raise LowFrequencyInputError("複數聲壓必須剛好包含每支喇叭與每個座位", ReasonCode.MISSING_POINTS)
     allowed = {ReceiverRole.PRIMARY, ReceiverRole.SURROUNDING}
     if any(point.role not in allowed for point in receiver_set.points):
         raise LowFrequencyInputError("座位必須是一個主位加前後左右上下六方向", ReasonCode.LOW_FREQUENCY_SEAT_LAYOUT_INVALID)
@@ -46,10 +52,15 @@ def low_frequency_input(
         raise LowFrequencyInputError("每支喇叭與每個座位都必須帶頻率軸", ReasonCode.MISSING_POINTS)
     speakers = []
     for speaker in speaker_ids:
-        seats = {point.receiver_id: StageOneSeatCurve(
-            receiver_id=point.receiver_id, direction_relative_to_primary=point.direction_relative_to_primary,
-            report_id=f"fem-{speaker}-{point.receiver_id}", frequencies_hz=frequencies,
-            fem_energy=energies[speaker, point.receiver_id]) for point in receiver_set.points}
+        seats = {}
+        for point in receiver_set.points:
+            complex_values = None if pressures is None else pressures[speaker, point.receiver_id]
+            seats[point.receiver_id] = StageOneSeatCurve(
+                receiver_id=point.receiver_id, direction_relative_to_primary=point.direction_relative_to_primary,
+                report_id=f"fem-{speaker}-{point.receiver_id}", frequencies_hz=frequencies,
+                fem_energy=energies[speaker, point.receiver_id],
+                fem_pressure_real=None if complex_values is None else tuple(value.real for value in complex_values),
+                fem_pressure_imag=None if complex_values is None else tuple(value.imag for value in complex_values))
         speakers.append(StageOneSpeakerCurves(
             speaker_id=speaker, primary=seats[receiver_set.primary.receiver_id],
             surrounding=tuple(seats[point.receiver_id] for point in receiver_set.points
