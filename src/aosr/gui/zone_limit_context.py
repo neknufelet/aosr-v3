@@ -4,8 +4,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from functools import cached_property
+from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
@@ -22,6 +23,17 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import builtin_entries
 from aosr.physics.report_surfaces import SurfaceZone
 from aosr.reporting.scheme import RoomPlan, Scheme
+
+Level = Literal["red", "warn", "note"]
+
+
+class Problem(BaseModel):
+    """一條沒過的限制：代號、白話、輕重（紅＝擋、警告與說明只顯示）。"""
+
+    model_config = ConfigDict(frozen=True)
+    code: str
+    level: Level
+    text: str
 
 
 def expanded_zones(scheme: Scheme) -> Mapping[str, Sequence[SurfaceZone]]:
@@ -70,14 +82,15 @@ class ZoneLimitContext(ABC):
         ...
 
     def opening(self, room: Room, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial | None,
-                setting: ZoneDesign | None) -> tuple[ZoneDesign | None, tuple[str, ...]]:
-        """這一區是門窗時的 Phase 3 鎖（#1979，:mod:`aosr.gui.opening_lock`）：回開跑實際用的設定與拒收的每一句；
-        不是門窗的區原樣回、沒有句子。"""
+                setting: ZoneDesign | None, lines: list[Problem]) -> ZoneDesign | None:
+        """這一區是門窗時的 Phase 3 鎖（#1979，:mod:`aosr.gui.opening_lock`）：回開跑實際用的設定，拒收的每一句標紅
+        加進 ``lines``；不是門窗的區原樣回、不加。"""
         if self._openings is None:
             targets = self.targets
             self._openings = OpeningScene(room, () if targets is None else targets.entries, self.design_plan, lambda: self.original)
         found = self._openings.judge(wall, key, box, material, setting)
-        return found.setting, found.refusals
+        lines.extend(Problem(code="opening_locked", level="red", text=text) for text in found.refusals)
+        return found.setting
 
     def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:
         """這一區（或貼層背後那一塊）是不是「設計設定記著 ``replaced_entry``、那一筆還沒過期」：過期就照現在放的東西照常判、

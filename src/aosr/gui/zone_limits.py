@@ -62,7 +62,7 @@ from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_block_names import FaceLabel, limit_block_name, show_limit_faces
-from aosr.gui.zone_limit_context import ZoneLimitContext, has_effective_area
+from aosr.gui.zone_limit_context import Problem as Problem, ZoneLimitContext, has_effective_area
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
@@ -83,7 +83,6 @@ from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
-Level = Literal["red", "warn", "note"]
 LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設"}
 WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
@@ -140,15 +139,6 @@ class DepthCap:
         if self.backing_m > 0:
             return f"{self.value_m:g} 公尺（{LEVEL_WORDS[self.level]}的上限扣掉背後 {self.backing_m:g} 公尺）"
         return f"{self.value_m:g} 公尺（{LEVEL_WORDS[self.level]}的上限）"
-
-
-class Problem(BaseModel):
-    """一條沒過的限制：代號、白話、輕重（紅＝擋、警告與說明只顯示）。"""
-
-    model_config = ConfigDict(frozen=True)
-    code: str
-    level: Level
-    text: str
 
 
 def depth_cap(design: DesignSettings | None, wall: str, zone: str) -> DepthCap | None:
@@ -740,14 +730,13 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
             if catalog.outside(wall, key, mode, current, construction, lines):
                 continue
-            setting, locked = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting)
+            # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
+            setting = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting, lines)
             cap = front_cap(design, wall, key, material)
             if cap is not None and mode != "keep_original":
                 caps.setdefault(wall, {})[key] = cap.to_json()
-            # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
-            lines.extend([*(Problem(code="opening_locked", level="red", text=text) for text in locked),
-                          *_depth_problems(current, mode, cap, catalog.required, construction=construction,
-                                           blocked=catalog.blocked_original(construction), replaced=catalog.replaced(setting, current))])
+            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
+                                         blocked=catalog.blocked_original(construction), replaced=catalog.replaced(setting, current)))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
                 problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall, range_mm=range_mm)
