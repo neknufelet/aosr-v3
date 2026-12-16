@@ -10,9 +10,11 @@ from pydantic import ValidationError
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
+from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import replaced_stale
+from aosr.gui.opening_lock import OpeningScene
 from aosr.gui.zone_areas import draft_zone_areas, zone_has_area
-from aosr.gui.zone_construction import ComparisonMaterial
+from aosr.gui.zone_construction import Bounds, ComparisonMaterial, ComparisonWalls
 from aosr.gui.zone_design import ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, original_walls
 from aosr.gui.zone_targets import DepthTargets
@@ -48,11 +50,34 @@ class ZoneLimitContext(ABC):
 
     document: Mapping[str, object]
     original_id: str | None
+    _openings: OpeningScene | None = None
 
     @abstractmethod
     def required(self) -> DepthTargets | None:
         """取得材料目錄，並由呼叫端記錄讀取問題。"""
         ...
+
+    @property
+    @abstractmethod
+    def targets(self) -> DepthTargets | None:
+        """材料目錄；讀不進來是 None，由呼叫端另外記讀取問題。"""
+        ...
+
+    @property
+    @abstractmethod
+    def original(self) -> ComparisonWalls | None:
+        """指的原方案的原牆；沒指是 None。"""
+        ...
+
+    def opening(self, room: Room, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial | None,
+                setting: ZoneDesign | None) -> tuple[ZoneDesign | None, tuple[str, ...]]:
+        """這一區是門窗時的 Phase 3 鎖（#1979，:mod:`aosr.gui.opening_lock`）：回開跑實際用的設定與拒收的每一句；
+        不是門窗的區原樣回、沒有句子。"""
+        if self._openings is None:
+            targets = self.targets
+            self._openings = OpeningScene(room, () if targets is None else targets.entries, self.design_plan, lambda: self.original)
+        found = self._openings.judge(wall, key, box, material, setting)
+        return found.setting, found.refusals
 
     def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:
         """這一區（或貼層背後那一塊）是不是「設計設定記著 ``replaced_entry``、那一筆還沒過期」：過期就照現在放的東西照常判、

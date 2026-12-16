@@ -42,6 +42,8 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.gui.material_editor import entry_version, plain_error, user_library_path
 from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
+from aosr.gui.opening_contract import OpeningZone
+from aosr.gui.opening_lock import OpeningScene, refuse_fixed_pick
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import (
@@ -112,6 +114,8 @@ class ZoneChoice(BaseModel):
     # 這一區現在是貼在原牆上的構造時，貼上去之前原牆自己帶的散射係數（設計設定記的，網頁照存的送；拆掉貼層時放回，
     # Astra 補審 #1109 r2-N2）。
     mounted_wall_scattering: MaterialScattering | None = None
+    # 這一區的門窗紀錄（#1979，設計設定記的，照存的送）：門窗預設只准可拆的做法，說好的活動板與解鎖封窗看這一份。
+    opening: OpeningZone | None = None
     # 這一區的層就是原牆、只換了散射（選的那一筆層跟原牆一樣）：原牆自己的散射照上一格（沒有就是原牆沒帶），
     # 不拿這一區現在帶的那一份（那是選的那一筆的；逐塊審主線第五步複審 H2）。
     kept_wall: bool = False
@@ -424,6 +428,7 @@ class ZoneMaterialHandlers:
             record = choice.picked_entry
         else:
             base, pick, record = self._base(scene, choice, current, box)
+        self._refuse_fixed_on_opening(scene, choice, current, base.material)
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
         entry = self._entry(scene.entries, choice.material_id, choice.material_version) if choice.choice == "fixed" and choice.material_id else None
@@ -470,6 +475,19 @@ class ZoneMaterialHandlers:
             result["kept_wall"] = True
         result.update(_picked_entry(scene, choice, entry, change, kept_wall, record))
         return result
+
+    def _refuse_fixed_on_opening(self, scene: ZoneScene, choice: ZoneChoice, current: SurfaceMaterial,
+                                 base: SurfaceMaterial) -> None:
+        """門窗那一區沒解鎖時不准挑貼死的構造（#1979）。現在本來就是那一筆的重套不擋（同 ``refuse_off_face`` 的例外），
+        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。"""
+        if choice.choice == "original" or choice.keep_backing or choice.material_id is None:
+            return
+        entry = self._entry(scene.entries, choice.material_id, choice.material_version)
+        if already_on(current, entry):
+            return
+        openings = OpeningScene(scene.scheme.scene.room_m, scene.entries)
+        if (refused := refuse_fixed_pick(openings, choice.wall, (current, base), entry, choice.opening)) is not None:
+            raise ZoneMaterialError(refused)
 
     def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
                  box: tuple[tuple[float, float], tuple[float, float]], base: Origin,

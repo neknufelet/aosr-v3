@@ -59,6 +59,7 @@ from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, material_boards_unmeasured, narrowed_family, ranged_misfits
 from aosr.gui.material_surfaces import legacy_replacement
+from aosr.gui.opening_lock import narrowed_openings
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import wall_words
@@ -71,7 +72,7 @@ from aosr.gui.zone_limits import (
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
 from aosr.gui.zone_result import BaselineRefused
-from aosr.gui.zone_targets import catalog_candidates, default_candidates, wrong_face
+from aosr.gui.zone_targets import catalog_candidates, catalog_refusal, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
@@ -301,8 +302,7 @@ def _refuse_catalog_candidates(design: DesignSettings | None, targets: DepthTarg
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():
             for code in catalog_candidates(item.allowed, targets):
-                raise PlanRefused(f"{zone_words(wall, zone, names)}的准用清單裡的「{targets.label(code)}」是型錄表面"
-                                  "（門、窗、石膏板牆這類原有表面），不能當最佳化候選：請在清單裡拿掉它")
+                raise PlanRefused(f"{zone_words(wall, zone, names)}的准用清單裡的{catalog_refusal(code, targets)}")
 
 
 def _refuse_wrong_face(design: DesignSettings | None, targets: DepthTargets, names: Mapping[str, str]) -> None:
@@ -528,6 +528,8 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")
     areas = draft_zone_areas(document)
+    # 門窗那一區預設只准可拆的做法（#1979）：沒寫清單的收窄成「不貼」加說好的活動板；寫了貼死的由下面的限制檢查拒收。
+    design = narrowed_openings(scheme, design, targets_for_depth, areas)
     checked_design = None if design is None else design.model_copy(update={"zones": effective_zones(design.zones, areas)})
     _refuse_reference_only(document, checked_design, targets_for_depth, names)
     _refuse_catalog_candidates(checked_design, targets_for_depth, names)
