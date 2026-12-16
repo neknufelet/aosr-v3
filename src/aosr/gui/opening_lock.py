@@ -7,6 +7,9 @@
 
 沒寫准用清單的搜尋區，預設候選是全部可調材料，放在門窗上就是貼死：沒解鎖時收窄成「不貼」加說好的活動板，舊設計設定照樣開得了；
 自己在清單寫了貼死的構造才拒收、點名哪一筆。分區頁標紅與開跑拒收都用 :meth:`OpeningScene.judge` 這一支。
+
+門窗紀錄記的「處置之前那一片」不照單全收（:meth:`OpeningScene.false_original`，第二階段套處置也用同一支）：材料庫認得出不是門窗、
+或跟原方案同一個位置看得出的門窗對不上，就拒收。材料庫認不出、又沒有原方案可以對的照收（自訂的門窗可能已經從材料庫刪了）。
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ from functools import cached_property
 
 from aosr.config.material_gradient import NONE_TARGET
 from aosr.geometry.shoebox import Room
-from aosr.gui.material_names import material_name, replaced_stale
+from aosr.gui.material_names import material_name, registered_entry, replaced_stale
 from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, placement
 from aosr.gui.opening_contract import OpeningZone
 from aosr.gui.plan_corners import opening_matcher
@@ -93,12 +96,36 @@ class OpeningScene:
         return {entry.id: entry for entry in self.library}
 
     @cached_property
+    def curtain(self) -> LibraryEntry:
+        """內建那一筆厚吸音窗簾。"""
+        return next(entry for entry in builtin_entries() if entry.id == HEAVY_CURTAIN_ID)
+
+    @cached_property
     def _matches(self) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
         return opening_matcher(self.library)
 
     def is_opening_material(self, material: SurfaceMaterial) -> bool:
         """這一份材料本身就是門、窗，或掛在門窗前面的厚窗簾（貼了一層的不算）。"""
         return not isinstance(material, MountedOnWall) and self._matches(material, None)
+
+    def _scheme_opening(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial) -> SurfaceMaterial | None:
+        """指的原方案同一個位置的那一片門窗（外面貼了一層的看背後那一塊）；沒指、比不出來、或那裡不是門窗回 None。"""
+        compared = different_from_original(self.original(), self.room, wall, key, box, material, self.plan).original
+        under = None if compared is None else _unwrapped(compared)
+        return under if under is not None and self.is_opening_material(under) else None
+
+    def false_original(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial,
+                       recorded: SurfaceMaterial) -> str | None:
+        """``recorded`` 說是這一區處置之前的那一片門窗，信不信得過：信得過回 None，不行回一句白話。"""
+        name = f"「{material_name(recorded, self.library).shown()}」"
+        if registered_entry(recorded, self.library) is not None and not self.is_opening_material(recorded):
+            return f"門窗紀錄把{name}記成處置之前的門窗，它在材料庫裡不是門窗；請先換回這個開口原本的門或窗，再重選一次門窗處置"
+        known = self._scheme_opening(wall, key, box, material)
+        # 原方案當時已經掛了厚窗簾的，看不出窗簾後面是哪一片，不拿窗簾去核。
+        if known is None or known == fixed_surface(self.curtain) or same_build(known, recorded):
+            return None
+        return (f"門窗紀錄記的處置之前是{name}，跟原方案同一個位置的「{material_name(known, self.library).shown()}」對不上；"
+                "請先換回原方案那一片，再重選一次門窗處置；真的改過門窗，就把「原方案」改指改過之後的那一份")
 
     def before(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial,
                setting: ZoneDesign | None) -> SurfaceMaterial | None:
@@ -120,8 +147,7 @@ class OpeningScene:
                      if code is not None and code in self.by_id)
             if any(chosen is not None and self.is_opening_material(chosen) for chosen in named):
                 return under
-        compared = different_from_original(self.original(), self.room, wall, key, box, material, self.plan).original
-        return _unwrapped(compared) if compared is not None and self.is_opening_material(_unwrapped(compared)) else None
+        return self._scheme_opening(wall, key, box, material)
 
     def _panels(self, record: OpeningZone | None, wall: str) -> tuple[dict[str, LibraryEntry], list[str]]:
         """說好當活動板的構造：能用的（代號 → 那一筆）與不能用的每一句。"""
@@ -157,7 +183,10 @@ class OpeningScene:
             return OpeningJudgement(True, setting)
         panels, problems = self._panels(record, wall)
         found = list(problems)
-        if material is not None and not problems and not self._removable(material, before, panels):
+        if material is not None and record is not None and record.original is not None and (
+                false := self.false_original(wall, key, box, material, record.original)) is not None:
+            found.append(false)
+        if material is not None and not found and not self._removable(material, before, panels):
             found.append(locked_words(f"現在放的「{material_name(material, self.library).shown()}」"))
         if setting is None or setting.mode != "search":
             return OpeningJudgement(True, setting, tuple(found))

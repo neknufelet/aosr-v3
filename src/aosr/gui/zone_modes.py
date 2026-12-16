@@ -29,9 +29,9 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, cast
+from typing import Final, Literal, NamedTuple, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -108,6 +108,7 @@ class ZoneChoice(BaseModel):
     # 換之前這一區自己帶的散射係數（設計設定記的，網頁照存的送；換回原牆時放回）。
     backing_scattering: MaterialScattering | None = None
     # 背後沒重選（#1330 審查第 9 條）：方案那一區現在的材料原樣留著（材料庫那一筆存檔後改過也不換成新版），只回原牆與代號。
+    # 只跟著 ``backing``：別種選法會換材料，帶了就是自相矛盾，也不准拿它跳過門窗鎖（#1979，PR #1983 第一輪審查必改 1）。
     keep_backing: bool = False
     # 這一區（或貼層背後）現在那一塊，是之前從材料庫選上去直接取代牆面的哪一筆（設計設定記的，網頁照存的送；#1109 r1-1）。
     replaced_entry: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
@@ -119,6 +120,12 @@ class ZoneChoice(BaseModel):
     # 這一區的層就是原牆、只換了散射（選的那一筆層跟原牆一樣）：原牆自己的散射照上一格（沒有就是原牆沒帶），
     # 不拿這一區現在帶的那一份（那是選的那一筆的；逐塊審主線第五步複審 H2）。
     kept_wall: bool = False
+
+    @model_validator(mode="after")
+    def _keep_backing_only_for_backing(self) -> Self:
+        if self.keep_backing and self.choice != "backing":
+            raise ValueError("「背後沒重選、材料原樣留著」只給換背後的那一種選法")
+        return self
 
 
 class ZoneMaterialRequest(ZoneChoice):
@@ -479,8 +486,10 @@ class ZoneMaterialHandlers:
     def _refuse_fixed_on_opening(self, scene: ZoneScene, choice: ZoneChoice, current: SurfaceMaterial,
                                  base: SurfaceMaterial) -> None:
         """門窗那一區沒解鎖時不准挑貼死的構造（#1979）。現在本來就是那一筆的重套不擋（同 ``refuse_off_face`` 的例外），
-        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。"""
-        if choice.choice == "original" or choice.keep_backing or choice.material_id is None:
+        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。背後沒重選的也不擋：只有 ``backing`` 那一種真的把材料原樣留著，
+        別種選法帶了 ``keep_backing`` 照擋。"""
+        kept = choice.choice == "backing" and choice.keep_backing
+        if choice.choice == "original" or kept or choice.material_id is None:
             return
         entry = self._entry(scene.entries, choice.material_id, choice.material_version)
         if already_on(current, entry):

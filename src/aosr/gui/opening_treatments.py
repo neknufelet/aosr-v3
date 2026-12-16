@@ -14,12 +14,14 @@ from pydantic import ValidationError
 from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID
 from aosr.gui.opening_contract import OpeningTreatment, OpeningZone
 from aosr.gui.opening_lock import OpeningScene, panel_problem
+from aosr.gui.zone_construction import ComparisonWalls
 from aosr.gui.zone_design import WHOLE_WALL_KEY, ZoneDesign
 from aosr.gui.zone_modes import Origin, ZoneMaterialError, zone_material
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
 
@@ -62,13 +64,16 @@ def resolve_treatment(original: SurfaceMaterial, treatment: OpeningTreatment, li
 def _treated_zone(zone: SurfaceZone, wall: str, key: str, treatment: OpeningTreatment, record: OpeningZone | None,
                   scene: OpeningScene) -> tuple[SurfaceZone, OpeningZone]:
     setting = None if record is None else ZoneDesign(mode="fixed", opening=record)
-    box = (zone.u_m, zone.v_m) if isinstance(zone, RectangleZone) else None
+    width, height = wall_size_m(scene.room, wall)
+    box = (zone.u_m, zone.v_m) if isinstance(zone, RectangleZone) else ((0.0, width), (0.0, height))
     before = scene.before(wall, key, box, zone.material, setting)
     if before is None:
         raise OpeningTreatmentError(f"{wall} 分區 {key} 不是門窗，不能選門窗的處置")
-    curtain = next(fixed_surface(entry) for entry in builtin_entries() if entry.id == HEAVY_CURTAIN_ID)
-    if before == curtain:
+    if before == fixed_surface(scene.curtain):
         raise OpeningTreatmentError(f"{wall} 分區 {key} 現在掛的是厚吸音窗簾，又沒有記原本是哪一片門窗；請先換回原本的門窗")
+    # 跟第三階段的鎖同一支：假的「處置之前」不准拿來還原，這裡記下去的那一片，到了分區頁與開跑也才不會被拒收。
+    if (false := scene.false_original(wall, key, box, zone.material, before)) is not None:
+        raise OpeningTreatmentError(f"{wall} 分區 {key}：{false}")
     # 有紀錄就照紀錄；沒有紀錄而且外面貼了一層的，那一區帶的散射是貼層的、不是門窗的，不當成門窗的記。
     own = (record.original_scattering if record is not None and record.original is not None
            else None if isinstance(zone.material, MountedOnWall) else zone.scattering)
@@ -80,12 +85,15 @@ def _treated_zone(zone: SurfaceZone, wall: str, key: str, treatment: OpeningTrea
 
 def treat_openings(scheme: Scheme, treatments: Mapping[str, Mapping[str, OpeningTreatment]],
                    library: Sequence[LibraryEntry] = (), *, records: Mapping[str, Mapping[str, OpeningZone]] | None = None,
-                   ) -> tuple[Scheme, dict[str, dict[str, OpeningZone]]]:
+                   original: ComparisonWalls | None = None) -> tuple[Scheme, dict[str, dict[str, OpeningZone]]]:
     """一份方案的幾個門窗各選一種處置（牆 → 區代號 → 處置）：回換好的方案，與每一區要存進設計設定的門窗紀錄。
 
-    沒列到的區原封不動；列到的不是門窗、方案裡沒有、或處置套不上就整份拒收，不做一半。``records`` 是之前存的門窗紀錄。"""
+    沒列到的區原封不動；列到的不是門窗、方案裡沒有、或處置套不上就整份拒收，不做一半。``records`` 是之前存的門窗紀錄。
+
+    ``original``：設計設定指的原方案的原牆（``zone_construction.read_original`` 讀出來的那一份）。給了就拿同一個位置的門窗核紀錄，
+    對不上就拒收；沒給只擋材料庫認得出不是門窗的。"""
     walls = scheme.scene.surface_zones_by_wall or {}
-    scene = OpeningScene(scheme.scene.room_m, tuple(library), scheme.scene.plan)
+    scene = OpeningScene(scheme.scene.room_m, tuple(library), scheme.scene.plan, lambda: original)
     made: dict[str, dict[str, OpeningZone]] = {}
     changed: dict[str, tuple[SurfaceZone, ...]] = {wall: tuple(zones) for wall, zones in walls.items()}
     for wall, chosen in treatments.items():

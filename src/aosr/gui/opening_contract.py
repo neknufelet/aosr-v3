@@ -1,15 +1,19 @@
 """門窗處置的資料格式（#1979 票面「背景與拍板來源」，Florian 2026-12-16：第二階段門窗三選一，第三階段預設鎖僅限可拆做法）。
 
-只有格式，不認門窗、不組材料：認門窗與 Phase 3 的鎖在 ``opening_lock``，解析成材料在 ``opening_treatments``。
+只有格式，不組材料：認門窗與 Phase 3 的鎖在 ``opening_lock``，解析成材料在 ``opening_treatments``。材料只擋一種，內建材料庫
+明明是牆面、地板、吸音構造的，不准記成「處置之前的門窗」；要看整份材料庫與原方案才知道的，由 ``opening_lock`` 核。
 設計設定（``zone_design.ZoneDesign.opening``）存的是 :class:`OpeningZone`；沒給的區存檔時不寫這一格（舊設計設定逐位不變）。
 """
 from __future__ import annotations
 
+import re
+from functools import cache
 from typing import Annotated, Final, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.materials.scattering import MaterialScattering
 
 LibraryId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
@@ -37,6 +41,14 @@ class OpeningTreatment(BaseModel):
 ORIGINAL: Final = OpeningTreatment(kind="original")
 
 
+@cache
+def _builtin_walls() -> tuple[tuple[str, SurfaceMaterial], ...]:
+    """內建材料裡不是門窗的每一筆（名字、整塊的表面）。內建的門窗照名字認，跟 ``plan_corners.opening_matcher`` 同一條；
+    那一支引入設計設定、設計設定引入這裡，不能反過來引它，由考卷逐筆核兩邊一致。"""
+    return tuple((entry.label, material) for entry in builtin_entries()
+                 if (material := fixed_surface(entry)) is not None and re.search("[門窗]", entry.label) is None)
+
+
 class OpeningZone(BaseModel):
     """一區是門窗開口的紀錄：有這一格就當門窗（材料換成窗簾、活動板之後也認得出來）。
 
@@ -56,6 +68,9 @@ class OpeningZone(BaseModel):
     def _consistent(self) -> Self:
         if isinstance(self.original, MountedOnWall):
             raise ValueError("處置之前的門窗不能是貼在牆上的構造")
+        wall = next((label for label, material in _builtin_walls() if material == self.original), None)
+        if wall is not None:
+            raise ValueError(f"處置之前的門窗不能是「{wall}」：它不是門窗，請改記這個開口原本的門或窗")
         if self.original_scattering is not None and self.original is None:
             raise ValueError("處置之前的散射係數只跟著處置之前的門窗")
         if len(set(self.panels)) != len(self.panels):
