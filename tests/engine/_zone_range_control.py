@@ -27,6 +27,7 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
+from tests.engine._opening_cases import CURTAIN
 from tests.engine._six_search_helpers import six_header_for
 from tests.engine._zone_symmetry_room import searching, symmetry_document
 from tests.engine.test_material_gradient import _gradient_settings, _receivers
@@ -120,6 +121,8 @@ def preview_bytes(tmp_path: Path) -> bytes:
         "ceiling": {"r0_c1": {"mode": "keep_original"}}}}
     write_design(data_dir, DesignSettings.model_validate(document), _scheme())
     reply = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest(max_steps=5))
+    # #1979：labels 多了厚吸音窗簾一筆名字；拿掉它再比，釘值不動（其餘逐位元組不變）。
+    cast(dict[str, str], reply["labels"]).pop(CURTAIN, None)
     return json.dumps(reply, ensure_ascii=False, sort_keys=True).replace(str(tmp_path), "<tmp>").encode()
 
 

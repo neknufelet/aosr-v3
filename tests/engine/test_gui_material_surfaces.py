@@ -31,6 +31,8 @@ BUILTIN_GROUPS = {
     "carpet_on_concrete": "floor",
     # 文獻硬面是整面的表面阻抗（阻抗表），只能整面換掉，歸「牆面、地面本身」。
     "door_wood_solid": "surface_itself", "glass_single_3mm": "surface_itself", "glass_double_gap30": "surface_itself",
+    # 厚吸音窗簾（#1979）：掛在門窗前面、可拆，跟門窗同一組，不是原有的牆面。
+    "curtain_heavy_cotton_draped": "door_window",
     "wood_floor_on_joists": "surface_itself", "wood_floor_on_sleepers": "surface_itself",
     "gypsum_double_13mm_stud": "surface_itself", "plasterboard_ceiling": "surface_itself",
     "brick_rendered": "surface_itself", "brick_painted": "surface_itself", "concrete_smooth": "surface_itself",
