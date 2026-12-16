@@ -636,9 +636,9 @@ def _append_a_copied_path(document: Document) -> None:
         document["summary"][part]["second_order"] += 1
 
 
-def _second_order_hit(document: Document) -> dict[str, Any]:
-    """二階路徑上打在窗上的那個落點（改它的代號不動到任何摘要數字）。"""
-    return next(b for p in document["paths"] if p["order"] == 2 for b in p["bounces"] if b["opening_id"] is not None)
+def _point_at_an_unknown_opening(document: Document) -> None:
+    """二階路徑上打在窗上的那個落點換一個清單裡沒有的代號（不動到任何摘要數字）。"""
+    next(b for p in document["paths"] if p["order"] == 2 for b in p["bounces"] if b["opening_id"] is not None)["opening_id"] = "ghost"
 
 
 def _share_without_openings(document: Document) -> None:
@@ -670,7 +670,7 @@ TAMPERED: dict[str, tuple[Callable[[Document], object], str]] = {
     "cut-walls-emptied": (lambda d: d["corners"].update(cut_walls=[]), "切到的角裡沒有它"),
     "cut-wall-of-second-order-missing": (lambda d: d["corners"]["cut_walls"].remove("back_right"), "back_right"),
     "share-without-openings": (_share_without_openings, "門窗"),
-    "unknown-opening-id": (lambda d: _second_order_hit(d).update(opening_id="ghost"), "ghost"),
+    "unknown-opening-id": (_point_at_an_unknown_opening, "ghost"),
     "openings-emptied": (lambda d: d.update(openings=[]), "門窗"),
     "opening-on-another-wall": (lambda d: d["openings"][0].update(room_wall="yL"), "門窗"),
     "opening-listed-twice": (lambda d: d["openings"].append(d["openings"][0]), "代號"),
