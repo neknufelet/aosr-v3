@@ -16,10 +16,11 @@ from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole
 from aosr.scoring.stage_one_low_frequency_contract import (
     StageOneLowFrequencyInput, StageOneSeatCurve, StageOneSpeakerCurves,
 )
-from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, score_stage_one, stage_one_score_settings
-from tests.engine._stage_one_low_frequency_curves import (
-    candidate, speaker, independent_own_line_answer, DIRECTIONS,
-)
+from aosr.scoring.low_frequency_three_axis import evaluate_three_axis, score_three_axis
+from aosr.scoring.low_frequency_three_axis_contract import AXIS_COMPONENTS
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
+from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine._stage_one_low_frequency_curves import candidate, speaker, DIRECTIONS
 from tests.engine._cross_cpu_tolerance import SCORING_ABS, SCORING_REL
 from tests.engine._placement import POINT_PLACEMENT
 from tests.engine.test_ranking_recost import _PROVENANCE
@@ -28,6 +29,8 @@ from aosr.reporting.result import SchemeResult
 
 TARGETS = config_path("quality_targets.toml")
 PURPOSE = "dedicated_two_channel_listening_room"
+# 弄壞的那一點要落在三項低頻尺讀得到的範圍（30 Hz 往下再半個平滑窗以上）；20 幾 Hz 那幾點這把尺不看。
+DAMAGED = 30
 
 
 def test_new_category_is_registered_as_optional() -> None:
@@ -40,26 +43,26 @@ def test_new_category_is_registered_as_optional() -> None:
 
 
 @pytest.mark.parametrize("axis", (LowFrequencyAxis.SEARCH_48, LowFrequencyAxis.VERIFICATION))
-def test_two_channels_independent_formula_and_stage_one_components(axis: LowFrequencyAxis) -> None:
+def test_two_channels_independent_formula_and_three_axis_components(axis: LowFrequencyAxis) -> None:
     from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
     from aosr.scoring.low_frequency_response_cost import cost_evaluation
     registry = load_quality_targets(TARGETS)
-    settings = stage_one_score_settings(registry, PURPOSE)
+    settings = three_axis_settings(registry, PURPOSE)
     frequencies = np.array(low_frequency_axis_frequencies(axis)[0])
     primary = [3 * np.sin(np.log2(frequencies) * 4), 5 * np.cos(np.log2(frequencies) * 3)]
-    speakers = [speaker(y, {d: y + (index + 1) * (channel + 1) / 3
-                            for index, d in enumerate(DIRECTIONS)},
-                        frequencies=frequencies, speaker_id=name)
-                for channel, (y, name) in enumerate(zip(primary, ("left", "right"), strict=True))]
+    seats = [{"main": y, **{d: y + (index + 1) * (channel + 1) / 3 for index, d in enumerate(DIRECTIONS)}}
+             for channel, y in enumerate(primary)]
+    speakers = [speaker(item["main"], {d: item[d] for d in DIRECTIONS}, frequencies=frequencies, speaker_id=name)
+                for item, name in zip(seats, ("left", "right"), strict=True)]
     data = candidate(*speakers, axis=axis)
     measured = evaluate_low_frequency_response(data, registry=registry, purpose=PURPOSE,
         scene_fingerprint="a" * 64, placement=POINT_PLACEMENT, provenance=_PROVENANCE)
     costed = cost_evaluation(measured, registry.stage_one(PURPOSE), registry.fingerprint)
-    own = math.fsum(independent_own_line_answer(frequencies, y, settings.scored_range_hz)[0]
-                    for y in primary) / len(primary)
+    # 答案照決策紙文字逐點硬算（頻段、平滑、截尾、權重都另寫一次），不呼叫產品的量法或合分。
+    answers = ref.expected(frequencies, seats)
+    expected = answers["sum3"]
     # 六方向固定 dB 偏移；每方向 RMS=|偏移|，六方向平均，再兩聲道等權平均。
-    seat = ((1 + 2 + 3 + 4 + 5 + 6) / 6 / 3) * ((1 + 2) / 2)
-    expected = own + seat
+    assert answers["seat_rms_db"] == pytest.approx(((1 + 2 + 3 + 4 + 5 + 6) / 6 / 3) * ((1 + 2) / 2))
     assert costed.category_cost is not None
     assert costed.category_cost.value == pytest.approx(expected, rel=SCORING_REL, abs=SCORING_ABS)
     weights = registry.purpose(PURPOSE).entry("ranking.category_weights")
@@ -69,18 +72,17 @@ def test_two_channels_independent_formula_and_stage_one_components(axis: LowFreq
     payload = measured.payload
     from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
     assert isinstance(payload, LowFrequencyResponsePayload)
-    first = score_stage_one(payload.evaluation, settings)
-    # 分項是未乘權重的代價（原始 dB ÷ 較差參考），乘第一階段權重加總才是類代價；跟別類同一個寫法。
-    # 分項答案用上面獨立算的 own、seat 配登記簿的較差參考，不取被測合分的分項（審查補）。
+    first = score_three_axis(payload.evaluation, settings)
+    # 分項是未乘權重的代價（原始 dB ÷ 較差參考），乘細項權重與軸權重加總才是類代價；跟別類同一個寫法。
+    # 分項答案用上面獨立算的七個細項配登記簿的較差參考，不取被測合分的分項（審查補）。
     assert costed.category_cost.components == pytest.approx(
-        {PRINCIPAL: own / settings.target(PRINCIPAL).worse_reference,
-         ROBUSTNESS: seat / settings.target(ROBUSTNESS).worse_reference},
-        rel=SCORING_REL, abs=SCORING_ABS)
-    assert math.fsum(costed.category_cost.components[name] * weight for name, weight in settings.weights) == (
+        {name: answers[name] / settings.target(name).worse_reference
+         for names in AXIS_COMPONENTS.values() for name in names}, rel=SCORING_REL, abs=SCORING_ABS)
+    assert math.fsum(costed.category_cost.components[name] * settings.weight(name) * settings.axis_weight(axis_name)
+                     for axis_name, names in AXIS_COMPONENTS.items() for name in names) == (
         pytest.approx(costed.category_cost.value, rel=SCORING_REL, abs=SCORING_ABS))
-    assert payload.worst_channel == first.worst_channel
-    assert first.screening_total is not None
-    assert costed.category_cost.value.hex() == first.screening_total.hex()
+    assert first.sum3 is not None
+    assert costed.category_cost.value.hex() == first.sum3.hex()
     assert {q.name: q.value for q in costed.raw_quantities} == {
         item.name: item.value_db for item in first.components}
 
@@ -88,7 +90,6 @@ def test_two_channels_independent_formula_and_stage_one_components(axis: LowFreq
 def test_pipeline_produces_low_frequency_without_stage_one_scene_prerequisites() -> None:
     from aosr.scoring.contract import EvaluationState
     from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
-    from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
     from tests.engine._stage_one_cases import scheme
     from tests.engine.test_scheme_pipeline import _run_control
     item = scheme().model_copy(update={"source_model": "product_default"})
@@ -108,11 +109,10 @@ def test_pipeline_produces_low_frequency_without_stage_one_scene_prerequisites()
             p.fem_energy for p in pair.report.points if p.fem_energy is not None)
         frequencies[pair.speaker_id, pair.receiver_id] = tuple(
             p.frequency_hz for p in pair.report.points if p.fem_energy is not None)
-    settings = stage_one_score_settings(load_quality_targets(TARGETS), item.purpose)
-    expected = evaluate_stage_one_low_frequency(_expected_input(result, curves, frequencies),
-                                                scoring_range_hz=settings.scored_range_hz)
+    settings = three_axis_settings(load_quality_targets(TARGETS), item.purpose)
+    expected = evaluate_three_axis(_expected_input(result, curves, frequencies), settings.measure)
     assert category.payload.evaluation == expected
-    first = score_stage_one(expected, settings)
+    first = score_three_axis(expected, settings)
     assert {q.name: q.value for q in category.raw_quantities} == {
         component.name: component.value_db for component in first.components}
 
@@ -124,12 +124,12 @@ def test_low_frequency_cost_flips_ranking_without_affecting_other_costs() -> Non
     old = [_candidate(_timbre(name, tilt=0.5, residual=residual))
            for name, residual in (("a", 1.0), ("b", 2.0))]
     assert [r.candidate_id for r in _rank(*old).rankable] == ["a", "b"]
-    # 舊總分甲=1/4=.25、乙=2/4=.5；低頻主位平坦、六座固定偏移甲 2 dB、乙 0 dB。
+    # 舊總分甲=1/4=.25、乙=2/4=.5；左右兩支低頻主位平坦、六座固定偏移甲 2 dB、乙 0 dB。
     # 新總分甲=.25+.25*2=.75、乙=.5；翻轉點類權重=(.5-.25)/(2-0)=.125。
     enriched = []
     for base, offset in zip(old, (2.0, 0.0), strict=True):
         y = np.zeros(len(low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH_48)[0]))
-        curves = candidate(speaker(y, {d: y + offset for d in DIRECTIONS}))
+        curves = candidate(*(speaker(y, {d: y + offset for d in DIRECTIONS}, speaker_id=side) for side in ("left", "right")))
         curves = curves.model_copy(update={"candidate_id": base.candidate_id})
         lf = evaluate_low_frequency_response(curves, registry=registry, purpose=PURPOSE,
             scene_fingerprint=base.scene_fingerprint, placement=POINT_PLACEMENT, provenance=_PROVENANCE)
@@ -164,10 +164,11 @@ def test_report_adapter_preserves_unavailable_reasons_and_optional_ranking(
         pair = item.pairs[-1]
         assert pair.report.points is not None
         points = list(pair.report.points)
-        point = points[3]
+        point = points[DAMAGED]
+        assert 30.0 < point.frequency_hz < 250.0
         update = ({"fem_energy": 0.0} if damage == "nonpositive" else
                   {"fem_energy": None} if damage == "hole" else {"frequency_hz": point.frequency_hz + 0.01})
-        points[3] = point.model_copy(update=update)
+        points[DAMAGED] = point.model_copy(update=update)
         pair = pair.model_copy(update={"report": pair.report.model_copy(update={"points": tuple(points)})})
         item = item.model_copy(update={"pairs": (*item.pairs[:-1], pair)})
     result = evaluate_result_low_frequency(item, TARGETS, item.candidate.scene_fingerprint)
@@ -206,7 +207,6 @@ def _expected_input(item: SchemeResult, curves: dict[tuple[str, str], tuple[floa
 def test_report_adapter_maps_every_curve_to_its_own_speaker_and_seat(saved: SchemeResult) -> None:
     from aosr.reporting.low_frequency_response import evaluate_result_low_frequency
     from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
-    from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
     # 控制組左右主位曲線相同、上下對稱：每一對乘一條形狀不同的係數，接反任一對整份評估就不同。
     pairs = []
     for k, pair in enumerate(saved.pairs, start=1):
@@ -226,17 +226,16 @@ def test_report_adapter_maps_every_curve_to_its_own_speaker_and_seat(saved: Sche
         frequencies[pair.speaker_id, pair.receiver_id] = tuple(
             p.frequency_hz for p in pair.report.points if p.fem_energy is not None)
     assert all(curves[a] != curves[b] for a, b in itertools.combinations(curves, 2))
-    settings = stage_one_score_settings(load_quality_targets(TARGETS), item.scheme.purpose)
+    settings = three_axis_settings(load_quality_targets(TARGETS), item.scheme.purpose)
     result = evaluate_result_low_frequency(item, TARGETS, item.candidate.scene_fingerprint)
     assert isinstance(result.payload, LowFrequencyResponsePayload)
-    expected = evaluate_stage_one_low_frequency(_expected_input(item, curves, frequencies),
-                                                scoring_range_hz=settings.scored_range_hz)
+    expected = evaluate_three_axis(_expected_input(item, curves, frequencies), settings.measure)
     assert result.payload.evaluation == expected
     # 控制：左右兩支的曲線互換，整份評估必須不同（考卷真的分得出接反）。
     left, right = item.scheme.speakers
     other = {left: right, right: left}
-    crossed = evaluate_stage_one_low_frequency(_expected_input(
-        item, {(other[s], r): v for (s, r), v in curves.items()}, frequencies), scoring_range_hz=settings.scored_range_hz)
+    crossed = evaluate_three_axis(_expected_input(
+        item, {(other[s], r): v for (s, r), v in curves.items()}, frequencies), settings.measure)
     assert result.payload.evaluation != crossed
 
 

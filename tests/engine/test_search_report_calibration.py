@@ -29,10 +29,15 @@ REFLECTIONS_EVALUATOR = ("reflections_and_echo.window_upper_ms", "reflections_an
                          "reflections_and_echo.flutter_decay_db", "reflections_and_echo.flutter_alert_band_centers_hz",
                          "direction_zones.vertical_min_abs_elevation_deg", "direction_zones.front_max_abs_azimuth_deg",
                          "direction_zones.rear_min_abs_azimuth_deg")
-LOW_FREQUENCY_EVALUATOR = (
-    "stage_one_low_frequency.scored_range_hz", "stage_one_low_frequency.own_line_ripple_rms_db",
-    "stage_one_low_frequency.seat_robustness_rms_db", "stage_one_low_frequency.component_weights",
-)
+# 三項低頻尺（#1986）照決策紙手列：六段頻率、平滑、截尾、七個細項、三軸與三項和的權重表。
+LOW_FREQUENCY_WEIGHTS = {
+    "axis_low_weights": ("wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db"),
+    "axis_mid_weights": ("wide_dip_rms_mid_db", "raw_peak_rms_mid_db", "lr_diff_rms_mid_db"),
+    "axis_seat_weights": ("seat_rms_db",), "sum3_weights": ("axis_low", "axis_mid", "axis_seat")}
+LOW_FREQUENCY_EVALUATOR = tuple(f"low_frequency_three_axis.{name}" for name in (
+    "line_fit_range_hz", "low_band_hz", "mid_band_hz", "bass_range_hz", "bass_reference_range_hz", "seat_range_hz",
+    "smoothing_width_octave", "trim_per_end", "wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db",
+    "wide_dip_rms_mid_db", "raw_peak_rms_mid_db", "lr_diff_rms_mid_db", "seat_rms_db", *LOW_FREQUENCY_WEIGHTS))
 CROSS_READ = {"listening_area_stability": (*TIMBRE_EVALUATOR, "channel_matching.broadband_range_hz"),
               "channel_matching": (*TIMBRE_EVALUATOR, *REFLECTIONS_EVALUATOR)}
 
@@ -226,7 +231,7 @@ def test_old_snapshot_missing_a_ruler_keeps_the_report(
     lines = section.splitlines()
     raw_total = sum(total for _, total in _raw_counts(_raw_purpose()).values())
     assert lines[3].startswith(f"尺的校準進度（這次搜尋快照裡的登記簿）：共 {raw_total - 1 + _low_frequency_source_count()} 條")
-    assert "低頻頻響採現在登記簿的第一階段尺；搜尋快照未保存該段" in lines[3]
+    assert "低頻頻響採現在登記簿的三項低頻尺；搜尋快照未保存該段" in lines[3]
     assert lines[5].startswith("這次搜尋快照裡的登記簿跟現在的評分程式（評估器與排名層）對不上（") and missing in lines[5]
     assert "評分設定跟搜尋快照不同" in section
 
@@ -278,9 +283,6 @@ def test_low_frequency_dependencies_use_the_shared_stage_one_section() -> None:
     from aosr.config.quality_targets import load_quality_targets
     registry = load_quality_targets(config_path("quality_targets.toml"))
     sources = dict(registration.registry_sources(registry.stage_one(PURPOSE)))
-    assert set(sources) == {
-        "stage_one_low_frequency.scored_range_hz", "stage_one_low_frequency.own_line_ripple_rms_db",
-        "stage_one_low_frequency.seat_robustness_rms_db",
-        "stage_one_low_frequency.component_weights.own_line_ripple_rms_db",
-        "stage_one_low_frequency.component_weights.seat_robustness_rms_db",
-    }
+    tables = {f"low_frequency_three_axis.{table}" for table in LOW_FREQUENCY_WEIGHTS}
+    assert set(sources) == set(LOW_FREQUENCY_EVALUATOR) - tables | {
+        f"low_frequency_three_axis.{table}.{name}" for table, names in LOW_FREQUENCY_WEIGHTS.items() for name in names}

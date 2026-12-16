@@ -469,8 +469,8 @@ def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> No
     # 對照：登記簿沒改、存下的評估讀得回，設定相同。
     assert module._same_settings(load_quality_targets(registry), store) is True
     text = registry.read_text(encoding="utf-8")
-    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
-                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    changed = text.replace('name = "seat_rms_db"\nvalue = 1.0',
+                           'name = "seat_rms_db"\nvalue = 3.0', 1)
     assert changed != text
     registry.write_text(changed, encoding="utf-8")
     assert module._same_settings(load_quality_targets(registry), store) is False
@@ -502,8 +502,8 @@ def test_blocked_baseline_still_compares_stage_one_settings_through_winner(tmp_p
     store.baseline_path.unlink()  # 原方案被家具擋住：沒有原方案結果檔
     assert module._same_settings(load_quality_targets(registry), store) is True
     text = registry.read_text(encoding="utf-8")
-    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
-                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    changed = text.replace('name = "seat_rms_db"\nvalue = 1.0',
+                           'name = "seat_rms_db"\nvalue = 3.0', 1)
     assert changed != text
     registry.write_text(changed, encoding="utf-8")
     assert module._same_settings(load_quality_targets(registry), store) is False

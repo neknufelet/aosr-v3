@@ -60,6 +60,8 @@ class ReasonCode(StrEnum):
     INSUFFICIENT_POINTS = "insufficient_points"
     SCORING_RANGE_GAP = "scoring_range_gap"
     LOW_FREQUENCY_SEAT_LAYOUT_INVALID = "low_frequency_seat_layout_invalid"
+    # 三項低頻尺要左右各一支喇叭才量得出左右差（#1986）。
+    SPEAKER_PAIR_REQUIRED = "speaker_pair_required"
     NON_POSITIVE_ENERGY = "non_positive_energy"
     SOLVER_UNAVAILABLE = "solver_unavailable"
     EVALUATOR_NOT_IMPLEMENTED = "evaluator_not_implemented"

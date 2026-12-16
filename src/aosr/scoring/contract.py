@@ -13,7 +13,7 @@ from pydantic import Field, model_validator
 
 from aosr.config.quality_targets import Unit
 from aosr.scoring.placement import Placement, merge_placements
-from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_response_contract import StoredLowFrequencyResponsePayload
 from aosr.scoring.channel_matching_reflections_contract import ReflectionAsymmetry
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload as ReflectionsAndEchoPayload
 # 共用底座搬去 contract_base（#351：新的類別 payload 住自己的模組、不准回頭拿這一支）；
@@ -53,7 +53,7 @@ class QualityCategory(StrEnum):
     """完整七類聆聽品質的受控名稱。
 
     老闆 2026-10-25 #558 決定第二階段總分加入低頻，所以評估類別多一個；它承接
-    ①音色與頻率平衡、②聆聽區穩定性在 20～300 Hz 的那一段，七類需求本身不變。
+    ①音色與頻率平衡、②聆聽區穩定性在 300 Hz 以下的那一段（#1986 起用三項低頻尺量），七類需求本身不變。
     這是主對話讀法，與七類品質決策紙第 1 條「七類是完整需求」一致。
     """
 
@@ -645,7 +645,7 @@ CategoryPayload = Annotated[
     | TimbreChannelsPayload
     | ListeningAreaStabilityPayload
     | ListeningAreaChannelsPayload
-    | LowFrequencyResponsePayload
+    | StoredLowFrequencyResponsePayload
     | LowFrequencyDecayPayload
     | ReflectionsAndEchoPayload
     | ReverberationPayload

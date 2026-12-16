@@ -273,7 +273,11 @@ class QualityTargets(BaseModel):
     # 第一階段（房型篩選，票 #558）那一段：每塊照用途分、形狀同一個用途，但不進 purpose（用途查詢）、
     # 不進用途快照，也不進下面的整份指紋（exclude，序列化時略過）——第二階段的音色設定指紋、排名表頭、
     # 聲道匹配與結果檔都抄整份指紋，第一階段的條目放進來會讓第二階段的比較身分跟著變。
-    # 這一段的身分由第一階段合分只雜湊自己讀的那幾格記（``aosr.scoring.stage_one_score``）。
+    # 這一段不進整份指紋，所以誰讀它、誰就得在自己的 settings_fingerprint 只雜湊自己讀的那幾格，三把尺各走各的：
+    # - ``low_frequency_three_axis.*``：三項低頻尺（``low_frequency_three_axis_settings``），第二階段低頻頻響那一類讀它；
+    #   改一格，讀回與結果清單靠那一類存下的設定指紋認出來（``reporting.evaluation.stage_one_scoped_categories``）。
+    # - ``stage_one_low_frequency.*``：第一階段兩項合分（``stage_one_score``），第三階段梯度目標也讀它。
+    # - ``stage_three_gradient.*``：只有第三階段梯度目標讀（``gradient_objective_settings``）。
     stage_one_sections: tuple[QualityPurpose, ...] = Field(
         default=(), alias="stage_one", exclude=True
     )
@@ -319,7 +323,8 @@ class QualityTargets(BaseModel):
     def fingerprint(self) -> str:
         """驗證後內容的正規化 JSON（資料交換格式）SHA-256 十六進位指紋。
 
-        收全部用途；第一階段那一段不收（見 ``stage_one_sections``），所以加減那一段這個值不變。
+        收全部用途；第一階段那一段不收（見 ``stage_one_sections``），所以加減那一段這個值不變——
+        **這個值沒變不代表第二階段低頻頻響的尺沒變**，那一類要另外比它自己的設定指紋。
         """
         purposes = tuple(
             sorted(

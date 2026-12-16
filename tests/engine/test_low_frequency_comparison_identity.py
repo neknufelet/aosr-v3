@@ -28,8 +28,8 @@ def _costed(axis: LowFrequencyAxis, offset_m: float = 0.1) -> CategoryEvaluation
     frequencies = low_frequency_axis_frequencies(axis)[0]
     curve = tuple(10 ** (2 * exp(-(((value - 100.0) / 0.3) ** 2))) for value in frequencies)
     data = low_frequency_input(
-        candidate_id="a", speaker_ids=["L"], receiver_set=receivers, axis=axis,
-        energies={("L", point.receiver_id): curve for point in receivers.points},
+        candidate_id="a", speaker_ids=["L", "R"], receiver_set=receivers, axis=axis,
+        energies={(speaker, point.receiver_id): curve for speaker in ("L", "R") for point in receivers.points},
         frequency_hex=tuple(value.hex() for value in frequencies))
     evaluation = evaluate_low_frequency_response(
         data, registry=registry, purpose=name, scene_fingerprint="a" * 64,

@@ -27,7 +27,7 @@ from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
-from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_response_contract import LegacyLowFrequencyResponsePayload, LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.reflections_cost import _flutter_reason, _flutter_scan
 from aosr.search import ledger
@@ -77,12 +77,9 @@ def _evaluation(document: dict[str, object], category: QualityCategory) -> objec
 def _low_frequency(document: dict[str, object]) -> tuple[float | None, float | None]:
     """主位低頻起伏與座位間差異（dB），兩支各自量、取較差；這一類沒算出來就空著。"""
     payload = _evaluation(document, QualityCategory.LOW_FREQUENCY_RESPONSE)
-    if not isinstance(payload, LowFrequencyResponsePayload):
+    if not isinstance(payload, LowFrequencyResponsePayload | LegacyLowFrequencyResponsePayload):
         return None, None
-    measured = [speaker.payload for speaker in payload.evaluation.speakers if speaker.payload is not None]
-    if not measured:
-        return None, None
-    return max(item.own_line_ripple_rms_db for item in measured), max(item.seat_robustness_rms_db for item in measured)
+    return max(payload.ripples_db.values(), default=None), max(payload.seat_differences_db.values(), default=None)
 
 
 def _strongest(document: dict[str, object]) -> float | None:
