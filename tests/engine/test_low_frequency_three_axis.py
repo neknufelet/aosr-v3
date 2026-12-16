@@ -1,0 +1,455 @@
+"""三項低頻尺（#1977，老闆 2026-12-16）：寬凹洞、窄峰、缺低頻、左右差、座位差對獨立硬算；缺資料不可估；設定只住登記簿。
+
+曲線全用程式造，不跑整房求解，不含任何真實房間。
+"""
+from __future__ import annotations
+
+import ast
+import math
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import QualityPurpose, load_quality_targets
+from aosr.scoring import low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_settings, timbre
+from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+from aosr.scoring.low_frequency_three_axis import (
+    evaluate_coherent_sum, evaluate_three_axis, score_three_axis, trimmed_smooth_db,
+)
+from aosr.scoring.low_frequency_three_axis_contract import (
+    PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisPressureInput, ThreeAxisReasonCode, ThreeAxisScore,
+)
+from aosr.scoring.low_frequency_three_axis_settings import (
+    SETTING_KEYS, ThreeAxisSettings, three_axis_settings, three_axis_settings_from_section,
+)
+from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput, StageOneSeatCurve
+from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine._stage_one_low_frequency_curves import DIRECTIONS
+
+PURPOSE = "dedicated_two_channel_listening_room"
+TOLERANCE_DB = 1e-12
+COMPONENTS = ("wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db", "wide_dip_rms_mid_db",
+              "raw_peak_rms_mid_db", "lr_diff_rms_mid_db", "seat_rms_db")
+AXES = ("axis_low", "axis_mid", "axis_seat")
+
+
+def _section() -> QualityPurpose:
+    return load_quality_targets(config_path("quality_targets.toml")).stage_one(PURPOSE)
+
+
+@pytest.fixture(scope="module")
+def settings() -> ThreeAxisSettings:
+    return three_axis_settings(load_quality_targets(config_path("quality_targets.toml")), PURPOSE)
+
+
+def _score(data: StageOneLowFrequencyInput, settings: ThreeAxisSettings) -> ThreeAxisScore:
+    score = score_three_axis(evaluate_three_axis(data, settings.measure), settings)
+    assert score.state == "scored", score.reason_codes
+    return score
+
+
+def _numbers(score: ThreeAxisScore) -> dict[str, float]:
+    totals = {"axis_low": score.axis_low, "axis_mid": score.axis_mid, "axis_seat": score.axis_seat, "sum3": score.sum3}
+    out = {item.name: item.value_db for item in score.components}
+    return {**out, **{name: value for name, value in totals.items() if value is not None}}
+
+
+def _largest_gap(got: dict[str, float], want: dict[str, float]) -> float:
+    assert set(got) == set(want)
+    return max(abs(got[name] - want[name]) for name in want)
+
+
+# ---- 截尾平滑 ----
+
+@pytest.mark.parametrize("frequencies", [
+    ref.axis_hz(LowFrequencyAxis.SEARCH_48), ref.axis_hz(LowFrequencyAxis.SEARCH), ref.axis_hz(LowFrequencyAxis.VERIFICATION),
+    np.sort(np.random.default_rng(5).uniform(20.0, 300.0, 160)),
+], ids=["48 points", "24 points", "1 Hz", "uneven"])
+def test_trimmed_smoothing_matches_a_window_by_window_answer(frequencies: ref.Curve) -> None:
+    octaves = np.log2(frequencies)
+    for level in np.random.default_rng(11).normal(0.0, 9.0, (6, len(frequencies))):
+        got = trimmed_smooth_db(octaves, timbre._octave_weights(octaves), level, width_octave=ref.WIDTH_OCTAVE, trim_per_end=ref.TRIM)
+        assert float(np.abs(got - ref.slow_trimmed(frequencies, level)).max()) < TOLERANCE_DB
+
+
+def test_one_point_needle_leaves_the_smoothed_line_alone_and_a_wide_dip_stays() -> None:
+    """48 點搜尋軸一窗 9 點、單點佔九分之一，小於每端截掉的四分之一：再深的針洞都進不了平滑線；17 點寬的凹洞中央原深度留著。"""
+    frequencies = ref.axis_hz()
+    octaves, at = np.log2(frequencies), int(np.argmin(np.abs(frequencies - 160.0)))
+    weights = timbre._octave_weights(octaves)
+
+    def smooth(level: ref.Curve) -> ref.Curve:
+        return np.asarray(trimmed_smooth_db(octaves, weights, level, width_octave=ref.WIDTH_OCTAVE, trim_per_end=ref.TRIM))
+
+    needle = np.zeros(len(frequencies))
+    needle[at] = -60.0
+    assert float(np.abs(smooth(needle)).max()) < TOLERANCE_DB
+    wide = np.zeros(len(frequencies))
+    wide[at - 8:at + 9] = -10.0
+    assert abs(float(smooth(wide)[at]) + 10.0) < TOLERANCE_DB
+    assert float(np.abs(smooth(wide + needle) - smooth(wide)).max()) < TOLERANCE_DB
+
+
+def test_a_needle_does_not_reach_the_wide_dip_component(settings: ThreeAxisSettings) -> None:
+    frequencies = ref.axis_hz()
+    flat, needled = ref.flat_seats(frequencies), ref.flat_seats(frequencies)
+    for name in needled:
+        needled[name][int(np.argmin(np.abs(frequencies - 160.0)))] = -60.0
+    assert _numbers(_score(ref.energies(flat, flat), settings))["wide_dip_rms_mid_db"] == 0.0
+    assert _numbers(_score(ref.energies(needled, needled), settings))["wide_dip_rms_mid_db"] < TOLERANCE_DB
+
+
+# ---- 三軸與細項 ----
+
+@pytest.mark.parametrize("axis", [LowFrequencyAxis.SEARCH_48, LowFrequencyAxis.VERIFICATION])
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_every_component_and_axis_matches_the_independent_answer(
+        axis: LowFrequencyAxis, seed: int, settings: ThreeAxisSettings) -> None:
+    frequencies = ref.axis_hz(axis)
+    left, right = ref.rough_seats(frequencies, seed), ref.rough_seats(frequencies, seed + 100)
+    want = ref.expected(frequencies, (left, right))
+    # 七個細項都真的有東西可比，不是零對零。
+    assert min(want[name] for name in COMPONENTS if name != "bass_deficit_db") > 0.1
+    assert _largest_gap(_numbers(_score(ref.energies(left, right, axis), settings)), want) < TOLERANCE_DB
+
+
+def test_bass_shortfall_is_averaged_over_both_speakers_before_it_is_cut_at_zero(settings: ThreeAxisSettings) -> None:
+    """左支 30–60 Hz 少 4 dB、右支多 2 dB：平均少 1 dB 就是 1，不是各自截零再平均的 2；手算答案。"""
+    frequencies = ref.axis_hz()
+    left, right = ref.flat_seats(frequencies), ref.flat_seats(frequencies)
+    for name in left:
+        left[name][frequencies <= 60.0] = -4.0
+        right[name][frequencies <= 60.0] = 2.0
+    evaluation = evaluate_three_axis(ref.energies(left, right), settings.measure)
+    assert evaluation.payload is not None
+    assert [round(curve.bass_balance_db, 9) for curve in evaluation.payload.curves] == [-4.0, 2.0]
+    assert abs(_numbers(_score(ref.energies(left, right), settings))["bass_deficit_db"] - 1.0) < TOLERANCE_DB
+    # 低頻比中低頻多：不算缺，也不倒扣。
+    assert _numbers(_score(ref.energies(right, right), settings))["bass_deficit_db"] == 0.0
+
+
+def test_level_offsets_between_speakers_and_seats_are_read_as_they_are(settings: ThreeAxisSettings) -> None:
+    """左支整條大 3 dB、周圍點整條大 2 dB：左右差 3、座位差 2，不扣平均；其餘都是零。"""
+    frequencies = ref.axis_hz()
+    left, right = ref.flat_seats(frequencies, 3.0), ref.flat_seats(frequencies)
+    for seats in (left, right):
+        for name in DIRECTIONS:
+            seats[name] = seats[name] + 2.0
+    got = _numbers(_score(ref.energies(left, right), settings))
+    assert abs(got["lr_diff_rms_mid_db"] - 3.0) < TOLERANCE_DB and abs(got["seat_rms_db"] - 2.0) < TOLERANCE_DB
+    assert abs(got["axis_mid"] - 3.0) < TOLERANCE_DB and got["axis_low"] < TOLERANCE_DB
+    assert abs(got["sum3"] - 5.0) < TOLERANCE_DB
+
+
+def test_identical_speakers_have_exactly_no_left_right_difference(settings: ThreeAxisSettings) -> None:
+    seats = ref.rough_seats(ref.axis_hz(), 4)
+    assert _numbers(_score(ref.energies(seats, seats), settings))["lr_diff_rms_mid_db"] == 0.0
+
+
+@pytest.mark.parametrize("level_db", [0.0, 83.7, -41.3])
+def test_flat_curves_score_exactly_zero_at_any_loudness(level_db: float, settings: ThreeAxisSettings) -> None:
+    seats = ref.flat_seats(ref.axis_hz(), level_db)
+    assert set(_numbers(_score(ref.energies(seats, seats), settings)).values()) == {0.0}
+
+
+def test_worst_points_name_the_speaker_frequency_and_seat(settings: ThreeAxisSettings) -> None:
+    frequencies = ref.axis_hz()
+    left, right = ref.flat_seats(frequencies), ref.flat_seats(frequencies)
+    peak_at, dip_at = int(np.argmin(np.abs(frequencies - 47.0))), int(np.argmin(np.abs(frequencies - 160.0)))
+    for name in left:
+        left[name][peak_at] += 20.0
+        right[name][dip_at - 8:dip_at + 9] -= 12.0
+    right["up"] = right["up"] + 5.0
+    payload = evaluate_three_axis(ref.energies(left, right), settings.measure).payload
+    assert payload is not None
+    peak, dip, seat = payload.worst_raw_peak_low, payload.worst_wide_dip_mid, payload.worst_seat
+    assert (peak.speaker_id, peak.frequency_hz) == ("left", float(frequencies[peak_at]))
+    assert peak.value_db == pytest.approx(float(ref.off_own_line(frequencies, left["main"])[peak_at]), abs=TOLERANCE_DB)
+    smoothed = ref.off_own_line(frequencies, ref.slow_trimmed(frequencies, right["main"]))
+    inside = (frequencies >= ref.MID[0]) & (frequencies <= ref.MID[1])
+    assert dip.speaker_id == "right" and dip.value_db == pytest.approx(float(-smoothed[inside].min()), abs=TOLERANCE_DB)
+    assert (seat.speaker_id, seat.direction_relative_to_primary) == ("right", "up")
+    assert seat.difference_rms_db == pytest.approx(5.0, abs=TOLERANCE_DB)
+
+
+# ---- 左右相干疊加 ----
+
+def _pressures(left: dict[str, np.ndarray], right: dict[str, np.ndarray],
+               axis: LowFrequencyAxis = LowFrequencyAxis.SEARCH_48) -> ThreeAxisPressureInput:
+    frequencies = tuple(float(value) for value in ref.axis_hz(axis))
+
+    def seat(name: str, values: np.ndarray) -> PressureSeatCurve:
+        return PressureSeatCurve(receiver_id=name, direction_relative_to_primary=None if name == "main" else name,
+                                 report_id=f"report-{name}", frequencies_hz=frequencies,
+                                 pressure=tuple(complex(value) for value in values))
+
+    return ThreeAxisPressureInput(candidate_id="candidate-a", low_frequency_axis=axis, speakers=tuple(
+        SpeakerPressures(speaker_id=side, primary=seat("main", seats["main"]),
+                         surrounding=tuple(seat(name, seats[name]) for name in DIRECTIONS))
+        for side, seats in (("left", left), ("right", right))))
+
+
+def _with_phase(seats: dict[str, ref.Curve], delay_s: float) -> dict[str, np.ndarray]:
+    phase = np.exp(-2j * math.pi * ref.axis_hz() * delay_s)
+    return {name: 10.0 ** (level / 20.0) * phase for name, level in seats.items()}
+
+
+def test_in_phase_sum_is_six_db_up_and_keeps_the_single_speaker_shape(settings: ThreeAxisSettings) -> None:
+    seats = ref.rough_seats(ref.axis_hz(), 6)
+    data = _pressures(_with_phase(seats, 0.0), _with_phase(seats, 0.0))
+    evaluation = evaluate_coherent_sum(data, settings.measure)
+    score = score_three_axis(evaluation, settings)
+    assert (score.basis, evaluation.basis) == ("coherent_sum", "coherent_sum")
+    # 同一條曲線整條大 6.02 dB：形狀不變，所以等於單支的答案；沒有左右差這一項（不是填零）。
+    want = ref.expected(ref.axis_hz(), (seats,))
+    assert "lr_diff_rms_mid_db" not in want and _largest_gap(_numbers(score), want) < TOLERANCE_DB
+    assert evaluation.payload is not None and evaluation.payload.lr_diff_rms_mid_db is None
+
+
+def test_delayed_sum_follows_the_complex_pressures_not_the_energies(settings: ThreeAxisSettings) -> None:
+    """右支晚 2.6 ms：約 190 Hz 反相。答案用考卷自己相加的複數聲壓算，跟能量相加的答案差得看得見。"""
+    frequencies = ref.axis_hz()
+    left, right = ref.rough_seats(frequencies, 7), ref.rough_seats(frequencies, 8)
+    one, two = _with_phase(left, 0.0), _with_phase(right, 0.0026)
+    summed = {name: np.asarray(20.0 * np.log10(np.abs(one[name] + two[name]))) for name in one}
+    got = _numbers(score_three_axis(evaluate_coherent_sum(_pressures(one, two), settings.measure), settings))
+    assert _largest_gap(got, ref.expected(frequencies, (summed,))) < TOLERANCE_DB
+    by_energy = {name: np.asarray(10.0 * np.log10(np.abs(one[name]) ** 2 + np.abs(two[name]) ** 2)) for name in one}
+    assert abs(got["axis_mid"] - ref.expected(frequencies, (by_energy,))["axis_mid"]) > 1.0
+
+
+def test_full_cancellation_is_not_measurable(settings: ThreeAxisSettings) -> None:
+    seats = _with_phase(ref.rough_seats(ref.axis_hz(), 9), 0.0)
+    evaluation = evaluate_coherent_sum(_pressures(seats, {name: -value for name, value in seats.items()}), settings.measure)
+    assert evaluation.state == "unavailable" and evaluation.reason_codes == (ThreeAxisReasonCode.NON_POSITIVE_ENERGY,)
+
+
+def test_pressure_input_also_gives_the_per_speaker_energies(settings: ThreeAxisSettings) -> None:
+    """同一份複數聲壓：|p|² 就是左右各算那一版要的能量，跟直接交能量的答案一樣。"""
+    frequencies = ref.axis_hz()
+    left, right = ref.rough_seats(frequencies, 10), ref.rough_seats(frequencies, 11)
+    data = _pressures(_with_phase(left, 0.001), _with_phase(right, 0.003)).speaker_energies()
+    assert _largest_gap(_numbers(_score(data, settings)), ref.expected(frequencies, (left, right))) < TOLERANCE_DB
+
+
+def test_one_speaker_missing_a_pressure_is_not_filled_by_the_other(settings: ThreeAxisSettings) -> None:
+    seats = _with_phase(ref.rough_seats(ref.axis_hz(), 12), 0.0)
+    data = _pressures(seats, seats)
+    right = data.speakers[1]
+    hole = tuple(None if index == 90 else value for index, value in enumerate(right.primary.pressure))
+    broken = data.model_copy(update={"speakers": (data.speakers[0], right.model_copy(update={
+        "primary": right.primary.model_copy(update={"pressure": hole})}))})
+    assert evaluate_coherent_sum(broken, settings.measure).reason_codes == (ThreeAxisReasonCode.MISSING_DECLARED_POINT,)
+
+
+def test_pressure_input_refuses_a_wrong_seat_group() -> None:
+    seats = _with_phase(ref.flat_seats(ref.axis_hz()), 0.0)
+    raw = _pressures(seats, seats).model_dump()
+    raw["speakers"][1]["surrounding"] = raw["speakers"][1]["surrounding"][:5]
+    with pytest.raises(ValueError, match="周圍方向"):
+        ThreeAxisPressureInput.model_validate(raw)
+
+
+# ---- 缺資料一律不可估 ----
+
+def _edited(change: Callable[[StageOneSeatCurve], StageOneSeatCurve], *, seat: str = "main") -> StageOneLowFrequencyInput:
+    """右支某一個座位動手腳，其餘照舊。"""
+    seats = ref.rough_seats(ref.axis_hz(), 13)
+    data = ref.energies(seats, seats)
+    right = data.speakers[1]
+    if seat == "main":
+        broken = right.model_copy(update={"primary": change(right.primary)})
+    else:
+        broken = right.model_copy(update={"surrounding": tuple(
+            change(item) if item.receiver_id == seat else item for item in right.surrounding)})
+    return data.model_copy(update={"speakers": (data.speakers[0], broken)})
+
+
+def _index(frequency_hz: float) -> int:
+    return int(np.argmin(np.abs(ref.axis_hz() - frequency_hz)))
+
+
+def _valued(frequency_hz: float, value: float | None) -> Callable[[StageOneSeatCurve], StageOneSeatCurve]:
+    def change(curve: StageOneSeatCurve) -> StageOneSeatCurve:
+        energy = tuple(value if index == _index(frequency_hz) else old for index, old in enumerate(curve.fem_energy))
+        return curve.model_copy(update={"fem_energy": energy})
+    return change
+
+
+def _without(frequency_hz: float) -> Callable[[StageOneSeatCurve], StageOneSeatCurve]:
+    def change(curve: StageOneSeatCurve) -> StageOneSeatCurve:
+        at = _index(frequency_hz)
+        return curve.model_copy(update={"frequencies_hz": curve.frequencies_hz[:at] + curve.frequencies_hz[at + 1:],
+                                        "fem_energy": curve.fem_energy[:at] + curve.fem_energy[at + 1:]})
+    return change
+
+
+def _extra(frequency_hz: float) -> Callable[[StageOneSeatCurve], StageOneSeatCurve]:
+    def change(curve: StageOneSeatCurve) -> StageOneSeatCurve:
+        rows = sorted([*zip(curve.frequencies_hz, curve.fem_energy, strict=True), (frequency_hz, 1.0)], key=lambda row: row[0])
+        return curve.model_copy(update={"frequencies_hz": tuple(row[0] for row in rows), "fem_energy": tuple(row[1] for row in rows)})
+    return change
+
+
+@pytest.mark.parametrize("seat", ["main", "up"])
+@pytest.mark.parametrize(("change", "reason"), [
+    (_without(120.0), "missing_declared_point"),
+    (_valued(120.0, None), "missing_declared_point"),
+    (_without(29.0), "missing_declared_point"),  # 計分範圍外，但 30 Hz 的平滑窗讀得到它
+    (_valued(120.0, 0.0), "non_positive_energy"),
+    (_valued(120.0, -1.0), "non_positive_energy"),
+    (_valued(120.0, math.nan), "non_positive_energy"),
+    (_valued(120.0, math.inf), "non_positive_energy"),
+    (_extra(120.5), "frequency_axis_mismatch"),
+])
+def test_bad_points_are_reported_and_never_filled(
+        change: Callable[[StageOneSeatCurve], StageOneSeatCurve], reason: str, seat: str, settings: ThreeAxisSettings) -> None:
+    evaluation = evaluate_three_axis(_edited(change, seat=seat), settings.measure)
+    assert evaluation.state == "unavailable" and evaluation.payload is None
+    assert [(item.speaker_id, item.reason_code.value) for item in evaluation.unavailable] == [("right", reason)]
+    score = score_three_axis(evaluation, settings)
+    assert score.state == "unavailable" and [code.value for code in score.reason_codes] == [reason]
+    assert (score.axis_low, score.axis_mid, score.axis_seat, score.sum3, score.components) == (None, None, None, None, ())
+
+
+def test_points_no_window_reads_do_not_matter(settings: ThreeAxisSettings) -> None:
+    """28.3 Hz 以下沒有任何一窗讀得到：缺了或寫壞了都不影響，答案跟完整的逐位相同。"""
+    seats = ref.rough_seats(ref.axis_hz(), 13)
+    whole = evaluate_three_axis(ref.energies(seats, seats), settings.measure)
+    for change in (_without(22.0), _valued(22.0, math.nan), _extra(21.7)):
+        assert evaluate_three_axis(_edited(change), settings.measure) == whole
+
+
+def test_a_single_speaker_is_not_measurable(settings: ThreeAxisSettings) -> None:
+    seats = ref.rough_seats(ref.axis_hz(), 14)
+    data = ref.energies(seats, seats)
+    evaluation = evaluate_three_axis(data.model_copy(update={"speakers": data.speakers[:1]}), settings.measure)
+    assert evaluation.reason_codes == (ThreeAxisReasonCode.SPEAKER_PAIR_REQUIRED,)
+
+
+@pytest.mark.parametrize(("bounds", "field", "reason"), [
+    ((30.0, 500.0), "line_fit_range_hz", "scoring_range_gap"),   # 宣告軸只到 300 Hz：不外插
+    ((10.0, 250.0), "seat_range_hz", "scoring_range_gap"),
+    ((100.1, 100.2), "mid_band_hz", "insufficient_points"),      # 兩個軸點中間，一點都沒有
+    ((100.1, 100.2), "bass_range_hz", "insufficient_points"),
+])
+def test_ranges_the_axis_cannot_cover_are_reported(
+        bounds: tuple[float, float], field: str, reason: str, settings: ThreeAxisSettings) -> None:
+    seats = ref.rough_seats(ref.axis_hz(), 15)
+    measure = settings.measure.model_copy(update={field: bounds})
+    evaluation = evaluate_three_axis(ref.energies(seats, seats), measure)
+    assert [code.value for code in evaluation.reason_codes] == [reason]
+
+
+# ---- 設定與身分 ----
+
+def test_formal_registry_holds_the_numbers_decided_on_2026_12_16(settings: ThreeAxisSettings) -> None:
+    measure = settings.measure
+    assert (measure.line_fit_range_hz, measure.low_band_hz, measure.mid_band_hz) == (ref.FIT, ref.LOW, ref.MID)
+    assert (measure.bass_range_hz, measure.bass_reference_range_hz, measure.seat_range_hz) == (ref.BASS, ref.MID, ref.SEAT)
+    assert (measure.smoothing_width_octave, measure.trim_per_end) == (ref.WIDTH_OCTAVE, ref.TRIM)
+    assert dict(settings.weights) == {name: ref.WIDE_DIP_WEIGHT if name.startswith("wide_dip") else 1.0 for name in COMPONENTS}
+    assert dict(settings.axis_weights) == dict.fromkeys(AXES, 1.0)
+    assert settings.status == "baseline"
+    records = [record for entry in _section().entries if entry.key in SETTING_KEYS
+               for record in (entry.item if hasattr(entry, "item") else (entry,))]
+    assert {(record.status, record.source_kind) for record in records} == {("baseline", "product_choice")}
+    assert all("#1977" in record.source and "2026-12-16" in record.source for record in records)
+
+
+def _changed(key: str) -> QualityPurpose:
+    """把一格換成另一個合法值：頻段上界縮 10%，其餘乘 0.9；權重表每列乘 0.9，目標的較差參考不動、目標值加 0.1。"""
+    section = _section()
+
+    def edit(entry: object) -> object:
+        raw = entry.model_dump()  # type: ignore[attr-defined]
+        if raw["key"] != key:
+            return entry
+        if "item" in raw:
+            raw["item"] = [{**row, "value": row["value"] * 0.9} for row in raw["item"]]
+        elif isinstance(raw["value"], (tuple, list)):
+            raw["value"] = (raw["value"][0], raw["value"][1] * 0.9)
+        elif "cost_shape" in raw:
+            raw["value"] = raw["value"] + 0.1
+        else:
+            raw["value"] = raw["value"] * 0.9
+        return type(entry).model_validate(raw)  # type: ignore[attr-defined]
+
+    return section.model_copy(update={part: tuple(edit(entry) for entry in getattr(section, part))
+                                      for part in ("setting", "target", "weight")})
+
+
+@pytest.mark.parametrize("key", SETTING_KEYS)
+def test_every_registry_cell_is_really_read(key: str, settings: ThreeAxisSettings) -> None:
+    """每一格改了指紋都換；會影響答案的那幾格（目標值只是零點宣告，不進算式）改了答案也換。"""
+    changed = three_axis_settings_from_section(_changed(key))
+    assert changed.fingerprint != settings.fingerprint
+    seats = ref.rough_seats(ref.axis_hz(), 1), ref.rough_seats(ref.axis_hz(), 101)
+    for low in seats[0].values(), seats[1].values():
+        for curve in low:
+            curve[ref.axis_hz() <= 60.0] -= 6.0  # 讓缺低頻那一項不是零，兩格頻段才看得出來
+    before, after = (_numbers(_score(ref.energies(*seats), item)) for item in (settings, changed))
+    is_target = key.rsplit(".", 1)[-1] in COMPONENTS
+    assert (before == after) is is_target
+
+
+def test_missing_or_mismatched_settings_are_named() -> None:
+    section = _section()
+    for key in SETTING_KEYS:
+        without = section.model_copy(update={part: tuple(entry for entry in getattr(section, part) if entry.key != key)
+                                             for part in ("setting", "target", "weight")})
+        with pytest.raises(ValueError, match=key.replace(".", r"\.")):
+            three_axis_settings_from_section(without)
+    uneven = section.model_copy(update={"target": tuple(
+        entry.model_copy(update={"worse_reference": 2.0}) if entry.key.endswith(".lr_diff_rms_mid_db") else entry
+        for entry in section.target)})
+    with pytest.raises(ValueError, match="較差參考"):
+        three_axis_settings_from_section(uneven)
+
+
+def test_scoring_refuses_an_evaluation_made_with_other_ranges(settings: ThreeAxisSettings) -> None:
+    seats = ref.rough_seats(ref.axis_hz(), 16)
+    other = evaluate_three_axis(ref.energies(seats, seats), settings.measure.model_copy(update={"trim_per_end": 0.1}))
+    with pytest.raises(ValueError, match="量法設定"):
+        score_three_axis(other, settings)
+
+
+def test_results_survive_a_json_round_trip(settings: ThreeAxisSettings) -> None:
+    seats = _with_phase(ref.rough_seats(ref.axis_hz(), 17), 0.002)
+    data = _pressures(seats, seats)
+    assert ThreeAxisPressureInput.model_validate_json(data.model_dump_json()) == data
+    for evaluation in (evaluate_three_axis(data.speaker_energies(), settings.measure), evaluate_coherent_sum(data, settings.measure)):
+        assert ThreeAxisEvaluation.model_validate_json(evaluation.model_dump_json()) == evaluation
+        score = score_three_axis(evaluation, settings)
+        assert ThreeAxisScore.model_validate_json(score.model_dump_json()) == score
+
+
+def test_modules_hold_no_decided_number() -> None:
+    """頻段、平滑寬度、截尾與 2.5 倍只准住登記簿：三支模組裡找不到這些數字。"""
+    decided = {30.0, 60.0, 100.0, 250.0, 300.0, ref.TRIM, ref.WIDE_DIP_WEIGHT, 6.0, ref.WIDTH_OCTAVE}
+    for module in (low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_settings):
+        assert module.__file__ is not None
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        found = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and type(node.value) in (int, float)]
+        assert not decided & set(found), module.__name__
+
+
+def test_new_entries_leave_the_stage_three_objective_fingerprint_alone() -> None:
+    """第三階段目標的指紋收整段第一階段設定；這把新尺還沒接進產品，有沒有它、值是多少，那個指紋都一樣。"""
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    section = registry.stage_one(PURPOSE)
+
+    def fingerprint(changed: QualityPurpose) -> str:
+        return gradient_objective_settings(registry.model_copy(update={"stage_one_sections": (changed,)}), PURPOSE).fingerprint
+
+    stripped = section.model_copy(update={part: tuple(entry for entry in getattr(section, part) if entry.key not in SETTING_KEYS)
+                                          for part in ("setting", "target", "weight")})
+    assert len(section.entries) - len(stripped.entries) == len(SETTING_KEYS)
+    now = gradient_objective_settings(registry, PURPOSE).fingerprint
+    assert fingerprint(stripped) == now == fingerprint(_changed("low_frequency_three_axis.trim_per_end"))
+    # 控制組：別的第一階段條目照舊會換它。
+    assert fingerprint(section.model_copy(update={"setting": section.setting[1:]})) != now
