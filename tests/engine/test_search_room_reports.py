@@ -45,7 +45,7 @@ def test_room_auto_reports_group_by_exact_modal_key(tmp_path: Path, monkeypatch:
     text = render_stage_one_text(report)
     rows = {row.trial_number: row for row in ledger.read_for(store).rows}
     expected_keys: set[str] = set()
-    for result in store.refine_dir.glob("*-scheme.json"):
+    for result in store.refine_dir.glob("trial-*-scheme.json"):
         scheme = load_scheme(result)
         scene = scheme.scene
         assert scene.impedance_pa_s_per_m_by_wall is not None
@@ -82,12 +82,11 @@ def test_room_auto_reports_group_by_exact_modal_key(tmp_path: Path, monkeypatch:
 
 def test_room_auto_area_control_rides_refine_shortlist_and_post_check(tmp_path: Path,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    # 跨度門檻放寬到一定會開：答案照帳本自己重算（前 2 名的面積範圍外、合分最好的那一題），不從挑席程式抄。
+    # 跨度門檻放寬到一定會開：答案照帳本自己重算（前 2 名的面積範圍外、順序最前面的那一題），不從挑席程式抄。
     store = running(tmp_path, monkeypatch, layout=layout_for(),
                     area={"area_control_max_spread": 10., "area_control_min_difference": 1e-6})
     _finish(store, tmp_path, monkeypatch)
-    scored = sorted((row for row in ledger.read_for(store).rows if row.outcome == "scored"),
-                    key=lambda row: (row.score if row.score is not None else float("inf"), row.trial_number))
+    scored = [item.row for item in build_stage_one_report(store).ranked]  # 帕累托順序由 test_stage_one_pareto.py 考
     def area(row: ledger.LedgerRow) -> float:
         return row.params_m["room_Lx"] * row.params_m["room_Ly"]
     low, high = min(map(area, scored[:2])), max(map(area, scored[:2]))
@@ -113,8 +112,7 @@ def test_room_auto_area_control_not_found_is_shown_on_web(tmp_path: Path, monkey
     store = running(tmp_path, monkeypatch, layout=layout_for(),
                     area={"area_control_max_spread": 10., "area_control_min_difference": .99})
     _finish(store, tmp_path, monkeypatch)
-    scored = sorted((row for row in ledger.read_for(store).rows if row.outcome == "scored"),
-                    key=lambda row: (row.score if row.score is not None else float("inf"), row.trial_number))
+    scored = [item.row for item in build_stage_one_report(store).ranked]  # 帕累托順序由 test_stage_one_pareto.py 考
     areas = [row.params_m["room_Lx"] * row.params_m["room_Ly"] for row in scored]
     low, high = min(areas[:2]), max(areas[:2])
     assert areas[2:] and not any((low - area) / low >= .99 or (area - high) / high >= .99 for area in areas[2:])
@@ -228,9 +226,11 @@ def test_search_table_prints_room_on_header_and_each_ranked_row(tmp_path: Path, 
     report = build_stage_one_report(store)
     assert report.ranked
     lines = render_stage_one_text(report).splitlines()
-    assert "名次｜試算編號｜離前牆／喇叭間距／聆聽距離（公尺）｜房間 長×寬×高（公尺）｜合分" in lines
+    assert "名次｜試算編號｜離前牆／喇叭間距／聆聽距離（公尺）｜房間 長×寬×高（公尺）｜超低頻／中低頻／座位穩定度（越小越好、並排不打總分）｜帕累托" in lines
     for rank, item in enumerate(report.ranked, 1):
         meters = item.row.params_m
         room = "×".join(f"{meters[name]:.6f}" for name in ROOM_KEYS)
+        assert item.row.scores is not None
+        axes = "／".join(f"{value:.6f}" for value in item.row.scores) + "｜" + ("前緣" if item.layer == 1 else f"第 {item.layer} 層")
         assert (f"{rank}｜試算 {item.trial_number}｜{meters['front_distance']:.6f}／{meters['spacing']:.6f}／"
-                f"{meters['listening_distance']:.6f}｜{room}｜{item.row.score}") in lines
+                f"{meters['listening_distance']:.6f}｜{room}｜{axes}") in lines

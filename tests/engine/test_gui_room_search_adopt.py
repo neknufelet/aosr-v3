@@ -22,10 +22,23 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from aosr.reporting.validation import SchemeProblem
+from aosr.search.store import SearchStore
 from tests.engine.test_gui_room_search import _zoned_user_scheme
 from tests.engine.test_stage_one_shortlist import _finished
 
 JOB_ID = "a" * 32
+
+
+def adopt_from(monkeypatch: pytest.MonkeyPatch, store: SearchStore, trial: int, candidate: Scheme) -> None:
+    """採用與 3D 的來源是從帳本重建的真牆方案（#1966）；重建對不對由 test_search_stage_one_pareto.py 考，這裡換成各題自己要的
+    候選，只考套用。兩個入口各自取用這一支，都要換到。"""
+    search_id = store.search_id
+
+    def adoption_scheme(opened: SearchStore, number: int) -> Scheme:
+        assert (opened.search_id, number) == (search_id, trial)
+        return candidate
+    for module in ("aosr.search.stage_one_trial", "aosr.gui.room_search"):
+        monkeypatch.setattr(f"{module}.adoption_scheme", adoption_scheme)
 
 
 def _setup_real_adopt_app(
@@ -45,28 +58,9 @@ def _setup_real_adopt_app(
         (data_dir / "designs").mkdir(parents=True, exist_ok=True)
         write_design(data_dir, design, user)
 
-    from aosr.config.frequency_axis import LowFrequencyAxis
-    from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT
-    from aosr.search.store import refine_scheme_id
-
     store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
-    refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
-    trial = int(refine_raw["results"][0]["trial_number"])
-    # 讓候選檔與細算結果檔用完全一致的方案（同 refine_run._job 的驗法）
-    cand_scheme_path = store.scheme_path_for(store.candidate_path(trial))
-    cand_scheme_path.write_text(candidate.model_dump_json(), encoding="utf-8")
-    refined_scheme = Scheme.model_validate(candidate.model_dump(mode="json") | {
-        "scene": candidate.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION}).model_dump(mode="json"),
-        "scheme_id": refine_scheme_id(store.search_id, trial),
-    })
-    refine_path = store.refine_result_path(trial)
-    result_doc = json.loads(refine_path.read_bytes())
-    result_doc["scheme"] = refined_scheme.model_dump(mode="json")
-    result_doc["wall_assumption_text"] = OWN_WALLS_TEXT
-    refine_path.write_text(json.dumps(result_doc), encoding="utf-8")
-    # 改過候選 scheme 後清掉 comparison_identity 讓 stage_one_shortlist 讀得到此細算結果
-    refine_raw["comparison_identity"] = None
-    (store.path / "stage_one_refine.json").write_text(json.dumps(refine_raw), encoding="utf-8")
+    trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+    adopt_from(monkeypatch, store, trial, candidate)
 
     target = data_dir / "searches" / store.path.name
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -351,14 +351,14 @@ def test_refined_room_curve_also_gives_main_and_six_seats_with_both_speakers_tog
         assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
 
 
-def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_than_the_previous_best(
+def test_best_curve_during_search_draws_the_scored_trial_and_its_three_axes(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.gui.room_search import best_curve
     from aosr.search import ledger
     from tests.engine.test_stage_one_shortlist import _finished
     store = _finished(tmp_path, monkeypatch, budget=6)
     rows = ledger.read_for(store).rows
-    scored = [row for row in rows if row.outcome == "scored" and row.score is not None]
+    scored = [row for row in rows if row.outcome == "scored"]
     assert len(scored) >= 2
     for row in scored:
         shown = best_curve(store.path, row.trial_number)
@@ -372,14 +372,10 @@ def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_tha
         got = _got_together(shown)
         for name, points in _expected_together(raw).items():
             assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
-        earlier = [other.score for other in rows
-                   if other.trial_number < row.trial_number and other.outcome == "scored" and other.score is not None]
-        if not earlier:
-            assert shown["gain"] is None  # 第一個有分數的沒有「上一個第一名」
-        else:
-            previous = min(earlier)
-            assert row.score is not None
-            assert shown["gain"] == pytest.approx((previous - row.score) / previous)
+        # 三項並排沒有「上一個第一名」可以比好幾成；舊的單一合分資料夾照舊算，由 test_search_stage_one_pareto.py 考。
+        assert shown["gain"] is None
+        three = raw["three_axis"]
+        assert shown["axes"] == {"low": three["axis_low"], "mid": three["axis_mid"], "seat": three["axis_seat"]}
     unscored = next((row.trial_number for row in rows if row.outcome != "scored"), 10 ** 6)
     with pytest.raises(RoomSearchRefused, match="還沒有分數"):
         best_curve(store.path, unscored)

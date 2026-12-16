@@ -21,9 +21,10 @@ from aosr.scoring.low_frequency_decay_reference import LowFrequencyDecayReferenc
 from aosr.search import ledger
 from aosr.search.run import SearchStatus
 from aosr.search.store import SearchStore
-from aosr.search.stage_one_shortlist import NOT_FINAL, RANK_AND_QUALITY, DELTA_NOTICE, VARIABLE_ROOM, FIXED_ROOM
+from aosr.search.stage_one_shortlist import PARETO_NOTICE, SHELL_NOTICE, REAL_WALLS_NOTICE, VARIABLE_ROOM, FIXED_ROOM
 from aosr.search.room_proportions import PROPORTION_EXPLANATION
-from tests.engine.test_stage_one_shortlist import _finished, _numbers
+from tests.engine.test_stage_one_shortlist import _finished, _numbers, _real_axes
+from tests.engine.test_stage_one_pareto import _peeled
 from tests.engine.test_room_proportions_shortlist import _expected, WARNING, LABELS
 from aosr.physics.modal_convention import ModalKind
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis
@@ -35,9 +36,8 @@ from tests.engine._search_run_cases import make_store
 from tests.engine._seat_locked_cases import LOCKED
 
 
-HEADINGS = ("試算編號", "角色", "搜尋名次", "細算名次", "主項單獨名次", "細算狀態", "房間 長×寬×高（公尺）",
-    "地板面積 m²", "容積 m³", "主項 dB", "座位穩健性 dB", "合分", "主項單獨排序鍵 dB",
-    "Δ主項 dB／Δ座位穩健性 dB／合分差／Δ地板面積 m²／Δ容積 m³", "比例提醒")
+HEADINGS = ("試算編號", "角色", "搜尋名次", "細算名次", "帕累托", "細算狀態", "房間 長×寬×高（公尺）", "地板面積 m²", "容積 m³",
+    "空殼 1 Hz 超低頻／中低頻／座位穩定度", "換回真牆 1 Hz 超低頻／中低頻／座位穩定度（只對照）", "比例提醒")
 
 
 def blocks(store: SearchStore) -> dict[str, view.Block]:
@@ -68,16 +68,17 @@ def test_shortlist_every_cell_from_raw_result(tmp_path: Path, monkeypatch: pytes
     ranks = {seat["trial_number"]: seat["refine_rank"] for seat in raw["results"]}
     top = [n for n, seat in seats.items() if "top_n" in seat["roles"]]
     order = sorted(top, key=lambda n: ranks[n]) + [n for n in seats if n not in top]
-    principal = sorted(top, key=lambda n: (_numbers(store, n)[-1], n))
-    base = _numbers(store, order[0])
+    points = {n: _numbers(store, n)[5:8] for n in top}
+    layers = _peeled({n: (value[0], value[1], value[2]) for n, value in points.items()})
     expected = []
     for n in order:
         seat, values = seats[n], _numbers(store, n)
         names = {"top_n": f"前 N（搜尋第 {seat['search_rank']} 名）", "big_peak_control": "大峰對照", "far_control": "較遠對照"}
+        layer = "無" if n not in top else "前緣" if layers[n] == 1 else f"第 {layers[n]} 層"
         expected.append((f"試算 {n}", "、".join(names[role] for role in seat["roles"]), str(seat["search_rank"]),
-            str(ranks[n]) if n in top else "無", str(principal.index(n) + 1) if n in top else "無", "已計分",
-            "×".join(f"{v:.6f}" for v in values[:3]), *(f"{v:.6f}" for v in values[3:]),
-            "／".join(f"{values[i] - base[i]:+.6f}" for i in (5, 6, 7, 3, 4)), proportion(values)))
+            str(ranks[n]) if n in top else "無", layer, "已計分", "×".join(f"{v:.6f}" for v in values[:3]),
+            *(f"{v:.6f}" for v in values[3:5]), "／".join(f"{v:.6f}" for v in values[5:8]),
+            "／".join(f"{v:.6f}" for v in _real_axes(store, n)) if n in top else "不適用", proportion(values)))
     shown = blocks(store)["shortlist"]
     assert shown.red == "warning_only"
     assert shown.title == f"入選清單（細算後；前 {raw['selection']['top_n']} 席照細算名次，對照列出來、不算入選）"
@@ -86,7 +87,7 @@ def test_shortlist_every_cell_from_raw_result(tmp_path: Path, monkeypatch: pytes
     assert set(missing) <= {"big_peak_control", "far_control"}
     reasons = tuple(text for key, text in (("big_peak_control", f"本次未取得大峰對照：{missing.get('big_peak_control')}"),
         ("far_control", "本次未取得較遠對照，不因此判定較遠區不好（選席分界：離前牆至少 0.8 m，工程暫定）")) if key in missing)
-    assert shown.lines == (NOT_FINAL, RANK_AND_QUALITY, DELTA_NOTICE, VARIABLE_ROOM if variable else FIXED_ROOM,
+    assert shown.lines == (PARETO_NOTICE, SHELL_NOTICE, REAL_WALLS_NOTICE, VARIABLE_ROOM if variable else FIXED_ROOM,
         PROPORTION_EXPLANATION, *reasons)
     table = shown.model_dump()["table"]
     assert table == {"headings": HEADINGS, "rows": tuple(expected)}
@@ -231,8 +232,7 @@ def test_unscored_shortlist_cells_have_no_fabricated_numbers(tmp_path: Path, mon
     assert sorted(row[0] for row in table["rows"]) == sorted(f"試算 {seat['trial_number']}" for seat in raw["selection"]["candidates"])
     for row in table["rows"]:
         assert row[3:6] == ("無", "無", "尚未完成；細算結果尚未完成")
-        assert row[6:13] == tuple("無" for heading in HEADINGS[6:13])
-        assert row[13:] == ("沒有細算第一名，不算差值", "無數值，不判")
+        assert row[6:] == ("無", "無", "無", "無", "不適用", "無數值，不判") and len(row) == len(HEADINGS)
 
 
 def test_second_stage_refine_artifacts_cannot_override_first_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

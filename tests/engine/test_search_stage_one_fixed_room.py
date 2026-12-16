@@ -28,7 +28,7 @@ def test_old_settings_fingerprint_and_snapshot_stay_identical() -> None:
     assert changed.fingerprint != settings.fingerprint
 
 
-def test_sampler_receives_saved_screening_total(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sampler_receives_saved_three_axes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.search.sampler import SamplerAdapter, Scored
     received: dict[int, Outcome] = {}
     tell = SamplerAdapter.tell_batch
@@ -41,13 +41,14 @@ def test_sampler_receives_saved_screening_total(tmp_path: Path, monkeypatch: pyt
     assert not store.baseline_path.exists()
     assert status.baseline_outcome == "not_computed"
     rows = ledger.read_for(store).rows
-    assert len({row.score for row in rows if row.result_file}) > 1  # 替身合分要分得開，傳錯人才考得出來
+    assert len({row.scores for row in rows if row.result_file}) > 1  # 替身三項要分得開，傳錯人才考得出來
     for row in rows:
         if row.result_file:
             result = load_stage_one_result(store.candidate_path(row.trial_number))
-            assert result.score.screening_total is not None and row.score is not None
-            assert received[row.trial_number] == Scored(result.score.screening_total)
-            assert row.score.hex() == result.score.screening_total.hex()
+            assert result.three_axis is not None and row.score is None and row.scores is not None
+            axes = (result.three_axis.axis_low, result.three_axis.axis_mid, result.three_axis.axis_seat)
+            assert received[row.trial_number] == Scored(row.scores)
+            assert row.scores == axes
 
 
 @pytest.mark.parametrize("kind,zone", [("unavailable", "unassessed"), ("different", "incomparable")])

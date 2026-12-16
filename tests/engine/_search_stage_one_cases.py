@@ -11,7 +11,8 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.stage_one_result import run_stage_one, save_stage_one_result
+from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_one_result import StageOneResult, run_stage_one, save_stage_one_result
 from aosr.search.run import CandidateJob, SearchStatus
 from aosr.search.stage_one_worker import StageOneComputed
 from aosr.search.layout_settings import LayoutSettings
@@ -25,13 +26,18 @@ from tests.engine._fem_cli_cases import fake_slices
 def placed_slices(*, room: Room, candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
                   wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
                   density_kg_m3: float, sound_speed_m_s: float, frequency_indices: Sequence[int],
+                  partitions: object = None, zone_impedances: object = None,
                   ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
-    """替身能量跟著喇叭到座位的距離變：不同擺位合分不同，排序與逐候選傳分的考卷才分得出。"""
+    """替身能量跟著喇叭到座位的距離變：不同擺位分數不同，排序與逐候選傳分的考卷才分得出。
+
+    牆也要分得出：統一空殼（約 71.5 ρc）照舊；其他牆（分了區、或別的阻抗）多疊一層大起伏，真牆對照的數字一定跟空殼不同。"""
     energies = fake_slices(room=room, candidates=candidates, wall_impedances=wall_impedances,
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
         frequency_indices=frequency_indices)
+    shell = partitions is None and all(abs(value / (density_kg_m3 * sound_speed_m_s) - 71.5) < .1 for value in wall_impedances.values())
     return {name: {(speaker, seat): tuple(
         value * (1.5 + math.sin(frequencies_hz[index] * math.dist(sources[speaker].as_tuple(), receivers[seat].as_tuple()) / 30.))
+        * (1. if shell else 10. ** (2. * math.sin(frequencies_hz[index] / 9.)))
         for value, index in zip(values, frequency_indices, strict=True))
         for (speaker, seat), values in energies[name].items()}
         for name, (sources, receivers) in candidates.items()}
@@ -52,37 +58,74 @@ class Killed(BaseException):
     """模擬沒有執行錯誤出口的強制結束。"""
 
 
+def is_real_walls(job: CandidateJob) -> bool:
+    """決賽換回真牆重算的那一份（結果檔自己一個名字），不是空殼那一份。"""
+    return job.result_path.name.startswith("refined-real-walls-")
+
+
+def unavailable_result(result: StageOneResult) -> StageOneResult:
+    """把一份結果改成不可估：舊的兩項與三項低頻尺都沒有量測、帶同一個原因。"""
+    from aosr.scoring.low_frequency_three_axis import score_three_axis
+    from aosr.scoring.low_frequency_three_axis_contract import ThreeAxisReasonCode, ThreeAxisUnavailable
+    from aosr.scoring.stage_one_low_frequency_contract import StageOneReasonCode
+    from aosr.scoring.stage_one_score import score_stage_one
+    evaluation = result.evaluation.model_copy(update={"speakers": tuple(item.model_copy(update={
+        "state": "unavailable", "payload": None, "reason_codes": (StageOneReasonCode.NON_POSITIVE_ENERGY,)})
+        for item in result.evaluation.speakers)})
+    assert result.three_axis_evaluation is not None and result.three_axis_settings is not None
+    measured = result.three_axis_evaluation.model_copy(update={"state": "unavailable", "payload": None,
+        "unavailable": tuple(ThreeAxisUnavailable(speaker_id=item.speaker_id, reason_code=ThreeAxisReasonCode.NON_POSITIVE_ENERGY)
+                             for item in result.evaluation.speakers)})
+    return result.model_copy(update={"evaluation": evaluation, "score": score_stage_one(evaluation, result.score_settings),
+        "three_axis_evaluation": measured, "three_axis": score_three_axis(measured, result.three_axis_settings)})
+
+
+def other_ruler_result(result: StageOneResult) -> StageOneResult:
+    """同一份量測換一份三項尺設定（只有指紋不同）：數字一樣，也不准放進同一張表。"""
+    from aosr.scoring.low_frequency_three_axis import score_three_axis
+    assert result.three_axis_settings is not None and result.three_axis_evaluation is not None
+    settings = replace(result.three_axis_settings, fingerprint="b" * 64)
+    return result.model_copy(update={"three_axis_settings": settings,
+                                     "three_axis": score_three_axis(result.three_axis_evaluation, settings)})
+
+
 class FakeCompute:
+    """空殼題號記在 calls；決賽真牆重算另記在 real_calls，兩邊各自指定哪幾題不可估或算失敗。"""
+
     def __init__(self, store: SearchStore, monkeypatch: pytest.MonkeyPatch, *,
                  unavailable: frozenset[int] = frozenset(), different: frozenset[int] = frozenset(),
-                 kill_after: int | None = None) -> None:
+                 other_ruler: frozenset[int] = frozenset(), kill_after: int | None = None,
+                 real_unavailable: frozenset[int] = frozenset(), real_error: Mapping[int, BaseException] | None = None) -> None:
         self.store, self.monkeypatch = store, monkeypatch
-        self.unavailable, self.different = unavailable, different
+        self.unavailable, self.different, self.other_ruler = unavailable, different, other_ruler
+        self.real_unavailable, self.real_error = real_unavailable, dict(real_error or {})
         self.kill_after = kill_after
         self.calls: list[int] = []
+        self.real_calls: list[int] = []
+        self.schemes: dict[str, Scheme] = {}
 
     def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
         from aosr.search.stage_one_worker import StageOneComputed
         for job in (reversed(jobs) if workers > 1 else jobs):
-            if self.kill_after is not None and len(self.calls) >= self.kill_after:
-                raise Killed()
-            number = job.trial_number
+            number, real = job.trial_number, is_real_walls(job)
             assert number is not None
-            self.calls.append(number)
+            if not real and self.kill_after is not None and len(self.calls) >= self.kill_after:
+                raise Killed()
+            (self.real_calls if real else self.calls).append(number)
+            self.schemes[job.result_path.name] = job.scheme
+            if real and number in self.real_error:
+                raise self.real_error[number]
             parts = cases.shards(self.monkeypatch, job.scheme, solver=placed_slices)
             result = run_stage_one(job.scheme, origin=ResultOrigin(kind="search_candidate", search_id=self.store.search_id,
                 trial_number=number), shards=parts, **cases.run_kwargs())
-            if number in self.unavailable:
-                from aosr.scoring.stage_one_low_frequency_contract import StageOneReasonCode
-                from aosr.scoring.stage_one_score import score_stage_one
-                evaluation = result.evaluation.model_copy(update={"speakers": tuple(item.model_copy(update={
-                    "state": "unavailable", "payload": None, "reason_codes": (StageOneReasonCode.NON_POSITIVE_ENERGY,)})
-                    for item in result.evaluation.speakers)})
-                result = result.model_copy(update={"evaluation": evaluation, "score": score_stage_one(evaluation, result.score_settings)})
-            if number in self.different:
+            if number in (self.real_unavailable if real else self.unavailable):
+                result = unavailable_result(result)
+            if not real and number in self.different:
                 from aosr.scoring.stage_one_score import score_stage_one
                 settings = replace(result.score_settings, fingerprint="a" * 64)
                 result = result.model_copy(update={"score_settings": settings, "score": score_stage_one(result.evaluation, settings)})
+            if not real and number in self.other_ruler:
+                result = other_ruler_result(result)
             SearchStore.scheme_path_for(job.result_path).write_text(job.scheme.model_dump_json())
             save_stage_one_result(result, job.result_path)
             yield StageOneComputed(job, result, .25)

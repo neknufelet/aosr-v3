@@ -28,7 +28,7 @@ from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_room_section_browser import _opened
 from tests.engine.test_gui_room_search import _zoned_user_scheme
-from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate, _setup_real_adopt_app
+from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate, _setup_real_adopt_app, adopt_from
 from tests.engine.test_stage_one_shortlist import _finished
 
 Doc = dict[str, object]
@@ -93,10 +93,6 @@ def _seed_finished_search(
     user: Scheme, candidate: Scheme, design: DesignSettings | None = None,
 ) -> tuple[str, int]:
     """把真實 SearchStore 細算結果與方案、設計檔放進 data_dir（給真瀏覽器測試用）。"""
-    from aosr.config.frequency_axis import LowFrequencyAxis
-    from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT
-    from aosr.search.store import refine_scheme_id
-
     store = _finished(work_dir, monkeypatch, budget=3, top_n=1)
     ear_h = store.settings.layout.ear_height_m
     user = _with_ear_height(user, ear_h)
@@ -107,20 +103,8 @@ def _seed_finished_search(
         (data_dir / "designs").mkdir(parents=True, exist_ok=True)
         write_design(data_dir, design, user)
 
-    refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
-    trial = int(refine_raw["results"][0]["trial_number"])
-    store.scheme_path_for(store.candidate_path(trial)).write_text(candidate.model_dump_json(), encoding="utf-8")
-    refined = Scheme.model_validate(candidate.model_dump(mode="json") | {
-        "scene": candidate.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION}).model_dump(mode="json"),
-        "scheme_id": refine_scheme_id(store.search_id, trial),
-    })
-    refine_path = store.refine_result_path(trial)
-    result_doc = json.loads(refine_path.read_bytes())
-    result_doc["scheme"] = refined.model_dump(mode="json")
-    result_doc["wall_assumption_text"] = OWN_WALLS_TEXT
-    refine_path.write_text(json.dumps(result_doc), encoding="utf-8")
-    refine_raw["comparison_identity"] = None
-    (store.path / "stage_one_refine.json").write_text(json.dumps(refine_raw), encoding="utf-8")
+    trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+    adopt_from(monkeypatch, store, trial, candidate)
 
     target = data_dir / "searches" / store.path.name
     target.parent.mkdir(parents=True, exist_ok=True)

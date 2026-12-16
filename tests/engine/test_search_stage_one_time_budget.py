@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from aosr.reporting.stage_one_result import StageOneResult
 from aosr.search import timings
 from aosr.search.run import CandidateJob, SearchStatus
 from aosr.search.settings import SearchSettings
@@ -41,12 +42,24 @@ def _store(tmp_path: Path, extra: dict[str, object]) -> SearchStore:
 
 def _time_message(budget_s: float, used_h: float) -> str:
     return (f"因預算停止：搜尋時間預算 {budget_s / HOUR:g} 小時用完（到這一批結束，搜尋已用 {used_h:.2f} 小時；"
-            "批界才停，最後一批可能跨過）；第一名是本次預算內最佳，不代表已收斂，也不代表找到全域最佳")
+            "批界才停，最後一批可能跨過）；帕累托前緣是本次預算內試過的裡面，不代表已收斂，也不代表找到全域最佳")
+
+
+def _fixed_front(monkeypatch: pytest.MonkeyPatch) -> None:
+    """只有 0、1、2、3、6 號讓前緣換人，其他題都被支配：三項並排時替身的前緣會一直長，停止條件那幾題要自己排好哪一批沒進展。"""
+    better = {0: 9., 1: 8., 2: 7., 3: 6., 6: 5.}
+
+    def axes(result: StageOneResult) -> tuple[float, float, float]:
+        assert result.origin.trial_number is not None
+        value = better.get(result.origin.trial_number, 10.)
+        return value, value, value
+    monkeypatch.setattr("aosr.search.stage_one_run.stage_one_axes", axes)
 
 
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str, object]) -> tuple[SearchStatus, TimedCompute]:
     clock = [0.]
     monkeypatch.setattr(timings, "_now", lambda: clock[0])
+    _fixed_front(monkeypatch)
     store = _store(tmp_path, extra)
     compute = TimedCompute(store, monkeypatch, clock)
     return search.run(store, compute), compute
@@ -61,7 +74,7 @@ def test_time_budget_stops_at_batch_boundary_as_budget_exhausted(tmp_path: Path,
     assert status.state == "budget_exhausted" and status.asked == 3 * batches
     assert sum(status.search_seconds.values()) == batches * HOUR
     if budget_s is None:
-        assert status.message == "因預算停止（第一名是本次預算內最佳，不代表找到全域最佳）"
+        assert status.message == "因預算停止（帕累托前緣是本次預算內試過的裡面，不代表找到全域最佳）"
     else:
         assert status.message == _time_message(budget_s, batches)
 
@@ -83,6 +96,7 @@ def _first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str,
                kill_after: int | None) -> tuple[SearchStore, SearchStatus | None]:
     """第一段跑的時候鐘不走；kill_after 有值就在那一題被砍，沒值就跑到停並交回停下來的狀態。"""
     monkeypatch.setattr(timings, "_now", lambda: 0.)
+    _fixed_front(monkeypatch)
     store = _store(tmp_path, {"search_time_budget_s": 2 * HOUR} | extra)
     first = search.FakeCompute(store, monkeypatch, kill_after=kill_after)
     if kill_after is None:
