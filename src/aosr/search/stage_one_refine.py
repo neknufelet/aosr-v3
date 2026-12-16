@@ -166,7 +166,7 @@ def _compute_real_walls(runner: _Refiner, compute: StageOneComputeFunction, prev
         number = seat.trial_number
         _stop_if_marked(runner.store, keep_stop_marker)
         try:
-            runner.real[number] = run_real_walls(runner.store, number, compute, spent.get(number))
+            runner.real[number] = run_real_walls(runner.store, number, compute, spent.get(number), runner.records[number])
         except (UserStopped, IdentityChanged):
             raise
         except Exception as error:

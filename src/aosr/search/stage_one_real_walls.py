@@ -73,12 +73,26 @@ def real_walls_job(store: SearchStore, number: int) -> CandidateJob:
     return CandidateJob(number, scheme, real_walls_result_path(store, number))
 
 
-def _read(store: SearchStore, job: CandidateJob) -> StageOneResult:
-    """存檔要是這一間、這一份真牆方案、這個程式算的；對不上就不收。"""
+def _ruler(result: StageOneResult) -> str:
+    """這份結果是用哪一把三項低頻尺量的；沒有三項尺的舊結果不能並列。"""
+    if result.three_axis_settings is None:
+        raise ComputeFailed("結果檔沒有三項低頻尺的設定")
+    return result.three_axis_settings.fingerprint
+
+
+def _same_ruler(result: StageOneResult, shell: StageOneResult) -> None:
+    """真牆要跟那一席的空殼驗證結果用同一把三項尺才能並列；兩邊的牆本來就不同，不比牆。"""
+    if _ruler(result) != _ruler(shell):
+        raise ComputeFailed("三項低頻尺的設定指紋跟這一席的空殼驗證結果不同，不能並列")
+
+
+def _read(store: SearchStore, job: CandidateJob, shell: StageOneResult) -> StageOneResult:
+    """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支。"""
     result = load_stage_one_result(job.result_path)
     check_stage_one_result(result, job, store.search_id, store.identity)
     if result.low_frequency_axis != LowFrequencyAxis.VERIFICATION or result.scheme != job.scheme:
         raise ComputeFailed("真牆結果的驗證軸或方案跟工作不同")
+    _same_ruler(result, shell)
     return result
 
 
@@ -92,11 +106,14 @@ def _checked(store: SearchStore, number: int, result: StageOneResult, seconds: f
                           axis_seat=axes[2], seconds=seconds)
 
 
-def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunction, seconds: float | None) -> RealWallsCheck:
-    """已核對的存檔直接用（秒數沿用上次記的），壞掉、放錯或缺席才重算。停止與程式換過照舊往外丟。"""
+def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunction, seconds: float | None,
+                   shell: StageOneResult) -> RealWallsCheck:
+    """已核對的存檔直接用（秒數沿用上次記的），壞掉、放錯、換了一把尺或缺席才重算。停止與程式換過照舊往外丟。
+
+    ``shell`` 是這一席已核對的空殼驗證結果。"""
     job = real_walls_job(store, number)
     try:
-        return _checked(store, number, _read(store, job), seconds)
+        return _checked(store, number, _read(store, job, shell), seconds)
     except (OSError, ValueError, ComputeFailed, IdentityChanged):
         pass
     store.refine_dir.mkdir(exist_ok=True)
@@ -108,18 +125,20 @@ def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunc
             results.close()
     if len(returned) != 1 or isinstance(returned[0], StageOneTimedOut) or returned[0].job != job:
         raise ComputeFailed("真牆重算沒有交回剛好這一題")
-    if _read(store, job) != returned[0].result:
+    if _read(store, job, shell) != returned[0].result:
         raise ComputeFailed("交回結果與存檔不同")
     return _checked(store, number, returned[0].result, returned[0].seconds)
 
 
 def shown_real_walls(store: SearchStore, number: int, recorded: RealWallsCheck | None) -> RealWallsCheck | None:
-    """要給人看之前重讀存檔；檔壞了或被換過就照實說讀不回，不拿摘要記的舊數字充數。"""
-    if recorded is None or recorded.state != "scored":
+    """要給人看之前重讀存檔；檔壞了、被換過或換了一把尺就照實說讀不回，不拿摘要記的舊數字或舊原因充數。"""
+    from aosr.search.stage_one_refine_record import read_stage_one_refined_result  # 那一支的摘要型別要用這裡的，只能用到時才取
+
+    if recorded is None or recorded.state not in ("scored", "unassessed"):
         return recorded
     try:
-        result = _read(store, real_walls_job(store, number))
-        if stage_one_axes(result) != recorded.axes:
+        result = _read(store, real_walls_job(store, number), read_stage_one_refined_result(store, number))
+        if _checked(store, number, result, recorded.seconds) != recorded:
             raise ValueError("存檔跟細算摘要記的三項不同（細算後被換過），要重跑細算")
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
         return RealWallsCheck(state="failed", result_file=recorded.result_file, reason=f"真牆結果讀不回：{error}")
