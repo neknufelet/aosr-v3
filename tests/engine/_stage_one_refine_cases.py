@@ -52,7 +52,10 @@ def pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: Sequence[tuple[i
                     "reason_codes": (StageOneReasonCode.NON_POSITIVE_ENERGY,)})
             speakers.append(changed)
         evaluation = template.evaluation.model_copy(update={"candidate_id": scheme.scheme_id, "speakers": tuple(speakers)})
-        result = template.model_copy(update={"scheme": scheme, "evaluation": evaluation,
+        # 三項低頻尺的量測與分數也記著候選代號，換了方案要跟著換，不然存下的是別的候選的尺（#1982 起讀回會拒收）。
+        rulers = {name: part.model_copy(update={"candidate_id": scheme.scheme_id}) for name, part in (
+            ("three_axis_evaluation", template.three_axis_evaluation), ("three_axis", template.three_axis)) if part is not None}
+        result = template.model_copy(update={**rulers, "scheme": scheme, "evaluation": evaluation,
             "score": score_stage_one(evaluation, template.score_settings), "origin": ResultOrigin(
                 kind="search_candidate", search_id=store.search_id, trial_number=number)})
         SearchStore.scheme_path_for(store.candidate_path(number)).write_text(scheme.model_dump_json())

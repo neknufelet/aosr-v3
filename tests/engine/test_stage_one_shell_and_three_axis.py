@@ -1,0 +1,553 @@
+"""#1982：第一階段統一 0.1 吸音空殼，以及結果檔補存複數聲壓與三項低頻尺。
+
+房間、門窗、材料全是編的。空殼抓「原方案沒被動、只清材料、阻抗不手抄」；結果檔抓「存的就是求解器那一份、三項尺對得上
+獨立硬算的答案、竄改就拒收、舊檔照樣讀得回」。真的跑有限元素的只有兩間很小的房（長方形、切角），其餘用造數分片。
+"""
+from __future__ import annotations
+
+import cmath
+import copy
+import importlib
+import json
+import math
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+from aosr.config.quality_targets import QualityTargets
+from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.materials.catalog_absorption import normalized_impedance_from_random_incidence_absorption, random_incidence_absorption
+from aosr.physics.fem_batch import FemEnergyValues
+from aosr.reporting.evaluation import ResultStanding
+from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_one_result import (
+    StageOneResult, check_stage_one_prerequisites, identity_differences, load_stage_one_result, reload_stage_one_result,
+    run_stage_one, save_stage_one_result, stage_one_comparison_identity, uniform_walls, wall_assumption_text,
+)
+from aosr.reporting.stage_one_walls import own_walls_key
+from aosr.scoring.low_frequency_input import low_frequency_input
+from aosr.scoring.low_frequency_three_axis_contract import ThreeAxisScore
+from aosr.scoring.low_frequency_three_axis_settings import PREFIX
+from aosr.scoring.receiver_set import primary_cross
+from aosr.scoring.stage_one_low_frequency_contract import StageOneSeatCurve
+from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine import _stage_one_cases as cases
+from tests.engine.test_scheme_pipeline import _many_fem
+from tests.engine.test_stage_one_reload import _shift_current_axis
+
+NO_INSET = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
+CUT = {"along_end_m": 0.35, "along_side_m": 0.3}
+BASE = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
+DOOR = {"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}
+SLANTED = {"kind": "constant_impedance", "impedance_pa_s_m": 1500.0}
+TOLERANCE_DB = 1e-9
+# #1982 才有的格子：舊檔一格都沒有。
+PRESSURE_KEYS = ("fem_pressure_real", "fem_pressure_imag")
+
+
+def _module(name: str) -> ModuleType:
+    """受測的新東西逐題才取：改動前的主線上每一題各自紅，不是整支檔收集失敗。"""
+    return importlib.import_module(f"aosr.reporting.{name}")
+
+
+def _shell(scheme: Scheme) -> Scheme:
+    shell = _module("stage_one_walls").uniform_absorption_shell_scheme(scheme)
+    assert isinstance(shell, Scheme)
+    return shell
+
+
+# ---- 造方案 ----
+
+def _small_document(*, cut: bool) -> dict[str, object]:
+    """2.4×2.1×2.0 m 的小房間（網格小、算得快）：側牆 y0 有一扇門，其餘整面初始材質；``cut`` 再切掉前面兩個角、斜牆自己一種材質。"""
+    document = cases.scheme().model_dump(mode="json")
+    scene = document["scene"]
+    scene["room_m"] = {"Lx": 2.4, "Ly": 2.1, "Lz": 2.0}
+    scene.pop("impedance_pa_s_per_m_by_wall")
+    walls: dict[str, list[dict[str, object]]] = {
+        wall.wall_name(): [{"area": "whole_wall", "material": BASE}] for wall in Wall.all()}
+    walls["y0"] = [{"area": "rectangle", "id": name, "u_m": u, "v_m": v, "material": material} for name, u, v, material in (
+        ("door", [1.2, 2.0], [0.0, 1.8], DOOR), ("auto1", [0.0, 1.2], [0.0, 2.0], BASE),
+        ("auto2", [1.2, 2.0], [1.8, 2.0], BASE), ("auto3", [2.0, 2.4], [0.0, 2.0], BASE))]
+    scene["surface_zones_by_wall"] = walls
+    if cut:
+        scene["plan"] = {"front_wall": "x0", "left": NO_INSET, "right": NO_INSET, "front_left": CUT, "front_right": CUT,
+                         "back_left": NO_CUT, "back_right": NO_CUT,
+                         "corner_materials": {"front_left": {"material": SLANTED}, "front_right": {"material": SLANTED}}}
+    names = list(document["speakers"])
+    document["speakers"] = {name: {"x": 0.6, "y": y, "z": 1.0} for name, y in zip(names, (0.55, 1.5), strict=True)}
+    document["receiver_set"] = primary_cross(primary_position_m=(1.7, 1.05, 1.0), offset_m=0.1).model_dump(mode="json")
+    return dict(document)
+
+
+def own_walls_scheme(*, cut: bool) -> Scheme:
+    return Scheme.model_validate(_small_document(cut=cut))
+
+
+def _with_uniform(scheme: Scheme, multiple: float) -> Scheme:
+    """同一間房六面同一個阻抗（幾倍 ρc）；舊的 30 ρc 那一種寫法。"""
+    scene = scheme.scene
+    value = multiple * scene.density_kg_m3 * scene.sound_speed_m_s
+    plan = None if scene.plan is None else scene.plan.model_copy(update={"corner_materials": None})
+    return Scheme.model_validate(scheme.model_copy(update={"scene": scene.model_copy(update={
+        "surface_zones_by_wall": None, "plan": plan,
+        "impedance_pa_s_per_m_by_wall": {wall.wall_name(): value for wall in Wall.all()}})}).model_dump())
+
+
+# ---- 0.1 空殼 ----
+
+@pytest.mark.parametrize("cut", [False, True], ids=["rectangle", "cut-corners"])
+def test_shell_impedance_comes_from_the_paris_inversion_and_the_schemes_own_air(cut: bool) -> None:
+    scheme = own_walls_scheme(cut=cut)
+    air = scheme.scene.model_copy(update={"density_kg_m3": 1.17, "sound_speed_m_s": 337.4})
+    for item in (scheme, scheme.model_copy(update={"scene": air})):
+        scene = item.scene
+        rho_c = scene.density_kg_m3 * scene.sound_speed_m_s
+        shell = _shell(item)
+        walls = shell.scene.impedance_pa_s_per_m_by_wall
+        assert walls is not None and set(walls) == {wall.wall_name() for wall in Wall.all()}
+        expected = normalized_impedance_from_random_incidence_absorption(0.1) * rho_c
+        assert {value.hex() for value in walls.values()} == {expected.hex()}
+        assert abs(random_incidence_absorption(walls["floor"] / rho_c) - 0.1) < 1e-12
+        assert (shell.scene.density_kg_m3, shell.scene.sound_speed_m_s) == (scene.density_kg_m3, scene.sound_speed_m_s)
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["rectangle", "cut-corners"])
+def test_shell_only_clears_materials_and_leaves_the_original_alone(cut: bool) -> None:
+    """分區、門窗、斜牆材質全清掉；其餘每一格（房間尺寸、平面形狀、喇叭、座位、空氣、軸、用途、代號）逐字不變。"""
+    scheme = own_walls_scheme(cut=cut)
+    before = scheme.model_dump_json()
+    shell = _shell(scheme)
+    assert scheme.model_dump_json() == before
+    assert shell.scene.surface_zones_by_wall is None
+    expected = json.loads(before)
+    expected["scene"].pop("surface_zones_by_wall")
+    if cut:
+        expected["scene"]["plan"].pop("corner_materials")
+        assert shell.scene.plan is not None and shell.scene.plan.corner_materials is None
+        assert shell.scene.plan.front_left.along_end_m == CUT["along_end_m"]
+    document = shell.model_dump(mode="json")
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    assert document == expected
+    assert Scheme.model_validate_json(shell.model_dump_json()) == shell
+    assert _shell(shell) == shell
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["rectangle", "cut-corners"])
+def test_shell_is_its_own_wall_assumption(cut: bool) -> None:
+    scheme = own_walls_scheme(cut=cut)
+    shell, old = _shell(scheme), _with_uniform(scheme, 30.0)
+    check_stage_one_prerequisites(shell)
+    assert uniform_walls(shell) and not uniform_walls(scheme)
+    assert "71.5 ρc" in wall_assumption_text(shell)
+    assert len({own_walls_key(shell), own_walls_key(scheme), own_walls_key(old)}) == 3
+    # 門窗的材料不再影響：換一扇門，空殼還是同一套牆。
+    text = json.dumps(_small_document(cut=cut)).replace("9000.0", "7000.0")
+    other = Scheme.model_validate_json(text)
+    assert own_walls_key(other) != own_walls_key(scheme)
+    assert own_walls_key(_shell(other)) == own_walls_key(shell)
+
+
+def test_shell_never_shares_a_table_with_the_own_walls_or_the_old_thirty_rho_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheme = cases.scheme()
+    results = [_run(monkeypatch, item) for item in (_shell(scheme), _with_uniform(scheme, 30.0))]
+    shell, old = (stage_one_comparison_identity(item) for item in results)
+    assert identity_differences(shell, old) == ("牆面與空氣假設",)
+    own = results[0].model_copy(update={"scheme": own_walls_scheme(cut=False)})
+    assert "牆面與空氣假設" in identity_differences(shell, stage_one_comparison_identity(own))
+
+
+# ---- 造數分片：帶複數聲壓 ----
+
+def _pressure(energy: float, speaker: str, frequency: float) -> complex:
+    """大小照替身能量開根號，相位照喇叭與頻率轉：左右相加時有的頻率加強、有的抵消。"""
+    turn = 0.031 if speaker == "left" else 0.047
+    return cmath.rect(math.sqrt(energy), turn * frequency)
+
+
+def pressure_slices(
+    *, room: Room, candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
+    wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
+    density_kg_m3: float, sound_speed_m_s: float, frequency_indices: Sequence[int],
+) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    found: dict[str, dict[tuple[str, str], tuple[float, ...]]] = {}
+    for name, (sources, receivers) in candidates.items():
+        rows = _many_fem(room=room, sources=sources, receivers=receivers, wall_impedances=wall_impedances,
+                         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+        found[name] = {}
+        for pair, energies in rows.items():
+            values = [_pressure(energies[index], pair[0], frequencies_hz[index]) for index in frequency_indices]
+            found[name][pair] = FemEnergyValues((float(abs(value) ** 2) for value in values), values)
+    return found
+
+
+def _run(monkeypatch: pytest.MonkeyPatch, scheme: Scheme, *, pressures: bool = True) -> StageOneResult:
+    parts = cases.shards(monkeypatch, scheme, solver=pressure_slices) if pressures else cases.shards(monkeypatch, scheme)
+    return run_stage_one(scheme, shards=parts, **cases.run_kwargs())
+
+
+def _seats(result: StageOneResult) -> dict[tuple[str, str], StageOneSeatCurve]:
+    return {(speaker.speaker_id, seat.receiver_id): seat for speaker in result.curves
+            for seat in (speaker.primary, *speaker.surrounding)}
+
+
+def _seat_pressures(seat: StageOneSeatCurve) -> list[complex]:
+    real, imag = (getattr(seat, key) for key in PRESSURE_KEYS)
+    return [complex(a, b) for a, b in zip(real, imag, strict=True)]
+
+
+def _answer(result: StageOneResult, *, summed: bool) -> dict[str, float]:
+    """獨立硬算的答案（#1977 考卷那一支，不呼叫產品的量法）：從存下的曲線換成 dB；``summed`` 先把左右複數聲壓相加。"""
+    frequencies = np.asarray(low_frequency_axis_frequencies(result.low_frequency_axis)[0])
+    seats = _seats(result)
+    names = {point.receiver_id: point.direction_relative_to_primary or "main" for point in result.scheme.receiver_set.points}
+    ids = [speaker.speaker_id for speaker in result.curves]
+
+    def level(values: Sequence[float | None]) -> ref.Curve:
+        return np.asarray(10.0 * np.log10(np.asarray(values, dtype=np.float64)))
+
+    if summed:
+        return ref.expected(frequencies, [{name: level([abs(a + b) ** 2 for a, b in zip(
+            *(_seat_pressures(seats[speaker, receiver]) for speaker in ids), strict=True)])
+            for receiver, name in names.items()}])
+    return ref.expected(frequencies, [{name: level(seats[speaker, receiver].fem_energy)
+                                       for receiver, name in names.items()} for speaker in ids])
+
+
+def _assert_numbers(score: ThreeAxisScore | None, want: Mapping[str, float]) -> None:
+    assert score is not None and score.state == "scored"
+    got: dict[str, float | None] = {item.name: item.value_db for item in score.components}
+    got |= {"axis_low": score.axis_low, "axis_mid": score.axis_mid, "axis_seat": score.axis_seat, "sum3": score.sum3}
+    assert set(got) == set(want)
+    for name, value in got.items():
+        assert value is not None and abs(value - want[name]) < TOLERANCE_DB, name
+
+
+# ---- 存檔：複數聲壓與三項尺 ----
+
+def test_result_keeps_the_solver_pressures_bit_by_bit(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = cases.scheme()
+    result = _run(monkeypatch, item)
+    walls = item.scene.impedance_pa_s_per_m_by_wall
+    assert walls is not None
+    frequencies = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[0]
+    solved = pressure_slices(
+        room=item.scene.room_m, candidates={"x": (item.speakers, {p.receiver_id: Point(*p.position_m) for p in item.receiver_set.points})},
+        wall_impedances={wall: walls[wall.wall_name()] for wall in Wall.all()}, frequencies_hz=frequencies,
+        density_kg_m3=item.scene.density_kg_m3, sound_speed_m_s=item.scene.sound_speed_m_s,
+        frequency_indices=range(len(frequencies)))["x"]
+    seats = _seats(result)
+    assert set(seats) == set(solved)
+    for pair, seat in seats.items():
+        values = solved[pair]
+        assert isinstance(values, FemEnergyValues)
+        assert _seat_pressures(seat) == list(values.pressures)
+        assert [float(abs(value) ** 2) for value in _seat_pressures(seat)] == list(seat.fem_energy) == list(values)
+
+
+def test_both_rulers_match_the_independent_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """左右各自量對存下的能量、左右疊加對存下的複數聲壓；兩份答案差很多，接反或拿能量相加都會紅。"""
+    result = _run(monkeypatch, cases.scheme())
+    pair, summed = _answer(result, summed=False), _answer(result, summed=True)
+    assert abs(pair["wide_dip_rms_mid_db"] - summed["wide_dip_rms_mid_db"]) > 0.1
+    _assert_numbers(getattr(result, "three_axis"), pair)
+    _assert_numbers(getattr(result, "three_axis_coherent_sum"), summed)
+    assert getattr(result, "three_axis").basis == "speaker_pair"
+    assert getattr(result, "three_axis_coherent_sum").basis == "coherent_sum"
+
+
+def test_new_result_round_trips_and_reloads_as_current(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _run(monkeypatch, cases.scheme())
+    path = tmp_path / "result.json"
+    save_stage_one_result(result, path)
+    text = path.read_text(encoding="utf-8")
+    assert all(f'"{key}"' in text for key in (*PRESSURE_KEYS, "three_axis", "three_axis_coherent_sum", "three_axis_settings"))
+    back = load_stage_one_result(path)
+    assert back == result and back.model_dump_json() == text
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=result.physics_identity)
+    assert loaded.standing is ResultStanding.CURRENT
+    assert loaded.result == loaded.stored == result
+
+
+def test_shards_without_pressures_still_get_the_per_speaker_ruler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """舊分片沒有複數聲壓：左右各自量照算，疊加版留空、檔裡也沒有那幾格，不拿能量湊。"""
+    result = _run(monkeypatch, cases.scheme(), pressures=False)
+    _assert_numbers(getattr(result, "three_axis"), _answer(result, summed=False))
+    assert getattr(result, "three_axis_coherent_sum") is None
+    text = result.model_dump_json()
+    assert not any(key in text for key in (*PRESSURE_KEYS, "three_axis_coherent_sum"))
+
+
+# ---- 竄改 ----
+
+def _part(data: dict[str, object], name: str) -> dict[str, object]:
+    value = data[name]
+    assert isinstance(value, dict)
+    return value
+
+
+def _rows(data: dict[str, object], name: str) -> list[dict[str, object]]:
+    value = data[name]
+    assert isinstance(value, list)
+    return value
+
+
+def _first_seat(data: dict[str, object]) -> dict[str, list[float]]:
+    seat = _rows(data, "curves")[0]["primary"]
+    assert isinstance(seat, dict)
+    return seat
+
+
+def _strip_pressures(data: dict[str, object]) -> None:
+    for speaker in _rows(data, "curves"):
+        for seat in (_part(speaker, "primary"), *_rows(speaker, "surrounding")):
+            for key in PRESSURE_KEYS:
+                del seat[key]
+
+
+def _bump(name: str, key: str) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        value = _part(data, name)[key]
+        assert isinstance(value, float)
+        _part(data, name)[key] = value + 0.25
+    return damage
+
+
+def _break_component(name: str) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        value = _rows(_part(data, name), "components")[0]["value_db"]
+        assert isinstance(value, float)
+        _rows(_part(data, name), "components")[0]["value_db"] = value + 0.25
+    return damage
+
+
+def _set_point(key: str, change: Callable[[float], float]) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        _first_seat(data)[key][5] = change(_first_seat(data)[key][5])
+    return damage
+
+
+def _drop_from_first_seat(*keys: str) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        for key in keys:
+            del _first_seat(data)[key]
+    return damage
+
+
+def _drop_last_point(data: dict[str, object]) -> None:
+    for key in PRESSURE_KEYS:
+        _first_seat(data)[key].pop()
+
+
+def _set_setting(key: str, value: object) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        assert _part(data, "three_axis_settings")[key] != value
+        _part(data, "three_axis_settings")[key] = value
+    return damage
+
+
+def _set_band(data: dict[str, object]) -> None:
+    _part(_part(data, "three_axis_settings"), "measure")["low_band_hz"] = [30.0, 90.0]
+
+
+def _set_weight(data: dict[str, object]) -> None:
+    weights = _part(data, "three_axis_settings")["weights"]
+    assert isinstance(weights, list)
+    weights[0][1] += 1.0
+
+
+def _drop(name: str) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        del data[name]
+    return damage
+
+
+def _another_candidate(data: dict[str, object]) -> None:
+    for name in ("three_axis_evaluation", "three_axis", "three_axis_coherent_sum_evaluation", "three_axis_coherent_sum"):
+        _part(data, name)["candidate_id"] = "other"
+
+
+def _set_in_payload(name: str, where: str, key: str, value: str) -> Callable[[dict[str, object]], None]:
+    """量測裡引用的曲線、座位或喇叭換成這份結果沒有的；分數不受影響，只有引用核對擋得住。"""
+    def damage(data: dict[str, object]) -> None:
+        payload = _part(_part(data, name), "payload")
+        owner = {"curve": lambda: _rows(payload, "curves")[0], "seat": lambda: _rows(_rows(payload, "curves")[0], "seats")[0],
+                 "worst": lambda: _part(payload, "worst_raw_peak_low"), "worst-seat": lambda: _part(payload, "worst_seat")}[where]()
+        assert owner[key] != value
+        owner[key] = value
+    return damage
+
+
+def _copy_other_basis(data: dict[str, object]) -> None:
+    data["three_axis_coherent_sum"] = copy.deepcopy(data["three_axis"])
+
+
+DAMAGES: dict[str, Callable[[dict[str, object]], None]] = {
+    "real-changed": _set_point("fem_pressure_real", lambda value: value + 1e-6),
+    "imag-changed": _set_point("fem_pressure_imag", lambda value: value + 1e-6),
+    "real-missing": _drop_from_first_seat("fem_pressure_real"),
+    "imag-missing": _drop_from_first_seat("fem_pressure_imag"),
+    "real-not-finite": _set_point("fem_pressure_real", lambda value: math.inf),
+    "imag-not-finite": _set_point("fem_pressure_imag", lambda value: math.nan),
+    "energy-changed": _set_point("fem_energy", lambda value: math.nextafter(value, math.inf)),
+    "pressure-too-short": _drop_last_point,
+    "one-seat-without-pressure": _drop_from_first_seat(*PRESSURE_KEYS),
+    "axis-score": _bump("three_axis", "axis_low"),
+    "axis-sum": _bump("three_axis", "sum3"),
+    "component": _break_component("three_axis"),
+    "coherent-axis-score": _bump("three_axis_coherent_sum", "axis_mid"),
+    "coherent-component": _break_component("three_axis_coherent_sum"),
+    "coherent-is-the-other-basis": _copy_other_basis,
+    "settings-weight": _set_weight,
+    "settings-measure": _set_band,
+    "settings-purpose": _set_setting("purpose", "other_room"),
+    "settings-fingerprint": _set_setting("fingerprint", "0" * 64),
+    "score-missing": _drop("three_axis"),
+    "settings-missing": _drop("three_axis_settings"),
+    "coherent-without-pressures": _strip_pressures,
+    "evaluation-missing": _drop("three_axis_evaluation"),
+    "coherent-evaluation-missing": _drop("three_axis_coherent_sum_evaluation"),
+    "ruler-of-another-candidate": _another_candidate,
+    "other-report": _set_in_payload("three_axis_evaluation", "curve", "primary_report_id", "fem-left-other"),
+    "other-seat": _set_in_payload("three_axis_evaluation", "seat", "receiver_id", "other"),
+    "worst-of-no-speaker": _set_in_payload("three_axis_evaluation", "worst", "speaker_id", "center"),
+    "worst-seat-not-listed": _set_in_payload("three_axis_evaluation", "worst-seat", "receiver_id", "other"),
+    "coherent-other-report": _set_in_payload("three_axis_coherent_sum_evaluation", "curve", "primary_report_id", "fem-left-main"),
+}
+
+
+@pytest.mark.parametrize("damage", sorted(DAMAGES))
+def test_tampered_result_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, damage: str) -> None:
+    """只改一格就拒收；嚴格讀法與讀回分級那一條路都一樣。"""
+    document = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
+    StageOneResult.model_validate(document)
+    assert document["three_axis"] and document["three_axis_coherent_sum"]
+    DAMAGES[damage](document)
+    with pytest.raises(ValidationError):
+        StageOneResult.model_validate(document)
+    path = tmp_path / "broken.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError):
+        reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=document["physics_identity"])
+
+
+def test_curve_order_is_not_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """左右兩支的曲線倒過來存是同一份結果，不當壞檔（第一階段評估那一半本來就這樣收）。"""
+    document = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
+    document["curves"].reverse()
+    assert getattr(StageOneResult.model_validate(document), "three_axis_coherent_sum") is not None
+
+
+# ---- 舊檔與讀回分級 ----
+
+def test_old_file_without_the_new_fields_reads_back_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """改動前存的檔：曲線只有能量、沒有三項尺那幾格。讀回不補寫成 null、不當壞檔、也不說要重量。"""
+    full = json.loads(_run(monkeypatch, cases.scheme()).model_dump_json())
+    assert full["three_axis"]
+    _strip_pressures(full)
+    document = {key: value for key, value in full.items() if not key.startswith("three_axis")}
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    stored = load_stage_one_result(path)
+    assert json.loads(stored.model_dump_json()) == document
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.CURRENT
+    assert loaded.result == loaded.stored == stored
+    assert getattr(loaded.result, "three_axis") is None and getattr(loaded.result, "three_axis_coherent_sum") is None
+
+
+def _changed_registry(change: str) -> QualityTargets:
+    """只動三項尺自己的登記格：``weights`` 換合分權重，``range`` 換量法頻段。"""
+    registry = cases.run_kwargs()["registry"]
+    section = registry.stage_one(cases.scheme().purpose)
+    if change == "weights":
+        section = section.model_copy(update={"weight": tuple(table.model_copy(update={"item": tuple(
+            row.model_copy(update={"value": row.value * 3.0}) if row.name.startswith("wide_dip") else row for row in table.item)})
+            if table.key.startswith(PREFIX) else table for table in section.weight)})
+    else:
+        section = section.model_copy(update={"setting": tuple(entry.model_copy(update={"value": (30.0, 90.0)})
+            if entry.key == PREFIX + "low_band_hz" else entry for entry in section.setting)})
+    return registry.model_copy(update={"stage_one_sections": tuple(
+        section if old.name == section.name else old for old in registry.stage_one_sections)})
+
+
+@pytest.mark.parametrize(("change", "standing"), [("weights", ResultStanding.RERANKED), ("range", ResultStanding.REMEASURED)])
+def test_reload_rescores_the_ruler_with_the_current_registry(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, standing: ResultStanding) -> None:
+    stored = _run(monkeypatch, cases.scheme())
+    path = tmp_path / "result.json"
+    save_stage_one_result(stored, path)
+    loaded = reload_stage_one_result(path, registry=_changed_registry(change), physics_identity=stored.physics_identity)
+    assert loaded.standing is standing
+    for name in ("three_axis", "three_axis_coherent_sum", "three_axis_settings"):
+        assert getattr(loaded.result, name) != getattr(stored, name), name
+    assert loaded.result.score == stored.score and loaded.stored == stored
+
+
+def test_flipped_phase_keeps_the_energy_but_reload_remeasures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一個座位整條反相：能量一個位元都沒變，能量核對看不出來；讀回從曲線重量，疊加版對不上就改判重量。"""
+    stored = _run(monkeypatch, cases.scheme())
+    document = json.loads(stored.model_dump_json())
+    for key in PRESSURE_KEYS:
+        _first_seat(document)[key] = [-value for value in _first_seat(document)[key]]
+    path = tmp_path / "flipped.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.REMEASURED
+    _assert_numbers(getattr(loaded.result, "three_axis_coherent_sum"), _answer(loaded.result, summed=True))
+    assert getattr(loaded.result, "three_axis") == getattr(stored, "three_axis")
+
+
+def test_axis_revision_keeps_the_stored_ruler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """低頻軸改版、物理身分跟著換的檔：舊軸曲線現在量不了，三項尺照存檔顯示，不當壞檔。"""
+    stored = _run(monkeypatch, cases.scheme())
+    path = tmp_path / "result.json"
+    save_stage_one_result(stored, path)
+    _shift_current_axis(monkeypatch)
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity="phys-v1:" + "f" * 64)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    for name in ("three_axis", "three_axis_coherent_sum"):
+        assert getattr(stored, name) is not None
+        assert getattr(loaded.result, name) == getattr(stored, name)
+
+
+def test_assembly_refuses_pressures_for_only_some_pairs() -> None:
+    """組輸入那一支：聲壓要嘛每一對都有、要嘛都沒有；不給時跟以前一樣，曲線上沒有那兩格。"""
+    receivers = primary_cross(primary_position_m=(1.0, 1.0, 1.0), offset_m=0.1)
+    frequencies = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[0]
+    pairs = [("L", point.receiver_id) for point in receivers.points]
+    pressures = {pair: (1j,) * len(frequencies) for pair in pairs}
+
+    def assemble(**extra: object) -> object:
+        build: Callable[..., object] = low_frequency_input
+        return build(candidate_id="a", speaker_ids=["L"], receiver_set=receivers, axis=LowFrequencyAxis.SEARCH,
+                     energies={pair: (1.0,) * len(frequencies) for pair in pairs},
+                     frequency_hex=tuple(float(value).hex() for value in frequencies), **extra)
+
+    assert assemble() == assemble(pressures=None) != assemble(pressures=pressures)
+    with pytest.raises(ValueError, match="複數聲壓"):
+        assemble(pressures={pair: pressures[pair] for pair in pairs[:-1]})
+
+
+# ---- 真的跑一次有限元素 ----
+
+@pytest.mark.parametrize("cut", [False, True], ids=["rectangle", "cut-corners"])
+def test_real_solver_runs_the_shell_and_stores_everything(tmp_path: Path, cut: bool) -> None:
+    """不換替身：0.1 空殼從網格、求解到存檔讀回整條走一次；求解器的能量就是存下那一份聲壓的 ``float(abs(p) ** 2)``。"""
+    shell = _shell(own_walls_scheme(cut=cut))
+    result = run_stage_one(shell, **cases.run_kwargs())
+    for seat in _seats(result).values():
+        assert [float(abs(value) ** 2).hex() for value in _seat_pressures(seat)] == [
+            float(value).hex() for value in seat.fem_energy if value is not None]
+    _assert_numbers(getattr(result, "three_axis"), _answer(result, summed=False))
+    _assert_numbers(getattr(result, "three_axis_coherent_sum"), _answer(result, summed=True))
+    assert "71.5 ρc" in result.wall_assumption_text
+    path = tmp_path / "shell.json"
+    save_stage_one_result(result, path)
+    assert load_stage_one_result(path) == result

@@ -257,9 +257,7 @@ def test_resume_recomputes_bad_saved_verification(tmp_path: Path, monkeypatch: p
         # 搜尋軸那份改成細算代號：出處、代號、身分都對得上，只有軸與方案不同，接續必須重算、不准沿用。
         document = json.loads(store.candidate_path(8).read_bytes())
         renamed = refine_scheme_id(store.search_id, 8)
-        document["scheme"]["scheme_id"] = renamed
-        document["evaluation"]["candidate_id"] = renamed
-        document["score"]["candidate_id"] = renamed
+        stage.rename_candidate(document, renamed)
         target.write_text(json.dumps(document))
         assert load_stage_one_result(target).low_frequency_axis != LowFrequencyAxis.VERIFICATION
     elif damage in ("bad_peak_index", "bad_peak_index_after_unmeasured"):

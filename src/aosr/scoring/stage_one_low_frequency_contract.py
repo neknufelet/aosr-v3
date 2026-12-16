@@ -55,11 +55,22 @@ class StageOneReasonCode(StrEnum):
     SCORING_RANGE_GAP = "scoring_range_gap"
 
 
+def _pressure_energy(pressure: complex) -> float:
+    """跟有限元素那一路同一條純量公式；大到溢位時那一路得到無限大，這裡也回無限大，不讓溢位錯誤穿出驗證。"""
+    try:
+        return float(abs(pressure) ** 2)
+    except OverflowError:
+        return math.inf
+
+
 class StageOneSeatCurve(BaseModel):
     """一支喇叭在一個座位的低頻能量曲線；``fem_energy`` 的 None 是那個頻點沒有有限元素值。
 
     能量准收非有限與非正值，那是評估器要回「不可估」的情形，不在建構時就把證據擋掉；
     頻率軸必須有限、為正、嚴格遞增，而且與能量等長。
+
+    複數聲壓（#1982）選配：有的話實部虛部一起給、每點有限，而且 ``float(abs(p) ** 2)`` 跟那一點的能量逐位相等
+    （有限元素那一路算能量的同一條純量公式）；沒有就是舊分片或別的來源，序列化時整格不寫，舊檔逐字不變。
     """
 
     model_config = _CurveInputConfig
@@ -70,6 +81,31 @@ class StageOneSeatCurve(BaseModel):
     report_id: str = Field(min_length=1)
     frequencies_hz: tuple[float, ...] = Field(min_length=1)
     fem_energy: tuple[float | None, ...]
+    fem_pressure_real: tuple[float, ...] | None = Field(default=None, exclude_if=lambda v: v is None)
+    fem_pressure_imag: tuple[float, ...] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def pressures(self) -> tuple[complex, ...] | None:
+        """這條曲線的複數聲壓；沒存就是 None。"""
+        if self.fem_pressure_real is None or self.fem_pressure_imag is None:
+            return None
+        return tuple(complex(real, imag) for real, imag in zip(self.fem_pressure_real, self.fem_pressure_imag, strict=True))
+
+    @model_validator(mode="after")
+    def _pressures_are_the_source_of_the_energy(self) -> Self:
+        real, imag = self.fem_pressure_real, self.fem_pressure_imag
+        if real is None and imag is None:
+            return self
+        if real is None or imag is None:
+            raise ValueError("複數聲壓的實部與虛部必須同時存在或同時省略")
+        if len(real) != len(self.fem_energy) or len(imag) != len(self.fem_energy):
+            raise ValueError("複數聲壓必須與 fem_energy 等長")
+        if not all(math.isfinite(value) for value in (*real, *imag)):
+            raise ValueError("複數聲壓的實部與虛部必須都是有限值")
+        if any(energy is None or _pressure_energy(complex(a, b)).hex() != energy.hex()
+               for a, b, energy in zip(real, imag, self.fem_energy, strict=True)):
+            raise ValueError("複數聲壓的大小平方必須與 fem_energy 逐位相等")
+        return self
 
     @model_validator(mode="after")
     def _axis_is_finite_and_ascending(self) -> Self:
