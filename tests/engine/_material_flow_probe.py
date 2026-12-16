@@ -308,7 +308,8 @@ def _stage() -> None:
         return report._unchecked_capability()
 
     def output(raw: report.ThreeLaneReport, *, inputs: report_io.ReportInput, with_points: bool,
-               path_table_inputs: report_io.SolverInputs, contact_rel: float | None) -> report_io.ReportOutput:
+               path_table_inputs: report_io.SolverInputs, contact_rel: float | None,
+               wall_seams: report_output.WallSeams | None) -> report_io.ReportOutput:
         seen.append(path_table_inputs)
         assert path_table_inputs.materials_by_wall is solved.materials_by_wall
         plain = _solve(fixed._replace(source=inputs.source_m, receiver=inputs.receiver_m))
