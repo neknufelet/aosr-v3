@@ -20,6 +20,7 @@ from aosr.search.store import SearchStore
 from aosr.search.worker import _check_exit as real_check_exit
 from aosr.search.worker import _Slice
 from aosr.search.worker import _watch as real_watch
+from tests.engine._stage_one_cases import rename_candidate
 from tests.engine._search_worker_group_cases import (
     capture_commands,
     configure_slices,
@@ -370,10 +371,9 @@ def test_stage_one_mixed_rooms_get_their_own_parts(tmp_path: Path, monkeypatch: 
                                          tmp_path / f"result-{index}.json") for index in range(3)))
     template = json.loads((tmp_path / "template").read_bytes())
     for item in jobs:
-        document = {**template, "scheme": item.scheme.model_dump(mode="json"),
-                    "evaluation": {**template["evaluation"], "candidate_id": item.scheme.scheme_id},
-                    "score": {**template["score"], "candidate_id": item.scheme.scheme_id},
+        document = {**json.loads(json.dumps(template)), "scheme": item.scheme.model_dump(mode="json"),
                     "origin": {**template["origin"], "trial_number": item.trial_number}}
+        rename_candidate(document, item.scheme.scheme_id)
         (tmp_path / f"template-{item.trial_number}").write_text(json.dumps(document))
     configure_slices(tmp_path, worker.processes, {})
     commands = capture_commands(worker.processes, monkeypatch)

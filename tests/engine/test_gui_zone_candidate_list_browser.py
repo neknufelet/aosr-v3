@@ -13,6 +13,7 @@ from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.reporting.scheme import Scheme
 from aosr.materials.library import LibraryEntry, builtin_entries
+from tests.engine._opening_cases import CURTAIN
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -203,7 +204,8 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
         prefix = "pick" if mode == "search" else "material"
         fixed = panel.locator("#zone-material-fixed")
         windows = [*GLASS, "sample_window_glass_5mm"]
-        for term, ids in (("門", DOORS), ("窗", windows), ("玻璃窗", windows)):
+        # #1979：名字有「窗」的多了厚吸音窗簾；找「玻璃窗」仍只有玻璃窗。
+        for term, ids in (("門", DOORS), ("窗", [*windows, CURTAIN]), ("玻璃窗", windows)):
             find.fill(term)
             show_all_picker_matches(panel)
             expect(fixed.locator(".zv-material:visible")).to_have_count(len(ids))

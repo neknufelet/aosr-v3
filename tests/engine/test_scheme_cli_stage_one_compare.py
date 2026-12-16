@@ -8,6 +8,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.reporting import fem_slices, scheme_cli, stage_one_result as results
+from aosr.scoring.low_frequency_three_axis import evaluate_three_axis, score_three_axis
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
 from aosr.scoring.stage_one_score import score_stage_one
@@ -31,10 +32,14 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, r
     energies = tuple(value * (100.0 if index % 2 else 1.0) if value is not None else None
                      for index, value in enumerate(primary.fem_energy))
     curves[0] = curves[0].model_copy(update={"primary": primary.model_copy(update={"fem_energy": energies})})
-    evaluation = evaluate_stage_one_low_frequency(StageOneLowFrequencyInput(candidate_id=item.scheme_id,
-        low_frequency_axis=first.low_frequency_axis, speakers=tuple(curves)), scoring_range_hz=first.score_settings.scored_range_hz)
+    data = StageOneLowFrequencyInput(candidate_id=item.scheme_id, low_frequency_axis=first.low_frequency_axis, speakers=tuple(curves))
+    evaluation = evaluate_stage_one_low_frequency(data, scoring_range_hz=first.score_settings.scored_range_hz)
+    # 曲線換了，三項低頻尺也要從同一份曲線重量，這一份才是自己前後一致的結果。
+    assert first.three_axis_settings is not None
+    ruler = evaluate_three_axis(data, first.three_axis_settings.measure)
     second = results.StageOneResult.model_validate({**document, "curves": tuple(curves), "evaluation": evaluation,
-        "score": score_stage_one(evaluation, first.score_settings)})
+        "score": score_stage_one(evaluation, first.score_settings), "three_axis_evaluation": ruler,
+        "three_axis": score_three_axis(ruler, first.three_axis_settings)})
     assert first.score.screening_total is not None and second.score.screening_total is not None
     assert first.score.screening_total < second.score.screening_total
     a, b = tmp_path / "better.json", tmp_path / "worse.json"

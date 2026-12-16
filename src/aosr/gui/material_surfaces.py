@@ -38,6 +38,8 @@ _CATALOG_FACES: Final[dict[str, tuple[str, ...]]] = {
     "gypsum_double_13mm_stud": WALLS, "brick_rendered": WALLS, "brick_painted": WALLS,
     "door_wood_solid": WALLS, "glass_double_gap30": WALLS, "glass_single_3mm": WALLS,
 }
+# 掛在門窗前面、可拆的內建處置材料（#1979）：厚吸音窗簾。跟門窗同一組、只在四面牆；它不是原有的牆面，也不是貼死的構造。
+HEAVY_CURTAIN_ID: Final = "curtain_heavy_cotton_draped"
 # 使用者自己輸入的整面表（實測表、固定阻抗）：名字講門或玻璃窗的是門窗（只在四面牆、當開口），名字以「天花」開頭的只在天花。
 # 不拿單一個「窗」字認：「窗下磚牆」不是窗；「門廳」「門口」「門檻」「門框」也不是門（Fable 審 #1631 低）。
 _OPENING_WORDS: Final = re.compile(r"玻璃窗|門(?![廳口檻框])")
@@ -91,6 +93,8 @@ def _location(entry: LibraryEntry) -> tuple[SurfaceGroup, tuple[str, ...], str]:
         return ("demo109", (), "代號是 demo109 開頭，是另一間示範房（109 號房）的材料，這間房平常用不到")
     if material is not None and not isinstance(material, Assembly):
         what = "固定阻抗" if isinstance(material, ConstantImpedance) else "實測表"
+        if entry.id == HEAVY_CURTAIN_ID:
+            return ("door_window", WALLS, "掛在門窗前面的厚窗簾，可以拉開或拆下來；數字量的是整套掛法，整塊取代那一區的表面阻抗")
         if entry.id in _CATALOG_FACES:
             return ("surface_itself", _CATALOG_FACES[entry.id], f"它本身就是一整面的表面阻抗（{what}），只能整面換掉，不是貼上去的")
         if _OPENING_WORDS.search(entry.label):

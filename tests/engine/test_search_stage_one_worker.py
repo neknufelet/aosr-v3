@@ -46,9 +46,9 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str = "") -> 
     if damage == "origin":
         result = result.model_copy(update={"origin": ResultOrigin(kind="run")})
     elif damage == "scheme":
-        result = result.model_copy(update={"scheme": item.model_copy(update={"scheme_id": "other"}),
-            "evaluation": result.evaluation.model_copy(update={"candidate_id": "other"}),
-            "score": result.score.model_copy(update={"candidate_id": "other"})})
+        renamed = result.model_dump(mode="json")
+        cases.rename_candidate(renamed, "other")
+        result = type(result).model_validate(renamed)
     elif damage in ("physics_identity", "program_fingerprint"):
         result = result.model_copy(update={damage: ("phys-v1:" if damage == "physics_identity" else "calc-v1:") + "a" * 64})
     (tmp_path / "template").write_text(result.model_dump_json())
@@ -63,9 +63,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str = "") -> 
 def _second_job(tmp_path: Path, job: CandidateJob) -> CandidateJob:
     other = CandidateJob(1, job.scheme.model_copy(update={"scheme_id": "other"}), tmp_path / "other.json")
     document = json.loads((tmp_path / "template").read_bytes())
-    document["scheme"]["scheme_id"] = "other"
-    document["evaluation"]["candidate_id"] = "other"
-    document["score"]["candidate_id"] = "other"
+    cases.rename_candidate(document, "other")
     document["origin"]["trial_number"] = 1
     (tmp_path / "template-1").write_text(json.dumps(document))
     return other

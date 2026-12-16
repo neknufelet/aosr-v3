@@ -61,6 +61,15 @@ def run_kwargs() -> RunKwargs:
             "engine_commit": "control", "run_date": date(2026, 10, 20)}
 
 
+def rename_candidate(document: dict[str, dict[str, object]], name: str) -> None:
+    """把一份結果 JSON 改成另一個候選的：方案、評估、分數與三項低頻尺裡記的代號一起換，少換一格讀回就拒收。"""
+    document["scheme"]["scheme_id"] = name
+    for part in ("evaluation", "score", "three_axis_evaluation", "three_axis",
+                 "three_axis_coherent_sum_evaluation", "three_axis_coherent_sum"):
+        if part in document:
+            document[part]["candidate_id"] = name
+
+
 def cli_args(path: Path, out: Path, parts: list[Path] | None = None) -> list[str]:
     return ["stage-one", str(path), "--out", str(out), "--capabilities",
             str(config_path("capabilities.toml")), "--engine-commit", "control",

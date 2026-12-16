@@ -55,6 +55,7 @@ from starlette.routing import Route
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
+from aosr.gui.opening_contract import LibraryId, OpeningZone
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.proc_locks import has_flock, read_proc_locks
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
@@ -74,7 +75,6 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}\Z")
 ZoneMode = Literal["fixed", "keep_original", "search"]
 MODE_WORDS: dict[str, str] = {"fixed": "固定這一組材料", "keep_original": "保留原牆", "search": "交給搜尋"}
 DEFAULT_MODE: ZoneMode = "fixed"
-LibraryId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 
 
 class ZoneDesign(BaseModel):
@@ -109,6 +109,9 @@ class ZoneDesign(BaseModel):
     # 這一區的層就是原牆、只換了散射（選的那一筆層跟原牆一樣，逐塊審主線第五步 agy 5B-02 與複審 H2）：原牆自己的散射照上一格，
     # 上一格沒有就是原牆沒帶，不拿方案那一區現在帶的（那是選的那一筆的）。
     kept_wall: bool = Field(default=False, exclude_if=lambda value: not value)
+    # 這一區是門窗開口（#1979）：選了哪一種可拆處置、處置之前是哪一片門窗、准當活動板的構造、有沒有解鎖封窗。
+    # 沒給的區照材料認門窗、照樣預設鎖（``opening_lock``）；哪一種做法都可以帶。
+    opening: OpeningZone | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:
