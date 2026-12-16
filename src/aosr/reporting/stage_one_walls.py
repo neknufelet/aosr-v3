@@ -1,6 +1,6 @@
 """第一階段的牆面（老闆 12-04 拍板）：各面用這間房自己的初始材質與門窗，不再六面同一個阻抗。
 
-決定見 ``docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md`` 的 2026-12-04 那一行。這一支管兩件事：
+決定見 ``docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md`` 的 2026-12-04 那一行。這一支管三件事：
 
 * 牆面假設的身分（:func:`own_walls_key`）：同一張比較表的每一間房都必須是「同一套牆」——每面牆上有哪幾種材料、
   每個門窗多大，切角的斜牆併進它那一側的側牆。房型會變、門窗會挪、補滿的塊數會變，這些都不改身分。
@@ -8,15 +8,20 @@
   貼著遠端那一邊的照舊貼著、其餘起點不動，放不下就往回推、推到誰就一起推；推到牆邊還放不下，那一題不合法
   （門窗縮了就不是同一間房）。空出來的地方用那一面補滿區的材料重新補滿（補滿區必須是同一種材料，
   :func:`refit_problem` 在建搜尋目錄前就擋）。
+* 統一吸音空殼（:func:`uniform_absorption_shell_scheme`，老闆 2026-12-16 第 2 波第 2 題，決策紙
+  ``docs/decisions/low-frequency-three-axis-ruler-wave-two.md``）：六面、斜牆、門窗全換成吸音率 0.1，比的是房型與擺位、
+  不是牆。只有這支轉換，還沒接進搜尋；搜尋照舊用這間房自己的牆。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from typing import Final
 
 from aosr.geometry.plan_walls import BACK, CORNERS, FRONT, LEFT, RIGHT
 from aosr.geometry.shoebox import Wall
+from aosr.materials.catalog_absorption import normalized_impedance_from_random_incidence_absorption
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
@@ -28,6 +33,30 @@ from aosr.reporting.scheme import Scheme
 
 OWN_WALLS_TEXT = "在這個牆面假設下：各面用這間房自己的初始材質與門窗"
 OWN_WALLS_PREFIX = "own-walls:"
+# 統一空殼每一面的無規入射吸音率；各頻帶同一個值，所以換成頻率無關的實數阻抗。
+SHELL_ABSORPTION: Final = 0.1
+
+
+def uniform_absorption_shell_scheme(scheme: Scheme) -> Scheme:
+    """同一個房型與擺位，六面全換成吸音率 ``SHELL_ABSORPTION`` 的實數阻抗；交回新的一份，原方案不動。
+
+    阻抗由 Paris 閉式的硬側反推、再乘這份方案自己的 ρc，不手抄。分區（含門窗）與斜牆自己的材質全部拿掉，斜牆就跟著它那一側
+    的側牆。其餘每一格照舊：房間尺寸、平面形狀、喇叭、座位、低頻軸、空氣、用途、代號，以及散射（有限元素不讀）。
+
+    全零平面（切角、內推都是零）也照樣留著平面：拿掉斜牆材質之後，``effective_plan`` 會把它送去平面那一路解，不走長方體那一路，
+    兩路只差網格誤差。門窗放不放得進新尺寸仍由 :func:`refit_walls` 用原本的牆判，要先判再換空殼。
+    """
+    scene = scheme.scene
+    impedance = (normalized_impedance_from_random_incidence_absorption(SHELL_ABSORPTION)
+                 * (scene.density_kg_m3 * scene.sound_speed_m_s))
+    plan = scene.plan
+    shell = scene.model_copy(update={
+        "surface_zones_by_wall": None,
+        "impedance_pa_s_per_m_by_wall": {wall.wall_name(): impedance for wall in Wall.all()},
+        "plan": None if plan is None else plan.model_copy(update={"corner_materials": None}),
+    })
+    # 整份印出來重驗：model_copy 不驗內容，留下的空分區那一格也會被當成「兩種牆面都給了」而在開算時被拒收。
+    return Scheme.model_validate(scheme.model_copy(update={"scene": shell}).model_dump())
 
 
 def _material_text(material: SurfaceMaterial) -> str:
