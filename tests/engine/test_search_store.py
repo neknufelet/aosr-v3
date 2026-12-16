@@ -262,3 +262,28 @@ def test_old_snapshot_without_axis_resumes_unchanged(tmp_path: Path) -> None:
     assert reopened.project.scene.low_frequency_axis is None
     assert (created.path / PROJECT_FILE).read_bytes() == project_bytes
     assert reopened.ledger_path.read_bytes().splitlines()[0] == header_line
+
+
+@pytest.mark.parametrize("target", ["outside", "candidates"], ids=["連到搜尋資料夾外", "連到自己別的子資料夾"])
+def test_linked_room_prep_folder_is_refused(tmp_path: Path, store: SearchStore, target: str) -> None:
+    """房間預備的子資料夾只准是搜尋資料夾裡真的那一個：還沒建、已建都給路徑；是符號連結就拒收，連到哪裡都一樣。"""
+    path = store.path / "room-prep"
+    assert store.room_prep_path == path
+    path.mkdir()
+    assert store.room_prep_path == path
+    path.rmdir()
+    linked = store.path / target if target == "candidates" else tmp_path / target
+    linked.mkdir(exist_ok=True)
+    path.symlink_to(linked, target_is_directory=True)
+    with pytest.raises(ValueError, match="符號連結.*room-prep"):
+        _ = store.room_prep_path
+    assert not list(linked.iterdir())
+
+
+def test_room_prep_path_accepts_a_search_reached_through_a_link(tmp_path: Path, store: SearchStore) -> None:
+    """只管預備這一層：搜尋資料夾的上層本來就可以是捷徑，不因此拒收。"""
+    shortcut = tmp_path / "shortcut"
+    shortcut.symlink_to(store.path.parent, target_is_directory=True)
+    opened = type(store).open(shortcut / store.search_id)
+    (store.path / "room-prep").mkdir()
+    assert opened.room_prep_path == shortcut / store.search_id / "room-prep"

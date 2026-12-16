@@ -27,6 +27,7 @@ from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, SurfaceMaterial
 from aosr.physics import geometric_lane as geo
 from aosr.physics import reflection_screen, reflection_window, report_io, report_output
+from aosr.physics.plan_report_paths import PlanImpedance
 from aosr.physics import report_path_table as tables
 from aosr.config.air_absorption_environment import air_absorption_environment
 from aosr.physics.air_absorption import air_absorption_fraction
@@ -308,7 +309,8 @@ def _stage() -> None:
         return report._unchecked_capability()
 
     def output(raw: report.ThreeLaneReport, *, inputs: report_io.ReportInput, with_points: bool,
-               path_table_inputs: report_io.SolverInputs, contact_rel: float | None) -> report_io.ReportOutput:
+               path_table_inputs: report_io.SolverInputs, contact_rel: float | None,
+               wall_seams: report_output.WallSeams | None, plan_impedance: PlanImpedance | None) -> report_io.ReportOutput:
         seen.append(path_table_inputs)
         assert path_table_inputs.materials_by_wall is solved.materials_by_wall
         plain = _solve(fixed._replace(source=inputs.source_m, receiver=inputs.receiver_m))

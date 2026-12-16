@@ -22,6 +22,7 @@ from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics.plan_report_paths import plan_parallel_pairs, plan_window_rows
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
+from aosr.physics.room_preparation import RoomPreparation
 from aosr.physics.shell_paths import shell_path_table, shell_window_paths
 from aosr.physics.three_lane_report import ThreeLaneReport
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
@@ -253,8 +254,8 @@ def test_plan_report_from_the_box_lane_is_refused(capabilities: CapabilityTable,
     def as_box(solved: report_io.SolverInputs, plan: RoomPlan, sources: Mapping[str, Point],
                receivers: Mapping[str, Point], table: CapabilityTable,
                fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
-               contact_rel: float | None) -> dict[tuple[str, str], ThreeLaneReport]:
-        return physics_stage._solve_box(solved, solved.room, sources, receivers, table, fem_energies, contact_rel)
+               contact_rel: float | None, preparation: RoomPreparation | None) -> dict[tuple[str, str], ThreeLaneReport]:
+        return physics_stage._solve_box(solved, solved.room, sources, receivers, table, fem_energies, contact_rel, preparation)
 
     monkeypatch.setattr(physics_stage, "_solve_plan", as_box)
     with pytest.raises(ValueError, match="平面"):

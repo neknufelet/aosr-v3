@@ -4,6 +4,7 @@
 依執行緒數改變最後一位。停止整個行程群組，讓工作派生的子行程也一起停止。
 父行程的通知執行緒只等待退出、不求解；完成通知排隊，呼叫端暫停讀取也不打亂順序。
 結果檔 timings 與帳本秒數只記第二波候選子行程自己的時間；共用有限元素時間不分攤、不平均。
+兩波中間補一次房間預備（#1974）：只看房間與材料的那一段，同一次搜尋只算一次、存檔給後面的候選唯讀；它的時間一樣不分攤。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import io
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,11 +30,12 @@ from uuid import uuid4
 from aosr.config.compute_devices import checked_reflections, stage_gpu_processes
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
+from aosr.reporting.room_prep_name import room_prep_name
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged, UserStopped
-from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
+from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore, reject_linked_room_prep
 
 _clock = time.monotonic
 _WORKER_THREADS = 1
@@ -140,11 +143,11 @@ def _watch(item: _Process, completed: Queue[_Process], order: Lock) -> None:
     item.watcher.start()
 
 
-def _settle(finished: _Slice, active: list[_Slice]) -> None:
-    """收一片分片：失敗就先停掉整批還活著的再丟錯；成功就收乾淨、移出名單。"""
+def _settle(finished: _Slice, active: list[_Slice], label: str = "分片") -> None:
+    """收一片分片（或一份房間預備）：失敗就先停掉整批還活著的再丟錯；成功就收乾淨、移出名單。"""
     if finished.process.returncode != 0:
         _stop_all(active)
-        _check_exit(finished, f"分片 {finished.slice_index}")
+        _check_exit(finished, f"{label} {finished.slice_index}")
     _stop_all((finished,))
     active.remove(finished)
 
@@ -158,6 +161,19 @@ def _check_exit(item: _Active | _Slice, label: str) -> None:
     if code == PROGRAM_CHANGED_EXIT and PROGRAM_CHANGED_MARKER in stderr.splitlines():
         raise IdentityChanged(message)
     raise ComputeFailed(message)
+
+
+def _keep_room_prep_logs(work: Path, targets: Sequence[Path]) -> None:
+    """錯誤紀錄換名到預備檔旁邊：換掉的是那個名字本身，就算它是符號連結也不會寫到連結指的地方。
+    搬不過去只明講，不蓋掉正在往外丟的錯。"""
+    for target in targets:
+        log = SearchStore.stderr_path_for(target)
+        try:
+            (work / log.name).replace(log)
+        except FileNotFoundError:
+            continue  # 這一份還沒開跑，沒有紀錄。
+        except OSError as error:
+            sys.stderr.write(f"房間預備的錯誤紀錄沒留下來：{log.name}：{error}\n")
 
 
 def still_running(item: _Active | _Slice) -> bool:
@@ -389,7 +405,11 @@ class SubprocessCompute:
                  slice_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "fem-slice"),
                  poll_s: float = 0.5, lock_fd: int | None = None, fem: FemCompute | None = None,
                  fem_stage: FemStage = "placement_search_fem",
-                 should_stop: Callable[[], bool] | None = None) -> None:
+                 should_stop: Callable[[], bool] | None = None,
+                 room_prep_root: Path | None = None, physics_identity: str | None = None,
+                 room_prep_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "room-prep")) -> None:
+        if room_prep_root is not None and physics_identity is None:
+            raise ValueError("共用房間預備要給搜尋快照的物理身分")
         if not math.isfinite(poll_s) or poll_s <= 0:
             raise ValueError("poll_s 必須有限且為正數")
         # 低頻有限元素裝置（#1639）：不給是舊排版（分片數＝同時工作數、子行程單緒處理器），只留給考卷與手動命令列。
@@ -405,6 +425,10 @@ class SubprocessCompute:
         self.poll_s = poll_s
         self.lock_fd = lock_fd
         self.should_stop = should_stop
+        # 同一次搜尋共用的房間預備放這裡（#1974）；不給就每個候選各算各的。
+        self.room_prep_root = room_prep_root
+        self.physics_identity = physics_identity
+        self.room_prep_runner = tuple(room_prep_runner)
 
     def _child_fem(self) -> FemCompute | None:
         """每支子行程拿到的裝置設定：顯卡照原樣；處理器每支一核（同時開幾支由父行程排）。"""
@@ -477,7 +501,7 @@ class SubprocessCompute:
             if backup is not None:
                 backup.unlink(missing_ok=True)
 
-    def _start(self, job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
+    def _start(self, job: CandidateJob, parts: Sequence[Path] = (), room_prep: Path | None = None) -> _Active:
         _raise_if_stopped(self.should_stop)
         # 子行程的工作目錄是 repo 根，相對路徑在那裡會指到別處，一律先轉成絕對路徑。
         result_path = job.result_path.resolve()
@@ -493,6 +517,8 @@ class SubprocessCompute:
             command.extend(("--placement-shift", job.shift_name))
         if parts:
             command.extend(("--fem-parts", *(str(path) for path in parts)))
+        if room_prep is not None:
+            command.extend(("--room-prep", str(room_prep)))
         _raise_if_stopped(self.should_stop)
         process = self._spawn(command, stderr_path)
         return _Active(job, process, stderr_path)
@@ -647,6 +673,67 @@ class SubprocessCompute:
         finally:
             _stop_all(run.active)
 
+    def _room_preps_by_job(self, jobs: Sequence[CandidateJob], max_workers: int) -> tuple[Path | None, ...]:
+        """每個候選要讀哪一份房間預備（#1974）：同一間房、同一組材料與家具規格是同一個檔，這次搜尋裡只算一次。
+
+        已經有的檔直接用，內容由候選子行程核（壞檔照實報錯，不在這裡重算取代）；沒有的各開一支子行程算。
+        呼叫端要先拿著搜尋資料夾的排他鎖（正式命令列已經持鎖）；沒拿鎖就同時呼叫，同一份會各算一次，但不會留下半份檔。
+        """
+        root, identity = self.room_prep_root, self.physics_identity
+        if root is None or identity is None:
+            return tuple(None for _ in jobs)
+        reject_linked_room_prep(root)
+        paths = tuple(root.resolve() / room_prep_name(job.scheme, identity) for job in jobs)
+        missing: dict[Path, CandidateJob] = {}
+        for path, job in zip(paths, jobs, strict=True):
+            if not path.exists():
+                missing.setdefault(path, job)
+        if missing:
+            self._solve_room_preps(root.resolve(), missing, identity, max_workers)
+        return paths
+
+    def _solve_room_preps(self, root: Path, missing: dict[Path, CandidateJob], identity: str, max_workers: int) -> None:
+        """子行程（連同錯誤紀錄）只寫進這一輪自己新建的工作資料夾，成功收乾淨後才換成正式檔名；停止或失敗時整個工作資料夾清掉，
+        不留半份。錯誤紀錄要等 _settle 讀完才搬去正式位置，成功、失敗、停止都搬。"""
+        _raise_if_stopped(self.should_stop)
+        work = root / f"work-{uuid4().hex}"
+        work.mkdir(parents=True)
+        targets = tuple(missing)
+        active: list[_Slice] = []
+        completed: Queue[_Slice] = Queue()
+        order = Lock()
+        started = 0
+        try:
+            while active or started < len(targets):
+                while len(active) < max_workers and started < len(targets):
+                    item = self._start_room_prep(started, targets[started], missing[targets[started]], work, identity)
+                    started += 1
+                    active.append(item)
+                    _watch(item, completed, order)
+                _raise_if_stopped(self.should_stop)
+                try:
+                    finished = completed.get(timeout=self.poll_s)
+                except Empty:
+                    continue
+                _raise_if_stopped(self.should_stop)
+                _settle(finished, active, "房間預備")
+                target = targets[finished.slice_index]
+                (work / target.name).replace(target)
+        finally:
+            _stop_all(active)
+            _keep_room_prep_logs(work, targets)
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _start_room_prep(self, index: int, target: Path, job: CandidateJob, work: Path, identity: str) -> _Slice:
+        scheme_path = work / f"scheme-{index}{JSON_SUFFIX}"
+        self._write_scheme(scheme_path, job)
+        # 正式位置可能先被放了符號連結，直接開檔會寫到連結指的地方；工作資料夾是這一輪新建的，裡面不會有。
+        stderr_path = SearchStore.stderr_path_for(work / target.name)
+        process = self._spawn((*self.room_prep_runner, str(scheme_path), "--out", str(work / target.name),
+                               "--capabilities", str(self.capabilities_path.resolve()),
+                               "--engine-commit", self.engine_commit, "--physics-identity", identity), stderr_path)
+        return _Slice(index, process, stderr_path)
+
     def _result(self, item: _Active) -> ComputedCandidate:
         job = item.job
         _check_exit(item, f"試算 {job.trial_number}")
@@ -673,7 +760,7 @@ class SubprocessCompute:
         for line in checked_reflections("search", env=self._child_env(), processes=limit, max_workers=max_workers):
             sys.stderr.write(f"{line}\n")
         parts_by_job = self._parts_by_job(jobs, max_workers)
-        pending = iter(zip(jobs, parts_by_job, strict=True))
+        pending = iter(zip(jobs, parts_by_job, self._room_preps_by_job(jobs, max_workers), strict=True))
         active: list[_Active] = []
         completed: Queue[_Active] = Queue()
         order = Lock()
@@ -685,8 +772,8 @@ class SubprocessCompute:
                     if task is None:
                         exhausted = True
                     else:
-                        job, parts = task
-                        item = self._start(job, parts)
+                        job, parts, room_prep = task
+                        item = self._start(job, parts, room_prep)
                         active.append(item)
                         _watch(item, completed, order)
                 if not active:

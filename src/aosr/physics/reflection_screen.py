@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -157,6 +157,12 @@ def _retained_row(z: float | None | tuple[complex, ...], scattering: float | tup
 
 def _next_order_delay(inputs: ReportInput) -> float | None:
     """牆面第 K+1 階，不扣遮擋、不含家具參與的混合路徑；超過支援上限則無資料。"""
+    if inputs.plan is not None:
+        from aosr.physics.plan_report_paths import plan_next_order_delay_s
+
+        return plan_next_order_delay_s(
+            plan=inputs.plan, room_m=inputs.room_m, source=inputs.source_m, receiver=inputs.receiver_m,
+            sound_speed_m_s=inputs.sound_speed_m_s, reflection_order_k=inputs.reflection_order_k)
     next_order = inputs.reflection_order_k + 1
     if next_order > SUPPORTED_MAX_ORDER:
         return None
@@ -169,14 +175,19 @@ def _next_order_delay(inputs: ReportInput) -> float | None:
     )
 
 
-def build_reflection_screen(
+class ScreenPairs(NamedTuple):
+    """只看房間與材料的牆對資料；同一個候選的每一對喇叭與座位共用。"""
+
+    frequencies_hz: tuple[float, ...]
+    pairs: tuple[WallPairRow, ...]
+    non_parallel_pairs: tuple[PairAxis, ...]
+
+
+def screen_wall_pairs(
     inputs: ReportInput, frequencies_hz: tuple[float, ...],
     *, materials_by_wall: Mapping[Wall, SurfaceMaterial],
-) -> ReflectionScreen:
-    """由同一份報表輸入產生牆對資料及下一階幾何到達。
-
-    篩查只看牆面；家具不改數值，場景指紋仍納入家具。
-    """
+) -> ScreenPairs:
+    """每一對平行牆的來回留存；跟聲源、座位無關，所以同一份方案只要算一次。"""
     partition = inputs.surface_zones_by_wall
     retained = {}
     if partition and any(isinstance(z, RectangleZone) for cells in partition.values() for z in cells):
@@ -197,7 +208,30 @@ def build_reflection_screen(
         normal = wall_normal_impedances(materials_by_wall, frequencies_hz,
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
     if inputs.plan is not None:
-        return _plan_screen(inputs, frequencies_hz, normal, retained)
+        from aosr.physics.plan_report_paths import plan_parallel_pairs
+
+        # 非長方形房間（#1403）：只篩真的平行的那幾對，距離用平面量的。兩面牆的材料照外框那一面（斜牆不進篩檢）；
+        # 分了區的牆照每一區真的在平面裡的面積加權（第四刀 d，#1455）。
+        parallel, skewed = plan_parallel_pairs(inputs.plan, inputs.room_m)
+        return ScreenPairs(frequencies_hz, tuple(
+            _wall_pair(inputs, frequencies_hz, axis, normal, retained, distance_m=distance)
+            for axis, distance in parallel.items()), skewed)
+    return ScreenPairs(frequencies_hz, tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained) for axis in _FACES), ())
+
+
+def build_reflection_screen(
+    inputs: ReportInput, frequencies_hz: tuple[float, ...],
+    *, materials_by_wall: Mapping[Wall, SurfaceMaterial], wall_pairs: ScreenPairs | None = None,
+) -> ReflectionScreen:
+    """由同一份報表輸入產生牆對資料及下一階幾何到達。
+
+    篩查只看牆面；家具不改數值，場景指紋仍納入家具。``wall_pairs`` 是同一個場景已經算好的那一份
+    （:func:`screen_wall_pairs`），沒給就在這裡算；非長方形房間的第 K+1 階最早到達用房間殼的鏡像源下界。
+    """
+    if wall_pairs is None:
+        wall_pairs = screen_wall_pairs(inputs, frequencies_hz, materials_by_wall=materials_by_wall)
+    elif wall_pairs.frequencies_hz != frequencies_hz:
+        raise ValueError("共用的牆對篩查跟這一次的頻率軸不同")
     return ReflectionScreen(
         scene_fingerprint=scene_fingerprint(inputs),
         source_m=inputs.source_m,
@@ -205,7 +239,8 @@ def build_reflection_screen(
         reflection_order_k=inputs.reflection_order_k,
         frequencies_hz=frequencies_hz,
         next_order_earliest_delay_s=_next_order_delay(inputs),
-        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained) for axis in _FACES),
+        pairs=wall_pairs.pairs,
+        non_parallel_pairs=wall_pairs.non_parallel_pairs,
     )
 
 
@@ -223,26 +258,3 @@ def _plan_zone_areas(inputs: ReportInput) -> dict[tuple[str, str], float]:
             key = (room.frame.box_wall(plan_wall_of(layer)), zone)
             areas[key] = areas.get(key, 0.0) + area
     return areas
-
-
-def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
-                 normal: Mapping[Wall, float | None | tuple[complex, ...]],
-                 retained: Mapping[str, tuple[float, ...]]) -> ReflectionScreen:
-    """非長方形房間（#1403）：只篩真的平行的那幾對，距離用平面量的；第 K+1 階最早到達用房間殼的鏡像源下界。
-
-    兩面牆的材料照外框那一面（斜牆不進篩檢）；分了區的牆照每一區真的在平面裡的面積加權（第四刀 d，#1455）。
-    """
-    from aosr.physics.plan_report_paths import plan_next_order_delay_s, plan_parallel_pairs
-
-    assert inputs.plan is not None
-    parallel, skewed = plan_parallel_pairs(inputs.plan, inputs.room_m)
-    return ReflectionScreen(
-        scene_fingerprint=scene_fingerprint(inputs), source_m=inputs.source_m, receiver_m=inputs.receiver_m,
-        reflection_order_k=inputs.reflection_order_k, frequencies_hz=frequencies_hz,
-        next_order_earliest_delay_s=plan_next_order_delay_s(
-            plan=inputs.plan, room_m=inputs.room_m, source=inputs.source_m, receiver=inputs.receiver_m,
-            sound_speed_m_s=inputs.sound_speed_m_s, reflection_order_k=inputs.reflection_order_k),
-        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained, distance_m=distance)
-                    for axis, distance in parallel.items()),
-        non_parallel_pairs=skewed,
-    )

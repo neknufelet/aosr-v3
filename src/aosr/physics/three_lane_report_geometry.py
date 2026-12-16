@@ -15,6 +15,7 @@ from aosr.physics.geometric_lane import (
 from aosr.physics.furniture_scene import FurnitureLaneInputs, FurnitureReportInputs, furniture_lane_inputs
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.late_energy import LateEnergyOrderResult
+from aosr.physics.shared_normal_rows import SharedNormalRows, share_normal_rows
 from aosr.physics.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 
@@ -38,12 +39,13 @@ def _solve_geometric_report_lane(
     density_kg_m3: float | None = None,
     notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]] | None = None,
     surface_zones_by_wall: ZonesByWall | None = None,
+    normal_rows: SharedNormalRows | None = None,
 ) -> GeometricLaneResult:
     if furniture and contact_rel is None:
         raise ValueError("有家具時必須提供 contact_rel（家具幾何接觸界線）")
-    sources = lane_reflection_sources(materials_by_wall, frequencies_hz,
+    sources = share_normal_rows(lane_reflection_sources(materials_by_wall, frequencies_hz,
         rho_c_pa_s_per_m=rho_c_pa_s_per_m, sound_speed_m_s=sound_speed_m_s, density_kg_m3=density_kg_m3,
-        notes_by_wall=notes_by_wall, surface_zones_by_wall=surface_zones_by_wall, room=room)
+        notes_by_wall=notes_by_wall, surface_zones_by_wall=surface_zones_by_wall, room=room), normal_rows)
     absorption_by_wall: Mapping[str, tuple[float, ...]] | None = None
     absorption_by_zone: ZoneAbsorption | None = None
     if surface_zones_by_wall and late_result is None:
@@ -164,11 +166,13 @@ def _solve_both_geometric_report_lanes(
     notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]] | None = None,
     surface_zones_by_wall: ZonesByWall | None = None,
     dense_early: GeometricEarlyResult | None = None,
+    normal_rows: SharedNormalRows | None = None,
 ) -> tuple[GeometricLaneResult, GeometricEarlyResult]:
     """細軸幾何路與 0.5 Hz 密軸早期路各解一次，回傳兩者。
 
     兩路吃的是**同一個** ``reflection_order_k``；頻帶平均那一支再比一次三者相等
     （:func:`~aosr.physics.geometric_lane.average_geometric_lane_to_bands_with_dense_early`）。
+    ``normal_rows`` 是同一個候選共用的細軸垂直入射列（:mod:`aosr.physics.shared_normal_rows`）；沒給就這一對自己求。
     """
     geometric = _solve_geometric_report_lane(
         source_model=source_model,
@@ -185,6 +189,7 @@ def _solve_both_geometric_report_lanes(
         late_result=late_result,
         furniture=furniture, contact_rel=contact_rel,
         furniture_inputs=None if furniture_inputs is None else furniture_inputs.fine,
+        normal_rows=normal_rows,
     )
     if dense_early is not None:
         return geometric, dense_early

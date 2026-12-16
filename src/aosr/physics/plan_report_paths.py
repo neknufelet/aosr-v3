@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 
@@ -46,10 +46,37 @@ PairAxis = Literal["x", "y", "z"]
 _SCREEN_AXES: tuple[tuple[PairAxis, tuple[str, str]], ...] = (("x", ("x0", "xL")), ("y", ("y0", "yL")), ("z", ("floor", "ceiling")))
 
 
+ImpedanceTable = np.ndarray[tuple[int, int], np.dtype[np.complex128]]
+
+
+class PlanImpedance(NamedTuple):
+    """每個圖層在報表軸上的垂直入射阻抗；只看房間與材料，同一個候選的路徑表與時間窗共用，不准改。"""
+
+    frequencies_hz: tuple[float, ...]
+    layers: tuple[str, ...]
+    table: ImpedanceTable
+
+
+def plan_impedance(*, plan: RoomPlan, room_m: Room, materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                   surface_zones_by_wall: ZonesByWall | None, frequencies_hz: tuple[float, ...],
+                   density_kg_m3: float, sound_speed_m_s: float) -> PlanImpedance:
+    """路徑表與時間窗用的阻抗表；逐對重算時也走這一支，所以共用與重算逐位相同。"""
+    room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
+    faces = plan_faces(room)
+    return PlanImpedance(frequencies_hz, faces.layers, _impedance_table(
+        room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall), frequencies_hz,
+        density_kg_m3, sound_speed_m_s, plan.corner_materials))
+
+
+def _shared_table(given: PlanImpedance, faces: ShellFaces, frequencies_hz: tuple[float, ...]) -> ImpedanceTable:
+    if given.layers != faces.layers or given.frequencies_hz != frequencies_hz:
+        raise ValueError("共用的阻抗表跟這一次的圖層或頻率軸不同")
+    return given.table
+
+
 def _impedance_table(room: PlanRoom, faces: ShellFaces, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                      frequencies_hz: tuple[float, ...], density_kg_m3: float, sound_speed_m_s: float,
-                     corner_materials: CornerMaterials | None,
-                     ) -> np.ndarray[tuple[int, int], np.dtype[np.complex128]]:
+                     corner_materials: CornerMaterials | None) -> ImpedanceTable:
     rows = layer_impedance_rows(room, faces.layers, materials_by_wall, frequencies_hz,
                                 density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
                                 corner_materials=corner_materials)
@@ -129,8 +156,10 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
                     frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                     reflection_order_k: int, source_model: SourceModelSpec,
                     furniture: FurnitureLaneInputs | None = None,
-                    surface_zones_by_wall: ZonesByWall | None = None) -> PathTableData:
-    """非長方形房間的路徑表：直達＋ ``reflection_order_k`` 階以內每一條看得到、沒被家具擋住的鏡面路徑，家具列接在最後。"""
+                    surface_zones_by_wall: ZonesByWall | None = None,
+                    impedance: PlanImpedance | None = None) -> PathTableData:
+    """非長方形房間的路徑表：直達＋ ``reflection_order_k`` 階以內每一條看得到、沒被家具擋住的鏡面路徑，家具列接在最後。
+    ``impedance`` 是同一間房、同一組材料已經算好的阻抗表（:func:`plan_impedance`），沒給就在這裡算。"""
     if len(frequencies_hz) != len(scattering_coefficient):
         raise ValueError("路徑表的頻率軸與散射係數數量不同")
     metadata = _furniture_materials(furniture)
@@ -139,10 +168,12 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
     every = shell_path_table(faces, source.as_tuple(), receiver.as_tuple(), max_order=reflection_order_k,
                              tol_m=SHELL_GEOMETRY_TOL_M)
     paths, blocked = unblocked_paths(every, furniture, direct_message="直達路徑不存在或被家具擋住，不符合擺位要求：")
-    impedance = _impedance_table(room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall),
-                                 frequencies_hz, density_kg_m3, sound_speed_m_s, plan.corner_materials)
+    shared = impedance if impedance is not None else plan_impedance(
+        plan=plan, room_m=room_m, materials_by_wall=materials_by_wall, surface_zones_by_wall=surface_zones_by_wall,
+        frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+    table_z = _shared_table(shared, faces, frequencies_hz)
     rho_c = density_kg_m3 * sound_speed_m_s
-    rows, direct_energy = _rows(room, paths, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
+    rows, direct_energy = _rows(room, paths, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
                                 scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s, rho_c=rho_c)
     if furniture is not None:
         rows += _furniture_rows(furniture, source, receiver, direct_energy, source_model,
@@ -162,10 +193,12 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
                      frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                      reflection_order_k: int, source_model: SourceModelSpec, window_s: float,
                      furniture: FurnitureLaneInputs | None = None, surface_zones_by_wall: ZonesByWall | None = None,
+                     impedance: PlanImpedance | None = None,
                      ) -> tuple[tuple[PathRowData, ...], int, float, float | None]:
     """時間窗補算：（K 階以上、窗內的有效路徑列, 補到第幾階, 直達延遲, 沒算的路徑最早相對直達多久到；證明不了是 None）。
 
-    有家具時只濾牆面列、不加家具列（同長方體那一路）；窗外證明照舊用沒過濾的全集（濾掉只會少，不會更早）。"""
+    有家具時只濾牆面列、不加家具列（同長方體那一路）；窗外證明照舊用沒過濾的全集（濾掉只會少，不會更早）。
+    ``impedance`` 同 :func:`plan_path_table`。"""
     room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
     faces = plan_faces(room)
     # 直達延遲跟路徑表直達那一列同一個算法（評分會逐位對兩邊）。
@@ -176,9 +209,11 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
                                max_length_m=(direct_delay + window_s) * sound_speed_m_s + SHELL_GEOMETRY_TOL_M,
                                max_order=SUPPORTED_MAX_ORDER, tol_m=SHELL_GEOMETRY_TOL_M)
     table, _ = unblocked_paths(found.table, furniture, direct_message="直達路徑被家具擋住，不符合擺位要求：")
-    impedance = _impedance_table(room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall),
-                                 frequencies_hz, density_kg_m3, sound_speed_m_s, plan.corner_materials)
-    rows, _ = _rows(room, table, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
+    shared = impedance if impedance is not None else plan_impedance(
+        plan=plan, room_m=room_m, materials_by_wall=materials_by_wall, surface_zones_by_wall=surface_zones_by_wall,
+        frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+    table_z = _shared_table(shared, faces, frequencies_hz)
+    rows, _ = _rows(room, table, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
                  rho_c=density_kg_m3 * sound_speed_m_s)
     direct_delay = rows[0].delay_s

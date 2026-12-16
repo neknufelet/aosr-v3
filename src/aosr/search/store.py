@@ -38,6 +38,7 @@ CANDIDATES_DIR = "candidates"
 REFINE_DIR = "verification"
 REFINE_LEDGER_FILE = f"refine{JSONL_SUFFIX}"
 FEM_DIR = "fem-parts"
+ROOM_PREP_DIR = "room-prep"
 STOP_FILE = "stop"
 REFINE_STOP_FILE = "refine-stop"
 REQUIRED_VERSIONS = frozenset(("python", "optuna", "numpy"))
@@ -243,6 +244,12 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
     return project, settings
 
 
+def reject_linked_room_prep(root: Path) -> None:
+    """房間預備資料夾只准是它上層裡真的那一個（還沒建也行）；是符號連結就拒收，不跟著寫到別處（#1974）。"""
+    if root.is_symlink() or not root.resolve().is_relative_to(root.parent.resolve()):
+        raise ValueError(f"房間預備資料夾是符號連結或指到搜尋資料夾外，不寫進去；請移掉這個連結再跑：{root}")
+
+
 class SearchStore:
     """新搜尋用新代號；只提供候選結果路徑，不求解、不儲存候選結果。"""
 
@@ -317,6 +324,13 @@ class SearchStore:
     def fem_path(self) -> Path:
         """共用分片根目錄；第一次計算才建立，讀舊搜尋不要求它已存在。"""
         return self.path / FEM_DIR
+
+    @property
+    def room_prep_path(self) -> Path:
+        """同一間房共用的房間預備檔（#1974）；第一次計算才建立，讀舊搜尋不要求它已存在，刪掉只是重算一份。連到別處就拒收。"""
+        path = self.path / ROOM_PREP_DIR
+        reject_linked_room_prep(path)
+        return path
 
     @property
     def project(self) -> Scheme:

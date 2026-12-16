@@ -28,6 +28,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 
@@ -53,18 +54,21 @@ from aosr.physics.crossover import CrossoverWeights, crossover_weights
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.furniture_paths import direct_path_blockers
 from aosr.physics.furniture_scene import (
-    FurnitureLaneInputs, FurnitureReportInputs, furniture_absorption_area_m2, furniture_report_inputs,
+    FurnitureLaneInputs, FurnitureReportInputs, FurnitureRows, furniture_absorption_area_m2, furniture_report_inputs, furniture_rows,
 )
 from aosr.physics.geometric_lane import _add_furniture_pressure
 from aosr.physics.late_decay import LateDecayResult, late_decay_from_transfer
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.plan_furniture import furniture_adjusted_layers, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
-from aosr.physics.shell_geometric_lane import ReflectedHook, ShellAcoustics, solve_shell_early_lane, solve_shell_geometric_lane
+from aosr.physics.room_preparation import PlanSolved, RoomPreparation, checked_solved, furniture_records, room_key
+from aosr.physics.shell_geometric_lane import (
+    ReflectedHook, ShellAcoustics, ShellLaneTables, shell_lane_tables, solve_shell_early_lane, solve_shell_geometric_lane,
+)
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances
@@ -118,7 +122,7 @@ class PlanRoom:
 
 @dataclass(frozen=True)
 class _Room:
-    """只看房間與材料的那幾段（同一次搜尋的候選共用，每個行程記最近幾間）。"""
+    """只看房間與材料的那幾段（同一次搜尋的候選共用）。"""
 
     room: PlanRoom
     faces: ShellFaces
@@ -141,14 +145,16 @@ class _Room:
     impedance_fine: dict[str, float | tuple[complex, ...]]
     impedance_dense: dict[str, float | tuple[complex, ...]]
     construction_notes: dict[str, tuple[ConstructionNote, ...]]
+    furniture_rows: FurnitureRows | None
 
 
 @dataclass(frozen=True)
 class _Shared:
     room: _Room
-    scattering_by_wall: Mapping[Wall, WallScattering] | None
     capability: report.ReportCapability
     source_model: SourceModelSpec
+    fine_tables: ShellLaneTables
+    dense_tables: ShellLaneTables
     furniture: FurnitureReportInputs | None = None
 
 
@@ -225,7 +231,7 @@ def _finite(rows: Mapping[str, float | None | tuple[complex, ...]], materials: P
 
 
 def _late_absorption(room: PlanRoom, rows: dict[str, tuple[float, ...]], axis: tuple[float, ...],
-                     furniture: tuple[AbsoluteFurniture, ...] | None, rho_c: float) -> dict[str, tuple[float, ...]]:
+                     furniture: tuple[FurnitureRecord, ...] | None, rho_c: float) -> dict[str, tuple[float, ...]]:
     """晚期一族每個圖層的吸音率：家具整件吸音量先進（同長方體那一路，家具紙第 23 條），再乘同一個空氣存活率
     （平均自由路徑用平面的 4V/S）。"""
     if furniture:
@@ -237,20 +243,49 @@ def _late_absorption(room: PlanRoom, rows: dict[str, tuple[float, ...]], axis: t
     return {layer: tuple(float(value) for value in air_adjusted_absorption(row, epsilon)) for layer, row in rows.items()}
 
 
-@lru_cache(maxsize=4)
-def _prepare_room(room: PlanRoom, materials: tuple[tuple[Wall, SurfaceMaterial], ...],
-                  corners: tuple[tuple[CornerName, PlanCornerMaterial], ...], sound_speed_m_s: float,
-                  density_kg_m3: float, reflection_order_k: int, low_frequency_axis: LowFrequencyAxis,
-                  furniture: tuple[AbsoluteFurniture, ...] | None = None) -> _Room:
-    """只看房間的那幾段各算一次：面、晚期分格、各軸阻抗、晚期能量、衰減、Eyring 與交接權重。
+class PlanRoomCase(NamedTuple):
+    """只看房間、材料與家具規格的那幾格輸入；同一次搜尋的候選只差喇叭、座位與家具位置，這一格全部一樣。"""
 
-    同一次搜尋（同一間房、同一組材料）的候選只差喇叭與座位，這一份在行程裡記下來重用；回傳的東西不准改。
+    room: PlanRoom
+    materials: tuple[tuple[Wall, SurfaceMaterial], ...]
+    corners: tuple[tuple[CornerName, PlanCornerMaterial], ...]
+    sound_speed_m_s: float
+    density_kg_m3: float
+    reflection_order_k: int
+    low_frequency_axis: LowFrequencyAxis
+    furniture: tuple[FurnitureRecord, ...] | None
+
+    def layer_materials(self) -> PlanLayerMaterials:
+        return PlanLayerMaterials.of(self.room.frame, plan_faces(self.room).layers, dict(self.corners), self.room.zone_map())
+
+    def key(self, scattering_by_wall: Mapping[Wall, WallScattering] | None) -> str:
+        return room_key("plan", **self._asdict(), scattering_by_wall=scattering_by_wall)
+
+
+def _room_case(room: PlanRoom, materials_by_wall: Mapping[Wall, SurfaceMaterial], corner_materials: CornerMaterials | None,
+               *, sound_speed_m_s: float, density_kg_m3: float, reflection_order_k: int, low_frequency_axis: LowFrequencyAxis,
+               furniture: tuple[AbsoluteFurniture, ...] | None) -> PlanRoomCase:
+    """六面材料要齊；沒有切出來的角給了材料也不算（不進求解，也不進鑰匙）。"""
+    if set(materials_by_wall) != set(Wall.all()):
+        raise ValueError("materials_by_wall 必須恰好包含六面牆")
+    cut = {edge.wall for edge in room.plan.edges(room.limits)} & set(CORNERS)
+    corners = tuple(sorted((name, item) for name, item in (corner_materials or {}).items() if name in cut))
+    return PlanRoomCase(room, tuple((wall, materials_by_wall[wall]) for wall in Wall.all()), corners, sound_speed_m_s,
+                        density_kg_m3, reflection_order_k, low_frequency_axis, furniture_records(furniture))
+
+
+@lru_cache(maxsize=4)
+def _solve_room(case: PlanRoomCase) -> PlanSolved:
+    """只看房間的那幾段各算一次：晚期分格、各軸阻抗、晚期能量、衰減與 Eyring。
+
+    同一間房、同一組材料在行程裡記下來重用；回傳的東西不准改。
     """
+    room, materials, _corners, sound_speed_m_s, density_kg_m3, reflection_order_k, low_frequency_axis, furniture = case
     materials_by_wall = dict(materials)
     faces = plan_faces(room)
     late_geometry = shell_late_geometry(faces, patch_edge_m=SHELL_PATCH_EDGE_M, splits=SHELL_FORM_FACTOR_SPLITS,
                                         tol_m=SHELL_GEOMETRY_TOL_M)
-    layer_materials = PlanLayerMaterials.of(room.frame, faces.layers, dict(corners), room.zone_map())
+    layer_materials = case.layer_materials()
     fem_frequencies, report_frequencies = low_frequency_axis_frequencies(low_frequency_axis)
     rho_c = density_kg_m3 * sound_speed_m_s
     notes: dict[str, tuple[ConstructionNote, ...]] = {}
@@ -293,17 +328,51 @@ def _prepare_room(room: PlanRoom, materials: tuple[tuple[Wall, SurfaceMaterial],
         return late_decay_from_transfer(transfer, late_geometry.areas, frequencies_hz,
                                         collision_frequency_hz=collision_hz, include_t30=include_t30, batched=True)
 
-    return _Room(
-        room=room, faces=faces, late_geometry=late_geometry, layer_materials=layer_materials,
-        fem_wall_impedances=fem_walls, fem_corner_impedances=fem_corners, sound_speed_m_s=sound_speed_m_s, rho_c_pa_s_per_m=rho_c,
-        reflection_order_k=reflection_order_k, low_frequency_axis=low_frequency_axis,
-        fem_frequencies_hz=fem_frequencies, report_frequencies_hz=report_frequencies,
-        t60=t60, f_s_hz=f_s_hz,
-        full_weights=crossover_weights(report_frequencies, f_s_hz),
-        dense_weights=crossover_weights(GEOMETRIC_BAND_FREQUENCIES_HZ, f_s_hz),
-        late_result=late, decay=report.report_late_decay_by_band(solve_decay),
+    return PlanSolved(
+        late_geometry=late_geometry, fem_wall_impedances=fem_walls, fem_corner_impedances=fem_corners,
         impedance_fine=impedance_fine, impedance_dense=impedance_dense, construction_notes=notes,
-    )
+        t60=t60, f_s_hz=f_s_hz, late_result=late, decay=report.report_late_decay_by_band(solve_decay),
+        furniture_rows=furniture_rows(furniture, report_frequencies, GEOMETRIC_BAND_FREQUENCIES_HZ, rho_c))
+
+
+def _assembled_room(case: PlanRoomCase, solved: PlanSolved) -> _Room:
+    """求解結果補上便宜的那幾格（面、頻率軸、交接權重）；這個行程自己求的與拿現成的都走這裡。"""
+    fem_frequencies, report_frequencies = low_frequency_axis_frequencies(case.low_frequency_axis)
+    return _Room(
+        room=case.room, faces=plan_faces(case.room), late_geometry=solved.late_geometry, layer_materials=case.layer_materials(),
+        fem_wall_impedances=solved.fem_wall_impedances, fem_corner_impedances=solved.fem_corner_impedances,
+        sound_speed_m_s=case.sound_speed_m_s, rho_c_pa_s_per_m=case.density_kg_m3 * case.sound_speed_m_s,
+        reflection_order_k=case.reflection_order_k, low_frequency_axis=case.low_frequency_axis,
+        fem_frequencies_hz=fem_frequencies, report_frequencies_hz=report_frequencies,
+        t60=solved.t60, f_s_hz=solved.f_s_hz,
+        full_weights=crossover_weights(report_frequencies, solved.f_s_hz),
+        dense_weights=crossover_weights(GEOMETRIC_BAND_FREQUENCIES_HZ, solved.f_s_hz),
+        late_result=solved.late_result, decay=solved.decay,
+        impedance_fine=solved.impedance_fine, impedance_dense=solved.impedance_dense,
+        construction_notes=solved.construction_notes, furniture_rows=solved.furniture_rows)
+
+
+def prepare_plan_room(*, room: PlanRoom, sound_speed_m_s: float, density_kg_m3: float,
+                      materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                      scattering_by_wall: Mapping[Wall, WallScattering] | None, reflection_order_k: int,
+                      low_frequency_axis: LowFrequencyAxis, corner_materials: CornerMaterials | None,
+                      furniture: tuple[AbsoluteFurniture, ...] | None) -> RoomPreparation:
+    """只看房間與材料的那一段先算好，連同鑰匙交給同一間房的候選（:func:`solve_plan_reports` 的 ``preparation``）。"""
+    case = _room_case(room, materials_by_wall, corner_materials, sound_speed_m_s=sound_speed_m_s,
+                      density_kg_m3=density_kg_m3, reflection_order_k=reflection_order_k,
+                      low_frequency_axis=low_frequency_axis, furniture=furniture)
+    return RoomPreparation(case.key(scattering_by_wall), _solve_room(case))
+
+
+def _shared_room(case: PlanRoomCase, scattering_by_wall: Mapping[Wall, WallScattering] | None,
+                 preparation: RoomPreparation | None) -> _Room:
+    """有現成的就核鑰匙後取用，沒有就自己求。"""
+    if preparation is None:
+        return _assembled_room(case, _solve_room(case))
+    solved = checked_solved(preparation, case.key(scattering_by_wall))
+    if not isinstance(solved, PlanSolved):
+        raise ValueError("共用的房間預備不是非長方形房間的")
+    return _assembled_room(case, solved)
 
 
 def _check_direct_paths(lane: FurnitureLaneInputs, sources: Mapping[str, Point], receivers: Mapping[str, Point]) -> None:
@@ -347,15 +416,14 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     geometric = solve_shell_geometric_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=room.report_frequencies_hz, impedance_by_layer=room.impedance_fine,
-        scattering_by_layer=room.layer_materials.scattering_on_axis(shared.scattering_by_wall, room.report_frequencies_hz),
-        late_result=room.late_result, retention="room",
+        tables=shared.fine_tables, late_result=room.late_result, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.fine, room.report_frequencies_hz),
         furniture=absolute)
     dense_early = solve_shell_early_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ, impedance_by_layer=room.impedance_dense,
-        scattering_by_layer=room.layer_materials.scattering_on_axis(shared.scattering_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ),
-        retention="room", added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
+        tables=shared.dense_tables, retention="room",
+        added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
         furniture=absolute)
     if len(fem_energy) != len(room.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
@@ -378,6 +446,15 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     return replace(raw, construction_notes_by_wall=dict(room.construction_notes) or None)
 
 
+def _lane_tables(room: _Room, scattering_by_wall: Mapping[Wall, WallScattering] | None) -> tuple[ShellLaneTables, ShellLaneTables]:
+    """（細軸, 密軸）的阻抗表與散射表：只看房間與材料，整批喇叭與座位轉一次。"""
+    def tables(frequencies_hz: tuple[float, ...], impedance: Mapping[str, float | tuple[complex, ...]]) -> ShellLaneTables:
+        return shell_lane_tables(room.faces, frequencies_hz=frequencies_hz, impedance_by_layer=impedance,
+                                 scattering_by_layer=room.layer_materials.scattering_on_axis(scattering_by_wall, frequencies_hz))
+
+    return tables(room.report_frequencies_hz, room.impedance_fine), tables(GEOMETRIC_BAND_FREQUENCIES_HZ, room.impedance_dense)
+
+
 def solve_plan_reports(
     *, room: PlanRoom, source_model: SourceModelSpec, sources: Mapping[str, Point], receivers: Mapping[str, Point],
     sound_speed_m_s: float, density_kg_m3: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
@@ -386,8 +463,10 @@ def solve_plan_reports(
     fem_energies: Mapping[tuple[str, str], Sequence[float]] | None = None,
     corner_materials: CornerMaterials | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None, contact_rel: float | None = None,
+    preparation: RoomPreparation | None = None,
 ) -> dict[tuple[str, str], report.ThreeLaneReport]:
     """非長方形房間每一組喇叭與座位的三路報表；有限元素整批一次（或用注入的能量）。
+    ``preparation`` 是 :func:`prepare_plan_room` 已經算好的同一間房，鑰匙不符就拒收。
 
     家具與天雲（第四刀 b）跟長方體那一路同一套：牆面路徑濾家具、加家具一次反射、整件吸音量進晚期，不進有限元素；
     有家具時要明給 ``contact_rel``，接觸界線照外框最長邊換算。"""
@@ -400,21 +479,14 @@ def solve_plan_reports(
         for name, source in sources.items():
             if directivity[1] == source:
                 raise ValueError(f"source_model.aim_m 與聲源 {name} 重合")
-    if set(materials_by_wall) != set(Wall.all()):
-        raise ValueError("materials_by_wall 必須恰好包含六面牆")
-    cut = {edge.wall for edge in room.plan.edges(room.limits)} & set(CORNERS)
-    active_corners = tuple(sorted((name, item) for name, item in (corner_materials or {}).items() if name in cut))
-    prepared = _prepare_room(room, tuple((wall, materials_by_wall[wall]) for wall in Wall.all()),
-                             active_corners, sound_speed_m_s,
-                             density_kg_m3, reflection_order_k, low_frequency_axis, furniture or None)
+    case = _room_case(room, materials_by_wall, corner_materials, sound_speed_m_s=sound_speed_m_s,
+                      density_kg_m3=density_kg_m3, reflection_order_k=reflection_order_k,
+                      low_frequency_axis=low_frequency_axis, furniture=furniture)
+    prepared = _shared_room(case, scattering_by_wall, preparation)
     box = room.frame.room
     lanes = furniture_report_inputs(furniture or None, (box.Lx, box.Ly, box.Lz), prepared.report_frequencies_hz,
-                                    GEOMETRIC_BAND_FREQUENCIES_HZ, prepared.rho_c_pa_s_per_m, contact_rel=contact_rel)
-    shared = _Shared(prepared, scattering_by_wall,
-                     capability if capability is not None else plan_unchecked_capability(
-                         materials_by_wall, tuple(item.material for _, item in active_corners),
-                         room),
-                     source_model, lanes)
+                                    GEOMETRIC_BAND_FREQUENCIES_HZ, prepared.rho_c_pa_s_per_m, contact_rel=contact_rel,
+                                    rows=prepared.furniture_rows)
     if lanes is not None:
         _check_direct_paths(lanes.fine, sources, receivers)
     if fem_energies is not None:
@@ -426,5 +498,8 @@ def solve_plan_reports(
             wall_impedances=prepared.fem_wall_impedances, frequencies_hz=prepared.fem_frequencies_hz,
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
             layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None)["case"]
+    shared = _Shared(prepared, capability if capability is not None else plan_unchecked_capability(
+        materials_by_wall, tuple(item.material for _, item in case.corners), room),
+        source_model, *_lane_tables(prepared, scattering_by_wall), lanes)
     return {(source_name, receiver_name): _pair_report(shared, source, receiver, energies[(source_name, receiver_name)])
             for source_name, source in sources.items() for receiver_name, receiver in receivers.items()}

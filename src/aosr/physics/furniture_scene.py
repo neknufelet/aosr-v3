@@ -20,7 +20,7 @@ from aosr.physics.crossover import _room_measures
 from aosr.physics.wall_surfaces import ZoneAbsorption, equivalent_absorption_rows
 from aosr.materials.furniture_materials import FurnitureImpedanceOnAxis, furniture_impedance_on_axis
 from aosr.physics.furniture_paths import Furniture, FurniturePath, furniture_path_amplitude
-from aosr.physics.report_furniture import AbsoluteFurniture, calculation_furniture, normalized_furniture
+from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord, calculation_furniture, normalized_furniture
 from aosr.physics.source_directivity import (
     SourceModel, TwoParameterValues, pressure_factor_for_direction, unit_vector,
 )
@@ -54,6 +54,25 @@ class FurnitureReportInputs:
     contact_rel: float
 
 
+@dataclass(frozen=True)
+class FurnitureRows:
+    """細軸與密軸上每件家具（代號）的逐頻實數阻抗；只看種類、材質、軸與介質，不看位置（#1974）。"""
+
+    fine: dict[str, tuple[float, ...]]
+    dense: dict[str, tuple[float, ...]]
+
+
+def furniture_rows(items: Sequence[FurnitureRecord] | None, fine_frequencies_hz: tuple[float, ...],
+                   dense_frequencies_hz: tuple[float, ...], rho_c: float, *,
+                   curve: FurnitureCurve = "default") -> FurnitureRows | None:
+    """兩軸各求一次；沒有要計算的家具回 None、不讀材質。"""
+    kept = calculation_furniture(items)
+    if not kept:
+        return None
+    return FurnitureRows(*({name: row.impedance_pa_s_per_m for name, row in furniture_impedances(
+        kept, frequencies_hz, rho_c, curve=curve).items()} for frequencies_hz in (fine_frequencies_hz, dense_frequencies_hz)))
+
+
 def furniture_lane_inputs(items: tuple[AbsoluteFurniture, ...] | None, room_size_m: Vec3,
                           frequencies_hz: tuple[float, ...], rho_c: float, *,
                           contact_rel: float | None, curve: FurnitureCurve = "default") -> FurnitureLaneInputs | None:
@@ -64,31 +83,32 @@ def furniture_lane_inputs(items: tuple[AbsoluteFurniture, ...] | None, room_size
     if contact_rel is None:
         raise ValueError("有家具時必須提供 contact_rel（家具幾何接觸界線）")
     furniture, margin = furniture_scene(items, room_size_m, contact_rel=contact_rel)
-    return _lane_inputs(items, furniture, margin, frequencies_hz, rho_c, curve=curve)
+    impedances = furniture_impedances(items, frequencies_hz, rho_c, curve=curve)
+    return _lane_inputs(items, furniture, margin, {name: row.impedance_pa_s_per_m for name, row in impedances.items()})
 
 
 def _lane_inputs(items: tuple[AbsoluteFurniture, ...], furniture: tuple[Furniture, ...],
-                 margin_m: float, frequencies_hz: tuple[float, ...], rho_c: float, *,
-                 curve: FurnitureCurve) -> FurnitureLaneInputs:
-    impedances = furniture_impedances(items, frequencies_hz, rho_c, curve=curve)
-    return FurnitureLaneInputs(furniture, margin_m,
-        tuple((item, impedances[item.furniture_id].impedance_pa_s_per_m) for item in items))
+                 margin_m: float, rows: Mapping[str, tuple[float, ...]]) -> FurnitureLaneInputs:
+    return FurnitureLaneInputs(furniture, margin_m, tuple((item, rows[item.furniture_id]) for item in items))
 
 
 def furniture_report_inputs(items: tuple[AbsoluteFurniture, ...] | None, room_size_m: Vec3,
                             fine_frequencies_hz: tuple[float, ...], dense_frequencies_hz: tuple[float, ...],
                             rho_c: float, *, contact_rel: float | None,
-                            curve: FurnitureCurve = "default") -> FurnitureReportInputs | None:
-    """場景只換一次，兩軸各算一次阻抗，所有喇叭與座位對共用。"""
+                            curve: FurnitureCurve = "default",
+                            rows: FurnitureRows | None = None) -> FurnitureReportInputs | None:
+    """場景只換一次，兩軸各算一次阻抗，所有喇叭與座位對共用；``rows`` 是已經求好的兩軸阻抗，沒給就在這裡求。"""
     items = calculation_furniture(items)
     if not items:
         return None
     if contact_rel is None:
         raise ValueError("有家具時必須提供 contact_rel（家具幾何接觸界線）")
     furniture, margin = furniture_scene(items, room_size_m, contact_rel=contact_rel)
-    return FurnitureReportInputs(
-        _lane_inputs(items, furniture, margin, fine_frequencies_hz, rho_c, curve=curve),
-        _lane_inputs(items, furniture, margin, dense_frequencies_hz, rho_c, curve=curve), contact_rel)
+    if rows is None:
+        rows = furniture_rows(items, fine_frequencies_hz, dense_frequencies_hz, rho_c, curve=curve)
+        assert rows is not None
+    return FurnitureReportInputs(_lane_inputs(items, furniture, margin, rows.fine),
+                                 _lane_inputs(items, furniture, margin, rows.dense), contact_rel)
 
 
 def furniture_scene(items: Sequence[AbsoluteFurniture], room_size_m: Vec3, *,
@@ -103,7 +123,7 @@ def furniture_scene(items: Sequence[AbsoluteFurniture], room_size_m: Vec3, *,
     return furniture, margin_m
 
 
-def furniture_impedances(items: Sequence[AbsoluteFurniture], frequencies_hz: Sequence[float],
+def furniture_impedances(items: Sequence[FurnitureRecord], frequencies_hz: Sequence[float],
                          rho_c: float, *, curve: FurnitureCurve = "default") -> dict[str, FurnitureImpedanceOnAxis]:
     """按家具代號回所選曲線的逐頻實數阻抗與未知旗標。
 
@@ -127,7 +147,7 @@ def furniture_impedances(items: Sequence[AbsoluteFurniture], frequencies_hz: Seq
     return by_id
 
 
-def furniture_absorption_area_m2(items: Sequence[AbsoluteFurniture], frequencies_hz: Sequence[float],
+def furniture_absorption_area_m2(items: Sequence[FurnitureRecord], frequencies_hz: Sequence[float],
                                  rho_c: float, *, curve: FurnitureCurve = "default") -> tuple[float, ...]:
     """家具紙第 23 條：整件原始 αObj 乘外露面積，不分位置與轉向。
 

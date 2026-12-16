@@ -37,6 +37,7 @@ parser.add_argument("--search-id")
 parser.add_argument("--trial-number", type=int)
 parser.add_argument("--placement-shift")
 parser.add_argument("--fem-parts", nargs="+")
+parser.add_argument("--room-prep")
 args = parser.parse_args()
 root = Path(args.capabilities)
 number = str(args.trial_number)
@@ -56,7 +57,7 @@ def publish(record):
 time.sleep(options.get("start_delay", 0))
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) if options.get("child") else None
 record = {"start": time.monotonic(), "pid": os.getpid(), "child": child.pid if child else None,
-          "env": dict(os.environ), "cwd": str(Path.cwd()), "parts": args.fem_parts}
+          "env": dict(os.environ), "cwd": str(Path.cwd()), "parts": args.fem_parts, "room_prep": args.room_prep}
 publish(record)
 after = options.get("after")
 if after is not None:
