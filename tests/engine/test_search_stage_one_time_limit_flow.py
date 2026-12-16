@@ -38,9 +38,10 @@ def _start(store: SearchStore, compute: StageOneComputeFunction) -> SearchStatus
         engine_version=store.identity.program_fingerprint)
 
 
-@pytest.mark.parametrize("slow", [frozenset({1}), frozenset({0, 4})])
+# 每一組抽到的題固定：哪一題擺不下、為什麼，逐題釘住；多拒一題或換了原因都要紅（#1989 第 1 輪審查 F3）。
+@pytest.mark.parametrize("slow,illegal", [(frozenset({1}), {8: "cabinet_outside_room"}), (frozenset({0, 4}), {})])
 def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                   slow: frozenset[int]) -> None:
+                                                                   slow: frozenset[int], illegal: dict[int, str]) -> None:
     """#1646 老闆 12-04「標示說這張超時，然後就跳過」：超時那一題記成超時（秒數照記、沒有候選檔、不列入排名），
     取樣器收到「失敗」，搜尋照常算到預算；第一題就超時時，比較身分由下一個算完的題釘。"""
     from aosr.search.sampler import Outcome, SamplerAdapter, TimedOut
@@ -64,9 +65,11 @@ def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Pa
         assert (row.outcome, row.seconds, row.score, row.reason, row.result_file) == ("timed_out", 601., None, None, None)
         assert isinstance(told[number], TimedOut)
         assert not store.candidate_path(number).exists()
-    # 分數換成三項之後抽到的題不同，可能剛好抽到擺不下的；那種沒有送算，其餘都要有分數。
-    assert all(row.outcome in ("scored", "illegal") for number, row in rows.items() if number not in slow)
-    assert status.illegal < 3 and status.computed == 9 - len(slow) - status.illegal and status.comparison_trial not in slow
+    assert {number: row.reason for number, row in rows.items() if row.outcome == "illegal"} == illegal
+    assert sorted(compute.asked) == [number for number in range(9) if number not in illegal]  # 擺得下的每一題都送算、只送一次
+    assert {number for number, row in rows.items() if row.outcome == "scored"} == set(compute.asked) - slow
+    assert status.illegal == len(illegal) and status.illegal_reasons == {reason: 1 for reason in illegal.values()}
+    assert status.computed == 9 - len(slow) - len(illegal) and status.comparison_trial not in slow
     from aosr.search.stage_one_report import build_stage_one_report, render_stage_one_text
     report = build_stage_one_report(store)
     assert all(item.trial_number not in slow for item in (*report.ranked, *report.excluded))
