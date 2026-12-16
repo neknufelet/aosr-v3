@@ -30,8 +30,11 @@ class _Recording(SubprocessCompute):
         return super()._spawn(command, stderr_path)
 
 
-def _results(folder: Path, kind: str, identity: str, *, shared: bool) -> tuple[list[dict[str, object]], list[tuple[str, ...]]]:
-    """兩批：第一批是原方案那一組擺位，第二批兩題（換擺位的與換回來的），同時開兩支。"""
+def _results(folder: Path, kind: str, identity: str, *, shared: bool) -> tuple[list[bytes], list[tuple[str, ...]]]:
+    """兩批：第一批是原方案那一組擺位，第二批兩題（換擺位的與換回來的），同時開兩支。
+
+    交回各題去掉秒數的 JSON 位元組，鍵順序照結果檔；字典相等分不出正負零、整數與浮點、鍵的先後，所以不比字典。
+    """
     folder.mkdir()
     worker = _Recording(capabilities_path=config_path("capabilities.toml"), engine_commit="0" * 40, search_id="search",
                         fem_root=folder / "fem", room_prep_root=folder / "room-prep" if shared else None,
@@ -45,7 +48,7 @@ def _results(folder: Path, kind: str, identity: str, *, shared: bool) -> tuple[l
     for job in jobs:
         document = json.loads(job.result_path.read_text(encoding="utf-8"))
         del document["timings"]
-        documents.append(document)
+        documents.append(json.dumps(document, ensure_ascii=False).encode())
     return documents, worker.commands
 
 
@@ -55,7 +58,9 @@ def test_two_batches_share_one_preparation_and_keep_every_bit(kind: str, tmp_pat
                                 directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     alone, plain_commands = _results(tmp_path / "alone", kind, identity, shared=False)
     together, commands = _results(tmp_path / "together", kind, identity, shared=True)
-    assert together == alone
+    # 先各自比完再斷言：一份好幾百萬字，不讓失敗訊息去排兩份的差異。
+    same = [shared == plain for shared, plain in zip(together, alone, strict=True)]
+    assert same == [True, True, True]
     assert not [command for command in plain_commands if "room-prep" in command or "--room-prep" in command]
     assert len([command for command in commands if "room-prep" in command]) == 1
     assert len([command for command in commands if "--room-prep" in command]) == 3

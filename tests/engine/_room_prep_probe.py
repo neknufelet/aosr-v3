@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Callable
 from datetime import date
@@ -38,15 +39,14 @@ def documents(item: Scheme) -> dict[tuple[str, str], tuple[dict[str, object], Re
     return checked_scheme_inputs(item, capabilities=CAPABILITIES, directivity=DIRECTIVITY)[1]
 
 
-def solve(item: Scheme, **shared: object) -> dict[str, object]:
-    """完整結果去掉秒數；JSON 的浮點是最短可還原寫法，位元不同文字就不同。``shared`` 只在共用那一路給。"""
+def solve(item: Scheme, **shared: object) -> bytes:
+    """完整結果去掉秒數的 JSON 位元組，鍵順序照原樣；浮點是最短可還原寫法，位元不同文字就不同。比位元組不比字典：
+    字典相等分不出正負零、整數與浮點、鍵的先後。``shared`` 只在共用那一路給。"""
     result: SchemeResult = cast(Callable[..., SchemeResult], run_scheme)(
         item, capabilities=CAPABILITIES, directivity=DIRECTIVITY, quality_targets_path=config_path("quality_targets.toml"),
         engine_commit="0" * 40, program_fingerprint="calc-v1:" + "0" * 64, physics_identity=PHYSICS,
         run_date=date(2026, 12, 16), fem_energies=cases.injected_energies(item), **shared)
-    document = result.model_dump(mode="json")
-    del document["timings"]
-    return document
+    return result.model_dump_json(exclude={"timings"}).encode()
 
 
 def _counted(patch: pytest.MonkeyPatch, module: object, name: str) -> list[int]:
@@ -71,7 +71,8 @@ def same_bits(kind: str, folder: Path) -> None:
     for item in placements:
         three_lane_report_plan._solve_room.cache_clear()
         alone.append(solve(item))
-    assert alone[0]["pairs"] != alone[1]["pairs"], "兩組擺位的結果應該不同，不然考不出誤用"
+    first, second = (json.loads(item)["pairs"] for item in alone)
+    assert first != second, "兩組擺位的結果應該不同，不然考不出誤用"
     prepared = prepare_checked_room(documents(placements[0]))
     path = folder / "room.roomprep"
     save_room_preparation(prepared, path, physics_identity=PHYSICS)
