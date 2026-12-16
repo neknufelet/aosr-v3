@@ -1,7 +1,7 @@
 ---
 title: 三個最佳化階段各調什麼：房型與位置一起找、房間固定後調擺位與物件、切區貼材料
 date_created: 2026-09-30
-date_modified: 2026-12-14
+date_modified: 2026-12-16
 status: accepted
 kind: governance
 supersedes: "compute-strategy-three-stages-three-lanes-fem-300hz.md"
@@ -14,6 +14,7 @@ summary: "第一階段房型與喇叭、接收點位置一起用黑箱搜尋，�
 > **現在的決定**：第一階段房型與喇叭、接收點位置一起黑箱搜尋；第二階段房間固定，調喇叭、座位與物件，物件只進鏡像法；第三階段切區貼材料，TMM 梯度只改阻抗、先不回頭。
 > **拍板**：老闆 2026-09-30 回「1 ok」確認三階段重述；桌板不進網格原話「不用吧 如果第二階段桌板還要進去會好久 就這樣」
 > **以這幾張為準**：`src/aosr/config/data/quality_targets.toml`、`src/aosr/config/data/compute_devices.toml`、`src/aosr/config/data/room_plan.toml`、`src/aosr/config/data/room_proportions.toml`、`src/aosr/gui/advanced_params.toml`
+> **2026-12-16 起逐步改**：第一階段改看三項低頻尺、統一 0.1 吸音空殼，第二階段低頻頻響換同一把尺；新規定與哪一條何時失效見 `docs/decisions/low-frequency-three-axis-ruler-wave-two.md`。施工合併前，本紙條文照舊有效。
 
 ## 問題
 

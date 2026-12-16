@@ -58,13 +58,15 @@ def _copy_aosr_source(destination: Path) -> Path:
 
 
 def _mutate_worse_reference(quality_targets: Path) -> None:
-    """只把第一個 [[stage_one]]（dedicated_two_channel_listening_room）三處 worse_reference 從 1.0 改成 0.5；
-    用途與六類外層權重一個字都不動。"""
+    """只把第一個 [[stage_one]]（dedicated_two_channel_listening_room）裡評分讀的三處 worse_reference 從 1.0 改成 0.5；
+    用途、六類外層權重與還沒人讀的三項低頻尺（#1977）一個字都不動。"""
     text = quality_targets.read_text(encoding="utf-8")
     marker = "\n[[purpose]]\n"
     head, tail = text.split(marker, 1)
-    assert head.count("worse_reference = 1.0") == 3
-    updated = head.replace("worse_reference = 1.0", "worse_reference = 0.5") + marker + tail
+    read, unread_marker, unread = head.partition('\n[[stage_one.setting]]\nkey = "low_frequency_three_axis.')
+    assert unread_marker and "stage_one_low_frequency." not in unread and 'key = "stage_three_gradient.' not in unread
+    assert read.count("worse_reference = 1.0") == 3
+    updated = read.replace("worse_reference = 1.0", "worse_reference = 0.5") + unread_marker + unread + marker + tail
     quality_targets.write_text(updated, encoding="utf-8")
 
 

@@ -122,6 +122,237 @@ status = "baseline"
 source_kind = "product_choice"
 source = "老闆 2026-10-30（對話，#562 下一塊那一題）：「選 B，是因為它是最小、能直接驗證目前問題的實驗。」「0.25 只能當初始試驗值。尤其第二場相對原牆約改善 0.494 分、最大峰指標卻惡化約 6.09 dB；如果代理剛好等於這個峰值，0.25 對這段變化的代價就是約 1.52 分，足以逆轉排名。所以第三場一定要同時列舊分數與新分數，避免只因加了權重、排名改變，就誤以為聲學真的改善。」較差參考取 1.0、跟兩個分項同一把尺，1 dB 的代理乘權重就是代價增量"
 
+# 三項低頻尺（鍵前綴 low_frequency_three_axis.，票 #1977、老闆 2026-12-16 第 2 波第 1、4 題）：超低頻、中低頻、座位穩定度三軸，越小越好。
+# 讀值在 src/aosr/scoring/low_frequency_three_axis_settings.py，量法與合分在 low_frequency_three_axis.py，來歷在
+# docs/decisions/low-frequency-three-axis-ruler-wave-two.md。目前還沒有任何搜尋、排名或報告讀這幾格；用途快照、第一階段設定指紋與第三階段目標
+# 指紋都不含它們（第三階段那一份在 gradient_objective_settings.py 照這個前綴濾掉），接進第二階段低頻頻響類時要一起回頭看。
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.line_fit_range_hz"
+value = [30.0, 300.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.low_band_hz"
+value = [30.0, 100.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.mid_band_hz"
+value = [100.0, 250.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.bass_range_hz"
+value = [30.0, 60.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.bass_reference_range_hz"
+value = [100.0, 250.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.seat_range_hz"
+value = [30.0, 250.0]
+unit = "Hz"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：三項分開看（超低頻、中低頻、座位穩定度）、寬凹洞用去頭去尾平均；頻段照當天給他看的算法（超低頻 30～100、中低頻 100～250、座位 30～250、直線 30～300 Hz），是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.smoothing_width_octave"
+value = 0.16666666666666666
+unit = "oct"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞先平滑再量，1/6 八度窗裡的 dB 由小到大排好、最低與最高各截掉四分之一權重再平均，窄針洞進不了平滑線、寬凹洞留著；窗寬與截尾比例是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.setting]]
+key = "low_frequency_three_axis.trim_per_end"
+value = 0.25
+unit = "1"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞先平滑再量，1/6 八度窗裡的 dB 由小到大排好、最低與最高各截掉四分之一權重再平均，窄針洞進不了平滑線、寬凹洞留著；窗寬與截尾比例是產品選擇、沒有外部出處，所以登記成基線"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.wide_dip_rms_low_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.raw_peak_rms_low_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.bass_deficit_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.wide_dip_rms_mid_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.raw_peak_rms_mid_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.lr_diff_rms_mid_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.target]]
+key = "low_frequency_three_axis.seat_rms_db"
+value = 0.0
+unit = "dB"
+cost_shape = "less_is_better"
+worse_reference = 1.0
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：每個細項都是越小越好、目標 0 dB。較差參考只為無單位化，各細項取同一個值 1 dB、讀設定時不相等就報錯，權重才就是登記的那個比例；代價數字本身沒有意義，顯示分項一律用原始 dB"
+
+[[stage_one.weight]]
+key = "low_frequency_three_axis.axis_low_weights"
+
+[[stage_one.weight.item]]
+name = "wide_dip_rms_low_db"
+value = 2.5
+note = "超低頻寬凹洞：截尾平滑線低於自己直線的均方根"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight.item]]
+name = "raw_peak_rms_low_db"
+value = 1.0
+note = "超低頻窄峰：原始線高於自己直線的均方根"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight.item]]
+name = "bass_deficit_db"
+value = 1.0
+note = "缺低頻：低頻那一段平均比對照那一段少多少，多的不倒扣"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight]]
+key = "low_frequency_three_axis.axis_mid_weights"
+
+[[stage_one.weight.item]]
+name = "wide_dip_rms_mid_db"
+value = 2.5
+note = "中低頻寬凹洞：截尾平滑線低於自己直線的均方根"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight.item]]
+name = "raw_peak_rms_mid_db"
+value = 1.0
+note = "中低頻窄峰：原始線高於自己直線的均方根"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight.item]]
+name = "lr_diff_rms_mid_db"
+value = 1.0
+note = "左右差：兩支主位逐頻 dB 差的均方根，不扣平均；相干疊加那一版沒有這一項"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight]]
+key = "low_frequency_three_axis.axis_seat_weights"
+
+[[stage_one.weight.item]]
+name = "seat_rms_db"
+value = 1.0
+note = "座位穩定度：周圍六點對主位曲線差的均方根平均"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 1 題「1」：寬凹洞加重 2.5 倍、同一軸裡其他細項權重 1；是暫定的工程取捨，不是各細項在聽感上等價的保證，每次搜尋固定、不隨當批候選自動改"
+
+[[stage_one.weight]]
+key = "low_frequency_three_axis.sum3_weights"
+
+[[stage_one.weight.item]]
+name = "axis_low"
+value = 1.0
+note = "超低頻軸"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 4 題「1」：第二階段低頻頻響換用同一把三項低頻尺、三軸等權相加；第一階段照第 1 題三軸並排，不看這個相加的分數"
+
+[[stage_one.weight.item]]
+name = "axis_mid"
+value = 1.0
+note = "中低頻軸"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 4 題「1」：第二階段低頻頻響換用同一把三項低頻尺、三軸等權相加；第一階段照第 1 題三軸並排，不看這個相加的分數"
+
+[[stage_one.weight.item]]
+name = "axis_seat"
+value = 1.0
+note = "座位穩定度軸"
+status = "baseline"
+source_kind = "product_choice"
+source = "票 #1977 老闆 2026-12-16 回第 2 波第 4 題「1」：第二階段低頻頻響換用同一把三項低頻尺、三軸等權相加；第一階段照第 1 題三軸並排，不看這個相加的分數"
+
 [[purpose]]
 name = "dedicated_two_channel_listening_room"
 
