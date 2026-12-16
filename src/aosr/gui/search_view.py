@@ -37,9 +37,10 @@ from aosr.scoring.stage_one_low_frequency_contract import IDEAL_SOURCE_ASSUMPTIO
 from aosr.reporting.stage_one_result import wall_assumption_text
 from aosr.search.labels import STAGE_ONE_REFINE_STATES
 from aosr.search.stage_one_refine_record import StageOneRefineStatus, stale_conclusion_lines
+from aosr.search.stage_one_pareto import AXES_TEXT
 from aosr.search.stage_one_report import DECAY_NOTICE
 from aosr.search.stage_one_shortlist import (
-    TITLE as SHORTLIST_TITLE, HEADINGS, STATE_TEXT, stage_one_shortlist, shortlist_cells, shortlist_notes,
+    TITLE as SHORTLIST_TITLE, STATE_TEXT, stage_one_shortlist, shortlist_notes, shortlist_table,
 )
 from aosr.search.stage_one_post_check_report import (
     RESONANCE_HEADINGS, TITLE as POST_CHECK_TITLE, stage_one_post_check_summary,
@@ -398,9 +399,13 @@ def _best(search: Read[SearchStatus], book: Read[ledger.LedgerRead], *, furnitur
         label = "本次預算內最佳" if status.state == "budget_exhausted" else "帳上搜尋第一名"
         lines = (f"{label}：沒有取得篩選分數的候選",)
         if status.best_trial is not None:
-            score = "讀不到：狀態缺篩選分數" if status.best_score is None else f"{status.best_score:.4f}"
-            lines = (f"{label}：試算 {status.best_trial}；篩選分數：{score}",)
             row = next((item for item in book.value.rows if item.trial_number == status.best_trial), None) if book.value else None
+            if status.pareto_front:
+                axes = "讀不到" if row is None or row.scores is None else "／".join(f"{value:.4f}" for value in row.scores)
+                lines = (f"帕累托前緣 {len(status.pareto_front)} 間（不打總分，各有各的好），先看試算 {status.best_trial}；{AXES_TEXT}：{axes}",)
+            else:
+                score = "讀不到：狀態缺篩選分數" if status.best_score is None else f"{status.best_score:.4f}"
+                lines = (f"{label}：試算 {status.best_trial}；篩選分數：{score}",)
             if row is None:
                 lines += (f"擺位參數：{book.error or '讀不到：搜尋帳沒有這個編號的完整列'}",)
             elif row.outcome != "scored" or row.score != status.best_score:
@@ -500,8 +505,8 @@ def _shortlist(store: SearchStore) -> Block:
         shortlist = stage_one_shortlist(store)
         if shortlist is None:
             return Block(key="shortlist", title=title, lines=("還沒細算",), red="warning_only")
-        has_winner = any(row.refine_rank == 1 for row in shortlist.rows)
-        table = Table(headings=HEADINGS, rows=tuple(shortlist_cells(row, has_winner=has_winner) for row in shortlist.rows))
+        headings, rows = shortlist_table(shortlist)
+        table = Table(headings=headings, rows=rows)
         return Block(key="shortlist", title=title, lines=(*shortlist_notes(shortlist), *shortlist.missing), table=table, red="warning_only")
     except (OSError, ValueError, KeyError) as error:
         return Block(key="shortlist", title=title,

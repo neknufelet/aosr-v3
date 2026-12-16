@@ -4,12 +4,13 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.reporting.stage_one_result import StageOneComparisonIdentity, StageOneResult, load_stage_one_result
 from aosr.search.outer_status import OUTER_MESSAGES, OuterConclusion
 from aosr.search.refine_run import _job
 from aosr.search.run import ComputeFailed
+from aosr.search.stage_one_real_walls import RealWallsCheck
 from aosr.search.stage_one_selection_contract import FROZEN, StageOneSelection, big_peak
 from aosr.search.stage_one_worker import check_stage_one_result
 from aosr.search.store import SearchStore
@@ -41,10 +42,23 @@ class RefinedSeat(BaseModel):
     result_file: str
     state: Literal["pending", "scored", "unassessed", "incomparable", "unreadable"] = "pending"
     reason: str = ""
-    score: float | None = None
+    score: float | None = None  # 只有改成三項並排以前的摘要才有
     big_peak_db: float | None = None
     seconds: float | None = None
     refine_rank: int | None = None
+    # 統一空殼在驗證軸的三項；層只在前 N 席之間分（對照不佔名次），真牆對照也只有前 N 席有（#1966）。
+    axis_low: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    axis_mid: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    axis_seat: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    pareto_layer: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    pareto_front: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    real_walls: RealWallsCheck | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def axes(self) -> tuple[float, float, float] | None:
+        if self.axis_low is None or self.axis_mid is None or self.axis_seat is None:
+            return None
+        return self.axis_low, self.axis_mid, self.axis_seat
 
 
 class StageOneRefineStatus(BaseModel):

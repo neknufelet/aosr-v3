@@ -11,6 +11,8 @@ from aosr.search.room_proportions import (
 )
 from aosr.search.layout import floor_area_m2
 from aosr.search.run import ComputeFailed, IdentityChanged
+from aosr.search.stage_one_pareto import AXES_TEXT, Axes, axes_text, layer_text
+from aosr.search.stage_one_real_walls import RealWallsCheck, real_walls_text, shown_real_walls
 from aosr.search.stage_one_refine_record import RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result
 from aosr.search.stage_one_refine_report import _mismatch, missing_control_lines
 from aosr.search.stage_one_selection_contract import CONTROL_TEXT, SelectionSeat, role_text
@@ -27,7 +29,13 @@ NO_WINNER = "沒有細算第一名，不算差值"
 AREA_NOTICE = "面積對照只用來比較空間代價，不宣稱已證明哪種大小或比例最好"
 STATE_TEXT = {"pending": "尚未完成", "scored": "已計分", "unassessed": "不可估",
               "incomparable": "不能同表", "unreadable": "讀不回"}
-HEADINGS = ("試算編號", "角色", "搜尋名次", "細算名次", "主項單獨名次", "細算狀態", "房間 長×寬×高（公尺）",
+# 三項並排（#1966）：沒有總分、也沒有「跟第一名差多少」，前緣每一間各有各的好。
+PARETO_NOTICE = "順序是三項低頻尺（越小越好）的帕累托分層，不打總分：前緣的每一間各有各的好，排最前面不是最終推薦"
+SHELL_NOTICE = "三項都用統一吸音空殼（各面吸音率 0.1）算，比的是房型與擺位、不是牆；品質可不可接受另看入選後檢查（超線共振；改善能力尚未確認）"
+REAL_WALLS_NOTICE = "換回真牆那一欄是同一間房改用你自己的牆與門窗重算，只供對照，不影響入選與順序"
+HEADINGS = ("試算編號", "角色", "搜尋名次", "細算名次", "帕累托", "細算狀態", "房間 長×寬×高（公尺）", "地板面積 m²", "容積 m³",
+    f"空殼 1 Hz {AXES_TEXT}", f"換回真牆 1 Hz {AXES_TEXT}（只對照）", "比例提醒")
+SINGLE_SCORE_HEADINGS = ("試算編號", "角色", "搜尋名次", "細算名次", "主項單獨名次", "細算狀態", "房間 長×寬×高（公尺）",
     "地板面積 m²", "容積 m³", "主項 dB", "座位穩健性 dB", "合分", "主項單獨排序鍵 dB",
     "Δ主項 dB／Δ座位穩健性 dB／合分差／Δ地板面積 m²／Δ容積 m³", "比例提醒")
 
@@ -41,10 +49,13 @@ class ShortlistValues:
     height_m: float
     floor_area_m2: float
     volume_m3: float
-    principal_db: float
-    robustness_db: float
-    screening_total: float
-    principal_only_sort_key_db: float
+    principal_db: float | None
+    robustness_db: float | None
+    # 單一合分與主項單獨排序只有改成三項並排以前的資料夾有；新的資料夾是三項與第幾層。
+    screening_total: float | None
+    principal_only_sort_key_db: float | None
+    axes: Axes | None = None
+    pareto_layer: int | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +84,7 @@ class ShortlistRow:
     principal_rank: int | None = None
     delta: ShortlistDelta | None = None
     proportion: RoomProportionNotice | None = None
+    real_walls: RealWallsCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,7 @@ class StageOneShortlist:
     rows: tuple[ShortlistRow, ...]
     # 沒取到的對照各一句原因：命令列已印在細算那一段，只有網頁另外接在說明行後面。
     missing: tuple[str, ...] = ()
+    single_score: bool = False  # 改成三項並排以前的資料夾：照舊印合分與差值
 
 
 def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
@@ -93,7 +106,8 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
     if seat.error is not None:
         state, reason = "unreadable", seat.error
     row = ShortlistRow(seat.trial_number, tuple(role_text(role, seat.search_rank) for role in seat.roles), "top_n" in seat.roles,
-        seat.search_rank, None, state, reason)
+        seat.search_rank, None, state, reason,
+        real_walls=None if refined is None else shown_real_walls(store, seat.trial_number, refined.real_walls))
     if state != "scored" or refined is None:
         return replace(row, reason=reason or f"細算結果{STATE_TEXT[state]}")
     try:
@@ -101,14 +115,16 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
         changed = _mismatch(result, refined, status)
         if changed is not None:
             raise ValueError(f"細算結果跟摘要記的{changed}不同，要重跑細算")
-        score, room = result.score, result.scheme.scene.room_m
-        if score.state != "scored" or score.screening_total is None or score.principal_only_sort_key_db is None:
+        score, room, single = result.score, result.scheme.scene.room_m, status.selection.single_score
+        if single and (score.state != "scored" or score.screening_total is None or score.principal_only_sort_key_db is None):
             raise ValueError("細算結果沒有可用分數")
         parts = {part.name: part.value_db for part in score.components}
         # 不規則房照平面圍出來的面積（第六步 6b-03：修前外框長乘寬，體積也跟著錯）。
         area = floor_area_m2(room, result.scheme.scene.plan)
         values = ShortlistValues(room.Lx, room.Ly, room.Lz, area, area * room.Lz,
-            parts[PRINCIPAL], parts[ROBUSTNESS], score.screening_total, score.principal_only_sort_key_db)
+            parts.get(PRINCIPAL), parts.get(ROBUSTNESS), score.screening_total if single else None,
+            score.principal_only_sort_key_db if single else None,
+            axes=None if single else refined.axes, pareto_layer=refined.pareto_layer)
         return replace(row, refine_rank=refined.refine_rank if row.is_top_n else None, values=values,
             proportion=room_proportion_notice(values.length_m, values.width_m, values.height_m, proportions))
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
@@ -116,11 +132,15 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
 
 
 def _principal_key(row: ShortlistRow) -> tuple[float, int]:
-    assert row.values is not None
+    assert row.values is not None and row.values.principal_only_sort_key_db is not None
     return row.values.principal_only_sort_key_db, row.trial_number
 
 
-def _delta(values: ShortlistValues, base: ShortlistValues) -> ShortlistDelta:
+def _delta(values: ShortlistValues, base: ShortlistValues) -> ShortlistDelta | None:
+    """只有舊的單一合分才有「第一名」可以減；三項並排不減。"""
+    if (values.screening_total is None or base.screening_total is None or values.principal_db is None or base.principal_db is None
+            or values.robustness_db is None or base.robustness_db is None):
+        return None
     return ShortlistDelta(values.principal_db - base.principal_db, values.robustness_db - base.robustness_db,
         values.screening_total - base.screening_total, values.floor_area_m2 - base.floor_area_m2, values.volume_m3 - base.volume_m3)
 
@@ -137,30 +157,51 @@ def stage_one_shortlist(store: SearchStore) -> StageOneShortlist | None:
     top = sorted((row for row in rows if row.is_top_n),
         key=lambda row: row.refine_rank if row.refine_rank is not None else float("inf"))
     controls = [row for row in rows if not row.is_top_n]
-    principal = sorted((row for row in top if row.values is not None), key=_principal_key)
+    single = status.selection.single_score
+    principal = sorted((row for row in top if single and row.values is not None), key=_principal_key)
     ranks = {row.trial_number: rank for rank, row in enumerate(principal, 1)}
     base = next((row.values for row in top if row.refine_rank == 1), None)
     return StageOneShortlist(status.selection.top_n, store.settings.layout.room_range is not None,
         tuple(replace(row, principal_rank=ranks.get(row.trial_number),
             delta=_delta(row.values, base) if row.values is not None and base is not None else None)
-            for row in (*top, *controls)), missing_control_lines(status.selection))
+            for row in (*top, *controls)), missing_control_lines(status.selection), single_score=single)
 
 
 def _rank(value: int | None) -> str:
     return "無" if value is None else str(value)
 
 
-def shortlist_cells(row: ShortlistRow, *, has_winner: bool) -> tuple[str, ...]:
-    """命令列與網頁共用同一列已格式化的字串格子。"""
-    reason = "；".join(row.reason.splitlines())
-    state = STATE_TEXT[row.state] + (f"；{reason}" if row.state != "scored" else "")
+def shortlist_table(shortlist: StageOneShortlist) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    """命令列與網頁共用：欄名，加每一席已格式化的格子；舊資料夾照舊印合分那一套欄位。"""
+    if not shortlist.single_score:
+        return HEADINGS, tuple(_axes_cells(row) for row in shortlist.rows)
+    has_winner = any(row.refine_rank == 1 for row in shortlist.rows)
+    return SINGLE_SCORE_HEADINGS, tuple(_single_score_cells(row, has_winner=has_winner) for row in shortlist.rows)
+
+
+def _state_cell(row: ShortlistRow) -> str:
+    return STATE_TEXT[row.state] + (f"；{'；'.join(row.reason.splitlines())}" if row.state != "scored" else "")
+
+
+def _axes_cells(row: ShortlistRow) -> tuple[str, ...]:
+    values = row.values
+    space = ("無", "無", "無") if values is None else (
+        f"{values.length_m:.6f}×{values.width_m:.6f}×{values.height_m:.6f}", f"{values.floor_area_m2:.6f}", f"{values.volume_m3:.6f}")
+    return (f"試算 {row.trial_number}", "、".join(row.roles), str(row.search_rank), _rank(row.refine_rank),
+            layer_text(None if values is None else values.pareto_layer), _state_cell(row), *space,
+            axes_text(None if values is None else values.axes), real_walls_text(row.real_walls),
+            room_proportion_text(row.proportion))
+
+
+def _single_score_cells(row: ShortlistRow, *, has_winner: bool) -> tuple[str, ...]:
+    """命令列與網頁共用同一列已格式化的字串格子（舊的單一合分資料夾）。"""
     fields = [f"試算 {row.trial_number}", "、".join(row.roles), str(row.search_rank),
-              _rank(row.refine_rank), _rank(row.principal_rank), state]
+              _rank(row.refine_rank), _rank(row.principal_rank), _state_cell(row)]
     values = row.values
     if values is not None:
         fields.extend([f"{values.length_m:.6f}×{values.width_m:.6f}×{values.height_m:.6f}",
-            *(f"{value:.6f}" for value in (values.floor_area_m2, values.volume_m3, values.principal_db,
-                values.robustness_db, values.screening_total, values.principal_only_sort_key_db))])
+            *("無" if value is None else f"{value:.6f}" for value in (values.floor_area_m2, values.volume_m3,
+                values.principal_db, values.robustness_db, values.screening_total, values.principal_only_sort_key_db))])
     else:
         fields.extend(("無", "無", "無", "無", "無", "無", "無"))
     if not has_winner:
@@ -178,12 +219,10 @@ def shortlist_cells(row: ShortlistRow, *, has_winner: bool) -> tuple[str, ...]:
 def shortlist_notes(shortlist: StageOneShortlist) -> tuple[str, ...]:
     """命令列與網頁共用的說明行；有面積對照那一席才多一行它只比空間代價。"""
     area = any(CONTROL_TEXT["area_control"] in row.roles for row in shortlist.rows)
-    return (NOT_FINAL, RANK_AND_QUALITY, DELTA_NOTICE, VARIABLE_ROOM if shortlist.room_range else FIXED_ROOM,
+    heads = (NOT_FINAL, RANK_AND_QUALITY, DELTA_NOTICE) if shortlist.single_score else (
+        PARETO_NOTICE, SHELL_NOTICE, REAL_WALLS_NOTICE)
+    return (*heads, VARIABLE_ROOM if shortlist.room_range else FIXED_ROOM,
             *((AREA_NOTICE,) if area else ()), PROPORTION_EXPLANATION)
-
-
-def _line(row: ShortlistRow, *, has_winner: bool) -> str:
-    return "｜".join(shortlist_cells(row, has_winner=has_winner))
 
 
 def stage_one_shortlist_lines(store: SearchStore) -> tuple[str, ...]:
@@ -192,8 +231,8 @@ def stage_one_shortlist_lines(store: SearchStore) -> tuple[str, ...]:
         shortlist = stage_one_shortlist(store)
         if shortlist is None:
             return ()
-        lines = [TITLE.format(top_n=shortlist.top_n), *shortlist_notes(shortlist), "｜".join(HEADINGS)]
-        has_winner = any(row.refine_rank == 1 for row in shortlist.rows)
-        return (*lines, *(_line(row, has_winner=has_winner) for row in shortlist.rows))
+        headings, rows = shortlist_table(shortlist)
+        return (TITLE.format(top_n=shortlist.top_n), *shortlist_notes(shortlist), "｜".join(headings),
+                *("｜".join(cells) for cells in rows))
     except (OSError, ValueError, KeyError) as error:
         return ("入選清單讀不回：" + "；".join(str(error).splitlines()),)

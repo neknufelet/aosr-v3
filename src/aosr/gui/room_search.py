@@ -55,6 +55,7 @@ from aosr.search.layout_settings import RoomRange
 from aosr.search.run import SearchStatus
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.stage_one_shortlist import stage_one_shortlist
+from aosr.search.stage_one_trial import adoption_scheme, real_walls_scheme
 from aosr.search.store import SearchStore
 
 DEPTH_AXIS = {"x0": "Lx", "xL": "Lx", "y0": "Ly", "yL": "Ly"}
@@ -453,7 +454,9 @@ def _progress(store: SearchStore) -> dict[str, object]:
         status = SearchStatus()
     best = None
     if status.best_trial is not None:
-        best = placed(json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
+        # 搜尋送算的是統一空殼；畫面要的是使用者自己的牆與門窗，所以重擺一次（舊資料夾存的本來就是真牆）。
+        best = placed(real_walls_scheme(store, status.best_trial).model_dump(mode="json") if status.pareto_front
+                      else json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
     # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
     return {"asked": status.asked, "budget": store.settings.budget, "best": best,
             "ear_height_m": store.settings.layout.ear_height_m, "best_trial": status.best_trial,
@@ -841,9 +844,16 @@ def placed(document: dict[str, object]) -> dict[str, object]:
                 for wall, zones in scheme.scene.surface_zones_by_wall.items()}}
 
 
+def _axes(values: Sequence[float] | None) -> dict[str, float] | None:
+    """三項低頻尺（越小越好）：超低頻、中低頻、座位穩定度。"""
+    return None if values is None else dict(zip(("low", "mid", "seat"), values, strict=True))
+
+
 def room_rows(folder: Path) -> dict[str, object]:
     """細算完的前幾間（照細算名次）：房間長寬高、主位離前牆、主位低頻起伏；對照不列（01 只看前幾名）。
 
+    ``axes``（統一空殼的三項）、``pareto``（第幾層、在不在前緣）、``real_walls``（換回真牆的對照：狀態、三項、原因）三格並排給，
+    不給總分；改成三項以前的資料夾三格都是 None（#1966）。``placed`` 一律是使用者自己的牆與門窗，不是空殼。
     細算還沒有摘要回空清單；某一間讀不回就那一列帶原因、不補數字。
     """
     store = SearchStore.open(folder)
@@ -857,15 +867,23 @@ def room_rows(folder: Path) -> dict[str, object]:
         if not row.is_top_n:
             continue
         item: dict[str, object] = {"trial": row.trial_number, "rank": row.refine_rank}
-        if row.values is None:
-            item["problem"] = row.reason
+        values, check = row.values, row.real_walls
+        item |= {"axes": None if values is None else _axes(values.axes),
+                 "pareto": None if values is None or values.pareto_layer is None else {
+                     "front": values.pareto_layer == 1, "layer": values.pareto_layer},
+                 "real_walls": None if check is None else {"state": check.state, "axes": _axes(check.axes), "reason": check.reason}}
+        scheme: Scheme | None = None
+        problem = row.reason
+        try:
+            scheme = None if values is None else adoption_scheme(store, row.trial_number)
+        except (OSError, ValueError) as error:
+            problem = f"這一間的牆面重建不起來：{error}"
+        if values is None or scheme is None or values.principal_db is None:
+            item["problem"] = problem or "這一間沒有主位低頻起伏"
         else:
-            document = json.loads(store.refine_result_path(row.trial_number).read_bytes())["scheme"]
-            scheme = Scheme.model_validate(document)
-            values = row.values
             item |= {"room_m": [values.length_m, values.width_m, values.height_m],
                      "seat_from_front_m": _from_front(scheme, front), "principal_db": values.principal_db,
-                     "placed": placed(document)}
+                     "placed": placed(scheme.model_dump(mode="json"))}
         rows.append(item)
     return {"rooms": rows, **progress}
 
@@ -884,6 +902,7 @@ def best_curve(folder: Path, trial: int) -> dict[str, object]:
 
     只給帳本裡有分數的那一題；「上一個第一名」是試算編號比這一題小、有分數的各題裡分數最小的那一題
     （照編號、不照帳本的行序：一批裡誰先算完誰先寫，跟搜尋自己判第一名的順序一樣照編號）。
+    三項並排的資料夾沒有第一名可比，``gain`` 是 None，另給 ``axes`` 三項（#1966）；舊的單一合分資料夾照舊、``axes`` 是 None。
     """
     store = SearchStore.open(folder)
     rows = ledger.read_for(store).rows
@@ -896,7 +915,8 @@ def best_curve(folder: Path, trial: int) -> dict[str, object]:
     gain = None if score is None or previous is None or previous <= 0 else (previous - score) / previous
     parts = {item.name: item.value_db for item in TypeAdapter(StageOneScore).validate_python(document["score"]).components}
     return {"trial": trial, **_curves(document), "principal_db": parts.get("own_line_ripple_rms_db"),
-            "robustness_db": parts.get("seat_robustness_rms_db"), "gain": gain}
+            "robustness_db": parts.get("seat_robustness_rms_db"), "gain": gain,
+            "axes": _axes(rows[index].scores)}
 
 
 def _curves(document: dict[str, object]) -> dict[str, object]:

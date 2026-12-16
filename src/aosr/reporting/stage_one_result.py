@@ -248,7 +248,7 @@ class StageOneResult(BaseModel):
     # 低頻有限元素用哪個裝置算的（#1639）：分片記了才跟著記；不參與分數與身分。
     fem_device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
     # 三項低頻尺（#1982，老闆 2026-12-16）：左右各自量、左右複數聲壓相加各一份，分數旁邊留著重算要用的量測（含最差那一點）。
-    # 還不參與排名與比較身分；#1982 以前的檔沒有這幾格，讀回來照樣沒有、不補算。
+    # #1966 起第一階段照左右各自量那一份的三項排，設定指紋進比較身分；#1982 以前的檔沒有這幾格，讀回來照樣沒有、不補算。
     three_axis_settings: ThreeAxisSettings | None = Field(default=None, exclude_if=lambda v: v is None)
     three_axis_evaluation: ThreeAxisEvaluation | None = Field(default=None, exclude_if=lambda v: v is None)
     three_axis: ThreeAxisScore | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -520,6 +520,9 @@ class StageOneComparisonIdentity:
     # stage_one_refine.json 存過比較身分、舊檔沒有這一格，進了 == 舊紀錄就全被判成身分不同；同一場搜尋用途本來固定。
     # 能不能同表一律走 identity_differences 逐欄比，含這一格。
     purpose: str = field(default="", compare=False, metadata={"label": "用途"})
+    # 三項低頻尺的設定（#1966 起搜尋照它排）：換了頻段、平滑或權重就不是同一把尺。舊紀錄沒有這一格是空字串，跟任何一把尺
+    # 都不同；不進 == 的理由同 purpose。
+    three_axis_settings_fingerprint: str = field(default="", compare=False, metadata={"label": "三項低頻尺設定指紋"})
 
 
 def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonIdentity:
@@ -537,7 +540,8 @@ def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonI
         channel_group_fingerprint=result.scheme.channel_group.fingerprint,
         receiver_layout_fingerprint=result.scheme.receiver_set.layout_fingerprint,
         low_frequency_axis=result.low_frequency_axis, energy_column=result.evaluation.energy_column,
-        wall_and_air_assumptions=wall_and_air, purpose=result.scheme.purpose)
+        wall_and_air_assumptions=wall_and_air, purpose=result.scheme.purpose,
+        three_axis_settings_fingerprint="" if result.three_axis is None else result.three_axis.settings_fingerprint)
 
 
 def identity_differences(a: StageOneComparisonIdentity, b: StageOneComparisonIdentity) -> tuple[str, ...]:

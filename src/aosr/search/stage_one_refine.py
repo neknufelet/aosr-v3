@@ -1,4 +1,4 @@
-"""固定選席的一批驗證軸細算；第一階段狀態與搜尋狀態分開保存。"""
+"""固定選席的驗證軸細算：先算統一空殼那一批，再把前 N 席逐間換回真牆重算對照；第一階段狀態與搜尋狀態分開保存。"""
 from __future__ import annotations
 
 from collections.abc import Generator
@@ -12,11 +12,14 @@ from aosr.reporting.stage_one_result import (StageOneComparisonIdentity, StageOn
 from aosr.search.refine_run import _job
 from aosr.search.run import (CandidateJob, ComputeFailed, IdentityChanged, IdentityProbe, SearchStatus, UserStopped,
     _check_identity, _resume_inputs)
+from aosr.search.stage_one_pareto import pareto_layers, pareto_order, stage_one_axes
+from aosr.search.stage_one_real_walls import RealWallsCheck, failed_check, pending_check, run_real_walls
 from aosr.search.stage_one_refine_record import (PENDING_CHECK, RefinedSeat, StageOneRefineStatus,
     read_stage_one_refined_result, save_stage_one_refine)
 from aosr.search.stage_one_refine_stop import StageOneRefineStopped
 from aosr.search.stage_one_selection import select_stage_one_candidates
 from aosr.search.stage_one_selection_contract import big_peak
+from aosr.search.stage_one_trial import reject_single_score
 from aosr.search.stage_one_worker import StageOneComputeFunction, StageOneTimedOut, check_stage_one_result
 from aosr.search.store import SearchStore
 
@@ -30,6 +33,7 @@ def _prerequisites(store: SearchStore) -> None:
     status = SearchStatus.model_validate_json(store.status_path.read_bytes())
     if status.state not in ("converged", "budget_exhausted"):
         raise ValueError(f"請先把搜尋跑完；目前狀態是 {status.state}")
+    reject_single_score(store)
 
 
 @dataclass
@@ -38,6 +42,7 @@ class _Refiner:
     status: StageOneRefineStatus
     records: dict[int, StageOneResult] = field(default_factory=dict)
     seconds: dict[int, float | None] = field(default_factory=dict)
+    real: dict[int, RealWallsCheck] = field(default_factory=dict)  # 真牆對照自己一份，不進 records：不准影響比較身分與名次
     note: str = ""
 
     def save(self, state: Literal["selected", "done", "interrupted", "failed"], message: str) -> StageOneRefineStatus:
@@ -45,13 +50,17 @@ class _Refiner:
         pinned_trial = min(self.records) if self.records else None
         pinned = stage_one_comparison_identity(self.records[pinned_trial]) if pinned_trial is not None else None
         results = tuple(self._seat(seat.trial_number, seat.error, pinned) for seat in self.status.selection.candidates)
-        top = {seat.trial_number for seat in self.status.selection.candidates if "top_n" in seat.roles}
-        order = sorted((seat for seat in results if seat.trial_number in top and seat.state == "scored"),
-                       key=lambda seat: (seat.score, seat.trial_number))
-        ranks = {seat.trial_number: rank for rank, seat in enumerate(order, 1)}
+        finalists = {seat.trial_number: seat.error for seat in self.status.selection.candidates if "top_n" in seat.roles}
+        points = {seat.trial_number: seat.axes for seat in results
+                  if seat.trial_number in finalists and seat.state == "scored" and seat.axes is not None}
+        ranks, layers = {number: rank for rank, number in enumerate(pareto_order(points), 1)}, pareto_layers(points)
+        real = {number: self.real.get(number, pending_check(self.store, number))
+                for number, error in finalists.items() if error is None}
         self.status = self.status.model_copy(update={"state": state, "message": f"{message}{self.note}；{PENDING_CHECK}",
             "comparison_trial": pinned_trial, "comparison_identity": pinned,
-            "results": tuple(seat.model_copy(update={"refine_rank": ranks.get(seat.trial_number)}) for seat in results)})
+            "results": tuple(seat.model_copy(update={"refine_rank": ranks.get(seat.trial_number),
+                "pareto_layer": layers.get(seat.trial_number), "real_walls": real.get(seat.trial_number),
+                "pareto_front": None if seat.trial_number not in layers else layers[seat.trial_number] == 1}) for seat in results)})
         return save_stage_one_refine(self.store, self.status)
 
     def _seat(self, number: int, error: str | None, pinned: StageOneComparisonIdentity | None) -> RefinedSeat:
@@ -66,10 +75,12 @@ class _Refiner:
         values = {"big_peak_db": big_peak(result)}
         if differences:
             return seat.model_copy(update=values | {"state": "incomparable", "reason": "不能同表：" + "、".join(differences)})
-        if result.score.state != "scored":
+        axes = stage_one_axes(result)
+        if axes is None:
+            assert result.three_axis is not None
             return seat.model_copy(update=values | {"state": "unassessed", "reason": "不可估：" +
-                "、".join(code.value for code in result.score.reason_codes)})
-        return seat.model_copy(update=values | {"state": "scored", "score": result.score.screening_total})
+                "、".join(code.value for code in result.three_axis.reason_codes)})
+        return seat.model_copy(update=values | {"state": "scored", "axis_low": axes[0], "axis_mid": axes[1], "axis_seat": axes[2]})
 
     def restore(self) -> list[CandidateJob]:
         """已核對的結果直接用；壞掉、放錯或缺席的結果重算。"""
@@ -78,7 +89,9 @@ class _Refiner:
             if seat.error is not None:
                 continue
             try:
-                self.records[seat.trial_number] = read_stage_one_refined_result(self.store, seat.trial_number)
+                result = read_stage_one_refined_result(self.store, seat.trial_number)
+                stage_one_axes(result)  # 沒有三項尺的結果不能用，重算
+                self.records[seat.trial_number] = result
             except (OSError, ValueError, ComputeFailed, IdentityChanged):
                 jobs.append(_job(self.store, seat.trial_number))
         return jobs
@@ -123,7 +136,9 @@ def refine_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
         if jobs:
             store.refine_dir.mkdir(exist_ok=True)
             _compute_batch(runner, jobs, compute, keep_stop_marker=keep_stop_marker)
-        return runner.save("done", "細算完成")
+        _compute_real_walls(runner, compute, previous, keep_stop_marker=keep_stop_marker)
+        failed = sum(check.state == "failed" for check in runner.real.values())
+        return runner.save("done", "細算完成" + (f"；真牆對照有 {failed} 間沒算成，不影響入選" if failed else ""))
     except StageOneRefineStopped:
         raise
     except UserStopped:
@@ -134,6 +149,30 @@ def refine_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
         return runner.save("interrupted", f"細算中斷：{error}")
     except Exception as error:
         return runner.save("failed", f"細算失敗：{type(error).__name__}：{error}")
+
+
+def _stop_if_marked(store: SearchStore, keep_stop_marker: bool) -> None:
+    if store.refine_stop_path.exists() or (keep_stop_marker and store.stop_path.exists()):
+        raise UserStopped()
+
+
+def _compute_real_walls(runner: _Refiner, compute: StageOneComputeFunction, previous: StageOneRefineStatus | None, *,
+                        keep_stop_marker: bool) -> None:
+    """前 N 席逐間換回真牆；一間一次計算，哪一間沒算成只記在它自己那一席。停止與程式換過不算「沒算成」，照舊中斷。"""
+    spent = {seat.trial_number: seat.real_walls.seconds for seat in previous.results if seat.real_walls} if previous else {}
+    for seat in runner.status.selection.candidates:
+        if "top_n" not in seat.roles or seat.error is not None:
+            continue
+        number = seat.trial_number
+        _stop_if_marked(runner.store, keep_stop_marker)
+        try:
+            runner.real[number] = run_real_walls(runner.store, number, compute, spent.get(number))
+        except (UserStopped, IdentityChanged):
+            raise
+        except Exception as error:
+            runner.real[number] = failed_check(runner.store, number, error)
+        runner.save("selected", "空殼細算完成，正在換回真牆重算對照")
+    _stop_if_marked(runner.store, keep_stop_marker)
 
 
 def _compute_batch(runner: _Refiner, jobs: list[CandidateJob], compute: StageOneComputeFunction, *,
@@ -157,8 +196,7 @@ def _compute_batch(runner: _Refiner, jobs: list[CandidateJob], compute: StageOne
             runner.seconds[number] = item.seconds
             completed.add(number)
             runner.save("selected", "細算進行中")
-            if runner.store.refine_stop_path.exists() or (keep_stop_marker and runner.store.stop_path.exists()):
-                raise UserStopped()
+            _stop_if_marked(runner.store, keep_stop_marker)
     finally:
         if isinstance(results, Generator):
             results.close()
