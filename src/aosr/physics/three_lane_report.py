@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from aosr.config.art_lane import (
     ART_N_PER_WALL_DEFAULT,
@@ -77,6 +78,9 @@ from aosr.physics.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import (
     _wall_impedances as _wall_impedances,
 )
+
+if TYPE_CHECKING:
+    from aosr.physics.room_preparation import RoomPreparation
 
 
 @dataclass(frozen=True)
@@ -808,8 +812,10 @@ def solve_three_lane_reports(
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
     contact_rel: float | None = None,
     surface_zones_by_wall: ZonesByWall | None = None,
+    preparation: RoomPreparation | None = None,
 ) -> dict[tuple[str, str], ThreeLaneReport]:
-    """同一候選共用房間、有限元素分解與晚期混響，回傳每組位置的完整報表。"""
+    """同一候選共用房間、有限元素分解與晚期混響，回傳每組位置的完整報表。
+    ``preparation`` 是同一間房已經算好的材料與晚期那一段（#1974），鑰匙不符就拒收。"""
     from aosr.physics.three_lane_report_batch import solve_reports
 
     return solve_reports(
@@ -826,5 +832,5 @@ def solve_three_lane_reports(
         low_frequency_axis=low_frequency_axis,
         batch_fem=True,
         fem_energies=fem_energies,
-        furniture=furniture, contact_rel=contact_rel, surface_zones_by_wall=surface_zones_by_wall,
+        furniture=furniture, contact_rel=contact_rel, surface_zones_by_wall=surface_zones_by_wall, preparation=preparation,
     )

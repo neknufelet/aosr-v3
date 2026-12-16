@@ -9,6 +9,7 @@ from pathlib import Path
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
+from aosr.physics.room_preparation import RoomPreparation
 from aosr.reporting.evaluation import (
     evaluate_parts, purpose_settings, quality_targets_fingerprint, read_registry_settings,
 )
@@ -23,15 +24,16 @@ def run_scheme(
     quality_targets_path: Path, engine_commit: str, program_fingerprint: str, physics_identity: str,
     run_date: date, origin: ResultOrigin = ResultOrigin(kind="run"),
     fem_energies: Mapping[tuple[str, str], Sequence[float]] | None = None,
+    preparation: RoomPreparation | None = None,
 ) -> SchemeResult:
-    """驗每一對、批次求解一次、組零件並評估一份候選。"""
+    """驗每一對、批次求解一次、組零件並評估一份候選；``preparation`` 是同一間房已經算好的那一段（#1974），沒給就自己算。"""
     start = time.perf_counter()
     # 先驗方案與每一對、再讀登記簿、最後求解：錯誤先後跟拆分前一樣。
     scheme, documents = checked_scheme_inputs(scheme, capabilities=capabilities,
                                               directivity=directivity)
     registry = read_registry_settings(quality_targets_path, scheme.purpose)
     physics = solve_checked_physics(scheme, documents, capabilities=capabilities,
-                                    directivity=directivity, fem_energies=fem_energies)
+                                    directivity=directivity, fem_energies=fem_energies, preparation=preparation)
     before_evaluate = time.perf_counter()
     pairs = tuple(PairResult.model_validate(pair.model_dump()) for pair in physics.pairs)
     temporary = SchemeResult(

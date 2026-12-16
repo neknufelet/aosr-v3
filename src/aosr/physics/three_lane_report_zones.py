@@ -1,6 +1,7 @@
 """#562 正式報表的逐區晚期接線；物理算法仍在既有牆面響應與晚期求解器。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 from aosr.config.frequency_axis import LATE_DECAY_FREQUENCIES_HZ
@@ -11,7 +12,7 @@ from aosr.physics.air_absorption import air_adjusted_absorption, room_air_absorp
 from aosr.physics.furniture_scene import apply_furniture_absorption, furniture_absorption_area_m2, furniture_absorption_fraction
 from aosr.physics.geometric_lane import solve_geometric_late_energy
 from aosr.physics.late_energy import LateEnergyOrderResult
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.physics.report_furniture import FurnitureRecord
 from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.wall_surfaces import WallSurfaceResponse, zoned_wall_surface_response
 
@@ -19,7 +20,7 @@ from aosr.physics.wall_surfaces import WallSurfaceResponse, zoned_wall_surface_r
 def prepare_zoned_late_family(
     *, room: Room, zones: ZonesByWall, density_kg_m3: float, sound_speed_m_s: float,
     report_frequencies_hz: tuple[float, ...], reflection_order_k: int,
-    furniture: tuple[AbsoluteFurniture, ...] | None,
+    furniture: Sequence[FurnitureRecord] | None,
 ) -> tuple[WallSurfaceResponse, dict[float, float], float, LateEnergyOrderResult, report._ReportLateDecay]:
     """交接採面積等效吸音，輻射度與衰減保留逐區分布；無分區不走這一支。"""
     axis = tuple(sorted(set(report_frequencies_hz) | set(LATE_DECAY_FREQUENCIES_HZ) | set(SCHROEDER_T60_BANDS_HZ)))

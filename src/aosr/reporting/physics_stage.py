@@ -19,7 +19,9 @@ from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs
 from aosr.physics.report_plan import RoomPlan
 from aosr.physics.plan_layer_materials import plan_wall_materials
 from aosr.physics.plan_report_paths import PlanImpedance, plan_impedance
-from aosr.physics.three_lane_report_plan import PlanRoom, solve_plan_reports
+from aosr.physics.room_preparation import RoomPreparation
+from aosr.physics.three_lane_report_batch import prepare_box_room
+from aosr.physics.three_lane_report_plan import PlanRoom, prepare_plan_room, solve_plan_reports
 from aosr.physics.report_output import WallSeams, output_from_report, report_capability, report_wall_seams
 from aosr.physics.report_zone_seams import ZoneSeamTable, zone_measured_seams
 from aosr.physics.third_octave_decay import ThirdOctaveDecay, build_third_octave_decay
@@ -116,6 +118,25 @@ def _pair(scheme: Scheme, key: tuple[str, str], document: dict[str, object],
     )
 
 
+def prepare_checked_room(documents: Mapping[tuple[str, str], tuple[dict[str, object], ReportInput]]) -> RoomPreparation:
+    """已驗方案只看房間、材料與家具規格的那一段，給同一間房的其他擺位共用；輸入的取法跟 ``_solve_plan``／``_solve_box`` 一樣。"""
+    first = next(iter(documents.values()))[1]
+    solved = report_io.solver_inputs(first)
+    if first.plan is not None:
+        return prepare_plan_room(
+            room=PlanRoom.of(first.plan, solved.room, solved.surface_zones_by_wall),
+            sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
+            materials_by_wall=plan_wall_materials(solved.materials_by_wall, solved.surface_zones_by_wall),
+            scattering_by_wall=solved.scattering_by_wall, reflection_order_k=solved.reflection_order_k,
+            low_frequency_axis=solved.low_frequency_axis, corner_materials=first.plan.corner_materials,
+            furniture=solved.furniture)
+    return prepare_box_room(
+        room=solved.room, sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
+        materials_by_wall=solved.materials_by_wall, scattering_by_wall=solved.scattering_by_wall,
+        reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
+        furniture=solved.furniture, surface_zones_by_wall=solved.surface_zones_by_wall)
+
+
 def solve_scheme_physics(
     scheme: Scheme | object, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
 ) -> tuple[Scheme, SchemePhysics]:
@@ -130,10 +151,13 @@ def solve_checked_physics(
     documents: dict[tuple[str, str], tuple[dict[str, object], ReportInput]],
     *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
     fem_energies: Mapping[tuple[str, str], Sequence[float]] | None = None,
+    preparation: RoomPreparation | None = None,
 ) -> SchemePhysics:
     """已經過 ``checked_inputs`` 的方案與逐對輸入：批次求解一次並組物理零件。
 
     主管線先驗每一對、再讀品質登記簿、最後才求解（錯誤先後跟拆分前一樣），所以驗與解分兩支。
+    ``preparation`` 是同一間房、同一組材料已經算好的那一段（:func:`prepare_checked_room`，#1974）；鑰匙不符照實拒收，
+    沒給就自己算，兩條路走同一段組裝、結果逐位相同。
     """
     first = next(iter(documents.values()))[1]
     solved = report_io.solver_inputs(first)
@@ -141,9 +165,11 @@ def solve_checked_physics(
     fem = fem_inputs(scheme, solved, materials_by_wall=solved.materials_by_wall)
     before_solve = time.perf_counter()
     if first.plan is not None:
-        raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
+        raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel,
+                          preparation)
     else:
-        raw = _solve_box(solved, fem.room, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
+        raw = _solve_box(solved, fem.room, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel,
+                          preparation)
     before_output = time.perf_counter()
     shared = shared_output_rows(first, solved)
     pairs = tuple(_pair(scheme, key, *documents[key], raw[key], shared, solved=solved, contact_rel=contact_rel)
@@ -160,7 +186,8 @@ def solve_checked_physics(
 
 def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Point], receivers: Mapping[str, Point],
                 capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
-                contact_rel: float | None) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
+                contact_rel: float | None, preparation: RoomPreparation | None = None,
+                ) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
     """非長方形房間（#1403）走房間殼那一路；家具與天雲跟長方體那一路同一套（第四刀 b），牆面上的矩形分區照外框那一面的
     座標切開平面的牆（第四刀 d）；整面一種材料（含構造與實測）照外框那一面的材料走。"""
     materials = plan_wall_materials(solved.materials_by_wall, solved.surface_zones_by_wall)
@@ -173,12 +200,13 @@ def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Poin
                                      corner_materials=tuple(item.material for item in (plan.corner_materials or {}).values())),
         reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
         fem_energies=fem_energies, corner_materials=plan.corner_materials,
-        furniture=solved.furniture, contact_rel=contact_rel)
+        furniture=solved.furniture, contact_rel=contact_rel, preparation=preparation)
 
 
 def _solve_box(solved: SolverInputs, room: Room, sources: Mapping[str, Point], receivers: Mapping[str, Point],
                capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
-               contact_rel: float | None) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
+               contact_rel: float | None, preparation: RoomPreparation | None = None,
+               ) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
     return three_lane_report.solve_three_lane_reports(
         source_model=solved.source_model, room=room,
         sources=sources, receivers=receivers,
@@ -192,5 +220,5 @@ def _solve_box(solved: SolverInputs, room: Room, sources: Mapping[str, Point], r
                     report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall)),
         surface_zones_by_wall=solved.surface_zones_by_wall,
         fem_energies=fem_energies,
-        furniture=solved.furniture, contact_rel=contact_rel,
+        furniture=solved.furniture, contact_rel=contact_rel, preparation=preparation,
     )
