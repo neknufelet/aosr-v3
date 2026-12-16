@@ -81,8 +81,19 @@ def test_whole_room_spans_follow_the_largest_room_and_registry_defaults() -> Non
         "far_control_min_front_distance_m": advanced_default("room_search.far_control_m"),
         "area_control_max_spread": advanced_default("room_search.area_spread"),
         "area_control_min_difference": advanced_default("room_search.area_difference")}
-    for key in ("n_startup_trials", "batch_size", "max_workers"):
+    for key in ("batch_size", "max_workers"):
         assert body[key] == advanced_default(f"search.{key}")
+
+
+def test_room_search_starts_with_48_random_rooms_and_placement_search_keeps_12(tmp_path: Path) -> None:
+    """起點隨機題數（#1977，老闆 2026-12-16；共用搜尋流程紙第十一節第 4 條）：01 搜房型 48，02 搜擺位照舊 12。"""
+    body = room_search_settings(ready_project(), {"room_range": RANGE}, today=DAY)
+    assert body["n_startup_trials"] == advanced_default("room_search.n_startup_trials") == 48
+    assert advanced_default("search.n_startup_trials") == 12
+    jobs = _jobs(tmp_path)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    assert saved["n_startup_trials"] == 48  # 真的交給搜尋程式的那一份
 
 
 def test_budget_typed_beside_the_button_wins_and_bad_values_are_refused() -> None:
