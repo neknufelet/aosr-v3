@@ -75,10 +75,10 @@ def _read(store: SearchStore, row: ledger.LedgerRow, layer: int | None = None) -
         return StageOneReportRow(number, row, None, f"結果讀回失敗：{error}", layer)
 
 
-def _ranked(store: SearchStore, rows: Sequence[ledger.LedgerRow]) -> tuple[StageOneReportRow, ...]:
+def _ranked(store: SearchStore, book: ledger.LedgerRead) -> tuple[StageOneReportRow, ...]:
     """三項並排：照帕累托分層的確定性順序。改成三項以前的資料夾照舊單一合分由小到大，沒有層。"""
-    scored = {row.trial_number: row for row in rows if row.outcome == "scored"}
-    if single_score_folder(rows):
+    scored = {row.trial_number: row for row in book.rows if row.outcome == "scored"}
+    if single_score_folder(book):
         old = sorted(scored.values(), key=lambda row: (row.score if row.score is not None else float("inf"), row.trial_number))
         return tuple(_read(store, row) for row in old)
     points = {number: row.scores for number, row in scored.items() if row.scores is not None}
@@ -88,7 +88,7 @@ def _ranked(store: SearchStore, rows: Sequence[ledger.LedgerRow]) -> tuple[Stage
 
 def stage_one_ranked(store: SearchStore) -> tuple[StageOneReportRow, ...]:
     """報告的順序與讀回守門；挑席只拿這一段，不碰細算摘要（壞的摘要不准擋住重新挑席）。"""
-    return _ranked(store, ledger.read_for(store).rows)
+    return _ranked(store, ledger.read_for(store))
 
 
 def _wall_text(store: SearchStore, single_score: bool, shown: Sequence[StageOneReportRow]) -> str:
@@ -102,10 +102,10 @@ def _wall_text(store: SearchStore, single_score: bool, shown: Sequence[StageOneR
 def build_stage_one_report(store: SearchStore) -> StageOneSearchReport:
     """順序採帳本的三項，分項與峰谷只讀已存結果。"""
     status = SearchStatus.model_validate_json(store.status_path.read_bytes())
-    rows = ledger.read_for(store).rows
-    single = single_score_folder(rows)
-    ranked = _ranked(store, rows)
-    excluded = tuple(_read(store, row) for row in sorted((row for row in rows if row.outcome == "excluded"),
+    book = ledger.read_for(store)
+    single = single_score_folder(book)
+    ranked = _ranked(store, book)
+    excluded = tuple(_read(store, row) for row in sorted((row for row in book.rows if row.outcome == "excluded"),
                                                          key=lambda row: row.trial_number))
     return StageOneSearchReport(_wall_text(store, single, (*ranked, *excluded)), status, ranked, excluded,
         stage_one_refine_lines(store), stage_one_post_check_lines(store), time_limit_lines(store),

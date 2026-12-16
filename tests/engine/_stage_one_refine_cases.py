@@ -47,7 +47,7 @@ def pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     """rooms 給了就換成房間搜尋：帳本每題記自己的長寬（高固定 3 m），挑席的面積照帳本算。
 
     第二格是三項分數；只寫一個數字就是三項都是它——數字小的三項都贏，帕累托順序剛好就是由小到大。
-    ``legacy`` 寫成 #1966 以前的樣子：一個合分、用原牆算，給「舊資料夾讀得回來」的考卷。"""
+    ``legacy`` 寫成 #1966 以前的樣子：舊制表頭、一個合分、用原牆算，給「舊資料夾讀得回來」的考卷。"""
     project = stage.scheme() if project is None else project
     thresholds = {} if area is None else {"area_control_max_spread": area[0], "area_control_min_difference": area[1]}
     settings = SearchSettings.model_validate(settings_document() | {"purpose": project.purpose,
@@ -58,8 +58,10 @@ def pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     store = SearchStore.create(tmp_path / "searches", project=project, settings=settings,
         identity=SearchIdentity(kwargs["physics_identity"], kwargs["program_fingerprint"], purpose_settings(project.purpose)),
         versions={"python": "test", "numpy": "test", "optuna": "test"})
-    from tests.engine._search_stage_one_cases import placed_slices
-    book = ledger.create_for(store)
+    from tests.engine._search_stage_one_cases import make_old_ledger, placed_slices
+    if legacy:
+        make_old_ledger(store)
+    book = ledger.Ledger(store.ledger_path) if legacy else ledger.create_for(store)
     x, y, z = project.receiver_set.primary.position_m
     template = None
     for number, score, peak, distance in rows:

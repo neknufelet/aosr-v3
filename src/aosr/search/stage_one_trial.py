@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from aosr.reporting.scheme import Scheme
@@ -52,18 +52,17 @@ def prepare_trial(store: SearchStore, number: int, unit: Mapping[str, float]) ->
     return PreparedTrial(meters, None, layout.to_scheme(project, placement, f"{store.search_id}-trial-{number:06d}"))
 
 
-def single_score_folder(rows: Sequence[ledger.LedgerRow]) -> bool:
-    """帳本是不是 #1966 以前的單一合分；兩種混在同一本就是壞帳本，直接報錯。"""
-    scored = [row for row in rows if row.outcome == "scored"]
-    old = [row for row in scored if row.scores is None]
-    if old and len(old) != len(scored):
-        raise ValueError("第一階段帳本同時有單一合分與三項分數，不能排在同一張表")
-    return bool(old)
+def single_score_folder(book: ledger.LedgerRead) -> bool:
+    """帳本是不是 #1966 以前的單一合分：只看表頭，一列分數都沒有也分得出；計分列跟表頭不是同一制就是壞帳本，直接報錯。"""
+    old = ledger.single_objective(book.header)
+    if any((row.scores is None) != old for row in book.rows if row.outcome == "scored"):
+        raise ValueError("第一階段帳本的計分列跟表頭不是同一制（單一合分與三項分數混在一起），不能排在同一張表")
+    return old
 
 
 def reject_single_score(store: SearchStore) -> None:
-    """接著搜、接著細算之前先擋：舊資料夾的合分跟三項不是同一把尺。"""
-    if single_score_folder(ledger.read_for(store).rows):
+    """接著搜、接著細算之前、寫任何檔之前先擋：舊資料夾的合分跟三項不是同一把尺。"""
+    if ledger.starts_single_objective(store.ledger_path):
         raise ValueError(SINGLE_SCORE_FOLDER)
 
 
@@ -83,6 +82,6 @@ def real_walls_scheme(store: SearchStore, number: int) -> Scheme:
 
 def adoption_scheme(store: SearchStore, number: int) -> Scheme:
     """01 採用與 3D 要看的那一間：使用者自己的牆與門窗。舊資料夾本來就用真牆算，照舊讀細算結果裡的方案。"""
-    if single_score_folder(ledger.read_for(store).rows):
+    if single_score_folder(ledger.read_for(store)):
         return load_stage_one_result(store.refine_result_path(number)).scheme
     return real_walls_scheme(store, number)

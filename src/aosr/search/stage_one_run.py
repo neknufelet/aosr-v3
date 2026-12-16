@@ -25,7 +25,7 @@ from aosr.search.run import (
 )
 from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Scored, TimedOut
 from aosr.search.stage_one_pareto import AXIS_COUNT, pareto_progress, stage_one_axes
-from aosr.search.stage_one_trial import SINGLE_SCORE_FOLDER, prepare_trial, single_score_folder
+from aosr.search.stage_one_trial import prepare_trial, reject_single_score, single_score_folder
 from aosr.search.stage_one_worker import (
     StageOneComputed, StageOneComputeFunction, StageOneTimedOut, check_stage_one_result,
 )
@@ -230,14 +230,14 @@ def _require_stage_one(store: SearchStore) -> None:
     store.settings.require_execution()
 
 
-def _reject_old_rows(store: SearchStore) -> None:
-    """帳本讀不回的照舊交給下面那一道標中斷；讀得回而是單一合分的，動手前就拒絕。"""
+def _reject_old_ledger(store: SearchStore) -> None:
+    """表頭是舊制就在動手前拒絕，不管有沒有計分列；新制讀不回的照舊交給下面那一道標中斷，計分列跟表頭不同制的直接報錯。"""
+    reject_single_score(store)
     try:
-        rows = ledger.read_for(store).rows
+        book = ledger.read_for(store)
     except (OSError, ValueError):
         return
-    if single_score_folder(rows):
-        raise ValueError(SINGLE_SCORE_FOLDER)
+    single_score_folder(book)
 
 
 def start_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunction, probe: IdentityProbe,
@@ -261,7 +261,7 @@ def resume_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
         raise ValueError(f"狀態檔讀不回來（{error}），不能判斷這次搜尋停了沒，拒絕接續") from error
     if previous.state != "running":
         raise ValueError(f"搜尋已停止（{previous.state}），不能接續")
-    _reject_old_rows(store)
+    _reject_old_ledger(store)
     if store.settings.search_time_budget_s is not None and not previous.timed_from_start:
         # 狀態檔遺失後重建的秒數是空的：先前花掉多少追不回來，不把不知道的成本當零再跑一整份預算（審查）。
         raise ValueError("設了搜尋時間預算，但狀態檔不是從開搜尋起就有計時（遺失後重建），先前用掉的搜尋時間追不回來，拒絕接續")

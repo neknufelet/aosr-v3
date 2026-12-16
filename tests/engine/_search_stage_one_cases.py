@@ -1,6 +1,8 @@
 """第一階段搜尋考卷：只造有限元素能量，保存完整合法結果。"""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -54,6 +56,32 @@ def make_store(tmp_path: Path, *, workers: int = 1, budget: int = 9, layout: Lay
         versions={"python": "test", "numpy": "test", "optuna": "test"})
 
 
+def old_header_line(store: SearchStore) -> bytes:
+    """#1966 以前第一階段帳本的第一行：逐格照當時的寫法手寫（固定房間第一版、房間也搜第二版），不經過現在的表頭程式。"""
+    from aosr.search.layout import meter_quantities_for, space_for
+    settings, identity = store.settings, store.identity
+    project = store.project.model_dump(mode="json")
+    if project["furniture"] is None:
+        project.pop("furniture")
+    rooms = settings.layout.room_range is not None
+    sampler = settings.sampler_settings()
+    document = {"ledger_version": f"aosr.search_ledger.v{2 if rooms else 1}", "search_id": store.search_id,
+        "settings_fingerprint": settings.fingerprint,
+        "project_fingerprint": hashlib.sha256(json.dumps(project, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
+        "sampler": {"seed": sampler.seed, "n_startup_trials": sampler.n_startup_trials, "constant_liar": sampler.constant_liar},
+        "batch_size": settings.batch_size, "search_space": {name: list(edges) for name, edges in space_for(settings.layout).items()},
+        "physics_identity": identity.physics_identity, "program_fingerprint": identity.program_fingerprint,
+        "purpose_fingerprint": identity.purpose_settings.fingerprint,
+        **({"meter_quantities": list(meter_quantities_for(settings.layout))} if rooms else {})}
+    return (json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n").encode()
+
+
+def make_old_ledger(store: SearchStore) -> None:
+    """把帳本第一行換成（或新寫成）舊制表頭；後面的列一個位元都不動。"""
+    rows = store.ledger_path.read_bytes().splitlines(keepends=True)[1:] if store.ledger_path.exists() else []
+    store.ledger_path.write_bytes(b"".join([old_header_line(store), *rows]))
+
+
 class Killed(BaseException):
     """模擬沒有執行錯誤出口的強制結束。"""
 
@@ -95,10 +123,11 @@ class FakeCompute:
     def __init__(self, store: SearchStore, monkeypatch: pytest.MonkeyPatch, *,
                  unavailable: frozenset[int] = frozenset(), different: frozenset[int] = frozenset(),
                  other_ruler: frozenset[int] = frozenset(), kill_after: int | None = None,
-                 real_unavailable: frozenset[int] = frozenset(), real_error: Mapping[int, BaseException] | None = None) -> None:
+                 real_unavailable: frozenset[int] = frozenset(), real_error: Mapping[int, BaseException] | None = None,
+                 real_other_ruler: frozenset[int] = frozenset()) -> None:
         self.store, self.monkeypatch = store, monkeypatch
         self.unavailable, self.different, self.other_ruler = unavailable, different, other_ruler
-        self.real_unavailable, self.real_error = real_unavailable, dict(real_error or {})
+        self.real_unavailable, self.real_error, self.real_other_ruler = real_unavailable, dict(real_error or {}), real_other_ruler
         self.kill_after = kill_after
         self.calls: list[int] = []
         self.real_calls: list[int] = []
@@ -124,7 +153,7 @@ class FakeCompute:
                 from aosr.scoring.stage_one_score import score_stage_one
                 settings = replace(result.score_settings, fingerprint="a" * 64)
                 result = result.model_copy(update={"score_settings": settings, "score": score_stage_one(result.evaluation, settings)})
-            if not real and number in self.other_ruler:
+            if number in (self.real_other_ruler if real else self.other_ruler):
                 result = other_ruler_result(result)
             SearchStore.scheme_path_for(job.result_path).write_text(job.scheme.model_dump_json())
             save_stage_one_result(result, job.result_path)

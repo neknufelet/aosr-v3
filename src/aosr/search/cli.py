@@ -320,6 +320,15 @@ def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: St
         return _stage_one_refine_command(args, store, factory, registry_path, lock_fd=lock_fd, modal_runner=modal_runner)
     if args.command == "auto":
         return _stage_one_auto_command(args, store, factory, registry_path, lock_fd=lock_fd, modal_runner=modal_runner)
+    if args.command == "resume":
+        # 舊制資料夾只能讀：在這裡擋下就不走 _failed，不把它的狀態從進行中改寫成失敗（#1989 審查）。
+        from aosr.search.stage_one_trial import reject_single_score
+
+        try:
+            reject_single_score(store)
+        except ValueError as error:
+            _stderr(f"{_command_failure_prefix(args.command)}失敗：{error}\n")
+            return 1
 
     try:
         compute = _stage_one_compute(args, store, factory, lock_fd=lock_fd,
