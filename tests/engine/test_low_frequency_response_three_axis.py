@@ -1,7 +1,7 @@
 """#1986：第二階段「低頻頻響」改用三項低頻尺（``sum3``）；量法、代價、比較身分、讀回等級與舊檔。
 
 曲線全用程式造；答案從 ``_low_frequency_three_axis_reference`` 獨立硬算。舊版存檔那一份
-（``data/low_frequency_response_v1_evaluation.json``）是改尺前的程式對合成控制組 ``wall-1`` 實跑存下的，不是改字串假裝的。
+（``tests/engine/data/low_frequency_response_v1_evaluation.json``）是改尺前的程式對合成控制組 ``wall-1`` 實跑存下的，不是改字串假裝的。
 """
 from __future__ import annotations
 
@@ -15,9 +15,12 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, WeightTable, load_quality_targets
+from aosr.gui.placement_rows import _low_frequency
 from aosr.gui.result_list import ResultList
 from aosr.gui.jobs import ResultStatus
-from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
+from aosr.gui.result_summary import build_summary
+from aosr.gui.result_view import build_result_view
+from aosr.reporting.evaluation import LoadedResult, ResultStanding, _shown_as_stored, load_result
 from aosr.reporting.low_frequency_display import low_frequency_response_note
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
@@ -280,3 +283,43 @@ def test_an_old_payload_is_never_ranked_with_the_new_ruler(saved: SchemeResult) 
     """沒重新量就直接送進排名：照實拒收，不拿舊的兩項分混排。"""
     with pytest.raises(ValueError, match="舊版"):
         rank_candidates([_v1(saved).candidate], _registry(), _context(saved))
+
+
+def _figures(result: SchemeResult) -> dict[str, tuple[str, str, dict[str, str]]]:
+    view = build_result_view(result, quality_targets_path=TARGETS)
+    return {item.key: (item.value_text, item.detail_text, item.channels)
+            for item in build_summary(result, view, _registry()).figures if item.key in ("low_frequency", "seats")}
+
+
+def test_result_page_figures_keep_their_meaning_under_the_new_ruler(saved: SchemeResult) -> None:
+    """主位低頻起伏仍是主位扣掉自己那條直線的均方根（30–300 Hz）、標明不計分；座位間差異是新尺的座位差。答案另外算。"""
+    hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
+    seats = {"left": ref.rough_seats(hz, 1), "right": ref.rough_seats(hz, 101)}
+    own = {side: ref.band_rms(hz, ref.off_own_line(hz, item["main"]), ref.FIT) for side, item in seats.items()}
+    spread = {side: ref.curve_numbers(hz, item)["seat_rms_db"] for side, item in seats.items()}
+    low = _measured(_curves(), _registry()).model_copy(update={"candidate_id": saved.scheme.scheme_id})
+    figures = _figures(saved.model_copy(update={"candidate": saved.candidate.model_copy(update={"evaluations": tuple(
+        low if item.category is LF else item for item in saved.candidate.evaluations)})}))
+    assert figures["low_frequency"] == (f"{sum(own.values()) / 2:.1f} dB", "30–300 Hz · 不計分",
+                                        {side: f"{value:.1f} dB" for side, value in own.items()})
+    assert figures["seats"] == (f"{sum(spread.values()) / 2:.1f} dB", "主位與周圍 6 點",
+                                {side: f"{value:.1f} dB" for side, value in spread.items()})
+    assert len(set(figures["low_frequency"][2].values())) == 2  # 左右不同，分得出「兩支都印同一支」
+
+
+def test_placement_rows_of_an_old_search_keep_the_stored_numbers(saved: SchemeResult) -> None:
+    """02 搜尋列表直接讀存檔、不重新量：舊搜尋照印存下的舊數字（兩支取較差），不空掉也不改寫。"""
+    old = _v1(saved)
+    speakers = json.loads(V1.read_text(encoding="utf-8"))["payload"]["evaluation"]["speakers"]
+    want = tuple(max(item["payload"][name] for item in speakers) for name in ("own_line_ripple_rms_db", "seat_robustness_rms_db"))
+    assert _low_frequency(old.model_dump(mode="json")) == want
+
+
+def test_an_old_result_shown_as_stored_still_opens(saved: SchemeResult) -> None:
+    """物理過期、現在重新量不了、只能照存檔顯示的舊檔：低頻頻響那一類拿掉並講明，其餘照樣排得出來，不整頁打不開。"""
+    old = _v1(saved)
+    shown, note = _shown_as_stored(old.model_dump(mode="json"), old.candidate, TARGETS)
+    assert {item.category for item in old.candidate.evaluations} - {item.category for item in shown.candidate.evaluations} == {LF}
+    assert note.endswith("這幾類現在的評分不認得，先不顯示：低頻頻響")
+    assert build_result_view(shown, quality_targets_path=TARGETS).ranking_status == "rankable"
+    assert _figures(shown)["low_frequency"][0] == "量不到"

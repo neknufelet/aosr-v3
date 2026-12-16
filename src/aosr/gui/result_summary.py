@@ -23,7 +23,7 @@ from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
-from aosr.scoring.low_frequency_response_contract import LegacyLowFrequencyResponsePayload, LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
 from aosr.scoring.reflections_cost import _flutter_reason
 from aosr.scoring.timbre_cost import timbre_review_alerts
@@ -104,10 +104,10 @@ def _mixed_text(bands: list[ReverberationBandView]) -> str:
 def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "seats"]) -> SummaryFigure:
     payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
     own, span = dict[str, float](), ""
-    if isinstance(payload, LowFrequencyResponsePayload | LegacyLowFrequencyResponsePayload):
-        own, (low, high) = ((payload.ripples_db, payload.ripple_range_hz) if key == "low_frequency" else
-                            (payload.seat_differences_db, payload.seat_range_hz))
-        span = f"{low:g}–{high:g} Hz"
+    if isinstance(payload, LowFrequencyResponsePayload):
+        own = payload.ripples_db if key == "low_frequency" else payload.seat_differences_db
+        low, high = payload.ripple_range_hz
+        span = f"{low:g}–{high:g} Hz · 不計分"  # 三項低頻尺不含主位起伏，這一格只列出。
     around = sum(1 for point in result.scheme.receiver_set.points if point.role.value == "surrounding")
     detail = span if key == "low_frequency" else f"主位與周圍 {around} 點"
     return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value,

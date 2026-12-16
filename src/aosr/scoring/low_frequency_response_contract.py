@@ -57,10 +57,6 @@ class LowFrequencyResponsePayload(FrozenModel):
         return self.evaluation.measure.line_fit_range_hz
 
     @property
-    def seat_range_hz(self) -> FrequencyRange:
-        return self.evaluation.measure.seat_range_hz
-
-    @property
     def ripples_db(self) -> dict[str, float]:
         """喇叭代號 → 主位低頻起伏。"""
         return dict(zip(self.speaker_ids, self.primary_ripple_rms_db, strict=True))
@@ -83,14 +79,6 @@ class LegacyLowFrequencyResponsePayload(FrozenModel):
     worst_channel: WorstChannel
     channel_summation: str
     channel_summation_text: str
-
-    @property
-    def ripple_range_hz(self) -> FrequencyRange:
-        return self.scored_range_hz
-
-    @property
-    def seat_range_hz(self) -> FrequencyRange:
-        return self.scored_range_hz
 
     @property
     def ripples_db(self) -> dict[str, float]:
