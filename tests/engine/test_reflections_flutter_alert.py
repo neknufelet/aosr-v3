@@ -176,7 +176,7 @@ def test_flutter_alert_does_not_move_candidate_in_two_row_ranking() -> None:
         reason_codes=())})
     channels = tuple(channel.model_copy(update={"zones": tuple(
         zone.model_copy(update={"points": tuple(point.model_copy(update={
-            "strongest_level_db": point.strongest_level_db + 5.0})
+            "earlier_candidates": (), "strongest_level_db": point.strongest_level_db + 5.0})
             if point.strongest_level_db is not None else point for point in zone.points)})
         for zone in channel.zones)}) for channel in measured.payload.channels)
     worse = measured.model_copy(update={

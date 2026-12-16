@@ -4,18 +4,21 @@
 """
 from __future__ import annotations
 
+import json
 from itertools import product
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from aosr.config.quality_targets import QualityPurpose, SettingEntry, TargetEntry, load_quality_targets
 from aosr.reporting.display import LABELS
-from aosr.scoring.contract import Flag
+from aosr.scoring.contract import CategoryEvaluation, Flag
 from aosr.scoring.direction_zones import DirectionZone
-from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+from aosr.scoring.reflections_contract import ReflectionChannel, ReflectionsAndEchoPayload
 from aosr.scoring.reflections_cost import cost_reflections_evaluation, reflections_registry_sources
 from tests.engine import _reflection_time_weight_cases as cases
 from tests.engine._reflection_time_weight_cases import HOME, RFZ, Echo
@@ -250,3 +253,139 @@ def test_only_undominated_earlier_candidates_are_kept_and_old_files_still_load()
     old = ReflectionsAndEchoPayload.model_validate(document)
     costed = cost_reflections_evaluation(measured.model_copy(update={"payload": old}), cases.purpose(HOME), "old")
     assert cases.components(costed)["left.rear"] * SCALE_DB == pytest.approx(0.55, abs=1e-9)
+
+
+# ---- 候選要對得上同區路徑與總能量（#1988 第 1 輪返工）----
+
+SILENT = float("-inf")
+ZERO_PATH, OVER_TOTAL = "零能量路徑", "超過同區總能量"
+
+
+def _payload(evaluated: CategoryEvaluation) -> ReflectionsAndEchoPayload:
+    assert isinstance(evaluated.payload, ReflectionsAndEchoPayload)
+    return evaluated.payload
+
+
+def _delay(evaluated: CategoryEvaluation, zone: DirectionZone, near_ms: float) -> float:
+    """左聲道同區那條路徑存進檔裡的延遲（減過直達延遲，跟整數毫秒差在最後幾位）。"""
+    found = {path.relative_direct_delay_s for path in _payload(evaluated).channels[0].reflections
+             if path.zone is zone and path.relative_direct_delay_s == pytest.approx(near_ms / 1000.0, abs=1e-12)}
+    assert len(found) == 1
+    return found.pop()
+
+
+def _forged(evaluated: CategoryEvaluation, zone: DirectionZone, candidates: list[list[float]]) -> dict[str, Any]:
+    """整份評估寫成 JSON 文件，只把左聲道那一區每個頻點的較早候選換掉，其餘一字不動。"""
+    document: dict[str, Any] = json.loads(evaluated.model_dump_json())
+    target = next(item for item in document["payload"]["channels"][0]["zones"] if item["zone"] == zone.value)
+    assert target["points"]
+    for point in target["points"]:
+        point["earlier_candidates"] = candidates
+    return document
+
+
+def _assert_rejected(document: dict[str, Any], message: str) -> None:
+    """單獨讀 payload、讀整份評估，兩個 JSON 入口都要拒收。"""
+    with pytest.raises(ValidationError, match=message):
+        ReflectionsAndEchoPayload.model_validate_json(json.dumps(document["payload"]))
+    with pytest.raises(ValidationError, match=message):
+        CategoryEvaluation.model_validate_json(json.dumps(document))
+
+
+def _assert_accepted(evaluated: CategoryEvaluation) -> None:
+    payload = _payload(evaluated)
+    assert ReflectionsAndEchoPayload.model_validate_json(payload.model_dump_json()) == payload
+    assert CategoryEvaluation.model_validate_json(evaluated.model_dump_json()) == evaluated
+
+
+def test_candidate_cannot_borrow_the_delay_of_a_silent_path() -> None:
+    """2 ms 那條全頻零能量，偽填 (−9.1 dB, 2 ms) 會把前區超標從 0.55 墊成 0.855 dB。
+
+    同區另有 18、19 ms 兩條 −9 dB，總能量約 −5.99 dB，裝得下候選加最強的 −6.04 dB：總能量那道檢查看不出來，只有路徑
+    這道擋得住。
+    """
+    evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0), Echo(FRONT, 19.0, -9.0)))
+    honest = cost_reflections_evaluation(evaluated, cases.purpose(HOME), "honest")
+    assert cases.components(honest)["left.front"] * SCALE_DB == pytest.approx(0.55, abs=1e-9)
+    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), ZERO_PATH)
+
+
+def test_silent_path_borrowing_is_rejected_when_the_zone_has_no_spare_energy() -> None:
+    """審查原本那個反例：同區只有 2 ms 零能量與 18 ms −9 dB；兩道檢查都不放行，先響哪一道不限。"""
+    evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0)))
+    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), f"{ZERO_PATH}|{OVER_TOTAL}")
+
+
+def test_furnished_channel_cannot_borrow_an_approximately_silent_path() -> None:
+    """有家具的聲道用「近似零能量」那個原因碼，一樣不准借。"""
+    evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0), Echo(FRONT, 19.0, -9.0)))
+    delay = _delay(evaluated, FRONT, 2.0)
+
+    def channel(document: dict[str, Any]) -> str:
+        text = json.dumps({**document["payload"]["channels"][0], "coverage": "approximate"})
+        for code in ("zero_reflection_energy", "no_reflection_in_zone_point"):
+            text = text.replace(f'"{code}"', f'"approximate_{code}"')
+        return text
+
+    honest = ReflectionChannel.model_validate_json(channel(json.loads(evaluated.model_dump_json())))
+    silent = next(path for path in honest.reflections if path.relative_direct_delay_s == delay)
+    assert silent.broadband_reason_codes == ("approximate_zero_reflection_energy",)
+    with pytest.raises(ValidationError, match=ZERO_PATH):
+        ReflectionChannel.model_validate_json(channel(_forged(evaluated, FRONT, [[-9.1, delay]])))
+
+
+def test_candidates_plus_strongest_cannot_exceed_the_zone_total() -> None:
+    """2 ms −30 dB、18 ms −9 dB 的同區總能量是 −8.9656 dB；候選偽填成 −9.1 dB，兩條加起來至少 −6.0394 dB。"""
+    evaluated = cases.evaluate((Echo(FRONT, 2.0, -30.0), Echo(FRONT, 18.0, -9.0)))
+    front = next(zone for zone in _payload(evaluated).channels[0].zones if zone.zone is FRONT)
+    assert [point.total_energy_db.value for point in front.points] == pytest.approx([-8.965639052] * len(front.points))
+    _assert_accepted(evaluated)
+    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), OVER_TOTAL)
+
+
+def test_every_earlier_candidate_counts_towards_the_zone_total() -> None:
+    """三條候選各自跟最強那條相加都裝得下，全部加起來才超過：少算一條就漏掉。"""
+    evaluated = cases.evaluate((Echo(FRONT, 2.0, -20.0), Echo(FRONT, 5.0, -19.0), Echo(FRONT, 9.0, -18.0),
+                                Echo(FRONT, 18.0, -9.0)))
+    _assert_accepted(evaluated)
+    delays = [_delay(evaluated, FRONT, value) for value in (2.0, 5.0, 9.0)]
+    _assert_rejected(_forged(evaluated, FRONT, [[-17.0, delay] for delay in delays]), OVER_TOTAL)
+
+
+@pytest.mark.parametrize("pair", [(SILENT, -9.2), (-9.2, SILENT)])
+def test_same_delay_with_one_sounding_path_is_accepted(pair: tuple[float, float]) -> None:
+    """同區同延遲兩條，一條零能量、一條有能量：候選是有能量那條的，誰先誰後都照收。"""
+    evaluated = cases.evaluate((*(Echo(REAR, 2.0, level) for level in pair), Echo(REAR, 18.0, -9.0)))
+    rear = next(zone for zone in _payload(evaluated).channels[0].zones if zone.zone is REAR)
+    assert all([level for level, _ in point.earlier_candidates] == pytest.approx([-9.2]) for point in rear.points)
+    _assert_accepted(evaluated)
+
+
+def test_paths_sounding_at_one_or_only_unscored_frequencies_are_accepted() -> None:
+    """只在一個評估頻點有能量的照樣當候選；只在評估範圍外有能量的標零能量，本來就不會是候選。兩種檔都照收。"""
+    one_point = tuple(-9.2 if hz == 1000.0 else SILENT for hz in cases.AXIS_HZ)
+    outside = tuple(SILENT if 300.0 <= hz <= 8000.0 else -9.2 for hz in cases.AXIS_HZ)
+    assert any(level > SILENT for level in outside)
+    evaluated = cases.evaluate((Echo(REAR, 2.0, one_point), Echo(REAR, 18.0, -9.0),
+                                Echo(FRONT, 2.0, outside), Echo(FRONT, 18.0, -9.0)))
+    zones = {zone.zone: zone for zone in _payload(evaluated).channels[0].zones}
+    assert [point.frequency_hz for point in zones[REAR].points if point.earlier_candidates] == [1000.0]
+    assert not any(point.earlier_candidates for point in zones[FRONT].points)
+    _assert_accepted(evaluated)
+
+
+def test_old_json_without_the_candidate_field_still_loads() -> None:
+    """舊結果檔沒有這一欄；就算同區有零能量路徑也照收，讀回只剩最強那一條。"""
+    evaluated = cases.evaluate((Echo(REAR, 1.0, SILENT), Echo(REAR, 2.0, -9.2), Echo(REAR, 18.0, -9.0)))
+    document = json.loads(evaluated.model_dump_json())
+    removed = [point.pop("earlier_candidates", None) for channel in document["payload"]["channels"]
+               for zone in channel["zones"] for point in zone["points"]]
+    assert any(removed)
+    old = _payload(CategoryEvaluation.model_validate_json(json.dumps(document)))
+    assert all(len(point.skyline) <= 1 for channel in old.channels for zone in channel.zones for point in zone.points)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_computed_results_always_pass_the_candidate_checks(seed: int) -> None:
+    """真的算出來的多路徑結果不准被誤擋。"""
+    _assert_accepted(cases.evaluate(_random_echoes(seed)))

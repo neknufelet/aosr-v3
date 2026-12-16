@@ -34,6 +34,8 @@ _ZERO_ENERGY: Final[frozenset[ReasonCode]] = frozenset({
 _EMPTY_ZONE: Final[frozenset[ReasonCode]] = frozenset({
     ReasonCode.NO_REFLECTION_IN_ZONE_POINT, ReasonCode.APPROXIMATE_NO_REFLECTION_IN_ZONE_POINT,
 })
+# 候選加最強重新合計時，只讓給 dB 與能量來回換算的浮點捨入；不是量測或計分的容差。
+_ENERGY_SUM_ROUNDING_TOL: Final[float] = 1e-9
 
 class ReflectionSource(StrEnum):
     PATH_TABLE = "path_table"
@@ -114,6 +116,17 @@ class ZonePoint(FrozenModel):
         pairs = tuple(zip(self.skyline, self.skyline[1:]))
         if any(early[1] >= late[1] or early[0] > late[0] for early, late in pairs):
             raise ValueError("較早的候選必須延遲遞增、聲級不遞減，且都早於最強反射")
+        return self
+
+    @model_validator(mode="after")
+    def _candidates_fit_in_total_energy(self) -> Self:
+        """候選與最強延遲各不相同，必是同區不同路徑；它們的能量合計是同區總能量的下界。"""
+        total, peak = self.total_energy_db.value, self.strongest_level_db
+        if not self.earlier_candidates or total is None or peak is None:
+            return self
+        scaled = math.fsum(10.0 ** ((level - peak) / 10.0) for level, _ in self.skyline)
+        if peak + 10.0 * math.log10(scaled) > total + _ENERGY_SUM_ROUNDING_TOL:
+            raise ValueError("較早的候選加最強反射的能量不可超過同區總能量")
         return self
 
     @model_validator(mode="after")
@@ -204,11 +217,16 @@ class ReflectionChannel(FrozenModel):
             if path.source is ReflectionSource.WINDOW_EXTENSION and not self.report_order_k < path.order <= self.computed_order_k:
                 raise ValueError("補算反射階數必須高於主報表且不超過補算階數")
         for zone in self.zones:
-            delays = {path.relative_direct_delay_s for path in self.reflections
-                      if path.zone is zone.zone and path.within_window}
+            inside = [path for path in self.reflections if path.zone is zone.zone and path.within_window]
+            delays = {path.relative_direct_delay_s for path in inside}
+            # 寬頻原因碼跟逐點資料用同一段評估頻帶，標零能量的路徑在每個頻點都是零；同延遲另有一條有能量就算數。
+            sounding = {path.relative_direct_delay_s for path in inside
+                        if not _ZERO_ENERGY.intersection(path.broadband_reason_codes)}
             for point in zone.points:
                 if any(delay not in delays for _, delay in point.earlier_candidates):
                     raise ValueError("較早的候選延遲必須等於同區某條窗內路徑")
+                if any(delay not in sounding for _, delay in point.earlier_candidates):
+                    raise ValueError("較早的候選不可指到零能量路徑的延遲")
                 index = point.strongest_path_index
                 if index is not None and (index >= len(self.reflections) or
                                           self.reflections[index].zone is not zone.zone or
