@@ -86,6 +86,20 @@ def test_without_a_list_the_door_only_keeps_itself_and_the_declared_panels() -> 
     assert WOOL in cast(tuple[str, ...], shown["b"]["allowed"])
 
 
+@pytest.mark.parametrize("mirror, ties", [(None, ()), (DOOR, (("x0@b", "x0@a"),))])
+def test_left_right_symmetry_does_not_carry_wall_material_onto_the_door(
+        mirror: str | None, ties: tuple[tuple[str, str], ...]) -> None:
+    """左右對稱開著（缺那一格就是開）：對面是牆就不綁成一對，對面也是門才綁；門那一區都只剩「不貼」。"""
+    document, settings = room(), design({"mode": "search"})
+    del settings["left_right_symmetry"]
+    if mirror is not None:
+        front_zones(document)["b"]["material"] = surface(mirror)
+    plan = plan_search(Scheme.model_validate(document), DesignSettings.model_validate(settings), GradientRequest(), SETTINGS,
+                       frozenset(TARGETS.fixed), depth_targets=TARGETS)
+    assert plan.ties == ties and plan.allowed["x0@a"] == ("none",)
+    assert ("x0@b" in plan.allowed) is (mirror is not None)
+
+
 def test_ranges_without_a_list_on_a_door_are_narrowed_away_and_with_a_list_refused() -> None:
     """可調範圍只給可調材料：沒寫清單的舊設計設定照收窄、範圍跟著用不到；清單寫了那一種就拒收。"""
     family = SETTINGS.family_by_id(WOOL)
