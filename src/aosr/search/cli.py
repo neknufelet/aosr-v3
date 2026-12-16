@@ -208,7 +208,8 @@ def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: in
              fem_root: Path | None = None) -> Compute:
     return SubprocessCompute(capabilities_path=capabilities, engine_commit=commit,
                              search_id=store.search_id, fem_root=fem_root if fem_root is not None else store.fem_path, lock_fd=lock_fd,
-                             fem=_fem("placement_search_fem"))
+                             fem=_fem("placement_search_fem"),
+                             room_prep_root=store.room_prep_path, physics_identity=store.identity.physics_identity)
 
 
 def _command_failure_prefix(command: str) -> str:

@@ -38,6 +38,7 @@ CANDIDATES_DIR = "candidates"
 REFINE_DIR = "verification"
 REFINE_LEDGER_FILE = f"refine{JSONL_SUFFIX}"
 FEM_DIR = "fem-parts"
+ROOM_PREP_DIR = "room-prep"
 STOP_FILE = "stop"
 REFINE_STOP_FILE = "refine-stop"
 REQUIRED_VERSIONS = frozenset(("python", "optuna", "numpy"))
@@ -317,6 +318,11 @@ class SearchStore:
     def fem_path(self) -> Path:
         """共用分片根目錄；第一次計算才建立，讀舊搜尋不要求它已存在。"""
         return self.path / FEM_DIR
+
+    @property
+    def room_prep_path(self) -> Path:
+        """同一間房共用的房間預備檔（#1974）；第一次計算才建立，讀舊搜尋不要求它已存在，刪掉只是重算一份。"""
+        return self.path / ROOM_PREP_DIR
 
     @property
     def project(self) -> Scheme:
