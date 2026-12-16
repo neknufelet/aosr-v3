@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import ast
+import copy
+import json
 import math
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -427,6 +430,187 @@ def test_results_survive_a_json_round_trip(settings: ThreeAxisSettings) -> None:
         assert ThreeAxisEvaluation.model_validate_json(evaluation.model_dump_json()) == evaluation
         score = score_three_axis(evaluation, settings)
         assert ThreeAxisScore.model_validate_json(score.model_dump_json()) == score
+
+
+# ---- 存檔被動過手腳：單獨一份量測、單獨一份分數都拒收（PR #1990 第 1 輪審查） ----
+
+Json = dict[str, Any]
+
+
+def _documents(settings: ThreeAxisSettings, basis: str) -> tuple[Json, Json]:
+    """一份真的算出來的量測與分數（JSON 型）；座位差六點各不相同、缺低頻也不是零。"""
+    left, right = ref.rough_seats(ref.axis_hz(), 21), ref.rough_seats(ref.axis_hz(), 22)
+    for seats in (left, right):
+        for level in seats.values():
+            level[ref.axis_hz() <= 60.0] -= 6.0
+    data = _pressures(_with_phase(left, 0.0), _with_phase(right, 0.001))
+    evaluation = (evaluate_three_axis(data.speaker_energies(), settings.measure) if basis == "speaker_pair"
+                  else evaluate_coherent_sum(data, settings.measure))
+    return evaluation.model_dump(mode="json"), score_three_axis(evaluation, settings).model_dump(mode="json")
+
+
+def _curve(document: Json, at: int = 0) -> Json:
+    curve = document["payload"]["curves"][at]
+    assert isinstance(curve, dict)
+    return curve
+
+
+def _rename(curve: Json, name: str) -> None:
+    """整條改名：座位裡記的喇叭一起換，單看這一條沒有矛盾。"""
+    for item in (curve, *curve["seats"]):
+        item["speaker_id"] = name
+
+
+def _rename_worst(document: Json, name: str) -> None:
+    for key, point in document["payload"].items():
+        if key.startswith("worst_"):
+            point["speaker_id"] = name
+
+
+def _remean(curve: Json) -> None:
+    """平均照剩下的座位重算：只剩座位本身不對，不讓平均那一條先擋。"""
+    values = [seat["difference_rms_db"] for seat in curve["seats"]]
+    curve["seat_rms_db"] = math.fsum(values) / len(values)
+
+
+def _one_curve(document: Json) -> None:
+    """拿掉第二條，最差點與最差座位都改指剩下那一條：只剩條數不對。"""
+    document["payload"]["curves"].pop()
+    _rename_worst(document, _curve(document)["speaker_id"])
+    document["payload"]["worst_seat"] = _curve(document)["seats"][0]
+
+
+def _extra_curve(document: Json) -> None:
+    document["payload"]["curves"].append(copy.deepcopy(_curve(document)))
+    _rename(_curve(document, -1), "center")
+
+
+def _same_name(document: Json) -> None:
+    _rename(_curve(document, 1), _curve(document)["speaker_id"])
+    _rename_worst(document, _curve(document)["speaker_id"])
+
+
+def _summed_named_left(document: Json) -> None:
+    _rename(_curve(document), "left")
+    _rename_worst(document, "left")
+
+
+def _five_seats(document: Json) -> None:
+    _curve(document)["seats"].pop()
+    _remean(_curve(document))
+
+
+def _seven_seats(document: Json) -> None:
+    _curve(document)["seats"].append({**_curve(document)["seats"][0], "receiver_id": "seventh"})
+    _remean(_curve(document))
+
+
+def _seat_edit(key: str, value: str) -> Callable[[Json], None]:
+    def change(document: Json) -> None:
+        assert _curve(document)["seats"][5][key] != value
+        _curve(document)["seats"][5][key] = value
+    return change
+
+
+def _other_seat_group(document: Json) -> None:
+    """第二條自己六點齊全，只是有一點不是同一個座位：兩條聯集起來會變七點。"""
+    _curve(document, 1)["seats"][0]["receiver_id"] = "other"
+
+
+def _mean_edit(change: Callable[[float], float]) -> Callable[[Json], None]:
+    def damage(document: Json) -> None:
+        _curve(document)["seat_rms_db"] = change(_curve(document)["seat_rms_db"])
+    return damage
+
+
+def _one_seat_louder(document: Json) -> None:
+    _curve(document)["seats"][2]["difference_rms_db"] += 1.0
+
+
+def _worst_of_nobody(document: Json) -> None:
+    document["payload"]["worst_raw_peak_low"]["speaker_id"] = "center"
+
+
+def _worst_seat_not_listed(document: Json) -> None:
+    document["payload"]["worst_seat"]["difference_rms_db"] += 1.0
+
+
+@pytest.mark.parametrize(("basis", "damage", "reason"), [
+    ("speaker_pair", _one_curve, "剛好 2 條"), ("speaker_pair", _extra_curve, "剛好 2 條"),
+    ("speaker_pair", _same_name, "兩支不同的喇叭"),
+    ("coherent_sum", _extra_curve, "剛好 1 條"), ("coherent_sum", _summed_named_left, "疊加那一條"),
+    ("speaker_pair", _five_seats, "周圍方向"), ("coherent_sum", _five_seats, "周圍方向"),
+    ("speaker_pair", _seven_seats, "周圍方向"),
+    ("speaker_pair", _seat_edit("direction_relative_to_primary", "front"), "周圍方向"),
+    ("speaker_pair", _seat_edit("direction_relative_to_primary", "sideways"), "周圍方向"),
+    ("speaker_pair", _seat_edit("receiver_id", "front"), "座位代號"),
+    ("speaker_pair", _seat_edit("speaker_id", "right"), "不是這條曲線的喇叭"),
+    ("speaker_pair", _other_seat_group, "同一組周圍點"),
+    ("speaker_pair", _mean_edit(lambda value: value + 100.0), "六點的平均"),
+    ("coherent_sum", _mean_edit(lambda value: value + 100.0), "六點的平均"),
+    ("speaker_pair", _mean_edit(lambda value: math.nextafter(value, math.inf)), "六點的平均"),
+    ("speaker_pair", _one_seat_louder, "六點的平均"),
+    ("speaker_pair", _worst_of_nobody, "最差"), ("coherent_sum", _worst_seat_not_listed, "最差"),
+])
+def test_tampered_evaluation_is_refused(
+        settings: ThreeAxisSettings, basis: str, damage: Callable[[Json], None], reason: str) -> None:
+    document, _ = _documents(settings, basis)
+    ThreeAxisEvaluation.model_validate_json(json.dumps(document))
+    damage(document)
+    with pytest.raises(ValueError, match=reason):
+        ThreeAxisEvaluation.model_validate_json(json.dumps(document))
+
+
+def _component_edit(key: str, change: Callable[[float], float]) -> Callable[[Json], None]:
+    def damage(score: Json) -> None:
+        score["components"][0][key] = change(score["components"][0][key])
+    return damage
+
+
+def _total_edit(change: Callable[[float], float], *names: str) -> Callable[[Json], None]:
+    def damage(score: Json) -> None:
+        for name in names:
+            score[name] = change(score[name])
+    return damage
+
+
+def _zero_weight(score: Json) -> None:
+    """權重歸零、後面的份量與合計全部跟著重算：只剩「權重必須大於零」擋得住。"""
+    score["components"][0].update(weight=0.0, weighted_cost=0.0)
+    score["axis_low"] = math.fsum(item["weighted_cost"] for item in score["components"] if item["axis"] == "axis_low")
+    score["sum3"] = math.fsum((score["axis_low"], score["axis_mid"], score["axis_seat"]))
+
+
+def _without_axis_weights(score: Json) -> None:
+    score.pop("axis_weights", None)
+
+
+def _two_axis_weights(score: Json) -> None:
+    score["axis_weights"] = [["axis_low", 1.0], ["axis_mid", 1.0]]
+
+
+@pytest.mark.parametrize("basis", ["speaker_pair", "coherent_sum"])
+@pytest.mark.parametrize(("damage", "reason"), [
+    (_total_edit(lambda value: value + 1.0, "sum3"), "三項和"),
+    (_total_edit(lambda value: math.nextafter(value, math.inf), "sum3"), "三項和"),
+    (_total_edit(lambda value: value + 1.0, "axis_low"), "軸分"),
+    (_total_edit(lambda value: value + 1.0, "axis_seat", "sum3"), "軸分"),
+    (_total_edit(lambda value: value + 1.0, "axis_low", "sum3"), "軸分"),
+    (_component_edit("weight", lambda value: value + 3.0), "份量"),
+    (_component_edit("value_db", lambda value: value + 3.0), "份量"),
+    (_component_edit("worse_reference_db", lambda value: value * 2.0), "份量"),
+    (_component_edit("weighted_cost", lambda value: value + 1.0), "份量"),
+    (_zero_weight, "greater than 0"),
+    (_without_axis_weights, "axis_weights"), (_two_axis_weights, "三軸各一次"),
+])
+def test_tampered_bare_score_is_refused(
+        settings: ThreeAxisSettings, basis: str, damage: Callable[[Json], None], reason: str) -> None:
+    """只有一份分數、手上沒有量測也沒有設定：細項到軸分、軸分到三項和都要自己加得起來。"""
+    _, score = _documents(settings, basis)
+    ThreeAxisScore.model_validate_json(json.dumps(score))
+    damage(score)
+    with pytest.raises(ValueError, match=reason):
+        ThreeAxisScore.model_validate_json(json.dumps(score))
 
 
 def test_modules_hold_no_decided_number() -> None:

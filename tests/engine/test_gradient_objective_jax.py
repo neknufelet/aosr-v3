@@ -71,9 +71,12 @@ _PROBE = Path(__file__).with_name("_gradient_objective_jax_probe.py")
 STAGE_ONE_FINGERPRINT = "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc2673f98ea"
 # #1468（2026-12-05）早期反射窗 15→20 ms、出處字串補一句：整份登記簿指紋照新登記簿重錄；低頻類代價指紋是
 # sha256(整份登記簿指紋:第一階段指紋)，跟著重算；第一階段設定指紋不變。
-# #1984（2026-12-16）早期反射時間權重、家用側牆 −6 dB、專業控制室（RFZ）用途：同上兩格重錄，第一階段設定指紋不變。
+# #1984（2026-12-16）早期反射時間權重、家用側牆 −6 dB、專業控制室（RFZ）用途：整份登記簿指紋重錄，第一階段設定指紋不變。
 REGISTRY_FINGERPRINT = "60ffff77d519024686576ad6500fc4c8f49a4d91737b6f560d4e855791d30760"
-LOW_FREQUENCY_COST_FINGERPRINT = "ca9b340f5ceb22efe717cda477aeb842fe3953e737b02303da463a1aae5c9696"
+# #1986 第二階段低頻頻響改用三項低頻尺：這一類的設定指紋換成那把尺自己的；第一階段與整份登記簿兩個值不因它而變。
+THREE_AXIS_FINGERPRINT = "56796291a716aea00025e7666f54382486aa154a1b7693836418bb9d45726b07"
+# 代價指紋是 sha256(整份登記簿指紋:三項低頻尺指紋)：#1984 與 #1986 兩項都進來之後，照上面兩個值重算。
+LOW_FREQUENCY_COST_FINGERPRINT = "83a0153e1349bcbf2b255fd135664eb3f4828d5497bbe302e419c395a08cd40b"
 # #1032：前三階段共用範圍已拆開；下列前七組改釘第三階段專用範圍，第一階段控制組指紋仍在上方。
 # 控制組（審查第 3 條）：原先以主線 a1be64b5 的第一階段原函式（``objective_constants`` ＋ ``objective_from_energies``）對
 # 這一支考卷每一組能量算的舊合分（直接、編譯後，``float.hex``），在主線那一份原始碼上先算好再釘（考卷不叫 git）。
@@ -570,8 +573,8 @@ def test_value_matches_numpy_reference(probe: Record) -> None:
 # ---- 5. 控制組 ----
 
 def test_control_fingerprints_unchanged() -> None:
-    """抓加代理三格動到第一階段名次或第二階段比較身分：第一階段設定指紋、整份登記簿指紋、第二階段低頻頻響類的
-    評估設定指紋與類代價指紋，都等於主線（加三格之前）的值。低頻頻響那條照主對話在主線量的那一組輸入重算。"""
+    """抓加代理三格動到第一階段名次或第二階段比較身分：第一階段設定指紋、整份登記簿指紋都等於主線（加三格之前）的值；
+    第二階段低頻頻響類的評估設定指紋與類代價指紋釘在 #1986 換成三項低頻尺之後的值（換尺本來就該換這兩個）。"""
     registry = load_quality_targets(config_path("quality_targets.toml"))
     assert stage_one_score_settings(registry, PURPOSE).fingerprint == STAGE_ONE_FINGERPRINT
     assert registry.fingerprint == REGISTRY_FINGERPRINT
@@ -585,7 +588,7 @@ def test_control_fingerprints_unchanged() -> None:
         candidate(*speakers, axis=LowFrequencyAxis.SEARCH_48), registry=registry, purpose=PURPOSE,
         scene_fingerprint="a" * 64, placement=POINT_PLACEMENT, provenance=_PROVENANCE)
     payload = measured.payload
-    assert isinstance(payload, LowFrequencyResponsePayload) and payload.settings_fingerprint == STAGE_ONE_FINGERPRINT
+    assert isinstance(payload, LowFrequencyResponsePayload) and payload.settings_fingerprint == THREE_AXIS_FINGERPRINT
     costed = cost_evaluation(measured, registry.stage_one(PURPOSE), registry.fingerprint)
     assert costed.category_cost is not None
     assert costed.category_cost.cost_settings_fingerprint == LOW_FREQUENCY_COST_FINGERPRINT

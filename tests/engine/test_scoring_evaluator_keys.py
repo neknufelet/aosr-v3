@@ -28,10 +28,25 @@ from tests.engine.test_scheme_pipeline import shared_control_result
 
 # 每一條改成另一個合法值（照現在登記簿的值挑，改了要確實跟原值不同）；評估器多讀一條，這裡要補一種改法。
 CHANGED: dict[str, object] = {
-    "stage_one_low_frequency.scored_range_hz": [40.0, 250.0],
-    "stage_one_low_frequency.own_line_ripple_rms_db": 0.2,
-    "stage_one_low_frequency.seat_robustness_rms_db": 0.2,
-    "stage_one_low_frequency.component_weights": 1.5,
+    "low_frequency_three_axis.line_fit_range_hz": [40.0, 300.0],
+    "low_frequency_three_axis.low_band_hz": [30.0, 90.0],
+    "low_frequency_three_axis.mid_band_hz": [110.0, 250.0],
+    "low_frequency_three_axis.bass_range_hz": [30.0, 50.0],
+    "low_frequency_three_axis.bass_reference_range_hz": [110.0, 250.0],
+    "low_frequency_three_axis.seat_range_hz": [40.0, 250.0],
+    "low_frequency_three_axis.smoothing_width_octave": 0.25,
+    "low_frequency_three_axis.trim_per_end": 0.2,
+    "low_frequency_three_axis.wide_dip_rms_low_db": 0.2,
+    "low_frequency_three_axis.raw_peak_rms_low_db": 0.2,
+    "low_frequency_three_axis.bass_deficit_db": 0.2,
+    "low_frequency_three_axis.wide_dip_rms_mid_db": 0.2,
+    "low_frequency_three_axis.raw_peak_rms_mid_db": 0.2,
+    "low_frequency_three_axis.lr_diff_rms_mid_db": 0.2,
+    "low_frequency_three_axis.seat_rms_db": 0.2,
+    "low_frequency_three_axis.axis_low_weights": 1.5,
+    "low_frequency_three_axis.axis_mid_weights": 1.5,
+    "low_frequency_three_axis.axis_seat_weights": 1.5,
+    "low_frequency_three_axis.sum3_weights": 1.5,
     "timbre_balance.coverage_range_hz": [40.0, 8000.0],
     "timbre_balance.tilt_fit_range_hz": [100.0, 4000.0],
     "timbre_balance.ripple_range_hz": [50.0, 8000.0],
@@ -82,7 +97,7 @@ def _outputs(candidate: CandidateEvaluation) -> dict[QualityCategory, str]:
 
 def _with_value(text: str, key: str, value: object) -> str:
     """登記簿 TOML 裡含這個鍵的那一個條目區塊，把 value 那一行換掉（每個用途各一塊，全部換）。"""
-    if key == "stage_one_low_frequency.component_weights":
+    if key.startswith("low_frequency_three_axis.") and key.endswith("_weights"):
         head, marker, rest = text.partition(f'key = "{key}"')
         assert marker
         rest = re.sub(r"(?m)^value = .*$", f"value = {json.dumps(value)}", rest, count=1)

@@ -12,7 +12,7 @@
 平滑的點權重在整條宣告的有限元素軸上算、窗讀得到擬合範圍外面一點點的點（下界 30 Hz 的窗讀到 28.3 Hz），所以缺點也照
 「平滑讀得到的範圍」查；軸到頂（300 Hz）以後沒有資料，窗就只平均到那裡，不外插。誰都讀不到的點不管。
 
-量測與合分分兩步：評估只存量到的東西與怎麼量的，權重改了拿存下的評估重算分數就好。這一支還沒接進任何搜尋或排名。
+量測與合分分兩步：評估只存量到的東西與怎麼量的，權重改了拿存下的評估重算分數就好。第二階段低頻頻響類用它（:mod:`aosr.scoring.low_frequency_response`，#1986）。
 """
 from __future__ import annotations
 
@@ -314,6 +314,7 @@ def score_three_axis(evaluation: ThreeAxisEvaluation, settings: ThreeAxisSetting
         "score_version": THREE_AXIS_SCORE_VERSION, "candidate_id": evaluation.candidate_id, "basis": evaluation.basis,
         "reason_codes": evaluation.reason_codes, "settings_status": settings.status, "settings_fingerprint": settings.fingerprint,
         "assumption": evaluation.assumption, "assumption_text": evaluation.assumption_text,
+        "axis_weights": settings.axis_weights,
     }
     if evaluation.payload is None:
         return ThreeAxisScore.model_validate({**common, "state": "unavailable", "components": (), "axis_low": None,

@@ -1,4 +1,4 @@
-"""低頻搜尋報告：分類代價與第一階段尺的校準狀態，不把現在的尺稱為搜尋快照。"""
+"""低頻搜尋報告：分類代價與三項低頻尺的校準狀態，不把現在的尺稱為搜尋快照。"""
 import json
 from pathlib import Path
 
@@ -13,7 +13,6 @@ from aosr.scoring.contract import EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
 from aosr.scoring.ranking import rank_candidates
 from aosr.scoring.ranking_models import CandidateStatus, ExternalAcceptance, ExternalFloors, RankingContext
-from aosr.scoring.stage_one_score import SCORED_RANGE_KEY
 from aosr.search.report import _candidate_quality, build_report, render_text
 from aosr.search.report_calibration import calibration_lines, calibration_progress
 from aosr.search.run import SearchStatus
@@ -26,6 +25,7 @@ from tests.engine.test_low_frequency_response_display import (
 from tests.engine.test_low_frequency_response_reload import saved as saved
 
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
+BAND_KEY = "low_frequency_three_axis.low_band_hz"
 
 
 def _calibrated(section: QualityPurpose, baseline: str) -> QualityPurpose:
@@ -49,7 +49,7 @@ def test_calibration_counts_stage_one_sources(saved: SchemeResult) -> None:
     assert low.total == sum(1 for _ in sources)
     assert low.calibrated == sum(status == "calibrated" for _, status in sources)
     assert low.judged and not low.uses_all_calibrated
-    assert "低頻頻響採現在登記簿的第一階段尺；搜尋快照未保存該段" in calibration_lines(progress)[0]
+    assert "低頻頻響採現在登記簿的三項低頻尺；搜尋快照未保存該段" in calibration_lines(progress)[0]
     for key in ("", *(key for key, _ in sources)):
         promoted = calibration_progress(purpose, stage_one=_calibrated(section, key))
         item = next(item for item in promoted.categories if item.category == LF.value)
@@ -85,7 +85,7 @@ def test_report_prints_low_frequency_cost_and_details(saved: SchemeResult, tmp_p
         assert f"{label}低頻頻響：代價 {costs[result.scheme.scheme_id]:.3f}" in own
         assert_details(own, low_frequency(result))
     assert expected_description(registry, saved.scheme.purpose) in text
-    assert "低頻頻響採現在登記簿的第一階段尺" in text
+    assert "低頻頻響採現在登記簿的三項低頻尺" in text
 
 
 def test_eliminated_candidate_keeps_its_low_frequency_cost(saved: SchemeResult) -> None:
@@ -122,17 +122,17 @@ def test_registry_without_stage_one_section_keeps_the_report(saved: SchemeResult
     for original, answer in ((quiet, "低頻頻響的範圍與類權重說明從缺"), (saved, "排名失敗，這份報告不重排")):
         store.baseline_path.write_text(original.model_dump_json())
         text = render_text(build_report(store, quality_targets_path=bare, run_date=RUN_DATE))
-        assert "低頻頻響沒數：現在的登記簿沒有這個用途的第一階段尺" in text
+        assert "低頻頻響沒數：現在的登記簿沒有這個用途的低頻尺" in text
         assert answer in text
 
 
 def test_stage_one_section_missing_a_source_keeps_the_full_report(saved: SchemeResult, tmp_path: Path) -> None:
-    # 第一階段那一段在、但少計分範圍那一格：可估的低頻讓排名丟錯，整份報告照原文寫「排名失敗」，
+    # 第一階段那一段在、但少超低頻頻段那一格：可估的低頻讓排名丟錯，整份報告照原文寫「排名失敗」，
     # 校準進度照實說判不出，不整份當掉（複查補）。
     store, path = make_store(tmp_path / "search")
     source = path.read_text(encoding="utf-8")
     blocks = source.split("\n[[")
-    kept = [block for block in blocks if f'key = "{SCORED_RANGE_KEY}"' not in block]
+    kept = [block for block in blocks if f'key = "{BAND_KEY}"' not in block]
     assert len(kept) == len(blocks) - purpose_count(source)
     short = tmp_path / "short.toml"
     short.write_text("\n[[".join(kept), encoding="utf-8")
@@ -141,7 +141,7 @@ def test_stage_one_section_missing_a_source_keeps_the_full_report(saved: SchemeR
     text = render_text(build_report(store, quality_targets_path=short, run_date=RUN_DATE))
     assert "排名失敗，這份報告不重排" in text
     assert "這次搜尋快照裡的登記簿跟現在的評分程式（評估器與排名層）對不上（" in text
-    assert SCORED_RANGE_KEY in text
+    assert BAND_KEY in text
 
 
 def test_stage_one_section_missing_a_source_says_unjudged(saved: SchemeResult) -> None:
@@ -149,9 +149,9 @@ def test_stage_one_section_missing_a_source_says_unjudged(saved: SchemeResult) -
     registry = load_quality_targets(TARGETS)
     purpose = registry.purpose(saved.scheme.purpose)
     section = registry.stage_one(purpose.name)
-    short = section.model_copy(update={"setting": tuple(item for item in section.setting if item.key != SCORED_RANGE_KEY)})
+    short = section.model_copy(update={"setting": tuple(item for item in section.setting if item.key != BAND_KEY)})
     progress = calibration_progress(purpose, stage_one=short)
-    assert progress.dependency_error is not None and SCORED_RANGE_KEY in progress.dependency_error
+    assert progress.dependency_error is not None and BAND_KEY in progress.dependency_error
     assert not any(item.uses_all_calibrated for item in progress.categories)
 
 

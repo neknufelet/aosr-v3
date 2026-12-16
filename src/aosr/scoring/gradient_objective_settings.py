@@ -1,8 +1,9 @@
 """第三階段梯度目標的登記簿讀法（#561 壬一）：第一階段兩分項的設定，加上專用計分範圍與大峰代理的溫度、目標、權重。
 
 老闆 2026-10-30 拍 B：大峰的平滑代理進梯度目標當試驗；#1032 再加專用計分範圍。四格住品質登記簿第一階段那一段、鍵前綴
-``stage_three_gradient.``；只有梯度目標讀它們——第一階段合分（``stage_one_score``）與第二階段低頻頻響類只讀
-``stage_one_low_frequency.*``，兩邊的設定指紋都不含這四格，加這四格不動第一階段名次與第二階段的比較身分。
+``stage_three_gradient.``；只有梯度目標讀它們——第一階段合分（``stage_one_score``）只讀
+``stage_one_low_frequency.*``、第二階段低頻頻響類只讀 ``low_frequency_three_axis.*``（#1986），兩邊的設定指紋都不含
+這四格，加這四格不動第一階段名次與第二階段的比較身分。
 #1032：第三階段以專用範圍重建兩分項設定與指紋；第一階段原設定不變。
 
 低頻計分仍讀具名四鍵；v2 指紋另收六類設定摘要與 ranking.category_weights，供六類搜尋核對身分。
@@ -84,8 +85,8 @@ def gradient_objective_settings(registry: QualityTargets, purpose_name: str) -> 
                 "reverberation.", "channel_matching.", "direction_zones.")
     summary = [entry.model_dump(mode="json") for entry in sorted(section.entries, key=lambda entry: entry.key)
                if entry.key.startswith(prefixes) or entry.key == "ranking.category_weights"]
-    # 三項低頻尺（#1977）住同一段，但這個目標與第二階段低頻頻響都還不讀它：照前綴濾掉，加一把沒人用的尺不換第三階段身分。
-    # 等低頻頻響類改讀那把尺，這一行要拿掉，並決定梯度目標跟不跟著換。
+    # 三項低頻尺住同一段：第二階段低頻頻響已經改用它（#1986），但梯度目標照 2026-12-16 定案續用原本的兩個低頻分項，
+    # 不讀它——照前綴濾掉，改那把尺不換第三階段身分。哪天梯度目標也換尺，這道濾網才拿掉。
     stored = registry.stage_one(purpose_name)
     stage_one = stored.model_copy(update={table: tuple(
         entry for entry in getattr(stored, table) if not entry.key.startswith(_UNREAD_PREFIX))

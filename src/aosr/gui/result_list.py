@@ -18,7 +18,7 @@ from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.scheme import Scheme
-from aosr.scoring.stage_one_score import stage_one_settings_from_section
+from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint
 
 
 SEARCH_RESULT_LABELS = {"search_candidate": "擺位搜尋", "search_baseline": "原擺位計算"}
@@ -110,7 +110,7 @@ def summarize_result(path: Path, current_physics_identity: str,
                      stage_one_fingerprints: Mapping[str, str] | None = None) -> ResultSummary:
     """讀一份結果的摘要；壞檔仍留一列給使用者找得到。
 
-    ``stage_one_fingerprints`` 是每個用途第一階段那一段的計分設定指紋；給了才比存下的低頻那幾類（清單一律給）。
+    ``stage_one_fingerprints`` 是每個用途低頻頻響那一類的計分設定指紋；給了才比存下的低頻那幾類（清單一律給）。
     """
     run_id = path.stem
     base = {"run_id": run_id, "result_url": f"/results/{run_id}"}
@@ -195,11 +195,11 @@ def _no_saved_scheme(_scheme_id: str) -> dict[str, object] | None:
 
 
 def _stage_one_fingerprints(registry: QualityTargets) -> dict[str, str]:
-    """每個用途第一階段那一段的計分設定指紋（第二階段低頻頻響類存的就是這一個）。"""
+    """每個用途低頻頻響那一類的計分設定指紋（三項低頻尺，住第一階段那一段；那一類存檔時記的就是這一個）。"""
     found: dict[str, str] = {}
     for section in registry.stage_one_sections:
         try:
-            found[section.name] = stage_one_settings_from_section(section).fingerprint
+            found[section.name] = low_frequency_settings_fingerprint(section)
         except (KeyError, TypeError, ValueError):
             continue  # 這一段讀不出：該用途的結果一律標改過，打開明細時照實報錯
     return found

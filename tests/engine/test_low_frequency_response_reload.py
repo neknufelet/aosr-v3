@@ -72,8 +72,8 @@ def test_old_file_without_new_category_is_remeasured_and_ranked_with_it(saved: S
     assert row.total_cost == pytest.approx(sum(c.weighted_cost for c in row.categories))
 
 
-def test_changed_stage_one_scored_range_remeasures_saved_numbers(saved: SchemeResult, tmp_path: Path) -> None:
-    changed = _rewrite(tmp_path, 'key = "stage_one_low_frequency.scored_range_hz"', "value", [40.0, 250.0])
+def test_changed_low_frequency_band_remeasures_saved_numbers(saved: SchemeResult, tmp_path: Path) -> None:
+    changed = _rewrite(tmp_path, 'key = "low_frequency_three_axis.low_band_hz"', "value", [30.0, 90.0])
     path = tmp_path / "saved.json"
     path.write_text(saved.model_dump_json(), encoding="utf-8")
     loaded = load_result(path, capabilities=CAPABILITIES, directivity=DIRECTIVITY,
@@ -85,7 +85,7 @@ def test_changed_stage_one_scored_range_remeasures_saved_numbers(saved: SchemeRe
 
 
 def test_stage_one_cell_changes_both_new_category_fingerprints(saved: SchemeResult, tmp_path: Path) -> None:
-    changed = _rewrite(tmp_path, 'key = "stage_one_low_frequency.scored_range_hz"', "value", [40.0, 250.0])
+    changed = _rewrite(tmp_path, 'key = "low_frequency_three_axis.low_band_hz"', "value", [30.0, 90.0])
     new_registry = load_quality_targets(changed)
     old_registry = load_quality_targets(TARGETS)
     assert old_registry.fingerprint == new_registry.fingerprint
@@ -159,8 +159,9 @@ def test_second_stage_scene_conditions_do_not_block_measurement(saved: SchemeRes
 def test_new_category_version_or_category_weight_only_keeps_existing_reload_policy(
     saved: SchemeResult, tmp_path: Path,
 ) -> None:
-    document = saved.model_dump_json().replace("aosr.scoring.low_frequency_response.v1",
-                                              "aosr.scoring.low_frequency_response.v999")
+    current = saved.model_dump_json()
+    document = current.replace("aosr.scoring.low_frequency_response.v2", "aosr.scoring.low_frequency_response.v999")
+    assert document != current
     path = tmp_path / "version.json"
     path.write_text(document, encoding="utf-8")
     loaded = load_result(path, capabilities=CAPABILITIES, directivity=DIRECTIVITY,
@@ -178,12 +179,12 @@ def test_new_category_version_or_category_weight_only_keeps_existing_reload_poli
 
 
 @pytest.mark.parametrize(("block_marker", "new_value", "standing", "cost_changes"), (
-    # 主項權重 1→2：dB 原值不變、類代價真的變；評估輸出記著最差聲道的合分小計（加權值），
-    # 權重一改評估輸出就不同，判 remeasured（重新量測，比重新排名更強的提醒）。
-    ('name = "own_line_ripple_rms_db"', 2.0, ResultStanding.REMEASURED, True),
+    # 超低頻寬凹洞權重 2.5→3：dB 原值不變、類代價真的變。三項低頻尺的評估輸出不記任何加權值（改尺前記著最差聲道的
+    # 合分小計，所以判 remeasured），量到的內容一樣，照分工判 reranked（重新排名）。
+    ('name = "wide_dip_rms_low_db"', 3.0, ResultStanding.RERANKED, True),
     # less_is_better（越小越好）不讀目標的 value，但設定身分仍收它：評估輸出與代價都不變，
     # 只有第一階段那一段的身分變了，判 reranked（重新排名），不准冒充 current（照舊）。
-    ('key = "stage_one_low_frequency.own_line_ripple_rms_db"', 0.2, ResultStanding.RERANKED, False),
+    ('key = "low_frequency_three_axis.wide_dip_rms_low_db"', 0.2, ResultStanding.RERANKED, False),
 ))
 def test_stage_one_settings_change_never_reads_back_as_current(
     saved: SchemeResult, tmp_path: Path, block_marker: str, new_value: float,
