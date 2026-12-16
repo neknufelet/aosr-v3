@@ -636,11 +636,12 @@ def silent_slices(
 
 
 @pytest.mark.parametrize(("name", "speaker"), [
-    ("three_axis_evaluation", "center"), ("three_axis_evaluation", "coherent_sum"),
-    ("three_axis_coherent_sum_evaluation", "center"), ("three_axis_coherent_sum_evaluation", "left")])
+    ("three_axis_evaluation", "center"), ("three_axis_evaluation", "coherent_sum"), ("three_axis_evaluation", None),
+    ("three_axis_coherent_sum_evaluation", "center"), ("three_axis_coherent_sum_evaluation", "left"),
+    ("three_axis_coherent_sum_evaluation", None)])
 def test_unavailable_ruler_must_blame_a_speaker_of_this_result(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, speaker: str) -> None:
-    """左右各自量只能點名這份結果的喇叭，左右疊加只能點名疊加那一條。"""
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, speaker: str | None) -> None:
+    """左右各自量只能點名這份結果的喇叭，左右疊加只能點名疊加那一條；方案一定剛好兩支，不點名也不收。"""
     document = _fresh(monkeypatch, silent_slices)
     blamed = {part: [item["speaker_id"] for item in _rows(_part(document, part), "unavailable")]
               for part in ("three_axis_evaluation", "three_axis_coherent_sum_evaluation")}

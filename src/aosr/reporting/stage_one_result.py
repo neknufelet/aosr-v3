@@ -339,8 +339,8 @@ class StageOneResult(BaseModel):
                 or evaluation.low_frequency_axis != self.low_frequency_axis):
             raise ValueError("結果三項低頻尺的量法、方案代號或低頻軸跟這份結果不同")
         reports = self._three_axis_reports(basis)
-        # 沒有喇叭代號＝整個候選的問題（不是剛好兩支），照收；有點名就要點得到。
-        if any(item.speaker_id is not None and item.speaker_id not in reports for item in evaluation.unavailable):
+        # 量測契約准「沒有喇叭代號」（不是剛好兩支喇叭）；方案一定剛好兩支，這種檔裡不會有，所以每一筆都要點得到名。
+        if any(item.speaker_id not in reports for item in evaluation.unavailable):
             raise ValueError("結果三項低頻尺說不可估的那支喇叭，不是這份結果的喇叭")
         if evaluation.payload is not None:
             self._check_three_axis_payload(evaluation.payload, evaluation.measure, reports)
@@ -353,10 +353,10 @@ class StageOneResult(BaseModel):
         整串比、不拆字：主位可以叫 ``A+B``。疊加版是兩支喇叭的代號用加號相連；曲線前後順序不算
         （跟核評估同一個規矩），所以正反兩種都收。
         """
-        mains = [speaker.primary.report_id for speaker in self.curves]
         if basis == "speaker_pair":
-            return {speaker.speaker_id: (main,) for speaker, main in zip(self.curves, mains, strict=True)}
-        return {COHERENT_SUM_ID: ("+".join(mains), "+".join(reversed(mains))) if len(mains) == 2 else ()}
+            return {speaker.speaker_id: (speaker.primary.report_id,) for speaker in self.curves}
+        one, other = (speaker.primary.report_id for speaker in self.curves)
+        return {COHERENT_SUM_ID: (f"{one}+{other}", f"{other}+{one}")}
 
     def _check_three_axis_payload(self, payload: ThreeAxisPayload, measure: ThreeAxisMeasureSettings,
                                   reports: Mapping[str, tuple[str, ...]]) -> None:
