@@ -8,7 +8,8 @@ from __future__ import annotations
 import itertools
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -17,6 +18,9 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import SettingEntry, load_quality_targets
 from aosr.reporting.early_reflection_advisory import (
     AdvisoryPath, BoxWallName, EarlyReflectionAdvisory, WallOpening, early_reflection_advisory, scheme_openings,
+)
+from aosr.reporting.early_reflection_footprint import (
+    Ellipse, Ring, contains, intersection, panel_fits, panel_shift_m, rectangle,
 )
 from aosr.reporting.physics_identity import physics_import_closure
 from aosr.reporting.scheme import Scheme
@@ -240,6 +244,20 @@ def test_only_paths_inside_the_window_are_listed() -> None:
     assert all(bounce.wall != "back" for path in got.paths for bounce in path.bounces)
 
 
+def test_reflection_at_exactly_twenty_ms_is_listed_wherever_the_seat_is() -> None:
+    """喇叭離前牆 x、主位在同一條軸線上：前牆一次反射永遠多走 2x，主位前後挪不影響；2 × 3.43 m ÷ 343 m/s 剛好 20 ms。
+
+    浮點算出來會是 20 差一兩個末位，列不列得到不能看主位放哪；真的超過的（多 0.4 奈米也是）照樣不列。"""
+    box = (8.0, 6.0, 3.2)
+    for x in (3.429999, 3.43, 3.4300000002, 3.430001):
+        for seat_x in (5.5, 5.53, 4.07, 6.01, 7.39):
+            got = early_reflection_advisory(_scheme(box=box, left=(x, 2.0, 1.6), right=(x, 4.0, 1.6), seat=(seat_x, 2.0, 1.6), plan=_plan()))
+            front = [p.delay_ms for p in got.paths if p.speaker_role == "left" and _walls_of(p) == ("front",)]
+            assert len(front) == (x <= 3.43), (x, seat_x)
+            assert all(delay == pytest.approx(2000.0 * x / C, abs=TOL) and delay <= WINDOW_MS for delay in front)
+            assert EarlyReflectionAdvisory.model_validate_json(got.model_dump_json()) == got
+
+
 def test_rectangle_front_wall_follows_the_speakers() -> None:
     """沒有平面的長方形房：喇叭在主位的哪一側，哪一側就是前牆；左右照面向前牆時的左右手。"""
     box = (BOX[1], BOX[0], BOX[2])
@@ -445,6 +463,23 @@ def test_bad_openings_are_refused() -> None:
         early_reflection_advisory(_scheme(), openings=(_opening("y0", (1.0, 2.0), (0.5, 1.5)), _opening("y0", (2.5, 3.0), (1.0, 2.0))))
 
 
+@pytest.mark.parametrize(("wall", "u", "v"), [
+    ("y0", (-2.0, -1.0), (0.0, 3.2)), ("y0", (9.0, 10.0), (0.0, 3.2)), ("y0", (-1.0, 2.0), (0.0, 3.2)),
+    ("yL", (7.0, 8.01), (0.0, 3.2)), ("yL", (1.0, 2.0), (-0.5, 1.0)), ("y0", (1.0, 2.0), (1.0, 3.3)), ("y0", (1.0, 2.0), (4.0, 5.0)),
+    ("x0", (6.5, 7.5), (0.0, 3.2)), ("xL", (5.0, 6.01), (0.0, 3.2)),  # 前後牆的寬是 6 m，不是 8 m
+    ("floor", (7.0, 8.5), (1.0, 2.0)), ("ceiling", (1.0, 2.0), (5.0, 6.5)),  # 地板天花兩軸是 x、y
+])
+def test_openings_outside_the_room_box_are_refused(wall: BoxWallName, u: Vec2, v: Vec2) -> None:
+    """超出外框那一面的門窗是方向或單位填錯，要講出哪一面、哪一個；算的時候與讀回存檔時同一條規則。"""
+    scheme = _scheme(box=(8.0, 6.0, 3.2), plan=_plan())
+    with pytest.raises(ValueError, match=f"{wall}.*skewed.*超出"):
+        early_reflection_advisory(scheme, openings=(_opening("y0", (2.5, 3.0), (0.5, 1.0)), _opening(wall, u, v, "skewed")))
+    document = early_reflection_advisory(scheme).model_dump(mode="json")
+    document["openings"] = [_opening(wall, u, v, "skewed").model_dump(mode="json")]
+    with pytest.raises(ValidationError, match=f"{wall}.*skewed.*超出"):
+        EarlyReflectionAdvisory.model_validate_json(json.dumps(document))
+
+
 # ── 天雲 ──────────────────────────────────────────────────────────────────────────
 
 
@@ -589,6 +624,72 @@ def test_contract_refuses_a_summary_that_disagrees_with_its_paths() -> None:
         EarlyReflectionAdvisory.model_validate(document)
 
 
+Document = dict[str, Any]  # JSON 讀回來的文件，內容本來就沒有固定型別
+
+
+def _append_a_copied_path(document: Document) -> None:
+    """同一支喇叭、同一個牆序再列一次；摘要跟著加，只剩「重複」這一件事不對。"""
+    copied = next(p for p in document["paths"] if p["speaker_role"] == "left" and p["order"] == 2 and not p["hits_opening"])
+    document["paths"].append(copied)
+    for part in ("left", "total"):
+        document["summary"][part]["second_order"] += 1
+
+
+def _second_order_hit(document: Document) -> dict[str, Any]:
+    """二階路徑上打在窗上的那個落點（改它的代號不動到任何摘要數字）。"""
+    return next(b for p in document["paths"] if p["order"] == 2 for b in p["bounces"] if b["opening_id"] is not None)
+
+
+def _share_without_openings(document: Document) -> None:
+    """門窗清單是空的、沒有任何落點在窗上，二階落點卻說處理圈整個壓在門窗上。"""
+    document.clear()
+    document.update(early_reflection_advisory(_scheme(), openings=()).model_dump(mode="json"))
+    next(p for p in document["paths"] if p["order"] == 2)["bounces"][0]["opening_share"] = 1.0
+
+
+def _pair_for_one_speaker(document: Document) -> None:
+    """左喇叭低、右喇叭高：只有右邊的天花反射在 20 ms 內，卻寫了「兩支一起蓋」。"""
+    pair = document["ceiling"]["both"]
+    document.clear()
+    document.update(early_reflection_advisory(_scheme(box=(6.1, 4.3, 6.0), left=(1.21, 1.07, 1.0), right=(1.34, 3.02, 4.9)))
+                    .model_dump(mode="json"))
+    assert [spot["speaker_role"] for spot in document["ceiling"]["spots"]] == ["right"] and document["ceiling"]["both"] is None
+    document["ceiling"]["both"] = pair
+
+
+TAMPERED: dict[str, tuple[Callable[[Document], object], str]] = {
+    "ceiling-spots-emptied": (lambda d: d.update(ceiling={"spots": [], "both": None}), "天花"),
+    "ceiling-one-spot-missing": (lambda d: d["ceiling"].update(spots=d["ceiling"]["spots"][:1], both=None), "天花"),
+    "ceiling-roles-swapped": (lambda d: [s.update(speaker_role=r) for s, r in zip(d["ceiling"]["spots"], ("right", "left"), strict=True)], "天花"),
+    "ceiling-point-moved": (lambda d: d["ceiling"]["spots"][0]["point_m"].__setitem__(0, 1.0), "天花"),
+    "ceiling-diameter-changed": (lambda d: d["ceiling"]["spots"][1].update(zone_diameter_m=0.5), "天花"),
+    "ceiling-width-changed": (lambda d: d["ceiling"]["spots"][1].update(zone_width_m=0.5), "天花"),
+    "both-missing": (lambda d: d["ceiling"].update(both=None), "一起蓋"),
+    "both-for-one-speaker": (_pair_for_one_speaker, "一起蓋"),
+    "cut-walls-emptied": (lambda d: d["corners"].update(cut_walls=[]), "back_right"),
+    "cut-wall-of-second-order-missing": (lambda d: d["corners"]["cut_walls"].remove("back_right"), "back_right"),
+    "share-without-openings": (_share_without_openings, "門窗"),
+    "unknown-opening-id": (lambda d: _second_order_hit(d).update(opening_id="ghost"), "ghost"),
+    "openings-emptied": (lambda d: d.update(openings=[]), "門窗"),
+    "opening-on-another-wall": (lambda d: d["openings"][0].update(room_wall="yL"), "門窗"),
+    "opening-listed-twice": (lambda d: d["openings"].append(d["openings"][0]), "代號"),
+    "openings-overlap": (lambda d: d["openings"].append(d["openings"][0] | {"opening_id": "w2"}), "重疊"),
+    "path-listed-twice": (_append_a_copied_path, "重複"),
+}
+
+
+@pytest.mark.parametrize("name", TAMPERED)
+def test_contract_refuses_advice_that_contradicts_itself(name: str) -> None:
+    """一次只改一處，其餘照真的算出來的；讀回 JSON 與直接用 Python 資料建立都要拒收，理由要講對地方。"""
+    document = _full().model_dump(mode="json")
+    tamper, reason = TAMPERED[name]
+    tamper(document)
+    with pytest.raises(ValidationError, match=reason):
+        EarlyReflectionAdvisory.model_validate_json(json.dumps(document))
+    with pytest.raises(ValidationError, match=reason):
+        EarlyReflectionAdvisory(**document)
+
+
 def test_window_is_the_registered_one() -> None:
     """提醒單不讀品質登記簿（不跟評分綁在一起），但講的是同一個 20 ms；登記簿改了這裡要紅。"""
     entry = load_quality_targets(config_path("quality_targets.toml")).purpose(control.PURPOSE).entry(WINDOW_KEY)
@@ -604,3 +705,48 @@ def test_physics_and_low_frequency_closures_do_not_load_the_advisory() -> None:
     for entry in ("aosr.reporting.physics_stage", "aosr.reporting.fem_slices"):
         modules = physics_import_closure(entry_module=entry).modules
         assert entry in modules and not [name for name in modules if "early_reflection" in name]
+
+
+# ── 平面小幾何的前置條件 ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("long_m", "short_m"), [(2.0, 0.0), (0.0, 2.0), (2.0, -1.0), (-2.0, 1.0), (math.nan, 1.0), (math.inf, 1.0)])
+def test_ellipse_needs_two_positive_axes(long_m: float, short_m: float) -> None:
+    with pytest.raises(ValueError, match="軸長"):
+        Ellipse((0.0, 0.0), (1.0, 0.0), long_m, short_m).share_inside(rectangle((-1.0, 1.0), (-1.0, 1.0)))
+
+
+def test_rings_must_be_convex_and_counter_clockwise() -> None:
+    """順時針的框以前會靜靜回「一點都沒蓋到」；凹的框算出來的交集也不對。很小的框也分得出轉向。"""
+    good, tiny, disc = rectangle((-3.0, 3.0), (-2.0, 2.0)), rectangle((7.0, 7.0001), (2.0, 2.0001)), Ellipse((0.0, 0.0), (1.0, 0.0), 4.0, 2.0)
+    dented = ((-3.0, -2.0), (3.0, -2.0), (0.0, 0.0), (3.0, 2.0), (-3.0, 2.0))
+    asks: tuple[Callable[[Ring], object], ...] = (
+        disc.share_inside, lambda ring: contains(ring, (0.0, 0.0)), lambda ring: intersection(ring, good), lambda ring: intersection(good, ring),
+        lambda ring: panel_fits(ring, (0.0, 0.0), (1.0, 1.0)), lambda ring: panel_shift_m(ring, (0.0, 0.0), 1.0))
+    for bad in (good[::-1], tiny[::-1], dented):
+        for ask in asks:
+            with pytest.raises(ValueError, match="逆時針"):
+                ask(bad)
+    assert contains(tiny, (7.00005, 2.00005))
+
+
+def test_rings_may_repeat_a_vertex_or_have_one_mid_edge() -> None:
+    good, disc = rectangle((-3.0, 3.0), (-2.0, 2.0)), Ellipse((0.0, 0.0), (1.0, 0.0), 4.0, 2.0)
+    for ring in ((good[0], *good), (good[0], (0.0, -2.0), *good[1:])):
+        assert disc.share_inside(ring) == 1.0
+        assert contains(ring, (3.0, 2.0)) and not contains(ring, (3.1, 2.0))
+        assert panel_shift_m(ring, (2.5, 0.0), 2.0) == pytest.approx(0.5, abs=5e-12)
+
+
+def test_panel_shift_is_measured_to_the_real_edge() -> None:
+    """要挪多遠量到真的牆邊；「在邊上也算」讓的那 1e-9 m 只用在放不放得下，不能從距離裡扣掉。"""
+    room = rectangle((0.0, 8.0), (0.0, 6.0))
+    cut = ((1.0, 0.0), (7.0, 0.0), (8.0, 1.0), (8.0, 5.0), (7.0, 6.0), (1.0, 6.0), (0.0, 5.0), (0.0, 1.0))
+    narrow = rectangle((0.0, 8.0), (0.0, 2.0))
+    slack = rectangle((0.0, 8.0), (0.0, 2.0 - 1e-13))  # 比板窄一個捨入：還是放得下
+    for ring, point, expected in ((room, (0.5, 2.0), 0.5), (room, (0.5, 0.5), math.sqrt(0.5)), (cut, (0.9, 0.9), math.sqrt(0.72)),
+                                  (narrow, (3.0, 0.8), 0.2), (slack, (3.0, 0.8), 0.2)):
+        shift = panel_shift_m(ring, point, 2.0)
+        assert shift == pytest.approx(expected, abs=5e-12)
+    assert panel_shift_m(room, (1.0, 1.0), 2.0) == 0.0 and panel_shift_m(room, (1.0 - 1e-12, 1.0), 2.0) == 0.0
+    assert panel_shift_m(rectangle((0.0, 8.0), (0.0, 1.99)), (3.0, 0.8), 2.0) is None
