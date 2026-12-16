@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Literal, Self, TypeAlias
+from typing import Literal, Protocol, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -144,6 +144,8 @@ class SearchStatus(BaseModel):
     timed_out: tuple[int, ...] = Field(default=(), exclude_if=lambda value: not value)
     best_trial: int | None = None
     best_score: float | None = None
+    # 第一階段三項並排（#1966）：目前帕累托前緣的試算編號，照確定性順序；單一分數的搜尋沒有這一格。
+    pareto_front: tuple[int, ...] = Field(default=(), exclude_if=lambda value: not value)
     streak: int = Field(default=0, ge=0)
     start_enqueued: bool = False
     baseline_outcome: str = "pending"
@@ -210,11 +212,37 @@ def _write_status(store: SearchStore, status: SearchStatus) -> SearchStatus:
     return status
 
 
-def _progress(status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchStatus:
+class _Best(Protocol):
+    """照編號走時「目前最好」的記法；第二階段是一個最小分數，第一階段是一條前緣。"""
+
+    def offer(self, number: int, outcome: Outcome) -> bool:
+        """收下這一題；有進展（連續未改善數歸零）才回真。"""
+
+    def fields(self) -> dict[str, object]:
+        """走完之後要寫進狀態檔的那幾格。"""
+
+
+@dataclass
+class _LowestScore:
+    """單一篩選分數：嚴格更小才算有進展。"""
+
+    trial: int | None = None
+    score: float | None = None
+
+    def offer(self, number: int, outcome: Outcome) -> bool:
+        if not isinstance(outcome, Scored) or (self.score is not None and not outcome.single < self.score):
+            return False
+        self.trial, self.score = number, outcome.single
+        return True
+
+    def fields(self) -> dict[str, object]:
+        return {"best_trial": self.trial, "best_score": self.score}
+
+
+def _progress(status: SearchStatus, rows: Sequence[ledger.LedgerRow], best: _Best | None = None) -> SearchStatus:
     """主對話判斷：按編號重建最佳與連續未改善數，非法擺法不進收斂。"""
+    best = _LowestScore() if best is None else best
     computed, illegal, streak = 0, 0, 0
-    best_trial: int | None = None
-    best_score: float | None = None
     reasons: dict[str, int] = {}
     excluded: dict[str, int] = {}
     timed_out: list[int] = []
@@ -234,17 +262,16 @@ def _progress(status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchS
         computed += 1
         if isinstance(outcome, Excluded):
             excluded[outcome.zone.value] = excluded.get(outcome.zone.value, 0) + 1
-        if isinstance(outcome, Scored) and (best_score is None or outcome.value < best_score):
-            best_trial, best_score, streak = row.trial_number, outcome.value, 0
+        if best.offer(row.trial_number, outcome):
+            streak = 0
         elif row.trial_number >= status.round_start_trial:
             streak += 1
     return status.model_copy(update={"computed": computed, "illegal": illegal, "illegal_reasons": reasons,
-                                     "excluded": excluded, "timed_out": tuple(timed_out), "best_trial": best_trial,
-                                     "best_score": best_score, "streak": streak})
+                                     "excluded": excluded, "timed_out": tuple(timed_out), "streak": streak, **best.fields()})
 
 
-def _adapter(store: SearchStore) -> tuple[SamplerAdapter, bool]:
-    adapter = SamplerAdapter(layout.space_for(store.settings.layout), store.settings.sampler_settings())
+def _adapter(store: SearchStore, *, n_objectives: int = 1) -> tuple[SamplerAdapter, bool]:
+    adapter = SamplerAdapter(layout.space_for(store.settings.layout), store.settings.sampler_settings(), n_objectives=n_objectives)
     if store.settings.layout.room_range is not None:
         unit = layout.room_start(store.project, store.settings.layout)
         if unit is not None:
@@ -583,8 +610,25 @@ class _Runner:
                                                 outcome=outcome, seconds=seconds, result_file=result_file,
                                                 header=ledger.header_for(self.store)))
 
+    def progress(self, status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchStatus:
+        """從帳本重建進度；第一階段換成三項並排的算法。"""
+        return _progress(status, rows)
+
+    def has_ranked(self) -> bool:
+        """有沒有排得進名次的候選；沒有就不判停止條件。"""
+        return self.status.best_score is not None
+
+    def stop_message(self) -> str:
+        return _stop_message(self.store.settings.convergence_run)
+
+    def budget_message(self) -> str:
+        return _budget_message(self.has_ranked())
+
+    def time_budget_message(self, budget_s: float, used_s: float) -> str:
+        return _time_budget_message(budget_s, used_s, self.has_ranked())
+
     def refresh(self) -> None:
-        self.status = _progress(self.status, ledger.read_for(self.store).rows)
+        self.status = self.progress(self.status, ledger.read_for(self.store).rows)
 
     def replay(self, recorded: ledger.LedgerRead) -> tuple[int, tuple[ledger.LedgerRow, ...]]:
         from aosr.search.feedback import replay_enqueues
@@ -606,7 +650,7 @@ class _Runner:
         self.adapter.replay(history, enqueues=enqueues)
         self.pending_enqueues = {index: points for index, points in enqueues.items() if index >= len(history)}
         asked = sum(len(proposals) for proposals, _ in history)
-        self.status = _progress(self.status.model_copy(update={"asked": asked}), recorded.rows)
+        self.status = self.progress(self.status.model_copy(update={"asked": asked}), recorded.rows)
         return len(history), partial
 
     def time_spent(self) -> SearchStatus | None:
@@ -619,7 +663,7 @@ class _Runner:
         used = sum(self.status.search_seconds.values())
         if budget is None or used < budget:
             return None
-        return self.save(state="budget_exhausted", message=_time_budget_message(budget, used, self.status.best_score is not None))
+        return self.save(state="budget_exhausted", message=self.time_budget_message(budget, used))
 
     def loop(self, index: int = 0, partial: Sequence[ledger.LedgerRow] = ()) -> SearchStatus:
         settings = self.store.settings
@@ -628,8 +672,8 @@ class _Runner:
             if not partial and (spent := self.time_spent()) is not None:
                 return spent
             # 未完成批不能提前判收斂；先補齊後才按全批編號判斷。
-            if not partial and self.status.best_score is not None and self.status.streak >= settings.convergence_run:
-                return self.save(state="converged", message=_stop_message(settings.convergence_run))
+            if not partial and self.has_ranked() and self.status.streak >= settings.convergence_run:
+                return self.save(state="converged", message=self.stop_message())
             if not self.boundary():
                 return self.status
             size = min(settings.batch_size, settings.budget - self.status.asked)
@@ -645,14 +689,14 @@ class _Runner:
             self.batch(index, proposals, partial)
             if (spent := self.time_spent()) is not None:
                 return spent
-            if self.status.best_score is not None and self.status.streak >= settings.convergence_run:
-                return self.save(state="converged", message=_stop_message(settings.convergence_run))
+            if self.has_ranked() and self.status.streak >= settings.convergence_run:
+                return self.save(state="converged", message=self.stop_message())
             index, partial = index + 1, ()
         if not partial and (spent := self.time_spent()) is not None:
             return spent
-        if not partial and self.status.best_score is not None and self.status.streak >= settings.convergence_run:
-            return self.save(state="converged", message=_stop_message(settings.convergence_run))
-        return self.save(state="budget_exhausted", message=_budget_message(self.status.best_score is not None))
+        if not partial and self.has_ranked() and self.status.streak >= settings.convergence_run:
+            return self.save(state="converged", message=self.stop_message())
+        return self.save(state="budget_exhausted", message=self.budget_message())
 
     @staticmethod
     def check_partial(proposals: Sequence[Proposal], partial: Sequence[ledger.LedgerRow]) -> None:

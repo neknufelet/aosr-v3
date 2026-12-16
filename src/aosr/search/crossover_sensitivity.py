@@ -148,7 +148,7 @@ class Evaluator:
 def _self_check(result: SchemeResult, row: RefineRow, evaluator: Evaluator,
                 candidate: CandidateEvaluation, pinned: tuple[ComparisonIdentity, ...]) -> None:
     outcome = evaluator.score(result, candidate, pinned)
-    if not isinstance(outcome, Scored) or row.total_cost is None or outcome.value.hex() != row.total_cost.hex():
+    if not isinstance(outcome, Scored) or row.total_cost is None or outcome.single.hex() != row.total_cost.hex():
         raise CrossoverUnverified(f"正式接法自檢不等：{trial_label(row.trial_number)} 的總代價與細算帳未逐位相等")
 
 
@@ -191,7 +191,7 @@ def _add_variant(scores: VariantScores, result: SchemeResult, evaluator: Evaluat
     outcome = evaluator.score(changed, candidate, scores.pinned)
     number = result.origin.trial_number
     if isinstance(outcome, Scored):
-        scores.ranking.append(CostRow(trial_number=number, total_cost=outcome.value))
+        scores.ranking.append(CostRow(trial_number=number, total_cost=outcome.single))
     else:
         reason = {"eliminated": "淘汰", "unassessed": "未評估", "incomparable": "不能同表"}[outcome.zone.value]
         scores.excluded.append(ExcludedRow(trial_number=number, reason_text=reason))

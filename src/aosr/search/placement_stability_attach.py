@@ -243,7 +243,7 @@ class _Attacher:
             RankingZone.UNASSESSED: "not_evaluated", RankingZone.INCOMPARABLE: "not_comparable"}
         label: Outcome = "scored" if isinstance(outcome, Scored) else labels[outcome.zone] if isinstance(outcome, Excluded) else "not_evaluated"
         events = furniture_events(self.baselines[point.trial_number], result)
-        return point.model_copy(update={"outcome": label, "total_cost": outcome.value if isinstance(outcome, Scored) else None,
+        return point.model_copy(update={"outcome": label, "total_cost": outcome.single if isinstance(outcome, Scored) else None,
             "model_discontinuity": bool(events), "furniture_events": events, "reason_text": ""})
 
     def prepare(self, fem_root: Path, capabilities_path: Path) -> None:

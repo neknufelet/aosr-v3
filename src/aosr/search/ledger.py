@@ -136,6 +136,8 @@ class LedgerRow(BaseModel):
     violation_m: float | None = Field(gt=0)
     seconds: float = Field(ge=0)
     result_file: str | None
+    # 第一階段三項並排的原始數字（#1966）：有這一格就沒有 score，不存總分；單一分數的列不寫這一格，舊帳本逐位不變。
+    scores: tuple[float, ...] | None = Field(default=None, min_length=2, exclude_if=lambda value: value is None)
 
     @field_validator("unit_params_hex")
     @classmethod
@@ -177,8 +179,12 @@ class LedgerRow(BaseModel):
             parts = self.reason.split("+")
             if parts != sorted(set(parts)) or not set(parts) <= self._REASON_CODES:
                 raise ValueError("illegal reason must be sorted constraint reason codes joined by +")
+        if self.scores is not None and self.outcome != "scored":
+            raise ValueError("only scored rows may carry scores")
         if self.outcome == "scored":
-            if self.score is None or self.reason is not None or self.violation_m is not None or self.result_file is None:
+            if (self.score is None) == (self.scores is None):
+                raise ValueError("scored requires either one score or several scores, not both")
+            if self.reason is not None or self.violation_m is not None or self.result_file is None:
                 raise ValueError("scored requires only a score and result file")
         elif self.outcome == "illegal":
             if (self.score is not None or self.reason is None or not self.reason.strip()
@@ -266,6 +272,8 @@ def row_outcome(row: LedgerRow) -> Outcome:
     """從已驗型別的帳本列換回取樣器回報。"""
     if row.outcome == "scored" and row.score is not None:
         return Scored(row.score)
+    if row.outcome == "scored" and row.scores is not None:
+        return Scored(row.scores)
     if row.outcome == "illegal" and row.reason is not None and row.violation_m is not None:
         return Illegal(row.reason, row.violation_m)
     if row.outcome == "excluded" and row.reason is not None:
@@ -280,8 +288,11 @@ def row_from_outcome(*, batch_index: int, proposal: Proposal, params_m: Mapping[
                      header: LedgerHeaderType | None = None) -> LedgerRow:
     """第 4 步完成候選後組列；十六進位參數只取自原始 Proposal（取樣提案）。"""
     kind: Literal["scored", "illegal", "excluded", "timed_out"]
-    if isinstance(outcome, Scored):
-        kind, score, reason, violation = "scored", outcome.value, None, None
+    scores: tuple[float, ...] | None = None
+    if isinstance(outcome, Scored) and isinstance(outcome.value, tuple):
+        kind, score, scores, reason, violation = "scored", None, outcome.value, None, None
+    elif isinstance(outcome, Scored):
+        kind, score, reason, violation = "scored", outcome.single, None, None
     elif isinstance(outcome, Illegal):
         kind, score, reason, violation = "illegal", None, outcome.reason, outcome.violation
     elif isinstance(outcome, TimedOut):
@@ -293,6 +304,7 @@ def row_from_outcome(*, batch_index: int, proposal: Proposal, params_m: Mapping[
         batch_index=batch_index, trial_number=proposal.trial_number,
         unit_params_hex={key: value.hex() for key, value in proposal.params.items()}, params_m=dict(params_m),
         outcome=kind, score=score, reason=reason, violation_m=violation, seconds=seconds, result_file=result_file,
+        scores=scores,
     )
 
 
