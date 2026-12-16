@@ -3,22 +3,24 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping, Sequence
-from typing import Self
+from typing import NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
+from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics import report_io, three_lane_report
-from aosr.physics.reflection_screen import ReflectionScreen, build_reflection_screen
+from aosr.physics.reflection_screen import ReflectionScreen, ScreenPairs, build_reflection_screen, screen_wall_pairs
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs
 from aosr.physics.report_plan import RoomPlan
 from aosr.physics.plan_layer_materials import plan_wall_materials
+from aosr.physics.plan_report_paths import PlanImpedance, plan_impedance
 from aosr.physics.three_lane_report_plan import PlanRoom, solve_plan_reports
-from aosr.physics.report_output import output_from_report, report_capability
+from aosr.physics.report_output import WallSeams, output_from_report, report_capability, report_wall_seams
 from aosr.physics.report_zone_seams import ZoneSeamTable, zone_measured_seams
 from aosr.physics.third_octave_decay import ThirdOctaveDecay, build_third_octave_decay
 from aosr.reporting.fem_slices import fem_inputs
@@ -66,8 +68,35 @@ class SchemePhysics(BaseModel):
     materials_by_wall: dict[Wall, SurfaceMaterial]
 
 
+class SharedOutputRows(NamedTuple):
+    """輸出那一段只看房間與材料的幾格：同一份方案每一對的場景指紋都一樣，算一次、逐對共用（#1974）。"""
+
+    wall_pairs: ScreenPairs
+    wall_seams: WallSeams
+    zone_seams: ZoneSeamTable | None
+    plan_impedance: PlanImpedance | None
+
+
+def shared_output_rows(inputs: ReportInput, solved: SolverInputs) -> SharedOutputRows:
+    """每一格都呼叫逐對重算時的同一支函式，所以共用與逐對重算逐位相同。"""
+    frequencies_hz = low_frequency_axis_frequencies(inputs.low_frequency_axis)[1]
+    return SharedOutputRows(
+        wall_pairs=screen_wall_pairs(inputs, frequencies_hz, materials_by_wall=solved.materials_by_wall),
+        wall_seams=report_wall_seams(inputs),
+        zone_seams=zone_measured_seams(inputs.surface_zones_by_wall, density_kg_m3=inputs.density_kg_m3,
+                                       sound_speed_m_s=inputs.sound_speed_m_s),
+        plan_impedance=None if inputs.plan is None else plan_impedance(
+            plan=inputs.plan, room_m=inputs.room_m, materials_by_wall=solved.materials_by_wall,
+            surface_zones_by_wall=inputs.surface_zones_by_wall, frequencies_hz=frequencies_hz,
+            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s))
+
+
 def _pair(scheme: Scheme, key: tuple[str, str], document: dict[str, object],
-          inputs: ReportInput, raw: three_lane_report.ThreeLaneReport, *, solved: SolverInputs, contact_rel: float | None) -> PhysicsPair:
+          inputs: ReportInput, raw: three_lane_report.ThreeLaneReport, shared: SharedOutputRows | None = None,
+          *, solved: SolverInputs, contact_rel: float | None) -> PhysicsPair:
+    """``shared`` 是整份方案算一次的那幾格；沒給就照這一對重算（單獨組一對時用）。"""
+    if shared is None:
+        shared = shared_output_rows(inputs, solved)
     speaker_id, receiver_id = key
     role = next(role for speaker, receiver, role in expected_pairs(scheme)
                 if (speaker, receiver) == key)
@@ -78,11 +107,12 @@ def _pair(scheme: Scheme, key: tuple[str, str], document: dict[str, object],
         # 逐對的求解輸入照主線從這一對重算，只把材料換成整份方案共用的那一份。
         report=output_from_report(raw, inputs=inputs, with_points=True, contact_rel=contact_rel,
                                   path_table_inputs=report_io.solver_inputs(inputs)._replace(
-                                      materials_by_wall=solved.materials_by_wall)),
-        screen=build_reflection_screen(inputs, lane.frequencies_hz, materials_by_wall=solved.materials_by_wall),
+                                      materials_by_wall=solved.materials_by_wall),
+                                  wall_seams=shared.wall_seams, plan_impedance=shared.plan_impedance),
+        screen=build_reflection_screen(inputs, lane.frequencies_hz, materials_by_wall=solved.materials_by_wall,
+                                       wall_pairs=shared.wall_pairs),
         third_octave_decay=build_third_octave_decay(raw, inputs),
-        measured_seams_by_zone=zone_measured_seams(inputs.surface_zones_by_wall,
-            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s),
+        measured_seams_by_zone=shared.zone_seams,
     )
 
 
@@ -115,7 +145,9 @@ def solve_checked_physics(
     else:
         raw = _solve_box(solved, fem.room, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
     before_output = time.perf_counter()
-    pairs = tuple(_pair(scheme, key, *documents[key], raw[key], solved=solved, contact_rel=contact_rel) for key in documents)
+    shared = shared_output_rows(first, solved)
+    pairs = tuple(_pair(scheme, key, *documents[key], raw[key], shared, solved=solved, contact_rel=contact_rel)
+                  for key in documents)
     del raw
     after_output = time.perf_counter()
     return SchemePhysics.model_validate({

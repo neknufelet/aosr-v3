@@ -64,7 +64,9 @@ from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
-from aosr.physics.shell_geometric_lane import ReflectedHook, ShellAcoustics, solve_shell_early_lane, solve_shell_geometric_lane
+from aosr.physics.shell_geometric_lane import (
+    ReflectedHook, ShellAcoustics, ShellLaneTables, shell_lane_tables, solve_shell_early_lane, solve_shell_geometric_lane,
+)
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances
@@ -146,9 +148,10 @@ class _Room:
 @dataclass(frozen=True)
 class _Shared:
     room: _Room
-    scattering_by_wall: Mapping[Wall, WallScattering] | None
     capability: report.ReportCapability
     source_model: SourceModelSpec
+    fine_tables: ShellLaneTables
+    dense_tables: ShellLaneTables
     furniture: FurnitureReportInputs | None = None
 
 
@@ -347,15 +350,14 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     geometric = solve_shell_geometric_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=room.report_frequencies_hz, impedance_by_layer=room.impedance_fine,
-        scattering_by_layer=room.layer_materials.scattering_on_axis(shared.scattering_by_wall, room.report_frequencies_hz),
-        late_result=room.late_result, retention="room",
+        tables=shared.fine_tables, late_result=room.late_result, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.fine, room.report_frequencies_hz),
         furniture=absolute)
     dense_early = solve_shell_early_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ, impedance_by_layer=room.impedance_dense,
-        scattering_by_layer=room.layer_materials.scattering_on_axis(shared.scattering_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ),
-        retention="room", added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
+        tables=shared.dense_tables, retention="room",
+        added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
         furniture=absolute)
     if len(fem_energy) != len(room.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
@@ -376,6 +378,15 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
         decay_unavailable_by_center_hz=room.decay.unavailable_by_center_hz,
         points=points, fem_by_frequency=fem_by_frequency)
     return replace(raw, construction_notes_by_wall=dict(room.construction_notes) or None)
+
+
+def _lane_tables(room: _Room, scattering_by_wall: Mapping[Wall, WallScattering] | None) -> tuple[ShellLaneTables, ShellLaneTables]:
+    """（細軸, 密軸）的阻抗表與散射表：只看房間與材料，整批喇叭與座位轉一次。"""
+    def tables(frequencies_hz: tuple[float, ...], impedance: Mapping[str, float | tuple[complex, ...]]) -> ShellLaneTables:
+        return shell_lane_tables(room.faces, frequencies_hz=frequencies_hz, impedance_by_layer=impedance,
+                                 scattering_by_layer=room.layer_materials.scattering_on_axis(scattering_by_wall, frequencies_hz))
+
+    return tables(room.report_frequencies_hz, room.impedance_fine), tables(GEOMETRIC_BAND_FREQUENCIES_HZ, room.impedance_dense)
 
 
 def solve_plan_reports(
@@ -410,11 +421,6 @@ def solve_plan_reports(
     box = room.frame.room
     lanes = furniture_report_inputs(furniture or None, (box.Lx, box.Ly, box.Lz), prepared.report_frequencies_hz,
                                     GEOMETRIC_BAND_FREQUENCIES_HZ, prepared.rho_c_pa_s_per_m, contact_rel=contact_rel)
-    shared = _Shared(prepared, scattering_by_wall,
-                     capability if capability is not None else plan_unchecked_capability(
-                         materials_by_wall, tuple(item.material for _, item in active_corners),
-                         room),
-                     source_model, lanes)
     if lanes is not None:
         _check_direct_paths(lanes.fine, sources, receivers)
     if fem_energies is not None:
@@ -426,5 +432,8 @@ def solve_plan_reports(
             wall_impedances=prepared.fem_wall_impedances, frequencies_hz=prepared.fem_frequencies_hz,
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
             layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None)["case"]
+    shared = _Shared(prepared, capability if capability is not None else plan_unchecked_capability(
+        materials_by_wall, tuple(item.material for _, item in active_corners), room),
+        source_model, *_lane_tables(prepared, scattering_by_wall), lanes)
     return {(source_name, receiver_name): _pair_report(shared, source, receiver, energies[(source_name, receiver_name)])
             for source_name, source in sources.items() for receiver_name, receiver in receivers.items()}

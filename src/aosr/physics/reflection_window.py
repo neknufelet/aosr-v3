@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Final, Literal, Self
+from typing import TYPE_CHECKING, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -43,6 +43,9 @@ from aosr.physics.room_paths import (
     image_source_paths,
 )
 from aosr.physics.report_source import SourceModelKind
+
+if TYPE_CHECKING:
+    from aosr.physics.plan_report_paths import PlanImpedance
 
 # 長方體補算列的數值驗證範圍（#1468）：第 4～8 階逐條對獨立重算逐位相同，考卷見模組說明；
 # 守到支援上限。只給守到的組合用（numerically_guarded_order）；主報表 K 不用這一格。
@@ -191,13 +194,15 @@ def _coverage_from_geometry(
 def build_reflection_window(
     inputs: ReportInput, *, frequencies_hz: tuple[float, ...],
     scattering_coefficient: tuple[float, ...], window_s: float, contact_rel: float | None = None,
-    materials_by_wall: Mapping[Wall, SurfaceMaterial],
+    materials_by_wall: Mapping[Wall, SurfaceMaterial], plan_impedance: PlanImpedance | None = None,
 ) -> ReflectionWindow:
-    """補算至未算路徑全在窗外；逐頻能量直接沿用路徑表同一支程式。"""
+    """補算至未算路徑全在窗外；逐頻能量直接沿用路徑表同一支程式。
+    ``plan_impedance`` 是非長方形房間已經算好的阻抗表（同一份方案的每一對共用），沒給就在這裡算。"""
     solved = solver_inputs(inputs)
     if inputs.plan is not None:
         return _plan_window(inputs, frequencies_hz=frequencies_hz, scattering_coefficient=scattering_coefficient,
-                            window_s=window_s, materials_by_wall=materials_by_wall, contact_rel=contact_rel)
+                            window_s=window_s, materials_by_wall=materials_by_wall, contact_rel=contact_rel,
+                            plan_impedance=plan_impedance)
     furniture = furniture_lane_inputs(inputs.furniture,
         (solved.room.Lx, solved.room.Ly, solved.room.Lz), frequencies_hz,
         solved.density_kg_m3 * solved.sound_speed_m_s, contact_rel=contact_rel)
@@ -248,7 +253,7 @@ def build_reflection_window(
 
 def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                  window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
-                 contact_rel: float | None) -> ReflectionWindow:
+                 contact_rel: float | None, plan_impedance: PlanImpedance | None) -> ReflectionWindow:
     """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界（:func:`~aosr.physics.shell_paths.shell_window_paths`），
     補算列與能量照房間殼的路徑表；有家具時跟長方體那一路一樣只濾牆面列、coverage 寫 approximate。"""
     from aosr.physics.plan_report_paths import plan_window_rows
@@ -264,7 +269,7 @@ def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scat
         materials_by_wall=materials_by_wall, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, reflection_order_k=inputs.reflection_order_k,
         source_model=solved.source_model, window_s=window_s, furniture=furniture,
-        surface_zones_by_wall=inputs.surface_zones_by_wall)
+        surface_zones_by_wall=inputs.surface_zones_by_wall, impedance=plan_impedance)
     return ReflectionWindow(
         scene_fingerprint=scene_fingerprint(inputs), source_model_kind=solved.source_model.kind,
         source_m=inputs.source_m, receiver_m=inputs.receiver_m, report_order_k=inputs.reflection_order_k,

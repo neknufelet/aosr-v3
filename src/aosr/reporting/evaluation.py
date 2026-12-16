@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -16,6 +17,7 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
+from aosr.physics.plan_report_paths import PlanImpedance, plan_impedance as shared_plan_impedance
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
 from aosr.physics.report_source import SourceModelKind
@@ -27,7 +29,7 @@ from aosr.scoring.contract import (CONTRACT_SCHEMA_VERSION, CandidateEvaluation,
                                    CategoryEvaluation, QualityCategory)
 from aosr.scoring.listening_area import ReceiverPointResult, evaluate_listening_area
 from aosr.scoring.listening_area_channels import evaluate_listening_area_channels
-from aosr.scoring.reflections import WINDOW_KEY, evaluate_reflections
+from aosr.scoring.reflections import WINDOW_KEY, ReflectionInput, evaluate_reflections
 from aosr.scoring.reverberation import evaluate_reverberation
 from aosr.scoring.reverberation_cost import LOG_BASE_KEY
 from aosr.scoring.timbre import evaluate_timbre, timbre_input_from_report
@@ -46,8 +48,10 @@ SOURCE_REFERENCE = "三路接合報表共同能量基準"
 
 
 def build_pair_window(inputs: ReportInput, report: ReportOutput,
-                      window_s: float, *, materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> ReflectionWindow:
-    """核保存表頭與輸入家具，再用保存的頻率與散射建窗；有家具才讀接觸尺。"""
+                      window_s: float, *, materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                      plan_impedance: PlanImpedance | None = None) -> ReflectionWindow:
+    """核保存表頭與輸入家具，再用保存的頻率與散射建窗；有家具才讀接觸尺。
+    ``plan_impedance`` 是非長方形房間同一份方案共用的阻抗表，沒給就逐對算。"""
     table = report.path_table
     if table is None:
         raise ValueError("存下來的報表缺 path_table，無法建反射窗")
@@ -65,10 +69,28 @@ def build_pair_window(inputs: ReportInput, report: ReportOutput,
     if stored_materials != materials:
         raise ValueError("存下來的路徑表表頭與輸入的家具材質不一致")
     contact_rel = furniture_contact_rel(default_precision_contracts_path()) if inputs.furniture is not None else None
-    return build_reflection_window(inputs, frequencies_hz=table.frequencies_hz,
-                                   scattering_coefficient=table.scattering_coefficient,
-                                   window_s=window_s, contact_rel=contact_rel,
-                                   materials_by_wall=materials_by_wall)
+    build = build_reflection_window if plan_impedance is None else partial(build_reflection_window, plan_impedance=plan_impedance)
+    return build(inputs, frequencies_hz=table.frequencies_hz, scattering_coefficient=table.scattering_coefficient,
+                 window_s=window_s, contact_rel=contact_rel, materials_by_wall=materials_by_wall)
+
+
+def _reflection_inputs(result: SchemeResult, window_s: float, *, capabilities: CapabilityTable,
+                       directivity: DirectivityDefaults, materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                       ) -> tuple[ReflectionInput, ...]:
+    """逐對建反射窗；非長方形房間的阻抗表只看房間與材料，整份方案算一次、逐對共用（#1974）。"""
+    build = build_pair_window
+    rows: list[ReflectionInput] = []
+    for pair in result.pairs:
+        inputs = load_input_document(pair.input_document, capabilities, directivity)
+        table = pair.report.path_table
+        if not rows and inputs.plan is not None and table is not None:
+            build = partial(build_pair_window, plan_impedance=shared_plan_impedance(
+                plan=inputs.plan, room_m=inputs.room_m, materials_by_wall=materials_by_wall,
+                surface_zones_by_wall=inputs.surface_zones_by_wall, frequencies_hz=table.frequencies_hz,
+                density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s))
+        rows.append(pair.reflection_input(result.engine_commit, build(
+            inputs, pair.report, window_s, materials_by_wall=materials_by_wall)))
+    return tuple(rows)
 
 
 class RegistrySettings(NamedTuple):
@@ -199,9 +221,8 @@ def evaluate_parts(result: SchemeResult, quality_targets_path: Path,
                                       scene, settings)
     reflections = evaluate_reflections(
         scheme.channel_group,
-        tuple(pair.reflection_input(result.engine_commit, build_pair_window(
-            load_input_document(pair.input_document, capabilities, directivity),
-            pair.report, settings_values.window_s, materials_by_wall=materials_by_wall)) for pair in result.pairs),
+        _reflection_inputs(result, settings_values.window_s, capabilities=capabilities, directivity=directivity,
+                           materials_by_wall=materials_by_wall),
         primary_receiver_id=primary, candidate_id=scheme.scheme_id,
         purpose=scheme.purpose, quality_targets_path=quality_targets_path,
     )

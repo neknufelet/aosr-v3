@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING, NamedTuple
 
 from aosr.physics import report_validation
 
@@ -32,6 +33,9 @@ from aosr.physics.report_io import (
     scene_fingerprint,
     solver_inputs,
 )
+
+if TYPE_CHECKING:  # 執行期由路徑表那一段延後匯入，避免成環
+    from aosr.physics.plan_report_paths import PlanImpedance
 
 
 def _whole_wall_zones(surface_zones_by_wall: ZonesByWall | None) -> ZonesByWall | None:
@@ -183,6 +187,19 @@ def _scene_section(inputs: ReportInput) -> SceneSection:
     )
 
 
+class WallSeams(NamedTuple):
+    """整面與斜牆的實測接縫（沒有就是 None）；只看房間與材料，同一個候選的每一對共用。"""
+
+    by_wall: dict[str, tuple[MeasuredSeam, ...]] | None
+
+
+def report_wall_seams(inputs: ReportInput) -> WallSeams:
+    """報表那一格接縫；逐對重算時也走這一支，所以共用與重算逐位相同。"""
+    return WallSeams({**(measured_seams(_whole_wall_zones(inputs.surface_zones_by_wall),
+        density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s) or {}),
+        **_corner_seams(inputs.plan, density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)} or None)
+
+
 def output_from_report(
     report: object,
     *,
@@ -190,12 +207,15 @@ def output_from_report(
     with_points: bool,
     path_table_inputs: SolverInputs | None = None,
     contact_rel: float | None = None,
+    wall_seams: WallSeams | None = None,
+    plan_impedance: PlanImpedance | None = None,
 ) -> ReportOutput:
     """把 :class:`~aosr.physics.three_lane_report.ThreeLaneReport` 收成 :class:`ReportOutput`。
 
     ``with_points`` 決定帶不帶細軸逐點表。``inputs`` 必須是產出這份報表的那一份輸入：
     場景一節從它算。報表物件不記完整輸入，這裡可對反射階數、報表軸與聲源模型；完整的綁定要等求解結果
     自己帶輸入指紋（票 #415 留言）。
+    ``wall_seams``、``plan_impedance`` 是同一份方案已經算好、跟擺位無關的那幾格；沒給就照這一份輸入重算。
     """
     from aosr.physics.report_path_table import build_path_table_section as _build_path_table_section
 
@@ -232,15 +252,14 @@ def output_from_report(
     return ReportOutput(
         scene=_scene_section(inputs),
         construction_notes_by_wall=report.construction_notes_by_wall,
-        measured_seams_by_wall=({**(measured_seams(_whole_wall_zones(inputs.surface_zones_by_wall),
-            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s) or {}),
-            **_corner_seams(inputs.plan, density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)} or None),
+        measured_seams_by_wall=(report_wall_seams(inputs) if wall_seams is None else wall_seams).by_wall,
         capability=_capability_section(report),
         top=_top_fields(report, inputs.room_m, inputs.plan),
         bands=_band_rows(report),
         points=_point_rows(report) if with_points else None,
         path_table=(
-            _build_path_table_section(report, path_table_inputs, contact_rel=contact_rel, plan=inputs.plan)
+            _build_path_table_section(report, path_table_inputs, contact_rel=contact_rel, plan=inputs.plan,
+                                      plan_impedance=plan_impedance)
             if path_table_inputs is not None
             else None
         ),

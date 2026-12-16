@@ -118,22 +118,57 @@ def _rows(values: Mapping[str, LayerImpedance] | Mapping[str, LayerScattering], 
     return rows
 
 
-def _impedance_table(prepared: ShellAcoustics, impedance_by_layer: Mapping[str, LayerImpedance],
+def _impedance_table(layers: tuple[str, ...], impedance_by_layer: Mapping[str, LayerImpedance],
                      count: int) -> ComplexArray:
-    table = np.asarray(_rows(impedance_by_layer, prepared.faces.layers, count, "阻抗", None), dtype=np.complex128)
+    table = np.asarray(_rows(impedance_by_layer, layers, count, "阻抗", None), dtype=np.complex128)
     if not np.isfinite(table).all():
         raise ValueError("阻抗必須是有限數")
     return table
 
 
-def _scattering_table(prepared: ShellAcoustics, scattering_by_layer: Mapping[str, LayerScattering] | None,
+def _scattering_table(layers: tuple[str, ...], scattering_by_layer: Mapping[str, LayerScattering] | None,
                       count: int) -> FloatArray:
-    rows = _rows(scattering_by_layer or {}, prepared.faces.layers, count, "散射係數", MATERIAL_SCATTERING_DEFAULT_S)
+    rows = _rows(scattering_by_layer or {}, layers, count, "散射係數", MATERIAL_SCATTERING_DEFAULT_S)
     table = np.asarray([[value.real for value in row] for row in rows], dtype=np.float64)
     if (any(value.imag != 0.0 for row in rows for value in row) or not np.isfinite(table).all()
             or bool(((table < 0) | (table > 1)).any())):
         raise ValueError("散射係數必須是 0 到 1 的實數")
     return table
+
+
+@dataclass(frozen=True)
+class ShellLaneTables:
+    """一條頻率軸的阻抗表與散射表（圖層數 × 頻點數）：只看房間與材料，同一個候選的每一對喇叭與座位共用，不准改。"""
+
+    layers: tuple[str, ...]
+    frequencies_hz: tuple[float, ...]
+    impedance: ComplexArray
+    scattering: FloatArray
+
+
+def shell_lane_tables(
+    faces: ShellFaces, *, frequencies_hz: tuple[float, ...], impedance_by_layer: Mapping[str, LayerImpedance],
+    scattering_by_layer: Mapping[str, LayerScattering] | None = None,
+) -> ShellLaneTables:
+    """把各圖層的阻抗與散射轉成陣列；逐對求解不給 ``tables`` 時也走這一支，所以算一次共用與逐對重算逐位相同。"""
+    if not frequencies_hz:
+        raise ValueError("frequencies_hz 不可為空")
+    count = len(frequencies_hz)
+    return ShellLaneTables(faces.layers, frequencies_hz, _impedance_table(faces.layers, impedance_by_layer, count),
+                           _scattering_table(faces.layers, scattering_by_layer, count))
+
+
+def _tables_for(prepared: ShellAcoustics, frequencies_hz: tuple[float, ...],
+                impedance_by_layer: Mapping[str, LayerImpedance],
+                scattering_by_layer: Mapping[str, LayerScattering] | None,
+                tables: ShellLaneTables | None) -> ShellLaneTables:
+    """呼叫端已經轉好就核對圖層與頻率軸後直接用，沒給就在這裡轉。"""
+    if tables is None:
+        return shell_lane_tables(prepared.faces, frequencies_hz=frequencies_hz, impedance_by_layer=impedance_by_layer,
+                                 scattering_by_layer=scattering_by_layer)
+    if tables.layers != prepared.faces.layers or tables.frequencies_hz != frequencies_hz:
+        raise ValueError("共用的阻抗表與散射表跟這一次的圖層或頻率軸不同")
+    return tables
 
 
 def _scattering_weights(areas: FloatArray, impedance: ComplexArray, rho_c: float) -> FloatArray:
@@ -245,9 +280,9 @@ def scattered_path_pressures(
     """每條路徑每個頻點留在鏡面的聲壓（全向聲源）：路徑聲壓乘 ``Π_b √(1−s_b)``。第 0 列是直達。"""
     if not frequencies_hz:
         raise ValueError("frequencies_hz 不可為空")
-    count = len(frequencies_hz)
-    impedance = _impedance_table(prepared, impedance_by_layer, count)
-    scattering = _scattering_table(prepared, scattering_by_layer, count)
+    tables = shell_lane_tables(prepared.faces, frequencies_hz=frequencies_hz, impedance_by_layer=impedance_by_layer,
+                               scattering_by_layer=scattering_by_layer)
+    impedance, scattering = tables.impedance, tables.scattering
     pressure = path_pressures(prepared.paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     kept = _retained_by_path(prepared, scattering)
     return np.asarray(pressure * kept, dtype=np.complex128)
@@ -257,7 +292,7 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
                     rho_c_pa_s_per_m: float, frequencies_hz: tuple[float, ...],
                     impedance_by_layer: Mapping[str, LayerImpedance],
                     scattering_by_layer: Mapping[str, LayerScattering] | None, retention: Retention = "per_face",
-                    ) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
+                    tables: ShellLaneTables | None = None) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
     """（直達, 反射和, 阻抗表, 散射表, 功率比）：細軸與早期密軸共用的那一段。
 
     ``retention`` 是鏡面留存怎麼扣：``per_face`` 每一次反彈扣那一面自己的散射（自訂房間那一頁）；
@@ -266,9 +301,8 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
     """
     if not frequencies_hz:
         raise ValueError("frequencies_hz 不可為空")
-    count = len(frequencies_hz)
-    impedance = _impedance_table(prepared, impedance_by_layer, count)
-    scattering = _scattering_table(prepared, scattering_by_layer, count)
+    shared = _tables_for(prepared, frequencies_hz, impedance_by_layer, scattering_by_layer, tables)
+    impedance, scattering = shared.impedance, shared.scattering
     paths = prepared.paths
     pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
@@ -296,17 +330,18 @@ def solve_shell_geometric_lane(
     late_result: LateEnergyOrderResult | None = None,
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
+    tables: ShellLaneTables | None = None,
 ) -> GeometricLaneResult:
     """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。
 
     ``late_result`` 是同一間房已經算好的逐階晚期能量（三路報表那一路每間房只算一次，晚期吸音另含空氣與家具）；
     沒給就照各圖層的阻抗自己算。給的那一份頻點與階數要跟這一次一樣。
     ``added_reflected`` 把已經乘過散射留存的反射和再加上別的鏡面（家具一次反射，#1403 第四刀 b），不再乘散射；
-    ``furniture`` 原樣帶進結果。
+    ``furniture`` 原樣帶進結果。``tables`` 是同一份阻抗與散射已經轉好的陣列（:func:`shell_lane_tables`），給了就不再轉。
     """
     direct, reflected, impedance, scattering, power_ratio = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention)
+        scattering_by_layer, retention, tables)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     paths = prepared.paths
@@ -355,12 +390,13 @@ def solve_shell_early_lane(
     retention: Retention = "per_face",
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
+    tables: ShellLaneTables | None = None,
 ) -> GeometricEarlyResult:
     """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。
-    ``added_reflected``、``furniture`` 同 :func:`solve_shell_geometric_lane`。"""
+    ``added_reflected``、``furniture``、``tables`` 同 :func:`solve_shell_geometric_lane`。"""
     direct, reflected, impedance, scattering, _ = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention)
+        scattering_by_layer, retention, tables)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     room_s = _combined_scattering(prepared, impedance, scattering, rho_c_pa_s_per_m, retention)

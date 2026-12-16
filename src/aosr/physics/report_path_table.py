@@ -8,6 +8,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # 只在型別檢查時看得到，執行期由呼叫端延後匯入，避免與 report_io 成環
+    from aosr.physics.plan_report_paths import PlanImpedance
     from aosr.physics.report_io import PathTableSection, SolverInputs
 
 from dataclasses import dataclass
@@ -246,8 +247,10 @@ def build_path_table(
 
 
 def build_path_table_section(report: object, inputs: SolverInputs, *, contact_rel: float | None = None,
-                             plan: RoomPlan | None = None) -> PathTableSection:
-    """只在呼叫端要求時，從同一組求解輸入重建逐路徑資料；非長方形房間（``plan``，#1403）走房間殼的路徑表。"""
+                             plan: RoomPlan | None = None,
+                             plan_impedance: PlanImpedance | None = None) -> PathTableSection:
+    """只在呼叫端要求時，從同一組求解輸入重建逐路徑資料；非長方形房間（``plan``，#1403）走房間殼的路徑表，
+    ``plan_impedance`` 是那一路已經算好的阻抗表（沒給就重算）。"""
     lane = report.geometric_lane  # type: ignore[attr-defined]  # expires=2027-03-08 reason=output_from_report 已驗過 ThreeLaneReport
     from aosr.physics.report_io import PathTableSection
 
@@ -263,7 +266,8 @@ def build_path_table_section(report: object, inputs: SolverInputs, *, contact_re
             sound_speed_m_s=inputs.sound_speed_m_s, density_kg_m3=inputs.density_kg_m3,
             materials_by_wall=inputs.materials_by_wall, frequencies_hz=lane.frequencies_hz,
             scattering_coefficient=lane.scattering, reflection_order_k=inputs.reflection_order_k,
-            source_model=inputs.source_model, furniture=furniture, surface_zones_by_wall=inputs.surface_zones_by_wall)))
+            source_model=inputs.source_model, furniture=furniture, surface_zones_by_wall=inputs.surface_zones_by_wall,
+            impedance=plan_impedance)))
     built = build_path_table(
         room=inputs.room,
         source=inputs.source,
