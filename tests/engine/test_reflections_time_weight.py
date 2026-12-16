@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 from itertools import product
-from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -274,22 +273,24 @@ def _delay(evaluated: CategoryEvaluation, zone: DirectionZone, near_ms: float) -
     return found.pop()
 
 
-def _forged(evaluated: CategoryEvaluation, zone: DirectionZone, candidates: list[list[float]]) -> dict[str, Any]:
-    """整份評估寫成 JSON 文件，只把左聲道那一區每個頻點的較早候選換掉，其餘一字不動。"""
-    document: dict[str, Any] = json.loads(evaluated.model_dump_json())
-    target = next(item for item in document["payload"]["channels"][0]["zones"] if item["zone"] == zone.value)
-    assert target["points"]
-    for point in target["points"]:
-        point["earlier_candidates"] = candidates
-    return document
+def _forged(evaluated: CategoryEvaluation, zone: DirectionZone, *candidates: tuple[float, float]) -> CategoryEvaluation:
+    """只把左聲道那一區每個頻點的較早候選換掉，其餘一字不動；``model_copy`` 不跑檢查，寫成 JSON 就是一份偽造的檔。"""
+    payload = _payload(evaluated)
+    channel = payload.channels[0]
+    target = next(item for item in channel.zones if item.zone is zone)
+    assert target.points
+    forged = target.model_copy(update={"points": tuple(
+        point.model_copy(update={"earlier_candidates": candidates}) for point in target.points)})
+    changed = channel.model_copy(update={"zones": tuple(forged if item is target else item for item in channel.zones)})
+    return evaluated.model_copy(update={"payload": payload.model_copy(update={"channels": (changed, *payload.channels[1:])})})
 
 
-def _assert_rejected(document: dict[str, Any], message: str) -> None:
+def _assert_rejected(forged: CategoryEvaluation, message: str) -> None:
     """單獨讀 payload、讀整份評估，兩個 JSON 入口都要拒收。"""
     with pytest.raises(ValidationError, match=message):
-        ReflectionsAndEchoPayload.model_validate_json(json.dumps(document["payload"]))
+        ReflectionsAndEchoPayload.model_validate_json(_payload(forged).model_dump_json())
     with pytest.raises(ValidationError, match=message):
-        CategoryEvaluation.model_validate_json(json.dumps(document))
+        CategoryEvaluation.model_validate_json(forged.model_dump_json())
 
 
 def _assert_accepted(evaluated: CategoryEvaluation) -> None:
@@ -307,13 +308,13 @@ def test_candidate_cannot_borrow_the_delay_of_a_silent_path() -> None:
     evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0), Echo(FRONT, 19.0, -9.0)))
     honest = cost_reflections_evaluation(evaluated, cases.purpose(HOME), "honest")
     assert cases.components(honest)["left.front"] * SCALE_DB == pytest.approx(0.55, abs=1e-9)
-    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), ZERO_PATH)
+    _assert_rejected(_forged(evaluated, FRONT, (-9.1, _delay(evaluated, FRONT, 2.0))), ZERO_PATH)
 
 
 def test_silent_path_borrowing_is_rejected_when_the_zone_has_no_spare_energy() -> None:
     """審查原本那個反例：同區只有 2 ms 零能量與 18 ms −9 dB；兩道檢查都不放行，先響哪一道不限。"""
     evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0)))
-    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), f"{ZERO_PATH}|{OVER_TOTAL}")
+    _assert_rejected(_forged(evaluated, FRONT, (-9.1, _delay(evaluated, FRONT, 2.0))), f"{ZERO_PATH}|{OVER_TOTAL}")
 
 
 def test_furnished_channel_cannot_borrow_an_approximately_silent_path() -> None:
@@ -321,17 +322,17 @@ def test_furnished_channel_cannot_borrow_an_approximately_silent_path() -> None:
     evaluated = cases.evaluate((Echo(FRONT, 2.0, SILENT), Echo(FRONT, 18.0, -9.0), Echo(FRONT, 19.0, -9.0)))
     delay = _delay(evaluated, FRONT, 2.0)
 
-    def channel(document: dict[str, Any]) -> str:
-        text = json.dumps({**document["payload"]["channels"][0], "coverage": "approximate"})
+    def channel(source: CategoryEvaluation) -> str:
+        text = _payload(source).channels[0].model_copy(update={"coverage": "approximate"}).model_dump_json()
         for code in ("zero_reflection_energy", "no_reflection_in_zone_point"):
             text = text.replace(f'"{code}"', f'"approximate_{code}"')
         return text
 
-    honest = ReflectionChannel.model_validate_json(channel(json.loads(evaluated.model_dump_json())))
+    honest = ReflectionChannel.model_validate_json(channel(evaluated))
     silent = next(path for path in honest.reflections if path.relative_direct_delay_s == delay)
     assert silent.broadband_reason_codes == ("approximate_zero_reflection_energy",)
     with pytest.raises(ValidationError, match=ZERO_PATH):
-        ReflectionChannel.model_validate_json(channel(_forged(evaluated, FRONT, [[-9.1, delay]])))
+        ReflectionChannel.model_validate_json(channel(_forged(evaluated, FRONT, (-9.1, delay))))
 
 
 def test_candidates_plus_strongest_cannot_exceed_the_zone_total() -> None:
@@ -340,7 +341,7 @@ def test_candidates_plus_strongest_cannot_exceed_the_zone_total() -> None:
     front = next(zone for zone in _payload(evaluated).channels[0].zones if zone.zone is FRONT)
     assert [point.total_energy_db.value for point in front.points] == pytest.approx([-8.965639052] * len(front.points))
     _assert_accepted(evaluated)
-    _assert_rejected(_forged(evaluated, FRONT, [[-9.1, _delay(evaluated, FRONT, 2.0)]]), OVER_TOTAL)
+    _assert_rejected(_forged(evaluated, FRONT, (-9.1, _delay(evaluated, FRONT, 2.0))), OVER_TOTAL)
 
 
 def test_every_earlier_candidate_counts_towards_the_zone_total() -> None:
@@ -349,7 +350,7 @@ def test_every_earlier_candidate_counts_towards_the_zone_total() -> None:
                                 Echo(FRONT, 18.0, -9.0)))
     _assert_accepted(evaluated)
     delays = [_delay(evaluated, FRONT, value) for value in (2.0, 5.0, 9.0)]
-    _assert_rejected(_forged(evaluated, FRONT, [[-17.0, delay] for delay in delays]), OVER_TOTAL)
+    _assert_rejected(_forged(evaluated, FRONT, *((-17.0, delay) for delay in delays)), OVER_TOTAL)
 
 
 @pytest.mark.parametrize("pair", [(SILENT, -9.2), (-9.2, SILENT)])
