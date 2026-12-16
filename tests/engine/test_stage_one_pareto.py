@@ -219,7 +219,7 @@ def _proposal(number: int) -> Proposal:
     return Proposal(number, dict.fromkeys(UNIT, 0.5))
 
 
-def _row(outcome: Outcome, file: str | None = "candidates/trial-000002.json") -> ledger.LedgerRow:
+def _row(outcome: Outcome, file: str | None = f"candidates/trial-{2:06d}.json") -> ledger.LedgerRow:
     return ledger.row_from_outcome(batch_index=0, proposal=_proposal(2), params_m=dict.fromkeys(UNIT, 1.0),
                                    outcome=outcome, seconds=0.5, result_file=file)
 
