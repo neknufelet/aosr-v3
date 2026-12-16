@@ -20,6 +20,7 @@ from aosr.reporting.result import PurposeSettings, ResultOrigin, SchemeResult, s
 from aosr.scoring.contract import QualityCategory
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._registry_text import purpose_section
 from tests.engine.test_scheme_repair import result
 
 
@@ -245,7 +246,7 @@ def test_target_change_remeasures(tmp_path: Path, result: SchemeResult) -> None:
 
 def test_unrelated_purpose_stays_current(tmp_path: Path, result: SchemeResult) -> None:
     original = control.TARGETS.read_text(encoding="utf-8")
-    purpose = original[original.index("[[purpose]]"):]
+    purpose = purpose_section(original, result.scheme.purpose)
     purpose = purpose.replace(f'name = "{result.scheme.purpose}"', 'name = "new_purpose"', 1)
     registry = tmp_path / f"expanded{'.toml'}"
     registry.write_text(original + "\n" + purpose, encoding="utf-8")

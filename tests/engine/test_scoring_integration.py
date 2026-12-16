@@ -61,6 +61,7 @@ from aosr.scoring.timbre import (
     evaluate_timbre,
     timbre_input_from_report,
 )
+from aosr.scoring.timbre_settings import load_timbre_settings
 from aosr.scoring.timbre_channels import (
     TIMBRE_CHANNELS_EVALUATOR_VERSION,
     evaluate_timbre_channels,
@@ -307,9 +308,9 @@ def test_three_real_timbre_outputs_are_ranked_by_their_computed_total_cost(
     evaluations = tuple(item.evaluation for item in integrated_candidates)
     registry = load_quality_targets(_REGISTRY_PATH)
     assert all(item.state is EvaluationState.MEASURED for item in evaluations)
-    # 這幾條是評估器自己算的，不是考卷捏的：版本是評估器的、指紋是它讀的那份登記簿的。
+    # 這幾條是評估器自己算的，不是考卷捏的：版本是評估器的、指紋是它讀的那份登記簿裡這個用途的。
     assert {item.evaluator_version for item in evaluations} == {TIMBRE_EVALUATOR_VERSION}
-    assert {item.settings_fingerprint for item in evaluations} == {registry.fingerprint}
+    assert {item.settings_fingerprint for item in evaluations} == {load_timbre_settings(_REGISTRY_PATH, _PURPOSE).fingerprint}
 
     result = _rank(*evaluations, registry=registry)
 

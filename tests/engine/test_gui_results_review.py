@@ -19,6 +19,7 @@ from aosr.gui.zone_construction import ImpedanceWalls
 from aosr.gui.zone_result import OriginalWalls
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
+from tests.engine._registry_text import purpose_count
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
 from tests.engine.test_gui_vpr_results import plain as plain
 
@@ -108,7 +109,7 @@ def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_co
 # 登記過的用途（給人看的名字，跟比較頁同一張表），不出現「品質登記簿」這類內部用語、不叫人手改方案檔。
 _UNREGISTERED_PURPOSE = ("前牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造，但這份方案的「方案用途」沒有登記，"
                          "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。"
-                         "登記過的用途只有：「專用兩聲道聆聽室」。")
+                         "登記過的用途只有：「專用兩聲道聆聽室」、「專業控制室（RFZ）」。")
 
 
 def test_the_unregistered_purpose_sentence_shows_no_purpose_code() -> None:
@@ -208,7 +209,7 @@ def _zero_weights(path: Path, categories: tuple[str, ...]) -> Path:
             name = line.removeprefix("name = ").strip('"')
         elif inside and line.startswith("value = ") and name in categories:
             lines[index], changed = "value = 0.0", changed + 1
-    assert changed == len(categories)
+    assert changed == len(categories) * purpose_count("\n".join(lines))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 

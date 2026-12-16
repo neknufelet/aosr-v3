@@ -41,14 +41,16 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.ranking import CandidateStatus, RankingContext, rank_candidates
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
+from aosr.scoring.timbre_settings import load_timbre_settings
 from tests.engine._placement import channel_point_placement
 from tests.engine._source_model import OMNI_SOURCE_MODEL_FINGERPRINT
 
 
 _CANDIDATE: Final[str] = "candidate-a"
-_TIMBRE_SETTINGS: Final[str] = load_quality_targets(config_path("quality_targets.toml")).fingerprint
 _LISTENING_SETTINGS: Final[str] = "listening-settings-a"
 _PURPOSE: Final[str] = "dedicated_two_channel_listening_room"
+# 音色設定指紋只收這個用途（#1984 登記簿有兩個用途後，不再等於整份登記簿的指紋），直接問音色那一支。
+_TIMBRE_SETTINGS: Final[str] = load_timbre_settings(config_path("quality_targets.toml"), _PURPOSE).fingerprint
 _SCENE_FINGERPRINT: Final[str] = "a" * 64
 _TARGETS = config_path("quality_targets.toml")
 

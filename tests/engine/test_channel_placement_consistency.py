@@ -10,7 +10,6 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
-from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
 from aosr.scoring.channel_matching import (
     ChannelPointInput, ChannelResponse, evaluate_channel_matching,
@@ -31,14 +30,15 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.placement import point_placement
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
+from aosr.scoring.timbre_settings import load_timbre_settings
 from tests.engine._source_model import OMNI_SOURCE_MODEL_FINGERPRINT
 
 
 _CANDIDATE: Final[str] = "candidate-placement"
 _SCENE: Final[str] = "a" * 64
-_TIMBRE_SETTINGS: Final[str] = load_quality_targets(config_path("quality_targets.toml")).fingerprint
 _LISTENING_SETTINGS: Final[str] = "listening-settings"
 _PURPOSE: Final[str] = "dedicated_two_channel_listening_room"
+_TIMBRE_SETTINGS: Final[str] = load_timbre_settings(config_path("quality_targets.toml"), _PURPOSE).fingerprint
 _SPEAKERS = {
     "left": (0.2, 0.3, 1.1),
     "right": (0.2, 0.7, 1.1),

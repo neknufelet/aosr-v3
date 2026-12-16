@@ -37,6 +37,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50, MELAMINE_100, MELAMINE_BONDED, SLOTTED_FRONT, STEEL_1MM, STEEL_2_5MM
+from tests.engine._registry_text import purpose_count
 from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, SIDE, symmetry_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 
@@ -116,7 +117,7 @@ def _band_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, upper: str) -> N
     """登記簿抄一份到暫存資料夾、把第一階段計分範圍的上界換掉，讓這一支讀那一份。"""
     text = config_path("quality_targets.toml").read_text(encoding="utf-8")
     old = 'key = "stage_one_low_frequency.scored_range_hz"\nvalue = [20.0, 300.0]'
-    assert text.count(old) == 1
+    assert text.count(old) == purpose_count(text)  # 第一階段每個用途一段
     changed = tmp_path / "quality_targets.toml"
     changed.write_text(text.replace(old, old.replace("300.0", upper)), encoding="utf-8")
     monkeypatch.setattr(reference_only, "config_path", lambda name: changed if name == "quality_targets.toml" else config_path(name))

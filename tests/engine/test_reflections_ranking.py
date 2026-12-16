@@ -70,7 +70,7 @@ def test_surrounding_point_level_does_not_change_primary_cost() -> None:
             channels.append(channel)
             continue
         zones = tuple(zone.model_copy(update={"points": tuple(
-            point.model_copy(update={"strongest_level_db": 30.0})
+            point.model_copy(update={"earlier_candidates": (), "strongest_level_db": 30.0})
             if point.strongest_level_db is not None else point for point in zone.points
         )}) for zone in channel.zones)
         channels.append(channel.model_copy(update={"zones": zones}))

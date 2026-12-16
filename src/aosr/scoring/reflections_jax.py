@@ -1,7 +1,7 @@
 """早期反射四區超標的 JAX（可微陣列）等價版；不接搜尋、不算顫動或左右差（#562 2c）。
 
 幾何表、到達方向、窗與八度權重在中央處理器雙精度固定；動態輸入是陣列。
-每區直接 jnp.max，零反射仍參與四區平均；兩支主位缺任一支時類代價回 NaN。
+逐路徑先算「時間權重 × max(0, 聲級 − 該區門檻)」，每區再直接 jnp.max（#1984），零反射仍參與四區平均；兩支主位缺任一支時類代價回 NaN。
 方向排序固定為 DirectionZone 列舉順序。旗標 True 表示可用，沒有改動全域精度設定。
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from aosr.physics.reflection_energy_jax import ReflectionEnergyArrays, reflectio
 from aosr.scoring.cost_shapes import target
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, zone_limits
 from aosr.scoring.reflections import _entry
-from aosr.scoring.reflections_cost import _weights, _zone_threshold
+from aosr.scoring.reflections_cost import _weights, _zone_threshold, time_weighting
 
 
 ReflectionCoverage = Literal["complete", "approximate", "not_provable", "missing"]
@@ -42,6 +42,7 @@ class ReflectionGeometry:
 
     paths: PathTable
     zone_mask: NDArray[np.bool_]
+    time_weight: NDArray[np.float64]  # 逐路徑 (P,)；不入任何一區的（直達、窗外）填 0
     frequency_weights: NDArray[np.float64]
     thresholds_db: NDArray[np.float64]
     zone_weights: NDArray[np.float64]
@@ -98,14 +99,18 @@ def reflection_geometry(
         raise ValueError("反射超標形狀必須是 less_is_better")
     zone_weights = _weights(purpose)
     coverage = table.frequencies_hz[0] <= bounds[0] and table.frequencies_hz[-1] >= bounds[1] and np.any(weights > 0)
-    return ReflectionGeometry(table, mask, weights, np.asarray([_zone_threshold(purpose, z) for z in DirectionZone]),
+    time_weight = np.where(inside, time_weighting(purpose).weight(table.delay_s - table.delay_s[direct]), 0.0)
+    return ReflectionGeometry(table, mask, time_weight, weights, np.asarray([_zone_threshold(purpose, z) for z in DirectionZone]),
                               np.asarray([zone_weights[z] for z in DirectionZone]), goal.worse_reference, bool(coverage))
 
 
 def reflection_cost_arrays(
     geometry: ReflectionGeometry, path_energy: jax.Array, coverage_complete: EstimableCoverage,
+    fixed_excess_db: NDArray[np.float64] | None = None,
 ) -> ReflectionCostArrays:
     """能量 (...,P,F) → 四區超標；非法格只污染有用到它的區，空區與全零能量都合法回零。
+
+    fixed_excess_db (4,F) 是不隨設計變的反射（家具）已經加權好的逐區逐頻超標，跟路徑一起取最大；沒有就不給。
 
     coverage_complete 是布林陣列 (...)，表示可估：complete 與 approximate 都傳 True；
     not_provable（未證明）或 missing（缺席）傳 False，由 coverage_is_estimable 在編譯外轉換。
@@ -120,12 +125,15 @@ def reflection_cost_arrays(
     used = mask & (weights > 0)
     valid = jnp.all(~used | finite[..., None, :, :], axis=(-2, -1))
     valid = valid & jnp.asarray(coverage_complete)[..., None] & geometry.frequency_coverage
-    strongest = jnp.max(jnp.where(mask, safe_energy[..., None, :, :], jnp.zeros((), dtype=dtype)), axis=-2)
-    positive = strongest > 0
-    safe_peak = jnp.where(positive, strongest, jnp.ones((), dtype=dtype))
-    level = 10.0 * jnp.log10(safe_peak)
-    thresholds = jnp.asarray(geometry.thresholds_db, dtype=dtype)[:, None]
-    excess = jnp.where(positive, jnp.maximum(level - thresholds, 0), jnp.zeros((), dtype=dtype))
+    positive = safe_energy > 0
+    level = 10.0 * jnp.log10(jnp.where(positive, safe_energy, jnp.ones((), dtype=dtype)))
+    # 每條路徑最多屬於一區：先挑自己那一區的門檻（哪一區都不是的用第一格，下面被遮掉）。
+    thresholds = jnp.asarray(geometry.thresholds_db, dtype=dtype)[jnp.argmax(jnp.asarray(geometry.zone_mask), axis=0)]
+    weighted = jnp.asarray(geometry.time_weight, dtype=dtype)[:, None] * jnp.maximum(level - thresholds[:, None], 0)
+    weighted = jnp.where(positive, weighted, jnp.zeros((), dtype=dtype))
+    excess = jnp.max(jnp.where(mask, weighted[..., None, :, :], jnp.zeros((), dtype=dtype)), axis=-2)
+    if fixed_excess_db is not None:
+        excess = jnp.maximum(excess, jnp.asarray(fixed_excess_db, dtype=dtype))
     denominator = jnp.sum(weights)
     safe_denominator = jnp.where(denominator > 0, denominator, jnp.ones((), dtype=dtype))
     zone_excess = jnp.sum(excess * weights, axis=-1) / safe_denominator

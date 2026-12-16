@@ -17,6 +17,7 @@ from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import (
     ReflectionChannel, ReflectionsAndEchoPayload, ReflectionSource,
 )
+from tests.engine._registry_text import purpose_count
 from tests.engine.test_reflections import (
     _AXIS, _ROOM, TEST_SCENARIO_WINDOW_S, _evaluate, _pair, _record, _third_decay, _vary_pair,
     scenario_registry_text,
@@ -289,9 +290,9 @@ def test_zone_threshold_does_not_change_evaluator_settings_fingerprint(tmp_path:
                                                                     key: str) -> None:
     """門檻走代價那一層，所以不改第一層評估器的設定指紋。"""
     source = scenario_registry_text()
-    pattern = rf'(key = "{re.escape(key)}"\nvalue = )-10.0'
+    pattern = rf'(key = "{re.escape(key)}"\nvalue = )-1[05]\.0'
     changed, count = re.subn(pattern, r"\g<1>-9.0", source)
-    assert count == 1
+    assert count == purpose_count(source)
     path = tmp_path / "quality_targets.toml"
     path.write_text(changed)
     assert _evaluate(_pair(), path).settings_fingerprint == _evaluate(_pair()).settings_fingerprint

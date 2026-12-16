@@ -114,11 +114,14 @@ def _reflections(c: SixCategoryConstants, rows: tuple[jax.Array, ...], scatterin
         start, end = (int(v) for v in c.path_offsets[int(index):int(index)+2])
         z = amplitude.bounce_impedances_by_patch(table, rows)
         energy = reflection_path_energy(table, z, scattering, float(c.rho_c), jnp.asarray(c.directivity[start:end]))
-        mask = np.concatenate((c.reflection_zone_mask[:, offset:offset+table.path_count], np.eye(4, dtype=np.bool_)), axis=1)
-        geometry = ReflectionGeometry(table, mask, c.reflection_frequency_weights, c.reflection_thresholds_db,
-                                      c.reflection_zone_weights, float(c.reflection_worse_reference_db), True)
-        values = jnp.concatenate((energy.energy, jnp.asarray(c.reflection_furniture_energy[channel], dtype=energy.energy.dtype)), axis=0)
-        channels.append(reflection_cost_arrays(geometry, values, jnp.asarray(c.reflection_coverage[channel])).channel_cost)
+        rows_here = slice(offset, offset + table.path_count)
+        geometry = ReflectionGeometry(
+            paths=table, zone_mask=c.reflection_zone_mask[:, rows_here], time_weight=c.reflection_time_weight[rows_here],
+            frequency_weights=c.reflection_frequency_weights, thresholds_db=c.reflection_thresholds_db,
+            zone_weights=c.reflection_zone_weights, worse_reference_db=float(c.reflection_worse_reference_db),
+            frequency_coverage=True)
+        channels.append(reflection_cost_arrays(geometry, energy.energy, jnp.asarray(c.reflection_coverage[channel]),
+                                               c.reflection_furniture_excess_db[channel]).channel_cost)
         offset += table.path_count
     return primary_category_cost(jnp.stack(channels))
 
