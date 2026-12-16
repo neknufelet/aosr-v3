@@ -24,7 +24,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.catalog_absorption import normalized_impedance_from_random_incidence_absorption, random_incidence_absorption
 from aosr.physics.fem_batch import FemEnergyValues
 from aosr.reporting.evaluation import ResultStanding
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, plan_room
 from aosr.reporting.stage_one_result import (
     StageOneResult, check_stage_one_prerequisites, identity_differences, load_stage_one_result, reload_stage_one_result,
     run_stage_one, save_stage_one_result, stage_one_comparison_identity, uniform_walls, wall_assumption_text,
@@ -137,6 +137,17 @@ def test_shell_only_clears_materials_and_leaves_the_original_alone(cut: bool) ->
     assert document == expected
     assert Scheme.model_validate_json(shell.model_dump_json()) == shell
     assert _shell(shell) == shell
+
+
+def test_uncut_plan_with_picked_corners_moves_to_the_plan_solver() -> None:
+    """全零平面只因為挑了斜牆材質才當長方形算；清掉材質後平面照留，改走平面那一路解，牆面假設仍跟沒有平面的空殼同一個。"""
+    document = cases.scheme().model_dump(mode="json")
+    document["scene"]["plan"] = {"front_wall": "x0", "left": NO_INSET, "right": NO_INSET, "front_left": NO_CUT, "front_right": NO_CUT,
+                                 "back_left": NO_CUT, "back_right": NO_CUT, "corner_materials": {"front_left": {"material": SLANTED}}}
+    picked = Scheme.model_validate(document)
+    shell = _shell(picked)
+    assert not plan_room(picked.scene) and plan_room(shell.scene)
+    assert own_walls_key(shell) == own_walls_key(_shell(cases.scheme()))
 
 
 @pytest.mark.parametrize("cut", [False, True], ids=["rectangle", "cut-corners"])
@@ -362,6 +373,22 @@ def _set_weight(data: dict[str, object]) -> None:
     weights[0][1] += 1.0
 
 
+def _set_axis_rows(keep: int, repeat: int) -> Callable[[dict[str, object]], None]:
+    """三軸相加那張權重表只留前 ``keep`` 列、再重複最後 ``repeat`` 列。"""
+    def damage(data: dict[str, object]) -> None:
+        rows = _part(data, "three_axis_settings")["axis_weights"]
+        assert isinstance(rows, list) and len(rows) == 3
+        rows[:] = rows[:keep] + rows[keep - repeat:keep]
+    return damage
+
+
+def _set_evaluation(key: str, value: str) -> Callable[[dict[str, object]], None]:
+    def damage(data: dict[str, object]) -> None:
+        assert _part(data, "three_axis_evaluation")[key] != value
+        _part(data, "three_axis_evaluation")[key] = value
+    return damage
+
+
 def _drop(name: str) -> Callable[[dict[str, object]], None]:
     def damage(data: dict[str, object]) -> None:
         del data[name]
@@ -411,6 +438,9 @@ DAMAGES: dict[str, Callable[[dict[str, object]], None]] = {
     "settings-measure": _set_band,
     "settings-purpose": _set_setting("purpose", "other_room"),
     "settings-fingerprint": _set_setting("fingerprint", "0" * 64),
+    "settings-axis-row-missing": _set_axis_rows(2, 0),
+    "settings-axis-row-twice": _set_axis_rows(3, 1),
+    "evaluation-of-another-axis": _set_evaluation("low_frequency_axis", LowFrequencyAxis.SEARCH_48.value),
     "score-missing": _drop("three_axis"),
     "settings-missing": _drop("three_axis_settings"),
     "coherent-without-pressures": _strip_pressures,

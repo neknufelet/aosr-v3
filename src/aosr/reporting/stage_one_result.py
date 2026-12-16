@@ -29,7 +29,8 @@ from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
 from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
 from aosr.scoring.low_frequency_three_axis_contract import (
-    COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisPressureInput, ThreeAxisScore,
+    AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisPressureInput,
+    ThreeAxisScore,
 )
 from aosr.scoring.low_frequency_three_axis_settings import ThreeAxisSettings, three_axis_settings
 from aosr.scoring.receiver_set import ReceiverRole
@@ -324,6 +325,9 @@ class StageOneResult(BaseModel):
             return self
         if settings.purpose != self.scheme.purpose:
             raise ValueError("結果存下的三項低頻尺設定不是這個方案用途的")
+        # 目標與分項權重的列由設定自己守；三軸相加那張表它不守，多一列少一列在這裡擋。
+        if tuple(name for name, _ in settings.axis_weights) != tuple(AXIS_COMPONENTS):
+            raise ValueError("結果存下的三項低頻尺設定，三軸相加的權重必須剛好是三軸各一次")
         self._check_three_axis(pair, self.three_axis, settings, "speaker_pair")
         if summed is not None:
             self._check_three_axis(summed, self.three_axis_coherent_sum, settings, "coherent_sum")
