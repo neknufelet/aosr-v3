@@ -7,7 +7,7 @@
 
 **每個量的定義（獨立核對用）。**
 
-- ``delay_ms``＝（反射總長 − 直達距離）／聲速。``geometric_level_db``＝20·log10（直達距離／反射總長），永遠不大於零；
+- ``delay_ms``＝（反射總長 − 直達距離）／聲速；剛好 20 ms 算在內，浮點捨入多出來的不到 1e-12 ms 記成 20。``geometric_level_db``＝20·log10（直達距離／反射總長），永遠不大於零；
   **沒有**算牆面吸音、喇叭指向性、空氣與散射，家具與天雲的遮擋也不算。
 - 處理圈＝第一菲涅耳區：短軸全長 ``2·√(λ·d₁·d₂／(d₁+d₂))``，``d₁``、``d₂`` 是沿反射路徑到喇叭、到主位的長度
   （2 階的每個落點照攤開的總路徑算）；長軸＝短軸／cos 入射角，順著入射面在牆上的方向。這是斜射拉長的近似橢圓，
@@ -15,7 +15,7 @@
 - ``zone_on_wall_share``＝橢圓留在這面牆範圍內的比例；``opening_share``＝牆面內那一部分有多少壓在門窗上（精確面積，
   不是取樣）。落點剛好在門窗邊上算命中。
 - 天雲是邊順著房間兩軸的正方形，只看平面上放不放得下，不看淨高、吊點、燈具與天窗。「一起蓋」的左右寬、前後深
-  是兩個處理圈外框合起來的大小，沒有加施工餘量。
+  是兩個處理圈外框合起來的大小，沒有加施工餘量。要挪多遠量到真的牆邊。
 - 切角多餘反射＝落在切出來的斜牆上的一次反射；斜的側牆不算切角。太短而沒切成的角（短於平面設定的最短牆長）不存在。
 
 **前後左右。** 有平面的房照平面寫的前牆；沒有平面的長方形房，前牆是主位面向兩支喇叭中點的那一面
@@ -23,7 +23,11 @@
 外框牆名（x0、yL…，斜牆沿用平面牆名），跟結果頁的反射路徑同一套。
 
 **門窗從哪來。** 方案裡沒有「這一區是門窗」的欄位。不另給清單時沿用第一階段那套認法（:func:`scheme_openings`）；
-呼叫端知道得更清楚（例如照材料庫的門窗分類）就自己傳 ``openings``。認到的清單原樣寫回輸出。
+呼叫端知道得更清楚（例如照材料庫的門窗分類）就自己傳 ``openings``。認到的清單原樣寫回輸出。座標超出外框那一面的
+直接拒收（方向或單位填錯）；在外框裡、只是被切角或斜牆裁掉的那一截不算。
+
+**存檔讀回。** 建立與讀回時同一套檢查：摘要、切角、天花落點要跟逐條路徑對得上，落點說的門窗要在門窗清單裡，同一支喇叭
+同一個牆序只有一條。存檔沒有帶整份方案，所以路徑本身的長度、延遲、角度與「一起蓋」的尺寸不重算。
 
 這一支不在物理身分與低頻身分的匯入範圍裡（有考卷守著），也不讀品質登記簿。
 """
@@ -64,6 +68,8 @@ ADVISORY_WINDOW_MS: Final = 20.0
 ADVISORY_FREQUENCY_HZ: Final = 500.0
 ADVISORY_CLOUD_M: Final = 2.0
 ADVISORY_MAX_ORDER: Final = 2
+# 剛好 20 ms 的反射，算出來會是 20 差一兩個末位（約 4e-15 ms）；多出來不到這麼多的是捨入，記成 20。不是把時間窗放寬。
+_WINDOW_ROUNDING_MS: Final = 1e-12
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _UPRIGHT: Final[tuple[FrontWallName, ...]] = ("x0", "xL", "y0", "yL")
@@ -226,10 +232,19 @@ class EarlyReflectionAdvisory(BaseModel):
     def _digest_matches_paths(self) -> Self:
         if any(path.delay_ms > self.window_ms for path in self.paths):
             raise ValueError("逐條表裡有超過時間窗的路徑")
+        if len({(path.speaker_role, *(item.wall for item in path.bounces)) for path in self.paths}) != len(self.paths):
+            raise ValueError("逐條表裡同一支喇叭有重複的牆序")
         if self.summary != _summary(self.paths):
             raise ValueError("摘要跟逐條路徑對不上")
         if self.corners.extra_first_order != _corner_reflections(self.paths):
             raise ValueError("切角明細跟逐條路徑對不上")
+        return self
+
+    @model_validator(mode="after")
+    def _advice_matches_paths(self) -> Self:
+        _check_openings(self.openings, self.room_m)
+        _check_bounces(self.paths, self.openings, self.corners.cut_walls)
+        _check_ceiling(self.ceiling, self.paths)
         return self
 
 
@@ -267,9 +282,14 @@ def scheme_openings(scheme: Scheme) -> tuple[WallOpening, ...]:
                  if isinstance(zone, RectangleZone) and not is_fill_id(zone.id))
 
 
-def _check_openings(openings: Sequence[WallOpening]) -> None:
-    """同一面的門窗代號不重複、彼此不重疊（重疊的話覆蓋比例會重複算）。"""
+def _check_openings(openings: Sequence[WallOpening], room: Room) -> None:
+    """門窗都在外框那一面的範圍裡（貼齊邊算在內，同產品的分區規則）；同一面的代號不重複、彼此不重疊（重疊的話覆蓋比例會重複算）。"""
     for index, item in enumerate(openings):
+        along = room.Ly if item.room_wall in ("x0", "xL") else room.Lx
+        up = room.Lz if item.room_wall in _UPRIGHT else room.Ly
+        for (low, high), size in ((item.u_m, along), (item.v_m, up)):
+            if low < 0.0 or high > size:
+                raise ValueError(f"牆面 {item.room_wall} 的門窗 {item.opening_id} 超出外框：{low:g} 到 {high:g} m，這一軸只有 0 到 {size:g} m")
         for other in openings[:index]:
             if item.room_wall != other.room_wall:
                 continue
@@ -277,6 +297,33 @@ def _check_openings(openings: Sequence[WallOpening]) -> None:
                 raise ValueError(f"牆面 {item.room_wall} 有兩個門窗用同一個代號 {item.opening_id}")
             if all(a[0] < b[1] and b[0] < a[1] for a, b in ((item.u_m, other.u_m), (item.v_m, other.v_m))):
                 raise ValueError(f"牆面 {item.room_wall} 的門窗 {other.opening_id} 與 {item.opening_id} 重疊")
+
+
+def _check_bounces(paths: Sequence[AdvisoryPath], openings: Sequence[WallOpening], cut_walls: Sequence[CornerWallName]) -> None:
+    """每個落點說的門窗都在清單裡、而且在同一面；打到的斜牆都是真的切到的角。"""
+    known = {(item.room_wall, item.opening_id) for item in openings}
+    walls = {wall for wall, _ in known}
+    for bounce in (item for path in paths for item in path.bounces):
+        if bounce.opening_id is not None and (bounce.room_wall, bounce.opening_id) not in known:
+            raise ValueError(f"落點在牆面 {bounce.room_wall} 的門窗 {bounce.opening_id} 上，門窗清單裡沒有這一個")
+        if bounce.opening_share > 0.0 and bounce.room_wall not in walls:
+            raise ValueError(f"牆面 {bounce.room_wall} 的處理圈壓在門窗上，門窗清單裡這一面沒有門窗")
+        if bounce.wall in CORNERS and bounce.wall not in cut_walls:
+            raise ValueError(f"有路徑打在切角 {bounce.wall}，切到的角裡沒有它")
+
+
+def _check_ceiling(advice: CeilingAdvice, paths: Sequence[AdvisoryPath]) -> None:
+    """天花落點跟逐條路徑的天花一次反射一一對應（哪支、落點、圈多大）；兩支都有才有、也一定要有「一起蓋」。"""
+    hits = [(path.speaker_role, path.bounces[0]) for path in paths if path.order == 1 and path.bounces[0].wall == CEILING]
+    if [(spot.speaker_role, spot.point_m, spot.zone_diameter_m) for spot in advice.spots] != [
+            (role, hit.point_m, hit.zone_diameter_m) for role, hit in hits]:
+        raise ValueError("天花落點跟逐條路徑的天花一次反射對不上")
+    for spot, (_, hit) in zip(advice.spots, hits, strict=True):
+        # 橢圓不管朝哪個方向，外框兩邊的平方和都等於長短軸的平方和。
+        if not math.isclose(math.hypot(spot.zone_width_m, spot.zone_depth_m), math.hypot(hit.zone_diameter_m, hit.zone_long_axis_m), rel_tol=1e-9):
+            raise ValueError("天花處理圈的外框跟逐條路徑的圈徑對不上")
+    if (advice.both is not None) != (len(hits) == 2):
+        raise ValueError("兩支喇叭都有天花一次反射時才有「一起蓋」那一筆，而且一定要有")
 
 
 def _plan_of(scheme: Scheme) -> RoomPlan:
@@ -364,20 +411,20 @@ def _path_zones(table: ShellPathTable, index: int, faces: dict[str, _Face], wave
 
 
 def _speaker_paths(role: SpeakerRole, speaker_id: str, table: ShellPathTable, faces: dict[str, _Face],
-                   sound_speed_m_s: float) -> tuple[tuple[AdvisoryPath, ...], Ellipse | None]:
+                   sound_speed_m_s: float) -> tuple[tuple[AdvisoryPath, ...], _Zone | None]:
     """一支喇叭時間窗內的路徑，與它天花一次反射的處理圈（窗內沒有就是 None）。"""
     direct, paths, ceiling = float(table.dist_m[0]), [], None
     for index in range(1, table.path_count):
         length = float(table.dist_m[index])
         delay = 1000.0 * (length - direct) / sound_speed_m_s
-        if delay > ADVISORY_WINDOW_MS:
+        if delay > ADVISORY_WINDOW_MS + _WINDOW_ROUNDING_MS:
             continue
         zones = _path_zones(table, index, faces, sound_speed_m_s / ADVISORY_FREQUENCY_HZ)
         if len(zones) == 1 and zones[0].bounce.wall == CEILING:
-            ceiling = zones[0].ellipse
+            ceiling = zones[0]
         paths.append(AdvisoryPath.model_validate({
             "speaker_role": role, "speaker_id": speaker_id, "order": len(zones), "bounces": tuple(zone.bounce for zone in zones),
-            "length_m": length, "delay_ms": max(0.0, delay), "geometric_level_db": min(0.0, 20.0 * math.log10(direct / length)),
+            "length_m": length, "delay_ms": min(ADVISORY_WINDOW_MS, max(0.0, delay)), "geometric_level_db": min(0.0, 20.0 * math.log10(direct / length)),
             "hits_opening": any(zone.bounce.opening_id is not None for zone in zones)}))
     return tuple(paths), ceiling
 
@@ -405,20 +452,21 @@ def _corner_reflections(paths: Sequence[AdvisoryPath]) -> tuple[CornerReflection
         for path in paths if path.order == 1 and path.bounces[0].wall in CORNERS)
 
 
-def _ceiling_advice(zones: dict[SpeakerRole, Ellipse], ring: Ring, front_wall: str, height_m: float) -> CeilingAdvice:
+def _ceiling_advice(hits: dict[SpeakerRole, _Zone], ring: Ring, front_wall: str) -> CeilingAdvice:
     """天花處理圈的外框與天雲放置；左右寬是跟前牆平行的那一軸。"""
     across = 1 if front_wall in ("x0", "xL") else 0
     side, spots = ADVISORY_CLOUD_M, []
-    for role, zone in zones.items():
+    for role, hit in hits.items():
+        zone = hit.ellipse
         (low, high), (near, far) = zone.extent(across), zone.extent(1 - across)
         shift = panel_shift_m(ring, zone.center, side)
         spots.append(CloudSpot(
-            speaker_role=role, point_m=(*zone.center, height_m), zone_diameter_m=zone.short_m, zone_width_m=high - low,
-            zone_depth_m=far - near, cloud_fits_centred=shift == 0.0, cloud_shift_m=shift,
+            speaker_role=role, point_m=hit.bounce.point_m, zone_diameter_m=hit.bounce.zone_diameter_m,
+            zone_width_m=high - low, zone_depth_m=far - near, cloud_fits_centred=shift == 0.0, cloud_shift_m=shift,
             cloud_covers_zone=high - low <= side and far - near <= side))
-    if len(zones) < 2:
+    if len(hits) < 2:
         return CeilingAdvice(spots=tuple(spots), both=None)
-    spans = [[zone.extent(axis) for zone in zones.values()] for axis in (0, 1)]
+    spans = [[hit.ellipse.extent(axis) for hit in hits.values()] for axis in (0, 1)]
     (x0, x1), (y0, y1) = ((min(low for low, _ in span), max(high for _, high in span)) for span in spans)
     size, center = (x1 - x0, y1 - y0), ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
     return CeilingAdvice(spots=tuple(spots), both=CloudPair(
@@ -429,16 +477,17 @@ def _ceiling_advice(zones: dict[SpeakerRole, Ellipse], ring: Ring, front_wall: s
 def early_reflection_advisory(scheme: Scheme, *, openings: Sequence[WallOpening] | None = None) -> EarlyReflectionAdvisory:
     """算一份方案的早期反射提醒單；``openings`` 不給就用 :func:`scheme_openings`，給空的就是沒有門窗。
 
-    喇叭或主位落在切角外面、貼在牆上，或長方形房的喇叭定不出前牆時，照既有的中文原因丟 ``ValueError``。"""
+    喇叭或主位落在切角外面、貼在牆上，或長方形房的喇叭定不出前牆時，照既有的中文原因丟 ``ValueError``；門窗超出外框、重疊或
+    代號重複也是。"""
     chosen = scheme_openings(scheme) if openings is None else tuple(openings)
-    _check_openings(chosen)
+    _check_openings(chosen, scheme.scene.room_m)
     scene, plan, primary = scheme.scene, _plan_of(scheme), scheme.receiver_set.primary
     room = PlanRoom.of(plan, scene.room_m)  # 不帶分區：路徑只看牆面，門窗另外用精確座標量
     faces, shell = _wall_faces(room, chosen), plan_faces(room)
     left_id, right_id = speaker_pair_ids(scheme)
     speakers: tuple[tuple[SpeakerRole, str], ...] = (("left", left_id), ("right", right_id))
     paths: list[AdvisoryPath] = []
-    zones: dict[SpeakerRole, Ellipse] = {}
+    zones: dict[SpeakerRole, _Zone] = {}
     for role, speaker_id in speakers:
         table = shell_path_table(shell, scheme.speakers[speaker_id].as_tuple(), primary.position_m, max_order=ADVISORY_MAX_ORDER,
                                  tol_m=SHELL_GEOMETRY_TOL_M)
@@ -452,5 +501,5 @@ def early_reflection_advisory(scheme: Scheme, *, openings: Sequence[WallOpening]
         scheme_id=scheme.scheme_id, room_m=scene.room_m, front_wall=plan.front_wall, sound_speed_m_s=scene.sound_speed_m_s,
         receiver_id=primary.receiver_id, window_ms=ADVISORY_WINDOW_MS, frequency_hz=ADVISORY_FREQUENCY_HZ,
         cloud_size_m=ADVISORY_CLOUD_M, openings=chosen, summary=_summary(paths),
-        ceiling=_ceiling_advice(zones, faces[CEILING].ring, plan.front_wall, room.height_m),
+        ceiling=_ceiling_advice(zones, faces[CEILING].ring, plan.front_wall),
         corners=CornerAdvice(cut_walls=cut, extra_first_order=_corner_reflections(paths)), paths=tuple(paths))

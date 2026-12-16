@@ -470,10 +470,11 @@ def test_bad_openings_are_refused() -> None:
     ("floor", (7.0, 8.5), (1.0, 2.0)), ("ceiling", (1.0, 2.0), (5.0, 6.5)),  # 地板天花兩軸是 x、y
 ])
 def test_openings_outside_the_room_box_are_refused(wall: BoxWallName, u: Vec2, v: Vec2) -> None:
-    """超出外框那一面的門窗是方向或單位填錯，要講出哪一面、哪一個；算的時候與讀回存檔時同一條規則。"""
+    """超出外框那一面的門窗是方向或單位填錯，要講出哪一面、哪一個；算的時候與讀回存檔時同一條規則。貼齊整面的照收。"""
     scheme = _scheme(box=(8.0, 6.0, 3.2), plan=_plan())
+    whole = (_opening("y0", (0.0, 8.0), (0.0, 3.2)), _opening("x0", (0.0, 6.0), (0.0, 3.2)), _opening("ceiling", (0.0, 8.0), (0.0, 6.0)))
     with pytest.raises(ValueError, match=f"{wall}.*skewed.*超出"):
-        early_reflection_advisory(scheme, openings=(_opening("y0", (2.5, 3.0), (0.5, 1.0)), _opening(wall, u, v, "skewed")))
+        early_reflection_advisory(scheme, openings=(*whole, _opening(wall, u, v, "skewed")))
     document = early_reflection_advisory(scheme).model_dump(mode="json")
     document["openings"] = [_opening(wall, u, v, "skewed").model_dump(mode="json")]
     with pytest.raises(ValidationError, match=f"{wall}.*skewed.*超出"):
@@ -666,7 +667,7 @@ TAMPERED: dict[str, tuple[Callable[[Document], object], str]] = {
     "ceiling-width-changed": (lambda d: d["ceiling"]["spots"][1].update(zone_width_m=0.5), "天花"),
     "both-missing": (lambda d: d["ceiling"].update(both=None), "一起蓋"),
     "both-for-one-speaker": (_pair_for_one_speaker, "一起蓋"),
-    "cut-walls-emptied": (lambda d: d["corners"].update(cut_walls=[]), "back_right"),
+    "cut-walls-emptied": (lambda d: d["corners"].update(cut_walls=[]), "切到的角裡沒有它"),
     "cut-wall-of-second-order-missing": (lambda d: d["corners"]["cut_walls"].remove("back_right"), "back_right"),
     "share-without-openings": (_share_without_openings, "門窗"),
     "unknown-opening-id": (lambda d: _second_order_hit(d).update(opening_id="ghost"), "ghost"),

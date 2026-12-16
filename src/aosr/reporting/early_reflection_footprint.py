@@ -1,7 +1,7 @@
 """早期反射提醒單用的平面小幾何：凸多邊形相交、斜的橢圓落在多邊形裡的精確面積、天雲放不放得下。
 
-只用標準庫、只看二維座標，不讀設定、不碰房間或物理。多邊形一律凸、頂點逆時針；只給
-:mod:`aosr.reporting.early_reflection_advisory` 用。
+只用標準庫、只看二維座標，不讀設定、不碰房間或物理。多邊形一律凸、頂點逆時針，不是就丟 ``ValueError``
+（重複的頂點、邊中間多一個頂點照收）；只給 :mod:`aosr.reporting.early_reflection_advisory` 用。
 """
 from __future__ import annotations
 
@@ -16,17 +16,30 @@ Ring = tuple[Vec2, ...]
 EDGE_TOL_M = 1e-9
 # 單位圓裡小於這個面積的交集是捨入（沿邊加總扇形角留下的），當作沒有交集。
 _AREA_ROUNDING = 1e-12
+# 挪移距離照真的邊界量；可行的地方退化成一條線或一點、被捨入裁光時，才依序讓這麼多（公尺）再試，最後一級就是「在邊上」那一把。
+_SHIFT_SLACKS_M = (0.0, 1e-12, EDGE_TOL_M)
 
 
 def _edges(ring: Sequence[Vec2]) -> list[tuple[Vec2, Vec2]]:
     return [(here, ring[(index + 1) % len(ring)]) for index, here in enumerate(ring)]
 
 
+def _require_convex(ring: Sequence[Vec2]) -> None:
+    """每個頂點都要在每一條邊的左手邊（或邊上），不然不是逆時針的凸多邊形；容許的捨入跟著多邊形自己的大小縮放。"""
+    size = max((math.dist(ring[0], point) for point in ring), default=0.0)
+    for (x0, y0), (x1, y1) in _edges(ring):
+        if any((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0) < -EDGE_TOL_M * size for x, y in ring):
+            raise ValueError(f"多邊形要是凸的、頂點逆時針，拿到 {tuple(ring)!r}")
+
+
 def _inner_lines(ring: Sequence[Vec2]) -> list[tuple[Vec2, float]]:
-    """每一條邊朝內的單位法線與常數：``法線·p ≥ 常數`` 就在這條邊的內側。"""
+    """每一條邊朝內的單位法線與常數：``法線·p ≥ 常數`` 就在這條邊的內側。重複的頂點之間沒有邊。"""
+    _require_convex(ring)
     lines = []
     for (x0, y0), (x1, y1) in _edges(ring):
         length = math.hypot(x1 - x0, y1 - y0)
+        if length == 0.0:
+            continue
         normal = (-(y1 - y0) / length, (x1 - x0) / length)
         lines.append((normal, normal[0] * x0 + normal[1] * y0))
     return lines
@@ -53,6 +66,7 @@ def rectangle(u: Vec2, v: Vec2) -> Ring:
 
 def intersection(ring: Ring, other: Ring) -> Ring:
     """兩個凸多邊形的交集；沒有面積的交集回空的。"""
+    _require_convex(ring)
     for normal, bound in _inner_lines(other):
         ring = _clipped(ring, normal, bound)
     area = sum(a[0] * b[1] - a[1] * b[0] for a, b in _edges(ring)) / 2.0
@@ -73,6 +87,10 @@ class Ellipse:
     long_m: float
     short_m: float
 
+    def __post_init__(self) -> None:
+        if not all(math.isfinite(value) and value > 0.0 for value in (self.long_m, self.short_m)):
+            raise ValueError(f"橢圓的兩個軸長都要是有限的正公尺數，拿到 {self.long_m!r}、{self.short_m!r}")
+
     def extent(self, axis: int) -> Vec2:
         """在第 ``axis`` 軸上從哪裡到哪裡。"""
         along, across = self.direction[axis], self.direction[1 - axis]
@@ -81,6 +99,7 @@ class Ellipse:
 
     def share_inside(self, ring: Ring) -> float:
         """整個橢圓有多少比例落在凸多邊形裡（0 到 1，精確面積）：仿射成單位圓，再算圓跟多邊形的交集。"""
+        _require_convex(ring)
         (dx, dy), (cx, cy) = self.direction, self.center
         unit = [(((x - cx) * dx + (y - cy) * dy) * 2.0 / self.long_m, ((y - cy) * dx - (x - cx) * dy) * 2.0 / self.short_m)
                 for x, y in ring]
@@ -119,16 +138,17 @@ def panel_shift_m(ring: Ring, point: Vec2, side_m: float) -> float | None:
     """方形板要離「對正 ``point``」多遠才放得下、而且還蓋得到 ``point``；對正就放得下是 0，怎麼挪都不行是 None。
 
     板的中心能待的地方＝凸多邊形每條邊各往內縮「板沿那條邊法線的半寬」，再限在離 ``point`` 兩軸都不超過半邊長的
-    範圍裡；那塊也是凸多邊形，離 ``point`` 最近的距離就是答案。"""
+    範圍裡；那塊也是凸多邊形，離 ``point`` 最近的距離就是答案。距離量到真的邊界，容差只用來判斷放不放得下。"""
     if panel_fits(ring, point, (side_m, side_m)):
         return 0.0
-    half = side_m / 2.0
-    room = rectangle((point[0] - half, point[0] + half), (point[1] - half, point[1] + half))
-    for normal, bound in _inner_lines(ring):
-        room = _clipped(room, normal, bound + half * (abs(normal[0]) + abs(normal[1])) - EDGE_TOL_M)
-        if not room:
-            return None
-    return min(_distance(point, a, b) for a, b in _edges(room))
+    half, lines = side_m / 2.0, _inner_lines(ring)
+    for slack in _SHIFT_SLACKS_M:
+        room = rectangle((point[0] - half, point[0] + half), (point[1] - half, point[1] + half))
+        for normal, bound in lines:
+            room = _clipped(room, normal, bound + half * (abs(normal[0]) + abs(normal[1])) - slack)
+        if room:
+            return min(_distance(point, a, b) for a, b in _edges(room))
+    return None
 
 
 def _distance(point: Vec2, a: Vec2, b: Vec2) -> float:
