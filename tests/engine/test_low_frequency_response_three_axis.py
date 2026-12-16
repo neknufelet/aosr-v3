@@ -54,7 +54,8 @@ PURPOSE = "dedicated_two_channel_listening_room"
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
 COMPONENTS = tuple(name for names in AXIS_COMPONENTS.values() for name in names)
 V1 = Path(__file__).parent / "data" / "low_frequency_response_v1_evaluation.json"
-GRADIENT_FINGERPRINT = "a4bb397c937e656e4687063486c7d8d60a52e91f4f45b14a3510f03fca0e6218"
+# 這個指紋也收早期反射的設定，#1984（時間權重、側牆 −6 dB）併進來後重錄；低頻那一份沒變。
+GRADIENT_FINGERPRINT = "77fcd946c791b53b508dacceb5f1831794db6f868c8de66b9a872122abe2919a"
 TOLERANCE = 1e-12
 
 
