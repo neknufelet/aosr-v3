@@ -35,7 +35,7 @@ from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARK
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged, UserStopped
-from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
+from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore, reject_linked_room_prep
 
 _clock = time.monotonic
 _WORKER_THREADS = 1
@@ -161,6 +161,19 @@ def _check_exit(item: _Active | _Slice, label: str) -> None:
     if code == PROGRAM_CHANGED_EXIT and PROGRAM_CHANGED_MARKER in stderr.splitlines():
         raise IdentityChanged(message)
     raise ComputeFailed(message)
+
+
+def _keep_room_prep_logs(work: Path, targets: Sequence[Path]) -> None:
+    """錯誤紀錄換名到預備檔旁邊：換掉的是那個名字本身，就算它是符號連結也不會寫到連結指的地方。
+    搬不過去只明講，不蓋掉正在往外丟的錯。"""
+    for target in targets:
+        log = SearchStore.stderr_path_for(target)
+        try:
+            (work / log.name).replace(log)
+        except FileNotFoundError:
+            continue  # 這一份還沒開跑，沒有紀錄。
+        except OSError as error:
+            sys.stderr.write(f"房間預備的錯誤紀錄沒留下來：{log.name}：{error}\n")
 
 
 def still_running(item: _Active | _Slice) -> bool:
@@ -664,10 +677,12 @@ class SubprocessCompute:
         """每個候選要讀哪一份房間預備（#1974）：同一間房、同一組材料與家具規格是同一個檔，這次搜尋裡只算一次。
 
         已經有的檔直接用，內容由候選子行程核（壞檔照實報錯，不在這裡重算取代）；沒有的各開一支子行程算。
+        呼叫端要先拿著搜尋資料夾的排他鎖（正式命令列已經持鎖）；沒拿鎖就同時呼叫，同一份會各算一次，但不會留下半份檔。
         """
         root, identity = self.room_prep_root, self.physics_identity
         if root is None or identity is None:
             return tuple(None for _ in jobs)
+        reject_linked_room_prep(root)
         paths = tuple(root.resolve() / room_prep_name(job.scheme, identity) for job in jobs)
         missing: dict[Path, CandidateJob] = {}
         for path, job in zip(paths, jobs, strict=True):
@@ -678,7 +693,8 @@ class SubprocessCompute:
         return paths
 
     def _solve_room_preps(self, root: Path, missing: dict[Path, CandidateJob], identity: str, max_workers: int) -> None:
-        """子行程寫進這一輪自己的工作資料夾，成功收乾淨後才換成正式檔名；停止或失敗時整個工作資料夾清掉，不留半份。"""
+        """子行程（連同錯誤紀錄）只寫進這一輪自己新建的工作資料夾，成功收乾淨後才換成正式檔名；停止或失敗時整個工作資料夾清掉，
+        不留半份。錯誤紀錄要等 _settle 讀完才搬去正式位置，成功、失敗、停止都搬。"""
         _raise_if_stopped(self.should_stop)
         work = root / f"work-{uuid4().hex}"
         work.mkdir(parents=True)
@@ -705,12 +721,14 @@ class SubprocessCompute:
                 (work / target.name).replace(target)
         finally:
             _stop_all(active)
+            _keep_room_prep_logs(work, targets)
             shutil.rmtree(work, ignore_errors=True)
 
     def _start_room_prep(self, index: int, target: Path, job: CandidateJob, work: Path, identity: str) -> _Slice:
         scheme_path = work / f"scheme-{index}{JSON_SUFFIX}"
         self._write_scheme(scheme_path, job)
-        stderr_path = SearchStore.stderr_path_for(target)
+        # 正式位置可能先被放了符號連結，直接開檔會寫到連結指的地方；工作資料夾是這一輪新建的，裡面不會有。
+        stderr_path = SearchStore.stderr_path_for(work / target.name)
         process = self._spawn((*self.room_prep_runner, str(scheme_path), "--out", str(work / target.name),
                                "--capabilities", str(self.capabilities_path.resolve()),
                                "--engine-commit", self.engine_commit, "--physics-identity", identity), stderr_path)

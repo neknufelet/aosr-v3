@@ -10,8 +10,10 @@ from queue import Queue
 
 import pytest
 
+from aosr.reporting.room_prep_name import room_prep_name
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
+from aosr.search.store import SearchStore
 from aosr.search.worker import SubprocessCompute
 from tests.engine._search_run_cases import make_store
 from tests.engine.test_search_worker import assert_dead, events, setup_worker
@@ -185,6 +187,59 @@ def test_existing_file_is_left_for_the_candidate_to_judge(tmp_path: Path) -> Non
     assert path.read_text(encoding="utf-8") == "damaged" and len(prep_events(tmp_path)) == 1
 
 
+@pytest.mark.parametrize(("options", "kind", "message"), [
+    ({"stderr": "順手一提\n"}, None, "順手一提"),
+    ({"half": True, "exit": 1, "stderr": "算到一半壞掉\n"}, ComputeFailed, "算到一半壞掉"),
+    ({"half": True, "exit": PROGRAM_CHANGED_EXIT, "stderr": PROGRAM_CHANGED_MARKER + "\n物理身分不同\n"}, IdentityChanged, "物理身分不同"),
+], ids=["成功", "算不了", "程式改了"])
+def test_error_log_never_writes_through_a_planted_link(tmp_path: Path, options: dict[str, object],
+                                                       kind: type[ComputeFailed] | None, message: str) -> None:
+    """錯誤紀錄的正式位置先被放了連到搜尋資料夾外的符號連結：外面那個檔一個位元組都不動，連結本身換成這一次的紀錄，
+    診斷原句與錯誤種類照舊讀得到。"""
+    search, outside = tmp_path / "search", tmp_path / "outside.txt"
+    search.mkdir()
+    outside.write_bytes(b"preserve")
+    worker, jobs = sharing_worker(search, options, (1,))
+    log = SearchStore.stderr_path_for(search / "room-prep" / room_prep_name(jobs[0].scheme, PHYSICS))
+    log.parent.mkdir()
+    log.symlink_to(outside)
+    if kind is None:
+        assert len(list(worker(jobs, 1))) == 1
+    else:
+        with pytest.raises(ComputeFailed, match=message) as caught:
+            list(worker(jobs, 1))
+        assert type(caught.value) is kind and not events(search)
+    assert outside.read_bytes() == b"preserve"
+    assert not log.is_symlink() and message in log.read_text(encoding="utf-8")
+    assert len(prep_files(search)) == (1 if kind is None else 0)
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["連到既有資料夾", "連到還沒有的位置"])
+def test_linked_preparation_folder_is_refused(tmp_path: Path, exists: bool) -> None:
+    """預備資料夾本身是連到別處的符號連結：明講拒收，不開預備也不開候選，外面什麼都不多。"""
+    search, outside = tmp_path / "search", tmp_path / "outside"
+    search.mkdir()
+    if exists:
+        outside.mkdir()
+    worker, jobs = sharing_worker(search, {}, (1,))
+    (search / "room-prep").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="符號連結.*room-prep"):
+        list(worker(jobs, 1))
+    assert not prep_events(search) and not events(search)
+    assert outside.exists() is exists and not list(outside.glob("*"))
+
+
+def test_unkeepable_error_log_does_not_hide_the_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """正式位置被一個資料夾佔住、紀錄換不過去：照樣丟原來那個錯與診斷，另外明講紀錄沒留下來。"""
+    worker, jobs = sharing_worker(tmp_path, {"exit": 1, "stderr": "算到一半壞掉\n"}, (1,))
+    log = SearchStore.stderr_path_for(tmp_path / "room-prep" / room_prep_name(jobs[0].scheme, PHYSICS))
+    log.mkdir(parents=True)
+    with pytest.raises(ComputeFailed, match="算到一半壞掉"):
+        list(worker(jobs, 1))
+    assert f"房間預備的錯誤紀錄沒留下來：{log.name}" in capsys.readouterr().err
+    assert prep_files(tmp_path) == []
+
+
 def test_product_search_shares_one_folder_and_the_frozen_identity(tmp_path: Path) -> None:
     """命令列建的計算物件（主搜尋、細算與穩定度附加同一支）都指搜尋資料夾的 room-prep，身分取搜尋快照。"""
     from aosr.search.cli import _compute
@@ -196,3 +251,16 @@ def test_product_search_shares_one_folder_and_the_frozen_identity(tmp_path: Path
         assert worker.room_prep_root == store.room_prep_path == store.path / "room-prep"
         assert worker.physics_identity == store.identity.physics_identity
     assert not store.room_prep_path.exists()
+
+
+def test_product_search_refuses_a_linked_preparation_folder(tmp_path: Path) -> None:
+    """命令列建計算物件時就拒收，不等低頻分片算完才發現。"""
+    from aosr.search.cli import _compute
+
+    store, _ = make_store(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (store.path / "room-prep").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="符號連結.*room-prep"):
+        _compute(store, tmp_path / "capabilities", "commit")
+    assert not list(outside.iterdir())
