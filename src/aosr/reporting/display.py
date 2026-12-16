@@ -71,6 +71,7 @@ LABELS = {
     "frequency_axis": "頻率（Hz）", "level_axis": "聲級（dB）",
     # 方案用途（品質登記簿登記的用途）給人看的名字：比較頁「方案用途」那一列與第三階段用途沒登記那一句都照這裡印（#1468）。
     "dedicated_two_channel_listening_room": "專用兩聲道聆聽室",
+    "professional_control_room_rfz": "專業控制室（RFZ）",
     "left": "左聲道", "right": "右聲道", "primary": "主位",
     "surrounding": "周圍點", "other_seat": "其他座位",
     "primary_to_surrounding": "主位對周圍點",

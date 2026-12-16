@@ -29,6 +29,7 @@ from aosr.scoring.listening_area_cost import cost_listening_area_evaluation
 from aosr.scoring.timbre_cost import cost_timbre_evaluation
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50, MELAMINE_BONDED, STEEL_1MM
 from tests.engine import _frequency_split_control as curves
+from tests.engine._registry_text import purpose_count
 from tests.engine._zone_result_cases import real_design
 
 Doc = dict[str, object]
@@ -200,13 +201,14 @@ ALL_COSTED = {category.value: "costed" for category in QualityCategory}
 
 
 def _registry(tmp_path: Path, key: str, value: str, section: str = "[[purpose]]") -> QualityTargets:
-    """登記簿複製一份到暫存資料夾，把指名那一段（預設用途那一段）指名的那一格的值換掉。"""
+    """登記簿複製一份到暫存資料夾，把指名那一種段（預設用途那一段）指名的那一格的值換掉；每個用途的同一格一起換。"""
     text = TARGETS.read_text(encoding="utf-8")
-    start = text.index(f'key = "{key}"', text.index(section))
-    at = text.index("value = ", start)
-    end = text.index("\n", at)
+    at = 0
+    for _ in range(purpose_count(text)):
+        at = text.index("value = ", text.index(f'key = "{key}"', text.index(f"\n{section}\n", at)))
+        text = f"{text[:at]}value = {value}{text[text.index(chr(10), at):]}"
     changed = tmp_path / "quality_targets.toml"
-    changed.write_text(f"{text[:at]}value = {value}{text[end:]}", encoding="utf-8")
+    changed.write_text(text, encoding="utf-8")
     return load_quality_targets(changed)
 
 
@@ -256,7 +258,7 @@ def _raised_ranges(tmp_path: Path, **overrides: float) -> Path:
         assert isinstance(entry, SettingEntry) and isinstance(entry.value, tuple)
         old = f'key = "{key}"\nvalue = {list(entry.value)}'
         replacement = f'key = "{key}"\nvalue = {[lower, entry.value[1]]}'
-        assert document.count(old) == 1
+        assert document.count(old) == purpose_count(document)
         document = document.replace(old, replacement)
     path = tmp_path / "quality_targets.toml"
     path.write_text(document, encoding="utf-8")

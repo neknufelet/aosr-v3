@@ -246,14 +246,16 @@ def test_no_low_frequency_difference_keeps_head_control_costs_and_order() -> Non
     from tests.engine.test_scheme_pipeline import _control_result
     # 改動前 HEAD 7d966858 實跑 _control_result + rank_candidates 的逐格原值。
     # 兩座控制組新類不可估，沒有低頻項差異；其他五類每格及名次必須保留。
+    # #1984（早期反射時間權重、家用側牆 −6 dB）：只有反射與總代價兩格換新值，換回舊登記簿數字同跑舊值全過；
+    # 手算：類代價＝八個分項平均，wall-1 (0.199455＋0.120930＋0.243980)÷8＝0.070546，wall-2 八項和 1.598062÷8＝0.199758。
     expected = {
-        "wall-1": (1, 4.249473949461246, {
+        "wall-1": (1, 4.168398683985818, {
             "channel_matching": 0.07616984431420677, "listening_area_stability": 0.14832994797740873,
-            "reflections_and_echo": 0.15162092979796526, "reverberation": 0.015514454510611286,
+            "reflections_and_echo": 0.0705456643225376, "reverberation": 0.015514454510611286,
             "timbre_balance": 3.8578387728610535}),
-        "wall-2": (2, 4.95225064768086, {
+        "wall-2": (2, 4.843374144552848, {
             "channel_matching": 0.05175671961131201, "listening_area_stability": 0.14380477030239736,
-            "reflections_and_echo": 0.3086342196906641, "reverberation": 0.015514454510611286,
+            "reflections_and_echo": 0.19975771656265126, "reverberation": 0.015514454510611286,
             "timbre_balance": 4.432540483565876})}
     results = [_control_result(name) for name in expected]
     ranked = rank_candidates([x.candidate for x in results], load_quality_targets(TARGETS), _context(results[0]))

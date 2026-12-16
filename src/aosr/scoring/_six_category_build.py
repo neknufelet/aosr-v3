@@ -49,6 +49,7 @@ from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from aosr.scoring.ranking import read_ranking_rules
 from aosr.scoring.receiver_set import ReceiverSet
+from aosr.scoring.reflections_cost import time_weighting
 from aosr.scoring.reflections_jax import reflection_geometry, reflection_setting
 from aosr.scoring.reverberation_cost import target_intervals
 from aosr.scoring.reverberation_cost_jax import reverberation_cost_settings, reverberation_eligibility
@@ -161,6 +162,12 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
     return result
 
 
+def _weighted_excess(energy: np.ndarray, threshold_db: float, weight: float) -> np.ndarray:
+    """一條固定反射的逐頻「時間權重 × max(0, 聲級 − 門檻)」；零能量算零超標。"""
+    level = 10.0 * np.log10(np.where(energy > 0.0, energy, 1.0))
+    return np.where(energy > 0.0, weight * np.maximum(level - threshold_db, 0.0), 0.0)
+
+
 def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple[ReportInput, ...], purpose: str,
                           path: Path, furniture: FurnitureLaneInputs | None,
                           plan_directions: tuple[np.ndarray, ...] | None = None) -> dict[str, np.ndarray]:
@@ -174,6 +181,7 @@ def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple
     window_value = reflection_setting(settings, 'window_upper_ms').value
     assert not isinstance(window_value, tuple)
     window = float(window_value) / 1000.0
+    weighting = time_weighting(settings)
     for index, (pair, item) in enumerate(zip(pairs, inputs, strict=True)):
         solved, table = solver_inputs(item), pair.paths
         if plan_directions is not None:
@@ -193,13 +201,16 @@ def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple
             for row in rows:
                 if row.delay_s-table.delay_s[direct] <= window:
                     zone = tuple(DirectionZone).index(classify(*listening_angles(row.direction_vector, axis), limits))
-                    maxima[zone] = np.maximum(maxima[zone], row.relative_direct_energy)
+                    maxima[zone] = np.maximum(maxima[zone], _weighted_excess(
+                        np.asarray(row.relative_direct_energy), geometries[-1].thresholds_db[zone],
+                        weighting.weight(row.delay_s - float(table.delay_s[direct]))))
         fixed.append(maxima)
     first = geometries[0]
     return dict(reflection_zone_mask=np.concatenate([g.zone_mask for g in geometries], axis=1),
+        reflection_time_weight=np.concatenate([g.time_weight for g in geometries]),
         reflection_frequency_weights=first.frequency_weights, reflection_thresholds_db=first.thresholds_db,
         reflection_zone_weights=first.zone_weights, reflection_worse_reference_db=np.asarray(first.worse_reference_db),
-        reflection_furniture_energy=np.stack(fixed), reflection_coverage=np.asarray([g.frequency_coverage for g in geometries]))
+        reflection_furniture_excess_db=np.stack(fixed), reflection_coverage=np.asarray([g.frequency_coverage for g in geometries]))
 
 
 

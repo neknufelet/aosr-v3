@@ -18,6 +18,11 @@ from aosr.scoring.reflections_contract import MetricCell, ReflectionsAndEchoPayl
 from tests.engine import test_reflections as fixtures
 
 
+def _time_weight(delay_s: float) -> float:
+    """手算的時間權重（#1984）：考卷情境的窗是 15 ms，0 ms 是 1.0、線性降到窗上界的 0.5。"""
+    return 1.0 - 0.5 * delay_s / fixtures.TEST_SCENARIO_WINDOW_S
+
+
 def test_measured_reflections_become_costed_with_manual_zone_excess() -> None:
     """若仍缺代價接點，或把負聲級直接當代價，這題會紅。"""
     measured = fixtures._evaluate(fixtures._pair())
@@ -39,7 +44,7 @@ def test_measured_reflections_become_costed_with_manual_zone_excess() -> None:
             edges += [(a + b) / 2 for a, b in zip(logs, logs[1:])]
             edges += [math.log2(result.payload.frequency_range_hz[1])]
             weights = [right - left for left, right in zip(edges, edges[1:])]
-            excess = [max(0.0, (point.strongest_level_db or -math.inf) + 10.0)
+            excess = [max((_time_weight(delay) * max(0.0, level + 10.0) for level, delay in point.skyline), default=0.0)
                       for point in zone.points]
             mean = sum(weight * value for weight, value in zip(weights, excess)) / sum(weights)
             manual[f"{channel.role}.{zone.zone.value}"] = mean / 10.0
@@ -145,15 +150,22 @@ def test_hand_set_levels_clip_edge_cells_and_keep_exact_threshold_at_zero() -> N
     measured = fixtures._evaluate(fixtures._pair())
     assert isinstance(measured.payload, ReflectionsAndEchoPayload)
     changed_channels = []
+    # 這一題只留每一點最強那條（拿掉較早的候選）、聲級全部手填；同一區每一點的延遲要相同，手算才乘得到同一個權重。
+    front = next(zone for zone in measured.payload.channels[0].zones if zone.zone is DirectionZone.FRONT)
+    assert measured.payload.channels[0].role == "left"
+    delays = {point.strongest_delay_s for point in front.points}
+    assert len(delays) == 1
+    delay = delays.pop()
+    assert delay is not None and 0.0 < delay < fixtures.TEST_SCENARIO_WINDOW_S
     for channel in measured.payload.channels:
         zones = []
         for zone in channel.zones:
             levels = {300.0: 0.0, 500.0: -10.0, 800.0: -5.0, 8000.0: 0.0}
-            points = tuple(point.model_copy(update={"strongest_level_db":
+            points = tuple(point.model_copy(update={"earlier_candidates": (), "strongest_level_db":
                            levels.get(point.frequency_hz, -20.0) if point.strongest_level_db is not None
                            else None}) for point in zone.points)
             if channel.role != "left" or zone.zone is not DirectionZone.FRONT:
-                points = tuple(point.model_copy(update={"strongest_level_db":
+                points = tuple(point.model_copy(update={"earlier_candidates": (), "strongest_level_db":
                                -20.0 if point.strongest_level_db is not None else None})
                                for point in zone.points)
             zones.append(zone.model_copy(update={"points": points}))
@@ -165,7 +177,7 @@ def test_hand_set_levels_clip_edge_cells_and_keep_exact_threshold_at_zero() -> N
     first = math.log2(500.0 / 300.0) / 2
     middle = math.log2(1000.0 / 500.0) / 2
     last = math.log2(8000.0 / 4000.0) / 2
-    expected_excess = (first * 10.0 + middle * 5.0 + last * 10.0) / math.log2(8000.0 / 300.0)
+    expected_excess = _time_weight(delay) * (first * 10.0 + middle * 5.0 + last * 10.0) / math.log2(8000.0 / 300.0)
     assert result.category_cost.components["left.front"] == pytest.approx(expected_excess / 10.0)
     assert result.category_cost.value == pytest.approx(expected_excess / 80.0)
     assert result.category_cost.component_directions["left.front"] == "above_range"
@@ -202,6 +214,7 @@ def test_zero_reflection_energy_point_counts_zero_excess() -> None:
     first = lateral.points[0]
     assert first.strongest_level_db is not None and first.strongest_level_db > -10.0
     zero = first.model_copy(update={
+        "earlier_candidates": (),
         "strongest_level_db": None, "strongest_state": MetricState.NOT_COMPUTABLE,
         "strongest_reason_codes": (ReasonCode.ZERO_REFLECTION_ENERGY,),
         "total_energy_db": MetricCell(value=None, state=MetricState.NOT_COMPUTABLE,
@@ -236,6 +249,7 @@ def test_registry_sources_name_all_measurement_and_cost_rows() -> None:
     sources = dict(reflections_registry_sources(purpose))
     expected = {
         "reflections_and_echo.window_upper_ms", "reflections_and_echo.frequency_range_hz",
+        "reflections_and_echo.time_weight_at_zero_ms", "reflections_and_echo.time_weight_at_window_ms",
         "reflections_and_echo.flutter_alert_band_centers_hz",
         "reflections_and_echo.flutter_decay_db", "reflections_and_echo.zone_excess_db",
         "direction_zones.vertical_min_abs_elevation_deg",

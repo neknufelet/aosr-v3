@@ -19,6 +19,9 @@ save_result 成 wall-1.json、wall-2.json；scheme_cli.main(compare, 兩份路�
 
 #1784（音色評估器 v12→v13，2026-12-11 核准）：版號進比較身分，等人數分表的主表又換到 wall-2。
 # 兩段原文恢復 0fedc4b73 重錄前答案；wall-2 五個代價與 v13 實跑逐位相同，兩方案原有的比較條件不變。
+
+#1984（早期反射時間權重 1.0→0.5、家用側牆 −10→−6 dB，Florian 2026-12-16）：只把登記簿這兩處換回舊值同跑，舊原文全過；
+換新登記簿只有 wall-2 的反射代價變（0.31047979363252864 → 0.20199086056799795，兩份原文各兩處），其餘每一行逐字不變。
 """
 
 PLAIN_THEN_MOVED = """wall-1.json | 讀回等級 current
@@ -37,7 +40,7 @@ wall-2.json | 座位組指紋 ddfff11df207287eba3de4f6649bdcb1e113b32167485caf9e
 方案 wall-2：rankable
   timbre_balance | measured | 代價 4.509141235677662 | 原因 無
   listening_area_stability | measured | 代價 0.19365196716071925 | 原因 無
-  reflections_and_echo | measured | 代價 0.31047979363252864 | 原因 無
+  reflections_and_echo | measured | 代價 0.20199086056799795 | 原因 無
   low_frequency_response | unavailable | 代價 未計 | 原因 low_frequency_seat_layout_invalid
   channel_matching | measured | 代價 0.040995172929975565 | 原因 無
   reverberation | measured | 代價 0.015514454510611286 | 原因 無
@@ -47,7 +50,7 @@ wall-2.json | 座位組指紋 ddfff11df207287eba3de4f6649bdcb1e113b32167485caf9e
 timbre_balance | not_comparable | 4.509141235677662
 listening_area_stability | not_comparable | 0.19365196716071925
 low_frequency_response | not_comparable | unavailable：low_frequency_seat_layout_invalid
-reflections_and_echo | not_comparable | 0.31047979363252864
+reflections_and_echo | not_comparable | 0.20199086056799795
 reverberation | not_comparable | 0.015514454510611286
 channel_matching | not_comparable | 0.040995172929975565
 spatial_impression | not_comparable | 未評估
@@ -60,7 +63,7 @@ wall-1.json | 座位組指紋 73cf50d5ea73b32e97fc427faf368c49e38fdc1f9a6caa690c
 方案 wall-2：rankable
   timbre_balance | measured | 代價 4.509141235677662 | 原因 無
   listening_area_stability | measured | 代價 0.19365196716071925 | 原因 無
-  reflections_and_echo | measured | 代價 0.31047979363252864 | 原因 無
+  reflections_and_echo | measured | 代價 0.20199086056799795 | 原因 無
   low_frequency_response | unavailable | 代價 未計 | 原因 low_frequency_seat_layout_invalid
   channel_matching | measured | 代價 0.040995172929975565 | 原因 無
   reverberation | measured | 代價 0.015514454510611286 | 原因 無
@@ -79,7 +82,7 @@ wall-1.json | 座位組指紋 73cf50d5ea73b32e97fc427faf368c49e38fdc1f9a6caa690c
 timbre_balance | 4.509141235677662 | not_comparable
 listening_area_stability | 0.19365196716071925 | not_comparable
 low_frequency_response | unavailable：low_frequency_seat_layout_invalid | not_comparable
-reflections_and_echo | 0.31047979363252864 | not_comparable
+reflections_and_echo | 0.20199086056799795 | not_comparable
 reverberation | 0.015514454510611286 | not_comparable
 channel_matching | 0.040995172929975565 | not_comparable
 spatial_impression | 未評估 | not_comparable

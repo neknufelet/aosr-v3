@@ -84,7 +84,11 @@ class ReflectionPath(FrozenModel):
 
 
 class ZonePoint(FrozenModel):
-    """一個細頻率點在一區的最強窗內路徑與能量合計。"""
+    """一個細頻率點在一區的最強窗內路徑、比它早的候選與能量合計。
+
+    越早的反射權重越大（#1984），所以比最強那條早、卻弱一點的反射加權後可能更重；``earlier_candidates`` 就留這些
+    （聲級 dB，相對直達延遲 s），被「又早又不弱」的蓋過的不留。沒有這一欄的舊檔讀回來只剩最強那條。
+    """
 
     frequency_hz: Annotated[float, Field(gt=0.0)]
     strongest_level_db: float | None
@@ -93,6 +97,24 @@ class ZonePoint(FrozenModel):
     strongest_state: MetricState
     strongest_reason_codes: tuple[ReasonCode, ...]
     total_energy_db: MetricCell
+    earlier_candidates: tuple[tuple[float, Annotated[float, Field(ge=0.0)]], ...] = Field(
+        default=(), exclude_if=lambda value: not value)
+
+    @property
+    def skyline(self) -> tuple[tuple[float, float], ...]:
+        """代價要比的候選（聲級 dB，相對直達延遲 s），依延遲遞增，最後一條是最強那條；沒有聲級就是空的。"""
+        if self.strongest_level_db is None or self.strongest_delay_s is None:
+            return ()
+        return (*self.earlier_candidates, (self.strongest_level_db, self.strongest_delay_s))
+
+    @model_validator(mode="after")
+    def _candidates_are_undominated(self) -> Self:
+        if self.earlier_candidates and self.strongest_level_db is None:
+            raise ValueError("最強反射沒有聲級時不可有較早的候選")
+        pairs = tuple(zip(self.skyline, self.skyline[1:]))
+        if any(early[1] >= late[1] or early[0] > late[0] for early, late in pairs):
+            raise ValueError("較早的候選必須延遲遞增、聲級不遞減，且都早於最強反射")
+        return self
 
     @model_validator(mode="after")
     def _strongest_is_coherent(self) -> Self:
@@ -182,7 +204,11 @@ class ReflectionChannel(FrozenModel):
             if path.source is ReflectionSource.WINDOW_EXTENSION and not self.report_order_k < path.order <= self.computed_order_k:
                 raise ValueError("補算反射階數必須高於主報表且不超過補算階數")
         for zone in self.zones:
+            delays = {path.relative_direct_delay_s for path in self.reflections
+                      if path.zone is zone.zone and path.within_window}
             for point in zone.points:
+                if any(delay not in delays for _, delay in point.earlier_candidates):
+                    raise ValueError("較早的候選延遲必須等於同區某條窗內路徑")
                 index = point.strongest_path_index
                 if index is not None and (index >= len(self.reflections) or
                                           self.reflections[index].zone is not zone.zone or

@@ -19,7 +19,7 @@ from aosr.physics.room_paths import RoomPath, image_source_paths
 from aosr.scoring.direction_zones import DirectionZone, listening_axis
 from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from aosr.scoring.reflections_cost import _zone_excess, _zone_threshold, cost_reflections_evaluation
+from aosr.scoring.reflections_cost import _zone_excess, _zone_threshold, cost_reflections_evaluation, time_weighting
 from tests.engine import _reflection_fixtures as fixtures
 from tests.engine._directivity import DIRECTIVITY
 
@@ -131,7 +131,8 @@ def numpy_score(data: Case, energies: tuple[NDArray[np.float64], ...],
     assert costed.category_cost is not None
     channels = tuple(c for c in measured.payload.channels if c.is_primary)
     excess = np.asarray([[_zone_excess(zone, _zone_threshold(settings, zone.zone),
-                                     measured.payload.frequency_range_hz) for zone in c.zones] for c in channels])
+                                     measured.payload.frequency_range_hz, time_weighting(settings))
+                         for zone in c.zones] for c in channels])
     costs = np.asarray([[costed.category_cost.components[f"{c.role}.{zone.value}"]
                          for zone in DirectionZone] for c in channels])
     return {"zone_excess_db": excess, "zone_cost": costs, "category_cost": np.asarray(costed.category_cost.value)}

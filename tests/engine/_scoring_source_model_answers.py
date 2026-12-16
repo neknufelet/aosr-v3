@@ -28,6 +28,13 @@ HEADLINE 的聆聽區那一格與 total_cost 換成由改動前左右兩支單�
 再用新登記簿、掛 STAND_INS，同一行程取出會變的格子重錄：SECTIONS 骨架雜湊 8 段、逐格 hex 12 段、HEADLINE 34 格；SUMMARY 沒變、沒重錄。
 這次 HEADLINE 取的是產品在新登記簿下算出的值，不是手算；依據是上面那一道同跑核對。
 錄答案腳本在工作區 668-ripple-from-20 底下 record 目錄的 record_source_model.py（repo 外）。
+
+#1984（早期反射窗內線性時間權重 1.0→0.5、家用側牆門檻 −10→−6 dB，Florian 2026-12-16）：改完評分程式後，
+先只把登記簿那兩處換回舊值（權重 1→1、側牆 −10）同跑，SUMMARY、HEADLINE、23 段照舊答案全過；表頭只多「時間權重」兩列登記來源，
+反射兩段只多 earlier_candidates 這個新欄，拿掉這些之後也等於舊答案。再用新登記簿重錄：SUMMARY 沒變；HEADLINE 18 格全在反射那一類與總代價；
+骨架雜湊 5 段（反射四段、表頭）；逐格 hex 只有反射四段，其中排名那兩段改 11＋19 格，另各多 912 格新欄。
+重錄前另寫一份不經評分程式的手算：直接從路徑表逐條取方向、延遲、能量，算 max[(1−25×延遲秒)×max(0, 聲級−門檻)] 再做倍頻程加權平均，
+兩個候選每一區與類代價都跟產品對過，最大差 5.6e-17。
 """
 
 from tests.engine._scoring_source_model_cells_answers import FLOATS
@@ -54,7 +61,7 @@ SUMMARY: dict[str, object] = {
 
 HEADLINE: dict[str, object] = {
   "wall-1": {
-    "total_cost": "0x1.0ff7619588f5ep+2",
+    "total_cost": "0x1.0ac70b461a255p+2",
     "categories": {
       "channel_matching": {
         "category_cost": "0x1.37fddee455ba5p-4",
@@ -136,18 +143,18 @@ HEADLINE: dict[str, object] = {
         }
       },
       "reflections_and_echo": {
-        "category_cost": "0x1.368508b6f8924p-3",
+        "category_cost": "0x1.20f47d923d007p-4",
         "category_weight": "0x1.0000000000000p+0",
-        "weighted_cost": "0x1.368508b6f8924p-3",
+        "weighted_cost": "0x1.20f47d923d007p-4",
         "components": {
           "left.front": "0x0.0p+0",
-          "left.lateral": "0x1.8d4fd110a3773p-3",
+          "left.lateral": "0x0.0p+0",
           "left.rear": "0x0.0p+0",
-          "left.vertical": "0x1.cb45d49968fdap-3",
+          "left.vertical": "0x1.987bec20764a1p-3",
           "right.front": "0x0.0p+0",
-          "right.lateral": "0x1.0cf1c5a50614ep-1",
+          "right.lateral": "0x1.ef540174711cbp-4",
           "right.rear": "0x0.0p+0",
-          "right.vertical": "0x1.13e5c4bccfe4dp-2"
+          "right.vertical": "0x1.f3ac096e45296p-3"
         },
         "raw_quantities": {
           "round_trip_delay_x0_xL": "0x1.2cee3c9aa5180p-5",
@@ -235,7 +242,7 @@ HEADLINE: dict[str, object] = {
     }
   },
   "wall-2": {
-    "total_cost": "0x1.3cf1acb358955p+2",
+    "total_cost": "0x1.35f9d78c495f9p+2",
     "categories": {
       "channel_matching": {
         "category_cost": "0x1.a7fdb54285c00p-5",
@@ -317,18 +324,18 @@ HEADLINE: dict[str, object] = {
         }
       },
       "reflections_and_echo": {
-        "category_cost": "0x1.3c0a9bdffdd4bp-2",
+        "category_cost": "0x1.991a92de14f0bp-3",
         "category_weight": "0x1.0000000000000p+0",
-        "weighted_cost": "0x1.3c0a9bdffdd4bp-2",
+        "weighted_cost": "0x1.991a92de14f0bp-3",
         "components": {
-          "left.front": "0x1.e5f256961c620p-3",
-          "left.lateral": "0x1.1de853644dacdp-2",
-          "left.rear": "0x1.14dd539af5f0ep-4",
-          "left.vertical": "0x1.903398ca5e28fp-2",
-          "right.front": "0x1.e00c84e2ac2c6p-3",
-          "right.lateral": "0x1.4e69aee101428p-1",
-          "right.rear": "0x1.37b576584aeecp-3",
-          "right.vertical": "0x1.d154173ff90fep-2"
+          "left.front": "0x1.c276cdf1c78fep-3",
+          "left.lateral": "0x0.0p+0",
+          "left.rear": "0x1.9065ccfa50e39p-5",
+          "left.vertical": "0x1.63f1fb5270fb7p-2",
+          "right.front": "0x1.b892d2fe61d08p-3",
+          "right.lateral": "0x1.f470a988f8796p-3",
+          "right.rear": "0x1.c53bac32e5cc5p-4",
+          "right.vertical": "0x1.a55f863d4e4adp-2"
         },
         "raw_quantities": {
           "round_trip_delay_x0_xL": "0x1.2cee3c9aa5180p-5",
@@ -419,25 +426,25 @@ HEADLINE: dict[str, object] = {
 
 SECTIONS: dict[str, dict[str, object]] = {
     'wall-1/timbre_balance': {"exact": '3bf420ed77118be27a759b460f70997c3070280b345f5891177938d15ccbf7f2', "floats": FLOATS['wall-1/timbre_balance']},
-    'wall-1/reflections_and_echo': {"exact": 'f970ee635e2203b17ec18839dff0b63e0d27135ffb4d7c71061b2d06633bfda5', "floats": FLOATS['wall-1/reflections_and_echo']},
+    'wall-1/reflections_and_echo': {"exact": '922dea4aabe3cdf6e508c3442a9d8638ddc34fa55f8416a63e1a6438555d0320', "floats": FLOATS['wall-1/reflections_and_echo']},
     'wall-1/channel_matching': {"exact": 'c5bb39598da1a03dcade4deb3b4f2ea40c668c34070e8096a718f7236cf17a34', "floats": FLOATS['wall-1/channel_matching']},
     'wall-1/reverberation': {"exact": '46472247aa7493bc50bed7a4005b7c8d5ab537b1f8813c62604ba2f936b9b4e7', "floats": FLOATS['wall-1/reverberation']},
     'wall-2/timbre_balance': {"exact": 'b7390e53f25c0b94affb559cc2e59994736ca7b36a22c0df38971a7c2f666bad', "floats": FLOATS['wall-2/timbre_balance']},
-    'wall-2/reflections_and_echo': {"exact": '485f2f12c430f12a6e802710122068a38a34fe466e0c6f2e5c23a104c5164473', "floats": FLOATS['wall-2/reflections_and_echo']},
+    'wall-2/reflections_and_echo': {"exact": '4f343d1e26b2f509d063bbc9463a6fe4ac0c9490c1987f3ef27102c104782586', "floats": FLOATS['wall-2/reflections_and_echo']},
     'wall-2/channel_matching': {"exact": 'c21eae9dcbe7000003fa541e00a2fb822654eff77feb84be505ae6fc95885b2c', "floats": FLOATS['wall-2/channel_matching']},
     'wall-2/reverberation': {"exact": '492b306d0235802e722d9baddf91f79dfbf2ca1d83dd21d1dc59982ac2a7448f', "floats": FLOATS['wall-2/reverberation']},
     'wall-1/listening_area_stability/left': {"exact": 'faf3ebc0fc1a056efb93a0979a6135ca5babd9f249f996229bed5fbde0a7eb17', "floats": FLOATS['wall-1/listening_area_stability/left']},
     'wall-1/listening_area_stability/right': {"exact": '57f2f6c4b85e85d15b48eea0e8fbd76354ae6ebd4896f916c56691ddae0dcaea', "floats": FLOATS['wall-1/listening_area_stability/right']},
     'wall-2/listening_area_stability/left': {"exact": 'f43647d0cd3109b3c439d062dcbfe9f833fb477c83d2c8d6cc81379c4bc17541', "floats": FLOATS['wall-2/listening_area_stability/left']},
     'wall-2/listening_area_stability/right': {"exact": 'e99be712bd60642e180855a2bf36aa27edb65b25deb485a9188cdd6a5b217716', "floats": FLOATS['wall-2/listening_area_stability/right']},
-    'ranking/header': {"exact": 'c8bc96827121e0a6562d7472d2136a12aa8adb8b445c4c551b434d065d58cf51', "floats": FLOATS['ranking/header']},
+    'ranking/header': {"exact": '95515d8de9fa6efd32beb666407e8c44c00fc0e94c46e02b3438405ab30d4cef', "floats": FLOATS['ranking/header']},
     'ranking/wall-1/channel_matching': {"exact": 'd64468600f68ece3f085f9295b38a6e3c848dd38da7cbf962333c307a6cc063c', "floats": FLOATS['ranking/wall-1/channel_matching']},
-    'ranking/wall-1/reflections_and_echo': {"exact": 'e2729c59c93785c5e2501971b91b3e6bef52e332c82ecd75bca4bbcd6a4088e8', "floats": FLOATS['ranking/wall-1/reflections_and_echo']},
+    'ranking/wall-1/reflections_and_echo': {"exact": 'cb40c0b83355aec1b2794d7d126db8b83cb49111404eeb237354d80ffb9be931', "floats": FLOATS['ranking/wall-1/reflections_and_echo']},
     'ranking/wall-1/reverberation': {"exact": 'ad62c728ab25de860bafae7b32faac95585bc7fb5962d80b888b2980494be0c4', "floats": FLOATS['ranking/wall-1/reverberation']},
     'ranking/wall-1/timbre_balance': {"exact": '732ac14a68e991b52d94f28f2f01024312be80ee54923f9975b52a155bd7927b', "floats": FLOATS['ranking/wall-1/timbre_balance']},
     'ranking/wall-1/row': {"exact": '16b2e8ae8b9961b4e5d83db06fb419aaa012777d61518e04c5f30a0ad8f52e33', "floats": FLOATS['ranking/wall-1/row']},
     'ranking/wall-2/channel_matching': {"exact": '0ff9ef86463ccacf39996f9311f596045fd90c439dd64b093768e74418284204', "floats": FLOATS['ranking/wall-2/channel_matching']},
-    'ranking/wall-2/reflections_and_echo': {"exact": '006a8f96c769b5b3237eb9680771f3a0a22d0c4157e384c5bd10116c5fba0d7f', "floats": FLOATS['ranking/wall-2/reflections_and_echo']},
+    'ranking/wall-2/reflections_and_echo': {"exact": 'd8884db6183297c92353d4e18401f04f7bac055d906c70905a3d67cff73004a8', "floats": FLOATS['ranking/wall-2/reflections_and_echo']},
     'ranking/wall-2/reverberation': {"exact": '6a199186c7c8591126acbde5519b97301993e72eae5a8a93b30fe5b17517a137', "floats": FLOATS['ranking/wall-2/reverberation']},
     'ranking/wall-2/timbre_balance': {"exact": '36c45f927630d80fbde7150a5dc8d9f7ad57234a5e7d68e8aae59df4b9e2e5c4', "floats": FLOATS['ranking/wall-2/timbre_balance']},
     'ranking/wall-2/row': {"exact": '44ccc16931ca4617772b23e472156c1101b20947ac33d1438b44786f9545cb05', "floats": FLOATS['ranking/wall-2/row']},

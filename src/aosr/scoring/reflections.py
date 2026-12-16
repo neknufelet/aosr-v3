@@ -353,6 +353,25 @@ def _paths(data: ReflectionInput, settings: _Settings, axis: tuple[float, float]
     return tuple(found)
 
 
+def _earlier_candidates(candidates: Sequence[int], winner: int, column: int, paths: tuple[ReflectionPath, ...],
+                        rows: tuple[PathRow, ...]) -> tuple[tuple[float, float], ...]:
+    """比最強那條早、又沒有被更早且不弱的反射蓋過的那幾條（聲級 dB，相對直達延遲 s），依延遲遞增。
+
+    權重只會隨延遲變小（代價層會擋），所以被蓋過的加權後也不會更重，全部路徑取最大等於在這幾條加最強那條裡取最大。
+    """
+    found: list[tuple[float, float]] = []
+    loudest = 0.0
+    for index in sorted(candidates, key=lambda item: (paths[item].relative_direct_delay_s,
+                                                      -rows[item].relative_direct_energy[column])):
+        energy, delay = rows[index].relative_direct_energy[column], paths[index].relative_direct_delay_s
+        if delay >= paths[winner].relative_direct_delay_s:
+            break
+        if energy > loudest:
+            found.append((10.0 * math.log10(energy), delay))
+            loudest = energy
+    return tuple(found)
+
+
 def _point(
     frequency: float, column: int, zone: DirectionZone,
     paths: tuple[ReflectionPath, ...], rows: tuple[PathRow, ...],
@@ -385,6 +404,7 @@ def _point(
         strongest_delay_s=paths[winner].relative_direct_delay_s,
         strongest_path_index=winner, strongest_state=strongest.state,
         strongest_reason_codes=strongest.reason_codes, total_energy_db=total,
+        earlier_candidates=_earlier_candidates(candidates, winner, column, paths, rows),
     )
 
 

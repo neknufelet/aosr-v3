@@ -11,6 +11,7 @@ from aosr.scoring.channel_matching_cost import cost_channel_matching_evaluation
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, InputProvenance, ModelValidationStatus
 from aosr.scoring.listening_area import ReceiverPointResult, evaluate_listening_area
 from aosr.scoring.timbre import TimbreInput, evaluate_timbre
+from aosr.scoring.timbre_settings import load_timbre_settings
 from tests.engine._placement import channel_point_placement
 from tests.engine._source_model import OMNI_SOURCE_MODEL
 from tests.engine.test_channel_matching import _group, _receivers
@@ -51,7 +52,7 @@ def measured(data: TimbreInput, registry: Path = REGISTRY) -> CategoryEvaluation
 
 def channel_points(registry: Path = REGISTRY) -> tuple[ChannelPointInput, ...]:
     receivers, group = _receivers(), _group()
-    fingerprint = load_quality_targets(registry).fingerprint
+    fingerprint = load_timbre_settings(registry, PURPOSE).fingerprint
     points = []
     for receiver in receivers.points:
         responses = []
@@ -75,7 +76,7 @@ def channel(registry: Path = REGISTRY, points: tuple[ChannelPointInput, ...] | N
     evaluation = evaluate_channel_matching(
         _receivers(), channel_points(registry) if points is None else points,
         candidate_id="split-control", scene_fingerprint="a" * 64,
-        timbre_settings_fingerprint=targets.fingerprint,
+        timbre_settings_fingerprint=load_timbre_settings(registry, PURPOSE).fingerprint,
         listening_area_settings_fingerprint="listening", channel_group=_group(), purpose=PURPOSE,
         quality_targets_path=registry, sound_speed_m_s=343.0, reflections=None,
     )
@@ -99,7 +100,7 @@ def listening(registry: Path = REGISTRY) -> CategoryEvaluation:
     bounds = float(entry.value[0]), float(entry.value[1])
     return evaluate_listening_area(
         receivers, results, candidate_id="split-control", speaker_id="speaker-left",
-        timbre_settings_fingerprint=load_quality_targets(registry).fingerprint,
+        timbre_settings_fingerprint=load_timbre_settings(registry, PURPOSE).fingerprint,
         scene_fingerprint="a" * 64, feature_match_tolerance_hz=_group().feature_match_tolerance_hz,
         broadband_range_hz=bounds,
     )

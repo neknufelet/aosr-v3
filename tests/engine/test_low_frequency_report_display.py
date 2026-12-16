@@ -17,6 +17,7 @@ from aosr.scoring.stage_one_score import SCORED_RANGE_KEY
 from aosr.search.report import _candidate_quality, build_report, render_text
 from aosr.search.report_calibration import calibration_lines, calibration_progress
 from aosr.search.run import SearchStatus
+from tests.engine._registry_text import purpose_count, without_stage_one
 from tests.engine._search_run_cases import RUN_DATE, make_store
 from tests.engine._stage_one_low_frequency_curves import DIRECTIONS, speaker
 from tests.engine.test_low_frequency_response_display import (
@@ -107,11 +108,8 @@ def test_registry_without_stage_one_section_keeps_the_report(saved: SchemeResult
     # 現在的登記簿沒有這個用途的第一階段那一段：進度照實說沒數、說明從缺；
     # 可估的低頻讓排名照原文報「排名失敗」，報告不整份當掉（審查補）。
     store, path = make_store(tmp_path / "search")
-    head, marker, rest = path.read_text(encoding="utf-8").partition("\n[[stage_one]]\n")
-    _, purposes, tail = rest.partition("\n[[purpose]]\n")
-    assert marker and purposes
     bare = tmp_path / "bare.toml"
-    bare.write_text(head + purposes + tail, encoding="utf-8")
+    bare.write_text(without_stage_one(path.read_text(encoding="utf-8")), encoding="utf-8")
     # 排名層自己把缺段報成設定錯（ValueError），網頁與搜尋報告都照「排名失敗」接。
     with pytest.raises(ValueError, match="第一階段那一段"):
         compare_results((saved,), quality_targets=load_quality_targets(bare), run_date=RUN_DATE)
@@ -132,9 +130,10 @@ def test_stage_one_section_missing_a_source_keeps_the_full_report(saved: SchemeR
     # 第一階段那一段在、但少計分範圍那一格：可估的低頻讓排名丟錯，整份報告照原文寫「排名失敗」，
     # 校準進度照實說判不出，不整份當掉（複查補）。
     store, path = make_store(tmp_path / "search")
-    blocks = path.read_text(encoding="utf-8").split("\n[[")
+    source = path.read_text(encoding="utf-8")
+    blocks = source.split("\n[[")
     kept = [block for block in blocks if f'key = "{SCORED_RANGE_KEY}"' not in block]
-    assert len(kept) == len(blocks) - 1
+    assert len(kept) == len(blocks) - purpose_count(source)
     short = tmp_path / "short.toml"
     short.write_text("\n[[".join(kept), encoding="utf-8")
     store.status_path.write_text(SearchStatus().model_dump_json())

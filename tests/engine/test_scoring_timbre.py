@@ -37,6 +37,7 @@ from aosr.scoring.contract import (
     ReasonCode,
     TimbrePayload,
 )
+from tests.engine._registry_text import purpose_section
 from tests.engine._source_model import OMNI_SOURCE_MODEL
 from tests.engine.test_timbre_dependency_range import _official_input
 
@@ -911,8 +912,7 @@ def test_tilt_fit_range_rejects_registry_unit_mismatch(tmp_path: Path) -> None:
 def test_6_15_two_purposes_have_distinct_measurement_fingerprints(tmp_path: Path) -> None:
     """同一本登記簿選不同用途，實際量法不同就要不同指紋。"""
     text = _REGISTRY.read_text(encoding="utf-8")
-    start = text.index("[[purpose]]")
-    purpose = text[start:].replace(f'name = "{_PURPOSE}"', 'name = "alternate"', 1)
+    purpose = purpose_section(text, _PURPOSE).replace(f'name = "{_PURPOSE}"', 'name = "alternate"', 1)
     marker = 'key = "timbre_balance.ripple_range_hz"\nvalue = '
     assert marker + '[300.0, 8000.0]' in purpose
     purpose = purpose.replace(marker + '[300.0, 8000.0]', marker + '[20.0, 8000.0]', 1)

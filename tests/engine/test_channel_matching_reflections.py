@@ -27,6 +27,7 @@ from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.reflections_cost import cost_reflections_evaluation
 from tests.engine import test_channel_matching as matching
 from tests.engine import test_reflections as fixtures
+from tests.engine._registry_text import purpose_count
 
 
 _PAIR = (ChannelComparisonPair(left_role="left", right_role="right"),)
@@ -241,7 +242,7 @@ def test_threshold_only_changes_cost_not_raw_diagnosis(tmp_path: Path) -> None:
         key = f"reflections_and_echo.zone_threshold_db.{zone.value}"
         pattern = rf'(key = "{re.escape(key)}"\nvalue = )([^\n]+)'
         changed_text, count = re.subn(pattern, lambda match: match.group(1) + str(float(match.group(2)) - 20.0), changed_text)
-        assert count == 1
+        assert count == purpose_count(original_text)
     assert changed_text != original_text
     path = tmp_path / "quality_targets.toml"
     path.write_text(changed_text)

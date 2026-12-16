@@ -65,6 +65,9 @@ _STAGE_THREE_PROXY_TEMPERATURE_SOURCE = (
 _STAGE_THREE_PROXY_SOURCE = (
     '老闆 2026-10-30（對話，#562 下一塊那一題）：「選 B，是因為它是最小、能直接驗證目前問題的實驗。」「0.25 只能當初始試驗值。尤其第二場相對原牆約改善 0.494 分、最大峰指標卻惡化約 6.09 dB；如果代理剛好等於這個峰值，0.25 對這段變化的代價就是約 1.52 分，足以逆轉排名。所以第三場一定要同時列舊分數與新分數，避免只因加了權重、排名改變，就誤以為聲學真的改善。」較差參考取 1.0、跟兩個分項同一把尺，1 dB 的代理乘權重就是代價增量'
 )
+# 早期反射時間權重與專業控制室四區門檻（#1984）：Florian 拍的產品選擇，沒有逐條查證文獻，只准是基線。
+_REFLECTION_TIME_WEIGHT_SOURCE = "票 #1984，Florian 2026-12-16 第 3 波第 1 題「照建議」：0→20 ms 權重線性 1.0→0.5"
+_RFZ_THRESHOLD_SOURCE = "票 #1984，Florian 2026-12-16 第 3 波第 1 題「照建議」：專業控制室（RFZ）四區 -15 dB"
 # 還掛著這幾句出處的條目只准是基線（沒查證過、或不是老闆拍的數字）。
 # 三項低頻尺（#1977）：頻段、平滑、較差參考、細項權重、三軸相加。
 _THREE_AXIS_SOURCES = frozenset({
@@ -84,6 +87,8 @@ _BASELINE_SOURCES = _THREE_AXIS_SOURCES | frozenset({
     _TIMBRE_ALERT_SOURCE,
     _REFLECTION_BASELINE_SOURCE,
     _REFLECTION_COST_SOURCE,
+    _REFLECTION_TIME_WEIGHT_SOURCE,
+    _RFZ_THRESHOLD_SOURCE,
     _REFLECTION_WEIGHT_SOURCE,
     _REFLECTION_FLUTTER_SOURCE,
     _REFLECTION_FLUTTER_BANDS_SOURCE,
@@ -288,6 +293,16 @@ def test_formal_registry_loads_with_baseline_provenance() -> None:
     coverage = purpose.entry("timbre_balance.coverage_range_hz")
     assert isinstance(coverage, SettingEntry)
     assert coverage.value == (20.0, 8000.0)
+
+
+def test_rfz_purpose_thresholds_are_baseline_and_the_rest_keeps_the_roster() -> None:
+    """第二套用途（#1984）守同一份名冊：四區門檻沒有查證過、只准是基線，其餘正式數字跟家用同一批，不多也不少。"""
+    purpose = _load(_REGISTRY).purpose("professional_control_room_rfz")
+    _assert_formal_sources(purpose)
+    thresholds = {key for key in _CALIBRATED_KEYS if key.startswith("reflections_and_echo.zone_threshold_db.")}
+    assert len(thresholds) == 4
+    assert {entry.key for entry in (*purpose.setting, *purpose.target, *purpose.qualification)
+            if entry.status == "calibrated"} == _CALIBRATED_KEYS - thresholds
 
 
 def test_stage_one_section_is_baseline_with_rostered_sources() -> None:
@@ -604,10 +619,13 @@ def test_reflection_registry_values_have_units_and_provenance() -> None:
              4000.0, 5000.0, 6300.0, 8000.0, 10000.0), "Hz", "baseline",
         ),
     }
+    # #1984（Florian 2026-12-16）：側牆 −10 改 −6；另加窗內兩端的時間權重，產品選擇、沒有查證過所以是基線。
     expected.update({
-        f"reflections_and_echo.zone_threshold_db.{zone}": (-10.0, "dB", "calibrated")
-        for zone in ("front", "lateral", "rear", "vertical")
+        f"reflections_and_echo.zone_threshold_db.{zone}": (value, "dB", "calibrated")
+        for zone, value in (("front", -10.0), ("lateral", -6.0), ("rear", -10.0), ("vertical", -10.0))
     })
+    expected["reflections_and_echo.time_weight_at_zero_ms"] = (1.0, "1", "baseline")
+    expected["reflections_and_echo.time_weight_at_window_ms"] = (0.5, "1", "baseline")
     cost_target = purpose.entry("reflections_and_echo.zone_excess_db")
     assert isinstance(cost_target, TargetEntry)
     assert (cost_target.value, cost_target.unit, cost_target.cost_shape,

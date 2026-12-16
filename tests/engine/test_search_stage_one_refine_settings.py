@@ -52,7 +52,8 @@ def test_selection_entry_does_not_change_score_or_registry_identity() -> None:
     # 第一階段合分指紋（下一行）沒變，證明第二階段的改動沒碰到第一階段那一段。
     # 第二段 A 又加了 ranking.category_weights 的 low_frequency_response＝0.25 與選算類一項，整份指紋再照新登記簿重錄一次。
     # #1468（2026-12-05）早期反射窗 15→20 ms、出處字串補一句，整份指紋照新登記簿重錄；第一階段合分指紋沒變。
-    assert registry.fingerprint == "1e224ad7d11a78c73b01f79b7f62037611e086a0b2c133d89090d25819e28903"
+    # #1984（2026-12-16）家用早期反射加窗內時間權重、側牆 −10→−6 dB，另加專業控制室（RFZ）一個用途；整份指紋重錄，第一階段合分指紋沒變。
+    assert registry.fingerprint == "60ffff77d519024686576ad6500fc4c8f49a4d91737b6f560d4e855791d30760"
     assert stage_one_score_settings(registry, "dedicated_two_channel_listening_room").fingerprint == (
         "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc2673f98ea")
     entry = registry.stage_one("dedicated_two_channel_listening_room").entry(

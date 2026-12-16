@@ -1,8 +1,14 @@
-"""反射逐區非負超標代價、標記、顫動複核警戒與排名來源。"""
+"""反射逐區非負超標代價、標記、顫動複核警戒與排名來源。
+
+逐頻點的區超標＝窗內每條反射「時間權重 × max(0, 聲級 − 該區門檻)」取最大（#1984）；時間權重從 0 ms 線性降到時間窗上界。
+"""
 from __future__ import annotations
 
 import json
-from typing import Final
+from typing import Final, NamedTuple, TypeVar
+
+import numpy as np
+from numpy.typing import NDArray
 
 from aosr.config.frequency_axis import octave_cells_in_range
 from aosr.config.quality_targets import (
@@ -77,7 +83,32 @@ def _zone_threshold(purpose: QualityPurpose, zone: DirectionZone) -> float:
     return _number(_setting(purpose, _PREFIX + f"zone_threshold_db.{zone.value}", "dB"))
 
 
-def _zone_excess(zone: ZoneResult, threshold: float, bounds: tuple[float, float]) -> float:
+_Delay = TypeVar("_Delay", float, NDArray[np.float64])
+
+
+class TimeWeighting(NamedTuple):
+    """登記簿兩端的時間權重與時間窗（秒）；窗內線性內插。"""
+
+    at_zero: float
+    at_window: float
+    window_s: float
+
+    def weight(self, delay_s: _Delay) -> _Delay:
+        """相對直達延遲（秒）→ 權重；單一數值與陣列同一條式子，Python 評分與可微版共用。"""
+        return self.at_zero + (self.at_window - self.at_zero) * (delay_s / self.window_s)
+
+
+def time_weighting(purpose: QualityPurpose) -> TimeWeighting:
+    """讀時間權重；評估器只留非支配的反射，前提是權重大於零且越晚越小，破了就拒收。"""
+    found = TimeWeighting(_number(_setting(purpose, _PREFIX + "time_weight_at_zero_ms", "1")),
+                          _number(_setting(purpose, _PREFIX + "time_weight_at_window_ms", "1")),
+                          _number(_setting(purpose, _PREFIX + "window_upper_ms", "ms")) / 1000.0)
+    if not 0.0 < found.at_window <= found.at_zero or found.window_s <= 0.0:
+        raise ValueError("反射時間權重必須大於零，而且越晚越小（時間窗也要大於零）")
+    return found
+
+
+def _zone_excess(zone: ZoneResult, threshold: float, bounds: tuple[float, float], weighting: TimeWeighting) -> float:
     frequencies = tuple(point.frequency_hz for point in zone.points)
     weights = octave_cells_in_range(frequencies, bounds)
     if not weights or sum(weights) <= 0.0:
@@ -85,7 +116,7 @@ def _zone_excess(zone: ZoneResult, threshold: float, bounds: tuple[float, float]
     excesses: list[float] = []
     for point in zone.points:
         if point.strongest_level_db is not None:
-            excesses.append(max(0.0, point.strongest_level_db - threshold))
+            excesses.append(max(weighting.weight(delay) * max(0.0, level - threshold) for level, delay in point.skyline))
         elif point.strongest_reason_codes and set(point.strongest_reason_codes) <= (CONFIRMED_NO_REFLECTION | APPROXIMATE_NO_REFLECTION):
             excesses.append(0.0)
         else:
@@ -110,8 +141,9 @@ def _channel_components(
     components: dict[str, float] = {}
     directions: dict[str, CostDirection] = {}
     above: set[DirectionZone] = set()
+    weighting = time_weighting(purpose)
     for zone in channel.zones:
-        excess = _zone_excess(zone, _zone_threshold(purpose, zone.zone), bounds)
+        excess = _zone_excess(zone, _zone_threshold(purpose, zone.zone), bounds, weighting)
         name = f"{channel.role}.{zone.zone.value}"
         components[name] = shape_cost(goal, (excess,))
         directions[name] = "above_range" if excess > 0.0 else "within_range"
@@ -230,6 +262,7 @@ def reflections_registry_sources(purpose: QualityPurpose) -> tuple[tuple[str, En
     """回排名讀過及核對過的反射登記簿列。"""
     keys = (
         _PREFIX + "window_upper_ms", _PREFIX + "frequency_range_hz",
+        _PREFIX + "time_weight_at_zero_ms", _PREFIX + "time_weight_at_window_ms",
         *(f"{_PREFIX}zone_threshold_db.{zone.value}" for zone in DirectionZone),
         *(f"direction_zones.{name}" for name in (
             "vertical_min_abs_elevation_deg", "front_max_abs_azimuth_deg",
@@ -237,7 +270,7 @@ def reflections_registry_sources(purpose: QualityPurpose) -> tuple[tuple[str, En
         _PREFIX + "flutter_alert_band_centers_hz", _PREFIX + "flutter_decay_db",
     )
     records = [(key, _setting(purpose, key, "deg" if key.startswith("direction_zones.") else
-                              "ms" if key.endswith("window_upper_ms") else
+                              "ms" if key.endswith("window_upper_ms") else "1" if ".time_weight_at_" in key else
                               "Hz" if key.endswith("frequency_range_hz") or key.endswith("band_centers_hz") else "dB").status)
                for key in keys]
     records.append((_TARGET_KEY, target(purpose, _TARGET_KEY, "dB").status))

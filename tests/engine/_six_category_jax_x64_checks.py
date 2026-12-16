@@ -85,7 +85,7 @@ if __name__ == '__main__':
             assert paths
             direct = np.linalg.norm(np.asarray(item.source_m.as_tuple())-item.receiver_m.as_tuple())/item.sound_speed_m_s
             assert all(p.delay_s-direct > float(window)/1000 for p in paths)
-        assert np.count_nonzero(c.reflection_furniture_energy) == 0
+        assert np.count_nonzero(c.reflection_furniture_excess_db) == 0
     elif sys.argv[1] == 'band-guard':
         real = target_intervals
         def changed(purpose: QualityPurpose) -> dict[float, tuple[float, float]]:

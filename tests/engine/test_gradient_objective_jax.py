@@ -53,6 +53,7 @@ from tests.engine._material_gradient_templates_probe import kept_walls
 from tests.engine._material_gradient_templates_probe import synthetic_header as template_header
 from tests.engine._placement import POINT_PLACEMENT
 from tests.engine._precision_contracts import contract_value
+from tests.engine._registry_text import purpose_count
 from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import (
     AXIS_HZ, DIRECTIONS, candidate, demo_curve_db, gaussian_db, speaker, tilted_db,
@@ -70,8 +71,9 @@ _PROBE = Path(__file__).with_name("_gradient_objective_jax_probe.py")
 STAGE_ONE_FINGERPRINT = "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc2673f98ea"
 # #1468（2026-12-05）早期反射窗 15→20 ms、出處字串補一句：整份登記簿指紋照新登記簿重錄；低頻類代價指紋是
 # sha256(整份登記簿指紋:第一階段指紋)，跟著重算；第一階段設定指紋不變。
-REGISTRY_FINGERPRINT = "1e224ad7d11a78c73b01f79b7f62037611e086a0b2c133d89090d25819e28903"
-LOW_FREQUENCY_COST_FINGERPRINT = "44f7f3ae59a27a3bd19de5fde71dd2b9e02acc143efb5e41b670159dd1a8a7ae"
+# #1984（2026-12-16）早期反射時間權重、家用側牆 −6 dB、專業控制室（RFZ）用途：同上兩格重錄，第一階段設定指紋不變。
+REGISTRY_FINGERPRINT = "60ffff77d519024686576ad6500fc4c8f49a4d91737b6f560d4e855791d30760"
+LOW_FREQUENCY_COST_FINGERPRINT = "ca9b340f5ceb22efe717cda477aeb842fe3953e737b02303da463a1aae5c9696"
 # #1032：前三階段共用範圍已拆開；下列前七組改釘第三階段專用範圍，第一階段控制組指紋仍在上方。
 # 控制組（審查第 3 條）：原先以主線 a1be64b5 的第一階段原函式（``objective_constants`` ＋ ``objective_from_energies``）對
 # 這一支考卷每一組能量算的舊合分（直接、編譯後，``float.hex``），在主線那一份原始碼上先算好再釘（考卷不叫 git）。
@@ -265,7 +267,7 @@ def _zero_weight_registry(directory: Path) -> Path:
     source = config_path("quality_targets.toml").read_text(encoding="utf-8")
     weight = registry_objective().proxy_weight
     anchor = f'name = "{PROXY}"\nvalue = {weight!r}\n'
-    assert source.count(anchor) == 1, "登記簿裡代理權重那一列的寫法變了，考卷要跟著改"
+    assert source.count(anchor) == purpose_count(source), "登記簿裡代理權重那一列的寫法變了，考卷要跟著改"
     path = directory / "quality_targets.zero.toml"
     path.write_text(source.replace(anchor, f'name = "{PROXY}"\nvalue = 0.0\n'), encoding="utf-8")
     return path

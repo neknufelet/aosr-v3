@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
@@ -90,8 +91,8 @@ def components(evaluation: CategoryEvaluation) -> dict[str, float]:
     return dict(evaluation.category_cost.components)
 
 
-def jax_cost(record: ReflectionInput, settings: QualityPurpose, energy: NDArray[np.float64] | None = None,
-             ) -> tuple[ReflectionCostArrays, PathTable, NDArray[np.float64]]:
+def jax_cost(record: ReflectionInput, settings: QualityPurpose, energy: NDArray[np.float64] | jax.Array | None = None,
+             ) -> tuple[ReflectionCostArrays, PathTable, NDArray[np.float64] | jax.Array]:
     """同一支喇叭的路徑表（直達、主表、補算）直接餵可微版；呼叫端要先開雙精度。"""
     table, window = record.report.path_table, record.window
     assert table is not None and window is not None
