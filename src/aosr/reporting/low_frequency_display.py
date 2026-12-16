@@ -46,6 +46,7 @@ def _component(name: str, value_db: float) -> str:
 def low_frequency_response_lines(evaluation: CategoryEvaluation) -> tuple[str, ...]:
     """網頁、命令列與搜尋報告共用：每個細項的 dB、最差的頻率與座位（只列出、不計分）、兩支怎麼合。"""
     payload = evaluation.payload
+    # 現在的入口都會先重新量、或把舊版這一類拿掉，走不到這裡；留著是怕有人直接拿存檔評估來印，被寫成「不可估」。
     if isinstance(payload, LegacyLowFrequencyResponsePayload):
         low, high = payload.scored_range_hz
         return ("這一類是舊版兩項合分量的，跟現在的三項低頻尺不能比",

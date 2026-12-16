@@ -33,12 +33,15 @@ from aosr.scoring.low_frequency_three_axis_contract import AXIS_COMPONENTS, Thre
 from aosr.scoring.low_frequency_three_axis_settings import SETTING_KEYS, three_axis_settings
 from aosr.scoring.ranking import category_identity, rank_candidates
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
+from aosr.search.report import build_report, render_text
 from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine._search_run_cases import RUN_DATE as REPORT_DATE
 from tests.engine._stage_one_low_frequency_curves import DIRECTIONS
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._placement import POINT_PLACEMENT
 from tests.engine.test_low_frequency_response_reload import _context, saved as saved
 from tests.engine.test_ranking_recost import _PROVENANCE
+from tests.engine.test_scoring_missing_key_report import _store_with_scored_baseline
 from tests.engine.test_stage_one_score import _rewrite, _rewrite_many
 
 TARGETS = config_path("quality_targets.toml")
@@ -313,6 +316,16 @@ def test_placement_rows_of_an_old_search_keep_the_stored_numbers(saved: SchemeRe
     speakers = json.loads(V1.read_text(encoding="utf-8"))["payload"]["evaluation"]["speakers"]
     want = tuple(max(item["payload"][name] for item in speakers) for name in ("own_line_ripple_rms_db", "seat_robustness_rms_db"))
     assert _low_frequency(old.model_dump(mode="json")) == want
+
+
+def test_report_of_an_old_search_prints_and_says_it_is_not_reranked(saved: SchemeResult, tmp_path: Path) -> None:
+    """改尺前開的搜尋：報告頁整份照印，講明評分設定變了、不重排，不拿舊的兩項分冒充新尺。"""
+    for name, result, reranked in (("new", saved, True), ("old", _v1(saved), False)):
+        store, path = _store_with_scored_baseline(result, tmp_path / name)
+        text = render_text(build_report(store, quality_targets_path=path, run_date=REPORT_DATE))
+        assert ("評分設定跟搜尋快照不同，這份報告不重排" not in text) is reranked
+        assert ("原方案低頻頻響：" in text) is reranked
+        assert "排名失敗" not in text
 
 
 def test_an_old_result_shown_as_stored_still_opens(saved: SchemeResult) -> None:
