@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, TypeAlias, assert_never
 
@@ -10,6 +11,7 @@ from aosr.materials.library import ConstructionEntry, FixedEntry, LibraryEntry, 
 
 SurfaceGroup: TypeAlias = Literal["demo109", "surface_itself", "door_window", "ceiling_build", "floor", "wall"]
 Family: TypeAlias = Literal["porous", "resonant", "surface", "custom"]
+OpeningKind: TypeAlias = Literal["door", "window"]
 WALLS: Final = ("x0", "xL", "y0", "yL")
 # 材料位置的說明與短名也供材料庫頁使用。
 GROUP_WORDS: Final[dict[SurfaceGroup, str]] = {
@@ -44,6 +46,9 @@ HEAVY_CURTAIN_ID: Final = "curtain_heavy_cotton_draped"
 # 不拿單一個「窗」字認：「窗下磚牆」不是窗；「門廳」「門口」「門檻」「門框」也不是門（Fable 審 #1631 低）。
 _OPENING_WORDS: Final = re.compile(r"玻璃窗|門(?![廳口檻框])")
 _DEMO_PREFIX: Final = "demo109"
+OPENING_KIND_WORDS: Final[dict[OpeningKind, str]] = {"door": "門", "window": "窗"}
+# 01「加哪一種」收起來、不再給新開口選的內建門窗（同網頁 initial_materials.js 的 RETIRED_OPENINGS，考卷核兩邊一樣）；舊方案照認。
+RETIRED_OPENING_IDS: Final = frozenset({"glass_single_3mm"})
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,30 @@ def placement(entry: LibraryEntry, *, builtin: bool = False) -> Placement:
         if any(layer.kind in ("board", "perforated", "micro_perforated", "slotted") for layer in layers):
             family = "resonant"
     return Placement(group, faces, reason, family)
+
+
+def is_opening_entry(entry: LibraryEntry, *, builtin: bool) -> bool:
+    """這一筆是門窗組的嗎（含掛在門窗前面的厚窗簾）：內建照名字認，自己做的照位置分組，跟 ``plan_corners.opening_matcher`` 同一條。"""
+    return re.search("[門窗]", entry.label) is not None if builtin else _location(entry)[0] == "door_window"
+
+
+def entry_opening_kind(entry: LibraryEntry) -> OpeningKind | None:
+    """門窗組的這一筆是門還是窗（#1985）：先看名字，名字看不出再看代號；厚窗簾不是門也不是窗。看不出來回 None，不猜。"""
+    if entry.id == HEAVY_CURTAIN_ID:
+        return None
+    if "門" in entry.label:
+        return "door"
+    if "窗" in entry.label:
+        return "window"
+    return "door" if "door" in entry.id else "window" if "window" in entry.id else None
+
+
+def new_opening_rows(entries: Sequence[LibraryEntry], builtin_ids: frozenset[str]) -> list[dict[str, str | None]]:
+    """01「新增門窗」能選的（#1985）：本身就是門或窗的固定材料。厚窗簾是掛上去的處置、不是開口，不列；收起來的內建門窗也不列。
+    ``kind`` 看不出是門還是窗時是 None。"""
+    return [{"id": entry.id, "label": entry.label, "kind": entry_opening_kind(entry)} for entry in entries
+            if isinstance(entry, FixedEntry) and is_opening_entry(entry, builtin=entry.id in builtin_ids)
+            and entry.id != HEAVY_CURTAIN_ID and entry.id not in RETIRED_OPENING_IDS]
 
 
 def legacy_replacement(entry: LibraryEntry) -> bool:
