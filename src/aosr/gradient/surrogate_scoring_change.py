@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
@@ -40,6 +41,23 @@ def recorded_basis(npz_path: Path) -> dict[str, object] | None:
     return _section(_section(document, "score"), "basis")
 
 
+def _sources() -> tuple[tuple[str, int, int, int], ...]:
+    """評分依據吃的檔：整包程式與品質登記簿，每支記路徑、兩個時間戳、大小；任一支動過（含新增、刪除）這一串就不同。"""
+    from aosr.config.paths import config_path
+
+    files = [*sorted(Path(__file__).resolve().parents[1].rglob("*.py")), config_path("quality_targets.toml")]
+    stats = [(path, path.stat()) for path in files]
+    return tuple((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size) for path, stat in stats)
+
+
+@functools.lru_cache(maxsize=4)
+def _basis_now(purpose: str, sources: tuple[tuple[str, int, int, int], ...]) -> ScoreBasis:
+    """這個用途現在的評分依據；``sources`` 沒變才沿用上一次的（重算要重掃兩百多支程式，約半秒，預覽每改一格就問一次）。"""
+    from aosr.gradient.holdout_score import score_basis  # 這支帶 JAX，網頁行程載入期不准有；要比才載。
+
+    return score_basis(purpose)
+
+
 def receipt_scoring_problems(npz_path: Path, purpose: str) -> tuple[str, ...]:
     """照 ``purpose`` 用這份替身，評分依據這一段會被閘門拒的原因；空的就是沒有。只讀收據，不讀模型、不算分數。
 
@@ -50,10 +68,8 @@ def receipt_scoring_problems(npz_path: Path, purpose: str) -> tuple[str, ...]:
         return (RECEIPT_UNREADABLE,)
     if basis is None:
         return ()
-    from aosr.gradient.holdout_score import score_basis  # 這支帶 JAX，網頁行程載入期不准有；要比才載。
-
     try:
-        expected = score_basis(purpose)
+        expected = _basis_now(purpose, _sources())
     except KeyError:
         return () if basis["purpose"] == purpose else (PURPOSE_CHANGED,)
     return _differences(basis, expected)

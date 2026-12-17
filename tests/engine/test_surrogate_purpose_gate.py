@@ -23,6 +23,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
 from aosr.gradient import endpoint_six, holdout_score, run, surrogate_build
 from aosr.gradient.surrogate_coverage import _bind_training
+from aosr.gradient.surrogate_scoring_change import receipt_scoring_problems
 from aosr.gui.gradient_jobs import NeedsSurrogate
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare
@@ -473,6 +474,22 @@ def test_receipts_from_before_the_score_ruler_are_not_judged_by_purpose(tmp_path
         # 控制室自己那一格還沒有；那一份沒記用途，只講是舊的，不猜成「別的用途」。
         message = _must_rebuild(preview(CONTROL_ROOM))
         assert "舊" in message and "別的用途" not in message
+
+
+def test_the_precheck_notices_a_registry_edited_while_the_page_is_running(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """預覽沿用上一次算的評分依據（省半秒），登記簿檔在網頁開著時改了要馬上看得到；改回去就又能用。"""
+    built = _built(tmp_path, HOME)
+    original = config_path("quality_targets.toml").read_text(encoding="utf-8")
+    registry = tmp_path / "quality_targets.toml"
+    registry.write_text(original, encoding="utf-8")
+    monkeypatch.setattr("aosr.config.paths.config_path", lambda name: registry if name == registry.name else config_path(name))
+    assert receipt_scoring_problems(built[0], HOME) == () == receipt_scoring_problems(built[0], HOME)
+    head, tail = original.split('key = "reflections_and_echo.window_upper_ms"\nvalue = 20.0', 1)
+    registry.write_text(f'{head}key = "reflections_and_echo.window_upper_ms"\nvalue = 21.0{tail}', encoding="utf-8")
+    assert receipt_scoring_problems(built[0], HOME) == ("這個用途的評分設定改過，或收據是舊的記法",)
+    registry.write_text(original, encoding="utf-8")
+    assert receipt_scoring_problems(built[0], HOME) == ()
 
 
 def test_a_purpose_missing_from_the_registry_does_not_break_the_preview(tmp_path: Path) -> None:
