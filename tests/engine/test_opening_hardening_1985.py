@@ -612,6 +612,15 @@ def test_the_claimed_opening_must_match_the_kind_on_record(client: TestClient, r
     _picks_refused(client, surface(CURTAIN), "original", "背後換之前", backing_wall=surface(GLASS), opening=record)
 
 
+def test_a_curtained_door_of_the_users_own_keeps_its_declared_door_face(client: TestClient) -> None:
+    """掛著窗簾、紀錄只記了原本那一片（自製門）、沒寫種類：是門這件事從那一片認得出來，說好的門面貼棉不准說成「看不出」。"""
+    record = {"original": _whole(OWN_DOOR), "door_faces": [PANEL]}
+    for code in (CURTAIN, OWN_DOOR.id, PANEL):
+        for status, body in _pick_both(client, surface(CURTAIN), "fixed", material_id=code, opening=record):
+            assert status == 200, body
+    assert _refusals(room(surface(CURTAIN)), design({"mode": "fixed", "opening": record})) == []
+
+
 def test_control_true_records_and_matching_claims_still_go_through(client: TestClient) -> None:
     door, glass = surface(DOOR), surface(GLASS)
     picks: list[tuple[Doc, str, Doc | None]] = [

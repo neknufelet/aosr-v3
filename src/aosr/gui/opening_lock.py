@@ -311,8 +311,9 @@ def refuse_fixed_pick(scene: OpeningScene, place: tuple[str, str, Bounds], curre
     shown = [_unwrapped(material) for material in (current, base)]
     if record is None and not any(scene.is_opening_material(material) for material in shown):
         return None
-    # 現在那一片與背後那一面只要有一片看得出是窗，就不當門：門面貼棉會貼到窗上。
-    kinds = {scene.kind(None, record) or library_opening_kind(material, scene.library) for material in shown}
+    # 紀錄沒寫種類的，看紀錄記的那一片、現在那一片、背後那一面：只要有一片看得出是窗就不當門，門面貼棉會貼到窗上。
+    seen = (*shown, None if record is None else record.original)
+    kinds = {scene.kind(material, record) for material in seen}
     kind: OpeningKind | None = "window" if "window" in kinds else "door" if "door" in kinds else None
     if record is not None:
         wall, key, box = place
