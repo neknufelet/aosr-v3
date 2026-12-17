@@ -165,35 +165,50 @@ def integrated_occlusion(points: Sequence[Vec3], low: Vec3, high: Vec3, frequenc
     """折線 ``points`` 被正放盒子 ``low``～``high`` 擋的倍率，照規格手算。
 
     每一段是一次入射：折線在反射點攤平成一條直線，那一段看到盒子的一個鏡像，所以沿那一段所在的直線找每個軸的
-    進入面（交點在聲源與接收點之間就算，可以落在別段的範圍），W 相加取 ``|1−ΣW|``；同一件穿過好幾次時取擋得
-    最多的那一次，不跨段混加（PR #2002 審查反例）。貼地盒子由呼叫端把 ``low`` 的高度寫成 −H，這時地板反射點
-    前後兩段在鏡像裡是同一條直線，算同一次入射（用前一段的直線）。"""
+    進入面（交點在聲源與接收點之間就算，可以落在別段的範圍），W 乘離段權重 ``min(1, L/D)`` 後相加取 ``|1−ΣW|``
+    （``L`` 是這一次入射的長度，``D`` 由交點在範圍外的沿線距離與離面矩形的面內距離合成；PR #2002 第 2 輪牆角反例）；
+    同一件穿過好幾次時取擋得最多的那一次，不跨段混加（PR #2002 審查反例）。貼地盒子由呼叫端把 ``low`` 的高度寫成
+    −H，這時地板反射點前後兩段在鏡像裡是同一條直線，算同一次入射（用前一段的直線）。"""
     vertices = [np.asarray(point, dtype=np.float64) for point in points]
     lengths = [float(np.linalg.norm(b - a)) for a, b in zip(vertices, vertices[1:])]
     total, grounded = sum(lengths), low[2] < 0.0
+
+    def joins_previous(index: int) -> bool:
+        """純地板反射點：這一段跟前一段在鏡像裡是同一條直線。"""
+        if not (index and grounded and lengths[index] > 0.0 and lengths[index - 1] > 0.0):
+            return False
+        start = vertices[index]
+        ray = (vertices[index + 1] - start) / lengths[index]
+        previous = (start - vertices[index - 1]) / lengths[index - 1]
+        return (abs(float(start[2])) <= 1e-9 and bool(np.allclose(previous[:2], ray[:2], rtol=0.0, atol=1e-9))
+                and abs(previous[2] + ray[2]) <= 1e-9)
+
     terms: list[list[complex]] = []
     for index, (start, end) in enumerate(zip(vertices, vertices[1:])):
-        if lengths[index] == 0.0:
-            continue  # 長度為零的段沒有方向
+        if lengths[index] == 0.0 or joins_previous(index):
+            continue  # 長度為零的段沒有方向；併進前一段的不另算
+        last = index
+        while last + 1 < len(lengths) and joins_previous(last + 1):
+            last += 1
+        span = (sum(lengths[:index]), sum(lengths[:last + 1]))
         ray = (end - start) / lengths[index]
-        if index and grounded and abs(float(start[2])) <= 1e-9 and lengths[index - 1] > 0.0:
-            previous = (start - vertices[index - 1]) / lengths[index - 1]
-            if np.allclose(previous[:2], ray[:2], rtol=0.0, atol=1e-9) and abs(previous[2] + ray[2]) <= 1e-9:
-                continue  # 純地板反射點：後面那一段跟前一段在鏡像裡是同一條直線
         entered: list[complex] = []
         for axis in range(3):
             if float(ray[axis]) == 0.0:
                 continue
             plane = low[axis] if ray[axis] > 0.0 else high[axis]
             distance = float((plane - start[axis]) / ray[axis])
-            near = sum(lengths[:index]) + distance
+            near = span[0] + distance
             if not 0.0 < near < total:
                 continue
             point = start + distance * ray
             edges = [other for other in range(3) if other != axis]
             ends = [(float(low[edge] - point[edge]), float(high[edge] - point[edge])) for edge in edges]
+            miss = math.hypot(*(max(0.0, lower, -upper) for lower, upper in ends))
+            apart = math.hypot(max(0.0, span[0] - near, near - span[1]), miss)
+            weight = min(1.0, (span[1] - span[0]) / apart) if apart > 0.0 else 1.0
             across = [math.sqrt(1.0 - float(ray[edge]) ** 2) for edge in edges]
-            entered.append(integrated_window((ends[0], ends[1]), (across[0], across[1]), abs(float(ray[axis])),
-                                             near, total - near, frequency, speed))
+            entered.append(weight * integrated_window((ends[0], ends[1]), (across[0], across[1]),
+                                                      abs(float(ray[axis])), near, total - near, frequency, speed))
         terms.append(entered)
     return min(1.0, *(abs(1.0 - sum(entered)) for entered in terms))

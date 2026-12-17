@@ -237,6 +237,43 @@ def test_tilted_cloud_extension_plane_through_the_ceiling_hit_is_continuous() ->
     assert cases.largest_step(factor, (-HALF_STEP_M, HALF_STEP_M)) < FACTOR_STEP_LIMIT
 
 
+CORNER_PATHS = ((0, -1, 0, -1, 0, 1), (0, -1, 0, -1, 1, -1))  # 先 y0／x0 牆角二階、再加天花板的三階
+# 沙發 0.5×1 m 的底心：貼 x0 牆、離 x0 牆 1e-6 m、離 5 cm，以及同時貼 x0 與 y0 兩面牆、正好塞在牆角。
+CORNER_SOFAS = {"flush": (0.25, 1.5), "gap_1e-6": (0.25 + 1e-6, 1.5), "gap_5cm": (0.30, 1.5), "in_corner": (0.25, 0.5)}
+
+
+@pytest.mark.parametrize("height", (1.25, 0.65))
+@pytest.mark.parametrize("where", CORNER_SOFAS)
+def test_corner_path_with_a_vanishing_middle_leg_is_continuous(height: float, where: str) -> None:
+    """座位挪過牆角對角線（h 從負到正）：兩次牆反射之間的中段縮到 0 再長回來、兩面牆先後對調。那一段極短的中段
+    沿直線往房外延伸不准撞到沙發面的延伸平面；兩側與正中三點連續（PR #2002 第 2 輪審查反例：沙發貼 x0 牆、中段
+    3.5e-9 m，325 Hz 從 0.980 跳到 0.799）。塞在牆角的沙發：1.25 m 高時聲線真的穿過它，0.65 m 時從它上方 0.55 m
+    經過；都不准除以零或出 NaN。單點軸與核准的密軸都要連續。"""
+    from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
+    from aosr.physics.furniture_paths import room_path_transmission
+    from aosr.physics.room_paths import image_source_paths
+
+    source = Point(1.0, 1.0, 1.2)
+    sofa = cases.item("sofa", (0.5, 1.0, height), (*CORNER_SOFAS[where], 0.0))
+    furniture = cases.lane((sofa,), (325.0,))
+
+    def factor(h: float, axis: tuple[float, ...]) -> cases.FloatArray:
+        receiver = Point(3.0, 3.0 + h, 1.2)
+        paths = [path for path in image_source_paths(cases.ROOM, source, receiver, cases.SPEED, max_order=3)
+                 if path.identity in CORNER_PATHS]
+        assert len(paths) == len(CORNER_PATHS)
+        return np.asarray(room_path_transmission(paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture,
+                                                 axis, c=cases.SPEED, margin_m=furniture.margin_m), dtype=np.float64)
+
+    for axis in ((325.0,), GEOMETRIC_BAND_FREQUENCIES_HZ):
+        middle = factor(0.0, axis)
+        for h in (1e-10, 1e-8, HALF_STEP_M):
+            for side in (-h, h):
+                row = factor(side, axis)
+                assert np.all(np.isfinite(row))
+                assert float(np.max(np.abs(row - middle))) < FACTOR_STEP_LIMIT, (len(axis), side)
+
+
 def test_panel_against_a_side_wall_stays_finite_and_continuous() -> None:
     """側牆邊一片直立薄盒（貼地、離牆 0～0.4 mm）：側牆反射去回各穿一次，結果有限、連續。"""
     def side(gap: float) -> cases.FloatArray:

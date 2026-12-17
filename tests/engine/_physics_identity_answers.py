@@ -254,4 +254,6 @@ PYTHON_MINOR = (3, 12)
 # 正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
 # 同一輪返工再補：相位轉得快的面先改用 4、2、1 Hz 節點、整條軸 |W| 可忽略的面照樣補點（三件家具單候選 26 秒 → 19 秒），
 # 數字仍在補點誤差上限內；閉包與資料清單不變，正式 physics_identity_parts 重錄。
-CODE_DIGEST = "ba0c9aae3a42a695b36dfce03bee030287256a9fa4cb5a5a87bfcdb8d47d9a69"
+# PR #2002 第 2 輪（#702）：遮擋交點的 W 先乘離段權重 min(1, L/D)，牆角極短中段不再沿直線伸到房外去擋；
+# 閉包與資料清單不變，模態身分逐字不變，正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
+CODE_DIGEST = "523ad28daeb7064f74a1428b01c787ca82078b96eaf6b1d1626f8a654de8e72e"
