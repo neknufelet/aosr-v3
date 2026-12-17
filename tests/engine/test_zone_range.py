@@ -46,7 +46,9 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # objective_fingerprint 跟著變；換回舊指紋重算等於 a93f4881…，其餘逐位元組不變
         # #1468 六乙：計分常數摘要換版（缺段照宣告軸核、聲道匹配下限等），兩份標頭的 objective_fingerprint 由 87a92f58… 換成
         # fd3402a1…；換回舊指紋重算等於 fbfe8774…，其餘逐位元組不變（老闆 2026-12-10 核准改）
-        "ledger": "eabdd51d291d9ca131affc09080777eaa9d02ccd864bca49723165b0e856b36b",
+        # #1984：計分常數多了反射時間權重、家用側牆 −6 dB，兩份標頭的 objective_fingerprint 由 fd3402a1… 換成 ffe63d52…；
+        # 換回舊指紋重算等於 eabdd51d…，其餘逐位元組不變（Florian 2026-12-16）
+        "ledger": "ae1c17aa7eb1b354cf2cbb09211381c426b592430e98b5f27f343ca15ced97aa",
         # #1323：labels 多了 12 筆文獻硬面的名字；#1330：再多擬合 VPR 一筆名字（拿掉它重算等於 727dec6c…，其餘逐位元組不變）
         # #1348：控制組方案的低頻軸由空的變成正式擺位搜尋軸（網頁搜尋讀到空的會補上），替身格子代號跟著換；
         # 逐欄比對改動前主線（caee5adb…）只差 surrogate.slot 那一格的格子代號，其餘逐位元組不變

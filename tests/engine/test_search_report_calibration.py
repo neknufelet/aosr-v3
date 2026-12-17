@@ -16,6 +16,7 @@ from aosr.search.report import build_report, render_text
 from aosr.search.report_calibration import CATEGORY_LABELS, calibration_lines, calibration_progress
 from aosr.search.run import SearchStatus
 from tests.engine import _search_run_cases as run_cases
+from tests.engine._registry_text import purpose_count
 from tests.engine._search_run_cases import RUN_DATE, make_store
 from tests.engine.test_search_report import _sections
 
@@ -205,7 +206,7 @@ def _without_entry(text: str, key: str) -> str:
     """從登記簿 TOML 拿掉含這個鍵的那一整個條目區塊。"""
     blocks = text.split("\n[[")
     kept = [block for block in blocks if f'key = "{key}"' not in block]
-    assert len(kept) == len(blocks) - 1
+    assert len(kept) == len(blocks) - purpose_count(text)
     return "\n[[".join(kept)
 
 

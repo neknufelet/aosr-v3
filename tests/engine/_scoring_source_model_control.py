@@ -46,6 +46,7 @@ from aosr.scoring.reflections import ReflectionInput, evaluate_reflections
 from aosr.scoring.reverberation import evaluate_reverberation
 from aosr.scoring.timbre import evaluate_timbre, timbre_input_from_report
 from aosr.scoring.timbre_channels import evaluate_timbre_channels
+from aosr.scoring.timbre_settings import load_timbre_settings
 from tests.engine import _source_model_control as stand_ins
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._report_cache import shared_control_pair
@@ -237,9 +238,11 @@ def version_folding(candidates: tuple[CandidateEvaluation, ...]) -> dict[str, st
 
     #577 起品質登記簿整份的指紋也換成佔位字（音色的設定指紋、代價設定指紋、排名表頭都是它）：
     它是登記簿內容的身分標籤，不是計算答案；登記簿刪掉沒有評估器讀的格時只有它會變，
-    分數、旗標、狀態、原因碼照舊由其餘各格守。
+    分數、旗標、狀態、原因碼照舊由其餘各格守。#1984 起登記簿有兩個用途，音色那一支只收自己用途的指紋、跟整份不同，
+    兩個都是登記簿內容的身分標籤，換成同一個佔位字。
     """
-    folding = {load_quality_targets(TARGETS).fingerprint: "<registry>"}
+    folding = {load_quality_targets(TARGETS).fingerprint: "<registry>",
+               load_timbre_settings(TARGETS, PURPOSE).fingerprint: "<registry>"}
     folding.update({evaluation.settings_fingerprint: f"<{evaluation.category.value} settings>"
                     for item in candidates for evaluation in item.evaluations
                     if evaluation.category.value in VERSION_FOLDING_CATEGORIES})

@@ -41,6 +41,7 @@ from aosr.scoring.reflections import ReflectionInput, evaluate_reflections
 from aosr.physics.report_io import solver_inputs as _flow_inputs
 from tests.engine import _directivity
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials
+from tests.engine._registry_text import purpose_count
 
 
 _AXIS = (250.0, 300.0, 500.0, 800.0, 1000.0, 1250.0,
@@ -58,24 +59,34 @@ _WALLS = {"floor": 900.0, "ceiling": 1300.0, "x0": 1646.4,
 TEST_SCENARIO_WINDOW_MS: Final[float] = 15.0
 TEST_SCENARIO_WINDOW_S: Final[float] = TEST_SCENARIO_WINDOW_MS / 1000.0
 _WINDOW_KEY: Final[str] = reflections.WINDOW_KEY
+# 考卷情境用的側牆門檻（dB）：這批機制題的參考房側牆反射落在 −10 與 −6 之間，照正式家用的 −6（#1984）整間零超標，
+# 「改權重、改門檻、零能量、逐區標記」就考不到東西，所以跟窗一樣明給。正式的 −6 與 −15 由 test_reflections_time_weight.py 守。
+TEST_SCENARIO_LATERAL_THRESHOLD_DB: Final[float] = -10.0
+_LATERAL_KEY: Final[str] = "reflections_and_echo.zone_threshold_db.lateral"
 # 考卷情境登記簿放的暫存資料夾；行程結束時由 TemporaryDirectory 自己清掉。
 _SCENARIO_DIRECTORY: list[tempfile.TemporaryDirectory[str]] = []
 
 
 @cache
 def scenario_registry_text() -> str:
-    """正式品質登記簿原文，只把反射窗那一格換成考卷情境的 15 ms；其他每一格照正式。"""
-    text = config_path("quality_targets.toml").read_text(encoding="utf-8")
-    pattern = rf'(key = "{re.escape(_WINDOW_KEY)}"\nvalue = )[^\n]+'
-    changed, count = re.subn(pattern, lambda match: match.group(1) + repr(TEST_SCENARIO_WINDOW_MS), text)
-    if count != 1:
-        raise ValueError(f"登記簿設定 {_WINDOW_KEY} 未唯一命中")
+    """正式品質登記簿原文，只把反射窗換成考卷情境的 15 ms、側牆門檻換成 −10 dB（每個用途都換）；其他每一格照正式。"""
+    text = _replace_value(config_path("quality_targets.toml").read_text(encoding="utf-8"),
+                          _WINDOW_KEY, repr(TEST_SCENARIO_WINDOW_MS))
+    return _replace_value(text, _LATERAL_KEY, repr(TEST_SCENARIO_LATERAL_THRESHOLD_DB))
+
+
+def _replace_value(text: str, key: str, value: str) -> str:
+    """把指名那一格的值換掉：登記簿有幾個用途就要剛好換到幾處（#1984 起兩個用途），少一處或多一處都紅。"""
+    pattern = rf'(key = "{re.escape(key)}"\nvalue = )[^\n]+'
+    changed, count = re.subn(pattern, lambda match: match.group(1) + value, text)
+    if count != purpose_count(text):
+        raise ValueError(f"登記簿設定 {key} 沒有剛好每個用途命中一次：{count} 次")
     return changed
 
 
 @cache
 def scenario_registry() -> Path:
-    """考卷情境登記簿（窗 15 ms）的檔案：評估器只吃路徑，所以寫一份到行程自己的暫存資料夾。"""
+    """考卷情境登記簿（窗 15 ms、側牆 −10 dB）的檔案：評估器只吃路徑，所以寫一份到行程自己的暫存資料夾。"""
     directory = tempfile.TemporaryDirectory(prefix="aosr-test-scenario-registry-")
     _SCENARIO_DIRECTORY.append(directory)
     path = Path(directory.name) / "quality_targets.toml"
@@ -210,13 +221,8 @@ def _pair() -> tuple[ReflectionInput, ReflectionInput]:
 
 
 def _set_entry(tmp_path: Path, key: str, value: str) -> Path:
-    text = scenario_registry_text()
-    pattern = rf'(key = "{re.escape(key)}"\nvalue = )[^\n]+'
-    changed, count = re.subn(pattern, lambda match: match.group(1) + value, text)
-    if count != 1:
-        raise ValueError(f"登記簿設定 {key} 未唯一命中")
     path = tmp_path / "quality_targets.toml"
-    path.write_text(changed)
+    path.write_text(_replace_value(scenario_registry_text(), key, value))
     return path
 
 

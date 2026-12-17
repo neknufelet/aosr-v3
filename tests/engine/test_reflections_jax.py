@@ -246,6 +246,8 @@ def test_empty_zero_full_scattering_and_ties_are_finite() -> None:
     """空區／全吸收不是錯；最大值並列採 jnp.max 次梯度，沒有擅改為軟最大值。"""
     data = case("room")
     geometry = reflection_geometry(data.tables[0], data.directions[0], data.axis, purpose())
+    # 並列比的是乘過時間權重的超標（#1984）：把入區的路徑都給同一個權重（等於同時到），同聲級才真的並列。
+    geometry = replace(geometry, time_weight=np.where(geometry.time_weight > 0.0, 0.75, 0.0))
     energy = jnp.zeros((data.tables[0].path_count, data.z.shape[-1]), dtype=jnp.float32)
     def call(e: jax.Array) -> ReflectionCostArrays:
         return reflection_cost_arrays(geometry, e, jnp.asarray(True))

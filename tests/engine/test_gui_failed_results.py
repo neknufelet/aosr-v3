@@ -203,9 +203,11 @@ def _assert_finished_control(data: dict[str, object]) -> None:
     # 主對話於改動前主線 8f99845 用同一組 pair 實跑取得；答案不從 build_compare_view 重算。
     # #668（音色起伏計分範圍下限 40→20 Hz）：只換品質登記簿回改動前那份同跑仍是 0.519，新登記簿重錄為 0.507。
     # #558（音色起伏改 300～8000 Hz）：只把起伏範圍換回 20 Hz 同跑仍是 0.507，新登記簿重錄為 0.703。
+    # #1984（早期反射時間權重、家用側牆 −6 dB）：只把這兩處換回舊值同跑仍是 0.703；新值下兩份的反射代價從 0.151621／0.308634
+    # 變 0.070546／0.199758（不經評分程式的手算見 _scoring_source_model_answers.py），其餘各類不變，0.703 − 0.157013 ＋ 0.129212 ＝ 0.675。
     table = data["table"]
     assert isinstance(table, dict)
-    assert table["verdict_text"] == "A 比較好：總代價比 B 低 0.703"
+    assert table["verdict_text"] == "A 比較好：總代價比 B 低 0.675"
     assert table["better"] == "a"
     categories = data["categories"]
     assert isinstance(categories, list)

@@ -37,4 +37,7 @@ def test_work_scheme_with_saved_chair_uses_accepted_new_scores() -> None:
     assert row.status is CandidateStatus.RANKABLE
     assert costs["reverberation"] == "0.22538"
     assert costs["timbre_balance"] == "0.80877"
-    assert format(row.total_cost, ".5f") == "1.13087"
+    # #1984（早期反射時間權重、家用側牆 −6 dB，Florian 2026-12-16）：只換回舊登記簿數字同跑仍是 1.13087；新值只有反射那一類
+    # 從 0.09672 變 0.09534（直接從路徑表逐條手算相同），總代價跟著少 0.00138。
+    assert costs["reflections_and_echo"] == "0.09534"
+    assert format(row.total_cost, ".5f") == "1.12949"

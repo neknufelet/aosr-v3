@@ -27,6 +27,7 @@ from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet
 from aosr.scoring.reflections_cost import cost_reflections_evaluation
 from tests.engine import test_channel_matching as matching
 from tests.engine import test_reflections as fixtures
+from tests.engine._registry_text import purpose_count
 
 _Inputs = tuple[ReceiverSet, ChannelGroup, tuple[ChannelPointInput, ...]]
 
@@ -185,7 +186,7 @@ def test_changed_reflections_window_registry_changes_matching_fingerprint(tmp_pa
     key = "reflections_and_echo.window_upper_ms"
     pattern = rf'(key = "{re.escape(key)}"\nvalue = )([^\n]+)'
     changed, count = re.subn(pattern, lambda match: match.group(1) + str(float(match.group(2)) + 1.0), source)
-    assert count == 1 and changed != source
+    assert count == purpose_count(source) and changed != source
     path = tmp_path / "quality_targets.toml"
     path.write_text(changed)
     # 補算窗跟改過的考卷情境登記簿同一把（情境窗加 1 ms），不寫死字面值（#1468）。
