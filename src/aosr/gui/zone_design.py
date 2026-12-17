@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic_core import ErrorDetails
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -141,6 +142,53 @@ class ZoneDesign(BaseModel):
         return self
 
 
+_DEPTH_FIELDS = ("room_max_depth_m", "wall_max_depth_m", "max_depth_m")
+DEPTH_FORMAT_WORDS = "深度上限要填大於 0 的數字"
+_FIELD_WORDS = {
+    "mode": "做法", "picked_entry": "選的構造", "allowed": "准用清單", "ranges": "可調範圍", "backing_entry": "背後那一筆",
+    "backing_wall": "背後換之前的原牆", "backing_scattering": "換之前的散射係數", "replaced_entry": "取代牆面的那一筆",
+    "mounted_wall_scattering": "原牆自己的散射係數", "opening": "門窗紀錄", "left_right_symmetry": "左右對稱",
+    "picked_corners": "挑的斜牆角", "original_scheme_id": "原方案", "scheme_id": "方案代號", "zones": "每一區的做法",
+    "schema_version": "格式版本", "treatment": "處置", "kind": "種類", "original": "處置之前的門窗",
+    "original_scattering": "處置之前的散射係數", "panels": "活動板的構造", "door_faces": "門面貼棉的構造",
+    "unlocked": "解鎖", "panel_entry": "吸音構造"}
+
+
+def own_reason(error: ErrorDetails) -> str | None:
+    """格式檢查自己寫的那一句白話（``raise ValueError``）；檢查器內建的英文句子回 None。"""
+    return str(error.get("ctx", {}).get("error", "")) or None if error["type"] == "value_error" else None
+
+
+def _field_reason(error: ErrorDetails, place: Callable[[str, str], str]) -> str:
+    """一處格式錯：哪一區、哪一格、為什麼。"""
+    loc = [str(part) for part in error["loc"]]
+    if any(part in _DEPTH_FIELDS for part in loc):
+        return DEPTH_FORMAT_WORDS
+    if error["type"] == "json_invalid":
+        return "檔案內容讀不出來（不是完整的 JSON）"
+    zoned = len(loc) >= 3 and loc[0] == "zones"
+    where, fields = (place(loc[1], loc[2]), loc[3:]) if zoned else ("", loc)
+    reason = own_reason(error)
+    if reason is None:
+        # 門窗紀錄再往下講一層；其餘只講到那一格，不印材料聯合型別的內部分支。
+        named = fields[:2] if fields[:1] == ["opening"] else fields[:1]
+        cell = "的".join(f"「{_FIELD_WORDS.get(name, name)}」" for name in named) or "整份內容"
+        wrong = f"{cell}填的內容不對"
+        # 錯在那一格更裡面的（例如材料自己缺一格）不說成整格沒填。
+        reason = wrong if len(fields) > len(named) else {
+            "extra_forbidden": f"有不認識的一格{cell}", "missing": f"{cell}沒有填"}.get(error["type"], wrong)
+    return f"{where}：{reason}" if where else reason
+
+
+def design_format_words(exc: ValidationError, *, place: Callable[[str, str], str] = lambda wall, key: f"{wall} 分區 {key}",
+                        depth: bool = True) -> str:
+    """設計設定格式不對的那一句：幾處、每一處是哪一格、為什麼（#1985：修前一律說成深度上限沒填好，或把英文原文整段印出來）。
+    ``place`` 是一區怎麼叫；``depth=False`` 不另講深度上限那一句（單獨存做法的回覆照舊只講幾處）。"""
+    reasons = list(dict.fromkeys(_field_reason(error, place) for error in exc.errors(include_url=False)))
+    shown = [reason for reason in reasons if depth or reason != DEPTH_FORMAT_WORDS]
+    return f"設計設定格式不對：{exc.error_count()} 處" + (f"（{'；'.join(shown)}）" if shown else "")
+
+
 class DesignSettings(BaseModel):
     """一份方案的設計設定：牆 → 區代號 → 做法。"""
 
@@ -162,6 +210,17 @@ class DesignSettings(BaseModel):
         if self.picked_corners is not None and len(set(self.picked_corners)) != len(self.picked_corners):
             raise ValueError(f"挑的斜牆角有重複：{list(self.picked_corners)}")
         return self
+
+
+def opening_records(value: object) -> dict[str, dict[str, OpeningZone]]:
+    """一份設計設定（草稿的 JSON 或已驗過的）裡每一區的門窗紀錄（牆 → 區代號）；沒給或格式不對回空的，那件事限制檢查自己會講。"""
+    if value is None:
+        return {}
+    try:
+        settings = DesignSettings.model_validate(value)
+    except ValidationError:
+        return {}
+    return {wall: {key: item.opening for key, item in items.items() if item.opening is not None} for wall, items in settings.zones.items()}
 
 
 def design_relative(scheme_id: str) -> Path:
@@ -336,7 +395,10 @@ def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     path = data_dir / design_relative(scheme_id)
     if not path.is_file():
         return None
-    settings = DesignSettings.model_validate_json(path.read_text(encoding="utf-8"))
+    try:
+        settings = DesignSettings.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as exc:
+        raise ValueError(design_format_words(exc)) from exc
     # 檔名與內文代號錯配（搬檔、手改）：不拿別份方案的做法用，也不讓之後照內文代號寫回去蓋掉那一份（Astra 補審 #1087，第十二批第 17 條）。
     if settings.scheme_id != scheme_id:
         raise ValueError(f"設計設定檔 {design_relative(scheme_id).as_posix()} 裡寫的是方案「{settings.scheme_id}」的設計，不是「{scheme_id}」的；"
@@ -849,7 +911,7 @@ class DesignHandlers:
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:
-            return _error(f"設計設定格式不對：{exc.error_count()} 處", 400)
+            return _error(design_format_words(exc, depth=False), 400)
         except (ValueError, OSError) as exc:
             return _error(str(exc), 400)
 

@@ -20,12 +20,14 @@ from aosr.gui.construction_input import material_field_values, material_open_are
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, material_form_spec, plain_problems, speaker_name
 from aosr.gui import reference_only
 from aosr.gui.labels import WALLS
+from aosr.gui.material_editor import user_library_path
+from aosr.gui.material_surfaces import new_opening_rows
 from aosr.gui.room_facts import metres, room_facts
 from aosr.gui.wall_words import draft_layout, draft_wall_words, front_wall_guess
 from aosr.gui.zone_edit import zone_cut_defaults
 from aosr.gui.zone_symmetry import symmetry_axis
 from aosr.materials.construction_models import Assembly
-from aosr.materials.library import builtin_entries, fixed_surface
+from aosr.materials.library import builtin_entries, fixed_surface, full_library
 from aosr.physics.report_surfaces import ZONE_WALL_FIELD
 from aosr.reporting import furniture_layout
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS
@@ -95,8 +97,18 @@ def cloud_layout_centers(layouts: CloudLayouts) -> dict[str, tuple[float, float]
             "after": cloud_center_xy(checked_scheme(layouts.after))}
 
 
-def input_defaults() -> dict[str, object]:
-    """唯讀端點：數字、准用材質、角色與擺法由伺服器給，中文名稱走名稱表。"""
+def new_openings(data_dir: Path | None) -> list[dict[str, str | None]]:
+    """01「新增門窗」的清單（#1985）：內建加使用者自己的門窗，不列厚窗簾；使用者材料庫讀不進來只列內建（材料庫那一頁會講原因）。"""
+    builtin = builtin_entries()
+    try:
+        entries = full_library(None if data_dir is None else user_library_path(data_dir))
+    except (OSError, ValueError):
+        entries = builtin
+    return new_opening_rows(entries, frozenset(entry.id for entry in builtin))
+
+
+def input_defaults(data_dir: Path | None = None) -> dict[str, object]:
+    """唯讀端點：數字、准用材質、角色與擺法由伺服器給，中文名稱走名稱表。``data_dir`` 是使用者材料庫在的資料夾，沒給只有內建。"""
     speakers = load_representative_speakers(config_path("representative_speakers.toml"))
     presets = load_construction_presets(config_path("construction_presets.toml"))
     limited = [p.id for p in presets if reference_only.reference_only(Assembly.model_validate(p.material))]
@@ -111,7 +123,7 @@ def input_defaults() -> dict[str, object]:
                           for kind in FURNITURE_DEFAULTS},
             "representative_speakers": {kind: {"cabinet": getattr(speakers, kind).cabinet_fields_m()}
                                         for kind in MOUNTS},
-            "zone_cut": zone_cut_defaults()}
+            "zone_cut": zone_cut_defaults(), "new_openings": new_openings(data_dir)}
 
 
 def editable_role(item: dict[str, object]) -> str | None:
