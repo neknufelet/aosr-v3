@@ -170,17 +170,16 @@ def _moved(document: dict[str, object], path: Sequence[str], value: object) -> S
     return Scheme.model_validate(changed)
 
 
-def test_slot_key_follows_geometry_points_air_axis_but_not_materials_or_purpose() -> None:
-    """抓換了矩形座標、區代號、區序、喇叭或座位、空氣、低頻軸還拿同一格替身，或只換材料、用途就要重建替身。"""
+def test_slot_key_follows_geometry_points_air_axis_and_purpose_but_not_materials() -> None:
+    """抓換了矩形座標、區代號、區序、喇叭或座位、空氣、低頻軸、用途還拿同一格替身，或只換材料就要重建替身。
+    用途 #1628 起算進來：留出驗證的分數跟用途走，拿別的用途驗過的替身開跑必定被閘門拒收。"""
     document = _scheme_document("zoned")
     base = slot_key(Scheme.model_validate(document))
     scene = cast(dict[str, object], document["scene"])
     zones = cast(dict[str, list[dict[str, object]]], scene[NEW])
     first = zones["x0"][0]
     other_material = {"kind": "constant_impedance", "impedance_pa_s_m": 4321.0}
-    same = [_moved(document, ("scene", NEW, "x0", "0", "material"), other_material),
-            Scheme.model_validate(document | {"purpose": "home_theater"})]
-    assert all(slot_key(scheme) == base for scheme in same)
+    assert slot_key(_moved(document, ("scene", NEW, "x0", "0", "material"), other_material)) == base
     swapped = deepcopy(document)
     swapped_zones = cast(dict[str, list[object]], cast(dict[str, object], swapped["scene"])[NEW])
     swapped_zones["x0"] = [swapped_zones["x0"][1], swapped_zones["x0"][0], *swapped_zones["x0"][2:]]
@@ -193,6 +192,7 @@ def test_slot_key_follows_geometry_points_air_axis_but_not_materials_or_purpose(
         _moved(document, ("scene", "density_kg_m3"), cast(float, scene["density_kg_m3"]) + 0.01),
         _moved(document, ("scene", "sound_speed_m_s"), cast(float, scene["sound_speed_m_s"]) + 0.1),
         _moved(document, ("scene", "low_frequency_axis"), LowFrequencyAxis.SEARCH.value),
+        Scheme.model_validate(document | {"purpose": "home_theater"}),
     ]
     assert first["id"] == "r0_c0"
     keys = [slot_key(scheme) for scheme in different]

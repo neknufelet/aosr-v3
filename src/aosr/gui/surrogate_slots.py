@@ -3,7 +3,8 @@
 一份切法一格：``data_dir/surrogates/<格子代號>/surrogate.npz``，旁邊照縮減模型存檔的規矩放 manifest 與留出驗證收據。
 格子代號是方案裡「匯出完整模型、核替身會用到的那幾格」的雜湊（照 ``export_operators`` 與搜尋命令列的准用閘門讀）：
 房間尺寸、每面牆的分區矩形（代號、座標、順序都算：閘門照名字與順序比面片）、喇叭與座位座標（座位照座位組的順序）、
-空氣（密度、聲速）、低頻軸（替身的頻率軸要算得了它）。材料、用途、散射、反射階數都不算：同一份切法換材料共用同一份替身；
+空氣（密度、聲速）、低頻軸（替身的頻率軸要算得了它）、用途（#1628：留出驗證的分數跟用途走，換用途就要重建；家用那一個不寫進去，
+已經放好的格子名字照舊）。材料、散射、反射階數都不算：同一份切法換材料共用同一份替身；
 原牆或固定區存的材料換了，開跑與預覽照訓練說明核（``check_original_walls``，#1100），換過就要重建、新的蓋掉這一格。
 非長方形房間另算平面（牆怎麼推）與斜牆的材料（斜牆照固定材質疊進替身，換了就是另一份替身；斜牆的散射不算）。
 
@@ -17,6 +18,8 @@ import json
 from pathlib import Path
 from typing import Final
 
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.surrogate_files import MODEL_FILE
 from aosr.physics.fem_reduced_receipt import receipt_path
@@ -27,6 +30,9 @@ from aosr.reporting.scheme import Scheme, effective_scene_plan
 SLOTS_DIR: Final = "surrogates"
 SURROGATE_FILE: Final = MODEL_FILE
 SLOT_VERSION: Final = "aosr.gui.surrogate_slot.v1"
+# 格子加用途之前只有這一個正式用途，它的格子名字不帶用途、逐字照舊。
+UNMARKED_PURPOSE: Final = "dedicated_two_channel_listening_room"
+OTHER_PURPOSE_TEXT: Final = "這份切法的替身是照別的用途驗的，方案的用途換了，要重建替身"
 
 
 def slot_document(scheme: Scheme) -> dict[str, object]:
@@ -50,6 +56,7 @@ def slot_document(scheme: Scheme) -> dict[str, object]:
             "plan": plan.model_dump(mode="json", exclude={"corner_materials"}),
             "corner_materials": {name: item.material.model_dump(mode="json")
                                  for name, item in sorted((plan.corner_materials or {}).items())}}),
+        **({} if scheme.purpose == UNMARKED_PURPOSE else {"purpose": scheme.purpose}),
     }
 
 
@@ -77,3 +84,16 @@ def found_surrogate(data_dir: Path, scheme: Scheme) -> Path | None:
     """三件都在就回模型路徑，缺任何一件就當沒有（准不准用另由命令列閘門判）。"""
     path = surrogate_path(data_dir, scheme)
     return None if missing_parts(path) else path
+
+
+def built_for_other_purpose(data_dir: Path, scheme: Scheme) -> bool:
+    """同一份切法、登記簿別的用途那幾格裡有沒有三件齊的替身：有，這一格空著就是因為換了用途。"""
+    names = {item.name for item in load_quality_targets(config_path("quality_targets.toml")).purposes} - {scheme.purpose}
+    return any(found_surrogate(data_dir, scheme.model_copy(update={"purpose": name})) is not None for name in sorted(names))
+
+
+def missing_view(data_dir: Path, scheme: Scheme) -> dict[str, object]:
+    """這一格缺替身時預覽要講的那幾格：只是還沒建，或別的用途建過、換了用途要重建（#1628，不必等開跑撞閘門）。"""
+    if built_for_other_purpose(data_dir, scheme):
+        return {"message": OTHER_PURPOSE_TEXT, "needs_rebuild": True}
+    return {"message": "要先建替身"}
