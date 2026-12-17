@@ -101,8 +101,9 @@ from aosr.materials.search_library import (
 )
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced import ReducedModel
-from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
+from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
 from aosr.gradient.surrogate_retired import located_surrogate
+from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
@@ -175,10 +176,18 @@ def stop_requested(folder: Path) -> StopCheck:
 
 def gated_surrogate(surrogate: Path, *, mesh_hash: str, physics_identity: str, points: SchemePoints, purpose: str,
                     current_operators_digest: str | None = None) -> ReducedModel:
-    """准用閘門：尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標、分數的用途與權重都要跟驗證收據對上。"""
-    model = load_validated_reduced(surrogate, rulers=holdout_rulers(purpose), expected_mesh_hash=mesh_hash,
-                                  expected_physics_identity=physics_identity, expected_source_points=points.sources,
-                                  expected_receiver_points=points.receivers, current_operators_digest=current_operators_digest)
+    """准用閘門：尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標、分數的用途、權重與設定都要跟驗證收據對上；
+    拒收時評分依據確實換過，就換成 ``SurrogateScoringChanged``、先講換了哪幾樣（#1628）。"""
+    rulers = holdout_rulers(purpose)
+    try:
+        model = load_validated_reduced(surrogate, rulers=rulers, expected_mesh_hash=mesh_hash,
+                                       expected_physics_identity=physics_identity, expected_source_points=points.sources,
+                                       expected_receiver_points=points.receivers, current_operators_digest=current_operators_digest)
+    except ReducedModelNotValidated as error:
+        changes = scoring_changes(surrogate, rulers.score_basis)
+        if not changes:
+            raise
+        raise scoring_refusal(changes, error) from error
     require_matching_patches(model)
     return model
 

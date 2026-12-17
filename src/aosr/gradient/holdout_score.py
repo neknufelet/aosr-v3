@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -37,10 +38,12 @@ from aosr.runtime import configure_calculation_jax
 from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
 
 if TYPE_CHECKING:
+    from aosr.config.quality_targets import QualityTargets
     from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
 
 # category_weights 的順序是（音色、聆聽、反射、殘響、匹配、低頻）；跟聲壓有關的是這四格。
 _PRESSURE_CATEGORIES = (0, 1, 4, 5)
+PURPOSE_SETTINGS_PREFIX: Final = "purpose-settings-v1:"
 _SCORE_CLOSURE_ENTRIES: Final[tuple[str, ...]] = (
     "aosr.gradient.holdout_score",
     "aosr.gradient.surrogate_training",
@@ -84,19 +87,32 @@ def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
     return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
 
 
+def purpose_settings_digest(registry: QualityTargets, purpose: str) -> str:
+    """收據綁的設定摘要（#1628）：這個用途整節（六類目標、資格、低頻衰減、權重）加搜尋目標指紋（第一階段那一段走它）。
+
+    搜尋目標指紋只收六類前綴那幾格，殘響資格與低頻衰減參考改了它不變；收據改綁整節，改任一格都要重驗。第一階段那一段
+    不整節照收：三項低頻尺第三階段不讀（2026-12-16 定案），指紋那一支已經濾掉，改那把尺不必重算替身。
+    開頭那個代號跟舊收據記的（只有搜尋目標指紋）不同，舊收據一律對不上、照「要重驗」拒收，不會被當成已經綁好。
+    """
+    from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+
+    content = json.dumps({"search_objective": gradient_objective_settings(registry, purpose).fingerprint,
+                          "purpose": registry.purpose(purpose).canonical()},
+                         sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return f"{PURPOSE_SETTINGS_PREFIX}{hashlib.sha256(content.encode('utf-8')).hexdigest()}"
+
+
 def score_basis(purpose: str, *, package_root: Path | None = None) -> ScoreBasis:
-    """這個用途現在的完整評分身分：用途與六類權重、階段與類內目標設定指紋、以及留出評分閉包公式摘要（#1603、#1841）；
-    寫進驗證收據、准用時再算一次比，用途、權重、類內參數或評分公式任一換了，舊收據記的分數就不算數。"""
+    """這個用途現在的完整評分身分：用途與六類權重、這個用途整節設定的摘要（#1628）、以及留出評分閉包公式摘要（#1603、#1841）；
+    寫進驗證收據、准用時再算一次比，用途、權重、任一格設定或評分公式換了，舊收據記的分數就不算數。"""
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
     from aosr.reporting.closure_code import scan_import_closure_code
     from aosr.reporting.import_closure import feed_segment
-    from aosr.scoring.gradient_objective_settings import gradient_objective_settings
     from aosr.scoring.ranking import read_ranking_rules
 
     registry = load_quality_targets(config_path("quality_targets.toml"))
     weights = read_ranking_rules(registry, purpose).category_weights
-    objective = gradient_objective_settings(registry, purpose)
     root = package_root if package_root is not None else Path(__file__).resolve().parents[1]
     dumps: dict[str, str] = {}
     for entry in _SCORE_CLOSURE_ENTRIES:
@@ -108,7 +124,7 @@ def score_basis(purpose: str, *, package_root: Path | None = None) -> ScoreBasis
     return ScoreBasis(
         purpose,
         tuple(float(weights[name]) for name in CATEGORY_NAMES),
-        objective_fingerprint=objective.fingerprint,
+        objective_fingerprint=purpose_settings_digest(registry, purpose),
         formula_digest=f"holdout-score-v2:{digest.hexdigest()}",
     )
 
