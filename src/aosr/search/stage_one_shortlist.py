@@ -11,10 +11,14 @@ from aosr.search.room_proportions import (
 )
 from aosr.search.layout import floor_area_m2
 from aosr.search.run import ComputeFailed, IdentityChanged
+from aosr.search.stage_one_nearby import nearby_text, shown_nearby
+from aosr.search.stage_one_nearby_record import NearbyPlacements
 from aosr.search.stage_one_pareto import AXES_TEXT, Axes, axes_text, layer_text
 from aosr.search.stage_one_real_walls import RealWallsCheck, real_walls_text, shown_real_walls
 from aosr.search.stage_one_refine_record import RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result
 from aosr.search.stage_one_refine_report import _mismatch, missing_control_lines
+from aosr.search.stage_one_reflections import reflections_text, shown_reflections
+from aosr.search.stage_one_reflections_record import ReflectionDigest
 from aosr.search.stage_one_selection_contract import CONTROL_TEXT, SelectionSeat, role_text
 from aosr.search.store import SearchStore
 
@@ -85,6 +89,8 @@ class ShortlistRow:
     delta: ShortlistDelta | None = None
     proportion: RoomProportionNotice | None = None
     real_walls: RealWallsCheck | None = None
+    nearby_placements: NearbyPlacements | None = None
+    early_reflections: ReflectionDigest | None = None
 
 
 @dataclass(frozen=True)
@@ -105,9 +111,12 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
     reason = refined.reason if refined is not None else ""
     if seat.error is not None:
         state, reason = "unreadable", seat.error
+    real = None if refined is None else shown_real_walls(store, seat.trial_number, refined.real_walls)
     row = ShortlistRow(seat.trial_number, tuple(role_text(role, seat.search_rank) for role in seat.roles), "top_n" in seat.roles,
         seat.search_rank, None, state, reason,
-        real_walls=None if refined is None else shown_real_walls(store, seat.trial_number, refined.real_walls))
+        real_walls=real,
+        nearby_placements=None if refined is None else shown_nearby(store, seat.trial_number, refined.nearby_placements, real),
+        early_reflections=None if refined is None else shown_reflections(store, seat.trial_number, refined.early_reflections))
     if state != "scored" or refined is None:
         return replace(row, reason=reason or f"細算結果{STATE_TEXT[state]}")
     try:
@@ -129,6 +138,15 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat,
             proportion=room_proportion_notice(values.length_m, values.width_m, values.height_m, proportions))
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
         return replace(row, state="unreadable", reason=f"細算結果讀不回：{error}")
+
+
+def seat_nearby(store: SearchStore, number: int) -> NearbyPlacements | None:
+    """某一間決賽房的附近擺位（重新核對過的）：02 頁追回來源時只讀這一間，不重組整張清單。沒有這份附件回 None。"""
+    status = StageOneRefineStatus.model_validate_json((store.path / "stage_one_refine.json").read_bytes())
+    seat = next((seat for seat in status.results if seat.trial_number == number), None)
+    if seat is None:
+        raise ValueError(f"細算摘要沒有試算 {number}")
+    return shown_nearby(store, number, seat.nearby_placements, shown_real_walls(store, number, seat.real_walls))
 
 
 def _principal_key(row: ShortlistRow) -> tuple[float, int]:
@@ -225,6 +243,13 @@ def shortlist_notes(shortlist: StageOneShortlist) -> tuple[str, ...]:
             *((AREA_NOTICE,) if area else ()), PROPORTION_EXPLANATION)
 
 
+def attachment_lines(shortlist: StageOneShortlist) -> tuple[str, ...]:
+    """決賽每一席兩份只提醒的附件各一句（#1991）；沒有附件的舊資料夾與對照席不多印。"""
+    return tuple(f"決賽試算 {row.trial_number}：{text}" for row in shortlist.rows
+                 for text, found in ((nearby_text(row.nearby_placements), row.nearby_placements),
+                                     (reflections_text(row.early_reflections), row.early_reflections)) if found is not None)
+
+
 def stage_one_shortlist_lines(store: SearchStore) -> tuple[str, ...]:
     """不重印報告開頭三項假設；讀不回只回這一段的一行錯誤。"""
     try:
@@ -233,6 +258,6 @@ def stage_one_shortlist_lines(store: SearchStore) -> tuple[str, ...]:
             return ()
         headings, rows = shortlist_table(shortlist)
         return (TITLE.format(top_n=shortlist.top_n), *shortlist_notes(shortlist), "｜".join(headings),
-                *("｜".join(cells) for cells in rows))
+                *("｜".join(cells) for cells in rows), *attachment_lines(shortlist))
     except (OSError, ValueError, KeyError) as error:
         return ("入選清單讀不回：" + "；".join(str(error).splitlines()),)
