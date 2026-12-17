@@ -18,9 +18,10 @@ from __future__ import annotations
 import datetime
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import cache
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,9 +32,9 @@ from aosr.gui.material_names import registered_entry
 from aosr.gui.plan_corners import opening_matcher
 from aosr.gui.scheme_view import view_path
 from aosr.gui.search_exec import SEARCH_ID
-from aosr.gui.zone_design import DesignSettings, read_design
+from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
-from aosr.materials.library import LibraryEntry, builtin_entries, full_library
+from aosr.materials.library import LibraryEntry, builtin_entries, load_user_library
 from aosr.physics.report_plan import RoomPlan
 from aosr.reporting.early_reflection_advisory import NOTICE, early_reflection_advisory
 from aosr.reporting.scheme import Scheme
@@ -270,9 +271,51 @@ def note_saved(data_dir: Path, scheme: Scheme, *, created: bool) -> None:
         _LOG.warning("方案「%s」的第一階段交接紀錄沒跟著存：%s", scheme.scheme_id, error)
 
 
-def _opening_rule(library: Sequence[LibraryEntry], settings: DesignSettings | None) -> OpeningRule:
+class _Materials(NamedTuple):
+    """一份材料庫（內建在前、使用者在後）與照它認門窗的那支判斷；兩樣都只讀。"""
+
+    library: tuple[LibraryEntry, ...]
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool]
+
+
+@cache
+def _builtin_materials() -> _Materials:
+    """內建材料跟著程式走，行程活著就不會變，只建一次。"""
+    library = builtin_entries()
+    return _Materials(library, opening_matcher(library))
+
+
+_last_user_materials: tuple[bytes, _Materials] | None = None  # 上一份讀好的使用者材料庫：（檔案內容、建好的）；整組一次換掉
+
+
+def _user_library_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _materials(path: Path) -> _Materials:
+    """內建加使用者材料庫；02 每存一次就重讀方案，內容沒變就用上一份建好的（#1993：每次重建多等約 30 毫秒）。
+
+    認「檔案在不在」與「內容每一個位元組」，不看修改時間，改寫馬上算數。讀不進來照樣丟出去、什麼都不記；
+    讀的前後內容不同（正好被改寫）的那一次也不記，免得把新的記在舊內容名下。"""
+    global _last_user_materials
+    content, last = _user_library_bytes(path), _last_user_materials
+    if content is None:
+        return _builtin_materials()
+    if last is not None and last[0] == content:
+        return last[1]
+    library = (*_builtin_materials().library, *load_user_library(path))
+    found = _Materials(library, opening_matcher(library))
+    if _user_library_bytes(path) == content:
+        _last_user_materials = (content, found)
+    return found
+
+
+def _opening_rule(materials: _Materials, settings: DesignSettings | None) -> OpeningRule:
     """02 認得比搜尋那一邊多：使用者自己的材料庫與設計設定都在，跟分區頁認門窗同一條。"""
-    matches = opening_matcher(library)
+    library, matches = materials
 
     def rule(wall: str, zone_id: str, material: SurfaceMaterial) -> bool | None:
         setting = None if settings is None else settings.zones.get(wall, {}).get(zone_id)
@@ -293,15 +336,15 @@ def _no_reflections(error: object) -> dict[str, object]:
 def live_reflections(data_dir: Path, scheme: Scheme) -> dict[str, object]:
     """現在存著的這一份方案當場算一次（純幾何、毫秒級）；幾何核心不收的給白話原因。"""
     try:
-        library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(data_dir)))
+        materials = _materials(user_library_path(data_dir))
     except (OSError, ValueError):
-        library = builtin_entries()
+        materials = _builtin_materials()
     try:
         settings = read_design(data_dir, scheme.scheme_id)
     except (OSError, ValueError):
         settings = None
     try:
-        openings, unrecognized = pick_openings(scheme, _opening_rule(library, settings))
+        openings, unrecognized = pick_openings(scheme, _opening_rule(materials, settings))
         advisory = early_reflection_advisory(scheme, openings=openings)
     except ValueError as error:
         return _no_reflections(error)
