@@ -240,7 +240,7 @@ def test_users_own_door_material_is_known_on_02(room: Room) -> None:
 
 def door_scheme_and_library(room: Room) -> tuple[Scheme, Path, str, str]:
     """一塊只有使用者材料庫認得出來的門；回（方案、材料庫位置、認得出是門的內容、等長但認不出來的內容）。
-    名字每次都不同：讀好的材料庫照內容記在行程裡，考卷之間不准借到彼此的。"""
+    名字每次都不同：就算哪天又有人把讀好的材料庫記在行程裡，考卷之間也借不到彼此的。"""
     from aosr.gui.material_editor import user_library_path
     document = room.user.model_dump(mode="json")
     door = next(zone for zone in document["scene"]["surface_zones_by_wall"]["y0"] if zone["id"] == "door")
@@ -258,17 +258,13 @@ def unknown_zones(room: Room, scheme: Scheme) -> object:
     return live_reflections(room.data, scheme)["unrecognized_zones"]
 
 
-@pytest.mark.parametrize("own_library", [False, True])
-def test_material_library_is_built_once_while_its_contents_stay_the_same(
-        room: Room, monkeypatch: pytest.MonkeyPatch, own_library: bool) -> None:
-    """#1993：02 每存一次就重讀方案，材料庫沒變就不准每次重建內建材料與認門窗的表（修前每讀一次各建一次，多等約 30 毫秒）。"""
+def test_builtin_materials_are_built_once_without_a_user_library(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1993：02 每存一次就重讀方案；沒有使用者材料庫時，不准每次重建內建材料與認門窗的表（修前每讀一次各建一次，多等約 30 毫秒）。"""
     from aosr.gui import plan_corners
     from aosr.materials import library
-    scheme, path, known, _ = door_scheme_and_library(room)
-    if own_library:
-        path.write_text(known, encoding="utf-8")
-    expected = [] if own_library else ["y0:door"]
-    assert unknown_zones(room, scheme) == expected
+    scheme, path, _, _ = door_scheme_and_library(room)
+    assert not path.exists()
+    assert unknown_zones(room, scheme) == ["y0:door"]
     built: list[int] = []
 
     def counted() -> tuple[object, ...]:
@@ -277,7 +273,7 @@ def test_material_library_is_built_once_while_its_contents_stay_the_same(
 
     for module in (library, plan_corners):
         monkeypatch.setattr(module, "builtin_entries", counted)
-    assert [unknown_zones(room, scheme) for _ in range(3)] == [expected] * 3
+    assert [unknown_zones(room, scheme) for _ in range(3)] == [["y0:door"]] * 3
     assert built == []
 
 
@@ -328,6 +324,37 @@ def test_library_swapped_while_being_read_is_not_filed_under_the_old_contents(ro
         assert unknown_zones(room, scheme) == []
     path.write_text(other, encoding="utf-8")
     assert unknown_zones(room, scheme) == ["y0:door"]
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["good-library", "broken-json"])
+def test_library_swapped_and_put_back_while_being_read_does_not_stick(
+        room: Room, monkeypatch: pytest.MonkeyPatch, broken: bool) -> None:
+    """#1993 第 4 輪：讀到一半檔案被換掉、讀完又還原成原樣（內容與修改時間都看不出來）。換上的那一份只准影響那一次，之後照檔案現在的內容：
+    好的材料庫仍要認得自訂門；壞掉的 JSON 仍要退回內建，不准認得自訂門。"""
+    scheme, path, known, other = door_scheme_and_library(room)
+    (stays, steady), (passing, during) = (("{", ["y0:door"]), (known, [])) if broken else ((known, []), (other, ["y0:door"]))
+
+    def write(text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
+
+    write(stays)
+    real, swapped = Path.read_text, list[str]()
+    with monkeypatch.context() as patch:
+        def swap_and_restore(self: Path, *args: str | None, **kwargs: str | None) -> str:
+            if self != path:
+                return real(self, *args, **kwargs)
+            write(passing)
+            try:
+                swapped.append(real(self, *args, **kwargs))
+            finally:
+                write(stays)
+            return swapped[-1]
+
+        patch.setattr(Path, "read_text", swap_and_restore)
+        assert unknown_zones(room, scheme) == during
+    assert swapped == [passing] and path.read_text(encoding="utf-8") == stays
+    assert [unknown_zones(room, scheme) for _ in range(3)] == [steady] * 3
 
 
 # ---- #1993 第 1 輪：交接側檔只准留在資料目錄裡，來源要真的是那一席 ----

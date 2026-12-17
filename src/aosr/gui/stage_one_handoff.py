@@ -285,32 +285,14 @@ def _builtin_materials() -> _Materials:
     return _Materials(library, opening_matcher(library))
 
 
-_last_user_materials: tuple[bytes, _Materials] | None = None  # 上一份讀好的使用者材料庫：（檔案內容、建好的）；整組一次換掉
-
-
-def _user_library_bytes(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        return None
-
-
 def _materials(path: Path) -> _Materials:
-    """內建加使用者材料庫；02 每存一次就重讀方案，內容沒變就用上一份建好的（#1993：每次重建多等約 30 毫秒）。
-
-    認「檔案在不在」與「內容每一個位元組」，不看修改時間，改寫馬上算數。讀不進來照樣丟出去、什麼都不記；
-    讀的前後內容不同（正好被改寫）的那一次也不記，免得把新的記在舊內容名下。"""
-    global _last_user_materials
-    content, last = _user_library_bytes(path), _last_user_materials
-    if content is None:
+    """內建加使用者材料庫。使用者那一份每次當場讀、讀一次就用那一次的，什麼都不記：檔案隨時會被改寫，
+    記下來就可能把讀到一半換掉的內容留給後面用（#1993 第 4 輪）。檔案不在或沒有自訂材料就用內建那一份；讀不進來照樣丟出去。"""
+    custom = load_user_library(path)
+    if not custom:
         return _builtin_materials()
-    if last is not None and last[0] == content:
-        return last[1]
-    library = (*_builtin_materials().library, *load_user_library(path))
-    found = _Materials(library, opening_matcher(library))
-    if _user_library_bytes(path) == content:
-        _last_user_materials = (content, found)
-    return found
+    library = (*_builtin_materials().library, *custom)
+    return _Materials(library, opening_matcher(library))
 
 
 def _opening_rule(materials: _Materials, settings: DesignSettings | None) -> OpeningRule:
