@@ -397,10 +397,12 @@ def _new_openings(client: TestClient) -> object:
 
 BUILTIN_NEW = [{"id": DOOR, "label": "實心木門", "kind": "door"},
                {"id": WINDOW, "label": "雙層玻璃窗（空氣層大於 30 mm）", "kind": "window"}]
+OWN_NEW = [{"id": OWN_DOOR.id, "label": OWN_DOOR.label, "kind": "door"},
+           {"id": OWN_WINDOW.id, "label": OWN_WINDOW.label, "kind": "window"}]
 
 
 def test_the_new_opening_list_has_no_curtain_and_knows_door_from_window(client: TestClient) -> None:
-    assert _new_openings(client) == BUILTIN_NEW
+    assert _new_openings(client) == [*BUILTIN_NEW, *OWN_NEW]
     script = (Path(gui_app.__file__).parent / "static" / "initial_materials.js").read_text(encoding="utf-8")
     retired = re.search(r"RETIRED_OPENINGS = new Set\(\[(.*?)\]\)", script)
     assert retired is not None and json.loads(f"[{retired.group(1)}]") == [GLASS], "01 收起來的那幾筆變了，後端清單要跟著改"
@@ -412,9 +414,33 @@ def test_the_new_opening_list_reads_the_users_own_openings(client: TestClient, t
     stored = json.loads(user_library_path(tmp_path).read_text(encoding="utf-8"))
     stored["materials"].append(made)
     user_library_path(tmp_path).write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
-    assert _new_openings(client) == [*BUILTIN_NEW, {"id": "exam_fixed_window", "label": "自編玻璃窗", "kind": "window"}]
+    assert _new_openings(client) == [*BUILTIN_NEW, *OWN_NEW, {"id": "exam_fixed_window", "label": "自編玻璃窗", "kind": "window"}]
     user_library_path(tmp_path).write_text("{", encoding="utf-8")
     assert _new_openings(client) == BUILTIN_NEW, "材料庫讀不進來只列內建"
+
+
+def test_the_new_opening_list_takes_what_the_designer_made_for_openings_only(client: TestClient, tmp_path: Path) -> None:
+    """設計器存的門窗列得出來、種類對；牆面用的聚酯板、背後要接原牆（不能整片當門窗）的不列。"""
+    needs_wall = _own("exam_door_skin", "自編門片貼層", "zone_wall", "door_window")
+    user_library_path(tmp_path).write_text(dump_user_library((*OWN, needs_wall)), encoding="utf-8")
+    assert _new_openings(client) == [*BUILTIN_NEW, *OWN_NEW]
+
+
+@pytest.mark.parametrize(("entry", "word"), [(OWN_DOOR, "（門）"), (OWN_WINDOW, "（窗）")])
+def test_control_an_opening_from_the_designer_can_be_written_into_the_scheme(
+        client: TestClient, tmp_path: Path, entry: ConstructionEntry, word: str) -> None:
+    """01 把設計器存的門窗放上去：方案收、分區頁認得是門是窗、上鎖、開得了跑。記著選了哪一筆時，判決才講得出是它
+    （網頁靠這一格認自製門窗，沒記就認不出、再切牆會把它裁掉，#1631）。"""
+    document = room(_whole(entry))
+    for recorded, state in ((None, "unknown"), (entry.id, "picked")):
+        a: Doc = {"mode": "fixed"} if recorded is None else {"mode": "fixed", "picked_entry": recorded}
+        reply = client.post("/api/zone-limits", json={"scheme": document, "design": design(a)}).json()
+        assert reply["refusals"] == [], reply
+        assert reply["picked_constructions"]["x0"]["a"] == {"state": state, "id": entry.id, "label": entry.label}
+    _save(tmp_path, document, json.dumps(design({"mode": "search"})))
+    response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
+    assert response.status_code == 200, response.text
+    assert _block_title(client, document, design(_opening(panels=["gone_panel"]))).endswith(word)
 
 
 def _block_title(client: TestClient, document: Doc, settings: Doc) -> str:
@@ -437,3 +463,168 @@ def test_a_treated_door_is_still_called_a_door(client: TestClient, code: str, wo
 def test_an_untraceable_curtain_is_not_called_a_window(client: TestClient) -> None:
     title = _block_title(client, room(surface(CURTAIN)), design(_opening(panels=["gone_panel"])))
     assert title.endswith("（門窗）"), title
+
+
+# ---- 7. 現在看得到的那一片，先於送來的紀錄（PR #1997 第一輪審查 F1、F2） ----
+
+PANELLED = OpeningTreatment(kind="sliding_panel", panel_entry=PANEL)
+OWN_WALL = _whole(SOLID_BOARD)
+DOOR_RECORDS: dict[str, Doc] = {
+    "original": {"original": surface(DOOR)}, "kind_and_original": {"kind": "door", "original": surface(DOOR)},
+    "kind_and_unknown": {"kind": "door", "original": PLAIN}, "unknown": {"original": PLAIN},
+    "own_door": {"original": _whole(OWN_DOOR)}}
+
+
+def _treat_refused(now: Doc, treatment: OpeningTreatment, record: Doc, word: str) -> None:
+    with pytest.raises(OpeningTreatmentError, match=word):
+        treat_openings(Scheme.model_validate(room(now)), {"x0": {"a": treatment}}, LIBRARY,
+                       records={"x0": {"a": OpeningZone.model_validate(record)}})
+
+
+@pytest.mark.parametrize("record", DOOR_RECORDS.values(), ids=DOOR_RECORDS)
+@pytest.mark.parametrize("now", [surface(GLASS), mounted(PANEL, surface(GLASS))], ids=["glass", "panel_on_glass"])
+@pytest.mark.parametrize("treatment", [_face(PANEL), PANELLED, OpeningTreatment(kind="original")], ids=lambda item: item.kind)
+def test_changing_the_treatment_does_not_turn_the_glass_into_what_the_record_claims(
+        treatment: OpeningTreatment, now: Doc, record: Doc) -> None:
+    """方案裡明明是玻璃（貼了一層的拆得出背後是玻璃），紀錄卻說處置之前是別的：不准照它換掉玻璃。"""
+    _treat_refused(now, treatment, record, "對不上")
+
+
+@pytest.mark.parametrize("record", DOOR_RECORDS.values(), ids=DOOR_RECORDS)
+@pytest.mark.parametrize("now", [surface(GLASS), mounted(PANEL, surface(GLASS))], ids=["glass", "panel_on_glass"])
+@pytest.mark.parametrize("mode", ["fixed", "search"])
+@pytest.mark.parametrize("field", ["door_faces", "panels"])
+def test_the_start_does_not_take_the_glass_for_what_the_record_claims(field: str, mode: str, now: Doc, record: Doc) -> None:
+    _both_refuse(room(now), design({"mode": mode, "opening": {**record, field: [PANEL]}}), "單層玻璃窗", "對不上")
+
+
+@pytest.mark.parametrize("now", [surface(DOOR), mounted(PANEL, surface(DOOR)), _whole(OWN_DOOR)], ids=["door", "panel_on_door", "own"])
+@pytest.mark.parametrize("claimed", [surface(GLASS), _whole(OWN_WINDOW)], ids=["glass", "own_window"])
+def test_a_record_cannot_turn_the_door_into_a_window_either(now: Doc, claimed: Doc) -> None:
+    _treat_refused(now, PANELLED, {"original": claimed}, "對不上")
+    _both_refuse(room(now), design({"mode": "fixed", "opening": {"original": claimed, "panels": [PANEL]}}), "對不上")
+
+
+@pytest.mark.parametrize("now", [surface(GLASS), mounted(PANEL, surface(GLASS))], ids=["glass", "panel_on_glass"])
+def test_the_start_preview_does_not_take_wool_for_a_window_said_to_be_a_door(client: TestClient, tmp_path: Path, now: Doc) -> None:
+    settings = design({"mode": "search", "opening": {"original": surface(DOOR), "door_faces": [PANEL]}})
+    _save(tmp_path, room(now), json.dumps(settings, ensure_ascii=False))
+    response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
+    assert response.status_code == 400 and "單層玻璃窗" in response.json()["error"], response.text
+
+
+@pytest.mark.parametrize("record", [{"kind": "door"}, {}], ids=["kind", "empty"])
+def test_control_the_glass_without_a_claimed_original_was_already_refused(record: Doc) -> None:
+    for now in (surface(GLASS), mounted(PANEL, surface(GLASS))):
+        _treat_refused(now, _face(PANEL), record, "種類|只給門")
+        _both_refuse(room(now), design({"mode": "search", "opening": {**record, "door_faces": [PANEL]}}), "門", "窗")
+
+
+def test_control_the_record_still_speaks_for_an_opening_nobody_can_see() -> None:
+    """掛著窗簾、或材料庫認不出現在那一片（那一筆刪了）：只有紀錄講得出原本是什麼，照收。"""
+    for now, record in ((surface(CURTAIN), {"original": surface(DOOR)}), (surface(CURTAIN), {"kind": "door", "original": PLAIN}),
+                        (PLAIN, {"kind": "door", "original": PLAIN}), (mounted(PANEL, PLAIN), {"kind": "door", "original": PLAIN})):
+        after, records = treat_openings(Scheme.model_validate(room(now)), {"x0": {"a": _face(PANEL)}}, LIBRARY,
+                                        records={"x0": {"a": OpeningZone.model_validate(record)}})
+        document = after.model_dump(mode="json")
+        assert front_zones(document)["a"]["material"] == mounted(PANEL, cast(Doc, record["original"]))
+        assert _refusals(document, design({"mode": "fixed", "opening": records["x0"]["a"].model_dump(mode="json")})) == []
+
+
+def _pick_both(client: TestClient, now: Doc, choice: str, **fields: object) -> list[tuple[int, Doc]]:
+    """同一個換料各走一次單筆與一批；一批裡前面先放一筆合法的（旁邊那塊牆貼棉）。"""
+    change = {"wall": "x0", "zone": "a", "choice": choice, **fields}
+    good = {"wall": "x0", "zone": "b", "choice": "fixed", "material_id": PANEL}
+    single = client.post("/api/zone-material", json={"scheme": room(now), **change})
+    batch = client.post("/api/zone-material/batch", json={"scheme": room(now), "changes": [good, change]})
+    body = cast(Doc, batch.json())
+    return [(single.status_code, cast(Doc, single.json())),
+            (batch.status_code, cast(list[Doc], body["changes"])[1] if batch.status_code == 200 else body)]
+
+
+def _picks_refused(client: TestClient, now: Doc, choice: str, word: str, **fields: object) -> None:
+    for status, body in _pick_both(client, now, choice, **fields):
+        assert status == 400 and "material" not in body and "changes" not in body, body
+        assert word in cast(str, body["error"]), body
+
+
+FACE_AND_PANEL: Doc = {"panels": [PANEL], "treatment": {"kind": "door_face_absorber", "panel_entry": PANEL}}
+
+
+@pytest.mark.parametrize(("now", "code", "record", "word"), [
+    (GLASS, PANEL, FACE_AND_PANEL, "只給門"),
+    (GLASS, CURTAIN, {"kind": "door"}, "種類"),
+    (GLASS, CURTAIN, {"door_faces": [CURTAIN]}, "只給門"),
+    (GLASS, DOOR, {"door_faces": [DOOR]}, "只給門"),
+    (GLASS, CURTAIN, {"original": surface(DOOR)}, "對不上"),
+    (GLASS, CURTAIN, {"original": OWN_WALL}, "不是門窗"),
+    (GLASS, CURTAIN, {"original": PLAIN}, "對不上"),
+    (GLASS, PANEL, {"panels": [PANEL], "original": surface(DOOR)}, "對不上"),
+    (GLASS, CURTAIN, {"panels": ["gone_panel"]}, "找不到"),
+    (DOOR, CURTAIN, {"kind": "window"}, "種類"),
+    (DOOR, CURTAIN, {"original": surface(GLASS)}, "對不上"),
+    (DOOR, CURTAIN, {"door_faces": [CURTAIN]}, "不能貼在門面"),
+    (DOOR, DOOR, {"door_faces": [DOOR]}, "不能貼在門面")], ids=[
+    "face_and_panel", "curtain_kind", "curtain_as_face", "door_as_face", "curtain_claims_door", "curtain_claims_wall",
+    "curtain_claims_unknown", "panel_claims_door", "missing_panel", "door_kind", "door_claims_glass", "door_curtain_as_face",
+    "door_door_as_face"])
+def test_the_whole_record_is_checked_before_any_removable_choice(
+        client: TestClient, now: str, code: str, record: Doc, word: str) -> None:
+    """門窗、窗簾、說好的活動板本來就放行，但紀錄裡別的格子填錯照樣拒收，不因為同時有一格是對的就跳過。"""
+    _picks_refused(client, surface(now), "fixed", word, material_id=code, opening=record)
+
+
+@pytest.mark.parametrize("record", [{"door_faces": [PANEL]}, {"kind": "door", "panels": [PANEL]}, FACE_AND_PANEL],
+                         ids=["face", "kind", "face_and_panel"])
+def test_putting_the_same_panel_on_again_does_not_skip_the_record(client: TestClient, record: Doc) -> None:
+    _picks_refused(client, mounted(PANEL, surface(GLASS)), "fixed", "門", material_id=PANEL, opening=record)
+
+
+@pytest.mark.parametrize(("record", "word"), [
+    ({"door_faces": [PANEL]}, "只給門"), ({"kind": "door", "door_faces": [PANEL]}, "種類"),
+    ({"original": surface(DOOR), "door_faces": [PANEL]}, "對不上")], ids=["unstated", "kind", "original"])
+def test_the_door_face_does_not_land_on_the_window_of_the_original_scheme(
+        client: TestClient, tmp_path: Path, record: Doc, word: str) -> None:
+    """方案現在是木門、指的原方案同一個位置是玻璃窗：棉會貼在原方案那一片（窗）上，不放行。"""
+    before = room(surface(GLASS), scheme_id=BEFORE)
+    (tmp_path / "schemes" / f"{BEFORE}.json").write_text(json.dumps(before, ensure_ascii=False), encoding="utf-8")
+    response = client.post("/api/zone-material", json={
+        "scheme": room(), "original_scheme_id": BEFORE, "wall": "x0", "zone": "a", "choice": "fixed", "material_id": PANEL,
+        "opening": record})
+    assert response.status_code == 400 and word in response.json()["error"], response.text
+
+
+@pytest.mark.parametrize(("now", "claimed"), [
+    (surface(GLASS), surface(DOOR)), (surface(DOOR), surface(GLASS)), (surface(GLASS), _whole(OWN_DOOR)),
+    (_whole(OWN_DOOR), surface(WINDOW)), (mounted(PANEL, surface(GLASS)), surface(DOOR))],
+    ids=["window_door", "door_window", "window_own_door", "own_door_window", "panelled_window_door"])
+def test_putting_back_a_door_where_a_window_is_is_refused(client: TestClient, now: Doc, claimed: Doc) -> None:
+    """送來的「背後換之前那一面」是門窗沒錯，卻跟現在看得到的種類相反；配不配紀錄都一樣。"""
+    for record in (None, {}, {"original": claimed}):
+        fields = {} if record is None else {"opening": record}
+        _picks_refused(client, now, "original", "背後換之前", backing_wall=claimed, **fields)
+    _picks_refused(client, now, "fixed", "背後換之前", material_id=PANEL, opening={"panels": [PANEL]}, backing_wall=claimed)
+
+
+@pytest.mark.parametrize("record", [{"kind": "door"}, {"original": surface(DOOR)}], ids=["kind", "original"])
+def test_the_claimed_opening_must_match_the_kind_on_record(client: TestClient, record: Doc) -> None:
+    """現在掛著窗簾、看不出是哪一種：紀錄說是門，就不准照送來的那一面換成窗。"""
+    _picks_refused(client, surface(CURTAIN), "original", "背後換之前", backing_wall=surface(GLASS), opening=record)
+
+
+def test_control_true_records_and_matching_claims_still_go_through(client: TestClient) -> None:
+    door, glass = surface(DOOR), surface(GLASS)
+    picks: list[tuple[Doc, str, Doc | None]] = [
+        (door, PANEL, FACE_AND_PANEL), (door, CURTAIN, {"kind": "door"}), (door, WINDOW, None),
+        (glass, CURTAIN, {"kind": "window", "original": glass, "panels": [PANEL]}),
+        (mounted(PANEL, door), PANEL, {"original": door, "door_faces": [PANEL]}), (mounted(PANEL, glass), PANEL, None)]
+    for now, code, record in picks:
+        fields = {} if record is None else {"opening": record}
+        for status, body in _pick_both(client, now, "fixed", material_id=code, **fields):
+            assert status == 200, body
+    claims: list[tuple[Doc, Doc, Doc]] = [
+        (glass, surface(WINDOW), {}), (_whole(OWN_DOOR), door, {}), (surface(CURTAIN), door, {"kind": "door"}),
+        (glass, door, {"unlocked": True})]
+    for now, claimed, record in claims:
+        for status, body in _pick_both(client, now, "original", backing_wall=claimed, opening=record):
+            assert status == 200 and body["material"] == claimed, body

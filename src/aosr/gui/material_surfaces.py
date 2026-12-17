@@ -100,10 +100,13 @@ def entry_opening_kind(entry: LibraryEntry) -> OpeningKind | None:
 
 
 def new_opening_rows(entries: Sequence[LibraryEntry], builtin_ids: frozenset[str]) -> list[dict[str, str | None]]:
-    """01「新增門窗」能選的（#1985）：本身就是門或窗的固定材料。厚窗簾是掛上去的處置、不是開口，不列；收起來的內建門窗也不列。
-    ``kind`` 看不出是門還是窗時是 None。"""
+    """01「新增門窗」能選的（#1985）：本身就是門或窗、整片放得上去的，固定材料與使用者在材料設計器存的構造都列（背後要接原牆的
+    構造不能整片當門窗，不列）。厚窗簾是掛上去的處置、不是開口，不列；收起來的內建門窗也不列。``kind`` 看不出是門還是窗時是 None。
+
+    放上去的是設計器存的構造時，設計設定那一區要記 ``picked_entry``：沒記的話分區判決只說「看不出」，網頁認不出它是門窗，
+    之後再切這面牆會把它裁掉（#1631）。"""
     return [{"id": entry.id, "label": entry.label, "kind": entry_opening_kind(entry)} for entry in entries
-            if isinstance(entry, FixedEntry) and is_opening_entry(entry, builtin=entry.id in builtin_ids)
+            if fixed_surface(entry) is not None and is_opening_entry(entry, builtin=entry.id in builtin_ids)
             and entry.id != HEAVY_CURTAIN_ID and entry.id not in RETIRED_OPENING_IDS]
 
 

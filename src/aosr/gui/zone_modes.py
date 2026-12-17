@@ -460,7 +460,7 @@ class ZoneMaterialHandlers:
             record = choice.picked_entry
         else:
             base, pick, record = self._base(scene, choice, current, box)
-        self._refuse_fixed_on_opening(scene, choice, current, base.material)
+        self._refuse_fixed_on_opening(scene, choice, current, base.material, box)
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
         entry = self._entry(scene.entries, choice.material_id, choice.material_version) if choice.choice == "fixed" and choice.material_id else None
@@ -509,18 +509,18 @@ class ZoneMaterialHandlers:
         return result
 
     def _refuse_fixed_on_opening(self, scene: ZoneScene, choice: ZoneChoice, current: SurfaceMaterial,
-                                 base: SurfaceMaterial) -> None:
+                                 base: SurfaceMaterial, box: tuple[tuple[float, float], tuple[float, float]]) -> None:
         """門窗那一區沒解鎖時不准挑貼死的構造（#1979）。現在本來就是那一筆的重套不擋（同 ``refuse_off_face`` 的例外），
-        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。背後沒重選的也不擋：只有 ``backing`` 那一種真的把材料原樣留著，
-        別種選法帶了 ``keep_backing`` 照擋。"""
+        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。但請求帶了門窗紀錄的，重套也先核紀錄（PR #1997 審查 F2）。
+        背後沒重選的也不擋：只有 ``backing`` 那一種真的把材料原樣留著，別種選法帶了 ``keep_backing`` 照擋。"""
         kept = choice.choice == "backing" and choice.keep_backing
         if choice.choice == "original" or kept or choice.material_id is None:
             return
         entry = self._entry(scene.entries, choice.material_id, choice.material_version)
-        if already_on(current, entry):
-            return
-        openings = OpeningScene(scene.scheme.scene.room_m, scene.entries)
-        if (refused := refuse_fixed_pick(openings, choice.wall, (current, base), entry, choice.opening)) is not None:
+        openings = OpeningScene(scene.scheme.scene.room_m, scene.entries, scene.scheme.scene.plan, lambda: scene.original_walls)
+        refused = refuse_fixed_pick(openings, (choice.wall, choice.zone, box), current, base, entry, choice.opening,
+                                    already=already_on(current, entry))
+        if refused is not None:
             raise ZoneMaterialError(refused)
 
     def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,

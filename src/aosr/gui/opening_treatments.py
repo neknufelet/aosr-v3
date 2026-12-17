@@ -80,7 +80,8 @@ def _treated_zone(zone: SurfaceZone, wall: str, key: str, treatment: OpeningTrea
     # 跟第三階段的鎖同一支：假的「處置之前」不准拿來還原，這裡記下去的那一片，到了分區頁與開跑也才不會被拒收。
     if (false := scene.false_original(wall, key, box, zone.material, before)) is not None:
         raise OpeningTreatmentError(f"{wall} 分區 {key}：{false}")
-    if (false := scene.false_kind((before,), record)) is not None:
+    now = zone.material.wall if isinstance(zone.material, MountedOnWall) else zone.material
+    if (false := scene.false_kind((now, before), record)) is not None:
         raise OpeningTreatmentError(f"{wall} 分區 {key}：{false}")
     kind = scene.kind(before, record)
     if record is not None and record.door_faces and kind == "window":
