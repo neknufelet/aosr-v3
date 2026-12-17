@@ -102,16 +102,18 @@ def test_old_or_unreadable_training_notes_keep_the_old_behaviour(tmp_path: Path)
 
 
 def _slot_with_training(data_dir: Path, snapshot: Scheme, trained_on: Scheme) -> Path:
-    """格子裡放三件（內容不讀）跟照 ``trained_on`` 寫的訓練說明。"""
+    """格子裡放三件（模型與說明檔內容不讀；收據的評分依據照現在的設定寫）跟照 ``trained_on`` 寫的訓練說明。"""
     from aosr.gradient.surrogate_files import TRAINING_FILE
     from aosr.gui.surrogate_slots import surrogate_path
     from aosr.physics.fem_reduced_receipt import receipt_path
     from aosr.physics.fem_reduced_store import manifest_path
+    from tests.engine.test_gui_gradient_jobs import receipt_text
 
     path = surrogate_path(data_dir, snapshot)
     path.parent.mkdir(parents=True)
-    for part in (path, manifest_path(path), receipt_path(path)):
+    for part in (path, manifest_path(path)):
         part.write_text("x", encoding="utf-8")
+    receipt_path(path).write_text(receipt_text(snapshot.purpose), encoding="utf-8")
     _trained(path.parent, trained_on).rename(path.parent / TRAINING_FILE)
     return path
 

@@ -55,7 +55,7 @@ from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
     INACCURATE_STATE_TEXT, FixedCandidateInaccurate, configuration_document, unchecked_reason,
 )
-from aosr.gradient.surrogate_scoring_change import SurrogateScoringChanged, scoring_state_text
+from aosr.gradient.surrogate_scoring_change import SurrogateScoringChanged, before_gate_words, scoring_state_text
 from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
@@ -74,7 +74,7 @@ from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_librar
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.search_view import held_search
-from aosr.gui.surrogate_slots import OTHER_PURPOSE_TEXT, built_for_other_purpose, missing_parts, missing_view, surrogate_path
+from aosr.gui.surrogate_slots import missing_parts, rebuild_reason, surrogate_path
 from aosr.gui.systemd_launcher import (
     GONE_UNIT_STATES as GONE_UNIT_STATES,
     MEMORY_MAX as MEMORY_MAX,
@@ -430,10 +430,11 @@ class GradientJobs:
 
     def _surrogate(self, scheme: Scheme) -> Path:
         path = surrogate_path(self.data_dir, scheme)
+        rebuild = rebuild_reason(self.data_dir, scheme)
+        if rebuild is not None:
+            raise NeedsSurrogate(rebuild, path.parent)
         missing = missing_parts(path)
         if missing:
-            if built_for_other_purpose(self.data_dir, scheme):
-                raise NeedsSurrogate(OTHER_PURPOSE_TEXT, path.parent)
             raise NeedsSurrogate(f"要先建替身：這一份切法還沒有替身（缺{'、'.join(missing)}），"
                                  "不拿別份切法的替身頂替；建好的替身放在這一格", path.parent)
         return path
@@ -522,7 +523,7 @@ class GradientJobs:
 
     def _refusal(self, job: GradientJob) -> type[ValueError] | None:
         """最後一步的輸出裡命令列印的是哪一種替身核不過（「梯度搜尋開始失敗：<例外名>：<原因>」）；不是就是 None。"""
-        text = self._last_log(job)
+        text = before_gate_words(self._last_log(job))
         for kind in (SurrogateNotTrainedOn, FixedCandidateInaccurate, SurrogateScoringChanged, ReducedModelNotValidated):
             if f"失敗：{kind.__name__}：" in text:
                 return kind
@@ -694,9 +695,11 @@ class GradientJobs:
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
-        refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              plan.fixed_surfaces, self._saved(scheme), plan, scheme)
-                                        or _unchecked(path, plan, scheme, fixed))
+        rebuild = rebuild_reason(self.data_dir, scheme)
+        refused = rebuild if missing or rebuild is not None else (
+            _not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
+                         plan.fixed_surfaces, self._saved(scheme), plan, scheme)
+            or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
@@ -723,7 +726,8 @@ class GradientJobs:
                                      reader(design.original_scheme_id)
                                      if design is not None and design.original_scheme_id else None),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
-                              **(missing_view(self.data_dir, scheme) if missing else {"message": refused})},
+                              "message": "要先建替身" if missing and rebuild is None else refused,
+                              **({} if rebuild is None else {"needs_rebuild": True})},
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},

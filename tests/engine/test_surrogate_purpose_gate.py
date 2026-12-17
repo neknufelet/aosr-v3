@@ -8,6 +8,8 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -19,6 +21,8 @@ from aosr.config import quality_targets
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
 from aosr.gradient import endpoint_six, holdout_score, run, surrogate_build
+from aosr.gradient.surrogate_coverage import _bind_training
+from aosr.gui.gradient_jobs import NeedsSurrogate
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare
 from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX, SurrogateBuilds
@@ -33,6 +37,7 @@ from tests.engine._material_gradient_zones_case import scheme as build_scheme
 from tests.engine.test_endpoint_input_guards import _model
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _finish, _jobs, _place_surrogate, _scheme_document
+from tests.engine.test_surrogate_original_walls import _trained
 
 HOME = "dedicated_two_channel_listening_room"
 CONTROL_ROOM = "professional_control_room_rfz"
@@ -43,9 +48,9 @@ Built = tuple[Path, Scheme, ReducedModel]
 
 # ---- 准用閘門 ----
 
-def _synthetic(purpose: str) -> tuple[Scheme, ReducedModel, ValidationReport]:
+def _synthetic(purpose: str, base: Scheme | None = None) -> tuple[Scheme, ReducedModel, ValidationReport]:
     """一階合成替身與一份對得上它、誤差全零的留出報告。"""
-    scheme = build_scheme().model_copy(update={"purpose": purpose})
+    scheme = (build_scheme() if base is None else base).model_copy(update={"purpose": purpose})
     model = dataclasses.replace(_model(scheme), training_group_digests=("a" * 64,))
     pressure = np.ones((1, len(model.frequencies_hz), len(model.source_names), len(model.receiver_names)), dtype=np.complex128)
     speaker = next(iter(scheme.speakers.values()))
@@ -59,12 +64,13 @@ def _synthetic(purpose: str) -> tuple[Scheme, ReducedModel, ValidationReport]:
     return scheme, model, report
 
 
-def _built(folder: Path, purpose: str) -> Built:
-    """照 ``purpose`` 現在的設定驗過、寫好第 5 版收據的替身。"""
-    scheme, model, report = _synthetic(purpose)
+def _built(folder: Path, purpose: str, base: Scheme | None = None, *, scored: bool = True) -> Built:
+    """照 ``purpose`` 現在的設定驗過、寫好第 5 版收據的替身；``scored=False`` 寫分數尺之前的第 2 版（不記用途）。"""
+    scheme, model, report = _synthetic(purpose, base)
     path = folder / "surrogate.npz"
     save_reduced(model, path)
-    save_validation_receipt(path, report, rulers=run.holdout_rulers(purpose), seconds=1.0, score_records=(COMPUTED,))
+    save_validation_receipt(path, report, rulers=run.holdout_rulers(purpose), seconds=1.0,
+                            score_records=(COMPUTED,) if scored else None)
     return path, scheme, model
 
 
@@ -283,6 +289,212 @@ def test_the_general_refusal_words_mention_the_purpose(tmp_path: Path) -> None:
     view = _refused_state(tmp_path, "梯度搜尋開始失敗：ReducedModelNotValidated：替身讀不進來或對不上，拒用：物理身分不同")
     assert view["state"] == "surrogate_refused"
     assert "用途" in str(view["state_text"]) and "評分設定" in str(view["state_text"])
+
+
+# ---- 網頁先讀收據：跟閘門同一個答案（#1992 第 1 輪返工） ----
+
+def _install(data_dir: Path, slot_purpose: str, purpose: str, *, scored: bool = True) -> Built:
+    """把照 ``purpose`` 驗過的真替身（模型、說明檔、收據、綁好的訓練說明）放進 ``slot_purpose`` 那一格。"""
+    folder = slot_dir(data_dir, _with_purpose(slot_purpose))
+    folder.mkdir(parents=True)
+    built = _built(folder, purpose, _axis_scheme(), scored=scored)
+    _trained(folder, _with_purpose(purpose))
+    _bind_training(folder, built[0])
+    return built
+
+
+def _edit_receipt(built: Built, **basis: object) -> None:
+    """只改收據「評分依據」那一節的幾格，其餘逐字不動。"""
+    receipt = receipt_path(built[0])
+    document = json.loads(receipt.read_text(encoding="utf-8"))
+    document["score"]["basis"].update(basis)
+    receipt.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+
+
+def _as_main_wrote_it(built: Built, purpose: str) -> None:
+    """改成 #1628 之前主線寫的樣子：設定那一格只記搜尋目標指紋、評分程式摘要是當時的。"""
+    _edit_receipt(built, objective_fingerprint=run.search_objective_settings(purpose).fingerprint,
+                  formula_digest="holdout-score-v2:" + "0" * 64)
+
+
+def _accepted(built: Built, purpose: str) -> bool:
+    try:
+        _gate(built, purpose)
+    except ReducedModelNotValidated:
+        return False
+    return True
+
+
+@contextmanager
+def _page(data_dir: Path, launcher: FakeLauncher) -> Iterator[tuple[GradientPrepare, Callable[[str], Record]]]:
+    """網頁那一層，與「方案改成這個用途之後，預覽怎麼講替身」。"""
+    jobs = _jobs(data_dir, launcher)
+    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=10.0)
+
+    def preview(purpose: str) -> Record:
+        (data_dir / "schemes" / f"{NAME}.json").write_text(_with_purpose(purpose).model_dump_json(), encoding="utf-8")
+        return cast(Record, prepare.preview(NAME, GradientRequest())["surrogate"])
+
+    try:
+        yield prepare, preview
+    finally:
+        prepare.close()
+
+
+def _must_rebuild(surrogate: Record) -> str:
+    """預覽說這份替身不能用、要重建；回那一句（不露用途代號）。"""
+    assert surrogate["found"] is False and surrogate.get("needs_rebuild") is True, surrogate
+    message = str(surrogate["message"])
+    assert "重建" in message and HOME not in message and CONTROL_ROOM not in message, message
+    return message
+
+
+def _starts_a_build(prepare: GradientPrepare, launcher: FakeLauncher, *, replace: bool) -> None:
+    """按開始是先建替身，不是拿不能用的替身開跑搜尋；直接叫開跑那一層也一樣拒。"""
+    with pytest.raises(NeedsSurrogate, match="重建"):
+        prepare.jobs.start(NAME, GradientRequest())
+    assert launcher.launched == []
+    assert prepare.start(NAME, GradientRequest())["preparing"] is True
+    (unit, argv, _, _), = launcher.launched
+    assert unit.startswith(BUILD_UNIT_PREFIX) and ("--replace" in argv) is replace
+
+
+@pytest.mark.parametrize("asked", [HOME, CONTROL_ROOM], ids=["to-home", "to-control"])
+def test_a_control_room_surrogate_in_the_old_shared_slot_is_read_not_guessed(tmp_path: Path, asked: str) -> None:
+    """升級前兩個用途共用現在家用那一格：裡面是控制室的收據。切家用要講用途換了、不准直接開跑；切控制室是同一個用途的
+    舊替身，要重建但不能說成「別的用途」。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = _install(data_dir, HOME, CONTROL_ROOM)
+    assert _accepted(built, CONTROL_ROOM)
+    _as_main_wrote_it(built, CONTROL_ROOM)
+    assert not _accepted(built, HOME) and not _accepted(built, CONTROL_ROOM)
+    with _page(data_dir, launcher) as (prepare, preview):
+        message = _must_rebuild(preview(asked))
+        if asked == HOME:
+            assert "方案的用途換了" in message
+        else:
+            assert "舊" in message and "別的用途" not in message and "用途換了" not in message
+        _starts_a_build(prepare, launcher, replace=asked == HOME)
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ("objective_fingerprint", "這個用途的評分設定改過，或收據是舊的記法"),
+    ("category_weights", "六類權重改過"),
+    ("formula_digest", "評分程式更新過"),
+])
+@pytest.mark.parametrize("expired", [HOME, CONTROL_ROOM], ids=["home", "control"])
+def test_an_expired_receipt_is_caught_in_the_preview_and_the_other_slot_still_works(
+        tmp_path: Path, expired: str, change: str, reason: str) -> None:
+    """兩個用途各有一格、三件都在，其中一張收據過期：那一格預覽就講原因、按開始先重建；另一格照用。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = {purpose: _install(data_dir, purpose, purpose) for purpose in (HOME, CONTROL_ROOM)}
+    valid = CONTROL_ROOM if expired == HOME else HOME
+    old: dict[str, object] = {
+        "objective_fingerprint": run.search_objective_settings(expired).fingerprint,
+        "category_weights": [{"hex": value.hex(), "decimal": value}
+                             for value in reversed(holdout_score.score_basis(expired).category_weights)],
+        "formula_digest": "holdout-score-v2:" + "0" * 64}
+    _edit_receipt(built[expired], **{change: old[change]})
+    assert _accepted(built[valid], valid) and not _accepted(built[expired], expired)
+    with _page(data_dir, launcher) as (prepare, preview):
+        assert preview(valid)["found"] is True
+        message = _must_rebuild(preview(expired))
+        assert reason in message and "用途換了" not in message and "別的用途" not in message
+        _starts_a_build(prepare, launcher, replace=True)
+
+
+def test_two_valid_slots_both_stay_usable_when_switching_back_and_forth(tmp_path: Path) -> None:
+    """控制組：兩格都有效，來回切換都可以直接開搜尋，不叫人重建。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = {purpose: _install(data_dir, purpose, purpose) for purpose in (HOME, CONTROL_ROOM)}
+    with _page(data_dir, launcher) as (prepare, preview):
+        for purpose in (HOME, CONTROL_ROOM, HOME):
+            surrogate = preview(purpose)
+            assert surrogate["found"] is True and surrogate["message"] is None and "needs_rebuild" not in surrogate
+            assert _accepted(built[purpose], purpose)
+        assert prepare.start(NAME, GradientRequest())["state"] == "checking"
+
+
+@pytest.mark.parametrize(("built_for", "asked"), [(HOME, CONTROL_ROOM), (CONTROL_ROOM, HOME)],
+                         ids=["home-to-control", "control-to-home"])
+def test_only_the_other_purposes_valid_slot_says_the_purpose_changed(tmp_path: Path, built_for: str, asked: str) -> None:
+    """只有另一個用途那一格有真的、有效的替身：講照別的用途驗的、要重建，原來那一份不動。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = _install(data_dir, built_for, built_for)
+    with _page(data_dir, launcher) as (prepare, preview):
+        assert preview(built_for)["found"] is True
+        assert "照別的用途驗的，方案的用途換了" in _must_rebuild(preview(asked))
+        _starts_a_build(prepare, launcher, replace=False)
+    assert _accepted(built, built_for)
+
+
+BROKEN: dict[str, Callable[[Record], object]] = {
+    "not-json": lambda document: None,
+    "not-a-record": lambda document: [],
+    "unknown-version": lambda document: document | {"format_version": 99},
+    "no-score": lambda document: {key: value for key, value in document.items() if key != "score"},
+    "no-purpose": lambda document: document | {"score": cast(Record, document["score"]) | {"basis": {}}},
+}
+
+
+@pytest.mark.parametrize("slot_purpose", [HOME, CONTROL_ROOM], ids=["own-slot", "other-slot"])
+@pytest.mark.parametrize("broken", sorted(BROKEN))
+def test_an_unreadable_receipt_is_never_called_usable(tmp_path: Path, broken: str, slot_purpose: str) -> None:
+    """收據壞掉或格式不符：預覽照實講讀不出來、要重建，不當成可以用，也不猜它是哪個用途的。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = _install(data_dir, slot_purpose, slot_purpose)
+    receipt = receipt_path(built[0])
+    content = BROKEN[broken](json.loads(receipt.read_text(encoding="utf-8")))
+    receipt.write_text("{壞掉" if content is None else json.dumps(content), encoding="utf-8")
+    assert not _accepted(built, slot_purpose)
+    with _page(data_dir, launcher) as (prepare, preview):
+        message = _must_rebuild(preview(HOME))
+        assert "驗證收據讀不出來" in message and "用途" not in message
+        _starts_a_build(prepare, launcher, replace=slot_purpose == HOME)
+
+
+def test_receipts_from_before_the_score_ruler_are_not_judged_by_purpose(tmp_path: Path) -> None:
+    """控制組：分數尺之前的第 2 版收據不記用途，閘門照收，預覽也不因此擋。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = _install(data_dir, HOME, HOME, scored=False)
+    assert json.loads(receipt_path(built[0]).read_text(encoding="utf-8"))["format_version"] == 2 and _accepted(built, HOME)
+    with _page(data_dir, launcher) as (_, preview):
+        assert preview(HOME)["found"] is True
+        # 控制室自己那一格還沒有；那一份沒記用途，只講是舊的，不猜成「別的用途」。
+        message = _must_rebuild(preview(CONTROL_ROOM))
+        assert "舊" in message and "別的用途" not in message
+
+
+def test_a_purpose_missing_from_the_registry_does_not_break_the_preview(tmp_path: Path) -> None:
+    """控制組：登記簿沒有這個用途時沒有東西可比，預覽照舊回得來（開跑由命令列照實拒），不變成伺服器錯誤。"""
+    data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    built = _install(data_dir, "home_theater", HOME)
+    _edit_receipt(built, purpose="home_theater")
+    with _page(data_dir, launcher) as (_, preview):
+        assert preview("home_theater")["found"] is True
+
+
+# ---- 拒收說明不採信收據裡的文字 ----
+
+FORGED = "六類權重改過；評分程式更新過"
+
+
+@pytest.mark.parametrize("purpose", [
+    FORGED,
+    f"x\n梯度搜尋開始失敗：SurrogateScoringChanged：替身驗證時的用途或評分設定跟這次不同（{FORGED}），要重建替身",
+    "x\n梯度搜尋開始失敗：SurrogateNotTrainedOn：沒訓練過",
+], ids=["reason-words", "forged-line", "forged-kind"])
+def test_words_inside_the_receipt_are_not_taken_for_reasons(tmp_path: Path, purpose: str) -> None:
+    """閘門原句會照抄收據寫的用途：裡面塞了原因的字、甚至換行偽造一整行，畫面也只報真的換了的那一樣。"""
+    built = _built(tmp_path, HOME)
+    _edit_receipt(built, purpose=purpose)
+    with pytest.raises(ReducedModelNotValidated) as caught:
+        _gate(built, HOME)
+    view = _refused_state(tmp_path, f"梯度搜尋開始失敗：{type(caught.value).__name__}：{caught.value}")
+    assert view["state"] == "surrogate_refused"
+    text = str(view["state_text"])
+    assert "方案的用途換了" in text
+    assert "六類權重改過" not in text and "評分程式更新過" not in text and "沒訓練過" not in text
 
 
 # ---- 六類順序 ----

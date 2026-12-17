@@ -10,6 +10,8 @@
 
 物理身分刻意不算進來：程式改了物理身分，舊替身由命令列的准用閘門判（核得過就沿用、不行就拒收並講原因），網頁不自己猜。
 這裡只回答「去哪裡找」；准不准用一律交給命令列的閘門（網格雜湊、物理身分、座標、空氣、頻率軸逐項核），不拿別份切法的替身頂替。
+唯一先講的是評分依據（用途、六類權重、評分設定、評分程式）：照收據寫的比，不照格子名字猜——加用途之前兩個用途共用一格，
+現在家用那一格裡可能是控制室的收據（#1992 第 1 輪返工）。
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.surrogate_files import MODEL_FILE
+from aosr.gradient.surrogate_scoring_change import RECEIPT_UNREADABLE, receipt_scoring_problems, recorded_basis
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.physics.report_surfaces import RectangleZone
@@ -33,6 +36,7 @@ SLOT_VERSION: Final = "aosr.gui.surrogate_slot.v1"
 # 格子加用途之前只有這一個正式用途，它的格子名字不帶用途、逐字照舊。
 UNMARKED_PURPOSE: Final = "dedicated_two_channel_listening_room"
 OTHER_PURPOSE_TEXT: Final = "這份切法的替身是照別的用途驗的，方案的用途換了，要重建替身"
+OLD_SLOT_TEXT: Final = "這份切法的替身是舊版格式／舊格留下的，要照現在的設定重驗或重建替身"
 
 
 def slot_document(scheme: Scheme) -> dict[str, object]:
@@ -86,14 +90,32 @@ def found_surrogate(data_dir: Path, scheme: Scheme) -> Path | None:
     return None if missing_parts(path) else path
 
 
-def built_for_other_purpose(data_dir: Path, scheme: Scheme) -> bool:
-    """同一份切法、登記簿別的用途那幾格裡有沒有三件齊的替身：有，這一格空著就是因為換了用途。"""
+def _unusable(reasons: str) -> str:
+    return f"這份切法的替身不能沿用：{reasons}，要重建替身"
+
+
+def _elsewhere(data_dir: Path, scheme: Scheme) -> str | None:
+    """這一格缺件時，同一份切法、登記簿別的用途那幾格裡有沒有三件齊的替身；有就照它的收據講是哪一種，沒有回 None。"""
+    texts = set()
     names = {item.name for item in load_quality_targets(config_path("quality_targets.toml")).purposes} - {scheme.purpose}
-    return any(found_surrogate(data_dir, scheme.model_copy(update={"purpose": name})) is not None for name in sorted(names))
+    for name in names:
+        path = found_surrogate(data_dir, scheme.model_copy(update={"purpose": name}))
+        if path is None:
+            continue
+        try:
+            basis = recorded_basis(path)
+        except (OSError, ValueError):
+            texts.add(_unusable(RECEIPT_UNREADABLE))
+            continue
+        # 第 1、2 版收據沒記用途：只知道是舊的，不猜它是哪個用途的。
+        texts.add(OLD_SLOT_TEXT if basis is None or basis["purpose"] == scheme.purpose else OTHER_PURPOSE_TEXT)
+    return next((text for text in (OLD_SLOT_TEXT, OTHER_PURPOSE_TEXT) if text in texts), next(iter(texts), None))
 
 
-def missing_view(data_dir: Path, scheme: Scheme) -> dict[str, object]:
-    """這一格缺替身時預覽要講的那幾格：只是還沒建，或別的用途建過、換了用途要重建（#1628，不必等開跑撞閘門）。"""
-    if built_for_other_purpose(data_dir, scheme):
-        return {"message": OTHER_PURPOSE_TEXT, "needs_rebuild": True}
-    return {"message": "要先建替身"}
+def rebuild_reason(data_dir: Path, scheme: Scheme) -> str | None:
+    """不必開跑就知道要重建的那一句；None 是沒有（還沒建過，或評分依據對得上）。預覽與開跑共用這一支。"""
+    path = surrogate_path(data_dir, scheme)
+    if missing_parts(path):
+        return _elsewhere(data_dir, scheme)
+    problems = receipt_scoring_problems(path, scheme.purpose)
+    return _unusable("；".join(problems)) if problems else None
