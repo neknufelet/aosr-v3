@@ -42,7 +42,7 @@ from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, wall_scatte
 from aosr.physics.source_directivity import two_parameter_power_ratio
 from aosr.physics.wall_surfaces import RectangleAbsorption
 from aosr.scoring import _six_category_plan as plan
-from aosr.scoring._six_category_constants import SixCategoryConstants
+from aosr.scoring._six_category_constants import CATEGORY_NAMES, SixCategoryConstants
 from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, listening_axis, zone_limits
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
@@ -156,9 +156,8 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
     rules = reverberation_eligibility(registry.purpose(scheme.purpose))
     result.update(reverb_critical_mask=rules.critical_mask, reverb_max_unavailable_bands=np.asarray(rules.max_unavailable_bands),
                   reverb_min_valid_bands=np.asarray(rules.min_valid_bands))
-    categories = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo', 'reverberation', 'channel_matching', 'low_frequency_response')
     weights = read_ranking_rules(registry, scheme.purpose).category_weights
-    result['category_weights'] = np.asarray([weights[name] for name in categories])
+    result['category_weights'] = np.asarray([weights[name] for name in CATEGORY_NAMES])
     return result
 
 

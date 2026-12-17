@@ -16,6 +16,9 @@ from aosr.scoring.timbre_jax import ResponseConstants
 from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeConstants
 
 
+# 六類的順序：``category_weights``、分數列與收據記的權重都照這一份排，別處一律匯入、不再寫一次（#1628）。
+CATEGORY_NAMES = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo',
+                  'reverberation', 'channel_matching', 'low_frequency_response')
 # 只有非長方形房間才有內容的欄：空的時候不進評分常數指紋，長方體那一路的指紋照舊（舊帳本續跑照收）。
 PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha', 'fixed_scattering_source')
 

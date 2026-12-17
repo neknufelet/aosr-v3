@@ -22,7 +22,7 @@ from aosr.physics.late_decay_jax import LateDecayGeometry, late_decay_arrays
 from aosr.physics.late_energy_jax import LateEnergyGeometry, ZonedLateEnergyGeometry
 from aosr.physics.late_family_jax import constant_absorption_arrays, paris_absorption_arrays, late_family_arrays
 from aosr.physics.reflection_energy_jax import reflection_path_energy
-from aosr.scoring._six_category_constants import PLAN_ONLY_FIELDS as PLAN_ONLY_FIELDS, SixCategoryConstants as SixCategoryConstants
+from aosr.scoring._six_category_constants import CATEGORY_NAMES as CATEGORY_NAMES, PLAN_ONLY_FIELDS as PLAN_ONLY_FIELDS, SixCategoryConstants as SixCategoryConstants
 from aosr.scoring._six_category_build import build_constants as build_constants
 from aosr.scoring._six_category_build import constant_absorption_mask as constant_absorption_mask, constant_material_flags as constant_material_flags
 from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
