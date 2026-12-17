@@ -359,7 +359,7 @@ class GuiHandlers:
         return JSONResponse(self.gpu.view())
 
     async def input_defaults(self, request: Request) -> Response:
-        return JSONResponse(input_defaults())
+        return JSONResponse(input_defaults(self.data_dir))
 
     async def input_edit(self, request: Request) -> Response:
         document: object = await request.json()

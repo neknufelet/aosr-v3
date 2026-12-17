@@ -63,7 +63,9 @@ from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_block_names import FaceLabel, limit_block_name, show_limit_faces
 from aosr.gui.zone_limit_context import Problem as Problem, ZoneLimitContext, has_effective_area
-from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
+from aosr.gui.zone_design import (
+    DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode, design_format_words, opening_records,
+)
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
@@ -678,14 +680,15 @@ def _range_lines(check: RangeCheck, material: SurfaceMaterial, checked: dict[str
     return checked[text]
 
 
-def _design_of(value: object, scheme_id: str) -> tuple[DesignSettings | None, list[Problem]]:
+def _design_of(value: object, scheme_id: str, document: Mapping[str, object]) -> tuple[DesignSettings | None, list[Problem]]:
     if value is None:
         return None, []
     try:
         return DesignSettings.model_validate(value), []
     except ValidationError as exc:
-        return DesignSettings(scheme_id=scheme_id), [Problem(code="design_invalid", level="red",
-                                                             text=f"設計設定格式不對：{exc.error_count()} 處（深度上限要填大於 0 的數字）")]
+        names = draft_wall_words(document)
+        text = design_format_words(exc, place=lambda wall, key: zone_words(wall, key, names))
+        return DesignSettings(scheme_id=scheme_id), [Problem(code="design_invalid", level="red", text=text)]
 
 
 def zone_limits(document: Mapping[str, object], design_value: object = None,
@@ -696,7 +699,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     「開始挑材料」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
     這次逐區檢查最多讀一次材料庫。"""
     scheme_id = str(document.get("scheme_id", ""))
-    design, top = _design_of(design_value, scheme_id)
+    design, top = _design_of(design_value, scheme_id, document)
     try:
         room = draft_room(dict(document))
     except ZoneCutError as exc:
@@ -918,7 +921,7 @@ def _draft_reference_only(scheme: Mapping[str, object], design_value: object,
         return []
     if faces is None:
         return reference_only_refusals(scheme, design, targets, draft_wall_words(scheme))
-    return reference_only_refusals(scheme, design, targets, {}, display=lambda wall, key: limit_block_name(scheme, faces, wall, key, depth_targets))
+    return reference_only_refusals(scheme, design, targets, {}, display=lambda wall, key: limit_block_name(scheme, faces, wall, key, depth_targets, opening_records(design)))
 
 
 def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], DepthTargets] | None:
@@ -950,7 +953,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool, include_face_labels: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)
         result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows, range_mm=True)
-        faces = show_limit_faces(scheme, result, snapshot) if result["status"] == "checked" else {}
+        faces = show_limit_faces(scheme, result, snapshot, opening_records(design)) if result["status"] == "checked" else {}
         if include_face_labels and faces:
             result["face_labels"] = faces
         refused = _draft_reference_only(scheme, design, snapshot, faces)

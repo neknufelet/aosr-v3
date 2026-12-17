@@ -5,6 +5,7 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import cmp_to_key
+from types import MappingProxyType
 from typing import TypedDict, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -12,7 +13,9 @@ from pydantic import TypeAdapter, ValidationError
 from aosr.geometry.plan_walls import PlanEdge, PlanFrame, Vec2
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import registered_entry
-from aosr.gui.material_surfaces import placement
+from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, OPENING_KIND_WORDS, placement
+from aosr.gui.opening_contract import OpeningZone
+from aosr.gui.opening_lock import library_opening_kind
 from aosr.gui.wall_words import BACK, CORNER_WORDS, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, draft_wall_words
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, ZoneCutError, draft_room
 from aosr.gui.zone_targets import DepthTargets
@@ -110,11 +113,16 @@ def block_numbers(document: Mapping[str, object], wall: str) -> dict[str, int]:
     return {key: index for index, key in enumerate(keys, 1) if isinstance(key, str)}
 
 
-def special_block(material: SurfaceMaterial | None, entries: Sequence[LibraryEntry]) -> str | None:
-    """材料庫沿用門窗和地毯的分類，顯示名稱改過仍可認。"""
+def special_block(material: SurfaceMaterial | None, entries: Sequence[LibraryEntry], opening: OpeningZone | None = None) -> str | None:
+    """材料庫沿用門窗和地毯的分類，顯示名稱改過仍可認。有門窗紀錄的照紀錄：掛了窗簾、貼了板的門還是「門」（#1985）。"""
+    kind = None if opening is None else opening.kind or library_opening_kind(opening.original, entries)
+    if kind is not None:
+        return OPENING_KIND_WORDS[kind]
     entry = registered_entry(material, entries) if material is not None else None
     if entry is None:
         return None
+    if entry.id == HEAVY_CURTAIN_ID:
+        return "門窗"  # 只看得到窗簾，後面是門是窗沒有紀錄，不猜
     group = placement(entry, builtin=any(item.id == entry.id for item in builtin_entries())).group
     label, code = entry.label, entry.id
     if group == "door_window":
@@ -171,7 +179,8 @@ def mirror_repair_failures(document: Mapping[str, object], room: Room, wall: str
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 
 
-def _special_for(document: Mapping[str, object], wall: str, key: str, provider: Callable[[], DepthTargets] | None) -> str | None:
+def _special_for(document: Mapping[str, object], wall: str, key: str, provider: Callable[[], DepthTargets] | None,
+                 opening: OpeningZone | None) -> str | None:
     scene = document.get("scene")
     walls = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
     entries = walls.get(wall) if isinstance(walls, Mapping) else None
@@ -185,21 +194,24 @@ def _special_for(document: Mapping[str, object], wall: str, key: str, provider: 
             library = provider().entries if provider else ()
         except (ValidationError, ValueError):
             return None
-        return special_block(material, library or builtin_entries())
+        return special_block(material, library or builtin_entries(), opening)
     return None
 
 
 def limit_block_name(document: Mapping[str, object], faces: Mapping[str, FaceLabel], wall: str, key: str,
-                     provider: Callable[[], DepthTargets] | None) -> str:
+                     provider: Callable[[], DepthTargets] | None,
+                     openings: Mapping[str, Mapping[str, OpeningZone]] = MappingProxyType({})) -> str:
+    """``openings`` 是設計設定裡每一區的門窗紀錄（``zone_design.opening_records``）。"""
     if wall not in faces:
         return "有問題的一區"
     base = block_name(document, faces, wall, key)
-    special = _special_for(document, wall, key, provider)
+    special = _special_for(document, wall, key, provider, openings.get(wall, {}).get(key))
     return f"{base}（{special}）" if special else base
 
 
 def show_limit_faces(document: dict[str, object], reply: dict[str, object],
-                     provider: Callable[[], DepthTargets] | None) -> dict[str, FaceLabel]:
+                     provider: Callable[[], DepthTargets] | None,
+                     openings: Mapping[str, Mapping[str, OpeningZone]] = MappingProxyType({})) -> dict[str, FaceLabel]:
     """用限制判決的結構組字，保留原有的拒絕原因與順序。"""
     faces = face_labels(document, draft_room(document))
     walls = cast(dict[str, list[dict[str, str]]], reply["walls"])
@@ -213,11 +225,11 @@ def show_limit_faces(document: dict[str, object], reply: dict[str, object],
             red = [line for line in lines if line["level"] == "red"]
             if not red:
                 continue
-            title = limit_block_name(document, faces, wall, key, provider)
+            title = limit_block_name(document, faces, wall, key, provider, openings)
             for line in red:
                 if line["code"] == "overlap":
                     peer = line["text"].removeprefix("跟 ").removesuffix(" 重疊")
-                    line["text"] = f"跟 {limit_block_name(document, faces, wall, peer, provider)} 重疊"
+                    line["text"] = f"跟 {limit_block_name(document, faces, wall, peer, provider, openings)} 重疊"
                 refusals.append(f"{title}：{line['text']}")
     reply["refusals"] = refusals
     return faces

@@ -43,13 +43,13 @@ from aosr.gui.material_editor import entry_version, plain_error, user_library_pa
 from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.opening_contract import OpeningZone
-from aosr.gui.opening_lock import OpeningScene, refuse_fixed_pick
+from aosr.gui.opening_lock import OpeningScene, refuse_claimed_wall, refuse_fixed_pick
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import (
     ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls, same_build,
 )
-from aosr.gui.zone_design import WHOLE_WALL_KEY
+from aosr.gui.zone_design import WHOLE_WALL_KEY, own_reason
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
 from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
@@ -89,6 +89,26 @@ def _zone_id_pattern() -> str:
     return pattern
 
 
+_CHOICE_WORDS: Final = {"original": "放回原牆", "fixed": "指定材料", "backing": "背後換材料"}
+# 請求每一格給人看的名字；格式不對時點名是哪一格（#1985）。
+_REQUEST_WORDS: Final = {
+    "scheme": "方案", "original_scheme_id": "原方案", "changes": "要換的每一區", "wall": "哪一面", "zone": "哪一區", "choice": "選了什麼",
+    "picked_entry": "選的構造", "material_id": "材料代號", "material_version": "材料版本", "backing_wall": "背後換之前那一面",
+    "backing_scattering": "換之前的散射係數", "keep_backing": "背後沒重選", "replaced_entry": "取代牆面的那一筆",
+    "mounted_wall_scattering": "原牆自己的散射係數", "opening": "門窗紀錄", "kept_wall": "只換了散射"}
+
+
+def request_problem(exc: ValueError, general: str) -> str:
+    """換材料的請求收不了那一句：格式檢查自己講了原因的照講，其餘講 ``general`` 再點名哪幾格填錯。"""
+    errors = exc.errors(include_url=False) if isinstance(exc, ValidationError) else []
+    reasons = list(dict.fromkeys(reason for error in errors if (reason := own_reason(error)) is not None))
+    if reasons:
+        return "換不了這一區的材料：" + "；".join(reasons)
+    cells = dict.fromkeys(next((_REQUEST_WORDS.get(str(part), str(part)) for part in error["loc"]
+                                if isinstance(part, str) and part != "changes"), "要換的每一區") for error in errors)
+    return general + (f"（填錯的是{'、'.join(f'「{cell}」' for cell in cells)}）" if cells else "")
+
+
 class ZoneChoice(BaseModel):
     """一區選了什麼：哪一面、哪一區、放原牆（``original``）、指定材料庫的哪一筆（``fixed``＋代號），或最佳化材料時
     背後換成材料庫的哪一筆（``backing``＋代號，#1330：整塊當牆放進方案，程式只調前面的層）。
@@ -124,7 +144,8 @@ class ZoneChoice(BaseModel):
     @model_validator(mode="after")
     def _keep_backing_only_for_backing(self) -> Self:
         if self.keep_backing and self.choice != "backing":
-            raise ValueError("「背後沒重選、材料原樣留著」只給換背後的那一種選法")
+            raise ValueError(f"「背後沒重選」（材料原樣留著）只能跟「背後換材料」一起送，這一次選的是「{_CHOICE_WORDS[self.choice]}」；"
+                             "請拿掉「背後沒重選」再送一次")
         return self
 
 
@@ -429,13 +450,17 @@ class ZoneMaterialHandlers:
         if from_backing:
             # 背後換之前那一塊是之前從材料庫選上去取代牆面的（記著代號）：看不出原牆，不准說成拆出原牆
             # （逐塊審主線第五步 agy 5B-01：修前一律 unwrapped，網頁把那一塊記成用初始材質，深度上限與基準都繞過）。
+            claimed = cast(SurfaceMaterial, choice.backing_wall)
+            openings = OpeningScene(scene.scheme.scene.room_m, scene.entries)
+            if (refused := refuse_claimed_wall(openings, current, claimed, choice.opening)) is not None:
+                raise ZoneMaterialError(refused)
             known = choice.replaced_entry is None and choice.picked_entry is None
-            base = Origin(cast(SurfaceMaterial, choice.backing_wall), "unwrapped" if known else "unknown")
+            base = Origin(claimed, "unwrapped" if known else "unknown")
             pick = None
             record = choice.picked_entry
         else:
             base, pick, record = self._base(scene, choice, current, box)
-        self._refuse_fixed_on_opening(scene, choice, current, base.material)
+        self._refuse_fixed_on_opening(scene, choice, current, base.material, box)
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
         entry = self._entry(scene.entries, choice.material_id, choice.material_version) if choice.choice == "fixed" and choice.material_id else None
@@ -484,18 +509,18 @@ class ZoneMaterialHandlers:
         return result
 
     def _refuse_fixed_on_opening(self, scene: ZoneScene, choice: ZoneChoice, current: SurfaceMaterial,
-                                 base: SurfaceMaterial) -> None:
+                                 base: SurfaceMaterial, box: tuple[tuple[float, float], tuple[float, float]]) -> None:
         """門窗那一區沒解鎖時不准挑貼死的構造（#1979）。現在本來就是那一筆的重套不擋（同 ``refuse_off_face`` 的例外），
-        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。背後沒重選的也不擋：只有 ``backing`` 那一種真的把材料原樣留著，
-        別種選法帶了 ``keep_backing`` 照擋。"""
+        讓沒換的那一區不會把整批擋掉；那一區本身由限制檢查標紅。但請求帶了門窗紀錄的，重套也先核紀錄（PR #1997 審查 F2）。
+        背後沒重選的也不擋：只有 ``backing`` 那一種真的把材料原樣留著，別種選法帶了 ``keep_backing`` 照擋。"""
         kept = choice.choice == "backing" and choice.keep_backing
         if choice.choice == "original" or kept or choice.material_id is None:
             return
         entry = self._entry(scene.entries, choice.material_id, choice.material_version)
-        if already_on(current, entry):
-            return
-        openings = OpeningScene(scene.scheme.scene.room_m, scene.entries)
-        if (refused := refuse_fixed_pick(openings, choice.wall, (current, base), entry, choice.opening)) is not None:
+        openings = OpeningScene(scene.scheme.scene.room_m, scene.entries, scene.scheme.scene.plan, lambda: scene.original_walls)
+        refused = refuse_fixed_pick(openings, (choice.wall, choice.zone, box), current, base, entry, choice.opening,
+                                    already=already_on(current, entry))
+        if refused is not None:
             raise ZoneMaterialError(refused)
 
     def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
@@ -666,8 +691,8 @@ def zone_material_routes(data_dir: Path, lock: AbstractContextManager[object], *
     async def change(request: Request) -> Response:
         try:
             body = ZoneMaterialRequest.model_validate(await request.json())
-        except (ValidationError, ValueError):
-            return JSONResponse({"error": "換分區材料的請求格式不完整：要有方案、哪一面、哪一區與選了什麼"}, status_code=400)
+        except ValueError as exc:  # 格式檢查的 ValidationError 也是 ValueError
+            return JSONResponse({"error": request_problem(exc, "換分區材料的請求格式不完整：要有方案、哪一面、哪一區與選了什麼")}, status_code=400)
         try:
             return JSONResponse(await run_in_threadpool(handlers.change, body))
         except ZoneMaterialError as exc:
@@ -676,9 +701,9 @@ def zone_material_routes(data_dir: Path, lock: AbstractContextManager[object], *
     async def batch(request: Request) -> Response:
         try:
             body = ZoneMaterialBatch.model_validate(await request.json())
-        except (ValidationError, ValueError):
-            return JSONResponse({"error": "一次換好幾區的請求格式不完整：要有方案、至少一區，每一區要有哪一面、哪一區與選了什麼；"
-                                 + NOTHING_CHANGED}, status_code=400)
+        except ValueError as exc:
+            general = "一次換好幾區的請求格式不完整：要有方案、至少一區，每一區要有哪一面、哪一區與選了什麼"
+            return JSONResponse({"error": f"{request_problem(exc, general)}；{NOTHING_CHANGED}"}, status_code=400)
         try:
             return JSONResponse(await run_in_threadpool(handlers.batch, body))
         except ZoneBatchError as exc:
