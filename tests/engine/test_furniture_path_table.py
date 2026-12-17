@@ -316,3 +316,16 @@ def test_input_furniture_without_rows_keeps_its_registered_material_and_unknown_
     assert section.furniture_materials is not None
     assert tuple((m.furniture_id, m.material, m.unknown_bands_hz) for m in section.furniture_materials) == (
         ("remote:glass", "glass", (63.0, 125.0, 8000.0)),)
+
+
+def test_mean_loss_db_keeps_its_bits() -> None:
+    """控制組（新舊都綠）：少掉的分貝逐位等於 0 − 10·log10(平均能量)；倍率恰為 1 是正零（PR #2002 只改寫法）。"""
+    import numpy as np
+
+    from aosr.physics.report_path_table import mean_loss_db
+
+    rows = np.array([[1.0, 1.0, 1.0], [0.5, 0.25, 0.75], [0.1, 0.9, 0.3], [1e-3, 0.7, 2e-4]])
+    expected = tuple(0.0 - 10.0 * math.log10(float(np.mean(row ** 2))) for row in rows)
+    actual = mean_loss_db(rows)
+    assert [value.hex() for value in actual] == [value.hex() for value in expected]
+    assert math.copysign(1.0, actual[0]) == 1.0

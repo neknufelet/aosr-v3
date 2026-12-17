@@ -163,7 +163,7 @@ def _furniture_rows(furniture: FurnitureLaneInputs, source: Point, receiver: Poi
 
 def mean_loss_db(factors: NDArray[np.float64]) -> tuple[float, ...]:
     """每一列遮擋聲壓倍率在細軸上的平均能量換成少了幾 dB（正數）；倍率恰為 1 是 0。"""
-    return tuple(-10.0 * math.log10(float(np.mean(row ** 2))) + 0.0 for row in factors)
+    return tuple(-(10.0 * math.log10(float(np.mean(row ** 2)))) + 0.0 for row in factors)
 
 
 def _require_direct(paths: list[RoomPath], source: Point, receiver: Point, furniture: FurnitureLaneInputs | None) -> None:
