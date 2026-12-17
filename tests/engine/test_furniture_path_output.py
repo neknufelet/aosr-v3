@@ -1,6 +1,7 @@
 """#559 家具列與表頭輸出契約；無反射的家具仍在表頭、欄位四件事不漏。"""
 from __future__ import annotations
 
+import math
 from dataclasses import asdict
 
 import pytest
@@ -147,3 +148,16 @@ def test_first_version_tables_without_losses_are_still_read() -> None:
 def test_losses_match_the_blocked_paths_one_to_one_only_in_the_second_version(change: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="一條一個少掉的分貝"):
         PathTableSection.model_validate(header(**change))
+
+
+@pytest.mark.parametrize("loss", (-3.0, -1e-9, math.nan, math.inf, -math.inf))
+def test_second_version_rejects_negative_or_non_finite_losses(loss: float) -> None:
+    """遮擋倍率夾在 0 到 1、只減不加：少掉的分貝不會是負的，也不會是 NaN 或無限大（PR #2002 審查）。"""
+    # NaN 與無限大原本就被 pydantic 的有限數檢查擋下（訊息是英文）；負數是這次才補擋的。
+    with pytest.raises(ValueError, match="少掉的分貝|finite number"):
+        PathTableSection.model_validate(header(blocked_wall_path_loss_db=(loss,)))
+
+
+def test_second_version_accepts_zero_loss() -> None:
+    """控制組（新舊都綠）：倍率恰為 1 是 0 dB，照收。"""
+    assert PathTableSection.model_validate(header(blocked_wall_path_loss_db=(0.0,))).blocked_wall_path_loss_db == (0.0,)

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal, Self
 
 from pydantic import Field, model_validator
@@ -179,6 +180,8 @@ class PathTableSection(FactsModel):
         if (losses is None) != (self.furniture_model == "single_bounce_finite_size_v1") or (
                 losses is not None and len(losses) != len(self.blocked_wall_paths or ())):
             raise ValueError("第 2 版家具模型的被擋牆面路徑要一條一個少掉的分貝；第 1 版沒有這一格")
+        if losses is not None and not all(math.isfinite(value) and value >= 0.0 for value in losses):
+            raise ValueError("少掉的分貝必須是有限的非負數：遮擋倍率夾在 0 到 1、只減不加")
         if tuple(item.furniture_id for item in self.furniture_materials or ()) != ids or not row_ids <= set(ids):
             raise ValueError("表頭家具代號必須等於輸入材質清單，且涵蓋每條家具反射列")
         return self
