@@ -231,7 +231,7 @@ def _require_stage_one(store: SearchStore) -> None:
 
 
 def _reject_old_ledger(store: SearchStore) -> None:
-    """表頭是舊制就在動手前拒絕，不管有沒有計分列；新制讀不回的照舊交給下面那一道標中斷，計分列跟表頭不同制的直接報錯。"""
+    """表頭是舊制或沒標明三項就在動手前拒絕，不管有沒有計分列；標明是新制但後面讀不回的照舊交給下面那一道標中斷，計分列跟表頭不同制的直接報錯。"""
     reject_single_score(store)
     try:
         book = ledger.read_for(store)

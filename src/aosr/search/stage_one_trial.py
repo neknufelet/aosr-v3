@@ -16,6 +16,7 @@ from aosr.search.sampler import Illegal
 from aosr.search.store import SearchStore
 
 SINGLE_SCORE_FOLDER = "這是改成三項並排以前的第一階段資料夾（帳本只有單一合分），只能讀、不能接著算；請新開搜尋"
+UNMARKED_FOLDER = "這個第一階段資料夾的帳本第一行沒有完整標明三項並排（版號與項數要同時對上），認不出是哪一制，不能接著算；沒有改動任何檔案"
 
 
 @dataclass(frozen=True)
@@ -61,9 +62,15 @@ def single_score_folder(book: ledger.LedgerRead) -> bool:
 
 
 def reject_single_score(store: SearchStore) -> None:
-    """接著搜、接著細算之前、寫任何檔之前先擋：舊資料夾的合分跟三項不是同一把尺。"""
-    if ledger.starts_single_objective(store.ledger_path):
+    """接著搜、接著細算、外圈下結論之前、寫任何檔之前先擋：舊資料夾的合分跟三項不是同一把尺，沒標明是三項的也不猜。
+
+    帳本不在就沒有表頭可核，照舊交給後面的流程處理。
+    """
+    found = ledger.first_line_objectives(store.ledger_path)
+    if found == "single":
         raise ValueError(SINGLE_SCORE_FOLDER)
+    if found == "unmarked":
+        raise ValueError(UNMARKED_FOLDER)
 
 
 def real_walls_scheme(store: SearchStore, number: int) -> Scheme:

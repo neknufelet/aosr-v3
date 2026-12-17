@@ -29,6 +29,12 @@ OUTCOMES: dict[str, set[str]] = {"empty": set(), "illegal": {"illegal"}, "timed_
 KINDS = list(OUTCOMES)
 ALL = frozenset(range(50))
 REFUSED = "單一合分"
+HALF_MARKED = "沒有完整標明三項並排"
+# 表頭首行的改法：前三種掛著第三版的版號、「幾項並排」那一格卻不是 3；沒有第四版；最後一種是舊制多帶了那一格。
+MARKS: dict[str, tuple[dict[str, object], str]] = {
+    "missing": ({}, HALF_MARKED), "two": ({"n_objectives": 2}, HALF_MARKED), "null": ({"n_objectives": None}, HALF_MARKED),
+    "v4": ({"n_objectives": 3, "ledger_version": "aosr.search_ledger.v4"}, HALF_MARKED),
+    "v2marked": ({"n_objectives": 3, "ledger_version": "aosr.search_ledger.v2"}, REFUSED)}
 
 
 def _entry(store: SearchStore, compute: StageOneComputeFunction, *, resume: bool, batches: int | None = None) -> SearchStatus:
@@ -73,6 +79,21 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, *, finish
     return store
 
 
+def _outer(store: SearchStore, compute: StageOneComputeFunction) -> SearchStatus:
+    from aosr.search.stage_one_outer import auto_stage_one_search
+    return auto_stage_one_search(store, compute=compute, refine_compute=compute, probe=lambda: store.identity,
+        registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
+        engine_version=store.identity.program_fingerprint)
+
+
+def _command(store: SearchStore, command: str, cache: Path) -> int:
+    """命令列真入口；求解與入選後檢查的子行程都不准開。"""
+    from aosr.search import cli
+    extra = [] if command == "resume" else ["--modal-cache-dir", str(cache)]
+    return cli.main([command, str(store.path), "--engine-commit", "test", *extra],
+                    compute_factory=lambda *a: forbidden, modal_runner=("must-not-run",))
+
+
 def forbidden(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed | StageOneTimedOut]:
     pytest.fail("舊資料夾不准送算")
     yield
@@ -103,14 +124,10 @@ def test_old_unranked_folder_is_not_refined(tmp_path: Path, monkeypatch: pytest.
 def test_old_unranked_folder_is_not_carried_on_by_the_outer_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str,
                                                                 finished: bool) -> None:
     """自動外圈先接搜尋、再接細算：兩邊都撞同一道拒收，也不另寫結論。"""
-    from aosr.search.stage_one_outer import auto_stage_one_search
     store = folder(tmp_path, monkeypatch, kind, finished=finished, old=True)
     before = snapshot(store)
-    compute = _compute(store, monkeypatch, kind)
     with pytest.raises(ValueError, match=REFUSED):
-        auto_stage_one_search(store, compute=compute, refine_compute=compute, probe=lambda: store.identity,
-            registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
-            engine_version=store.identity.program_fingerprint)
+        _outer(store, _compute(store, monkeypatch, kind))
     assert snapshot(store) == before
 
 
@@ -131,9 +148,7 @@ def test_command_line_refuses_old_folder_without_touching_the_status(tmp_path: P
         assert [item.score for item in ledger.read_for(store).rows] == [1.5]
     monkeypatch.setattr(cli, "_identity", lambda *a: store.identity)
     before = snapshot(store)
-    extra = [] if command == "resume" else ["--modal-cache-dir", str(tmp_path / "cache")]
-    code = cli.main([command, str(store.path), "--engine-commit", "test", *extra],
-                    compute_factory=lambda *a: forbidden, modal_runner=("must-not-run",))
+    code = _command(store, command, tmp_path / "cache")
     assert code == 1 and REFUSED in capsys.readouterr().err
     assert snapshot(store) == before
 
@@ -154,6 +169,73 @@ def test_old_header_is_enough_to_refuse(tmp_path: Path, monkeypatch: pytest.Monk
     with pytest.raises(ValueError, match=REFUSED):
         _entry(store, _compute(store, monkeypatch, "unassessed"), resume=True)
     assert snapshot(store) == before
+
+
+@pytest.mark.parametrize("mark", MARKS)
+@pytest.mark.parametrize("entry", ["resume", "refine", "outer", "cli-resume", "cli-refine", "cli-auto"])
+def test_half_marked_folder_is_refused_before_any_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], mark: str, entry: str) -> None:
+    """版號與「幾項並排」兩格沒有同時對上就不是新制：每個入口都先拒收，不准把進行中改寫成中斷再報。"""
+    from aosr.search import cli
+    store = folder(tmp_path, monkeypatch, "empty", finished=entry.endswith("refine"), old=False)
+    document = json.loads(store.ledger_path.read_bytes())
+    assert document.pop("n_objectives") == 3
+    change, refused = MARKS[mark]
+    store.ledger_path.write_text(json.dumps(document | change) + "\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "_identity", lambda *a: store.identity)
+    before = snapshot(store)
+    if entry.startswith("cli-"):
+        assert _command(store, entry.removeprefix("cli-"), tmp_path / "cache") == 1
+        assert refused in capsys.readouterr().err
+    else:
+        with pytest.raises(ValueError, match=refused):
+            if entry == "refine":
+                refine(store, forbidden)
+            elif entry == "outer":
+                _outer(store, forbidden)
+            else:
+                _entry(store, forbidden, resume=True)
+    assert snapshot(store) == before
+
+
+@pytest.mark.parametrize("command", [False, True], ids=["outer", "cli-auto"])
+@pytest.mark.parametrize("state", ["no-refine", "refined", "search-stop-marker", "refine-stop-marker"])
+def test_old_folder_is_refused_before_the_outer_loop_concludes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], state: str, command: bool) -> None:
+    """外圈看到「已經停了」就直接寫結論、不必續跑或細算；舊制要擋在那之前，已細算完成的也不准走到入選後檢查。"""
+    from aosr.search import cli, stage_one_post_check
+    if state == "no-refine":
+        store = make_store(tmp_path, stage.scheme())
+        assert _entry(store, _compute(store, monkeypatch, "unassessed"), resume=False).state == "budget_exhausted"
+    else:
+        store = folder(tmp_path, monkeypatch, "unassessed", finished=state == "refined", old=False)
+    if state == "refined":
+        assert refine(store, search.FakeCompute(store, monkeypatch)).state == "done"
+    elif state != "no-refine":
+        (store.stop_path if state == "search-stop-marker" else store.refine_stop_path).touch()
+    search.make_old_ledger(store)
+    monkeypatch.setattr(cli, "_identity", lambda *a: store.identity)
+    checked: list[object] = []
+    monkeypatch.setattr(stage_one_post_check, "run_stage_one_post_check", lambda *a, **k: checked.append(a))
+    before = snapshot(store)
+    if command:
+        code = _command(store, "auto", tmp_path / "cache")
+        assert not checked, "舊資料夾走進了入選後檢查"
+        assert code == 1 and REFUSED in capsys.readouterr().err
+    else:
+        with pytest.raises(ValueError, match=REFUSED):
+            _outer(store, forbidden)
+    assert snapshot(store) == before
+
+
+def test_marked_folder_with_a_broken_row_is_still_interrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """只提早核首行那兩格：新制資料夾後面的列壞了，照舊由接續那一道標成中斷。"""
+    store = folder(tmp_path, monkeypatch, "unassessed", finished=False, old=False)
+    lines = store.ledger_path.read_bytes().splitlines(keepends=True)
+    store.ledger_path.write_bytes(b"".join([*lines[:2], b"{broken\n", *lines[3:]]))
+    status = _entry(store, forbidden, resume=True)
+    assert status.state == "interrupted" and "corrupt ledger line 3" in status.message
+    assert SearchStatus.model_validate_json(store.status_path.read_bytes()).state == "interrupted"
 
 
 # ---- 舊制：照樣讀得回，而且認得出是舊的 ----

@@ -264,17 +264,22 @@ def _header_from_document(document: object) -> LedgerHeaderType:
 
 
 class _VersionPeek(BaseModel):
-    """只看表頭版號，其餘欄位不驗；跟各版表頭用同一個 JSON 解析器。"""
+    """只看表頭版號與「幾項並排」，其餘欄位不驗；跟各版表頭用同一個 JSON 解析器。"""
 
     model_config = ConfigDict(extra="ignore")
     ledger_version: object = None
+    n_objectives: object = None
+
+
+def _peek(line: bytes) -> _VersionPeek:
+    try:
+        return _VersionPeek.model_validate_json(line)
+    except Exception:  # 看不出版號就交給第一版入口，由它報改動前的那個錯。
+        return _VersionPeek()
 
 
 def _version_of_line(line: bytes) -> object:
-    try:
-        return _VersionPeek.model_validate_json(line).ledger_version
-    except Exception:  # 看不出版號就交給第一版入口，由它報改動前的那個錯。
-        return None
+    return _peek(line).ledger_version
 
 
 def _header_from_line(line: bytes) -> LedgerHeaderType:
@@ -496,14 +501,20 @@ def single_objective(header: LedgerHeaderType) -> bool:
     return not isinstance(header, LedgerHeaderV3)
 
 
-def starts_single_objective(path: Path) -> bool:
-    """只看第一行的版號，其他都不驗：後面的列壞了、快照對不上，也先認得出是舊制；看不出版號回假，交給嚴格的讀法報錯。"""
+def first_line_objectives(path: Path) -> Literal["single", "three", "unmarked"] | None:
+    """只看第一行的版號與「幾項並排」，其他都不驗：後面的列壞了、快照對不上，也先認得出是哪一制。
+
+    第一、二版是舊制；第三版而且明寫 3 才是新制；其餘（少那一格、寫別的數、版號不認得、解不開）都算沒標明。
+    檔案不在或開不了就沒有表頭可看，回 None。
+    """
     try:
         with path.open("rb") as handle:
-            line = handle.readline()
+            mark = _peek(handle.readline())
     except OSError:
-        return False
-    return _version_of_line(line) in (LEDGER_VERSION, LEDGER_VERSION_V2)
+        return None
+    if mark.ledger_version in (LEDGER_VERSION, LEDGER_VERSION_V2):
+        return "single"
+    return "three" if mark.ledger_version == LEDGER_VERSION_V3 and mark.n_objectives == 3 else "unmarked"
 
 
 def create_for(store: SearchStore) -> Ledger:
