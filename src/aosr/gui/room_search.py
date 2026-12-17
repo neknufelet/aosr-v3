@@ -871,7 +871,10 @@ def room_rows(folder: Path) -> dict[str, object]:
         item |= {"axes": None if values is None else _axes(values.axes),
                  "pareto": None if values is None or values.pareto_layer is None else {
                      "front": values.pareto_layer == 1, "layer": values.pareto_layer},
-                 "real_walls": None if check is None else {"state": check.state, "axes": _axes(check.axes), "reason": check.reason}}
+                 "real_walls": None if check is None else {"state": check.state, "axes": _axes(check.axes), "reason": check.reason},
+                 # 兩份只提醒的附件（#1991）：附近擺位的低頻穩健度、純幾何早反射；以前的資料夾沒有，兩格都是 None。
+                 "nearby_placements": None if row.nearby_placements is None else row.nearby_placements.model_dump(mode="json"),
+                 "early_reflections": None if row.early_reflections is None else row.early_reflections.model_dump(mode="json")}
         scheme: Scheme | None = None
         problem = row.reason
         try:

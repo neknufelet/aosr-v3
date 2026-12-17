@@ -16,7 +16,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record, _body
-from tests.engine.test_gui_search_start_browser import _wait_held
+from tests.engine.test_gui_search_start_browser import _menu, _wait_held
 from tests.engine.test_gui_search_plan_speakers_browser import _asymmetric
 from tests.engine.test_gui_search_start_posture_previous_browser import _previous
 from tests.engine._search_tab import on_tab
@@ -130,6 +130,55 @@ def test_a_fixed_cloud_angle_out_of_range_keeps_the_start_button_from_running(br
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("how", ["reread", "reread_fails", "switched"])
+def test_start_pressed_while_the_just_saved_scheme_is_being_reread_is_not_swallowed(
+        browser: Browser, tmp_path: Path, how: str) -> None:
+    """#1993 雲端紅：天雲角度剛寫「已存」，頁面正在重讀同一份方案，這時橘鈕還亮著、按得下去。重讀的回覆由考卷扣住，不靠機器快慢：
+    reread＝按了之後才放行，這一按要算數、剛好開跑一次（修前當成沒選方案擋掉，那一句又被重讀清掉，按了像沒按）；
+    reread_fails＝重讀失敗，不准開跑，講得出讀不到；switched＝等的時候換讀了別份，不准拿哪一份去開跑，講明是換了方案。"""
+    data_dir = _data(tmp_path)
+    path, document = _edit(data_dir)
+    document["furniture"] = [*cast(list[Record], document["furniture"] or []), default_furniture("ceiling_cloud", document)]
+    path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    path.with_name("other.json").write_text(json.dumps(document | {"scheme_id": "other"}, ensure_ascii=False), encoding="utf-8")
+    launcher = FakeLauncher()
+    held: list[Route] = []
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        on_tab(page, "#tilt-fixed").click()
+        expect(on_tab(page, "#cloud-angle")).to_be_visible()
+        page.wait_for_function("window.pendingSaves() === null")
+        page.route(f"**/api/search-jobs/schemes/{NAME}", lambda route: held.append(route))
+        on_tab(page, "#cloud-angle").fill("12.5")
+        on_tab(page, "#cloud-angle").press("Tab")
+        reread = _wait_held(page, held)
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        on_tab(page, "#start").click()
+        expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
+        assert launcher.launched == []  # 還沒重讀完，不准先拿舊的開跑
+        if how == "reread":
+            reread.continue_()
+            expect(page.locator("#job-state")).to_contain_text("開跑中")
+        elif how == "reread_fails":
+            reread.fulfill(status=503, json={"error": "考卷：方案讀不到"})
+            page.wait_for_function("window.pendingSaves() === null && !window.searchStarting()")
+            expect(page.locator("#scheme-message")).to_have_text("考卷：方案讀不到")
+            expect(page.locator("#start")).to_be_disabled()
+        else:
+            _menu(page)
+            on_tab(page, "#scheme-pick").select_option("other")
+            on_tab(page, "#load-scheme").click()
+            expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
+            reread.continue_()
+            expect(page.locator("#start-message")).to_have_text(
+                f"等的時候換讀了別份方案，「{NAME}」這次沒有開跑；要跑現在這一份就再按一次")
+        page.wait_for_timeout(300)
+        assert len(launcher.launched) == (1 if how == "reread" else 0)
+        if how != "reread_fails":  # 503 那一次瀏覽器自己會在主控台記一條
+            _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_the_budget_at_the_page_bottom_waits_with_the_form_for_the_previous_settings(browser: Browser, tmp_path: Path) -> None:

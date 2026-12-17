@@ -4,9 +4,11 @@ from __future__ import annotations
 from aosr.reporting.stage_one_result import StageOneResult, identity_differences, stage_one_comparison_identity
 from aosr.search.labels import plan_cells_text
 from aosr.search.run import ComputeFailed, IdentityChanged
+from aosr.search.stage_one_nearby import nearby_text, shown_nearby
 from aosr.search.stage_one_pareto import AXES_TEXT, axes_text, layer_text, stage_one_axes
 from aosr.search.stage_one_real_walls import real_walls_text, shown_real_walls
 from aosr.search.stage_one_refine_record import (RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result)
+from aosr.search.stage_one_reflections import reflections_text, shown_reflections
 from aosr.search.stage_one_selection_contract import CONTROLS, Role, SelectionSeat, StageOneSelection, big_peak, percent, role_text
 from aosr.search.store import SearchStore
 
@@ -113,6 +115,7 @@ def _status_lines(store: SearchStore, status: StageOneRefineStatus) -> list[str]
     top.sort(key=lambda seat: ((results[seat.trial_number].refine_rank or float("inf"))
         if seat.trial_number in results else float("inf"), seat.search_rank))
     lines.extend(_row(store, status, seat, results.get(seat.trial_number)) for seat in top)
+    lines.extend(_attachment_lines(store, [results[seat.trial_number] for seat in top if seat.trial_number in results]))
     lines.append("對照（不算入選名額、不給細算名次；角色重複時共用上表結果）")
     lines.extend(_row(store, status, seat, results.get(seat.trial_number))
                  for seat in selected.candidates if "top_n" not in seat.roles)
@@ -126,6 +129,22 @@ def _status_lines(store: SearchStore, status: StageOneRefineStatus) -> list[str]
     real = [seat.real_walls.seconds for seat in status.results if seat.real_walls is not None and seat.real_walls.seconds is not None]
     if real:
         lines.append(f"真牆對照另外花 {sum(real):.6f} 秒（{len(real)} 間，逐間重算）")
+    nearby = [seat.nearby_placements.seconds for seat in status.results
+              if seat.nearby_placements is not None and seat.nearby_placements.seconds is not None]
+    if nearby:
+        lines.append(f"附近擺位另外花 {sum(nearby):.6f} 秒（{len(nearby)} 間；各組第二波加總，不含一間一次的共用房間求解）")
+    return lines
+
+
+def _attachment_lines(store: SearchStore, finalists: list[RefinedSeat]) -> list[str]:
+    """前 N 席各自的兩份提醒（#1991），印以前重新核對存檔；沒有附件的舊資料夾一行都不多。"""
+    lines = []
+    for seat in finalists:
+        if seat.nearby_placements is not None:
+            real = shown_real_walls(store, seat.trial_number, seat.real_walls)
+            lines.append(f"試算 {seat.trial_number}：{nearby_text(shown_nearby(store, seat.trial_number, seat.nearby_placements, real))}")
+        if seat.early_reflections is not None:
+            lines.append(f"試算 {seat.trial_number}：{reflections_text(shown_reflections(store, seat.trial_number, seat.early_reflections))}")
     return lines
 
 

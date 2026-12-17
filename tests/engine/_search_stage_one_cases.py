@@ -91,6 +91,12 @@ def is_real_walls(job: CandidateJob) -> bool:
     return job.result_path.name.startswith("refined-real-walls-")
 
 
+def nearby_name(job: CandidateJob) -> str | None:
+    """決賽附近擺位（#1991）那幾份的方向名；不是那幾份就是 None。"""
+    stem = job.result_path.stem
+    return stem.rsplit("-", 1)[1] if stem.startswith("refined-nearby-") else None
+
+
 def unavailable_result(result: StageOneResult) -> StageOneResult:
     """把一份結果改成不可估：舊的兩項與三項低頻尺都沒有量測、帶同一個原因。"""
     from aosr.scoring.low_frequency_three_axis import score_three_axis
@@ -118,42 +124,57 @@ def other_ruler_result(result: StageOneResult) -> StageOneResult:
 
 
 class FakeCompute:
-    """空殼題號記在 calls；決賽真牆重算另記在 real_calls，兩邊各自指定哪幾題不可估或算失敗。"""
+    """空殼題號記在 calls；決賽真牆重算另記在 real_calls，兩邊各自指定哪幾題不可估或算失敗。
+
+    附近擺位（#1991）一次呼叫記一筆在 nearby_calls：（試算編號、這一批送了哪幾個方向），照（編號、方向）指定哪一組出事。"""
 
     def __init__(self, store: SearchStore, monkeypatch: pytest.MonkeyPatch, *,
                  unavailable: frozenset[int] = frozenset(), different: frozenset[int] = frozenset(),
                  other_ruler: frozenset[int] = frozenset(), kill_after: int | None = None,
                  real_unavailable: frozenset[int] = frozenset(), real_error: Mapping[int, BaseException] | None = None,
-                 real_other_ruler: frozenset[int] = frozenset()) -> None:
+                 real_other_ruler: frozenset[int] = frozenset(),
+                 nearby_unavailable: frozenset[tuple[int, str]] = frozenset(),
+                 nearby_error: Mapping[tuple[int, str], BaseException] | None = None,
+                 nearby_other_ruler: frozenset[tuple[int, str]] = frozenset()) -> None:
         self.store, self.monkeypatch = store, monkeypatch
         self.unavailable, self.different, self.other_ruler = unavailable, different, other_ruler
         self.real_unavailable, self.real_error, self.real_other_ruler = real_unavailable, dict(real_error or {}), real_other_ruler
+        self.nearby_unavailable, self.nearby_error, self.nearby_other_ruler = nearby_unavailable, dict(nearby_error or {}), nearby_other_ruler
         self.kill_after = kill_after
         self.calls: list[int] = []
         self.real_calls: list[int] = []
+        self.nearby_calls: list[tuple[int, tuple[str, ...]]] = []
         self.schemes: dict[str, Scheme] = {}
 
     def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
         from aosr.search.stage_one_worker import StageOneComputed
+        names = tuple(name for job in jobs if (name := nearby_name(job)) is not None)
+        if names:
+            assert len(names) == len(jobs) and jobs[0].trial_number is not None
+            self.nearby_calls.append((jobs[0].trial_number, names))
         for job in (reversed(jobs) if workers > 1 else jobs):
-            number, real = job.trial_number, is_real_walls(job)
+            number, real, near = job.trial_number, is_real_walls(job), nearby_name(job)
             assert number is not None
-            if not real and self.kill_after is not None and len(self.calls) >= self.kill_after:
+            if near is None and not real and self.kill_after is not None and len(self.calls) >= self.kill_after:
                 raise Killed()
-            (self.real_calls if real else self.calls).append(number)
+            if near is None:
+                (self.real_calls if real else self.calls).append(number)
             self.schemes[job.result_path.name] = job.scheme
             if real and number in self.real_error:
                 raise self.real_error[number]
+            if near is not None and (number, near) in self.nearby_error:
+                raise self.nearby_error[number, near]
             parts = cases.shards(self.monkeypatch, job.scheme, solver=placed_slices)
             result = run_stage_one(job.scheme, origin=ResultOrigin(kind="search_candidate", search_id=self.store.search_id,
                 trial_number=number), shards=parts, **cases.run_kwargs())
-            if number in (self.real_unavailable if real else self.unavailable):
+            shell = near is None and not real
+            if (number, near) in self.nearby_unavailable or (near is None and number in (self.real_unavailable if real else self.unavailable)):
                 result = unavailable_result(result)
-            if not real and number in self.different:
+            if shell and number in self.different:
                 from aosr.scoring.stage_one_score import score_stage_one
                 settings = replace(result.score_settings, fingerprint="a" * 64)
                 result = result.model_copy(update={"score_settings": settings, "score": score_stage_one(result.evaluation, settings)})
-            if number in (self.real_other_ruler if real else self.other_ruler):
+            if (number, near) in self.nearby_other_ruler or (near is None and number in (self.real_other_ruler if real else self.other_ruler)):
                 result = other_ruler_result(result)
             SearchStore.scheme_path_for(job.result_path).write_text(job.scheme.model_dump_json())
             save_stage_one_result(result, job.result_path)

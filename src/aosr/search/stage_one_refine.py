@@ -1,4 +1,6 @@
-"""固定選席的驗證軸細算：先算統一空殼那一批，再把前 N 席逐間換回真牆重算對照；第一階段狀態與搜尋狀態分開保存。"""
+"""固定選席的驗證軸細算：先算統一空殼那一批，再把前 N 席逐間換回真牆重算對照，最後補兩份只提醒的附件（#1991）。
+
+第一階段狀態與搜尋狀態分開保存；真牆對照與兩份附件都不進名次、分層與比較身分。"""
 from __future__ import annotations
 
 from collections.abc import Generator
@@ -12,11 +14,15 @@ from aosr.reporting.stage_one_result import (StageOneComparisonIdentity, StageOn
 from aosr.search.refine_run import _job
 from aosr.search.run import (CandidateJob, ComputeFailed, IdentityChanged, IdentityProbe, SearchStatus, UserStopped,
     _check_identity, _resume_inputs)
+from aosr.search.stage_one_nearby import failed_nearby, pending_nearby, plain_reason, run_nearby
+from aosr.search.stage_one_nearby_record import NearbyPlacements
 from aosr.search.stage_one_pareto import pareto_layers, pareto_order, stage_one_axes
 from aosr.search.stage_one_real_walls import RealWallsCheck, failed_check, pending_check, run_real_walls
 from aosr.search.stage_one_refine_record import (PENDING_CHECK, RefinedSeat, StageOneRefineStatus,
     read_stage_one_refined_result, save_stage_one_refine)
 from aosr.search.stage_one_refine_stop import StageOneRefineStopped
+from aosr.search.stage_one_reflections import failed_reflections, pending_reflections, run_reflections
+from aosr.search.stage_one_reflections_record import ReflectionDigest
 from aosr.search.stage_one_selection import select_stage_one_candidates
 from aosr.search.stage_one_selection_contract import big_peak
 from aosr.search.stage_one_trial import reject_single_score
@@ -43,6 +49,8 @@ class _Refiner:
     records: dict[int, StageOneResult] = field(default_factory=dict)
     seconds: dict[int, float | None] = field(default_factory=dict)
     real: dict[int, RealWallsCheck] = field(default_factory=dict)  # 真牆對照自己一份，不進 records：不准影響比較身分與名次
+    nearby: dict[int, NearbyPlacements] = field(default_factory=dict)  # 兩份附件同理，只掛在自己那一席
+    reflections: dict[int, ReflectionDigest] = field(default_factory=dict)
     note: str = ""
 
     def save(self, state: Literal["selected", "done", "interrupted", "failed"], message: str) -> StageOneRefineStatus:
@@ -54,14 +62,31 @@ class _Refiner:
         points = {seat.trial_number: seat.axes for seat in results
                   if seat.trial_number in finalists and seat.state == "scored" and seat.axes is not None}
         ranks, layers = {number: rank for rank, number in enumerate(pareto_order(points), 1)}, pareto_layers(points)
-        real = {number: self.real.get(number, pending_check(self.store, number))
-                for number, error in finalists.items() if error is None}
+        attached = {number: self._attachments(number) for number, error in finalists.items() if error is None}
         self.status = self.status.model_copy(update={"state": state, "message": f"{message}{self.note}；{PENDING_CHECK}",
             "comparison_trial": pinned_trial, "comparison_identity": pinned,
             "results": tuple(seat.model_copy(update={"refine_rank": ranks.get(seat.trial_number),
-                "pareto_layer": layers.get(seat.trial_number), "real_walls": real.get(seat.trial_number),
+                "pareto_layer": layers.get(seat.trial_number), **attached.get(seat.trial_number, {}),
                 "pareto_front": None if seat.trial_number not in layers else layers[seat.trial_number] == 1}) for seat in results)})
         return save_stage_one_refine(self.store, self.status)
+
+    def _attachments(self, number: int) -> dict[str, object]:
+        """前 N 席自己的三件旁掛：真牆對照、附近擺位、早反射；還沒算到的先寫待算。"""
+        store = self.store
+        return {"real_walls": self.real.get(number, pending_check(store, number)),
+                "nearby_placements": self.nearby.get(number, pending_nearby(store, number)),
+                "early_reflections": self.reflections.get(number, pending_reflections(store, number))}
+
+    def finalists(self) -> list[int]:
+        """讀得回來的前 N 席，照挑席順序。"""
+        return [seat.trial_number for seat in self.status.selection.candidates if "top_n" in seat.roles and seat.error is None]
+
+    def done_message(self) -> str:
+        """三件旁掛有沒算成的就各說一句，讓人知道那幾間只是少了對照，不是被淘汰。"""
+        checks = (("真牆對照", self.real), ("附近擺位", self.nearby), ("早反射提醒", self.reflections))
+        failed = [f"{name}有 {count} 間沒算成" for name, items in checks
+                  if (count := sum(item.state == "failed" for item in items.values()))]
+        return "細算完成" + "".join(f"；{item}，不影響入選" for item in failed)
 
     def _seat(self, number: int, error: str | None, pinned: StageOneComparisonIdentity | None) -> RefinedSeat:
         seat = RefinedSeat(trial_number=number, result_file=self.store.refine_result_path(number).relative_to(self.store.path).as_posix(),
@@ -137,8 +162,8 @@ def refine_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
             store.refine_dir.mkdir(exist_ok=True)
             _compute_batch(runner, jobs, compute, keep_stop_marker=keep_stop_marker)
         _compute_real_walls(runner, compute, previous, keep_stop_marker=keep_stop_marker)
-        failed = sum(check.state == "failed" for check in runner.real.values())
-        return runner.save("done", "細算完成" + (f"；真牆對照有 {failed} 間沒算成，不影響入選" if failed else ""))
+        _compute_attachments(runner, compute, previous, keep_stop_marker=keep_stop_marker)
+        return runner.save("done", runner.done_message())
     except StageOneRefineStopped:
         raise
     except UserStopped:
@@ -160,10 +185,7 @@ def _compute_real_walls(runner: _Refiner, compute: StageOneComputeFunction, prev
                         keep_stop_marker: bool) -> None:
     """前 N 席逐間換回真牆；一間一次計算，哪一間沒算成只記在它自己那一席。停止與程式換過不算「沒算成」，照舊中斷。"""
     spent = {seat.trial_number: seat.real_walls.seconds for seat in previous.results if seat.real_walls} if previous else {}
-    for seat in runner.status.selection.candidates:
-        if "top_n" not in seat.roles or seat.error is not None:
-            continue
-        number = seat.trial_number
+    for number in runner.finalists():
         _stop_if_marked(runner.store, keep_stop_marker)
         try:
             runner.real[number] = run_real_walls(runner.store, number, compute, spent.get(number), runner.records[number])
@@ -172,6 +194,35 @@ def _compute_real_walls(runner: _Refiner, compute: StageOneComputeFunction, prev
         except Exception as error:
             runner.real[number] = failed_check(runner.store, number, error)
         runner.save("selected", "空殼細算完成，正在換回真牆重算對照")
+    _stop_if_marked(runner.store, keep_stop_marker)
+
+
+def _compute_attachments(runner: _Refiner, compute: StageOneComputeFunction, previous: StageOneRefineStatus | None, *,
+                         keep_stop_marker: bool) -> None:
+    """前 N 席補兩份只提醒的附件（#1991）：先全部算純幾何的早反射（毫秒級），再逐間送附近擺位，一間一次計算。
+
+    任何一間沒算成只記在它自己那一份；停止與程式換過照舊中斷，已經存好的下次直接沿用。"""
+    results = previous.results if previous else ()
+    reflected = {seat.trial_number: seat.early_reflections for seat in results}
+    before = {seat.trial_number: seat.nearby_placements for seat in results}
+    for number in runner.finalists():
+        _stop_if_marked(runner.store, keep_stop_marker)
+        try:
+            runner.reflections[number] = run_reflections(runner.store, number, reflected.get(number))
+        except Exception as error:
+            runner.reflections[number] = failed_reflections(runner.store, number, f"早反射提醒沒算成：{type(error).__name__}：{plain_reason(error)}")
+    progress = "真牆對照與早反射提醒完成，正在算附近擺位（只提醒）"
+    runner.save("selected", progress)
+    for number in runner.finalists():
+        _stop_if_marked(runner.store, keep_stop_marker)
+        try:
+            runner.nearby[number] = run_nearby(runner.store, number, compute, shell=runner.records[number],
+                                               real=runner.real.get(number), previous=before.get(number))
+        except (UserStopped, IdentityChanged):
+            raise
+        except Exception as error:
+            runner.nearby[number] = failed_nearby(runner.store, number, plain_reason(error))
+        runner.save("selected", progress)
     _stop_if_marked(runner.store, keep_stop_marker)
 
 
