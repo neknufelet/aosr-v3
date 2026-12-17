@@ -17,6 +17,9 @@ from aosr.physics.furniture_paths import (
     furniture_reflection_coefficients,
     single_bounce_furniture_paths,
 )
+from tests.engine._fresnel_edge_cases import (
+    integrated_face, integrated_occlusion, integrated_window, reflection_amplitude,
+)
 from tests.engine._precision_contracts import contract_value
 
 # 判定檔第 3.1 節自選桌面算例的聲速與聲壓對照的介質條件。
@@ -82,16 +85,20 @@ def test_back_side_has_no_top_reflection(source_z: float, receiver_z: float) -> 
     assert all(path.face_direction != FaceDirection.TOP for path in paths)
 
 
-@pytest.mark.parametrize(("factor", "accepted"), [(0.5, True), (1.5, False)])
-def test_hit_boundary_band_preserves_real_unclipped_point(factor: float, accepted: bool) -> None:
+@pytest.mark.parametrize("factor", [0.5, 1.5])
+def test_hit_outside_the_edge_keeps_the_real_unclipped_point(factor: float) -> None:
+    """#702：反射點出了板邊，路徑照在、點不夾回板上；接觸界線內外都是板緣那個一半左右的強度，不在界線上開關。"""
     margin = contract_value("furniture_geometry_contact") * 8.0
     x = 0.4 + factor * margin
     paths = single_bounce_furniture_paths((x, -0.6, 1.05), (x, 0.6, 1.05),
                                           (table(),), c=TABLE_EXAMPLE_C, margin_m=margin)
-    top = tuple(path for path in paths if path.face_direction == FaceDirection.TOP)
-    assert bool(top) is accepted
-    if accepted:
-        assert top[0].hit[0] == x and top[0].hit[0] > 0.4
+    top, = (path for path in paths if path.face_direction == FaceDirection.TOP)
+    assert top.hit[0] == x and top.hit[0] > 0.4
+    frequencies = (125.0, 1000.0, 8000.0)
+    expected = [min(1.0, abs(integrated_face(top.face, top.hit, top.departure_direction, top.d_inc, top.d_refl, f)))
+                for f in frequencies]
+    assert reflection_amplitude(top, frequencies) == pytest.approx(expected, rel=1e-9)
+    assert 0.4 < expected[-1] < 0.6
 
 
 def test_path_order_and_outputs_are_bitwise_deterministic() -> None:
@@ -106,24 +113,22 @@ def test_path_order_and_outputs_are_bitwise_deterministic() -> None:
     assert repr(first) == repr(single_bounce_furniture_paths(*args, furniture, c=TABLE_EXAMPLE_C, margin_m=0.0))
 
 
-def test_each_leg_checks_every_box_including_reflecting_box(monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.geometry.furniture import segment_blocked_by_box
-    from aosr.physics import furniture_paths as core
-
+@pytest.mark.parametrize("blocker_x", [-0.3, 0.3])
+def test_each_leg_is_weakened_by_the_other_boxes(blocker_x: float) -> None:
+    """#702：別件家具擋在入射段或反射段，反射照 |1−W| 變弱；反射家具自己不算在遮擋裡。"""
     source, receiver = (-0.6, 0.0, 1.05), (0.6, 0.0, 1.05)
-    reflecting, remote = table(), table("remote", center=(4.0, 4.0, 0.5))
-    checked: list[tuple[Vec3, Vec3, FurnitureBox]] = []
-    def observe(start: Vec3, end: Vec3, box: FurnitureBox, *, margin_m: float) -> bool:
-        checked.append((start, end, box))
-        return segment_blocked_by_box(start, end, box, margin_m=margin_m)
-    monkeypatch.setattr(core, "segment_blocked_by_box", observe)
-    paths = core.single_bounce_furniture_paths(source, receiver, (reflecting, remote),
-                                              c=TABLE_EXAMPLE_C, margin_m=0.0)
-    path = next(path for path in paths if path.furniture_id == "table")
+    reflecting = table()
+    blocker = table("blocker", center=(blocker_x, 0.0, 0.8), width=0.2, depth=0.4, height=0.05)
+    paths = single_bounce_furniture_paths(source, receiver, (reflecting, blocker), c=TABLE_EXAMPLE_C, margin_m=0.0)
+    path = next(item for item in paths if item.furniture_id == "table" and item.face_direction == FaceDirection.TOP)
     assert path.hit == pytest.approx((0.0, 0.0, 0.6))
-    for item in (reflecting, remote):
-        assert (source, path.hit, item.box) in checked
-        assert (path.hit, receiver, item.box) in checked
+    assert path.occlusion_line == (source, path.hit, receiver) and path.occluders == (blocker.box,)
+    frequencies = (125.0, 1000.0, 8000.0)
+    expected = [min(1.0, abs(integrated_face(path.face, path.hit, path.departure_direction, path.d_inc, path.d_refl, f)))
+                * integrated_occlusion((source, path.hit, receiver), blocker.box.minimum_m, blocker.box.maximum_m, f)
+                for f in frequencies]
+    assert reflection_amplitude(path, frequencies) == pytest.approx(expected, rel=1e-9)
+    assert expected[-1] < 0.5 * float(reflection_amplitude(table_path(), frequencies)[-1])
 
 
 def test_no_furniture_has_no_single_bounce_paths() -> None:
@@ -151,14 +156,19 @@ def test_unit_correction_matches_wall_path_pressure_bitwise() -> None:
     assert tuple((z.real.hex(), z.imag.hex()) for z in got) == tuple((z.real.hex(), z.imag.hex()) for z in expected)
 
 
-def test_table_125hz_pressure_uses_square_root_energy() -> None:
+def test_table_125hz_pressure_uses_the_edge_window() -> None:
     path = table_path()
     coefficients, pressure = furniture_path_amplitude(path, (125.0,), (4.0 * PRESSURE_REFERENCE_RHO_C,),
                                                        rho_c=PRESSURE_REFERENCE_RHO_C, c=TABLE_EXAMPLE_C)
-    # 判定檔第 4.3 節：0.4732 是聲壓比，0.2239 是能量比。
     amplitude_ratio = abs(pressure[0]) * path.dist_m / abs(coefficients[0])
-    assert round(amplitude_ratio, 4) == 0.4732
-    assert round(amplitude_ratio ** 2, 4) == 0.2239
+    window = abs(integrated_face(path.face, path.hit, path.departure_direction, path.d_inc, path.d_refl, 125.0))
+    assert amplitude_ratio == pytest.approx(window, rel=1e-9)
+    # 判定檔第 4.3 節的低頻極限參照：0.2239 是能量比、0.4732 是聲壓比；#702 的積分在這裡比它大：
+    # 深 1.6 m 那條邊早過了截止（簡化式截在 1），精確式正在起伏的峰上，兩條邊相乘後仍在 1 以下、不用夾。
+    energy, = finite_size_energy((125.0,), path.face, path.departure_direction, d_inc=path.d_inc, d_refl=path.d_refl,
+                                 c=TABLE_EXAMPLE_C)
+    assert round(energy, 4) == 0.2239 and round(math.sqrt(energy), 4) == 0.4732
+    assert round(amplitude_ratio, 4) == 0.6264
 
 
 def test_path_amplitude_uses_the_paths_own_incidence_angle() -> None:
@@ -199,9 +209,11 @@ def test_assembled_amplitude_matches_hand_values_with_unequal_legs() -> None:
                                                       rho_c=PRESSURE_REFERENCE_RHO_C, c=TABLE_EXAMPLE_C)
     r = (z * cos_theta - PRESSURE_REFERENCE_RHO_C) / (z * cos_theta + PRESSURE_REFERENCE_RHO_C)
     for index, frequency in enumerate((125.0, 500.0)):
-        energy = _original_form_energy(frequency, 0.8, 1.6, cos_theta, d_inc, d_refl, TABLE_EXAMPLE_C)
+        # 桌頂兩邊相對反射點的起訖都是手寫的；入射平面是 x–z，x 那條邊的投影是 cosθ，y 那條不縮。
+        window = integrated_window(((-0.4 - hit_x, 0.4 - hit_x), (-0.8, 0.8)), (cos_theta, 1.0), cos_theta,
+                                   d_inc, d_refl, frequency)
         assert coefficients[index] == pytest.approx(complex(r))
-        assert abs(pressure[index]) == pytest.approx(abs(r) * math.sqrt(energy) / (d_inc + d_refl))
+        assert abs(pressure[index]) == pytest.approx(abs(r) * min(1.0, abs(window)) / (d_inc + d_refl))
 
 
 @pytest.mark.parametrize(("face", "source", "receiver", "in_plane_edge"), [
@@ -260,7 +272,7 @@ def test_furniture_modules_enter_physics_identity_but_stay_outside_modal_identit
     from aosr.reporting.modal_diagnosis import modal_identity, modal_import_closure
     from aosr.reporting.physics_identity import physics_import_closure
 
-    furniture_modules = {"aosr.physics.furniture_paths", "aosr.physics.finite_reflector",
+    furniture_modules = {"aosr.physics.furniture_paths", "aosr.physics.finite_reflector", "aosr.physics.fresnel_edge",
                          "aosr.reporting.furniture_layout"}
     assert furniture_modules <= set(physics_import_closure().modules)
     assert furniture_modules.isdisjoint(modal_import_closure().modules)

@@ -29,7 +29,6 @@ from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.materials.transfer_matrix import diffuse_incidence_angles_deg
 from aosr.physics import geometric_early_jax as early
 from aosr.physics.air_absorption import room_air_absorption_fraction
-from aosr.physics.geometric_lane import _unblocked_room_paths
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs, furniture_absorption_area_m2
@@ -187,8 +186,6 @@ def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple
             directions = plan_directions[index]
         else:
             raw = image_source_paths(item.room_m, item.source_m, item.receiver_m, item.sound_speed_m_s, max_order=int(max(table.order)))
-            if furniture is not None:
-                raw = list(_unblocked_room_paths(tuple(raw), item.source_m, item.receiver_m, furniture))
             directions = np.asarray([[(p.image[i]-item.receiver_m.as_tuple()[i])/p.dist_m for i in range(3)] for p in raw])
         geometries.append(reflection_geometry(table, directions, axis, settings))
         maxima = np.zeros((len(DirectionZone), len(table.frequencies_hz)))

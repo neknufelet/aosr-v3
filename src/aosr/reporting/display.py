@@ -31,7 +31,7 @@ FURNITURE_MATERIAL_NOTES = {"leather": "參考的是合成皮"}
 FURNITURE_WOOD_CLOUD_NOTE = "數值借用木質桌面那組估計值，懸空的板直接借用是近似"
 FURNITURE_SCATTERING_NOTE = "家具表面的粗糙散射第一版不算"
 FURNITURE_FINITE_SIZE_NOTE = ("有限尺寸鏡面修正的限制：原理論的前提「家具尺寸遠小於距離」對桌面與沙發不成立；"
-    "截止以上一律截在 1（精確式會略超過 1）；反射點靠板邊時會高估，最多約 6 dB；"
+    "板邊照菲涅耳積分逐頻漸變，係數夾在 1 以下（精確式會略超過 1）；"
     "只乘實數、沒有相位與邊緣繞射路徑；靠牆或接靠背的非自由邊會低估；只收矩形面。")
 FURNITURE_REVERBERATION_NOTE = "家具吸音只以整件吸音量計入、不分位置；低頻有限元素未含家具"
 FURNITURE_REVERBERATION_REPORT_NOTE = f"整房殘響與交接頻率：{FURNITURE_REVERBERATION_NOTE}"
@@ -40,7 +40,7 @@ FURNITURE_MODEL_TITLE = "家具模型說明"
 FURNITURE_TRANSMISSION_NOTE = "透射未算"
 FURNITURE_DIRECTIVITY_NOTE = "喇叭指向性往下的方向尚未獨立驗證，桌面反射強度靠這個假設"
 FURNITURE_FLUTTER_NOTE = "顫動警戒第一版只看三對牆，家具形成的平行面未評估"
-FURNITURE_BOUNDARY_NOTE = "遮擋邊界上的反射會突然出現或消失"
+FURNITURE_BOUNDARY_NOTE = "反射與遮擋在板邊照頻率漸變；斜天雲遮牆面反射仍可能有殘留跳動；直達聲仍是被擋就剔除"
 FURNITURE_COVERAGE_NOTE = "原本牆面覆蓋條件成立"
 # 第 11 條第 68 行，施工單批准的畫面改寫。
 FURNITURE_VALIDATION_NOTE = "家具反射只驗證公式實作一致，實際家具精度未驗證"

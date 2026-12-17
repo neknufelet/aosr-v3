@@ -57,8 +57,8 @@ def test_material_check_pairs_each_id_with_its_own_material(plain_report: Report
     data = load_input_document(document, CAPABILITIES, DIRECTIVITY)
     assert plain_report.path_table is not None
     header = plain_report.path_table.model_dump(mode="python")
-    header.update(furniture_ids=("a-shelf", "z-desk"), furniture_model="single_bounce_finite_size_v1",
-        blocked_wall_paths=(), furniture_materials=(
+    header.update(furniture_ids=("a-shelf", "z-desk"), furniture_model="single_bounce_fresnel_edge_v2",
+        blocked_wall_paths=(), blocked_wall_path_loss_db=(), furniture_materials=(
             {"furniture_id": "a-shelf", "material": "wood", "unknown_bands_hz": (63.0, 8000.0)},
             {"furniture_id": "z-desk", "material": "glass", "unknown_bands_hz": (63.0, 125.0, 8000.0)}))
     swapped = plain_report.model_copy(update={"path_table": PathTableSection.model_validate(header)})

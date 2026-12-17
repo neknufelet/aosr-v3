@@ -8,6 +8,8 @@
 - 散射係數跟著每個圖層的材料走（材料庫那一筆的 ``scattering``）；材料沒帶、或選硬牆，就用材料預設值。
 - 「硬牆」那一檔用 :data:`~aosr.config.shell_lane.SHELL_HARD_WALL_IMPEDANCE_RATIO` 倍 ρc。
 - 被擋掉的路徑：同一張路徑表把遮擋拿掉再算一次，多出來的那幾條就是被天雲、板子擋掉的。
+  這一頁的天雲、板子是 Rhino 檔裡的造型，不是方案的家具：造型遮擋仍是全頻硬判（整條有或沒有），沒有套用方案家具的
+  板邊漸變（#702，:mod:`aosr.physics.fresnel_edge`）。
 - 嵌在牆上的喇叭（貼著外殼或房內造型那一面）沿那一面的法線往空氣那一側挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
 """
 from __future__ import annotations

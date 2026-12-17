@@ -52,7 +52,7 @@ def test_real_furniture_result_page_and_plain_control(
             assert {element.inner_text() for element in page.locator("#furniture-notes p").all()
                     if element.is_visible()} == {
                 "透射未算", "喇叭指向性往下的方向尚未獨立驗證，桌面反射強度靠這個假設",
-                "遮擋邊界上的反射會突然出現或消失", ROUGH_SCATTERING, FINITE_LIMITATIONS}
+                "反射與遮擋在板邊照頻率漸變；斜天雲遮牆面反射仍可能有殘留跳動；直達聲仍是被擋就剔除", ROUGH_SCATTERING, FINITE_LIMITATIONS}
             assert FLUTTER in page.locator("#alerts > p").all_inner_texts()
             assert FLUTTER not in page.locator("#alerts h3").all_inner_texts()
             assert "家具模型：近似；音色平衡" in text

@@ -9,7 +9,9 @@ from aosr.scoring.contract_base import Flag
 
 _MODEL_FLAGS: Final[dict[str | None, tuple[Flag, ...]]] = {
     None: (),
+    # 第 1 版只剩讀回舊結果用（有限尺寸簡化式、全頻硬刪）；新結果一律第 2 版（票 #702），兩版分數不可比。
     "single_bounce_finite_size_v1": (Flag.FURNITURE_MODEL_APPROXIMATE,),
+    "single_bounce_fresnel_edge_v2": (Flag.FURNITURE_MODEL_APPROXIMATE,),
 }
 
 

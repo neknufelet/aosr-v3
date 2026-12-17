@@ -12,7 +12,7 @@
 更早到，所以拿第 K′ 階最早那一條當「沒算的路徑最早可能多早到」的下界：它已在窗外就照樣證明完整
 （主報表一開始就是上限那一階時會碰到），不在窗外才是證明不了。
 
-有家具時，牆面證明仍用沒過濾的鏡像幾何；補算列只過濾被擋牆面、不收家具列。
+有家具時，牆面證明只看鏡像幾何；補算列把家具擋的逐頻減弱（不刪）、不收家具列。
 牆面有窗外證明才標家具近似；家具參與的混合反射尚未納入。
 
 數值驗證範圍分組合（票 #1468，見 :func:`numerically_guarded_order`）：全向聲源、沒有家具的長方體，
@@ -56,7 +56,7 @@ def numerically_guarded_order(*, plan_room: bool, source_model_kind: SourceModel
     """補算列守到第幾階：全向、沒有家具的長方體守到 SHOEBOX_WINDOW_GUARDED_ORDER_K，其他組合照舊第 3 階。
 
     牆面材料不分：整面固定阻抗、分區、構造牆的路徑組裝都有考卷（構造的隨角阻抗本身另由 TMM 凍結答案守）。
-    解析指向性與家具過濾第 4 階以上沒有逐條考卷（#1468 留待）。執行時才讀模組常數，診斷副本可換回主線範圍。
+    解析指向性與家具遮擋第 4 階以上沒有逐條考卷（#1468 留待）。執行時才讀模組常數，診斷副本可換回主線範圍。
     """
     if plan_room or furnished or source_model_kind is not SourceModelKind.OMNIDIRECTIONAL:
         return NUMERICALLY_GUARDED_ORDER_K
@@ -166,7 +166,7 @@ class ReflectionWindow(BaseModel):
 def _coverage_from_geometry(
     inputs: ReportInput, window_s: float,
 ) -> tuple[int, float, float | None]:
-    """逐階檢查未過濾的牆面鏡像全集，不傳家具。
+    """逐階檢查牆面鏡像全集，不傳家具（家具只減弱、不改到達時間）。
 
     單調性只對沒過濾的全集成立：倖存高階路徑的低階同伴可能被家具擋住，
     因此不能用過濾後的最早到達作窗外證明。
@@ -255,7 +255,7 @@ def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scat
                  window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                  contact_rel: float | None, plan_impedance: PlanImpedance | None) -> ReflectionWindow:
     """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界（:func:`~aosr.physics.shell_paths.shell_window_paths`），
-    補算列與能量照房間殼的路徑表；有家具時跟長方體那一路一樣只濾牆面列、coverage 寫 approximate。"""
+    補算列與能量照房間殼的路徑表；有家具時跟長方體那一路一樣只減弱牆面列、coverage 寫 approximate。"""
     from aosr.physics.plan_report_paths import plan_window_rows
 
     assert inputs.plan is not None

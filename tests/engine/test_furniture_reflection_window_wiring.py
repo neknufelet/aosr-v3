@@ -1,4 +1,4 @@
-"""桌面手算場景：牆面證明維持全集，補算列只移除被擋的牆面路徑。"""
+"""桌面手算場景：牆面證明維持全集，補算列一條不少，被擋的照頻率減弱（票 #702）。"""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -8,7 +8,7 @@ import pytest
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics import report_io
-from aosr.physics.furniture_paths import filter_room_paths
+from aosr.physics.furniture_paths import occluded_room_paths
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.furniture_scene import furniture_lane_inputs, furniture_scene
@@ -17,6 +17,7 @@ from aosr.physics.report_path_table import PathTableData, build_path_table
 from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K, SUPPORTED_MAX_ORDER, image_source_paths
 from aosr.physics.report_io import solver_inputs as _flow_inputs
 from tests.engine import _furniture_energy_cases as case
+from tests.engine import _furniture_third_order_case as third
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine.test_reflection_window import _row_key
@@ -56,25 +57,35 @@ def table(data: report_io.ReportInput, order: int) -> PathTableData:
         source_model=solved.source_model, furniture=furniture, furniture_rows=False)
 
 
-def test_desk_removes_only_the_two_blocked_extra_wall_paths() -> None:
+def test_desk_fades_the_two_blocked_extra_wall_paths_and_keeps_every_row() -> None:
     empty, furnished = window(inputs(furnished=False), 0.015), window(inputs(), 0.015)
     blocked = {("floor", "ceiling"), ("ceiling", "floor")}
     assert blocked <= {row.wall_sequence for row in empty.rows}
-    assert tuple(_row_key(row) for row in furnished.rows) == tuple(
-        _row_key(row) for row in empty.rows if row.wall_sequence not in blocked)
+    assert tuple((row.order, row.wall_sequence, row.delay_s) for row in furnished.rows) == tuple(
+        (row.order, row.wall_sequence, row.delay_s) for row in empty.rows)
+    by_walls = {tuple(wall for bounce in path.bounces for wall in bounce.walls): path for path in image_source_paths(
+        case.ROOM, case.SOURCE, case.RECEIVER, case.SPEED, max_order=2)}
+    box = case.lane_inputs((case.desk(),)).furniture[0].box
+    for faded, clear in zip(furnished.rows, empty.rows, strict=True):
+        ratio = [a / b for a, b in zip(faded.relative_direct_energy, clear.relative_direct_energy, strict=True)]
+        hand = third.occlusion_by_hand(by_walls[faded.wall_sequence], [box], case.SOURCE.as_tuple(),
+                                       case.RECEIVER.as_tuple(), FREQUENCIES, case.SPEED)
+        assert ratio == pytest.approx([factor ** 2 for factor in hand], rel=1e-9)
+        if faded.wall_sequence in blocked:
+            assert 0.0 < min(ratio) < 0.5
     assert furnished.computed_order_k == empty.computed_order_k == 2
     assert furnished.coverage == "approximate" and empty.coverage == "complete"
     assert furnished.furniture_ids == ("desk",)
     assert furnished.next_uncomputed_earliest_relative_s == pytest.approx(0.0178142, abs=0.0000001)
 
 
-def test_wall_proof_never_uses_the_filtered_earliest_arrival() -> None:
+def test_wall_proof_is_the_same_with_furniture() -> None:
     empty = window(inputs(furnished=False, order=3), 0.0235)
     furnished = window(inputs(order=3), 0.0235)
     assert furnished.computed_order_k == empty.computed_order_k == 4
     assert furnished.next_uncomputed_earliest_relative_s == empty.next_uncomputed_earliest_relative_s
     assert furnished.next_uncomputed_earliest_relative_s == pytest.approx(0.0281190, abs=0.0000001)
-    assert empty.rows and not furnished.rows
+    assert empty.rows and [row.wall_sequence for row in furnished.rows] == [row.wall_sequence for row in empty.rows]
 
 
 def test_window_ids_follow_normalized_input_not_declaration_order() -> None:
@@ -95,7 +106,7 @@ def test_unprovable_furniture_window_keeps_ids() -> None:
 
 @pytest.mark.parametrize(("order", "seconds"), [(1, 0.001), (1, 0.015), (3, 0.0235), (3, 0.04), (3, 1.0)])
 def test_furniture_keeps_wall_proof_and_limits_numeric_validation_to_order_three(order: int, seconds: float) -> None:
-    """家具不改牆面證明；數值驗證：沒家具的長方體守到第 8 階，有家具（過濾沒有逐條考卷）照舊只守到第 3 階（#1468）。"""
+    """家具不改牆面證明；數值驗證：沒家具的長方體守到第 8 階，有家具（遮擋沒有逐階考卷）照舊只守到第 3 階（#1468）。"""
     empty, furnished = window(inputs(furnished=False, order=order), seconds), window(inputs(order=order), seconds)
     assert furnished.coverage != "complete"
     assert furnished.furniture_ids == ("desk",)
@@ -158,9 +169,9 @@ def _plate(furniture_id: str, x: float, y: float) -> AbsoluteFurniture:
         width_m=0.5, depth_m=0.5, height_m=0.05, bottom_center_m=(x, y, 1.5), yaw_deg=0.0)
 
 
-def test_filtered_wall_proof_would_miss_a_surviving_third_order_path() -> None:
+def test_wall_proof_from_clear_paths_only_would_miss_a_third_order_path() -> None:
     """真正的反例（第六步物理審查找到）：聲源、接收點正上方各一片小板，擋掉第 2 階的地板與天花；
-    第 3 階有一條倖存、比第 2 階倖存最早還早。用過濾後的最早當證明會停在 1 階、漏掉它。"""
+    第 3 階有一條倖存、比第 2 階倖存最早還早。只看沒被擋的當證明會停在 1 階、漏掉它。"""
     room, source, receiver = (20.0, 20.0, 2.5), (9.0, 10.0, 1.25), (11.0, 10.0, 1.25)
     items = (_plate("over-receiver", *receiver[:2]), _plate("over-source", *source[:2]))
     document = inputs(furnished=False).model_dump(mode="json")
@@ -169,7 +180,8 @@ def test_filtered_wall_proof_would_miss_a_surviving_third_order_path() -> None:
     data = report_io.load_input_document(document, CAPABILITIES, DIRECTIVITY)
     boxes, margin_m = furniture_scene(items, room, contact_rel=case.CONTACT_REL)
     paths = image_source_paths(Room(*room), Point(*source), Point(*receiver), data.sound_speed_m_s, max_order=3)
-    kept, _ = filter_room_paths(tuple(paths), source, receiver, boxes, margin_m=margin_m)
+    hidden = occluded_room_paths(paths, source, receiver, boxes, margin_m=margin_m)
+    kept = [path for path in paths if path.identity not in hidden]
     direct = next(path.delay_s for path in paths if path.order == 0)
     second = min(path.delay_s for path in kept if path.order == 2) - direct
     third = min((path for path in kept if path.order == 3), key=lambda path: path.delay_s)
@@ -187,8 +199,9 @@ def test_screen_next_order_ignores_furniture_blocking() -> None:
     assert screened.pairs == empty.pairs
     paths = tuple(image_source_paths(case.ROOM, case.SOURCE, case.RECEIVER, case.SPEED, max_order=4))
     lane = case.lane_inputs((case.desk(),))
-    kept, _ = filter_room_paths(paths, case.SOURCE.as_tuple(), case.RECEIVER.as_tuple(), lane.furniture,
-                                margin_m=lane.margin_m)
+    hidden = occluded_room_paths(paths, case.SOURCE.as_tuple(), case.RECEIVER.as_tuple(), lane.furniture,
+                                 margin_m=lane.margin_m)
+    kept = [path for path in paths if path.identity not in hidden]
     assert min(path.delay_s for path in kept if path.order == 4) != min(path.delay_s for path in paths if path.order == 4)
 
 

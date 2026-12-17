@@ -250,7 +250,7 @@ def test_absence_codes_cannot_all_mislabel_channel_coverage(approximate: bool) -
         CategoryEvaluation.model_validate_json(encoded)
 
 
-@pytest.mark.parametrize("model", [None, "single_bounce_finite_size_v1"])
+@pytest.mark.parametrize("model", [None, "single_bounce_fresnel_edge_v2"])
 @pytest.mark.parametrize("role", ["left", "right"])
 def test_furniture_model_checks_each_primary_channel(model: str | None, role: str) -> None:
     records = fixtures._pair()
@@ -267,7 +267,7 @@ def test_furniture_model_checks_each_primary_channel(model: str | None, role: st
 
 @pytest.mark.parametrize("model, message", [
     (None, "沒有家具模型時，聲道覆蓋不准是近似"),
-    ("single_bounce_finite_size_v1", "有家具模型時，聲道覆蓋不准是完整"),
+    ("single_bounce_fresnel_edge_v2", "有家具模型時，聲道覆蓋不准是完整"),
 ])
 def test_furniture_model_checks_surrounding_channel_coverage(model: str | None, message: str) -> None:
     records = _surrounding_records()

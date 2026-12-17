@@ -81,7 +81,8 @@ class PathRow(FactsModel):
             "逐路徑能量",
             "1",
             "牆面列為 (1−散射)^階數 × |路徑壓力|² ÷ |同頻點直達壓力|²；家具列為 "
-            "|家具路徑壓力|² ÷ |同頻點直達壓力|²，不乘整房散射，聲壓已含有限尺寸修正 √(K₁K₂)；"
+            "|家具路徑壓力|² ÷ |同頻點直達壓力|²，不乘整房散射，聲壓已含板邊係數 min(1,|W|)；"
+            "有家具時牆面列的路徑壓力已含家具遮擋的板邊係數 min(1,|1−W|)；"
             "解析近似時分子分母都乘了 D；直達列為 1（0 dB 基準），不含同階內干涉。"
             "報表逐階能量是同階複數壓力相加後再"
             "取模平方；兩者刻意不同，不可拿來互相驗證",
@@ -147,11 +148,17 @@ class PathTableSection(FactsModel):
     )
     furniture_ids: tuple[str, ...] | None = Field(default=None, exclude_if=lambda value: value is None,
         json_schema_extra=facts("家具代號清單", "1", "本表使用的全部輸入家具，按代號排序；沒有家具時省略", NOT_MEASURED))
-    furniture_model: Literal["single_bounce_finite_size_v1"] | None = Field(
+    furniture_model: Literal["single_bounce_finite_size_v1", "single_bounce_fresnel_edge_v2"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        json_schema_extra=facts("家具模型", "1", "家具一次反射、有限尺寸鏡面修正；沒有家具時省略", NOT_MEASURED))
+        json_schema_extra=facts("家具模型", "1", "家具一次反射；v2 的反射與遮擋都乘板邊菲涅耳係數（逐頻漸變、夾在 1 以下），"
+            "v1 是舊結果：有限尺寸簡化式、被擋的牆面路徑整條移除；兩版分數不可比。沒有家具時省略", NOT_MEASURED))
     blocked_wall_paths: tuple[tuple[str, ...], ...] | None = Field(default=None, exclude_if=lambda value: value is None,
-        json_schema_extra=facts("被家具擋住的牆面路徑", "1", "移除路徑的 wall_sequence，保留原路徑列舉順序；沒有家具時省略", NOT_MEASURED))
+        json_schema_extra=facts("被家具擋住的牆面路徑", "1", "中心線穿過家具的路徑的 wall_sequence，保留原路徑列舉順序；v2 這些路徑仍在路徑列裡、能量照頻率減弱，"
+            "v1 是整條移除；沒有家具時省略", NOT_MEASURED))
+    blocked_wall_path_loss_db: tuple[float, ...] | None = Field(default=None, exclude_if=lambda value: value is None,
+        json_schema_extra=facts("被家具擋住的牆面路徑少了幾 dB", "dB",
+            "跟 blocked_wall_paths 一項對一項：遮擋倍率在本表頻率軸上的平均能量換成少掉的分貝（正數）；"
+            "v1 整條移除、沒有這一格；沒有家具時省略"))
     furniture_materials: tuple[PathFurnitureMaterial, ...] | None = Field(default=None, exclude_if=lambda value: value is None,
         json_schema_extra=facts("家具材質清單", "1", "每件輸入家具一筆，按代號排序；估計，非本件實測；沒有家具時省略", NOT_MEASURED))
 
@@ -160,7 +167,7 @@ class PathTableSection(FactsModel):
         row_ids = {row.furniture_id for row in self.rows if row.furniture_id is not None}
         metadata = (self.furniture_model, self.blocked_wall_paths, self.furniture_materials)
         if self.furniture_ids is None:
-            if row_ids or any(value is not None for value in metadata):
+            if row_ids or self.blocked_wall_path_loss_db is not None or any(value is not None for value in metadata):
                 raise ValueError("表頭沒有家具時，路徑列與表頭不准帶家具資料")
             return self
         ids = self.furniture_ids
@@ -168,6 +175,10 @@ class PathTableSection(FactsModel):
             raise ValueError("家具代號清單必須非空、唯一且按代號排序")
         if any(value is None for value in metadata):
             raise ValueError("有家具時，家具模型、被擋牆面路徑與家具材質必須齊全")
+        losses = self.blocked_wall_path_loss_db
+        if (losses is None) != (self.furniture_model == "single_bounce_finite_size_v1") or (
+                losses is not None and len(losses) != len(self.blocked_wall_paths or ())):
+            raise ValueError("第 2 版家具模型的被擋牆面路徑要一條一個少掉的分貝；第 1 版沒有這一格")
         if tuple(item.furniture_id for item in self.furniture_materials or ()) != ids or not row_ids <= set(ids):
             raise ValueError("表頭家具代號必須等於輸入材質清單，且涵蓋每條家具反射列")
         return self

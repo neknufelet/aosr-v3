@@ -64,7 +64,7 @@ def test_slanted_reflection_point_beyond_two_edges_uses_the_corner_distance() ->
              center[2] + along_width * first[2] + along_depth * second[2])
     row = FurniturePath(wall_sequence=("furniture",), furniture_id="cloud",
                         furniture_face=FaceDirection.BOTTOM, reflection_point_m=point,
-                        direction_angles=PathAngles(elevation_deg=-25.0))
+                        direction_angles=PathAngles(elevation_deg=-25.0), relative_direct_energy=(0.1,))
     # 修好前回 1.000e-12（只看到比較近的那一條邊）；座標回算的誤差在 0.001 pm 以下。
     assert _edge_distance(row, box) == pytest.approx(4.123105625617661e-12, abs=1e-15)
 
@@ -83,8 +83,8 @@ def test_axis_aligned_positive_contact_margin_preserves_origin_main_boundary() -
                                   (3.5, 1.0000000000000004, 1.25), box, margin_m=tiny_margin) is True
 
 
-def test_axis_aligned_table_corner_edge_distance_matches_origin_main() -> None:
-    """正放桌頂角外合法反射點的報表邊距必須維持 origin/main 的 1.000088900582341e-12 m。"""
+def test_axis_aligned_table_corner_distance_is_the_same_rule_as_slanted() -> None:
+    """正放桌頂角外的反射點也量到角。#702 起反射點可以離板子很遠，只看較近那一條邊的延長線會把遠處說成貼邊。"""
     base = scheme()
     purpose = load_quality_targets(config_path("quality_targets.toml")).purpose(base.purpose)
     contact_rel = contract_value("furniture_geometry_contact")
@@ -102,7 +102,9 @@ def test_axis_aligned_table_corner_edge_distance_matches_origin_main() -> None:
     assert math.dist(source, hit) + math.dist(hit, receiver) == 1.118033988749895
     result = document(base, {("left", "main"): (path("table", point=hit),)})
     (distance,) = baseline_boundary_distances(result, purpose=purpose, contact_rel=contact_rel)
-    assert distance.edge_distance_m == 1.000088900582341e-12
+    # 桌角在 (3.5, 5.0)：兩軸各超出約 1 pm、4 pm。以前回較近那一軸的 1.000088900582341e-12。
+    assert hit[0] - 3.5 == 1.000088900582341e-12
+    assert distance.edge_distance_m == pytest.approx(math.hypot(hit[0] - 3.5, hit[1] - 5.0), abs=1e-15)
 
 
 def test_zero_contact_margin_direct_line_crossing_slanted_cloud_is_blocked() -> None:
@@ -142,7 +144,10 @@ def test_tilted_zero_margin_snap_is_scoped_to_reflection_point_and_face() -> Non
     paths = single_bounce_furniture_paths(
         source, receiver, (Furniture("cloud", box), Furniture("reflector", reflector)), c=343.0, margin_m=0.0,
     )
-    assert all(item.furniture_id != "reflector" for item in paths)
+    # #702 起被擋的家具反射不刪、改照頻率減弱：斜天雲要在那條路徑的遮擋名單裡，遮擋判定本身照舊說入射段被擋。
+    reflected = [item for item in paths if item.furniture_id == "reflector"]
+    assert reflected and all(item.occluders == (box,) for item in reflected)
+    assert all(segment_blocked_by_box(source, item.hit, box, margin_m=0.0) for item in reflected)
     # 3) 斜天雲自己的合法底部反射點仍可完成一次反射路徑，不因捨入進底面幾個 ulp 而遺失。
     kept = single_bounce_furniture_paths((0.8, 1.2, 1.0), (2.5, 2.2, 0.8), (Furniture("cloud", box),),
                                          c=343.0, margin_m=0.0)

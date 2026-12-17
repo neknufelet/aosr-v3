@@ -60,6 +60,7 @@ CLOSURE = (
     'aosr.physics.fem_sweep',
     'aosr.physics.fem_sweep_systems',
     'aosr.physics.finite_reflector',
+    'aosr.physics.fresnel_edge',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
     'aosr.physics.geometric_early_dense',
@@ -245,4 +246,7 @@ PYTHON_MINOR = (3, 12)
 # #1759 物理變更（數字逐位不變）：runtime 的 _THREAD_ENV 加入 PJRT_NPROC 釘住 OpenXLA CPU 執行緒池；閉包與資料清單不變，依正式 physics_identity_parts 重錄。
 # #1974 物理變更（數字逐位不變）：只看房間與材料的求解拆成可共用的一份、單題內逐對重複的查表只算一次；
 # 閉包多 room_preparation 與 shared_normal_rows 兩支，資料清單不變，依正式 physics_identity_parts 重錄（舊存的物理結果需重算）。
-CODE_DIGEST = "c3244a8894065e7239b347bb52375a29ac5288d3ea5cf25baa9055420148e91b"
+# #702 物理變更（有家具時數字會變；沒有家具時逐位不變，兩版整份結果比過）：家具反射與遮擋改用板邊菲涅耳係數，逐頻漸變、夾在 1 以下，
+# 取代有限尺寸簡化式與「中心線被擋就整條刪」；直達照舊硬判。家具模型代號升第 2 版，路徑表多一格被擋路徑少幾分貝。
+# 閉包多 fresnel_edge 一支，資料清單不變，模態身分逐字不變；正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
+CODE_DIGEST = "d56e14ff857d8853dd42cd9476a502e64107d6dd585055434fe73aa510d3dd99"

@@ -21,7 +21,8 @@ from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import amplitude_jax as aj
 from aosr.physics.furniture_scene import FurnitureLaneInputs
-from aosr.physics.geometric_lane import _add_furniture_pressure, _unblocked_room_paths, _wall_areas
+from aosr.physics.furniture_paths import room_path_transmission
+from aosr.physics.geometric_lane import _add_furniture_pressure, _wall_areas, require_clear_direct_path
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.room_paths import image_source_paths
@@ -79,7 +80,7 @@ def _pair_table(
 ) -> EarlyPairTable:
     paths = image_source_paths(room, source, receiver, c, max_order=order)
     if furniture is not None:
-        paths = list(_unblocked_room_paths(tuple(paths), source, receiver, furniture))
+        require_clear_direct_path(source, receiver, furniture)
     table = aj.build_path_table(paths, receiver.as_tuple(), axis, rectangle_zones_by_wall=zones)
     table.direct_index()
     directed = directivity_to_apply(model)
@@ -89,6 +90,9 @@ def _pair_table(
                                         source=source, aim=directed[1], params=directed[0]))
     pressure = (0j,)*len(axis)
     if furniture is not None:
+        # 家具遮擋是每條路徑逐頻的實數倍率（直達恆 1），跟指向性同一個通道乘進去。
+        directivity = directivity * room_path_transmission(paths, source.as_tuple(), receiver.as_tuple(),
+                                                           furniture.furniture, axis, c=c, margin_m=furniture.margin_m)
         pressure = _add_furniture_pressure(pressure, furniture, source, receiver, axis, rho_c, c, model)
     return EarlyPairTable(table, directivity, np.asarray(pressure, dtype=np.complex128))
 

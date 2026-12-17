@@ -17,8 +17,10 @@ from tests.engine._furniture_scheme_results import twodesks_k1_result as twodesk
 # 家具決策紙第 10、11、17 條原文；第 11 條僅接上施工單指定主詞。
 ROUGH_SCATTERING = "家具表面的粗糙散射第一版不算"
 FINITE_LIMITATIONS = ("有限尺寸鏡面修正的限制：原理論的前提「家具尺寸遠小於距離」對桌面與沙發不成立；"
-    "截止以上一律截在 1（精確式會略超過 1）；反射點靠板邊時會高估，最多約 6 dB；"
+    "板邊照菲涅耳積分逐頻漸變，係數夾在 1 以下（精確式會略超過 1）；"
     "只乘實數、沒有相位與邊緣繞射路徑；靠牆或接靠背的非自由邊會低估；只收矩形面。")
+# #702 起聲源與座位都在外側的面都有一列：頂面之外，有的座位點還有朝 +x 的側面（鏡面點在面外）。
+SEAT_SURFACES = {FaceDirection.TOP: "沙發（seat）頂面", FaceDirection.X_PLUS: "沙發（seat）朝 +x 的面"}
 WOOD_CLOUD_ESTIMATE = "數值借用木質桌面那組估計值，懸空的板直接借用是近似"
 
 
@@ -46,14 +48,15 @@ def test_furniture_coverage_validation_and_exact_surface_row(scheme_pair: tuple[
         for raw, shown in zip(ordered, channel.paths, strict=True):
             if raw in furniture_paths:
                 table_row = pair.report.path_table.rows[raw.source_index]
-                assert (table_row.furniture_id, table_row.furniture_face) == ("seat", FaceDirection.TOP)
-                assert shown.surface_text == "沙發（seat）頂面"
+                assert table_row.furniture_id == "seat" and table_row.furniture_face is not None
+                assert shown.surface_text == SEAT_SURFACES[table_row.furniture_face]
                 found.add((table_row.furniture_id, table_row.furniture_face))
             else:
                 assert not shown.surface_text
-    assert found == {("seat", FaceDirection.TOP)}
+    assert found == {("seat", FaceDirection.TOP)}  # 主位那兩支只照得到頂面；側面那一列在別的座位點
+    # 每一對都照得到沙發的某一面，所以每一對都帶家具那半句。
     assert {channel.validation_text for channel in view.reflections} == {
-        "牆面：已驗證", "牆面：已驗證；家具反射只驗證公式實作一致，實際家具精度未驗證"}
+        "牆面：已驗證；家具反射只驗證公式實作一致，實際家具精度未驗證"}
 
 
 def test_surface_names_the_piece_the_row_points_at_not_the_first_piece(scheme_pair: tuple[SchemeResult, ...]) -> None:
@@ -72,7 +75,7 @@ def test_surface_names_the_piece_the_row_points_at_not_the_first_piece(scheme_pa
                     if (item.speaker_id, item.receiver_id) == (channel.speaker_id, channel.receiver_id))
         shown += [furniture_surface(path, pair, scheme) for path in channel.reflections
                   if path.source is ReflectionSource.PATH_TABLE and path.wall_sequence == ("furniture",)]
-    assert shown and set(shown) == {"沙發（seat）頂面"}
+    assert shown and set(shown) == set(SEAT_SURFACES.values())
 
 
 def test_furniture_section_ranking_reverb_flutter_and_response(scheme_pair: tuple[SchemeResult, ...]) -> None:
@@ -82,7 +85,7 @@ def test_furniture_section_ranking_reverb_flutter_and_response(scheme_pair: tupl
     assert view.furniture_reason == ("已含家具一次反射、遮擋與有限尺寸鏡面修正；未含家具與牆之間的多次反射、"
                                      "完整繞射；家具吸音只以整件吸音量計入整房殘響與交接頻率，不分位置")
     assert set(view.furniture_notes) == {"透射未算", "喇叭指向性往下的方向尚未獨立驗證，桌面反射強度靠這個假設",
-                                         "遮擋邊界上的反射會突然出現或消失", ROUGH_SCATTERING, FINITE_LIMITATIONS}
+                                         "反射與遮擋在板邊照頻率漸變；斜天雲遮牆面反射仍可能有殘留跳動；直達聲仍是被擋就剔除", ROUGH_SCATTERING, FINITE_LIMITATIONS}
     prefix, subject = view.ranking_approximation_text.split("；")
     assert prefix == "家具模型：近似"
     suffix = "以近似模型參與第二階段第一版的擺位排名"
@@ -186,7 +189,8 @@ def test_real_k1_furniture_faces_and_window_extension_surfaces(twodesks_k1_resul
                 assert furniture_surface(spoofed, pair, result.scheme) == ""
             elif raw.wall_sequence == ("furniture",):
                 furniture_surfaces.add(shown.surface_text)
-    assert furniture_surfaces == {"天雲（cloud）底面", "書桌（desk-l）頂面", "書桌（desk-r）頂面"}
+    assert furniture_surfaces == {"天雲（cloud）底面", "書桌（desk-l）頂面", "書桌（desk-r）頂面",
+                                  "書桌（desk-l）朝 +x 的面", "書桌（desk-r）朝 -x 的面"}
     assert extensions and all(text == "" for text in extensions)
 
 

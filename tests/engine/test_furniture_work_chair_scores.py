@@ -36,8 +36,11 @@ def test_work_scheme_with_saved_chair_uses_accepted_new_scores() -> None:
 
     assert row.status is CandidateStatus.RANKABLE
     assert costs["reverberation"] == "0.22538"
-    assert costs["timbre_balance"] == "0.80877"
+    # #702（板邊平滑過渡，Florian 2026-12-17）：同一份方案在改動前主線是音色 0.80877、反射 0.09534、總代價 1.12949；
+    # 新值來自桌面反射與被桌板擋的牆面路徑改成逐頻漸變，殘響等其他三類不變。新數字隨 #702 一起送 Florian 合併前核准。
+    assert costs["timbre_balance"] == "0.79140"
+    assert costs["channel_matching"] == costs["listening_area_stability"] == "0.00000"
     # #1984（早期反射時間權重、家用側牆 −6 dB，Florian 2026-12-16）：只換回舊登記簿數字同跑仍是 1.13087；新值只有反射那一類
-    # 從 0.09672 變 0.09534（直接從路徑表逐條手算相同），總代價跟著少 0.00138。
-    assert costs["reflections_and_echo"] == "0.09534"
-    assert format(row.total_cost, ".5f") == "1.12949"
+    # 從 0.09672 變 0.09534（直接從路徑表逐條手算相同），總代價跟著少 0.00138。以下是再疊上 #702 的值。
+    assert costs["reflections_and_echo"] == "0.08969"
+    assert format(row.total_cost, ".5f") == "1.10647"

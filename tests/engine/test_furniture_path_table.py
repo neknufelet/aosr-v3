@@ -89,21 +89,35 @@ def test_furniture_row_matches_hand_top_geometry_and_shared_pressure(model: Sour
                for row in table.rows if row.wall_sequence != ("furniture",))
 
 
-def test_floor_is_removed_and_named_in_header() -> None:
+def _walls_only(table: PathTableData) -> dict[tuple[str, ...], tuple[float, ...]]:
+    return {row.wall_sequence: row.relative_direct_energy for row in table.rows if row.furniture_id is None}
+
+
+def assert_floor_fades_and_the_loss_is_reported(table: PathTableData) -> None:
+    """地板那一條留在列裡、越高頻越弱；表頭的分貝就是有家具除以沒家具的頻點平均能量比。"""
+    with_desk, empty = _walls_only(table), _walls_only(built_table(items=None))
+    assert with_desk.keys() == empty.keys()
+    ratio = [a / b for a, b in zip(with_desk[("floor",)], empty[("floor",)], strict=True)]
+    assert 1.0 > ratio[0] > ratio[-1]
+    assert ratio[-1] < 0.25
+    assert table.blocked_wall_path_loss_db == pytest.approx((-10.0 * math.log10(sum(ratio) / len(ratio)),))
+
+
+def test_floor_is_attenuated_and_named_in_header() -> None:
     table = built_table()
-    assert ("floor",) not in tuple(row.wall_sequence for row in table.rows)
+    assert_floor_fades_and_the_loss_is_reported(table)
     assert table.blocked_wall_paths == (("floor",),)
     section = PathTableSection.model_validate(asdict(table))
     assert section.blocked_wall_paths == (("floor",),)
     assert section.furniture_ids == ("desk",)
-    assert section.furniture_model == "single_bounce_finite_size_v1"
+    assert section.furniture_model == "single_bounce_fresnel_edge_v2"
     assert section.furniture_materials is not None
     assert tuple((m.furniture_id, m.material, m.unknown_bands_hz) for m in section.furniture_materials) == (
         ("desk", "wood", (63.0, 8000.0)),)
 
 
 def _crosses_desk(start: Vec3, end: Vec3) -> bool:
-    # 考卷自己的分軸夾區間；不呼叫產品的線段遮擋與 filter_room_paths。
+    # 考卷自己的分軸夾區間；不呼叫產品的線段遮擋與 occluded_room_paths。
     enter, leave = 0.0, 1.0
     margin = case.CONTACT_REL * 6.0
     for axis, (low, high) in enumerate(((2.6, 3.4), (1.2, 2.8), (0.5, 0.6))):
@@ -122,16 +136,19 @@ def _crosses_desk(start: Vec3, end: Vec3) -> bool:
 def test_blocked_wall_paths_keep_original_enumeration_order() -> None:
     original = image_source_paths(case.ROOM, case.SOURCE, case.RECEIVER, case.SPEED, max_order=3)
     blocked: list[tuple[str, ...]] = []
-    kept: list[tuple[str, ...]] = []
+    every: list[tuple[str, ...]] = []
     for path in original:
         vertices = (case.SOURCE.as_tuple(), *(bounce.point for bounce in reversed(path.bounces)), case.RECEIVER.as_tuple())
         sequence = tuple(wall for bounce in path.bounces for wall in bounce.walls)
-        target = blocked if any(_crosses_desk(start, end) for start, end in zip(vertices, vertices[1:])) else kept
-        target.append(sequence)
+        every.append(sequence)
+        if any(_crosses_desk(start, end) for start, end in zip(vertices, vertices[1:])):
+            blocked.append(sequence)
     table = built_table(order=3)
     assert blocked and any(len(sequence) > 1 for sequence in blocked)
     assert table.blocked_wall_paths == tuple(blocked)
-    assert tuple(row.wall_sequence for row in table.rows if row.furniture_id is None) == tuple(kept)
+    assert tuple(row.wall_sequence for row in table.rows if row.furniture_id is None) == tuple(every)
+    assert table.blocked_wall_path_loss_db is not None and len(table.blocked_wall_path_loss_db) == len(blocked)
+    assert all(loss > 0.0 for loss in table.blocked_wall_path_loss_db)
 
 
 def test_third_order_two_pieces_rows_match_hand_pressures_and_own_blocked_list() -> None:
@@ -151,7 +168,7 @@ def test_third_order_two_pieces_rows_match_hand_pressures_and_own_blocked_list()
         return tuple(wall for bounce in path.bounces for wall in bounce.walls)
 
     assert table.blocked_wall_paths == tuple(sequence(path) for path in blocked)
-    assert tuple(row.wall_sequence for row in table.rows if row.furniture_id is None) == tuple(map(sequence, kept))
+    assert tuple(row.wall_sequence for row in table.rows if row.furniture_id is None) == tuple(map(sequence, paths))
     direct = apply_pressure_factor([path for path in kept if path.order == 0], third.RECEIVER, third.FREQUENCIES,
         SourceModel.TWO_PARAMETER, source=third.SOURCE, aim=third.AIM, params=third.CURVE)[0]
     impedances = {item.furniture_id: values for item, values in third.pieces(third.FREQUENCIES)}
@@ -209,10 +226,10 @@ def test_path_energy_times_direct_is_energy_lane_furniture_pressure(model: Sourc
     assert tuple(relative * direct for relative, direct in zip(row.relative_direct_energy, lane.direct_energy, strict=True)) == pytest.approx(lane.reflected_energy)
 
 
-def test_wall_only_mode_still_filters_but_never_adds_furniture_rows() -> None:
+def test_wall_only_mode_still_attenuates_but_never_adds_furniture_rows() -> None:
     table = built_table(furniture_rows=False)
     assert all(row.furniture_id is None for row in table.rows)
-    assert ("floor",) not in tuple(row.wall_sequence for row in table.rows)
+    assert_floor_fades_and_the_loss_is_reported(table)
     assert table.blocked_wall_paths == (("floor",),)
     assert table.furniture_ids == ("desk",)
     PathTableSection.model_validate(asdict(table))
@@ -286,13 +303,16 @@ def test_section_without_furniture_never_reads_furniture_registries(monkeypatch:
     assert all(row.furniture_id is None for row in section.rows)
 
 
-def test_invisible_input_furniture_keeps_its_registered_material_and_unknown_bands() -> None:
+def test_input_furniture_without_rows_keeps_its_registered_material_and_unknown_bands() -> None:
+    """遠處的小桌現在也有極弱的反射列（不再因為反射點在板外就沒有）；不加家具列時表頭照樣留著材質。"""
     remote = case.desk("remote:glass").model_copy(update={"material": "glass", "width_m": 0.4,
         "depth_m": 0.4, "bottom_center_m": (5.5, 3.5, 0.5)})
-    section = PathTableSection.model_validate(asdict(built_table(items=(remote,))))
+    weak = [row for row in built_table(items=(remote,)).rows if row.furniture_id is not None]
+    assert weak and max(max(row.relative_direct_energy) for row in weak) < 0.01
+    section = PathTableSection.model_validate(asdict(built_table(items=(remote,), furniture_rows=False)))
     assert all(row.furniture_id is None for row in section.rows)
     assert section.furniture_ids == ("remote:glass",)
-    assert section.furniture_model == "single_bounce_finite_size_v1"
+    assert section.furniture_model == "single_bounce_fresnel_edge_v2"
     assert section.furniture_materials is not None
     assert tuple((m.furniture_id, m.material, m.unknown_bands_hz) for m in section.furniture_materials) == (
         ("remote:glass", "glass", (63.0, 125.0, 8000.0)),)

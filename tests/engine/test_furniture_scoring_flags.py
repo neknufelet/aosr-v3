@@ -21,28 +21,33 @@ from tests.engine import test_listening_area_channels as areas
 from tests.engine import test_channel_matching as matching
 
 
-def furniture_report(report: ReportOutput, furniture_id: str = "desk") -> ReportOutput:
+def furniture_report(report: ReportOutput, furniture_id: str = "desk",
+                     model: str = "single_bounce_fresnel_edge_v2") -> ReportOutput:
     """手組已含家具模型的表頭；不拆產品輸入關、不改物理計算。"""
     assert report.path_table is not None
     document = report.path_table.model_dump(mode="python")
     document.update(furniture_ids=(furniture_id,),
-                    furniture_model="single_bounce_finite_size_v1", blocked_wall_paths=(),
+                    furniture_model=model, blocked_wall_paths=(),
+                    blocked_wall_path_loss_db=None if model == "single_bounce_finite_size_v1" else (),
                     furniture_materials=({"furniture_id": furniture_id, "material": "wood",
                                           "unknown_bands_hz": (63.0, 8000.0)},))
     table = PathTableSection.model_validate(document)
     return report.model_copy(update={"path_table": table})
 
 
-@pytest.mark.parametrize("kind", ["furniture", "empty", "no_table"])
+@pytest.mark.parametrize("kind", ["furniture", "first_version", "empty", "no_table"])
 def test_timbre_report_flags_use_only_path_table_header(kind: str) -> None:
     record = reflections._pair()[0]
-    report = furniture_report(record.report) if kind == "furniture" else record.report
+    report = record.report
+    if kind in ("furniture", "first_version"):  # 第 1 版的舊結果讀回來照樣帶近似旗標
+        report = furniture_report(report) if kind == "furniture" else furniture_report(
+            report, model="single_bounce_finite_size_v1")
     if kind == "no_table":
         report = report.model_copy(update={"path_table": None})
     data = timbre_input_from_report(report, candidate_id="candidate-a", speaker_id="left",
         receiver_id="main", source_reference="fixture", provenance=timbres._single("left").provenance)
     assert tuple(flag.value for flag in data.report_flags) == (
-        ("furniture_model_approximate",) if kind == "furniture" else ())
+        ("furniture_model_approximate",) if kind in ("furniture", "first_version") else ())
 
 
 def test_unknown_furniture_model_is_rejected() -> None:
