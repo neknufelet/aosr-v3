@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict, cast
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
@@ -28,18 +28,69 @@ PLAN, WALLS, CHART, EARLY, NEARBY = (f"#room-search-part-{name}" for name in ("p
 SHORT = 8000  # 毫秒：等畫面出來的上限；沒有這個畫面的舊版要快點紅，不是每一題卡半分鐘
 
 
+class Axes(TypedDict):
+    axis_low: float
+    axis_mid: float
+    axis_seat: float
+
+
+class RealWalls(Axes):
+    state: str
+
+
+class Point(Axes):
+    label: str
+    offset_m: float
+    state: str
+
+
+class Nearby(TypedDict):
+    baseline: dict[str, float] | None
+    points: list[Point]
+
+
+class Corners(TypedDict):
+    extra_first_order: list[dict[str, object]]
+
+
+class Early(TypedDict):
+    record_file: str
+    corners: Corners
+
+
+class Seat(Axes):
+    """細算摘要裡的一間，只寫這裡會看的欄位；決賽那幾間才有後兩份。"""
+
+    trial_number: int
+    refine_rank: int
+    real_walls: RealWalls | None
+    nearby_placements: Nearby
+    early_reflections: Early
+
+
 @pytest.fixture(scope="module")
 def folder(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     with pytest.MonkeyPatch.context() as patch:
         yield three_axis_store(tmp_path_factory.mktemp("three-axis"), patch).path
 
 
-def _seats(folder: Path) -> list[dict[str, Any]]:
+def _seats(folder: Path) -> list[Seat]:
     """決賽那幾間照名次排，後面接對照席；全部直接讀細算摘要。"""
     raw = json.loads((folder / "stage_one_refine.json").read_bytes())
     roles = {seat["trial_number"]: seat["roles"] for seat in raw["selection"]["candidates"]}
-    top = sorted((seat for seat in raw["results"] if "top_n" in roles[seat["trial_number"]]), key=lambda seat: seat["refine_rank"])
-    return [*top, *(seat for seat in raw["results"] if "top_n" not in roles[seat["trial_number"]])]
+    results: list[Seat] = raw["results"]
+    top = sorted((seat for seat in results if "top_n" in roles[seat["trial_number"]]), key=lambda seat: seat["refine_rank"])
+    return [*top, *(seat for seat in results if "top_n" not in roles[seat["trial_number"]])]
+
+
+def _three(row: Axes) -> list[float]:
+    """照 AXES 的順序排出三項。"""
+    return [row["axis_low"], row["axis_mid"], row["axis_seat"]]
+
+
+def _real_state(seat: Seat) -> str | None:
+    real = seat.get("real_walls")
+    return real["state"] if real else None
 
 
 def _shown_list(watched: Watched) -> Page:
@@ -145,7 +196,7 @@ def test_list_shows_three_numbers_with_tiers_and_sorts_by_any_of_them(folder: Pa
         rows = _cells(page, "#room-search-axes")
         assert len(rows) == len(seats) >= 6
         for row, seat in zip(rows, seats, strict=True):
-            assert row[1:] == [_printed(seat[f"axis_{key}"]) for key in AXES]
+            assert row[1:] == [_printed(value) for value in _three(seat)]
         for index in range(5):
             assert f"決賽 {index + 1}" in rows[index][0] and "第一梯隊" in rows[index][0]
         assert all("對照" in row[0] and "沒進決賽" in row[0] and "梯隊" not in row[0] for row in rows[5:])
@@ -157,10 +208,10 @@ def test_list_shows_three_numbers_with_tiers_and_sorts_by_any_of_them(folder: Pa
 
         natural = [seat["trial_number"] for seat in seats]
         assert order() == natural
-        for key in AXES:
+        for place, key in enumerate(AXES):
             button = panel.locator(f"[data-sort={key}]")
             button.click()
-            wanted = [seat["trial_number"] for seat in sorted(seats, key=lambda seat: seat[f"axis_{key}"])]
+            wanted = [seat["trial_number"] for seat in sorted(seats, key=lambda seat: _three(seat)[place])]
             assert order() == wanted
             expect(panel.locator(f"th:has([data-sort={key}])")).to_have_attribute("aria-sort", "ascending")
             button.click()
@@ -182,17 +233,17 @@ def test_real_wall_table_says_the_truth_for_each_kind_of_room(folder: Path, tmp_
     data = tmp_path / "data"
     install_job(folder, data)
     seats = _seats(folder)
-    assert {seat["real_walls"]["state"] for seat in seats[:5]} == {"scored", "failed"} and not seats[-1].get("real_walls")
+    assert {_real_state(seat) for seat in seats[:5]} == {"scored", "failed"} and not seats[-1].get("real_walls")
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
         page = _shown_list(watched)
         for seat in seats:
             _pick(page, seat["trial_number"])
             real, rows = seat.get("real_walls"), _cells(page, WALLS)
-            shell = [seat[f"axis_{key}"] for key in AXES]
+            shell = _three(seat)
             assert [row[1] for row in rows] == [_printed(value) for value in shell]
             lines = page.eval_on_selector_all(f"{CHART} polyline", "lines => lines.map(line => line.dataset.line)")
             if real and real["state"] == "scored":
-                now = [real[f"axis_{key}"] for key in AXES]
+                now = _three(real)
                 assert [row[2:] for row in rows] == [[_printed(a), _change(a, b)] for a, b in zip(now, shell, strict=True)]
                 assert lines == ["shell", "real"]
                 styles = page.eval_on_selector_all(f"{CHART} polyline", "lines => lines.map(line => getComputedStyle(line).strokeDasharray)")
@@ -218,7 +269,7 @@ def _relative(path: Path) -> dict[int, float]:
 def test_chart_reads_back_the_saved_shell_and_real_wall_levels(folder: Path, tmp_path: Path, browser: Browser) -> None:
     data = tmp_path / "data"
     install_job(folder, data)
-    trial = next(seat["trial_number"] for seat in _seats(folder) if (seat.get("real_walls") or {}).get("state") == "scored")
+    trial = next(seat["trial_number"] for seat in _seats(folder) if _real_state(seat) == "scored")
     saved = folder / refine_result_name(trial)
     shell, real = _relative(saved), _relative(saved.with_name(f"refined-real-walls-{saved.name}"))
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -302,9 +353,10 @@ def test_nearby_placements_only_remind_and_no_code_names_leak(folder: Path, tmp_
                 if point["state"] != "scored":
                     assert row[1:] == ["不可估"]
                     continue
-                wanted = [_printed(point[f"axis_{key}"]) for key in AXES]
-                if nearby["baseline"]:
-                    wanted = [f"{value}\n{_change(point[f'axis_{key}'], nearby['baseline'][key])}" for key, value in zip(AXES, wanted, strict=True)]
+                wanted = [_printed(value) for value in _three(point)]
+                origin = nearby["baseline"]
+                if origin:
+                    wanted = [f"{_printed(value)}\n{_change(value, origin[key])}" for key, value in zip(AXES, _three(point), strict=True)]
                 assert row[1:] == wanted
             for part in (EARLY, NEARBY):
                 expect(page.locator(part)).to_contain_text("只提醒，不淘汰")
@@ -422,9 +474,10 @@ def test_finalists_finishing_one_by_one_keep_the_room_being_looked_at(folder: Pa
     data = tmp_path / "data"
     install_job(folder, data)
     stage = {"done": 0}
+    real: dict[str, str] = {}  # 伺服器真的回的那兩份，開跑前先拿好；攔下來的請求不再往外問，關頁時才不會卡著
 
     def rooms(route: Route) -> None:
-        listed = route.fetch().json()
+        listed = json.loads(real["rooms"])
         for index, row in enumerate([*listed["rooms"], *listed["others"]]):
             if index >= stage["done"]:
                 for key in ("room_m", "placed", "principal_db", "seat_from_front_m"):
@@ -433,13 +486,15 @@ def test_finalists_finishing_one_by_one_keep_the_room_being_looked_at(folder: Pa
         route.fulfill(json=listed)
 
     def jobs(route: Route) -> None:
-        listed = route.fetch().json()
+        listed = json.loads(real["jobs"])
         for job in listed["jobs"]:
             job |= {"state": "finishing" if stage["done"] < 6 else "done", "actions": {"stop": True}}
         route.fulfill(json=listed)
 
     with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
+        real |= {"rooms": page.request.get(f"{base}/api/search-jobs/{THREE_AXIS_JOB}/rooms").text(),
+                 "jobs": page.request.get(f"{base}/api/search-jobs").text()}
         page.route(f"{base}/api/search-jobs/{THREE_AXIS_JOB}/rooms", rooms)
         page.route(f"{base}/api/search-jobs", jobs)
         page.route(f"{base}/api/search-jobs/*/stop", lambda route: route.fulfill(json={}))
@@ -459,4 +514,3 @@ def test_finalists_finishing_one_by_one_keep_the_room_being_looked_at(folder: Pa
         expect(page.locator(f"{LIST} tr[data-trial='{trials[1]}']")).to_have_attribute("aria-selected", "true")
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 2 間")
         assert watched.page_errors == []
-        page.unroute_all(behavior="wait")

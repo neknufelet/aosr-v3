@@ -8,7 +8,7 @@ import math
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict
 
 import pytest
 
@@ -19,20 +19,65 @@ from tests.engine._stage_one_refine_cases import doored_project, legacy_refined,
 from tests.engine._three_axis_room_cases import three_axis_store
 
 
+class Seat(TypedDict):
+    trial_number: int
+    roles: list[str]
+
+
+class Selection(TypedDict):
+    candidates: list[Seat]
+
+
+class Summary(TypedDict):
+    selection: Selection
+
+
+class RealWalls(TypedDict):
+    state: str
+
+
+class Placed(TypedDict):
+    room_m: dict[str, float]
+
+
+class Row(TypedDict):
+    """`/rooms` 的一列，只寫這裡會看的欄位。"""
+
+    trial: int
+    axes: dict[str, float] | None
+    roles: list[str]
+    real_walls: RealWalls | None
+    pareto: dict[str, object] | None
+    rank: int | None
+    placed: Placed
+
+
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SearchStore]:
     with pytest.MonkeyPatch.context() as patch:
         yield three_axis_store(tmp_path_factory.mktemp("three-axis"), patch)
 
 
-def _summary(folder: Path) -> dict[str, Any]:
-    return cast(dict[str, Any], json.loads((folder / "stage_one_refine.json").read_bytes()))
+def _summary(folder: Path) -> Summary:
+    raw: Summary = json.loads((folder / "stage_one_refine.json").read_bytes())
+    return raw
 
 
-def _rows(document: dict[str, object], key: str) -> list[dict[str, Any]]:
+def _rows(document: dict[str, object], key: str) -> list[Row]:
     rows = document.get(key)
     assert isinstance(rows, list), f"回覆裡沒有 {key}"
     return rows
+
+
+def _main(line: object) -> object:
+    """一條「兩支一起」的主位曲線；沒有這條就紅在這裡。"""
+    assert isinstance(line, dict), "回覆裡沒有這條曲線"
+    return line["main"]
+
+
+def _state(row: Row) -> str:
+    assert row["real_walls"] is not None
+    return row["real_walls"]["state"]
 
 
 def _levels(path: Path) -> list[list[float]]:
@@ -63,20 +108,17 @@ def test_contrast_rooms_are_listed_apart_and_never_in_the_finalists(saved: Searc
 
 def test_curve_reply_carries_the_real_wall_line_and_each_reflection(saved: SearchStore) -> None:
     before = snapshot(saved)
-    states = {row["trial"]: row["real_walls"]["state"] for row in _rows(room_rows(saved.path), "rooms")}
+    states = {row["trial"]: _state(row) for row in _rows(room_rows(saved.path), "rooms")}
     assert set(states.values()) == {"scored", "failed"}
     for trial, state in states.items():
         got = room_curve(saved.path, trial)
         stem = saved.refine_result_path(trial).name
-        together = cast(dict[str, Any], got["together"])
-        assert together["main"] == [pytest.approx(point) for point in _levels(saved.refine_result_path(trial))]
-        real = cast("dict[str, Any] | None", got["real_together"])
+        assert _main(got["together"]) == [pytest.approx(point) for point in _levels(saved.refine_result_path(trial))]
         if state == "failed":
-            assert real is None
+            assert got["real_together"] is None
         else:
-            assert real is not None
-            assert real["main"] == [pytest.approx(point) for point in _levels(saved.refine_dir / f"refined-real-walls-{stem}")]
-            assert real["main"] != together["main"]
+            assert _main(got["real_together"]) == [pytest.approx(point) for point in _levels(saved.refine_dir / f"refined-real-walls-{stem}")]
+            assert _main(got["real_together"]) != _main(got["together"])
         kept = json.loads((saved.refine_dir / f"refined-early-reflections-{stem}").read_bytes())["advisory"]["paths"]
         assert kept and got["reflections"] == kept
     other = _rows(room_rows(saved.path), "others")[0]["trial"]
@@ -90,10 +132,10 @@ def test_a_lost_attachment_does_not_take_the_main_curve_down(saved: SearchStore,
     folder = tmp_path / saved.path.name
     shutil.copytree(saved.path, folder)
     store = SearchStore.open(folder)
-    trial = next(row["trial"] for row in _rows(room_rows(folder), "rooms") if row["real_walls"]["state"] == "scored")
+    trial = next(row["trial"] for row in _rows(room_rows(folder), "rooms") if _state(row) == "scored")
     (store.refine_dir / f"{prefix}{store.refine_result_path(trial).name}").unlink()
     got = room_curve(folder, trial)
-    assert cast(dict[str, Any], got["together"])["main"]
+    assert _main(got["together"])
     lost, kept = ("real_together", "reflections") if prefix == "refined-real-walls-" else ("reflections", "real_together")
     assert got[lost] is None and got[kept]
 
@@ -105,7 +147,7 @@ def test_old_single_score_folder_is_marked_as_such(tmp_path: Path, monkeypatch: 
     store.status_path.write_text(SearchStatus(state="budget_exhausted", best_trial=8, best_score=1.).model_dump_json())
     before = snapshot(store)
     shown = room_rows(store.path)
-    assert shown["three_axis"] is False and [row["axes"] for row in _rows(shown, "rooms")] == [None, None]
+    assert shown["three_axis"] is False and shown["others"] == [] and [row["axes"] for row in _rows(shown, "rooms")] == [None, None]
     got = room_curve(store.path, 8)
     assert got["together"] and got["real_together"] is None and got["reflections"] is None
     assert snapshot(store) == before

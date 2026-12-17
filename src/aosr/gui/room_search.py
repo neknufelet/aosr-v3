@@ -853,7 +853,7 @@ def _axes(values: Sequence[float] | None) -> dict[str, float] | None:
     return None if values is None else dict(zip(("low", "mid", "seat"), values, strict=True))
 
 
-def _room_item(store: SearchStore, row: ShortlistRow) -> dict[str, object]:
+def _room_item(store: SearchStore, row: ShortlistRow, rebuild: Callable[[SearchStore, int], Scheme]) -> dict[str, object]:
     """一席要給 01 看的：三項、第幾層、真牆對照、兩份附件、房間與擺位；讀不回就帶原因、不補數字。"""
     values, check = row.values, row.real_walls
     item: dict[str, object] = {"trial": row.trial_number, "rank": row.refine_rank,
@@ -867,7 +867,7 @@ def _room_item(store: SearchStore, row: ShortlistRow) -> dict[str, object]:
     scheme: Scheme | None = None
     problem = row.reason
     try:
-        scheme = None if values is None else adoption_scheme(store, row.trial_number)
+        scheme = None if values is None else rebuild(store, row.trial_number)
     except (OSError, ValueError) as error:
         problem = f"這一間的牆面重建不起來：{error}"
     if values is None or scheme is None or values.principal_db is None:
@@ -890,8 +890,10 @@ def room_rows(folder: Path) -> dict[str, object]:
     shortlist = stage_one_shortlist(store)
     if shortlist is None:
         return {"rooms": [], **progress}
-    return {"rooms": [_room_item(store, row) for row in shortlist.rows if row.is_top_n],
-            "others": [_room_item(store, row) | {"roles": list(row.roles)} for row in shortlist.rows if not row.is_top_n],
+    # 對照席不採用，只照同一份真牆重建給人看；舊的單一總分那一場不列（頁面也不畫），不白白重建。
+    others = () if shortlist.single_score else tuple(row for row in shortlist.rows if not row.is_top_n)
+    return {"rooms": [_room_item(store, row, adoption_scheme) for row in shortlist.rows if row.is_top_n],
+            "others": [_room_item(store, row, real_walls_scheme) | {"roles": list(row.roles)} for row in others],
             "three_axis": not shortlist.single_score, "front_wall": store.settings.layout.front_wall, **progress}
 
 

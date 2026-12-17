@@ -183,7 +183,7 @@ body:has(#setup-tab-search[aria-pressed=false]) #room-search-detail{display:none
 :is(#room-search-axes,#room-search-detail) .head small{color:var(--faint);font-size:12px}
 :is(#room-search-axes,#room-search-detail) .head .sp{flex:1}
 #room-search-axes .only-final-toggle{margin:0;font-size:12.5px;white-space:nowrap}
-#room-search-axes .hint{font-size:12px}
+#room-search-axes .tier-note{color:var(--soft);font-size:12px}
 :is(#room-search-axes,#room-search-detail) .soft{color:var(--soft)}
 :is(#room-search-axes,#room-search-detail) .k{color:var(--faint);font-size:12px}
 
