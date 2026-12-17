@@ -165,3 +165,138 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
 .app .prog-box[hidden]{display:none}
 /* 禁區：45° 斜線網底 */
 .app .no-go{background:repeating-linear-gradient(45deg,rgba(243,154,140,.35) 0 2px,transparent 2px 8px)}
+
+/* ===== 01 搜房型結果：三項並排（#1995，照核准的第 3 版預覽）。全部限在 01 那兩塊裡，不影響 02、03、04。 ===== */
+/* 有三項結果時清單欄放寬、換到左邊，右邊整片給選中那一間；看別的分頁時也維持這個位置，不會換一格就左右對調。 */
+@media (min-width:1101px){
+  body[data-step="01"][data-room-finals]:not([data-custom-room]) #scheme-section .roomrow.app-cols{grid-template-columns:clamp(396px,31vw,424px) minmax(0,1fr)}
+  body[data-step="01"][data-room-finals]:not([data-custom-room]) #scheme-section .app-cols>.app-left{grid-column:1;grid-row:1;padding:4px 14px 18px;border-left:0}
+  body[data-step="01"][data-room-finals]:not([data-custom-room]) #scheme-section .app-cols>.app-center{grid-column:2;grid-row:1;padding:10px 16px 22px;border-left:1px solid var(--line);align-self:stretch;position:static}
+}
+#room-search-detail{margin:0;min-width:0}
+body:not([data-step="01"]) #room-search-detail,body[data-custom-room] #room-search-detail,
+body:has(#setup-tab-search[aria-pressed=false]) #room-search-detail{display:none}
+.search-startup{margin:0 0 12px;color:var(--soft);font-size:12px;line-height:1.55}
+.search-startup b{display:block;color:var(--ink);font-size:13px;font-weight:500}
+:is(#room-search-axes,#room-search-detail) .head{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;margin:0 0 8px}
+:is(#room-search-axes,#room-search-detail) .head h2{font-size:14.5px;line-height:1.35;margin:0}
+:is(#room-search-axes,#room-search-detail) .head small{color:var(--faint);font-size:12px}
+:is(#room-search-axes,#room-search-detail) .head .sp{flex:1}
+#room-search-axes .only-final-toggle{margin:0;font-size:12.5px;white-space:nowrap}
+#room-search-axes .hint{font-size:12px}
+:is(#room-search-axes,#room-search-detail) .soft{color:var(--soft)}
+:is(#room-search-axes,#room-search-detail) .k{color:var(--faint);font-size:12px}
+
+/* 清單：一列一間，三項一格一個數字、底下一條長度 */
+#room-search-axes .rooms{margin:4px 0 8px;table-layout:fixed}
+#room-search-axes :is(td,th){padding:4px 3px}
+#room-search-axes th{vertical-align:bottom;letter-spacing:0}
+#room-search-axes :is(th,td).n{text-align:right;width:58px;white-space:nowrap}
+#room-search-axes :is(th,td).n:nth-child(3){width:64px}
+#room-search-axes :is(th,td).n:last-child{width:70px}
+#room-search-axes th button{border:0;background:none;padding:0;color:var(--soft);font-size:11.5px;line-height:1.3;text-align:inherit;white-space:nowrap}
+#room-search-axes th button:hover{box-shadow:none;color:var(--ink)}
+#room-search-axes th button small{display:block;color:var(--faint);font-size:10px}
+#room-search-axes th:is([aria-sort=ascending],[aria-sort=descending]) button{color:var(--ink);font-weight:600}
+#room-search-axes tbody{border:0;background:none}
+#room-search-axes tbody tr{cursor:pointer;background:none}
+#room-search-axes tbody tr:hover td{background:rgba(228,229,231,.05)}
+#room-search-axes td.n b{font-weight:500;font-size:13.5px}
+#room-search-axes td.n i{display:block;height:3px;margin:2px 0 0 auto;background:var(--line-strong)}
+#room-search-axes td.best b{color:var(--good);font-weight:600}
+#room-search-axes td.best i{background:var(--good)}
+#room-search-axes tbody .pick,#room-search-axes tbody .pick[aria-pressed=true]{display:block;width:100%;border:0;background:none;padding:0;color:inherit;font-size:12px;font-weight:400;line-height:1.35;text-align:left}
+#room-search-axes tbody .pick:hover{box-shadow:none}
+#room-search-axes .pick-top{display:flex;align-items:center;gap:5px;white-space:nowrap}
+#room-search-axes .tag{flex:none;margin:0;border-radius:0;border:1px solid var(--line-strong);color:var(--soft);padding:0 5px;font-size:11px;line-height:17px;white-space:nowrap}
+#room-search-axes .tag.final{border-color:var(--ink);color:var(--ink)}
+#room-search-axes td small{display:block;margin-top:1px;color:var(--faint);font-size:11px}
+/* 選中那一列：白底、左上缺一角，同全站選中的樣子 */
+#room-search-axes tbody tr[aria-selected=true] td{background:var(--ink);color:var(--bg);border-bottom-color:var(--ink)}
+#room-search-axes tbody tr[aria-selected=true] td:first-child{background:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ink) var(--notch)) border-box no-repeat}
+#room-search-axes tbody tr[aria-selected=true] :is(small,.tag,b,.soft){color:var(--bg)}
+#room-search-axes tbody tr[aria-selected=true] .tag{border-color:var(--bg)}
+#room-search-axes tbody tr[aria-selected=true] td.best i{background:#3f7a35}
+#room-search-axes tbody .pick:focus-visible{outline-offset:1px}
+#room-search-axes tbody tr[aria-selected=true] .pick:focus-visible{outline-color:var(--bg)}
+
+/* 選中那一間：上排平面圖＋對照表，中間全寬頻響，下排早反射＋附近擺位 */
+#room-search-detail .detail-head{gap:10px}
+#room-search-detail .detail-title{font-size:16.5px}
+#room-search-detail .card{margin:0;padding:9px 12px;min-width:0;border:1px solid var(--line);border-radius:0;background:var(--sunk)}
+#room-search-detail .first,#room-search-detail .second{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#room-search-detail .second{margin-top:12px;gap:12px}
+#room-search-detail .s1-top{display:grid;grid-template-columns:minmax(296px,336px) minmax(0,1fr);gap:12px}
+#room-search-part-plan,#room-search-part-walls{display:flex;flex-direction:column}
+#room-search-part-walls{justify-content:space-between;gap:6px}
+#room-search-plan{display:flex;flex:1;align-items:center;justify-content:center}
+#room-search-detail .only{border:1px solid var(--line-strong);color:var(--soft);padding:0 7px;font-size:11.5px;line-height:19px;white-space:nowrap}
+#room-search-detail .tick{margin:0;color:var(--soft);font-size:12px;white-space:nowrap}
+#room-search-detail :is(.empty,.why){margin:0;color:var(--soft);font-size:12.5px}
+#room-search-detail .first+.empty{margin-top:12px}
+#room-search-detail .up{color:var(--warn)}
+#room-search-detail .down{color:var(--good)}
+#room-search-detail .vs{margin:2px 0}
+#room-search-detail .vs :is(td,th){padding:5px 6px;white-space:nowrap}
+#room-search-detail .vs .n{text-align:right;font-variant-numeric:tabular-nums}
+#room-search-detail .vs td.n{font-size:13.5px}
+#room-search-detail .vs .old{color:var(--soft)}
+#room-search-detail .place-specs{display:grid;grid-template-columns:1.7fr 1fr 1fr 1fr;gap:8px;padding-top:8px;border-top:1px solid var(--line)}
+#room-search-detail .place-specs .k{display:block;font-size:11px;white-space:nowrap}
+#room-search-detail .place-specs b{display:block;margin-top:1px;font-size:13px;font-weight:600;white-space:nowrap}
+#room-search-detail .nearby-tbl td small{display:block;margin-top:1px;color:var(--faint);font-size:11px}
+#room-search-detail .worst td{border-top:1px solid var(--line-strong)}
+#room-search-detail .hit{padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+#room-search-detail .hit b{font-weight:600}
+#room-search-detail .hit div{color:var(--soft)}
+#room-search-detail .reminders{display:grid;grid-template-columns:52px minmax(0,1fr);gap:5px 10px;margin:8px 0 0;font-size:12.5px}
+#room-search-detail .reminders dt{color:var(--faint)}
+#room-search-detail .reminders dd{margin:0}
+#room-search-detail .reminders dd.warn{color:var(--warn)}
+
+#room-search-detail .plan{display:block;width:100%;max-width:348px;height:auto}
+#room-search-detail .plan text{font-size:11px}
+#room-search-detail .plan text.n{fill:var(--ink);font-variant-numeric:tabular-nums}
+#room-search-detail .plan text.callout{font-size:11.5px;font-weight:500}
+#room-search-detail .plan text.big{font-size:12px;font-weight:600}
+#room-search-detail .plan text.small{font-size:10.5px}
+#room-search-detail .plan .outline{fill:rgba(228,229,231,.04);stroke:var(--soft);stroke-width:1.4}
+#room-search-detail .plan .front-wall{stroke:var(--ink);stroke-width:3.5}
+#room-search-detail .plan :is(.dim line,.split){stroke:var(--faint);stroke-width:1}
+#room-search-detail .plan .split{stroke:var(--line)}
+#room-search-detail .plan .hole{stroke:var(--sunk);stroke-width:6}
+#room-search-detail .plan .leaf{stroke:var(--c1);stroke-width:3.2}
+#room-search-detail .plan .window .leaf{stroke-width:2}
+#room-search-detail .plan .speaker{fill:var(--ink)}
+#room-search-detail .plan .seat{fill:var(--sunk);stroke:var(--ink);stroke-width:2}
+#room-search-detail .plan .ray{fill:none;stroke:var(--warn);stroke-width:1.2}
+#room-search-detail .plan .ray.corner{stroke:var(--bad);stroke-dasharray:4 3}
+#room-search-detail .plan .ray-spot{fill:var(--warn)}
+#room-search-detail .plan .ray-spot.corner{fill:var(--bad)}
+
+#room-search-detail .chart{position:relative;width:100%;min-width:0}
+#room-search-detail .chart>svg{display:block;width:100%;height:auto}
+#room-search-detail .chart text{font-size:12px}
+#room-search-detail .grid{stroke:var(--line)}
+#room-search-detail .grid.strong{stroke:var(--line-strong)}
+#room-search-detail .cursor{stroke:var(--soft)}
+#room-search-detail .curve{fill:none;stroke:var(--ink);stroke-width:2.2}
+#room-search-detail .curve.shell{stroke:var(--c1);stroke-width:1.8;stroke-dasharray:6 4}
+#room-search-detail .chart-foot{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-height:20px;margin-top:2px;font-size:12px}
+#room-search-detail .curve-key{display:flex;gap:14px;margin:0;color:var(--soft)}
+#room-search-detail .curve-key span{white-space:nowrap}
+#room-search-detail .curve-key svg{display:inline-block;width:28px;height:8px;margin-right:5px;vertical-align:middle}
+#room-search-detail .read{margin:0;color:var(--ink);white-space:nowrap}
+/* 這一間不能帶到 02：看得出來按了沒用 */
+#step-next #to-step-02[aria-disabled]{border-color:var(--line-strong);color:var(--faint);cursor:not-allowed}
+@media (max-width:1240px){
+  #room-search-detail .vs :is(td,th){padding:4px;font-size:12.5px}
+  #room-search-detail .vs td.n{font-size:13px}
+  #room-search-part-walls .vs .k{display:block;font-size:11px;line-height:1.3}
+  #room-search-detail .place-specs{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+  #room-search-detail .place-specs b{font-size:12.5px}
+}
+@media (min-width:1360px){
+  #room-search-detail .second{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px}
+}
+@media (max-width:900px){#room-search-detail .s1-top{grid-template-columns:minmax(0,1fr)}}

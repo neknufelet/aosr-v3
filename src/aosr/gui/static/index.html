@@ -86,6 +86,8 @@
       <h2 id="room-step-title"><span class="step-no" aria-hidden="true">1</span><span class="step-title">房間和擺位</span></h2>
       <div class="roomrow app-cols">
         <div class="card room-plan app-center">
+          <!-- 搜完、三項並排：選中那一間的平面圖、真牆對照、低頻疊圖、早反射與附近擺位（#1995，room_search.js）；3D、平面、側面在它下面。 -->
+          <section id="room-search-detail" aria-label="選中那一間的細節" hidden></section>
           <div class="viewrow"><span id="plan-views" role="group" aria-label="看哪一張圖"><span class="seg">
             <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-opening-wall" data-view="opening-wall" aria-pressed="false" title="門窗在牆上的位置：拖著搬、拉角改大小">牆面</button></span>
             <span class="zoom-views" hidden><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></span></div>
@@ -176,6 +178,7 @@
           </div>
           <div class="fact" id="fact-room"><span class="k">尺寸</span>
             <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div><div id="room-range"></div></div></div>
+          <p id="room-search-startup" class="search-startup" hidden><b>起點 <span data-startup>48</span> 題</b>搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重算對照；進 02 會照真實原牆算。</p>
           </div>
           <div class="setup-panel" data-setup-panel="materials" role="group" aria-label="初始材質" hidden>
           <div id="initial-materials" class="initial-list" role="group" aria-label="初始材質"></div>
@@ -201,7 +204,15 @@
               <ul id="readonly-furniture" class="note" hidden></ul></div></div>
           </div>
           <div class="setup-panel" data-setup-panel="search" role="group" aria-label="搜房結果" hidden>
-          <p class="lbl">前 5 間 · 主位低頻起伏 · 點一間，左邊的圖就換成那一間</p><ol id="room-search-list"></ol>
+          <div id="room-search-plain"><p id="room-search-single" class="note" hidden>這一場是改成三項並排以前搜的，存檔裡只有主位低頻起伏。</p>
+            <p class="lbl">前 5 間 · 主位低頻起伏 · 點一間，左邊的圖就換成那一間</p><ol id="room-search-list"></ol></div>
+          <!-- 三項並排（#1995）：起點說明、欄頭可排序的表、只看決賽；表格的列由 room_search.js 填。 -->
+          <div id="room-search-axes" hidden>
+            <p class="search-startup"><b>起點 <span data-startup>48</span> 題</b>搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重算對照；進 02 會照真實原牆算。</p>
+            <div class="head"><h2 id="room-search-count"></h2><small>三項都是越低越好</small><span class="sp"></span><label class="only-final-toggle"><input id="room-search-only-final" type="checkbox">只看決賽前 5 間</label></div>
+            <table class="rooms"><thead><tr><th scope="col"><button type="button" data-sort="order">房間 長 × 寬 × 高（m）</button></th><th scope="col" class="n"><button type="button" data-sort="low">超低頻</button></th><th scope="col" class="n"><button type="button" data-sort="mid">中低頻</button></th><th scope="col" class="n"><button type="button" data-sort="seat">座位穩定度</button></th></tr></thead><tbody></tbody></table>
+            <p class="hint">同一梯隊的房間互有長短，沒有哪一間三項都贏。決賽第幾間只是先後，不是名次。</p>
+          </div>
           </div>
           <!-- 喇叭、座位、座標、進階、原方案搬到 02（老闆 12-01）：01 不顯示；格子留著當方案的載體（存檔照讀），之後再拆。 -->
           <div id="setup-carriers" hidden>

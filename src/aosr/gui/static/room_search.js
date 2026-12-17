@@ -5,6 +5,381 @@
 // 點一間三張圖與主位頻響、兩支一起的座位範圍一起換；搜的時候房間圖下面也有這兩張，畫目前第一名那一題，第一名換了才重問；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
 // 「用第 N 間，下一步」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
 // 三邊都固定：同一顆鈕換成「確認，算這間房」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
+// ---- 搜房型結果：三項並排的清單與選中那一間的細節（#1995，樣子照核准的第 3 版預覽）----
+// 這一段只畫、不打分：三項、梯隊、真牆對照、附近擺位、早反射全部是伺服器存檔裡的，這裡只把印出來的兩個數字相減寫「變差多少」。
+// 舊的單一總分存檔不走這裡（下面那一段照舊列「前幾間 · 主位低頻起伏」）。
+window.roomSearchDetail = (() => {
+const AXES = [["low", "超低頻", "30–100 Hz"], ["mid", "中低頻", "100–250 Hz"], ["seat", "座位穩定度", "30–250 Hz"]];
+const SVG = "http://www.w3.org/2000/svg";
+// 站在主位看前牆：前牆是外框哪一面，後、左、右各是哪一面（同 geometry/plan_walls.py 的 PlanFrame）。
+const SIDES = {x0: {front: "x0", back: "xL", left: "y0", right: "yL"}, xL: {front: "xL", back: "x0", left: "yL", right: "y0"},
+  y0: {front: "y0", back: "yL", left: "xL", right: "x0"}, yL: {front: "yL", back: "y0", left: "x0", right: "xL"}};
+const WORDS = {front: "前牆", back: "後牆", left: "左牆", right: "右牆"};
+const CORNERS = {front_left: "前左角", front_right: "前右角", back_left: "後左角", back_right: "後右角"};
+const TIERS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+const RING = ["y0", "xL", "yL", "x0"];  // 伺服器給的牆段照這個順序接成一圈
+
+const metres = (value) => String(Number(value.toFixed(2)));
+const one = (value) => value.toFixed(1);
+const signed = (value) => `${value < 0 ? "−" : value > 0 ? "+" : ""}${Math.abs(value).toFixed(1)}`;
+const size = (row) => row.room_m.map(metres).join(" × ");
+const tier = (row) => (row.pareto ? `第${TIERS[row.pareto.layer] ?? ` ${row.pareto.layer} `}梯隊` : "");
+// 原因那一句夾著程式代號（英文加底線、牆面代號…）就不印：看的人用不上，只講沒算成。
+const plain = (text) => (text && !/[A-Za-z]{2,}|[xy][0L]\b/.test(text) ? text.replace(/^(真牆重算沒算成|早反射提醒沒算成|早反射提醒讀不回|不可估|算不成)：/, "") : "");
+
+function put(node, kids) {
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) node.append(kid);
+  return node;
+}
+function set(node, attrs) {
+  for (const [key, value] of Object.entries(attrs || {})) if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value);
+  return node;
+}
+const h = (tag, attrs, ...kids) => put(set(document.createElement(tag), attrs), kids);
+const s = (tag, attrs, ...kids) => put(set(document.createElementNS(SVG, tag), attrs), kids);
+
+// 差多少用畫面上印的兩個一位小數相減，看的人自己加減對得起來。
+const gap = (now, before) => Math.round(Number(one(now)) * 10 - Number(one(before)) * 10) / 10;
+function change(now, before) {
+  const value = gap(now, before);
+  if (value === 0) return h("span", {class: "soft"}, "沒變");
+  return h("span", {class: value > 0 ? "up" : "down"}, `${value > 0 ? "變差" : "變好"} ${one(Math.abs(value))}`);
+}
+
+// 一間房換成「左右、離前牆」兩個座標（公尺）：前牆在上，左手邊是 0。
+function layout(row, frontWall) {
+  const {Lx, Ly} = row.placed.room_m, front = SIDES[row.placed.plan?.front_wall ?? frontWall] ? row.placed.plan?.front_wall ?? frontWall : "x0";
+  const at = {x0: ([x, y]) => [y, x], xL: ([x, y]) => [Ly - y, Lx - x], y0: ([x, y]) => [Lx - x, y], yL: ([x, y]) => [x, Ly - y]}[front];
+  const box = {y0: [[0, 0], [Lx, 0]], xL: [[Lx, 0], [Lx, Ly]], yL: [[Lx, Ly], [0, Ly]], x0: [[0, Ly], [0, 0]]};
+  const ends = Object.fromEntries(RING.map((wall) => [wall, (row.placed.wall_segments?.[wall] ?? box[wall])]));
+  const sides = SIDES[front], flat = front === "x0" || front === "xL";
+  const [width, depth] = flat ? [Ly, Lx] : [Lx, Ly];
+  const speakers = Object.values(row.placed.speakers || {}).map(({x, y}) => at([x, y])).sort((a, b) => a[0] - b[0]);
+  const seat = row.placed.primary_m ? at(row.placed.primary_m) : null;
+  const word = Object.fromEntries([...Object.entries(sides).map(([side, wall]) => [wall, WORDS[side]]), ["ceiling", "天花"], ["floor", "地板"]]);
+  // 角有沒有切看相鄰兩面牆接不接得上：量多少也從那兩個端點量。
+  const cuts = {};
+  for (const end of ["front", "back"]) for (const side of ["left", "right"]) {
+    const pair = [ends[sides[end]], ends[sides[side]]].map((wall) => wall.map(at));
+    const near = pair[0].flatMap((a) => pair[1].map((b) => [Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]))
+      .sort((a, b) => Math.hypot(...a) - Math.hypot(...b))[0];
+    if (Math.hypot(...near) > 1e-6) cuts[`${end}_${side}`] = near;
+  }
+  return {at, ends, sides, flat, width, depth, speakers, seat, word, cuts};
+}
+
+function cutWords(cuts, amounts = false) {
+  const names = Object.keys(cuts);
+  if (!names.length) return "沒有切角";
+  const groups = names.length === 4 ? [["四個角", names]]
+    : ["front", "back"].flatMap((end) => {
+      const mine = names.filter((name) => name.startsWith(end));
+      return mine.length === 2 ? [[`${WORDS[end]}兩角`, mine]] : mine.map((name) => [CORNERS[name], [name]]);
+    });
+  const same = new Set(names.map((name) => cuts[name].map(metres).join("／"))).size === 1;
+  const [wide, deep] = cuts[names[0]].map(metres);
+  const much = amounts && same ? (wide === deep ? `，各 ${wide} m` : `，左右 ${wide}、前後 ${deep} m`) : "";
+  return `${groups.map(([name]) => name).join("、")}切掉${much}`;
+}
+
+// 這塊材料是材料庫哪一扇門或窗（同 opening_elevation.js 的認法：內建的看名字，自己做的看分組）；不是就 null。
+function openingName(material) {
+  if (material?.kind === "mounted_on_wall") return openingName(material.wall);  // 貼了一層東西：看背後那一片
+  const full = (item) => (item?.kind === "measured_impedance" ? {...item, points: item.points.map((point) => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}))} : item);
+  const entry = [...libraryEntries("fixed"), ...libraryEntries("construction")].find((item) =>
+    (zoneBuiltinIds.has(item.id) ? /[門窗]/.test(item.label) : item.placement?.group === "door_window")
+    && fixedSurface(item) && sameMaterial(full(fixedSurface(item)), full(material)));
+  return entry ? entry.label.replace(/（[^）]*）$/, "") : null;
+}
+// 門窗：早反射提醒單認過的那幾扇優先；沒有那一份（對照席）就照材料庫認。
+function openings(row, where) {
+  const zones = row.placed.surface_zones_by_wall || {}, named = (zone) => openingName(zone?.material);
+  const listed = row.early_reflections?.openings?.map((item) => ({wall: item.room_wall, id: item.opening_id, u: item.u_m,
+    name: named((zones[item.room_wall] || []).find((zone) => zone.id === item.opening_id))}));
+  const found = listed?.length ? listed : Object.entries(zones).flatMap(([wall, items]) => items
+    .filter((zone) => zone.area === "rectangle" && named(zone)).map((zone) => ({wall, id: zone.id, u: zone.u_m, name: named(zone)})));
+  return found.filter((item) => where.word[item.wall]).map((item) => ({...item, name: `${where.word[item.wall]}${item.name ?? "門窗"}`,
+    short: /窗/.test(item.name ?? "") ? "窗" : /門/.test(item.name ?? "") ? "門" : "門窗"}));
+}
+
+// 搬掉互相壓到的字：前面的先留，後面可以讓的（data-yield）壓到就拿掉；全名留在滑過的小字。量不到大小（藏著）時不動，露出來會重畫。
+function declutter(svg) {
+  const kept = [];
+  for (const text of svg.querySelectorAll("text")) {
+    const box = text.getBoundingClientRect();
+    if (!box.width) continue;
+    const hit = kept.some((other) => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom);
+    if (hit && text.dataset.yield !== undefined) text.remove(); else kept.push(box);
+  }
+}
+
+/* 平面圖：前牆朝上；同一場每一間用同一個比例（clamp 到最大那一間放得下），右邊一欄寫數字。 */
+const PLAN = {w: 330, h: 246, mid: 92, top: 18, wide: 138, deep: 188, scale: 27.5};
+function plan(row, where, all, paths, frontWall) {
+  const sizes = all.filter((item) => item.placed).map((item) => layout(item, frontWall));
+  const k = Math.min(PLAN.scale, PLAN.wide / Math.max(...sizes.map((item) => item.width)), PLAN.deep / Math.max(...sizes.map((item) => item.depth)));
+  const X = (v) => PLAN.mid + (v - where.width / 2) * k, Y = (v) => PLAN.top + v * k;
+  const spot = (point) => { const [u, d] = where.at(point); return [X(u), Y(d)]; };
+  const fix = (value) => value.toFixed(1), chain = (points) => points.map(([x, y]) => `${fix(x)},${fix(y)}`).join(" ");
+  const line = (a, b, attrs) => s("line", {x1: fix(a[0]), y1: fix(a[1]), x2: fix(b[0]), y2: fix(b[1]), ...attrs});
+  const say = (x, y, text, attrs) => s("text", {x: fix(x), y: fix(y), ...attrs}, text);
+  const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const [l, w, height] = [where.depth, where.width, row.placed.room_m.Lz], [deep, wide] = where.flat ? ["長", "寬"] : ["寬", "長"];
+  const svg = s("svg", {class: "plan", viewBox: `0 0 ${PLAN.w} ${PLAN.h}`, width: PLAN.w, height: PLAN.h, role: "img",
+    "aria-label": `平面圖：${deep} ${metres(l)}、${wide} ${metres(w)}、高 ${metres(height)} 公尺，${cutWords(where.cuts)}`});
+  svg.append(s("polygon", {class: "outline", points: chain(RING.flatMap((wall) => where.ends[wall].map(spot)))}),
+    line(...where.ends[where.sides.front].map(spot), {class: "front-wall"}));
+  const middle = X(w / 2), foot = Y(l) + 22, far = 182;
+  const dim = (a, b) => s("g", {class: "dim"}, line(a, b), a[0] === b[0]
+    ? [line([a[0] - 2.5, a[1]], [a[0] + 2.5, a[1]]), line([b[0] - 2.5, b[1]], [b[0] + 2.5, b[1]])]
+    : [line([a[0], a[1] - 2.5], [a[0], a[1] + 2.5]), line([b[0], b[1] - 2.5], [b[0], b[1] + 2.5])]);
+  svg.append(dim([far, Y(0)], [far, Y(l)]), say(far + 14, Y(l / 2), `${deep} ${metres(l)} m`, {class: "n big", "text-anchor": "middle", transform: `rotate(-90 ${far + 14} ${fix(Y(l / 2))})`}),
+    dim([X(0), foot], [X(w), foot]), say(PLAN.mid, foot + 13, `${wide} ${metres(w)} m　高 ${metres(height)} m`, {class: "n big", "text-anchor": "middle"}),
+    line([212, 14], [212, 234], {class: "split"}));
+  // 門窗：沿自己那一面牆量，牆斜了就跟著斜。
+  for (const item of openings(row, where)) {
+    const wall = where.ends[item.wall], axis = item.wall === "y0" || item.wall === "yL" ? 0 : 1, long = wall[1][axis] - wall[0][axis];
+    if (!long) continue;
+    const along = (u) => { const part = Math.min(1, Math.max(0, (u - wall[0][axis]) / long));
+      return spot(wall[0].map((value, i) => value + (wall[1][i] - value) * part)); };
+    const [a, b] = item.u.map(along), side = item.wall === where.sides.left ? -1 : 1;
+    const centre = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], level = item.wall === where.sides.front || item.wall === where.sides.back;
+    const [tx, ty] = level ? [centre[0], centre[1] + (item.wall === where.sides.back ? 13 : -6)] : [centre[0] + (side < 0 ? -6 : 14), centre[1]];
+    svg.append(s("g", {class: item.short === "窗" ? "window" : "door", "data-opening": item.id}, s("title", {}, item.name),
+      line(a, b, {class: "hole"}), line(a, b, {class: "leaf"}),
+      say(tx, ty, item.short, {class: "small", "text-anchor": "middle", "data-yield": "", transform: level ? null : `rotate(-90 ${fix(tx)} ${fix(ty)})`})));
+  }
+  if (!openings(row, where).some((item) => item.wall === where.sides.front)) svg.append(say(middle, PLAN.top - 6, "前牆", {class: "small", "text-anchor": "middle", "data-yield": ""}));
+  const {speakers, seat} = where, depth = speakers.length ? mean(speakers.map((point) => point[1])) : null;
+  if (depth !== null && seat) {
+    const centre = X(mean(speakers.map((point) => point[0])));
+    svg.append(dim([centre, Y(0) + 3], [centre, Y(depth)]), dim([X(speakers[0][0]), Y(depth)], [X(speakers.at(-1)[0]), Y(depth)]), dim([X(seat[0]), Y(depth)], [X(seat[0]), Y(seat[1]) - 5]));
+  }
+  // 要畫的早反射：打到門窗的 1 階（黃）、切角多送回的 1 階（紅虛線）。
+  const firsts = (paths || []).filter((path) => path.order === 1), corner = (path) => Object.hasOwn(CORNERS, path.bounces[0].wall);
+  const source = (path) => { const point = row.placed.speakers[path.speaker_id]; return point && [point.x, point.y]; };
+  for (const path of firsts.filter((item) => source(item) && (item.hits_opening || corner(item)))) {
+    const points = [source(path), path.bounces[0].point_m, row.placed.primary_m].map(spot);
+    svg.append(s("polyline", {class: corner(path) ? "ray corner" : "ray", points: chain(points)}), s("circle", {class: corner(path) ? "ray-spot corner" : "ray-spot", cx: fix(points[1][0]), cy: fix(points[1][1]), r: 2.8}));
+  }
+  speakers.forEach((point, index) => {
+    const left = speakers.length < 2 || index === 0;
+    svg.append(s("rect", {class: "speaker", x: fix(X(point[0]) - 5), y: fix(Y(point[1]) - 4), width: 10, height: 8}),
+      say(X(point[0]) + (left ? -8 : 8), Y(point[1]) + 4, left ? "左" : "右", {class: "small", "text-anchor": left ? "end" : "start", "data-yield": ""}));
+  });
+  if (seat) svg.append(s("circle", {class: "seat", cx: fix(X(seat[0])), cy: fix(Y(seat[1])), r: 5}), say(X(seat[0]), Y(seat[1]) + 17, "主位", {class: "small", "text-anchor": "middle", "data-yield": ""}));
+  const notes = places(row, where).slice(1).map(([name, value]) => [`${name.replace("主位離喇叭", "離喇叭").replace("喇叭離前牆", "離前牆").replace("喇叭間距", "間距")} ${value}`, "n callout"]);
+  const shown = paths ? [["1 階，打到門窗", "ray", firsts.some((path) => path.hits_opening)], ["切角多送回", "ray corner", firsts.some(corner)]].filter((item) => item[2]) : null;
+  notes.forEach(([text, cls], index) => svg.append(say(222, 42 + index * 28, text, {class: cls})));
+  const from = 42 + notes.length * 28 + 14;
+  if (shown?.length) shown.forEach(([text, cls], index) => svg.append(line([222, from + index * 22 - 4], [234, from + index * 22 - 4], {class: cls}), say(238, from + index * 22, text, {class: "small"})));
+  else svg.append(say(222, from, paths ? "沒有要提醒的 1 階" : cutWords(where.cuts), {class: "small"}));
+  return svg;
+}
+
+// 喇叭與主位三個數字：離前牆、間距、主位離喇叭，全照那一間存檔的座標量。
+function places(row, where) {
+  const {speakers, seat} = where, depth = speakers.length ? speakers.reduce((sum, point) => sum + point[1], 0) / speakers.length : null;
+  const m = (value) => (value === null ? "—" : `${value.toFixed(2)} m`);
+  return [["房型長寬高", `${size(row)} m`], ["喇叭離前牆", m(depth)],
+    ["喇叭間距", m(speakers.length === 2 ? Math.hypot(speakers[0][0] - speakers[1][0], speakers[0][1] - speakers[1][1]) : null)],
+    ["主位離喇叭", m(depth === null || !seat ? null : seat[1] - depth)]];
+}
+
+/* 頻響：30–300 Hz 對數軸，每條線都對自己的平均。縱軸至少 −30…+20，線超出就放大到裝得下，不夾掉。 */
+const LOW_HZ = 30, HIGH_HZ = 300, SHELL = "shell", REAL = "real";
+function level(points) {
+  const kept = (points || []).filter(([f, db]) => f >= LOW_HZ && f <= HIGH_HZ && Number.isFinite(db));
+  if (kept.length < 2) return null;
+  const mean = kept.reduce((sum, point) => sum + point[1], 0) / kept.length;
+  return kept.map(([f, db]) => [f, db - mean]);
+}
+function chart(box, lines, words) {
+  const w = Math.max(440, Math.floor(box.clientWidth || 640)), hgt = window.innerHeight >= 860 ? 204 : 176;
+  box.dataset.drawn = String(w);
+  const values = lines.flatMap((item) => item.points.map((point) => point[1]));
+  const high = Math.max(20, Math.ceil(Math.max(...values) / 10) * 10), low = Math.min(-30, Math.floor(Math.min(...values) / 10) * 10);
+  const left = 40, right = w - 16, top = 22, bottom = hgt - 38, step = high - low > 60 ? 20 : 10;
+  const x = (f) => left + Math.log(f / LOW_HZ) / Math.log(HIGH_HZ / LOW_HZ) * (right - left), y = (v) => top + (high - v) / (high - low) * (bottom - top);
+  const svg = s("svg", {viewBox: `0 0 ${w} ${hgt}`, width: w, height: hgt, role: "img", "aria-label": words});
+  for (const [from, to, name] of [[30, 100, "超低頻"], [100, 250, "中低頻"]])
+    svg.append(s("line", {class: "grid strong", x1: x(from) + 2, x2: x(to) - 2, y1: 17, y2: 17}), s("text", {x: (x(from) + x(to)) / 2, y: 12, "text-anchor": "middle"}, name));
+  for (const f of [30, 50, 70, 100, 150, 200, 250, 300])
+    svg.append(s("line", {class: "grid", x1: x(f), x2: x(f), y1: top, y2: bottom}), s("text", {x: x(f), y: bottom + 14, "text-anchor": "middle"}, f));
+  for (let v = Math.ceil(low / step) * step; v <= high; v += step) {
+    svg.append(s("line", {class: v ? "grid" : "grid strong", x1: left, x2: right, y1: y(v), y2: y(v)}));
+    if (y(v) < bottom - 6) svg.append(s("text", {x: left - 6, y: y(v) + 4, "text-anchor": "end"}, `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}`));
+  }
+  svg.append(s("text", {x: left, y: hgt - 4}, "dB，對自己的平均"), s("text", {x: right, y: hgt - 4, "text-anchor": "end"}, "頻率（Hz）"));
+  for (const item of lines) svg.append(s("polyline", {class: `curve ${item.key}`, "data-line": item.key, points: item.points.map(([f, v]) => `${x(f).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}));
+  const cursor = s("line", {class: "cursor", y1: top, y2: bottom, visibility: "hidden"}), read = h("p", {class: "read num"});
+  svg.append(cursor);
+  svg.addEventListener("pointermove", (event) => {
+    const edge = svg.getBoundingClientRect(), f = LOW_HZ * (HIGH_HZ / LOW_HZ) ** (((event.clientX - edge.left) / edge.width * w - left) / (right - left));
+    const near = (points) => points.reduce((best, point) => (Math.abs(Math.log(point[0] / f)) < Math.abs(Math.log(best[0] / f)) ? point : best));
+    const at = near(lines[0].points);
+    set(cursor, {x1: x(at[0]), x2: x(at[0]), visibility: "visible"});
+    read.textContent = `${Math.round(at[0])} Hz：${lines.map((item) => `${item.short} ${signed(near(item.points)[1])}`).join("、")} dB`;
+  });
+  svg.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); read.textContent = ""; });
+  box.replaceChildren(svg, h("div", {class: "chart-foot"}, h("p", {class: "curve-key"}, lines.map((item) =>
+    h("span", {}, s("svg", {width: 28, height: 8, "aria-hidden": "true"}, s("line", {class: `curve ${item.key}`, x1: 0, x2: 28, y1: 4, y2: 4})), item.name))), read));
+}
+
+const STATES = {failed: "沒算成", unassessed: "不可估", pending: "還沒算"};
+function walls(row) {
+  const real = row.real_walls, scored = real?.state === "scored" && real.axes, final = !row.roles;
+  const word = scored ? "" : real ? STATES[real.state] ?? "沒算成" : "沒算";
+  const reason = !real ? (final ? "這一間沒有換回真實原牆重算" : "沒進決賽，沒有換回真實原牆重算")
+    : scored ? "" : `換回真實原牆${word}，照樣留在決賽${plain(real.reason) ? `：${plain(real.reason)}` : ""}`;
+  return [h("table", {class: "vs"}, h("thead", {}, h("tr", {}, h("th"), ["0.1 空殼", "真實原牆", "差多少"].map((text) => h("th", {class: "n"}, text)))),
+    h("tbody", {}, AXES.map(([key, name, range]) => h("tr", {}, h("td", {}, name, " ", h("span", {class: "k"}, range)),
+      h("td", {class: "n old"}, row.axes ? one(row.axes[key]) : "—"), h("td", {class: "n"}, scored ? h("b", {}, one(real.axes[key])) : h("span", {class: "soft"}, word)),
+      h("td", {class: "n"}, scored && row.axes ? change(real.axes[key], row.axes[key]) : ""))))),
+    reason ? h("p", {class: "why"}, reason) : null];
+}
+
+function early(row, where) {
+  const digest = row.early_reflections;
+  if (!digest) return [h("p", {class: "empty"}, "這一場沒有早反射提醒")];
+  if (digest.state !== "done") return [h("p", {class: "empty"}, `早反射提醒${digest.state === "pending" ? "還沒算" : "沒算成"}${plain(digest.reason) ? `：${plain(digest.reason)}` : ""}`)];
+  const paths = row.reflections, doors = openings(row, where), who = {left: "左", right: "右"};
+  const less = (path) => `晚 ${one(path.delay_ms)} ms（低 ${one(Math.abs(path.geometric_level_db))} dB）`;
+  const rows = doors.map((door) => {
+    if (!paths) return h("div", {class: "hit"}, h("b", {}, door.name), h("div", {}, paths === undefined ? "讀取中" : "逐條反射讀不到"));
+    const mine = paths.filter((path) => path.bounces.some((bounce) => bounce.room_wall === door.wall && bounce.opening_id === door.id)).sort((a, b) => a.delay_ms - b.delay_ms);
+    const first = mine.filter((path) => path.order === 1), rest = mine.length - first.length;
+    const say = first.map((path) => `${who[path.speaker_role]}喇叭${less(path)}`).join("、");
+    const more = rest ? `${say ? "；另有 " : ""}2 階 ${rest} 條${say ? "" : `，最早${less(mine[0])}`}` : "";
+    return h("div", {class: "hit"}, h("b", {}, door.name), h("div", {class: "num"}, mine.length ? say + more : "沒有打到"));
+  });
+  const both = digest.ceiling?.both, extra = digest.corners?.extra_first_order ?? [], cut = digest.corners?.cut_walls ?? [];
+  const cloud = !digest.ceiling?.spots?.length ? "時間窗內沒有天花的 1 階反射" : !both ? "只有一支喇叭有天花的 1 階反射"
+    : `2 × 2 m 一片${both.one_cloud_covers ? "蓋得住" : "蓋不住"}兩支喇叭，要左右 ${metres(both.width_m)} × 前後 ${metres(both.depth_m)} m，中心離前牆 ${metres(where.at(both.center_m)[1])} m${both.fits_ceiling ? "" : "；這麼大的天花放不下"}`;
+  const corner = !cut.length ? "這間沒有切角" : extra.length
+    ? `${cutWords(where.cuts)}，多送回 ${extra.length} 條：${extra.map((item) => `${CORNERS[item.wall]}→${who[item.speaker_role]}喇叭${less(item)}`).join("、")}` : `${cutWords(where.cuts)}，沒有多送回反射`;
+  const unknown = (digest.unrecognized_zones ?? []).map((name) => {
+    const at = name.indexOf(":"), wall = name.slice(0, at), zone = (row.placed.surface_zones_by_wall?.[wall] || []).find((item) => item.id === name.slice(at + 1));
+    return `${where.word[wall] ?? "牆上"}${zone?.u_m ? `寬 ${metres(zone.u_m[1] - zone.u_m[0])} × 高 ${metres(zone.v_m[1] - zone.v_m[0])} m ` : ""}那一塊`;
+  });
+  return [h("div", {class: "hits"}, rows.length ? rows : h("p", {class: "empty"}, "這間沒有認得出的門窗")),
+    h("dl", {class: "reminders"}, h("dt", {}, "天雲"), h("dd", {}, cloud), h("dt", {}, "切角"), h("dd", {class: extra.length ? "warn" : null}, corner),
+      unknown.length ? [h("dt", {}, "認不出"), h("dd", {class: "warn"}, `${unknown.join("、")}看不出是不是門窗，先當一般牆算`)] : null)];
+}
+
+const NEARBY = {illegal: "這樣擺放不下，沒算", unassessed: "不可估", failed: "沒算成", pending: "還沒算"};
+function nearby(row) {
+  const data = row.nearby_placements;
+  if (!data) return [h("p", {class: "empty"}, "這一場沒有附近擺位")];
+  if (!data.points?.length) return [h("p", {class: "empty"}, `附近擺位${data.state === "pending" ? "還沒算" : "沒算成"}${plain(data.reason) ? `：${plain(data.reason)}` : ""}`)];
+  const base = data.baseline, scored = data.points.filter((point) => point.state === "scored"), axis = (point, key) => point[`axis_${key}`];
+  const rows = data.points.map((point) => h("tr", {}, h("td", {}, point.label, h("small", {}, `${point.offset_m > 0 ? "+" : "−"}${Math.round(Math.abs(point.offset_m) * 100)} 公分${point.outside_search ? "，超出搜尋範圍" : ""}`)),
+    point.state === "scored" ? AXES.map(([key]) => h("td", {class: "n"}, one(axis(point, key)), base ? h("small", {}, change(axis(point, key), base[key])) : null))
+      : h("td", {class: "n soft", colspan: 3}, NEARBY[point.state] ?? "沒算成")));
+  const worst = ([key]) => { const most = Math.max(...scored.map((point) => gap(axis(point, key), base[key])));
+    return h("td", {class: "n"}, most > 0 ? h("span", {class: "up"}, one(most)) : h("span", {class: "soft"}, "沒有變差")); };
+  return [h("table", {class: "vs nearby-tbl"}, h("thead", {}, h("tr", {}, h("th", {}, "挪哪裡"), AXES.map(([, name]) => h("th", {class: "n"}, name)))),
+    h("tbody", {}, h("tr", {class: "old"}, h("td", {}, "原擺位"), base ? AXES.map(([key]) => h("td", {class: "n"}, one(base[key]))) : h("td", {class: "n soft", colspan: 3}, "真實原牆沒算成，比不出差多少")), rows,
+      base && scored.length ? h("tr", {class: "worst"}, h("td", {}, scored.length === data.points.length ? "三組裡最多變差" : `算得出的 ${scored.length} 組裡最多變差`), AXES.map(worst)) : null))];
+}
+
+let current = null, rays = false, watcher = null;  // current＝{row, title, all, front, parts}
+const card = (id, title, note, side, ...kids) => h("section", {class: "card", id}, h("div", {class: "head"}, h("h2", {}, title), note ? h("small", {}, note) : null, h("span", {class: "sp"}), side), ...kids);
+const only = (text) => h("span", {class: "only"}, text);
+
+function drawPlan() {
+  const {row, where, all, front, parts} = current;
+  if (parts.tick) parts.tick.disabled = !row.reflections;
+  const svg = plan(row, where, all, rays && row.reflections ? row.reflections : null, front);
+  parts.plan.replaceChildren(svg);
+  declutter(svg);
+}
+function drawChart() {
+  const {row, parts} = current, shell = level(row.together?.main), real = level(row.real_together?.main);
+  const lines = [shell && {key: SHELL, points: shell, name: "統一 0.1 空殼", short: "空殼"}, real && {key: REAL, points: real, name: "換回真實原牆＋門窗", short: "真牆"}].filter(Boolean);
+  parts.say.textContent = real ? "虛線 0.1 空殼 · 實線真實原牆" : row.real_walls?.state === "scored" && row.curves ? "真實原牆那條讀不到，只畫 0.1 空殼" : "只畫 0.1 空殼";
+  if (lines.length) chart(parts.chart, lines, real ? "主位低頻頻響：虛線是 0.1 空殼，實線是真實原牆" : "主位低頻頻響：只有 0.1 空殼");
+  else parts.chart.replaceChildren(h("p", {class: "empty"}, row.curves || row.unread ? "這一間的頻響讀不到" : "頻響讀取中"));
+}
+
+// 曲線與逐條反射晚到：只重畫用到它們的三塊，別的不動（勾選、捲動位置都還在）。
+function arrived(row) {
+  if (current?.row !== row || !current.parts) return;
+  drawPlan(); drawChart();
+  current.parts.early?.replaceChildren(...early(row, current.where));
+}
+
+function render(box, row, {title, all, front}) {
+  watcher?.disconnect();
+  current = {row, all, front, parts: null};
+  box.hidden = false;
+  if (!row.placed) { box.replaceChildren(h("div", {class: "head detail-head"}, h("h2", {class: "detail-title"}, title)), h("p", {class: "empty"}, /尚未|還沒/.test(row.problem || "") ? "這一間還在細算" : plain(row.problem) || "這一間讀不回")); return; }
+  const where = layout(row, front), final = !row.roles;
+  const tick = final ? h("input", {type: "checkbox", id: "room-search-rays"}) : null;
+  const parts = {plan: h("div", {id: "room-search-plan"}), chart: h("div", {class: "chart", id: "room-search-chart"}), say: only(""), tick,
+    early: final ? h("div", {class: "early"}) : null};
+  Object.assign(current, {where, parts});
+  if (tick) { tick.checked = rays; tick.addEventListener("change", () => { rays = tick.checked; drawPlan(); }); }
+  box.replaceChildren(h("div", {class: "head detail-head"}, h("h2", {class: "detail-title"}, title), h("span", {class: "num"}, `${size(row)} m`), h("small", {}, cutWords(where.cuts, true))),
+    h("div", {class: "first"}, h("div", {class: "s1-top"},
+      card("room-search-part-plan", "房間形狀與擺位", null, tick ? h("label", {class: "tick"}, tick, "畫早反射") : null, parts.plan),
+      card("room-search-part-walls", "換回真實原牆對照", null, only(final ? "只對照，不淘汰" : "沒進決賽"), walls(row),
+        h("div", {class: "place-specs num"}, places(row, where).map(([name, value]) => h("div", {}, h("span", {class: "k"}, name), h("b", {}, value)))))),
+    card("room-search-part-chart", "低頻頻率響應", "30–300 Hz，主位，兩支一起", parts.say, parts.chart)),
+    final ? h("div", {class: "second"}, card("room-search-part-early", "1–2 階早反射", "比直達聲晚 20 ms 以內，只算距離", only("只提醒，不淘汰"), parts.early),
+      card("room-search-part-nearby", "附近 3 組擺位", "真實原牆算的", only("只提醒，不淘汰"), nearby(row)))
+      : h("p", {class: "empty"}, "附近擺位和早反射提醒，只有決賽那幾間才有"));
+  parts.early?.append(...early(row, where));
+  drawPlan(); drawChart();
+  if (typeof ResizeObserver !== "function") return;
+  // 欄寬變了、或藏著的這一塊露出來了：照新的寬重畫（差不到 2 點不動，免得自己撐自己）。
+  watcher = new ResizeObserver(() => {
+    const now = Math.floor(parts.chart.clientWidth);
+    if (now && Math.abs(now - Number(parts.chart.dataset.seen || 0)) >= 2) { parts.chart.dataset.seen = String(now); drawPlan(); drawChart(); }
+  });
+  watcher.observe(parts.chart);
+}
+function clear(box) { watcher?.disconnect(); current = null; box.hidden = true; box.replaceChildren(); }
+
+// ---- 左邊清單 ----
+let sort = {by: "order", up: true};
+function rows(body, finals, others, front, pick) {
+  const all = [...finals.map((row, index) => ({row, index, other: false})), ...others.map((row, index) => ({row, index, other: true}))];
+  const known = all.filter((item) => item.row.axes), value = (item) => item.row.axes[sort.by];
+  const best = Object.fromEntries(AXES.map(([key]) => [key, Math.min(...known.map((item) => item.row.axes[key]))]));
+  const top = Object.fromEntries(AXES.map(([key]) => [key, Math.max(...known.map((item) => item.row.axes[key]), 1e-9)]));
+  const order = new Map(all.map((item, index) => [item, index]));
+  // 沒有三項的那幾列不管怎麼排都放最後；同分照決賽順序。
+  const listed = sort.by === "order" ? (sort.up ? all : [...all].reverse())
+    : [...known.sort((a, b) => (value(a) - value(b)) * (sort.up ? 1 : -1) || order.get(a) - order.get(b)), ...all.filter((item) => !item.row.axes)];
+  body.replaceChildren(...listed.map(({row, index, other}) => {
+    const cut = row.placed ? cutWords(layout(row, front).cuts) : "";
+    const words = [h("span", {class: "pick-top"}, h("span", {class: other ? "tag" : "tag final"}, other ? row.roles[0] ?? "對照" : `決賽 ${index + 1}`), h("span", {class: "num"}, row.room_m ? size(row) : /尚未|還沒/.test(row.problem || "") ? "還沒算好" : "讀不回")),
+      h("small", {}, [other ? "沒進決賽" : tier(row), cut === "沒有切角" ? "" : cut].filter(Boolean).join("，"))];
+    const attrs = {class: "pick", "data-index": index, "data-other": other ? "" : null, "aria-pressed": "false"};
+    // 對照席不能帶到 02，不跟決賽那幾顆按鈕混在一起算；鍵盤一樣按得到。
+    const press = other ? h("span", {...attrs, role: "button", tabindex: 0}, words) : h("button", {...attrs, type: "button"}, words);
+    const line = h("tr", {"data-trial": row.trial}, h("td", {}, press), AXES.map(([key]) => {
+      if (!row.axes) return h("td", {class: "n soft"}, "—");
+      const now = row.axes[key];
+      return h("td", {class: now === best[key] ? "n num best" : "n num"}, h("b", {}, one(now)), h("i", {style: `width:${Math.round(now / top[key] * 100)}%`}));
+    }));
+    line.addEventListener("click", () => pick(index, other));
+    if (other) press.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(index, other); } });
+    return line;
+  }));
+  for (const button of body.closest("table").querySelectorAll("[data-sort]")) {
+    const on = button.dataset.sort === sort.by, name = AXES.find(([key]) => key === button.dataset.sort);
+    button.closest("th").setAttribute("aria-sort", on ? (sort.up ? "ascending" : "descending") : "none");
+    if (name) button.replaceChildren(`${name[1]}${on ? (sort.up ? " ▲" : " ▼") : ""}`, h("small", {}, name[2]));
+  }
+}
+const sortBy = (by) => { sort = {by, up: sort.by === by ? !sort.up : true}; };
+
+return {render, arrived, clear, rows, sortBy};
+})();
+
+// ---- 開跑、跟著那一場、採用 ----
 (() => {
 const byId = (id) => document.getElementById(id);
 const POLL_MS = 5000;
@@ -14,6 +389,8 @@ let defaults = null;   // 進階參數清單：題數預設、每題約幾分鐘
 let job = null;        // 這一份方案最新的那一場搜房型（伺服器的工作）
 let rooms = null;      // /rooms 的回覆
 let chosen = 0;        // 選中第幾間（rooms.rooms 的索引；-1＝搜完後自己改了表單，不選任何一間）
+let aside = null;      // 看著沒進決賽的哪一間（rooms.others 的索引）；這時 chosen 是 -1，不能帶到 02
+let pickedTrial = null;  // 選著的那一間是第幾題：細算中清單會重排，照題號找回同一間
 let shown = null;      // 圖上現在畫的那一間（null＝照表單）
 let shownLabel = "";   // 那一間叫什麼：「目前第一名」或「第 N 間」
 let bestPlan = null;   // 那一間的平面、側面圖（/api/plan 照那一間排的；null＝照表單那一份）
@@ -55,6 +432,12 @@ function eta(trials) {
   return `約 ${Math.round(minutes / 60)} 小時`;
 }
 
+// 三項並排的那一場（#1966 起）才用新清單與細節；舊的單一總分存檔照舊列主位低頻起伏。
+const threeAxis = () => Boolean(rooms?.three_axis ?? rooms?.rooms?.some((row) => row.axes));
+// 三項並排那一場細算第一間還沒出來：清單先不露，圖照舊跟著目前第一名。
+const finals = () => (threeAxis() && running() && !rooms.rooms.some((row) => row.placed) ? [] : rooms?.rooms || []);
+const picked = () => (aside === null ? rooms?.rooms?.[chosen] : rooms?.others?.[aside]) ?? null;
+
 function running() {
   return Boolean(job && RUNNING.has(job.state));
 }
@@ -91,7 +474,11 @@ function renderGo() {
   line.title = words && job.state === "searching"
     ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
   const link = byId("to-step-02"), row = rooms?.rooms?.[chosen];
-  link.textContent = row && row.placed ? `用第 ${chosen + 1} 間，下一步` : "下一步";
+  link.textContent = aside !== null ? "這間不能帶到 02" : row && row.placed ? `用第 ${chosen + 1} 間，下一步` : "下一步";
+  if (aside !== null) link.setAttribute("aria-disabled", "true"); else link.removeAttribute("aria-disabled");
+  byId("room-search-startup").hidden = fixed;
+  const startup = defaults?.["room_search.n_startup_trials"];
+  if (Number.isInteger(startup)) for (const node of document.querySelectorAll("[data-startup]")) node.textContent = String(startup);
 }
 
 // ---- 搜房型結果 ----
@@ -184,30 +571,39 @@ function chart(row) {
 }
 
 let adoptSeq = 0;  // 採用請求的序號：送出後若方案、工作或選中的候選換了，晚到回覆一律丟掉。
-async function choose(index) {
+function markPicked() {
+  for (const button of byId("room-search-list").querySelectorAll("[data-index]")) {
+    const on = button.dataset.other === undefined ? aside === null && Number(button.dataset.index) === chosen : Number(button.dataset.index) === aside;
+    button.setAttribute("aria-pressed", String(on));
+    button.closest("tr")?.setAttribute("aria-selected", String(on));
+  }
+}
+async function choose(index, other = false) {
   adoptSeq += 1;
-  chosen = index;
+  chosen = other ? -1 : index;
+  aside = other ? index : null;
   byId("room-search-result").hidden = false;
-  const row = rooms.rooms[index];
-  for (const [i, button] of [...byId("room-search-list").querySelectorAll("button")].entries())
-    button.setAttribute("aria-pressed", String(i === index));
+  const row = picked(), three = threeAxis(), called = other ? "沒進決賽的一間" : three ? `決賽第 ${index + 1} 間` : `第 ${index + 1} 間`;
+  pickedTrial = row.trial;
+  markPicked();
   const pick = byId("room-search-pick");
   pick.replaceChildren();
+  if (three) window.roomSearchDetail.render(byId("room-search-detail"), row, {title: called, front: rooms.front_wall, all: [...rooms.rooms, ...(rooms.others || [])]});
   if (!row.placed) {
-    pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
+    if (!three) pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
     show(null);  // 讀不回的那一間沒有圖可換：回到表單那一間，不留上一間的（審查 #1680）
     byId("room-search-seats").replaceChildren();
   } else {
     const [l, w, h] = row.room_m;
     const name = document.createElement("b");
-    name.textContent = `第 ${index + 1} 間 · ${metres(l)} × ${metres(w)} × ${metres(h)} m`;
+    name.textContent = `${other ? called : `第 ${index + 1} 間`} · ${metres(l)} × ${metres(w)} × ${metres(h)} m`;
     const facts = document.createElement("span");
-    facts.textContent = `主位離前牆 ${metres(row.seat_from_front_m)} m　低頻起伏 ${row.principal_db.toFixed(1)} dB`;
+    facts.textContent = `主位離前牆 ${metres(row.seat_from_front_m)} m${three ? "" : `　低頻起伏 ${row.principal_db.toFixed(1)} dB`}`;
     pick.append(name, facts);
-    show(row.placed, `搜出來的第 ${index + 1} 間`);
+    show(row.placed, other ? "搜出來、沒進決賽的一間" : `搜出來的第 ${index + 1} 間`);
     // 回來時還是同一場、同一間才畫或講：只核第幾間的話，前一場同一名次的頻響晚到會蓋掉這一場的（主線審查第一步第 22b 條，同 02 的 22a）。
     const asked = job.job_id;
-    const still = () => chosen === index && job?.job_id === asked && rooms?.rooms?.[index]?.trial === row.trial;
+    const still = () => (other ? aside : chosen) === index && job?.job_id === asked && picked()?.trial === row.trial;
     if (!row.curves) {
       try {
         const reply = await fetch(`/api/search-jobs/${job.job_id}/rooms/${row.trial}`, {cache: "no-store"});
@@ -215,11 +611,15 @@ async function choose(index) {
         if (!reply.ok) throw new Error(data.error || `狀態 ${reply.status}`);
         row.curves = data.curves;
         row.together = data.together;
+        row.real_together = data.real_together ?? null;
+        row.reflections = data.reflections ?? null;
       } catch (error) {
-        if (still()) byId("room-search-note").textContent = `第 ${index + 1} 間的頻響讀不到：${error.message}`;
+        row.unread = true;
+        row.reflections ??= null;
+        if (still()) byId("room-search-note").textContent = `${called}的頻響讀不到：${error.message}`;
       }
     }
-    if (still()) chart(row);
+    if (still()) { chart(row); window.roomSearchDetail.arrived(row); }
   }
   renderGo();
 }
@@ -244,20 +644,48 @@ function searchTab(list, failed = false) {
   try { localStorage.setItem(SEEN + savedName(), job?.job_id ?? ""); } catch { /* 同上 */ }
 }
 
+// 右欄那一格換成哪一種清單：三項並排是表格（代號 room-search-list 掛在 tbody 上），舊存檔是一條條的清單；同時只有一個掛著代號。
+function listBox(three) {
+  const table = byId("room-search-axes"), plain = byId("room-search-plain"), body = table.querySelector("tbody"), old = plain.querySelector("ol");
+  const [on, off] = three ? [body, old] : [old, body];
+  if (off.id) { off.removeAttribute("id"); off.replaceChildren(); }
+  on.id = "room-search-list";
+  table.hidden = !three;
+  plain.hidden = three;
+  byId("room-search-single").hidden = rooms?.three_axis !== false;
+  return on;
+}
+function renderRows() {
+  const others = rooms.others || [], only = byId("room-search-only-final").checked;
+  byId("room-search-count").textContent = `代表性 ${rooms.rooms.length + others.length} 間`;
+  byId("room-search-only-final").closest("label").hidden = !others.length;
+  window.roomSearchDetail.rows(byId("room-search-list"), rooms.rooms, only ? [] : others, rooms.front_wall, choose);
+  markPicked();
+}
+
 function renderList(failed = false) {
-  const section = byId("room-search-result");
-  const list = rooms?.rooms || [];
+  const section = byId("room-search-result"), detail = byId("room-search-detail");
+  const list = finals(), three = threeAxis();
   // 自己改了表單（chosen −1）不選任何一間：圖下面的曲線收掉，圖放回原本大小。
-  section.hidden = !list.length || chosen < 0;
+  section.hidden = !list.length || (chosen < 0 && aside === null);
+  if (section.hidden || !three) window.roomSearchDetail.clear(detail);
+  // 三項並排：清單那一欄放寬、換到左邊，右邊整片給選中那一間（app.css）。
+  document.body.toggleAttribute("data-room-finals", three && list.length > 0);
   searchTab(list, failed);
   // 清單沒了（換了方案、那一場沒有房型）：右欄那一格裡上一份的清單也清掉，不留著給人點（第 1 條）。
   if (!list.length && !failed) { byId("room-search-list").replaceChildren(); drawnFor = null; }
-  const key = job && list.length ? `${job.job_id}:${list.map((row) => row.trial).join(",")}` : null;
+  // 三項並排那一場細算中就看得到清單：哪一間算好了也算換過，不然會一直停在「還沒算」那一版。
+  const key = job && list.length ? `${job.job_id}:${list.map((row) => row.trial).join(",")}${three ? JSON.stringify([...list, ...(rooms.others || [])]
+    .map((row) => [row.trial, Boolean(row.placed), row.real_walls?.state, row.nearby_placements?.state, row.early_reflections?.state])) : ""}` : null;
   if (!list.length || key === drawnFor) return;
+  const again = Boolean(drawnFor?.startsWith(`${job.job_id}:`));
   drawnFor = key;
-  byId("room-search-list").replaceChildren(...list.map((row, index) => {
+  const box = listBox(three);
+  if (three) renderRows();
+  else box.replaceChildren(...list.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
+    button.dataset.index = String(index);
     const name = document.createElement("span"), value = document.createElement("span");
     name.textContent = row.room_m ? `第 ${index + 1} 間 · ${row.room_m.map(metres).join(" × ")} m` : `第 ${index + 1} 間`;
     value.className = "num";
@@ -267,6 +695,12 @@ function renderList(failed = false) {
     item.append(button);
     return item;
   }));
+  // 同一場細算中又多好了一間：看著哪一間就還是那一間（自己改了表單、沒選任何一間的也照樣不選）。
+  if (three && again) {
+    if (chosen < 0 && aside === null) return;
+    const kept = list.findIndex((row) => row.trial === pickedTrial), beside = (rooms.others || []).findIndex((row) => row.trial === pickedTrial);
+    if (kept >= 0 || beside >= 0) { choose(kept >= 0 ? kept : beside, kept < 0); return; }
+  }
   byId("room-search-note").textContent = "";
   // 表單現在就是其中一間（用了第 N 間、存好再回 01）：長寬高與平面一起比對，只搜切角時不跳回第 1 間（審查 #1680、#1701）。
   const current = collect()?.scene, room = current?.room_m, plan = current?.plan ?? null;
@@ -280,11 +714,13 @@ function renderList(failed = false) {
 // 搜的時候照樣跟著目前第一名；「用第 N 間」自己填表單的那一段不算自己改。
 let filling = false;
 function edited() {
-  if (filling || running() || chosen < 0 || !rooms?.rooms?.length) return;
+  if (filling || running() || (chosen < 0 && aside === null) || !rooms?.rooms?.length) return;
   adoptSeq += 1;
   chosen = -1;
+  aside = null;
   show(null);
-  for (const button of byId("room-search-list").querySelectorAll("button")) button.setAttribute("aria-pressed", "false");
+  markPicked();
+  window.roomSearchDetail.clear(byId("room-search-detail"));
   for (const id of ["room-search-pick", "room-search-seats"]) byId(id).replaceChildren();
   byId("room-search-result").hidden = true;
   window.drawShownPlan?.();
@@ -370,7 +806,7 @@ async function follow() {
     // 同 02 的 #1137 r2-N1）。
     if (mine?.job_id !== job?.job_id) {
       adoptSeq += 1;
-      job = mine; rooms = null; chosen = 0; drawnFor = null;
+      job = mine; rooms = null; chosen = 0; aside = null; drawnFor = null;
       show(null);
     }
     const found = mine?.search_id ? await getJson(`/api/search-jobs/${mine.job_id}/rooms`) : null;
@@ -383,7 +819,7 @@ async function follow() {
     failed = true;
     byId("room-search-note").textContent = `搜房型的進度讀不到：${error.message}`;
   }
-  if (running() && rooms?.best && !rooms.rooms.length) show(rooms.best, "目前第一名");
+  if (running() && rooms?.best && !finals().length) show(rooms.best, "目前第一名");
   if (!rooms?.rooms?.length && !running()) show(null);
   renderList(failed);
   renderGo();
@@ -627,6 +1063,13 @@ function fill(adopted, fallback) {
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.("#to-step-02");
   const row = rooms?.rooms?.[chosen];
+  // 看著的是沒進決賽的那一間：它只供對照，這一按不帶它、也不默默拿別間去 02（#1995）。
+  if (link && aside !== null && document.body.dataset.step === "01") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    say("這一間沒進決賽，只能看；要帶到 02，先在清單點一間決賽房", "notice");
+    return;
+  }
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
   if (window.planShapeInvalid?.()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   event.preventDefault();
@@ -685,6 +1128,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search").addEventListener("click", () => action(start));
   byId("room-search-stop").addEventListener("click", () => action(stop));
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
+  for (const button of document.querySelectorAll("#room-search-axes [data-sort]"))
+    button.addEventListener("click", () => { window.roomSearchDetail.sortBy(button.dataset.sort); if (rooms && threeAxis()) renderRows(); });
+  byId("room-search-only-final").addEventListener("change", () => { renderRows(); if (aside !== null) choose(0); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
   for (const id of ["room-fields", "room-range", "plan-shape"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
   // 房間那幾格（範圍改定時夾進去的也走這裡）、多角形六格、喇叭與座位座標
@@ -698,7 +1144,7 @@ window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
     adoptSeq += 1;
     followedName = savedName();
-    job = null; rooms = null; drawnFor = null;
+    job = null; rooms = null; aside = null; drawnFor = null;
     live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）
     show(null);
     renderLive();
