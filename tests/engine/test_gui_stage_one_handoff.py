@@ -17,13 +17,19 @@ from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import builtin_entries
 from aosr.reporting.early_reflection_advisory import early_reflection_advisory, scheme_openings
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_one_walls import own_walls_key
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
+from aosr.search.stage_one_trial import real_walls_scheme
 from aosr.search.store import SearchStore
+from tests.engine import _search_stage_one_cases as search
+from tests.engine._stage_one_refine_cases import pool
 from tests.engine.test_gui_room_search import _zoned_user_scheme
 from tests.engine.test_gui_room_search_adopt import _cut_candidate, _setup_real_adopt_app
+from tests.engine.test_search_stage_one_refine import refine
 
 Doc = dict[str, object]
 NOTICE = "只提醒、不計分、不淘汰"
+ROWS = [(3, 1., 5., .5), (4, 2., 5., .5), (6, 3., 5., .5)]
 
 
 class Room:
@@ -228,3 +234,266 @@ def test_users_own_door_material_is_known_on_02(room: Room) -> None:
     known = live_reflections(room.data, scheme)
     assert known["unrecognized_zones"] == []
     assert [item["opening_id"] for item in cast(list[Doc], known["openings"])] == ["door"]
+
+
+# ---- #1993 第 1 輪：交接側檔只准留在資料目錄裡，來源要真的是那一席 ----
+
+MARK = "外面的內容-9137"
+
+
+def side_file(room: Room, name: str | None = None) -> Path:
+    return room.data / "stage-one-handoffs" / f"{name or room.name}.json"
+
+
+def rewrite(path: Path, **changes: object) -> None:
+    """把側檔裡最新那一筆採用改掉幾格，模擬側檔被改過。"""
+    document = json.loads(path.read_bytes())
+    document["adoptions"][0] |= changes
+    path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+
+
+def listing(folder: Path) -> dict[str, bytes]:
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+def refused_source(room: Room, *, outside: Path) -> Doc:
+    """來源拒讀：沒有附近擺位、不說吻合、有白話原因，而且不帶外面的內容與這台機器的路徑。"""
+    source = room.source()
+    assert source.get("nearby_placements") is None and source.get("matches") is not True and source["reason"]
+    text = json.dumps(source, ensure_ascii=False)
+    assert MARK not in text and str(outside) not in text and str(room.data) not in text and str(room.data.parent) not in text
+    return source
+
+
+@pytest.mark.parametrize("way", ["absolute", "parent", "folder_link", "searches_link"])
+def test_search_folder_outside_the_data_directory_is_never_read(room: Room, tmp_path: Path, way: str) -> None:
+    room.save(room.adopt())
+    assert cast(Doc, room.source()["nearby_placements"])["state"] == "done"
+    outside = tmp_path / "outside"
+    if way == "searches_link":
+        shutil.move(str(room.data / "searches"), str(outside))
+        (room.data / "searches").symlink_to(outside)
+    else:
+        outside.mkdir()
+        shutil.move(str(room.store.path), str(outside / room.store.search_id))
+        if way == "folder_link":
+            room.store.path.symlink_to(outside / room.store.search_id)
+        else:
+            name = str(outside / room.store.search_id) if way == "absolute" else f"../../outside/{room.store.search_id}"
+            rewrite(side_file(room), search_id=name)
+            (room.data / "search-jobs" / room.job / "search.id").write_text(name + "\n")
+    refused_source(room, outside=outside)
+
+
+@pytest.mark.parametrize("name", [
+    "project.json", "settings.json", "purpose.json", "identity.json", "ledger.jsonl", "stage_one_refine.json", "candidates",
+    "verification", "verification/trial-{n}.json", "verification/refined-real-walls-trial-{n}.json",
+    "verification/refined-nearby-trial-{n}.json", "verification/refined-nearby-trial-{n}-spacing.json"])
+def test_any_linked_file_of_the_search_is_refused(room: Room, tmp_path: Path, name: str) -> None:
+    """內容一個位元都沒換、只是改成連到外面的連結，也不讀。"""
+    room.save(room.adopt())
+    path, outside = room.store.path / name.format(n=f"{room.trial:06d}"), tmp_path / "outside"
+    shutil.move(str(path), str(outside))
+    path.symlink_to(outside)
+    refused_source(room, outside=outside)
+
+
+def test_contents_of_a_linked_file_never_reach_the_reply(room: Room, tmp_path: Path) -> None:
+    room.save(room.adopt())
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"secret": MARK}, ensure_ascii=False), encoding="utf-8")
+    for path in (room.store.path / "stage_one_refine.json", side_file(room)):
+        kept = path.read_bytes()
+        path.unlink()
+        path.symlink_to(outside)
+        refused_source(room, outside=outside)
+        path.unlink()
+        path.write_bytes(kept)
+    assert room.source()["matches"] is True
+
+
+@pytest.mark.parametrize("field", ["search_id", "job_id", "scheme_id"])
+@pytest.mark.parametrize("value", ["", "..", "a/b", "a\\b", "/etc/hostname"])
+def test_side_file_codes_must_be_one_plain_name(room: Room, tmp_path: Path, field: str, value: str) -> None:
+    room.save(room.adopt())
+    path = side_file(room)
+    if field == "scheme_id":
+        path.write_text(json.dumps(json.loads(path.read_bytes()) | {"scheme_id": value}), encoding="utf-8")
+    else:
+        rewrite(path, **{field: value})
+    refused_source(room, outside=tmp_path / "outside")
+
+
+def test_job_that_ran_another_search_is_refused(room: Room, tmp_path: Path) -> None:
+    room.save(room.adopt())
+    (room.data / "search-jobs" / room.job / "search.id").write_text("b" * 32 + "\n")
+    assert "工作" in str(refused_source(room, outside=tmp_path / "outside")["reason"])
+
+
+def test_seat_rebuilt_with_other_walls_is_refused(room: Room, tmp_path: Path) -> None:
+    """同一個房間與擺位、牆卻不是採用時那場搜尋算的那一套：不是同一席，不掛數字。"""
+    room.save(room.adopt())
+    rewrite(side_file(room), searched_walls_key="own-walls:" + "0" * 64)
+    assert "牆面" in str(refused_source(room, outside=tmp_path / "outside")["reason"])
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_linked_side_folder_is_never_written_or_followed(room: Room, tmp_path: Path, dangling: bool) -> None:
+    outside = tmp_path / "outside"
+    if not dangling:
+        outside.mkdir()
+        (outside / "keep.json").write_text(MARK, encoding="utf-8")
+    (room.data / "stage-one-handoffs").symlink_to(outside)
+    before = listing(tmp_path / "outside")
+    document = room.adopt()  # 採用、存檔、另存、刪掉、開方案全部照常
+    room.save(document)
+    room.save(document, "after-01", new=True)
+    reply = room.client.post("/api/schemes/after-01/archive", json={})
+    assert reply.status_code == HTTPStatus.OK and "stage-one" not in reply.text and str(tmp_path) not in reply.text
+    assert outside.exists() is not dangling and listing(outside) == before
+    refused_source(room, outside=outside)
+
+
+def test_linked_side_file_is_never_written_or_followed(room: Room, tmp_path: Path) -> None:
+    """側檔本身是連結：外面那一份是另一台資料的真紀錄，也不認、不改。"""
+    room.save(room.adopt())
+    outside = tmp_path / "outside.json"
+    shutil.move(str(side_file(room)), str(outside))
+    side_file(room).symlink_to(outside)
+    before = outside.read_bytes()
+    refused_source(room, outside=outside)
+    room.save(room.adopt())
+    room.save(room.adopt(), "after-01", new=True)
+    assert outside.read_bytes() == before and side_file(room).is_symlink()
+
+
+def test_side_file_pointing_at_another_finalist_is_not_applicable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """方案是第 3 席、側檔填第 4 席：要從原搜尋重建第 4 席來比，不掛第 4 席的數字。"""
+    from aosr.gui.stage_one_handoff import FinalistGeometry, FinalistHandoff, HandoffFile, finalist_source, handoff_path
+    store = pool(tmp_path, monkeypatch, ROWS, top_n=2)
+    refine(store, search.FakeCompute(store, monkeypatch))
+    job = tmp_path / "search-jobs" / ("c" * 32)
+    job.mkdir(parents=True)
+    (job / "search.id").write_text(store.search_id + "\n")
+    scheme = real_walls_scheme(store, 3)
+    path = handoff_path(tmp_path, scheme.scheme_id)
+    path.parent.mkdir()
+
+    def source(trial: int) -> dict[str, object]:
+        record = FinalistHandoff(job_id=job.name, search_id=store.search_id, trial_number=trial, adopted_at="2026-12-17T00:00:00+00:00",
+                                 geometry=FinalistGeometry.of_scheme(scheme), walls_key=own_walls_key(scheme))
+        path.write_text(HandoffFile(scheme_id=scheme.scheme_id, adoptions=(record,)).model_dump_json())
+        found = finalist_source(tmp_path, scheme)
+        assert found is not None
+        return found
+    right = source(3)
+    assert right["matches"] is True and cast(Doc, right["nearby_placements"])["trial_number"] == 3
+    wrong = source(4)
+    assert wrong["matches"] is False and wrong["nearby_placements"] is None and "試算 4" in str(wrong["reason"])
+    missing = source(999)
+    assert missing["matches"] is False and missing["nearby_placements"] is None and missing["reason"]
+
+
+# ---- 採用當下就記牆 ----
+
+def test_wall_changed_before_the_first_save_is_marked(room: Room) -> None:
+    document = room.adopt()
+    room.save(moved(document, wall=8321.0))
+    source = room.source()
+    assert source["walls_match"] is source["matches"] is False and "牆面材料" in str(source["note"])
+    room.save(document)
+    assert room.source()["walls_match"] is room.source()["matches"] is True
+
+
+def test_wall_changed_before_the_first_save_under_a_new_name_is_marked(room: Room) -> None:
+    document = room.adopt()
+    room.save(moved(document, wall=8321.0), "after-01", new=True)
+    assert room.source("after-01")["walls_match"] is False
+
+
+def test_wall_already_different_from_the_searched_one_when_adopting_is_marked(room: Room) -> None:
+    """搜完以後、按採用以前就換了地板：採用帶回來的是換過的地板，那場搜尋沒算過它。"""
+    room.user = Scheme.model_validate(moved(cast(Doc, room.user.model_dump(mode="json")), wall=8321.0))
+    room.save(room.adopt())
+    source = room.source()
+    assert source["walls_match"] is source["matches"] is False and source["room_matches"] is source["placement_matches"] is True
+
+
+# ---- 採用、另存、刪掉重建是三件事 ----
+
+def remove(room: Room, name: str, way: str) -> str:
+    """兩種刪法：方案檔直接不見，或走網頁的刪掉（回封存包代號）。"""
+    if way == "file":
+        (room.data / "schemes" / f"{name}.json").unlink()
+        return ""
+    reply = room.client.post(f"/api/schemes/{name}/archive", json={})
+    assert reply.status_code == HTTPStatus.OK, reply.text
+    return str(reply.json()["package_id"])
+
+
+@pytest.mark.parametrize("way", ["file", "page"])
+@pytest.mark.parametrize("name", [None, "after-01"])
+def test_recreated_scheme_never_inherits_the_deleted_source(room: Room, way: str, name: str | None) -> None:
+    """同名同幾何重新新建、沒有再採用；換一個名字建同幾何的也一樣。"""
+    document = room.adopt()
+    room.save(document, name, new=name is not None)
+    assert room.source(name)["matches"] is True
+    remove(room, name or room.name, way)
+    room.save(document, name, new=True)
+    assert room.facts(name)["finalist_source"] is None
+    room.save(document, "other-name", new=True)
+    assert room.facts("other-name")["finalist_source"] is None
+    room.save(document, name)  # 之後照常再存也不會長出來
+    assert room.facts(name)["finalist_source"] is None
+
+
+@pytest.mark.parametrize("way", ["file", "page"])
+def test_recreated_name_does_not_borrow_the_source_of_a_copy(room: Room, way: str) -> None:
+    """A 另存成 B、刪掉 A、重建 A：B 還在也不替 A 補來源；B 自己的照舊，B 另存成 C 照樣帶走。"""
+    document = room.adopt()
+    room.save(document)
+    room.save(document, "copy-b", new=True)
+    remove(room, room.name, way)
+    room.save(document, new=True)
+    assert room.facts()["finalist_source"] is None and room.source("copy-b")["matches"] is True
+    room.save(document, "copy-c", new=True)
+    assert room.source("copy-c")["matches"] is True
+
+
+@pytest.mark.parametrize("way", ["file", "page"])
+def test_adopting_again_after_deleting_counts(room: Room, way: str) -> None:
+    room.save(room.adopt())
+    original = room.user.model_dump(mode="json")
+    remove(room, room.name, way)
+    room.save(cast(Doc, original), new=True)
+    assert room.facts()["finalist_source"] is None
+    room.save(room.adopt())
+    assert room.source()["matches"] is True
+
+
+def test_one_adoption_is_used_once_even_if_pressed_twice(room: Room) -> None:
+    room.adopt()
+    document = room.adopt()
+    room.save(document, "after-01", new=True)
+    remove(room, "after-01", "file")
+    room.save(document, "after-02", new=True)
+    assert room.facts("after-02")["finalist_source"] is None
+
+
+def test_unsaved_adoption_goes_away_with_the_deleted_scheme(room: Room) -> None:
+    document = room.adopt()
+    remove(room, room.name, "page")
+    room.save(document, new=True)
+    assert room.facts()["finalist_source"] is None
+
+
+def test_restored_scheme_gets_its_source_back(room: Room) -> None:
+    """刪掉的那一份救回來，來源跟著回來；中間建過又刪掉的同名方案不會把它洗掉。"""
+    document = room.adopt()
+    room.save(document)
+    package = remove(room, room.name, "page")
+    room.save(document, new=True)
+    remove(room, room.name, "page")
+    reply = room.client.post(f"/api/archive/packages/{package}/restore", json={})
+    assert reply.status_code == HTTPStatus.OK, reply.text
+    assert room.source()["matches"] is True

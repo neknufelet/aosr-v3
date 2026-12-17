@@ -61,7 +61,7 @@ from aosr.gui.room_search import (
 from aosr.gui.scheme_store import DESIGN_FIELD, take_design
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
-from aosr.gui.stage_one_handoff import reminders, remember_adoption
+from aosr.gui.stage_one_handoff import reminders, remember_adoption, retire_handoffs, revive_handoffs
 from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import NAME, DesignSettings, read_design
 from aosr.materials.library import LibraryEntry, full_library
@@ -698,7 +698,7 @@ class SearchJobs:
             design = self._adopt_design(job.scheme_id, body)
             user = self._adopt_user_scheme(job.scheme_id, body, library=library, settings=design)
             adopted = adopt_placed(user, candidate, library=library, settings=design)
-            remember_adoption(self.data_dir, job.scheme_id, job_id, store.search_id, number, adopted)
+            remember_adoption(self.data_dir, (job_id, store.search_id, number), user, candidate, adopted, library=library, settings=design)
             return adopted
         except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error
@@ -783,6 +783,7 @@ class SearchJobs:
         一場，修前會撿到封存前那一場、把舊房型或舊擺位寫進新方案（逐塊審主線第一步 #5）。救回那一包時拿掉（``revive``）；
         永久刪掉那一包就一直不列。已經記著別的包的不改：那是更早封存的同名方案的。
         回給封存訊息接在後面的一句：寫不進去時照講（封存本身已經做完，不倒回）。"""
+        retire_handoffs(self.data_dir, scheme_id, package_id)
         try:
             with self.lock:
                 for job in self._jobs():
@@ -801,6 +802,7 @@ class SearchJobs:
 
     def revive(self, package_id: str) -> str:
         """救回封存包：記著這一包的那幾場拿掉記號，清單照列。回給救回訊息接在後面的一句（同 ``retire``）。"""
+        revive_handoffs(self.data_dir, package_id)
         try:
             with self.lock:
                 for mark in self.root.glob(f"*/{ARCHIVED_MARK}"):
