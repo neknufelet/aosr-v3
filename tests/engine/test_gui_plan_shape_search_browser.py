@@ -584,11 +584,8 @@ def _prepare_real_cut_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     """建立真實磁碟上的搜房型細算工作（側牆有門、03 有貼層分區、自選斜牆材質、候選前角 1.5 m）。"""
     import shutil
     import time
-    from aosr.config.frequency_axis import LowFrequencyAxis
-    from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT
-    from aosr.search.store import refine_scheme_id
     from tests.engine.test_gui_room_search import _zoned_user_scheme
-    from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate
+    from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate, adopt_from
     from tests.engine.test_stage_one_shortlist import _finished
 
     data_dir = tmp_path / "data"
@@ -597,20 +594,8 @@ def _prepare_real_cut_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     candidate = _cut_candidate(Scheme.model_validate(user_doc), front_side=1.5, back_side=0.6)
 
     store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
-    refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
-    trial = int(refine_raw["results"][0]["trial_number"])
-    store.scheme_path_for(store.candidate_path(trial)).write_text(candidate.model_dump_json(), encoding="utf-8")
-    refined_scheme = Scheme.model_validate(candidate.model_dump(mode="json") | {
-        "scene": candidate.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION}).model_dump(mode="json"),
-        "scheme_id": refine_scheme_id(store.search_id, trial),
-    })
-    refine_path = store.refine_result_path(trial)
-    result_doc = json.loads(refine_path.read_bytes())
-    result_doc["scheme"] = refined_scheme.model_dump(mode="json")
-    result_doc["wall_assumption_text"] = OWN_WALLS_TEXT
-    refine_path.write_text(json.dumps(result_doc), encoding="utf-8")
-    refine_raw["comparison_identity"] = None
-    (store.path / "stage_one_refine.json").write_text(json.dumps(refine_raw), encoding="utf-8")
+    trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+    adopt_from(monkeypatch, store, trial, candidate)
 
     ear = store.settings.layout.ear_height_m
     pts = user_doc["receiver_set"]["points"]

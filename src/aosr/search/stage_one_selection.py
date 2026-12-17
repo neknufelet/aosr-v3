@@ -30,7 +30,7 @@ def trial_floor_area(params_m: Mapping[str, float], project: Scheme, front_wall:
 def _area_control(seats: list[SelectionSeat], top: list[SelectionSeat], settings: StageOneRefineSettings,
                   room_varies: bool, _floor_area: Callable[[SelectionSeat], float]
                   ) -> tuple[SelectionSeat | None, str | None, float | None]:
-    """前 N 面積跨度不超過門檻才開；只從前 N 以外、讀得回的候選裡挑搜尋軸合分最好的一個（老闆 2026-10-23）。
+    """前 N 面積跨度不超過門檻才開；只從前 N 以外、讀得回的候選裡挑搜尋順序最前面的一個（老闆 2026-10-23）。
 
     面積取帳本記的房間長寬與房型（換房時就是那一題實際的房），結果檔壞掉也量得到。
     """
@@ -72,10 +72,12 @@ def select_stage_one_candidates(store: SearchStore, *, registry_path: Path) -> S
                 peak = big_peak(item.result)
             except ValueError as exc:  # 壞的結果檔只讓這一列讀不回，不中斷整個挑席。
                 error = f"結果讀回失敗：{exc}"
-        assert item.row.score is not None
+        low, mid, axis_seat = item.row.scores or (None, None, None)
         seats.append(SelectionSeat(trial_number=item.trial_number, roles=(), search_rank=rank,
             search_score=item.row.score, big_peak_db=peak, params_m=item.row.params_m, error=error,
-            peak_reason=(error or "任一支喇叭量不到最強峰") if peak is None else None))
+            peak_reason=(error or "任一支喇叭量不到最強峰") if peak is None else None,
+            axis_low=low, axis_mid=mid, axis_seat=axis_seat, pareto_layer=item.layer,
+            pareto_front=None if item.layer is None else item.layer == 1))
     top = seats[:settings.top_n]
     peaks = [seat.big_peak_db for seat in top if seat.big_peak_db is not None]
     threshold = min(peaks) - margin if peaks else None

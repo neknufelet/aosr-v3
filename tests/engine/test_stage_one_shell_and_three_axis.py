@@ -42,7 +42,8 @@ from tests.engine.test_stage_one_reload import _shift_current_axis
 
 NO_INSET = {"front_inset_m": 0.0, "back_inset_m": 0.0}
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
-CUT = {"along_end_m": 0.35, "along_side_m": 0.3}
+# 斜邊要有 0.5 m 才算真的切到（room_plan.toml 的最短牆長）；短了會被當成沒切、走長方形那一路。
+CUT = {"along_end_m": 0.45, "along_side_m": 0.4}
 BASE = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
 DOOR = {"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}
 SLANTED = {"kind": "constant_impedance", "impedance_pa_s_m": 1500.0}
@@ -139,14 +140,14 @@ def test_shell_only_clears_materials_and_leaves_the_original_alone(cut: bool) ->
     assert _shell(shell) == shell
 
 
-def test_uncut_plan_with_picked_corners_moves_to_the_plan_solver() -> None:
-    """全零平面只因為挑了斜牆材質才當長方形算；清掉材質後平面照留，改走平面那一路解，牆面假設仍跟沒有平面的空殼同一個。"""
+def test_uncut_plan_with_picked_corners_stays_on_the_rectangle_solver() -> None:
+    """全零平面只因為挑了斜牆材質才當長方形算；空殼跟著不帶平面，照樣走長方形那一路（#1966），跟沒有平面的空殼同一份牆。"""
     document = cases.scheme().model_dump(mode="json")
     document["scene"]["plan"] = {"front_wall": "x0", "left": NO_INSET, "right": NO_INSET, "front_left": NO_CUT, "front_right": NO_CUT,
                                  "back_left": NO_CUT, "back_right": NO_CUT, "corner_materials": {"front_left": {"material": SLANTED}}}
     picked = Scheme.model_validate(document)
     shell = _shell(picked)
-    assert not plan_room(picked.scene) and plan_room(shell.scene)
+    assert not plan_room(picked.scene) and not plan_room(shell.scene) and shell.scene.plan is None
     assert own_walls_key(shell) == own_walls_key(_shell(cases.scheme()))
 
 

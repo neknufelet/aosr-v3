@@ -83,7 +83,7 @@ def prepared(folder: Path, *, f_s: float = 200, swap: bool = True,
         assert isinstance(outcome, Scored)
         store.refine_result_path(number).write_text(result.model_dump_json())
         book.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number),
-            outcome="scored", total_cost=outcome.value, seconds=0))
+            outcome="scored", total_cost=outcome.single, seconds=0))
         source = store.baseline_path if number is None else store.candidate_path(number)
         source.write_text(result.model_dump_json())
         store.scheme_path_for(source).write_text(result.scheme.model_dump_json())
@@ -92,7 +92,7 @@ def prepared(folder: Path, *, f_s: float = 200, swap: bool = True,
             params = {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0}
             search_book.append(LedgerRow(batch_index=0, trial_number=number,
                 unit_params_hex={key: (0.5).hex() for key in params}, params_m=params, outcome="scored",
-                score=outcome.value, reason=None, violation_m=None, seconds=0, result_file=candidate_name(number)))
+                score=outcome.single, reason=None, violation_m=None, seconds=0, result_file=candidate_name(number)))
     from aosr.search.outer import conclude
     status = SearchStatus(state="budget_exhausted", refine=RefineStatus(state="stopped", stop_reason="refine_budget", refined=len(results)))
     return store, registry, conclude(store, status, "complete")

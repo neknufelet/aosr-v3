@@ -1,4 +1,7 @@
-"""固定房間或每題一間房的第一階段搜尋；只按候選合分排名，首批依編號釘比較身分。"""
+"""固定房間或每題一間房的第一階段搜尋；三項低頻尺並排、不打總分，首批依編號釘比較身分。
+
+每一題先用使用者自己的牆擺好、檢查門窗放不放得下，再換成統一吸音空殼送算（#1966）；專案快照不改。
+"""
 from __future__ import annotations
 
 import math
@@ -10,16 +13,19 @@ from pathlib import Path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import (
-    StageOneComparisonIdentity, StageOneResult, load_stage_one_result, stage_one_comparison_identity,
+    StageOneComparisonIdentity, StageOneResult, identity_differences, load_stage_one_result,
+    stage_one_comparison_identity,
 )
-from aosr.reporting.stage_one_walls import refit_walls
+from aosr.reporting.stage_one_walls import uniform_absorption_shell_scheme
 from aosr.search.sampler import RankingZone
-from aosr.search import constraints, layout, ledger
+from aosr.search import ledger
 from aosr.search.run import (
     CandidateJob, ComputedCandidate, IdentityChanged, IdentityProbe, SearchStatus, UserStopped, _Runner, _adapter,
-    _has_candidate_rows, _resume_inputs,
+    _has_candidate_rows, _resume_inputs, _time_budget_message,
 )
 from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Scored, TimedOut
+from aosr.search.stage_one_pareto import AXIS_COUNT, pareto_progress, stage_one_axes
+from aosr.search.stage_one_trial import prepare_trial, reject_single_score, single_score_folder
 from aosr.search.stage_one_worker import (
     StageOneComputed, StageOneComputeFunction, StageOneTimedOut, check_stage_one_result,
 )
@@ -42,10 +48,29 @@ class _StageOneRunner(_Runner):
                 self.restore_missing_comparison()
             else:
                 self.restore_comparison()
-        self.adapter, enqueued = _adapter(self.store)
+        self.adapter, enqueued = _adapter(self.store, n_objectives=AXIS_COUNT)
         self.status = self.status.model_copy(update={"start_enqueued": enqueued})
         self.save()
         return True
+
+    def progress(self, status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchStatus:
+        return pareto_progress(status, rows)
+
+    def has_ranked(self) -> bool:
+        return bool(self.status.pareto_front)
+
+    def stop_message(self) -> str:
+        return (f"達到停止條件：連續 {self.store.settings.convergence_run} 個候選沒有新的一間進帕累托前緣"
+                "（暫行的工程停止設定，不代表找到全域最佳）")
+
+    def budget_message(self) -> str:
+        return ("因預算停止（帕累托前緣是本次預算內試過的裡面，不代表找到全域最佳）" if self.has_ranked()
+                else "因預算停止（沒有任何候選拿到三項分數）")
+
+    def time_budget_message(self, budget_s: float, used_s: float) -> str:
+        head = _time_budget_message(budget_s, used_s, False).partition("；沒有任何候選")[0]
+        return head + ("；帕累托前緣是本次預算內試過的裡面，不代表已收斂，也不代表找到全域最佳" if self.has_ranked()
+                       else "；沒有任何候選拿到三項分數")
 
     def _read_comparison(self, number: int, *, label: str | None = None) -> StageOneResult:
         label = label or f"釘住比較身分的試算 {number}"
@@ -83,30 +108,14 @@ class _StageOneRunner(_Runner):
             number = proposal.trial_number
             if number in outcomes:
                 continue
-            params = layout.params_from_unit(proposal.params, self.store.settings.layout, project=self.store.project)
-            project = self.store.project
-            short = 0.0
-            if self.store.settings.layout.room_range is None:
-                meters[number] = layout.params_to_meters(params)
+            prepared = prepare_trial(self.store, number, proposal.params)
+            meters[number] = prepared.meters
+            if prepared.illegal is not None:
+                outcomes[number] = prepared.illegal
             else:
-                chosen = self.store.settings.layout
-                room = layout.room_from_unit(proposal.params, chosen, project)
-                plan = layout.plan_from_unit(proposal.params, chosen, project)
-                # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質（老闆 12-04：第一階段用自己的牆）；
-                # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
-                plan_searched = chosen.room_range is not None and chosen.room_range.plan is not None
-                project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True), project,
-                                             plan_searched=plan_searched)
-                meters[number] = layout.params_to_meters(params, room, plan=plan, plan_recorded=plan_searched)
-            placement = layout.place(project, self.store.settings.layout, params)
-            violations = constraints.check(project, self.store.settings.layout, placement, shell_clearance=False)
-            if short > 0:
-                violations = (*violations, constraints.Violation(constraints.Reason.OPENINGS_DO_NOT_FIT, short))
-            if violations:
-                outcomes[number] = constraints.to_illegal(violations)
-            else:
-                scheme = layout.to_scheme(project, placement, f"{self.store.search_id}-trial-{number:06d}")
-                jobs[number] = CandidateJob(number, scheme, self.store.candidate_path(number))
+                assert prepared.real_walls is not None
+                jobs[number] = CandidateJob(number, uniform_absorption_shell_scheme(prepared.real_walls),
+                                            self.store.candidate_path(number))
         return outcomes, jobs, meters
 
     def _accept(self, result: StageOneComputed, expected: CandidateJob) -> Outcome:
@@ -122,13 +131,10 @@ class _StageOneRunner(_Runner):
             self.comparison = identity
             self.status = self.status.model_copy(update={"comparison_trial": expected.trial_number})
             self.save()  # 先保存釘住的編號再落帳；重播只讀這一份，禁止換人。
-        if identity != self.comparison:
+        if identity_differences(identity, self.comparison):
             return Excluded(RankingZone.INCOMPARABLE)
-        score = result.result.score
-        if score.state != "scored":
-            return Excluded(RankingZone.UNASSESSED)
-        assert score.screening_total is not None
-        return Scored(score.screening_total)
+        axes = stage_one_axes(result.result)
+        return Excluded(RankingZone.UNASSESSED) if axes is None else Scored(axes)
 
     def _settled(self, result: StageOneComputed | StageOneTimedOut,
                  expected: CandidateJob) -> tuple[Outcome, float, str | None]:
@@ -224,6 +230,16 @@ def _require_stage_one(store: SearchStore) -> None:
     store.settings.require_execution()
 
 
+def _reject_old_ledger(store: SearchStore) -> None:
+    """表頭是舊制或沒標明三項就在動手前拒絕，不管有沒有計分列；標明是新制但後面讀不回的照舊交給下面那一道標中斷，計分列跟表頭不同制的直接報錯。"""
+    reject_single_score(store)
+    try:
+        book = ledger.read_for(store)
+    except (OSError, ValueError):
+        return
+    single_score_folder(book)
+
+
 def start_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunction, probe: IdentityProbe,
                            registry_path: Path, run_date: date, engine_version: str) -> SearchStatus:
     """建立候選帳本，排入取樣起點；不做額外求解。"""
@@ -245,6 +261,7 @@ def resume_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
         raise ValueError(f"狀態檔讀不回來（{error}），不能判斷這次搜尋停了沒，拒絕接續") from error
     if previous.state != "running":
         raise ValueError(f"搜尋已停止（{previous.state}），不能接續")
+    _reject_old_ledger(store)
     if store.settings.search_time_budget_s is not None and not previous.timed_from_start:
         # 狀態檔遺失後重建的秒數是空的：先前花掉多少追不回來，不把不知道的成本當零再跑一整份預算（審查）。
         raise ValueError("設了搜尋時間預算，但狀態檔不是從開搜尋起就有計時（遺失後重建），先前用掉的搜尋時間追不回來，拒絕接續")

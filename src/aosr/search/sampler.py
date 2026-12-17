@@ -36,13 +36,25 @@ class RankingZone(StrEnum):
 
 @dataclass(frozen=True)
 class Scored:
-    """有有限篩選分數的候選。"""
+    """有有限篩選分數的候選；第二階段是一個數字，第一階段是三項低頻尺的三個數字（#1966），不相加。"""
 
-    value: float
+    value: float | tuple[float, ...]
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.value):
+        if not self.objectives or not all(math.isfinite(value) for value in self.objectives):
             raise ValueError("score must be finite")
+
+    @property
+    def objectives(self) -> tuple[float, ...]:
+        """一個數字也當成一項，取樣器兩種都讀這一格。"""
+        return self.value if isinstance(self.value, tuple) else (self.value,)
+
+    @property
+    def single(self) -> float:
+        """只收單一分數的地方讀這一格；多項沒有單一分數，直接報錯，不安靜拿整組去比大小。"""
+        if isinstance(self.value, tuple):
+            raise TypeError("this candidate has several objectives, not one score")
+        return self.value
 
 
 @dataclass(frozen=True)
@@ -107,20 +119,26 @@ class ReplayMismatch(Exception):
 
 
 class SamplerAdapter:
-    """一批要題、一批完整回報；支援新轉接器依帳本重播。"""
+    """一批要題、一批完整回報；支援新轉接器依帳本重播。
 
-    def __init__(self, space: Mapping[str, tuple[float, float]], settings: SamplerSettings) -> None:
+    ``n_objectives`` 是每個候選交回幾項分數（都是越小越好）：預設一項，第二階段照舊；第一階段三項並排，交給 Optuna 的多目標。
+    """
+
+    def __init__(self, space: Mapping[str, tuple[float, float]], settings: SamplerSettings, *, n_objectives: int = 1) -> None:
         if not space:
             raise ValueError("search space must not be empty")
+        if type(n_objectives) is not int or n_objectives < 1:
+            raise ValueError("n_objectives must be an integer >= 1")
         self._space: dict[str, BaseDistribution] = {}
         for name, (low, high) in space.items():
             if not math.isfinite(low) or not math.isfinite(high) or low >= high:
                 raise ValueError(f"invalid bounds for {name!r}: {low!r}, {high!r}")
             self._space[name] = FloatDistribution(low, high)
+        self._n_objectives = n_objectives
         self._study = optuna.create_study(
             sampler=TPESampler(seed=settings.seed, n_startup_trials=settings.n_startup_trials,
                                constant_liar=settings.constant_liar),
-            direction="minimize", storage=InMemoryStorage(),
+            directions=[optuna.study.StudyDirection.MINIMIZE] * n_objectives, storage=InMemoryStorage(),
         )
         self._outstanding: dict[int, Trial] = {}
         self._has_asked = False
@@ -184,6 +202,9 @@ class SamplerAdapter:
         for outcome in outcomes.values():
             if not isinstance(outcome, (Scored, Illegal, Excluded, TimedOut)):
                 raise TypeError(f"unsupported outcome type: {type(outcome).__name__}")
+            if isinstance(outcome, Scored) and (isinstance(outcome.value, tuple) != (self._n_objectives > 1)
+                                                or len(outcome.objectives) != self._n_objectives):
+                raise ValueError(f"expected {self._n_objectives} objective(s), got {outcome.value!r}")
         for number in sorted(self._outstanding):
             trial = self._outstanding[number]
             outcome = outcomes[number]
@@ -196,7 +217,7 @@ class SamplerAdapter:
             trial.set_constraint("ranking", 1.0 if isinstance(outcome, Excluded) else 0.0)
             if isinstance(outcome, Scored):
                 # 帶明確狀態：不帶狀態時 Optuna 遇到非數字只警告、改標失敗；帶了就直接報錯（Scored 已先擋一道）。
-                self._study.tell(trial, outcome.value, state=TrialState.COMPLETE)
+                self._study.tell(trial, outcome.objectives, state=TrialState.COMPLETE)
             else:
                 self._study.tell(trial, state=TrialState.PRUNED)
             self._trials_told += 1

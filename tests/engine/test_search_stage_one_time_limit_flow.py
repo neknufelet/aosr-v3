@@ -38,9 +38,10 @@ def _start(store: SearchStore, compute: StageOneComputeFunction) -> SearchStatus
         engine_version=store.identity.program_fingerprint)
 
 
-@pytest.mark.parametrize("slow", [frozenset({1}), frozenset({0, 4})])
+# 每一組抽到的題固定：哪一題擺不下、為什麼，逐題釘住；多拒一題或換了原因都要紅（#1989 第 1 輪審查 F3）。
+@pytest.mark.parametrize("slow,illegal", [(frozenset({1}), {8: "cabinet_outside_room"}), (frozenset({0, 4}), {})])
 def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                   slow: frozenset[int]) -> None:
+                                                                   slow: frozenset[int], illegal: dict[int, str]) -> None:
     """#1646 老闆 12-04「標示說這張超時，然後就跳過」：超時那一題記成超時（秒數照記、沒有候選檔、不列入排名），
     取樣器收到「失敗」，搜尋照常算到預算；第一題就超時時，比較身分由下一個算完的題釘。"""
     from aosr.search.sampler import Outcome, SamplerAdapter, TimedOut
@@ -64,8 +65,11 @@ def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Pa
         assert (row.outcome, row.seconds, row.score, row.reason, row.result_file) == ("timed_out", 601., None, None, None)
         assert isinstance(told[number], TimedOut)
         assert not store.candidate_path(number).exists()
-    assert all(row.outcome == "scored" for number, row in rows.items() if number not in slow)
-    assert status.computed == 9 - len(slow) and status.comparison_trial not in slow
+    assert {number: row.reason for number, row in rows.items() if row.outcome == "illegal"} == illegal
+    assert sorted(compute.asked) == [number for number in range(9) if number not in illegal]  # 擺得下的每一題都送算、只送一次
+    assert {number for number, row in rows.items() if row.outcome == "scored"} == set(compute.asked) - slow
+    assert status.illegal == len(illegal) and status.illegal_reasons == {reason: 1 for reason in illegal.values()}
+    assert status.computed == 9 - len(slow) - len(illegal) and status.comparison_trial not in slow
     from aosr.search.stage_one_report import build_stage_one_report, render_stage_one_text
     report = build_stage_one_report(store)
     assert all(item.trial_number not in slow for item in (*report.ranked, *report.excluded))
@@ -156,12 +160,12 @@ def test_empty_report_without_record_stays_byte_identical() -> None:
         "牆面假設\n未加入實際喇叭的低頻衰減，排名只適用於本次理想聲源基準；換播放系統後可能不同\n低頻拖尾不進自動排名，入選後要另外檢查\n"
         "停止原因：進行中；搜尋進行中\n外圈結論：未判定\n"
         "問過 0；算完 0；不合法 0（各原因：沒有）；不可估 0；不能同表 0\n"
-        "名次｜試算編號｜離前牆／喇叭間距／聆聽距離（公尺）｜合分\n"
+        "名次｜試算編號｜離前牆／喇叭間距／聆聽距離（公尺）｜超低頻／中低頻／座位穩定度（越小越好、並排不打總分）｜帕累托\n"
         "每支喇叭：主項／穩健性；最強峰／最深谷（頻率 Hz、高度 dB 對自己那條直線、寬度八度）\n"
         "不可排名候選（不給名次）\n300 Hz 交接敏感度（不改名次）\n"
         "範圍外：第一階段只算有限元素（20～300 Hz），沒有 300 Hz 交接，這一項不適用\n"
         "擺位穩定性（±2 公分，不改名次）\n"
-        "範圍外：擺位穩定性是第二階段的檢查；第一階段的座位穩健性已在合分裡（主位前後左右上下六點）\n")
+        "範圍外：擺位穩定性是第二階段的檢查；第一階段自己就量座位穩定度（主位前後左右上下六點）\n")
 
 
 def test_second_stage_report_accepts_paused_state(tmp_path: Path) -> None:

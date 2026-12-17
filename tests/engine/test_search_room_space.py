@@ -17,7 +17,7 @@ from aosr.search.layout import (
     place, space_for, standard_start, to_scheme, unit_from_params,
 )
 from aosr.search.layout_settings import LayoutSettings
-from aosr.search.ledger import Ledger, LedgerHeader, LedgerHeaderV2, LedgerRow, LedgerRowV2, row_from_outcome
+from aosr.search.ledger import Ledger, LedgerHeader, LedgerHeaderV2, LedgerHeaderV3, LedgerRow, LedgerRowV2, row_from_outcome
 from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, Scored
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchStore, candidate_name
@@ -407,7 +407,7 @@ def test_row_uses_v2_header_and_roundtrips(tmp_path: Path, outcome: Outcome) -> 
     assert Ledger.read(path) == (header, (row,))
 
 
-@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("version", ["v1", "v3"])
 def test_runner_records_against_its_snapshot_header(tmp_path: Path, version: str) -> None:
     from datetime import date
 
@@ -419,7 +419,7 @@ def test_runner_records_against_its_snapshot_header(tmp_path: Path, version: str
 
     from tests.engine._search_stage_one_cases import make_store
 
-    if version == "v2":
+    if version == "v3":  # 房間也搜只有第一階段，三項並排後一律第三版（#1966）
         store = make_store(tmp_path, layout=settings(room_range=RANGES))
         unit = UNIT | dict.fromkeys(ROOM_KEYS, 0.5)
         meters = dict(zip(ALL_METERS, (1.0, 1.0, 2.0, 6.0, 4.0, 3.0), strict=True))
@@ -432,7 +432,7 @@ def test_runner_records_against_its_snapshot_header(tmp_path: Path, version: str
         meters = {"front_distance": 1.0, "spacing": 1.0, "listening_distance": 2.0}
     identity = store.identity
     header = header_for(store)
-    assert type(header) is (LedgerHeaderV2 if version == "v2" else LedgerHeader)
+    assert type(header) is (LedgerHeaderV3 if version == "v3" else LedgerHeader)
     book = Ledger.create(store.ledger_path, header)
     registry = QualityTargets.model_validate({"schema_version": 1,
         "purpose": [{"name": "listening", "setting": [], "target": [], "weight": [], "qualification": []}]})
@@ -441,7 +441,7 @@ def test_runner_records_against_its_snapshot_header(tmp_path: Path, version: str
     runner.record(0, Proposal(0, unit), meters, Illegal("wall_gap", 0.125), 0.25, None)
     read_header, rows = Ledger.read(store.ledger_path)
     assert read_header == header
-    assert tuple(type(row) for row in rows) == ((LedgerRowV2,) if version == "v2" else (LedgerRow,))
+    assert tuple(type(row) for row in rows) == ((LedgerRowV2,) if version == "v3" else (LedgerRow,))
     assert tuple(row.params_m for row in rows) == (meters,)
 
 

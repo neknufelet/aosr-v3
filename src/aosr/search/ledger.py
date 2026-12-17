@@ -3,7 +3,9 @@
 參數存 float.hex（浮點十六進位）以保存每一位，重播時能逐位核對要題結果。
 每個候選完成就寫一列、flush（沖出緩衝）與 fsync（同步到磁碟）：讀者看得到
 不等於斷電後留得住，不能等整批完成才落地。只有一個主行程寫帳本。
-6b-2 起第二版有正式寫入路徑；再加表頭欄位要升第三版。
+6b-2 起第二版有正式寫入路徑；再加表頭欄位要升版號。
+第三版只給第一階段（#1966）：多記「幾項並排」。第二階段照舊寫第一、二版，一個位元組都不變；
+第一階段資料夾的表頭還是第一、二版，就是改成三項並排以前開的，只能讀、不能接著算。
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from aosr.search.store import CANDIDATES_DIR, SearchStore, candidate_name
 
 LEDGER_VERSION: Final = "aosr.search_ledger.v1"
 LEDGER_VERSION_V2: Final = "aosr.search_ledger.v2"
+LEDGER_VERSION_V3: Final = "aosr.search_ledger.v3"
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 History: TypeAlias = tuple[tuple[tuple[Proposal, ...], dict[int, Outcome]], ...]
 
@@ -72,11 +75,11 @@ class LedgerHeader(BaseModel):
         return value
 
 
-class LedgerHeaderV2(BaseModel):
-    """第二版分開記取樣空間與衍生公尺量；順序由表頭保留。"""
+class _VariableSpaceHeader(BaseModel):
+    """第二、三版共用：分開記取樣空間與衍生公尺量；順序由表頭保留。"""
 
     model_config = FROZEN
-    ledger_version: Literal["aosr.search_ledger.v2"]
+    ledger_version: str
     search_id: str = Field(min_length=1)
     settings_fingerprint: str = Field(min_length=1)
     project_fingerprint: str = Field(min_length=1)
@@ -116,7 +119,20 @@ class LedgerHeaderV2(BaseModel):
         return value
 
 
-LedgerHeaderType: TypeAlias = LedgerHeader | LedgerHeaderV2
+class LedgerHeaderV2(_VariableSpaceHeader):
+    """第二階段（與改成三項並排以前的第一階段）的可變空間帳本。"""
+
+    ledger_version: Literal["aosr.search_ledger.v2"]
+
+
+class LedgerHeaderV3(_VariableSpaceHeader):
+    """第一階段三項並排的帳本；沒有任何一列拿到分數時，也從這一格認得出是哪一制。"""
+
+    ledger_version: Literal["aosr.search_ledger.v3"]
+    n_objectives: Literal[3]
+
+
+LedgerHeaderType: TypeAlias = LedgerHeader | LedgerHeaderV2 | LedgerHeaderV3
 
 
 class LedgerRow(BaseModel):
@@ -136,6 +152,8 @@ class LedgerRow(BaseModel):
     violation_m: float | None = Field(gt=0)
     seconds: float = Field(ge=0)
     result_file: str | None
+    # 第一階段三項並排的原始數字（#1966）：有這一格就沒有 score，不存總分；單一分數的列不寫這一格，舊帳本逐位不變。
+    scores: tuple[float, ...] | None = Field(default=None, min_length=2, exclude_if=lambda value: value is None)
 
     @field_validator("unit_params_hex")
     @classmethod
@@ -177,8 +195,12 @@ class LedgerRow(BaseModel):
             parts = self.reason.split("+")
             if parts != sorted(set(parts)) or not set(parts) <= self._REASON_CODES:
                 raise ValueError("illegal reason must be sorted constraint reason codes joined by +")
+        if self.scores is not None and self.outcome != "scored":
+            raise ValueError("only scored rows may carry scores")
         if self.outcome == "scored":
-            if self.score is None or self.reason is not None or self.violation_m is not None or self.result_file is None:
+            if (self.score is None) == (self.scores is None):
+                raise ValueError("scored requires either one score or several scores, not both")
+            if self.reason is not None or self.violation_m is not None or self.result_file is None:
                 raise ValueError("scored requires only a score and result file")
         elif self.outcome == "illegal":
             if (self.score is not None or self.reason is None or not self.reason.strip()
@@ -232,33 +254,47 @@ class LedgerRowV2(LedgerRow):
 
 
 def _header_from_document(document: object) -> LedgerHeaderType:
-    """版號是第二版才用第二版類別；其餘一律照第一版驗，錯誤型別與訊息跟改動前相同（未知版號由版號欄的固定值拒收）。"""
-    if isinstance(document, dict) and document.get("ledger_version") == LEDGER_VERSION_V2:
+    """版號是第二、三版才用那一版的類別；其餘一律照第一版驗，錯誤型別與訊息跟改動前相同（未知版號由版號欄的固定值拒收）。"""
+    version = document.get("ledger_version") if isinstance(document, dict) else None
+    if version == LEDGER_VERSION_V2:
         return LedgerHeaderV2.model_validate(document)
+    if version == LEDGER_VERSION_V3:
+        return LedgerHeaderV3.model_validate(document)
     return LedgerHeader.model_validate(document)
 
 
 class _VersionPeek(BaseModel):
-    """只看表頭版號，其餘欄位不驗；跟各版表頭用同一個 JSON 解析器。"""
+    """只看表頭版號與「幾項並排」，其餘欄位不驗；跟各版表頭用同一個 JSON 解析器。"""
 
     model_config = ConfigDict(extra="ignore")
     ledger_version: object = None
+    n_objectives: object = None
+
+
+def _peek(line: bytes) -> _VersionPeek:
+    try:
+        return _VersionPeek.model_validate_json(line)
+    except Exception:  # 看不出版號就交給第一版入口，由它報改動前的那個錯。
+        return _VersionPeek()
+
+
+def _version_of_line(line: bytes) -> object:
+    return _peek(line).ledger_version
 
 
 def _header_from_line(line: bytes) -> LedgerHeaderType:
-    """表頭那一行：版號是第二版才走第二版；其餘原樣交第一版的 JSON 入口，錯誤跟改動前相同。"""
-    try:
-        version = _VersionPeek.model_validate_json(line).ledger_version
-    except Exception:  # 看不出版號就交給第一版入口，由它報改動前的那個錯。
-        version = None
+    """表頭那一行：版號是第二、三版才走那一版；其餘原樣交第一版的 JSON 入口，錯誤跟改動前相同。"""
+    version = _version_of_line(line)
     if version == LEDGER_VERSION_V2:
         return LedgerHeaderV2.model_validate_json(line)
+    if version == LEDGER_VERSION_V3:
+        return LedgerHeaderV3.model_validate_json(line)
     return LedgerHeader.model_validate_json(line)
 
 
 def _row_from_document(header: LedgerHeaderType, document: object) -> LedgerRow:
     """即使傳入的是既有列，也由文件重驗，不信任略過驗證的建構。"""
-    row_type = LedgerRowV2 if isinstance(header, LedgerHeaderV2) else LedgerRow
+    row_type = LedgerRowV2 if isinstance(header, _VariableSpaceHeader) else LedgerRow
     return row_type.model_validate(document)
 
 
@@ -266,6 +302,8 @@ def row_outcome(row: LedgerRow) -> Outcome:
     """從已驗型別的帳本列換回取樣器回報。"""
     if row.outcome == "scored" and row.score is not None:
         return Scored(row.score)
+    if row.outcome == "scored" and row.scores is not None:
+        return Scored(row.scores)
     if row.outcome == "illegal" and row.reason is not None and row.violation_m is not None:
         return Illegal(row.reason, row.violation_m)
     if row.outcome == "excluded" and row.reason is not None:
@@ -280,19 +318,23 @@ def row_from_outcome(*, batch_index: int, proposal: Proposal, params_m: Mapping[
                      header: LedgerHeaderType | None = None) -> LedgerRow:
     """第 4 步完成候選後組列；十六進位參數只取自原始 Proposal（取樣提案）。"""
     kind: Literal["scored", "illegal", "excluded", "timed_out"]
-    if isinstance(outcome, Scored):
-        kind, score, reason, violation = "scored", outcome.value, None, None
+    scores: tuple[float, ...] | None = None
+    if isinstance(outcome, Scored) and isinstance(outcome.value, tuple):
+        kind, score, scores, reason, violation = "scored", None, outcome.value, None, None
+    elif isinstance(outcome, Scored):
+        kind, score, reason, violation = "scored", outcome.single, None, None
     elif isinstance(outcome, Illegal):
         kind, score, reason, violation = "illegal", None, outcome.reason, outcome.violation
     elif isinstance(outcome, TimedOut):
         kind, score, reason, violation = "timed_out", None, None, None
     else:
         kind, score, reason, violation = "excluded", None, outcome.zone.value, None
-    row_type = LedgerRowV2 if isinstance(header, LedgerHeaderV2) else LedgerRow
+    row_type = LedgerRowV2 if isinstance(header, _VariableSpaceHeader) else LedgerRow
     return row_type(
         batch_index=batch_index, trial_number=proposal.trial_number,
         unit_params_hex={key: value.hex() for key, value in proposal.params.items()}, params_m=dict(params_m),
         outcome=kind, score=score, reason=reason, violation_m=violation, seconds=seconds, result_file=result_file,
+        scores=scores,
     )
 
 
@@ -317,10 +359,10 @@ def _check_order(rows: Sequence[LedgerRow]) -> None:
 
 
 def _check_space(header: LedgerHeaderType, rows: Sequence[LedgerRow]) -> None:
-    """第一版釘鍵；第二版另按表頭核取樣範圍與公尺量名。"""
+    """第一版釘鍵；第二、三版另按表頭核取樣範圍與公尺量名。"""
     if any(row.unit_params_hex.keys() != header.search_space.keys() for row in rows):
         raise ValueError("unit parameter keys do not match ledger search_space")
-    if isinstance(header, LedgerHeaderV2):
+    if isinstance(header, _VariableSpaceHeader):
         for row in rows:
             if row.params_m.keys() != set(header.meter_quantities):
                 raise ValueError("meter parameter keys do not match ledger meter_quantities")
@@ -417,7 +459,16 @@ class Ledger:
 
 
 def header_for(store: SearchStore) -> LedgerHeaderType:
-    """這個搜尋資料夾的帳本表頭應該長什麼樣：八格全由資料夾的快照算出來。"""
+    """這個搜尋資料夾的新帳本表頭應該長什麼樣：全由資料夾的快照算出來。第一階段一律第三版，標明三項並排。"""
+    plain = _plain_header(store)
+    if store.settings.stage is None:
+        return plain
+    return LedgerHeaderV3.model_validate(plain.model_dump() | {"ledger_version": LEDGER_VERSION_V3, "n_objectives": 3,
+        "meter_quantities": meter_quantities_for(store.settings.layout)})
+
+
+def _plain_header(store: SearchStore) -> LedgerHeader | LedgerHeaderV2:
+    """沒有「幾項並排」那一格的表頭：第二階段現在寫的，也是第一階段改成三項並排以前寫的。"""
     # 修補補上專案方案的正規化指紋，聲源模型、座位與搜尋軸不能在接續時換掉。
     settings, identity = store.settings, store.identity
     document = store.project.model_dump(mode="json")
@@ -445,6 +496,27 @@ def header_for(store: SearchStore) -> LedgerHeaderType:
     )
 
 
+def single_objective(header: LedgerHeaderType) -> bool:
+    """表頭有沒有「幾項並排」那一格；沒有就是一題一個分數的帳本，跟有沒有計分列無關。"""
+    return not isinstance(header, LedgerHeaderV3)
+
+
+def first_line_objectives(path: Path) -> Literal["single", "three", "unmarked"] | None:
+    """只看第一行的版號與「幾項並排」，其他都不驗：後面的列壞了、快照對不上，也先認得出是哪一制。
+
+    第一、二版是舊制；第三版而且明寫 3 才是新制；其餘（少那一格、寫別的數、版號不認得、解不開）都算沒標明。
+    檔案不在或開不了就沒有表頭可看，回 None。
+    """
+    try:
+        with path.open("rb") as handle:
+            mark = _peek(handle.readline())
+    except OSError:
+        return None
+    if mark.ledger_version in (LEDGER_VERSION, LEDGER_VERSION_V2):
+        return "single"
+    return "three" if mark.ledger_version == LEDGER_VERSION_V3 and mark.n_objectives == 3 else "unmarked"
+
+
 def create_for(store: SearchStore) -> Ledger:
     """在搜尋資料夾裡開新帳本，表頭照資料夾的快照寫。"""
     return Ledger.create(store.ledger_path, header_for(store))
@@ -454,9 +526,10 @@ def read_for(store: SearchStore) -> LedgerRead:
     """讀搜尋資料夾裡的帳本，表頭必須跟資料夾的快照逐格相同（設計紙第四節：中途任何一樣換了就停）。
 
     拿錯資料夾的帳本、或資料夾快照被換過，在這裡就報錯，不會拿另一次搜尋的進度重播。
+    改成三項並排以前的第一階段資料夾照當時的表頭核，讀得回；能不能接著算由寫入入口看 :func:`single_objective` 擋。
     """
     status = Ledger.read_status(store.ledger_path)
-    expected = header_for(store)
+    expected = _plain_header(store) if single_objective(status.header) else header_for(store)
     if status.header != expected:
         actual_fields, expected_fields = status.header.model_dump(), expected.model_dump()
         differing = sorted(name for name in actual_fields.keys() | expected_fields.keys()

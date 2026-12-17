@@ -8,6 +8,7 @@ from aosr.search.run import IdentityProbe, SearchStatus
 from aosr.search.stage_one_refine_record import REFINE_CONCLUSIONS, StageOneRefineStatus
 from aosr.search.stage_one_refine_stop import StageOneRefineStopped
 from aosr.search.stage_one_run import resume_stage_one_search
+from aosr.search.stage_one_trial import reject_single_score
 from aosr.search.stage_one_worker import StageOneComputeFunction
 from aosr.search.store import SearchStore
 
@@ -42,6 +43,7 @@ def auto_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunctio
     from aosr.search.stage_one_refine import refine_stage_one_search
 
     store.settings.require_execution()
+    reject_single_score(store)  # 要在判終態與停止記號之前：那兩條直接寫結論，不會走到續跑或細算自己的那一道。
     while True:
         status = _read(store)
         terminal = _terminal(store, status)

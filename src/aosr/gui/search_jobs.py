@@ -683,13 +683,13 @@ class SearchJobs:
         if not isinstance(sent_scheme_id, str) or sent_scheme_id != job.scheme_id:
             raise ActionRefused(f"採用請求的方案名跟這一場搜房型的方案「{job.scheme_id}」不同，請重新整理後再試")
         try:
-            store = SearchStore.open(folder)
+            store, number = SearchStore.open(folder), int(trial)
             from aosr.search.stage_one_shortlist import stage_one_shortlist
+            from aosr.search.stage_one_trial import adoption_scheme
             shortlist = stage_one_shortlist(store)
-            number = int(trial)
             if shortlist is None or not any(row.trial_number == number and row.values is not None for row in shortlist.rows):
                 raise RoomSearchRefused(f"試算 {number} 沒有細算結果")
-            candidate = Scheme.model_validate(json.loads(store.refine_result_path(number).read_bytes())["scheme"])
+            candidate = adoption_scheme(store, number)
             try:
                 library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
             except (OSError, ValueError) as error:

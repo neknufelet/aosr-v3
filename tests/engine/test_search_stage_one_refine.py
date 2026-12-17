@@ -15,6 +15,8 @@ from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.store import SearchIdentity, SearchStore, refine_scheme_id
 from tests.engine import _search_stage_one_cases as search
 from tests.engine import _stage_one_cases as stage
+from aosr.search.stage_one_pareto import stage_one_axes
+from tests.engine.test_stage_one_pareto import _peeled
 from tests.engine._stage_one_refine_cases import pool, snapshot
 
 ROWS = [(8, 1., 5., .5), (2, 2., 8., .6), (1, 3., 4., .7), (5, 4., 7., .8)]
@@ -43,8 +45,9 @@ def test_selection_saved_before_compute_and_top_only_rerank(tmp_path: Path, monk
     status = refine(store, compute)
     assert status.state == "done"
     assert status.comparison_trial == min(n for n, _, _, _ in ROWS)
-    expected = sorted((load_stage_one_result(store.refine_result_path(n)).score.screening_total, n) for n in (8, 2))
-    assert [(s.score, s.trial_number) for s in sorted(status.results, key=lambda s: s.refine_rank or 99) if s.refine_rank] == expected
+    saved_axes = {n: stage_one_axes(load_stage_one_result(store.refine_result_path(n))) for n in (8, 2)}
+    assert {s.trial_number: (s.axis_low, s.axis_mid, s.axis_seat) for s in status.results if s.refine_rank} == saved_axes
+    assert sorted(s.refine_rank for s in status.results if s.refine_rank) == [1, 2] and all(s.score is None for s in status.results)
     assert all(s.refine_rank is None for s in status.results if s.trial_number in (1, 5))
     assert all(s.seconds == .25 for s in status.results)
     after = snapshot(store)
@@ -100,7 +103,7 @@ def test_changed_selection_rejected_without_writes(tmp_path: Path, monkeypatch: 
     store = pool(tmp_path, monkeypatch, ROWS)
     refine(store, search.FakeCompute(store, monkeypatch))
     lines = store.ledger_path.read_text().splitlines()
-    doc = json.loads(lines[1]); doc["score"] += .1; lines[1] = json.dumps(doc)
+    doc = json.loads(lines[1]); doc["scores"][0] += .1; lines[1] = json.dumps(doc)
     store.ledger_path.write_text("\n".join(lines) + "\n")
     before = snapshot(store)
     with pytest.raises(ValueError, match="挑席跟上次不同，搜尋帳本或設定被改過"):
@@ -283,18 +286,19 @@ def test_resume_recomputes_bad_saved_verification(tmp_path: Path, monkeypatch: p
     assert fake.calls == [8]
 
 
-def test_rerank_follows_1hz_score_not_number_or_search_rank(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rerank_follows_1hz_axes_not_number_or_search_rank(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [(8, 1., 5., .5), (2, 2., 8., .6), (12, 3., 4.5, .7), (5, 4., 7., .8), (3, 5., 6., .4)]
     store = pool(tmp_path, monkeypatch, rows, top_n=4)
     status = refine(store, search.FakeCompute(store, monkeypatch))
     top = [8, 2, 12, 5]
-    scores = {n: load_stage_one_result(store.refine_result_path(n)).score.screening_total for n in top}
-    expected = sorted(top, key=lambda n: (scores[n], n))
+    axes = {n: stage_one_axes(load_stage_one_result(store.refine_result_path(n))) for n in top}
+    points = {n: value for n, value in axes.items() if value is not None}
+    layers = _peeled(points)
+    ranked = [s.trial_number for s in sorted(status.results, key=lambda s: s.refine_rank or 99) if s.refine_rank is not None]
     # 前提：替身真的分得出，而且答案跟「照編號」「照搜尋名次」都不同，排錯才會紅。
-    assert len(set(scores.values())) == len(top)
-    assert expected not in (sorted(top), top)
-    ranked = sorted((s for s in status.results if s.refine_rank is not None), key=lambda s: s.refine_rank or 0)
-    assert [s.trial_number for s in ranked] == expected
+    assert len(set(points.values())) == len(top) == len(ranked) and ranked not in (sorted(top), top)
+    assert [layers[n] for n in ranked] == sorted(layers.values())
+    assert ranked[0] == min((n for n in top if layers[n] == 1), key=lambda n: points[n])  # 前緣先放超低頻最好的
 
 
 def test_killed_after_result_saved_lists_untimed_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

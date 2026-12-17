@@ -46,9 +46,9 @@ def test_official_self_check_uses_real_reevaluate_bit_for_bit(tmp_path: Path) ->
         outcome, _ = screening_outcome(candidate, result.scheme, registry=registry, run_date=result.run_date,
             engine_version=store.identity.program_fingerprint, pinned=pinned)
         assert isinstance(outcome, Scored)
-        costs[number] = outcome.value.hex()
+        costs[number] = outcome.single.hex()
         book.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number),
-            outcome="scored", total_cost=outcome.value, seconds=0))
+            outcome="scored", total_cost=outcome.single, seconds=0))
         store.refine_result_path(number).write_text(result.model_copy(update={"candidate": candidate}).model_dump_json())
     before = protected(store)
     summary = attach_crossover(store, status=status, quality_targets_path=registry_path)

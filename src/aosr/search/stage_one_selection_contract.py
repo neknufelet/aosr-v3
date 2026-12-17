@@ -26,11 +26,32 @@ class SelectionSeat(BaseModel):
     trial_number: int
     roles: tuple[Role, ...]
     search_rank: int
-    search_score: float
+    # #1966 以前的挑席只有單一合分；現在五格三項與層次必齊、不再有合分。兩種只能有一種。
+    search_score: float | None = Field(default=None, exclude_if=lambda value: value is None)
     big_peak_db: float | None
     peak_reason: str | None
     params_m: dict[str, float]
     error: str | None
+    axis_low: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    axis_mid: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    axis_seat: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    pareto_layer: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    pareto_front: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _one_kind_of_rank(self) -> Self:
+        new = [value is not None for value in (self.axis_low, self.axis_mid, self.axis_seat, self.pareto_layer, self.pareto_front)]
+        if any(item == (self.search_score is not None) for item in new):
+            raise ValueError("挑席要嘛是舊的單一合分，要嘛三項分數、第幾層、在不在前緣五格都齊")
+        if self.pareto_layer is not None and self.pareto_front != (self.pareto_layer == 1):
+            raise ValueError("在前緣就是第 1 層，兩格對不上")
+        return self
+
+    @property
+    def axes(self) -> tuple[float, float, float] | None:
+        if self.axis_low is None or self.axis_mid is None or self.axis_seat is None:
+            return None
+        return self.axis_low, self.axis_mid, self.axis_seat
 
 
 class StageOneSelection(BaseModel):
@@ -49,6 +70,11 @@ class StageOneSelection(BaseModel):
     area_control_max_spread: float | None = Field(default=None, exclude_if=lambda value: value is None)
     area_control_min_difference: float | None = Field(default=None, exclude_if=lambda value: value is None)
     top_n_area_spread: float | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def single_score(self) -> bool:
+        """改成三項並排以前留下的挑席。"""
+        return any(seat.search_score is not None for seat in self.candidates)
 
     @model_validator(mode="after")
     def _each_control_is_chosen_or_explained(self) -> Self:

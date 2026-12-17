@@ -248,7 +248,7 @@ class _Refiner:
         return RefineRow.model_validate({
             "round": saved.round if saved is not None else self.status.refine.round,
             "trial_number": job.trial_number, "result_file": refine_result_name(job.trial_number),
-            "outcome": label, "total_cost": outcome.value if isinstance(outcome, Scored) else None, "seconds": seconds,
+            "outcome": label, "total_cost": outcome.single if isinstance(outcome, Scored) else None, "seconds": seconds,
         })
 
     def pin(self, candidate: CandidateEvaluation, scheme: Scheme) -> None:

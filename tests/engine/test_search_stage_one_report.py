@@ -14,7 +14,9 @@ from aosr.scoring.contract import Feature
 from aosr.scoring.contract_base import Flag
 from aosr.scoring.stage_one_low_frequency_contract import IDEAL_SOURCE_ASSUMPTION_TEXT
 from aosr.search.outer_status import OuterConclusion
+from aosr.search.stage_one_pareto import stage_one_axes
 from tests.engine import _search_stage_one_cases as cases
+from tests.engine.test_stage_one_pareto import _peeled
 
 
 def test_report_assumptions_order_scores_and_cli_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -29,10 +31,12 @@ def test_report_assumptions_order_scores_and_cli_dispatch(tmp_path: Path, monkey
     assert IDEAL_SOURCE_ASSUMPTION_TEXT in text
     assert "拖尾不進自動排名" in text
     assert all(word not in text for word in ("原方案", "與喇叭無關", "第二階段子集"))
-    expected = sorted((load_stage_one_result(p).score.screening_total, int(p.stem.split('-')[-1]))
-                      for p in (store.path / "candidates").glob("trial-*.json") if "-scheme" not in p.stem)
-    assert len({total for total, _ in expected}) > 1  # 替身合分要分得開，升降序才考得出來
-    assert [row.trial_number for row in report.ranked] == [number for _, number in expected]
+    points = {int(p.stem.split('-')[-1]): stage_one_axes(load_stage_one_result(p))
+              for p in (store.path / "candidates").glob("trial-*.json") if "-scheme" not in p.stem}
+    layers = _peeled({number: axes for number, axes in points.items() if axes is not None})
+    assert len(set(points.values())) == len(layers) == len(points) > 3 and max(layers.values()) > 1  # 分得開、不只一層才考得出順序
+    assert {row.trial_number: row.layer for row in report.ranked} == layers
+    assert [row.layer for row in report.ranked] == sorted(layers.values())
     def forbidden(*args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("第一階段不可進第二階段報告")
     monkeypatch.setattr(cli, "build_report", forbidden)
@@ -141,12 +145,12 @@ def test_refine_report_required_labels_and_existing_view(tmp_path: Path, monkeyp
     text = render_stage_one_text(build_stage_one_report(store))
     assert status.state == "done"
     for phrase in ("細算（每 1 Hz 一點，只算有限元素）", "大峰＝最強峰高出這支喇叭自己那條直線多少，左右兩支取較差",
-        "細算名次", "搜尋名次", "角色", "搜尋軸合分", "1 Hz 合分", "主項／穩健性", "大峰（搜尋軸／1 Hz）",
+        "細算名次", "搜尋名次", "角色", "搜尋軸 超低頻／中低頻／座位穩定度", "1 Hz 超低頻／中低頻／座位穩定度", "換回真牆 1 Hz", "主項／穩健性", "大峰（搜尋軸／1 Hz）",
         "前 N 裡最低的大峰減差距", "4.000000", "總秒數", "1.000000",
         "較遠對照＝試算 5：主搜尋已採到的較遠候選中最佳（離前牆至少 0.8 m；0.8 是工程暫定的選席分界）",
         "大峰對照＝試算 1：", "房間固定，面積對照不適用", "入選後檢查見下一段"):
         assert phrase in text
-    assert "本次未取得" not in text
+    assert "本次未取得" not in text and "合分" not in text
     assert all(word not in text for word in ("原方案", "與喇叭無關", "第二階段子集", "較遠區最佳", "較遠區的最佳解"))
     view = build_search_view(store.path, server_physics=store.identity.physics_identity,
         server_program=store.identity.program_fingerprint)

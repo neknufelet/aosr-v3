@@ -33,12 +33,13 @@ def test_room_creation_runs_prechecks(tmp_path: Path, envelope: dict[str, object
 
 
 @pytest.mark.parametrize("edges", [("Lx",), ("Ly", "Lz"), ("Lx", "Ly", "Lz")])
-def test_room_folder_writes_v2_header(tmp_path: Path, edges: tuple[str, ...]) -> None:
+def test_room_folder_writes_v3_header(tmp_path: Path, edges: tuple[str, ...]) -> None:
     store = search.make_store(tmp_path, layout=layout_for(room_range={edge: RANGES[edge] for edge in edges}))
     ledger.create_for(store)
     header, rows = ledger.Ledger.read(store.ledger_path)
-    assert isinstance(header, ledger.LedgerHeaderV2)
-    assert header.ledger_version == "aosr.search_ledger.v2"
+    # 第一階段改成三項並排後一律第三版（#1966）：量名與取樣空間照舊，多記幾項並排。
+    assert isinstance(header, ledger.LedgerHeaderV3)
+    assert header.ledger_version == "aosr.search_ledger.v3" and header.n_objectives == 3
     placement = ("front_distance", "spacing", "listening_distance")
     assert header.meter_quantities == (*placement, *ROOM_KEYS)
     assert tuple(header.search_space) == (*placement, *(f"room_{edge}" for edge in edges))

@@ -225,7 +225,7 @@ def test_selection_integrity_rejection_does_not_fail_search(tmp_path: Path, monk
     summary = store.path / "stage_one_refine.json"
     doc = json.loads(summary.read_bytes()); doc["state"] = "selected"; summary.write_text(json.dumps(doc))
     lines = store.ledger_path.read_text().splitlines()
-    row = json.loads(lines[1]); row["score"] += .1; lines[1] = json.dumps(row)
+    row = json.loads(lines[1]); row["scores"][0] += .1; lines[1] = json.dumps(row)
     store.ledger_path.write_text("\n".join(lines) + "\n")
     # 上一次外圈留下的結論；這次的不跑原因不准拿它來講。
     old = read(store)

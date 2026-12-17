@@ -10,7 +10,7 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.search.stage_one_shortlist import ShortlistRow, stage_one_shortlist, stage_one_shortlist_lines
 from tests.engine._stage_one_refine_cases import snapshot
-from tests.engine.test_stage_one_shortlist import _finished, _numbers
+from tests.engine.test_stage_one_shortlist import _finished, _numbers, _real_axes
 
 
 EXPLANATION = "比例提醒照 ITU-R BS.1116-3 與 EBU Tech 3276 對參考聆聽室的建議，只提醒、不改名次與分數，也不拿來評比例的高下"
@@ -58,45 +58,41 @@ def _check_notice_text(notice: str, expected: list[tuple[str, str, Fraction, int
             assert "ITU-R BS.1116-3" in notice and "EBU Tech 3276" in notice
 
 
-def test_each_room_notice_and_legacy_columns_are_independent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_room_notice_and_other_columns_are_independent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = _finished(tmp_path, monkeypatch)
     raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
     selection = {seat["trial_number"]: seat for seat in raw["selection"]["candidates"]}
     refined = {seat["trial_number"]: seat for seat in raw["results"]}
     top = [n for n, seat in selection.items() if "top_n" in seat["roles"]]
     order = sorted(top, key=lambda n: refined[n]["refine_rank"]) + [n for n in selection if n not in top]
-    principal_order = sorted(top, key=lambda n: (_numbers(store, n)[-1], n))
     assert len({_numbers(store, n)[:3] for n in top}) >= raw["selection"]["top_n"]
     before = snapshot(store)
     shortlist = stage_one_shortlist(store)
     assert shortlist is not None
     assert [row.trial_number for row in shortlist.rows] == order
-    assert fields(ShortlistRow)[-1].name == "proportion" and fields(ShortlistRow)[-1].default is None
+    assert next(field for field in fields(ShortlistRow) if field.name == "proportion").default is None
     lines = stage_one_shortlist_lines(store)
     assert EXPLANATION in lines
     header = next(line for line in lines if line.startswith("試算編號｜"))
-    assert header == ("試算編號｜角色｜搜尋名次｜細算名次｜主項單獨名次｜細算狀態｜房間 長×寬×高（公尺）｜"
-        "地板面積 m²｜容積 m³｜主項 dB｜座位穩健性 dB｜合分｜主項單獨排序鍵 dB｜"
-        "Δ主項 dB／Δ座位穩健性 dB／合分差／Δ地板面積 m²／Δ容積 m³｜比例提醒")
-    base = _numbers(store, order[0])
+    assert header == ("試算編號｜角色｜搜尋名次｜細算名次｜帕累托｜細算狀態｜房間 長×寬×高（公尺）｜地板面積 m²｜容積 m³｜"
+        "空殼 1 Hz 超低頻／中低頻／座位穩定度｜換回真牆 1 Hz 超低頻／中低頻／座位穩定度（只對照）｜比例提醒")
     for row in shortlist.rows:
         n = row.trial_number
         values = _numbers(store, n)
         expected = _expected(values[:3])
         assert row.proportion is not None
         assert [(hit.rule.kind, hit.ratio, hit.value, hit.near_integer) for hit in row.proportion.hits] == expected
-        delta = tuple(values[index] - base[index] for index in (5, 6, 7, 3, 4))
-        assert row.values is not None and row.delta is not None
-        assert tuple(getattr(row.values, field.name) for field in fields(row.values)) == values
-        assert tuple(getattr(row.delta, field.name) for field in fields(row.delta)) == delta
+        assert row.values is not None and row.delta is None
+        assert row.values.axes == values[5:8]
         rank = str(refined[n]["refine_rank"]) if n in top else "無"
-        principal_rank = str(principal_order.index(n) + 1) if n in top else "無"
-        expected_columns = [f"試算 {n}", "、".join(row.roles), str(selection[n]["search_rank"]), rank, principal_rank,
-            "已計分", "×".join(f"{v:.6f}" for v in values[:3]), *(f"{v:.6f}" for v in values[3:]),
-            "／".join(f"{v:+.6f}" for v in delta)]
+        layer = "無" if n not in top else "前緣" if refined[n]["pareto_front"] else f"第 {refined[n]['pareto_layer']} 層"
+        expected_columns = [f"試算 {n}", "、".join(row.roles), str(selection[n]["search_rank"]), rank, layer,
+            "已計分", "×".join(f"{v:.6f}" for v in values[:3]), *(f"{v:.6f}" for v in values[3:5]),
+            "／".join(f"{v:.6f}" for v in values[5:8]),
+            "／".join(f"{v:.6f}" for v in _real_axes(store, n)) if n in top else "不適用"]
         line = next(line for line in lines if line.startswith(f"試算 {n}｜"))
-        legacy, _, notice = line.rpartition("｜")
-        assert legacy == "｜".join(expected_columns)
+        others, _, notice = line.rpartition("｜")
+        assert others == "｜".join(expected_columns)
         _check_notice_text(notice, expected)
     assert snapshot(store) == before
     text = "\n".join(lines)

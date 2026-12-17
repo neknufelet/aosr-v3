@@ -1,9 +1,11 @@
 """第一階段細算的唯讀文字投影；不呼叫選席或計算。"""
 from __future__ import annotations
 
-from aosr.reporting.stage_one_result import StageOneResult, stage_one_comparison_identity
+from aosr.reporting.stage_one_result import StageOneResult, identity_differences, stage_one_comparison_identity
 from aosr.search.labels import plan_cells_text
 from aosr.search.run import ComputeFailed, IdentityChanged
+from aosr.search.stage_one_pareto import AXES_TEXT, axes_text, layer_text, stage_one_axes
+from aosr.search.stage_one_real_walls import real_walls_text, shown_real_walls
 from aosr.search.stage_one_refine_record import (RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result)
 from aosr.search.stage_one_selection_contract import CONTROLS, Role, SelectionSeat, StageOneSelection, big_peak, percent, role_text
 from aosr.search.store import SearchStore
@@ -26,13 +28,18 @@ def _mismatch(result: StageOneResult, refined: RefinedSeat, status: StageOneRefi
     """重新讀到的檔要跟摘要記的一致；細算後被換掉的檔不准拿新數字配舊名次與舊的同表判定。"""
     if big_peak(result) != refined.big_peak_db:
         return "大峰"
-    if refined.state == "scored" and result.score.screening_total != refined.score:
-        return "合分"
-    if refined.state in ("scored", "unassessed") and (result.score.state == "scored") != (refined.state == "scored"):
+    single, identity = status.selection.single_score, stage_one_comparison_identity(result)
+    if refined.state == "scored" and (result.score.screening_total != refined.score if single
+                                      else stage_one_axes(result) != refined.axes):
+        return "合分" if single else "三項"
+    usable = result.score.state == "scored" if single else stage_one_axes(result) is not None
+    if refined.state in ("scored", "unassessed") and usable != (refined.state == "scored"):
         return "可估狀態"
-    if status.comparison_identity is not None and (
-            (stage_one_comparison_identity(result) == status.comparison_identity) != (refined.state != "incomparable")):
-        return "比較身分"
+    if status.comparison_identity is not None:
+        # 舊摘要沒記三項尺的設定，只比當時就有的那幾欄。
+        same = identity == status.comparison_identity if single else not identity_differences(identity, status.comparison_identity)
+        if same != (refined.state != "incomparable"):
+            return "比較身分"
     return None
 
 
@@ -54,7 +61,7 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat, 
                 rank, detail = "—", f"細算結果跟摘要記的{changed}不同（細算後結果檔被換過），要重跑細算"
             else:
                 detail = _channels(result)
-                score = _number(result.score.screening_total)
+                score = (_number(result.score.screening_total) if status.selection.single_score else axes_text(stage_one_axes(result)))
                 peak = _number(refined.big_peak_db)
                 if refined.reason:
                     detail += f"；{refined.reason}"
@@ -62,9 +69,15 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat, 
         detail += f"；搜尋軸大峰量不到：{seat.peak_reason}"
     room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters, store.settings.layout.front_wall)}｜"
             if store.settings.layout.room_range is not None else "")
+    if status.selection.single_score:
+        shown = f"{_number(seat.search_score)}｜{score}"
+    else:
+        layer, real = (None, None) if refined is None else (refined.pareto_layer if rank != "—" else None, refined.real_walls)
+        shown = (f"{axes_text(seat.axes)}｜{score}｜{layer_text(layer)}｜"
+                 f"{real_walls_text(shown_real_walls(store, seat.trial_number, real))}")
     return (f"{rank}｜試算 {seat.trial_number}｜{seat.search_rank}｜{roles}｜"
         f"{meters['front_distance']:.6f}／{meters['spacing']:.6f}／{meters['listening_distance']:.6f}｜"
-        f"{room}{seat.search_score:.6f}｜{score}｜{detail}｜{_number(seat.big_peak_db)}／{peak}")
+        f"{room}{shown}｜{detail}｜{_number(seat.big_peak_db)}／{peak}")
 
 
 def stage_one_refine_lines(store: SearchStore) -> tuple[str, ...]:
@@ -91,7 +104,9 @@ def _status_lines(store: SearchStore, status: StageOneRefineStatus) -> list[str]
     lines.extend([f"細算狀態：{status.state}；{status.message}",
         f"前 N 設定 {selected.top_n}；本次實際 {selected.actual_top_n} 個",
         "細算名次｜試算｜搜尋名次｜角色｜離前牆／喇叭間距／聆聽距離（公尺）｜"
-        + ("房間 長×寬×高（公尺）｜" if store.settings.layout.room_range is not None else "") + "搜尋軸合分｜1 Hz 合分｜"
+        + ("房間 長×寬×高（公尺）｜" if store.settings.layout.room_range is not None else "")
+        + ("搜尋軸合分｜1 Hz 合分｜" if selected.single_score else
+           f"搜尋軸 {AXES_TEXT}｜1 Hz {AXES_TEXT}｜帕累托｜換回真牆 1 Hz {AXES_TEXT}（只對照）｜") +
         "每支喇叭主項／穩健性｜大峰（搜尋軸／1 Hz）"])
     results = {seat.trial_number: seat for seat in status.results}
     top = [seat for seat in selected.candidates if "top_n" in seat.roles]
@@ -108,7 +123,14 @@ def _status_lines(store: SearchStore, status: StageOneRefineStatus) -> list[str]
     untimed = sum(seat.seconds is None and seat.state in ("scored", "unassessed", "incomparable") for seat in status.results)
     lines.append(f"總秒數：{sum(timed):.6f} 秒（各候選第二波牆鐘加總）" + (
         f"；另有 {untimed} 份沒有計時紀錄（上次被砍時結果已存、秒數還沒記），不在總數裡" if untimed else ""))
+    real = [seat.real_walls.seconds for seat in status.results if seat.real_walls is not None and seat.real_walls.seconds is not None]
+    if real:
+        lines.append(f"真牆對照另外花 {sum(real):.6f} 秒（{len(real)} 間，逐間重算）")
     return lines
+
+
+def _best_text(selected: StageOneSelection) -> str:
+    return "搜尋軸合分最好" if selected.single_score else "搜尋順序最前面"
 
 
 def _control_lines(status: StageOneRefineStatus) -> list[str]:
@@ -121,7 +143,7 @@ def _control_lines(status: StageOneRefineStatus) -> list[str]:
     if control is None:
         lines.append(missing_control_text(selected, "big_peak_control"))
     else:
-        lines.append(f"大峰對照＝試算 {control.trial_number}：前 N 名以外、大峰低過門檻的候選中搜尋軸合分最好")
+        lines.append(f"大峰對照＝試算 {control.trial_number}：前 N 名以外、大峰低過門檻的候選中{_best_text(selected)}")
     x = selected.far_control_min_front_distance_m
     far = next((seat for seat in selected.candidates if "far_control" in seat.roles), None)
     if far is None:
@@ -160,6 +182,7 @@ def _area_lines(selected: StageOneSelection, *, room_varies: bool) -> list[str]:
         lines.append(missing_control_text(selected, "area_control"))
     else:
         lines.append(f"面積對照＝試算 {area.trial_number}：前 N 以外、面積比前 N 最小再小至少 {percent(difference)}"
-                     f"、或比最大再大至少 {percent(difference)} 的候選中搜尋軸合分最好；"
-                     "只用來比較空間代價，不宣稱已證明哪種大小或比例最好；跟細算第一名的面積差、分數差與分項見入選清單")
+                     f"、或比最大再大至少 {percent(difference)} 的候選中{_best_text(selected)}；"
+                     "只用來比較空間代價，不宣稱已證明哪種大小或比例最好；"
+                     + ("跟細算第一名的面積差、分數差與分項見入選清單" if selected.single_score else "面積與三項見入選清單"))
     return lines

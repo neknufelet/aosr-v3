@@ -1,4 +1,4 @@
-"""第一階段的牆面（老闆 12-04 拍板）：各面用這間房自己的初始材質與門窗，不再六面同一個阻抗。
+"""第一階段的牆面：這間房自己的初始材質與門窗怎麼跟著房型走（老闆 12-04），與搜尋期的統一空殼（老闆 12-16）。
 
 決定見 ``docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md`` 的 2026-12-04 那一行。這一支管三件事：
 
@@ -10,7 +10,7 @@
   :func:`refit_problem` 在建搜尋目錄前就擋）。
 * 統一吸音空殼（:func:`uniform_absorption_shell_scheme`，老闆 2026-12-16 第 2 波第 2 題，決策紙
   ``docs/decisions/low-frequency-three-axis-ruler-wave-two.md``）：六面、斜牆、門窗全換成吸音率 0.1，比的是房型與擺位、
-  不是牆。只有這支轉換，還沒接進搜尋；搜尋照舊用這間房自己的牆。
+  不是牆。#1966 起搜尋與細算都算這個空殼；決賽那幾間另外換回這間房自己的牆重算一次，放在旁邊對照。
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from aosr.materials.catalog_absorption import normalized_impedance_from_random_i
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
-from aosr.physics.report_plan import PlanCorner, PlanCornerMaterial, PlanSide, RoomPlan, plan_limits
+from aosr.physics.report_plan import PlanCorner, PlanCornerMaterial, PlanSide, RoomPlan, effective_plan, plan_limits
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
@@ -43,13 +43,14 @@ def uniform_absorption_shell_scheme(scheme: Scheme) -> Scheme:
     阻抗由 Paris 閉式的硬側反推、再乘這份方案自己的 ρc，不手抄。分區（含門窗）與斜牆自己的材質全部拿掉，斜牆就跟著它那一側
     的側牆。其餘每一格照舊：房間尺寸、平面形狀、喇叭、座位、低頻軸、空氣、用途、代號，以及散射（有限元素不讀）。
 
-    全零平面（切角、內推都是零）也照樣留著平面：拿掉斜牆材質之後，``effective_plan`` 會把它送去平面那一路解，不走長方體那一路，
-    兩路只差網格誤差。門窗放不放得進新尺寸仍由 :func:`refit_walls` 用原本的牆判，要先判再換空殼。
+    空殼跟原牆走同一條計算路：原方案的平面是全零、只因為帶斜牆材質才當長方形算時（``effective_plan`` 回 None），空殼就不帶
+    平面，照樣走長方體那一路；不然清掉斜牆材質會換到平面那一路，兩路差網格誤差，同一間房的空殼與真牆就不是只差在牆。其餘平面
+    照留。門窗放不放得進新尺寸仍由 :func:`refit_walls` 用原本的牆判，要先判再換空殼。
     """
     scene = scheme.scene
     impedance = (normalized_impedance_from_random_incidence_absorption(SHELL_ABSORPTION)
                  * (scene.density_kg_m3 * scene.sound_speed_m_s))
-    plan = scene.plan
+    plan = None if effective_plan(scene.plan, scene.room_m) is None else scene.plan
     shell = scene.model_copy(update={
         "surface_zones_by_wall": None,
         "impedance_pa_s_per_m_by_wall": {wall.wall_name(): impedance for wall in Wall.all()},

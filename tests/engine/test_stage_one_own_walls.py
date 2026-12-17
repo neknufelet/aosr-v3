@@ -22,6 +22,7 @@ from aosr.reporting.scheme import Scene, Scheme
 from aosr.reporting.stage_one_result import check_stage_one_prerequisites, uniform_walls
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key, refit_problem, refit_walls
 from aosr.search.layout import project_in
+from aosr.search.stage_one_trial import real_walls_scheme
 from tests.engine._zone_result_cases import mounted
 from tests.engine.test_gui_room_search import NAME, RANGE, _jobs, ready_project
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -241,33 +242,36 @@ def test_a_room_search_moves_the_door_with_every_room_and_keeps_every_trial_comp
                    *_cells([("auto1", (0.0, 1.0), (0.0, room.Lz)), ("auto2", (1.0, 1.9), (2.1, room.Lz)),
                             ("auto3", (1.9, room.Lx), (0.0, room.Lz))], base)]
     document["scene"]["surface_zones_by_wall"] = zones
-    zoned = Scheme.model_validate(document)
-    monkeypatch.setattr(stage, "scheme", lambda: zoned)
+    own = Scheme.model_validate(document)
+    monkeypatch.setattr(stage, "scheme", lambda: own)
     placed = search.placed_slices
+    zoned: list[bool] = []
 
     def zoned_slices(*, room: Room, candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
                      wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...], density_kg_m3: float,
                      sound_speed_m_s: float, frequency_indices: Sequence[int], partitions: object = None,
                      zone_impedances: object = None) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
-        assert partitions and zone_impedances  # 門那一塊真的照分區進有限元素，不是整面平均
+        zoned.append(bool(partitions and zone_impedances))
         return placed(room=room, candidates=candidates, wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
                       density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, frequency_indices=frequency_indices)
     monkeypatch.setattr(search, "placed_slices", zoned_slices)
     store = search.make_store(tmp_path, layout=layout_for())
     fake = search.FakeCompute(store, monkeypatch)
-    rooms = set()
-
-    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
-        for job in jobs:
-            cells = (job.scheme.scene.surface_zones_by_wall or {})["y0"]
-            door = next(zone for zone in cells if isinstance(zone, RectangleZone) and zone.id == "door")
-            assert door.u_m[1] - door.u_m[0] == pytest.approx(0.9, abs=1e-12) and door.v_m == (0.0, 2.1)
-            assert all(zone.material.model_dump(mode="json") == base for zone in cells if zone is not door)
-            rooms.add(job.scheme.scene.room_m)
-        yield from fake(jobs, workers)
-    status = start_stage_one_search(store, compute=compute, probe=lambda: store.identity,
+    status = start_stage_one_search(store, compute=fake, probe=lambda: store.identity,
                                     registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
                                     engine_version=store.identity.program_fingerprint)
+    assert zoned and not any(zoned)  # 搜尋送算的是統一空殼（#1966）；使用者自己的牆要看換回來的那一份
+    rooms = set()
+    for number in fake.calls:
+        real = real_walls_scheme(store, number)
+        cells = (real.scene.surface_zones_by_wall or {})["y0"]
+        shown = next(zone for zone in cells if isinstance(zone, RectangleZone) and zone.id == "door")
+        assert shown.u_m[1] - shown.u_m[0] == pytest.approx(0.9, abs=1e-12) and shown.v_m == (0.0, 2.1)
+        assert all(zone.material.model_dump(mode="json") == base for zone in cells if zone is not shown)
+        rooms.add(real.scene.room_m)
+    zoned.clear()
+    stage.shards(monkeypatch, real, solver=zoned_slices)
+    assert zoned and all(zoned)  # 門那一塊真的照分區進有限元素，不是整面平均
     assert status.state == "budget_exhausted" and len(rooms) > 1
     rows = ledger.read_for(store).rows
     assert any(row.outcome == "scored" for row in rows) and not any(row.outcome == "excluded" for row in rows)
