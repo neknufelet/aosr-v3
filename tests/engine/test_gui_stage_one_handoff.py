@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from http import HTTPStatus
 from pathlib import Path
@@ -298,6 +299,27 @@ def test_any_linked_file_of_the_search_is_refused(room: Room, tmp_path: Path, na
     refused_source(room, outside=outside)
 
 
+def test_linked_refine_folder_is_refused_before_it_is_listed(room: Room, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """細算資料夾連到外面：先拒收，外面那個資料夾連列檔名都不准（#1993 第 2 輪）。"""
+    room.save(room.adopt())
+    folder, outside = room.store.refine_dir, tmp_path / "outside"
+    shutil.move(str(folder), str(outside))
+    real, listed = os.scandir, list[str]()
+
+    def watch(path: str | Path = ".") -> object:
+        listed.append(str(Path(path).resolve()))
+        return real(path)
+    monkeypatch.setattr(os, "scandir", watch)
+    folder.mkdir()
+    room.source()
+    assert str(folder.resolve()) in listed  # 記錄器看得到這一支列資料夾，下面的零次才算數
+    folder.rmdir()
+    folder.symlink_to(outside)
+    listed.clear()
+    refused_source(room, outside=outside)
+    assert [path for path in listed if Path(path).is_relative_to(outside)] == []
+
+
 def test_contents_of_a_linked_file_never_reach_the_reply(room: Room, tmp_path: Path) -> None:
     room.save(room.adopt())
     outside = tmp_path / "outside.json"
@@ -480,11 +502,32 @@ def test_one_adoption_is_used_once_even_if_pressed_twice(room: Room) -> None:
     assert room.facts("after-02")["finalist_source"] is None
 
 
-def test_unsaved_adoption_goes_away_with_the_deleted_scheme(room: Room) -> None:
+@pytest.mark.parametrize("way", ["file", "page"])
+@pytest.mark.parametrize("copied", [False, True])
+def test_unsaved_adoption_goes_away_with_the_deleted_scheme(room: Room, way: str, copied: bool) -> None:
+    """採用了沒存、方案就刪掉：同名同幾何新建不沿用，之後普通再存也不會長回來；有同源的複本還在也一樣。"""
     document = room.adopt()
-    remove(room, room.name, "page")
+    if copied:
+        room.save(document, "copy-b", new=True)
+        room.adopt()
+    remove(room, room.name, way)
     room.save(document, new=True)
     assert room.facts()["finalist_source"] is None
+    room.save(document)
+    assert room.facts()["finalist_source"] is None
+    assert not copied or room.source("copy-b")["matches"] is True
+    room.save(room.adopt())  # 重建以後再按一次採用，照常算數
+    assert room.source()["matches"] is True
+
+
+def test_recreating_twice_still_does_not_borrow_from_a_copy(room: Room) -> None:
+    """名下的紀錄已經清空，也記得這個名字用過：第二次刪檔重建一樣不從複本補來源。"""
+    document = room.adopt()
+    room.save(document, "copy-b", new=True)
+    for _ in range(2):
+        remove(room, room.name, "file")
+        room.save(document, new=True)
+        assert room.facts()["finalist_source"] is None
 
 
 def test_restored_scheme_gets_its_source_back(room: Room) -> None:

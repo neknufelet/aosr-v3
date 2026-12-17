@@ -34,7 +34,8 @@ from aosr.search.store import SearchStore
 
 PREFIX = "refined-nearby-"
 NO_BASELINE = "同一間原擺位換回真牆沒有三項數字，不算差值"
-_PATH = re.compile(r"(?<![\w.])/(?:[^\s/'\"，；：。、（）]+/)+[^\s/'\"，；：。、（）]*")
+# 斜線前面只排除英數字（1/2/3、a/b/c）：中文緊貼著路徑（讀不到/tmp/…）也要清掉。
+_PATH = re.compile(r"(?<![A-Za-z0-9_.])/(?:[^\s/'\"，；：。、（）]+/)+[^\s/'\"，；：。、（）]*")
 
 
 class OutsideFolder(ValueError):

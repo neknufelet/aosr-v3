@@ -244,8 +244,8 @@ def note_saved(data_dir: Path, scheme: Scheme, *, created: bool) -> None:
 
     * 存回原本那一份：只認它自己名下的紀錄。
     * 另存新名字（``created``）：認還沒存過的採用（認了就用掉，不能再用第二次），或還在的那幾份方案現在的來源。
-    * 刪掉以後同名重建（``created``，名下卻有以前存過的紀錄、或收起來的側檔）：只認還沒存過的採用。以前的紀錄不沿用，
-      也不去別份方案找——只剩幾何可猜，猜錯就是把別人的數字掛上來。
+    * 刪掉以後同名重建（``created``，這個名字卻已經有側檔、或收起來的側檔）：名下以前的紀錄不論存過沒有都不沿用、當場清掉；
+      別份方案只認還沒存過的採用，不認它們現在的來源——只剩幾何可猜，猜錯就是把別人的數字掛上來。
 
     記不進去只寫日誌，存檔照常。"""
     try:
@@ -253,8 +253,8 @@ def note_saved(data_dir: Path, scheme: Scheme, *, created: bool) -> None:
             return
         name, now = scheme.scheme_id, FinalistGeometry.of_scheme(scheme)
         before = read_handoffs(data_dir, name).adoptions
-        reborn = created and (any(not item.pending for item in before) or bool(_retired(data_dir, name)))
-        own = tuple(item for item in before if item.pending or not created)
+        reborn = created and (handoff_path(data_dir, name).is_file() or bool(_retired(data_dir, name)))
+        own = () if created else before
         others = [(owner, item) for owner, item in _elsewhere(data_dir, name) if item.pending or not reborn] if created else []
         owner, match = next(((owner, item) for owner, item in [*((name, item) for item in own), *others] if item.matches(now)),
                             (name, None))
@@ -314,8 +314,10 @@ class SourceRefused(ValueError):
 
 
 def _source_files(store_dir: Path, trial: int) -> list[Path]:
-    """追回來源會讀到的每一個檔：搜尋快照、帳本、細算摘要、那一席的候選方案，與細算資料夾裡那一席的所有檔。"""
-    refined, result = store_dir / REFINE_DIR, store_dir / candidate_name(trial)
+    """追回來源會讀到的每一個檔：搜尋快照、帳本、細算摘要、那一席的候選方案，與細算資料夾裡那一席的所有檔。
+
+    細算資料夾要先核過才列檔名：它是連結就丟 OutsideFolder，外面連列都不列。"""
+    refined, result = own_path(store_dir, store_dir / REFINE_DIR), store_dir / candidate_name(trial)
     return [*(store_dir / name for name in (PROJECT_FILE, SETTINGS_FILE, PURPOSE_FILE, IDENTITY_FILE, LEDGER_FILE, "stage_one_refine.json")),
             result, SearchStore.scheme_path_for(result), refined, *refined.glob(f"*{result.stem}*")]
 

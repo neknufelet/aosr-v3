@@ -542,9 +542,11 @@ def test_search_folder_reached_through_a_link_still_works(tmp_path: Path, monkey
     assert reflections is not None and reflections.state == "done"
 
 
-def test_reasons_never_carry_a_path_of_this_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("lead", ["讀不到 ", "讀不到", "讀不到:"])
+def test_reasons_never_carry_a_path_of_this_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lead: str) -> None:
+    """路徑前面是空白、緊貼中文或冒號都要清掉。"""
     store = pool(tmp_path, monkeypatch, ROWS, top_n=1)
-    broken = ComputeFailed(f"讀不到 {store.refine_dir / 'x.json'}")
+    broken = ComputeFailed(f"{lead}{store.refine_dir / 'x.json'}")
     status = refine(store, search.FakeCompute(store, monkeypatch, nearby_error={(3, "spacing"): broken}))
     text = nearby(status, 3).model_dump_json()
     assert "這一批沒算完" in text and str(tmp_path) not in text
