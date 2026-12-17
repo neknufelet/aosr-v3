@@ -21,7 +21,9 @@
 - **厚盒子**：同一次入射的受光面 W 先相加再取 ``|1−ΣW|``。薄板自動退回單片板；共用稜線正好擦過時兩面各一半，加起來
   是 1，不從稜線漏聲；低頻對回從聲線看過去的投影面積。只取進入面，聲源與接收點對調時厚盒子不嚴格相等。
 - **貼地家具**把地板下的鏡像併成同一個盒子（高度方向 −H 到 H）：地板反射點剛好在前緣時底邊不是自由邊。純地板反射點
-  前後兩段在鏡像裡是同一條直線、看到同一個盒子，算同一次入射。
+  前後兩段在鏡像裡是同一條直線、看到同一個盒子，算同一次入射，用其中最長那段的直線。判斷上下鏡像的容差是 1e-9 加上
+  極短段方向的捨入誤差上界（4 × 機器精度 × 座標大小 × (1/前段長 + 1/後段長)），純浮點誤差、不是物理常數：打在地板與
+  牆的交界稜時中段只有幾奈米，方向只準到這麼多（PR #2002 第 2 輪，指揮 2026-12-18 核准）。
 - **同一件穿過好幾次**（貼天花板的天雲去回各一次、沙發去程穿側面回程穿正面）：每一次各自合成，取擋得最多的那一次，
   不相乘、也不跨段把 W 加在一起（PR #2002 審查：跨段相加會讓兩次都擋住變回 0 dB）。間隙趨近零時板緣剩一半；
   兩次相隔很遠又都擦邊時會少算遮擋，最多約 6 dB。不同家具各自的係數相乘（近似）。
@@ -70,6 +72,8 @@ _EDGE_MAGNITUDE_CAP = 1.35
 _DENSE_AXIS_HZ = np.asarray(GEOMETRIC_BAND_FREQUENCIES_HZ, dtype=np.float64)
 # 判斷地板反射點前後兩段是不是上下鏡像（單位向量分量的捨入容差）。
 _MIRROR_TOLERANCE = 1e-9
+# 一段的單位方向誤差上界約是 這個倍數 × 機器精度 × 座標大小 ÷ 段長（相減與正規化各幾次捨入）。
+_ROUNDING_FACTOR = 4.0
 
 
 def is_dense_axis(frequencies_hz: Sequence[float]) -> bool:
@@ -250,29 +254,36 @@ def _crossings(vertices: FloatArray, box: FurnitureBox, c: float, margin_m: floa
     # 每一段開一次新入射；貼地盒子在純地板反射點（高度在接觸界線內、前後兩段上下鏡像）接著上一段、用上一段的直線。
     with np.errstate(invalid="ignore", divide="ignore"):
         rays = step / length[..., None]
-    mirrored = (np.all(np.abs(rays[:, :-1, :2] - rays[:, 1:, :2]) <= _MIRROR_TOLERANCE, axis=2)
-                & (np.abs(rays[:, :-1, 2] + rays[:, 1:, 2]) <= _MIRROR_TOLERANCE))
+    # 極短的段方向只準到座標捨入誤差除以段長：容差加上這一項，牆角極短中段才不會因捨入沒併上（PR #2002 第 2 輪）。
+    scale = np.max(np.abs(local), axis=(1, 2))[:, None]
+    with np.errstate(divide="ignore"):
+        tolerance = _MIRROR_TOLERANCE + _ROUNDING_FACTOR * np.finfo(np.float64).eps * scale * (
+            1.0 / length[:, :-1] + 1.0 / length[:, 1:])
+    mirrored = (np.all(np.abs(rays[:, :-1, :2] - rays[:, 1:, :2]) <= tolerance[..., None], axis=2)
+                & (np.abs(rays[:, :-1, 2] + rays[:, 1:, 2]) <= tolerance))
     joined = (np.abs(local[:, 1:-1, 2]) <= margin_m) & mirrored if grounded else np.zeros(mirrored.shape, dtype=bool)
     # 長度為零的段（同一個反射點重複，例如打在牆角）沒有方向，不算一次入射。
     starts = np.concatenate([np.ones((len(local), 1), dtype=bool), ~joined], axis=1) & (length > 0.0)
     found: dict[int, dict[int, list[Weighted]]] = {}
     for path, leg in zip(*np.nonzero(starts), strict=True):
-        ray = rays[path, leg]
         last = leg  # 這一次入射的範圍：貼地併段時一路併到最後一段
         while last < len(joined[path]) and joined[path, last]:
             last += 1
         span = (before[path, leg], before[path, last] + length[path, last])
+        # 併段用最長那段的直線（貼地盒子上下對稱，鏡像就是自己）；極短段的方向只準到捨入誤差。
+        line = leg + int(np.argmax(length[path, leg:last + 1]))
+        ray = rays[path, line]
         for normal in range(3):
             if ray[normal] == 0.0:
                 continue
             first, second = (other for other in range(3) if other != normal)
             plane = low[normal] if ray[normal] > 0.0 else high[normal]
-            distance = (plane - local[path, leg, normal]) / ray[normal]
-            along = before[path, leg] + distance
+            distance = (plane - local[path, line, normal]) / ray[normal]
+            along = before[path, line] + distance
             rest = total[path] - along
             if not (along > 0.0 and rest > 0.0):
                 continue
-            point = local[path, leg] + distance * ray
+            point = local[path, line] + distance * ray
             outside = max(0.0, span[0] - along, along - span[1])
             miss = math.hypot(*(max(0.0, low[edge] - point[edge], point[edge] - high[edge]) for edge in (first, second)))
             reach, apart = span[1] - span[0], math.hypot(outside, miss)

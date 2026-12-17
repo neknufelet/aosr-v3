@@ -274,6 +274,47 @@ def test_corner_path_with_a_vanishing_middle_leg_is_continuous(height: float, wh
                 assert float(np.max(np.abs(row - middle))) < FACTOR_STEP_LIMIT, (len(axis), side)
 
 
+# 其他稜與三面牆角：（家具, 聲源, 座位 → h, 路徑打到的牆）。座位沿對角線挪，兩次（三次）反射之間的段縮到 0 再長回來。
+EDGE_CASES = {
+    "floor_x0_edge_sofa_against_wall": (("sofa", (0.5, 1.0, 0.65), (0.25, 2.0, 0.0)), (1.0, 1.0, 1.0),
+                                        (2.0, 3.0, 2.0), ("floor", "x0")),
+    "ceiling_x0_edge_cloud_in_the_corner": (("ceiling_cloud", (1.2, 1.2, 0.05), (0.6, 2.0, 2.95)), (1.0, 1.0, 2.0),
+                                            (2.0, 3.0, 1.0), ("ceiling", "x0")),
+    "floor_x0_y0_corner_sofa_in_the_corner": (("sofa", (0.5, 1.0, 0.65), (0.25, 0.5, 0.0)), (1.0, 1.0, 1.0),
+                                              (2.0, 2.0, 2.0), ("floor", "x0", "y0")),
+}
+
+
+@pytest.mark.parametrize("name", EDGE_CASES)
+def test_edge_and_triple_corner_paths_with_a_vanishing_middle_leg_are_continuous(name: str) -> None:
+    """地板與 x0 的稜（貼地沙發貼牆，反射點落在沙發貼牆的那一面上）、天花板與 x0 的稜（天雲貼頂又貼牆）、x0／y0／
+    地板三面牆角（沙發塞在角落）：座位沿對角線挪 ±1e-10、±1e-8、±0.2 mm 都跟正中連續。地板那一格守的是極短段
+    方向只準到捨入誤差、地板鏡像併段沒併上時多擋 0.329（PR #2002 第 2 輪補掃）；天雲那一格舊寫法對正中差 0.033。"""
+    from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
+    from aosr.physics.furniture_paths import room_path_transmission
+    from aosr.physics.room_paths import image_source_paths
+
+    (kind, size, bottom), source_at, receiver_at, walls = EDGE_CASES[name]
+    source = Point(*source_at)
+    furniture = cases.lane((cases.item(kind, size, bottom),), (325.0,))
+
+    def factor(h: float, axis: tuple[float, ...]) -> cases.FloatArray:
+        receiver = Point(receiver_at[0], receiver_at[1], receiver_at[2] + h)
+        paths = [path for path in image_source_paths(cases.ROOM, source, receiver, cases.SPEED, max_order=3)
+                 if tuple(sorted(wall for wall, _, _ in path.bounce_cells)) == walls]
+        assert len(paths) == 1
+        return np.asarray(room_path_transmission(paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture,
+                                                 axis, c=cases.SPEED, margin_m=furniture.margin_m), dtype=np.float64)
+
+    for axis in ((325.0,), GEOMETRIC_BAND_FREQUENCIES_HZ):
+        middle = factor(0.0, axis)
+        for h in (1e-10, 1e-8, HALF_STEP_M):
+            for side in (-h, h):
+                row = factor(side, axis)
+                assert np.all(np.isfinite(row))
+                assert float(np.max(np.abs(row - middle))) < FACTOR_STEP_LIMIT, (len(axis), side)
+
+
 def test_panel_against_a_side_wall_stays_finite_and_continuous() -> None:
     """側牆邊一片直立薄盒（貼地、離牆 0～0.4 mm）：側牆反射去回各穿一次，結果有限、連續。"""
     def side(gap: float) -> cases.FloatArray:

@@ -256,4 +256,5 @@ PYTHON_MINOR = (3, 12)
 # 數字仍在補點誤差上限內；閉包與資料清單不變，正式 physics_identity_parts 重錄。
 # PR #2002 第 2 輪（#702）：遮擋交點的 W 先乘離段權重 min(1, L/D)，牆角極短中段不再沿直線伸到房外去擋；
 # 閉包與資料清單不變，模態身分逐字不變，正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
-CODE_DIGEST = "523ad28daeb7064f74a1428b01c787ca82078b96eaf6b1d1626f8a654de8e72e"
+# 同一輪再補：地板鏡像併段的容差加上極短段方向的捨入誤差上界、併段用最長那段的直線；閉包與資料清單不變，重錄。
+CODE_DIGEST = "9cc57d239c3a07387f35b62d3e2491dc9e81f373ea9e28ffe4f7b2fefcd6f19c"
