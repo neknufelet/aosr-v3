@@ -108,8 +108,9 @@ class OpeningScene:
 
     @cached_property
     def curtain(self) -> LibraryEntry:
-        """內建那一筆厚吸音窗簾。"""
-        return next(entry for entry in builtin_entries() if entry.id == HEAVY_CURTAIN_ID)
+        """內建那一筆厚吸音窗簾。每一區都要比，從手上這份材料庫拿（使用者那幾筆不准跟內建同代號）；手上沒有才重讀設定檔，那一次十幾毫秒。"""
+        found = self.by_id.get(HEAVY_CURTAIN_ID)
+        return found if found is not None else next(entry for entry in builtin_entries() if entry.id == HEAVY_CURTAIN_ID)
 
     @cached_property
     def _matches(self) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
@@ -118,6 +119,13 @@ class OpeningScene:
     def is_opening_material(self, material: SurfaceMaterial) -> bool:
         """這一份材料本身就是門、窗，或掛在門窗前面的厚窗簾（貼了一層的不算）。"""
         return not isinstance(material, MountedOnWall) and self._matches(material, None)
+
+    def material_kind(self, material: SurfaceMaterial | None) -> OpeningKind | None:
+        """同 :func:`library_opening_kind`，認門窗用這一份判定已經備好的那一支，不每問一次就重讀一次內建材料庫。"""
+        if material is None or not self.is_opening_material(material):
+            return None
+        entry = registered_entry(material, self.library)
+        return None if entry is None else entry_opening_kind(entry)
 
     def _is_curtain(self, material: SurfaceMaterial) -> bool:
         return material == fixed_surface(self.curtain)
@@ -150,7 +158,7 @@ class OpeningScene:
         if record is None or record.kind is None:
             return None
         for material in seen:
-            found = library_opening_kind(material, self.library)
+            found = self.material_kind(material)
             if material is not None and found is not None and found != record.kind:
                 return wrong_kind_words(record.kind, found, material_name(material, self.library).shown())
         return None
@@ -159,7 +167,7 @@ class OpeningScene:
         """這一區原本是門還是窗：紀錄有寫照紀錄，沒寫看處置之前那一片；看不出來回 None。"""
         if record is not None and record.kind is not None:
             return record.kind
-        return library_opening_kind(before, self.library)
+        return self.material_kind(before)
 
     def _record_problem(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial, record: OpeningZone) -> str | None:
         """紀錄記的那一片與種類信不信得過（先核那一片，再核種類，一次只講一句）：跟現在看得到的、紀錄自己記的、原方案的都要對得上。"""
@@ -341,13 +349,13 @@ def refuse_claimed_wall(scene: OpeningScene, current: SurfaceMaterial, claimed: 
     if record is None and not seen:
         return None
     if scene.is_opening_material(claimed):
-        known = library_opening_kind(under, scene.library) or scene.kind(None if record is None else record.original, record)
-        found = library_opening_kind(claimed, scene.library)
+        known = scene.material_kind(under) or scene.kind(None if record is None else record.original, record)
+        found = scene.material_kind(claimed)
         return None if known is None or found is None or known == found else (
             f"這一區是{OPENING_KIND_WORDS[known]}，送來的「背後換之前那一面」卻是「{material_name(claimed, scene.library).shown()}」，"
             f"是{OPENING_KIND_WORDS[found]}；照它放回去就換成另一種了，所以沒有換。請在上面「原方案」選還看得到原本門窗的那一份，"
             "或直接指定原本的門窗")
-    hidden = not seen or library_opening_kind(under, scene.library) is None
+    hidden = not seen or scene.material_kind(under) is None
     recorded = record is not None and record.original is not None and same_build(record.original, claimed)
     if registered_entry(claimed, scene.library) is None and (same_build(under, claimed) or (recorded and hidden)):
         return None

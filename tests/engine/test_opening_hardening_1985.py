@@ -17,6 +17,7 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
+from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gui import app as gui_app
@@ -27,7 +28,7 @@ from aosr.gui.opening_contract import OpeningTreatment, OpeningZone
 from aosr.gui.opening_lock import OpeningScene
 from aosr.gui.opening_treatments import OpeningTreatmentError, treat_openings
 from aosr.gui.zone_construction import comparison_walls
-from aosr.gui.zone_design import DesignSettings
+from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_limits import DepthTargets, zone_limits
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, dump_user_library
 from aosr.reporting.scheme import Scheme
@@ -637,3 +638,25 @@ def test_control_true_records_and_matching_claims_still_go_through(client: TestC
     for now, claimed, record in claims:
         for status, body in _pick_both(client, now, "original", backing_wall=claimed, opening=record):
             assert status == 200 and body["material"] == claimed, body
+
+
+def test_the_lock_does_not_reread_the_builtin_library_for_every_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """判幾區、有沒有門窗紀錄，內建材料庫的設定檔都只讀備好比對那一次（主線就是這樣）。多讀一次多十幾毫秒，分區判決晚回來，
+    「這間房貼什麼」的面名還沒到，右欄第一列就先排成地板（test_gui_input_steps_browser 那一題因此變紅）。"""
+    prior = comparison_walls(Scheme.model_validate(room(surface(GLASS), scheme_id=BEFORE)))
+    scene = OpeningScene(Scheme.model_validate(room()).scene.room_m, LIBRARY, original=lambda: prior)
+    records: tuple[Doc | None, ...] = (None, {}, {"kind": "door"}, {"original": surface(DOOR), "door_faces": [PANEL]})
+    settings = [ZoneDesign.model_validate({"mode": "fixed"} if record is None else {"mode": "fixed", "opening": record}) for record in records]
+    zones = [next(zone for zone in (Scheme.model_validate(room(now)).scene.surface_zones_by_wall or {})["x0"] if getattr(zone, "id", "") == "a")
+             for now in (surface(GYPSUM), surface(CURTAIN), surface(DOOR), mounted(PANEL, surface(GLASS)), PLAIN)]
+    reads: list[Path] = []
+
+    def counted(path: Path) -> tuple[ConstructionPreset, ...]:
+        reads.append(path)
+        return load_construction_presets(path)
+
+    monkeypatch.setattr("aosr.materials.library.load_construction_presets", counted)
+    for zone in zones:
+        for setting in settings:
+            scene.judge("x0", "a", ((0.0, 1.0), (0.0, 1.0)), zone.material, setting)
+    assert len(reads) == 1, len(reads)
