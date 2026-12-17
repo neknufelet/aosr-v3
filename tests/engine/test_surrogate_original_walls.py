@@ -107,7 +107,7 @@ def _slot_with_training(data_dir: Path, snapshot: Scheme, trained_on: Scheme) ->
     from aosr.gui.surrogate_slots import surrogate_path
     from aosr.physics.fem_reduced_receipt import receipt_path
     from aosr.physics.fem_reduced_store import manifest_path
-    from tests.engine.test_gui_gradient_jobs import receipt_text
+    from tests.engine.test_surrogate_purpose_gate import receipt_text
 
     path = surrogate_path(data_dir, snapshot)
     path.parent.mkdir(parents=True)

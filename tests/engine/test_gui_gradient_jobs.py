@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import functools
 import json
 import math
 import os
@@ -200,23 +199,13 @@ def test_slot_key_follows_geometry_points_air_axis_and_purpose_but_not_materials
     assert base not in keys and len(set(keys)) == len(keys)
 
 
-@functools.cache
-def receipt_text(purpose: str) -> str:
-    """假替身的收據：只有網頁會讀的那一節（評分依據），照這個用途現在的設定寫；其餘由真閘門的考卷管。"""
-    from aosr.gradient.holdout_score import score_basis
-
-    basis = score_basis(purpose)
-    return json.dumps({"format_version": 5, "score": {"basis": {
-        "purpose": basis.purpose, "objective_fingerprint": basis.objective_fingerprint, "formula_digest": basis.formula_digest,
-        "category_weights": [{"hex": value.hex(), "decimal": value} for value in basis.category_weights]}}})
-
-
 def _place_surrogate(data_dir: Path, scheme: Scheme, *, parts: int = 3) -> Path:
     path = surrogate_path(data_dir, scheme)
     path.parent.mkdir(parents=True, exist_ok=True)
     for part in (path, manifest_path(path))[:parts]:
         part.write_bytes(b"fake")
     if parts == 3:
+        from tests.engine.test_surrogate_purpose_gate import receipt_text  # 那一支在載入期匯入這一支
         receipt_path(path).write_text(receipt_text(scheme.purpose), encoding="utf-8")
     return path
 

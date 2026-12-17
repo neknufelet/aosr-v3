@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import functools
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -44,6 +45,15 @@ CONTROL_ROOM = "professional_control_room_rfz"
 SOURCE = Path(run.__file__).resolve().parents[1]
 COMPUTED = HoldoutScore("算得出", 0.0, (), (), None, None)
 Built = tuple[Path, Scheme, ReducedModel]
+
+
+@functools.cache
+def receipt_text(purpose: str) -> str:
+    """假替身的收據：只有網頁會讀的那一節（評分依據），照這個用途現在的設定寫；其餘由真閘門的考卷管。"""
+    basis = holdout_score.score_basis(purpose)
+    return json.dumps({"format_version": 5, "score": {"basis": {
+        "purpose": basis.purpose, "objective_fingerprint": basis.objective_fingerprint, "formula_digest": basis.formula_digest,
+        "category_weights": [{"hex": value.hex(), "decimal": value} for value in basis.category_weights]}}})
 
 
 # ---- 准用閘門 ----

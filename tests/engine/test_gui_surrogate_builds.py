@@ -62,8 +62,9 @@ from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._local_launcher import LocalLauncher
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, mixed_newlines, receipt_text
+from tests.engine.test_gui_gradient_jobs import FakeLauncher, mixed_newlines
 from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
+from tests.engine.test_surrogate_purpose_gate import receipt_text
 
 NAME = "zoned"
 Record = dict[str, object]
