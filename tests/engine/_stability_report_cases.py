@@ -47,7 +47,7 @@ def furniture_table() -> PathTableSection:
     return PathTableSection.model_validate(dict(reflection_order_k=1, frequencies_hz=(100.0,),
         scattering_coefficient=(0.0,), source_model_kind="omnidirectional",
         rows=(path("cloud", "bottom", point=(2.0, 2.0, 2.5)),), furniture_ids=("cloud",),
-        furniture_model="single_bounce_finite_size_v1", blocked_wall_paths=(),
+        furniture_model="single_bounce_fresnel_edge_v2", blocked_wall_paths=(), blocked_wall_path_loss_db=(),
         furniture_materials=(dict(furniture_id="cloud", material="wood", unknown_bands_hz=()),)))
 
 

@@ -49,7 +49,7 @@ def test_completed_report_uses_saved_arithmetic_and_every_shift(tmp_path: Path, 
             if outcome != "scored" and count:
                 assert f"{STABILITY_OUTCOMES[outcome]} {count} 點" not in line
         if any(p.model_discontinuity for _, p in row.points):
-            assert f"不含模型不連續的點：最佳 {row.continuous_best:.4f}；最差 {row.continuous_worst:.4f}" in line
+            assert f"不含家具反射變化大的點：最佳 {row.continuous_best:.4f}；最差 {row.continuous_worst:.4f}" in line
     for missing in arithmetic.minimax_incomplete:
         assert f"{trial_label(missing.finalist.trial_number)}（缺 {missing.missing_points} 點，見下）" in text
         for shift, point in missing.points:
@@ -182,7 +182,7 @@ def test_events_and_boundaries_stay_in_finalist_group(tmp_path: Path, monkeypatc
     for point in summary.points:
         group = groups[point.trial_number]
         for event in point.furniture_events:
-            line = next(line for line in group if line.startswith("模型不連續：") and STABILITY_SHIFTS[point.shift_name] in line)
+            line = next(line for line in group if line.startswith("家具反射變化大：") and STABILITY_SHIFTS[point.shift_name] in line)
             assert event.furniture_id in line and STABILITY_EVENTS[event.change] in line
             seat = f"主位（{event.receiver_id}）" if event.is_primary else f"周圍點 {LISTENING_POINTS[event.receiver_id]}（{event.receiver_id}）"
             assert seat in line
@@ -193,7 +193,7 @@ def test_events_and_boundaries_stay_in_finalist_group(tmp_path: Path, monkeypatc
         for distance in entry.distances:
             assert f"{distance.edge_distance_m * 1000:.3f} 毫米" in line
             assert f"{distance.vertical_boundary_distance_deg:.3f} 度" in line
-    assert "沒有家具反射" in text
+    assert "沒有夠強的家具反射" in text
     assert STABILITY_MODEL_NOTE in text
     assert STABILITY_LIMITATION in text
 

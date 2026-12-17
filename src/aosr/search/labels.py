@@ -61,9 +61,9 @@ STABILITY_OUTCOMES = {
     "ready": "可以算",
 }
 STABILITY_FACING_MISMATCH = "面向不同"
-STABILITY_FLAGS = {"model_discontinuity": "模型不連續", "out_of_spec": "超出規格",
+STABILITY_FLAGS = {"model_discontinuity": "家具反射變化大", "out_of_spec": "超出規格",
                    "outside_search": "超出搜尋範圍", "search_range_not_checked": "未判搜尋範圍"}
-STABILITY_EVENTS = {"appeared": "家具反射出現", "disappeared": "家具反射消失"}
+STABILITY_EVENTS = {"appeared": "這條反射變強", "disappeared": "這條反射變弱"}
 STABILITY_CROSSOVERS = {"hard": f"{FEM_GEOMETRIC_CROSSOVER_CAP_HZ:g} Hz 硬切", "legacy": "上一代接法",
                        "wide": f"{CROSSOVER_LOWER_FLOOR_HZ:g}～{FEM_GEOMETRIC_CROSSOVER_CAP_HZ:g} Hz 平滑"}
 IDENTICAL_CROSSOVER_REASON = "與正式接法逐點權重相同，不算另一種比較"
@@ -79,7 +79,7 @@ PARAM_LABELS = {"front_distance": "喇叭離前牆", "spacing": "兩支喇叭間
                 "plan_back_corner_end": "後角斜牆沿後牆", "plan_back_corner_side": "後角斜牆沿側牆",
                 "cloud_tilt": "天雲前後傾角（靠喇叭那端往下為正）"}
 STABILITY_LIMITATION = "只移單一個量（單軸），不證明整個 ±2 公分範圍都穩；±2 公分是穩定性測試範圍，不是施工公差；喇叭跟著移位後的主位重新對準"
-STABILITY_MODEL_NOTE = "多半是幾何聲學近似造成的突變，不直接當成真實聲音的變化"
+STABILITY_MODEL_NOTE = "家具反射變化大：挪 ±2 公分時，某條家具反射的振幅（相對直達、八度平均）變化達一成；板邊照頻率漸變，仍是近似，不直接當成真實聲音的變化"
 
 
 def trial_label(number: int | None) -> str:

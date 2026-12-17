@@ -1,4 +1,4 @@
-"""家具反射集合與桌緣距離的手算題；牆面列變化不得冒充模型事件。"""
+"""家具反射的實質變化與桌緣距離的手算題；牆面列變化不得冒充事件。票 #702 起看振幅變化，不看整列有沒有。"""
 import pytest
 
 from aosr.config.paths import config_path
@@ -12,11 +12,11 @@ from tests.engine._precision_contracts import contract_value
 
 
 def path(identifier: str | None, face: str = "top", *, elevation: float = -25.0,
-         point: tuple[float, float, float] = (0.75, 1.4, 0.73)) -> PathRow:
+         point: tuple[float, float, float] = (0.75, 1.4, 0.73), energy: float = 0.1) -> PathRow:
     return PathRow.model_validate(dict(order=1, wall_sequence=("furniture",) if identifier else ("x0",),
         delay_s=0.01, distance_m=3.43, direction_vector=(-1.0, 0.0, -1.0),
         direction_angles=dict(azimuth_deg=0.0, elevation_deg=elevation), departure_off_axis_deg=None,
-        relative_direct_energy=(0.1,), **(dict(furniture_id=identifier, furniture_face=face,
+        relative_direct_energy=(energy,), **(dict(furniture_id=identifier, furniture_face=face,
                                             reflection_point_m=point) if identifier else {})))
 
 
@@ -24,7 +24,8 @@ def document(base: Scheme, pairs: dict[tuple[str, str], tuple[PathRow, ...]]) ->
     result = []
     for (speaker, receiver), rows in pairs.items():
         ids = sorted({r.furniture_id for r in rows if r.furniture_id is not None})
-        metadata = dict(furniture_ids=ids, furniture_model="single_bounce_finite_size_v1", blocked_wall_paths=(),
+        metadata = dict(furniture_ids=ids, furniture_model="single_bounce_fresnel_edge_v2", blocked_wall_paths=(),
+                        blocked_wall_path_loss_db=(),
                         furniture_materials=[dict(furniture_id=i, material="wood", unknown_bands_hz=()) for i in ids]) if ids else {}
         table = PathTableSection.model_validate(dict(reflection_order_k=1, frequencies_hz=(100.0,),
             scattering_coefficient=(0.0,), source_model_kind="omnidirectional", rows=rows, **metadata))
@@ -106,3 +107,27 @@ def test_mismatched_speaker_receiver_pairs_are_rejected_before_comparison() -> N
     after = document(base, {("left", "main"): (path("table"),), ("right", "main"): ()})
     with pytest.raises(ValueError, match="同一組喇叭座位對"):
         furniture_events(before, after)
+
+
+@pytest.mark.parametrize(("before", "after", "changes"), [
+    (0.20, 0.31, {"appeared"}), (0.31, 0.20, {"disappeared"}), (0.20, 0.29, set()), (0.29, 0.20, set()),
+    (0.0, 0.09, set()), (0.0, 0.11, {"appeared"})])
+def test_event_needs_an_amplitude_change_of_a_tenth_of_the_direct_sound(
+        before: float, after: float, changes: set[str]) -> None:
+    """兩邊都有那一列時看振幅差（相對直達）：差 0.11 列事件、差 0.09 不列；一直都在的弱反射不算事件。"""
+    base = scheme()
+    old, new = (document(base, {("left", "main"): (path("table", energy=value ** 2),)}) for value in (before, after))
+    assert {event.change for event in furniture_events(old, new)} == changes
+
+
+def test_weak_reflections_have_no_boundary_distance_and_outside_points_measure_to_the_corner() -> None:
+    """每個朝得到的面都有一列：振幅不到 0.1 的不列距離；反射點滑出板角外時，距離是到角的直線距離。"""
+    base = scheme()
+    purpose = load_quality_targets(config_path("quality_targets.toml")).purpose(base.purpose)
+    outside = (3.53, 5.04, 0.73)  # 頂面 x=[.5,3.5]、y=[1,5]：超出 .03 與 .04，到角 .05
+    for energy, count in ((0.09 ** 2, 0), (0.11 ** 2, 1)):
+        result = document(base, {("left", "main"): (path("table", point=outside, energy=energy),)})
+        distances = baseline_boundary_distances(result, purpose=purpose,
+                                                contact_rel=contract_value("furniture_geometry_contact"))
+        assert len(distances) == count
+    assert distances[0].edge_distance_m == pytest.approx(0.05)
