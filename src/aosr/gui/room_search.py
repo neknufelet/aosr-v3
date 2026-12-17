@@ -15,6 +15,7 @@ import copy
 import datetime
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -53,8 +54,12 @@ from aosr.scoring.stage_one_score import StageOneScore
 from aosr.search import ledger
 from aosr.search.layout_settings import RoomRange
 from aosr.search.run import SearchStatus
+from aosr.search.stage_one_nearby import own_path
+from aosr.search.stage_one_real_walls import real_walls_result_path
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
-from aosr.search.stage_one_shortlist import stage_one_shortlist
+from aosr.search.stage_one_reflections import reflections_path
+from aosr.search.stage_one_reflections_record import ReflectionFile
+from aosr.search.stage_one_shortlist import ShortlistRow, stage_one_shortlist
 from aosr.search.stage_one_trial import adoption_scheme, real_walls_scheme
 from aosr.search.store import SearchStore
 
@@ -453,10 +458,10 @@ def _progress(store: SearchStore) -> dict[str, object]:
     except FileNotFoundError:
         status = SearchStatus()
     best = None
-    if status.best_trial is not None:
-        # 搜尋送算的是統一空殼；畫面要的是使用者自己的牆與門窗，所以重擺一次（舊資料夾存的本來就是真牆）。
-        best = placed(real_walls_scheme(store, status.best_trial).model_dump(mode="json") if status.pareto_front
-                      else json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
+    if (number := status.best_trial) is not None:
+        # 搜尋送算的是統一空殼；畫面要的是使用者自己的牆與門窗，所以重擺一次（舊資料夾存的本來就是真牆）；檔讀不到就不給圖，不拖累清單。
+        best = _or_none(lambda: placed(real_walls_scheme(store, number).model_dump(mode="json") if status.pareto_front
+                                       else json.loads(own_path(store.path, store.candidate_path(number)).read_bytes())["scheme"]))
     # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
     return {"asked": status.asked, "budget": store.settings.budget, "best": best,
             "ear_height_m": store.settings.layout.ear_height_m, "best_trial": status.best_trial,
@@ -849,55 +854,91 @@ def _axes(values: Sequence[float] | None) -> dict[str, float] | None:
     return None if values is None else dict(zip(("low", "mid", "seat"), values, strict=True))
 
 
+def _told(value: object, key: str = "") -> object:
+    """要給網頁的回覆：每一句原因從夾著檔名、資料夾名、路徑或系統原文（都有英文或斜線）的那一截起不給，其餘原樣。"""
+    if isinstance(value, dict):
+        return {name: _told(inner, name) for name, inner in value.items()}
+    if isinstance(value, list):
+        return [_told(inner) for inner in value]
+    if key not in ("problem", "reason") or not isinstance(value, str) or not value or value.startswith("不可估："):
+        return value  # 「不可估」後面是計分的原因代號，照給
+    return re.split(r"(?:^|：)[^：]*(?:[A-Za-z]{2,}|[/\\])", value, maxsplit=1)[0] or "目前讀不到"
+
+
+def _linked_away(store: SearchStore, trial: int) -> bool:
+    """細算結果檔或整個細算資料夾連到外面：共用讀檔端准資料夾搬走（#1991），給人看的這裡當讀不回。"""
+    return _or_none(lambda: own_path(store.path, store.refine_result_path(trial))) is None
+
+
+def _room_item(store: SearchStore, row: ShortlistRow, rebuild: Callable[[SearchStore, int], Scheme]) -> dict[str, object]:
+    """一席要給 01 看的：三項、第幾層、真牆對照、兩份附件、房間與擺位；讀不回就帶原因、不補數字。"""
+    linked = _linked_away(store, row.trial_number)
+    values, check = (None, None) if linked else (row.values, row.real_walls)
+    item: dict[str, object] = {"trial": row.trial_number, "rank": row.refine_rank,
+        "axes": None if values is None else _axes(values.axes),
+        "pareto": None if values is None or values.pareto_layer is None else {
+            "front": values.pareto_layer == 1, "layer": values.pareto_layer},
+        "real_walls": None if check is None else {"state": check.state, "axes": _axes(check.axes), "reason": check.reason},
+        # 兩份只提醒的附件（#1991）：附近擺位的低頻穩健度、純幾何早反射；以前的資料夾沒有，兩格都是 None。
+        "nearby_placements": None if row.nearby_placements is None else row.nearby_placements.model_dump(mode="json"),
+        "early_reflections": None if row.early_reflections is None else row.early_reflections.model_dump(mode="json")}
+    scheme: Scheme | None = None
+    problem = "細算結果讀不回" if linked else row.reason
+    try:
+        scheme = None if values is None else rebuild(store, row.trial_number)
+    except (OSError, ValueError) as error:
+        problem = f"這一間的牆面重建不起來：{error}"
+    if values is None or scheme is None or values.principal_db is None:
+        return item | {"problem": problem or "這一間沒有主位低頻起伏"}
+    return item | {"room_m": [values.length_m, values.width_m, values.height_m],
+                   "seat_from_front_m": _from_front(scheme, store.settings.layout.front_wall), "principal_db": values.principal_db,
+                   "placed": placed(scheme.model_dump(mode="json"))}
+
+
 def room_rows(folder: Path) -> dict[str, object]:
-    """細算完的前幾間（照細算名次）：房間長寬高、主位離前牆、主位低頻起伏；對照不列（01 只看前幾名）。
+    """細算完的前幾間（照細算名次）：房間長寬高、主位離前牆、主位低頻起伏。
 
     ``axes``（統一空殼的三項）、``pareto``（第幾層、在不在前緣）、``real_walls``（換回真牆的對照：狀態、三項、原因）三格並排給，
     不給總分；改成三項以前的資料夾三格都是 None（#1966）。``placed`` 一律是使用者自己的牆與門窗，不是空殼。
-    細算還沒有摘要回空清單；某一間讀不回就那一列帶原因、不補數字。
+    細算還沒有摘要回空清單；某一間讀不回就那一列帶原因、不補數字。有摘要時另給 ``three_axis``（這一場是不是三項並排）、
+    ``front_wall``，與 ``others``：一起細算但沒進決賽的對照席，同一種列多一格 ``roles``，只能看、不能採用（#1995）。
     """
     store = SearchStore.open(folder)
     progress = _progress(store)
     shortlist = stage_one_shortlist(store)
     if shortlist is None:
         return {"rooms": [], **progress}
-    front = store.settings.layout.front_wall
-    rows: list[dict[str, object]] = []
-    for row in shortlist.rows:
-        if not row.is_top_n:
-            continue
-        item: dict[str, object] = {"trial": row.trial_number, "rank": row.refine_rank}
-        values, check = row.values, row.real_walls
-        item |= {"axes": None if values is None else _axes(values.axes),
-                 "pareto": None if values is None or values.pareto_layer is None else {
-                     "front": values.pareto_layer == 1, "layer": values.pareto_layer},
-                 "real_walls": None if check is None else {"state": check.state, "axes": _axes(check.axes), "reason": check.reason},
-                 # 兩份只提醒的附件（#1991）：附近擺位的低頻穩健度、純幾何早反射；以前的資料夾沒有，兩格都是 None。
-                 "nearby_placements": None if row.nearby_placements is None else row.nearby_placements.model_dump(mode="json"),
-                 "early_reflections": None if row.early_reflections is None else row.early_reflections.model_dump(mode="json")}
-        scheme: Scheme | None = None
-        problem = row.reason
-        try:
-            scheme = None if values is None else adoption_scheme(store, row.trial_number)
-        except (OSError, ValueError) as error:
-            problem = f"這一間的牆面重建不起來：{error}"
-        if values is None or scheme is None or values.principal_db is None:
-            item["problem"] = problem or "這一間沒有主位低頻起伏"
-        else:
-            item |= {"room_m": [values.length_m, values.width_m, values.height_m],
-                     "seat_from_front_m": _from_front(scheme, front), "principal_db": values.principal_db,
-                     "placed": placed(scheme.model_dump(mode="json"))}
-        rows.append(item)
-    return {"rooms": rows, **progress}
+    # 對照席不採用，只照同一份真牆重建給人看；舊的單一總分那一場不列（頁面也不畫），不白白重建。
+    others = () if shortlist.single_score else tuple(row for row in shortlist.rows if not row.is_top_n)
+    return {"rooms": _told([_room_item(store, row, adoption_scheme) for row in shortlist.rows if row.is_top_n]),
+            "others": _told([_room_item(store, row, real_walls_scheme) | {"roles": list(row.roles)} for row in others]),
+            "three_axis": not shortlist.single_score, "front_wall": store.settings.layout.front_wall, **progress}
 
 
 def room_curve(folder: Path, trial: int) -> dict[str, object]:
-    """那一間細算（每 1 Hz）的主位頻響（左右兩聲道各一條）與兩支一起的主位、周圍 6 點（畫成主位一條線＋範圍淡帶）；只給細算過的前幾間。"""
+    """那一間細算（每 1 Hz）的主位頻響（左右兩聲道各一條）與兩支一起的主位、周圍 6 點（畫成主位一條線＋範圍淡帶）；只給細算過的那幾間。
+
+    ``real_together`` 是換回真實原牆重算的同一組曲線，``reflections`` 是逐條早反射（落點、晚多少）；沒有或讀不回就是 None（#1995）。"""
     store = SearchStore.open(folder)
     shortlist = stage_one_shortlist(store)
-    if shortlist is None or not any(row.trial_number == trial and row.values is not None for row in shortlist.rows):
+    row = None if shortlist is None else next((row for row in shortlist.rows if row.trial_number == trial), None)
+    if row is None or row.values is None or _linked_away(store, trial):
         raise RoomSearchRefused(f"試算 {trial} 沒有細算結果")
-    return _curves(json.loads(store.refine_result_path(trial).read_bytes()))
+    real = paths = None
+    if row.real_walls is not None and row.real_walls.state == "scored":
+        real = _or_none(lambda: _curves(json.loads(own_path(store.path, real_walls_result_path(store, trial)).read_bytes()))["together"])
+    if row.early_reflections is not None and row.early_reflections.state == "done":
+        paths = _or_none(lambda: ReflectionFile.model_validate_json(own_path(store.path, reflections_path(store, trial)).read_bytes())
+                         .advisory.model_dump(mode="json", include={"paths"})["paths"])
+    return {**_curves(json.loads(store.refine_result_path(trial).read_bytes())), "real_together": real, "reflections": paths}
+
+
+def _or_none(read: Callable[[], object]) -> object:
+    """附帶的那一份（對照曲線、逐條反射、目前第一名的圖）讀不到或讀到一半被換掉：那一份不給，其餘照給。"""
+    try:
+        return read()
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def best_curve(folder: Path, trial: int) -> dict[str, object]:
