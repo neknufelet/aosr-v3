@@ -472,3 +472,83 @@ def test_report_and_room_list_carry_both_reminders(tmp_path: Path, monkeypatch: 
         assert room["nearby_placements"] == seat.nearby_placements.model_dump(mode="json")
         assert room["early_reflections"] == seat.early_reflections.model_dump(mode="json")
         assert room["nearby_placements"]["notice"] == room["early_reflections"]["notice"] == NOTICE
+
+
+# ---- 連到外面的資料夾與檔案（#1993 第 1 輪）----
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+def test_linked_refine_folder_gets_no_attachment_written_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """細算資料夾整個換成連結：兩份附件都不讀、不算、不寫到外面；名次照舊，細算照常完成。"""
+    from aosr.search.stage_one_nearby import nearby_record_path, run_nearby
+    from aosr.search.stage_one_reflections import reflections_path, run_reflections
+    store = pool(tmp_path, monkeypatch, ROWS, top_n=2)
+    done = refine(store, search.FakeCompute(store, monkeypatch))
+    outside = tmp_path / "outside"
+    store.refine_dir.rename(outside)
+    store.refine_dir.symlink_to(outside)
+    shortlist = stage_one_shortlist(store)
+    assert shortlist is not None
+    for row in shortlist.rows[:2]:
+        assert row.nearby_placements is not None and row.nearby_placements.state == "failed"
+        assert row.early_reflections is not None and row.early_reflections.state == "failed"
+    for path in (nearby_record_path(store, 3), reflections_path(store, 3), *(store.path / str(point.result_file)
+                 for point in nearby(done, 3).points)):
+        path.unlink()
+    before, fake = _files(outside), search.FakeCompute(store, monkeypatch)
+    status = refine(store, fake)
+    assert _files(outside) == before and fake.nearby_calls == []
+    assert status.state == "done" and ranks(status) == ranks(done)
+    for seat in status.results[:2]:
+        assert seat.nearby_placements is not None and seat.nearby_placements.state == "failed"
+        assert seat.early_reflections is not None and seat.early_reflections.state == "failed"
+        for reason in (seat.nearby_placements.reason, seat.early_reflections.reason):
+            assert "連結" in reason and str(tmp_path) not in reason
+    shell = load_stage_one_result(store.refine_result_path(3))
+    assert run_nearby(store, 3, fake, shell=shell, real=None, previous=None).state == "failed"
+    assert run_reflections(store, 3).state == "failed" and _files(outside) == before
+
+
+@pytest.mark.parametrize("name", ["refined-nearby-trial-000003.json", "refined-nearby-trial-000003-spacing.json",
+                                  "refined-nearby-trial-000003-spacing-scheme.json", "refined-nearby-trial-000003-spacing.stderr"])
+def test_linked_attachment_file_is_neither_read_nor_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    store = pool(tmp_path, monkeypatch, ROWS, top_n=2)
+    done = refine(store, search.FakeCompute(store, monkeypatch))
+    path, outside = store.refine_dir / name, tmp_path / "outside.json"
+    outside.write_bytes(path.read_bytes() if path.exists() else b"outside")
+    path.unlink(missing_ok=True)
+    path.symlink_to(outside)
+    (store.path / str(nearby(done, 3).points[1].result_file)).unlink()  # 缺一組，續跑會想重算
+    if name.endswith("-spacing.json"):
+        path.symlink_to(outside)
+    before, fake = outside.read_bytes(), search.FakeCompute(store, monkeypatch)
+    status = refine(store, fake)
+    assert outside.read_bytes() == before and path.is_symlink() and fake.nearby_calls == []
+    assert nearby(status, 3).state == "failed" and "連結" in nearby(status, 3).reason and nearby(status, 4) == nearby(done, 4)
+    assert ranks(status) == ranks(done)
+
+
+def test_search_folder_reached_through_a_link_still_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """使用者自己把整個搜尋資料夾放在連結後面再指過來：只管資料夾裡面有沒有往外連，不拒收。"""
+    real = pool(tmp_path, monkeypatch, ROWS, top_n=1)
+    (tmp_path / "entry").mkdir()
+    (tmp_path / "entry" / real.search_id).symlink_to(real.path)
+    store = SearchStore.open(tmp_path / "entry" / real.search_id)
+    status = refine(store, search.FakeCompute(store, monkeypatch))
+    assert nearby(status, 3).state == "done"
+    reflections = status.results[0].early_reflections
+    assert reflections is not None and reflections.state == "done"
+
+
+def test_reasons_never_carry_a_path_of_this_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = pool(tmp_path, monkeypatch, ROWS, top_n=1)
+    broken = ComputeFailed(f"讀不到 {store.refine_dir}/x.json")
+    status = refine(store, search.FakeCompute(store, monkeypatch, nearby_error={(3, "spacing"): broken}))
+    text = nearby(status, 3).model_dump_json()
+    assert "這一批沒算完" in text and str(tmp_path) not in text
+    (store.path / nearby(status, 3).record_file).unlink()
+    shortlist = stage_one_shortlist(store)
+    assert shortlist is not None and shortlist.rows[0].nearby_placements is not None
+    assert "讀不回" in shortlist.rows[0].nearby_placements.reason and str(tmp_path) not in shortlist.rows[0].nearby_placements.reason

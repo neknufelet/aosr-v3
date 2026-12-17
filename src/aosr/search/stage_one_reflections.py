@@ -4,7 +4,8 @@
 這裡只收認得出來的：內建材料裡名字是門或窗的那幾筆，或背後是空氣的構造（兩面都是空氣，跟材料頁同一個認法）。
 貼了一層東西的看背後那一片。認不出來的（自己填的固定阻抗、不在內建庫的實測表）不當門窗，但逐塊列出來讓人知道。
 
-**存檔綁幾何。** 房間、平面、音速、喇叭、座位與門窗任何一樣換了，指紋就不同，舊的提醒單不會掛到新方案上。
+**存檔綁幾何，也綁內容。** 房間、平面、音速、喇叭、座位與門窗任何一樣換了，指紋就不同，舊的提醒單不會掛到新方案上。
+只看檔案自己寫的指紋擋不住「別席的內容貼上這一席的標頭」，所以續跑只沿用跟上次細算摘要一字不差的那一份，其餘照原幾何重算。
 """
 from __future__ import annotations
 
@@ -21,8 +22,9 @@ from aosr.reporting.early_reflection_advisory import (
     ADVISORY_SCHEMA_VERSION, NOTICE, CeilingAdvice, WallOpening, early_reflection_advisory, scheme_openings,
 )
 from aosr.reporting.scheme import Scheme
+from aosr.search.stage_one_nearby import own_path, plain_reason, without_paths
 from aosr.search.stage_one_refine_record import write_atomic
-from aosr.search.stage_one_reflections_record import ReflectionDigest, ReflectionFile
+from aosr.search.stage_one_reflections_record import ReflectionDigest, ReflectionFile, advisory_digest
 from aosr.search.stage_one_trial import real_walls_scheme
 from aosr.search.store import SearchStore
 
@@ -78,12 +80,12 @@ def pending_reflections(store: SearchStore, number: int) -> ReflectionDigest:
 def failed_reflections(store: SearchStore, number: int, reason: str) -> ReflectionDigest:
     """算不出來只記原因；那一席照樣留在決賽名單。"""
     return ReflectionDigest(trial_number=number, record_file=pending_reflections(store, number).record_file, state="failed",
-                            reason="；".join(reason.splitlines()))
+                            reason=without_paths(reason))
 
 
 def _verified(store: SearchStore, number: int, scheme: Scheme) -> ReflectionDigest:
     """存檔要是這一席、這一份幾何、現在這一版提醒單；對不上就不收。沿用與顯示都走這一支。"""
-    digest = ReflectionFile.model_validate_json(reflections_path(store, number).read_bytes()).digest
+    digest = ReflectionFile.model_validate_json(own_path(store.path, reflections_path(store, number)).read_bytes()).digest
     openings, unrecognized = pick_openings(scheme)
     if digest.trial_number != number or digest.advisory_schema_version != ADVISORY_SCHEMA_VERSION:
         raise ValueError("早反射提醒的試算編號或版本跟現在的不同")
@@ -92,26 +94,31 @@ def _verified(store: SearchStore, number: int, scheme: Scheme) -> ReflectionDige
     return digest
 
 
-def run_reflections(store: SearchStore, number: int) -> ReflectionDigest:
-    """核對得過的存檔直接沿用；喇叭貼牆、喇叭不是剛好兩支這類幾何算不出來的，接住並寫成白話原因。"""
+def run_reflections(store: SearchStore, number: int, previous: ReflectionDigest | None = None) -> ReflectionDigest:
+    """跟 ``previous``（上次細算摘要記的那一份）一字不差、又核對得過的存檔才沿用；沒有上次、對不上或壞了就照原幾何重算
+    （純幾何、毫秒級）。喇叭貼牆、喇叭不是剛好兩支這類幾何算不出來的，接住並寫成白話原因；存檔位置連到外面就不讀不寫。"""
     try:
+        path = own_path(store.path, reflections_path(store, number))
         scheme = real_walls_scheme(store, number)
     except ValueError as error:
-        return failed_reflections(store, number, f"早反射提醒沒算成：{error}")
-    try:
-        return _verified(store, number, scheme)
-    except (OSError, ValueError):
-        pass
+        return failed_reflections(store, number, f"早反射提醒沒算成：{plain_reason(error)}")
+    if previous is not None and previous.state == "done":
+        try:
+            if _verified(store, number, scheme) == previous:
+                return previous
+        except (OSError, ValueError):
+            pass
     openings, unrecognized = pick_openings(scheme)
     try:
         advisory = early_reflection_advisory(scheme, openings=openings)
     except ValueError as error:
         return failed_reflections(store, number, f"早反射提醒沒算成：{error}")
     digest = ReflectionDigest(trial_number=number, state="done", record_file=pending_reflections(store, number).record_file,
-        advisory_schema_version=advisory.schema_version, geometry_digest=geometry_digest(scheme, openings), openings=openings,
-        unrecognized_zones=unrecognized, summary=advisory.summary, ceiling=advisory.ceiling, corners=advisory.corners)
+        advisory_schema_version=advisory.schema_version, geometry_digest=geometry_digest(scheme, openings),
+        advisory_digest=advisory_digest(advisory), openings=openings, unrecognized_zones=unrecognized,
+        summary=advisory.summary, ceiling=advisory.ceiling, corners=advisory.corners)
     store.refine_dir.mkdir(exist_ok=True)
-    write_atomic(reflections_path(store, number), ReflectionFile(digest=digest, advisory=advisory).model_dump_json())
+    write_atomic(path, ReflectionFile(digest=digest, advisory=advisory).model_dump_json())
     return digest
 
 
@@ -123,7 +130,7 @@ def shown_reflections(store: SearchStore, number: int, recorded: ReflectionDiges
         if _verified(store, number, real_walls_scheme(store, number)) != recorded:
             raise ValueError("存檔跟細算摘要記的不同（細算後被換過），要重跑細算")
     except (OSError, ValueError, KeyError) as error:
-        return failed_reflections(store, number, f"早反射提醒讀不回：{error}")
+        return failed_reflections(store, number, f"早反射提醒讀不回：{plain_reason(error)}")
     return recorded
 
 

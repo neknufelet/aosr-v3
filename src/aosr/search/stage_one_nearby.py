@@ -5,12 +5,19 @@
 
 **跟真牆對照同樣嚴。** 每一組自己一份結果檔；沿用、新算、顯示都要核對方案、程式與物理身分、驗證軸，以及三項低頻尺的
 設定指紋跟這一席的空殼驗證結果同一把。某一組沒算成只記在那一組；停止與程式換過照舊往外丟。
+
+**只在自己的資料夾裡讀寫。** 讀、掃、送算、寫之前先過 :func:`own_path`：細算資料夾或目標檔是連結、或解析後落在外面，
+整份附件記成沒算成，外面一個位元組都不寫。早反射與 02 的交接側檔也用這一支，寫給人看的原因一律過 :func:`plain_reason`。
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
+
+from pydantic import ValidationError
 
 from aosr.reporting.stage_one_result import StageOneResult
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
@@ -27,6 +34,45 @@ from aosr.search.store import SearchStore
 
 PREFIX = "refined-nearby-"
 NO_BASELINE = "同一間原擺位換回真牆沒有三項數字，不算差值"
+_PATH = re.compile(r"(?<![\w.])/(?:[^\s/'\"，；：。、（）]+/)+[^\s/'\"，；：。、（）]*")
+
+
+class OutsideFolder(ValueError):
+    """要讀寫的位置是連結、或落在自己的資料夾外面；一律不碰。"""
+
+
+def own_path(root: Path, path: Path) -> Path:
+    """``path`` 要真的在 ``root`` 底下：``root`` 以下每一層都不是連結，解析後也還在裡面；不是就丟 :class:`OutsideFolder`。
+
+    ``root`` 自己可以是使用者放的連結，只管它裡面有沒有往外連。還不存在的檔也核得了，寫之前就用這一支。"""
+    if not path.is_relative_to(root) or ".." in path.parts:
+        raise OutsideFolder("要讀寫的位置不在自己的資料夾裡，不讀也不寫")
+    here = root
+    for part in path.relative_to(root).parts:
+        here = here / part
+        if here.is_symlink():
+            raise OutsideFolder(f"「{part}」是連結，可能連到別處，不讀也不寫")
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise OutsideFolder("要讀寫的位置解析後落在自己的資料夾外面，不讀也不寫")
+    return path
+
+
+def without_paths(text: str) -> str:
+    """寫給人看的一行：不帶這台機器的完整路徑。"""
+    return _PATH.sub("（路徑略）", "；".join(text.splitlines()))
+
+
+def plain_reason(error: Exception) -> str:
+    """錯誤換成一句白話：讀寫錯誤與格式錯誤的原文會帶路徑與檔案內容，只講是哪一種。"""
+    if isinstance(error, FileNotFoundError):
+        return "檔案不見了"
+    if isinstance(error, OSError):
+        return "檔案讀寫不了"
+    if isinstance(error, ValidationError):
+        return f"內容格式不對（{error.error_count()} 處）"
+    if isinstance(error, UnicodeError):
+        return "內容不是文字檔"
+    return without_paths(str(error) or type(error).__name__)
 
 
 @dataclass(frozen=True)
@@ -49,6 +95,15 @@ def nearby_result_path(store: SearchStore, number: int, name: NearbyDirection) -
     return record.with_name(f"{record.stem}-{name}{record.suffix}")
 
 
+def _own_files(store: SearchStore, number: int) -> None:
+    """這一席附近擺位會讀會寫的每一個檔（存檔、各組結果、子行程的方案檔與錯誤輸出）都要在自己的細算資料夾裡。"""
+    own_path(store.path, nearby_record_path(store, number))
+    for name in get_args(NearbyDirection):
+        result = nearby_result_path(store, number, name)
+        for path in (result, store.scheme_path_for(result), store.stderr_path_for(result)):
+            own_path(store.path, path)
+
+
 def _relative(store: SearchStore, path: Path) -> str:
     return path.relative_to(store.path).as_posix()
 
@@ -60,7 +115,7 @@ def pending_nearby(store: SearchStore, number: int) -> NearbyPlacements:
 def failed_nearby(store: SearchStore, number: int, reason: str) -> NearbyPlacements:
     """整件沒算成：只有原因；那一席照樣留在決賽名單。"""
     return NearbyPlacements(trial_number=number, record_file=_relative(store, nearby_record_path(store, number)),
-                            state="failed", reason=f"附近擺位沒算成：{'；'.join(reason.splitlines())}")
+                            state="failed", reason=f"附近擺位沒算成：{without_paths(reason)}")
 
 
 def _jobs(store: SearchStore, number: int, plan: NearbyPlan) -> dict[NearbyDirection, CandidateJob]:
@@ -147,7 +202,7 @@ def _point(store: SearchStore, number: int, item: NearbyPlacement, outcome: _Out
     blank["result_file"] = _relative(store, nearby_result_path(store, number, item.name))
     if outcome is None or outcome.result is None:
         problem = "還沒算" if outcome is None else outcome.problem
-        return NearbyPoint.model_validate(blank | {"state": "failed", "reason": "；".join(problem.splitlines()),
+        return NearbyPoint.model_validate(blank | {"state": "failed", "reason": without_paths(problem),
                                                    "seconds": None if outcome is None else outcome.seconds})
     values, blank["seconds"] = stage_one_axes(outcome.result), outcome.seconds
     if values is None:
@@ -181,7 +236,11 @@ def _saved_record(store: SearchStore, number: int) -> NearbyPlacements | None:
 
 def run_nearby(store: SearchStore, number: int, compute: StageOneComputeFunction, *, shell: StageOneResult,
                real: RealWallsCheck | None, previous: NearbyPlacements | None) -> NearbyPlacements:
-    """核對得過的組直接沿用，缺的一次送算；``previous`` 是上次的摘要，只拿來沿用秒數。"""
+    """核對得過的組直接沿用，缺的一次送算；``previous`` 是上次的摘要，只拿來沿用秒數。連到外面的一組都不送、一個檔都不寫。"""
+    try:
+        _own_files(store, number)
+    except OutsideFolder as error:
+        return failed_nearby(store, number, str(error))
     plan = nearby_plan(store, number)
     jobs = _jobs(store, number, plan)
     outcomes = _reusable(store, number, jobs, shell, previous)
@@ -190,7 +249,7 @@ def run_nearby(store: SearchStore, number: int, compute: StageOneComputeFunction
     if missing:
         outcomes |= _after_batch(store, missing, compute, shell)
     record = _record(store, number, plan, outcomes, real, shell)
-    write_atomic(nearby_record_path(store, number), record.model_dump_json())
+    write_atomic(own_path(store.path, nearby_record_path(store, number)), record.model_dump_json())
     return record
 
 
@@ -200,6 +259,7 @@ def shown_nearby(store: SearchStore, number: int, recorded: NearbyPlacements | N
     if recorded is None or not recorded.points:
         return recorded
     try:
+        _own_files(store, number)
         saved = NearbyPlacements.model_validate_json(nearby_record_path(store, number).read_bytes())
         if saved != recorded:
             raise ValueError("附件存檔跟細算摘要記的不同（細算後被換過），要重跑細算")
@@ -211,7 +271,7 @@ def shown_nearby(store: SearchStore, number: int, recorded: NearbyPlacements | N
         if _record(store, number, plan, outcomes, real, shell) != recorded:
             raise ValueError("三組擺位、三項數字或原擺位的基準跟細算摘要記的不同，要重跑細算")
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
-        return failed_nearby(store, number, f"存檔讀不回：{error}")
+        return failed_nearby(store, number, f"存檔讀不回：{plain_reason(error)}")
     return recorded
 
 

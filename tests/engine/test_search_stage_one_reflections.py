@@ -16,6 +16,7 @@ from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.physics.zone_fill import Box, fill_wall
 from aosr.reporting.early_reflection_advisory import early_reflection_advisory, scheme_openings
 from aosr.reporting.scheme import Scheme
+from aosr.search.stage_one_reflections_record import ReflectionDigest
 from aosr.search.stage_one_shortlist import stage_one_shortlist
 from aosr.search.stage_one_trial import real_walls_scheme
 from aosr.search.store import SearchStore
@@ -173,4 +174,87 @@ def test_verified_file_is_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     def refuse(scheme: Scheme, *, openings: object) -> None:
         raise AssertionError("已核對的提醒單不該重算")
     monkeypatch.setattr(stage_one_reflections, "early_reflection_advisory", refuse)
+    assert refine(store, search.FakeCompute(store, monkeypatch)) == status
+
+
+# ---- 別席的完整內容、只改標頭（#1993 第 1 輪）----
+
+def relabelled(store: SearchStore, first: ReflectionDigest, second: ReflectionDigest) -> None:
+    """把第二席整份存檔放到第一席的位置，標頭三格改成第一席的；檔內自己看起來前後一致。"""
+    document = json.loads((store.path / second.record_file).read_bytes())
+    document["digest"] |= {"trial_number": first.trial_number, "record_file": first.record_file, "geometry_digest": first.geometry_digest}
+    (store.path / first.record_file).write_text(json.dumps(document))
+
+
+def test_another_seats_content_under_this_seats_label_is_recomputed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.search.stage_one_reflections import run_reflections, shown_reflections
+    store = pool(tmp_path, monkeypatch, ROWS)
+    first, second = run_reflections(store, 3), run_reflections(store, 4)
+    assert first.ceiling != second.ceiling
+    good = (store.path / first.record_file).read_bytes()
+    relabelled(store, first, second)
+    shown = shown_reflections(store, 3, first)
+    assert shown is not None and shown.state == "failed"
+    assert run_reflections(store, 3) == first and (store.path / first.record_file).read_bytes() == good
+
+
+def test_resumed_run_never_writes_another_seats_content_into_the_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = pool(tmp_path, monkeypatch, ROWS)
+    status = refine(store, search.FakeCompute(store, monkeypatch))
+    digests = {seat.trial_number: seat.early_reflections for seat in status.results}
+    first, second = digests[3], digests[4]
+    assert first is not None and second is not None and first.ceiling != second.ceiling
+    relabelled(store, first, second)
+    again = refine(store, search.FakeCompute(store, monkeypatch))
+    assert again.state == "done" and {seat.trial_number: seat.early_reflections for seat in again.results} == digests
+
+
+def test_swapped_path_list_alone_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """摘要、天花與切角都沒動，只有逐條路徑被改：完整內容也要對得上摘要記的那一份。"""
+    store = pool(tmp_path, monkeypatch, ROWS)
+    status = refine(store, search.FakeCompute(store, monkeypatch))
+    first = next(seat for seat in status.results if seat.trial_number == 3).early_reflections
+    assert first is not None
+    path = store.path / first.record_file
+    good = path.read_bytes()
+    document = json.loads(good)
+    document["advisory"]["scheme_id"] = "somebody-else"
+    path.write_text(json.dumps(document))
+    shortlist = stage_one_shortlist(store)
+    assert shortlist is not None
+    shown = next(row for row in shortlist.rows if row.trial_number == 3).early_reflections
+    assert shown is not None and shown.state == "failed"
+    assert refine(store, search.FakeCompute(store, monkeypatch)) == status and path.read_bytes() == good
+
+
+def test_linked_reflection_file_is_neither_read_nor_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.search.stage_one_reflections import run_reflections, shown_reflections
+    store = pool(tmp_path, monkeypatch, ROWS)
+    digest = run_reflections(store, 3)
+    path, outside = store.path / digest.record_file, tmp_path / "outside.json"
+    path.rename(outside)
+    path.symlink_to(outside)
+    before = outside.read_bytes()
+    shown, again = shown_reflections(store, 3, digest), run_reflections(store, 3)
+    assert shown is not None and shown.state == again.state == "failed" and "連結" in again.reason
+    assert str(tmp_path) not in shown.reason + again.reason and outside.read_bytes() == before and path.is_symlink()
+
+
+def test_summary_without_the_content_fingerprint_still_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """記內容指紋以前寫的摘要與存檔：續跑不崩潰、不沿用，照原幾何補成現在這一版。"""
+    store = pool(tmp_path, monkeypatch, ROWS)
+    status = refine(store, search.FakeCompute(store, monkeypatch))
+    summary = store.path / "stage_one_refine.json"
+    document = json.loads(summary.read_bytes())
+    for seat in document["results"]:
+        if seat.get("early_reflections"):
+            path = store.path / seat["early_reflections"]["record_file"]
+            record = json.loads(path.read_bytes())
+            del seat["early_reflections"]["advisory_digest"], record["digest"]["advisory_digest"]
+            path.write_text(json.dumps(record))
+    summary.write_text(json.dumps(document))
+    shortlist = stage_one_shortlist(store)
+    assert shortlist is not None
+    shown = next(row for row in shortlist.rows if row.trial_number == 3).early_reflections
+    assert shown is not None and shown.state == "failed"
     assert refine(store, search.FakeCompute(store, monkeypatch)) == status

@@ -14,7 +14,7 @@ from aosr.reporting.stage_one_result import (StageOneComparisonIdentity, StageOn
 from aosr.search.refine_run import _job
 from aosr.search.run import (CandidateJob, ComputeFailed, IdentityChanged, IdentityProbe, SearchStatus, UserStopped,
     _check_identity, _resume_inputs)
-from aosr.search.stage_one_nearby import failed_nearby, pending_nearby, run_nearby
+from aosr.search.stage_one_nearby import failed_nearby, pending_nearby, plain_reason, run_nearby
 from aosr.search.stage_one_nearby_record import NearbyPlacements
 from aosr.search.stage_one_pareto import pareto_layers, pareto_order, stage_one_axes
 from aosr.search.stage_one_real_walls import RealWallsCheck, failed_check, pending_check, run_real_walls
@@ -202,13 +202,15 @@ def _compute_attachments(runner: _Refiner, compute: StageOneComputeFunction, pre
     """前 N 席補兩份只提醒的附件（#1991）：先全部算純幾何的早反射（毫秒級），再逐間送附近擺位，一間一次計算。
 
     任何一間沒算成只記在它自己那一份；停止與程式換過照舊中斷，已經存好的下次直接沿用。"""
-    before = {seat.trial_number: seat.nearby_placements for seat in previous.results} if previous else {}
+    results = previous.results if previous else ()
+    reflected = {seat.trial_number: seat.early_reflections for seat in results}
+    before = {seat.trial_number: seat.nearby_placements for seat in results}
     for number in runner.finalists():
         _stop_if_marked(runner.store, keep_stop_marker)
         try:
-            runner.reflections[number] = run_reflections(runner.store, number)
+            runner.reflections[number] = run_reflections(runner.store, number, reflected.get(number))
         except Exception as error:
-            runner.reflections[number] = failed_reflections(runner.store, number, f"早反射提醒沒算成：{type(error).__name__}：{error}")
+            runner.reflections[number] = failed_reflections(runner.store, number, f"早反射提醒沒算成：{type(error).__name__}：{plain_reason(error)}")
     progress = "真牆對照與早反射提醒完成，正在算附近擺位（只提醒）"
     runner.save("selected", progress)
     for number in runner.finalists():
@@ -219,7 +221,7 @@ def _compute_attachments(runner: _Refiner, compute: StageOneComputeFunction, pre
         except (UserStopped, IdentityChanged):
             raise
         except Exception as error:
-            runner.nearby[number] = failed_nearby(runner.store, number, str(error) or type(error).__name__)
+            runner.nearby[number] = failed_nearby(runner.store, number, plain_reason(error))
         runner.save("selected", progress)
     _stop_if_marked(runner.store, keep_stop_marker)
 
