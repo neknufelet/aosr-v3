@@ -1187,9 +1187,11 @@ async function start() {
   try { await startNow(); } finally { holdModes(false); }
 }
 async function startNow() {
-  if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
   // 按下去那一刻是哪一份方案：等存檔、等檢查的時候換讀了別份，就不拿那一份開跑（Astra 補審 #1130 r2-B）。
-  const wanted = schemeId;
+  // 右欄剛存好、正在重讀同一份的那一小段 schemeId 暫時是 null：照表單現在裝的那一份記，下面等它存好讀完再開跑；
+  // 當成沒選方案的話，那一句又被讀完清掉，這一按就無聲不見（#1993 雲端紅）。
+  const wanted = schemeId ?? (window.pendingSaves?.() ? loadedScheme : null);
+  if (!wanted) { say("start-message", "先在頂列選一份方案", true); return; }
   const switched = () => {
     if (schemeId === wanted) return false;
     say("start-message", `等的時候換讀了別份方案，「${wanted}」這次沒有開跑；要跑現在這一份就再按一次`, true);
