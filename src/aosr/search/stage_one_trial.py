@@ -12,6 +12,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import load_stage_one_result
 from aosr.reporting.stage_one_walls import refit_walls, uniform_absorption_shell_scheme
 from aosr.search import constraints, layout, ledger
+from aosr.search.layout_settings import LayoutSettings
 from aosr.search.sampler import Illegal
 from aosr.search.store import SearchStore
 
@@ -28,29 +29,52 @@ class PreparedTrial:
     real_walls: Scheme | None
 
 
-def prepare_trial(store: SearchStore, number: int, unit: Mapping[str, float]) -> PreparedTrial:
-    """照抽到的參數擺出這一題；門窗放不放得進新尺寸用使用者原本的牆判，放不下就是不合法。"""
+@dataclass(frozen=True)
+class TrialRoom:
+    """一題還沒擺喇叭與座位的樣子：換好尺寸與門窗的房間、三個距離、帳本要記的公尺數，以及門窗還差幾公尺才放得下。
+
+    決賽附近擺位（#1991）拿同一間房只換距離，所以房間這一段單獨拿得到。"""
+
+    project: Scheme
+    params: layout.LayoutParams
+    meters: dict[str, float]
+    openings_short_m: float
+
+
+def trial_room(store: SearchStore, unit: Mapping[str, float]) -> TrialRoom:
+    """照抽到的參數換好這一題的房間；門窗放不放得進新尺寸用使用者原本的牆判。"""
     chosen = store.settings.layout
     params = layout.params_from_unit(unit, chosen, project=store.project)
-    project, short = store.project, 0.0
     if chosen.room_range is None:
-        meters = layout.params_to_meters(params)
-    else:
-        room = layout.room_from_unit(unit, chosen, project)
-        plan = layout.plan_from_unit(unit, chosen, project)
-        # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質；
-        # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
-        plan_searched = chosen.room_range.plan is not None
-        project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True), project,
-                                     plan_searched=plan_searched)
-        meters = layout.params_to_meters(params, room, plan=plan, plan_recorded=plan_searched)
-    placement = layout.place(project, chosen, params)
-    violations = constraints.check(project, chosen, placement, shell_clearance=False)
-    if short > 0:
-        violations = (*violations, constraints.Violation(constraints.Reason.OPENINGS_DO_NOT_FIT, short))
+        return TrialRoom(store.project, params, layout.params_to_meters(params), 0.0)
+    room = layout.room_from_unit(unit, chosen, store.project)
+    plan = layout.plan_from_unit(unit, chosen, store.project)
+    # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質；
+    # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
+    plan_searched = chosen.room_range.plan is not None
+    project, short = refit_walls(layout.project_in(store.project, room, plan, replace_plan=True), store.project,
+                                 plan_searched=plan_searched)
+    return TrialRoom(project, params, layout.params_to_meters(params, room, plan=plan, plan_recorded=plan_searched), short)
+
+
+def place_in(trial: TrialRoom, chosen: LayoutSettings, params: layout.LayoutParams, scheme_id: str) -> Scheme | Illegal:
+    """在這一題的房間裡照三個距離擺好；過不了硬限制就回原因代碼，不建方案。"""
+    placement = layout.place(trial.project, chosen, params)
+    violations = constraints.check(trial.project, chosen, placement, shell_clearance=False)
+    if trial.openings_short_m > 0:
+        violations = (*violations, constraints.Violation(constraints.Reason.OPENINGS_DO_NOT_FIT, trial.openings_short_m))
     if violations:
-        return PreparedTrial(meters, constraints.to_illegal(violations), None)
-    return PreparedTrial(meters, None, layout.to_scheme(project, placement, f"{store.search_id}-trial-{number:06d}"))
+        return constraints.to_illegal(violations)
+    return layout.to_scheme(trial.project, placement, scheme_id)
+
+
+def prepare_trial(store: SearchStore, number: int, unit: Mapping[str, float]) -> PreparedTrial:
+    """照抽到的參數擺出這一題；放不下門窗或過不了硬限制就是不合法。"""
+    trial = trial_room(store, unit)
+    placed = place_in(trial, store.settings.layout, trial.params, f"{store.search_id}-trial-{number:06d}")
+    if isinstance(placed, Illegal):
+        return PreparedTrial(trial.meters, placed, None)
+    return PreparedTrial(trial.meters, None, placed)
 
 
 def single_score_folder(book: ledger.LedgerRead) -> bool:
@@ -73,12 +97,17 @@ def reject_single_score(store: SearchStore) -> None:
         raise ValueError(UNMARKED_FOLDER)
 
 
-def real_walls_scheme(store: SearchStore, number: int) -> Scheme:
-    """從專案快照加帳本參數重建這一題的真牆方案，並核對它換成空殼就是存著的候選。"""
+def recorded_unit(store: SearchStore, number: int) -> dict[str, float]:
+    """帳本記的這一題抽到的參數（逐位元還原）。"""
     row = next((row for row in ledger.read_for(store).rows if row.trial_number == number), None)
     if row is None:
         raise ValueError(f"帳本沒有試算 {number}")
-    prepared = prepare_trial(store, number, {name: float.fromhex(value) for name, value in row.unit_params_hex.items()})
+    return {name: float.fromhex(value) for name, value in row.unit_params_hex.items()}
+
+
+def real_walls_scheme(store: SearchStore, number: int) -> Scheme:
+    """從專案快照加帳本參數重建這一題的真牆方案，並核對它換成空殼就是存著的候選。"""
+    prepared = prepare_trial(store, number, recorded_unit(store, number))
     if prepared.real_walls is None:
         raise ValueError(f"試算 {number} 用帳本參數重建出來不合法，沒有真牆方案")
     saved = Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes())

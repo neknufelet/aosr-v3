@@ -73,7 +73,7 @@ def real_walls_job(store: SearchStore, number: int) -> CandidateJob:
     return CandidateJob(number, scheme, real_walls_result_path(store, number))
 
 
-def _ruler(result: StageOneResult) -> str:
+def ruler_of(result: StageOneResult) -> str:
     """這份結果是用哪一把三項低頻尺量的；沒有三項尺的舊結果不能並列。"""
     if result.three_axis_settings is None:
         raise ComputeFailed("結果檔沒有三項低頻尺的設定")
@@ -82,12 +82,12 @@ def _ruler(result: StageOneResult) -> str:
 
 def _same_ruler(result: StageOneResult, shell: StageOneResult) -> None:
     """真牆要跟那一席的空殼驗證結果用同一把三項尺才能並列；兩邊的牆本來就不同，不比牆。"""
-    if _ruler(result) != _ruler(shell):
+    if ruler_of(result) != ruler_of(shell):
         raise ComputeFailed("三項低頻尺的設定指紋跟這一席的空殼驗證結果不同，不能並列")
 
 
-def _read(store: SearchStore, job: CandidateJob, shell: StageOneResult) -> StageOneResult:
-    """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支。"""
+def read_verified(store: SearchStore, job: CandidateJob, shell: StageOneResult) -> StageOneResult:
+    """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支，附近擺位也是。"""
     result = load_stage_one_result(job.result_path)
     check_stage_one_result(result, job, store.search_id, store.identity)
     if result.low_frequency_axis != LowFrequencyAxis.VERIFICATION or result.scheme != job.scheme:
@@ -113,7 +113,7 @@ def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunc
     ``shell`` 是這一席已核對的空殼驗證結果。"""
     job = real_walls_job(store, number)
     try:
-        return _checked(store, number, _read(store, job, shell), seconds)
+        return _checked(store, number, read_verified(store, job, shell), seconds)
     except (OSError, ValueError, ComputeFailed, IdentityChanged):
         pass
     store.refine_dir.mkdir(exist_ok=True)
@@ -125,7 +125,7 @@ def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunc
             results.close()
     if len(returned) != 1 or isinstance(returned[0], StageOneTimedOut) or returned[0].job != job:
         raise ComputeFailed("真牆重算沒有交回剛好這一題")
-    if _read(store, job, shell) != returned[0].result:
+    if read_verified(store, job, shell) != returned[0].result:
         raise ComputeFailed("交回結果與存檔不同")
     return _checked(store, number, returned[0].result, returned[0].seconds)
 
@@ -137,7 +137,7 @@ def shown_real_walls(store: SearchStore, number: int, recorded: RealWallsCheck |
     if recorded is None or recorded.state not in ("scored", "unassessed"):
         return recorded
     try:
-        result = _read(store, real_walls_job(store, number), read_stage_one_refined_result(store, number))
+        result = read_verified(store, real_walls_job(store, number), read_stage_one_refined_result(store, number))
         if _checked(store, number, result, recorded.seconds) != recorded:
             raise ValueError("存檔跟細算摘要記的三項不同（細算後被換過），要重跑細算")
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
