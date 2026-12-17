@@ -55,6 +55,7 @@ from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
     INACCURATE_STATE_TEXT, FixedCandidateInaccurate, configuration_document, unchecked_reason,
 )
+from aosr.gradient.surrogate_scoring_change import SurrogateScoringChanged, before_gate_words, scoring_state_text
 from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
@@ -73,7 +74,7 @@ from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_librar
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.search_view import held_search
-from aosr.gui.surrogate_slots import missing_parts, surrogate_path
+from aosr.gui.surrogate_slots import missing_parts, rebuild_reason, surrogate_path
 from aosr.gui.systemd_launcher import (
     GONE_UNIT_STATES as GONE_UNIT_STATES,
     MEMORY_MAX as MEMORY_MAX,
@@ -123,7 +124,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "stopped": "已停止，可以接續",
     "interrupted": "服務不見了、沒留下離開碼（可能被強制結束或機器重開），可以接續",
     "failed": "搜尋失敗",
-    "surrogate_refused": "替身核不過（例如程式換了物理身分、或替身跟這份切法對不上），要重建替身",
+    "surrogate_refused": "替身核不過（例如用途或評分設定改過、程式換了物理身分、或替身跟這份切法對不上），要重建替身",
     "searched": "搜尋做完了，可以跑終點",
     "endpoint_running": "終點計算中（完整模型重算）",
     "endpoint_stopping": "終點停止中",
@@ -429,6 +430,9 @@ class GradientJobs:
 
     def _surrogate(self, scheme: Scheme) -> Path:
         path = surrogate_path(self.data_dir, scheme)
+        rebuild = rebuild_reason(self.data_dir, scheme)
+        if rebuild is not None:
+            raise NeedsSurrogate(rebuild, path.parent)
         missing = missing_parts(path)
         if missing:
             raise NeedsSurrogate(f"要先建替身：這一份切法還沒有替身（缺{'、'.join(missing)}），"
@@ -519,12 +523,15 @@ class GradientJobs:
 
     def _refusal(self, job: GradientJob) -> type[ValueError] | None:
         """最後一步的輸出裡命令列印的是哪一種替身核不過（「梯度搜尋開始失敗：<例外名>：<原因>」）；不是就是 None。"""
-        log = self._log_path(job.job_id, len(job.steps) - 1)
-        text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
-        for kind in (SurrogateNotTrainedOn, FixedCandidateInaccurate, ReducedModelNotValidated):
+        text = before_gate_words(self._last_log(job))
+        for kind in (SurrogateNotTrainedOn, FixedCandidateInaccurate, SurrogateScoringChanged, ReducedModelNotValidated):
             if f"失敗：{kind.__name__}：" in text:
                 return kind
         return None
+
+    def _last_log(self, job: GradientJob) -> str:
+        log = self._log_path(job.job_id, len(job.steps) - 1)
+        return log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
 
     def _actions(self, job: GradientJob, state: str, folder: Path | None) -> dict[str, bool]:
         running = state in ("checking", "searching", "stopping", "endpoint_running", "endpoint_stopping")
@@ -597,6 +604,8 @@ class GradientJobs:
                 text = NOT_TRAINED_STATE_TEXT
             if refusal is FixedCandidateInaccurate:
                 text = INACCURATE_STATE_TEXT
+            if refusal is SurrogateScoringChanged:
+                text = scoring_state_text(self._last_log(job))
         if job.steps and state in ("failed", "interrupted", "stopped", "endpoint_failed", "endpoint_interrupted", "endpoint_stopped", "surrogate_refused"):
             check = self._completion.check(folder_snapshot(self.folder(job), endpoint=job.steps[-1].kind == "endpoint"), probe=False)
             if check.unavailable:
@@ -686,9 +695,11 @@ class GradientJobs:
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
-        refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              plan.fixed_surfaces, self._saved(scheme), plan, scheme)
-                                        or _unchecked(path, plan, scheme, fixed))
+        rebuild = rebuild_reason(self.data_dir, scheme)
+        refused = rebuild if missing or rebuild is not None else (
+            _not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
+                         plan.fixed_surfaces, self._saved(scheme), plan, scheme)
+            or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
@@ -715,7 +726,8 @@ class GradientJobs:
                                      reader(design.original_scheme_id)
                                      if design is not None and design.original_scheme_id else None),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
-                              "message": "要先建替身" if missing else refused},
+                              "message": "要先建替身" if missing and rebuild is None else refused,
+                              **({} if rebuild is None else {"needs_rebuild": True})},
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},

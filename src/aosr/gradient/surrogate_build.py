@@ -902,7 +902,7 @@ def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report:
                               directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
                               capabilities_path=path, engine_commit=None)
     if tuple(float(value) for value in context.constants.category_weights) != weights:
-        raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據")
+        raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據：不寫收據、這份替身不能用，要重建")
     return holdout_set_score_records(context, model, prepared.sets, prepared.holdout_sets,
                                      report.full_pressure, report.reduced_pressure)
 

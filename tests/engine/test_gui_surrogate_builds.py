@@ -64,6 +64,7 @@ from tests.engine._local_launcher import LocalLauncher
 from tests.engine._material_gradient_zones_case import scheme
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, mixed_newlines
 from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
+from tests.engine.test_surrogate_purpose_gate import receipt_text
 
 NAME = "zoned"
 Record = dict[str, object]
@@ -549,8 +550,9 @@ def test_one_heavy_job_on_the_machine_both_ways(tmp_path: Path) -> None:
     view = builds.start(NAME, QUICK)
     slot = _slot_npz(data_dir)
     slot.parent.mkdir(parents=True)
-    for path in (slot, slot.with_suffix(".manifest.json"), receipt_path(slot)):
+    for path in (slot, slot.with_suffix(".manifest.json")):
         path.write_text("{}", encoding="utf-8")
+    receipt_path(slot).write_text(receipt_text(scheme().purpose), encoding="utf-8")
     with pytest.raises(JobBusy) as busy:
         jobs.start(NAME, GradientRequest())
     assert busy.value.job_id == view["unit"]

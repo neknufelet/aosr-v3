@@ -35,12 +35,12 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.runtime import configure_calculation_jax
 from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
-from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs
+from aosr.scoring.six_category_jax import (
+    CATEGORY_NAMES as CATEGORY_NAMES, SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs,
+)
 
 _FROZEN = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 type Categories = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
-CATEGORY_NAMES = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo',
-                  'reverberation', 'channel_matching', 'low_frequency_response')
 # JAX（第三階段梯度目標）續用原本兩個低頻分項，正式評分 #1986 起用三項低頻尺：這一列兩邊的尺不同，絕不相減。
 _DIFFERENT_RULER = CATEGORY_NAMES.index('low_frequency_response')
 
