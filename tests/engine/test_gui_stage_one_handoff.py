@@ -187,6 +187,28 @@ def test_geometry_the_core_refuses_is_a_reason_not_a_crash(room: Room) -> None:
     assert live["summary"] is None
 
 
+def test_unforeseen_error_in_one_reminder_never_blocks_opening_the_scheme(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
+    """沒料到的錯（不是這一支認得的那幾種）也只壞自己那一格：方案照樣開得起來，另一格照常。"""
+    room.save(room.adopt())
+    from aosr.gui import stage_one_handoff as module
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("沒料到的事")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "early_reflection_advisory", broken)
+        facts = room.facts()
+        live, source = cast(Doc, facts["early_reflections"]), cast(Doc, facts["finalist_source"])
+        assert live["state"] == "failed" and "沒料到的事" in str(live["reason"]) and source["state"] == "found"
+        assert live.keys() == cast(Doc, room.facts()["early_reflections"]).keys()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_nearby_of", broken)
+        facts = room.facts()
+        live, source = cast(Doc, facts["early_reflections"]), cast(Doc, facts["finalist_source"])
+        assert live["state"] == "done" and source["state"] == "failed" and "沒料到的事" in str(source["reason"])
+    assert room.source()["state"] == "found"
+
+
 def test_users_own_door_material_is_known_on_02(room: Room) -> None:
     """自己材料庫裡的門（背後是空氣的構造）02 認得；同一份方案裡自己填的阻抗認不出來，列出來不冒充。"""
     from aosr.gui.stage_one_handoff import live_reflections

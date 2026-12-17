@@ -192,10 +192,14 @@ def _opening_rule(library: Sequence[LibraryEntry], settings: DesignSettings | No
     return rule
 
 
+def _no_reflections(error: object) -> dict[str, object]:
+    return {"state": "failed", "notice": NOTICE, "basis": "現在存著的這一份方案",
+            "reason": f"早反射提醒沒算成：{'；'.join(str(error).splitlines())}", "openings": [], "unrecognized_zones": [],
+            "summary": None, "ceiling": None, "corners": None}
+
+
 def live_reflections(data_dir: Path, scheme: Scheme) -> dict[str, object]:
-    """現在存著的這一份方案當場算一次（純幾何、毫秒級）；算不出來給白話原因，不丟錯。"""
-    blank: dict[str, object] = {"state": "failed", "notice": NOTICE, "basis": "現在存著的這一份方案", "reason": "", "openings": [],
-                                "unrecognized_zones": [], "summary": None, "ceiling": None, "corners": None}
+    """現在存著的這一份方案當場算一次（純幾何、毫秒級）；幾何核心不收的給白話原因。"""
     try:
         library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(data_dir)))
     except (OSError, ValueError):
@@ -208,9 +212,9 @@ def live_reflections(data_dir: Path, scheme: Scheme) -> dict[str, object]:
         openings, unrecognized = pick_openings(scheme, _opening_rule(library, settings))
         advisory = early_reflection_advisory(scheme, openings=openings)
     except ValueError as error:
-        return blank | {"reason": f"早反射提醒沒算成：{'；'.join(str(error).splitlines())}"}
+        return _no_reflections(error)
     document = advisory.model_dump(mode="json", include={"openings", "summary", "ceiling", "corners"})
-    return blank | {"state": "done", "unrecognized_zones": list(unrecognized), **document}
+    return _no_reflections("") | {"state": "done", "reason": "", "unrecognized_zones": list(unrecognized), **document}
 
 
 def _nearby_of(data_dir: Path, source: FinalistHandoff) -> tuple[dict[str, object] | None, str]:
@@ -230,12 +234,16 @@ def _changed_note(room: bool, placement: bool, walls: bool) -> str:
     return SOURCE_SAME if not changed else f"採用之後改過{'、'.join(changed)}，附近擺位的數字只供原決賽擺位參考"
 
 
+def _no_source(reason: str) -> dict[str, object]:
+    return {"state": "failed", "notice": NOTICE, "reason": "；".join(reason.splitlines())}
+
+
 def finalist_source(data_dir: Path, scheme: Scheme) -> dict[str, object] | None:
     """這份方案來自第一階段哪一間；從來沒採用過回 None。"""
     try:
         saved = [item for item in read_handoffs(data_dir, scheme.scheme_id).adoptions if item.walls_key is not None]
     except (OSError, ValueError) as error:
-        return {"state": "failed", "notice": NOTICE, "reason": f"交接紀錄讀不回：{'；'.join(str(error).splitlines())}"}
+        return _no_source(f"交接紀錄讀不回：{error}")
     if not saved:
         return None
     source, now = saved[0], FinalistGeometry.of_scheme(scheme)
@@ -249,5 +257,15 @@ def finalist_source(data_dir: Path, scheme: Scheme) -> dict[str, object] | None:
 
 
 def reminders(data_dir: Path, scheme: Scheme) -> dict[str, object]:
-    """02 讀方案時多給的兩格；任何一格出意外都只影響自己那一格。"""
-    return {"early_reflections": live_reflections(data_dir, scheme), "finalist_source": finalist_source(data_dir, scheme)}
+    """02 讀方案時多給的兩格；任何一格出意外（連沒料到的錯）都只影響自己那一格，方案照樣開得起來。"""
+    try:
+        live = live_reflections(data_dir, scheme)
+    except Exception as error:
+        _LOG.exception("方案「%s」的早反射提醒出了沒料到的錯", scheme.scheme_id)
+        live = _no_reflections(f"{type(error).__name__}：{error}")
+    try:
+        source = finalist_source(data_dir, scheme)
+    except Exception as error:
+        _LOG.exception("方案「%s」追回決賽來源時出了沒料到的錯", scheme.scheme_id)
+        source = _no_source(f"來源沒追成：{type(error).__name__}：{error}")
+    return {"early_reflections": live, "finalist_source": source}
