@@ -10,7 +10,9 @@ from aosr.reporting.stage_one_result import StageOneComparisonIdentity, StageOne
 from aosr.search.outer_status import OUTER_MESSAGES, OuterConclusion
 from aosr.search.refine_run import _job
 from aosr.search.run import ComputeFailed
+from aosr.search.stage_one_nearby_record import NearbyPlacements
 from aosr.search.stage_one_real_walls import RealWallsCheck
+from aosr.search.stage_one_reflections_record import ReflectionDigest
 from aosr.search.stage_one_selection_contract import FROZEN, StageOneSelection, big_peak
 from aosr.search.stage_one_worker import check_stage_one_result
 from aosr.search.store import SearchStore
@@ -53,6 +55,9 @@ class RefinedSeat(BaseModel):
     pareto_layer: int | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
     pareto_front: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     real_walls: RealWallsCheck | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 兩份只提醒的附件（#1991）：同樣只有前 N 席有，不影響名次、分層與比較身分；以前的摘要沒有這兩格。
+    nearby_placements: NearbyPlacements | None = Field(default=None, exclude_if=lambda value: value is None)
+    early_reflections: ReflectionDigest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def axes(self) -> tuple[float, float, float] | None:
@@ -73,19 +78,22 @@ class StageOneRefineStatus(BaseModel):
     message: str
 
 
-def save_stage_one_refine(store: SearchStore, status: StageOneRefineStatus) -> StageOneRefineStatus:
-    """同目錄暫存、同步後原子替換；失敗只清這次自己的暫存檔。"""
-    path = store.path / "stage_one_refine.json"
+def write_atomic(path: Path, text: str) -> None:
+    """同目錄暫存、同步後原子替換；失敗只清這次自己的暫存檔。細算摘要與決賽的旁掛附件共用。"""
     descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(status.model_dump_json())
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def save_stage_one_refine(store: SearchStore, status: StageOneRefineStatus) -> StageOneRefineStatus:
+    write_atomic(store.path / "stage_one_refine.json", status.model_dump_json())
     return status
 
 
