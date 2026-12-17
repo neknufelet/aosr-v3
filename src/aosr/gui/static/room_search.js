@@ -400,6 +400,7 @@ let planWaiting = false;  // 只換了家具、新圖還在路上：先不重畫
 let timer = null;
 let budgetTyped = false;
 let drawnFor = null;   // 清單畫給哪一場、哪一組名次（同一份不重畫，免得點選被洗掉）
+let unread = false;    // 剛從列著清單的那一場換到另一場、新的清單還沒讀到：下一步先停用，免得以為還會帶走剛才選的那一間（#1998）
 
 const savedName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
 const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length
@@ -475,7 +476,7 @@ function renderGo() {
     ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
   const link = byId("to-step-02"), row = rooms?.rooms?.[chosen];
   link.textContent = aside !== null ? "這間不能帶到 02" : row && row.placed ? `用第 ${chosen + 1} 間，下一步` : "下一步";
-  if (aside !== null) link.setAttribute("aria-disabled", "true"); else link.removeAttribute("aria-disabled");
+  if (aside !== null || unread) link.setAttribute("aria-disabled", "true"); else link.removeAttribute("aria-disabled");
   byId("room-search-startup").hidden = fixed;
   const startup = defaults?.["room_search.n_startup_trials"];
   if (Number.isInteger(startup)) for (const node of document.querySelectorAll("[data-startup]")) node.textContent = String(startup);
@@ -579,6 +580,7 @@ function markPicked() {
   }
 }
 async function choose(index, other = false) {
+  if (!(other ? rooms?.others : rooms?.rooms)?.[index]) return;  // 那一場已經換掉了：晚到的一按不算
   adoptSeq += 1;
   chosen = other ? -1 : index;
   aside = other ? index : null;
@@ -656,11 +658,25 @@ function listBox(three) {
   return on;
 }
 function renderRows() {
+  if (!rooms || !threeAxis()) return;  // 清單還沒讀到，或這一場是舊存檔：沒有這張表可排可篩
   const others = rooms.others || [], only = byId("room-search-only-final").checked;
   byId("room-search-count").textContent = `代表性 ${rooms.rooms.length + others.length} 間`;
   byId("room-search-only-final").closest("label").hidden = !others.length;
   window.roomSearchDetail.rows(byId("room-search-list"), rooms.rooms, only ? [] : others, rooms.front_wall, choose);
   markPicked();
+}
+
+// 換到另一場：上一場的列、細節、曲線與圖當場收掉，不等新清單讀回來（讀不到也不留給人點）；右欄那一格留著，等新的清單。
+function dropList() {
+  unread = job !== null && (unread || drawnFor !== null);  // 還沒讀到又換了一場，照樣停用
+  byId("room-search-list").replaceChildren();
+  drawnFor = null;
+  for (const id of ["room-search-axes", "room-search-plain"]) byId(id).hidden = true;
+  for (const id of ["room-search-pick", "room-search-seats"]) byId(id).replaceChildren();
+  byId("room-search-note").textContent = unread ? "換到新的一場搜房型，清單讀取中" : "";
+  renderList(true);
+  renderLive();
+  renderGo();
 }
 
 function renderList(failed = false) {
@@ -806,13 +822,15 @@ async function follow() {
     // 同 02 的 #1137 r2-N1）。
     if (mine?.job_id !== job?.job_id) {
       adoptSeq += 1;
-      job = mine; rooms = null; chosen = 0; aside = null; drawnFor = null;
+      job = mine; rooms = null; chosen = 0; aside = null; pickedTrial = null;
+      dropList();
       show(null);
     }
     const found = mine?.search_id ? await getJson(`/api/search-jobs/${mine.job_id}/rooms`) : null;
     if (savedName() !== name || turn !== follows) return;  // 等房型清單時換了方案或又追了一次：歸後來那一次管，不畫、不留
     job = mine;
     rooms = found;
+    unread = false;
     byId("room-search-note").textContent = "";  // 讀到了：之前那一句「讀不到」不留（Fable 審 #1685 第 3 條）
   } catch (error) {
     if (turn !== follows) return;
@@ -1070,6 +1088,12 @@ document.addEventListener("click", (event) => {
     say("這一間沒進決賽，只能看；要帶到 02，先在清單點一間決賽房", "notice");
     return;
   }
+  if (link && unread && document.body.dataset.step === "01") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    say("換到新的一場搜房型，清單還沒讀到；讀到了再按", "notice");
+    return;
+  }
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
   if (window.planShapeInvalid?.()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   event.preventDefault();
@@ -1129,7 +1153,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search-stop").addEventListener("click", () => action(stop));
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
   for (const button of document.querySelectorAll("#room-search-axes [data-sort]"))
-    button.addEventListener("click", () => { window.roomSearchDetail.sortBy(button.dataset.sort); if (rooms && threeAxis()) renderRows(); });
+    button.addEventListener("click", () => { window.roomSearchDetail.sortBy(button.dataset.sort); renderRows(); });
   byId("room-search-only-final").addEventListener("change", () => { renderRows(); if (aside !== null) choose(0); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
   for (const id of ["room-fields", "room-range", "plan-shape"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
@@ -1144,7 +1168,7 @@ window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
     adoptSeq += 1;
     followedName = savedName();
-    job = null; rooms = null; aside = null; drawnFor = null;
+    job = null; rooms = null; aside = null; drawnFor = null; unread = false;
     live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）
     show(null);
     renderLive();

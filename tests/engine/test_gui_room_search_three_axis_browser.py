@@ -13,6 +13,7 @@ from typing import TypedDict, cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui.room_search import room_rows
 from aosr.search.run import SearchStatus
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
@@ -20,6 +21,7 @@ from tests.engine._stage_one_refine_cases import doored_project, legacy_refined,
 from tests.engine._three_axis_room_cases import THREE_AXIS_JOB, install_job, three_axis_store
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_gui_search_results_late_browser import _until
 
 AXES = ("low", "mid", "seat")
 STARTUP = "搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重算對照；進 02 會照真實原牆算"
@@ -513,4 +515,180 @@ def test_finalists_finishing_one_by_one_keep_the_room_being_looked_at(folder: Pa
         expect(page.locator(f"{LIST} tr[data-trial='{trials[2]}']")).to_contain_text("第一梯隊", timeout=SHORT)
         expect(page.locator(f"{LIST} tr[data-trial='{trials[1]}']")).to_have_attribute("aria-selected", "true")
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 2 間")
+        assert watched.page_errors == []
+
+
+# ---- 換到另一場（#1998 第 1 輪審查第 1 項）----
+
+NEWER, NEWEST = "another-run", "third-run"
+
+
+class Switch:
+    """頁面跟著的那一場可以換成另一場：清單先扣住，考卷自己決定回讀不到還是回哪一份。真的那幾份開頁前先拿好。"""
+
+    def __init__(self, page: Page, base: str, *, newer: dict[str, object] | None = None) -> None:
+        self.page, self.others, self.broken = page, list[str](), False
+        self.held: list[Route] = []
+        self.adopted: list[str] = []
+        self._jobs = page.request.get(f"{base}/api/search-jobs").json()
+        self.rooms = page.request.get(f"{base}/api/search-jobs/{THREE_AXIS_JOB}/rooms").json()
+        self.newer = newer or self.rooms
+        self.curve = page.request.get(f"{base}/api/search-jobs/{THREE_AXIS_JOB}/rooms/{self.rooms['rooms'][0]['trial']}").json()
+        page.route(f"{base}/api/search-jobs", self._listing)
+        page.route(f"{base}/api/search-jobs/*/stop", lambda route: route.fulfill(json={}))
+        page.route(f"{base}/api/search-jobs/*/rooms", self._rooms)
+        page.route(f"{base}/api/search-jobs/*/rooms/*", lambda route: route.fulfill(json=self.curve))
+        page.route(f"{base}/api/search-jobs/*/rooms/*/adopt", self._adopt)
+
+    def _listing(self, route: Route) -> None:
+        # 一直寫成「細算中」才有停止鈕：按它會馬上再追一次，不必等 5 秒。
+        jobs = [job | {"state": "finishing", "actions": {"stop": True}} for job in self._jobs["jobs"]]
+        jobs += [jobs[0] | {"job_id": name, "created_at": jobs[0]["created_at"] + later} for later, name in enumerate(self.others, 1)]
+        route.fulfill(json=self._jobs | {"jobs": jobs})
+
+    def _rooms(self, route: Route) -> None:
+        if self.broken:
+            route.fulfill(status=409, json={"error": "考卷：讀不到"})
+        elif self.others:
+            self.held.append(route)
+        else:
+            route.fulfill(json=self.rooms)
+
+    def _adopt(self, route: Route) -> None:
+        self.adopted.append(route.request.url)
+        route.fulfill(status=409, json={"error": "考卷攔下"})
+
+    def follow(self) -> None:
+        self.page.locator("#room-search-stop").click()
+
+    def wait(self) -> Route:
+        """等頁面問到新那一場的清單，把它扣在手上。"""
+        route = _until(self.page, self.held)
+        self.held.clear()
+        return route
+
+
+def _third_finalist_with_filter(page: Page, trials: list[int]) -> None:
+    """換場之前的樣子：照座位穩定度排、只看決賽、看著決賽第 3 間。"""
+    page.locator("#room-search-axes [data-sort=seat]").click()
+    page.get_by_label("只看決賽前 5 間").check()
+    _pick(page, trials[2])
+    expect(page.locator("#to-step-02")).to_have_text("用第 3 間，下一步")
+
+
+def _nothing_left(page: Page) -> None:
+    """上一場的列、細節、圖與「用第 N 間」都不在了；下一步停用、樣子也是停用。"""
+    expect(page.locator(f"{LIST} :is(tr, li)")).to_have_count(0, timeout=SHORT)
+    for gone in ("#room-search-axes", "#room-search-plain", DETAIL, "#room-search-result", "#room-search-shown"):
+        expect(page.locator(gone)).to_be_hidden()
+    link = page.locator("#to-step-02")
+    expect(link).to_have_text("下一步")
+    expect(link).to_have_attribute("aria-disabled", "true")
+
+
+@pytest.mark.parametrize("kind", ["three_axis", "single_score"])
+def test_switching_runs_drops_the_old_list_until_the_new_one_is_read(
+        folder: Path, tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """換到另一場：新清單還在路上、讀不到，畫面上都沒有上一場可點可送的東西；讀到了照新那一場的樣子列（新制、舊制都要）。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    newer: dict[str, object] | None = None
+    if kind == "single_score":
+        legacy = [(8, 1., 5., .5), (2, 2., 8., .6)]
+        store = pool(tmp_path / "work", monkeypatch, legacy, legacy=True, project=doored_project())
+        legacy_refined(store, monkeypatch, legacy)
+        store.status_path.write_text(SearchStatus(state="budget_exhausted", best_trial=8, best_score=1.).model_dump_json(), encoding="utf-8")
+        newer = room_rows(store.path)
+    trials = [seat["trial_number"] for seat in _seats(folder)]
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        runs = Switch(page, base, newer=newer)
+        page.goto(base)
+        _shown_list(watched)
+        _third_finalist_with_filter(page, trials)
+        runs.others.append(NEWER)
+        runs.follow()
+        waiting = runs.wait()
+        _nothing_left(page)  # 清單還在路上
+        link, stored = page.locator("#to-step-02"), (data / "schemes" / f"{ROOM}.json").read_bytes()
+        link.click(force=True)  # 標成停用的還是按得下去：不帶走、不送上一場的採用
+        expect(page.locator("#messages")).to_contain_text("清單還沒讀到")
+        waiting.fulfill(status=409, json={"error": "考卷：讀不到"})
+        expect(page.locator("#room-search-note")).to_contain_text("考卷：讀不到")
+        _nothing_left(page)
+        link.click(force=True)
+        assert "/search-start" not in page.url and runs.adopted == []
+        assert (data / "schemes" / f"{ROOM}.json").read_bytes() == stored
+        runs.others.append(NEWEST)  # 還沒讀到又換了一場：照樣停用，不因為換了兩次就放行
+        runs.follow()
+        waiting = runs.wait()
+        assert waiting.request.url.endswith(f"/{NEWEST}/rooms")
+        _nothing_left(page)
+        waiting.fulfill(json=runs.newer)
+        expect(link).to_have_text("用第 1 間，下一步", timeout=SHORT)
+        expect(link).not_to_have_attribute("aria-disabled", "true")
+        expect(page.locator("#room-search-note")).to_have_text("")
+        if kind == "three_axis":
+            expect(page.locator(f"{LIST} tr")).to_have_count(5)  # 「只看決賽」還勾著
+            expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 1 間")
+            expect(page.locator("#room-search-plain")).to_be_hidden()
+        else:
+            expect(page.locator(f"{LIST} li")).to_have_count(2)
+            expect(page.locator("#room-search-single")).to_be_visible()
+            expect(page.locator(DETAIL)).to_be_hidden()
+            expect(page.locator("#room-search-axes")).to_be_hidden()
+        assert watched.page_errors == [] and runs.adopted == []
+
+
+def test_old_controls_do_nothing_while_the_new_run_cannot_be_read(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """審查的重現：新那一場讀不到時，篩選、排序、上一場的列就算還收到一下，也不准拋例外、不准把上一場選回來。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    trials = [seat["trial_number"] for seat in _seats(folder)]
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        runs = Switch(page, base)
+        page.goto(base)
+        _shown_list(watched)
+        _third_finalist_with_filter(page, trials)
+        page.evaluate("list => { window.oldRows = [...document.querySelectorAll(`${list} tr`)]; }", LIST)
+        runs.others.append(NEWER)
+        runs.broken = True
+        runs.follow()
+        expect(page.locator("#room-search-note")).to_contain_text("考卷：讀不到")
+        page.evaluate("""() => {
+          document.getElementById('room-search-only-final').click();
+          for (const button of document.querySelectorAll('#room-search-axes [data-sort]')) button.click();
+          for (const row of window.oldRows) row.click();
+        }""")
+        # 「什麼都不發生」沒有條件可等：留一小段讓晚一步才拋的例外浮出來。
+        page.wait_for_timeout(300)
+        assert watched.page_errors == []
+        _nothing_left(page)
+        assert runs.adopted == []
+
+
+def test_a_hiccup_of_the_same_run_keeps_the_list_usable(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """控制組：同一場一時讀不到，清單、排序、篩選、看著的那一間都還在，也還能換一間看。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    trials = [seat["trial_number"] for seat in _seats(folder)]
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        runs = Switch(page, base)
+        page.goto(base)
+        _shown_list(watched)
+        _third_finalist_with_filter(page, trials)
+        listed = page.eval_on_selector_all(f"{LIST} tr", "rows => rows.map(row => row.dataset.trial)")
+        runs.broken = True
+        runs.follow()
+        expect(page.locator("#room-search-note")).to_contain_text("考卷：讀不到")
+        assert page.eval_on_selector_all(f"{LIST} tr", "rows => rows.map(row => row.dataset.trial)") == listed and len(listed) == 5
+        expect(page.locator(f"{LIST} tr[data-trial='{trials[2]}']")).to_have_attribute("aria-selected", "true")
+        expect(page.locator("#to-step-02")).to_have_text("用第 3 間，下一步")
+        expect(page.locator("#to-step-02")).not_to_have_attribute("aria-disabled", "true")
+        page.get_by_label("只看決賽前 5 間").uncheck()
+        expect(page.locator(f"{LIST} tr")).to_have_count(len(trials))
+        _pick(page, trials[1])
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
         assert watched.page_errors == []
