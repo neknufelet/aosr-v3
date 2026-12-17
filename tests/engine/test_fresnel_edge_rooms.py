@@ -231,7 +231,8 @@ def test_tilted_cloud_extension_plane_through_the_ceiling_hit_is_continuous() ->
     def factor(shift: float) -> cases.FloatArray:
         cloud = cases.cloud(2.0, tilt=15.0, center_y=center + shift, bottom=2.6)
         box = cases.lane((cloud,)).furniture[0].box
-        return transmission_factors([line], [box], cases.AXIS, c=cases.SPEED, margin_m=1e-12)[0]
+        return np.asarray(transmission_factors([line], [box], cases.AXIS, c=cases.SPEED, margin_m=1e-12)[0],
+                          dtype=np.float64)
 
     assert cases.largest_step(factor, (-HALF_STEP_M, HALF_STEP_M)) < FACTOR_STEP_LIMIT
 

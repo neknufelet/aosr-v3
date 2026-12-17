@@ -21,7 +21,8 @@
 - **同一件穿過好幾次**（貼天花板的天雲去回各一次、沙發去程穿側面回程穿正面）：每一次各自合成，取擋得最多的那一次，
   不相乘、也不跨段把 W 加在一起（PR #2002 審查：跨段相加會讓兩次都擋住變回 0 dB）。間隙趨近零時板緣剩一半；
   兩次相隔很遠又都擦邊時會少算遮擋，最多約 6 dB。不同家具各自的係數相乘（近似）。
-- **密軸補點**：只有呼叫端明確標明的 0.5 Hz 密軸才每 8 Hz 算一點再補；相位轉得快的面逐點直算（見下面常數）。
+- **密軸補點**：只有呼叫端明確標明的 0.5 Hz 密軸才每 8 Hz 算一點再補；相位轉得快的面改用 4、2、1 Hz 節點，
+  都不夠才逐點直算；整條軸上 |W| 小到可以忽略的面照樣用 8 Hz 節點（見下面常數）。
 
 直達聲不走這裡（維持被擋就整份剔除）。
 """
@@ -50,9 +51,16 @@ Crossing = tuple[Ends, Ends]
 # 內插的是取絕對值與夾值之前的平滑複數。
 DENSE_NODE_STEP_HZ = 8.0
 DENSE_NODE_POINTS = 10
-# 一個面的 W 隨頻率轉的相位速度是 π/2·(u₁²+u₂²)/f（u 取兩條邊各自離得最遠的端點），每 8 Hz 節點推進
-# 超過這個弧度就改逐點直算。暫定，合併前請 Florian 核准：校準掃描 0.75 以內單面最壞 1.1e-6（PR #2002 第 1 輪返工報告）。
+# 一個面的 W 隨頻率轉的相位速度是 π/2·(u₁²+u₂²)（弧度／Hz，u 取兩條邊各自離得最遠的端點係數）。每個節點推進
+# 不超過這個弧度才補點：8 Hz 節點不夠就改用 4、2、1 Hz 節點，都不夠才逐點直算。暫定，合併前請 Florian 核准：
+# 校準掃描 0.75 以內單面最壞約 1.1e-6（PR #2002 第 1 輪返工報告）。
 DENSE_PHASE_STEP_LIMIT_RAD = 0.75
+# 相位轉得快、但整條節點軸上 |W| 的上界已經小於這個數的面照樣補點：補點誤差不超過 (1+Λ)·上界，
+# Λ≈1.56 是 10 點多項式在中間那一格的 Lebesgue 常數，所以最多約 2.6e-8，遠小於 2e-5。這種面多半是喇叭或座位
+# 剛好落在某個面的延伸平面上、交點離端點只有捨入誤差那麼近（端點係數上百萬），整條直算只是白花時間。
+DENSE_NEGLIGIBLE_W = 1e-8
+# 一維 |W_i| 的上界：兩端同號時 √2/(π·min|u|)（|F(u)−(1−j)/2·sgn u| ≤ 1/(π|u|)），否則 1.35（數值上界約 1.342）。
+_EDGE_MAGNITUDE_CAP = 1.35
 _DENSE_AXIS_HZ = np.asarray(GEOMETRIC_BAND_FREQUENCIES_HZ, dtype=np.float64)
 # 判斷地板反射點前後兩段是不是上下鏡像（單位向量分量的捨入容差）。
 _MIRROR_TOLERANCE = 1e-9
@@ -64,8 +72,30 @@ def is_dense_axis(frequencies_hz: Sequence[float]) -> bool:
         np.array_equal(np.asarray(frequencies_hz, dtype=np.float64), _DENSE_AXIS_HZ))
 
 
+class _Grid:
+    """密軸上一組等距節點與它的多項式權重；``step_hz`` 是節點間距。"""
+
+    def __init__(self, frequencies: FloatArray, stride: int) -> None:
+        step = float(frequencies[1] - frequencies[0])
+        before = DENSE_NODE_POINTS // 2 - 1
+        nodes = frequencies[0] + (np.arange(math.ceil(len(frequencies) / stride) + DENSE_NODE_POINTS - 1) - before) * (
+            stride * step)
+        self.step_hz = stride * step
+        self.count = len(frequencies)
+        self.weights = _lagrange_weights(stride)
+        self.negative = nodes < 0.0
+        self.root = np.sqrt(np.abs(nodes))
+        self.lowest_root = float(np.min(self.root))
+
+    def expand(self, values: ComplexArray) -> ComplexArray:
+        """節點上的複數補回整條軸。低端補點落到零頻以下時，W 對頻率的解析延拓是共軛（兩個一維各變號一次）。"""
+        mirrored = np.where(self.negative, np.conj(values), values)
+        windows = np.lib.stride_tricks.sliding_window_view(mirrored, DENSE_NODE_POINTS)
+        return np.asarray((windows @ self.weights.T).reshape(-1)[:self.count], dtype=np.complex128)
+
+
 class _Axis:
-    """一條頻率軸的取樣方式：預設逐點直算；明確指定的核准密軸另備 8 Hz 節點與多項式補點。"""
+    """一條頻率軸的取樣方式：預設逐點直算；明確指定的核准密軸另備 8、4、2、1 Hz 四組節點與多項式補點。"""
 
     def __init__(self, frequencies_hz: Sequence[float], *, dense_axis: bool) -> None:
         frequencies = np.asarray(frequencies_hz, dtype=np.float64)
@@ -73,34 +103,30 @@ class _Axis:
             raise ValueError("頻率必須是有限正數")
         self.count = len(frequencies)
         self.root = np.sqrt(frequencies)
-        self._weights: FloatArray | None = None
-        self._negative = np.zeros(0, dtype=bool)
-        self.node_root = self.root
+        self.grids: tuple[_Grid, ...] = ()
         if dense_axis:
             if not is_dense_axis(frequencies_hz):
                 raise ValueError("只有 0.5 Hz 密軸本身可以補點")
-            step = float(frequencies[1] - frequencies[0])
-            stride = round(DENSE_NODE_STEP_HZ / step)
-            before = DENSE_NODE_POINTS // 2 - 1
-            nodes = frequencies[0] + (np.arange(math.ceil(self.count / stride) + DENSE_NODE_POINTS - 1) - before) * (
-                stride * step)
-            self._weights = _lagrange_weights(stride)
-            self._negative = nodes < 0.0
-            self.node_root = np.sqrt(np.abs(nodes))
+            coarsest = round(DENSE_NODE_STEP_HZ / float(frequencies[1] - frequencies[0]))
+            self.grids = tuple(_Grid(frequencies, coarsest // divide) for divide in (1, 2, 4, 8))
 
-    def slow_enough(self, crossing: Crossing) -> bool:
-        """補點只給相位轉得夠慢的面：每 8 Hz 節點推進 π/2·8·(u₁²+u₂²)，u 是兩條邊各自最遠的端點係數。"""
-        if self._weights is None:
-            return False
+    def grid_for(self, crossing: Crossing) -> int | None:
+        """這個面用第幾組節點補點；都保證不了就回 None（逐點直算）。
+
+        每個節點的相位推進 π/2·間距·(u₁²+u₂²) 不超過上限（u 是兩條邊各自最遠的端點係數）就用那組，越疏越先；
+        或整條 8 Hz 節點軸上 |W| 的上界小到可以忽略，也用最疏那組。"""
+        if not self.grids:
+            return None
         squared = sum(max(abs(lower), abs(upper)) ** 2 for lower, upper in crossing)
-        return 0.5 * math.pi * DENSE_NODE_STEP_HZ * squared <= DENSE_PHASE_STEP_LIMIT_RAD
-
-    def expand(self, values: ComplexArray) -> ComplexArray:
-        """節點上的複數補回整條軸。低端補點落到零頻以下時，W 對頻率的解析延拓是共軛（兩個一維各變號一次）。"""
-        assert self._weights is not None
-        mirrored = np.where(self._negative, np.conj(values), values)
-        windows = np.lib.stride_tricks.sliding_window_view(mirrored, DENSE_NODE_POINTS)
-        return np.asarray((windows @ self._weights.T).reshape(-1)[:self.count], dtype=np.complex128)
+        for index, grid in enumerate(self.grids):
+            if 0.5 * math.pi * grid.step_hz * squared <= DENSE_PHASE_STEP_LIMIT_RAD:
+                return index
+        bound = 1.0
+        for lower, upper in crossing:
+            nearest = min(abs(lower), abs(upper)) * self.grids[0].lowest_root
+            same_side = lower * upper > 0.0
+            bound *= min(_EDGE_MAGNITUDE_CAP, math.sqrt(2.0) / (math.pi * nearest)) if same_side else _EDGE_MAGNITUDE_CAP
+        return 0 if bound <= DENSE_NEGLIGIBLE_W else None
 
 
 def _lagrange_weights(stride: int) -> FloatArray:
@@ -125,26 +151,25 @@ def edge_integral(lower: float, upper: float, root_frequency: FloatArray) -> Com
 
 
 def _integrals(axis: _Axis) -> Callable[[Sequence[Crossing]], ComplexArray]:
-    """同一次入射幾個面的 ``ΣW₁·W₂``（整條軸）：相位慢的面在節點上相加後補點一次，快的逐點直算再加上去。
+    """同一次入射幾個面的 ``ΣW₁·W₂``（整條軸）：可補點的面按節點組在節點上相加、各補一次，其餘逐點直算再加上去。
 
     補點對節點值是線性的，所以先加後補等於各自補完再加。同一次呼叫裡重複的端點不重算。"""
-    done: dict[tuple[Ends, bool], ComplexArray] = {}
+    done: dict[tuple[Ends, int | None], ComplexArray] = {}
 
-    def one(ends: Ends, on_nodes: bool) -> ComplexArray:
-        key = (ends, on_nodes)
+    def one(ends: Ends, grid: int | None) -> ComplexArray:
+        key = (ends, grid)
         if key not in done:
-            done[key] = edge_integral(*ends, axis.node_root if on_nodes else axis.root)
+            done[key] = edge_integral(*ends, axis.root if grid is None else axis.grids[grid].root)
         return done[key]
 
     def total(crossings: Sequence[Crossing]) -> ComplexArray:
         out = np.zeros(axis.count, dtype=np.complex128)
-        slow = [crossing for crossing in crossings if axis.slow_enough(crossing)]
-        if slow:
-            out = out + axis.expand(np.asarray(sum(one(c[0], True) * one(c[1], True) for c in slow),
-                                               dtype=np.complex128))
+        by_grid: dict[int | None, list[Crossing]] = {}
         for crossing in crossings:
-            if not axis.slow_enough(crossing):
-                out = out + one(crossing[0], False) * one(crossing[1], False)
+            by_grid.setdefault(axis.grid_for(crossing), []).append(crossing)
+        for grid, members in by_grid.items():
+            summed = np.asarray(sum(one(c[0], grid) * one(c[1], grid) for c in members), dtype=np.complex128)
+            out = out + (summed if grid is None else axis.grids[grid].expand(summed))
         return out
 
     return total
