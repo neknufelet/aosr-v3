@@ -12,6 +12,7 @@
 跟這一區現在看得到的門窗（拆掉貼層）對不上、或跟原方案同一個位置看得出的門窗對不上，就拒收。現在掛著厚窗簾或材料庫認不出、
 又沒有原方案可以對的照收（自訂的門窗可能已經從材料庫刪了）。
 紀錄寫的門／窗種類也核（:meth:`OpeningScene.false_kind`）：跟看得到的那一片對不上就拒收，門面貼棉不准靠它貼到窗上。
+紀錄沒寫種類的，現在跟原方案同一個位置看得出一門一窗、或要貼門面而原方案那裡是窗，也拒收。
 分區頁換材料（:func:`refuse_fixed_pick`）先把整份紀錄照同一套核過，才看挑的是不是可拆的做法。
 """
 from __future__ import annotations
@@ -24,7 +25,7 @@ from aosr.config.material_gradient import NONE_TARGET
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import material_name, registered_entry, replaced_stale
 from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, OPENING_KIND_WORDS, OpeningKind, entry_opening_kind, placement
-from aosr.gui.opening_contract import OpeningZone, door_only_words, removable_words, wrong_kind_words
+from aosr.gui.opening_contract import DOOR_FACE_WORDS, OpeningZone, door_only_words, removable_words, wrong_kind_words
 from aosr.gui.plan_corners import opening_matcher
 from aosr.gui.zone_areas import zone_has_area
 from aosr.gui.zone_construction import Bounds, ComparisonWalls, different_from_original, same_build
@@ -173,8 +174,25 @@ class OpeningScene:
         """紀錄記的那一片與種類信不信得過（先核那一片，再核種類，一次只講一句）：跟現在看得到的、紀錄自己記的、原方案的都要對得上。"""
         if record.original is not None and (false := self.false_original(wall, key, box, material, record.original)) is not None:
             return false
-        return None if record.kind is None else self.false_kind(
-            (_unwrapped(material), record.original, self._scheme_opening(wall, key, box, material)), record)
+        now, known = _unwrapped(material), self._scheme_opening(wall, key, box, material)
+        if record.kind is not None:
+            return self.false_kind((now, record.original, known), record)
+        return self._unstated_problem(now, known, record)
+
+    def _unstated_problem(self, now: SurfaceMaterial, known: SurfaceMaterial | None, record: OpeningZone) -> str | None:
+        """紀錄沒寫是門還是窗（PR #1997 第二輪審查）：現在那一片（``now``）跟原方案那一片（``known``）都看得出、卻一門一窗，
+        或要貼門面、原方案那一片卻是窗，回一句白話。沒指原方案、或有一邊認不出來的照收。"""
+        was = self.material_kind(known)
+        if known is None or was is None:
+            return None
+        faces = bool(record.door_face_entries()) and was == "window"
+        found = self.material_kind(now)
+        if found is None or found == was:
+            return door_only_words(was) if faces else None
+        return (f"這一區現在是{OPENING_KIND_WORDS[found]}（「{material_name(now, self.library).shown()}」），"
+                f"原方案同一個位置卻是{OPENING_KIND_WORDS[was]}（「{material_name(known, self.library).shown()}」），"
+                f"門窗紀錄沒寫哪一個才對{f'；「{DOOR_FACE_WORDS}」只給門，不能貼到窗上' if faces else ''}。"
+                "請先換回原方案那一片，再重選一次門窗處置；真的改過門窗，就把「原方案」改指改過之後的那一份")
 
     def record_refusal(self, wall: str, key: str, box: Bounds | None, material: SurfaceMaterial, kind: OpeningKind | None,
                        record: OpeningZone) -> str | None:
@@ -251,7 +269,7 @@ class OpeningScene:
         kind = self.kind(before, record)
         false = None if material is None or record is None else self._record_problem(wall, key, box, material, record)
         panels, problems = self._declared(record, wall, kind)
-        found = list(problems) if false is None else [*problems, false]
+        found = list(problems) if false is None or false in problems else [*problems, false]
         if material is not None and not found and not self._removable(material, before, panels):
             found.append(locked_words(f"現在放的「{material_name(material, self.library).shown()}」", kind))
         if setting is None or setting.mode != "search":

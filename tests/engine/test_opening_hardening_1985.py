@@ -640,6 +640,79 @@ def test_control_true_records_and_matching_claims_still_go_through(client: TestC
             assert status == 200 and body["material"] == claimed, body
 
 
+# ---- 8. 原方案那一片是窗、現在是門，紀錄兩格都沒寫（PR #1997 第二輪審查） ----
+
+NOW_DOORS = pytest.mark.parametrize("now", [surface(DOOR), mounted(PANEL, surface(DOOR)), _whole(OWN_DOOR)],
+                                    ids=["door", "panel_on_door", "own_door"])
+FACE_USES: dict[str, Doc] = {"listed": {"door_faces": [PANEL]},
+                             "chosen": {"treatment": {"kind": "door_face_absorber", "panel_entry": PANEL}}}
+
+
+def _save_before(tmp_path: Path, material: Doc) -> None:
+    (tmp_path / "schemes" / f"{BEFORE}.json").write_text(
+        json.dumps(room(material, scheme_id=BEFORE), ensure_ascii=False), encoding="utf-8")
+
+
+def _three_ways(client: TestClient, tmp_path: Path, now: Doc, settings: Doc) -> tuple[list[str], tuple[int, str], tuple[int, str]]:
+    """同一份設定走分區檢查、開跑預覽、換料（指定 ``PANEL``）：分區檢查的拒收清單，另外兩條路的狀態碼與整份回覆。"""
+    _save(tmp_path, room(now), json.dumps(settings, ensure_ascii=False))
+    limits = client.post("/api/zone-limits", json={"scheme": room(now), "design": settings}).json()
+    plan = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
+    record = cast(dict[str, dict[str, dict[str, Doc]]], settings["zones"])["x0"]["a"]["opening"]
+    pick = client.post("/api/zone-material", json={"scheme": room(now), "original_scheme_id": BEFORE, "wall": "x0", "zone": "a",
+                                                   "choice": "fixed", "material_id": PANEL, "opening": record})
+    return limits["refusals"], (plan.status_code, plan.text), (pick.status_code, pick.text)
+
+
+@NOW_DOORS
+@pytest.mark.parametrize("prior", [surface(GLASS), mounted(PANEL, surface(GLASS)), _whole(OWN_WINDOW)],
+                         ids=["glass", "panel_on_glass", "own_window"])
+@pytest.mark.parametrize("record", FACE_USES.values(), ids=FACE_USES)
+@pytest.mark.parametrize("mode", ["fixed", "search"])
+def test_the_door_face_is_refused_everywhere_when_the_original_scheme_has_a_window(
+        client: TestClient, tmp_path: Path, mode: str, record: Doc, prior: Doc, now: Doc) -> None:
+    """紀錄只說要貼門面、沒說原本是門還是窗：指的原方案同一個位置看得出是窗，分區檢查、開跑、換料都不放行。"""
+    _save_before(tmp_path, prior)
+    settings = design({"mode": mode, "opening": record}, original_scheme_id=BEFORE)
+    refused, (plan_status, plan), (pick_status, pick) = _three_ways(client, tmp_path, now, settings)
+    assert any("只給門" in text and "原方案" in text for text in refused), refused
+    assert plan_status == 400 and "只給門" in plan and f"fixed:{PANEL}" not in plan, plan
+    assert pick_status == 400 and "只給門" in pick, pick
+
+
+@pytest.mark.parametrize(("now", "prior"), [(DOOR, GLASS), (GLASS, DOOR)], ids=["door_was_window", "window_was_door"])
+def test_an_unstated_record_is_refused_when_the_original_scheme_has_the_other_kind(
+        client: TestClient, tmp_path: Path, now: str, prior: str) -> None:
+    """沒有門面貼棉也一樣：現在看得出是門、原方案看得出是窗（或反過來），紀錄又沒說哪一個對，就講出兩邊各是什麼。"""
+    _save_before(tmp_path, surface(prior))
+    settings = design({"mode": "search", "opening": {"panels": [PANEL]}}, original_scheme_id=BEFORE)
+    refused, (plan_status, plan), (pick_status, pick) = _three_ways(client, tmp_path, surface(now), settings)
+    assert any("原方案" in text and "實心木門" in text and "單層玻璃窗" in text for text in refused), refused
+    assert plan_status == 400 and "原方案" in plan and f"fixed:{PANEL}" not in plan, plan
+    assert pick_status == 400 and "原方案" in pick, pick
+
+
+@pytest.mark.parametrize("prior", [None, PLAIN, surface(CURTAIN), surface(DOOR), _whole(OWN_DOOR)],
+                         ids=["no_original", "unknown", "curtain", "door", "own_door"])
+def test_control_the_door_face_still_starts_when_the_original_scheme_shows_no_window(
+        client: TestClient, tmp_path: Path, prior: Doc | None) -> None:
+    """沒指原方案、原方案那一片認不出或掛著窗簾、原方案也是門：照舊放行。"""
+    if prior is not None:
+        _save_before(tmp_path, prior)
+    for record in FACE_USES.values():
+        settings = design({"mode": "search", "opening": record}, **({} if prior is None else {"original_scheme_id": BEFORE}))
+        refused, (plan_status, plan), _ = _three_ways(client, tmp_path, surface(DOOR), settings)
+        assert refused == [] and plan_status == 200 and f"fixed:{PANEL}" in plan, (refused, plan)
+
+
+def test_control_a_replaced_opening_without_a_record_or_unlocked_is_left_alone() -> None:
+    """沒有門窗紀錄、或使用者解了鎖：現在是門、原方案是窗也照舊開得了。"""
+    for a in ({"mode": "search"}, {"mode": "fixed", "opening": {"unlocked": True, "door_faces": [PANEL]}}):
+        settings = design(cast(Doc, a), original_scheme_id=BEFORE)
+        assert _refusals(room(), settings, _targets(surface(GLASS))) == []
+        _plan(room(), settings, _targets(surface(GLASS)))
+
+
 def test_the_lock_does_not_reread_the_builtin_library_for_every_zone(monkeypatch: pytest.MonkeyPatch) -> None:
     """判幾區、有沒有門窗紀錄，內建材料庫的設定檔都只讀備好比對那一次（主線就是這樣）。多讀一次多十幾毫秒，分區判決晚回來，
     「這間房貼什麼」的面名還沒到，右欄第一列就先排成地板（test_gui_input_steps_browser 那一題因此變紅）。"""

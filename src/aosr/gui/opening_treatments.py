@@ -102,8 +102,9 @@ def treat_openings(scheme: Scheme, treatments: Mapping[str, Mapping[str, Opening
 
     沒列到的區原封不動；列到的不是門窗、方案裡沒有、或處置套不上就整份拒收，不做一半。``records`` 是之前存的門窗紀錄。
 
-    ``original``：設計設定指的原方案的原牆（``zone_construction.read_original`` 讀出來的那一份）。給了就拿同一個位置的門窗核紀錄，
-    對不上就拒收；沒給只擋材料庫認得出不是門窗的。"""
+    紀錄記的那一片與種類，一律先跟方案裡現在看得到的門窗（拆掉貼層）核，材料庫認得出不是門窗的也擋；現在掛著厚窗簾、或材料庫
+    認不出現在那一片的，才照紀錄。``original``：設計設定指的原方案的原牆（``zone_construction.read_original`` 讀出來的那一份），
+    給了就再拿同一個位置的門窗核那一片。哪一項對不上都拒收。"""
     walls = scheme.scene.surface_zones_by_wall or {}
     scene = OpeningScene(scheme.scene.room_m, tuple(library), scheme.scene.plan, lambda: original)
     made: dict[str, dict[str, OpeningZone]] = {}
