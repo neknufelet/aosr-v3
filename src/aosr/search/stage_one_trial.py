@@ -107,10 +107,12 @@ def recorded_unit(store: SearchStore, number: int) -> dict[str, float]:
 
 def real_walls_scheme(store: SearchStore, number: int) -> Scheme:
     """從專案快照加帳本參數重建這一題的真牆方案，並核對它換成空殼就是存著的候選。"""
+    from aosr.search.stage_one_nearby import own_path  # 那一支的擺位要用這裡的，只能用到時才取
+
     prepared = prepare_trial(store, number, recorded_unit(store, number))
     if prepared.real_walls is None:
         raise ValueError(f"試算 {number} 用帳本參數重建出來不合法，沒有真牆方案")
-    saved = Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes())
+    saved = Scheme.model_validate_json(own_path(store.path, store.scheme_path_for(store.candidate_path(number))).read_bytes())
     if uniform_absorption_shell_scheme(prepared.real_walls) != saved:
         raise ValueError(f"試算 {number} 用帳本參數重建的房間跟存著的候選方案不同，不拿它對照")
     return prepared.real_walls
@@ -118,6 +120,8 @@ def real_walls_scheme(store: SearchStore, number: int) -> Scheme:
 
 def adoption_scheme(store: SearchStore, number: int) -> Scheme:
     """01 採用與 3D 要看的那一間：使用者自己的牆與門窗。舊資料夾本來就用真牆算，照舊讀細算結果裡的方案。"""
+    from aosr.search.stage_one_nearby import own_path  # 同上
+
     if single_score_folder(ledger.read_for(store)):
-        return load_stage_one_result(store.refine_result_path(number)).scheme
+        return load_stage_one_result(own_path(store.path, store.refine_result_path(number))).scheme
     return real_walls_scheme(store, number)

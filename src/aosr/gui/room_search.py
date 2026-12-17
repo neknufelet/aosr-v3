@@ -15,6 +15,7 @@ import copy
 import datetime
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -457,10 +458,10 @@ def _progress(store: SearchStore) -> dict[str, object]:
     except FileNotFoundError:
         status = SearchStatus()
     best = None
-    if status.best_trial is not None:
-        # 搜尋送算的是統一空殼；畫面要的是使用者自己的牆與門窗，所以重擺一次（舊資料夾存的本來就是真牆）。
-        best = placed(real_walls_scheme(store, status.best_trial).model_dump(mode="json") if status.pareto_front
-                      else json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
+    if (number := status.best_trial) is not None:
+        # 搜尋送算的是統一空殼；畫面要的是使用者自己的牆與門窗，所以重擺一次（舊資料夾存的本來就是真牆）；檔讀不到就不給圖，不拖累清單。
+        best = _or_none(lambda: placed(real_walls_scheme(store, number).model_dump(mode="json") if status.pareto_front
+                                       else json.loads(own_path(store.path, store.candidate_path(number)).read_bytes())["scheme"]))
     # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
     return {"asked": status.asked, "budget": store.settings.budget, "best": best,
             "ear_height_m": store.settings.layout.ear_height_m, "best_trial": status.best_trial,
@@ -853,9 +854,26 @@ def _axes(values: Sequence[float] | None) -> dict[str, float] | None:
     return None if values is None else dict(zip(("low", "mid", "seat"), values, strict=True))
 
 
+def _told(value: object, key: str = "") -> object:
+    """要給網頁的回覆：每一句原因從夾著檔名、資料夾名、路徑或系統原文（都有英文或斜線）的那一截起不給，其餘原樣。"""
+    if isinstance(value, dict):
+        return {name: _told(inner, name) for name, inner in value.items()}
+    if isinstance(value, list):
+        return [_told(inner) for inner in value]
+    if key not in ("problem", "reason") or not isinstance(value, str) or not value or value.startswith("不可估："):
+        return value  # 「不可估」後面是計分的原因代號，照給
+    return re.split(r"(?:^|：)[^：]*(?:[A-Za-z]{2,}|[/\\])", value, maxsplit=1)[0] or "目前讀不到"
+
+
+def _linked_away(store: SearchStore, trial: int) -> bool:
+    """細算結果檔或整個細算資料夾連到外面：共用讀檔端准資料夾搬走（#1991），給人看的這裡當讀不回。"""
+    return _or_none(lambda: own_path(store.path, store.refine_result_path(trial))) is None
+
+
 def _room_item(store: SearchStore, row: ShortlistRow, rebuild: Callable[[SearchStore, int], Scheme]) -> dict[str, object]:
     """一席要給 01 看的：三項、第幾層、真牆對照、兩份附件、房間與擺位；讀不回就帶原因、不補數字。"""
-    values, check = row.values, row.real_walls
+    linked = _linked_away(store, row.trial_number)
+    values, check = (None, None) if linked else (row.values, row.real_walls)
     item: dict[str, object] = {"trial": row.trial_number, "rank": row.refine_rank,
         "axes": None if values is None else _axes(values.axes),
         "pareto": None if values is None or values.pareto_layer is None else {
@@ -865,7 +883,7 @@ def _room_item(store: SearchStore, row: ShortlistRow, rebuild: Callable[[SearchS
         "nearby_placements": None if row.nearby_placements is None else row.nearby_placements.model_dump(mode="json"),
         "early_reflections": None if row.early_reflections is None else row.early_reflections.model_dump(mode="json")}
     scheme: Scheme | None = None
-    problem = row.reason
+    problem = "細算結果讀不回" if linked else row.reason
     try:
         scheme = None if values is None else rebuild(store, row.trial_number)
     except (OSError, ValueError) as error:
@@ -892,8 +910,8 @@ def room_rows(folder: Path) -> dict[str, object]:
         return {"rooms": [], **progress}
     # 對照席不採用，只照同一份真牆重建給人看；舊的單一總分那一場不列（頁面也不畫），不白白重建。
     others = () if shortlist.single_score else tuple(row for row in shortlist.rows if not row.is_top_n)
-    return {"rooms": [_room_item(store, row, adoption_scheme) for row in shortlist.rows if row.is_top_n],
-            "others": [_room_item(store, row, real_walls_scheme) | {"roles": list(row.roles)} for row in others],
+    return {"rooms": _told([_room_item(store, row, adoption_scheme) for row in shortlist.rows if row.is_top_n]),
+            "others": _told([_room_item(store, row, real_walls_scheme) | {"roles": list(row.roles)} for row in others]),
             "three_axis": not shortlist.single_score, "front_wall": store.settings.layout.front_wall, **progress}
 
 
@@ -904,7 +922,7 @@ def room_curve(folder: Path, trial: int) -> dict[str, object]:
     store = SearchStore.open(folder)
     shortlist = stage_one_shortlist(store)
     row = None if shortlist is None else next((row for row in shortlist.rows if row.trial_number == trial), None)
-    if row is None or row.values is None:
+    if row is None or row.values is None or _linked_away(store, trial):
         raise RoomSearchRefused(f"試算 {trial} 沒有細算結果")
     real = paths = None
     if row.real_walls is not None and row.real_walls.state == "scored":
@@ -916,7 +934,7 @@ def room_curve(folder: Path, trial: int) -> dict[str, object]:
 
 
 def _or_none(read: Callable[[], object]) -> object:
-    """對照用的附件讀到一半被換掉或不見了：那一條不畫（頁面照 None 說讀不到），主位那條照給。"""
+    """附帶的那一份（對照曲線、逐條反射、目前第一名的圖）讀不到或讀到一半被換掉：那一份不給，其餘照給。"""
     try:
         return read()
     except (OSError, ValueError, KeyError):

@@ -62,7 +62,9 @@ def header_for(store: SearchStore) -> RefineHeader:
 
 
 def _candidate_scheme(store: SearchStore, number: int, *, readback: bool = False) -> Scheme:
-    project = Scheme.model_validate_json(store.scheme_path_for(store.candidate_path(number)).read_bytes())
+    from aosr.search.stage_one_nearby import own_path  # 那一支要用這裡的讀回核對，只能用到時才取
+
+    project = Scheme.model_validate_json(own_path(store.path, store.scheme_path_for(store.candidate_path(number))).read_bytes())
     if not readback:
         expected = f"{store.search_id}-trial-{number:06d}"
         if project.scheme_id != expected:
@@ -71,13 +73,18 @@ def _candidate_scheme(store: SearchStore, number: int, *, readback: bool = False
 
 
 def _job(store: SearchStore, number: int | None, *, readback: bool = False) -> CandidateJob:
-    """新計算先核候選代號；唯讀重建工作後，由讀取端核已存結果的出處、方案與軸。"""
+    """新計算先核候選代號；唯讀重建工作後，由讀取端核已存結果的出處、方案與軸。
+
+    結果檔是連結就不給工作：讀的人不收外面那一份，重算的人也不會順著連結寫出去。整個細算資料夾搬到別處再連過來的
+    （#1991 准細算照常做完）這裡不擋，給網頁看的那一層自己擋。"""
+    from aosr.search.stage_one_nearby import own_path  # 同上
+
     project = store.project if number is None else _candidate_scheme(store, number, readback=readback)
     scene = project.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION})
     scheme = Scheme.model_validate(project.model_dump() | {
         "scene": scene.model_dump(), "scheme_id": refine_scheme_id(store.search_id, number),
     })
-    return CandidateJob(number, scheme, store.refine_result_path(number))
+    return CandidateJob(number, scheme, own_path(store.refine_dir, store.refine_result_path(number)))
 
 
 def _progress(rows: Sequence[RefineRow], current_round: int) -> RefineStatus:
