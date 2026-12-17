@@ -61,6 +61,7 @@ from aosr.gui.room_search import (
 from aosr.gui.scheme_store import DESIGN_FIELD, take_design
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
+from aosr.gui.stage_one_handoff import reminders, remember_adoption
 from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import NAME, DesignSettings, read_design
 from aosr.materials.library import LibraryEntry, full_library
@@ -536,9 +537,9 @@ class SearchJobs:
 
     def facts(self, scheme_id: str) -> dict[str, object]:
         """方案事實＋讀到的是方案檔哪一版（同 :meth:`preview` 的 ``scheme_version``）：網頁檢查時拿來核，讀進來之後被別處
-        改存過就不拿新的那一份檢查、開跑（逐塊審主線第一步 #4）。"""
+        改存過就不拿新的那一份檢查、開跑（逐塊審主線第一步 #4）。另給 02 的兩份提醒（#1991，``stage_one_handoff``）。"""
         text, scheme = self.inputs(scheme_id)
-        return {**scheme_facts(scheme), "scheme_version": _version(text)}
+        return {**scheme_facts(scheme), "scheme_version": _version(text), **reminders(self.data_dir, scheme)}
 
     def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
@@ -696,7 +697,9 @@ class SearchJobs:
                 raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
             design = self._adopt_design(job.scheme_id, body)
             user = self._adopt_user_scheme(job.scheme_id, body, library=library, settings=design)
-            return adopt_placed(user, candidate, library=library, settings=design)
+            adopted = adopt_placed(user, candidate, library=library, settings=design)
+            remember_adoption(self.data_dir, job.scheme_id, job_id, store.search_id, number, adopted)
+            return adopted
         except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error
         except ValueError as error:

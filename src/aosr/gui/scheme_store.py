@@ -17,6 +17,7 @@ import os
 import tempfile
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -24,6 +25,7 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
+from aosr.gui.stage_one_handoff import note_saved
 from aosr.gui.zone_design import (
     DesignSettings, design_files, design_refusal, design_relative, design_saved, hold_swaps, mismatches,
     places_or_broken, plain_reason, read_design, set_aside_broken_places, unfinished_words,
@@ -164,6 +166,17 @@ def _auto_design_entries(data_dir: Path, settings: DesignSettings, scheme: Schem
 def store_scheme(lock: AbstractContextManager[object], in_use: Callable[[str], str | None],
                  path: Path, scheme: Scheme, save_as: bool, wanted: str | None, design: DesignPart | None = None,
                  *, auto_picked_corners: tuple[CornerName, ...] | None = None) -> Response:
+    """存一份方案（規則見 :func:`_store`）；真的存好了，才把 01 採用第幾間的交接紀錄跟著帶到這個名字（#1991，側檔，存不進去不影響這一次）。"""
+    existed = path.is_file()
+    reply = _store(lock, in_use, path, scheme, save_as, wanted, design, auto_picked_corners=auto_picked_corners)
+    if reply.status_code == HTTPStatus.OK:
+        note_saved(path.parent.parent, scheme, created=save_as or not existed)
+    return reply
+
+
+def _store(lock: AbstractContextManager[object], in_use: Callable[[str], str | None],
+           path: Path, scheme: Scheme, save_as: bool, wanted: str | None, design: DesignPart | None = None,
+           *, auto_picked_corners: tuple[CornerName, ...] | None = None) -> Response:
     """``save_as``：只准新建（If-None-Match: *）。``wanted``：網頁開這一份時拿到的版本（If-Match），存回原名時核對；沒帶照舊不核。
     ``design``：跟著一起存的每一區做法（見檔頭）；None 就是只存方案，跟以前一字不差。
     ``auto_picked_corners``：伺服器自動補了角且設計設定尚未寫明 ``picked_corners`` 時，要同次寫進去的明確清單。"""
