@@ -87,7 +87,8 @@ def test_only_incident_leg_is_blocked() -> None:
 def test_second_order_middle_segment_is_checked() -> None:
     path = second_order_wall_path()
     assert tuple(bounce.point for bounce in path.bounces) == ((2.0, 4.0, 1.0), (0.0, 2.0, 1.0))
-    blocker = table("middle", center=(1.0, 3.0, 0.8), width=0.2, depth=0.2, height=0.4)
+    # 0.4 m 見方：中段 45° 擦過它的稜角，逐次入射合成後 8 kHz 要夠大才真的擋得到（PR #2002 起不跨段相加）。
+    blocker = table("middle", center=(1.0, 3.0, 0.8), width=0.4, depth=0.4, height=0.4)
     source, receiver = (1.0, 1.0, 1.0), (3.0, 3.0, 1.0)
     assert occluded_room_paths((path,), source, receiver, (blocker,), margin_m=0.0) == (path.identity,)
     expected = by_hand((source, (0.0, 2.0, 1.0), (2.0, 4.0, 1.0), receiver), blocker)
@@ -174,7 +175,8 @@ def test_each_outer_segment_of_a_wall_path_is_checked(blocker_x: float, blocked_
     ceiling = next(path for path in paths if _walls(path) == ("ceiling",))
     direct = next(path for path in paths if not path.bounces)
     assert ceiling.bounces[0].point == (2.0, 2.0, 3.0), blocked_leg
-    blocker = table("small", center=(blocker_x, 2.0, 1.9), width=0.2, depth=0.2, height=0.2)
+    # 0.4 m 見方（z 1.8～2.2）：只在那一段上；逐次入射合成後要夠大才真的擋得到（PR #2002 起不跨段相加）。
+    blocker = table("small", center=(blocker_x, 2.0, 1.8), width=0.4, depth=0.4, height=0.4)
     assert occluded_room_paths((direct, ceiling), source, receiver, (blocker,), margin_m=0.0) == (ceiling.identity,)
     expected = by_hand((source, (2.0, 2.0, 3.0), receiver), blocker)
     rows = factors((direct, ceiling), source, receiver, (blocker,))

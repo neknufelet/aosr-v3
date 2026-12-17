@@ -35,7 +35,7 @@ from aosr.geometry.furniture import (
 )
 from aosr.physics.amplitude import reflection_coefficient
 from aosr.physics.finite_reflector import _finite_real, _positive, plain_float_row
-from aosr.physics.fresnel_edge import reflection_factor, transmission_factors
+from aosr.physics.fresnel_edge import is_dense_axis, reflection_factor, transmission_factors
 from aosr.physics.room_paths import RoomPath
 
 
@@ -233,11 +233,12 @@ def furniture_path_amplitude(path: FurniturePath, frequencies_hz: tuple[float, .
                              c: float) -> tuple[tuple[complex, ...], tuple[complex, ...]]:
     """組合單條家具路徑的 (逐頻 R, 逐頻聲壓)：含板邊係數與別件家具的遮擋，不乘整房散射或指向性。"""
     coefficients = furniture_reflection_coefficients(impedance_per_freq, cos_theta=path.cos_theta, rho_c=rho_c)
+    dense = is_dense_axis(frequencies_hz)
     factor = reflection_factor(frequencies_hz, path.face, path.hit, path.departure_direction,
-                               d_inc=path.d_inc, d_refl=path.d_refl, c=c)
+                               d_inc=path.d_inc, d_refl=path.d_refl, c=c, dense_axis=dense)
     if path.occluders and path.occlusion_line is not None:
         factor = factor * transmission_factors([path.occlusion_line], path.occluders, frequencies_hz, c=c,
-                                               margin_m=0.0)[0]  # 兩件家具不准貼在一起，反射點不會落在別件的面上
+                                               margin_m=0.0, dense_axis=dense)[0]  # 兩件家具不准貼在一起，反射點不會落在別件的面上
     energy = tuple(cast(list[float], (factor * factor).tolist()))
     pressure = furniture_path_pressure(frequencies_hz, dist_m=path.dist_m, c=c,
                                        refl_per_freq=coefficients, energy_factors=energy)
@@ -258,7 +259,8 @@ def room_path_transmission(paths: Sequence[RoomPath], source: Vec3, receiver: Ve
     if ordered and walls:
         factors[walls] = transmission_factors([_polyline(paths[index], source, receiver) for index in walls],
                                               [item.box for item in ordered], frequencies_hz, c=speed,
-                                              margin_m=_checked_margin(margin_m))
+                                              margin_m=_checked_margin(margin_m),
+                                              dense_axis=is_dense_axis(frequencies_hz))
     return factors
 
 

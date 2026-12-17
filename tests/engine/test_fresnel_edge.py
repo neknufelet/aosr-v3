@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 import pytest
@@ -12,7 +13,9 @@ import pytest
 from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
 from aosr.geometry.furniture import FaceDirection, FurnitureBox, Vec3
 from aosr.physics.finite_reflector import finite_size_energy
-from aosr.physics.furniture_paths import Furniture
+from aosr.geometry.shoebox import Wall
+from aosr.physics.furniture_paths import Furniture, room_path_transmission
+from aosr.physics.room_paths import image_source_paths
 from tests.engine import _fresnel_edge_cases as cases
 
 # 暫定，合併前請 Florian 核准：公式係數對獨立數值積分的最大絕對誤差。
@@ -131,6 +134,80 @@ def test_dense_axis_matches_direct_evaluation(which: str) -> None:
     full, exact = values(dense)[[at[frequency] for frequency in direct]], values(direct)
     assert float(np.ptp(exact)) > 0.05  # 這條真的有隨頻率變，不是拿常數比常數
     assert float(np.max(np.abs(full - exact))) < DENSE_AXIS_ERROR_LIMIT
+
+
+# ── 密軸補點的界線（PR #2002 第 1 輪審查）：相位轉得快的面改逐點直算，其他頻率軸一律逐點直算 ──
+
+# 審查反例：沙發 +x 面的鏡面點離板 1.3～2.3 m、離聲源 0.1 m，複數 W 隨頻率轉得比 8 Hz 節點快。
+FAST_SOFA = cases.item("sofa", (0.45, 1.0, 0.65), (0.675, 3.25, 0.0))
+FAST_SOURCE, FAST_RECEIVER = (1.0, 1.4, 1.2), (3.0, 2.0, 1.2)
+
+
+def _fast_reflection(axis: Sequence[float]) -> cases.FloatArray:
+    path = cases.face_path(cases.lane((FAST_SOFA,)).furniture, "sofa", FaceDirection.X_PLUS, FAST_SOURCE, FAST_RECEIVER)
+    assert path is not None
+    return cases.reflection_amplitude(path, axis)
+
+
+def _sofa_blocks_x0(front_x: float, axis: tuple[float, ...]) -> cases.FloatArray:
+    """同一張小沙發擋 x0 牆的一階反射（反射點 (0,1.55,1.2)）。只算那一條路徑的遮擋倍率，
+    不建整份報表：密軸 22,451 點建報表很吃記憶體（路徑表接線另有房間考卷核）。"""
+    sofa = cases.item("sofa", (0.45, 1.0, 0.65), (front_x - 0.225, 3.25, 0.0))
+    paths = [path for path in image_source_paths(cases.ROOM, cases.SOURCE, cases.RECEIVER, cases.SPEED)
+             if path.order == 1 and Wall.X0.wall_name() in path.bounces[0].walls]
+    assert len(paths) == 1
+    lane = cases.lane((sofa,), (axis[0],))
+    rows = room_path_transmission(paths, cases.SOURCE.as_tuple(), cases.RECEIVER.as_tuple(), lane.furniture, axis,
+                                  c=cases.SPEED, margin_m=lane.margin_m)
+    return np.asarray(rows[0], dtype=np.float64)
+
+
+def _far_panel_reflection(axis: Sequence[float]) -> cases.FloatArray:
+    """壓力案例：1×2 m 板、聲源在板面上方 0.2 m、鏡面點離板心 3 m、接收點遠 3 m。"""
+    return cases.reflection_amplitude(
+        cases.face_path((cases.panel((1.0, 2.0), (-3.0, 0.0)),), "panel", FaceDirection.TOP,
+                        (0.0, 0.0, 1.2), (0.0, 0.3, 4.0)), axis)
+
+
+@pytest.mark.parametrize("which", ("fast_reflection", "fast_occlusion", "far_panel"))
+def test_dense_axis_stays_within_the_limit_when_the_phase_turns_fast(which: str) -> None:
+    """審查反例：反射差 0.0148、遮擋差 0.0096、壓力案例差 0.075；修好後密軸對逐點直算都在暫定上限內。"""
+    dense, direct = GEOMETRIC_BAND_FREQUENCIES_HZ, _thinned(GEOMETRIC_BAND_FREQUENCIES_HZ)
+    at = {frequency: index for index, frequency in enumerate(dense)}
+    picks = [at[frequency] for frequency in direct]
+    if which == "fast_reflection":
+        rows = [(_fast_reflection(dense)[picks], _fast_reflection(direct))]
+    elif which == "fast_occlusion":
+        rows = [(_sofa_blocks_x0(x, dense)[picks], _sofa_blocks_x0(x, direct)) for x in (0.8, 0.9, 0.95, 0.99)]
+    else:
+        rows = [(_far_panel_reflection(dense)[picks], _far_panel_reflection(direct))]
+    for full, exact in rows:
+        assert float(np.ptp(exact)) > 0.005  # 這條真的有隨頻率變
+        assert float(np.max(np.abs(full - exact))) < DENSE_AXIS_ERROR_LIMIT, which
+
+
+@pytest.mark.parametrize("step", (1.0, 2.0))
+def test_other_even_axes_are_evaluated_point_by_point(step: float) -> None:
+    """只有核准的 0.5 Hz 密軸可以補點：1 Hz、2 Hz 等距軸的每一點都等於單獨算那一點（審查反例差 0.013）。"""
+    axis = tuple(np.arange(90.0, 8001.0, step).tolist())
+    singles = axis[::97]
+    at = {frequency: index for index, frequency in enumerate(axis)}
+    reflection = _fast_reflection(axis)
+    occlusion = _sofa_blocks_x0(0.9, axis)
+    for frequency in singles:
+        assert abs(reflection[at[frequency]] - _fast_reflection((frequency,))[0]) < 1e-12, frequency
+        assert abs(occlusion[at[frequency]] - _sofa_blocks_x0(0.9, (frequency,))[0]) < 1e-12, frequency
+    whole = _fast_reflection(_thinned(axis))
+    assert float(np.max(np.abs(reflection[[at[frequency] for frequency in _thinned(axis)]] - whole))) < 1e-12
+
+
+def test_dense_axis_really_interpolates_on_slow_faces() -> None:
+    """控制組（新舊都綠）：溫和的面在密軸上真的走補點（跟逐點直算不逐位相同），不是全部退回直算。"""
+    dense, direct = GEOMETRIC_BAND_FREQUENCIES_HZ, _thinned(GEOMETRIC_BAND_FREQUENCIES_HZ)
+    at = {frequency: index for index, frequency in enumerate(dense)}
+    full = _amplitude(cases.panel((1.2, 0.8)), *RAYS[3][1:], dense)[[at[frequency] for frequency in direct]]
+    exact = _amplitude(cases.panel((1.2, 0.8)), *RAYS[3][1:], direct)
+    assert 0.0 < float(np.max(np.abs(full - exact))) < DENSE_AXIS_ERROR_LIMIT
 
 
 def test_frequencies_must_be_positive_and_finite() -> None:

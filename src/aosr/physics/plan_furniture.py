@@ -16,7 +16,7 @@ import numpy as np
 
 from aosr.geometry.furniture import Vec3
 from aosr.geometry.shell_faces import BoolArray, FloatArray
-from aosr.physics.fresnel_edge import transmission_factors
+from aosr.physics.fresnel_edge import is_dense_axis, transmission_factors
 from aosr.physics.furniture_paths import _ordered_furniture, _segment_blockers, direct_path_blockers
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.shell_paths import ShellPathTable
@@ -70,7 +70,8 @@ def path_transmission(table: ShellPathTable, furniture: FurnitureLaneInputs | No
     if len(walls):
         factors[walls] = transmission_factors([_vertices(table, int(index)) for index in walls],
                                               [item.box for item in _ordered_furniture(furniture.furniture)],
-                                              frequencies_hz, c=c, margin_m=furniture.margin_m)
+                                              frequencies_hz, c=c, margin_m=furniture.margin_m,
+                                              dense_axis=is_dense_axis(frequencies_hz))
     return factors
 
 

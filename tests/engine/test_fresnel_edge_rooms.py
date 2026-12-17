@@ -194,6 +194,48 @@ def test_cloud_against_the_ceiling_is_one_obstacle_not_two() -> None:
                               ) < FACTOR_STEP_LIMIT
 
 
+# ── 同一件家具，去回兩段從不同面各穿一次（PR #2002 第 1 輪審查反例） ──
+
+
+def _double_pass(lift: float) -> tuple[AbsoluteFurniture, Point, Point]:
+    """沙發 1.4×2 m；x0 牆反射點 (0,2,z)：去程從 −y 面穿進、回程從 −x 面穿進。``lift`` 把沙發、聲源、耳朵一起墊高。"""
+    sofa = cases.item("sofa", (1.4, 2.0, 0.65 + lift), (0.9, 2.46, 0.0))
+    return sofa, Point(1.5, 1.1, 0.45 + lift), Point(3.0, 3.8, 0.45 + lift)
+
+
+@pytest.mark.parametrize("lift", (0.0, 0.55))
+def test_same_sofa_entered_on_two_legs_through_different_faces_still_blocks(lift: float) -> None:
+    """兩次穿越各自擋得很多，取擋得最多的那一次；舊寫法把兩個 W 加在一起，倍率回到 1（0 dB）。"""
+    sofa, source, receiver = _double_pass(lift)
+    frequencies = (4000.0, 8000.0, 1e9)
+    low, high = (0.2, 1.46, -(0.65 + lift)), (1.6, 3.46, 0.65 + lift)
+    line = (source.as_tuple(), (0.0, 2.0, source.z), receiver.as_tuple())
+    # 獨立數值積分的段數跟頻率成正比，1 GHz 只核產品值（極限測試），不拿手算。
+    expected = [cases.integrated_occlusion(line, low, high, f) for f in frequencies[:2]]
+    actual = cases.wall_factor((sofa,), ("x0",), frequencies=frequencies, source=source, receiver=receiver)
+    assert np.allclose(actual[:2], expected, rtol=0.0, atol=1e-9)
+    assert actual[0] < 0.4 and actual[1] < 0.3 and actual[2] < 0.01
+    data = cases.table((sofa,), source=source, receiver=receiver)
+    assert data.blocked_wall_paths == (("x0",),)
+    assert data.blocked_wall_path_loss_db is not None and data.blocked_wall_path_loss_db[0] > 3.0
+
+
+def test_tilted_cloud_extension_plane_through_the_ceiling_hit_is_continuous() -> None:
+    """15° 斜天雲的底面延伸平面正好經過天花板反射點：挪 0.4 mm 不跳（舊寫法沿線段找穿越，去回兩次一起出現或消失，
+    跳 0.218；PR #2002 返工改沿攤平直線找）。"""
+    from aosr.physics.fresnel_edge import transmission_factors
+
+    line = [(1.0, 3.0, 1.2), (2.0, 3.35, 3.0), (3.0, 3.7, 1.2)]
+    center = 3.35 - 0.4 / np.tan(np.deg2rad(15.0))
+
+    def factor(shift: float) -> cases.FloatArray:
+        cloud = cases.cloud(2.0, tilt=15.0, center_y=center + shift, bottom=2.6)
+        box = cases.lane((cloud,)).furniture[0].box
+        return transmission_factors([line], [box], cases.AXIS, c=cases.SPEED, margin_m=1e-12)[0]
+
+    assert cases.largest_step(factor, (-HALF_STEP_M, HALF_STEP_M)) < FACTOR_STEP_LIMIT
+
+
 def test_panel_against_a_side_wall_stays_finite_and_continuous() -> None:
     """側牆邊一片直立薄盒（貼地、離牆 0～0.4 mm）：側牆反射去回各穿一次，結果有限、連續。"""
     def side(gap: float) -> cases.FloatArray:

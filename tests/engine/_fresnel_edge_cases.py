@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import itertools
 import math
 from collections.abc import Callable, Sequence
 
@@ -163,24 +162,38 @@ def integrated_face(face: FurnitureFace, hit: Vec3, ray: Vec3, near: float, far:
 
 def integrated_occlusion(points: Sequence[Vec3], low: Vec3, high: Vec3, frequency: float, *,
                          speed: float = SPEED) -> float:
-    """折線 ``points`` 被正放盒子 ``low``～``high`` 擋的倍率，照規格手算：每一段找穿進哪個面，不同軸的 W 相加，
-    同一軸進去兩次時每種搭配都算、取擋得最多的那一個。貼地盒子由呼叫端把 ``low`` 的高度寫成 −H。"""
+    """折線 ``points`` 被正放盒子 ``low``～``high`` 擋的倍率，照規格手算。
+
+    每一段是一次入射：折線在反射點攤平成一條直線，那一段看到盒子的一個鏡像，所以沿那一段所在的直線找每個軸的
+    進入面（交點在聲源與接收點之間就算，可以落在別段的範圍），W 相加取 ``|1−ΣW|``；同一件穿過好幾次時取擋得
+    最多的那一次，不跨段混加（PR #2002 審查反例）。貼地盒子由呼叫端把 ``low`` 的高度寫成 −H，這時地板反射點
+    前後兩段在鏡像裡是同一條直線，算同一次入射（用前一段的直線）。"""
     vertices = [np.asarray(point, dtype=np.float64) for point in points]
     lengths = [float(np.linalg.norm(b - a)) for a, b in zip(vertices, vertices[1:])]
-    terms: dict[int, list[complex]] = {}
+    total, grounded = sum(lengths), low[2] < 0.0
+    terms: list[list[complex]] = []
     for index, (start, end) in enumerate(zip(vertices, vertices[1:])):
+        if lengths[index] == 0.0:
+            continue  # 長度為零的段沒有方向
         ray = (end - start) / lengths[index]
+        if index and grounded and abs(float(start[2])) <= 1e-9 and lengths[index - 1] > 0.0:
+            previous = (start - vertices[index - 1]) / lengths[index - 1]
+            if np.allclose(previous[:2], ray[:2], rtol=0.0, atol=1e-9) and abs(previous[2] + ray[2]) <= 1e-9:
+                continue  # 純地板反射點：後面那一段跟前一段在鏡像裡是同一條直線
+        entered: list[complex] = []
         for axis in range(3):
-            for plane, inward in ((low[axis], 1.0), (high[axis], -1.0)):
-                if not (start[axis] - plane) * inward < 0.0 < (end[axis] - plane) * inward:
-                    continue
-                along = float((plane - start[axis]) / ray[axis])
-                point = start + along * ray
-                edges = [other for other in range(3) if other != axis]
-                ends = [(float(low[edge] - point[edge]), float(high[edge] - point[edge])) for edge in edges]
-                across = [math.sqrt(1.0 - float(ray[edge]) ** 2) for edge in edges]
-                near = sum(lengths[:index]) + along
-                terms.setdefault(axis, []).append(integrated_window(
-                    (ends[0], ends[1]), (across[0], across[1]), abs(float(ray[axis])), near, sum(lengths) - near,
-                    frequency, speed))
-    return min(1.0, *(abs(1.0 - sum(chosen)) for chosen in itertools.product(*terms.values())))
+            if float(ray[axis]) == 0.0:
+                continue
+            plane = low[axis] if ray[axis] > 0.0 else high[axis]
+            distance = float((plane - start[axis]) / ray[axis])
+            near = sum(lengths[:index]) + distance
+            if not 0.0 < near < total:
+                continue
+            point = start + distance * ray
+            edges = [other for other in range(3) if other != axis]
+            ends = [(float(low[edge] - point[edge]), float(high[edge] - point[edge])) for edge in edges]
+            across = [math.sqrt(1.0 - float(ray[edge]) ** 2) for edge in edges]
+            entered.append(integrated_window((ends[0], ends[1]), (across[0], across[1]), abs(float(ray[axis])),
+                                             near, total - near, frequency, speed))
+        terms.append(entered)
+    return min(1.0, *(abs(1.0 - sum(entered)) for entered in terms))

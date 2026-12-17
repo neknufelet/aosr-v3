@@ -11,14 +11,19 @@
 - **反射**乘 ``min(1, |W|)``；**遮擋**乘 ``min(1, |1−W|)``。兩個都是實數、只減不加（Florian 2026-12-17 定案夾在 1 以下），
   沒有調參常數。板子本身仍不透聲：低頻「透過去」的是繞過板邊的聲波。
 - **距離**用整條折線攤平後、從聲源到穿越點與穿越點到接收點的長度。
-- **厚盒子**：射線穿進盒子的那幾個受光面，W 先相加再取 ``|1−W|``。薄板自動退回單片板；共用稜線正好擦過時兩面各一半，
-  加起來是 1，不從稜線漏聲；低頻對回從聲線看過去的投影面積。只取進入面，聲源與接收點對調時厚盒子不嚴格相等。
-- **貼地家具**把地板下的鏡像併成同一個盒子（高度方向 −H 到 H）：地板反射點剛好在前緣時底邊不是自由邊。
-- **同一件同方向穿過兩次**（貼天花板的天雲）：取擋得最多的那一次，不相乘。間隙趨近零時板緣剩一半；
+- **一次入射**：折線的一段。折線在反射點攤平成一條直線，每一段看到的是盒子的一個鏡像，所以穿越點沿那一段所在的
+  直線找（可以落在別段的範圍裡），只要在聲源與接收點之間就算；每個軸取聲線方向的進入面。這樣面的延伸平面滑過牆上
+  的反射點時，前後兩次入射都看得到它，不會從一次跳到另一次。
+- **厚盒子**：同一次入射的受光面 W 先相加再取 ``|1−ΣW|``。薄板自動退回單片板；共用稜線正好擦過時兩面各一半，加起來
+  是 1，不從稜線漏聲；低頻對回從聲線看過去的投影面積。只取進入面，聲源與接收點對調時厚盒子不嚴格相等。
+- **貼地家具**把地板下的鏡像併成同一個盒子（高度方向 −H 到 H）：地板反射點剛好在前緣時底邊不是自由邊。純地板反射點
+  前後兩段在鏡像裡是同一條直線、看到同一個盒子，算同一次入射。
+- **同一件穿過好幾次**（貼天花板的天雲去回各一次、沙發去程穿側面回程穿正面）：每一次各自合成，取擋得最多的那一次，
+  不相乘、也不跨段把 W 加在一起（PR #2002 審查：跨段相加會讓兩次都擋住變回 0 dB）。間隙趨近零時板緣剩一半；
   兩次相隔很遠又都擦邊時會少算遮擋，最多約 6 dB。不同家具各自的係數相乘（近似）。
+- **密軸補點**：只有呼叫端明確標明的 0.5 Hz 密軸才每 8 Hz 算一點再補；相位轉得快的面逐點直算（見下面常數）。
 
-只算折線**實際穿過**的面。面的延伸平面剛好碰到牆上的反射點時，兩次穿越會同時出現或消失（只有斜天雲、斜牆房的垂直側面
-會遇到，水平板與正放盒子不會），實測值寫在家具決策紙第 11 條。直達聲不走這裡（維持被擋就整份剔除）。
+直達聲不走這裡（維持被擋就整份剔除）。
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.special import fresnel
 
+from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
 from aosr.geometry.furniture import FurnitureBox, FurnitureFace, FurnitureKind, Vec3
 from aosr.physics.finite_reflector import effective_edge_lengths
 
@@ -39,51 +45,62 @@ ComplexArray = NDArray[np.complex128]
 Ends = tuple[float, float]
 Crossing = tuple[Ends, Ends]
 
-# 等距密軸（0.5 Hz）先每 8 Hz 算一點、再用 10 點多項式補回；指揮 2026-12-17 核准，誤差由考卷釘住。
-# 內插的是取絕對值與夾值之前的平滑複數；其他頻率軸（報表細軸）一律逐點直算。
+# 核准的 0.5 Hz 密軸先每 8 Hz 算一點、再用 10 點多項式補回；指揮 2026-12-17 核准，誤差由考卷釘住。
+# 呼叫端明確傳 ``dense_axis=True`` 才補點，而且軸必須逐點等於 GEOMETRIC_BAND_FREQUENCIES_HZ；其他頻率軸一律逐點直算。
+# 內插的是取絕對值與夾值之前的平滑複數。
 DENSE_NODE_STEP_HZ = 8.0
 DENSE_NODE_POINTS = 10
+# 一個面的 W 隨頻率轉的相位速度是 π/2·(u₁²+u₂²)/f（u 取兩條邊各自離得最遠的端點），每 8 Hz 節點推進
+# 超過這個弧度就改逐點直算。暫定，合併前請 Florian 核准：校準掃描 0.75 以內單面最壞 1.1e-6（PR #2002 第 1 輪返工報告）。
+DENSE_PHASE_STEP_LIMIT_RAD = 0.75
+_DENSE_AXIS_HZ = np.asarray(GEOMETRIC_BAND_FREQUENCIES_HZ, dtype=np.float64)
+# 判斷地板反射點前後兩段是不是上下鏡像（單位向量分量的捨入容差）。
+_MIRROR_TOLERANCE = 1e-9
+
+
+def is_dense_axis(frequencies_hz: Sequence[float]) -> bool:
+    """這條軸是不是核准補點的 0.5 Hz 密軸本身（逐點相等）；接線層用它決定要不要傳 ``dense_axis=True``。"""
+    return len(frequencies_hz) == len(_DENSE_AXIS_HZ) and bool(
+        np.array_equal(np.asarray(frequencies_hz, dtype=np.float64), _DENSE_AXIS_HZ))
 
 
 class _Axis:
-    """一條頻率軸的取樣方式：直算的軸節點就是自己，等距密軸多一步多項式補點。"""
+    """一條頻率軸的取樣方式：預設逐點直算；明確指定的核准密軸另備 8 Hz 節點與多項式補點。"""
 
-    def __init__(self, frequencies_hz: Sequence[float]) -> None:
+    def __init__(self, frequencies_hz: Sequence[float], *, dense_axis: bool) -> None:
         frequencies = np.asarray(frequencies_hz, dtype=np.float64)
         if frequencies.ndim != 1 or not bool(np.all(np.isfinite(frequencies) & (frequencies > 0.0))):
             raise ValueError("頻率必須是有限正數")
         self.count = len(frequencies)
+        self.root = np.sqrt(frequencies)
         self._weights: FloatArray | None = None
         self._negative = np.zeros(0, dtype=bool)
-        nodes = frequencies
-        stride = _dense_stride(frequencies)
-        if stride:
+        self.node_root = self.root
+        if dense_axis:
+            if not is_dense_axis(frequencies_hz):
+                raise ValueError("只有 0.5 Hz 密軸本身可以補點")
+            step = float(frequencies[1] - frequencies[0])
+            stride = round(DENSE_NODE_STEP_HZ / step)
             before = DENSE_NODE_POINTS // 2 - 1
-            cells = math.ceil(self.count / stride)
-            nodes = frequencies[0] + (np.arange(cells + DENSE_NODE_POINTS - 1) - before) * (
-                stride * (frequencies[1] - frequencies[0]))
+            nodes = frequencies[0] + (np.arange(math.ceil(self.count / stride) + DENSE_NODE_POINTS - 1) - before) * (
+                stride * step)
             self._weights = _lagrange_weights(stride)
             self._negative = nodes < 0.0
-        self.root = np.sqrt(np.abs(nodes))
+            self.node_root = np.sqrt(np.abs(nodes))
+
+    def slow_enough(self, crossing: Crossing) -> bool:
+        """補點只給相位轉得夠慢的面：每 8 Hz 節點推進 π/2·8·(u₁²+u₂²)，u 是兩條邊各自最遠的端點係數。"""
+        if self._weights is None:
+            return False
+        squared = sum(max(abs(lower), abs(upper)) ** 2 for lower, upper in crossing)
+        return 0.5 * math.pi * DENSE_NODE_STEP_HZ * squared <= DENSE_PHASE_STEP_LIMIT_RAD
 
     def expand(self, values: ComplexArray) -> ComplexArray:
         """節點上的複數補回整條軸。低端補點落到零頻以下時，W 對頻率的解析延拓是共軛（兩個一維各變號一次）。"""
-        if self._weights is None:
-            return values
+        assert self._weights is not None
         mirrored = np.where(self._negative, np.conj(values), values)
         windows = np.lib.stride_tricks.sliding_window_view(mirrored, DENSE_NODE_POINTS)
         return np.asarray((windows @ self._weights.T).reshape(-1)[:self.count], dtype=np.complex128)
-
-
-def _dense_stride(frequencies: FloatArray) -> int:
-    """等距而且節點真的比軸少很多才補點；不合回 0（逐點直算）。"""
-    if len(frequencies) < 2:
-        return 0
-    step = float(frequencies[1] - frequencies[0])
-    if step <= 0.0 or not bool(np.all(np.diff(frequencies) == step)):
-        return 0
-    stride = round(DENSE_NODE_STEP_HZ / step)
-    return stride if stride > 1 and len(frequencies) > stride * DENSE_NODE_POINTS else 0
 
 
 def _lagrange_weights(stride: int) -> FloatArray:
@@ -107,16 +124,30 @@ def edge_integral(lower: float, upper: float, root_frequency: FloatArray) -> Com
     return out
 
 
-def _integrals(axis: _Axis) -> Callable[[Crossing], ComplexArray]:
-    """一個面的 ``W₁·W₂``；同一次呼叫裡重複的端點不重算。"""
-    done: dict[Ends, ComplexArray] = {}
+def _integrals(axis: _Axis) -> Callable[[Sequence[Crossing]], ComplexArray]:
+    """同一次入射幾個面的 ``ΣW₁·W₂``（整條軸）：相位慢的面在節點上相加後補點一次，快的逐點直算再加上去。
 
-    def one(ends: Ends) -> ComplexArray:
-        if ends not in done:
-            done[ends] = edge_integral(*ends, axis.root)
-        return done[ends]
+    補點對節點值是線性的，所以先加後補等於各自補完再加。同一次呼叫裡重複的端點不重算。"""
+    done: dict[tuple[Ends, bool], ComplexArray] = {}
 
-    return lambda crossing: one(crossing[0]) * one(crossing[1])
+    def one(ends: Ends, on_nodes: bool) -> ComplexArray:
+        key = (ends, on_nodes)
+        if key not in done:
+            done[key] = edge_integral(*ends, axis.node_root if on_nodes else axis.root)
+        return done[key]
+
+    def total(crossings: Sequence[Crossing]) -> ComplexArray:
+        out = np.zeros(axis.count, dtype=np.complex128)
+        slow = [crossing for crossing in crossings if axis.slow_enough(crossing)]
+        if slow:
+            out = out + axis.expand(np.asarray(sum(one(c[0], True) * one(c[1], True) for c in slow),
+                                               dtype=np.complex128))
+        for crossing in crossings:
+            if not axis.slow_enough(crossing):
+                out = out + one(crossing[0], False) * one(crossing[1], False)
+        return out
+
+    return total
 
 
 def _clamped_magnitude(values: ComplexArray) -> FloatArray:
@@ -124,24 +155,28 @@ def _clamped_magnitude(values: ComplexArray) -> FloatArray:
 
 
 def reflection_factor(frequencies_hz: Sequence[float], face: FurnitureFace, hit: Vec3, incident_direction: Vec3, *,
-                      d_inc: float, d_refl: float, c: float) -> FloatArray:
-    """一個面的反射聲壓倍率 ``min(1, |W|)``；``hit`` 是面所在平面上的鏡面反射點，可以在面外。"""
+                      d_inc: float, d_refl: float, c: float, dense_axis: bool = False) -> FloatArray:
+    """一個面的反射聲壓倍率 ``min(1, |W|)``；``hit`` 是面所在平面上的鏡面反射點，可以在面外。
+
+    ``dense_axis=True`` 只給核准的 0.5 Hz 密軸（:func:`is_dense_axis`），其他軸傳了會拒收。"""
     scale = math.sqrt(2.0 * (1.0 / d_inc + 1.0 / d_refl) / c)
     ends: list[Ends] = []
     for effective, length, offset in zip(effective_edge_lengths(face, incident_direction), face.edge_lengths_m,
                                          face.edge_offsets(hit), strict=True):
         per_meter = scale * effective / length
         ends.append((per_meter * (-length / 2.0 - offset), per_meter * (length / 2.0 - offset)))
-    axis = _Axis(frequencies_hz)
-    return _clamped_magnitude(axis.expand(_integrals(axis)((ends[0], ends[1]))))
+    axis = _Axis(frequencies_hz, dense_axis=dense_axis)
+    return _clamped_magnitude(_integrals(axis)([(ends[0], ends[1])]))
 
 
 def transmission_factors(polylines: Sequence[Sequence[Vec3]], boxes: Sequence[FurnitureBox],
-                         frequencies_hz: Sequence[float], *, c: float, margin_m: float) -> FloatArray:
+                         frequencies_hz: Sequence[float], *, c: float, margin_m: float,
+                         dense_axis: bool = False) -> FloatArray:
     """每條折線（聲源、各反射點、接收點）每個頻率的遮擋聲壓倍率（折線數, 頻點數），落在 0 到 1；沒穿過任何盒子恰是 1。
 
-    ``margin_m`` 是家具的接觸界線：反射點離面在它以內算在面上（貼著牆或天花板的板子）。"""
-    axis = _Axis(frequencies_hz)
+    ``margin_m`` 是家具的接觸界線：貼地家具用它認地板反射點（高度在它以內）。
+    ``dense_axis`` 同 :func:`reflection_factor`。"""
+    axis = _Axis(frequencies_hz, dense_axis=dense_axis)
     integral = _integrals(axis)
     out = np.ones((len(polylines), axis.count), dtype=np.float64)
     by_length: dict[int, list[int]] = {}
@@ -150,54 +185,61 @@ def transmission_factors(polylines: Sequence[Sequence[Vec3]], boxes: Sequence[Fu
     for rows in by_length.values():
         vertices = np.asarray([polylines[row] for row in rows], dtype=np.float64)
         for box in boxes:
-            for index, families in _crossings(vertices, box, c, margin_m).items():
-                out[rows[index]] *= _one_box(families, integral, axis)
+            for index, entries in _crossings(vertices, box, c, margin_m).items():
+                out[rows[index]] *= _one_box(entries, integral)
     return out
 
 
-def _one_box(families: dict[int, list[Crossing]], integral: Callable[[Crossing], ComplexArray],
-             axis: _Axis) -> FloatArray:
-    """一條折線對一件盒子：不同朝向的受光面相加；同一朝向穿過好幾次時取擋得最多的那一次。"""
-    per_family = [[integral(crossing) for crossing in crossings] for crossings in families.values()]
-    rows = [_clamped_magnitude(axis.expand(np.asarray(1.0 - sum(combination), dtype=np.complex128)))
-            for combination in itertools.product(*per_family)]
+def _one_box(entries: dict[int, list[Crossing]], integral: Callable[[Sequence[Crossing]], ComplexArray]) -> FloatArray:
+    """一條折線對一件盒子：同一次入射的受光面 W 相加取 ``|1−ΣW|``；穿過好幾次時取擋得最多的那一次。"""
+    rows = [_clamped_magnitude(1.0 - integral(crossings)) for crossings in entries.values()]
     return np.asarray(np.min(rows, axis=0), dtype=np.float64)
 
 
 def _crossings(vertices: FloatArray, box: FurnitureBox, c: float, margin_m: float) -> dict[int, dict[int, list[Crossing]]]:
-    """折線序號 → 受光面的法向軸 → 每一次穿進那個面的兩組端點係數。
+    """折線序號 → 第幾次入射 → 那一次穿進的各個面的兩組端點係數（每個法向軸最多一面）。
 
-    ``vertices`` 是（折線數, 頂點數, 3）。穿越照頂點在面的哪一側判；頂點在面上（接觸界線內）算還在外側，
-    所以交點正好在頂點上只算一次，盒子貼齊牆或天花板時，回程那一次照樣算，跟間隙趨近零的極限相同。聲源或接收點
-    就在面上的不算穿越。1−(ê·r̂)² 用另外兩個方向分量的平方和，掠射時不會相減成零。
+    ``vertices`` 是（折線數, 頂點數, 3）。每一段是一次入射：把整條折線在反射點攤平成一條直線，這一段看到的是盒子的
+    一個鏡像，所以穿越點照這一段所在的直線找（可以落在別段的範圍裡），只要在聲源與接收點之間就算。這樣交點滑過
+    牆上的反射點時，前後兩次入射都還看得到那個面，不會從一次跳到另一次。貼地盒子的地板反射點（高度在接觸界線內）
+    前後兩段在鏡像裡是同一條直線、看到同一個盒子，併成同一次。每個軸只取聲線方向的進入面；聲源或接收點就在面上
+    的不算穿越。1−(ê·r̂)² 用另外兩個方向分量的平方和，掠射時不會相減成零。
     """
     axes = np.asarray(box.axes, dtype=np.float64)
     local = (vertices - np.asarray(box.bottom_center_m, dtype=np.float64)) @ axes.T
     low, high = (np.asarray(bound, dtype=np.float64) for bound in box.local_bounds)
-    if FurnitureKind(box.kind).grounded:
+    grounded = FurnitureKind(box.kind).grounded
+    if grounded:
         low[2] = -high[2]
     step = np.diff(local, axis=1)
     length = np.linalg.norm(step, axis=2)
     before = np.cumsum(length, axis=1) - length
     total = length.sum(axis=1)
+    # 每一段開一次新入射；貼地盒子在純地板反射點（高度在接觸界線內、前後兩段上下鏡像）接著上一段、用上一段的直線。
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rays = step / length[..., None]
+    mirrored = (np.all(np.abs(rays[:, :-1, :2] - rays[:, 1:, :2]) <= _MIRROR_TOLERANCE, axis=2)
+                & (np.abs(rays[:, :-1, 2] + rays[:, 1:, 2]) <= _MIRROR_TOLERANCE))
+    joined = (np.abs(local[:, 1:-1, 2]) <= margin_m) & mirrored if grounded else np.zeros(mirrored.shape, dtype=bool)
+    # 長度為零的段（同一個反射點重複，例如打在牆角）沒有方向，不算一次入射。
+    starts = np.concatenate([np.ones((len(local), 1), dtype=bool), ~joined], axis=1) & (length > 0.0)
     found: dict[int, dict[int, list[Crossing]]] = {}
-    for normal in range(3):
-        first, second = (other for other in range(3) if other != normal)
-        start, stop = local[:, :-1, normal], local[:, 1:, normal]
-        bottom, top = low[normal] + margin_m, high[normal] - margin_m
-        rising, falling = (start <= bottom) & (stop > bottom), (start >= top) & (stop < top)
-        for path, leg in zip(*np.nonzero(rising | falling), strict=True):
-            plane = low[normal] if rising[path, leg] else high[normal]
-            fraction = (plane - local[path, leg, normal]) / step[path, leg, normal]
-            along = before[path, leg] + fraction * length[path, leg]
-            rest = total[path] - along
-            if along <= 0.0 or rest <= 0.0:
+    for path, leg in zip(*np.nonzero(starts), strict=True):
+        ray = rays[path, leg]
+        for normal in range(3):
+            if ray[normal] == 0.0:
                 continue
-            point = local[path, leg] + fraction * step[path, leg]
-            ray = step[path, leg] / length[path, leg]
+            first, second = (other for other in range(3) if other != normal)
+            plane = low[normal] if ray[normal] > 0.0 else high[normal]
+            distance = (plane - local[path, leg, normal]) / ray[normal]
+            along = before[path, leg] + distance
+            rest = total[path] - along
+            if not (along > 0.0 and rest > 0.0):
+                continue
+            point = local[path, leg] + distance * ray
             across_first, across_second = math.hypot(ray[normal], ray[second]), math.hypot(ray[normal], ray[first])
             scale = math.sqrt(2.0 / c * (1.0 / along + 1.0 / rest) * abs(ray[normal]) / (across_first * across_second))
             ends = tuple((float(scale * across * (low[edge] - point[edge])), float(scale * across * (high[edge] - point[edge])))
                          for edge, across in ((first, across_first), (second, across_second)))
-            found.setdefault(int(path), {}).setdefault(normal, []).append((ends[0], ends[1]))
+            found.setdefault(int(path), {}).setdefault(int(leg), []).append((ends[0], ends[1]))
     return found
