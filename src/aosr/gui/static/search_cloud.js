@@ -223,8 +223,13 @@ async function alignPlacement(next, name, wall, before = null) {
   const key = XY[lateral], points = next.receiver_set.points;
   const primary = points.find((point) => point.role === "primary");
   const middle = (left[key] + right[key]) / 2, shift = middle - primary.position_m[lateral];
+  // 照這面前牆量不出現在位置（喇叭靠的是另一面、或座位在喇叭跟這面牆之間；同 search_start.js 停用「現在」三格那一條）：
+  // 這面牆的左右不是兩支喇叭的左右，不拿它對齊主位，只存人改的（#2001：前牆選 y0、只改耳高，修前主位被拉到喇叭連線上、
+  // 疊在喇叭中點，開跑檢查回 400「定不出前牆」）。
+  const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
+  const away = window.searchLayoutAway(window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall));
   // 要寫回時重讀設定，照這一份方案現在的對稱開關；切換或排隊時不沿用另一份的開關。
-  const align = shift !== 0 && await symmetryOn(name);
+  const align = shift !== 0 && !away && await symmetryOn(name);
   const from = before ?? (align && cloudOf(next) ? structuredClone(next) : null);
   if (align) {
     for (const point of mainAndSurrounding(points)) {
