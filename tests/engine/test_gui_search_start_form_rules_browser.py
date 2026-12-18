@@ -225,7 +225,8 @@ def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves
     「現在位置是照另一面牆量的，不影響開跑」，按橘鈕照樣送檢查（修前那三格紅框擋住存檔：耳高默默沒存、沒訊息，
     開跑又被「紅框或右欄講的那一格先改好」擋下，但那幾格在這面牆上根本改不好）。"""
     data_dir = _no_mode(_data(tmp_path))
-    path, _ = _edit(data_dir)
+    path, document = _edit(data_dir)
+    placed = [cast(list[float], point["position_m"])[:2] for point in cast(list[Record], cast(Record, document["receiver_set"])["points"])]
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
@@ -243,10 +244,53 @@ def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves
         page.wait_for_function("window.searchFacts()?.primary_m?.[2] < 1.15")
         stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
         assert [cast(list[float], point["position_m"])[2] for point in stored] == [1.1, 1.1]
+        # 只改了耳高：主位與周圍點的水平位置照舊。#2001：修前存檔照選的 y0 對齊左右，把主位拉到兩支喇叭的連線上
+        # （主位疊在喇叭中點、伺服器定不出前牆，檢查每跑都 400；考卷只等請求送出，本機 400 晚到、雲端慢才撞上）。
+        assert [cast(list[float], point["position_m"])[:2] for point in stored] == placed
         expect(page.locator("#ear-height")).not_to_have_attribute("aria-invalid", "true")
-        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/preview")):
+        with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/preview")) as checked:
             on_tab(page, "#start").click()
+        assert checked.value.ok, checked.value.text()
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
         expect(page.locator("#start-message")).not_to_contain_text("先改好")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize(("field", "typed", "speakers", "seat_x"), [
+    ("#now-listen", "1.5", [(3.6, 1.7), (3.6, 2.9)], 5.1),
+    ("#now-spacing", "1.4", [(3.6, 1.6), (3.6, 3.0)], 3.2),
+    ("#now-front", "1.2", [(1.2, 1.7), (1.2, 2.9)], 0.8),
+], ids=["listen", "spacing", "front"])
+def test_a_now_edit_after_another_tab_moved_the_speakers_still_centres_the_seat(
+        browser: Browser, tmp_path: Path, field: str, typed: str, speakers: list[tuple[float, float]], seat_x: float) -> None:
+    """#2007 第 1 輪審查 F1：前牆 x0、左右對稱開著，頁面開著時另一分頁把兩支喇叭存成 (3.6, 1.7)／(3.6, 2.9)（主位
+    (3.2, 2.0) 不動，照 x0 量離喇叭變 −0.4）；這一頁不重讀，照自己看到的舊位置改離喇叭／間距／離前牆按 Tab。存檔從伺服器
+    那一份量起，主位照 #1863 跟著兩支喇叭的中點 y = 2.3（修前把「量不出現在位置就不對齊」套到所有編輯：存檔前那一份量
+    不出位置，就略過對齊，主位留在 y = 2.0、偏喇叭中線 30 公分；只改耳高時才不對齊，見上一題）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    _, document = _edit(data_dir)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1")
+        expect(page.locator("#now-spacing")).to_have_value("1.2")
+        expect(page.locator("#now-listen")).to_have_value("2.2")
+        expect(page.locator("#seat-symmetry")).to_contain_text("左右對稱已開")
+        moved = cast(dict[str, Record], document["speakers"])
+        moved["left"]["x"], moved["left"]["y"], moved["right"]["x"], moved["right"]["y"] = 3.6, 1.7, 3.6, 2.9
+        other_tab = page.request.put(f"{url}/api/schemes/{NAME}", data=document)
+        assert other_tab.ok, other_tab.text()
+        with page.expect_response(lambda response: response.request.method == "PUT" and "/api/schemes/" in response.url) as saved:
+            on_tab(page, field).fill(typed)
+            on_tab(page, field).press("Tab")
+        assert saved.value.ok, saved.value.text()
+        page.wait_for_function("window.pendingSaves() === null")
+        stored = cast(Record, json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8")))
+        placed = cast(dict[str, Record], stored["speakers"])
+        assert [placed[side][key] for side in ("left", "right") for key in ("x", "y")] == pytest.approx([v for xy in speakers for v in xy])
+        points = {cast(str, point["receiver_id"]): cast(list[float], point["position_m"])
+                  for point in cast(list[Record], cast(Record, stored["receiver_set"])["points"])}
+        assert points["main"] == pytest.approx([seat_x, 2.3, 1.2])
+        assert points["side"] == pytest.approx([seat_x + 0.1, 2.3, 1.2])
         _clean(page, watched.page_errors + watched.console_errors)
 
 
