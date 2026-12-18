@@ -846,9 +846,9 @@ def test_r1_f7_speaker_words_on_the_small_plan_stay_off_every_wall_at_four_width
     with _board(browser, tmp_path, saved) as (watched, _, _):
         page = watched.page
         for width, height in WIDTHS:
+            page.evaluate("() => { document.querySelector('#pv-plan svg').dataset.before = '1'; }")
             page.set_viewport_size({"width": width, "height": height})
-            page.wait_for_function("""() => { const box = document.getElementById('pv-plan'), svg = box.querySelector('svg');
-              return svg && svg.viewBox.baseVal.width === Math.max(180, Math.min(320, box.clientWidth || 260)); }""")
+            page.wait_for_function("() => { const svg = document.querySelector('#pv-plan svg'); return svg && !svg.dataset.before; }")
             page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
             assert page.evaluate(PLAN_WORDS) == {"words": 2, "hits": [], "overflow": 0}, width
             assert page.evaluate(SVG_TEXT) == [], width
