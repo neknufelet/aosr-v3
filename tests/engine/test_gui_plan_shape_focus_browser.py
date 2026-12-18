@@ -338,15 +338,18 @@ def test_legend_grows_front_to_back_when_the_length_maximum_increases(
         length = page.get_by_role("spinbutton", name=re.compile(r"^長 .* 最多"))
         outline = page.locator("#plan-shape rect.plan-legend-box")
         expect(outline).to_be_visible()
-        # 量牆線中心的螢幕尺寸，排除外框筆畫本身的厚度。
-        dimensions = """rect => {
+        # 量牆線中心的螢幕尺寸，排除外框筆畫本身的厚度。找外框跟量它在頁內同一段跑完：開頁送的 /api/plan 晚回來會發
+        # plan-drawn、照格子重畫示意圖，把外框整個換掉；locator.evaluate 是先抓元素、再另一趟去量，中間被換掉就量到
+        # 已拆下的舊外框（0 × 0，#2001 雲端那次除以零）。重畫照的是同一組格子，換前換後量到的一樣。
+        dimensions = """() => {
+          const rect = document.querySelector('#plan-shape rect.plan-legend-box');
           const {width, height} = rect.getBBox(), {a, d} = rect.getScreenCTM();
           return [width * a, height * d];
         }"""
         length.fill("5.4")
-        short_width, short_depth = cast(list[float], outline.evaluate(dimensions))
+        short_width, short_depth = cast(list[float], page.evaluate(dimensions))
         length.fill("7.5")
-        long_width, long_depth = cast(list[float], outline.evaluate(dimensions))
+        long_width, long_depth = cast(list[float], page.evaluate(dimensions))
         assert long_depth > short_depth, f"5.4 m: {short_depth:g} px, 7.5 m: {long_depth:g} px"
         assert short_width / short_depth == pytest.approx(float(max_width) / 5.4)
         assert long_width / long_depth == pytest.approx(float(max_width) / 7.5)
