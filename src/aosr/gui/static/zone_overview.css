@@ -763,7 +763,7 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv-compass-wall.on{stroke:var(--ink);stroke-width:3.4}
 #zone-page .zv-compass-fill{fill:var(--line);stroke:none}
 #zone-page .zv-compass-fill.on,#zone-page .zv-compass-fill.floor,#zone-page .zv-compass-fill.ceiling{fill:var(--line-strong)}
-#zone-page .zv-compass-word{fill:var(--soft);font-size:6px}
+#zone-page .zv-compass-word{fill:var(--soft);font-size:7px}
 #zone-page .zv-compass-seat{fill:var(--ink)}
 #zone-page .zv-compass-look{fill:none;stroke:var(--ink);stroke-width:1.3}
 #zone-page .zv-neighbour{fill:var(--soft);font-size:12px}

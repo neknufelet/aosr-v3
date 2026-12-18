@@ -3476,15 +3476,17 @@ function faceCompass(wall, roles) {
   const role = WALL_ORDER.find(name => roles[name] === wall) ?? wall;
   const pic = svg("svg", {class: "zv-compass", id: "zone-face-compass", viewBox: "0 0 44 44", width: 44, height: 44, role: "img",
     "data-role": role, "aria-label": `俯視：前牆在上，主位朝前牆看；${role === "floor" || role === "ceiling" ? "整格" : "粗線"}是${zoneFaceName(wall)}`});
-  const box = [8, 6, 36, 38];
+  // 「前」字放在房間框上面、整個在圖裡（#2010 第 1 輪 F5：舊的基線 4.5、字 6 px，字頂伸出圖外被切、字底碰前牆那條粗線）：
+  // 字 7 px、基線 8.2，字框約 1–9.4；前牆線在 13.5（粗線半寬 1.7，上緣 11.8），中間留 2 px 多。
+  const box = [10, 13.5, 34, 41.5];
   const edges = {front: [box[0], box[1], box[2], box[1]], back: [box[0], box[3], box[2], box[3]], left: [box[0], box[1], box[0], box[3]], right: [box[2], box[1], box[2], box[3]]};
   if (role === "floor" || role === "ceiling") pic.append(svg("rect", {class: `zv-compass-fill ${role}`, x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1]}));
   for (const [name, [x1, y1, x2, y2]] of Object.entries(edges)) {
     pic.append(svg("line", {class: `zv-compass-wall${name === role ? " on" : ""}`, "data-role": name, x1, y1, x2, y2}));
   }
-  pic.append(svg("text", {class: "zv-compass-word", x: 22, y: 4.5, "text-anchor": "middle"}, "前"),
-    svg("circle", {class: "zv-compass-seat", cx: 22, cy: 28, r: 2.6}),
-    svg("path", {class: "zv-compass-look", d: "M22 25 L22 15 M19 18 L22 14.5 L25 18"}));
+  pic.append(svg("text", {class: "zv-compass-word", x: 22, y: 8.2, "text-anchor": "middle"}, "前"),
+    svg("circle", {class: "zv-compass-seat", cx: 22, cy: 30.5, r: 2.6}),
+    svg("path", {class: "zv-compass-look", d: "M22 27.5 L22 18.5 M19 21.5 L22 18 L25 21.5"}));
   return pic;
 }
 // 從 02 採用某一組擺位進來（URL ?step=03&scheme=…&placement=N，也同步寫 sessionStorage 的 aosr.placementPick）：
