@@ -59,7 +59,7 @@ function svg(width, height, label) {
   return node;
 }
 
-function note(text) { byId("pr-note").textContent = text; }
+function note(text) { byId("pr-note").textContent = text; note.last = text; }
 
 // ---- 收斂 ----
 
@@ -93,6 +93,21 @@ function convergence() {
 const winnerUnreadable = () => data?.read_errors?.[0]?.rank === 1;
 const choiceLabel = (index) => winnerUnreadable() ? `備選 ${index + 1}` : `第 ${index + 1} 組`;
 
+// 卡片上那三格（#2009）：數字與單位綁在一起不斷行，量不到寫「—」。
+function rowWhere(row) {
+  const params = row.params, where = document.createElement("span");
+  where.className = "where num";
+  const parts = params ? [["離前牆", params.front_distance], ["間距", params.spacing], ["離喇叭", params.listening_distance]] : [];
+  for (const [word, value] of parts) {
+    const cell = document.createElement("span"), name = document.createElement("small");
+    name.textContent = word;
+    cell.append(name, Number.isFinite(value) ? `${metres(value)}\u00a0m` : "—");
+    where.append(cell);
+  }
+  if (!params) where.textContent = "原方案位置";
+  return where;
+}
+
 function rowPosition(row) {
   const params = row.params;
   const distance = (value) => Number.isFinite(value) ? `${metres(value)} m` : "—";
@@ -117,7 +132,7 @@ function renderList() {
   if (key === drawnFor) return;
   drawnFor = key;
   chosen = winnerUnreadable() ? -1 : Math.max(0, Math.min(chosen, rows.length - 1));
-  byId("pr-ranking-title").textContent = running() ? "目前前幾名" : "前幾名";
+  byId("pr-ranking-title").textContent = running() ? "目前前幾名" : raw ? "前幾名" : `這間房搜出的擺位（第 1～${rows.length} 組）`;
   byId("pr-list").replaceChildren(...rows.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
@@ -125,11 +140,15 @@ function renderList() {
     const name = document.createElement("span"), numbers = document.createElement("span");
     const label = raw ? `第 ${index + 1} 組` : choiceLabel(index);
     name.textContent = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
-    numbers.className = "num";
-    numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `扣分 ${fixed(row.total, 3)}`;
+    numbers.className = "num cost";
+    numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `總代價 ${fixed(row.total, 3)}`;
     if (raw) item.append(name, numbers);
     else {
-      button.append(name, numbers);
+      // 卡片（#2009）：第一行「第 N 組 · 總代價」，第二行離前牆、間距、離喇叭三格；完整那一句留給讀屏與滑過。
+      name.textContent = label;
+      name.className = "name";
+      button.title = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
+      button.append(name, numbers, rowWhere(row));
       button.onclick = () => choose(index);
       item.append(button);
     }
@@ -272,6 +291,7 @@ function renderPlacement(detail, caption, facts = detail) {
   }
   window.drawSearchPlan?.();
   window.drawRoom3d?.();
+  window.drawPlacementBoard?.();
 }
 
 async function choose(index) {
@@ -340,7 +360,12 @@ function renderGo() {
     && (!pinned || job?.job_id === latestJobId);
   const pendingLabel = rows.length ? "選一組備選後繼續" : "沒有可採用的擺位";
   go.textContent = usable ? `用${choiceLabel(chosen)}，下一步` : winnerUnreadable() ? pendingLabel : "用第 1 組，下一步";
-  go.setAttribute("aria-disabled", String(!usable));
+  // 用途或門窗處置改過、還沒重新搜（#2009 P0）：卡片照樣能點來比，採用鈕原生停用（滑鼠、Enter 都不會走），頁底那一句跟黃框同一個狀態。
+  const stale = Boolean(usable && window.placementStale?.()?.stale);
+  go.disabled = stale;
+  go.setAttribute("aria-disabled", String(!usable || stale));
+  const foot = byId("pr-stale-foot");
+  if (foot) foot.hidden = !stale;
   byId("budget-box").hidden = running();
   byId("start").hidden = running();
   byId("pr-stop").hidden = !running() || !job.actions?.stop;
@@ -404,8 +429,19 @@ async function use(event) {
   // 連按兩下：前一次已經在寫回，這一下不收。要在任何 await 之前、同一個同步段裡擋：不擋的話前一次失敗時 finally 把旗子放下，
   // 這一次卻還在寫回，右欄就在寫回中途收改動（Fable 複查第 3 點）。
   if (applying) return;
+  const go = byId("use-first");
+  if (!data?.rows?.[chosen] || go.disabled || go.getAttribute("aria-disabled") === "true") return;
+  // 方案正在讀（人按了「讀這份」、或右欄存好後重讀）那一小段頁面方案名字是空的：等它讀完再照讀到的那一份寫回，
+  // 不准這一按默默不見（#1994）。等的時候人又按了一次：前一次已經在寫回，這一次不跟著寫。
+  if (!window.searchSchemeName?.() && window.searchReading?.()) {
+    note("等方案讀完…");
+    await window.searchSettledRead?.();
+    if (note.last === "等方案讀完…") note("");
+    if (applying) return;
+  }
   const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
-  if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
+  if (!row || !name) { if (row) note("方案沒讀到，這一組沒有寫回；請在頂列再按「讀這份」"); return; }
+  if (window.placementStale?.()?.stale) return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
   if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   note(WRITING);
@@ -463,7 +499,11 @@ async function use(event) {
     // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
     const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
     window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
-    location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
+    // 交給 03（#2010）：網址帶第幾組（從 1 起），sessionStorage 另記一份這一組是哪一場、哪一題、照哪一套用途搜的。
+    const pick = {scheme: name, placement: chosen + 1, job_id: job.job_id, trial: row.trial ?? null,
+      purpose: data?.searched_purpose?.name ?? null, total: row.total ?? null};
+    try { sessionStorage.setItem("aosr.placementPick", JSON.stringify(pick)); } catch { /* 存不了只少一份備查，網址照樣帶 */ }
+    location.href = `/?step=03&scheme=${encodeURIComponent(name)}&placement=${chosen + 1}`;
   } catch (error) { note(`寫不回方案（方案沒有改）：${error.message}`); } finally { if (!leaving) applying = false; }
 }
 // 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
@@ -542,6 +582,7 @@ async function follow() {
   if (showRows) renderList();
   renderGo();
   renderProgress();
+  window.drawPlacementBoard?.();
   if (job && raw) await drawSearchBest(turn);
   else if (job && !restart && !showRows) renderPlacement(null, "");
 }
@@ -558,6 +599,16 @@ async function rowsForJob(turn) {
 }
 
 window.followPlacementSearch = follow;
+// 結果區（placement_view.js，#2009）讀的：這一場、細算那幾組、選第幾組、那一組的圖；有細算列、不是只看搜尋中那一題才畫。
+window.placementBoardState = () => {
+  const rows = !restart && job && !showPreview() ? data?.rows || [] : [];
+  const row = rows[chosen];
+  return {on: rows.length > 0, rows, chosen, data, job, historyMode, running: running(),
+    detail: row && job ? details.get(`${jobKey(job)}:${row.trial ?? "baseline"}`) ?? null : null};
+};
+window.choosePlacement = (index) => { if (data?.rows?.[index]) choose(index); };
+window.placementChoiceLabel = (index) => choiceLabel(index);
+window.renderPlacementGo = () => { if (data) renderGo(); };
 window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
 window.placementRunning = () => Boolean(job && RUNNING.has(job.state) && job.scheme_id === pageScheme());  // 02 這一頁這一份正在搜擺位（#1735）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。

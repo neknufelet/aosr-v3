@@ -181,12 +181,17 @@ def opening_items(scheme: Scheme, library: Sequence[LibraryEntry], chosen: Mappi
                   searched: Mapping[tuple[str, str], OpeningTreatment] | None = None) -> list[dict[str, object]]:
     """畫面要的每一扇門窗：名字、能選的處置與說明、可用的構造、現在選的（與那一場搜尋用的）。"""
     names = wall_words(scheme)
+    # 沿牆起迄（公尺）：02 小平面圖照這個畫門窗那一段；滿牆的就是整面。
+    spans = {(wall, _zone_key(zone)): list(zone.u_m) for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
+             for zone in zones if isinstance(zone, RectangleZone)}
     items = []
-    for wall, key, material, kind in _openings(scheme, library):
+    order = {"前牆": 0, "左牆": 1, "右牆": 2, "後牆": 3}
+    for wall, key, material, kind in sorted(_openings(scheme, library),
+                                            key=lambda item: (order.get(names.get(item[0], ""), 9), item[0], item[1])):
         rows = _DOOR if kind == "door" else _WINDOW
         shown = material_name(material, library).shown()
         item: dict[str, object] = {
-            "wall": wall, "key": key, "wall_name": names.get(wall, wall), "material": shown, "kind": kind,
+            "wall": wall, "key": key, "wall_name": names.get(wall, wall), "material": shown, "kind": kind, "u_m": spans.get((wall, key)),
             "kind_name": OPENING_KIND_WORDS[kind] if kind is not None else "門窗",
             "choices": [{"kind": code, "label": label, "say": say} for code, label, say in rows],
             "materials": {"sliding_panel": _entries(library, wall, door_face=False),

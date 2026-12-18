@@ -12,8 +12,11 @@ from starlette.routing import Route
 
 from aosr.gui.gradient_jobs import ActionRefused, LaunchFailed
 from aosr.gui.placement_history import placement_history_routes
-from aosr.gui.search_jobs import PAGE, SearchBusy, SearchJobs
+from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, PAGE, SearchBusy, SearchJobs
 from aosr.gui.search_openings import save_choices
+
+# app.py 一行就拿到網址與搜尋工作（那一支守 1000 行上限）。
+__all__ = ["SEARCH_MEMORY_MAX", "SearchJobHandlers", "SearchJobs", "search_job_routes"]
 
 
 def _error(message: str, code: int, **extra: object) -> JSONResponse:

@@ -128,7 +128,7 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 #ss-plan .cloud{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:6 4}
 body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒亮（上一場設定還沒回來）不准先打題數，免得晚到的把它蓋掉（#1188 第 3 條） */
 /* 搜擺位結果帶（跟 01 搜房型結果同一個樣子）：一行收斂＋小圖，左前 5 組、右選中那一組的兩張圖。 */
-#placement-result{margin:0;padding:16px 22px 12px;border-top:1px solid var(--line-strong)}
+#placement-result{margin:0 0 14px;padding:0}
 #placement-result[hidden]{display:none}
 .pr-head{display:flex;align-items:center;gap:16px;margin:0 0 10px;flex-wrap:wrap}
 .pr-head h3{margin:0;font-size:15px;font-weight:500}
@@ -236,7 +236,7 @@ body[data-ss-empty="1"] #run-log{display:none}
 #pr-room-empty[hidden]{display:none}
 #pr-run-name,.placement-history small{color:var(--soft)}
 #run-log{margin:12px 22px}
-body[data-placement-detail] :is(.ss-cols,.ss-source),body[data-placement-detail] #ss-go :is(#start,#budget-box,#ss-eta,#busy-line),
+body[data-placement-detail] :is(.ss-source,.ss-panel,#ss-edit,#ss-mode,#ss-empty),body[data-placement-detail] #ss-go :is(#start,#budget-box,#ss-eta,#busy-line),
 body[data-placement-detail] #use-first[aria-disabled=true]{display:none}
 .placement-history{margin:20px 22px}
 .placement-history-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
@@ -267,3 +267,211 @@ body[data-placement-detail] #use-first[aria-disabled=true]{display:none}
   border:1.5px solid var(--ctl-line);color:var(--ink);text-decoration:none;background:var(--ctl);font-size:13px}
 .placement-history a.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:700}
 .placement-history a.button-link:hover,.placement-nav a.button-link:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
+
+/* ===== 02 搜完的結果區（#2009，第 2／3 波預覽稿）：左邊看結果／調擺位兩種，結果區照 placement_view.js 畫。 ===== */
+body[data-placement-detail] .ss-cols{grid-template-columns:minmax(0,1fr)}
+.ss-main{position:relative}
+.ss-mode{margin:0 0 12px}
+.ss-mode[hidden]{display:none}
+.ss-main[data-view] .ss-mode{position:absolute;top:14px;right:22px;margin:0;z-index:3}
+.ss-main[data-view] .ss-views{padding-right:170px}
+.ss-main[data-view] #pr-ranking-title,.ss-main[data-view] #pr-stale,.ss-main[data-view] #pr-read-errors{margin-right:170px}
+.app .ss-mode .seg>button{padding:6px 16px;font-size:13px}
+.ss-main[data-view=results] #ss-edit{display:none}
+.ss-main[data-view=edit] #placement-result{display:none}
+body[data-pr-board] #pr-visuals,body[data-pr-board] #pr-detail{display:none}
+body[data-pr-board] .pr-cols{display:block}
+/* 有結果時進度那一塊收成一行（還在跑時照原樣），把位置留給結果區 */
+body[data-pr-board] #pr-top{grid-template-columns:minmax(0,1fr);margin:0;padding:4px 12px;flex:1 1 auto;min-width:0}
+body[data-pr-board] #pr-top>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
+body[data-pr-board] #pr-top .pr-head{gap:10px}
+body[data-pr-board] #pr-top h1{font-size:15px}
+body[data-pr-board] #pr-top p{margin:0;font-size:12.5px}
+body[data-pr-board] #pr-conv-chart{display:none}
+.num{font-variant-numeric:tabular-nums}
+/* 卡片：一定有一張選中；第一行名字與總代價，第二行三個距離（數字和單位不拆行）。 */
+body[data-pr-board] #pr-ranking-title{margin:0 0 8px;font-size:15px}
+body[data-pr-board] #pr-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;border:0;background:none}
+body[data-pr-board] #pr-list li+li{border-top:0}
+body.app[data-pr-board] #pr-list button{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:4px 8px;height:100%;
+  padding:8px 10px;border:1.5px solid var(--ctl-line);background:var(--ctl);color:var(--ink);font-weight:400;cursor:pointer}
+body.app[data-pr-board] #pr-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;
+  box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ctl-line)}
+body[data-pr-board] #pr-list .name{font-weight:700;font-size:13.5px;white-space:nowrap}
+body[data-pr-board] #pr-list .name::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;border:1.5px solid currentColor;border-radius:50%;vertical-align:-1px}
+body[data-pr-board] #pr-list [aria-pressed=true] .name::before{background:currentColor;box-shadow:inset 0 0 0 2px #f4f5f7}
+body[data-pr-board] #pr-list .cost{justify-self:end;font-size:12px}
+body[data-pr-board] #pr-list .where{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:6px;font-size:12px;white-space:nowrap}
+body[data-pr-board] #pr-list .where small{display:block;font-size:10.5px;opacity:.8}
+#pr-list .where{display:none}
+body[data-pr-board] #pr-list .where{display:grid}
+.pr-stale{margin:0 0 10px;padding:8px 12px;border:1.5px solid var(--warn);background:rgba(240,189,106,.08);color:var(--warn);font-size:13px}
+.pr-stale[hidden]{display:none}
+.ss-go>p.pr-stale-foot{flex:0 0 auto;margin:0;color:var(--warn);font-weight:500}
+.ss-go #use-first:disabled{border-color:var(--line-strong);color:var(--faint);cursor:not-allowed}
+/* 結果區的卡片與上排 */
+.pv-board{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.pv-board section,.pv-board .pv-card{margin:0}
+.pv-board[hidden]{display:none}
+.pv-card{min-width:0;padding:10px 14px 12px;border:1px solid var(--line-strong);background:var(--panel)}
+.pv-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin:0 0 6px}
+.pv-head h2,.pv-head h3{margin:0;font-size:14px;font-weight:600}
+.pv-head small{color:var(--faint);font-size:12px}
+.pv-wait,.pv-note{margin:4px 0;color:var(--soft);font-size:12.5px}
+.pv-note.warn{color:var(--warn)}
+.pv-top{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:10px}
+.pv-plan-row{display:flex;gap:12px;align-items:flex-start}
+#pv-plan{flex:1 1 auto;min-width:0}
+#pv-plan-side{flex:0 1 150px;min-width:0;font-size:12.5px;color:var(--soft)}
+.pv-plan-svg{display:block;width:100%;height:auto;max-height:200px}
+.pv-plan-svg .room{fill:none;stroke:var(--ink);stroke-width:1.5}
+.pv-plan-svg .front{stroke:var(--ink);stroke-width:4}
+.pv-plan-svg .word{fill:var(--soft);font-size:11.5px}
+.pv-plan-svg .opening{stroke-width:5}
+.pv-plan-svg .opening.window{stroke:var(--c1)}
+.pv-plan-svg .opening.door{stroke:var(--c4)}
+.pv-plan-svg .opening.treated{stroke-dasharray:5 2}
+.pv-plan-svg .speaker{fill:var(--sunk);stroke:var(--ink);stroke-width:1.5}
+.pv-plan-svg .seat{fill:none;stroke:var(--ink);stroke-width:1.6}
+.pv-plan-svg .around{fill:none;stroke:var(--faint);stroke-width:1}
+.pv-dims{display:grid;grid-template-columns:auto auto;gap:4px 10px;margin:0 0 8px}
+.pv-dims dt{color:var(--faint)}
+.pv-dims dd{margin:0;text-align:right;color:var(--ink);white-space:nowrap}
+.pv-key-line{margin:4px 0}
+.pv-dot{display:inline-block;width:7px;height:7px;margin-right:6px;border:1px solid var(--faint);border-radius:50%}
+.pv-openings{margin:6px 0 0;padding:0;list-style:none}
+.pv-openings li{margin:3px 0}
+.pv-swatch{display:inline-block;width:12px;height:0;margin-right:6px;vertical-align:middle;border-top:4px solid var(--c1)}
+.pv-swatch.door{border-top-color:var(--c4)}
+.pv-swatch.treated{border-top-style:dashed}
+.pv-split{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center;margin:0 0 8px}
+.pv-axis{padding:5px 4px;border:1px solid var(--line-strong);text-align:center}
+.pv-axis .k{display:block;font-size:11.5px;color:var(--faint);white-space:nowrap}
+.pv-axis b{display:block;font-size:16px;line-height:1.25}
+.pv-axis small{display:block;font-size:10.5px;color:var(--faint);white-space:nowrap}
+.pv-axis.total{border-color:var(--ctl-line)}
+.pv-split .op{color:var(--faint)}
+.pv-zones{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.pv-zone{display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 4px;border:1px solid var(--line-strong);border-top:3px solid var(--good);text-align:center}
+.pv-zone[data-ok=false]{border-top-color:var(--warn)}
+.pv-zone .k{font-size:11.5px;color:var(--faint)}
+.pv-zone b{font-size:14.5px;line-height:1.25;white-space:nowrap}
+.pv-zone small{font-size:10.5px;color:var(--faint);white-space:nowrap}
+.pv-status{font-size:12px;line-height:1.3}
+.pv-status>*{white-space:nowrap}
+.pv-status .ok{color:var(--good)}
+.pv-status .over{color:var(--warn)}
+.pv-status small{font-size:10.5px;color:var(--faint)}
+.pv-zone small.where{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+/* 兩分頁圖：兩頁同高；窄的時候圖例自己換到圖上方那一條 */
+.pv-chart-card{--pv-chart-h:160px}
+@media (min-height:900px){.pv-chart-card{--pv-chart-h:250px}}
+@media (min-height:1060px){.pv-chart-card{--pv-chart-h:290px}}
+.pv-chart-head{align-items:center}
+.pv-tabs{display:inline-flex}
+.app .pv-tabs button{padding:5px 14px;font-size:13px;border:1.5px solid var(--ctl-line);background:var(--ctl);color:var(--ink);cursor:pointer}
+.app .pv-tabs button+button{border-left:0}
+.app .pv-tabs button[aria-selected=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+.pv-tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#pv-chart-note{color:var(--faint);font-size:12px}
+.pv-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-left:auto;font-size:12px;color:var(--soft)}
+.pv-key{white-space:nowrap}
+.pv-key i{display:inline-block;margin-right:6px;vertical-align:middle}
+.pv-key i.line{width:18px;height:0;border-top:2px solid var(--ink)}
+.pv-key i.line.around{border-top:1px solid var(--faint)}
+.pv-key i.line.original{border-top:1.5px dashed var(--faint)}
+.pv-key i.stem{width:0;height:12px;border-left:2px solid var(--ink)}
+.pv-key i.stem.faint{border-left:1px solid var(--faint)}
+.pv-key i.stem.over{border-left-color:var(--warn)}
+.pv-key i.limit{width:18px;height:0;border-top:1.5px dashed var(--soft)}
+.pv-chart-box{position:relative;height:var(--pv-chart-h)}
+.pv-chart{position:absolute;inset:0}
+.pv-chart[hidden]{display:none}
+.pv-chart .pv-wait{display:grid;place-content:center;height:100%;margin:0;background:var(--sunk)}
+.pv-svg{display:block;width:100%;height:100%}
+.pv-svg .grid{stroke:var(--line)}
+.pv-svg .grid.zero{stroke:var(--line-strong)}
+.pv-svg .tick{fill:var(--faint);font-size:11px}
+.pv-svg .band{stroke:var(--faint);stroke-width:1}
+.pv-svg .band-word{fill:var(--soft)}
+.pv-svg .curve{fill:none}
+.pv-svg .curve.main{stroke:var(--ink);stroke-width:2}
+.pv-svg .curve.around{stroke:var(--faint);stroke-width:1;stroke-opacity:.75}
+.pv-svg .curve.original{stroke:var(--faint);stroke-width:1.6;stroke-dasharray:4 4}
+.pv-svg .curve.dot{fill:var(--faint)}
+.pv-svg .hit{fill:transparent;pointer-events:all}
+.pv-svg .hover-dot{fill:var(--ink);stroke:var(--bg);stroke-width:1.5;pointer-events:none}
+.pv-svg .limit{stroke:var(--soft);stroke-width:1;stroke-dasharray:5 4}
+.pv-svg .limit-word{fill:var(--soft)}
+.pv-svg .stem{stroke:var(--faint);stroke-width:1}
+.pv-svg .stem.direct{stroke:var(--ink);stroke-width:1.6}
+.pv-svg .direct-word{fill:var(--ink)}
+.pv-svg .stem-group.first .stem{stroke:var(--ink);stroke-width:1.6}
+.pv-svg .stem-dot{fill:var(--faint)}
+.pv-svg .stem-group.first .stem-dot{fill:var(--ink)}
+.pv-svg .stem-group.over .stem{stroke:var(--warn)}
+.pv-svg .stem-group.over .stem-dot{fill:var(--warn)}
+.pv-svg .stem-hit{stroke:transparent;stroke-width:10;pointer-events:stroke}
+.pv-svg .stem-word{fill:var(--soft)}
+.pv-svg .stem-word.over{fill:var(--warn)}
+.pv-tip{position:absolute;z-index:4;transform:translate(-50%,-100%);padding:4px 8px;border:1px solid var(--line-strong);background:var(--sunk);
+  color:var(--ink);font-size:12px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
+.pv-tip[hidden]{display:none}
+/* 並排比：最低用底線加「最低」；綠只表示達標、黃只表示超過 */
+.pv-purposes{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 8px}
+.pv-chip{padding:3px 10px;border:1px solid var(--line-strong);font-size:12.5px;color:var(--soft)}
+.pv-chip.now{border-color:var(--ctl-line);color:var(--ink)}
+.pv-table-wrap{overflow-x:auto}
+.pv-compare{width:100%;border-collapse:collapse;font-size:13px}
+.pv-compare th,.pv-compare td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.pv-compare thead th{font-weight:500;color:var(--soft);text-align:right;white-space:nowrap}
+.pv-compare thead th.pv-line-head{text-align:left}
+.pv-compare tbody th{width:34%;text-align:left;font-weight:500}
+.pv-compare tbody th small{display:block;margin-top:2px;font-size:11px;font-weight:400;color:var(--faint)}
+.pv-compare td{text-align:right;white-space:nowrap}
+.pv-compare .on{background:rgba(228,229,231,.07)}
+.pv-compare thead th.on{color:var(--ink);font-weight:700}
+.pv-compare td.lowest{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.pv-low-mark{margin-left:4px;font-size:10.5px;text-decoration:none;color:var(--soft)}
+.pv-compare td.ok{color:var(--good)}
+.pv-compare td.over{color:var(--warn)}
+.pv-compare td.empty{color:var(--faint)}
+.pv-compare tr.strong td,.pv-compare tr.strong th{font-weight:700}
+/* 01 帶過來的提醒 */
+.pv-carry[hidden]{display:none}
+.pv-only{margin-left:auto;padding:1px 8px;border:1px solid var(--line-strong)}
+.pv-same{margin:0 0 10px;padding:8px 12px;border-left:4px solid var(--line-strong);background:var(--panel);font-size:13px}
+.pv-same.ok{border-left-color:var(--good)}
+.pv-same.old{border-left-color:var(--warn)}
+.pv-same small{display:block;margin-top:2px;color:var(--faint);font-size:12px}
+.pv-carry-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pv-carry .pv-card{font-size:12.5px}
+.pv-carry .past{opacity:.72}
+.pv-near{width:100%;border-collapse:collapse}
+.pv-near th,.pv-near td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+.pv-near th:first-child{text-align:left;font-weight:500}
+.pv-near thead th{color:var(--faint);font-weight:400}
+.pv-near small{display:block;font-size:10.5px;color:var(--faint);white-space:nowrap}
+.pv-near td.empty{text-align:left;color:var(--faint)}
+@media (max-width:1000px){.pv-top,.pv-carry-cols{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1180px){#pv-plan-side{flex-basis:132px}.pv-split{gap:4px}}
+/* 右欄「用途門窗」：一顆一行的全寬兩選一／三選一，選材料的下拉另起一行、寫全名 */
+.ss-panel:not([data-tab=room]) [data-ss-panel=room]{display:none}
+#room-block[hidden]{display:none}
+.ss-room>.ss-group:first-child{border-top:0;margin-top:4px;padding-top:0}
+.ss-room .ss-group small{font-weight:400;font-size:12px;color:var(--faint);margin-left:6px}
+.app .ss-full-seg{display:flex;width:100%}
+.app .ss-full-seg>button{flex:1 1 auto;padding:6px 8px;font-size:13px;white-space:nowrap}
+.ss-opening{padding:10px 0;border-top:1px solid var(--line)}
+.ss-opening:first-child{border-top:0;padding-top:2px}
+.ss-opening-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin:0 0 6px;font-size:13px}
+.ss-say{color:var(--soft);font-size:12px}
+.app .ss-panel .ss-choose{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:8px 0 0;font-size:12.5px;color:var(--soft);text-align:left}
+.ss-choose select{width:100%;max-width:100%}
+.ss-full-name{margin:4px 0 0;color:var(--ink);overflow-wrap:anywhere}
+.ss-hint{margin:6px 0 0}
+#opening-title[hidden]{display:none}
+/* 調擺位第一眼（P1）：平面圖照畫面剩下的高度畫（search_plan.js 的 fitHeight），「放大」之後照原尺寸、頁面自己捲 */
+.app .ss-views #plan-zoom{padding:6px 14px;font-size:13px}
+.app .ss-views #plan-zoom[hidden]{display:none}
+#ss-plan .speaker-word{paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}

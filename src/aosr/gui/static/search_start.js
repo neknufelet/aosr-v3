@@ -476,6 +476,9 @@ let waitingForRead = [];
 function settledRead() {
   return readDone === readSeq ? Promise.resolve() : new Promise((resolve) => waitingForRead.push(resolve));
 }
+// 頁底「用第 N 組」與橘鈕在方案讀到一半時等它讀完（#1994：那一小段方案名字是空的，按了默默沒反應）。
+window.searchSettledRead = settledRead;
+window.searchReading = () => readDone !== readSeq;
 async function loadScheme() {
   const wanted = byId("scheme-pick").value;
   if (!wanted) return;
@@ -575,6 +578,7 @@ function showForm(on) {
   byId("ss-tabs").hidden = !on;  // 右欄那排分頁跟表單一起亮（search_tabs.js）
   byId("add-keep-out").disabled = !on;
   byId("budget").disabled = !on;
+  window.drawSearchRoom?.();  // 右欄「用途門窗」那一格跟著方案讀到才亮（search_openings.js，#2009）
 }
 
 function applyRoomFromInput() {
@@ -1135,7 +1139,12 @@ async function preview() {
   }
   if (unsavedNow()) { say("form-message", UNSAVED_NOW, true); return; }
   let body;
-  try { body = readForm(); } catch (error) {
+  try {
+    body = readForm();
+    // 右欄「用途與門窗」選的門窗處置（search_openings.js）：一起送，伺服器套在交給搜尋的方案快照上（#2009）。
+    const openings = window.searchOpeningChoices?.();
+    if (openings) body.openings = openings;
+  } catch (error) {
     if (!(error instanceof FormProblem)) throw error;
     say("form-message", error.message, true);
     // 說的那一格住在右欄哪一格分頁就換過去（收在「進階」裡的就打開它），讓人看得到（Fable 審 #1683 第 3 條）。
@@ -1190,6 +1199,16 @@ async function startNow() {
   // 按下去那一刻是哪一份方案：等存檔、等檢查的時候換讀了別份，就不拿那一份開跑（Astra 補審 #1130 r2-B）。
   // 右欄剛存好、正在重讀同一份的那一小段 schemeId 暫時是 null：照表單現在裝的那一份記，下面等它存好讀完再開跑；
   // 當成沒選方案的話，那一句又被讀完清掉，這一按就無聲不見（#1993 雲端紅）。
+  // 人按了「讀這份」（或採用之後重讀）、方案還在讀：等它讀完照讀到的那一份開跑；不等的話這一句會被讀完時清掉，
+  // 這一按就無聲不見（#1994）。等的那一段橘鈕停用，讀不到照講。
+  if (!schemeId && !window.pendingSaves?.() && readDone !== readSeq) {
+    byId("start").disabled = true;
+    say("start-message", "等方案讀完…");
+    await settledRead();
+    drawBusy();
+    if (!schemeId) { say("start-message", "方案沒讀到，沒有開跑；請在頂列再按「讀這份」", true); return; }
+    say("start-message", "");
+  }
   const wanted = schemeId ?? (window.pendingSaves?.() ? loadedScheme : null);
   if (!wanted) { say("start-message", "先在頂列選一份方案", true); return; }
   const switched = () => {
@@ -1207,7 +1226,12 @@ async function startNow() {
     say("start-message", "");
     drawBusy();
     if (!stored) { say("start-message", "右欄改的沒存成，沒有開跑；格子已照存著的填回", true); return; }
-    if (!schemeId) return;
+    if (!schemeId) {
+      // 存好之後正在重讀：等重讀完再往下（#1994）；讀不到照講，不默默收掉這一按。
+      await settledRead();
+      drawBusy();
+      if (!schemeId) { say("start-message", "方案沒讀到，沒有開跑；請在頂列再按「讀這份」", true); return; }
+    }
     if (switched()) return;
   }
   if (unsavedNow()) { say("start-message", UNSAVED_NOW, true); return; }
@@ -1381,7 +1405,17 @@ async function refresh() {
   }
 }
 
+// 頂列右端照「開新房間、目前方案、材料庫」排（#2009 全站一致）：共用頂列先把頁面的方案那一塊放在開新房間前面，這一頁換過來。
+function orderTopBar() {
+  const top = document.querySelector(".app-top"), tools = top?.querySelector("[data-top-tools]"), fresh = top?.querySelector(".top-new");
+  if (!tools || !fresh || fresh.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING) return;
+  const why = fresh.nextElementSibling?.matches(".notice") ? fresh.nextElementSibling : null;
+  top.insertBefore(fresh, tools);
+  if (why) top.insertBefore(why, tools);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+  orderTopBar();
   byId("placement-history-link").addEventListener("click", async (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
