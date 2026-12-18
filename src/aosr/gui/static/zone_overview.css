@@ -716,6 +716,8 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page #zone-panel .mp-picked{position:static}
 #zone-page #zone-panel .mp-picked.mp-empty{border-color:var(--line-strong);color:var(--soft)}
 #zone-page #zone-panel h2 .mp-zone-size{display:block;margin:2px 0 0}
+/* 尺寸自成一行後標題變寬：窄的右欄（1120 寬）放不下就讓「目前…」與「不選」換到下一行，不被面板右緣切掉。 */
+#zone-page #zone-panel .zv-ehead{flex-wrap:wrap;row-gap:4px}
 #zone-page #zone-panel .zv-apply-why{font-size:13px;color:var(--soft)}
 #zone-page #zone-panel .zv-apply-why[hidden]{display:none}
 #zone-page #zone-panel button.zv-save-group{display:block;margin:0 0 8px}

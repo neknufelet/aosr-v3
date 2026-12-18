@@ -49,9 +49,17 @@ def _shot(page: Page, name: str) -> None:
         page.screenshot(path=str(Path(folder) / f"{name}.png"))
 
 
+# 面板標題那一段（區名、尺寸、狀態、不選、鎖的那一列）有沒有東西伸出面板右緣、被切掉（右欄不橫捲，伸出去就看不到）。
+_HEAD_CLIPPED = """() => { const panel = document.getElementById('zone-panel'); if (!panel) return [];
+    const edge = panel.getBoundingClientRect().right;
+    return [...panel.querySelectorAll('.zv-panel-head *')].filter(node => node.getClientRects().length && node.getBoundingClientRect().right > edge + 1)
+        .map(node => node.id || node.className || node.tagName); }"""
+
+
 def _fits(page: Page, size: str, state: str) -> None:
-    """這個狀態沒有橫向捲軸，截一張（設了 AOSR_SHOTS_DIR 才截）。"""
+    """這個狀態沒有橫向捲軸、面板標題那一段沒有被右緣切掉，截一張（設了 AOSR_SHOTS_DIR 才截）。"""
     assert page.evaluate(_NO_SIDEWAYS) == [], f"{size} {state}有橫向捲軸"
+    assert page.evaluate(_HEAD_CLIPPED) == [], f"{size} {state}面板標題那一段被右緣切掉"
     _shot(page, f"03-{size}-{state}")
 
 
