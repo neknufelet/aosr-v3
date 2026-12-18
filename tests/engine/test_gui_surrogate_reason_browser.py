@@ -268,6 +268,65 @@ def test_the_reason_entry_refuses_linked_scheme_files_in_plain_words(tmp_path: P
         assert client.post("/api/gradient/surrogate-reason", json={"scheme_id": raw.scheme_id}).status_code == 200
 
 
+def _other_purpose(scheme: Scheme) -> str:
+    """登記簿裡跟這份方案不同的那一個用途（缺件時會去找的那一格）。"""
+    from aosr.config.quality_targets import load_quality_targets
+
+    return next(item.name for item in load_quality_targets(config_path("quality_targets.toml")).purposes if item.name != scheme.purpose)
+
+
+def _linked(path: Path, outside: Path) -> None:
+    """把 ``path`` 那一件搬到資料夾外面，原位置換成指過去的連結（內容不變）。"""
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(outside)
+    path.symlink_to(outside)
+
+
+@pytest.mark.parametrize("part", ["manifest", "receipt", "elsewhere"])
+def test_the_reason_entry_refuses_every_linked_part_of_the_data(tmp_path: Path, part: str) -> None:
+    """抓第 2 輪 F6(a)：修前只核模型檔，說明檔（manifest）、驗證收據換成往資料夾外連的連結照讀，還能左右沿用或重建；
+    這一格缺件時會去看別的用途那一格，那一格的連結也照讀。三種都要回 400 白話、不露本機路徑；不經連結的同一份照常判（控制組）。"""
+    from aosr.gui.surrogate_slots import manifest_path, receipt_path, surrogate_path
+    from aosr.gui.scheme_snapshot import snapshot_scheme
+
+    draft = Scheme.model_validate(room())
+    scheme = snapshot_scheme(draft, config_path("capabilities.toml"))
+    other = _other_purpose(scheme)
+    data_dir, outside = tmp_path / "data", tmp_path / "outside"
+    placed = _place_surrogate(data_dir, scheme.model_copy(update={"purpose": other}) if part == "elsewhere" else scheme)
+    with _reason_client(data_dir) as client:
+        before = client.post("/api/gradient/surrogate-reason", json={"scheme": draft.model_dump(mode="json")})
+    assert before.status_code == 200, before.text
+    target = {"manifest": manifest_path(placed), "receipt": receipt_path(placed), "elsewhere": receipt_path(placed)}[part]
+    _linked(target, outside / target.name)
+    with _reason_client(data_dir) as client:
+        reply = client.post("/api/gradient/surrogate-reason", json={"scheme": draft.model_dump(mode="json")})
+    assert reply.status_code == 400, (part, reply.text)
+    assert "連結" in reply.json()["error"] and str(tmp_path) not in reply.text and "Errno" not in reply.text, reply.text
+    assert surrogate_path(data_dir, scheme).parent.exists() == (part != "elsewhere")
+
+
+def test_truly_missing_parts_keep_their_old_answers(tmp_path: Path) -> None:
+    """F6(a) 修補的控制組：真的缺件（不是連結）照原本那一條判——這一格缺說明檔、別的用途也沒有：第一次建；
+    這一格全缺、別的用途那一格三件齊：照它的收據講要重建。"""
+    from aosr.gui.surrogate_slots import manifest_path
+    from aosr.gui.scheme_snapshot import snapshot_scheme
+
+    draft = Scheme.model_validate(room())
+    scheme = snapshot_scheme(draft, config_path("capabilities.toml"))
+    other = _other_purpose(scheme)
+    alone, elsewhere = tmp_path / "alone", tmp_path / "elsewhere"
+    manifest_path(_place_surrogate(alone, scheme)).unlink()
+    _place_surrogate(elsewhere, scheme.model_copy(update={"purpose": other}))
+    answers = {}
+    for data_dir in (alone, elsewhere):
+        with _reason_client(data_dir) as client:
+            reply = client.post("/api/gradient/surrogate-reason", json={"scheme": draft.model_dump(mode="json")})
+        assert reply.status_code == 200, reply.text
+        answers[data_dir.name] = (reply.json()["state"], reply.json()["known"])
+    assert answers == {"alone": ("first", [FIRST_KNOWN]), "elsewhere": ("rebuild", [OTHER_PURPOSE_TEXT])}, answers
+
+
 # ---- 第 1 輪審查（PR #2016）F3：換方案不畫上一份的原因；空回答之後還會再問 ----
 
 def _said(route: Route) -> dict[str, object]:
@@ -327,6 +386,49 @@ def test_switching_schemes_never_paints_the_old_schemes_reason(tmp_path: Path, b
             route.fulfill(json=_said(route))
         page.wait_for_timeout(400)
         expect(text).to_have_text(f"判的是 {ROOM}")
+        assert watched.page_errors == [], watched.page_errors
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0)], ids=["asked-order", "reversed"])
+def test_going_a_b_a_keeps_the_last_answer_for_a(tmp_path: Path, browser: Browser, order: tuple[int, int, int]) -> None:
+    """抓第 2 輪 F3：同尺寸、只差聲速的兩間房快速 A → B → A，三次回覆都扣著，照發問順序或反過來放：最後留著的要是
+    最後那一次 A 的回答（修前前後兩次 A 同鍵，第一次 A 晚到時看方案物件換過，把最後那一次 A 的鍵清掉，真正的回答回來被丟，
+    頁底空白）。B 與第一次 A 的回答怎樣都不准畫。"""
+    from tests.engine._input_step import in_step
+    from tests.engine._opening_cases import WINDOW
+    from tests.engine._zone_symmetry_room import NAME as ROOM
+    from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+    from tests.engine.test_gui_zone_opening_lock_browser import _room
+    from tests.engine.test_gui_zone_overview_tasks_browser import _library, _settled
+
+    _library(tmp_path)
+    for name, speed in ((ROOM, 343.0), ("bbb", 350.0)):
+        document = _room(WINDOW)
+        document["scheme_id"] = name
+        cast(dict[str, object], document["scene"])["sound_speed_m_s"] = speed
+        _write(tmp_path, document)
+    held: list[Route] = []
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1280) as watched:
+        page = watched.page
+        _open_scheme(page, ROOM)
+        page.route("**/api/gradient/surrogate-reason", lambda route: held.append(route))
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        page.wait_for_timeout(500)
+        for name in ("bbb", ROOM):
+            page.evaluate("async name => { await openScheme(name); window.openZoneOverview(); }", name)
+            _settled(page)
+            page.wait_for_timeout(650)
+        asked = [cast(dict[str, dict[str, object]], route.request.post_data_json)["scheme"]["scheme_id"] for route in held]
+        assert asked == [ROOM, "bbb", ROOM], asked
+        for index in order:
+            held[index].fulfill(json={"state": "reuse", "line": f"第 {index} 次的回答"})
+            page.wait_for_timeout(400)
+        text = page.locator("#zone-result #zone-surrogate-text")
+        expect(text).to_have_text("第 2 次的回答")
+        page.wait_for_timeout(400)
+        expect(text).to_have_text("第 2 次的回答")
+        assert page.evaluate("() => scheme.scheme_id") == ROOM
         assert watched.page_errors == [], watched.page_errors
 
 

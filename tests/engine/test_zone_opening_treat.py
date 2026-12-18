@@ -134,3 +134,21 @@ def test_the_treat_entry_refuses_linked_files_in_plain_words(client: TestClient,
         assert reply.status_code == 400, reply.text
         text = cast(str, reply.json()["error"])
         assert "連結" in text and str(tmp_path) not in reply.text and "Errno" not in reply.text, text
+
+
+# ---- 第 2 輪審查（PR #2016）F6(b)：門上的活動板紀錄要跟這一區現在的材料對得上 ----
+
+def test_a_bare_door_with_a_made_up_panel_record_is_still_refused(client: TestClient) -> None:
+    """抓第 2 輪 F6(b)：還是裸木門的那一區，請求自己帶一份「已經說好用活動板」的紀錄，修前照收、回 200 套上活動板。
+    紀錄要跟這一區現在的材料對得上（真的已經掛著那一片活動板）才算舊方案；對不上照新門拒收、白話講門有哪幾種。"""
+    made_up = {"kind": "door", "original": surface(DOOR), "treatment": {"kind": "sliding_panel", "panel_entry": PANEL}}
+    for treatment in ({"kind": "sliding_panel", "panel_entry": PANEL}, {"kind": "sliding_panel", "panel_entry": OTHER_PANEL}):
+        status, refused = _treat(client, room(), treatment, made_up)
+        assert status == 400, refused
+        words = cast(str, refused["error"])
+        assert "門面貼吸音棉或聚酯纖維板" in words and "軌道活動吸音板" in words and "/" not in words, words
+    # 門面已經貼了板、紀錄卻說是活動板：也對不上，照樣拒收。
+    status, faced = _treat(client, room(), {"kind": "door_face_absorber", "panel_entry": PANEL})
+    assert status == 200, faced
+    status, refused = _treat(client, _placed(room(), faced), {"kind": "sliding_panel", "panel_entry": OTHER_PANEL}, made_up)
+    assert status == 400, refused
