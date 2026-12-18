@@ -388,6 +388,9 @@ body[data-pr-board] #pr-list .where{display:grid}
 .pv-chart{position:absolute;inset:0}
 .pv-chart[hidden]{display:none}
 .pv-chart .pv-wait{display:grid;place-content:center;height:100%;margin:0;background:var(--sunk)}
+/* 那一組的圖讀不到（PR #2011 F6）：原因加「重試」，置中在圖區 */
+.pv-failed{color:var(--warn);text-align:center;gap:8px}
+.pv-failed .pv-retry{justify-self:center}
 .pv-svg{display:block;width:100%;height:100%}
 .pv-svg .grid{stroke:var(--line)}
 .pv-svg .grid.zero{stroke:var(--line-strong)}

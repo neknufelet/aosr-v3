@@ -9,12 +9,16 @@
   那一筆就不算數，不會套到別的東西上。
 - 開跑時本文多一格 ``openings``：用 ``treat_openings`` 套在交給搜尋的方案快照上，使用者的方案檔一個字不動；這一場套了什麼
   記在搜尋工作資料夾的 ``openings.json``。舊搜尋沒有這一份，當成全部原樣。
+- 第 1 輪審查返工（PR #2011）：存檔一律記下方案裡每一扇門窗（沒選的記原樣，帶那一片的指紋），網頁才能雙向比對「搜尋時那幾扇」
+  與「現在這幾扇」（F4）；「沒記」「讀不回」「材料庫已沒有那一筆」分開講。每一扇只收它那一種的處置（木門不收軌道板，F8）。
+  檔案系統的錯（同名資料夾、讀寫不了）一律換成白話，不傳系統原文與路徑（F9）；工作資料夾寫側檔前再核一次整條路（F10）。
 
 評分、排序、門檻與物理一行不動：用途的兩套門檻照登記簿讀，這裡只拿來給畫面看。側檔讀寫一律走 ``own_path``（拒連結、拒跳出資料夾），
 錯誤訊息不帶本機路徑。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from functools import cache
@@ -58,6 +62,9 @@ _DOOR: Final[tuple[tuple[TreatmentKind, str, str], ...]] = (
     (DOOR_FACE, "門面貼板", "貼在門扇上，不影響開門"))
 DOOR_FACE_HINT: Final = "門面貼板可用吸音棉或聚酯纖維板"
 LIBRARY_HINT: Final = "要用的構造不在清單裡，先到右上「材料庫」新增"
+_LABELS: Final = {code: label for code, label, _ in (*_DOOR, *_WINDOW)}
+_NAMED: Final = ("sliding_panel", DOOR_FACE)
+UNREADABLE: Final = "門窗處置的存檔讀不回，請重選一次"
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 
@@ -151,16 +158,31 @@ def _choice_path(data_dir: Path, scheme_id: str) -> Path:
         raise OpeningChoiceRefused(str(error)) from error
 
 
-def _read(path: Path, scheme_id: str) -> OpeningChoices:
-    if not path.is_file():
-        return OpeningChoices(scheme_id=scheme_id)
+def _load(path: Path, scheme_id: str) -> OpeningChoices | None:
+    """存檔讀回來；真的沒有這個檔才回 ``None``（F9：同名資料夾、讀寫不了都是讀不回，不當成沒有紀錄）。"""
     try:
-        found = OpeningChoices.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError) as error:
-        raise OpeningChoiceRefused("門窗處置的存檔讀不回，請重選一次") from error
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise OpeningChoiceRefused(UNREADABLE) from error
+    try:
+        found = OpeningChoices.model_validate_json(raw)
+    except ValidationError as error:
+        raise OpeningChoiceRefused(UNREADABLE) from error
     if found.scheme_id != scheme_id:
         raise OpeningChoiceRefused("門窗處置的存檔不是這一份方案的，請重選一次")
     return found
+
+
+def _read(path: Path, scheme_id: str) -> OpeningChoices:
+    found = _load(path, scheme_id)
+    return OpeningChoices(scheme_id=scheme_id) if found is None else found
+
+
+def _mark(material: SurfaceMaterial) -> str:
+    """那一片門窗的指紋：同一面牆、同一區換了別的門窗，指紋就不一樣（網頁拿來比搜尋時跟現在是不是同一片）。"""
+    return hashlib.sha256(material.model_dump_json().encode("utf-8")).hexdigest()[:16]
 
 
 def _still_there(choices: OpeningChoices, openings: Sequence[tuple[str, str, SurfaceMaterial, OpeningKind | None]]) -> dict[tuple[str, str], OpeningTreatment]:
@@ -177,6 +199,18 @@ def _treatment(item: OpeningTreatment | None) -> dict[str, object]:
     return {"kind": "original"} if item is None else item.model_dump(mode="json")
 
 
+def _problem(item: OpeningTreatment | None, rows: Sequence[tuple[TreatmentKind, str, str]],
+             materials: Mapping[str, list[dict[str, str]]]) -> str:
+    """存著的處置現在還用不用得了（F4（d）、F8）：這一種門窗不收這個處置、或那一筆構造材料庫裡已經沒有（不能用）就照講。"""
+    if item is None or item.kind == "original":
+        return ""
+    if item.kind not in {code for code, _, _ in rows}:
+        return f"存著的「{_LABELS.get(item.kind, item.kind)}」這一扇不能用，請重選"
+    if item.kind in _NAMED and item.panel_entry not in {entry["id"] for entry in materials.get(item.kind, [])}:
+        return f"存著的構造「{item.panel_entry}」已不在材料庫（或不能用在這裡），請重選一筆"
+    return ""
+
+
 def opening_items(scheme: Scheme, library: Sequence[LibraryEntry], chosen: Mapping[tuple[str, str], OpeningTreatment],
                   searched: Mapping[tuple[str, str], OpeningTreatment] | None = None) -> list[dict[str, object]]:
     """畫面要的每一扇門窗：名字、能選的處置與說明、可用的構造、現在選的（與那一場搜尋用的）。"""
@@ -190,13 +224,14 @@ def opening_items(scheme: Scheme, library: Sequence[LibraryEntry], chosen: Mappi
                                             key=lambda item: (order.get(names.get(item[0], ""), 9), item[0], item[1])):
         rows = _DOOR if kind == "door" else _WINDOW
         shown = material_name(material, library).shown()
+        materials = {"sliding_panel": _entries(library, wall, door_face=False),
+                     DOOR_FACE: _entries(library, wall, door_face=True) if kind == "door" else []}
         item: dict[str, object] = {
             "wall": wall, "key": key, "wall_name": names.get(wall, wall), "material": shown, "kind": kind, "u_m": spans.get((wall, key)),
-            "kind_name": OPENING_KIND_WORDS[kind] if kind is not None else "門窗",
-            "choices": [{"kind": code, "label": label, "say": say} for code, label, say in rows],
-            "materials": {"sliding_panel": _entries(library, wall, door_face=False),
-                          DOOR_FACE: _entries(library, wall, door_face=True) if kind == "door" else []},
-            "hint": DOOR_FACE_HINT if kind == "door" else "", "chosen": _treatment(chosen.get((wall, key)))}
+            "kind_name": OPENING_KIND_WORDS[kind] if kind is not None else "門窗", "original_mark": _mark(material),
+            "choices": [{"kind": code, "label": label, "say": say} for code, label, say in rows], "materials": materials,
+            "hint": DOOR_FACE_HINT if kind == "door" else "", "chosen": _treatment(chosen.get((wall, key))),
+            "problem": _problem(chosen.get((wall, key)), rows, materials)}
         if searched is not None:
             item["searched"] = _treatment(searched.get((wall, key)))
         items.append(item)
@@ -211,7 +246,7 @@ def opening_facts(data_dir: Path, scheme: Scheme) -> dict[str, object]:
         openings = _openings(scheme, library)
         chosen = _still_there(_read(_choice_path(data_dir, scheme.scheme_id), scheme.scheme_id), openings)
         reply["openings"] = {"state": "done", "reason": "", "library_hint": LIBRARY_HINT,
-                             "items": opening_items(scheme, library, chosen)}
+                             "items": opening_items(scheme, library, chosen), "wall_names": wall_words(scheme)}
     except (OpeningChoiceRefused, OSError, ValueError) as error:
         reply["openings"] = {"state": "failed", "reason": without_paths(str(error)), "items": []}
     return reply
@@ -227,8 +262,10 @@ def _asked(raw: object) -> list[_Asked]:
 
 
 def _choices(scheme: Scheme, library: Sequence[LibraryEntry], raw: object) -> OpeningChoices:
-    """網頁送來的處置核一遍：每一筆都要是方案裡現在那一扇門窗、同一扇只准一筆，處置本身照 ``treat_openings`` 試套一次。"""
-    openings = {(wall, key): material for wall, key, material, _ in _openings(scheme, library)}
+    """網頁送來的處置核一遍：每一筆都要是方案裡現在那一扇門窗、同一扇只准一筆、只收那一種門窗能選的處置（窗與木門分開，存檔與
+    開跑共用這一份白名單，F8），處置本身照 ``treat_openings`` 試套一次。沒送到的門窗記成原樣：記下的是方案裡每一扇（F4 雙向比對）。"""
+    openings = {(wall, key): (material, kind) for wall, key, material, kind in _openings(scheme, library)}
+    names = wall_words(scheme)
     saved: dict[tuple[str, str], SavedOpening] = {}
     for item in _asked(raw):
         place = (item.wall, item.key)
@@ -236,11 +273,19 @@ def _choices(scheme: Scheme, library: Sequence[LibraryEntry], raw: object) -> Op
             raise OpeningChoiceRefused(f"方案裡沒有「{item.wall} {item.key}」這一扇門窗；請重新整理後再選")
         if place in saved:
             raise OpeningChoiceRefused(f"「{item.wall} {item.key}」送了兩次處置")
+        material, kind = openings[place]
+        rows = _DOOR if kind == "door" else _WINDOW
+        if item.kind not in {code for code, _, _ in rows}:
+            name = f"{names.get(item.wall, item.wall)}{OPENING_KIND_WORDS[kind] if kind is not None else '門窗'}"
+            raise OpeningChoiceRefused(f"「{name}」不能選「{_LABELS.get(item.kind, item.kind)}」；可選{'、'.join(label for _, label, _ in rows)}")
         try:
             treatment = OpeningTreatment(kind=item.kind, panel_entry=item.panel_entry)
         except ValidationError as error:
             raise OpeningChoiceRefused("；".join(str(part["msg"]).removeprefix("Value error, ") for part in error.errors())) from error
-        saved[place] = SavedOpening(wall=item.wall, key=item.key, original=openings[place], treatment=treatment)
+        saved[place] = SavedOpening(wall=item.wall, key=item.key, original=material, treatment=treatment)
+    for (wall, key), (material, _) in openings.items():
+        if (wall, key) not in saved:
+            saved[(wall, key)] = SavedOpening(wall=wall, key=key, original=material, treatment=OpeningTreatment(kind="original"))
     choices = OpeningChoices(scheme_id=scheme.scheme_id, openings=tuple(saved.values()))
     treated(scheme, choices, library)
     return choices
@@ -266,8 +311,11 @@ def save_choices(data_dir: Path, scheme: Scheme, body: object) -> dict[str, obje
     library = _library(data_dir)
     choices = _choices(scheme, library, raw)
     path = _choice_path(data_dir, scheme.scheme_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(_choice_path(data_dir, scheme.scheme_id), choices.model_dump_json())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(_choice_path(data_dir, scheme.scheme_id), choices.model_dump_json())
+    except OSError as error:  # 同名資料夾佔了位置、磁碟寫不進去（F9）：白話講，不傳系統原文與路徑
+        raise OpeningChoiceRefused("門窗處置存不進去（檔案讀寫不了），這次沒有存；請再試一次") from error
     return opening_facts(data_dir, scheme)
 
 
@@ -281,10 +329,18 @@ def search_snapshot(data_dir: Path, scheme: Scheme, text: str, body: object) -> 
     return (text if changed is scheme else json.dumps(changed.model_dump(mode="json"), ensure_ascii=False, indent=1)), choices
 
 
-def write_searched(job_dir: Path, choices: OpeningChoices | None) -> None:
-    """這一場用的處置記在搜尋工作資料夾；本文沒帶處置的不寫（舊搜尋同一個樣子）。"""
-    if choices is not None:
-        write_text_atomic(job_dir / SEARCHED_FILE, choices.model_dump_json())
+def write_searched(data_dir: Path, job_dir: Path, choices: OpeningChoices | None) -> None:
+    """這一場用的處置記在搜尋工作資料夾；本文沒帶處置的不寫（舊搜尋同一個樣子）。寫之前從 ``data_dir`` 起再核一次整條路（F10）。"""
+    if choices is None:
+        return
+    try:
+        path = own_path(data_dir, job_dir / SEARCHED_FILE)
+    except OutsideFolder as error:
+        raise OpeningChoiceRefused(str(error)) from error
+    try:
+        write_text_atomic(path, choices.model_dump_json())
+    except OSError as error:
+        raise OpeningChoiceRefused("這一場用的門窗處置記不下來（檔案讀寫不了）") from error
 
 
 def searched_choices(data_dir: Path, job_dir: Path, scheme_id: str) -> dict[str, object]:
@@ -297,3 +353,16 @@ def searched_choices(data_dir: Path, job_dir: Path, scheme_id: str) -> dict[str,
     return {"state": "done", "reason": "", "openings": [
         {"wall": item.wall, "key": item.key, **_treatment(item.treatment)} for item in found.openings
         if item.treatment.kind != "original"]}
+
+
+def searched_places(data_dir: Path, job_dir: Path, scheme_id: str) -> dict[str, object]:
+    """那一場開跑時方案裡有哪幾扇門窗（牆、區、那一片的指紋；F4 雙向比對用）。``absent``：舊搜尋沒記（只能當全部原樣、比不了
+    門窗有沒有拿掉）；``failed``：記了卻讀不回，網頁要判成不能採用。"""
+    try:
+        found = _load(own_path(data_dir, job_dir / SEARCHED_FILE), scheme_id)
+    except (OutsideFolder, OpeningChoiceRefused) as error:
+        return {"state": "failed", "reason": without_paths(str(error)), "places": []}
+    if found is None:
+        return {"state": "absent", "reason": "", "places": []}
+    return {"state": "done", "reason": "", "places": [
+        {"wall": item.wall, "key": item.key, "original_mark": _mark(item.original)} for item in found.openings]}

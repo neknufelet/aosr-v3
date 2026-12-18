@@ -476,19 +476,35 @@ let waitingForRead = [];
 function settledRead() {
   return readDone === readSeq ? Promise.resolve() : new Promise((resolve) => waitingForRead.push(resolve));
 }
+// 等「讀完哪一份」（PR #2011 F2）：按下那一刻正在讀的是哪一份就記哪一份；等的時候換讀了別份，當下回 "switched"（不等別份讀完、
+// 不准把這一按移到別份方案上）；讀完同一份回 "read"，讀不成回 "failed"。
+let readingName = null;
+let readWatchers = [];
+function settledReadOf(target) {
+  return new Promise((resolve) => {
+    if (readDone === readSeq) resolve(schemeId === target ? "read" : "failed");
+    else readWatchers.push({target, resolve});
+  });
+}
 // 頁底「用第 N 組」與橘鈕在方案讀到一半時等它讀完（#1994：那一小段方案名字是空的，按了默默沒反應）。
 window.searchSettledRead = settledRead;
+window.searchSettledReadOf = settledReadOf;
 window.searchReading = () => readDone !== readSeq;
+window.searchReadingName = () => readingName;
 async function loadScheme() {
   const wanted = byId("scheme-pick").value;
   if (!wanted) return;
+  readWatchers = readWatchers.filter((watch) => watch.target === wanted || void watch.resolve("switched"));
+  readingName = wanted;
   const mine = ++readSeq;
   try { await readScheme(wanted, mine); } finally {
     if (mine === readSeq) {
       readDone = mine;
-      const waiting = waitingForRead;
+      const waiting = waitingForRead, watchers = readWatchers;
       waitingForRead = [];
+      readWatchers = [];
       for (const resolve of waiting) resolve();
+      for (const watch of watchers) watch.resolve(schemeId === watch.target ? "read" : "failed");
     }
   }
 }
@@ -1142,6 +1158,9 @@ async function preview() {
   try {
     body = readForm();
     // 右欄「用途與門窗」選的門窗處置（search_openings.js）：一起送，伺服器套在交給搜尋的方案快照上（#2009）。
+    // 讀不回或存著的構造用不了：不檢查、不開跑，照講去哪裡重設（PR #2011 F4，不准默默當成全部原樣）。
+    const blocked = window.searchOpeningProblem?.();
+    if (blocked) { say("form-message", blocked, true); window.showSearchTab?.("room"); return; }
     const openings = window.searchOpeningChoices?.();
     if (openings) body.openings = openings;
   } catch (error) {
@@ -1201,12 +1220,23 @@ async function startNow() {
   // 當成沒選方案的話，那一句又被讀完清掉，這一按就無聲不見（#1993 雲端紅）。
   // 人按了「讀這份」（或採用之後重讀）、方案還在讀：等它讀完照讀到的那一份開跑；不等的話這一句會被讀完時清掉，
   // 這一按就無聲不見（#1994）。等的那一段橘鈕停用，讀不到照講。
+  // 等的時候換讀了別份方案：當下取消、請人再按一次，不准照別份開跑（PR #2011 F2）；同一份讀完照舊接著開跑。
   if (!schemeId && !window.pendingSaves?.() && readDone !== readSeq) {
+    const target = readingName;
     byId("start").disabled = true;
     say("start-message", "等方案讀完…");
-    await settledRead();
+    const read = await settledReadOf(target);
     drawBusy();
-    if (!schemeId) { say("start-message", "方案沒讀到，沒有開跑；請在頂列再按「讀這份」", true); return; }
+    if (read === "switched") {
+      // 當下就講；別份讀完時 readScheme 會清掉這一行（changed），讀完再講一次，不讓這一按無聲不見（#1994 原本的毛病）。
+      const words = `等的時候換讀了別份方案，「${target}」這次沒有開跑；要跑現在這一份就再按一次`;
+      say("start-message", words, true);
+      await settledRead();
+      drawBusy();
+      say("start-message", words, true);
+      return;
+    }
+    if (read !== "read") { say("start-message", "方案沒讀到，沒有開跑；請在頂列再按「讀這份」", true); return; }
     say("start-message", "");
   }
   const wanted = schemeId ?? (window.pendingSaves?.() ? loadedScheme : null);

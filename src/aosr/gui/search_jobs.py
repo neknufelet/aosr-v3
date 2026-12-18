@@ -56,7 +56,7 @@ from aosr.gui.room_search import (
 )
 from aosr.gui.scheme_store import DESIGN_FIELD, take_design
 from aosr.gui.search_exec import Chain, ChainStep, StepName
-from aosr.gui.search_openings import opening_facts, search_snapshot, searched_choices, write_searched
+from aosr.gui.search_openings import opening_facts, search_snapshot, searched_choices, searched_places, write_searched
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.stage_one_handoff import reminders, remember_adoption, retire_handoffs, revive_handoffs
 from aosr.gui.wall_words import front_wall_guess
@@ -73,6 +73,7 @@ from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
 from aosr.search.run import IDENTITY_RESTART_NOTICE, SearchStatus
 from aosr.search.select import select_refined
 from aosr.search.settings import SearchSettings
+from aosr.search.stage_one_nearby import own_path
 from aosr.search.store import (
     REFINE_STOP_FILE, STOP_FILE, SearchStore, check_search_axis, checked_inputs, fill_settings_document,
 )
@@ -557,9 +558,11 @@ class SearchJobs:
                 raise SearchBusy(busy)
             job_id = uuid.uuid4().hex
             directory = self._dir(job_id)
+            # 建資料夾、寫任何快照之前，從資料夾根起逐段核（search-jobs 是連到別處的連結就拒收、不發動，PR #2011 F10）。
+            own_path(self.data_dir, directory / "steps")
             (directory / "steps").mkdir(parents=True)
             write_text_atomic(directory / "scheme.json", searched)
-            write_searched(directory, openings)
+            write_searched(self.data_dir, directory, openings)
             write_text_atomic(directory / "settings.json", settings.model_dump_json(indent=1))
             self.searches.mkdir(parents=True, exist_ok=True)
             self.modal_cache.mkdir(parents=True, exist_ok=True)
@@ -726,8 +729,10 @@ class SearchJobs:
     def placements(self, job_id: str) -> dict[str, object]:
         """02 搜擺位結果帶：收斂與細算前 5 組。"""
         try:
+            scheme_id = self._job(job_id).scheme_id
             return (placement_rows(self._placement_folder(job_id)) | self._elapsed(job_id)
-                    | {"searched_openings": searched_choices(self.data_dir, self._dir(job_id), self._job(job_id).scheme_id)})
+                    | {"searched_openings": searched_choices(self.data_dir, self._dir(job_id), scheme_id),
+                       "searched_places": searched_places(self.data_dir, self._dir(job_id), scheme_id)})
         except (PlacementRefused, OSError, ValueError) as error:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 

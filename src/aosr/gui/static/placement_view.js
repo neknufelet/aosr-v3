@@ -5,7 +5,9 @@
    - 整寬一張圖、標題列兩個分頁（低頻曲線／早期反射 0–20 ms），兩頁同高；滑過讀頻率、是誰、幾 dB。
    - 並排比、01 帶過來的提醒。
    - 用途或門窗處置改過、還沒重新搜：黃框、頁底一句、採用鈕停用是同一個狀態（placementStale，search_results.js 的 renderGo 照它停用）。
-   數字只照伺服器給的畫，不在這裡重算分數、不改排序與門檻；平面和曲線的座位點數各自照實際點數寫。 */
+   數字只照伺服器給的畫，不在這裡重算分數、不改排序與門檻；平面和曲線的座位點數各自照實際點數寫。
+   第 1 輪審查返工（PR #2011）：存檔途中的用途門窗、側檔讀不回、門窗拿掉或換過、構造不在材料庫都算要重新搜（F1、F4）；
+   達標與顏色照沒取整的超標判（F5）；那一組的圖分「讀取中／讀不到（給重試）／讀到」三態（F6）；小平面的左右字避開每一段牆（F7）。 */
 (() => {
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -45,6 +47,13 @@ function svg(width, height, label) {
   return node;
 }
 const wait = (text) => el("p", {class: "pv-wait", text});
+// 那一組的圖讀不到（F6）：在圖區直接講原因、給「重試」，不准一直停在「讀這一組的圖…」。
+const failedBox = (problem) => el("div", {class: "pv-wait pv-failed", role: "alert"},
+  el("span", {text: `這一組的圖讀不到：${problem}`}), el("button", {type: "button", class: "pv-retry"}, "重試"));
+const pending = (state, loading) => (state.failure ? failedBox(state.failure) : wait(loading));
+// 超過門檻多少：比顯示的最小刻度還小也照講「小於 0.1」，不准取整成 0.0（F5）。
+const overWords = (value) => (value > 0 && value < 0.05 ? `<${NB}0.1` : fixed(value));
+const GONE = "存著的構造已不在材料庫，請重選";
 
 let view = "results";   // 有結果時左邊看結果還是調擺位
 let tab = "low";        // 圖看哪一頁；換組不換頁
@@ -56,7 +65,8 @@ let lastStale = {stale: false, reasons: []};
 function purposes() { return window.searchFacts?.()?.purposes || []; }
 function viewing(state) {
   const facts = window.searchFacts?.(), searched = state?.data?.searched_purpose;
-  const found = !state?.historyMode && facts?.purpose ? purposes().find((item) => item.name === facts.purpose) : null;
+  const purpose = window.searchPurposeNow?.() ?? facts?.purpose;
+  const found = !state?.historyMode && purpose ? purposes().find((item) => item.name === purpose) : null;
   if (found) return {name: found.name, label: found.label, thresholds: found.thresholds_db, window: found.window_ms};
   return {name: searched?.name ?? null, label: searched?.label ?? "搜尋時的用途", thresholds: searched?.thresholds_db ?? null, window: null};
 }
@@ -67,26 +77,49 @@ function treatmentWord(item, treatment) {
 }
 // 用途、門窗處置跟那一場搜尋時不一樣就要重新搜。伺服器沒給那一場用的（舊考卷、舊回覆）就不判，不准把採用鈕無故鎖住；
 // 方案正在重讀（searchFacts 暫時是空的）照上一次的判斷，採用鈕不准在那一小段閃成能按。
+// 「現在選的」連存檔還在路上的那一筆一起算（F1）；側檔讀不回、門窗拿掉或換過、存著的構造用不了都判成不能採用（F4）。
+const nowChoice = (item) => window.searchOpeningNow?.(item) ?? item.chosen ?? {kind: "original"};
+const unusable = (item, now) => (["sliding_panel", "door_face_absorber"].includes(now.kind)
+  && !(item.materials?.[now.kind] || []).some((entry) => entry.id === now.panel_entry));
+function openingReasons(state, facts) {
+  const reasons = [], found = facts.openings, asked = state.data?.searched_openings, places = state.data?.searched_places;
+  if (found && found.state !== "done") reasons.push(found.reason || "現在的門窗處置讀不回");
+  const broken = [asked, places].some((record) => record?.state === "failed");
+  if (broken) reasons.push("那一場搜尋記的門窗處置讀不回，比不出改了什麼");
+  const items = found?.state === "done" && Array.isArray(found.items) ? found.items : [];
+  for (const item of items) {
+    const now = nowChoice(item), same = now.kind === (item.chosen?.kind ?? "original") && (now.panel_entry ?? null) === (item.chosen?.panel_entry ?? null);
+    const problem = (same && item.problem) || (unusable(item, now) ? GONE : "");
+    if (problem) reasons.push(`${item.wall_name}${item.kind_name}${problem}`);
+  }
+  if (broken || asked?.state !== "done" || found?.state !== "done") return reasons;
+  // 雙向比：那一場記的每一扇（含原樣的與指紋）跟現在這幾扇；舊搜尋沒記（absent）只比處置。
+  const key = (item) => `${item.wall}:${item.key}`, before = new Map((asked.openings || []).map((item) => [key(item), item]));
+  const marks = places?.state === "done" ? new Map(places.places.map((item) => [key(item), item.original_mark])) : null;
+  const here = new Set(items.map(key));
+  for (const place of new Set([...before.keys(), ...(marks?.keys() ?? [])])) {
+    if (!here.has(place)) reasons.push(`搜尋時${found.wall_names?.[place.split(":")[0]] ?? ""}的一扇門窗現在找不到了`);
+  }
+  for (const item of items) {
+    const name = `${item.wall_name}${item.kind_name}`;
+    if (marks && !marks.has(key(item))) { reasons.push(`${name}是搜尋之後才有的`); continue; }
+    if (marks && marks.get(key(item)) !== item.original_mark) { reasons.push(`${name}換過了`); continue; }
+    const was = before.get(key(item)) ?? {kind: "original"}, now = nowChoice(item);
+    if (was.kind !== now.kind || (was.panel_entry ?? null) !== (now.panel_entry ?? null)) reasons.push(`${name}改成${treatmentWord(item, now)}`);
+  }
+  return reasons;
+}
 function stale() {
   const state = window.placementBoardState?.();
   if (!state?.on || state.historyMode || state.running) { lastStale = {stale: false, reasons: []}; return lastStale; }
   const facts = window.searchFacts?.();
   if (!facts) return lastStale;
   if (state.job?.scheme_id && state.job.scheme_id !== window.searchSchemeName?.()) { lastStale = {stale: false, reasons: []}; return lastStale; }
-  const reasons = [], searched = state.data?.searched_purpose;
-  if (searched?.name && facts.purpose && searched.name !== facts.purpose) {
-    reasons.push(`用途改成${purposes().find((item) => item.name === facts.purpose)?.label ?? facts.purpose_label ?? "別的用途"}`);
+  const reasons = [], searched = state.data?.searched_purpose, purpose = window.searchPurposeNow?.() ?? facts.purpose;
+  if (searched?.name && purpose && searched.name !== purpose) {
+    reasons.push(`用途改成${purposes().find((item) => item.name === purpose)?.label ?? facts.purpose_label ?? "別的用途"}`);
   }
-  const asked = state.data?.searched_openings, items = facts.openings?.items;
-  if (asked?.state === "done" && Array.isArray(items)) {
-    const before = new Map((asked.openings || []).map((item) => [`${item.wall}:${item.key}`, item]));
-    for (const item of items) {
-      const was = before.get(`${item.wall}:${item.key}`) ?? {kind: "original"}, now = item.chosen ?? {kind: "original"};
-      if (was.kind !== now.kind || (was.panel_entry ?? null) !== (now.panel_entry ?? null)) {
-        reasons.push(`${item.wall_name}${item.kind_name}改成${treatmentWord(item, now)}`);
-      }
-    }
-  }
+  reasons.push(...openingReasons(state, facts));
   lastStale = {stale: reasons.length > 0, reasons};
   return lastStale;
 }
@@ -143,7 +176,10 @@ function drawPlan(state, label) {
   byId("pv-plan-title").textContent = `${label}擺位`;
   side.replaceChildren();
   const room = placed?.scene?.room_m;
-  if (!placed || !room) { box.replaceChildren(wait(state.detail ? "這一組沒有存下擺法" : "讀這一組的擺法…")); return; }
+  if (!placed || !room) {
+    box.replaceChildren(wait(state.detail ? "這一組沒有存下擺法" : state.failure ? "這一組的擺法讀不到" : "讀這一組的擺法…"));
+    return;
+  }
   const wall = placed.front_wall, frame = planFrame(room, wall);
   const width = Math.max(180, Math.min(320, box.clientWidth || 260)), pad = 22;
   const scale = Math.min((width - 2 * pad) / frame.wide, 150 / frame.deep);
@@ -160,7 +196,7 @@ function drawPlan(state, label) {
   for (const item of items) {
     const ends = item.u_m ? wallEnds(room, item.wall, item.u_m) : null;
     if (!ends) continue;
-    const [a, b] = ends.map(px), treated = (item.chosen?.kind ?? "original") !== "original";
+    const [a, b] = ends.map(px), treated = nowChoice(item).kind !== "original";
     plan.add("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: `opening ${item.kind ?? "window"}${treated ? " treated" : ""}`,
       "data-opening": `${item.wall}:${item.key}`});
   }
@@ -169,21 +205,38 @@ function drawPlan(state, label) {
   const main = placed.primary_m;
   const speakers = Object.entries(placed.speakers || {});
   const centre = main ? px(main)[0] : width / 2;
-  for (const [key, point] of speakers) {
+  // 先放進頁面，字框才量得到（F7）；牆段照實際外框（不一定是長方形）加前牆那一條。
+  box.replaceChildren(plan);
+  const corners = outline.map(px), walls = corners.map((point, index) => [point, corners[(index + 1) % corners.length]]);
+  walls.push([[left, pad], [left + frame.wide * scale, pad]]);
+  const taken = [{x: width / 2 - 16, y: pad - 19, width: 32, height: 15}];  // 「前牆」那兩個字
+  if (main) { const [x, y] = px(main); taken.push({x: x - 14, y: y - 6, width: 28, height: 31}); }  // 主位圓點與字
+  const marks = speakers.map(([key, point]) => {
     const [x, y] = px([point.x, point.y]), half = Math.max(5, 0.125 * scale);
     plan.add("rect", {x: x - half, y: y - half, width: 2 * half, height: 2 * half, class: "speaker", "data-speaker": key});
-    // 左、右兩個字寫在方塊外側（靠牆那一邊），不壓在方塊上；外側擠到圖邊就寫在方塊下面。
-    const word = {left: "左", right: "右"}[key] ?? key, outward = x < centre ? -1 : 1;
-    const tx = x + outward * (half + 4), room = outward < 0 ? tx - 14 >= 2 : tx + 14 <= width - 2;
-    if (room) plan.add("text", {x: tx, y: y + 4, class: "word", "text-anchor": outward < 0 ? "end" : "start"}, word);
-    else plan.add("text", {x, y: y + half + 13, class: "word", "text-anchor": "middle"}, word);
+    taken.push({x: x - half, y: y - half, width: 2 * half, height: 2 * half});
+    return {key, x, y, half};
+  });
+  for (const {key, x, y, half} of marks) {
+    // 左、右兩個字不壓方塊、不壓任何一段牆（PR #2011 F7：只看圖邊會壓到右牆）：先寫方塊內側（朝中間），
+    // 不行換下面、上面、外側；四處都不行才照內側寫。
+    const word = {left: "左", right: "右"}[key] ?? key, inward = x < centre ? 1 : -1;
+    const spots = [[x + inward * (half + 4), y + 4, inward > 0 ? "start" : "end"], [x, y + half + 13, "middle"],
+      [x, y - half - 5, "middle"], [x - inward * (half + 4), y + 4, inward > 0 ? "end" : "start"]];
+    const text = plan.add("text", {class: "word"}, word);
+    let chosenBox = null;
+    for (const [tx, ty, anchor] of [...spots, spots[0]]) {
+      text.setAttribute("x", tx); text.setAttribute("y", ty); text.setAttribute("text-anchor", anchor);
+      chosenBox = wordBox(text, tx, ty, anchor);
+      if (clear(chosenBox, width, height, walls, taken)) break;
+    }
+    taken.push(chosenBox);
   }
   if (main) {
     const [x, y] = px(main);
     plan.add("circle", {cx: x, cy: y, r: 5, class: "seat"});
     plan.add("text", {x, y: Math.min(height - 4, y + 19), class: "word", "text-anchor": "middle"}, "主位");
   }
-  box.replaceChildren(plan);
   const params = row.params || {};
   const facts = [["離前牆", params.front_distance], ["間距", params.spacing], ["離喇叭", params.listening_distance]];
   const list = el("dl", {class: "pv-dims num"});
@@ -196,11 +249,35 @@ function drawPlan(state, label) {
     const openings = el("ul", {class: "pv-openings"});
     for (const item of items) {
       openings.append(el("li", {"data-opening": `${item.wall}:${item.key}`},
-        el("i", {class: `pv-swatch ${item.kind ?? "window"}${(item.chosen?.kind ?? "original") !== "original" ? " treated" : ""}`, "aria-hidden": "true"}),
-        `${item.wall_name}${item.kind_name}：${item.choices?.find((one) => one.kind === (item.chosen?.kind ?? "original"))?.label ?? "原樣"}`));
+        el("i", {class: `pv-swatch ${item.kind ?? "window"}${nowChoice(item).kind !== "original" ? " treated" : ""}`, "aria-hidden": "true"}),
+        `${item.wall_name}${item.kind_name}：${item.choices?.find((one) => one.kind === nowChoice(item).kind)?.label ?? "原樣"}`));
     }
     side.append(openings);
   }
+}
+
+// 字框（量得到就照量的，量不到照 11.5 px 一個字估）；跟圖邊、牆段（Liang–Barsky 裁線）、已經佔掉的框都不相交才算清楚。
+function wordBox(text, tx, ty, anchor) {
+  const found = text.getBBox?.();
+  if (found?.width) return {x: found.x, y: found.y, width: found.width, height: found.height};
+  const wide = 13 * [...text.textContent].length;
+  return {x: anchor === "start" ? tx : anchor === "end" ? tx - wide : tx - wide / 2, y: ty - 12, width: wide, height: 16};
+}
+function crosses(b, [[x1, y1], [x2, y2]]) {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  for (const [p, q] of [[-dx, x1 - b.x], [dx, b.x + b.width - x1], [-dy, y1 - b.y], [dy, b.y + b.height - y1]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return false; t0 = Math.max(t0, t); } else { if (t < t0) return false; t1 = Math.min(t1, t); }
+  }
+  return true;
+}
+function clear(b, width, height, walls, taken) {
+  const grown = {x: b.x - 1, y: b.y - 1, width: b.width + 2, height: b.height + 2};
+  if (grown.x < 0 || grown.y < 0 || grown.x + grown.width > width || grown.y + grown.height > height) return false;
+  if (walls.some((wall) => crosses(grown, wall))) return false;
+  return !taken.some((o) => grown.x < o.x + o.width && o.x < grown.x + grown.width && grown.y < o.y + o.height && o.y < grown.y + grown.height);
 }
 
 // ---- 低頻三項、四區反射 ----
@@ -229,7 +306,7 @@ function drawZones(row, look) {
     const found = zones.zones?.[key], limit = look.thresholds?.[key], ok = passes(found, limit);
     // 一行狀態加門檻（綠字只表示達標、黃字只表示超過），一行哪一面、幾毫秒；窗內沒有就照講「20 ms 內沒有」。
     const status = !finite(limit) ? el("span", {class: "pv-status", text: "門檻讀不到"})
-      : el("span", {class: "pv-status"}, ok ? el("span", {class: "ok", text: "達標"}) : el("span", {class: "over", text: `超過 ${fixed(found.level_db - limit)}`}),
+      : el("span", {class: "pv-status"}, ok ? el("span", {class: "ok", text: "達標"}) : el("span", {class: "over", text: `超過 ${overWords(found.level_db - limit)}`}),
         " ", el("small", {class: "num", text: `門檻 ${fixed(limit, 0)}`}));
     const where = found ? `${found.walls?.[0] ?? ""} ${fixed(found.delay_ms)}${NB}ms`.trim() : `${window}${NB}ms 內沒有`;
     return el("div", {class: "pv-zone", "data-zone": key, "data-ok": String(ok)}, el("span", {class: "k", text: word}),
@@ -254,7 +331,7 @@ function hideTip() { if (tip()) tip().hidden = true; }
 function lowChart(state, label, counts) {
   const box = byId("pv-low"), curves = state.detail?.curves, row = state.rows[state.chosen];
   const usable = (curves || []).filter((curve) => curve.points?.some(([, db]) => finite(db)));
-  if (!usable.length) { box.replaceChildren(wait(state.detail ? "這一組沒有存頻響" : "讀這一組的圖…")); return null; }
+  if (!usable.length) { box.replaceChildren(state.detail ? wait("這一組沒有存頻響") : pending(state, "讀這一組的圖…")); return null; }
   const primary = usable.find((curve) => curve.primary) || usable[0];
   const original = state.detail?.original?.points?.some(([, db]) => finite(db)) ? state.detail.original : null;
   const all = [...usable, ...(original ? [original] : [])].flatMap((curve) => curve.points).filter(([, db]) => finite(db));
@@ -332,7 +409,10 @@ const SHORT = {天花: "天", 地板: "地", 家具: "家"};
 const shortWalls = (walls) => (walls || []).map((name) => SHORT[name] ?? (name.length === 2 && name.endsWith("牆") ? name[0] : name)).join("＋");
 function reflChart(state, label, look) {
   const box = byId("pv-refl"), found = state.detail?.reflections;
-  if (!found || found.error) { box.replaceChildren(wait(found?.error || (state.detail ? "這一次沒有存下早期反射" : "讀這一組的圖…"))); return; }
+  if (!found || found.error) {
+    box.replaceChildren(state.detail ? wait(found?.error || "這一次沒有存下早期反射") : pending(state, "讀這一組的圖…"));
+    return;
+  }
   const W = Math.max(480, box.clientWidth || 800), H = Math.max(120, box.clientHeight || 240), L = 40, R = 12, T = 14, B = 24;
   const end = Math.max(5, Math.round(found.window_ms ?? 20)), minDb = -30;
   const x = (ms) => L + ms / end * (W - L - R), y = (db) => T + Math.min(1, Math.max(0, db / minDb)) * (H - T - B);
@@ -397,6 +477,7 @@ function reflChart(state, label, look) {
 function legend(state, counts, low) {
   const box = byId("pv-legend"), note = byId("pv-chart-note");
   const key = (cls, text) => el("span", {class: "pv-key"}, el("i", {class: cls, "aria-hidden": "true"}), text);
+  if (tab === "low" && !state.detail) { note.textContent = ""; box.replaceChildren(); return; }  // 讀取中、讀不到：不寫「周圍 0 點」（F6）
   if (tab === "low") {
     const curves = counts.curve === counts.plan.length ? `周圍 ${counts.curve}${NB}點` : `周圍座位（曲線共 ${counts.curve}${NB}點）`;
     note.textContent = low ? `${Math.round(low.low)}–${Math.round(low.high)}${NB}Hz，dB 對主位平均` : "";
@@ -433,7 +514,8 @@ function excess(row, look) {
     if (!finite(limit)) return null;
     if (found && found.level_db > limit) { sum += found.level_db - limit; over.push(word); }
   }
-  return {value: Math.round(sum * 10) / 10, over};
+  // 達標、顏色照沒取整的超標判（F5）；比「最低」照顯示的刻度比（顯示一樣的不分高下），微量超標（< 0.05）自成一格、不跟 0 同格。
+  return {value: over.length ? Math.max(Math.round(sum * 10) / 10, 0.05) : 0, raw: sum, over};
 }
 function axisValue(row, key) {
   if (row.axes?.state === "scored") return {value: row.axes[key]};
@@ -453,8 +535,8 @@ function drawCompare(state, look) {
     {name: "超低頻", unit: bandText(bands?.low), get: (row) => axisValue(row, "low"), show: (v) => fixed(v), lowest: true},
     {name: "中低頻", unit: bandText(bands?.mid), get: (row) => axisValue(row, "mid"), show: (v) => fixed(v), lowest: true},
     {name: "座位穩定度", unit: bandText(bands?.seat), get: (row) => axisValue(row, "seat"), show: (v) => fixed(v), lowest: true},
-    {name: "早期反射", unit: "超過門檻 dB，四區加起來", get: (row) => { const found = excess(row, look); return found ? {value: found.value, over: found.over} : {empty: "未提供"}; },
-      show: (v, cell) => (v === 0 ? "全部達標" : `${cell.over.join("、")} 超過 ${fixed(v)}${NB}dB`), tone: true, lowest: true},
+    {name: "早期反射", unit: "超過門檻 dB，四區加起來", get: (row) => excess(row, look) ?? {empty: "未提供"},
+      show: (v, cell) => (cell.over.length ? `${cell.over.join("、")} 超過 ${overWords(cell.raw)}${NB}dB` : "全部達標"), tone: true, lowest: true},
     {name: "殘響時間", unit: "量測值：500 與 1000 Hz 的 T20 平均，秒；有目標區間，不標最低", get: (row) => measuredValue(row, "reverb_s"), show: (v) => fixed(v, 2), lowest: false},
     {name: "音色平衡", unit: "量測值：扣掉斜率後的殘差 RMS，左右平均，dB", get: (row) => measuredValue(row, "timbre_db"), show: (v) => fixed(v), lowest: true},
     {name: "左右聲道匹配", unit: "量測值：兩聲道全頻位準差，加權平均，dB", get: (row) => measuredValue(row, "channel_db"), show: (v) => fixed(v, 2), lowest: true},
@@ -470,7 +552,7 @@ function drawCompare(state, look) {
       el("th", {scope: "row"}, line.name, el("small", {text: [line.unit, same ? `${rows.length} 組一樣` : ""].filter(Boolean).join("；")})),
       ...cells.map((cell, index) => {
         const low = mark && finite(cell.value) && cell.value === min;
-        const tone = line.tone && finite(cell.value) ? (cell.value === 0 ? " ok" : " over") : "";
+        const tone = line.tone && finite(cell.value) ? (cell.over?.length ? " over" : " ok") : "";
         return el("td", {class: `n num${index === state.chosen ? " on" : ""}${low ? " lowest" : ""}${tone}${finite(cell.value) ? "" : " empty"}`},
           finite(cell.value) ? line.show(cell.value, cell) : cell.empty, low ? el("small", {class: "pv-low-mark", text: "最低"}) : null);
       }));
@@ -602,6 +684,7 @@ window.addEventListener("DOMContentLoaded", () => {
     window.choosePlacement?.(next);
     byId("pr-list").querySelectorAll("button")[next]?.focus();
   });
+  byId("pv-board")?.addEventListener("click", (event) => { if (event.target.closest?.(".pv-retry")) window.retryPlacement?.(); });
   let width = window.innerWidth;
   window.addEventListener("resize", () => { if (window.innerWidth !== width) { width = window.innerWidth; window.drawPlacementBoard(); } });
 });
