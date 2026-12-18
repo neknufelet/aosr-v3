@@ -46,15 +46,25 @@ function openingStatus(item) {
 }
 window.zoneOpeningStatus = openingStatus;
 // 鎖著時指定材料那一格列的：厚窗簾（門叫厚門簾）加判決准的活動板／門面貼板。
+// 門窗本身那一筆：這一區現在指定的就是那一扇門、那一扇窗（不是窗簾、也不是說好的活動板／門面貼板），鎖著時它就是「原樣」。
+function openingOwnEntry(item) {
+  const fixed = openingFixedId(item);
+  if (!fixed || openingTold(item).has(fixed) || openingChoices(item, "removable").includes(fixed)) return null;
+  const entry = libraryEntry(fixed);
+  return entry && materialOpeningKind(entry) ? entry : null;
+}
 function openingFixedCatalog(item) {
-  return [ZONE_CURTAIN_ID, ...openingChoices(item, "removable")].map(libraryEntry).filter(Boolean);
+  const own = openingOwnEntry(item);
+  return [...(own ? [own] : []), ...[ZONE_CURTAIN_ID, ...openingChoices(item, "removable")].map(libraryEntry).filter(Boolean)];
 }
 function openingChoiceName(item, entry, words = label => label) {
   const door = openingKindOf(item) === "door";
+  if (entry.id === openingOwnEntry(item)?.id) return `原樣：${words(entry.label)}`;
   if (entry.id === ZONE_CURTAIN_ID) return door ? "厚門簾" : "厚窗簾";
   return `${door ? "門面貼板" : "活動板"}：${words(entry.label)}`;
 }
 function openingTreatment(item, id) {
+  if (id === openingOwnEntry(item)?.id) return {kind: "original"};
   if (id === ZONE_CURTAIN_ID) return {kind: "heavy_curtain"};
   return {kind: openingKindOf(item) === "door" ? "door_face_absorber" : "sliding_panel", panel_entry: id};
 }
@@ -92,8 +102,10 @@ function settingWithout(setting) {
 function openingRoute(items, draft) {
   const item = openingSingle(items);
   if (!item || !draft) return null;
-  if (zoneOpeningLocked(item.wall, item.key)) return draft.mode === null ? null : item;
-  return draft.mode === "keep_original" && zoneOpeningRecord(item.wall, item.key)?.original ? item : null;
+  // 不貼（原本的牆）：有門窗紀錄記著處置之前那一片才走門窗那條（拿掉窗簾、活動板，找回原本的玻璃）；沒紀錄照一般的路
+  // （原方案那裡本來是牆、門是後來在 01 放上去的，放回原牆照舊；伺服器照樣判）。
+  if (draft.mode === "keep_original") return zoneOpeningRecord(item.wall, item.key)?.original ? item : null;
+  return zoneOpeningLocked(item.wall, item.key) && draft.mode !== null ? item : null;
 }
 // 面板那幾樣（套用、最佳化清單、狀態列、解鎖確認框、重新鎖回）：03 的畫面工具在 zone_overview.js 自己的範圍裡，由它交進來
 // （page：el、button、svg、vprWords、select、markDraftEdited、draft()、dropDraft()、written(那一句, 輕重)＝講一句、標未存、等限制檢查）。
@@ -101,13 +113,14 @@ function zoneOpeningPanel(page) {
   const {el, button, svg, vprWords, select, markDraftEdited} = page;
   // 鎖著的門窗按「套用」：指定材料＝那一種可拆做法；不貼＝原樣；最佳化材料＝先放回原樣，清單只放不貼與勾的活動板／門面貼板。
   async function applyOpeningDraft(item) {
-    const door = openingKindOf(item) === "door";
-    const treatment = page.draft().mode === "fixed" ? openingTreatment(item, page.draft().materialId) : {kind: "original"};
+    const door = openingKindOf(item) === "door", mode = page.draft().mode;
+    const treatment = mode === "fixed" ? openingTreatment(item, page.draft().materialId) : {kind: "original"};
+    const own = item.entry && item.entry.id !== ZONE_CURTAIN_ID && materialOpeningKind(item.entry) ? `「${item.entry.label}」` : `原本的${openingWord(openingKindOf(item))}`;
     const made = await treatOpening(item, treatment);
     if (!made) return false;
-    const next = {...settingWithout(zoneSetting(item.wall, item.key)), mode: page.draft().mode, opening: made};
-    let what = page.draft().mode === "fixed" ? openingChoiceName(item, libraryEntry(page.draft().materialId), vprWords) : "原樣";
-    if (page.draft().mode === "search") {
+    const next = {...settingWithout(zoneSetting(item.wall, item.key)), mode, opening: made};
+    let what = mode === "fixed" ? openingChoiceName(item, libraryEntry(page.draft().materialId), vprWords) : "原樣";
+    if (mode === "search") {
       const ticked = openingSearchTicks(item);
       next.allowed = [ZONE_NONE, ...ticked];
       next.opening = {...made, [door ? "door_faces" : "panels"]: [...new Set([...(made[door ? "door_faces" : "panels"] ?? []), ...ticked])]};
@@ -115,7 +128,9 @@ function zoneOpeningPanel(page) {
     }
     setZoneSetting(item.wall, item.key, next);
     select([]);
-    await page.written(`${item.label.name} 改成「${what}」`);
+    // 跟一般套用同一個寫法（zone_overview.js applyMethod）：先講幾區改成什麼、再點名；最佳化時門窗本身就是背後那一面（門面貼板、活動板貼在它前面）。
+    const backing = mode === "search" ? `：把${own}當作最佳化時背後的${faceWord(item.wall)}` : "";
+    await page.written(`1 區改成「${what}」 ${item.label.name}${backing}`);
     return true;
   }
   function openingSearchTicks(item) {

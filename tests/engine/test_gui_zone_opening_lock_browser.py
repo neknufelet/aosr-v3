@@ -13,6 +13,7 @@ from playwright.sync_api import Browser, Page, expect
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_step import in_step
 from tests.engine._opening_cases import CURTAIN, DOOR, GYPSUM, PANEL, WINDOW, surface
+from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, symmetry_document
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
@@ -174,4 +175,31 @@ def test_a_locked_door_calls_the_choices_by_door_names(tmp_path: Path, browser: 
         _apply(page)
         record = cast(Doc, cast(Doc, page.evaluate(_SETTING))["opening"])
         assert record["kind"] == "door" and cast(Doc, record["treatment"])["kind"] == "door_face_absorber", record
+        assert page.evaluate(_RED) == []
+
+
+
+def test_a_door_put_on_a_plain_zone_reopens_as_the_original_row_and_applying_it_keeps_the_door(tmp_path: Path, browser: Browser) -> None:
+    """一般牆面那一區指定成門（伺服器從此把它當門、鎖著）：再打開時那一筆就是「原樣」，列在最前面、選著；
+    套用它是原樣，不是門面貼板（修前那一筆不在鎖著的清單裡，打開時一筆都沒選到）。"""
+    with _page(tmp_path, browser, GYPSUM) as watched:
+        page = watched.page
+        page.locator("#zone-symmetry-off").click()  # 只改這一區（左右對稱會連對面那一區一起選）
+        _settled(page)
+        _select(page)
+        expect(page.locator("#zone-panel-lock")).to_have_count(0)
+        _mode(page, "fixed")
+        pick_fixed_row(page, DOOR)
+        _apply(page)
+        door = page.evaluate(_MATERIAL)
+        assert _marks(page)["kind"] == "door"
+        _select(page)
+        expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")
+        rows = cast(list[tuple[str, str]], page.evaluate(_ROWS))
+        assert rows[0][0] == DOOR and rows[0][1].startswith("原樣："), rows
+        expect(page.locator(f"#zone-panel-material-{DOOR}")).to_have_attribute("aria-checked", "true")
+        _apply(page)
+        record = cast(Doc, cast(Doc, page.evaluate(_SETTING))["opening"])
+        assert cast(Doc, record["treatment"])["kind"] == "original", record
+        assert page.evaluate(_MATERIAL) == door
         assert page.evaluate(_RED) == []

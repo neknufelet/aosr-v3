@@ -15,9 +15,13 @@ function materialOpeningKind(entry) {
   const special = zoneSpecialName(entry);
   return special === "門" ? "door" : special === "窗" ? "window" : null;
 }
-// 這一區是不是門窗：有紀錄、判決認到、或材料本身就是門窗（含掛著厚窗簾）。
+// 這一區是不是門窗：有紀錄、或判決認到。判決回來過（status checked，每一區都判）就只信判決：後端認的是開口本身，
+// 貼在牆上的門板（mounted_on_wall）不算（opening_lock.is_opening_material）；判決還沒回來過才先照材料認，鎖頭不晚一拍。
 function zoneIsOpening(wall, key, entry) {
-  return Boolean(zoneOpeningRecord(wall, key)) || Boolean(zoneOpeningMark(wall, key)) || Boolean(zoneSpecialName(entry) === "門" || zoneSpecialName(entry) === "窗");
+  if (zoneOpeningRecord(wall, key) || zoneOpeningMark(wall, key)) return true;
+  if (zoneLimits?.status === "checked") return false;
+  const special = zoneSpecialName(entry);
+  return special === "門" || special === "窗";
 }
 // 門還是窗：紀錄寫的優先，再來判決、材料；都看不出是 null。
 function zoneOpeningKind(wall, key, entry) {
@@ -26,8 +30,7 @@ function zoneOpeningKind(wall, key, entry) {
 // 分塊名稱括號裡那一個字（zone_block_names.js）：門窗照門還是窗叫，只看得到窗簾的叫「門窗」；別的照材料。
 function zoneOpeningSpecial(wall, key, entry) {
   const special = zoneSpecialName(entry);
-  const opening = zoneOpeningRecord(wall, key) || zoneOpeningMark(wall, key) || special === "門" || special === "窗";
-  if (!opening) return special;
+  if (!zoneIsOpening(wall, key, entry)) return special;
   const kind = zoneOpeningKind(wall, key, entry);
   return kind ? OPENING_KIND_WORDS[kind] : "門窗";
 }
