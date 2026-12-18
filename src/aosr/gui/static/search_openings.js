@@ -5,12 +5,16 @@
      哪一筆（內建與自訂都列，全名）。存在方案旁邊（PUT /api/search-jobs/schemes/{名字}/openings），開跑時一起送，方案檔不動。
    改了用途或門窗，舊擺位照樣能點來比，但要重新搜才能採用（placement_view.js 的 placementStale）。
    第 1 輪審查返工（PR #2011）：按下去那一刻（存檔還在路上）就算改了，存不成照伺服器那一份復原（F1）；寫回方案那一段不收改動；
-   存檔讀不回給「全部改回原樣」就地重設、存著的構造不在材料庫時下拉不冒充別筆（F4）。 */
+   存檔讀不回給「全部改回原樣」就地重設、存著的構造不在材料庫時下拉不冒充別筆（F4）。
+   第 2 輪複查：存檔途中重讀同一份方案，存好照伺服器回的寫進讀回來的那一份（不退回重讀前的原樣）；存著的構造用不了時也給重設，
+   逐扇重選先留在畫面上，全部改好才一起存（不送明知會被拒的整包）。 */
 (() => {
 const byId = (id) => document.getElementById(id);
 const NAMED = new Set(["sliding_panel", "door_face_absorber"]);
 let saving = null;   // 正在存的那一筆（Promise，存成回 true；用途那一筆連重讀方案一起算）
 let choices = null;  // 畫面上每一扇門窗現在選的（牆:區 → {kind, panel_entry}）；存好照伺服器回的換掉
+let choicesOf = null;  // 那幾筆是對哪一份讀回來的方案選的：換讀、重讀之後（沒在存）就作廢，不套到別份同名的門窗上
+let saveSeq = 0;     // 第幾次存門窗：只收最新那一次的回覆
 let pendingPurpose = null;  // 按了、還沒存好讀回的用途（F1：存檔途中也算已經改了）
 const APPLYING = "寫回方案中，這時不收用途與門窗的改動";
 const GONE = "原本那一筆已不在材料庫，請重選";
@@ -100,9 +104,16 @@ async function pickPurpose(name) {
 
 // ---- 門窗 ----
 
-function chosen(item) { return choices?.get(key(item)) ?? item.chosen ?? {kind: "original"}; }
+function picked() {
+  if (choices && !saving && choicesOf !== window.searchFacts?.()) { choices = null; say("openings-message", ""); }
+  return choices;
+}
+function chosen(item) { return picked()?.get(key(item)) ?? item.chosen ?? {kind: "original"}; }
 // 那一扇選的構造還在不在它能用的清單裡（F4（d））：不在就照講，下拉不冒充第一筆。
 const gone = (item, now) => NAMED.has(now.kind) && !(item.materials?.[now.kind] || []).some((entry) => entry.id === now.panel_entry);
+// 還用不了的那幾扇：存著的不能用、這次也還沒重選（第 2 輪 F4（d）：別扇還壞著就不送整包，送了只會整包被拒）。
+const unfixed = (items) => items.filter((item) => (!picked()?.has(key(item)) && item.problem) || gone(item, chosen(item)));
+const savedBad = (items) => items.some((item) => item.problem || gone(item, item.chosen ?? {kind: "original"}));
 function drawOpenings(facts, locked) {
   const box = byId("openings"), found = facts?.openings;
   if (!found) { box.replaceChildren(); byId("opening-title").hidden = true; return; }
@@ -139,7 +150,9 @@ function drawOpenings(facts, locked) {
     if (item.hint) block.append(el("p", {class: "ss-small ss-hint", text: item.hint}));
     return block;
   });
-  box.replaceChildren(...rows, found.library_hint ? el("p", {class: "ss-small ss-hint", text: found.library_hint}) : null);
+  // 存著的處置有用不了的（第 2 輪 F4（d））：逐扇重選之外，也給一顆一次全部改回原樣的鈕。
+  const reset = savedBad(found.items) ? el("button", {type: "button", "data-reset": "", disabled: locked || Boolean(saving)}, "全部改回原樣") : null;
+  box.replaceChildren(...rows, reset, found.library_hint ? el("p", {class: "ss-small ss-hint", text: found.library_hint}) : null);
   fitNames();
 }
 // 下拉收起來只放得下一行：選的那一筆全名放不下（窄畫面、長名字）就整句寫在下面一行，不讓字被切掉。
@@ -162,11 +175,25 @@ async function saveOpenings(focus, reset = false) {
   const facts = window.searchFacts?.(), scheme = window.searchSchemeName?.();
   if (!facts?.openings?.items || !scheme || saving) return;
   if (window.searchApplying?.()) { choices = null; say("openings-message", APPLYING, true); draw(); return; }
+  if (reset) choices = null;
+  const left = reset ? [] : unfixed(facts.openings.items);
+  if (left.length) {
+    // 還有別扇用不了：剛選的留在畫面上（黃框、採用與開跑照樣鎖著），全部改好才一起存。
+    say("openings-message", `還有 ${left.length} 扇（${left.map((item) => `${item.wall_name}${item.kind_name}`).join("、")}）要重選，` +
+      "全部選好才會一起存；或按「全部改回原樣」", true);
+    draw();
+    if (focus) byId("openings").querySelector(focus)?.focus({preventScroll: true});
+    return;
+  }
   const body = {openings: reset ? [] : facts.openings.items.map((item) => ({wall: item.wall, key: item.key, ...chosen(item)}))};
+  const mine = ++saveSeq;
   say("openings-message", "存檔中…");
-  saving = call(`/api/search-jobs/schemes/${encodeURIComponent(scheme)}/openings`, "PUT", body).then((reply) => {
-    // 存好照伺服器回的那一份換（門窗換過、構造不在了，伺服器說了算）；頁面這時已換別份方案就不寫進去。
-    if (window.searchSchemeName?.() === scheme && window.searchFacts?.() === facts) facts.openings = reply.openings;
+  saving = call(`/api/search-jobs/schemes/${encodeURIComponent(scheme)}/openings`, "PUT", body).then(async (reply) => {
+    // 存好照伺服器回的那一份換（門窗換過、構造不在了，伺服器說了算）。存的路上重讀了同一份方案（第 2 輪 F1）：等重讀落地，
+    // 寫進讀回來的那一份，不讓重讀前的舊門窗蓋掉已經存好的；這段等待期間選的那一筆照樣算數，採用一直鎖著。頁面已換別份方案就不寫。
+    if (window.searchReading?.()) await window.searchSettledReadOf?.(scheme);
+    const now = window.searchFacts?.();
+    if (mine === saveSeq && now?.openings && window.searchSchemeName?.() === scheme) now.openings = reply.openings;
     say("openings-message", "");
     return true;
   }, (error) => {
@@ -223,14 +250,16 @@ window.addEventListener("DOMContentLoaded", () => {
     const item = window.searchFacts?.()?.openings?.items?.find((one) => key(one) === block.dataset.opening);
     if (!item || chosen(item).kind === button.dataset.kind) return;
     const kind = button.dataset.kind, list = item.materials?.[kind] || [];
-    choices = new Map([[key(item), NAMED.has(kind) ? {kind, panel_entry: list[0]?.id} : {kind}]]);
+    choices = new Map(picked() ?? []).set(key(item), NAMED.has(kind) ? {kind, panel_entry: list[0]?.id} : {kind});
+    choicesOf = window.searchFacts?.();
     saveOpenings(`[data-opening="${block.dataset.opening}"] [data-kind="${kind}"]`);
   });
   byId("openings")?.addEventListener("change", (event) => {
     const select = event.target.closest?.("select[data-list]");
     const item = select && window.searchFacts?.()?.openings?.items?.find((one) => key(one) === select.dataset.list);
     if (!item) return;
-    choices = new Map([[key(item), {kind: chosen(item).kind, panel_entry: select.value}]]);
+    choices = new Map(picked() ?? []).set(key(item), {kind: chosen(item).kind, panel_entry: select.value});
+    choicesOf = window.searchFacts?.();
     saveOpenings(`select[data-list="${select.dataset.list}"]`);
   });
   new MutationObserver(draw).observe(document.body, {attributes: true, attributeFilter: ["data-ss-running"]});
