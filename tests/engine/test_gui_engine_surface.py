@@ -14,7 +14,7 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults, load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.reporting import pipeline
-from aosr.reporting import validation
+from aosr.reporting import scheme_inputs
 from aosr.physics import three_lane_report
 from aosr.physics.report_source import default_source_model
 from aosr.geometry.shoebox import Point
@@ -64,7 +64,7 @@ def test_validation_matches_run_before_solver(change: str, expected: str,
                 document["aim_m"] = {"x": 1000.0, "y": 1.9, "z": 1.2}
                 return document
 
-        monkeypatch.setattr(validation, "default_source_model",
+        monkeypatch.setattr(scheme_inputs, "default_source_model",
                             lambda aim, defaults: OutsideAim())
     problems = validate_scheme(document, capabilities=capabilities, directivity=directivity)
     assert problems and expected in "；".join(str(item) for item in problems)

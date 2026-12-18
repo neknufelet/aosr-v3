@@ -9,7 +9,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, StrictBool, field_validator, model_validator
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.geometry.furniture import FurnitureKind
+from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
 from aosr.physics.report_plan import (

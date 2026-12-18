@@ -26,6 +26,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 SOFT: dict[str, object] = {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
 
@@ -133,7 +134,7 @@ def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkey
         return {name: {(s, r): (1.0,) * len(frequencies) for s in sources for r in receivers}
                 for name, (sources, receivers) in candidates.items()}
 
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", record)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", record)
     base = _with_plan(_scheme("wall-1"), _cut())
     soft = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT))
     same = _with_plan(_scheme("wall-1"), _cut(back_left=_side_wall_material(base, _cut(), "back_left")))
@@ -164,7 +165,7 @@ def test_fem_key_checks_corner_impedances(capabilities: CapabilityTable, monkeyp
     """鑰匙讀回時核斜牆那一格：沒切的角、不是角的牆名、沒有平面、角名亂序或重複、列長跟頻率軸不同都擋。"""
     from aosr.reporting import fem_slices
 
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", lambda **kwargs: {
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", lambda **kwargs: {
         name: {(s, r): (1.0,) * len(kwargs["frequency_indices"]) for s in sources for r in receivers}
         for name, (sources, receivers) in kwargs["candidates"].items()})
     item = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT, back_right=SOFT))
@@ -403,7 +404,7 @@ def test_uncut_corner_material_not_counted_in_stage_one_result(monkeypatch: pyte
     assert s1.uniform_walls(s1_zero_picked) is False
     assert own_walls_key(s1_zero_picked) != own_walls_key(s1_base)
 
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", fake_plan_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", fake_plan_slices)
     res_base = s1.run_stage_one(s1_base, shards=cases.shards(monkeypatch, s1_base), **cases.run_kwargs())
     res_zero_picked = s1.run_stage_one(s1_zero_picked, shards=cases.shards(monkeypatch, s1_zero_picked), **cases.run_kwargs())
     assert s1.identity_differences(

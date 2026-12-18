@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from enum import StrEnum
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,18 +15,14 @@ from aosr.config.directivity_defaults import AllowedRange, DirectivityDefaults, 
 from aosr.config.speaker_directivity import DIRECTIVITY_REAR_GAIN_MIN
 from aosr.geometry.shoebox import Point
 from aosr.physics.room_paths import RoomPath
+# 種類、版本、單位化與喇叭軸線住 :mod:`aosr.physics.source_axis`（#2000 搬出）；這裡轉出同名，呼叫端照舊。
+from aosr.physics.source_axis import MODEL_VERSION as MODEL_VERSION
+from aosr.physics.source_axis import SourceModel as SourceModel
+from aosr.physics.source_axis import speaker_axis as speaker_axis
+from aosr.physics.source_axis import unit_vector as unit_vector
 
 # 頻率軸：呼叫端的序列，或已驗過的一維陣列（逐路徑共用時只轉一次）。
 FrequencyAxis = Sequence[float] | NDArray[np.float64]
-
-
-class SourceModel(StrEnum):
-    OMNIDIRECTIONAL = "omnidirectional"
-    TWO_PARAMETER = "analytic_axisymmetric_two_parameter_v1"
-    V2_COMPAT = "v2_compat_baffled_piston"
-
-
-MODEL_VERSION = "analytic_axisymmetric_two_parameter_v1"
 
 
 @dataclass(frozen=True)
@@ -37,16 +32,6 @@ class TwoParameterValues:
     beta: float
     power_floor_db: float
     allowed_range: AllowedRange
-
-
-def unit_vector(v: Sequence[float]) -> tuple[float, float, float]:
-    """軸向與路徑出發方向共用的唯一三維單位化函式。"""
-    if len(v) != 3 or not all(math.isfinite(float(x)) for x in v):
-        raise ValueError("方向向量必須是三個有限數")
-    norm = math.hypot(*v)
-    if norm == 0.0:
-        raise ValueError("零向量沒有方向")
-    return (v[0] / norm, v[1] / norm, v[2] / norm)
 
 
 def one_minus_cos(u: Sequence[float], a: Sequence[float]) -> float:
@@ -165,11 +150,6 @@ def v2_compat_power_ratio(
         )
         power += (float(weight) / 2.0) * factor**2
     return power
-
-
-def speaker_axis(speaker: Point, aim: Point) -> tuple[float, float, float]:
-    """從聲源指向對準點；重合點由 unit_vector 拒收。"""
-    return unit_vector(tuple(b - a for a, b in zip(speaker.as_tuple(), aim.as_tuple(), strict=True)))
 
 
 def departure_direction(path: RoomPath, receiver: Point) -> tuple[float, float, float]:

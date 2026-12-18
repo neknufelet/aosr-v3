@@ -14,6 +14,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting import fem_slices, scheme_cli
 from tests.engine import _stage_one_cases as cases
 from tests.engine._fem_cli_cases import fake_slices, forbid_fem
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def test_shuffled_parts_equal_regular_and_print_assumptions(
@@ -178,7 +179,7 @@ def test_each_speaker_line_prints_its_own_subtotal(
                        for pair, values in pairs.items()} for name, pairs in found.items()}
 
     item = cases.scheme()
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", uneven)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", uneven)
     path, out = tmp_path / "scheme.json", tmp_path / "result.json"
     path.write_text(item.model_dump_json())
     assert not scheme_cli.main(cases.cli_args(path, out))

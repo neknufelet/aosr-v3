@@ -176,8 +176,10 @@ def _slices() -> None:
     assert fixed.impedance_by_wall is not None
     assert item.wall_impedances[Wall.X0] != fixed.impedance_by_wall[Wall.X0]
     from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.physics import report_input
     from aosr.reporting.fem_slices import _checked_fem_inputs
-    with patch.object(report_io, "solver_inputs", lambda inputs: solved):
+    # 分片入口從輸入關那一支取求解輸入（#2000），替身就裝在那一支。
+    with patch.object(report_input, "solver_inputs", lambda inputs: solved):
         _, checked = _checked_fem_inputs(small_scheme(), capabilities=load_capabilities(config_path("capabilities.toml")),
             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     assert checked.wall_impedances[Wall.X0] == _normal(solved, checked.frequencies_hz)

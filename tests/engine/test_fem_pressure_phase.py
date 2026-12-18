@@ -25,6 +25,7 @@ from tests.engine.test_three_lane_reports_batch import (
     SOUND_SPEED,
     WALLS,
 )
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def test_single_fem_solve_preserves_original_pressure_components(
@@ -85,7 +86,7 @@ def saved_parts(
             for source, receiver in pairs
         }
 
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", fem_batch.solve_fem_energies_many)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", fem_batch.solve_fem_energies_many)
     monkeypatch.setattr(fem_batch, "generate_shoebox_mesh", lambda *args, **kwargs: None)
     monkeypatch.setattr(fem_batch, "assemble_p2_operators", lambda mesh: None)
     monkeypatch.setattr(fem_batch, "point_source_load", lambda operators, point: None)
