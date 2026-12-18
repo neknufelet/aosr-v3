@@ -13,7 +13,7 @@ def test_furniture_entry_declares_experimental_boxes_and_unsupported_angles() ->
     rows = {row.materials: row for row in entry.capability}
     absorption = "axis_aligned_boxes_whole_object_absorption_area"
     assert set(rows) == {"axis_aligned_boxes_estimated_absorption", "tilted_or_non_right_angle_boxes", absorption,
-                         "tilted_cloud_front_back"}
+                         "tilted_cloud_front_back", "fixed_side_panel_pairs"}
     assert all(row.room == "shoebox" and row.frequency_hz == (20.0, 11166.0) for row in rows.values())
     assert all(not row.evidence for name, row in rows.items() if name != absorption)
     # 家具紙第 23、27 條：整件吸音量進晚期一族，有獨立真值前最多試驗中；宣告手寫整組、每個都是報表真的有的鍵。
@@ -32,6 +32,13 @@ def test_furniture_entry_declares_experimental_boxes_and_unsupported_angles() ->
     tilted = rows["tilted_cloud_front_back"]
     assert tilted.status == "experimental" and tilted.outputs == ("furniture.tilt_deg",)
     assert "不寫成實際天雲精度已驗證" in tilted.note
+    # #2013 固定側反射板：只有側板准任意角度；#701 二次互射未計入要明講，不准說已驗證。
+    panels = rows["fixed_side_panel_pairs"]
+    assert panels.status == "experimental" and panels.outputs == ("furniture.yaw_deg", "furniture.tilt_deg")
+    for phrase in ("二次互射（#701）尚未計入", "只計朝房內正面的面積", "整對拒收", "不進低頻有限元素", "借天雲那組估計值",
+                   "不寫成實際側板精度已驗證"):
+        assert phrase in panels.note
+    assert "已驗證" not in panels.note.replace("不寫成實際側板精度已驗證", "")
     # 宣告本身就是答案：手寫整組，少宣告或多宣告一個都紅；每一個都要是報表真的有的鍵。
     assert set(boxes.outputs) == {
         "path_table.furniture_ids", "path_table.furniture_model", "path_table.blocked_wall_paths",

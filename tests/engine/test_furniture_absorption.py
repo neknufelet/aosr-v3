@@ -53,6 +53,8 @@ def test_every_kind_uses_its_own_closed_form(kind: FurnitureKind) -> None:
     # 考卷自己寫哪種貼地，不讀產品的 grounded。
     w, d, h = 1.1, 0.7, 0.4
     area = w * d + 2.0 * h * (w + d) if kind == "sofa" else 2.0 * w * d + 2.0 * h * (w + d)
+    if kind == "side_panel":
+        area = w * h  # #2013：側板只計朝房內的正面（寬 × 高）
     assert furniture_absorption_area_m2((item,), (1000.0,), case.RHO_C) == (area * _catalog_alpha(material, 1000.0),)
 
 

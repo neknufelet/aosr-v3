@@ -94,7 +94,7 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
             raise SchemeValidationError((SchemeProblem(
                 "scene.plan", "非長方形房間目前只接第一階段的低頻有限元素，這一路還只會算長方形"),))
         check_inside_plan(scheme)
-    if scheme.furniture is not None or scheme.speaker_setup is not None:
+    if scheme.furniture is not None or scheme.speaker_setup is not None or scheme.side_panels is not None:
         furniture_gate(scheme)
     model = ({"kind": "omnidirectional"} if scheme.source_model == "omnidirectional"
              else default_source_model(Point(*scheme.receiver_set.primary.position_m),

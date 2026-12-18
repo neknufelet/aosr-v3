@@ -17,7 +17,12 @@ contact_margin_m 換成絕對界線；所有接觸判斷必給 margin_m，沒有
 正號讓本地 +深度那一端抬高。傾角為零時每一支都走原本的房間軸算式，結果逐位不變；非零時
 面帶自己的法向與兩條邊（``FurnitureFace.frame``），鏡射、反射點、遮擋與點在內部都在盒子
 本地座標裡算。minimum_m／maximum_m 對斜盒子是包住八個角的軸對齊外框：出房檢查照樣精確，
-盒子之間太近的判斷則偏保守（外框貼到就算太近）。
+盒子之間的間隙與重疊（:func:`boxes_too_close`、:func:`boxes_overlap`）在牽涉側板、且任一顆是轉過的盒子時走分離軸（SAT）
+真實盒對盒判定（#2013）；其餘（含兩顆斜天雲與正放家具之間）照原本的三軸外框算式、逐位不變，斜天雲仍偏保守。
+
+固定側反射板（#2013，``FurnitureKind.SIDE_PANEL``）：唯一准任意水平偏角的種類，也准前後傾角（繞本地寬度軸，正號讓
+本地 +深度那一端抬高＝正面朝上仰）。本地 +深度那一面是朝房內的正面。只要偏角不是直角或傾角非零（``rotated``），
+點在內部、遮擋與外框都在盒子本地座標算；面名用板子自己的本地面（:class:`PanelFace`），不套房間軸。
 """
 from __future__ import annotations
 
@@ -25,7 +30,7 @@ import math
 from dataclasses import InitVar, dataclass
 from enum import StrEnum
 from numbers import Real
-from typing import TypeAlias
+from typing import Protocol, TypeAlias
 
 # 家具種類住小模組（#2000）：輸入關與方案只要種類名，不必把這一支的鏡射與遮擋拉進有限元素身分。
 from aosr.geometry.furniture_kinds import FurnitureKind as FurnitureKind
@@ -59,6 +64,31 @@ class FaceDirection(StrEnum):
     def edge_axes(self) -> tuple[int, int]:
         """兩條邊按房間軸序排列；全長與此順序一致。"""
         return {0: (1, 2), 1: (0, 2), 2: (0, 1)}[self.axis]
+
+
+class PanelFace(StrEnum):
+    """側板的本地面名（#2013）：正面＝本地 +深度、朝房內；寬度兩端照本地寬度軸正負命名。"""
+
+    FRONT = "front"
+    BACK = "back"
+    TOP_EDGE = "top_edge"
+    BOTTOM_EDGE = "bottom_edge"
+    WIDTH_PLUS_EDGE = "width_plus_edge"
+    WIDTH_MINUS_EDGE = "width_minus_edge"
+
+    @property
+    def local_boundary(self) -> tuple[int, bool]:
+        """本地座標的軸（寬 0、深 1、高 2）與上下界（True 是上界）。"""
+        return {self.FRONT: (1, True), self.BACK: (1, False), self.TOP_EDGE: (2, True),
+                self.BOTTOM_EDGE: (2, False), self.WIDTH_PLUS_EDGE: (0, True), self.WIDTH_MINUS_EDGE: (0, False)}[self]
+
+
+def face_name(value: str) -> FaceDirection | PanelFace:
+    """面名文字換回列舉：房間軸六面或側板本地六面。"""
+    try:
+        return FaceDirection(value)
+    except ValueError:
+        return PanelFace(value)
 
 
 def _number(value: float, label: str) -> float:
@@ -107,17 +137,19 @@ def _dot(first: Vec3, second: Vec3) -> float:
 class FurnitureFace:
     """有限矩形面；全長不含接觸界線。
 
-    frame 是 None 時法向與兩條單位邊由房間方向推得（正放盒子）；斜天雲的面給
-    (朝外法向, 第一條邊, 第二條邊) 三個單位向量，direction 只剩名字（照沒傾斜時那一面叫）。
+    frame 是 None 時法向與兩條單位邊由房間方向推得（正放盒子）；斜天雲與側板的面給
+    (朝外法向, 第一條邊, 第二條邊) 三個單位向量，direction 只剩名字（斜天雲照沒傾斜時那一面叫，側板用本地面名）。
     """
 
-    direction: FaceDirection
+    direction: FaceDirection | PanelFace
     center_m: Vec3
     edge_lengths_m: tuple[float, float]
     frame: tuple[Vec3, Vec3, Vec3] | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "direction", FaceDirection(self.direction))
+        object.__setattr__(self, "direction", face_name(self.direction))
+        if isinstance(self.direction, PanelFace) and self.frame is None:
+            raise ValueError("側板的面必須帶自己的框架")
         object.__setattr__(self, "center_m", _point(self.center_m, "面中心"))
         if len(self.edge_lengths_m) != 2:
             raise ValueError("矩形面須有兩條邊全長")
@@ -129,24 +161,32 @@ class FurnitureFace:
             object.__setattr__(self, "frame", tuple(_point(vector, "面框架") for vector in self.frame))
 
     @property
+    def upright_direction(self) -> FaceDirection:
+        """沒有框架的正放面的房間方向；側板的面一律帶框架（建構時驗過），走不到這裡。"""
+        direction = self.direction
+        if not isinstance(direction, FaceDirection):
+            raise ValueError("側板的面必須帶自己的框架")
+        return direction
+
+    @property
     def normal(self) -> Vec3:
         """朝外法向（房間座標的單位向量）。"""
         if self.frame is not None:
             return self.frame[0]
-        return _unit(self.direction.axis, self.direction.sign)
+        return _unit(self.upright_direction.axis, self.upright_direction.sign)
 
     @property
     def edge_units(self) -> tuple[Vec3, Vec3]:
         """兩條邊的單位向量；正放的面按房間軸序取正向，不宣稱為有向表面框架。"""
         if self.frame is not None:
             return self.frame[1], self.frame[2]
-        first, second = self.direction.edge_axes
+        first, second = self.upright_direction.edge_axes
         return _unit(first), _unit(second)
 
     def edge_offsets(self, point: Vec3) -> tuple[float, float]:
         """點相對面中心、沿兩條邊的位移；給反射點在不在面內與離邊多遠用。"""
         if self.frame is None:
-            first, second = self.direction.edge_axes
+            first, second = self.upright_direction.edge_axes
             return point[first] - self.center_m[first], point[second] - self.center_m[second]
         delta = (point[0] - self.center_m[0], point[1] - self.center_m[1], point[2] - self.center_m[2])
         return _dot(self.frame[1], delta), _dot(self.frame[2], delta)
@@ -159,8 +199,8 @@ _CARDINAL: dict[float, tuple[float, float]] = {0.0: (1.0, 0.0), 90.0: (0.0, 1.0)
 class FurnitureBox:
     """底面中心＋本地寬深高的不可變盒子；margin_m 只用於建構時驗底面。
 
-    tilt_deg 只准天雲非零（前後傾角，度，絕對值小於 90）：繞本地寬度軸、以底面中心為支點，
-    正號讓本地 +深度那一端抬高。0 度寬沿房間 x、深沿房間 y；yaw 逆時針轉。
+    tilt_deg 只准天雲與側板非零（前後傾角，度，絕對值小於 90）：繞本地寬度軸、以底面中心為支點，
+    正號讓本地 +深度那一端抬高。0 度寬沿房間 x、深沿房間 y；yaw 逆時針轉。yaw 只有側板准任意有限角度。
     """
 
     kind: FurnitureKind | str
@@ -180,13 +220,14 @@ class FurnitureBox:
             raise ValueError(f"未知家具種類：{self.kind!r}") from exc
         message = "第一版只收正放的盒子：繞垂直軸角度必須是數字 0／90／180／270 度"
         yaw = _number(self.yaw_deg, message)
-        if yaw not in (0.0, 90.0, 180.0, 270.0):
+        if yaw not in _CARDINAL and kind != FurnitureKind.SIDE_PANEL:
             raise ValueError(message)
         tilt = _number(self.tilt_deg, "家具傾角")
-        if tilt != 0.0 and kind != FurnitureKind.CEILING_CLOUD:
+        if tilt != 0.0 and kind not in (FurnitureKind.CEILING_CLOUD, FurnitureKind.SIDE_PANEL):
             raise ValueError("只有天雲可以前後傾斜；其他家具只收正放")
         if not -90.0 < tilt < 90.0:
-            raise ValueError("天雲傾角的絕對值必須小於 90 度")
+            raise ValueError("天雲傾角的絕對值必須小於 90 度" if kind == FurnitureKind.CEILING_CLOUD
+                             else "側板傾角的絕對值必須小於 90 度")
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "yaw_deg", yaw)
         object.__setattr__(self, "tilt_deg", tilt)
@@ -204,13 +245,23 @@ class FurnitureBox:
 
     @property
     def tilted(self) -> bool:
-        """傾角非零才走本地座標；零度一律走房間軸算式。"""
+        """傾角非零。"""
         return self.tilt_deg != 0.0
 
     @property
+    def rotated(self) -> bool:
+        """傾角非零或偏角不是直角（只有側板會）才走本地座標；正放一律走房間軸算式。"""
+        return self.tilt_deg != 0.0 or self.yaw_deg not in _CARDINAL
+
+    @property
+    def center_m(self) -> Vec3:
+        """盒子體心的房間座標。"""
+        return self._room_point(0.0, 0.0, self.height_m / 2.0)
+
+    @property
     def axes(self) -> tuple[Vec3, Vec3, Vec3]:
-        """本地寬、深、高三軸在房間座標的單位向量。"""
-        cosine, sine = _CARDINAL[self.yaw_deg]
+        """本地寬、深、高三軸在房間座標的單位向量；直角查表，側板的任意偏角才用三角函數。"""
+        cosine, sine = _yaw_cosine_sine(self.yaw_deg)
         tilt = math.radians(self.tilt_deg)
         ct, st = math.cos(tilt), math.sin(tilt)
         if not self.tilted:
@@ -243,8 +294,8 @@ class FurnitureBox:
 
     @property
     def extents_m(self) -> Vec3:
-        """沿房間 x、y、z 的全長（不是房間尺寸）；直角轉向只交換寬深，斜盒子是外框。"""
-        if self.tilted:
+        """沿房間 x、y、z 的全長（不是房間尺寸）；直角轉向只交換寬深，轉過的盒子是外框。"""
+        if self.rotated:
             low, high = self.minimum_m, self.maximum_m
             return high[0] - low[0], high[1] - low[1], high[2] - low[2]
         if self.yaw_deg in (90.0, 270.0):
@@ -253,8 +304,8 @@ class FurnitureBox:
 
     @property
     def minimum_m(self) -> Vec3:
-        """房間座標最小角；桌板下方不算盒內。斜盒子是八個角的外框。"""
-        if self.tilted:
+        """房間座標最小角；桌板下方不算盒內。轉過的盒子是八個角的外框。"""
+        if self.rotated:
             corners = self.corners_m
             return (min(c[0] for c in corners), min(c[1] for c in corners), min(c[2] for c in corners))
         x, y, z = self.bottom_center_m
@@ -263,8 +314,8 @@ class FurnitureBox:
 
     @property
     def maximum_m(self) -> Vec3:
-        """房間座標最大角；桌板下方不算盒內。斜盒子是八個角的外框。"""
-        if self.tilted:
+        """房間座標最大角；桌板下方不算盒內。轉過的盒子是八個角的外框。"""
+        if self.rotated:
             corners = self.corners_m
             return (max(c[0] for c in corners), max(c[1] for c in corners), max(c[2] for c in corners))
         x, y, z = self.bottom_center_m
@@ -273,8 +324,24 @@ class FurnitureBox:
 
     @property
     def faces(self) -> tuple[FurnitureFace, ...]:
-        """六面按上、下、+x、−x、+y、−y 的固定順序回傳（斜盒子照沒傾斜時那一面命名）。"""
+        """六面按上、下、+x、−x、+y、−y 的固定順序回傳（斜盒子照沒傾斜時那一面命名）。
+
+        側板改按 :class:`PanelFace` 的順序（正面、背面、上緣、下緣、寬度兩端），一律帶本地框架。"""
+        if self.kind == FurnitureKind.SIDE_PANEL:
+            return tuple(self._panel_face(name) for name in PanelFace)
         return tuple(self._face(direction) for direction in FaceDirection)
+
+    def _panel_face(self, name: PanelFace) -> FurnitureFace:
+        axes = self.axes
+        sizes = (self.width_m, self.depth_m, self.height_m)
+        axis, high = name.local_boundary
+        offsets = [0.0, 0.0, self.height_m / 2.0]
+        offsets[axis] = (sizes[axis] / 2.0 if axis < 2 else self.height_m) if high else (
+            -sizes[axis] / 2.0 if axis < 2 else 0.0)
+        first, second = (other for other in range(3) if other != axis)
+        normal = axes[axis] if high else _scaled(axes[axis], -1.0)
+        return FurnitureFace(name, self._room_point(offsets[0], offsets[1], offsets[2]),
+                             (sizes[first], sizes[second]), (normal, axes[first], axes[second]))
 
     def _face(self, direction: FaceDirection) -> FurnitureFace:
         if self.tilted:
@@ -317,6 +384,14 @@ def _scaled(vector: Vec3, factor: float) -> Vec3:
     return vector[0] * factor, vector[1] * factor, vector[2] * factor
 
 
+def _yaw_cosine_sine(yaw: float) -> tuple[float, float]:
+    """直角查表（逐位照舊）；其他角度（只有側板）用 cos、sin。"""
+    if yaw in _CARDINAL:
+        return _CARDINAL[yaw]
+    radians = math.radians(yaw)
+    return math.cos(radians), math.sin(radians)
+
+
 def _hint(local: int, yaw: float) -> Vec3:
     """沒傾斜時本地寬（local=0）或深（local=1）軸的水平方向；側面命名與法向正負照它定。"""
     cosine, sine = _CARDINAL[yaw]
@@ -338,7 +413,7 @@ def mirror_point(point: Vec3, face: FurnitureFace, *, margin_m: float) -> Vec3:
         return (_number(xyz[0] - 2.0 * distance * normal[0], "鏡像座標"),
                 _number(xyz[1] - 2.0 * distance * normal[1], "鏡像座標"),
                 _number(xyz[2] - 2.0 * distance * normal[2], "鏡像座標"))
-    axis = face.direction.axis
+    axis = face.upright_direction.axis
     xyz[axis] = _number(2.0 * face.center_m[axis] - xyz[axis], "鏡像座標")
     return xyz[0], xyz[1], xyz[2]
 
@@ -346,8 +421,9 @@ def mirror_point(point: Vec3, face: FurnitureFace, *, margin_m: float) -> Vec3:
 def _signed_distance(point: Vec3, face: FurnitureFace) -> float:
     """點在面朝外那一側的距離；正放的面照原本的單軸相減。"""
     if face.frame is None:
-        axis = face.direction.axis
-        return face.direction.sign * (point[axis] - face.center_m[axis])
+        direction = face.upright_direction
+        axis = direction.axis
+        return direction.sign * (point[axis] - face.center_m[axis])
     center = face.center_m
     return _dot(face.normal, (point[0] - center[0], point[1] - center[1], point[2] - center[2]))
 
@@ -374,7 +450,7 @@ def plane_bounce_point(source: Vec3, receiver: Vec3, face: FurnitureFace, *, mar
     image = mirror_point(source, face, margin_m=margin)
     if face.frame is not None:
         return _tilted_bounce_point(image, receiver, face)
-    axis = face.direction.axis
+    axis = face.upright_direction.axis
     plane = face.center_m[axis]
     denominator = _number(receiver[axis] - image[axis], "反射線段方向")
     if denominator == 0.0:
@@ -407,7 +483,7 @@ def _boundary_slack(point: Vec3) -> float:
 
 
 def _deep_inside_exact(point: Vec3, box: FurnitureBox, margin: float) -> bool:
-    if box.tilted:
+    if box.rotated:
         low, high = box.local_bounds
         return all(low + margin < coordinate < high - margin
                    for coordinate, low, high in zip(box.local_coordinates(point), low, high, strict=True))
@@ -416,7 +492,7 @@ def _deep_inside_exact(point: Vec3, box: FurnitureBox, margin: float) -> bool:
 
 
 def _deep_inside(point: Vec3, box: FurnitureBox, margin: float) -> bool:
-    if box.tilted:
+    if box.rotated:
         slack = _boundary_slack(point) if margin == 0.0 else 0.0
         low, high = box.local_bounds
         return all(lo + margin + slack < coordinate < hi - margin - slack
@@ -449,8 +525,10 @@ def _slab_interval(first_point: Vec3, last_point: Vec3, lows: Vec3, highs: Vec3,
     return entering, leaving
 
 
-def _tilted_face_boundary(box: FurnitureBox, direction: FaceDirection) -> tuple[int, bool]:
+def _tilted_face_boundary(box: FurnitureBox, direction: FaceDirection | PanelFace) -> tuple[int, bool]:
     """斜盒子某一面在本地座標對應的軸與上下界（True 代表上界）。"""
+    if isinstance(direction, PanelFace):
+        return direction.local_boundary
     if direction == FaceDirection.TOP:
         return 2, True
     if direction == FaceDirection.BOTTOM:
@@ -483,12 +561,12 @@ def _snap_tilted_face_coordinate(coordinates: Vec3, lows: Vec3, highs: Vec3, sla
 def segment_interval(start: Vec3, end: Vec3, box: FurnitureBox, *, shrink_m: float) -> tuple[float, float] | None:
     """線段參數 t∈[0,1] 穿過盒子（每面往內縮 shrink_m）的開區間；不穿過回 None。
 
-    逐軸夾 slab（平板）區間：正放盒子在房間座標，斜盒子在本地座標。平行軸在面上或面外、
+    逐軸夾 slab（平板）區間：正放盒子在房間座標，轉過的盒子在本地座標。平行軸在面上或面外、
     單點相交、零長度都回 None。
     """
     if start == end:
         return None
-    if box.tilted:
+    if box.rotated:
         first_point, last_point = box.local_coordinates(start), box.local_coordinates(end)
         lows, highs = box.local_bounds
     else:
@@ -507,7 +585,7 @@ def segment_blocked_by_box_direct(start: Vec3, end: Vec3, box: FurnitureBox, *, 
 
 def _reflection_endpoint_deep_inside(point: Vec3, box: FurnitureBox, margin: float,
                                      axis: int, is_high: bool) -> bool:
-    if not (box.tilted and margin == 0.0):
+    if not (box.rotated and margin == 0.0):
         return _deep_inside_exact(point, box, margin)
     low, high = box.local_bounds
     slack = _boundary_slack(point)
@@ -527,14 +605,14 @@ def segment_blocked_by_reflection(start: Vec3, end: Vec3, box: FurnitureBox, *, 
     point = _point(reflection_point, "反射點")
     if reflection_face not in box.faces:
         raise ValueError("反射面不屬於該家具盒子")
-    axis, is_high = _tilted_face_boundary(box, reflection_face.direction) if box.tilted else (0, False)
+    axis, is_high = _tilted_face_boundary(box, reflection_face.direction) if box.rotated else (0, False)
     start_inside = (_reflection_endpoint_deep_inside(start, box, margin, axis, is_high)
                     if start == point else _deep_inside_exact(start, box, margin))
     end_inside = (_reflection_endpoint_deep_inside(end, box, margin, axis, is_high)
                   if end == point else _deep_inside_exact(end, box, margin))
     if start_inside or end_inside:
         raise ValueError("線段端點在家具盒子內部超過接觸界線")
-    if box.tilted and margin == 0.0:
+    if box.rotated and margin == 0.0:
         if start == end:
             return False
         lows, highs = box.local_bounds
@@ -569,14 +647,109 @@ def box_within_room(box: FurnitureBox, room_size_m: Vec3, *, margin_m: float) ->
 
 
 def boxes_too_close(first: FurnitureBox, second: FurnitureBox, *, margin_m: float) -> bool:
-    """任一軸的間隙都不超過一份界線就算太近：貼面、貼邊、貼角與重疊都算，免得接縫漏線。"""
+    """任一軸的間隙都不超過一份界線就算太近：貼面、貼邊、貼角與重疊都算，免得接縫漏線。
+
+    牽涉側板、且任一顆是轉過的盒子時，「軸」是分離軸定理的 15 條（兩顆各三條本地軸加兩兩外積），見 :func:`box_gap_m`；
+    其餘照原本的三軸外框算式（斜天雲的外框偏保守，既有方案的判定逐位不變）。"""
     margin = _margin(margin_m)
+    if uses_true_box_gap(first, second):
+        return box_gap_m(first, second) <= margin
     return all(max(low_a, low_b) - min(high_a, high_b) <= margin for low_a, high_a, low_b, high_b
                in zip(first.minimum_m, first.maximum_m, second.minimum_m, second.maximum_m, strict=True))
 
 
 def boxes_overlap(first: FurnitureBox, second: FurnitureBox, *, margin_m: float) -> bool:
-    """三軸交集深度都超過一份界線才重疊；共面、共邊、共角不算。"""
+    """三軸交集深度都超過一份界線才重疊；共面、共邊、共角不算。轉過的側板照分離軸（同 :func:`boxes_too_close`）。"""
     margin = _margin(margin_m)
+    if uses_true_box_gap(first, second):
+        return box_gap_m(first, second) < -margin
     return all(min(high_a, high_b) - max(low_a, low_b) > margin for low_a, high_a, low_b, high_b
                in zip(first.minimum_m, first.maximum_m, second.minimum_m, second.maximum_m, strict=True))
+
+
+def uses_true_box_gap(first: FurnitureBox, second: FurnitureBox) -> bool:
+    """這一對要不要走真實盒對盒：至少一顆是側板，而且至少一顆轉過（非直角偏角或傾角）。"""
+    panel = FurnitureKind.SIDE_PANEL in (first.kind, second.kind)
+    return panel and (first.rotated or second.rotated)
+
+
+# 兩條邊平行時外積是零向量，不當分離軸（那個方向已由兩顆的面法向涵蓋）；只是判退化，不是接觸容差。
+_PARALLEL_CROSS = 1e-12
+
+
+def _cross(first: Vec3, second: Vec3) -> Vec3:
+    return (first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2],
+            first[0] * second[1] - first[1] * second[0])
+
+
+class OrientedSolid(Protocol):
+    """分離軸只要體心、本地寬深高三條單位軸與三邊長；家具盒與 :class:`SolidBox` 都合用。"""
+
+    @property
+    def center_m(self) -> Vec3: ...
+
+    @property
+    def axes(self) -> tuple[Vec3, Vec3, Vec3]: ...
+
+    @property
+    def width_m(self) -> float: ...
+
+    @property
+    def depth_m(self) -> float: ...
+
+    @property
+    def height_m(self) -> float: ...
+
+
+@dataclass(frozen=True)
+class SolidBox:
+    """不是家具的實心盒（喇叭箱體、腳架下方的空間，#2013）：體心、本地寬深高三軸（單位向量）與三邊長。
+
+    只給 :func:`box_gap_m` 跟側板做真實盒對盒；不驗底面、不參與反射與遮擋。
+    """
+
+    center_m: Vec3
+    axes: tuple[Vec3, Vec3, Vec3]
+    width_m: float
+    depth_m: float
+    height_m: float
+
+    @property
+    def corners_m(self) -> tuple[Vec3, ...]:
+        """八個角的房間座標。"""
+        (wx, wy, wz), (dx, dy, dz), (hx, hy, hz) = self.axes
+        cx, cy, cz = self.center_m
+        corners = []
+        for u, v, t in ((a * self.width_m / 2.0, b * self.depth_m / 2.0, c * self.height_m / 2.0)
+                        for a in (-1.0, 1.0) for b in (-1.0, 1.0) for c in (-1.0, 1.0)):
+            corners.append((cx + u * wx + v * dx + t * hx, cy + u * wy + v * dy + t * hy, cz + u * wz + v * dz + t * hz))
+        return tuple(corners)
+
+
+def _projected_interval(box: OrientedSolid, axis: Vec3) -> tuple[float, float]:
+    center = _dot(box.center_m, axis)
+    radius = sum(abs(_dot(local, axis)) * size / 2.0
+                 for local, size in zip(box.axes, (box.width_m, box.depth_m, box.height_m), strict=True))
+    return center - radius, center + radius
+
+
+def box_gap_m(first: OrientedSolid, second: OrientedSolid) -> float:
+    """真實盒對盒的分離軸間隙（公尺）：15 條分離軸上「較大下緣減較小上緣」的最大值。
+
+    正值代表沿那條軸分得開（真實距離至少這麼多）；負值代表每條軸都重疊，絕對值是最淺那一條的重疊深度。
+    跟正放盒子的三軸外框算式同一個定義，只是軸換成兩顆盒子自己的本地軸與兩兩外積，旋轉的盒子不會因外框膨脹而誤判。
+    兩邊都可以是 :class:`SolidBox`（喇叭箱體、腳架下方的空間跟側板比，#2013 第 1 輪審查 F1、F2），算式一樣。
+    """
+    candidates: list[Vec3] = [*first.axes, *second.axes]
+    for edge_first in first.axes:
+        for edge_second in second.axes:
+            cross = _cross(edge_first, edge_second)
+            length = math.sqrt(_dot(cross, cross))
+            if length > _PARALLEL_CROSS:
+                candidates.append(_scaled(cross, 1.0 / length))
+    gap = -math.inf
+    for axis in candidates:
+        low_a, high_a = _projected_interval(first, axis)
+        low_b, high_b = _projected_interval(second, axis)
+        gap = max(gap, max(low_a, low_b) - min(high_a, high_b))
+    return gap

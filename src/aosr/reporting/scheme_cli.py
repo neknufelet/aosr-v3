@@ -88,6 +88,7 @@ def _print_result(result: SchemeResult, ranking: RankingResult, *, emit_furnitur
                   own_costs: bool = False, notes: dict[QualityCategory, str] | None = None) -> None:
     from aosr.reporting.display import FURNITURE_REVERBERATION_REPORT_NOTE, LOW_FREQUENCY_DECAY_NOTE, LABELS
     from aosr.reporting.furniture_display import furniture_report_notes
+    from aosr.reporting.scheme import has_room_objects
     from aosr.scoring.contract import QualityCategory
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
@@ -101,11 +102,11 @@ def _print_result(result: SchemeResult, ranking: RankingResult, *, emit_furnitur
               f"原因 {','.join(reason.value for reason in evaluation.reason_codes) or '無'}"
               + _category_suffix(evaluation, notes or {})
               + (f" | {FURNITURE_REVERBERATION_REPORT_NOTE}"
-                 if result.scheme.furniture and evaluation.category is QualityCategory.REVERBERATION else ""))
+                 if has_room_objects(result.scheme) and evaluation.category is QualityCategory.REVERBERATION else ""))
         if evaluation.category is QualityCategory.LOW_FREQUENCY_RESPONSE:
             print(f"  {LABELS[evaluation.category.value]}：" + low_frequency_response_note(evaluation,
                 load_quality_targets(config_path("quality_targets.toml")), result.scheme.purpose).replace("\n", "；"))
-    if emit_furniture_reason and result.scheme.furniture:
+    if emit_furniture_reason and has_room_objects(result.scheme):
         print("\n".join(furniture_report_notes(result)))
     print(LOW_FREQUENCY_DECAY_NOTE)
     print("低頻模態診斷（不計分）：modal <方案檔> --out <診斷檔> --cache-dir <共用快取資料夾>")
@@ -621,7 +622,8 @@ def _compare(args: argparse.Namespace) -> int:
     loaded = [load_result(path, capabilities=table, directivity=directivity,
                           quality_targets_path=target_path, physics_identity=physics) for path in args.results]
     results = [item.result for item in loaded]
-    has_furniture = any(result.scheme.furniture for result in results)
+    from aosr.reporting.scheme import has_room_objects
+    has_furniture = any(has_room_objects(result.scheme) for result in results)
     for path, item in zip(args.results, loaded, strict=True):
         print(f"{path.name} | 讀回等級 {item.standing.value}" + (f" | {item.note}" if item.note else ""))
     ranking = compare_results(results,
