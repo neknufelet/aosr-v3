@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import json
 import math
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import TracebackType
 
+import pydantic_core
 from pydantic import TypeAdapter
 
 from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.labels import LABELS
-from aosr.gui.placement_figures import candidate_of, measured_extras, payload_of, three_axes, zone_strongest
+from aosr.gui.placement_figures import candidate_of, measured_extras, payload_of, read_registry, three_axes, zone_strongest
 from aosr.gui.plan_objects import plan_objects
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.result_view import frequency_responses_for
@@ -63,8 +67,46 @@ def _read_trials(store: SearchStore) -> tuple[ledger.LedgerRow, ...]:
     return tuple(rows)
 
 
+_FAST_DIGITS = 4300  # pydantic 解析器自己寫死的數字長度上限（pydantic_core 2.46.5 實測，不跟 Python 的整數上限走）
+
+
+def _decode(raw: bytes) -> object:
+    """結果檔的 JSON（一份約 12 MB）。先用 pydantic 帶的解析器（快約 4 倍，#2017）：它收下的，標準庫一定也收、而且讀到的逐位相同
+    （考卷 ``test_gui_placement_rows_decode``）；它不收的（壞檔，以及 BOM、UTF-16、單獨的代理字元、太深的巢狀這幾種標準庫照收的）
+    一律交回標準庫重讀，收不收、讀到什麼、讀不到那一句都跟原本一樣。
+    這一個行程把 Python 的整數位數上限調得比 pydantic 那一支還嚴時，它會收下標準庫拒收的長整數，所以直接用標準庫（不動全域上限）。"""
+    limit = sys.get_int_max_str_digits()
+    if 0 < limit < _FAST_DIGITS:
+        return json.loads(raw)
+    try:
+        return pydantic_core.from_json(raw)
+    except ValueError:
+        return json.loads(raw)
+
+
+def _once[T](read: Callable[[], T]) -> Callable[[], T]:
+    """一次讀結果裡只真的讀一次（#2017：登記簿原本每一組重讀一次）。讀不到的那個錯也記著：之後每一組叫到照樣丟同一個錯，
+    跟原本每組各讀一次一樣逐組進讀不到；沒有一組叫到就不讀。每次丟之前把堆疊與 args 還原成第一次的樣子：
+    同一個錯重丟會一層層疊堆疊，呼叫端改了 args 也會帶到下一組。"""
+    kept: list[T] = []
+    failed: list[tuple[Exception, TracebackType | None, tuple[object, ...]]] = []
+
+    def cached() -> T:
+        if not kept and not failed:
+            try:
+                kept.append(read())
+            except Exception as error:
+                failed.append((error, error.__traceback__, error.args))
+        if failed:
+            remembered, trace, args = failed[0]
+            remembered.args = args
+            raise remembered.with_traceback(trace)
+        return kept[0]
+    return cached
+
+
 def _document(store: SearchStore, trial: int | None) -> dict[str, object]:
-    document = json.loads(store.refine_result_path(trial).read_bytes())
+    document = _decode(store.refine_result_path(trial).read_bytes())
     if not isinstance(document, dict):
         raise PlacementRefused("細算結果檔不是一份結果")
     return document
@@ -126,7 +168,7 @@ def placement_rows(folder: Path) -> dict[str, object]:
     rows: list[dict[str, object]] = []
     read_errors: list[dict[str, object]] = []
     selected: list[PlacementCm] = []
-    locked = store.settings.layout.seat_locked
+    locked, registry = store.settings.layout.seat_locked, _once(read_registry)
     for rank, row in enumerate(scored, start=1):
         item: dict[str, object] = {"trial": row.trial_number, "total": row.total_cost,
                                    "params": params.get(row.trial_number) if row.trial_number is not None else None}
@@ -138,7 +180,7 @@ def placement_rows(folder: Path) -> dict[str, object]:
             ripple, seats = _low_frequency_of(candidate)
             item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(candidate),
                      # 卡片與並排比（#2009）：三項低頻拆項、四區各自最強的早期反射、另外三類存下的原始量。
-                     "axes": three_axes(candidate, store.project.purpose), "measured": measured_extras(candidate),
+                     "axes": three_axes(candidate, store.project.purpose, registry), "measured": measured_extras(candidate),
                      "zones": zone_strongest(candidate, reflection_words(scheme))}
         except (OSError, ValueError, KeyError) as error:
             read_errors.append({"rank": rank, "trial": row.trial_number, "problem": f"細算結果讀不到：{error}"})
@@ -234,7 +276,7 @@ def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:
 def search_placement(folder: Path, trial: int) -> dict[str, object]:
     """搜尋中目前最好的那一題，用已存的資料畫。"""
     store = SearchStore.open(folder)
-    document = json.loads(store.candidate_path(trial).read_bytes())
+    document = _decode(store.candidate_path(trial).read_bytes())
     if not isinstance(document, dict):
         raise PlacementRefused("搜尋結果檔不是一份結果")
     _check_origin(document, store.search_id, str(trial))
@@ -260,7 +302,7 @@ def _placement_view(
               "placed": _placed(document, front), "ripple_db": ripple, "seats_db": seats,
               "reflection_db": _strongest(candidate)}
     try:
-        baseline = json.loads(store.baseline_path.read_bytes())
+        baseline = _decode(store.baseline_path.read_bytes())
         if not isinstance(baseline, dict):
             raise PlacementRefused("原方案結果檔不是一份結果")
         _check_origin(baseline, store.search_id, "baseline")

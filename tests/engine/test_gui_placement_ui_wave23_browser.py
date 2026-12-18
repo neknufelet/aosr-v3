@@ -37,6 +37,7 @@ from tests.engine.test_low_frequency_response_reload import saved as saved
 STUDIO = "professional_control_room_rfz"
 HOME = "dedicated_two_channel_listening_room"
 WIDTHS = [(1120, 760), (1280, 800), (1440, 900), (1920, 1080)]
+FIRST_LOAD_MS = 60_000
 
 
 @contextmanager
@@ -66,7 +67,8 @@ def _board(browser: Browser, tmp_path: Path, result: SchemeResult, size: tuple[i
 
 
 def _drawn(page: Page) -> None:
-    expect(page.locator("#pv-board")).to_be_visible()
+    # 開頁第一次等結果區：四份 12 MB 的細算結果要讀完才回（#2017：雲端忙時超過預設 5 秒），照本倉開頁等結果的慣例給 60 秒。
+    expect(page.locator("#pv-board")).to_be_visible(timeout=FIRST_LOAD_MS)
     expect(page.locator("#pr-list button")).to_have_count(4)
     expect(page.locator("#pv-plan svg")).to_be_visible()
     expect(page.locator("#pv-low svg")).to_be_visible()
