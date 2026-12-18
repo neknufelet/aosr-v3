@@ -286,7 +286,9 @@ def _linked(path: Path, outside: Path) -> None:
 def test_the_reason_entry_refuses_every_linked_part_of_the_data(tmp_path: Path, part: str) -> None:
     """抓第 2 輪 F6(a)：修前只核模型檔，說明檔（manifest）、驗證收據換成往資料夾外連的連結照讀，還能左右沿用或重建；
     這一格缺件時會去看別的用途那一格，那一格的連結也照讀。三種都要回 400 白話、不露本機路徑；不經連結的同一份照常判（控制組）。"""
-    from aosr.gui.surrogate_slots import manifest_path, receipt_path, surrogate_path
+    from aosr.gui.surrogate_slots import surrogate_path
+    from aosr.physics.fem_reduced_receipt import receipt_path
+    from aosr.physics.fem_reduced_store import manifest_path
     from aosr.gui.scheme_snapshot import snapshot_scheme
 
     draft = Scheme.model_validate(room())
@@ -309,7 +311,7 @@ def test_the_reason_entry_refuses_every_linked_part_of_the_data(tmp_path: Path, 
 def test_truly_missing_parts_keep_their_old_answers(tmp_path: Path) -> None:
     """F6(a) 修補的控制組：真的缺件（不是連結）照原本那一條判——這一格缺說明檔、別的用途也沒有：第一次建；
     這一格全缺、別的用途那一格三件齊：照它的收據講要重建。"""
-    from aosr.gui.surrogate_slots import manifest_path
+    from aosr.physics.fem_reduced_store import manifest_path
     from aosr.gui.scheme_snapshot import snapshot_scheme
 
     draft = Scheme.model_validate(room())
