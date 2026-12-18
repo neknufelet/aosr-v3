@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import TracebackType
 
 import pydantic_core
 from pydantic import TypeAdapter
@@ -65,10 +67,17 @@ def _read_trials(store: SearchStore) -> tuple[ledger.LedgerRow, ...]:
     return tuple(rows)
 
 
+_FAST_DIGITS = 4300  # pydantic 解析器自己寫死的數字長度上限（pydantic_core 2.46.5 實測，不跟 Python 的整數上限走）
+
+
 def _decode(raw: bytes) -> object:
     """結果檔的 JSON（一份約 12 MB）。先用 pydantic 帶的解析器（快約 4 倍，#2017）：它收下的，標準庫一定也收、而且讀到的逐位相同
     （考卷 ``test_gui_placement_rows_decode``）；它不收的（壞檔，以及 BOM、UTF-16、單獨的代理字元、太深的巢狀這幾種標準庫照收的）
-    一律交回標準庫重讀，收不收、讀到什麼、讀不到那一句都跟原本一樣。"""
+    一律交回標準庫重讀，收不收、讀到什麼、讀不到那一句都跟原本一樣。
+    這一個行程把 Python 的整數位數上限調得比 pydantic 那一支還嚴時，它會收下標準庫拒收的長整數，所以直接用標準庫（不動全域上限）。"""
+    limit = sys.get_int_max_str_digits()
+    if 0 < limit < _FAST_DIGITS:
+        return json.loads(raw)
     try:
         return pydantic_core.from_json(raw)
     except ValueError:
@@ -77,19 +86,21 @@ def _decode(raw: bytes) -> object:
 
 def _once[T](read: Callable[[], T]) -> Callable[[], T]:
     """一次讀結果裡只真的讀一次（#2017：登記簿原本每一組重讀一次）。讀不到的那個錯也記著：之後每一組叫到照樣丟同一個錯，
-    跟原本每組各讀一次一樣逐組進讀不到；沒有一組叫到就不讀。"""
+    跟原本每組各讀一次一樣逐組進讀不到；沒有一組叫到就不讀。每次丟之前把堆疊與 args 還原成第一次的樣子：
+    同一個錯重丟會一層層疊堆疊，呼叫端改了 args 也會帶到下一組。"""
     kept: list[T] = []
-    failed: list[Exception] = []
+    failed: list[tuple[Exception, TracebackType | None, tuple[object, ...]]] = []
 
     def cached() -> T:
-        if failed:
-            raise failed[0]
-        if not kept:
+        if not kept and not failed:
             try:
                 kept.append(read())
             except Exception as error:
-                failed.append(error)
-                raise
+                failed.append((error, error.__traceback__, error.args))
+        if failed:
+            remembered, trace, args = failed[0]
+            remembered.args = args
+            raise remembered.with_traceback(trace)
         return kept[0]
     return cached
 
