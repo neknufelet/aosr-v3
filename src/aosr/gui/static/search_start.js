@@ -846,7 +846,7 @@ window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); wind
 // 那三格改不好也不必改——停用、不擋存也不送，耳高照存（主線審查第一步包二審查 M2：修前那幾格紅框擋住 moveNow，
 // 耳高默默沒存，開跑又被「先改好」擋下）。看的是方案現在的位置（不是格子裡打的字），也不看前牆是不是離喇叭最近的那面：
 // 喇叭搬過半寬、最近的牆換了，或上一場選的前牆本來就不是最近那面，量得出來就照樣可改（包二複查 M-A）。
-// 判準只有這一份：search_cloud.js 存位置時也用它決定要不要照這面牆對齊左右（#2001）。
+// 判準只有這一份：search_cloud.js 只改耳高的存檔也用它決定要不要照這面牆對齊左右（#2001）。
 const layoutAway = (now) => cm(now.spacing_m) <= 0 || cm(now.listening_distance_m) <= 0;
 window.searchLayoutAway = layoutAway;
 const nowAway = () => {
