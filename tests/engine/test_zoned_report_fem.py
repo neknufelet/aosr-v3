@@ -22,6 +22,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._precision_contracts import contract_value
 from tests.engine._zoned_report_cases import small_scheme
+from aosr.reporting.validation import furniture_gate
 
 
 # 掃描迴圈兩支：原本的 fem_helmholtz 與照抄、只換組矩陣的 fem_sweep_systems（#1672）。
@@ -119,4 +120,4 @@ def test_zoned_fem_slice_cli_roundtrip_and_material_mismatch(tmp_path: Path) -> 
     assert all(np.isfinite(float.fromhex(v)) for c in shard.candidates.values() for p in c.energies for v in p.energy_hex)
     with pytest.raises(ValueError, match="鑰匙"):
         fem_slices.energies_from_shards([shard], scheme=small_scheme(zoned=True, changed=True), capabilities=CAPABILITIES,
-            directivity=DIRECTIVITY, physics_identity=shard.physics_identity)
+            furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=shard.physics_identity)

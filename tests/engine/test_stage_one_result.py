@@ -21,6 +21,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_pipeline import _many_fem, _run_control
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
+from aosr.reporting.validation import furniture_gate
 
 
 def test_raw_energy_and_score_follow_independent_input(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -226,7 +227,7 @@ def test_energies_must_cover_exactly_every_speaker_and_seat(monkeypatch: pytest.
     parts = cases.shards(monkeypatch, item)
     kwargs = cases.run_kwargs()
     energies = fem_slices.energies_from_shards(parts, scheme=item, capabilities=kwargs["capabilities"],
-        directivity=kwargs["directivity"], physics_identity=kwargs["physics_identity"])
+        furniture_gate=furniture_gate, directivity=kwargs["directivity"], physics_identity=kwargs["physics_identity"])
     module.stage_one_input(item, energies, parts[0].fem_key)
     first = next(iter(energies))
     extra = {**energies, ("center", first[1]): energies[first]}

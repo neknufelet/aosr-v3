@@ -18,6 +18,7 @@ from aosr.physics import three_lane_report
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemShard
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_inputs import FurnitureGate
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
 from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table
@@ -321,10 +322,10 @@ def test_slice_measures_before_import_solve_and_replace(
     solve = fem_slices.solve_slice
     def recorded_solve(schemes: Sequence[Scheme], *, capabilities: CapabilityTable,
                        directivity: DirectivityDefaults, slices: int, slice_index: int,
-                       physics_identity: str, fem_identity: str | None = None) -> FemShard:
+                       physics_identity: str, furniture_gate: FurnitureGate, fem_identity: str | None = None) -> FemShard:
         events.append("solve")
-        return solve(schemes, capabilities=capabilities, directivity=directivity,
-                     slices=slices, slice_index=slice_index, physics_identity=physics_identity, fem_identity=fem_identity)
+        return solve(schemes, capabilities=capabilities, directivity=directivity, slices=slices, slice_index=slice_index,
+                     physics_identity=physics_identity, furniture_gate=furniture_gate, fem_identity=fem_identity)
     replace = os.replace
     def recorded_replace(source: str | Path, target: str | Path) -> None:
         events.append("replace")
@@ -368,13 +369,14 @@ def test_run_measures_identity_before_reading_and_merging_parts(
     merge = fem_slices.energies_from_shards
     def recorded_merge(shards: Sequence[FemShard], *, scheme: Scheme,
                        capabilities: CapabilityTable, directivity: DirectivityDefaults,
-                       physics_identity: str, fem_identity: str | None = None) -> dict[tuple[str, str], tuple[float, ...]]:
+                       physics_identity: str, furniture_gate: FurnitureGate,
+                       fem_identity: str | None = None) -> dict[tuple[str, str], tuple[float, ...]]:
         assert events == ["fingerprint", "physics", *["read" for _ in outputs]]
         assert physics_identity == identity
         assert fem_identity is not None and fem_identity.startswith("fem-v1:")
         events.append("merge")
-        return merge(shards, scheme=scheme, capabilities=capabilities,
-                     directivity=directivity, physics_identity=physics_identity, fem_identity=fem_identity)
+        return merge(shards, scheme=scheme, capabilities=capabilities, directivity=directivity,
+                     physics_identity=physics_identity, furniture_gate=furniture_gate, fem_identity=fem_identity)
     monkeypatch.setattr(scheme_cli, "calculation_fingerprint", fingerprint)
     monkeypatch.setattr("aosr.reporting.physics_identity.physics_identity", physics)
     monkeypatch.setattr(Path, "read_text", read)
