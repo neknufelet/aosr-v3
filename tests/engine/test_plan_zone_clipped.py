@@ -16,7 +16,6 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._surface_zone_cases import NEW, zone_document
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
-from aosr.reporting.validation import furniture_gate
 
 # 小松模型流阻 1000 低於手動試算下限（考卷行程沒開雙精度時也一樣算不出來）。
 BAD = {"kind": "assembly", "backing": "rigid", "layers": [
@@ -312,6 +311,6 @@ def test_clipped_zone_with_a_bad_material_is_named_on_both_lanes(capabilities: C
     """抓：錯誤訊息點名整面牆（y0）或別的牆（floor），使用者找不到是哪一區。"""
     scheme = _scheme(out_first)
     with pytest.raises(ValueError, match="^y0 分區 out："):
-        _checked_fem_inputs(scheme, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)
+        _checked_fem_inputs(scheme, capabilities=capabilities, directivity=DIRECTIVITY)
     with pytest.raises(ValueError, match="y0 分區 out："):
         _run(scheme, capabilities)

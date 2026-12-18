@@ -10,6 +10,7 @@ from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.stage_one_walls import own_walls_key, refit_walls
 from aosr.search.layout import project_in
 from tests.engine import _stage_one_cases as cases
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
 FRONT_CUT = {"along_end_m": 0.8, "along_side_m": 0.8}
@@ -97,7 +98,7 @@ def test_uncut_and_cut_candidates_share_identity_when_corner_materials_are_picke
     assert front_cut.scene.plan is not None and front_cut.scene.plan.corner_materials is not None
     assert "front_left" in front_cut.scene.plan.corner_materials
 
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _fake_plan_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _fake_plan_slices)
     res_uncut = s1.run_stage_one(
         uncut, shards=cases.shards(monkeypatch, uncut, solver=_fake_plan_slices), **cases.run_kwargs(),
     )

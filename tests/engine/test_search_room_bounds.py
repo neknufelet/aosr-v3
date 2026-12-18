@@ -45,6 +45,7 @@ from tests.engine._search_store_cases import settings_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_room_search import NAME, _cut_room_with_a_side_door, ready_project
 from tests.engine.test_search_room_plan import _plan_slices
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 DAY = datetime.date(2026, 12, 14)
 CAPABILITIES = config_path("capabilities.toml")
@@ -398,7 +399,7 @@ def test_a_range_mixing_legal_and_overlong_side_walls_keeps_running(
     chosen = _side_wall_layout({"low": 0.0, "high": 3.0}, {"low": 99.99, "high": 100.0})
     store = search.make_store(tmp_path, budget=24, layout=chosen)
     fake = search.FakeCompute(store, monkeypatch)
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _plan_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _plan_slices)
     solved: set[int] = set()
 
     def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:

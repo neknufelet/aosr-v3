@@ -15,7 +15,7 @@ from tests.engine._search_furniture_cases import FurnitureFlowCompute, enqueue_h
 from tests.engine._search_run_cases import Killed
 from tests.engine._search_speaker_setup_cases import flow_project, store_for
 from tests.engine.test_search_furniture_end_to_end import Flow, assert_same, finish, resume, start
-from aosr.reporting.validation import furniture_gate
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def speaker_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount: str) -> Flow:
@@ -138,14 +138,14 @@ def test_changed_mount_and_height_do_not_reuse_fem_or_modal_placement(monkeypatc
         return {name: {(speaker, receiver): tuple(0.0 for _ in indices)
                        for speaker in sources for receiver in receivers}
                 for name, (sources, receivers) in candidates.items()}
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", energies)
-    shards = [fem_slices.solve_slice((scheme,), capabilities=CAPABILITIES, furniture_gate=furniture_gate, directivity=DIRECTIVITY,
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", energies)
+    shards = [fem_slices.solve_slice((scheme,), capabilities=CAPABILITIES, directivity=DIRECTIVITY,
         slices=1, slice_index=0, physics_identity="fixture") for scheme in (desk, stand)]
     assert shards[0].candidates[desk.scheme_id] != shards[1].candidates[stand.scheme_id]
     assert placement_digest(desk) != placement_digest(stand)
     with pytest.raises(ValueError, match="分片喇叭或座位座標與方案不同"):
         fem_slices.energies_from_shards(shards[:1], scheme=stand, capabilities=CAPABILITIES,
-                                      furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity="fixture")
+                                      directivity=DIRECTIVITY, physics_identity="fixture")
 
 
 def test_blocked_baseline_unpinned_candidates_also_apply_new_constraints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

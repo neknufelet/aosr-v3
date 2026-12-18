@@ -109,6 +109,7 @@ CLOSURE = (
     'aosr.physics.wall_reflections',
     'aosr.physics.wall_surfaces',
     'aosr.reporting',
+    'aosr.reporting._fem_slices_core',
     'aosr.reporting.fem_slices',
     'aosr.reporting.furniture_layout',
     'aosr.reporting.physics_stage',
@@ -266,4 +267,6 @@ PYTHON_MINOR = (3, 12)
 # 有限元素分片身分 fem-v1 的閉包拿掉家具反射、板邊與路徑表一族——報表輸入那一半搬到 report_input、方案關不看家具的那幾段搬到
 # scheme_inputs、家具種類搬到 furniture_kinds、反射階數界線搬到 reflection_orders、聲源種類與軸線搬到 source_axis，原模組照舊轉出同名。
 # 物理閉包多這 5 支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄（舊存的物理結果、低頻分片與替身收據需重算一次）。
-CODE_DIGEST = "debd396dd0766d053ecc964b58ecdcf8de52409c2f8456fd2de1e8fca0245b08"
+# PR #2006 第 1 輪返工（#2000，數字逐位不變）：低頻核心搬到 _fem_slices_core、fem_slices 只留固定先過家具關的門面（呼叫端換不掉），
+# fem-v1 從核心算起；物理閉包多 _fem_slices_core 一支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "b3d75fe960d3ce771a25b6daa62f42ba6513241bc68bb50fbc37c8a1d31da043"
