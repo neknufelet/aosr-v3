@@ -34,26 +34,79 @@ from tests.engine.test_gui_gradient_prepare import ASCII_TOKEN, _finish_build, _
 SYNC_WAIT_S = 60.0
 
 
-def _signal_launch_rounds(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch) -> threading.Event:
-    """每一輪自動開跑（``_launch_after_claim``）跑完就設起的事件：負向斷言「沒有開搜尋」要等這一輪真的結束才算數，
-    不靠固定睡眠（機器慢時睡完舊執行緒還沒走到開跑，斷言會先過，等於沒考）。"""
-    done = threading.Event()
-    real_launch = prep._launch_after_claim
+class _LaunchRound:
+    """一輪自動開跑（一次 ``_launch_after_claim``）自己的完成事件與漏出來的例外。"""
 
-    def launch_and_signal(
-        record: PendingPrepare,
-        log_tail: tuple[str, ...],
-        claimed_box: list[PendingPrepare],
-        before_launch: Callable[[], None],
-        after_job_lock: Callable[[], None],
-    ) -> None:
-        try:
-            real_launch(record, log_tail, claimed_box, before_launch, after_job_lock)
-        finally:
-            done.set()
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.error: BaseException | None = None
 
-    monkeypatch.setattr(prep, "_launch_after_claim", launch_and_signal)
-    return done
+
+class _LaunchRounds:
+    """每一輪自動開跑各記一筆，主緒只等「考卷要考的那一輪」跑完，負向斷言「沒有開搜尋」才算數，不靠固定睡眠。
+
+    #2019 第 1 輪返工：舊寫法整個 prep 只有一個事件、每輪結束都設起；前一輪在寫 start_attempted 之前出錯
+    （背景監視記下例外後會接著跑下一輪），主緒等到的是前一輪留下的舊訊號，在本輪真的開跑前就讀次數，照綠。
+    改成在本輪的執行緒裡、搶鎖或插隊那一刻用 :meth:`bind_current` 綁定本輪，主緒只認綁定那一輪的完成事件。"""
+
+    def __init__(self, prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._guard = threading.Lock()
+        self._current = threading.local()
+        self.rounds: list[_LaunchRound] = []
+        self._bound: _LaunchRound | None = None
+        self._bind_problems: list[str] = []
+        real_launch = prep._launch_after_claim
+
+        def launch_and_signal(
+            record: PendingPrepare,
+            log_tail: tuple[str, ...],
+            claimed_box: list[PendingPrepare],
+            before_launch: Callable[[], None],
+            after_job_lock: Callable[[], None],
+        ) -> None:
+            launch_round = _LaunchRound()
+            with self._guard:
+                self.rounds.append(launch_round)
+            self._current.round = launch_round
+            try:
+                real_launch(record, log_tail, claimed_box, before_launch, after_job_lock)
+            except BaseException as error:  # 照原樣丟回背景監視（產品照常記錄、下一輪重試），這裡只記下來
+                launch_round.error = error
+                raise
+            finally:
+                self._current.round = None
+                launch_round.done.set()
+
+        monkeypatch.setattr(prep, "_launch_after_claim", launch_and_signal)
+
+    def bind_current(self) -> None:
+        """在自動開跑那一輪的執行緒裡呼叫：把「目前這一輪」定為考卷要等的那一輪。要在喚醒主緒之前呼叫。"""
+        launch_round: _LaunchRound | None = getattr(self._current, "round", None)
+        with self._guard:
+            if launch_round is None:
+                self._bind_problems.append("綁定時不在任何一輪自動開跑裡")
+            elif self._bound is not None and self._bound is not launch_round:
+                self._bind_problems.append("同一題綁到兩輪不同的自動開跑")
+            else:
+                self._bound = launch_round
+
+    def _bound_round(self) -> _LaunchRound:
+        with self._guard:
+            bound, problems = self._bound, list(self._bind_problems)
+        assert not problems, f"綁定這一輪自動開跑出了問題：{problems}"
+        assert bound is not None, "主緒醒來時還沒綁到搶鎖或插隊的那一輪，這一題沒考到"
+        return bound
+
+    def wait_bound(self, message: str) -> None:
+        """等綁定那一輪自己跑完；前面各輪（例如出錯重試的那幾輪）留下的完成事件一律不算。"""
+        assert self._bound_round().done.wait(timeout=SYNC_WAIT_S), message
+
+    def assert_bound_round_clean(self) -> None:
+        """業務斷言之後再核：綁定那一輪沒有漏出例外（漏出來代表沒走到開跑那一步，次數對了也不算考到）。"""
+        bound = self._bound_round()
+        with self._guard:
+            earlier = [repr(r.error) for r in self.rounds if r is not bound and r.error is not None]
+        assert bound.error is None, f"綁定那一輪自動開跑拋出非預期例外：{bound.error!r}；先前各輪的例外：{earlier}"
 
 
 class _JobLockHolder:
@@ -62,7 +115,7 @@ class _JobLockHolder:
     #2019：舊寫法在建立時就起執行緒、只等 5 秒要不要搶鎖，雲端冷啟動時 ``prep.start()`` 加上建替身收尾就超過 5 秒，
     執行緒先放棄，寫鎖定那一刻再也沒人搶鎖。改成在寫鎖定時才起執行緒；放鎖只由考卷觸發，等放鎖逾時算紅。"""
 
-    def __init__(self, prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, prep: GradientPrepare, rounds: _LaunchRounds, monkeypatch: pytest.MonkeyPatch) -> None:
         self.held = threading.Event()
         self.release = threading.Event()
         self._released_on_signal: list[bool] = []
@@ -73,6 +126,7 @@ class _JobLockHolder:
         def intercept_write(record: PendingPrepare) -> None:
             real_write(record)
             if record.start_attempted and not self._started.is_set():
+                rounds.bind_current()  # 寫下 start_attempted 的就是要考的那一輪；先綁再起搶鎖執行緒（喚醒主緒）
                 self._started.set()
                 self._thread.start()
                 assert self.held.wait(timeout=SYNC_WAIT_S)
@@ -103,8 +157,8 @@ def test_restart_interrupt_after_claim_and_before_job_lock_blocks_auto_start(
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     old_prep = _prepare(data_dir, launcher, poll_interval=0.02)
-    holder = _JobLockHolder(old_prep, monkeypatch)
-    launch_round_done = _signal_launch_rounds(old_prep, monkeypatch)
+    launch_rounds = _LaunchRounds(old_prep, monkeypatch)
+    holder = _JobLockHolder(old_prep, launch_rounds, monkeypatch)
     new_prep: GradientPrepare | None = None
     try:
         started = old_prep.start(NAME, GradientRequest())
@@ -120,9 +174,10 @@ def test_restart_interrupt_after_claim_and_before_job_lock_blocks_auto_start(
 
         holder.release.set()
         holder.join_released()
-        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "舊執行緒拿到工作鎖後這一輪自動開跑沒有結束"
+        launch_rounds.wait_bound("舊執行緒拿到工作鎖後這一輪自動開跑沒有結束")
         assert len(launcher.launched) == 1
         assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
+        launch_rounds.assert_bound_round_clean()
     finally:
         holder.cleanup()
         old_prep.close()
@@ -136,8 +191,8 @@ def test_close_after_claim_and_before_job_lock_blocks_auto_start_within_5s(
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     prep = _prepare(data_dir, launcher, poll_interval=0.02)
-    holder = _JobLockHolder(prep, monkeypatch)
-    launch_round_done = _signal_launch_rounds(prep, monkeypatch)
+    launch_rounds = _LaunchRounds(prep, monkeypatch)
+    holder = _JobLockHolder(prep, launch_rounds, monkeypatch)
     timer = threading.Timer(0.25, holder.release.set)
     try:
         started = prep.start(NAME, GradientRequest())
@@ -153,8 +208,9 @@ def test_close_after_claim_and_before_job_lock_blocks_auto_start_within_5s(
         elapsed = time.monotonic() - t0
         holder.join_released()
         assert elapsed < 5.0, f"close() 等了 {elapsed:.2f} 秒，超過 5 秒上限"
-        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "關站後這一輪自動開跑沒有結束"
+        launch_rounds.wait_bound("關站後這一輪自動開跑沒有結束")
         assert len(launcher.launched) == 1
+        launch_rounds.assert_bound_round_clean()
     finally:
         timer.cancel()
         holder.cleanup()
@@ -420,11 +476,12 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
     closers: list[threading.Thread] = []
     real_active = prep.jobs.active_job
     armed = threading.Event()
-    launch_round_done = _signal_launch_rounds(prep, monkeypatch)
+    launch_rounds = _LaunchRounds(prep, monkeypatch)
 
     def active_job() -> str | None:
         # 只在自動開跑那一路（GradientJobs.start 裡查忙）插隊；輪詢清單那一路照常。
         if armed.is_set() and any(frame.function == "start" and "gradient_jobs" in frame.filename for frame in inspect.stack()):
+            launch_rounds.bind_current()  # 插隊發生在哪一輪就等哪一輪；先綁再清旗標（清旗標會喚醒主緒）
             armed.clear()
             if cut_in == "interrupt":
                 others.append(_prepare(data_dir, launcher, poll_interval=10.0))  # 新伺服器開機：把這筆標成中斷
@@ -448,10 +505,11 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
         while armed.is_set() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not armed.is_set(), "自動開跑沒有走到查忙那一步，這一題沒考到空檔"
-        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "插隊之後這一輪自動開跑沒有結束"
+        launch_rounds.wait_bound("插隊之後這一輪自動開跑沒有結束")
         assert len(launcher.launched) == 1, f"被判{'中斷' if cut_in == 'interrupt' else '關站'}之後還開了搜尋：{launcher.launched}"
         assert not [path for path in (data_dir / "gradient").iterdir() if (path / "scheme.json").is_file()
                     and not (path / "job.json").is_file()], "沒開跑卻留下半套工作資料夾"
+        launch_rounds.assert_bound_round_clean()
     finally:
         armed.clear()
         prep.close()
