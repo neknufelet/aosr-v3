@@ -11,7 +11,8 @@ from playwright.sync_api import Browser, Page, expect
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import NAME
 from tests.engine.test_gui_browser import browser as browser
-from tests.engine.test_gui_zone_opening_lock_browser import ZONE, _page, _settled
+from tests.engine.test_gui_zone_opening_lock_browser import ZONE, _page
+from tests.engine.test_gui_zone_overview_tasks_browser import _settled
 
 WARN = "rgb(240, 189, 106)"  # app.css 的 --warn（黃：要確認）
 _STROKE = "selector => getComputedStyle(document.querySelector(selector)).stroke"

@@ -49,6 +49,62 @@ def _shot(page: Page, name: str) -> None:
         page.screenshot(path=str(Path(folder) / f"{name}.png"))
 
 
+def _fits(page: Page, size: str, state: str) -> None:
+    """這個狀態沒有橫向捲軸，截一張（設了 AOSR_SHOTS_DIR 才截）。"""
+    assert page.evaluate(_NO_SIDEWAYS) == [], f"{size} {state}有橫向捲軸"
+    _shot(page, f"03-{size}-{state}")
+
+
+def _check_panel(page: Page, width: int, height: int) -> None:
+    """選一區、最佳化材料：標題、中段、動作列三段不重疊，中段自己捲，動作列整條在視窗裡；最上、最下那一列聚焦時整列看得到。"""
+    size = f"{width}x{height}"
+    page.evaluate("window.openZoneOverview('x0/b')")
+    expect(page.locator("#zone-panel")).to_be_visible()
+    page.locator("#zone-panel-option-search").click()
+    _settled(page)
+    panel = cast(dict[str, object], page.evaluate(_PANEL))
+    head, body, foot = (cast(dict[str, float], panel[key]) for key in ("head", "body", "foot"))
+    assert panel["overflow"] in ("auto", "scroll"), panel
+    assert head["bottom"] <= body["top"] + 1 and body["bottom"] <= foot["top"] + 1, panel
+    assert foot["bottom"] <= height and foot["right"] <= width, f"動作列掉出視窗：{panel}"
+    _fits(page, size, "panel-search")
+    rows = page.locator("#zone-panel .zv-panel-body .zv-material:visible")
+    count = rows.count()
+    assert count > 1
+    for index in (0, count - 1):
+        row = rows.nth(index)
+        row.focus()
+        row_id = cast(str, row.evaluate("node => node.id || (node.id = 'zone-width-probe-' + Math.random().toString(36).slice(2))"))
+        assert page.evaluate(_ROW_SEEN, row_id), f"{size} 第 {index} 列聚焦後只看得到半列"
+    _shot(page, f"03-{size}-panel-last")
+
+
+def _check_views(page: Page, size: str) -> None:
+    """鎖著的窗、3D、只看門窗、3D 選到窗、單牆視圖也一樣排得下。"""
+    page.evaluate("window.openZoneOverview('x0/a')")
+    expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
+    _settled(page)
+    _fits(page, size, "window-locked")
+    page.locator("#zone-panel-cancel").click()
+    page.locator("#zone-tab-all").click()
+    expect(page.locator("#zone-3d")).to_be_visible()
+    _settled(page)
+    _fits(page, size, "3d")
+    page.locator("#zone-only-openings").check()
+    expect(page.locator("#zone-opening-list")).to_be_visible()
+    _fits(page, size, "3d-openings-only")
+    page.locator("#zone-only-openings").uncheck()
+    page.evaluate("window.openZoneOverview('x0/a')")
+    expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
+    _settled(page)
+    _fits(page, size, "3d-window-selected")
+    page.locator("#zone-panel-cancel").click()
+    page.locator("#zone-tab-x0").click()
+    expect(page.locator("#zone-face-map")).to_be_visible()
+    _settled(page)
+    _fits(page, size, "face")
+
+
 @pytest.mark.parametrize(("width", "height"), SIZES)
 def test_the_zone_page_fits_and_the_panel_scrolls_inside_itself(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
     _write(tmp_path, _room(WINDOW))
@@ -64,56 +120,9 @@ def test_the_zone_page_fits_and_the_panel_scrolls_inside_itself(tmp_path: Path, 
         _open_scheme(page, NAME)
         in_step(page, "#zone-page-open").click()
         _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == [], f"{width}×{height} 有橫向捲軸"
-        _shot(page, f"03-{width}x{height}-room")
-        page.evaluate("window.openZoneOverview('x0/b')")
-        expect(page.locator("#zone-panel")).to_be_visible()
-        page.locator("#zone-panel-option-search").click()
-        _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == [], f"{width}×{height} 選了區之後有橫向捲軸"
-        panel = cast(dict[str, object], page.evaluate(_PANEL))
-        head, body, foot = (cast(dict[str, float], panel[key]) for key in ("head", "body", "foot"))
-        assert panel["overflow"] in ("auto", "scroll"), panel
-        assert head["bottom"] <= body["top"] + 1 and body["bottom"] <= foot["top"] + 1, panel
-        assert foot["bottom"] <= height and foot["right"] <= width, f"動作列掉出視窗：{panel}"
-        _shot(page, f"03-{width}x{height}-panel-search")
-        rows = page.locator("#zone-panel .zv-panel-body .zv-material:visible")
-        count = rows.count()
-        assert count > 1
-        for index in (0, count - 1):
-            row = rows.nth(index)
-            row.focus()
-            row_id = cast(str, row.evaluate("node => node.id || (node.id = 'zone-width-probe-' + Math.random().toString(36).slice(2))"))
-            assert page.evaluate(_ROW_SEEN, row_id), f"{width}×{height} 第 {index} 列聚焦後只看得到半列"
-        _shot(page, f"03-{width}x{height}-panel-last")
-        page.evaluate("window.openZoneOverview('x0/a')")
-        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
-        _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == []
-        _shot(page, f"03-{width}x{height}-window-locked")
-        # 3D、只看門窗、單牆視圖也一樣排得下。
-        page.locator("#zone-panel-cancel").click()
-        page.locator("#zone-tab-all").click()
-        expect(page.locator("#zone-3d")).to_be_visible()
-        _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == [], f"{width}×{height} 3D 有橫向捲軸"
-        _shot(page, f"03-{width}x{height}-3d")
-        page.locator("#zone-only-openings").check()
-        expect(page.locator("#zone-opening-list")).to_be_visible()
-        assert page.evaluate(_NO_SIDEWAYS) == []
-        _shot(page, f"03-{width}x{height}-3d-openings-only")
-        page.locator("#zone-only-openings").uncheck()
-        page.evaluate("window.openZoneOverview('x0/a')")
-        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
-        _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == []
-        _shot(page, f"03-{width}x{height}-3d-window-selected")
-        page.locator("#zone-panel-cancel").click()
-        page.locator("#zone-tab-x0").click()
-        expect(page.locator("#zone-face-map")).to_be_visible()
-        _settled(page)
-        assert page.evaluate(_NO_SIDEWAYS) == [], f"{width}×{height} 單牆視圖有橫向捲軸"
-        _shot(page, f"03-{width}x{height}-face")
+        _fits(page, f"{width}x{height}", "room")
+        _check_panel(page, width, height)
+        _check_views(page, f"{width}x{height}")
         page.close()
     context.close()
     assert errors == [], errors
