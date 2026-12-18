@@ -128,7 +128,7 @@ def _outcome(read: Callable[[], dict[str, object]]) -> object:
     """讀的結果；讀到一半整個丟錯的，比錯的種類與那一句。"""
     try:
         return read()
-    except Exception as error:  # noqa: BLE001 — 對照組：兩套丟同一種錯、同一句就算相同
+    except Exception as error:  # 對照組：兩套丟同一種錯、同一句就算相同
         return ("raised", type(error).__name__, str(error))
 
 
@@ -183,9 +183,9 @@ def test_healthy_result_files_skip_the_standard_library_parser(folder: Path, mon
     sizes: list[int] = []
     loads = json.loads
 
-    def spy(text: str | bytes, *args: object, **kwargs: object) -> object:
+    def spy(text: str | bytes | bytearray) -> object:  # 這一路上叫 json.loads 的都只給一個參數；多給就是 TypeError，這題直接紅
         sizes.append(len(text))
-        return loads(text, *args, **kwargs)  # type: ignore[arg-type]
+        return loads(text)
     monkeypatch.setattr(json, "loads", spy)
     found = placement_rows(folder)
     assert len(cast(list[Record], found["rows"])) == 4
