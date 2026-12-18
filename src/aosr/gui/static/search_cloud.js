@@ -217,14 +217,15 @@ async function followClouds(before, next) {
   }
 }
 
-async function alignPlacement(next, name, wall, before = null) {
+// keepSeat：這一次只存人改的那幾格、不照前牆對齊主位（只有 moveLayout 只改耳高、又量不出現在位置時用）。
+async function alignPlacement(next, name, wall, before = null, keepSeat = false) {
   const [left, right] = Object.values(next.speakers);
   const lateral = 1 - WALL[wall][0];
   const key = XY[lateral], points = next.receiver_set.points;
   const primary = points.find((point) => point.role === "primary");
   const middle = (left[key] + right[key]) / 2, shift = middle - primary.position_m[lateral];
   // 要寫回時重讀設定，照這一份方案現在的對稱開關；切換或排隊時不沿用另一份的開關。
-  const align = shift !== 0 && await symmetryOn(name);
+  const align = shift !== 0 && !keepSeat && await symmetryOn(name);
   const from = before ?? (align && cloudOf(next) ? structuredClone(next) : null);
   if (align) {
     for (const point of mainAndSurrounding(points)) {
@@ -236,8 +237,8 @@ async function alignPlacement(next, name, wall, before = null) {
 }
 window.alignSearchPlacement = alignPlacement;
 
-async function savePlacement(next, wall, before = null) {
-  await alignPlacement(next, owner, wall, before);
+async function savePlacement(next, wall, before = null, keepSeat = false) {
+  await alignPlacement(next, owner, wall, before, keepSeat);
   return save(next);
 }
 
@@ -265,7 +266,13 @@ function moveLayout({wall, changes}) {
         point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
       }
     }
-    await savePlacement(next, wall, before);
+    // 只改耳高、而且照選的前牆量不出現在位置（喇叭靠的是另一面、或座位在喇叭跟這面牆之間；判準同 search_start.js 停用
+    // 「現在」三格那一條）：存檔只存耳高，不照這面牆的左右把主位拉過去（#2001：前牆選 y0、只改耳高，主位被拉到喇叭連線上、
+    // 疊在喇叭中點，開跑檢查每跑都 400「定不出前牆」；12-14 fb2ff1a0d 之前這裡不傳前牆，那一支拿掉時留下的）。
+    // 只看耳高：平面上沒東西動，移動前量的 now 就是存檔那一份。改了離前牆、間距或離喇叭的照 #1863 對齊——頁面看的是舊位置、
+    // 伺服器那一份可能已被另一分頁搬過，搬完前量不出位置也不准略過（#2007 第 1 輪審查 F1：主位留在 y 2.0、偏喇叭中線 30 公分）。
+    const keys = Object.keys(changes), earOnly = keys.length > 0 && keys.every((key) => key === "ear");
+    await savePlacement(next, wall, before, earOnly && window.searchLayoutAway(now));
   }, "now-message");
 }
 window.moveSearchLayout = moveLayout;
