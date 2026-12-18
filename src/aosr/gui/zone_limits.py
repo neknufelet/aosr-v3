@@ -757,9 +757,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     refusals += [f"{names.get(wall, wall)}：{problem.text}" for wall, lines in walls.items() for problem in lines if problem.level == "red"]
     refusals += [f"{zone_words(wall, key, names)}：{problem.text}" for wall, items in zones.items() for key, lines in items.items()
                  for problem in lines if problem.level == "red"]
-    return {**({"candidates": catalog.candidates} if catalog.candidates else {}),
-            **({"picked_constructions": catalog.picked} if catalog.picked else {}),
-            **({"openings": catalog.opening_marks} if catalog.opening_marks else {}), "status": "checked", "design": [problem.model_dump() for problem in top],
+    return {**catalog.reply_extras(), "status": "checked", "design": [problem.model_dump() for problem in top],
             "zones": {wall: {key: [problem.model_dump() for problem in lines] for key, lines in items.items()}
                       for wall, items in zones.items() if items},
             "walls": {wall: [problem.model_dump() for problem in lines] for wall, lines in walls.items() if lines},
@@ -778,6 +776,11 @@ class _ZoneCatalog(ZoneLimitContext):
     picked: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
     candidates: dict[str, dict[str, dict[str, object]]] = field(default_factory=dict)
     load_error: Problem | None = None
+
+    def reply_extras(self) -> dict[str, object]:
+        """判決回覆裡有才帶的那幾格（候選、選過的構造、門窗記號 #2010），照這個順序排在 status 前面。"""
+        extras: dict[str, object] = {"candidates": self.candidates, "picked_constructions": self.picked, "openings": self.opening_marks}
+        return {name: value for name, value in extras.items() if value}
 
     def record_candidates(self, wall: str, key: str, setting: ZoneDesign | None, cap: DepthCap | None, include_candidate_rows: bool) -> None:
         if setting is None or (setting.allowed is None and not include_candidate_rows) or self.targets is None:
