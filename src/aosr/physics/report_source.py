@@ -19,7 +19,7 @@ from aosr.physics.report_facts import (
     coordinate_object_facts,
     facts,
 )
-from aosr.physics.source_directivity import MODEL_VERSION, SourceModel, speaker_axis
+from aosr.physics.source_axis import MODEL_VERSION, SourceModel, speaker_axis
 
 
 class SourceModelKind(StrEnum):

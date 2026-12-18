@@ -33,6 +33,7 @@ from tests.engine._search_run_cases import make_store
 from tests.engine._surface_zone_cases import NEW, rectangle_scene
 from tests.engine.test_plan_zones import _corner_materials, _zoned_document
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 IDENTITY = "phys-v1:" + "0" * 64
 Seen = list[dict[str, object]]
@@ -68,7 +69,7 @@ def _shard(item: Scheme, capabilities: CapabilityTable) -> fem_slices.FemShard:
 def test_fem_slices_carry_plan_zones(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
     """分片照分區切網格、逐區取阻抗；鑰匙存讀一圈不變；換一區的材料鑰匙就不同，舊分片不收。"""
     seen: Seen = []
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _recording(seen))
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _recording(seen))
     item = _cut_zoned()
     shard = _shard(item, capabilities)
     zones = cast(dict[str, tuple[ZoneCell, ...]], seen[0]["zones"])
@@ -99,7 +100,7 @@ def test_fem_slices_carry_plan_zones(capabilities: CapabilityTable, monkeypatch:
 def test_fem_key_needs_slanted_walls_beside_zoned_side_walls(capabilities: CapabilityTable,
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     """鑰匙讀回時核：側牆分了區，那一側切出來的斜牆要自己有阻抗（同方案門口）。"""
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _recording([]))
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _recording([]))
     key = _shard(_cut_zoned(), capabilities).fem_key.model_dump(mode="json")
     rows = key["corner_impedance_hex"]
     with pytest.raises(ValidationError, match="斜牆要自己有阻抗"):

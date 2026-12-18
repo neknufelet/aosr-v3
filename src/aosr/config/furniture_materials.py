@@ -16,7 +16,7 @@ from pydantic import Field, model_validator
 from aosr.config._furniture_records import EstimatedProvenance, FrozenRecord, PositiveNumber
 
 
-FurnitureKindCode: TypeAlias = Literal["sofa", "chair", "coffee_table", "desk", "ceiling_cloud"]
+FurnitureKindCode: TypeAlias = Literal["sofa", "chair", "coffee_table", "desk", "ceiling_cloud", "side_panel"]
 FurnitureMaterialName: TypeAlias = Literal["fabric", "leather", "wood", "glass", "absorptive_cloud"]
 # config 在 geometry 下方，這裡只存種類代號；方案與材質登記簿共用這一份准用表。
 FURNITURE_MATERIAL_KINDS: Final[Mapping[FurnitureMaterialName, frozenset[FurnitureKindCode]]] = MappingProxyType({
@@ -24,6 +24,17 @@ FURNITURE_MATERIAL_KINDS: Final[Mapping[FurnitureMaterialName, frozenset[Furnitu
     "wood": frozenset(("coffee_table", "desk", "ceiling_cloud")),
     "glass": frozenset(("coffee_table", "desk")), "absorptive_cloud": frozenset(("ceiling_cloud",)),
 })
+# 固定側反射板（#2013）沒有自己的材質資料：可選材質、預設與上下界都整組借天雲（Florian 2026-12-17 定案、指揮 2026-12-18
+# 核准「借用 ceiling_cloud 既定吸音資料，不自造數字」）。只有這張表准借，登記簿不另抄一份。
+BORROWED_MATERIAL_KIND: Final[Mapping[FurnitureKindCode, FurnitureKindCode]] = MappingProxyType({"side_panel": "ceiling_cloud"})
+
+
+def material_kind(kind: str) -> str:
+    """查材質與上下界時用哪一種家具的資料：借用表裡的種類換成被借的那一種，其餘照原樣。"""
+    for borrower, lender in BORROWED_MATERIAL_KIND.items():
+        if kind == borrower:
+            return lender
+    return kind
 
 
 def _increasing(frequencies: tuple[float, ...]) -> None:
@@ -115,7 +126,8 @@ class FurnitureMaterial(FrozenRecord):
                 raise ValueError("延伸代算後的預設也須符合下界 ≤ 預設 ≤ 上界")
 
     def for_kind(self, kind: str) -> KindBounds:
-        """依明給種類取界線；不從另一種家具偷偷借上下界。"""
+        """依明給種類取界線；除了 :data:`BORROWED_MATERIAL_KIND` 明列的借用，不從另一種家具偷偷借上下界。"""
+        kind = material_kind(kind)
         for bounds in self.bounds:
             if bounds.kind == kind:
                 return bounds
@@ -139,6 +151,7 @@ class FurnitureMaterials(FrozenRecord):
     @model_validator(mode="after")
     def furniture_has_choices(self) -> Self:
         available = {kind for _, material in self.materials() for kind in material.applicable_kinds}
+        available |= {kind for kind, lender in BORROWED_MATERIAL_KIND.items() if lender in available}
         if set(get_args(FurnitureKindCode)) - available:
             raise ValueError("某種家具沒有材質可選")
         for name, material in self.materials():

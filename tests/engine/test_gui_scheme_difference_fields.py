@@ -19,6 +19,10 @@ from tests.engine._speaker_setup_cases import setup
 Json: TypeAlias = None | bool | str | int | float | list["Json"] | dict[str, "Json"]
 
 
+# 固定側反射板（#2013）只做後端：兩份方案側板不同時，比較頁照後援列「其他設定（未逐項列出）」承接、不漏報；
+# 逐項列出由軌道 C 第 3 棒（畫面）接手，那一棒要把下面 12 條豁免拿掉（指揮 2026-12-18 核准甲案）。
+_SIDE_PANEL_PENDING = "#2013 只做後端；側板不同時比較頁列「其他設定（未逐項列出）」，逐項列出由軌道 C 第 3 棒接手並移除這條豁免。"
+
 EXEMPTIONS = {
     "scene.surface_zones_by_wall[][].material.fill_rule": "Literal 只收第一版補值規則；實測格式考卷拒收其他值，預設值隨方案保存。",
     "scene.surface_zones_by_wall[][].material.base_assembly.kind": "底構造只收 Assembly；實測格式考卷拒收固定阻抗與巢狀實測表。",
@@ -31,6 +35,18 @@ EXEMPTIONS = {
     "channel_group.comparisons[].left_role": "比較對須引用存在的兩個聲道角色，須連動修改。",
     "channel_group.comparisons[].right_role": "比較對須引用存在的兩個聲道角色，須連動修改。",
     "receiver_set.points[].role": "唯一主位與至少一個周圍點不能單獨換角色，須連動修改。",
+    "side_panels[].pair_id": _SIDE_PANEL_PENDING,
+    "side_panels[].front_wall": _SIDE_PANEL_PENDING,
+    "side_panels[].axis_m": _SIDE_PANEL_PENDING,
+    "side_panels[].distance_from_front_wall_m": _SIDE_PANEL_PENDING,
+    "side_panels[].offset_from_axis_m": _SIDE_PANEL_PENDING,
+    "side_panels[].center_height_m": _SIDE_PANEL_PENDING,
+    "side_panels[].width_m": _SIDE_PANEL_PENDING,
+    "side_panels[].height_m": _SIDE_PANEL_PENDING,
+    "side_panels[].thickness_m": _SIDE_PANEL_PENDING,
+    "side_panels[].yaw_deg": _SIDE_PANEL_PENDING,
+    "side_panels[].tilt_deg": _SIDE_PANEL_PENDING,
+    "side_panels[].material": _SIDE_PANEL_PENDING,
 }
 
 

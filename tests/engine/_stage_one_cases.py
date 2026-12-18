@@ -18,6 +18,7 @@ from aosr.scoring.receiver_set import primary_cross
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._fem_cli_cases import fake_slices
 from tests.engine.test_scheme_pipeline import _scheme
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def scheme() -> Scheme:
@@ -33,7 +34,7 @@ def scheme() -> Scheme:
 def shards(monkeypatch: pytest.MonkeyPatch, item: Scheme, slices: int = 2,
            solver: Callable[..., dict[str, dict[tuple[str, str], tuple[float, ...]]]] = fake_slices,
            ) -> list[fem_slices.FemShard]:
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", solver)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", solver)
     return [fem_slices.solve_slice(
         [item], capabilities=load_capabilities(config_path("capabilities.toml")),
         directivity=DIRECTIVITY, slices=slices, slice_index=index,

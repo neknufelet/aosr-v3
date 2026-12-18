@@ -172,13 +172,13 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         expect(page.locator("#room-max-Lx")).to_have_value("7")
         expect(page.locator("#room-range-state")).to_be_hidden()
         expect(page.locator("#room-min-area")).to_be_hidden()
-        expect(page.locator("#room-search")).to_have_text("確認，算這間房")  # 三邊固定：沒有房型可搜
+        expect(page.locator("#room-search")).to_have_text("計算目前設定")  # 三邊固定：沒有房型可搜
         page.locator("#room-max-Lx").fill("8.5")
         expect(page.locator("#room-search")).to_have_text("確認，開始搜房型")
         expect(page.locator("#room-range-state")).to_be_hidden()  # 狀態只在填錯時講；有沒有範圍看頁底那顆鈕就知道
         page.locator("#room-min-area").fill("40")
         page.locator("#room-max-Lx").fill("7")  # 改回一樣：固定，不帶範圍
-        expect(page.locator("#room-search")).to_have_text("確認，算這間房")
+        expect(page.locator("#room-search")).to_have_text("計算目前設定")
         page.locator("#room-max-Lz").fill("3.6")
         page.locator("#room-min-Lz").fill("3")
         page.locator("#room-min-Lz").blur()  # 改定那一刻才夾（Fable 審查第 4 條：沒離開就量，這一行紅不了）

@@ -21,6 +21,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.reporting.scheme import has_room_objects
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs
@@ -314,7 +315,7 @@ def build_views(result: SchemeResult, inputs_by_pair: Mapping[tuple[str, str], R
         raise ValueError("逐對輸入的房間平面跟方案不同")
     if plan is not None and field is not None:
         raise ValueError("聲壓切面還照長方形外框取點，非長方形房間不收")
-    contact_rel = None if scheme.furniture is None else furniture_contact_rel(default_precision_contracts_path())
+    contact_rel = None if not has_room_objects(scheme) else furniture_contact_rel(default_precision_contracts_path())
     room = scheme.scene.room_m
     reflections = tuple(
         _pair_reflections(inputs_by_pair[pair.speaker_id, pair.receiver_id], pair.report,

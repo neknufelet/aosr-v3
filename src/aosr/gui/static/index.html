@@ -142,7 +142,8 @@
           <section id="room-search-result" aria-label="選中那一間的曲線" hidden>
             <p id="room-search-pick"></p>
             <!-- 只留一張（老闆 12-05「幹嘛跑出兩張頻率響應圖」）：左右聲道那張跟這張重複，兩聲道幾乎疊在一起。 -->
-            <p class="lbl">主位頻響 · 兩支一起 · 淡帶＝主位與周圍 6 點的範圍 · 20–200 Hz</p><div id="room-search-seats"></div>
+            <!-- 圖名旁寫用途、頻段、牆況與分貝基準（#2004：跟上面那張不是同一套刻度），room_search.js 照那一間的資料填。 -->
+            <p class="lbl" id="room-search-seats-head"><b>主位和周圍座位範圍</b></p><div id="room-search-seats"></div>
           </section>
           <p id="room-search-note" aria-live="polite"></p>
           <!-- 房間尺寸寫在圖正下方（老闆 12-05：頂列那一行怪怪的）；搜房型時換成目前第一名那一間（room_facts.js）。 -->
@@ -212,8 +213,9 @@
           <!-- 三項並排（#1995）：起點說明、欄頭可排序的表、只看決賽；表格的列由 room_search.js 填。 -->
           <div id="room-search-axes" hidden>
             <p class="search-startup"><b>起點 <span data-startup>48</span> 題</b>搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重算對照；進 02 會照真實原牆算。</p>
-            <div class="head"><h2 id="room-search-count"></h2><small>三項都是越低越好</small><span class="sp"></span><label class="only-final-toggle"><input id="room-search-only-final" type="checkbox">只看決賽前 5 間</label></div>
+            <div class="head"><h2 id="room-search-count"></h2><small>三項都是越低越好，綠線＝目前清單最低</small><span class="sp"></span><label class="only-final-toggle"><input id="room-search-only-final" type="checkbox">只看決賽前 5 間</label></div>
             <table class="rooms"><thead><tr><th scope="col"><button type="button" data-sort="order">房間 長 × 寬 × 高（m）</button></th><th scope="col" class="n"><button type="button" data-sort="low">超低頻</button></th><th scope="col" class="n"><button type="button" data-sort="mid">中低頻</button></th><th scope="col" class="n"><button type="button" data-sort="seat">座位穩定度</button></th></tr></thead><tbody></tbody></table>
+            <p id="room-search-tie-note" class="tie-note" hidden></p>
             <p class="tier-note">同一梯隊的房間互有長短，沒有哪一間三項都贏。決賽第幾間只是先後，不是名次。</p>
           </div>
           </div>
@@ -263,7 +265,7 @@
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>
             <span id="save-state" role="status"></span>
             <span id="check-state" data-kind="pending" aria-live="polite" tabindex="-1">檢查中…</span></div>
-        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-progress" class="prog-box" hidden><span class="prog" role="presentation"></span></span><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
+        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-progress" class="prog-box" hidden><span class="prog" role="presentation"></span></span><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button><span id="room-search-viewing" hidden></span></div>
         <a id="to-step-02" class="button-link" href="/search-start">下一步</a></div>
     </section>
     <section id="wall-section" class="room-step" aria-labelledby="wall-step-title">

@@ -17,6 +17,8 @@
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/placement_progress.js" defer></script>
   <script src="/static/search_results.js" defer></script>
+  <script src="/static/placement_view.js" defer></script>
+  <script src="/static/search_openings.js" defer></script>
   <script src="/static/search_tabs.js" defer></script>
 </head>
 <body class="app">
@@ -57,31 +59,73 @@
     <p id="pr-original-note" class="hint"></p><p id="pr-facts"></p>
   </article>
 </section>
-<section id="placement-result" aria-labelledby="pr-ranking-title" hidden>
-  <ul id="pr-read-errors" class="notice" aria-live="polite" hidden></ul>
-  <p id="pr-alternatives-note" class="ss-small" hidden></p>
-  <div id="pr-cols" class="pr-cols">
-    <div id="pr-ranking"><h2 id="pr-ranking-title">前幾名</h2><ol id="pr-list"></ol></div>
-    <details id="pr-detail" class="fold"><summary>早期反射</summary>
-      <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div>
-    </details>
-  </div>
-</section>
 <div class="app-cols ss-cols">
   <main class="app-center ss-main">
     <div id="ss-empty" hidden>
       <p>還沒打開方案。</p>
       <p id="ss-empty-buttons" class="actions"></p>
     </div>
+    <div id="ss-mode" class="ss-mode" hidden><span class="seg" role="group" aria-label="左邊看什麼"><button type="button" id="mode-results" aria-pressed="true">看結果</button><button type="button" id="mode-edit" aria-pressed="false">調擺位</button></span></div>
+    <section id="placement-result" aria-labelledby="pr-ranking-title" hidden>
+      <ul id="pr-read-errors" class="notice" aria-live="polite" hidden></ul>
+      <p id="pr-stale" class="pr-stale" role="status" hidden></p>
+      <p id="pr-alternatives-note" class="ss-small" hidden></p>
+      <div id="pr-cols" class="pr-cols">
+        <div id="pr-ranking"><h2 id="pr-ranking-title">前幾名</h2><ol id="pr-list"></ol></div>
+        <details id="pr-detail" class="fold"><summary>早期反射</summary>
+          <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div>
+        </details>
+      </div>
+      <!-- 搜完的結果區（#2009，第 2／3 波預覽稿）：上排小平面＋低頻三項＋四區反射，下面整寬兩分頁圖、並排比、01 帶來的提醒（placement_view.js）。 -->
+      <div id="pv-board" class="pv-board" hidden>
+        <div class="pv-top">
+          <section class="pv-card" id="pv-plan-card" aria-labelledby="pv-plan-title">
+            <div class="pv-head"><h2 id="pv-plan-title">擺位</h2></div>
+            <div class="pv-plan-row"><div id="pv-plan"></div><div id="pv-plan-side"></div></div>
+          </section>
+          <section class="pv-card" id="pv-values" aria-labelledby="pv-split-title">
+            <div class="pv-head"><h2 id="pv-split-title">低頻三項拆項</h2><small>照真實原牆與門窗處置算</small></div>
+            <div id="pv-split" class="pv-split num"></div>
+            <div class="pv-head"><h2 id="pv-zone-head">早期反射</h2><small id="pv-zone-title"></small></div>
+            <div id="pv-zones" class="pv-zones"></div>
+          </section>
+        </div>
+        <section class="pv-card pv-chart-card" id="pv-chart-card" aria-label="這一組的圖">
+          <div class="pv-head pv-chart-head">
+            <div class="pv-tabs" role="tablist" aria-label="看哪一張圖">
+              <button type="button" role="tab" id="pv-tab-low" aria-selected="true" aria-controls="pv-low">低頻曲線</button><button type="button" role="tab" id="pv-tab-refl" aria-selected="false" aria-controls="pv-refl" tabindex="-1">早期反射 0–20 ms</button>
+            </div>
+            <small id="pv-chart-note"></small><span id="pv-legend" class="pv-legend"></span>
+          </div>
+          <div class="pv-chart-box">
+            <div id="pv-low" class="pv-chart" role="tabpanel" aria-labelledby="pv-tab-low"></div>
+            <div id="pv-refl" class="pv-chart" role="tabpanel" aria-labelledby="pv-tab-refl" hidden></div>
+            <div id="pv-tip" class="pv-tip" role="status" hidden></div>
+          </div>
+        </section>
+        <section class="pv-card" id="pv-compare-card" aria-labelledby="pv-compare-title">
+          <div class="pv-head"><h2 id="pv-compare-title">並排比</h2><small>越低越好；底線加「最低」是這一列最低的那一組</small></div>
+          <p id="pv-purposes" class="pv-purposes"></p>
+          <div class="pv-table-wrap"><table id="pv-compare" class="pv-compare"></table></div>
+        </section>
+        <section id="pv-carry" class="pv-carry" aria-labelledby="pv-carry-title">
+          <div class="pv-head"><h2 id="pv-carry-title">01 帶過來的提醒</h2><small class="pv-only">純參考，不扣分</small></div>
+          <p id="pv-same" class="pv-same"></p>
+          <div class="pv-carry-cols"><section class="pv-card" id="pv-nearby"></section><section class="pv-card" id="pv-early"></section></div>
+        </section>
+      </div>
+    </section>
+    <div id="ss-edit" class="ss-edit">
     <div class="ss-views"><span class="seg" role="group" aria-label="圖"><button type="button" id="view-plan" aria-pressed="true">平面</button><button type="button" id="view-3d" aria-pressed="false" title="按住拖曳旋轉">3D</button></span>
-      <button id="add-keep-out" type="button" disabled>＋ 禁區</button><span id="plan-note" class="ss-note"></span></div>
-    <svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg>
+      <button id="add-keep-out" type="button" disabled>＋ 禁區</button><button id="plan-zoom" type="button" aria-pressed="false" hidden>放大</button><span id="plan-note" class="ss-note"></span></div>
+    <div id="ss-plan-box" class="ss-plan-box"><svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg></div>
     <div id="ss-room-picture"><canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas></div>
     <p id="ss-size"><span class="k">房間</span><span id="ss-room-size" class="num"></span></p>
+    </div>
   </main>
   <aside class="app-right ss-panel" data-tab="place">
   <!-- 右欄分頁（老闆 12-05，同 01）：頂上一排方格，樣子跟左邊平面／3D 那一排同一套；點哪一格下面只出現那一項（search_tabs.js）。 -->
-  <div id="ss-tabs" class="ss-tabs" role="group" hidden aria-label="右欄看哪一項"><span class="seg"><button type="button" id="ss-tab-place" data-ss-tab="place" aria-pressed="true">擺位</button><button type="button" id="ss-tab-cloud" data-ss-tab="cloud" aria-pressed="false">天雲</button><button type="button" id="ss-tab-furniture" data-ss-tab="furniture" aria-pressed="false">家具</button><button type="button" id="ss-tab-more" data-ss-tab="more" aria-pressed="false">進階</button></span></div>
+  <div id="ss-tabs" class="ss-tabs" role="group" hidden aria-label="右欄看哪一項"><span class="seg"><button type="button" id="ss-tab-room" data-ss-tab="room" aria-pressed="false">用途門窗</button><button type="button" id="ss-tab-place" data-ss-tab="place" aria-pressed="true">擺位</button><button type="button" id="ss-tab-cloud" data-ss-tab="cloud" aria-pressed="false">天雲</button><button type="button" id="ss-tab-furniture" data-ss-tab="furniture" aria-pressed="false">家具</button><button type="button" id="ss-tab-more" data-ss-tab="more" aria-pressed="false">進階</button></span></div>
   <section id="form-block" hidden>
     <div data-ss-panel="place">
     <details id="previous-menu" class="ss-previous" hidden><summary>沿用之前的設定 ▾</summary><ol id="previous-list"></ol></details>
@@ -208,6 +252,16 @@
     </div>
     </details>
   </section>
+  <!-- 房間用途與門窗處置（#2009）：改了就要重新搜；舊擺位照樣能點來比，頁底採用鈕停用（search_openings.js）。 -->
+  <section id="room-block" class="ss-room" data-ss-panel="room" hidden aria-labelledby="purpose-title">
+    <h3 id="purpose-title" class="ss-group">房間用途</h3>
+    <span class="seg ss-full-seg" id="purpose" role="group" aria-label="房間用途"></span>
+    <p id="purpose-words" class="ss-small" aria-live="polite"></p>
+    <p id="purpose-message" class="ss-small" aria-live="polite"></p>
+    <h3 id="opening-title" class="ss-group">門窗處置 <small>不動尺寸與位置</small></h3>
+    <div id="openings"></div>
+    <p id="openings-message" class="ss-small" aria-live="polite"></p>
+  </section>
   <section id="cloud-block" class="ss-cloud" data-ss-panel="cloud" hidden aria-labelledby="cloud-title">
     <h3 id="cloud-title" class="ss-group ss-quiet">天雲</h3>
     <div class="ss-kind"><span class="seg" role="group" aria-label="天雲"><button id="cloud-on" type="button" aria-pressed="false">有天雲</button><button id="cloud-off" type="button" aria-pressed="true">沒有</button></span></div>
@@ -264,7 +318,8 @@
   <label id="budget-box">最多<input id="budget" type="number" min="1" step="1" aria-label="搜擺位最多幾題">題</label>
   <span id="ss-eta" class="num" aria-live="polite"></span>
   <button id="start" type="button" class="primary">開始搜擺位</button>
-  <a id="use-first" class="button-link" href="/?step=03" aria-disabled="true">用第 1 組，下一步</a>
+  <p id="pr-stale-foot" class="pr-stale-foot" hidden>舊擺位只供比較，請重新搜</p>
+  <button id="use-first" type="button" class="button-link" aria-disabled="true">用第 1 組，下一步</button>
 </footer>
 </body>
 </html>

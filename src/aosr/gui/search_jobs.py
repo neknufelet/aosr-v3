@@ -33,10 +33,6 @@ from pathlib import Path
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
-from starlette.routing import Route
 
 from aosr.config.paths import config_path
 from aosr.geometry.furniture import FurnitureKind
@@ -50,7 +46,7 @@ from copy import deepcopy
 from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_history import (
-    CONCLUSION_STATES, current_conclusion, linked_folder, placement_history_routes, saved_records, unavailable_record, web_record,
+    CONCLUSION_STATES, current_conclusion, linked_folder, saved_records, unavailable_record, web_record,
 )
 from aosr.gui.placement_rows import PlacementRefused, placement_for_trial, placement_rows
 from aosr.gui.plan_corners import fill_corner_materials
@@ -60,6 +56,7 @@ from aosr.gui.room_search import (
 )
 from aosr.gui.scheme_store import DESIGN_FIELD, take_design
 from aosr.gui.search_exec import Chain, ChainStep, StepName
+from aosr.gui.search_openings import opening_facts, search_snapshot, searched_choices, searched_places, write_searched
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.stage_one_handoff import reminders, remember_adoption, retire_handoffs, revive_handoffs
 from aosr.gui.wall_words import front_wall_guess
@@ -76,6 +73,7 @@ from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
 from aosr.search.run import IDENTITY_RESTART_NOTICE, SearchStatus
 from aosr.search.select import select_refined
 from aosr.search.settings import SearchSettings
+from aosr.search.stage_one_nearby import own_path
 from aosr.search.store import (
     REFINE_STOP_FILE, STOP_FILE, SearchStore, check_search_axis, checked_inputs, fill_settings_document,
 )
@@ -281,7 +279,8 @@ class SearchJobs:
         """表單 → 搜尋設定：用途照方案；可從方案推出的三格照命令列同一支補；再過建資料夾前的全部檢查（不寫檔）。"""
         if not isinstance(body, dict):
             raise SettingsRefused("搜尋設定要是一個 JSON 物件")
-        document = fill_settings_document(scheme, {**body, "purpose": scheme.purpose})
+        # 門窗處置不是搜尋設定（#2009）：開跑另外套在方案快照上（search_openings），這裡不收。
+        document = fill_settings_document(scheme, {**{k: v for k, v in body.items() if k != "openings"}, "purpose": scheme.purpose})
         try:
             settings = SearchSettings.model_validate(document)
             project, settings = checked_inputs(scheme, settings)
@@ -539,7 +538,8 @@ class SearchJobs:
         """方案事實＋讀到的是方案檔哪一版（同 :meth:`preview` 的 ``scheme_version``）：網頁檢查時拿來核，讀進來之後被別處
         改存過就不拿新的那一份檢查、開跑（逐塊審主線第一步 #4）。另給 02 的兩份提醒（#1991，``stage_one_handoff``）。"""
         text, scheme = self.inputs(scheme_id)
-        return {**scheme_facts(scheme), "scheme_version": _version(text), **reminders(self.data_dir, scheme)}
+        return {**scheme_facts(scheme), "scheme_version": _version(text), **reminders(self.data_dir, scheme),
+                **opening_facts(self.data_dir, scheme)}  # 用途清單與門窗處置（#2009）
 
     def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
@@ -551,14 +551,18 @@ class SearchJobs:
 
     def _start(self, scheme_id: str, text: str, scheme: Scheme, body: object) -> dict[str, object]:
         settings = self.settings(scheme, body)
+        searched, openings = search_snapshot(self.data_dir, scheme, text, body)
         with self.launching():
             busy = self.active()
             if busy is not None:
                 raise SearchBusy(busy)
             job_id = uuid.uuid4().hex
             directory = self._dir(job_id)
+            # 建資料夾、寫任何快照之前，從資料夾根起逐段核（search-jobs 是連到別處的連結就拒收、不發動，PR #2011 F10）。
+            own_path(self.data_dir, directory / "steps")
             (directory / "steps").mkdir(parents=True)
-            write_text_atomic(directory / "scheme.json", text)
+            write_text_atomic(directory / "scheme.json", searched)
+            write_searched(self.data_dir, directory, openings)
             write_text_atomic(directory / "settings.json", settings.model_dump_json(indent=1))
             self.searches.mkdir(parents=True, exist_ok=True)
             self.modal_cache.mkdir(parents=True, exist_ok=True)
@@ -725,7 +729,10 @@ class SearchJobs:
     def placements(self, job_id: str) -> dict[str, object]:
         """02 搜擺位結果帶：收斂與細算前 5 組。"""
         try:
-            return placement_rows(self._placement_folder(job_id)) | self._elapsed(job_id)
+            scheme_id = self._job(job_id).scheme_id
+            return (placement_rows(self._placement_folder(job_id)) | self._elapsed(job_id)
+                    | {"searched_openings": searched_choices(self.data_dir, self._dir(job_id), scheme_id),
+                       "searched_places": searched_places(self.data_dir, self._dir(job_id), scheme_id)})
         except (PlacementRefused, OSError, ValueError) as error:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 
@@ -869,130 +876,8 @@ class SearchJobs:
                     "candidate": "原方案" if best == "baseline" else f"{best} 號"}
 
 
-# ---- 網址 ----
-
-def _error(message: str, code: int, **extra: object) -> JSONResponse:
-    return JSONResponse({"error": message, **extra}, status_code=code)
-
+# ---- 版本 ----
 
 def _version(text: str) -> str:
     """方案檔這一版的指紋（內容的 SHA-256）：檢查與開跑之間有沒有被改存，就比這一格。"""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONResponse:
-    try:
-        return call()
-    except FileNotFoundError as error:
-        return _error(str(error), 404)
-    except SearchBusy as error:
-        return _error(str(error), 409, busy=error.what)
-    except ActionRefused as error:
-        return _error(str(error), 409)
-    except LaunchFailed as error:
-        return _error(str(error), 503)
-    except ValueError as error:
-        return _error(str(error), 400)
-
-
-class SearchJobHandlers:
-    def __init__(self, jobs: SearchJobs) -> None:
-        self.jobs = jobs
-
-    async def _respond(self, call: Callable[[], dict[str, object]]) -> Response:
-        answer = await run_in_threadpool(_answer, call)
-        return answer if isinstance(answer, JSONResponse) else JSONResponse(answer)
-
-    async def _with_body(self, request: Request, call: Callable[[str, object], dict[str, object]]) -> Response:
-        raw = await request.body()
-        try:
-            body: object = json.loads(raw) if raw.strip() else {}
-        except ValueError:
-            return _error("搜尋設定不是 JSON", 400)
-        name = request.path_params["name"]
-        return await self._respond(lambda: call(name, body))
-
-    async def preview(self, request: Request) -> Response:
-        return await self._with_body(request, self.jobs.preview)
-
-    async def start(self, request: Request) -> Response:
-        checked = request.query_params.get("checked")
-        return await self._with_body(request, lambda name, body: self.jobs.start(name, body, checked))
-
-    async def facts(self, request: Request) -> Response:
-        name = request.path_params["name"]
-        return await self._respond(lambda: self.jobs.facts(name))
-
-    async def listing(self, request: Request) -> Response:
-        return await self._respond(self.jobs.listing)
-
-    async def previous(self, request: Request) -> Response:
-        return await self._respond(self.jobs.previous)
-
-    async def room_search(self, request: Request) -> Response:
-        return await self._with_body(request, self.jobs.room_search)
-
-    async def rooms(self, request: Request) -> Response:
-        job_id = request.path_params["job_id"]
-        return await self._respond(lambda: self.jobs.rooms(job_id))
-
-    async def room_curve(self, request: Request) -> Response:
-        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
-        return await self._respond(lambda: self.jobs.room_curve(job_id, trial))
-
-    async def adopt_room(self, request: Request) -> Response:
-        raw = await request.body()
-        try:
-            body: object = json.loads(raw) if raw.strip() else {}
-        except ValueError:
-            return _error("採用候選房的資料不是 JSON", 400)
-        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
-        return await self._respond(lambda: self.jobs.adopt_room(job_id, trial, body))
-
-    async def best_curve(self, request: Request) -> Response:
-        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
-        return await self._respond(lambda: self.jobs.best_curve(job_id, trial))
-
-    async def placements(self, request: Request) -> Response:
-        job_id = request.path_params["job_id"]
-        return await self._respond(lambda: self.jobs.placements(job_id))
-
-    async def placement(self, request: Request) -> Response:
-        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
-        return await self._respond(lambda: self.jobs.placement(job_id, trial))
-
-    async def item(self, request: Request) -> Response:
-        job_id = request.path_params["job_id"]
-        return await self._respond(lambda: self.jobs.get(job_id))
-
-    async def action(self, request: Request) -> Response:
-        job_id, action = request.path_params["job_id"], request.path_params["action"]
-        calls = {"stop": self.jobs.stop, "resume": self.jobs.resume, "select": self.jobs.select}
-        if action not in calls:
-            return _error(f"不認識的動作：{action}", 404)
-        call = calls[action]
-        return await self._respond(lambda: call(job_id))
-
-
-async def _page(request: Request) -> Response:
-    return FileResponse(PAGE, media_type="text/html")
-
-
-def search_job_routes(jobs: SearchJobs) -> list[Route]:
-    handlers = SearchJobHandlers(jobs)
-    return [Route("/search-start", _page),
-            *placement_history_routes(jobs.searches, jobs.placement_history, jobs._history_held, handlers._respond),
-            Route("/api/search-jobs", handlers.listing),
-            Route("/api/search-jobs/previous", handlers.previous),
-            Route("/api/search-jobs/schemes/{name}", handlers.facts),
-            Route("/api/search-jobs/schemes/{name}/preview", handlers.preview, methods=["POST"]),
-            Route("/api/search-jobs/schemes/{name}/start", handlers.start, methods=["POST"]),
-            Route("/api/search-jobs/schemes/{name}/room-search", handlers.room_search, methods=["POST"]),
-            Route("/api/search-jobs/{job_id}", handlers.item),
-            Route("/api/search-jobs/{job_id}/rooms", handlers.rooms),
-            Route("/api/search-jobs/{job_id}/rooms/{trial}", handlers.room_curve),
-            Route("/api/search-jobs/{job_id}/rooms/{trial}/adopt", handlers.adopt_room, methods=["POST"]),
-            Route("/api/search-jobs/{job_id}/best/{trial}", handlers.best_curve),
-            Route("/api/search-jobs/{job_id}/placements", handlers.placements),
-            Route("/api/search-jobs/{job_id}/placements/{trial}", handlers.placement),
-            Route("/api/search-jobs/{job_id}/{action}", handlers.action, methods=["POST"])]

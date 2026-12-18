@@ -1,4 +1,4 @@
-"""#1066 有限元素分片自己的身分 fem-v1；不放進 fem_slices，免得物理身分的閉包多收身分工具。"""
+"""#1066 有限元素分片自己的身分 fem-v1；不放進分片模組，免得物理身分的閉包多收身分工具。"""
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,8 @@ from pathlib import Path
 from aosr.reporting.closure_code import closure_code_digest
 from aosr.reporting.import_closure import environment_digest, feed_segment
 
-FEM_ENTRY_MODULE = "aosr.reporting.fem_slices"
+# 從低頻核心算起（#2000）：公開入口 fem_slices 固定多跑一道家具擺放關，那一關要用家具幾何，不進這個身分。
+FEM_ENTRY_MODULE = "aosr.reporting._fem_slices_core"
 
 
 def fem_identity(*, package_root: Path | None = None) -> str:

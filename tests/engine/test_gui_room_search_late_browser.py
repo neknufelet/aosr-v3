@@ -140,7 +140,7 @@ def test_a_newer_run_whose_rooms_cannot_be_read_hides_the_old_rooms_and_keeps_fo
         page.goto(base)
         _opened(page, ROOM)
         link = page.locator("#to-step-02")
-        page.wait_for_function("document.getElementById('to-step-02').textContent === '用第 1 間，下一步'")
+        page.wait_for_function("document.getElementById('to-step-02').textContent === '用第 1 間到 02'")
         replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
         failing.append("on")
         link.click()  # 採用前重核清單：看到第二場，換過去、不採用
@@ -151,7 +151,7 @@ def test_a_newer_run_whose_rooms_cannot_be_read_hides_the_old_rooms_and_keeps_fo
         failing.clear()
         page.clock.run_for(5_000)
         page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7.5 × 6')")
-        assert link.text_content() == "用第 1 間，下一步"
+        assert link.text_content() == "用第 1 間到 02"
         assert "/search-start" not in page.url
         assert watched.page_errors == []
 

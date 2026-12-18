@@ -60,6 +60,8 @@ def _check_stage_one_layout(scheme: Scheme) -> None:
         raise ValueError("第一階段只收落地模式，不收桌面模式")
     if scheme.furniture:
         raise ValueError("第一階段不放家具，請移除所有家具")
+    if scheme.side_panels:
+        raise ValueError("第一階段不放固定側反射板，請移除側板")
     # 牆面（老闆 12-04）：各面用這間房自己的初始材質與門窗；舊的「六面同一個阻抗」結果照樣收（舊檔要讀得回來）。
     walls = scheme.scene.impedance_pa_s_per_m_by_wall
     if walls is None and scheme.scene.surface_zones_by_wall is None:

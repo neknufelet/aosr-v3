@@ -153,7 +153,7 @@ def test_custom_ranges_that_cannot_be_searched_are_refused_by_name(change: dict[
 
 @pytest.mark.parametrize("body", [{}, {"room_range": {}}, {"room_range": {"min_floor_area_m2": 20}}, []])
 def test_fixed_room_is_refused_with_the_other_button(body: object) -> None:
-    with pytest.raises(RoomSearchRefused, match="確認，算這間房"):
+    with pytest.raises(RoomSearchRefused, match="計算目前設定"):
         room_search_settings(ready_project(), body, today=DAY)
 
 
@@ -197,7 +197,7 @@ def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path)
 def test_fixed_room_never_launches(tmp_path: Path) -> None:
     launcher = FakeLauncher()
     jobs = _jobs(tmp_path, launcher)
-    with pytest.raises(SettingsRefused, match="確認，算這間房"):
+    with pytest.raises(SettingsRefused, match="計算目前設定"):
         jobs.room_search(NAME, {})
     assert not launcher.launched
 

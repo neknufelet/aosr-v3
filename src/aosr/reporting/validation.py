@@ -1,54 +1,29 @@
-"""方案與逐對報表輸入共用的無求解驗證入口。"""
+"""方案與逐對報表輸入共用的無求解驗證入口。
+
+不看家具幾何的那幾關（方案格式、平面、逐對輸入、場景指紋）住 :mod:`aosr.reporting.scheme_inputs`（#2000），這裡照舊轉出同名；
+家具擺放關（直達被擋、喇叭高度）住這一支，:func:`checked_inputs` 在原來的位置把它交進去，訊息與順序跟搬出以前一樣。
+低頻有限元素分片的入口由呼叫端把 :func:`furniture_gate` 交進去，分片身分 ``fem-v1`` 才不收家具反射與路徑一族。
+"""
 from __future__ import annotations
-
-from aosr.physics import report_validation
-
-from dataclasses import dataclass
-
-from pydantic import ValidationError
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
-from aosr.geometry.shoebox import Point, Room
-from aosr.physics import report_io
+from aosr.geometry.shoebox import Room
+from aosr.physics import report_input
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.physics.report_source import default_source_model
-from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
-from aosr.reporting.scheme import (ListenerPlacement, RoomPlan, Scheme, effective_plan, expected_pairs,
-                                   pair_input_document, plan_limits, scheme_from_document)
-
-
-@dataclass(frozen=True)
-class SchemeProblem:
-    path: str
-    message: str
-
-    def __str__(self) -> str:
-        return f"{self.path}：{self.message}"
-
-
-class SchemeValidationError(ValueError):
-    def __init__(self, problems: tuple[SchemeProblem, ...]) -> None:
-        self.problems = problems
-        super().__init__("；".join(str(problem) for problem in problems))
-
-
-def validated_scheme(document: object) -> Scheme:
-    try:
-        return scheme_from_document(document)
-    except ValidationError as exc:
-        problems = []
-        for error in exc.errors():
-            message = " ".join(str(error["msg"]).removeprefix("Value error, ").split())
-            if error.get("input") is None and error["type"] not in ("missing", "wall_input"):
-                message = "必填"
-            path = ".".join(map(str, error["loc"]))
-            if not path:
-                path = "scheme_id" if message.startswith("scheme_id") else "scheme"
-            problems.append(SchemeProblem(path, message))
-        raise SchemeValidationError(tuple(problems)) from exc
+from aosr.reporting import scheme_inputs
+from aosr.reporting.furniture_layout import (
+    PANEL_PAIR_NOTE, FurnitureLayout, direct_blockers, furniture_boxes, speaker_panel_clashes,
+)
+from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, effective_plan, plan_limits
+from aosr.reporting.scheme_inputs import (
+    SchemeProblem as SchemeProblem,
+    SchemeValidationError as SchemeValidationError,
+    check_inside_plan as check_inside_plan,
+    validated_scheme as validated_scheme,
+)
 
 
 def furniture_problems(scheme: Scheme) -> tuple[SchemeProblem, ...]:
@@ -60,9 +35,37 @@ def furniture_problems(scheme: Scheme) -> tuple[SchemeProblem, ...]:
         blockers = direct_blockers(scheme, layout)
     except ValueError as exc:
         return heights + (SchemeProblem("furniture", str(exc)),)
-    return heights + tuple(SchemeProblem(
-        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被家具 {'、'.join(ids)} 擋住")
+    panels = {item.furniture_id for item in layout.furniture if item.box.kind == FurnitureKind.SIDE_PANEL}
+    return heights + _cabinet_panel_problems(scheme, layout) + tuple(SchemeProblem(
+        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被{_blocker_names(ids, panels)}擋住"
+        + (PANEL_PAIR_NOTE if panels.intersection(ids) else ""))
         for (speaker, receiver), ids in blockers.items() if ids)
+
+
+def _cabinet_panel_problems(scheme: Scheme, layout: FurnitureLayout) -> tuple[SchemeProblem, ...]:
+    """方案給了箱體尺寸又有固定側板時，箱體（放腳架另含腳架下方的空間）跟每片側板做真實盒對盒（#2013 第 1 輪審查 F2）。
+
+    跟搜尋預篩同一份箱體盒與門檻（:func:`~aosr.reporting.furniture_layout.speaker_panel_clashes`）；
+    沒給箱體尺寸只驗聲學中心點不在板內（:func:`~aosr.reporting.furniture_layout.furniture_boxes`），沒有側板的方案不走這裡。
+    """
+    setup = scheme.speaker_setup
+    if scheme.side_panels is None or setup is None:
+        return ()
+    try:
+        clashes = speaker_panel_clashes(scheme, layout, setup.cabinet)
+    except ValueError as exc:
+        return (SchemeProblem("speakers", str(exc)),)
+    return tuple(SchemeProblem(
+        f"speakers.{clash.speaker_id}.side_panels.{clash.panel_id}",
+        f"喇叭 {clash.speaker_id} {'的箱體' if clash.part == 'cabinet' else '腳架下方的空間'}與側板 {clash.panel_id} "
+        f"的間隙必須超過接觸界線{PANEL_PAIR_NOTE}") for clash in clashes)
+
+
+def _blocker_names(ids: tuple[str, ...], panels: set[str]) -> str:
+    """只有家具時照舊「家具 a、b 」；牽涉側板時逐件點名是家具還是側板。"""
+    if not panels.intersection(ids):
+        return f"家具 {'、'.join(ids)} "
+    return "、".join(f"{'側板' if item in panels else '家具'} {item}" for item in ids) + " "
 
 
 def _speaker_height_problems(scheme: Scheme, *, contact_rel: float) -> tuple[SchemeProblem, ...]:
@@ -90,30 +93,9 @@ def _speaker_height_problems(scheme: Scheme, *, contact_rel: float) -> tuple[Sch
                  for speaker_id, point in scheme.speakers.items() if abs(point.z - expected) > margin)
 
 
-def _checked_furniture(scheme: Scheme) -> None:
-    """先查喇叭高度、家具擺放與直達。"""
+def furniture_gate(scheme: Scheme) -> None:
+    """先查喇叭高度、家具擺放與直達；有問題丟 :class:`SchemeValidationError`，沒問題什麼都不回。"""
     problems = furniture_problems(scheme)
-    if problems:
-        raise SchemeValidationError(problems)
-
-
-def check_inside_plan(scheme: Scheme) -> None:
-    """喇叭與每個座位都要在平面圍出來的房間裡（外框裡、被切掉的角上不算）。
-
-    跟長方形一樣收閉區間：貼在牆上算在裡面，斜牆換座標的進位誤差用平面的長度容差吸收
-    （搜尋的限制檢查用同一個帶號距離，判合法的這裡一定收）。
-    """
-    plan = scheme.scene.plan
-    if plan is None:
-        return
-    room = scheme.scene.room_m
-    walls, frame = plan.plan_walls(room), plan.frame(room)
-    limits = plan_limits()
-    points = {f"speakers.{name}": (point.x, point.y) for name, point in scheme.speakers.items()}
-    points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1])
-                   for point in scheme.receiver_set.points})
-    problems = tuple(SchemeProblem(path, "在房間平面外（外框裡被切掉或推進去的那一塊）")
-                     for path, xy in points.items() if walls.inside_distance(frame.to_plan(xy), limits) < -limits.tolerance_m)
     if problems:
         raise SchemeValidationError(problems)
 
@@ -121,52 +103,14 @@ def check_inside_plan(scheme: Scheme) -> None:
 def checked_inputs(document: object, *, capabilities: CapabilityTable,
                    directivity: DirectivityDefaults, allow_plan: bool = False,
                    ) -> tuple[Scheme, dict[tuple[str, str],
-                                           tuple[dict[str, object], report_io.ReportInput]]]:
-    """驗方案和每一對輸入；失敗時同一種欄位路徑訊息。
-
-    非長方形房間（``scene.plan``）只有低頻有限元素、單一方案入口與第三階段（建替身、搜尋、終點，#1403 第四刀 e3）
-    算得了，那幾路傳 ``allow_plan=True`` 或走 :func:`checked_scheme_inputs`；其餘每一路（模態解析解等）都只會
-    算長方形，在這裡擋下，不讓它們把外框當成房間算出一個看起來正常的數字。
-    """
-    scheme = validated_scheme(document)
-    if effective_plan(scheme.scene.plan, scheme.scene.room_m) is not None:
-        if not allow_plan:
-            raise SchemeValidationError((SchemeProblem(
-                "scene.plan", "非長方形房間目前只接第一階段的低頻有限元素，這一路還只會算長方形"),))
-        check_inside_plan(scheme)
-    if scheme.furniture is not None or scheme.speaker_setup is not None:
-        _checked_furniture(scheme)
-    model = ({"kind": "omnidirectional"} if scheme.source_model == "omnidirectional"
-             else default_source_model(Point(*scheme.receiver_set.primary.position_m),
-                                       directivity).model_dump(mode="json"))
-    receivers = {point.receiver_id: Point(*point.position_m)
-                 for point in scheme.receiver_set.points}
-    documents: dict[tuple[str, str], tuple[dict[str, object], report_io.ReportInput]] = {}
-    problems: list[SchemeProblem] = []
-    for speaker_id, receiver_id, _ in expected_pairs(scheme):
-        pair = pair_input_document(scheme, scheme.speakers[speaker_id],
-                                   receivers[receiver_id], model)
-        try:
-            inputs = report_io.load_input_document(pair, capabilities, directivity)
-        except report_validation.ReportInputError as exc:
-            for field, message, pair_specific in exc.issues:
-                path = (f"pairs.{speaker_id}.{receiver_id}.{field}" if pair_specific
-                        else f"scene.{field}" if field else "scene")
-                problem = SchemeProblem(path, message)
-                if pair_specific or problem not in problems:
-                    problems.append(problem)
-        else:
-            documents[speaker_id, receiver_id] = (pair, inputs)
-    if problems:
-        raise SchemeValidationError(tuple(problems))
-    fingerprints = {report_io.scene_fingerprint(item[1]) for item in documents.values()}
-    if len(fingerprints) != 1:
-        raise SchemeValidationError((SchemeProblem("scene", "方案各對報表的場景指紋不同"),))
-    return scheme, documents
+                                           tuple[dict[str, object], report_input.ReportInput]]]:
+    """驗方案和每一對輸入，含家具擺放關；規則與順序見 :func:`aosr.reporting.scheme_inputs.checked_inputs`。"""
+    return scheme_inputs.checked_inputs(document, capabilities=capabilities, directivity=directivity,
+                                        furniture_gate=furniture_gate, allow_plan=allow_plan)
 
 
 def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
-                          ) -> tuple[Scheme, dict[tuple[str, str], tuple[dict[str, object], report_io.ReportInput]]]:
+                          ) -> tuple[Scheme, dict[tuple[str, str], tuple[dict[str, object], report_input.ReportInput]]]:
     """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路
     （家具與天雲要整件在平面裡，見 :func:`~aosr.reporting.furniture_layout.furniture_boxes`；牆面分區在方案那一層就擋了）。"""
     scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
@@ -183,8 +127,8 @@ def shell_clearance_m(plan: RoomPlan, room: Room, point: tuple[float, float, flo
     """點離平面圍出來的每一面牆、地板與天花最近的距離（在房間外是負的）；不大於 :data:`SHELL_CLEARANCE_M` 就是貼面。
 
     房間殼那一路要點離每一面超過 ``SHELL_GEOMETRY_TOL_M``。這裡用平面量、要離兩倍容差：平面換成房間殼的座標只差捨入
-    （公尺級座標約 1e-15 m），這裡收了的點求解一定收。不在這裡建房間殼：有限元素身分的閉包會掃進這一支，房間殼那一路
-    一進來，只改反射或晚期也會換有限元素身分（#1066）。
+    （公尺級座標約 1e-15 m），這裡收了的點求解一定收。不在這裡建房間殼：當初（#1066）有限元素身分的閉包會掃進這一支，
+    房間殼那一路一進來，只改反射或晚期也會換有限元素身分；#2000 起有限元素只收 :mod:`~aosr.reporting.scheme_inputs`，寫法照舊。
     """
     x, y, z = point
     inside = plan.plan_walls(room).inside_distance(plan.frame(room).to_plan((x, y)), plan_limits())

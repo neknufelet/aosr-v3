@@ -108,7 +108,7 @@ def test_path_order_and_outputs_are_bitwise_deterministic() -> None:
     first = single_bounce_furniture_paths(*args, furniture, c=TABLE_EXAMPLE_C, margin_m=0.0)
     second = single_bounce_furniture_paths(*args, tuple(reversed(furniture)), c=TABLE_EXAMPLE_C, margin_m=0.0)
     assert first and first == second
-    keys = tuple((path.furniture_id, list(FaceDirection).index(path.face_direction)) for path in first)
+    keys = tuple((path.furniture_id, list(FaceDirection).index(FaceDirection(path.face_direction))) for path in first)
     assert keys == tuple(sorted(keys))
     assert repr(first) == repr(single_bounce_furniture_paths(*args, furniture, c=TABLE_EXAMPLE_C, margin_m=0.0))
 
