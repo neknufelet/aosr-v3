@@ -387,8 +387,9 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-segment:has(:checked){background:var(--ink);color:var(--sunk)}
 #zone-page .zv-segment input{position:absolute;width:1px;height:1px;left:4px;top:4px;margin:0;padding:0;border:0;opacity:0;z-index:1}
 #zone-page .zv-segment:focus-within{outline:2px solid var(--search);outline-offset:-3px}
-/* 三選一的字離格子左右各留 7 px，放不下就換行置中（#2010 第 1 輪：1280 寬第三格「不貼（原本的牆）」左邊只剩 0.6 px、貼著選中格的斜角）。 */
-#zone-page .zv-modes .zv-segment{padding-left:7px;padding-right:7px;text-align:center}
+/* 三選一的字離格子左右各留 7 px，放不下就換行置中（#2010 第 1 輪：1280 寬第三格「不貼（原本的牆）」左邊只剩 0.6 px、貼著選中格的斜角）；
+   中文詞不從中間拆，「不貼」與「（原本的牆）」各一行，不留一個「牆）」掛在第二行。 */
+#zone-page .zv-modes .zv-segment{padding-left:7px;padding-right:7px;text-align:center;word-break:keep-all}
 #zone-page .zv-depth::placeholder{color:var(--soft);opacity:1}
 #zone-page .zv-panel-body{flex:1;min-height:0;overflow:auto;padding:10px 16px}
 #zone-page .zv-editfoot{flex:none;margin:0;border-top:1px solid var(--line);padding:10px 16px}
