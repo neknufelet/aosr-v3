@@ -672,7 +672,8 @@ def test_r1_f4_an_unreadable_record_of_the_search_locks_adopt(browser: Browser, 
     with _board(browser, tmp_path, saved, body=body) as (watched, _, data_dir):
         page = watched.page
         _stale_off(page)
-        record = next((data_dir / "search-jobs").glob("*/openings.json"))
+        record = next(folder / "openings.json" for folder in (data_dir / "search-jobs").iterdir()
+                      if (folder / "openings.json").is_file())
         record.write_text("{", encoding="utf-8")
         page.reload()
         _drawn(page)
