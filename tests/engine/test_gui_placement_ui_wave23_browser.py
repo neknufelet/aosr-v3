@@ -306,6 +306,9 @@ def test_switching_to_studio_locks_adopt_but_cards_still_compare_until_switched_
         page.locator("#pr-list button").nth(2).click()
         assert _chosen(page) == [False, False, True, False]
         expect(page.locator("#pv-plan-title")).to_have_text("第 3 組擺位")
+        # 改了用途、方案重讀過之後點別組，那一組的平面與曲線照樣讀得出來（比較要看得到東西）。
+        expect(page.locator("#pv-plan svg")).to_be_visible()
+        expect(page.locator("#pv-low svg")).to_be_visible()
         _stale_on(page, "用途改成專業控制室（RFZ）")
         _no_trip_to_03(page, "() => document.getElementById('use-first').click()")
         _no_trip_to_03(page, "() => document.getElementById('use-first').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")

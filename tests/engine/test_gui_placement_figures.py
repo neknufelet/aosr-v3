@@ -17,6 +17,7 @@ from aosr.scoring.contract import QualityCategory
 from tests.engine._placement_ui_cases import finished_search
 from tests.engine.test_gui_search_jobs import _jobs
 from tests.engine.test_low_frequency_response_reload import saved as saved
+from tests.engine.test_low_frequency_response_three_axis import _v1
 
 Record = dict[str, object]
 
@@ -88,3 +89,15 @@ def test_placement_rows_carry_axes_zones_measured_and_the_searched_purpose(tmp_p
     assert (searched["name"], searched["label"]) == ("dedicated_two_channel_listening_room", "家用聆聽室")
     assert set(cast(Record, searched["thresholds_db"])) == {"front", "lateral", "rear", "vertical"}
     assert rows["searched_openings"] == {"state": "done", "reason": "", "openings": []}
+
+
+def test_rows_of_a_search_saved_with_the_old_low_frequency_ruler_still_list_every_group(tmp_path: Path, saved: SchemeResult) -> None:
+    """舊結果檔（#1990 契約：改三項低頻尺之前存的那一類）：四組照樣列出、一組都不掉進讀不到，三項照講是舊尺，總代價照存的。"""
+    _, job_id, _ = finished_search(tmp_path, _v1(saved))
+    rows = _jobs(tmp_path).placements(job_id)
+    assert rows["read_errors"] == []
+    listed = cast(list[Record], rows["rows"])
+    assert [row["total"] for row in listed] == [2.0, 2.1, 2.2, 2.3]
+    for row in listed:
+        assert row["axes"] == {"state": "old", "reason": "這一組是改用三項低頻尺之前存的，沒有三項拆項"}
+        assert isinstance(row["zones"], dict) and set(cast(Record, row["measured"])) == {"reverb_s", "timbre_db", "channel_db"}
