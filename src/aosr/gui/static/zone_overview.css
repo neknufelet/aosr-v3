@@ -741,6 +741,8 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 /* 右欄：看哪一面那一排的工具（展開圖、切區、尺寸表）跟看法分開——前面一條粗分隔、底色不同；底下一格「只看門窗」。 */
 :is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--line-strong)}
 :is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-tab-cut,#zone-page-close,#dimension-zone-tab-cut,#zone-page-open){background:var(--sunk)}
+/* 按下去的工具格照 app.css 方格的按下樣式（亮底深字），不被上面那行暗底蓋掉；切區按下另有黃底（上面 zv-cut-title 那行）。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-page-close,#zone-page-open)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
 #zone-page .zv-view-filter{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);margin-top:-6px}
 #zone-page .zv-view-filter input{margin:0}
 #zone-page .zv-view-filter:has(input:disabled){color:var(--faint)}

@@ -152,3 +152,23 @@ def test_the_placement_from_02_is_shown_only_when_it_belongs_to_this_scheme(tmp_
         page.evaluate("() => sessionStorage.setItem('aosr.placementPick', JSON.stringify({scheme: 'other', placement: 3}))")
         page.evaluate(show, "/?step=03")
         expect(tag).to_have_count(0)
+
+
+_LOOK = "selector => { const style = getComputedStyle(document.querySelector(selector)); return [style.backgroundImage, style.color]; }"
+
+
+def test_the_pressed_flat_tool_looks_pressed_like_the_view_tabs(tmp_path: Path, browser: Browser) -> None:
+    """工具那幾格（展開圖、切區、尺寸表）底色比看哪一面的方格暗一階；按下去的展開圖要跟按下去的「全部」一樣亮底深字，
+    不能被暗底蓋掉變成暗底深字（修前截圖：展開圖那一格看不到字）。"""
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _three_d(page)
+        page.mouse.move(0, 0)
+        expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
+        whole = page.evaluate(_LOOK, "#zone-tab-all")
+        idle_tool = page.evaluate(_LOOK, "#zone-tab-cut")
+        page.locator("#zone-tab-flat").click()
+        expect(page.locator("#zone-tab-flat")).to_have_attribute("aria-pressed", "true")
+        page.mouse.move(0, 0)
+        assert page.evaluate(_LOOK, "#zone-tab-flat") == whole
+        assert page.evaluate(_LOOK, "#zone-tab-cut") == idle_tool != whole, "沒按的工具格要留暗一階的底"
