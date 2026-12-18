@@ -3152,7 +3152,8 @@ function resultBar(cannotApply) {
 // 重畫時只畫記著的那一張、而且要還是這一份的；問伺服器等 250 ms 後、03 頁開著才做。
 // 讀的是方案的複本，不用 wallDocument：它先 collect()，把 01 表單（牆面材料、尺寸）寫回方案，重畫或計時器裡偷偷寫
 // 會蓋掉 03 剛改的；沒有分區的那幾面照 wallDocument 的補法補成整面。
-const surrogateAsk = {key: null, card: null, owner: null, timer: 0};
+// 每一次發問配一個序號（第 2 輪 F3）：只有最新那一次能畫、能清鍵；A → B → A 前後兩次 A 同鍵，舊的那一次晚到也只能丟。
+const surrogateAsk = {key: null, card: null, owner: null, timer: 0, seq: 0};
 function surrogateDocument() {
   const document_ = structuredClone(scheme);
   if (!document_.scene.surface_zones_by_wall) {
@@ -3174,7 +3175,7 @@ function surrogateKey(document_) {
 }
 // 換了一份方案：記著的那一張與問到一半的都作廢，畫面上那一行當場拿掉（app.js 換掉 scheme 的那一刻也叫這一支）。
 function forgetSurrogate() {
-  surrogateAsk.key = null; surrogateAsk.card = null; surrogateAsk.owner = scheme;
+  surrogateAsk.key = null; surrogateAsk.card = null; surrogateAsk.owner = scheme; surrogateAsk.seq += 1;
   $("zone-surrogate")?.remove();
 }
 window.forgetZoneSurrogate = forgetSurrogate;
@@ -3202,11 +3203,12 @@ async function askSurrogate() {
   if (key === surrogateAsk.key && surrogateAsk.card && !$("zone-surrogate")) showSurrogate(surrogateAsk.card);  // 重畫那一下讀不到，補畫
   if (key === surrogateAsk.key) return;
   surrogateAsk.key = key;
+  const seq = ++surrogateAsk.seq;
   showSurrogate(null);
   const card = await window.surrogateReason.ask({scheme: document_});
-  // 回來時核：中間有別的一次接手就不管；還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個才畫。
+  // 回來時核：中間有別的一次接手（序號不是最新）就不管、什麼都不碰；還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個才畫。
   // 對不上（中間改過）或還不能判斷：不記住這個鍵，下一次重畫再問（改過又改回原樣也問得到，不當成還在路上）。
-  if (surrogateAsk.key !== key) return;
+  if (surrogateAsk.seq !== seq) return;
   if (!card || scheme !== owner || surrogateAsk.owner !== owner || surrogateKeyNow() !== key) { surrogateAsk.key = null; return; }
   showSurrogate(card);
 }
