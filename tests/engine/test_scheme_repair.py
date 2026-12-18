@@ -14,7 +14,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Wall
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.physics import report_io, three_lane_report
+from aosr.physics import report_input, report_io, three_lane_report
 from aosr.physics.reflection_window import ReflectionWindow
 from aosr.physics.report_source import SourceModelKind
 from aosr.reporting import physics_stage, pipeline
@@ -470,7 +470,8 @@ def test_pipeline_rejects_divergent_scene_fingerprints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     values = iter(("a" * 64, "b" * 64, "c" * 64, "d" * 64))
-    monkeypatch.setattr(report_io, "scene_fingerprint", lambda inputs: next(values))
+    # 場景指紋由方案關那一支從輸入關取（#2000），替身裝在輸入關。
+    monkeypatch.setattr(report_input, "scene_fingerprint", lambda inputs: next(values))
     monkeypatch.setattr(three_lane_report, "solve_three_lane_reports",
                         lambda **kwargs: pytest.fail("指紋未核對就求解"))
     with pytest.raises(ValueError, match="場景指紋不同"):

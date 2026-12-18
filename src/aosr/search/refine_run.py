@@ -12,7 +12,7 @@ from typing import Literal
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, has_room_objects
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
 from aosr.search import constraints, furniture_prefilter, layout, ledger
@@ -175,7 +175,7 @@ class _Refiner:
         """以純預篩重判原方案，不信手改狀態；擺放錯仍是輸入錯。"""
         project = self.store.project
         self.turned = layout.turns_project(project, self.store.settings.layout)
-        if project.furniture is not None:
+        if has_room_objects(project):
             check_project_furniture_layout(project)
             violations = furniture_prefilter.check(project, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
             self.baseline_blocked = any(item.reason == constraints.Reason.DIRECT_PATH_BLOCKED for item in violations)

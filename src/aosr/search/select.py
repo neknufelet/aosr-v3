@@ -19,6 +19,7 @@ from typing import BinaryIO, Self
 
 from pydantic import BaseModel, Field, model_validator
 
+from aosr.reporting.scheme import has_room_objects
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.furniture_layout import furniture_boxes, direct_blockers
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
@@ -127,7 +128,7 @@ class SelectLedger:
 def _validated_source(store: SearchStore, number: int | None) -> tuple[Path, str]:
     """帳上完成且完整結果身分符合搜尋快照才可選取。"""
     refine_result_name(number)
-    if number is None and store.project.furniture is not None:
+    if number is None and has_room_objects(store.project):
         boxes = furniture_boxes(store.project, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
         if any(direct_blockers(store.project, boxes).values()):
             raise ValueError(BASELINE_BLOCKED_TEXT)

@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 
 from aosr.geometry.furniture import (
     FaceDirection,
+    PanelFace,
     FurnitureBox,
     FurnitureFace,
     Vec3,
@@ -74,8 +75,8 @@ class FurniturePath:
     occluders: tuple[FurnitureBox, ...] = ()
 
     @property
-    def face_direction(self) -> FaceDirection:
-        """面的房間座標方向；順序沿用 geometry，不增加反射階數欄位。"""
+    def face_direction(self) -> FaceDirection | PanelFace:
+        """面的房間座標方向（側板是本地面名）；順序沿用 geometry，不增加反射階數欄位。"""
         return self.face.direction
 
 

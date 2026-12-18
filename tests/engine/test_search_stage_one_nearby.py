@@ -41,6 +41,7 @@ from tests.engine._stage_one_refine_cases import doored_project, legacy_refined,
 from tests.engine.test_search_stage_one_pareto import make_store
 from tests.engine.test_search_stage_one_real_walls_ruler import swap_ruler
 from tests.engine.test_search_stage_one_refine import refine
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 if TYPE_CHECKING:
     from aosr.search.stage_one_nearby_plan import NearbyPlan
@@ -201,7 +202,7 @@ def test_three_neighbours_share_one_room_solve(tmp_path: Path, monkeypatch: pyte
         kwargs = {name: value for name, value in kwargs.items() if name not in ("partitions", "zone_impedances")}
         return solver(candidates=candidates, **kwargs)
 
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", counting)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", counting)
     shard = fem_slices.solve_slice(schemes, capabilities=load_capabilities(config_path("capabilities.toml")),
         directivity=DIRECTIVITY, slices=2, slice_index=0, physics_identity="phys-v1:" + "0" * 64)
     assert len(schemes) == 3 and calls == [{scheme.scheme_id for scheme in schemes}] and len(shard.candidates) == 3

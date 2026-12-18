@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, StrictBool, field_validator, model_validator
+from pydantic_core import PydanticCustomError
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, ModelWrapValidatorHandler, StrictBool, field_validator,
+                      model_validator)
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.geometry.furniture import FurnitureKind
+from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
 from aosr.physics.report_plan import (
@@ -19,10 +21,12 @@ from aosr.physics.report_plan import (
     plan_zone_text,
     room_dimension_text,
 )
+from aosr.physics.report_facts import NO_BASIS_TEXT, NOT_MEASURED, facts
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, calculation_furniture,
     normalized_furniture,
 )
+from aosr.reporting.side_panels import FACING_WALL, SidePanelPair, expand_pair, normalized_pairs
 from aosr.physics.report_surfaces import (
     RectangleZone, ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
 )
@@ -54,9 +58,26 @@ class RoomPlacement(BaseModel):
     tilt_deg: TiltDegrees = Field(default=0.0, exclude_if=lambda value: value == 0.0)
 
 
+_PLACEABLE_KINDS = tuple(kind.value for kind in FurnitureKind if kind != FurnitureKind.SIDE_PANEL)
+
+
+def _placeable_kind(value: object) -> object:
+    """方案裡單獨擺的家具不收側板（#2013）：側板只能從 side_panels 成對展開。
+
+    其他不認識的值跟原本的列舉錯同一種寫法，只列單獨擺得了的五種（網頁的選項提示照這一句翻）。"""
+    if value == FurnitureKind.SIDE_PANEL:
+        raise ValueError("側板只能用 side_panels 成對設定，不能當一件家具單獨擺")
+    if isinstance(value, str) and value in _PLACEABLE_KINDS:
+        return value
+    expected = ", ".join(f"'{kind}'" for kind in _PLACEABLE_KINDS[:-1]) + f" or '{_PLACEABLE_KINDS[-1]}'"
+    raise PydanticCustomError("enum", "Input should be {expected}", {"expected": expected})
+
+
 class FurnitureSpec(FurnitureRecord):
     """一件家具只收一種完整擺法；接觸界線的驗證留給 furniture_layout。"""
 
+    kind: Annotated[FurnitureKind, BeforeValidator(_placeable_kind)] = Field(
+        json_schema_extra=facts("家具種類", "1", NO_BASIS_TEXT, NOT_MEASURED))
     placement: ListenerPlacement | RoomPlacement
 
     @model_validator(mode="after")
@@ -177,11 +198,18 @@ class Scheme(BaseModel):
     receiver_set: ReceiverSet
     furniture: tuple[FurnitureSpec, ...] | None = None
     speaker_setup: SpeakerSetup | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 固定側反射板（#2013）：成對清單，每組計算前展開成左右兩片；沒有就不寫出，舊方案逐字不變。
+    side_panels: tuple[SidePanelPair, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("furniture")
     @classmethod
     def _normalized_furniture(cls, value: tuple[FurnitureSpec, ...] | None) -> tuple[FurnitureSpec, ...] | None:
         return normalized_furniture(value)
+
+    @field_validator("side_panels")
+    @classmethod
+    def _normalized_side_panels(cls, value: tuple[SidePanelPair, ...] | None) -> tuple[SidePanelPair, ...] | None:
+        return normalized_pairs(value)
 
     @model_validator(mode="after")
     def _valid_layout(self) -> Self:
@@ -203,7 +231,21 @@ class Scheme(BaseModel):
             tables = sum(item.kind in (FurnitureKind.COFFEE_TABLE, FurnitureKind.DESK) for item in self.furniture or ())
             if tables != 1:
                 raise ValueError(f"喇叭放桌面必須剛好一件茶几或書桌，現在有 {tables} 件")
+        if self.side_panels is not None:
+            self._valid_side_panels(self.side_panels)
         return self
+
+    def _valid_side_panels(self, pairs: tuple[SidePanelPair, ...]) -> None:
+        """前牆必須是方案面向的那面牆；展開後的代號不准跟家具撞名。幾何淨空留給 furniture_layout。"""
+        wall = FACING_WALL[project_facing(self)]
+        taken = {item.furniture_id for item in self.furniture or ()}
+        for pair in pairs:
+            if pair.front_wall != wall:
+                raise ValueError(f"側板 {pair.pair_id} 的前牆 {pair.front_wall} 不是方案面向的那面牆 {wall}")
+            for panel_id in pair.panel_ids:
+                if panel_id in taken:
+                    raise ValueError(f"側板 {pair.pair_id} 展開後的代號 {panel_id} 跟其他家具或側板重複")
+                taken.add(panel_id)
 
     def _inside(self, point: Point, name: str) -> None:
         room = self.scene.room_m
@@ -254,17 +296,30 @@ def project_facing(project: Scheme) -> tuple[float, float]:
     raise ValueError("專案方案的兩喇叭中點相對主位沒有主要方向（x、y 一樣大），定不出前牆")
 
 
+def has_room_objects(scheme: Scheme) -> bool:
+    """方案有沒有家具或固定側反射板（#2013）；「要不要過家具關、讀接觸尺、掛家具說明」都看這一支。"""
+    return scheme.furniture is not None or scheme.side_panels is not None
+
+
+def side_panel_records(scheme: Scheme) -> tuple[AbsoluteFurniture, ...]:
+    """每組側板展開後的左右兩片（依代號排序）；沒有側板回空。"""
+    panels = tuple(panel for pair in scheme.side_panels or () for panel in expand_pair(pair, scheme.scene.room_m))
+    return tuple(sorted(panels, key=lambda item: item.furniture_id))
+
+
 def absolute_furniture(scheme: Scheme, *, include_chairs: bool = False) -> tuple[AbsoluteFurniture, ...] | None:
     """一份換算規則，所有耳朵採樣點共用主位換算後的場景。
 
     底面中心＝(主位 x + forward·f_x − left·f_y, 主位 y + forward·f_y + left·f_x, 底面離地)。
     面向基準角：(0,1)→0、(−1,0)→90、(0,−1)→180、(1,0)→270。
     絕對角＝(基準角＋相對角) mod 360；相對 0 度時寬沿聆聽者左右、深沿前後。
-    天雲原樣留在房間座標；全部依 furniture_id 排序。圖面可讀回座椅的位置。
+    天雲原樣留在房間座標；固定側反射板（#2013）每組展開成左右兩片、固定在房間座標；全部依 furniture_id 排序。
+    圖面可讀回座椅的位置。
     """
     items = scheme.furniture if include_chairs else calculation_furniture(scheme.furniture)
+    panels = side_panel_records(scheme)
     if items is None:
-        return None
+        return normalized_furniture(panels)
     facing = project_facing(scheme) if any(isinstance(item.placement, ListenerPlacement) for item in items) else None
     px, py, _ = scheme.receiver_set.primary.position_m
     absolute = []
@@ -283,7 +338,7 @@ def absolute_furniture(scheme: Scheme, *, include_chairs: bool = False) -> tuple
             bottom, yaw, tilt = placement.bottom_center_m, placement.yaw_deg, placement.tilt_deg
         absolute.append(AbsoluteFurniture.model_validate(item.model_dump(exclude={"placement"}) |
                                                          {"bottom_center_m": bottom, "yaw_deg": yaw, "tilt_deg": tilt}))
-    return normalized_furniture(tuple(absolute))
+    return normalized_furniture(tuple(absolute) + panels)
 
 
 def expected_pairs(scheme: Scheme) -> tuple[tuple[str, str, str], ...]:

@@ -151,6 +151,8 @@ def furniture_absorption_area_m2(items: Sequence[FurnitureRecord], frequencies_h
                                  rho_c: float, *, curve: FurnitureCurve = "default") -> tuple[float, ...]:
     """家具紙第 23 條：整件原始 αObj 乘外露面積，不分位置與轉向。
 
+    固定側反射板（#2013）只計朝房內的正面（寬 × 高），背面與四條薄邊不計，免得貼牆吸音板高估吸音；其他種類照舊。
+
     加總依代號從左到右；封閉式的運算順序固定，避免搜尋轉向改變 f_s 末位。
     不用阻抗反推所夾過的 absorption，讓未來上下界與早期反射共用曲線來源。
     """
@@ -159,7 +161,10 @@ def furniture_absorption_area_m2(items: Sequence[FurnitureRecord], frequencies_h
     total = [0.0 for _ in frequencies_hz]
     for item in ordered:
         w, d, h = item.width_m, item.depth_m, item.height_m
-        area = w*d + 2.0*h*(w+d) if FurnitureKind(item.kind).grounded else 2.0*w*d + 2.0*h*(w+d)
+        if item.kind == FurnitureKind.SIDE_PANEL:
+            area = w * h
+        else:
+            area = w*d + 2.0*h*(w+d) if FurnitureKind(item.kind).grounded else 2.0*w*d + 2.0*h*(w+d)
         for i, alpha in enumerate(impedances[item.furniture_id].catalog_absorption):
             total[i] += area * alpha
     return tuple(total)

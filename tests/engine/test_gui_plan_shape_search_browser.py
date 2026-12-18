@@ -38,7 +38,7 @@ def test_invalid_plan_range_blocks_adopting_a_search_result(tmp_path: Path, brow
         page.route(f"**/api/search-jobs/{job}/rooms/*/adopt", lambda route: route.fulfill(json=row["placed"]))
         _reopen(page, ROOM)
         expect(page.locator("#room-search-list button")).to_have_count(1)
-        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間到 02")
         show_setup_tab(page, "room")
         page.locator("#room-plan").click()
         page.locator("#plan-back-side-min").fill("")
@@ -369,7 +369,7 @@ def test_reopening_restores_the_adopted_plan_not_just_the_same_room_size(tmp_pat
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         expect(rows).to_have_count(2)
         expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
         _assert_quiet(watched)
 
 

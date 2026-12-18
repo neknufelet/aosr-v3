@@ -13,11 +13,14 @@ from aosr.materials.furniture_materials import FurnitureImpedanceOnAxis
 
 # 家具決策紙第 3、16、17 條；面方向依施工單按房間軸命名。
 FURNITURE_KINDS = {"sofa": "沙發", "chair": "座椅", "coffee_table": "茶几",
-                   "desk": "書桌", "ceiling_cloud": "天雲"}
+                   "desk": "書桌", "ceiling_cloud": "天雲", "side_panel": "固定側反射板"}
 FURNITURE_MATERIALS = {"fabric": "布面", "leather": "皮面", "wood": "木質",
                        "glass": "玻璃", "absorptive_cloud": "吸音天雲"}
 FURNITURE_FACES = {"top": "頂面", "bottom": "底面", "+x": "朝 +x 的面",
-                   "-x": "朝 -x 的面", "+y": "朝 +y 的面", "-y": "朝 -y 的面"}
+                   "-x": "朝 -x 的面", "+y": "朝 +y 的面", "-y": "朝 -y 的面",
+                   # 固定側反射板（#2013）用板子自己的本地面
+                   "front": "側板正面（朝房內）", "back": "側板背面", "top_edge": "側板上緣", "bottom_edge": "側板下緣",
+                   "width_plus_edge": "側板寬度一端（本地 +寬）", "width_minus_edge": "側板寬度另一端（本地 −寬）"}
 # 第 13 條（第 85、87、88 行）、第 16、25、27、22 條，逐字取用；
 # 殘響那句（FURNITURE_REVERBERATION_NOTE）是第 23 條 2026-10-16 照實改寫，句子出自 #703 施工單、不是紙上逐字。
 FURNITURE_REFLECTION_NOTE = "家具僅一次反射、混合反射未納入"
@@ -42,6 +45,10 @@ FURNITURE_DIRECTIVITY_NOTE = "喇叭指向性往下的方向尚未獨立驗證�
 FURNITURE_FLUTTER_NOTE = "顫動警戒第一版只看三對牆，家具形成的平行面未評估"
 FURNITURE_BOUNDARY_NOTE = "反射與遮擋在板邊照頻率漸變；斜天雲遮牆面反射仍可能有殘留跳動；直達聲仍是被擋就剔除"
 FURNITURE_COVERAGE_NOTE = "原本牆面覆蓋條件成立"
+# 固定側反射板（#2013，Florian 2026-12-17 定案）：有側板的方案一律揭露 #701 還沒算的二次互射。
+SIDE_PANEL_SECONDARY_NOTE = "固定側反射板：側板把聲音導向牆面再彈回的二次互射（#701）尚未計入；側板只算一次反射與遮擋"
+SIDE_PANEL_ABSORPTION_NOTE = "側板吸音只計朝房內的正面面積（寬×高），背面與四條薄邊不計；側板不進低頻有限元素"
+SIDE_PANEL_MATERIAL_NOTES = {"wood": "側板借用木質天雲那組估計值", "absorptive_cloud": "側板借用吸音天雲那組估計值（吊掛天雲的整件吸音量）"}
 # 第 11 條第 68 行，施工單批准的畫面改寫。
 FURNITURE_VALIDATION_NOTE = "家具反射只驗證公式實作一致，實際家具精度未驗證"
 # 第 13 條第 79 行、已拍設計 B1。

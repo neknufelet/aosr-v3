@@ -23,6 +23,7 @@ from aosr.search.sampler import Proposal, SamplerAdapter
 from aosr.search.stage_one_worker import StageOneComputed
 from tests.engine import _search_stage_one_cases as search, _stage_one_cases as stage
 from tests.engine._search_room_loop_cases import layout_for
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 NO = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -259,7 +260,7 @@ def test_search_builds_each_candidate_plan_and_never_solves_short_walls(
     start = room_start(store.project, store.settings.layout)
     assert start is not None and all(start[name] == 0.0 for name in space_for(chosen) if name.startswith("plan_"))
     fake = search.FakeCompute(store, monkeypatch)
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _plan_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _plan_slices)
     proposed: dict[int, Proposal] = {}
     seen: dict[int, Scheme] = {}
     ask = SamplerAdapter.ask_batch

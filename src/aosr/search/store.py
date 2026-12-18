@@ -17,7 +17,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind
 from aosr.reporting.result import PurposeSettings
-from aosr.reporting.scheme import Scheme, speaker_pair_ids
+from aosr.reporting.scheme import Scheme, has_room_objects, speaker_pair_ids
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, furniture_problems
 from aosr.search.furniture_prefilter import original_placement_problems
 from aosr.search.labels import SPEAKER_SETUP
@@ -123,7 +123,7 @@ def check_search_axis(project: Scheme) -> None:
 
 def check_project_furniture_layout(project: Scheme) -> None:
     """拒收輸入錯（家具擺放錯、喇叭高度跟擺法推出值不同）；直達被擋依 B4 放行。"""
-    if project.furniture is None and project.speaker_setup is None:
+    if not has_room_objects(project) and project.speaker_setup is None:
         return
     problems = tuple(problem for problem in furniture_problems(project) if not problem.path.startswith("pairs."))
     if problems:
@@ -140,6 +140,18 @@ def check_single_cloud(project: Scheme) -> None:
         raise SchemeValidationError((SchemeProblem("furniture",
             f"搜尋時天雲中心跟著每個候選的喇叭與主位重算，規則只定得出一片天雲；這份方案有 {len(clouds)} 片"
             f"（{'、'.join(clouds)}），請只留一片"),))
+
+
+def check_side_panel_front_wall(project: Scheme, settings: LayoutSettings) -> None:
+    """固定側反射板（#2013）固定在房間、不跟著換牆：這一場搜尋換了前牆，候選的面向就跟側板記的前牆對不上。
+
+    建目錄之前就白話拒收，不讓整批候選跑到一半才丟方案驗證錯。
+    """
+    for pair in project.side_panels or ():
+        if pair.front_wall != settings.front_wall:
+            raise SchemeValidationError((SchemeProblem("side_panels",
+                f"側板 {pair.pair_id} 是照前牆 {pair.front_wall} 擺的，這一場搜尋的前牆是 {settings.front_wall}；"
+                f"側板固定在房間、不跟著換牆，請把搜尋前牆設成 {pair.front_wall}，或先移除側板"),))
 
 
 def reject_stage_one(store: SearchStore, entry: str) -> None:
@@ -229,6 +241,7 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
     from aosr.search.layout import check_cloud_tilt
 
     check_cloud_tilt(project, settings.layout, stage_one=settings.stage is not None)
+    check_side_panel_front_wall(project, settings.layout)
     _check_speaker_settings(project, settings.layout)
     from aosr.search.seat_lock import (
         check_desk_reach, check_listening_reach, check_room_plan, check_room_range, check_seat_lock, check_seat_rear,

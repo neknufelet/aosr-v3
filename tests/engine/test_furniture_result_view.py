@@ -49,7 +49,7 @@ def test_furniture_coverage_validation_and_exact_surface_row(scheme_pair: tuple[
             if raw in furniture_paths:
                 table_row = pair.report.path_table.rows[raw.source_index]
                 assert table_row.furniture_id == "seat" and table_row.furniture_face is not None
-                assert shown.surface_text == SEAT_SURFACES[table_row.furniture_face]
+                assert shown.surface_text == SEAT_SURFACES[FaceDirection(table_row.furniture_face)]
                 found.add((table_row.furniture_id, table_row.furniture_face))
             else:
                 assert not shown.surface_text

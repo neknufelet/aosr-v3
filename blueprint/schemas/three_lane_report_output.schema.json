@@ -468,6 +468,19 @@
       "title": "MeasuredSeam",
       "type": "object"
     },
+    "PanelFace": {
+      "description": "側板的本地面名（#2013）：正面＝本地 +深度、朝房內；寬度兩端照本地寬度軸正負命名。",
+      "enum": [
+        "front",
+        "back",
+        "top_edge",
+        "bottom_edge",
+        "width_plus_edge",
+        "width_minus_edge"
+      ],
+      "title": "PanelFace",
+      "type": "string"
+    },
     "PathDirectionAngles": {
       "additionalProperties": false,
       "description": "未折算聆聽軸的原始幾何水平角與仰角。",
@@ -665,12 +678,16 @@
               "$ref": "#/$defs/FaceDirection"
             },
             {
+              "$ref": "#/$defs/PanelFace"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
           "quantity": "家具面方向",
-          "reference": "房間座標方向 top、bottom、+x、-x、+y、-y；牆面列省略",
+          "reference": "房間座標方向 top、bottom、+x、-x、+y、-y；固定側反射板用板子本地面 front、back、top_edge、bottom_edge、width_plus_edge、width_minus_edge；牆面列省略",
+          "title": "Furniture Face",
           "unit": "1",
           "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
         },

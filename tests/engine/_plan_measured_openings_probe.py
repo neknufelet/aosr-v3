@@ -36,6 +36,7 @@ from tests.engine._surface_zone_cases import NEW
 from tests.engine.test_plan_zones import _corner_materials, _zoned_document
 from tests.engine.test_plan_zones_fem import _cut_zoned, _recording, _shard
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _relative, _run, _with_plan
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 BASE: dict[str, object] = {"kind": "assembly", "layers": [
     {"kind": "porous", "material_class": "fibrous", "model": "komatsu", "thickness_m": .05,
@@ -70,7 +71,7 @@ def _scheme(materials: dict[tuple[str, int], dict[str, object]]) -> Scheme:
 def shard_contract() -> None:
     """分片收到的 y0 實測那一區逐位等於長方體逐區函式那一列（不是別區、不是底構造），而且逐頻不同。"""
     seen: list[dict[str, object]] = []
-    setattr(fem_slices, "solve_plan_fem_energies_many", _recording(seen))
+    setattr(_fem_slices_core, "solve_plan_fem_energies_many", _recording(seen))
     capabilities = load_capabilities(config_path("capabilities.toml"))
     document = _zoned_document()
     cells = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])

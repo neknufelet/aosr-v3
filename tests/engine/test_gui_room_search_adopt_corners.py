@@ -164,7 +164,7 @@ def test_adopt_refuses_unsaved_corner_pick_and_leaves_scheme_untouched(
         page = watched.page
         _opened(page, user.scheme_id)
         no_autosave(page)
-        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間到 02")
         in_step(page, '#initial-materials .initial-row[data-group="front_left"]').click()
         page.locator("#initial-materials .initial-pick button").filter(has_text=PICK_9500_LABEL).click()
         expect(in_step(page, '#initial-materials .initial-row[data-group="front_left"]')).to_contain_text(PICK_9500_LABEL)
@@ -269,7 +269,7 @@ def test_adopt_cut_candidate_on_legacy_box_in_new_tab_keeps_autofill_unpicked(
         page = watched.page
         _opened(page, user.scheme_id)
         no_autosave(page)
-        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間到 02")
         with page.expect_request(lambda req: "/search-start?" in req.url):
             page.locator("#to-step-02").click()
         assert design_path.is_file()
@@ -394,7 +394,7 @@ def test_readopt_computed_zero_plan_scheme_succeeds_without_409(
         _opened(page, user.scheme_id)
         no_autosave(page)
         page.wait_for_function("name => finishedNames.has(name)", arg=user.scheme_id)
-        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間到 02")
         with page.expect_response(
             lambda res: res.request.method == "PUT" and res.url.endswith(f"/api/schemes/{user.scheme_id}"),
         ) as put_info:

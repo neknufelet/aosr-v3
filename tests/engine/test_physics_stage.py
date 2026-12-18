@@ -18,7 +18,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.geometry.shoebox import Point, Wall
-from aosr.physics import report_io, three_lane_report
+from aosr.physics import report_input, report_io, three_lane_report
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.report_output import output_from_report
 from aosr.physics.third_octave_decay import build_third_octave_decay
@@ -319,7 +319,8 @@ def test_broken_pair_is_reported_before_broken_registry(monkeypatch: pytest.Monk
     def forbidden_registry(*args: object) -> object:
         raise AssertionError("驗每一對之前就讀了登記簿")
 
-    monkeypatch.setattr(report_io, "load_input_document", broken_pair)
+    # 逐對輸入由方案關那一支從輸入關取（#2000），替身裝在輸入關。
+    monkeypatch.setattr(report_input, "load_input_document", broken_pair)
     monkeypatch.setattr(pipeline, "read_registry_settings", forbidden_registry)
     with pytest.raises(SchemeValidationError, match="probe: pair broken"):
         pipeline.run_scheme(

@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from aosr.reporting.scheme import has_room_objects
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
 from aosr.reporting.compare import compare_results, comparison_problems
@@ -65,6 +66,8 @@ class SearchStopReport(_FrozenModel):
     rounds: tuple[RoundRecord, ...] = ()
     budget: int
     convergence_run: int
+    # 因固定側反射板剔除的候選數（#2013）；沒有側板或沒剔除就是 0、不寫出。
+    side_panel_rejected: int = Field(default=0, exclude_if=lambda value: value == 0)
     settings_note: str = "預算與連續未改善數都是暫行的工程停止設定，不代表找到全域最佳"
 
 
@@ -331,7 +334,7 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
                                            if name != "speaker_setup_line"},
             speaker_setup_line=None if store.project.speaker_setup is None else speaker_setup_text(store.project.speaker_setup)),
         unassessed=UnassessedReport(items=tuple(item for item in UnassessedReport().items
-                                              if item != "物件反射" or store.project.furniture is None),
+                                              if item != "物件反射" or not has_room_objects(store.project)),
                                    angle_note=None if limits.base_angle_deg is None
                                    else "夾角限制不代表空間感已評估"),
         scope=ScopeReport(scope="stage_two_subset" if original is None else original.scope),
@@ -341,8 +344,9 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
         crossover=crossover_report(store, status),
         stability=stability_report(store, status),
         furniture_notes=furniture_report_notes(furniture_result,
-                            unreadable_first=furniture_result is None and (bool(refined) or status.best_trial is not None))
-                         if store.project.furniture is not None else (),
+                            unreadable_first=furniture_result is None and (bool(refined) or status.best_trial is not None),
+                            side_panels=store.project.side_panels is not None)
+                         if has_room_objects(store.project) else (),
     )
 
 
@@ -373,6 +377,8 @@ def _search_text(report: SearchStopReport) -> str:
         f"問過 {report.asked} 題；算完 {report.computed} 個；不合法 {report.illegal} 個",
         f"不合法各原因數：{_counts_text(report.illegal_reasons)}",
         f"被淘汰或排除 {sum(report.excluded.values())} 個；各區數：{_counts_text(report.excluded)}",
+        *((f"其中因固定側反射板被剔除 {report.side_panel_rejected} 個（拿掉側板就合法；側板固定在房間、不跟候選移動）",)
+          if report.side_panel_rejected else ()),
         f"第一名試算編號：{'沒有' if report.best_trial is None else report.best_trial}；"
         f"篩選分數：{'沒有' if report.best_score is None else report.best_score}",
         f"連續未改善數：{report.streak}；起點排入：{'是' if report.start_enqueued else '否'}",

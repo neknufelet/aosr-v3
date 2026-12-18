@@ -22,6 +22,7 @@ from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
 from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table
 from tests.engine.test_scheme_pipeline import _many_fem
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def test_slice_envelope_and_axis_union(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -414,7 +415,7 @@ def test_slice_refuses_furniture_problems_before_solving(
     def no_solve(*args: object, **kwargs: object) -> object:
         pytest.fail("家具問題應在有限元素求解前擋下")
 
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", no_solve)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", no_solve)
     scheme = tmp_path / f"{case}.json"
     scheme.write_text(json.dumps(_validation_document(case), ensure_ascii=False))
     out = tmp_path / "part.json"
