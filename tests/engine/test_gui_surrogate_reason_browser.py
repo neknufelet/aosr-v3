@@ -4,12 +4,15 @@
 畫面上不露內部代號（格子代號、檔名、資料夾、英文模型名）。已知原因的字一律是後端常數原句。"""
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
+from aosr.gui.app import GuiSettings, create_app
 from aosr.gradient.surrogate_scoring_change import PROGRAM_CHANGED, PURPOSE_CHANGED, SETTINGS_CHANGED
 from aosr.gui import surrogate_reason
 from aosr.gui.surrogate_reason import FIRST_KNOWN, GATE_UNSURE, LINES, NEXT, SETTINGS_UNSURE, reason_card
@@ -45,6 +48,23 @@ def test_the_card_has_three_parts_in_the_backend_words(monkeypatch: pytest.Monke
     _rebuild(monkeypatch, (), missing=True, elsewhere=OTHER_PURPOSE_TEXT)
     assert reason_card(tmp_path, scheme)["known"] == [OTHER_PURPOSE_TEXT]
 
+
+
+def test_a_draft_that_does_not_check_yet_is_not_a_failed_request(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """03 頁底在畫面改到一半時也會問：草稿還驗不過回 200「還不能判斷」，不回 400（瀏覽器會記成失敗的請求，
+    頁面把它當錯；修前平面圖檢查紅著的那些考卷全被這一筆 400 弄紅）。不是 JSON 才是請求錯，照樣 400。"""
+    _rebuild(monkeypatch, (), missing=True)
+
+    async def go() -> None:
+        app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher()))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            broken = await client.post("/api/gradient/surrogate-reason", json={"scheme": {"scene": {}}})
+            assert broken.status_code == 200 and broken.json() == {"state": None}, broken.text
+            fine = await client.post("/api/gradient/surrogate-reason", json={"scheme": _axis_scheme().model_dump(mode="json")})
+            assert fine.status_code == 200 and fine.json()["state"] == "first", fine.text
+            junk = await client.post("/api/gradient/surrogate-reason", content=b"{", headers={"Content-Type": "application/json"})
+            assert junk.status_code == 400
+    asyncio.run(go())
 
 def _card_text(page: Page, prefix: str) -> str:
     card = page.locator(f"#{prefix}-card")

@@ -45,7 +45,7 @@ from aosr.gui.gradient_jobs import (
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments, range_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.zone_design import DesignSettings
-from aosr.gui.problem_text import checked_scheme
+from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.surrogate_reason import reason_card
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
@@ -415,10 +415,16 @@ class SurrogateBuilds:
 
     def reason(self, body: object) -> dict[str, object]:
         """開始鍵左邊那一行與「看原因」那張卡（#2010，:mod:`aosr.gui.surrogate_reason`）：帶 ``scheme_id`` 讀存好的那一份，
-        帶 ``scheme`` 是畫面上還沒存的草稿（03 貼什麼頁底）。草稿驗不過照方案檢查那一句回 400，網頁就不寫這一行。"""
+        帶 ``scheme`` 是畫面上還沒存的草稿（03 貼什麼頁底）。草稿還驗不過回 ``{"state": None}``（還不能判斷、網頁就不寫這一行）：
+        那是頁面在改的過程，不是請求錯，不回 400 讓瀏覽器記成失敗（方案檢查那一句由平面圖檢查講）。"""
         given = body if isinstance(body, dict) else {}
         name = given.get("scheme_id")
-        scheme = self.jobs.inputs(name)[1] if isinstance(name, str) else checked_scheme(given.get("scheme"))
+        if isinstance(name, str):
+            return dict(reason_card(self.data_dir, self.jobs.inputs(name)[1]))
+        try:
+            scheme = checked_scheme(given.get("scheme"))
+        except SchemeProblemsError:
+            return {"state": None}
         return dict(reason_card(self.data_dir, scheme))
 
 

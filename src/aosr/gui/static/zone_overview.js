@@ -3146,6 +3146,8 @@ function resultBar(cannotApply) {
 }
 // 開始鍵左邊那一行（#2010）：照畫面上的這一份（還沒存的也算）問伺服器要不要建、重建計算資料。只有決定「是哪一份計算資料」
 // 的那幾樣（房間、分區的框、喇叭與座位、用途、平面）變了才重問；晚到的照那幾樣丟掉。問不到（方案還驗不過、連不上）就不寫。
+// 重畫時只畫記著的那一張，讀方案與問伺服器都等 250 ms 後、03 頁開著才做：讀方案（wallDocument）在方案與預覽還沒對齊時會丟錯，
+// 不能在重畫當下丟（會打斷整頁重畫）。
 const surrogateAsk = {key: null, card: null, timer: 0};
 function surrogateKey(document_) {
   const scene = document_?.scene ?? {};
@@ -3154,20 +3156,27 @@ function surrogateKey(document_) {
 }
 function surrogateLine() {
   if (!window.surrogateReason) return null;
-  const document_ = wallDocument(), key = surrogateKey(document_);
-  if (key !== surrogateAsk.key) {
-    surrogateAsk.key = key; surrogateAsk.card = null; clearTimeout(surrogateAsk.timer);
-    surrogateAsk.timer = setTimeout(async () => {
-      const card = await window.surrogateReason.ask({scheme: wallDocument()});
-      if (surrogateAsk.key !== key) return;
-      surrogateAsk.card = card;
-      const box = $("zone-result")?.querySelector(".zv-gobox");
-      if (!box) return;
-      box.querySelector("#zone-surrogate")?.remove();
-      if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
-    }, 250);
-  }
+  clearTimeout(surrogateAsk.timer);
+  surrogateAsk.timer = setTimeout(askSurrogate, 250);
   return surrogateAsk.card ? window.surrogateReason.line(surrogateAsk.card, "zone-surrogate") : null;
+}
+function showSurrogate(card) {
+  surrogateAsk.card = card;
+  const box = $("zone-result")?.querySelector(".zv-gobox");
+  if (!box) return;
+  box.querySelector("#zone-surrogate")?.remove();
+  if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
+}
+async function askSurrogate() {
+  if (!overviewOpen) return;
+  let document_;
+  try { document_ = wallDocument(); } catch { return; }  // 方案與預覽還沒對齊：下一次重畫再問
+  const key = surrogateKey(document_);
+  if (key === surrogateAsk.key) return;
+  surrogateAsk.key = key;
+  showSurrogate(null);
+  const card = await window.surrogateReason.ask({scheme: document_});
+  if (surrogateAsk.key === key) showSurrogate(card);
 }
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
