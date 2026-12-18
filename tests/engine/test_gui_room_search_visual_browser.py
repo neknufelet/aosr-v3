@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, FloatRect, Page, Route, expect
 
+from aosr.geometry.plan_walls import CornerCut, PlanWalls, SideWall
+from aosr.physics.report_plan import plan_limits
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
 from tests.engine._three_axis_room_cases import install_job, three_axis_store
@@ -29,6 +31,7 @@ from tests.engine.test_gui_room_search_three_axis_browser import (
     AXES, CHART, CLASHES, CLIPPED, DETAIL, EARLY, LIST, NEARBY, SHORT, _pick, _printed, _real_state, _seats, _shown_list)
 from tests.engine.test_gui_search_results_late_browser import _until
 
+Doc = dict[str, object]
 NAMES = {"low": "超低頻", "mid": "中低頻", "seat": "座位穩定度"}
 TIE = "依原始數值比較，顯示值相同"
 # 3D 房間的邊：只收房間那兩種筆（實線淡灰、靠近看的人那幾條虛線），不收喇叭、椅子、家具；回幾條線、幾個不同的角點（取到 0.1 像素）。
@@ -496,3 +499,207 @@ def test_people_in_the_3d_before_search_are_brighter_than_walls_and_marked_as_sk
         drawn = cast(dict[str, object], page.evaluate(PEOPLE))
         assert drawn["inks"] == [drawn["ink"]] and "喇叭、主位為示意" not in cast(list[str], drawn["words"]), "搜出來那一間照樣畫清楚"
         _assert_quiet(watched)
+
+
+# ---- 第一輪審查五個反例（PR #2005 r1）：換房當下頁底、斜牆點選、同房亂序、曲線錯誤殘留、沒有線的角標 ----
+
+# 01 表單那一間 6 × 4 × 3 m、前牆 x0；切前左角（兩腿各幾公尺）、左牆前端內推幾公尺。考卷自編的房間。
+PLAN_NONE = {"along_end_m": 0.0, "along_side_m": 0.0}
+
+
+def _cut_room(name: str, legs: float, inset: float = 0.0) -> Doc:
+    document = _room(name)
+    scene = cast(Doc, document["scene"])
+    scene["room_m"] = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
+    document["speakers"] = {"left": {"x": 1.0, "y": 1.3, "z": 1.2}, "right": {"x": 1.0, "y": 2.7, "z": 1.2}}
+    document["receiver_set"] = {"points": [
+        {"receiver_id": "main", "role": "primary", "position_m": (3.2, 2.0, 1.2), "importance": 1.0},
+        {"receiver_id": "side", "role": "surrounding", "position_m": (3.3, 2.0, 1.2), "importance": 1.0,
+         "direction_relative_to_primary": "left"}]}
+    if legs or inset:
+        scene["plan"] = {"front_wall": "x0", "left": {"front_inset_m": inset, "back_inset_m": 0.0},
+                         "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+                         "front_left": {"along_end_m": legs, "along_side_m": legs},
+                         "front_right": PLAN_NONE, "back_left": PLAN_NONE, "back_right": PLAN_NONE}
+    return document
+
+
+def _screen(box: FloatRect, room: tuple[float, float, float], point: tuple[float, float, float]) -> tuple[float, float]:
+    """room3d.js 開頁的視角（yaw −2.35、pitch 0.5）把房間座標一點換到螢幕上（照 drawRoom3d 的置中與縮放）。"""
+    yaw, pitch = -2.35, 0.5
+    lx, ly, lz = room
+
+    def turn(x: float, y: float, z: float) -> tuple[float, float]:
+        x, y, z = x - lx / 2, y - ly / 2, z - lz / 2
+        return x * math.cos(yaw) - y * math.sin(yaw), (x * math.sin(yaw) + y * math.cos(yaw)) * math.sin(pitch) + z * math.cos(pitch)
+    corners = [turn(x, y, z) for x in (0, lx) for y in (0, ly) for z in (0, lz)]
+    us, vs = [c[0] for c in corners], [c[1] for c in corners]
+    w, h = box["width"], box["height"]
+    scale = 0.86 * min(w / (max(us) - min(us)), h / (max(vs) - min(vs)))
+    ox, oy = w / 2 - (max(us) + min(us)) / 2 * scale, h / 2 + (max(vs) + min(vs)) / 2 * scale
+    u, v = turn(*point)
+    return box["x"] + ox + u * scale, box["y"] + oy - v * scale
+
+
+def test_clicking_a_slanted_or_straight_wall_in_3d_names_that_wall(tmp_path: Path, browser: Browser) -> None:
+    """3D 點斜牆送斜牆名、點直牆送直牆名，跟斜牆多長無關（審查 r1 第 2 條：前左兩腿各 1.6 m 的斜牆長 2.26 m，
+    超過短邊一半就被猜成左牆 y0、真的左牆反而點成天花）。小切角 0.5 m、左牆內推的斜側牆、長方形一起考。"""
+    names = {"front": "x0", "left": "y0", "front_left": "front_left"}
+    for legs, inset in ((1.6, 0.0), (0.5, 0.0), (1.0, 0.4), (0.0, 0.0)):
+        name = f"cut-{legs}-{inset}".replace(".", "_")
+        data = tmp_path / name
+        _write(data, _cut_room(name, legs, inset))
+        cut = CornerCut(legs, legs) if legs else CornerCut(0.0, 0.0)
+        plan = PlanWalls(6.0, 4.0, SideWall(inset, 0.0), SideWall(0.0, 0.0), (cut, *(CornerCut(0.0, 0.0),) * 3))
+        edges = [edge for edge in plan.edges(plan_limits()) if edge.wall in names]
+        assert ("front_left" in {edge.wall for edge in edges}) == bool(legs)
+        with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+            page = watched.page
+            _opened(page, name)
+            page.locator("#view-plan-xy").click()
+            expect(page.locator("#plan-xy polygon.plan-outline")).to_have_count(1 if legs or inset else 0, timeout=SHORT)
+            _show_3d(page)
+            page.evaluate("() => { window.faces = []; addEventListener('room3d-face', (event) => window.faces.push(event.detail)); }")
+            box = page.locator("#room-3d").bounding_box()
+            assert box is not None
+            got: dict[str, str] = {}
+            for edge in edges:
+                middle = ((edge.start[0] + edge.end[0]) / 2, (edge.start[1] + edge.end[1]) / 2, 1.5)
+                page.mouse.click(*_screen(box, (6.0, 4.0, 3.0), middle))
+                page.wait_for_function("(n) => window.faces.length === n", arg=len(got) + 1)
+                got[edge.wall] = page.evaluate("window.faces.at(-1)")
+                expect(page.locator(f'#initial-materials .initial-row[data-group="{names[edge.wall]}"]')).to_have_attribute(
+                    "data-picked", "true")
+            assert got == {edge.wall: names[edge.wall] for edge in edges}, (legs, inset, got)
+            _assert_quiet(watched)
+
+
+def _click_room(page: Page, trial: int) -> None:
+    page.locator(f"{LIST} tr[data-trial='{trial}'] .pick").click()
+
+
+def test_footer_follows_the_picked_room_while_its_curves_are_still_coming(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """點第 2 間、曲線還扣著：頁底當下就寫第 2 間，按下送的也是第 2 間（審查 r1 第 1 條：之前要等曲線回來才換，按下去送的卻是新選的）。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    seats = _seats(folder)
+    held: list[Route] = []
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = _shown_list(watched)
+        _hold(page, held, {"hold": True})
+        _click_room(page, seats[1]["trial_number"])
+        waiting = _nth(page, held, 1)
+        expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 2 間")
+        expect(page.locator("#room-search-viewing")).to_have_text("檢視中・決賽第 2 間")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
+        expect(page.locator("#to-step-02")).not_to_have_attribute("aria-disabled", "true")
+        page.route("**/adopt", lambda route: route.fulfill(status=409, json={"error": "考卷攔下，不存檔"}))
+        with page.expect_request("**/adopt") as asked:
+            page.locator("#to-step-02").click()
+        assert asked.value.url.endswith(f"/rooms/{seats[1]['trial_number']}/adopt"), asked.value.url
+        waiting.continue_()
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        assert watched.page_errors == []
+
+
+def test_a_late_failure_of_an_older_request_never_covers_a_newer_success(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """2 → 1 → 2：第 2 間的第二次請求先成功、第一次晚回 500，已畫好的曲線與角標不被蓋成讀取失敗（審查 r1 第 3 條）。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    seats = _seats(folder)
+    held: list[Route] = []
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = _shown_list(watched)
+        _hold(page, held, {"hold": True})
+        second, first = seats[1]["trial_number"], seats[0]["trial_number"]
+        _click_room(page, second)
+        older = _nth(page, held, 1)
+        _click_room(page, first)
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        _click_room(page, second)
+        _nth(page, held, 2).continue_()
+        say, note = page.locator(f"{CHART} .head .only"), page.locator("#room-search-note")
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        with page.expect_response(lambda reply: reply.status == 500):
+            older.fulfill(status=500, json={"error": "舊的那一次"})
+        page.wait_for_timeout(300)  # 晚到的那一筆有時間落地；要看的是它「沒有」改畫面
+        assert page.locator(f"{CHART} polyline[data-line=shell]").count() == 1
+        assert say.inner_text() != "讀取失敗"
+        assert "舊的那一次" not in note.inner_text()
+        _click_room(page, first)
+        expect(page.locator(f"{LIST} tr[data-trial='{first}']")).to_have_attribute("aria-selected", "true")
+        _click_room(page, second)
+        expect(page.locator(f"{LIST} tr[data-trial='{second}']")).to_have_attribute("aria-selected", "true")
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1)
+        expect(say).not_to_have_text("讀取失敗")
+        assert len(held) == 2, "第 2 間已經讀到，再點回來不再讀"
+        assert watched.page_errors == []
+
+
+def test_a_curve_error_note_goes_away_on_a_good_retry_or_another_room_but_other_notes_stay(
+        folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """第 2 間第一次 500 寫在下方提示；換回第 1 間、重讀成功都要收掉那一句，別的提示不誤收（審查 r1 第 4 條）。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    seats = _seats(folder)
+    held: list[Route] = []
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = _shown_list(watched)
+        _hold(page, held, {"hold": True})
+        first, second = seats[0]["trial_number"], seats[1]["trial_number"]
+        note = page.locator("#room-search-note")
+        _click_room(page, second)
+        _nth(page, held, 1).fulfill(status=500, json={"error": "第一次讀不到"})
+        expect(note).to_contain_text("第一次讀不到")
+        _click_room(page, first)  # 換到別間：那一句收掉
+        expect(page.locator(f"{LIST} tr[data-trial='{first}']")).to_have_attribute("aria-selected", "true")
+        expect(note).not_to_contain_text("第一次讀不到")
+        _click_room(page, second)
+        _nth(page, held, 2).fulfill(status=500, json={"error": "第二次讀不到"})
+        expect(note).to_contain_text("第二次讀不到")
+        _click_room(page, second)  # 同一間重讀、這次讀到：那一句收掉
+        _nth(page, held, 3).continue_()
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        expect(note).not_to_contain_text("讀不到")
+        # 別處寫的提示（不是曲線讀不到那一句）換房時照樣留著。
+        page.evaluate("document.getElementById('room-search-note').textContent = '別處寫的提示'")
+        _click_room(page, first)
+        expect(page.locator(f"{LIST} tr[data-trial='{first}']")).to_have_attribute("aria-selected", "true")
+        expect(note).to_have_text("別處寫的提示")
+        assert watched.page_errors == []
+
+
+def test_the_corner_note_says_which_lines_are_really_drawn(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """兩條都沒有（together、real_together 都是 null）不寫「只畫 0.1 空殼」；只有真實原牆不寫雙線（審查 r1 第 5 條）。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    seats = _seats(folder)
+    real_only = next(seat for seat in seats[1:] if _real_state(seat) == "scored")
+    neither = next(seat for seat in seats[1:] if seat is not real_only)
+    drop: dict[str, tuple[str, ...]] = {"keys": ()}
+    replies: list[dict[str, object]] = []
+
+    def answer(route: Route) -> None:
+        reply = route.fetch()
+        body = cast(dict[str, object], reply.json())
+        replies.append(body)
+        route.fulfill(response=reply, json={**body, **dict.fromkeys(drop["keys"])})
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = _shown_list(watched)
+        page.route(ROOMS_REPLY, answer)
+        chart, say = page.locator(CHART), page.locator(f"{CHART} .head .only")
+        drop["keys"] = ("together", "real_together")
+        _click_room(page, neither["trial_number"])
+        expect(chart).to_contain_text("這一間的頻響讀不到", timeout=SHORT)
+        expect(chart.locator("polyline")).to_have_count(0)
+        expect(say).to_have_text("沒有可畫的曲線")
+        expect(chart.locator(".chart > svg")).not_to_have_attribute("aria-label", re.compile("空殼"))
+        drop["keys"] = ("together",)
+        _click_room(page, real_only["trial_number"])
+        expect(chart.locator("polyline[data-line=real]")).to_have_count(1, timeout=SHORT)
+        assert replies[-1].get("real_together"), "這一間要有真實原牆那條線，這一題才考得到"
+        expect(chart.locator("polyline[data-line=shell]")).to_have_count(0)
+        expect(say).to_have_text("0.1 空殼那條讀不到，只畫真實原牆")
+        expect(chart.locator(".chart-meta")).to_contain_text("牆況 只有真實原牆")
+        expect(chart.locator(".chart > svg")).to_have_attribute("aria-label", "主位低頻頻響：只有真實原牆")
+        assert watched.page_errors == []
