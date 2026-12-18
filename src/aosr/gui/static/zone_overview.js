@@ -3146,11 +3146,21 @@ function resultBar(cannotApply) {
 }
 // 開始鍵左邊那一行（#2010）：照畫面上的這一份（還沒存的也算）問伺服器要不要建、重建計算資料。只有決定「是哪一份計算資料」
 // 的那幾樣（房間、分區的框、喇叭與座位、用途、平面）變了才重問；晚到的照那幾樣丟掉。問不到（方案還驗不過、連不上）就不寫。
-// 重畫時只畫記著的那一張、而且要還是這一份的（那幾樣沒變）；問伺服器等 250 ms 後、03 頁開著才做。讀方案（wallDocument）
-// 在方案與預覽還沒對齊時會丟錯：接住，那一下不畫（不能在重畫當下丟，會打斷整頁重畫）。
+// 重畫時只畫記著的那一張、而且要還是這一份的（那幾樣沒變）；問伺服器等 250 ms 後、03 頁開著才做。
+// 讀的是方案的複本，不用 wallDocument：它先 collect()，把 01 表單（牆面材料、尺寸）寫回方案，重畫或計時器裡偷偷寫
+// 會蓋掉 03 剛改的；沒有分區的那幾面照 wallDocument 的補法補成整面。
 const surrogateAsk = {key: null, card: null, timer: 0};
+function surrogateDocument() {
+  const document_ = structuredClone(scheme);
+  if (!document_.scene.surface_zones_by_wall) {
+    document_.scene.surface_zones_by_wall = Object.fromEntries(Object.keys(wallNames).map(name =>
+      [name, [{area: "whole_wall", material: structuredClone(wallMaterial(name))}]]));
+    delete document_.scene.impedance_pa_s_per_m_by_wall;
+  }
+  return document_;
+}
 function surrogateKeyNow() {
-  try { return surrogateKey(wallDocument()); } catch { return null; }
+  try { return surrogateKey(surrogateDocument()); } catch { return null; }
 }
 function surrogateKey(document_) {
   const scene = document_?.scene ?? {};
@@ -3174,7 +3184,7 @@ function showSurrogate(card) {
 async function askSurrogate() {
   if (!overviewOpen) return;
   let document_;
-  try { document_ = wallDocument(); } catch { return; }  // 方案與預覽還沒對齊：下一次重畫再問
+  try { document_ = surrogateDocument(); } catch { return; }  // 方案還沒載好：下一次重畫再問
   const key = surrogateKey(document_);
   if (key === surrogateAsk.key && surrogateAsk.card && !$("zone-surrogate")) showSurrogate(surrogateAsk.card);  // 重畫那一下讀不到，補畫
   if (key === surrogateAsk.key) return;
@@ -3317,6 +3327,13 @@ function renderZoneOverview() {
     if (scroller && focusedRow?.getClientRects().length) {
       scroller.scrollTop += focusedRow.getBoundingClientRect().top - scroller.getBoundingClientRect().top - rowOffset;
     }
+  }
+  // 剛選了另一組區（面板是新的）：面板標題那一段在右欄看得到的範圍下面（視窗矮、頁底兩列時）就把右欄捲到剛好看得到它；
+  // 同一組區的重畫照上面還原，不動（#2010）。
+  if (scrollBody && !samePanel && scrollZone !== selected.join(" ")) {
+    const side = scrollBody.closest(".zv-side"), head = page.querySelector("#zone-panel .zv-panel-head");
+    const over = side && head ? head.getBoundingClientRect().bottom - side.getBoundingClientRect().bottom : 0;
+    if (over > 0) side.scrollTop += over + 8;
   }
   // 材料偏好或判決晚到時，鍵盤仍能在同一區的材料列打開選項。
   const focusedOptions = samePanel && optionsId ? $(optionsId)?.firstElementChild : null;

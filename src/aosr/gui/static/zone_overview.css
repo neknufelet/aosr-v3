@@ -708,8 +708,9 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 .zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* 材料面板三段（#2010）：標題與尺寸固定在上、中段自己捲（min-height:0）、底下動作列獨立；右欄本身不再跟著捲。
    中段捲到哪一列都是整列：已選那一格不黏在中段頂上（黏著會蓋住第一列），鍵盤移到最上、最下那一列都看得到整列。 */
-#zone-page .zv-side:has(> #zone-panel){overflow:hidden}
-#zone-page .zv-side > #zone-panel.zv-edit{flex:1 1 0;min-height:0;height:auto;overflow:hidden}
+/* 視窗矮到放不下面板最小的高度時右欄才捲（平常不溢出、不出捲軸），面板不會被擠成 0 高、整個被切掉。 */
+#zone-page .zv-side:has(> #zone-panel){overflow-y:auto;overflow-x:hidden}
+#zone-page .zv-side > #zone-panel.zv-edit{flex:1 1 0;min-height:300px;height:auto;overflow:hidden}
 #zone-page #zone-panel > .zv-panel-body,#zone-page .zv-edit:has(.mp-view) > .zv-panel-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 #zone-page #zone-panel > .zv-editfoot{position:static;flex-wrap:wrap}
 #zone-page #zone-panel .mp-picked{position:static}

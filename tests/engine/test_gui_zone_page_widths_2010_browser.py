@@ -128,3 +128,29 @@ def test_the_zone_page_fits_and_the_panel_scrolls_inside_itself(tmp_path: Path, 
         page.close()
     context.close()
     assert errors == [], errors
+
+
+def test_a_short_window_keeps_the_panel_whole_and_brings_its_title_into_view(tmp_path: Path, browser: Browser) -> None:
+    """視窗只有 420 高（頁底兩列）：面板不被擠成 0 高，右欄改成自己捲，剛選的那一區標題捲進看得到的範圍
+    （修前三段式把右欄鎖死不捲、面板跟著縮到 0，標題整個被切掉）。"""
+    _write(tmp_path, _room(WINDOW))
+    _library(tmp_path)
+    context = browser.new_context(viewport={"width": 1400, "height": 420})
+    with _serve(tmp_path) as base:
+        page = context.new_page()
+        page.goto(base)
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        _open_scheme(page, NAME)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        expect(page.locator("#zone-result #zone-surrogate")).to_be_visible()
+        page.evaluate("window.openZoneOverview('x0/b')")
+        expect(page.locator("#zone-panel")).to_be_visible()
+        _settled(page)
+        head = page.locator("#zone-panel .zv-panel-head").bounding_box()
+        panel = page.locator("#zone-panel").bounding_box()
+        assert head and panel and panel["height"] >= head["height"], (panel, head)
+        expect(page.locator("#zone-panel h2")).to_be_in_viewport()
+        assert page.evaluate(_NO_SIDEWAYS) == []
+        page.close()
+    context.close()
