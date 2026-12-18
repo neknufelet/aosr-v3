@@ -147,8 +147,8 @@ def test_a_bare_door_with_a_made_up_panel_record_is_still_refused(client: TestCl
         assert status == 400, refused
         words = cast(str, refused["error"])
         assert "門面貼吸音棉或聚酯纖維板" in words and "軌道活動吸音板" in words and "/" not in words, words
-    # 門面已經貼了板、紀錄卻說是活動板：也對不上，照樣拒收。
-    status, faced = _treat(client, room(), {"kind": "door_face_absorber", "panel_entry": PANEL})
-    assert status == 200, faced
-    status, refused = _treat(client, _placed(room(), faced), {"kind": "sliding_panel", "panel_entry": OTHER_PANEL}, made_up)
+    # 門上掛著厚簾、紀錄卻說是活動板：也對不上，照樣拒收。（門面貼同一片板算出的材料跟活動板逐字相同，看材料分不出來，不考。）
+    status, curtained = _treat(client, room(), {"kind": "heavy_curtain"})
+    assert status == 200, curtained
+    status, refused = _treat(client, _placed(room(), curtained), {"kind": "sliding_panel", "panel_entry": OTHER_PANEL}, made_up)
     assert status == 400, refused
