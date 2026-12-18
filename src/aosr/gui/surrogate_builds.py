@@ -426,9 +426,14 @@ class SurrogateBuilds:
             scheme = self.jobs.inputs(name)[1]
         else:
             try:
-                # 草稿跟存好的那一份同一套補法（低頻軸、斜牆），才算得出同一個格子（第 1 輪 F2）。
-                scheme = snapshot_scheme(checked_scheme(given.get("scheme")), self.jobs.capabilities)
+                scheme = checked_scheme(given.get("scheme"))
             except SchemeProblemsError:
+                return {"state": None}
+            try:
+                # 草稿跟存好的那一份同一套補法（低頻軸、斜牆），才算得出同一個格子（第 1 輪 F2）。斜牆照側牆補不了
+                # （例如側牆在改到一半時分了區）也是頁面還在改的過程：照樣回「還不能判斷」，不回 400。
+                scheme = snapshot_scheme(scheme, self.jobs.capabilities)
+            except ValueError:
                 return {"state": None}
         own_files(self.data_dir, [surrogate_path(self.data_dir, scheme)])
         return dict(reason_card(self.data_dir, scheme))

@@ -710,7 +710,7 @@ dialog.zv-dialog h2{margin:0 0 8px;font-size:17px}
 dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 .zv-dialog-actions{display:flex;justify-content:flex-end;gap:10px}
 .zv-dialog-actions button{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;padding:4px 14px;cursor:pointer}
-/* 黃底配深色字（#2010 第 1 輪 F4：淺字配黃底只有 1.37:1，看不清；#16181a 對 --warn 約 11:1）。 */
+/* 黃底配深色字（#2010 第 1 輪 F4：淺字配黃底只有 1.37:1，看不清；#16181a 對 --warn 約 10.3:1）。 */
 .zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:#16181a}
 .zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* 材料面板三段（#2010）：標題與尺寸固定在上、中段自己捲（min-height:0）、底下動作列獨立；右欄本身不再跟著捲。

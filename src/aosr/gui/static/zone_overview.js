@@ -3204,10 +3204,11 @@ async function askSurrogate() {
   surrogateAsk.key = key;
   showSurrogate(null);
   const card = await window.surrogateReason.ask({scheme: document_});
-  // 回來時核：還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個、中間沒有別的一次接手。
-  if (scheme !== owner || surrogateAsk.owner !== owner || surrogateAsk.key !== key || surrogateKeyNow() !== key) return;
-  if (card) showSurrogate(card);
-  else surrogateAsk.key = null;  // 還不能判斷：不記住，下一次重畫再問
+  // 回來時核：中間有別的一次接手就不管；還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個才畫。
+  // 對不上（中間改過）或還不能判斷：不記住這個鍵，下一次重畫再問（改過又改回原樣也問得到，不當成還在路上）。
+  if (surrogateAsk.key !== key) return;
+  if (!card || scheme !== owner || surrogateAsk.owner !== owner || surrogateKeyNow() !== key) { surrogateAsk.key = null; return; }
+  showSurrogate(card);
 }
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
