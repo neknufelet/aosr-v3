@@ -157,3 +157,89 @@ def test_a_construction_of_ones_own_library_is_listed_with_its_full_name(tmp_pat
     mine = {"id": "my_panel", "label": "考卷自己的玻璃棉板 50 mm（自訂）"}
     assert mine in cast(list[Record], cast(Record, window["materials"])["sliding_panel"])
     assert mine in cast(list[Record], cast(Record, door["materials"])["door_face_absorber"])
+
+
+# ---- 第 1 輪審查返工（PR #2011 F4、F8、F9、F10）：修前紅 ----
+
+def test_r1_f4_the_search_record_lists_every_opening_and_says_when_it_is_absent_or_unreadable(tmp_path: Path) -> None:
+    """F4：那一場記下開跑時每一扇門窗（含原樣的、帶那一片的指紋），網頁才能雙向比；沒記（舊搜尋）跟讀不回分開講。"""
+    from aosr.gui.search_openings import searched_places
+    jobs = _jobs(tmp_path, FakeLauncher())
+    write_scheme(tmp_path)
+    items = _items(opening_facts(tmp_path, scheme_from_document(opening_document())))
+    job_id = cast(str, jobs.start(NAME, _body() | {"openings": [{"wall": "yL", "key": "d1", "kind": "heavy_curtain"}]})["job_id"])
+    folder = tmp_path / "search-jobs" / job_id
+    places = searched_places(tmp_path, folder, NAME)
+    assert places["state"] == "done"
+    assert {(p["wall"], p["key"], p["original_mark"]) for p in cast(list[Record], places["places"])} == {
+        (item["wall"], item["key"], item["original_mark"]) for item in items}
+    old = tmp_path / "search-jobs" / "old"
+    old.mkdir()
+    assert searched_places(tmp_path, old, NAME) == {"state": "absent", "reason": "", "places": []}
+    (folder / SEARCHED_FILE).write_text("{", encoding="utf-8")
+    broken = searched_places(tmp_path, folder, NAME)
+    assert broken["state"] == "failed" and broken["places"] == [] and str(tmp_path) not in cast(str, broken["reason"])
+
+
+def test_r1_f4_a_saved_construction_gone_from_the_library_is_flagged_not_swapped(tmp_path: Path) -> None:
+    """F4（d）：存著的活動板從材料庫刪掉：那一扇照舊記著原本那一筆，另給一句白話原因，不換成別筆。"""
+    entry = next(item for item in builtin_entries() if item.id == "glass_wool_48k_50mm").model_dump(mode="json")
+    path = user_library_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": "aosr.material_library.v1", "materials": [entry | {"id": "my_panel", "label": "考卷板"}]}),
+                    encoding="utf-8")
+    scheme = _scheme(tmp_path)
+    save_choices(tmp_path, scheme, {"openings": [{"wall": "y0", "key": "w1", "kind": "sliding_panel", "panel_entry": "my_panel"}]})
+    path.unlink()
+    window = _items(opening_facts(tmp_path, scheme))[0]
+    assert window["chosen"] == {"kind": "sliding_panel", "panel_entry": "my_panel"}
+    assert "已不在材料庫" in cast(str, window["problem"])
+
+
+def test_r1_f8_a_door_only_takes_the_door_choices_on_save_and_on_start(tmp_path: Path) -> None:
+    """F8：實心木門只准原樣、厚門簾、門面貼板：軌道活動吸音板在存檔與開跑兩條路都拒收，開跑不建工作、不叫命令列。"""
+    scheme = _scheme(tmp_path)
+    panel = _first_panel(_items(opening_facts(tmp_path, scheme))[0], "sliding_panel")
+    asked: Record = {"openings": [{"wall": "yL", "key": "d1", "kind": "sliding_panel", "panel_entry": panel}]}
+    with pytest.raises(OpeningChoiceRefused) as refused:
+        save_choices(tmp_path, scheme, asked)
+    assert "右牆門" in str(refused.value) and "厚門簾" in str(refused.value) and "門面貼板" in str(refused.value)
+    assert not (tmp_path / CHOICE_DIR).exists()
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    write_scheme(tmp_path)
+    with pytest.raises(ValueError):
+        jobs.start(NAME, _body() | asked)
+    assert launcher.launched == [] and list((tmp_path / "search-jobs").iterdir()) == []
+
+
+def test_r1_f9_a_folder_in_place_of_a_record_is_a_plain_refusal_not_a_crash(tmp_path: Path) -> None:
+    """F9：側檔位置被同名資料夾佔了：讀不准當成沒有紀錄；存經網址那一層回 400 白話，不帶路徑、不帶系統原文。"""
+    from starlette.responses import JSONResponse
+    from aosr.gui.search_job_routes import _answer
+    scheme = _scheme(tmp_path)
+    (tmp_path / CHOICE_DIR / f"{NAME}.json").mkdir(parents=True)
+    found = cast(Record, opening_facts(tmp_path, scheme)["openings"])
+    assert found["state"] == "failed" and str(tmp_path) not in cast(str, found["reason"])
+    answer = _answer(lambda: save_choices(tmp_path, scheme, {"openings": []}))
+    assert isinstance(answer, JSONResponse) and answer.status_code == 400
+    text = bytes(answer.body).decode("utf-8")
+    assert str(tmp_path) not in text and "Is a directory" not in text and "Errno" not in text
+    job = tmp_path / "search-jobs" / "j1"
+    (job / SEARCHED_FILE).mkdir(parents=True)
+    assert searched_choices(tmp_path, job, NAME)["state"] == "failed"
+
+
+def test_r1_f10_a_linked_jobs_folder_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    """F10：``search-jobs`` 是連到別處的連結：開跑在建工作資料夾、寫快照與側檔之前就拒收，外面一個檔都不寫、不叫命令列。"""
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    data.mkdir()
+    outside.mkdir()
+    (data / "search-jobs").symlink_to(outside, target_is_directory=True)
+    launcher = FakeLauncher()
+    jobs = _jobs(data, launcher)
+    write_scheme(data)
+    with pytest.raises(ValueError) as refused:
+        jobs.start(NAME, _body() | {"openings": [{"wall": "y0", "key": "w1", "kind": "heavy_curtain"}]})
+    assert str(tmp_path) not in str(refused.value)
+    assert list(outside.iterdir()) == [] and launcher.launched == []

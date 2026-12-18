@@ -28,7 +28,7 @@ from tests.engine._placement_ui_cases import finished_search
 from tests.engine.test_gui_browser import Watched, _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_search_jobs import NAME, Record
-from tests.engine.test_gui_search_results_late_browser import _answer, _job, _placed, _rows
+from tests.engine.test_gui_search_results_late_browser import _answer, _job, _placed, _rows, _until
 from tests.engine.test_gui_search_start_ia02_browser import _data
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_stage_one_handoff import Room, moved
@@ -584,4 +584,271 @@ def test_carried_over_nearby_placements_and_early_reflections_from_01(
             expect(page.locator("#pv-nearby tbody")).to_contain_text(cast(str, point["label"]))
         total = cast(Record, cast(Record, early["summary"])["total"])
         expect(page.locator("#pv-early")).to_contain_text(f"一階 {total['first_order']} 條")
+        _quiet(watched)
+
+
+# ---- 第 1 輪審查返工（PR #2011 F1–F7）：反例照審查報告重現，修前全紅 ----
+
+def _hold(page: Page, pattern: str, method: str) -> list[Route]:
+    """從此扣住 ``pattern`` 的 ``method`` 請求（考卷自己決定何時放）；別的方法照走。"""
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.method == method:
+            held.append(route)
+        else:
+            route.fallback()
+    page.route(pattern, hold)
+    return held
+
+
+def _trips(page: Page) -> list[str]:
+    trips: list[str] = []
+    page.on("request", lambda request: trips.append(request.url) if "step=03" in request.url else None)
+    return trips
+
+
+def test_r1_f1_a_treatment_still_saving_locks_adopt_at_once_and_enter_writes_nothing(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F1：門窗處置的存檔還在路上（扣住 PUT /openings），畫面一換就要黃框、頁底與採用停用；這時按 Enter、放行之後都不准寫回去 03。"""
+    with _board(browser, tmp_path, saved) as (watched, url, data_dir):
+        page = watched.page
+        before = (data_dir / "schemes" / f"{NAME}.json").read_bytes()
+        held = _hold(page, f"{url}/api/search-jobs/schemes/{NAME}/openings", "PUT")
+        trips = _trips(page)
+        page.locator('#openings [data-opening="y0:w1"] [data-kind="heavy_curtain"]').click()
+        route = _until(page, held)
+        _stale_on(page, "左牆窗改成厚吸音窗簾")
+        page.evaluate("() => document.getElementById('use-first').focus()")
+        page.keyboard.press("Enter")
+        route.continue_()
+        expect(page.locator('#openings [data-opening="y0:w1"] [data-kind="heavy_curtain"]')).to_have_attribute("aria-pressed", "true")
+        page.wait_for_timeout(400)
+        _stale_on(page, "左牆窗改成厚吸音窗簾")
+        assert trips == [] and (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+        assert watched.page_errors == []
+
+
+def test_r1_f1_a_purpose_still_saving_locks_adopt_and_a_failed_save_restores_cleanly(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F1：用途的 PUT 扣住時就已停用採用；那一筆存不成，用途、黃框與採用鈕一起乾淨復原。"""
+    with _board(browser, tmp_path, saved) as (watched, url, _):
+        page = watched.page
+        held = _hold(page, f"{url}/api/schemes/{NAME}", "PUT")
+        page.locator(f'#purpose [data-purpose="{STUDIO}"]').click()
+        route = _until(page, held)
+        _stale_on(page, "用途改成專業控制室（RFZ）")
+        route.fulfill(status=500, json={"error": "考卷讓這一次存不進去"})
+        expect(page.locator("#purpose-message")).to_contain_text("用途沒有改")
+        expect(page.locator(f'#purpose [data-purpose="{HOME}"]')).to_have_attribute("aria-pressed", "true")
+        _stale_off(page)
+        assert watched.page_errors == []
+
+
+def test_r1_f3_switching_cards_during_write_back_cannot_mix_groups_and_the_right_column_is_locked(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F3：按「用第 1 組」後扣住寫回方案那一筆、改點第 3 組：寫回、網址與 sessionStorage 都要是第 1 組；寫回中用途與門窗不收改動。"""
+    with _board(browser, tmp_path, saved) as (watched, url, _):
+        page = watched.page
+        held = _hold(page, f"{url}/api/schemes/{NAME}", "PUT")
+        page.locator("#use-first").click()
+        route = _until(page, held)
+        page.locator("#pr-list button").nth(2).click()
+        assert page.locator("#openings button[data-kind], #purpose button").evaluate_all("nodes => nodes.every((node) => node.disabled)")
+        sent = cast(Record, json.loads(cast(str, route.request.post_data)))
+        with page.expect_request(lambda request: "step=03" in request.url) as trip:
+            route.continue_()
+        assert parse_qs(urlsplit(trip.value.url).query)["placement"] == ["1"]
+        pick = cast(Record, json.loads(cast(str, page.evaluate("() => sessionStorage.getItem('aosr.placementPick')"))))
+        first = cast(list[Record], cast(Record, page.request.get(f"{url}/api/search-jobs/{pick['job_id']}/placements").json())["rows"])[0]
+        assert (pick["placement"], pick["trial"], pick["total"]) == (1, first["trial"], first["total"])
+        found = cast(Record, page.request.get(f"{url}/api/search-jobs/{pick['job_id']}/placements/{first['trial']}").json())
+        assert sent["speakers"] == cast(Record, found["placed"])["speakers"]
+        assert watched.page_errors == []
+
+
+def test_r1_f4_an_unreadable_record_of_the_search_locks_adopt(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F4（b）：那一場記的門窗處置讀不回（壞 JSON），不准當成全部原樣放行。"""
+    body: Record = {"openings": [{"wall": "y0", "key": "w1", "kind": "original"}]}
+    with _board(browser, tmp_path, saved, body=body) as (watched, _, data_dir):
+        page = watched.page
+        _stale_off(page)
+        record = next((data_dir / "search-jobs").glob("*/openings.json"))
+        record.write_text("{", encoding="utf-8")
+        page.reload()
+        _drawn(page)
+        _stale_on(page, "讀不回")
+        assert watched.page_errors == []
+
+
+def test_r1_f4_an_unreadable_saved_choice_locks_adopt_and_start_until_reset(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F4（b）：方案旁邊存的門窗處置讀不回：採用停用、開跑不准默默省掉門窗處置；按「全部改回原樣」就地重設才解開。"""
+    with _board(browser, tmp_path, saved) as (watched, _, data_dir):
+        page = watched.page
+        (data_dir / "search-openings").mkdir(exist_ok=True)
+        (data_dir / "search-openings" / f"{NAME}.json").write_text("{", encoding="utf-8")
+        page.reload()
+        _drawn(page)
+        _stale_on(page, "讀不回")
+        starts: list[str] = []
+        page.on("request", lambda request: starts.append(request.url) if request.method == "POST" and "/start" in request.url else None)
+        page.locator("#start").click()
+        expect(page.locator("#form-message")).to_contain_text("門窗處置")
+        page.wait_for_timeout(300)
+        assert starts == []
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+            page.locator("#openings button[data-reset]").click()
+        _stale_off(page)
+        assert watched.page_errors == []
+
+
+def test_r1_f4_an_opening_gone_since_the_search_locks_adopt(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F4（c）：那一場替右牆門掛了厚門簾，之後方案裡那扇門拿掉了：雙向比對，舊鍵找不到也要判成要重新搜。"""
+    body: Record = {"openings": [{"wall": "yL", "key": "d1", "kind": "heavy_curtain"}]}
+    with _board(browser, tmp_path, saved, body=body) as (watched, _, data_dir):
+        page = watched.page
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+            page.locator('#openings [data-opening="yL:d1"] [data-kind="heavy_curtain"]').click()
+        _stale_off(page)
+        path = data_dir / "schemes" / f"{NAME}.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        zones = cast(list[Record], document["scene"]["surface_zones_by_wall"]["yL"])
+        plain = next(zone for zone in zones if zone.get("id") != "d1")["material"]
+        next(zone for zone in zones if zone.get("id") == "d1")["material"] = plain
+        path.write_text(json.dumps(document), encoding="utf-8")
+        page.reload()
+        _drawn(page)
+        expect(page.locator('#openings [data-opening="yL:d1"]')).to_have_count(0)
+        _stale_on(page, "找不到了")
+        assert watched.page_errors == []
+
+
+def test_r1_f4_a_construction_removed_from_the_library_shows_no_stand_in_and_locks_adopt(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F4（d）：存著的活動板從材料庫刪掉了：下拉不准看起來選著第一筆、本文卻送舊的那一筆；判成不可採用，就地重選後送的就是畫面上那一筆。"""
+    from aosr.gui.material_editor import user_library_path
+    from aosr.gui.search_openings import save_choices
+    from aosr.materials.library import builtin_entries
+    from aosr.reporting.scheme import scheme_from_document
+    from tests.engine._placement_ui_cases import opening_document
+    library = user_library_path(tmp_path / "data")
+    library.parent.mkdir(parents=True, exist_ok=True)
+    entry = next(item for item in builtin_entries() if item.id == "glass_wool_48k_50mm").model_dump(mode="json")
+    library.write_text(json.dumps({"schema_version": "aosr.material_library.v1",
+                                   "materials": [entry | {"id": "my_panel", "label": "考卷自己的玻璃棉板（自訂）"}]}), encoding="utf-8")
+    body: Record = {"openings": [{"wall": "y0", "key": "w1", "kind": "sliding_panel", "panel_entry": "my_panel"}]}
+    with _board(browser, tmp_path, saved, body=body) as (watched, _, data_dir):
+        page = watched.page
+        save_choices(data_dir, scheme_from_document(opening_document()), body)
+        library.unlink()
+        page.reload()
+        _drawn(page)
+        select = page.locator('#openings [data-list="y0:w1"]')
+        expect(select).to_have_value("")
+        expect(select.locator("option:checked")).to_contain_text("已不在材料庫")
+        _stale_on(page, "已不在材料庫")
+        other = cast(str, select.locator("option[value]:not([value=''])").first.get_attribute("value"))
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+            select.select_option(other)
+        expect(select).to_have_value(other)
+        assert page.evaluate("() => window.searchOpeningChoices().find((item) => item.key === 'w1').panel_entry") == other
+        assert watched.page_errors == []
+
+
+def test_r1_f5_a_hair_over_the_threshold_is_not_rounded_into_a_green_pass(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F5：前區 −9.98 dB、門檻 −10 dB（超過 0.02）：卡片不准寫「超過 0.0」，比較表不准標綠色「全部達標」。"""
+    with _board(browser, tmp_path, saved) as (watched, _, _):
+        page = watched.page
+        page.evaluate("""() => { const row = window.placementBoardState().rows[0];
+          row.zones = {window_ms: 20, zones: {front: {level_db: -9.98, delay_ms: 1.0, walls: ['前牆']}, lateral: null, rear: null, vertical: null}};
+          window.drawPlacementBoard(); }""")
+        front = page.locator('#pv-zones [data-zone="front"]')
+        expect(front).to_contain_text("超過 <")
+        expect(front).not_to_contain_text("超過 0.0")
+        cell = page.locator('#pv-compare tr[data-line="早期反射"] td').first
+        expect(cell).to_contain_text("超過")
+        expect(cell).not_to_contain_text("全部達標")
+        classes = cast(str, cell.get_attribute("class"))
+        assert " over" in classes and " ok" not in classes, classes
+        _quiet(watched)
+
+
+def test_r1_f6_a_curve_still_loading_claims_no_seat_count_and_a_failed_one_offers_retry(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F6：讀曲線途中圖例不准寫「周圍 0 點」；讀失敗要在圖區白話講、給「重試」，不准永遠停在「讀這一組的圖…」。"""
+    with _board(browser, tmp_path, saved) as (watched, url, _):
+        page = watched.page
+        held = _hold(page, f"{url}/api/search-jobs/*/placements/2", "GET")
+        page.locator("#pr-list button").nth(2).click()
+        route = _until(page, held)
+        expect(page.locator("#pv-low")).to_contain_text("讀這一組的圖…")
+        expect(page.locator("#pv-legend")).not_to_contain_text("周圍 0")
+        route.continue_()
+        expect(page.locator("#pv-low svg")).to_be_visible()
+        failing = {"on": True}
+        page.route(f"{url}/api/search-jobs/*/placements/1",
+                   lambda route: route.fulfill(status=400, json={"error": "考卷讓這一組讀不到"}) if failing["on"] else route.fallback())
+        page.locator("#pr-list button").nth(1).click()
+        low = page.locator("#pv-low")
+        expect(low).to_contain_text("這一組的圖讀不到")
+        expect(low).to_contain_text("考卷讓這一組讀不到")
+        expect(page.locator("#pv-legend")).not_to_contain_text("周圍 0")
+        failing["on"] = False
+        low.get_by_role("button", name="重試").click()
+        expect(page.locator("#pv-low svg")).to_be_visible()
+        expect(page.locator("#pv-plan svg")).to_be_visible()
+        expect(low).not_to_contain_text("讀不到")
+        assert watched.page_errors == []
+
+
+def test_r1_f6_a_late_failure_from_an_earlier_visit_does_not_cover_the_newer_success(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F6：1→2→3→2，第一次讀第 2 組晚回 400：第二次第 2 組已經讀到的圖照樣在，舊失敗不准寫進來。"""
+    with _board(browser, tmp_path, saved) as (watched, url, _):
+        page = watched.page
+        held: list[Route] = []
+        page.route(f"{url}/api/search-jobs/*/placements/1", lambda route: held.append(route) if not held else route.fallback())
+        page.evaluate("() => { window.choosePlacement(1); window.choosePlacement(2); window.choosePlacement(1); }")
+        route = _until(page, held)
+        expect(page.locator("#pv-plan-title")).to_have_text("第 2 組擺位")
+        expect(page.locator("#pv-low svg")).to_be_visible()
+        route.fulfill(status=400, json={"error": "考卷：舊的那一次晚到的失敗"})
+        page.wait_for_timeout(400)
+        expect(page.locator("#pv-low svg")).to_be_visible()
+        expect(page.locator("#pv-low")).not_to_contain_text("讀不到")
+        expect(page.locator("#pr-read-issue")).not_to_contain_text("舊的那一次")
+        assert watched.page_errors == []
+
+
+PLAN_WORDS = """() => {
+  const svg = document.querySelector('#pv-plan svg');
+  const words = [...svg.querySelectorAll('text')].filter((t) => ['左', '右'].includes(t.textContent));
+  const corners = [...svg.querySelector('polygon.room').points].map((p) => [p.x, p.y]);
+  const walls = corners.map((p, i) => [p, corners[(i + 1) % corners.length]]);
+  const front = svg.querySelector('line.front');
+  walls.push([[front.x1.baseVal.value, front.y1.baseVal.value], [front.x2.baseVal.value, front.y2.baseVal.value]]);
+  const crosses = (b, [[x1, y1], [x2, y2]]) => {  // 牆段跟字框有沒有交集（Liang–Barsky 裁線）
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1, dy = y2 - y1;
+    for (const [p, q] of [[-dx, x1 - b.x], [dx, b.x + b.width - x1], [-dy, y1 - b.y], [dy, b.y + b.height - y1]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; t0 = Math.max(t0, t); } else { if (t < t0) return false; t1 = Math.min(t1, t); }
+    }
+    return true;
+  };
+  return {words: words.length, hits: words.filter((w) => walls.some((wall) => crosses(w.getBBox(), wall))).map((w) => w.textContent),
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+}"""
+
+
+def test_r1_f7_speaker_words_on_the_small_plan_stay_off_every_wall_at_four_widths(browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """F7：小平面圖的「左／右」字框不准跟任何一段牆線（含前牆粗線）相交；四種寬度都量，頁面不准橫捲。"""
+    with _board(browser, tmp_path, saved) as (watched, _, _):
+        page = watched.page
+        for width, height in WIDTHS:
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_function("""() => { const box = document.getElementById('pv-plan'), svg = box.querySelector('svg');
+              return svg && svg.viewBox.baseVal.width === Math.max(180, Math.min(320, box.clientWidth || 260)); }""")
+            page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            assert page.evaluate(PLAN_WORDS) == {"words": 2, "hits": [], "overflow": 0}, width
+            assert page.evaluate(SVG_TEXT) == [], width
         _quiet(watched)
