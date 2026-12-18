@@ -60,7 +60,7 @@ def _finalist_line(row: FinalistArithmetic) -> str:
              f"原分數 {finalist.original_cost:.4f}", f"含原點：最佳 {row.best:.4f}；最差 {row.worst:.4f}",
              f"{row.scored_points}／{len(row.points)} 點有分數"]
     if any(point.model_discontinuity for _, point in row.points):
-        parts.append(f"不含模型不連續的點：最佳 {row.continuous_best:.4f}；最差 {row.continuous_worst:.4f}")
+        parts.append(f"不含家具反射變化大的點：最佳 {row.continuous_best:.4f}；最差 {row.continuous_worst:.4f}")
     return "；".join(parts)
 
 
@@ -142,10 +142,10 @@ def _event_lines(point: PointRecord) -> tuple[str, ...]:
         speaker = SPEAKERS.get(event.speaker_id, event.speaker_id)
         seat = LISTENING_POINTS.get(event.receiver_id, event.receiver_id)
         receiver = f"{seat}（{event.receiver_id}）" if event.is_primary else f"周圍點 {seat}（{event.receiver_id}）"
-        lines.append(f"模型不連續：{name}；家具 {event.furniture_id} {FURNITURE_FACES.get(event.face, event.face)} "
+        lines.append(f"家具反射變化大：{name}；家具 {event.furniture_id} {FURNITURE_FACES.get(event.face, event.face)} "
                      f"{STABILITY_EVENTS[event.change]}；{speaker}到{receiver}")
     if point.model_discontinuity and not point.furniture_events:
-        lines.append(f"模型不連續：{name}；摘要沒有事件明細")
+        lines.append(f"家具反射變化大：{name}；摘要沒有事件明細")
     return tuple(lines)
 
 
@@ -155,7 +155,7 @@ def _boundary_line(entry: FinalistBoundaries, store: SearchStore) -> str:
         label = SPEAKERS.get(speaker, speaker)
         distances = [d for d in entry.distances if d.speaker_id == speaker]
         if not distances:
-            parts.append(f"{label} 沒有家具反射")
+            parts.append(f"{label} 沒有夠強的家具反射")
         for distance in distances:
             parts.append(f"{label} {distance.furniture_id} {FURNITURE_FACES.get(distance.face, distance.face)} "
                          f"離面邊 {distance.edge_distance_m * 1000:.3f} 毫米、仰角離分區界線 {distance.vertical_boundary_distance_deg:.3f} 度")

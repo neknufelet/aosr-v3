@@ -151,11 +151,24 @@ def test_cut_room_with_furniture_runs_and_decays_faster(capabilities: Capability
         table, empty = pair_furnished.report.path_table, pair_plain.report.path_table
         assert table is not None and empty is not None and table.furniture_ids == ("cloud", "sofa")
         assert {"back_left", "back_right"} & {wall for row in table.rows for wall in row.wall_sequence}
-        # 牆面列＝空房那張表扣掉被擋的（只減不補），而且真的有被擋的列與天雲列。
+        # 牆面列跟空房那張表一條不多一條不少（#702 不刪列），只會變弱；中心線被擋的那幾條真的弱了，也真的有天雲列。
         blocked = Counter(table.blocked_wall_paths or ())
         walls = Counter((row.order, row.wall_sequence) for row in table.rows if row.furniture_id is None)
-        assert blocked and walls + Counter({(len(sequence), sequence): count for sequence, count in blocked.items()}
-                                          ) == Counter((row.order, row.wall_sequence) for row in empty.rows)
+        assert blocked and walls == Counter((row.order, row.wall_sequence) for row in empty.rows)
+        assert {(len(sequence), sequence) for sequence in blocked} <= walls.keys()
+
+        def by_distance(rows: Sequence[PathRow]) -> list[PathRow]:
+            return sorted((row for row in rows if row.furniture_id is None),
+                          key=lambda row: (row.order, row.wall_sequence, row.distance_m))
+
+        weaker: Counter[tuple[str, ...]] = Counter()
+        for row, plain_row in zip(by_distance(table.rows), by_distance(empty.rows), strict=True):
+            assert (row.wall_sequence, row.distance_m) == (plain_row.wall_sequence, plain_row.distance_m)
+            ratio = np.asarray(row.relative_direct_energy) / np.asarray(plain_row.relative_direct_energy)
+            assert np.all(ratio <= 1.0)
+            high = ratio[np.asarray(table.frequencies_hz) > 2000.0]
+            weaker[row.wall_sequence] += int(float(np.mean(high)) < 0.7)
+        assert all(weaker[sequence] >= count for sequence, count in blocked.items())
         assert "cloud" in {row.furniture_id for row in table.rows}
         for a, b in zip(pair_plain.report.bands, pair_furnished.report.bands, strict=True):
             assert a.t20_s is not None and b.t20_s is not None and b.t20_s < a.t20_s
@@ -209,7 +222,7 @@ def test_blocked_direct_path_is_refused(capabilities: CapabilityTable) -> None:
 
 def test_window_with_furniture_is_approximate_like_the_box() -> None:
     """時間窗：有家具時 coverage 是 approximate、furniture_ids 對得上；零切角平面跟長方體補到同一階、補算列逐列一樣
-    （被家具擋掉的那幾列兩邊一起少）。"""
+    （被家具擋的那幾列兩邊都在、一樣弱）。"""
     contact_rel = furniture_contact_rel(default_precision_contracts_path())
     frequencies, scattering = (125.0, 1000.0), (0.1, 0.2)
     windows = []
@@ -311,7 +324,7 @@ def test_furniture_rows_use_the_directional_direct_energy(capabilities: Capabili
 
 
 def test_blocked_rows_refuses_repeated_furniture_ids() -> None:
-    """同一批家具代號重複照擋（同長方體那一路的 filter_room_paths）。"""
+    """同一批家具代號重複照擋（同長方體那一路的 occluded_room_paths）。"""
     inputs = _inputs(plan=None)
     solved = report_io.solver_inputs(inputs)
     absolute = _inputs(SOFA, plan=None).furniture

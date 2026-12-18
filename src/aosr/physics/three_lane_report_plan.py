@@ -16,7 +16,7 @@
 - 鏡像法每條路徑用垂直入射阻抗 ``Z(f,0°)`` 乘入射角餘弦（局部反應）；長方體那一路的構造是按入射角取 ``Z(f,θ)``。
   固定阻抗兩路一樣。鏡面留存跟長方體一樣用房間合成散射（``retention="room"``）。
 - 晚期分格照房間殼那一支的格邊長，不是長方體那一路的每面 n×n。
-- 家具與天雲（第四刀 b）：跟長方體那一路同一套（:mod:`aosr.physics.plan_furniture`）——牆面路徑濾家具、家具一次反射加在
+- 家具與天雲（第四刀 b）：跟長方體那一路同一套（:mod:`aosr.physics.plan_furniture`）——牆面路徑照頻率扣掉家具擋的、家具一次反射加在
   已乘散射的反射和上、整件吸音量用同一個 ε 進晚期一族（分母用平面算的各圖層面積），不進有限元素。
 - 牆面上的矩形分區（第四刀 d）：照外框那一面的座標切開平面的牆，每一區一個子圖層（:mod:`aosr.geometry.plan_zones`），
   材料與散射照那一區；鏡像法、晚期分格、有限元素網格都逐圖層，同一面牆的子圖層共用一個平面。
@@ -45,7 +45,7 @@ from aosr.config.shell_lane import SHELL_FORM_FACTOR_SPLITS, SHELL_GEOMETRY_TOL_
 from aosr.config.three_lane_crossover import EYRING_COEFFICIENT_S_PER_M, SCHROEDER_COEFFICIENT_SI, SCHROEDER_T60_BANDS_HZ
 from aosr.geometry.plan_walls import CEILING, CORNERS, FLOOR, PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.plan_zones import plan_wall_of, zoned_room_shell
-from aosr.geometry.shell_faces import ShellFaces, shell_faces
+from aosr.geometry.shell_faces import FloatArray, ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics import three_lane_report as report
@@ -59,7 +59,7 @@ from aosr.physics.furniture_scene import (
 from aosr.physics.geometric_lane import _add_furniture_pressure
 from aosr.physics.late_decay import LateDecayResult, late_decay_from_transfer
 from aosr.physics.late_energy import LateEnergyOrderResult
-from aosr.physics.plan_furniture import furniture_adjusted_layers, unblocked_paths
+from aosr.physics.plan_furniture import furniture_adjusted_layers, path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
@@ -401,7 +401,7 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     paths = shell_path_table(room.faces, source.as_tuple(), receiver.as_tuple(),
                              max_order=room.reflection_order_k, tol_m=SHELL_GEOMETRY_TOL_M)
     lanes = shared.furniture
-    # 牆面鏡面路徑先濾家具（只減不補），兩軸共用同一份路徑表（同長方體那一路）。
+    # 直達被家具擋就拒收；牆面路徑不刪，兩軸共用同一份路徑表、各自乘逐頻遮擋倍率（同長方體那一路）。
     paths, _ = unblocked_paths(paths, None if lanes is None else lanes.fine,
                                direct_message="直達路徑被家具擋住，不符合擺位要求：")
     prepared = ShellAcoustics(room.faces, paths, room.late_geometry)
@@ -413,18 +413,23 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
         return lambda reflected: _add_furniture_pressure(reflected, lane, source, receiver, frequencies_hz,
                                                          room.rho_c_pa_s_per_m, room.sound_speed_m_s, shared.source_model)
 
+    def transmission(lane: FurnitureLaneInputs | None, frequencies_hz: tuple[float, ...]) -> FloatArray | None:
+        return path_transmission(paths, lane, frequencies_hz, c=room.sound_speed_m_s)
+
     geometric = solve_shell_geometric_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=room.report_frequencies_hz, impedance_by_layer=room.impedance_fine,
         tables=shared.fine_tables, late_result=room.late_result, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.fine, room.report_frequencies_hz),
-        furniture=absolute)
+        furniture=absolute,
+        path_factors=transmission(None if lanes is None else lanes.fine, room.report_frequencies_hz))
     dense_early = solve_shell_early_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ, impedance_by_layer=room.impedance_dense,
         tables=shared.dense_tables, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
-        furniture=absolute)
+        furniture=absolute,
+        path_factors=transmission(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ))
     if len(fem_energy) != len(room.fem_frequencies_hz):
         raise ValueError("有限元素能量數量必須等於當次有限元素頻率軸")
     fem_by_frequency = dict(zip(room.fem_frequencies_hz, fem_energy, strict=True))
@@ -468,7 +473,7 @@ def solve_plan_reports(
     """非長方形房間每一組喇叭與座位的三路報表；有限元素整批一次（或用注入的能量）。
     ``preparation`` 是 :func:`prepare_plan_room` 已經算好的同一間房，鑰匙不符就拒收。
 
-    家具與天雲（第四刀 b）跟長方體那一路同一套：牆面路徑濾家具、加家具一次反射、整件吸音量進晚期，不進有限元素；
+    家具與天雲（第四刀 b）跟長方體那一路同一套：牆面路徑照頻率扣掉家具擋的、加家具一次反射、整件吸音量進晚期，不進有限元素；
     有家具時要明給 ``contact_rel``，接觸界線照外框最長邊換算。"""
     if furniture and contact_rel is None:
         raise ValueError("有家具時必須提供 contact_rel（家具幾何接觸界線）")

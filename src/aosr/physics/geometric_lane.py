@@ -14,8 +14,8 @@
 ``E_geo = |p_direct + Σ_{k≤K} (1−s)^{k/2}·p_k + Σ_f p_f|² + Σ_{k≤K} [1−(1−s)^k]·A_k
 + (E_late − Σ_{k≤K} A_k)``
 
-``p_k`` 是第 k 階未被家具擋住的牆面反射壓力複數和，``p_f`` 是家具一次反射聲壓
-（含有限尺寸修正與指向性、不乘房間散射），``(1−s)^{k/2}``
+``p_k`` 是第 k 階牆面反射壓力複數和，每條先乘家具遮擋的板邊係數 ``min(1,|1−W|)``；``p_f`` 是家具
+一次反射聲壓（含板邊係數 ``min(1,|W|)`` 與指向性、不乘房間散射），``(1−s)^{k/2}``
 是「每次反射壓力幅值乘 √(1−s)」連乘 k 次；``A_k`` 是晚期混響精確解按反射階數展開的
 第 k 階分量。報表四欄照這條定義拆：直達 ``|p_direct|²``、反射
 ``|Σ_{k≤K}(1−s)^{k/2}·p_k + Σ_f p_f|²``、干涉 ``2·Re(p_direct·conj(Σ …))``、晚期
@@ -31,7 +31,10 @@
 一路的逐階展開跟鏡像法走**同一個** K，兩邊不准各拿各的。
 
 家具模型的能量不守恆：被擋的牆面鏡面只減不補（散射進晚期仍照空房）；
-家具鏡面只加、晚期不扣；有限尺寸減掉的 (1−K) 不去任何地方。
+家具鏡面只加、晚期不扣；板邊係數減掉的那一份不去任何地方。
+板邊係數（票 #702，:mod:`aosr.physics.fresnel_edge`）是夾在 0 到 1 的實數：精確式在板邊附近會略超過 1 的起伏
+截掉，所以任何一條路徑都不會被放大，只會少算；它不改相位、也不產生另一條繞射路徑。反射的 ``|W|`` 與遮擋的
+``|1−W|`` 各自取振幅，兩者的能量相加不保證等於 1。直達不乘這個係數：被擋就整份剔除、沒擋維持原值。
 家具吸音以整件吸音量進晚期一族（家具紙第 23 條），不逐路徑分配 (1−|R|²)；
 家具不進有限元素，這些限制不是完整家具聲場的精度宣稱。
 """
@@ -55,7 +58,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.amplitude import Materials
 from aosr.physics.wall_reflections import WallReflectionSources
-from aosr.physics.furniture_paths import direct_path_blockers, filter_room_paths, single_bounce_furniture_paths
+from aosr.physics.furniture_paths import attenuate_room_paths, direct_path_blockers, single_bounce_furniture_paths
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_pressure_with_directivity
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.wall_surfaces import ZoneAbsorption, impedance_absorption_rows, zoned_wall_surface_response
@@ -85,7 +88,7 @@ class GeometricLaneResult:
     四欄相加等於 ``geometric_energy``。``reflection_order_k`` 是這一跑用的交接階數。
     ``geometric_pressure`` 是早期鏡像法的複數總壓力（直達＋逐階縮放後的反射同調和，
     #434）；它的模平方對應早期三欄相加，不含晚期。
-    被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；(1−K) 不去任何地方。
+    被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；板邊係數減掉的不去任何地方。
     家具吸音以整件吸音量進晚期一族（家具紙第 23 條），不逐路徑分配 (1−|R|²)；家具不進有限元素。
     """
 
@@ -111,7 +114,7 @@ class GeometricEarlyResult:
     三欄相加等於 ``|p_direct + Σ_{k≤K}(1−s)^{k/2}·p_k + Σ_f p_f|²``。
     ``geometric_pressure`` 是這個總和的複數本人（#434）；空 tuple 表示呼叫端自行建構的
     舊結果沒帶相位。
-    被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；(1−K) 不去任何地方。
+    被擋牆面鏡面只減不補；家具鏡面只加、晚期不扣；板邊係數減掉的不去任何地方。
     家具吸音以整件吸音量進晚期一族（家具紙第 23 條），不逐路徑分配 (1−|R|²)；家具不進有限元素。
     """
 
@@ -517,16 +520,12 @@ def average_geometric_lane_to_bands_with_dense_early(
     )
 
 
-def _unblocked_room_paths(paths: tuple[RoomPath, ...], source: Point, receiver: Point,
-                          furniture: FurnitureLaneInputs) -> tuple[RoomPath, ...]:
-    """先過濾，再把直達被擋翻成具名原因；不讓 totals 去報零條直達。"""
-    kept, blocked = filter_room_paths(paths, source.as_tuple(), receiver.as_tuple(),
-        furniture.furniture, margin_m=furniture.margin_m)
-    if any(path.order == 0 and path.identity in blocked for path in paths):
-        blockers = direct_path_blockers({"聲源": source.as_tuple()}, {"接收點": receiver.as_tuple()},
-            furniture.furniture, margin_m=furniture.margin_m)[("聲源", "接收點")]
+def require_clear_direct_path(source: Point, receiver: Point, furniture: FurnitureLaneInputs) -> None:
+    """直達維持硬判：中心線被任何一件家具擋住就整份拒收，說出是哪幾件；沒擋不衰減。"""
+    blockers = direct_path_blockers({"聲源": source.as_tuple()}, {"接收點": receiver.as_tuple()},
+        furniture.furniture, margin_m=furniture.margin_m)[("聲源", "接收點")]
+    if blockers:
         raise ValueError("直達路徑被家具擋住，不符合擺位要求：" + "、".join(blockers))
-    return kept
 
 
 def _add_furniture_pressure(reflected_pressure: tuple[complex, ...], furniture: FurnitureLaneInputs,
@@ -675,8 +674,11 @@ def solve_geometric_early_lane(
         materials=materials, reflection_sources=reflection_sources,
     )
     if furniture is not None:
-        paths = list(_unblocked_room_paths(tuple(paths), source, receiver, furniture))
+        require_clear_direct_path(source, receiver, furniture)
     paths = _apply_source_directivity(paths, source_model, source, receiver, frequencies_hz)
+    if furniture is not None:
+        paths, _ = attenuate_room_paths(paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture,
+                                        frequencies_hz, c=sound_speed_m_s, margin_m=furniture.margin_m)
     path_totals, pressure_sums = totals_and_pressure_sums_from_paths(paths)
     scattering = (_partition_scattering(room, reflection_sources, scattering_rows)
         if reflection_sources is not None and reflection_sources.has_rectangle_zones else _room_scattering(
@@ -693,9 +695,7 @@ def solve_geometric_early_lane(
     if furniture is not None:
         reflected_pressure = _add_furniture_pressure(reflected_pressure, furniture, source, receiver,
             frequencies_hz, rho_c_pa_s_per_m, sound_speed_m_s, source_model)
-    geometric_pressure = _total_pressure(
-        pressure_sums.direct_pressure, reflected_pressure
-    )
+    geometric_pressure = _total_pressure(pressure_sums.direct_pressure, reflected_pressure)
     return GeometricEarlyResult(
         frequencies_hz=frequencies_hz,
         direct_energy=path_totals.direct_energy,

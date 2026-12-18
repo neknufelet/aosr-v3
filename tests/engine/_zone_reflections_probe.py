@@ -48,8 +48,11 @@ def snapshot(construction: bool, zoned: bool = False) -> tuple[str, str]:
         frequencies_hz=AXIS, scattering_coefficient=(.21, .21), reflection_order_k=3,
         source_model=MODEL, furniture=None, materials_by_wall={} if zoned else walls,
         surface_zones_by_wall=zones if zoned else None)
+    fields = asdict(table)
+    # 起點快照之後 #702 在表上多一格；沒有家具時一定是空的，核過再拿掉，其餘每一格照舊逐位比起點。
+    assert fields.pop("blocked_wall_path_loss_db") is None
     return hashlib.sha256(bits).hexdigest(), hashlib.sha256(
-        json.dumps(asdict(table), sort_keys=True).encode()).hexdigest()
+        json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
 def check_partitioned_construction() -> None:

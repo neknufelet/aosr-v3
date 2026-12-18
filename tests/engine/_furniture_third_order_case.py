@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
+
 from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
 from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3
 from aosr.geometry.shoebox import Point, Room
@@ -14,6 +17,7 @@ from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import RoomPath
 from tests.engine import _furniture_energy_cases as case
+from tests.engine._fresnel_edge_cases import integrated_occlusion
 
 ROOM = Room(6.3, 4.1, 2.9)
 SOURCE, RECEIVER, AIM = Point(1.15, 0.95, 1.2), Point(4.35, 2.45, 1.05), Point(5.0, 3.0, 1.0)
@@ -77,3 +81,24 @@ def split_blocked(paths: list[RoomPath], inputs: FurnitureLaneInputs
         if path.order >= 2 and hits[0] and not any(hits[1:]):
             source_leg_only.append(path)
     return kept, blocked, source_leg_only
+
+
+def occlusion_by_hand(path: RoomPath, boxes: Sequence[FurnitureBox], source: Vec3, receiver: Vec3,
+                      frequencies: tuple[float, ...], speed: float) -> tuple[float, ...]:
+    """一條牆面路徑逐頻的家具遮擋倍率：每件各自用數值積分算、相乘；不呼叫產品的菲涅耳模組。直達恆是 1。"""
+    if path.order == 0:
+        return (1.0,) * len(frequencies)
+    corners = (source, *(bounce.point for bounce in reversed(path.bounces)), receiver)
+    factors = [1.0] * len(frequencies)
+    for box in boxes:
+        low, high = box.minimum_m, box.maximum_m
+        if FurnitureKind(box.kind).grounded:  # 地板下的鏡像併成同一個盒子
+            low = (low[0], low[1], -high[2])
+        for index, frequency in enumerate(frequencies):
+            factors[index] *= integrated_occlusion(corners, low, high, frequency, speed=speed)
+    return tuple(factors)
+
+
+def faded(path: RoomPath, factors: Sequence[float]) -> RoomPath:
+    """同一條路徑，聲壓逐頻乘上倍率。"""
+    return replace(path, path_pressure=tuple(p * k for p, k in zip(path.path_pressure, factors, strict=True)))

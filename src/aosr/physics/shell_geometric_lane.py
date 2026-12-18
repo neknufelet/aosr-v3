@@ -292,12 +292,14 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
                     rho_c_pa_s_per_m: float, frequencies_hz: tuple[float, ...],
                     impedance_by_layer: Mapping[str, LayerImpedance],
                     scattering_by_layer: Mapping[str, LayerScattering] | None, retention: Retention = "per_face",
-                    tables: ShellLaneTables | None = None) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
+                    tables: ShellLaneTables | None = None,
+                    path_factors: FloatArray | None = None) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
     """（直達, 反射和, 阻抗表, 散射表, 功率比）：細軸與早期密軸共用的那一段。
 
     ``retention`` 是鏡面留存怎麼扣：``per_face`` 每一次反彈扣那一面自己的散射（自訂房間那一頁）；
     ``room`` 跟長方體那一路一樣，k 階路徑乘 ``(1−s_房)^{k/2}``，``s_房`` 是房間合成散射（三路報表的非長方形房間，
     跟晚期那一欄、路徑表用同一個 s，能量帳才對得上）。
+    ``path_factors`` 是每條路徑每個頻點另外乘的實數聲壓倍率（家具遮擋，#702）；沒給就不乘。
     """
     if not frequencies_hz:
         raise ValueError("frequencies_hz 不可為空")
@@ -312,6 +314,10 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
         room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
         kept = np.sqrt(1.0 - room_s)[None, :] ** paths.order[:, None]
     pressure = pressure * factors * kept
+    if path_factors is not None:
+        if path_factors.shape != pressure.shape:
+            raise ValueError("逐路徑倍率要一條路徑一列、一個頻點一格")
+        pressure = pressure * path_factors
     direct = tuple(complex(value) for value in pressure[0])
     reflected = tuple(complex(value) for value in pressure[1:].sum(axis=0))
     return direct, reflected, impedance, scattering, power_ratio
@@ -330,7 +336,7 @@ def solve_shell_geometric_lane(
     late_result: LateEnergyOrderResult | None = None,
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
-    tables: ShellLaneTables | None = None,
+    tables: ShellLaneTables | None = None, path_factors: FloatArray | None = None,
 ) -> GeometricLaneResult:
     """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。
 
@@ -338,10 +344,11 @@ def solve_shell_geometric_lane(
     沒給就照各圖層的阻抗自己算。給的那一份頻點與階數要跟這一次一樣。
     ``added_reflected`` 把已經乘過散射留存的反射和再加上別的鏡面（家具一次反射，#1403 第四刀 b），不再乘散射；
     ``furniture`` 原樣帶進結果。``tables`` 是同一份阻抗與散射已經轉好的陣列（:func:`shell_lane_tables`），給了就不再轉。
+    ``path_factors`` 是（路徑數, 頻點數）的實數聲壓倍率，直達與反射都乘（家具遮擋，#702）；不給就逐位照舊。
     """
     direct, reflected, impedance, scattering, power_ratio = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention, tables)
+        scattering_by_layer, retention, tables, path_factors)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     paths = prepared.paths
@@ -390,13 +397,13 @@ def solve_shell_early_lane(
     retention: Retention = "per_face",
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
-    tables: ShellLaneTables | None = None,
+    tables: ShellLaneTables | None = None, path_factors: FloatArray | None = None,
 ) -> GeometricEarlyResult:
     """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。
-    ``added_reflected``、``furniture``、``tables`` 同 :func:`solve_shell_geometric_lane`。"""
+    ``added_reflected``、``furniture``、``tables``、``path_factors`` 同 :func:`solve_shell_geometric_lane`。"""
     direct, reflected, impedance, scattering, _ = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention, tables)
+        scattering_by_layer, retention, tables, path_factors)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     room_s = _combined_scattering(prepared, impedance, scattering, rho_c_pa_s_per_m, retention)

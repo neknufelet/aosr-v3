@@ -24,14 +24,14 @@ def test_furniture_comparison_support_adds_only_reflection_model_key() -> None:
     approximate = fixtures._evaluate(furniture_records())
     assert isinstance(approximate.payload, ReflectionsAndEchoPayload)
     assert isinstance(complete.payload, ReflectionsAndEchoPayload)
-    assert approximate.payload.furniture_model == "single_bounce_finite_size_v1"
+    assert approximate.payload.furniture_model == "single_bounce_fresnel_edge_v2"
     assert "furniture_model" not in complete.payload.model_dump(mode="json")
     original = json.loads(comparison_support(complete))
     assert json.loads(comparison_support(approximate)) == {
-        **original, "reflection_model": "single_bounce_finite_size_v1"}
+        **original, "reflection_model": "single_bounce_fresnel_edge_v2"}
 
 
-@pytest.mark.parametrize("coverage, model", [("approximate", None), ("complete", "single_bounce_finite_size_v1")])
+@pytest.mark.parametrize("coverage, model", [("approximate", None), ("complete", "single_bounce_fresnel_edge_v2")])
 def test_payload_furniture_model_iff_primary_approximate(coverage: str, model: str | None) -> None:
     evaluation = fixtures._evaluate(furniture_records()) if coverage == "approximate" else fixtures._evaluate(fixtures._pair())
     document = evaluation.model_dump(mode="python")

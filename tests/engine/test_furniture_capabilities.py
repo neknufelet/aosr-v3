@@ -35,7 +35,7 @@ def test_furniture_entry_declares_experimental_boxes_and_unsupported_angles() ->
     # 宣告本身就是答案：手寫整組，少宣告或多宣告一個都紅；每一個都要是報表真的有的鍵。
     assert set(boxes.outputs) == {
         "path_table.furniture_ids", "path_table.furniture_model", "path_table.blocked_wall_paths",
-        "path_table.furniture_materials", "path_table.furniture_materials.furniture_id",
+        "path_table.blocked_wall_path_loss_db", "path_table.furniture_materials", "path_table.furniture_materials.furniture_id",
         "path_table.furniture_materials.material", "path_table.furniture_materials.unknown_bands_hz",
         "path_table.rows.furniture_id", "path_table.rows.furniture_face", "path_table.rows.reflection_point_m"}
     assert set(boxes.outputs) <= quantity_table().keys()
@@ -51,9 +51,10 @@ def test_furniture_notes_keep_decision_scope_and_limits() -> None:
         "這一節借 materials 欄記家具形狀與材質來源，不是牆面材料", "正放的盒子", "水平天雲",
         "不把桌下或板下空間填實", "家具只算一次反射", "不佔反射階數 K", "混合反射未納入",
         "所有納入的路徑都要正確檢查有限表面上的反射點與每一段的遮擋（含聲源到第一面牆）",
-        "透射不算", "有限尺寸修正", "尺寸遠小於距離", "沒有相位與邊緣繞射路徑", "只收矩形面",
+        "透射不算", "板邊菲涅耳係數（#702）", "反射乘 min(1,|W|)", "被家具擋的路徑乘 min(1,|1−W|)",
+        "逐頻漸變、不整條刪掉", "直達被擋仍整份剔除", "最多少算約 6 dB", "尺寸遠小於距離", "沒有相位與邊緣繞射路徑", "只收矩形面",
         "估計，非本件實測", "五面或六面同值是資料限制", "63 與 8000 Hz 都未知", "玻璃的 125 Hz",
-        "未知（計算時用相鄰頻帶延伸代算）", "暫緩完整繞射路徑", "遮擋邊界上的反射會突然出現或消失",
+        "未知（計算時用相鄰頻帶延伸代算）", "暫緩完整繞射路徑", "在板邊逐頻漸變；斜天雲與斜牆房仍有殘留跳動",
         "家具可以不對稱", "顫動警戒第一版只看三對牆", "家具形成的平行面", "未評估",
     ):
         assert phrase in entry.note

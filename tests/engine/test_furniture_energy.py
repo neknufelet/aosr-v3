@@ -9,7 +9,7 @@ import pytest
 from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
 from aosr.geometry.furniture import FaceDirection
 from aosr.physics.amplitude import Materials
-from aosr.physics.furniture_paths import single_bounce_furniture_paths
+from aosr.physics.furniture_paths import room_path_transmission, single_bounce_furniture_paths
 from aosr.physics.furniture_scene import furniture_pressure_with_directivity
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult, GeometricLaneResult, average_geometric_lane_to_bands_with_dense_early, solve_geometric_early_lane, solve_geometric_lane,
@@ -31,15 +31,19 @@ def _solve(model: SourceModelSpec, *, furnished: bool = True) -> GeometricLaneRe
 
 @pytest.mark.parametrize("model", (case.OMNI, case.analytic()))
 def test_table_reflection_and_blocked_floor_match_hand_coherent_sum(model: SourceModelSpec) -> None:
-    """桌面只取上面；地板鏡像線穿過桌板，其他一階牆路都在桌板上方。"""
+    """桌面只取上面；每條牆路各乘手算的遮擋倍率，中心線穿過桌板的地板那一條弱得最多。"""
     inputs = case.lane_inputs((case.desk(),))
     materials = Materials(case.RHO_C, case.FREQUENCIES,
         {wall.wall_name(): (complex(value),) * len(case.FREQUENCIES) for wall, value in case.WALLS.items()})
     paths = image_source_paths(case.ROOM, case.SOURCE, case.RECEIVER, case.SPEED, max_order=1, materials=materials)
-    # 手挑地板：不呼叫被測接線的過濾函式。
+    # 倍率用數值積分手算：不呼叫被測接線的遮擋函式。
     floor = next(path for path in paths if path.order == 1 and path.bounces[0].wall == "floor")
     assert floor.bounces[0].point == pytest.approx((3.0, 2.0, 0.0))
-    kept = [path for path in paths if path is not floor]
+    hand = {path.identity: third.occlusion_by_hand(path, [item.box for item in inputs.furniture],
+                                                   case.SOURCE.as_tuple(), case.RECEIVER.as_tuple(), case.FREQUENCIES,
+                                                   case.SPEED) for path in paths}
+    assert hand[floor.identity][-1] < 0.5 and hand[floor.identity][-1] == min(row[-1] for row in hand.values())
+    kept = [third.faded(path, hand[path.identity]) for path in paths]
     directed = directivity_to_apply(model)
     if directed is not None:
         kept = apply_pressure_factor(kept, case.RECEIVER, case.FREQUENCIES, SourceModel.TWO_PARAMETER,
@@ -75,8 +79,16 @@ def test_two_pieces_third_order_match_hand_coherent_sum(
     inputs = third.lane_inputs(frequencies)
     paths = image_source_paths(third.ROOM, third.SOURCE, third.RECEIVER, third.SPEED, max_order=3,
         materials=third.materials(frequencies))
-    kept, _, source_leg_only = third.split_blocked(paths, inputs)
+    _, _, source_leg_only = third.split_blocked(paths, inputs)
     assert source_leg_only, "幾何要有二階以上、只被聲源那段擋住的牆面路徑"
+    points = third.SOURCE.as_tuple(), third.RECEIVER.as_tuple()
+    if frequencies == third.FREQUENCIES:
+        factors = [third.occlusion_by_hand(path, [item.box for item in inputs.furniture], *points, frequencies, third.SPEED)
+                   for path in paths]
+    else:  # 兩萬多點逐點積分太慢：密軸的倍率另有考卷對逐點直算，這裡只核接線
+        factors = room_path_transmission(paths, *points, inputs.furniture, frequencies, c=third.SPEED,
+                                         margin_m=inputs.margin_m).tolist()
+    kept = [third.faded(path, row) for path, row in zip(paths, factors, strict=True)]
     kept = apply_pressure_factor(kept, third.RECEIVER, frequencies, SourceModel.TWO_PARAMETER,
         source=third.SOURCE, aim=third.AIM, params=third.CURVE)
     direct = next(path for path in kept if path.order == 0)

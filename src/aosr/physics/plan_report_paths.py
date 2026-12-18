@@ -9,8 +9,8 @@
 - 平行牆篩檢：只收真的平行的那幾對（前後、地板天花一定平行；兩面側牆推得不平行就不收，寫進 ``non_parallel_pairs``）。
   四個角的斜牆不進篩檢。
 
-- 家具與天雲（第四刀 b）：牆面列逐段查家具盒子，被擋就刪（只減不補，被擋的牆面序列另列）；家具一次反射列接在最後，
-  用長方體那一路同一支（:func:`~aosr.physics.report_path_table._furniture_rows`），不乘整房散射。時間窗只濾牆面列。
+- 家具與天雲（第四刀 b）：牆面列乘家具的板邊遮擋倍率（不刪列，中心線被擋的序列另列）；家具一次反射列接在最後，
+  用長方體那一路同一支（:func:`~aosr.physics.report_path_table._furniture_rows`），不乘整房散射。時間窗只減弱牆面列。
 
 還不收牆面分區（呼叫端在門口擋）。
 """
@@ -24,14 +24,14 @@ import numpy as np
 
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.plan_walls import CORNERS
-from aosr.geometry.shell_faces import ShellFaces
+from aosr.geometry.shell_faces import FloatArray, ShellFaces
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.furniture_scene import FurnitureLaneInputs
-from aosr.physics.plan_furniture import unblocked_paths
+from aosr.physics.plan_furniture import path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import plan_wall_materials
 from aosr.physics.report_path_table import (
-    DirectionAnglesData, PathRowData, PathTableData, _furniture_materials, _furniture_rows,
+    FURNITURE_MODEL, DirectionAnglesData, PathRowData, PathTableData, _furniture_materials, _furniture_rows, mean_loss_db,
 )
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial, RoomPlan
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
@@ -94,9 +94,12 @@ def _unit(vector: np.ndarray[tuple[int], np.dtype[np.float64]]) -> tuple[float, 
 
 def _rows(room: PlanRoom, paths: ShellPathTable, impedance: np.ndarray[tuple[int, int], np.dtype[np.complex128]], *,
           source_model: SourceModelSpec, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
-          sound_speed_m_s: float, rho_c: float) -> tuple[tuple[PathRowData, ...], tuple[float, ...]]:
-    """（路徑表每一列（第 0 列是直達）, 同頻點直達能量）；能量相對同頻點直達。"""
+          sound_speed_m_s: float, rho_c: float,
+          transmission: FloatArray | None = None) -> tuple[tuple[PathRowData, ...], tuple[float, ...]]:
+    """（路徑表每一列（第 0 列是直達）, 同頻點直達能量）；能量相對同頻點直達。``transmission`` 是家具遮擋的逐頻聲壓倍率。"""
     pressure = path_pressures(paths, impedance, rho_c, sound_speed_m_s, np.asarray(frequencies_hz))
+    if transmission is not None:
+        pressure = pressure * transmission
     chosen = directivity_to_apply(source_model)
     source, receiver = Point(*paths.source), np.asarray(paths.receiver)
     axis = None if chosen is None else speaker_axis(source, chosen[1])
@@ -158,7 +161,7 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
                     furniture: FurnitureLaneInputs | None = None,
                     surface_zones_by_wall: ZonesByWall | None = None,
                     impedance: PlanImpedance | None = None) -> PathTableData:
-    """非長方形房間的路徑表：直達＋ ``reflection_order_k`` 階以內每一條看得到、沒被家具擋住的鏡面路徑，家具列接在最後。
+    """非長方形房間的路徑表：直達＋ ``reflection_order_k`` 階以內每一條看得到的鏡面路徑（被家具擋的照頻率減弱），家具列接在最後。
     ``impedance`` 是同一間房、同一組材料已經算好的阻抗表（:func:`plan_impedance`），沒給就在這裡算。"""
     if len(frequencies_hz) != len(scattering_coefficient):
         raise ValueError("路徑表的頻率軸與散射係數數量不同")
@@ -173,8 +176,10 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
     table_z = _shared_table(shared, faces, frequencies_hz)
     rho_c = density_kg_m3 * sound_speed_m_s
+    transmission = path_transmission(paths, furniture, frequencies_hz, c=sound_speed_m_s)
     rows, direct_energy = _rows(room, paths, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
-                                scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s, rho_c=rho_c)
+                                scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s, rho_c=rho_c,
+                                transmission=transmission)
     if furniture is not None:
         rows += _furniture_rows(furniture, source, receiver, direct_energy, source_model,
                                 frequencies_hz, rho_c, sound_speed_m_s)
@@ -182,9 +187,10 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
         reflection_order_k=reflection_order_k, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, source_model_kind=source_model.kind, rows=rows,
         furniture_ids=None if metadata is None else tuple(item.furniture_id for item in metadata),
-        furniture_model=None if metadata is None else "single_bounce_finite_size_v1",
+        furniture_model=None if metadata is None else FURNITURE_MODEL,
         blocked_wall_paths=None if metadata is None else tuple(
             _wall_sequence(room, every, int(index)) for index in np.flatnonzero(blocked)),
+        blocked_wall_path_loss_db=None if metadata is None or transmission is None else mean_loss_db(transmission[blocked]),
         furniture_materials=metadata)
 
 
@@ -197,7 +203,7 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
                      ) -> tuple[tuple[PathRowData, ...], int, float, float | None]:
     """時間窗補算：（K 階以上、窗內的有效路徑列, 補到第幾階, 直達延遲, 沒算的路徑最早相對直達多久到；證明不了是 None）。
 
-    有家具時只濾牆面列、不加家具列（同長方體那一路）；窗外證明照舊用沒過濾的全集（濾掉只會少，不會更早）。
+    有家具時只減弱牆面列、不加家具列（同長方體那一路）；減弱不改到達時間，窗外證明照舊。
     ``impedance`` 同 :func:`plan_path_table`。"""
     room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
     faces = plan_faces(room)
@@ -215,7 +221,8 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
     table_z = _shared_table(shared, faces, frequencies_hz)
     rows, _ = _rows(room, table, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
-                 rho_c=density_kg_m3 * sound_speed_m_s)
+                 rho_c=density_kg_m3 * sound_speed_m_s,
+                 transmission=path_transmission(table, furniture, frequencies_hz, c=sound_speed_m_s))
     direct_delay = rows[0].delay_s
     kept = tuple(row for row in rows if row.order > reflection_order_k and row.delay_s - direct_delay <= window_s)
     bound = None if found.bound_m is None else found.bound_m / sound_speed_m_s - direct_delay

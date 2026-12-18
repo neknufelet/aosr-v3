@@ -365,18 +365,27 @@ def _signed_distance(point: Vec3, face: FurnitureFace) -> float:
 
 
 def single_bounce_point(source: Vec3, receiver: Vec3, face: FurnitureFace, *, margin_m: float) -> Vec3 | None:
-    """只找一跳反射點；兩點都須深在外側，有限面含邊及邊外一份接觸帶。
+    """只找落在有限面內的一跳反射點；兩點都須深在外側，有限面含邊及邊外一份接觸帶。
 
-    回 None 代表没有該反射。有效交點保留真實位置，不把邊外接觸帶的點夾回面內；
-    沒有在這裡檢查其他家具遮擋，後續呼叫端須對實際折線每一段呼叫遮擋零件。
+    回 None 代表幾何鏡面點不在面上。有效交點保留真實位置，不把邊外接觸帶的點夾回面內。聲學路徑（票 #702 起）
+    用 :func:`plane_bounce_point`：鏡面點滑出板邊時反射漸弱，不是整條不見。
     """
+    hit = plane_bounce_point(source, receiver, face, margin_m=margin_m)
+    if hit is None or any(abs(offset) > length / 2.0 + margin_m
+                          for offset, length in zip(face.edge_offsets(hit), face.edge_lengths_m, strict=True)):
+        return None
+    return hit
+
+
+def plane_bounce_point(source: Vec3, receiver: Vec3, face: FurnitureFace, *, margin_m: float) -> Vec3 | None:
+    """面所在的無限平面上的鏡面反射點，可以落在有限面外；兩點都須深在外側，否則回 None。"""
     margin = _margin(margin_m)
     source, receiver = _point(source, "聲源"), _point(receiver, "接收點")
     if _signed_distance(source, face) <= margin or _signed_distance(receiver, face) <= margin:
         return None
     image = mirror_point(source, face, margin_m=margin)
     if face.frame is not None:
-        return _tilted_bounce_point(image, receiver, face, margin)
+        return _tilted_bounce_point(image, receiver, face)
     axis = face.direction.axis
     plane = face.center_m[axis]
     denominator = _number(receiver[axis] - image[axis], "反射線段方向")
@@ -387,14 +396,11 @@ def single_bounce_point(source: Vec3, receiver: Vec3, face: FurnitureFace, *, ma
         return None
     hit = [(1.0 - fraction) * image[i] + fraction * receiver[i] for i in range(3)]
     hit[axis] = plane
-    for edge_axis, length in zip(face.direction.edge_axes, face.edge_lengths_m, strict=True):
-        if abs(hit[edge_axis] - face.center_m[edge_axis]) > length / 2.0 + margin:
-            return None
     return _point((hit[0], hit[1], hit[2]), "反射點")
 
 
-def _tilted_bounce_point(image: Vec3, receiver: Vec3, face: FurnitureFace, margin: float) -> Vec3 | None:
-    """斜面：鏡像到接收點的線段與平面的交點，再看落不落在有限面（含一份接觸帶）內。"""
+def _tilted_bounce_point(image: Vec3, receiver: Vec3, face: FurnitureFace) -> Vec3 | None:
+    """斜面：鏡像到接收點的線段與平面的交點。"""
     image_side, receiver_side = _signed_distance(image, face), _signed_distance(receiver, face)
     denominator = _number(receiver_side - image_side, "反射線段方向")
     if denominator == 0.0:
@@ -404,9 +410,6 @@ def _tilted_bounce_point(image: Vec3, receiver: Vec3, face: FurnitureFace, margi
         return None
     hit = ((1.0 - fraction) * image[0] + fraction * receiver[0], (1.0 - fraction) * image[1] + fraction * receiver[1],
            (1.0 - fraction) * image[2] + fraction * receiver[2])
-    for offset, length in zip(face.edge_offsets(hit), face.edge_lengths_m, strict=True):
-        if abs(offset) > length / 2.0 + margin:
-            return None
     return _point(hit, "反射點")
 
 

@@ -5,17 +5,19 @@ Furniture 是凍結的 (furniture_id, FurnitureBox)；同一批 id 須唯一。
 家具按 id、外露面按 geometry 的上／下／+x／−x／+y／−y 固定順序列舉。
 margin_m、c、rho_c 都由呼叫端傳入，不讀設定、不內建容差或物理常數。
 
-每條家具路徑只有一次反射，沒有牆面反射階數 K；兩段逐件查遮擋，包含
-反射家具本身。家具一律不透聲。有限尺寸能量只作用於家具路徑，聲壓乘
-√(K₁K₂)；材料使用呼叫端提供的逐頻實數阻抗。限制見 finite_reflector。
+每條家具路徑只有一次反射，沒有牆面反射階數 K。聲源與接收點都在某個外露面外側就有一條，
+鏡面點可以落在面外：反射乘板邊菲涅耳係數 min(1,|W|)，滑出板邊時漸弱、不是整條不見（票 #702）。
+被別件家具擋與牆面折線被家具擋走同一套 W 的互補量 min(1,|1−W|)，不硬刪路徑；反射家具是凸盒子、
+兩點又都在面外側，自己擋不到自己。家具一律不透聲，直達仍是被擋就剔除（direct_path_blockers）。
+材料使用呼叫端提供的逐頻實數阻抗。公式與限制見 fresnel_edge。
 不接能量加總、晚期混響、整房散射、時間窗、指向性、路徑表、報表、輸入關或搜尋。
 """
 from __future__ import annotations
 
 import cmath
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import cast
 
 import numpy as np
@@ -27,13 +29,13 @@ from aosr.geometry.furniture import (
     FurnitureFace,
     Vec3,
     mirror_point,
-    segment_blocked_by_box,
+    plane_bounce_point,
+    point_inside_box,
     segment_blocked_by_box_direct,
-    segment_blocked_by_reflection,
-    single_bounce_point,
 )
 from aosr.physics.amplitude import reflection_coefficient
-from aosr.physics.finite_reflector import _finite_real, _positive, finite_size_energy, plain_float_row
+from aosr.physics.finite_reflector import _finite_real, _positive, plain_float_row
+from aosr.physics.fresnel_edge import is_dense_axis, reflection_factor, transmission_factors
 from aosr.physics.room_paths import RoomPath
 
 
@@ -53,7 +55,10 @@ class Furniture:
 
 @dataclass(frozen=True)
 class FurniturePath:
-    """有效家具一次反射；image 為聲源對面的無限平面之真鏡像。"""
+    """家具一次反射；image 為聲源對面的無限平面之真鏡像，hit 是那個平面上的鏡面點（可在面外）。
+
+    occlusion_line 是（聲源, 反射點, 接收點），occluders 是反射家具以外的每一件；逐頻遮擋照這兩格算。
+    """
 
     furniture_id: str
     face: FurnitureFace
@@ -65,6 +70,8 @@ class FurniturePath:
     delay_s: float
     cos_theta: float
     departure_direction: Vec3
+    occlusion_line: tuple[Vec3, Vec3, Vec3] | None = None
+    occluders: tuple[FurnitureBox, ...] = ()
 
     @property
     def face_direction(self) -> FaceDirection:
@@ -87,6 +94,12 @@ def _checked_margin(margin_m: float) -> float:
     return margin
 
 
+def _reject_points_inside(points: Sequence[Vec3], furniture: tuple[Furniture, ...], margin_m: float) -> None:
+    """聲源或接收點在家具深內部是輸入錯，不當成遮擋。"""
+    if any(point_inside_box(point, item.box, margin_m=margin_m) for point in points for item in furniture):
+        raise ValueError("線段端點在家具盒子內部超過接觸界線")
+
+
 def _segment_blockers(start: Vec3, end: Vec3, furniture: tuple[Furniture, ...],
                       margin_m: float) -> tuple[str, ...]:
     """每件都查；一般直達與牆面線段不貼面，端點在深內部的幾何輸入錯不被短路藏起來。"""
@@ -94,41 +107,10 @@ def _segment_blockers(start: Vec3, end: Vec3, furniture: tuple[Furniture, ...],
                  if segment_blocked_by_box_direct(start, end, item.box, margin_m=margin_m))
 
 
-def _reflection_segment_blockers(start: Vec3, end: Vec3, furniture: tuple[Furniture, ...],
-                                 margin_m: float, *, reflecting_id: str,
-                                 reflection_point: Vec3, reflection_face: FurnitureFace) -> tuple[str, ...]:
-    """反射線段逐件查遮擋；僅允許正在查的反射點貼回它所在的反射家具面。"""
-    blockers: list[str] = []
-    for item in furniture:
-        if item.furniture_id == reflecting_id and item.box.tilted and margin_m == 0.0:
-            blocked = segment_blocked_by_reflection(
-                start, end, item.box, margin_m=margin_m,
-                reflection_point=reflection_point, reflection_face=reflection_face,
-            )
-        elif item.box.tilted and margin_m == 0.0:
-            blocked = segment_blocked_by_box_direct(start, end, item.box, margin_m=margin_m)
-        else:
-            blocked = segment_blocked_by_box(start, end, item.box, margin_m=margin_m)
-        if blocked:
-            blockers.append(item.furniture_id)
-    return tuple(blockers)
-
-
 def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: FurnitureFace,
                         furniture: tuple[Furniture, ...], c: float, margin_m: float) -> FurniturePath | None:
-    hit = single_bounce_point(source, receiver, face, margin_m=margin_m)
+    hit = plane_bounce_point(source, receiver, face, margin_m=margin_m)
     if hit is None:
-        return None
-    # 兩段都逐件查，含自己；面上端點僅免接觸，沒有免除整顆盒子。
-    incident_blockers = _reflection_segment_blockers(
-        source, hit, furniture, margin_m, reflecting_id=item.furniture_id,
-        reflection_point=hit, reflection_face=face,
-    )
-    reflected_blockers = _reflection_segment_blockers(
-        hit, receiver, furniture, margin_m, reflecting_id=item.furniture_id,
-        reflection_point=hit, reflection_face=face,
-    )
-    if incident_blockers or reflected_blockers:
         return None
     d_inc = math.dist(source, hit)
     d_refl = math.dist(hit, receiver)
@@ -145,17 +127,19 @@ def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: Fur
     cosine = min(1.0, abs(sum(normal * ray for normal, ray in zip(face.normal, direction, strict=True))))
     dist_m = d_inc + d_refl
     return FurniturePath(item.furniture_id, face, hit, mirror_point(source, face, margin_m=margin_m),
-                         d_inc, d_refl, dist_m, dist_m / c, cosine, direction)
+                         d_inc, d_refl, dist_m, dist_m / c, cosine, direction, (source, hit, receiver),
+                         tuple(other.box for other in furniture if other is not item))
 
 
 def single_bounce_furniture_paths(source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...], *,
                                   c: float, margin_m: float) -> tuple[FurniturePath, ...]:
-    """所有有效家具一次反射；不接牆面列舉，不受牆面階數 K 限制。
+    """所有家具一次反射；不接牆面列舉，不受牆面階數 K 限制。
 
-    幾何零件負責同在外側、有限面邊界與接觸帶；被任何一件家具擋住任一段即移除。
+    每個外露面只要聲源與接收點都在外側就有一條，強弱由板邊係數與別件家具的遮擋係數決定，不在這裡刪。
     """
     speed, margin = _positive(c, "聲速"), _checked_margin(margin_m)
     ordered = _ordered_furniture(furniture)
+    _reject_points_inside((source, receiver), ordered, margin)
     paths: list[FurniturePath] = []
     for item in ordered:
         for face in item.box.exposed_faces:
@@ -247,38 +231,62 @@ def _times_real(factor: float | NDArray[np.float64], real: NDArray[np.float64], 
 def furniture_path_amplitude(path: FurniturePath, frequencies_hz: tuple[float, ...],
                              impedance_per_freq: tuple[float, ...], *, rho_c: float,
                              c: float) -> tuple[tuple[complex, ...], tuple[complex, ...]]:
-    """組合單條家具路徑的 (逐頻 R, 逐頻聲壓)，不乘整房散射或指向性。"""
+    """組合單條家具路徑的 (逐頻 R, 逐頻聲壓)：含板邊係數與別件家具的遮擋，不乘整房散射或指向性。"""
     coefficients = furniture_reflection_coefficients(impedance_per_freq, cos_theta=path.cos_theta, rho_c=rho_c)
-    energy = finite_size_energy(frequencies_hz, path.face, path.departure_direction,
-                                d_inc=path.d_inc, d_refl=path.d_refl, c=c)
+    dense = is_dense_axis(frequencies_hz)
+    factor = reflection_factor(frequencies_hz, path.face, path.hit, path.departure_direction,
+                               d_inc=path.d_inc, d_refl=path.d_refl, c=c, dense_axis=dense)
+    if path.occluders and path.occlusion_line is not None:
+        factor = factor * transmission_factors([path.occlusion_line], path.occluders, frequencies_hz, c=c,
+                                               margin_m=0.0, dense_axis=dense)[0]  # 兩件家具不准貼在一起，反射點不會落在別件的面上
+    energy = tuple(cast(list[float], (factor * factor).tolist()))
     pressure = furniture_path_pressure(frequencies_hz, dist_m=path.dist_m, c=c,
                                        refl_per_freq=coefficients, energy_factors=energy)
     return coefficients, pressure
 
 
-def filter_room_paths(paths: tuple[RoomPath, ...], source: Vec3, receiver: Vec3,
-                      furniture: tuple[Furniture, ...], *,
-                      margin_m: float) -> tuple[tuple[RoomPath, ...], tuple[tuple[int, int, int, int, int, int], ...]]:
-    """回 (原路徑中留下的項目, 被遮擋的 identity 清單)，各沿原輸入順序。
+def _polyline(path: RoomPath, source: Vec3, receiver: Vec3) -> tuple[Vec3, ...]:
+    """實際折線的頂點：RoomPath.bounces 從接收點往聲源排列，所以反過來接。"""
+    return (source, *(bounce.point for bounce in reversed(path.bounces)), receiver)
 
-    RoomPath.bounces 從接收點往聲源排列，實際折線為 source→反序 bounces→receiver。
-    沒有反彈的直達也查；不改留下項目的材料、聲壓或身分。家具為空時回同一個 paths tuple。
-    """
-    if not furniture:
-        return paths, ()
-    margin = _checked_margin(margin_m)
-    ordered = _ordered_furniture(furniture)
-    kept: list[RoomPath] = []
-    blocked: list[tuple[int, int, int, int, int, int]] = []
+
+def room_path_transmission(paths: Sequence[RoomPath], source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...],
+                           frequencies_hz: Sequence[float], *, c: float, margin_m: float) -> NDArray[np.float64]:
+    """每條牆面路徑逐頻的家具遮擋聲壓倍率（路徑數, 頻點數），0 到 1。直達恆是 1：它只有被擋就剔除那一種判法。"""
+    speed, ordered = _positive(c, "聲速"), _ordered_furniture(furniture)
+    factors = np.ones((len(paths), len(frequencies_hz)), dtype=np.float64)
+    walls = [index for index, path in enumerate(paths) if path.order > 0]
+    if ordered and walls:
+        factors[walls] = transmission_factors([_polyline(paths[index], source, receiver) for index in walls],
+                                              [item.box for item in ordered], frequencies_hz, c=speed,
+                                              margin_m=_checked_margin(margin_m),
+                                              dense_axis=is_dense_axis(frequencies_hz))
+    return factors
+
+
+def attenuate_room_paths(paths: Sequence[RoomPath], source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...],
+                         frequencies_hz: Sequence[float], *, c: float,
+                         margin_m: float) -> tuple[list[RoomPath], NDArray[np.float64]]:
+    """（聲壓乘上家具遮擋倍率的路徑, 倍率表）；一條都不刪，順序與身分照舊。"""
+    factors = room_path_transmission(paths, source, receiver, furniture, frequencies_hz, c=c, margin_m=margin_m)
+    attenuated = [path if path.order == 0 else replace(path, path_pressure=tuple(
+        value * factor for value, factor in zip(path.path_pressure, cast(list[float], row.tolist()), strict=True)))
+        for path, row in zip(paths, factors, strict=True)]
+    return attenuated, factors
+
+
+def occluded_room_paths(paths: Sequence[RoomPath], source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...], *,
+                        margin_m: float) -> tuple[tuple[int, int, int, int, int, int], ...]:
+    """中心線真的穿過某件家具的路徑 identity，沿輸入順序；只供說明哪幾條被擋，不刪路徑。直達也查。"""
+    margin, ordered = _checked_margin(margin_m), _ordered_furniture(furniture)
+    occluded = []
     for path in paths:
-        vertices = (source, *(bounce.point for bounce in reversed(path.bounces)), receiver)
-        blockers = tuple(_segment_blockers(start, end, ordered, margin)
-                         for start, end in zip(vertices[:-1], vertices[1:], strict=True))
-        if any(blockers):
-            blocked.append(path.identity)
-        else:
-            kept.append(path)
-    return tuple(kept), tuple(blocked)
+        vertices = _polyline(path, source, receiver)
+        # 每一段都查完再判：端點在深內部的幾何輸入錯不被短路藏起來。
+        if any([_segment_blockers(start, end, ordered, margin)
+                for start, end in zip(vertices[:-1], vertices[1:], strict=True)]):
+            occluded.append(path.identity)
+    return tuple(occluded)
 
 
 def direct_path_blockers(sources: Mapping[str, Vec3], receivers: Mapping[str, Vec3],

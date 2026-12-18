@@ -112,7 +112,7 @@ def test_scheme_save_reload_and_comparison_use_real_furniture_geometry(
     assert all(Flag.FURNITURE_MODEL_APPROXIMATE not in item.flags for item in plain.candidate.evaluations)
     reflection = next(item for item in furnished.candidate.evaluations if item.category is QualityCategory.REFLECTIONS_AND_ECHO)
     assert isinstance(reflection.payload, ReflectionsAndEchoPayload)
-    assert reflection.payload.furniture_model == "single_bounce_finite_size_v1"
+    assert reflection.payload.furniture_model == "single_bounce_fresnel_edge_v2"
     assert {channel.coverage for channel in reflection.payload.channels} == {"approximate"}
     left = next(pair for pair in furnished.pairs if (pair.speaker_id, pair.receiver_id) == ("left", "main"))
     assert left.report.path_table is not None

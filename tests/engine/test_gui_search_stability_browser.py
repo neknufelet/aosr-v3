@@ -48,7 +48,7 @@ def test_stability_browser_states_and_screenshots(tmp_path: Path, monkeypatch: p
             for missing in arithmetic.minimax_incomplete:
                 assert all(STABILITY_SHIFTS[name] not in incomplete for name, _ in missing.points)
             assert any(p.model_discontinuity for p in summary.points)
-            assert "模型不連續" in block.inner_text()
+            assert "家具反射變化大" in block.inner_text()
         elif scenario == "running":
             running = compute.snapshots[1]
             assert f"已算 {running.computed_points}／共 {running.total_points} 點" in block.inner_text()

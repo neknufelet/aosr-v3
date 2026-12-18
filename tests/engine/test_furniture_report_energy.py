@@ -1,16 +1,19 @@
 """三路與批次家具接線：共用阻抗、有限元素前拒收、輸出家具綁定。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict, fields, replace
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.config.frequency_axis import (FEM_GEOMETRIC_CROSSOVER_CAP_HZ, LATE_DECAY_FREQUENCIES_HZ, GEOMETRIC_BAND_FREQUENCIES_HZ,
     LowFrequencyAxis, low_frequency_axis_frequencies)
-from aosr.physics import furniture_scene, geometric_lane, report_io, report_output, three_lane_report as report
+from aosr.physics import furniture_paths, furniture_scene, geometric_early_jax, geometric_lane, report_io, report_output, three_lane_report as report
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ, SCHROEDER_T60_BANDS_HZ
 from aosr.physics.room_paths import RoomPath
-from aosr.physics.furniture_paths import Furniture, FurniturePath, filter_room_paths, single_bounce_furniture_paths
+from aosr.physics.furniture_paths import Furniture, FurniturePath, room_path_transmission, single_bounce_furniture_paths
 from aosr.geometry.furniture import FaceDirection, Vec3
 from aosr.geometry.shoebox import Wall
 from aosr.physics import report_path_table, three_lane_report_batch as batch
@@ -72,30 +75,30 @@ def test_shared_room_fields_bitwise_equal_except_furniture(impedance: float, wei
 def test_fine_and_dense_enumerate_their_own_room_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     axes: list[int] = []
     events: list[str] = []
-    original = filter_room_paths
+    original = room_path_transmission
     original_furniture = single_bounce_furniture_paths
 
-    def observed(paths: tuple[RoomPath, ...], source: Vec3, receiver: Vec3,
-                 furniture: tuple[Furniture, ...], *, margin_m: float
-                 ) -> tuple[tuple[RoomPath, ...], tuple[tuple[int, int, int, int, int, int], ...]]:
-        axes.append(len(paths[0].path_pressure))
+    def observed(paths: Sequence[RoomPath], source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...],
+                 frequencies_hz: Sequence[float], *, c: float, margin_m: float) -> NDArray[np.float64]:
+        axes.append(len(frequencies_hz))
         events.append("牆面")
-        return original(paths, source, receiver, furniture, margin_m=margin_m)
+        return original(paths, source, receiver, furniture, frequencies_hz, c=c, margin_m=margin_m)
 
     def observed_furniture(source: Vec3, receiver: Vec3, furniture: tuple[Furniture, ...], *,
                            c: float, margin_m: float) -> tuple[FurniturePath, ...]:
         events.append("家具")
         return original_furniture(source, receiver, furniture, c=c, margin_m=margin_m)
 
-    monkeypatch.setattr(geometric_lane, "filter_room_paths", observed)
+    # 密軸整批那一條直接叫倍率；細軸那一條經 attenuate_room_paths 叫同一支。
+    monkeypatch.setattr(geometric_early_jax, "room_path_transmission", observed)
+    monkeypatch.setattr(furniture_paths, "room_path_transmission", observed)
     monkeypatch.setattr(geometric_lane, "single_bounce_furniture_paths", observed_furniture)
     shared = _prepared((case.desk(),))
     dense, notes = batch._dense_early(shared, {"s": case.SOURCE}, {"r": case.RECEIVER})
     result = batch._pair_report(shared, case.SOURCE, case.RECEIVER, (0.1,) * len(shared.fem_frequencies_hz),
                                 dense[("s", "r")], notes)
-    # 密軸早期路整批先求（老闆 12-04），細軸那一條再逐組求：兩條各自列舉、各自擋家具。
-    # 整批那一條列舉時只帶幾何（聲壓之後在陣列裡照密軸算），所以只量細軸那一次的軸長，密軸看結果的軸。
-    assert len(axes) == 2 and axes[1] == len(shared.report_frequencies_hz)
+    # 密軸早期路整批先求（老闆 12-04），細軸那一條再逐組求：兩條各自列舉、各自照自己的軸算家具遮擋倍率。
+    assert axes == [len(GEOMETRIC_BAND_FREQUENCIES_HZ), len(shared.report_frequencies_hz)]
     assert dense[("s", "r")].frequencies_hz == GEOMETRIC_BAND_FREQUENCIES_HZ
     assert events == ["牆面", "家具", "牆面", "家具"]
     assert result.furniture == (case.desk(),)

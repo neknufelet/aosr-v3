@@ -144,7 +144,7 @@ def test_furniture_row_disappearance_is_stored_with_primary_marker(tmp_path: Pat
     table = PathTableSection.model_validate(dict(reflection_order_k=1, frequencies_hz=(100.0,),
         scattering_coefficient=(0.0,), source_model_kind=SourceModelKind.OMNIDIRECTIONAL,
         rows=(path("cloud", "bottom", point=(2.0, 2.0, 2.5)),), furniture_ids=("cloud",),
-        furniture_model="single_bounce_finite_size_v1", blocked_wall_paths=(),
+        furniture_model="single_bounce_fresnel_edge_v2", blocked_wall_paths=(), blocked_wall_path_loss_db=(),
         furniture_materials=(dict(furniture_id="cloud", material="wood", unknown_bands_hz=()),)))
     for row in RefineLedger.read(store.refine_ledger_path)[1]:
         result = SchemeResult.model_validate_json(store.refine_result_path(row.trial_number).read_bytes())

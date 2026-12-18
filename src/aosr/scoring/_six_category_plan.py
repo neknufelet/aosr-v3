@@ -3,7 +3,7 @@
 長方體那一路（:mod:`aosr.scoring._six_category_build`）的鏡像、晚期分格、體積與時間窗全照外框算；這裡每一段換成
 :mod:`aosr.physics.three_lane_report_plan` 用的那一支，評分與 JAX（可微陣列）那一半只多接斜牆三欄：
 
-- 路徑表：房間殼鏡像法（:func:`~aosr.physics.shell_paths.shell_path_table`），先濾家具；指向性照出發方向。
+- 路徑表：房間殼鏡像法（:func:`~aosr.physics.shell_paths.shell_path_table`），家具遮擋的逐頻倍率乘進指向性那一格；指向性照出發方向。
 - 早期：房間殼那一路是局部反應（每次反彈用垂直入射阻抗乘入射角餘弦），所以每個面片只留一個 0° 的角，
   呼叫端照 ``angles_deg`` 求的斜入射阻抗就是垂直入射那一個。
 - 晚期：房間殼的分格與形狀因子；一個材料圖層一列（「牆」那一軸），面積照平面算（Eyring、家具分母、空氣 4V/S）。
@@ -30,7 +30,7 @@ from aosr.physics.air_absorption import air_absorption_fraction
 from aosr.physics.amplitude import CANONICAL_WALLS
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.geometric_lane import _add_furniture_pressure
-from aosr.physics.plan_furniture import unblocked_paths
+from aosr.physics.plan_furniture import path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_materials
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
@@ -187,7 +187,12 @@ def plan_pair(shell: PlanShell, item: ReportInput, frequencies_hz: tuple[float, 
         pressure = _add_furniture_pressure(pressure, furniture, item.source_m, item.receiver_m, frequencies_hz,
                                            rho_c, item.sound_speed_m_s, solved.source_model)
     table = _path_table(shell, paths, frequencies_hz, item.sound_speed_m_s)
-    pair = early.EarlyPairTable(table, _directivity(paths, solved.source_model, frequencies_hz),
+    directivity = _directivity(paths, solved.source_model, frequencies_hz)
+    transmission = path_transmission(paths, furniture, frequencies_hz, c=item.sound_speed_m_s)
+    if transmission is not None:
+        # 家具遮擋是每條路徑逐頻的實數倍率，跟指向性同一個通道乘進去（同長方體那一路）。
+        directivity = directivity * transmission
+    pair = early.EarlyPairTable(table, directivity,
                                 np.asarray(pressure, dtype=np.complex128))
     return PlanPair(pair, _directions(paths), coverage)
 

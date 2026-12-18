@@ -60,6 +60,7 @@ CLOSURE = (
     'aosr.physics.fem_sweep',
     'aosr.physics.fem_sweep_systems',
     'aosr.physics.finite_reflector',
+    'aosr.physics.fresnel_edge',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
     'aosr.physics.geometric_early_dense',
@@ -245,4 +246,15 @@ PYTHON_MINOR = (3, 12)
 # #1759 物理變更（數字逐位不變）：runtime 的 _THREAD_ENV 加入 PJRT_NPROC 釘住 OpenXLA CPU 執行緒池；閉包與資料清單不變，依正式 physics_identity_parts 重錄。
 # #1974 物理變更（數字逐位不變）：只看房間與材料的求解拆成可共用的一份、單題內逐對重複的查表只算一次；
 # 閉包多 room_preparation 與 shared_normal_rows 兩支，資料清單不變，依正式 physics_identity_parts 重錄（舊存的物理結果需重算）。
-CODE_DIGEST = "c3244a8894065e7239b347bb52375a29ac5288d3ea5cf25baa9055420148e91b"
+# #702 物理變更（有家具時數字會變；沒有家具時逐位不變，兩版整份結果比過）：家具反射與遮擋改用板邊菲涅耳係數，逐頻漸變、夾在 1 以下，
+# 取代有限尺寸簡化式與「中心線被擋就整條刪」；直達照舊硬判。家具模型代號升第 2 版，路徑表多一格被擋路徑少幾分貝。
+# 閉包多 fresnel_edge 一支，資料清單不變，模態身分逐字不變；正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
+# PR #2002 第 1 輪返工（有家具時數字會變；沒有家具時不碰板邊模組）：同一件家具穿過好幾次改逐次入射各自合成、取擋得最多的那一次；
+# 只有明確標明的 0.5 Hz 密軸才補點、相位轉得快的面改逐點直算；v2 讀檔拒收負的分貝。閉包與資料清單不變，模態身分逐字不變；
+# 正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
+# 同一輪返工再補：相位轉得快的面先改用 4、2、1 Hz 節點、整條軸 |W| 可忽略的面照樣補點（三件家具單候選 26 秒 → 19 秒），
+# 數字仍在補點誤差上限內；閉包與資料清單不變，正式 physics_identity_parts 重錄。
+# PR #2002 第 2 輪（#702）：遮擋交點的 W 先乘離段權重 min(1, L/D)，牆角極短中段不再沿直線伸到房外去擋；
+# 閉包與資料清單不變，模態身分逐字不變，正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
+# 同一輪再補：地板鏡像併段的容差加上極短段方向的捨入誤差上界、併段用最長那段的直線；閉包與資料清單不變，重錄。
+CODE_DIGEST = "9cc57d239c3a07387f35b62d3e2491dc9e81f373ea9e28ffe4f7b2fefcd6f19c"

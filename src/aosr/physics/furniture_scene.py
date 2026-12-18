@@ -212,7 +212,7 @@ def furniture_pressure_with_directivity(
     params: DirectivityDefaults | TwoParameterValues | TwoParameterCurve | None = None,
     baffle_width_m: float | None = None, piston_radius_m: float | None = None,
 ) -> tuple[complex, ...]:
-    """家具路徑聲壓乘 D；反射角、√(K₁K₂) 與兩段距離相位沿用家具振幅零件。
+    """家具路徑聲壓乘 D；反射角、板邊係數與兩段距離相位沿用家具振幅零件。
 
     不乘整房散射。全向直接回原聲壓，不做乘一；非全向沿聲源→反射點的
     departure_direction 算 D。上一代相容模型使用同一個呼叫端聲速 c。

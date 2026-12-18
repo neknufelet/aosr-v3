@@ -5,13 +5,16 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:  # 只在型別檢查時看得到，執行期由呼叫端延後匯入，避免與 report_io 成環
     from aosr.physics.plan_report_paths import PlanImpedance
     from aosr.physics.report_io import PathTableSection, SolverInputs
 
 from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
 
 from aosr.config.furniture_materials import FurnitureMaterialName, load_furniture_materials
 from aosr.config.paths import config_path
@@ -22,13 +25,19 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.wall_reflections import lane_reflection_sources
-from aosr.physics.furniture_paths import FurniturePath, direct_path_blockers, filter_room_paths, single_bounce_furniture_paths
+from aosr.physics.furniture_paths import (
+    FurniturePath, attenuate_room_paths, direct_path_blockers, occluded_room_paths, single_bounce_furniture_paths,
+)
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs, furniture_pressure_with_directivity
 from aosr.physics.room_paths import RoomPath, image_source_paths
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec, directivity_to_apply
 from aosr.physics.source_directivity import (
     SourceModel, apply_pressure_factor, departure_direction, off_axis_degrees, speaker_axis, unit_vector,
 )
+
+
+# 第 2 版（票 #702）：反射與遮擋都改板邊菲涅耳係數；第 1 版是有限尺寸簡化式加全頻硬刪。
+FURNITURE_MODEL: Final = "single_bounce_fresnel_edge_v2"
 
 
 @dataclass(frozen=True)
@@ -69,6 +78,7 @@ class PathTableData:
     furniture_ids: tuple[str, ...] | None = None
     furniture_model: str | None = None
     blocked_wall_paths: tuple[tuple[str, ...], ...] | None = None
+    blocked_wall_path_loss_db: tuple[float, ...] | None = None
     furniture_materials: tuple[FurnitureMaterialData, ...] | None = None
 
 
@@ -151,20 +161,18 @@ def _furniture_rows(furniture: FurnitureLaneInputs, source: Point, receiver: Poi
         frequencies_hz, impedances[path.furniture_id], rho_c, c) for path in paths)
 
 
-def _filtered_walls(paths: tuple[RoomPath, ...], source: Point, receiver: Point,
-                    furniture: FurnitureLaneInputs | None) -> tuple[list[RoomPath], tuple[tuple[str, ...], ...] | None]:
-    """先過濾並核直達存在，再按原輸入順序把被擋身分換成牆名序列。"""
-    kept, blocked = (paths, ()) if furniture is None else filter_room_paths(
-        paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture, margin_m=furniture.margin_m)
-    if not any(path.order == 0 for path in kept):
-        blockers = () if furniture is None else direct_path_blockers(
-            {"聲源": source.as_tuple()}, {"接收點": receiver.as_tuple()}, furniture.furniture,
-            margin_m=furniture.margin_m)[("聲源", "接收點")]
+def mean_loss_db(factors: NDArray[np.float64]) -> tuple[float, ...]:
+    """每一列遮擋聲壓倍率在細軸上的平均能量換成少了幾 dB（正數）；倍率恰為 1 是 0。"""
+    return tuple(-(10.0 * math.log10(float(np.mean(row ** 2)))) + 0.0 for row in factors)
+
+
+def _require_direct(paths: list[RoomPath], source: Point, receiver: Point, furniture: FurnitureLaneInputs | None) -> None:
+    """直達不存在或被家具擋住就整份拒收；牆面路徑不刪，遮擋照頻率減弱。"""
+    blockers = () if furniture is None else direct_path_blockers(
+        {"聲源": source.as_tuple()}, {"接收點": receiver.as_tuple()}, furniture.furniture,
+        margin_m=furniture.margin_m)[("聲源", "接收點")]
+    if blockers or not any(path.order == 0 for path in paths):
         raise ValueError("直達路徑不存在或被家具擋住，不符合擺位要求：" + "、".join(blockers))
-    blocked_ids = set(blocked)
-    sequences = None if furniture is None else tuple(
-        tuple(wall for bounce in path.bounces for wall in bounce.walls) for path in paths if path.identity in blocked_ids)
-    return list(kept), sequences
 
 
 def _furniture_materials(furniture: FurnitureLaneInputs | None) -> tuple[FurnitureMaterialData, ...] | None:
@@ -200,7 +208,7 @@ def build_path_table(
 ) -> PathTableData:
     """算每條路徑的 ``(1−散射)^階數 × |壓力|² ÷ 直達能量``。
 
-    家具列用共用 p_f，不乘整房散射。furniture_rows=False 只過濾牆面，供時間窗補算表使用。
+    家具列用共用 p_f，不乘整房散射。furniture_rows=False 只減弱牆面、不加家具列，供時間窗補算表使用。
     每條路徑各自取模平方，牆面已乘散射留存且相對同頻點直達能量，不含同階內干涉。報表既有
     的逐階能量是先把同階複數壓力相加再取模平方；兩者刻意不同，不可拿來互相驗證。
     """
@@ -218,7 +226,7 @@ def build_path_table(
         max_order=reflection_order_k,
         reflection_sources=sources,
     )
-    paths, blocked = _filtered_walls(tuple(paths), source, receiver, furniture)
+    _require_direct(paths, source, receiver, furniture)
     directivity = directivity_to_apply(source_model)
     if directivity is not None:
         curve, aim = directivity
@@ -226,6 +234,16 @@ def build_path_table(
             paths, receiver, frequencies_hz, SourceModel.TWO_PARAMETER,
             source=source, aim=aim, params=curve,
         )
+    blocked: tuple[tuple[str, ...], ...] = ()
+    losses: tuple[float, ...] = ()
+    if furniture is not None:
+        occluded = set(occluded_room_paths(paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture,
+                                           margin_m=furniture.margin_m))
+        paths, factors = attenuate_room_paths(paths, source.as_tuple(), receiver.as_tuple(), furniture.furniture,
+                                              frequencies_hz, c=sound_speed_m_s, margin_m=furniture.margin_m)
+        rows_hit = [index for index, path in enumerate(paths) if path.identity in occluded]
+        blocked = tuple(tuple(wall for bounce in paths[index].bounces for wall in bounce.walls) for index in rows_hit)
+        losses = mean_loss_db(factors[rows_hit])
     direct = next(path for path in paths if path.order == 0)
     direct_energy = tuple(abs(value) ** 2 for value in direct.path_pressure)
     rows = tuple(_path_row(path, receiver, direct_energy, scattering_coefficient, source, source_model)
@@ -240,8 +258,9 @@ def build_path_table(
         source_model_kind=source_model.kind,
         rows=rows,
         furniture_ids=None if metadata is None else tuple(item.furniture_id for item in metadata),
-        furniture_model=None if metadata is None else "single_bounce_finite_size_v1",
+        furniture_model=None if metadata is None else FURNITURE_MODEL,
         blocked_wall_paths=None if metadata is None else blocked,
+        blocked_wall_path_loss_db=None if metadata is None else losses,
         furniture_materials=metadata,
     )
 
