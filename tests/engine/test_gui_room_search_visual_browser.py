@@ -308,13 +308,13 @@ def test_two_low_frequency_charts_say_what_they_show(folder: Path, tmp_path: Pat
     unscored = next(seat for seat in seats[:5] if _real_state(seat) != "scored")
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
         page = _shown_list(watched)
-        top, lower = page.locator(f"{CHART} .head"), page.locator("#room-search-seats-head")
+        title, top, lower = page.locator(f"{CHART} .head h2"), page.locator(f"{CHART} .chart-meta"), page.locator("#room-search-seats-head")
         for seat, walls in ((scored, "牆況 0.1 空殼＋真實原牆"), (unscored, "牆況 只有 0.1 空殼")):
             _pick(page, seat["trial_number"])
             curves = json.loads((folder / refine_result_name(seat["trial_number"])).read_bytes())["curves"]
             frequencies = [f for f, energy in zip(curves[0]["primary"]["frequencies_hz"], curves[0]["primary"]["fem_energy"], strict=True)
                            if energy is not None and math.isfinite(energy)]
-            expect(top.locator("h2")).to_have_text("空殼和原牆對照")
+            expect(title).to_have_text("空殼和原牆對照")
             for words in (_band(frequencies, 30, 300), walls, "分貝 各線對自己的平均"):
                 expect(top).to_contain_text(words)
             expect(lower.locator("b")).to_have_text("主位和周圍座位範圍", timeout=SHORT)
@@ -348,4 +348,94 @@ def test_new_words_fit_every_width(folder: Path, tmp_path: Path, browser: Browse
             assert page.evaluate(CLASHES) == []
             assert page.evaluate(CLIPPED) == []
             assert _show_3d(page) == (18, 12)
+        _assert_quiet(watched)
+
+
+# ---- Florian 12-18 補：01 左圖右控、寬螢幕平面放大、搜尋前 3D 的喇叭與主位寫示意 ----
+
+TABS = ("mode", "room", "materials", "openings", "furniture", "search")
+
+
+@pytest.mark.parametrize(("width", "height"), [(1120, 760), (1280, 800), (1440, 900), (1920, 1080)])
+def test_controls_stay_on_the_right_whatever_tab_is_open(folder: Path, tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    data = tmp_path / "data"
+    install_job(folder, data)
+    with _serve(data) as base, _open(browser, base, viewport_width=width) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": width, "height": height})
+        _shown_list(watched)
+        edge = cast(int, page.evaluate("document.documentElement.clientWidth"))
+        seen = []
+        for tab in (*TABS, "search"):
+            show_setup_tab(page, tab)
+            panel, picture = page.locator("#input-setup").bounding_box(), page.locator("#scheme-section .room-plan").bounding_box()
+            assert panel is not None and picture is not None
+            assert picture["x"] + picture["width"] <= panel["x"] + 1, f"{tab}：操作面板要在圖的右邊 {panel} {picture}"
+            assert panel["x"] + panel["width"] == pytest.approx(edge, abs=2), f"{tab}：操作面板要貼右邊"
+            seen.append(round(panel["x"]))
+        assert max(seen) - min(seen) <= 1, f"換分頁時操作面板跳邊：{seen}"
+        show_setup_tab(page, "search")
+        detail, panel = page.locator(DETAIL).bounding_box(), page.locator("#input-setup").bounding_box()
+        assert detail is not None and panel is not None and detail["x"] + detail["width"] <= panel["x"] + 1
+        listed = page.locator("#room-search-axes").bounding_box()
+        assert listed is not None and listed["x"] >= panel["x"] - 1, "候選清單在右邊的操作面板裡"
+        _assert_quiet(watched)
+
+
+@pytest.mark.parametrize(("width", "wide"), [(1440, False), (1920, True)])
+def test_wide_screens_scale_up_the_plan_column(folder: Path, tmp_path: Path, browser: Browser, width: int, wide: bool) -> None:
+    data = tmp_path / "data"
+    install_job(folder, data)
+    with _serve(data) as base, _open(browser, base, viewport_width=width) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": width, "height": 1080})
+        _shown_list(watched)
+        card = page.locator("#room-search-part-plan").bounding_box()
+        drawn = page.locator("#room-search-plan svg").bounding_box()
+        assert card is not None and drawn is not None
+        if wide:
+            assert card["width"] == pytest.approx(min(510, 0.28 * width), abs=2), card
+            assert drawn["width"] > 400, "平面圖跟著那一欄放大"
+        else:
+            assert card["width"] <= 337, card
+        assert page.evaluate(CLASHES) == []
+        assert page.evaluate(CLIPPED) == []
+        _assert_quiet(watched)
+
+
+# 3D 上喇叭、椅子、頭（線寬 1.2 的那幾筆）用什麼顏色，左下角寫了哪幾句。
+PEOPLE = """() => {
+  const proto = CanvasRenderingContext2D.prototype, kept = {stroke: proto.stroke, fillText: proto.fillText};
+  const inks = new Set(), words = [];
+  proto.stroke = function (...args) { if (Math.abs(this.lineWidth - 1.2) < 1e-6) inks.add(String(this.strokeStyle).toLowerCase()); return kept.stroke.apply(this, args); };
+  proto.fillText = function (text, ...rest) { words.push(String(text)); return kept.fillText.call(this, text, ...rest); };
+  try { window.drawRoom3d(); } finally { Object.assign(proto, kept); }
+  const css = (name) => { const probe = document.createElement('i'); probe.style.color = `var(${name})`; document.body.append(probe);
+    const [r, g, b] = getComputedStyle(probe).color.match(/\\d+/g).map(Number); probe.remove(); return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join(''); };
+  return {inks: [...inks], words, soft: css('--soft'), ink: css('--ink')};
+}"""
+
+
+def _light(colour: str) -> float:
+    return sum(int(colour[index:index + 2], 16) for index in (1, 3, 5)) / 3
+
+
+def test_people_in_the_3d_before_search_are_brighter_than_walls_and_marked_as_sketch(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    box, found = tmp_path / "box", tmp_path / "found"
+    _write(box, _room(ROOM))
+    install_job(folder, found)
+    with _serve(box) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _show_3d(page)
+        drawn = cast(dict[str, object], page.evaluate(PEOPLE))
+        assert drawn["inks"] == [drawn["soft"]], drawn
+        assert _light(cast(str, drawn["soft"])) > _light("#8a8e95"), "喇叭與主位要比牆線亮"
+        assert "喇叭、主位為示意" in cast(list[str], drawn["words"])
+        _assert_quiet(watched)
+    with _serve(found) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = _shown_list(watched)
+        _show_3d(page)
+        drawn = cast(dict[str, object], page.evaluate(PEOPLE))
+        assert drawn["inks"] == [drawn["ink"]] and "喇叭、主位為示意" not in cast(list[str], drawn["words"]), "搜出來那一間照樣畫清楚"
         _assert_quiet(watched)
