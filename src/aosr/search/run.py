@@ -160,7 +160,7 @@ class SearchStatus(BaseModel):
     # 這個資料夾是不是從開搜尋起就有計時：新開的搜尋寫真；加時間紀錄之前的舊狀態檔讀回是假，
     # 報告據此分得出「整段都有紀錄」「只有接手之後那段有紀錄」「還沒算到第一次存檔」（複查）。
     timed_from_start: bool = False
-    # 因固定側反射板（#2013）被剔除的候選數：拿掉側板就合法、帶著側板不合法的那幾個；沒有就不寫這一格。
+    # 因固定側反射板（#2013）被剔除的候選數：拿掉側板就合法、帶著側板不合法的那幾個；照帳本現算，沒有就不寫這一格。
     side_panel_rejected: int = Field(default=0, ge=0, exclude_if=lambda value: value == 0)
 
 
@@ -341,6 +341,7 @@ class _Runner:
     pinned: tuple[ComparisonIdentity, ...] | None = None
     pending_enqueues: Mapping[int, tuple[dict[str, float], ...]] = field(default_factory=dict)
     contact_rel: float | None = None
+    panel_rejections: dict[int, bool] = field(default_factory=dict)
 
     def save(self, *, state: State | None = None, message: str | None = None) -> SearchStatus:
         changes: dict[str, object] = {}
@@ -600,17 +601,12 @@ class _Runner:
         self.save()
 
     def prefilter_candidate(self, scheme: Scheme) -> tuple[constraints.Violation, ...]:
-        """候選的家具預篩（擺放錯先於遮擋，擺放合法才補施工限制）。
-
-        不合法時，拿掉固定側板就合法的算一個「因側板剔除」（#2013），寫進狀態給報告看。"""
+        """候選的家具預篩（擺放錯先於遮擋，擺放合法才補施工限制）。"""
         assert self.contact_rel is not None
         violations = furniture_prefilter.check(scheme, contact_rel=self.contact_rel)
         if not any(item.reason == constraints.Reason.FURNITURE_PLACEMENT_INVALID for item in violations):
             violations += furniture_prefilter.check_candidate(scheme, self.store.settings.layout,
                                                              contact_rel=self.contact_rel)
-        if violations and furniture_prefilter.rejected_by_side_panels(
-                scheme, self.store.settings.layout, contact_rel=self.contact_rel):
-            self.status = self.status.model_copy(update={"side_panel_rejected": self.status.side_panel_rejected + 1})
         return violations
 
     def record(self, index: int, proposal: Proposal, meters: dict[str, float], outcome: Outcome,
@@ -621,7 +617,29 @@ class _Runner:
 
     def progress(self, status: SearchStatus, rows: Sequence[ledger.LedgerRow]) -> SearchStatus:
         """從帳本重建進度；第一階段換成三項並排的算法。"""
-        return _progress(status, rows)
+        progressed = _progress(status, rows)
+        if self.store.project.side_panels is None:
+            return progressed
+        return progressed.model_copy(update={"side_panel_rejected": self.side_panel_rejections(rows)})
+
+    def side_panel_rejections(self, rows: Sequence[ledger.LedgerRow]) -> int:
+        """因固定側反射板（#2013）被剔除的候選數，照帳本現算：不合法那幾列用原始取樣參數重建候選，
+        過了擺位限制、帶著側板不合法、拿掉側板就合法的才算。結果按試算編號記住，接續、跨批與中途被砍都不掉數、不重算兩次。"""
+        project, settings = self.store.project, self.store.settings.layout
+        for row in rows:
+            if row.outcome != "illegal" or row.trial_number in self.panel_rejections:
+                continue
+            unit = {name: float.fromhex(value) for name, value in row.unit_params_hex.items()}
+            placement = layout.place(project, settings, layout.params_from_unit(unit, settings, project=project))
+            if constraints.check(project, settings, placement):
+                self.panel_rejections[row.trial_number] = False
+                continue
+            if self.contact_rel is None:
+                self.contact_rel = furniture_contact_rel(default_precision_contracts_path())
+            scheme = layout.to_scheme(project, placement, f"{self.store.search_id}-trial-{row.trial_number:06d}")
+            self.panel_rejections[row.trial_number] = furniture_prefilter.rejected_by_side_panels(
+                scheme, settings, contact_rel=self.contact_rel)
+        return sum(self.panel_rejections.get(row.trial_number, False) for row in rows)
 
     def has_ranked(self) -> bool:
         """有沒有排得進名次的候選；沒有就不判停止條件。"""

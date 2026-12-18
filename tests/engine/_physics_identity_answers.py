@@ -274,4 +274,4 @@ PYTHON_MINOR = (3, 12)
 # 展開成左右兩片任意偏角與傾角的盒子進家具反射、遮擋、正面吸音與擺放驗證；物理閉包多 reporting.side_panels 一支、一支沒少，
 # 資料清單不變；11 個不含側板的方案（空房、桌、沙發、天雲、斜天雲、切角房、四個面向）主線對分支整份結果拿掉計時後逐位相同。
 # 依正式 physics_identity_parts 重錄（舊存的物理結果、低頻分片與替身收據需重算一次）。
-CODE_DIGEST = "ed235e6c0b8b729b2647bb56c3253b1c1ddb5ca11a365b1755a5c611e75a5f63"
+CODE_DIGEST = "f2957f2f2e2f363fb98fe3217d7a8857fe8ab1f6f4e6c30991ae6f6b24d453f8"

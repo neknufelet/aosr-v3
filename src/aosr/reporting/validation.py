@@ -35,9 +35,16 @@ def furniture_problems(scheme: Scheme) -> tuple[SchemeProblem, ...]:
         return heights + (SchemeProblem("furniture", str(exc)),)
     panels = {item.furniture_id for item in layout.furniture if item.box.kind == FurnitureKind.SIDE_PANEL}
     return heights + tuple(SchemeProblem(
-        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被家具 {'、'.join(ids)} 擋住"
+        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被{_blocker_names(ids, panels)}擋住"
         + (PANEL_PAIR_NOTE if panels.intersection(ids) else ""))
         for (speaker, receiver), ids in blockers.items() if ids)
+
+
+def _blocker_names(ids: tuple[str, ...], panels: set[str]) -> str:
+    """只有家具時照舊「家具 a、b 」；牽涉側板時逐件點名是家具還是側板。"""
+    if not panels.intersection(ids):
+        return f"家具 {'、'.join(ids)} "
+    return "、".join(f"{'側板' if item in panels else '家具'} {item}" for item in ids) + " "
 
 
 def _speaker_height_problems(scheme: Scheme, *, contact_rel: float) -> tuple[SchemeProblem, ...]:

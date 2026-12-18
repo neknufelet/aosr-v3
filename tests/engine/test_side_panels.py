@@ -16,7 +16,9 @@ from pydantic import ValidationError
 
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.geometry.furniture import FurnitureBox, PanelFace, Vec3, box_gap_m, plane_bounce_point
+from aosr.geometry.furniture import (
+    FurnitureBox, PanelFace, Vec3, box_gap_m, plane_bounce_point, point_inside_box, segment_blocked_by_box,
+)
 from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Room
 from aosr.physics.furniture_paths import Furniture, furniture_path_amplitude, single_bounce_furniture_paths
@@ -29,14 +31,16 @@ from aosr.reporting.furniture_layout import furniture_boxes, side_panel_wall_cle
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme, absolute_furniture
 from aosr.reporting.side_panels import SidePanelPair, expand_pair
-from aosr.reporting.validation import furniture_problems
+from aosr.reporting.validation import SchemeValidationError, furniture_problems
 from aosr.search import furniture_prefilter, layout
+from aosr.search import run as search_run
 from aosr.search.report import build_report, render_text
+from aosr.search.run import SearchStatus
 from aosr.search.store import SearchStore
 from tests.engine import _search_run_cases
 from tests.engine._furniture_cases import relative_item
 from tests.engine._search_furniture_cases import FurnitureCompute, enqueue_hand_placements
-from tests.engine._search_run_cases import RUN_DATE, make_store, rows, run
+from tests.engine._search_run_cases import ENGINE, RUN_DATE, make_store, rows, run
 from tests.engine._search_store_cases import reference_project
 from tests.engine._side_panel_cases import panel_document, panel_pair, panel_scheme, solved
 
@@ -177,7 +181,8 @@ def test_zero_angles_match_the_upright_box_paths() -> None:
             assert distance == pytest.approx(distance0, abs=1e-8)
             assert cosine == pytest.approx(cosine0, abs=1e-8)
             assert all(abs(a - b) <= 1e-8 * abs(b) + 1e-15 for a, b in zip(pressure, pressure0, strict=True))
-    # 剛好 0／0 度不經三角函數（直角查表）：只差板面框的邊序造成的加總捨入，相對 1e-12 以內。
+    # 剛好 0／0 度不經三角函數（直角查表），只差末位：實測側板面中心高算到 1.2、桌板走房間軸算式算到 1.1999999999999997，
+    # 右片第一條邊是 −x、桌板是 +x（菲涅耳加總順序跟著變）；相對 1e-12 以內。
     for (hit, distance, cosine, pressure), (hit0, distance0, cosine0, pressure0) in zip(_paths((left, right)), reference,
                                                                                          strict=True):
         assert (hit, distance, cosine) == (hit0, distance0, cosine0)
@@ -286,8 +291,8 @@ def test_panels_blocking_direct_sound_name_the_pair() -> None:
     """左片在 y＝1.6、右片在 y＝2.2（x 1.5～2.5），正好橫在左、右喇叭到主位的直達上。"""
     problems = furniture_problems(panel_scheme(panel_pair(offset_from_axis_m=0.3, yaw_deg=0.0, tilt_deg=0.0)))
     by_path = {problem.path: problem.message for problem in problems}
-    assert by_path["pairs.left.main"] == f"不符合擺位要求：喇叭 left 到座位 main 的直達路徑被家具 sp-left 擋住{PAIR_NOTE}"
-    assert by_path["pairs.right.main"] == f"不符合擺位要求：喇叭 right 到座位 main 的直達路徑被家具 sp-right 擋住{PAIR_NOTE}"
+    assert by_path["pairs.left.main"] == f"不符合擺位要求：喇叭 left 到座位 main 的直達路徑被側板 sp-left 擋住{PAIR_NOTE}"
+    assert by_path["pairs.right.main"] == f"不符合擺位要求：喇叭 right 到座位 main 的直達路徑被側板 sp-right 擋住{PAIR_NOTE}"
 
 
 # ---- 吸音只計正面、淨距照實回報 ----
@@ -369,7 +374,8 @@ def test_early_reflection_advisory_discloses_secondary_reflections() -> None:
 SEARCH_PAIR = panel_pair(offset_from_axis_m=0.8, yaw_deg=0.0, tilt_deg=0.0)
 
 
-def _panel_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[SearchStore, Path]:
+def _panel_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, batch: int = 3,
+                 layout_changes: dict[str, object] | None = None) -> tuple[SearchStore, Path]:
     original = reference_project
 
     def with_panels(path: Path) -> Scheme:
@@ -377,7 +383,7 @@ def _panel_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Searc
         return Scheme.model_validate(project.model_dump() | {"side_panels": [SEARCH_PAIR]})
 
     monkeypatch.setattr(_search_run_cases, "reference_project", with_panels)
-    return make_store(tmp_path, budget=3, batch=3, convergence=1)
+    return make_store(tmp_path, budget=3, batch=batch, convergence=1, layout_changes=layout_changes)
 
 
 def test_search_keeps_panels_fixed_and_counts_their_rejections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -448,3 +454,48 @@ def test_compare_page_does_not_hide_side_panel_differences() -> None:
     turned = panel_scheme(panel_pair(yaw_deg=20.0))
     for first, second in ((panel_scheme(panel_pair()), turned), (Scheme.model_validate(panel_document()), turned)):
         assert [row.path for row in scheme_differences(first, second)] == ["other_settings"]
+
+
+def test_rotated_panel_encloses_and_blocks_by_its_solid_not_its_outer_frame() -> None:
+    """抓：轉了偏角、沒傾斜的側板，「包住座位／擋直達」還照外框判。轉 30 度的薄板，外框角落是空的。
+
+    左片中心 (2, 0.4, 1.2)、正面法向 n＝(sin30, cos30, 0)：中心沿 n 推 0.2 m 的點在外框內、離板面 0.175 m。"""
+    left, _ = expanded(yaw_deg=30.0, tilt_deg=0.0)
+    assert left.rotated and not left.tilted
+    n = (math.sin(math.radians(30.0)), math.cos(math.radians(30.0)), 0.0)
+    center = left.center_m
+    gap = (center[0] + 0.2 * n[0], center[1] + 0.2 * n[1], center[2])
+    assert all(low < value < high for low, value, high in zip(left.minimum_m, gap, left.maximum_m, strict=True))
+    assert not point_inside_box(gap, left, margin_m=MARGIN)
+    assert point_inside_box(center, left, margin_m=MARGIN)
+    # 垂直穿過那個空角的線段不擋；穿過板心的擋。
+    assert not segment_blocked_by_box((gap[0], gap[1], 0.1), (gap[0], gap[1], 2.9), left, margin_m=MARGIN)
+    assert segment_blocked_by_box((center[0], center[1], 0.1), (center[0], center[1], 2.9), left, margin_m=MARGIN)
+    # 方案層：寬 0.3 m、轉 30 度的左片中心正好在左側周圍點 (3.2, 1.8, 1.2)，照實體判一樣是包住座位、整對拒收
+    # （主位 (3.2, 1.9) 離左片板面 0.1·cos30＝0.087 m，在板外；兩片之間還留約 6.7 mm）。
+    problems = furniture_problems(panel_scheme(panel_pair(distance_from_front_wall_m=3.2, offset_from_axis_m=0.1,
+                                                          width_m=0.3, yaw_deg=30.0, tilt_deg=0.0)))
+    assert [(problem.path, problem.message) for problem in problems] == [
+        ("furniture", f"座位 left 在側板 sp-left 的內部超過接觸界線{PAIR_NOTE}")]
+
+
+def test_side_panel_rejections_survive_batches_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓：因側板剔除數只累加在記憶體、跨批或接續後掉數（帳本已寫、狀態沒存就被砍）。數字要照帳本現算。"""
+    enqueue_hand_placements(monkeypatch, placements=[(1.0, 1.5), (1.5, 2.0), (1.0, 2.5)])
+    store, registry = _panel_store(tmp_path, monkeypatch, batch=1)
+    status = run(store, registry, FurnitureCompute(store))
+    assert [row.outcome for row in rows(store)] == ["scored", "illegal", "scored"]
+    assert status.side_panel_rejected == 1
+    # 模擬「帳本寫了、狀態還停在剔除數 0 就被砍」：接續時要從帳本補回來，不歸零、不重複加。
+    crashed = status.model_copy(update={"state": "running", "side_panel_rejected": 0})
+    store.status_path.write_text(crashed.model_dump_json(), encoding="utf-8")
+    resumed = search_run.resume_search(store, compute=FurnitureCompute(store), probe=lambda: store.identity,
+                                       registry_path=registry, run_date=RUN_DATE, engine_version=ENGINE)
+    assert resumed.side_panel_rejected == 1
+    assert SearchStatus.model_validate_json(store.status_path.read_bytes()).side_panel_rejected == 1
+
+
+def test_search_that_turns_the_front_wall_refuses_side_panels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """側板固定在房間、不跟著換牆：這一場搜尋的前牆換成 xL，建目錄時就白話拒收，不讓批次跑到一半丟驗證錯。"""
+    with pytest.raises(SchemeValidationError, match="側板 sp 是照前牆 x0 擺的，這一場搜尋的前牆是 xL"):
+        _panel_store(tmp_path, monkeypatch, layout_changes={"front_wall": "xL"})

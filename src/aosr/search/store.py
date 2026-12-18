@@ -142,6 +142,18 @@ def check_single_cloud(project: Scheme) -> None:
             f"（{'、'.join(clouds)}），請只留一片"),))
 
 
+def check_side_panel_front_wall(project: Scheme, settings: LayoutSettings) -> None:
+    """固定側反射板（#2013）固定在房間、不跟著換牆：這一場搜尋換了前牆，候選的面向就跟側板記的前牆對不上。
+
+    建目錄之前就白話拒收，不讓整批候選跑到一半才丟方案驗證錯。
+    """
+    for pair in project.side_panels or ():
+        if pair.front_wall != settings.front_wall:
+            raise SchemeValidationError((SchemeProblem("side_panels",
+                f"側板 {pair.pair_id} 是照前牆 {pair.front_wall} 擺的，這一場搜尋的前牆是 {settings.front_wall}；"
+                f"側板固定在房間、不跟著換牆，請把搜尋前牆設成 {pair.front_wall}，或先移除側板"),))
+
+
 def reject_stage_one(store: SearchStore, entry: str) -> None:
     """第二階段的函式庫入口在寫任何檔之前拒收第一階段資料夾，跟命令列分流同一條；函式庫直接呼叫也擋（#884）。"""
     if store.settings.stage is not None:
@@ -229,6 +241,7 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
     from aosr.search.layout import check_cloud_tilt
 
     check_cloud_tilt(project, settings.layout, stage_one=settings.stage is not None)
+    check_side_panel_front_wall(project, settings.layout)
     _check_speaker_settings(project, settings.layout)
     from aosr.search.seat_lock import (
         check_desk_reach, check_listening_reach, check_room_plan, check_room_range, check_seat_lock, check_seat_rear,
