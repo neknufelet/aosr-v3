@@ -176,6 +176,51 @@ function planHeadings(target, at, room) {
     target.append(heading);
   }
 }
+// 區名排法（#2010）：選到的區先排、再來選到的區那一面、最後其他面；擠到前面已排好的字就移到那一區的框外（上、下、左、右，再遠一格），
+// 拉一條短線連回去；四邊都擠就留在原位。只算位置不畫，考卷直接拿來算（window.zone3d.placeLabels）。
+// 每一個 label：{x, y, text, priority, box:[左, 上, 右, 下], extra?}（extra：字右邊還要放的寬，例如鎖頭）；回同一批，各自多一格 at:{x, y, moved}。
+const LABEL_HEIGHT = 14;
+function labelWidth(text) { return [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 12 : 7), 0) + 6; }
+function placeLabels(labels, bounds = [0, 0, WIDTH, HEIGHT]) {
+  const taken = [];
+  const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const label of [...labels].sort((a, b) => a.priority - b.priority)) {
+    const w = labelWidth(label.text), h = LABEL_HEIGHT, extra = label.extra ?? 0;
+    const rect = (x, y) => [x - w / 2, y - h / 2, x + w / 2 + extra, y + h / 2];
+    const free = r => r[0] >= bounds[0] && r[1] >= bounds[1] && r[2] <= bounds[2] && r[3] <= bounds[3] && !taken.some(other => hit(other, r));
+    let at = {x: label.x, y: label.y, moved: false};
+    if (!free(rect(at.x, at.y))) {
+      const [x0, y0, x1, y1] = label.box;
+      const tries = [[label.x, y0 - h / 2 - 5], [label.x, y1 + h / 2 + 5], [x0 - w / 2 - 7, label.y], [x1 + w / 2 + 7, label.y],
+        [label.x, y0 - h * 1.5 - 9], [label.x, y1 + h * 1.5 + 9]];
+      const found = tries.find(([x, y]) => free(rect(x, y)));
+      if (found) at = {x: found[0], y: found[1], moved: true};
+    }
+    taken.push(rect(at.x, at.y));
+    label.at = at;
+  }
+  return labels;
+}
+// 門窗的內框：每一點往中心縮 inset 像素（太小的區縮一半）。
+function insetPoints(points, inset) {
+  const cx = points.reduce((sum, [x]) => sum + x, 0) / points.length, cy = points.reduce((sum, [, y]) => sum + y, 0) / points.length;
+  return points.map(([x, y]) => {
+    const d = Math.hypot(x - cx, y - cy) || 1, k = Math.max(0, 1 - Math.min(inset, d / 2) / d);
+    return [cx + (x - cx) * k, cy + (y - cy) * k];
+  });
+}
+// 鎖頭（自己畫的向量，不用字型圖示）：深色底，黃色的鎖。
+function lockIcon(x, y) {
+  const g = svg("g", {class: "zv3-lock", transform: `translate(${(x - 6).toFixed(1)},${(y - 7).toFixed(1)})`});
+  g.append(svg("rect", {class: "zv3-lock-back", x: -2, y: -1, width: 16, height: 16, rx: 2}),
+    svg("path", {class: "zv3-lock-shackle", d: "M3.5 7V4.5a2.5 2.5 0 0 1 5 0V7"}),
+    svg("rect", {class: "zv3-lock-body", x: 2, y: 7, width: 8, height: 6.5, rx: 1}));
+  return g;
+}
+function bbox(points) {
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
 function draw(target, data) {
   const {faces, room, selected, toggle, words, markers} = data;
   const front = zoneFaceKeys()[0];
@@ -211,14 +256,25 @@ function draw(target, data) {
   const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall));
   const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
+  // 遠的那一半牆（中心離看的人比較遠）調暗，滑過、鍵盤移到那一面才亮；地板不算。滑過一面時右欄那一面那一列跟著亮（#2010）。
+  const standing = walls.filter(wall => wall !== "floor").sort((a, b) => centre(b) - centre(a));
+  const far = new Set(standing.slice(0, Math.floor(standing.length / 2)));
+  const chosenWalls = new Set(selected.map(id => id.split("/")[0]));
+  const labels = [];
   for (const wall of walls) {
-    const face = svg("g", {class: "zv3-face", "data-wall": wall});
+    const face = svg("g", {class: `zv3-face${far.has(wall) ? " zv3-far" : ""}`, "data-wall": wall, ...(far.has(wall) ? {"data-far": "true"} : {})});
+    const linkRow = on => document.getElementById(`zone-face-row-${wall}`)?.classList.toggle("zv-hot", on);
+    face.addEventListener("pointerenter", () => linkRow(true));
+    face.addEventListener("pointerleave", () => linkRow(false));
+    face.addEventListener("focusin", () => linkRow(true));
+    face.addEventListener("focusout", () => linkRow(false));
     for (const item of faces[wall]) {
       const poly = zonePolygon(wall, room, zoneBox(item, wall, room), outline, plan);
       if (poly.length < 3) continue;
       const projected = poly.map(at), points = projected.map(pt => pt.map(n => n.toFixed(1)).join(","));
       const chosen = selected.includes(item.id);
-      const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}`,
+      const dimmed = Boolean(data.dim?.(item));
+      const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}${item.opening ? " zv3-opening" : ""}${dimmed ? " zv3-dim" : ""}`,
         "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
         "aria-label": words(item)});
       zone.append(svg("title", {}, words(item)));
@@ -226,9 +282,15 @@ function draw(target, data) {
       zone.addEventListener("click", () => { if (!moved) pick(); });
       zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); } });
       face.append(zone);
-      if (item.shown === "opening") face.append(svg("polygon", {points: points.join(" "), class: "zv3-open-inner"}));  // 門窗畫雙線框
+      // 門窗雙層框（#2010）：內框鎖著是黃線（加鎖頭），沒鎖是淡線；選到時外框（這一區的邊）變白。兩層各管各的。
+      if (item.opening) {
+        const inner = insetPoints(projected, 4).map(pt => pt.map(n => n.toFixed(1)).join(",")).join(" ");
+        face.append(svg("polygon", {points: inner, class: `zv3-open-inner${item.locked ? " locked" : ""}`, "data-zone": item.key}));
+      }
       const [x, y] = projected.reduce(([sx, sy], [px, py]) => [sx + px / projected.length, sy + py / projected.length], [0, 0]);
-      face.append(svg("text", {x, y, class: "zv3-block", "text-anchor": "middle", "dominant-baseline": "central"}, item.label.name));
+      const locked = Boolean(item.opening && item.locked);
+      labels.push({face, x, y, text: item.label.name, key: item.key, wall, locked, dimmed, extra: locked ? 18 : 0,
+        priority: chosen ? 0 : chosenWalls.has(wall) ? 1 : 2, box: bbox(projected)});
     }
     const side = Boolean(zoneFaces()[wall]?.edge);
     const labelPoint = facePoint(wall, room, side ? 1 : wall === "floor" ? 0.12 : 0.88);
@@ -237,6 +299,14 @@ function draw(target, data) {
     heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(wall)));
     face.append(heading);
     target.append(face);
+  }
+  for (const label of placeLabels(labels)) {
+    const {x, y, moved: away} = label.at;
+    if (away) label.face.append(svg("line", {class: "zv3-leader", x1: label.x.toFixed(1), y1: label.y.toFixed(1), x2: x.toFixed(1), y2: y.toFixed(1)}));
+    const text = svg("text", {x: x.toFixed(1), y: y.toFixed(1), class: `zv3-block${label.dimmed ? " zv3-dim" : ""}`, "text-anchor": "middle",
+      "dominant-baseline": "central", "data-zone": label.key, "data-priority": String(label.priority), ...(away ? {"data-moved": "true"} : {})}, label.text);
+    label.face.append(text);
+    if (label.locked) label.face.append(lockIcon(x + labelWidth(label.text) / 2 + 8, y));
   }
   if (state.plan) {
     planHeadings(target, at, room);
@@ -331,5 +401,7 @@ function chooseFlat(flat) {
 document.addEventListener("plan-drawn", event => {
   if (event.target?.id === "plan-xy" && lastShown?.picture?.isConnected) lastShown.redraw();
 });
-window.zone3d = {view, flatChosen, chooseFlat};
+// 考卷用：轉到指定角度（弧度）再畫一次，量區名與鎖頭的位置（#2010）。
+function turn(yaw, pitch) { state.yaw = yaw; state.pitch = pitch; lastShown?.redraw(); }
+window.zone3d = {view, flatChosen, chooseFlat, placeLabels, turn};
 })();

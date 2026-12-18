@@ -1,0 +1,153 @@
+"""03 貼什麼 3D 與右欄（#2010）：門窗雙層框（鎖著＝內框黃線加鎖頭、選到＝外框白線，兩層各管各的）；區名照選到→同一面→其他面排，
+擠到的移到框外拉短線；遠的牆調暗、滑過就亮並跟右欄那一列連動；「只看門窗（數量）」不是方格、清單只列門窗並寫鎖的狀態；
+單牆視圖有小俯視圖與兩端鄰牆名；從 02 帶來的「第 N 組擺位」方案對得上、是正整數才寫。房間與材料都是考卷自編。"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, Page, expect
+
+from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._zone_symmetry_room import NAME
+from tests.engine.test_gui_browser import browser as browser
+from tests.engine.test_gui_zone_opening_lock_browser import ZONE, _page, _settled
+
+WARN = "rgb(240, 189, 106)"  # app.css 的 --warn（黃：要確認）
+_STROKE = "selector => getComputedStyle(document.querySelector(selector)).stroke"
+
+
+def _three_d(page: Page) -> None:
+    page.locator("#zone-tab-all").click()  # 考卷外殼先記成攤平（test_gui_browser._open）；換回 3D
+    expect(page.locator("#zone-3d")).to_be_visible()
+    if page.locator("#zone-3d-near").get_attribute("aria-pressed") != "true":
+        page.locator("#zone-3d-near").click()  # 前牆那一面是靠近的牆、預設不畫：打開
+    expect(page.locator("#zone-3d .zv3-face[data-wall=x0]")).to_have_count(1)
+
+
+def test_the_locked_window_has_a_yellow_inner_frame_and_turns_white_outside_when_selected(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _three_d(page)
+        inner = "#zone-3d .zv3-face[data-wall=x0] polygon.zv3-open-inner[data-zone=a]"
+        outer = "#zone-3d polygon.zv3-zone[data-wall=x0][data-zone=a]"
+        expect(page.locator(inner)).to_have_class("zv3-open-inner locked")
+        expect(page.locator("#zone-3d .zv3-face[data-wall=x0] .zv3-lock")).to_have_count(1)
+        assert page.evaluate(_STROKE, inner) == WARN
+        assert page.evaluate(_STROKE, outer) != "rgb(255, 255, 255)"
+        page.evaluate(f"window.openZoneOverview({ZONE!r})")
+        expect(page.locator(outer)).to_have_attribute("data-selected", "true")
+        assert page.evaluate(_STROKE, outer) == "rgb(255, 255, 255)", "選到的門窗外框沒變白"
+        assert page.evaluate(_STROKE, inner) == WARN, "選到之後內框的鎖色不見了（兩層要各管各的）"
+        page.locator("#zone-panel-unlock").click()
+        page.locator("#zone-unlock-confirm").click()
+        _settled(page)
+        expect(page.locator(inner)).to_have_class("zv3-open-inner")
+        expect(page.locator("#zone-3d .zv3-face[data-wall=x0] .zv3-lock")).to_have_count(0)
+        assert page.evaluate(_STROKE, outer) == "rgb(255, 255, 255)"
+
+
+def test_labels_go_selected_first_and_crowded_ones_move_out_with_a_leader(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _three_d(page)
+        placed = cast(list[dict[str, object]], page.evaluate("""() => window.zone3d.placeLabels([
+            {x: 100, y: 100, text: 'A-3', priority: 2, box: [90, 90, 110, 110]},
+            {x: 102, y: 101, text: 'A-2', priority: 0, box: [80, 80, 124, 124]}])"""))
+        other, chosen = (cast(dict[str, object], label["at"]) for label in placed)
+        assert chosen == {"x": 102, "y": 101, "moved": False}, chosen
+        assert other["moved"] is True and cast(float, other["y"]) < 90, other
+        page.evaluate(f"window.openZoneOverview({ZONE!r})")
+        expect(page.locator("#zone-3d text.zv3-block[data-priority='0']")).to_have_count(1)
+        for yaw in (-2.35, -1.2, 0.4, 1.9):
+            page.evaluate(f"window.zone3d.turn({yaw}, 0.55)")
+            boxes = cast(list[dict[str, object]], page.evaluate("""() => [...document.querySelectorAll('#zone-3d text.zv3-block[data-zone]')]
+                .map(node => ({priority: node.dataset.priority, moved: node.dataset.moved === 'true',
+                               leader: node.previousElementSibling?.classList.contains('zv3-leader') ?? false,
+                               box: node.getBoundingClientRect().toJSON()}))"""))
+            top = [item for item in boxes if item["priority"] == "0"]
+            assert len(top) == 1
+            first = cast(dict[str, float], top[0]["box"])
+            for item in boxes:
+                if item is top[0]:
+                    continue
+                box = cast(dict[str, float], item["box"])
+                apart = box["right"] <= first["left"] or first["right"] <= box["left"] or box["bottom"] <= first["top"] or first["bottom"] <= box["top"]
+                assert apart or not item["moved"], f"{yaw}：移開的字還壓在選到那一區的名字上"
+                assert item["leader"] or not item["moved"], "移到框外的字沒有短線連回去"
+
+
+def test_far_walls_are_dimmed_until_hovered_and_the_list_row_lights_up(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _three_d(page)
+        far = page.locator("#zone-3d .zv3-face[data-far=true]").first
+        wall = cast(str, far.get_attribute("data-wall"))
+        assert float(far.evaluate("node => getComputedStyle(node).opacity")) < 0.6
+        far.locator("polygon.zv3-zone").first.hover()
+        expect(far).to_have_css("opacity", "1")
+        expect(page.locator(f"#zone-face-row-{wall}")).to_have_class("zv-face-row zv-hot")
+        page.locator("#zone-3d-ceiling").hover()
+        page.locator(f"#zone-face-row-{wall}").hover()
+        expect(page.locator(f"#zone-3d .zv3-face[data-wall={wall}]")).to_have_css("opacity", "1")
+
+
+def test_only_openings_is_a_filter_not_a_tab_and_lists_the_lock(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _three_d(page)
+        expect(page.locator("#zone-page .zv-tabs > button")).to_have_count(10)
+        toggle = page.locator("#zone-only-openings")
+        expect(page.locator("#zone-only-openings-row")).to_have_text("只看門窗（1）")
+        assert toggle.evaluate("node => node.closest('.zv-tabs') === null")
+        toggle.check()
+        rows = page.locator("#zone-opening-list button")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("已鎖，限可拆做法")
+        expect(page.locator("#zone-page .zv-tabs > button")).to_have_count(10)
+        assert page.locator("#zone-3d polygon.zv3-zone.zv3-dim").count() > 0
+        expect(page.locator("#zone-3d polygon.zv3-zone.zv3-opening.zv3-dim")).to_have_count(0)
+        # 門窗在遠的那一面也不跟著調暗（只看門窗時門窗那一面照亮）。
+        expect(page.locator("#zone-3d .zv3-face[data-wall=x0]")).to_have_css("opacity", "1")
+        rows.first.click()
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", ZONE)
+        expect(page.locator("#zone-face-map")).to_be_visible()
+
+
+def test_the_single_wall_view_has_a_compass_and_names_both_neighbours(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        page.locator("#zone-tab-x0").click()  # 打開那一面的正視圖（單牆視圖）
+        _settled(page)
+        compass = page.locator("#zone-face-compass")
+        expect(compass).to_be_visible()
+        role = cast(str, compass.get_attribute("data-role"))
+        expect(compass.locator(f"line.zv-compass-wall.on[data-role={role}]")).to_have_count(1)
+        expect(compass.locator("line.zv-compass-wall.on")).to_have_count(1)
+        bar = page.locator("#zone-page .zv-facebar").bounding_box()
+        back = page.locator("#zone-face-back").bounding_box()
+        box = compass.bounding_box()
+        assert bar and back and box and box["x"] > back["x"] and box["x"] + box["width"] <= bar["x"] + bar["width"]
+        ends = cast(dict[str, str], page.evaluate("() => ({left: zoneFaceName(ZONE_VIEWS.x0.left), right: zoneFaceName(ZONE_VIEWS.x0.right)})"))
+        expect(page.locator("#zone-face-left-end")).to_have_text(f"◂ {ends['left']}")
+        expect(page.locator("#zone-face-right-end")).to_have_text(f"{ends['right']} ▸")
+        expect(page.locator("#zone-face-lock")).to_contain_text("已鎖，限可拆做法")
+
+
+def test_the_placement_from_02_is_shown_only_when_it_belongs_to_this_scheme(tmp_path: Path, browser: Browser) -> None:
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        tag = page.locator("#zone-placement-pick")
+        show = "query => { history.replaceState(null, '', query); window.renderZoneOverview(); }"
+        page.evaluate(show, f"/?step=03&scheme={NAME}&placement=2")
+        expect(tag).to_have_text("第 2 組擺位")
+        for query in (f"/?step=03&scheme=other&placement=2", f"/?step=03&scheme={NAME}&placement=0",
+                      f"/?step=03&scheme={NAME}&placement=abc", f"/?step=03&scheme={NAME}", "/?step=03"):
+            page.evaluate(show, query)
+            expect(tag).to_have_count(0)
+        page.evaluate("name => sessionStorage.setItem('aosr.placementPick', JSON.stringify({scheme: name, placement: 3}))", NAME)
+        page.evaluate(show, "/?step=03")
+        expect(tag).to_have_text("第 3 組擺位")
+        page.evaluate("() => sessionStorage.setItem('aosr.placementPick', JSON.stringify({scheme: 'other', placement: 3}))")
+        page.evaluate(show, "/?step=03")
+        expect(tag).to_have_count(0)

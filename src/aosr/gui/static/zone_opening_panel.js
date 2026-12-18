@@ -220,5 +220,5 @@ function zoneOpeningPanel(page) {
     await page.written(`${item.label.name} 已重新鎖回，${said}`);
     return true;
   }
-  return {applyDraft: applyOpeningDraft, searchForm: openingSearchForm, lockBar: openingLockBar};
+  return {applyDraft: applyOpeningDraft, searchForm: openingSearchForm, lockBar: openingLockBar, lockIcon: openingLockIcon};
 }

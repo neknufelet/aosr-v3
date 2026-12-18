@@ -706,3 +706,58 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 .zv-dialog-actions button{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;padding:4px 14px;cursor:pointer}
 .zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:var(--ink)}
 .zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+/* 材料面板三段（#2010）：標題與尺寸固定在上、中段自己捲（min-height:0）、底下動作列獨立；右欄本身不再跟著捲。
+   中段捲到哪一列都是整列：已選那一格不黏在中段頂上（黏著會蓋住第一列），鍵盤移到最上、最下那一列都看得到整列。 */
+#zone-page .zv-side:has(> #zone-panel){overflow:hidden}
+#zone-page .zv-side > #zone-panel.zv-edit{flex:1 1 0;min-height:0;height:auto;overflow:hidden}
+#zone-page #zone-panel > .zv-panel-body,#zone-page .zv-edit:has(.mp-view) > .zv-panel-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#zone-page #zone-panel > .zv-editfoot{position:static;flex-wrap:wrap}
+#zone-page #zone-panel .mp-picked{position:static}
+#zone-page #zone-panel .mp-picked.mp-empty{border-color:var(--line-strong);color:var(--soft)}
+#zone-page #zone-panel h2 .mp-zone-size{display:block;margin:2px 0 0}
+#zone-page #zone-panel .zv-apply-why{font-size:13px;color:var(--soft)}
+#zone-page #zone-panel .zv-apply-why[hidden]{display:none}
+#zone-page #zone-panel button.zv-save-group{display:block;margin:0 0 8px}
+#zone-page .zv-foot,#zone-page .zv-foot *{font-variant-numeric:tabular-nums}
+#zone-page .zv-foot .zv-part{white-space:nowrap}
+/* 展開圖與它的「切區／選整面」鈕放同一格（#2010）：鈕的位置是這一格的百分比，圖縮小時一起縮。 */
+#zone-page .zv-map-box{position:relative;width:100%;max-width:898px}
+#zone-page .zv-map-box > svg.zv-map{display:block}
+#zone-page .zv-under.zv-under-flat{position:static;margin-top:12px;min-width:0}
+/* 3D 門窗雙層框與區名（#2010）：外框＝這一區的邊（選到變白），內框鎖著是黃線、旁邊一個深底黃鎖頭；遠的牆調暗，滑過或鍵盤移到才亮。 */
+#zone-page .zv3-open-inner.locked{stroke:var(--warn);stroke-width:2}
+#zone-page .zv3-zone.zv3-opening.selected{stroke:#fff;stroke-width:4}
+#zone-page .zv3-face.zv3-far{opacity:.45;transition:opacity .12s}
+#zone-page .zv3-face.zv3-far:hover,#zone-page .zv3-face.zv3-far:focus-within,#zone-page .zv3-face.zv3-hot,#zone-page .zv3-face.zv3-far:has(.selected){opacity:1}
+#zone-page .zv3-zone.zv3-dim,#zone-page .zv3-block.zv3-dim{opacity:.3}
+#zone-page .zv3-leader{stroke:var(--soft);stroke-width:1;pointer-events:none}
+#zone-page .zv3-lock{pointer-events:none}
+#zone-page .zv3-lock-back{fill:#1b1c1f;stroke:none}
+#zone-page .zv3-lock-shackle{fill:none;stroke:var(--warn);stroke-width:1.6}
+#zone-page .zv3-lock-body{fill:var(--warn)}
+#zone-page button.zv-face-row.zv-hot{background:var(--ctl)}
+/* 展開圖、正視圖的「只看門窗」：門窗以外的區調暗。 */
+#zone-page .zv-openings-only .zv-zone:not(.opening){opacity:.3}
+/* 右欄：看哪一面那一排的工具（展開圖、切區、尺寸表）跟看法分開——前面一條粗分隔、底色不同；底下一格「只看門窗」。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--line-strong)}
+:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-tab-cut,#zone-page-close,#dimension-zone-tab-cut,#zone-page-open){background:var(--sunk)}
+#zone-page .zv-view-filter{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);margin-top:-6px}
+#zone-page .zv-view-filter input{margin:0}
+#zone-page .zv-view-filter:has(input:disabled){color:var(--faint)}
+#zone-page .zv-opening-row .zv-face-count{display:inline-flex;align-items:center;gap:5px}
+#zone-page .zv-opening-row[data-state="locked"] .zv-face-count{color:var(--warn)}
+#zone-page .zv-opening-row[data-state="sealed"] .zv-face-count{color:var(--warn);font-weight:600}
+#zone-page .zv-face-lock{display:flex;align-items:center;gap:6px;margin:4px 0 0;font-size:13px;color:var(--warn)}
+/* 單牆視圖：「回 3D」那一列最右邊的小俯視圖；正視圖底下兩端寫接哪一面。 */
+#zone-page .zv-facebar .zv-compass{margin-left:auto;flex:none}
+#zone-page .zv-compass-wall{stroke:var(--line-strong);stroke-width:1.4}
+#zone-page .zv-compass-wall.on{stroke:var(--ink);stroke-width:3.4}
+#zone-page .zv-compass-fill{fill:var(--line);stroke:none}
+#zone-page .zv-compass-fill.on,#zone-page .zv-compass-fill.floor,#zone-page .zv-compass-fill.ceiling{fill:var(--line-strong)}
+#zone-page .zv-compass-word{fill:var(--soft);font-size:6px}
+#zone-page .zv-compass-seat{fill:var(--ink)}
+#zone-page .zv-compass-look{fill:none;stroke:var(--ink);stroke-width:1.3}
+#zone-page .zv-neighbour{fill:var(--soft);font-size:12px}
+#zone-page .zv-placement{margin-left:10px;padding:1px 8px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink);white-space:nowrap}
+#zone-page .mp-zone-size{white-space:nowrap}
+#zone-page .zv-openings-only .zv3-face.zv3-far:has(.zv3-opening){opacity:1}
