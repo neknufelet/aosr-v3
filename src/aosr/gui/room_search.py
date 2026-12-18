@@ -78,13 +78,13 @@ def _room_range(body: object) -> dict[str, object]:
     """01 送來的房型範圍：三邊各自 {low, high}（一樣＝固定就不送）、多角形切角範圍與選填的地板最少；
     至少一邊或一個切角要能動。"""
     if not isinstance(body, dict):
-        raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」" if body in ([], None)
+        raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「計算目前設定」" if body in ([], None)
                                 else "搜房型的設定要是一個 JSON 物件")
     room = body.get("room_range")
     has_range = isinstance(room, dict) and (any(isinstance(room.get(edge), dict) for edge in EDGES)
                                            or isinstance(room.get("plan"), dict))
     if not has_range:
-        raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」")
+        raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「計算目前設定」")
     assert isinstance(room, dict)
     return room
 

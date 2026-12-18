@@ -122,6 +122,82 @@ function covers(ring, [x, y]) {
 // 最近一次畫好的平面圖那一份（plan.js 畫完 #plan-xy 會發 plan-drawn）；只在畫表單那一份時用（搜房型選的別間不用）。
 let planShown = null;
 
+// ---- 房間外框（#2004）：3D 的底、頂、垂直邊與點牆面，跟平面圖用同一份輪廓 ----
+const RING = ["y0", "xL", "yL", "x0"];  // 伺服器給的四段直牆照這個順序（逆時針）接成一圈，中間缺的那一段就是切角
+const SIDE = {x0: ["y0", "yL"], xL: ["yL", "y0"], y0: ["xL", "x0"], yL: ["x0", "xL"]};  // 平面前牆 → [左側牆, 右側牆]（同 initial_materials.js）
+const OPPOSITE = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"};
+const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+// 四段直牆（候選那一間的 wall_segments）接成一圈；少一段就不接（照外框畫）。
+function segmentsRing(segments) {
+  if (!segments || !RING.every(wall => Array.isArray(segments[wall]))) return null;
+  const ring = [];
+  for (const point of RING.flatMap(wall => segments[wall])) if (!ring.length || !same(ring.at(-1), point)) ring.push(point);
+  if (ring.length > 1 && same(ring[0], ring.at(-1))) ring.pop();
+  return ring.length >= 3 ? ring : null;
+}
+// 這一間的地板輪廓：伺服器排好的平面那一圈，或候選那一間的牆段；都沒有才是長方形。
+function roomOutline(laid, segments, Lx, Ly) {
+  if (Array.isArray(laid?.outline) && laid.outline.length >= 3) return {ring: laid.outline, known: true};
+  const ring = segmentsRing(segments);
+  if (ring) return {ring, known: true};
+  return {ring: [[0, 0], [Lx, 0], [Lx, Ly], [0, Ly]], known: false};
+}
+// 平面有沒有切角或內縮（有的話長方形就畫錯了）。
+function planCut(plan) {
+  if (!plan) return false;
+  const values = ["front_left", "front_right", "back_left", "back_right"].flatMap(key => [plan[key]?.along_end_m, plan[key]?.along_side_m])
+    .concat(["left", "right"].flatMap(key => [plan[key]?.front_inset_m, plan[key]?.back_inset_m]));
+  return values.some(value => Number(value) > 1e-9);
+}
+// 外框一段貼在哪一條外框線上（兩端都在那條線上）；斜牆、內推的側牆不貼任何一條。
+function lineOf(a, b, Lx, Ly) {
+  const at = {x0: [0, 0], xL: [0, Lx], y0: [1, 0], yL: [1, Ly]};
+  return Object.keys(at).find(wall => [a, b].every(point => Math.abs(point[at[wall][0]] - at[wall][1]) < 1e-6)) ?? null;
+}
+// 外框每一段是哪一面（#2004 審查 r1 第 2 條：不照長短猜，斜牆多長都不佔直牆的名）。
+// 房型那一圈（PlanWalls.edges）前牆、後牆一定各一段貼在外框線上，它們把一圈分成左右兩邊，每一邊從前到後是
+// ［前切角］側牆［後切角］；側牆可能內推成斜的，所以只有兩段時照伺服器的牆段（wall_segments）或平面記的切角認哪一段是側牆。
+// 認不出前後牆（沒記前牆、外框不是房型那一圈）就只叫貼在外框線上的直牆，其他段不叫名字。
+function ringWalls(ring, segments, frontWall, plan, Lx, Ly) {
+  const n = ring.length, edge = (i) => [ring[i], ring[(i + 1) % n]];
+  const names = ring.map((_, i) => {
+    const [a, b] = edge(i);
+    return RING.find(wall => segments?.[wall] && same(segments[wall][0], a) && same(segments[wall][1], b)) ?? null;
+  });
+  const lines = ring.map((_, i) => lineOf(...edge(i), Lx, Ly));
+  const back = OPPOSITE[frontWall];
+  const ends = SIDE[frontWall] ? [frontWall, back].map(wall => lines.filter(line => line === wall).length === 1 ? lines.indexOf(wall) : -1) : [];
+  if (ends.length !== 2 || ends.includes(-1)) return names.map((name, i) => name ?? lines[i]);
+  names[ends[0]] = frontWall; names[ends[1]] = back;
+  const depthAxis = frontWall[0] === "x" ? 0 : 1, across = 1 - depthAxis;
+  const [leftWall, rightWall] = SIDE[frontWall];
+  const coordinate = (wall) => (wall.endsWith("0") ? 0 : across ? Ly : Lx);
+  // 前牆兩端都在前牆線上，靠左牆那條線的那一端是左端；接在左端的那一邊就是左邊（審查 r2：不拿整邊的平均座標比房間中線，
+  // 左牆深內推加切角時平均座標會跨過中線，整邊被當成右邊）。
+  const [frontStart, frontEnd] = edge(ends[0]);
+  const leftEnd = Math.abs(frontStart[across] - coordinate(leftWall)) < Math.abs(frontEnd[across] - coordinate(leftWall)) ? frontStart : frontEnd;
+  for (const [from, to] of [ends, [ends[1], ends[0]]]) {
+    const run = [];
+    for (let i = (from + 1) % n; i !== to; i = (i + 1) % n) run.push(i);
+    if (from === ends[1]) run.reverse();  // 從後牆出發的那一邊倒過來：一律從前排到後
+    if (!run.length || run.length > 3) { run.forEach(i => { names[i] = null; }); continue; }
+    // 伺服器已標了這一邊的側牆名就照它，不改寫成另一邊；沒有才看這一邊接在前牆哪一端。
+    const listedSide = run.map(i => names[i]).find(name => name === leftWall || name === rightWall);
+    const left = listedSide ? listedSide === leftWall : (from === ends[0] ? frontEnd : frontStart) === leftEnd;
+    const sideWall = left ? leftWall : rightWall, word = left ? "left" : "right";
+    let at = run.length === 3 ? 1 : 0;
+    if (run.length === 2) {
+      const listed = run.findIndex(i => names[i] === sideWall);
+      const cut = (end) => [plan?.[`${end}_${word}`]?.along_end_m, plan?.[`${end}_${word}`]?.along_side_m].every(value => Number(value) > 1e-9);
+      // 都不能判（兩角都記了切或都沒記）：沿前後方向走得多的那一段是側牆。
+      const along = (i) => { const [a, b] = edge(i); return Math.abs(b[depthAxis] - a[depthAxis]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1); };
+      at = listed >= 0 ? listed : cut("front") !== cut("back") ? (cut("front") ? 1 : 0) : (along(run[1]) > along(run[0]) ? 1 : 0);
+    }
+    run.forEach((i, k) => { names[i] = k === at ? sideWall : `${k < at ? "front" : "back"}_${word}`; });
+  }
+  return names;
+}
+
 function drawRoom3d() {
   const canvas = byId("room-3d");
   // 01 搜房型結果選了一間（或搜尋中的第一名）就畫那一間（room_search.js），不然照表單。
@@ -151,24 +227,26 @@ function drawRoom3d() {
     for (const [a, b] of lines) { const [x1, y1] = at(a), [x2, y2] = at(b); g.moveTo(x1, y1); g.lineTo(x2, y2); }
     g.stroke();
   };
-  // 房間 12 條邊：靠近看的人那三條（離視線最近的那個角連出去）畫虛線，其他實線。
-  const box = [];
-  const v = (i) => [i & 4 ? Lx : 0, i & 2 ? Ly : 0, i & 1 ? Lz : 0];
-  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) box.push([i, i | bit]);
+  // 房間的邊：跟平面圖同一份外框（#2004，切角房上下各六條），底與頂照順序連每一個角、每個角一條垂直邊；
+  // 靠近看的人那三條（離視線最近的那個角連出去）畫虛線，其他實線。
+  const laid = window.searchChosenPlacement?.()?.plan ?? (window.room3dScheme?.() ? window.searchShownPlan?.() : planShown);
+  const segments = window.room3dScheme?.() ? window.searchShownMeta?.()?.wall_segments : null;
+  const {ring, known} = roomOutline(laid, segments, Lx, Ly);
+  const bottom = ring.map(([x, y]) => [x, y, 0]), top = ring.map(([x, y]) => [x, y, Lz]);
+  const box = ring.flatMap((_, i) => { const j = (i + 1) % ring.length; return [[bottom[i], bottom[j]], [top[i], top[j]], [bottom[i], top[i]]]; });
   const depth = (point) => { const [x, y] = [point[0] - Lx / 2, point[1] - Ly / 2];
     return x * Math.sin(yaw) * Math.cos(pitch) + y * Math.cos(yaw) * Math.cos(pitch) - (point[2] - Lz / 2) * Math.sin(pitch); };
-  let near = 0;
-  for (let i = 1; i < 8; i++) if (depth(v(i)) < depth(v(near))) near = i;
+  const near = [...bottom, ...top].reduce((best, point) => (depth(point) < depth(best) ? point : best));
+  const touches = (edge) => edge.includes(near);
   // 房間的邊用淡灰細線（設計稿 v45），喇叭、椅子用亮線，房間不搶戲。
-  stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
-  stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
-  // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮。
-  const laid = window.searchChosenPlacement?.()?.plan ?? (window.room3dScheme?.() ? window.searchShownPlan?.() : planShown);
-  const outline = laid?.outline?.length ? laid.outline : null;
-  const faces = {x0: [[0, 0, 0], [0, Ly, 0], [0, Ly, Lz], [0, 0, Lz]], xL: [[Lx, 0, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [Lx, 0, Lz]],
-    y0: [[0, 0, 0], [Lx, 0, 0], [Lx, 0, Lz], [0, 0, Lz]], yL: [[0, Ly, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [0, Ly, Lz]],
-    floor: outline ? outline.map(([x, y]) => [x, y, 0]) : [[0, 0, 0], [Lx, 0, 0], [Lx, Ly, 0], [0, Ly, 0]],
-    ceiling: outline ? outline.map(([x, y]) => [x, y, Lz]) : [[0, 0, Lz], [Lx, 0, Lz], [Lx, Ly, Lz], [0, Ly, Lz]]};
+  stroke(box.filter(edge => !touches(edge)), "#8a8e95");
+  stroke(box.filter(touches), faint, 1, [4, 3]);
+  // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮；每一段牆一面，切角那一段是斜牆。
+  const faces = {floor: bottom, ceiling: top};
+  ringWalls(ring, segments, drawn.scene.plan?.front_wall, drawn.scene.plan, Lx, Ly).forEach((wall, i) => {
+    const j = (i + 1) % ring.length;
+    if (wall && !faces[wall]) faces[wall] = [bottom[i], bottom[j], top[j], top[i]];
+  });
   shown = {faces: Object.entries(faces).map(([wall, corners]) => ({wall, outline: corners.map(at),
     depth: corners.reduce((sum, corner) => sum + depth(corner), 0) / corners.length}))};
   if (pickedFace && faces[pickedFace]) {
@@ -196,9 +274,11 @@ function drawRoom3d() {
     stroke(edges, soft, 1);
     label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
   }
-  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）；
+  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成次亮的線、角落寫「示意」（老闆 12-01：喇叭、座位在 02 設；
+  // #2004：之前用的淡線比牆線還暗，看不清又像已經定好的擺位）；
   // 畫的是搜房型搜出來的那一間（room3dScheme 有東西）就畫清楚，跟平面圖同一條（老闆 12-05）。
-  const ink = canvas.closest("[data-people=faint]") && !window.room3dScheme?.() ? faint : bright;
+  const sketch = Boolean(canvas.closest("[data-people=faint]")) && !window.room3dScheme?.();
+  const ink = sketch ? soft : bright;
   const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = drawn.speaker_setup;
@@ -232,6 +312,10 @@ function drawRoom3d() {
   g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.lineWidth = 1.2; g.arc(ex, ey, radius, 0, 2 * Math.PI); g.stroke();
   for (const ear of head.ears) { const [x, y] = at(ear); g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fillStyle = ink; g.fill(); }
   g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + radius + 6, ey - radius);
+  // 左下角的說明：喇叭與主位只是示意；平面有切角、外框還沒讀到時照長方形畫，寫明沒畫出切角。
+  const notes = [sketch ? "喇叭、主位為示意" : "", !known && planCut(drawn.scene.plan) ? "示意圖未顯示切角" : ""].filter(Boolean);
+  g.fillStyle = soft; g.textAlign = "left";
+  notes.forEach((text, index) => g.fillText(text, 8, height - 8 - (notes.length - 1 - index) * 16));
 }
 
 // 主位的頭：肩膀與脖子兩條線、頭的邊上一點（量半徑用）、兩耳；面向喇叭中點（from → seat）。03、04 的 3D 也用這一個。
