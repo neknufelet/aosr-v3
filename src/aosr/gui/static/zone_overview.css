@@ -387,6 +387,8 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-segment:has(:checked){background:var(--ink);color:var(--sunk)}
 #zone-page .zv-segment input{position:absolute;width:1px;height:1px;left:4px;top:4px;margin:0;padding:0;border:0;opacity:0;z-index:1}
 #zone-page .zv-segment:focus-within{outline:2px solid var(--search);outline-offset:-3px}
+/* 三選一的字離格子左右各留 7 px，放不下就換行置中（#2010 第 1 輪：1280 寬第三格「不貼（原本的牆）」左邊只剩 0.6 px、貼著選中格的斜角）。 */
+#zone-page .zv-modes .zv-segment{padding-left:7px;padding-right:7px;text-align:center}
 #zone-page .zv-depth::placeholder{color:var(--soft);opacity:1}
 #zone-page .zv-panel-body{flex:1;min-height:0;overflow:auto;padding:10px 16px}
 #zone-page .zv-editfoot{flex:none;margin:0;border-top:1px solid var(--line);padding:10px 16px}
@@ -746,7 +748,9 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 /* 展開圖、正視圖的「只看門窗」：門窗以外的區調暗。 */
 #zone-page .zv-openings-only .zv-zone:not(.opening){opacity:.3}
 /* 右欄：看哪一面那一排的工具（展開圖、切區、尺寸表）跟看法分開——前面一條粗分隔、底色不同；底下一格「只看門窗」。 */
-:is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--line-strong)}
+/* 分隔線用 --faint：對牆格那邊（--bg）與工具格（--sunk）都有 3:1 以上，沒按時一眼分得出哪三格是工具（#2010 第 1 輪；
+   --line-strong 只有 2.6:1、2.9:1）。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--faint)}
 :is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-tab-cut,#zone-page-close,#dimension-zone-tab-cut,#zone-page-open){background:var(--sunk)}
 /* 按下去的工具格照 app.css 方格的按下樣式（亮底深字），不被上面那行暗底蓋掉；切區按下另有黃底（上面 zv-cut-title 那行）。 */
 :is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-page-close,#zone-page-open)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
