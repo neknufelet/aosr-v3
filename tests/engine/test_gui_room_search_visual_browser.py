@@ -152,13 +152,11 @@ def test_curve_loading_says_only_loading_and_nothing_below_jumps(folder: Path, t
         expect(chart.locator(".head .only")).to_have_text("讀取曲線中")
         expect(chart).not_to_contain_text("只畫 0.1 空殼")
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 1 間")
-        page.evaluate("document.fonts.ready")
-        before = _tops(page)
+        expect(chart.locator(".chart-meta")).to_contain_text("牆況 讀取中")
         state["hold"] = False
         first.continue_()
         expect(chart.locator("polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
         expect(box).not_to_have_attribute("aria-busy", "true")
-        assert _tops(page) == pytest.approx(before, abs=1), "曲線讀回來，下面的早反射與附近擺位卡不准跳位"
         expect(chart.locator(".head .only")).not_to_have_text("讀取曲線中")
         # 游標停在這一間的圖上，換一間（曲線還在路上）：上一間的游標與讀數不留。
         drawn = chart.locator(".chart > svg").bounding_box()
@@ -177,18 +175,65 @@ def test_curve_loading_says_only_loading_and_nothing_below_jumps(folder: Path, t
         _assert_quiet(watched)
 
 
-def test_curve_that_cannot_be_read_says_so_instead_of_shell_only(folder: Path, tmp_path: Path, browser: Browser) -> None:
+@pytest.mark.parametrize("height", [800, 900])
+def test_cards_below_stay_put_when_curves_arrive(folder: Path, tmp_path: Path, browser: Browser, height: int) -> None:
     data = tmp_path / "data"
     install_job(folder, data)
+    held: list[Route] = []
+    state = {"hold": True}
     with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
-        page.route(ROOMS_REPLY, lambda route: route.fulfill(status=500, json={"error": "讀不到存檔"}))
+        page.set_viewport_size({"width": 1440, "height": height})
+        _hold(page, held, state)
         page.goto(base)
         _opened(page, ROOM)
-        chart = page.locator(CHART)
+        first = _until(page, held)
+        expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 1 間", timeout=SHORT)
+        expect(page.locator(NEARBY)).to_be_visible()
+        page.evaluate("document.fonts.ready")
+        before = _tops(page)
+        state["hold"] = False
+        first.continue_()
+        expect(page.locator(f"{CHART} polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        assert _tops(page) == pytest.approx(before, abs=1), "曲線讀回來，下面的早反射與附近擺位卡不准跳位"
+        _assert_quiet(watched)
+
+
+def test_curve_that_cannot_be_read_says_so_and_a_retry_reads_again(folder: Path, tmp_path: Path, browser: Browser) -> None:
+    """第 1 間的曲線第一次讀不到：寫讀取失敗、不寫只畫空殼；換一間再點回來重讀，讀的時候寫讀取中，讀到了不再掛著讀取失敗。"""
+    data = tmp_path / "data"
+    install_job(folder, data)
+    seats = _seats(folder)
+    held: list[Route] = []
+    state = {"fail": True, "hold": False}
+
+    def answer(route: Route) -> None:
+        if state["fail"]:
+            route.fulfill(status=500, json={"error": "讀不到存檔"})
+        elif state["hold"]:
+            held.append(route)
+        else:
+            route.continue_()
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        page.route(ROOMS_REPLY, answer)
+        page.goto(base)
+        _opened(page, ROOM)
+        chart, say = page.locator(CHART), page.locator(f"{CHART} .head .only")
         expect(chart).to_contain_text("這一間的頻響讀不到", timeout=SHORT)
-        expect(chart.locator(".head .only")).to_have_text("讀取失敗")
+        expect(say).to_have_text("讀取失敗")
         expect(page.locator("#room-search-chart")).not_to_have_attribute("aria-busy", "true")
+        state["fail"] = False
+        _pick(page, seats[1]["trial_number"])
+        state["hold"] = True
+        page.locator(f"{LIST} tr[data-trial='{seats[0]['trial_number']}'] .pick").click()
+        again = _nth(page, held, 1)
+        expect(say).to_have_text("讀取曲線中")
+        expect(page.locator("#room-search-chart")).to_have_attribute("aria-busy", "true")
+        state["hold"] = False
+        again.continue_()
+        expect(chart.locator("polyline[data-line=shell]")).to_have_count(1, timeout=SHORT)
+        expect(say).not_to_have_text("讀取失敗")
         assert watched.page_errors == []
 
 
@@ -265,6 +310,18 @@ def test_fixed_room_button_says_what_it_computes(tmp_path: Path, browser: Browse
         expect(go).to_have_text("計算目前設定")
         expect(eta).to_have_text("要算 7 × 6 × 3.2 m")
         expect(page.locator("#room-search-viewing")).to_be_hidden()
+        # 改一個固定的邊：要算的尺寸跟著換。
+        page.locator("#room-max-Lx").fill("7.6")
+        page.locator("#room-min-Lx").fill("7.6")
+        page.locator("#room-min-Lx").press("Tab")
+        expect(eta).to_have_text("要算 7.6 × 6 × 3.2 m", timeout=SHORT)
+        # 自訂房沒有橘鈕：旁邊那一行尺寸也不寫。
+        page.locator("#room-upload").click()
+        expect(page.locator("body")).to_have_attribute("data-custom-room", "")
+        expect(go).to_be_hidden()
+        expect(eta).to_be_hidden()
+        page.locator("#room-box").click()
+        expect(eta).to_be_visible()
         page.locator("#room-max-Lx").fill("8.5")
         expect(go).to_have_text("確認，開始搜房型", timeout=SHORT)
         expect(eta).not_to_contain_text("要算")
