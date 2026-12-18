@@ -152,3 +152,21 @@ def test_the_03_footer_and_the_gradient_page_agree_without_any_stand_in(tmp_path
             expect(line).to_have_attribute("data-state", re.compile(r"^(first|reuse|rebuild)$"))
             assert line.get_attribute("data-state") == state, "03 頁底跟挑材料頁講的不一樣"
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_03_footer_drops_the_old_line_as_soon_as_the_scheme_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, browser: Browser) -> None:
+    """決定是哪一份計算資料的那幾樣一變（這裡改用途），重畫當下就不再畫上一份的那一行，不等新的回覆
+    （修前重畫照畫記著的那一張，新的回覆回來前開始鍵旁邊寫的是上一份的結論）。"""
+    _rebuild(monkeypatch, (PURPOSE_CHANGED,))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1280) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        open_zone_page(page)
+        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("開始前要重建計算資料")
+        page.route("**/api/gradient/surrogate-reason", lambda route: None)  # 新的回覆扣著不回
+        still = page.evaluate("""() => { scheme.purpose = scheme.purpose === 'listening' ? 'mixing' : 'listening';
+            window.renderZoneOverview(); return Boolean(document.querySelector('#zone-result #zone-surrogate')); }""")
+        assert still is False, "用途改了，重畫當下還畫著上一份的那一行"
+        page.wait_for_timeout(400)
+        expect(page.locator("#zone-result #zone-surrogate")).to_have_count(0)
+        assert watched.page_errors == []
