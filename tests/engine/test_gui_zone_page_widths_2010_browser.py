@@ -104,7 +104,7 @@ _COMPASS = """() => { const pic = document.getElementById('zone-face-compass'), 
             right: frame.right - text.right, overflow: getComputedStyle(pic).overflow}; }"""
 # 右上十格：看哪一面的牆格與三個工具格（展開圖、切區、尺寸表）中間那條分隔：寬度、顏色、兩邊的底色（透明就往上找）。
 _TOOL_SPLIT = """() => { const back = node => { for (let at = node; at; at = at.parentElement) {
-        const color = getComputedStyle(at).backgroundColor; if (color && !/rgba\\(.*,\\s*0\\)$/.test(color) && color !== 'transparent') return color; }
+        const color = getComputedStyle(at).backgroundColor; if (color && color !== 'transparent' && !color.endsWith(', 0)')) return color; }
         return 'rgb(0, 0, 0)'; };
     const tool = document.getElementById('zone-tab-flat'), wall = tool.previousElementSibling;
     const shadow = getComputedStyle(tool).boxShadow.match(/^(rgba?\\([^)]*\\))\\s+(-?[\\d.]+)px/);
