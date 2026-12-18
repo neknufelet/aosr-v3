@@ -3105,9 +3105,37 @@ function resultBar(cannotApply) {
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
+  // 開始鍵左邊固定一行：開始前要不要（重）建計算資料，點「看原因」往上展開（#2010，surrogate_reason.js）。
+  const reason = surrogateLine();
+  if (reason) box.prepend(reason);
   if (why) { const line = el("span", "zv-why", why); line.id = "zone-page-search-why"; box.append(line); }
   bar.append(rest, box);
   return bar;
+}
+// 開始鍵左邊那一行（#2010）：照畫面上的這一份（還沒存的也算）問伺服器要不要建、重建計算資料。只有決定「是哪一份計算資料」
+// 的那幾樣（房間、分區的框、喇叭與座位、用途、平面）變了才重問；晚到的照那幾樣丟掉。問不到（方案還驗不過、連不上）就不寫。
+const surrogateAsk = {key: null, card: null, timer: 0};
+function surrogateKey(document_) {
+  const scene = document_?.scene ?? {};
+  const zones = Object.entries(scene.surface_zones_by_wall ?? {}).map(([wall, items]) => [wall, items.map(zone => [zone.id ?? null, zone.u_m ?? null, zone.v_m ?? null])]);
+  return JSON.stringify([scene.room_m, zones, document_?.speakers, document_?.receiver_set, document_?.purpose ?? null, scene.plan ?? null]);
+}
+function surrogateLine() {
+  if (!window.surrogateReason) return null;
+  const document_ = wallDocument(), key = surrogateKey(document_);
+  if (key !== surrogateAsk.key) {
+    surrogateAsk.key = key; surrogateAsk.card = null; clearTimeout(surrogateAsk.timer);
+    surrogateAsk.timer = setTimeout(async () => {
+      const card = await window.surrogateReason.ask({scheme: wallDocument()});
+      if (surrogateAsk.key !== key) return;
+      surrogateAsk.card = card;
+      const box = $("zone-result")?.querySelector(".zv-gobox");
+      if (!box) return;
+      box.querySelector("#zone-surrogate")?.remove();
+      if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
+    }, 250);
+  }
+  return surrogateAsk.card ? window.surrogateReason.line(surrogateAsk.card, "zone-surrogate") : null;
 }
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {

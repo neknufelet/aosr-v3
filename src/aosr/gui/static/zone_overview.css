@@ -668,3 +668,22 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 /* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
 :is(#zone-page,#zone-methods-row) .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box;line-height:1.55;font-size:15px;flex:none}
 :is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
+/* 開始鍵左邊那一行與「看原因」那張卡（#2010，surrogate_reason.js）：行固定在開始鍵左邊，卡往上展開、蓋在頁底列上面。
+   要重建是黃（需要確認），第一次建是淡字，可以沿用只寫一句短的。 */
+#zone-page .zv-foot .zv-gobox{display:grid;grid-template-columns:auto auto;align-items:center;column-gap:14px;row-gap:3px}
+#zone-page .zv-foot .zv-gobox > button.zv-go{grid-column:2;grid-row:1}
+#zone-page .zv-foot .zv-gobox > .zv-why{grid-column:2;grid-row:2;text-align:center}
+#zone-page .zv-foot .zv-gobox > .sr-line{grid-column:1;grid-row:1 / span 2}
+.sr-line{position:relative;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--soft);white-space:nowrap}
+.sr-line[data-state="rebuild"] .sr-text{color:var(--warn)}
+.sr-line button.sr-why{background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:13px;
+  padding:3px 10px;cursor:pointer}
+.sr-line button.sr-why:hover,.sr-line button.sr-why:focus-visible{border-color:var(--ctl-line);outline:none}
+.sr-line .sr-card{position:absolute;right:0;bottom:calc(100% + 12px);z-index:30;width:min(440px,calc(100vw - 48px));white-space:normal;
+  background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);padding:12px 16px 14px;box-shadow:0 6px 18px rgba(0,0,0,.35);
+  font-size:13.5px;line-height:1.6}
+.sr-line .sr-card[hidden]{display:none}
+.sr-card .sr-part + .sr-part{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.sr-card h3{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--soft)}
+.sr-card p{margin:0}
+.sr-card ul{margin:0;padding-left:1.2em}

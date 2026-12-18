@@ -1,0 +1,104 @@
+"""開始鍵左邊「開始前要重建計算資料」那一行與「看原因」那張卡（#2010，接 #1628 的重建原因）。
+
+後端判法照 ``surrogate_slots.rebuild_reason``；這裡把那幾支換成固定答案（伺服器跟考卷同一個行程），只考卡怎麼排、字從哪裡來、
+畫面上不露內部代號（格子代號、檔名、資料夾、英文模型名）。已知原因的字一律是後端常數原句。"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Browser, Page, expect
+
+from aosr.gradient.surrogate_scoring_change import PROGRAM_CHANGED, PURPOSE_CHANGED, SETTINGS_CHANGED
+from aosr.gui import surrogate_reason
+from aosr.gui.surrogate_reason import FIRST_KNOWN, GATE_UNSURE, LINES, NEXT, SETTINGS_UNSURE, reason_card
+from aosr.gui.surrogate_slots import OTHER_PURPOSE_TEXT
+from aosr.reporting.scheme import Scheme
+from tests.engine._input_page_steps import open_example_scheme, open_zone_page
+from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_gradient_browser import _axis_scheme, _clean, _data
+from tests.engine.test_gui_gradient_browser import _serve as _serve_gradient
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
+
+# 畫面上不准出現的：英文內部名、檔名、雜湊、路徑。
+INTERNAL = re.compile(r"surrogate|manifest|npz|slot|receipt|[0-9a-f]{12,}|/|\\|aosr", re.IGNORECASE)
+
+
+def _rebuild(monkeypatch: pytest.MonkeyPatch, problems: tuple[str, ...], *, missing: bool = False, elsewhere: str | None = None) -> None:
+    monkeypatch.setattr(surrogate_reason, "missing_parts", lambda path: ["替身模型"] if missing else [])
+    monkeypatch.setattr(surrogate_reason, "receipt_scoring_problems", lambda path, purpose: problems)
+    reason = elsewhere if missing else ("這份切法的替身不能沿用：" + "；".join(problems) + "，要重建替身" if problems else None)
+    monkeypatch.setattr(surrogate_reason, "rebuild_reason", lambda data_dir, scheme: reason)
+
+
+def test_the_card_has_three_parts_in_the_backend_words(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    scheme = Scheme.model_validate(_axis_scheme().model_dump(mode="json"))
+    _rebuild(monkeypatch, (), missing=True)
+    assert reason_card(tmp_path, scheme) == {"state": "first", "line": LINES["first"], "known": [FIRST_KNOWN],
+                                             "unsure": [GATE_UNSURE], "next": NEXT["first"]}
+    _rebuild(monkeypatch, ())
+    assert reason_card(tmp_path, scheme)["state"] == "reuse"
+    _rebuild(monkeypatch, (SETTINGS_CHANGED, PROGRAM_CHANGED))
+    assert reason_card(tmp_path, scheme) == {"state": "rebuild", "line": "開始前要重建計算資料", "known": [SETTINGS_CHANGED, PROGRAM_CHANGED],
+                                             "unsure": [SETTINGS_UNSURE, GATE_UNSURE], "next": NEXT["rebuild"]}
+    _rebuild(monkeypatch, (), missing=True, elsewhere=OTHER_PURPOSE_TEXT)
+    assert reason_card(tmp_path, scheme)["known"] == [OTHER_PURPOSE_TEXT]
+
+
+def _card_text(page: Page, prefix: str) -> str:
+    card = page.locator(f"#{prefix}-card")
+    expect(card).to_be_visible()
+    text = card.inner_text()
+    assert not INTERNAL.search(text), text
+    return text
+
+
+def test_the_03_footer_line_opens_upwards_and_names_the_reasons(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, browser: Browser) -> None:
+    _rebuild(monkeypatch, (PURPOSE_CHANGED,))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1280) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1280, "height": 800})
+        open_example_scheme(page, base, tmp_path)
+        open_zone_page(page)
+        line = page.locator("#zone-result #zone-surrogate")
+        expect(line.locator("#zone-surrogate-text")).to_have_text("開始前要重建計算資料")
+        why = line.locator("#zone-surrogate-why")
+        expect(why).to_have_text("看原因")
+        go, button = page.locator("#zone-page-search").bounding_box(), why.bounding_box()
+        assert go and button and button["x"] + button["width"] <= go["x"], (button, go)  # 那一行在開始鍵左邊
+        why.click()
+        text = _card_text(page, "zone-surrogate")
+        assert [part for part in ("已知原因", "還不確定", "開始後會做什麼") if part in text] == ["已知原因", "還不確定", "開始後會做什麼"], text
+        assert PURPOSE_CHANGED in text and GATE_UNSURE in text and NEXT["rebuild"] in text
+        card = page.locator("#zone-surrogate-card").bounding_box()
+        assert card and card["y"] + card["height"] <= button["y"], (card, button)  # 往上展開
+        assert card["x"] >= 0 and card["x"] + card["width"] <= 1280
+        expect(why).to_have_attribute("aria-expanded", "true")
+        page.keyboard.press("Escape")
+        expect(page.locator("#zone-surrogate-card")).to_be_hidden()
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_03_footer_says_a_short_line_when_the_data_can_be_reused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, browser: Browser) -> None:
+    _rebuild(monkeypatch, ())
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        open_zone_page(page)
+        expect(page.locator("#zone-surrogate-text")).to_have_text(LINES["reuse"])
+        expect(page.locator("#zone-surrogate-why")).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_the_gradient_page_gives_the_same_card_under_its_own_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, browser: Browser) -> None:
+    data_dir = _data(tmp_path, surrogate=False)
+    with _serve_gradient(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        expect(page.locator("#prepare-hint")).to_be_visible()
+        why = page.locator("#start-reason #start-reason-line-why")
+        expect(why).to_have_text("看原因")
+        why.click()
+        text = _card_text(page, "start-reason-line")
+        assert FIRST_KNOWN in text and NEXT["first"] in text
+        _clean(page, watched.page_errors + watched.console_errors)

@@ -378,12 +378,39 @@ function updateHints() {
   if (!previewHolds() || ownPrep) {
     byId("prepare-hint").hidden = true;
     byId("rebuild-note").hidden = true;
+    showStartReason(false);
     return;
   }
   const surrogate = lastPreview.surrogate;
   const needsRebuild = !surrogate.found && (Boolean(surrogate.needs_rebuild) || (surrogate.missing || []).length === 0);
   byId("prepare-hint").hidden = surrogate.found || needsRebuild;
   byId("rebuild-note").hidden = !needsRebuild;
+  showStartReason(!surrogate.found);
+}
+
+// 「看原因」那張卡（#2010，surrogate_reason.js）：開始之前要先建或重建計算資料時，在那一句底下給按鈕，點開分開寫已知原因、
+// 還不確定的、開始後會做什麼。字由伺服器給；同一份方案、同一次預覽只問一次，晚到的照代號丟掉。
+// 預覽說要重建、卡上卻判可以沿用（上一次開始時被准用閘門拒收、材料跟建的時候對不上，只有開始時才核得出），照預覽講要重建。
+let reasonAsked = null, reasonCard = null;
+const GATE_REFUSED_WORDS = "上一次開始時這份計算資料沒通過檢查，或材料跟建的時候對不上";
+function showStartReason(needed) {
+  const box = byId("start-reason");
+  if (!box || !window.surrogateReason) return;
+  if (!needed) { box.replaceChildren(); return; }
+  const key = `${schemeId}\n${previewedRequest}`;
+  if (reasonAsked !== key) {
+    reasonAsked = key; reasonCard = null;
+    window.surrogateReason.ask({scheme_id: schemeId}).then(card => {
+      if (reasonAsked !== key) return;
+      reasonCard = card;
+      updateHints();
+    });
+  }
+  if (!reasonCard) { box.replaceChildren(); return; }
+  const rebuild = Boolean(lastPreview?.surrogate?.needs_rebuild);
+  const card = rebuild && reasonCard.state !== "rebuild"
+    ? {...reasonCard, state: "rebuild", known: [GATE_REFUSED_WORDS]} : reasonCard.state === "reuse" ? null : reasonCard;
+  box.replaceChildren(...(card ? [window.surrogateReason.line(card, "start-reason-line", {withText: false})] : []));
 }
 
 function showPrepareProgress(prep) {
