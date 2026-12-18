@@ -501,6 +501,7 @@ async function changeInputScheme(load, held = false) {
     planChecking();  // 平面圖判決也是上一份的：新的這份檢查回來之前不拿舊的指控它（審查 #1459 第 2 條）
     ++planSeq;  // 上一份還在路上的那一次作廢：它晚到（含斷線失敗）不准寫到這一份的頂條與訊息列（審查 #1459 第 1 條）
     scheme = nextScheme;
+    window.forgetZoneSurrogate?.();  // 03 頁底「要不要重建計算資料」那一行是上一份的：當場拿掉（#2010 第 1 輪 F3）
     useInputPreview(nextPreview);
     renderForm();
     return true;
@@ -1018,10 +1019,12 @@ async function openScheme(name, held = false, quiet = false) {
   // 開好頁之後從選單打開別份：網址的 ?scheme=／?zones= 還指著上一份，重新整理（或換到 03 再重新整理）又開回它（第五步 5a M3）。
   // 改成這一份，不多一筆瀏覽紀錄。開頁那一串（還沒就緒）不動網址：網址帶的那一份沒打開時，「打開」旁邊講的就是網址那一份。
   const link = new URL(location.href);
+  // 02 帶來的 placement（第幾組擺位）是上一份的，一起拿掉（#2010 第 1 輪 F1）：留著，03 標頭與重新整理後就冒用成這一份的。
   if (document.body.dataset.inputReady === "true" &&
       [link.searchParams.get("scheme"), link.searchParams.get("zones")].some(asked => asked && asked !== name)) {
     link.searchParams.delete("zones");
     link.searchParams.set("scheme", name);
+    link.searchParams.delete("placement");
     history.replaceState(history.state, "", link);
   }
   runEdited = false; dirtyField = "";

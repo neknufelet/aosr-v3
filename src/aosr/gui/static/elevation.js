@@ -956,7 +956,7 @@ function zoneLabels(wall) {
       entry: zoneLibraryMatch(zone.material ?? wallMaterial(wall), wall, key)};
   });
   const ordered = size ? orderedZones(rows, cutSpec().edge_merge_tol_m) : rows;
-  return new Map(ordered.map(({key, entry}, index) => [key, zoneBlockLabel(wall, index + 1, entry)]));
+  return new Map(ordered.map(({key, entry}, index) => [key, zoneBlockLabel(wall, index + 1, entry, key)]));
 }
 window.zoneLabels = zoneLabels;
 // 喇叭與主位先排好位置再畫（#1119）：字的外框用估的寬（14px 字，一字約一個字高），一律留在牆框裡——

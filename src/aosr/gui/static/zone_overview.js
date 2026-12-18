@@ -10,6 +10,7 @@ const WALL_ORDER = ["front", "back", "left", "right"];
 const VPR_WORDS = "鋼板共振吸音";
 const SYMMETRY_TITLE = "左右對稱";
 let overviewOpen = false;
+let openingsOnly = false;       // 右欄「只看門窗」（#2010）：清單只列門窗、3D 與圖上其他區調暗
 let faceOpen = null;            // 03「點了一面之後」（設計稿 IA03b）：正在看哪一面的正視圖；null＝3D 那一層
 let cutting = null;
 let cutGeneration = 0;
@@ -28,6 +29,17 @@ let unsaved = false;            // 這一頁改過、還沒存進檔案（自動
 // 每改一下加一（markUnsaved）：自動存檔不鎖頁，存的路上又改了，那一次存好時不能把「還沒存」拿掉（zonePageSaved 比這個號碼）。
 let unsavedMark = 0;
 function markUnsaved() { unsaved = true; unsavedMark += 1; }
+// 門窗那一區的面板（#2010，zone_opening_panel.js）：這一頁的畫面工具與草稿交給它。
+const openingPanel = zoneOpeningPanel({
+  el: (...args) => el(...args), button: (...args) => button(...args), svg: (...args) => svg(...args), vprWords: text => vprWords(text),
+  select: (...args) => select(...args), markDraftEdited: () => markDraftEdited(), draft: () => draft,
+  dropDraft: () => { draft = null; draftTouched = false; },
+  written: async (text, kind = "ok") => {
+    zoneNote(text, kind); markUnsaved();
+    changing += 1; showChanging();
+    try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
+  },
+});
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
 let keptSaid = "";              // 「開始挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
@@ -106,7 +118,8 @@ function faceZones(wall) {
     const entry = zoneLibraryMatch(zone.material, wall, key), special = zoneSpecialName(entry);
     const box = !size ? null : zone.area === "rectangle" ? screenBox(views[wall], size[0], size[1], zone) : [0, size[0], 0, size[1]];
     const pasted = zone.material.kind === "mounted_on_wall";
-    const opening = special === "門" || special === "窗";
+    // 門窗（#2010）：材料看得出、設計設定有門窗紀錄、或限制判決認到（掛了窗簾、活動板、解鎖後封了窗也還是門窗）。
+    const opening = zoneIsOpening(wall, key, entry);
     const construction = constructionAt(wall, key);
     // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
     // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
@@ -126,6 +139,7 @@ function faceZones(wall) {
     // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
     const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
     item.shown = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
+    item.locked = opening && zoneOpeningLocked(wall, key);  // 門窗鎖著（#2010）：3D 內框黃線加鎖頭、清單與面板寫「已鎖」
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
 }
@@ -755,7 +769,9 @@ function byFace(zones) {
     return {wall, zones: here, whole: face.length > 1 && face.length === here.length && here.every(item => face.includes(item.id))};
   });
 }
-function faceTools(places) {
+// 位置照圖的座標（898 寬那一張）換成圖那一格的百分比：圖跟著右欄變窄縮小時鈕跟著走，不跑出圖外（#2010：1120 寬圖那一欄不出橫捲軸）。
+// 減掉的 24、18 是圖那一欄的留白（.zv-mapwrap 的 padding）：原寸時跟之前用像素擺的一模一樣。
+function faceTools(places, mapHeight) {
   return places.map(place => {
     const tools = el("div", "zv-face-tools"); tools.id = `zone-tools-${place.wall}`; tools.dataset.wall = place.wall;
     if (place.titleRow) tools.dataset.titleRow = "true";
@@ -767,7 +783,8 @@ function faceTools(places) {
       whole.setAttribute("aria-label", `${zoneFaceNaturalName(place.wall)}選整面`);
       tools.append(whole);
     }
-    tools.style.left = `${place.right.toFixed(1)}px`; tools.style.top = `${place.top.toFixed(1)}px`;
+    tools.style.left = `calc(${(place.right / MAP_WIDTH * 100).toFixed(4)}% - 24px)`;
+    tools.style.top = `calc(${(place.top / mapHeight * 100).toFixed(4)}% - 18px)`;
     return tools;
   });
 }
@@ -959,7 +976,9 @@ async function applyMethod(items, method, written = () => {}) {
           changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
             ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
             ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {}),
-            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {})}))})}));
+            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {}),
+            // 門窗紀錄（#2010）照存的送：解鎖封窗、說好的活動板，伺服器看這一份放行。
+            ...(zoneSetting(change.wall, change.zone).opening ? {opening: zoneSetting(change.wall, change.zone).opening} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -1386,7 +1405,7 @@ async function rangesPass(items, method, edits) {
 }
 // 小框現在能不能套用：指定材料與最佳化材料都檢查最深；最佳化材料另看每個選中區套用後的清單。
 function draftProblem(items) {
-  if (!draft || draft.mode === "keep_original") return "";
+  if (!draft || draft.mode === "keep_original" || openingLockedSingle(items)) return "";
   // 選了一筆材料之後又加選別的面：每一面都要用得上那一筆才准套用（逐塊審主線第五步 H2：修前先選牆用的棉、再加選地板，
   // 套用時地板也貼上棉；伺服器對內建材料的位置只當清單用、不擋）。背後那一筆同理（H5）。
   const offFace = id => {
@@ -1416,6 +1435,8 @@ function draftProblem(items) {
 }
 async function applyDraft() {
   const items = chosenItems();
+  const opening = openingRoute(items, draft);  // 鎖著的門窗、或解鎖後放回原樣：走可拆做法那一條（zone_opening_panel.js）
+  if (opening) return openingPanel.applyDraft(opening);
   if (draft.mode !== "search") {
     const method = {mode: draft.mode, materialId: draft.materialChanged ? draft.materialId : ""};
     if (method.mode === "fixed" || method.mode === null) method.depth = draftDepth(items);
@@ -2571,10 +2592,13 @@ function nowMark(items, mode) {
 }
 function fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose) {
   const state = draft.fixedPicker ??= {};
-  const catalog = assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
+  // 鎖著的門窗（#2010）：只列可拆的做法（厚窗簾／厚門簾、活動板／門面貼板），名字照做法叫。
+  const locked = openingLockedSingle(items);
+  const catalog = locked ? openingFixedCatalog(locked)
+    : assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
   const option = entry => materialRow({
     entry,
-    name: entry ? vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "") : "照現在貼的，不換",
+    name: entry ? (locked ? openingChoiceName(locked, entry, vprWords) : vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "")) : "照現在貼的，不換",
     description: entry && fixedDescription(entry),
     role: "radio", state: String(draft.materialId === (entry?.id ?? "")),
     id: `zone-panel-material-${entry?.id ?? ""}`, activate: () => choose("fixed", entry?.id ?? ""),
@@ -2629,7 +2653,9 @@ function panelCard() {
   }
   top.append(title, button("zv-link", "不選", "zone-panel-clear", () => select([])));
   const modesBar = el("div", "zv-modes");
-  header.append(top, modesBar);
+  // 門窗那一區（#2010）：標題底下一條鎖的狀態與解鎖／重新鎖回；鎖著時下面只列可拆的做法（zone_opening_panel.js）。
+  const openingOne = openingSingle(items), lockedOne = openingLockedSingle(items);
+  header.append(top, ...(openingOne ? [openingPanel.lockBar(openingOne)] : []), modesBar);
   const content = el("div", "zv-panel-body");
   if (items.length > 1 || (face.length > 1 && !isWhole)) {
     const each = fold("zone-panel-zones", isWhole ? "整面選區" : "選區明細");
@@ -2651,7 +2677,7 @@ function panelCard() {
   card.append(header, content);
   const ruled = new Set(ruleZones(view.faces, view.roles).map(item => item.id));
   const sameAs = rule && items.every(item => ruled.has(item.id)) ? rule.mode : null;
-  const canKeepMaterial = items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
+  const canKeepMaterial = !lockedOne && items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
   const choose = (mode, materialId = "") => {
     if (draft?.fixedPicker && draft.mode !== mode) draft.fixedPicker.query = "";
     draft = {...untouched(), ...draft, query: draft?.mode === mode ? draft.query : "", mode, materialId, modeChanged: true, materialChanged: Boolean(materialId), rangeRefused: ""};
@@ -2662,9 +2688,11 @@ function panelCard() {
   const applyWords = items.length === 1 ? `套用到 ${items[0].label.name}` : `套用到 ${items.length} 區`;
   const apply = button("zv-btn zv-main-btn", applyWords, "zone-panel-apply", () => action(applyDraft));
   const problem = el("p", "zv-problem zv-panel-problem"); problem.id = "zone-panel-problem"; problem.setAttribute("role", "alert");
+  // 指定材料還沒點一筆：套用按不下去，旁邊中性的一句（不是紅字，也不是綠色的完成）。
+  const pickFirst = el("span", "zv-apply-why", "請先選一種材料"); pickFirst.id = "zone-panel-apply-why";
   const sync = () => {
     const why = draftProblem(items);
-    const ticks = draft?.mode === "search" && panelTicks(items);
+    const ticks = draft?.mode === "search" && !lockedOne && panelTicks(items);
     if (ticks && content.isConnected && !why) {
       const preview = previewCandidates(items, ticks);
       if (preview.rows && JSON.stringify(preview.rows) !== JSON.stringify(content.querySelector("#zone-panel-form")?.candidateRows)) {
@@ -2676,6 +2704,7 @@ function panelCard() {
     }
     problem.textContent = why; problem.hidden = !why;
     apply.disabled = !draft || (draft.mode === "fixed" && !draft.materialId && !canKeepMaterial) || Boolean(why);
+    pickFirst.hidden = !(draft?.mode === "fixed" && !draft.materialId && !canKeepMaterial);
     if (content.isConnected) $("zone-result")?.replaceWith(resultBar(apply.disabled));
   };
   // 三種做法依右欄顯示順序排列。
@@ -2707,21 +2736,24 @@ function panelCard() {
     }
     if (draft?.mode !== mode) continue;
     if (mode === "fixed") fixedPane = fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose);
-    if (mode === "search" && draft?.mode === "search") content.append(...searchForm(items, walls, sync, id => choose("fixed", id)));
+    if (mode === "search" && draft?.mode === "search") {
+      // 「存成我的材料組」放在清單上面（#2010）：底下動作列只留套用與取消。
+      if (!lockedOne) {
+        const raw = panelTicks(items);
+        const save = button("zv-btn zv-save-group", "存成我的材料組", "zone-panel-save-group", () => saveMaterialGroup(items, raw));
+        save.disabled = !raw || raw.lists.every(list => !list.length);
+        content.append(save);
+      }
+      content.append(...(lockedOne ? [openingPanel.searchForm(lockedOne, sync)] : searchForm(items, walls, sync, id => choose("fixed", id))));
+    }
   }
   // 已套用的做法放在指定材料的草稿前，切換做法後仍看得到目前設定。
   if (fixedPane) content.append(fixedPane);
   modesBar.append(optionRows.search, optionRows.fixed, optionRows.keep_original);
   if (draft && draft.mode === null) content.append(deepestRow(items, walls, sync));
   const foot = el("div", "zv-editfoot");
-  if (draft?.mode === "search") {
-    const raw = panelTicks(items);
-    const save = button("zv-btn", "存成我的材料組", "zone-panel-save-group", () => saveMaterialGroup(items, raw));
-    save.disabled = !raw || raw.lists.every(list => !list.length);
-    foot.append(save);
-  }
   sync();
-  if (["search", "fixed"].includes(draft?.mode)) {
+  if (["search", "fixed"].includes(draft?.mode) && !lockedOne) {
     card.append(button("zv-build", "＋ 組一個新的", "zone-panel-build", openMaterialBuilder));
   }
   if (draft?.libraryRetry) {
@@ -2730,7 +2762,7 @@ function panelCard() {
     notice.append(button("zv-link", "重試", "zone-library-retry", refresh)); content.prepend(notice);
   }
   content.append(problem);
-  foot.append(apply, button("zv-btn", "取消", "zone-panel-cancel", () => select([])));
+  foot.append(apply, button("zv-btn", "取消", "zone-panel-cancel", () => select([])), pickFirst);
   card.append(foot);
   return card;
 }
@@ -3105,9 +3137,80 @@ function resultBar(cannotApply) {
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
+  // 開始鍵左邊固定一行：開始前要不要（重）建計算資料，點「看原因」往上展開（#2010，surrogate_reason.js）。
+  const reason = surrogateLine();
+  if (reason) box.prepend(reason);
   if (why) { const line = el("span", "zv-why", why); line.id = "zone-page-search-why"; box.append(line); }
   bar.append(rest, box);
   return bar;
+}
+// 開始鍵左邊那一行（#2010）：照畫面上的這一份（還沒存的也算）問伺服器要不要建、重建計算資料。只有決定「是哪一份計算資料」
+// 的那幾樣變了才重問：方案代號，加上格子代號吃的每一樣（surrogate_slots.slot_document：房間、分區的框、喇叭與座位、
+// 空氣密度與聲速、低頻軸、用途、平面；切了角的房間斜牆照側牆補材質，所以有平面時連各面材料一起算）。
+// 換了一份方案（openScheme 換掉 scheme 那個物件）當下就拿掉上一份的那一行；晚到的回覆照「問的是哪一份物件、現在算出的鍵」核，
+// 對不上就丟（#2010 第 1 輪 F3）。回「還不能判斷」（state null、連不上）不記住：下一次重畫再問，照樣 250 ms 最多一次。
+// 重畫時只畫記著的那一張、而且要還是這一份的；問伺服器等 250 ms 後、03 頁開著才做。
+// 讀的是方案的複本，不用 wallDocument：它先 collect()，把 01 表單（牆面材料、尺寸）寫回方案，重畫或計時器裡偷偷寫
+// 會蓋掉 03 剛改的；沒有分區的那幾面照 wallDocument 的補法補成整面。
+// 每一次發問配一個序號（第 2 輪 F3）：只有最新那一次能畫、能清鍵；A → B → A 前後兩次 A 同鍵，舊的那一次晚到也只能丟。
+const surrogateAsk = {key: null, card: null, owner: null, timer: 0, seq: 0};
+function surrogateDocument() {
+  const document_ = structuredClone(scheme);
+  if (!document_.scene.surface_zones_by_wall) {
+    document_.scene.surface_zones_by_wall = Object.fromEntries(Object.keys(wallNames).map(name =>
+      [name, [{area: "whole_wall", material: structuredClone(wallMaterial(name))}]]));
+    delete document_.scene.impedance_pa_s_per_m_by_wall;
+  }
+  return document_;
+}
+function surrogateKeyNow() {
+  try { return surrogateKey(surrogateDocument()); } catch { return null; }
+}
+function surrogateKey(document_) {
+  const scene = document_?.scene ?? {}, plan = scene.plan ?? null;
+  const zones = Object.entries(scene.surface_zones_by_wall ?? {}).map(([wall, items]) =>
+    [wall, items.map(zone => [zone.id ?? null, zone.u_m ?? null, zone.v_m ?? null, plan ? zone.material ?? null : null])]);
+  return JSON.stringify([document_?.scheme_id ?? null, scene.room_m, zones, document_?.speakers, document_?.receiver_set,
+    document_?.purpose ?? null, plan, scene.density_kg_m3 ?? null, scene.sound_speed_m_s ?? null, scene.low_frequency_axis ?? null]);
+}
+// 換了一份方案：記著的那一張與問到一半的都作廢，畫面上那一行當場拿掉（app.js 換掉 scheme 的那一刻也叫這一支）。
+function forgetSurrogate() {
+  surrogateAsk.key = null; surrogateAsk.card = null; surrogateAsk.owner = scheme; surrogateAsk.seq += 1;
+  $("zone-surrogate")?.remove();
+}
+window.forgetZoneSurrogate = forgetSurrogate;
+function surrogateLine() {
+  if (!window.surrogateReason) return null;
+  if (surrogateAsk.owner !== scheme) forgetSurrogate();
+  // 250 ms 內最多核一次、不重新計時：重畫一直來（連點、判決接連回來）也照樣問得到。
+  if (!surrogateAsk.timer) surrogateAsk.timer = setTimeout(() => { surrogateAsk.timer = 0; askSurrogate(); }, 250);
+  if (!surrogateAsk.card || surrogateKeyNow() !== surrogateAsk.key) return null;
+  return window.surrogateReason.line(surrogateAsk.card, "zone-surrogate");
+}
+function showSurrogate(card) {
+  surrogateAsk.card = card;
+  const box = $("zone-result")?.querySelector(".zv-gobox");
+  if (!box) return;
+  box.querySelector("#zone-surrogate")?.remove();
+  if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
+}
+async function askSurrogate() {
+  if (!overviewOpen) return;
+  if (surrogateAsk.owner !== scheme) forgetSurrogate();
+  let document_;
+  try { document_ = surrogateDocument(); } catch { return; }  // 方案還沒載好：下一次重畫再問
+  const key = surrogateKey(document_), owner = scheme;
+  if (key === surrogateAsk.key && surrogateAsk.card && !$("zone-surrogate")) showSurrogate(surrogateAsk.card);  // 重畫那一下讀不到，補畫
+  if (key === surrogateAsk.key) return;
+  surrogateAsk.key = key;
+  const seq = ++surrogateAsk.seq;
+  showSurrogate(null);
+  const card = await window.surrogateReason.ask({scheme: document_});
+  // 回來時核：中間有別的一次接手（序號不是最新）就不管、什麼都不碰；還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個才畫。
+  // 對不上（中間改過）或還不能判斷：不記住這個鍵，下一次重畫再問（改過又改回原樣也問得到，不當成還在路上）。
+  if (surrogateAsk.seq !== seq) return;
+  if (!card || scheme !== owner || surrogateAsk.owner !== owner || surrogateKeyNow() !== key) { surrogateAsk.key = null; return; }
+  showSurrogate(card);
 }
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
@@ -3215,8 +3318,10 @@ function renderZoneOverview() {
   const priorSide = prior?.closest(".zv-side");
   const sideScroll = priorSide?.scrollTop ?? 0;
   // 點摘要跳到材料後，晚回的候選判決可能增減上方的列或提示。記住這列在右欄的位置。
-  const rowOffset = active?.classList.contains("zv-material") && prior?.contains(active) && priorSide
-    ? active.getBoundingClientRect().top - priorSide.getBoundingClientRect().top : null;
+  // 材料面板中段自己捲（#2010）：照捲的那一格量（中段捲不動時才是右欄）。
+  const priorScroller = [prior?.querySelector(".zv-panel-body"), priorSide].find(node => node && node.scrollHeight > node.clientHeight) ?? priorSide;
+  const rowOffset = active?.classList.contains("zv-material") && prior?.contains(active) && priorScroller
+    ? active.getBoundingClientRect().top - priorScroller.getBoundingClientRect().top : null;
   visibleCurves.disconnect(); pendingSparks.clear();
   // 背景檢查回來時仍是同一組區，保留正在操作的面板或清單卡，只換這次算出的內容。
   const cards = page.querySelectorAll("#zone-panel, .zv-search-group");
@@ -3236,12 +3341,18 @@ function renderZoneOverview() {
   if (samePanel) {
     scrollBody.scrollTop = panelScroll;
     const side = scrollBody.closest(".zv-side");
-    if (side) {
-      side.scrollTop = sideScroll;
-      if (focusedRow?.getClientRects().length) {
-        side.scrollTop += focusedRow.getBoundingClientRect().top - side.getBoundingClientRect().top - rowOffset;
-      }
+    if (side) side.scrollTop = sideScroll;
+    const scroller = [scrollBody, side].find(node => node && node.scrollHeight > node.clientHeight);
+    if (scroller && focusedRow?.getClientRects().length) {
+      scroller.scrollTop += focusedRow.getBoundingClientRect().top - scroller.getBoundingClientRect().top - rowOffset;
     }
+  }
+  // 剛選了另一組區（面板是新的）：面板標題那一段在右欄看得到的範圍下面（視窗矮、頁底兩列時）就把右欄捲到剛好看得到它；
+  // 同一組區的重畫照上面還原，不動（#2010）。
+  if (scrollBody && !samePanel && scrollZone !== selected.join(" ")) {
+    const side = scrollBody.closest(".zv-side"), head = page.querySelector("#zone-panel .zv-panel-head");
+    const over = side && head ? head.getBoundingClientRect().bottom - side.getBoundingClientRect().bottom : 0;
+    if (over > 0) side.scrollTop += over + 8;
   }
   // 材料偏好或判決晚到時，鍵盤仍能在同一區的材料列打開選項。
   const focusedOptions = samePanel && optionsId ? $(optionsId)?.firstElementChild : null;
@@ -3305,9 +3416,12 @@ function overviewParts() {
   const under = el("div", flat ? "zv-under" : "zv-under zv-under-3d");
   if (flat) {
     const {map, legendTop, places, underWidth} = drawMap(faces, roles, room);
-    under.style.top = `${legendTop}px`; under.style.width = `${underWidth}px`;
+    // 圖底下那一條（圖例、分組、明細表）排在圖那一格下面、跟著圖縮（#2010）：不再照 898 寬的原寸用像素擺。
+    under.classList.add("zv-under-flat"); under.style.maxWidth = `${underWidth}px`;
     under.append(legend());
-    mapWrap.append(map, under, ...faceTools(places));
+    const box = el("div", "zv-map-box");
+    box.append(map, ...faceTools(places, legendTop));
+    mapWrap.append(box, under);
   } else {
     const seat = scheme.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
     const markers = [...Object.values(scheme.speakers ?? {}).filter(item => [item?.x, item?.y, item?.z].every(Number.isFinite))
@@ -3316,23 +3430,84 @@ function overviewParts() {
       label: zoneBlockLabel(wall, 1, null), shown: "still"}]]);
     const picture = window.zone3d.view({faces: {...faces, ...Object.fromEntries(corners)}, room, selected,
       toggle: (id, wall) => openFace(wall, zoneCorner(wall) ? null : id), words: item => zoneCorner(item.wall) ? item.label.name : hoverWords(item), markers, scene: scheme,
-      rerender: renderZoneOverview, side: () => openFace(roles.right), flat: () => { window.zone3d.chooseFlat(true); renderZoneOverview(); }});
+      rerender: renderZoneOverview, side: () => openFace(roles.right), flat: () => { window.zone3d.chooseFlat(true); renderZoneOverview(); },
+      dim: item => openingsOnly && !item.opening});
     mapWrap.append(legend(false), picture, under);
   }
+  mapWrap.classList.toggle("zv-openings-only", openingsOnly);
   // 右欄（設計稿 IA03）：左右對稱在最上面；沒選區時列每一面，選了就是那幾區的小框；底下兩格虛線是更深一層。
   const side = el("div", "zv-side");
-  side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
+  side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back), viewFilter(faces));
   side.append(symmetryBox());
   if (symmetryDetail) under.append(symmetryDetailCard());
   under.append(groupDetails(), detailTable());
   if (selected.length) side.append(panelCard());
+  else if (openingsOnly) side.append(el("div", "zv-side-label", "門窗"), openingList(faces));
   else {
     side.append(el("div", "zv-side-label", "每一面"), faceList(faces));
   }
   const bar = el("div", "zv-facebar");
-  bar.append(el("strong", null, flat ? "展開圖" : "全部"));
+  bar.append(el("strong", null, flat ? "展開圖" : "全部"), ...placementTag());
   body.append(bar, mapWrap, side);
   return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
+}
+// 右欄「看哪一面」那一排底下的篩選（#2010）：只看門窗（數量）。不是方格：方格那一排是看哪一面與工具，這一格只是篩。
+function viewFilter(faces) {
+  const count = Object.values(faces).flat().filter(item => item.opening).length;
+  const line = el("label", "zv-view-filter"); line.id = "zone-only-openings-row";
+  const box = el("input"); box.type = "checkbox"; box.id = "zone-only-openings"; box.checked = openingsOnly; box.disabled = !count;
+  box.onchange = () => { openingsOnly = box.checked; renderZoneOverview(); $("zone-only-openings")?.focus({preventScroll: true}); };
+  line.append(box, el("span", null, `只看門窗（${count}）`));
+  return line;
+}
+// 只看門窗時右欄的清單：每一扇一列（哪一面、區名、門或窗、鎖的狀態），點一列打開那一面並選它。
+function openingList(faces) {
+  const list = el("div", "zv-faces zv-opening-list"); list.id = "zone-opening-list";
+  for (const wall of zoneFaceKeys()) for (const item of (faces[wall] ?? []).filter(zone => zone.opening)) {
+    const row = button("zv-face-row zv-opening-row", "", `zone-opening-row-${item.wall}-${item.key}`, () => openFace(item.wall, item.id));
+    const status = openingStatus(item);
+    row.dataset.state = status.state;
+    const words = el("span", "zv-face-count", status.text);
+    row.append(el("span", "zv-face-name", `${zoneFaceName(item.wall)} ${item.label.name}`), words);
+    if (status.state === "locked") words.prepend(openingPanel.lockIcon());
+    list.append(row);
+  }
+  return list;
+}
+// 單牆視圖「回 3D」那一列最右邊的小俯視圖（#2010）：前牆在上，主位朝前牆看，正在看的那一面畫粗線（地板、天花整格填色）。
+function faceCompass(wall, roles) {
+  const role = WALL_ORDER.find(name => roles[name] === wall) ?? wall;
+  const pic = svg("svg", {class: "zv-compass", id: "zone-face-compass", viewBox: "0 0 44 44", width: 44, height: 44, role: "img",
+    "data-role": role, "aria-label": `俯視：前牆在上，主位朝前牆看；${role === "floor" || role === "ceiling" ? "整格" : "粗線"}是${zoneFaceName(wall)}`});
+  // 「前」字放在房間框上面、整個在圖裡（#2010 第 1 輪 F5：舊的基線 4.5、字 6 px，字頂伸出圖外被切、字底碰前牆那條粗線）：
+  // 字 7 px、基線 8.2，字框約 1–9.4；前牆線在 13.5（粗線半寬 1.7，上緣 11.8），中間留 2 px 多。
+  const box = [10, 13.5, 34, 41.5];
+  const edges = {front: [box[0], box[1], box[2], box[1]], back: [box[0], box[3], box[2], box[3]], left: [box[0], box[1], box[0], box[3]], right: [box[2], box[1], box[2], box[3]]};
+  if (role === "floor" || role === "ceiling") pic.append(svg("rect", {class: `zv-compass-fill ${role}`, x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1]}));
+  for (const [name, [x1, y1, x2, y2]] of Object.entries(edges)) {
+    pic.append(svg("line", {class: `zv-compass-wall${name === role ? " on" : ""}`, "data-role": name, x1, y1, x2, y2}));
+  }
+  pic.append(svg("text", {class: "zv-compass-word", x: 22, y: 8.2, "text-anchor": "middle"}, "前"),
+    svg("circle", {class: "zv-compass-seat", cx: 22, cy: 30.5, r: 2.6}),
+    svg("path", {class: "zv-compass-look", d: "M22 27.5 L22 18.5 M19 21.5 L22 18 L25 21.5"}));
+  return pic;
+}
+// 從 02 採用某一組擺位進來（URL ?step=03&scheme=…&placement=N，也同步寫 sessionStorage 的 aosr.placementPick）：
+// 方案代號跟現在打開的這一份對得上、N 是 1 起算的正整數才寫「第 N 組擺位」；沒有、對不上、不是正整數都不寫，不猜（#2010）。
+function placementTag() {
+  const current = scheme?.scheme_id ?? $("save-id")?.value ?? "";
+  const valid = (id, value) => id && id === current && /^[1-9][0-9]*$/.test(String(value ?? "")) ? Number(value) : null;
+  const params = new URLSearchParams(window.location.search);
+  let number = params.get("step") === "03" ? valid(params.get("scheme"), params.get("placement")) : null;
+  if (number === null) {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem("aosr.placementPick") ?? "null");
+      number = stored && typeof stored === "object" ? valid(stored.scheme ?? stored.scheme_id, stored.placement) : null;
+    } catch { number = null; }
+  }
+  if (number === null) return [];
+  const tag = el("span", "zv-placement", `第 ${number} 組擺位`); tag.id = "zone-placement-pick";
+  return [tag];
 }
 // 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
 function faceList(faces) {
@@ -3344,7 +3519,13 @@ function faceList(faces) {
     const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["門窗", count("opening")], ["沒圈", count("still")]]
       .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => openFace(wall));
+    // 滑過、鍵盤移到這一列：3D 上那一面跟著亮（遠的牆平常調暗，#2010）。
+    const hot = on => document.querySelector(`#zone-3d .zv3-face[data-wall="${wall}"]`)?.classList.toggle("zv3-hot", on);
+    row.addEventListener("pointerenter", () => hot(true)); row.addEventListener("pointerleave", () => hot(false));
+    row.addEventListener("focus", () => hot(true)); row.addEventListener("blur", () => hot(false));
     row.append(el("span", "zv-face-name", zoneFaceName(wall)), el("span", "zv-face-count", zoneCorner(wall) ? zoneBlockLabel(wall, 1, null).name : parts.join(" · ")));
+    // 面名還沒回來（#1999）：先不給點，回來重畫時順序可能還會換，點到的不一定是看到的那一面。
+    if (!zoneFacesReady()) { row.disabled = true; row.title = "正在讀這間房的面名"; }
     list.append(row);
   }
   return list;
@@ -3369,8 +3550,11 @@ function tabRow(current, roles, back) {
     return item;
   };
   row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
-  for (const wall of zoneFaceKeys())
-    row.append(tab(zoneFaceName(wall), `zone-tab-${wall}`, () => openFace(wall), current === wall, wall));
+  for (const wall of zoneFaceKeys()) {
+    const face = tab(zoneFaceName(wall), `zone-tab-${wall}`, () => openFace(wall), current === wall, wall);
+    if (!zoneFacesReady()) face.disabled = true;  // 同右欄每一面那幾列（#1999）
+    row.append(face);
+  }
   if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
   const wall = dimensions ? roles.front : faceOpen ?? roles.front;
   const cut = tab("切區", "zone-tab-cut", () => {
@@ -3416,6 +3600,12 @@ function faceDrawing(wall, faces, roles, room) {
   const bottom = oy + height * scale + 22;
   map.append(svg("line", {class: "zv-dim", x1: ox, x2: ox + width * scale, y1: bottom, y2: bottom}),
     svg("text", {class: "zv-dim-word", x: ox + width * scale / 2, y: bottom + 16, "text-anchor": "middle"}, `${shownMetres(width, 2)} m`));
+  // 兩端接哪一面（#2010）：照立面圖真的方向（ZONE_VIEWS 的左右），站在房間裡面向這一面看。
+  const ends = role ? ZONE_VIEWS[wall] : null;
+  if (ends) {
+    map.append(svg("text", {class: "zv-neighbour", id: "zone-face-left-end", "data-wall": ends.left, x: ox, y: bottom + 16, "text-anchor": "start"}, `◂ ${zoneFaceName(ends.left)}`),
+      svg("text", {class: "zv-neighbour", id: "zone-face-right-end", "data-wall": ends.right, x: ox + width * scale, y: bottom + 16, "text-anchor": "end"}, `${zoneFaceName(ends.right)} ▸`));
+  }
   return {map, width, height};
 }
 function faceParts(head, back, faces, roles, room) {
@@ -3425,16 +3615,25 @@ function faceParts(head, back, faces, roles, room) {
   const bar = el("div", "zv-facebar");
   const out = button("zv-face-back", "← 回 3D", "zone-face-back", closeFace);
   const title = el("span", "zv-facebar-title", `${zoneFaceName(wall)} · ${shownMetres(width, 2)} × ${shownMetres(height, 2)} m`);
-  bar.append(out, title);
+  bar.append(out, title, ...placementTag(), faceCompass(wall, roles));
   const mapWrap = el("div", "zv-mapwrap");
   const caption = el("div", "zv-face-caption");
   caption.append(el("span", null, `${zoneFaceName(wall)} · 正視`), legend(false));
+  // 這一面鎖著的門窗（#2010）：正視圖上面寫一句「已鎖，限可拆做法」，點名哪幾區。
+  const locked = (faces[wall] ?? []).filter(item => item.locked);
+  if (locked.length) {
+    const line = el("p", "zv-face-lock"); line.id = "zone-face-lock";
+    line.append(openingPanel.lockIcon(), `${locked.map(item => item.label.name).join("、")} ${OPENING_LOCKED_WORDS}`);
+    caption.append(line);
+  }
+  mapWrap.classList.toggle("zv-openings-only", openingsOnly);
   mapWrap.append(caption, map);
   const side = el("div", "zv-side");
-  side.append(tabRow(wall, roles, back));
+  side.append(tabRow(wall, roles, back), viewFilter(faces));
   side.append(symmetryBox());
   if (symmetryDetail && pairing?.missed?.length) side.append(symmetryDetailCard());  // 正視圖上按「配對細節」也看得到內容
   if (selected.length) side.append(panelCard());
+  else if (openingsOnly) side.append(el("div", "zv-side-label", "門窗"), openingList({[wall]: faces[wall] ?? []}));
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
     if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));

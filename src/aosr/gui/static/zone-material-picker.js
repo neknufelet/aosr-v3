@@ -95,6 +95,7 @@ window.zoneMaterialPicker = (() => {
   function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal, single) {
     const box = node("div", "mp-picked");
     box.id = "zone-panel-picked";
+    if (!ids.length) box.classList.add("mp-empty");  // 還沒選：中性框，不用完成的顏色（#2010）
     const head = node("div", "mp-picked-head");
     const tags = node("div", "mp-tags");
     if (single) {

@@ -73,6 +73,7 @@ from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gui.problem_text import checked_scheme
+from aosr.gui.scheme_snapshot import snapshot_scheme
 from aosr.gui.search_view import held_search
 from aosr.gui.surrogate_slots import missing_parts, rebuild_reason, surrogate_path
 from aosr.gui.systemd_launcher import (
@@ -107,7 +108,6 @@ from aosr.materials.search_library import (
 )
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.stage_three_plan import pinned_corner_materials
 from aosr.runtime import child_process_env, default_jax_cache_dir
 
 JOBS_DIR: Final = "gradient"
@@ -406,21 +406,10 @@ class GradientJobs:
         if moved:
             # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
             raise ValueError("設計設定跟方案對不上（" + "；".join(moved_text(*pair) for pair in moved) + "），先在立面圖重存每一區的做法")
-        if scheme.scene.low_frequency_axis is None:
-            # 方案輸入頁沒有低頻軸這一格，網頁新存的方案是空的；網頁開的搜尋與替身一律用正式擺位搜尋軸（每八度 48 點，
-            # 決策紙 shared-search-flow-v1-stage-two-subset.md 第四節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
-            # 那張紙「拍板」一節老闆另說第三階段材料最佳化要另外列一項驗證、不直接套用擺位搜尋的結論；第三階段先沿用同一條軸
-            # （替身頻率軸照舊從方案的低頻軸起算），換不換軸等那一項驗證。#831 追的是細算發現漏峰或名次翻轉後怎麼回頭修
-            # （實驗二暫緩），不是選軸本身。
-            scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(
-                update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
-            text = scheme.model_dump_json()
-        pinned = pinned_corner_materials(scheme, capabilities=load_capabilities(self.capabilities),
-                                         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
-        if pinned is not scheme:
-            # 非長方形房間（#1403 第四刀 e3）：沒自己給材質的斜牆照這一刻側牆的初始材質寫進快照，第三階段換側牆時斜牆不跟著換。
-            # 建替身與開搜尋都從這裡拿快照，兩邊同一份；方案檔本身不改。
-            scheme, text = pinned, pinned.model_dump_json()
+        # 沒填低頻軸補正式擺位搜尋軸、斜牆照側牆補材質（:mod:`aosr.gui.scheme_snapshot`，03 頁底的草稿也走這一套）；
+        # 都不用補就是同一個物件，快照照原檔位元組。方案檔本身不改。
+        if (snapshot := snapshot_scheme(scheme, self.capabilities)) is not scheme:
+            scheme, text = snapshot, snapshot.model_dump_json()
         return text, scheme, design
 
     def _saved(self, scheme: Scheme) -> dict[str, SurfaceMaterial | MountedOnWall]:

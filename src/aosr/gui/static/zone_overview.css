@@ -387,6 +387,9 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-segment:has(:checked){background:var(--ink);color:var(--sunk)}
 #zone-page .zv-segment input{position:absolute;width:1px;height:1px;left:4px;top:4px;margin:0;padding:0;border:0;opacity:0;z-index:1}
 #zone-page .zv-segment:focus-within{outline:2px solid var(--search);outline-offset:-3px}
+/* 三選一的字離格子左右各留 7 px，放不下就換行置中（#2010 第 1 輪：1280 寬第三格「不貼（原本的牆）」左邊只剩 0.6 px、貼著選中格的斜角）；
+   中文詞不從中間拆，「不貼」與「（原本的牆）」各一行，不留一個「牆）」掛在第二行。 */
+#zone-page .zv-modes .zv-segment{padding-left:7px;padding-right:7px;text-align:center;word-break:keep-all}
 #zone-page .zv-depth::placeholder{color:var(--soft);opacity:1}
 #zone-page .zv-panel-body{flex:1;min-height:0;overflow:auto;padding:10px 16px}
 #zone-page .zv-editfoot{flex:none;margin:0;border-top:1px solid var(--line);padding:10px 16px}
@@ -668,3 +671,107 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 /* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
 :is(#zone-page,#zone-methods-row) .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box;line-height:1.55;font-size:15px;flex:none}
 :is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
+/* 開始鍵左邊那一行與「看原因」那張卡（#2010，surrogate_reason.js）：行固定在開始鍵左邊，卡往上展開、蓋在頁底列上面。
+   要重建是黃（需要確認），第一次建是淡字，可以沿用只寫一句短的。 */
+/* 底列右邊同一列：重建說明（最左）、按不下去的原因（緊貼按鈕左邊，#1342 照稿）、開始鍵。 */
+#zone-page .zv-foot .zv-gobox{display:grid;grid-template-columns:auto auto auto;align-items:center;column-gap:14px}
+#zone-page .zv-foot .zv-gobox > .sr-line{grid-column:1;grid-row:1}
+#zone-page .zv-foot .zv-gobox > .zv-why{grid-column:2;grid-row:1}
+#zone-page .zv-foot .zv-gobox > button.zv-go{grid-column:3;grid-row:1}
+.sr-line{position:relative;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--soft);white-space:nowrap}
+.sr-line[data-state="rebuild"] .sr-text{color:var(--warn)}
+.sr-line button.sr-why{background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:13px;
+  padding:3px 10px;cursor:pointer}
+.sr-line button.sr-why:hover,.sr-line button.sr-why:focus-visible{border-color:var(--ctl-line);outline:none}
+.sr-line .sr-card{position:absolute;right:0;bottom:calc(100% + 12px);z-index:30;width:min(440px,calc(100vw - 48px));white-space:normal;
+  background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);padding:12px 16px 14px;box-shadow:0 6px 18px rgba(0,0,0,.35);
+  font-size:13.5px;line-height:1.6}
+.sr-line .sr-card[hidden]{display:none}
+.sr-card .sr-part + .sr-part{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.sr-card h3{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--soft)}
+.sr-card p{margin:0}
+.sr-card ul{margin:0;padding-left:1.2em}
+/* 門窗鎖（#2010）：鎖著＝黃（要確認才可改）、解鎖未封＝中性、含封窗＝黃底加粗；確認框掛在 body 底下，不在 #zone-page 裡。 */
+#zone-page .zv-lock{display:flex;align-items:center;gap:8px;margin:6px 0 2px;padding:5px 8px;border-left:3px solid var(--warn);background:var(--sunk);font-size:13.5px}
+#zone-page .zv-lock[data-state="open"]{border-left-color:var(--line-strong)}
+#zone-page .zv-lock[data-state="sealed"]{font-weight:600}
+#zone-page .zv-lock-words{flex:1 1 auto;min-width:0}
+#zone-page .zv-lock button.zv-link{font-size:13.5px;white-space:nowrap}
+#zone-page .zv-lock-icon,.zv-lock-icon{flex:none;stroke:currentColor;stroke-width:1.6;fill:none}
+#zone-page .zv-lock-icon rect{fill:currentColor;stroke:none}
+#zone-page .zv-opening-choice{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px}
+#zone-page .zv-opening-choice input{margin:0}
+/* 封了窗＝警示三角（黃底深色驚嘆號）；已解鎖＝開鎖，跟鎖著的閉鎖分得出來（#2010 第 1 輪 F4）。 */
+#zone-page .zv-lock-icon .zv-warn-shape{fill:var(--warn);stroke:none}
+#zone-page .zv-lock-icon .zv-warn-mark{stroke:var(--on-acc);stroke-width:1.6;stroke-linecap:round}
+dialog.zv-dialog{max-width:min(440px,calc(100vw - 48px));padding:18px 20px;border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font-family:var(--sans)}
+dialog.zv-dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog.zv-dialog h2{margin:0 0 8px;font-size:17px}
+dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
+.zv-dialog-actions{display:flex;justify-content:flex-end;gap:10px}
+.zv-dialog-actions button{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;padding:4px 14px;cursor:pointer}
+/* 黃底配深色字（#2010 第 1 輪 F4：淺字配黃底只有 1.37:1，看不清；#16181a 對 --warn 約 10.3:1）。 */
+.zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:#16181a}
+.zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+/* 材料面板三段（#2010）：標題與尺寸固定在上、中段自己捲（min-height:0）、底下動作列獨立；右欄本身不再跟著捲。
+   中段捲到哪一列都是整列：已選那一格不黏在中段頂上（黏著會蓋住第一列），鍵盤移到最上、最下那一列都看得到整列。 */
+/* 視窗矮到放不下面板最小的高度時右欄才捲（平常不溢出、不出捲軸），面板不會被擠成 0 高、整個被切掉。 */
+#zone-page .zv-side:has(> #zone-panel){overflow-y:auto;overflow-x:hidden}
+#zone-page .zv-side > #zone-panel.zv-edit{flex:1 1 0;min-height:300px;height:auto;overflow:hidden}
+#zone-page #zone-panel > .zv-panel-body,#zone-page .zv-edit:has(.mp-view) > .zv-panel-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#zone-page #zone-panel > .zv-editfoot{position:static;flex-wrap:wrap}
+#zone-page #zone-panel .mp-picked{position:static}
+#zone-page #zone-panel .mp-picked.mp-empty{border-color:var(--line-strong);color:var(--soft)}
+#zone-page #zone-panel h2 .mp-zone-size{display:block;margin:2px 0 0}
+/* 尺寸自成一行後標題變寬：窄的右欄（1120 寬）放不下就讓「目前…」與「不選」換到下一行，不被面板右緣切掉。 */
+#zone-page #zone-panel .zv-ehead{flex-wrap:wrap;row-gap:4px}
+#zone-page #zone-panel .zv-apply-why{font-size:13px;color:var(--soft)}
+#zone-page #zone-panel .zv-apply-why[hidden]{display:none}
+#zone-page #zone-panel button.zv-save-group{display:block;margin:0 0 8px}
+#zone-page .zv-foot,#zone-page .zv-foot *{font-variant-numeric:tabular-nums}
+#zone-page .zv-foot .zv-part{white-space:nowrap}
+/* 展開圖與它的「切區／選整面」鈕放同一格（#2010）：鈕的位置是這一格的百分比，圖縮小時一起縮。 */
+#zone-page .zv-map-box{position:relative;width:100%;max-width:898px}
+#zone-page .zv-map-box > svg.zv-map{display:block}
+#zone-page .zv-under.zv-under-flat{position:static;margin-top:12px;min-width:0}
+/* 3D 門窗雙層框與區名（#2010）：外框＝這一區的邊（選到變白），內框鎖著是黃線、旁邊一個深底黃鎖頭；遠的牆調暗，滑過或鍵盤移到才亮。 */
+#zone-page .zv3-open-inner.locked{stroke:var(--warn);stroke-width:2}
+#zone-page .zv3-zone.zv3-opening.selected{stroke:#fff;stroke-width:4}
+#zone-page .zv3-face.zv3-far{opacity:.45;transition:opacity .12s}
+#zone-page .zv3-face.zv3-far:hover,#zone-page .zv3-face.zv3-far:focus-within,#zone-page .zv3-face.zv3-hot,#zone-page .zv3-face.zv3-far:has(.selected){opacity:1}
+#zone-page .zv3-zone.zv3-dim,#zone-page .zv3-block.zv3-dim{opacity:.3}
+#zone-page .zv3-leader{stroke:var(--soft);stroke-width:1;pointer-events:none}
+#zone-page .zv3-lock{pointer-events:none}
+#zone-page .zv3-lock-back{fill:#1b1c1f;stroke:none}
+#zone-page .zv3-lock-shackle{fill:none;stroke:var(--warn);stroke-width:1.6}
+#zone-page .zv3-lock-body{fill:var(--warn)}
+#zone-page button.zv-face-row.zv-hot{background:var(--ctl)}
+/* 展開圖、正視圖的「只看門窗」：門窗以外的區調暗。 */
+#zone-page .zv-openings-only .zv-zone:not(.opening){opacity:.3}
+/* 右欄：看哪一面那一排的工具（展開圖、切區、尺寸表）跟看法分開——前面一條粗分隔、底色不同；底下一格「只看門窗」。 */
+/* 分隔線用 --faint：對牆格那邊（--bg）與工具格（--sunk）都有 3:1 以上，沒按時一眼分得出哪三格是工具（#2010 第 1 輪；
+   --line-strong 只有 2.6:1、2.9:1）。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--faint)}
+:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-tab-cut,#zone-page-close,#dimension-zone-tab-cut,#zone-page-open){background:var(--sunk)}
+/* 按下去的工具格照 app.css 方格的按下樣式（亮底深字），不被上面那行暗底蓋掉；切區按下另有黃底（上面 zv-cut-title 那行）。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-page-close,#zone-page-open)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
+#zone-page .zv-view-filter{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);margin-top:-6px}
+#zone-page .zv-view-filter input{margin:0}
+#zone-page .zv-view-filter:has(input:disabled){color:var(--faint)}
+#zone-page .zv-opening-row .zv-face-count{display:inline-flex;align-items:center;gap:5px}
+#zone-page .zv-opening-row[data-state="locked"] .zv-face-count{color:var(--warn)}
+#zone-page .zv-opening-row[data-state="sealed"] .zv-face-count{color:var(--warn);font-weight:600}
+#zone-page .zv-face-lock{display:flex;align-items:center;gap:6px;margin:4px 0 0;font-size:13px;color:var(--warn)}
+/* 單牆視圖：「回 3D」那一列最右邊的小俯視圖；正視圖底下兩端寫接哪一面。 */
+#zone-page .zv-facebar .zv-compass{margin-left:auto;flex:none}
+#zone-page .zv-compass-wall{stroke:var(--line-strong);stroke-width:1.4}
+#zone-page .zv-compass-wall.on{stroke:var(--ink);stroke-width:3.4}
+#zone-page .zv-compass-fill{fill:var(--line);stroke:none}
+#zone-page .zv-compass-fill.on,#zone-page .zv-compass-fill.floor,#zone-page .zv-compass-fill.ceiling{fill:var(--line-strong)}
+#zone-page .zv-compass-word{fill:var(--soft);font-size:7px}
+#zone-page .zv-compass-seat{fill:var(--ink)}
+#zone-page .zv-compass-look{fill:none;stroke:var(--ink);stroke-width:1.3}
+#zone-page .zv-neighbour{fill:var(--soft);font-size:12px}
+#zone-page .zv-placement{margin-left:10px;padding:1px 8px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink);white-space:nowrap}
+#zone-page .mp-zone-size{white-space:nowrap}
+#zone-page .zv-openings-only .zv3-face.zv3-far:has(.zv3-opening){opacity:1}

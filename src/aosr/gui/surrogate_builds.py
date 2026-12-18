@@ -45,6 +45,10 @@ from aosr.gui.gradient_jobs import (
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments, range_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.zone_design import DesignSettings
+from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
+from aosr.gui.own_files import own_files, scheme_files, surrogate_files
+from aosr.gui.scheme_snapshot import snapshot_scheme
+from aosr.gui.surrogate_reason import reason_card
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme, plan_room as is_plan_room
@@ -411,6 +415,29 @@ class SurrogateBuilds:
             self._save(build)
             return self.view(build)
 
+    def reason(self, body: object) -> dict[str, object]:
+        """開始鍵左邊那一行與「看原因」那張卡（#2010，:mod:`aosr.gui.surrogate_reason`）：帶 ``scheme_id`` 讀存好的那一份，
+        帶 ``scheme`` 是畫面上還沒存的草稿（03 貼什麼頁底）。草稿還驗不過回 ``{"state": None}``（還不能判斷、網頁就不寫這一行）：
+        那是頁面在改的過程，不是請求錯，不回 400 讓瀏覽器記成失敗（方案檢查那一句由平面圖檢查講）。"""
+        given = body if isinstance(body, dict) else {}
+        name = given.get("scheme_id")
+        if isinstance(name, str):
+            own_files(self.data_dir, scheme_files(self.data_dir, name))  # 讀之前先核沒有往外連（第 1 輪 F6）
+            scheme = self.jobs.inputs(name)[1]
+        else:
+            try:
+                scheme = checked_scheme(given.get("scheme"))
+            except SchemeProblemsError:
+                return {"state": None}
+            try:
+                # 草稿跟存好的那一份同一套補法（低頻軸、斜牆），才算得出同一個格子（第 1 輪 F2）。斜牆照側牆補不了
+                # （例如側牆在改到一半時分了區）也是頁面還在改的過程：照樣回「還不能判斷」，不回 400。
+                scheme = snapshot_scheme(scheme, self.jobs.capabilities)
+            except ValueError:
+                return {"state": None}
+        own_files(self.data_dir, surrogate_files(self.data_dir, scheme))  # 三件與別的用途那幾格都先核（第 2 輪 F6）
+        return dict(reason_card(self.data_dir, scheme))
+
 
 # ---- 網址 ----
 
@@ -464,6 +491,14 @@ class SurrogateHandlers:
     async def listing(self, request: Request) -> Response:
         return await self._respond(self.builds.listing)
 
+    async def reason(self, request: Request) -> Response:
+        raw = await request.body()
+        try:
+            body = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return _error("要看重建原因的方案不是 JSON", 400)
+        return await self._respond(lambda: self.builds.reason(body))
+
     async def item(self, request: Request) -> Response:
         build_id = request.path_params["build_id"]
         return await self._respond(lambda: self.builds.get(build_id))
@@ -478,5 +513,6 @@ def surrogate_routes(builds: SurrogateBuilds) -> list[Route]:
     return [Route("/api/gradient/surrogates", handlers.listing),
             Route("/api/gradient/surrogates/{build_id}", handlers.item),
             Route("/api/gradient/surrogates/{build_id}/stop", handlers.stop, methods=["POST"]),
+            Route("/api/gradient/surrogate-reason", handlers.reason, methods=["POST"]),
             Route("/api/gradient/schemes/{name}/surrogate/plan", handlers.preview, methods=["POST"]),
             Route("/api/gradient/schemes/{name}/surrogate", handlers.start, methods=["POST"])]
