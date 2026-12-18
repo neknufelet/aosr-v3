@@ -652,7 +652,7 @@ def test_r1_f3_switching_cards_during_write_back_cannot_mix_groups_and_the_right
         page.locator("#use-first").click()
         route = _until(page, held)
         page.locator("#pr-list button").nth(2).click()
-        assert page.locator("#openings button[data-kind], #purpose button").evaluate_all("nodes => nodes.every((node) => node.disabled)")
+        locked = page.locator("#openings button[data-kind], #purpose button").evaluate_all("nodes => nodes.every((node) => node.disabled)")
         sent = cast(Record, json.loads(cast(str, route.request.post_data)))
         with page.expect_request(lambda request: "step=03" in request.url) as trip:
             route.continue_()
@@ -662,6 +662,7 @@ def test_r1_f3_switching_cards_during_write_back_cannot_mix_groups_and_the_right
         assert (pick["placement"], pick["trial"], pick["total"]) == (1, first["trial"], first["total"])
         found = cast(Record, page.request.get(f"{url}/api/search-jobs/{pick['job_id']}/placements/{first['trial']}").json())
         assert sent["speakers"] == cast(Record, found["placed"])["speakers"]
+        assert locked, "寫回中右欄用途與門窗還收改動"
         assert watched.page_errors == []
 
 
