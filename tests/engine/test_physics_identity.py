@@ -251,9 +251,11 @@ def _physical_table(table: CapabilityTable, change: str) -> CapabilityTable:
 def _physical_change(root: Path, change: str) -> tuple[CapabilityTable, DirectivityDefaults]:
     table, directivity = _table(root), _directivity(root)
     replacements = {
-        "slices": ("aosr.reporting.fem_slices", "divmod(n, slices)", "divmod(n + 1, slices)"),
+        # 連續切段住低頻核心（#2000，fem_slices 只是固定家具關的門面）；改它照樣要換物理身分。
+        "slices": ("aosr.reporting._fem_slices_core", "divmod(n, slices)", "divmod(n + 1, slices)"),
         "operation": ("aosr.physics.totals", "highest + 1", "highest - 1"),
-        "validation": ("aosr.reporting.validation", '"必填"', '"一定要填"'),
+        # 方案關那幾段 #2000 起住 scheme_inputs（validation 轉出同名）；改它照樣要換物理身分。
+        "validation": ("aosr.reporting.scheme_inputs", '"必填"', '"一定要填"'),
         "runtime": ("aosr.runtime", "DEFAULT_PARDISO_THREADS = 1", "DEFAULT_PARDISO_THREADS = 2"),
     }
     if change in replacements:

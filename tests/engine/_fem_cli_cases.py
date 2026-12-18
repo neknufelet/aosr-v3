@@ -14,6 +14,7 @@ from aosr.reporting import fem_slices, physics_stage, scheme_cli
 from tests.engine import _fem_shared_cases as cases
 from tests.engine import _scoring_source_model_control as control
 from tests.engine.test_scheme_pipeline import _many_fem
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 
 def prepare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[Path], list[str]]:
@@ -25,7 +26,7 @@ def prepare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[Path]
     for module, name, fake in control.STAND_INS:
         monkeypatch.setattr(module, name, fake)
     monkeypatch.setattr(physics_stage, "report_capability", lambda table, materials_by_wall: three_lane_report._unchecked_capability())
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", fake_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", fake_slices)
     paths = []
     for name in ("trial", "other"):
         scheme = cases.small_scheme(name).model_copy(update={"purpose": control.PURPOSE})
@@ -86,5 +87,5 @@ def forbid_fem(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         raise AssertionError("帶分片不得求解有限元素")
     monkeypatch.setattr(three_lane_report, "_solve_fem_energies", forbidden)
     monkeypatch.setattr(three_lane_report, "_solve_fem_energy", forbidden)
-    monkeypatch.setattr(fem_slices, "solve_fem_energies_many", forbidden)
+    monkeypatch.setattr(_fem_slices_core, "solve_fem_energies_many", forbidden)
     return calls

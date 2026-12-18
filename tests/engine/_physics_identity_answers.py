@@ -32,6 +32,7 @@ CLOSURE = (
     'aosr.config.three_lane_crossover',
     'aosr.geometry',
     'aosr.geometry.furniture',
+    'aosr.geometry.furniture_kinds',
     'aosr.geometry.plan_walls',
     'aosr.geometry.plan_zones',
     'aosr.geometry.room_shell',
@@ -73,9 +74,11 @@ CLOSURE = (
     'aosr.physics.plan_layer_materials',
     'aosr.physics.plan_report_paths',
     'aosr.physics.receivers',
+    'aosr.physics.reflection_orders',
     'aosr.physics.reflection_screen',
     'aosr.physics.report_facts',
     'aosr.physics.report_furniture',
+    'aosr.physics.report_input',
     'aosr.physics.report_io',
     'aosr.physics.report_measured',
     'aosr.physics.report_output',
@@ -93,6 +96,7 @@ CLOSURE = (
     'aosr.physics.shell_geometric_lane',
     'aosr.physics.shell_late_energy',
     'aosr.physics.shell_paths',
+    'aosr.physics.source_axis',
     'aosr.physics.source_directivity',
     'aosr.physics.third_octave_decay',
     'aosr.physics.three_lane_report',
@@ -105,10 +109,12 @@ CLOSURE = (
     'aosr.physics.wall_reflections',
     'aosr.physics.wall_surfaces',
     'aosr.reporting',
+    'aosr.reporting._fem_slices_core',
     'aosr.reporting.fem_slices',
     'aosr.reporting.furniture_layout',
     'aosr.reporting.physics_stage',
     'aosr.reporting.scheme',
+    'aosr.reporting.scheme_inputs',
     'aosr.reporting.validation',
     'aosr.runtime',
     'aosr.scoring',
@@ -257,4 +263,10 @@ PYTHON_MINOR = (3, 12)
 # PR #2002 第 2 輪（#702）：遮擋交點的 W 先乘離段權重 min(1, L/D)，牆角極短中段不再沿直線伸到房外去擋；
 # 閉包與資料清單不變，模態身分逐字不變，正式 physics_identity_parts 重錄（舊存的物理結果與替身收據需重算）。
 # 同一輪再補：地板鏡像併段的容差加上極短段方向的捨入誤差上界、併段用最長那段的直線；閉包與資料清單不變，重錄。
-CODE_DIGEST = "9cc57d239c3a07387f35b62d3e2491dc9e81f373ea9e28ffe4f7b2fefcd6f19c"
+# #2000 物理變更（僅重組匯入邊界，全部聲學數值、分數、驗證順序與錯誤訊息逐位不變；指揮 2026-12-18 核准在這一支重錄一次）：
+# 有限元素分片身分 fem-v1 的閉包拿掉家具反射、板邊與路徑表一族——報表輸入那一半搬到 report_input、方案關不看家具的那幾段搬到
+# scheme_inputs、家具種類搬到 furniture_kinds、反射階數界線搬到 reflection_orders、聲源種類與軸線搬到 source_axis，原模組照舊轉出同名。
+# 物理閉包多這 5 支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄（舊存的物理結果、低頻分片與替身收據需重算一次）。
+# PR #2006 第 1 輪返工（#2000，數字逐位不變）：低頻核心搬到 _fem_slices_core、fem_slices 只留固定先過家具關的門面（呼叫端換不掉），
+# fem-v1 從核心算起；物理閉包多 _fem_slices_core 一支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "b3d75fe960d3ce771a25b6daa62f42ba6513241bc68bb50fbc37c8a1d31da043"

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -34,6 +35,33 @@ def _wait(page: Page, held: list[Route]) -> Route:
             return held[0]
         page.wait_for_timeout(25)
     raise AssertionError("沒有扣到那一個請求")
+
+
+def _until_prepare_settles(page: Page, url: str) -> None:
+    """等伺服器那一筆準備離開「準備中」（接續開跑做完，或寫明失敗）再推輪詢，照伺服器的狀態等、不照時間等。
+
+    建好的替身由讀狀態的那一次請求（或每秒巡一次的背景監看）接續開跑，開跑做完才回；本機量到推那一格輪詢後
+    ``/api/gradient/jobs`` 3.1 秒才回來，畫面「開跑前核對中」緊接著出來，慢機一慢就超過 ``expect`` 的 5 秒
+    （#2001 雲端：``#job-state`` 5 秒內還是空的）。先在這裡等開跑做完，``expect`` 只量頁面讀到之後畫出來那一段。
+    這裡讀狀態本身也會讓伺服器照檔案接續；沒等到就是伺服器 30 秒還沒開完，照實紅。"""
+    deadline = time.monotonic() + 30
+    while True:
+        reply = page.request.get(f"{url}/api/gradient/jobs")
+        assert reply.ok, reply.text()
+        prepare = reply.json().get("prepare")
+        if prepare is None or prepare["state"] != "preparing":
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(f"伺服器 30 秒內還在準備：{prepare}")
+        page.wait_for_timeout(25)
+
+
+def _poll_page(page: Page) -> None:
+    """推一格頁面輪詢，等它讀到工作清單（準備的狀態跟著清單回來）再往下。"""
+    with page.expect_response(lambda response: response.request.method == "GET"
+                              and urlsplit(response.url).path == "/api/gradient/jobs") as listed:
+        _tick(page)
+    listed.value.finished()
 
 
 def _build_path(unit: str) -> str:
@@ -425,7 +453,8 @@ def test_build_status_and_result_explain_skips_and_read_old_files(browser: Brows
             payload.update(verdict="not_validated", message="留出驗證沒過", within_contract=False)
             write_exit(build_dir / "steps" / "0.exit.json", StepExit(exit_code=4, finished_at=1.0))
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        _tick(page)
+        _until_prepare_settles(page, url)
+        _poll_page(page)
         view = page.request.get(f"{url}{_build_path(unit)}").json()
         assert view["state"] == ("not_validated" if failed else "installed"), view
         if legacy:

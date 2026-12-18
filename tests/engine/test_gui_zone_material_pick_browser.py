@@ -534,14 +534,19 @@ def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to
         # 地圖看得到就開量，雲端慢的時候清單卡還沒排好版，量到零段字（PR #1252 第一跑）；等量得到字再量。
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         page.wait_for_function(f"() => ({_TEXT_STYLES})(document.getElementById('zone-group')).length > 5")
-        card = cast(list[dict[str, object]], page.locator("#zone-group").evaluate(_TEXT_STYLES))
+        card = cast(list[dict[str, object]], page.evaluate(f"() => ({_TEXT_STYLES})(document.getElementById('zone-group'))"))
         page.locator("#zone-whole-yL").click()
         _pick_search(page)
+        # 清單先照勾選畫暫定版，伺服器逐區判決回來才整塊重畫；「目前範圍含 4 款」要判決後那一版才有（#2001 雲端判決晚到，
+        # 量到暫定版就紅在下面「含 4 款」）。點開的小抽屜重畫後照樣開著（zone_overview.js 的 openDetails）。
+        wait_candidates_shown(page)
         page.locator("#zone-panel-picker-search").focus()
         detail = page.locator("#zone-panel-members-glass_wool_48k")
         detail.locator("summary").click()
         expect(detail.locator("[data-member]").first).to_be_visible()
-        panel = cast(list[dict[str, object]], page.locator("#zone-panel").evaluate(_TEXT_STYLES))
+        wait_candidates_shown(page)
+        # 面板每次重畫都整個重建：找面板跟量字在頁內同一段跑完，不用 locator.evaluate 先抓、再另一趟量（同 #2001 第 1 題）。
+        panel = cast(list[dict[str, object]], page.evaluate(f"() => ({_TEXT_STYLES})(document.getElementById('zone-panel'))"))
         assert len(panel) > 30 and len(card) > 5
         assert any("含 4 款" in cast(str, row["words"]) for row in panel)
         depth = page.locator("#zone-panel-depth")

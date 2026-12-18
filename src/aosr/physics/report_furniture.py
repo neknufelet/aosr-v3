@@ -8,7 +8,7 @@ from typing import Annotated, Self, TypeAlias, TypeVar
 from pydantic import BeforeValidator, Field, field_validator, model_validator
 
 from aosr.config.furniture_materials import FURNITURE_MATERIAL_KINDS, FurnitureMaterialName
-from aosr.geometry.furniture import FurnitureKind
+from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.physics.report_facts import FactsModel, NO_BASIS_TEXT, NOT_MEASURED, facts, positive_facts
 
 

@@ -114,7 +114,8 @@ def test_constant_material_has_one_birthplace() -> None:
     root = Path(__file__).resolve().parents[2] / "src" / "aosr"
     actual = set().union(*(_birthplaces(path.read_text(encoding="utf-8"), path.relative_to(root.parent.parent).as_posix())
                           for path in root.rglob("*.py") if path.relative_to(root).parts[0] != "materials"))
-    assert actual == {("src/aosr/physics/report_io.py", "solver_inputs")}
+    # #2000 起輸入那一半住 report_input（report_io 只轉出同名、不再自己建）。
+    assert actual == {("src/aosr/physics/report_input.py", "solver_inputs")}
 
 
 _IMPORT = "from aosr.materials.construction_models import ConstantImpedance\n"

@@ -27,6 +27,7 @@ from tests.engine import _stage_one_cases as stage
 from tests.engine._search_room_loop_cases import layout_for
 from tests.engine.test_gui_input_room_section_browser import ROOM, _write
 from tests.engine.test_search_stage_one_refine import refine
+from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 
 THREE_AXIS_JOB = "8" * 32
 BOARD = {"kind": "constant_impedance", "impedance_pa_s_m": 9123.0}  # 內建庫沒有這一筆：認不出是不是門窗
@@ -79,7 +80,7 @@ def _placed_plan_slices(*, frame: PlanFrame, candidates: Mapping[str, tuple[Mapp
 def three_axis_store(root: Path, monkeypatch: pytest.MonkeyPatch, *, cut_m: float = 0.5) -> SearchStore:
     """決賽 5 間、第 2 間真牆重算失敗、第 1 間附近擺位有一組不可估。"""
     from aosr.reporting import fem_slices
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _placed_plan_slices)
+    monkeypatch.setattr(_fem_slices_core, "solve_plan_fem_energies_many", _placed_plan_slices)
     project = three_axis_project(cut_m=cut_m)
     source = search.make_store(root / "source", budget=24, layout=layout_for())
     settings = SearchSettings.model_validate(source.settings.model_dump(mode="json") | {"purpose": project.purpose,
