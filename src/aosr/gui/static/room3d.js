@@ -172,13 +172,18 @@ function ringWalls(ring, segments, frontWall, plan, Lx, Ly) {
   const depthAxis = frontWall[0] === "x" ? 0 : 1, across = 1 - depthAxis;
   const [leftWall, rightWall] = SIDE[frontWall];
   const coordinate = (wall) => (wall.endsWith("0") ? 0 : across ? Ly : Lx);
+  // 前牆兩端都在前牆線上，靠左牆那條線的那一端是左端；接在左端的那一邊就是左邊（審查 r2：不拿整邊的平均座標比房間中線，
+  // 左牆深內推加切角時平均座標會跨過中線，整邊被當成右邊）。
+  const [frontStart, frontEnd] = edge(ends[0]);
+  const leftEnd = Math.abs(frontStart[across] - coordinate(leftWall)) < Math.abs(frontEnd[across] - coordinate(leftWall)) ? frontStart : frontEnd;
   for (const [from, to] of [ends, [ends[1], ends[0]]]) {
     const run = [];
     for (let i = (from + 1) % n; i !== to; i = (i + 1) % n) run.push(i);
     if (from === ends[1]) run.reverse();  // 從後牆出發的那一邊倒過來：一律從前排到後
     if (!run.length || run.length > 3) { run.forEach(i => { names[i] = null; }); continue; }
-    const points = run.flatMap(edge), middle = points.reduce((sum, point) => sum + point[across], 0) / points.length;
-    const left = Math.abs(middle - coordinate(leftWall)) <= Math.abs(middle - coordinate(rightWall));
+    // 伺服器已標了這一邊的側牆名就照它，不改寫成另一邊；沒有才看這一邊接在前牆哪一端。
+    const listedSide = run.map(i => names[i]).find(name => name === leftWall || name === rightWall);
+    const left = listedSide ? listedSide === leftWall : (from === ends[0] ? frontEnd : frontStart) === leftEnd;
     const sideWall = left ? leftWall : rightWall, word = left ? "left" : "right";
     let at = run.length === 3 ? 1 : 0;
     if (run.length === 2) {
