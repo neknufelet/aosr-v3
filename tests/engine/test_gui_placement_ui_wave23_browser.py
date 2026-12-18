@@ -723,6 +723,27 @@ def test_r1_f4_an_opening_gone_since_the_search_locks_adopt(browser: Browser, tm
         assert watched.page_errors == []
 
 
+@pytest.mark.parametrize("sent", ["with_choices", "without_choices"])
+def test_r1_f4_an_opening_added_since_the_search_locks_adopt(browser: Browser, tmp_path: Path, saved: SchemeResult, sent: str) -> None:
+    """F4（c）另一個方向：搜尋之後方案多了一扇門（地板整面改成門）。開跑帶了處置（照記錄比）、沒帶（照那一場的方案快照比）都要判成
+    要重新搜，不准當成全部原樣放行。"""
+    body: Record | None = {"openings": [{"wall": "y0", "key": "w1", "kind": "original"}]} if sent == "with_choices" else None
+    with _board(browser, tmp_path, saved, body=body) as (watched, _, data_dir):
+        page = watched.page
+        _stale_off(page)
+        path = data_dir / "schemes" / f"{NAME}.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        walls = cast(dict[str, list[Record]], document["scene"]["surface_zones_by_wall"])
+        door = next(zone for zone in walls["yL"] if zone.get("id") == "d1")["material"]
+        walls["floor"][0]["material"] = door
+        path.write_text(json.dumps(document), encoding="utf-8")
+        page.reload()
+        _drawn(page)
+        expect(page.locator('#openings [data-opening="floor:whole_wall"]')).to_have_count(1)
+        _stale_on(page, "地板門是搜尋之後才有的")
+        assert watched.page_errors == []
+
+
 def test_r1_f4_a_construction_removed_from_the_library_shows_no_stand_in_and_locks_adopt(
         browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
     """F4（d）：存著的活動板從材料庫刪掉了：下拉不准看起來選著第一筆、本文卻送舊的那一筆；判成不可採用，就地重選後送的就是畫面上那一筆。"""

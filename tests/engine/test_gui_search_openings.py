@@ -243,3 +243,20 @@ def test_r1_f10_a_linked_jobs_folder_is_refused_before_anything_is_written(tmp_p
         jobs.start(NAME, _body() | {"openings": [{"wall": "y0", "key": "w1", "kind": "heavy_curtain"}]})
     assert str(tmp_path) not in str(refused.value)
     assert list(outside.iterdir()) == [] and launcher.launched == []
+
+
+def test_r1_f4_a_search_started_without_choices_still_lists_its_openings_from_its_snapshot(tmp_path: Path) -> None:
+    """F4（c）雙向：開跑沒帶門窗處置（方案當時一扇都沒選、或畫面還沒讀到），工作資料夾沒有處置記錄；那一場交給搜尋的方案快照
+    還在，照快照列出開跑時有哪幾扇（全部原樣、帶指紋），之後多一扇門網頁才比得出來。連快照也沒有的舊搜尋才是 absent。"""
+    from aosr.gui.search_openings import searched_places
+    jobs = _jobs(tmp_path, FakeLauncher())
+    write_scheme(tmp_path)
+    items = _items(opening_facts(tmp_path, scheme_from_document(opening_document())))
+    job_id = cast(str, jobs.start(NAME, _body())["job_id"])
+    folder = tmp_path / "search-jobs" / job_id
+    assert not (folder / SEARCHED_FILE).exists()
+    places = searched_places(tmp_path, folder, NAME)
+    assert places["state"] == "done"
+    assert {(p["wall"], p["key"], p["original_mark"]) for p in cast(list[Record], places["places"])} == {
+        (item["wall"], item["key"], item["original_mark"]) for item in items}
+    assert searched_choices(tmp_path, folder, NAME) == {"state": "done", "reason": "", "openings": []}
