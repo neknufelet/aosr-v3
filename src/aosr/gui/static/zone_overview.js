@@ -3159,8 +3159,8 @@ function surrogateKey(document_) {
 }
 function surrogateLine() {
   if (!window.surrogateReason) return null;
-  clearTimeout(surrogateAsk.timer);
-  surrogateAsk.timer = setTimeout(askSurrogate, 250);
+  // 250 ms 內最多核一次、不重新計時：重畫一直來（連點、判決接連回來）也照樣問得到。
+  if (!surrogateAsk.timer) surrogateAsk.timer = setTimeout(() => { surrogateAsk.timer = 0; askSurrogate(); }, 250);
   if (!surrogateAsk.card || surrogateKeyNow() !== surrogateAsk.key) return null;
   return window.surrogateReason.line(surrogateAsk.card, "zone-surrogate");
 }

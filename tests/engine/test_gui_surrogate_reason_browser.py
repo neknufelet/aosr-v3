@@ -170,3 +170,20 @@ def test_the_03_footer_drops_the_old_line_as_soon_as_the_scheme_changes(monkeypa
         page.wait_for_timeout(400)
         expect(page.locator("#zone-result #zone-surrogate")).to_have_count(0)
         assert watched.page_errors == []
+
+
+def test_the_03_footer_line_still_comes_while_the_page_keeps_redrawing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, browser: Browser) -> None:
+    """頁面每 100 ms 重畫一次（連點、判決接連回來）：那幾樣變了之後照樣問得到、寫得出那一行
+    （修前每次重畫都把 250 ms 的等待重新計時，重畫一直來就永遠不問，開始鍵旁邊一直空著）。"""
+    _rebuild(monkeypatch, (PURPOSE_CHANGED,))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1280) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        open_zone_page(page)
+        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("開始前要重建計算資料")
+        page.evaluate("""() => { scheme.purpose = scheme.purpose === 'listening' ? 'mixing' : 'listening';
+            window.renderZoneOverview(); window.__redraw = setInterval(() => window.renderZoneOverview(), 100); }""")
+        expect(page.locator("#zone-result #zone-surrogate")).to_have_count(0)
+        expect(page.locator("#zone-result #zone-surrogate")).to_have_count(1, timeout=5000)
+        page.evaluate("() => clearInterval(window.__redraw)")
+        assert watched.page_errors == []
