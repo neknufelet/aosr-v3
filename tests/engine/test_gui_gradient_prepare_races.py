@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,32 +29,72 @@ from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _fin
 from tests.engine.test_gui_gradient_prepare import ASCII_TOKEN, _finish_build, _prepare
 
 
-def _hold_job_lock_on_claim(
-    prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
-) -> tuple[threading.Event, threading.Event, threading.Event, threading.Thread]:
-    """在寫入 start_attempted=True 時由另一執行緒搶下工作鎖，讓自動開跑卡在進工作鎖之前。"""
-    want_lock = threading.Event()
-    lock_held = threading.Event()
-    release_lock = threading.Event()
+# 純同步等待的上限（#2019）：事件一到就返回，綠的時候不會變慢；只有真的卡死才到期，到期一律當紅，不悄悄放掉競態窗口。
+# 舊寫法 3～6 秒在雲端冷啟動（該行程第一次走完準備替身與開跑）時會提早到期，連三紅在 lock_held.wait。
+SYNC_WAIT_S = 60.0
 
-    def hold_lock() -> None:
-        if want_lock.wait(timeout=5.0):
-            with prep.jobs.lock:
-                lock_held.set()
-                release_lock.wait(timeout=6.0)
 
-    locker = threading.Thread(target=hold_lock, daemon=True)
-    locker.start()
-    real_write = prep._write
+def _signal_launch_rounds(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """每一輪自動開跑（``_launch_after_claim``）跑完就設起的事件：負向斷言「沒有開搜尋」要等這一輪真的結束才算數，
+    不靠固定睡眠（機器慢時睡完舊執行緒還沒走到開跑，斷言會先過，等於沒考）。"""
+    done = threading.Event()
+    real_launch = prep._launch_after_claim
 
-    def intercept_write(record: PendingPrepare) -> None:
-        real_write(record)
-        if record.start_attempted:
-            want_lock.set()
-            assert lock_held.wait(timeout=3.0)
+    def launch_and_signal(
+        record: PendingPrepare,
+        log_tail: tuple[str, ...],
+        claimed_box: list[PendingPrepare],
+        before_launch: Callable[[], None],
+        after_job_lock: Callable[[], None],
+    ) -> None:
+        try:
+            real_launch(record, log_tail, claimed_box, before_launch, after_job_lock)
+        finally:
+            done.set()
 
-    monkeypatch.setattr(prep, "_write", intercept_write)
-    return want_lock, lock_held, release_lock, locker
+    monkeypatch.setattr(prep, "_launch_after_claim", launch_and_signal)
+    return done
+
+
+class _JobLockHolder:
+    """寫完 start_attempted=True 的那一刻才起一條執行緒搶下工作鎖，讓自動開跑卡在進工作鎖之前。
+
+    #2019：舊寫法在建立時就起執行緒、只等 5 秒要不要搶鎖，雲端冷啟動時 ``prep.start()`` 加上建替身收尾就超過 5 秒，
+    執行緒先放棄，寫鎖定那一刻再也沒人搶鎖。改成在寫鎖定時才起執行緒；放鎖只由考卷觸發，等放鎖逾時算紅。"""
+
+    def __init__(self, prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.held = threading.Event()
+        self.release = threading.Event()
+        self._released_on_signal: list[bool] = []
+        self._started = threading.Event()
+        self._thread = threading.Thread(target=self._hold, args=(prep,), daemon=True)
+        real_write = prep._write
+
+        def intercept_write(record: PendingPrepare) -> None:
+            real_write(record)
+            if record.start_attempted and not self._started.is_set():
+                self._started.set()
+                self._thread.start()
+                assert self.held.wait(timeout=SYNC_WAIT_S)
+
+        monkeypatch.setattr(prep, "_write", intercept_write)
+
+    def _hold(self, prep: GradientPrepare) -> None:
+        with prep.jobs.lock:
+            self.held.set()
+            self._released_on_signal.append(self.release.wait(timeout=SYNC_WAIT_S))
+
+    def join_released(self) -> None:
+        """等搶鎖執行緒放鎖離開，並核對是考卷叫它放的（不是等到逾時自己放掉）。"""
+        self._thread.join(timeout=SYNC_WAIT_S)
+        assert not self._thread.is_alive(), "搶鎖執行緒放鎖後沒有結束"
+        assert self._released_on_signal == [True], "搶鎖執行緒等放鎖逾時自己放掉了，這一題沒考到等鎖期間的競態"
+
+    def cleanup(self) -> None:
+        """無論成敗都放鎖並回收執行緒，不留著工作鎖卡住後面的 close()。"""
+        self.release.set()
+        if self._started.is_set():
+            self._thread.join(timeout=SYNC_WAIT_S)
 
 
 def test_restart_interrupt_after_claim_and_before_job_lock_blocks_auto_start(
@@ -63,28 +103,28 @@ def test_restart_interrupt_after_claim_and_before_job_lock_blocks_auto_start(
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     old_prep = _prepare(data_dir, launcher, poll_interval=0.02)
-    want_lock, lock_held, release_lock, locker = _hold_job_lock_on_claim(old_prep, monkeypatch)
+    holder = _JobLockHolder(old_prep, monkeypatch)
+    launch_round_done = _signal_launch_rounds(old_prep, monkeypatch)
     new_prep: GradientPrepare | None = None
     try:
         started = old_prep.start(NAME, GradientRequest())
         build_id = str(cast(Record, started["build"])["build_id"])
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
-        assert lock_held.wait(timeout=3.0)
+        assert holder.held.wait(timeout=SYNC_WAIT_S)
         time.sleep(0.05)
 
         # 舊監視已寫下 start_attempted 且正等工作鎖，此時新伺服器開機把這筆標成中斷
         new_prep = _prepare(data_dir, launcher, poll_interval=10.0)
         assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
 
-        release_lock.set()
-        locker.join(timeout=3.0)
-        time.sleep(0.15)
+        holder.release.set()
+        holder.join_released()
+        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "舊執行緒拿到工作鎖後這一輪自動開跑沒有結束"
         assert len(launcher.launched) == 1
         assert cast(Record, new_prep.status()["prepare"])["state"] == "interrupted"
     finally:
-        want_lock.set()
-        release_lock.set()
+        holder.cleanup()
         old_prep.close()
         if new_prep is not None:
             new_prep.close()
@@ -96,27 +136,28 @@ def test_close_after_claim_and_before_job_lock_blocks_auto_start_within_5s(
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
     prep = _prepare(data_dir, launcher, poll_interval=0.02)
-    want_lock, lock_held, release_lock, locker = _hold_job_lock_on_claim(prep, monkeypatch)
-    timer = threading.Timer(0.25, release_lock.set)
+    holder = _JobLockHolder(prep, monkeypatch)
+    launch_round_done = _signal_launch_rounds(prep, monkeypatch)
+    timer = threading.Timer(0.25, holder.release.set)
     try:
         started = prep.start(NAME, GradientRequest())
         build_id = str(cast(Record, started["build"])["build_id"])
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
-        assert lock_held.wait(timeout=3.0)
+        assert holder.held.wait(timeout=SYNC_WAIT_S)
         time.sleep(0.05)
 
         timer.start()
         t0 = time.monotonic()
         prep.close()
         elapsed = time.monotonic() - t0
-        locker.join(timeout=3.0)
+        holder.join_released()
         assert elapsed < 5.0, f"close() 等了 {elapsed:.2f} 秒，超過 5 秒上限"
+        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "關站後這一輪自動開跑沒有結束"
         assert len(launcher.launched) == 1
     finally:
         timer.cancel()
-        want_lock.set()
-        release_lock.set()
+        holder.cleanup()
         prep.close()
 
 
@@ -170,12 +211,14 @@ def test_old_prepare_terminal_commit_does_not_overwrite_newer_prepare_record(
     prep = _prepare(data_dir, launcher, poll_interval=10.0)
     before_commit = threading.Event()
     allow_commit = threading.Event()
+    commit_released_on_signal: list[bool] = []
     real_commit = prep._commit_after_launch
 
     def paused_commit(target_build_id: str, updated: PendingPrepare, *, claimed: bool) -> None:
         if not before_commit.is_set():
             before_commit.set()
-            allow_commit.wait(timeout=5.0)
+            # 等放行逾時就照寫：舊終局會在 build2 開出來之前落地，整題照綠卻沒考到，所以記下是不是考卷放行的（#2019）
+            commit_released_on_signal.append(allow_commit.wait(timeout=SYNC_WAIT_S))
         real_commit(target_build_id, updated, claimed=claimed)
 
     monkeypatch.setattr(prep, "_commit_after_launch", paused_commit)
@@ -188,7 +231,7 @@ def test_old_prepare_terminal_commit_does_not_overwrite_newer_prepare_record(
 
         worker = threading.Thread(target=prep.advance, daemon=True)
         worker.start()
-        assert before_commit.wait(timeout=3.0)
+        assert before_commit.wait(timeout=SYNC_WAIT_S)
 
         # 舊搜尋先結束，刪掉替身並開第二筆準備（build2）
         jobs = prep.jobs.listing()["jobs"]
@@ -200,14 +243,16 @@ def test_old_prepare_terminal_commit_does_not_overwrite_newer_prepare_record(
         assert build2 != build1
 
         allow_commit.set()
-        worker.join(timeout=3.0)
+        worker.join(timeout=SYNC_WAIT_S)
+        assert not worker.is_alive(), "舊準備寫終局的執行緒沒有結束"
+        assert commit_released_on_signal == [True], "舊準備等放行逾時自己寫了終局，這一題沒考到延遲寫終局"
         current = prep._read()
         assert current is not None
         assert current.build_id == build2 and current.state == "preparing"
     finally:
         allow_commit.set()
         if worker is not None:
-            worker.join(timeout=3.0)
+            worker.join(timeout=SYNC_WAIT_S)
         prep.close()
 
 
@@ -375,6 +420,7 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
     closers: list[threading.Thread] = []
     real_active = prep.jobs.active_job
     armed = threading.Event()
+    launch_round_done = _signal_launch_rounds(prep, monkeypatch)
 
     def active_job() -> str | None:
         # 只在自動開跑那一路（GradientJobs.start 裡查忙）插隊；輪詢清單那一路照常。
@@ -386,7 +432,7 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
                 closer = threading.Thread(target=prep.close, daemon=True)
                 closer.start()
                 closers.append(closer)
-                deadline = time.monotonic() + 3.0
+                deadline = time.monotonic() + SYNC_WAIT_S
                 while not prep._stop.is_set() and time.monotonic() < deadline:
                     time.sleep(0.01)
         return real_active()
@@ -398,11 +444,11 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
         _place_surrogate(data_dir, _axis_scheme())
         armed.set()
         _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + SYNC_WAIT_S
         while armed.is_set() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not armed.is_set(), "自動開跑沒有走到查忙那一步，這一題沒考到空檔"
-        time.sleep(0.3)
+        assert launch_round_done.wait(timeout=SYNC_WAIT_S), "插隊之後這一輪自動開跑沒有結束"
         assert len(launcher.launched) == 1, f"被判{'中斷' if cut_in == 'interrupt' else '關站'}之後還開了搜尋：{launcher.launched}"
         assert not [path for path in (data_dir / "gradient").iterdir() if (path / "scheme.json").is_file()
                     and not (path / "job.json").is_file()], "沒開跑卻留下半套工作資料夾"
@@ -410,6 +456,6 @@ def test_an_interrupt_or_close_while_checking_busy_still_blocks_auto_start(
         armed.clear()
         prep.close()
         for closer in closers:
-            closer.join(timeout=6.0)
+            closer.join(timeout=SYNC_WAIT_S)
         for other in others:
             other.close()
