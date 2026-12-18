@@ -509,6 +509,7 @@ function renderGo() {
   if (!bar.hidden) bar.style.setProperty("--p", String(words.part));
   const line = byId("room-search-eta");
   line.textContent = words ? words.text : fixed ? formSize() : eta(Number(budget.value));
+  line.dataset.kind = !words && fixed ? "size" : "";  // 自訂房沒有橘鈕，要算的尺寸也不寫（app.css）
   line.title = words && job.state === "searching"
     ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
   const link = byId("to-step-02"), row = rooms?.rooms?.[chosen], other = aside === null ? null : rooms?.others?.[aside];
@@ -647,6 +648,7 @@ async function choose(index, other = false) {
   byId("room-search-result").hidden = false;
   const row = picked(), three = threeAxis(), called = other ? "沒進決賽的一間" : three ? `決賽第 ${index + 1} 間` : `第 ${index + 1} 間`;
   pickedTrial = row.trial;
+  if (!row.curves) row.unread = false;  // 上次讀不到、這次重讀：讀的時候寫讀取中，讀到了不再掛著「讀取失敗」
   markPicked();
   const pick = byId("room-search-pick");
   pick.replaceChildren();

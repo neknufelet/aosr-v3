@@ -259,7 +259,7 @@ body:has(#setup-tab-search[aria-pressed=false]) #room-search-detail{display:none
 
 #room-search-detail .plan{display:block;width:100%;max-width:348px;height:auto}
 #room-search-detail .plan text{font-size:11px}
-/* 寬螢幕：上排平面圖那一欄照視窗等比放大，對照表的數字不再離項目名一大段（#2004）。 */
+/* 寬螢幕：上排平面圖那一欄照視窗等比放大，右邊對照表變窄、數字離項目名的空白縮小（#2004）。 */
 @media (min-width:1441px){
   #room-search-detail .s1-top{grid-template-columns:clamp(335px,28vw,510px) minmax(0,1fr)}
   #room-search-detail .plan{max-width:100%}
@@ -303,6 +303,7 @@ body:has(#setup-tab-search[aria-pressed=false]) #room-search-detail{display:none
 /* 檢視中哪一間（跟「用第 N 間到 02」分開寫，#2004） */
 #room-search-viewing{font-size:13px;color:var(--soft);white-space:nowrap}
 #room-search-viewing[hidden],body[data-custom-room] #room-search-viewing{display:none}
+body[data-custom-room] #room-search-eta[data-kind=size]{display:none}
 #step-next #to-step-02[aria-disabled]{border-color:var(--line-strong);color:var(--faint);cursor:not-allowed}
 @media (max-width:1240px){
   #room-search-detail .vs :is(td,th){padding:4px;font-size:12.5px}
