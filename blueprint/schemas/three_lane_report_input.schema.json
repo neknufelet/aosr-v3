@@ -89,13 +89,7 @@
           "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
         },
         "yaw_deg": {
-          "description": "絕對直角轉向：0 度寬沿 x、深沿 y；只收 0／90／180／270",
-          "enum": [
-            0.0,
-            90.0,
-            180.0,
-            270.0
-          ],
+          "description": "絕對轉向：0 度寬沿 x、深沿 y；只收 0／90／180／270，固定側反射板另收 [0, 360) 的任意角度",
           "quantity": "轉角",
           "reference": "房間 x 軸為寬度方向，繞垂直軸逆時針",
           "title": "Yaw Deg",
@@ -105,9 +99,9 @@
         },
         "tilt_deg": {
           "default": 0.0,
-          "description": "天雲前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
+          "description": "天雲與側板前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
           "quantity": "傾角",
-          "reference": "水平為 0；只有天雲可非零",
+          "reference": "水平為 0；只有天雲與側板可非零",
           "title": "Tilt Deg",
           "type": "number",
           "unit": "deg",
@@ -382,13 +376,14 @@
       "type": "object"
     },
     "FurnitureKind": {
-      "description": "家具種類；沙發／座椅貼地，其餘只表示懸空的板。",
+      "description": "家具種類；沙發／座椅貼地，其餘只表示懸空的板。\n\n側板（#2013）只從方案的 ``side_panels`` 成對展開而來，不能當一件家具單獨擺；它是唯一准任意水平偏角的種類。",
       "enum": [
         "sofa",
         "chair",
         "coffee_table",
         "desk",
-        "ceiling_cloud"
+        "ceiling_cloud",
+        "side_panel"
       ],
       "title": "FurnitureKind",
       "type": "string"

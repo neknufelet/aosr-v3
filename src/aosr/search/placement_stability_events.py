@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ
 from aosr.config.quality_targets import QualityPurpose
-from aosr.geometry.furniture import FaceDirection, FurnitureBox, Vec3
+from aosr.geometry.furniture import FaceDirection, FurnitureBox, PanelFace, Vec3, face_name
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
@@ -32,7 +32,7 @@ class FurniturePath(BaseModel):
 
     wall_sequence: tuple[str, ...]
     furniture_id: str | None = None
-    furniture_face: FaceDirection | None = None
+    furniture_face: FaceDirection | PanelFace | None = None
     reflection_point_m: Vec3 | None = None
     direction_angles: PathAngles
     relative_direct_energy: tuple[float, ...]
@@ -148,7 +148,7 @@ def _boundary_distance(gaps: tuple[float, ...]) -> float:
 def _edge_distance(row: FurniturePath, box: FurnitureBox) -> float:
     if row.furniture_face is None or row.reflection_point_m is None:
         raise ValueError("家具列缺面或反射點")
-    face = next(item for item in box.faces if item.direction == FaceDirection(row.furniture_face))
+    face = next(item for item in box.faces if item.direction == face_name(row.furniture_face))
     # 不帶正負：反射點滑出板外照樣回到邊的距離；兩條相鄰邊都超出時是到角，不是只看到比較近的那一條邊。
     return _boundary_distance(tuple(length / 2.0 - abs(offset) for offset, length
                                     in zip(face.edge_offsets(row.reflection_point_m), face.edge_lengths_m, strict=True)))

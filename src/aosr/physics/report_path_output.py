@@ -13,7 +13,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from aosr.geometry.shoebox import WALL_SEQUENCE_ORDER
-from aosr.geometry.furniture import FaceDirection
+from aosr.geometry.furniture import FaceDirection, PanelFace
 from aosr.config.furniture_materials import FurnitureMaterialName
 from aosr.physics.report_furniture import FiniteCoordinate
 from aosr.physics.report_facts import (
@@ -91,8 +91,9 @@ class PathRow(FactsModel):
     )
     furniture_id: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None,
         json_schema_extra=facts("家具代號", "1", "輸入家具的原始代號；牆面列省略", NOT_MEASURED))
-    furniture_face: FaceDirection | None = Field(default=None, exclude_if=lambda value: value is None,
-        json_schema_extra=facts("家具面方向", "1", "房間座標方向 top、bottom、+x、-x、+y、-y；牆面列省略", NOT_MEASURED))
+    furniture_face: FaceDirection | PanelFace | None = Field(default=None, exclude_if=lambda value: value is None,
+        json_schema_extra=facts("家具面方向", "1", "房間座標方向 top、bottom、+x、-x、+y、-y；固定側反射板用板子本地面"
+                                " front、back、top_edge、bottom_edge、width_plus_edge、width_minus_edge；牆面列省略", NOT_MEASURED))
     reflection_point_m: tuple[FiniteCoordinate, FiniteCoordinate, FiniteCoordinate] | None = Field(
         default=None, exclude_if=lambda value: value is None,
         json_schema_extra=facts("反射點座標", "m", "房間角落為原點的 x、y、z 座標；牆面列省略", NOT_MEASURED))

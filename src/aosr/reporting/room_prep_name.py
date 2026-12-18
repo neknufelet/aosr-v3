@@ -6,7 +6,7 @@ import json
 from typing import Final
 
 from aosr.physics.report_furniture import FurnitureRecord, calculation_furniture
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, side_panel_records
 
 # 檔案長相改了就換這個版本：舊檔換了檔名、也過不了檔頭核對，不會被新程式讀成別的東西。
 ROOM_PREP_FORMAT: Final = "aosr.room-prep.v1"
@@ -21,5 +21,7 @@ def room_prep_name(scheme: Scheme, physics_identity: str) -> str:
     """
     furniture = [item.model_dump_json(include=set(FurnitureRecord.model_fields))
                  for item in calculation_furniture(scheme.furniture) or ()]
+    # 固定側反射板（#2013）的吸音只看尺寸與材質（正面面積），展開後的兩片接在家具後面；沒有側板時清單逐字照舊。
+    furniture += [item.model_dump_json(include=set(FurnitureRecord.model_fields)) for item in side_panel_records(scheme)]
     document = [ROOM_PREP_FORMAT, physics_identity, scheme.scene.model_dump_json(), furniture]
     return hashlib.sha256(json.dumps(document, ensure_ascii=False).encode()).hexdigest() + ROOM_PREP_SUFFIX

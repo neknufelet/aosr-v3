@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from aosr.config.furniture_materials import FurnitureMaterialName, load_furniture_materials
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.geometry.furniture import FaceDirection, Vec3
+from aosr.geometry.furniture import FaceDirection, PanelFace, Vec3
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.report_plan import RoomPlan
@@ -57,7 +57,7 @@ class PathRowData:
     departure_off_axis_deg: float | None
     relative_direct_energy: tuple[float, ...]
     furniture_id: str | None = None
-    furniture_face: FaceDirection | None = None
+    furniture_face: FaceDirection | PanelFace | None = None
     reflection_point_m: Vec3 | None = None
 
 

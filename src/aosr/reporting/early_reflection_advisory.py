@@ -63,6 +63,9 @@ FrontWallName = Literal["x0", "xL", "y0", "yL"]
 ADVISORY_SCHEMA_VERSION: Final = "aosr.early_reflection_advisory.v1"
 NOTICE: Final = "只提醒、不計分、不淘汰"
 BASIS: Final = "純幾何估算：dB 只算距離衰減，未含牆面吸音與喇叭指向性；家具與天雲的遮擋不算"
+# 方案含固定側反射板（#2013）時才寫出；跟結果報表的那一句同一個意思。
+SIDE_PANEL_NOTICE: Final = ("方案含固定側反射板：側板把聲音導向牆面再彈回的二次互射（#701）尚未計入；"
+                            "這份提醒單也沒有算側板本身的反射與遮擋")
 # 老闆 2026-12-05 定的早期反射時間窗（票 #1468）、派工單定的處理頻率與天雲邊長；值寫回輸出，考卷核時間窗跟登記簿同值。
 ADVISORY_WINDOW_MS: Final = 20.0
 ADVISORY_FREQUENCY_HZ: Final = 500.0
@@ -227,6 +230,10 @@ class EarlyReflectionAdvisory(BaseModel):
     ceiling: CeilingAdvice
     corners: CornerAdvice
     paths: tuple[AdvisoryPath, ...]
+    # 有固定側反射板才寫出這一句（#701 揭露）；沒有側板的提醒單逐字照舊。
+    side_panel_notice: Literal[
+        "方案含固定側反射板：側板把聲音導向牆面再彈回的二次互射（#701）尚未計入；這份提醒單也沒有算側板本身的反射與遮擋"
+    ] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _digest_matches_paths(self) -> Self:
@@ -508,4 +515,5 @@ def early_reflection_advisory(scheme: Scheme, *, openings: Sequence[WallOpening]
         receiver_id=primary.receiver_id, window_ms=ADVISORY_WINDOW_MS, frequency_hz=ADVISORY_FREQUENCY_HZ,
         cloud_size_m=ADVISORY_CLOUD_M, openings=chosen, summary=_summary(paths),
         ceiling=_ceiling_advice(zones, faces[CEILING].ring, plan.front_wall),
-        corners=CornerAdvice(cut_walls=cut, extra_first_order=_corner_reflections(paths)), paths=tuple(paths))
+        corners=CornerAdvice(cut_walls=cut, extra_first_order=_corner_reflections(paths)), paths=tuple(paths),
+        side_panel_notice=SIDE_PANEL_NOTICE if scheme.side_panels is not None else None)

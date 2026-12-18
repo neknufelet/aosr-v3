@@ -1,10 +1,15 @@
-"""計算前的家具預篩；判定共用家具配置入口，搜尋層只另量公尺違反量。"""
+"""計算前的家具預篩；判定共用家具配置入口，搜尋層只另量公尺違反量。
+
+固定側反射板（#2013）固定在房間座標、不跟候選移動；每個候選照樣驗它跟側板的淨空與直達遮擋，
+因側板被剔除的候選由 :func:`rejected_by_side_panels` 認出、搜尋層另外計數。牽涉轉過側板的件間間隙走真實盒對盒
+（:func:`aosr.geometry.furniture.box_gap_m`），箱體與家具的水平穿入用盒子八個角的水平凸包，不用外框。
+"""
 from dataclasses import dataclass
 from itertools import combinations
 import math
 
 from aosr.geometry.furniture import (
-    FaceDirection, FurnitureBox, FurnitureKind, Vec3, contact_margin_m, segment_interval,
+    FaceDirection, FurnitureBox, FurnitureKind, Vec3, box_gap_m, contact_margin_m, segment_interval, uses_true_box_gap,
 )
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
@@ -19,9 +24,9 @@ def segment_box_length_m(start: Vec3, end: Vec3, box: FurnitureBox) -> float:
     """逐軸切線段（slab 法），量穿過原盒子的長度；接觸帶只用於上游判定。
 
     t 限在 [0,1]，三軸進入值取最大、離開值取最小，再乘原線段長度。
-    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。斜天雲在盒子本地座標切。
+    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。轉過的盒子在本地座標切。
     """
-    if box.tilted:
+    if box.rotated:
         interval = segment_interval(start, end, box, shrink_m=0.0)
         return 0.0 if interval is None else (interval[1] - interval[0]) * math.dist(start, end)
     entering, leaving = 0.0, 1.0
@@ -59,15 +64,17 @@ def _separation_m(first: FurnitureBox, second: FurnitureBox) -> float:
 
     三軸均重疊時，最大分離的負值等於最小交集深度的負值（包含一盒包住另一盒）。
     缺口＝接觸界線減最大分離：分開時補不足間隙，重疊時加上最小交集深度。
-    這是盒間接觸規格的違反量，並非把整件家具移出的最短位移。
+    這是盒間接觸規格的違反量，並非把整件家具移出的最短位移。牽涉轉過的側板時軸換成分離軸（同一個定義）。
     """
+    if uses_true_box_gap(first, second):
+        return box_gap_m(first, second)
     return max(max(low_a, low_b) - min(high_a, high_b) for low_a, high_a, low_b, high_b
                in zip(first.minimum_m, first.maximum_m, second.minimum_m, second.maximum_m, strict=True))
 
 
 def _point_depth_m(point: Vec3, box: FurnitureBox) -> float:
-    """到六面距離的最小值；盒外或接觸為非正值。斜天雲照本地座標量。"""
-    if box.tilted:
+    """到六面距離的最小值；盒外或接觸為非正值。轉過的盒子照本地座標量。"""
+    if box.rotated:
         low, high = box.local_bounds
         return min(min(coordinate - lo, hi - coordinate)
                    for coordinate, lo, hi in zip(box.local_coordinates(point), low, high, strict=True))
@@ -126,7 +133,7 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
 
 def check(scheme: Scheme, *, contact_rel: float) -> tuple[Violation, ...]:
     """空 tuple＝家具擺放與全部直達合法；擺放錯先於遮擋，只回一碼及最大量。"""
-    if scheme.furniture is None:
+    if scheme.furniture is None and scheme.side_panels is None:
         return ()
     try:
         boxes = furniture_layout.furniture_boxes(scheme, contact_rel=contact_rel)
@@ -150,7 +157,30 @@ def check(scheme: Scheme, *, contact_rel: float) -> tuple[Violation, ...]:
 def _furniture_prism(box: FurnitureBox) -> constraints._Prism:
     x, y, z = box.minimum_m
     xx, yy, zz = box.maximum_m
+    if box.kind == FurnitureKind.SIDE_PANEL and box.rotated:
+        # 側板：水平投影用八個角的凸包，轉 30 度的板子不會因外框膨脹而誤撞箱體；高度仍是外框（偏保守）。
+        return constraints._Prism(_hull(tuple((corner[0], corner[1]) for corner in box.corners_m)), z, zz)
     return constraints._Prism(((x, y), (xx, y), (xx, yy), (x, yy)), z, zz)
+
+
+def _hull(points: tuple[tuple[float, float], ...]) -> tuple[tuple[float, float], ...]:
+    """平面凸包（單調鏈，逆時針）；共線點不留。"""
+    ordered = sorted(set(points))
+
+    def turn(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[float, float]] = []
+    upper: list[tuple[float, float]] = []
+    for point in ordered:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], point) <= 0.0:
+            lower.pop()
+        lower.append(point)
+    for point in reversed(ordered):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], point) <= 0.0:
+            upper.pop()
+        upper.append(point)
+    return tuple(lower[:-1] + upper[:-1])
 
 
 def _clipped(polygon: tuple[tuple[float, float], ...], low: tuple[float, float],
@@ -188,7 +218,7 @@ def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -
     下緣就是底面那個平面，平面在凸多邊形上的最低處落在角上；落在底面投影外（板厚斜出去的那一條），
     下緣不低於底面最低的那條邊。外框（偏保守）判不出這一種。
     """
-    if not box.tilted:
+    if not box.tilted or box.kind == FurnitureKind.SIDE_PANEL:
         return False
     face = next(face for face in box.faces if face.direction == FaceDirection.BOTTOM)
     (cx, cy, cz), (nx, ny, nz) = face.center_m, face.normal
@@ -257,7 +287,7 @@ def _placement_hits(scheme: Scheme, cabinet_size: Cabinet, keep_out: tuple[Box, 
 
 def check_candidate(scheme: Scheme, settings: LayoutSettings, *, contact_rel: float) -> tuple[Violation, ...]:
     """只給搜尋候選：現有預篩之後補四條施工限制；原方案保留 check 的 B4 語意。"""
-    if scheme.furniture is None:
+    if scheme.furniture is None and scheme.side_panels is None:
         return ()
     amounts: dict[Reason, float] = {}
     for reason, _, _, amount in _placement_hits(scheme, settings.cabinet, settings.keep_out, contact_rel=contact_rel):
@@ -302,3 +332,23 @@ def original_placement_problems(scheme: Scheme, *, contact_rel: float) -> tuple[
     return tuple(SchemeProblem(f"speakers.{hit.speaker_id}.furniture.{hit.furniture_id}.{hit.reason.value}",
         f"原方案喇叭 {hit.speaker_id} {PLACEMENT_NAMES[hit.reason]}：家具 {hit.furniture_id}，{hit.amount_m!r} m")
         for hit in scheme_placement_hits(scheme, contact_rel=contact_rel))
+
+
+def rejected_by_side_panels(scheme: Scheme, settings: LayoutSettings, *, contact_rel: float) -> bool:
+    """這個候選是不是因固定側反射板被剔除（#2013）：帶著側板不合法、拿掉側板（其餘不變）就合法。
+
+    只給搜尋計數用，不改判定；同時被別的原因擋的不算在側板頭上。
+    """
+    if scheme.side_panels is None:
+        return False
+
+    def violations(candidate: Scheme) -> tuple[Violation, ...]:
+        found = check(candidate, contact_rel=contact_rel)
+        if not any(item.reason == Reason.FURNITURE_PLACEMENT_INVALID for item in found):
+            found += check_candidate(candidate, settings, contact_rel=contact_rel)
+        return found
+
+    if not violations(scheme):
+        return False
+    bare = Scheme.model_validate(scheme.model_dump(exclude={"side_panels"}))
+    return not violations(bare)

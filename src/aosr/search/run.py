@@ -160,6 +160,8 @@ class SearchStatus(BaseModel):
     # 這個資料夾是不是從開搜尋起就有計時：新開的搜尋寫真；加時間紀錄之前的舊狀態檔讀回是假，
     # 報告據此分得出「整段都有紀錄」「只有接手之後那段有紀錄」「還沒算到第一次存檔」（複查）。
     timed_from_start: bool = False
+    # 因固定側反射板（#2013）被剔除的候選數：拿掉側板就合法、帶著側板不合法的那幾個；沒有就不寫這一格。
+    side_panel_rejected: int = Field(default=0, ge=0, exclude_if=lambda value: value == 0)
 
 
 def _status_message(store: SearchStore, status: SearchStatus) -> SearchStatus:
@@ -353,7 +355,7 @@ class _Runner:
 
     def baseline(self, *, resume: bool) -> bool:
         job = _baseline_job(self.store)
-        if job.scheme.furniture is not None:
+        if job.scheme.furniture is not None or job.scheme.side_panels is not None:
             if self.contact_rel is None:
                 self.contact_rel = furniture_contact_rel(default_precision_contracts_path())
             violations = furniture_prefilter.check(job.scheme, contact_rel=self.contact_rel)
@@ -515,13 +517,10 @@ class _Runner:
                 outcomes[number] = outcome
             else:
                 scheme = layout.to_scheme(self.store.project, placement, f"{self.store.search_id}-trial-{number:06d}")
-                if scheme.furniture is not None:
+                if scheme.furniture is not None or scheme.side_panels is not None:
                     if self.contact_rel is None:
                         self.contact_rel = furniture_contact_rel(default_precision_contracts_path())
-                    violations = furniture_prefilter.check(scheme, contact_rel=self.contact_rel)
-                    if not any(item.reason == constraints.Reason.FURNITURE_PLACEMENT_INVALID for item in violations):
-                        violations += furniture_prefilter.check_candidate(scheme, self.store.settings.layout,
-                                                                         contact_rel=self.contact_rel)
+                    violations = self.prefilter_candidate(scheme)
                     if violations:
                         outcome = constraints.to_illegal(violations)
                         self.record(index, proposal, meters, outcome, 0.0, None)
@@ -564,11 +563,7 @@ class _Runner:
             violations = constraints.check(self.store.project, self.store.settings.layout, placement)
             if not violations:
                 scheme = layout.to_scheme(self.store.project, placement, f"{self.store.search_id}-trial-{number:06d}")
-                assert self.contact_rel is not None
-                violations = furniture_prefilter.check(scheme, contact_rel=self.contact_rel)
-                if not any(item.reason == constraints.Reason.FURNITURE_PLACEMENT_INVALID for item in violations):
-                    violations += furniture_prefilter.check_candidate(scheme, self.store.settings.layout,
-                                                                     contact_rel=self.contact_rel)
+                violations = self.prefilter_candidate(scheme)
                 if not violations:
                     jobs[number] = CandidateJob(number, scheme, self.store.candidate_path(number))
             if violations:
@@ -603,6 +598,20 @@ class _Runner:
         self.adapter.tell_batch(outcomes)
         self.refresh()
         self.save()
+
+    def prefilter_candidate(self, scheme: Scheme) -> tuple[constraints.Violation, ...]:
+        """候選的家具預篩（擺放錯先於遮擋，擺放合法才補施工限制）。
+
+        不合法時，拿掉固定側板就合法的算一個「因側板剔除」（#2013），寫進狀態給報告看。"""
+        assert self.contact_rel is not None
+        violations = furniture_prefilter.check(scheme, contact_rel=self.contact_rel)
+        if not any(item.reason == constraints.Reason.FURNITURE_PLACEMENT_INVALID for item in violations):
+            violations += furniture_prefilter.check_candidate(scheme, self.store.settings.layout,
+                                                             contact_rel=self.contact_rel)
+        if violations and furniture_prefilter.rejected_by_side_panels(
+                scheme, self.store.settings.layout, contact_rel=self.contact_rel):
+            self.status = self.status.model_copy(update={"side_panel_rejected": self.status.side_panel_rejected + 1})
+        return violations
 
     def record(self, index: int, proposal: Proposal, meters: dict[str, float], outcome: Outcome,
                seconds: float, result_file: str | None) -> None:

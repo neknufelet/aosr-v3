@@ -14,7 +14,7 @@ from aosr.geometry.shoebox import Room
 from aosr.physics import report_input
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.reporting import scheme_inputs
-from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
+from aosr.reporting.furniture_layout import PANEL_PAIR_NOTE, direct_blockers, furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import (
     SchemeProblem as SchemeProblem,
@@ -33,8 +33,10 @@ def furniture_problems(scheme: Scheme) -> tuple[SchemeProblem, ...]:
         blockers = direct_blockers(scheme, layout)
     except ValueError as exc:
         return heights + (SchemeProblem("furniture", str(exc)),)
+    panels = {item.furniture_id for item in layout.furniture if item.box.kind == FurnitureKind.SIDE_PANEL}
     return heights + tuple(SchemeProblem(
-        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被家具 {'、'.join(ids)} 擋住")
+        f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被家具 {'、'.join(ids)} 擋住"
+        + (PANEL_PAIR_NOTE if panels.intersection(ids) else ""))
         for (speaker, receiver), ids in blockers.items() if ids)
 
 

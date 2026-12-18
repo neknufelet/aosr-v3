@@ -13,7 +13,7 @@ from aosr.config.precision_contracts import load_precision_contracts
 from aosr.config.quality_targets import QualityTargets
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import plan_limits, plan_room
+from aosr.reporting.scheme import has_room_objects, plan_limits, plan_room
 from aosr.reporting.display import furniture_ranking_note
 from aosr.reporting.validation import furniture_problems
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
@@ -152,7 +152,7 @@ def rank_lines(store: SearchStore, status: SearchStatus, rows: tuple[RefineRow, 
             lines.append("原方案：" + BASELINE_ZONES[status.baseline_outcome] + "。")
         else:
             lines.append(_rank_line(number, search_ranks, refined, rows, pending, evidence))
-    if store.project.furniture and (order or refined):
+    if has_room_objects(store.project) and (order or refined):
         # 第 13 條第 77 行：繼承近似的四類；叫法跟網頁結果頁同一套（CATEGORY_LABELS），順序照比較頁。
         lines.append(furniture_ranking_note(tuple(CATEGORY_LABELS[key] for key in (
             "timbre_balance", "listening_area_stability", "reflections_and_echo", "channel_matching"))))

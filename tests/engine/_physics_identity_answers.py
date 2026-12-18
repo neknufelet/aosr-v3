@@ -115,6 +115,7 @@ CLOSURE = (
     'aosr.reporting.physics_stage',
     'aosr.reporting.scheme',
     'aosr.reporting.scheme_inputs',
+    'aosr.reporting.side_panels',
     'aosr.reporting.validation',
     'aosr.runtime',
     'aosr.scoring',
@@ -269,4 +270,8 @@ PYTHON_MINOR = (3, 12)
 # 物理閉包多這 5 支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄（舊存的物理結果、低頻分片與替身收據需重算一次）。
 # PR #2006 第 1 輪返工（#2000，數字逐位不變）：低頻核心搬到 _fem_slices_core、fem_slices 只留固定先過家具關的門面（呼叫端換不掉），
 # fem-v1 從核心算起；物理閉包多 _fem_slices_core 一支、一支沒少，資料清單不變，模態身分逐字不變；依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "b3d75fe960d3ce771a25b6daa62f42ba6513241bc68bb50fbc37c8a1d31da043"
+# #2013 物理變更（不含側板既有方案與低頻數值逐位不變；modal-v1 逐位不變；#2000 閉包排除清單守住）：方案多一格成對的固定側反射板，
+# 展開成左右兩片任意偏角與傾角的盒子進家具反射、遮擋、正面吸音與擺放驗證；物理閉包多 reporting.side_panels 一支、一支沒少，
+# 資料清單不變；11 個不含側板的方案（空房、桌、沙發、天雲、斜天雲、切角房、四個面向）主線對分支整份結果拿掉計時後逐位相同。
+# 依正式 physics_identity_parts 重錄（舊存的物理結果、低頻分片與替身收據需重算一次）。
+CODE_DIGEST = "ed235e6c0b8b729b2647bb56c3253b1c1ddb5ca11a365b1755a5c611e75a5f63"

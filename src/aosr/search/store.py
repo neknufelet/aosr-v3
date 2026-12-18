@@ -17,7 +17,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind
 from aosr.reporting.result import PurposeSettings
-from aosr.reporting.scheme import Scheme, speaker_pair_ids
+from aosr.reporting.scheme import Scheme, has_room_objects, speaker_pair_ids
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, furniture_problems
 from aosr.search.furniture_prefilter import original_placement_problems
 from aosr.search.labels import SPEAKER_SETUP
@@ -123,7 +123,7 @@ def check_search_axis(project: Scheme) -> None:
 
 def check_project_furniture_layout(project: Scheme) -> None:
     """拒收輸入錯（家具擺放錯、喇叭高度跟擺法推出值不同）；直達被擋依 B4 放行。"""
-    if project.furniture is None and project.speaker_setup is None:
+    if not has_room_objects(project) and project.speaker_setup is None:
         return
     problems = tuple(problem for problem in furniture_problems(project) if not problem.path.startswith("pairs."))
     if problems:

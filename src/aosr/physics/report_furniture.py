@@ -7,7 +7,7 @@ from typing import Annotated, Self, TypeAlias, TypeVar
 
 from pydantic import BeforeValidator, Field, field_validator, model_validator
 
-from aosr.config.furniture_materials import FURNITURE_MATERIAL_KINDS, FurnitureMaterialName
+from aosr.config.furniture_materials import FURNITURE_MATERIAL_KINDS, FurnitureMaterialName, material_kind
 from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.physics.report_facts import FactsModel, NO_BASIS_TEXT, NOT_MEASURED, facts, positive_facts
 
@@ -48,6 +48,21 @@ def cardinal_yaw(value: object) -> float:
     return number
 
 
+CARDINAL_YAWS = (0.0, 90.0, 180.0, 270.0)
+
+
+def absolute_yaw(value: object) -> float:
+    """絕對轉角：有限數字、落在 [0, 360)；只有側板准非直角，由模型驗（#2013）。"""
+    message = "家具角度只收數字 0／90／180／270 度"
+    try:
+        number = finite_number(value)
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if not 0.0 <= number < 360.0:
+        raise ValueError(message)
+    return number
+
+
 def cloud_tilt(value: object) -> float:
     """天雲前後傾角（度）：有限數字、絕對值小於 90；只准天雲非零由模型驗。"""
     message = "天雲傾角必須是絕對值小於 90 度的有限數字"
@@ -64,6 +79,7 @@ FiniteCoordinate: TypeAlias = Annotated[float, BeforeValidator(finite_number)]
 TiltDegrees: TypeAlias = Annotated[float, BeforeValidator(cloud_tilt)]
 PositiveDimension: TypeAlias = Annotated[float, BeforeValidator(positive_dimension), Field(gt=0.0)]
 CardinalYaw: TypeAlias = Annotated[float, BeforeValidator(cardinal_yaw)]
+AbsoluteYaw: TypeAlias = Annotated[float, BeforeValidator(absolute_yaw)]
 
 
 class FurnitureRecord(FactsModel):
@@ -92,7 +108,7 @@ class FurnitureRecord(FactsModel):
 
     @model_validator(mode="after")
     def allowed_material(self) -> Self:
-        if self.kind not in FURNITURE_MATERIAL_KINDS[self.material]:
+        if material_kind(self.kind) not in FURNITURE_MATERIAL_KINDS[self.material]:
             raise ValueError(f"家具 {self.furniture_id} 的材質 {self.material} 不適用 {self.kind.value}")
         return self
 
@@ -104,20 +120,21 @@ class AbsoluteFurniture(FurnitureRecord):
         description="底面中心的房間 x、y、z 座標；不是耳朵高度或家具體心",
         json_schema_extra=facts("底面中心座標", "m", "房間角落為原點", NOT_MEASURED),
     )
-    yaw_deg: CardinalYaw = Field(
-        description="絕對直角轉向：0 度寬沿 x、深沿 y；只收 0／90／180／270",
-        json_schema_extra=facts("轉角", "deg", "房間 x 軸為寬度方向，繞垂直軸逆時針", NOT_MEASURED)
-        | {"enum": [0.0, 90.0, 180.0, 270.0]},
+    yaw_deg: AbsoluteYaw = Field(
+        description="絕對轉向：0 度寬沿 x、深沿 y；只收 0／90／180／270，固定側反射板另收 [0, 360) 的任意角度",
+        json_schema_extra=facts("轉角", "deg", "房間 x 軸為寬度方向，繞垂直軸逆時針", NOT_MEASURED),
     )
     tilt_deg: TiltDegrees = Field(
         default=0.0, exclude_if=lambda value: value == 0.0,
-        description="天雲前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
-        json_schema_extra=facts("傾角", "deg", "水平為 0；只有天雲可非零", NOT_MEASURED),
+        description="天雲與側板前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
+        json_schema_extra=facts("傾角", "deg", "水平為 0；只有天雲與側板可非零", NOT_MEASURED),
     )
 
     @model_validator(mode="after")
     def tilt_only_for_cloud(self) -> Self:
-        if self.tilt_deg != 0.0 and self.kind != FurnitureKind.CEILING_CLOUD:
+        if self.yaw_deg not in CARDINAL_YAWS and self.kind != FurnitureKind.SIDE_PANEL:
+            raise ValueError(f"家具 {self.furniture_id}：家具角度只收數字 0／90／180／270 度")
+        if self.tilt_deg != 0.0 and self.kind not in (FurnitureKind.CEILING_CLOUD, FurnitureKind.SIDE_PANEL):
             raise ValueError(f"家具 {self.furniture_id}：只有天雲可以前後傾斜")
         return self
 
