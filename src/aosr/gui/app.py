@@ -66,7 +66,7 @@ from aosr.gui.scheme_store import read_scheme_and_version, read_stored_design, r
 from aosr.gui.scheme_view import view_routes
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
-from aosr.gui.zone_modes import zone_material_routes
+from aosr.gui.zone_opening_treat import zone_change_routes
 from aosr.gui.result_views import result_views_routes
 from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
@@ -100,7 +100,7 @@ STANDING_TEXT = {
     ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
     ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_openings.js", "surrogate_reason.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_openings.js", "zone_opening_panel.js", "surrogate_reason.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
                 "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_tabs.js", "search_start.css", "placement_progress.js", "placement_history.js",
@@ -896,8 +896,8 @@ class GuiHandlers:
 
 def _zone_routes(handlers: GuiHandlers) -> list[Route]:
     """立面圖切一面（#1091）、每一區換材料（#1105）與超過限制的區（#1111；可信範圍跟材料頁同一個出處）。"""
-    return [*zone_edit_routes(), *zone_material_routes(handlers.data_dir, handlers.jobs._lock,
-                                                      capabilities=handlers.capabilities, directivity=handlers.directivity),
+    return [*zone_edit_routes(), *zone_change_routes(handlers.data_dir, handlers.jobs._lock,
+                                                    capabilities=handlers.capabilities, directivity=handlers.directivity),
             *zone_limit_routes(range_check, handlers.gradient.depth_targets, handlers.gradient.symmetry)]
 
 

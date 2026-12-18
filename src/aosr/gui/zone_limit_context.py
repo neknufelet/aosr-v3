@@ -4,7 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from functools import cached_property
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -13,14 +13,14 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import replaced_stale
-from aosr.gui.opening_lock import OpeningScene
+from aosr.gui.opening_lock import OpeningScene, panel_problem
 from aosr.gui.zone_areas import draft_zone_areas, zone_has_area
 from aosr.gui.zone_construction import Bounds, ComparisonMaterial, ComparisonWalls
 from aosr.gui.zone_design import ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, original_walls
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.materials.library import builtin_entries
+from aosr.materials.library import ConstructionEntry, builtin_entries
 from aosr.physics.report_surfaces import SurfaceZone
 from aosr.reporting.scheme import RoomPlan, Scheme
 
@@ -63,7 +63,8 @@ class ZoneLimitContext(ABC):
     document: Mapping[str, object]
     original_id: str | None
     _openings: OpeningScene | None = None
-    # 判到是門窗的那幾區（牆 → 區 → {kind: 門／窗／看不出, unlocked}），給分區頁畫鎖與叫名字用（#2010）；一區都沒有是 None。
+    # 判到是門窗的那幾區（牆 → 區 → {kind: 門／窗／看不出, unlocked, removable, searchable}），給分區頁畫鎖、叫名字、
+    # 列可拆做法用（#2010）；一區都沒有是 None。
     opening_marks: dict[str, dict[str, dict[str, object]]] | None = None
 
     @abstractmethod
@@ -97,8 +98,20 @@ class ZoneLimitContext(ABC):
             before = None if material is None else self._openings.before(wall, key, box, material, setting)
             marks = self.opening_marks = self.opening_marks or {}
             marks.setdefault(wall, {})[key] = {"kind": self._openings.kind(before, record),
-                                                "unlocked": record is not None and record.unlocked}
+                                                "unlocked": record is not None and record.unlocked, **self._removable(wall)}
         return found.setting
+
+    def _removable(self, wall: str) -> dict[str, list[str]]:
+        """這一面門窗能做成活動板（門是門面貼板）的那幾筆構造（``panel_problem`` 過得了的）；``searchable`` 再扣掉背後要接原牆的
+        （開跑預設清單也不放它們，``OpeningScene.judge``）。只給畫面列選項，准不准照舊由判決與換材料那一支定。"""
+        assert self._openings is not None
+        cache = self.__dict__.setdefault("_removable_cache", {})
+        if wall not in cache:
+            usable = [entry for entry in self._openings.library if panel_problem(entry, wall) is None]
+            cache[wall] = {"removable": [entry.id for entry in usable],
+                           "searchable": [entry.id for entry in usable
+                                          if not (isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall")]}
+        return cast(dict[str, list[str]], cache[wall])
 
     def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:
         """這一區（或貼層背後那一塊）是不是「設計設定記著 ``replaced_entry``、那一筆還沒過期」：過期就照現在放的東西照常判、

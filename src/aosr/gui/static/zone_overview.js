@@ -28,6 +28,17 @@ let unsaved = false;            // 這一頁改過、還沒存進檔案（自動
 // 每改一下加一（markUnsaved）：自動存檔不鎖頁，存的路上又改了，那一次存好時不能把「還沒存」拿掉（zonePageSaved 比這個號碼）。
 let unsavedMark = 0;
 function markUnsaved() { unsaved = true; unsavedMark += 1; }
+// 門窗那一區的面板（#2010，zone_opening_panel.js）：這一頁的畫面工具與草稿交給它。
+const openingPanel = zoneOpeningPanel({
+  el: (...args) => el(...args), button: (...args) => button(...args), svg: (...args) => svg(...args), vprWords: text => vprWords(text),
+  select: (...args) => select(...args), markDraftEdited: () => markDraftEdited(), draft: () => draft,
+  dropDraft: () => { draft = null; draftTouched = false; },
+  written: async (text, kind = "ok") => {
+    zoneNote(text, kind); markUnsaved();
+    changing += 1; showChanging();
+    try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
+  },
+});
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
 let keptSaid = "";              // 「開始挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
@@ -106,7 +117,8 @@ function faceZones(wall) {
     const entry = zoneLibraryMatch(zone.material, wall, key), special = zoneSpecialName(entry);
     const box = !size ? null : zone.area === "rectangle" ? screenBox(views[wall], size[0], size[1], zone) : [0, size[0], 0, size[1]];
     const pasted = zone.material.kind === "mounted_on_wall";
-    const opening = special === "門" || special === "窗";
+    // 門窗（#2010）：材料看得出、設計設定有門窗紀錄、或限制判決認到（掛了窗簾、活動板、解鎖後封了窗也還是門窗）。
+    const opening = zoneIsOpening(wall, key, entry);
     const construction = constructionAt(wall, key);
     // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
     // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
@@ -959,7 +971,9 @@ async function applyMethod(items, method, written = () => {}) {
           changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
             ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
             ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {}),
-            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {})}))})}));
+            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {}),
+            // 門窗紀錄（#2010）照存的送：解鎖封窗、說好的活動板，伺服器看這一份放行。
+            ...(zoneSetting(change.wall, change.zone).opening ? {opening: zoneSetting(change.wall, change.zone).opening} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -1386,7 +1400,7 @@ async function rangesPass(items, method, edits) {
 }
 // 小框現在能不能套用：指定材料與最佳化材料都檢查最深；最佳化材料另看每個選中區套用後的清單。
 function draftProblem(items) {
-  if (!draft || draft.mode === "keep_original") return "";
+  if (!draft || draft.mode === "keep_original" || openingLockedSingle(items)) return "";
   // 選了一筆材料之後又加選別的面：每一面都要用得上那一筆才准套用（逐塊審主線第五步 H2：修前先選牆用的棉、再加選地板，
   // 套用時地板也貼上棉；伺服器對內建材料的位置只當清單用、不擋）。背後那一筆同理（H5）。
   const offFace = id => {
@@ -1416,6 +1430,8 @@ function draftProblem(items) {
 }
 async function applyDraft() {
   const items = chosenItems();
+  const opening = openingRoute(items, draft);  // 鎖著的門窗、或解鎖後放回原樣：走可拆做法那一條（zone_opening_panel.js）
+  if (opening) return openingPanel.applyDraft(opening);
   if (draft.mode !== "search") {
     const method = {mode: draft.mode, materialId: draft.materialChanged ? draft.materialId : ""};
     if (method.mode === "fixed" || method.mode === null) method.depth = draftDepth(items);
@@ -2571,10 +2587,13 @@ function nowMark(items, mode) {
 }
 function fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose) {
   const state = draft.fixedPicker ??= {};
-  const catalog = assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
+  // 鎖著的門窗（#2010）：只列可拆的做法（厚窗簾／厚門簾、活動板／門面貼板），名字照做法叫。
+  const locked = openingLockedSingle(items);
+  const catalog = locked ? openingFixedCatalog(locked)
+    : assignableEntries().filter(entry => walls.every(wall => usableHere(entry, wall)) || entry.id === draft.materialId);
   const option = entry => materialRow({
     entry,
-    name: entry ? vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "") : "照現在貼的，不換",
+    name: entry ? (locked ? openingChoiceName(locked, entry, vprWords) : vprWords(entry.label) + (entry.id === ruleMaterial && !sameHere ? "（＝其他牆面）" : "")) : "照現在貼的，不換",
     description: entry && fixedDescription(entry),
     role: "radio", state: String(draft.materialId === (entry?.id ?? "")),
     id: `zone-panel-material-${entry?.id ?? ""}`, activate: () => choose("fixed", entry?.id ?? ""),
@@ -2629,7 +2648,9 @@ function panelCard() {
   }
   top.append(title, button("zv-link", "不選", "zone-panel-clear", () => select([])));
   const modesBar = el("div", "zv-modes");
-  header.append(top, modesBar);
+  // 門窗那一區（#2010）：標題底下一條鎖的狀態與解鎖／重新鎖回；鎖著時下面只列可拆的做法（zone_opening_panel.js）。
+  const openingOne = openingSingle(items), lockedOne = openingLockedSingle(items);
+  header.append(top, ...(openingOne ? [openingPanel.lockBar(openingOne)] : []), modesBar);
   const content = el("div", "zv-panel-body");
   if (items.length > 1 || (face.length > 1 && !isWhole)) {
     const each = fold("zone-panel-zones", isWhole ? "整面選區" : "選區明細");
@@ -2651,7 +2672,7 @@ function panelCard() {
   card.append(header, content);
   const ruled = new Set(ruleZones(view.faces, view.roles).map(item => item.id));
   const sameAs = rule && items.every(item => ruled.has(item.id)) ? rule.mode : null;
-  const canKeepMaterial = items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
+  const canKeepMaterial = !lockedOne && items.every(item => item.pasted || zoneMethodMode(item.method) === "fixed");
   const choose = (mode, materialId = "") => {
     if (draft?.fixedPicker && draft.mode !== mode) draft.fixedPicker.query = "";
     draft = {...untouched(), ...draft, query: draft?.mode === mode ? draft.query : "", mode, materialId, modeChanged: true, materialChanged: Boolean(materialId), rangeRefused: ""};
@@ -2664,7 +2685,7 @@ function panelCard() {
   const problem = el("p", "zv-problem zv-panel-problem"); problem.id = "zone-panel-problem"; problem.setAttribute("role", "alert");
   const sync = () => {
     const why = draftProblem(items);
-    const ticks = draft?.mode === "search" && panelTicks(items);
+    const ticks = draft?.mode === "search" && !lockedOne && panelTicks(items);
     if (ticks && content.isConnected && !why) {
       const preview = previewCandidates(items, ticks);
       if (preview.rows && JSON.stringify(preview.rows) !== JSON.stringify(content.querySelector("#zone-panel-form")?.candidateRows)) {
@@ -2707,21 +2728,21 @@ function panelCard() {
     }
     if (draft?.mode !== mode) continue;
     if (mode === "fixed") fixedPane = fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, choose);
-    if (mode === "search" && draft?.mode === "search") content.append(...searchForm(items, walls, sync, id => choose("fixed", id)));
+    if (mode === "search" && draft?.mode === "search") content.append(...(lockedOne ? [openingPanel.searchForm(lockedOne, sync)] : searchForm(items, walls, sync, id => choose("fixed", id))));
   }
   // 已套用的做法放在指定材料的草稿前，切換做法後仍看得到目前設定。
   if (fixedPane) content.append(fixedPane);
   modesBar.append(optionRows.search, optionRows.fixed, optionRows.keep_original);
   if (draft && draft.mode === null) content.append(deepestRow(items, walls, sync));
   const foot = el("div", "zv-editfoot");
-  if (draft?.mode === "search") {
+  if (draft?.mode === "search" && !lockedOne) {
     const raw = panelTicks(items);
     const save = button("zv-btn", "存成我的材料組", "zone-panel-save-group", () => saveMaterialGroup(items, raw));
     save.disabled = !raw || raw.lists.every(list => !list.length);
     foot.append(save);
   }
   sync();
-  if (["search", "fixed"].includes(draft?.mode)) {
+  if (["search", "fixed"].includes(draft?.mode) && !lockedOne) {
     card.append(button("zv-build", "＋ 組一個新的", "zone-panel-build", openMaterialBuilder));
   }
   if (draft?.libraryRetry) {

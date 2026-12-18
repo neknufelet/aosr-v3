@@ -670,10 +670,11 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 :is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
 /* 開始鍵左邊那一行與「看原因」那張卡（#2010，surrogate_reason.js）：行固定在開始鍵左邊，卡往上展開、蓋在頁底列上面。
    要重建是黃（需要確認），第一次建是淡字，可以沿用只寫一句短的。 */
-#zone-page .zv-foot .zv-gobox{display:grid;grid-template-columns:auto auto;align-items:center;column-gap:14px;row-gap:3px}
-#zone-page .zv-foot .zv-gobox > button.zv-go{grid-column:2;grid-row:1}
-#zone-page .zv-foot .zv-gobox > .zv-why{grid-column:2;grid-row:2;text-align:center}
-#zone-page .zv-foot .zv-gobox > .sr-line{grid-column:1;grid-row:1 / span 2}
+/* 底列右邊同一列：重建說明（最左）、按不下去的原因（緊貼按鈕左邊，#1342 照稿）、開始鍵。 */
+#zone-page .zv-foot .zv-gobox{display:grid;grid-template-columns:auto auto auto;align-items:center;column-gap:14px}
+#zone-page .zv-foot .zv-gobox > .sr-line{grid-column:1;grid-row:1}
+#zone-page .zv-foot .zv-gobox > .zv-why{grid-column:2;grid-row:1}
+#zone-page .zv-foot .zv-gobox > button.zv-go{grid-column:3;grid-row:1}
 .sr-line{position:relative;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--soft);white-space:nowrap}
 .sr-line[data-state="rebuild"] .sr-text{color:var(--warn)}
 .sr-line button.sr-why{background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:13px;
@@ -687,3 +688,21 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 .sr-card h3{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--soft)}
 .sr-card p{margin:0}
 .sr-card ul{margin:0;padding-left:1.2em}
+/* 門窗鎖（#2010）：鎖著＝黃（要確認才可改）、解鎖未封＝中性、含封窗＝黃底加粗；確認框掛在 body 底下，不在 #zone-page 裡。 */
+#zone-page .zv-lock{display:flex;align-items:center;gap:8px;margin:6px 0 2px;padding:5px 8px;border-left:3px solid var(--warn);background:var(--sunk);font-size:13.5px}
+#zone-page .zv-lock[data-state="open"]{border-left-color:var(--line-strong)}
+#zone-page .zv-lock[data-state="sealed"]{font-weight:600}
+#zone-page .zv-lock-words{flex:1 1 auto;min-width:0}
+#zone-page .zv-lock button.zv-link{font-size:13.5px;white-space:nowrap}
+#zone-page .zv-lock-icon,.zv-lock-icon{flex:none;stroke:currentColor;stroke-width:1.6;fill:none}
+#zone-page .zv-lock-icon rect{fill:currentColor;stroke:none}
+#zone-page .zv-opening-choice{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px}
+#zone-page .zv-opening-choice input{margin:0}
+dialog.zv-dialog{max-width:min(440px,calc(100vw - 48px));padding:18px 20px;border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font-family:var(--sans)}
+dialog.zv-dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog.zv-dialog h2{margin:0 0 8px;font-size:17px}
+dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
+.zv-dialog-actions{display:flex;justify-content:flex-end;gap:10px}
+.zv-dialog-actions button{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;padding:4px 14px;cursor:pointer}
+.zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:var(--ink)}
+.zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
