@@ -11,16 +11,18 @@ from itertools import product
 from types import SimpleNamespace
 from typing import cast
 
+import pytest
+
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureBox, Vec3, contact_margin_m
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import furniture_problems, validate_scheme
+from aosr.reporting.validation import SchemeValidationError, furniture_problems, validate_scheme
 from aosr.search import furniture_prefilter
 from aosr.search.constraints import Reason, Violation
 from aosr.search.layout_settings import Cabinet, LayoutSettings
 from tests.engine._directivity import DIRECTIVITY
-from tests.engine._side_panel_cases import CAPABILITIES, panel_document, panel_pair
+from tests.engine._side_panel_cases import CAPABILITIES, panel_document, panel_pair, solved
 
 CONTACT_REL = furniture_contact_rel(default_precision_contracts_path())
 MARGIN = contact_margin_m((6.0, 4.0, 3.0), contact_rel=CONTACT_REL)
@@ -128,6 +130,9 @@ def test_cabinet_inside_panel_rejected_by_search_and_single_run() -> None:
     assert tuple((problem.path, problem.message) for problem in furniture_problems(scheme)) == expected
     problems = validate_scheme(scheme.model_dump(mode="json"), capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     assert tuple((problem.path, problem.message) for problem in problems) == expected
+    with pytest.raises(SchemeValidationError) as caught:
+        solved(scheme)
+    assert tuple((problem.path, problem.message) for problem in caught.value.problems) == expected
 
 
 def test_cabinet_touching_panel_within_contact_band_is_rejected_by_both() -> None:

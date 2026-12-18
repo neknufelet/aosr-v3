@@ -4,7 +4,7 @@
 因側板被剔除的候選由 :func:`rejected_by_side_panels` 認出、搜尋層另外計數。牽涉轉過側板的件間間隙走真實盒對盒
 （:func:`aosr.geometry.furniture.box_gap_m`），箱體與家具的水平穿入用盒子八個角的水平凸包，不用外框。
 箱體與腳架下方的空間對側板先走真實盒對盒（:func:`aosr.reporting.furniture_layout.speaker_panel_clashes`，跟單次驗證同一份箱體盒與門檻），
-判撞了才照原契約量水平退出距離；判撞的那一筆一定留下（量不到超過接觸界線時記一份界線），不被「超過界線才留」濾掉（#2013 第 1 輪審查 F1）。
+判撞了才量：原契約的水平退出距離、界線減間隙與一份界線取最大；判撞的那一筆一定留下，不被「超過界線才留」濾掉（#2013 第 1 輪審查 F1）。
 """
 from dataclasses import dataclass
 from itertools import combinations
