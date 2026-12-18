@@ -226,9 +226,9 @@ def test_a_zone_just_made_a_door_stays_locked_while_the_new_verdict_is_on_its_wa
         page.evaluate(f"window.openZoneOverview({ZONE!r})")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", ZONE)
         expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")
-        page.unroute("**/api/zone-limits")
-        for route in held:
+        for route in held:  # 先放行、再解除攔截（#1307 守門考卷）
             route.continue_()
+        page.unroute("**/api/zone-limits")
         _settled(page)
         expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")
 
