@@ -43,6 +43,13 @@ function frame(room, wall, offset) {
     y0: (d, a) => [axis + a, d], yL: (d, a) => [axis + a, room.Ly - d],
   }[wall];
 }
+// 平面圖頂端到頁底那一條之間放得下多高的房間（像素）：照頁面捲到最上面時量，不跟著人捲。
+function fitHeight(svg, padY) {
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width || !window.innerHeight) return Infinity;
+  const top = rect.top + window.scrollY, foot = byId("ss-go")?.offsetHeight ?? 0, size = byId("ss-size")?.offsetHeight ?? 0;
+  return Math.max(160, window.innerHeight - top - foot - size - 8 - 2 * padY);
+}
 function draw() {
   const svg = byId("ss-plan"), planMap = window.planMap;
   if (!svg || !planMap) return;
@@ -68,8 +75,13 @@ function draw() {
   // 縮尺不小於主線那一套（主線拿房間原座標的 Lx 當畫面寬、Ly 當畫面高），但房間仍以放得進畫面為準：
   // 轉向後若比主線畫的小，就照主線的大小畫；主線的大小放不進畫面時（房間轉了九十度、寬的那一邊朝橫的）才照放得下的畫。
   const fits = (width - 2 * padX) / basis.width;
-  const scale = Math.max(Math.min(fits, heightLimit / basis.height),
+  let scale = Math.max(Math.min(fits, heightLimit / basis.height),
     Math.min(Math.min((width - 2 * 36) / room.Lx, 520 / room.Ly), fits));
+  // 調擺位第一眼（#2009 P1）：捲動 0 時整個房間、主位與兩支喇叭都在畫面裡，頁底那一條不蓋到；只會縮小、不會放大。
+  // 人按「放大」就照原本的大小畫（拖曳照樣能用，座標照 getScreenCTM 換算），「看全圖」一下回來。
+  const fit = fitHeight(svg, padY), zoom = byId("plan-zoom");
+  if (zoom) zoom.hidden = !(fit < basis.height * scale - 1);
+  if (fit < basis.height * scale && zoom?.getAttribute("aria-pressed") !== "true") scale = fit / basis.height;
   const roomBox = {x: (width - basis.width * scale) / 2, y: padY, width: basis.width * scale, height: basis.height * scale};
   const height = roomBox.height + 2 * padY;
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -202,9 +214,14 @@ function draw() {
     view.now.spread = [Math.min(...own) - (own[0] + own[1]) / 2, Math.max(...own) - (own[0] + own[1]) / 2];
     const sides = facts.speakers_m.map((speaker, index) => Math.sign(speaker[across] - mid) || (index === 0 ? left : -left));
     [[sides[0], "左", own[0]], [sides[1], "右", own[1]]].forEach(([side, name, depth]) => {
-      const at2 = point(depth + shift, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
-      box(turned(at2, {d, w}), {class: "now", "data-drag": "now-speaker"});
-      text([at2[0] + a, at2[1]], name, {class: "word", dx: 6, dy: 4});
+      const at2 = point(depth + shift, side * nowS / 2), corners = turned(at2, {d, w});
+      box(corners, {class: "now", "data-drag": "now-speaker"});
+      // 左、右兩個字寫在箱子外側（離中軸那一邊、畫面座標），不壓在箱子上；外側擠到圖邊就寫在箱子下面（#2009 P1）。
+      const shown = corners.map(px), xs = shown.map(([x]) => x), ys = shown.map(([, y]) => y), [cx] = px(at2), [ax] = px(at(0, 0));
+      const outward = cx < ax ? -1 : 1, tx = outward < 0 ? Math.min(...xs) - 5 : Math.max(...xs) + 5, ty = (Math.min(...ys) + Math.max(...ys)) / 2 + 4;
+      const fitsSide = outward < 0 ? tx - 14 >= 2 : tx + 14 <= width - 2;
+      svg.append(node("text", fitsSide ? {x: tx, y: ty, class: "word speaker-word", "text-anchor": outward < 0 ? "end" : "start", "pointer-events": "none"}
+        : {x: cx, y: Math.max(...ys) + 14, class: "word speaker-word", "text-anchor": "middle", "pointer-events": "none"}, name));
     });
     if (!locked && nowL > 0) {
       const seatA = facts.primary_m[across] - mid, seat = point(nowF + nowL, seatA);
@@ -402,9 +419,16 @@ function show(view) {
   byId("ss-plan").toggleAttribute("hidden", view !== "plan");  // svg 沒有 .hidden 這個屬性
   if (byId("pr-visuals").hidden) byId("room-3d").hidden = view !== "3d";
   byId("add-keep-out").hidden = view !== "plan";
+  if (view !== "plan" && byId("plan-zoom")) byId("plan-zoom").hidden = true;
   if (view === "3d") window.drawRoom3d?.(); else later();
 }
 window.addEventListener("DOMContentLoaded", () => {
+  byId("plan-zoom")?.addEventListener("click", () => {
+    const zoom = byId("plan-zoom"), on = zoom.getAttribute("aria-pressed") !== "true";
+    zoom.setAttribute("aria-pressed", String(on));
+    zoom.textContent = on ? "看全圖" : "放大";
+    later();
+  });
   byId("view-plan")?.addEventListener("click", () => show("plan"));
   byId("view-3d")?.addEventListener("click", () => show("3d"));
   for (const id of ["form-block", "scheme-block"]) {

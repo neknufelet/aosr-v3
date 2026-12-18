@@ -17,11 +17,13 @@ from pydantic import TypeAdapter
 
 from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.labels import LABELS
+from aosr.gui.placement_figures import candidate_of, measured_extras, payload_of, three_axes, zone_strongest
 from aosr.gui.plan_objects import plan_objects
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _check_origin, _setting
 from aosr.gui.search_clock import search_clock
+from aosr.gui.search_openings import purpose_label
 from aosr.gui.wall_words import front_wall_guess, reflection_words
 from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
@@ -68,22 +70,21 @@ def _document(store: SearchStore, trial: int | None) -> dict[str, object]:
     return document
 
 
-def _evaluation(document: dict[str, object], category: QualityCategory) -> object:
-    candidate = CandidateEvaluation.model_validate(document["candidate"])
-    found = next((item for item in candidate.evaluations if item.category == category), None)
-    return None if found is None else found.payload
-
-
 def _low_frequency(document: dict[str, object]) -> tuple[float | None, float | None]:
+    """結果檔那一份（照舊的呼叫法）：主位低頻起伏與座位間差異（dB），見 :func:`_low_frequency_of`。"""
+    return _low_frequency_of(candidate_of(document))
+
+
+def _low_frequency_of(candidate: CandidateEvaluation) -> tuple[float | None, float | None]:
     """主位低頻起伏與座位間差異（dB），兩支各自量、取較差；這一類沒算出來就空著。"""
-    payload = _evaluation(document, QualityCategory.LOW_FREQUENCY_RESPONSE)
+    payload = payload_of(candidate, QualityCategory.LOW_FREQUENCY_RESPONSE)
     if not isinstance(payload, LowFrequencyResponsePayload | LegacyLowFrequencyResponsePayload):
         return None, None
     return max(payload.ripples_db.values(), default=None), max(payload.seat_differences_db.values(), default=None)
 
 
-def _strongest(document: dict[str, object]) -> float | None:
-    payload = _evaluation(document, QualityCategory.REFLECTIONS_AND_ECHO)
+def _strongest(candidate: CandidateEvaluation) -> float | None:
+    payload = payload_of(candidate, QualityCategory.REFLECTIONS_AND_ECHO)
     if not isinstance(payload, ReflectionsAndEchoPayload):
         return None
     levels = [path.broadband_level_db for channel in payload.channels if channel.is_primary
@@ -131,9 +132,14 @@ def placement_rows(folder: Path) -> dict[str, object]:
                                    "params": params.get(row.trial_number) if row.trial_number is not None else None}
         try:
             document = _document(store, row.trial_number)
-            points = placement_cm(Scheme.model_validate(document["scheme"]), seat_locked=locked)
-            ripple, seats = _low_frequency(document)
-            item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document)}
+            scheme = Scheme.model_validate(document["scheme"])
+            points = placement_cm(scheme, seat_locked=locked)
+            candidate = candidate_of(document)
+            ripple, seats = _low_frequency_of(candidate)
+            item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(candidate),
+                     # 卡片與並排比（#2009）：三項低頻拆項、四區各自最強的早期反射、另外三類存下的原始量。
+                     "axes": three_axes(candidate, store.project.purpose), "measured": measured_extras(candidate),
+                     "zones": zone_strongest(candidate, reflection_words(scheme))}
         except (OSError, ValueError, KeyError) as error:
             read_errors.append({"rank": rank, "trial": row.trial_number, "problem": f"細算結果讀不到：{error}"})
             continue
@@ -147,7 +153,18 @@ def placement_rows(folder: Path) -> dict[str, object]:
     if status.refine.state == "stopped" and len(rows) < TOP:
         has_alternative = len(rows) > 1 or bool(rows and read_errors and read_errors[0]["rank"] == 1)
         note = ("其餘" if has_alternative else "") + "沒有明顯不同的備選"
-    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress}
+    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress, **_searched_purpose(store)}
+
+
+def _searched_purpose(store: SearchStore) -> dict[str, object]:
+    """這一場搜尋是照哪一套用途搜的、當時快照裡的四區門檻（#2009：比較表並列「搜尋時用」與「目前檢視」）。"""
+    purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
+    try:
+        thresholds: dict[str, float] | None = {zone: _setting(purpose, f"zone_threshold_db.{zone}", "dB") for zone in ZONES}
+    except ValueError:
+        thresholds = None
+    return {"searched_purpose": {"name": store.project.purpose, "label": purpose_label(store.project.purpose),
+                                 "thresholds_db": thresholds}}
 
 
 def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
@@ -170,9 +187,10 @@ def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
     return curves
 
 
-def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[str, object]:
+def _reflections(document: dict[str, object], purpose: QualityPurpose,
+                 candidate: CandidateEvaluation | None = None) -> dict[str, object]:
     """主位窗內的每一條反射（兩支喇叭都列）：延遲、比直達聲低多少、是哪幾面牆、有沒有超過那一區的門檻。"""
-    payload = _evaluation(document, QualityCategory.REFLECTIONS_AND_ECHO)
+    payload = payload_of(candidate or candidate_of(document), QualityCategory.REFLECTIONS_AND_ECHO)
     if not isinstance(payload, ReflectionsAndEchoPayload):
         return {"error": "這一組沒有存反射資料"}
     names = reflection_words(Scheme.model_validate(document["scheme"]))
@@ -184,7 +202,7 @@ def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[s
         for path in channel.reflections:
             if not path.within_window or path.broadband_level_db is None:
                 continue
-            paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db,
+            paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db, "zone": path.zone.value,
                           "order": path.order, "walls": [names.get(wall, wall) for wall in path.wall_sequence],
                           "over": path.broadband_level_db > thresholds[path.zone.value]})
     alerts, unassessed = _flutter_scan(payload, purpose)
@@ -236,10 +254,11 @@ def placement_for_trial(folder: Path, trial: str) -> dict[str, object]:
 def _placement_view(
     document: dict[str, object], store: SearchStore, purpose: QualityPurpose, front: str | None,
 ) -> dict[str, object]:
-    ripple, seats = _low_frequency(document)
-    result = {"curves": _seat_curves(document), "reflections": _reflections(document, purpose),
+    candidate = candidate_of(document)
+    ripple, seats = _low_frequency_of(candidate)
+    result = {"curves": _seat_curves(document), "reflections": _reflections(document, purpose, candidate),
               "placed": _placed(document, front), "ripple_db": ripple, "seats_db": seats,
-              "reflection_db": _strongest(document)}
+              "reflection_db": _strongest(candidate)}
     try:
         baseline = json.loads(store.baseline_path.read_bytes())
         if not isinstance(baseline, dict):

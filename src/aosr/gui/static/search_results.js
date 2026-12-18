@@ -22,6 +22,20 @@ let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那�
 let applying = false; // 正在把選的那一組寫回方案（等完右欄存檔之後、到進 03 為止）：右欄這段時間不收新改動（包一複查 L-b）
 const WRITING = "寫回方案中…";  // 寫回那一段頁底那一句：去 03 沒成、放下旗子時只清這一句，別的訊息不動（Fable 複查第 1 點）
 const details = new Map();
+// 第 1 輪審查返工（PR #2011）：
+// - adopting：按下採用那一刻凍結的那一組（第幾組、哪一場、哪一題、總代價、用途）；寫回、網址與 sessionStorage 都照它，
+//   這段時間卡片不換組（F3）。進 03 之前不放下（同 applying）。
+// - chooseTurn：每讀一次那一組的圖就加一（同一組重入也算）；晚回的舊成功或舊失敗一律不畫（F6）。failures：讀不到的那幾組。
+let adopting = null;
+let chooseTurn = 0;
+const failures = new Map();
+const READ_FAILED = "方案沒讀到，這一組沒有寫回；請在頂列再按「讀這份」";
+let rereadFor = null;  // 上面那一句是替哪一份方案講的：同一份重讀成了就換成「讀回來了、可以再採用」（F11）
+// 等右欄那一串存檔做完：另開一個 Promise 接結果，不把這一按直接掛在那一串後面。只有一個人在等時，瀏覽器的非同步堆疊會把右欄存好之後
+// 自己的重讀算成「這一按開的」（第二下早就擋掉、不再跟著等）；晚回覆考卷照堆疊數這一按開了幾次寫回。
+// resolve 包一層再交出去：直接交 resolve，瀏覽器照樣順著接回這一按。
+const apart = (promise) => new Promise((resolve) => { promise.then((value) => resolve(value), () => resolve(false)); });
+const STALE_WORDS = "用途或門窗處置改過，這一組沒有寫回；要重新搜才能用";
 let preview = null;
 let latestJobId = null;
 const rowsUrl = () => saved ? `/api/placement-runs/${encodeURIComponent(saved)}/placements`
@@ -59,7 +73,7 @@ function svg(width, height, label) {
   return node;
 }
 
-function note(text) { byId("pr-note").textContent = text; }
+function note(text) { byId("pr-note").textContent = text; note.last = text; }
 
 // ---- 收斂 ----
 
@@ -93,6 +107,21 @@ function convergence() {
 const winnerUnreadable = () => data?.read_errors?.[0]?.rank === 1;
 const choiceLabel = (index) => winnerUnreadable() ? `備選 ${index + 1}` : `第 ${index + 1} 組`;
 
+// 卡片上那三格（#2009）：數字與單位綁在一起不斷行，量不到寫「—」。
+function rowWhere(row) {
+  const params = row.params, where = document.createElement("span");
+  where.className = "where num";
+  const parts = params ? [["離前牆", params.front_distance], ["間距", params.spacing], ["離喇叭", params.listening_distance]] : [];
+  for (const [word, value] of parts) {
+    const cell = document.createElement("span"), name = document.createElement("small");
+    name.textContent = word;
+    cell.append(name, Number.isFinite(value) ? `${metres(value)}\u00a0m` : "—");
+    where.append(cell);
+  }
+  if (!params) where.textContent = "原方案位置";
+  return where;
+}
+
 function rowPosition(row) {
   const params = row.params;
   const distance = (value) => Number.isFinite(value) ? `${metres(value)} m` : "—";
@@ -117,7 +146,7 @@ function renderList() {
   if (key === drawnFor) return;
   drawnFor = key;
   chosen = winnerUnreadable() ? -1 : Math.max(0, Math.min(chosen, rows.length - 1));
-  byId("pr-ranking-title").textContent = running() ? "目前前幾名" : "前幾名";
+  byId("pr-ranking-title").textContent = running() ? "目前前幾名" : raw ? "前幾名" : `這間房搜出的擺位（第 1～${rows.length} 組）`;
   byId("pr-list").replaceChildren(...rows.map((row, index) => {
     const item = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
@@ -125,12 +154,16 @@ function renderList() {
     const name = document.createElement("span"), numbers = document.createElement("span");
     const label = raw ? `第 ${index + 1} 組` : choiceLabel(index);
     name.textContent = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
-    numbers.className = "num";
-    numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `扣分 ${fixed(row.total, 3)}`;
+    numbers.className = "num cost";
+    numbers.textContent = row.problem ? "這組資料暫時無法顯示" : `總代價 ${fixed(row.total, 3)}`;
     if (raw) item.append(name, numbers);
     else {
-      button.append(name, numbers);
-      button.onclick = () => choose(index);
+      // 卡片（#2009）：第一行「第 N 組 · 總代價」，第二行離前牆、間距、離喇叭三格；完整那一句留給讀屏與滑過。
+      name.textContent = label;
+      name.className = "name";
+      button.title = `${label} · ${rowPosition(row)}` + (Number.isInteger(row.trial) ? ` · 第 ${row.trial + 1} 題` : "");
+      button.append(name, numbers, rowWhere(row));
+      button.onclick = () => { if (!adopting) choose(index); };
       item.append(button);
     }
     return item;
@@ -272,9 +305,11 @@ function renderPlacement(detail, caption, facts = detail) {
   }
   window.drawSearchPlan?.();
   window.drawRoom3d?.();
+  window.drawPlacementBoard?.();
 }
 
 async function choose(index) {
+  const turn = ++chooseTurn;
   chosen = index;
   const row = data.rows[index];
   for (const [i, button] of [...byId("pr-list").querySelectorAll("button")].entries())
@@ -287,16 +322,21 @@ async function choose(index) {
     return;
   }
   const trial = row.trial ?? "baseline", asked = jobKey(job), key = `${asked}:${trial}`;
-  const still = () => chosen === index && jobKey(job) === asked && !showPreview()
+  const still = () => turn === chooseTurn && chosen === index && jobKey(job) === asked && !showPreview()
     && (data?.rows?.[index]?.trial ?? "baseline") === trial;
   if (!details.has(key)) {
+    failures.delete(key);
     renderPlacement(null, caption, row);
+    let found;
     try {
-      details.set(key, await getJson(`${rowsUrl()}/${trial}`));
+      found = await getJson(`${rowsUrl()}/${trial}`);
     } catch (error) {
-      if (still()) showIssue(error.message);
+      // 讀不到：只有最新那一次才記、才講（圖區直接寫原因、給「重試」；placement_view.js）。
+      if (still()) { failures.set(key, error.message); showIssue(error.message); window.drawPlacementBoard?.(); }
       return;
     }
+    if (!still()) return;
+    details.set(key, found);
   }
   if (still()) {
     const detail = details.get(key);
@@ -340,7 +380,12 @@ function renderGo() {
     && (!pinned || job?.job_id === latestJobId);
   const pendingLabel = rows.length ? "選一組備選後繼續" : "沒有可採用的擺位";
   go.textContent = usable ? `用${choiceLabel(chosen)}，下一步` : winnerUnreadable() ? pendingLabel : "用第 1 組，下一步";
-  go.setAttribute("aria-disabled", String(!usable));
+  // 用途或門窗處置改過、還沒重新搜（#2009 P0）：卡片照樣能點來比，採用鈕原生停用（滑鼠、Enter 都不會走），頁底那一句跟黃框同一個狀態。
+  const stale = Boolean(usable && window.placementStale?.()?.stale);
+  go.disabled = stale;
+  go.setAttribute("aria-disabled", String(!usable || stale));
+  const foot = byId("pr-stale-foot");
+  if (foot) foot.hidden = !stale;
   byId("budget-box").hidden = running();
   byId("start").hidden = running();
   byId("pr-stop").hidden = !running() || !job.actions?.stop;
@@ -401,75 +446,107 @@ function renderProgress() {
 
 async function use(event) {
   event.preventDefault();
-  // 連按兩下：前一次已經在寫回，這一下不收。要在任何 await 之前、同一個同步段裡擋：不擋的話前一次失敗時 finally 把旗子放下，
-  // 這一次卻還在寫回，右欄就在寫回中途收改動（Fable 複查第 3 點）。
-  if (applying) return;
-  const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
-  if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
-  // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
-  if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
-  note(WRITING);
-  // 右欄改的（擺法、天雲、位置）還在排隊存：等它們都存好再讀方案、套這一組，不然晚到的那一筆整份存檔把候選座標蓋回去
-  // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場。
-  const picked = job.job_id;
-  for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
-    // 沒存成的是別份方案排著的那一筆：講明是哪一份（包一複查 L-c）。
-    if (!(await saving)) { note(`${window.savesProblem?.() ?? "右欄改的沒存成"}，這一組沒有寫回；請再按一次`); return; }
-  }
-  if (window.searchSchemeName?.() !== name || job?.job_id !== picked) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
-  // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
-  // 這段時間右欄一律不收、講原因（search_cloud.js 的 refuse 問 searchApplying），不在寫回前再查一次排隊：查完到寫回落地之間
-  // 排進來的那一筆照樣會蓋（包一複查 L-b）。跟上面的等待迴圈同一個同步段裡立起來，中間沒有空檔。進 03 之前不放下。
-  // 右欄有一筆在存時連按兩下：兩次都在上面等存檔、都過了開頭那一關；先等完的那一次已經立起旗子在寫回，這一次不跟著寫。
-  if (applying) return;
-  applying = true;
-  let leaving = false;
+  // 連按兩下：前一次已經在等或在寫回，這一下不收。要在任何 await 之前、同一個同步段裡擋（Fable 複查第 3 點）。
+  if (applying || adopting) return;
+  const go = byId("use-first");
+  if (!data?.rows?.[chosen] || go.disabled || go.getAttribute("aria-disabled") === "true") return;
+  if (window.placementStale?.()?.stale) return;
+  // 按下那一刻就凍結是哪一組（PR #2011 F3）：之後換卡、輪詢換了清單，寫回、網址與 sessionStorage 照樣指同一組。
+  const row = data.rows[chosen];
+  adopting = {index: chosen, trial: row.trial ?? null, total: row.total ?? null, job_id: job?.job_id ?? null,
+    purpose: data?.searched_purpose?.name ?? null};
+  // 這一按的全部（等讀方案、等存檔、寫回）都在 use 這一層，凍結的那一組用 try／finally 收掉；不拆成另一支函式
+  // （晚回覆考卷照堆疊裡 use 那一層數這一按開了幾次寫回）。
+  const pick = adopting;
   try {
-    // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
-    // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
-    const listing = await getJson("/api/search-jobs");
-    // 跟頁底同一支判斷（newestOf：正在算的那一場優先）：舊的一場被接續了，不准照已做完的新一場寫回（審查 #1736 第 1 條）。
-    const newest = newestOf(listing.jobs, name);
-    if (newest?.job_id !== job.job_id) {
-      note(newest && newest.created_at < job.created_at ? "這份方案有另一場正在搜擺位（可能是別的分頁接續的），已換過去；看過再按"
-        : "這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按");
-      follow();
-      return;
+    // 方案正在讀（人按了「讀這份」、或右欄存好後重讀）那一小段頁面方案名字是空的：等它讀完再照讀到的那一份寫回，
+    // 不准這一按默默不見（#1994）。等的時候換讀了別份：當下取消，不准寫進別份（PR #2011 F2 同一個根）。
+    if (!window.searchSchemeName?.() && window.searchReading?.()) {
+      note("等方案讀完…");
+      const target = window.searchReadingName?.() ?? null, read = await window.searchSettledReadOf?.(target);
+      if (note.last === "等方案讀完…") note("");
+      if (read === "switched") { note("等的時候換讀了別份方案，這一組沒有寫回；請再按一次"); return; }
     }
-    const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
-      || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
-    const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
-    const placed = detail.placed;
-    scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
-    for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
-    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲位置與傾角
-    // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
-    // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（src/aosr/search/layout.py 的 cloud_tilt_pose）；只帶傾角，
-    // 斜的天雲留在原本的高度、一端穿出天花板，整份存不進去（老闆 12-06「寫不回方案：狀態 422」）。
-    const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
-    for (const item of scheme.furniture || []) {
-      const found = searched.get(item.furniture_id);
-      if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
-      if (found.placement.bottom_center_m) item.placement.bottom_center_m = [...found.placement.bottom_center_m];
-      if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
+    const name = window.searchSchemeName?.();
+    if (!name) { rereadFor = window.searchReadingName?.() ?? null; note(READ_FAILED); return; }
+    // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
+    if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
+    note(WRITING);
+    // 右欄改的（擺法、天雲、位置、用途、門窗）還在排隊存：等它們都存好再讀方案、套這一組，不然晚到的那一筆整份存檔把候選座標蓋回去
+    // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場、同一組。
+    for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
+      // 沒存成的是別份方案排著的那一筆：講明是哪一份（包一複查 L-c）。
+      if (!(await apart(saving))) { note(`${window.savesProblem?.() ?? "右欄改的沒存成"}，這一組沒有寫回；請再按一次`); return; }
     }
-    await window.alignSearchPlacement(scheme, name, placed.front_wall);
-    await getJson(`/api/schemes/${encodeURIComponent(name)}`,
-      {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
-    leaving = true;
-    // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等
-    // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始挑材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
-    // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
-    // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
-    const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
-    window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
-    location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
-  } catch (error) { note(`寫不回方案（方案沒有改）：${error.message}`); } finally { if (!leaving) applying = false; }
+    const same = () => window.searchSchemeName?.() === name && job?.job_id === pick.job_id
+      && (data?.rows?.[pick.index]?.trial ?? null) === pick.trial;
+    if (!same()) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
+    // 等存檔的時候用途或門窗改了（或剛存好的那一筆就是改用途門窗）：舊擺位只供比較，不寫回（PR #2011 F1）。
+    if (window.placementStale?.()?.stale) { note(STALE_WORDS); return; }
+    // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
+    // 這段時間右欄一律不收、講原因（search_cloud.js 的 refuse、search_openings.js 都問 searchApplying），不在寫回前再查一次排隊：
+    // 查完到寫回落地之間排進來的那一筆照樣會蓋（包一複查 L-b）。跟上面的等待迴圈同一個同步段裡立起來，中間沒有空檔。進 03 之前不放下。
+    if (applying) return;
+    applying = true;
+    window.drawSearchRoom?.();  // 用途與門窗的鈕當下停用（寫回期間不准反向改動，F1）
+    let leaving = false;
+    try {
+      // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
+      // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
+      const listing = await getJson("/api/search-jobs");
+      // 跟頁底同一支判斷（newestOf：正在算的那一場優先）：舊的一場被接續了，不准照已做完的新一場寫回（審查 #1736 第 1 條）。
+      const newest = newestOf(listing.jobs, name);
+      if (newest?.job_id !== pick.job_id) {
+        note(newest && newest.created_at < job.created_at ? "這份方案有另一場正在搜擺位（可能是別的分頁接續的），已換過去；看過再按"
+          : "這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按");
+        follow();
+        return;
+      }
+      const trial = pick.trial ?? "baseline";
+      const detail = details.get(`${pick.job_id}:${trial}`) || await getJson(`/api/search-jobs/${pick.job_id}/placements/${trial}`);
+      const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
+      const placed = detail.placed;
+      scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
+      for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
+      // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲位置與傾角
+      // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
+      // 位置跟傾角是同一組算的：天雲跟著主位挪、斜了往下降（src/aosr/search/layout.py 的 cloud_tilt_pose）；只帶傾角，
+      // 斜的天雲留在原本的高度、一端穿出天花板，整份存不進去（老闆 12-06「寫不回方案：狀態 422」）。
+      const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
+      for (const item of scheme.furniture || []) {
+        const found = searched.get(item.furniture_id);
+        if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
+        if (found.placement.bottom_center_m) item.placement.bottom_center_m = [...found.placement.bottom_center_m];
+        if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
+      }
+      await window.alignSearchPlacement(scheme, name, placed.front_wall);
+      // 寫回前最後再核一次：還是同一份方案、同一場、同一組，用途門窗沒變（PR #2011 F1）。
+      if (!same() || window.placementStale?.()?.stale) { note("寫回之前方案、搜尋結果或用途門窗換過了，這一組沒有寫回；請再按一次"); return; }
+      await getJson(`/api/schemes/${encodeURIComponent(name)}`,
+        {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
+      leaving = true;
+      // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等
+      // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始挑材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
+      // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
+      // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
+      const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
+      window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
+      // 交給 03（#2010）：網址帶第幾組（從 1 起），sessionStorage 另記一份這一組是哪一場、哪一題、照哪一套用途搜的；
+      // 全部照按下那一刻凍結的那一組（F3）。
+      const handed = {scheme: name, placement: pick.index + 1, job_id: pick.job_id, trial: pick.trial, purpose: pick.purpose, total: pick.total};
+      try { sessionStorage.setItem("aosr.placementPick", JSON.stringify(handed)); } catch { /* 存不了只少一份備查，網址照樣帶 */ }
+      location.href = `/?step=03&scheme=${encodeURIComponent(name)}&placement=${pick.index + 1}`;
+    } catch (error) { note(`寫不回方案（方案沒有改）：${error.message}`); } finally {
+      if (!leaving) { applying = false; window.drawSearchRoom?.(); }
+    }
+  } finally { if (!applying) adopting = null; }
 }
 // 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
 // 才清（別的訊息不動）；畫著的還是寫回前的位置（右欄、「現在」幾格），重讀方案換成寫回之後的（Fable 複查第 1、2 點與補修）。
 function settle() {
   applying = false;
+  adopting = null;
+  window.drawSearchRoom?.();
   if (byId("pr-note").textContent === WRITING) note("");
   window.reloadSearchScheme?.();
 }
@@ -500,6 +577,11 @@ async function follow() {
   clearTimeout(timer);
   timer = null;
   const name = pageScheme();
+  // 採用時方案沒讀到、人又按「讀這份」讀成了（F11）：同一份就講讀回來了、剛才那一組沒寫回、可以再按；換了別份就收掉那一句。
+  if (rereadFor !== null && window.searchSchemeName?.()) {
+    if (note.last === READ_FAILED) note(window.searchSchemeName() === rereadFor ? `方案「${rereadFor}」已讀回來；剛才那一組沒有寫回，要用請再按一次` : "");
+    rereadFor = null;
+  }
   if (!name && !historyMode) return;
   followed = name;
   const turn = ++follows;
@@ -542,6 +624,7 @@ async function follow() {
   if (showRows) renderList();
   renderGo();
   renderProgress();
+  window.drawPlacementBoard?.();
   if (job && raw) await drawSearchBest(turn);
   else if (job && !restart && !showRows) renderPlacement(null, "");
 }
@@ -558,6 +641,18 @@ async function rowsForJob(turn) {
 }
 
 window.followPlacementSearch = follow;
+// 結果區（placement_view.js，#2009）讀的：這一場、細算那幾組、選第幾組、那一組的圖；有細算列、不是只看搜尋中那一題才畫。
+window.placementBoardState = () => {
+  const rows = !restart && job && !showPreview() ? data?.rows || [] : [];
+  const row = rows[chosen];
+  const key = row && job ? `${jobKey(job)}:${row.trial ?? "baseline"}` : null;
+  return {on: rows.length > 0, rows, chosen, data, job, historyMode, running: running(),
+    detail: key ? details.get(key) ?? null : null, failure: key ? failures.get(key) ?? null : null};
+};
+window.choosePlacement = (index) => { if (data?.rows?.[index] && !adopting) choose(index); };
+window.retryPlacement = () => { if (data?.rows?.[chosen] && !adopting) choose(chosen); };  // 圖區「重試」（F6）
+window.placementChoiceLabel = (index) => choiceLabel(index);
+window.renderPlacementGo = () => { if (data) renderGo(); };
 window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
 window.placementRunning = () => Boolean(job && RUNNING.has(job.state) && job.scheme_id === pageScheme());  // 02 這一頁這一份正在搜擺位（#1735）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
