@@ -758,7 +758,8 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
     refusals += [f"{zone_words(wall, key, names)}：{problem.text}" for wall, items in zones.items() for key, lines in items.items()
                  for problem in lines if problem.level == "red"]
     return {**({"candidates": catalog.candidates} if catalog.candidates else {}),
-            **({"picked_constructions": catalog.picked} if catalog.picked else {}), "status": "checked", "design": [problem.model_dump() for problem in top],
+            **({"picked_constructions": catalog.picked} if catalog.picked else {}),
+            **({"openings": catalog.opening_marks} if catalog.opening_marks else {}), "status": "checked", "design": [problem.model_dump() for problem in top],
             "zones": {wall: {key: [problem.model_dump() for problem in lines] for key, lines in items.items()}
                       for wall, items in zones.items() if items},
             "walls": {wall: [problem.model_dump() for problem in lines] for wall, lines in walls.items() if lines},

@@ -197,7 +197,7 @@ function candidateOpenings(wall, formItems, meta) {
       id: zone.id,
       u_m: zone.u_m,
       v_m: zone.v_m,
-      door: entry.label.includes("門"),
+      door: (window.initialOpenings?.kindOf?.(entry) ?? (entry.label.includes("門") ? "door" : null)) === "door",
       name: entry.label.replace(/（[^）]*）$/, ""),
     });
   }

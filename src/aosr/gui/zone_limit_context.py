@@ -63,6 +63,8 @@ class ZoneLimitContext(ABC):
     document: Mapping[str, object]
     original_id: str | None
     _openings: OpeningScene | None = None
+    # 判到是門窗的那幾區（牆 → 區 → {kind: 門／窗／看不出, unlocked}），給分區頁畫鎖與叫名字用（#2010）；一區都沒有是 None。
+    opening_marks: dict[str, dict[str, dict[str, object]]] | None = None
 
     @abstractmethod
     def required(self) -> DepthTargets | None:
@@ -90,6 +92,12 @@ class ZoneLimitContext(ABC):
             self._openings = OpeningScene(room, () if targets is None else targets.entries, self.design_plan, lambda: self.original)
         found = self._openings.judge(wall, key, box, material, setting)
         lines.extend(Problem(code="opening_locked", level="red", text=text) for text in found.refusals)
+        if found.opening:
+            record = None if setting is None else setting.opening
+            before = None if material is None else self._openings.before(wall, key, box, material, setting)
+            marks = self.opening_marks = self.opening_marks or {}
+            marks.setdefault(wall, {})[key] = {"kind": self._openings.kind(before, record),
+                                                "unlocked": record is not None and record.unlocked}
         return found.setting
 
     def replaced(self, setting: ZoneDesign | None, material: ComparisonMaterial) -> bool:

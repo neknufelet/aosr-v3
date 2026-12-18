@@ -204,19 +204,50 @@ function openings() {
   }
   return found;
 }
+// 01 新增門窗能選的那幾筆、每一筆是門還是窗（#1985）：伺服器 /api/input-defaults 的 new_openings（內建與自己做的門窗，
+// 設計器存的構造也列；厚窗簾、收起來的不列）。沒拿到（舊伺服器）才退回照材料庫自己認。
+const CURTAIN_ID = "curtain_heavy_cotton_draped";
+function newOpeningRows() { return Array.isArray(inputDefaults?.new_openings) ? inputDefaults.new_openings : null; }
+// 是門還是窗：清單寫的照寫；不在清單裡的照伺服器同一條（名字有門、窗，再看代號）。厚窗簾、看不出來的是 null，不猜。
+function openingKind(entry) {
+  if (!entry || entry.id === CURTAIN_ID) return null;
+  const row = newOpeningRows()?.find(item => item.id === entry.id);
+  if (row) return row.kind ?? null;
+  if (entry.label.includes("門")) return "door";
+  if (entry.label.includes("窗")) return "window";
+  return /door/.test(entry.id) ? "door" : /window/.test(entry.id) ? "window" : null;
+}
+// 一區放的門窗是門還是窗：03 掛了窗簾、貼了板之後材料認不出，照門窗紀錄記的、再來限制判決認到的（zone_openings.js）；都沒有才看那一塊。
+function placedOpeningKind(wall, zone, entry) {
+  const key = zoneKey(zone);
+  return zoneOpeningRecord(wall, key)?.kind ?? zoneOpeningMark(wall, key)?.kind ?? openingKind(entry);
+}
+const OPENING_WORDS = {door: "門", window: "窗"};
 function openingsText() {
-  const count = {門: 0, 窗: 0};
-  for (const {entry} of openings()) count[entry.label.includes("門") ? "門" : "窗"] += 1;
+  const count = {門: 0, 窗: 0, 門窗: 0};
+  for (const {wall, zone, entry} of openings()) count[OPENING_WORDS[placedOpeningKind(wall, zone, entry)] ?? "門窗"] += 1;
   const parts = Object.entries(count).filter(([, n]) => n).map(([word, n]) => `${word} ${n}`);
   return parts.length ? parts.join(" · ") : "沒有";
 }
 // 門窗的種類：材料庫裡的固定門窗，內建的與自己做的都列（老闆 12-04：自己做的「玻璃窗 10 mm」在這裡選不到，只剩 3 mm 玻璃）。
-// 設計器存的構造門窗不列：在這裡放上去沒有記選了哪一筆，伺服器認不出它是門窗，之後再加一扇會把它裁掉（Fable 審 #1631 高）。
+// 設計器存的構造門窗也列（#2010）：放上去時同一步把選了哪一筆（picked_entry）記進設計設定，伺服器才認得它是門窗，
+// 之後再切這面牆不會把它裁成「看不出」（#1631 那一條坑；見 cutOpening、setZoneMaterial）。
 // 3 mm 單層玻璃不再給新加的選（老闆 12-04「現在沒有用 3 mm 玻璃了，起碼 8 mm」）；已經放了的那一扇，自己那一格照樣列它。
 const RETIRED_OPENINGS = new Set(["glass_single_3mm"]);
 function openingChoices(wall, keep = null) {
-  return libraryEntries("fixed").filter(entry => isOpening(entry) && usableHere(entry, wall)
+  const rows = newOpeningRows();
+  // 清單是開頁時讀的：之後才在材料庫存的門窗（自己做的、門窗組、整片放得上去）照伺服器同一條規則補在後面。
+  const later = rows ? (zoneLibrary || []).filter(entry => !zoneBuiltinIds.has(entry.id) && !rows.some(row => row.id === entry.id)
+    && entry.placement?.group === "door_window" && entry.id !== CURTAIN_ID && fixedSurface(entry)) : [];
+  const listed = rows ? [...rows.map(row => libraryEntry(row.id)).filter(Boolean), ...later]
+    : libraryEntries("fixed").filter(entry => isOpening(entry) && entry.id !== CURTAIN_ID);
+  const kept = keep && !listed.some(entry => entry.id === keep) ? [libraryEntry(keep)].filter(Boolean) : [];
+  return [...listed, ...kept].filter(entry => (usableHere(entry, wall) || entry.id === keep)
     && (!RETIRED_OPENINGS.has(entry.id) || entry.id === keep));
+}
+// 放上去的是設計器存的構造：設計設定那一區記著選了哪一筆（同 03 指定材料回的 picked_entry）；別種就不記、舊的拿掉。
+function rememberOpeningEntry(wall, key, entry) {
+  if (entry?.kind === "construction") setZoneSetting(wall, key, {mode: "fixed", picked_entry: entry.id});
 }
 // 一區換成那一筆門窗：整份方案照 walls.js 同一條路送。方案在 changeInputScheme 等完自動存檔之後才拿（Astra 審 12-01 第 2 條：
 // 先拿的話，算過的房間正自動另存成新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
@@ -232,6 +263,7 @@ async function setZoneMaterial(wall, id, entry) {
   })) return false;
   // 換掉的那一塊若是 03 選上去的自製門窗，講它的紀錄一起拿掉（Fable 審 M1：同 B04，修前伺服器拿新門窗去比舊那一筆）。
   forgetReplacedEntry(wall, id);
+  rememberOpeningEntry(wall, id, entry);  // 換成設計器存的門窗：記著是哪一筆（#1631）
   markStale(); await refreshPlan();
   return true;
 }
@@ -353,6 +385,7 @@ async function cutOpening(wall, boxes, {added, keepFillIds = false} = {}) {
       if (added && key === added.id) {
         surface = {material: filled(fixedSurface(added.entry)), scattering: added.entry.scattering};
         setDesign(key, null);
+        rememberOpeningEntry(wall, key, added.entry);  // 設計器存的門窗：同一步記著是哪一筆，不等下一次（#1631）
       } else if (doors.has(source) && source !== key) {
         surface = freed;
         setDesign(key, freed.design);
@@ -402,7 +435,7 @@ async function removeOpening(wall, id) {
 async function addOpening(wall, entry) {
   if (!await idle()) return false;
   const [width, height] = geometry().wallSize(wall);
-  const door = entry.label.includes("門");
+  const door = openingKind(entry) === "door";
   const size = [Math.min(door ? 0.9 : 1.2, width), Math.min(door ? 2.1 : 1.2, height)];
   const place = {left: door ? Math.min(0.3, width - size[0]) : (width - size[0]) / 2, bottom: door ? 0 : Math.min(0.9, height - size[1]),
                  width: size[0], height: size[1]};
@@ -723,9 +756,10 @@ window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
   items: (wall) => openings().filter(item => item.wall === wall)
-    .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: entry.label.includes("門"), name: shortName(entry.label),
+    .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: placedOpeningKind(wall, zone, entry) === "door", name: shortName(entry.label),
                               u_m: zone.u_m})),  // 沿牆那一軸的方案座標（平面圖畫門窗用，opening_elevation.js）
   picked: () => { forgetOtherScheme(); return openingPicked; },
+  kindOf: entry => openingKind(entry),  // 是門還是窗（opening_elevation.js 畫搜出來那一間的門窗用）
   minSide: () => cuts().cutSpec().min_side_m,
   setWall(wall) { showWall(wall); renderInitialMaterials(); },
   // 在牆面圖上點了一個：右欄換到「門窗」那一頁（Astra 審 #1498 第 9 條：從「牆面」直接進來時右欄要跟著到門窗）。
@@ -739,7 +773,7 @@ window.initialOpenings = {
   // 平面圖上點一下門：輪流切換四種開門方向，只寫側檔（不算表單改動、不標過期）。窗不換。
   cycleSwing(wall, id) {
     const item = openings().find(entry => entry.wall === wall && entry.zone.id === id);
-    if (!item || !item.entry.label.includes("門")) return;
+    if (!item || placedOpeningKind(wall, item.zone, item.entry) !== "door") return;
     const next = SWING_ORDER[(SWING_ORDER.indexOf(swingOf(wall, id)) + 1) % SWING_ORDER.length];
     doorSwings = {...doorSwings, [`${wall}:${id}`]: next};
     renderInitialMaterials();

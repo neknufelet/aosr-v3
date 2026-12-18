@@ -33,9 +33,10 @@ function zoneCornerSize(wall) {
   return [Math.hypot(x1 - x0, y1 - y0), window.elevationGeometry.wallSize("x0")[1]];
 }
 
-function zoneBlockLabel(wall, number, material) {
+// key（有給的話）：掛了窗簾、貼了板的門窗照門窗紀錄或限制判決叫「門」「窗」（#1985），只看得到窗簾、又沒有紀錄的叫「門窗」，不猜。
+function zoneBlockLabel(wall, number, material, key = null) {
   const letter = zoneFaceLetter(wall);
   const numberText = letter ? `${letter}-${number}` : String(number);
-  const special = zoneSpecialName(material);
+  const special = key !== null && typeof zoneOpeningSpecial === "function" ? zoneOpeningSpecial(wall, key, material) : zoneSpecialName(material);
   return {number, numberText, name: special ? `${numberText}（${special}）` : numberText};
 }
