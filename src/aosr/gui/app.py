@@ -36,7 +36,8 @@ from aosr.gui.cache_policy import ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GradientJobs, Launcher, SystemdLauncher, gradient_routes
 from aosr.gui.gradient_prepare import GradientPrepare, gradient_prepare_routes
-from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
+from aosr.gui.search_job_routes import search_job_routes
+from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.surrogate_builds import SurrogateBuilds, surrogate_routes
 from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus

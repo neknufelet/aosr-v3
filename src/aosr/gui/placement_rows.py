@@ -17,11 +17,13 @@ from pydantic import TypeAdapter
 
 from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.labels import LABELS
+from aosr.gui.placement_figures import three_axes, zone_strongest
 from aosr.gui.plan_objects import plan_objects
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _check_origin, _setting
 from aosr.gui.search_clock import search_clock
+from aosr.gui.search_openings import purpose_label
 from aosr.gui.wall_words import front_wall_guess, reflection_words
 from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
@@ -133,7 +135,10 @@ def placement_rows(folder: Path) -> dict[str, object]:
             document = _document(store, row.trial_number)
             points = placement_cm(Scheme.model_validate(document["scheme"]), seat_locked=locked)
             ripple, seats = _low_frequency(document)
-            item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document)}
+            item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document),
+                     # 卡片與並排比（#2009）：三項低頻拆項、四區各自最強的早期反射。
+                     "axes": three_axes(document, store.project.purpose),
+                     "zones": zone_strongest(document, reflection_words(Scheme.model_validate(document["scheme"])))}
         except (OSError, ValueError, KeyError) as error:
             read_errors.append({"rank": rank, "trial": row.trial_number, "problem": f"細算結果讀不到：{error}"})
             continue
@@ -147,7 +152,18 @@ def placement_rows(folder: Path) -> dict[str, object]:
     if status.refine.state == "stopped" and len(rows) < TOP:
         has_alternative = len(rows) > 1 or bool(rows and read_errors and read_errors[0]["rank"] == 1)
         note = ("其餘" if has_alternative else "") + "沒有明顯不同的備選"
-    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress}
+    return {"rows": rows, "read_errors": read_errors, "alternatives_note": note, **progress, **_searched_purpose(store)}
+
+
+def _searched_purpose(store: SearchStore) -> dict[str, object]:
+    """這一場搜尋是照哪一套用途搜的、當時快照裡的四區門檻（#2009：比較表並列「搜尋時用」與「目前檢視」）。"""
+    purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
+    try:
+        thresholds: dict[str, float] | None = {zone: _setting(purpose, f"zone_threshold_db.{zone}", "dB") for zone in ZONES}
+    except ValueError:
+        thresholds = None
+    return {"searched_purpose": {"name": store.project.purpose, "label": purpose_label(store.project.purpose),
+                                 "thresholds_db": thresholds}}
 
 
 def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
@@ -184,7 +200,7 @@ def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[s
         for path in channel.reflections:
             if not path.within_window or path.broadband_level_db is None:
                 continue
-            paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db,
+            paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db, "zone": path.zone.value,
                           "order": path.order, "walls": [names.get(wall, wall) for wall in path.wall_sequence],
                           "over": path.broadband_level_db > thresholds[path.zone.value]})
     alerts, unassessed = _flutter_scan(payload, purpose)
