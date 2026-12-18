@@ -21,7 +21,7 @@ from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, Route, expect
+from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine._placement_ui_cases import finished_search
@@ -875,3 +875,114 @@ def test_r1_f7_speaker_words_on_the_small_plan_stay_off_every_wall_at_four_width
             assert page.evaluate(PLAN_WORDS) == {"words": 2, "hits": [], "overflow": 0}, width
             assert page.evaluate(SVG_TEXT) == [], width
         _quiet(watched)
+
+
+# ---- 第 2 輪複查（PR #2011）：交錯重讀與兩扇共用失效材料，反例照審查報告重現，修前全紅 ----
+
+def _server_openings(page: Page, url: str) -> dict[str, Record]:
+    """伺服器現在存著的每一扇門窗選了什麼（牆:區 → 處置），不看畫面。"""
+    found = cast(Record, page.request.get(f"{url}/api/search-jobs/schemes/{NAME}").json())
+    items = cast(list[Record], cast(Record, found["openings"])["items"])
+    return {f"{item['wall']}:{item['key']}": cast(Record, item["chosen"]) for item in items}
+
+
+def test_r2_f1_a_treatment_saved_while_the_same_scheme_is_reread_stays_and_keeps_adopt_locked(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """第 2 輪 F1：門窗存檔扣住時重讀同一份方案，重讀先回、存檔後回：伺服器存成厚吸音窗簾，畫面也要是厚吸音窗簾，
+    黃框與採用停用都留著；按採用不准寫回方案、不准去 03（修前畫面退回原樣、採用解鎖並去了 03）。"""
+    with _board(browser, tmp_path, saved) as (watched, url, data_dir):
+        page = watched.page
+        before = (data_dir / "schemes" / f"{NAME}.json").read_bytes()
+        held = _hold(page, f"{url}/api/search-jobs/schemes/{NAME}/openings", "PUT")
+        page.locator('#openings [data-opening="y0:w1"] [data-kind="heavy_curtain"]').click()
+        route = _until(page, held)
+        _stale_on(page, "左牆窗改成厚吸音窗簾")
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", NAME)
+        page.wait_for_function("name => !window.searchReading() && window.searchSchemeName() === name", arg=NAME)
+        route.continue_()
+        page.wait_for_function("() => !window.pendingSaves()")
+        assert _server_openings(page, url)["y0:w1"]["kind"] == "heavy_curtain"
+        expect(page.locator('#openings [data-opening="y0:w1"] [data-kind="heavy_curtain"]')).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("() => window.searchOpeningChoices().find((item) => item.key === 'w1').kind") == "heavy_curtain"
+        _stale_on(page, "左牆窗改成厚吸音窗簾")
+        writes: list[str] = []
+
+        def wrote(request: Request) -> None:
+            if request.method == "PUT" and request.url.endswith(f"/api/schemes/{NAME}"):
+                writes.append(request.url)
+        page.on("request", wrote)
+        _no_trip_to_03(page, "() => document.getElementById('use-first').click()")
+        assert writes == [] and (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+        assert watched.page_errors == []
+
+
+def _panel_gone(page: Page, data_dir: Path, library: Path, text: str, body: Record) -> None:
+    """材料庫先放回那一筆、兩扇存成貼那一筆，再把材料庫刪掉重開 02：兩扇都講用不了，有一顆「全部改回原樣」。"""
+    from aosr.gui.search_openings import save_choices
+    from aosr.reporting.scheme import scheme_from_document
+    from tests.engine._placement_ui_cases import opening_document
+    library.write_text(text, encoding="utf-8")
+    save_choices(data_dir, scheme_from_document(opening_document()), body)
+    library.unlink()
+    page.reload()
+    _drawn(page)
+    expect(page.locator("#openings [data-problem]")).to_have_count(2)
+    expect(page.locator("#openings button[data-reset]")).to_have_count(1)
+
+
+def _doors_original(page: Page, url: str, statuses: list[int]) -> None:
+    """只送了一次門窗存檔且是 200；伺服器與畫面兩扇門都是原樣，沒有剩下的問題，開跑不再被門窗擋。"""
+    page.wait_for_function("() => !window.pendingSaves()")
+    assert statuses == [200], statuses
+    doors = {place: item["kind"] for place, item in _server_openings(page, url).items() if place != "y0:w1"}
+    assert doors == {"yL:d1": "original", "xL:d2": "original"}
+    for place in ["yL:d1", "xL:d2"]:
+        expect(page.locator(f'#openings [data-opening="{place}"] [data-kind="original"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#openings [data-problem]")).to_have_count(0)
+    expect(page.locator("#openings button[data-reset]")).to_have_count(0)
+    assert page.evaluate("() => window.searchOpeningProblem()") == ""
+
+
+def test_r2_f4_two_openings_sharing_a_removed_construction_are_fixed_one_by_one_or_all_at_once(
+        browser: Browser, tmp_path: Path, saved: SchemeResult) -> None:
+    """第 2 輪 F4（d）：右牆門與後牆門都貼同一筆自訂板，之後材料庫刪掉那一筆。逐扇改回原樣：第一扇先留在畫面上、不送明知會被拒的整包，
+    講還剩幾扇；最後一扇改好才一起存（200），兩扇都存成原樣。另一條路：一鍵「全部改回原樣」也存得進去（修前兩扇各 400、沒有重設鈕）。"""
+    from aosr.gui.material_editor import user_library_path
+    from aosr.materials.library import builtin_entries
+    library = user_library_path(tmp_path / "data")
+    library.parent.mkdir(parents=True, exist_ok=True)
+    entry = next(item for item in builtin_entries() if item.id == "glass_wool_48k_50mm").model_dump(mode="json")
+    text = json.dumps({"schema_version": "aosr.material_library.v1",
+                       "materials": [entry | {"id": "my_panel", "label": "考卷自己的玻璃棉板（自訂）"}]})
+    library.write_text(text, encoding="utf-8")
+    body: Record = {"openings": [{"wall": wall, "key": key, "kind": "door_face_absorber", "panel_entry": "my_panel"}
+                                 for wall, key in [("yL", "d1"), ("xL", "d2")]]}
+    with _board(browser, tmp_path, saved, body=body) as (watched, url, data_dir):
+        page = watched.page
+        statuses: list[int] = []
+
+        def answered(reply: Response) -> None:
+            if reply.request.method == "PUT" and reply.url.endswith("/openings"):
+                statuses.append(reply.status)
+        page.on("response", answered)
+
+        _panel_gone(page, data_dir, library, text, body)
+        statuses.clear()
+        page.locator('#openings [data-opening="yL:d1"] [data-kind="original"]').click()
+        expect(page.locator('#openings [data-opening="yL:d1"] [data-kind="original"]')).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#openings [data-problem]")).to_have_count(1)
+        expect(page.locator('#openings [data-problem="xL:d2"]')).to_have_count(1)
+        expect(page.locator("#openings-message")).to_contain_text("還有 1 扇")
+        expect(page.locator("#use-first")).to_be_disabled()
+        page.wait_for_timeout(300)
+        assert statuses == [], statuses
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+            page.locator('#openings [data-opening="xL:d2"] [data-kind="original"]').click()
+        _doors_original(page, url, statuses)
+
+        _panel_gone(page, data_dir, library, text, body)
+        statuses.clear()
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+            page.locator("#openings button[data-reset]").click()
+        _doors_original(page, url, statuses)
+        assert watched.page_errors == []
