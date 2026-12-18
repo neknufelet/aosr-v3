@@ -698,13 +698,17 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-lock-icon rect{fill:currentColor;stroke:none}
 #zone-page .zv-opening-choice{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px}
 #zone-page .zv-opening-choice input{margin:0}
+/* 封了窗＝警示三角（黃底深色驚嘆號）；已解鎖＝開鎖，跟鎖著的閉鎖分得出來（#2010 第 1 輪 F4）。 */
+#zone-page .zv-lock-icon .zv-warn-shape{fill:var(--warn);stroke:none}
+#zone-page .zv-lock-icon .zv-warn-mark{stroke:var(--on-acc);stroke-width:1.6;stroke-linecap:round}
 dialog.zv-dialog{max-width:min(440px,calc(100vw - 48px));padding:18px 20px;border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font-family:var(--sans)}
 dialog.zv-dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog.zv-dialog h2{margin:0 0 8px;font-size:17px}
 dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 .zv-dialog-actions{display:flex;justify-content:flex-end;gap:10px}
 .zv-dialog-actions button{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;padding:4px 14px;cursor:pointer}
-.zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:var(--ink)}
+/* 黃底配深色字（#2010 第 1 輪 F4：淺字配黃底只有 1.37:1，看不清；#16181a 對 --warn 約 11:1）。 */
+.zv-dialog-actions button.zv-danger-btn{border-color:var(--warn);background:var(--warn);color:#16181a}
 .zv-dialog-actions button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* 材料面板三段（#2010）：標題與尺寸固定在上、中段自己捲（min-height:0）、底下動作列獨立；右欄本身不再跟著捲。
    中段捲到哪一列都是整列：已選那一格不黏在中段頂上（黏著會蓋住第一列），鍵盤移到最上、最下那一列都看得到整列。 */

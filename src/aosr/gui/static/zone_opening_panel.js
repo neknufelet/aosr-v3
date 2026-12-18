@@ -168,14 +168,25 @@ function zoneOpeningPanel(page) {
     const status = openingStatus(item);
     const bar = el("div", "zv-lock"); bar.id = "zone-panel-lock"; bar.dataset.state = status.state;
     const words = el("span", "zv-lock-words", status.text); words.id = "zone-panel-lock-words";
-    bar.append(openingLockIcon(), words);
+    bar.append(openingLockIcon(status.state), words);
     if (status.state === "locked") bar.append(button("zv-link", `解鎖${openingWord(openingKindOf(item))}`, "zone-panel-unlock", () => askUnlock(item)));
     else bar.append(button("zv-link", "重新鎖回", "zone-panel-relock", () => action(() => relockOpening(item))));
     return bar;
   }
-  function openingLockIcon() {
+  // 狀態列的圖示跟那一句同一個狀態（#2010 第 1 輪 F4）：鎖著＝閉鎖；已解鎖還沒封＝開鎖（鎖鉤右腳抬起）；封了窗＝警示三角
+  // （門窗打不開了）。清單列與單牆視圖那一句只在鎖著時畫，照舊用閉鎖。
+  function openingLockIcon(state = "locked") {
     const icon = svg("svg", {class: "zv-lock-icon", viewBox: "0 0 12 14", width: 12, height: 14, "aria-hidden": "true"});
-    icon.append(svg("path", {d: "M3 6V4a3 3 0 0 1 6 0v2", fill: "none"}), svg("rect", {x: 1, y: 6, width: 10, height: 7, rx: 1.5}));
+    const kind = state === "sealed" ? "warning" : state === "open" ? "unlocked" : "locked";
+    icon.dataset.icon = kind;
+    if (kind === "warning") {
+      icon.append(svg("path", {class: "zv-warn-shape", d: "M6 1.5 L11.5 12.5 H0.5 Z"}),
+        svg("path", {class: "zv-warn-mark", d: "M6 5.5 V8.8 M6 10.3 V10.9", fill: "none"}));
+      return icon;
+    }
+    const shackle = kind === "unlocked" ? "M3 6V4a3 3 0 0 1 6 0" : "M3 6V4a3 3 0 0 1 6 0v2";
+    icon.append(svg("path", {d: shackle, fill: "none", ...(kind === "unlocked" ? {transform: "translate(0 -1.5)"} : {})}),
+      svg("rect", {x: 1, y: 6, width: 10, height: 7, rx: 1.5}));
     return icon;
   }
   // 站內確認框（不是瀏覽器的 confirm）：焦點先在「取消」；開著時整頁其他東西按不到（showModal），底列「開始」也是。
