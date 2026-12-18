@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from aosr.config.paths import config_path
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.scoring.contract import CandidateEvaluation, CategoryEvaluation, QualityCategory
 from aosr.scoring.low_frequency_response_contract import LegacyLowFrequencyResponsePayload, LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_three_axis import score_three_axis
@@ -41,14 +41,21 @@ def payload_of(candidate: CandidateEvaluation, category: QualityCategory) -> obj
     return None if found is None else found.payload
 
 
-def three_axes(candidate: CandidateEvaluation, purpose: str) -> dict[str, object]:
-    """超低頻、中低頻、座位穩定度三項（越低越好）與合計，連同各自的頻段（Hz，取自登記簿的量法）。量不到照講原因、不補 0。"""
+def read_registry() -> QualityTargets:
+    """現在的登記簿：每叫一次就重讀、重剖一次整份檔（一次約 12 ms）。"""
+    return load_quality_targets(config_path("quality_targets.toml"))
+
+
+def three_axes(candidate: CandidateEvaluation, purpose: str,
+               registry: Callable[[], QualityTargets] = read_registry) -> dict[str, object]:
+    """超低頻、中低頻、座位穩定度三項（越低越好）與合計，連同各自的頻段（Hz，取自登記簿的量法）。量不到照講原因、不補 0。
+    ``registry``：真的要用登記簿才叫（舊尺、沒算低頻的不讀）；一次列好幾組的呼叫端給同一支只讀一次的（#2017）。"""
     payload = payload_of(candidate, QualityCategory.LOW_FREQUENCY_RESPONSE)
     if isinstance(payload, LegacyLowFrequencyResponsePayload):
         return {"state": "old", "reason": OLD_RULER}
     if not isinstance(payload, LowFrequencyResponsePayload):
         return {"state": "none", "reason": NO_LOW}
-    settings = three_axis_settings(load_quality_targets(config_path("quality_targets.toml")), purpose)
+    settings = three_axis_settings(registry(), purpose)
     try:
         score = score_three_axis(payload.evaluation, settings)
     except ValueError:
