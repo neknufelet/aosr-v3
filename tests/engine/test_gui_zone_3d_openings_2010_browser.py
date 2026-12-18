@@ -172,3 +172,40 @@ def test_the_pressed_flat_tool_looks_pressed_like_the_view_tabs(tmp_path: Path, 
         page.mouse.move(0, 0)
         assert page.evaluate(_LOOK, "#zone-tab-flat") == whole
         assert page.evaluate(_LOOK, "#zone-tab-cut") == idle_tool != whole, "沒按的工具格要留暗一階的底"
+
+
+def test_opening_another_scheme_from_the_top_menu_drops_the_old_placement(tmp_path: Path, browser: Browser) -> None:
+    """抓第 1 輪 F1：從 02 帶「第 7 組擺位」進 03，再從頂條「打開別間」換到另一份：網址只換了方案、留著 placement=7，
+    新的那一份的標頭（重新整理後也是）就冒用上一間的擺位編號。換方案要一起拿掉那一格。"""
+    from tests.engine._input_page_steps import open_other_schemes
+    from tests.engine._opening_cases import GYPSUM, WINDOW
+    from tests.engine.test_gui_browser import _open, _serve
+    from tests.engine.test_gui_zone_elevation_browser import _write
+    from tests.engine.test_gui_zone_opening_lock_browser import _room
+    from tests.engine.test_gui_zone_overview_tasks_browser import _library
+
+    _library(tmp_path)
+    for name, material in ((NAME, WINDOW), ("bbb", GYPSUM)):
+        document = _room(material)
+        document["scheme_id"] = name
+        _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        tag = page.locator("#zone-placement-pick")
+        page.goto(f"{base}/?step=03&scheme={NAME}&placement=7")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        _settled(page)
+        expect(tag).to_have_text("第 7 組擺位")
+        open_other_schemes(page)
+        page.locator("[data-scheme=bbb] .home-open").click()
+        page.wait_for_function("scheme.scheme_id === 'bbb'")
+        _settled(page)
+        query = cast(str, page.evaluate("() => location.search"))
+        assert "scheme=bbb" in query and "placement" not in query, query
+        expect(tag).to_have_count(0)
+        page.reload()
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        _settled(page)
+        assert page.evaluate("() => scheme.scheme_id") == "bbb"
+        expect(tag).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == [], (watched.page_errors, watched.console_errors)

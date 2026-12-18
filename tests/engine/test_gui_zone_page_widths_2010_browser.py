@@ -87,17 +87,72 @@ def _check_panel(page: Page, width: int, height: int) -> None:
     _shot(page, f"03-{size}-panel-last")
 
 
+# ---- 第 1 輪審查（PR #2016）F5 與兩項小外觀：四種寬度量字框 ----
+# 三選一那一排每一格：字（含換行的每一行）離格子左右邊各多遠。
+_SEGMENT_GAPS = """() => [...document.querySelectorAll('#zone-panel .zv-modes .zv-segment')].map(segment => {
+    const box = segment.getBoundingClientRect(), range = document.createRange();
+    range.selectNodeContents(segment.querySelector('.zv-opt-words'));
+    const lines = [...range.getClientRects()];
+    return [segment.id, Math.min(...lines.map(line => line.left)) - box.left, box.right - Math.max(...lines.map(line => line.right))]; })"""
+# 單牆小俯視圖的「前」字：字框頂離圖頂多遠、字框底離前牆那條線（含線寬的一半）多遠。
+_COMPASS = """() => { const pic = document.getElementById('zone-face-compass'), word = pic.querySelector('text.zv-compass-word');
+    const wall = pic.querySelector('line.zv-compass-wall[data-role=front]');
+    const frame = pic.getBoundingClientRect(), text = word.getBoundingClientRect();
+    const scale = frame.height / pic.viewBox.baseVal.height, half = parseFloat(getComputedStyle(wall).strokeWidth) * scale / 2;
+    const edge = frame.top + wall.y1.baseVal.value * scale - half;
+    return {word: word.textContent, top: text.top - frame.top, gap: edge - text.bottom, left: text.left - frame.left,
+            right: frame.right - text.right, overflow: getComputedStyle(pic).overflow}; }"""
+# 右上十格：看哪一面的牆格與三個工具格（展開圖、切區、尺寸表）中間那條分隔：寬度、顏色、兩邊的底色（透明就往上找）。
+_TOOL_SPLIT = """() => { const back = node => { for (let at = node; at; at = at.parentElement) {
+        const color = getComputedStyle(at).backgroundColor; if (color && !/rgba\\(.*,\\s*0\\)$/.test(color) && color !== 'transparent') return color; }
+        return 'rgb(0, 0, 0)'; };
+    const tool = document.getElementById('zone-tab-flat'), wall = tool.previousElementSibling;
+    const shadow = getComputedStyle(tool).boxShadow.match(/^(rgba?\\([^)]*\\))\\s+(-?[\\d.]+)px/);
+    return {wall: wall.id, wallBack: back(wall), toolBack: back(tool), line: shadow ? shadow[1] : null, width: shadow ? Math.abs(parseFloat(shadow[2])) : 0}; }"""
+
+
+def _segments_roomy(page: Page, size: str) -> None:
+    """三選一每一格的字離左右邊都至少 4 px（修前 1280 寬第三格「不貼（原本的牆）」左邊只剩 0.59 px，貼著選中格的斜角）。"""
+    gaps = cast(list[list[object]], page.evaluate(_SEGMENT_GAPS))
+    assert len(gaps) == 3, gaps
+    tight = [(name, round(cast(float, left), 2), round(cast(float, right), 2)) for name, left, right in gaps
+             if cast(float, left) < 4 or cast(float, right) < 4]
+    assert tight == [], f"{size} 三選一的字太貼格子邊：{tight}"
+
+
+def _compass_whole(page: Page, size: str) -> None:
+    """單牆小俯視圖的「前」字整個落在圖裡（修前字框頂在圖外 1.5 px、被切掉），也不碰前牆那條線（留至少 1 px）。"""
+    found = cast(dict[str, object], page.evaluate(_COMPASS))
+    assert found["word"] == "前", found
+    assert cast(float, found["top"]) >= 0 and cast(float, found["left"]) >= 0 and cast(float, found["right"]) >= 0, f"{size} 「前」字被圖邊切掉：{found}"
+    assert cast(float, found["gap"]) >= 1, f"{size} 「前」字碰到前牆那條線：{found}"
+
+
+def _tools_apart(page: Page, size: str) -> None:
+    """牆格與工具格中間的分隔線至少 2 px，對兩邊底色都有 3:1（WCAG 2.2 非文字對比；修前 2.2:1 與 2.9:1，沒按時分不出哪幾格是工具）。"""
+    from tests.engine.test_gui_zone_opening_lock_browser import contrast
+
+    found = cast(dict[str, object], page.evaluate(_TOOL_SPLIT))
+    line = found["line"]
+    assert isinstance(line, str) and cast(float, found["width"]) >= 2, f"{size} 牆格與工具格中間沒有分隔線：{found}"
+    sides = [round(contrast(line, cast(str, found[key])), 2) for key in ("wallBack", "toolBack")]
+    assert min(sides) >= 3, f"{size} 分隔線對兩邊底色的對比 {sides}：{found}"
+
+
 def _check_views(page: Page, size: str) -> None:
     """鎖著的窗、3D、只看門窗、3D 選到窗、單牆視圖也一樣排得下。"""
     page.evaluate("window.openZoneOverview('x0/a')")
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
     _settled(page)
     _fits(page, size, "window-locked")
+    _segments_roomy(page, size)
     page.locator("#zone-panel-cancel").click()
     page.locator("#zone-tab-all").click()
     expect(page.locator("#zone-3d")).to_be_visible()
     _settled(page)
     _fits(page, size, "3d")
+    page.mouse.move(0, 0)
+    _tools_apart(page, size)
     page.locator("#zone-only-openings").check()
     expect(page.locator("#zone-opening-list")).to_be_visible()
     _fits(page, size, "3d-openings-only")
@@ -111,6 +166,7 @@ def _check_views(page: Page, size: str) -> None:
     expect(page.locator("#zone-face-map")).to_be_visible()
     _settled(page)
     _fits(page, size, "face")
+    _compass_whole(page, size)
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)

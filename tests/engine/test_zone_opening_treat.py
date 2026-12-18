@@ -9,8 +9,14 @@ import pytest
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.material_editor import USER_LIBRARY_NAME
+from aosr.gui.opening_contract import OpeningZone
+from aosr.gui.opening_treatments import treat_openings
+from aosr.materials.library import builtin_entries
+from aosr.reporting.scheme import Scheme
 from aosr.gui.zone_limits import zone_limits
-from tests.engine._opening_cases import CURTAIN, DOOR, GLASS, GYPSUM, PANEL, WINDOW, Doc, design, front_zones, room, surface
+from tests.engine._opening_cases import CURTAIN, DOOR, GLASS, GYPSUM, OTHER_PANEL, PANEL, WINDOW, Doc, design, front_zones, room, surface
+from tests.engine._zone_symmetry_room import NAME
 from tests.engine.test_opening_phase3_lock import TARGETS
 
 Treatment = dict[str, str]
@@ -80,3 +86,51 @@ def test_the_curtain_record_keeps_the_zone_green_and_the_marks_list_the_panels(c
     assert mark["kind"] == "window" and mark["unlocked"] is False
     assert PANEL in cast(list[str], mark["removable"]) and CURTAIN not in cast(list[str], mark["removable"])
     assert set(cast(list[str], mark["searchable"])) <= set(cast(list[str], mark["removable"]))
+
+
+# ---- 第 1 輪審查（PR #2016）F6：門只收三種做法；讀檔前擋連結 ----
+
+def test_a_new_door_refuses_the_sliding_panel_but_an_old_door_panel_still_comes_off(client: TestClient) -> None:
+    """抓第 1 輪 F6：這一條入口給門的只有原樣、厚簾、門面貼板三種；沒有紀錄的木門送軌道活動板要拒收、白話講門有哪幾種。
+    已存的舊方案裡門上已經說好的活動板（``opening_contract`` 的相容約定）照舊讀得回：換回原樣找得回原本的門，也還能換另一片活動板。"""
+    status, refused = _treat(client, room(), {"kind": "sliding_panel", "panel_entry": PANEL})
+    assert status == 400, refused
+    words = cast(str, refused["error"])
+    assert "門面貼吸音棉或聚酯纖維板" in words and "軌道活動吸音板" in words and "/" not in words, words
+    old_record = OpeningZone.model_validate({"treatment": {"kind": "sliding_panel", "panel_entry": PANEL}, "original": surface(DOOR), "kind": "door"})
+    assert old_record.treatment is not None
+    panelled, made = treat_openings(Scheme.model_validate(room()), {"x0": {"a": old_record.treatment}}, builtin_entries(),
+                                    records={"x0": {"a": old_record}})
+    document = cast(Doc, panelled.model_dump(mode="json"))
+    record = cast(Doc, made["x0"]["a"].model_dump(mode="json"))
+    status, swapped = _treat(client, document, {"kind": "sliding_panel", "panel_entry": OTHER_PANEL}, record)
+    assert status == 200, swapped
+    status, back = _treat(client, document, {"kind": "original"}, record)
+    assert status == 200 and back["material"] == surface(DOOR), back
+    assert cast(Doc, back["opening"])["kind"] == "door"
+
+
+def test_the_treat_entry_refuses_linked_files_in_plain_words(client: TestClient, tmp_path: Path) -> None:
+    """抓第 1 輪 F6：指了原方案時，讀原方案檔之前先核資料夾裡沒有往外連；使用者材料庫是連結也不讀。回 400 白話、不露本機路徑與
+    Errno；原方案不在照舊 404（控制組）。"""
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / f"{NAME}.json").write_text(Scheme.model_validate(room()).model_dump_json(), encoding="utf-8")
+    body: Doc = {"scheme": room(), "original_scheme_id": NAME, "wall": "x0", "zone": "a", "treatment": {"kind": "original"}}
+    (tmp_path / "schemes").mkdir(exist_ok=True)
+    missing = client.post("/api/zone-opening/treat", json=body)
+    assert missing.status_code == 404, missing.text
+    (tmp_path / "schemes" / f"{NAME}.json").symlink_to(outside / f"{NAME}.json")
+    replies = [client.post("/api/zone-opening/treat", json=body)]
+    (tmp_path / "schemes" / f"{NAME}.json").unlink()
+    (tmp_path / "schemes").rmdir()
+    (tmp_path / "schemes").symlink_to(outside, target_is_directory=True)
+    replies.append(client.post("/api/zone-opening/treat", json=body))
+    (tmp_path / "schemes").unlink()
+    (outside / USER_LIBRARY_NAME).write_text('{"entries": []}', encoding="utf-8")
+    (tmp_path / USER_LIBRARY_NAME).symlink_to(outside / USER_LIBRARY_NAME)
+    replies.append(client.post("/api/zone-opening/treat", json={**body, "original_scheme_id": None}))
+    for reply in replies:
+        assert reply.status_code == 400, reply.text
+        text = cast(str, reply.json()["error"])
+        assert "連結" in text and str(tmp_path) not in reply.text and "Errno" not in reply.text, text

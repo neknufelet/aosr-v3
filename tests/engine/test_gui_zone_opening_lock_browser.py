@@ -231,3 +231,47 @@ def test_a_zone_just_made_a_door_stays_locked_while_the_new_verdict_is_on_its_wa
             route.continue_()
         _settled(page)
         expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")
+
+
+# ---- 第 1 輪審查（PR #2016）F4：確認鈕的字要看得清楚；三種鎖的狀態各有自己的圖示 ----
+
+def _luminance(color: str) -> float:
+    """``rgb(r, g, b)`` 的相對亮度（WCAG 2.2 的算法）。"""
+    channels = [float(part) / 255 for part in color[color.index("(") + 1:color.index(")")].split(",")[:3]]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first: str, second: str) -> float:
+    """兩個 ``rgb(...)`` 顏色的對比度（WCAG 2.2，1 到 21）。"""
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+_ICON = "() => { const icon = document.querySelector('#zone-panel-lock svg'); return [icon.dataset.icon ?? null, icon.outerHTML]; }"
+
+
+def test_the_unlock_button_reads_dark_on_yellow_and_each_lock_state_has_its_own_icon(tmp_path: Path, browser: Browser) -> None:
+    """抓第 1 輪 F4：確認框的「解鎖＜那一區＞」是黃底淺字（對比 1.37:1，看不清）；解鎖後、封了窗以後面板頂上照樣畫一枚閉鎖，
+    跟「已解鎖」「窗戶打不開」那一句對不上。確認鈕的字對底色要 7:1 以上；鎖著、已解鎖、封窗三種圖示各不相同。"""
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        _select(page)
+        icons = {"locked": cast(list[str], page.evaluate(_ICON))}
+        page.locator("#zone-panel-unlock").click()
+        confirm = page.locator("#zone-unlock-confirm")
+        expect(confirm).to_be_visible()
+        ink, back = cast(list[str], confirm.evaluate("node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]"))
+        assert contrast(ink, back) >= 7, f"確認鈕字色 {ink} 配底色 {back} 只有 {contrast(ink, back):.2f}:1"
+        confirm.click()
+        _settled(page)
+        expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "open")
+        icons["open"] = cast(list[str], page.evaluate(_ICON))
+        _mode(page, "fixed")
+        page.locator(f"#zone-panel-material-{PANEL}").click()
+        _apply(page)
+        _select(page)
+        expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "sealed")
+        icons["sealed"] = cast(list[str], page.evaluate(_ICON))
+        assert len({html for _, html in icons.values()}) == 3, icons
+        assert [icons[state][0] for state in ("locked", "open", "sealed")] == ["locked", "unlocked", "warning"], icons

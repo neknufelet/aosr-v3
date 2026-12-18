@@ -6,23 +6,30 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
+from starlette.testclient import TestClient
 
+from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gradient.surrogate_scoring_change import PROGRAM_CHANGED, PURPOSE_CHANGED, SETTINGS_CHANGED
 from aosr.gui import surrogate_reason
 from aosr.gui.surrogate_reason import FIRST_KNOWN, GATE_UNSURE, LINES, NEXT, SETTINGS_UNSURE, reason_card
 from aosr.gui.surrogate_slots import OTHER_PURPOSE_TEXT
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import open_example_scheme, open_zone_page
+from tests.engine._opening_cases import room
+from tests.engine._six_category_plan_probe import plan_case
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _clean, _data
 from tests.engine.test_gui_gradient_browser import _serve as _serve_gradient
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _place_surrogate
 
 # 畫面上不准出現的：英文內部名、檔名、雜湊、路徑。
 INTERNAL = re.compile(r"surrogate|manifest|npz|slot|receipt|[0-9a-f]{12,}|/|\\|aosr", re.IGNORECASE)
@@ -187,3 +194,154 @@ def test_the_03_footer_line_still_comes_while_the_page_keeps_redrawing(monkeypat
         expect(page.locator("#zone-result #zone-surrogate")).to_have_count(1, timeout=5000)
         page.evaluate("() => clearInterval(window.__redraw)")
         assert watched.page_errors == []
+
+
+# ---- 第 1 輪審查（PR #2016）F2、F6：草稿與存好的那一份同一套正規化；讀檔前擋連結 ----
+
+def _reason_client(data_dir: Path) -> TestClient:
+    return TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=FakeLauncher())),
+                      base_url="http://127.0.0.1")
+
+
+def _saved(data_dir: Path, raw: Scheme) -> None:
+    folder = data_dir / "schemes"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{raw.scheme_id}.json").write_text(raw.model_dump_json(), encoding="utf-8")
+
+
+@pytest.mark.parametrize("plan", [False, True], ids=["box", "slanted"])
+def test_a_draft_without_an_axis_gets_the_same_answer_as_its_saved_copy(tmp_path: Path, plan: bool) -> None:
+    """抓第 1 輪 F2：沒填低頻軸（網頁新存的方案都沒有）的同一間房，存好的那一份照開跑補正式擺位搜尋軸（切了角的再照側牆補斜牆），
+    草稿卻原樣拿去算格子代號：放了計算資料時草稿說「第一次建」、存好的說「可以沿用」。兩份要同一套補法、講同一種狀態；
+    沒放計算資料時兩邊都是「第一次建」（控制組，修前就對）。"""
+    raw = plan_case("whole", corners={}) if plan else Scheme.model_validate(room())
+    raw = raw.model_copy(update={"scene": raw.scene.model_copy(update={"low_frequency_axis": None})})
+    for placed, expected in ((True, "reuse"), (False, "first")):
+        data_dir = tmp_path / expected
+        _saved(data_dir, raw)
+        if placed:
+            jobs = GradientJobs(data_dir, launcher=FakeLauncher(), engine_commit="c" * 40,
+                                capabilities=config_path("capabilities.toml"), scheme_lock=threading.RLock())
+            _place_surrogate(data_dir, jobs.inputs(raw.scheme_id)[1])  # 開跑那一路補好的那一份
+        with _reason_client(data_dir) as client:
+            draft = client.post("/api/gradient/surrogate-reason", json={"scheme": raw.model_dump(mode="json")})
+            stored = client.post("/api/gradient/surrogate-reason", json={"scheme_id": raw.scheme_id})
+        assert draft.status_code == stored.status_code == 200, (draft.text, stored.text)
+        assert (draft.json()["state"], stored.json()["state"]) == (expected, expected), (placed, draft.text, stored.text)
+
+
+def test_the_reason_entry_refuses_linked_scheme_files_in_plain_words(tmp_path: Path) -> None:
+    """抓第 1 輪 F6：讀存好的那一份之前要先核資料夾裡沒有往外連（方案檔是連結、方案資料夾是連結都拒收），回 400 白話、
+    不露本機路徑與 Errno；不在的那一份照舊 404。"""
+    raw = Scheme.model_validate(room())
+    outside = tmp_path / "outside"
+    _saved(outside, raw)
+    linked_file = tmp_path / "file" / "schemes"
+    linked_file.mkdir(parents=True)
+    (linked_file / f"{raw.scheme_id}.json").symlink_to(outside / "schemes" / f"{raw.scheme_id}.json")
+    linked_folder = tmp_path / "folder"
+    linked_folder.mkdir()
+    (linked_folder / "schemes").symlink_to(outside / "schemes", target_is_directory=True)
+    for data_dir in (linked_file.parent, linked_folder):
+        with _reason_client(data_dir) as client:
+            reply = client.post("/api/gradient/surrogate-reason", json={"scheme_id": raw.scheme_id})
+            assert reply.status_code == 400, (data_dir.name, reply.text)
+            assert "連結" in reply.json()["error"] and str(tmp_path) not in reply.text and "Errno" not in reply.text, reply.text
+    for data_dir in (linked_file.parent, outside):  # 控制組：資料夾本身沒連出去時，不在的照舊 404、不經連結的照常判
+        with _reason_client(data_dir) as client:
+            missing = client.post("/api/gradient/surrogate-reason", json={"scheme_id": "missing"})
+            assert missing.status_code == 404, missing.text
+    with _reason_client(outside) as client:
+        assert client.post("/api/gradient/surrogate-reason", json={"scheme_id": raw.scheme_id}).status_code == 200
+
+
+# ---- 第 1 輪審查（PR #2016）F3：換方案不畫上一份的原因；空回答之後還會再問 ----
+
+def _said(route: Route) -> dict[str, object]:
+    """扣住的那一次照它問的是哪一份回一句（字裡帶方案代號，看得出畫上去的是誰的回答）。"""
+    asked = cast(dict[str, dict[str, object]], route.request.post_data_json)["scheme"]["scheme_id"]
+    return {"state": "first", "line": f"判的是 {asked}", "known": [], "unsure": [], "next": "測試"}
+
+
+def test_switching_schemes_never_paints_the_old_schemes_reason(tmp_path: Path, browser: Browser) -> None:
+    """抓第 1 輪 F3：兩間同尺寸、同切法、只差聲速（343／350）的房，從選單那一支換過去：換好當下不准還畫著上一份的那一行；
+    新的那一份要自己問（修前鍵裡沒有聲速、密度、低頻軸與方案身分，當成同一份不再問，還把上一份晚到的回答畫上去）；
+    上一份晚到的回答不准畫到現在這一份上。"""
+    from tests.engine._input_step import in_step
+    from tests.engine._opening_cases import GYPSUM, WINDOW
+    from tests.engine._zone_symmetry_room import NAME as ROOM
+    from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+    from tests.engine.test_gui_zone_opening_lock_browser import _room
+    from tests.engine.test_gui_zone_overview_tasks_browser import _library, _settled
+
+    _library(tmp_path)
+    for name, material, speed in ((ROOM, WINDOW, 343.0), ("bbb", GYPSUM, 350.0)):
+        document = _room(material)
+        document["scheme_id"] = name
+        cast(dict[str, object], document["scene"])["sound_speed_m_s"] = speed
+        _write(tmp_path, document)
+    held: list[Route] = []
+    hold = {"on": False}
+
+    def answer(route: Route) -> None:
+        if hold["on"]:
+            held.append(route)
+        else:
+            route.fulfill(json=_said(route))
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1280) as watched:
+        page = watched.page
+        page.route("**/api/gradient/surrogate-reason", answer)
+        _open_scheme(page, ROOM)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        text = page.locator("#zone-result #zone-surrogate-text")
+        expect(text).to_have_text(f"判的是 {ROOM}")
+        hold["on"] = True
+        drawn = page.evaluate("""async () => { await openScheme('bbb'); window.openZoneOverview();
+            return document.querySelector('#zone-result #zone-surrogate-text')?.textContent ?? null; }""")
+        assert drawn is None, f"換成 bbb 當下還畫著上一份的那一行：{drawn}"
+        page.wait_for_timeout(650)
+        asked = [cast(dict[str, dict[str, object]], route.request.post_data_json)["scheme"]["scheme_id"] for route in held]
+        assert asked and set(asked) == {"bbb"}, f"換成 bbb 之後問的是 {asked}"
+        page.evaluate(f"async () => {{ await openScheme({ROOM!r}); window.openZoneOverview(); }}")
+        page.wait_for_timeout(650)
+        assert len(held) > len(asked), "換回來之後沒有再問"
+        for route in held[len(asked):]:  # 現在這一份的先回，bbb 那一次最後才到
+            route.fulfill(json=_said(route))
+        expect(text).to_have_text(f"判的是 {ROOM}")
+        for route in held[:len(asked)]:
+            route.fulfill(json=_said(route))
+        page.wait_for_timeout(400)
+        expect(text).to_have_text(f"判的是 {ROOM}")
+        assert watched.page_errors == [], watched.page_errors
+
+
+def test_a_blank_answer_is_asked_again_on_a_later_redraw_but_not_faster_than_the_throttle(tmp_path: Path, browser: Browser) -> None:
+    """抓第 1 輪 F3：同一份、沒有再改，回「還不能判斷」（state null）之後重畫要再問（修前記住那一份就再也不問，
+    開始鍵旁邊一直空著）；每 20 ms 重畫一次、連畫一秒，也照 250 ms 最多問一次，不連發。判得出來之後那一行寫出來。"""
+    from tests.engine.test_gui_zone_opening_lock_browser import _page
+
+    asked: list[float] = []
+    blank = {"on": True}
+
+    def answer(route: Route) -> None:
+        asked.append(1)
+        route.fulfill(json={"state": None} if blank["on"] else {"state": "first", "line": "再問一次就判得出來", "next": "測試"})
+
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        page.wait_for_timeout(600)
+        page.route("**/api/gradient/surrogate-reason", answer)
+        page.evaluate("() => { scheme.scene.surface_zones_by_wall.x0[0].id = 'renamed'; window.renderZoneOverview(); }")
+        page.wait_for_timeout(600)
+        assert len(asked) >= 1, "改了之後沒有問"
+        before = len(asked)
+        page.evaluate("() => { window.__redraw = setInterval(() => window.renderZoneOverview(), 20); }")
+        page.wait_for_timeout(1000)
+        again = len(asked) - before
+        assert 2 <= again <= 6, f"還不能判斷之後連畫一秒問了 {again} 次（要再問，但 250 ms 最多一次）"
+        expect(page.locator("#zone-result #zone-surrogate")).to_have_count(0)
+        blank["on"] = False
+        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("再問一次就判得出來", timeout=3000)
+        page.evaluate("() => clearInterval(window.__redraw)")
