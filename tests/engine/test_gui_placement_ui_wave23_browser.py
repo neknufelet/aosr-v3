@@ -201,11 +201,11 @@ def test_seat_counts_on_the_plan_and_the_curves_come_from_the_point_lists(browse
         assert page.locator("#pv-plan circle.around").count() == plan_points
         assert page.locator("#pv-low polyline.around").evaluate_all("nodes => new Set(nodes.map((n) => n.dataset.seat)).size") == curve_points
         if plan_points == curve_points:
-            expect(page.locator("#pv-plan-side")).to_contain_text(f"周圍 {plan_points} 個座位點")
-            expect(page.locator("#pv-legend")).to_contain_text(f"周圍 {curve_points} 點")
+            expect(page.locator("#pv-plan-side")).to_contain_text(f"周圍 {plan_points}\u00a0個座位點")
+            expect(page.locator("#pv-legend")).to_contain_text(f"周圍 {curve_points}\u00a0點")
         else:
-            expect(page.locator("#pv-plan-side")).to_contain_text(f"平面顯示 {plan_points} 點")
-            expect(page.locator("#pv-legend")).to_contain_text(f"曲線共 {curve_points} 點")
+            expect(page.locator("#pv-plan-side")).to_contain_text(f"平面顯示 {plan_points}\u00a0點")
+            expect(page.locator("#pv-legend")).to_contain_text(f"曲線共 {curve_points}\u00a0點")
         expect(page.locator("#pv-low svg")).to_have_attribute("aria-label", re.compile(f"周圍 {curve_points} 個座位點"))
         _quiet(watched)
 

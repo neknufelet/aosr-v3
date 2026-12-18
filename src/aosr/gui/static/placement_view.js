@@ -189,7 +189,7 @@ function drawPlan(state, label) {
   const list = el("dl", {class: "pv-dims num"});
   for (const [word, value] of facts) list.append(el("dt", {text: word}), el("dd", {text: finite(value) ? `${metres(value)}${NB}m` : "—"}));
   side.append(list);
-  const seats = counts.plan.length === counts.curve ? `周圍 ${counts.plan.length} 個座位點` : `周圍座位：平面顯示 ${counts.plan.length} 點`;
+  const seats = counts.plan.length === counts.curve ? `周圍 ${counts.plan.length}${NB}個座位點` : `周圍座位：平面顯示 ${counts.plan.length}${NB}點`;
   side.append(el("p", {class: "pv-key-line"}, el("i", {class: "pv-dot", "aria-hidden": "true"}), seats));
   if (counts.plan.length !== counts.curve) side.append(el("p", {class: "pv-note", text: "上下兩點與主位重疊"}));
   if (items.length) {
@@ -398,7 +398,7 @@ function legend(state, counts, low) {
   const box = byId("pv-legend"), note = byId("pv-chart-note");
   const key = (cls, text) => el("span", {class: "pv-key"}, el("i", {class: cls, "aria-hidden": "true"}), text);
   if (tab === "low") {
-    const curves = counts.curve === counts.plan.length ? `周圍 ${counts.curve} 點` : `周圍座位（曲線共 ${counts.curve} 點）`;
+    const curves = counts.curve === counts.plan.length ? `周圍 ${counts.curve}${NB}點` : `周圍座位（曲線共 ${counts.curve}${NB}點）`;
     note.textContent = low ? `${Math.round(low.low)}–${Math.round(low.high)}${NB}Hz，dB 對主位平均` : "";
     box.replaceChildren(...[key("line main", "主位"), key("line around", curves), low?.original ? key("line original", "原本位置") : null].filter(Boolean));
   } else {
