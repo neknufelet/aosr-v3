@@ -2,7 +2,9 @@
 
 分區頁換材料（``zone_modes``）不記「處置之前那一片門窗」：掛了窗簾或活動板之後再改回原樣，沒指原方案就找不回原本的玻璃。
 這一條入口直接用 ``opening_treatments.treat_openings``（第二階段同一支），回那一區換好的材料與要存進設計設定的門窗紀錄
-（裡面記著處置之前那一片），網頁原地換進方案。判准不准、認不認得出是門窗，全照 ``opening_lock`` 那一套，這裡不另訂。
+（裡面記著處置之前那一片），網頁原地換進方案。判准不准、認不認得出是門窗，全照 ``opening_lock`` 那一套，這裡不另訂；
+只多一條：這一條入口給門的只有原樣、厚簾、門面貼板，軌道活動板只給窗，門上已經存了活動板紀錄的舊方案照舊讀得回（第 1 輪 F6）。
+讀使用者材料庫與原方案檔之前先過 :mod:`aosr.gui.own_files`（沿路有連結就拒收、白話講）。
 
 解鎖封窗不走這裡：那是使用者明說要固定構造，照分區頁換材料那一條送、帶著解鎖的紀錄。鎖回時先用這一條放回原樣。
 """
@@ -19,8 +21,10 @@ from starlette.routing import Route
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
-from aosr.gui.opening_contract import OpeningTreatment, OpeningZone
+from aosr.gui.material_editor import user_library_path
+from aosr.gui.opening_contract import TREATMENT_WORDS, OpeningTreatment, OpeningZone, removable_words
 from aosr.gui.opening_treatments import OpeningTreatmentError, treat_openings
+from aosr.gui.own_files import LinkedFile, own_files, scheme_files
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_modes import WallName, ZoneMaterialError, ZoneMaterialHandlers, request_problem, zone_material_routes
@@ -41,12 +45,23 @@ class OpeningTreatRequest(BaseModel):
     opening: OpeningZone | None = None
 
 
+def _panel_agreed(record: OpeningZone | None) -> bool:
+    """之前存的門窗紀錄裡，這一扇已經說好用軌道活動板（``opening_contract`` 門上活動板的相容約定）。"""
+    return record is not None and record.treatment.kind == "sliding_panel"
+
+
 def _dumped(record: OpeningZone) -> dict[str, object]:
     return record.model_dump(mode="json")
 
 
 def treat_one(handlers: ZoneMaterialHandlers, body: OpeningTreatRequest) -> dict[str, object]:
     """回 ``{material, scattering?, opening}``：那一區換好的材料、它帶的散射（沒有就不帶這一格）、要存的門窗紀錄。"""
+    # 讀使用者材料庫與原方案檔之前先核沒有往外連（第 1 輪 F6，判法同細算資料夾的 own_path）。
+    original = [] if body.original_scheme_id is None else scheme_files(handlers.data_dir, body.original_scheme_id)[:1]
+    try:
+        own_files(handlers.data_dir, [user_library_path(handlers.data_dir), *original])
+    except LinkedFile as exc:
+        raise ZoneMaterialError(str(exc)) from exc
     scene = handlers._scene(body.scheme, body.original_scheme_id)
     wall: str = body.wall
     records: dict[str, dict[str, OpeningZone]] = {} if body.opening is None else {wall: {body.zone: body.opening}}
@@ -55,6 +70,10 @@ def treat_one(handlers: ZoneMaterialHandlers, body: OpeningTreatRequest) -> dict
                                        records=records, original=scene.original_walls)
     except OpeningTreatmentError as exc:
         raise ZoneMaterialError(f"{zone_words(body.wall, body.zone, scene.names)}：{exc}") from exc
+    if made[body.wall][body.zone].kind == "door" and body.treatment.kind == "sliding_panel" and not _panel_agreed(body.opening):
+        # 03 給門的只有原樣、厚簾、門面貼板（Florian 12-16）；門上已經說好的活動板（舊方案存的紀錄）照舊讀得回、換得了板。
+        raise ZoneMaterialError(f"{zone_words(body.wall, body.zone, scene.names)}：門的可拆做法是{removable_words('door')}，"
+                                f"「{TREATMENT_WORDS['sliding_panel']}」只給窗")
     cells = (treated.scene.surface_zones_by_wall or {}).get(body.wall, ())
     zone = next(item for item in cells if isinstance(item, RectangleZone) and item.id == body.zone
                 or not isinstance(item, RectangleZone) and body.zone == WHOLE_WALL_KEY)

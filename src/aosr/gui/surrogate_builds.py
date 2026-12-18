@@ -46,9 +46,10 @@ from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_a
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
+from aosr.gui.own_files import own_files, scheme_files
 from aosr.gui.scheme_snapshot import snapshot_scheme
 from aosr.gui.surrogate_reason import reason_card
-from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
+from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key, surrogate_path
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme, plan_room as is_plan_room
 from aosr.runtime import child_process_env
@@ -421,12 +422,15 @@ class SurrogateBuilds:
         given = body if isinstance(body, dict) else {}
         name = given.get("scheme_id")
         if isinstance(name, str):
-            return dict(reason_card(self.data_dir, self.jobs.inputs(name)[1]))
-        try:
-            # 草稿跟存好的那一份同一套補法（低頻軸、斜牆），才算得出同一個格子（第 1 輪 F2）。
-            scheme = snapshot_scheme(checked_scheme(given.get("scheme")), self.jobs.capabilities)
-        except SchemeProblemsError:
-            return {"state": None}
+            own_files(self.data_dir, scheme_files(self.data_dir, name))  # 讀之前先核沒有往外連（第 1 輪 F6）
+            scheme = self.jobs.inputs(name)[1]
+        else:
+            try:
+                # 草稿跟存好的那一份同一套補法（低頻軸、斜牆），才算得出同一個格子（第 1 輪 F2）。
+                scheme = snapshot_scheme(checked_scheme(given.get("scheme")), self.jobs.capabilities)
+            except SchemeProblemsError:
+                return {"state": None}
+        own_files(self.data_dir, [surrogate_path(self.data_dir, scheme)])
         return dict(reason_card(self.data_dir, scheme))
 
 
