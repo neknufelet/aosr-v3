@@ -501,6 +501,7 @@ async function changeInputScheme(load, held = false) {
     planChecking();  // 平面圖判決也是上一份的：新的這份檢查回來之前不拿舊的指控它（審查 #1459 第 2 條）
     ++planSeq;  // 上一份還在路上的那一次作廢：它晚到（含斷線失敗）不准寫到這一份的頂條與訊息列（審查 #1459 第 1 條）
     scheme = nextScheme;
+    window.forgetZoneSurrogate?.();  // 03 頁底「要不要重建計算資料」那一行是上一份的：當場拿掉（#2010 第 1 輪 F3）
     useInputPreview(nextPreview);
     renderForm();
     return true;

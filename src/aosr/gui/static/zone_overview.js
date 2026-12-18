@@ -3145,11 +3145,14 @@ function resultBar(cannotApply) {
   return bar;
 }
 // 開始鍵左邊那一行（#2010）：照畫面上的這一份（還沒存的也算）問伺服器要不要建、重建計算資料。只有決定「是哪一份計算資料」
-// 的那幾樣（房間、分區的框、喇叭與座位、用途、平面）變了才重問；晚到的照那幾樣丟掉。問不到（方案還驗不過、連不上）就不寫。
-// 重畫時只畫記著的那一張、而且要還是這一份的（那幾樣沒變）；問伺服器等 250 ms 後、03 頁開著才做。
+// 的那幾樣變了才重問：方案代號，加上格子代號吃的每一樣（surrogate_slots.slot_document：房間、分區的框、喇叭與座位、
+// 空氣密度與聲速、低頻軸、用途、平面；切了角的房間斜牆照側牆補材質，所以有平面時連各面材料一起算）。
+// 換了一份方案（openScheme 換掉 scheme 那個物件）當下就拿掉上一份的那一行；晚到的回覆照「問的是哪一份物件、現在算出的鍵」核，
+// 對不上就丟（#2010 第 1 輪 F3）。回「還不能判斷」（state null、連不上）不記住：下一次重畫再問，照樣 250 ms 最多一次。
+// 重畫時只畫記著的那一張、而且要還是這一份的；問伺服器等 250 ms 後、03 頁開著才做。
 // 讀的是方案的複本，不用 wallDocument：它先 collect()，把 01 表單（牆面材料、尺寸）寫回方案，重畫或計時器裡偷偷寫
 // 會蓋掉 03 剛改的；沒有分區的那幾面照 wallDocument 的補法補成整面。
-const surrogateAsk = {key: null, card: null, timer: 0};
+const surrogateAsk = {key: null, card: null, owner: null, timer: 0};
 function surrogateDocument() {
   const document_ = structuredClone(scheme);
   if (!document_.scene.surface_zones_by_wall) {
@@ -3163,12 +3166,21 @@ function surrogateKeyNow() {
   try { return surrogateKey(surrogateDocument()); } catch { return null; }
 }
 function surrogateKey(document_) {
-  const scene = document_?.scene ?? {};
-  const zones = Object.entries(scene.surface_zones_by_wall ?? {}).map(([wall, items]) => [wall, items.map(zone => [zone.id ?? null, zone.u_m ?? null, zone.v_m ?? null])]);
-  return JSON.stringify([scene.room_m, zones, document_?.speakers, document_?.receiver_set, document_?.purpose ?? null, scene.plan ?? null]);
+  const scene = document_?.scene ?? {}, plan = scene.plan ?? null;
+  const zones = Object.entries(scene.surface_zones_by_wall ?? {}).map(([wall, items]) =>
+    [wall, items.map(zone => [zone.id ?? null, zone.u_m ?? null, zone.v_m ?? null, plan ? zone.material ?? null : null])]);
+  return JSON.stringify([document_?.scheme_id ?? null, scene.room_m, zones, document_?.speakers, document_?.receiver_set,
+    document_?.purpose ?? null, plan, scene.density_kg_m3 ?? null, scene.sound_speed_m_s ?? null, scene.low_frequency_axis ?? null]);
 }
+// 換了一份方案：記著的那一張與問到一半的都作廢，畫面上那一行當場拿掉（app.js 換掉 scheme 的那一刻也叫這一支）。
+function forgetSurrogate() {
+  surrogateAsk.key = null; surrogateAsk.card = null; surrogateAsk.owner = scheme;
+  $("zone-surrogate")?.remove();
+}
+window.forgetZoneSurrogate = forgetSurrogate;
 function surrogateLine() {
   if (!window.surrogateReason) return null;
+  if (surrogateAsk.owner !== scheme) forgetSurrogate();
   // 250 ms 內最多核一次、不重新計時：重畫一直來（連點、判決接連回來）也照樣問得到。
   if (!surrogateAsk.timer) surrogateAsk.timer = setTimeout(() => { surrogateAsk.timer = 0; askSurrogate(); }, 250);
   if (!surrogateAsk.card || surrogateKeyNow() !== surrogateAsk.key) return null;
@@ -3183,15 +3195,19 @@ function showSurrogate(card) {
 }
 async function askSurrogate() {
   if (!overviewOpen) return;
+  if (surrogateAsk.owner !== scheme) forgetSurrogate();
   let document_;
   try { document_ = surrogateDocument(); } catch { return; }  // 方案還沒載好：下一次重畫再問
-  const key = surrogateKey(document_);
+  const key = surrogateKey(document_), owner = scheme;
   if (key === surrogateAsk.key && surrogateAsk.card && !$("zone-surrogate")) showSurrogate(surrogateAsk.card);  // 重畫那一下讀不到，補畫
   if (key === surrogateAsk.key) return;
   surrogateAsk.key = key;
   showSurrogate(null);
   const card = await window.surrogateReason.ask({scheme: document_});
-  if (surrogateAsk.key === key) showSurrogate(card);
+  // 回來時核：還是同一份方案（物件沒換）、現在算出的鍵還是問的那一個、中間沒有別的一次接手。
+  if (scheme !== owner || surrogateAsk.owner !== owner || surrogateAsk.key !== key || surrogateKeyNow() !== key) return;
+  if (card) showSurrogate(card);
+  else surrogateAsk.key = null;  // 還不能判斷：不記住，下一次重畫再問
 }
 // 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
