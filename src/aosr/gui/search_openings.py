@@ -43,7 +43,7 @@ from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import LibraryEntry, fixed_surface, full_library
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.search.stage_one_nearby import OutsideFolder, own_path, without_paths
 
 CHOICE_DIR: Final = "search-openings"
@@ -355,14 +355,26 @@ def searched_choices(data_dir: Path, job_dir: Path, scheme_id: str) -> dict[str,
         if item.treatment.kind != "original"]}
 
 
+def _snapshot_places(data_dir: Path, job_dir: Path) -> list[dict[str, object]] | None:
+    """沒有處置記錄的那一場：開跑沒帶處置，交給搜尋的方案快照就是當時的原文，照它列出開跑時有哪幾扇。快照不在或讀不了回 None。"""
+    try:
+        text = own_path(data_dir, job_dir / "scheme.json").read_text(encoding="utf-8")
+        scheme = scheme_from_document(json.loads(text))
+        found = _openings(scheme, _library(data_dir))
+    except (OutsideFolder, OpeningChoiceRefused, OSError, ValueError, ValidationError):
+        return None
+    return [{"wall": wall, "key": key, "original_mark": _mark(material)} for wall, key, material, _ in found]
+
+
 def searched_places(data_dir: Path, job_dir: Path, scheme_id: str) -> dict[str, object]:
-    """那一場開跑時方案裡有哪幾扇門窗（牆、區、那一片的指紋；F4 雙向比對用）。``absent``：舊搜尋沒記（只能當全部原樣、比不了
-    門窗有沒有拿掉）；``failed``：記了卻讀不回，網頁要判成不能採用。"""
+    """那一場開跑時方案裡有哪幾扇門窗（牆、區、那一片的指紋；F4 雙向比對用）。沒有處置記錄就照那一場的方案快照列（全部原樣）；
+    ``absent``：連快照也讀不到的舊搜尋（只能當全部原樣、比不了門窗有沒有增減）；``failed``：記了卻讀不回，網頁要判成不能採用。"""
     try:
         found = _load(own_path(data_dir, job_dir / SEARCHED_FILE), scheme_id)
     except (OutsideFolder, OpeningChoiceRefused) as error:
         return {"state": "failed", "reason": without_paths(str(error)), "places": []}
     if found is None:
-        return {"state": "absent", "reason": "", "places": []}
+        places = _snapshot_places(data_dir, job_dir)
+        return {"state": "absent", "reason": "", "places": []} if places is None else {"state": "done", "reason": "", "places": places}
     return {"state": "done", "reason": "", "places": [
         {"wall": item.wall, "key": item.key, "original_mark": _mark(item.original)} for item in found.openings]}
