@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import json
+import sys
+import tomllib
+import traceback
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
+import pydantic_core
 import pytest
 
 from aosr.config.quality_targets import load_quality_targets
@@ -160,7 +165,12 @@ def test_rows_and_read_errors_are_bitwise_what_the_old_reading_gave(
         assert cast(str, errors[0]["problem"]).startswith("細算結果讀不到：")
 
 
-@pytest.mark.parametrize("case", ["valid", "legacy_low_frequency", "no_reflections", "truncated", "not_an_object", "byte_order_mark", "utf16"])
+# 選中那一組各案該是什麼樣子：畫得出曲線與反射（ok）、畫得出曲線但沒存反射（no_reflections）、整個讀不到（raised）。
+DETAIL_OUTCOMES = {"valid": "ok", "legacy_low_frequency": "ok", "no_reflections": "no_reflections", "truncated": "raised",
+                   "not_an_object": "raised", "byte_order_mark": "ok", "utf16": "ok"}
+
+
+@pytest.mark.parametrize("case", list(DETAIL_OUTCOMES))
 @pytest.mark.parametrize("trial", [str(TRIAL), f"search-{TRIAL}"])
 def test_the_chosen_group_detail_is_bitwise_what_the_old_reading_gave(
     case: str, trial: str, folder: Path, original: bytes, saved: SchemeResult, monkeypatch: pytest.MonkeyPatch,
@@ -176,6 +186,20 @@ def test_the_chosen_group_detail_is_bitwise_what_the_old_reading_gave(
     finally:
         target.write_bytes(kept)
     assert bitwise_equal(now, before), (now, before) if case != "valid" else "valid 讀出來不同"
+    # 不准兩邊一起丟錯就算過（第 1 輪審查）：讀得出來的真的畫得出曲線與反射，壞檔才丟、丟的是讀不到那一種。
+    expected = DETAIL_OUTCOMES[case]
+    if expected == "raised":
+        assert isinstance(now, tuple) and now[0] == "raised", now
+        return
+    assert isinstance(now, dict), now
+    detail = cast(Record, now)
+    curves = cast(list[Record], detail["curves"])
+    assert curves and all(curve["points"] for curve in curves) and curves[0]["primary"] is True
+    reflections = cast(Record, detail["reflections"])
+    if expected == "ok":
+        assert reflections["error"] == "" and reflections["paths"], reflections.get("error")
+    else:
+        assert reflections["error"] == "這一組沒有存反射資料" and "paths" not in reflections
 
 
 def test_healthy_result_files_skip_the_standard_library_parser(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,21 +229,83 @@ def test_the_registry_is_read_once_per_listing(folder: Path, monkeypatch: pytest
     assert len(calls) == 1
 
 
-def test_a_broken_registry_still_sends_every_group_to_read_errors_with_the_same_words(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _toml_error() -> Exception:
+    """真的 TOML 剖析錯（不自己拼建構參數：3.14 起這個錯的建構法變了）。"""
+    try:
+        tomllib.loads("a = ")
+    except tomllib.TOMLDecodeError as error:
+        return error
+    raise AssertionError("這一句 TOML 應該剖不出來")
+
+
+# 登記簿讀不到的幾種錯：讀檔失敗、內容不合（pydantic 驗證錯也是這一種）、TOML 剖不出來、少一個鍵；前四種 02 逐組收進讀不到，最後一種照舊往外丟。
+REGISTRY_ERRORS: dict[str, Callable[[], Exception]] = {
+    "os_error": lambda: FileNotFoundError(2, "沒有這個檔（考卷自編）", "quality_targets.toml"),
+    "value_error": lambda: ValueError("登記簿壞了（考卷自編）"),
+    "toml_error": _toml_error,
+    "key_error": lambda: KeyError("少了這一項（考卷自編）"),
+    "runtime_error": lambda: RuntimeError("不是讀不到的錯（考卷自編）"),
+}
+LISTED_REGISTRY_ERRORS = [name for name in REGISTRY_ERRORS if name != "runtime_error"]
+
+
+@pytest.mark.parametrize("kind", LISTED_REGISTRY_ERRORS)
+def test_a_broken_registry_still_sends_every_group_to_read_errors_with_the_same_words(
+    kind: str, folder: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """登記簿讀不到：原本每一組各讀一次、各進讀不到；只讀一次以後照樣每一組都進讀不到、那一句一樣，不准只報第一組、也不准整頁丟錯。"""
     calls: list[Path] = []
 
     def broken(path: Path) -> object:
         calls.append(path)
-        raise ValueError("登記簿壞了（考卷自編）")
+        raise REGISTRY_ERRORS[kind]()
     monkeypatch.setattr(REGISTRY_READER, broken)
     now = placement_rows(folder)
     once = len(calls)
     before = _as_before(monkeypatch, lambda: placement_rows(folder))
     assert bitwise_equal(now, before), (now, before)
     assert now["rows"] == [] and [error["problem"] for error in cast(list[Record], now["read_errors"])] == [
-        "細算結果讀不到：登記簿壞了（考卷自編）"] * 4
+        f"細算結果讀不到：{REGISTRY_ERRORS[kind]()}"] * 4
     assert once == 1 and len(calls) == 1 + 4
+
+
+@pytest.mark.parametrize("kind", list(REGISTRY_ERRORS))
+def test_a_remembered_registry_error_does_not_grow_or_change_between_calls(kind: str) -> None:
+    """第 1 輪審查：記住的錯每重丟一次，堆疊就疊上一層（第 1／4／100 次深 3、9、201），呼叫端改了它的 args 下一次也看得到。
+    連叫 25 次：只真的讀一次、每次同一種錯同一句、堆疊一樣深；第一次被改掉的 args 不准帶到第二次。"""
+    reads: list[int] = []
+    expected = REGISTRY_ERRORS[kind]()
+
+    def read() -> object:
+        reads.append(1)
+        raise REGISTRY_ERRORS[kind]()
+    cached = rows_module._once(read)
+    seen: list[tuple[type[BaseException], str, int]] = []
+    for call in range(25):
+        try:
+            cached()
+        except Exception as error:  # 考的就是丟出來的是哪一種
+            seen.append((type(error), str(error), len(list(traceback.walk_tb(error.__traceback__)))))
+            if call == 0:
+                error.args = ("呼叫端改掉的（考卷自編）",)
+        else:
+            raise AssertionError("登記簿讀不到卻沒丟錯")
+    assert len(reads) == 1
+    assert {(kind_, words) for kind_, words, _ in seen} == {(type(expected), str(expected))}
+    assert len({depth for _, _, depth in seen}) == 1, [depth for _, _, depth in seen]
+
+
+def test_a_registry_error_that_is_not_a_read_error_still_stops_the_listing(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """不是讀不到的錯（例如 RuntimeError）照原本往外丟、不收進讀不到；只讀一次。"""
+    calls: list[Path] = []
+
+    def broken(path: Path) -> object:
+        calls.append(path)
+        raise REGISTRY_ERRORS["runtime_error"]()
+    monkeypatch.setattr(REGISTRY_READER, broken)
+    with pytest.raises(RuntimeError, match="不是讀不到的錯"):
+        placement_rows(folder)
+    assert len(calls) == 1
 
 
 # 解析器本身：pydantic 那一支收下的，標準庫一定也收、而且逐位相同（鍵的順序、整數與浮點、+0.0／−0.0、NaN、無限大、重複鍵取後者）。
@@ -247,3 +333,84 @@ def test_a_real_result_file_decodes_bitwise_like_the_standard_library(folder: Pa
     raw = _result(folder, 0).read_bytes()
     assert len(raw) > BIG
     assert bitwise_equal(rows_module._decode(raw), json.loads(raw))
+
+
+# Python 整數十進位位數上限（``sys.set_int_max_str_digits``）比 pydantic 解析器自己寫死的上限還嚴時（第 1 輪審查）：
+# 標準庫拒收的長整數 pydantic 照收，壞檔會被默默列出來。整數上限只能在 640 以上或 0（不限）。
+FAST_DIGITS = 4300  # pydantic_core 2.46.5 實測：數字字面最多 4300 個字（含負號），4301 個起丟「number out of range」，不跟 Python 的上限走
+
+
+@contextmanager
+def _int_digits(limit: int) -> Iterator[None]:
+    """暫時改 Python 的整數位數上限，一定還原；這一段裡不准把長整數轉字串（印出來、組錯誤訊息都會自己丟錯）。"""
+    old = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(old)
+
+
+def test_the_fast_parser_cap_is_still_what_decode_assumes() -> None:
+    """pydantic_core 升版改了上限，這一題先紅：``_decode`` 判斷要不要直接走標準庫就是靠這個數。"""
+    with _int_digits(0):
+        accepted = pydantic_core.from_json(b"9" * FAST_DIGITS) == 10**FAST_DIGITS - 1
+        with pytest.raises(ValueError, match="number out of range"):
+            pydantic_core.from_json(b"9" * (FAST_DIGITS + 1))
+    assert accepted
+
+
+def _summary(outcome: tuple[str, object]) -> tuple[str, object]:
+    """長整數轉不了字串，只比型別與位元長度（讀到的值另外在上限裡面直接比）。"""
+    kind, value = outcome
+    if kind == "ok":
+        note = cast(Record, value)["note"]
+        return kind, (type(note).__name__, cast(int, note).bit_length())
+    return kind, value
+
+
+# （整數上限, 長整數有幾位, 要不要帶負號）：正好卡在兩邊上限的差一位都要跟標準庫一樣。
+LIMITS = [(640, 641, False), (640, 640, False), (640, 641, True), (4299, 4300, False), (4300, 4300, False), (4300, 4300, True),
+          (4300, 4301, False), (0, 4301, False), (0, 9000, True), (10_000, 4301, False), (10_000, 10_001, False)]
+
+
+@pytest.mark.parametrize(("limit", "digits", "negative"), LIMITS, ids=[f"{lim}-{n}{'-neg' if neg else ''}" for lim, n, neg in LIMITS])
+def test_decode_follows_the_standard_library_under_any_integer_digit_limit(limit: int, digits: int, negative: bool) -> None:
+    raw = b'{"note":' + (b"-" if negative else b"") + b"9" * digits + b"}"
+    outcomes: list[tuple[str, object]] = []
+    with _int_digits(limit):
+        for decode in (json.loads, rows_module._decode):
+            try:
+                outcomes.append(("ok", decode(raw)))
+            except ValueError as error:
+                outcomes.append(("raised", f"{type(error).__name__}: {error}"))
+        same = outcomes[0] == outcomes[1]
+    expected, got = (_summary(outcome) for outcome in outcomes)
+    assert same and got == expected, (got, expected)
+
+
+@pytest.mark.parametrize(("limit", "readable"), [(640, False), (4300, True), (0, True)])
+def test_a_result_file_with_a_too_long_integer_lands_in_read_errors_like_before(
+    limit: int, readable: bool, folder: Path, original: bytes, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端到端：第 2 組（試算 1）的細算檔多一個 641 位的整數。上限 640 時標準庫讀不到，02 要把它放進讀不到（名次、那一句都跟原本一樣），
+    其餘三組照列；上限 4300 或不限時讀得到，四組照列。"""
+    raw = b'{"note":' + b"9" * 641 + b"," + original[1:]  # 直接拼位元組：上限 640 時 json.dumps 自己就寫不出這個數
+    _result(folder).write_bytes(raw)
+    with _int_digits(limit):
+        now = placement_rows(folder)
+        before = _as_before(monkeypatch, lambda: placement_rows(folder))
+        same = bitwise_equal(now, before)
+        try:
+            json.loads(raw)
+            words = ""
+        except ValueError as error:
+            words = str(error)
+    listed = [row["trial"] for row in cast(list[Record], now["rows"])]
+    assert same, (listed, now["read_errors"], before["read_errors"] if isinstance(before, dict) else before)
+    if readable:
+        assert listed == [0, 1, 2, 3] and now["read_errors"] == [] and words == ""
+    else:
+        assert listed == [0, 2, 3]
+        assert now["read_errors"] == [{"rank": 2, "trial": TRIAL, "problem": f"細算結果讀不到：{words}"}]
+        assert words.startswith("Exceeds the limit (640 digits)")
