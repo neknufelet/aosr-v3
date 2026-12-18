@@ -91,11 +91,9 @@ from aosr.physics.room_path_output import (
     paths_to_payload as paths_to_payload,
 )
 
-# max_order 合法範圍（含）1 到 8；0 與負數不成合約。上限是**量過的地方**，兩句理由：①排名鑑別力最高只量到
-# K=8（反序率 K=3 的 2.6% → K=5 的 1.2% → K=8 的 0.3%，見 docs/decisions/stage-nine-reflection-order-is-a-setting.md）；
-# ②路徑數立方成長（票 #341 實跑，量的時候把這一格暫時放寬才量得到上限以外那兩點：K=3 是 63 條、K=8 是 833 條、K=16 是 6017 條）。再往上要先量、要帶新的決策紙。
-SUPPORTED_MIN_ORDER: Final[int] = 1
-SUPPORTED_MAX_ORDER: Final[int] = 8
+# max_order 合法範圍（含）1 到 8 住 :mod:`aosr.physics.reflection_orders`（#2000 搬出，理由與出處在那一支）；這裡轉出同名。
+from aosr.physics.reflection_orders import SUPPORTED_MAX_ORDER as SUPPORTED_MAX_ORDER
+from aosr.physics.reflection_orders import SUPPORTED_MIN_ORDER as SUPPORTED_MIN_ORDER
 # 補算路徑的數值驗證範圍：capabilities.toml 的 three_lane_report note 指明只有 K=3
 # 有考卷守數值。這不是報表的預設交接階數，也不替 K≠3 的主報表背書。
 NUMERICALLY_GUARDED_ORDER_K: Final[int] = 3

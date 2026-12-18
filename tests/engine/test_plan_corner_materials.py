@@ -26,6 +26,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
+from aosr.reporting.validation import furniture_gate
 
 SOFT: dict[str, object] = {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
 
@@ -140,7 +141,7 @@ def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkey
     identity = "phys-v1:" + "0" * 64
 
     def shard(item: Scheme) -> fem_slices.FemShard:
-        return solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+        return solve_slice([item], capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=1, slice_index=0,
                            physics_identity=identity)
 
     plain, own, explicit = shard(base), shard(soft), shard(same)
@@ -151,12 +152,12 @@ def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkey
     assert [name for name, _row in own.fem_key.corner_impedance_hex] == ["back_left"]
     assert fem_slices.FemKey.model_validate_json(own.fem_key.model_dump_json()) == own.fem_key
     assert len({plain.fem_key, own.fem_key, explicit.fem_key}) == 3
-    energies = fem_slices.energies_from_shards([own], scheme=soft, capabilities=capabilities, directivity=DIRECTIVITY,
+    energies = fem_slices.energies_from_shards([own], scheme=soft, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY,
                                                physics_identity=identity)
     assert energies and all(values == (1.0,) * n for values in energies.values())
     for item, other in ((soft, plain), (soft, explicit), (base, own)):
         with pytest.raises(ValueError, match="鑰匙與方案不同"):
-            fem_slices.energies_from_shards([other], scheme=item, capabilities=capabilities, directivity=DIRECTIVITY,
+            fem_slices.energies_from_shards([other], scheme=item, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY,
                                             physics_identity=identity)
 
 
@@ -168,7 +169,7 @@ def test_fem_key_checks_corner_impedances(capabilities: CapabilityTable, monkeyp
         name: {(s, r): (1.0,) * len(kwargs["frequency_indices"]) for s in sources for r in receivers}
         for name, (sources, receivers) in kwargs["candidates"].items()})
     item = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT, back_right=SOFT))
-    key = solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+    key = solve_slice([item], capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=1, slice_index=0,
                       physics_identity="phys-v1:" + "0" * 64).fem_key.model_dump(mode="json")
     rows = key["corner_impedance_hex"]
     assert [row[0] for row in rows] == ["back_left", "back_right"]
@@ -300,8 +301,8 @@ def test_all_zero_plan_with_corner_materials_matches_no_plan_inputs(capabilities
         assert report_io.solver_inputs(zero_in) == report_io.solver_inputs(box_in)
         assert report_io.scene_fingerprint(zero_in) == report_io.scene_fingerprint(box_in)
 
-    _, box_fem = fem_slices._checked_fem_inputs(base, capabilities=capabilities, directivity=DIRECTIVITY)
-    _, zero_fem = fem_slices._checked_fem_inputs(picked, capabilities=capabilities, directivity=DIRECTIVITY)
+    _, box_fem = fem_slices._checked_fem_inputs(base, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)
+    _, zero_fem = fem_slices._checked_fem_inputs(picked, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)
     assert fem_slices.FemKey.from_inputs(zero_fem) == fem_slices.FemKey.from_inputs(box_fem)
 
 

@@ -18,7 +18,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
-from aosr.physics import report_io
+from aosr.physics import report_input
 from aosr.physics.fem_batch import FemEnergyValues, solve_fem_energies_many, solve_plan_fem_energies_many
 from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
@@ -31,7 +31,7 @@ from aosr.physics.plan_corner_impedances import own_normal_impedance
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")
 HexPoint = tuple[str, str, str]
@@ -73,10 +73,10 @@ class FemInputs:
 
 
 def fem_inputs(
-    scheme: Scheme, solved: report_io.SolverInputs,
+    scheme: Scheme, solved: report_input.SolverInputs,
     *, materials_by_wall: Mapping[Wall, SurfaceMaterial | None],
 ) -> FemInputs:
-    """從驗過的逐對輸入（``report_io.solver_inputs``）取值，跟主流程求解吃的是同一份。
+    """從驗過的逐對輸入（``report_input.solver_inputs``）取值，跟主流程求解吃的是同一份。
 
     主對話判斷：不直接讀原始方案的 scene——主流程一向吃驗過的輸入，兩邊各取各的就可能悄悄分岔。
     聲源模型、散射與反射階數不決定有限元素的任何輸入。
@@ -126,12 +126,17 @@ def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencie
         raise ValueError(f"斜牆 {corner}{text[len(prefix):] if text.startswith(prefix) else '：' + text}") from exc
 
 
-def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
-                        directivity: DirectivityDefaults) -> tuple[Scheme, FemInputs]:
-    """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。"""
+def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
+                        furniture_gate: FurnitureGate) -> tuple[Scheme, FemInputs]:
+    """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。
+
+    家具擺放關（直達被擋、喇叭高度）由呼叫端交進來（方案關的 :func:`~aosr.reporting.validation.furniture_gate`），
+    在原來的位置擋；這一支不匯入家具幾何，有限元素身分 ``fem-v1`` 才不收家具反射與路徑一族（#2000）。
+    """
     # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；平面直接從驗過的方案取。斜牆自己的材質進鑰匙（第四刀 c2）。
-    checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity, allow_plan=True)
-    solved = report_io.solver_inputs(next(iter(documents.values()))[1])
+    checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity,
+                                        furniture_gate=furniture_gate, allow_plan=True)
+    solved = report_input.solver_inputs(next(iter(documents.values()))[1])
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)
 
 
@@ -401,14 +406,15 @@ def _pair_row(source: str, receiver: str, values: tuple[float, ...]) -> FemPair:
 
 def solve_slice(
     schemes: Sequence[Scheme], *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
-    slices: int, slice_index: int, physics_identity: str, fem_identity: str | None = None,
+    slices: int, slice_index: int, physics_identity: str, furniture_gate: FurnitureGate, fem_identity: str | None = None,
 ) -> FemShard:
     """整批先驗再比較有限元素鑰匙；不同就報錯，不偷偷拆批或換求解法。"""
     if not schemes or len({scheme.scheme_id for scheme in schemes}) != len(schemes):
         raise ValueError("方案不能為空，候選代號不可重複")
     inputs: dict[str, FemInputs] = {}
     for scheme in schemes:
-        checked, item = _checked_fem_inputs(scheme, capabilities=capabilities, directivity=directivity)
+        checked, item = _checked_fem_inputs(scheme, capabilities=capabilities, directivity=directivity,
+                                            furniture_gate=furniture_gate)
         inputs[checked.scheme_id] = item
     first = next(iter(inputs.values()))
     key = FemKey.from_inputs(first)
@@ -476,12 +482,14 @@ def _checked_candidate(shard: FemShard, scheme: Scheme, inputs: FemInputs,
 
 def energies_from_shards(
     shards: Sequence[FemShard], *, scheme: Scheme, capabilities: CapabilityTable,
-    directivity: DirectivityDefaults, physics_identity: str, fem_identity: str | None = None,
+    directivity: DirectivityDefaults, physics_identity: str, furniture_gate: FurnitureGate,
+    fem_identity: str | None = None,
 ) -> dict[tuple[str, str], tuple[float, ...]]:
     """核對身分、鑰匙、座標與完整覆蓋，依索引放回整條軸，檔案順序無關。"""
     if not shards:
         raise ValueError("分片不能為空")
-    scheme, inputs = _checked_fem_inputs(scheme, capabilities=capabilities, directivity=directivity)
+    scheme, inputs = _checked_fem_inputs(scheme, capabilities=capabilities, directivity=directivity,
+                                         furniture_gate=furniture_gate)
     n = len(inputs.frequencies_hz)
     values: dict[tuple[str, str], list[float]] = {
         (source, receiver): [0.0] * n for source in inputs.sources for receiver in inputs.receivers}

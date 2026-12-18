@@ -18,6 +18,7 @@ from aosr.scoring.receiver_set import primary_cross
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._fem_cli_cases import fake_slices
 from tests.engine.test_scheme_pipeline import _scheme
+from aosr.reporting.validation import furniture_gate
 
 
 def scheme() -> Scheme:
@@ -36,7 +37,7 @@ def shards(monkeypatch: pytest.MonkeyPatch, item: Scheme, slices: int = 2,
     monkeypatch.setattr(fem_slices, "solve_fem_energies_many", solver)
     return [fem_slices.solve_slice(
         [item], capabilities=load_capabilities(config_path("capabilities.toml")),
-        directivity=DIRECTIVITY, slices=slices, slice_index=index,
+        furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=slices, slice_index=index,
         physics_identity="phys-v1:" + "0" * 64) for index in range(slices)]
 
 

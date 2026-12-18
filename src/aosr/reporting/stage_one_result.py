@@ -26,6 +26,7 @@ from aosr.reporting.evaluation import ResultStanding
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.scheme import FROZEN, Scheme
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
+from aosr.reporting.validation import furniture_gate
 from aosr.scoring.low_frequency_input import low_frequency_input
 from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
 from aosr.scoring.low_frequency_three_axis_contract import (
@@ -392,12 +393,12 @@ def run_stage_one(
         with keep_signal_handlers():
             parts = [fem_slices.solve_slice(
                 [scheme], capabilities=capabilities, directivity=directivity, slices=1, slice_index=0,
-                physics_identity=physics_identity, fem_identity=fem_identity)]
+                physics_identity=physics_identity, furniture_gate=furniture_gate, fem_identity=fem_identity)]
     if not parts:
         raise ValueError("分片不能為空")
     # 每一片的頻率由合併逐點對方案的軸核，不同就拒收；組輸入時再對 fem_key 核一次。
     energies = fem_slices.energies_from_shards(parts, scheme=scheme, capabilities=capabilities,
-        directivity=directivity, physics_identity=physics_identity, fem_identity=fem_identity)
+        directivity=directivity, physics_identity=physics_identity, furniture_gate=furniture_gate, fem_identity=fem_identity)
     data = stage_one_input(scheme, energies, parts[0].fem_key)
     settings = stage_one_score_settings(registry, scheme.purpose)
     evaluation = evaluate_stage_one_low_frequency(data, scoring_range_hz=settings.scored_range_hz)

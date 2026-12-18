@@ -25,6 +25,7 @@ from tests.engine.test_three_lane_reports_batch import (
     SOUND_SPEED,
     WALLS,
 )
+from aosr.reporting.validation import furniture_gate
 
 
 def test_single_fem_solve_preserves_original_pressure_components(
@@ -112,7 +113,7 @@ def test_fem_batch_shards_store_and_restore_original_pressure_components(
             shards,
             scheme=scheme,
             capabilities=_table(),
-            directivity=DIRECTIVITY,
+            furniture_gate=furniture_gate, directivity=DIRECTIVITY,
             physics_identity=shards[0].physics_identity,
             fem_identity=shards[0].fem_identity,
         )

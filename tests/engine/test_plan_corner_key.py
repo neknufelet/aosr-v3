@@ -16,6 +16,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_plan_corner_materials import SOFT, _cut
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import _with_plan
+from aosr.reporting.validation import furniture_gate
 
 
 @pytest.fixture(scope="module")
@@ -25,7 +26,7 @@ def capabilities() -> CapabilityTable:
 
 def _inputs(capabilities: CapabilityTable, corner: dict[str, object] = SOFT) -> fem_slices.FemInputs:
     item: Scheme = _with_plan(_scheme("wall-1"), _cut(back_left=corner))
-    return fem_slices._checked_fem_inputs(item, capabilities=capabilities, directivity=DIRECTIVITY)[1]
+    return fem_slices._checked_fem_inputs(item, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)[1]
 
 
 def test_key_keeps_the_real_and_imaginary_part_of_each_frequency(capabilities: CapabilityTable,

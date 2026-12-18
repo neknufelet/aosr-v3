@@ -237,7 +237,7 @@ def _run(args: argparse.Namespace) -> int:
     _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
-    from aosr.reporting import fem_slices
+    from aosr.reporting import fem_slices, validation
     from aosr.reporting.compare import compare_results
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.result import save_result
@@ -251,8 +251,8 @@ def _run(args: argparse.Namespace) -> int:
         parts = _read_fem_parts(args.fem_parts)
         try:
             energies = fem_slices.energies_from_shards(
-                parts, scheme=scheme, capabilities=table,
-                directivity=directivity, physics_identity=physics_before, fem_identity=fem_identity())
+                parts, scheme=scheme, capabilities=table, directivity=directivity,
+                physics_identity=physics_before, furniture_gate=validation.furniture_gate, fem_identity=fem_identity())
         except fem_slices.ShardIdentityMismatch as exc:
             return _changed(str(exc))
         _note_fem_reuse(parts, physics_before)
@@ -406,14 +406,14 @@ def _fem_slice(args: argparse.Namespace) -> int:
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
     _prepare_fem_device(gpu_slots=args.gpu_slots)
     from aosr.geometry.gmsh_signals import keep_signal_handlers
-    from aosr.reporting import fem_slices
+    from aosr.reporting import fem_slices, validation
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
     with keep_signal_handlers():
         shard = fem_slices.solve_slice(
             [load_scheme(path) for path in args.schemes], capabilities=table,
             directivity=directivity, slices=args.slices, slice_index=args.slice_index,
-            physics_identity=physics_before, fem_identity=fem_identity())
+            physics_identity=physics_before, furniture_gate=validation.furniture_gate, fem_identity=fem_identity())
     if shard.device is not None:
         # 開分片的父行程報整段的排版；這裡只留這一片自己用了哪個裝置，出錯時看 stderr 對得上。
         sys.stderr.write(f"有限元素分片 {args.slice_index}/{args.slices}：{shard.device}\n")

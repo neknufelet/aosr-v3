@@ -33,6 +33,7 @@ from tests.engine._search_run_cases import make_store
 from tests.engine._surface_zone_cases import NEW, rectangle_scene
 from tests.engine.test_plan_zones import _corner_materials, _zoned_document
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+from aosr.reporting.validation import furniture_gate
 
 IDENTITY = "phys-v1:" + "0" * 64
 Seen = list[dict[str, object]]
@@ -61,7 +62,7 @@ def _recording(seen: Seen) -> object:
 
 
 def _shard(item: Scheme, capabilities: CapabilityTable) -> fem_slices.FemShard:
-    return solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+    return solve_slice([item], capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=1, slice_index=0,
                        physics_identity=IDENTITY)
 
 
@@ -84,7 +85,7 @@ def test_fem_slices_carry_plan_zones(capabilities: CapabilityTable, monkeypatch:
     assert set(cast(dict[str, object], seen[0]["layer_impedances"])) == {"back_left", "back_right"}
     assert fem_slices.FemKey.model_validate_json(shard.fem_key.model_dump_json()) == shard.fem_key
     energies = fem_slices.energies_from_shards([shard], scheme=item, capabilities=capabilities,
-                                               directivity=DIRECTIVITY, physics_identity=IDENTITY)
+                                               furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=IDENTITY)
     assert energies and all(values == (1.0,) * n for values in energies.values())
     document = _zoned_document()
     cells = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
@@ -92,7 +93,7 @@ def test_fem_slices_carry_plan_zones(capabilities: CapabilityTable, monkeypatch:
     changed = _cut_zoned(document)
     assert _shard(changed, capabilities).fem_key != shard.fem_key
     with pytest.raises(ValueError, match="鑰匙與方案不同"):
-        fem_slices.energies_from_shards([shard], scheme=changed, capabilities=capabilities, directivity=DIRECTIVITY,
+        fem_slices.energies_from_shards([shard], scheme=changed, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY,
                                         physics_identity=IDENTITY)
 
 

@@ -15,6 +15,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_three_lane_reports_batch import operators as operators
 from tests.engine import _scoring_source_model_control as control
 from aosr.physics.fem_helmholtz import P2Operators
+from aosr.reporting.validation import furniture_gate
 
 if TYPE_CHECKING:
     from aosr.reporting.fem_slices import FemShard
@@ -35,7 +36,7 @@ def _table() -> CapabilityTable:
 def _shards(schemes: tuple[scheme_module.Scheme, ...], slices: int) -> list['FemShard']:
     from aosr.reporting.fem_slices import solve_slice
     table = _table()
-    return [solve_slice(schemes, capabilities=table, directivity=DIRECTIVITY,
+    return [solve_slice(schemes, capabilities=table, furniture_gate=furniture_gate, directivity=DIRECTIVITY,
                         slices=slices, slice_index=index, physics_identity=IDENTITY, fem_identity=FEM)
             for index in range(slices)]
 
@@ -127,7 +128,7 @@ def test_shards_round_trip_and_merge_old_hex(
     assert restored == shards
     expected = cases.old_energies(operators, cases.candidates())
     for scheme in schemes:
-        actual = energies_from_shards(list(reversed(restored)), scheme=scheme, capabilities=_table(), directivity=DIRECTIVITY, physics_identity=IDENTITY)
+        actual = energies_from_shards(list(reversed(restored)), scheme=scheme, capabilities=_table(), furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=IDENTITY)
         assert cases.energy_hex(actual) == cases.energy_hex(expected[scheme.scheme_id])
 
 
@@ -185,7 +186,7 @@ def test_invalid_shards_rejected(small_axis: None, tmp_path: Path, change: str) 
         else:
             if change not in {"hole", "overlap"}:
                 shards[-1] = FemShard.model_validate(document)
-            energies_from_shards(shards, scheme=scheme, capabilities=_table(), directivity=DIRECTIVITY, physics_identity=IDENTITY,
+            energies_from_shards(shards, scheme=scheme, capabilities=_table(), furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=IDENTITY,
                                  fem_identity=FEM)
 
 
@@ -197,7 +198,7 @@ def test_fem_identity_lets_shards_cross_a_physics_identity_change(small_axis: No
     shards = _shards((scheme,), 2)
     other = "phys-v1:" + "2" * 64
     def merged(parts: list[FemShard], physics: str, fem: str | None) -> dict[tuple[str, str], tuple[str, ...]]:
-        return cases.energy_hex(energies_from_shards(parts, scheme=scheme, capabilities=_table(), directivity=DIRECTIVITY,
+        return cases.energy_hex(energies_from_shards(parts, scheme=scheme, capabilities=_table(), furniture_gate=furniture_gate, directivity=DIRECTIVITY,
                                                      physics_identity=physics, fem_identity=fem))
     same = merged(shards, IDENTITY, FEM)
     assert merged(shards, other, FEM) == same
@@ -232,4 +233,4 @@ def test_mixed_slice_counts_rejected_after_model_validation(
     assert len(set(indices)) == len(indices)
     with pytest.raises(ValueError, match="slices 不一致"):
         energies_from_shards(validated, scheme=scheme, capabilities=_table(),
-                             directivity=DIRECTIVITY, physics_identity=IDENTITY)
+                             furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=IDENTITY)

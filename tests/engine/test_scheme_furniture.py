@@ -229,7 +229,8 @@ def test_checked_inputs_rejects_furniture_before_building_pairs(
     def forbidden_pair(*args: object, **kwargs: object) -> dict[str, object]:
         raise AssertionError("家具檢查應在組報表文件之前")
 
-    monkeypatch.setattr("aosr.reporting.validation.pair_input_document", forbidden_pair)
+    # 組報表文件住方案關那一支（#2000 從 validation 搬出），家具關照舊排在它前面。
+    monkeypatch.setattr("aosr.reporting.scheme_inputs.pair_input_document", forbidden_pair)
     with pytest.raises(SchemeValidationError) as caught:
         checked_inputs(_validation_document(case), capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     assert [(problem.path, problem.message) for problem in caught.value.problems] == list(expected)

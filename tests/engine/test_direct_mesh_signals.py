@@ -27,6 +27,7 @@ from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._modal_cases import scheme
+from aosr.reporting.validation import furniture_gate
 
 
 def _call_entry(entry: str) -> None:
@@ -47,7 +48,7 @@ def _call_entry(entry: str) -> None:
     elif entry == "export_operators":
         export_operators(raw, capabilities=table, directivity=DIRECTIVITY)
     elif entry == "solve_slice":
-        fem_slices.solve_slice([raw], capabilities=table, directivity=DIRECTIVITY, slices=1,
+        fem_slices.solve_slice([raw], capabilities=table, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=1,
                                slice_index=0, physics_identity="phys-v1:" + "0" * 64)
     elif entry in ("mesh_from_key", "diagnose_modes"):
         _call_modal(entry)

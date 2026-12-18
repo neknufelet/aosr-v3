@@ -15,6 +15,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._surface_zone_cases import NEW
 from tests.engine.test_plan_zones import _zoned_document
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+from aosr.reporting.validation import furniture_gate
 
 
 def _scheme(reverse: bool) -> Scheme:
@@ -33,7 +34,7 @@ def test_fem_key_does_not_follow_the_written_wall_order() -> None:
     capabilities = load_capabilities(config_path("capabilities.toml"))
     first, second = _scheme(reverse=False), _scheme(reverse=True)
     assert first == second
-    keys = [FemKey.from_inputs(_checked_fem_inputs(item, capabilities=capabilities, directivity=DIRECTIVITY)[1])
+    keys = [FemKey.from_inputs(_checked_fem_inputs(item, capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)[1])
             for item in (first, second)]
     assert keys[0].partition_hex and keys[0].zone_impedance_hex
     assert keys[0] == keys[1]

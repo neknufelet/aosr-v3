@@ -23,6 +23,7 @@ from aosr.physics.report_io import PointRow, ReportOutput
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials
 from tests.engine.test_report_output_contract import _output
+from aosr.reporting.validation import furniture_gate
 
 
 _PRESSURE_FIELDS = (
@@ -274,7 +275,7 @@ def test_reused_fem_shards_keep_pressure(monkeypatch: pytest.MonkeyPatch) -> Non
         shards,
         scheme=scheme,
         capabilities=_table(),
-        directivity=DIRECTIVITY,
+        furniture_gate=furniture_gate, directivity=DIRECTIVITY,
         physics_identity=IDENTITY,
         fem_identity=FEM,
     )
@@ -348,7 +349,7 @@ def test_mixed_pressure_shards_rejected_without_silently_dropping_phase(
             mixed,
             scheme=scheme,
             capabilities=_table(),
-            directivity=DIRECTIVITY,
+            furniture_gate=furniture_gate, directivity=DIRECTIVITY,
             physics_identity=IDENTITY,
             fem_identity=FEM,
         )

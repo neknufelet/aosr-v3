@@ -29,6 +29,7 @@ from tests.engine._scoring_source_model_control import STAND_INS
 from tests.engine._search_run_cases import ENGINE, RUN_DATE, make_store, rows
 from tests.engine._search_store_cases import reference_project
 from tests.engine._source_model_control import fake_fem_energy
+from aosr.reporting.validation import furniture_gate
 
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
 BACK_CUT = {"along_end_m": 0.8, "along_side_m": 0.8}
@@ -114,7 +115,7 @@ def _formal_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_documen
             groups.setdefault(job.scheme.scene.model_dump_json(), []).append(job)
         for group in groups.values():
             shard = fem_slices.solve_slice([job.scheme for job in group], capabilities=capabilities,
-                                           directivity=DIRECTIVITY, slices=1, slice_index=0,
+                                           furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=1, slice_index=0,
                                            physics_identity=identity, fem_identity=fem)
             part = parts / f"part-{len(seen)}.json"
             scheme_cli._write_fem_part(shard, part, 0.0)
@@ -122,7 +123,7 @@ def _formal_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_documen
             for job in group:
                 submitted.append(job.trial_number)
                 energies = fem_slices.energies_from_shards(shards, scheme=job.scheme, capabilities=capabilities,
-                                                           directivity=DIRECTIVITY, physics_identity=identity,
+                                                           furniture_gate=furniture_gate, directivity=DIRECTIVITY, physics_identity=identity,
                                                            fem_identity=fem)
                 # 每個候選拿到的是照它自己的喇叭與座位位置算的那一份。
                 seats = {point.receiver_id: Point(*point.position_m) for point in job.scheme.receiver_set.points}

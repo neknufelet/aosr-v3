@@ -27,23 +27,11 @@ from enum import StrEnum
 from numbers import Real
 from typing import TypeAlias
 
+# 家具種類住小模組（#2000）：輸入關與方案只要種類名，不必把這一支的鏡射與遮擋拉進有限元素身分。
+from aosr.geometry.furniture_kinds import FurnitureKind as FurnitureKind
+
 
 Vec3: TypeAlias = tuple[float, float, float]
-
-
-class FurnitureKind(StrEnum):
-    """家具種類；沙發／座椅貼地，其餘只表示懸空的板。"""
-
-    SOFA = "sofa"
-    CHAIR = "chair"
-    COFFEE_TABLE = "coffee_table"
-    DESK = "desk"
-    CEILING_CLOUD = "ceiling_cloud"
-
-    @property
-    def grounded(self) -> bool:
-        """底面是否須在地板接觸帶內。"""
-        return self in (FurnitureKind.SOFA, FurnitureKind.CHAIR)
 
 
 class FaceDirection(StrEnum):

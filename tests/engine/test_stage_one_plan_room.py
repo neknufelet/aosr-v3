@@ -16,6 +16,7 @@ from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._stage_one_cases import scheme
+from aosr.reporting.validation import furniture_gate
 
 PHYSICS = "phys-v1:" + "0" * 64
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -86,8 +87,8 @@ def test_unpushed_plan_matches_the_box_lane(capabilities: CapabilityTable) -> No
     box_scheme = scheme()
     plan_scheme = _with_plan(_plan())
     n = len(fem_slices._checked_fem_inputs(box_scheme, capabilities=capabilities,
-                                           directivity=DIRECTIVITY)[1].frequencies_hz)
-    shards = [fem_slices.solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=n,
+                                           furniture_gate=furniture_gate, directivity=DIRECTIVITY)[1].frequencies_hz)
+    shards = [fem_slices.solve_slice([item], capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=n,
                                      slice_index=5, physics_identity=PHYSICS) for item in (box_scheme, plan_scheme)]
     box, plan = (next(iter(shard.candidates.values())) for shard in shards)
     assert shards[0].fem_key != shards[1].fem_key
@@ -100,7 +101,7 @@ def test_unpushed_plan_matches_the_box_lane(capabilities: CapabilityTable) -> No
 
 def test_fem_inputs_keep_the_old_positional_order(capabilities: CapabilityTable) -> None:
     """平面是新加的一格，排在最後：舊的九個位置引數（最後兩個是分區與分區阻抗）意思不變。"""
-    built = fem_slices._checked_fem_inputs(scheme(), capabilities=capabilities, directivity=DIRECTIVITY)[1]
+    built = fem_slices._checked_fem_inputs(scheme(), capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY)[1]
     old = fem_slices.FemInputs(built.room, built.wall_impedances, built.density_kg_m3, built.sound_speed_m_s,
                                built.frequencies_hz, built.sources, built.receivers, {}, {})
     assert old.plan is None and old.zone_impedances == {}
@@ -121,8 +122,8 @@ def test_seat_on_a_plan_wall_is_solved(capabilities: CapabilityTable) -> None:
     on_wall = {point.receiver_id for point in item.receiver_set.points if point.position_m[0] == pytest.approx(6.3)}
     assert on_wall
     n = len(fem_slices._checked_fem_inputs(item, capabilities=capabilities,
-                                           directivity=DIRECTIVITY)[1].frequencies_hz)
-    shard = fem_slices.solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=n,
+                                           furniture_gate=furniture_gate, directivity=DIRECTIVITY)[1].frequencies_hz)
+    shard = fem_slices.solve_slice([item], capabilities=capabilities, furniture_gate=furniture_gate, directivity=DIRECTIVITY, slices=n,
                                    slice_index=5, physics_identity=PHYSICS)
     energies = next(iter(shard.candidates.values())).energies
     assert {p.receiver_id for p in energies} >= on_wall
