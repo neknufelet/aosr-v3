@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -145,14 +147,11 @@ def _check_views(page: Page, size: str) -> None:
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
     _settled(page)
     _fits(page, size, "window-locked")
-    _segments_roomy(page, size)
     page.locator("#zone-panel-cancel").click()
     page.locator("#zone-tab-all").click()
     expect(page.locator("#zone-3d")).to_be_visible()
     _settled(page)
     _fits(page, size, "3d")
-    page.mouse.move(0, 0)
-    _tools_apart(page, size)
     page.locator("#zone-only-openings").check()
     expect(page.locator("#zone-opening-list")).to_be_visible()
     _fits(page, size, "3d-openings-only")
@@ -166,7 +165,6 @@ def _check_views(page: Page, size: str) -> None:
     expect(page.locator("#zone-face-map")).to_be_visible()
     _settled(page)
     _fits(page, size, "face")
-    _compass_whole(page, size)
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)
@@ -218,3 +216,56 @@ def test_a_short_window_keeps_the_panel_whole_and_brings_its_title_into_view(tmp
         assert page.evaluate(_NO_SIDEWAYS) == []
         page.close()
     context.close()
+
+
+@contextmanager
+def _zone_page(tmp_path: Path, browser: Browser, width: int, height: int) -> Iterator[Page]:
+    """這一種大小打開 03 貼什麼（房間與材料自編），交出頁面；收尾時頁面沒有錯誤。"""
+    _write(tmp_path, _room(WINDOW))
+    _library(tmp_path)
+    context = browser.new_context(viewport={"width": width, "height": height})
+    errors: list[str] = []
+    with _serve(tmp_path) as base:
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+        page.goto(base)
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        _open_scheme(page, NAME)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        yield page
+        page.close()
+    context.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_the_three_way_tabs_leave_room_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 1 輪小外觀：三選一第三格「不貼（原本的牆）」在 1280 寬左邊只剩 0.6 px。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        page.evaluate("window.openZoneOverview('x0/a')")
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
+        _settled(page)
+        _segments_roomy(page, f"{width}x{height}")
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_walls_and_tools_are_split_by_a_clear_line_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 1 輪小外觀：右上十格沒按時分不出哪三格是工具（分隔線對兩邊底色只有 2.6:1、2.9:1）。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        page.locator("#zone-tab-all").click()
+        expect(page.locator("#zone-3d")).to_be_visible()
+        _settled(page)
+        page.mouse.move(0, 0)
+        _tools_apart(page, f"{width}x{height}")
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_the_face_compass_word_is_whole_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 1 輪 F5：單牆小俯視圖的「前」字四種寬度都被圖頂切掉 1.5 px、字底碰前牆那條粗線。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        page.locator("#zone-tab-x0").click()
+        expect(page.locator("#zone-face-map")).to_be_visible()
+        _settled(page)
+        _compass_whole(page, f"{width}x{height}")

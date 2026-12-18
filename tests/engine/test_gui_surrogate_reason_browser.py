@@ -230,6 +230,19 @@ def test_a_draft_without_an_axis_gets_the_same_answer_as_its_saved_copy(tmp_path
         assert (draft.json()["state"], stored.json()["state"]) == (expected, expected), (placed, draft.text, stored.text)
 
 
+def test_a_draft_that_cannot_be_snapshotted_yet_is_not_a_failed_request(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """F2 修補的副作用要守：草稿多過一關補法（斜牆照側牆補）之後，補不了的（例如側牆改到一半分了區）照樣回 200「還不能判斷」，
+    不回 400（瀏覽器會記成失敗的請求）。"""
+    from aosr.gui import surrogate_builds
+
+    def refuse(scheme: Scheme, capabilities: Path) -> Scheme:
+        raise ValueError("back_left 那一側的側牆 x1 分了區，斜牆要自己給材質（corner_materials）")
+
+    monkeypatch.setattr(surrogate_builds, "snapshot_scheme", refuse, raising=False)  # 修前沒有這一格：照常判，斷言照樣紅
+    with _reason_client(tmp_path) as client:
+        reply = client.post("/api/gradient/surrogate-reason", json={"scheme": Scheme.model_validate(room()).model_dump(mode="json")})
+    assert reply.status_code == 200 and reply.json() == {"state": None}, reply.text
+
 def test_the_reason_entry_refuses_linked_scheme_files_in_plain_words(tmp_path: Path) -> None:
     """抓第 1 輪 F6：讀存好的那一份之前要先核資料夾裡沒有往外連（方案檔是連結、方案資料夾是連結都拒收），回 400 白話、
     不露本機路徑與 Errno；不在的那一份照舊 404。"""
@@ -317,31 +330,67 @@ def test_switching_schemes_never_paints_the_old_schemes_reason(tmp_path: Path, b
         assert watched.page_errors == [], watched.page_errors
 
 
+# 在頁面裡記每一次問「要不要重建」的時間（瀏覽器自己的鐘，不受考卷這一邊處理事件的快慢影響）。
+_COUNT_ASKS = """() => { const plain = window.fetch; window.__asks = [];
+    window.fetch = (url, options) => { if (String(url).includes('surrogate-reason')) window.__asks.push(performance.now());
+        return plain(url, options); }; }"""
+
+
 def test_a_blank_answer_is_asked_again_on_a_later_redraw_but_not_faster_than_the_throttle(tmp_path: Path, browser: Browser) -> None:
     """抓第 1 輪 F3：同一份、沒有再改，回「還不能判斷」（state null）之後重畫要再問（修前記住那一份就再也不問，
-    開始鍵旁邊一直空著）；每 20 ms 重畫一次、連畫一秒，也照 250 ms 最多問一次，不連發。判得出來之後那一行寫出來。"""
+    開始鍵旁邊一直空著）；每 20 ms 重畫一次，相鄰兩次發問也至少隔 250 ms（留 20 ms 誤差），不連發。判得出來之後那一行寫出來。"""
     from tests.engine.test_gui_zone_opening_lock_browser import _page
 
-    asked: list[float] = []
     blank = {"on": True}
 
     def answer(route: Route) -> None:
-        asked.append(1)
         route.fulfill(json={"state": None} if blank["on"] else {"state": "first", "line": "再問一次就判得出來", "next": "測試"})
 
     with _page(tmp_path, browser) as watched:
         page = watched.page
         page.wait_for_timeout(600)
         page.route("**/api/gradient/surrogate-reason", answer)
+        page.evaluate(_COUNT_ASKS)
         page.evaluate("() => { scheme.scene.surface_zones_by_wall.x0[0].id = 'renamed'; window.renderZoneOverview(); }")
-        page.wait_for_timeout(600)
-        assert len(asked) >= 1, "改了之後沒有問"
-        before = len(asked)
+        page.wait_for_function("() => window.__asks.length >= 1", timeout=5000)
         page.evaluate("() => { window.__redraw = setInterval(() => window.renderZoneOverview(), 20); }")
-        page.wait_for_timeout(1000)
-        again = len(asked) - before
-        assert 2 <= again <= 6, f"還不能判斷之後連畫一秒問了 {again} 次（要再問，但 250 ms 最多一次）"
+        page.wait_for_function("() => window.__asks.length >= 3", timeout=8000)  # 還不能判斷之後重畫照樣再問
         expect(page.locator("#zone-result #zone-surrogate")).to_have_count(0)
         blank["on"] = False
-        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("再問一次就判得出來", timeout=3000)
+        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("再問一次就判得出來", timeout=5000)
+        page.evaluate("() => clearInterval(window.__redraw)")
+        asks = cast(list[float], page.evaluate("() => window.__asks"))
+        gaps = [round(later - earlier) for earlier, later in zip(asks, asks[1:])]
+        assert gaps and min(gaps) >= 230, f"相鄰兩次發問隔太近（毫秒）：{gaps}"
+
+
+def test_an_answer_for_a_draft_that_changed_meanwhile_does_not_stop_later_asks(tmp_path: Path, browser: Browser) -> None:
+    """抓第 1 輪 F3 的同一類：問到一半畫面改了，回來那一次對不上照丟；之後又改回原樣，重畫還要再問、寫得出那一行
+    （只丟不清，會把那一份當成還在路上，永遠不再問）。"""
+    from tests.engine.test_gui_zone_opening_lock_browser import _page
+
+    held: list[Route] = []
+
+    def answer(route: Route) -> None:
+        held.append(route)
+
+    with _page(tmp_path, browser) as watched:
+        page = watched.page
+        page.wait_for_timeout(600)
+        page.route("**/api/gradient/surrogate-reason", answer)
+        page.evaluate(_COUNT_ASKS)
+        page.evaluate("() => { window.__oldId = scheme.scene.surface_zones_by_wall.x0[0].id;"
+                      " scheme.scene.surface_zones_by_wall.x0[0].id = 'renamed'; window.renderZoneOverview(); }")
+        page.wait_for_function("() => window.__asks.length >= 1", timeout=5000)
+        page.wait_for_timeout(300)
+        assert len(held) == 1, len(held)
+        # 回覆還沒回來就改掉（不重畫，計時器不會再問），這時才放那一次回來：對不上，照丟。
+        page.evaluate("() => { scheme.scene.surface_zones_by_wall.x0[0].id = 'renamed-again'; }")
+        held[0].fulfill(json={"state": "first", "line": "改之前那一份", "next": "測試"})
+        page.wait_for_timeout(300)
+        page.evaluate("() => { scheme.scene.surface_zones_by_wall.x0[0].id = 'renamed'; }")  # 改回問的那一份
+        page.unroute("**/api/gradient/surrogate-reason")
+        page.route("**/api/gradient/surrogate-reason", lambda route: route.fulfill(json={"state": "first", "line": "改回來也問得到", "next": "測試"}))
+        page.evaluate("() => { window.__redraw = setInterval(() => window.renderZoneOverview(), 50); }")
+        expect(page.locator("#zone-result #zone-surrogate-text")).to_have_text("改回來也問得到", timeout=5000)
         page.evaluate("() => clearInterval(window.__redraw)")
