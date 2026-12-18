@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_step import in_step
@@ -203,3 +203,31 @@ def test_a_door_put_on_a_plain_zone_reopens_as_the_original_row_and_applying_it_
         assert cast(Doc, record["treatment"])["kind"] == "original", record
         assert page.evaluate(_MATERIAL) == door
         assert page.evaluate(_RED) == []
+
+
+
+def test_a_zone_just_made_a_door_stays_locked_while_the_new_verdict_is_on_its_way(tmp_path: Path, browser: Browser) -> None:
+    """剛指定成門的那一區，新的限制判決還在路上（舊判決裡它還不是門、沒有記號）：照材料先當門鎖著，不因為舊判決沒記號就放掉鎖
+    （修前只看「判決回來過」就不再照材料認，扣著判決那一下面板是一般牆面、清單列得出封門構造）。"""
+    with _page(tmp_path, browser, GYPSUM) as watched:
+        page = watched.page
+        page.locator("#zone-symmetry-off").click()  # 只改這一區（左右對稱會連對面那一區一起選）
+        _settled(page)
+        _select(page)
+        _mode(page, "fixed")
+        pick_fixed_row(page, DOOR)
+        held: list[Route] = []
+        page.route("**/api/zone-limits", lambda route: held.append(route))
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        page.wait_for_function("() => scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === 'a').material.kind !== undefined")
+        assert held, "新的限制判決應該還扣著"
+        assert page.evaluate("() => zoneLimits.openings?.x0?.a ?? null") is None
+        page.evaluate(f"window.openZoneOverview({ZONE!r})")
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", ZONE)
+        expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")
+        page.unroute("**/api/zone-limits")
+        for route in held:
+            route.continue_()
+        _settled(page)
+        expect(page.locator("#zone-panel-lock")).to_have_attribute("data-state", "locked")

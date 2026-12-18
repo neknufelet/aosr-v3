@@ -15,11 +15,14 @@ function materialOpeningKind(entry) {
   const special = zoneSpecialName(entry);
   return special === "門" ? "door" : special === "窗" ? "window" : null;
 }
-// 這一區是不是門窗：有紀錄、或判決認到。判決回來過（status checked，每一區都判）就只信判決：後端認的是開口本身，
-// 貼在牆上的門板（mounted_on_wall）不算（opening_lock.is_opening_material）；判決還沒回來過才先照材料認，鎖頭不晚一拍。
+// 這一區是不是門窗：有紀錄、或判決認到。判決是這一版方案的（zoneLimitsFresh，每一區都判）就只信判決：後端認的是開口本身，
+// 貼在牆上的門板（mounted_on_wall）不算（opening_lock.is_opening_material）。判決還沒回來、或還是改之前那一版（剛指定成門、
+// 新判決在路上）就先照材料認，同樣不算貼在牆上的：寧可先鎖著，鎖頭不晚一拍、也不放掉。
 function zoneIsOpening(wall, key, entry) {
   if (zoneOpeningRecord(wall, key) || zoneOpeningMark(wall, key)) return true;
-  if (zoneLimits?.status === "checked") return false;
+  if (zoneLimits?.status === "checked" && zoneLimitsFresh()) return false;
+  const zone = (scheme?.scene?.surface_zones_by_wall?.[wall] ?? []).find(item => zoneKey(item) === key);
+  if (zone?.material?.kind === "mounted_on_wall") return false;
   const special = zoneSpecialName(entry);
   return special === "門" || special === "窗";
 }
