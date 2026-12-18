@@ -149,23 +149,48 @@ function planCut(plan) {
     .concat(["left", "right"].flatMap(key => [plan[key]?.front_inset_m, plan[key]?.back_inset_m]));
   return values.some(value => Number(value) > 1e-9);
 }
-// 外框的一段是哪一面：照伺服器的牆段認；沒有牆段（表單那一間）就看它貼在外框哪一條線上，
-// 斜的那一段照最近的外框角叫前左／前右／後左／後右斜牆（同 01 材質那幾列的名字），內縮的側牆照最近的那一面。
-function wallOf(a, b, segments, frontWall, Lx, Ly) {
-  const listed = RING.find(wall => segments?.[wall] && same(segments[wall][0], a) && same(segments[wall][1], b));
-  if (listed) return listed;
-  const lines = {x0: [0, 0], xL: [0, Lx], y0: [1, 0], yL: [1, Ly]};
-  const on = Object.keys(lines).filter(wall => [a, b].every(point => Math.abs(point[lines[wall][0]] - lines[wall][1]) < 1e-6));
-  if (on.length) return on[0];
-  const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const near = [middle[0] < Lx / 2 ? "x0" : "xL", middle[1] < Ly / 2 ? "y0" : "yL"];
-  if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.5 * Math.min(Lx, Ly)) {
-    return Math.min(middle[0], Lx - middle[0]) < Math.min(middle[1], Ly - middle[1]) ? near[0] : near[1];
+// 外框一段貼在哪一條外框線上（兩端都在那條線上）；斜牆、內推的側牆不貼任何一條。
+function lineOf(a, b, Lx, Ly) {
+  const at = {x0: [0, 0], xL: [0, Lx], y0: [1, 0], yL: [1, Ly]};
+  return Object.keys(at).find(wall => [a, b].every(point => Math.abs(point[at[wall][0]] - at[wall][1]) < 1e-6)) ?? null;
+}
+// 外框每一段是哪一面（#2004 審查 r1 第 2 條：不照長短猜，斜牆多長都不佔直牆的名）。
+// 房型那一圈（PlanWalls.edges）前牆、後牆一定各一段貼在外框線上，它們把一圈分成左右兩邊，每一邊從前到後是
+// ［前切角］側牆［後切角］；側牆可能內推成斜的，所以只有兩段時照伺服器的牆段（wall_segments）或平面記的切角認哪一段是側牆。
+// 認不出前後牆（沒記前牆、外框不是房型那一圈）就只叫貼在外框線上的直牆，其他段不叫名字。
+function ringWalls(ring, segments, frontWall, plan, Lx, Ly) {
+  const n = ring.length, edge = (i) => [ring[i], ring[(i + 1) % n]];
+  const names = ring.map((_, i) => {
+    const [a, b] = edge(i);
+    return RING.find(wall => segments?.[wall] && same(segments[wall][0], a) && same(segments[wall][1], b)) ?? null;
+  });
+  const lines = ring.map((_, i) => lineOf(...edge(i), Lx, Ly));
+  const back = OPPOSITE[frontWall];
+  const ends = SIDE[frontWall] ? [frontWall, back].map(wall => lines.filter(line => line === wall).length === 1 ? lines.indexOf(wall) : -1) : [];
+  if (ends.length !== 2 || ends.includes(-1)) return names.map((name, i) => name ?? lines[i]);
+  names[ends[0]] = frontWall; names[ends[1]] = back;
+  const depthAxis = frontWall[0] === "x" ? 0 : 1, across = 1 - depthAxis;
+  const [leftWall, rightWall] = SIDE[frontWall];
+  const coordinate = (wall) => (wall.endsWith("0") ? 0 : across ? Ly : Lx);
+  for (const [from, to] of [ends, [ends[1], ends[0]]]) {
+    const run = [];
+    for (let i = (from + 1) % n; i !== to; i = (i + 1) % n) run.push(i);
+    if (from === ends[1]) run.reverse();  // 從後牆出發的那一邊倒過來：一律從前排到後
+    if (!run.length || run.length > 3) { run.forEach(i => { names[i] = null; }); continue; }
+    const points = run.flatMap(edge), middle = points.reduce((sum, point) => sum + point[across], 0) / points.length;
+    const left = Math.abs(middle - coordinate(leftWall)) <= Math.abs(middle - coordinate(rightWall));
+    const sideWall = left ? leftWall : rightWall, word = left ? "left" : "right";
+    let at = run.length === 3 ? 1 : 0;
+    if (run.length === 2) {
+      const listed = run.findIndex(i => names[i] === sideWall);
+      const cut = (end) => [plan?.[`${end}_${word}`]?.along_end_m, plan?.[`${end}_${word}`]?.along_side_m].every(value => Number(value) > 1e-9);
+      // 都不能判（兩角都記了切或都沒記）：沿前後方向走得多的那一段是側牆。
+      const along = (i) => { const [a, b] = edge(i); return Math.abs(b[depthAxis] - a[depthAxis]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1); };
+      at = listed >= 0 ? listed : cut("front") !== cut("back") ? (cut("front") ? 1 : 0) : (along(run[1]) > along(run[0]) ? 1 : 0);
+    }
+    run.forEach((i, k) => { names[i] = k === at ? sideWall : `${k < at ? "front" : "back"}_${word}`; });
   }
-  if (!SIDE[frontWall]) return null;
-  const end = near.includes(frontWall) ? "front" : near.includes(OPPOSITE[frontWall]) ? "back" : null;
-  const side = near.find(wall => wall !== frontWall && wall !== OPPOSITE[frontWall]);
-  return end && side ? `${end}_${side === SIDE[frontWall][0] ? "left" : "right"}` : null;
+  return names;
 }
 
 function drawRoom3d() {
@@ -212,10 +237,9 @@ function drawRoom3d() {
   stroke(box.filter(edge => !touches(edge)), "#8a8e95");
   stroke(box.filter(touches), faint, 1, [4, 3]);
   // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮；每一段牆一面，切角那一段是斜牆。
-  const frontPlan = drawn.scene.plan?.front_wall;
   const faces = {floor: bottom, ceiling: top};
-  ring.forEach((a, i) => {
-    const j = (i + 1) % ring.length, wall = wallOf(a, ring[j], segments, frontPlan, Lx, Ly);
+  ringWalls(ring, segments, drawn.scene.plan?.front_wall, drawn.scene.plan, Lx, Ly).forEach((wall, i) => {
+    const j = (i + 1) % ring.length;
     if (wall && !faces[wall]) faces[wall] = [bottom[i], bottom[j], top[j], top[i]];
   });
   shown = {faces: Object.entries(faces).map(([wall, corners]) => ({wall, outline: corners.map(at),

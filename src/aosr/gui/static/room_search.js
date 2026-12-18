@@ -317,10 +317,14 @@ function drawChart() {
   parts.chart.removeAttribute("aria-busy");
   const shell = level(row.together?.main), real = level(row.real_together?.main);
   const lines = [shell && {key: SHELL, points: shell, name: "統一 0.1 空殼", short: "空殼"}, real && {key: REAL, points: real, name: "換回真實原牆＋門窗", short: "真牆"}].filter(Boolean);
-  parts.say.textContent = row.unread ? "讀取失敗" : real ? "虛線 0.1 空殼 · 實線真實原牆" : row.real_walls?.state === "scored" ? "真實原牆那條讀不到，只畫 0.1 空殼" : "只畫 0.1 空殼";
+  // 角標與圖的說明照真的畫得出來的線寫（審查 r1 第 5 條：兩條都沒有時之前照評分狀態寫「只畫 0.1 空殼」）。
+  parts.say.textContent = row.unread ? "讀取失敗" : shell && real ? "虛線 0.1 空殼 · 實線真實原牆"
+    : shell ? (row.real_walls?.state === "scored" ? "真實原牆那條讀不到，只畫 0.1 空殼" : "只畫 0.1 空殼")
+    : real ? "0.1 空殼那條讀不到，只畫真實原牆" : "沒有可畫的曲線";
   const walls = shell && real ? "0.1 空殼＋真實原牆" : shell ? "只有 0.1 空殼" : real ? "只有真實原牆" : "未提供";
   parts.meta.textContent = `主位，兩支一起 · 頻段 ${band(lines.flatMap((item) => item.points)) ?? "未提供"} · 牆況 ${walls} · ${BASIS}`;
-  chart(parts.chart, lines, lines.length ? (real ? "主位低頻頻響：虛線是 0.1 空殼，實線是真實原牆" : "主位低頻頻響：只有 0.1 空殼") : "主位低頻頻響：讀不到",
+  chart(parts.chart, lines, shell && real ? "主位低頻頻響：虛線是 0.1 空殼，實線是真實原牆" : shell ? "主位低頻頻響：只有 0.1 空殼"
+    : real ? "主位低頻頻響：只有真實原牆" : "主位低頻頻響：讀不到",
     "這一間的頻響讀不到");
 }
 
@@ -633,6 +637,13 @@ function seatsHead(row) {
 }
 
 let adoptSeq = 0;  // 採用請求的序號：送出後若方案、工作或選中的候選換了，晚到回覆一律丟掉。
+let curveSeq = 0;  // 曲線請求的序號（每一次讀都記在那一間 row.curveAsk）：同一間點兩次，晚到的舊回覆不蓋新的（審查 r1 第 3 條）
+let curveNote = null;  // 下方提示裡「哪一間的頻響讀不到」那一句：換房、重讀時只收這一句，別處寫的提示不動（審查 r1 第 4 條）
+function clearCurveNote() {
+  const note = byId("room-search-note");
+  if (curveNote !== null && note?.textContent === curveNote) note.textContent = "";
+  curveNote = null;
+}
 function markPicked() {
   for (const button of byId("room-search-list").querySelectorAll("[data-index]")) {
     const on = button.dataset.other === undefined ? aside === null && Number(button.dataset.index) === chosen : Number(button.dataset.index) === aside;
@@ -649,7 +660,9 @@ async function choose(index, other = false) {
   const row = picked(), three = threeAxis(), called = other ? "沒進決賽的一間" : three ? `決賽第 ${index + 1} 間` : `第 ${index + 1} 間`;
   pickedTrial = row.trial;
   if (!row.curves) row.unread = false;  // 上次讀不到、這次重讀：讀的時候寫讀取中，讀到了不再掛著「讀取失敗」
+  clearCurveNote();
   markPicked();
+  renderGo();  // 頁底「檢視中…」「用第 N 間到 02」當下就換成這一間，不等曲線回來（審查 r1 第 1 條：按下去送的是新選的）
   const pick = byId("room-search-pick");
   pick.replaceChildren();
   if (three) window.roomSearchDetail.render(byId("room-search-detail"), row, {title: called, front: rooms.front_wall, all: [...rooms.rooms, ...(rooms.others || [])]});
@@ -671,18 +684,21 @@ async function choose(index, other = false) {
     const asked = job.job_id;
     const still = () => (other ? aside : chosen) === index && job?.job_id === asked && picked()?.trial === row.trial;
     if (!row.curves) {
+      const ask = row.curveAsk = ++curveSeq, latest = () => row.curveAsk === ask;
       try {
         const reply = await fetch(`/api/search-jobs/${job.job_id}/rooms/${row.trial}`, {cache: "no-store"});
         const data = await reply.json();
+        if (!latest()) return;  // 這一間後來又讀了一次：這一筆是舊的，什麼都不改
         if (!reply.ok) throw new Error(data.error || `狀態 ${reply.status}`);
         row.curves = data.curves;
         row.together = data.together;
         row.real_together = data.real_together ?? null;
         row.reflections = data.reflections ?? null;
       } catch (error) {
+        if (!latest()) return;
         row.unread = true;
         row.reflections ??= null;
-        if (still()) byId("room-search-note").textContent = `${called}的頻響讀不到：${error.message}`;
+        if (still()) byId("room-search-note").textContent = curveNote = `${called}的頻響讀不到：${error.message}`;
       }
     }
     if (still()) { chart(row); window.roomSearchDetail.arrived(row); }
