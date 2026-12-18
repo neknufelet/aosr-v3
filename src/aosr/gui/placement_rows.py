@@ -70,7 +70,12 @@ def _document(store: SearchStore, trial: int | None) -> dict[str, object]:
     return document
 
 
-def _low_frequency(candidate: CandidateEvaluation) -> tuple[float | None, float | None]:
+def _low_frequency(document: dict[str, object]) -> tuple[float | None, float | None]:
+    """結果檔那一份（照舊的呼叫法）：主位低頻起伏與座位間差異（dB），見 :func:`_low_frequency_of`。"""
+    return _low_frequency_of(candidate_of(document))
+
+
+def _low_frequency_of(candidate: CandidateEvaluation) -> tuple[float | None, float | None]:
     """主位低頻起伏與座位間差異（dB），兩支各自量、取較差；這一類沒算出來就空著。"""
     payload = payload_of(candidate, QualityCategory.LOW_FREQUENCY_RESPONSE)
     if not isinstance(payload, LowFrequencyResponsePayload | LegacyLowFrequencyResponsePayload):
@@ -130,7 +135,7 @@ def placement_rows(folder: Path) -> dict[str, object]:
             scheme = Scheme.model_validate(document["scheme"])
             points = placement_cm(scheme, seat_locked=locked)
             candidate = candidate_of(document)
-            ripple, seats = _low_frequency(candidate)
+            ripple, seats = _low_frequency_of(candidate)
             item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(candidate),
                      # 卡片與並排比（#2009）：三項低頻拆項、四區各自最強的早期反射、另外三類存下的原始量。
                      "axes": three_axes(candidate, store.project.purpose), "measured": measured_extras(candidate),
@@ -250,7 +255,7 @@ def _placement_view(
     document: dict[str, object], store: SearchStore, purpose: QualityPurpose, front: str | None,
 ) -> dict[str, object]:
     candidate = candidate_of(document)
-    ripple, seats = _low_frequency(candidate)
+    ripple, seats = _low_frequency_of(candidate)
     result = {"curves": _seat_curves(document), "reflections": _reflections(document, purpose, candidate),
               "placed": _placed(document, front), "ripple_db": ripple, "seats_db": seats,
               "reflection_db": _strongest(candidate)}

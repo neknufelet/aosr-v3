@@ -492,7 +492,7 @@ def test_chart_words_do_not_overlap_or_spill_at_four_widths(browser: Browser, tm
         assert page.evaluate(SVG_TEXT) == []
         # 數字跟單位不准拆兩行：表格格子、三項低頻、四區那幾格都量一次。
         split = page.evaluate("""() => [...document.querySelectorAll('#pv-board .num')].filter((node) => node.getClientRects().length)
-            .filter((node) => /\\d\\u00a0(Hz|dB|ms|m)/.test(node.textContent)).filter((node) => {
+            .filter((node) => new RegExp('\\\\d\\u00a0(Hz|dB|ms|m)').test(node.textContent)).filter((node) => {
               const range = document.createRange(); range.selectNodeContents(node);
               const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))); return lines.size > 1
                 && [...node.childNodes].length === 1; }).map((node) => node.textContent)""")
