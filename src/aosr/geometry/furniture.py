@@ -30,7 +30,7 @@ import math
 from dataclasses import InitVar, dataclass
 from enum import StrEnum
 from numbers import Real
-from typing import TypeAlias
+from typing import Protocol, TypeAlias
 
 # 家具種類住小模組（#2000）：輸入關與方案只要種類名，不必把這一支的鏡射與遮擋拉進有限元素身分。
 from aosr.geometry.furniture_kinds import FurnitureKind as FurnitureKind
@@ -682,18 +682,63 @@ def _cross(first: Vec3, second: Vec3) -> Vec3:
             first[0] * second[1] - first[1] * second[0])
 
 
-def _projected_interval(box: FurnitureBox, axis: Vec3) -> tuple[float, float]:
+class OrientedSolid(Protocol):
+    """分離軸只要體心、本地寬深高三條單位軸與三邊長；家具盒與 :class:`SolidBox` 都合用。"""
+
+    @property
+    def center_m(self) -> Vec3: ...
+
+    @property
+    def axes(self) -> tuple[Vec3, Vec3, Vec3]: ...
+
+    @property
+    def width_m(self) -> float: ...
+
+    @property
+    def depth_m(self) -> float: ...
+
+    @property
+    def height_m(self) -> float: ...
+
+
+@dataclass(frozen=True)
+class SolidBox:
+    """不是家具的實心盒（喇叭箱體、腳架下方的空間，#2013）：體心、本地寬深高三軸（單位向量）與三邊長。
+
+    只給 :func:`box_gap_m` 跟側板做真實盒對盒；不驗底面、不參與反射與遮擋。
+    """
+
+    center_m: Vec3
+    axes: tuple[Vec3, Vec3, Vec3]
+    width_m: float
+    depth_m: float
+    height_m: float
+
+    @property
+    def corners_m(self) -> tuple[Vec3, ...]:
+        """八個角的房間座標。"""
+        (wx, wy, wz), (dx, dy, dz), (hx, hy, hz) = self.axes
+        cx, cy, cz = self.center_m
+        corners = []
+        for u, v, t in ((a * self.width_m / 2.0, b * self.depth_m / 2.0, c * self.height_m / 2.0)
+                        for a in (-1.0, 1.0) for b in (-1.0, 1.0) for c in (-1.0, 1.0)):
+            corners.append((cx + u * wx + v * dx + t * hx, cy + u * wy + v * dy + t * hy, cz + u * wz + v * dz + t * hz))
+        return tuple(corners)
+
+
+def _projected_interval(box: OrientedSolid, axis: Vec3) -> tuple[float, float]:
     center = _dot(box.center_m, axis)
     radius = sum(abs(_dot(local, axis)) * size / 2.0
                  for local, size in zip(box.axes, (box.width_m, box.depth_m, box.height_m), strict=True))
     return center - radius, center + radius
 
 
-def box_gap_m(first: FurnitureBox, second: FurnitureBox) -> float:
+def box_gap_m(first: OrientedSolid, second: OrientedSolid) -> float:
     """真實盒對盒的分離軸間隙（公尺）：15 條分離軸上「較大下緣減較小上緣」的最大值。
 
     正值代表沿那條軸分得開（真實距離至少這麼多）；負值代表每條軸都重疊，絕對值是最淺那一條的重疊深度。
     跟正放盒子的三軸外框算式同一個定義，只是軸換成兩顆盒子自己的本地軸與兩兩外積，旋轉的盒子不會因外框膨脹而誤判。
+    兩邊都可以是 :class:`SolidBox`（喇叭箱體、腳架下方的空間跟側板比，#2013 第 1 輪審查 F1、F2），算式一樣。
     """
     candidates: list[Vec3] = [*first.axes, *second.axes]
     for edge_first in first.axes:

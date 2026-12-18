@@ -14,7 +14,9 @@ from aosr.geometry.shoebox import Room
 from aosr.physics import report_input
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.reporting import scheme_inputs
-from aosr.reporting.furniture_layout import PANEL_PAIR_NOTE, direct_blockers, furniture_boxes
+from aosr.reporting.furniture_layout import (
+    PANEL_PAIR_NOTE, FurnitureLayout, direct_blockers, furniture_boxes, speaker_panel_clashes,
+)
 from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import (
     SchemeProblem as SchemeProblem,
@@ -34,10 +36,29 @@ def furniture_problems(scheme: Scheme) -> tuple[SchemeProblem, ...]:
     except ValueError as exc:
         return heights + (SchemeProblem("furniture", str(exc)),)
     panels = {item.furniture_id for item in layout.furniture if item.box.kind == FurnitureKind.SIDE_PANEL}
-    return heights + tuple(SchemeProblem(
+    return heights + _cabinet_panel_problems(scheme, layout) + tuple(SchemeProblem(
         f"pairs.{speaker}.{receiver}", f"不符合擺位要求：喇叭 {speaker} 到座位 {receiver} 的直達路徑被{_blocker_names(ids, panels)}擋住"
         + (PANEL_PAIR_NOTE if panels.intersection(ids) else ""))
         for (speaker, receiver), ids in blockers.items() if ids)
+
+
+def _cabinet_panel_problems(scheme: Scheme, layout: FurnitureLayout) -> tuple[SchemeProblem, ...]:
+    """方案給了箱體尺寸又有固定側板時，箱體（放腳架另含腳架下方的空間）跟每片側板做真實盒對盒（#2013 第 1 輪審查 F2）。
+
+    跟搜尋預篩同一份箱體盒與門檻（:func:`~aosr.reporting.furniture_layout.speaker_panel_clashes`）；
+    沒給箱體尺寸只驗聲學中心點不在板內（:func:`~aosr.reporting.furniture_layout.furniture_boxes`），沒有側板的方案不走這裡。
+    """
+    setup = scheme.speaker_setup
+    if scheme.side_panels is None or setup is None:
+        return ()
+    try:
+        clashes = speaker_panel_clashes(scheme, layout, setup.cabinet)
+    except ValueError as exc:
+        return (SchemeProblem("speakers", str(exc)),)
+    return tuple(SchemeProblem(
+        f"speakers.{clash.speaker_id}.side_panels.{clash.panel_id}",
+        f"喇叭 {clash.speaker_id} {'的箱體' if clash.part == 'cabinet' else '腳架下方的空間'}與側板 {clash.panel_id} "
+        f"的間隙必須超過接觸界線{PANEL_PAIR_NOTE}") for clash in clashes)
 
 
 def _blocker_names(ids: tuple[str, ...], panels: set[str]) -> str:

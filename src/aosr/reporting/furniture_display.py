@@ -43,15 +43,19 @@ def furniture_material_lines(result: SchemeResult) -> tuple[str, ...]:
 
 
 def side_panel_clearance_lines(scheme: Scheme) -> tuple[str, ...]:
-    """每片側板離自己那一側側牆的淨距（最靠牆的角量起）；聆聽軸偏離中線時兩片不同，照實列。"""
+    """每片側板離自己那一側側牆的淨距；聆聽軸偏離中線時兩片不同，照實列。
+
+    非長方形房間另有別的牆（切角斜牆、前後牆）比側牆更近時，同一行補上離最近牆面的淨距，兩個數各自標明。"""
     if scheme.side_panels is None:
         return ()
     layout = furniture_boxes(scheme, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
     lines = []
     for row in side_panel_wall_clearances(scheme, layout):
         side = "左" if row.side == "left" else "右"
-        wall = "離它那一側側牆" if row.nearest_wall == "side_wall" else "離最近的牆面（含切角斜牆）"
-        lines.append(f"側板 {row.furniture_id}（{side}片）{wall}淨距 {row.clearance_m:.3f} m")
+        line = f"側板 {row.furniture_id}（{side}片）離它那一側側牆淨距 {row.clearance_m:.3f} m"
+        if row.nearest_wall == "nearest_plan_wall" and row.nearest_wall_m is not None:
+            line += f"；離最近的牆面（含切角斜牆）淨距 {row.nearest_wall_m:.3f} m"
+        lines.append(line)
     return tuple(lines)
 
 

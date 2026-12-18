@@ -3,10 +3,13 @@
 固定側反射板（#2013）固定在房間座標、不跟候選移動；每個候選照樣驗它跟側板的淨空與直達遮擋，
 因側板被剔除的候選由 :func:`rejected_by_side_panels` 認出、搜尋層另外計數。牽涉轉過側板的件間間隙走真實盒對盒
 （:func:`aosr.geometry.furniture.box_gap_m`），箱體與家具的水平穿入用盒子八個角的水平凸包，不用外框。
+箱體與腳架下方的空間對側板先走真實盒對盒（:func:`aosr.reporting.furniture_layout.speaker_panel_clashes`，跟單次驗證同一份箱體盒與門檻），
+判撞了才照原契約量水平退出距離；判撞的那一筆一定留下（量不到超過接觸界線時記一份界線），不被「超過界線才留」濾掉（#2013 第 1 輪審查 F1）。
 """
 from dataclasses import dataclass
 from itertools import combinations
 import math
+from typing import Literal
 
 from aosr.geometry.furniture import (
     FaceDirection, FurnitureBox, FurnitureKind, Vec3, box_gap_m, contact_margin_m, segment_interval, uses_true_box_gap,
@@ -260,10 +263,26 @@ def _placement_hits(scheme: Scheme, cabinet_size: Cabinet, keep_out: tuple[Box, 
         cabinets = tuple((speaker_id, constraints._Prism(item.polygon, top, top + cabinet_size.height_m))
                          for speaker_id, item in cabinets)
     moving = {item.furniture_id for item in scheme.furniture or () if isinstance(item.placement, ListenerPlacement)}
+    clashes = {(clash.panel_id, clash.speaker_id, clash.part): clash.gap_m for clash in
+               furniture_layout.speaker_panel_clashes(scheme, boxes, cabinet_size, speaker_ids)}
+    stand = setup is not None and setup.mount == "stand"
     hits: list[tuple[Reason, str, str | None, float]] = []
+    kept: set[int] = set()  # 側板判撞的那幾筆：不管量多少都留
     for item in boxes.furniture:
         prism = _furniture_prism(item.box)
         for speaker_id, cabinet in cabinets:
+            if item.box.kind == FurnitureKind.SIDE_PANEL:
+                parts: tuple[tuple[Literal["cabinet", "stand"], Reason, constraints._Prism], ...] = (
+                    ("cabinet", Reason.CABINET_IN_FURNITURE, cabinet),) + (
+                    (("stand", Reason.STAND_SPACE_OCCUPIED, constraints._Prism(cabinet.polygon, 0.0, cabinet.low_z)),)
+                    if stand else ())
+                for part, reason, body in parts:
+                    gap = clashes.get((item.furniture_id, speaker_id, part))
+                    if gap is not None:
+                        kept.add(len(hits))
+                        hits.append((reason, item.furniture_id, speaker_id, max(
+                            boxes.margin_m, boxes.margin_m - gap, _contact_penetration(body, prism, boxes.margin_m))))
+                continue
             if item is not table:
                 hits.append((Reason.CABINET_IN_FURNITURE, item.furniture_id, speaker_id,
                              0.0 if _under_tilted(cabinet, item.box, boxes.margin_m)
@@ -282,7 +301,7 @@ def _placement_hits(scheme: Scheme, cabinet_size: Cabinet, keep_out: tuple[Box, 
             hits.extend((Reason.FURNITURE_IN_KEEP_OUT, item.furniture_id, None,
                          _contact_penetration(prism, constraints._box_prism(region), boxes.margin_m))
                         for region in keep_out)
-    return tuple(hit for hit in hits if hit[3] > boxes.margin_m)
+    return tuple(hit for index, hit in enumerate(hits) if index in kept or hit[3] > boxes.margin_m)
 
 
 def check_candidate(scheme: Scheme, settings: LayoutSettings, *, contact_rel: float) -> tuple[Violation, ...]:
