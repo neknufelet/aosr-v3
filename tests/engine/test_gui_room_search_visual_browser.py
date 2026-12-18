@@ -20,7 +20,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, FloatRect, Page, Route, expect
 
-from aosr.geometry.plan_walls import CornerCut, PlanWalls, SideWall
+from aosr.geometry.plan_walls import CORNERS as CUT_CORNERS, CornerCut, PlanFrame, PlanWalls, SideWall
+from aosr.geometry.shoebox import Room
 from aosr.physics.report_plan import plan_limits
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
@@ -507,7 +508,7 @@ def test_people_in_the_3d_before_search_are_brighter_than_walls_and_marked_as_sk
 PLAN_NONE = {"along_end_m": 0.0, "along_side_m": 0.0}
 
 
-def _cut_room(name: str, legs: float, inset: float = 0.0) -> Doc:
+def _cut_room(name: str, legs: float, inset: float = 0.0, back_inset: float = 0.0) -> Doc:
     document = _room(name)
     scene = cast(Doc, document["scene"])
     scene["room_m"] = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
@@ -517,16 +518,16 @@ def _cut_room(name: str, legs: float, inset: float = 0.0) -> Doc:
         {"receiver_id": "side", "role": "surrounding", "position_m": (3.3, 2.0, 1.2), "importance": 1.0,
          "direction_relative_to_primary": "left"}]}
     if legs or inset:
-        scene["plan"] = {"front_wall": "x0", "left": {"front_inset_m": inset, "back_inset_m": 0.0},
+        scene["plan"] = {"front_wall": "x0", "left": {"front_inset_m": inset, "back_inset_m": back_inset},
                          "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
                          "front_left": {"along_end_m": legs, "along_side_m": legs},
                          "front_right": PLAN_NONE, "back_left": PLAN_NONE, "back_right": PLAN_NONE}
     return document
 
 
-def _screen(box: FloatRect, room: tuple[float, float, float], point: tuple[float, float, float]) -> tuple[float, float]:
-    """room3d.js 開頁的視角（yaw −2.35、pitch 0.5）把房間座標一點換到螢幕上（照 drawRoom3d 的置中與縮放）。"""
-    yaw, pitch = -2.35, 0.5
+def _screen(box: FloatRect, room: tuple[float, float, float], point: tuple[float, float, float], yaw: float = -2.35) -> tuple[float, float]:
+    """room3d.js 的視角（開頁 yaw −2.35、pitch 0.5；拖轉過就傳轉後的 yaw）把房間座標一點換到螢幕上（照 drawRoom3d 的置中與縮放）。"""
+    pitch = 0.5
     lx, ly, lz = room
 
     def turn(x: float, y: float, z: float) -> tuple[float, float]:
@@ -572,6 +573,93 @@ def test_clicking_a_slanted_or_straight_wall_in_3d_names_that_wall(tmp_path: Pat
                     "data-picked", "true")
             assert got == {edge.wall: names[edge.wall] for edge in edges}, (legs, inset, got)
             _assert_quiet(watched)
+
+
+def test_a_deeply_inset_left_wall_with_a_cut_corner_stays_on_the_left(tmp_path: Path, browser: Browser) -> None:
+    """左牆前端內推 1.8 m、後端 1.7 m、前左兩腿 1.6 m（審查 r2）：左邊那幾段的平均座標跨過房間中線，之前整邊被當成右邊，
+    點前左斜牆得 front_right、點左牆得 yL，真的右牆也被蓋掉。前牆、前左斜牆、左牆照開頁視角點，右牆、後牆轉半圈再點。"""
+    name = "deep-inset"
+    data = tmp_path / name
+    document = _cut_room(name, 1.6, 1.8, 1.7)
+    document["speakers"] = {"left": {"x": 1.8, "y": 2.8, "z": 1.2}, "right": {"x": 1.8, "y": 3.5, "z": 1.2}}
+    for point, at in zip(cast(list[Doc], cast(Doc, document["receiver_set"])["points"]), ((3.3, 3.1, 1.2), (3.4, 3.1, 1.2)), strict=True):
+        point["position_m"] = at
+    _write(data, document)
+    plan = PlanWalls(6.0, 4.0, SideWall(1.8, 1.7), SideWall(0.0, 0.0), (CornerCut(1.6, 1.6), *(CornerCut(0.0, 0.0),) * 3))
+    assert plan.shortfalls(plan_limits()) == ()
+    edges = {edge.wall: edge for edge in plan.edges(plan_limits())}
+    names = {"front": "x0", "front_left": "front_left", "left": "y0", "right": "yL", "back": "xL"}
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, name)
+        page.locator("#view-plan-xy").click()
+        expect(page.locator("#plan-xy polygon.plan-outline")).to_have_count(1, timeout=SHORT)
+        _show_3d(page)
+        page.evaluate("() => { window.faces = []; addEventListener('room3d-face', (event) => window.faces.push(event.detail)); }")
+        canvas = page.locator("#room-3d")
+        got: dict[str, str] = {}
+
+        def click(wall: str, yaw: float) -> None:
+            box = canvas.bounding_box()
+            assert box is not None
+            edge = edges[wall]
+            page.mouse.click(*_screen(box, (6.0, 4.0, 3.0), ((edge.start[0] + edge.end[0]) / 2, (edge.start[1] + edge.end[1]) / 2, 1.5), yaw))
+            page.wait_for_function("(n) => window.faces.length === n", arg=len(got) + 1)
+            got[wall] = page.evaluate("window.faces.at(-1)")
+            expect(page.locator(f'#initial-materials .initial-row[data-group="{names[wall]}"]')).to_have_attribute("data-picked", "true")
+            expect(page.locator("#initial-materials .initial-row[data-picked]")).to_have_count(1)
+        for wall in ("front", "front_left", "left"):
+            click(wall, -2.35)
+        box = canvas.bounding_box()
+        assert box is not None
+        page.mouse.move(box["x"] + 100, box["y"] + 100)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 414, box["y"] + 100, steps=10)  # 往右拖 314 像素＝轉 3.14（room3d.js 每像素 0.01）
+        page.mouse.up()
+        for wall in ("right", "back"):
+            click(wall, -2.35 + 3.14)
+        assert got == names, got
+        _assert_quiet(watched)
+
+
+# room3d.js 裡認牆名那一段（RING 到 drawRoom3d 之前），單獨載進一頁直接叫 ringWalls。
+RING_WALLS = Path(__file__).resolve().parents[2] / "src" / "aosr" / "gui" / "static" / "room3d.js"
+
+
+def test_ring_walls_match_the_engine_for_every_front_wall_and_input(browser: Browser) -> None:
+    """四個前牆方向 × 三種輸入（伺服器牆段＋平面、只有平面、只有外框與前牆）× 無內推 1.6 m／斜側牆 0.5 m 各 16 種切角、
+    加審查 r2 的深內推（1.8／1.7 m＋前左 1.6 m）：每一段的名字逐段等於引擎 PlanWalls.edges 配 PlanFrame.box_wall，沒有重名。"""
+    source = RING_WALLS.read_text(encoding="utf-8")
+    block = source[source.index("const RING"):source.index("function drawRoom3d()")]
+    page = browser.new_page()
+    try:
+        page.evaluate("() => {" + block + "window.ringWalls = ringWalls; }")
+        wrong = []
+        checked = 0
+        for front in ("x0", "xL", "y0", "yL"):
+            room = Room(6.0, 4.0, 3.0) if front[0] == "x" else Room(4.0, 6.0, 3.0)
+            frame = PlanFrame(front, room)
+            for label, side, legs, masks in (("basic", SideWall(0.0, 0.0), 1.6, range(16)), ("slant", SideWall(0.4, 0.0), 0.5, range(16)),
+                                             ("deep", SideWall(1.8, 1.7), 1.6, (1,))):
+                for mask in masks:
+                    cuts = tuple(CornerCut(legs, legs) if mask & (1 << i) else CornerCut(0.0, 0.0) for i in range(4))
+                    plan = PlanWalls(6.0, 4.0, side, SideWall(0.0, 0.0), cast(tuple[CornerCut, CornerCut, CornerCut, CornerCut], cuts))
+                    assert plan.shortfalls(plan_limits()) == ()
+                    edges = plan.edges(plan_limits())
+                    ring = [list(frame.to_room(edge.start)) for edge in edges]
+                    want = [edge.wall if edge.wall in CUT_CORNERS else frame.box_wall(edge.wall) for edge in edges]
+                    segments = {frame.box_wall(edge.wall): [list(frame.to_room(edge.start)), list(frame.to_room(edge.end))]
+                                for edge in edges if edge.wall not in CUT_CORNERS}
+                    facts = {corner: {"along_end_m": cut.along_end_m, "along_side_m": cut.along_side_m} for corner, cut in zip(CUT_CORNERS, cuts, strict=True)}
+                    for mode, given, meta in (("server", segments, facts), ("plan", None, facts), ("outline", None, {})):
+                        got = page.evaluate("(args) => window.ringWalls(...args)", [ring, given, front, meta, room.Lx, room.Ly])
+                        checked += 1
+                        if got != want or len(set(got)) != len(got):
+                            wrong.append((front, label, mask, mode, want, got))
+        assert checked == 4 * 33 * 3
+        assert wrong == [], wrong[:6]
+    finally:
+        page.close()
 
 
 def _click_room(page: Page, trial: int) -> None:
