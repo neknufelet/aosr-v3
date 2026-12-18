@@ -40,9 +40,10 @@ def _wait(page: Page, held: list[Route]) -> Route:
 def _until_prepare_settles(page: Page, url: str) -> None:
     """等伺服器那一筆準備離開「準備中」（接續開跑做完，或寫明失敗）再推輪詢，照伺服器的狀態等、不照時間等。
 
-    建好的替身由讀狀態的那一次請求、或每秒巡一次的背景監看接續開跑；監看先接手時，它開跑做完之前別的請求讀到的都還是
-    準備中（``gradient_prepare._ready_to_auto_start`` 見已接手就回）。頁面只推一格輪詢、那一格又撞上，就只拿到準備中，
-    下一次真輪詢要再等 5 秒（#2001 雲端：``#job-state`` 5 秒內還是空的）。這裡讀狀態本身也會讓伺服器照檔案接續。"""
+    建好的替身由讀狀態的那一次請求（或每秒巡一次的背景監看）接續開跑，開跑做完才回；本機量到推那一格輪詢後
+    ``/api/gradient/jobs`` 3.1 秒才回來，畫面「開跑前核對中」緊接著出來，慢機一慢就超過 ``expect`` 的 5 秒
+    （#2001 雲端：``#job-state`` 5 秒內還是空的）。先在這裡等開跑做完，``expect`` 只量頁面讀到之後畫出來那一段。
+    這裡讀狀態本身也會讓伺服器照檔案接續；沒等到就是伺服器 30 秒還沒開完，照實紅。"""
     deadline = time.monotonic() + 30
     while True:
         reply = page.request.get(f"{url}/api/gradient/jobs")
