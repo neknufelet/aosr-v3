@@ -3345,6 +3345,8 @@ function faceList(faces) {
       .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => openFace(wall));
     row.append(el("span", "zv-face-name", zoneFaceName(wall)), el("span", "zv-face-count", zoneCorner(wall) ? zoneBlockLabel(wall, 1, null).name : parts.join(" · ")));
+    // 面名還沒回來（#1999）：先不給點，回來重畫時順序可能還會換，點到的不一定是看到的那一面。
+    if (!zoneFacesReady()) { row.disabled = true; row.title = "正在讀這間房的面名"; }
     list.append(row);
   }
   return list;
@@ -3369,8 +3371,11 @@ function tabRow(current, roles, back) {
     return item;
   };
   row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
-  for (const wall of zoneFaceKeys())
-    row.append(tab(zoneFaceName(wall), `zone-tab-${wall}`, () => openFace(wall), current === wall, wall));
+  for (const wall of zoneFaceKeys()) {
+    const face = tab(zoneFaceName(wall), `zone-tab-${wall}`, () => openFace(wall), current === wall, wall);
+    if (!zoneFacesReady()) face.disabled = true;  // 同右欄每一面那幾列（#1999）
+    row.append(face);
+  }
   if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
   const wall = dimensions ? roles.front : faceOpen ?? roles.front;
   const cut = tab("切區", "zone-tab-cut", () => {
