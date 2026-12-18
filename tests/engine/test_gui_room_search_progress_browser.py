@@ -140,5 +140,5 @@ def test_coming_back_after_using_a_room_shows_that_room_not_the_first(browser: B
         _opened(page, ROOM)
         expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 2 間：6.6 × 6 × 3.2 m")
         assert _pressed(page.locator("#room-search-list button")) == ["false", "true"]
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
         assert watched.page_errors == []

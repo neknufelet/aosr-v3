@@ -3,8 +3,8 @@
 // 有一邊是範圍：存好方案、整間房搜（gui/room_search.py 照進階參數清單補設定），最多幾題那一格旁邊寫約多久；
 // 搜尋中每算完一批，3D、平面、側面都換成目前第一名那一間（圖上方一行寫明畫的是哪一間、多大）；搜完列細算的前幾間，
 // 點一間三張圖與主位頻響、兩支一起的座位範圍一起換；搜的時候房間圖下面也有這兩張，畫目前第一名那一題，第一名換了才重問；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
-// 「用第 N 間，下一步」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
-// 三邊都固定：同一顆鈕換成「確認，算這間房」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
+// 「用第 N 間到 02」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
+// 三邊都固定：同一顆鈕換成「計算目前設定」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
 // ---- 搜房型結果：三項並排的清單與選中那一間的細節（#1995，樣子照核准的第 3 版預覽）----
 // 這一段只畫、不打分：三項、梯隊、真牆對照、附近擺位、早反射全部是伺服器存檔裡的，這裡只把印出來的兩個數字相減寫「變差多少」。
 // 舊的單一總分存檔不走這裡（下面那一段照舊列「前幾間 · 主位低頻起伏」）。
@@ -194,7 +194,8 @@ function level(points) {
   const mean = kept.reduce((sum, point) => sum + point[1], 0) / kept.length;
   return kept.map(([f, db]) => [f, db - mean]);
 }
-function chart(box, lines, words) {
+// lines 是空的（讀取中、讀不到）也畫同一個大小的空框，圖例那一行寫 empty：讀回來時下面的卡不跳位（#2004）。
+function chart(box, lines, words, empty = "") {
   const w = Math.max(440, Math.floor(box.clientWidth || 640)), hgt = window.innerHeight >= 860 ? 204 : 176;
   box.dataset.drawn = String(w);
   const values = lines.flatMap((item) => item.points.map((point) => point[1]));
@@ -212,7 +213,12 @@ function chart(box, lines, words) {
   }
   svg.append(s("text", {x: left, y: hgt - 4}, "dB，對自己的平均"), s("text", {x: right, y: hgt - 4, "text-anchor": "end"}, "頻率（Hz）"));
   for (const item of lines) svg.append(s("polyline", {class: `curve ${item.key}`, "data-line": item.key, points: item.points.map(([f, v]) => `${x(f).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}));
-  const cursor = s("line", {class: "cursor", y1: top, y2: bottom, visibility: "hidden"}), read = h("p", {class: "read num"});
+  const read = h("p", {class: "read num"});
+  const key = lines.length ? lines.map((item) => h("span", {}, s("svg", {width: 28, height: 8, "aria-hidden": "true"}, s("line", {class: `curve ${item.key}`, x1: 0, x2: 28, y1: 4, y2: 4})), item.name))
+    : h("span", {class: "soft"}, s("svg", {width: 28, height: 8, "aria-hidden": "true"}), empty);
+  box.replaceChildren(svg, h("div", {class: "chart-foot"}, h("p", {class: "curve-key"}, key), read));
+  if (!lines.length) return;
+  const cursor = s("line", {class: "cursor", y1: top, y2: bottom, visibility: "hidden"});
   svg.append(cursor);
   svg.addEventListener("pointermove", (event) => {
     const edge = svg.getBoundingClientRect(), f = LOW_HZ * (HIGH_HZ / LOW_HZ) ** (((event.clientX - edge.left) / edge.width * w - left) / (right - left));
@@ -222,8 +228,11 @@ function chart(box, lines, words) {
     read.textContent = `${Math.round(at[0])} Hz：${lines.map((item) => `${item.short} ${signed(near(item.points)[1])}`).join("、")} dB`;
   });
   svg.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); read.textContent = ""; });
-  box.replaceChildren(svg, h("div", {class: "chart-foot"}, h("p", {class: "curve-key"}, lines.map((item) =>
-    h("span", {}, s("svg", {width: 28, height: 8, "aria-hidden": "true"}, s("line", {class: `curve ${item.key}`, x1: 0, x2: 28, y1: 4, y2: 4})), item.name))), read));
+}
+// 一張圖實際畫到的頻段（照畫出來的頻點，不照軸）；沒有點就是 null。
+function band(points) {
+  const hz = points.map(([f]) => f);
+  return hz.length ? `${Math.round(Math.min(...hz))}–${Math.round(Math.max(...hz))} Hz` : null;
 }
 
 const STATES = {failed: "沒算成", unassessed: "不可估", pending: "還沒算"};
@@ -294,12 +303,25 @@ function drawPlan() {
   parts.plan.replaceChildren(svg);
   declutter(svg);
 }
+const BASIS = "分貝 各線對自己的平均";
 function drawChart() {
-  const {row, parts} = current, shell = level(row.together?.main), real = level(row.real_together?.main);
+  const {row, parts} = current;
+  // 曲線還在路上：只說讀取中（#2004：之前對照表有真牆數字、角標卻先寫「只畫 0.1 空殼」），框與圖例照畫好的大小先佔著。
+  if (!row.curves && !row.unread) {
+    parts.chart.setAttribute("aria-busy", "true");
+    parts.say.textContent = "讀取曲線中";
+    parts.meta.textContent = `主位，兩支一起 · 頻段 讀取中 · 牆況 讀取中 · ${BASIS}`;
+    chart(parts.chart, [], "主位低頻頻響：讀取曲線中", "讀取曲線中");
+    return;
+  }
+  parts.chart.removeAttribute("aria-busy");
+  const shell = level(row.together?.main), real = level(row.real_together?.main);
   const lines = [shell && {key: SHELL, points: shell, name: "統一 0.1 空殼", short: "空殼"}, real && {key: REAL, points: real, name: "換回真實原牆＋門窗", short: "真牆"}].filter(Boolean);
-  parts.say.textContent = real ? "虛線 0.1 空殼 · 實線真實原牆" : row.real_walls?.state === "scored" && row.curves ? "真實原牆那條讀不到，只畫 0.1 空殼" : "只畫 0.1 空殼";
-  if (lines.length) chart(parts.chart, lines, real ? "主位低頻頻響：虛線是 0.1 空殼，實線是真實原牆" : "主位低頻頻響：只有 0.1 空殼");
-  else parts.chart.replaceChildren(h("p", {class: "empty"}, row.curves || row.unread ? "這一間的頻響讀不到" : "頻響讀取中"));
+  parts.say.textContent = row.unread ? "讀取失敗" : real ? "虛線 0.1 空殼 · 實線真實原牆" : row.real_walls?.state === "scored" ? "真實原牆那條讀不到，只畫 0.1 空殼" : "只畫 0.1 空殼";
+  const walls = shell && real ? "0.1 空殼＋真實原牆" : shell ? "只有 0.1 空殼" : real ? "只有真實原牆" : "未提供";
+  parts.meta.textContent = `主位，兩支一起 · 頻段 ${band(lines.flatMap((item) => item.points)) ?? "未提供"} · 牆況 ${walls} · ${BASIS}`;
+  chart(parts.chart, lines, lines.length ? (real ? "主位低頻頻響：虛線是 0.1 空殼，實線是真實原牆" : "主位低頻頻響：只有 0.1 空殼") : "主位低頻頻響：讀不到",
+    "這一間的頻響讀不到");
 }
 
 // 曲線與逐條反射晚到：只重畫用到它們的三塊，別的不動（勾選、捲動位置都還在）。
@@ -317,6 +339,7 @@ function render(box, row, {title, all, front}) {
   const where = layout(row, front), final = !row.roles;
   const tick = final ? h("input", {type: "checkbox", id: "room-search-rays"}) : null;
   const parts = {plan: h("div", {id: "room-search-plan"}), chart: h("div", {class: "chart", id: "room-search-chart"}), say: only(""), tick,
+    meta: h("p", {class: "chart-meta"}),
     early: final ? h("div", {class: "early"}) : null};
   Object.assign(current, {where, parts});
   if (tick) { tick.checked = rays; tick.addEventListener("change", () => { rays = tick.checked; drawPlan(); }); }
@@ -325,7 +348,7 @@ function render(box, row, {title, all, front}) {
       card("room-search-part-plan", "房間形狀與擺位", null, tick ? h("label", {class: "tick"}, tick, "畫早反射") : null, parts.plan),
       card("room-search-part-walls", "換回真實原牆對照", null, only(final ? "只對照，不淘汰" : "沒進決賽"), walls(row),
         h("div", {class: "place-specs num"}, places(row, where).map(([name, value]) => h("div", {}, h("span", {class: "k"}, name), h("b", {}, value)))))),
-    card("room-search-part-chart", "低頻頻率響應", "30–300 Hz，主位，兩支一起", parts.say, parts.chart)),
+    card("room-search-part-chart", "空殼和原牆對照", null, parts.say, parts.meta, parts.chart)),
     final ? h("div", {class: "second"}, card("room-search-part-early", "1–2 階早反射", "比直達聲晚 20 ms 以內，只算距離", only("只提醒，不淘汰"), parts.early),
       card("room-search-part-nearby", "附近 3 組擺位", "真實原牆算的", only("只提醒，不淘汰"), nearby(row)))
       : h("p", {class: "empty"}, "附近擺位和早反射提醒，只有決賽那幾間才有"));
@@ -349,6 +372,8 @@ function rows(body, finals, others, front, pick) {
   const best = Object.fromEntries(AXES.map(([key]) => [key, Math.min(...known.map((item) => item.row.axes[key]))]));
   const top = Object.fromEntries(AXES.map(([key]) => [key, Math.max(...known.map((item) => item.row.axes[key]), 1e-9)]));
   const order = new Map(all.map((item, index) => [item, index]));
+  // 印出來跟最低那一格一樣、原始值卻較高（沒標綠）的那幾欄（#2004）：綠線照舊標原始值最低，滑過去與表下面寫明。
+  const ties = AXES.filter(([key]) => known.some((item) => item.row.axes[key] !== best[key] && one(item.row.axes[key]) === one(best[key]))).map(([key]) => key);
   // 沒有三項的那幾列不管怎麼排都放最後；同分照決賽順序。
   const listed = sort.by === "order" ? (sort.up ? all : [...all].reverse())
     : [...known.sort((a, b) => (value(a) - value(b)) * (sort.up ? 1 : -1) || order.get(a) - order.get(b)), ...all.filter((item) => !item.row.axes)];
@@ -362,7 +387,9 @@ function rows(body, finals, others, front, pick) {
     const line = h("tr", {"data-trial": row.trial}, h("td", {}, press), AXES.map(([key]) => {
       if (!row.axes) return h("td", {class: "n soft"}, "—");
       const now = row.axes[key];
-      return h("td", {class: now === best[key] ? "n num best" : "n num"}, h("b", {}, one(now)), h("i", {style: `width:${Math.round(now / top[key] * 100)}%`}));
+      const lowest = now === best[key], name = AXES.find((axis) => axis[0] === key)[1];
+      return h("td", {class: lowest ? "n num best" : "n num", title: lowest ? (ties.includes(key) ? `${name}：${TIE}` : `${name}：目前清單最低`) : null},
+        h("b", {}, one(now)), h("i", {style: `width:${Math.round(now / top[key] * 100)}%`}));
     }));
     line.addEventListener("click", () => pick(index, other));
     if (other) press.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(index, other); } });
@@ -373,10 +400,13 @@ function rows(body, finals, others, front, pick) {
     button.closest("th").setAttribute("aria-sort", on ? (sort.up ? "ascending" : "descending") : "none");
     if (name) button.replaceChildren(`${name[1]}${on ? (sort.up ? " ▲" : " ▼") : ""}`, h("small", {}, name[2]));
   }
+  return ties;
 }
+const TIE = "依原始數值比較，顯示值相同";
+const tieWords = (ties) => (ties.length ? `${ties.map((key) => AXES.find((axis) => axis[0] === key)[1]).join("、")}的綠線${TIE}` : "");
 const sortBy = (by) => { sort = {by, up: sort.by === by ? !sort.up : true}; };
 
-return {render, arrived, clear, rows, sortBy};
+return {render, arrived, clear, rows, sortBy, tieWords};
 })();
 
 // ---- 開跑、跟著那一場、採用 ----
@@ -458,7 +488,14 @@ function runningWords() {
   return {text: `已算 ${done}／${budget} 題${ran}${left}`, part: budget ? Math.min(1, done / budget) : 0};
 }
 
-// 頁底那一組：固定房＝「確認，算這間房」、不寫題數；範圍＝最多幾題、約多久、橘鈕；搜尋中＝進度條與停止。
+// 三邊都固定時橘鈕要算的那一間（表單現在的長寬高）：寫在橘鈕旁邊，看得出算的不是清單裡看著的那一間（#2004）。
+function formSize() {
+  const sides = ["Lx", "Ly", "Lz"].map((key) => Number(byId(`room-${key}`)?.value));
+  return sides.every((value) => Number.isFinite(value) && value > 0) ? `要算 ${sides.map(metres).join(" × ")} m` : "";
+}
+
+// 頁底那一組：固定房＝「計算目前設定」、旁邊寫要算的尺寸、不寫題數；範圍＝最多幾題、約多久、橘鈕；搜尋中＝進度條與停止。
+// 檢視中哪一間跟「用第 N 間到 02」分開寫；看著對照席時只供比較、不能帶到 02（#2004）。
 function renderGo() {
   const fixed = fixedRoom(), go = byId("room-search"), budget = byId("room-search-budget");
   if (!go) return;
@@ -466,16 +503,22 @@ function renderGo() {
   byId("room-search-budget-box").hidden = fixed || running();
   byId("room-search-stop").hidden = !running() || !job.actions?.stop;
   go.hidden = running();
-  go.textContent = fixed ? "確認，算這間房" : "確認，開始搜房型";
+  go.textContent = fixed ? "計算目前設定" : "確認，開始搜房型";
   const words = running() ? runningWords() : null, bar = byId("room-search-progress");
   bar.hidden = words?.part === null || words?.part === undefined;
   if (!bar.hidden) bar.style.setProperty("--p", String(words.part));
   const line = byId("room-search-eta");
-  line.textContent = words ? words.text : fixed ? "" : eta(Number(budget.value));
+  line.textContent = words ? words.text : fixed ? formSize() : eta(Number(budget.value));
   line.title = words && job.state === "searching"
     ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
-  const link = byId("to-step-02"), row = rooms?.rooms?.[chosen];
-  link.textContent = aside !== null ? "這間不能帶到 02" : row && row.placed ? `用第 ${chosen + 1} 間，下一步` : "下一步";
+  const link = byId("to-step-02"), row = rooms?.rooms?.[chosen], other = aside === null ? null : rooms?.others?.[aside];
+  link.textContent = other ? "只供比較" : row && row.placed ? `用第 ${chosen + 1} 間到 02` : "下一步";
+  const viewing = byId("room-search-viewing");
+  if (viewing) {
+    viewing.textContent = unread || !finals().length ? "" : other ? `檢視中・${other.roles?.[0] ?? "對照"}`
+      : row ? `檢視中・${threeAxis() ? "決賽" : ""}第 ${chosen + 1} 間` : "";
+    viewing.hidden = !viewing.textContent;
+  }
   if (aside !== null || unread) link.setAttribute("aria-disabled", "true"); else link.removeAttribute("aria-disabled");
   byId("room-search-startup").hidden = fixed;
   const startup = defaults?.["room_search.n_startup_trials"];
@@ -567,8 +610,25 @@ function spreadChart(box, together) {
 // 搜的時候那兩張（room-search-live）照老闆 12-05 02:13 點頭的樣子不動。
 function chart(row) {
   byId("room-search-seats").replaceChildren();
+  seatsHead(row);
   if (!row.curves) return;
   spreadChart(byId("room-search-seats"), row.together);
+}
+// 下面那張的圖名（#2004）：跟上面那張不是同一套刻度——頻段照畫出來的頻點寫；三項並排那一場搜的時候六面統一 0.1 空殼，
+// 這張畫的就是那一份；舊存檔沒寫牆況就寫未提供。聲級是相對能量換的 dB，回覆裡沒有基準。
+function seatsHead(row) {
+  const head = byId("room-search-seats-head");
+  if (!head) return;
+  const hz = (row?.together?.main || []).filter(([f, db]) => f >= 20 && f <= 200 && Number.isFinite(db)).map(([f]) => f);
+  const facts = !row?.placed ? [] : !row.curves ? [row.unread ? "讀取失敗" : "讀取曲線中"] : !hz.length ? ["這一間沒有座位範圍的資料"]
+    : [`頻段 ${Math.round(Math.min(...hz))}–${Math.round(Math.max(...hz))} Hz`, `牆況 ${threeAxis() ? "0.1 空殼" : "未提供"}`, "分貝 相對聲級，基準未提供"];
+  const title = document.createElement("b");
+  title.textContent = "主位和周圍座位範圍";
+  head.replaceChildren(title, ...["主位一條線、淡帶是周圍 6 點的上下範圍", ...facts].map((text) => {
+    const part = document.createElement("span");
+    part.textContent = text;
+    return part;
+  }));
 }
 
 let adoptSeq = 0;  // 採用請求的序號：送出後若方案、工作或選中的候選換了，晚到回覆一律丟掉。
@@ -595,6 +655,7 @@ async function choose(index, other = false) {
     if (!three) pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
     show(null);  // 讀不回的那一間沒有圖可換：回到表單那一間，不留上一間的（審查 #1680）
     byId("room-search-seats").replaceChildren();
+    seatsHead(row);
   } else {
     const [l, w, h] = row.room_m;
     const name = document.createElement("b");
@@ -603,6 +664,7 @@ async function choose(index, other = false) {
     facts.textContent = `主位離前牆 ${metres(row.seat_from_front_m)} m${three ? "" : `　低頻起伏 ${row.principal_db.toFixed(1)} dB`}`;
     pick.append(name, facts);
     show(row.placed, other ? "搜出來、沒進決賽的一間" : `搜出來的第 ${index + 1} 間`);
+    if (!row.curves) chart(row);
     // 回來時還是同一場、同一間才畫或講：只核第幾間的話，前一場同一名次的頻響晚到會蓋掉這一場的（主線審查第一步第 22b 條，同 02 的 22a）。
     const asked = job.job_id;
     const still = () => (other ? aside : chosen) === index && job?.job_id === asked && picked()?.trial === row.trial;
@@ -660,9 +722,12 @@ function listBox(three) {
 function renderRows() {
   if (!rooms || !threeAxis()) return;  // 清單還沒讀到，或這一場是舊存檔：沒有這張表可排可篩
   const others = rooms.others || [], only = byId("room-search-only-final").checked;
-  byId("room-search-count").textContent = `代表性 ${rooms.rooms.length + others.length} 間`;
+  byId("room-search-count").textContent = `顯示 ${rooms.rooms.length + (only ? 0 : others.length)}／共 ${rooms.rooms.length + others.length} 間`;
   byId("room-search-only-final").closest("label").hidden = !others.length;
-  window.roomSearchDetail.rows(byId("room-search-list"), rooms.rooms, only ? [] : others, rooms.front_wall, choose);
+  const ties = window.roomSearchDetail.rows(byId("room-search-list"), rooms.rooms, only ? [] : others, rooms.front_wall, choose);
+  const note = byId("room-search-tie-note");
+  note.textContent = window.roomSearchDetail.tieWords(ties);
+  note.hidden = !ties.length;
   markPicked();
 }
 
@@ -1042,7 +1107,7 @@ async function stop() {
   await follow();
 }
 
-// 「用第 N 間，下一步」：前端只寫回伺服器算好的那一間（房間、平面、分區／固定阻抗、擺位），不在前端重算；
+// 「用第 N 間到 02」：前端只寫回伺服器算好的那一間（房間、平面、分區／固定阻抗、擺位），不在前端重算；
 // 房間定了就不再帶範圍去 02。
 function fill(adopted, fallback) {
   // 候選圖顯示中回來的舊表單預覽不能在 show(null) 重畫時蓋回剛採用的斜牆材質，先標成已採用。

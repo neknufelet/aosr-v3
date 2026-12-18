@@ -221,7 +221,7 @@ def test_list_shows_three_numbers_with_tiers_and_sorts_by_any_of_them(folder: Pa
         # 排序後點一列，「第幾間」還是決賽的先後，不是列的位置。
         _pick(page, natural[2])
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 3 間")
-        expect(page.locator("#to-step-02")).to_have_text("用第 3 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 3 間到 02")
         panel.locator("[data-sort=order]").click()
         assert order() == natural
         page.get_by_label("只看決賽前 5 間").check()
@@ -385,7 +385,7 @@ def test_contrast_room_can_be_seen_but_not_taken_to_step_two(folder: Path, tmp_p
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("沒進決賽的一間")
         expect(page.locator(DETAIL)).to_contain_text("附近擺位和早反射提醒，只有決賽那幾間才有")
         link = page.locator("#to-step-02")
-        expect(link).to_have_text("這間不能帶到 02")
+        expect(link).to_have_text("只供比較")
         expect(link).to_have_attribute("aria-disabled", "true")
         link.click(force=True)  # 標成停用的 Playwright 不肯按；人還是按得下去，要看按了會怎樣
         expect(page.locator("#messages")).to_contain_text("這一間沒進決賽")
@@ -394,7 +394,7 @@ def test_contrast_room_can_be_seen_but_not_taken_to_step_two(folder: Path, tmp_p
         page.get_by_label("只看決賽前 5 間").check()
         expect(page.locator(f"{DETAIL} .detail-title")).to_have_text("決賽第 1 間")
         _pick(page, second)
-        expect(link).to_have_text("用第 2 間，下一步")
+        expect(link).to_have_text("用第 2 間到 02")
         expect(link).not_to_have_attribute("aria-disabled", "true")
         with page.expect_request(lambda request: "/search-start?" in request.url):
             link.click()
@@ -437,7 +437,7 @@ def test_startup_words_sit_next_to_the_range_before_searching(tmp_path: Path, br
         _opened(page, ROOM)
         show_setup_tab(page, "room")
         note = page.locator("#room-search-startup")
-        expect(page.locator("#room-search")).to_have_text("確認，算這間房")
+        expect(page.locator("#room-search")).to_have_text("計算目前設定")
         expect(note).to_be_hidden()
         page.locator("#room-max-Lx").fill("8.5")
         expect(note).to_be_visible(timeout=SHORT)
@@ -466,7 +466,7 @@ def test_old_single_score_result_opens_as_it_was(tmp_path: Path, browser: Browse
         for words in ("超低頻", "座位穩定度", "梯隊", "0.1 吸音空殼", "對照"):
             assert words not in panel
         buttons.nth(1).click()
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
         expect(page.locator("#room-search-seats svg")).to_have_count(1)
         _assert_quiet(watched)
 
@@ -573,7 +573,7 @@ def _third_finalist_with_filter(page: Page, trials: list[int]) -> None:
     page.locator("#room-search-axes [data-sort=seat]").click()
     page.get_by_label("只看決賽前 5 間").check()
     _pick(page, trials[2])
-    expect(page.locator("#to-step-02")).to_have_text("用第 3 間，下一步")
+    expect(page.locator("#to-step-02")).to_have_text("用第 3 間到 02")
 
 
 def _nothing_left(page: Page) -> None:
@@ -625,7 +625,7 @@ def test_switching_runs_drops_the_old_list_until_the_new_one_is_read(
         assert waiting.request.url.endswith(f"/{NEWEST}/rooms")
         _nothing_left(page)
         waiting.fulfill(json=runs.newer)
-        expect(link).to_have_text("用第 1 間，下一步", timeout=SHORT)
+        expect(link).to_have_text("用第 1 間到 02", timeout=SHORT)
         expect(link).not_to_have_attribute("aria-disabled", "true")
         expect(page.locator("#room-search-note")).to_have_text("")
         if kind == "three_axis":
@@ -685,10 +685,10 @@ def test_a_hiccup_of_the_same_run_keeps_the_list_usable(folder: Path, tmp_path: 
         expect(page.locator("#room-search-note")).to_contain_text("考卷：讀不到")
         assert page.eval_on_selector_all(f"{LIST} tr", "rows => rows.map(row => row.dataset.trial)") == listed and len(listed) == 5
         expect(page.locator(f"{LIST} tr[data-trial='{trials[2]}']")).to_have_attribute("aria-selected", "true")
-        expect(page.locator("#to-step-02")).to_have_text("用第 3 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 3 間到 02")
         expect(page.locator("#to-step-02")).not_to_have_attribute("aria-disabled", "true")
         page.get_by_label("只看決賽前 5 間").uncheck()
         expect(page.locator(f"{LIST} tr")).to_have_count(len(trials))
         _pick(page, trials[1])
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
         assert watched.page_errors == []

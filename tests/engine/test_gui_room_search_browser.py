@@ -1,5 +1,5 @@
 """01 頁底搜房型（#1342 設計稿 v50 起）真網頁：按鈕跟著有沒有範圍換字、開跑送的設定、搜房型結果點一間 3D 與頻響一起換、
-「用第 N 間，下一步」把那一間填回表單存好再去 02（不再帶範圍）。
+「用第 N 間到 02」把那一間填回表單存好再去 02（不再帶範圍）。
 
 細算完的那一場用考卷的假計算建（test_stage_one_shortlist 的 _finished），答案照考卷自己讀的細算結果檔。"""
 from __future__ import annotations
@@ -71,7 +71,7 @@ def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path
         _opened(page, ROOM)
         show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         go, budget = page.locator("#room-search"), page.locator("#room-search-budget")
-        expect(go).to_have_text("確認，算這間房")
+        expect(go).to_have_text("計算目前設定")
         expect(budget).to_be_hidden()
         page.locator("#room-max-Lx").fill("8.5")
         expect(go).to_have_text("確認，開始搜房型")
@@ -110,7 +110,7 @@ def test_results_strip_switches_3d_and_curve_and_adopts_the_room(tmp_path: Path,
         expect(page.locator("#room-search-seats svg polygon.band")).to_have_count(1)
         rows.nth(1).click()
         expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間到 02")
         assert page.evaluate("window.room3dScheme().scene.room_m") == rooms[1]
         rows.nth(0).click()
         chosen = page.evaluate("window.room3dScheme().scene.room_m")
@@ -124,7 +124,7 @@ def test_results_strip_switches_3d_and_curve_and_adopts_the_room(tmp_path: Path,
 
 def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_changed(
         tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Astra 審 #1557 第 1 條：搜完再換模式（耳高換了），「用第 1 間，下一步」不准把舊模式的座位與耳高存回方案、不去 02。"""
+    """Astra 審 #1557 第 1 條：搜完再換模式（耳高換了），「用第 1 間到 02」不准把舊模式的座位與耳高存回方案、不去 02。"""
     data = tmp_path / "data"
     _write(data, _room(ROOM))
     folder = _finished_job(tmp_path, monkeypatch, data)
@@ -153,7 +153,7 @@ def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_change
 
 def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
-    """換模式那一下問的平面圖檢查晚回來（伺服器慢）：不能把之後按「用第 1 間，下一步」寫的警告蓋成「檢查通過」。
+    """換模式那一下問的平面圖檢查晚回來（伺服器慢）：不能把之後按「用第 1 間到 02」寫的警告蓋成「檢查通過」。
     頂條照樣記那一次檢查（檢查本身照收），只是訊息列不拿舊的回話蓋掉它出發之後才寫的那一句。"""
     data = tmp_path / "data"
     _write(data, _room(ROOM))
@@ -210,7 +210,7 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
 
 def test_adopting_a_room_whose_surrounding_point_comes_before_the_main_seat(
         tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Astra 審第二步第 1 組 2-06（＝第一步第 19 條）：「用第 N 間，下一步」照那一間座位點的順序一格一格填；周圍點排在
+    """Astra 審第二步第 1 組 2-06（＝第一步第 19 條）：「用第 N 間到 02」照那一間座位點的順序一格一格填；周圍點排在
     主位前面時，先填進去的周圍點照舊主位記了位移，主位填進去又把它整個平移一次，存進方案的周圍點不是那一間的
     （審查例：那一間 3.1，表單變 4.1）。伺服器回的清單由考卷把每一間的座位點改成表單的兩個代號、周圍點排前面
     （周圍點離主位的位移跟表單一樣，只有主位換到那一間的主位），其餘照真的那一場。"""
@@ -254,7 +254,7 @@ def test_adopting_a_room_whose_surrounding_point_comes_before_the_main_seat(
 
 
 def test_confirming_the_fixed_room_again_while_it_runs_starts_nothing_new(tmp_path: Path, browser: Browser) -> None:
-    """Astra 審第二步第 1 組 2-29：三邊都固定時 01 的「確認，算這間房」按的是頁底那顆一般計算鈕（算著時藏起來、沒停用）；
+    """Astra 審第二步第 1 組 2-29：三邊都固定時 01 的「計算目前設定」按的是頁底那顆一般計算鈕（算著時藏起來、沒停用）；
     第一次開算之後、還在算時再按一次，修前又開一筆同一份的計算。還在算就講一句，不再開。"""
     script = tmp_path / "sleep-runner.py"
     script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
@@ -269,7 +269,7 @@ def test_confirming_the_fixed_room_again_while_it_runs_starts_nothing_new(tmp_pa
         try:
             _opened(page, ROOM)
             go = page.locator("#room-search")
-            expect(go).to_have_text("確認，算這間房")
+            expect(go).to_have_text("計算目前設定")
             go.click()
             page.wait_for_function("Boolean(formRunning())")
             go.click()
