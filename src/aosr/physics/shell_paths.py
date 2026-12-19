@@ -25,7 +25,7 @@ from scipy.spatial import cKDTree
 
 from aosr.config.shell_lane import SHELL_MAX_IMAGE_SOURCES
 from aosr.geometry.shell_faces import (
-    BoolArray, FloatArray, IntArray, ShellFaces, locate_on_planes, points_inside_shell, segments_blocked,
+    _BARYCENTRIC_SLACK, BoolArray, FloatArray, IntArray, ShellFaces, locate_on_planes, points_inside_shell, segments_blocked,
 )
 
 
@@ -64,10 +64,14 @@ class ShellPathTable:
 
 @dataclass(frozen=True)
 class _Level:
-    """同一階的全部候選鏡像源：每一個的平面序列（聲源側先）與每一層的鏡像源座標。"""
+    """同一階的全部候選鏡像源：每一個的平面序列（聲源側先）與每一層的鏡像源座標。
+
+    ``parent`` 是 :func:`_mirror` 鏡射出來時每一個鏡像源在上一階的列號（光束窗要接上一階的窗）；自己組的沒有。
+    """
 
     chains: IntArray
     images: FloatArray
+    parent: IntArray | None = None
 
 
 def _mirror(level: _Level, faces: ShellFaces, room: int) -> _Level | None:
@@ -108,7 +112,7 @@ def _mirror(level: _Level, faces: ShellFaces, room: int) -> _Level | None:
     mirrored = last[parent] - 2.0 * height[:, None] * faces.plane_normals[plane]
     chains = np.concatenate((level.chains[parent], plane[:, None]), axis=1)
     images = np.concatenate((level.images[parent], mirrored[:, None, :]), axis=1)
-    return _Level(np.asarray(chains, dtype=np.int64), np.asarray(images, dtype=np.float64))
+    return _Level(np.asarray(chains, dtype=np.int64), np.asarray(images, dtype=np.float64), parent)
 
 
 @dataclass(frozen=True)
@@ -319,6 +323,217 @@ def load_path_table(path: Path) -> ShellPathTable:
         )
 
 
+# 光束窗一次切幾個鏡像源的窗；只管記憶體，不影響答案。
+_WINDOWS_PER_CHUNK = 50_000
+# 平面凸包的角比這個尖（1 + 兩邊外法線內積）就不照角平分線往外推，改用整個外接矩形；只會讓窗更大、剪得更少。
+_SHARP_CORNER = 0.1
+
+
+@dataclass(frozen=True)
+class _Windows:
+    """每一個鏡像源的光束窗：它最後撞的那個平面上，有效路徑的反射點只可能落在這個凸多邊形裡。
+
+    ``points`` 是 (個數, 最多頂點數, 3)，頂點照那個平面的法線（朝空氣）逆時針排；``count`` 是每一個實際幾個頂點，
+    多出來的格子不看。``count`` 是 0 就是空窗：那一支（不管再撞幾次）一條有效路徑都沒有。
+    """
+
+    points: FloatArray
+    count: IntArray
+
+    def take(self, rows: IntArray | BoolArray) -> _Windows:
+        return _Windows(self.points[rows], self.count[rows])
+
+
+def _padded(polygons: list[FloatArray]) -> _Windows:
+    width = max(1, max(len(polygon) for polygon in polygons))
+    points = np.zeros((len(polygons), width, 3), dtype=np.float64)
+    for row, polygon in enumerate(polygons):
+        points[row, :len(polygon)] = polygon
+    return _Windows(points, np.array([len(polygon) for polygon in polygons], dtype=np.int64))
+
+
+def _hull_2d(points: FloatArray) -> FloatArray:
+    """平面上一組點的凸包，逆時針、共線的點不留（Andrew 單調鏈）。"""
+    unique = sorted({(float(x), float(y)) for x, y in points})
+    if len(unique) < 3:
+        return np.array(unique, dtype=np.float64).reshape(-1, 2)
+
+    def chain(ordered: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        kept: list[tuple[float, float]] = []
+        for x, y in ordered:
+            while len(kept) >= 2 and ((kept[-1][0] - kept[-2][0]) * (y - kept[-2][1])
+                                      - (kept[-1][1] - kept[-2][1]) * (x - kept[-2][0])) <= 0.0:
+                kept.pop()
+            kept.append((x, y))
+        return kept
+
+    return np.array(chain(unique)[:-1] + chain(unique[::-1])[:-1], dtype=np.float64)
+
+
+def _pushed_out(hull: FloatArray, flat: FloatArray, margin_m: float) -> FloatArray:
+    """凸包每一邊往外平移 ``margin_m``（新頂點在相鄰兩邊平移線的交點，包得住離凸包 ``margin_m`` 以內的每一點）；
+    凸包退化或有尖角就改用外接矩形往外推，一樣包得住。"""
+    if len(hull) >= 3:
+        edges = np.roll(hull, -1, axis=0) - hull
+        outward = np.stack((edges[:, 1], -edges[:, 0]), axis=1) / np.linalg.norm(edges, axis=1)[:, None]
+        before = np.roll(outward, 1, axis=0)
+        bend = 1.0 + np.einsum("ij,ij->i", before, outward)
+        if bool((bend > _SHARP_CORNER).all()):
+            return np.asarray(hull + margin_m * (before + outward) / bend[:, None], dtype=np.float64)
+    low, high = flat.min(axis=0) - margin_m, flat.max(axis=0) + margin_m
+    return np.array([(low[0], low[1]), (high[0], low[1]), (high[0], high[1]), (low[0], high[1])], dtype=np.float64)
+
+
+def _plane_hulls(faces: ShellFaces, tol_m: float) -> _Windows:
+    """每個平面上 :func:`locate_on_planes` 收得下的點都在裡面的凸多邊形：成員三角形投影到擬合平面的凸包往外推。
+
+    往外推多少：``locate_on_planes`` 收點 ``P``（在擬合平面上），是 ``P`` 正投影到某個成員三角形 ``T`` 自己的平面得 ``X``，
+    重心座標放寬 ``σ = _BARYCENTRIC_SLACK + tol/ℓ``（``ℓ`` 是 ``T`` 從第一個頂點出發的較長邊）：放寬後的三角形是 ``T``
+    以重心為中心放大，每個頂點最多移 ``3σℓ``，所以 ``X`` 離 ``T`` 最近點 ``Y`` 不超過 ``r = 3(_BARYCENTRIC_SLACK·ℓ + tol)``。
+    ``T`` 的頂點離擬合平面最多 ``h``，``Y`` 也是；``X − P`` 沿 ``T`` 的法線，跟擬合平面法線夾角餘弦至少 ``c``，所以
+    ``|X − P| ≤ (h + r)/c``。``Y`` 投影到擬合平面落在凸包裡、移動不超過 ``h``：``P`` 離凸包不超過 ``(h + r)/c + r + h``，
+    再加一個長度容差蓋捨入。只會讓窗更大，不是門檻。
+    """
+    corners, plane_of = faces.corners, faces.plane_of
+    normals, offsets = faces.plane_normals[plane_of], faces.plane_offsets[plane_of]
+    heights = np.einsum("tvk,tk->tv", corners, normals) - offsets[:, None]
+    own = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    tilt = np.full(faces.plane_count, np.inf)
+    np.minimum.at(tilt, plane_of, np.abs(np.einsum("tk,tk->t", own, normals)) / np.linalg.norm(own, axis=1))
+    longest = np.zeros(faces.plane_count)
+    np.maximum.at(longest, plane_of, np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1))
+    drift = np.zeros(faces.plane_count)
+    np.maximum.at(drift, plane_of, np.abs(heights).max(axis=1))
+    reach = 3.0 * (_BARYCENTRIC_SLACK * longest + tol_m)
+    margin = (drift + reach) / tilt + reach + drift + tol_m
+    flat_all = corners - heights[..., None] * normals[:, None, :]
+    polygons: list[FloatArray] = []
+    for plane in range(faces.plane_count):
+        normal = faces.plane_normals[plane]
+        axis_u = np.cross(normal, (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0))
+        axis_u /= np.linalg.norm(axis_u)
+        axis_w = np.cross(normal, axis_u)  # axis_u × axis_w = 法線：(u, w) 座標逆時針就是照法線逆時針
+        uv = flat_all[plane_of == plane].reshape(-1, 3) @ np.stack((axis_u, axis_w), axis=1)
+        ring = _pushed_out(_hull_2d(uv), uv, float(margin[plane]))
+        polygons.append(faces.plane_offsets[plane] * normal + ring[:, :1] * axis_u + ring[:, 1:] * axis_w)
+    return _padded(polygons)
+
+
+def _clip(points: FloatArray, count: IntArray, normal: FloatArray, offset: FloatArray,
+          slack_m: float) -> tuple[FloatArray, IntArray]:
+    """每一列的凸多邊形只留 ``normal·x ≥ offset − slack_m`` 那一側（Sutherland–Hodgman，一列一刀）；切光了 count 是 0。"""
+    rows, width = points.shape[0], points.shape[1]
+    index = np.arange(width)
+    live = index[None, :] < count[:, None]
+    side = np.einsum("rvk,rk->rv", points, normal) - offset[:, None] + slack_m
+    inside = side >= 0.0
+    if bool((inside | ~live).all()):
+        return points, count
+    row = np.arange(rows)[:, None]
+    after = (index[None, :] + 1) % np.maximum(count, 1)[:, None]
+    crossing = live & (inside != inside[row, after])
+    side_after = side[row, after]
+    t = np.divide(side, side - side_after, out=np.zeros_like(side), where=crossing)
+    candidates = np.stack((points, points + t[:, :, None] * (points[row, after] - points)), axis=2).reshape(rows, 2 * width, 3)
+    emitted = np.stack((live & inside, crossing), axis=2).reshape(rows, 2 * width)
+    new_count = emitted.sum(axis=1).astype(np.int64)
+    order = np.argsort(~emitted, axis=1, kind="stable")[:, :max(1, int(new_count.max(initial=0)))]
+    return candidates[row, order], new_count
+
+
+def _edges(windows: _Windows) -> tuple[FloatArray, FloatArray]:
+    """每一個窗每一條邊的起點與終點，(個數, 最多頂點數, 3)；多出來的格子不看。"""
+    after = (np.arange(windows.points.shape[1])[None, :] + 1) % np.maximum(windows.count, 1)[:, None]
+    return windows.points, np.take_along_axis(windows.points, after[:, :, None], axis=1)
+
+
+def _cut_windows(hull: _Windows, image: FloatArray, plane: IntArray, outer: _Windows, faces: ShellFaces,
+                 tol_m: float, sure: float) -> _Windows:
+    """新平面的凸包，切掉上一個平面背面（多讓 2 倍容差）與「上一個鏡像源穿過上一個窗」那個角錐外面（多讓 1 倍容差）。
+
+    ``image``、``plane``、``outer`` 是上一階的鏡像源、它撞的平面與它的窗。角錐每一面是過鏡像源與窗的一條邊的平面；
+    窗照那個平面的法線逆時針、鏡像源在那個平面背面，所以 ``(a − I) × (b − I)`` 朝角錐裡面。叉積太小（那一條邊從鏡像源
+    看過去太短，單位法線的捨入可能超過容差）的那一刀不切，只讓窗更大。``sure`` 是叉積的下限係數（見 :func:`_child_windows`）。
+    """
+    points, count = _clip(hull.points, hull.count, faces.plane_normals[plane], faces.plane_offsets[plane], 2.0 * tol_m)
+    start, end = _edges(outer)
+    start, end = start - image[:, None, :], end - image[:, None, :]
+    normal = np.cross(start, end)
+    length = np.linalg.norm(normal, axis=2)
+    long_start, long_end = np.linalg.norm(start, axis=2), np.linalg.norm(end, axis=2)
+    usable = (np.arange(start.shape[1])[None, :] < outer.count[:, None]) & (
+        length > sure * (long_start + long_end + long_start * long_end))
+    unit = np.divide(normal, length[:, :, None], out=np.zeros_like(normal), where=usable[:, :, None])
+    offset = np.where(usable, np.einsum("rek,rk->re", unit, image), -1.0)
+    for edge in np.flatnonzero(usable.any(axis=0)):
+        if not count.any():
+            break
+        points, count = _clip(points, count, unit[:, edge], offset[:, edge], tol_m)
+    return _Windows(points, count)
+
+
+def _child_windows(level: _Level, windows: _Windows | None, hulls: _Windows, faces: ShellFaces, *,
+                   tol_m: float, span_m: float) -> _Windows:
+    """``level`` 每一個鏡像源的光束窗；``windows`` 是上一階的窗（第一階從聲源出發、沒有窗，就是整個平面的凸包）。
+
+    叉積的下限：窗頂點與鏡像源的座標都不超過 ``span_m``、被切的點離鏡像源也不超過 ``span_m``。兩條邊向量各有約
+    ``4ε·span`` 的捨入，叉積的誤差約 ``4ε·span·(|s| + |e|) + 2ε·|s||e|``；除以叉積長度是單位法線的誤差，再乘
+    ``span_m`` 是切面位置的誤差。叉積大於 ``(8ε·span²/tol)·(|s| + |e| + |s||e|)`` 時誤差不到半個容差，才切。
+    """
+    planes = level.chains[:, -1]
+    if windows is None or not len(planes):
+        return hulls.take(planes)
+    assert level.parent is not None
+    eps = float(np.finfo(np.float64).eps)
+    sure = 8.0 * eps * max(span_m, 1.0) ** 2 / tol_m
+    parts = [_cut_windows(hulls.take(planes[begin:begin + _WINDOWS_PER_CHUNK]),
+                          level.images[begin:begin + _WINDOWS_PER_CHUNK, -2, :],
+                          level.chains[begin:begin + _WINDOWS_PER_CHUNK, -2],
+                          windows.take(level.parent[begin:begin + _WINDOWS_PER_CHUNK]), faces, tol_m, sure)
+             for begin in range(0, len(planes), _WINDOWS_PER_CHUNK)]
+    if len(parts) == 1:
+        return parts[0]
+    width = max(part.points.shape[1] for part in parts)
+    return _Windows(np.concatenate([np.pad(part.points, ((0, 0), (0, width - part.points.shape[1]), (0, 0)))
+                                    for part in parts]), np.concatenate([part.count for part in parts]))
+
+
+def _window_reach_m(level: _Level, windows: _Windows, faces: ShellFaces, receiver: FloatArray,
+                    tol_m: float) -> FloatArray:
+    """每一個鏡像源往下每一條有效路徑總長的下界：窗裡的點 ``P`` 讓 ``|I P| + |P R|`` 最小的那個值，再扣一個長度容差。
+
+    理由：前 ``j`` 段長 ``|I_jP_j|``、剩下的至少 ``|P_jR|``，``P_j`` 又一定在窗裡。``I`` 在平面背面、``R`` 在正面時，
+    這個凸函數在整個平面上只在 ``IR`` 線段穿過平面那一點 ``X`` 最小（值 ``|IR|``）；``X`` 在窗裡（多讓一個容差）就取
+    ``|IR|``，不在窗裡最小值一定在窗的邊上，每一條邊照「把 ``R`` 繞那條邊的直線轉到 ``I`` 對面」的攤平求精確最小值。
+    ``R`` 不在平面正面（房內造型的平面才會）就只用 ``|IR|``。一律不小於 ``|IR|``，只會剪得更多、不會剪錯。
+    """
+    image = level.images[:, -1, :]
+    planes = level.chains[:, -1]
+    normal, offset = faces.plane_normals[planes], faces.plane_offsets[planes]
+    behind = offset - np.einsum("ij,ij->i", normal, image)
+    front = receiver @ normal.T - offset
+    straight = np.linalg.norm(receiver[None, :] - image, axis=1)
+    cross_at = image + (receiver[None, :] - image) * (behind / np.maximum(behind + front, 1e-300))[:, None]
+    start, stop = _edges(windows)
+    live = np.arange(start.shape[1])[None, :] < windows.count[:, None]
+    along = stop - start
+    length = np.linalg.norm(along, axis=2)
+    turn = np.einsum("rek,rk->re", np.cross(along, cross_at[:, None, :] - start), normal)
+    inside = (~live | (turn >= -tol_m * length)).all(axis=1)
+    unit = np.divide(along, length[:, :, None], out=np.zeros_like(along), where=length[:, :, None] > 0.0)
+    to_image, to_receiver = image[:, None, :] - start, receiver[None, None, :] - start
+    t_image = np.einsum("rek,rek->re", to_image, unit)
+    t_receiver = np.einsum("rek,rek->re", to_receiver, unit)
+    d_image = np.linalg.norm(to_image - t_image[:, :, None] * unit, axis=2)
+    d_receiver = np.linalg.norm(to_receiver - t_receiver[:, :, None] * unit, axis=2)
+    share = np.divide(d_image, d_image + d_receiver, out=np.zeros_like(d_image), where=d_image + d_receiver > 0.0)
+    point = start + np.clip(t_image + (t_receiver - t_image) * share, 0.0, length)[:, :, None] * unit
+    value = np.linalg.norm(image[:, None, :] - point, axis=2) + np.linalg.norm(receiver[None, None, :] - point, axis=2)
+    edge_low = np.where(live, value, np.inf).min(axis=1, initial=np.inf)
+    usable = (front > 0.0) & ~inside & np.isfinite(edge_low)
+    return np.asarray(np.where(usable, np.maximum(edge_low, straight), straight) - tol_m, dtype=np.float64)
+
+
 @dataclass(frozen=True)
 class ShellWindowPaths:
     """反射時間窗補算（:func:`shell_window_paths`）的結果。
@@ -335,20 +550,37 @@ class ShellWindowPaths:
 def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float], *,
                        from_order: int, max_length_m: float, max_order: int, tol_m: float,
                        max_images: int = SHELL_MAX_IMAGE_SOURCES) -> ShellWindowPaths:
-    """逐階鏡射，總長一定超過 ``max_length_m`` 的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。
+    """逐階鏡射，一定沒有窗內有效路徑的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。兩種剪法：
 
-    剪枝的根據（凸房間殼、任何平面皆可）：一條有效路徑依序撞平面 ``f_1…f_m``，``I_j`` 是聲源對前 ``j`` 個平面
-    依序鏡射的鏡像源。前 ``j`` 段的長度等於 ``|I_{j−1}P_j| = |I_jP_j|``（``P_j`` 在第 ``j`` 個平面上），剩下的路
-    至少 ``|P_jR|``，所以總長 ≥ ``|I_jP_j| + |P_jR|`` ≥ ``|I_jR|``——**對每一個 j 都成立**。
-    因此某一個鏡像源離接收點已超過上限，以它為前綴的每一條路徑（不管再撞幾次）都超過上限；某一階剪完一個都不剩，
-    更高階的每一條路徑都在上限外，下界取所有被剪掉的鏡像源離接收點最近的那一個。這是長方體「每一軸最近鏡像距離
-    隨撞牆次數不減」那條性質在凸多面體上的版本（:mod:`aosr.physics.reflection_window` 模組說明要求重新證明的那一條）。
+    **距離（給下界）。** 一條有效路徑依序撞平面 ``f_1…f_m``，``I_j`` 是聲源對前 ``j`` 個平面依序鏡射的鏡像源。前 ``j`` 段
+    的長度等於 ``|I_{j−1}P_j| = |I_jP_j|``（``P_j`` 在第 ``j`` 個平面上），剩下的路至少 ``|P_jR|``，所以總長 ≥
+    ``|I_jP_j| + |P_jR|`` ≥ ``|I_jR|``——**對每一個 j 都成立**。某一個鏡像源離接收點已超過上限，以它為前綴的每一條路徑
+    （不管再撞幾次）都超過上限。這是長方體「每一軸最近鏡像距離隨撞牆次數不減」那條性質在凸多面體上的版本
+    （:mod:`aosr.physics.reflection_window` 模組說明要求重新證明的那一條）。
+
+    **光束窗（#2020）。** 距離剪不掉在切角、斜牆之間來回鏡射的鏡像源：它們繞著牆角轉，離接收點一直在上限內，
+    但真的光線走不出那種序列。每個鏡像源另記一個窗 ``W_j``（第 ``j`` 個平面上的凸多邊形），證明以它為前綴的每一條
+    有效路徑（:func:`_trace` 收的那一種，含它的容差）的反射點 ``P_j`` 都在 ``W_j`` 裡：
+
+    - ``P_1`` 在第 1 個平面上 :func:`locate_on_planes` 收得下，就在那個平面的凸包往外推的多邊形裡（:func:`_plane_hulls`）。
+    - :func:`_trace` 的 ``P_j`` 是 ``P_{j+1}`` 往 ``I_j`` 的直線跟第 ``j`` 個平面的交點，所以 ``P_{j+1}`` 在「從 ``I_j``
+      穿過 ``P_j``」的射線上，也就在 ``I_j`` 穿過 ``W_j`` 的角錐裡；它收 ``t < 1``、``reach > −tol``，``P_{j+1}`` 最多落到
+      第 ``j`` 個平面背面 ``tol``。``P_{j+1}`` 自己也要在第 ``j+1`` 個平面的凸包裡。三個條件都是凸的，切出來還是凸多邊形
+      （:func:`_child_windows`；每一刀多讓一個長度容差蓋捨入，只讓窗更大）。
+
+    窗切空了，以它為前綴的有效路徑一條都沒有，整支剪掉不影響任何一階的列，也不必算進下界。所以補算列跟不剪枝的
+    完整路徑表一樣（上限內）；某一階剪完一個都不剩，更高階的每一條有效路徑都經過一個被距離剪掉的前綴，下界取所有被
+    距離剪掉的鏡像源離接收點最近的那一個。整棵樹從頭到尾沒有一支是被距離剪掉的（封閉的房間不會：每一階總有真的光線
+    走得到的窗），就照實回 None、不拿無限大當下界。
     """
     if not 1 <= from_order <= max_order:
         raise ValueError(f"from_order 要在 1 到 {max_order} 之間，收到 {from_order}")
     src = _check_point("聲源", source, faces, tol_m)
     rcv = _check_point("接收點", receiver, faces, tol_m)
+    hulls = _plane_hulls(faces, tol_m)
+    span = max_length_m + float(np.abs(faces.corners).max()) * 4.0 + float(np.abs(rcv).max())
     level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    windows: _Windows | None = None
     rows: list[tuple[int, IntArray, IntArray, FloatArray, FloatArray, FloatArray]] = []
     blocked_count = 0
     total = 0
@@ -358,14 +590,24 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
         if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階），反射時間窗補算時碰到上限；"
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
-        level = mirrored
-        total += len(level.chains)
-        distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
+        total += len(mirrored.chains)
+        assert mirrored.parent is not None
+        distance = np.linalg.norm(mirrored.images[:, -1, :] - rcv[None, :], axis=1)
         over = distance > max_length_m
         if over.any():
             pruned = min(pruned, float(distance[over].min()))
-        level = _Level(level.chains[~over], level.images[~over])
+        parent = mirrored.parent[~over]
+        level = _Level(mirrored.chains[~over], mirrored.images[~over], parent)
+        windows = _child_windows(level, windows, hulls, faces, tol_m=tol_m, span_m=span)
+        reach = _window_reach_m(level, windows, faces, rcv, tol_m)
+        far = (windows.count > 0) & (reach > max_length_m)
+        if far.any():
+            pruned = min(pruned, float(reach[far].min()))
+        lit = (windows.count > 0) & ~far
+        level, windows = _Level(level.chains[lit], level.images[lit], parent[lit]), windows.take(lit)
         if not len(level.chains):
+            if not np.isfinite(pruned):
+                break
             reached = max(order - 1, from_order)
             return ShellWindowPaths(_assemble(faces, src, rcv, reached, rows, blocked_count), reached, pruned)
         if order > from_order:

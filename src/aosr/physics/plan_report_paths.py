@@ -5,7 +5,7 @@
 - 到達方向：接收點指向最後一個反射點（跟指向鏡像源是同一個方向）；出發方向取房間殼路徑表那一格。
 - 牆名：前後左右與地板天花用外框那一面的名字，四個角的斜牆用平面的名字（:func:`report_wall_name`）；
   次序跟長方體一樣從接收點那一側往回列。
-- 時間窗：沒算的路徑最早多早到，用 :func:`~aosr.physics.shell_paths.shell_window_paths` 的鏡像距離下界證明。
+- 時間窗：沒算的路徑最早多早到，用 :func:`~aosr.physics.shell_paths.shell_window_paths` 的鏡像距離下界與光束窗證明。
 - 平行牆篩檢：只收真的平行的那幾對（前後、地板天花一定平行；兩面側牆推得不平行就不收，寫進 ``non_parallel_pairs``）。
   四個角的斜牆不進篩檢。
 
