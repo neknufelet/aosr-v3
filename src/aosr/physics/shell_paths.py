@@ -500,9 +500,9 @@ def _child_windows(level: _Level, windows: _Windows | None, hulls: _Windows, fac
 
 def _window_reach_m(level: _Level, windows: _Windows, faces: ShellFaces, receiver: FloatArray,
                     tol_m: float) -> FloatArray:
-    """每一個鏡像源往下每一條有效路徑總長的下界：窗裡的點 ``P`` 讓 ``|I P| + |P R|`` 最小的那個值，再扣一個長度容差。
+    """窗裡的點 ``P`` 讓 ``|I P| + |P R|`` 最小的那個值（``I`` 是那一個鏡像源）；扣多少容差由呼叫端算（見 :func:`shell_window_paths`）。
 
-    理由：前 ``j`` 段長 ``|I_jP_j|``、剩下的至少 ``|P_jR|``，``P_j`` 又一定在窗裡。``I`` 在平面背面、``R`` 在正面時，
+    ``I`` 在平面背面、``R`` 在正面時，
     這個凸函數在整個平面上只在 ``IR`` 線段穿過平面那一點 ``X`` 最小（值 ``|IR|``）；``X`` 在窗裡（多讓一個容差）就取
     ``|IR|``，不在窗裡最小值一定在窗的邊上，每一條邊照「把 ``R`` 繞那條邊的直線轉到 ``I`` 對面」的攤平求精確最小值。
     ``R`` 不在平面正面（房內造型的平面才會）就只用 ``|IR|``。一律不小於 ``|IR|``，只會剪得更多、不會剪錯。
@@ -531,7 +531,7 @@ def _window_reach_m(level: _Level, windows: _Windows, faces: ShellFaces, receive
     value = np.linalg.norm(image[:, None, :] - point, axis=2) + np.linalg.norm(receiver[None, None, :] - point, axis=2)
     edge_low = np.where(live, value, np.inf).min(axis=1, initial=np.inf)
     usable = (front > 0.0) & ~inside & np.isfinite(edge_low)
-    return np.asarray(np.where(usable, np.maximum(edge_low, straight), straight) - tol_m, dtype=np.float64)
+    return np.asarray(np.where(usable, np.maximum(edge_low, straight), straight), dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -550,7 +550,7 @@ class ShellWindowPaths:
 def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float], *,
                        from_order: int, max_length_m: float, max_order: int, tol_m: float,
                        max_images: int = SHELL_MAX_IMAGE_SOURCES) -> ShellWindowPaths:
-    """逐階鏡射，一定沒有窗內有效路徑的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。兩種剪法：
+    """逐階鏡射，一定沒有窗內有效路徑的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。三種剪法：
 
     **距離（給下界）。** 一條有效路徑依序撞平面 ``f_1…f_m``，``I_j`` 是聲源對前 ``j`` 個平面依序鏡射的鏡像源。前 ``j`` 段
     的長度等於 ``|I_{j−1}P_j| = |I_jP_j|``（``P_j`` 在第 ``j`` 個平面上），剩下的路至少 ``|P_jR|``，所以總長 ≥
@@ -568,10 +568,20 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
       第 ``j`` 個平面背面 ``tol``。``P_{j+1}`` 自己也要在第 ``j+1`` 個平面的凸包裡。三個條件都是凸的，切出來還是凸多邊形
       （:func:`_child_windows`；每一刀多讓一個長度容差蓋捨入，只讓窗更大）。
 
-    窗切空了，以它為前綴的有效路徑一條都沒有，整支剪掉不影響任何一階的列，也不必算進下界。所以補算列跟不剪枝的
-    完整路徑表一樣（上限內）；某一階剪完一個都不剩，更高階的每一條有效路徑都經過一個被距離剪掉的前綴，下界取所有被
-    距離剪掉的鏡像源離接收點最近的那一個。整棵樹從頭到尾沒有一支是被距離剪掉的（封閉的房間不會：每一階總有真的光線
-    走得到的窗），就照實回 None、不拿無限大當下界。
+    窗切空了，以它為前綴的有效路徑一條都沒有，整支剪掉不影響任何一階的列，也不必算進下界。
+
+    **窗內距離（給更緊的下界）。** 窗不空時，``P_j`` 在窗裡，總長 ≥ ``min_{P∈W_j}(|I_jP| + |PR|)``
+    （:func:`_window_reach_m` 精確求，一定不小於 ``|I_jR|``）。
+
+    **容差帳。** 路徑表記的總長是 ``|I_mR|``。``_trace`` 每一次反彈都收 ``reach > −tol``（牆角同一點連撞兩面時反射點
+    可以往回退一點），攤平後 ``|I_{k+1}P_{k+1}| = |I_kP_k| ± |P_kP_{k+1}|``，退的那一次是減、而且 ``|P_kP_{k+1}| < tol``，
+    所以 ``|I_mR| ≥ |I_jP_j| + |P_jR| − 2·(m − j + 1)·tol``。兩種距離剪枝都先扣 ``tol·(2·(max_order − j + 1) + 1)``
+    （多一個蓋捨入）再跟上限比、再當下界：補得到的每一階（到 ``max_order``）都蓋到；比 ``max_order`` 高的、照真的
+    鏡射幾何走的路徑沒有往回退那一項，不扣也成立。
+
+    所以補算列跟不剪枝的完整路徑表一樣（上限內）；某一階剪完一個都不剩，更高階的每一條有效路徑都經過一個被距離剪掉的
+    前綴（被窗剪空的前綴底下沒有路徑），下界取所有被距離剪掉的前綴扣完容差後最小的那一個。整棵樹從頭到尾沒有一支是被
+    距離剪掉的（封閉的房間不會：每一階總有真的光線走得到的窗），就照實回 None、不拿無限大當下界。
     """
     if not 1 <= from_order <= max_order:
         raise ValueError(f"from_order 要在 1 到 {max_order} 之間，收到 {from_order}")
@@ -592,14 +602,15 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         total += len(mirrored.chains)
         assert mirrored.parent is not None
-        distance = np.linalg.norm(mirrored.images[:, -1, :] - rcv[None, :], axis=1)
+        give = tol_m * (2.0 * (max_order - order + 1) + 1.0)
+        distance = np.linalg.norm(mirrored.images[:, -1, :] - rcv[None, :], axis=1) - give
         over = distance > max_length_m
         if over.any():
             pruned = min(pruned, float(distance[over].min()))
         parent = mirrored.parent[~over]
         level = _Level(mirrored.chains[~over], mirrored.images[~over], parent)
         windows = _child_windows(level, windows, hulls, faces, tol_m=tol_m, span_m=span)
-        reach = _window_reach_m(level, windows, faces, rcv, tol_m)
+        reach = _window_reach_m(level, windows, faces, rcv, tol_m) - give
         far = (windows.count > 0) & (reach > max_length_m)
         if far.any():
             pruned = min(pruned, float(reach[far].min()))
@@ -611,11 +622,14 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
             reached = max(order - 1, from_order)
             return ShellWindowPaths(_assemble(faces, src, rcv, reached, rows, blocked_count), reached, pruned)
         if order > from_order:
-            traced = _trace(level, rcv, src, faces, tol_m)
+            # 扣了容差才剪，留下來的可能比上限長一點點：只追上限內的那幾個（表只收上限內的）。
+            near = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1) <= max_length_m
+            inside = _Level(level.chains[near], level.images[near])
+            traced = _trace(inside, rcv, src, faces, tol_m)
             blocked_count += int(traced.blocked.sum())
-            keep = _distinct(level, traced, tol_m)
-            rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
-                         level.images[keep, -1, :]))
+            keep = _distinct(inside, traced, tol_m)
+            rows.append((order, inside.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
+                         inside.images[keep, -1, :]))
     return ShellWindowPaths(_assemble(faces, src, rcv, max_order, rows, blocked_count), max_order, None)
 
 

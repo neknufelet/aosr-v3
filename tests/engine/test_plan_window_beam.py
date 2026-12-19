@@ -67,8 +67,14 @@ ISSUE_PLAN = _plan(left=_side(0.32, 0.20), right=_side(0.32, 0.20),
 SKEW_PLAN = _plan(left=_side(0.4, 0.0), right=_side(0.4, 0.0), front_left=_cut(0.3, 0.5), front_right=_cut(0.3, 0.5))
 STEEP_PLAN = _plan(left=_side(0.6, 0.0), right=_side(0.1, 0.3), front_left=_cut(0.5, 0.3))
 ONE_SIDE_PLAN = _plan(left=_side(0.25, 0.0), front_left=_cut(0.45, 0.6))
+FOUR_PLAN = _plan(front_left=_cut(0.4, 0.3), front_right=_cut(0.4, 0.3), back_left=_cut(0.5, 0.6),
+                  back_right=_cut(0.5, 0.6))
+FOUR_SKEW_PLAN = _plan(left=_side(0.25, 0.0), right=_side(0.25, 0.0), front_left=_cut(0.4, 0.3),
+                       front_right=_cut(0.4, 0.3), back_left=_cut(0.5, 0.6), back_right=_cut(0.5, 0.6))
+ONE_BACK_PLAN = _plan(back_right=_cut(0.6, 0.9))
+ONE_SKEW_PLAN = _plan(left=_side(0.15, 0.0), right=_side(0.1, 0.2), back_left=_cut(0.5, 0.4))
 
-# 舊剪枝在這幾組補到第 8 階都證不出來（origin/main b1217ea17 實跑）。
+# 舊剪枝在這幾組補到第 8 階都證不出來（origin/main b1217ea17 實跑）：前切角＋斜側牆、斜側牆、前後四角都切、只切一角。
 UNPROVABLE_BEFORE = {
     "issue-left": (ISSUE_PLAN, ISSUE_ROOM, (0.42, 1.46, 0.80), (2.92, 2.62, 1.05), 3),
     "issue-right": (ISSUE_PLAN, ISSUE_ROOM, (0.42, 3.78, 0.80), (2.92, 2.62, 1.05), 3),
@@ -79,12 +85,17 @@ UNPROVABLE_BEFORE = {
     "skew-left-main": (SKEW_PLAN, CONTROL_ROOM, LEFT, MAIN, 3),
     "skew-left-front": (SKEW_PLAN, CONTROL_ROOM, LEFT, FRONT, 1),
     "skew-right-front": (SKEW_PLAN, CONTROL_ROOM, RIGHT, FRONT, 3),
+    "four-corners": (FOUR_PLAN, CONTROL_ROOM, (0.41, 3.05, 1.3), (3.9, 1.56, 1.01), 3),
+    "four-corners-skew": (FOUR_SKEW_PLAN, CONTROL_ROOM, (0.99, 0.51, 1.32), (2.96, 1.47, 1.25), 3),
+    "one-back-corner": (ONE_BACK_PLAN, CONTROL_ROOM, (1.61, 0.56, 0.96), (4.63, 3.16, 1.15), 3),
+    "one-back-corner-far": (ONE_BACK_PLAN, CONTROL_ROOM, (1.86, 0.68, 1.35), (5.13, 2.37, 1.07), 3),
+    "one-corner-skew": (ONE_SKEW_PLAN, CONTROL_ROOM, (0.56, 1.45, 1.39), (5.42, 1.26, 1.19), 3),
 }
 # 舊剪枝本來就證得出的（四角都切、單邊切角、陡斜牆）：窗內的列一條都不准變。
 PROVABLE_BEFORE = {
     "steep-left-main": (STEEP_PLAN, CONTROL_ROOM, LEFT, MAIN, 3),
     "one-side-right-main": (ONE_SIDE_PLAN, CONTROL_ROOM, RIGHT, MAIN, 3),
-    "four-corners": (_plan(left=_side(0.2, 0.1), right=_side(0.2, 0.1), front_left=_cut(0.5, 0.5),
+    "four-corners-provable": (_plan(left=_side(0.2, 0.1), right=_side(0.2, 0.1), front_left=_cut(0.5, 0.5),
                            front_right=_cut(0.5, 0.5), back_left=_cut(0.6, 0.4), back_right=_cut(0.6, 0.4)),
                      CONTROL_ROOM, LEFT, MAIN, 3),
     "one-corner": (_plan(front_left=_cut(0.6, 0.6)), CONTROL_ROOM, LEFT, FRONT, 1),
@@ -128,6 +139,47 @@ def _reference(faces: ShellFaces, source: tuple[float, float, float],
         every[order] = {(order, tuple(int(p) for p in level.chains[i])):
                         float(np.linalg.norm(rcv - level.images[i, -1, :])) for i in keep}
     return every
+
+
+@pytest.mark.parametrize(("room", "plan", "source", "receiver"), [
+    (Room(4.0, 4.0, 3.0), _plan(), (1.0, 1.0, 1.5), (2.0, 2.0, 1.5)),  # 牆角同一點連撞兩面
+    (ISSUE_ROOM, ISSUE_PLAN, (0.42, 1.46, 0.80), (2.92, 2.62, 1.05)),
+    (CONTROL_ROOM, FOUR_SKEW_PLAN, (0.99, 0.51, 1.32), (2.96, 1.47, 1.25)),
+])
+def test_every_valid_reflection_point_lies_in_its_beam_window(room: Room, plan: RoomPlan, source: tuple[float, float, float],
+                                                              receiver: tuple[float, float, float]) -> None:
+    """抓：光束窗不是有效路徑反射點的超集（剪枝的證明不成立）。不剪枝的完整路徑表到第 4 階，每一條有效路徑、每一個前綴，
+    那個前綴的窗都沒被切空，而且第 j 個反射點落在第 j 個窗裡（不另加餘裕；窗自己多讓的容差就是要蓋這個）。"""
+    faces = plan_faces(PlanRoom.of(plan, room))
+    full = shell_path_table(faces, source, receiver, max_order=4, tol_m=SHELL_GEOMETRY_TOL_M)
+    span = float(full.dist_m.max()) + float(np.abs(faces.corners).max()) * 4.0 + float(np.abs(receiver).max())
+    hulls = shell_paths._plane_hulls(faces, SHELL_GEOMETRY_TOL_M)
+    level = shell_paths._Level(np.zeros((1, 0), dtype=np.int64), np.asarray(source, dtype=np.float64)[None, None, :])
+    windows: shell_paths._Windows | None = None
+    found: dict[tuple[int, ...], np.ndarray] = {}
+    for _order in range(4):
+        mirrored = shell_paths._mirror(level, faces, 10**8)
+        assert mirrored is not None
+        windows = shell_paths._child_windows(mirrored, windows, hulls, faces, tol_m=SHELL_GEOMETRY_TOL_M, span_m=span)
+        lit = windows.count > 0
+        assert mirrored.parent is not None
+        level = shell_paths._Level(mirrored.chains[lit], mirrored.images[lit], mirrored.parent[lit])
+        windows = windows.take(lit)
+        for chain, points, count in zip(level.chains, windows.points, windows.count, strict=True):
+            found[tuple(int(p) for p in chain)] = points[:count]
+    checked = 0
+    for index in range(1, full.path_count):
+        order = int(full.order[index])
+        planes = tuple(int(p) for p in full.bounce_plane[index, :order])
+        for j in range(1, order + 1):
+            polygon = found.get(planes[:j])
+            assert polygon is not None, (planes, j)
+            normal = faces.plane_normals[planes[j - 1]]
+            point = full.bounce_points[index, j - 1]
+            turn = np.cross(np.roll(polygon, -1, axis=0) - polygon, point[None, :] - polygon) @ normal
+            assert bool((turn >= 0.0).all()), (planes, j, float(turn.min()))
+            checked += 1
+    assert checked > 100
 
 
 @pytest.mark.parametrize("name", sorted(UNPROVABLE_BEFORE))
