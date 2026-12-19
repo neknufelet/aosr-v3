@@ -446,7 +446,7 @@ def _plane_hulls(faces: ShellFaces, tol_m: float) -> _Windows:
     polygons: list[FloatArray] = []
     for plane in range(faces.plane_count):
         normal = faces.plane_normals[plane]
-        axis_u = np.cross(normal, (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0))
+        axis_u = np.cross(normal, (1.0, 0.0, 0.0) if abs(normal[0]) < 0.5 else (0.0, 1.0, 0.0))
         axis_u /= np.linalg.norm(axis_u)
         axis_w = np.cross(normal, axis_u)  # axis_u × axis_w = 法線：(u, w) 座標逆時針就是照法線逆時針
         uv = flat_all[plane_of == plane].reshape(-1, 3) @ np.stack((axis_u, axis_w), axis=1)
