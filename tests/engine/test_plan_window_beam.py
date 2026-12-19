@@ -3,25 +3,31 @@
 舊的剪枝只看「鏡像源離接收點多遠」：在前切角、斜側牆之間來回鏡射的鏡像源一直停在上限內，雖然第 5 階以上
 已經沒有任何有效路徑，補到支援上限照樣證不出來（``bound_m is None``）。
 
-裁判有兩個，都不經過新剪枝：
+裁判有三個，都不經過新剪枝：
 - :func:`_reference`：只用距離剪枝的鏡像樹一路追到第 8 階（距離剪枝本身有證明：路徑總長不小於接收點到它
-  每一個中間鏡像源的距離），列出每一階上限內的全部有效路徑。
+  每一個中間鏡像源的距離），列出每一階上限內的全部有效路徑（總長、餘弦、反射點）。
+- :func:`_distance_only`：origin/main 的補算照抄（只用距離剪枝、不扣容差帳），數值邊界、多面房殼與舊版證得出的房間用。
 - :func:`~aosr.physics.shell_paths.shell_path_table`：不剪枝的完整路徑表（到第 6 階），驗下界。
 """
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import tracemalloc
+from collections.abc import Callable, Mapping
 
 import numpy as np
 import pytest
 
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
+from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.geometry.shell_faces import ShellFaces
+from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, check_room_shell
+from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics import shell_paths
+from aosr.physics.reflection_window import build_reflection_window
+from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, image_source_paths
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table, shell_window_paths
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
@@ -123,12 +129,12 @@ def _rows(table: ShellPathTable, keep: np.ndarray) -> dict[Row, tuple[float, tup
     return found
 
 
-def _reference(faces: ShellFaces, source: tuple[float, float, float],
-               receiver: tuple[float, float, float], limit: float) -> dict[int, dict[Row, float]]:
-    """只用距離剪枝（有證明的那一條）一路追到第 8 階：每一階上限內的全部有效路徑。"""
+def _reference(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float],
+               limit: float) -> dict[int, dict[Row, tuple[float, tuple[float, ...], tuple[float, ...]]]]:
+    """只用距離剪枝（有證明的那一條）一路追到第 8 階：每一階上限內的全部有效路徑，欄位同 :func:`_rows`。"""
     src, rcv = np.asarray(source), np.asarray(receiver)
     level = shell_paths._Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
-    every: dict[int, dict[Row, float]] = {}
+    every: dict[int, dict[Row, tuple[float, tuple[float, ...], tuple[float, ...]]]] = {}
     for order in range(1, SUPPORTED_MAX_ORDER + 1):
         mirrored = shell_paths._mirror(level, faces, 10**8)
         assert mirrored is not None
@@ -137,8 +143,36 @@ def _reference(faces: ShellFaces, source: tuple[float, float, float],
         traced = shell_paths._trace(level, rcv, src, faces, SHELL_GEOMETRY_TOL_M)
         keep = shell_paths._distinct(level, traced, SHELL_GEOMETRY_TOL_M)
         every[order] = {(order, tuple(int(p) for p in level.chains[i])):
-                        float(np.linalg.norm(rcv - level.images[i, -1, :])) for i in keep}
+                        (float(np.linalg.norm(rcv[None, :] - level.images[i:i + 1, -1, :], axis=1)[0]),
+                         tuple(float(c) for c in traced.cos[i]), tuple(float(x) for x in traced.points[i].ravel()))
+                        for i in keep}
     return every
+
+
+def _distance_only(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float], *,
+                   from_order: int, limit: float, max_order: int, tol_m: float) -> tuple[ShellPathTable, int, float | None]:
+    """origin/main（b1217ea17）的 ``shell_window_paths`` 照抄：只用距離剪枝、不扣容差帳。回（表, 補到的階數, 下界）。"""
+    src, rcv = np.asarray(source, dtype=np.float64), np.asarray(receiver, dtype=np.float64)
+    level = shell_paths._Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    rows: list[tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    pruned = math.inf
+    for order in range(1, max_order + 1):
+        mirrored = shell_paths._mirror(level, faces, 10**8)
+        assert mirrored is not None
+        distance = np.linalg.norm(mirrored.images[:, -1, :] - rcv[None, :], axis=1)
+        over = distance > limit
+        if over.any():
+            pruned = min(pruned, float(distance[over].min()))
+        level = shell_paths._Level(mirrored.chains[~over], mirrored.images[~over])
+        if not len(level.chains):
+            reached = max(order - 1, from_order)
+            return shell_paths._assemble(faces, src, rcv, reached, rows, 0), reached, pruned
+        if order > from_order:
+            traced = shell_paths._trace(level, rcv, src, faces, tol_m)
+            keep = shell_paths._distinct(level, traced, tol_m)
+            rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
+                         level.images[keep, -1, :]))
+    return shell_paths._assemble(faces, src, rcv, max_order, rows, 0), max_order, None
 
 
 @pytest.mark.parametrize(("room", "plan", "source", "receiver"), [
@@ -165,8 +199,8 @@ def test_every_valid_reflection_point_lies_in_its_beam_window(room: Room, plan: 
         assert mirrored.parent is not None
         level = shell_paths._Level(mirrored.chains[lit], mirrored.images[lit], mirrored.parent[lit])
         windows = windows.take(lit)
-        for chain, points, count in zip(level.chains, windows.points, windows.count, strict=True):
-            found[tuple(int(p) for p in chain)] = points[:count]
+        for row, chain in enumerate(level.chains):
+            found[tuple(int(p) for p in chain)] = windows.polygon(row)
     checked = 0
     for index in range(1, full.path_count):
         order = int(full.order[index])
@@ -198,7 +232,8 @@ def test_window_rows_match_the_distance_only_tree_to_the_supported_order(name: s
     """抓：新剪枝剪掉了一條窗內的有效路徑、多收一條，或證完整的那一階以上其實還有窗內路徑。
 
     裁判是只用距離剪枝的鏡像樹，一路追到第 8 階：補到的那幾階逐條（平面序列、總長、餘弦、反射點）逐位相同，
-    補到的階數以上到第 8 階裁判一條都沒有。
+    補到的階數以上到第 8 階裁判一條都沒有。這幾組上限內最高只到第 6 階有列（第 7、8 階裁判本來就是空的），
+    所以第 7、8 階只驗「沒有」，沒有數值可比。
     """
     plan, room, source, receiver, k = ALL_CASES[name]
     faces = plan_faces(PlanRoom.of(plan, room))
@@ -208,8 +243,7 @@ def test_window_rows_match_the_distance_only_tree_to_the_supported_order(name: s
     reference = _reference(faces, source, receiver, limit)
     assert found.bound_m is not None and found.reached_order < SUPPORTED_MAX_ORDER
     expected = {key: value for order in range(k + 1, found.reached_order + 1) for key, value in reference[order].items()}
-    rows = _rows(found.table, found.table.order > 0)
-    assert {key: value[0] for key, value in rows.items()} == expected
+    assert _rows(found.table, found.table.order > 0) == expected
     for order in range(found.reached_order + 1, SUPPORTED_MAX_ORDER + 1):
         assert not reference[order], (order, sorted(reference[order].items())[:3])
 
@@ -325,3 +359,119 @@ def test_stage_three_plan_pair_proves_the_window(capabilities: CapabilityTable) 
     assert pair.coverage is not None
     reached, _direct, bound = pair.coverage
     assert bound is not None and bound > WINDOW_S and reached < SUPPORTED_MAX_ORDER
+
+
+def _prism_faces(sides: int) -> ShellFaces:
+    """半徑 3 m、高 3 m 的正 ``sides`` 邊柱（平頂平底）：合法的凸房殼，地板、天花各一個 ``sides`` 邊形大平面。"""
+    triangles: list[LayerTriangle] = []
+    for side in range(sides):
+        a, b = (2.0 * math.pi * (j % sides) / sides for j in (side, side + 1))
+        p, q, r, s = ((3.0 * math.cos(x), 3.0 * math.sin(x), z) for x, z in ((a, 0.0), (b, 0.0), (a, 3.0), (b, 3.0)))
+        triangles += [LayerTriangle("floor", (0.0, 0.0, 0.0), p, q), LayerTriangle("ceiling", (0.0, 0.0, 3.0), s, r),
+                      LayerTriangle("side", p, r, s), LayerTriangle("side", p, s, q)]
+    room = RoomShell("m", tuple(triangles), (), (Placement("SPK_L", (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)),),
+                     (Placement("SEAT_MAIN", (0.4, 0.3, 1.2), (-1.0, 0.0, 0.0)),))
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    report = check_room_shell(room, settings)
+    assert report.ok, report.problems
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    assert faces.shell_convex and faces.plane_count == sides + 2
+    return faces
+
+
+def _peak_mb(run: Callable[[], None]) -> float:
+    tracemalloc.start()
+    try:
+        run()
+        return tracemalloc.get_traced_memory()[1] / 1e6
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(("sides", "max_order", "limit"), [(96, 2, 20.0), (32, 3, 20.0), (32, 3, 9.0)])
+def test_many_sided_shell_window_memory_stays_near_the_distance_only_tree(sides: int, max_order: int,
+                                                                          limit: float) -> None:
+    """抓：光束窗把每個平面都補到最大凸包頂點數、一批只限鏡像數不限頂點格數，合法的多面房殼（96 邊柱 98 面，
+    遠低於匯入上限 400）配置量暴增到只用距離剪枝的五十倍（第 1 輪審查第 1 項：206 MB 對 3.9 MB）。
+
+    尺是同一行程裡只用距離剪枝的那一支的峰值（tracemalloc，Python 追蹤的配置量）：不准超過它的 3 倍加 2 MB。
+    補算列與下界也要跟它一樣（這幾組窗剪不掉什麼，答案不准變）。
+    """
+    faces = _prism_faces(sides)
+    source, receiver = (0.0, 0.0, 1.0), (0.4, 0.3, 1.2)
+    found: list[shell_paths.ShellWindowPaths] = []
+    reference: list[tuple[ShellPathTable, int, float | None]] = []
+    base = _peak_mb(lambda: reference.append(_distance_only(faces, source, receiver, from_order=1, limit=limit,
+                                                            max_order=max_order, tol_m=SHELL_GEOMETRY_TOL_M)))
+    peak = _peak_mb(lambda: found.append(shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit,
+                                                            max_order=max_order, tol_m=SHELL_GEOMETRY_TOL_M)))
+    table, reached, bound = reference[0]
+    assert peak <= 3.0 * base + 2.0, (peak, base)
+    assert found[0].reached_order == reached and (found[0].bound_m is None) == (bound is None)
+    assert _rows(found[0].table, found[0].table.order > 0) == _rows(table, table.order > 0)
+
+
+@pytest.mark.parametrize(("tol_m", "limit"), [(0.0, 9.0), (SHELL_GEOMETRY_TOL_M, 1e160), (0.0, 30.0)])
+def test_numeric_edge_inputs_fall_back_to_the_distance_only_tree(tol_m: float, limit: float) -> None:
+    """抓：容差給 0（叉積下限除以 0）或上限給極大的有限數（平方溢位）就拋例外；舊版兩者都照常回答（第 1 輪審查第 2 項）。
+
+    沒辦法安全算光束窗的那一刀就整個不用光束窗，退回只用距離剪枝：補算列、補到的階數、下界都跟舊版一樣。
+    """
+    faces = plan_faces(PlanRoom.of(ISSUE_PLAN, ISSUE_ROOM))
+    source, receiver = (0.42, 1.46, 0.80), (2.92, 2.62, 1.05)
+    found = shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit, max_order=2, tol_m=tol_m)
+    table, reached, bound = _distance_only(faces, source, receiver, from_order=1, limit=limit, max_order=2, tol_m=tol_m)
+    assert found.reached_order == reached
+    assert _rows(found.table, found.table.order > 0) == _rows(table, table.order > 0)
+    if bound is None:
+        assert found.bound_m is None
+    else:
+        assert found.bound_m is not None and limit < found.bound_m <= bound and math.isclose(found.bound_m, bound,
+                                                                                             rel_tol=1e-12)
+
+
+def _skewed_item(capabilities: CapabilityTable) -> ReportInput:
+    """9 × 7 × 2.4 m、前牆 x0、左牆前端推 0.25 m 後端推 0.05 m 的斜牆房（無切角）；K = 3、聲速 343。
+    第 8 階最短的那一條只比 20 ms 上限長 2.1 微米（第 1 輪審查第 3 項 actual.py）。"""
+    _, pairs = checked_scheme_inputs(_with_plan(_scheme("wall-1"), _plan()), capabilities=capabilities,
+                                     directivity=DIRECTIVITY)
+    item = pairs["left", "main"][1]
+    update = {"plan": _plan(left=_side(0.25, 0.05)), "source_m": Point(0.4, 6.0, 0.8),
+              "receiver_m": Point(8.672, 6.402, 1.1), "room_m": Room(9.0, 7.0, 2.4), "reflection_order_k": 3,
+              "sound_speed_m_s": 343.0}
+    document = item.model_copy(update=update).model_dump(mode="json")
+    return type(item).model_validate(document, context={"table": capabilities, "directivity": DIRECTIVITY})
+
+
+def test_skewed_room_just_past_the_window_stays_complete(capabilities: CapabilityTable) -> None:
+    """抓：最後一階也扣容差帳，第 8 階比上限長 2 微米的候選擋住整層清空，舊版證得出完整的斜牆房退回證不出來；
+    第二階段（build_reflection_window）與第三階段（plan_pair）都要回到舊版的「補到第 7 階、完整」。"""
+    item = _skewed_item(capabilities)
+    window = build_reflection_window(item, frequencies_hz=(500.0, 1000.0), scattering_coefficient=(0.1, 0.1),
+                                     window_s=WINDOW_S, materials_by_wall=solver_inputs(item).materials_by_wall)
+    assert (window.coverage, window.computed_order_k) == ("complete", 7)
+    shell = stage_three.plan_shell(item, ("floor", "ceiling", "x0", "xL", "y0", "yL"))
+    pair = stage_three.plan_pair(shell, item, (500.0, 1000.0), 411.6, None, window_s=WINDOW_S)
+    assert pair.coverage is not None
+    reached, _direct, bound = pair.coverage
+    assert reached == 7 and bound is not None and bound > WINDOW_S
+
+
+def test_flat_plan_just_past_the_window_is_proved_like_the_box() -> None:
+    """抓：沒推沒切的平面（長方體）第 8 階最短的那一條只比上限長 1 微米，最後一階扣容差帳就證不出完整（第 1 輪審查
+    第 3 項 regression.py 放大後的那一組，數字照它印的原文）。長方體鏡像法說第 8 階全在窗外，就要補到第 7 階、有下界。"""
+    room = Room(5.622547310683877, 2.8112736553419384, 2.342728046118282)
+    source = (0.4685456092236564, 0.6559638529131189, 0.5622547310683876)
+    receiver = (5.154001701460221, 2.1553098024288193, 1.0308003402920443)
+    limit = _limit(source, receiver)
+    box = image_source_paths(room, Point(*source), Point(*receiver), SOUND_SPEED_M_S, max_order=SUPPORTED_MAX_ORDER)
+    eighth = min(path.dist_m for path in box if path.order == SUPPORTED_MAX_ORDER)
+    assert limit < eighth < limit + 2.0 * SHELL_GEOMETRY_TOL_M
+    found = shell_window_paths(plan_faces(PlanRoom.of(_plan(), room)), source, receiver, from_order=3,
+                               max_length_m=limit, max_order=SUPPORTED_MAX_ORDER, tol_m=SHELL_GEOMETRY_TOL_M)
+    assert found.reached_order == SUPPORTED_MAX_ORDER - 1
+    assert found.bound_m is not None and limit < found.bound_m <= eighth
+    for order in range(4, SUPPORTED_MAX_ORDER):
+        shell = np.sort(found.table.dist_m[found.table.order == order])
+        expected = np.sort([path.dist_m for path in box if path.order == order and path.dist_m <= limit])
+        assert shell.shape == expected.shape and np.allclose(shell, expected, rtol=1e-12, atol=0.0), order
