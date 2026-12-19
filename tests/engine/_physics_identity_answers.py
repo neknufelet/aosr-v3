@@ -283,4 +283,6 @@ PYTHON_MINOR = (3, 12)
 # 每個平面正面時直線距離剪枝只扣捨入（9 × 7 × 2.4 m 斜牆房等原本證得出的回到 complete）；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
 # #2020 第 2 輪審查第 1 項（modal-v1 與 fem-v1 都逐位不變）：接收點在某一面背面（房內造型、凹牆）時不宣告窗外下界、每一階都扣容差帳；
 # 正式產品 PlanRoom 都是全正面、答案不變；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "ca4f224188a4d49cbbc11e7b52291000a683da8e9eae25a2c3521f6ac1c90fc7"
+# #2020 雲端 verify shard-e（modal-v1 與 fem-v1 都逐位不變）：平面凸包建基底的換軸門檻 0.9 改 0.5（避開聽感門檻硬編碼守衛），
+# 只換凸包座標的捨入；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "67727695af85b1b0fdd909ca17c4b31acd3221aa80c3f1445cc4bff0a5d0f434"
