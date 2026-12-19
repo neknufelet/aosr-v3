@@ -37,6 +37,7 @@ from aosr.scoring import _six_category_plan as stage_three
 from aosr.scoring.contract import EvaluationState, QualityCategory, ReflectionsAndEchoPayload
 from aosr.scoring.contract_base import MetricState
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine import test_shell_lane as shell_lane
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import _run, _with_plan
 
@@ -411,11 +412,12 @@ def test_many_sided_shell_window_memory_stays_near_the_distance_only_tree(sides:
     assert _rows(found[0].table, found[0].table.order > 0) == _rows(table, table.order > 0)
 
 
-@pytest.mark.parametrize(("tol_m", "limit"), [(0.0, 9.0), (SHELL_GEOMETRY_TOL_M, 1e160), (0.0, 30.0)])
+@pytest.mark.parametrize(("tol_m", "limit"), [(0.0, 9.0), (SHELL_GEOMETRY_TOL_M, 1e160), (0.0, 30.0), (0.0, 3.0)])
 def test_numeric_edge_inputs_fall_back_to_the_distance_only_tree(tol_m: float, limit: float) -> None:
     """抓：容差給 0（叉積下限除以 0）或上限給極大的有限數（平方溢位）就拋例外；舊版兩者都照常回答（第 1 輪審查第 2 項）。
 
-    沒辦法安全算光束窗的那一刀就整個不用光束窗，退回只用距離剪枝：補算列、補到的階數、下界都跟舊版一樣。
+    沒辦法安全算光束窗的那一刀就整個不用光束窗，退回只用距離剪枝：補算列、補到的階數、下界都跟舊版一樣
+    （下界只差捨入那一項）。容差 0、上限 3 m 那組第 1 階就證得出，驗下界那一段。
     """
     faces = plan_faces(PlanRoom.of(ISSUE_PLAN, ISSUE_ROOM))
     source, receiver = (0.42, 1.46, 0.80), (2.92, 2.62, 1.05)
@@ -475,3 +477,33 @@ def test_flat_plan_just_past_the_window_is_proved_like_the_box() -> None:
         shell = np.sort(found.table.dist_m[found.table.order == order])
         expected = np.sort([path.dist_m for path in box if path.order == order and path.dist_m <= limit])
         assert shell.shape == expected.shape and np.allclose(shell, expected, rtol=1e-12, atol=0.0), order
+
+
+@pytest.mark.parametrize(("name", "gap_m"), [("cloud", 0.1), ("cloud", 2.0), ("l-shape", 0.1)])
+def test_shell_with_planes_behind_the_receiver_keeps_the_tolerance_accounting(name: str, gap_m: float) -> None:
+    """抓：接收點在某些平面背面（吊雲的頂面、L 形房凹進去那兩面）時，直線距離剪枝也只扣捨入。
+
+    那種平面鏡射可以讓鏡像源離接收點變近，「距離只增不減」不成立，只能照 ``_trace`` 往回退的容差帳扣：
+    補算列要跟不剪枝的完整路徑表逐位相同，下界不准高於完整表比補到的階數高的任何一條；L 形房上限取直達加 0.1 m 時，
+    下界要比只用距離剪枝的那一支（不扣容差帳）至少低一個長度容差（第 2 階被剪掉的前綴扣了 7 個容差）。
+    """
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    if name == "cloud":
+        room, source, receiver = shell_lane._shoebox_shell(1, (shell_lane._cloud(),)), shell_lane.SOURCE, shell_lane.RECEIVER
+    else:
+        room, source, receiver = shell_lane._l_shaped_room(), (1.0, 1.0, 1.2), (4.5, 1.0, 1.1)
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    assert not bool((faces.plane_normals @ np.asarray(receiver) - faces.plane_offsets >= 0.0).all())
+    limit = math.dist(source, receiver) + gap_m
+    found = shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit, max_order=4,
+                               tol_m=SHELL_GEOMETRY_TOL_M)
+    full = shell_path_table(faces, source, receiver, max_order=4, tol_m=SHELL_GEOMETRY_TOL_M)
+    inside = (full.order > 1) & (full.order <= found.reached_order) & (full.dist_m <= limit)
+    assert _rows(found.table, found.table.order > 0) == _rows(full, inside)
+    assert found.bound_m is not None and found.reached_order < 4
+    higher = full.dist_m[full.order > found.reached_order]
+    assert higher.size and float(higher.min()) >= found.bound_m > limit
+    if name == "l-shape":
+        _table, _reached, bound = _distance_only(faces, source, receiver, from_order=1, limit=limit, max_order=4,
+                                                 tol_m=SHELL_GEOMETRY_TOL_M)
+        assert bound is not None and found.bound_m <= bound - SHELL_GEOMETRY_TOL_M, (found.bound_m, bound)
