@@ -675,22 +675,26 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
       ``I' = I − 2hn``（``h = n·I − d > 0``，:func:`_mirror` 只鏡射正高度的），``|I'R|² = |IR|² + 4·h·(n·R − d)``，
       所以鏡像源離接收點的距離沿著任何一串鏡射都不會變小，跟路徑有不有效、``_trace`` 收多少容差都無關。直線距離
       剪枝只扣捨入（下面那一項），任何一階都一樣，補得到的每一階與更高階都蓋到。
-    - 否則（房內造型的平面）：``_trace`` 每一次反彈都收 ``reach > −tol``（牆角同一點連撞兩面時反射點可以往回退
-      一點），攤平後 ``|I_{k+1}P_{k+1}| = |I_kP_k| ± |P_kP_{k+1}|``，退的那一次是減、而且 ``|P_kP_{k+1}| < tol``，所以
-      ``|I_mR| ≥ |I_jP_j| + |P_jR| − 2·(m − j + 1)·tol``（``m > j``）。直線距離剪枝在第 ``j < max_order`` 階先扣
-      ``tol·(2·(max_order − j + 1) + 1)``（多一個蓋捨入）；第 ``max_order`` 階底下補得到的只有它自己（總長就是
-      ``|I_jR|``）和更高階照真的鏡射幾何走的路徑（沒有往回退那一項），只扣捨入。
+    - 否則（房內造型的平面、凹進去的牆）：``_trace`` 每一次反彈都收 ``reach > −tol``（牆角同一點連撞兩面、接收點在
+      最後那一面背面一點點時，反射點可以往回退一點），攤平後 ``|I_{k+1}P_{k+1}| = |I_kP_k| ± |P_kP_{k+1}|``，退的那一次
+      是減、而且 ``|P_kP_{k+1}| < tol``，所以 ``|I_mR| ≥ |I_jP_j| + |P_jR| − 2·(m − j + 1)·tol``（``m > j``）。直線距離
+      剪枝每一階都先扣 ``tol·(2·(max_order − j + 1) + 1)``（多一個蓋捨入），補到 ``max_order`` 的每一階都蓋到；
+      比 ``max_order`` 高的路徑這樣扣蓋不到（往回退的次數沒有上限），所以這種情形**不給下界**：某一階提前剪空也
+      只照實收到那一階的列，回 ``reached_order = max_order``、``bound_m = None``（第 2 輪審查第 1 項：只在最後一階
+      少扣那一版，高一階往回退的有效路徑比宣稱的下界短）。
     - 窗內距離剪枝靠的是有效路徑的反射點在窗裡，兩種情形都扣 ``tol·(2·(max_order − j + 1) + 1)``（``m = j`` 那條也
       可能往回退一次）。
     - 捨入：每一次鏡射的座標捨入不超過約 ``8ε·span``（``span`` 是座標與上限的尺度），補到 ``max_order`` 階再加求距離的
       ``2ε·span``；取 ``16·(max_order + 1)·ε·span``（幾 m 的房間約 1e-12 m，比長度容差小六個數量級）。
 
-    扣完再跟上限比、再當下界。最後一階只扣捨入，是為了跟舊版一樣：第 8 階最短的那一條只比上限長幾微米時，
-    舊版剪得掉、證得出完整，這裡也要（第 1 輪審查第 3 項；扣整個容差帳那一版會退回證不出來）。
+    扣完再跟上限比、再當下界。接收點在每一個平面正面時直線距離只扣捨入，是為了跟舊版一樣：第 8 階最短的那一條只比
+    上限長幾微米時，舊版剪得掉、證得出完整，這裡也要（第 1 輪審查第 3 項；扣整個容差帳那一版會退回證不出來）。
+    正式產品的非長方形房間（``PlanRoom``，凸、聽位在房裡）都是這一種。
 
-    所以補算列跟不剪枝的完整路徑表一樣（上限內）；某一階剪完一個都不剩，更高階的每一條有效路徑都經過一個被距離剪掉的
-    前綴（被窗剪空的前綴底下沒有路徑），下界取所有被距離剪掉的前綴扣完容差後最小的那一個。整棵樹從頭到尾沒有一支是被
-    距離剪掉的（封閉的房間不會：每一階總有真的光線走得到的窗），就照實回 None、不拿無限大當下界。
+    所以補算列跟不剪枝的完整路徑表一樣（上限內）；接收點在每一個平面正面時，某一階剪完一個都不剩，更高階的每一條
+    有效路徑都經過一個被距離剪掉的前綴（被窗剪空的前綴底下沒有路徑），下界取所有被距離剪掉的前綴扣完容差後最小的
+    那一個。整棵樹從頭到尾沒有一支是被距離剪掉的（封閉的房間不會：每一階總有真的光線走得到的窗），就照實回 None、
+    不拿無限大當下界。
 
     容差不是正的有限數、或座標大到平方會溢位（:func:`_cut_scale`），光束窗算不了，整個不用、只剩距離剪枝（跟舊版
     一樣的答案）；光束窗一批一批算，配置量照每一批實際的頂點格數走（第 1 輪審查第 1、2 項）。
@@ -716,13 +720,13 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
                              "面多或階數高：自訂上傳的模型可在 Rhino 合併小面；切角房請把方案的反射階數調低")
         total += len(mirrored.chains)
         give = tol_m * (2.0 * (max_order - order + 1) + 1.0)
-        straight = rounding if rising or order == max_order else give + rounding
+        straight = rounding if rising else give + rounding
         level, windows, low = _pruned(mirrored, windows, hulls, faces, rcv, limit_m=max_length_m, straight_give_m=straight,
                                       window_give_m=give + rounding, tol_m=tol_m, span_m=span)
         pruned = min(pruned, low)
         if not len(level.chains):
-            if not math.isfinite(pruned):
-                break
+            if not rising or not math.isfinite(pruned):
+                break  # 接收點在某一面背面：比 max_order 高的沒有下界證明（見說明「容差帳」）
             reached = max(order - 1, from_order)
             return ShellWindowPaths(_assemble(faces, src, rcv, reached, rows, blocked_count), reached, pruned)
         if order > from_order:

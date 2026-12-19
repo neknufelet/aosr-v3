@@ -22,7 +22,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, check_room_shell
+from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Solid, check_room_shell
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics import shell_paths
@@ -480,12 +480,12 @@ def test_flat_plan_just_past_the_window_is_proved_like_the_box() -> None:
 
 
 @pytest.mark.parametrize(("name", "gap_m"), [("cloud", 0.1), ("cloud", 2.0), ("l-shape", 0.1)])
-def test_shell_with_planes_behind_the_receiver_keeps_the_tolerance_accounting(name: str, gap_m: float) -> None:
-    """抓：接收點在某些平面背面（吊雲的頂面、L 形房凹進去那兩面）時，直線距離剪枝也只扣捨入。
+def test_shell_with_planes_behind_the_receiver_collects_rows_but_claims_no_bound(name: str, gap_m: float) -> None:
+    """抓：接收點在某些平面背面（吊雲的頂面、L 形房凹進去那兩面）時還宣稱窗外下界。
 
-    那種平面鏡射可以讓鏡像源離接收點變近，「距離只增不減」不成立，只能照 ``_trace`` 往回退的容差帳扣：
-    補算列要跟不剪枝的完整路徑表逐位相同，下界不准高於完整表比補到的階數高的任何一條；L 形房上限取直達加 0.1 m 時，
-    下界要比只用距離剪枝的那一支（不扣容差帳）至少低一個長度容差（第 2 階被剪掉的前綴扣了 7 個容差）。
+    那種平面鏡射可以讓鏡像源離接收點變近，``_trace`` 又收往回退一點的反射點，比 ``max_order`` 高的路徑沒有全域
+    下界的證明（第 2 輪審查第 1 項）：只照實收到 ``max_order`` 的窗內有效列（跟不剪枝的完整路徑表逐位相同），
+    補到的階數是 ``max_order``、下界是 None。
     """
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
     if name == "cloud":
@@ -498,12 +498,54 @@ def test_shell_with_planes_behind_the_receiver_keeps_the_tolerance_accounting(na
     found = shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit, max_order=4,
                                tol_m=SHELL_GEOMETRY_TOL_M)
     full = shell_path_table(faces, source, receiver, max_order=4, tol_m=SHELL_GEOMETRY_TOL_M)
-    inside = (full.order > 1) & (full.order <= found.reached_order) & (full.dist_m <= limit)
+    assert found.reached_order == 4 and found.bound_m is None
+    inside = (full.order > 1) & (full.dist_m <= limit)
     assert _rows(found.table, found.table.order > 0) == _rows(full, inside)
-    assert found.bound_m is not None and found.reached_order < 4
-    higher = full.dist_m[full.order > found.reached_order]
-    assert higher.size and float(higher.min()) >= found.bound_m > limit
-    if name == "l-shape":
-        _table, _reached, bound = _distance_only(faces, source, receiver, from_order=1, limit=limit, max_order=4,
-                                                 tol_m=SHELL_GEOMETRY_TOL_M)
-        assert bound is not None and found.bound_m <= bound - SHELL_GEOMETRY_TOL_M, (found.bound_m, bound)
+
+
+def _wedge(shift: float, low: float) -> Solid:
+    """底面在 ``low`` 高、厚 1 m 的三角柱（第 2 輪審查 bound.py 的造型），整塊往 (shift, −2·shift) 挪。"""
+    base = [(3.0 + shift, 2.0 - 2.0 * shift, low), (4.0 + shift, 3.0 - 2.0 * shift, low), (3.0 + shift, 3.0 - 2.0 * shift, low)]
+    top = [(x, y, z + 1.0) for x, y, z in base]
+    walls = [LayerTriangle("panel", *base[::-1]), LayerTriangle("panel", *top)]
+    for i in range(3):
+        walls += [LayerTriangle("panel", base[i - 1], base[i], top[i]), LayerTriangle("panel", base[i - 1], top[i], top[i - 1])]
+    return Solid("prism", tuple(walls))
+
+
+def test_shell_bound_never_beats_a_higher_order_path_that_backs_up_behind_the_receiver() -> None:
+    """抓：接收點在某一面背面時，最後一階直線距離只扣捨入就當下界，高一階往回退的有效路徑反而更短（第 2 輪審查
+    第 1 項 bound.py，數字照它的原文）。
+
+    6 × 4 × 3 m 箱內兩塊共平面的三角柱加一片板；上限 0.56575634 m 內，完整路徑表第 3 階有一條 0.5657562816… m
+    （再撞一面時接收點在那一面背面 0.18 微米，反射點往回退、總長比它的第 2 階前綴短）。補到第 2 階不准宣稱下界；
+    補到第 3 階要把它收進來。
+    """
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    shell = shell_lane._shoebox_shell(1, (Solid("prism", _wedge(0.0005, 0.2).triangles + _wedge(-0.0005, 1.8).triangles),
+                                         shell_lane._cloud((2.75, 1.9, 0.85), (2.8, 2.1, 2.3))))
+    source = (3.0001, 2.0002, 1.1)
+    receiver = (3.0 - 0.4 * SHELL_GEOMETRY_TOL_M, 2.0 - 0.15 * SHELL_GEOMETRY_TOL_M, 0.7)
+    room = RoomShell("m", shell.shell, shell.solids, (Placement("SPK_L", source, (1.0, 0.0, 0.0)),),
+                     (Placement("SEAT_MAIN", receiver, (-1.0, 0.0, 0.0)),))
+    report = check_room_shell(room, settings)
+    assert report.ok, report.problems
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    limit = 0.56575634
+    full = shell_path_table(faces, source, receiver, max_order=3, tol_m=SHELL_GEOMETRY_TOL_M)
+    third = full.dist_m[full.order == 3]
+    assert third.size and float(third.min()) <= limit < float(full.dist_m[full.order == 2].min())
+    two = shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit, max_order=2,
+                             tol_m=SHELL_GEOMETRY_TOL_M)
+    assert two.bound_m is None or float(third.min()) >= two.bound_m, (float(third.min()), two.bound_m)
+    assert (two.reached_order, two.bound_m) == (2, None)
+    three = shell_window_paths(faces, source, receiver, from_order=1, max_length_m=limit, max_order=3,
+                               tol_m=SHELL_GEOMETRY_TOL_M)
+    assert three.bound_m is None
+    # 平面序列逐條相同；數值只比到 1e-12（那條第 3 階的總長末位差一個浮點間距：鏡射前的上一階列數不同，矩陣乘法
+    # 末位跟著變，第 2 輪審查第 2 項，已開 #2022 追蹤，這支不動 _mirror）。
+    got, expected = _rows(three.table, three.table.order > 0), _rows(full, (full.order > 1) & (full.dist_m <= limit))
+    assert got.keys() == expected.keys() and any(key[0] == 3 for key in got)
+    for key, (dist, cos, points) in got.items():
+        assert np.allclose((dist, *cos, *points), (expected[key][0], *expected[key][1], *expected[key][2]),
+                           rtol=0.0, atol=1e-12), key
