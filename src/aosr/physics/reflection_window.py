@@ -3,7 +3,7 @@
 停止依據是鞋盒的幾何性質：每一軸最近鏡像距離隨該軸撞牆次數不減；任一軸少撞
 一次會得到更低階且不更遠的鏡像。因此第 K′+1 階最早路徑已在窗外，所有更高階
 也在窗外。非長方形房（票 #465、#1403）用另一條對任何凸房間殼都成立的性質：路徑總長
-不小於接收點到它每一個中間鏡像源的距離（證明寫在 :func:`~aosr.physics.shell_paths.shell_window_paths`）。
+不小於接收點到它每一個中間鏡像源的距離；切角、斜牆之間真的光線走不出來的序列另用光束窗剪掉（#2020）（兩條的證明都寫在 :func:`~aosr.physics.shell_paths.shell_window_paths`）。
 
 「相對直達」一律是 ``path.delay_s - direct.delay_s``，兩者都取自同一次
 ``room_paths.image_source_paths`` 的結果；直達是 ``order == 0`` 的那一條。
@@ -254,7 +254,7 @@ def build_reflection_window(
 def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                  window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                  contact_rel: float | None, plan_impedance: PlanImpedance | None) -> ReflectionWindow:
-    """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界（:func:`~aosr.physics.shell_paths.shell_window_paths`），
+    """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界加光束窗（:func:`~aosr.physics.shell_paths.shell_window_paths`），
     補算列與能量照房間殼的路徑表；有家具時跟長方體那一路一樣只減弱牆面列、coverage 寫 approximate。"""
     from aosr.physics.plan_report_paths import plan_window_rows
 
