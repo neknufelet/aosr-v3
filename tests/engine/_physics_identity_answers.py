@@ -281,4 +281,6 @@ PYTHON_MINOR = (3, 12)
 # 物理閉包一支沒多一支沒少，資料清單不變；依正式 physics_identity_parts 重錄（舊存的物理結果需重算一次；不帶平面的長方體不走這一支、數字逐位不變）。
 # #2020 第 1 輪審查返工（modal-v1 與 fem-v1 都逐位不變）：光束窗分批不補齊、容差 0 或座標極大退回距離剪枝、最後一階與接收點在
 # 每個平面正面時直線距離剪枝只扣捨入（9 × 7 × 2.4 m 斜牆房等原本證得出的回到 complete）；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "ba2f3ef145b07c7e39b76faa0cbffb0e28ab81f70025d8f7e0e7e5231d57fe4e"
+# #2020 第 2 輪審查第 1 項（modal-v1 與 fem-v1 都逐位不變）：接收點在某一面背面（房內造型、凹牆）時不宣告窗外下界、每一階都扣容差帳；
+# 正式產品 PlanRoom 都是全正面、答案不變；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "ca4f224188a4d49cbbc11e7b52291000a683da8e9eae25a2c3521f6ac1c90fc7"
