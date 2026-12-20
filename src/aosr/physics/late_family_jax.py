@@ -22,7 +22,7 @@ from aosr.materials.transfer_matrix import trapezoidal_integral
 from aosr.physics.crossover_jax import CheckedBands
 from aosr.physics.late_energy_jax import (
     LateEnergyGeometry, ZonedLateEnergyGeometry,
-    _bounded_absorption_with_linear_gradient as _bounded_absorption_with_linear_gradient, late_energy_arrays,
+    _bounded_absorption_with_linear_gradient as _bounded_absorption_with_linear_gradient, frequency_scan, late_energy_arrays,
 )
 
 _HIGHEST = jax.lax.Precision.HIGHEST
@@ -89,23 +89,25 @@ class LateOrderArrays(NamedTuple):
 
 
 @partial(jax.jit, static_argnames=("max_order",))
-def _order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *, max_order: int) -> jax.Array:
-    """逐頻 ``T_f^k s_f``（k=1..K）：``T_f[i,j] = r_{f,i}·F_ij``，回 ``(F, K, P)``。
+def _order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *,
+                 max_order: int) -> tuple[jax.Array, ...]:
+    """逐頻 ``T_f^k s_f``（k=1..K）：``T_f[i,j] = r_{f,i}·F_ij``，回 K 份 ``(F, P)``（第 k 份是第 k 階）。
 
-    逐頻一點一點乘（#2024）：lax.map（逐項映射）每次只建一個頻點的 P×P 轉移算子，checkpoint（反傳時重算）不保存它；
-    一次疊成 ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，顯卡放不下。
-    每個元素的乘法與逐階矩陣乘向量跟疊起來那一版相同，算式不變。包一層 jit（編譯子函式）把逐頻迴圈收在子計算圖裡。"""
+    逐頻分步乘（#2024，:func:`~aosr.physics.late_energy_jax.frequency_scan`）：每步只建
+    :data:`~aosr.physics.late_energy_jax.FREQUENCIES_PER_STEP` 個頻點的 P×P 轉移算子，反傳時重算、不保存它；一次疊成
+    ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，顯卡放不下。每步的逐階批次乘法跟疊起來
+    那一版逐行相同，算式不變。每一階各回一份、不疊成 (F,K,P) 再切：下游面積加權吃到切片時會被融合成另一種加總次序，
+    高吸音尾巴（總量減前幾階）末位一變就超尺（審查第 1 輪）。包一層 jit（編譯子函式）把逐頻迴圈收在子計算圖裡。"""
 
-    def one(items: tuple[jax.Array, jax.Array]) -> jax.Array:
-        row, term = items
-        operator = row[:, None] * form_factors
+    def step(rows: jax.Array, term: jax.Array) -> tuple[jax.Array, ...]:
+        operator = rows[:, :, None] * form_factors[None, :, :]
         stacked = []
         for _ in range(max_order):
-            term = jnp.einsum("ij,j->i", operator, term, precision=_HIGHEST)
+            term = jnp.einsum("fij,fj->fi", operator, term, precision=_HIGHEST)
             stacked.append(term)
-        return jnp.stack(stacked)
+        return tuple(stacked)
 
-    return jnp.asarray(jax.lax.map(jax.checkpoint(one), (reflectance, start)))
+    return frequency_scan(step, (reflectance, start), (jnp.zeros_like(reflectance),) * max_order)
 
 
 def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
@@ -126,7 +128,7 @@ def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, 
     terms = _order_terms(jnp.asarray(geometry.form_factors, dtype=alpha.dtype), 1.0 - safe_patches.T, term, max_order=max_order)
     orders = []
     for order in range(max_order):
-        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(terms[:, order, :], areas, precision=_HIGHEST) / surface
+        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(terms[order], areas, precision=_HIGHEST) / surface
         orders.append(raw * total.eyring_ratio)
     by_order = jnp.stack(orders, axis=-1)
     # 原版 sum(tuple) 從左到右累加，保留同一個尾巴扣法。
