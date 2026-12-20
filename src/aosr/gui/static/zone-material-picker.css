@@ -64,7 +64,11 @@
 #zone-page .mp-group details.zv-members > summary{background:transparent}
 #zone-page .zv-spk{fill:none;stroke:var(--ink)}
 #zone-page .mp-speaker{pointer-events:none}
-#zone-page .mp-speaker rect:first-child{stroke-dasharray:5 4}
+/* 前牆立面的喇叭（#2025 第 1 項）：箱子照真實比例、半透明壓在牆上；沒設喇叭、照代表書架畫的那一種用虛線。 */
+#zone-page .mp-speaker .zv-spk-box{fill:var(--bg);fill-opacity:.72;stroke:var(--ink);stroke-width:1.5}
+#zone-page .mp-speaker.sketch .zv-spk-box{stroke-dasharray:4 3}
+#zone-page .mp-speaker .zv-spk-stand{stroke:var(--ink);stroke-width:1.5}
+#zone-page .mp-speaker .zv-spk-centre{fill:var(--ink);stroke:none}
 #zone-page .mp-speaker text{fill:var(--ink);stroke:var(--sunk);stroke-width:3px;paint-order:stroke;font-size:13px}
 .mp-save-dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:16px}
 .mp-save-dialog::backdrop{background:var(--mask)}
@@ -74,10 +78,11 @@
 #zone-page #zone-panel-material > .zv-material{grid-template-columns:16px minmax(0,1fr)}
 #zone-page .mp-fixed-row .zv-row-options{margin:0;padding:3px 8px 5px 30px;background:var(--panel)}
 #zone-page .mp-group mark{background:var(--acc-t);color:var(--ink)}
-#zone-page .mp-tags{max-height:min(20vh,8rem);overflow:auto}
 #zone-page .mp-quick select{min-width:0;max-width:100%}
 @media(prefers-reduced-motion:reduce){#zone-page .mp-fresh{animation:none}}
-#zone-page .zv-main:has(#zone-panel){grid-template-columns:minmax(0,1fr) clamp(380px,32vw,460px)}
+/* 材料面板打開時右欄至少 460 px、最寬 500 px（1120 寬 460、1280 寬起約 500；#2025 第 5 項）：
+   已選標籤、「也可以不貼」、材料說明不再折成兩行，一打開面板就看得到整筆材料。左邊的圖跟著窄一點，照樣縮放畫得下。 */
+#zone-page .zv-main:has(#zone-panel){grid-template-columns:minmax(0,1fr) clamp(460px,39vw,500px)}
 #zone-page .zv-modes .zv-opt-words{text-align:center;font-size:13px}
 #zone-page .mp-depth-hint{flex-basis:100%;line-height:1.45}
 #zone-page .mp-picked{border-color:var(--good)}
@@ -92,3 +97,47 @@
 #zone-page .mp-section .zv-cutaway{width:100%;height:28px}
 #zone-page .mp-section figcaption{color:var(--soft);font-size:13px;margin-top:4px}
 #zone-page .mp-figures svg.zv-curve-chart{width:100%;height:auto}
+/* #2025 第 5 項（二）：一打開面板就看得到材料。
+   已選框收成一兩行（標題、標籤、⋯ 同一列；標籤放不下就在中間那一欄自己換行）。
+   收藏、最近、材料組同一列（材料組那一格縮，字放不下就截掉）；0 種的構造鈕不畫（zone-material-picker.js）。
+   「也可以不貼」收成一行。每一筆材料收矮一點：「查看 N 種現成尺寸」那一列不吃分組標題的上下留白。
+   字都不縮：面板裡的字最小 13 px（#1258），只收留白。
+   清單那一欄寬度鎖在面板裡（minmax(0,1fr)）：哪一列再長也不把面板撐寬、右邊被切掉。 */
+#zone-page .mp-view{gap:5px;grid-template-columns:minmax(0,1fr)}
+#zone-page .mp-picked{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:4px 8px;padding:4px 8px}
+#zone-page .mp-picked > .mp-picked-head{display:contents}
+#zone-page .mp-picked-head > strong{grid-column:1;grid-row:1}
+#zone-page .mp-picked > .mp-tags{grid-column:2/4;grid-row:1;gap:4px}
+#zone-page .mp-picked-head > .mp-tags{grid-column:1/4;grid-row:1}
+#zone-page .mp-picked-head > button{grid-column:4;grid-row:1}
+#zone-page .mp-picked > p{grid-column:1/-1;margin:0}
+#zone-page .mp-picked .mp-tag button{padding:1px 4px}
+#zone-page .mp-quick{flex-wrap:nowrap;min-width:0}
+#zone-page .mp-quick button{flex:none;white-space:nowrap}
+#zone-page .mp-quick select{flex:1 1 0;min-width:0;text-overflow:ellipsis}
+#zone-page .mp-chips{gap:3px;padding:3px 4px}
+#zone-page #zone-panel-none-row > .zv-material{padding-block:4px;min-height:0}
+#zone-page details.mp-group summary{padding:3px 7px}
+#zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{padding-block:3px;min-height:36px}
+#zone-page .mp-group .zv-material strong{line-height:1.3}
+#zone-page .mp-group .zv-material .zv-description{line-height:1.35}
+#zone-page .mp-group details.zv-members{padding:0 0 2px 24px}
+#zone-page .mp-group details.zv-members > summary{padding:0;line-height:1.3}
+/* 每一筆的格線多一欄給右上角的星號與「›」（只在第一行），曲線小圖只佔第一行：
+   說明那一行一路寫到右緣，不再被小圖與星號擠成三行。小圖寬 48 px 時圖本身只有約 17 px 高（72×26 的圖等比縮），
+   框收成 18 px 高，第一行不會被它撐高。 */
+#zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{
+  grid-template-columns:16px 33px minmax(0,1fr) 48px 44px;padding-right:6px
+}
+#zone-page .mp-group .zv-material > .zv-spark{grid-row:1;height:18px}
+#zone-page .mp-group .zv-material .zv-description{grid-column:3/-1}
+/* PR #2029 第一輪審查擋項 3：選三種以上，已選框收成一行（數量、「看全部」、⋯），標籤收起來（hidden，不在 Tab 順序裡）；
+   按「看全部」標籤整排列在下一列、照樣能點、能拿掉。修前標籤那一格限高自己捲（max-height:min(20vh,8rem);overflow:auto），
+   中段之外多一條捲軸，那一條拿掉了：標籤列多長就多長，放不下由面板中段捲。
+   幾個小鈕只收上下留白、最矮 24 px，字照舊 13 px（#1258）。構造鈕五顆在 1280 寬（右欄 499 px）差 1 px 擠成兩列，收左右留白與間距。 */
+#zone-page .mp-picked-head > .mp-more{grid-column:2;grid-row:1;justify-self:start;white-space:nowrap}
+#zone-page .mp-picked-head > button{min-height:24px;padding-block:1px}
+#zone-page .mp-picked.mp-tags-open > .mp-tags{grid-column:1/-1;grid-row:2}
+#zone-page .mp-quick :is(button,select){min-height:24px;padding-block:1px}
+#zone-page .mp-chips{gap:2px;padding:2px 4px}
+#zone-page .mp-chips button{min-height:24px;padding:1px 4px}
