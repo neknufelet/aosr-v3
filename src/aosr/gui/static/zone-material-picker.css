@@ -81,7 +81,9 @@
 #zone-page .mp-tags{max-height:min(20vh,8rem);overflow:auto}
 #zone-page .mp-quick select{min-width:0;max-width:100%}
 @media(prefers-reduced-motion:reduce){#zone-page .mp-fresh{animation:none}}
-#zone-page .zv-main:has(#zone-panel){grid-template-columns:minmax(0,1fr) clamp(380px,32vw,460px)}
+/* 材料面板打開時右欄至少 420 px（1280 寬時 460 px，跟 1440 一樣；#2025 第 5 項）：已選標籤、材料說明不再一行只放幾個字。
+   左邊的圖跟著窄一點，照樣縮放畫得下。 */
+#zone-page .zv-main:has(#zone-panel){grid-template-columns:minmax(0,1fr) clamp(420px,36vw,460px)}
 #zone-page .zv-modes .zv-opt-words{text-align:center;font-size:13px}
 #zone-page .mp-depth-hint{flex-basis:100%;line-height:1.45}
 #zone-page .mp-picked{border-color:var(--good)}
@@ -96,3 +98,35 @@
 #zone-page .mp-section .zv-cutaway{width:100%;height:28px}
 #zone-page .mp-section figcaption{color:var(--soft);font-size:13px;margin-top:4px}
 #zone-page .mp-figures svg.zv-curve-chart{width:100%;height:auto}
+/* #2025 第 5 項（二）：一打開面板就看得到材料。
+   已選框收成一兩行（標題、標籤、⋯ 同一列；標籤放不下就在中間那一欄自己換行）。
+   收藏、最近、材料組同一列（材料組那一格縮，字放不下就截掉）；只剩一顆的構造鈕那一排不畫（zone-material-picker.js）。
+   每一筆材料收矮一點：「查看 N 種現成尺寸」那一列不吃分組標題的上下留白，說明字小一號。
+   清單那一欄寬度鎖在面板裡（minmax(0,1fr)）：哪一列再長也不把面板撐寬、右邊被切掉。 */
+#zone-page .mp-view{gap:5px;grid-template-columns:minmax(0,1fr)}
+#zone-page .mp-picked{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:4px 8px}
+#zone-page .mp-picked > .mp-picked-head{display:contents}
+#zone-page .mp-picked-head > strong{grid-column:1;grid-row:1}
+#zone-page .mp-picked > .mp-tags{grid-column:2;grid-row:1;gap:4px}
+#zone-page .mp-picked-head > .mp-tags{grid-column:1/3;grid-row:1}
+#zone-page .mp-picked-head > button{grid-column:3;grid-row:1}
+#zone-page .mp-picked > p{grid-column:1/-1;margin:0}
+#zone-page .mp-picked .mp-tag button{padding:1px 4px}
+#zone-page .mp-quick{flex-wrap:nowrap;min-width:0}
+#zone-page .mp-quick button{flex:none;white-space:nowrap}
+#zone-page .mp-quick select{flex:1 1 0;min-width:0;text-overflow:ellipsis}
+#zone-page .mp-chips{padding:4px 6px}
+#zone-page details.mp-group summary{padding:4px 7px}
+#zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{padding-block:3px;min-height:36px}
+#zone-page .mp-group .zv-material strong{line-height:1.3}
+#zone-page .mp-group .zv-material .zv-description{font-size:12px;line-height:1.35}
+#zone-page .mp-group details.zv-members{padding:0 0 2px 24px}
+#zone-page .mp-group details.zv-members > summary{padding:1px 0;line-height:1.3}
+/* 每一筆的格線多一欄給右上角的星號與「›」（只在第一行），曲線小圖只佔第一行：
+   說明那一行一路寫到右緣，不再被小圖與星號擠成三行。小圖寬 48 px 時圖本身只有約 17 px 高（72×26 的圖等比縮），
+   框收成 18 px 高，第一行不會被它撐高。 */
+#zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{
+  grid-template-columns:16px 33px minmax(0,1fr) 48px 44px;padding-right:6px
+}
+#zone-page .mp-group .zv-material > .zv-spark{grid-row:1;height:18px}
+#zone-page .mp-group .zv-material .zv-description{grid-column:3/-1}

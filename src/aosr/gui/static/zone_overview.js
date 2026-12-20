@@ -2445,7 +2445,6 @@ function searchForm(items, walls, sync, chooseFixed) {
   const list = el("div"); list.id = "zone-panel-list";
   const ids = candidateIds(ticks);
   const count = ids.length + Number(Boolean(ticks.count(ZONE_NONE)));
-  form.append(deepestRow(items, walls, sync));
   const tooDeep = new Map();
   items.forEach((item, index) => {
     const cap = totalDepth(item, draftDepth(items));
@@ -2524,7 +2523,8 @@ function searchForm(items, walls, sync, chooseFixed) {
   const omitted = catalog.filter(entry => !ticks.count(entry.id) && !pickerFits(entry, walls, ticks)).length;
   info.append(counts, scope, el("small", "zv-picker-foot", `${walls.length === 1 ? "只能貼在別面的" : "選中的面有一面貼不了的"} ${omitted} 筆不列`));
   form.append(...startingListNotes(items, walls, ticks, covered));
-  form.append(list, backingRow(items, walls), tools, info);
+  // 「這一區最深」接在清單後面、跟「先墊固定底層」排一起（兩格都管這一區多深）；材料清單排前面，一打開面板就看得到（#2025 第 5 項）。
+  form.append(list, deepestRow(items, walls, sync), backingRow(items, walls), tools, info);
 
   appendFixedCandidateNote(form, info, ticks.ids);
   return [form];

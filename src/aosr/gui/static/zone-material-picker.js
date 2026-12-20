@@ -127,8 +127,9 @@ window.zoneMaterialPicker = (() => {
     }
     box.append(head);
     if (!single) box.append(tags);
+    // 「點標籤會跳到清單上那一列」那一句拿掉（#2025 第 5 項）：已選框收成一兩行，中段留給材料清單。
     const words = callbacks.previous ? `沿用上一塊（${callbacks.previous}），改了只動這一塊。` : "";
-    if (words || ids.length) box.append(node("p", "", words + (ids.length ? "點標籤會跳到清單上那一列。" : "")));
+    if (words) box.append(node("p", "", words));
     return box;
   }
 
@@ -261,7 +262,8 @@ window.zoneMaterialPicker = (() => {
         const chips = node("div", "mp-chips");
         for (const [family, label] of Object.entries(constructions)) {
           const count = rows.filter(item => item.family === family).length;
-          if (query && !count) continue;
+          // 0 種的構造鈕不畫（按了也是空的）；正按著的留著，才放得掉（#2025 第 5 項：分類鈕不再佔兩排）。
+          if (!count && (query || !active.includes(family))) continue;
           const chip = control(`${label} ${count}`, () => {
             filters[key] = active.includes(family) ? active.filter(item => item !== family) : [...active, family];
             shownAll[key] = false;
@@ -271,7 +273,8 @@ window.zoneMaterialPicker = (() => {
           chip.id = `zone-material-${key}-${family}`;
           chips.append(chip);
         }
-        section.append(chips);
+        // 只剩一顆構造鈕時那一排不畫：這一組全是同一種構造，按了清單也不會變（#2025 第 5 項）。
+        if (chips.childElementCount > 1) section.append(chips);
         const rank = ({entry}) => {
           if (state.recent) return prefs.recent.indexOf(entry.id);
           if (!single && picked.has(entry.id)) return 0;
@@ -333,8 +336,11 @@ window.zoneMaterialPicker = (() => {
       }
     };
     root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single), input, quick, found);
-    if (beforeGroups) choices.append(beforeGroups);
+    // 指定材料（單選）的「照現在貼的，不換」排在最前面（方向鍵從它開始）；最佳化材料的「也可以不貼」接在清單後面，
+    // 材料本身排前面，一打開面板就看得到（#2025 第 5 項）。
+    if (beforeGroups && single) choices.append(beforeGroups);
     choices.append(listing);
+    if (beforeGroups && !single) choices.append(beforeGroups);
     if (single) root.append(choices);
     paint();
     return root;

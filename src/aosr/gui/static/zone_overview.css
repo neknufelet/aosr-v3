@@ -793,8 +793,8 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
 #zone-page .zv-notes .limit-red > .limit-details{flex-basis:auto}
 #zone-page .zv-notes .limit-red > .limit-details[open]{flex-basis:100%}
-#zone-page #zone-panel > .zv-panel-head{padding:10px 16px 8px}
-#zone-page #zone-panel > .zv-editfoot{padding:8px 16px}
+#zone-page #zone-panel > .zv-panel-head{padding:8px 16px 6px}
+#zone-page #zone-panel > .zv-editfoot{padding:6px 16px}
 #zone-page #zone-panel .zv-panel-body > .zv-build{margin:12px 0 4px}
 #zone-page #zone-panel .zv-deepest small.mp-depth-hint{flex-basis:auto}
 #zone-page #zone-panel .zv-form .zv-deepest{margin:2px 0 6px}
@@ -815,3 +815,25 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym-head > .zv-seg{grid-column:3;grid-row:1}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym-body > *{grid-column:1/-1}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym-body > :first-child{grid-column:2;grid-row:1;justify-self:end;gap:2px 6px;font-size:12.5px;color:var(--soft)}
+/* 第 5 項（二）：材料面板一打開就看得到材料（1120×760 至少 1 筆、1280×800 至少 2 筆、1440×900 至少 3 筆）。
+   右欄上面只留看哪一面那一排與左右對稱一列：「只看門窗」是篩右欄面清單的，面板打開時面清單已經換成面板，先收起來；
+   左右對稱的開關照樣按得到，沒配成的那一摺疊收起來（立面上照樣標，「配對細節」照樣點得開）。 */
+#zone-page .zv-side:has(> #zone-panel) #zone-only-openings-row{display:none}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym{padding:2px 12px}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym-fold{display:none}
+/* 面板頭：一區的長寬接在區名後面同一行（放不下才換行）；做法三格的字小一號、不折行。 */
+#zone-page #zone-panel h2 .mp-zone-size{display:inline;margin:0 0 0 8px}
+#zone-page #zone-panel .zv-modes{margin-top:5px}
+#zone-page .zv-modes .zv-segment{padding:5px 2px}
+#zone-page .zv-modes .zv-opt-words{font-size:12.5px;white-space:nowrap}
+/* 中段：選區明細、「目前…」、「存成我的材料組」那一列與找材料那一格收矮；套用鈕收矮。 */
+#zone-page .zv-now-row{gap:4px 8px;margin-bottom:3px}
+#zone-page #zone-panel .zv-now-row > button.zv-save-group{padding:3px 8px}
+#zone-page #zone-panel .zv-form{margin-top:4px;padding-top:4px}
+#zone-page #zone-panel .zv-find{padding-block:4px}
+#zone-page #zone-panel > .zv-editfoot button.zv-main-btn{padding-block:5px}
+/* 右欄窄（1300 以下）：選區明細那一列的字小一號，排成一行，不再把「存成我的材料組」擠到下一行。 */
+@media (max-width:1300px){
+  #zone-page .zv-now-row,#zone-page .zv-now-row summary{font-size:12px}
+  #zone-page #zone-panel .zv-now-row > button.zv-save-group{font-size:12px;padding:2px 6px}
+}
