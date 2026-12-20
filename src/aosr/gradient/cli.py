@@ -350,7 +350,7 @@ def _start(args: argparse.Namespace) -> int:
     from aosr.gradient.ties import parse_ties
 
     _report_search_compute(args)
-    fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
+    fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface, surfaces=len(args.presets)), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
     scheme_path, surrogate, settings_path, root = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve(), args.root.resolve()
     inputs = StartInputs.read(scheme_path, surrogate)
     scheme = _start_scheme(args.root, scheme_path, inputs.scheme_bytes)
@@ -721,7 +721,7 @@ def surrogate_build_materials(args: argparse.Namespace, settings_path: Path, nam
     entries = () if args.materials is None else user_entries(args.materials)
     settings = load_material_gradient_settings(settings_path)
     refuse_family_clash(settings, entries)
-    required = listed_material_ids(names, allowed, parse_fixed_surfaces(args.fixed_surface), args.presets or ())
+    required = listed_material_ids(names, allowed, parse_fixed_surfaces(args.fixed_surface, surfaces=names), args.presets or ())
     return with_user_materials(settings, presets_table(), entries, required=required), entries
 
 

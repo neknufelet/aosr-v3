@@ -21,7 +21,7 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient.boundary import patch_key
+from aosr.gradient.boundary import is_corner_surface, patch_key
 from aosr.gradient.depth_fit import (
     ZoneRange, family_fit, fit_words, fixed_fit, narrowed_family, range_problem, range_thicknesses, ranged_misfits, target_fit,
 )
@@ -31,28 +31,61 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.report_surfaces import WholeWallZone
 
 
-def checked_fixed_surfaces(value: Mapping[str, str]) -> dict[str, str]:
-    """面名與材料 id 都必須認得（或是保留字 :data:`SCHEME_MATERIAL`），至少留一面可換；排序使保存與身分不受選項順序影響。"""
-    names = {wall.wall_name() for wall in Wall.all()}
+def _check_face_names(value: Mapping[str, str]) -> None:
     for name in value:
         patch_key(name)
         wall, separator, _ = name.partition("@")
         if separator and wall in value:
             raise ValueError(f"同一面不能同時給牆名與面片代號：{wall}")
-    if names <= value.keys():
-        raise ValueError("不能全部六面固定：至少留一面可換")
+
+
+def _check_material_ids(value: Mapping[str, str]) -> None:
     ids = {preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))}
     for face, material in value.items():
         if material != SCHEME_MATERIAL and material not in ids:
             raise ValueError(f"固定面 {face} 的材料 id {material!r} 不在現有材料庫")
+
+
+def check_surface_left(value: Mapping[str, str], surfaces: Sequence[str] | int | None) -> None:
+    """六面外框全列時至少要留一片可換。``surfaces`` 是這一場的面片代號，或只知道片數（命令列 ``--presets`` 的個數、
+    ``project.json`` 的 presets）；不給是還不知道方案。
+
+    沒有斜牆分區的方案（面片代號裡沒有斜牆分區、片數不超過六片、或還不知道）六面全列就是全部面片固定，照舊拒收。
+    切了斜牆分區的方案（#2026 第二棒 R1）六面外框全固定還留得下斜牆分區可調，這裡不擋；真的全部面片都固定，
+    由知道實際面片的 :func:`expanded_fixed_surfaces` 拒收。只知道片數又超過六片時也不擋（外框分區或斜牆分區都會超過），
+    同樣交給 :func:`expanded_fixed_surfaces`。"""
+    if not {wall.wall_name() for wall in Wall.all()} <= value.keys():
+        return
+    if isinstance(surfaces, int):
+        corners = surfaces > len(Wall.all())
+    else:
+        corners = surfaces is not None and any(is_corner_surface(name) for name in surfaces)
+    if not corners:
+        raise ValueError("不能全部六面固定：至少留一面可換")
+
+
+def checked_fixed_surfaces(value: Mapping[str, str], *, surfaces: Sequence[str] | int | None = None) -> dict[str, str]:
+    """面名與材料 id 都必須認得（或是保留字 :data:`SCHEME_MATERIAL`），至少留一面可換（:func:`check_surface_left`，
+    ``surfaces`` 同它）；排序使保存與身分不受選項順序影響。"""
+    _check_face_names(value)
+    check_surface_left(value, surfaces)
+    _check_material_ids(value)
     return dict(sorted(value.items()))
 
 
-FixedSurfaces = Annotated[dict[str, str], AfterValidator(checked_fixed_surfaces)]
+def saved_fixed_surfaces(value: Mapping[str, str]) -> dict[str, str]:
+    """存檔那一格：面名與材料 id 都必須認得，照面名排序。「至少留一面可換」要看這一場的面片，由各存檔的模型層照
+    文件自己記的面片代號（或片數）核（:func:`check_surface_left`，#2026 第二棒 R1）。"""
+    _check_face_names(value)
+    _check_material_ids(value)
+    return dict(sorted(value.items()))
 
 
-def parse_fixed_surfaces(values: Sequence[str]) -> dict[str, str]:
-    """可重複的 ``--fixed-surface 面=材料``；字典化前先拒收同面重複。"""
+FixedSurfaces = Annotated[dict[str, str], AfterValidator(saved_fixed_surfaces)]
+
+
+def parse_fixed_surfaces(values: Sequence[str], *, surfaces: Sequence[str] | int | None = None) -> dict[str, str]:
+    """可重複的 ``--fixed-surface 面=材料``；字典化前先拒收同面重複。``surfaces`` 同 :func:`check_surface_left`。"""
     found: dict[str, str] = {}
     for item in values:
         face, separator, material = item.partition("=")
@@ -61,12 +94,13 @@ def parse_fixed_surfaces(values: Sequence[str]) -> dict[str, str]:
         if face in found:
             raise ValueError(f"--fixed-surface 同一面 {face} 給了兩次")
         found[face] = material
-    return checked_fixed_surfaces(found)
+    return checked_fixed_surfaces(found, surfaces=surfaces)
 
 
 def fixed_materials(fixed: Mapping[str, str]) -> dict[str, SurfaceMaterial]:
-    """材料庫僅提供填表資料，驗材料與方案原牆相同，交 ``WholeWallZone``；保留字那幾面不在這裡（用方案自己的材料）。"""
-    fixed = checked_fixed_surfaces(fixed)
+    """材料庫僅提供填表資料，驗材料與方案原牆相同，交 ``WholeWallZone``；保留字那幾面不在這裡（用方案自己的材料）。
+    收的是已照面片展開、核過至少留一片可換的表（:func:`expanded_fixed_surfaces`），這裡只核面名與材料。"""
+    fixed = saved_fixed_surfaces(fixed)
     table = {preset.id: preset for preset in load_construction_presets(config_path("construction_presets.toml"))}
     return {face: WholeWallZone.model_validate({"area": "whole_wall", "material": table[material].material}).material
             for face, material in fixed.items() if material != SCHEME_MATERIAL}
@@ -84,8 +118,8 @@ def designs_with_fixed(surfaces: Sequence[tuple[str, str | None]], settings: Mat
 
 
 def expanded_fixed_surfaces(value: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
-    """牆名展成該牆所有面片；面片名只能命中一區，至少留一片可換。"""
-    checked_fixed_surfaces(value)
+    """牆名展成該牆所有面片；面片名只能命中一區，至少留一片可換（沒有斜牆分區的方案六面全列照舊先拒收）。"""
+    checked_fixed_surfaces(value, surfaces=names)
     result: dict[str, str] = {}
     for face, material in value.items():
         matches = [name for name in names if name == face or ("@" not in face and name.partition("@")[0] == face)]

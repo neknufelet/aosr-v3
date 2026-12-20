@@ -49,7 +49,7 @@ from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
 from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
-from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges
+from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
@@ -213,6 +213,7 @@ class MaterialGradientHeader(BaseModel):
     @model_validator(mode="after")
     def _score_constants_by_version(self) -> Self:
         check_ties_in_surfaces(self.ties, [surface_id for surface_id, _ in self.surfaces], "標頭")
+        check_surface_left(self.fixed_surfaces, [surface_id for surface_id, _ in self.surfaces])  # #2026 第二棒 R1
         if any(face not in [surface_id for surface_id, _ in self.surfaces] or face in self.fixed_surfaces for face in self.ranges):
             raise ValueError("可調範圍的面要在標頭的面裡、而且不是固定面")
         if (self.score_constants is None) != (self.ledger_version == PRE_PROXY_LEDGER_VERSION):

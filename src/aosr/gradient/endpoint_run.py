@@ -45,7 +45,7 @@ from aosr.gradient.cli import keep_signal_handlers
 from aosr.gradient.gpu import Device
 from aosr.gradient.frequency_batch import frequency_batch_for
 from aosr.physics.fem_full_batch import checked_device_workers
-from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, expanded_ranges
+from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, check_surface_left, expanded_ranges
 from aosr.gradient.endpoint_six import EndpointSix, score_endpoint, scoring_context
 from aosr.gradient.endpoint import (
     EndpointReport, EndpointResult, big_peaks, endpoint_check, exported_scene, full_model_pressures,
@@ -197,6 +197,7 @@ class EndpointRecord(BaseModel):
 
     @model_validator(mode="after")
     def _version_matches_content(self) -> Self:
+        check_surface_left(self.fixed_surfaces, [spec.surface_id for spec in self.report.surfaces])  # #2026 第二棒 R1
         proxy = self.format_version != LEGACY_ENDPOINT_VERSION
         fields = (*self.report.proxy_fields(), self.baseline.full_objective_total, self.baseline.full_proxy_db,
                   self.baseline.full_interior_max_db, self.improvement.objective_total, self.improvement.proxy_db)

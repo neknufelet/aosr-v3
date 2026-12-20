@@ -38,7 +38,9 @@ from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGrad
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
 from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores
 from aosr.gradient.folder_files import TEMPLATES_FILE
-from aosr.gradient.fixed_surfaces import AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, fixed_targets_of
+from aosr.gradient.fixed_surfaces import (
+    AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left, fixed_targets_of,
+)
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
 from aosr.gradient.template_rounds import (
     CANDIDATE_SEPARATOR, TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS,
@@ -98,6 +100,7 @@ class TemplateHeader(BaseModel):
         ids = [surface_id for surface_id, _ in self.initial_surfaces]
         if len(set(ids)) != len(ids) or sorted(self.kept_digests) != sorted(ids):
             raise ValueError("起點配置的面代號不可重複，原牆摘要要恰好每一面一個")
+        check_surface_left(self.fixed_surfaces, ids)  # 至少留一面可換，照起點配置的面片核（#2026 第二棒 R1）
         if (self.score_constants is None) != (self.ledger_version == PRE_PROXY_TEMPLATE_LEDGER_VERSION):
             raise ValueError(f"{TEMPLATE_LEDGER_VERSION} 的標頭要記分數常數（score_constants），上一版沒有")
         if self.ledger_version == LEGACY_TEMPLATE_LEDGER_VERSION and self.score_constants is not None and self.score_constants.category_weights is not None:
