@@ -94,11 +94,14 @@ def test_summary_jump_keeps_row_focus_after_the_delayed_response(front_picker: P
     else:
         extra.click()
         wait_candidates_shown(page)
+        page.locator("#zone-panel-picked-more").click()  # 已選三種收成一行（PR #2029 R1 擋項 3），先按「看全部」才點得到標籤
         action = summary.get_by_role("button", name=f"拿掉 {extra.locator('strong').inner_text()}", exact=True)
     held: list[Route] = []
     page.route(CANDIDATES, lambda route: held.append(route))
     with page.expect_request(CANDIDATES):
         action.click()
+    if edit == "check":  # 勾到第三種就收成一行，同上先按「看全部」
+        page.locator("#zone-panel-picked-more").click()
     product_tag.click()
     expect(product).to_be_focused()
     held.pop().continue_()
