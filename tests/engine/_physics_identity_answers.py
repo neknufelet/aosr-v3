@@ -285,4 +285,8 @@ PYTHON_MINOR = (3, 12)
 # 正式產品 PlanRoom 都是全正面、答案不變；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
 # #2020 雲端 verify shard-e（modal-v1 與 fem-v1 都逐位不變）：平面凸包建基底的換軸門檻 0.9 改 0.5（避開聽感門檻硬編碼守衛），
 # 只換凸包座標的捨入；物理閉包與資料清單不變，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "67727695af85b1b0fdd909ca17c4b31acd3221aa80c3f1445cc4bff0a5d0f434"
+# #2026 第一棒物理變更（新增斜牆分區 corner_zones；未切區的方案逐位不變；modal-v1 逐位不變、fem-v1 換）：切角斜牆可切矩形分區，
+# 房間殼、有限元素、替身固定圖層、早反射與晚期逐區吃材料；物理閉包一支沒多一支沒少，資料清單不變；未切區切角房 48 項基準
+# 主線對分支 43 項逐位相同、其餘只差計時與 repr。指揮 2026-12-20 核准，依正式 physics_identity_parts 重錄
+# （舊存的物理結果、低頻分片與替身收據需重算一次）。
+CODE_DIGEST = "9bceef986720a4aecd0dcfc83b9a33dc65f8233b19a66828c25eaf43c0e979a3"
