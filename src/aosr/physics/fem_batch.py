@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import cast
+from typing import NotRequired, TypedDict, cast
 
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -85,6 +85,17 @@ def solve_fem_energies_many(
                         pressures[(candidate, source), (candidate, receiver)])
                     for source in sources for receiver in receivers}
         for candidate, (sources, receivers) in candidates.items()})
+
+
+class CornerZoneArguments(TypedDict):
+    """:func:`solve_plan_fem_energies_many` 的斜牆分區那一格（#2026）：沒分區就不出現。"""
+    corner_zones: NotRequired[Mapping[str, Sequence[ZoneBox]]]
+
+
+def corner_zone_arguments(corner_zones: Mapping[str, Sequence[ZoneBox]] | None) -> CornerZoneArguments:
+    """有斜牆分區才帶 ``corner_zones``；沒有就是空的，呼叫端收到的引數跟沒有這一格以前逐字一樣
+    （搜尋與第二階段的有限元素替身照舊名寫死引數，#2026 雲端回歸）。"""
+    return CornerZoneArguments(corner_zones=corner_zones) if corner_zones else CornerZoneArguments()
 
 
 def solve_plan_fem_energies_many(

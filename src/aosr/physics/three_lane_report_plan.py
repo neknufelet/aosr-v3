@@ -52,7 +52,7 @@ from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics import three_lane_report as report
 from aosr.physics.air_absorption import air_absorption_fraction, air_adjusted_absorption
 from aosr.physics.crossover import CrossoverWeights, crossover_weights
-from aosr.physics.fem_batch import solve_plan_fem_energies_many
+from aosr.physics.fem_batch import corner_zone_arguments, solve_plan_fem_energies_many
 from aosr.physics.furniture_paths import direct_path_blockers
 from aosr.physics.furniture_scene import (
     FurnitureLaneInputs, FurnitureReportInputs, FurnitureRows, furniture_absorption_area_m2, furniture_report_inputs, furniture_rows,
@@ -515,7 +515,7 @@ def solve_plan_reports(
             wall_impedances=prepared.fem_wall_impedances, frequencies_hz=prepared.fem_frequencies_hz,
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
             layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None,
-            corner_zones=room.corner_zone_map() or None)["case"]
+            **corner_zone_arguments(room.corner_zone_map()))["case"]
     shared = _Shared(prepared, capability if capability is not None else plan_unchecked_capability(
         materials_by_wall, tuple(item.material for _, item in case.corners), room),
         source_model, *_lane_tables(prepared, scattering_by_wall), lanes)

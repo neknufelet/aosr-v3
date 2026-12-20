@@ -21,7 +21,9 @@ from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_input
-from aosr.physics.fem_batch import FemEnergyValues, solve_fem_energies_many, solve_plan_fem_energies_many
+from aosr.physics.fem_batch import (
+    FemEnergyValues, corner_zone_arguments, solve_fem_energies_many, solve_plan_fem_energies_many,
+)
 from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
@@ -488,8 +490,8 @@ def solve_slice(
             zones={wall.wall_name(): tuple(ZoneCell(name, u, v) for name, u, v in cells)
                    for wall, cells in first.partitions.items()} or None,
             zone_impedances=first.zone_impedances or None,
-            corner_zones={corner: tuple(ZoneCell(name, u, v) for name, u, v in cells)
-                          for corner, cells in first.corner_partitions.items()} or None)
+            **corner_zone_arguments({corner: tuple(ZoneCell(name, u, v) for name, u, v in cells)
+                                     for corner, cells in first.corner_partitions.items()}))
     else:
         energies = solve_fem_energies_many(
             room=first.room, candidates=candidates,
