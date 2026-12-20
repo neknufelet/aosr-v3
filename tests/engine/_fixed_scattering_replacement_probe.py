@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from aosr.gradient.surface_design import SurfaceDesign
     from aosr.physics.fem_reduced import ReducedModel
     from aosr.reporting.scheme import Scheme
-    from aosr.scoring.six_category_jax import SixCategoryConstants
+    from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants
 
 
 def _replacement_scheme(layout: str, wall_value: float | None = None) -> tuple[Scheme, str]:
@@ -53,6 +53,27 @@ def _replacement_designs(scheme: Scheme, constants: SixCategoryConstants, target
     return designs
 
 
+def _empty_six_category_arrays() -> SixCategoryArrays:
+    """只回符合型別與上游呼叫契約的佔位值；本探針只讀散射常數與聲壓，不讀六類分數。"""
+    import jax.numpy as jnp
+
+    from aosr.scoring.six_category_jax import SixCategoryArrays
+
+    nan = jnp.asarray(jnp.nan, dtype=jnp.float64)
+    no = jnp.asarray(False, dtype=jnp.bool_)
+    zero = jnp.asarray(0, dtype=jnp.int64)
+    return SixCategoryArrays(
+        timbre_cost=nan, listening_cost=nan, reflections_cost=nan,
+        reverberation_cost=nan, matching_cost=nan, low_frequency_cost=nan,
+        timbre_valid=no, listening_valid=no, reflections_valid=no,
+        reverberation_valid=no, matching_valid=no, low_frequency_valid=no,
+        low_frequency_objective=nan, product_total=nan, objective_total=nan,
+        reverberation_band_count=zero, reverberation_pair_count=zero,
+        schroeder_frequency_hz=nan, capped_by_upper_limit=no,
+        matching_floor_breached=no,
+    )
+
+
 def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCategoryConstants,
                          target: str, kind: str) -> dict[str, object]:
     from unittest.mock import patch
@@ -65,7 +86,7 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
     from aosr.gui.zone_result import derive_baseline
     from aosr.materials.scattering import scattering_row
     from aosr.reporting.scheme import Scheme
-    from aosr.scoring.six_category_jax import SixCategoryConstants, six_category_costs
+    from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES
     from tests.engine.test_material_gradient import _settings
@@ -75,10 +96,12 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
     seen: list[SixCategoryConstants] = []
     pressures: list[np.ndarray] = []
 
-    def observe(c: SixCategoryConstants, *args: jax.Array) -> object:
+    placeholder = _empty_six_category_arrays()
+
+    def observe(c: SixCategoryConstants, *args: jax.Array) -> SixCategoryArrays:
         seen.append(c)
         pressures.append(np.asarray(args[4]).transpose(2, 0, 1))
-        return six_category_costs(c, *args)
+        return placeholder
 
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     objective = chain.six_category_chain_objective(model, designs, constants.objective(), constants,
