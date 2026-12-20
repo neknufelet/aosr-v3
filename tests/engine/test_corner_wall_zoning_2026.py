@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -19,11 +19,15 @@ from tests.engine._corner_zoning_cases import (
 )
 from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL
 
+if TYPE_CHECKING:
+    from aosr.physics.room_preparation import PlanSolved
+    from aosr.reporting.fem_slices import FemKey
+
 FRONT_ONLY = {"front_left": FRONT_CUT, "front_right": FRONT_CUT}
 
 
-def _four_zoned(scheme_id: str = "cz-four", **zones: Any) -> Scheme:
-    return scheme(scheme_id, plan_document(cuts=FOUR_CUTS, corner_zones=zoned_four_corners(**zones)))
+def _four_zoned(scheme_id: str = "cz-four", *, a: float = 300.0, b: float = 5000.0, at_m: float = 0.2) -> Scheme:
+    return scheme(scheme_id, plan_document(cuts=FOUR_CUTS, corner_zones=zoned_four_corners(a=a, b=b, at_m=at_m)))
 
 
 # ---- a. 方案驗證 -------------------------------------------------------------------------------------------
@@ -211,7 +215,7 @@ def test_fem_key_carries_the_corner_partitions() -> None:
 
     capabilities = load_capabilities(config_path("capabilities.toml"))
 
-    def key(item: Scheme) -> Any:
+    def key(item: Scheme) -> FemKey:
         _checked, inputs = fem_slices._checked_fem_inputs(item, capabilities=capabilities, directivity=DIRECTIVITY)
         return fem_slices.FemKey.from_inputs(inputs)
 
@@ -353,7 +357,7 @@ def test_early_reflections_name_the_corner_zone_they_hit() -> None:
     assert {zone for _wall, zone, _point in hits} == {"a", "b"}
 
 
-def _late(item: Scheme) -> Any:
+def _late(item: Scheme) -> PlanSolved:
     from aosr.config.frequency_axis import LowFrequencyAxis
     from aosr.materials.construction_models import ConstantImpedance
     from aosr.physics.report_plan import PlanCornerMaterial
@@ -362,11 +366,15 @@ def _late(item: Scheme) -> Any:
     plan = item.scene.plan
     assert plan is not None
     corners = {name: PlanCornerMaterial.model_validate(value) for name, value in (plan.corner_materials or {}).items()}
-    return prepare_plan_room(
+    from aosr.physics.room_preparation import PlanSolved
+
+    solved = prepare_plan_room(
         room=PlanRoom.of(plan, item.scene.room_m, None), sound_speed_m_s=343.0, density_kg_m3=1.2,
         materials_by_wall={wall: ConstantImpedance(impedance_pa_s_m=2000.0) for wall in Wall.all()},
         scattering_by_wall=None, reflection_order_k=1, low_frequency_axis=LowFrequencyAxis.SEARCH,
         corner_materials=corners or None, furniture=None).solved
+    assert isinstance(solved, PlanSolved)
+    return solved
 
 
 def test_late_reverberation_weighs_each_corner_zone_by_its_area() -> None:

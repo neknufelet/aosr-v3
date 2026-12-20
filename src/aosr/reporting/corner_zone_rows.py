@@ -64,7 +64,7 @@ def corner_surface_rows(plan: RoomPlan, room: Room) -> tuple[CornerSurfaceRow, .
     frame = plan.frame(room)
     edges = {edge.wall: edge for edge in plan.plan_walls(room).edges(plan_limits()) if edge.wall in CORNERS}
     zones = dict(ordered_corner_zones(plan.corner_zones))
-    whole = plan.corner_materials or {}
+    whole = {str(name): item for name, item in (plan.corner_materials or {}).items()}
     height = room.Lz
     rows: list[CornerSurfaceRow] = []
     for corner in CORNERS:

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 
 from aosr.reporting.scheme import Scheme
 from tests.engine._zoned_report_cases import small_scheme
@@ -50,7 +51,7 @@ def v_split(width_m: float, at_m: float, a: float, b: float) -> list[dict[str, o
 
 
 def plan_document(*, front_wall: str = "x0", cuts: dict[str, dict[str, float]] | None = None,
-                  corner_materials: dict[str, object] | None = None,
+                  corner_materials: Mapping[str, object] | None = None,
                   corner_zones: dict[str, list[dict[str, object]]] | None = None) -> dict[str, object]:
     """平面那一格的 JSON；沒給的角不切，``corner_zones`` 沒給就不寫這一格（舊方案的寫法）。"""
     plan: dict[str, object] = {
@@ -58,7 +59,7 @@ def plan_document(*, front_wall: str = "x0", cuts: dict[str, dict[str, float]] |
         "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
         "front_left": NO_CUT, "front_right": NO_CUT, "back_left": NO_CUT, "back_right": NO_CUT, **(cuts or {})}
     if corner_materials is not None:
-        plan["corner_materials"] = corner_materials
+        plan["corner_materials"] = dict(corner_materials)
     if corner_zones is not None:
         plan["corner_zones"] = corner_zones
     return plan

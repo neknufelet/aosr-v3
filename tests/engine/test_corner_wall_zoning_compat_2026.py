@@ -10,7 +10,7 @@ import pytest
 
 from tests.engine._corner_wall_compat_answers import ANSWERS
 from tests.engine._corner_wall_compat_values import SCHEMES, build, compute
-from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL, assert_within, cell
+from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL, Cell, assert_within, cell
 
 
 def test_unzoned_plan_json_has_no_corner_zones_field() -> None:
@@ -33,7 +33,7 @@ def test_unzoned_corner_room_is_bit_identical_to_main(name: str) -> None:
     assert found["geometric"].keys() == answer["geometric"].keys()
     # 反彈點座標可能正好是 0（落在 x0、y0 或地板上）：絕對容差取外框最長邊 3 m 乘同一個相對容差。
     floors = {"bounce_points": GEOMETRIC_REL * 3.0}
-    cells = []
+    cells: list[Cell] = []
     for key, expected in answer["geometric"].items():
         actual = found["geometric"][key]
         assert isinstance(actual, list) and isinstance(expected, list) and len(actual) == len(expected), key

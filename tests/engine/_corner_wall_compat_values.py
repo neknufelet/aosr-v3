@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from typing import Final
 
 from aosr.config.capabilities import load_capabilities
@@ -101,6 +102,6 @@ def compute(name: str) -> dict[str, dict[str, object]]:
     return {"exact": exact, "geometric": geometric}
 
 
-def _hex_keys(rows: dict[str, dict[float, object]]) -> dict[str, dict[str, object]]:
+def _hex_keys(rows: Mapping[str, Mapping[float, object]]) -> dict[str, dict[str, object]]:
     return {layer: {float(frequency).hex(): _hex(value) for frequency, value in values.items()}
             for layer, values in rows.items()}
