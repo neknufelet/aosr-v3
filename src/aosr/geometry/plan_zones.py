@@ -127,7 +127,8 @@ def corner_zone_spans(cells: Sequence[ZoneBox], width_m: float, height_m: float,
     """一面斜牆每一區併線後的範圍 (u0, u1, z0, z1)；併完窄於 ``tol_m`` 的那一區回 None（房間殼裡不會有它）。
 
     區界照 :func:`_merged_bounds`：彼此或離兩端（0、寬；0、高）不到兩個 ``tol_m`` 的併成同一條。造殼
-    （:func:`_corner_cells`）與方案驗證（:func:`corner_weld_problem`）同一支，收下的區一定進得了殼。"""
+    （:func:`_corner_cells`）與方案驗證（:func:`corner_weld_problem`）同一支，收下的區一定進得了殼；``width_m``
+    一律傳平面邊長（:meth:`PlanEdge.length_m`），不傳房間座標重算的。"""
     u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (0.0, width_m), tol_m)
     v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
     spans: dict[str, tuple[float, float, float, float] | None] = {}
@@ -190,8 +191,8 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
         quad = ((start[0], start[1], 0.0), (start[0], start[1], height_m), (end[0], end[1], height_m),
                 (end[0], end[1], 0.0))
         box = frame.box_wall(edge.wall)
-        if edge.wall in corner_zones:  # 斜牆照自己的座標切（外框牆的分區切不到它）
-            faces.extend(_corner_cells(edge.wall, quad, corner_zones[edge.wall], height_m, tol_m))
+        if edge.wall in corner_zones:  # 斜牆照自己的座標切（外框牆的分區切不到它）；寬用平面邊長，跟方案驗證同一個
+            faces.extend(_corner_cells(edge.wall, quad, edge.length_m(), corner_zones[edge.wall], height_m, tol_m))
         elif box in zones and edge.wall not in CORNERS:
             faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m, tol_m))
         else:
@@ -235,15 +236,16 @@ def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[Zon
     return faces
 
 
-def _corner_cells(corner: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
+def _corner_cells(corner: str, quad: tuple[Vec3, ...], width: float, cells: Sequence[ZoneBox], height_m: float,
                   tol_m: float) -> list[_Face]:
     """一面斜牆照它自己的分區切：u 從前（後）牆那一端量起（見 :func:`corner_u_ends`），v 是高。
 
-    區界併線照 :func:`corner_zone_spans`；併完窄於容差的區不默默丟（直立牆那一路丟，這裡不一樣）：方案驗證
+    ``width`` 是平面邊長（:meth:`PlanEdge.length_m`），併線與內插比例都只用它；轉到房間座標再重算的斜邊長會差末位
+    （前牆 xL 要從房間長寬扣回去），臨界的尾區就跨過兩倍焊接距離、方案收了這裡卻拒（#2026 R2）。房間座標只當內插的
+    兩個端點。區界併線照 :func:`corner_zone_spans`；併完窄於容差的區不默默丟（直立牆那一路丟，這裡不一樣）：方案驗證
     （:func:`corner_weld_problem`）本來就擋，直接叫到這裡的照樣報錯（#2026 R1 第 3 條）。頂點沿牆段照比例內插，
     兩端照原值，跟相鄰的牆與地板天花接得上。"""
     start, end = quad[0], quad[3]
-    width = math.hypot(end[0] - start[0], end[1] - start[1])
     if width == 0.0:
         raise ValueError(f"斜牆 {corner} 長度為零，分區切不出來")
     spans = corner_zone_spans(cells, width, height_m, tol_m)

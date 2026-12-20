@@ -5,8 +5,9 @@
   造殼本身也不再默默丟掉；寬一點的（0.21 mm）方案、04、殼與固定列四處都留著它。
 * 第 4 項：左右成對的斜牆分區外緣跟房高差不到平面長度容差時，先貼齊再比；內部界線真的不同照舊拒絕。
 * 第 5 項：手填空的 ``corner_zones`` 等於沒給；外來分片鑰匙的斜牆分區列要同角連在一起、區代號照矩形分區的字元。
+* R2：轉了向的房間，造殼的併線也照平面邊長；剛好寬過焊接距離兩倍的尾區，四個朝向每一路都留著。
 
-合成切角房（3.0×2.0×1.5 m，考卷自己編，不是客戶資料）。新功能的符號都在函式裡匯入。
+合成切角房（3.0×2.0×1.5 m，考卷自己編，不是客戶資料）；R2 那兩題用 6×4×3 m 的合成參考房。新功能的符號都在函式裡匯入。
 """
 from __future__ import annotations
 
@@ -190,6 +191,70 @@ def test_corner_zone_just_wider_than_twice_the_weld_stays_everywhere() -> None:
     assert "front_left.thin" in plan_faces(room).layers
     assert "front_left.thin" in scheme_corner_rows(item)
     _shard(item)
+
+
+# 審查 R2 的兩組臨界方案：前左角兩腿、a／b 分界、斜牆寬（平面算的那一個）。尾區 b 只比網格焊接距離的兩倍多一個末位級的量。
+CRITICAL: dict[str, tuple[dict[str, float], float, float]] = {
+    "simple": ({"along_end_m": 0.48, "along_side_m": 0.64}, 0.7998, 0.8),
+    "threshold": ({"along_end_m": 0.6, "along_side_m": 0.6}, 0.8483281374238569, 0.848528137423857),
+}
+FACINGS = ("x0", "xL", "y0", "yL")
+
+
+def _critical(case: str, facing: str, at_m: float | None = None) -> Scheme:
+    """6×4×3 m 參考房（blueprint 的合成參考方案）只切前左角，斜牆 a、b 兩區都整面高，b 是貼側牆那一端的尾區。"""
+    from tests.engine._furniture_cases import reference_document
+
+    legs, at, width = CRITICAL[case]
+    at = at if at_m is None else at_m
+    document = reference_document()
+    scene = cast("dict[str, object]", document["scene"])
+    scene["low_frequency_axis"] = "search_octave_24"
+    scene["plan"] = plan_document(front_wall=facing, cuts={"front_left": legs}, corner_zones={"front_left": [
+        cell("a", (0.0, at), (0.0, 3.0), 550.0), cell("b", (at, width), (0.0, 3.0), 3600.0)]})
+    receivers = cast("dict[str, list[object]]", document["receiver_set"])
+    receivers["points"] = receivers["points"][:2]
+    document["source_model"] = "omnidirectional"
+    document["scheme_id"] = f"cz-r2-{case}-{facing}"
+    return Scheme.model_validate(document)
+
+
+@pytest.mark.parametrize("facing", FACINGS)
+@pytest.mark.parametrize("case", sorted(CRITICAL))
+def test_critical_tail_zone_is_kept_on_every_path_in_every_facing(case: str, facing: str) -> None:
+    """審查 R2 反例：尾區剛好寬過焊接距離兩倍。方案收下，04 列、替身固定列、分片鑰匙、房間殼、分片真解與替身匯出都有 b，
+    四個朝向都一樣（造殼改在房間座標重算斜邊長的話，xL、y0 差一個末位就跨過臨界，方案收了造殼卻拒）。"""
+    from aosr.physics.report_plan import corner_widths, shell_snap_m
+    from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
+    from aosr.reporting.corner_zone_rows import corner_surface_rows
+    from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows
+    from aosr.reporting.fem_slices import FemKey, _checked_fem_inputs
+
+    item = _critical(case, facing)
+    plan, room = item.scene.plan, item.scene.room_m
+    assert plan is not None
+    _legs, at, width = CRITICAL[case]
+    # 樣本還站在臨界上（漂走了這一題就沒在考臨界）：平面斜牆寬就是寫的那個，尾區比兩個焊接距離多不到 1e-15 m。
+    assert corner_widths(plan, room) == {"front_left": width}
+    assert 0.0 < (width - at) - 2.0 * shell_snap_m() < 1e-15
+    layers = ["front_left.a", "front_left.b"]
+    assert [row.layer for row in corner_surface_rows(plan, room)] == layers
+    assert sorted(scheme_corner_rows(item)) == layers
+    key = FemKey.from_inputs(_checked_fem_inputs(item, capabilities=_capabilities(), directivity=DIRECTIVITY)[1])
+    assert FemKey.model_validate_json(key.model_dump_json()) == key
+    assert [row[1] for row in key.corner_partition_hex] == ["a", "b"]
+    assert set(layers) <= set(plan_faces(PlanRoom.of(plan, room, item.scene.surface_zones_by_wall)).layers)
+    assert len(_shard(item).indices) == 1
+    shell = export_operators(item, capabilities=_capabilities(), directivity=DIRECTIVITY).shell
+    assert shell is not None and set(layers) <= set(shell.fixed_layers())
+    assert shell.layer_mass["front_left.b"].nnz > 0
+
+
+@pytest.mark.parametrize("facing", FACINGS)
+def test_critical_tail_narrower_than_twice_the_weld_is_still_refused(facing: str) -> None:
+    """對照組（改動前就綠）：同一間房尾區改成 0.15 mm，四個朝向方案驗證照舊擋，沒有因為改用平面邊長而放寬。"""
+    with pytest.raises(ValueError, match=r"front_left.*b.*焊接距離"):
+        _critical("simple", facing, at_m=0.8 - 0.00015)
 
 
 def test_foreign_fem_key_with_a_narrow_corner_zone_is_refused() -> None:
