@@ -6,15 +6,17 @@ from typing import cast
 import numpy as np
 import pytest
 
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine.test_six_category_jax import (
     _record, _tolerances, _x64_check, measured as measured,
     test_end_to_end_each_category_and_product_total as check_end_to_end,
 )
 
 
-def test_material_branch_is_not_frozen_in_constants() -> None:
+def test_material_branch_is_not_frozen_in_constants(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：幾何常數包仍綁死原牆的材料積分分支。"""
-    _x64_check('design-mask')
+    _x64_check('design-mask', jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
 def test_changed_wall_uses_dynamic_paris_branch(measured: dict[str, object]) -> None:
@@ -51,11 +53,13 @@ def test_nonfinite_impedance_preserves_other_gradients(measured: dict[str, objec
     assert record['valid_gradient_finite'] is True
 
 
-def test_decay_bands_must_match_numpy_report() -> None:
+def test_decay_bands_must_match_numpy_report(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：目標帶中心漂移後，JAX 靜靜改算另一組殘響帶。"""
-    _x64_check('band-guard')
+    _x64_check('band-guard', jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
-def test_furniture_outside_reflection_window_is_excluded() -> None:
+def test_furniture_outside_reflection_window_is_excluded(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：家具固定列拿掉時間窗過濾，把窗外反射帶進早期類。"""
-    _x64_check('furniture-window')
+    _x64_check('furniture-window', jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))

@@ -14,6 +14,7 @@ import pytest
 
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._heavy_probe import heavy_probe_slot
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL, IMPEDANCE_ABS, REFERENCE_REL
@@ -25,7 +26,7 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     def produce() -> str:
         directory = tmp_path_factory.mktemp('six-category-chain')
         output = directory/'measure.json'
-        env = child_process_env(threads=1).copy()
+        env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)).copy()
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
         with heavy_probe_slot():

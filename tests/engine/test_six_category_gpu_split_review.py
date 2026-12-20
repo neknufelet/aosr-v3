@@ -11,6 +11,7 @@ import pytest
 
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_gpu import _review_probe_env
 
@@ -20,7 +21,7 @@ def reviewed(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     def produce() -> str:
         directory = tmp_path_factory.mktemp('six-gpu-review')
         output = directory/'review.json'
-        env = _review_probe_env()
+        env = _review_probe_env(jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
         with heavy_probe_slot():
             done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe',str(output)],
                 cwd=directory,env=env,capture_output=True,text=True,timeout=900)
