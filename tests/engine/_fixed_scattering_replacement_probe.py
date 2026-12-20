@@ -80,8 +80,15 @@ def _empty_numpy_scores(*_args: object) -> tuple[Categories, float | None, str |
     return (None, None, None, None, None, None), None, None
 
 
+_REAL_SCORING_CASES = frozenset({
+    ('whole', 'family', 0.23),
+    ('whole', 'bands', 0.23),
+})
+
+
 def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCategoryConstants,
-                         target: str, kind: str) -> dict[str, object]:
+                         target: str, kind: str, run_real_scoring: bool = False) -> dict[str, object]:
+    from contextlib import nullcontext
     from unittest.mock import patch
 
     import jax
@@ -92,6 +99,7 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
     from aosr.gui.zone_result import derive_baseline
     from aosr.materials.scattering import scattering_row
     from aosr.reporting.scheme import Scheme
+    from aosr.scoring import six_category_jax
     from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES
@@ -102,12 +110,17 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
     seen: list[SixCategoryConstants] = []
     pressures: list[np.ndarray] = []
 
-    placeholder = _empty_six_category_arrays()
+    placeholder = None if run_real_scoring else _empty_six_category_arrays()
 
-    def observe(c: SixCategoryConstants, *args: jax.Array) -> SixCategoryArrays:
+    def observe(c: SixCategoryConstants, impedance_fem: jax.Array, impedance_normal: jax.Array,
+                impedance_early: jax.Array, impedance_paris: jax.Array, fem_pressures: jax.Array,
+                constant_material: jax.Array) -> SixCategoryArrays:
         seen.append(c)
-        pressures.append(np.asarray(args[4]).transpose(2, 0, 1))
-        return placeholder
+        pressures.append(np.asarray(fem_pressures).transpose(2, 0, 1))
+        if placeholder is not None:
+            return placeholder
+        return six_category_jax.six_category_costs(
+            c, impedance_fem, impedance_normal, impedance_early, impedance_paris, fem_pressures, constant_material)
 
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     objective = chain.six_category_chain_objective(model, designs, constants.objective(), constants,
@@ -118,8 +131,8 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
         objective(theta)
     context = endpoint_six.ScoringContext(scheme, constants, CAPABILITIES, DIRECTIVITY,
                                          'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
-    with (patch.object(endpoint_six, 'six_category_costs', observe),
-          patch.object(endpoint_six, 'numpy_scores', _empty_numpy_scores)):
+    numpy_patch = nullcontext() if run_real_scoring else patch.object(endpoint_six, 'numpy_scores', _empty_numpy_scores)
+    with patch.object(endpoint_six, 'six_category_costs', observe), numpy_patch:
         endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressures[0], pressures[0], exported)
     report = tuple(float(f) for f in np.asarray(constants.union_frequencies_hz)[constants.report_indices])
     index = list(constants.patch_ids).index(target)
@@ -150,7 +163,9 @@ def _write_replacement_measurement(layout: str, output: Path) -> None:
         scheme, target = _replacement_scheme(layout, wall_value)
         constants = cases.constants(scheme)
         for kind in REPLACEMENT_KINDS:
-            results[f'{layout}:{kind}:{wall_value}'] = _measure_replacement(scheme, model, constants, target, kind)
+            results[f'{layout}:{kind}:{wall_value}'] = _measure_replacement(
+                scheme, model, constants, target, kind,
+                run_real_scoring=(layout, kind, wall_value) in _REAL_SCORING_CASES)
     output.write_text(json.dumps(results, allow_nan=False), encoding='utf-8')
 
 
