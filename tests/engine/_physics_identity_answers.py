@@ -291,4 +291,7 @@ PYTHON_MINOR = (3, 12)
 # （舊存的物理結果、低頻分片與替身收據需重算一次）。
 # #2026 第一棒雲端回歸（modal-v1 逐位不變、fem-v1 換）：沒有斜牆分區時不再多傳 corner_zones（fem_batch.corner_zone_arguments），
 # 引數與數值同主線；物理閉包與資料清單不變。指揮 2026-12-20 再核准，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "7977385b267ba8f822cc6cfd16f1160cdbc26d69c23909adb7246f8baa9401e0"
+# #2026 R1 修補（modal-v1 逐位不變、fem-v1 換）：斜牆分區的註記與接縫照「角名.區代號」進輸出契約、造殼會併掉的斜牆窄區
+# 在方案驗證就擋、左右配對先貼齊房高、空分區等於沒給、外來鑰匙分區列收緊；物理閉包與資料清單不變；未切區 48 項基準對
+# 74fff304d 45 項逐位相同、3 項只差計時。指揮 2026-12-20 核准，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "219b41cb2209b45fe17c595563ea72ee7604942262dcd80c3942e96cf60f9532"
