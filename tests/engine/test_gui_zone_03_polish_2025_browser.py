@@ -38,11 +38,29 @@ TOOLS = ("zone-tab-flat", "zone-tab-cut", "zone-page-close")
 FACES = ["全部", "A 前牆", "B 右牆", "C 右後斜牆", "D 後牆", "E 左後斜牆", "F 左牆", "G 地板", "H 天花"]
 
 
-def _shot(page: Page, name: str) -> None:
+# 只跑一種大小的題目，截圖另外補這一種（驗收要 1280×800 與 1440×900 各一張）：截完換回原本的大小再往下考。
+ALSO_SHOT = ((1440, 900),)
+# 換大小之後等兩個畫面影格，版面排好了再截。
+_TWO_FRAMES = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+
+
+def _shot(page: Page, name: str, also: tuple[tuple[int, int], ...] = ()) -> None:
+    """截目前大小一張（檔名後面接寬x高）；``also`` 再換成那幾種大小各截一張，最後換回來。"""
     folder = os.environ.get("AOSR_SHOTS_DIR")
-    if folder:
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(Path(folder) / f"{name}.png"))
+    if not folder:
+        return
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    size = page.viewport_size
+    assert size is not None
+    page.screenshot(path=str(out / f"{name}-{size['width']}x{size['height']}.png"))
+    for width, height in also:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate(_TWO_FRAMES)
+        page.screenshot(path=str(out / f"{name}-{width}x{height}.png"))
+    if also:
+        page.set_viewport_size(size)
+        page.evaluate(_TWO_FRAMES)
 
 
 @contextmanager
@@ -131,7 +149,7 @@ def test_front_wall_speakers_are_drawn_at_the_cabinet_size_and_acoustic_centre(t
                 assert (speaker["dashes"] != "none") is dashed, (view, speaker)
                 across.append((x + width / 2 - frame["x"]) / frame["width"] * wall_m)
             assert sorted(across) == pytest.approx([1.1, 2.9], abs=0.02), (view, found)
-            _shot(page, f"03-speakers-{case}-{view.removeprefix('#zone-tab-')}")
+            _shot(page, f"03-speakers-{case}-{view.removeprefix('#zone-tab-')}", ALSO_SHOT)
 
 
 # ---- 第 2 項：工具三格自成一層 ----
@@ -159,7 +177,7 @@ def test_the_three_tools_sit_on_their_own_row_below_the_faces(tmp_path: Path, br
             assert min(tops) >= cast(float, found["faceBottom"]) - 0.5, f"{width}x{height} 工具格跟牆格混排：{found}"
             assert len(set(tops)) == 1, f"{width}x{height} 工具三格沒排成一排：{found}"
             assert found["wrapped"] == [] and found["out"] == [], f"{width}x{height}：{found}"
-            _shot(page, f"03-{width}x{height}-tabs-{state}")
+            _shot(page, f"03-tabs-{state}")
 
 
 # ---- 第 3 項：空房預設的一般硬牆面就是原牆 ----
@@ -192,7 +210,7 @@ def test_the_same_red_reason_on_zones_of_two_walls_is_one_line(tmp_path: Path, b
         items = page.locator("#zone-page-blocked li").all_text_contents()
         assert len(items) == 1, items
         assert items[0].startswith("A-1、A-2、D-1：") and items[0].count("型錄表面") == 1, items
-        _shot(page, "03-merged-red")
+        _shot(page, "03-merged-red", ALSO_SHOT)
 
 
 def test_kept_zones_with_the_same_reason_are_one_neutral_line(tmp_path: Path, browser: Browser) -> None:
@@ -201,6 +219,8 @@ def test_kept_zones_with_the_same_reason_are_one_neutral_line(tmp_path: Path, br
     修前每一區各寫一整句、整行用紅字。"""
     with _zone_page(tmp_path, browser) as page:
         names = _names(page, PASTED)
+        kept = "JSON.stringify([zoneSetting('y0', 'z1'), zoneSetting('yL', 'z1'), scheme.scene.surface_zones_by_wall.y0, scheme.scene.surface_zones_by_wall.yL])"
+        before = page.evaluate(kept)
         page.locator("#zone-map [data-wall='y0'][data-zone='z1'] .zv-fill").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "y0/z1 yL/z1")  # 左右對稱開著：對面那一塊跟著選
         _settled(page)
@@ -213,14 +233,14 @@ def test_kept_zones_with_the_same_reason_are_one_neutral_line(tmp_path: Path, br
         colours = cast(list[str], page.evaluate("""() => [getComputedStyle(document.getElementById('zone-page-note')).color,
             getComputedStyle(document.querySelector('#zone-page-blocked > p')).color]"""))
         assert colours[0] != colours[1], f"參考說明跟擋開跑的紅字同一個顏色：{colours}"
-        assert page.evaluate("[zoneSetting('y0', 'z1').mode ?? null, zoneSetting('yL', 'z1').mode ?? null]") == [None, None]
-        _shot(page, "03-merged-note")
+        assert page.evaluate(kept) == before, "看不出原牆的兩區應該照現在的材料、做法都不動"
+        _shot(page, "03-merged-note", ALSO_SHOT)
 
 
 # ---- 第 5 項：右欄不擠、只有一個捲軸 ----
 _PANEL_ROOM = """() => { const side = document.querySelector('#zone-page .zv-side'), body = document.querySelector('#zone-panel .zv-panel-body');
     const list = document.getElementById('zone-panel-list'), notes = [...document.querySelectorAll('#zone-page .zv-notes')];
-    const scrolls = node => /(auto|scroll)/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1;
+    const scrolls = node => ["auto", "scroll"].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1;
     const wide = [document.documentElement, document.getElementById('zone-page'), ...document.querySelectorAll('#zone-page .zv-mapwrap, #zone-page .zv-side')]
         .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.className);
     const b = body.getBoundingClientRect(), l = list.getBoundingClientRect();
@@ -241,7 +261,7 @@ def test_the_material_panel_has_room_and_one_scrollbar(tmp_path: Path, browser: 
             assert found["scrolling"] == ["zv-panel-body"], f"{width}x{height} {zone} 捲軸不只面板中段一條：{found}"
             assert cast(int, found["body"]) >= 0.25 * height, f"{width}x{height} {zone} 面板中段被擠扁：{found}"
             assert cast(float, found["listTop"]) <= cast(int, found["body"]) - 60, f"{width}x{height} {zone} 材料清單在中段看不到：{found}"
-            _shot(page, f"03-{width}x{height}-panel-{zone.replace('/', '-')}")
+            _shot(page, f"03-panel-{zone.replace('/', '-')}")
             page.locator("#zone-panel-cancel").click()
             _settled(page)
 
@@ -283,7 +303,7 @@ def test_the_backing_pick_reads_plainly_and_hides_surfaces_without_a_thickness(t
         assert found["label"] == "先墊固定底層（選填）" and found["first"] == "不墊，直接貼原本的天花", found
         assert found["values"] == ["", *_CEILING_KEPT] and found["value"] == "", found
         assert not set(cast(list[str], found["values"])) & unknown
-        _shot(page, "03-backing-ceiling")
+        _shot(page, "03-backing-ceiling", ALSO_SHOT)
         page.locator("#zone-panel-backing-pick").focus()
         page.locator("#zone-panel-cancel").click()
         _settled(page)
@@ -291,7 +311,7 @@ def test_the_backing_pick_reads_plainly_and_hides_surfaces_without_a_thickness(t
         found = cast(dict[str, object], page.evaluate(_BACKING))
         assert found["label"] == "先墊固定底層（選填）" and found["first"] == "不墊，直接貼原牆", found
         assert found["values"] == ["", *_WALL_KEPT, "concrete_smooth"] and found["value"] == "concrete_smooth", found
-        _shot(page, "03-backing-saved-catalog")
+        _shot(page, "03-backing-saved-catalog", ALSO_SHOT)
 
 
 # ---- 第 7 項：「目前最佳化材料」是狀態字 ----
@@ -318,4 +338,4 @@ def test_the_current_mode_tag_is_plain_status_text_apart_from_the_save_button(tm
         assert border[0] == "none" or border[1] == "0px", f"狀態字有框線：{found}"
         assert _transparent(cast(str, found["back"])), f"狀態字有底色：{found}"
         assert found["apart"], f"狀態字跟「存成我的材料組」擠在一起：{json.dumps(found, ensure_ascii=False)}"
-        _shot(page, f"03-{width}x{height}-now-tag")
+        _shot(page, "03-now-tag")

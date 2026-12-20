@@ -90,7 +90,8 @@ def polish_document() -> dict[str, object]:
         zone, = [item for item in cast(list[dict[str, object]], zones[wall]) if item.get("id") == key]
         zone["material"] = _catalog_material(entry_id)
     filled = fill_corner_materials(document)
-    return json.loads(Scheme.model_validate(filled).model_dump_json())
+    return cast(dict[str, object], json.loads(Scheme.model_validate(filled).model_dump_json()))
+
 
 def polish_design() -> dict[str, object]:
     """示範房的做法：背後換型錄表面又設最深的三塊（同一句紅字）、天花那一塊交給最佳化；左右牆那兩塊沒另外指定。"""
