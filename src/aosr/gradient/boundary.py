@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TypeAlias
+from typing import NamedTuple, TypeAlias
 
 from aosr.geometry.shoebox import Wall
 from aosr.physics.fem_reduced_boundary import (
@@ -65,6 +65,22 @@ def scheme_corner_walls(scheme: Scheme) -> dict[str, str]:
         return {}
     frame = plan.frame(scheme.scene.room_m)
     return {corner: frame.box_wall(corner) for corner, _ in ordered_corner_zones(plan.corner_zones)}
+
+
+class CornerScattering(NamedTuple):
+    """斜牆分區散射的繼承來源（#2026 第二棒 R1）：``walls`` 同 :func:`scheme_corner_walls`；``inherited`` 是方案裡
+    沒自帶散射的斜牆分區（面片代號），它們跟著側牆整面的散射走，側牆換了材料也跟著換。"""
+
+    walls: dict[str, str]
+    inherited: frozenset[str]
+
+
+def scheme_corner_scattering(scheme: Scheme) -> CornerScattering:
+    """方案的斜牆分區散射繼承來源；搜尋、終點、留出三條評分路徑都用這一支，兩份表一起給。"""
+    plan = scheme.scene.plan
+    cells = () if plan is None else ordered_corner_zones(plan.corner_zones)
+    return CornerScattering(scheme_corner_walls(scheme), frozenset(
+        f"{corner}@{cell.id}" for corner, zones in cells for cell in zones if cell.scattering is None))
 
 
 def design_patch_keys(names: Sequence[str]) -> PatchKeys:

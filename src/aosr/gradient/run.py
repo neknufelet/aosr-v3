@@ -100,7 +100,7 @@ from aosr.materials.search_library import (
     with_user_presets,
 )
 from aosr.gradient.boundary import (
-    BoundaryKey, material_keys, named_materials, scheme_corner_walls, scheme_patch_keys, surface_ids,
+    BoundaryKey, material_keys, named_materials, scheme_corner_scattering, scheme_patch_keys, surface_ids,
 )
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
@@ -396,11 +396,11 @@ def load_problem(project: GradientProject) -> GradientProblem:
     if single:
         device_constants = single_precision_constants(reduced_constants(model)) if groups is None else merged_device_constants(model, groups)
     score_arrays = double_precision_score_arrays(six) if single else None
-    corner_walls = scheme_corner_walls(scheme)
+    corners = scheme_corner_scattering(scheme)
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
         device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
-        patch_groups=groups, corner_walls=corner_walls)
+        patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
@@ -408,7 +408,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
             device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
-            patch_groups=groups, corner_walls=corner_walls)
+            patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
 
     zone_ranges = expanded_ranges(project.ranges, names)
     context = TemplateContext(settings, table, named_materials(kept),
