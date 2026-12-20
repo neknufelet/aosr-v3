@@ -270,7 +270,10 @@ def test_the_material_panel_has_room_and_one_scrollbar(tmp_path: Path, browser: 
 _WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv-panel-body'), b = body.getBoundingClientRect();
     const rows = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')]
         .map(row => row.getBoundingClientRect()).filter(r => r.height);
-    return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length,
+    const panel = document.getElementById('zone-panel').getBoundingClientRect();
+    const clipped = [...document.querySelectorAll('#zone-panel *')].filter(node => { const r = node.getBoundingClientRect();
+        return r.width && r.height && (r.right > panel.right + 1 || r.left < panel.left - 1); }).map(node => node.id || node.className);
+    return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length, clipped,
             firstTop: rows.length ? Math.round(rows[0].top - b.top) : null, body: Math.round(b.height), top: body.scrollTop}; }"""
 # 指揮 2026-12-20 定的目標項數（#2025 第 5 項「材料清單一眼看得到、不壓到只剩 1–2 行」）。
 _ENTRIES_AT = {1120: 1, 1280: 2, 1440: 3, 1920: 4}
@@ -285,6 +288,8 @@ def test_the_material_panel_shows_whole_entries_without_scrolling(tmp_path: Path
         for zone in ("x0/z1", "ceiling/z1"):
             _open_panel(page, zone)
             found = cast(dict[str, int], page.evaluate(_WHOLE_ENTRIES))
+            # 壓矮不准壓到撐寬：面板裡沒有東西超出面板左右緣（例：收藏那一列不換行把清單那一欄撐寬，右邊被切掉）。
+            assert found["clipped"] == [], f"{width}x{height} {zone} 有東西超出面板：{found}"
             assert found["top"] == 0, f"{width}x{height} {zone} 一打開中段就捲過了：{found}"
             # 示範房已勾的是棉類，清單預設只列那一類（另一組收著），牆面那一區列 3 筆：列得比目標少就要全部看得到。
             assert found["listed"] >= 3, f"{width}x{height} {zone} 清單列的筆數太少，考不出來：{found}"
