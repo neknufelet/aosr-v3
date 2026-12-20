@@ -810,7 +810,8 @@ def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_pa
         third = rows.nth(2)
         key = str(third.get_attribute("id")).removeprefix("wall-zone-xL-")
         page.set_viewport_size({"width": cast(int, page.evaluate("innerWidth")), "height": 420})  # 03 那一步比較短（#1342）：視窗矮一點才捲得動
-        third.locator(f"#zone-goto-xL-{key}").scroll_into_view_if_needed()
+        # 捲到視窗底邊再記位置（#2025 第 2 項起頂上固定那排多一層、捲到中間會被它蓋住，按之前 Playwright 會自己再捲；指揮 2026-12-20 核准）。
+        third.locator(f"#zone-goto-xL-{key}").evaluate("button => button.scrollIntoView({block: 'end'})")
         where = page.evaluate("window.scrollY")
         assert where > 0
         third.locator(f"#zone-goto-xL-{key}").click()
