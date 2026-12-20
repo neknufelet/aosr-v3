@@ -15,7 +15,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from tests.engine._input_page_steps import limits_all_clear, limits_summary, no_autosave
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, edit_depth, open_panel
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -94,7 +94,7 @@ def test_zone_depth_checks_the_typed_millimetres_before_rounding(tmp_path: Path,
 def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_path: Path, browser: Browser) -> None:
     """用正式網頁入口起（雙精度開著、可信範圍真的判）：截圖就是產品真正的樣子。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
@@ -359,7 +359,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
     那一組標「不可用」但不擋；准用的組全放不下才紅、擋「開始挑材料」。用正式網頁入口起、109 號房，截圖存證。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
     (tmp_path / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()

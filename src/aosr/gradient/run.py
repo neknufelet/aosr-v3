@@ -114,7 +114,8 @@ from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings, 
 from aosr.scoring.six_category_jax import build_constants
 from aosr.gradient.six_category_chain import six_category_chain_objective
 from aosr.gradient.six_category_gpu import double_precision_score_arrays
-from aosr.physics.fem_reduced_jax import reduced_constants
+from aosr.gradient.patch_merge import MergedDeviceConstants, merged_device_constants, search_patch_groups
+from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants
 # 兩份檔的型別、版本代號與摘要住 search_documents（#1628 拆出去）；原名明示再匯出，既有呼叫端不必跟著改。
 from aosr.gradient.search_documents import (
     BAND_RULER as BAND_RULER, FREQUENCY_RULER as FREQUENCY_RULER, LEGACY_RESULT_VERSION as LEGACY_RESULT_VERSION,
@@ -377,24 +378,34 @@ def load_problem(project: GradientProject) -> GradientProblem:
                                            sound_speed_m_s=scheme.scene.sound_speed_m_s)
     six = build_constants(score_scheme, pair_inputs={key: item[1] for key, item in pairs.items()},
                           quality_targets_path=config_path("quality_targets.toml"))
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+
+    names = tuple(d.surface_id for d in designs)
     single = project.device == 'gpu'
-    batch = frequency_batch_for(project.frequency_batch, model, single_precision=single)
-    device_constants = single_precision_constants(reduced_constants(model)) if single else None
+    # 顯卡那條（#2024）：整場固定、同材質的面片在裝置上合併成一片，常駐記憶體與自動分批都照合併後的份數；
+    # 處理器雙精度那條（含開跑精度閘門的參考）不合併，數字逐位照舊，閘門就是拿它比合併後的顯卡單精度。
+    groups = search_patch_groups(designs, model, frozen=expanded_fixed_surfaces(project.fixed_surfaces, names),
+                                 air=air, ranges=ranges) if single else None
+    batch = frequency_batch_for(project.frequency_batch, model, single_precision=single,
+                                patches=None if groups is None else groups.matrix_count())
+    # 合併過的裝置常數跟它的分組與來源替身綁成一包交給工廠（審查第 1 輪：分開傳時份數相同、組員不同會靜默算錯）。
+    device_constants: ReducedConstants | MergedDeviceConstants | None = None
+    if single:
+        device_constants = single_precision_constants(reduced_constants(model)) if groups is None else merged_device_constants(model, groups)
     score_arrays = double_precision_score_arrays(six) if single else None
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-        device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
+        device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
+        patch_groups=groups)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
             return objective
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
-            device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall)
+            device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
+            patch_groups=groups)
 
-    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
-
-    names = tuple(d.surface_id for d in designs)
     zone_ranges = expanded_ranges(project.ranges, names)
     context = TemplateContext(settings, table, named_materials(kept),
                               objective_for, project.mount, expanded_fixed_surfaces(project.fixed_surfaces, names),

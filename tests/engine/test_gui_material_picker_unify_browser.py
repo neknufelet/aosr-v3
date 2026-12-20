@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from aosr.materials.library import builtin_entries
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -31,7 +31,7 @@ def materials_page(tmp_path: Path, browser: Browser, request: pytest.FixtureRequ
     })
     prefs = {"favorites": [PRODUCT, WOOL], "recent": [FIXED_WOOL, WOOL]}
     (tmp_path / "material-preferences.json").write_text(json.dumps(prefs), encoding="utf-8")
-    serve = real_server if getattr(request, "param", False) else _serve
+    serve = shared_real_server if getattr(request, "param", False) else _serve
     with serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})

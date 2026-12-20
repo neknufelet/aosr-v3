@@ -5,6 +5,8 @@
 長方體那一路一行都不動。
 
 牆面上的矩形分區（第四刀 d）：照分區切出來的子圖層（「平面牆名.區代號」）也是「自己給」的那一種，材料與散射照那一區。
+斜牆分區（#2026）：「角名.區代號」子圖層照那一角自己的分區取（不是它那一側側牆的分區，兩邊區代號可以同名）；
+沒給散射的區跟它那一側側牆那一格，同沒分區的斜牆。
 """
 from __future__ import annotations
 
@@ -44,31 +46,48 @@ class PlanLayerMaterials:
 
     @classmethod
     def of(cls, frame: PlanFrame, layers: Sequence[str], corner_materials: CornerMaterials | None,
-           zones: Mapping[str, Sequence[RectangleZone]] | None = None) -> PlanLayerMaterials:
-        """``zones`` 是外框牆名對那一面的矩形分區（只放有矩形的那幾面）；子圖層照區代號取那一區。"""
+           zones: Mapping[str, Sequence[RectangleZone]] | None = None,
+           corner_zones: Mapping[str, Sequence[RectangleZone]] | None = None) -> PlanLayerMaterials:
+        """``zones`` 是外框牆名對那一面的矩形分區（只放有矩形的那幾面）；子圖層照區代號取那一區。
+        ``corner_zones``（#2026）是角名對那一面斜牆自己的分區；「角名.區代號」子圖層照它取。"""
         given: dict[str, OwnMaterial] = {str(name): value for name, value in (corner_materials or {}).items()}
         if not set(given) <= set(CORNERS):
             raise ValueError(f"斜牆材質只收四個角名，拿到 {sorted(set(given) - set(CORNERS))}")
+        if not set(corner_zones or {}) <= set(CORNERS):
+            raise ValueError(f"斜牆分區只收四個角名，拿到 {sorted(set(corner_zones or {}) - set(CORNERS))}")
         layer_set = set(layers)
         given = {name: value for name, value in given.items() if name in layer_set}
         box = {layer: Wall.from_name(frame.box_wall(plan_wall_of(layer))) for layer in layers}
         cells = {wall: {cell.id: cell for cell in items} for wall, items in (zones or {}).items()}
+        corner_cells = {corner: {cell.id: cell for cell in items} for corner, items in (corner_zones or {}).items()}
         for layer in layers:
-            zone = zone_of(layer)
-            if zone is not None:
+            zone, wall = zone_of(layer), plan_wall_of(layer)
+            if zone is not None and wall in CORNERS:
+                if zone not in corner_cells.get(wall, {}):
+                    raise ValueError(f"{layer} 是斜牆分區的子圖層，但斜牆 {wall} 沒有 {zone} 這一區")
+                given[layer] = corner_cells[wall][zone]
+            elif zone is not None:
                 given[layer] = cells[box[layer].wall_name()][zone]
+            elif wall in corner_cells:
+                raise ValueError(f"斜牆 {wall} 分了區，網格裡卻有整面那一層")
             elif box[layer].wall_name() in cells and layer not in given:
                 raise ValueError(f"{layer} 在分了區的那一面外框牆上，要自己給材質")
         return cls(box, {layer: given[layer] for layer in layers if layer in given})
 
     def _note_key(self, layer: str) -> str:
-        """構造註記記在哪個名下：分區的子圖層併回外框那一面（同長方體那一路），斜牆記在角名下。"""
+        """構造註記記在哪個名下：外框牆分區的子圖層併回外框那一面（同長方體那一路）；整面斜牆記在角名下；
+        斜牆分區（#2026）每一區記在自己的子圖層名「角名.區代號」下，同它的實測接縫：兩區各用不同實測表時，
+        補值頻點不併成一面斜牆、命令列照這個名字查得到那一區的表（審查 R1 第 1 條）。"""
+        if plan_wall_of(layer) in CORNERS:
+            return layer
         return self.box_wall[layer].wall_name() if zone_of(layer) is not None else layer
 
     def _label(self, layer: str) -> str:
-        """錯誤訊息裡的名字：分區寫成「外框牆 分區 代號」（同長方體那一路），其餘照圖層名。"""
-        zone = zone_of(layer)
-        return layer if zone is None else f"{self.box_wall[layer].wall_name()} 分區 {zone}"
+        """錯誤訊息裡的名字：分區寫成「外框牆 分區 代號」（同長方體那一路）或「角名 分區 代號」，其餘照圖層名。"""
+        zone, wall = zone_of(layer), plan_wall_of(layer)
+        if zone is None:
+            return layer
+        return f"{wall if wall in CORNERS else self.box_wall[layer].wall_name()} 分區 {zone}"
 
     def used_walls(self) -> frozenset[Wall]:
         """真的有圖層照外框那一面取材料的那幾面（分了區的牆與只剩斜牆自己給的不算）。"""

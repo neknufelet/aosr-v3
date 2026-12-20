@@ -375,7 +375,7 @@ def export_plan_operators(
     plan: PlanWalls, frame: PlanFrame, limits: PlanLimits, sources: Mapping[str, Point], receivers: Mapping[str, Point],
     *, patch_keys: PatchKeys, zones: Mapping[str, Sequence[ZoneBox]] | None,
     fixed_impedances: Mapping[str, Mapping[float, Impedance | None]], density_kg_m3: float, sound_speed_m_s: float,
-    physics_identity: str, max_frequency_hz: float,
+    physics_identity: str, max_frequency_hz: float, corner_zones: Mapping[str, Sequence[ZoneBox]] | None = None,
 ) -> FullOperators:
     """非長方形房間（#1403 第四刀 e1）：房間殼網格的完整模型，網格跟第二階段那一路（``fem_batch``）同一張。
 
@@ -384,6 +384,8 @@ def export_plan_operators(
     同一道逐頻阻抗閘門（有限、實部 ≥ 0、非零，整列硬牆或整列有值）。網格上限只收第二階段那一個
     （``FEM_GEOMETRIC_CROSSOVER_CAP_HZ``）：粗一點的網格算出來的數跟第二階段差好幾個百分點，不給選。
     面片清單裡沒有圖層的，只准是 ``zones`` 宣告過、整塊裁到平面外的分區。
+    斜牆分區（#2026，``corner_zones`` 角名對斜牆座標的分區）：網格照它切，每一區的子圖層（「角名.區代號」）各是一個固定圖層，
+    ``fixed_impedances`` 照子圖層名給；第三階段還不挑斜牆，所以斜牆分區不是設計面片。
     """
     if not sources or not receivers:
         raise ValueError("喇叭與座位都不能是空的")
@@ -392,8 +394,8 @@ def export_plan_operators(
                          f"收到 {max_frequency_hz!r} Hz")
     fixed = checked_fixed_impedances(fixed_impedances)
     weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
-    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
-            plan.room_shell(frame.room.Lz, limits, frame=frame))
+    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones or {}, snap_m=weld_m, corner_zones=corner_zones)
+            if zones or corner_zones else plan.room_shell(frame.room.Lz, limits, frame=frame))
     mesh = generate_room_shell_mesh(
         room, weld_m=weld_m, max_frequency_hz=max_frequency_hz, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
         sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED)
@@ -402,8 +404,8 @@ def export_plan_operators(
     for name in mesh.layer_names:
         wall = plan_wall_of(name)
         if wall in CORNERS:
-            if zone_of(name) is not None:
-                raise ValueError(f"斜牆不切分區：{name}")
+            if zone_of(name) is not None and wall not in (corner_zones or {}):
+                raise ValueError(f"斜牆 {wall} 沒有宣告分區，網格裡卻有分區圖層：{name}")
             continue
         key = (Wall.from_name(frame.box_wall(wall)), zone_of(name) or "")
         if key not in patch_keys:

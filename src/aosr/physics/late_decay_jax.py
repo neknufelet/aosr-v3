@@ -66,12 +66,27 @@ def _exact_roots(form: jax.Array, areas: jax.Array, reflectivity: jax.Array) -> 
 
     B=diag(A)F 為面積加權互易交換矩陣。最後一次對稱平均只去掉由除面積再乘回
     造成的捨入差；不改形狀因子。α=1 在入口已標無效並換安全輸入，sqrt 不碰 0。
+
+    逐頻一點一點解（#2024）：lax.map（逐項映射）每次只建一個頻點的 P×P 對稱矩陣，checkpoint（反傳時重算）
+    不保存每頻的特徵向量；一次全部要同時放「頻點數×P²」個雙精度數，非長方形分區房 P 上千時光這一塊就配不到顯卡記憶體。
+    每個元素的乘法次序與一次全部那一版相同，算式不變。
     """
     exchange = areas[:, None] * form
     exchange = (exchange + exchange.T) / 2.0
-    root_w = jnp.sqrt(reflectivity / areas[:, None]).T
-    symmetric = root_w[:, :, None] * exchange * root_w[:, None, :]
-    return jnp.asarray(jnp.linalg.eigvalsh(symmetric)[:, -1])
+    return jnp.asarray(_largest_roots(exchange, areas, reflectivity))
+
+
+@jax.jit
+def _largest_roots(exchange: jax.Array, areas: jax.Array, reflectivity: jax.Array) -> jax.Array:
+    """每個頻點 sqrt(W) B sqrt(W) 的最大特徵值。包一層 jit（編譯子函式）：逐頻迴圈收在子計算圖裡，
+    晚期衰減最上層照舊只有逐階傳遞那一個掃描（考卷靠它找逐階那一段）；編譯時內聯，不改數字。"""
+
+    def largest(column: jax.Array) -> jax.Array:
+        root_w = jnp.sqrt(column / areas)
+        symmetric = root_w[:, None] * exchange * root_w[None, :]
+        return jnp.asarray(jnp.linalg.eigvalsh(symmetric)[-1])
+
+    return jnp.asarray(jax.lax.map(jax.checkpoint(largest), reflectivity.T))
 
 
 def _order_decay(form: jax.Array, reflection: jax.Array, areas: jax.Array) -> jax.Array:

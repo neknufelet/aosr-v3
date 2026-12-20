@@ -6,7 +6,6 @@ from aosr.reporting.display import LOW_FREQUENCY_DECAY_NOTE
 
 import csv
 import io
-from dataclasses import dataclass
 from collections import Counter
 from collections.abc import Mapping
 from datetime import date
@@ -32,9 +31,9 @@ from aosr.reporting.display import (
 )
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.furniture_display import furniture_material_lines
-from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_zone_summary, wall_zone_rows
+from aosr.gui.problem_text import field_name, fixed_material_summary, wall_zone_rows
 from aosr.gui.wall_words import wall_words
-from aosr.gui.compare_plan import ScatteringCell, collect_plan, plan_missing_text
+from aosr.gui.compare_plan import ScatteringCell, ZoneCell, collect_plan, plan_missing_text
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.reporting.scheme import RoomPlacement, Scheme
@@ -487,20 +486,6 @@ def _name_both_kinds(a: Scheme, b: Scheme, labels: dict[str, tuple[str, str]]) -
                 labels[path] = (both + label[len(name):], unit)
 
 
-@dataclass(frozen=True)
-class _ZoneCell:
-    """比較用的一區：照那一區的完整值比（座標不縮位），顯示時座標取六位有效數字；
-    兩邊縮完字一樣（例如邊只挪了 1 微米）時，比較表照舊印 repr，也就是完整座標（審查第 A 條）。"""
-
-    zone: RectangleZone
-
-    def __str__(self) -> str:
-        return rectangle_zone_summary(self.zone)
-
-    def __repr__(self) -> str:
-        return rectangle_zone_summary(self.zone, exact=True)
-
-
 def _wall_material_summaries(scheme: Scheme) -> dict[str, object]:
     """舊固定值與新構造清單轉成相同材料意義，僅供比較收集。
 
@@ -510,7 +495,7 @@ def _wall_material_summaries(scheme: Scheme) -> dict[str, object]:
     if scheme.scene.surface_zones_by_wall is not None:
         # 散射係數另列一格（:func:`_zone_scattering_cells`），材料那一格不因它變而多一列看不出差在哪的。
         return {f"{wall}.{zone}" if zone else wall:
-                _ZoneCell(value.model_copy(update={"scattering": None})) if isinstance(value, RectangleZone) else value
+                ZoneCell(value.model_copy(update={"scattering": None})) if isinstance(value, RectangleZone) else value
                 for wall, zones in scheme.scene.surface_zones_by_wall.items() for zone, value in wall_zone_rows(zones).items()}
     return {wall: fixed_material_summary(value)
             for wall, value in (scheme.scene.impedance_pa_s_per_m_by_wall or {}).items()}
@@ -570,7 +555,7 @@ def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
                 # 牆面一邊整面、一邊分區（或區代號不同）：缺的那一邊照實說，不寫成「未設定」。
                 missing = (("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
                            if path.startswith(_MATERIAL_PATH_PREFIX)
-                           else plan_missing_text(path) if path.startswith("scene.plan.")
+                           else plan_missing_text(path, b if path in left else a) if path.startswith("scene.plan.")
                            else _NO_ZONE_SCATTERING if path.startswith(_ZONE_SCATTERING_PREFIX) else "未設定")
                 a_text = _text(left[path], unit) if path in left else missing
                 b_text = _text(right[path], unit) if path in right else missing

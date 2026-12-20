@@ -20,6 +20,7 @@
   已乘散射的反射和上、整件吸音量用同一個 ε 進晚期一族（分母用平面算的各圖層面積），不進有限元素。
 - 牆面上的矩形分區（第四刀 d）：照外框那一面的座標切開平面的牆，每一區一個子圖層（:mod:`aosr.geometry.plan_zones`），
   材料與散射照那一區；鏡像法、晚期分格、有限元素網格都逐圖層，同一面牆的子圖層共用一個平面。
+- 斜牆分區（#2026，``corner_zones``）：照斜牆自己的座標切成「角名.區代號」子圖層，其餘同上；沒給散射的區跟它那一側的側牆。
 - 還不收：剛性牆（材料是 None）。
 """
 from __future__ import annotations
@@ -51,7 +52,7 @@ from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics import three_lane_report as report
 from aosr.physics.air_absorption import air_absorption_fraction, air_adjusted_absorption
 from aosr.physics.crossover import CrossoverWeights, crossover_weights
-from aosr.physics.fem_batch import solve_plan_fem_energies_many
+from aosr.physics.fem_batch import corner_zone_arguments, solve_plan_fem_energies_many
 from aosr.physics.furniture_paths import direct_path_blockers
 from aosr.physics.furniture_scene import (
     FurnitureLaneInputs, FurnitureReportInputs, FurnitureRows, furniture_absorption_area_m2, furniture_report_inputs, furniture_rows,
@@ -62,7 +63,9 @@ from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.plan_furniture import furniture_adjusted_layers, path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
-from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
+from aosr.physics.report_plan import (
+    CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, ordered_corner_zones, plan_limits,
+)
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.room_preparation import PlanSolved, RoomPreparation, checked_solved, furniture_records, room_key
@@ -81,20 +84,27 @@ class PlanRoom:
     plan: PlanWalls
     frame: PlanFrame
     limits: PlanLimits
-    # 外框牆名對那一面的矩形分區（只放有矩形的那幾面，照 Wall 的牆名排；第四刀 d）。
+    # 外框牆名對那一面的矩形分區（只放有矩形的那幾面，照 Wall 的牆名排；第四刀 d），接著斜牆的分區（#2026，角名照
+    # CORNERS 排）：兩種名字不重疊。斜牆分區住同一格而不另開一格，沒有斜牆分區的房間預備鑰匙（逐格收）才逐位不變。
     zones: tuple[tuple[str, tuple[RectangleZone, ...]], ...] = ()
 
     @classmethod
     def of(cls, plan: RoomPlan, room: Room, zones_by_wall: ZonesByWall | None = None) -> PlanRoom:
-        """報表輸入那一格平面（外框是 ``room``）換成這一型；界線用產品設定那一份，矩形分區照外框牆名收。"""
+        """報表輸入那一格平面（外框是 ``room``）換成這一型；界線用產品設定那一份，矩形分區照外框牆名收、斜牆分區照角名收。"""
         rectangles = tuple(
             (wall.wall_name(), cells) for wall in Wall.all()
             if (cells := tuple(cell for cell in (zones_by_wall or {}).get(wall.wall_name(), ())
                                if isinstance(cell, RectangleZone))))
-        return cls(plan.plan_walls(room), plan.frame(room), plan_limits(), rectangles)
+        return cls(plan.plan_walls(room), plan.frame(room), plan_limits(),
+                   rectangles + ordered_corner_zones(plan.corner_zones))
 
     def zone_map(self) -> dict[str, tuple[RectangleZone, ...]]:
-        return dict(self.zones)
+        """外框牆名對它的矩形分區（斜牆分區不在這裡，見 :meth:`corner_zone_map`）。"""
+        return {name: cells for name, cells in self.zones if name not in CORNERS}
+
+    def corner_zone_map(self) -> dict[str, tuple[RectangleZone, ...]]:
+        """角名對那一面斜牆自己的分區（#2026）；沒有就是空的。"""
+        return {name: cells for name, cells in self.zones if name in CORNERS}
 
     @property
     def height_m(self) -> float:
@@ -194,7 +204,8 @@ def _triangle_areas(faces: ShellFaces) -> dict[str, float]:
 def plan_faces(room: PlanRoom) -> ShellFaces:
     """平面描出來的房間殼的面（鏡像法用）；同一間房在行程裡只建一次，回傳的東西不准改。"""
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    shell = (zoned_room_shell(room.plan, room.height_m, room.limits, room.frame, room.zone_map(), snap_m=settings.weld_m)
+    shell = (zoned_room_shell(room.plan, room.height_m, room.limits, room.frame, room.zone_map(), snap_m=settings.weld_m,
+                              corner_zones=room.corner_zone_map())
              if room.zones else
              room.plan.room_shell(room.height_m, room.limits, frame=room.frame))
     return shell_faces(shell, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M,
@@ -213,7 +224,7 @@ def layer_impedance_rows(room: PlanRoom, layers: Sequence[str], materials_by_wal
                          corner_materials: CornerMaterials | None = None,
                          ) -> dict[str, float | tuple[complex, ...]]:
     """每個圖層的垂直入射阻抗（外框那一面的材料，或斜牆自己給的）；剛性牆照實拒收。"""
-    materials = PlanLayerMaterials.of(room.frame, layers, corner_materials, room.zone_map())
+    materials = PlanLayerMaterials.of(room.frame, layers, corner_materials, room.zone_map(), room.corner_zone_map())
     return _finite(materials.normal_impedances(materials_by_wall, frequencies_hz, density_kg_m3=density_kg_m3,
                                                sound_speed_m_s=sound_speed_m_s), materials)
 
@@ -256,7 +267,8 @@ class PlanRoomCase(NamedTuple):
     furniture: tuple[FurnitureRecord, ...] | None
 
     def layer_materials(self) -> PlanLayerMaterials:
-        return PlanLayerMaterials.of(self.room.frame, plan_faces(self.room).layers, dict(self.corners), self.room.zone_map())
+        return PlanLayerMaterials.of(self.room.frame, plan_faces(self.room).layers, dict(self.corners), self.room.zone_map(),
+                                     self.room.corner_zone_map())
 
     def key(self, scattering_by_wall: Mapping[Wall, WallScattering] | None) -> str:
         return room_key("plan", **self._asdict(), scattering_by_wall=scattering_by_wall)
@@ -502,7 +514,8 @@ def solve_plan_reports(
             plan=room.plan, frame=room.frame, limits=room.limits, candidates={"case": (dict(sources), dict(receivers))},
             wall_impedances=prepared.fem_wall_impedances, frequencies_hz=prepared.fem_frequencies_hz,
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
-            layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None)["case"]
+            layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None,
+            **corner_zone_arguments(room.corner_zone_map()))["case"]
     shared = _Shared(prepared, capability if capability is not None else plan_unchecked_capability(
         materials_by_wall, tuple(item.material for _, item in case.corners), room),
         source_model, *_lane_tables(prepared, scattering_by_wall), lanes)
