@@ -55,7 +55,7 @@ from aosr.gui.zone_construction import (
 from aosr.gui.zone_design import WHOLE_WALL_KEY, own_reason
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
-from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import (
     ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library,
@@ -215,6 +215,13 @@ def _zone_index(zones: Mapping[str, tuple[SurfaceZone, ...]], room: Room, wall: 
     raise ZoneMaterialError(f"{names[wall]}沒有「{zone}」這一區；畫面跟方案對不上，請重新打開方案")
 
 
+def _without_source_note(material: SurfaceMaterial) -> SurfaceMaterial:
+    """認是不是材料庫取代牆面的那一筆時，實測表的量測說明（``source_and_conditions``）不算：使用者在材料庫補一句出處，點列、底構造、
+    補值規則沒變，還是同一塊（PR #2029 第二輪審查：修前連說明一起比，比不到就當原牆，網頁把貼的那兩塊改記成用初始材質）。
+    其餘欄位照原值逐位比；只拿來比，回去的照舊是方案存的那一份。"""
+    return material.model_copy(update={"source_and_conditions": ""}) if isinstance(material, MeasuredImpedance) else material
+
+
 def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, zone: str,
            box: tuple[tuple[float, float], tuple[float, float]], replacements: Sequence[SurfaceMaterial] = ()) -> Origin:
     """這一區的原牆，順序同 1-5 的改善基準（``derive_baseline``）：指了原方案就照原方案；沒指時貼在原牆上的取它記的原牆；
@@ -228,7 +235,8 @@ def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, 
             raise ZoneMaterialError(str(exc)) from exc
     if isinstance(current, MountedOnWall):
         return Origin(current.wall, "unwrapped")
-    return Origin(current, "unknown" if current in replacements else "current")
+    bare = _without_source_note(current)
+    return Origin(current, "unknown" if any(bare == _without_source_note(item) for item in replacements) else "current")
 
 
 class ZoneChange(NamedTuple):
