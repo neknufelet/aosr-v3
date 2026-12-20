@@ -46,21 +46,25 @@ def scene_wall_materials(scheme: Scheme, *, capabilities: CapabilityTable,
 
 def _wall_materials_from_inputs(scheme: Scheme, inputs: ReportInput) -> dict[BoundaryKey, SurfaceMaterial]:
     """共用已驗過的逐對輸入；材料與面片序維持 scene_wall_materials 的讀法。斜牆分區（#2026 第二棒）取方案
-    ``scene.plan.corner_zones`` 那一區的 material（方案驗證已核過）。"""
+    ``scene.plan.corner_zones`` 那一區的 material（方案驗證已核過）。外框六面是六個固定阻抗（沒有分區清單，
+    #2026 第二棒 R1）時外框照整面那一路，取 solver_inputs 的 materials_by_wall。"""
     keys = scheme_patch_keys(scheme)
     if keys != boundary_patches():
-        zones = inputs.surface_zones_by_wall or {}
+        zones = inputs.surface_zones_by_wall
+        whole = solver_inputs(inputs).materials_by_wall if zones is None else {}
         plan = scheme.scene.plan
         corners = {} if plan is None else dict(ordered_corner_zones(plan.corner_zones))
-        return {key: _patch_material(key, zones, corners) for key in keys}
+        return {key: _patch_material(key, zones, whole, corners) for key in keys}
     return cast(dict[BoundaryKey, SurfaceMaterial], dict(solver_inputs(inputs).materials_by_wall))
 
 
-def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]],
+def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]] | None, whole: Mapping[Wall, SurfaceMaterial],
                     corners: Mapping[str, Sequence[RectangleZone]]) -> SurfaceMaterial:
     surface, zone = key
     if isinstance(surface, CornerWall):
         return next(cell.material for cell in corners[surface.name] if cell.id == zone)
+    if zones is None:
+        return whole[surface]
     return next(z.material for z in zones[surface.wall_name()]
                 if (isinstance(z, RectangleZone) and z.id == zone) or (not isinstance(z, RectangleZone) and not zone))
 

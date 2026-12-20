@@ -61,7 +61,9 @@ from aosr.gradient.material_gradient import (
 from aosr.materials.search_library import PresetMaterial
 from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
-from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import (
+    AirLayer, Assembly, ConstantImpedance, Layer, MountedOnWall, PorousLayer, SurfaceMaterial,
+)
 from aosr.gradient.surface_design import layer_with_extras
 from aosr.gradient.six_category_chain import design_scattering_overrides
 from aosr.materials.scattering import MaterialScattering
@@ -687,7 +689,8 @@ def exported_scene(scene: Scene, designs: Sequence[SurfaceDesign], theta: jax.Ar
 def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMaterial | None],
                                  replaced: dict[str, MaterialScattering | None]) -> Scene:
     """有分區的那一路：外框牆每一區照方案的區序寫回 ``surface_zones_by_wall``；斜牆分區（#2026 第二棒）每一區寫回
-    ``scene.plan.corner_zones``（區的座標、代號照留，只換材料與點名的散射）。面片名要跟方案逐一同序（外框在前、斜牆在後）。"""
+    ``scene.plan.corner_zones``（區的座標、代號照留，只換材料與點名的散射）。面片名要跟方案逐一同序（外框在前、斜牆在後）。
+    外框六面是六個固定阻抗（沒有分區清單，#2026 第二棒 R1）時先當成每面整面一區寫，寫完照方案格式自己折回六個數字。"""
     from aosr.gradient.boundary import named_materials
     from aosr.physics.report_plan import ordered_corner_zones
     from aosr.physics.report_surfaces import RectangleZone
@@ -708,7 +711,13 @@ def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMate
                 written["scattering"] = item.model_dump()
         return written
 
-    original = scene.surface_zones_by_wall or {}
+    original: Mapping[str, Sequence[BaseModel]]
+    if scene.surface_zones_by_wall is not None:
+        original = scene.surface_zones_by_wall
+    else:
+        fixed = scene.impedance_pa_s_per_m_by_wall or {}
+        original = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=ConstantImpedance(
+            impedance_pa_s_m=fixed[wall.wall_name()])),) for wall in Wall.all()}
     zones_by_wall = {wall.wall_name(): [row(zone, wall.wall_name() + ("@" + zone.id if isinstance(zone, RectangleZone) else ""))
                                         for zone in original[wall.wall_name()]] for wall in Wall.all()}
     corner_zones = {corner: [row(cell, f"{corner}@{cell.id}") for cell in cells]
@@ -735,10 +744,12 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
     方案格式沒有「剛性」的寫法（表面分區每面必須是一種材料，固定阻抗欄只收正數），所以真剛性面（None）拒收：
     替身與完整模型都把那一面當剛性算過，寫成任何別的材料，匯出的方案就不再是剛才驗過的那一組。其餘場景欄位不動。
     ``scattering``（鍵是面片名，整面就是牆名）點名的片連散射一起換，None 拿掉舊值；沒點名的片照留。
-    斜牆分區（「角名@區代號」，#2026 第二棒）寫回 ``scene.plan.corner_zones``（見 :func:`_zoned_scene`）。
+    斜牆分區（「角名@區代號」，#2026 第二棒）寫回 ``scene.plan.corner_zones``（見 :func:`_zoned_scene`）：場景切了斜牆分區
+    就照場景核完整面片清單（外框在前、斜牆分區在後），只給六面外框、漏了斜牆分區一律拒收（#2026 第二棒 R1）。
     """
     replaced = dict(scattering or {})
-    if any(isinstance(key, tuple) and key[1] for key in materials):
+    corner_zoned = scene.plan is not None and bool(scene.plan.corner_zones)
+    if corner_zoned or any(isinstance(key, tuple) and key[1] for key in materials):
         return _zoned_scene(scene, materials, replaced)
     whole_wall_materials(scene.surface_zones_by_wall or {})
     by_key = cast(Mapping[BoundaryKey, SurfaceMaterial | None], materials)
