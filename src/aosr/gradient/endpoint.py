@@ -61,9 +61,7 @@ from aosr.gradient.material_gradient import (
 from aosr.materials.search_library import PresetMaterial
 from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
-from aosr.materials.construction_models import (
-    AirLayer, Assembly, ConstantImpedance, Layer, MountedOnWall, PorousLayer, SurfaceMaterial,
-)
+from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
 from aosr.gradient.surface_design import layer_with_extras
 from aosr.gradient.six_category_chain import design_scattering_overrides
 from aosr.materials.scattering import MaterialScattering
@@ -690,7 +688,8 @@ def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMate
                                  replaced: dict[str, MaterialScattering | None]) -> Scene:
     """有分區的那一路：外框牆每一區照方案的區序寫回 ``surface_zones_by_wall``；斜牆分區（#2026 第二棒）每一區寫回
     ``scene.plan.corner_zones``（區的座標、代號照留，只換材料與點名的散射）。面片名要跟方案逐一同序（外框在前、斜牆在後）。
-    外框六面是六個固定阻抗（沒有分區清單，#2026 第二棒 R1）時先當成每面整面一區寫，寫完照方案格式自己折回六個數字。"""
+    外框六面是六個固定阻抗（沒有分區清單，#2026 第二棒 R1）時每面當整面一區寫（材料一律換成傳進來的那一份，
+    用不到原本的數字），寫完照方案格式自己折回六個數字。"""
     from aosr.gradient.boundary import named_materials
     from aosr.physics.report_plan import ordered_corner_zones
     from aosr.physics.report_surfaces import RectangleZone
@@ -698,12 +697,12 @@ def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMate
     given_by_name = named_materials(materials)
     expected: list[str] = []
 
-    def row(zone: BaseModel, name: str) -> dict[str, object]:
+    def row(zone: Mapping[str, object], name: str) -> dict[str, object]:
         expected.append(name)
         material = given_by_name.get(name)
         if material is None:
             raise ValueError(f"方案牆面要每個面片都有構造；缺或剛性：{name}")
-        written = {**zone.model_dump(), "material": material.model_dump()}
+        written = {**zone, "material": material.model_dump()}
         if name in replaced:
             item = replaced.pop(name)
             written.pop("scattering", None)
@@ -711,16 +710,13 @@ def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMate
                 written["scattering"] = item.model_dump()
         return written
 
-    original: Mapping[str, Sequence[BaseModel]]
-    if scene.surface_zones_by_wall is not None:
-        original = scene.surface_zones_by_wall
-    else:
-        fixed = scene.impedance_pa_s_per_m_by_wall or {}
-        original = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=ConstantImpedance(
-            impedance_pa_s_m=fixed[wall.wall_name()])),) for wall in Wall.all()}
-    zones_by_wall = {wall.wall_name(): [row(zone, wall.wall_name() + ("@" + zone.id if isinstance(zone, RectangleZone) else ""))
-                                        for zone in original[wall.wall_name()]] for wall in Wall.all()}
-    corner_zones = {corner: [row(cell, f"{corner}@{cell.id}") for cell in cells]
+    original = scene.surface_zones_by_wall
+    frame: dict[str, list[tuple[dict[str, object], str]]] = {
+        wall.wall_name(): [({"area": "whole_wall"}, wall.wall_name())] if original is None else
+        [(zone.model_dump(), wall.wall_name() + ("@" + zone.id if isinstance(zone, RectangleZone) else ""))
+         for zone in original[wall.wall_name()]] for wall in Wall.all()}
+    zones_by_wall = {wall: [row(zone, name) for zone, name in cells] for wall, cells in frame.items()}
+    corner_zones = {corner: [row(cell.model_dump(), f"{corner}@{cell.id}") for cell in cells]
                     for corner, cells in ordered_corner_zones(None if scene.plan is None else scene.plan.corner_zones)}
     if tuple(given_by_name) != tuple(expected) or replaced:
         raise ValueError("匯出材料的面片清單與輸入方案不同")
