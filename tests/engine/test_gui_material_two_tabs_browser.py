@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import _fields, _tuning_sample
 
@@ -33,7 +33,7 @@ def _press_save(page: Page) -> None:
 
 def test_a_stale_tab_does_not_overwrite_the_newer_save(tmp_path: Path, browser: Browser) -> None:
     entry = construction(id=ID, label="兩分頁試板")
-    with real_server(tmp_path) as base:
+    with shared_real_server(tmp_path) as base:
         with _open(browser, f"{base}/materials") as first:
             a = first.page
             assert a.request.put(f"{base}/api/materials/{ID}", data=entry, headers={"If-None-Match": "*"}).ok
@@ -62,7 +62,7 @@ def test_a_stale_tab_does_not_overwrite_the_newer_save(tmp_path: Path, browser: 
 def test_a_lost_reply_alone_still_counts_as_saved(tmp_path: Path, browser: Browser) -> None:
     """同一條的另一半：沒有別的分頁，只是回覆丟了；再按一次儲存，檔裡那一筆就是這一份，算存好、不報錯。"""
     entry = construction(id=ID, label="兩分頁試板")
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/{ID}", data=entry, headers={"If-None-Match": "*"}).ok
         page.goto(f"{base}/materials/designer?id={ID}")
@@ -85,7 +85,7 @@ def test_an_untouched_stale_tab_neither_reverts_nor_recreates(tmp_path: Path, br
     """Astra 補審 #1257-5、#1253-6（同一個洞）：A、B 同開一筆；B 把流阻存成 20000（或刪掉），A 什麼都沒改按儲存，
     修前整筆送回去：流阻退回原值、刪掉的被建回來。現在一樣擋下，檔裡留 B 的樣子。"""
     library = tmp_path / "materials.json"
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample(False),
                                 headers={"If-None-Match": "*"}).ok

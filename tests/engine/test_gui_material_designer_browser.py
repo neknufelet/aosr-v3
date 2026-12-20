@@ -12,14 +12,14 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route,
 
 from aosr.materials.library import SCHEMA_VERSION, load_user_library
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare
 
 
 @contextmanager
 def _designer(folder: Path, browser: Browser, width: int = 1440) -> Iterator[tuple[Page, str]]:
-    with real_server(folder) as base, _open(browser, f"{base}/materials", viewport_width=width) as watched:
+    with shared_real_server(folder) as base, _open(browser, f"{base}/materials", viewport_width=width) as watched:
         page = watched.page
         page.locator("#tab-optimizable").click()
         new = page.get_by_role("button", name="＋ 自己做一個", exact=True)
@@ -546,7 +546,7 @@ def test_inplace_source_recorded_once(tmp_path: Path, browser: Browser, provenan
 @pytest.mark.parametrize("second_collision", [False, True])
 def test_id_collision_retries_once(tmp_path: Path, browser: Browser, second_collision: bool) -> None:
     original = construction(id="weave", label="自編布樣")
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/weave", data=original).ok
         page.goto(f"{base}/materials/designer?copy=weave")
@@ -910,7 +910,7 @@ def test_switch_kind_keeps_original_entry(tmp_path: Path, browser: Browser, comp
 
 
 def test_tuning_save_reports_server_cavity_floor_verbatim(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         entry = _tuning_sample()
         assert page.request.put(f"{base}/api/materials/woven_sample", data=entry).ok

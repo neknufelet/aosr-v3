@@ -12,9 +12,22 @@ from functools import partial
 
 import pytest
 
+from playwright.sync_api import Browser, sync_playwright
+
 from aosr import runtime
 from aosr.search import timings
 from tests.engine._identity_memo import apply_identity_memo
+
+
+@pytest.fixture(scope="session")
+def _playwright_browser() -> Iterator[Browser]:
+    """每個 pytest 工人整輪只啟動一次 Chromium（#2032）；各題一律走獨立 BrowserContext。"""
+    with sync_playwright() as playwright:
+        launched = playwright.chromium.launch()
+        try:
+            yield launched
+        finally:
+            launched.close()
 
 
 @pytest.fixture(autouse=True, scope="session")
