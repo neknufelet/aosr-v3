@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import cast
 
 import numpy as np
 import pytest
@@ -17,7 +19,7 @@ from aosr.physics.fem_helmholtz import Impedance, assemble_helmholtz_system, ass
 from aosr.physics.fem_reduced import FullOperators, FullSolver
 from aosr.physics import fem_full_batch
 from aosr.physics.fem_helmholtz import _complex_csr
-from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKey
+from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKey, WallPatchKey
 from aosr.reporting.fem_reduced_scheme import export_operators
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
@@ -49,8 +51,10 @@ def _same_bits(new: csr_matrix[np.complex128], old: csr_matrix[np.complex128]) -
 def _old_zoned(operators: FullOperators, frequency_hz: float,
                values: dict[PatchKey, Impedance | None]) -> csr_matrix[np.complex128]:
     """#1612 之前 ``FullSolver.system`` 分區那一條，原樣抄來當答案。"""
+    # 長方體只有外框牆鍵：只收窄型別給型別檢查器看（#2026 第二棒面片鍵多了斜牆），執行時什麼都不做。
+    walls = cast(Mapping[WallPatchKey, Impedance | None], values)
     zones: dict[Wall, dict[str, Impedance]] = {}
-    for (wall, zone), value in values.items():
+    for (wall, zone), value in walls.items():
         if zone:
             assert value is not None
             zones.setdefault(wall, {})[zone] = value
@@ -59,7 +63,7 @@ def _old_zoned(operators: FullOperators, frequency_hz: float,
         for wall, named in zones.items()})
     return assemble_zoned_helmholtz_system(
         ordered_p2, frequency_hz=frequency_hz,
-        wall_impedances={wall: value for (wall, zone), value in values.items() if not zone},
+        wall_impedances={wall: value for (wall, zone), value in walls.items() if not zone},
         zone_impedances=zones, density_kg_m3=operators.density_kg_m3, sound_speed_m_s=operators.sound_speed_m_s)
 
 
