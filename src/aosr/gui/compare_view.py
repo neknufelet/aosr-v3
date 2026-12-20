@@ -33,8 +33,8 @@ from aosr.reporting.display import (
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.furniture_display import furniture_material_lines
 from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_zone_summary, wall_zone_rows
-from aosr.gui.wall_words import wall_words
-from aosr.gui.compare_plan import ScatteringCell, collect_plan, plan_missing_text
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.compare_plan import CORNER_PREFIX, RECTANGLE, ScatteringCell, collect_plan, plan_missing_text
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.reporting.scheme import RoomPlacement, Scheme
@@ -355,7 +355,7 @@ def _collect_scheme(scheme: Scheme, into: dict[str, object],
                     wall_materials: bool = False, walls: Mapping[str, str] = WALLS) -> None:
     room = scheme.scene.room_m
     into.update({f"scene.room_m.{axis}": getattr(room, axis) for axis in ("Lx", "Ly", "Lz")})
-    collect_plan(scheme, into, labels, walls)
+    _collect_room_plan(scheme, into, labels, walls)
     for field in ("sound_speed_m_s", "density_kg_m3", "reflection_order_k"):
         into[f"scene.{field}"] = getattr(scheme.scene, field)
     low_axis = scheme.scene.low_frequency_axis
@@ -536,6 +536,46 @@ def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str
     return cells
 
 
+_CORNER_ZONE_PREFIX = "scene.plan.corner_zones."
+
+
+def _collect_room_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tuple[str, str]],
+                       walls: Mapping[str, str]) -> None:
+    """房型那幾列（:func:`~aosr.gui.compare_plan.collect_plan`）再接斜牆分區（#2026）。
+
+    斜牆分區比法同牆面分區：一區一格（鍵「角名.區代號」，位置與材料，散射拿掉），帶散射的那一區另一格（鍵再接「.scattering」）。
+    沒分區的方案一格都沒有，舊方案比起來跟以前一樣。"""
+    collect_plan(scheme, into, labels, walls)
+    plan = scheme.scene.plan
+    for corner, zones in ((plan.corner_zones if plan is not None else None) or {}).items():
+        for zone in zones:
+            path, name = f"{_CORNER_ZONE_PREFIX}{corner}.{zone.id}", f"{CORNER_WORDS[corner]} › 分區 {zone.id}"
+            into[path], labels[path] = _ZoneCell(zone.model_copy(update={"scattering": None})), (name, "")
+            if zone.scattering is not None:
+                into[f"{path}.scattering"] = ScatteringCell(zone.scattering)  # 比原始係數（審查 4a 16）
+                labels[f"{path}.scattering"] = (f"{name}散射", "")
+
+
+def _corner_missing_text(absent: Scheme, path: str) -> str | None:
+    """斜牆那幾列在沒有它的那一邊（``absent``）寫什麼（#2026）：同一角另有分區、整面一種材質，或都沒給（跟側牆），照實說；
+    整面材質那一列在分了區的那一邊寫「分區（見各區）」。不是這幾種回 None，照原本的寫法。"""
+    plan = absent.scene.plan
+    if path.startswith(_CORNER_ZONE_PREFIX):
+        if plan is None:
+            return RECTANGLE
+        corner, zone, *rest = path.removeprefix(_CORNER_ZONE_PREFIX).split(".")
+        ids = {item.id for name, items in (plan.corner_zones or {}).items() if name == corner for item in items}
+        if rest and zone in ids:
+            return "沒帶（照側牆）"
+        if ids:
+            return "沒有這一區"
+        return "整面一種材質" if corner in (plan.corner_materials or {}) else "跟側牆一樣"
+    if path.startswith(CORNER_PREFIX) and plan is not None and path.removeprefix(CORNER_PREFIX).split(".")[0] in (
+            plan.corner_zones or {}):
+        return "分區（見各區）"
+    return None
+
+
 def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
     """按方案欄位逐一比較，與聲學評估無關。"""
     left: dict[str, object] = {}
@@ -568,7 +608,9 @@ def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
             else:
                 unit = labels[path][1]
                 # 牆面一邊整面、一邊分區（或區代號不同）：缺的那一邊照實說，不寫成「未設定」。
-                missing = (("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
+                corner_missing = _corner_missing_text(b if path in left else a, path)
+                missing = (corner_missing if corner_missing is not None
+                           else ("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
                            if path.startswith(_MATERIAL_PATH_PREFIX)
                            else plan_missing_text(path) if path.startswith("scene.plan.")
                            else _NO_ZONE_SCATTERING if path.startswith(_ZONE_SCATTERING_PREFIX) else "未設定")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import math
 from dataclasses import fields, is_dataclass
 from typing import TypeAlias, cast, get_args, get_origin
 
@@ -47,6 +48,12 @@ EXEMPTIONS = {
     "side_panels[].yaw_deg": _SIDE_PANEL_PENDING,
     "side_panels[].tilt_deg": _SIDE_PANEL_PENDING,
     "side_panels[].material": _SIDE_PANEL_PENDING,
+    # 斜牆分區（#2026）的一區跟牆面分區的矩形同一型：材料那四格 Literal 同上；area 只收矩形，沒有方案改得到。
+    "scene.plan.corner_zones[][].area": "斜牆分區只收矩形（Literal 固定 rectangle）；整面一種材質改給 corner_materials，兩種互換由 _corner_zone_fields 驗。",
+    "scene.plan.corner_zones[][].material.fill_rule": "同牆面分區：Literal 只收第一版補值規則；實測格式考卷拒收其他值，預設值隨方案保存。",
+    "scene.plan.corner_zones[][].material.base_assembly.kind": "同牆面分區：底構造只收 Assembly；實測格式考卷拒收固定阻抗與巢狀實測表。",
+    "scene.plan.corner_zones[][].material.wall.fill_rule": "同牆面分區：原牆是實測表時 Literal 只收第一版補值規則，預設值隨方案保存。",
+    "scene.plan.corner_zones[][].material.wall.base_assembly.kind": "同牆面分區：原牆是實測表時底構造只收 Assembly。",
 }
 
 
@@ -120,6 +127,7 @@ def test_every_scheme_model_field_is_compared_or_has_named_reason(scheme_pair: t
     seen.update(_rectangle_fields(scheme))
     seen.update(_plan_fields(document))
     seen.update(_corner_material_fields(document))
+    seen.update(_corner_zone_fields(document))
     seen.update(_zone_scattering_fields())
     assert _leaves(Scheme) == seen | EXEMPTIONS.keys()
     assert all(EXEMPTIONS.values())
@@ -184,6 +192,84 @@ def _corner_material_fields(document: dict[str, Json]) -> set[str]:
                     (*corner, "back_left", "scattering", "bands", 1, "frequency_hz"), 4000.0)
     assert {row.path for row in scheme_differences(banded, moved)} == {f"{left}.scattering"}
     return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_materials[].")}
+
+
+def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
+    """斜牆分區（#2026）比法同牆面分區：一區一列（位置與材料，整區模型比、不是比印出來的字），散射另一列，只列改到的那幾區；
+    材料每一格比不比得出來，跟 :func:`_corner_material_fields` 同一個理由，這裡逐類各改一次證明接上了。
+    一邊沒有那一區時照實寫：跟側牆一樣、整面一種材質、沒有這一區、沒帶散射；整面材質那一列在分區那一邊寫「分區（見各區）」。"""
+    from tests.engine.test_measured_impedance import measured
+
+    width = math.hypot(0.8, 0.8)
+    height = cast(float, cast(dict[str, Json], cast(dict[str, Json], document["scene"])["room_m"])["Lz"])
+    cut: dict[str, Json] = {"along_end_m": 0.8, "along_side_m": 0.8}
+    zero: dict[str, Json] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan: dict[str, Json] = {"front_wall": "x0", **{part: {"front_inset_m": 0.0, "back_inset_m": 0.0} for part in ("left", "right")},
+                             "front_left": dict(zero), "front_right": dict(zero), "back_left": dict(cut), "back_right": dict(cut)}
+    board: Json = {"kind": "assembly", "layers": [{"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
+                                                  {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"}
+    constant: Json = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+
+    def two(axis: str, at: float) -> Json:
+        """兩區：沿 u 或 v 在 ``at`` 切一刀（另一軸給整段），a 區板、b 區固定阻抗。"""
+        u, v = (0.0, width), (0.0, height)
+        cells = [((0.0, at), v), ((at, width), v)] if axis == "u" else [(u, (0.0, at)), (u, (at, height))]
+        return [{"area": "rectangle", "id": name, "u_m": [us[0], us[1]], "v_m": [vs[0], vs[1]], "material": material}
+                for name, (us, vs), material in zip(("a", "b"), cells, (board, constant), strict=True)]
+
+    data = deepcopy(document)
+    cast(dict[str, Json], data["scene"])["plan"] = plan
+    bare = Scheme.model_validate(data)
+    zones = ("scene", "plan", "corner_zones")
+    split = _change(data, zones, {"back_left": two("u", width / 2)})
+    split_document = cast(dict[str, Json], split.model_dump(mode="json"))
+    left = "scene.plan.corner_zones.back_left"
+    # 一邊沒分區：分區那幾列在另一邊寫「跟側牆一樣」（那一角沒有自己的材質）。
+    rows = scheme_differences(bare, split)
+    assert [(row.path, row.a_text) for row in rows] == [(f"{left}.a", "跟側牆一樣"), (f"{left}.b", "跟側牆一樣")]
+    # 整面一種材質（corner_materials）對分區（area 能換的另一種）：整面那一列寫「分區（見各區）」，分區那幾列寫「整面一種材質」。
+    whole = _change(data, ("scene", "plan", "corner_materials"), {"back_left": {"material": board}})
+    for one, other, ours, theirs in ((whole, split, "a_text", "b_text"), (split, whole, "b_text", "a_text")):
+        rows_by_path = {row.path: row for row in scheme_differences(one, other)}
+        assert set(rows_by_path) == {"scene.plan.corner_materials.back_left.material", f"{left}.a", f"{left}.b"}
+        assert getattr(rows_by_path["scene.plan.corner_materials.back_left.material"], theirs) == "分區（見各區）"
+        assert {getattr(rows_by_path[f"{left}.{zone}"], ours) for zone in ("a", "b")} == {"整面一種材質"}
+    vertical = _change(data, zones, {"back_left": two("v", 1.0)})
+    cases: tuple[tuple[Scheme, tuple[str | int, ...], Json, set[str]], ...] = (
+        (split, (*zones, "back_left", 1, "id"), "renamed", {f"{left}.b", f"{left}.renamed"}),
+        (split, (*zones, "back_left"), two("u", width * 0.4), {f"{left}.a", f"{left}.b"}),
+        (vertical, (*zones, "back_left"), two("v", 1.2), {f"{left}.a", f"{left}.b"}),
+        (split, (*zones, "back_left", 0, "material", "layers", 1, "thickness_m"), 0.2, {f"{left}.a"}),
+        (split, (*zones, "back_left", 0, "material", "layers", 0), {"kind": "air", "thickness_m": 0.1}, {f"{left}.a"}),
+        (split, (*zones, "back_left", 0, "material"), constant, {f"{left}.a"}),
+        (split, (*zones, "back_left", 1, "material", "impedance_pa_s_m"), 1300.0, {f"{left}.b"}),
+        (split, (*zones, "back_left", 0, "material"), cast(Json, measured()), {f"{left}.a"}),
+        (split, (*zones, "back_left", 0, "scattering"), {"value": 0.3, "source": "考卷"}, {f"{left}.a.scattering"}),
+        (split, (*zones, "back_right"), two("u", width / 2),
+         {"scene.plan.corner_zones.back_right.a", "scene.plan.corner_zones.back_right.b"}),
+    )
+    for start, path, value, expected in cases:
+        changed = _change(cast(dict[str, Json], start.model_dump(mode="json")), path, value)
+        for one, other in ((start, changed), (changed, start)):
+            rows = scheme_differences(one, other)
+            assert {row.path for row in rows} == expected, path
+            assert all(row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text for row in rows), path
+    # 那一區沒帶散射的那一邊寫「沒帶（照側牆）」；散射的數、出處、逐頻帶每一格各改一次，只出那一區的散射一列。
+    cell = (*zones, "back_left", 0, "scattering")
+    one = _change(split_document, cell, {"value": 0.3, "source": "考卷"})
+    assert [(row.path, row.a_text) for row in scheme_differences(split, one)] == [(f"{left}.a.scattering", "沒帶（照側牆）")]
+    banded = _change(split_document, cell, {"bands": [{"frequency_hz": 500.0, "value": 0.2},
+                                                      {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
+    one_document = cast(dict[str, Json], one.model_dump(mode="json"))
+    banded_document = cast(dict[str, Json], banded.model_dump(mode="json"))
+    for start, start_document, path, value in ((one, one_document, (*cell, "value"), 0.4),
+                                               (one, one_document, (*cell, "source"), "考卷二"),
+                                               (banded, banded_document, (*cell, "bands", 1, "value"), 0.7),
+                                               (banded, banded_document, (*cell, "bands", 1, "frequency_hz"), 4000.0)):
+        rows = scheme_differences(start, _change(start_document, path, value))
+        assert [row.path for row in rows] == [f"{left}.a.scattering"], path
+        assert rows[0].a_text != rows[0].b_text, path
+    return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_zones[][].")} - EXEMPTIONS.keys()
 
 
 def _rectangle_fields(scheme: Scheme) -> set[str]:
