@@ -1,5 +1,6 @@
 """#2024 顯卡省記憶體：同材質固定面片與斜牆載入期合併、晚期衰減最大根與晚期能量穩態解／逐階轉移逐頻解加反傳重算、
-自動分批照合併後份數。
+自動分批照合併後份數。審查第 1 輪補：高吸音尾巴對正式 Python、份數相同組員不同的合併裝置常數拒收、分組序號與
+``patches=`` 的型別防呆。
 
 數字住冷行程雙精度探針 ``_gpu_memory_2024_probe``（合成斜牆分區房＋合成替身，不用真實房間）；
 計算圖結構與分批公式直接在考卷行程看。容差只用登記簿的尺與既有梯度尺，不另立門檻。
@@ -127,7 +128,47 @@ def test_bad_groupings_are_refused(measured: Record) -> None:
     assert "不全是同一種固定材料" in cast(str, rejections["different"])
     assert "各恰好一次" in cast(str, rejections["missing"])
     assert "逐位相同" in cast(str, rejections["layers"])
-    assert "份數跟面片合併分組不同" in cast(str, rejections["device"])
+    # 有分組卻交單獨一份裝置常數（不是 merged_device_constants 綁成的那一包）：不管份數合不合都拒收（審查第 1 輪）。
+    assert "merged_device_constants" in cast(str, rejections["device"])
+
+
+def _refused(case: object, kind: str = "ValueError") -> str:
+    record = cast(Record, case)
+    assert record["outcome"] == "refused" and record["type"] == kind, record
+    return cast(str, record["message"])
+
+
+def test_stale_merged_constants_with_same_count_but_different_members_are_refused(measured: Record) -> None:
+    """審查第 1 輪擋項 2：兩份合法分組都是 5 片加 1 斜牆、組員不同；拿 A 合併的裝置常數配 B 的分組，舊程式只核份數就收下、
+    J 靜默算錯。單獨一份常數、或 A 綁成的那一包配 B，都要拒收；B 自己綁的那一包照收，J 跟主機上照 B 相加的逐位相同。"""
+    stale = _section(measured, "stale")
+    assert stale["counts"] == [6, 6] and stale["good_finite"] is True
+    assert "merged_device_constants" in _refused(stale["plain_same_count"])
+    assert "組員" in _refused(stale["bound_other_grouping"])
+    matching = cast(Record, stale["bound_matching"])
+    assert matching["outcome"] == "accepted" and matching["value"] == stale["good_value"], matching
+
+
+def test_merged_constants_from_another_surrogate_or_without_groups_are_refused(measured: Record) -> None:
+    """別份替身（同形狀、矩陣不同）建的那一包，或交了合併包卻沒交分組，都不准用。"""
+    stale = _section(measured, "stale")
+    assert "替身" in _refused(stale["bound_other_surrogate"])
+    assert "分組" in _refused(stale["bound_without_groups"])
+
+
+def test_group_indices_must_be_plain_complete_ordered_integers(measured: Record) -> None:
+    """兩條分組檢查共用同一套規則（審查第 1 輪防呆）：空組、重複、漏片、超界、錯序拒收（ValueError）；布林與非整數序號拒收
+    （TypeError，0.9、1.2 不准被截成 0、1）；合法分組與 numpy 整數照收。"""
+    indices = _section(measured, "indices")
+    for name in ("valid", "numpy_int"):
+        for path in ("check", "merge"):
+            assert cast(Record, cast(Record, indices[name])[path])["outcome"] == "accepted", (name, path, indices[name])
+    structure = ("empty_group", "duplicate", "missing", "out_of_range", "unordered_inside", "unordered_groups",
+                 "layers_empty", "layers_unordered")
+    types = ("bool", "float_whole", "float_truncated", "numpy_float", "layers_bool", "layers_float")
+    for name in (*structure, *types):
+        for path in ("check", "merge"):
+            _refused(cast(Record, indices[name])[path], "TypeError" if name in types else "ValueError")
 
 
 def test_processor_double_path_does_not_merge(measured: Record) -> None:
@@ -221,13 +262,21 @@ def test_late_decay_t20_and_gradient_match_all_at_once(measured: Record) -> None
 # ---- 晚期能量穩態解與逐階轉移逐頻 ----
 
 RECOMPUTE = frozenset({"remat", "remat2", "checkpoint"})
+STEP = 2
+"""逐頻迴圈每步至多幾點：處理器上留兩點的批次維，跟一次疊起來那版走同一個批次乘法核心（審查第 1 輪，尾巴末位）。"""
 
 
 def test_late_energy_systems_are_solved_one_frequency_at_a_time_with_recompute() -> None:
-    """抓：晚期能量穩態解 (I−R_f)y=E 或逐階轉移 T_f 又一次疊成（頻點數×P×P），或反傳不重算、把每頻 LU 全留著。"""
+    """抓：晚期能量穩態解 (I−R_f)y=E 或逐階轉移 T_f 又一次疊成（頻點數×P×P），或反傳不重算、把每頻 LU 全留著。
+    任何 P×P 的三維陣列至多兩份（每步兩點；反傳時不隨頻點變的 ``F[None]`` 廣播會被提到迴圈外，只有一份），
+    不准出現頻點數那一維；LU 與 P×P 乘法都在逐頻迴圈裡、反傳重算。"""
     geometry = late_energy_jax.late_energy_geometry(Room(4.5, 3.5, 2.6), 2)
     patches = int(np.asarray(geometry.patch_areas).shape[0])
-    alpha = jnp.full((6, 30), 0.1)
+    frequencies = 30
+    alpha = jnp.full((6, frequencies), 0.1)
+
+    def per_step(shape: tuple[int, ...]) -> bool:
+        return shape == (patches, patches) or (len(shape) == 3 and shape[1:] == (patches, patches) and shape[0] <= STEP)
 
     def energy(values: jax.Array) -> jax.Array:
         return jnp.sum(late_energy_jax.late_energy_arrays(geometry, values).late_reverberant_energy)
@@ -238,30 +287,58 @@ def test_late_energy_systems_are_solved_one_frequency_at_a_time_with_recompute()
 
     for function in (energy, orders):
         forward, backward = jax.make_jaxpr(function)(alpha), jax.make_jaxpr(jax.grad(function))(alpha)
-        stacked = [shape for expression in (forward, backward) for shape, _ in _paths(expression, None)
-                   if len(shape) == 3 and shape[1:] == (patches, patches)]
-        assert stacked == [], (function.__name__, stacked)
+        stacked = [(shape, inside) for expression in (forward, backward) for shape, inside in _paths(expression, None)
+                   if len(shape) >= 3 and shape[-2:] == (patches, patches)]
+        assert all(per_step(shape) for shape, _ in stacked), (function.__name__, stacked)
+        assert not any(frequencies in shape for shape, _ in stacked), (function.__name__, stacked)
         factorizations = _paths(backward, "lu")
-        assert factorizations and all(shape == (patches, patches) for shape, _ in factorizations), factorizations
+        assert factorizations and all(per_step(shape) for shape, _ in factorizations), factorizations
         assert any(RECOMPUTE & set(inside) for _, inside in factorizations), factorizations
-        products = [inside for shape, inside in _paths(backward, "dot_general") if shape == (patches, patches)]
+        products = [inside for shape, inside in _paths(backward, "dot_general") if per_step(shape)]
         assert products and all("scan" in inside for inside in products), products
         assert any(RECOMPUTE & set(inside) for inside in products), products
 
 
 def test_late_energy_per_frequency_matches_all_at_once(measured: Record) -> None:
-    """逐頻對一次疊起來（舊寫法）：整面列與逐格吸音率兩種輸入，晚期能量照 ``late_energy_jax_vs_numpy``、
-    逐階能量與尾巴照 ``late_family_jax_vs_python``，兩個純量的梯度在既有梯度尺內。"""
+    """逐頻對一次疊起來（舊寫法）：整面列與逐格吸音率兩種輸入，30 頻、7 頻（奇數，最後一步回頭重疊）與單一頻點，
+    晚期能量照 ``late_energy_jax_vs_numpy``、逐階能量與尾巴照 ``late_family_jax_vs_python``，晚期能量、每一階、尾巴各自的梯度在既有梯度尺內。"""
     late = _section(measured, "late_energy")
     assert cast(int, late["old_traced"]) > 0
     energy_ruler, family_ruler = contract_value("late_energy_jax_vs_numpy"), contract_value("late_family_jax_vs_python")
-    for name in ("walls", "patches"):
+    for name in ("walls", "patches", "walls_odd", "patches_odd", "walls_single"):
         case = cast(Record, late[name])
         relative = cast(dict[str, float], case["value_relative"])
         assert relative["raw"] <= energy_ruler and relative["late"] <= energy_ruler, (name, relative)
         assert max(relative["total"], relative["by_order"], relative["tail"]) <= family_ruler, (name, relative)
-        assert all(margin <= 1.0 for margin in cast(dict[str, float], case["gradient_margin"]).values()), (name, case)
+        margins = cast(dict[str, float], case["gradient_margin"])
+        # 晚期能量一個、每一階各一個、尾巴一個，各自求梯度（同權重加總會抵消逐階分配的變化）。
+        assert sorted(margins) == sorted(["energy_gradient", "order_1_gradient", "order_2_gradient", "order_3_gradient",
+                                          "tail_gradient"]), margins
+        assert all(margin <= 1.0 for margin in margins.values()), (name, case)
         assert case["finite"] is True
+
+
+def test_high_absorption_tail_matches_python_within_the_family_ruler(measured: Record) -> None:
+    """審查第 1 輪擋項 1 的兩個反例（24 格、K=3）：六面兩頻全 α=0.9999，與 rng(2028) 的 α≈0.948～0.970 三頻。
+    尾巴＝總量減前三階，兩數只差末幾位；照審查重現腳本比第一頻（總量、每一階、尾巴），對正式
+    ``solve_late_energy_by_order`` 逐格守 ``late_family_jax_vs_python``，不放寬。亂數那組第 2、3 頻一次疊起來的舊寫法本來就超尺，
+    交給下一題的「不准比舊寫法退步」。"""
+    high = _section(measured, "high_absorption")
+    ruler = contract_value("late_family_jax_vs_python")
+    for name in ("uniform_0.9999", "rng_2028"):
+        case = cast(Record, cast(Record, high["cases"])[name])
+        assert case["invalid"] is False, (name, case)
+        error = case["current_error"]
+        assert error is not None and cast(float, error) <= ruler, (name, case)
+
+
+def test_high_absorption_sweep_has_no_regression_against_all_at_once(measured: Record) -> None:
+    """110 個高吸音樣本跟一次疊成 (F,P,P) 的舊寫法同場對正式 Python：舊寫法守得住 2^-39 的，新寫法也要守得住。
+    有些樣本舊寫法本來就超尺（尾巴薄到只剩末位），那些不算回歸，但守得住的不能是 0 筆（不然比較是空的）。"""
+    high = _section(measured, "high_absorption")
+    assert high["samples"] == 110 and cast(int, high["old_traced"]) > 0
+    assert cast(int, high["old_within"]) > 0
+    assert high["regressed"] == [], high["regressed"]
 
 
 # ---- 自動分批照合併後份數 ----
@@ -311,3 +388,15 @@ def test_merged_operator_count_must_be_within_the_surrogate(monkeypatch: pytest.
             frequency_batch_for(None, model, single_precision=True, patches=patches)
     assert frequency_batch_for(None, model, single_precision=True, patches=LARGE_PATCHES + LARGE_LAYERS) == 3
     assert frequency_batch_for(7, model, single_precision=True, patches=MERGED) == 7
+
+
+def test_merged_operator_count_must_be_an_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``patches=`` 只收整數（審查第 1 輪防呆）：1.25、True、numpy 浮點不准默默照公式算出批量；手填批量也一樣先核型別。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
+    model = _large_model()
+    for patches in (1.25, True, False, np.float64(MERGED), "18"):
+        with pytest.raises(TypeError, match="整數"):
+            frequency_batch_for(None, model, single_precision=True, patches=cast(int, patches))
+        with pytest.raises(TypeError, match="整數"):
+            frequency_batch_for(7, model, single_precision=True, patches=cast(int, patches))
+    assert frequency_batch_for(None, model, single_precision=True, patches=cast(int, np.int64(MERGED))) == 11

@@ -2,6 +2,7 @@
 
 合成小房（六類考卷那間 4.5×3.5×2.6 加後兩角斜切）與合成替身矩陣，不建完整模型、不用任何真實房間資料；
 只考接線與捨入一致性，不宣稱替身精度。每一段各自收錯誤原文：舊程式缺新介面時那一段記下錯誤，考卷逐題紅。
+審查第 1 輪補的三段：高吸音尾巴對正式 Python、份數相同組員不同（或別份替身）的合併裝置常數、各種壞分組序號。
 """
 from __future__ import annotations
 
@@ -10,7 +11,8 @@ import hashlib
 import json
 import sys
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -25,6 +27,8 @@ from aosr.config.construction_environment import construction_environment
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.material_gradient import SCHEME_MATERIAL
 from aosr.config.paths import config_path
+from aosr.config.source_reference import DIFFUSE_MONOPOLE_4PI
+from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.shoebox import Room, Wall
 from aosr.gradient import material_gradient as g, run, six_category_chain as chain
 from aosr.gradient import frequency_batch
@@ -35,11 +39,13 @@ from aosr.physics import fem_reduced as reduced, late_decay_jax, late_energy_jax
 from aosr.physics.fem_reduced import BuildLedger, ReducedMatrices, ReducedModel
 from aosr.physics.fem_reduced_jax import reduced_pressures
 from aosr.physics.fem_reduced_store import load_reduced, manifest_path, save_reduced
+from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_order
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._precision_contracts import contract_value
 from tests.engine._zone_rom_case import write_v1
 from tests.engine.test_material_gradient import _settings
 from tests.engine.test_material_gradient_mount import _project
@@ -291,6 +297,107 @@ def rejections(problem: run.GradientProblem, room: ReducedModel, args: tuple[obj
         device=_refusal(lambda: real_factory_call(args, {**kwargs, "device_constants": single_precision_constants(reduced_constants(room))})))
 
 
+@cache
+def _gpu_loaded() -> tuple[ReducedModel, run.GradientProblem, tuple[tuple[object, ...], dict[str, object]]]:
+    """顯卡那條載入一次，下面兩段共用：替身、問題、工廠第一次收到的參數。"""
+    room = model(CORNERS)
+    problem, calls, _ = loaded(room, CORNERS, "gpu")
+    return room, problem, calls[0]
+
+
+def _attempt(make: Callable[[], g.ChainObjective], theta: jax.Array) -> Record:
+    """建目標：拒收記錯誤種類與原文；收下就求一次 J（舊程式靜默收下時看得到算錯多少）。"""
+    try:
+        objective = make()
+    except (ValueError, TypeError) as error:
+        return dict(outcome="refused", type=type(error).__name__, message=str(error))
+    except Exception as error:
+        return dict(outcome="error", type=type(error).__name__, message=str(error))
+    value, _, finite = _evaluate(objective, theta)
+    return dict(outcome="accepted", value=value if finite else None, finite=finite)
+
+
+def stale_constants() -> Record:
+    """審查第 1 輪擋項 2：份數相同、組員不同的合併裝置常數不准沿用；別份替身建的、沒帶分組的也不准。
+
+    兩份分組都合法（組內全是同一種固定材料）、都是 5 片加 1 斜牆：A＝(floor,x0@a)(xL,yL)，B＝(floor,xL)(x0@a,yL)。"""
+    import aosr.gradient.patch_merge as merge
+    from aosr.gradient.gpu import single_precision_constants
+
+    room, problem, (args, kwargs) = _gpu_loaded()
+    names = [design.surface_id for design in problem.designs]
+
+    def grouping(*pairs: tuple[str, str]) -> PatchGroups:
+        joined = [tuple(sorted(names.index(name) for name in pair)) for pair in pairs]
+        used = {index for group in joined for index in group}
+        return merge.PatchGroups(tuple(sorted([*joined, *((index,) for index in range(len(names)) if index not in used)])), ((0, 1),))
+
+    first, second = grouping(("floor", "x0@a"), ("xL", "yL")), grouping(("floor", "xL"), ("x0@a", "yL"))
+    theta = jnp.asarray(g.baseline_theta(problem.designs), dtype=jnp.float64)
+
+    def build(device: object, groups: PatchGroups | None) -> g.ChainObjective:
+        return real_factory_call(args, {**kwargs, "device_constants": device, "patch_groups": groups})
+
+    good_value, _, good_finite = _evaluate(build(None, second), theta)
+    plain = single_precision_constants(merge.merged_constants(room, first))
+    return dict(counts=[first.matrix_count(), second.matrix_count()], good_value=good_value, good_finite=good_finite,
+        plain_same_count=_attempt(lambda: build(plain, second), theta),
+        bound_other_grouping=_attempt(lambda: build(merge.merged_device_constants(room, first), second), theta),
+        bound_other_surrogate=_attempt(lambda: build(merge.merged_device_constants(model(CORNERS, seed=7), second), second), theta),
+        bound_without_groups=_attempt(lambda: build(merge.merged_device_constants(room, second), None), theta),
+        bound_matching=_attempt(lambda: build(merge.merged_device_constants(room, second), second), theta))
+
+
+def _outcome(call: Callable[[], object]) -> dict[str, str]:
+    try:
+        call()
+    except (ValueError, TypeError) as error:
+        return dict(outcome="refused", type=type(error).__name__, message=str(error))
+    except Exception as error:
+        return dict(outcome="error", type=type(error).__name__, message=str(error))
+    return dict(outcome="accepted", type="", message="")
+
+
+def bad_indices() -> Record:
+    """審查第 1 輪防呆：兩條分組檢查（設計那邊的 check_patch_groups、相加那邊的 merged_reduced_constants）共用同一套嚴格規則：
+    空組、重複、漏片、超界、組內或組間錯序、布林與非整數序號（0.9、1.2 不准被 int() 截成 0、1）一律拒收；numpy 整數照收。"""
+    from aosr.gradient.patch_merge import PatchGroups, check_patch_groups
+    from aosr.physics.fem_reduced_jax import merged_reduced_constants, reduced_constants
+
+    room, problem, _ = _gpu_loaded()
+    designs = problem.designs
+    names = [design.surface_id for design in designs]
+    first, second = sorted((names.index("floor"), names.index("xL")))
+    count = len(designs)
+    singles: list[tuple[object, ...]] = [(index,) for index in range(count)]
+    paired: list[tuple[object, ...]] = sorted([(first, second), *((index,) for index in range(count) if index not in (first, second))],
+                                              key=lambda group: cast(int, group[0]))
+    layers: list[tuple[object, ...]] = [(0, 1)]
+
+    def typed(*heads: object) -> list[tuple[object, ...]]:
+        return [(value,) for value in heads] + singles[len(heads):]
+
+    cases: dict[str, tuple[list[tuple[object, ...]], list[tuple[object, ...]]]] = {
+        "valid": (paired, layers), "numpy_int": (typed(np.int64(0), np.int64(1)), layers),
+        "empty_group": ([*paired, ()], layers), "duplicate": ([*singles, (count - 1,)], layers),
+        "missing": (singles[:-1], layers), "out_of_range": ([*singles[:-1], (count,)], layers),
+        "unordered_inside": ([(second, first) if group == (first, second) else group for group in paired], layers),
+        "unordered_groups": (list(reversed(singles)), layers),
+        "bool": (typed(False, True), layers), "float_whole": (typed(0.0, 1.0), layers),
+        "float_truncated": (typed(0.9, 1.2), layers), "numpy_float": (typed(np.float64(0.0), np.float64(1.0)), layers),
+        "layers_empty": (paired, [(0, 1), ()]), "layers_unordered": (paired, [(1, 0)]), "layers_bool": (paired, [(False, True)]),
+        "layers_float": (paired, [(0.0, 1.0)])}
+    constants_room = reduced_constants(room)
+
+    def grouped(groups: list[tuple[object, ...]]) -> tuple[tuple[int, ...], ...]:
+        return cast("tuple[tuple[int, ...], ...]", tuple(groups))
+
+    return {name: dict(check=_outcome(lambda: check_patch_groups(PatchGroups(grouped(patches), grouped(fixed)), designs,
+                                                                 fixed_layer_count=len(room.fixed_layers))),
+                       merge=_outcome(lambda: merged_reduced_constants(constants_room, grouped(patches), grouped(fixed))))
+            for name, (patches, fixed) in cases.items()}
+
+
 def split_corners() -> Record:
     """兩面斜牆材質不同：斜牆不併，面片照併。"""
     problem, calls, _ = loaded(model(SPLIT_CORNERS), SPLIT_CORNERS, "gpu")
@@ -301,15 +408,16 @@ def split_corners() -> Record:
 def cpu_load() -> Record:
     """處理器雙精度那條（開跑精度閘門的參考也走它）不合併：分組是 None、自動分批照替身原數、沒呼叫相加。"""
     import aosr.gradient.patch_merge as merge
+    from aosr.physics.fem_reduced_jax import merged_reduced_constants as real
 
     merged: list[int] = []
-    real = merge.merged_constants
 
     def spy(*args: object, **kwargs: object) -> object:
         merged.append(1)
         return _forward(real, args, kwargs)
 
-    with patch.object(run, "merged_constants", spy):
+    # 旁聽合併模組裡真正相加的那一支：載入那條不論經哪個包裝合併，最後都走到它。
+    with patch.object(merge, "merged_reduced_constants", spy):
         problem, calls, batches = loaded(model(CORNERS), CORNERS, "cpu")
     theta = jnp.asarray(g.baseline_theta(problem.designs), dtype=jnp.float64)
     value, _, finite = _evaluate(problem.objective, theta)
@@ -475,15 +583,48 @@ def _old_reflected(form_factors: jax.Array, reflectance: jax.Array, source: jax.
     return jnp.einsum("fij,fj->fi", transfer, field, precision=jax.lax.Precision.HIGHEST)
 
 
-def _old_order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *, max_order: int) -> jax.Array:
-    """合併前（9459e7fe）late_energy_by_order_arrays 一次疊成 (F,P,P) 的逐階乘法，逐行抄來當對照，回 (F,K,P)。"""
-    operator = reflectance[:, :, None] * form_factors[None, :, :]
-    term = start
-    stacked = []
+def _old_by_order_arrays(geometry: late_energy_jax.LateEnergyGeometry, alpha: jax.Array, *,
+                         alpha_by_patch: jax.Array | None = None,
+                         max_order: int = REFLECTION_ORDER_K) -> late_family_jax.LateOrderArrays:
+    """合併前（9459e7fe）整支 late_energy_by_order_arrays 逐行抄來當對照：逐階一次疊成 (F,P,P)、總量走 late_energy_arrays
+    （換進 :func:`_old_reflected` 後就是舊版總量）。整支換掉、不碰現行的內部函式，同一份探針在修補前後的程式上都跑得動。"""
+    if max_order < 1:
+        raise ValueError("max_order 必須至少是一階")
+    highest = jax.lax.Precision.HIGHEST
+    patches = alpha[jnp.asarray(geometry.wall_index)] if alpha_by_patch is None else alpha_by_patch
+    valid = jnp.all(jnp.isfinite(alpha) & (alpha >= 0.0) & (alpha <= 1.0), axis=0)
+    valid = valid & jnp.all(jnp.isfinite(patches) & (patches >= 0.0) & (patches <= 1.0), axis=0)
+    valid = valid & jnp.any(patches > 0.0, axis=0) & ~jnp.any((patches > 0.0) & ((1.0 - patches) >= 1.0), axis=0)
+    safe_alpha, safe_patches = jnp.where(valid[None, :], alpha, 0.5), jnp.where(valid[None, :], patches, 0.5)
+    total = late_energy_jax.late_energy_arrays(geometry, safe_alpha, alpha_by_patch=safe_patches)
+    areas = jnp.asarray(geometry.patch_areas, dtype=alpha.dtype)
+    surface = jnp.sum(areas)
+    operator = (1.0 - safe_patches.T)[:, :, None] * jnp.asarray(geometry.form_factors, dtype=alpha.dtype)[None, :, :]
+    term = jnp.broadcast_to(jnp.ones_like(areas) / surface, safe_patches.T.shape)
+    orders = []
     for _ in range(max_order):
-        term = jnp.einsum("fij,fj->fi", operator, term, precision=jax.lax.Precision.HIGHEST)
-        stacked.append(term)
-    return jnp.stack(stacked, axis=1)
+        term = jnp.einsum("fij,fj->fi", operator, term, precision=highest)
+        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(term, areas, precision=highest) / surface
+        orders.append(raw * total.eyring_ratio)
+    by_order = jnp.stack(orders, axis=-1)
+    tail = total.late_reverberant_energy - sum(orders)
+    magnitude = jax.lax.stop_gradient(jnp.abs(total.late_reverberant_energy))
+    rounding = (jnp.nextafter(magnitude, jnp.inf) - magnitude) * (max_order + 1)
+    valid = valid & jnp.isfinite(total.late_reverberant_energy) & (total.late_reverberant_energy >= 0.0) & (tail >= -rounding)
+    return late_family_jax.LateOrderArrays(jnp.where(valid, total.late_reverberant_energy, jnp.nan),
+        jnp.where(valid[:, None], by_order, jnp.nan), jnp.where(valid, jnp.maximum(tail, 0.0), jnp.nan), ~valid)
+
+
+@contextmanager
+def _old_version(traced: list[int]) -> Iterator[None]:
+    """把晚期能量穩態解與逐階族都換成合併前寫法；每次真的追蹤到舊版就記一筆，考卷據此確認對照有換進去。"""
+    def reflected(*args: jax.Array) -> jax.Array:
+        traced.append(1)
+        return _old_reflected(*args)
+
+    with (patch.object(late_energy_jax, "_reflected_fields", reflected),
+          patch.object(late_family_jax, "late_energy_by_order_arrays", _old_by_order_arrays)):
+        yield
 
 
 def _late_energy_run(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.ndarray,
@@ -502,15 +643,23 @@ def _late_energy_run(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.nda
     def energy_total(a: jax.Array) -> jax.Array:
         return jnp.sum(weights * energy(a).late_reverberant_energy)
 
-    def orders_total(a: jax.Array) -> jax.Array:
-        result = orders(a)
-        return jnp.sum(weights[:, None] * result.energy_by_order) + jnp.sum(weights * result.tail_energy)
+    # 每一階與尾巴各自一個純量、各自求梯度（審查第 1 輪）：全部同權重加起來就等於總量，逐階怎麼分的梯度變化會被抵消掉。
+    def order_total(order: int) -> Callable[[jax.Array], jax.Array]:
+        return lambda a: jnp.sum(weights * orders(a).energy_by_order[:, order])
+
+    def tail_total(a: jax.Array) -> jax.Array:
+        return jnp.sum(weights * orders(a).tail_energy)
 
     first, second = jax.jit(energy)(values), jax.jit(orders)(values)
+    gradients = {f"order_{order + 1}_gradient": np.asarray(jax.jit(jax.grad(order_total(order)))(values))
+                 for order in range(REFLECTION_ORDER_K)}
     return dict(raw=np.asarray(first.raw_reverberant_energy), late=np.asarray(first.late_reverberant_energy),
                 total=np.asarray(second.total_energy), by_order=np.asarray(second.energy_by_order),
                 tail=np.asarray(second.tail_energy), energy_gradient=np.asarray(jax.jit(jax.grad(energy_total))(values)),
-                orders_gradient=np.asarray(jax.jit(jax.grad(orders_total))(values)))
+                tail_gradient=np.asarray(jax.jit(jax.grad(tail_total))(values)), **gradients)
+
+
+GRADIENT_KEYS = ("energy_gradient", *(f"order_{order + 1}_gradient" for order in range(REFLECTION_ORDER_K)), "tail_gradient")
 
 
 def late_energy() -> Record:
@@ -520,27 +669,99 @@ def late_energy() -> Record:
     alpha = rng.uniform(0.02, 0.4, (6, 30))
     patches = rng.uniform(0.02, 0.4, (np.asarray(geometry.patch_areas).shape[0], 30))
     traced: list[int] = []
-
-    def counted_reflected(*args: jax.Array) -> jax.Array:
-        traced.append(1)
-        return _old_reflected(*args)
-
-    def counted_terms(*args: jax.Array, max_order: int) -> jax.Array:
-        traced.append(1)
-        return _old_order_terms(*args, max_order=max_order)
-
     records: Record = {}
-    for name, by_patch in (("walls", None), ("patches", patches)):
-        current = _late_energy_run(geometry, alpha, by_patch)
-        with (patch.object(late_energy_jax, "_reflected_fields", counted_reflected),
-              patch.object(late_family_jax, "_order_terms", counted_terms)):
-            expected = _late_energy_run(geometry, alpha, by_patch)
+    # 奇數頻點（逐頻分步最後一步要回頭重疊）與單一頻點也要跟舊版比值與梯度（審查第 1 輪）。
+    for name, values, by_patch in (("walls", alpha, None), ("patches", alpha, patches), ("walls_odd", alpha[:, :7], None),
+                                   ("patches_odd", alpha[:, :7], patches[:, :7]), ("walls_single", alpha[:, :1], None)):
+        current = _late_energy_run(geometry, values, by_patch)
+        with _old_version(traced):
+            expected = _late_energy_run(geometry, values, by_patch)
         records[name] = dict(
             value_relative={key: _relative(current[key], expected[key]) for key in ("raw", "late", "total", "by_order", "tail")},
-            gradient_margin={key: _gradient_margin(current[key], expected[key]) for key in ("energy_gradient", "orders_gradient")},
+            gradient_margin={key: _gradient_margin(current[key], expected[key]) for key in GRADIENT_KEYS},
             finite=bool(all(np.all(np.isfinite(value)) for value in current.values())))
     records["old_traced"] = len(traced)
     return records
+
+
+TAIL_ROOM = Room(5.3, 3.8, 2.73)
+"""審查第 1 輪重現腳本的房間：每面 2×2 格（24 格）、K=3，頻率從 100 Hz 逐一加 1 Hz；吸音率考卷自編。"""
+TAIL_ORDER = 3
+TAIL_VALUES = (0.9, 0.93, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 0.999, 0.9999)
+TAIL_COUNTS = (2, 3, 7, 16, 32)
+
+
+def _rng_alpha(count: int) -> np.ndarray:
+    return np.random.default_rng(2028).uniform(0.13, 0.67, (6, count)) * 0.04 + 0.943
+
+
+def _python_orders(alpha: np.ndarray) -> np.ndarray:
+    """正式 ``solve_late_energy_by_order``：逐頻（總量, 前 K 階…, 尾巴），形狀 (F, K+2)。"""
+    inputs = LateEnergyInputs(TAIL_ROOM, 411.6, tuple(100.0 + np.arange(alpha.shape[1])),
+                              {name: tuple(row) for name, row in zip(Wall.wall_names(), alpha, strict=True)}, 2, 1.0)
+    bands = solve_late_energy_by_order(inputs, max_order=TAIL_ORDER).bands
+    return np.asarray([[band.late_reverberant_energy, *band.energy_by_order, band.tail_energy] for band in bands])
+
+
+def _jax_orders(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.ndarray) -> tuple[np.ndarray, bool]:
+    """JAX 逐階族，同上排法；第二個值是任一頻點的求解失效旗標。每次新包一層 jit，換進舊寫法時才真的重追蹤。"""
+    result = jax.jit(lambda values: late_family_jax.late_energy_by_order_arrays(geometry, values, max_order=TAIL_ORDER))(
+        jnp.asarray(alpha))
+    table = np.column_stack([np.asarray(result.total_energy), np.asarray(result.energy_by_order), np.asarray(result.tail_energy)])
+    return table, bool(np.any(np.asarray(result.invalid)))
+
+
+def _finite(value: float) -> float | None:
+    """JSON 不收無限大與 NaN：不是有限數就記 None（考卷當不合格）。"""
+    return value if np.isfinite(value) else None
+
+
+def _errors(actual: np.ndarray, expected: np.ndarray) -> np.ndarray:
+    """逐格相對差；零參考要恰為零（契約原文），不是就記無限大。"""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        relative = np.abs(actual - expected) / np.abs(expected)
+    return np.where(expected == 0.0, np.where(actual == 0.0, 0.0, np.inf), relative)
+
+
+def high_absorption() -> Record:
+    """審查第 1 輪擋項 1：高吸音時尾巴＝總量減前三階，兩數只差末幾位，對正式 Python 守 ``late_family_jax_vs_python``（2^-39）。
+
+    兩個審查反例要過；另掃 110 個樣本（審查 minimal 那一套：五種頻點數 × 十個均勻吸音率取第一頻，加每種頻點數一組
+    亂數吸音率的每一頻），跟一次疊成 (F,P,P) 的舊寫法同場比：舊寫法合格、新寫法不合格的就是回歸，要是 0。"""
+    geometry = late_energy_jax.late_energy_geometry(TAIL_ROOM, 2)
+    ruler = contract_value("late_family_jax_vs_python")
+    traced: list[int] = []
+
+    def old_orders(alpha: np.ndarray) -> np.ndarray:
+        with _old_version(traced):
+            return _jax_orders(geometry, alpha)[0]
+
+    # 兩個反例照審查重現腳本比第一頻（總量、每一階、尾巴）；亂數那組第 2、3 頻舊寫法本來就超尺，記下來、交給下面的回歸比較。
+    cases: Record = {}
+    for name, alpha in (("uniform_0.9999", np.full((6, 2), 0.9999)), ("rng_2028", _rng_alpha(3))):
+        expected, (current, invalid), old = _python_orders(alpha), _jax_orders(geometry, alpha), old_orders(alpha)
+        cases[name] = dict(expected_tail=_finite(float(expected[0, -1])), current_tail=_finite(float(current[0, -1])),
+                           old_tail=_finite(float(old[0, -1])), current_error=_finite(float(np.max(_errors(current[:1], expected[:1])))),
+                           old_error=_finite(float(np.max(_errors(old[:1], expected[:1])))), invalid=invalid,
+                           old_band_errors=[_finite(float(np.max(_errors(old[band:band + 1], expected[band:band + 1]))))
+                                            for band in range(alpha.shape[1])])
+    samples: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]] = []
+    for count in TAIL_COUNTS:
+        for value in TAIL_VALUES:
+            alpha = np.full((6, count), value)
+            samples.append((f"F={count} α={value} 第一頻", _python_orders(alpha)[:1], _jax_orders(geometry, alpha)[0][:1],
+                            old_orders(alpha)[:1]))
+        alpha = _rng_alpha(count)
+        expected, current, old = _python_orders(alpha), _jax_orders(geometry, alpha)[0], old_orders(alpha)
+        samples.extend((f"F={count} 亂數 第 {band} 頻", expected[band:band + 1], current[band:band + 1], old[band:band + 1])
+                       for band in range(count))
+    current_ok = [bool(np.all(_errors(current, expected) <= ruler)) for _, expected, current, _ in samples]
+    old_ok = [bool(np.all(_errors(old, expected) <= ruler)) for _, expected, _, old in samples]
+    regressed = [f"{label}：舊 {float(np.max(_errors(old, expected))):.3e}、新 {float(np.max(_errors(current, expected))):.3e}"
+                 for (label, expected, current, old), now, before in zip(samples, current_ok, old_ok, strict=True) if before and not now]
+    same_bits = sum(current.tobytes() == old.tobytes() for _, _, current, old in samples)
+    return dict(ruler=ruler, cases=cases, samples=len(samples), old_within=sum(old_ok), current_within=sum(current_ok),
+                regressed=regressed, same_bits=same_bits, old_traced=len(traced))
 
 
 def section(name: str, call: Callable[[], Record]) -> Record:
@@ -555,7 +776,8 @@ def main(output: Path) -> None:
     directory.mkdir()
     result = dict(gpu=section("gpu", gpu_load), split=section("split", split_corners), cpu=section("cpu", cpu_load),
                   stored=section("stored", lambda: stored_files(directory)), late=section("late", late_decay),
-                  late_energy=section("late_energy", late_energy))
+                  late_energy=section("late_energy", late_energy), high_absorption=section("high_absorption", high_absorption),
+                  stale=section("stale", stale_constants), indices=section("indices", bad_indices))
     output.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 
