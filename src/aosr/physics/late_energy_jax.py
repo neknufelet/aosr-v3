@@ -28,7 +28,8 @@ reflected-only 的 ``Ry`` 做面積加權平均，再乘 Eyring 比值。
 """
 from __future__ import annotations
 
-from typing import NamedTuple
+from collections.abc import Callable
+from typing import Final, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -43,6 +44,41 @@ from aosr.physics.wall_surfaces import ZoneAbsorption, rectangle_patch_weights, 
 _HIGHEST = jax.lax.Precision.HIGHEST
 # Eyring 比值的上夾點跟 numpy 版同一個數：1 減單精度的一個最小刻度，單雙精度都表示得出來。
 _EYRING_ALPHA_CEILING = 1.0 - float(np.finfo(np.float32).eps)
+FREQUENCIES_PER_STEP: Final = 2
+"""逐頻迴圈每一步解幾個頻點（#2024 審查第 1 輪）。處理器上「一批好幾點的批次乘法」跟「單一點的矩陣乘向量」走不同的
+乘法核心、加總次序不同；高吸音時尾巴是總量減前幾階、兩數只差末幾位，總量末位一變，尾巴相對差就放大到 1e-4
+（審查反例，超過 ``late_family_jax_vs_python`` 的 2^-39）。每步留兩點的批次維，跟一次疊成 (F,P,P) 那版走同一個批次核心
+（只有一點時兩版都退成單點，也一樣）。每步多放一個頻點的 P×P，顯存仍只要頻點數分之二。"""
+
+
+def _step_starts(count: int) -> tuple[int, tuple[int, ...]]:
+    """（每步寬, 每步第一個頻點）：兩點一步；奇數時最後一步往前疊一點，重算前一點（逐位相同），不補假頻點也不切。"""
+    width = min(count, FREQUENCIES_PER_STEP)
+    starts = list(range(0, count - width + 1, width))
+    if starts[-1] + width < count:
+        starts.append(count - width)
+    return width, tuple(starts)
+
+
+def frequency_scan(step: Callable[..., tuple[jax.Array, ...]], inputs: tuple[jax.Array, ...],
+                   outputs: tuple[jax.Array, ...]) -> tuple[jax.Array, ...]:
+    """逐頻分步：每步從 ``inputs``（各 ``(F, …)``）取寬 :data:`FREQUENCIES_PER_STEP` 的列交給 ``step``（checkpoint：反傳時重算、
+    不保存每步的中間矩陣），把它回的每一份 ``(寬, …)`` 寫回 ``outputs`` 同一批列，回寫好的 ``outputs``。
+
+    結果直接寫進恰好 ``(F, …)`` 的陣列，不經過形狀轉換或切片：下游的面積加權（``(F,P)@(P)``）吃到的是迴圈結果本身，
+    編譯器才會跟一次疊起來那版一樣排成獨立的矩陣乘向量；吃到形狀轉換或切片時它會被融合成另一種加總次序（審查第 1 輪，
+    2026-12-20 florian-coder 實量）。奇數頻點那一步重算的前一點會被同值蓋掉，梯度只經最後寫入的那一份、每點只算一次。"""
+    width, starts = _step_starts(inputs[0].shape[0])
+    checked = jax.checkpoint(step)
+
+    def body(written: tuple[jax.Array, ...], first: jax.Array) -> tuple[tuple[jax.Array, ...], None]:
+        rows = tuple(jax.lax.dynamic_slice_in_dim(values, first, width) for values in inputs)
+        results = checked(*rows)
+        return tuple(jax.lax.dynamic_update_slice_in_dim(target, result, first, 0)
+                     for target, result in zip(written, results, strict=True)), None
+
+    written, _ = jax.lax.scan(body, outputs, jnp.asarray(starts))
+    return tuple(written)
 
 
 class LateEnergyGeometry(NamedTuple):
@@ -106,12 +142,31 @@ def _eyring_ratio(alpha_bar: jax.Array) -> jax.Array:
     return jnp.where(is_zero, jnp.ones_like(guarded), safe / -jnp.log1p(-safe))
 
 
+@jax.jit
+def _reflected_fields(form_factors: jax.Array, reflectance: jax.Array, source: jax.Array) -> jax.Array:
+    """逐頻 ``R_f y_f``：``R_f[i,j] = r_{f,i}·F_ij``、``(I−R_f) y_f = E_f``，回 ``(F, P)``。
+
+    逐頻分步解（#2024，:func:`frequency_scan`）：每步只建 :data:`FREQUENCIES_PER_STEP` 個頻點的 P×P 反射算子與系統，
+    反傳時重算、不保存每步的 LU；一次疊成 ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，
+    顯卡放不下。每步的寫法跟疊起來那一版逐行相同（同一個批次求解與批次乘法），算式不變；處理器雙精度連同下游面積加權
+    跟疊起來那版逐位相同（2026-12-20 florian-coder 實量格數 6～216、頻點 1～316 共 120 例）。包一層 jit（編譯子函式）
+    把逐頻迴圈收在子計算圖裡。"""
+    def step(rows: jax.Array, energy: jax.Array) -> tuple[jax.Array]:
+        transfer = rows[:, :, None] * form_factors[None, :, :]
+        system = jnp.eye(form_factors.shape[0], dtype=form_factors.dtype)[None, :, :] - transfer
+        field = jnp.linalg.solve(system, energy[:, :, None])[:, :, 0]
+        return (jnp.einsum("fij,fj->fi", transfer, field, precision=_HIGHEST),)
+
+    (reflected,) = frequency_scan(step, (reflectance, source), (jnp.zeros_like(reflectance),))
+    return reflected
+
+
 def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
                        alpha_by_patch: jax.Array | None = None) -> LateEnergyArrays:
     """逐頻回（面積加權平均吸音率, 原始混響能量, Eyring 比值, 修正後晚期能量）。
 
     ``alpha`` 形狀 ``(牆數, F)``：長方體六面、牆的順序照 :meth:`Wall.wall_names`；非長方形房間一個材料圖層一列。輸出精度等於 ``alpha``
-    的精度。逐頻反射算子 ``R_f[i,j] = (1−α_{w(i),f})·F_ij`` 疊成 ``(F, P, P)`` 一次批次直接解。
+    的精度。逐頻反射算子 ``R_f[i,j] = (1−α_{w(i),f})·F_ij`` 逐頻分步直接解（:func:`_reflected_fields`，#2024）。
 
     ``α > 0`` 的格，``1−α`` 要在工作精度下跟 1 分得開；分不開（吸音被捨掉）時求解沒有定義、
     ``dissipation_resolved`` 為 False，呼叫端要自己查這格。``α`` 恰為 0 的剛性面合法、不算。
@@ -133,11 +188,8 @@ def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
             raise ValueError("小塊吸音率的形狀或精度與逐牆列不同")
         patch_alpha = alpha_by_patch.T
     reflectance = 1.0 - patch_alpha
-    transfer = reflectance[:, :, None] * form_factors[None, :, :]
-    system = jnp.eye(patch_count, dtype=dtype)[None, :, :] - transfer
     source = jnp.broadcast_to(jnp.ones(patch_count, dtype=dtype) / total_area, (frequency_count, patch_count))
-    field = jnp.linalg.solve(system, source[:, :, None])[:, :, 0]
-    reflected = jnp.einsum("fij,fj->fi", transfer, field, precision=_HIGHEST)
+    reflected = _reflected_fields(form_factors, reflectance, source)
     mean_reflected = jnp.matmul(reflected, patch_areas, precision=_HIGHEST) / total_area
     raw = DIFFUSE_MONOPOLE_4PI * 4.0 * mean_reflected
 
