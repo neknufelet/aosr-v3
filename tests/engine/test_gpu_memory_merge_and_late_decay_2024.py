@@ -400,3 +400,38 @@ def test_merged_operator_count_must_be_an_integer(monkeypatch: pytest.MonkeyPatc
         with pytest.raises(TypeError, match="整數"):
             frequency_batch_for(7, model, single_precision=True, patches=cast(int, patches))
     assert frequency_batch_for(None, model, single_precision=True, patches=cast(int, np.int64(MERGED))) == 11
+
+
+# ---- 審查第 2 輪：NumPy 時間差不是整數、np.int32 份數不准在公式裡溢位 ----
+
+DURATION = np.timedelta64(1, "ns")
+"""NumPy 的時間差：型別階層掛在 ``np.signedinteger`` 底下，但它是時間長度、不是序號或份數（``operator.index`` 也拒收）。"""
+
+
+def test_group_index_refuses_numpy_duration() -> None:
+    """分組序號收到時間差要拒收，不准被 ``int()`` 轉成 1、當成第 1 片。"""
+    from aosr.physics.fem_reduced_jax import checked_index_groups
+
+    with pytest.raises(TypeError, match="整數"):
+        checked_index_groups(cast(tuple[tuple[int, ...], ...], ((0, DURATION),)), 2, "test")
+
+
+def test_requested_batch_refuses_numpy_duration_as_operator_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """手填批量時 ``patches=`` 收到時間差也要先拒收，不准直接回手填的批量。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
+    with pytest.raises(TypeError, match="整數"):
+        frequency_batch_for(7, _large_model(), single_precision=True, patches=cast(int, DURATION))
+
+
+def test_automatic_batch_refuses_numpy_duration_as_operator_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """自動批量時 ``patches=`` 收到時間差要拒收，不准照公式算出批量。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
+    with pytest.raises(TypeError, match="整數"):
+        frequency_batch_for(None, _large_model(), single_precision=True, patches=cast(int, DURATION))
+
+
+def test_numpy_int32_operator_count_is_counted_as_a_python_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """合法的 ``np.int32`` 份數先轉成 Python 整數再代公式：大替身（3973 階、34 份、188 頻、RTX 3060 上限）合併成 18 份
+    跟 Python 整數一樣回每批 11 點，不准在 階數²×份數 那一步溢位。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
+    assert frequency_batch_for(None, _large_model(), single_precision=True, patches=cast(int, np.int32(MERGED))) == 11
