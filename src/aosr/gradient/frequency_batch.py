@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Final
 
 import jax
-import numpy as np
 
 from aosr.physics.fem_reduced import ReducedModel
+from aosr.physics.fem_reduced_jax import is_plain_integer
 
 # 2026-11-29 florian-coder（RTX 3060，JAX 預設記憶體池上限 9.37e9 位元組）用當天那份替身（階數 3674、25 面片、
 # 188 頻點、單精度、求值＋梯度）實測每批 4／8／16 點的峰值 3.35e9／3.79e9／5.02e9，32 點要一塊 6.54 GiB 配不到。
@@ -149,11 +149,15 @@ def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_pr
 
     ``patches`` 是裝置上實際常駐的邊界算子份數：顯卡搜尋載入時把同材質固定面片與斜牆合併過（#2024，
     :mod:`aosr.gradient.patch_merge`），要照合併後的份數估，不然會照替身原本的片數高估常駐、把批量壓得過小；
-    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間；要是整數（布林、小數、字串拒收，
-    審查第 1 輪），手填批量時也先核。
+    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間；要是整數
+    （:func:`~aosr.physics.fem_reduced_jax.is_plain_integer`：布林、小數、字串、時間差拒收，審查第 1、2 輪），手填批量時也先核，
+    核過轉成 Python 整數再算。
     """
-    if patches is not None and (isinstance(patches, (bool, np.bool_)) or not isinstance(patches, (int, np.integer))):
-        raise TypeError(f"合併後的邊界算子份數必須是整數（不收布林或小數），收到 {patches!r}")
+    if patches is not None:
+        if not is_plain_integer(patches):
+            raise TypeError(f"合併後的邊界算子份數必須是整數（不收布林、小數或時間差），收到 {patches!r}")
+        # 轉成 Python 整數再代公式：np.int32 在 階數²×份數 那一步會溢位（審查第 2 輪）。
+        patches = int(patches)
     if requested is not None:
         return requested
     # 非長方形房間的斜牆（固定圖層）跟面片一樣是常駐的 r×r，也一樣每頻多一份複數 r×r，照面片數一起算。

@@ -91,15 +91,25 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
                                       dtype=np.complex128).reshape((len(axis), len(model.fixed_layers))))
 
 
+def is_plain_integer(value: object) -> bool:
+    """序號與份數這類「數得出來的整數」：Python 整數或 NumPy 有號／無號整數。布林不算；NumPy 的時間差
+    （``np.timedelta64``）型別階層掛在 ``np.signedinteger`` 底下，但它是時間長度，也不算（審查第 2 輪）。"""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, np.timedelta64):
+        return False
+    return isinstance(value, (int, np.signedinteger, np.unsignedinteger))
+
+
 def checked_index_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
     """合併分組的序號檢查（#2024，設計那邊的 ``check_patch_groups`` 與這裡的相加共用同一套）：每個序號是整數
-    （Python 或 numpy 整數；布林與浮點拒收，不用 ``int()`` 把帶小數的序號截成整數），每組非空、組內嚴格升冪、組照第一片
+    （:func:`is_plain_integer`；布林、浮點與時間差拒收，不用 ``int()`` 把帶小數的序號截成整數），每組非空、組內嚴格升冪、組照第一片
     排序，合起來恰好是 0..count-1 各一次。回正規化成 Python 整數的分組。"""
     checked: list[tuple[int, ...]] = []
     for group in groups:
         indices = tuple(group)
-        if any(isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer)) for index in indices):
-            raise TypeError(f"{what}分組的序號必須是整數（不收布林或小數），收到 {indices!r}")
+        if not all(is_plain_integer(index) for index in indices):
+            raise TypeError(f"{what}分組的序號必須是整數（不收布林、小數或時間差），收到 {indices!r}")
         checked.append(tuple(int(index) for index in indices))
     flat = [index for group in checked for index in group]
     if (any(not group or any(left >= right for left, right in zip(group, group[1:], strict=False)) for group in checked)
