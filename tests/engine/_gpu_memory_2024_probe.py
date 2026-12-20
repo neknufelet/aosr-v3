@@ -29,8 +29,9 @@ from aosr.geometry.shoebox import Room, Wall
 from aosr.gradient import material_gradient as g, run, six_category_chain as chain
 from aosr.gradient import frequency_batch
 from aosr.gradient.boundary import patch_key
+from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.physics import fem_reduced as reduced, late_decay_jax
+from aosr.physics import fem_reduced as reduced, late_decay_jax, late_energy_jax, late_family_jax
 from aosr.physics.fem_reduced import BuildLedger, ReducedMatrices, ReducedModel
 from aosr.physics.fem_reduced_jax import reduced_pressures
 from aosr.physics.fem_reduced_store import load_reduced, manifest_path, save_reduced
@@ -129,6 +130,11 @@ def project(corners: tuple[float, float], device: str) -> run.GradientProject:
 type Calls = list[tuple[tuple[object, ...], dict[str, object]]]
 
 
+def _forward(function: object, args: tuple[object, ...], kwargs: Mapping[str, object]) -> object:
+    """旁聽用：把收到的參數原樣交給真的那一支（產品函式的參數型別在這裡不重寫一次）。"""
+    return cast(Callable[..., object], function)(*args, **kwargs)
+
+
 def loaded(room: ReducedModel, corners: tuple[float, float], device: str) -> tuple[run.GradientProblem, Calls, Calls]:
     """真的走 ``run.load_problem``（只替掉讀檔與准用閘門那一段 ``check_inputs``）；記下工廠與自動分批收到的參數。"""
     factory_calls: Calls = []
@@ -137,11 +143,11 @@ def loaded(room: ReducedModel, corners: tuple[float, float], device: str) -> tup
 
     def factory(*args: object, **kwargs: object) -> object:
         factory_calls.append((args, kwargs))
-        return real_factory(*args, **kwargs)  # type: ignore[arg-type]
+        return _forward(real_factory, args, kwargs)
 
     def batch(*args: object, **kwargs: object) -> int | None:
         batch_calls.append((args, kwargs))
-        return real_batch(*args, **kwargs)  # type: ignore[arg-type]
+        return cast("int | None", _forward(real_batch, args, kwargs))
 
     with (patch.object(run, "check_inputs", return_value=(scheme(corners), room, _settings())),
           patch.object(run, "six_category_chain_objective", factory), patch.object(run, "frequency_batch_for", batch)):
@@ -182,7 +188,6 @@ def _evaluate(objective: g.ChainObjective, theta: jax.Array) -> tuple[float, np.
 def gpu_load() -> Record:
     """顯卡路徑：分組、裝置常數份數、自動分批收到的份數、合併單精度對沒合併雙精度、合併雙精度對沒合併雙精度與 numpy。"""
     from aosr.gradient.patch_merge import merged_constants
-    from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
 
     room = model(CORNERS)
     problem, calls, batches = loaded(room, CORNERS, "gpu")
@@ -229,13 +234,11 @@ def gpu_load() -> Record:
 
 
 def real_factory_call(args: tuple[object, ...], kwargs: Mapping[str, object]) -> g.ChainObjective:
-    return chain.six_category_chain_objective(*args, **kwargs)  # type: ignore[arg-type]
+    return cast(g.ChainObjective, _forward(chain.six_category_chain_objective, args, kwargs))
 
 
 def candidates(problem: run.GradientProblem, initial: g.ChainObjective) -> Record:
     """換樣板候選：沒固定的同材質片 y0 換成可調構造，照舊共用合併後的裝置常數；固定片材料被改了就拒收。"""
-    from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
-
     names = [design.surface_id for design in problem.designs]
     presets = tuple(PRESET if name in ("x0@b", "y0") else None for name in names)
     swapped = run.designs_for(presets, problem.settings, kept=problem.kept,
@@ -304,7 +307,7 @@ def cpu_load() -> Record:
 
     def spy(*args: object, **kwargs: object) -> object:
         merged.append(1)
-        return real(*args, **kwargs)  # type: ignore[arg-type]
+        return _forward(real, args, kwargs)
 
     with patch.object(run, "merged_constants", spy):
         problem, calls, batches = loaded(model(CORNERS), CORNERS, "cpu")
@@ -364,7 +367,7 @@ def stored_files(directory: Path) -> Record:
         m = old.matrices
         reference.append(reduced.reduced_pressure(m.stiffness, m.mass, m.boundary, m.sources, m.receivers, k2, coefficients))
     return dict(current_unchanged=before == after, current_same=current_same, current_finite=current_finite, current_value=current_value,
-        current_device_boundary=int(problem.objective.constants.boundary.shape[0]),  # type: ignore[attr-defined]
+        current_device_boundary=int(cast(SixCategorySinglePrecisionObjective, problem.objective).constants.boundary.shape[0]),
         legacy_unchanged=legacy_before == (_digest(legacy), _digest(manifest_path(legacy))),
         legacy_groups=_names(designs, groups_v1.patches), legacy_pressure_relative=_relative(merged, np.asarray(reference)))
 
@@ -464,6 +467,82 @@ def late_decay() -> Record:
     return records
 
 
+def _old_reflected(form_factors: jax.Array, reflectance: jax.Array, source: jax.Array) -> jax.Array:
+    """合併前（9459e7fe）late_energy_arrays 一次疊成 (F,P,P) 的那幾行，逐行抄來當對照。"""
+    transfer = reflectance[:, :, None] * form_factors[None, :, :]
+    system = jnp.eye(form_factors.shape[0], dtype=form_factors.dtype)[None, :, :] - transfer
+    field = jnp.linalg.solve(system, source[:, :, None])[:, :, 0]
+    return jnp.einsum("fij,fj->fi", transfer, field, precision=jax.lax.Precision.HIGHEST)
+
+
+def _old_order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *, max_order: int) -> jax.Array:
+    """合併前（9459e7fe）late_energy_by_order_arrays 一次疊成 (F,P,P) 的逐階乘法，逐行抄來當對照，回 (F,K,P)。"""
+    operator = reflectance[:, :, None] * form_factors[None, :, :]
+    term = start
+    stacked = []
+    for _ in range(max_order):
+        term = jnp.einsum("fij,fj->fi", operator, term, precision=jax.lax.Precision.HIGHEST)
+        stacked.append(term)
+    return jnp.stack(stacked, axis=1)
+
+
+def _late_energy_run(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.ndarray,
+                     patches: np.ndarray | None) -> dict[str, np.ndarray]:
+    """晚期能量與逐階能量、尾巴，以及兩個純量對 α 的梯度；每次新包一層，不吃到別次的編譯快取。"""
+    values = jnp.asarray(alpha)
+    by_patch = None if patches is None else jnp.asarray(patches)
+    weights = jnp.asarray(np.linspace(0.5, 1.5, alpha.shape[1]))
+
+    def energy(a: jax.Array) -> late_energy_jax.LateEnergyArrays:
+        return late_energy_jax.late_energy_arrays(geometry, a, alpha_by_patch=by_patch)
+
+    def orders(a: jax.Array) -> late_family_jax.LateOrderArrays:
+        return late_family_jax.late_energy_by_order_arrays(geometry, a, alpha_by_patch=by_patch)
+
+    def energy_total(a: jax.Array) -> jax.Array:
+        return jnp.sum(weights * energy(a).late_reverberant_energy)
+
+    def orders_total(a: jax.Array) -> jax.Array:
+        result = orders(a)
+        return jnp.sum(weights[:, None] * result.energy_by_order) + jnp.sum(weights * result.tail_energy)
+
+    first, second = jax.jit(energy)(values), jax.jit(orders)(values)
+    return dict(raw=np.asarray(first.raw_reverberant_energy), late=np.asarray(first.late_reverberant_energy),
+                total=np.asarray(second.total_energy), by_order=np.asarray(second.energy_by_order),
+                tail=np.asarray(second.tail_energy), energy_gradient=np.asarray(jax.jit(jax.grad(energy_total))(values)),
+                orders_gradient=np.asarray(jax.jit(jax.grad(orders_total))(values)))
+
+
+def late_energy() -> Record:
+    """晚期能量穩態解與逐階轉移逐頻對一次疊起來（舊寫法）：整面列與逐格吸音率兩種輸入，值與梯度；舊版要真的換進去。"""
+    geometry = late_energy_jax.late_energy_geometry(Room(4.5, 3.5, 2.6), 2)
+    rng = np.random.default_rng(2024)
+    alpha = rng.uniform(0.02, 0.4, (6, 30))
+    patches = rng.uniform(0.02, 0.4, (np.asarray(geometry.patch_areas).shape[0], 30))
+    traced: list[int] = []
+
+    def counted_reflected(*args: jax.Array) -> jax.Array:
+        traced.append(1)
+        return _old_reflected(*args)
+
+    def counted_terms(*args: jax.Array, max_order: int) -> jax.Array:
+        traced.append(1)
+        return _old_order_terms(*args, max_order=max_order)
+
+    records: Record = {}
+    for name, by_patch in (("walls", None), ("patches", patches)):
+        current = _late_energy_run(geometry, alpha, by_patch)
+        with (patch.object(late_energy_jax, "_reflected_fields", counted_reflected),
+              patch.object(late_family_jax, "_order_terms", counted_terms)):
+            expected = _late_energy_run(geometry, alpha, by_patch)
+        records[name] = dict(
+            value_relative={key: _relative(current[key], expected[key]) for key in ("raw", "late", "total", "by_order", "tail")},
+            gradient_margin={key: _gradient_margin(current[key], expected[key]) for key in ("energy_gradient", "orders_gradient")},
+            finite=bool(all(np.all(np.isfinite(value)) for value in current.values())))
+    records["old_traced"] = len(traced)
+    return records
+
+
 def section(name: str, call: Callable[[], Record]) -> Record:
     try:
         return call()
@@ -475,7 +554,8 @@ def main(output: Path) -> None:
     directory = output.parent / "stored"
     directory.mkdir()
     result = dict(gpu=section("gpu", gpu_load), split=section("split", split_corners), cpu=section("cpu", cpu_load),
-                  stored=section("stored", lambda: stored_files(directory)), late=section("late", late_decay))
+                  stored=section("stored", lambda: stored_files(directory)), late=section("late", late_decay),
+                  late_energy=section("late_energy", late_energy))
     output.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 

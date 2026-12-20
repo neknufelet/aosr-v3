@@ -1,4 +1,5 @@
-"""#2024 顯卡省記憶體：同材質固定面片與斜牆載入期合併、晚期衰減逐頻最大根加反傳重算、自動分批照合併後份數。
+"""#2024 顯卡省記憶體：同材質固定面片與斜牆載入期合併、晚期衰減最大根與晚期能量穩態解／逐階轉移逐頻解加反傳重算、
+自動分批照合併後份數。
 
 數字住冷行程雙精度探針 ``_gpu_memory_2024_probe``（合成斜牆分區房＋合成替身，不用真實房間）；
 計算圖結構與分批公式直接在考卷行程看。容差只用登記簿的尺與既有梯度尺，不另立門檻。
@@ -23,7 +24,7 @@ from jax.extend import core as jax_core
 from aosr.geometry.shoebox import Room
 from aosr.gradient import frequency_batch
 from aosr.gradient.frequency_batch import automatic_frequency_batch, frequency_batch_for
-from aosr.physics import late_decay_jax
+from aosr.physics import late_decay_jax, late_energy_jax, late_family_jax
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -151,8 +152,9 @@ def test_stored_surrogates_merge_at_load_without_rebuild(measured: Record) -> No
 
 # ---- 晚期衰減逐頻最大根 ----
 
-def _eigh_paths(expression: jax_core.ClosedJaxpr) -> list[tuple[tuple[int, ...], tuple[str, ...]]]:
-    """計算圖裡每一個特徵分解的輸入形狀與它外面包著的運算名（由外到內）。"""
+def _paths(expression: jax_core.ClosedJaxpr, primitive: str | None) -> list[tuple[tuple[int, ...], tuple[str, ...]]]:
+    """計算圖（含子圖）裡每一個 ``primitive`` 運算的第一個輸入形狀與它外面包著的運算名（由外到內）；
+    ``primitive`` 是 None 時改收每一個運算每一個輸出的形狀。"""
     found: list[tuple[tuple[int, ...], tuple[str, ...]]] = []
     pending: list[tuple[object, tuple[str, ...]]] = [(expression.jaxpr, ())]
     while pending:
@@ -161,7 +163,9 @@ def _eigh_paths(expression: jax_core.ClosedJaxpr) -> list[tuple[tuple[int, ...],
             pending.append((node.jaxpr, inside))
         elif isinstance(node, jax_core.Jaxpr):
             for equation in node.eqns:
-                if equation.primitive.name == "eigh":
+                if primitive is None:
+                    found.extend((tuple(cast(ShapedArray, out.aval).shape), inside) for out in equation.outvars)
+                elif equation.primitive.name == primitive:
                     found.append((tuple(cast(ShapedArray, equation.invars[0].aval).shape), inside))
                 pending.extend((value, (*inside, equation.primitive.name)) for value in equation.params.values())
         elif isinstance(node, (tuple, list)):
@@ -178,8 +182,8 @@ def test_late_decay_roots_are_solved_one_frequency_at_a_time_with_recompute() ->
     def total(values: jax.Array) -> jax.Array:
         return jnp.nansum(late_decay_jax.late_decay_arrays(geometry, values).t20_s)
 
-    forward = _eigh_paths(jax.make_jaxpr(lambda values: late_decay_jax.late_decay_arrays(geometry, values).t20_s)(alpha))
-    backward = _eigh_paths(jax.make_jaxpr(jax.grad(total))(alpha))
+    forward = _paths(jax.make_jaxpr(lambda values: late_decay_jax.late_decay_arrays(geometry, values).t20_s)(alpha), "eigh")
+    backward = _paths(jax.make_jaxpr(jax.grad(total))(alpha), "eigh")
     assert forward and backward
     assert all(shape == (patches, patches) for shape, _ in forward + backward), forward + backward
     assert all("scan" in inside for _, inside in forward + backward), forward + backward
@@ -212,6 +216,52 @@ def test_late_decay_t20_and_gradient_match_all_at_once(measured: Record) -> None
     assert case["valid_bands"] == 30 and case["same_valid"] is True and case["finite"] is True
     assert cast(float, case["value_relative"]) <= contract_value("late_decay_t20_jax_vs_numpy")
     assert cast(float, case["gradient_margin"]) <= 1.0
+
+
+# ---- 晚期能量穩態解與逐階轉移逐頻 ----
+
+RECOMPUTE = frozenset({"remat", "remat2", "checkpoint"})
+
+
+def test_late_energy_systems_are_solved_one_frequency_at_a_time_with_recompute() -> None:
+    """抓：晚期能量穩態解 (I−R_f)y=E 或逐階轉移 T_f 又一次疊成（頻點數×P×P），或反傳不重算、把每頻 LU 全留著。"""
+    geometry = late_energy_jax.late_energy_geometry(Room(4.5, 3.5, 2.6), 2)
+    patches = int(np.asarray(geometry.patch_areas).shape[0])
+    alpha = jnp.full((6, 30), 0.1)
+
+    def energy(values: jax.Array) -> jax.Array:
+        return jnp.sum(late_energy_jax.late_energy_arrays(geometry, values).late_reverberant_energy)
+
+    def orders(values: jax.Array) -> jax.Array:
+        result = late_family_jax.late_energy_by_order_arrays(geometry, values)
+        return jnp.sum(result.energy_by_order) + jnp.sum(result.tail_energy)
+
+    for function in (energy, orders):
+        forward, backward = jax.make_jaxpr(function)(alpha), jax.make_jaxpr(jax.grad(function))(alpha)
+        stacked = [shape for expression in (forward, backward) for shape, _ in _paths(expression, None)
+                   if len(shape) == 3 and shape[1:] == (patches, patches)]
+        assert stacked == [], (function.__name__, stacked)
+        factorizations = _paths(backward, "lu")
+        assert factorizations and all(shape == (patches, patches) for shape, _ in factorizations), factorizations
+        assert any(RECOMPUTE & set(inside) for _, inside in factorizations), factorizations
+        products = [inside for shape, inside in _paths(backward, "dot_general") if shape == (patches, patches)]
+        assert products and all("scan" in inside for inside in products), products
+        assert any(RECOMPUTE & set(inside) for inside in products), products
+
+
+def test_late_energy_per_frequency_matches_all_at_once(measured: Record) -> None:
+    """逐頻對一次疊起來（舊寫法）：整面列與逐格吸音率兩種輸入，晚期能量照 ``late_energy_jax_vs_numpy``、
+    逐階能量與尾巴照 ``late_family_jax_vs_python``，兩個純量的梯度在既有梯度尺內。"""
+    late = _section(measured, "late_energy")
+    assert cast(int, late["old_traced"]) > 0
+    energy_ruler, family_ruler = contract_value("late_energy_jax_vs_numpy"), contract_value("late_family_jax_vs_python")
+    for name in ("walls", "patches"):
+        case = cast(Record, late[name])
+        relative = cast(dict[str, float], case["value_relative"])
+        assert relative["raw"] <= energy_ruler and relative["late"] <= energy_ruler, (name, relative)
+        assert max(relative["total"], relative["by_order"], relative["tail"]) <= family_ruler, (name, relative)
+        assert all(margin <= 1.0 for margin in cast(dict[str, float], case["gradient_margin"]).values()), (name, case)
+        assert case["finite"] is True
 
 
 # ---- 自動分批照合併後份數 ----
