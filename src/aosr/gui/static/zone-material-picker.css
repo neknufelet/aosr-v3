@@ -78,7 +78,6 @@
 #zone-page #zone-panel-material > .zv-material{grid-template-columns:16px minmax(0,1fr)}
 #zone-page .mp-fixed-row .zv-row-options{margin:0;padding:3px 8px 5px 30px;background:var(--panel)}
 #zone-page .mp-group mark{background:var(--acc-t);color:var(--ink)}
-#zone-page .mp-tags{max-height:min(20vh,8rem);overflow:auto}
 #zone-page .mp-quick select{min-width:0;max-width:100%}
 @media(prefers-reduced-motion:reduce){#zone-page .mp-fresh{animation:none}}
 /* 材料面板打開時右欄至少 460 px、最寬 500 px（1120 寬 460、1280 寬起約 500；#2025 第 5 項）：
@@ -105,12 +104,12 @@
    字都不縮：面板裡的字最小 13 px（#1258），只收留白。
    清單那一欄寬度鎖在面板裡（minmax(0,1fr)）：哪一列再長也不把面板撐寬、右邊被切掉。 */
 #zone-page .mp-view{gap:5px;grid-template-columns:minmax(0,1fr)}
-#zone-page .mp-picked{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:4px 8px}
+#zone-page .mp-picked{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:4px 8px;padding:4px 8px}
 #zone-page .mp-picked > .mp-picked-head{display:contents}
 #zone-page .mp-picked-head > strong{grid-column:1;grid-row:1}
-#zone-page .mp-picked > .mp-tags{grid-column:2;grid-row:1;gap:4px}
-#zone-page .mp-picked-head > .mp-tags{grid-column:1/3;grid-row:1}
-#zone-page .mp-picked-head > button{grid-column:3;grid-row:1}
+#zone-page .mp-picked > .mp-tags{grid-column:2/4;grid-row:1;gap:4px}
+#zone-page .mp-picked-head > .mp-tags{grid-column:1/4;grid-row:1}
+#zone-page .mp-picked-head > button{grid-column:4;grid-row:1}
 #zone-page .mp-picked > p{grid-column:1/-1;margin:0}
 #zone-page .mp-picked .mp-tag button{padding:1px 4px}
 #zone-page .mp-quick{flex-wrap:nowrap;min-width:0}
@@ -132,3 +131,13 @@
 }
 #zone-page .mp-group .zv-material > .zv-spark{grid-row:1;height:18px}
 #zone-page .mp-group .zv-material .zv-description{grid-column:3/-1}
+/* PR #2029 第一輪審查擋項 3：選三種以上，已選框收成一行（數量、「看全部」、⋯），標籤收起來（hidden，不在 Tab 順序裡）；
+   按「看全部」標籤整排列在下一列、照樣能點、能拿掉。修前標籤那一格限高自己捲（max-height:min(20vh,8rem);overflow:auto），
+   中段之外多一條捲軸，那一條拿掉了：標籤列多長就多長，放不下由面板中段捲。
+   幾個小鈕只收上下留白、最矮 24 px，字照舊 13 px（#1258）。構造鈕五顆在 1280 寬（右欄 499 px）差 1 px 擠成兩列，收左右留白與間距。 */
+#zone-page .mp-picked-head > .mp-more{grid-column:2;grid-row:1;justify-self:start;white-space:nowrap}
+#zone-page .mp-picked-head > button{min-height:24px;padding-block:1px}
+#zone-page .mp-picked.mp-tags-open > .mp-tags{grid-column:1/-1;grid-row:2}
+#zone-page .mp-quick :is(button,select){min-height:24px;padding-block:1px}
+#zone-page .mp-chips{gap:2px;padding:2px 4px}
+#zone-page .mp-chips button{min-height:24px;padding:1px 4px}

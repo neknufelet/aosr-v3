@@ -92,12 +92,29 @@ window.zoneMaterialPicker = (() => {
     return bar;
   }
 
-  function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal, single) {
+  // 選三種以上已選框收成一行（PR #2029 第一輪審查擋項 3）：標籤多了會疊成好幾行、把材料清單往下推出中段（產品預設三種玻璃棉
+  // 1120 寬就一筆都看不到），修前標籤那一格還自己捲（中段之外第二條捲軸）。收起時只寫數量、「看全部」與 ⋯，標籤真的收起來
+  // （不在 Tab 順序裡、沒有截一半的字）；按「看全部」整排列出標籤，照樣點標籤跳到那一列、按 ✕ 拿掉，標籤那一格不限高、不另捲，
+  // 太長就由面板中段捲。剛勾的那一種收在裡面時，數量那一格閃一下。一兩種照舊直接排標籤。
+  const FOLD_AT = 3;
+
+  function freshMark(target, id, fresh) {
+    if (fresh?.id !== id) return;
+    const elapsed = performance.now() - fresh.at;
+    if (elapsed < 850) {
+      target.classList.add("mp-fresh");
+      target.style.animationDelay = `-${elapsed}ms`;
+    }
+  }
+
+  function pickedSummary(ids, usable, tooDeep, fresh, callbacks, reveal, single, state) {
     const box = node("div", "mp-picked");
     box.id = "zone-panel-picked";
     if (!ids.length) box.classList.add("mp-empty");  // 還沒選：中性框，不用完成的顏色（#2010）
     const head = node("div", "mp-picked-head");
     const tags = node("div", "mp-tags");
+    tags.id = "zone-panel-picked-tags";
+    const folds = !single && ids.length >= FOLD_AT;
     if (single) {
       tags.append(node("strong", "", ids.length ? "已指定：" : "還沒指定材料"));
       head.append(tags);
@@ -105,21 +122,32 @@ window.zoneMaterialPicker = (() => {
       const count = `這一區已選 ${ids.length} 種`;
       head.append(node("strong", "", usable === null || usable === ids.length ? count : `${count}，實際可用 ${usable} 種`));
     }
+    if (folds) {
+      const more = control("", () => show(!state.tagsOpen));
+      more.id = "zone-panel-picked-more";
+      more.className = "mp-more";
+      more.setAttribute("aria-controls", tags.id);
+      const show = open => {
+        state.tagsOpen = open;
+        box.classList.toggle("mp-tags-open", open);
+        tags.hidden = !open;
+        more.textContent = open ? "收起" : "看全部";
+        more.setAttribute("aria-expanded", String(open));
+      };
+      head.append(more);
+      show(Boolean(state.tagsOpen));
+      if (!state.tagsOpen && fresh) freshMark(head.querySelector("strong"), fresh.id, fresh);
+    }
     if (callbacks.save) {
       const menu = control("⋯", callbacks.save);
+      menu.className = "mp-menu";
       menu.setAttribute("aria-label", "存成材料組");
       head.append(menu);
     }
     for (const id of ids) {
       const name = callbacks.name(id);
       const tag = node("span", tooDeep.has(id) ? "mp-tag mp-out" : "mp-tag");
-      if (fresh?.id === id) {
-        const elapsed = performance.now() - fresh.at;
-        if (elapsed < 850) {
-          tag.classList.add("mp-fresh");
-          tag.style.animationDelay = `-${elapsed}ms`;
-        }
-      }
+      freshMark(tag, id, fresh);
       const remove = control("✕", () => callbacks.remove(id));
       remove.setAttribute("aria-label", `拿掉 ${name}`);
       tag.append(control(name, () => reveal(id)), remove);
@@ -334,7 +362,7 @@ window.zoneMaterialPicker = (() => {
         document.getElementById(input.id)?.focus({preventScroll: true});
       }
     };
-    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single), input, quick, found);
+    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single, state), input, quick, found);
     if (beforeGroups) choices.append(beforeGroups);
     choices.append(listing);
     if (single) root.append(choices);
