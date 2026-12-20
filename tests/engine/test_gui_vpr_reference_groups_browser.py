@@ -9,7 +9,7 @@ from aosr.gui import reference_only
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import choose_mode, edit_candidates
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -498,7 +498,7 @@ def test_the_material_page_keeps_the_legend_without_an_orange_span_and_the_band_
     """材料庫頁：①命中、但沒有橘底外推的一筆，圖例那一塊照樣出現（裡面只有藍底那一行）。②界線落在橫軸左邊外面（10 Hz）：
     藍底與小字都不畫；落在右邊外面（20000 Hz）：藍底只畫到圖的右緣、不超出去；圖例那一行都照樣在，頁面沒有錯。"""
     _write_user_library(tmp_path, NO_ORANGE_ENTRIES)
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         _open_material(page, NO_ORANGE)
         expect(page.locator("#curve-ref-band")).to_be_visible(timeout=COMPUTED_MS)
@@ -528,7 +528,7 @@ def test_the_panel_curve_keeps_the_band_inside_the_chart_and_folds_the_reason_ag
     """分區頁面板曲線：①「為什麼」點開之後取消、再選一區，摺疊是收著的（上一次開著不帶到下一次選的區）。
     ②界線在橫軸左邊外面（10 Hz）：不畫藍底，圖例那一行照樣在；在右邊外面（20000 Hz）：藍底只畫到圖的右緣。"""
     _prepare(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         _click_zone(page, "x0/a")
@@ -551,7 +551,7 @@ def test_the_panel_curve_keeps_the_band_inside_the_chart_and_folds_the_reason_ag
         return {band: band ? Number(band.getAttribute('x')) + Number(band.getAttribute('width')) : null, right: Math.max(...grid)}; }"""
     for hz, drawn in ((10.0, False), (20000.0, True)):
         _prepare(tmp_path)
-        with real_server(tmp_path) as base, _open(browser, base) as watched:
+        with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
             page = watched.page
             _band_at(page, hz, material_id=HIT)
             _open_page(page)
@@ -571,7 +571,7 @@ def test_a_plain_entry_rewritten_as_bonded_vpr_under_the_same_id_gets_the_band_a
     另一個分頁把同一個代號改成鋼板黏棉（BONDED_VPR），回來重新打開方案、再選它：面板曲線要照新的內容重算，藍底與提醒都要有
     （修前曲線快取只認代號，一直畫舊那一份、沒有藍底也沒有提醒）。"""
     _prepare(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         _click_zone(page, "x0/b")

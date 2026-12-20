@@ -7,7 +7,7 @@ from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from aosr.materials.library import SCHEMA_VERSION
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import (
     _add, _advanced, _designer, _fields, _list_row, _open_sample, _save, _saving_done, _stored, _tuning_sample,
@@ -104,7 +104,7 @@ def test_server_saves_model_citation_once_after_lost_response(tmp_path: Path, br
     notes = ["原來源：實測，出處：藺面樣片簿，網址：https://example.org/test", "自編條件"]
     expected_first = entry | {"provenance": "model", "notes": notes, "product": product}
     expected_retry = expected_first
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         url = f"{base}/api/materials/rush_mat"
         assert page.request.put(url, data=entry).ok
@@ -255,7 +255,7 @@ def test_restoring_unspecified_flow_source_keeps_literature(tmp_path: Path, brow
 
 @pytest.mark.parametrize("written", [False, True], ids=["refused", "reply_lost_after_write"])
 def test_failed_kind_change_keeps_original_draft(tmp_path: Path, browser: Browser, written: bool) -> None:
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample(False)).ok
         _open_sample(page, base)
@@ -301,7 +301,7 @@ def test_open_by_id_explains_broken_library(tmp_path: Path, browser: Browser) ->
     folder = tmp_path / "materials"
     folder.mkdir()
     (folder / "materials.json").write_text("{ broken", encoding="utf-8")
-    with real_server(folder) as base, _open(browser, f"{base}/materials/designer?id=missing_sample") as watched:
+    with shared_real_server(folder) as base, _open(browser, f"{base}/materials/designer?id=missing_sample") as watched:
         problem = watched.page.request.get(f"{base}/api/materials").json()["user_file_problem"]
         assert "讀不進來" in problem and "不是有效的 JSON" in problem
         expect(watched.page.locator("#entry-status")).to_have_text(problem)
@@ -333,7 +333,7 @@ def test_nonpositive_total_depth_names_lower_bound(tmp_path: Path, browser: Brow
 
 
 def test_kind_change_retries_with_unused_copy_id_after_two_collisions(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample(False)).ok
         _open_sample(page, base)
@@ -457,7 +457,7 @@ def test_1286_2_keeps_one_source_line_inside_grouped_notes(tmp_path: Path, brows
     citation = "原來源：文獻，出處：考卷自編，網址：https://example.org/test"
     notes = [f"{citation}\n自編條件", "第一面\n第二面"]
     entry = construction(id="reed_notes", notes=notes)
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/reed_notes", data=entry).ok
         page.goto(f"{base}/materials/designer?id=reed_notes")
@@ -471,7 +471,7 @@ def test_1286_3_shows_the_source_note_before_the_first_save(tmp_path: Path, brow
     存下去的註記跟畫面上看到的一樣。"""
     citation = "原來源：文獻，出處：考卷自編，網址：https://example.org/test"
     entry = construction(id="reed_preview")
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/reed_preview", data=entry).ok
         page.goto(f"{base}/materials/designer?id=reed_preview")
