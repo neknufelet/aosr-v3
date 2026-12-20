@@ -36,6 +36,7 @@ from aosr.gradient import template_rounds as rounds
 from aosr.gradient import template_segment as segment
 from aosr.gradient.endpoint import material_digest
 from tests.engine.test_fem_reduced import model as model, operators as operators
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine._split_probe_cache import Sections
 from tests.engine._material_gradient_templates_probe import kept_walls, synthetic_header
@@ -94,8 +95,8 @@ def _prepare(directory: Path, request: pytest.FixtureRequest) -> str:
     return "{}"
 
 
-def _compute(directory: Path, part: str) -> Record:
-    env = child_process_env(threads=1).copy()
+def _compute(directory: Path, part: str, *, jax_cache_dir: Path | None = None) -> Record:
+    env = child_process_env(threads=1, jax_cache_dir=jax_cache_dir).copy()
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(directory), "1"
@@ -114,8 +115,9 @@ def runs(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactor
                  else tmp_path_factory.getbasetemp().parent / "material-gradient-templates-shared")
     shared_json(tmp_path_factory, worker_id, "material-gradient-templates-split-v1-inputs",
                 lambda: _prepare(directory, request))
+    cache_dir = probe_jax_cache_dir(tmp_path_factory, worker_id)
     sections = Sections(tmp_path_factory, worker_id, "material-gradient-templates", directory,
-                        lambda part: _compute(directory, part))
+                        lambda part: _compute(directory, part, jax_cache_dir=cache_dir))
     return directory, sections.record({key: key for key in ("synthetic", "threshold_edge", "surrogate")})
 
 

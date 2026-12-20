@@ -13,6 +13,7 @@ import pytest
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 
 
@@ -21,7 +22,7 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     def produce() -> str:
         directory = tmp_path_factory.mktemp('six-category-gpu')
         output = directory/'measure.json'
-        env = child_process_env(threads=1)
+        env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
         with heavy_probe_slot():
@@ -39,16 +40,17 @@ def test_single_low_frequency_control_is_bitwise(measured: dict[str, object]) ->
     assert measured['control_equal'] == [True]*3, measured['control_hex']
 
 
-def _review_probe_env() -> dict[str, str]:
+def _review_probe_env(jax_cache_dir: Path | None = None) -> dict[str, str]:
     """沿用此檔既有的子行程環境與按檔登記的處理器釘選放行。"""
-    env = child_process_env(threads=1)
+    env = child_process_env(threads=1, jax_cache_dir=jax_cache_dir)
     configure_jax(platforms='cpu',enable_x64=True,env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
     return env
 
 
-def test_kept_assembly_fem_tmm_is_single(tmp_path: Path) -> None:
-    env = child_process_env(threads=1)
+def test_kept_assembly_fem_tmm_is_single(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
+    env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
     configure_jax(platforms='cpu',enable_x64=True,env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
     with heavy_probe_slot():
