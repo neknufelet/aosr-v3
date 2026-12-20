@@ -91,6 +91,51 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
                                       dtype=np.complex128).reshape((len(axis), len(model.fixed_layers))))
 
 
+def _checked_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
+    """每一組非空、組內升冪、組照第一片排序，合起來恰好是 0..count-1 各一次。"""
+    checked = tuple(tuple(int(index) for index in group) for group in groups)
+    flat = [index for group in checked for index in group]
+    if (any(not group or list(group) != sorted(group) for group in checked)
+            or [group[0] for group in checked] != sorted(group[0] for group in checked) or sorted(flat) != list(range(count))):
+        raise ValueError(f"{what}分組必須把 0 到 {count - 1} 各分進恰好一組（組內升冪、組照第一片排序）")
+    return checked
+
+
+def merged_reduced_constants(constants: ReducedConstants, patch_groups: Sequence[Sequence[int]],
+                             fixed_groups: Sequence[Sequence[int]]) -> ReducedConstants:
+    """同一組的邊界算子線性相加成一片（#2024）：Σ_w (jωρ/Z_w) B_w 裡 Z 逐頻相同的幾片提出同一個係數。
+
+    數學上 c·B_i + c·B_j = c·(B_i + B_j)；只換相加次序，算式與物理不變。面片的阻抗在求值時才給，
+    同一組的阻抗逐頻相同由呼叫端保證（只把求值時代表那一片的阻抗交進來）；斜牆的係數在這裡就有，組內逐位不同就拒收。
+    相加在主機雙精度做，替身檔與它的矩陣不動。分區旗標取組內任一片（剛性遮罩照舊拒收分區剛性）。
+    """
+    stiffness = np.asarray(constants.stiffness, dtype=np.float64)
+    boundary = np.asarray(constants.boundary, dtype=np.float64)
+    fixed_boundary = np.asarray(constants.fixed_boundary, dtype=np.float64)
+    fixed_coefficients = np.asarray(constants.fixed_coefficients, dtype=np.complex128)
+    patches = _checked_groups(patch_groups, boundary.shape[0], "面片")
+    layers = _checked_groups(fixed_groups, fixed_boundary.shape[0], "斜牆")
+    if any(fixed_coefficients[:, group[0]].tobytes() != fixed_coefficients[:, index].tobytes()
+           for group in layers for index in group[1:]):
+        raise ValueError("同一組斜牆的逐頻係數必須逐位相同才可以相加")
+    rank = stiffness.shape[0]
+
+    def summed(source: NDArray[np.float64], groups: tuple[tuple[int, ...], ...]) -> NDArray[np.float64]:
+        result = np.empty((len(groups), rank, rank), dtype=np.float64)
+        for slot, group in enumerate(groups):
+            result[slot] = source[group[0]]
+            for index in group[1:]:
+                result[slot] += source[index]
+        return result
+
+    partition = np.asarray(constants.partition_mask, dtype=np.bool_)
+    return constants._replace(
+        boundary=summed(boundary, patches),
+        partition_mask=np.asarray([bool(np.any(partition[list(group)])) for group in patches], dtype=np.bool_),
+        fixed_boundary=summed(fixed_boundary, layers),
+        fixed_coefficients=fixed_coefficients[:, [group[0] for group in layers]].reshape((fixed_coefficients.shape[0], len(layers))))
+
+
 def _checked_impedances(constants: ReducedConstants, impedance_by_wall: jax.Array) -> jax.Array:
     values = jnp.asarray(impedance_by_wall)
     expected = (constants.boundary.shape[0], constants.frequencies_hz.shape[0])

@@ -136,12 +136,20 @@ def device_frequency_cap() -> int | None:
     return None if jax.devices()[0].platform == "cpu" else GPU_MAX_FREQUENCY_BATCH
 
 
-def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_precision: bool) -> int | None:
-    """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。"""
+def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_precision: bool,
+                        patches: int | None = None) -> int | None:
+    """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。
+
+    ``patches`` 是裝置上實際常駐的邊界算子份數：顯卡搜尋載入時把同材質固定面片與斜牆合併過（#2024，
+    :mod:`aosr.gradient.patch_merge`），要照合併後的份數估，不然會照替身原本的片數高估常駐、把批量壓得過小；
+    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間。
+    """
     if requested is not None:
         return requested
     # 非長方形房間的斜牆（固定圖層）跟面片一樣是常駐的 r×r，也一樣每頻多一份複數 r×r，照面片數一起算。
-    patches = model.matrices.boundary.shape[0] + len(model.fixed_layers)
-    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=patches,
+    stored = model.matrices.boundary.shape[0] + len(model.fixed_layers)
+    if patches is not None and not 1 <= patches <= stored:
+        raise ValueError(f"合併後的邊界算子份數要在 1 到替身原本的 {stored} 份之間，收到 {patches}")
+    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=stored if patches is None else patches,
                                      frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
                                      budget_bytes=device_memory_budget(), max_batch=device_frequency_cap())
