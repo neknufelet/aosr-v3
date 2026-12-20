@@ -1604,20 +1604,27 @@
         }
       ],
       "default": null,
-      "description": "三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點",
+      "description": "三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點。鍵是六面牆名、斜牆自己給材料時的角名，或斜牆分區的「角名.區代號」",
       "minProperties": 1,
       "propertyNames": {
-        "enum": [
-          "floor",
-          "ceiling",
-          "x0",
-          "xL",
-          "y0",
-          "yL",
-          "front_left",
-          "front_right",
-          "back_left",
-          "back_right"
+        "anyOf": [
+          {
+            "enum": [
+              "floor",
+              "ceiling",
+              "x0",
+              "xL",
+              "y0",
+              "yL",
+              "front_left",
+              "front_right",
+              "back_left",
+              "back_right"
+            ]
+          },
+          {
+            "pattern": "^(?:front_left|front_right|back_left|back_right)\\.[A-Za-z0-9_-]+$"
+          }
         ]
       },
       "quantity": "構造註記",
@@ -1644,20 +1651,27 @@
         }
       ],
       "default": null,
-      "description": "實測表格兩端的接縫報告；實測與底構造各自保存，不存差值。鍵是六面牆名，或斜牆自己給實測表時的角名",
+      "description": "實測表格兩端的接縫報告；實測與底構造各自保存，不存差值。鍵是六面牆名，或斜牆自己給實測表時的角名，或斜牆分區用實測表時的「角名.區代號」",
       "minProperties": 1,
       "propertyNames": {
-        "enum": [
-          "floor",
-          "ceiling",
-          "x0",
-          "xL",
-          "y0",
-          "yL",
-          "front_left",
-          "front_right",
-          "back_left",
-          "back_right"
+        "anyOf": [
+          {
+            "enum": [
+              "floor",
+              "ceiling",
+              "x0",
+              "xL",
+              "y0",
+              "yL",
+              "front_left",
+              "front_right",
+              "back_left",
+              "back_right"
+            ]
+          },
+          {
+            "pattern": "^(?:front_left|front_right|back_left|back_right)\\.[A-Za-z0-9_-]+$"
+          }
         ]
       },
       "quantity": "接縫資料",

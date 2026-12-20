@@ -16,7 +16,8 @@ from aosr.config.capabilities import CapabilityTable, capability_for
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import MeasuredImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam, measured_seams, table_seams
-from aosr.physics.report_plan import RoomPlan
+from aosr.geometry.plan_zones import zone_layer
+from aosr.physics.report_plan import RoomPlan, ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, report_materials_code
 from aosr.physics import report_io
 from aosr.physics.three_lane_report import ReportCapability
@@ -55,6 +56,10 @@ def _corner_seams(plan: RoomPlan | None, *, density_kg_m3: float,
     corners = (plan.corner_materials if plan is not None else None) or {}
     tables: dict[str, MeasuredImpedance] = {name: item.material for name, item in corners.items()
                                          if isinstance(item.material, MeasuredImpedance)}
+    # 斜牆分區（#2026）的實測表照子圖層名「角名.區代號」報，沒分區的方案這裡沒有東西。
+    tables.update({zone_layer(corner, cell.id): cell.material
+                   for corner, cells in ordered_corner_zones(None if plan is None else plan.corner_zones)
+                   for cell in cells if isinstance(cell.material, MeasuredImpedance)})
     return table_seams(tables, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s) or {}
 
 

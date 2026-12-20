@@ -15,6 +15,7 @@ from aosr.geometry.plan_zones import ZoneCell
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
 from aosr.physics.fem_helmholtz import Impedance
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.physics.fem_reduced import FullOperators, export_plan_operators, export_room_operators
 from aosr.physics.fem_reduced_boundary import boundary_patches
@@ -37,6 +38,7 @@ def export_operators(
 
     非長方形房間（#1403 第四刀 e3）走房間殼網格（:func:`export_plan_operators`，跟第二階段同一張）：設計面片照舊是
     外框牆整面或分區，斜牆照它自己的材質當固定圖層，阻抗列在方案的低頻軸上；切了角卻沒給斜牆材質就停。
+    斜牆分了區（#2026）的那一角，網格照分區切、每一區各是一個固定圖層（「角名.區代號」）。
     """
     checked, documents = checked_scheme_inputs(scheme, capabilities=capabilities, directivity=directivity)
     inputs = next(iter(documents.values()))[1]
@@ -76,11 +78,14 @@ def _plan_operators(scheme: Scheme, inputs: report_io.ReportInput, *, capabiliti
         fixed_impedances={name: dict(row) for name, row in corners.items()},
         density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s,
         physics_identity=physics_identity(capabilities=capabilities, directivity=directivity),
-        max_frequency_hz=max_frequency_hz)
+        max_frequency_hz=max_frequency_hz,
+        corner_zones={corner: tuple(ZoneCell(cell.id, cell.u_m, cell.v_m) for cell in cells)
+                      for corner, cells in ordered_corner_zones(plan.corner_zones)} or None)
 
 
 def scheme_corner_rows(scheme: Scheme) -> dict[str, dict[float, Impedance | None]]:
-    """非長方形房間每一面斜牆在方案低頻軸上的阻抗（頻率 → 阻抗，None＝硬牆），長方體回空的。
+    """非長方形房間每一面斜牆在方案低頻軸上的阻抗（頻率 → 阻抗，None＝硬牆），長方體回空的；斜牆分了區（#2026）的
+    那一角改列每一區（「角名.區代號」）。
 
     匯出完整模型與核替身配不配這份方案走同一支（第二階段那一支求值），所以斜牆換了材質，舊替身一定對不上。
     切了角卻沒給斜牆材質就停：斜牆跟著側牆的話，搜尋換側牆時斜牆會偷偷跟著換。"""

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 
 import json
+import re
 from pathlib import Path
 from typing import Annotated, Final, Self
 
@@ -43,9 +44,11 @@ from pydantic import (
     Field,
     model_validator,
 )
+from pydantic.config import JsonDict
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.plan_walls import CORNERS
+from aosr.geometry.plan_zones import ZONE_ID_CHARS, ZONE_SEPARATOR
 from aosr.geometry.shoebox import Point, Wall
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture
@@ -352,6 +355,18 @@ class PointRow(_FactsModel):
         return self
 
 
+# 構造註記與接縫兩格的鍵（#2026 R1 第 1 條）：六面牆名、四個角名，或斜牆分區的子圖層名「角名.區代號」（區代號同矩形分區，
+# 見 :data:`~aosr.geometry.plan_zones.ZONE_ID_CHARS`）。外框牆的分區不在這兩格（註記併回外框牆名、接縫另走逐區那一格）。
+# 結構描述與驗證器同一條：結構描述照 JSON 正則（``$`` 不放過結尾換行），驗證器用 ``re.fullmatch``。
+_CORNER_ZONE_KEY: Final[str] = f"^(?:{'|'.join(CORNERS)}){re.escape(ZONE_SEPARATOR)}{ZONE_ID_CHARS}$"
+_OUTPUT_KEY_NAMES: Final[JsonDict] = {
+    "anyOf": [{"enum": [*Wall.wall_names(), *CORNERS]}, {"pattern": _CORNER_ZONE_KEY}]}
+
+
+def _is_output_key(name: str) -> bool:
+    return name in {*Wall.wall_names(), *CORNERS} or re.fullmatch(_CORNER_ZONE_KEY, name) is not None
+
+
 class ReportOutput(_FactsModel):
     """三路接合報表的場景一節、三張表與 capability 那一行，收成一個可驗的結構。
 
@@ -395,37 +410,40 @@ class ReportOutput(_FactsModel):
 
     construction_notes_by_wall: dict[str, Annotated[tuple[ConstructionNote, ...], Field(min_length=1)]] | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        description="三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點",
+        description="三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點。鍵是六面牆名、斜牆自己給材料時的角名，"
+                    "或斜牆分區的「角名.區代號」",
         json_schema_extra=facts("構造註記", "1", "沒有基準（材料模型適用範圍說明，不是量測值）", NOT_MEASURED) | {
-            "propertyNames": {"enum": [*Wall.wall_names(), *CORNERS]}, "minProperties": 1,
+            "propertyNames": _OUTPUT_KEY_NAMES, "minProperties": 1,
         },
     )
 
     measured_seams_by_wall: dict[str, Annotated[tuple[MeasuredSeam, ...], Field(min_length=2, max_length=2)]] | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        description="實測表格兩端的接縫報告；實測與底構造各自保存，不存差值。鍵是六面牆名，或斜牆自己給實測表時的角名",
+        description="實測表格兩端的接縫報告；實測與底構造各自保存，不存差值。鍵是六面牆名，或斜牆自己給實測表時的角名，"
+                    "或斜牆分區用實測表時的「角名.區代號」",
         json_schema_extra=facts("接縫資料", "1", "沒有基準（兩組端點資料的容器，不是量測值）", NOT_MEASURED) | {
-            "propertyNames": {"enum": [*Wall.wall_names(), *CORNERS]}, "minProperties": 1},
+            "propertyNames": _OUTPUT_KEY_NAMES, "minProperties": 1},
     )
 
     @model_validator(mode="after")
     def _measured_seams_are_canonical(self) -> Self:
         seams = self.measured_seams_by_wall
         if seams is not None:
-            if not seams or not set(seams) <= {*Wall.wall_names(), *CORNERS}:
-                raise ValueError("接縫報告必須使用六面牆名（或斜牆的角名），且不可為空物件")
+            if not seams or not all(_is_output_key(name) for name in seams):
+                raise ValueError("接縫報告必須使用六面牆名（或斜牆的角名、斜牆分區的「角名.區代號」），且不可為空物件")
             if any(rows[0].frequency_hz >= rows[-1].frequency_hz for rows in seams.values()):
                 raise ValueError("接縫報告須依低、高端點排列")
         return self
 
     @model_validator(mode="after")
     def _construction_notes_are_canonical(self) -> Self:
-        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。非長方形房間的斜牆自己給的材料記在角名下（#1403）。"""
+        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。非長方形房間的斜牆自己給的材料記在角名下（#1403），
+        斜牆分區每一區記在「角名.區代號」下（#2026 R1）。"""
         notes = self.construction_notes_by_wall
         if notes is None:
             return self
-        if not notes or not set(notes) <= {*Wall.wall_names(), *CORNERS}:
-            raise ValueError("構造註記必須使用六面牆名（或斜牆的角名），且不可為空物件")
+        if not notes or not all(_is_output_key(name) for name in notes):
+            raise ValueError("構造註記必須使用六面牆名（或斜牆的角名、斜牆分區的「角名.區代號」），且不可為空物件")
         for wall, items in notes.items():
             keys = [(note.layer_index, note.code) for note in items]
             if not items or len(set(keys)) != len(keys):

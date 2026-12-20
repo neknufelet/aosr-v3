@@ -104,10 +104,10 @@ def _seat_position_problem(scheme: Scheme) -> str:
 
 
 def uniform_walls(scheme: Scheme) -> bool:
-    """舊的第一階段牆面（老闆 11-30 選 B，12-04 改掉）：沒有分區、沒有斜牆材質、六面同一個固定阻抗。"""
+    """舊的第一階段牆面（老闆 11-30 選 B，12-04 改掉）：沒有分區、沒有斜牆材質（整面或分區）、六面同一個固定阻抗。"""
     scene = scheme.scene
     walls = scene.impedance_pa_s_per_m_by_wall
-    return (scene.surface_zones_by_wall is None and not (scene.plan is not None and scene.plan.corner_materials)
+    return (scene.surface_zones_by_wall is None and not (scene.plan is not None and scene.plan.own_corner_materials())
             and walls is not None and len(set(walls.values())) == 1)
 
 
@@ -532,7 +532,7 @@ def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonI
     取 :func:`own_walls_key`（每面有哪幾種材料，不含門窗位置與房間尺寸）。空氣條件一律逐位取十六進位。"""
     scene = result.scheme.scene
     walls = scene.impedance_pa_s_per_m_by_wall
-    plain = walls is not None and not (scene.plan is not None and scene.plan.corner_materials)
+    plain = walls is not None and not (scene.plan is not None and scene.plan.own_corner_materials())
     wall_part = ((*(float(walls[wall.wall_name()]).hex() for wall in Wall.all()),)
                  if walls is not None and plain else (own_walls_key(result.scheme),))
     wall_and_air = (*wall_part, float(scene.density_kg_m3).hex(), float(scene.sound_speed_m_s).hex())
