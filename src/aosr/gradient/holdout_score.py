@@ -152,7 +152,6 @@ def holdout_score_records(context: ScoringContext, model: ReducedModel, holdouts
     if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
         raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
     c = context.constants
-    corners = scheme_corner_scattering(context.scheme)
     for designs in holdouts:
         if tuple(design.surface_id for design in designs) != tuple(str(item) for item in c.patch_ids):
             raise ValueError("留出材料的面片順序跟評分常數的面片清單不同，阻抗會對錯面")
@@ -177,8 +176,10 @@ def holdout_score_records(context: ScoringContext, model: ReducedModel, holdouts
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
         frozen = tuple(designs)
         changed = design_scattering_overrides(frozen)
-        c_set = design_scattering(frozen, c, scattering_by_wall=context.scheme.scene.scattering_by_wall,
-                                  corner_walls=corners.walls, inherited_corners=corners.inherited) if changed else c
+        corners = scheme_corner_scattering(context.scheme) if changed else None
+        c_set = c if corners is None else design_scattering(
+            frozen, c, scattering_by_wall=context.scheme.scene.scattering_by_wall, corner_walls=corners.walls,
+            inherited_corners=corners.inherited)
         impedances, flags = baseline_impedances(frozen, c_set, model=model)
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
         both = np.stack((full_pressure, reduced_pressure)).transpose(0, 2, 3, 1)
