@@ -108,6 +108,19 @@ class _SharedGuiHost:
     def _stderr_tail(self) -> str:
         return "".join(self._stderr_lines)[-2000:]
 
+    def _parse_reply_locked(self, raw: str, context: str) -> dict[str, object]:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"{context}（回覆不是有效 JSON：{raw!r}）：{detail}") from exc
+        if not isinstance(data, dict):
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"{context}（回覆不是物件：{raw!r}）：{detail}")
+        return cast(dict[str, object], data)
+
     def _ensure_locked(self) -> subprocess.Popen[str]:
         if self._child is not None and self._child.poll() is None:
             return self._child
@@ -124,27 +137,47 @@ class _SharedGuiHost:
         self._stderr_thread.start()
         assert child.stdout is not None
         ready = child.stdout.readline()
-        if not ready or not cast(dict[str, object], json.loads(ready)).get("ok"):
+        if not ready:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"共用雙精度網頁主機沒有起來：{detail}")
+        data = self._parse_reply_locked(ready, "共用雙精度網頁主機沒有起來")
+        if not data.get("ok"):
             detail = self._stderr_tail()
             self._close_locked()
             raise RuntimeError(f"共用雙精度網頁主機沒有起來：{detail}")
         return child
 
+    def _request_locked(self, child: subprocess.Popen[str], payload: dict[str, object]) -> dict[str, object]:
+        assert child.stdin is not None and child.stdout is not None
+        child.stdin.write(json.dumps(payload) + "\n")
+        child.stdin.flush()
+        reply = child.stdout.readline()
+        if not reply:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"共用雙精度網頁主機中斷：{detail}")
+        data = self._parse_reply_locked(reply, "共用雙精度網頁主機回覆損毀")
+        if not data.get("ok"):
+            raise RuntimeError(f"共用雙精度網頁主機回錯：{data.get('error')}")
+        return data
+
     def request(self, payload: dict[str, object]) -> dict[str, object]:
         with self._lock:
             child = self._ensure_locked()
-            assert child.stdin is not None and child.stdout is not None
-            child.stdin.write(json.dumps(payload) + "\n")
-            child.stdin.flush()
-            reply = child.stdout.readline()
-            if not reply:
-                detail = self._stderr_tail()
+            return self._request_locked(child, payload)
+
+    def stop_if_alive(self, app_id: int) -> None:
+        """只在主機子行程還活著時送 stop；已經死掉或不存在就直接收尾，絕不為停止而重啟新子行程。"""
+        with self._lock:
+            child = self._child
+            if child is None or child.poll() is not None:
                 self._close_locked()
-                raise RuntimeError(f"共用雙精度網頁主機中斷：{detail}")
-            data = cast(dict[str, object], json.loads(reply))
-            if not data.get("ok"):
-                raise RuntimeError(f"共用雙精度網頁主機回錯：{data.get('error')}")
-            return data
+                return
+            try:
+                self._request_locked(child, {"cmd": "stop", "id": app_id})
+            except OSError:
+                self._close_locked()
 
     def _close_locked(self) -> None:
         child, stderr_thread = self._child, self._stderr_thread
@@ -187,7 +220,7 @@ def shared_real_server(folder: Path, *, fem_device: str = "cpu") -> Iterator[str
         try:
             _stop_calculations(folder, base)
         finally:
-            _SHARED_HOST.request({"cmd": "stop", "id": app_id})
+            _SHARED_HOST.stop_if_alive(app_id)
 
 
 @contextmanager

@@ -19,7 +19,7 @@ from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open
 
 @contextmanager
 def _designer(folder: Path, browser: Browser, width: int = 1440) -> Iterator[tuple[Page, str]]:
-    with shared_real_server(folder) as base, _open(browser, f"{base}/materials", viewport_width=width) as watched:
+    with shared_real_server(folder) as base, _open(browser, f"{base}/materials", viewport_width=width, wait_until="load") as watched:
         page = watched.page
         page.locator("#tab-optimizable").click()
         new = page.get_by_role("button", name="＋ 自己做一個", exact=True)

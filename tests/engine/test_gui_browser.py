@@ -16,11 +16,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect
+from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
 from aosr.gui.gpu_status import GpuCheck
@@ -88,10 +89,14 @@ def result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeRe
     return shared_control_result(tmp_path_factory, worker_id, "wall-1")
 
 
-@pytest.fixture(scope="session")
-def browser(_playwright_browser: Browser) -> Browser:
-    """轉回 conftest 的工人級單例 Chromium（#2032）：跨檔 import 仍共用同一個瀏覽器。"""
-    return _playwright_browser
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        launched = playwright.chromium.launch()
+        try:
+            yield launched
+        finally:
+            launched.close()
 
 
 @contextmanager
@@ -133,10 +138,12 @@ NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直�
 @contextmanager
 def _open(browser: Browser, url: str, device_scale_factor: float = 1,
           viewport_width: int = 1400, *, response_path: str | None = None,
-          fake_clock: bool = False, timezone_id: str | None = None) -> Iterator[Watched]:
+          fake_clock: bool = False, timezone_id: str | None = None,
+          wait_until: Literal["load", "domcontentloaded", "networkidle"] = "networkidle") -> Iterator[Watched]:
     """``fake_clock``：導覽前裝上瀏覽器假時鐘（``page.clock``，時間照常走，另可用 ``run_for`` 快轉），
     輪詢考卷用它跳過真等的 5 秒；要在頁面腳本起計時器之前裝，所以只能在這裡、``goto`` 之前。
     ``timezone_id``：釘住瀏覽器的時區（例如 ``Asia/Taipei``），考畫面上的本機時間時不吃跑考卷那台機器的時區。"""
+    effective_wait: Literal["load", "domcontentloaded", "networkidle"] = "load" if url == "about:blank" else wait_until
     context = browser.new_context(viewport={"width": viewport_width, "height": 1100},
                                   device_scale_factor=device_scale_factor, timezone_id=timezone_id)
     page = context.new_page()
@@ -168,11 +175,11 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
     page.on("response", on_response)
     try:
         if response_path is None:
-            page.goto(url, wait_until="load")
+            page.goto(url, wait_until=effective_wait)
         else:
             # 導覽前掛等待，完整路徑必須相等；A／B 對調或匯出路徑都不能充當預期資料。
             with page.expect_response(lambda response: urlsplit(response.url).path == response_path) as event:
-                page.goto(url, wait_until="load")
+                page.goto(url, wait_until=effective_wait)
             watched.response = event.value
         yield watched
     finally:
@@ -981,8 +988,8 @@ def test_rejected_result_shows_reason_and_rerun_button(tmp_path: Path, browser: 
     monkeypatch.setattr("aosr.gui.app.load_result", reject)
     with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
         page = watched.page
-        page.locator("#rejection").wait_for()
         assert page.locator("#loading").is_hidden()
+        page.locator("#rejection").wait_for()
         assert "評估器版本對不上" in page.locator("#reject-reason").inner_text()
         assert page.locator("#rerun").is_visible()
         assert page.locator("#content").is_hidden()

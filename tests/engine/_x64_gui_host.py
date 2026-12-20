@@ -7,6 +7,7 @@ pytest 本身刻意不開雙精度（見 ``tests/engine/conftest.py``）。原�
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -14,20 +15,10 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-import httpx
-import uvicorn
-
-from aosr import runtime
-from aosr.config.capabilities import load_capabilities
-from aosr.config.directivity_defaults import load_directivity_defaults
-from aosr.config.paths import config_path
-from aosr.gui.__main__ import SHUTDOWN_GRACE_SECONDS, hold_data_folder
-from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gpu_status import probe_gpu
-from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.physics_identity import physics_identity
+if TYPE_CHECKING:
+    import uvicorn
 
 ENGINE_COMMIT = "a" * 40
 
@@ -46,6 +37,13 @@ def _send(payload: dict[str, object]) -> None:
 
 def _start_app(data_dir: Path, fem_device: str, startup_fingerprint: str,
                startup_physics_identity: str) -> tuple[_RunningApp, str]:
+    import httpx
+    import uvicorn
+
+    from aosr.gui.__main__ import SHUTDOWN_GRACE_SECONDS, hold_data_folder
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.gpu_status import probe_gpu
+
     lock_fd = hold_data_folder(data_dir)
     started = False
     server: uvicorn.Server | None = None
@@ -93,13 +91,25 @@ def _stop_app(running: _RunningApp) -> None:
 
 
 def main() -> None:
+    # 對齊 aosr.gui.__main__ 契約：量指紋前不准載入 app、uvicorn 或 httpx。
+    from aosr import runtime
+
     runtime.configure_calculation_jax()
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.config.paths import config_path
+    from aosr.reporting.calculation_fingerprint import calculation_fingerprint
+    from aosr.reporting.physics_identity import physics_identity
+
     capabilities_path = config_path("capabilities.toml")
     startup_fingerprint = calculation_fingerprint(capabilities_path=capabilities_path)
     startup_physics_identity = physics_identity(
         capabilities=load_capabilities(capabilities_path),
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
     )
+    # 指紋與物理身分算完才預載網頁執行期。
+    for module_name in ("httpx", "uvicorn", "aosr.gui.app"):
+        importlib.import_module(module_name)
     apps: dict[int, _RunningApp] = {}
     next_id = 1
     _send({"ok": True, "ready": True})

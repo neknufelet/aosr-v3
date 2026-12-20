@@ -62,7 +62,7 @@ def write_scheme(data_dir: Path, document: Doc | None = None) -> Path:
     return path
 
 
-_TEMPLATE_CACHE: dict[tuple[int, bool], tuple[SchemeResult, dict[str, object], str]] = {}
+_TEMPLATE_CACHE: dict[tuple[int, bool], tuple[SchemeResult, str]] = {}
 
 
 def _trim_for_board(document: Doc) -> None:
@@ -104,14 +104,14 @@ def _cached_body_tail(result: SchemeResult, *, compact: bool) -> str:
     key = (id(result), compact)
     cached = _TEMPLATE_CACHE.get(key)
     if cached is not None and cached[0] is result:
-        return cached[2]
+        return cached[1]
     document = cast(Doc, result.model_dump(mode="json"))
     if compact:
         _trim_for_board(document)
     # 拿掉每一組會改的 scheme / origin，其餘欄位壓成只序列化一次的 JSON 尾段。
     tail_doc = {name: value for name, value in document.items() if name not in ("scheme", "origin")}
     tail = json.dumps(tail_doc, separators=(",", ":"), allow_nan=False)[1:]
-    _TEMPLATE_CACHE[key] = (result, document, tail)
+    _TEMPLATE_CACHE[key] = (result, tail)
     return tail
 
 
