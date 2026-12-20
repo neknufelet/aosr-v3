@@ -9,6 +9,7 @@ late_share_energy 尚未乘聲源功率比，呼叫端須乘上該比值才可�
 """
 from __future__ import annotations
 
+from functools import partial
 from typing import NamedTuple
 
 import jax
@@ -87,6 +88,26 @@ class LateOrderArrays(NamedTuple):
     invalid: jax.Array
 
 
+@partial(jax.jit, static_argnames=("max_order",))
+def _order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *, max_order: int) -> jax.Array:
+    """逐頻 ``T_f^k s_f``（k=1..K）：``T_f[i,j] = r_{f,i}·F_ij``，回 ``(F, K, P)``。
+
+    逐頻一點一點乘（#2024）：lax.map（逐項映射）每次只建一個頻點的 P×P 轉移算子，checkpoint（反傳時重算）不保存它；
+    一次疊成 ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，顯卡放不下。
+    每個元素的乘法與逐階矩陣乘向量跟疊起來那一版相同，算式不變。包一層 jit（編譯子函式）把逐頻迴圈收在子計算圖裡。"""
+
+    def one(items: tuple[jax.Array, jax.Array]) -> jax.Array:
+        row, term = items
+        operator = row[:, None] * form_factors
+        stacked = []
+        for _ in range(max_order):
+            term = jnp.einsum("ij,j->i", operator, term, precision=_HIGHEST)
+            stacked.append(term)
+        return jnp.stack(stacked)
+
+    return jnp.asarray(jax.lax.map(jax.checkpoint(one), (reflectance, start)))
+
+
 def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
                                 alpha_by_patch: jax.Array | None = None,
                                 max_order: int = REFLECTION_ORDER_K) -> LateOrderArrays:
@@ -101,12 +122,11 @@ def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, 
     total = late_energy_arrays(geometry, safe_alpha, alpha_by_patch=safe_patches)
     areas = jnp.asarray(geometry.patch_areas, dtype=alpha.dtype)
     surface = jnp.sum(areas)
-    operator = (1.0 - safe_patches.T)[:, :, None] * jnp.asarray(geometry.form_factors, dtype=alpha.dtype)[None, :, :]
     term = jnp.broadcast_to(jnp.ones_like(areas) / surface, safe_patches.T.shape)
+    terms = _order_terms(jnp.asarray(geometry.form_factors, dtype=alpha.dtype), 1.0 - safe_patches.T, term, max_order=max_order)
     orders = []
-    for _ in range(max_order):
-        term = jnp.einsum("fij,fj->fi", operator, term, precision=_HIGHEST)
-        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(term, areas, precision=_HIGHEST) / surface
+    for order in range(max_order):
+        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(terms[:, order, :], areas, precision=_HIGHEST) / surface
         orders.append(raw * total.eyring_ratio)
     by_order = jnp.stack(orders, axis=-1)
     # 原版 sum(tuple) 從左到右累加，保留同一個尾巴扣法。

@@ -106,12 +106,30 @@ def _eyring_ratio(alpha_bar: jax.Array) -> jax.Array:
     return jnp.where(is_zero, jnp.ones_like(guarded), safe / -jnp.log1p(-safe))
 
 
+@jax.jit
+def _reflected_fields(form_factors: jax.Array, reflectance: jax.Array, source: jax.Array) -> jax.Array:
+    """逐頻 ``R_f y_f``：``R_f[i,j] = r_{f,i}·F_ij``、``(I−R_f) y_f = E_f``，回 ``(F, P)``。
+
+    逐頻一點一點解（#2024）：lax.map（逐項映射）每次只建一個頻點的 P×P 反射算子與系統，checkpoint（反傳時重算）
+    不保存每頻的 LU；一次疊成 ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，顯卡放不下。
+    每個元素的乘法與減法跟疊起來那一版相同，算式不變。包一層 jit（編譯子函式）把逐頻迴圈收在子計算圖裡。"""
+    identity = jnp.eye(form_factors.shape[0], dtype=form_factors.dtype)
+
+    def one(items: tuple[jax.Array, jax.Array]) -> jax.Array:
+        row, energy = items
+        transfer = row[:, None] * form_factors
+        field = jnp.linalg.solve(identity - transfer, energy[:, None])[:, 0]
+        return jnp.einsum("ij,j->i", transfer, field, precision=_HIGHEST)
+
+    return jnp.asarray(jax.lax.map(jax.checkpoint(one), (reflectance, source)))
+
+
 def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
                        alpha_by_patch: jax.Array | None = None) -> LateEnergyArrays:
     """逐頻回（面積加權平均吸音率, 原始混響能量, Eyring 比值, 修正後晚期能量）。
 
     ``alpha`` 形狀 ``(牆數, F)``：長方體六面、牆的順序照 :meth:`Wall.wall_names`；非長方形房間一個材料圖層一列。輸出精度等於 ``alpha``
-    的精度。逐頻反射算子 ``R_f[i,j] = (1−α_{w(i),f})·F_ij`` 疊成 ``(F, P, P)`` 一次批次直接解。
+    的精度。逐頻反射算子 ``R_f[i,j] = (1−α_{w(i),f})·F_ij`` 逐頻一點一點直接解（:func:`_reflected_fields`，#2024）。
 
     ``α > 0`` 的格，``1−α`` 要在工作精度下跟 1 分得開；分不開（吸音被捨掉）時求解沒有定義、
     ``dissipation_resolved`` 為 False，呼叫端要自己查這格。``α`` 恰為 0 的剛性面合法、不算。
@@ -133,11 +151,8 @@ def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
             raise ValueError("小塊吸音率的形狀或精度與逐牆列不同")
         patch_alpha = alpha_by_patch.T
     reflectance = 1.0 - patch_alpha
-    transfer = reflectance[:, :, None] * form_factors[None, :, :]
-    system = jnp.eye(patch_count, dtype=dtype)[None, :, :] - transfer
     source = jnp.broadcast_to(jnp.ones(patch_count, dtype=dtype) / total_area, (frequency_count, patch_count))
-    field = jnp.linalg.solve(system, source[:, :, None])[:, :, 0]
-    reflected = jnp.einsum("fij,fj->fi", transfer, field, precision=_HIGHEST)
+    reflected = _reflected_fields(form_factors, reflectance, source)
     mean_reflected = jnp.matmul(reflected, patch_areas, precision=_HIGHEST) / total_area
     raw = DIFFUSE_MONOPOLE_4PI * 4.0 * mean_reflected
 
