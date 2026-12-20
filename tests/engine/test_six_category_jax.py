@@ -17,6 +17,7 @@ from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.six_category_jax import category_totals
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -30,7 +31,7 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     def produce() -> str:
         directory = tmp_path_factory.mktemp('six-category')
         output = directory/'measure.json'
-        env = child_process_env(threads=1).copy()
+        env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)).copy()
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
         with heavy_probe_slot():
@@ -122,9 +123,9 @@ def test_real_invalid_inputs_reach_category_and_totals(measured: dict[str, objec
     assert record['valid_gradient_finite'] is True
 
 
-def _x64_check(*args: str) -> None:
+def _x64_check(*args: str, jax_cache_dir: Path | None = None) -> None:
     """建常數要雙精度行程（numpy 正式那組 Paris 角）；斷言在冷子行程跑，失敗原文帶回。"""
-    env = child_process_env(threads=1).copy()
+    env = child_process_env(threads=1, jax_cache_dir=jax_cache_dir).copy()
     configure_jax(platforms='cpu', enable_x64=True, env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
     run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_jax_x64_checks', *args],
@@ -132,20 +133,23 @@ def _x64_check(*args: str) -> None:
     assert run.returncode == 0, run.stdout+run.stderr
 
 
-def test_flat_constants_every_field_changes_fingerprint() -> None:
+def test_flat_constants_every_field_changes_fingerprint(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """逐欄植錯：漏掉任一幾何、索引、設定或巢狀音色葉子就紅。"""
-    _x64_check('fingerprint')
+    _x64_check('fingerprint', jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
 @pytest.mark.parametrize('name', ('zoned', 'reordered'))
-def test_patch_order_matches_boundary_and_input_zone_order(name: str) -> None:
+def test_patch_order_matches_boundary_and_input_zone_order(
+        name: str, tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：面片排序抹掉方案區序，或幾何表與邊界面片表不一致。"""
-    _x64_check('patch-order', name)
+    _x64_check('patch-order', name, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
-def test_mismatched_geometric_patch_order_rejected() -> None:
+def test_mismatched_geometric_patch_order_rejected(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：建常數時面片順序守門被拿掉；舊逐對輸入不能套新區序。"""
-    _x64_check('mismatched-order')
+    _x64_check('mismatched-order', jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
 def _check_partial_decay_band() -> None:
@@ -191,9 +195,10 @@ def _check_partial_decay_band() -> None:
     assert abs(float(actual)-expected) <= contract_value('reverberation_cost_jax_vs_python')
 
 
-def test_one_insufficient_frequency_excludes_its_whole_decay_band() -> None:
+def test_one_insufficient_frequency_excludes_its_whole_decay_band(
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓：八度帶內只平均剩餘好頻點，誤把部分衰減不足的帶算可估。"""
-    env = child_process_env(threads=1).copy()
+    env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)).copy()
     configure_jax(platforms='cpu', enable_x64=True, env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
     script = 'from tests.engine.test_six_category_jax import _check_partial_decay_band; _check_partial_decay_band()'
