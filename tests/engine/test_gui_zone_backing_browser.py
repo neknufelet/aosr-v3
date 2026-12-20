@@ -147,15 +147,32 @@ def test_backing_menu_lists_the_vpr_under_resonant_and_no_porous_product(tmp_pat
         assert base
 
 
+# 自編實測表（數字全是編的）：底構造 12 mm 板＋40 mm 空腔、剛背，共 52 mm。
+_MEASURED_ON_GAP: dict[str, object] = {
+    "id": "lab_measured_on_gap", "label": "自編實測表（板背 40 mm 空腔）", "provenance": "literature",
+    "source": "合成：考卷自己編的數字，不對應任何真實材料或量測", "links": [], "notes": [], "kind": "fixed",
+    "material": {"kind": "measured_impedance",
+                 "points": [{"frequency_hz": hz, "real_pa_s_m": 9000.5 + hz, "imag_pa_s_m": -4000.5}
+                            for hz in (63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0)],
+                 "base_assembly": {"kind": "assembly", "layers": [
+                     {"kind": "board", "surface_mass_kg_m2": 8.5, "resistance_pa_s_m": 0.0, "thickness_m": 0.012},
+                     {"kind": "air", "thickness_m": 0.04}], "backing": "rigid"},
+                 "source_and_conditions": "合成表：考卷自己編的，沒有量測條件", "fill_rule": "log_linear_table_base_assembly_outside_v1"}}
+
+
 def test_measured_backing_counts_its_base_construction_like_the_server(tmp_path: Path, browser: Browser) -> None:
-    """實測表當背後（實心木門）：面板照它的底構造扣，跟伺服器同一個數。"""
+    """實測表當背後：面板照它的底構造扣，跟伺服器同一個數。
+
+    #2025 第 6 項起背後下拉不列型錄表面（原本這題選的內建「實心木門」底構造只是補值用的 1 mm 空氣，選不到了），
+    改用考卷當場存的一筆自編實測表，底構造是真的分層（12 mm 板＋40 mm 空腔）：最深 250 扣 52 剩 198（指揮 2026-12-20 核准）。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
+        assert page.request.put(f"{base}/api/materials/lab_measured_on_gap", data=_MEASURED_ON_GAP).ok
         _open_search_panel(page)
-        page.locator("#zone-panel-backing-pick").select_option("door_wood_solid")
+        page.locator("#zone-panel-backing-pick").select_option("lab_measured_on_gap")
         page.locator("#zone-panel-depth").fill("250")
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 249 mm")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 198 mm")
         assert base
 
 
