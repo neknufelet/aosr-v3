@@ -8,7 +8,7 @@ import pytest
 
 from governance import shard_timing as subject
 from governance.exit_codes import ToolBroken
-from governance.verify_shards import Group, Registry, load_registry, render_inputs
+from governance.verify_shards import Group, Registry, Spread, load_registry, render_inputs
 from tests.test_verify_shards import write_registry
 
 FILES = tuple(f'tests/test_{letter}.py' for letter in 'abcdefghij')
@@ -368,3 +368,118 @@ def test_head_start_ties_still_break_on_file_count_then_name(tmp_path: Path) -> 
     assigned = subject.assign(files, replace(registry, groups=()), dict.fromkeys(files, 10.0))
     # 第一檔：a 起跑就 10，b 是 0，給 b；第二檔：兩片都 10 秒平手，a 0 檔、b 1 檔，檔數少的 a 拿；第三檔：b 10 秒比 a 20 秒少，給 b。
     assert assigned == {FILES[0]: 'shard-b', FILES[1]: 'shard-a', FILES[2]: 'shard-b'}
+
+
+def test_spread_distributes_heavy_units_despite_head_start_and_big_group(tmp_path: Path) -> None:
+    """含 head_start 與大型非重群組時，N 支重單位仍優先分落 N 個不同分片，不擠進同一片。"""
+    big_group = FILES[:2]
+    heavy = FILES[2:7]  # 5 支重單位分落 5 片
+    registry = replace(
+        registry_at(tmp_path),
+        groups=(Group('big', 'shard-a', '大型非重群', big_group),),
+        head_start=(('shard-a', 500.0), ('shard-b', 400.0)),
+        spread=(Spread('heavy', '避開同片等鎖', heavy),),
+    )
+    weights = dict.fromkeys(FILES, 10.0) | dict.fromkeys(big_group, 300.0) | dict.fromkeys(heavy, 100.0)
+    assigned = subject.assign(FILES, registry, weights)
+    assert len({assigned[file] for file in heavy}) == 5
+    assert assigned == subject.assign(tuple(reversed(FILES)), registry, dict(reversed(list(weights.items()))))
+
+
+def test_spread_more_units_than_shards_balances_max_two_and_heaviest_first(tmp_path: Path) -> None:
+    """14 支重單位分落 12 片：每片最多 2 支，且最重的 12 支各佔 1 片。"""
+    files = tuple(f'tests/test_h{index:02d}.py' for index in range(14))
+    shards = tuple(f'shard-{letter}' for letter in 'abcdefghijkl')
+    registry = replace(
+        registry_at(tmp_path),
+        shards=shards,
+        groups=(),
+        spread=(Spread('heavy', '避開同片等鎖', files),),
+    )
+    weights = {file: float(140 - index * 5) for index, file in enumerate(files)}
+    assigned = subject.assign(files, registry, weights)
+    per_shard = {shard: sum(1 for file, owner in assigned.items() if owner == shard) for shard in shards}
+    assert max(per_shard.values()) == 2
+    assert min(per_shard.values()) == 1
+    assert len({assigned[file] for file in files[:12]}) == 12
+    assert subject.assign(tuple(reversed(files)), registry, dict(reversed(list(weights.items())))) == assigned
+
+
+def test_spread_ties_break_on_load_count_then_shard_name(tmp_path: Path) -> None:
+    """同一分散清單計數平手時，依序比含 head_start 的負載、檔數、片名，且與輸入順序無關。"""
+    files = FILES[:4]
+    registry = replace(
+        registry_at(tmp_path),
+        shards=('shard-a', 'shard-b'),
+        groups=(),
+        head_start=(('shard-a', 5.0),),
+        spread=(Spread('heavy', '避開同片等鎖', files),),
+    )
+    weights = dict.fromkeys(files, 10.0)
+    # 依路徑順序處理：a(0,5)->b(0,0) 取 b；次檔 a(0,5)->b(1,10) 取 a；
+    # 第 3 檔兩片都 count=1，a(1,15) vs b(1,10) 取 b；第 4 檔 a(1,15) vs b(2,20) 取 a。
+    expected = {files[0]: 'shard-b', files[1]: 'shard-a', files[2]: 'shard-b', files[3]: 'shard-a'}
+    assigned = subject.assign(files, registry, weights)
+    assert assigned == expected
+    assert subject.assign(tuple(reversed(files)), registry, dict(reversed(list(weights.items())))) == expected
+    assert subject.assignment_hash(assigned) == subject.assignment_hash(
+        subject.assign(tuple(reversed(files)), registry, dict(reversed(list(weights.items()))))
+    )
+
+
+def test_spread_is_ignored_on_whole_run_fallback(tmp_path: Path) -> None:
+    """退回路徑雜湊時不看 [[spread]]：同一份退回快照，有沒有 spread 分法都一樣。"""
+    registry = registry_at(tmp_path)
+    snapshot = subject.fallback('0' * 40, '讀不到')
+    with_spread = replace(registry, spread=(Spread('heavy', '避開同片等鎖', FILES[2:5]),))
+    assert subject.from_snapshot(FILES, with_spread, snapshot) == subject.from_snapshot(FILES, registry, snapshot)
+
+
+def test_spread_missing_file_is_tool_broken(tmp_path: Path) -> None:
+    """分散清單登記了收集不到的考卷時，丟 ToolBroken 防止靜默失效。"""
+    registry = replace(
+        registry_at(tmp_path),
+        groups=(),
+        spread=(Spread('heavy', '避開同片等鎖', FILES[:2]),),
+    )
+    with pytest.raises(ToolBroken, match='分散清單考卷缺失'):
+        subject.assign(FILES[1:], registry, dict.fromkeys(FILES[1:], 1.0))
+
+
+def test_spread_conflicts_with_same_group_is_tool_broken(tmp_path: Path) -> None:
+    """同一個 [[group]] 包含同一份 [[spread]] 裡的 2 支以上考卷時，強迫共片與分散矛盾，丟 ToolBroken。"""
+    registry = replace(
+        registry_at(tmp_path),
+        groups=(Group('shared', 'shard-a', '共片', FILES[:2]),),
+        spread=(Spread('heavy', '避開同片等鎖', FILES[:3]),),
+    )
+    with pytest.raises(ToolBroken, match='矛盾'):
+        subject.assign(FILES, registry, dict.fromkeys(FILES, 1.0))
+
+
+def test_spread_duplicate_name_is_tool_broken(tmp_path: Path) -> None:
+    """直接建構 Registry 時重複的分散清單名也丟 ToolBroken。"""
+    registry = replace(
+        registry_at(tmp_path),
+        groups=(),
+        spread=(
+            Spread('heavy', '一', FILES[:2]),
+            Spread('heavy', '二', FILES[2:4]),
+        ),
+    )
+    with pytest.raises(ToolBroken, match='重複'):
+        subject.assign(FILES, registry, dict.fromkeys(FILES, 1.0))
+
+
+def test_spread_with_one_member_in_group_still_counts_as_spread_unit(tmp_path: Path) -> None:
+    """像 six-category-measured 只有 1 支在 heavy-probes 時不矛盾，且整組算 1 個分散單位。"""
+    registry = replace(
+        registry_at(tmp_path),
+        shards=('shard-a', 'shard-b'),
+        groups=(Group('six-category-measured', 'shard-b', '共用前置', FILES[:2]),),
+        spread=(Spread('heavy', '避開同片等鎖', (FILES[0], FILES[2])),),
+    )
+    weights = {file: 10.0 for file in FILES[:3]} | {file: 1.0 for file in FILES[3:]}
+    assigned = subject.assign(FILES, registry, weights)
+    assert assigned[FILES[0]] == assigned[FILES[1]]
+    assert assigned[FILES[0]] != assigned[FILES[2]]
