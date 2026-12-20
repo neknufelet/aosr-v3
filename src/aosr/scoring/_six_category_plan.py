@@ -9,7 +9,8 @@
 - 晚期：房間殼的分格與形狀因子；一個材料圖層一列（「牆」那一軸），面積照平面算（Eyring、家具分母、空氣 4V/S）。
 - 反射窗：房間殼路徑表接上窗內補算的高階列（:func:`~aosr.physics.shell_paths.shell_window_paths`），窗外證明同一個下界。
 - 斜牆：第三階段照固定材質，不是設計面片（``fixed_*`` 三欄）；每一面切出來的斜牆都要自己給材質，
-  不准跟著側牆走——側牆是設計面片，搜尋換了它的材料，斜牆不能偷偷跟著換。
+  不准跟著側牆走——側牆是設計面片，搜尋換了它的材料，斜牆不能偷偷跟著換。斜牆分了區（#2026）的那一角，
+  每一區各是一片固定面片（「角名.區代號」）。
 """
 from __future__ import annotations
 
@@ -81,7 +82,9 @@ def plan_shell(inputs: ReportInput, patch_ids: tuple[str, ...]) -> PlanShell:
     room = PlanRoom.of(plan, inputs.room_m, inputs.surface_zones_by_wall)
     layers = plan_faces(room).layers
     corners = tuple(layer for layer in layers if plan_wall_of(layer) in CORNERS)
-    missing = [corner for corner in corners if corner not in (plan.corner_materials or {})]
+    # 斜牆分了區（#2026）的那一角：每一區都是自己給材料的固定面片（「角名.區代號」），不算沒給。
+    own = set(plan.corner_materials or {}) | set(plan.corner_zones or {})
+    missing = [corner for corner in corners if plan_wall_of(corner) not in own]
     if missing:
         raise ValueError("第三階段的斜牆照固定材質，每一面切出來的斜牆都要自己給材質（不跟著側牆換）："
                          + "、".join(missing))
@@ -96,7 +99,7 @@ def plan_shell(inputs: ReportInput, patch_ids: tuple[str, ...]) -> PlanShell:
         layer_patch[index] = every.index(name)
     late = shell_late_geometry(plan_faces(room), patch_edge_m=SHELL_PATCH_EDGE_M, splits=SHELL_FORM_FACTOR_SPLITS,
                                tol_m=SHELL_GEOMETRY_TOL_M)
-    materials = PlanLayerMaterials.of(room.frame, layers, plan.corner_materials, room.zone_map())
+    materials = PlanLayerMaterials.of(room.frame, layers, plan.corner_materials, room.zone_map(), room.corner_zone_map())
     return PlanShell(room, layers, late, layer_patch, patch_ids, corners, materials)
 
 

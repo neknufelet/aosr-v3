@@ -28,10 +28,11 @@ from aosr.physics.fem_helmholtz import (
 )
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
-from aosr.geometry.plan_zones import ZoneCell
+from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, zone_layer
 from aosr.physics.plan_corner_impedances import own_normal_impedance
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
 
@@ -71,7 +72,10 @@ class FemInputs:
     zone_impedances: FrequencyZoneImpedances = field(default_factory=dict)
     plan: RoomPlan | None = None  # 新加的格排最後：舊的位置引數意思不變。
     # 斜牆自己給的材質（第四刀 c2）：角名 → 整條軸的垂直入射阻抗；沒給的角跟側牆同一格，不進這裡。
+    # 斜牆分了區（#2026）的那一角不寫角名，改寫每一區的子圖層名「角名.區代號」。
     corner_impedances: Mapping[str, CornerRow] = field(default_factory=dict)
+    # 斜牆分區的位置（#2026）：角名 → (區代號, u, v)，斜牆座標見 aosr.geometry.plan_zones；沒有就是空的。
+    corner_partitions: Mapping[str, tuple[MeshRectangle, ...]] = field(default_factory=dict)
 
 
 def fem_inputs(
@@ -100,19 +104,31 @@ def fem_inputs(
         receivers={point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points},
         partitions=mesh_partitions(solved.room, zones) if zones else {}, zone_impedances=zone_impedances,
         plan=effective, corner_impedances=_corner_impedances(solved.room, effective, frequencies,
-            density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s))
+            density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s),
+        corner_partitions={} if effective is None else {
+            corner: tuple((cell.id, cell.u_m, cell.v_m) for cell in cells)
+            for corner, cells in ordered_corner_zones(effective.corner_zones)})
 
 
 def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[float, ...], *, density_kg_m3: float,
                        sound_speed_m_s: float) -> dict[str, CornerRow]:
-    """斜牆自己給的材質在有限元素頻率軸上的阻抗列，跟單一方案那一路（``three_lane_report_plan``）同一支求值。"""
-    if plan is None or not plan.corner_materials:
+    """斜牆自己給的材質在有限元素頻率軸上的阻抗列，跟單一方案那一路（``three_lane_report_plan``）同一支求值。
+    斜牆分區（#2026）每一區一列，名字是子圖層名「角名.區代號」。"""
+    if plan is None or not (plan.corner_materials or plan.corner_zones):
         return {}
     # 只匯入斜牆阻抗那一支，不匯入整個圖層材料（帶晚期吸音）：只改晚期不准換有限元素身分（#1453 回頭審）。
     layers = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())}
-    return {corner: _corner_row(own_normal_impedance(item.material, frequencies, density_kg_m3=density_kg_m3,
-                                                     sound_speed_m_s=sound_speed_m_s, label=corner)[0], frequencies, corner)
-            for corner, item in sorted(plan.corner_materials.items()) if corner in layers}
+    rows: dict[str, CornerRow] = {
+        corner: _corner_row(own_normal_impedance(item.material, frequencies, density_kg_m3=density_kg_m3,
+                                                 sound_speed_m_s=sound_speed_m_s, label=corner)[0], frequencies, corner)
+        for corner, item in sorted((plan.corner_materials or {}).items()) if corner in layers}
+    for corner, cells in ordered_corner_zones(plan.corner_zones):
+        for cell in cells:
+            name, label = zone_layer(corner, cell.id), f"{corner} 分區 {cell.id}"
+            rows[name] = _corner_row(own_normal_impedance(cell.material, frequencies, density_kg_m3=density_kg_m3,
+                                                          sound_speed_m_s=sound_speed_m_s, label=label)[0],
+                                     frequencies, label)
+    return dict(sorted(rows.items()))
 
 
 def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencies: Sequence[float],
@@ -157,8 +173,11 @@ class FemKey(BaseModel):
     # 非長方形房間的平面（票 #1403）：前牆名，接左、右側牆前後端內推，再接前左、前右、後左、後右四個角的兩腿，共 13 格。
     plan_hex: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
     # 斜牆自己給的材質（第四刀 c2）：角名照字母序，接整條軸的實虛部 hex；剛性記 None。沒給就不寫，舊鑰匙逐字不變。
+    # 斜牆分了區（#2026）的那一角改列每一區（子圖層名「角名.區代號」）。
     corner_impedance_hex: tuple[tuple[str, tuple[tuple[str, str], ...] | None], ...] = Field(
         default=(), exclude_if=lambda v: not v)
+    # 斜牆分區的位置（#2026）：角名照 CORNERS、區照方案，接 u、v 起迄的 hex（斜牆座標）。沒有就不寫，舊鑰匙逐字不變。
+    corner_partition_hex: tuple[tuple[str, str, str, str, str, str], ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_physics(self) -> Self:
@@ -179,22 +198,49 @@ class FemKey(BaseModel):
         if self.plan_hex:
             plan = plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
             self._valid_corners(plan, frequencies)
-        elif self.corner_impedance_hex:
-            raise ValueError("斜牆阻抗只跟著平面")
+        elif self.corner_impedance_hex or self.corner_partition_hex:
+            raise ValueError("斜牆阻抗與斜牆分區只跟著平面")
         return self
 
+    def corner_partitions(self) -> dict[str, tuple[MeshRectangle, ...]]:
+        """鑰匙讀回斜牆分區的位置（角名 → (區代號, u, v)）。"""
+        found: dict[str, tuple[MeshRectangle, ...]] = {}
+        for corner, zone, u0, u1, v0, v1 in self.corner_partition_hex:
+            found[corner] = (*found.get(corner, ()), (zone, (_hex_value(u0), _hex_value(u1)),
+                                                      (_hex_value(v0), _hex_value(v1))))
+        return found
+
     def _valid_corners(self, plan: RoomPlan, frequencies: tuple[float, ...]) -> None:
-        """斜牆阻抗：角名照字母序不重複、那個角真的有切，每一列整條軸照六面同一套驗。"""
+        """斜牆阻抗：名字照字母序不重複、那個角真的有切，每一列整條軸照六面同一套驗。
+        斜牆分區（#2026）：分區的角要真的有切、照斜牆座標剛好蓋滿，每一區恰好一列阻抗，分了區的角不准再有整面那一列。"""
         names = [name for name, _row in self.corner_impedance_hex]
         if names != sorted(set(names)):
             raise ValueError("斜牆阻抗的角名要照字母序、不重複")
         room = Room(*(_hex_value(v) for v in self.room_hex))
-        cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
-        if not set(names) <= cut:
-            raise ValueError(f"斜牆阻抗給了沒切的角：{sorted(set(names) - cut)}")
+        edges = {edge.wall: edge for edge in plan.plan_walls(room).edges(plan_limits())}
+        cut = set(edges) & set(CORNERS)
+        partitions = self.corner_partitions()
+        if [corner for corner in CORNERS if corner in partitions] != list(dict.fromkeys(
+                corner for corner, *_rest in self.corner_partition_hex)):
+            raise ValueError("斜牆分區要照角名次序（前左、前右、後左、後右）、同一角連在一起")
+        if not set(partitions) <= cut:
+            raise ValueError(f"斜牆分區給了沒切的角：{sorted(set(partitions) - cut)}")
+        for corner, cells in partitions.items():
+            problem = corner_partition_problem(corner, [ZoneCell(*cell) for cell in cells], edges[corner].length_m(),
+                                               room.Lz, plan_limits().tolerance_m)
+            if problem is not None:
+                raise ValueError(problem)
+        zone_layers = {zone_layer(corner, cell[0]) for corner, cells in partitions.items() for cell in cells}
+        whole = set(names) - zone_layers
+        if not whole <= cut:
+            raise ValueError(f"斜牆阻抗給了沒切的角：{sorted(whole - cut)}")
+        if whole & set(partitions):
+            raise ValueError(f"斜牆分了區，不能再有整面那一列阻抗：{sorted(whole & set(partitions))}")
+        if zone_layers - set(names):
+            raise ValueError(f"斜牆分區每一區都要有阻抗：{sorted(zone_layers - set(names))}")
         # 側牆分了區（#1455）：那一側切出來的斜牆沒有「跟側牆一樣」那一格可以跟，要自己有阻抗（同方案門口）。
         zoned = {name for name, *_rest in self.partition_hex}
-        bare = sorted(corner for corner in cut - set(names) if plan.frame(room).box_wall(corner) in zoned)
+        bare = sorted(corner for corner in cut - whole - set(partitions) if plan.frame(room).box_wall(corner) in zoned)
         if bare:
             raise ValueError(f"側牆分了區，這幾面斜牆要自己有阻抗：{bare}")
         for name, row in self.corner_impedance_hex:
@@ -242,7 +288,10 @@ class FemKey(BaseModel):
                        (name, None if row[0] is None else tuple(
                            (complex(z).real.hex(), complex(z).imag.hex()) for z in row if z is not None))
                        for name, row in ((name, _corner_row(row, inputs.frequencies_hz, name))
-                                         for name, row in sorted(inputs.corner_impedances.items()))))
+                                         for name, row in sorted(inputs.corner_impedances.items()))),
+                   corner_partition_hex=tuple(
+                       (corner, name, float(u[0]).hex(), float(u[1]).hex(), float(v[0]).hex(), float(v[1]).hex())
+                       for corner in CORNERS for name, u, v in inputs.corner_partitions.get(corner, ())))
 
 
 _PLAN_SIDES = ("left", "right")
@@ -438,7 +487,9 @@ def solve_slice(
             layer_impedances=first.corner_impedances or None,
             zones={wall.wall_name(): tuple(ZoneCell(name, u, v) for name, u, v in cells)
                    for wall, cells in first.partitions.items()} or None,
-            zone_impedances=first.zone_impedances or None)
+            zone_impedances=first.zone_impedances or None,
+            corner_zones={corner: tuple(ZoneCell(name, u, v) for name, u, v in cells)
+                          for corner, cells in first.corner_partitions.items()} or None)
     else:
         energies = solve_fem_energies_many(
             room=first.room, candidates=candidates,

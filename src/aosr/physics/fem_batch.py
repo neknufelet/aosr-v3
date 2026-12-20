@@ -12,7 +12,7 @@ from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SE
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
-from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_of, zoned_room_shell
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
@@ -94,6 +94,7 @@ def solve_plan_fem_energies_many(
     layer_impedances: Mapping[str, Impedance | None | Sequence[Impedance | None]] | None = None,
     zones: Mapping[str, Sequence[ZoneBox]] | None = None,
     zone_impedances: FrequencyZoneImpedances | None = None,
+    corner_zones: Mapping[str, Sequence[ZoneBox]] | None = None,
 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
     """非長方形房間（票 #1403）：平面描出的直立牆房間殼切一次網格，各候選只讀自己的座位。
 
@@ -102,7 +103,8 @@ def solve_plan_fem_energies_many(
     ``layer_impedances`` 給了的圖層（斜牆自己的材料，第四刀 a2；分區的子圖層，第四刀 d）用它的。
     ``zones`` 是外框牆名對矩形分區（只看位置），給了就照分區切開房間殼（:func:`~aosr.geometry.plan_zones.zoned_room_shell`）；
     分區子圖層沒在 ``layer_impedances`` 裡的，照 ``zone_impedances``（外框牆 → 區代號 → 阻抗，有限元素分片那一路，#1455）取。
-    能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
+    ``corner_zones``（#2026）是角名對斜牆自己的分區（只看位置）；它的子圖層（「角名.區代號」）一定要在 ``layer_impedances`` 裡，
+    沒給就停，不退回側牆的值。能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
@@ -113,8 +115,8 @@ def solve_plan_fem_energies_many(
         # 給了阻抗卻不在分區清單裡的區不會進網格；悄悄略過會讓結果跟沒給一樣（#1458 回頭審）。
         raise ValueError(f"zone_impedances 有分區清單裡沒有的區：{'、'.join(stray)}")
     weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
-    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
-            plan.room_shell(frame.room.Lz, limits, frame=frame))
+    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones or {}, snap_m=weld_m, corner_zones=corner_zones)
+            if zones or corner_zones else plan.room_shell(frame.room.Lz, limits, frame=frame))
     mesh = generate_room_shell_mesh(
         room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
         elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
@@ -146,7 +148,10 @@ def solve_plan_fem_energies_many(
 def _layer_impedance(name: str, frame: PlanFrame, wall_impedances: FrequencyWallImpedances,
                      zone_impedances: FrequencyZoneImpedances | None,
                      ) -> Impedance | None | Sequence[Impedance | None]:
-    """沒自己給的圖層：給了 ``zone_impedances`` 時分區子圖層照那一區（缺了就停），其餘照外框那一面。"""
+    """沒自己給的圖層：給了 ``zone_impedances`` 時分區子圖層照那一區（缺了就停），其餘照外框那一面。
+    斜牆分區的子圖層（#2026）沒有外框那一格可以退，缺了就停。"""
+    if zone_of(name) is not None and plan_wall_of(name) in CORNERS:
+        raise ValueError(f"斜牆分區圖層 {name} 沒有阻抗（layer_impedances 要給齊斜牆每一區）")
     wall = Wall.from_name(frame.box_wall(plan_wall_of(name)))
     zone = zone_of(name)
     if zone is None or zone_impedances is None:

@@ -4,8 +4,12 @@
 而且照舊蓋滿外框那一面；平面外面的那一截不存在，切的時候裁掉。長方形房間就是零切角的平面。
 
 **子圖層。** 平面的每一面（直立牆一個四邊形、地板天花各一個凸多邊形）用它那一面外框牆的分區切開，
-每一塊一個圖層，名字是「平面牆名.區代號」（區代號不收句點，正好當分隔）。斜牆不切分區（它的材質是
-整面一種）。鏡像法、晚期分格與有限元素網格本來就逐圖層，同一面牆的幾塊共用一個平面。
+每一塊一個圖層，名字是「平面牆名.區代號」（區代號不收句點，正好當分隔）。鏡像法、晚期分格與有限元素網格本來就
+逐圖層，同一面牆的幾塊共用一個平面。
+
+**斜牆分區（#2026）。** 斜牆沒有外框那一面可借座標，外框牆的分區切不到它；它自己的分區用斜牆自己的座標：
+u 從前牆或後牆那一端（:func:`corner_u_ends` 的第一點）沿斜牆量到側牆那一端（0 到斜牆寬），v 是離地高（0 到房高）。
+左右兩面斜牆的 u 都從前（後）牆那一端量起，所以左右鏡射的兩區座標相同。子圖層名照樣是「角名.區代號」。
 
 **接縫不留 T 字。** 一塊的邊上若有別塊的頂點（相鄰兩面在交線上的切點、同一面上相鄰兩區的角），補進
 這一塊的頂點列，網格才封閉；補過點或切過的塊從形心扇形切三角形（凸多邊形，三角形一定不退化）。沒有分區
@@ -20,10 +24,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from aosr.geometry.plan_walls import CEILING, CORNERS, FLOOR, PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_walls import (
+    BACK_RIGHT, CEILING, CORNERS, FLOOR, FRONT_LEFT, PlanEdge, PlanFrame, PlanLimits, PlanWalls, Vec2,
+)
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Vec3
 
 ZONE_SEPARATOR = "."
+# 逆時針牆段從前（後）牆那一端出發的兩面斜牆：前左（前牆→左側牆）、後右（後牆→右側牆）；
+# 另外兩面（前右：右側牆→前牆、後左：左側牆→後牆）的牆段從側牆出發，u 要倒過來量。
+_U_ALONG_EDGE = frozenset({FRONT_LEFT, BACK_RIGHT})
 
 
 class ZoneBox(Protocol):
@@ -64,6 +73,51 @@ def zone_of(layer: str) -> str | None:
     return parts[1] if len(parts) == 2 else None
 
 
+def corner_u_ends(edge: PlanEdge) -> tuple[Vec2, Vec2]:
+    """一面斜牆 u=0 與 u=斜牆寬的兩端（平面框座標，x 從前牆量、y 從左側牆量）：u=0 是落在前牆或後牆上的那一端，
+    u=寬 是落在側牆上的那一端。"""
+    if edge.wall not in CORNERS:
+        raise ValueError(f"只有斜牆有斜牆座標，拿到 {edge.wall!r}")
+    return (edge.start, edge.end) if edge.wall in _U_ALONG_EDGE else (edge.end, edge.start)
+
+
+def corner_partition_problem(corner: str, cells: Sequence[ZoneBox], width_m: float, height_m: float,
+                             tol_m: float) -> str | None:
+    """斜牆分區要剛好蓋滿 0 到 ``width_m`` × 0 到 ``height_m``、互不重疊、不越界；有問題回一句人話，沒事回 None。
+
+    斜牆寬是平面算出來的浮點數，使用者寫不出逐位同一個值：區界跟兩端（0、寬；0、高）差不到 ``tol_m`` 就當貼齊
+    （呼叫端傳平面長度容差）；其餘區界照寫的值逐位比，不加容差。貼齊後變成零寬或零高的區照越界擋。"""
+    label = f"斜牆 {corner} 分區 {'、'.join(cell.id for cell in cells)}"
+
+    def snapped(value: float, end: float) -> float:
+        return 0.0 if abs(value) <= tol_m else end if abs(value - end) <= tol_m else value
+
+    boxes: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
+    ids: set[str] = set()
+    for cell in cells:
+        if cell.id in ids:
+            return f"斜牆 {corner} 分區 {cell.id}：代號重複"
+        ids.add(cell.id)
+        u = (snapped(cell.u_m[0], width_m), snapped(cell.u_m[1], width_m))
+        v = (snapped(cell.v_m[0], height_m), snapped(cell.v_m[1], height_m))
+        if not (0.0 <= u[0] < u[1] <= width_m and 0.0 <= v[0] < v[1] <= height_m):
+            return (f"斜牆 {corner} 分區 {cell.id}：座標超出斜牆範圍（u 要在 0 到斜牆寬 {width_m:.6f} m、"
+                    f"v 要在 0 到房高 {height_m:g} m 之間，而且不能是零寬或零高）")
+        boxes.append((cell.id, u, v))
+    u_edges = sorted({edge for _id, u, _v in boxes for edge in u})
+    v_edges = sorted({edge for _id, _u, v in boxes for edge in v})
+    if u_edges[0] != 0.0 or u_edges[-1] != width_m or v_edges[0] != 0.0 or v_edges[-1] != height_m:
+        return f"{label}：外框必須正好蓋滿整面斜牆"
+    for u0, u1 in zip(u_edges, u_edges[1:]):
+        for v0, v1 in zip(v_edges, v_edges[1:]):
+            owners = [name for name, u, v in boxes if u[0] <= u0 and u1 <= u[1] and v[0] <= v0 and v1 <= v[1]]
+            if len(owners) > 1:
+                return f"斜牆 {corner} 分區 {'、'.join(owners)}：矩形重疊"
+            if not owners:
+                return f"{label}：有留縫，必須蓋滿整面斜牆"
+    return None
+
+
 @dataclass(frozen=True)
 class _Face:
     layer: str
@@ -73,16 +127,24 @@ class _Face:
 
 def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame: PlanFrame,
                      zones: Mapping[str, Sequence[ZoneBox]], *, speakers: Sequence[Placement] = (),
-                     seats: Sequence[Placement] = (), snap_m: float = 0.0) -> RoomShell:
-    """照分區切開的房間殼；``zones`` 的鍵是外框牆名（``x0``…``ceiling``），只放有矩形分區的那幾面。
+                     seats: Sequence[Placement] = (), snap_m: float = 0.0,
+                     corner_zones: Mapping[str, Sequence[ZoneBox]] | None = None) -> RoomShell:
+    """照分區切開的房間殼；``zones`` 的鍵是外框牆名（``x0``…``ceiling``），只放有矩形分區的那幾面；
+    ``corner_zones``（#2026）的鍵是角名，放有自己分區的那幾面斜牆，座標見模組說明。
 
     區界離牆端（地板天花是離平面頂點）不到 ``snap_m`` 與平面長度容差兩者較大的那個，就貼過去；比它窄的細條不留。
-    房間殼與有限元素都傳網格的焊接距離：比焊接距離還窄的細條，網格會焊成重疊的面（#1455）。"""
+    房間殼與有限元素都傳網格的焊接距離：比焊接距離還窄的細條，網格會焊成重疊的面（#1455）。
+    兩種分區都沒有時照 :meth:`PlanWalls.room_shell` 原本的切法，逐位不變。"""
     tol_m = max(limits.tolerance_m, snap_m)
     base = plan.room_shell(height_m, limits, frame=frame, speakers=speakers, seats=seats)
-    if not zones:
+    corner_zones = corner_zones or {}
+    if not zones and not corner_zones:
         return base
     edges = plan.edges(limits)
+    cut = {edge.wall for edge in edges}
+    stray = sorted(set(corner_zones) - (cut & set(CORNERS)))
+    if stray:
+        raise ValueError(f"這幾面斜牆沒有切出來，不能分區：{'、'.join(stray)}")
     by_layer: dict[str, list[LayerTriangle]] = {}
     for triangle in base.shell:
         by_layer.setdefault(triangle.layer, []).append(triangle)
@@ -93,7 +155,9 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
         quad = ((start[0], start[1], 0.0), (start[0], start[1], height_m), (end[0], end[1], height_m),
                 (end[0], end[1], 0.0))
         box = frame.box_wall(edge.wall)
-        if box in zones and edge.wall not in CORNERS:  # 斜牆不切分區
+        if edge.wall in corner_zones:  # 斜牆照自己的座標切（外框牆的分區切不到它）
+            faces.extend(_corner_cells(edge.wall, quad, corner_zones[edge.wall], height_m, tol_m))
+        elif box in zones and edge.wall not in CORNERS:
             faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m, tol_m))
         else:
             faces.append(_Face(edge.wall, quad, tuple(by_layer[edge.wall])))
@@ -134,6 +198,44 @@ def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[Zon
                                                        (q[0], q[1], z0)), None))
     _check_covered(wall, quad, faces)
     return faces
+
+
+def _corner_cells(corner: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
+                  tol_m: float) -> list[_Face]:
+    """一面斜牆照它自己的分區切：u 從前（後）牆那一端量起（見 :func:`corner_u_ends`），v 是高。
+
+    區界離兩端不到一個容差就貼過去、窄於容差的區不留（同 :func:`_wall_cells`）；頂點沿牆段照比例內插，兩端照原值，
+    跟相鄰的牆與地板天花接得上。"""
+    start, end = quad[0], quad[3]
+    width = math.hypot(end[0] - start[0], end[1] - start[1])
+    if width == 0.0:
+        raise ValueError(f"斜牆 {corner} 長度為零，分區切不出來")
+    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (0.0, width), tol_m)
+    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
+    along_edge = corner in _U_ALONG_EDGE
+    faces = []
+    for cell in cells:
+        u0, u1 = max(u_line[cell.u_m[0]], 0.0), min(u_line[cell.u_m[1]], width)
+        z0, z1 = max(v_line[cell.v_m[0]], 0.0), min(v_line[cell.v_m[1]], height_m)
+        if u1 - u0 <= tol_m or z1 - z0 <= tol_m:
+            continue
+        # 牆段方向（逆時針，從 start 到 end）上的位置：u 沿牆段量的兩角照用，另外兩角從牆段終點倒著量。
+        s0, s1 = (u0, u1) if along_edge else (width - u1, width - u0)
+        p, q = _on_edge(start, end, s0, width), _on_edge(start, end, s1, width)
+        faces.append(_Face(zone_layer(corner, cell.id), ((p[0], p[1], z0), (p[0], p[1], z1), (q[0], q[1], z1),
+                                                         (q[0], q[1], z0)), None))
+    _check_covered(corner, quad, faces)
+    return faces
+
+
+def _on_edge(start: Vec3, end: Vec3, distance: float, width: float) -> tuple[float, float]:
+    """牆段上離起點 ``distance`` 的那一點；兩端照原值（接縫要對得上），中間照比例內插。"""
+    if distance <= 0.0:
+        return start[0], start[1]
+    if distance >= width:
+        return end[0], end[1]
+    t = distance / width
+    return start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1])
 
 
 def _along(start: Vec3, end: Vec3, axis: int, t: float, u: float) -> tuple[float, float]:
