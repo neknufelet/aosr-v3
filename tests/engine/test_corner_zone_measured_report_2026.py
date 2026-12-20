@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import re
-from functools import cache
+from collections.abc import Callable
 
 import pytest
 
@@ -29,6 +29,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
+from tests.engine._scheme_cache import shared_json
 from tests.engine.test_measured_impedance import measured
 from tests.engine.test_plan_corner_measured import _measured_corner_scheme
 from tests.engine.test_scheme_pipeline import _scheme
@@ -84,25 +85,39 @@ SCHEMES = {
 }
 
 
-@cache
-def _result(case: str) -> SchemeResult:
-    with runtime.double_precision():
-        return _run(SCHEMES[case](), load_capabilities(config_path("capabilities.toml")))
+@pytest.fixture(scope="module")
+def result_for(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Callable[[str], SchemeResult]:
+    """四個方案各自走完整條管線，同一次 pytest 跨平行工人共用、同一工人內保留反序列化結果。"""
+    local_cache: dict[str, SchemeResult] = {}
+
+    def load(case: str) -> SchemeResult:
+        if case not in local_cache:
+            def produce() -> str:
+                with runtime.double_precision():
+                    return _run(SCHEMES[case](), load_capabilities(config_path("capabilities.toml"))).model_dump_json()
+
+            text = shared_json(tmp_path_factory, worker_id, f"corner-zone-measured-2026-{case}", produce)
+            local_cache[case] = SchemeResult.model_validate_json(text)
+        return local_cache[case]
+
+    return load
 
 
-def _cli(case: str) -> tuple[list[str], list[str]]:
+def _cli(case: str, result_for: Callable[[str], SchemeResult]) -> tuple[list[str], list[str]]:
     """命令列那兩支（註記、實測段表頭）照報表存下的註記印；報表取第一對（各對的材料相同）。"""
-    notes = _result(case).pairs[0].report.construction_notes_by_wall or {}
+    notes = result_for(case).pairs[0].report.construction_notes_by_wall or {}
     inputs = report_io.load_input_document(pair(SCHEMES[case]()), CAPABILITIES, DIRECTIVITY)
     with runtime.double_precision():
         heads = [section.split("\n")[0] for section in report_measured_text.measured_text(inputs, notes)]
         return report_measured_text.construction_note_lines(inputs, notes), heads
 
 
-def _fill(case: str, key: str) -> tuple[float, ...]:
+def _fill(case: str, key: str, result_for: Callable[[str], SchemeResult]) -> tuple[float, ...]:
     """報表存下的那一格模型補值頻點；也核每一對存的一樣、讀回 JSON 逐位相同。"""
     found = set()
-    for item in _result(case).pairs:
+    for item in result_for(case).pairs:
         report = item.report
         assert type(report).model_validate_json(report.model_dump_json()) == report
         notes = report.construction_notes_by_wall or {}
@@ -111,10 +126,12 @@ def _fill(case: str, key: str) -> tuple[float, ...]:
     return found.pop()
 
 
-def _seam_ends(case: str) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
+def _seam_ends(
+    case: str, result_for: Callable[[str], SchemeResult]
+) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
     """每一對的整面接縫（名字 → 兩端的頻率與實測實部）；各對要一樣。"""
     seen = []
-    for item in _result(case).pairs:
+    for item in result_for(case).pairs:
         seams = item.report.measured_seams_by_wall or {}
         seen.append({name: ((low.frequency_hz, low.measured.real_pa_s_m), (high.frequency_hz, high.measured.real_pa_s_m))
                      for name, (low, high) in seams.items()})
@@ -122,28 +139,28 @@ def _seam_ends(case: str) -> dict[str, tuple[tuple[float, float], tuple[float, f
     return seen[0]
 
 
-def test_one_measured_corner_zone_reaches_the_output_contract() -> None:
+def test_one_measured_corner_zone_reaches_the_output_contract(result_for: Callable[[str], SchemeResult]) -> None:
     """單區實測：組得出輸出契約、讀回逐位相同；接縫與補值註記都記在「back_left.a」，b 區（固定阻抗）沒有。"""
-    assert _seam_ends("single") == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0))}
-    for item in _result("single").pairs:
+    assert _seam_ends("single", result_for) == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0))}
+    for item in result_for("single").pairs:
         assert set(item.report.construction_notes_by_wall or {}) == {"back_left.a"}
-    fill = _fill("single", "back_left.a")
+    fill = _fill("single", "back_left.a", result_for)
     assert fill and all(f < 100.0 or f > 1000.0 for f in fill)
-    lines, heads = _cli("single")
+    lines, heads = _cli("single", result_for)
     assert lines == ["構造註記", WHOLE_NOTE_LINES[1].replace("back_left：", "back_left.a：", 1)], lines
     assert heads[0] == WHOLE_HEADER.replace("back_left：", "back_left.a：", 1), heads
     assert heads[1] == "back_left.a 接縫報告（差＝底構造減實測）"
     assert not any("None" in line for line in [*lines, *heads])
 
 
-def test_two_measured_corner_zones_keep_their_own_tables() -> None:
+def test_two_measured_corner_zones_keep_their_own_tables(result_for: Callable[[str], SchemeResult]) -> None:
     """兩區各用不同實測表：接縫、補值頻點與命令列文字都各歸各區，不併成一面斜牆。"""
-    assert _seam_ends("two") == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0)),
-                                 "back_left.b": ((200.0, 600.0), (2000.0, 1500.0))}
-    low, high = _fill("two", "back_left.a"), _fill("two", "back_left.b")
+    assert _seam_ends("two", result_for) == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0)),
+                                             "back_left.b": ((200.0, 600.0), (2000.0, 1500.0))}
+    low, high = _fill("two", "back_left.a", result_for), _fill("two", "back_left.b", result_for)
     assert all(f < 100.0 or f > 1000.0 for f in low) and all(f < 200.0 or f > 2000.0 for f in high)
     assert low != high and any(100.0 < f < 200.0 for f in high)
-    lines, heads = _cli("two")
+    lines, heads = _cli("two", result_for)
     assert lines[0] == "構造註記" and len(lines) == 3, lines
     assert lines[1].startswith("back_left.a：模型補值：實測表涵蓋 100–1000 Hz，表外以底構造計算；模型補值頻點 "), lines
     assert lines[2].startswith("back_left.b：模型補值：實測表涵蓋 200–2000 Hz，表外以底構造計算；模型補值頻點 "), lines
@@ -154,29 +171,31 @@ def test_two_measured_corner_zones_keep_their_own_tables() -> None:
     assert not any("None" in line for line in [*lines, *heads])
 
 
-def test_side_wall_zone_with_the_same_id_keeps_its_own_measured_table() -> None:
+def test_side_wall_zone_with_the_same_id_keeps_its_own_measured_table(
+    result_for: Callable[[str], SchemeResult]
+) -> None:
     """側牆 y0 的 a 區與斜牆的 a 區都是實測表、表不同：斜牆接縫在整面那一格的「back_left.a」，側牆的在逐區那一格；
     補值註記各記各的（側牆分區照舊併在外框牆名 y0 下）。直牆矩形分區走不到命令列文字（那一頁先擋），這裡不印。"""
-    assert _seam_ends("side") == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0))}
-    for item in _result("side").pairs:
+    assert _seam_ends("side", result_for) == {"back_left.a": ((100.0, 400.0), (1000.0, 800.0))}
+    for item in result_for("side").pairs:
         zoned = item.measured_seams_by_zone
         assert zoned is not None
         assert {wall: sorted(rows) for wall, rows in zoned.items()} == {"y0": ["a"]}
         low, high = zoned["y0"]["a"]
         assert (low.frequency_hz, high.frequency_hz) == (200.0, 2000.0)
         assert {"back_left.a", "y0"} <= set(item.report.construction_notes_by_wall or {})
-    corner, wall = _fill("side", "back_left.a"), _fill("side", "y0")
+    corner, wall = _fill("side", "back_left.a", result_for), _fill("side", "y0", result_for)
     assert all(f < 100.0 or f > 1000.0 for f in corner) and all(f < 200.0 or f > 2000.0 for f in wall)
     assert corner != wall
 
 
-def test_unzoned_measured_corner_keeps_its_corner_name() -> None:
+def test_unzoned_measured_corner_keeps_its_corner_name(result_for: Callable[[str], SchemeResult]) -> None:
     """未分區舊格式（對照組，改動前就綠）：整面斜牆的實測表照舊報在角名下，命令列文字跟改動前逐字相同。"""
-    assert _seam_ends("whole") == {"back_left": ((100.0, 400.0), (1000.0, 800.0))}
-    for item in _result("whole").pairs:
+    assert _seam_ends("whole", result_for) == {"back_left": ((100.0, 400.0), (1000.0, 800.0))}
+    for item in result_for("whole").pairs:
         assert set(item.report.construction_notes_by_wall or {}) == {"back_left"}
-    _fill("whole", "back_left")
-    lines, heads = _cli("whole")
+    _fill("whole", "back_left", result_for)
+    lines, heads = _cli("whole", result_for)
     assert lines == WHOLE_NOTE_LINES
     assert heads == [WHOLE_HEADER, "back_left 接縫報告（差＝底構造減實測）"]
 
