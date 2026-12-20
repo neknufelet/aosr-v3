@@ -457,11 +457,11 @@ def real_repo_left_untouched() -> Iterator[None]:
 
 
 # 第四段：共用慢夾具與重型探針的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
-# 共 44 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
+# 共 43 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
 # six-category-measure 夾具的 test_six_category_jax_review.py 與 #2028 新增的
 # test_gpu_memory_merge_and_late_decay_2024.py；不含排隊鎖本身單元考卷
 # test_heavy_probes_take_turns.py）、9 支牆面梯度／六類搜尋重型 shared_json 子行程考卷、
-# 其餘 7 支直接呼叫 shared_json() 的考卷檔，以及 #2042 補齊的 5 支共用重夾具考卷檔。
+# 其餘 7 支直接呼叫 shared_json() 的考卷檔，以及 #2042 補齊的 4 支共用重夾具考卷檔。
 SHARED_FIXTURE_FIRST = (
     # #972 原清單
     "tests/engine/test_material_gradient_cli.py",
@@ -506,10 +506,9 @@ SHARED_FIXTURE_FIRST = (
     "tests/engine/test_low_frequency_response_reload.py",
     "tests/engine/test_scheme_pipeline.py",
     "tests/engine/test_furniture_wiring_end_to_end.py",
-    # #2042：減速第 5 棒補齊的 5 支共用重夾具考卷
+    # #2042：減速第 5 棒補齊的 4 支共用重夾具考卷（test_corner_zone_measured_report_2026.py 四案各僅一題使用，R1 退回）
     "tests/engine/test_late_family_jax.py",
     "tests/engine/test_gui_surrogate_builds.py",
-    "tests/engine/test_corner_zone_measured_report_2026.py",
     "tests/engine/test_surrogate_receipt_scoring_identity.py",
     "tests/engine/test_plan_corner_materials.py",
 )

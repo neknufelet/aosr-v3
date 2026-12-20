@@ -109,7 +109,8 @@ def _shared_build(tmp_path_factory: pytest.TempPathFactory, worker_id: str, key:
     root = tmp_path_factory.getbasetemp() if worker_id == "master" else tmp_path_factory.getbasetemp().parent
     directory = root / key
     def produce() -> str:
-        directory.mkdir(parents=True, exist_ok=True)
+        if directory.exists(): shutil.rmtree(directory)
+        directory.mkdir(parents=True)
         data_dir = _data(directory, allowed=allowed)
         if entries:
             _library(data_dir, *entries)

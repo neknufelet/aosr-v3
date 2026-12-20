@@ -25,7 +25,7 @@ from aosr.reporting.fem_slices import solve_slice
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
-from tests.engine._scheme_cache import shared_json
+from tests.engine._scheme_cache import bitwise_equal, shared_json
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
 from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
@@ -98,7 +98,11 @@ def runs(
         item = _scheme("wall-1")
         base = _run(_with_plan(item, _cut()), capabilities)
         soft = _run(_with_plan(item, _cut(back_left=SOFT, back_right=SOFT)), capabilities)
-        return json.dumps({"base": base.model_dump_json(), "soft": soft.model_dump_json()})
+        base_json, soft_json = base.model_dump_json(), soft.model_dump_json()
+        # 先核剛算的物件跟存成 JSON 再讀回的逐位相等，存讀一致才不會因為共用而沒人考。
+        assert bitwise_equal(SchemeResult.model_validate_json(base_json), base)
+        assert bitwise_equal(SchemeResult.model_validate_json(soft_json), soft)
+        return json.dumps({"base": base_json, "soft": soft_json})
 
     payload = json.loads(shared_json(tmp_path_factory, worker_id, "plan-corner-materials-v1", produce))
     return (SchemeResult.model_validate_json(str(payload["base"])),
