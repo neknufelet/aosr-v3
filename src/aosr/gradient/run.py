@@ -107,6 +107,7 @@ from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValid
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
+from aosr.reporting.stage_three_plan import checked_corner_ties
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
@@ -415,6 +416,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               max_depths=project.max_depths, allowed=project_allowed(project, names), ties=project.ties,
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
+    checked_corner_ties(scheme.scene.plan, scheme.scene.room_m, project.ties)  # 斜牆分區只准左右對稱成對（#2026 第二棒）
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
                               ties=project.ties, ranges=zone_ranges, table=table, program_fingerprint=project.program_fingerprint),
                            kept, context, _project_identity(project, scheme))

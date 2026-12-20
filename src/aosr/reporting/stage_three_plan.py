@@ -4,12 +4,14 @@
 所以開跑（建替身、開搜尋）前把那一側側牆此刻的材質寫進 ``scene.plan.corner_materials``。
 材質固定，散射仍照外框那一面的設計面片繼承；使用者自己指定的斜牆散射照原值。
 
-斜牆分區（#2026 第一棒）：分了區的斜牆每一區自己給材料，算「有材質」、不補；替身裡每一區各是一個固定圖層。
-:func:`stage_three_corner_plan` 交出斜牆分區的「可調面片清單」與左右對稱的「配對表」（資料層；真正交給梯度搜尋挑材料
-是下一棒，等 #2024 合併後接），配對不對稱就停並點名。
+斜牆分區（#2026 第一棒）：分了區的斜牆每一區自己給材料，算「有材質」、不補。
+:func:`stage_three_corner_plan` 交出斜牆分區的「可調面片清單」與左右對稱的「配對表」，配對不對稱就停並點名。
+第二棒起每一區是替身與梯度搜尋的設計面片（面片代號「角名@區代號」）；綁定表裡的斜牆分區開跑前照同一套對稱檢查核
+（:func:`checked_corner_ties`）。
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -103,7 +105,7 @@ def corner_rows(plan: RoomPlan, room: Room, frequencies_hz: tuple[float, ...], *
 
 @dataclass(frozen=True)
 class CornerZonePatch:
-    """斜牆的一區：下一棒交給梯度搜尋挑材料的面片（這一棒在替身裡還是固定圖層）。
+    """斜牆的一區：交給梯度搜尋挑材料的設計面片（#2026 第二棒；開跑時固定與否照 fixed_surfaces／preset none）。
 
     ``surface_id`` 是預定的面片代號「角名@區代號」（同外框牆分區的「牆名@區代號」寫法）；``layer`` 是房間殼與替身裡的
     子圖層名；``u_m``、``v_m`` 是斜牆座標（u 從前牆或後牆那一端量起）；面積是 u 寬乘 v 高（外緣貼齊斜牆寬與房高）。"""
@@ -152,34 +154,73 @@ def corner_zone_ties(plan: RoomPlan, room: Room) -> tuple[tuple[str, str], ...]:
     problem = corner_zone_text(plan, room)
     if problem is not None:
         raise ValueError(problem)
+    return tuple(sorted(pair for left, right in CORNER_PAIRS for pair in _pair_ties(plan, room, left, right)))
+
+
+def _pair_ties(plan: RoomPlan, room: Room, left: str, right: str) -> list[tuple[str, str]]:
+    """一對角（左邊那一角在前）的配對；兩角都沒分區是空的，不對稱就停並點名（訊息見 :func:`corner_zone_ties`）。"""
     zones = dict(ordered_corner_zones(plan.corner_zones))
+    if left not in zones and right not in zones:
+        return []
     widths = corner_widths(plan, room)
     tol = plan_limits().tolerance_m
+    label = f"左右對稱配對 {left}↔{right}"
+    if (left in zones) != (right in zones):
+        only, other = (left, right) if left in zones else (right, left)
+        raise ValueError(f"{label}：只有 {only} 分了區，{other} 沒有分區")
+    if abs(widths[left] - widths[right]) > tol:
+        raise ValueError(f"{label}：兩面斜牆寬不同（{widths[left]:.6f} m 對 {widths[right]:.6f} m）")
+    mine, theirs = {cell.id: cell for cell in zones[left]}, {cell.id: cell for cell in zones[right]}
+    if set(mine) != set(theirs):
+        raise ValueError(f"{label}：分區代號不同（只在 {left}：{'、'.join(sorted(set(mine) - set(theirs))) or '無'}；"
+                         f"只在 {right}：{'、'.join(sorted(set(theirs) - set(mine))) or '無'}）")
     pairs: list[tuple[str, str]] = []
-    for left, right in CORNER_PAIRS:
-        if left not in zones and right not in zones:
+    for zone, cell in mine.items():
+        twin = theirs[zone]
+        # 兩軸都先照方案驗證那一套貼齊外緣（u 貼各自的斜牆寬、v 貼房高）再比，內部界線照舊差不到容差才算相同（#2026 R1）。
+        same_u = _close(snapped_span(cell.u_m, widths[left]), snapped_span(twin.u_m, widths[right]), tol)
+        same_v = _close(snapped_span(cell.v_m, room.Lz), snapped_span(twin.v_m, room.Lz), tol)
+        if not same_u or not same_v:
+            raise ValueError(f"{label}：分區 {zone} 位置不對稱（{left} u={list(cell.u_m)} v={list(cell.v_m)}；"
+                             f"{right} u={list(twin.u_m)} v={list(twin.v_m)}）")
+        first, second = sorted((corner_surface_id(left, zone), corner_surface_id(right, zone)))
+        pairs.append((first, second))
+    return pairs
+
+
+def checked_corner_ties(plan: RoomPlan | None, room: Room, ties: Iterable[Sequence[str]]) -> None:
+    """綁定表裡的斜牆分區（#2026 第二棒）開跑前核一次：只能跟對面那一角的同一區成對（前左↔前右、後左↔後右），
+    綁到的那一對斜牆要左右對稱（:func:`corner_zone_ties` 同一套檢查、同一句訊息；沒綁到的那一對不看）。
+    不綁（表裡沒有斜牆分區）時什麼都不做。"""
+    wanted: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for item in ties:
+        first, second = sorted(str(name) for name in item)
+        sides = [_corner_zone_of(name) for name in (first, second)]
+        if sides == [None, None]:
             continue
-        label = f"左右對稱配對 {left}↔{right}"
-        if (left in zones) != (right in zones):
-            only, other = (left, right) if left in zones else (right, left)
-            raise ValueError(f"{label}：只有 {only} 分了區，{other} 沒有分區")
-        if abs(widths[left] - widths[right]) > tol:
-            raise ValueError(f"{label}：兩面斜牆寬不同（{widths[left]:.6f} m 對 {widths[right]:.6f} m）")
-        mine, theirs = {cell.id: cell for cell in zones[left]}, {cell.id: cell for cell in zones[right]}
-        if set(mine) != set(theirs):
-            raise ValueError(f"{label}：分區代號不同（只在 {left}：{'、'.join(sorted(set(mine) - set(theirs))) or '無'}；"
-                             f"只在 {right}：{'、'.join(sorted(set(theirs) - set(mine))) or '無'}）")
-        for zone, cell in mine.items():
-            twin = theirs[zone]
-            # 兩軸都先照方案驗證那一套貼齊外緣（u 貼各自的斜牆寬、v 貼房高）再比，內部界線照舊差不到容差才算相同（#2026 R1）。
-            same_u = _close(snapped_span(cell.u_m, widths[left]), snapped_span(twin.u_m, widths[right]), tol)
-            same_v = _close(snapped_span(cell.v_m, room.Lz), snapped_span(twin.v_m, room.Lz), tol)
-            if not same_u or not same_v:
-                raise ValueError(f"{label}：分區 {zone} 位置不對稱（{left} u={list(cell.u_m)} v={list(cell.v_m)}；"
-                                 f"{right} u={list(twin.u_m)} v={list(twin.v_m)}）")
-            first, second = sorted((corner_surface_id(left, zone), corner_surface_id(right, zone)))
-            pairs.append((first, second))
-    return tuple(sorted(pairs))
+        label = f"綁定 {first}={second}"
+        if sides[0] is None or sides[1] is None or MIRROR_CORNER[sides[0][0]] != sides[1][0] or sides[0][1] != sides[1][1]:
+            raise ValueError(f"{label}：斜牆分區只能跟對面那一角的同一區成對（前左↔前右、後左↔後右，"
+                             f"例如 {corner_surface_id(FRONT_LEFT, 'a')}={corner_surface_id(FRONT_RIGHT, 'a')}）")
+        pair = next(pair for pair in CORNER_PAIRS if sides[0][0] in pair)
+        wanted.setdefault(pair, []).append((first, second))
+    if not wanted:
+        return
+    if plan is None:
+        raise ValueError("綁定表點名了斜牆分區，這一份方案卻沒有斜牆")
+    problem = corner_zone_text(plan, room)
+    if problem is not None:
+        raise ValueError(problem)
+    for (left, right), given in wanted.items():
+        found = set(_pair_ties(plan, room, left, right))
+        for first, second in given:
+            if (first, second) not in found:
+                raise ValueError(f"綁定 {first}={second}：方案的斜牆 {left}、{right} 沒有這一區")
+
+
+def _corner_zone_of(name: str) -> tuple[str, str] | None:
+    corner, separator, zone = name.partition(CORNER_SURFACE_SEPARATOR)
+    return (corner, zone) if corner in CORNERS and separator and zone else None
 
 
 def mirrored_corner_zones(zones: tuple[RectangleZone, ...], *, source_width_m: float,

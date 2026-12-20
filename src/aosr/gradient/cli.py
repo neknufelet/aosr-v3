@@ -425,6 +425,7 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
     from aosr.gradient.boundary import named_materials
     from aosr.gradient.fixed_surfaces import check_mount_targets, expanded_ranges
     from aosr.gradient.ties import check_ties_against_start
+    from aosr.reporting.stage_three_plan import checked_corner_ties
 
     kept = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
     designs = run.designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed, max_depths=caps, table=table,
@@ -434,6 +435,7 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
                         mount=mount, fixed_surfaces=fixed)
     check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
                              settings=settings)
+    checked_corner_ties(scheme.scene.plan, scheme.scene.room_m, ties)  # 斜牆分區只准左右對稱成對（#2026 第二棒）
     return designs, expanded
 
 
