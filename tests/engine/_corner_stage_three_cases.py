@@ -15,7 +15,7 @@ from functools import cache
 
 from aosr.reporting.scheme import Scheme
 from tests.engine._corner_zoning_cases import (
-    FOUR_CUTS, FRONT_WIDTH_M, HEIGHT_M, WHOLE_CORNERS, cell, plan_document, scheme, u_split, v_split, BACK_WIDTH_M,
+    FOUR_CUTS, FRONT_CUT, FRONT_WIDTH_M, HEIGHT_M, WHOLE_CORNERS, cell, plan_document, scheme, u_split, v_split, BACK_WIDTH_M,
 )
 
 # 小房：前兩角 a 區 300、b 區 5000（Pa·s/m）；後兩角整面（第一棒的整面材質）。
@@ -44,6 +44,13 @@ def all_zoned(scheme_id: str = "cs3-all") -> Scheme:
              "back_left": v_split(BACK_WIDTH_M, 0.6, 800.0, 2500.0),
              "back_right": v_split(BACK_WIDTH_M, 0.6, 800.0, 2500.0)}
     return scheme(scheme_id, plan_document(cuts=FOUR_CUTS, corner_zones=zones))
+
+
+def one_corner(scheme_id: str = "cs3-one") -> Scheme:
+    """小房只切前左一角、沿寬在 0.28 m 分兩區（a 355、b 1990 Pa·s/m），外框六面是六個固定阻抗（沒有分區清單）：
+    #2026 第二棒 R1 審查擋項 1 那一間（外框沒分區、只有斜牆分區）。"""
+    return scheme(scheme_id, plan_document(cuts={"front_left": FRONT_CUT},
+                                           corner_zones={"front_left": u_split(FRONT_WIDTH_M, 0.28, 355.0, 1990.0)}))
 
 
 def front_only_back_uneven(scheme_id: str = "cs3-front-ok") -> Scheme:
