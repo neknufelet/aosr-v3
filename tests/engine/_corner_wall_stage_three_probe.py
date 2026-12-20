@@ -284,7 +284,8 @@ def main(output: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         try:
             result[name] = section(folder)
-        except Exception as error:  # noqa: BLE001 — 舊程式缺新介面時這一段記下錯誤原文，考卷逐題紅
+        # 舊程式缺新介面時這一段記下錯誤原文，考卷逐題紅（不讓一段的錯蓋掉另一段）。
+        except Exception as error:
             result[name] = {"error": f"{type(error).__name__}: {error}\n{traceback.format_exc()}"}
     output.write_text(json.dumps(result, ensure_ascii=False, default=str), encoding="utf-8")
 
