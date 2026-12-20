@@ -266,6 +266,34 @@ def test_the_material_panel_has_room_and_one_scrollbar(tmp_path: Path, browser: 
             _settled(page)
 
 
+# 一打開面板（不捲）中段裡整項看得到幾筆材料：清單分組裡的每一筆（勾選鈕＋名字＋說明＋現成尺寸那一列）上下都在中段裡才算。
+_WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv-panel-body'), b = body.getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')]
+        .map(row => row.getBoundingClientRect()).filter(r => r.height);
+    return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length,
+            firstTop: rows.length ? Math.round(rows[0].top - b.top) : null, body: Math.round(b.height), top: body.scrollTop}; }"""
+# 指揮 2026-12-20 定的目標項數（#2025 第 5 項「材料清單一眼看得到、不壓到只剩 1–2 行」）。
+_ENTRIES_AT = {1120: 1, 1280: 2, 1440: 3, 1920: 4}
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_the_material_panel_shows_whole_entries_without_scrolling(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 5 項真正要的：打開面板不用捲，就整項看得到材料（牆面那一區與天花那一區都要）。
+    修前（5670996ac）四種大小看得到的都是 0 筆，只有 1920×1080 一筆：材料排在最深、已選框、搜尋、收藏列、
+    「也可以不貼」、分組標題與分類鈕下面，一筆又有約 100 px 高。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        for zone in ("x0/z1", "ceiling/z1"):
+            _open_panel(page, zone)
+            found = cast(dict[str, int], page.evaluate(_WHOLE_ENTRIES))
+            assert found["top"] == 0, f"{width}x{height} {zone} 一打開中段就捲過了：{found}"
+            # 示範房已勾的是棉類，清單預設只列那一類（另一組收著），牆面那一區列 3 筆：列得比目標少就要全部看得到。
+            assert found["listed"] >= 3, f"{width}x{height} {zone} 清單列的筆數太少，考不出來：{found}"
+            wanted = min(_ENTRIES_AT[width], found["listed"])
+            assert found["whole"] >= wanted, f"{width}x{height} {zone} 一打開只看得到 {found['whole']} 筆材料（要 {wanted} 筆）：{found}"
+            page.locator("#zone-panel-cancel").click()
+            _settled(page)
+
+
 # ---- 第 6 項：背後那一格講白話、不列看不出施工多厚的 ----
 def _depth_unknown_ids() -> set[str]:
     """看不出施工多厚、伺服器開跑前會擋的背後（zone_limits.backing_depth_unknown 的型錄表面與固定阻抗兩種）。"""
