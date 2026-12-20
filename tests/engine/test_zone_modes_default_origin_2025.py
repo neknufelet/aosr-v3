@@ -95,3 +95,38 @@ def test_a_measured_table_of_your_own_still_hides_the_wall(client: TestClient, t
     # 不帶選料紀錄（舊檔、紀錄掉了）：照材料認，這一筆不是型錄表面。
     change, = _batch(client, document, {"wall": "x0", "zone": "z1", "choice": "original"})
     assert change["origin"] == "unknown" and "看不出" in str(change["note"]), change
+
+
+def _catalog_shaped_table(label: str) -> Doc:
+    """使用者自建的實測表（``provenance=measured``），底構造剛好跟型錄表面同一個樣子：1 mm 空氣＋剛背（考卷自編數字）。"""
+    table = {"kind": "measured_impedance", "source_and_conditions": "考卷自編：125、250 Hz 兩點，表外補值",
+             "points": [{"frequency_hz": 125.0, "real_pa_s_m": 1430.0}, {"frequency_hz": 250.0, "real_pa_s_m": 1230.0}],
+             "base_assembly": {"kind": "assembly", "backing": "rigid", "layers": [{"kind": "air", "thickness_m": 0.001}]}}
+    return {"kind": "fixed", "id": "own_catalog_shaped", "label": label, "provenance": "measured", "source": "考卷自編", "material": table}
+
+
+def test_your_own_table_shaped_like_a_catalog_surface_still_hides_the_wall(client: TestClient) -> None:
+    """R1 擋項 1：自建實測表的底構造也是「1 mm 空氣＋剛背」時，沒有選料紀錄（舊檔）照樣看不出原牆、材料不動
+    （修前只看底構造的樣子就當成型錄表面、回「放回原牆」，網頁把使用者貼的那一張表改記成用初始材質）。"""
+    entry = _catalog_shaped_table("自己量的硬面（考卷自編）")
+    assert client.put(f"/api/materials/{entry['id']}", json=entry).status_code == 200
+    document = _room(NEW_ROOM_SURFACE)
+    picked, = _batch(client, document, {"wall": "x0", "zone": "z1", "choice": "fixed", "material_id": entry["id"]})
+    zone = next(zone for zone in cast(dict[str, list[Doc]], cast(Doc, document["scene"])[NEW])["x0"] if zone.get("id") == "z1")
+    zone["material"] = picked["material"]
+    change, = _batch(client, document, {"wall": "x0", "zone": "z1", "choice": "original"})
+    assert change["origin"] == "unknown" and "看不出" in str(change["note"]), change
+    assert change["material"] == picked["material"], change
+
+
+def test_a_library_copy_of_a_catalog_surface_hides_the_wall(client: TestClient) -> None:
+    """R1 擋項 1 的取捨（照實釘住）：材料庫裡有一筆使用者自建、數值跟內建「平滑混凝土」一模一樣的表時，方案上那一塊只有材料值、
+    分不出是 01 的內建那一筆還是 03 貼的這一筆，照保護的一邊說看不出原牆、材料不動；材料庫沒有這種複本時照第一題放回原牆。"""
+    copy = {"kind": "fixed", "id": "own_concrete_copy", "label": "抄來的平滑混凝土（考卷自編）", "provenance": "measured",
+            "source": "考卷自編", "material": _surface("concrete_smooth")}
+    assert client.put("/api/materials/own_concrete_copy", json=copy).status_code == 200
+    change, = _batch(client, _room("concrete_smooth"), {"wall": "x0", "zone": "z1", "choice": "original"})
+    assert change["origin"] == "unknown" and change["material"] == _surface("concrete_smooth"), change
+    other = next(item for item in CATALOG if item != "concrete_smooth")
+    others, = _batch(client, _room(other), {"wall": "x0", "zone": "z1", "choice": "original"})
+    assert others["origin"] == "current", (other, others)
