@@ -14,8 +14,10 @@
 
 原牆怎麼來（同 1-5 ``zone_result`` 那一條規則、同一個先後，只是這裡一區一區取）：設計設定指了原方案就照原方案蓋住
 這一區的那一塊；沒指時，現在是貼在原牆上的構造就取它記的原牆；都沒有就當現在的材料是原牆，只有它正是材料庫裡
-直接取代牆面的那幾種時才說看不出原牆、照現在的材料不動。型錄表面（磚牆、混凝土、一般硬牆面…）不算那幾種：開新房間的
+直接取代牆面的那幾種時才說看不出原牆、照現在的材料不動。內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算那幾種：開新房間的
 預設原牆、01 選的原牆就是它們（#2025）；在這一頁從材料庫選上去的照選料紀錄（``replaced_entry``）認，照舊看不出原牆。
+使用者自建的表照舊算，底構造跟型錄表面同一個樣子也算；方案上只存材料值，材料庫裡有一筆跟內建型錄表面數值一樣的自建表時
+分不出是哪一筆，照保護的一邊說看不出原牆。
 這一支只組材料、不算物理；材料庫讀不進來照講原因，不當成空的。
 
 一次換好幾區（#1176，``/api/zone-material/batch``）：方案、材料庫、原方案各讀一次，每一區照單筆同一套規則、都對送來的
@@ -425,10 +427,13 @@ class ZoneMaterialHandlers:
             raise ZoneMaterialError("方案表單還有格子沒填好或填錯，先改好再選這一區的材料（按「檢查」看是哪一格）") from exc
         walls = self._walls(scheme)
         entries = self._library()
-        # 型錄表面（catalog_stand_in）不列：開新房間的預設原牆（一般硬牆面）與 01 選的原牆就是它們，當成看不出原牆的話，
-        # 空房按「不貼」也說看不出原牆（#2025 第 3 項）；在這一頁選上去的有選料紀錄，_one 先照紀錄認。
+        # 內建的型錄表面（catalog_stand_in，而且是內建那幾筆）不列：開新房間的預設原牆（一般硬牆面）與 01 選的原牆就是它們，
+        # 當成看不出原牆的話，空房按「不貼」也說看不出原牆（#2025 第 3 項）；在這一頁選上去的有選料紀錄，_one 先照紀錄認。
+        # 只看底構造的樣子不夠：使用者自建的實測表底構造也可以是 1 mm 空氣＋剛背，那一張照舊算取代牆面、看不出原牆
+        # （PR #2029 第一輪審查擋項 1；修前把使用者貼的表當成空房原牆，網頁改記成用初始材質）。
+        builtin = {item.id for item in builtin_entries()}
         replacements = tuple(material for item in entries if (material := fixed_surface(item)) is not None
-                             if not isinstance(material, Assembly) and not catalog_stand_in(material))
+                             if not isinstance(material, Assembly) and not (item.id in builtin and catalog_stand_in(material)))
         standalone = {item.id: fixed_surface(item) for item in entries if isinstance(item, ConstructionEntry) and item.backing != "zone_wall"}
         legacy = {item.id: fixed_surface(item) for item in entries if legacy_replacement(item)}
         prior = None
