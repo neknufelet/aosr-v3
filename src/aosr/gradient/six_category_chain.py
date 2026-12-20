@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
+from aosr.gradient.boundary import is_corner_surface
 from aosr.gradient.material_gradient import (
     SurfaceDesign, design_template_material, design_templates, designs_mount,
     kept_impedance_rows, patch_impedances, surface_parameters,
@@ -187,15 +188,29 @@ def design_scattering_overrides(designs: Sequence[SurfaceDesign]) -> dict[int, M
     }
 
 
+def scattering_wall(surface_id: str, corner_walls: Mapping[str, str] | None) -> str:
+    """面片換了材料又沒帶散射時，退回哪一面外框牆的整面值：外框牆與它的分區照自己那一面；斜牆分區（「角名@區代號」，
+    #2026 第二棒）照那一角對到的側牆（``corner_walls``，方案取 :func:`~aosr.gradient.boundary.scheme_corner_walls`）。
+    斜牆分區查不到側牆就停：角名不是外框牆名，查不到會默默退回產品預設。"""
+    base = surface_id.partition('@')[0]
+    if not is_corner_surface(surface_id):
+        return base
+    if corner_walls is None or base not in corner_walls:
+        raise ValueError(f"斜牆分區 {surface_id} 沒帶散射要照側牆的整面值：要給這一角對到哪一面外框牆（corner_walls）")
+    return corner_walls[base]
+
+
 def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants, *,
-                      scattering_by_wall: Mapping[str, float] | None) -> SixCategoryConstants:
-    """只改共用判法點名的片：材料沒帶散射就退回整面牆，再退回產品預設，不能繼承舊材料的數字。"""
+                      scattering_by_wall: Mapping[str, float] | None,
+                      corner_walls: Mapping[str, str] | None = None) -> SixCategoryConstants:
+    """只改共用判法點名的片：材料沒帶散射就退回整面牆（斜牆分區照側牆，:func:`scattering_wall`），再退回產品預設，
+    不能繼承舊材料的數字。"""
     changed = design_scattering_overrides(designs)
     walls = scattering_by_wall or {}
     overrides = {}
     for index, item in changed.items():
         overrides[index] = item if item is not None else MaterialScattering(
-            value=walls.get(designs[index].surface_id.partition('@')[0], MATERIAL_SCATTERING_DEFAULT_S),
+            value=walls.get(scattering_wall(designs[index].surface_id, corner_walls), MATERIAL_SCATTERING_DEFAULT_S),
             source='未指定材料散射：沿用整面牆或產品預設值')
     # 沒給自己散射的斜牆跟著外框那面整面一區換；材料散射清掉時也跟著退回牆值或產品預設。
     overrides |= {len(designs) + slot: overrides[int(source)]
@@ -255,7 +270,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
                                  device_constants: ReducedConstants | MergedDeviceConstants | None = None,
                                  score_arrays: ScoreArrays | None = None,
                                  scattering_by_wall: Mapping[str, float] | None,
-                                 patch_groups: PatchGroups | None = None) -> SixCategoryChainObjective:
+                                 patch_groups: PatchGroups | None = None,
+                                 corner_walls: Mapping[str, str] | None = None) -> SixCategoryChainObjective:
     """回 θ → (六類搜尋目標, aux 分項)；可 jit／grad（編譯／微分），精度跟 θ 走。
 
     工廠必須在雙精度已開的行程裡呼叫，讓樣板在涵蓋四路頻率的聯集軸上驗合法性。
@@ -271,6 +287,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     低頻分項也先升 complex128，沿用舊單精度包裝的評分界線；帳本恆等式仍用雙精度守。
     device_constants／score_arrays 讓所有候選共用裝置常數；六類評分常數不降精度。
     scattering_by_wall 傳場景原有的牆面散射；新材料沒帶散射就退回它，牆也沒填才用產品預設。
+    corner_walls（#2026 第二棒）是斜牆分區那幾角對到的側牆（:func:`~aosr.gradient.boundary.scheme_corner_walls`），
+    斜牆分區沒帶散射時照側牆的整面值；有斜牆分區換材料卻沒給就停（:func:`scattering_wall`）。
     aux 的舊低頻小向量常數仍沿用原閉包，保留既有常量折疊的運算順序以守逐位控制；
     單精度六類低頻格與 J 共用這份低頻目標，不再建立另一份低頻目標圖。
     六類評分的大幾何、路徑、平滑矩陣與各浮點向量則由包裝明確動態傳入。
@@ -283,7 +301,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
-    c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall)
+    c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall,
+                          corner_walls=corner_walls)
     if score_arrays is not None and c is not six_category_constants:
         # 單精度包裝在呼叫時用共用的雙精度陣列重綁每一個數值欄：散射換過的這一份要換成自己的那一格，不然又被共用的
         # 原牆散射蓋回去（審查：顯卡那條搜尋照舊用原區散射、匯出卻寫材料的）。其餘欄照共用。

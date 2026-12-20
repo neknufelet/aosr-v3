@@ -17,6 +17,7 @@ from aosr.config.construction_environment import construction_environment
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.gradient.boundary import scheme_corner_walls
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_sources
@@ -220,7 +221,8 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
     if jnp.asarray(theta, dtype=jnp.float64).dtype != np.dtype(np.float64):
         raise ValueError('六類終點評分需要中央處理器雙精度')
     # 換材料連散射一起換；新材料沒帶就退回牆值或產品預設，原牆那一側照舊。
-    c = design_scattering(designs, context.constants, scattering_by_wall=context.scheme.scene.scattering_by_wall)
+    c = design_scattering(designs, context.constants, scattering_by_wall=context.scheme.scene.scattering_by_wall,
+                          corner_walls=scheme_corner_walls(context.scheme))
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     if reduced is None:
         impedances, flags = baseline_impedances(designs, c, model=model)
