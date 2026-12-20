@@ -222,7 +222,6 @@ def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
     bare = Scheme.model_validate(data)
     zones = ("scene", "plan", "corner_zones")
     split = _change(data, zones, {"back_left": two("u", width / 2)})
-    split_document = cast(dict[str, Json], split.model_dump(mode="json"))
     left = "scene.plan.corner_zones.back_left"
     # 一邊沒分區：分區那幾列在另一邊寫「跟側牆一樣」（那一角沒有自己的材質）。
     rows = scheme_differences(bare, split)
@@ -254,12 +253,19 @@ def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
             rows = scheme_differences(one, other)
             assert {row.path for row in rows} == expected, path
             assert all(row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text for row in rows), path
-    # 那一區沒帶散射的那一邊寫「沒帶（照側牆）」；散射的數、出處、逐頻帶每一格各改一次，只出那一區的散射一列。
-    cell = (*zones, "back_left", 0, "scattering")
-    one = _change(split_document, cell, {"value": 0.3, "source": "考卷"})
-    assert [(row.path, row.a_text) for row in scheme_differences(split, one)] == [(f"{left}.a.scattering", "沒帶（照側牆）")]
-    banded = _change(split_document, cell, {"bands": [{"frequency_hz": 500.0, "value": 0.2},
-                                                      {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
+    _corner_zone_scattering(split, f"{left}.a.scattering")
+    return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_zones[][].")} - EXEMPTIONS.keys()
+
+
+def _corner_zone_scattering(split: Scheme, row_path: str) -> None:
+    """斜牆分區的散射（#2026，接 :func:`_corner_zone_fields`）：後左斜牆 a 區沒帶散射的那一邊寫「沒帶（照側牆）」；
+    散射的數、出處、逐頻帶每一格各改一次，只出那一區的散射一列，兩邊的字看得出不同。"""
+    document = cast(dict[str, Json], split.model_dump(mode="json"))
+    cell: tuple[str | int, ...] = ("scene", "plan", "corner_zones", "back_left", 0, "scattering")
+    one = _change(document, cell, {"value": 0.3, "source": "考卷"})
+    assert [(row.path, row.a_text) for row in scheme_differences(split, one)] == [(row_path, "沒帶（照側牆）")]
+    banded = _change(document, cell, {"bands": [{"frequency_hz": 500.0, "value": 0.2},
+                                                {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
     one_document = cast(dict[str, Json], one.model_dump(mode="json"))
     banded_document = cast(dict[str, Json], banded.model_dump(mode="json"))
     for start, start_document, path, value in ((one, one_document, (*cell, "value"), 0.4),
@@ -267,9 +273,8 @@ def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
                                                (banded, banded_document, (*cell, "bands", 1, "value"), 0.7),
                                                (banded, banded_document, (*cell, "bands", 1, "frequency_hz"), 4000.0)):
         rows = scheme_differences(start, _change(start_document, path, value))
-        assert [row.path for row in rows] == [f"{left}.a.scattering"], path
+        assert [row.path for row in rows] == [row_path], path
         assert rows[0].a_text != rows[0].b_text, path
-    return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_zones[][].")} - EXEMPTIONS.keys()
 
 
 def _rectangle_fields(scheme: Scheme) -> set[str]:
