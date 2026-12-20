@@ -1,7 +1,7 @@
 ---
 title: v3 從事故重啟與自建規矩本，引擎依房間流程交付和第一塊設定
 date_created: 2026-09-11
-date_modified: 2026-12-13
+date_modified: 2026-12-20
 status: accepted
 kind: governance
 supersedes: "reset-from-v2-fresh-history-own-rulebook.md, engine-grows-by-room-workflow.md"
@@ -54,7 +54,7 @@ summary: "治理層從 v2 事故重建，版本庫以無父節點歷史重啟，
    把治理層的題數灌大。依賴清單加上引擎那批；上一代那一行「排除開關」不帶過來。不另拆成績單（老闆 2026-10-16 定，#140 結案，見拍板）。
    雲端分片跑考卷（#595）：各片各跑一部分、各交一份結果檔，收尾逐片核出處與覆蓋後把各片
    原樣合成一份，再交給同一套籃子、地板、零跳過判準；依據是老闆 2026-10-13 回 #595 第三題「兩台分片上線」。
-   現行片數（#996 起每跑自動配平，#1439 加到九片）見 `docs/decisions/main-branch-two-required-checks.md`。
+   現行片數（#996 起每跑自動配平，#2030 加到十二片）見 `docs/decisions/main-branch-two-required-checks.md`。
 
 ### 併入：從 v2 事故重長，歷史清空，v3 先自建規矩本（原 2026-09-21）
 

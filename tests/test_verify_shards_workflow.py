@@ -19,6 +19,7 @@ from governance.checks.ci_command_segments import _uv_child
 from governance.loader import load_all_cards
 from governance.status import build_receipt, record_step
 from governance.status.collect import VERIFY_WORKFLOW
+from governance.verify_shards import load_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'verify.yml'
@@ -380,7 +381,7 @@ def _gmsh_sequence(steps: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 def test_gmsh_libs_cache_steps_in_every_shard() -> None:
-    """#1112：九片都在裝依賴之後、任何治理檢查與考卷之前補 gmsh 系統函式庫；命中不連套件站，5 分上限照舊。"""
+    """#1112：每片都在裝依賴之後、任何治理檢查與考卷之前補 gmsh 系統函式庫；命中不連套件站，5 分上限照舊。"""
     from governance.status.gmsh_libs import CACHE_SUBDIR
 
     ci = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
@@ -442,11 +443,25 @@ def test_browser_flake_nightly_uses_the_same_gmsh_libs_steps() -> None:
         assert save['if'] == GMSH_SAVE_IF
 
 
-def test_nine_explicit_shards_keep_two_required_checks() -> None:
-    """九台手寫工作（#1363 由五台加到六台，#1536 加到七台，#1439 加到九台）、不改合併門的兩個名字或每片三十分鐘上限。"""
-    assert _shards() == [f'shard-{letter}' for letter in 'abcdefghi']
+def test_twelve_explicit_shards_keep_two_required_checks() -> None:
+    """十二台手寫工作（#1363 由五台加到六台，#1536 加到七台，#1439 加到九台，#2030 加到十二台）、不改合併門的兩個名字或每片三十分鐘上限。"""
+    assert _shards() == [f'shard-{letter}' for letter in 'abcdefghijkl']
     jobs = _jobs()
     for shard in _shards():
         assert 'strategy' not in jobs[shard]
         assert jobs[shard]['timeout-minutes'] == 30
     assert [line for line in (ROOT / 'governance/required-status-checks.txt').read_text().splitlines() if line and not line.startswith('#')] == ['verify', 'acceptance']
+
+
+def test_shards_that_run_checks_before_tests_start_with_head_start() -> None:
+    """#2030：考卷之外還要跑治理檢查的片，分配時都要先帶秒數起跑（登記簿 [head_start]），沒跑的片不准帶。
+
+    分配只看考卷秒數；shard-b 自 #1439 帶著秒數，shard-a 跑收據鏡像與三十幾支規矩檢查卻沒帶，12-20 常是最晚收尾的那片。
+    秒數多少由登記簿的量法定，這一題只對「哪幾片」，不重釘數字。"""
+    modules = {card.check_module for card in load_all_cards(ROOT)}
+    jobs = _jobs()
+    with_checks = {shard for shard in _shards()
+                   if any(_runs_a_check(wrapped.child, modules) for step in _steps(jobs[shard]) for wrapped in _wrapped(step))}
+    assert with_checks, '一片跑治理檢查的都沒讀到：讀法壞了，這一題就沒在考'
+    head_start = dict(load_registry(ROOT / 'governance/verify-shards.toml').head_start)
+    assert set(head_start) == with_checks, f'跑治理檢查的片 {sorted(with_checks)}，帶秒數起跑的片 {sorted(head_start)}'
