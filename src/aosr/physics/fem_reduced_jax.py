@@ -91,14 +91,21 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
                                       dtype=np.complex128).reshape((len(axis), len(model.fixed_layers))))
 
 
-def _checked_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
-    """每一組非空、組內升冪、組照第一片排序，合起來恰好是 0..count-1 各一次。"""
-    checked = tuple(tuple(int(index) for index in group) for group in groups)
+def checked_index_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
+    """合併分組的序號檢查（#2024，設計那邊的 ``check_patch_groups`` 與這裡的相加共用同一套）：每個序號是整數
+    （Python 或 numpy 整數；布林與浮點拒收，不用 ``int()`` 把 0.9、1.2 截成 0、1），每組非空、組內嚴格升冪、組照第一片
+    排序，合起來恰好是 0..count-1 各一次。回正規化成 Python 整數的分組。"""
+    checked: list[tuple[int, ...]] = []
+    for group in groups:
+        indices = tuple(group)
+        if any(isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer)) for index in indices):
+            raise TypeError(f"{what}分組的序號必須是整數（不收布林或小數），收到 {indices!r}")
+        checked.append(tuple(int(index) for index in indices))
     flat = [index for group in checked for index in group]
-    if (any(not group or list(group) != sorted(group) for group in checked)
+    if (any(not group or any(left >= right for left, right in zip(group, group[1:], strict=False)) for group in checked)
             or [group[0] for group in checked] != sorted(group[0] for group in checked) or sorted(flat) != list(range(count))):
-        raise ValueError(f"{what}分組必須把 0 到 {count - 1} 各分進恰好一組（組內升冪、組照第一片排序）")
-    return checked
+        raise ValueError(f"{what}分組必須把 0 到 {count - 1} 各分進一組、各恰好一次（每組非空、組內升冪、組照第一片排序）")
+    return tuple(checked)
 
 
 def merged_reduced_constants(constants: ReducedConstants, patch_groups: Sequence[Sequence[int]],
@@ -113,8 +120,8 @@ def merged_reduced_constants(constants: ReducedConstants, patch_groups: Sequence
     boundary = np.asarray(constants.boundary, dtype=np.float64)
     fixed_boundary = np.asarray(constants.fixed_boundary, dtype=np.float64)
     fixed_coefficients = np.asarray(constants.fixed_coefficients, dtype=np.complex128)
-    patches = _checked_groups(patch_groups, boundary.shape[0], "面片")
-    layers = _checked_groups(fixed_groups, fixed_boundary.shape[0], "斜牆")
+    patches = checked_index_groups(patch_groups, boundary.shape[0], "面片")
+    layers = checked_index_groups(fixed_groups, fixed_boundary.shape[0], "斜牆")
     if any(fixed_coefficients[:, group[0]].tobytes() != fixed_coefficients[:, index].tobytes()
            for group in layers for index in group[1:]):
         raise ValueError("同一組斜牆的逐頻係數必須逐位相同才可以相加")

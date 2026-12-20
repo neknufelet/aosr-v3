@@ -114,8 +114,8 @@ from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings, 
 from aosr.scoring.six_category_jax import build_constants
 from aosr.gradient.six_category_chain import six_category_chain_objective
 from aosr.gradient.six_category_gpu import double_precision_score_arrays
-from aosr.gradient.patch_merge import merged_constants, search_patch_groups
-from aosr.physics.fem_reduced_jax import reduced_constants
+from aosr.gradient.patch_merge import MergedDeviceConstants, merged_device_constants, search_patch_groups
+from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants
 # 兩份檔的型別、版本代號與摘要住 search_documents（#1628 拆出去）；原名明示再匯出，既有呼叫端不必跟著改。
 from aosr.gradient.search_documents import (
     BAND_RULER as BAND_RULER, FREQUENCY_RULER as FREQUENCY_RULER, LEGACY_RESULT_VERSION as LEGACY_RESULT_VERSION,
@@ -388,8 +388,10 @@ def load_problem(project: GradientProject) -> GradientProblem:
                                  air=air, ranges=ranges) if single else None
     batch = frequency_batch_for(project.frequency_batch, model, single_precision=single,
                                 patches=None if groups is None else groups.matrix_count())
-    device_constants = single_precision_constants(
-        reduced_constants(model) if groups is None else merged_constants(model, groups)) if single else None
+    # 合併過的裝置常數跟它的分組與來源替身綁成一包交給工廠（審查第 1 輪：分開傳時份數相同、組員不同會靜默算錯）。
+    device_constants: ReducedConstants | MergedDeviceConstants | None = None
+    if single:
+        device_constants = single_precision_constants(reduced_constants(model)) if groups is None else merged_device_constants(model, groups)
     score_arrays = double_precision_score_arrays(six) if single else None
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,

@@ -19,7 +19,9 @@ from aosr.gradient.material_gradient import (
     SurfaceDesign, design_template_material, design_templates, designs_mount,
     kept_impedance_rows, patch_impedances, surface_parameters,
 )
-from aosr.gradient.patch_merge import PatchGroups, check_patch_groups, merged_constants
+from aosr.gradient.patch_merge import (
+    MergedDeviceConstants, PatchGroups, bound_device_constants, check_patch_groups, merged_constants,
+)
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_patches, require_matching_sources
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
 from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
@@ -225,23 +227,32 @@ def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objec
 
 
 def _reduced_for(model: ReducedModel, designs: tuple[SurfaceDesign, ...], groups: PatchGroups | None,
-                 device_constants: ReducedConstants | None) -> ReducedConstants:
-    """這一個目標用的替身常數：沒分組照舊；有分組先核這一組設計，裝置常數要是同一分組合併過的。"""
+                 device_constants: ReducedConstants | MergedDeviceConstants | None
+                 ) -> tuple[ReducedConstants, ReducedConstants | None]:
+    """這一個目標用的（替身常數, 交給單精度包裝的裝置常數）。
+
+    沒分組照舊、不收合併包；有分組先核這一組設計，裝置常數只收 :func:`~aosr.gradient.patch_merge.merged_device_constants`
+    綁成的那一包，而且要是這一份替身、這一組分組建的（份數相同、組員不同也拒收，審查第 1 輪）。"""
     if groups is None:
-        return reduced_constants(model)
+        if isinstance(device_constants, MergedDeviceConstants):
+            raise ValueError("合併過的裝置常數要連同建立它的面片合併分組一起交（patch_groups），不能當沒合併的常數用")
+        return reduced_constants(model), device_constants
     check_patch_groups(groups, designs, fixed_layer_count=len(model.fixed_layers))
     if device_constants is None:
-        return merged_constants(model, groups)
-    if (device_constants.boundary.shape[0], device_constants.fixed_boundary.shape[0]) != (len(groups.patches), len(groups.fixed_layers)):
-        raise ValueError("裝置常數的邊界算子份數跟面片合併分組不同：要用同一分組合併過的那一份")
-    return device_constants
+        return merged_constants(model, groups), None
+    if not isinstance(device_constants, MergedDeviceConstants):
+        raise ValueError("有面片合併分組時，裝置常數要是 merged_device_constants 綁成的那一包（帶著建立時的分組與來源替身）；"
+                         "不收單獨一份常數，份數對得上也不收")
+    bound = bound_device_constants(device_constants, model, groups)
+    return bound, bound
 
 
 def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceDesign],
                                  objective_constants: GradientObjectiveConstants, six_category_constants: SixCategoryConstants,
                                  *, air: PhysicsConstants, ranges: PorousModelRanges,
                                  frequencies: Sequence[float] | NDArray[np.float64], frequency_batch: int | None = None,
-                                 single_precision: bool = False, device_constants: ReducedConstants | None = None,
+                                 single_precision: bool = False,
+                                 device_constants: ReducedConstants | MergedDeviceConstants | None = None,
                                  score_arrays: ScoreArrays | None = None,
                                  scattering_by_wall: Mapping[str, float] | None,
                                  patch_groups: PatchGroups | None = None) -> SixCategoryChainObjective:
@@ -265,7 +276,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     六類評分的大幾何、路徑、平滑矩陣與各浮點向量則由包裝明確動態傳入。
     未包裝的 float32 θ 仍沿用原本精度跟輸入走的純函式介面。
     patch_groups（#2024，:mod:`~aosr.gradient.patch_merge`）給了時，替身求解只交每組代表片的阻抗，裝置常數是合併後那一份：
-    沒給 device_constants 就在主機上照分組相加；給了就要已經是同一分組合併過的（份數不同拒收）。評分照舊吃每一片的四路阻抗。
+    沒給 device_constants 就在主機上照分組相加；給了就要是 merged_device_constants 綁成的那一包，來源替身與分組逐組相同才收
+    （審查第 1 輪：只核份數時，份數相同、組員不同的舊常數會靜默算錯）。評分照舊吃每一片的四路阻抗。
     """
     if not single_precision and (device_constants is not None or score_arrays is not None):
         raise ValueError('裝置常數只供六類單精度包裝使用')
@@ -279,7 +291,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
                              for name, array in zip(score_array_names(c), score_arrays, strict=True))
     impedance_for = _impedance_function(frozen_designs, c, air=air, ranges=ranges, single_precision=single_precision)
     flags = constant_absorption_mask(_materials(frozen_designs), c.union_frequencies_hz)
-    constants = _reduced_for(model, frozen_designs, patch_groups, device_constants)
+    constants, device = _reduced_for(model, frozen_designs, patch_groups, device_constants)
     representatives = None if patch_groups is None else np.asarray(patch_groups.representatives(), dtype=np.intp)
 
     def objective(theta: jax.Array, reduced: ReducedConstants = constants,
@@ -301,5 +313,5 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         aux = SixCategoryChainAux(categories, low, categories.objective_total, categories.product_total)
         return aux.objective_total, aux
 
-    return SixCategorySinglePrecisionObjective(objective, constants, c, device_constants=device_constants,
+    return SixCategorySinglePrecisionObjective(objective, constants, c, device_constants=device,
                                                score_arrays=score_arrays) if single_precision else objective

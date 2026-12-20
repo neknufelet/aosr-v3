@@ -11,10 +11,13 @@
 
 分組只在搜尋載入時（``run.load_problem``）決定一次，起點與所有換樣板候選共用同一份裝置常數；
 每個候選建目標時再核一次（:func:`check_patch_groups`），組內任一片的材料變了就拒收，不會靜默算錯。
+裝置常數跟建立它的分組與來源替身綁成一包（:class:`MergedDeviceConstants`，審查第 1 輪）：分開傳時份數相同、
+組員不同的兩份分組會被當成相符，J 靜默算錯；建目標時逐組核對完整成員、來源替身要是同一個。
 """
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
@@ -23,7 +26,7 @@ from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.gradient.material_gradient import SurfaceDesign, kept_impedance_rows
 from aosr.physics.fem_reduced import ReducedModel
-from aosr.physics.fem_reduced_jax import ReducedConstants, merged_reduced_constants, reduced_constants
+from aosr.physics.fem_reduced_jax import ReducedConstants, checked_index_groups, merged_reduced_constants, reduced_constants
 
 
 class PatchGroups(NamedTuple):
@@ -91,11 +94,10 @@ def search_patch_groups(designs: Sequence[SurfaceDesign], model: ReducedModel, *
 
 
 def check_patch_groups(groups: PatchGroups, designs: Sequence[SurfaceDesign], *, fixed_layer_count: int) -> None:
-    """每片恰在一組；兩片以上的組，每片都是整塊常數材料而且材料相同；斜牆分組蓋滿全部斜牆。不符就拒收。"""
-    flat = sorted(index for group in groups.patches for index in group)
-    layers = sorted(index for group in groups.fixed_layers for index in group)
-    if flat != list(range(len(designs))) or layers != list(range(fixed_layer_count)):
-        raise ValueError("面片合併分組必須蓋滿這一組設計的每一片與每一面斜牆，各恰好一次")
+    """序號照 :func:`~aosr.physics.fem_reduced_jax.checked_index_groups`（整數、非空、升冪、組照第一片排序、每片與每面斜牆
+    各恰好一次）；兩片以上的組，每片都是整塊常數材料而且材料相同。不符就拒收。"""
+    checked_index_groups(groups.patches, len(designs), "面片合併")
+    checked_index_groups(groups.fixed_layers, fixed_layer_count, "斜牆合併")
     for group in groups.patches:
         if len(group) > 1 and not all(_constant(designs[index]) and designs[index].kept_material == designs[group[0]].kept_material
                                       for index in group):
@@ -106,3 +108,31 @@ def check_patch_groups(groups: PatchGroups, designs: Sequence[SurfaceDesign], *,
 def merged_constants(model: ReducedModel, groups: PatchGroups) -> ReducedConstants:
     """替身常數照分組相加（主機雙精度）；替身本身不動。"""
     return merged_reduced_constants(reduced_constants(model), groups.patches, groups.fixed_layers)
+
+
+@dataclass(frozen=True, eq=False)
+class MergedDeviceConstants:
+    """顯卡上合併過的替身常數，跟建立它的分組與來源替身綁成一包；只由 :func:`merged_device_constants` 建。
+
+    ``source`` 是建它的那一份替身物件本身（同一場搜尋的起點與候選共用同一份）；建目標時要是同一個物件、分組逐組相同，
+    才准用 ``constants``（:func:`bound_device_constants`）。"""
+
+    constants: ReducedConstants
+    groups: PatchGroups
+    source: ReducedModel
+
+
+def merged_device_constants(model: ReducedModel, groups: PatchGroups) -> MergedDeviceConstants:
+    """照分組在主機雙精度相加、轉成顯卡單精度，連同分組與來源替身一起回。"""
+    from aosr.gradient.gpu import single_precision_constants
+
+    return MergedDeviceConstants(single_precision_constants(merged_constants(model, groups)), groups, model)
+
+
+def bound_device_constants(device: MergedDeviceConstants, model: ReducedModel, groups: PatchGroups) -> ReducedConstants:
+    """這一包是不是這一份替身、這一組分組建的：是才回裝置常數，不然拒收（份數相同、組員不同也拒收）。"""
+    if device.source is not model:
+        raise ValueError("合併過的裝置常數不是這一份替身建的：換了替身要照它重新合併，不能沿用別份替身的裝置常數")
+    if device.groups != groups:
+        raise ValueError("合併過的裝置常數是另一組分組合併的（組員不同，即使份數相同）：要用這一組分組重新合併的那一包")
+    return device.constants

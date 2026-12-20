@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Final
 
 import jax
+import numpy as np
 
 from aosr.physics.fem_reduced import ReducedModel
 
@@ -148,8 +149,11 @@ def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_pr
 
     ``patches`` 是裝置上實際常駐的邊界算子份數：顯卡搜尋載入時把同材質固定面片與斜牆合併過（#2024，
     :mod:`aosr.gradient.patch_merge`），要照合併後的份數估，不然會照替身原本的片數高估常駐、把批量壓得過小；
-    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間。
+    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間；要是整數（布林、小數、字串拒收，
+    審查第 1 輪），手填批量時也先核。
     """
+    if patches is not None and (isinstance(patches, (bool, np.bool_)) or not isinstance(patches, (int, np.integer))):
+        raise TypeError(f"合併後的邊界算子份數必須是整數（不收布林或小數），收到 {patches!r}")
     if requested is not None:
         return requested
     # 非長方形房間的斜牆（固定圖層）跟面片一樣是常駐的 r×r，也一樣每頻多一份複數 r×r，照面片數一起算。
