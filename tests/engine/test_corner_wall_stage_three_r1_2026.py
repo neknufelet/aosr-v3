@@ -392,7 +392,7 @@ def test_corner_zone_scattering_matches_the_exported_scheme_on_every_path(measur
 
 @pytest.mark.parametrize("combo", ("b", "y0_own_b"))
 def test_full_endpoint_score_matches_the_exported_scheme_as_built(measured: Record, combo: str) -> None:
-    """抓同一份合成聲壓下，終點完整評分跟「拿匯出方案當原牆」的評分不同：五類逐類與合分都在登記的六類尺內；
+    """抓同一份合成聲壓下，終點完整評分跟「拿匯出方案當原牆」的評分不同：六類逐類與合分都在登記的六類尺內；
     終點自己記的 JAX 對匯出方案 NumPy 的差也在同一把尺內（審查原本量到反射類差 1.8e-4）。"""
     record = _part(measured, "scatter", combo)
     scored, control = cast(Record, record["scored"]), cast(Record, record["control"])
