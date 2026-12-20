@@ -19,7 +19,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from aosr.materials.library import FixedEntry, dump_user_library
+from aosr.materials.library import FixedEntry, catalog_entries, dump_user_library
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_step import in_step
 from tests.engine._zone_03_polish_room import NAME, ROOM, SPEAKER_Z_M, library_entries, polish_design, polish_document, write_polish_room
@@ -99,6 +99,34 @@ def test_your_own_catalog_shaped_table_keeps_its_fixed_zones(tmp_path: Path, bro
         _zone(document, wall, "z1")["material"] = material
         cast(dict[str, object], design["zones"])[wall] = {"z1": {"mode": "fixed"}}
     with _room(tmp_path, browser, document=document, design=design, extra=(_OWN_TABLE,)) as page:
+        _open_panel(page, "y0/z1")
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", re.compile(r"\byL/z1\b"))
+        page.locator("#zone-panel-mode-keep_original").check()
+        _apply(page)
+        for wall in ("y0", "yL"):
+            mode, now = page.evaluate("""wall => [zoneSetting(wall, 'z1').mode,
+                scheme.scene.surface_zones_by_wall[wall].find(zone => zone.id === 'z1').material]""", wall)
+            assert (mode, now) == ("fixed", material), (wall, mode, now)
+        expect(page.locator("#zone-page-note")).to_contain_text("看不出")
+
+
+def test_a_catalog_copy_with_a_longer_note_keeps_its_fixed_zones(tmp_path: Path, browser: Browser) -> None:
+    """第二輪審查：左右牆那兩塊貼的是材料庫裡自建的平滑混凝土複本（39 點、1 mm 空氣＋剛背；舊檔，做法指定材料、沒記選料代號），
+    之後材料庫那一筆只在量測說明補一句。選一塊按「不貼」套用：兩塊照舊是指定材料、材料連說明都照方案存的，說看不出原牆。
+    修前連說明一起比、比不到，兩塊改成「沒圈，用初始材質」。"""
+    stock = next(entry for entry in catalog_entries() if entry.id == "concrete_smooth")
+    saved = FixedEntry.model_validate({**stock.model_dump(mode="json"), "id": "own_concrete_noted",
+                                       "label": "補了出處的平滑混凝土（考卷自編）", "provenance": "measured", "source": "考卷自編"})
+    material = saved.surface_material().model_dump(mode="json")
+    table = saved.model_dump(mode="json")
+    table["material"]["source_and_conditions"] += "（資料來源補註）"
+    noted = FixedEntry.model_validate(table)
+    assert len(material["points"]) == 39 and noted.surface_material().model_dump(mode="json") != material
+    document, design = copy.deepcopy(polish_document()), copy.deepcopy(polish_design())
+    for wall in ("y0", "yL"):
+        _zone(document, wall, "z1")["material"] = material
+        cast(dict[str, object], design["zones"])[wall] = {"z1": {"mode": "fixed"}}
+    with _room(tmp_path, browser, document=document, design=design, extra=(noted,)) as page:
         _open_panel(page, "y0/z1")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", re.compile(r"\byL/z1\b"))
         page.locator("#zone-panel-mode-keep_original").check()
