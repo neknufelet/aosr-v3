@@ -457,9 +457,10 @@ def real_repo_left_untouched() -> Iterator[None]:
 
 
 # 第四段：共用慢夾具與重型探針的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
-# 前 6 支為 #972 原清單；其後補齊 heavy_probe_slot 重型探針檔（含共用 six-category-measure 夾具的
-# test_six_category_jax_review.py；不含排隊鎖本身單元考卷 test_heavy_probes_take_turns.py）與
-# 牆面梯度／六類搜尋的重型 shared_json 子行程考卷。
+# 共 38 支：前 6 支為 #972 原清單；其後補齊 16 支 heavy_probe_slot 重型探針檔（含共用
+# six-category-measure 夾具的 test_six_category_jax_review.py；不含排隊鎖本身單元考卷
+# test_heavy_probes_take_turns.py）、9 支牆面梯度／六類搜尋重型 shared_json 子行程考卷，
+# 以及其餘 7 支直接呼叫 shared_json() 的考卷檔。
 SHARED_FIXTURE_FIRST = (
     # #972 原清單
     "tests/engine/test_material_gradient_cli.py",
@@ -495,6 +496,14 @@ SHARED_FIXTURE_FIRST = (
     "tests/engine/slow_material_gradient_fixed_surface_cli.py",
     "tests/engine/slow_material_gradient_mount.py",
     "tests/engine/slow_six_search_review_fixes.py",
+    # #2031 補齊：其餘直接呼叫 shared_json() 的考卷檔
+    "tests/engine/test_timbre_cost_jax.py",
+    "tests/engine/test_stage_one_objective_jax.py",
+    "tests/engine/test_reflections_jax.py",
+    "tests/engine/test_gradient_objective_jax.py",
+    "tests/engine/test_low_frequency_response_reload.py",
+    "tests/engine/test_scheme_pipeline.py",
+    "tests/engine/test_furniture_wiring_end_to_end.py",
 )
 
 

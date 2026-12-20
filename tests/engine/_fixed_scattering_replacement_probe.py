@@ -12,6 +12,7 @@ from aosr.materials.scattering import MaterialScattering
 from tests.engine._fixed_scattering_cases import CARRIED, REPLACEMENT_KINDS, WALL_VALUES, _fixed_entry
 
 if TYPE_CHECKING:
+    from aosr.gradient.endpoint_six import Categories
     from aosr.gradient.surface_design import SurfaceDesign
     from aosr.physics.fem_reduced import ReducedModel
     from aosr.reporting.scheme import Scheme
@@ -74,6 +75,11 @@ def _empty_six_category_arrays() -> SixCategoryArrays:
     )
 
 
+def _empty_numpy_scores(*_args: object) -> tuple[Categories, float | None, str | None]:
+    """只回符合型別與上游呼叫契約的佔位值；本探針不讀取終點 numpy 分數。"""
+    return (None, None, None, None, None, None), None, None
+
+
 def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCategoryConstants,
                          target: str, kind: str) -> dict[str, object]:
     from unittest.mock import patch
@@ -112,7 +118,8 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
         objective(theta)
     context = endpoint_six.ScoringContext(scheme, constants, CAPABILITIES, DIRECTIVITY,
                                          'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
-    with patch.object(endpoint_six, 'six_category_costs', observe):
+    with (patch.object(endpoint_six, 'six_category_costs', observe),
+          patch.object(endpoint_six, 'numpy_scores', _empty_numpy_scores)):
         endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressures[0], pressures[0], exported)
     report = tuple(float(f) for f in np.asarray(constants.union_frequencies_hz)[constants.report_indices])
     index = list(constants.patch_ids).index(target)
