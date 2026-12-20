@@ -289,4 +289,6 @@ PYTHON_MINOR = (3, 12)
 # 房間殼、有限元素、替身固定圖層、早反射與晚期逐區吃材料；物理閉包一支沒多一支沒少，資料清單不變；未切區切角房 48 項基準
 # 主線對分支 43 項逐位相同、其餘只差計時與 repr。指揮 2026-12-20 核准，依正式 physics_identity_parts 重錄
 # （舊存的物理結果、低頻分片與替身收據需重算一次）。
-CODE_DIGEST = "9bceef986720a4aecd0dcfc83b9a33dc65f8233b19a66828c25eaf43c0e979a3"
+# #2026 第一棒雲端回歸（modal-v1 逐位不變、fem-v1 換）：沒有斜牆分區時不再多傳 corner_zones（fem_batch.corner_zone_arguments），
+# 引數與數值同主線；物理閉包與資料清單不變。指揮 2026-12-20 再核准，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "7977385b267ba8f822cc6cfd16f1160cdbc26d69c23909adb7246f8baa9401e0"
