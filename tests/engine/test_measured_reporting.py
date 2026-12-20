@@ -42,9 +42,11 @@ def test_measured_seams_output_is_optional_closed_and_has_facts() -> None:
     facts = type(output).model_fields['measured_seams_by_wall'].json_schema_extra
     assert isinstance(facts, dict) and '沒有基準' in str(facts['reference'])
     assert {'quantity', 'unit', 'reference', 'validity'} <= facts.keys()
-    names = cast(dict[str, list[str]], facts['propertyNames'])
-    # 六面牆名，加上斜牆自己給實測表時的角名（#1446 第 1 條）。
-    assert set(names['enum']) == {*Wall.wall_names(), *CORNERS}
+    names = cast(dict[str, list[dict[str, object]]], facts['propertyNames'])
+    # 六面牆名，加上斜牆自己給實測表時的角名（#1446 第 1 條）；斜牆分區用實測表時另收「角名.區代號」（#2026 R1）。
+    enum, pattern = names['anyOf']
+    assert set(cast(list[str], enum['enum'])) == {*Wall.wall_names(), *CORNERS}
+    assert pattern == {'pattern': r'^(?:front_left|front_right|back_left|back_right)\.[A-Za-z0-9_-]+$'}
     # 型別都對（牆名對接縫元組），錯的是值：整張空的、沒有這面牆、順序反了、只有一端。
     bad_cases: tuple[dict[str, tuple[MeasuredSeam, ...]], ...] = (
         {}, {'unknown': seams}, {'floor': tuple(reversed(seams))}, {'floor': seams[:1]})
