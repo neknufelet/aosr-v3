@@ -19,13 +19,17 @@ import pytest
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
+from tests.engine._scheme_cache import shared_json
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PURPOSE = "dedicated_two_channel_listening_room"
 
 
-def _subprocess_env(directory: Path, *, python_src: Path | None = None) -> dict[str, str]:
-    env = forward_cpu_pins(child_process_env(threads=1)).copy()
+def _subprocess_env(
+    directory: Path, *, python_src: Path | None = None, jax_cache_dir: Path | None = None
+) -> dict[str, str]:
+    env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=jax_cache_dir)).copy()
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"] = str(directory)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -34,11 +38,13 @@ def _subprocess_env(directory: Path, *, python_src: Path | None = None) -> dict[
     return env
 
 
-def _run_probe(code: str, *, workdir: Path, python_src: Path | None = None) -> subprocess.CompletedProcess[str]:
+def _run_probe(
+    code: str, *, workdir: Path, python_src: Path | None = None, jax_cache_dir: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=workdir,
-        env=_subprocess_env(workdir, python_src=python_src),
+        env=_subprocess_env(workdir, python_src=python_src, jax_cache_dir=jax_cache_dir),
         capture_output=True,
         text=True,
         timeout=300,
@@ -212,14 +218,16 @@ Path("meta.json").write_text(json.dumps({
 """
 
 
-def _build_validated_surrogate(workdir: Path) -> None:
+def _build_validated_surrogate(workdir: Path, *, jax_cache_dir: Path | None = None) -> None:
     """在雙精度子行程建合成 v5 通過替身，並找出一組「原設定 < 0.025、改 worse_reference=0.5 後 > 0.025」的聲壓。"""
     code = _BUILD_SURROGATE_TEMPLATE.replace("__PURPOSE__", repr(PURPOSE))
-    done = _run_probe(code, workdir=workdir)
+    done = _run_probe(code, workdir=workdir, jax_cache_dir=jax_cache_dir)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def _check_mutated_gate(workdir: Path, python_src: Path, *, check_threshold_flip: bool) -> None:
+def _check_mutated_gate(
+    workdir: Path, python_src: Path, *, check_threshold_flip: bool, jax_cache_dir: Path | None = None
+) -> None:
     code = f"""
 import json
 from pathlib import Path
@@ -277,37 +285,49 @@ with pytest.raises(ReducedModelNotValidated):
     )
 assert receipt_path(Path("rom.npz")).read_bytes() == before_receipt
 """
-    done = _run_probe(code, workdir=workdir, python_src=python_src)
+    done = _run_probe(code, workdir=workdir, python_src=python_src, jax_cache_dir=jax_cache_dir)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.fixture(scope="module")
-def built_surrogate(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    workdir = tmp_path_factory.mktemp("receipt-identity")
-    _build_validated_surrogate(workdir)
-    return workdir
+def built_surrogate(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    root = tmp_path_factory.getbasetemp() if worker_id == "master" else tmp_path_factory.getbasetemp().parent
+    workdir = root / "surrogate-receipt-identity-v1"
+    cache_dir = probe_jax_cache_dir(tmp_path_factory, worker_id)
+
+    def produce() -> str:
+        workdir.mkdir(parents=True, exist_ok=True)
+        _build_validated_surrogate(workdir, jax_cache_dir=cache_dir)
+        return json.dumps({"workdir": str(workdir)})
+
+    payload = json.loads(shared_json(tmp_path_factory, worker_id, "surrogate-receipt-identity-v1", produce))
+    return Path(str(payload["workdir"]))
 
 
 def test_stale_v5_receipt_is_rejected_when_intra_category_parameters_change(
-    built_surrogate: Path, tmp_path: Path
+    built_surrogate: Path, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str
 ) -> None:
     """worse_reference 從 1.0 改 0.5（同用途與六類外層權重不變、分數誤差跨過 0.025）：未改動的舊收據必須被閘門拒收。"""
+    work = shutil.copytree(built_surrogate, tmp_path / "surrogate")
     python_src = _copy_aosr_source(tmp_path)
     _mutate_worse_reference(python_src / "aosr" / "config" / "data" / "quality_targets.toml")
-    _check_mutated_gate(built_surrogate, python_src, check_threshold_flip=True)
+    _check_mutated_gate(work, python_src, check_threshold_flip=True,
+                        jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
 def test_stale_v5_receipt_is_rejected_when_scoring_formula_changes(
-    built_surrogate: Path, tmp_path: Path
+    built_surrogate: Path, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str
 ) -> None:
     """品質登記簿不動、只改六類評分公式（six_category_jax.py）：未改動的舊收據必須被閘門拒收。"""
+    work = shutil.copytree(built_surrogate, tmp_path / "surrogate")
     python_src = _copy_aosr_source(tmp_path)
     _mutate_scoring_formula(python_src / "aosr" / "scoring" / "six_category_jax.py")
-    _check_mutated_gate(built_surrogate, python_src, check_threshold_flip=False)
+    _check_mutated_gate(work, python_src, check_threshold_flip=False,
+                        jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
 
 
 def test_pre_fix_v5_receipt_without_full_scoring_identity_is_rejected(
-    built_surrogate: Path, tmp_path: Path
+    built_surrogate: Path, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str
 ) -> None:
     """修補前寫出的 v5 收據（score.basis 只記 purpose 與 category_weights）在新搜尋閘門下必須被拒收。"""
     work = tmp_path / "legacy-v5"
@@ -343,7 +363,7 @@ with pytest.raises(ReducedModelNotValidated):
         purpose={PURPOSE!r},
     )
 """
-    done = _run_probe(code, workdir=work)
+    done = _run_probe(code, workdir=work, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
     assert done.returncode == 0, done.stdout + done.stderr
 
 
@@ -544,15 +564,18 @@ assert receipt_path(Path("rom.npz")).read_bytes() == before_receipt
 """
 
 
-def test_stale_v5_receipt_is_rejected_when_holdout_scattering_assembly_changes(tmp_path: Path) -> None:
+def test_stale_v5_receipt_is_rejected_when_holdout_scattering_assembly_changes(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> None:
     """只改 TrainingSets.scoring_designs 內建家族換材標記使重算跨過 0.025：同一份未改動舊收據必須被准用閘門拒收。"""
+    cache_dir = probe_jax_cache_dir(tmp_path_factory, worker_id)
     workdir = tmp_path / "scattering-receipt"
     workdir.mkdir()
-    built = _run_probe(_BUILD_SCATTERING_SURROGATE_TEMPLATE, workdir=workdir)
+    built = _run_probe(_BUILD_SCATTERING_SURROGATE_TEMPLATE, workdir=workdir, jax_cache_dir=cache_dir)
     assert built.returncode == 0, built.stdout + built.stderr
 
     python_src = _copy_aosr_source(tmp_path)
     _mutate_builtin_swap_flag(python_src / "aosr" / "gradient" / "surrogate_training.py")
     check_code = _CHECK_SCATTERING_TEMPLATE.replace("__PYTHON_SRC__", repr(str(python_src.resolve())))
-    done = _run_probe(check_code, workdir=workdir, python_src=python_src)
+    done = _run_probe(check_code, workdir=workdir, python_src=python_src, jax_cache_dir=cache_dir)
     assert done.returncode == 0, done.stdout + done.stderr
