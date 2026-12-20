@@ -291,7 +291,7 @@ model {
 
     verify = job 'verify（程式與完整測試）' {
       description '''
-        合併請求與推到主線時跑。先排分片計時，再分九片（shard-a 到 shard-i）平行跑整套考卷，
+        合併請求與推到主線時跑。先排分片計時，再分十二片（shard-a 到 shard-l）平行跑整套考卷，
         最後 verify 匯總判綠紅。只有雲端檢查有裁決權。
       '''
       technology 'GitHub 雲端機器 ubuntu-24.04'
