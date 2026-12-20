@@ -520,7 +520,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-backing{margin:6px 0 4px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:0;display:flex;flex-direction:column;gap:6px}
 #zone-page .zv-backing-pick{width:100%;font-size:14px;padding:4px 6px}
 #zone-page .zv-backing-strip{margin:0}
-#zone-page .zv-front-room{font-size:12.5px;color:var(--soft)}
+#zone-page .zv-front-room{font-size:13px;color:var(--soft)}  /* 面板字最小 13 px（#1258；修前 12.5 px，PR #2029 第一輪審查記的那一處） */
 
 /* 03 貼什麼定稿（#1342）：這一頁是 03 的第一層。右欄沒選區時是每一面的清單；選了一區是二選一（最佳化材料／指定材料），
    「不圈，用初始材質」是旁邊一個小選項。往下走的鈕是白框（真的開始算的橘色鈕在挑材料那一頁）。直角、白框＝可以按。 */

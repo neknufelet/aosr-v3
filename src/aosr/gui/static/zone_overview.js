@@ -1621,6 +1621,7 @@ function materialShow(entry, wall) {
 }
 function caseDepth(item, edited) {
   const total = totalDepth(item, edited);
+  if (backingDepthUnknown(item)) return Infinity;  // 背後看不出多厚：同伺服器 front_cap 回 None，前面不給上限（由紅字擋開跑）
   return Number.isFinite(total) ? Math.max(Math.round((total - backingDepth(item)) * 1e9) / 1e9, 0) : total;  // 十進位相減，同伺服器 minus_backing
 }
 // 「最深」三層取最小（從原牆往房間量，含背後換上去的那一筆）；caseDepth 是扣掉背後之後前面能用的。
@@ -1662,11 +1663,26 @@ function fixedInFront(items, index) {
 // 背後那一筆的總深（同伺服器 fixed_material_depth_m）：沒重選照方案那一區現在的材料量（材料庫那一筆存檔後改過也照存的），
 // 重選了照材料庫那一筆；實測表照它的底構造量。
 function backingDepth(item) {
-  const id = zoneBacking(item);
-  if (!id) return 0;
-  const material = id === zoneSetting(item.wall, item.key).backing_entry ? item.zone.material : fixedSurface(libraryEntry(id) ?? {});
-  const layers = material?.kind === "assembly" ? material.layers : material?.base_assembly?.layers ?? [];
+  const layers = backingLayers(backingMaterial(item));
   return layers.reduce((sum, layer) => sum + (typeof layer.thickness_m === "number" ? layer.thickness_m : 0), 0);
+}
+// 背後那一筆是哪一個材料（沒換背後回 null）：沒重選照方案那一區現在的材料，重選了照材料庫那一筆。
+function backingMaterial(item) {
+  const id = zoneBacking(item);
+  if (!id) return null;
+  return id === zoneSetting(item.wall, item.key).backing_entry ? item.zone.material : fixedSurface(libraryEntry(id) ?? {});
+}
+// 量深度用的那幾層（同伺服器 depth_assembly）：多層構造照它的層，實測表照底構造；貼層（mounted_on_wall）量不出，不算。
+function backingLayers(material) {
+  return material?.kind === "assembly" ? material.layers : material?.base_assembly?.layers ?? [];
+}
+// 背後那一筆看不出多厚（同伺服器 zone_limits.backing_depth_unknown）：型錄表面、固定阻抗、薄板沒填板厚。這幾種前面還剩多深
+// 算不出來（伺服器 front_cap 不給前面上限、由紅字擋開跑），畫面不寫「前面最多 N mm」（PR #2029 第一輪審查擋項 4：修前型錄表面
+// 照 1 mm 補值層扣、固定阻抗照 0 扣，寫出「前面最多 149 mm」「前面最多 150 mm」，跟同一頁的紅字對不上）。
+function backingDepthUnknown(item) {
+  const material = backingMaterial(item);
+  if (!material) return false;
+  return backingThicknessUnknown(material) || backingLayers(material).some(layer => layer.kind === "board" && layer.thickness_m == null);
 }
 // 背後那一筆在標籤、剖面條裡的短名：名字第一段（「VPR 鋼板 1 mm＋…」叫 VPR）；完整名字在下拉裡。
 // 背後那一筆的短名：名字的第一個詞（例如「VPR」）；第一個詞只是數字（「0.8 mm 圓孔面板」）就取到「＋」或「（」之前。
@@ -1834,6 +1850,11 @@ function deepestRow(items, walls, sync) {
   if (backing) {
     const room = el("span", "zv-front-room"); room.id = "zone-panel-front-room";
     const front = () => {
+      // 設了最深、背後又看不出多厚：講算不出來，不寫數字（backingDepthUnknown）；最深不限照舊不寫。
+      if (items.some(item => backingDepthUnknown(item) && Number.isFinite(totalDepth(item, draftDepth(items))))) {
+        room.textContent = "背後厚度不明，算不出前面能放多深";
+        return;
+      }
       const value = Math.min(...items.map(item => caseDepth(item, draftDepth(items))));
       room.textContent = Number.isFinite(value) ? `前面最多 ${millimetres(value)} mm` : "";
     };
