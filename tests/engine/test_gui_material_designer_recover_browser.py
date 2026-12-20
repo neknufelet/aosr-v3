@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import _add, _fields, _save, _saving_done, _stored, _tuning_sample
 
@@ -17,7 +17,7 @@ from tests.engine.test_gui_material_designer_browser import _add, _fields, _save
 def test_1257_b_first_write_landing_after_the_missing_check_is_reused(tmp_path: Path, browser: Browser) -> None:
     """#1257-b：第一次新增請求斷線，改名再按儲存時核對清單還沒有那一筆（照講、要人再按一次）；之後首筆才落地，
     人再按儲存撞到同一個代號。落地的那一筆正是這一頁送過的那一份，就改這一筆，不另取代號、不留兩筆。"""
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
         page.route("**/api/materials/*", lambda route: route.abort(), times=1)
@@ -45,7 +45,7 @@ def test_1257_b_first_write_landing_after_the_missing_check_is_reused(tmp_path: 
 def test_1257_c_recovered_entry_is_the_new_baseline_for_an_emptied_stack(tmp_path: Path, browser: Browser) -> None:
     """#1257-c：空白設計器加一層可調棉、第一次存好但回覆沒收到，再拿掉唯一那一層按儲存。找回首筆時比對基準要換成找回的那一份，
     零層的草稿不准被當成「沒改」把首筆原樣再送一次、顯示存好；要照講空疊層，什麼都不寫。"""
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
         page.get_by_role("switch").click()
@@ -75,7 +75,7 @@ def test_1257_c_recovered_entry_is_the_new_baseline_for_an_emptied_stack(tmp_pat
 
 
 def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
         def lose_reply(route: Route) -> None:
@@ -98,7 +98,7 @@ def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_
                                                                             elsewhere: str) -> None:
     """Astra 審第三批第 1 條（12-01）：新增寫進去了、回覆丟了；另一分頁接著把那一筆改存（或刪掉），這一頁改名再存。
     修前找回那一筆時沒記它的版本，改名重送不帶版本，把另一分頁的改動蓋回去（刪掉的建回來）。現在擋下、照講。"""
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
 
@@ -137,7 +137,7 @@ def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_
 def test_a_lost_create_deleted_elsewhere_is_not_silently_created_again(tmp_path: Path, browser: Browser) -> None:
     """Astra 補審 #1472 r1-5（12-02）：新增寫進去了、回覆丟了；另一分頁在這一頁再按儲存之前就把它刪了。修前核對找不到那一筆，
     照新增送出、把別分頁剛刪的建回來。現在分不出「沒寫進去」還是「被刪了」就照講、不送；人再按一次儲存才建。"""
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
 
@@ -162,7 +162,7 @@ def test_l1_second_dropped_create_then_the_first_landing_late_keeps_one_entry(tm
     """#1468 材料線審查 L1（#1257-b 的第二次掉線）：第一次新增斷線（沒寫進去）；改名再存，核對找不到、照講；再改名按儲存，
     這次新增又斷線；之後第一次那一份才落地。再按儲存時找到的是第一次那一份（跟這一頁送過、記著的那一份同一筆），
     要拿它核對、改這一筆，不准另取代號再建一筆（修前找到的跟最後送出的那份對不上就把記著的清掉，撞號另建，留兩筆）。"""
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
         _add(page, "porous")
         page.route("**/api/materials/*", lambda route: route.abort(), times=1)
@@ -221,7 +221,7 @@ def test_b01_a_lost_update_then_a_name_clash_does_not_lock_the_entry(tmp_path: P
     """g2 B01（第二輪未驗）：改既有材料先遇回覆遺失（其實寫進去了），再改厚度、名稱撞到另一筆按儲存：被擋在「別的分頁改過」，
     核對檔裡那一筆正是上一次送的、照新版本重送，又被名稱撞名擋下。修前這時沒記下檔裡的新版本，把名稱改回不撞的再存，
     永遠被當成「別的分頁改過」存不了。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/taken_board", data=construction(id="taken_board", label="已被用的名字")).ok
         _first_update_lost(page, base)
@@ -240,7 +240,7 @@ def test_b01_a_lost_update_then_a_name_clash_does_not_lock_the_entry(tmp_path: P
 def test_b01_a_lost_update_whose_check_failed_is_still_recognised(tmp_path: Path, browser: Browser) -> None:
     """g2 B01 建議修法第二半：回覆遺失之後再存，被擋在「別的分頁改過」，要核對的那一次清單斷線。修前被擋那一下就把
     「上一次送了、沒收到回覆」那一份忘掉，下一次存檔核對不到它，永遠當成別的分頁改過；核對還沒做完就不准忘。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _first_update_lost(page, base)
         _air_thickness(page, "80")
@@ -258,7 +258,7 @@ def test_b01_a_lost_update_then_a_second_failed_save_is_still_recognised(tmp_pat
     """g2 B01 補完：第一次改存寫進去了、回覆丟了；還沒恢復時再改厚度再存，第二次也失敗（斷線沒送到，或伺服器回錯誤、沒寫進去）。
     修前第二次送出時就把「第一次送了、沒收到回覆」那一份換成第二次的，第一次那一份被忘掉；恢復後再存帶著舊版本被擋在
     「別的分頁改過」，檔裡是第一次那一份、跟這一次和第二次都不一樣，核對不到，之後每次存都被擋。兩份沒確認的都要留著逐一核對。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _first_update_lost(page, base)
         _air_thickness(page, "80")
@@ -302,7 +302,7 @@ def _kind_change_lost(page: Page, base: str, landed: bool, reply: Callable[[Rout
 def test_b02_a_lost_kind_change_copy_deleted_elsewhere_is_not_created_again(tmp_path: Path, browser: Browser) -> None:
     """g2 B02（第二輪未驗）：換種類另存的複本寫進去了、回覆丟了；另一分頁接著把複本刪掉，這一頁再按儲存。
     修前只有全新的一筆才擋「可能被別的分頁刪了」，換種類的複本照樣再建一次、把刪掉的建回來；要照講、不建。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _kind_change_lost(page, base, landed=True)
         assert page.request.post(f"{base}/api/materials/woven_sample_copy/delete", data={}).ok
@@ -316,7 +316,7 @@ def test_b02_a_lost_kind_change_copy_deleted_elsewhere_is_not_created_again(tmp_
 def test_b02_a_kind_change_copy_landing_late_is_updated_not_duplicated(tmp_path: Path, browser: Browser) -> None:
     """g2 B02 的另一半：換種類另存的複本第一次斷線（還沒寫進去），改名再按儲存；這一頁核對清單之後、送出之前，第一次那一份
     才落地。修前沒記著第一次那一份，撞到同一個代號就另取代號再建一筆，留兩份複本；要拿它核對、改那一筆，只留一份。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         sent = _kind_change_lost(page, base, landed=False)
         first = sent.post_data_json
@@ -346,7 +346,7 @@ def test_b02_the_kind_change_copy_message_names_the_copy_and_what_came_back(tmp_
     """g2 B02 的訊息：換種類另存複本沒存成（斷線沒送到，或伺服器回錯誤），材料庫裡沒有那份複本，再按儲存先照講、不建。
     修前那一句說「材料庫裡也沒有這一筆」，可是打開的那一筆明明在，沒有的是複本；伺服器回了錯誤也照樣說「沒收到回覆」。
     要講是另存的複本，收到錯誤就講伺服器回了錯誤。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _kind_change_lost(page, base, landed=False, reply=_server_error if server_error else None)
         page.locator("#save").click()

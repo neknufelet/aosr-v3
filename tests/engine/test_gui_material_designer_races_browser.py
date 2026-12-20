@@ -10,7 +10,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Response, expect
 
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import _fields, _save, _saving_done, _tuning_sample
 
@@ -43,7 +43,7 @@ def test_a13_copying_an_old_multilayer_keeps_its_scattering(tmp_path: Path, brow
            "material": {"kind": "assembly", "backing": "air",
                         "layers": [{"kind": "porous", "thickness_m": 0.034, "flow_resistivity_pa_s_m2": 13217, "material_class": "fibrous"},
                                    {"kind": "air", "thickness_m": 0.023}]}}
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/loom_scatter", data=old).ok
         page.goto(f"{base}/materials/designer?copy=loom_scatter")
@@ -56,7 +56,7 @@ def test_a13_copying_an_old_multilayer_keeps_its_scattering(tmp_path: Path, brow
 def test_a19_unfinished_total_depth_cap_blocks_the_save(tmp_path: Path, browser: Browser) -> None:
     """g2 A19：可調棉原本有合計最深 150 mm，把那一格改成打到一半的「1e」（瀏覽器給空字串、badInput 為真）再按儲存。
     修前當成清空、上限默默拿掉存進去；打到一半要擋下不存。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample()).ok
         before = _entries(page, base)["woven_sample"]
@@ -77,7 +77,7 @@ def test_a19_unfinished_optional_board_thickness_blocks_the_save(tmp_path: Path,
     """g2 A19 的同類路徑：薄板的板厚選填（只算總深），打到一半的「1e」修前當成沒填、把板厚拿掉存進去；要擋下不存。"""
     board = {"kind": "board", "surface_mass_kg_m2": 8.0, "resistance_pa_s_m": 500.0, "thickness_m": 0.012}
     entry = construction(id="slab_lining", label="板面試作", layers=[board, {"kind": "air", "thickness_m": 0.05}])
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/slab_lining", data=entry).ok
         before = _entries(page, base)["slab_lining"]
@@ -117,7 +117,7 @@ def _type_unfinished(page: Page, label: str) -> None:
 def test_a19_unfinished_front_range_blocks_the_save(tmp_path: Path, browser: Browser) -> None:
     """g2 A19 同類（前層範圍）：開縫板的板厚下限、上限兩格都打成打到一半的「1e」再按儲存。修前兩格都當成清空，
     板厚變成「不調」；同一層縫寬還有調，檢查放行，默默存成少了板厚那一格變數。打到一半要擋下不存，講是哪一格。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/slit_wool", data=_slit_wool()).ok
         before = _entries(page, base)["slit_wool"]
@@ -138,7 +138,7 @@ def test_a19_unfinished_wool_or_cavity_range_says_it_is_unfinished(tmp_path: Pat
     """g2 A19 同類（棉厚／空腔深度範圍）：可調棉那一層或空腔那一層的範圍上限打成「1e」再按儲存。修前當成清空，
     被「上限要填數字」那一條檢查擋下（不會默默存），但講的是沒填、不是沒打完；要跟別的打到一半的格子一樣，
     講第幾層哪一格還沒打完。"""
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample()).ok
         before = _entries(page, base)["woven_sample"]
@@ -158,7 +158,7 @@ def test_a31_filling_the_scattering_source_after_a_thickness_change_redraws_the_
     修前預覽帶著整份草稿（含沒寫出處的散射）被擋下，補完出處也不重算，舊曲線與「還沒填齊」那一句一直留著。
     補完出處之後，曲線那一格要是畫好的（沒有留著的錯誤）。"""
     entry = construction(id="reed_scatter", label="葦面散射試板")
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/reed_scatter", data=entry).ok
         with page.expect_response("**/api/material-curve"):
