@@ -20,6 +20,7 @@ u 從前牆或後牆那一端（:func:`corner_u_ends` 的第一點）沿斜牆�
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -30,6 +31,9 @@ from aosr.geometry.plan_walls import (
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Vec3
 
 ZONE_SEPARATOR = "."
+# 區代號的字元（ASCII 英數、底線、連字號，不收句點）：矩形分區的方案欄位、子圖層名與報表輸出的鍵都照這一份（#2026 R1）。
+ZONE_ID_CHARS = "[A-Za-z0-9_-]+"
+ZONE_ID_PATTERN = f"^{ZONE_ID_CHARS}$"
 # 逆時針牆段從前（後）牆那一端出發的兩面斜牆：前左（前牆→左側牆）、後右（後牆→右側牆）；
 # 另外兩面（前右：右側牆→前牆、後左：左側牆→後牆）的牆段從側牆出發，u 要倒過來量。
 _U_ALONG_EDGE = frozenset({FRONT_LEFT, BACK_RIGHT})
@@ -56,9 +60,9 @@ class ZoneCell:
 
 
 def zone_layer(wall: str, zone: str) -> str:
-    """子圖層名：平面牆名接句點接區代號。"""
-    if ZONE_SEPARATOR in zone:
-        raise ValueError(f"區代號不收句點：{zone!r}")
+    """子圖層名：平面牆名接句點接區代號；區代號照 :data:`ZONE_ID_PATTERN`（外來分片鑰匙讀回的也一樣，#2026 R1）。"""
+    if re.fullmatch(ZONE_ID_PATTERN, zone) is None:
+        raise ValueError(f"區代號只收 ASCII 英數、底線、連字號（不收句點）：{zone!r}")
     return f"{wall}{ZONE_SEPARATOR}{zone}"
 
 
@@ -116,6 +120,37 @@ def corner_partition_problem(corner: str, cells: Sequence[ZoneBox], width_m: flo
             if not owners:
                 return f"{label}：有留縫，必須蓋滿整面斜牆"
     return None
+
+
+def corner_zone_spans(cells: Sequence[ZoneBox], width_m: float, height_m: float,
+                      tol_m: float) -> dict[str, tuple[float, float, float, float] | None]:
+    """一面斜牆每一區併線後的範圍 (u0, u1, z0, z1)；併完窄於 ``tol_m`` 的那一區回 None（房間殼裡不會有它）。
+
+    區界照 :func:`_merged_bounds`：彼此或離兩端（0、寬；0、高）不到兩個 ``tol_m`` 的併成同一條。造殼
+    （:func:`_corner_cells`）與方案驗證（:func:`corner_weld_problem`）同一支，收下的區一定進得了殼。"""
+    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (0.0, width_m), tol_m)
+    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
+    spans: dict[str, tuple[float, float, float, float] | None] = {}
+    for cell in cells:
+        u0, u1 = max(u_line[cell.u_m[0]], 0.0), min(u_line[cell.u_m[1]], width_m)
+        z0, z1 = max(v_line[cell.v_m[0]], 0.0), min(v_line[cell.v_m[1]], height_m)
+        spans[cell.id] = None if u1 - u0 <= tol_m or z1 - z0 <= tol_m else (u0, u1, z0, z1)
+    return spans
+
+
+def corner_weld_problem(corner: str, cells: Sequence[ZoneBox], width_m: float, height_m: float,
+                        tol_m: float) -> str | None:
+    """造殼會併掉的斜牆分區（#2026 R1 第 3 條）：有就回一句人話，沒有回 None。
+
+    ``tol_m`` 傳造殼那一個（網格焊接距離與平面長度容差較大的那個，見 :func:`zoned_room_shell`）；判定照
+    :func:`corner_zone_spans`，跟造殼逐位同一套，方案、04、房間殼與替身固定列才會是同一組區。"""
+    lost = [name for name, span in corner_zone_spans(cells, width_m, height_m, tol_m).items() if span is None]
+    return _weld_text(corner, lost, tol_m) if lost else None
+
+
+def _weld_text(corner: str, lost: Sequence[str], tol_m: float) -> str:
+    return (f"斜牆 {corner} 分區 {'、'.join(lost)}：區界彼此或離斜牆兩端不到網格焊接距離的兩倍（{2.0 * tol_m:g} m）"
+            "就併成同一條，這一區併完沒有寬度或高度，房間殼裡不會有它；請加寬或併進隔壁區")
 
 
 @dataclass(frozen=True)
@@ -204,21 +239,21 @@ def _corner_cells(corner: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox],
                   tol_m: float) -> list[_Face]:
     """一面斜牆照它自己的分區切：u 從前（後）牆那一端量起（見 :func:`corner_u_ends`），v 是高。
 
-    區界離兩端不到一個容差就貼過去、窄於容差的區不留（同 :func:`_wall_cells`）；頂點沿牆段照比例內插，兩端照原值，
-    跟相鄰的牆與地板天花接得上。"""
+    區界併線照 :func:`corner_zone_spans`；併完窄於容差的區不默默丟（直立牆那一路丟，這裡不一樣）：方案驗證
+    （:func:`corner_weld_problem`）本來就擋，直接叫到這裡的照樣報錯（#2026 R1 第 3 條）。頂點沿牆段照比例內插，
+    兩端照原值，跟相鄰的牆與地板天花接得上。"""
     start, end = quad[0], quad[3]
     width = math.hypot(end[0] - start[0], end[1] - start[1])
     if width == 0.0:
         raise ValueError(f"斜牆 {corner} 長度為零，分區切不出來")
-    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (0.0, width), tol_m)
-    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
+    spans = corner_zone_spans(cells, width, height_m, tol_m)
+    kept = {name: span for name, span in spans.items() if span is not None}
+    if len(kept) != len(spans):
+        raise ValueError(_weld_text(corner, [name for name in spans if name not in kept], tol_m))
     along_edge = corner in _U_ALONG_EDGE
     faces = []
     for cell in cells:
-        u0, u1 = max(u_line[cell.u_m[0]], 0.0), min(u_line[cell.u_m[1]], width)
-        z0, z1 = max(v_line[cell.v_m[0]], 0.0), min(v_line[cell.v_m[1]], height_m)
-        if u1 - u0 <= tol_m or z1 - z0 <= tol_m:
-            continue
+        u0, u1, z0, z1 = kept[cell.id]
         # 牆段方向（逆時針，從 start 到 end）上的位置：u 沿牆段量的兩角照用，另外兩角從牆段終點倒著量。
         s0, s1 = (u0, u1) if along_edge else (width - u1, width - u0)
         p, q = _on_edge(start, end, s0, width), _on_edge(start, end, s1, width)

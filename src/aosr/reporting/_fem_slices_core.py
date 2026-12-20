@@ -30,11 +30,11 @@ from aosr.physics.fem_helmholtz import (
 )
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
-from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, zone_layer
+from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, corner_weld_problem, zone_layer
 from aosr.physics.plan_corner_impedances import own_normal_impedance
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
-from aosr.physics.report_plan import ordered_corner_zones
+from aosr.physics.report_plan import ordered_corner_zones, shell_snap_m
 from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
 
@@ -222,14 +222,18 @@ class FemKey(BaseModel):
         edges = {edge.wall: edge for edge in plan.plan_walls(room).edges(plan_limits())}
         cut = set(edges) & set(CORNERS)
         partitions = self.corner_partitions()
-        if [corner for corner in CORNERS if corner in partitions] != list(dict.fromkeys(
-                corner for corner, *_rest in self.corner_partition_hex)):
+        # 只看首見次序會放過交錯排的（前左 a、前右 a、前左 b）：整列照角名次序穩定排序後要跟原列一樣（#2026 R1）。
+        order = [corner for corner, *_rest in self.corner_partition_hex]
+        if not set(order) <= set(CORNERS) or order != sorted(order, key=CORNERS.index):
             raise ValueError("斜牆分區要照角名次序（前左、前右、後左、後右）、同一角連在一起")
         if not set(partitions) <= cut:
             raise ValueError(f"斜牆分區給了沒切的角：{sorted(set(partitions) - cut)}")
         for corner, cells in partitions.items():
-            problem = corner_partition_problem(corner, [ZoneCell(*cell) for cell in cells], edges[corner].length_m(),
-                                               room.Lz, plan_limits().tolerance_m)
+            boxes = [ZoneCell(*cell) for cell in cells]
+            # 同方案門口：蓋滿之後再看造殼會不會併掉哪一區（#2026 R1 第 3 條）。
+            problem = (corner_partition_problem(corner, boxes, edges[corner].length_m(), room.Lz,
+                                                plan_limits().tolerance_m)
+                       or corner_weld_problem(corner, boxes, edges[corner].length_m(), room.Lz, shell_snap_m()))
             if problem is not None:
                 raise ValueError(problem)
         zone_layers = {zone_layer(corner, cell[0]) for corner, cells in partitions.items() for cell in cells}

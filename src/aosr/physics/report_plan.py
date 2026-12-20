@@ -7,11 +7,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from aosr.config.paths import config_path
 from aosr.config.room_plan import room_input_bounds, room_plan_settings
+from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import CORNERS, CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
-from aosr.geometry.plan_zones import corner_partition_problem
+from aosr.geometry.plan_zones import corner_partition_problem, corner_weld_problem
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
@@ -26,6 +28,13 @@ def plan_limits() -> PlanLimits:
     """產品設定裡的平面界線（最短牆長與長度容差），平面描法每一處都拿這一份。"""
     settings = room_plan_settings()
     return PlanLimits(settings.min_wall_m, settings.length_tolerance_m)
+
+
+def shell_snap_m() -> float:
+    """斜牆分區造殼時的併線距離：網格焊接距離（``room_shell_import.toml``）與平面長度容差較大的那個，
+    同 :func:`~aosr.geometry.plan_zones.zoned_room_shell` 收到 ``snap_m=weld_m`` 時用的那一個（#2026 R1 第 3 條）。"""
+    weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    return max(plan_limits().tolerance_m, weld_m)
 
 
 class PlanSide(BaseModel):
@@ -90,6 +99,13 @@ class RoomPlan(BaseModel):
         description="有切到的斜牆各自的材質（#1403 第四刀 a2）；沒給的角跟它那一側的側牆一樣")
     corner_zones: dict[CornerName, tuple[RectangleZone, ...]] | None = Field(
         default=None, exclude_if=lambda value: value is None, description=CORNER_ZONES_TEXT)
+
+    @field_validator("corner_zones")
+    @classmethod
+    def _empty_corner_zones_is_none(cls, value: dict[CornerName, tuple[RectangleZone, ...]] | None,
+                                    ) -> dict[CornerName, tuple[RectangleZone, ...]] | None:
+        """手填空的 ``{}`` 等於沒給（#2026 R1）：JSON 不留這一格，替身槽位與指紋跟沒給的方案相同。"""
+        return value or None
 
     @model_validator(mode="after")
     def _corner_zones_shape(self) -> Self:
@@ -164,7 +180,8 @@ def corner_widths(plan: RoomPlan, room: Room) -> dict[str, float]:
 
 def corner_zone_text(plan: RoomPlan, room: Room) -> str | None:
     """斜牆分區（#2026）不合法就回一句人話：角沒真的切出來（斜邊短於最短牆長也算沒切）不能分區；每一角的分區要
-    剛好蓋滿 0 到斜牆寬 × 0 到房高、互不重疊、不越界。斜牆寬是平面算出來的浮點數，外緣跟兩端差不到平面長度容差就算貼齊。"""
+    剛好蓋滿 0 到斜牆寬 × 0 到房高、互不重疊、不越界。斜牆寬是平面算出來的浮點數，外緣跟兩端差不到平面長度容差就算貼齊。
+    造殼時會被併掉的窄區（區界彼此或離兩端不到網格焊接距離的兩倍）也擋，見 :func:`shell_snap_m`。"""
     zones = plan.corner_zones or {}
     if not zones:
         return None
@@ -173,8 +190,11 @@ def corner_zone_text(plan: RoomPlan, room: Room) -> str | None:
     if uncut:
         return f"這幾面斜牆沒有真的切出來（沒切或斜邊短於最短牆長），不能分區（corner_zones）：{'、'.join(uncut)}"
     tolerance = plan_limits().tolerance_m
+    snap = shell_snap_m()
     for corner, cells in ordered_corner_zones(zones):
-        problem = corner_partition_problem(corner, cells, widths[corner], room.Lz, tolerance)
+        # 蓋滿之後再看造殼會不會併掉哪一區（#2026 R1 第 3 條）：跟造殼同一支判定、同一個焊接距離。
+        problem = (corner_partition_problem(corner, cells, widths[corner], room.Lz, tolerance)
+                   or corner_weld_problem(corner, cells, widths[corner], room.Lz, snap))
         if problem is not None:
             return problem
     return None

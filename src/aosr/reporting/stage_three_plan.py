@@ -171,8 +171,10 @@ def corner_zone_ties(plan: RoomPlan, room: Room) -> tuple[tuple[str, str], ...]:
                              f"只在 {right}：{'、'.join(sorted(set(theirs) - set(mine))) or '無'}）")
         for zone, cell in mine.items():
             twin = theirs[zone]
+            # 兩軸都先照方案驗證那一套貼齊外緣（u 貼各自的斜牆寬、v 貼房高）再比，內部界線照舊差不到容差才算相同（#2026 R1）。
             same_u = _close(snapped_span(cell.u_m, widths[left]), snapped_span(twin.u_m, widths[right]), tol)
-            if not same_u or not _close(cell.v_m, twin.v_m, tol):
+            same_v = _close(snapped_span(cell.v_m, room.Lz), snapped_span(twin.v_m, room.Lz), tol)
+            if not same_u or not same_v:
                 raise ValueError(f"{label}：分區 {zone} 位置不對稱（{left} u={list(cell.u_m)} v={list(cell.v_m)}；"
                                  f"{right} u={list(twin.u_m)} v={list(twin.v_m)}）")
             first, second = sorted((corner_surface_id(left, zone), corner_surface_id(right, zone)))
