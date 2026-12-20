@@ -477,9 +477,10 @@ function speakerCabinet() {
 function frontSpeakers(wall, ox, oy, width, height, scale) {
   const {views, flip, project, markerItems} = window.elevationGeometry;
   const kit = speakerCabinet();
-  return markerItems().filter(item => item.kind === "speaker").map(item => {
+  const floor = oy + height * scale;
+  const drawn = markerItems().filter(item => item.kind === "speaker").map(item => {
     const [a, b] = flip(views[wall], width, height, ...project(wall, item.point));
-    const x = ox + a * scale, floor = oy + height * scale, centre = floor - b * scale;
+    const x = ox + a * scale, centre = floor - b * scale;
     const name = item.name.replace(/聲道|喇叭/g, "").trim();
     const group = svg("g", {class: `mp-speaker${kit?.sketch ? " sketch" : ""}`, "data-speaker": item.key, "pointer-events": "none", "aria-hidden": "true"});
     if (kit) {
@@ -489,10 +490,27 @@ function frontSpeakers(wall, ox, oy, width, height, scale) {
       group.append(svg("rect", {class: "zv-spk-box", x: x - boxWidth / 2, y: top, width: boxWidth, height: boxHeight}));
       if (mount === "stand" && bottom > 0) group.append(svg("line", {class: "zv-spk-stand", x1: x, x2: x, y1: top + boxHeight, y2: floor}));
     }
-    group.append(svg("circle", {class: "zv-spk-centre", cx: x, cy: centre, r: 2.2}),
-      svg("text", {x, y: floor + 15, "text-anchor": "middle"}, name));
-    return group;
+    group.append(svg("circle", {class: "zv-spk-centre", cx: x, cy: centre, r: 2.2}));
+    return {group, x, name};
   });
+  // 名字寫在地板線下面、平常對著喇叭置中；只挪字（箱子與聲學中心照真實位置）：右端那一頭寫著「地板」兩個字（drawWall），
+  // 名字不准壓到它，兩支喇叭的名字也不准互壓；靠左也不出牆框左緣（PR #2029 第一輪審查擋項 2：修前固定置中，
+  // 4 m 前牆喇叭擺在 3.65 m 時「右」壓到「地板」）。字寬照實量（名字 13、地板 12.5，同 CSS），描邊每邊多 1.5。
+  const gap = 4, halo = 1.5;
+  const stop = ox + width * scale - measuredWidth(zoneFaceNaturalName(views[wall].bottom), 12.5) - gap;
+  const labels = drawn.map(item => ({...item, wide: measuredWidth(item.name, 13) + 2 * halo})).sort((first, second) => first.x - second.x);
+  let edge = -Infinity;
+  for (const label of labels) {  // 由左往右：置中，不出左緣、不壓前一個名字
+    label.left = Math.max(label.x - label.wide / 2, ox, edge + gap);
+    edge = label.left + label.wide;
+  }
+  let limit = stop;
+  for (const label of [...labels].reverse()) {  // 由右往左：不壓「地板」、不壓後一個名字（牆太窄放不下時照這一輪的位置）
+    label.left = Math.min(label.left, limit - label.wide);
+    limit = label.left - gap;
+  }
+  for (const label of labels) label.group.append(svg("text", {x: label.left + label.wide / 2, y: floor + 15, "text-anchor": "middle"}, label.name));
+  return drawn.map(item => item.group);
 }
 function drawWall(map, role, wall, items, ox, oy, scale, miniSize) {
   const {views, wallSize} = window.elevationGeometry;
