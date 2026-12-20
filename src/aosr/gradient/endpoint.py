@@ -684,6 +684,49 @@ def exported_scene(scene: Scene, designs: Sequence[SurfaceDesign], theta: jax.Ar
     return scene_with_materials(scene, materials_from_surfaces(designs, theta, settings), scattering=scattering)
 
 
+def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMaterial | None],
+                                 replaced: dict[str, MaterialScattering | None]) -> Scene:
+    """有分區的那一路：外框牆每一區照方案的區序寫回 ``surface_zones_by_wall``；斜牆分區（#2026 第二棒）每一區寫回
+    ``scene.plan.corner_zones``（區的座標、代號照留，只換材料與點名的散射）。面片名要跟方案逐一同序（外框在前、斜牆在後）。"""
+    from aosr.gradient.boundary import named_materials
+    from aosr.physics.report_plan import ordered_corner_zones
+    from aosr.physics.report_surfaces import RectangleZone
+
+    given_by_name = named_materials(materials)
+    expected: list[str] = []
+
+    def row(zone: BaseModel, name: str) -> dict[str, object]:
+        expected.append(name)
+        material = given_by_name.get(name)
+        if material is None:
+            raise ValueError(f"方案牆面要每個面片都有構造；缺或剛性：{name}")
+        written = {**zone.model_dump(), "material": material.model_dump()}
+        if name in replaced:
+            item = replaced.pop(name)
+            written.pop("scattering", None)
+            if item is not None:
+                written["scattering"] = item.model_dump()
+        return written
+
+    original = scene.surface_zones_by_wall or {}
+    zones_by_wall = {wall.wall_name(): [row(zone, wall.wall_name() + ("@" + zone.id if isinstance(zone, RectangleZone) else ""))
+                                        for zone in original[wall.wall_name()]] for wall in Wall.all()}
+    corner_zones = {corner: [row(cell, f"{corner}@{cell.id}") for cell in cells]
+                    for corner, cells in ordered_corner_zones(None if scene.plan is None else scene.plan.corner_zones)}
+    if tuple(given_by_name) != tuple(expected) or replaced:
+        raise ValueError("匯出材料的面片清單與輸入方案不同")
+    content = validation_content(scene)
+    if not isinstance(content, dict):
+        raise TypeError("場景內容必須是欄位字典")
+    document = {name: value for name, value in content.items() if name not in (OLD_WALL_FIELD, ZONE_WALL_FIELD)}
+    if corner_zones:
+        plan = document["plan"]
+        if not isinstance(plan, dict):
+            raise TypeError("場景的平面內容必須是欄位字典")
+        document["plan"] = {**plan, "corner_zones": corner_zones}
+    return Scene.model_validate({**document, ZONE_WALL_FIELD: zones_by_wall})
+
+
 def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMaterial | None], *,
                                          scattering: Mapping[str, MaterialScattering | None] | None = None) -> Scene:
     """把六面材料寫進方案場景的牆面欄位：每面一區（``whole_wall``，#309 構造牆進方案的格式），舊的固定阻抗欄拿掉；
@@ -692,39 +735,11 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
     方案格式沒有「剛性」的寫法（表面分區每面必須是一種材料，固定阻抗欄只收正數），所以真剛性面（None）拒收：
     替身與完整模型都把那一面當剛性算過，寫成任何別的材料，匯出的方案就不再是剛才驗過的那一組。其餘場景欄位不動。
     ``scattering``（鍵是面片名，整面就是牆名）點名的片連散射一起換，None 拿掉舊值；沒點名的片照留。
+    斜牆分區（「角名@區代號」，#2026 第二棒）寫回 ``scene.plan.corner_zones``（見 :func:`_zoned_scene`）。
     """
     replaced = dict(scattering or {})
     if any(isinstance(key, tuple) and key[1] for key in materials):
-        from aosr.gradient.boundary import named_materials
-        from aosr.physics.report_surfaces import RectangleZone
-
-        given_by_name = named_materials(materials)
-        original = scene.surface_zones_by_wall or {}
-        zones_by_wall = {}
-        expected = []
-        for wall in Wall.all():
-            rows = []
-            for zone in original[wall.wall_name()]:
-                name = wall.wall_name() + ("@" + zone.id if isinstance(zone, RectangleZone) else "")
-                expected.append(name)
-                material = given_by_name.get(name)
-                if material is None:
-                    raise ValueError(f"方案牆面要每個面片都有構造；缺或剛性：{name}")
-                row = {**zone.model_dump(), "material": material.model_dump()}
-                if name in replaced:
-                    item = replaced.pop(name)
-                    row.pop("scattering", None)
-                    if item is not None:
-                        row["scattering"] = item.model_dump()
-                rows.append(row)
-            zones_by_wall[wall.wall_name()] = rows
-        if tuple(given_by_name) != tuple(expected) or replaced:
-            raise ValueError("匯出材料的面片清單與輸入方案不同")
-        content = validation_content(scene)
-        if not isinstance(content, dict):
-            raise TypeError("場景內容必須是欄位字典")
-        document = {name: value for name, value in content.items() if name not in (OLD_WALL_FIELD, ZONE_WALL_FIELD)}
-        return Scene.model_validate({**document, ZONE_WALL_FIELD: zones_by_wall})
+        return _zoned_scene(scene, materials, replaced)
     whole_wall_materials(scene.surface_zones_by_wall or {})
     by_key = cast(Mapping[BoundaryKey, SurfaceMaterial | None], materials)
     given = {wall: material for wall in Wall.all() if (material := by_key.get(wall)) is not None}
