@@ -75,10 +75,11 @@ class PlanLayerMaterials:
         return cls(box, {layer: given[layer] for layer in layers if layer in given})
 
     def _note_key(self, layer: str) -> str:
-        """構造註記記在哪個名下：外框牆分區的子圖層併回外框那一面（同長方體那一路），斜牆（含它的分區）記在角名下。"""
-        wall = plan_wall_of(layer)
-        if wall in CORNERS:
-            return wall
+        """構造註記記在哪個名下：外框牆分區的子圖層併回外框那一面（同長方體那一路）；整面斜牆記在角名下；
+        斜牆分區（#2026）每一區記在自己的子圖層名「角名.區代號」下，同它的實測接縫：兩區各用不同實測表時，
+        補值頻點不併成一面斜牆、命令列照這個名字查得到那一區的表（審查 R1 第 1 條）。"""
+        if plan_wall_of(layer) in CORNERS:
+            return layer
         return self.box_wall[layer].wall_name() if zone_of(layer) is not None else layer
 
     def _label(self, layer: str) -> str:
