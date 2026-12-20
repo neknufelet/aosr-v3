@@ -52,8 +52,10 @@ def test_note_output_is_optional_and_has_facts_and_closed_wall_names() -> None:
     assert {"quantity", "unit", "reference", "validity"} <= facts.keys()
     whole = type(output).model_json_schema()
     schema = whole["properties"]["construction_notes_by_wall"]
-    # 六面加非長方形房間四面斜牆（斜牆自己給材質時那一格的註記用角名）。
-    assert set(schema["propertyNames"]["enum"]) == {*Wall.wall_names(), *CORNERS}
+    # 六面加非長方形房間四面斜牆（斜牆自己給材質時那一格的註記用角名）；斜牆分區每一區另用「角名.區代號」（#2026 R1）。
+    enum, pattern = schema["propertyNames"]["anyOf"]
+    assert set(enum["enum"]) == {*Wall.wall_names(), *CORNERS}
+    assert pattern == {"pattern": r"^(?:front_left|front_right|back_left|back_right)\.[A-Za-z0-9_-]+$"}
     assert whole["$defs"]["ConstructionNote"]["properties"]["frequencies_hz"]["uniqueItems"] is True
     # 型別都對（牆名對頻點元組），錯的是值：拼錯的牆名、沒排序、同一層兩筆、空的、整張空的。
     broken_cases: tuple[dict[str, tuple[ConstructionNote, ...]], ...] = (

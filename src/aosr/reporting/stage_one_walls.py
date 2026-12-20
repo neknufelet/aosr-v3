@@ -40,8 +40,8 @@ SHELL_ABSORPTION: Final = 0.1
 def uniform_absorption_shell_scheme(scheme: Scheme) -> Scheme:
     """同一個房型與擺位，六面全換成吸音率 ``SHELL_ABSORPTION`` 的實數阻抗；交回新的一份，原方案不動。
 
-    阻抗由 Paris 閉式的硬側反推、再乘這份方案自己的 ρc，不手抄。分區（含門窗）與斜牆自己的材質全部拿掉，斜牆就跟著它那一側
-    的側牆。其餘每一格照舊：房間尺寸、平面形狀、喇叭、座位、低頻軸、空氣、用途、代號，以及散射（有限元素不讀）。
+    阻抗由 Paris 閉式的硬側反推、再乘這份方案自己的 ρc，不手抄。分區（含門窗）與斜牆自己的材質（整面或分區）全部拿掉，
+    斜牆就跟著它那一側的側牆。其餘每一格照舊：房間尺寸、平面形狀、喇叭、座位、低頻軸、空氣、用途、代號，以及散射（有限元素不讀）。
 
     空殼跟原牆走同一條計算路：原方案的平面是全零、只因為帶斜牆材質才當長方形算時（``effective_plan`` 回 None），空殼就不帶
     平面，照樣走長方體那一路；不然清掉斜牆材質會換到平面那一路，兩路差網格誤差，同一間房的空殼與真牆就不是只差在牆。其餘平面
@@ -54,7 +54,7 @@ def uniform_absorption_shell_scheme(scheme: Scheme) -> Scheme:
     shell = scene.model_copy(update={
         "surface_zones_by_wall": None,
         "impedance_pa_s_per_m_by_wall": {wall.wall_name(): impedance for wall in Wall.all()},
-        "plan": None if plan is None else plan.model_copy(update={"corner_materials": None}),
+        "plan": None if plan is None else plan.model_copy(update={"corner_materials": None, "corner_zones": None}),
     })
     # 整份印出來重驗：model_copy 不驗內容，留下的空分區那一格也會被當成「兩種牆面都給了」而在開算時被拒收。
     return Scheme.model_validate(scheme.model_copy(update={"scene": shell}).model_dump())
@@ -71,7 +71,7 @@ def _constant_text(value: float) -> str:
 
 
 def own_walls_key(scheme: Scheme) -> str:
-    """每面牆上的材料種類（去重、排序）、每個門窗的大小與材料，加斜牆（併進它那一側的側牆），取 SHA-256；
+    """每面牆上的材料種類（去重、排序）、每個門窗的大小與材料，加斜牆（整面或分區，併進它那一側的側牆），取 SHA-256；
     不收門窗位置、補滿塊數與房間尺寸（大小取到微米，推移留下的浮點尾數不算）。"""
     scene = scheme.scene
     walls: dict[str, set[str]] = {wall.wall_name(): set() for wall in Wall.all()}
@@ -90,6 +90,10 @@ def own_walls_key(scheme: Scheme) -> str:
         frame = plan.frame(scene.room_m)
         for corner, item in plan.corner_materials.items():
             walls[frame.box_wall(corner)].add(_material_text(item.material))
+    if plan is not None and plan.corner_zones:
+        frame = plan.frame(scene.room_m)
+        for corner, cells in plan.corner_zones.items():
+            walls[frame.box_wall(corner)].update(_material_text(cell.material) for cell in cells)
     content = json.dumps({wall: sorted(found) for wall, found in walls.items()}, sort_keys=True,
                          separators=(",", ":"), ensure_ascii=False)
     return OWN_WALLS_PREFIX + hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -105,7 +109,14 @@ def _base(wall: str, fills: Sequence[RectangleZone]) -> tuple[SurfaceMaterial, M
 
 
 def refit_problem(project: Scheme) -> str | None:
-    """房型會變的搜尋建目錄前先問：每一面分了區的牆，補滿區（``auto`` 接數字）都在、而且同一種材料；不行回一句人話。"""
+    """房型會變的搜尋建目錄前先問：每一面分了區的牆，補滿區（``auto`` 接數字）都在、而且同一種材料；不行回一句人話。
+
+    斜牆分了區（``corner_zones``）的方案一律擋下：分區座標是那一面斜牆的寬×房高，切角或房高一換就蓋不滿，
+    重排斜牆分區還沒做（#2026 第一棒只把斜牆分區當固定圖層打通）。"""
+    plan = project.scene.plan
+    if plan is not None and plan.corner_zones:
+        return ("斜牆分了區（corner_zones）時，房型會變的搜尋還不支援：切角或房高一換，斜牆分區就蓋不滿整面；"
+                "請先固定房型，或把斜牆改回整面一種材質")
     for wall, zones in (project.scene.surface_zones_by_wall or {}).items():
         rectangles = [zone for zone in zones if isinstance(zone, RectangleZone)]
         if rectangles:
@@ -274,6 +285,9 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
         return {}
     kept: dict[tuple[str, str | None], float] = {}
     for layer, area in areas.items():
+        if zone_of(layer) is not None and plan_wall_of(layer) in CORNERS:
+            # 斜牆分區（「角名.區代號」）不是側牆上的門窗：區代號可能跟側牆的同名，併進去會把側牆那一區算成沒被裁。
+            continue
         key = (room.frame.box_wall(plan_wall_of(layer)), zone_of(layer))
         kept[key] = kept.get(key, 0.0) + area
     cuts: dict[tuple[str, str], tuple[float, float]] = {}
@@ -340,7 +354,7 @@ def _corner_materials(project: Scheme, original: Scheme,
     cut = {edge.wall for edge in plan.plan_walls(room).edges(limits)} & set(CORNERS)
     found: dict[str, PlanCornerMaterial] = dict(picked)
     for corner in CORNERS:
-        if corner not in cut or corner in found:
+        if corner not in cut or corner in found or corner in (plan.corner_zones or {}):
             continue
         box = frame.box_wall(corner)
         fills = [zone for zone in zones.get(box, ()) if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]

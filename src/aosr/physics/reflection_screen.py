@@ -246,6 +246,7 @@ def build_reflection_screen(
 
 def _plan_zone_areas(inputs: ReportInput) -> dict[tuple[str, str], float]:
     """非長方形房間每一區真的在平面裡的面積（外框牆名, 區代號）：平面外面那一截不算，整塊在外面的是 0（#1455）。"""
+    from aosr.geometry.plan_walls import CORNERS
     from aosr.geometry.plan_zones import plan_wall_of, zone_of
     from aosr.physics.three_lane_report_plan import PlanRoom
 
@@ -254,7 +255,8 @@ def _plan_zone_areas(inputs: ReportInput) -> dict[tuple[str, str], float]:
     areas: dict[tuple[str, str], float] = {}
     for layer, area in room.layer_areas_m2().items():
         zone = zone_of(layer)
-        if zone is not None:
+        # 斜牆分區（#2026）的子圖層不是外框牆的區（代號可以跟側牆的區同名），不併進側牆。
+        if zone is not None and plan_wall_of(layer) not in CORNERS:
             key = (room.frame.box_wall(plan_wall_of(layer)), zone)
             areas[key] = areas.get(key, 0.0) + area
     return areas

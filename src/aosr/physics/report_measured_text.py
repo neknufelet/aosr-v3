@@ -5,7 +5,9 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.geometry.plan_zones import zone_layer
 from aosr.physics.report_measured import measured_seams, table_seams
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import whole_wall_materials
 from aosr.physics.wall_surfaces import extrapolated_frequency_text
 
@@ -31,7 +33,11 @@ def _corner_materials(inputs: ReportInput) -> dict[str, SurfaceMaterial]:
     """斜牆自己給的材料（角名 → 材料）；部分考卷以簡單物件餵牆面分區而未附 ``plan`` 時當成無平面。"""
     plan = cast("RoomPlan | None", getattr(inputs, "plan", None))
     corners = (plan.corner_materials if plan is not None else None) or {}
-    return {corner: item.material for corner, item in corners.items()}
+    found: dict[str, SurfaceMaterial] = {str(corner): item.material for corner, item in corners.items()}
+    # 斜牆分區（#2026）每一區照子圖層名「角名.區代號」列；沒分區的方案逐字照舊。
+    for corner, cells in ordered_corner_zones(None if plan is None else plan.corner_zones):
+        found.update({zone_layer(corner, cell.id): cell.material for cell in cells})
+    return found
 
 
 def _corner_tables(inputs: ReportInput) -> dict[str, MeasuredImpedance]:

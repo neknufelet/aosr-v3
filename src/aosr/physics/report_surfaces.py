@@ -10,6 +10,7 @@ from pydantic_core import ErrorDetails
 from pydantic_core import PydanticCustomError
 from pydantic.config import JsonDict
 
+from aosr.geometry.plan_zones import ZONE_ID_PATTERN
 from aosr.geometry.shoebox import Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -38,7 +39,7 @@ class RectangleZone(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     area: Literal["rectangle"]
-    id: str = Field(pattern=r"^[A-Za-z0-9_-]+$", description="同面唯一代號：ASCII 英數、底線、連字號，不收句點")
+    id: str = Field(pattern=ZONE_ID_PATTERN, description="同面唯一代號：ASCII 英數、底線、連字號，不收句點")
     u_m: tuple[StrictFloat, StrictFloat] = Field(description="u 軸起、迄公尺；floor/ceiling 為 x，x0/xL 為 y，y0/yL 為 x")
     v_m: tuple[StrictFloat, StrictFloat] = Field(description="v 軸起、迄公尺；floor/ceiling 為 y，其餘為 z")
     material: SurfaceMaterial = Field(description="分區材料：構造或固定阻抗")

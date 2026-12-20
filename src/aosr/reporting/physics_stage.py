@@ -197,7 +197,7 @@ def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Poin
         density_kg_m3=solved.density_kg_m3, materials_by_wall=materials,
         scattering_by_wall=solved.scattering_by_wall,
         capability=report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall, plan=True,
-                                     corner_materials=tuple(item.material for item in (plan.corner_materials or {}).values())),
+                                     corner_materials=plan.own_corner_materials()),
         reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
         fem_energies=fem_energies, corner_materials=plan.corner_materials,
         furniture=solved.furniture, contact_rel=contact_rel, preparation=preparation)

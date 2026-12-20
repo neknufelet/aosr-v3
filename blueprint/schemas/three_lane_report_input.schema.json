@@ -1587,6 +1587,33 @@
           "default": null,
           "description": "有切到的斜牆各自的材質（#1403 第四刀 a2）；沒給的角跟它那一側的側牆一樣",
           "title": "Corner Materials"
+        },
+        "corner_zones": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/$defs/RectangleZone"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "enum": [
+                  "front_left",
+                  "front_right",
+                  "back_left",
+                  "back_right"
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "切出來的斜牆分區（#2026）：角名對一組蓋滿整面、互不重疊的矩形；u 從前牆或後牆那一端沿斜牆量到側牆那一端（0 到斜牆寬），v 是離地高（0 到房高）；同一角不能同時給 corner_materials",
+          "title": "Corner Zones"
         }
       },
       "required": [
