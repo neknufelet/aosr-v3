@@ -64,7 +64,11 @@
 #zone-page .mp-group details.zv-members > summary{background:transparent}
 #zone-page .zv-spk{fill:none;stroke:var(--ink)}
 #zone-page .mp-speaker{pointer-events:none}
-#zone-page .mp-speaker rect:first-child{stroke-dasharray:5 4}
+/* 前牆立面的喇叭（#2025 第 1 項）：箱子照真實比例、半透明壓在牆上；沒設喇叭、照代表書架畫的那一種用虛線。 */
+#zone-page .mp-speaker .zv-spk-box{fill:var(--bg);fill-opacity:.72;stroke:var(--ink);stroke-width:1.5}
+#zone-page .mp-speaker.sketch .zv-spk-box{stroke-dasharray:4 3}
+#zone-page .mp-speaker .zv-spk-stand{stroke:var(--ink);stroke-width:1.5}
+#zone-page .mp-speaker .zv-spk-centre{fill:var(--ink);stroke:none}
 #zone-page .mp-speaker text{fill:var(--ink);stroke:var(--sunk);stroke-width:3px;paint-order:stroke;font-size:13px}
 .mp-save-dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:16px}
 .mp-save-dialog::backdrop{background:var(--mask)}

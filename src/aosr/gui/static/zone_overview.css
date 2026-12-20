@@ -775,3 +775,43 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv-placement{margin-left:10px;padding:1px 8px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink);white-space:nowrap}
 #zone-page .mp-zone-size{white-space:nowrap}
 #zone-page .zv-openings-only .zv3-face.zv3-far:has(.zv3-opening){opacity:1}
+/* ───── #2025 03 貼什麼修整 ───── */
+/* 第 2 項：右欄頂上那一排分兩層——「全部」與 A–H 一層，工具三格（展開圖、切區、尺寸表）另起一排在下面。
+   18 欄：「全部」2 欄寬、跨兩排，每一面 4 欄（一排 4 面），工具一格 6 欄（三格剛好一排）；面再多，工具照樣自己一排。 */
+:is(#zone-page,#zone-methods-row) .zv-tabs{display:grid;grid-auto-flow:row;grid-template-columns:repeat(18,minmax(0,1fr));line-height:1.45}
+:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{grid-column:span 4;flex:none;min-width:0;padding:5px 2px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab:first-child{grid-column:span 2;grid-row:span 2}
+:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tool{grid-column:span 6;border-top:1px solid var(--line-strong)}
+:is(#zone-page,#zone-methods-row) .zv-tabs>:not(.zv-tool)+.zv-tool{grid-column:1/span 6;border-left:0}
+/* 第 5 項：提示列（擋開跑的紅字、剛才那一步的結果）放在左邊圖那一欄的底下，右欄一路到頁底；右欄底下與各塊之間的留白收一點。
+   右欄上、左、右的留白不動：「尺寸表」那一頁的同一排（#zone-methods-row）跟這裡要停在同一個位置，換頁時那一排不跳。 */
+#zone-page .zv-main{grid-template-rows:var(--zone-info-height) minmax(0,1fr) auto}
+#zone-page .zv-side{grid-row:1/4;padding-bottom:12px;gap:8px}
+#zone-page .zv-main > .zv-notes{grid-column:1;grid-row:3;margin:0;padding:6px 24px 8px;max-height:20vh;border-top:1px solid var(--line)}
+#zone-page .zv-main > .zv-notes:not(:has(> :not(:empty))){padding:0;border-top:0}
+#zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
+#zone-page .zv-notes .limit-red > .limit-details{flex-basis:auto}
+#zone-page .zv-notes .limit-red > .limit-details[open]{flex-basis:100%}
+#zone-page #zone-panel > .zv-panel-head{padding:10px 16px 8px}
+#zone-page #zone-panel > .zv-editfoot{padding:8px 16px}
+#zone-page #zone-panel .zv-panel-body > .zv-build{margin:12px 0 4px}
+#zone-page #zone-panel .zv-deepest small.mp-depth-hint{flex-basis:auto}
+#zone-page #zone-panel .zv-form .zv-deepest{margin:2px 0 6px}
+/* 第 4 項：套用成功、只是有幾區照現在的材料留著的那一句是參考說明（一般字色），不跟擋住開跑的紅字同色。 */
+#zone-page .zv-notes p.note{color:var(--ink);font-weight:400}
+/* 第 7 項：「目前…」是狀態字，不是按鈕：沒有框、沒有底色；跟「存成我的材料組」同一列，狀態靠左、鈕靠右。 */
+#zone-page .zv-now-tag{padding:0;border:0;background:none;color:var(--soft);font-size:12.5px;line-height:1.5}
+#zone-page .zv-now-tag::before{content:"●";margin-right:5px;font-size:8px;vertical-align:2px;color:var(--faint)}
+#zone-page .zv-now-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 6px}
+#zone-page .zv-now-row > :is(.zv-now,details,p){margin:0}
+#zone-page .zv-now-row > :is(details[open],.zv-method-counts){flex-basis:100%}
+#zone-page #zone-panel .zv-now-row > button.zv-save-group{margin:0 0 0 auto;padding:4px 12px;font-size:13px}
+/* 第 5 項：選了區、材料面板打開時，左右對稱那一格收成兩列——標題、配了幾對（配對細節）與開關同一列，沒配成的摺疊在下一列。
+   沒選區時照原樣。 */
+#zone-page .zv-side:has(> #zone-panel) .zv-sym{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px}
+#zone-page .zv-side:has(> #zone-panel) :is(.zv-sym-head,.zv-sym-body){display:contents}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym-title{grid-column:1;grid-row:1}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym-head > .zv-seg{grid-column:3;grid-row:1}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym-body > *{grid-column:1/-1}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym-body > :first-child{grid-column:2;grid-row:1;justify-self:end;gap:2px 6px;font-size:12.5px;color:var(--soft)}
