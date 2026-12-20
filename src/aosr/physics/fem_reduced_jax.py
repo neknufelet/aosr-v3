@@ -91,6 +91,68 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
                                       dtype=np.complex128).reshape((len(axis), len(model.fixed_layers))))
 
 
+def is_plain_integer(value: object) -> bool:
+    """序號與份數這類「數得出來的整數」：Python 整數或 NumPy 有號／無號整數。布林不算；NumPy 的時間差
+    （``np.timedelta64``）型別階層掛在 ``np.signedinteger`` 底下，但它是時間長度，也不算（審查第 2 輪）。"""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, np.timedelta64):
+        return False
+    return isinstance(value, (int, np.signedinteger, np.unsignedinteger))
+
+
+def checked_index_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
+    """合併分組的序號檢查（#2024，設計那邊的 ``check_patch_groups`` 與這裡的相加共用同一套）：每個序號是整數
+    （:func:`is_plain_integer`；布林、浮點與時間差拒收，不用 ``int()`` 把帶小數的序號截成整數），每組非空、組內嚴格升冪、組照第一片
+    排序，合起來恰好是 0..count-1 各一次。回正規化成 Python 整數的分組。"""
+    checked: list[tuple[int, ...]] = []
+    for group in groups:
+        indices = tuple(group)
+        if not all(is_plain_integer(index) for index in indices):
+            raise TypeError(f"{what}分組的序號必須是整數（不收布林、小數或時間差），收到 {indices!r}")
+        checked.append(tuple(int(index) for index in indices))
+    flat = [index for group in checked for index in group]
+    if (any(not group or any(left >= right for left, right in zip(group, group[1:], strict=False)) for group in checked)
+            or [group[0] for group in checked] != sorted(group[0] for group in checked) or sorted(flat) != list(range(count))):
+        raise ValueError(f"{what}分組必須把 0 到 {count - 1} 各分進一組、各恰好一次（每組非空、組內升冪、組照第一片排序）")
+    return tuple(checked)
+
+
+def merged_reduced_constants(constants: ReducedConstants, patch_groups: Sequence[Sequence[int]],
+                             fixed_groups: Sequence[Sequence[int]]) -> ReducedConstants:
+    """同一組的邊界算子線性相加成一片（#2024）：Σ_w (jωρ/Z_w) B_w 裡 Z 逐頻相同的幾片提出同一個係數。
+
+    數學上 c·B_i + c·B_j = c·(B_i + B_j)；只換相加次序，算式與物理不變。面片的阻抗在求值時才給，
+    同一組的阻抗逐頻相同由呼叫端保證（只把求值時代表那一片的阻抗交進來）；斜牆的係數在這裡就有，組內逐位不同就拒收。
+    相加在主機雙精度做，替身檔與它的矩陣不動。分區旗標取組內任一片（剛性遮罩照舊拒收分區剛性）。
+    """
+    stiffness = np.asarray(constants.stiffness, dtype=np.float64)
+    boundary = np.asarray(constants.boundary, dtype=np.float64)
+    fixed_boundary = np.asarray(constants.fixed_boundary, dtype=np.float64)
+    fixed_coefficients = np.asarray(constants.fixed_coefficients, dtype=np.complex128)
+    patches = checked_index_groups(patch_groups, boundary.shape[0], "面片")
+    layers = checked_index_groups(fixed_groups, fixed_boundary.shape[0], "斜牆")
+    if any(fixed_coefficients[:, group[0]].tobytes() != fixed_coefficients[:, index].tobytes()
+           for group in layers for index in group[1:]):
+        raise ValueError("同一組斜牆的逐頻係數必須逐位相同才可以相加")
+    rank = stiffness.shape[0]
+
+    def summed(source: NDArray[np.float64], groups: tuple[tuple[int, ...], ...]) -> NDArray[np.float64]:
+        result = np.empty((len(groups), rank, rank), dtype=np.float64)
+        for slot, group in enumerate(groups):
+            result[slot] = source[group[0]]
+            for index in group[1:]:
+                result[slot] += source[index]
+        return result
+
+    partition = np.asarray(constants.partition_mask, dtype=np.bool_)
+    return constants._replace(
+        boundary=summed(boundary, patches),
+        partition_mask=np.asarray([bool(np.any(partition[list(group)])) for group in patches], dtype=np.bool_),
+        fixed_boundary=summed(fixed_boundary, layers),
+        fixed_coefficients=fixed_coefficients[:, [group[0] for group in layers]].reshape((fixed_coefficients.shape[0], len(layers))))
+
+
 def _checked_impedances(constants: ReducedConstants, impedance_by_wall: jax.Array) -> jax.Array:
     values = jnp.asarray(impedance_by_wall)
     expected = (constants.boundary.shape[0], constants.frequencies_hz.shape[0])

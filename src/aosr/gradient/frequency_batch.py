@@ -20,6 +20,7 @@ from typing import Final
 import jax
 
 from aosr.physics.fem_reduced import ReducedModel
+from aosr.physics.fem_reduced_jax import is_plain_integer
 
 # 2026-11-29 florian-coder（RTX 3060，JAX 預設記憶體池上限 9.37e9 位元組）用當天那份替身（階數 3674、25 面片、
 # 188 頻點、單精度、求值＋梯度）實測每批 4／8／16 點的峰值 3.35e9／3.79e9／5.02e9，32 點要一塊 6.54 GiB 配不到。
@@ -41,6 +42,12 @@ CPU_MEMORY_SHARE: Final = 0.15
 # 188 頻點、單精度、求值＋梯度）實測每批 1／4／12／24 點峰值 7.04e9／7.04e9／7.86e9／7.98e9、耗時 39.7／39.8／40.5／
 # 58.5 秒；常數聲壓的六類評分單獨就 7.24e9、其中晚期衰減特徵值 4.85e9。公式算出 69 點，一開跑就配不到 9.34 GiB。
 # 批大不更快、每批增量又小，所以顯卡上一批最多這麼多點；11-29 那份長方體替身公式原本就算出 12，不變。
+# #2024（2026-12-20 florian-coder RTX 3060）：晚期衰減最大根、晚期能量穩態解與逐階轉移改逐頻解（反傳重算）後，
+# 六類評分那一塊不再跟「頻點數 × 晚期格數²」走。32 面片加 2 斜牆的切角分區房替身（階數 3973、載入期合併成 17 面片
+# 加 1 斜牆、188 頻點、單精度、求值＋梯度）：只合併、評分還沒逐頻時，編譯器不設上限估的暫存是 1.14e10、跟批量無關，
+# 一開跑就配不到；逐頻後每批 1／11 點估 1.70e9／3.05e9（每多一點約 1.35e8，約 1.1 份階數²單精度複數矩陣），
+# 實跑每批 11 點峰值 4.41e9（記憶體池上限 9.37e9）。上面的公式照合併後 18 份算出 11 點、每點仍算 2 份，偏保守、不改；
+# 上限 12 也不改（批大不更快，既有搜尋的批量不變）。
 GPU_MAX_FREQUENCY_BATCH: Final = 12
 
 
@@ -136,12 +143,27 @@ def device_frequency_cap() -> int | None:
     return None if jax.devices()[0].platform == "cpu" else GPU_MAX_FREQUENCY_BATCH
 
 
-def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_precision: bool) -> int | None:
-    """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。"""
+def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_precision: bool,
+                        patches: int | None = None) -> int | None:
+    """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。
+
+    ``patches`` 是裝置上實際常駐的邊界算子份數：顯卡搜尋載入時把同材質固定面片與斜牆合併過（#2024，
+    :mod:`aosr.gradient.patch_merge`），要照合併後的份數估，不然會照替身原本的片數高估常駐、把批量壓得過小；
+    沒給照替身原本的面片數加斜牆數。合併只會變少，所以要在 1 到原本份數之間；要是整數
+    （:func:`~aosr.physics.fem_reduced_jax.is_plain_integer`：布林、小數、字串、時間差拒收，審查第 1、2 輪），手填批量時也先核，
+    核過轉成 Python 整數再算。
+    """
+    if patches is not None:
+        if not is_plain_integer(patches):
+            raise TypeError(f"合併後的邊界算子份數必須是整數（不收布林、小數或時間差），收到 {patches!r}")
+        # 轉成 Python 整數再代公式：np.int32 在 階數²×份數 那一步會溢位（審查第 2 輪）。
+        patches = int(patches)
     if requested is not None:
         return requested
     # 非長方形房間的斜牆（固定圖層）跟面片一樣是常駐的 r×r，也一樣每頻多一份複數 r×r，照面片數一起算。
-    patches = model.matrices.boundary.shape[0] + len(model.fixed_layers)
-    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=patches,
+    stored = model.matrices.boundary.shape[0] + len(model.fixed_layers)
+    if patches is not None and not 1 <= patches <= stored:
+        raise ValueError(f"合併後的邊界算子份數要在 1 到替身原本的 {stored} 份之間，收到 {patches}")
+    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=stored if patches is None else patches,
                                      frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
                                      budget_bytes=device_memory_budget(), max_batch=device_frequency_cap())

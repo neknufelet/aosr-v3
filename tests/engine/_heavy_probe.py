@@ -25,6 +25,7 @@ HEAVY_PROBES = frozenset({
     "tests.engine._endpoint_six_numeric_probe",
     "tests.engine._fixed_scattering_probe",
     "tests.engine._fixed_scattering_replacement_probe",
+    "tests.engine._gpu_memory_2024_probe",  # #2024：2026-12-20 本機單跑最高 4.3 GB
     "tests.engine._six_category_chain_probe",
     "tests.engine._six_category_endpoint_probe",
     "tests.engine._six_category_external_probe",
