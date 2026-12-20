@@ -93,7 +93,7 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
 
 def checked_index_groups(groups: Sequence[Sequence[int]], count: int, what: str) -> tuple[tuple[int, ...], ...]:
     """合併分組的序號檢查（#2024，設計那邊的 ``check_patch_groups`` 與這裡的相加共用同一套）：每個序號是整數
-    （Python 或 numpy 整數；布林與浮點拒收，不用 ``int()`` 把 0.9、1.2 截成 0、1），每組非空、組內嚴格升冪、組照第一片
+    （Python 或 numpy 整數；布林與浮點拒收，不用 ``int()`` 把帶小數的序號截成整數），每組非空、組內嚴格升冪、組照第一片
     排序，合起來恰好是 0..count-1 各一次。回正規化成 Python 整數的分組。"""
     checked: list[tuple[int, ...]] = []
     for group in groups:
