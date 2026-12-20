@@ -14,7 +14,10 @@
 
 原牆怎麼來（同 1-5 ``zone_result`` 那一條規則、同一個先後，只是這裡一區一區取）：設計設定指了原方案就照原方案蓋住
 這一區的那一塊；沒指時，現在是貼在原牆上的構造就取它記的原牆；都沒有就當現在的材料是原牆，只有它正是材料庫裡
-直接取代牆面的那幾種時才說看不出原牆、照現在的材料不動。
+直接取代牆面的那幾種時才說看不出原牆、照現在的材料不動。內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算那幾種：開新房間的
+預設原牆、01 選的原牆就是它們（#2025）；在這一頁從材料庫選上去的照選料紀錄（``replaced_entry``）認，照舊看不出原牆。
+使用者自建的表照舊算，底構造跟型錄表面同一個樣子也算；方案上只存材料值，材料庫裡有一筆跟內建型錄表面數值一樣的自建表時
+分不出是哪一筆，照保護的一邊說看不出原牆。
 這一支只組材料、不算物理；材料庫讀不進來照講原因，不當成空的。
 
 一次換好幾區（#1176，``/api/zone-material/batch``）：方案、材料庫、原方案各讀一次，每一區照單筆同一套規則、都對送來的
@@ -52,9 +55,11 @@ from aosr.gui.zone_construction import (
 from aosr.gui.zone_design import WHOLE_WALL_KEY, own_reason
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
-from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, fixed_surface, full_library
+from aosr.materials.library import (
+    ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library,
+)
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.physics.zone_fill import wall_size_m
@@ -210,12 +215,19 @@ def _zone_index(zones: Mapping[str, tuple[SurfaceZone, ...]], room: Room, wall: 
     raise ZoneMaterialError(f"{names[wall]}沒有「{zone}」這一區；畫面跟方案對不上，請重新打開方案")
 
 
+def _without_source_note(material: SurfaceMaterial) -> SurfaceMaterial:
+    """認是不是材料庫取代牆面的那一筆時，實測表的量測說明（``source_and_conditions``）不算：使用者在材料庫補一句出處，點列、底構造、
+    補值規則沒變，還是同一塊（PR #2029 第二輪審查：修前連說明一起比，比不到就當原牆，網頁把貼的那兩塊改記成用初始材質）。
+    其餘欄位照原值逐位比；只拿來比，回去的照舊是方案存的那一份。"""
+    return material.model_copy(update={"source_and_conditions": ""}) if isinstance(material, MeasuredImpedance) else material
+
+
 def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, zone: str,
            box: tuple[tuple[float, float], tuple[float, float]], replacements: Sequence[SurfaceMaterial] = ()) -> Origin:
     """這一區的原牆，順序同 1-5 的改善基準（``derive_baseline``）：指了原方案就照原方案；沒指時貼在原牆上的取它記的原牆；
     都沒有就當現在的材料是原牆（``current``，
     剛切出來的區就是這樣）——除非現在的材料正是材料庫裡直接取代牆面的那幾種（``replacements``：固定阻抗、
-    實測表），那就看不出原牆（``unknown``），照現在的材料不動、照實說。"""
+    實測表；型錄表面不算，見 :meth:`ZoneMaterialHandlers._scene`），那就看不出原牆（``unknown``），照現在的材料不動、照實說。"""
     if original is not None:
         try:
             return Origin(original_material(original, wall, zone, box), "original_scheme")
@@ -223,7 +235,8 @@ def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, 
             raise ZoneMaterialError(str(exc)) from exc
     if isinstance(current, MountedOnWall):
         return Origin(current.wall, "unwrapped")
-    return Origin(current, "unknown" if current in replacements else "current")
+    bare = _without_source_note(current)
+    return Origin(current, "unknown" if any(bare == _without_source_note(item) for item in replacements) else "current")
 
 
 class ZoneChange(NamedTuple):
@@ -422,8 +435,13 @@ class ZoneMaterialHandlers:
             raise ZoneMaterialError("方案表單還有格子沒填好或填錯，先改好再選這一區的材料（按「檢查」看是哪一格）") from exc
         walls = self._walls(scheme)
         entries = self._library()
+        # 內建的型錄表面（catalog_stand_in，而且是內建那幾筆）不列：開新房間的預設原牆（一般硬牆面）與 01 選的原牆就是它們，
+        # 當成看不出原牆的話，空房按「不貼」也說看不出原牆（#2025 第 3 項）；在這一頁選上去的有選料紀錄，_one 先照紀錄認。
+        # 只看底構造的樣子不夠：使用者自建的實測表底構造也可以是 1 mm 空氣＋剛背，那一張照舊算取代牆面、看不出原牆
+        # （PR #2029 第一輪審查擋項 1；修前把使用者貼的表當成空房原牆，網頁改記成用初始材質）。
+        builtin = {item.id for item in builtin_entries()}
         replacements = tuple(material for item in entries if (material := fixed_surface(item)) is not None
-                             if not isinstance(material, Assembly))
+                             if not isinstance(material, Assembly) and not (item.id in builtin and catalog_stand_in(material)))
         standalone = {item.id: fixed_surface(item) for item in entries if isinstance(item, ConstructionEntry) and item.backing != "zone_wall"}
         legacy = {item.id: fixed_surface(item) for item in entries if legacy_replacement(item)}
         prior = None
