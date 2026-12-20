@@ -5,6 +5,7 @@ KKT 11-30 選「01 頁每面斜牆自己選，預設跟側牆一樣」：沒給�
 """
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
@@ -24,6 +25,7 @@ from aosr.reporting.fem_slices import solve_slice
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._scheme_cache import bitwise_equal, shared_json
 from tests.engine.test_scheme_pipeline import _scheme
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
 from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
@@ -88,11 +90,23 @@ def test_soft_corner_changes_only_paths_on_that_wall() -> None:
 
 
 @pytest.fixture(scope="module")
-def runs(capabilities: CapabilityTable) -> tuple[SchemeResult, SchemeResult]:
+def runs(
+    capabilities: CapabilityTable, tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> tuple[SchemeResult, SchemeResult]:
     """沒給斜牆材質與兩面斜牆都吸音的兩份整套結果（有限元素能量注入）。"""
-    item = _scheme("wall-1")
-    return (_run(_with_plan(item, _cut()), capabilities),
-            _run(_with_plan(item, _cut(back_left=SOFT, back_right=SOFT)), capabilities))
+    def produce() -> str:
+        item = _scheme("wall-1")
+        base = _run(_with_plan(item, _cut()), capabilities)
+        soft = _run(_with_plan(item, _cut(back_left=SOFT, back_right=SOFT)), capabilities)
+        base_json, soft_json = base.model_dump_json(), soft.model_dump_json()
+        # 先核剛算的物件跟存成 JSON 再讀回的逐位相等，存讀一致才不會因為共用而沒人考。
+        assert bitwise_equal(SchemeResult.model_validate_json(base_json), base)
+        assert bitwise_equal(SchemeResult.model_validate_json(soft_json), soft)
+        return json.dumps({"base": base_json, "soft": soft_json})
+
+    payload = json.loads(shared_json(tmp_path_factory, worker_id, "plan-corner-materials-v1", produce))
+    return (SchemeResult.model_validate_json(str(payload["base"])),
+            SchemeResult.model_validate_json(str(payload["soft"])))
 
 
 def test_soft_corners_shorten_the_late_decay(runs: tuple[SchemeResult, SchemeResult]) -> None:

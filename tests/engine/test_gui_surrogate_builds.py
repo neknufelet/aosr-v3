@@ -9,16 +9,8 @@
 """
 from __future__ import annotations
 
-import asyncio
-import errno
-import json
-import math
-import os
-import signal
-import subprocess
-import sys
-import threading
-import time
+import asyncio, errno, json, math, os, shutil
+import signal, subprocess, sys, threading, time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,9 +23,8 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
-from aosr.gradient import run
+from aosr.gradient import run, surrogate_build
 from aosr.gradient.fixed_candidates import CandidateVerdict
-from aosr.gradient import surrogate_build
 from aosr.gradient.surrogate_build import _commit, _install, _rebuild_hint, _record_check, _Run, _StopGate
 from aosr.gradient.surrogate_fixed_checks import FIXED_CHECKS_FILE, read_record
 from aosr.gradient.surrogate_files import (
@@ -44,9 +35,7 @@ from aosr.gui import gradient_exec
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs, JobBusy, LaunchFailed, Launcher, NeedsSurrogate
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused
-from aosr.gui.surrogate_builds import (
-    BUILD_UNIT_PREFIX, RETIRED_DIR, RUNNING_STATES, STATE_TEXTS, SurrogateBuilds, SurrogateRequest,
-)
+from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX, RETIRED_DIR, RUNNING_STATES, STATE_TEXTS, SurrogateBuilds, SurrogateRequest
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key, surrogate_path
 from aosr.materials import library
@@ -62,6 +51,7 @@ from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._local_launcher import LocalLauncher
 from tests.engine._material_gradient_zones_case import scheme
+from tests.engine._scheme_cache import shared_json
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, mixed_newlines
 from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
 from tests.engine.test_surrogate_purpose_gate import receipt_text
@@ -113,15 +103,31 @@ def _slot_npz(data_dir: Path) -> Path:
 
 # ---- 真跑：建好、放進格子、搜尋的閘門收 ----
 
+def _shared_build(tmp_path_factory: pytest.TempPathFactory, worker_id: str, key: str, *,
+                  allowed: tuple[str, ...] | None = None,
+                  entries: tuple[library.LibraryEntry, ...] = ()) -> tuple[Path, SurrogateBuilds, Record]:
+    root = tmp_path_factory.getbasetemp() if worker_id == "master" else tmp_path_factory.getbasetemp().parent
+    directory = root / key
+    def produce() -> str:
+        if directory.exists(): shutil.rmtree(directory)
+        directory.mkdir(parents=True)
+        data_dir = _data(directory, allowed=allowed)
+        if entries:
+            _library(data_dir, *entries)
+        _, builds = _managers(data_dir, LocalLauncher(directory, hide_gpu=True))
+        # 准用清單有固定材料：建替身要帶開跑選項（#1128，網頁一律帶表單上那一份）；這裡帶開跑預設那一組。
+        view = _wait(builds, str(builds.start(NAME, STRICT.model_copy(update={"search": GradientRequest()}))["build_id"]))
+        assert view["state"] == "installed", view
+        return json.dumps({"directory": str(directory), "data_dir": str(data_dir), "view": view})
+    payload = cast(Record, json.loads(shared_json(tmp_path_factory, worker_id, key, produce)))
+    data_dir = Path(str(payload["data_dir"]))
+    _, builds = _managers(data_dir, LocalLauncher(Path(str(payload["directory"])), hide_gpu=True))
+    return data_dir, builds, cast(Record, payload["view"])
+
+
 @pytest.fixture(scope="module")
-def installed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, SurrogateBuilds, Record]:
-    directory = tmp_path_factory.mktemp("surrogate-build")
-    data_dir = _data(directory)
-    _, builds = _managers(data_dir, LocalLauncher(directory, hide_gpu=True))
-    # 准用清單有固定材料：建替身要帶開跑選項（#1128，網頁一律帶表單上那一份）；這裡帶開跑預設那一組。
-    view = _wait(builds, str(builds.start(NAME, STRICT.model_copy(update={"search": GradientRequest()}))["build_id"]))
-    assert view["state"] == "installed", view
-    return data_dir, builds, view
+def installed(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[Path, SurrogateBuilds, Record]:
+    return _shared_build(tmp_path_factory, worker_id, "gui-surrogate-installed-v1")
 
 
 def test_build_installs_a_surrogate_the_search_gate_accepts(installed: tuple[Path, SurrogateBuilds, Record]) -> None:
@@ -175,9 +181,9 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     assert "全部原牆" not in {item["label"] for item in training["holdout"]}
 
 
-def test_search_start_finds_the_built_surrogate(installed: tuple[Path, SurrogateBuilds, Record]) -> None:
+def test_search_start_finds_the_built_surrogate(installed: tuple[Path, SurrogateBuilds, Record], tmp_path: Path) -> None:
     """抓建好放進格子之後，網頁開搜尋還是說要先建替身、或命令列指向別處。"""
-    data_dir = installed[0]
+    data_dir = shutil.copytree(installed[0], tmp_path / "data")
     launcher = FakeLauncher()
     jobs, _ = _managers(data_dir, launcher)
     view = jobs.start(NAME, GradientRequest(device="cpu"))
@@ -204,7 +210,6 @@ def test_install_moves_the_old_slot_aside_only_when_told(tmp_path: Path) -> None
     assert _install(stage, slot, retired) == str(retired)
     assert (slot / SURROGATE_FILE).read_text(encoding="utf-8") == "new" and not stage.exists()
     assert (retired / SURROGATE_FILE).read_text(encoding="utf-8") == "old"
-
 
 
 def _slot_pair(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -763,23 +768,17 @@ def _library(data_dir: Path, *entries: library.LibraryEntry) -> None:
 
 
 @pytest.fixture(scope="module")
-def trained_with_library(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, SurrogateBuilds, Record]:
-    directory = tmp_path_factory.mktemp("surrogate-build-library")
+def trained_with_library(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[Path, SurrogateBuilds, Record]:
     # x0 那一區的准用清單：產品家族、材料庫的可最佳化家族、材料庫的固定材料（2-3b 的固定材料候選）各一。
-    data_dir = _data(directory, allowed=("glass_wool_48k", USER, FIXED))
-    _library(data_dir, _fixed(), _optimizable())
-    _, builds = _managers(data_dir, LocalLauncher(directory, hide_gpu=True))
-    # 准用清單有固定材料：建替身要帶開跑選項（#1128，網頁一律帶表單上那一份）；這裡帶開跑預設那一組。
-    view = _wait(builds, str(builds.start(NAME, STRICT.model_copy(update={"search": GradientRequest()}))["build_id"]))
-    assert view["state"] == "installed", view
-    return data_dir, builds, view
+    return _shared_build(tmp_path_factory, worker_id, "gui-surrogate-library-v1",
+                         allowed=("glass_wool_48k", USER, FIXED), entries=(_fixed(), _optimizable()))
 
 
 def test_build_trains_the_library_families_and_the_search_accepts_it(
-        trained_with_library: tuple[Path, SurrogateBuilds, Record]) -> None:
+        trained_with_library: tuple[Path, SurrogateBuilds, Record], tmp_path: Path) -> None:
     """抓建模只抽設定檔那三個家族（材料庫的可最佳化材料沒訓練、留出也沒驗到）、准用清單的固定材料候選沒放進訓練與留出，
     或訓練說明沒記涵蓋、開跑照樣說要重建。"""
-    data_dir, _, _ = trained_with_library
+    data_dir = shutil.copytree(trained_with_library[0], tmp_path / "data")
     training = json.loads((_slot_npz(data_dir).parent / TRAINING_FILE).read_text(encoding="utf-8"))
     assert training["version"] == "aosr.gradient.surrogate_training.v2" and training["families"][-1] == USER
     assert [family["id"] for family in training["coverage"]["families"]][-1] == USER
@@ -803,17 +802,17 @@ def test_build_trains_the_library_families_and_the_search_accepts_it(
 
 
 def test_search_refuses_materials_the_surrogate_was_not_trained_on(
-        installed: tuple[Path, SurrogateBuilds, Record],
-        trained_with_library: tuple[Path, SurrogateBuilds, Record]) -> None:
+        installed: tuple[Path, SurrogateBuilds, Record], trained_with_library: tuple[Path, SurrogateBuilds, Record], tmp_path: Path) -> None:
     """抓材料庫加了可最佳化材料（或把訓練過的那一筆改了流阻）之後，開跑照樣收下替身、在替身沒驗過的範圍走梯度；
     准用清單的固定材料換了阻抗也一樣；畫面要說「替身沒用這些材料訓練過，要重建」、走「要先建替身」那條路，不開服務。"""
     porous = _optimizable().porous.model_dump(mode="json")
     changed = _optimizable(porous={**porous, "flow_resistivity_pa_s_m2": 30000.0})
     panel = cast(library.FixedEntry, _ENTRY.validate_python(
         {**_fixed().model_dump(mode="json"), "material": {"kind": "constant_impedance", "impedance_pa_s_m": 6000.0}}))
-    for data_dir, entries, words in ((installed[0], (_optimizable(),), "家族 rock_wool_60k 沒訓練過"),
-                                     (trained_with_library[0], (_fixed(), changed), "rock_wool_60k 的材料內容跟訓練時不同"),
-                                     (trained_with_library[0], (panel, _optimizable()), f"固定材料 fixed:{FIXED} 的內容跟訓練時不同")):
+    plain_dir, library_dir = shutil.copytree(installed[0], tmp_path / "installed"), shutil.copytree(trained_with_library[0], tmp_path / "library")
+    for data_dir, entries, words in ((plain_dir, (_optimizable(),), "家族 rock_wool_60k 沒訓練過"),
+                                     (library_dir, (_fixed(), changed), "rock_wool_60k 的材料內容跟訓練時不同"),
+                                     (library_dir, (panel, _optimizable()), f"固定材料 fixed:{FIXED} 的內容跟訓練時不同")):
         before = user_library_path(data_dir).read_bytes() if user_library_path(data_dir).is_file() else None
         _library(data_dir, *entries)
         try:
