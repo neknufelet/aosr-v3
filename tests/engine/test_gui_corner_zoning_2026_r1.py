@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import Literal, cast
@@ -408,7 +409,7 @@ def test_plan_check_words_for_corner_zones_name_the_face_not_the_code(tmp_path: 
 # ---- 第 4 項：03「兩邊一起畫」不能蓋掉對面那一角框外原本的材料或做法 ----
 
 def _cut(client: TestClient, doc: Doc, corner: str, boxes: list[dict[str, object]],
-         settings: dict[str, object]) -> dict[str, object]:
+         settings: Mapping[str, object]) -> dict[str, object]:
     status, reply = _post(client, "/api/corner-zone-cut", {"scheme": doc, "corner": corner, "boxes": boxes, "mirror": True,
                                                           "zone_settings": settings})
     assert status == 200, reply
