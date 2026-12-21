@@ -481,8 +481,9 @@ def test_drawing_both_sides_checks_untouched_old_boxes_against_the_twin(tmp_path
                                                                         side: str, kind: str) -> None:
     """R2 審查擋項 B：這一角原本有一個蓋滿整面寬的下框；對面那一角改切成只有靠端那一小塊（u 0～0.38 m、v 0～1.2 m）一框，
     那一小塊貼棉（material）、或材料一樣只是固定做法（practice），其餘交給搜尋。開著兩邊一起畫、留著下框、在上面多畫一框
-    → 只切這一角、講一句白話（不露代號），對面那一小塊原本的東西不動；修前沒動的下框鏡過去整塊放過，兩面一起回、
-    對面那一小塊被換成搜尋那一區。對照：兩邊本來配成一對再多畫一框、對面沒切過，照樣兩面一起抄。"""
+    → 只切這一角、講一句白話（不露代號），對面那一小塊原本的東西不動；新框正好貼著下框（從 1.2 m 起）也一樣（下框沒被吸動，
+    照樣算沒動）。修前沒動的下框鏡過去整塊放過，兩面一起回、對面那一小塊被換成搜尋那一區。
+    對照：兩邊本來配成一對再多畫一框、對面沒切過，照樣兩面一起抄。"""
     from aosr.gui.wall_words import CORNER_WORDS
     from tests.engine._corner_zoning_2026_room import corner_design, wool
 
@@ -504,11 +505,14 @@ def test_drawing_both_sides_checks_untouched_old_boxes_against_the_twin(tmp_path
         fixed = "z1" if kind == "practice" else None
         settings = {corner: design[corner], twin: {cell["id"]: {"mode": "fixed" if cell["id"] == fixed else "search"}
                                                    for cell in cells}}
-        reply = _cut(client, doc, corner, [kept, upper], settings)
-        text = cast(str, reply.get("message", ""))
-        assert list(cast(dict[str, object], reply["walls"])) == [corner], (front, corner, reply.get("walls"))
-        assert CORNER_WORDS[twin] in text and CORNER_WORDS[corner] in text, text
-        assert not any(code in text for code in CORNER_CODES), text
+        for drawn in (upper, {**upper, "v_m": [1.2, 2.8]}):
+            reply = _cut(client, doc, corner, [kept, drawn], settings)
+            text = cast(str, reply.get("message", ""))
+            assert list(cast(dict[str, object], reply["walls"])) == [corner], (front, corner, drawn, reply.get("walls"))
+            assert CORNER_WORDS[twin] in text and CORNER_WORDS[corner] in text, text
+            assert not any(code in text for code in CORNER_CODES), text
+            cut = cast(list[dict[str, object]], cast(dict[str, dict[str, object]], reply["walls"])[corner]["zones"])
+            assert [(cell["u_m"], cell["v_m"]) for cell in cut if cell["id"] == "z1"] == [(kept["u_m"], kept["v_m"])], cut
         for name, source, sent in (("paired", zoned_document(front, ends_), design), ("uncut", zoned_document(front, ends_), {})):
             if name == "uncut":
                 del _zones(source)[twin]

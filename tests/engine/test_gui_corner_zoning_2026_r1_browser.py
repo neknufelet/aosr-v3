@@ -439,6 +439,54 @@ def test_switching_schemes_while_a_chamfer_resize_is_on_the_way_never_writes_it_
             assert [cell["u_m"][1] for cell in cells] == [pytest.approx(1.2727922061357855)] * 2
 
 
+
+def test_a_late_chamfer_resize_after_leaving_without_saving_never_touches_the_next_scheme(tmp_path: Path,
+                                                                                         browser: Browser) -> None:
+    """R2 審查擋項 A 第 2、4 條（同審查 ``switch.py`` 原樣）：頁面裡把「縮放落地之前先等」關掉（``pendingCornerResize`` 回 null），
+    重現修前那條路：離開前那一次存檔拿半套去存、422、跳「存不進去」那一問，按「不存走」打開 B 的時候，A 的縮放還在路上
+    （晚 6 秒）。晚到的回覆只認送出時那一份：B 的分區與表單一個字都不寫、不算 B 的改動（改動號碼不動）、也不替 B 送圖面
+    檢查；之後改 B 的喇叭，B 的磁碟只變喇叭、切線還是 1.2 m。修前那一筆照分區代號寫進 B（切線 0.7 m、沒標改動），
+    改喇叭時一起存進 B。這一題只靠那一道核對，跟上一題的等待無關。"""
+    name = "demo-r2-switch-guard"
+    with _page(tmp_path, browser, _shallow(name), allowed=(422,)) as seen:
+        page = seen.page
+        other = tmp_path / "schemes" / f"{ZONED}.json"
+        before = json.loads(other.read_bytes())
+        plans: list[str] = []
+        page.on("request", lambda request: plans.append(request.method) if request.url.endswith("/api/plan") else None)
+        show_setup_tab(page, "room")
+        page.evaluate("window.pendingCornerResize = () => null")
+        _slow_resize(page, 6000)
+        box = page.locator("#plan-front-end-min")
+        box.fill("0.9")
+        box.blur()
+        page.wait_for_function("window.cornerResizeInFlight()")
+        scheme_open_button(page, ZONED).click()
+        page.wait_for_function("document.getElementById('leave-edits').open")
+        page.locator("#leave-edits button[value=discard]").click()
+        page.wait_for_function(f"openedId === '{ZONED}' && !inputBusy")
+        assert page.evaluate("window.cornerResizeInFlight()") is True, "B 開好時 A 的縮放要還在路上，這一題才考得到"
+        wait_settled(page)
+        assert page.evaluate("window.cornerResizeInFlight()") is True, "B 靜下來時 A 的縮放要還在路上，這一題才考得到"
+        revision, asked = page.evaluate("editRevision"), len(plans)
+        page.wait_for_function("!window.cornerResizeInFlight()", timeout=15_000)
+        page.wait_for_timeout(800)
+        wait_settled(page)
+        shown = json.loads(cast(str, page.evaluate("JSON.stringify(scheme.scene.plan.corner_zones)")))
+        assert {corner: [cell["v_m"] for cell in cells] for corner, cells in shown.items()} == {
+            corner: [[0.0, 1.2], [1.2, 2.8]] for corner in ("front_right", "front_left")}, shown
+        assert (page.evaluate("editRevision"), len(plans), page.evaluate("formHasEdits()")) == (revision, asked, False)
+        speaker = reveal(page, "#speaker-left-x")
+        speaker.fill("0.92")
+        speaker.press("Tab")
+        wait_autosaved(page)
+        after = json.loads(other.read_bytes())
+        assert after["scene"] == before["scene"], "B 的方案除了喇叭都不能變"
+        assert after["speakers"]["left"]["x"] == 0.92
+        assert {key: value for key, value in after.items() if key != "speakers"} == {
+            key: value for key, value in before.items() if key != "speakers"}
+
+
 # ---- R2 擋項 C：連改兩格切角、縮放被拒或出錯：切角與分區整組退回最後對得上的那一份，之後照常存得進去 ----
 
 def _bump_speaker(page: Page) -> float:
