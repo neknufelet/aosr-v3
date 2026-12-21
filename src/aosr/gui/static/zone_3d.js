@@ -258,7 +258,9 @@ function draw(target, data) {
   }
   if (!state.plan) target.append(edges);
   // 遠的面先畫、近的後畫；地板一定先畫（看的人在上面）。
-  const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall));
+  // 斜牆要有面資料的斜邊才畫得出來（換方案那一下，舊那一份的斜牆名字可能還在 faces 裡、新的面資料已經沒有那一角）。
+  const drawable = wall => !isCornerFace(wall) || Boolean(zoneFaces()[wall]?.edge);
+  const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall) && drawable(wall));
   const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
   // 遠的那一半牆（中心離看的人比較遠）調暗，滑過、鍵盤移到那一面才亮；地板不算。滑過一面時右欄那一面那一列跟著亮（#2010）。

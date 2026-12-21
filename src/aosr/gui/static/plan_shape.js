@@ -175,6 +175,7 @@ function showPlan() {
 }
 function redraw() {
   markStale();
+  if (!scheme?.scene?.plan?.corner_zones) { action(() => refreshPlan()); return; }  // 沒有斜牆分區：照舊
   action(async () => {
     // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
     // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。

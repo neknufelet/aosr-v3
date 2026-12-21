@@ -236,7 +236,8 @@ function resizeRoom() {
   const live = scheme;
   const request = pending ? api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}}) : Promise.resolve({});
   resizeRequest = request;
-  resizePending = applyRoomResize(live, request).then(() => corners && applyCornerResize(live, request)).catch(error => {
+  const walls = applyRoomResize(live, request);
+  resizePending = (corners ? walls.then(() => applyCornerResize(live, request)) : walls).catch(error => {
     if (request !== resizeRequest || live !== scheme) return;
     resizeFailed = {live, words: `分區尺寸沒有調整：${errorText(error)}`};
     note(resizeFailed.words, "notice");

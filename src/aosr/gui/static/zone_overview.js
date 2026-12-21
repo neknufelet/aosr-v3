@@ -1490,8 +1490,12 @@ function draftProblem(items) {
 }
 // 沒切過的斜牆第一次在這一頁改做法（#2026 第三棒，拍板 B）：先交伺服器換成一區蓋滿整面的矩形（材料照舊），選著的那幾區
 // 改用換好之後的代號，草稿裡記的範圍跟著換名。只是點一下、選整面不走這裡（方案逐位不動）。換不成回 null、照講一句。
-async function cornerItemsReady(items) {
-  const walls = [...new Set(items.filter(item => isCornerFace(item.wall) && !cornerZonesOf(item.wall)).map(item => item.wall))];
+async function cornerItemsReady(items, mode) {
+  const untouched = item => isCornerFace(item.wall) && !cornerZonesOf(item.wall);
+  // 拍板 B：只有指定材料、交給最佳化才把沒切過的斜牆換成一區蓋滿整面；「不貼」、只改最深那一面本來就是原牆，不換也不寫設定
+  // （寫了也對不上方案：沒切過的斜牆不在設計設定的區清單裡），01 換側牆時照樣跟著走。
+  if (mode !== "search" && mode !== "fixed") return items.filter(item => !untouched(item));
+  const walls = [...new Set(items.filter(untouched).map(item => item.wall))];
   if (!walls.length) return items;
   if (inputBusy) return null;  // 別的動作拿著鎖：不搶
   inputBusy = true;
@@ -1523,8 +1527,9 @@ async function applyDraft() {
   let items = chosenItems();
   const opening = openingRoute(items, draft);  // 鎖著的門窗、或解鎖後放回原樣：走可拆做法那一條（zone_opening_panel.js）
   if (opening) return openingPanel.applyDraft(opening);
-  items = await cornerItemsReady(items);
+  items = await cornerItemsReady(items, draft.mode);
   if (!items) return false;
+  if (!items.length) { select([]); return true; }  // 選的都是沒切過的斜牆、做法是原牆：不用改
   if (draft.mode !== "search") {
     const method = {mode: draft.mode, materialId: draft.materialChanged ? draft.materialId : ""};
     if (method.mode === "fixed" || method.mode === null) method.depth = draftDepth(items);
