@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.gui.labels import WALLS
-from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.wall_words import CORNER_WORDS, corner_zone_names, wall_words
 from aosr.reporting.scheme import effective_plan
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
@@ -37,13 +37,17 @@ def measured_materials(scheme: Scheme) -> dict[str, MeasuredImpedance]:
 
 
 def corner_measured_materials(scheme: Scheme) -> dict[str, MeasuredImpedance]:
-    """非長方形房間裡斜牆自己給的實測表（角名 → 表）；只收真的切到的角，貼在實測原牆上的構造不報接縫。
+    """非長方形房間裡斜牆自己給的實測表（角名 → 表；斜牆分區是子圖層名「角名.區代號」→ 表，#2026 第三棒）；
+    只收真的切到的角，貼在實測原牆上的構造不報接縫。接縫與構造註記都記在同一個名下（計算那一路的 ``_note_key``）。
 
     沒挑材質的斜牆照它那一側的側牆算：那一面整面一區的表報在牆名下（:func:`measured_materials`），這裡不重複收。
     """
     plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
     corners = (plan.corner_materials if plan is not None else None) or {}
-    return {corner: item.material for corner, item in corners.items() if isinstance(item.material, MeasuredImpedance)}
+    zoned = (plan.corner_zones if plan is not None else None) or {}
+    return {**{corner: item.material for corner, item in corners.items() if isinstance(item.material, MeasuredImpedance)},
+            **{f"{corner}.{zone.id}": zone.material for corner, zones in zoned.items() for zone in zones
+               if isinstance(zone.material, MeasuredImpedance)}}
 
 
 def _saved_seams(result: SchemeResult, materials: dict[str, MeasuredImpedance],
@@ -147,7 +151,7 @@ def build_measured_view(result: SchemeResult) -> tuple[MeasuredWallView, ...] | 
         return None
     views: list[MeasuredWallView] = []
     # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右；斜牆照角名（#1446 第 1 條）。
-    names = wall_words(result.scheme) | CORNER_WORDS
+    names = wall_words(result.scheme) | CORNER_WORDS | corner_zone_names(result.scheme)
     if materials or corners:
         seams = _saved_seams(result, {**materials, **corners}, names)
         views.extend(MeasuredWallView(wall_name=names[wall], header_lines=_header(result, wall, material, names),

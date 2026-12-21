@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from aosr.config.material_gradient import NONE_TARGET
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import material_name, registered_entry, replaced_stale
 from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, OPENING_KIND_WORDS, OpeningKind, entry_opening_kind, placement
@@ -300,11 +301,7 @@ def narrowed_openings(scheme: Scheme, design: DesignSettings | None, targets: De
                          lambda: read(original_id) if read is not None and original_id is not None else None)
     found: dict[str, dict[str, ZoneDesign]] = {}
     for wall, settings in design.zones.items():
-        width, height = wall_size_m(room, wall)
-        placed: dict[str, tuple[Bounds, SurfaceMaterial]] = {
-            zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY:
-            ((zone.u_m, zone.v_m) if isinstance(zone, RectangleZone) else ((0.0, width), (0.0, height)), zone.material)
-            for zone in (scheme.scene.surface_zones_by_wall or {}).get(wall, ())}
+        placed = _placed(scheme, wall)
         for key, setting in settings.items():
             if setting.mode != "search" or setting.allowed is not None or not zone_has_area(areas, wall, key):
                 continue
@@ -315,6 +312,20 @@ def narrowed_openings(scheme: Scheme, design: DesignSettings | None, targets: De
     if not found:
         return design
     return design.model_copy(update={"zones": {wall: {**items, **found.get(wall, {})} for wall, items in design.zones.items()}})
+
+
+def _placed(scheme: Scheme, wall: str) -> dict[str, tuple[Bounds, SurfaceMaterial]]:
+    """一面每一區的框與材料。斜牆分區（#2026 第三棒）住在 ``scene.plan.corner_zones``、每一區都是矩形，照同一套門窗判法。"""
+    plan = scheme.scene.plan
+    corners = {str(name): cells for name, cells in ((plan.corner_zones if plan is not None else None) or {}).items()}
+    if wall in corners:
+        return {cell.id: ((cell.u_m, cell.v_m), cell.material) for cell in corners[wall]}
+    if wall in CORNERS:
+        return {}
+    width, height = wall_size_m(scheme.scene.room_m, wall)
+    return {zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY:
+            ((zone.u_m, zone.v_m) if isinstance(zone, RectangleZone) else ((0.0, width), (0.0, height)), zone.material)
+            for zone in (scheme.scene.surface_zones_by_wall or {}).get(wall, ())}
 
 
 def locked_words(what: str, kind: OpeningKind | None = None, *, listed: bool = False) -> str:

@@ -6,11 +6,12 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import cmp_to_key
 from types import MappingProxyType
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.geometry.plan_walls import PlanEdge, PlanFrame, Vec2
+from aosr.geometry.plan_zones import corner_u_ends
 from aosr.geometry.shoebox import Room
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, OPENING_KIND_WORDS, placement
@@ -29,6 +30,11 @@ class FaceLabel(TypedDict):
     letter: str
     name: str
     edge: tuple[Vec2, Vec2] | None
+    # 斜牆（#2026 第三棒）才有：u=0 與 u=斜牆寬兩端（房間座標）、站在房間裡看時 u 是不是從右往左增（畫面左右翻）、
+    # 兩端各接哪一面（u=0 那一端接前牆或後牆，u=寬那一端接側牆）。六面牆沒有這三格。
+    u_ends: NotRequired[tuple[Vec2, Vec2]]
+    flip_u: NotRequired[bool]
+    beside: NotRequired[tuple[str, str]]
 
 
 def _letter(index: int) -> str:
@@ -71,8 +77,24 @@ def face_labels(document: Mapping[str, object], room: Room) -> dict[str, FaceLab
     first = next(index for index, edge in enumerate(clockwise) if edge.wall == "front")
     walls = [(key(edge.wall), (frame.to_room(edge.start), frame.to_room(edge.end)))
              for edge in clockwise[first:] + clockwise[:first]]
-    return {wall: FaceLabel(letter=_letter(index), name=words.get(wall, CORNER_WORDS.get(wall, "")), edge=edge)
-            for index, (wall, edge) in enumerate([*walls, ("floor", None), ("ceiling", None)])}
+    found = {wall: FaceLabel(letter=_letter(index), name=words.get(wall, CORNER_WORDS.get(wall, "")), edge=edge)
+             for index, (wall, edge) in enumerate([*walls, ("floor", None), ("ceiling", None)])}
+    for edge in edges:
+        if edge.wall in CORNER_WORDS and edge.wall in found:
+            label = found[edge.wall]
+            label["u_ends"], label["flip_u"], label["beside"] = _corner_view(frame, room, edge)
+    return found
+
+
+def _corner_view(frame: PlanFrame, room: Room, edge: PlanEdge) -> tuple[tuple[Vec2, Vec2], bool, tuple[str, str]]:
+    """斜牆的方向（#2026 第三棒）：站在房間中央面向這一面時，畫面往右是不是 u 減少（要左右翻）；兩端各接哪一面。"""
+    start, end = (frame.to_room(point) for point in corner_u_ends(edge))
+    middle = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+    facing = (middle[0] - room.Lx / 2, middle[1] - room.Ly / 2)
+    left = (-facing[1], facing[0])
+    flip = (end[0] - start[0]) * left[0] + (end[1] - start[1]) * left[1] > 0
+    ends = "front" if edge.wall.startswith("front") else "back"
+    return (start, end), flip, (frame.box_wall(ends), frame.box_wall(edge.wall))
 
 
 def _pair(value: object) -> tuple[float, float] | None:
@@ -86,25 +108,42 @@ def _pair(value: object) -> tuple[float, float] | None:
     return float(value[0]), float(value[1])
 
 
-def _screen_order(wall: str, entry: Mapping[str, object]) -> tuple[int, float, float]:
+def _screen_order(wall: str, entry: Mapping[str, object], flip_u: bool | None = None) -> tuple[int, float, float]:
     u, v = _pair(entry.get("u_m")), _pair(entry.get("v_m"))
     identifier = entry.get("id")
     if u is None or v is None or not isinstance(identifier, str):
         return 2, 0, 0
-    # 與立面圖同方向。鏡像時省略尺寸常數，排序結果相同。
-    return int(is_fill_id(identifier)), v[0] if wall == "ceiling" else -v[1], -u[1] if wall in {"xL", "y0"} else u[0]
+    # 與立面圖同方向。鏡像時省略尺寸常數，排序結果相同。斜牆（#2026 第三棒）照它自己的左右翻（``flip_u``）。
+    flipped = flip_u if flip_u is not None else wall in {"xL", "y0"}
+    return int(is_fill_id(identifier)), v[0] if wall == "ceiling" else -v[1], -u[1] if flipped else u[0]
+
+
+def _corner_flip(document: Mapping[str, object], corner: str) -> bool | None:
+    """斜牆畫面左右翻不翻（同 :func:`face_labels` 的 ``flip_u``）；房間或平面還沒填好回 None。"""
+    try:
+        label = face_labels(document, draft_room(dict(document))).get(corner)
+    except ZoneCutError:
+        return None
+    return label.get("flip_u") if label is not None else None
 
 
 def block_numbers(document: Mapping[str, object], wall: str) -> dict[str, int]:
     scene = document.get("scene")
     surfaces = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
     entries = surfaces.get(wall) if isinstance(surfaces, Mapping) else None
+    flip_u: bool | None = None
+    if wall in CORNER_WORDS:
+        # 斜牆分區（#2026 第三棒）住在 ``scene.plan.corner_zones``，號碼照它自己畫面的左右。
+        plan = scene.get("plan") if isinstance(scene, Mapping) else None
+        corners = plan.get("corner_zones") if isinstance(plan, Mapping) else None
+        entries = corners.get(wall) if isinstance(corners, Mapping) else None
+        flip_u = _corner_flip(document, wall) if entries else None
     if not isinstance(entries, list) or not entries:
         return {"whole_wall": 1}
 
     def compare(left: Mapping[str, object], right: Mapping[str, object]) -> int:
-        group, top, x = _screen_order(wall, left)
-        other_group, other_top, other_x = _screen_order(wall, right)
+        group, top, x = _screen_order(wall, left, flip_u)
+        other_group, other_top, other_x = _screen_order(wall, right, flip_u)
         difference = (group - other_group) or (top - other_top if abs(top - other_top) > EDGE_MERGE_TOL else x - other_x)
         return (difference > 0) - (difference < 0)
 

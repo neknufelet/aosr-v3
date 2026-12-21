@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from aosr.gui.measured_view import measured_note_text
-from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.wall_words import CORNER_WORDS, corner_zone_words, wall_words
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.reporting.result import SchemeResult
 
@@ -47,11 +47,16 @@ def construction_notes(result: SchemeResult) -> tuple[str, ...]:
                                           merged.get(wall.wall_name(), ())))
     plan = result.scheme.scene.plan
     corners = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
+    zoned = {str(name): cells for name, cells in ((plan.corner_zones if plan is not None else None) or {}).items()}
     for corner in CORNERS:
         if corner in merged:
             item = corners.get(corner)
             lines.extend(_material_note_lines(CORNER_WORDS[corner], item.material if item is not None else None,
                                               merged[corner]))
+        # 斜牆分區（#2026 第三棒）：每一區的註記記在子圖層名「角名.區代號」下，照那一區自己的材料列。
+        for zone in zoned.get(corner, ()):
+            if f"{corner}.{zone.id}" in merged:
+                lines.extend(_material_note_lines(corner_zone_words(corner, zone.id), zone.material, merged[f"{corner}.{zone.id}"]))
     return tuple(lines)
 
 

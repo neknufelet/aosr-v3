@@ -173,9 +173,38 @@ function showPlan() {
   }
   showState();
 }
-function redraw() {
+function redraw(revert = null) {
   markStale();
-  action(() => refreshPlan());
+  if (!scheme?.scene?.plan?.corner_zones) { action(() => refreshPlan()); return; }  // 沒有斜牆分區：照舊
+  action(async () => {
+    // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
+    // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。
+    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，zone_corners.js 照 undo 把這一串改的切角都改回
+    // 這一串第一格改之前的值（R2 擋項 C），這裡講那一句（只寫「左前斜牆」這種叫法）。
+    const undo = revert && (() => { revert(); showPlan(); });
+    let result;
+    try {
+      result = await (window.resizeCornerZones?.(undefined, undo)
+        ?? {moved: false, dropped: [], message: "", refused: "", stale: false});
+    } catch (error) {
+      // 最後那一趟伺服器出錯或斷線（R2 擋項 C）：切角一樣整串改回去了（分區本來就沒動），改回去那一份照常送圖面檢查，請他再改一次。
+      await refreshPlan();
+      say(`斜牆分區沒跟著縮放（${errorText(error) || "伺服器出錯"}），切角改回原本的了；請再改一次`, "notice");
+      return;
+    }
+    const {dropped, message, refused, stale} = result;
+    // 晚到的那一趟（換了方案、或後面又改了一格）：一個字都不寫，也不拿舊的那一份送圖面檢查（#2063 R2 擋項 A）。
+    if (stale) return;
+    if (refused) {
+      await refreshPlan();
+      say(refused, "notice");
+      return;
+    }
+    const plan = scheme.scene.plan;
+    if (dropped.length && plan && !plan.corner_zones && allZero(plan) && !hasCornerMaterials(plan)) delete scheme.scene.plan;
+    await refreshPlan();
+    if (message) say(message, "notice");
+  });
 }
 function ensurePlan() {
   if (scheme.scene.plan) return scheme.scene.plan;
@@ -184,22 +213,30 @@ function ensurePlan() {
   scheme.scene.plan = emptyPlan(frontWall);
   return scheme.scene.plan;
 }
-function applyKey(key) {
+function applyKey(key, spansBefore = null) {
   if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
   const span = typed(key);
   if (span.bad) { bad ??= span.bad; showState(); return; }
   const from = base?.[key] ?? current(key);
   const value = Math.min(span.high, Math.max(span.low, from));
   let moved = false, plan = scheme?.scene?.plan;
+  const was = current(key), owner = plan;
+  // 斜牆分區縮不過去被拒時（redraw）：方案那一格、範圍紀錄改回按之前的樣子。
+  const revert = () => {
+    if (owner && scheme?.scene?.plan === owner) put(owner, key, was);
+    if (spansBefore) write(spansBefore);
+    if (base) base[key] = was;  // 兩格由 showPlan 照方案寫回；游標還停在的那一格等離開時照寫（同 showPlan 的規矩，不搶正在打的字）
+  };
   if (value !== current(key)) {
     plan = value !== 0 ? ensurePlan() : plan;
     if (plan) { put(plan, key, value); moved = true; }
   }
-  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete scheme.scene.plan; moved = true; }
+  // 有斜牆分區的先留著平面：redraw 先問伺服器哪幾角不再切出斜牆、拿掉分區，再看要不要拿掉平面。
+  if (plan && allZero(plan) && !hasCornerMaterials(plan) && !plan.corner_zones) { delete scheme.scene.plan; moved = true; }
   if (moved) {
     previewActive = false;
     previewSpec = null;
-    redraw();
+    redraw(revert);
   } else {
     if (previewActive) { previewActive = false; previewSpec = null; window.drawShownPlan?.(); }
     drawFocus();
@@ -214,6 +251,8 @@ function previewDraft(editedKey, editedEnd) {
   const from = base?.[editedKey] ?? current(editedKey);
   const value = Math.min(span.high, Math.max(span.low, from));
   const doc = structuredClone(scheme);
+  // 暫時預覽只畫外框：斜牆分區還沒照新的切角縮放（正式那一趟才縮），留著會讓整份方案驗不過、畫不出來。
+  if (doc.scene.plan) delete doc.scene.plan.corner_zones;
   let plan = doc.scene.plan ?? null;
   if (value !== (plan ? get(plan, editedKey) : 0)) {
     if (!plan && value !== 0) {
@@ -296,7 +335,7 @@ function committed(event) {
     }
   }
   bad = null;
-  const saved = read();
+  const saved = read(), before = read();
   for (const [rowKey] of ROWS) {
     const span = typed(rowKey, null, null, rowKey === key ? target.id : null);
     if (span.bad) { bad ??= span.bad; continue; }
@@ -305,7 +344,7 @@ function committed(event) {
   }
   write(saved);
   showState(null, null);
-  applyKey(key);
+  applyKey(key, before);
 }
 const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 function toward(a, b, dist, clamp = true) {
@@ -884,7 +923,12 @@ function setPlanShape(on, preview = true, priorCorners = null) {
   byId("room-plan").setAttribute("aria-pressed", String(selected));
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
-  if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
+  if (!on && scheme.scene.plan) {
+    // 斜牆分區跟著平面一起拿掉：那幾角在 03 設的做法也拿掉（#2026 第三棒），不留沒有對應區的設定。
+    const zones = typeof zoneDesign !== "undefined" ? zoneDesign?.zones : null;
+    for (const corner of Object.keys(scheme.scene.plan.corner_zones ?? {})) if (zones) delete zones[corner];
+    delete scheme.scene.plan; changedShape = true;
+  }
   if (on) {
     ensurePickedCorners(legacyCorners);
   } else if (typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {

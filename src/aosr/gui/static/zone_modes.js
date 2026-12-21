@@ -85,6 +85,8 @@ function designForEdit() {
 // 區代號：矩形用自己的代號、整面一區用保留字（同伺服器 zone_design.zone_keys）。
 function zoneKey(zone) { return zone.area === "rectangle" ? zone.id : "whole_wall"; }
 function zoneList(wall) {
+  // 斜牆（#2026 第三棒）：分區住在 scene.plan.corner_zones；沒切過是整面一區（zone_corners.js）。
+  if (isCornerFace(wall)) return cornerZonesOf(wall) ?? [{area: "whole_wall", material: cornerWholeMaterial(wall)}];
   return scheme.scene.surface_zones_by_wall?.[wall] ?? [{area: "whole_wall", material: wallMaterial(wall)}];
 }
 function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mode: "fixed"}; }
@@ -473,7 +475,7 @@ function fixedSurface(entry) {
 function fixedLayers(entry) { return entry.kind === "construction" ? entry.layers : fixedSurface(entry)?.layers ?? []; }
 function libraryEntry(id) { return (zoneLibrary || []).find(entry => entry.id === id) ?? null; }
 // 這一筆列不列在這一面（伺服器每一筆都帶分組，跟網頁一起出貨）。
-function usableHere(entry, wall) { return entry.placement.surfaces.includes(wall); }
+function usableHere(entry, wall) { return entry.placement.surfaces.includes(placementFace(wall)); }  // 斜牆照一般直牆看
 
 // 可調材料的顯示名拿掉尾巴的「（可調厚度與空腔）」：能調什麼另外照條目寫（24K、96K 空腔其實不調）。
 function shortLabel(entry) { return entry.kind === "optimizable" ? entry.label.replace(/（可調[^）]*）$/, "") : entry.label; }

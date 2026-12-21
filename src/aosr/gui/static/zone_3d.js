@@ -77,8 +77,12 @@ function wallEdge(wall, room, outline, plan) {
 function zonePolygon(wall, room, [u0, u1, v0, v1], outline, plan) {
   const namedEdge = zoneFaces()[wall]?.edge;
   if (zoneCorner(wall)) {
-    const [a, b] = namedEdge;
-    return [[...a, 0], [...b, 0], [...b, room.Lz], [...a, room.Lz]];
+    // 斜牆分區（#2026 第三棒）：u 從前後牆那一端（u_ends 第一點）量起，沿斜牆走到側牆那一端。
+    const [a, b] = zoneFaces()[wall]?.u_ends ?? namedEdge, length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!length || u1 <= u0 || v1 <= v0) return [];
+    const at = u => [a[0] + (b[0] - a[0]) * u / length, a[1] + (b[1] - a[1]) * u / length];
+    const [p, q] = [at(u0), at(u1)];
+    return [[...p, v0], [...q, v0], [...q, v1], [...p, v1]];
   }
   if (u1 <= u0 || v1 <= v0) return [];
   if (!outline) return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => onFace(wall, room, u, v));
@@ -116,6 +120,7 @@ function onFace(wall, room, u, v) {
   return {x0: [0, u, v], xL: [room.Lx, u, v], y0: [u, 0, v], yL: [u, room.Ly, v], floor: [u, v, 0], ceiling: [u, v, room.Lz]}[wall];
 }
 function faceSize(wall, room) {
+  if (isCornerFace(wall)) return [cornerWidth(wall) ?? 0, room.Lz];  // 斜牆：寬是那一段斜牆的長（#2026 第三棒）
   return wall[0] === "x" ? [room.Ly, room.Lz] : wall[0] === "y" ? [room.Lx, room.Lz] : [room.Lx, room.Ly];
 }
 // 轉過之後的畫面座標與遠近（depth 越小越靠近看的人）。
@@ -253,7 +258,9 @@ function draw(target, data) {
   }
   if (!state.plan) target.append(edges);
   // 遠的面先畫、近的後畫；地板一定先畫（看的人在上面）。
-  const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall));
+  // 斜牆要有面資料的斜邊才畫得出來（換方案那一下，舊那一份的斜牆名字可能還在 faces 裡、新的面資料已經沒有那一角）。
+  const drawable = wall => !isCornerFace(wall) || Boolean(zoneFaces()[wall]?.edge);
+  const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall) && drawable(wall));
   const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
   // 遠的那一半牆（中心離看的人比較遠）調暗，滑過、鍵盤移到那一面才亮；地板不算。滑過一面時右欄那一面那一列跟著亮（#2010）。

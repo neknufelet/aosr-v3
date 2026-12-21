@@ -28,11 +28,6 @@ function fallbackFaceKeys() {
 function zoneFaceKeys() { return Object.keys(zoneFaces()).length ? Object.keys(zoneFaces()) : fallbackFaceKeys(); }
 function zoneCorner(wall) { return Boolean(zoneFaces()[wall]?.edge) && !Object.hasOwn(ZONE_VIEWS, wall); }
 
-function zoneCornerSize(wall) {
-  const [[x0, y0], [x1, y1]] = zoneFaces()[wall].edge;
-  return [Math.hypot(x1 - x0, y1 - y0), window.elevationGeometry.wallSize("x0")[1]];
-}
-
 // key（有給的話）：掛了窗簾、貼了板的門窗照門窗紀錄或限制判決叫「門」「窗」（#1985），只看得到窗簾、又沒有紀錄的叫「門窗」，不猜。
 function zoneBlockLabel(wall, number, material, key = null) {
   const letter = zoneFaceLetter(wall);

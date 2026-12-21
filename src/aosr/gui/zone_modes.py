@@ -44,15 +44,15 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.gui.material_editor import entry_version, plain_error, user_library_path
 from aosr.gui.material_names import scattering_numbers
-from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
+from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, WALLS, legacy_replacement, placement
 from aosr.gui.opening_contract import OpeningZone
 from aosr.gui.opening_lock import OpeningScene, refuse_claimed_wall, refuse_fixed_pick
 from aosr.gui.problem_text import checked_scheme
-from aosr.gui.wall_words import draft_wall_words
+from aosr.gui.wall_words import CORNER_WORDS, draft_wall_words
 from aosr.gui.zone_construction import (
     ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls, same_build,
 )
-from aosr.gui.zone_design import WHOLE_WALL_KEY, own_reason
+from aosr.gui.zone_design import WHOLE_WALL_KEY, corner_zone_cells, own_reason
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
 from aosr.materials.construction_models import Assembly, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -60,13 +60,17 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import (
     ConstructionEntry, LibraryEntry, TunableLayersEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library,
 )
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
+from aosr.physics.report_plan import CornerName
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 WallName = Literal["floor", "ceiling", "x0", "xL", "y0", "yL"]
+# 切了分區的斜牆（#2026 第三棒）一區也能換材料：面名是角名。
+FaceName = WallName | CornerName
 OriginSource = Literal["unwrapped", "original_scheme", "current", "unknown"]
 # 這一區原本的面、這一面本身怎麼叫（同網頁 zone_modes.js 的 originalFace／faceWord）；沒給哪一面時照牆面叫。
 ORIGINAL_FACE: Final = {"floor": "原本的地板", "ceiling": "原本的天花"}
@@ -122,7 +126,7 @@ class ZoneChoice(BaseModel):
     （沒指原方案時，方案裡那一區已經是換上去的那一筆，只剩這一格記得原牆）。"""
 
     model_config = ConfigDict(extra="forbid")
-    wall: WallName
+    wall: FaceName
     zone: str = Field(pattern=_zone_id_pattern())
     choice: Literal["original", "fixed", "backing"]
     picked_entry: str | None = None
@@ -205,13 +209,15 @@ class Origin:
 
 def _zone_index(zones: Mapping[str, tuple[SurfaceZone, ...]], room: Room, wall: str, zone: str,
                 names: Mapping[str, str]) -> tuple[SurfaceZone, tuple[tuple[float, float], tuple[float, float]]]:
-    """找這一區；找不到時牆照表單上的名字叫（``names``，同限制檢查那一套），不把座標代號丟給人看。"""
-    size = wall_size_m(room, wall)
+    """找這一區；找不到時牆照表單上的名字叫（``names``，同限制檢查那一套），不把座標代號丟給人看。
+    斜牆分區（#2026 第三棒）每一區都是矩形，框照那一區自己的斜牆座標。"""
     for item in zones.get(wall, ()):
         key = item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY
         if key == zone:
-            box = (item.u_m, item.v_m) if isinstance(item, RectangleZone) else ((0.0, size[0]), (0.0, size[1]))
-            return item, box
+            if isinstance(item, RectangleZone):
+                return item, (item.u_m, item.v_m)
+            size = wall_size_m(room, wall)
+            return item, ((0.0, size[0]), (0.0, size[1]))
     raise ZoneMaterialError(f"{names[wall]}沒有「{zone}」這一區；畫面跟方案對不上，請重新打開方案")
 
 
@@ -250,7 +256,9 @@ class ZoneChange(NamedTuple):
 def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
     """與網頁共用 placement：位置清單非空才擋不適用的面，內建與使用者材料一樣；空清單照舊收。"""
     location = placement(entry)
-    if wall is None or not location.surfaces or wall in location.surfaces:
+    # 斜牆（#2026 第三棒）是直立的牆：能用在牆上的就能用在斜牆上（同 ``zone_targets.wrong_face``）。
+    face = WALLS[0] if wall in CORNERS else wall
+    if wall is None or not location.surfaces or face in location.surfaces:
         return
     kind = GROUP_SHORT_WORDS[location.group].removesuffix("構造")
     if isinstance(entry, ConstructionEntry):
@@ -433,7 +441,8 @@ class ZoneMaterialHandlers:
             scheme = checked_scheme(document)
         except ValueError as exc:
             raise ZoneMaterialError("方案表單還有格子沒填好或填錯，先改好再選這一區的材料（按「檢查」看是哪一格）") from exc
-        walls = self._walls(scheme)
+        # 切了分區的斜牆（#2026 第三棒）接在六面後面，鍵是角名。
+        walls = {**self._walls(scheme), **dict(corner_zone_cells(scheme))}
         entries = self._library()
         # 內建的型錄表面（catalog_stand_in，而且是內建那幾筆）不列：開新房間的預設原牆（一般硬牆面）與 01 選的原牆就是它們，
         # 當成看不出原牆的話，空房按「不貼」也說看不出原牆（#2025 第 3 項）；在這一頁選上去的有選料紀錄，_one 先照紀錄認。
@@ -452,7 +461,7 @@ class ZoneMaterialHandlers:
             if isinstance(resolved, OriginalProblem):
                 raise ZoneMaterialError(resolved.reason, resolved.status)
             prior = resolved
-        return ZoneScene(scheme, walls, entries, replacements, standalone, legacy, prior, draft_wall_words(document))
+        return ZoneScene(scheme, walls, entries, replacements, standalone, legacy, prior, draft_wall_words(document) | CORNER_WORDS)
 
     def _one(self, scene: ZoneScene, choice: ZoneChoice) -> dict[str, object]:
         """一區選了之後放什麼（單筆與一批同一套）：原牆照 ``origin`` 的先後取，再照 ``zone_material`` 組。
@@ -630,7 +639,7 @@ class ZoneMaterialHandlers:
     def batch(self, body: ZoneMaterialBatch) -> dict[str, object]:
         """好幾區一起換：先查同一區有沒有出現兩次，再讀一次方案、材料庫、原方案，每一區照單筆同一套算；
         任何一區不成就整批不成。區名照限制檢查那一套（牆名照表單、區名寫代號），網頁另外用自己的號碼與位置名重寫。"""
-        names = draft_wall_words(body.scheme)
+        names = draft_wall_words(body.scheme) | CORNER_WORDS
         seen: set[tuple[str, str]] = set()
         for index, choice in enumerate(body.changes):
             if (choice.wall, choice.zone) in seen:
@@ -658,11 +667,15 @@ def _with_results(document: Mapping[str, object], changes: Sequence[ZoneChoice],
     """照網頁套回覆的同一套規則（``zone_overview.js`` applyMethod）把每一區換進方案副本：材料照回覆，回覆帶散射就寫、
     沒帶就拿掉（背後沒重選的區原樣留著）。方案沒有分區清單（六面折成數字）就回 None。"""
     copy = cast(dict[str, object], json.loads(json.dumps(document)))
-    zones = cast(Mapping[str, object], copy.get("scene") or {}).get("surface_zones_by_wall")
+    scene = cast(Mapping[str, object], copy.get("scene") or {})
+    zones = scene.get("surface_zones_by_wall")
     if not isinstance(zones, dict):
         return None
+    plan = scene.get("plan")
+    corners = plan.get("corner_zones") if isinstance(plan, dict) else None
     for choice, result in zip(changes, results, strict=True):
-        cells = zones.get(choice.wall)
+        # 斜牆分區（#2026 第三棒）換進 ``scene.plan.corner_zones`` 那一角。
+        cells = (corners.get(choice.wall) if isinstance(corners, dict) else None) if choice.wall in CORNERS else zones.get(choice.wall)
         cell = next((item for item in cells if isinstance(item, dict) and (item.get("id") or WHOLE_WALL_KEY) == choice.zone),
                     None) if isinstance(cells, list) else None
         if cell is None:

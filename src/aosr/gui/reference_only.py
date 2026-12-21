@@ -271,6 +271,9 @@ def scheme_walls(*schemes: Scheme) -> list[str]:
     # 非長方形房間真正切到的斜牆自己給的材料才算（#1445 審查、H7 #1446），沒切的角略過，排在六面後面。
     hit |= {str(corner) for scheme in schemes if (plan := effective_scene_plan(scheme.scene)) is not None
             for corner, item in (plan.corner_materials or {}).items() if reference_only(item.material)}
+    # 斜牆分區（#2026 第三棒）：那一角任一區是這種構造就算那面斜牆。
+    hit |= {str(corner) for scheme in schemes if (plan := effective_scene_plan(scheme.scene)) is not None
+            for corner, cells in (plan.corner_zones or {}).items() if any(reference_only(cell.material) for cell in cells)}
     names = wall_words(schemes[0]) | CORNER_WORDS
     return [names[wall] for wall in (*FOUR_WALLS, "ceiling", "floor", *CORNERS) if wall in hit]
 

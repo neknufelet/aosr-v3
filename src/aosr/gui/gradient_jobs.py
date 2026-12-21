@@ -91,7 +91,7 @@ from aosr.gui.systemd_launcher import (
     _run as _run,
 )
 from aosr.gui.labels import WALLS
-from aosr.gui.wall_words import wall_words
+from aosr.gui.wall_words import face_words
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
 from aosr.gui.zone_design import NAME, WHOLE_WALL_KEY, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
@@ -263,7 +263,7 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
                      model=surrogate)
         if saved is not None:
             search = [] if plan is None else [name for name, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
-            walls = {} if scheme is None else wall_words(scheme)
+            walls = {} if scheme is None else face_words(scheme)
             names = {name: zone_words(name.partition("@")[0], name.partition("@")[2] or WHOLE_WALL_KEY, walls) for name in saved}
             labels = {entry.id: family_display_name(entry.label) for entry in (*builtin_entries(), *materials.entries)}
             check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
@@ -572,7 +572,7 @@ class GradientJobs:
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
         try:
-            return wall_words(Scheme.model_validate_json(
+            return face_words(Scheme.model_validate_json(
                 (self._dir(job.job_id) / "scheme.json").read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return dict(WALLS)
@@ -702,7 +702,7 @@ class GradientJobs:
                 **({"material_warnings": warnings} if warnings else {}),
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
-                "wall_names": wall_words(scheme),
+                "wall_names": face_words(scheme),
                 "fixed_depths": fixed_depths(plan, scheme, design, targets),
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,

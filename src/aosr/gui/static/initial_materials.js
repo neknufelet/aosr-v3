@@ -179,6 +179,11 @@ function cornerPicked(corner) {
 }
 // 斜牆的初始材質：挑過就照挑的；沒挑且側牆底材一致就顯示側牆底材並標「同側牆」，衝突時紅字「請選一個」。
 function cornerNow(group) {
+  // 03 切過的斜牆（#2026 第三棒）：corner_materials 那一格已經拿掉，原牆照那一角自己的分區算（同分區過的直牆）。
+  if (cornerZonesOf(group.corner)) {
+    const base = wallBase(group.corner);
+    return base ? materialNow(base, group.walls, true) : {id: null, text: "自訂", title: ""};
+  }
   if (cornerPicked(group.corner)) return materialNow(scheme.scene.plan.corner_materials[group.corner].material, group.walls, true);
   const info = wallBaseInfo(group.walls[0]);
   if (info?.conflict) return {id: null, text: "請選一個", title: "側牆底材互相衝突，請先替這面斜牆選一個材質", needPick: true};
@@ -614,40 +619,48 @@ function emptyPlan(fw) {
 // swapped：換掉了哪幾區那一塊（[面, 區]；貼層背後換掉的多帶新那一筆的散射，沒帶是 null），換成功之後拿掉它們「選上去取代
 // 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
 function changed(document, group, entry, swapped = [], backed = [], pickedBefore = []) {
+  const replacement = wall => entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
   if (group.corner) {
     pickedBefore.push(...Object.keys(document.scene.plan?.corner_materials ?? {}).filter(key => key in CORNERS));
+    const cells = document.scene.plan?.corner_zones?.[group.corner];
+    if (cells) {
+      // 03 切過的斜牆（#2026 第三棒）：同分區過的直牆，逐區換原牆；不寫 corner_materials（跟分區不並存）。只剩一區的當整面。
+      swapBase(group.corner, cells, wallBase(group.corner), replacement(group.walls[0]), entry, () => cells.length === 1, swapped, backed);
+      return document;
+    }
     if (!document.scene.plan) {
       const fw = (typeof inputPreview !== "undefined" ? inputPreview?.room_facts?.front_wall : null) ?? frontWall();
       document.scene.plan = emptyPlan(fw);
     }
-    const material = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]};
-    const own = {material};
+    const own = {material: replacement(group.walls[0])};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
     return document;
   }
   for (const wall of group.walls) {
-    const before = wallBase(wall);
-    const after = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
-    for (const zone of document.scene.surface_zones_by_wall[wall]) {
-      // 指定材料的區（門、窗或自己選的那一筆）就算剛好跟初始材質一樣也不動；換掉的區散射照新材料（沒帶就拿掉舊的）。
-      // 明寫指定的才算（沒設過的照舊換）。一列只管一面：按下去就是要換那一面，整面一區一定換（老闆 12-01：天花整面寫著指定，換不動）。
-      const whole = zone.area !== "rectangle" && group.walls.length === 1;
-      const setting = zoneDesign?.zones?.[wall]?.[zoneKey(zone)];
-      const assigned = !whole && setting?.mode === "fixed";
-      if (setting?.backing_entry && setting.backing_wall) {
-        // 背後換成材料庫一筆的區：那一筆留著照樣生效，換的是設計設定記的原牆與它的散射（逐塊審主線第二步「材料庫與設計器」
-        // 高 2：修前把那一筆當原牆換掉，設計設定還記著舊原牆，03 顯示、實算、放回原牆三份不一樣）。
-        if (whole || sameMaterial(setting.backing_wall, before)) backed.push([wall, zoneKey(zone), after, entry?.scattering ?? null]);
-      } else if (!assigned && sameMaterial(zone.material, before)) {
-        zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
-        if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
-      } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) {
-        zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone), entry?.scattering ?? null]);
-      }
-    }
+    swapBase(wall, document.scene.surface_zones_by_wall[wall], wallBase(wall), replacement(wall), entry,
+      zone => zone.area !== "rectangle" && group.walls.length === 1, swapped, backed);
   }
   return document;
+}
+// 一面的各區換原牆（六面與 03 切過的斜牆共用）：before 是現在的原牆、after 是換上去的；whole(zone)：這一區算不算整面。
+function swapBase(wall, zones, before, after, entry, whole, swapped, backed) {
+  for (const zone of zones) {
+    // 指定材料的區（門、窗或自己選的那一筆）就算剛好跟初始材質一樣也不動；換掉的區散射照新材料（沒帶就拿掉舊的）。
+    // 明寫指定的才算（沒設過的照舊換）。一列只管一面：按下去就是要換那一面，整面一區一定換（老闆 12-01：天花整面寫著指定，換不動）。
+    const setting = zoneDesign?.zones?.[wall]?.[zoneKey(zone)];
+    const assigned = !whole(zone) && setting?.mode === "fixed";
+    if (setting?.backing_entry && setting.backing_wall) {
+      // 背後換成材料庫一筆的區：那一筆留著照樣生效，換的是設計設定記的原牆與它的散射（逐塊審主線第二步「材料庫與設計器」
+      // 高 2：修前把那一筆當原牆換掉，設計設定還記著舊原牆，03 顯示、實算、放回原牆三份不一樣）。
+      if (whole(zone) || sameMaterial(setting.backing_wall, before)) backed.push([wall, zoneKey(zone), after, entry?.scattering ?? null]);
+    } else if (!assigned && sameMaterial(zone.material, before)) {
+      zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
+      if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
+    } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) {
+      zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone), entry?.scattering ?? null]);
+    }
+  }
 }
 
 // 門窗尺寸格打到一半（焦點在格子裡、數字跟畫上去時不同）先不重畫：每次預覽回來、加門窗收尾都會叫這裡，重畫會把打的數字

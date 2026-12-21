@@ -86,7 +86,8 @@ function pairSentence(marks, item) {
 // 每一區那一句：照做法講現在怎樣，接「跟誰一對」。
 function zoneSentence(wall, item, group, marks) {
   const {zone, key} = item;
-  const paired = pairSentence(marks, item);
+  const scattering = isCornerFace(wall) ? cornerScatteringWords(wall, key) : "";  // 斜牆分區的散射照側牆（#2026 第三棒）
+  const paired = (scattering ? `${scattering}。` : "") + pairSentence(marks, item);
   if (group === "unknown") return `${uncertainWords(item.construction)}。${paired}`;
   if (group === "search") {
     const allowed = item.effectiveAllowed;
@@ -190,7 +191,7 @@ function renderNumbers(wall) {
   table.append(head);
   for (const zone of zones) {
     const key = zoneKey(zone), label = labels.get(key);
-    const [a0, a1, b0, b1] = zone.area === "rectangle" ? screenBox(views[wall], width, height, zone) : [0, width, 0, height];
+    const [a0, a1, b0, b1] = zone.area === "rectangle" ? screenBox(zoneView(wall), width, height, zone) : [0, width, 0, height];
     const row = el("tr"); row.id = `zone-size-${wall}-${key}`;
     for (const text of [label.name, metres(a0), metres(b0), `${metres(a1 - a0)} × ${metres(b1 - b0)}`]) {
       row.append(el("td", null, String(text)));
@@ -203,15 +204,10 @@ function renderNumbers(wall) {
 // 只從 renderZoneTable 叫，而它只在有方案時叫（renderElevation 開頭擋掉沒方案）：
 // 這一支底下都不另判沒方案（#1265 單元 3 審查保險行）。
 function renderWallSection(wall) {
-  const corner = zoneCorner(wall) && window.elevationGeometry.wallSize("x0");
-  renderWallLine(corner ? null : wall);
-  renderList(corner ? null : wall);
-  renderNumbers(corner ? null : wall);
-  if (corner) {
-    const [width, height] = zoneCornerSize(wall);
-    byId("elevation-list-title").textContent = `${zoneFaceName(wall)} · 整面一區`;
-    byId("zone-numbers").append(el("p", null, `${zoneBlockLabel(wall, 1, null).name}　${metres(width)} × ${metres(height)} 公尺`));
-  }
+  // 斜牆（#2026 第三棒）：清單與「每一區的位置與大小」跟六面一樣列；「原本的牆」那一行是 01 的事（斜牆的初始材質在 01 改），不列。
+  renderWallLine(wall && isCornerFace(wall) ? null : wall);
+  renderList(wall);
+  renderNumbers(wall);
   byId("elevation-legend").hidden = !(wall && window.elevationGeometry.wallSize(wall));
 }
 window.renderWallSection = renderWallSection;

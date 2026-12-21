@@ -71,6 +71,14 @@ def treated_words(scheme: Scheme) -> str:
     # 修前只看六面，只在斜牆貼了材料時說「牆面都是原樣」）。
     plan = scheme.scene.plan
     own = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
-    parts.extend(f"{CORNER_WORDS[corner]}整面" for corner in CORNERS if corner in own and treated(own[corner].material))
+    # 斜牆分區（#2026 第三棒）照六面的寫法：一區蓋滿整面說「整面」，否則說幾塊。
+    zoned = {str(name): cells for name, cells in ((plan.corner_zones if plan is not None else None) or {}).items()}
+    for corner in CORNERS:
+        cells = zoned.get(corner, ())
+        hits = [cell for cell in cells if treated(cell.material)]
+        if hits:
+            parts.append(f"{CORNER_WORDS[corner]}{'整面' if len(cells) == 1 else f' {len(hits)} 塊'}")
+        elif corner in own and treated(own[corner].material):
+            parts.append(f"{CORNER_WORDS[corner]}整面")
     words = "貼了吸音材料：" + "、".join(parts) if parts else "牆面都是原樣，沒貼吸音材料"
     return words if zone_areas(scheme).known else f"{words}（面積算不出來）"

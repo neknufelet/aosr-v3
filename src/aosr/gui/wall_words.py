@@ -72,6 +72,18 @@ def front_wall(scheme: Scheme) -> str | None:
 CORNER_WORDS = {"front_left": "左前斜牆", "front_right": "右前斜牆", "back_left": "左後斜牆", "back_right": "右後斜牆"}
 
 
+def corner_zone_words(corner: str, zone: str) -> str:
+    """斜牆分區給人看的名字（#2026 第三棒）：「左後斜牆（a 區）」，不露角名與子圖層名。"""
+    return f"{CORNER_WORDS[corner]}（{zone} 區）"
+
+
+def corner_zone_names(scheme: Scheme) -> dict[str, str]:
+    """方案裡每一區斜牆分區的子圖層名（「角名.區代號」，構造註記與實測接縫記在這個名下）→ 給人看的名字；沒分區是空的。"""
+    plan = scheme.scene.plan
+    return {f"{corner}.{zone.id}": corner_zone_words(corner, zone.id)
+            for corner, zones in ((plan.corner_zones if plan is not None else None) or {}).items() for zone in zones}
+
+
 def reflection_words(scheme: Scheme) -> dict[str, str]:
     """反射路徑經過的每一面給人看的名字：六面牆照 wall_words，非長方形的四面斜牆照角名，打到家具寫「家具」。
 
@@ -115,3 +127,11 @@ def draft_wall_words(document: object) -> dict[str, str]:
     這四格本身驗不過照座標名。"""
     layout = draft_layout(document)
     return dict(WALLS) if layout is None else wall_words(layout)
+
+
+def face_words(scheme: Scheme) -> dict[str, str]:
+    """六面的牆名（:func:`wall_words`）加上切了分區的斜牆（「左前斜牆」）：第三階段的面片名照這一份叫；
+    沒有斜牆分區的方案跟 :func:`wall_words` 逐字相同。"""
+    plan = scheme.scene.plan
+    zoned = (plan.corner_zones if plan is not None else None) or {}
+    return wall_words(scheme) | {corner: CORNER_WORDS[corner] for corner in CORNER_WORDS if corner in zoned}

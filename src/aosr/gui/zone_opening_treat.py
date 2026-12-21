@@ -117,6 +117,10 @@ def zone_opening_routes(data_dir: Path, lock: AbstractContextManager[object], *,
 
 def zone_change_routes(data_dir: Path, lock: AbstractContextManager[object], *, capabilities: CapabilityTable,
                        directivity: DirectivityDefaults) -> list[Route]:
-    """分區頁換材料的兩條入口一起登記：換一區、一批（``zone_modes``）與門窗的可拆做法（這一支）。"""
+    """分區頁換材料的兩條入口一起登記：換一區、一批（``zone_modes``）與門窗的可拆做法（這一支）；
+    切斜牆（#2026 第三棒，``corner_zone_edit``）也在這裡登記。"""
+    from aosr.gui.corner_zone_edit import corner_zone_routes
+
     return [*zone_material_routes(data_dir, lock, capabilities=capabilities, directivity=directivity),
-            *zone_opening_routes(data_dir, lock, capabilities=capabilities, directivity=directivity)]
+            *zone_opening_routes(data_dir, lock, capabilities=capabilities, directivity=directivity),
+            *corner_zone_routes()]

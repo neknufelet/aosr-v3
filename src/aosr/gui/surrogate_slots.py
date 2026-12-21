@@ -27,6 +27,7 @@ from aosr.gradient.surrogate_files import MODEL_FILE
 from aosr.gradient.surrogate_scoring_change import RECEIPT_UNREADABLE, receipt_scoring_problems, recorded_basis
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme, effective_scene_plan
 
@@ -57,9 +58,14 @@ def slot_document(scheme: Scheme) -> dict[str, object]:
         "low_frequency_axis": None if scene.low_frequency_axis is None else scene.low_frequency_axis.value,
         # 非長方形房間（#1403 第四刀 e3）：平面決定網格，斜牆材質疊進替身（固定圖層）；長方體與全零平面照舊。
         **({} if plan is None else {
-            "plan": plan.model_dump(mode="json", exclude={"corner_materials"}),
+            "plan": plan.model_dump(mode="json", exclude={"corner_materials", "corner_zones"}),
             "corner_materials": {name: item.material.model_dump(mode="json")
                                  for name, item in sorted((plan.corner_materials or {}).items())}}),
+        # 斜牆分區（#2026 第三棒）每一區是替身的設計面片（同六面的矩形）：只看切法（代號、u、v），材料與散射不進格子；
+        # 沒切分區的方案沒有這一格，格子代號逐位不變。
+        **({} if plan is None or not plan.corner_zones else {
+            "corner_partitions": {corner: [[cell.id, list(cell.u_m), list(cell.v_m)] for cell in cells]
+                                  for corner, cells in ordered_corner_zones(plan.corner_zones)}}),
         **({} if scheme.purpose == UNMARKED_PURPOSE else {"purpose": scheme.purpose}),
     }
 
