@@ -35,12 +35,13 @@ from typing import Final, Literal, NamedTuple, cast
 import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+from aosr.gradient.boundary import is_corner_surface, scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_areas import Triangle, ZoneAreas, ZoneKey, zone_areas
 from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
@@ -196,6 +197,8 @@ def _zones(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFram
     searched: list[ZoneFrame] = []
     others: list[ZoneFrame] = []
     for surface in surface_ids(scheme_patch_keys(scheme)):
+        if is_corner_surface(surface):  # 斜牆分區另外收（``_corner_frames``）
+            continue
         wall, separator, key = surface.partition("@")
         width, height = _size(scheme, wall)
         u, v = (0.0, width), (0.0, height)
@@ -207,6 +210,20 @@ def _zones(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFram
         if not wall_modes:
             continue
         (searched if wall_modes[key if separator else WHOLE_WALL_KEY] == "search" else others).append(ZoneFrame(surface, wall, u, v))
+    return searched, others
+
+
+def _corner_frames(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFrame], list[ZoneFrame]]:
+    """斜牆分區（#2026 第三棒）的（最佳化材料的區, 其餘的區），照命令列面片的順序；框是斜牆自己的座標
+    （u 沿斜牆寬、從前牆或後牆那一端量起，v 是房高）。"""
+    modes = effective_modes(design, scheme)
+    plan = scheme.scene.plan
+    searched: list[ZoneFrame] = []
+    others: list[ZoneFrame] = []
+    for corner, cells in ordered_corner_zones(plan.corner_zones if plan is not None else None):
+        for cell in cells:
+            mode = modes.get(corner, {}).get(cell.id)
+            (searched if mode == "search" else others).append(ZoneFrame(f"{corner}@{cell.id}", corner, cell.u_m, cell.v_m))
     return searched, others
 
 
@@ -402,6 +419,10 @@ def drawn_partners(scheme: Scheme, frame: Frame, added: ZoneFrame | None = None)
         if other:
             partners[zone.surface] = other.surface
             partners[other.surface] = zone.surface
+    # 斜牆分區（#2026 第三棒）：切法左右對稱的兩面斜牆，同一代號的兩區互為鏡像；軸不在正中時跟側牆一樣不配。
+    if frame.axis.centred:
+        from aosr.gui.zone_symmetry_corners import corner_partners, corner_zone_surfaces
+        partners.update(corner_partners(scheme, corner_zone_surfaces(scheme)))
     return partners
 
 
@@ -678,7 +699,9 @@ def _shell_differs(areas: ZoneAreas | None, first: ZoneFrame, second: ZoneFrame,
 def _missing_walls(scheme: Scheme) -> tuple[str, ...]:
     """命令列面片列得到、設計設定卻沒有的牆（舊格式方案少寫一面）：照 ``surface_ids`` 的面序回代號清單。"""
     modes = effective_modes(None, scheme)
-    walls = dict.fromkeys(surface.partition("@")[0] for surface in surface_ids(scheme_patch_keys(scheme)))  # 同一面多區只列一次
+    # 同一面多區只列一次；斜牆分區（#2026 第三棒）不是六面的一面，不在這裡核。
+    walls = dict.fromkeys(surface.partition("@")[0] for surface in surface_ids(scheme_patch_keys(scheme))
+                          if not is_corner_surface(surface))
     return tuple(wall for wall in walls if wall not in modes)
 
 
@@ -689,13 +712,14 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
         listed = "、".join(wall_words(scheme)[wall] for wall in missing)
         reason = f"方案還沒填{listed}的材料，先填齊六面才能配對"
         return Symmetry(enabled=symmetry_on(design), reason=reason)
-    zones, others = _zones(scheme, design)
-    searched = tuple(zone.surface for zone in zones)
+    # 斜牆分區另外收、另外配（``_corner_pairs``）：鏡像落在對面那一角，不照六面的翻法。
+    (zones, others), corners = _zones(scheme, design), _corner_frames(scheme, design)
+    searched = tuple(zone.surface for zone in (*zones, *corners[0]))
     if not symmetry_on(design):
-        return Symmetry(enabled=False, searched=searched, alone=len(zones))
+        return Symmetry(enabled=False, searched=searched, alone=len(searched))
     axis = symmetry_axis(scheme)
     if isinstance(axis, str):
-        return Symmetry(enabled=True, reason=axis, searched=searched, alone=len(zones))
+        return Symmetry(enabled=True, reason=axis, searched=searched, alone=len(searched))
     frame = Frame(scheme, axis)
     areas = zone_areas(scheme) if scheme.scene.plan is not None else None
     pairs: list[Pair] = []
@@ -745,5 +769,65 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
             used.update((zone.surface, other.surface))
             missed.append(_position_miss(frame, zone, other, scheme, design, check))
     missed.extend(_lone_miss(frame, zone, others) for zone in zones if zone.surface not in used)
-    return Symmetry(enabled=True, axis=axis, searched=searched, pairs=tuple(pairs), missed=tuple(missed),
-                    centred=tuple(centred), alone=len(zones) - 2 * len(pairs))
+    return _with_corners(Symmetry(enabled=True, axis=axis, searched=searched, pairs=tuple(pairs), missed=tuple(missed),
+                                  centred=tuple(centred)), _corner_pairs(scheme, design, axis, *corners, check))
+
+
+def _with_corners(found: Symmetry, corners: tuple[list[Pair], list[Missed]]) -> Symmetry:
+    """六面的配對結果接上斜牆分區的（成對的、沒配成的排在後面），各自調的區數照全部最佳化材料的區重算。"""
+    pairs = (*found.pairs, *corners[0])
+    return found.model_copy(update={"pairs": pairs, "missed": (*found.missed, *corners[1]),
+                                    "alone": len(found.searched) - 2 * len(pairs)})
+
+
+def _corner_pairs(scheme: Scheme, design: DesignSettings | None, axis: Axis, searched: list[ZoneFrame],
+                  others: list[ZoneFrame], check: SettingsCheck) -> tuple[list[Pair], list[Missed]]:
+    """斜牆分區的配對（#2026 第三棒）：兩面斜牆切法左右對稱（引擎開跑前那一套斜牆檢查過得了）時，同一代號的兩區
+    都最佳化材料、設定也一樣才成一對；軸不在房間正中時跟左右側牆一樣不配。"""
+    from aosr.gui.zone_symmetry_corners import corner_miss_words, symmetric_corner_pairs, twin_surface
+    from aosr.reporting.stage_three_plan import CORNER_PAIRS
+
+    mine = searched
+    if not mine:
+        return [], []
+    symmetric = symmetric_corner_pairs(scheme)
+    by_surface = {zone.surface: zone for zone in mine}
+    rest = {zone.surface for zone in others}
+    pairs: list[Pair] = []
+    missed: list[Missed] = []
+    used: set[str] = set()
+    for zone in mine:
+        if zone.surface in used:
+            continue
+        used.add(zone.surface)
+        twin = twin_surface(zone.surface)
+        pair = next(item for item in CORNER_PAIRS if zone.wall in item)
+        if not axis.centred:
+            missed.append(Missed(first=zone.surface, kind="side_walls", summary=_SIDES_SUMMARY, reason=SIDES_NOT_MIRRORED,
+                                 detail=f"{{first}} 在斜牆上，但{SIDES_NOT_MIRRORED}，所以沒有對象可以配。"))
+        elif not symmetric.get(pair, False):
+            summary, reason, detail = corner_miss_words(scheme, zone.surface)
+            missed.append(Missed(first=zone.surface, kind="no_zone", summary=summary, reason=reason, detail=detail))
+        elif twin in by_surface:
+            used.add(twin)
+            other = by_surface[twin]
+            refused = _backing_differs(scheme, design, zone, other) or check(zone.surface, other.surface)
+            if refused is None:
+                pairs.append(Pair(first=zone.surface, second=other.surface))
+            elif isinstance(refused, Unchecked):
+                missed.append(Missed(first=zone.surface, second=other.surface, kind="settings", summary=_UNCHECKED_SUMMARY,
+                                     reason=refused.reason, detail=f"{{first}} 和 {{second}} 的位置對上了，但{refused.because}"))
+            else:
+                missed.append(Missed(first=zone.surface, second=other.surface, kind="settings",
+                                     summary=f"{refused}，各自調；兩區設成一樣就配成一對", reason=refused,
+                                     detail=f"{{first}} 和 {{second}} 的位置對上了，但{refused}。兩區設成一樣就會配成一對。"))
+        elif twin in rest:
+            missed.append(Missed(first=zone.surface, other=twin, kind="not_search",
+                                 summary="對稱軸另一邊那一區不是最佳化材料，各自調；兩區都改成最佳化材料才配對",
+                                 reason="鏡像位置那一區不是最佳化材料",
+                                 detail="{first} 對到對稱軸另一邊是 {other}，但 {other} 是指定材料或初始材質，不是最佳化材料。"
+                                        "把 {other} 也改成最佳化材料，兩區就配成一對。"))
+        else:
+            summary, reason, detail = corner_miss_words(scheme, zone.surface)
+            missed.append(Missed(first=zone.surface, kind="no_zone", summary=summary, reason=reason, detail=detail))
+    return pairs, missed

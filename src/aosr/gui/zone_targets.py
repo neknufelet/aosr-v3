@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
 from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
-from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, Placement, placement
+from aosr.geometry.plan_walls import CORNERS
+from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID, WALLS, Placement, placement
 from aosr.gui.zone_construction import OriginalReader
 from aosr.materials.library import LibraryEntry, builtin_entries, catalog_stand_in
 
@@ -68,7 +69,9 @@ def wrong_face(targets: DepthTargets, wall: str, code: str) -> Placement | None:
     if entry is None:
         return None
     found = placement(entry)
-    return None if wall in found.surfaces else found
+    # 斜牆（#2026 第三棒）是直立的牆：能用在牆上的就能用在斜牆上，照第一面直立牆判。
+    face = WALLS[0] if wall in CORNERS else wall
+    return None if face in found.surfaces else found
 
 
 def default_candidates(targets: DepthTargets, wall: str | None = None) -> tuple[str, ...]:

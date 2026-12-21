@@ -430,13 +430,15 @@ def fill_corner_materials(
     raw_materials = result_plan.get("corner_materials")
     materials = cast(dict[str, object], raw_materials) if isinstance(raw_materials, dict) else {}
     picked = resolved_picks(result, settings)
-    materials = {corner: value for corner, value in materials.items() if corner in picked}
+    # 切了分區的斜牆（#2026 第三棒）每一區自己有材料，不補整面材質（兩者只能有一個）。
+    zoned = set(plan.corner_zones or {})
+    materials = {corner: value for corner, value in materials.items() if corner in picked and corner not in zoned}
     zones_by_wall = cast(dict[str, object], result["scene"]).get("surface_zones_by_wall")
     zones_by_wall = zones_by_wall if isinstance(zones_by_wall, dict) else {}
     active_library = builtin_entries() if library is None else library
     is_opening = opening_matcher(active_library)
     frame = plan.frame(room)
-    for corner in sorted(cut):
+    for corner in sorted(cut - zoned):
         if corner in picked:
             continue
         side = frame.box_wall(corner)

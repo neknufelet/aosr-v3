@@ -32,11 +32,12 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui import reference_only
 from aosr.gui.labels import LABELS, WALLS
-from aosr.gui.wall_words import wall_words
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
 from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
 from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
+from aosr.gui.zone_result_corners import CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
@@ -146,6 +147,10 @@ class BaselineCorner:
     height_m: float
     design_scattering: MaterialScattering | None = None
     baseline_scattering: MaterialScattering | None = None
+    # 斜牆分區（#2026 第三棒）的一區：區代號、斜牆座標（u 從前牆或後牆那一端量起、v 是離地高度）；整面一種材質的斜牆是 None。
+    zone_id: str | None = None
+    u_m: tuple[float, float] | None = None
+    v_m: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -166,9 +171,10 @@ class Baseline:
 
 
 def is_zoned(scheme: Scheme) -> bool:
-    """有任何一面牆切了矩形才是分區方案；只有整面一區的方案不出這一節。"""
-    return any(isinstance(zone, RectangleZone)
-               for zones in (scheme.scene.surface_zones_by_wall or {}).values() for zone in zones)
+    """有任何一面牆切了矩形（或切了分區的斜牆，#2026 第三棒）才是分區方案；只有整面一區的方案不出這一節。"""
+    plan = scheme.scene.plan
+    return bool(plan is not None and plan.corner_zones) or any(
+        isinstance(zone, RectangleZone) for zones in (scheme.scene.surface_zones_by_wall or {}).values() for zone in zones)
 
 
 def _box(zone: SurfaceZone, size: tuple[float, float]) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -223,7 +229,8 @@ def plan_shape(plan: RoomPlan | None) -> dict[str, object] | None:
                  for value in (corner.along_end_m, corner.along_side_m))
     if not any((*sides, *cuts)):
         return None
-    return plan.model_dump(mode="json", exclude={"corner_materials"})
+    # 斜牆分區（#2026 第三棒）的材料也不算形狀：斜牆整面給材質或切了分區，平面一樣就是同一個形狀。
+    return plan.model_dump(mode="json", exclude={"corner_materials", "corner_zones"})
 
 
 def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequence[SurfaceZone]],
@@ -236,7 +243,8 @@ def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequ
     found: dict[CornerName, PlanCornerMaterial] = dict(given or {})
     frame = plan.frame(room)
     cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
-    for corner in sorted(cut - set(found)):
+    # 切了分區的斜牆（#2026 第三棒）每一區自己有材料，不跟側牆補。
+    for corner in sorted(cut - set(found) - set(plan.corner_zones or {})):
         zones = tuple(zones_by_wall.get(frame.box_wall(corner), ()))
         if len(zones) == 1 and isinstance(zones[0], WholeWallZone):
             try:
@@ -292,10 +300,14 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
 
 def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
                      scattering_by_wall: Mapping[str, float] | None,
-                     corners: Mapping[CornerName, PlanCornerMaterial] | None) -> Scheme:
+                     corners: Mapping[CornerName, PlanCornerMaterial] | None,
+                     corner_rows: tuple[CornerZoneBaseline, ...] = ()) -> Scheme:
     plan = design.scene.plan
     if plan is not None:
-        plan = plan.model_copy(update={"corner_materials": None if corners is None else dict(corners)})
+        laid = laid_corner_zones(corner_rows, plan)
+        # 切了分區的斜牆照分區換回原牆，不再另給整面材質（兩者只能有一個）。
+        kept = None if corners is None else {name: item for name, item in corners.items() if name not in (laid or {})}
+        plan = plan.model_copy(update={"corner_materials": kept or None, "corner_zones": laid})
         refused = plan_zone_text(plan, design.scene.room_m, zones)
         if refused is not None:
             raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{refused}")
@@ -358,15 +370,33 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
     plan, room = design.scene.plan, design.scene.room_m
     built: tuple[BaselineCorner, ...] = ()
     corner_changed = False
+    zoned = _corner_zone_rows(design, original, settings)
     if plan is not None:
         designed = _filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
         based = _filled_corners(plan, room, laid_by_wall, corners)
-        corner_changed = designed != based
-        built = _corner_rows(plan, room, designed, based)
-    return Baseline(_baseline_scheme(design, laid_by_wall, walls, corners), tuple(rows),
+        corner_changed = designed != based or any(
+            row.design != row.baseline or row.design_scattering != row.baseline_scattering for row in zoned)
+        built = _corner_rows(plan, room, designed, based) + tuple(
+            BaselineCorner(row.corner, row.design, row.baseline, row.area_m2, row.ends_m, room.Lz, row.design_scattering,
+                           row.baseline_scattering, row.zone_id, row.u_m, row.v_m) for row in zoned)
+    return Baseline(_baseline_scheme(design, laid_by_wall, walls, corners, zoned), tuple(rows),
                     original.scheme_id if original is not None else None,
                     dict(walls or {}) != dict(design.scene.scattering_by_wall or {}),
                     corner_changed, built)
+
+
+def _corner_zone_rows(design: Scheme, original: OriginalWalls | None,
+                      settings: DesignSettings | None) -> tuple[CornerZoneBaseline, ...]:
+    """斜牆分區每一區的基準（#2026 第三棒）；原方案的斜牆鋪不上就照六面的說法拒收。"""
+    try:
+        if original is None:
+            return corner_zone_baselines(design, settings)
+        filled = (None if original.plan is None else
+                  _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials))
+        return corner_zone_baselines(design, settings, original_plan=original.plan, original_filled=filled,
+                                     original_id=original.scheme_id)
+    except CornerBaselineRefused as exc:
+        raise BaselineRefused(str(exc)) from exc
 
 
 def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanCornerMaterial],
@@ -453,7 +483,11 @@ def candidate_unseen(scheme: Scheme, settings: DesignSettings | None, library: S
     entries = {entry.id: entry for entry in library if fixed_surface(entry) is not None}
     current = {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): _bare(zone.material)
                for wall, zones in zones_by_wall.items() for zone in zones}
-    fixed_by_zone, names = _planned_fixed(planned), wall_words(scheme)
+    plan = scheme.scene.plan
+    # 斜牆分區（#2026 第三棒）也是區：現在的牆照那一區，名字叫「左前斜牆」，不露角名。
+    current |= {(str(corner), cell.id): _bare(cell.material)
+                for corner, cells in ((plan.corner_zones if plan is not None else None) or {}).items() for cell in cells}
+    fixed_by_zone, names = _planned_fixed(planned), wall_words(scheme) | CORNER_WORDS
     found: list[str] = []
     for wall, zones in effective_modes(settings, scheme).items():
         for zone, mode in zones.items():
@@ -612,6 +646,44 @@ def zone_rows(baseline: Baseline, settings: DesignSettings | None, scheme: Schem
             baseline_source=_source_text(zone, baseline.original_scheme_id) if baseline_known else "—",
             changed=changed, design_facts=material_facts(zone.design, names),
             baseline_facts=material_facts(zone.baseline, names) if changed else MaterialFacts()))
+    return (*rows, *_corner_zone_table(baseline, modes, names, baseline_known=baseline_known))
+
+
+def _corner_source_text(corner: BaselineCorner, original: str | None) -> str:
+    """斜牆一區的基準從哪裡來（同六面的 :func:`_source_text` 說法）。"""
+    if corner.design == corner.baseline:
+        if corner.design_scattering != corner.baseline_scattering:
+            return "材料一樣、散射不一樣"
+        return "兩邊一樣：原方案這一區就是這個材料" if original is not None else "兩邊一樣：這一區沒有加貼的層，當成沒動"
+    return f"照原方案「{original}」那一區" if original is not None else "拆掉這一區加貼的層"
+
+
+def _corner_zone_table(baseline: Baseline, modes: Mapping[str, Mapping[str, str]], names: Sequence[LibraryEntry], *,
+                       baseline_known: bool) -> tuple[ZoneRow, ...]:
+    """斜牆分區（#2026 第三棒）每一區一列，接在六面後面：位置照斜牆座標（沿斜牆從前牆或後牆那一端量、高度），
+    面積是那一區的寬乘高（一面斜牆各區加總正好是斜牆寬×房高）。"""
+    rows = []
+    for corner in baseline.corners:
+        if corner.zone_id is None or corner.u_m is None or corner.v_m is None:
+            continue
+        (u0, u1), (v0, v1) = corner.u_m, corner.v_m
+        mode = modes.get(corner.corner, {}).get(corner.zone_id)
+        changed = baseline_known and (corner.design != corner.baseline or corner.design_scattering != corner.baseline_scattering)
+        base = corner.baseline if corner.baseline is not None else corner.design
+        rows.append(ZoneRow(
+            wall=CORNER_WORDS[corner.corner], zone=_zone_name(corner.zone_id),
+            place=f"沿斜牆 {u0:.2f}–{u1:.2f}、高度 {v0:.2f}–{v1:.2f}",
+            size=f"{u1 - u0:.2f} × {v1 - v0:.2f} m", area=f"{corner.area_m2:.2f} m²",
+            mode=MODE_WORDS[mode] if mode in MODE_WORDS else "—",
+            design=(original_wall_words(corner.design, names) if mode == "keep_original"
+                    else zone_material_words(corner.design, names)),
+            design_detail=material_brief(corner.design, rounded_number),
+            design_plain="" if mode == "keep_original" else plain_words(corner.design, names),
+            baseline=("—" if not baseline_known else original_wall_words(base, names) if changed else "同左"),
+            baseline_detail=material_brief(base, rounded_number) if changed else "",
+            baseline_source=_corner_source_text(corner, baseline.original_scheme_id) if baseline_known else "—",
+            changed=changed, design_facts=material_facts(corner.design, names),
+            baseline_facts=material_facts(base, names) if changed else MaterialFacts()))
     return tuple(rows)
 
 

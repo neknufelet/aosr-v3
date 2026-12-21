@@ -61,7 +61,7 @@ from aosr.gui.problem_text import checked_scheme
 from aosr.gui.proc_locks import has_flock, read_proc_locks
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import CornerName
+from aosr.physics.report_plan import CornerName, ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
@@ -239,10 +239,18 @@ Places = dict[str, dict[str, list[list[float]]]]
 
 
 def zone_places(scheme: Scheme) -> Places:
-    """方案每一面牆每一個矩形分區的位置；整面一區的牆沒有位置。"""
+    """方案每一面牆每一個矩形分區的位置；整面一區的牆沒有位置。切了分區的斜牆（#2026 第三棒）接在後面，鍵是角名。"""
     zones_by_wall = scheme.scene.surface_zones_by_wall or {}
-    return {wall: {zone.id: [list(zone.u_m), list(zone.v_m)] for zone in zones if isinstance(zone, RectangleZone)}
-            for wall, zones in zones_by_wall.items()}
+    return {**{wall: {zone.id: [list(zone.u_m), list(zone.v_m)] for zone in zones if isinstance(zone, RectangleZone)}
+               for wall, zones in zones_by_wall.items()},
+            **{corner: {zone.id: [list(zone.u_m), list(zone.v_m)] for zone in zones}
+               for corner, zones in corner_zone_cells(scheme)}}
+
+
+def corner_zone_cells(scheme: Scheme) -> tuple[tuple[str, tuple[RectangleZone, ...]], ...]:
+    """方案裡切了分區的斜牆（角照 CORNERS、區照方案）；沒有平面或都沒切是空的。"""
+    plan = scheme.scene.plan
+    return () if plan is None else tuple((str(corner), cells) for corner, cells in ordered_corner_zones(plan.corner_zones))
 
 
 def read_places(data_dir: Path, scheme_id: str) -> Places | None:
@@ -328,10 +336,12 @@ def zone_keys(scheme: Scheme) -> dict[str, list[str]]:
     六面都是整面固定阻抗的方案存檔時會折回六個數字（沒有分區清單），那六面也各算整面一區。
     """
     zones_by_wall = scheme.scene.surface_zones_by_wall
+    # 切了分區的斜牆（#2026 第三棒）每一區也是一區，鍵是角名、區代號照方案，接在六面後面（同 ``scheme_patch_keys``）。
+    corners = {corner: [zone.id for zone in zones] for corner, zones in corner_zone_cells(scheme)}
     if zones_by_wall is None:
-        return {wall: [WHOLE_WALL_KEY] for wall in scheme.scene.impedance_pa_s_per_m_by_wall or {}}
-    return {wall: [zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY for zone in zones]
-            for wall, zones in zones_by_wall.items()}
+        return {**{wall: [WHOLE_WALL_KEY] for wall in scheme.scene.impedance_pa_s_per_m_by_wall or {}}, **corners}
+    return {**{wall: [zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY for zone in zones]
+               for wall, zones in zones_by_wall.items()}, **corners}
 
 
 def mismatches(settings: DesignSettings, scheme: Scheme, *, face_name: Callable[[str], str] | None = None) -> list[str]:

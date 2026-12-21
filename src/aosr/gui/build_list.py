@@ -170,8 +170,11 @@ def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
                                     polygon_m=_clipped_polygon(baseline.scheme, zone.wall, zone.u_m, zone.v_m)),
                          zone.design_scattering, scattering_known=True, area_known=zone.area_known)
                   for zone in baseline.zones if zone.design != zone.baseline and (not zone.area_known or zone.area_m2 > 0.0))
+    # 斜牆分區（#2026 第三棒）每一區一塊：兩端是那一區在地板上的兩點，u 沿這一段量（0 到區寬）、v 照那一區的高度。
     corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
-        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m),
+        wall=corner.corner,
+        u_m=(0.0, corner.u_m[1] - corner.u_m[0]) if corner.u_m is not None else (0.0, corner.area_m2 / corner.height_m),
+        v_m=corner.v_m if corner.v_m is not None else (0.0, corner.height_m), ends_m=corner.ends_m),
         corner.design_scattering, scattering_known=True)
         for corner in baseline.corners if (corner.design != corner.baseline
             or scattering_numbers(corner.design_scattering) != scattering_numbers(corner.baseline_scattering)) and corner.area_m2 > 0.0)

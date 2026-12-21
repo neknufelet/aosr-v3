@@ -36,8 +36,8 @@ class ZoneAreas(dict[tuple[str, str], float]):
 
 def zone_areas(scheme: Scheme) -> ZoneAreas:
     """（外框牆名, 區代號）對真的在房間殼上的面積（平方公尺）；整面一區的代號是 :data:`WHOLE_WALL_KEY`。
-    整塊被平面裁掉的區不在裡面（面積當 0）。切出來的斜牆自己給了材質就不算哪一面外框牆的區；沒給的跟它那一側的
-    外框牆同一種材料（``PlanLayerMaterials``），面積算進那一面的整面一區。
+    整塊被平面裁掉的區不在裡面（面積當 0）。切出來的斜牆自己給了材質就不算哪一面外框牆的區；切了分區的斜牆每一區記在
+    （角名, 區代號）下；都沒給的跟它那一側的外框牆同一種材料（``PlanLayerMaterials``），面積算進那一面的整面一區。
     房間殼建不起來時回 known=False，呼叫端要明說面積算不出來，不能當成零或拿矩形框補。"""
     scene = scheme.scene
     zones = scene.surface_zones_by_wall or {}
@@ -62,6 +62,7 @@ def _plan_areas(scheme: Scheme) -> ZoneAreas:
     scene = scheme.scene
     assert scene.plan is not None
     own = set(scene.plan.corner_materials or {})
+    zoned = set(scene.plan.corner_zones or {})
     room = PlanRoom.of(scene.plan, scene.room_m, scene.surface_zones_by_wall or {})
     faces = plan_faces(room)
     found: dict[ZoneKey, float] = {}
@@ -71,7 +72,9 @@ def _plan_areas(scheme: Scheme) -> ZoneAreas:
         wall = plan_wall_of(layer)
         if wall in CORNERS and wall in own:
             continue
-        key = (room.frame.box_wall(wall), zone_of(layer) or WHOLE_WALL_KEY)
+        # 斜牆分區（#2026 第三棒）：面積記在（角名, 區代號）下，不跟側牆同代號的區撞在一起。
+        owner = wall if wall in zoned else room.frame.box_wall(wall)
+        key = (owner, zone_of(layer) or WHOLE_WALL_KEY)
         found[key] = found.get(key, 0.0) + float(area)
         points = tuple((float(point[0]), float(point[1]), float(point[2])) for point in faces.corners[index])
         shapes.setdefault(key, []).append(cast(Triangle, points))
@@ -87,10 +90,14 @@ def draft_zone_areas(document: Mapping[str, object]) -> dict[str, dict[str, floa
     except ValidationError:
         return {}
     areas = zone_areas(scheme)
-    return {wall: {(zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY):
-                   (areas.get((wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY), 0.0)
-                    if areas.known else None) for zone in zones}
-            for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}
+    found = {wall: {(zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY):
+                    (areas.get((wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY), 0.0)
+                     if areas.known else None) for zone in zones}
+             for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}
+    plan = scheme.scene.plan
+    for corner, cells in ((plan.corner_zones if plan is not None else None) or {}).items():
+        found[corner] = {cell.id: areas.get((corner, cell.id), 0.0) if areas.known else None for cell in cells}
+    return found
 
 
 def zone_has_area(areas: ZoneAreas | Mapping[str, Mapping[str, float | None]], wall: str, zone: str) -> bool:

@@ -62,10 +62,10 @@ from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
-from aosr.gui.wall_words import wall_words
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_construction import OriginalReader
-from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, effective_modes, mismatches
+from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, corner_zone_cells, effective_modes, mismatches
 from aosr.gui.zone_limit_context import effective_zones, expanded_zones, has_effective_area
 from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
@@ -74,6 +74,7 @@ from aosr.gui.zone_limits import (
 from aosr.gui.zone_result import BaselineRefused
 from aosr.gui.zone_targets import catalog_candidates, catalog_refusal, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
+from aosr.gui.zone_symmetry_corners import corner_projections
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
 from aosr.materials.search_library import PresetMaterial
@@ -170,17 +171,20 @@ def _refuse_backing_mount(design: DesignSettings | None, request: GradientReques
 
 
 def _zone_materials(scheme: Scheme, design: DesignSettings | None) -> dict[tuple[str, str], object]:
-    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面數字沿用原牆入口展開。"""
+    """方案每一區現在的材料（背後換過的區，扣深度要量它，#1330）；六面數字沿用原牆入口展開。
+    切了分區的斜牆（#2026 第三棒）每一區照方案那一區的材料，鍵是（角名, 區代號）。"""
+    corners: dict[tuple[str, str], object] = {(corner, cell.id): cell.material
+                                              for corner, cells in corner_zone_cells(scheme) for cell in cells}
     if scheme.scene.surface_zones_by_wall is None and not any(
             item.mode == "search" and item.backing_entry is not None
             for zones in (design.zones if design is not None else {}).values() for item in zones.values()):
-        return {}
+        return corners
     try:
         zones = expanded_zones(scheme)
     except BaselineRefused as exc:
         raise PlanRefused(f"這份方案的牆面材料還原不出來：{exc.__cause__ or exc}") from exc
-    return {(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
-            for wall, items in zones.items() for item in items}
+    return {**{(wall, item.id if isinstance(item, RectangleZone) else WHOLE_WALL_KEY): item.material
+               for wall, items in zones.items() for item in items}, **corners}
 
 
 def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]],
@@ -487,7 +491,7 @@ def draft_symmetry(document: object, design_value: object,
     result = pair_zones(scheme, design, check)
     frame = Frame(scheme, result.axis) if result.axis else None
     return {"available": True, **result.model_dump(mode="json"), "partners": drawn_partners(scheme, frame) if frame else {},
-            "projections": {wall: frame.projection(wall) for wall in frame.sizes} if frame else {},
+            "projections": {**{wall: frame.projection(wall) for wall in frame.sizes}, **corner_projections(scheme)} if frame else {},
             "placement_refusals": {z.surface: refused[1] for z in drawn_frames(scheme)
                                    if (refused := frame.mirror_refusal(z))} if frame else {},
             "pair_within_m": PAIR_WITHIN_M, "ranges_differ": _TIE_WORDS["可調範圍"]}
@@ -525,7 +529,7 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     if problems:
         raise PlanRefused("設計設定跟方案對不上（" + "；".join(problems) + "），先在立面圖重存每一區的做法")
     targets_for_depth = depth_targets if depth_targets is not None else builtin_depth_targets(settings)
-    names = wall_words(scheme)
+    names = wall_words(scheme) | CORNER_WORDS
     document = scheme.model_dump(mode="json")
     areas = draft_zone_areas(document)
     # 門窗那一區預設只准可拆的做法（#1979）：沒寫清單的收窄成「不貼」加說好的活動板；寫了貼死的由下面的限制檢查拒收。
