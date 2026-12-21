@@ -47,7 +47,7 @@ def construction_notes(result: SchemeResult) -> tuple[str, ...]:
                                           merged.get(wall.wall_name(), ())))
     plan = result.scheme.scene.plan
     corners = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
-    zoned = dict((plan.corner_zones if plan is not None else None) or {})
+    zoned = {str(name): cells for name, cells in ((plan.corner_zones if plan is not None else None) or {}).items()}
     for corner in CORNERS:
         if corner in merged:
             item = corners.get(corner)

@@ -121,9 +121,10 @@ def _screen_order(wall: str, entry: Mapping[str, object], flip_u: bool | None = 
 def _corner_flip(document: Mapping[str, object], corner: str) -> bool | None:
     """斜牆畫面左右翻不翻（同 :func:`face_labels` 的 ``flip_u``）；房間或平面還沒填好回 None。"""
     try:
-        return face_labels(document, draft_room(dict(document))).get(corner, {}).get("flip_u")
+        label = face_labels(document, draft_room(dict(document))).get(corner)
     except ZoneCutError:
         return None
+    return label.get("flip_u") if label is not None else None
 
 
 def block_numbers(document: Mapping[str, object], wall: str) -> dict[str, int]:

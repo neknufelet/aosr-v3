@@ -328,7 +328,7 @@ def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
         laid = laid_corner_zones(corner_rows, plan)
         # 切了分區的斜牆照分區換回原牆，不再另給整面材質（兩者只能有一個）。
         kept = None if corners is None else {name: item for name, item in corners.items() if name not in (laid or {})}
-        plan = plan.model_copy(update={"corner_materials": kept or None, "corner_zones": laid})
+        plan = plan.model_copy(update={"corner_materials": kept, "corner_zones": laid})
         refused = plan_zone_text(plan, design.scene.room_m, zones)
         if refused is not None:
             raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{refused}")
