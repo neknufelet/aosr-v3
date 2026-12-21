@@ -23,7 +23,9 @@ from starlette.routing import Route
 from aosr.geometry.shoebox import Room
 from aosr.gui.wall_words import CORNER_WORDS
 from aosr.gui.zone_edit import MAX_BOXES, MIN_SIDE_M, WHOLE_WALL_KEY, CutBox, ZoneCutError, cut_wall, draft_room
-from aosr.physics.report_plan import CornerName, RoomPlan, corner_widths
+from aosr.physics.report_plan import (
+    CornerName, PlanCorner, RoomPlan, corner_widths, plan_input_text, plan_limits, room_dimension_text,
+)
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import FILL_PREFIX
 from aosr.reporting.stage_three_plan import MIRROR_CORNER, mirrored_corner_zones
@@ -185,15 +187,30 @@ def _at(value: float, old: float, new: float) -> float:
     return new if value == old else value * new / old
 
 
+def _removed(plan: RoomPlan, corner: str) -> bool:
+    """這一角的切角真的拿掉了（有一條腿歸零，引擎照「有一邊是零」當沒切）。斜邊短於最短牆長、兩條腿都還在的不算：
+    那是還沒改完或改太短，分區留著，平面檢查會講（#2063 R1 第 1 項）。"""
+    cut = cast(PlanCorner, getattr(plan, corner))
+    tolerance = plan_limits().tolerance_m
+    return cut.along_end_m <= tolerance or cut.along_side_m <= tolerance
+
+
 def resized_corners(document: Mapping[str, object]) -> dict[str, object]:
-    """斜牆寬或房高改了（01 改切角、改房間）：每一角分區照比例縮放到新的寬與高（外緣照樣貼齊）；那一角不再切出斜牆的，
-    分區拿掉（``dropped``）。都沒變回空的。"""
+    """斜牆寬或房高改了（01 改切角、改房間）：每一角分區照比例縮放到新的寬與高（外緣照樣貼齊）；那一角的切角拿掉了，
+    分區拿掉（``dropped``）。都沒變回空的。
+
+    平面或房間尺寸還不合法時（例如切角太長、前牆剩不到最短牆長）一律不動：那時引擎量不出斜牆寬，不能拿來判哪一角
+    取消了斜牆；分區與 03 的做法都留著，等改回合法再照新的寬縮放（#2063 R1 第 1 項：修前暫時改太長再改回，四角的分區
+    與做法全被清掉）。"""
     plan, room, widths = _plan(document)
     changed: dict[str, object] = {}
     dropped: list[str] = []
+    if plan.corner_zones and (plan_input_text(plan, room) is not None or room_dimension_text(room) is not None):
+        return {"zones": changed, "dropped": dropped}
     for corner, cells in (plan.corner_zones or {}).items():
         if corner not in widths:
-            dropped.append(str(corner))
+            if _removed(plan, corner):
+                dropped.append(str(corner))
             continue
         old_w = max(cell.u_m[1] for cell in cells)
         old_h = max(cell.v_m[1] for cell in cells)
