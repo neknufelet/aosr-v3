@@ -36,9 +36,6 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-badge ellipse{fill:var(--panel);stroke:var(--ink);stroke-width:1.3}
 #zone-page .zv-badge text{font-size:12px;text-anchor:middle;font-weight:600;fill:var(--ink)}
 #zone-page .zv-badge.small text{font-size:10.5px}
-#zone-page .zv-corner-elevation > rect{fill:var(--fixed-fill);stroke:var(--fix);stroke-width:2}
-#zone-page .zv-corner-elevation .zone-number ellipse{fill:var(--ink)}
-#zone-page .zv-corner-elevation .zone-number text{fill:var(--sunk);font-size:12px;font-weight:700}
 #zone-page .zv-map .zv-fixed-label{fill:var(--ink);text-anchor:middle;font-weight:600}
 #zone-page .zv-map .zv-fixed-sub{fill:var(--ink);text-anchor:middle}
 #zone-page .zv-open-label{font-size:16px;text-anchor:middle;font-weight:600;fill:var(--ink)}
@@ -215,6 +212,7 @@ body.zone-page-open{background:var(--sunk)}
 html.zone-page-open{scroll-padding-bottom:112px}
 /* #1199：牆名旁「選整面」（#1262 起跟「切區 ▸」排成一組）、小框標題那一行、整面一行、「目前」小標、取消鈕旁那一句 */
 #zone-page .zv-face-tools{position:absolute;transform:translateX(-100%);display:flex;gap:6px}
+#zone-page .zv-face-tools.zv-after{transform:translateX(calc(24px + 10px))}
 #zone-page button.zv-whole{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);
   font:inherit;font-size:12.5px;font-weight:600;line-height:19px;padding:0 7px;white-space:nowrap;cursor:pointer}
 #zone-page .zv-ehead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
@@ -323,6 +321,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
   .zv-form-note,.zv-form details,.zv-cutaway,.zv-kind,.zv-covered-why,.zv-owned){font-size:13px}
 #zone-page #zone-panel .zv-pick-option:disabled{opacity:1;color:var(--soft);background:var(--sunk)}
 #zone-page .zv-method-counts,#zone-page .zv-start-note,#zone-page .zv-list-hint{font-size:13px;margin:5px 0;color:var(--soft)}
+#zone-page .zv-corner-scattering{font-size:13px;margin:0;color:var(--soft);flex-basis:100%}
 #zone-page .zv-form{padding:8px 11px;margin-top:9px;overflow-wrap:anywhere}
 #zone-page .zv-form h3{font-size:16px;margin:0}
 #zone-page .zv-form .zv-deepest{margin:5px 0;padding:6px 0;border-block:1px solid var(--line-strong)}

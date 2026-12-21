@@ -26,7 +26,7 @@ function node(tag, attributes, text) {
   return element;
 }
 function drawWallEnds(svg, wall, left, right, y) {
-  const view = views[wall];
+  const view = zoneView(wall);
   if (view?.bottom !== "floor") return;
   const attributes = {y, class: "wall-end", "pointer-events": "none", "font-size": 13,
     fill: "var(--ink,#e4e5e7)", opacity: 0.75};
@@ -44,6 +44,8 @@ function roomDimensions() {
 function wallSize(wall) {
   const room = roomDimensions();
   if (!room) return null;
+  // 斜牆（#2026 第三棒）：寬是平面上那一段斜牆的長（伺服器給的面資料），高是房高；面資料還沒回來畫不出。
+  if (isCornerFace(wall)) { const width = cornerWidth(wall); return width ? [width, room.Lz] : null; }
   return {floor: [room.Lx, room.Ly], ceiling: [room.Lx, room.Ly], x0: [room.Ly, room.Lz], xL: [room.Ly, room.Lz],
           y0: [room.Lx, room.Lz], yL: [room.Lx, room.Lz]}[wall];
 }
@@ -62,6 +64,7 @@ function wallBox(view, width, height, a0, a1, b0, b1, id) {
   return {id, u_m: [Math.min(u0, u1), Math.max(u0, u1)], v_m: [Math.min(v0, v1), Math.max(v0, v1)]};
 }
 function wallZones(wall) {
+  if (isCornerFace(wall)) return cornerZonesOf(wall) ?? [{area: "whole_wall"}];  // 斜牆的分區（zone_corners.js）
   return scheme.scene.surface_zones_by_wall?.[wall] ?? [{area: "whole_wall"}];
 }
 function drawnBoxes(wall) {
@@ -122,7 +125,7 @@ function banner(text = "", kind = "", button = null) {
   markRepeatedNote();
 }
 function repairWords(wall, before, repair) {
-  const size = wallSize(wall), view = views[wall];
+  const size = wallSize(wall), view = zoneView(wall);
   const [a0, a1, b0, b1] = screenBox(view, ...size, repair);
   const vertical = repair.v_m.some((v, i) => Math.abs(v - before.v_m[i]) > cutSpec().edge_merge_tol_m);
   const fields = vertical ? repairFields("離下緣", "高", b0, b1) : repairFields("離左緣", "寬", a0, a1);
@@ -296,6 +299,7 @@ function cutZoneSettings() {
 // 這一面開著還沒套用的實測阻抗草稿就不切：放開時（applyCut）與拖著時的預覽（mirrorPreview）講同一句。
 const sourceDraftWords = wall => `${zoneFaceNaturalName(wall)}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`;
 async function applyCut(wall, boxes, done, mirror, repairing, keepFillIds) {
+  if (isCornerFace(wall)) return applyCornerCut(wall, boxes, done, window.zoneSymmetry.isOn() && Boolean(mirror));
   if (measuredDrafts[wall]) { note(sourceDraftWords(wall), "notice"); return; }
   const draft = wallDocument();
   showSelectionBanner = false; mirrorWarning = null; banner();
@@ -401,6 +405,43 @@ async function applyCut(wall, boxes, done, mirror, repairing, keepFillIds) {
   action(updateInputPreview);
   return mirrorWarning?.summary ? "notice" : kind;
 }
+// 切一面斜牆（#2026 第三棒）：交伺服器切（/api/corner-zone-cut），成功才寫回 scene.plan.corner_zones。
+// mirror：「兩邊一起畫」開著，對面那一角照第一棒的鏡射座標一起切；兩面寬不一樣伺服器只切這一面、回一句（不露代號）。
+async function applyCornerCut(wall, boxes, done, mirror) {
+  const draft = wallDocument();
+  showSelectionBanner = false; mirrorWarning = null; banner();
+  inputBusy = true;
+  document.querySelector("main").inert = true;
+  let data;
+  try {
+    data = await requestCornerCut(draft, wall, boxes, mirror);
+    if (data.error) {
+      elevationThin = data.thin;
+      renderElevation();
+      note(`沒有切：${data.error}`, "notice");
+      if (mirror) banner($("elevation-note").textContent, "notice");
+      return;
+    }
+    staleZoneLimits();  // 先標舊、再改寫（同 applyCut）
+    acceptCornerCut(data.walls);
+    resizeProblems.delete(wall);
+    elevationThin = [];
+  } finally {
+    document.querySelector("main").inert = false;
+    inputBusy = false;
+  }
+  if (done) done(data.walls[wall]);
+  renderWalls();
+  const words = Object.entries(data.walls).map(([face, cut]) => cut.zones.length === 1 ? `${zoneFaceNaturalName(face)}回到整面一區`
+    : `${zoneFaceNaturalName(face)}切成 ${cut.zones.length} 區`).join("；");
+  const kind = data.message ? "notice" : "ok";
+  note([words, data.message].filter(Boolean).join("。"), kind);
+  if (mirror) banner(data.message ?? "", kind);
+  markStale();
+  action(updateMultiples);
+  action(updateInputPreview);
+  return kind;
+}
 function pointerMetres(svg, event, geometry) {
   const point = svg.createSVGPoint();
   point.x = event.clientX; point.y = event.clientY;
@@ -501,7 +542,7 @@ function previewNote(text, kind, summary = text) {
 function drawMirrorPreview(svg, wall, g, mirror, reason) {
   svg.querySelector(".mirror-preview")?.remove();
   if (!mirror || mirror.wall !== wall) return;
-  const bounds = svgBox(views[wall], g, mirror.box);
+  const bounds = svgBox(zoneView(wall), g, mirror.box);
   const group = node("g", {class: "mirror-preview"});
   group.append(node("rect", bounds));
   svg.append(group);
@@ -529,6 +570,7 @@ function checkPlacement(scheme, wall, boxes, before, after, complete = false) {
 }
 // follows：判決回來後這一塊還跟不跟另一邊（畫新框一律跟；搬框、拉把手照 followsEdit）。
 function mirrorPreview(svg, wall, g, before = null, follows = () => true) {
+  if (isCornerFace(wall)) return () => {};  // 斜牆的鏡射照第一棒的座標整面抄，放開才切，不另做拖曳預覽
   let draft, others, latest, checking = false;
   const live = position => position === latest && dropDrag === position.drag && svg.isConnected;
   async function check() {
@@ -617,14 +659,14 @@ function showSymmetry(svg, wall, g, layout) {
   const [target, flipAxis] = result.projections[wall];
   if (target !== wall) return;
   const vertical = flipAxis === "u";
-  const [a, b] = flip(views[wall], width, height, result.axis.across_m, result.axis.across_m);
+  const [a, b] = flip(zoneView(wall), width, height, result.axis.across_m, result.axis.across_m);
   const x = pad + a * scale, y = pad + (height - b) * scale;
   const axis = node("g", {class: "mirror-axis"});
   axis.append(node("line", vertical ? {x1: x, x2: x, y1: pad, y2: pad + height * scale}
     : {x1: pad, x2: pad + width * scale, y1: y, y2: y}),
     node("text", {x: vertical ? x + 5 : pad + 5, y: vertical ? pad + 15 : y - 5}, MIRROR_LINE_WORDS));
   svg.append(axis);
-  const drawn = new Map(drawnBoxes(wall).map(box => [wall + "@" + box.id, svgBox(views[wall], g, box)]));
+  const drawn = new Map(drawnBoxes(wall).map(box => [wall + "@" + box.id, svgBox(zoneView(wall), g, box)]));
   for (const [key, first] of drawn) {
     const partner = result.partners[key], other = drawn.get(partner);
     if (!other || key >= partner) continue;
@@ -762,7 +804,7 @@ function startMoving(svg, event, geometry, view, wall, group) {
 }
 // 選中後拉右上角；與打數字共用吸邊，放開前只換虛線預覽。
 function resizeHandle(svg, wall, box, g) {
-  const view = views[wall], bounds = svgBox(view, g, box);
+  const view = zoneView(wall), bounds = svgBox(view, g, box);
   const handle = node("rect", {class: "mirror-resize", x: bounds.x + bounds.width - 5, y: bounds.y - 5, width: 10, height: 10});
   handle.append(node("title", {}, "拖曳改框的大小"));
   handle.addEventListener("pointerdown", event => {
@@ -947,13 +989,12 @@ function markerItems() {
 const WALL_ROLES = {"前牆": "front", "後牆": "back", "左牆": "side", "右牆": "side"};
 // 03 的立面圖、尺寸表與材料面板照同一份號碼。尺寸還沒填好時先照列表順序。
 function zoneLabels(wall) {
-  if (zoneCorner(wall)) return new Map([["whole_wall", zoneBlockLabel(wall, 1, null)]]);
   const zones = wallZones(wall), size = wallSize(wall);
   const rows = zones.map(zone => {
     const key = zoneKey(zone), rectangle = zone.area === "rectangle";
     return {key, drawn: rectangle && !isFillId(key, cutSpec().fill_prefix),
-      box: size && rectangle ? screenBox(views[wall], ...size, zone) : [0, 0, 0, 0],
-      entry: zoneLibraryMatch(zone.material ?? wallMaterial(wall), wall, key)};
+      box: size && rectangle ? screenBox(zoneView(wall), ...size, zone) : [0, 0, 0, 0],
+      entry: zoneLibraryMatch(zone.material ?? (isCornerFace(wall) ? cornerWholeMaterial(wall) : wallMaterial(wall)), wall, key)};
   });
   const ordered = size ? orderedZones(rows, cutSpec().edge_merge_tol_m) : rows;
   return new Map(ordered.map(({key, entry}, index) => [key, zoneBlockLabel(wall, index + 1, entry, key)]));
@@ -972,6 +1013,7 @@ function boxesOverlap(a, b) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 function markerLayout(wall, view, geometry) {
+  if (isCornerFace(wall)) return [];  // 斜牆不投喇叭與主位（站在房間裡看斜牆，投影沒有意義）
   const items = markerItems();
   const frameLeft = geometry.pad, frameRight = geometry.pad + geometry.width * geometry.scale;
   // 先放好所有記號，字再避開全部記號與先排好的字（後畫的記號不會蓋到先排的字）。
@@ -1045,7 +1087,6 @@ function zoneHoverText(label, mode, limits) {
 // 牆名鈕上的小字（#1265 單元 3）：這一面現在幾區；只有一區寫「整面」；門、窗、地毯這種整塊就是材料庫那一筆的區
 // 照區名那一支（zone_names.js 的 zoneSpecialName）點名、其餘寫幾區（「門、窗＋4 區」）。
 function tabWords(wall) {
-  if (zoneCorner(wall)) return "整面";
   const zones = zoneList(wall);
   if (zones.length <= 1) return "整面";
   const special = zones.map(zone => zoneSpecialName(zoneLibraryMatch(zone.material, wall, zoneKey(zone))));
@@ -1059,7 +1100,7 @@ function tabWords(wall) {
    改動序號沒動（markStale），而且切法與做法跟清掉後那一刻一字不差（左右對稱開關、「這間房貼什麼」那一頁改做法不走 markStale）。 */
 let clearedWall = null;
 // 兩個呼叫的人都在有方案時才叫（clearUndoable 先比 owner === scheme、清掉鈕只畫在有方案時），不另判沒方案。
-function undoPrint() { return JSON.stringify([scheme.scene.surface_zones_by_wall, zoneDesign]); }
+function undoPrint() { return JSON.stringify([scheme.scene.surface_zones_by_wall, scheme.scene.plan?.corner_zones ?? null, zoneDesign]); }
 function clearUndoable() {
   const saved = clearedWall;
   return Boolean(saved) && saved.owner === scheme && saved.generation === zoneDesignGeneration && saved.revision === editRevision
@@ -1086,7 +1127,9 @@ function renderClearSlot(wall) {
   // 存檔那一路（forgetClearUndo）只在還能復原時叫。房間高度清空那一刻先重畫立面圖（markStale 先叫 renderInputBars），那一句已經不在。
   // 以前清掉鈕在等圖面檢查回來之後才畫，空檔裡清空高度會被塞回去（#1265 單元 3 之二第二趟追加第 2 條），所以改到 cut 裡。
   const slot = $("elevation-clear-slot"); slot.replaceChildren();
-  const count = wallZones(wall).filter(zone => zone.area === "rectangle").length;
+  // 斜牆切成一區蓋滿整面也算整面（拍板 B 換成的那一區）：只有兩區以上才清得掉。
+  const count = isCornerFace(wall) ? (cornerLooksWhole(wall) ? 0 : wallZones(wall).length)
+    : wallZones(wall).filter(zone => zone.area === "rectangle").length;
   if ($("zone-face-whole")) {
     $("zone-face-whole").setAttribute("aria-pressed", String(!count));
     $("zone-face-cut").setAttribute("aria-pressed", String(Boolean(count)));
@@ -1124,7 +1167,7 @@ function renderClearSlot(wall) {
 async function undoClear() {
   const saved = clearedWall;
   clearedWall = null;
-  scheme.scene.surface_zones_by_wall[saved.wall] = structuredClone(saved.zones);
+  setFaceZones(saved.wall, structuredClone(saved.zones));
   if (saved.design) designForEdit().zones[saved.wall] = structuredClone(saved.design);
   resizeProblems.delete(saved.wall);
   elevationSelected = null; elevationThin = [];
@@ -1158,20 +1201,6 @@ window.showFrontWall = () => {
   return front;
 };
 
-function cornerElevation(wall, maxWidth = 560, maxHeight = 320) {
-  const [width, height] = zoneCornerSize(wall), pad = 24;
-  const scale = Math.min(maxWidth / width, maxHeight / height);
-  const svg = node("svg", {id: "elevation-svg", role: "img", class: "zv-corner-elevation", "aria-label": `${zoneFaceName(wall)}立面圖`,
-    viewBox: `0 0 ${width * scale + 2 * pad} ${height * scale + 2 * pad}`, width: width * scale + 2 * pad});
-  const label = zoneLabels(wall).get("whole_wall");
-  const frame = node("rect", {id: "elevation-frame", x: pad, y: pad, width: width * scale, height: height * scale});
-  frame.append(node("title", {}, label.name));
-  svg.append(frame, faceHeading(wall, pad, 17));
-  const badge = zoneBadge("whole_wall", label, [0, width, 0, height], {pad, width, height, scale}, []);
-  if (badge) svg.append(badge);
-  return {svg, width, height};
-}
-
 function faceHeading(wall, x, y) {
   const heading = node("text", {x, y, class: "zone-face-heading"}, zoneFaceLetter(wall));
   heading.append(node("tspan", {dx: 5, "font-size": 11}, zoneFaceNaturalName(wall)));
@@ -1182,7 +1211,7 @@ function renderElevation() {
   if (dropDrag) dropDrag();  // 拖到一半被重畫：那一張圖要換掉了，這次拖曳作廢（見 trackDrag）
   const area = $("elevation");
   if (!area || !scheme || !inputDefaults) return;
-  $("wall-step-title").querySelector(".say").hidden = zoneCorner(elevationWall);
+  $("wall-step-title").querySelector(".say").hidden = false;
   const on = window.zoneSymmetry.isOn();
   for (const state of [true, false]) {
     const button = $(state ? "elevation-symmetry-on" : "elevation-symmetry-off");
@@ -1219,15 +1248,8 @@ function renderElevation() {
   $("elevation-selected").replaceChildren();
   $("elevation-clear-slot").replaceChildren();
   if (!elevationWall) { $("elevation-size").textContent = "選一面牆打開立面圖。"; renderZoneTable(null); return; }
-  if (zoneCorner(elevationWall) && roomDimensions()) {
-    const {svg, width, height} = cornerElevation(elevationWall);
-    area.append(svg);
-    $("elevation-size").textContent = `${zoneFaceName(elevationWall)} 寬 ${metres(width)} × 高 ${metres(height)} 公尺。切角牆目前只能查看整面。`;
-    renderZoneTable(elevationWall);
-    return;
-  }
   const problems = resizeProblem(elevationWall);
-  const wall = elevationWall, view = views[wall], size = wallSize(wall);
+  const wall = elevationWall, view = zoneView(wall), size = wallSize(wall);
   if (!size) { $("elevation-size").textContent = "先把房間的長、寬、高都填好正數，才畫得出這一面。"; renderZoneTable(wall); return; }
   const [width, height] = size;
   const [maxWidth, maxHeight] = area.closest("#zone-page") ? [840, 600] : [560, 320];
@@ -1306,7 +1328,7 @@ function renderElevation() {
 }
 window.renderElevation = renderElevation;
 // 六面一起看的那一頁（zone_overview.js）畫圖用同一份幾何：哪一軸往右、鏡不鏡像、牆面寬高、喇叭與主位。
-window.elevationGeometry = {views, wallSize, screenBox, flip, project, markerItems, drawWallEnds, cornerElevation};
+window.elevationGeometry = {views, wallSize, screenBox, flip, project, markerItems, drawWallEnds};
 // 01 門窗就地改（initial_materials.js，12-01）：切框走這裡同一條路（同一把鎖、同一個補滿與材料沿用）。
 window.elevationCut = {cutWall, drawnBoxes, wallBox, boxTooSmall, cutSpec, snapEdges, repairWords};
 window.elevationDrawing = () => elevationDrawing;  // 限制判決（zone_limits.js）要知道是不是正在拖框

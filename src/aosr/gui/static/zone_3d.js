@@ -77,8 +77,12 @@ function wallEdge(wall, room, outline, plan) {
 function zonePolygon(wall, room, [u0, u1, v0, v1], outline, plan) {
   const namedEdge = zoneFaces()[wall]?.edge;
   if (zoneCorner(wall)) {
-    const [a, b] = namedEdge;
-    return [[...a, 0], [...b, 0], [...b, room.Lz], [...a, room.Lz]];
+    // 斜牆分區（#2026 第三棒）：u 從前後牆那一端（u_ends 第一點）量起，沿斜牆走到側牆那一端。
+    const [a, b] = zoneFaces()[wall]?.u_ends ?? namedEdge, length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!length || u1 <= u0 || v1 <= v0) return [];
+    const at = u => [a[0] + (b[0] - a[0]) * u / length, a[1] + (b[1] - a[1]) * u / length];
+    const [p, q] = [at(u0), at(u1)];
+    return [[...p, v0], [...q, v0], [...q, v1], [...p, v1]];
   }
   if (u1 <= u0 || v1 <= v0) return [];
   if (!outline) return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => onFace(wall, room, u, v));
@@ -116,6 +120,7 @@ function onFace(wall, room, u, v) {
   return {x0: [0, u, v], xL: [room.Lx, u, v], y0: [u, 0, v], yL: [u, room.Ly, v], floor: [u, v, 0], ceiling: [u, v, room.Lz]}[wall];
 }
 function faceSize(wall, room) {
+  if (isCornerFace(wall)) return [cornerWidth(wall) ?? 0, room.Lz];  // 斜牆：寬是那一段斜牆的長（#2026 第三棒）
   return wall[0] === "x" ? [room.Ly, room.Lz] : wall[0] === "y" ? [room.Lx, room.Lz] : [room.Lx, room.Ly];
 }
 // 轉過之後的畫面座標與遠近（depth 越小越靠近看的人）。

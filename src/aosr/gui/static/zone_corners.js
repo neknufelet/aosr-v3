@@ -1,0 +1,94 @@
+/* 03 頁的斜牆分區（#2026 第三棒）。
+   斜牆的分區住在 scene.plan.corner_zones（u 沿斜牆寬、從前牆或後牆那一端量起，v 是房高），六面牆的照舊住在
+   scene.surface_zones_by_wall；讀寫一律走這裡的 faceZoneList／setFaceZones，不在別處各自判。
+   畫面方向照伺服器給的面資料（zone_block_names.face_labels 的 flip_u：畫面左右翻不翻；beside：前後牆、側牆是哪一面）。
+   沒切過的斜牆是整面一區（材料照 01 的初始材質，沒給就跟著側牆）；第一次在 03 貼處理材或交給最佳化時，伺服器把它換成
+   一區蓋滿整面的矩形（老闆 12 月拍板 B，corner_materials 只留給 01 的初始原牆）；只是點一下、選整面不改方案。 */
+const ZONE_CORNER_NAMES = ["front_left", "front_right", "back_left", "back_right"];
+function isCornerFace(wall) { return ZONE_CORNER_NAMES.includes(wall); }
+// 材料放不放得上去照一般直牆看（同伺服器 zone_targets.wrong_face）。
+function placementFace(wall) { return isCornerFace(wall) ? "x0" : wall; }
+function cornerZonesOf(wall) { return scheme?.scene?.plan?.corner_zones?.[wall] ?? null; }
+// 這一面現在存的分區（六面照 surface_zones_by_wall；斜牆沒切過回 null）。
+function storedFaceZones(wall) {
+  return isCornerFace(wall) ? cornerZonesOf(wall) : scheme.scene.surface_zones_by_wall?.[wall] ?? null;
+}
+// 換掉一面的分區：斜牆寫進 corner_zones，那一角整面一種材質的紀錄拿掉（兩格不並存，方案驗證也這樣擋）。
+function setFaceZones(wall, zones) {
+  if (!isCornerFace(wall)) { scheme.scene.surface_zones_by_wall[wall] = zones; return; }
+  const plan = scheme.scene.plan;
+  plan.corner_zones = {...(plan.corner_zones ?? {}), [wall]: zones};
+  if (plan.corner_materials && wall in plan.corner_materials) {
+    delete plan.corner_materials[wall];
+    if (!Object.keys(plan.corner_materials).length) delete plan.corner_materials;
+  }
+}
+function cornerSideWall(wall) { return zoneFaces()[wall]?.beside?.[1] ?? null; }
+// 沒切過的斜牆整面那一塊：01 給的初始材質，沒給就是側牆那一面的材料。
+function cornerWholeMaterial(wall) {
+  const own = scheme.scene.plan?.corner_materials?.[wall]?.material;
+  if (own) return own;
+  const side = cornerSideWall(wall);
+  return side ? wallMaterial(side) : null;
+}
+// 斜牆站在房間裡看的方向（同 ZONE_VIEWS 的寫法）：沒翻時畫面左邊是前後牆那一端（u=0）。
+function cornerView(wall) {
+  const face = zoneFaces()[wall];
+  if (!face?.beside) return null;
+  const [end, side] = face.beside;
+  return {flipU: Boolean(face.flip_u), flipV: false, left: face.flip_u ? side : end, right: face.flip_u ? end : side,
+          top: "ceiling", bottom: "floor"};
+}
+function zoneView(wall) { return ZONE_VIEWS[wall] ?? cornerView(wall); }
+function cornerWidth(wall) {
+  const edge = zoneFaces()[wall]?.edge;
+  return edge ? Math.hypot(edge[1][0] - edge[0][0], edge[1][1] - edge[0][1]) : null;
+}
+// 斜牆分區沒自帶散射時照側牆（伺服器 corner_zone_scattering 排好的一句）；判決還沒回來是空字串。
+function cornerScatteringWords(wall, key) {
+  return zoneLimitsFresh() ? zoneLimits.corner_scattering?.[wall]?.[key] ?? "" : "";
+}
+// 這一面斜牆看起來是不是整面一區（沒切過，或切成一區蓋滿整面）。
+function cornerLooksWhole(wall) {
+  const zones = cornerZonesOf(wall);
+  return !zones || zones.length === 1;
+}
+// 交伺服器切一面斜牆（mirror：兩邊一起畫）。成功回 {walls, message}；切不成回 {error, thin}。
+async function requestCornerCut(document_, wall, boxes, mirror) {
+  const settings = Object.entries(zoneDesign?.zones ?? {}).filter(([face, zones]) => face === wall && zones && Object.keys(zones).length);
+  const {response, data} = await reply(fetch("/api/corner-zone-cut", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({scheme: document_, corner: wall, boxes, mirror, ...(settings.length ? {zone_settings: Object.fromEntries(settings)} : {})})}));
+  return response.ok ? data : {error: data.display_error || data.error, thin: data.thin ?? []};
+}
+// 切好的那幾面寫回方案，做法照 inherited 跟著走（同六面牆的 applyCut）。
+function acceptCornerCut(walls) {
+  for (const [face, cut] of Object.entries(walls)) {
+    setFaceZones(face, cut.zones);
+    remapZoneDesign(face, cut.inherited);
+  }
+}
+// 沒切過的斜牆第一次在 03 改做法：先換成一區蓋滿整面的矩形（拍板 B），回換好之後那幾區（代號 → 那一區）。
+// 已經是分區的、或不是斜牆的原樣回 null。
+async function convertWholeCorner(wall) {
+  if (!isCornerFace(wall) || cornerZonesOf(wall)) return null;
+  const data = await requestCornerCut(wallDocument(), wall, [], false);
+  if (data.error) throw new Error(data.error);
+  acceptCornerCut(data.walls);
+  return cornerZonesOf(wall);
+}
+// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉，回那一句（沒有是空字串）。
+async function resizeCornerZones() {
+  if (!scheme?.scene?.plan?.corner_zones) return "";
+  const data = await api("/api/corner-zone-resize", "POST", collect());
+  const plan = scheme.scene.plan;
+  for (const [corner, cells] of Object.entries(data.zones ?? {})) {
+    for (const zone of plan.corner_zones[corner] ?? []) Object.assign(zone, cells[zone.id] ?? {});
+  }
+  for (const corner of data.dropped ?? []) {
+    delete plan.corner_zones[corner];
+    if (zoneDesign?.zones) delete zoneDesign.zones[corner];
+  }
+  if (!Object.keys(plan.corner_zones).length) delete plan.corner_zones;
+  return data.message ?? "";
+}
+window.resizeCornerZones = resizeCornerZones;
