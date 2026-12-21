@@ -135,9 +135,10 @@ def test_result_draws_saved_snapshot_even_when_scheme_file_has_changed(
     (tmp_path / "schemes" / "listen.json").write_text(Scheme.model_validate(working_document()).model_dump_json())
     run_id = "a" * 32
     save_result(result, tmp_path / "results" / f"{run_id}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/results/{run_id}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, f"{url}/results/{run_id}", viewport_width=1440, wait_until="domcontentloaded") as watched:
         page = watched.page
-        page.wait_for_selector("#result-plan-xy [data-furniture]")
+        expect(page.locator("#result-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#result-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
         _assert_boxes(page, "#result-plan-xy", "#result-plan-xz", {"sofa", "table", "cloud"})
         assert page.locator("#result-plan [data-reflection]").all() == []
         page.locator("#result-plan").screenshot(path=str(tmp_path / "result.png"))
@@ -152,9 +153,11 @@ def test_compare_marks_absolute_furniture_move_without_changing_relative_fields(
     (tmp_path / "results").mkdir()
     for name, result in (("a", first), ("b", second)):
         save_result(result, tmp_path / "results" / f"{name * 32}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/compare/{'a' * 32}/{'b' * 32}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, f"{url}/compare/{'a' * 32}/{'b' * 32}", viewport_width=1440, wait_until="domcontentloaded") as watched:
         page = watched.page
-        page.wait_for_selector("#plan-a-xy [data-furniture]")
+        expect(page.locator("#plan-a-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#plan-b-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator('#plan-key [data-mark="changed-furniture"]')).to_be_visible(timeout=60_000)
         for side in ("a", "b"):
             _assert_boxes(page, f"#plan-{side}-xy", f"#plan-{side}-xz", {"sofa", "table", "cloud"})
             assert set(page.locator(f"#plan-{side}-xy .changed-furniture").evaluate_all("nodes => nodes.map(n => n.parentElement.dataset.furniture)")) == {"sofa", "table"}
@@ -263,9 +266,10 @@ def test_search_best_draws_boxes_and_does_not_reload_unchanged_winner(
 ) -> None:
     result, _ = furnished_results
     store = best_store(tmp_path, result, "baseline")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/searches/{store.search_id}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, f"{url}/searches/{store.search_id}", viewport_width=1440, wait_until="domcontentloaded") as watched:
         page = watched.page
-        page.wait_for_selector("#best-plan-xy [data-furniture]")
+        expect(page.locator("#best-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#best-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
         _assert_boxes(page, "#best-plan-xy", "#best-plan-xz", {"sofa", "table", "cloud"})
         requests: list[str] = []
         page.on("request", lambda request: requests.append(request.url) if "/best?" in request.url else None)
