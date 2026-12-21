@@ -452,8 +452,10 @@ function applyLock() {
   for (const note of notes) note.remove();
   for (const node of locked) { node.disabled = false; delete node.dataset.ssLocked; }
   // 解開之後照頁面自己的規矩重算該停用的（沒讀到方案時「＋ 禁區」與預算停用、量不出前牆時「現在」三格停用），
-  // 不准一律打開（審查 #1736 第 4 條）。
+  // 不准一律打開（審查 #1736 第 4 條）。右欄正在載入或切換方案時的姿勢鈕／喇叭類型鈕也同步重算（#2050 B1）。
   if (facts) checkRanges(); else showForm(false);
+  window.drawSearchModes?.();
+  window.drawSearchSpeakerKind?.();
 }
 
 // 方案事實只給人看：公尺取到公釐（表單與送出的設定照原值，不經過這裡）。
@@ -595,6 +597,7 @@ function showForm(on) {
   byId("add-keep-out").disabled = !on;
   byId("budget").disabled = !on;
   window.drawSearchRoom?.();  // 右欄「用途門窗」那一格跟著方案讀到才亮（search_openings.js，#2009）
+  window.drawSearchModes?.();  // 表單亮起時方案文件可能尚未讀回，先更新姿勢鈕停用狀態（#2050）
 }
 
 function applyRoomFromInput() {
