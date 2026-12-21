@@ -102,32 +102,44 @@ function commitCornerCuts() {
 // 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message, refused, stale}
 // （message 是那一句，沒有是空字串）。still：等回覆的時候又改了一次房高就回 false，這一趟不寫。
 // 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。縮完有一區窄到造殼會併掉，伺服器整次不改、回 refused 一句白話
-// （#2063 R1 第 7 項）：這裡一區都不寫，revert（改切角那一支給的）把 01 那一格改回去。
+// （#2063 R1 第 7 項）：這裡一區都不寫，把切角改回去（見下一段）。
+// 一連串改動（上一趟還沒回來又改了一格）的分區只有最後那一趟縮好才動，所以每一趟送出時記的 undo（改切角那一支給的：把那一格
+// 改回送出前的值）倒著做完，就回到這一串第一格改之前、跟現在的分區對得上的那一份。最後那一趟被拒、伺服器出錯或斷線就整串
+// 倒回去（出錯照樣丟給呼叫的人講），縮好了這一串就清掉（#2063 R2 擋項 C：修前被拒只改回最後那一格、出錯一格都不改回，
+// 新切角配舊分區，之後連改喇叭每一次存檔都 422、永遠存不進去）。
 // 送出時那一份方案、平面已經不是現在這一份（換了方案、重讀、採用搜出來的房型）或後面又送了一趟：晚到的回覆回 stale，
 // 分區、做法、表單一個字都不寫，呼叫的人也不再拿它送圖面檢查（#2063 R2 擋項 A：修前寫進新開的那一份、沒標改動，
 // 之後改喇叭就把上一份的切線存進這一份）。分區座標、改回去的切角都是程式換的、不發 input：改動號碼在這裡加一，自動存檔才會再存。
 // 還在路上的那幾趟（縮放、被拒改回）落地之前 pendingCornerResize 回一個不會失敗的等待：elevation.js 把它併進
 // pendingRoomResize，換方案、存檔、離開前、圖面檢查都先等它（修前離開前那一次存檔不等，拿新切角配舊分區去存、422 跳「存不進去」）。
-let cornerResizeTicket = 0, cornerResizesOut = 0, cornerSettling = null;
+let cornerResizeTicket = 0, cornerResizesOut = 0, cornerSettling = null, cornerUndo = [], cornerUndoFor = null;
 window.cornerResizeInFlight = () => cornerResizesOut > 0;
 async function cornerResizeSettled() { while (cornerSettling) await cornerSettling; }
 window.pendingCornerResize = () => (cornerSettling ? cornerResizeSettled() : null);
-function resizeCornerZones(still = () => true, revert = null) {
+function resizeCornerZones(still = () => true, undo = null) {
   const none = {moved: false, dropped: [], message: "", refused: "", stale: false};
   const live = scheme, plan = live?.scene?.plan;
   if (!plan?.corner_zones) return Promise.resolve(none);
+  if (cornerUndoFor !== plan) { cornerUndo = []; cornerUndoFor = plan; }  // 換了一份平面：從頭記
+  if (undo) cornerUndo.push(undo);
   const ticket = ++cornerResizeTicket;
   const current = () => ticket === cornerResizeTicket && live === scheme && scheme.scene.plan === plan && Boolean(plan.corner_zones)
     && still();
   cornerResizesOut += 1;
   const work = (async () => {
-    let data;
-    try { data = await api("/api/corner-zone-resize", "POST", collect()); } finally { cornerResizesOut -= 1; }
+    let data, failure = null;
+    try { data = await api("/api/corner-zone-resize", "POST", collect()); } catch (error) { failure = error; } finally {
+      cornerResizesOut -= 1;
+    }
     if (!current()) return {...none, stale: true};
-    if (data.refused) {
-      if (revert) { revert(); ++editRevision; runEdited = true; }
+    if (failure || data.refused) {
+      const steps = cornerUndo.splice(0).reverse();
+      for (const step of steps) step();
+      if (steps.length) { ++editRevision; runEdited = true; }
+      if (failure) throw failure;
       return {...none, refused: data.refused};
     }
+    cornerUndo = [];
     const dropped = data.dropped ?? [];
     let moved = dropped.length > 0;
     for (const [corner, cells] of Object.entries(data.zones ?? {})) {

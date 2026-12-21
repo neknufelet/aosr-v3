@@ -179,11 +179,20 @@ function redraw(revert = null) {
   action(async () => {
     // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
     // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。
-    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，zone_corners.js 照 undo 把這一格改回按之前的值，
-    // 這裡講那一句（只寫「左前斜牆」這種叫法）。
+    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，zone_corners.js 照 undo 把這一串改的切角都改回
+    // 這一串第一格改之前的值（R2 擋項 C），這裡講那一句（只寫「左前斜牆」這種叫法）。
     const undo = revert && (() => { revert(); showPlan(); });
-    const {dropped, message, refused, stale} = await (window.resizeCornerZones?.(undefined, undo)
-      ?? {moved: false, dropped: [], message: "", refused: "", stale: false});
+    let result;
+    try {
+      result = await (window.resizeCornerZones?.(undefined, undo)
+        ?? {moved: false, dropped: [], message: "", refused: "", stale: false});
+    } catch (error) {
+      // 最後那一趟伺服器出錯或斷線（R2 擋項 C）：切角一樣整串改回去了（分區本來就沒動），改回去那一份照常送圖面檢查，請他再改一次。
+      await refreshPlan();
+      say(`斜牆分區沒跟著縮放（${errorText(error) || "伺服器出錯"}），切角改回原本的了；請再改一次`, "notice");
+      return;
+    }
+    const {dropped, message, refused, stale} = result;
     // 晚到的那一趟（換了方案、或後面又改了一格）：一個字都不寫，也不拿舊的那一份送圖面檢查（#2063 R2 擋項 A）。
     if (stale) return;
     if (refused) {

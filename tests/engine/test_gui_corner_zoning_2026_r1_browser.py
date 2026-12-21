@@ -44,6 +44,8 @@ WOOL = "glass_wool_48k_50mm"
 _CODES = """() => { const text = document.body.innerText;
   return ['front_left', 'front_right', 'back_left', 'back_right', 'corner_zones'].filter(code => text.includes(code)); }"""
 _FORM = "() => JSON.stringify(collect())"
+# 考卷自己弄壞的那一趟（回 500、斷線）瀏覽器主控台記的那一行。
+_BROKEN = ("Failed to load resource: the server responded with a status of 500", "Failed to load resource: net::ERR_FAILED")
 
 
 @dataclass
@@ -66,9 +68,10 @@ class Seen:
 
 @contextmanager
 def _page(tmp_path: Path, browser: Browser, doc: Doc, design: Doc | None = None, *, allowed: tuple[int, ...] = (),
-          wool: str | None = None) -> Iterator[Seen]:
+          wool: str | None = None, broken: int = 0) -> Iterator[Seen]:
     """示範房加 ``doc``（與它的設計設定）寫進暫存資料夾、1440×900 打開它停在 01。``wool`` 有給時開頁前材料庫多一筆叫這個名字的自編棉
-    （材料庫是開頁時讀的）。收尾時沒有頁面錯誤、沒有 5xx，主控台的錯只有伺服器照例回 ``allowed`` 那幾種狀態時各記的那一行。"""
+    （材料庫是開頁時讀的）。收尾時沒有頁面錯誤、沒有 5xx，主控台的錯只有伺服器照例回 ``allowed`` 那幾種狀態時各記的那一行；
+    ``broken`` 是考卷自己弄壞的斜牆分區縮放那幾趟（回 500 或斷線，主控台各記一行），正好那麼多行。"""
     write_demo(tmp_path)
     if wool is not None:
         _library(tmp_path, wool)
@@ -104,9 +107,13 @@ def _page(tmp_path: Path, browser: Browser, doc: Doc, design: Doc | None = None,
     finally:
         context.close()
     assert seen.page_errors == [], seen.page_errors
-    assert not [line for line in seen.failed if not any(line.startswith(f"{status} ") for status in allowed)], seen.failed
-    expected = [line for line in seen.console_errors if line.startswith("Failed to load resource: the server responded with a status of 4")]
-    assert seen.console_errors == expected and len(expected) == len(seen.failed), (seen.console_errors, seen.failed)
+    broke = [line for line in seen.console_errors if line.startswith(_BROKEN)]
+    console = [line for line in seen.console_errors if line not in broke]
+    failed = [line for line in seen.failed if line != "500 corner-zone-resize"]
+    assert len(broke) == broken and len(seen.failed) - len(failed) <= broken, (seen.console_errors, seen.failed)
+    assert not [line for line in failed if not any(line.startswith(f"{status} ") for status in allowed)], seen.failed
+    expected = [line for line in console if line.startswith("Failed to load resource: the server responded with a status of 4")]
+    assert console == expected and len(expected) == len(failed), (seen.console_errors, seen.failed)
 
 
 def _modes(design: bytes | None) -> dict[str, dict[str, tuple[object, object]]]:
@@ -222,16 +229,16 @@ def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it
 
 # ---- 第 7 項：01 把切角或房高減半、斜牆窄區縮到造殼會併掉：拒收、那一格改回去、講白話不露角名 ----
 
-def _narrow(name: str, axis: str) -> Doc:
-    """前面兩角各切 0.6 × 0.8 m（斜牆寬 1.0 m），每一角兩區：``axis`` 是 u 時窄的那一區寬 0.0004 m、v 時高 0.0004 m。"""
+def _narrow(name: str, axis: str, size: float = 0.0004) -> Doc:
+    """前面兩角各切 0.6 × 0.8 m（斜牆寬 1.0 m），每一角兩區：``axis`` 是 u 時窄的那一區寬 ``size``、v 時高 ``size``（公尺）。"""
     doc = zoned_document(scheme_id=name)
     scene = cast(dict[str, object], doc["scene"])
     plan = cast(dict[str, object], scene["plan"])
     plan["front_left"] = plan["front_right"] = {"along_end_m": 0.6, "along_side_m": 0.8}
     for cells in cast(dict[str, list[dict[str, object]]], plan["corner_zones"]).values():
         for index, cell in enumerate(cells):
-            cell["u_m"] = [0.0, 1.0] if axis == "v" else [[0.0, 0.0004], [0.0004, 1.0]][index]
-            cell["v_m"] = [0.0, 2.8] if axis == "u" else [[0.0, 0.0004], [0.0004, 2.8]][index]
+            cell["u_m"] = [0.0, 1.0] if axis == "v" else [[0.0, size], [size, 1.0]][index]
+            cell["v_m"] = [0.0, 2.8] if axis == "u" else [[0.0, size], [size, 2.8]][index]
     return copy.deepcopy(json.loads(Scheme.model_validate(doc).model_dump_json()))
 
 
@@ -430,3 +437,71 @@ def test_switching_schemes_while_a_chamfer_resize_is_on_the_way_never_writes_it_
         for cells in mine["corner_zones"].values():
             assert [cell["v_m"] for cell in cells] == [[0.0, 0.7], [0.7, 2.8]]
             assert [cell["u_m"][1] for cell in cells] == [pytest.approx(1.2727922061357855)] * 2
+
+
+# ---- R2 擋項 C：連改兩格切角、縮放被拒或出錯：切角與分區整組退回最後對得上的那一份，之後照常存得進去 ----
+
+def _bump_speaker(page: Page) -> float:
+    """喇叭左邊那一個的 x 加 2 公分、離開那一格（存得進去的一個小改動），回新的值。"""
+    box = reveal(page, "#speaker-left-x")
+    value = round(float(box.input_value()) + 0.02, 5)
+    box.fill(str(value))
+    box.press("Tab")
+    return value
+
+
+@pytest.mark.parametrize("case", ["refused-after-legal", "two-legal", "500", "abort"])
+def test_a_chamfer_burst_that_fails_goes_back_to_the_last_consistent_plan(tmp_path: Path, browser: Browser, case: str) -> None:
+    """R2 審查擋項 C（同審查 ``twice.py``、``cases_ui.py``）：前面兩角 0.6 × 0.8 m、每角兩區。
+    refused-after-legal：窄的那一區 0.0004 m，第一條腿 0.3（照縮，回覆晚 1.5 秒）、約 330 ms 後第二條腿 0.4（縮到 0.0002 m
+    拒收）→ 兩格都退回 0.6、0.8，分區不動，訊息列講那一句；修前第一趟晚到的回覆被丟掉之後照樣拿 0.3 配舊分區送圖面檢查（422），
+    拒收又只改回第二格，留下 0.3 × 0.8 配舊分區，之後連改喇叭每一次存檔都 422。
+    two-legal：那一區 0.20 m，連改兩格都合法 → 一個 422 都沒有，存的是 0.3 × 0.4、斜牆寬 0.5 m 縮好的那一份；
+    修前晚到的第一趟照送圖面檢查，多一個 422。
+    500／abort：那一區 0.20 m，第一條腿改 0.3、縮放那一趟回 500 或斷線 → 在路上的趟數歸零，切角退回 0.6，講一句請他再改一次；
+    修前切角留在 0.3、分區沒縮，之後每一次存檔都 422。
+    每一種接著改喇叭都要存得進去（磁碟上切角與分區就是表單上那一份）。"""
+    name = f"demo-r2-burst-{case}"
+    broken = 1 if case in ("500", "abort") else 0
+    with _page(tmp_path, browser, _narrow(name, "u", 0.0004 if case == "refused-after-legal" else 0.2), broken=broken) as seen:
+        page = seen.page
+        show_setup_tab(page, "room")
+        before = json.loads(cast(str, page.evaluate(_FORM)))
+        if case == "500":
+            page.route("**/api/corner-zone-resize", lambda route: route.fulfill(status=500, body="Internal Server Error"), times=1)
+        elif case == "abort":
+            page.route("**/api/corner-zone-resize", lambda route: route.abort(), times=1)
+        else:
+            _slow_resize(page)
+        first = page.locator("#plan-front-end-min")
+        first.fill("0.3")
+        first.blur()
+        if not broken:
+            page.wait_for_function("window.cornerResizeInFlight()")
+            page.wait_for_timeout(330)
+            second = page.locator("#plan-front-side-min")
+            second.fill("0.4")
+            second.blur()
+        page.wait_for_function("!window.cornerResizeInFlight()")
+        page.wait_for_timeout(300)
+        wait_settled(page)
+        assert page.evaluate("window.cornerResizeInFlight()") is False
+        shown = json.loads(cast(str, page.evaluate(_FORM)))
+        legs = [[page.locator(f"#plan-{key}-{end}").input_value() for end in ("min", "max")] for key in ("front-end", "front-side")]
+        if case == "two-legal":
+            assert shown["scene"]["plan"]["front_left"] == {"along_end_m": 0.3, "along_side_m": 0.4}, shown["scene"]["plan"]
+            cells = shown["scene"]["plan"]["corner_zones"]["front_left"]
+            assert [cell["u_m"] for cell in cells] == [[0.0, pytest.approx(0.1)], [pytest.approx(0.1), pytest.approx(0.5)]], cells
+        else:
+            assert shown == before, "切角與分區要整組退回改之前那一份"
+            assert legs == [["0.6", "0.6"], ["0.8", "0.8"]], legs
+            words = "房間殼會把它併掉" if case == "refused-after-legal" else "請再改一次"
+            expect(page.locator("#messages")).to_contain_text(words)
+        assert page.evaluate(_CODES) == [], "01 看得到角名代號"
+        value = _bump_speaker(page)
+        wait_autosaved(page)
+        rejected = [line for line in seen.failed if line.startswith("422 ")]
+        assert rejected == [], rejected
+        stored = json.loads(seen.disk()[0])
+        assert stored["speakers"]["left"]["x"] == value
+        assert stored["scene"]["plan"] == json.loads(cast(str, page.evaluate(_FORM)))["scene"]["plan"]
