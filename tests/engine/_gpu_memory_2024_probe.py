@@ -489,20 +489,66 @@ def _old_roots(form: jax.Array, areas: jax.Array, reflectivity: jax.Array) -> ja
     return jnp.asarray(jnp.linalg.eigvalsh(symmetric)[:, -1])
 
 
+type RootsPairRunner = Callable[[jax.Array], tuple[jax.Array, jax.Array]]
+type RootsRunner = Callable[[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]
+type EnergyRunner = Callable[[jax.Array, jax.Array | None, jax.Array], tuple[jax.Array, jax.Array, jax.Array]]
+type OrdersRunner = Callable[
+    [jax.Array, jax.Array | None, jax.Array],
+    tuple[jax.Array, jax.Array, jax.Array, tuple[jax.Array, ...], jax.Array],
+]
+type TailOrdersRunner = Callable[[jax.Array], late_family_jax.LateOrderArrays]
+
+
+def _make_roots_runner(function: Callable[[jax.Array, jax.Array, jax.Array], jax.Array],
+                       form: np.ndarray, areas: np.ndarray, freq_count: int) -> RootsPairRunner:
+    # form／areas／weights 留在閉包當編譯期常數，且值與梯度分開編譯（比照 #2012 經驗）：
+    # 改動態入參或合併成單一 VJP 會讓 XLA 重排運算，造成 late.general.bitwise 或 single_value_relative 末位偏移。
+    form_array, areas_array = jnp.asarray(form), jnp.asarray(areas)
+    weights = jnp.asarray(np.linspace(0.5, 1.5, freq_count))
+    value_fn = jax.jit(lambda r: function(form_array, areas_array, r))
+    grad_fn = jax.jit(jax.grad(lambda r: jnp.sum(weights * function(form_array, areas_array, r))))
+
+    def run_values_and_grad(reflectivity: jax.Array) -> tuple[jax.Array, jax.Array]:
+        return value_fn(reflectivity), grad_fn(reflectivity)
+
+    return run_values_and_grad
+
+
+@cache
+def _cached_roots_runner(use_old: bool, form_shape: tuple[int, ...], form_bytes: bytes,
+                         areas_shape: tuple[int, ...], areas_bytes: bytes, freq_count: int) -> RootsPairRunner:
+    form = np.frombuffer(form_bytes, dtype=np.float64).reshape(form_shape).copy()
+    areas = np.frombuffer(areas_bytes, dtype=np.float64).reshape(areas_shape).copy()
+    return _make_roots_runner(_old_roots if use_old else late_decay_jax._exact_roots, form, areas, freq_count)
+
+
+def _make_t20_runner(geometry: late_decay_jax.LateDecayGeometry) -> RootsRunner:
+    def run_t20_and_grad(values: jax.Array, weights: jax.Array) -> tuple[jax.Array, jax.Array]:
+        def total(arrays: jax.Array) -> tuple[jax.Array, jax.Array]:
+            t20 = late_decay_jax.late_decay_arrays(geometry, arrays).t20_s
+            return jnp.nansum(weights * t20), t20
+
+        (_loss, t20), gradient = jax.value_and_grad(total, has_aux=True)(values)
+        return t20, gradient
+
+    return cast(RootsRunner, jax.jit(run_t20_and_grad))
+
+
+@cache
+def _late_decay_t20_runners(room: Room, n_per_wall: int,
+                            sound_speed_m_s: float) -> tuple[late_decay_jax.LateDecayGeometry, RootsRunner, RootsRunner]:
+    geometry = late_decay_jax.late_decay_geometry(room, n_per_wall, sound_speed_m_s=sound_speed_m_s)
+    return geometry, _make_t20_runner(geometry), _make_t20_runner(geometry)
+
+
 def _roots_run(function: Callable[[jax.Array, jax.Array, jax.Array], jax.Array], form: np.ndarray, areas: np.ndarray,
                reflectivity: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """值與 Σ_f w_f·最大根_f 對逐格反射率的梯度；每次新包一層，不吃到別支函式的編譯快取。"""
-    weights = jnp.asarray(np.linspace(0.5, 1.5, reflectivity.shape[1]))
-    arguments = (jnp.asarray(form), jnp.asarray(areas))
-
-    def value(r: jax.Array) -> jax.Array:
-        return function(*arguments, r)
-
-    def total(r: jax.Array) -> jax.Array:
-        return jnp.sum(weights * function(*arguments, r))
-
-    values = jnp.asarray(reflectivity)
-    return np.asarray(jax.jit(value)(values)), np.asarray(jax.jit(jax.grad(total))(values))
+    """值與 Σ_f w_f·最大根_f 對逐格反射率的梯度；新舊各自模組層編譯快取，不互相吃到快取。"""
+    form_f64, areas_f64 = np.asarray(form, dtype=np.float64), np.asarray(areas, dtype=np.float64)
+    runner = _cached_roots_runner(function is _old_roots, form_f64.shape, form_f64.tobytes(),
+                                  areas_f64.shape, areas_f64.tobytes(), reflectivity.shape[1])
+    values, gradient = runner(jnp.asarray(reflectivity))
+    return np.asarray(values), np.asarray(gradient)
 
 
 def _roots_case(form: np.ndarray, areas: np.ndarray, reflectivity: np.ndarray) -> Record:
@@ -533,7 +579,7 @@ def _repeated_case(form: np.ndarray, areas: np.ndarray, reflectivity: np.ndarray
 def late_decay() -> Record:
     """逐頻最大根對一次全部：一般、整個房間吸音均勻（多重特徵值）、兩塊互不相通的相同子系統（最大根重根）與
     擾動 1e-9 的近重根；再比整條晚期 T20 與它對逐格吸音率的梯度（舊版要真的換進去：數換進去後追蹤了幾次）。"""
-    geometry = late_decay_jax.late_decay_geometry(Room(4.5, 3.5, 2.6), 2, sound_speed_m_s=343.0)
+    geometry, t20_new, t20_old = _late_decay_t20_runners(Room(4.5, 3.5, 2.6), 2, 343.0)
     form, areas = np.asarray(geometry.form_factors), np.asarray(geometry.patch_areas)
     rng = np.random.default_rng(2024)
     alpha = rng.uniform(0.02, 0.4, (form.shape[0], 30))
@@ -557,17 +603,11 @@ def late_decay() -> Record:
         traced.append(1)
         return _old_roots(form, areas, reflectivity)
 
-    def current_t20(arrays: jax.Array) -> jax.Array:
-        return late_decay_jax.late_decay_arrays(geometry, arrays).t20_s
-
-    def old_t20(arrays: jax.Array) -> jax.Array:
-        return late_decay_jax.late_decay_arrays(geometry, arrays).t20_s
-
-    current = np.asarray(jax.jit(current_t20)(values))
-    current_gradient = np.asarray(jax.jit(jax.grad(lambda a: jnp.nansum(weights * current_t20(a))))(values))
+    current_arr, current_grad_arr = t20_new(values, weights)
+    current, current_gradient = np.asarray(current_arr), np.asarray(current_grad_arr)
     with patch.object(late_decay_jax, "_exact_roots", counted):
-        expected = np.asarray(jax.jit(old_t20)(values))
-        expected_gradient = np.asarray(jax.jit(jax.grad(lambda a: jnp.nansum(weights * old_t20(a))))(values))
+        expected_arr, expected_grad_arr = t20_old(values, weights)
+    expected, expected_gradient = np.asarray(expected_arr), np.asarray(expected_grad_arr)
     valid = np.isfinite(expected)
     records["t20"] = dict(valid_bands=int(np.sum(valid)), same_valid=bool(np.array_equal(valid, np.isfinite(current))),
         value_relative=_relative(current[valid], expected[valid]), gradient_margin=_gradient_margin(current_gradient, expected_gradient),
@@ -627,36 +667,71 @@ def _old_version(traced: list[int]) -> Iterator[None]:
         yield
 
 
+def _make_energy_and_grad(geometry: late_energy_jax.LateEnergyGeometry) -> EnergyRunner:
+    # geometry 留在閉包當編譯期常數（比照 #2012 經驗），避免改動態入參引起末位偏移。
+    def run_energy(values: jax.Array, by_patch: jax.Array | None, weights: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+        def total(a: jax.Array) -> tuple[jax.Array, late_energy_jax.LateEnergyArrays]:
+            result = late_energy_jax.late_energy_arrays(geometry, a, alpha_by_patch=by_patch)
+            return jnp.sum(weights * result.late_reverberant_energy), result
+
+        (_loss, result), gradient = jax.value_and_grad(total, has_aux=True)(values)
+        return result.raw_reverberant_energy, result.late_reverberant_energy, gradient
+
+    return cast(EnergyRunner, jax.jit(run_energy))
+
+
+def _make_orders_and_grads(geometry: late_energy_jax.LateEnergyGeometry) -> OrdersRunner:
+    # 每一階與尾巴各自一個純量、各自求梯度（審查第 1 輪）：全部同權重加起來就等於總量，逐階怎麼分的梯度變化會被抵消掉。
+    def run_orders(
+        values: jax.Array, by_patch: jax.Array | None, weights: jax.Array,
+    ) -> tuple[jax.Array, jax.Array, jax.Array, tuple[jax.Array, ...], jax.Array]:
+        def forward(a: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+            result = late_family_jax.late_energy_by_order_arrays(geometry, a, alpha_by_patch=by_patch)
+            return result.total_energy, result.energy_by_order, result.tail_energy
+
+        (total, by_order, tail), pullback = jax.vjp(forward, values)
+        zeros_total = jnp.zeros_like(total)
+        zeros_orders = jnp.zeros_like(by_order)
+        zeros_tail = jnp.zeros_like(tail)
+        order_grads = tuple(
+            pullback((zeros_total, zeros_orders.at[:, order].set(weights), zeros_tail))[0]
+            for order in range(REFLECTION_ORDER_K)
+        )
+        tail_grad = pullback((zeros_total, zeros_orders, weights))[0]
+        return total, by_order, tail, order_grads, tail_grad
+
+    return cast(OrdersRunner, jax.jit(run_orders))
+
+
+@cache
+def _late_energy_runners(
+    room: Room, n_per_wall: int,
+) -> tuple[late_energy_jax.LateEnergyGeometry, EnergyRunner, EnergyRunner, OrdersRunner, OrdersRunner]:
+    geometry = late_energy_jax.late_energy_geometry(room, n_per_wall)
+    return (
+        geometry,
+        _make_energy_and_grad(geometry),
+        _make_energy_and_grad(geometry),
+        _make_orders_and_grads(geometry),
+        _make_orders_and_grads(geometry),
+    )
+
+
 def _late_energy_run(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.ndarray,
-                     patches: np.ndarray | None) -> dict[str, np.ndarray]:
-    """晚期能量與逐階能量、尾巴，以及兩個純量對 α 的梯度；每次新包一層，不吃到別次的編譯快取。"""
+                     patches: np.ndarray | None, *, energy_runner: EnergyRunner,
+                     orders_runner: OrdersRunner) -> dict[str, np.ndarray]:
+    """晚期能量與逐階能量、尾巴，以及各純量對 α 的梯度；新舊各自編譯快取，不互相吃到快取。"""
+    del geometry
     values = jnp.asarray(alpha)
     by_patch = None if patches is None else jnp.asarray(patches)
     weights = jnp.asarray(np.linspace(0.5, 1.5, alpha.shape[1]))
-
-    def energy(a: jax.Array) -> late_energy_jax.LateEnergyArrays:
-        return late_energy_jax.late_energy_arrays(geometry, a, alpha_by_patch=by_patch)
-
-    def orders(a: jax.Array) -> late_family_jax.LateOrderArrays:
-        return late_family_jax.late_energy_by_order_arrays(geometry, a, alpha_by_patch=by_patch)
-
-    def energy_total(a: jax.Array) -> jax.Array:
-        return jnp.sum(weights * energy(a).late_reverberant_energy)
-
-    # 每一階與尾巴各自一個純量、各自求梯度（審查第 1 輪）：全部同權重加起來就等於總量，逐階怎麼分的梯度變化會被抵消掉。
-    def order_total(order: int) -> Callable[[jax.Array], jax.Array]:
-        return lambda a: jnp.sum(weights * orders(a).energy_by_order[:, order])
-
-    def tail_total(a: jax.Array) -> jax.Array:
-        return jnp.sum(weights * orders(a).tail_energy)
-
-    first, second = jax.jit(energy)(values), jax.jit(orders)(values)
-    gradients = {f"order_{order + 1}_gradient": np.asarray(jax.jit(jax.grad(order_total(order)))(values))
+    raw, late, energy_gradient = energy_runner(values, by_patch, weights)
+    total, by_order, tail, order_grads, tail_gradient = orders_runner(values, by_patch, weights)
+    gradients = {f"order_{order + 1}_gradient": np.asarray(order_grads[order])
                  for order in range(REFLECTION_ORDER_K)}
-    return dict(raw=np.asarray(first.raw_reverberant_energy), late=np.asarray(first.late_reverberant_energy),
-                total=np.asarray(second.total_energy), by_order=np.asarray(second.energy_by_order),
-                tail=np.asarray(second.tail_energy), energy_gradient=np.asarray(jax.jit(jax.grad(energy_total))(values)),
-                tail_gradient=np.asarray(jax.jit(jax.grad(tail_total))(values)), **gradients)
+    return dict(raw=np.asarray(raw), late=np.asarray(late), total=np.asarray(total), by_order=np.asarray(by_order),
+                tail=np.asarray(tail), energy_gradient=np.asarray(energy_gradient),
+                tail_gradient=np.asarray(tail_gradient), **gradients)
 
 
 GRADIENT_KEYS = ("energy_gradient", *(f"order_{order + 1}_gradient" for order in range(REFLECTION_ORDER_K)), "tail_gradient")
@@ -664,7 +739,7 @@ GRADIENT_KEYS = ("energy_gradient", *(f"order_{order + 1}_gradient" for order in
 
 def late_energy() -> Record:
     """晚期能量穩態解與逐階轉移逐頻對一次疊起來（舊寫法）：整面列與逐格吸音率兩種輸入，值與梯度；舊版要真的換進去。"""
-    geometry = late_energy_jax.late_energy_geometry(Room(4.5, 3.5, 2.6), 2)
+    geometry, energy_new, energy_old, orders_new, orders_old = _late_energy_runners(Room(4.5, 3.5, 2.6), 2)
     rng = np.random.default_rng(2024)
     alpha = rng.uniform(0.02, 0.4, (6, 30))
     patches = rng.uniform(0.02, 0.4, (np.asarray(geometry.patch_areas).shape[0], 30))
@@ -673,9 +748,9 @@ def late_energy() -> Record:
     # 奇數頻點（逐頻分步最後一步要回頭重疊）與單一頻點也要跟舊版比值與梯度（審查第 1 輪）。
     for name, values, by_patch in (("walls", alpha, None), ("patches", alpha, patches), ("walls_odd", alpha[:, :7], None),
                                    ("patches_odd", alpha[:, :7], patches[:, :7]), ("walls_single", alpha[:, :1], None)):
-        current = _late_energy_run(geometry, values, by_patch)
+        current = _late_energy_run(geometry, values, by_patch, energy_runner=energy_new, orders_runner=orders_new)
         with _old_version(traced):
-            expected = _late_energy_run(geometry, values, by_patch)
+            expected = _late_energy_run(geometry, values, by_patch, energy_runner=energy_old, orders_runner=orders_old)
         records[name] = dict(
             value_relative={key: _relative(current[key], expected[key]) for key in ("raw", "late", "total", "by_order", "tail")},
             gradient_margin={key: _gradient_margin(current[key], expected[key]) for key in GRADIENT_KEYS},
@@ -703,10 +778,23 @@ def _python_orders(alpha: np.ndarray) -> np.ndarray:
     return np.asarray([[band.late_reverberant_energy, *band.energy_by_order, band.tail_energy] for band in bands])
 
 
-def _jax_orders(geometry: late_energy_jax.LateEnergyGeometry, alpha: np.ndarray) -> tuple[np.ndarray, bool]:
-    """JAX 逐階族，同上排法；第二個值是任一頻點的求解失效旗標。每次新包一層 jit，換進舊寫法時才真的重追蹤。"""
-    result = jax.jit(lambda values: late_family_jax.late_energy_by_order_arrays(geometry, values, max_order=TAIL_ORDER))(
-        jnp.asarray(alpha))
+def _make_tail_orders_runner(geometry: late_energy_jax.LateEnergyGeometry) -> TailOrdersRunner:
+    # geometry 留在閉包當編譯期常數（比照 #2012 經驗）：改動態入參會讓 rng_2028.current_error 從 3.95e-16 跳成 2.06e-12。
+    return cast(
+        TailOrdersRunner,
+        jax.jit(lambda values: late_family_jax.late_energy_by_order_arrays(geometry, values, max_order=TAIL_ORDER)),
+    )
+
+
+@cache
+def _tail_orders_runners() -> tuple[TailOrdersRunner, TailOrdersRunner]:
+    geometry = late_energy_jax.late_energy_geometry(TAIL_ROOM, 2)
+    return _make_tail_orders_runner(geometry), _make_tail_orders_runner(geometry)
+
+
+def _jax_orders(alpha: np.ndarray, *, runner: TailOrdersRunner) -> tuple[np.ndarray, bool]:
+    """JAX 逐階族，同上排法；第二個值是任一頻點的求解失效旗標。新舊各自編譯快取，不互相吃到快取。"""
+    result = runner(jnp.asarray(alpha))
     table = np.column_stack([np.asarray(result.total_energy), np.asarray(result.energy_by_order), np.asarray(result.tail_energy)])
     return table, bool(np.any(np.asarray(result.invalid)))
 
@@ -728,18 +816,18 @@ def high_absorption() -> Record:
 
     兩個審查反例要過；另掃 110 個樣本（審查 minimal 那一套：五種頻點數 × 十個均勻吸音率取第一頻，加每種頻點數一組
     亂數吸音率的每一頻），跟一次疊成 (F,P,P) 的舊寫法同場比：舊寫法合格、新寫法不合格的就是回歸，要是 0。"""
-    geometry = late_energy_jax.late_energy_geometry(TAIL_ROOM, 2)
+    new_runner, old_runner = _tail_orders_runners()
     ruler = contract_value("late_family_jax_vs_python")
     traced: list[int] = []
 
     def old_orders(alpha: np.ndarray) -> np.ndarray:
         with _old_version(traced):
-            return _jax_orders(geometry, alpha)[0]
+            return _jax_orders(alpha, runner=old_runner)[0]
 
     # 兩個反例照審查重現腳本比第一頻（總量、每一階、尾巴）；亂數那組第 2、3 頻舊寫法本來就超尺，記下來、交給下面的回歸比較。
     cases: Record = {}
     for name, alpha in (("uniform_0.9999", np.full((6, 2), 0.9999)), ("rng_2028", _rng_alpha(3))):
-        expected, (current, invalid), old = _python_orders(alpha), _jax_orders(geometry, alpha), old_orders(alpha)
+        expected, (current, invalid), old = _python_orders(alpha), _jax_orders(alpha, runner=new_runner), old_orders(alpha)
         cases[name] = dict(expected_tail=_finite(float(expected[0, -1])), current_tail=_finite(float(current[0, -1])),
                            old_tail=_finite(float(old[0, -1])), current_error=_finite(float(np.max(_errors(current[:1], expected[:1])))),
                            old_error=_finite(float(np.max(_errors(old[:1], expected[:1])))), invalid=invalid,
@@ -749,10 +837,10 @@ def high_absorption() -> Record:
     for count in TAIL_COUNTS:
         for value in TAIL_VALUES:
             alpha = np.full((6, count), value)
-            samples.append((f"F={count} α={value} 第一頻", _python_orders(alpha)[:1], _jax_orders(geometry, alpha)[0][:1],
-                            old_orders(alpha)[:1]))
+            samples.append((f"F={count} α={value} 第一頻", _python_orders(alpha)[:1],
+                            _jax_orders(alpha, runner=new_runner)[0][:1], old_orders(alpha)[:1]))
         alpha = _rng_alpha(count)
-        expected, current, old = _python_orders(alpha), _jax_orders(geometry, alpha)[0], old_orders(alpha)
+        expected, current, old = _python_orders(alpha), _jax_orders(alpha, runner=new_runner)[0], old_orders(alpha)
         samples.extend((f"F={count} 亂數 第 {band} 頻", expected[band:band + 1], current[band:band + 1], old[band:band + 1])
                        for band in range(count))
     current_ok = [bool(np.all(_errors(current, expected) <= ruler)) for _, expected, current, _ in samples]
