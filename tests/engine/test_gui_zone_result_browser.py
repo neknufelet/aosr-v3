@@ -158,14 +158,15 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
 
 
-def _open_and_wait_for_start(page: Page, base: str) -> None:
+def _open_and_wait_for_start(page: Page, base: str, run_id: str = DESIGN_RUN) -> None:
     """打開結果頁，等頁面自己送的那一次開算（POST）回來，而且是 200。"""
     # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
     # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。頁面自己送的那一次開算要等它回來再查附表
     # （雲端搶核時查得比它早，看到的還是「還沒算」，12-01 shard-c 紅過）。
-    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{DESIGN_RUN}/zones/baseline")
+    # 收尾（#2052）：等 POST 回來才確定計算紀錄檔已經寫好，退出 real_server 時 _stop_calculations 才停得到這一筆自動基準計算。
+    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{run_id}/zones/baseline")
                               and reply.request.method == "POST", timeout=180_000) as posted:
-        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+        page.goto(f"{base}/results/{run_id}", wait_until="domcontentloaded")
     assert posted.value.status == 200, posted.value.text()
 
 
@@ -393,7 +394,7 @@ def test_zone_rows_say_measured_or_simulated_with_the_source_under_the_name(
     user_library_path(tmp_path).write_text(dump_user_library((lab_entry(),)), encoding="utf-8")
     with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
-        page.goto(f"{base}/results/{MEASURED_RUN}", wait_until="domcontentloaded")
+        _open_and_wait_for_start(page, base, MEASURED_RUN)
         expect(page.locator("#zone-result")).to_be_visible(timeout=180_000)
         rows = page.locator("#zone-rows tr")
         table_row = rows.filter(has_text="實驗室實測板（考卷）")
