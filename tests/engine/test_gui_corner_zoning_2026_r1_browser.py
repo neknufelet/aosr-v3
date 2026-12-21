@@ -1,4 +1,4 @@
-"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1、5 項）。每一題在 H1（3df369a00）紅在那一項的行為上、
+"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1、5、7 項）。每一題在 H1（3df369a00）紅在那一項的行為上、
 修補後綠；第 2、3、4、6 項與四朝向、四角在後端考卷 ``test_gui_corner_zoning_2026_r1.py``。
 
 示範房同 ``_corner_zoning_2026_room``（前牆 4 m、深 5.6 m、高 2.8 m；房間與材料都是考卷自編，不是客戶資料）。
@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,15 +21,15 @@ from playwright.sync_api import Browser, Page, Request, Response, expect
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import builtin_entries, dump_user_library
 from aosr.reporting.scheme import Scheme
-from tests.engine._corner_zoning_2026_room import corner_design, document, write_demo
-from tests.engine._input_page_steps import wait_autosaved
+from tests.engine._corner_zoning_2026_room import corner_design, document, write_demo, zoned_document
+from tests.engine._input_page_steps import set_room, wait_autosaved, wait_settled
 from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine._zone_03_polish_room import library_entries
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _serve
 from tests.engine.test_gui_browser import browser as browser
-from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _face
+from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _face, _input_settled
 from tests.engine.test_gui_corner_zoning_2026_r1 import four_corners
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_overview_tasks_browser import _settled
@@ -108,6 +109,14 @@ def _modes(design: bytes | None) -> dict[str, dict[str, tuple[object, object]]]:
     """設計設定檔裡每一面每一區的做法與最深（打開方案時頁面會補上預設的候選清單、整理寫法，位元組不一定一樣；比內容）。"""
     zones = cast(dict[str, dict[str, dict[str, object]]], json.loads(design)["zones"]) if design is not None else {}
     return {wall: {zone: (item.get("mode"), item.get("max_depth_m")) for zone, item in cells.items()} for wall, cells in zones.items()}
+
+
+def _leg(page: Page, key: str, value: str) -> None:
+    """01 平面那一列切角只改左邊那一格、離開（固定的一列，右邊那一格跟著同步），等縮放那一趟回來、頁面靜下來。"""
+    box = page.locator(f"#plan-{key}-min")
+    box.fill(value)
+    box.blur()
+    _input_settled(page)
 
 
 def _corner_keys(page: Page) -> list[str]:
@@ -193,3 +202,59 @@ def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it
         stored = json.loads(seen.disk()[0])["scene"]["plan"]["corner_zones"]["front_right"]
         assert [(zone["id"], zone["v_m"]) for zone in stored] == [("auto1", [0.0, 2.8])]
         assert stored[0]["material"]["kind"] == "mounted_on_wall"
+
+
+# ---- 第 7 項：01 把切角或房高減半、斜牆窄區縮到造殼會併掉：拒收、那一格改回去、講白話不露角名 ----
+
+def _narrow(name: str, axis: str) -> Doc:
+    """前面兩角各切 0.6 × 0.8 m（斜牆寬 1.0 m），每一角兩區：``axis`` 是 u 時窄的那一區寬 0.0004 m、v 時高 0.0004 m。"""
+    doc = zoned_document(scheme_id=name)
+    scene = cast(dict[str, object], doc["scene"])
+    plan = cast(dict[str, object], scene["plan"])
+    plan["front_left"] = plan["front_right"] = {"along_end_m": 0.6, "along_side_m": 0.8}
+    for cells in cast(dict[str, list[dict[str, object]]], plan["corner_zones"]).values():
+        for index, cell in enumerate(cells):
+            cell["u_m"] = [0.0, 1.0] if axis == "v" else [[0.0, 0.0004], [0.0004, 1.0]][index]
+            cell["v_m"] = [0.0, 2.8] if axis == "u" else [[0.0, 0.0004], [0.0004, 2.8]][index]
+    return copy.deepcopy(json.loads(Scheme.model_validate(doc).model_dump_json()))
+
+
+def test_halving_the_chamfer_is_refused_and_the_box_goes_back(tmp_path: Path, browser: Browser) -> None:
+    """切角兩條腿先後減半（0.6 → 0.3 照縮，窄區 0.0004 → 0.00034 m；0.8 → 0.4 再縮到 0.0002 m 造殼會併掉）：第二下拒收，
+    那一格改回 0.8、方案表單與磁碟都停在第一下之後那一份，訊息列一句白話、看得到的字沒有角名代號（修前照縮、存檔 422 露出
+    ``front_left``）。"""
+    name = "demo-r1-narrow-u"
+    with _page(tmp_path, browser, _narrow(name, "u"), allowed=(422,)) as seen:
+        page = seen.page
+        show_setup_tab(page, "room")
+        _chamfer(page, "front-end", "0.3", "Math.abs(scheme.scene.plan.corner_zones.front_left[0].u_m[1] - 0.0004) > 1e-6")
+        wait_autosaved(page)
+        before, disk = page.evaluate(_FORM), seen.disk()
+        _leg(page, "front-side", "0.4")
+        wait_settled(page)
+        expect(page.locator("#messages")).to_contain_text("房間殼會把它併掉")
+        assert page.evaluate(_CODES) == [], "01 看得到角名代號"
+        assert [page.locator(f"#plan-front-side-{end}").input_value() for end in ("min", "max")] == ["0.8", "0.8"]
+        assert page.evaluate(_FORM) == before
+        page.wait_for_timeout(2500)
+        now = seen.disk()
+        assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1])
+
+
+def test_halving_the_room_height_is_refused_and_the_height_goes_back(tmp_path: Path, browser: Browser) -> None:
+    """房高 2.8 → 1.4（矮的那一區 0.0004 → 0.0002 m，造殼會併掉）：拒收，房高那兩格改回 2.8、方案表單與磁碟都跟改之前一樣，
+    訊息列一句白話、看得到的字沒有角名代號（修前照縮、存檔 422 露出 ``front_left``）。"""
+    name = "demo-r1-narrow-v"
+    with _page(tmp_path, browser, _narrow(name, "v"), allowed=(422,)) as seen:
+        page = seen.page
+        show_setup_tab(page, "room")
+        before, disk = page.evaluate(_FORM), seen.disk()
+        set_room(page, "Lz", "1.4")
+        _input_settled(page)
+        expect(page.locator("#messages")).to_contain_text("房間殼會把它併掉")
+        assert page.evaluate(_CODES) == [], "01 看得到角名代號"
+        assert [page.locator(f"#room-{kind}-Lz").input_value() for kind in ("min", "max")] == ["2.8", "2.8"]
+        assert page.evaluate(_FORM) == before
+        page.wait_for_timeout(2500)
+        now = seen.disk()
+        assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1])

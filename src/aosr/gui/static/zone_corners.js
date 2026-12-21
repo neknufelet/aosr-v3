@@ -99,16 +99,18 @@ function commitCornerCuts() {
   pendingCornerCuts = null;
   if (cuts) acceptCornerCut(cuts);
 }
-// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message}
+// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message, refused}
 // （message 是那一句，沒有是空字串）。still：等回覆的時候頁面換了（換方案、又改了一次）就回 false，這一趟不寫。
-// 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。
+// 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。縮完有一區窄到造殼會併掉，伺服器整次不改、回 refused 一句白話
+// （#2063 R1 第 7 項）：這裡一區都不寫，由改切角、改房高的那一支把 01 那一格改回去。
 let cornerResizeTicket = 0;
 async function resizeCornerZones(still = () => true) {
-  const none = {moved: false, dropped: [], message: ""};
+  const none = {moved: false, dropped: [], message: "", refused: ""};
   if (!scheme?.scene?.plan?.corner_zones) return none;
   const ticket = ++cornerResizeTicket;
   const data = await api("/api/corner-zone-resize", "POST", collect());
   if (ticket !== cornerResizeTicket || !still() || !scheme?.scene?.plan?.corner_zones) return none;
+  if (data.refused) return {...none, refused: data.refused};
   const plan = scheme.scene.plan, dropped = data.dropped ?? [];
   let moved = dropped.length > 0;
   for (const [corner, cells] of Object.entries(data.zones ?? {})) {
@@ -121,6 +123,16 @@ async function resizeCornerZones(still = () => true) {
     if (zoneDesign?.zones) delete zoneDesign.zones[corner];
   }
   if (!Object.keys(plan.corner_zones).length) delete plan.corner_zones;
-  return {moved, dropped, message: data.message ?? ""};
+  return {moved, dropped, message: data.message ?? "", refused: ""};
 }
 window.resizeCornerZones = resizeCornerZones;
+// 01 改房高：先問斜牆分區縮不縮得過去（不寫方案），被拒回那一句白話、縮得過去回空字串；直牆等這一句才縮（elevation.js）。
+async function cornerResizeRefusal() {
+  const data = await api("/api/corner-zone-resize", "POST", collect());
+  return data.refused ?? "";
+}
+// 斜牆分區現在合的房高（每一角最上面那一條邊；01 改房高被拒時改回這一個）。
+function cornerZonesHeight() {
+  const cells = Object.values(scheme?.scene?.plan?.corner_zones ?? {}).flat();
+  return cells.length ? Math.max(...cells.map(zone => zone.v_m[1])) : null;
+}

@@ -14,6 +14,7 @@ let bad = null;  // 填錯的那一格（空的、不是正數、最多比最少
 // （逐塊審主線第五步 Astra 5a L2：修前不是正數就當成清空，原本的下限直接刪掉、下一步照走）。
 let areaBad = false;
 let base = null;  // 開始改範圍那一刻的房間尺寸：房間從這一份夾進範圍
+let spansBefore = null;  // 開始改範圍那一刻記著的範圍（改房高被斜牆分區擋下時改回這一份，見 restore）
 let shownFor = null;  // 格子現在畫的是哪一份方案：換了方案，上一份填錯的那一格、開始改那時的尺寸都不算數
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
 const roomFrontWall = () => scheme?.scene?.plan?.front_wall ?? inputPreview?.room_facts?.front_wall;
@@ -91,7 +92,10 @@ function build(where) {
   where.append(area, state);
   where.addEventListener("input", changed);
   where.addEventListener("change", committed);
-  where.addEventListener("focusin", () => { base ??= Object.fromEntries(KEYS.map(key => [key, roomOf(key)])); });
+  where.addEventListener("focusin", () => {
+    if (!base) spansBefore = read();
+    base ??= Object.fromEntries(KEYS.map(key => [key, roomOf(key)]));
+  });
   // 離開這幾格：改定已經做完（change 先到），補畫一次中途略過的重畫。
   where.addEventListener("focusout", (event) => { if (!where.contains(event.relatedTarget)) { base = null; render(); } });
 }
@@ -162,6 +166,18 @@ function moveRoom(key, value, kind) {
   input.value = String(value);
   input.dispatchEvent(new Event(kind, {bubbles: true}));
 }
+// 房間那一邊改回 ``value``（01 改房高、斜牆分區縮不過去被拒時 elevation.js 叫；#2063 R1 第 7 項）：範圍照開始改之前記的那一份，
+// 兩格與房間那一格都回去，照一格一格改的路發 input（預覽、自動存聽這個），不發 change（不再縮一次分區）。
+function restore(key, value) {
+  const saved = read(), was = spansBefore?.[key];
+  if (was) saved[key] = was; else delete saved[key];
+  write(saved);
+  if (base) base[key] = value;
+  const span = spanOf(saved, key);
+  for (const kind of ["min", "max"]) byId(`room-${kind}-${key}`).value = String(span ? span[kind === "min" ? "low" : "high"] : value);
+  moveRoom(key, value, "input");
+  showState();
+}
 function changed(event) {
   const saved = read();
   if (event.target.id === "room-min-area") {
@@ -222,6 +238,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("room-fields")?.addEventListener("input", () => render());
 });
 window.renderRoomRange = render;
+window.restoreRoomSize = restore;
 window.inputRoomFrontWall = roomFrontWall;
 window.roomPlanDimensionKeys = dimensionKeys;
 window.roomRanges = ranges;

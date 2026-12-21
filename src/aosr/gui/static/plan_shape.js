@@ -173,13 +173,21 @@ function showPlan() {
   }
   showState();
 }
-function redraw() {
+function redraw(revert = null) {
   markStale();
   if (!scheme?.scene?.plan?.corner_zones) { action(() => refreshPlan()); return; }  // 沒有斜牆分區：照舊
+  const live = scheme;
   action(async () => {
     // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
     // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。
-    const {dropped, message} = await window.resizeCornerZones?.() ?? {dropped: [], message: ""};
+    const {dropped, message, refused} = await window.resizeCornerZones?.() ?? {dropped: [], message: "", refused: ""};
+    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，這一格改回按之前的值，講那一句（只寫「左前斜牆」這種叫法）。
+    if (refused) {
+      if (revert && live === scheme) { revert(); showPlan(); }
+      await refreshPlan();
+      say(refused, "notice");
+      return;
+    }
     const plan = scheme.scene.plan;
     if (dropped.length && plan && !plan.corner_zones && allZero(plan) && !hasCornerMaterials(plan)) delete scheme.scene.plan;
     await refreshPlan();
@@ -193,13 +201,20 @@ function ensurePlan() {
   scheme.scene.plan = emptyPlan(frontWall);
   return scheme.scene.plan;
 }
-function applyKey(key) {
+function applyKey(key, spansBefore = null) {
   if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
   const span = typed(key);
   if (span.bad) { bad ??= span.bad; showState(); return; }
   const from = base?.[key] ?? current(key);
   const value = Math.min(span.high, Math.max(span.low, from));
   let moved = false, plan = scheme?.scene?.plan;
+  const was = current(key), owner = plan;
+  // 斜牆分區縮不過去被拒時（redraw）：方案那一格、範圍紀錄改回按之前的樣子。
+  const revert = () => {
+    if (owner && scheme?.scene?.plan === owner) put(owner, key, was);
+    if (spansBefore) write(spansBefore);
+    if (base) base[key] = was;  // 兩格由 showPlan 照方案寫回；游標還停在的那一格等離開時照寫（同 showPlan 的規矩，不搶正在打的字）
+  };
   if (value !== current(key)) {
     plan = value !== 0 ? ensurePlan() : plan;
     if (plan) { put(plan, key, value); moved = true; }
@@ -209,7 +224,7 @@ function applyKey(key) {
   if (moved) {
     previewActive = false;
     previewSpec = null;
-    redraw();
+    redraw(revert);
   } else {
     if (previewActive) { previewActive = false; previewSpec = null; window.drawShownPlan?.(); }
     drawFocus();
@@ -308,7 +323,7 @@ function committed(event) {
     }
   }
   bad = null;
-  const saved = read();
+  const saved = read(), before = read();
   for (const [rowKey] of ROWS) {
     const span = typed(rowKey, null, null, rowKey === key ? target.id : null);
     if (span.bad) { bad ??= span.bad; continue; }
@@ -317,7 +332,7 @@ function committed(event) {
   }
   write(saved);
   showState(null, null);
-  applyKey(key);
+  applyKey(key, before);
 }
 const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 function toward(a, b, dist, clamp = true) {

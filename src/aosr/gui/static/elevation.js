@@ -191,6 +191,7 @@ window.swapZoneDesignKeepingClearUndo = design => {
 async function applyRoomResize(live, request) {
   const changes = await request;
   if (live !== scheme || request !== resizeRequest) return;
+  if (typeof changes.refused === "string") { refuseRoomResize(changes); return; }
   let moved = false;
   for (const [wall, change] of Object.entries(changes)) {
     if (change.scaled) resizeFitted.set(wall, zoneDesignGeneration); else resizeFitted.delete(wall);
@@ -233,8 +234,12 @@ function resizeRoom() {
   // 框的拖曳起點、數字欄與牆面材料要等新座標，房間尺寸格仍可繼續改。
   for (const editor of editors) editor.inert = Boolean(pending || corners);
   if (!pending && !corners) { refreshZoneLimits(); return; }
-  const live = scheme;
-  const request = pending ? api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}}) : Promise.resolve({});
+  const live = scheme, height = corners ? cornerZonesHeight() : null;
+  // 斜牆分區縮得過去才縮直牆（#2063 R1 第 7 項）：先問斜牆那一支，被拒就把房高改回分區現在合的那一個、一面都不縮
+  // （先縮了直牆再縮回去，比例換算來回不會逐位回到原值）。
+  const refusal = corners ? cornerResizeRefusal() : Promise.resolve("");
+  const request = refusal.then(refused => refused ? {refused, height}
+    : pending ? api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}}) : {});
   resizeRequest = request;
   const walls = applyRoomResize(live, request);
   resizePending = (corners ? walls.then(() => applyCornerResize(live, request)) : walls).catch(error => {
@@ -252,8 +257,18 @@ function resizeRoom() {
   });
 }
 
+// 房高改了、斜牆分區縮不過去：房高那一格（與範圍）改回分區現在合的那一個，講伺服器那一句（只寫「左前斜牆」這種叫法）。
+function refuseRoomResize({refused, height}) {
+  if (height !== null) window.restoreRoomSize?.("Lz", height);
+  collect();
+  say(refused, "notice");
+  note(refused, "notice");
+  renderElevation();
+  window.renderZoneOverview();
+}
 // 斜牆分區跟著房高縮放（zone_corners.js 的 resizeCornerZones）；跟直牆同一套：只認最新那一次、程式換的座標也算一次改動。
 async function applyCornerResize(live, request) {
+  if (typeof (await request).refused === "string") return;  // 縮不過去：上面那一支已經改回房高
   const still = () => live === scheme && request === resizeRequest;
   const {moved, message} = await resizeCornerZones(still);
   if (!still()) return;
