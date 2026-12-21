@@ -10,7 +10,7 @@ from tests.engine._zone_material_steps import open_groups, show_all_picker_match
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._construction_cases import construction
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_vpr_reference import HIT
@@ -289,7 +289,7 @@ def test_adding_the_previously_pasted_product_clears_its_reminder_until_undo(tmp
 
 def test_pasted_reference_explanation_meets_the_panel_font_and_contrast_minimum(tmp_path: Path, browser: Browser) -> None:
     prepare_reference(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         click_reference_zone(page, "x0/a")
@@ -496,7 +496,7 @@ def test_undo_restores_removed_ranges_and_keeps_later_edits_on_surviving_rows(tm
 
 def test_previous_reference_reminder_gives_the_disabled_options_reason(tmp_path: Path, browser: Browser) -> None:
     prepare_reference(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         click_reference_zone(page, "x0/a")

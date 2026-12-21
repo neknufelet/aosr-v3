@@ -23,7 +23,7 @@ from aosr.search.stage_one_trial import adoption_scheme, real_walls_scheme
 from aosr.search.store import SearchStore
 from tests.engine import _search_stage_one_cases as search
 from tests.engine._stage_one_refine_cases import doored_project, legacy_refined, pool, snapshot
-from tests.engine._three_axis_room_cases import THREE_AXIS_JOB, install_job, three_axis_store
+from tests.engine._three_axis_room_cases import THREE_AXIS_JOB, install_job, shared_three_axis_store
 from tests.engine.test_search_stage_one_refine import refine
 
 
@@ -63,9 +63,8 @@ class Row(TypedDict):
 
 
 @pytest.fixture(scope="module")
-def saved(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SearchStore]:
-    with pytest.MonkeyPatch.context() as patch:
-        yield three_axis_store(tmp_path_factory.mktemp("three-axis"), patch)
+def saved(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SearchStore:
+    return SearchStore.open(shared_three_axis_store(tmp_path_factory, worker_id))
 
 
 def _summary(folder: Path) -> Summary:
