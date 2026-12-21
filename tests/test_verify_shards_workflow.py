@@ -17,7 +17,7 @@ import yaml
 
 from governance.checks.ci_command_segments import _uv_child
 from governance.loader import load_all_cards
-from governance.status import build_receipt, record_step
+from governance.status import build_receipt, mirror_receipts, record_step
 from governance.status.collect import VERIFY_WORKFLOW
 from governance.verify_shards import load_registry
 
@@ -465,3 +465,64 @@ def test_shards_that_run_checks_before_tests_start_with_head_start() -> None:
     assert with_checks, '一片跑治理檢查的都沒讀到：讀法壞了，這一題就沒在考'
     head_start = dict(load_registry(ROOT / 'governance/verify-shards.toml').head_start)
     assert set(head_start) == with_checks, f'跑治理檢查的片 {sorted(with_checks)}，帶秒數起跑的片 {sorted(head_start)}'
+
+
+def _upload_paths(step: dict[str, object]) -> tuple[list[Path], list[Path], list[str]]:
+    """解析 upload-artifact 的 path 行：回傳納入根、排除路徑與排除原文。"""
+    options = cast(dict[str, str], step['with'])
+    lines = options['path'].splitlines()
+    roots = [Path(line) for line in lines if not line.startswith('!')]
+    exclusion_texts = [line[1:] for line in lines if line.startswith('!')]
+    return roots, [Path(text) for text in exclusion_texts], exclusion_texts
+
+
+def _upload_includes(path: Path, roots: list[Path], excluded: list[Path]) -> bool:
+    """模擬 upload-artifact 納入／排除判定（目錄邊界以 Path.is_relative_to 為準）。"""
+    return any(path.is_relative_to(root) for root in roots) and not any(
+        path.is_relative_to(root) for root in excluded
+    )
+
+
+def test_every_shard_upload_excludes_mirror_receipts_and_keeps_receipt_paths() -> None:
+    """#2071：12 片上傳收據片段皆排除歷史鏡像目錄，且不改 steps/ 與 shard/ 的相對路徑。"""
+    jobs = _jobs()
+    registry = tomllib.loads((ROOT / 'governance/verify-shards.toml').read_text(encoding='utf-8'))
+    evidence = cast(dict[str, str], registry['evidence'])
+    evidence_dir = Path(evidence['dir'])
+    evidence_files = [evidence_dir / evidence[key] for key in ('expected', 'args', 'junit', 'manifest')]
+    mirror_dir = Path(mirror_receipts.DEFAULT_OUT)
+    mirror_samples = (
+        mirror_dir / mirror_receipts.PROVENANCE_FILE,
+        mirror_dir / mirror_receipts.BRANCH_DIR / '1-1.json',
+    )
+    expected_root = Path('governance/receipts')
+
+    for shard in _shards():
+        uploads = [step for step in _steps(jobs[shard])
+                   if str(step.get('uses', '')).startswith('actions/upload-artifact@')]
+        assert len(uploads) == 1, f'{shard} 預期恰好有 1 個 upload-artifact 步驟，實際 {len(uploads)}'
+        roots, excluded, exclusion_texts = _upload_paths(uploads[0])
+        assert roots == [expected_root], f'{shard} 上傳根目錄必須維持 {expected_root}，實際 {roots}'
+        assert Path(os.path.commonpath(roots)) == expected_root
+        assert f'{mirror_receipts.DEFAULT_OUT}/' in exclusion_texts, (
+            f'{shard} 必須比照收尾排除 {mirror_receipts.DEFAULT_OUT}/，實際 {exclusion_texts}'
+        )
+        assert mirror_dir in excluded
+
+        for sample in mirror_samples:
+            assert not _upload_includes(sample, roots, excluded), f'{shard} 仍會上傳鏡像檔 {sample}'
+
+        step_samples = [
+            Path(build_receipt.STEPS_SUBDIR) / f'{name}.json'
+            for name in _recorded(jobs[shard])
+        ]
+        assert step_samples, f'{shard} 沒有讀到任何抄寫步驟'
+        for rel in step_samples:
+            source = expected_root / rel
+            assert _upload_includes(source, roots, excluded), f'{shard} 誤排除片段 {source}'
+            assert source.relative_to(expected_root) == rel
+
+        for source in evidence_files:
+            assert _upload_includes(source, roots, excluded), f'{shard} 誤排除證據 {source}'
+            assert source.relative_to(expected_root) == evidence_dir.relative_to(expected_root) / source.name
+            assert source.relative_to(expected_root) == Path('shard') / source.name

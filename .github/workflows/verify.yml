@@ -275,7 +275,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-b:
@@ -418,7 +421,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-c:
@@ -547,7 +553,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-d:
@@ -676,7 +685,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-e:
@@ -805,7 +817,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-f:
@@ -934,7 +949,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-g:
@@ -1063,7 +1081,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-h:
@@ -1192,7 +1213,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-i:
@@ -1321,7 +1345,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-j:
@@ -1450,7 +1477,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-k:
@@ -1579,7 +1609,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   shard-l:
@@ -1708,7 +1741,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: governance/receipts
+          # #2071：排除歷史收據鏡像目錄，仍以上傳根維持 steps/ 與 shard/ 的相對路徑。
+          path: |
+            governance/receipts
+            !governance/receipts/cloud/
           if-no-files-found: error
           retention-days: 30
   verify:
