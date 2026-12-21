@@ -14,10 +14,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Request, Response, expect
 
+from aosr.geometry.plan_walls import PlanFrame
+from aosr.geometry.shoebox import Room
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import builtin_entries, dump_user_library
 from aosr.reporting.scheme import Scheme
@@ -161,11 +164,13 @@ def _library(folder: Path, label: str) -> None:
     (folder / "materials.json").write_text(dump_user_library((*library_entries(), mine)), encoding="utf-8")
 
 
-def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it_was(tmp_path: Path, browser: Browser) -> None:
+@pytest.mark.parametrize("then", ["fixed", "search"])
+def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it_was(tmp_path: Path, browser: Browser,
+                                                                                     then: Literal["fixed", "search"]) -> None:
     """沒切過的右前斜牆選整面、指定那一筆自編棉，按套用之前材料檔在別處改過：材料批次回 409、畫面說一區都沒改，方案表單、
     頁面上的方案與做法、磁碟都跟按之前一樣，之後也沒有送存方案的請求（修前已經換成一整塊 auto1、自動存檔照樣存走）。
-    對照：重讀過材料庫再選一次照常換成一整塊、貼上那一筆、存檔。"""
-    name = "demo-r1-conflict"
+    對照：重讀過材料庫再來一次，``then`` 是 fixed 時再選那一筆、search 時改交給搜尋，都照常換成一整塊 auto1、存檔。"""
+    name = f"demo-r1-conflict-{then}"
     with _page(tmp_path, browser, document(scheme_id=name), allowed=(409,), wool="考卷自編棉甲") as seen:
         page = seen.page
         in_step(page, "#zone-page-open").click()
@@ -191,17 +196,27 @@ def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it
         if page.locator("#zone-panel").count() == 0:
             page.locator("#zone-whole-front_right").click()
             _settled(page)
-        page.locator("#zone-panel-mode-fixed").check()
-        row = page.locator("#zone-panel-material-custom_wool")
-        if not row.is_visible():
-            page.locator("#zone-panel-picker-search").fill("考卷自編棉乙")
-        row.click()
+        if then == "fixed":
+            page.locator("#zone-panel-mode-fixed").check()
+            row = page.locator("#zone-panel-material-custom_wool")
+            if not row.is_visible():
+                page.locator("#zone-panel-picker-search").fill("考卷自編棉乙")
+            row.click()
+        else:
+            page.locator("#zone-panel-mode-search").check()
+            _settled(page)
         page.locator("#zone-panel-apply").click()
         _settled(page)
         wait_autosaved(page)
-        stored = json.loads(seen.disk()[0])["scene"]["plan"]["corner_zones"]["front_right"]
+        scene = json.loads(seen.disk()[0])["scene"]
+        stored = scene["plan"]["corner_zones"]["front_right"]
         assert [(zone["id"], zone["v_m"]) for zone in stored] == [("auto1", [0.0, 2.8])]
-        assert stored[0]["material"]["kind"] == "mounted_on_wall"
+        if then == "fixed":
+            assert stored[0]["material"]["kind"] == "mounted_on_wall"
+        else:  # 交給搜尋：材料照舊，就是右前斜牆那一側側牆原本那一份
+            side = PlanFrame("x0", Room(**scene["room_m"])).box_wall("front_right")
+            assert stored[0]["material"] == scene["surface_zones_by_wall"][side][0]["material"]
+        assert _modes(seen.disk()[1]).get("front_right", {}).get("auto1", (None,))[0] == then
 
 
 # ---- 第 7 項：01 把切角或房高減半、斜牆窄區縮到造殼會併掉：拒收、那一格改回去、講白話不露角名 ----
@@ -219,18 +234,22 @@ def _narrow(name: str, axis: str) -> Doc:
     return copy.deepcopy(json.loads(Scheme.model_validate(doc).model_dump_json()))
 
 
-def test_halving_the_chamfer_is_refused_and_the_box_goes_back(tmp_path: Path, browser: Browser) -> None:
+@pytest.mark.parametrize("entry", ["left", "both"])
+def test_halving_the_chamfer_is_refused_and_the_box_goes_back(tmp_path: Path, browser: Browser, entry: Literal["left", "both"]) -> None:
     """切角兩條腿先後減半（0.6 → 0.3 照縮，窄區 0.0004 → 0.00034 m；0.8 → 0.4 再縮到 0.0002 m 造殼會併掉）：第二下拒收，
-    那一格改回 0.8、方案表單與磁碟都停在第一下之後那一份，訊息列一句白話、看得到的字沒有角名代號（修前照縮、存檔 422 露出
-    ``front_left``）。"""
-    name = "demo-r1-narrow-u"
+    那兩格改回 0.8、方案表單與磁碟都停在第一下之後那一份，訊息列一句白話、看得到的字沒有角名代號（修前照縮、存檔 422 露出
+    ``front_left``）。``entry``：left 只改左格（右格同步），both 照舊考卷先填左格、再填右格、離開右格。"""
+    name = f"demo-r1-narrow-u-{entry}"
     with _page(tmp_path, browser, _narrow(name, "u"), allowed=(422,)) as seen:
         page = seen.page
         show_setup_tab(page, "room")
         _chamfer(page, "front-end", "0.3", "Math.abs(scheme.scene.plan.corner_zones.front_left[0].u_m[1] - 0.0004) > 1e-6")
         wait_autosaved(page)
         before, disk = page.evaluate(_FORM), seen.disk()
-        _leg(page, "front-side", "0.4")
+        if entry == "left":
+            _leg(page, "front-side", "0.4")
+        else:
+            _chamfer(page, "front-side", "0.4")
         wait_settled(page)
         expect(page.locator("#messages")).to_contain_text("房間殼會把它併掉")
         assert page.evaluate(_CODES) == [], "01 看得到角名代號"
