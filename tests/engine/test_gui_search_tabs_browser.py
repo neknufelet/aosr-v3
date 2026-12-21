@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_nav_running_browser import NAME as RUN_A, OTHER as RUN_B, _answer, _data as _run_data, _running
 from tests.engine.test_gui_search_cloud_late_browser import _until
 from tests.engine.test_gui_search_jobs import NAME, _body
 from tests.engine.test_gui_search_start_ia02_browser import _data
@@ -278,6 +280,195 @@ def test_initial_scheme_read_failure_keeps_posture_buttons_clickable_with_messag
         expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：初次讀不到；請再按「讀這份」")
         assert input_edits == []
         _settled(page)
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
+
+
+def _switch_to(page: Page, name: str) -> None:
+    page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", name)
+
+
+def _hold_first_n_gets(page: Page, name: str, count: int) -> list[Route]:
+    held: list[Route] = []
+    seen = 0
+
+    def hold(route: Route) -> None:
+        nonlocal seen
+        if route.request.method == "GET" and seen < count:
+            seen += 1
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"**/api/schemes/{name}", hold)
+    return held
+
+
+def _wait_count(page: Page, found: list[Route], count: int) -> None:
+    for _ in range(400):
+        if len(found) >= count:
+            return
+        page.wait_for_timeout(25)
+    raise AssertionError(f"等不到 {count} 個請求，只收到 {len(found)} 個")
+
+
+def test_unlocking_a_running_scheme_keeps_posture_buttons_disabled_until_next_scheme_loads(browser: Browser, tmp_path: Path) -> None:
+    """#2050 B1：A 正在搜擺位時切到 B 並扣住 B 的 GET，舊鎖解除後 B 的工作／聆聽與喇叭類型鈕仍必須停用，放行後才恢復。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, _running())
+        page.goto(f"{base}/search-start?scheme={RUN_A}")
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
+        expect(page.locator("#ss-locked")).to_be_visible()
+        held = _hold_first_get(page, RUN_B)
+        input_edits: list[str] = []
+
+        def abort_edit(route: Route) -> None:
+            input_edits.append(route.request.url)
+            route.abort()
+
+        page.route("**/api/input-edit", abort_edit)
+        try:
+            _switch_to(page, RUN_B)
+            expect(page.locator("#ss-locked")).to_have_count(0)
+            expect(page.locator("#form-block")).to_be_visible()
+            _until(page, held)
+            assert len(held) == 1
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+            expect(page.locator("#speaker-kind button").first).to_be_disabled()
+            assert input_edits == []
+        finally:
+            while held:
+                held.pop().continue_()
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_B)
+        expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        expect(page.locator("#speaker-kind button").first).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_switching_back_after_read_failure_waits_for_the_fresh_scheme_get(browser: Browser, tmp_path: Path) -> None:
+    """#2050 B2：A 讀成 → B 讀失敗 503 → 切回 A 並扣住 A 的新 GET，工作／聆聽鈕必須停用且硬按也不得提早送出編輯。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/search-start?scheme={RUN_A}", fake_clock=True) as watched:
+        page = watched.page
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        input_edits: list[str] = []
+
+        def abort_edit(route: Route) -> None:
+            input_edits.append(route.request.url)
+            route.abort()
+
+        page.route("**/api/input-edit", abort_edit)
+        page.route(f"**/api/schemes/{RUN_B}", lambda route: route.fulfill(status=503, json={"error": "考卷：B 讀取失敗"}))
+        _switch_to(page, RUN_B)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：B 讀取失敗")
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：B 讀取失敗；請再按「讀這份」")
+        held = _hold_first_get(page, RUN_A)
+        try:
+            _switch_to(page, RUN_A)
+            page.wait_for_function("name => window.searchSchemeName() === name", arg=RUN_A)
+            expect(page.locator("#form-block")).to_be_visible()
+            _until(page, held)
+            assert len(held) == 1
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+            page.evaluate("() => document.querySelector('#posture [data-posture=listening]').click()")
+            page.wait_for_timeout(150)
+            assert input_edits == []
+        finally:
+            while held:
+                held.pop().continue_()
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
+        expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
+
+
+def test_out_of_order_scheme_reload_does_not_unlock_posture_buttons_early(browser: Browser, tmp_path: Path) -> None:
+    """#2050 B2：同名重讀發出兩次 GET，舊回覆先回來時不得提前解鎖姿勢鈕，須等最新一次落定才恢復。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/search-start?scheme={RUN_A}", fake_clock=True) as watched:
+        page = watched.page
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
+        held = _hold_first_n_gets(page, RUN_A, 2)
+        try:
+            page.evaluate("() => { window.loadSearchCloud(); window.loadSearchCloud(); }")
+            _wait_count(page, held, 2)
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+            with page.expect_response(f"**/api/schemes/{RUN_A}") as old_done:
+                held.pop(0).continue_()
+            old_done.value.finished()
+            page.wait_for_timeout(150)
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+        finally:
+            while held:
+                held.pop().continue_()
+        expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("target", ["retry", "switch"])
+def test_successful_scheme_load_clears_stale_read_failure_messages(browser: Browser, tmp_path: Path, target: str) -> None:
+    """#2050 B3：A 初載 503 並顯示兩行讀不到提示後，無論重試 A 成功或切換 B 成功，舊提示與錯誤樣式都必須清除。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        fail = True
+
+        def maybe_fail(route: Route) -> None:
+            if fail and route.request.method == "GET":
+                route.fulfill(status=503, json={"error": "考卷：A 讀取失敗"})
+            else:
+                route.continue_()
+
+        page.route(f"**/api/schemes/{RUN_A}", maybe_fail)
+        _switch_to(page, RUN_A)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：A 讀取失敗")
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：A 讀取失敗；請再按「讀這份」")
+        expect(page.locator("#speaker-kind-message")).to_have_class("ss-small notice")
+        expect(page.locator("#now-message")).to_have_class("ss-small notice")
+        fail = False
+        chosen = RUN_A if target == "retry" else RUN_B
+        _switch_to(page, chosen)
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=chosen)
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        expect(page.locator("#speaker-kind-message")).to_have_text("")
+        expect(page.locator("#now-message")).to_have_text("")
+        expect(page.locator("#speaker-kind-message")).not_to_have_class("ss-small notice")
+        expect(page.locator("#now-message")).not_to_have_class("ss-small notice")
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
+
+
+def test_successful_scheme_load_keeps_newer_non_read_failure_message(browser: Browser, tmp_path: Path) -> None:
+    """#2050 B3：讀取成功只撤掉仍相符的舊讀不到提示，不誤清後來覆寫的較新非讀取失敗訊息。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        fail = True
+
+        def maybe_fail(route: Route) -> None:
+            if fail and route.request.method == "GET":
+                route.fulfill(status=503, json={"error": "考卷：A 讀取失敗"})
+            else:
+                route.continue_()
+
+        page.route(f"**/api/schemes/{RUN_A}", maybe_fail)
+        _switch_to(page, RUN_A)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：A 讀取失敗")
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：A 讀取失敗；請再按「讀這份」")
+        page.evaluate("() => { const n = document.getElementById('now-message'); n.textContent = '較新的存檔提醒'; n.classList.remove('notice'); }")
+        fail = False
+        _switch_to(page, RUN_A)
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        expect(page.locator("#speaker-kind-message")).to_have_text("")
+        expect(page.locator("#now-message")).to_have_text("較新的存檔提醒")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
 
 
