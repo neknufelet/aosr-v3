@@ -33,6 +33,14 @@ class Group:
 
 
 @dataclass(frozen=True)
+class Spread:
+    """優先分散到不同分片的考卷檔清單；why 保留人核過的分散理由。"""
+    name: str
+    why: str
+    files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Registry:
     """schema 2；所有容器都是不可變的 tuple 或 frozen 資料物件。"""
     schema: int
@@ -42,6 +50,8 @@ class Registry:
     groups: tuple[Group, ...]
     # 分配時這幾片先帶著的秒數（跟歷史逐題秒數同一種單位）：那一片除了考卷還有別的步驟要跑，分配只看考卷會讓它最晚收尾。
     head_start: tuple[tuple[str, float], ...] = ()
+    # 選填的 [[spread]]：同一清單內的單位在歷史耗時分配時優先分落不同分片，退回路徑雜湊時不看。
+    spread: tuple[Spread, ...] = ()
 
 
 def _table(raw: object, field: str, keys: frozenset[str]) -> dict[str, object]:
@@ -140,6 +150,7 @@ def load_registry(path: Path) -> Registry:
     except (OSError, ValueError) as exc:  # ValueError 含解碼錯、TOML 錯與路徑裡的 NUL
         raise ToolBroken(f"registry {path}: 讀不開，實際 {exc}") from exc
     head_start_raw = raw.pop('head_start', None) if isinstance(raw, dict) else None
+    spread_raw = raw.pop('spread', None) if isinstance(raw, dict) else None
     table = _table(raw, 'registry', frozenset({'schema', 'shards', 'unregistered', 'evidence', 'group'}))
     schema = table['schema']
     if type(schema) is not int or schema != 2:
@@ -150,7 +161,29 @@ def load_registry(path: Path) -> Registry:
         raise ToolBroken(f"unregistered: 只認 path-hash，實際 {policy!r}")
     return Registry(schema, shards, policy,
                     _evidence(table['evidence']), _groups(table['group'], shards),
-                    () if head_start_raw is None else _head_start(head_start_raw, shards))
+                    () if head_start_raw is None else _head_start(head_start_raw, shards),
+                    () if spread_raw is None else _spread(spread_raw))
+
+
+def _spread(raw: object) -> tuple[Spread, ...]:
+    """選填的 [[spread]]：寫了就必須是非空清單，每項含 name、why、至少 2 個不重複的 tests/test_*.py 路徑。"""
+    if not isinstance(raw, list) or not raw:
+        raise ToolBroken(f"spread: 預期非空的分散清單，實際 {raw!r}")
+    spreads: list[Spread] = []
+    names: set[str] = set()
+    for index, value in enumerate(raw):
+        field = f'spread[{index}]'
+        table = _table(value, field, frozenset({'name', 'why', 'files'}))
+        name = _string(table['name'], f'{field}.name')
+        why = _string(table['why'], f'{field}.why')
+        files = _files(table['files'], f'{field}.files')
+        if len(files) < 2:
+            raise ToolBroken(f"{field}.files: 預期至少 2 個不重複考卷檔，實際 {files!r}")
+        if name in names:
+            raise ToolBroken(f"{field}.name: 分散清單名重複，實際 {name!r}")
+        names.add(name)
+        spreads.append(Spread(name, why, files))
+    return tuple(spreads)
 
 
 def _head_start(raw: object, shards: tuple[str, ...]) -> tuple[tuple[str, float], ...]:

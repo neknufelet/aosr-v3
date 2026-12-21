@@ -127,7 +127,7 @@ def partition(
     weights = {file: times.get(file, default) for file in files}
     for count in range(start, parts_limit + 1):
         names = tuple(str(index) for index in range(1, count + 1))
-        assigned = assign(files, replace(registry, shards=names, groups=groups, head_start=()), weights)
+        assigned = assign(files, replace(registry, shards=names, groups=groups, head_start=(), spread=()), weights)
         loads = dict.fromkeys(names, 0.0)
         for file, name in assigned.items():
             loads[name] += weights[file]

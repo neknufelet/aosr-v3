@@ -135,6 +135,9 @@ def test_real_registry_paths_exist() -> None:
     for group in registry.groups:
         for file in group.files:
             assert (root / file).is_file(), file
+    for spread in registry.spread:
+        for file in spread.files:
+            assert (root / file).is_file(), file
 
 
 @pytest.mark.parametrize("text", [None, "not toml = ["])
@@ -224,3 +227,135 @@ def test_bad_head_start_is_tool_broken(tmp_path: Path, body: str) -> None:
 def test_head_start_must_be_a_table(tmp_path: Path) -> None:
     with pytest.raises(ToolBroken, match="head_start"):
         load_registry(write_registry(tmp_path, "head_start = 3\n" + REGISTRY))
+
+
+SPREAD_BLOCK = (
+    '\n[[spread]]\n'
+    'name = "heavy-probes"\n'
+    'why = "避免同片等鎖"\n'
+    'files = ["tests/test_verify_shards.py", "tests/test_shard_timing.py"]\n'
+)
+
+
+def test_spread_is_optional_and_immutable(tmp_path: Path) -> None:
+    """沒寫 [[spread]] 就是空的；寫了就是不可變的 Spread tuple。"""
+    assert load_registry(write_registry(tmp_path)).spread == ()
+    registry = load_registry(write_registry(tmp_path, REGISTRY + SPREAD_BLOCK))
+    assert len(registry.spread) == 1
+    spread = registry.spread[0]
+    assert spread.name == "heavy-probes"
+    assert spread.why == "避免同片等鎖"
+    assert spread.files == ("tests/test_verify_shards.py", "tests/test_shard_timing.py")
+    with pytest.raises(FrozenInstanceError):
+        setattr(spread, "name", "other")
+    with pytest.raises(FrozenInstanceError):
+        setattr(registry, "spread", ())
+
+
+BAD_SPREADS = [
+    ("scalar", "spread = 3\n" + REGISTRY, "spread"),
+    ("empty-list", "spread = []\n" + REGISTRY, "spread"),
+    ("extra-key", REGISTRY + SPREAD_BLOCK + 'extra = "x"\n', "spread[0]"),
+    ("missing-why", REGISTRY + SPREAD_BLOCK.replace('why = "避免同片等鎖"\n', ""), "spread[0]"),
+    ("duplicate-name", REGISTRY + SPREAD_BLOCK + SPREAD_BLOCK, "spread[1].name"),
+    ("one-file", REGISTRY + SPREAD_BLOCK.replace(
+        '["tests/test_verify_shards.py", "tests/test_shard_timing.py"]',
+        '["tests/test_verify_shards.py"]',
+    ), "spread[0].files"),
+    ("duplicate-file", REGISTRY + SPREAD_BLOCK.replace(
+        '"tests/test_shard_timing.py"', '"tests/test_verify_shards.py"',
+    ), "spread[0].files"),
+    ("outside-tests", REGISTRY + SPREAD_BLOCK.replace(
+        '"tests/test_shard_timing.py"', '"governance/exit_codes.py"',
+    ), "spread[0].files"),
+    ("non-test-file", REGISTRY + SPREAD_BLOCK.replace(
+        '"tests/test_shard_timing.py"', '"tests/conftest.py"',
+    ), "spread[0].files"),
+    ("newline-in-name", REGISTRY + SPREAD_BLOCK.replace(
+        'name = "heavy-probes"', 'name = "heavy\\nprobes"',
+    ), "spread[0].name"),
+    ("newline-in-why", REGISTRY + SPREAD_BLOCK.replace(
+        'why = "避免同片等鎖"', 'why = "避免\\n等鎖"',
+    ), "spread[0].why"),
+]
+
+
+@pytest.mark.parametrize("case,text,field", BAD_SPREADS, ids=[item[0] for item in BAD_SPREADS])
+def test_bad_spread_is_tool_broken(tmp_path: Path, case: str, text: str, field: str) -> None:
+    """[[spread]] 壞形狀（多鍵、缺鍵、非清單、空清單、重複名、少於 2 檔、重複檔、非 tests/test_*.py）一律丟 ToolBroken。"""
+    with pytest.raises(ToolBroken, match="^" + re.escape(field)) as error:
+        load_registry(write_registry(tmp_path, text))
+    assert ":" in str(error.value), case
+
+
+def _scan_default_heavy_probe_tests(root: Path) -> set[str]:
+    """用 AST 掃描預設收集（非 slow_*.py）會呼叫 heavy_probe_slot() 的考卷檔，含經 _*.py 輔助模組呼叫者。"""
+    import ast
+    import warnings
+
+    tests_dir = root / "tests"
+    all_py = sorted(tests_dir.rglob("*.py"))
+    by_mod = {".".join(path.relative_to(root).with_suffix("").parts): path for path in all_py}
+    imports: dict[str, set[str]] = {}
+    direct_callers: set[str] = set()
+    for mod, path in by_mod.items():
+        if path.name == "_heavy_probe.py":
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        deps: set[str] = set()
+        calls_slot = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                for alias in node.names:
+                    candidate = f"{node.module}.{alias.name}"
+                    if candidate in by_mod:
+                        deps.add(candidate)
+                    elif node.module in by_mod:
+                        deps.add(node.module)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in by_mod:
+                        deps.add(alias.name)
+            elif isinstance(node, ast.Call):
+                func = node.func
+                if (isinstance(func, ast.Name) and func.id == "heavy_probe_slot") or (
+                    isinstance(func, ast.Attribute) and func.attr == "heavy_probe_slot"
+                ):
+                    calls_slot = True
+        imports[mod] = deps
+        if calls_slot:
+            direct_callers.add(mod)
+
+    helpers = {mod for mod, path in by_mod.items() if path.name.startswith("_") and path.name != "_heavy_probe.py"}
+
+    def reaches_heavy(mod: str, seen: set[str] | None = None) -> bool:
+        visited = set() if seen is None else seen
+        if mod in visited:
+            return False
+        visited.add(mod)
+        if mod in direct_callers:
+            return True
+        return any(dep in helpers and reaches_heavy(dep, visited) for dep in imports.get(mod, ()))
+
+    return {
+        path.relative_to(root).as_posix()
+        for mod, path in by_mod.items()
+        if path.name.startswith("test_")
+        and path.name != "test_heavy_probes_take_turns.py"
+        and reaches_heavy(mod)
+    }
+
+
+def test_real_registry_heavy_probes_spread_is_complete() -> None:
+    """#2039：所有預設收集（非 slow_*.py）呼叫 heavy_probe_slot() 的考卷檔都必須登記在 heavy-probes 分散清單，且不多不少。"""
+    root = Path(__file__).resolve().parents[1]
+    registry = load_registry(root / "governance" / "verify-shards.toml")
+    heavy = [item for item in registry.spread if item.name == "heavy-probes"]
+    assert len(heavy) == 1, f"預期恰好一份 heavy-probes 分散清單，實際 {[item.name for item in registry.spread]!r}"
+    actual = set(heavy[0].files)
+    expected = _scan_default_heavy_probe_tests(root)
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    assert not missing and not extra, f"heavy-probes 清單不一致；漏登 {missing!r}；多登 {extra!r}"

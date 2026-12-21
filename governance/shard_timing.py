@@ -78,8 +78,30 @@ def resolve_snapshot(event: Mapping[str, object], reader: Callable[[str], tuple[
         return fallback(base, str(exc))
 
 
+def _validate_spreads(files: set[str], registry: Registry) -> list[tuple[str, frozenset[str]]]:
+    """確認分散清單的考卷都存在，且不與任何強制共片群組矛盾。"""
+    spread_sets: list[tuple[str, frozenset[str]]] = []
+    seen_names: set[str] = set()
+    for spread in registry.spread:
+        if spread.name in seen_names:
+            raise ToolBroken(f'分散清單名稱重複：{spread.name}')
+        seen_names.add(spread.name)
+        members = frozenset(spread.files)
+        missing = sorted(members - files)
+        if missing:
+            raise ToolBroken(f'分散清單考卷缺失：{spread.name}：{missing!r}')
+        for group in registry.groups:
+            if group.name.startswith('balance-'):
+                continue
+            overlap = sorted(members.intersection(group.files))
+            if len(overlap) >= 2:
+                raise ToolBroken(f'分散清單與群組矛盾：{spread.name} 與 {group.name} 同時包含 {overlap!r}')
+        spread_sets.append((spread.name, members))
+    return spread_sets
+
+
 def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float]) -> dict[str, str]:
-    """每群或單檔是一個單位；登記了 head_start 的片從那個秒數起算；秒數相同按完整路徑，負載相同先比檔數、再比片名。"""
+    """每群或單檔是一個單位；先避開同片已有同分散清單單位，再比含 head_start 的負載、檔數、片名。"""
     if not files or len(set(files)) != len(files):
         raise ToolBroken('考卷清單不得空白或重複')
     if any(isinstance(value, bool) or not math.isfinite(value) or value < 0 for value in times.values()):
@@ -87,6 +109,7 @@ def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float])
     known = [times[file] for file in sorted(files) if file in times]
     if not known:
         raise ToolBroken('歷史秒數沒有現存考卷')
+    file_set = set(files)
     default = median(known)
     weights = {file: times.get(file, default) for file in files}
     grouped: set[str] = set()
@@ -95,19 +118,28 @@ def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float])
         # 舊 balance 群只是手動配平，並非共用前置；退回時才沿用。
         if group.name.startswith('balance-'):
             continue
-        if not set(group.files) <= set(files) or grouped.intersection(group.files):
+        if not set(group.files) <= file_set or grouped.intersection(group.files):
             raise ToolBroken(f'群組考卷缺失或重複：{group.name}')
         grouped.update(group.files)
         units.append(tuple(sorted(group.files)))
-    units.extend((file,) for file in sorted(set(files) - grouped))
+    units.extend((file,) for file in sorted(file_set - grouped))
+    spread_sets = _validate_spreads(file_set, registry)
+    spread_counts = {name: dict.fromkeys(registry.shards, 0) for name, _ in spread_sets}
     loads = dict.fromkeys(sorted(registry.shards), 0.0)
     # 有別的步驟要跑的那幾片先帶著秒數起跑（登記簿的 head_start），分到的考卷就少一些、跟別片同時收尾。
     loads.update(registry.head_start)
     counts = dict.fromkeys(registry.shards, 0)
     assigned: dict[str, str] = {}
     for unit in sorted(units, key=lambda unit: (-sum(weights[file] for file in unit), unit)):
-        shard = min(loads, key=lambda name: (loads[name], counts[name], name))
+        unit_files = set(unit)
+        hit_spreads = tuple(name for name, members in spread_sets if unit_files & members)
+        shard = min(loads, key=lambda name: (
+            *(spread_counts[spread_name][name] for spread_name in hit_spreads),
+            loads[name], counts[name], name,
+        ))
         assigned.update((file, shard) for file in unit)
+        for spread_name in hit_spreads:
+            spread_counts[spread_name][shard] += 1
         loads[shard] += sum(weights[file] for file in unit)
         counts[shard] += len(unit)
     return dict(sorted(assigned.items()))
@@ -138,7 +170,7 @@ def validate_snapshot(raw: object) -> dict[str, object]:
 
 
 def from_snapshot(files: Sequence[str], registry: Registry, raw: object) -> dict[str, str]:
-    """各片與本機預覽共用；整跑退回才採原登記簿與路徑雜湊（不看 head_start）。"""
+    """各片與本機預覽共用；整跑退回才採原登記簿與路徑雜湊（不看 head_start 也不看 spread）。"""
     snapshot = validate_snapshot(raw)
     if snapshot['timing_source'] == 'history':
         return assign(files, registry, cast(dict[str, float], snapshot['times']))
