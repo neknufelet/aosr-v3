@@ -501,6 +501,12 @@ def test_every_shard_upload_excludes_mirror_receipts_and_keeps_receipt_paths() -
         uploads = [step for step in _steps(jobs[shard])
                    if str(step.get('uses', '')).startswith('actions/upload-artifact@')]
         assert len(uploads) == 1, f'{shard} 預期恰好有 1 個 upload-artifact 步驟，實際 {len(uploads)}'
+        # 整份有序比對：多一行 `!!` 反排除，或用萬用字元排除步驟收據、分片證據，都會紅；
+        # 不自行重做 @actions/glob 的解析（#2073 R1 B1）。
+        lines = cast(dict[str, str], uploads[0]['with'])['path'].splitlines()
+        assert lines == [str(expected_root), f'!{mirror_receipts.DEFAULT_OUT}/'], (
+            f'{shard} 上傳路徑必須恰好是收據根與排除鏡像兩行，實際 {lines}'
+        )
         roots, excluded, exclusion_texts = _upload_paths(uploads[0])
         assert roots == [expected_root], f'{shard} 上傳根目錄必須維持 {expected_root}，實際 {roots}'
         assert Path(os.path.commonpath(roots)) == expected_root
