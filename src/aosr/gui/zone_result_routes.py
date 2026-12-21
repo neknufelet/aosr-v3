@@ -49,7 +49,7 @@ from aosr.gui.zone_construction import OriginalProblem, read_original_document, 
 from aosr.gui.zone_design import DesignSettings, read_design
 from aosr.gui.zone_result import (
     PLACE_NOTE, SAFE, SUFFIX, Baseline, BaselineRefused, Improvement, OriginalWalls, ZoneRow, derive_baseline, improvement,
-    is_zoned, replaced_unseen, replaced_unseen_note, zone_rows)
+    is_zoned, original_walls, replaced_unseen, replaced_unseen_note, zone_rows)
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.evaluation import LoadedResult
@@ -418,11 +418,23 @@ def unwrap_notes(original: OriginalWalls | None, scheme: Scheme, settings: Desig
     return [UNWRAP_NOTE, *((replaced_unseen_note(unseen),) if unseen else ())]
 
 
+def _with_walls(deps: ZoneResultDeps, scheme: Scheme) -> Scheme:
+    """六面都是整面固定阻抗、存成六個數字，又切了斜牆分區的方案：六面換成整面一區再推基準。那六面材料走計算同一條驗證拿
+    （同 ``zone_modes`` 的 ``_walls``；固定阻抗只在已驗輸入出生），不在這裡自己建。修前推基準那一支只認分區清單，
+    04 逐區表回 400「這一份方案沒有分區」（#2063 R1 第 6 項）。"""
+    if scheme.scene.surface_zones_by_wall is not None:
+        return scheme
+    walls = original_walls(scheme, scheme, capabilities=deps.capabilities, directivity=deps.directivity).zones
+    scene = scheme.scene.model_copy(update={"surface_zones_by_wall": dict(walls), "impedance_pa_s_per_m_by_wall": None})
+    # 不重驗：方案的檢查會把六面整面固定阻抗收回六個數字；推出來的基準方案自己會重驗、存成同一種寫法。
+    return scheme.model_copy(update={"scene": scene})
+
+
 def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tuple[ZoneResultView, Baseline | None]:
     """附表與它用的那一份基準（推不出來是 None）；開算只用這裡推出來的那一份。"""
-    scheme = design.scheme
-    if not is_zoned(scheme):
+    if not is_zoned(design.scheme):
         return ZoneResultView(zoned=False), None
+    scheme = _with_walls(deps, design.scheme)
     library, library_notes = _names(deps)
     settings: DesignSettings | None = None
     try:

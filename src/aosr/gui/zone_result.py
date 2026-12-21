@@ -117,7 +117,8 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
     """原方案每一面牆的分區；只拿牆，原方案自己的喇叭、座位、家具不帶進基準，也不拿來擋。
 
     六面固定阻抗存成六個數字的：把原方案的場景放進設計的擺位（基準就是用設計的擺位算），走計算同一條驗證、
-    從唯一出生地拿六面材料；過不了就是原方案的牆本身鋪不上這一場。
+    從唯一出生地拿六面材料；過不了就是原方案的牆本身鋪不上這一場。切角或推牆的房間照單一方案那一路放行（只拿六面材料，
+    不在這裡算；修前一律擋成「只會算長方形」，六個數字又切了斜牆分區的方案 03、04 都推不出原牆，#2063 R1 第 6 項）。
     """
     if original.scene.room_m != design.scene.room_m:
         raise BaselineRefused(f"原方案「{original.scheme_id}」的房間尺寸跟設計不同，原牆鋪不上去")
@@ -127,7 +128,7 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
                              original.scene.plan)
     try:
         placed = Scheme.model_validate(design.model_copy(update={"scene": original.scene}).model_dump())
-        _, documents = checked_inputs(placed, capabilities=capabilities, directivity=directivity)
+        _, documents = checked_inputs(placed, capabilities=capabilities, directivity=directivity, allow_plan=True)
     except (SchemeValidationError, ValueError) as exc:
         raise BaselineRefused(f"原方案「{original.scheme_id}」的牆放進設計的擺位過不了檢查：{exc}") from exc
     _, inputs = next(iter(documents.values()))

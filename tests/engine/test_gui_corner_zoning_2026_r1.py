@@ -270,3 +270,60 @@ def test_the_result_page_says_the_original_cannot_be_laid_instead_of_same(tmp_pa
     assert data["state"] == "refused" and not data.get("can_start"), (data["state"], data.get("state_text"))
     assert "左前斜牆" in cast(str, data["state_text"]) and "原牆基準推不出來" in cast(str, data["state_text"])
     assert not [text for text in _texts(data) if any(code in text for code in CORNER_CODES)]
+
+
+# ---- 第 6 項：六面存成六個數字的固定阻抗、又切了斜牆分區，04 逐區表要列得出斜牆每一區 ----
+
+def _numeric() -> Doc:
+    """兩角各切上下兩區、下面那一區貼棉；六面都是整面 36000 Pa·s/m 的固定阻抗，存成六個數字（同審查 ``numeric_head.py``）。"""
+    doc = treated_document(scheme_id="demo-r1-numeric")
+    scene = _scene(doc)
+    walls = cast(dict[str, object], scene.pop("surface_zones_by_wall"))
+    scene["impedance_pa_s_per_m_by_wall"] = {wall: 36000.0 for wall in walls}
+    rigid = {"kind": "constant_impedance", "impedance_pa_s_m": 36000.0}
+    for low, high in _zones(doc).values():
+        cast(dict[str, object], low["material"])["wall"] = rigid
+        high["material"] = rigid
+    receivers = cast(dict[str, list[object]], doc["receiver_set"])
+    receivers["points"] = receivers["points"][:2]
+    return doc
+
+
+@cache
+def _numeric_result() -> object:
+    from aosr import runtime
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.paths import config_path
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_stage_two_plan_room import _run
+
+    with runtime.double_precision():
+        return _run(Scheme.model_validate(_numeric()), load_capabilities(config_path("capabilities.toml")))
+
+
+def test_numeric_six_walls_with_corner_zones_list_every_corner_zone(tmp_path: Path) -> None:
+    """``GET /api/results/<id>/zones`` 回 200、列出兩面斜牆四區（尺寸、面積、材料），下面貼棉那兩區算動過、上面兩區沒動；
+    六面各一列整面（修前回 400「這一份方案沒有分區」）。給人看的字不露角名代號。"""
+    from aosr.reporting.result import SchemeResult
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    doc = _numeric()
+    result = cast(SchemeResult, _numeric_result())
+    assert result.scheme.scene.surface_zones_by_wall is None
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher())
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        stored = client.put("/api/schemes/demo-r1-numeric", json=doc, headers={"If-None-Match": "*"})
+        assert stored.status_code == 200, stored.text[:200]
+        (tmp_path / "results").mkdir(exist_ok=True)
+        (tmp_path / "results" / f"{'e' * 32}.json").write_text(result.model_dump_json(), encoding="utf-8")
+        reply = client.get(f"/api/results/{'e' * 32}/zones")
+    assert reply.status_code == 200, reply.text[:300]
+    data = cast(dict[str, object], reply.json())
+    rows = cast(list[dict[str, object]], data["rows"])
+    corner_rows = [(row["wall"], row["zone"], row["changed"]) for row in rows if str(row["wall"]).endswith("斜牆")]
+    assert sorted(corner_rows) == sorted([("右前斜牆", "z1", True), ("右前斜牆", "auto1", False),
+                                          ("左前斜牆", "z1", True), ("左前斜牆", "auto1", False)]), corner_rows
+    for row in rows:
+        assert row["size"] and row["area"] and str(row["area"]).endswith("m²") and row["design"], row
+    assert len(rows) == 6 + 4 and data["state"] != "refused", data.get("state_text")
+    assert not [text for text in _texts(data) if any(code in text for code in CORNER_CODES)]
