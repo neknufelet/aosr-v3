@@ -1,4 +1,5 @@
-"""#2026 第三棒：03 頁斜牆真瀏覽器考卷（點斜牆、切區、整面一塊、做法、對稱配對、散射、存檔重開），加 04 施工清單斜牆那一列。
+"""#2026 第三棒：03 頁斜牆真瀏覽器考卷（點斜牆、切區、整面一塊、做法、對稱配對、散射、存檔重開），01 改切角與房高、斜牆那一列
+換原牆、不再切出斜牆的那一角，加 04 施工清單與施工總表斜牆那幾列。
 
 示範房在 ``_corner_zoning_2026_room``（前牆兩角各切 0.9 公尺、左右牆散射 0.35／0.55，考卷自編，不是客戶資料）。
 畫面上 B 是右前斜牆、F 是左前斜牆；F 照左右鏡射畫（畫面左邊是左牆那一端）。四種視窗大小都考：主控台與頁面零錯誤、
@@ -23,11 +24,13 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr import runtime
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
+from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_gui_server import real_server
-from tests.engine._corner_zoning_2026_room import (TREATED, WHOLE, ZONED, document, treated_document, write_demo, write_preview,
-                                                   zoned_document)
-from tests.engine._input_step import in_step
+from tests.engine._corner_zoning_2026_room import (TREATED, WHOLE, ZONED, corner_design, document, treated_document, write_demo,
+                                                   write_preview, zoned_document)
+from tests.engine._input_page_steps import set_room, wait_autosaved, wait_settled
+from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import browser as browser
@@ -67,8 +70,9 @@ _RECTS = """() => Object.fromEntries([...document.querySelectorAll('#zone-face-m
 
 @contextmanager
 def _corner_page(tmp_path: Path, browser: Browser, width: int = 1280, height: int = 800, name: str = WHOLE,
-                 extra: tuple[Doc, ...] = ()) -> Iterator[Page]:
-    """示範房（加 ``extra`` 那幾份）寫進暫存資料夾、這一種大小打開 ``name`` 的 03 貼什麼；收尾時瀏覽器沒有錯誤。"""
+                 extra: tuple[Doc, ...] = (), zones_page: bool = True) -> Iterator[Page]:
+    """示範房（加 ``extra`` 那幾份）寫進暫存資料夾、這一種大小打開 ``name`` 的 03 貼什麼（``zones_page`` 是假就停在 01）；
+    收尾時瀏覽器沒有錯誤。"""
     write_demo(tmp_path)
     for doc in extra:
         (tmp_path / "schemes" / f"{doc['scheme_id']}.json").write_text(Scheme.model_validate(doc).model_dump_json(), encoding="utf-8")
@@ -82,8 +86,9 @@ def _corner_page(tmp_path: Path, browser: Browser, width: int = 1280, height: in
             page.goto(base)
             page.wait_for_function("document.body.dataset.inputReady === 'true'")
             _open_scheme(page, name)
-            in_step(page, "#zone-page-open").click()
-            _settled(page)
+            if zones_page:
+                in_step(page, "#zone-page-open").click()
+                _settled(page)
             yield page
             page.close()
     finally:
@@ -331,6 +336,91 @@ def test_an_untouched_whole_corner_says_the_side_wall_scattering_and_only_a_real
         _tidy(page, "整面貼棉")
 
 
+# ---- 01 改切角、房高、斜牆那一列換原牆；不再切出斜牆的那一角 ----
+
+def _input_settled(page: Page, ready: str = "true") -> None:
+    """01 改完一格：``ready``（頁面上的一句判斷）成立了、斜牆分區縮放那一趟與房高那一趟都回來、頁面靜下來。"""
+    page.wait_for_function(ready)
+    page.wait_for_function("!window.pendingRoomResize?.()")
+    wait_settled(page)
+
+
+def _chamfer(page: Page, key: str, value: str, ready: str = "true") -> None:
+    """01 平面那一列切角兩格都填 ``value``（一樣＝固定），離開那一格。"""
+    for kind in ("min", "max"):
+        page.locator(f"#plan-{key}-{kind}").fill(value)
+    page.locator(f"#plan-{key}-max").blur()
+    _input_settled(page, ready)
+
+
+def _materials(page: Page, corner: str) -> list[object]:
+    return cast(list[object], json.loads(page.evaluate(
+        f"JSON.stringify((scheme.scene.plan.corner_zones?.{corner} ?? []).map(z => z.material))")))
+
+
+def test_the_01_chamfer_height_and_corner_row_carry_the_corner_zones_along(tmp_path: Path, browser: Browser) -> None:
+    """01 改切角：兩角分區照比例縮到新的斜牆寬（0.9 → 0.6，寬 0.85 m）；改房高：上下兩區照比例縮到 3 m；01 材質分頁
+    換前右斜牆那一列：那一角每一區的原牆跟著換、另一角不動，初始原牆那一格（corner_materials）照舊空著。"""
+    narrow, low, top = round(0.6 * 2 ** 0.5, 4), round(1.2 * 3 / 2.8, 4), 3.0
+    with _corner_page(tmp_path, browser, 1440, 900, name=ZONED, zones_page=False) as page:
+        show_setup_tab(page, "room")
+        _chamfer(page, "front-end", "0.6")
+        _chamfer(page, "front-side", "0.6", f"Math.abs(scheme.scene.plan.corner_zones.front_left[0].u_m[1] - {narrow}) < 1e-4")
+        assert _zones(page) == {corner: [("z1", [0.0, narrow], [0.0, 1.2]), ("auto1", [0.0, narrow], [1.2, 2.8])]
+                                for corner in ("front_right", "front_left")}
+        set_room(page, "Lz", "3")
+        _input_settled(page, f"Math.abs(scheme.scene.plan.corner_zones.front_right[1].v_m[1] - {top}) < 1e-4")
+        assert _zones(page) == {corner: [("z1", [0.0, narrow], [0.0, low]), ("auto1", [0.0, narrow], [low, top])]
+                                for corner in ("front_right", "front_left")}
+        show_setup_tab(page, "materials")
+        before, other = _materials(page, "front_right"), _materials(page, "front_left")
+        row = in_step(page, '#initial-materials .initial-row[data-group="front_right"]')
+        row.click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text="平滑混凝土（未上漆）").click()
+        expect(row).to_contain_text("平滑混凝土（未上漆）")
+        _input_settled(page)
+        after = _materials(page, "front_right")
+        assert len(after) == 2 and after[0] == after[1] and after[0] != before[0]
+        assert _materials(page, "front_left") == other
+        expect(in_step(page, '#initial-materials .initial-row[data-group="front_left"]')).to_contain_text("一般硬牆面")
+        assert page.evaluate("scheme.scene.plan.corner_materials ?? null") is None
+        _shot(page, "01-corner-row-zoned")
+
+
+@pytest.mark.parametrize("how", ["no-chamfer", "rectangle"])
+def test_a_corner_that_is_no_longer_cut_drops_its_zones_and_their_treatments(tmp_path: Path, browser: Browser,
+                                                                             how: str) -> None:
+    """兩角切角改成 0（講一句哪幾面的分區拿掉了），或平面改回長方形：斜牆分區與 03 設的做法一起拿掉，直牆的做法留著；
+    存檔後檔案裡也沒有，重新整理再打開不吵。"""
+    (tmp_path / "designs").mkdir()
+    design = corner_design(scheme_id=ZONED)
+    cast(dict[str, object], design["zones"])["x0"] = {"whole_wall": {"mode": "keep_original"}}
+    write_design(tmp_path, DesignSettings.model_validate(design), Scheme.model_validate(zoned_document()))
+    gone = "!scheme.scene.plan?.corner_zones"
+    with _corner_page(tmp_path, browser, 1440, 900, name=ZONED, zones_page=False) as page:
+        show_setup_tab(page, "room")
+        if how == "no-chamfer":
+            _chamfer(page, "front-end", "0", gone)
+            expect(page.locator("#messages")).to_contain_text("右前斜牆、左前斜牆不再切出斜牆，那一面的分區拿掉了")
+            _chamfer(page, "front-side", "0")
+        else:
+            page.locator("#room-box").click()
+            _input_settled(page, gone)
+        assert sorted(cast(list[str], page.evaluate("Object.keys(zoneDesign.zones)"))) == ["x0"]
+        wait_autosaved(page)
+        page.wait_for_function("!window.zonePageHasEdits?.()", timeout=30_000)
+        stored = json.loads((tmp_path / "designs" / f"{ZONED}.json").read_text(encoding="utf-8"))
+        assert sorted(stored["zones"]) == ["x0"]
+        scene = json.loads((tmp_path / "schemes" / f"{ZONED}.json").read_text(encoding="utf-8"))["scene"]
+        assert "corner_zones" not in (scene.get("plan") or {})
+        page.reload()
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        _open_scheme(page, ZONED)
+        _input_settled(page)
+        assert page.evaluate(gone) is True
+        expect(page.locator("#messages")).not_to_contain_text("拿掉")
+
+
 # ---- 04 施工清單 ----
 
 @cache
@@ -342,7 +432,8 @@ def _result_text() -> str:
 
 
 def test_the_build_list_has_one_row_for_the_treated_corner_zones(tmp_path: Path, browser: Browser) -> None:
-    """04 結果頁：總覽講貼了 2 塊；施工那一頁一個做法一行，兩面斜牆下面那一區併在同一行（3.1 m²），小 3D 塗兩塊。"""
+    """04 結果頁：總覽講貼了 2 塊；施工那一頁一個做法一行，兩面斜牆下面那一區併在同一行（3.1 m²），小 3D 塗在兩面斜牆；
+    施工總表每一面斜牆的每一區各一列，位置照沿斜牆與高度講。"""
     write_preview(tmp_path)
     (tmp_path / "results").mkdir()
     (tmp_path / "results" / f"{RUN_ID}.json").write_text(_result_text(), encoding="utf-8")
@@ -363,8 +454,20 @@ def test_the_build_list_has_one_row_for_the_treated_corner_zones(tmp_path: Path,
             rows = page.locator("#build-list tr")
             expect(rows).to_have_count(2)
             assert rows.nth(1).inner_text().split("\t")[-2:] == ["左前斜牆、右前斜牆", "3.1 m²"]
-            expect(page.locator("#result-room polygon")).to_have_count(2)
+            patches = page.locator("#result-room polygon.rs-patch[data-wall]")
+            expect(patches).to_have_count(2)
+            assert sorted(patches.evaluate_all("ps => ps.map(p => p.dataset.wall)")) == ["front_left", "front_right"]
             _shot(page, "04-build-list-corners", ALSO_SHOT)
+            page.locator("#build-more").click()
+            expect(page.locator("#zone-result")).to_be_visible()
+            cells = cast(list[list[str]], page.locator("#zone-result tr").evaluate_all(
+                "rows => rows.map(r => [...r.cells].map(c => c.innerText.trim().split('\\n')[0]))"))
+            low, high = "沿斜牆 0.00–1.27、高度 0.00–1.20", "沿斜牆 0.00–1.27、高度 1.20–2.80"
+            assert [row[:3] for row in cells if row and "斜牆" in row[0]] == [
+                ["左前斜牆", "z1", low], ["左前斜牆", "auto1", high], ["右前斜牆", "z1", low], ["右前斜牆", "auto1", high]]
+            page.locator("#zone-result tr").filter(has_text="左前斜牆").first.evaluate(
+                "row => { row.style.scrollMarginTop = '120px'; row.scrollIntoView({block: 'start'}); }")  # 頂列蓋著上面那一段
+            _shot(page, "04-zone-table-corners")
             page.locator("button[data-view=plan]").click()
             expect(page.locator("#result-view-plan")).to_be_visible()
             _shot(page, "04-build-list-corners-plan")
