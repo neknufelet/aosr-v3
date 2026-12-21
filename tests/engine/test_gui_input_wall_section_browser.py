@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
@@ -319,6 +320,7 @@ def test_the_numbers_fold_matches_the_drawing(tmp_path: Path, browser: Browser) 
         open_scheme(page, SAMPLE)
         page.wait_for_function("name => document.getElementById('save-id').value === name", arg=SAMPLE)
         _settled(page)
+        page.wait_for_function("() => zoneFacesReady() && zoneLimitsFresh() && zoneLimitsShown === zoneLimitsGeneration")
         for wall in ("yL", "xL"):
             _wall(page, wall)
             fold = in_step(page, "#zone-numbers-fold")
@@ -334,10 +336,11 @@ def test_the_numbers_fold_matches_the_drawing(tmp_path: Path, browser: Browser) 
             per = width / frame["w"]
             for zone in zones:
                 key = cast(str, zone["id"])
+                letter = "A" if wall == "yL" else "B"
+                expect(page.locator(f"#zone-size-{wall}-{key} td").first).to_have_text(re.compile(f"^{letter}-"))
                 cells = page.locator(f"#zone-size-{wall}-{key} td").all_inner_texts()
                 number = in_step(page, f"#wall-zone-{wall}-{key} .zone-num").inner_text()
                 label = in_step(page, f"#wall-zone-name-{wall}-{key}").inner_text()
-                letter = "A" if wall == "yL" else "B"
                 assert cells[0] == number == label and label.startswith(f"{letter}-"), cells
                 box = cast(dict[str, float], in_step(page, f"#elevation [data-zone-id={key}] > rect").evaluate(
                     "rect => ({x: rect.x.baseVal.value, y: rect.y.baseVal.value, w: rect.width.baseVal.value, h: rect.height.baseVal.value})"))

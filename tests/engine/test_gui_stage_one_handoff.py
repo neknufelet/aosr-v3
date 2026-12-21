@@ -26,7 +26,7 @@ from aosr.search.store import SearchStore
 from tests.engine import _search_stage_one_cases as search
 from tests.engine._stage_one_refine_cases import pool
 from tests.engine.test_gui_room_search import _zoned_user_scheme
-from tests.engine.test_gui_room_search_adopt import _cut_candidate, _setup_real_adopt_app
+from tests.engine.test_gui_room_search_adopt import _cut_candidate, _setup_real_adopt_app, shared_adopt_search_template
 from tests.engine.test_search_stage_one_refine import refine
 
 Doc = dict[str, object]
@@ -37,10 +37,12 @@ ROWS = [(3, 1., 5., .5), (4, 2., 5., .5), (6, 3., 5., .5)]
 class Room:
     """一份使用者方案、一場細算完的搜房型，與正式的網頁後端。"""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *,
+                 template: tuple[Path, int] | None = None) -> None:
         self.user = _zoned_user_scheme(with_plan=True)
         self.candidate = _cut_candidate(self.user, front_side=1.2)
-        self.client, self.job, self.trial = _setup_real_adopt_app(tmp_path, monkeypatch, self.user, self.candidate)
+        self.client, self.job, self.trial = _setup_real_adopt_app(
+            tmp_path, monkeypatch, self.user, self.candidate, template=template)
         self.data = tmp_path / "data"
         self.store = SearchStore.open(next((self.data / "searches").iterdir()))
 
@@ -86,9 +88,14 @@ class Room:
         return found.model_dump(mode="json")
 
 
+@pytest.fixture(scope="module")
+def adopt_template(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[Path, int]:
+    return shared_adopt_search_template(tmp_path_factory, worker_id)
+
+
 @pytest.fixture
-def room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Room:
-    return Room(tmp_path, monkeypatch)
+def room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]) -> Room:
+    return Room(tmp_path, monkeypatch, template=adopt_template)
 
 
 def moved(document: Doc, **shift: float) -> Doc:

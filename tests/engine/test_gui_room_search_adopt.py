@@ -23,10 +23,32 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from aosr.reporting.validation import SchemeProblem
 from aosr.search.store import SearchStore
+from tests.engine._scheme_cache import shared_json
 from tests.engine.test_gui_room_search import _zoned_user_scheme
 from tests.engine.test_stage_one_shortlist import _finished
 
 JOB_ID = "a" * 32
+
+
+def shared_adopt_search_template(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[Path, int]:
+    """共用的唯讀搜尋模板（budget=3, top_n=1）：同一次 pytest 只造一次，平行工人共用。"""
+    root = tmp_path_factory.getbasetemp() if worker_id == "master" else tmp_path_factory.getbasetemp().parent
+    key = "adopt-search-template-b3-t1-v1"
+    directory = root / key
+    def produce() -> str:
+        if directory.exists(): shutil.rmtree(directory)
+        directory.mkdir(parents=True)
+        with pytest.MonkeyPatch.context() as patch:
+            store = _finished(directory, patch, budget=3, top_n=1)
+        trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+        return json.dumps({"store_path": str(store.path), "trial": trial})
+    payload = cast(dict[str, str | int], json.loads(shared_json(tmp_path_factory, worker_id, key, produce)))
+    return Path(str(payload["store_path"])), int(payload["trial"])
+
+
+@pytest.fixture(scope="module")
+def adopt_template(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[Path, int]:
+    return shared_adopt_search_template(tmp_path_factory, worker_id)
 
 
 def adopt_from(monkeypatch: pytest.MonkeyPatch, store: SearchStore, trial: int, candidate: Scheme) -> None:
@@ -48,6 +70,7 @@ def _setup_real_adopt_app(
     candidate: Scheme,
     *,
     design: DesignSettings | None = None,
+    template: tuple[Path, int] | None = None,
 ) -> tuple[TestClient, str, int]:
     """建立含真實 SearchStore 細算檔、方案檔與可選設計設定檔的 GUI app，走正式 /adopt 路由。"""
     data_dir = tmp_path / "data"
@@ -58,13 +81,17 @@ def _setup_real_adopt_app(
         (data_dir / "designs").mkdir(parents=True, exist_ok=True)
         write_design(data_dir, design, user)
 
-    store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
-    trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+    (data_dir / "searches").mkdir(parents=True, exist_ok=True)
+    if template is None:
+        store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
+        trial = int(json.loads((store.path / "stage_one_refine.json").read_bytes())["results"][0]["trial_number"])
+        shutil.move(str(store.path), str(data_dir / "searches" / store.path.name))
+    else:
+        template_path, trial = template
+        target = data_dir / "searches" / template_path.name
+        shutil.copytree(template_path, target)
+        store = SearchStore.open(target)
     adopt_from(monkeypatch, store, trial, candidate)
-
-    target = data_dir / "searches" / store.path.name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(store.path), str(target))
 
     job_dir = data_dir / "search-jobs" / JOB_ID
     (job_dir / "steps").mkdir(parents=True, exist_ok=True)
@@ -99,7 +126,7 @@ def _cut_candidate(user: Scheme, *, front_side: float = 1.5, back_side: float = 
 
 
 def test_adopt_route_preserves_zones_layers_custom_auto_and_corner_material(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """正式採用路由：有門、03 帶貼層分區、有自訂准用清單與深度的 autoN、自選斜牆材質 → 全部保留，門落在候選 u_m。"""
     base_user = _zoned_user_scheme(with_plan=True)
@@ -117,7 +144,7 @@ def test_adopt_route_preserves_zones_layers_custom_auto_and_corner_material(
         zones={"y0": {custom_auto.id: ZoneDesign(mode="search", allowed=("por_50",), max_depth_m=0.12)}},
     )
     candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design, template=adopt_template)
 
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -143,7 +170,7 @@ def test_adopt_route_preserves_zones_layers_custom_auto_and_corner_material(
 
 
 def test_adopt_route_refuses_door_overlapping_03_zone_without_deleting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """門窗挪過去蓋到 03 分區：不裁切、不刪分區，走正式路由回 4xx 白話錯誤。"""
     from aosr.materials import library
@@ -174,7 +201,7 @@ def test_adopt_route_refuses_door_overlapping_03_zone_without_deleting(
     ]
     user = Scheme.model_validate(doc)
     candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, template=adopt_template)
 
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -185,7 +212,7 @@ def test_adopt_route_refuses_door_overlapping_03_zone_without_deleting(
 
 
 def test_adopt_route_refuses_mismatched_ids_bad_type_and_drops_optional_nulls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """1b：方案名／工作 id 對不上、scheme 型別錯均拒（4xx 白話）；長方形帶選填 null 的圓孔板會先清理再驗（200）。"""
     user = _zoned_user_scheme(with_plan=False)
@@ -195,7 +222,7 @@ def test_adopt_route_refuses_mismatched_ids_bad_type_and_drops_optional_nulls(
     cand, short = refit_walls(projected, snap, plan_searched=False)
     assert short == 0.0
     candidate = Scheme.model_validate(cand.model_dump(mode="json"))
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, template=adopt_template)
     doc = user.model_dump(mode="json")
 
     # (a) 工作 id 對不上
@@ -290,7 +317,7 @@ def test_plan_shortfall_and_corner_messages_use_chinese_wall_names(tmp_path: Pat
 
 
 def test_adopt_room_longer_keeps_untouched_wall_byte_identical_and_never_merges_auto(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """考卷 ①（1a）：房間變長、沒門窗也沒挪的牆：長度沒變者逐位元一樣，長度變者不合併 autoN 分區。"""
     base = _zoned_user_scheme(with_plan=False)
@@ -320,7 +347,7 @@ def test_adopt_room_longer_keeps_untouched_wall_byte_identical_and_never_merges_
     assert short == 0.0
     candidate = Scheme.model_validate(cand.model_dump(mode="json"))
 
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, template=adopt_template)
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
         json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": orig_doc},
@@ -343,7 +370,7 @@ def test_adopt_room_longer_keeps_untouched_wall_byte_identical_and_never_merges_
 
 
 def test_adopt_route_from_rectangle_with_auto1_door_fills_corner_materials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """考卷 ②（1a／1c）：原門代號叫 auto1，從長方形採用新切角候選 → 照材料種類認門、斜牆材質補上、路由回 200。"""
     base = _zoned_user_scheme(with_plan=False)
@@ -360,7 +387,7 @@ def test_adopt_route_from_rectangle_with_auto1_door_fills_corner_materials(
 
     # 從這間長方形方案搜出切角候選：y0 側前左與後左斜牆必須自動補上 y0 補滿區材質（1200.0）。
     candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, template=adopt_template)
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
         json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
@@ -409,12 +436,12 @@ def _two_adjacent_custom_auto_scheme() -> tuple[Scheme, DesignSettings]:
 
 
 def test_adopt_keeps_adjacent_same_material_auto_zones_with_settings_when_door_moves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """考卷 B（1a）：門被挪的那面牆上有兩塊相鄰同材質、各自有設計設定的 autoN → 採用後兩塊都在、代號與設定都在。"""
     user, design = _two_adjacent_custom_auto_scheme()
     candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design, template=adopt_template)
 
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -461,7 +488,7 @@ def test_adopt_corner_never_takes_mounted_auto1_when_base_zones_named_left_right
 
 
 def test_adopt_route_refuses_door_overlapping_user_split_plain_auto_zone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """考卷 B：門將被挪到的位置有使用者自己切開的 autoN（無設定、同材質切成兩塊）→ /adopt 白話拒絕、中文牆名、原檔未改。"""
     from aosr.materials import library
@@ -483,7 +510,7 @@ def test_adopt_route_refuses_door_overlapping_user_split_plain_auto_zone(
     ]
     user = Scheme.model_validate(doc)
     candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, template=adopt_template)
     scheme_path = tmp_path / "data" / "schemes" / f"{user.scheme_id}.json"
     before_bytes = scheme_path.read_bytes()
 
@@ -570,7 +597,7 @@ def test_adopt_longer_room_never_copies_03_replaced_impedance_into_gaps_or_corne
 
 
 def test_adopt_route_uses_keep_original_base_over_first_plain_zone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """考卷 C1（第八輪）：right（1600）排第一、left 設「保留初始材質」（1200）、側牆有門 → 正式 /adopt 採用較長切角房，
     新空隙 autoN 與斜牆材質都取 1200（跟 01／搜房型一致，不因 right 排第一存成 1600）。"""
@@ -595,7 +622,7 @@ def test_adopt_route_uses_keep_original_base_over_first_plain_zone(
         zones={"y0": {"left": ZoneDesign(mode="keep_original")}},
     )
     candidate = _longer_cut_candidate(user, settings=design)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design, template=adopt_template)
 
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -643,12 +670,12 @@ def _two_material_side_wall(delta_m: float) -> tuple[Scheme, Scheme, DesignSetti
 
 
 def test_adopt_keeps_zones_protected_regardless_of_the_gap_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """sol 審第八輪：補新空隙用哪個底材，不能連帶改變哪些既有分區可拆。採用較短的長方形房，門挪到會壓到 auto9
     → 照第七輪保護 auto9、白話拒絕，不准把 auto9 當空白補滿拆掉重補。"""
     user, candidate, design = _two_material_side_wall(-0.5)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design, template=adopt_template)
     before = (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes()
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
@@ -660,12 +687,12 @@ def test_adopt_keeps_zones_protected_regardless_of_the_gap_base(
 
 
 def test_adopt_longer_room_refuses_a_wall_with_two_blank_materials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopt_template: tuple[Path, int]
 ) -> None:
     """sol 審第八輪：同一份方案採用長 0.5 m 的房，門往後挪；側牆空白有兩種材質（auto8 是 1600、初始材質是 1200），
     重補分不清用哪一種 → 白話拒絕、方案檔一個位元都不動，不准把 auto8 的 1600 靜默改成 1200。"""
     user, candidate, design = _two_material_side_wall(0.5)
-    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design, template=adopt_template)
     before = (tmp_path / "data" / "schemes" / f"{user.scheme_id}.json").read_bytes()
     response = client.post(
         f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
