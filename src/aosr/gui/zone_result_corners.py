@@ -91,6 +91,28 @@ def overlapping_corner_zones(original_plan: RoomPlan | None, room: Room, corner:
     return () if item is None else (WholeWallZone(area="whole_wall", material=item.material, scattering=item.scattering),)
 
 
+def whole_face_originals(original_plan: RoomPlan, room: Room, design_plan: RoomPlan | None,
+                         scheme_id: str) -> dict[CornerName, PlanCornerMaterial]:
+    """原方案分了區、設計沒分區（整面一種材質或跟著側牆）的每一面斜牆的基準：原方案要有一區蓋滿整面才換得回去，那一區
+    就是整面的原牆；劃過就照六面「切線劃過設計的整面這一區」那一句拒收（:class:`CornerBaselineRefused`）。
+    修前這一角被略過、基準改跟側牆，原方案貼的東西不見了，04 誤報「每一區都跟原牆基準一樣」（#2063 R1 第 3 項）。"""
+    widths = corner_widths(original_plan, room)
+    zoned = {str(name) for name in ((design_plan.corner_zones if design_plan is not None else None) or {})}
+    found: dict[CornerName, PlanCornerMaterial] = {}
+    for name in (original_plan.corner_zones or {}):
+        width = widths.get(name)
+        if str(name) in zoned or width is None:
+            continue
+        material, scattering = original_corner_surface(original_plan, str(name), "整面", ((0.0, width), (0.0, room.Lz)),
+                                                       (width, room.Lz), None, scheme_id)
+        try:
+            found[name] = PlanCornerMaterial(material=material, scattering=scattering)
+        except ValueError as error:
+            raise CornerBaselineRefused(f"原方案「{scheme_id}」的{CORNER_WORDS[str(name)]}那一區當不了整面斜牆的材料，"
+                                        "原牆鋪不上去") from error
+    return found
+
+
 def corner_zone_baselines(design: Scheme, settings: DesignSettings | None, *, original_plan: RoomPlan | None = None,
                           original_filled: Mapping[CornerName, PlanCornerMaterial] | None = None,
                           original_id: str | None = None) -> tuple[CornerZoneBaseline, ...]:

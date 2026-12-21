@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cache
 from pathlib import Path
 from typing import Literal, cast
 
@@ -163,3 +164,109 @@ def test_a_cut_across_the_original_line_answers_without_corner_codes(tmp_path: P
         leaked = [text for text in _texts(reply.json()) if any(code in text for code in CORNER_CODES)]
         assert not leaked, (variant, leaked)
     assert limits.status_code == 200, limits.text[:300]
+
+
+# ---- 第 3 項：原方案那一角分了區、設計那一角沒分區，04 原牆基準不能把原方案貼的東西弄丟、誤報「一樣」 ----
+
+PAIRS: tuple[tuple[Front, str, str], ...] = tuple(
+    (front, ends, side) for front in FRONTS for ends in ("front", "back") for side in ("left", "right"))
+
+
+def _original_of(original: Doc, design: Doc) -> object:
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.config.paths import config_path
+    from aosr.gui.zone_result import original_walls
+    from aosr.reporting.scheme import Scheme
+
+    return original_walls(Scheme.model_validate(original), Scheme.model_validate(design),
+                          capabilities=load_capabilities(config_path("capabilities.toml")),
+                          directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+
+
+@pytest.mark.parametrize(("front", "ends", "side"), PAIRS)
+def test_an_original_zoned_corner_left_whole_in_the_design_is_refused_or_kept(front: Front, ends: str, side: str) -> None:
+    """原方案兩角都切在 1.2 m、下面那一區貼棉；設計那一角沒分區（跟著側牆）。原方案沒有一區蓋滿整面，基準照六面
+    「切線劃過設計的整面這一區」那一句拒收（修前那一角被略過、改跟側牆，``corner_changed`` 假、04 誤報一樣）。
+    原方案那一角是蓋滿整面的一塊貼棉時，基準那一角就是那一塊棉、算動過（同原方案整面給一種材質）。同一處切法的對照照舊推得出來、照舊算動過。"""
+    from aosr.gui.wall_words import CORNER_WORDS
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.gui.zone_result import BaselineRefused, OriginalWalls, derive_baseline
+    from aosr.reporting.scheme import Scheme
+
+    ends_ = cast("Literal['front', 'back']", ends)
+    corner = f"{ends}_{side}"
+    original = treated_document(front, ends_, scheme_id="demo-r1-original")
+    setup = DesignSettings.model_validate({"scheme_id": "demo-r1-design", "original_scheme_id": "demo-r1-original",
+                                           "zones": {}})
+    same = zoned_document(front, ends_, scheme_id="demo-r1-design")
+    kept = derive_baseline(Scheme.model_validate(same), cast(OriginalWalls, _original_of(original, same)), settings=setup)
+    assert kept.corner_changed and any(row.corner == corner and row.zone_id == "z1" and row.design != row.baseline
+                                       for row in kept.corners)
+    design = copy.deepcopy(same)
+    del _zones(design)[corner]
+    with pytest.raises(BaselineRefused) as refused:
+        derive_baseline(Scheme.model_validate(design), cast(OriginalWalls, _original_of(original, design)), settings=setup)
+    text = str(refused.value)
+    assert CORNER_WORDS[corner] in text and "「整面」這一區" in text and not any(code in text for code in CORNER_CODES), text
+    one = copy.deepcopy(original)
+    low = _zones(one)[corner][0]
+    _zones(one)[corner] = [dict(low, v_m=[0.0, 2.8])]
+    based = derive_baseline(Scheme.model_validate(design), cast(OriginalWalls, _original_of(one, design)), settings=setup)
+    plan = based.scheme.scene.plan
+    assert plan is not None and plan.corner_materials is not None and corner in plan.corner_materials
+    assert plan.corner_materials[cast("Literal['front_left']", corner)].material.model_dump(mode="json") == low["material"]
+    # 跟著側牆走的斜牆面積算在側牆那一列（同原方案整面一種材質的舊規則），不另列；算不算動過照斜牆。
+    assert based.corner_changed and based.changed
+
+
+@cache
+def _reverse_result() -> object:
+    """原方案左前斜牆切在 1.2 m、下面貼棉；設計左前斜牆沒分區、右前斜牆照側牆分兩區（同審查 ``reverse_api.py``），
+    設計那一份照產品管線算一次（低頻能量是假的）。"""
+    from aosr import runtime
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.paths import config_path
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_stage_two_plan_room import _run
+
+    with runtime.double_precision():
+        return _run(Scheme.model_validate(_reverse_pair()[1]), load_capabilities(config_path("capabilities.toml")))
+
+
+def _reverse_pair() -> tuple[Doc, Doc]:
+    old = treated_document(scheme_id="demo-r1-original")
+    new = zoned_document(scheme_id="demo-r1-design")
+    _zones(old)["front_right"] = _zones(new)["front_right"]
+    del _zones(new)["front_left"]
+    for doc in (old, new):
+        receivers = cast(dict[str, list[object]], doc["receiver_set"])
+        receivers["points"] = receivers["points"][:2]
+    return old, new
+
+
+def test_the_result_page_says_the_original_cannot_be_laid_instead_of_same(tmp_path: Path) -> None:
+    """04 逐區表那一支（``GET /api/results/<id>/zones``）照基準拒收講「原牆基準推不出來」、點名左前斜牆、不能開算；
+    修前回 ``same``「每一區都跟原牆基準一樣」。給人看的字不露角名代號。"""
+    from aosr.gui.zone_design import DesignSettings, write_design
+    from aosr.reporting.result import SchemeResult
+    from aosr.reporting.scheme import Scheme
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    old, new = _reverse_pair()
+    result = cast(SchemeResult, _reverse_result())
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher())
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        for doc in (old, new):
+            reply = client.put(f"/api/schemes/{doc['scheme_id']}", json=doc, headers={"If-None-Match": "*"})
+            assert reply.status_code == 200, reply.text[:200]
+        write_design(tmp_path, DesignSettings.model_validate({
+            "scheme_id": "demo-r1-design", "original_scheme_id": "demo-r1-original", "zones": {}}), Scheme.model_validate(new))
+        (tmp_path / "results").mkdir(exist_ok=True)
+        (tmp_path / "results" / f"{'f' * 32}.json").write_text(result.model_dump_json(), encoding="utf-8")
+        reply = client.get(f"/api/results/{'f' * 32}/zones")
+    data = cast(dict[str, object], reply.json())
+    assert reply.status_code == 200 and data["zoned"] is True
+    assert data["state"] == "refused" and not data.get("can_start"), (data["state"], data.get("state_text"))
+    assert "左前斜牆" in cast(str, data["state_text"]) and "原牆基準推不出來" in cast(str, data["state_text"])
+    assert not [text for text in _texts(data) if any(code in text for code in CORNER_CODES)]

@@ -39,7 +39,7 @@ from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.gui.zone_result_corners import (
     CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones, original_corner_surface,
-    overlapping_corner_zones,
+    overlapping_corner_zones, whole_face_originals,
 )
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -316,7 +316,11 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None,
             raise BaselineRefused(f"原方案「{original.scheme_id}」的平面（推牆、切角）跟設計不同，斜牆對不上，原牆鋪不上去")
         if original.plan is None:
             return None
-        return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
+        filled = _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
+        try:  # 原方案分了區、設計沒分區的那幾面（#2063 R1 第 3 項）
+            return {**filled, **whole_face_originals(original.plan, original.room_m, plan, original.scheme_id)}
+        except CornerBaselineRefused as exc:
+            raise BaselineRefused(str(exc)) from exc
     if plan is None or plan.corner_materials is None:
         return None
     picked = settings.picked_corners if settings is not None and settings.picked_corners is not None else ()
