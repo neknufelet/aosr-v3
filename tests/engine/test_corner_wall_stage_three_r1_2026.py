@@ -6,6 +6,9 @@
    三條評分路徑跟匯出方案重建的六類常數不同。
 3. 明列固定六面外框、只留斜牆分區可調，原本還沒看到方案就照「六面全固定」拒收。
 
+R2 審查兩處（檔尾那一節）：全部面片都固定的清單在解析與四種現行文件照收（要等展開才拒收）；寫回時同一面片用兩種合法鍵
+各給一次，後一筆靜默蓋掉前一筆。
+
 行程內的小題考起跑、寫回、固定面與散射判法；雙精度的鏈尾（``run.load_problem``、終點與留出評分、匯出方案重建）住冷行程探針
 ``_corner_wall_stage_three_r1_probe``。合成房、合成替身、合成聲壓，不用任何真實房間資料；容差只用既有登記的六類尺
 （``test_six_category_jax._tolerances``），不另立門檻。標「對照組」的題在改動前也該綠（守住原本就有的拒收）。
@@ -41,6 +44,8 @@ from tests.engine.test_material_gradient import _settings
 from tests.engine.test_six_category_jax import _tolerances
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from aosr.gradient.boundary import BoundaryKey
     from aosr.gradient.surface_design import SurfaceDesign
     from aosr.materials.construction_models import SurfaceMaterial
@@ -408,5 +413,102 @@ def test_full_endpoint_score_matches_the_exported_scheme_as_built(measured: Reco
 
 
 def test_all_patches_fixed_still_refused_when_loading(measured: Record) -> None:
-    """對照組：四角那間全部面片都固定，``run.load_problem`` 照舊拒收。"""
+    """對照組：四角那間全部面片都固定，載入照舊拒收（R2 起讀 ``project.json`` 那一步就拒收，探針停在那裡）。"""
     assert ALL_FIXED.search(cast(str, cast(Record, measured["frame"])["every_all_fixed"]))
+
+
+# ---- R2：全部面片都固定的清單在解析與存檔就拒收；寫回同一面片給兩次拒收 ----
+
+def _left_one(names: tuple[str, ...]) -> tuple[str, ...]:
+    """留最後一片斜牆分區可調（單角 7/8、四角 13/14），其餘照片名全列。"""
+    return names[:-1]
+
+
+def _current_documents(names: tuple[str, ...], fixed: tuple[str, ...]) -> list[tuple[type[BaseModel], Record]]:
+    """四種現行版本的合成文件：``project.json`` v1、庚二帳本標頭 v6、換樣板帳本標頭 v3、終點紀錄 v5，面片都照 ``names``。
+    終點紀錄借 v4 快照的段落，換成這一場的面片，再補上 v5 的六類那一節（數值全是合成、沒有算過）。"""
+    from aosr.gradient import endpoint_run, run
+    from aosr.gradient import material_gradient_ledger as ledger
+    from aosr.gradient import template_ledger as templates
+    from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
+    from tests.engine.test_material_gradient_mount import _project
+
+    frozen = dict.fromkeys(fixed, SCHEME_MATERIAL)
+    project: Record = {**_project().model_dump(mode="json"), "presets": [None] * len(names), "fixed_surfaces": frozen}
+    scores = dict(component_weights=[1.0, 1.0], worse_references=[1.0, 1.0], proxy_weight=1.0, proxy_worse_reference=1.0,
+                  proxy_temperature_db=1.0, category_weights=[1.0] * 6)
+    common: Record = dict(input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
+                          settings_fingerprint="a" * 64, objective_fingerprint="b" * 64, score_constants=scores,
+                          kept_digests=dict.fromkeys(names, "c" * 64), fixed_surfaces=frozen,
+                          boundary_patches=[[name.partition("@")[0], name.partition("@")[2]] for name in names])
+    cells = [[name, None] for name in names]
+    header: Record = {**common, "ledger_version": ledger.LEDGER_VERSION, "surfaces": cells, "variable_names": []}
+    template: Record = {**common, "ledger_version": templates.TEMPLATE_LEDGER_VERSION, "base_ledger_sha256": "d" * 64,
+                        "initial_surfaces": cells}
+    record = cast(Record, json.loads(SNAPSHOT_JSON)["record"])
+    cast(Record, record["report"]).update(surfaces=[[name, None, None, None, "c" * 64] for name in names],
+                                          search_theta=[], exported_theta=[])
+    empty = [None] * 6
+    score = dict(categories=empty, objective_total=None, product_total=None, low_frequency_objective=None, proxy_db=None)
+    change: Record = dict(reduced=score, full=score, numpy_categories=empty, numpy_total=None)
+    side: Record = {**change, "surrogate_difference": None, "numpy_unavailable_reason": "synthetic",
+                    "implementation_difference": None, "implementation_categories": empty,
+                    "crossover": dict(schroeder_frequency_hz=None, capped_by_upper_limit=False, reverberation_band_count=0)}
+    record.update(format_version=endpoint_run.ENDPOINT_VERSION, fixed_surfaces=frozen,
+                  six_category=dict(endpoint=side, baseline=side, improvement=change, search_range_hz=[20, 200],
+                                    product_range_hz=[20, 200]))
+    return [(run.GradientProject, project), (ledger.MaterialGradientHeader, header),
+            (templates.TemplateHeader, template), (endpoint_run.EndpointRecord, record)]
+
+
+@pytest.mark.parametrize("room", sorted(ROOMS))
+def test_parsing_refuses_a_fixed_list_that_covers_every_patch(room: str) -> None:
+    """抓全部面片都固定的清單在解析時照收（要等展開才拒收）：知道這一場的面片（代號或片數）時，單角 8/8、四角 14/14
+    當場拒收；同一間留一片可調（7/8、13/14）照收。"""
+    from aosr.gradient.fixed_surfaces import parse_fixed_surfaces
+
+    names = _names(ROOMS[room]())
+    assert len(names) == {"one": 8, "every": 14}[room]
+    kept = _left_one(names)
+    for surfaces in (names, len(names)):
+        given = [f"{name}={SCHEME_MATERIAL}" for name in kept]
+        assert parse_fixed_surfaces(given, surfaces=surfaces) == dict(sorted(dict.fromkeys(kept, SCHEME_MATERIAL).items()))
+        with pytest.raises(ValueError, match="不能全部面片固定"):
+            parse_fixed_surfaces([f"{name}={SCHEME_MATERIAL}" for name in names], surfaces=surfaces)
+
+
+@pytest.mark.parametrize("room", sorted(ROOMS))
+def test_current_documents_refuse_a_fixed_list_that_covers_every_patch(room: str) -> None:
+    """抓四種現行文件在全部面片都固定時照樣讀得回：``project.json``、庚二與換樣板帳本標頭、終點紀錄，單角 8/8、
+    四角 14/14 都拒收；同一間留一片可調照收、照 JSON 讀回相同。"""
+    names = _names(ROOMS[room]())
+    pairs = zip(_current_documents(names, _left_one(names)), _current_documents(names, names), strict=True)
+    for (model, kept), (_, every) in pairs:
+        saved = model.model_validate_json(json.dumps(kept))
+        assert model.model_validate_json(saved.model_dump_json()) == saved
+        assert len(saved.model_dump()["fixed_surfaces"]) == len(names) - 1
+        with pytest.raises(ValidationError, match="不能全部面片固定"):
+            model.model_validate_json(json.dumps(every))
+
+
+@pytest.mark.parametrize("room", [*sorted(ROOMS), "plain"])
+def test_writing_back_refuses_the_same_patch_given_twice(room: str) -> None:
+    """抓同一面片用兩種合法鍵（``(Wall.FLOOR, "")`` 與 ``Wall.FLOOR``）各給一次時，寫回先轉成字典、後一筆靜默蓋掉前一筆：
+    單角 8＋1 筆、四角 14＋1 筆（走分區寫回）與純六面 6＋1 筆（走整面寫回）都要拒收，不能寫出地板 7777。"""
+    from aosr.gradient import endpoint
+    from aosr.gradient.boundary import patch_key
+    from tests.engine._zoned_report_cases import small_scheme
+
+    item = small_scheme() if room == "plain" else ROOMS[room]()
+    fixed = item.scene.impedance_pa_s_per_m_by_wall or {}
+    materials: dict[BoundaryKey, SurfaceMaterial]
+    if room == "plain":
+        materials = {wall: ConstantImpedance(impedance_pa_s_m=fixed[wall.wall_name()]) for wall in Wall.all()}
+        materials[(Wall.FLOOR, "")] = ConstantImpedance(impedance_pa_s_m=7777.0)
+    else:
+        materials = {patch_key(name): ConstantImpedance(impedance_pa_s_m=1100.0 + index)
+                     for index, name in enumerate(_names(item))}
+        materials[Wall.FLOOR] = ConstantImpedance(impedance_pa_s_m=7777.0)
+    assert len(materials) == len(_names(item)) + 1
+    with pytest.raises(ValueError, match=re.escape("同一面片給了兩次：['floor']")):
+        endpoint.scene_with_materials(item.scene, materials)
