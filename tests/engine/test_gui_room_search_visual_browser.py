@@ -13,7 +13,6 @@ import json
 import math
 import re
 import shutil
-from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
@@ -25,7 +24,7 @@ from aosr.geometry.shoebox import Room
 from aosr.physics.report_plan import plan_limits
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
-from tests.engine._three_axis_room_cases import install_job, three_axis_store
+from tests.engine._three_axis_room_cases import install_job, shared_three_axis_store
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_room_search_three_axis_browser import (
@@ -55,9 +54,8 @@ ROOMS_REPLY = re.compile(r".*/api/search-jobs/[^/]+/rooms/\d+$")
 
 
 @pytest.fixture(scope="module")
-def folder(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    with pytest.MonkeyPatch.context() as patch:
-        yield three_axis_store(tmp_path_factory.mktemp("visual"), patch).path
+def folder(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    return shared_three_axis_store(tmp_path_factory, worker_id)
 
 
 def _show_3d(page: Page) -> tuple[int, int]:

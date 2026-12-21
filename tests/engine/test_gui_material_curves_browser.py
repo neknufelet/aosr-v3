@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.material_editor import user_library_path
 from tests.engine._material_list_steps import material_row
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 
@@ -47,7 +47,7 @@ def _row(page: Page, kind: str, material_id: str) -> None:
 
 
 def test_a_builtin_opens_with_its_curve_labels_and_shaded_extrapolation(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         _row(page, "fixed", "glass_wool_48k_50mm")
         expect(page.locator("#curve-chart canvas")).to_have_count(1, timeout=COMPUTED_MS)
@@ -68,7 +68,7 @@ def test_a_builtin_opens_with_its_curve_labels_and_shaded_extrapolation(tmp_path
 
 
 def test_redraw_uses_unsaved_form_values_and_says_when_the_curve_is_stale(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         state = page.locator("#curve-state")
         page.locator("#new-fixed").click()
@@ -134,7 +134,7 @@ def _until_held(page: Page, held: list[Route], count: int) -> None:
 
 
 def test_a_late_reply_for_the_previous_material_never_replaces_the_one_on_screen(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         _row(page, "fixed", "glass_wool_48k_50mm")
         expect(page.locator("#curve-chart canvas")).to_have_count(1, timeout=COMPUTED_MS)
@@ -173,7 +173,7 @@ def test_a_late_reply_for_the_previous_material_never_replaces_the_one_on_screen
 
 
 def test_the_curve_fits_a_phone_and_follows_a_resize(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials", viewport_width=390) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials", viewport_width=390) as watched:
         page = watched.page
         _row(page, "fixed", "glass_wool_48k_50mm")
         expect(page.locator("#curve-chart canvas")).to_have_count(1, timeout=COMPUTED_MS)
@@ -189,7 +189,7 @@ def test_the_curve_fits_a_phone_and_follows_a_resize(tmp_path: Path, browser: Br
 
 
 def test_new_optimizable_form_labels_the_initial_curve(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#tab-optimizable").click()
         page.get_by_role("button", name="新增一種可調的棉").click()

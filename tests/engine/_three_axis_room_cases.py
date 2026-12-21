@@ -9,6 +9,7 @@ import shutil
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import jax
 import pytest
@@ -24,6 +25,7 @@ from aosr.search.stage_one_selection import select_stage_one_candidates
 from aosr.search.store import SearchStore
 from tests.engine import _search_stage_one_cases as search
 from tests.engine import _stage_one_cases as stage
+from tests.engine._scheme_cache import shared_json
 from tests.engine._search_room_loop_cases import layout_for
 from tests.engine.test_gui_input_room_section_browser import ROOM, _write
 from tests.engine.test_search_stage_one_refine import refine
@@ -95,6 +97,24 @@ def three_axis_store(root: Path, monkeypatch: pytest.MonkeyPatch, *, cut_m: floa
         refine(store, search.FakeCompute(store, monkeypatch, real_error={second: ComputeFailed("考卷造的失敗")},
                                          nearby_unavailable=frozenset({(first, "spacing")})))
     return store
+
+
+def shared_three_axis_store(tmp_path_factory: pytest.TempPathFactory, worker_id: str, *, cut_m: float = 0.5) -> Path:
+    """共用的唯讀三軸搜房資料夾：同一次 pytest 同一個 ``cut_m`` 只造一次，平行工人共用。"""
+    root = tmp_path_factory.getbasetemp() if worker_id == "master" else tmp_path_factory.getbasetemp().parent
+    key = f"three-axis-store-v1-cut{cut_m}"
+    directory = root / key
+
+    def produce() -> str:
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir(parents=True)
+        with pytest.MonkeyPatch.context() as patch:
+            store = three_axis_store(directory, patch, cut_m=cut_m)
+        return json.dumps({"store_path": str(store.path)})
+
+    payload = cast(dict[str, str], json.loads(shared_json(tmp_path_factory, worker_id, key, produce)))
+    return Path(payload["store_path"])
 
 
 def install_job(folder: Path, data_dir: Path, *, job_id: str = THREE_AXIS_JOB) -> Path:
