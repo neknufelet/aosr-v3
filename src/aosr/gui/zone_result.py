@@ -39,6 +39,7 @@ from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.gui.zone_result_corners import (
     CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones, original_corner_surface,
+    overlapping_corner_zones,
 )
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -230,7 +231,12 @@ def _original_corner_zone(original: OriginalWalls, corner: str, zone_id: str,
 
 def overlapping_zones(original: OriginalWalls, wall: str,
                       box: tuple[tuple[float, float], tuple[float, float]]) -> tuple[SurfaceZone, ...]:
-    """原方案在這一面跟這一區有重疊面積的每一區（照原方案的先後；邊相接不算）。"""
+    """原方案在這一面跟這一區有重疊面積的每一區（照原方案的先後；邊相接不算）。斜牆照原方案那一角
+    （:func:`~aosr.gui.zone_result_corners.overlapping_corner_zones`）。"""
+    if wall in CORNERS:
+        plan = original.plan
+        filled = None if plan is None else _filled_corners(plan, original.room_m, original.zones, plan.corner_materials)
+        return overlapping_corner_zones(plan, original.room_m, wall, box, filled)
     size = wall_size_m(original.room_m, wall)
     (u0, u1), (v0, v1) = box
     found = []

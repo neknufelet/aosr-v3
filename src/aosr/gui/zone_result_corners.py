@@ -10,12 +10,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from aosr.geometry.plan_walls import Vec2
+from aosr.geometry.shoebox import Room
 from aosr.gui.wall_words import CORNER_WORDS
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.reporting.corner_zone_rows import CornerSurfaceRow, corner_surface_rows, snapped_span
 from aosr.reporting.scheme import Scheme
 
@@ -66,6 +67,28 @@ def original_corner_surface(original_plan: RoomPlan | None, corner: str, zone_id
     if item is None:
         raise CornerBaselineRefused(f"原方案「{scheme_id}」的{CORNER_WORDS[corner]}看不出原本是什麼（跟著分了區的側牆），原牆鋪不上去")
     return item.material, item.scattering
+
+
+def overlapping_corner_zones(original_plan: RoomPlan | None, room: Room, corner: str,
+                             box: tuple[tuple[float, float], tuple[float, float]],
+                             filled: Mapping[CornerName, PlanCornerMaterial] | None) -> tuple[SurfaceZone, ...]:
+    """原方案在這一面斜牆跟這一區有重疊面積的每一區（同六面的 ``zone_result.overlapping_zones``，邊相接不算）：那一角
+    分了區照分區（座標照斜牆兩端貼齊）；整面一種材質或跟著側牆（``filled``）就是整面那一區；原方案沒有這面斜牆回空的。
+    修前斜牆走六面那一支，角名送進只認六面的 ``wall_size_m``，限制檢查與開跑預覽一起 500（#2063 R1 第 2 項）。"""
+    width = corner_widths(original_plan, room).get(corner) if original_plan is not None else None
+    if original_plan is None or width is None:
+        return ()
+    cells = {str(name): items for name, items in (original_plan.corner_zones or {}).items()}.get(corner)
+    if cells:
+        (u0, u1), (v0, v1) = box
+        found: list[SurfaceZone] = []
+        for cell in cells:
+            (a0, a1), (b0, b1) = snapped_span(cell.u_m, width), snapped_span(cell.v_m, room.Lz)
+            if min(u1, a1) > max(u0, a0) and min(v1, b1) > max(v0, b0):
+                found.append(cell)
+        return tuple(found)
+    item = {str(name): value for name, value in (filled or {}).items()}.get(corner)
+    return () if item is None else (WholeWallZone(area="whole_wall", material=item.material, scattering=item.scattering),)
 
 
 def corner_zone_baselines(design: Scheme, settings: DesignSettings | None, *, original_plan: RoomPlan | None = None,
