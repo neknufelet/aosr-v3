@@ -36,7 +36,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import json
 import math
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -79,7 +78,7 @@ from aosr.gui.zone_targets import (
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
-    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
+    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial,
 )
 from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
