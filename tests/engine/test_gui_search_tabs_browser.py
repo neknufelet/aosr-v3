@@ -13,6 +13,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_search_cloud_late_browser import _until
 from tests.engine.test_gui_search_jobs import NAME, _body
 from tests.engine.test_gui_search_start_ia02_browser import _data
 from tests.engine.test_gui_search_start_now_saves_browser import _settled
@@ -205,13 +206,17 @@ def test_posture_buttons_wait_until_initial_scheme_loads(browser: Browser, tmp_p
             route.fulfill(status=500, json={"error": "考卷故意存不成"})
 
         page.route("**/api/input-edit", fail_edit)
-        page.reload()
-        expect(page.locator("#form-block")).to_be_visible()
-        assert len(held) == 1
-        expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
-        expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
-        expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
-        held.pop().continue_()
+        try:
+            page.reload()
+            expect(page.locator("#form-block")).to_be_visible()
+            _until(page, held)
+            assert len(held) == 1
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+        finally:
+            while held:
+                held.pop().continue_()
         expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
         expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
         page.click("#posture [data-posture=listening]")
@@ -235,14 +240,18 @@ def test_posture_buttons_disable_while_switching_schemes(browser: Browser, tmp_p
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
         expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
         held = _hold_first_get(page, other)
-        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
-        page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
-        expect(page.locator("#form-block")).to_be_visible()
-        assert len(held) == 1
-        expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
-        expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
-        expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
-        held.pop().continue_()
+        try:
+            page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
+            page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
+            expect(page.locator("#form-block")).to_be_visible()
+            _until(page, held)
+            assert len(held) == 1
+            expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+            expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+        finally:
+            while held:
+                held.pop().continue_()
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=other)
         expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
         expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
