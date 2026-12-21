@@ -25,7 +25,11 @@ from aosr.gradient.patch_merge import (
 )
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_patches, require_matching_sources
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
-from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
+from aosr.gradient.six_category_gpu import (
+    ScoreArrays, SixCategorySinglePrecisionObjective, score_angles_prevalidated,
+    score_array_names, validate_score_angles,
+)
+from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction_diff import (
     ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
     surface_impedance_from_parameters, table_hits,
@@ -70,6 +74,8 @@ def _angle_impedance(material: SurfaceMaterial, template: ConstructionTemplate |
                      parameters: dict[str, jax.Array], axis: jax.Array, angles: jax.Array | None,
                      *, air: PhysicsConstants, outside: NDArray[np.bool_] | None = None,
                      hits: NDArray[np.intp] | None = None) -> jax.Array:
+    validated = score_angles_prevalidated()
+
     def calculate() -> jax.Array:
         if isinstance(material, ConstantImpedance):
             shape = axis.shape if angles is None else (axis.size, angles.size)
@@ -78,19 +84,32 @@ def _angle_impedance(material: SurfaceMaterial, template: ConstructionTemplate |
         if isinstance(material, MeasuredImpedance):
             # 實測表：表內照局部反應攤開、表外底構造（template 是底構造的無變數樣板），跟貼牆背後實測表同一支；
             # 表外遮罩與命中列由呼叫端在雙精度原始軸上判（遮罩跟晚期吸音遮罩同一支），單精度捨入不換邊、不丟命中（2-19）。
-            return measured_table_impedance(material, template, axis, air=air, incidence_angles_deg=angles, outside=outside, hits=hits)
-        return surface_impedance_from_parameters(template, parameters, axis, air=air, incidence_angles_deg=angles)
+            return measured_table_impedance(
+                material, template, axis, air=air, incidence_angles_deg=angles, outside=outside,
+                hits=hits, angles_prevalidated=validated,
+            )
+        return surface_impedance_from_parameters(
+            template, parameters, axis, air=air, incidence_angles_deg=angles, angles_prevalidated=validated
+        )
     return impedance_at_angles_or_empty(axis, angles, calculate)
 
 
 def _angles(values: NDArray[np.float64], dtype: np.dtype) -> jax.Array:
     """沿用 Paris 角生成器護欄；90 度前一格轉單精度時不可變成 90 度。"""
+    if not isinstance(values, jax.core.Tracer):
+        target = np.dtype(dtype)
+        edge = np.nextafter(target.type(90.0), target.type(0.0))
+        return cast(jax.Array, np.minimum(np.asarray(values, dtype=target), edge))
     edge = jnp.nextafter(jnp.asarray(90., dtype=dtype), jnp.asarray(0., dtype=dtype))
     return jnp.minimum(jnp.asarray(values, dtype=dtype), edge)
 
 
 def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConstants, *,
                         air: PhysicsConstants, ranges: PorousModelRanges, single_precision: bool = False) -> ImpedanceFunction:
+    # _impedance_function 只計算各角度阻抗（不做積分），故 paris_angles_deg 僅驗角度範圍；
+    # 公開入口 six_category_chain_objective 與 six_category_gpu 另行嚴格驗證至少兩點且嚴格遞增。
+    tmm.validate_angles_deg(c.angles_deg, allow_empty=True)
+    tmm.validate_angles_deg(c.paris_angles_deg)
     materials = _materials(designs)
     templates = design_templates(designs, jnp.asarray(c.union_frequencies_hz), air=air, ranges=ranges)
     union = jnp.asarray(c.union_frequencies_hz)
@@ -360,6 +379,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
+    validate_score_angles(six_category_constants)
     c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall,
                           corner_walls=corner_walls, inherited_corners=inherited_corners)
     if score_arrays is not None and c is not six_category_constants:

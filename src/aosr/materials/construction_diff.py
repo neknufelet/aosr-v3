@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import cast
 from dataclasses import dataclass, replace
 
@@ -181,12 +182,28 @@ def _matrix(layer: Layer, frequencies: jax.Array, air: PhysicsConstants, angles:
     return jnp.matmul(panel, tmm._sheet_layer(tmm._broadcast_angles(impedance, angles)), precision=jax.lax.Precision.HIGHEST)
 
 
+def _prepare_angles(
+    incidence_angles_deg: jax.Array | None, *, angles_prevalidated: bool
+) -> tuple[jax.Array | None, bool]:
+    """具體角度在轉成 JAX Tracer 前先於主機端同步驗證；未預驗的動態 Tracer 維持原狀。"""
+    if incidence_angles_deg is None:
+        return None, False
+    if not isinstance(incidence_angles_deg, jax.core.Tracer):
+        tmm.validate_angles_deg(incidence_angles_deg)
+        return jnp.atleast_1d(jnp.asarray(incidence_angles_deg)), True
+    if angles_prevalidated:
+        return jnp.atleast_1d(jnp.asarray(incidence_angles_deg)), True
+    return jnp.asarray(incidence_angles_deg), False
+
+
 def surface_impedance_from_parameters(template: ConstructionTemplate, parameters: Mapping[str, jax.Array],
                                       frequencies_hz: jax.Array, *, air: PhysicsConstants,
-                                      incidence_angles_deg: jax.Array | None = None) -> jax.Array:
+                                      incidence_angles_deg: jax.Array | None = None,
+                                      angles_prevalidated: bool = False) -> jax.Array:
     """參數換進樣板後的表面阻抗 [Pa·s/m]：垂直入射 (F,)，給角度 [度] 是 (F,Nθ)。
 
     parameters 的鍵要剛好等於 template.names，每個值是零維陣列（批次請用 jax.vmap）。
+    angles_prevalidated 僅供已在主機端完成嚴格範圍檢查的內部呼叫鏈使用，預設 False 維持動態拒收。
     """
     if set(parameters) != set(template.names):
         raise ValueError(f"參數鍵要剛好是 {list(template.names)}，收到 {sorted(parameters)}")
@@ -194,7 +211,7 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
         if jnp.ndim(value) != 0:
             raise ValueError(f"參數 {name} 要是零維陣列，收到形狀 {jnp.shape(value)}；批次請用 jax.vmap 包")
     frequencies = jnp.asarray(frequencies_hz)
-    angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
+    angles, validated = _prepare_angles(incidence_angles_deg, angles_prevalidated=angles_prevalidated)
     updates: dict[int, dict[str, jax.Array]] = {}
     for variable in template.variables:
         value = parameters[variable.name]
@@ -202,12 +219,14 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
         layer_updates[variable.field] = value
         for field, ratio in variable.ties:
             layer_updates[field] = value * jnp.asarray(ratio, dtype=jnp.result_type(value))
-    matrices = [_matrix(_layer_with(layer, updates.get(index, {})), frequencies, air, angles)
-                for index, layer in enumerate(template.material.layers, start=1)]
-    if isinstance(template.material, MountedOnWall):
-        load = _wall_load(template, frequencies, angles, air)
-        return tmm.compute(matrices, air=air, load_impedance_pa_s_m=load, incidence_angles_deg=angles)[0]
-    return tmm.compute(matrices, air=air, backing=template.material.backing, incidence_angles_deg=angles)[0]
+    scope = tmm.prevalidated_angles(angles) if validated and angles is not None else nullcontext()
+    with scope:
+        matrices = [_matrix(_layer_with(layer, updates.get(index, {})), frequencies, air, angles)
+                    for index, layer in enumerate(template.material.layers, start=1)]
+        if isinstance(template.material, MountedOnWall):
+            load = _wall_load(template, frequencies, angles, air)
+            return tmm.compute(matrices, air=air, load_impedance_pa_s_m=load, incidence_angles_deg=angles)[0]
+        return tmm.compute(matrices, air=air, backing=template.material.backing, incidence_angles_deg=angles)[0]
 
 
 def on_axis(template: ConstructionTemplate, frequencies_hz: NDArray[np.float64] | jax.Array) -> ConstructionTemplate:
@@ -264,18 +283,24 @@ def measured_table_template(material: MeasuredImpedance, frequencies_hz: jax.Arr
 
 def measured_table_impedance(material: MeasuredImpedance, base: ConstructionTemplate, frequencies_hz: jax.Array, *,
                              air: PhysicsConstants, incidence_angles_deg: jax.Array | None = None,
-                             outside: NDArray[np.bool_] | None = None, hits: NDArray[np.intp] | None = None) -> jax.Array:
+                             outside: NDArray[np.bool_] | None = None, hits: NDArray[np.intp] | None = None,
+                             angles_prevalidated: bool = False) -> jax.Array:
     """實測表的表面阻抗（JAX、追蹤得過、精度跟頻率走）：表內照局部反應攤開，表外同既有入口走底構造（用當下的空氣）；
     底構造整條軸都算，再依表外遮罩挑。``base`` 是底構造沒有變數的樣板。貼牆背後是實測表（原牆負載）與
     第三階段六類搜尋的實測固定材料（#1082 段 2-3d）共用這一支，不另抄一份。
     ``outside`` 給了就用它當表外遮罩（呼叫端用產品入口 construction._outside_table 在雙精度原始頻率軸上判一次）：
     六類搜尋的晚期吸音遮罩也由同一支判，單精度下端點頻率捨入到表外時，阻抗與吸音才不會一邊算表內、一邊算表外（審查 #1102）。
-    ``hits`` 給了就照它認命中列（:func:`table_hits` 在雙精度原始軸上判的），不照求值頻率重判（#1468 第二步 2-19）。"""
+    ``hits`` 給了就照它認命中列（:func:`table_hits` 在雙精度原始軸上判的），不照求值頻率重判（#1468 第二步 2-19）。
+    ``angles_prevalidated`` 僅供已在主機端完成嚴格範圍檢查的內部呼叫鏈使用，預設 False 維持動態拒收。"""
     frequencies = jnp.asarray(frequencies_hz)
-    angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
+    angles, validated = _prepare_angles(incidence_angles_deg, angles_prevalidated=angles_prevalidated)
     dtype = jnp.result_type(frequencies.dtype, jnp.complex64)
-    load = tmm._broadcast_angles(_table_impedance(material, frequencies, hits).astype(dtype), angles)
-    values = surface_impedance_from_parameters(base, {}, frequencies, air=air, incidence_angles_deg=angles)
+    scope = tmm.prevalidated_angles(angles) if validated and angles is not None else nullcontext()
+    with scope:
+        load = tmm._broadcast_angles(_table_impedance(material, frequencies, hits).astype(dtype), angles)
+        values = surface_impedance_from_parameters(
+            base, {}, frequencies, air=air, incidence_angles_deg=angles, angles_prevalidated=validated
+        )
     side = _outside_table(material, frequencies) if outside is None else jnp.asarray(outside)
     return jnp.where(side if angles is None else side[:, None], values.astype(dtype), load)
 

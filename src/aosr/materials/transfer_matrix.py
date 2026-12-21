@@ -114,12 +114,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 from typing import cast
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from aosr.config.physics_constants import PhysicsConstants
 
@@ -592,6 +595,64 @@ def viscothermal_circular(
     return kc, zc
 
 
+_PREVALIDATED_ANGLES: ContextVar[frozenset[int]] = ContextVar("_PREVALIDATED_ANGLES", default=frozenset())
+_PREVALIDATED_INTEGRATION_ANGLES: ContextVar[frozenset[int]] = ContextVar(
+    "_PREVALIDATED_INTEGRATION_ANGLES", default=frozenset()
+)
+
+
+def validate_angles_deg(angles: object, *, allow_empty: bool = False) -> np.ndarray:
+    """在主機端以純 NumPy 同步檢查入射角陣列（有限且 0 <= θ < 90）。"""
+    array = np.atleast_1d(np.asarray(angles))
+    if array.ndim != 1 or (not allow_empty and array.size == 0):
+        raise ValueError("incidence_angles_deg must be a nonempty scalar or 1D angle grid")
+    if array.size > 0 and not bool(np.all(np.isfinite(array) & (array >= 0) & (array < 90))):
+        raise ValueError("incidence angles must be finite and 0 <= theta < 90 degrees")
+    return array
+
+
+def validate_integration_angles_deg(angles: object) -> np.ndarray:
+    """在主機端以純 NumPy 同步檢查積分角陣列（至少 2 點、有限、0 <= θ < 90、嚴格遞增）。"""
+    array = validate_angles_deg(angles)
+    if array.size < 2:
+        raise ValueError("angular integration requires at least two angles matching the last impedance axis")
+    if not bool(np.all(np.diff(np.deg2rad(array)) > 0)):
+        raise ValueError("integration angles must be strictly increasing")
+    return array
+
+
+@contextmanager
+def prevalidated_angles(*arrays: jax.Array, strict_increasing: bool = False) -> Iterator[None]:
+    """暫時標記已由主機端預驗過的動態角度物件（依物件身分，僅限此 with 區塊內）。
+
+    保留對陣列的強參考，避免區塊內 GC 回收後重用 id；未列入的動態 Tracer 仍照舊插入 debug.callback。
+    """
+    ids = frozenset(id(array) for array in arrays)
+    token = _PREVALIDATED_ANGLES.set(_PREVALIDATED_ANGLES.get() | ids)
+    inc_token = (
+        _PREVALIDATED_INTEGRATION_ANGLES.set(_PREVALIDATED_INTEGRATION_ANGLES.get() | ids)
+        if strict_increasing
+        else None
+    )
+    try:
+        yield
+    finally:
+        if inc_token is not None:
+            _PREVALIDATED_INTEGRATION_ANGLES.reset(inc_token)
+        _PREVALIDATED_ANGLES.reset(token)
+
+
+def _require_positive_area(area: jax.Array | float) -> jax.Array:
+    if not isinstance(area, jax.core.Tracer):
+        values = np.asarray(area)
+        if not bool(np.all(np.isfinite(values) & (values > 0))):
+            raise ValueError("radiation_area_m2 must be finite and positive")
+        return jnp.asarray(area)
+    srad = jnp.asarray(area)
+    _require(jnp.all(jnp.isfinite(srad) & (srad > 0)), "radiation_area_m2 must be finite and positive")
+    return srad
+
+
 def _require(valid: jax.Array, message: str) -> None:
     """具體值即時拒收；jit/vmap內的動態值只靠debug回呼盡量拒收（JAX不保證執行）；回呼不參與數值或導數。"""
     def check(flag: object) -> None:
@@ -604,11 +665,16 @@ def _require(valid: jax.Array, message: str) -> None:
 
 
 def _angles_radians(incidence_angles_deg: jax.Array | float) -> jax.Array:
+    if not isinstance(incidence_angles_deg, jax.core.Tracer):
+        validate_angles_deg(incidence_angles_deg)
+        return jnp.deg2rad(jnp.atleast_1d(jnp.asarray(incidence_angles_deg)))
     angles = jnp.atleast_1d(jnp.asarray(incidence_angles_deg))
     if angles.ndim != 1 or angles.size == 0:
         raise ValueError("incidence_angles_deg must be a nonempty scalar or 1D angle grid")
-    _require(jnp.all(jnp.isfinite(angles) & (angles >= 0) & (angles < 90)),
-             "incidence angles must be finite and 0 <= theta < 90 degrees")
+    validated = _PREVALIDATED_ANGLES.get()
+    if id(incidence_angles_deg) not in validated and id(angles) not in validated:
+        _require(jnp.all(jnp.isfinite(angles) & (angles >= 0) & (angles < 90)),
+                 "incidence angles must be finite and 0 <= theta < 90 degrees")
     return jnp.deg2rad(angles)
 
 
@@ -659,8 +725,7 @@ def unflanged_pipe_radiation_load(frequencies_hz: jax.Array, *, air: PhysicsCons
     radiation_area_m2: jax.Array | float = 1.0,
 ) -> jax.Array:
     """原碼低ka圓管口負載；srad [m²]，s0固定1 m²下交Pa·s/m。"""
-    area = jnp.asarray(radiation_area_m2)
-    _require(jnp.all(jnp.isfinite(area) & (area > 0)), "radiation_area_m2 must be finite and positive")
+    area = _require_positive_area(radiation_area_m2)
     ka = 2 * jnp.pi * jnp.asarray(frequencies_hz) / air.sound_speed_m_s * jnp.sqrt(area / jnp.pi)
     return air.rho_c * (0.25 * ka**2 + 1j * 0.6133 * ka) / area
 
@@ -676,8 +741,7 @@ def _backing_load(backing: str, frequencies_hz: jax.Array | None,
         return _broadcast_angles(unflanged_pipe_radiation_load(frequencies_hz, air=air, radiation_area_m2=area), incidence_angles_deg)
     if backing != 'air':
         raise ValueError("backing must be rigid, air or radiation")
-    srad = jnp.asarray(area)
-    _require(jnp.all(jnp.isfinite(srad) & (srad > 0)), "radiation_area_m2 must be finite and positive")
+    srad = _require_positive_area(area)
     cosine = jnp.cos(_angles_radians(incidence_angles_deg)) if incidence_angles_deg is not None else jnp.asarray(1.)
     return air.rho_c / cosine / srad
 
@@ -733,10 +797,18 @@ def trapezoidal_integral(y: jax.Array, x: jax.Array) -> jax.Array:
 
 
 def _integration_angles(z_angle: jax.Array, incidence_angles_deg: jax.Array) -> jax.Array:
+    if not isinstance(incidence_angles_deg, jax.core.Tracer):
+        host_angles = validate_angles_deg(incidence_angles_deg)
+        if host_angles.size < 2 or z_angle.ndim == 0 or z_angle.shape[-1] != host_angles.size:
+            raise ValueError("angular integration requires at least two angles matching the last impedance axis")
+        if not bool(np.all(np.diff(np.deg2rad(host_angles)) > 0)):
+            raise ValueError("integration angles must be strictly increasing")
+        return jnp.deg2rad(jnp.atleast_1d(jnp.asarray(incidence_angles_deg)))
     theta = _angles_radians(incidence_angles_deg)
     if theta.size < 2 or z_angle.ndim == 0 or z_angle.shape[-1] != theta.size:
         raise ValueError("angular integration requires at least two angles matching the last impedance axis")
-    _require(jnp.all(jnp.diff(theta) > 0), "integration angles must be strictly increasing")
+    if id(incidence_angles_deg) not in _PREVALIDATED_INTEGRATION_ANGLES.get():
+        _require(jnp.all(jnp.diff(theta) > 0), "integration angles must be strictly increasing")
     return theta
 
 
