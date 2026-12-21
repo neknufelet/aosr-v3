@@ -27,7 +27,7 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_gui_server import real_server
-from tests.engine._zone_result_cases import lab_entry, mounted, original_x0, real_design, real_result
+from tests.engine._zone_result_cases import lab_entry, mounted, original_x0, real_design, real_result, shared_gui_xdg_cache_home
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_scheme_pipeline import shared_control_result
@@ -99,10 +99,11 @@ def test_result_rejects_an_invalid_original_with_the_same_reason_as_material_cha
 
 
 def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvement(
-        tmp_path: Path, browser: Browser, design_text: str) -> None:
+        tmp_path: Path, browser: Browser, design_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     design = SchemeResult.model_validate_json(design_text)
     _put(tmp_path, DESIGN_RUN, design_text)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
         _nothing_started_by_looking(base, tmp_path)
         _open_and_wait_for_start(page, base)
@@ -157,14 +158,15 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
 
 
-def _open_and_wait_for_start(page: Page, base: str) -> None:
+def _open_and_wait_for_start(page: Page, base: str, run_id: str = DESIGN_RUN) -> None:
     """打開結果頁，等頁面自己送的那一次開算（POST）回來，而且是 200。"""
     # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
     # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。頁面自己送的那一次開算要等它回來再查附表
     # （雲端搶核時查得比它早，看到的還是「還沒算」，12-01 shard-c 紅過）。
-    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{DESIGN_RUN}/zones/baseline")
+    # 收尾（#2052）：等 POST 回來才確定計算紀錄檔已經寫好，退出 real_server 時 _stop_calculations 才停得到這一筆自動基準計算。
+    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{run_id}/zones/baseline")
                               and reply.request.method == "POST", timeout=180_000) as posted:
-        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+        page.goto(f"{base}/results/{run_id}", wait_until="domcontentloaded")
     assert posted.value.status == 200, posted.value.text()
 
 
@@ -330,7 +332,7 @@ def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_or
     (tmp_path / "schemes" / "orig.json").write_text(
         Scheme.model_validate(cut.model_dump(mode="json") | {"scheme_id": "orig"}).model_dump_json())
     zones, start = (f"/api/results/{OLD_RUN}/zones", f"/api/results/{OLD_RUN}/zones/baseline")
-    with real_server(tmp_path) as base, httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
         whole = client.get(f"/api/results/{WHOLE_RUN}/zones").json()
         assert whole["zoned"] is False and whole["rows"] == [] and whole["state"] is None
         assert client.post(f"/api/results/{WHOLE_RUN}/zones/baseline", json={}).status_code == 409
@@ -381,7 +383,8 @@ def measured_text(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> s
 
 
 def test_zone_rows_say_measured_or_simulated_with_the_source_under_the_name(
-        tmp_path: Path, browser: Browser, measured_text: str) -> None:
+        tmp_path: Path, browser: Browser, measured_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """抓 109 示範的結果頁：選了材料庫實測表的那一列沒有「實測」標語、出處與網址在「參數」展開後逐列數字的最後面；
     搜尋或貼上去的層也看不出是模擬的。逐列數字要收在自己那一層、預設收起來。"""
     from aosr.gui.material_editor import user_library_path
@@ -389,9 +392,9 @@ def test_zone_rows_say_measured_or_simulated_with_the_source_under_the_name(
 
     _put(tmp_path, MEASURED_RUN, measured_text)
     user_library_path(tmp_path).write_text(dump_user_library((lab_entry(),)), encoding="utf-8")
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
-        page.goto(f"{base}/results/{MEASURED_RUN}", wait_until="domcontentloaded")
+        _open_and_wait_for_start(page, base, MEASURED_RUN)
         expect(page.locator("#zone-result")).to_be_visible(timeout=180_000)
         rows = page.locator("#zone-rows tr")
         table_row = rows.filter(has_text="實驗室實測板（考卷）")

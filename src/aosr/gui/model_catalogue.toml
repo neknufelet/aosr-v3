@@ -97,7 +97,7 @@ compute = ["src/aosr/materials/transfer_matrix.py::porous_facing_layer"]
 params = ["FabricLayer.surface_mass_kg_m2", "FabricLayer.flow_resistance_pa_s_m"]
 blurb = "布的質量與面流阻並聯（算法 pieren_free），只收兩格。"
 range = { note = "未列有效範圍" }
-citation = { authors = ["Pieren"], at = "src/aosr/materials/transfer_matrix.py:430" }
+citation = { authors = ["Pieren"], at = "src/aosr/materials/transfer_matrix.py:432" }
 origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
 
 [[model]]
@@ -202,7 +202,7 @@ compute = ["src/aosr/materials/transfer_matrix.py::diffuse_absorption_coefficien
 params = []
 blurb = "斜入射吸音率照 Paris 式對角度平均，給晚期混響用。"
 range = { note = "未列有效範圍" }
-citation = { authors = ["Paris"], at = "src/aosr/materials/transfer_matrix.py:753" }
+citation = { authors = ["Paris"], at = "src/aosr/materials/transfer_matrix.py:826" }
 origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
 
 # ---- 構造裡的外殼，不是吸音模型 ----

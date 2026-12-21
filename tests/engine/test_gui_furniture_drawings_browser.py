@@ -1,8 +1,10 @@
 """四頁家具圖面與實際 SVG：位置、比例、點的層序、天雲及搜尋重讀。"""
 import copy
+import json
 from math import sqrt
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
@@ -14,6 +16,7 @@ from tests.engine._gui_best_cases import best_store
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._gui_furniture_drawings import listening_document, working_document
 from tests.engine._furniture_cases import cloud_item, relative_item
+from tests.engine._scheme_cache import bitwise_equal, shared_json
 from tests.engine.test_scheme_furniture import _validation_document
 from tests.engine.test_gui_browser import (
     _assert_quiet, _assert_text_is_formatted, _open, _serve, browser as browser,
@@ -22,15 +25,25 @@ from tests.engine.test_scheme_pipeline import _run_control
 
 
 @pytest.fixture(scope="module")
-def furnished_results() -> tuple[SchemeResult, SchemeResult]:
-    first = listening_document()
-    second = copy.deepcopy(first)
-    second["scheme_id"] = "listen-moved"
-    receivers = second["receiver_set"]
-    assert isinstance(receivers, dict)
-    for point in receivers["points"]:
-        point["position_m"][0] += 0.15
-    return _run_control(Scheme.model_validate(first)), _run_control(Scheme.model_validate(second))
+def furnished_results(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[SchemeResult, SchemeResult]:
+    def produce() -> str:
+        first = listening_document()
+        second = copy.deepcopy(first)
+        second["scheme_id"] = "listen-moved"
+        receivers = second["receiver_set"]
+        assert isinstance(receivers, dict)
+        for point in receivers["points"]:
+            point["position_m"][0] += 0.15
+        first_result = _run_control(Scheme.model_validate(first))
+        second_result = _run_control(Scheme.model_validate(second))
+        first_json = first_result.model_dump_json()
+        second_json = second_result.model_dump_json()
+        assert bitwise_equal(SchemeResult.model_validate_json(first_json), first_result)
+        assert bitwise_equal(SchemeResult.model_validate_json(second_json), second_result)
+        return json.dumps({"first": first_json, "second": second_json})
+
+    payload = cast(dict[str, str], json.loads(shared_json(tmp_path_factory, worker_id, "furniture-drawings-results-v1", produce)))
+    return SchemeResult.model_validate_json(payload["first"]), SchemeResult.model_validate_json(payload["second"])
 
 
 def _assert_boxes(page: Page, xy: str, xz: str, furniture_ids: set[str]) -> None:
@@ -123,9 +136,28 @@ def test_result_draws_saved_snapshot_even_when_scheme_file_has_changed(
     (tmp_path / "schemes" / "listen.json").write_text(Scheme.model_validate(working_document()).model_dump_json())
     run_id = "a" * 32
     save_result(result, tmp_path / "results" / f"{run_id}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/results/{run_id}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
-        page.wait_for_selector("#result-plan-xy [data-furniture]")
+        with (
+            page.expect_response(
+                lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/zones",
+                timeout=90_000,
+            ) as zones_event,
+            page.expect_response(
+                lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/modal",
+                timeout=90_000,
+            ) as modal_event,
+        ):
+            page.goto(f"{url}/results/{run_id}", wait_until="networkidle", timeout=90_000)
+        zones_event.value.finished()
+        modal_event.value.finished()
+        assert zones_event.value.status == 200, zones_event.value.status
+        assert modal_event.value.status == 200, modal_event.value.status
+        expect(page.locator("#result-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#result-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#baseline-box")).to_be_hidden(timeout=60_000)
+        assert not page.evaluate("() => window.zoneBaselineProblem")
+        expect(page.locator("#modal-state")).to_contain_text("未計算", timeout=60_000)
         _assert_boxes(page, "#result-plan-xy", "#result-plan-xz", {"sofa", "table", "cloud"})
         assert page.locator("#result-plan [data-reflection]").all() == []
         page.locator("#result-plan").screenshot(path=str(tmp_path / "result.png"))
@@ -140,9 +172,12 @@ def test_compare_marks_absolute_furniture_move_without_changing_relative_fields(
     (tmp_path / "results").mkdir()
     for name, result in (("a", first), ("b", second)):
         save_result(result, tmp_path / "results" / f"{name * 32}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/compare/{'a' * 32}/{'b' * 32}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
-        page.wait_for_selector("#plan-a-xy [data-furniture]")
+        page.goto(f"{url}/compare/{'a' * 32}/{'b' * 32}", wait_until="networkidle", timeout=90_000)
+        expect(page.locator("#plan-a-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#plan-b-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator('#plan-key [data-mark="changed-furniture"]')).to_be_visible(timeout=60_000)
         for side in ("a", "b"):
             _assert_boxes(page, f"#plan-{side}-xy", f"#plan-{side}-xz", {"sofa", "table", "cloud"})
             assert set(page.locator(f"#plan-{side}-xy .changed-furniture").evaluate_all("nodes => nodes.map(n => n.parentElement.dataset.furniture)")) == {"sofa", "table"}
@@ -251,9 +286,11 @@ def test_search_best_draws_boxes_and_does_not_reload_unchanged_winner(
 ) -> None:
     result, _ = furnished_results
     store = best_store(tmp_path, result, "baseline")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/searches/{store.search_id}", viewport_width=1440) as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
-        page.wait_for_selector("#best-plan-xy [data-furniture]")
+        page.goto(f"{url}/searches/{store.search_id}", wait_until="networkidle", timeout=90_000)
+        expect(page.locator("#best-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#best-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
         _assert_boxes(page, "#best-plan-xy", "#best-plan-xz", {"sofa", "table", "cloud"})
         requests: list[str] = []
         page.on("request", lambda request: requests.append(request.url) if "/best?" in request.url else None)

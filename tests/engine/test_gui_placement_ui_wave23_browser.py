@@ -462,9 +462,13 @@ def test_doors_and_windows_fully_open_at_1120_keep_every_word(browser: Browser, 
         # 選最長的那一筆：選完那一行照樣整句看得到。
         longest = cast(str, page.locator('#openings [data-list="y0:w1"]').evaluate(
             "select => [...select.options].sort((a, b) => b.textContent.length - a.textContent.length)[0].value"))
-        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")) as event:
             page.locator('#openings [data-list="y0:w1"]').select_option(longest)
+        event.value.finished()
+        assert event.value.status == 200
+        page.wait_for_function("() => !window.pendingSaves()")
         expect(page.locator('#openings [data-list="y0:w1"]')).to_have_value(longest)
+        page.wait_for_function("longest => window.searchOpeningChoices()?.find((item) => item.wall === 'y0' && item.key === 'w1')?.panel_entry === longest", arg=longest)
         assert page.evaluate(TEXT_FITS) == []
         _quiet(watched)
 
@@ -771,10 +775,14 @@ def test_r1_f4_a_construction_removed_from_the_library_shows_no_stand_in_and_loc
         expect(select.locator("option:checked")).to_contain_text("已不在材料庫")
         _stale_on(page, "已不在材料庫")
         other = cast(str, select.locator("option[value]:not([value=''])").first.get_attribute("value"))
-        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")):
+        with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")) as event:
             select.select_option(other)
+        event.value.finished()
         expect(select).to_have_value(other)
-        assert page.evaluate("() => window.searchOpeningChoices().find((item) => item.key === 'w1').panel_entry") == other
+        page.wait_for_function(
+            "other => window.searchOpeningChoices()?.find((item) => item.key === 'w1')?.panel_entry === other",
+            arg=other,
+        )
         assert watched.page_errors == []
 
 

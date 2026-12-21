@@ -13,7 +13,7 @@ from tests.engine._material_list_steps import material_row
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, open_panel
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, SIDE, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -45,7 +45,7 @@ def test_the_material_page_shades_the_band_and_says_it_three_ways(tmp_path: Path
     import math
 
     _write_user_library(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         _open_material(page, HIT)
         expect(page.locator("#curve-ref-band")).to_be_visible()
@@ -154,7 +154,7 @@ def test_pasting_such_a_construction_shades_the_panel_curve_and_marks_the_zone_o
     import math
 
     _prepare(tmp_path, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         _click_zone(page, "x0/a")

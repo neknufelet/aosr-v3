@@ -20,6 +20,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_measured_impedance import measured
@@ -60,6 +61,13 @@ def design_scheme() -> Scheme:
     return Scheme.model_validate(base.model_dump(mode="json") | {"scheme_id": "zone-design"})
 
 
+def shared_gui_xdg_cache_home(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    """回傳並建立這一次 pytest 共用的 GUI／結果計算 XDG_CACHE_HOME（不碰真實家目錄）。"""
+    cache_home = probe_jax_cache_dir(tmp_path_factory, worker_id).parent / "shared-gui-xdg-cache"
+    cache_home.mkdir(parents=True, exist_ok=True)
+    return cache_home
+
+
 def real_design(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> str:
     """設計那一份結果的 JSON 原文（真算）。"""
     return real_result(tmp_path_factory, worker_id, "zone-result-design", design_scheme())
@@ -71,11 +79,13 @@ def real_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str, name: 
         folder = tmp_path_factory.mktemp(name)
         source, out = folder / "design.scheme.json", folder / "design.result.json"
         source.write_text(scheme.model_dump_json(), encoding="utf-8")
+        jax_cache = shared_gui_xdg_cache_home(tmp_path_factory, worker_id) / "aosr" / "jax-compile"
+        jax_cache.mkdir(parents=True, exist_ok=True)
         child = subprocess.run([sys.executable, "-m", "aosr.reporting.scheme_cli", "run", str(source), "--out", str(out),
                                 "--engine-commit", "control", "--run-date", RUN_DATE,
                                 "--capabilities", str(config_path("capabilities.toml"))],
-                               env=forward_cpu_pins(child_process_env(threads=1)), capture_output=True, text=True,
-                               timeout=600)
+                               env=forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=jax_cache)),
+                               capture_output=True, text=True, timeout=600)
         assert child.returncode == 0, child.stderr[-2000:]
         text = out.read_text(encoding="utf-8")
         assert SchemeResult.model_validate_json(text).scheme == scheme

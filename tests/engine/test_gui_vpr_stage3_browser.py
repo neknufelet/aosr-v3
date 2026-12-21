@@ -15,11 +15,13 @@ from typing import cast
 from urllib.parse import urlsplit
 
 import httpx
+import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._zone_result_cases import shared_gui_xdg_cache_home
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import NOTE, _data, _serve, _shot, _tick
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
@@ -151,11 +153,12 @@ def test_the_stage_three_page_without_such_a_construction_has_neither(browser: B
 
 
 def test_the_improvement_table_gets_the_block_above_it_and_tags_five_rows_and_the_total(
-        tmp_path: Path, browser: Browser, hit_text: str) -> None:
+        tmp_path: Path, browser: Browser, hit_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """設計的後牆整面是這類構造（原牆基準那一面照舊是它）：改善表前面一塊說明，五類與總分那幾列類別名後面一個小標籤，
     反射與回聲那一列沒有；別的欄沒有標籤。"""
     _put(tmp_path, HIT_RUN, hit_text)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
         page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#zone-result")).to_be_visible(timeout=READ_BACK_MS)

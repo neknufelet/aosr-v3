@@ -26,10 +26,27 @@ async function call(path, method, body) {
 }
 
 let sayAt = "cloud-message";  // 這一件改動的話講在哪一行：天雲那一塊或喇叭類型底下
+const WAIT_LOAD = "右欄還沒換成這一份方案，等一下再改";
+const transientLoadMessages = new Map();  // 訊息格 id -> 讀取失敗／等待期間寫入的原文（#2050 B3）
 function say(text, bad = false, where = sayAt) {
+  transientLoadMessages.delete(where);
   const line = byId(where);
   line.textContent = text;
   line.classList.toggle("notice", bad);
+}
+function sayTransientLoad(text, where) {
+  say(text, true, where);
+  transientLoadMessages.set(where, text);
+}
+function clearTransientLoadMessages() {
+  for (const [where, text] of transientLoadMessages) {
+    const line = byId(where);
+    if (line && line.textContent === text) {
+      line.textContent = "";
+      line.classList.remove("notice");
+    }
+  }
+  transientLoadMessages.clear();
 }
 
 // 頁面已換到別份、右欄還沒讀到那一份（讀的路上或讀失敗）：右欄畫的還是上一份，控制收起來、不收新改動（主線審查第一步第 24 條）。
@@ -51,6 +68,7 @@ function drawSymmetry() {
 
 function render() {
   drawSpeakerKind();
+  drawModes();
   drawSymmetry();
   const box = byId("cloud-block");
   if (!box) return;
@@ -81,26 +99,33 @@ function render() {
 }
 
 let loads = 0;  // 右欄讀方案第幾次：只收最新那一次（同一份兩次讀倒序回來，舊的不准畫回去，第 24 條）
+let settledLoad = 0;  // 已落定的最新一次右欄讀方案序號（settledLoad !== loads 代表最新 GET 還在路上，#2050 B2）
 let readProblem = null;  // 最新那一次右欄讀方案讀不到的原因（還在讀或讀到了是 null）：擋改動時照這個講（包一審查 L2）
 async function load() {
   const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName(), mine = ++loads;
   readProblem = null;
   if (name !== documentName) documentSymmetry = null;
-  if (!facts) { documentNow = null; documentName = null; render(); return; }
+  if (!facts) { documentNow = null; documentName = null; settledLoad = mine; render(); return; }
+  drawModes();
+  drawSpeakerKind();
   const symmetry = symmetryOn(name).catch(() => null);
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
     if (mine !== loads) return;  // 讀的路上又讀了一次：歸後來那一次管
     // 讀的路上頁面又換了方案：歸後來那一次管。讀的路上又存好了一次：同一份才算這一份讀舊了；
     // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
-    if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
+    if (name === window.searchSchemeName()) {
+      if (since === saved || name !== documentName) { documentNow = fresh; documentName = name; }
+      clearTransientLoadMessages();
+    }
   } catch (error) {
     if (mine !== loads) return;
     readProblem = error.message;
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     // 換讀別份讀不到：天雲那一塊收起來，這一句講在喇叭那一塊底下（收起來的那一行看不到）。
-    if (since === saved) say(`方案讀不到：${error.message}`, true, stale() ? "speaker-kind-message" : sayAt);
+    if (since === saved) sayTransientLoad(`方案讀不到：${error.message}`, stale() ? "speaker-kind-message" : sayAt);
   }
+  settledLoad = mine;
   render();
   const enabled = await symmetry;
   if (mine === loads && name === documentName && name === window.searchSchemeName()) {
@@ -165,7 +190,10 @@ let waiting = 0;  // 排著還沒做完的改動件數
 // 頁底正在把選的那一組寫回方案（search_results.js 的 use）：這一下也不收，格子照存著的填回（包一複查 L-b）。
 const APPLYING = "正在把選的那一組寫回方案，這一下沒收";
 function refuse(where) {
-  if (stale()) say(readProblem ? `方案讀不到：${readProblem}；請再按「讀這份」` : "右欄還沒換成這一份方案，等一下再改", true, where);
+  if (stale()) {
+    if (readProblem) sayTransientLoad(`方案讀不到：${readProblem}；請再按「讀這份」`, where);
+    else sayTransientLoad(WAIT_LOAD, where);
+  }
   else if (window.searchApplying?.()) { say(APPLYING, true, where); render(); }
   else return false;
   window.searchRefillNow?.();
@@ -290,9 +318,10 @@ function pickPosture(name) {
     window.searchRangesFollowMode?.();
     return;
   }
+  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
+  if (settledLoad !== loads) { sayTransientLoad(WAIT_LOAD, "now-message"); return; }
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
-  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   const wall = window.searchFrontWall();  // 前牆跟方案名稱一起在這次操作時取定。
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
@@ -302,10 +331,16 @@ function pickPosture(name) {
     if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
-// 模式鈕灰不灰：開跑那一段、右欄有改動還在存的時候灰。
+// 模式鈕灰不灰：開跑那一段或右欄有改動還在存時三顆都灰；
+// 方案文件還沒載完、最新一次讀取尚未落定或正在切換另一份（非讀取失敗）時，會寫方案的工作／聆聽鈕先灰掉，
+// 讀取失敗（readProblem）時維持可按，讓 pickPosture() 走 refuse() 顯示讀不到而不先作廢預覽（#2050、包一審查 L2／L3）。
+// 自訂鈕（custom）不改方案、不依賴 documentNow，只在忙碌時停用。
 function drawModes() {
-  const off = Boolean(window.searchStarting?.()) || waiting > 0;
-  for (const button of document.querySelectorAll("#posture button")) button.disabled = off;
+  const busy = Boolean(window.searchStarting?.()) || waiting > 0;
+  const loading = (settledLoad !== loads || !documentNow || stale()) && !readProblem;
+  for (const button of document.querySelectorAll("#posture button")) {
+    button.disabled = busy || (button.dataset.posture !== "custom" && loading);
+  }
 }
 window.drawSearchModes = drawModes;
 
@@ -390,6 +425,7 @@ function drawSpeakerKind() {
   const cabinet = setup ? setup.cabinet : own.cabinet, where = setup ? documentNow : {speakers: {left: {z: centre}}};
   if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, where));
 }
+window.drawSearchSpeakerKind = drawSpeakerKind;
 // 沒設喇叭類型時，進階那幾格一改就重畫摘要與箱體圖（第 48 條；聽者另外掛在這裡，不動檔尾那一段）。
 window.addEventListener("DOMContentLoaded", () => {
   for (const id of ["speaker-height", ...Object.keys(CABINET_FIELDS), "cabinet-behind", "cabinet-above"]) byId(id)?.addEventListener("input", drawSpeakerKind);
@@ -535,6 +571,7 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const button of document.querySelectorAll("#speaker-mount button")) button.addEventListener("click", () => pickMount(button.dataset.mount));
   // 自訂模式那一顆不改方案，只換範圍（search_start.js 的 pickCustom）。
   for (const button of document.querySelectorAll("#posture button:not([data-posture=custom])")) button.addEventListener("click", () => pickPosture(button.dataset.posture));
+  drawModes();
   for (const id of ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"]) byId(id)?.addEventListener("change", edit);
 });
 })();

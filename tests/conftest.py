@@ -457,11 +457,12 @@ def real_repo_left_untouched() -> Iterator[None]:
 
 
 # 第四段：共用慢夾具與重型探針的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
-# 共 43 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
+# 共 52 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
 # six-category-measure 夾具的 test_six_category_jax_review.py 與 #2028 新增的
 # test_gpu_memory_merge_and_late_decay_2024.py；不含排隊鎖本身單元考卷
 # test_heavy_probes_take_turns.py）、9 支牆面梯度／六類搜尋重型 shared_json 子行程考卷、
-# 其餘 7 支直接呼叫 shared_json() 的考卷檔，以及 #2042 補齊的 4 支共用重夾具考卷檔。
+# 其餘 7 支直接呼叫 shared_json() 的考卷檔、#2042 補齊的 4 支共用重夾具考卷檔、
+# #2048 補齊的 7 支瀏覽器／三軸共用夾具考卷檔，以及 #2054 補齊的 2 支共用搜尋模板考卷檔。
 SHARED_FIXTURE_FIRST = (
     # #972 原清單
     "tests/engine/test_material_gradient_cli.py",
@@ -511,6 +512,17 @@ SHARED_FIXTURE_FIRST = (
     "tests/engine/test_gui_surrogate_builds.py",
     "tests/engine/test_surrogate_receipt_scoring_identity.py",
     "tests/engine/test_plan_corner_materials.py",
+    # #2048：減速第 6 棒補齊的 7 支瀏覽器／三軸共用夾具考卷
+    "tests/engine/test_gui_vpr_stage3_browser.py",
+    "tests/engine/test_gui_zone_result_browser.py",
+    "tests/engine/test_gui_vpr_results_browser.py",
+    "tests/engine/test_gui_room_search_visual_browser.py",
+    "tests/engine/test_gui_room_search_three_axis_browser.py",
+    "tests/engine/test_gui_room_search_three_axis.py",
+    "tests/engine/test_gui_furniture_drawings_browser.py",
+    # #2054：減速階段 2A-2 共用 adopt-search-template-b3-t1-v1 搜尋模板的 2 支考卷檔
+    "tests/engine/test_gui_room_search_adopt.py",
+    "tests/engine/test_gui_stage_one_handoff.py",
 )
 
 
