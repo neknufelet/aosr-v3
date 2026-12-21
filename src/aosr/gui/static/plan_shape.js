@@ -176,22 +176,21 @@ function showPlan() {
 function redraw(revert = null) {
   markStale();
   if (!scheme?.scene?.plan?.corner_zones) { action(() => refreshPlan()); return; }  // 沒有斜牆分區：照舊
-  const live = scheme;
   action(async () => {
     // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
     // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。
-    const {moved, dropped, message, refused} = await window.resizeCornerZones?.()
-      ?? {moved: false, dropped: [], message: "", refused: ""};
-    // 分區座標、改回去的切角都是程式換的、不發 input：改動號碼加一（同 elevation.js 的 applyCornerResize），自動存檔才會再存一次。
-    const changed = () => { if (live === scheme) { ++editRevision; runEdited = true; } };
-    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，這一格改回按之前的值，講那一句（只寫「左前斜牆」這種叫法）。
+    // 縮完有一區窄到造殼會併掉（#2063 R1 第 7 項）：伺服器一區都沒改，zone_corners.js 照 undo 把這一格改回按之前的值，
+    // 這裡講那一句（只寫「左前斜牆」這種叫法）。
+    const undo = revert && (() => { revert(); showPlan(); });
+    const {dropped, message, refused, stale} = await (window.resizeCornerZones?.(undefined, undo)
+      ?? {moved: false, dropped: [], message: "", refused: "", stale: false});
+    // 晚到的那一趟（換了方案、或後面又改了一格）：一個字都不寫，也不拿舊的那一份送圖面檢查（#2063 R2 擋項 A）。
+    if (stale) return;
     if (refused) {
-      if (revert && live === scheme) { revert(); showPlan(); changed(); }
       await refreshPlan();
       say(refused, "notice");
       return;
     }
-    if (moved) changed();
     const plan = scheme.scene.plan;
     if (dropped.length && plan && !plan.corner_zones && allZero(plan) && !hasCornerMaterials(plan)) delete scheme.scene.plan;
     await refreshPlan();

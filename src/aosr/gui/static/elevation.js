@@ -180,7 +180,12 @@ function resizeRetry() {
   button.onclick = () => { if (!resizePending) resizeRoom(); };
   return [`。${resizeFailed.words}`, button];
 }
-window.pendingRoomResize = () => resizePending;
+// 01 改切角的斜牆分區縮放（zone_corners.js 的 pendingCornerResize）也算在內：換方案、存檔、離開前、圖面檢查、開始挑材料都先等它
+// 落地（#2063 R2 擋項 A：修前離開前那一次存檔不等，拿新切角配舊分區去存、422 跳「存不進去」）。兩樣都不會失敗。
+window.pendingRoomResize = () => {
+  const corner = window.pendingCornerResize?.() ?? null;
+  return resizePending && corner ? Promise.all([resizePending, corner]) : resizePending ?? corner;
+};
 // 存好之後把設計設定換成存下去的那一份（zone_modes.js）：只差名字與整理過的寫法，不算下一個改動，「清掉這一面」的復原照留。
 window.swapZoneDesignKeepingClearUndo = design => {
   const undoable = clearUndoable();

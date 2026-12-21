@@ -99,36 +99,54 @@ function commitCornerCuts() {
   pendingCornerCuts = null;
   if (cuts) acceptCornerCut(cuts);
 }
-// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message, refused}
-// （message 是那一句，沒有是空字串）。still：等回覆的時候頁面換了（換方案、又改了一次）就回 false，這一趟不寫。
+// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message, refused, stale}
+// （message 是那一句，沒有是空字串）。still：等回覆的時候又改了一次房高就回 false，這一趟不寫。
 // 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。縮完有一區窄到造殼會併掉，伺服器整次不改、回 refused 一句白話
-// （#2063 R1 第 7 項）：這裡一區都不寫，由改切角、改房高的那一支把 01 那一格改回去。
-// 還在路上的幾趟（cornerResizeInFlight）：表單是新的切角配舊的分區，自動存檔先不存，等縮好那一份（app.js 的 autosaveWanted；
-// 修前每秒那一下剛好落在這裡，圖面檢查擋下、記成存不進去，分區縮好也不再重試）。
-let cornerResizeTicket = 0, cornerResizesOut = 0;
+// （#2063 R1 第 7 項）：這裡一區都不寫，revert（改切角那一支給的）把 01 那一格改回去。
+// 送出時那一份方案、平面已經不是現在這一份（換了方案、重讀、採用搜出來的房型）或後面又送了一趟：晚到的回覆回 stale，
+// 分區、做法、表單一個字都不寫，呼叫的人也不再拿它送圖面檢查（#2063 R2 擋項 A：修前寫進新開的那一份、沒標改動，
+// 之後改喇叭就把上一份的切線存進這一份）。分區座標、改回去的切角都是程式換的、不發 input：改動號碼在這裡加一，自動存檔才會再存。
+// 還在路上的那幾趟（縮放、被拒改回）落地之前 pendingCornerResize 回一個不會失敗的等待：elevation.js 把它併進
+// pendingRoomResize，換方案、存檔、離開前、圖面檢查都先等它（修前離開前那一次存檔不等，拿新切角配舊分區去存、422 跳「存不進去」）。
+let cornerResizeTicket = 0, cornerResizesOut = 0, cornerSettling = null;
 window.cornerResizeInFlight = () => cornerResizesOut > 0;
-async function resizeCornerZones(still = () => true) {
-  const none = {moved: false, dropped: [], message: "", refused: ""};
-  if (!scheme?.scene?.plan?.corner_zones) return none;
+async function cornerResizeSettled() { while (cornerSettling) await cornerSettling; }
+window.pendingCornerResize = () => (cornerSettling ? cornerResizeSettled() : null);
+function resizeCornerZones(still = () => true, revert = null) {
+  const none = {moved: false, dropped: [], message: "", refused: "", stale: false};
+  const live = scheme, plan = live?.scene?.plan;
+  if (!plan?.corner_zones) return Promise.resolve(none);
   const ticket = ++cornerResizeTicket;
+  const current = () => ticket === cornerResizeTicket && live === scheme && scheme.scene.plan === plan && Boolean(plan.corner_zones)
+    && still();
   cornerResizesOut += 1;
-  let data;
-  try { data = await api("/api/corner-zone-resize", "POST", collect()); } finally { cornerResizesOut -= 1; }
-  if (ticket !== cornerResizeTicket || !still() || !scheme?.scene?.plan?.corner_zones) return none;
-  if (data.refused) return {...none, refused: data.refused};
-  const plan = scheme.scene.plan, dropped = data.dropped ?? [];
-  let moved = dropped.length > 0;
-  for (const [corner, cells] of Object.entries(data.zones ?? {})) {
-    for (const zone of plan.corner_zones[corner] ?? []) {
-      if (cells[zone.id]) { Object.assign(zone, cells[zone.id]); moved = true; }
+  const work = (async () => {
+    let data;
+    try { data = await api("/api/corner-zone-resize", "POST", collect()); } finally { cornerResizesOut -= 1; }
+    if (!current()) return {...none, stale: true};
+    if (data.refused) {
+      if (revert) { revert(); ++editRevision; runEdited = true; }
+      return {...none, refused: data.refused};
     }
-  }
-  for (const corner of dropped) {
-    delete plan.corner_zones[corner];
-    if (zoneDesign?.zones) delete zoneDesign.zones[corner];
-  }
-  if (!Object.keys(plan.corner_zones).length) delete plan.corner_zones;
-  return {moved, dropped, message: data.message ?? "", refused: ""};
+    const dropped = data.dropped ?? [];
+    let moved = dropped.length > 0;
+    for (const [corner, cells] of Object.entries(data.zones ?? {})) {
+      for (const zone of plan.corner_zones[corner] ?? []) {
+        if (cells[zone.id]) { Object.assign(zone, cells[zone.id]); moved = true; }
+      }
+    }
+    for (const corner of dropped) {
+      delete plan.corner_zones[corner];
+      if (zoneDesign?.zones) delete zoneDesign.zones[corner];
+    }
+    if (!Object.keys(plan.corner_zones).length) delete plan.corner_zones;
+    if (moved) { ++editRevision; runEdited = true; }
+    return {moved, dropped, message: data.message ?? "", refused: "", stale: false};
+  })();
+  const settled = work.then(() => {}, () => {});
+  cornerSettling = settled;
+  settled.then(() => { if (cornerSettling === settled) cornerSettling = null; });
+  return work;
 }
 window.resizeCornerZones = resizeCornerZones;
 // 01 改房高：先問斜牆分區縮不縮得過去（不寫方案），被拒回那一句白話、縮得過去回空字串；直牆等這一句才縮（elevation.js）。

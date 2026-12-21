@@ -23,9 +23,10 @@ from aosr.geometry.plan_walls import PlanFrame
 from aosr.geometry.shoebox import Room
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import builtin_entries, dump_user_library
+from aosr.physics.report_plan import RoomPlan, corner_widths
 from aosr.reporting.scheme import Scheme
-from tests.engine._corner_zoning_2026_room import corner_design, document, write_demo, zoned_document
-from tests.engine._input_page_steps import set_room, wait_autosaved, wait_settled
+from tests.engine._corner_zoning_2026_room import ZONED, corner_design, document, write_demo, zoned_document
+from tests.engine._input_page_steps import reveal, scheme_open_button, set_room, wait_autosaved, wait_settled
 from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine._zone_03_polish_room import library_entries
 from tests.engine._zone_material_steps import pick_fixed_row
@@ -355,3 +356,77 @@ def test_drawing_both_sides_keeps_the_twin_wool_outside_an_untouched_old_box(tmp
         assert stored[twin] == json.loads(before[0])["scene"]["plan"]["corner_zones"][twin]
         assert _modes(now[1])[twin] == _modes(before[1])[twin]
         assert len(stored[source]) > len(json.loads(before[0])["scene"]["plan"]["corner_zones"][source]), stored[source]
+
+
+# ---- R2 擋項 A：改切角的縮放還在路上就換方案：先等它落地、存好這一份，晚到的回覆不准寫進新開的那一份 ----
+
+_SLOW_RESIZE = """ms => { const fetched = window.fetch;
+  window.fetch = async (...args) => { const reply = await fetched(...args);
+    if (String(args[0]).includes('/api/corner-zone-resize')) await new Promise(done => setTimeout(done, ms));
+    return reply; }; }"""
+
+
+def _slow_resize(page: Page, ms: int = 1500) -> None:
+    """斜牆分區縮放那一支的回覆在頁面裡晚 ``ms`` 毫秒才交出去（同審查 ``switch.py``、``twice.py`` 包 fetch 的做法：
+    兩趟都在路上時各晚各的，不排隊）。"""
+    page.evaluate(_SLOW_RESIZE, ms)
+
+
+def _shallow(name: str) -> Doc:
+    """前面兩角各切 0.6 × 0.9 m，每一角上下兩區、切線在 0.7 m（同審查 ``switch.py`` 的 A；示範的 B 是 0.9 × 0.9 m、切線 1.2 m）。"""
+    doc = zoned_document(scheme_id=name)
+    scene = cast(Doc, doc["scene"])
+    plan = cast(Doc, scene["plan"])
+    plan["front_left"] = plan["front_right"] = {"along_end_m": 0.6, "along_side_m": 0.9}
+    room = Room(**cast(dict[str, float], scene["room_m"]))
+    widths = corner_widths(RoomPlan.model_validate({key: value for key, value in plan.items() if key != "corner_zones"}), room)
+    for corner, cells in cast(dict[str, list[dict[str, object]]], plan["corner_zones"]).items():
+        cells[0]["u_m"], cells[0]["v_m"] = [0.0, widths[corner]], [0.0, 0.7]
+        cells[1]["u_m"], cells[1]["v_m"] = [0.0, widths[corner]], [0.7, room.Lz]
+    return copy.deepcopy(json.loads(Scheme.model_validate(doc).model_dump_json()))
+
+
+def test_switching_schemes_while_a_chamfer_resize_is_on_the_way_never_writes_it_into_the_next_one(tmp_path: Path,
+                                                                                                  browser: Browser) -> None:
+    """R2 審查擋項 A（同審查 ``switch.py``）：A 前面兩角切 0.6 × 0.9 m、切線 0.7 m；01 把切角第一條腿改成 0.9，縮放的回覆
+    晚 1.5 秒，還在路上就從選單打開 B（前面兩角 0.9 × 0.9 m、切線 1.2 m，斜牆一樣寬）。換之前先等縮放落地、把 A 縮好的
+    那一份存好：不送新切角配舊分區那一份（一個 422 都沒有）、不跳「存不進去」那一問；B 開好、A 晚到的時間過了再改 B 的
+    喇叭：B 的磁碟只變喇叭，切線還是 1.2 m。修前離開前那一次存檔拿半套去存、422 跳那一問，按「不存走」之後 A 晚到的
+    回覆把 B 的分區寫成 0.7 m、沒標改動，改喇叭時一起存進 B。"""
+    name = "demo-r2-switch-a"
+    with _page(tmp_path, browser, _shallow(name)) as seen:
+        page = seen.page
+        other = tmp_path / "schemes" / f"{ZONED}.json"
+        before = json.loads(other.read_bytes())
+        show_setup_tab(page, "room")
+        _slow_resize(page)
+        box = page.locator("#plan-front-end-min")
+        box.fill("0.9")
+        box.blur()
+        page.wait_for_function("window.cornerResizeInFlight()")
+        scheme_open_button(page, ZONED).click()
+        page.wait_for_function(f"document.getElementById('leave-edits').open || (openedId === '{ZONED}' && !inputBusy)")
+        asked = cast(bool, page.evaluate("document.getElementById('leave-edits').open"))
+        if asked:  # 修前：存不進去，照審查那樣按「不存走」
+            page.locator("#leave-edits button[value=discard]").click()
+        page.wait_for_function(f"openedId === '{ZONED}' && !inputBusy")
+        wait_settled(page)
+        page.wait_for_timeout(2000)  # A 那一趟晚到的回覆在這段時間落地
+        speaker = reveal(page, "#speaker-left-x")
+        speaker.fill("0.92")
+        speaker.press("Tab")
+        wait_autosaved(page)
+        rejected = [line for line in seen.failed if line.startswith("422 ")]
+        after = json.loads(other.read_bytes())
+        assert not asked and rejected == [], (asked, rejected)
+        cuts = {corner: [cell["v_m"] for cell in cells] for corner, cells in after["scene"]["plan"]["corner_zones"].items()}
+        assert cuts == {corner: [[0.0, 1.2], [1.2, 2.8]] for corner in ("front_right", "front_left")}, cuts
+        assert after["scene"] == before["scene"], "B 的方案除了喇叭都不能變"
+        assert after["speakers"]["left"]["x"] == 0.92
+        assert {key: value for key, value in after.items() if key != "speakers"} == {
+            key: value for key, value in before.items() if key != "speakers"}
+        mine = json.loads(seen.disk()[0])["scene"]["plan"]
+        assert mine["front_left"] == mine["front_right"] == {"along_end_m": 0.9, "along_side_m": 0.9}, mine
+        for cells in mine["corner_zones"].values():
+            assert [cell["v_m"] for cell in cells] == [[0.0, 0.7], [0.7, 2.8]]
+            assert [cell["u_m"][1] for cell in cells] == [pytest.approx(1.2727922061357855)] * 2
