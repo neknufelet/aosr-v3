@@ -815,7 +815,7 @@ window.addEventListener("beforeunload", event => {
 });
 function autosaveWanted(leaving) {
   return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
-    && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
+    && (leaving || (!stillTyping() && !window.pendingRoomResize?.() && !window.cornerResizeInFlight?.())));
 }
 async function runAutosave(leaving = false) {
   if (autosaving) return autosaving;

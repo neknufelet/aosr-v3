@@ -103,12 +103,17 @@ function commitCornerCuts() {
 // （message 是那一句，沒有是空字串）。still：等回覆的時候頁面換了（換方案、又改了一次）就回 false，這一趟不寫。
 // 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。縮完有一區窄到造殼會併掉，伺服器整次不改、回 refused 一句白話
 // （#2063 R1 第 7 項）：這裡一區都不寫，由改切角、改房高的那一支把 01 那一格改回去。
-let cornerResizeTicket = 0;
+// 還在路上的幾趟（cornerResizeInFlight）：表單是新的切角配舊的分區，自動存檔先不存，等縮好那一份（app.js 的 autosaveWanted；
+// 修前每秒那一下剛好落在這裡，圖面檢查擋下、記成存不進去，分區縮好也不再重試）。
+let cornerResizeTicket = 0, cornerResizesOut = 0;
+window.cornerResizeInFlight = () => cornerResizesOut > 0;
 async function resizeCornerZones(still = () => true) {
   const none = {moved: false, dropped: [], message: "", refused: ""};
   if (!scheme?.scene?.plan?.corner_zones) return none;
   const ticket = ++cornerResizeTicket;
-  const data = await api("/api/corner-zone-resize", "POST", collect());
+  cornerResizesOut += 1;
+  let data;
+  try { data = await api("/api/corner-zone-resize", "POST", collect()); } finally { cornerResizesOut -= 1; }
   if (ticket !== cornerResizeTicket || !still() || !scheme?.scene?.plan?.corner_zones) return none;
   if (data.refused) return {...none, refused: data.refused};
   const plan = scheme.scene.plan, dropped = data.dropped ?? [];

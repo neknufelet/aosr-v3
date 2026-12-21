@@ -1,4 +1,4 @@
-"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1、5、7 項）。每一題在 H1（3df369a00）紅在那一項的行為上、
+"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1、5、7 項，加驗收時找到的切角縮放晚回）。每一題在 H1（3df369a00）紅在那一項的行為上、
 修補後綠；第 2、3、4、6 項與四朝向、四角在後端考卷 ``test_gui_corner_zoning_2026_r1.py``。
 
 示範房同 ``_corner_zoning_2026_room``（前牆 4 m、深 5.6 m、高 2.8 m；房間與材料都是考卷自編，不是客戶資料）。
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, Response, expect
+from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from aosr.geometry.plan_walls import PlanFrame
 from aosr.geometry.shoebox import Room
@@ -277,3 +277,40 @@ def test_halving_the_room_height_is_refused_and_the_height_goes_back(tmp_path: P
         page.wait_for_timeout(2500)
         now = seen.disk()
         assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1])
+
+
+# ---- 驗收時找到的：01 改切角之後斜牆分區縮放那一趟晚回，自動存檔不能拿新平面配舊分區去存、之後也要照存 ----
+
+def _late_resize(page: Page, ms: int = 1500) -> None:
+    """斜牆分區縮放那一支晚 ``ms`` 毫秒才回：每秒那一下自動存檔一定落在縮放還在路上的那一段。"""
+    def held(route: Route, request: Request) -> None:
+        page.wait_for_timeout(ms)
+        route.continue_()
+    page.route("**/api/corner-zone-resize", held)
+
+
+@pytest.mark.parametrize("step", ["accepted", "refused"])
+def test_a_chamfer_change_is_saved_even_when_the_corner_resize_answers_late(tmp_path: Path, browser: Browser,
+                                                                            step: Literal["accepted", "refused"]) -> None:
+    """改切角之後斜牆分區縮放晚 1.5 秒才回：自動存檔不拿新的切角配舊的分區去存（伺服器一個 4xx 都沒回），縮好之後照存
+    （修前那一下被圖面檢查擋成 422、記成存不進去，分區縮好也不再重試，畫面停在「還沒存」）。accepted：0.6 → 0.3 照縮，
+    磁碟存的是縮好的那一份；refused：再把 0.8 → 0.4（造殼會併掉）拒收改回，自動存檔照樣收尾，磁碟內容跟拒收之前一樣。"""
+    name = f"demo-r1-late-{step}"
+    with _page(tmp_path, browser, _narrow(name, "u")) as seen:
+        page = seen.page
+        _late_resize(page)
+        show_setup_tab(page, "room")
+        _chamfer(page, "front-end", "0.3", "Math.abs(scheme.scene.plan.corner_zones.front_left[0].u_m[1] - 0.0004) > 1e-6")
+        wait_autosaved(page)
+        shown = json.loads(cast(str, page.evaluate("JSON.stringify(scheme.scene.plan)")))
+        stored = json.loads(seen.disk()[0])["scene"]["plan"]
+        assert stored["front_left"] == {"along_end_m": 0.3, "along_side_m": 0.8}
+        assert stored["corner_zones"] == shown["corner_zones"]
+        if step == "refused":
+            before, disk = page.evaluate(_FORM), seen.disk()
+            _leg(page, "front-side", "0.4")
+            expect(page.locator("#messages")).to_contain_text("房間殼會把它併掉")
+            wait_autosaved(page)
+            assert page.evaluate(_FORM) == before
+            now = seen.disk()
+            assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1])
