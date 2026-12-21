@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -18,7 +17,7 @@ from aosr.search.run import SearchStatus
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
 from tests.engine._stage_one_refine_cases import doored_project, legacy_refined, pool
-from tests.engine._three_axis_room_cases import THREE_AXIS_JOB, install_job, three_axis_store
+from tests.engine._three_axis_room_cases import THREE_AXIS_JOB, install_job, shared_three_axis_store
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_search_results_late_browser import _until
@@ -71,9 +70,8 @@ class Seat(Axes):
 
 
 @pytest.fixture(scope="module")
-def folder(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    with pytest.MonkeyPatch.context() as patch:
-        yield three_axis_store(tmp_path_factory.mktemp("three-axis"), patch).path
+def folder(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    return shared_three_axis_store(tmp_path_factory, worker_id)
 
 
 def _seats(folder: Path) -> list[Seat]:

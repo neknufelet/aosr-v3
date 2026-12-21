@@ -1,5 +1,6 @@
 """四頁家具圖面與實際 SVG：位置、比例、點的層序、天雲及搜尋重讀。"""
 import copy
+import json
 from math import sqrt
 from pathlib import Path
 from typing import cast
@@ -14,6 +15,7 @@ from tests.engine._gui_best_cases import best_store
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._gui_furniture_drawings import listening_document, working_document
 from tests.engine._furniture_cases import cloud_item, relative_item
+from tests.engine._scheme_cache import bitwise_equal, shared_json
 from tests.engine.test_scheme_furniture import _validation_document
 from tests.engine.test_gui_browser import (
     _assert_quiet, _assert_text_is_formatted, _open, _serve, browser as browser,
@@ -22,15 +24,25 @@ from tests.engine.test_scheme_pipeline import _run_control
 
 
 @pytest.fixture(scope="module")
-def furnished_results() -> tuple[SchemeResult, SchemeResult]:
-    first = listening_document()
-    second = copy.deepcopy(first)
-    second["scheme_id"] = "listen-moved"
-    receivers = second["receiver_set"]
-    assert isinstance(receivers, dict)
-    for point in receivers["points"]:
-        point["position_m"][0] += 0.15
-    return _run_control(Scheme.model_validate(first)), _run_control(Scheme.model_validate(second))
+def furnished_results(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> tuple[SchemeResult, SchemeResult]:
+    def produce() -> str:
+        first = listening_document()
+        second = copy.deepcopy(first)
+        second["scheme_id"] = "listen-moved"
+        receivers = second["receiver_set"]
+        assert isinstance(receivers, dict)
+        for point in receivers["points"]:
+            point["position_m"][0] += 0.15
+        first_result = _run_control(Scheme.model_validate(first))
+        second_result = _run_control(Scheme.model_validate(second))
+        first_json = first_result.model_dump_json()
+        second_json = second_result.model_dump_json()
+        assert bitwise_equal(SchemeResult.model_validate_json(first_json), first_result)
+        assert bitwise_equal(SchemeResult.model_validate_json(second_json), second_result)
+        return json.dumps({"first": first_json, "second": second_json})
+
+    payload = cast(dict[str, str], json.loads(shared_json(tmp_path_factory, worker_id, "furniture-drawings-results-v1", produce)))
+    return SchemeResult.model_validate_json(payload["first"]), SchemeResult.model_validate_json(payload["second"])
 
 
 def _assert_boxes(page: Page, xy: str, xz: str, furniture_ids: set[str]) -> None:

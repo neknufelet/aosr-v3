@@ -17,7 +17,7 @@ from playwright.sync_api import Browser, Route, expect
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_result_cases import design_scheme, real_design, real_result
+from tests.engine._zone_result_cases import design_scheme, real_design, real_result, shared_gui_xdg_cache_home
 from tests.engine.test_gui_browser import _open, browser as browser
 from aosr.reporting.scheme import Scheme
 
@@ -63,12 +63,13 @@ def _put(folder: Path, run_id: str, text: str) -> None:
 
 
 def test_a_result_with_such_a_construction_shows_the_block_above_the_table_and_tags_five_rows(
-        tmp_path: Path, browser: Browser, hit_text: str) -> None:
+        tmp_path: Path, browser: Browser, hit_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """有命中的結果頁：「各類結果」表格前面一塊說明（那一句、沒有藍色小方塊、「為什麼」點開才有原因）；
     五列的「注意事項」最前面一個淡藍底小標籤、後面照舊接原本的字，另外三列沒有；別的欄沒有標籤。"""
     _put(tmp_path, HIT_RUN, hit_text)
     assert not (tmp_path / "materials").exists()
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
         page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
@@ -108,10 +109,12 @@ def test_a_result_with_such_a_construction_shows_the_block_above_the_table_and_t
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
-def test_a_result_without_such_a_construction_has_neither(tmp_path: Path, browser: Browser, plain_text: str) -> None:
+def test_a_result_without_such_a_construction_has_neither(
+        tmp_path: Path, browser: Browser, plain_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """沒命中的結果頁（貼的是一般的棉）：介面回覆沒有那一格，頁面沒有說明塊、沒有小標籤，表格那個框裡只有表格。"""
     _put(tmp_path, PLAIN_RUN, plain_text)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
         page.goto(f"{base}/results/{PLAIN_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
@@ -125,10 +128,11 @@ def test_a_result_without_such_a_construction_has_neither(tmp_path: Path, browse
 
 
 def test_a_result_with_unavailable_timbre_draws_only_the_four_tags_in_the_reply(
-        tmp_path: Path, browser: Browser, hit_text: str) -> None:
+        tmp_path: Path, browser: Browser, hit_text: str,
+        tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """讓介面回覆音色不可估，直接核對瀏覽器的四列標籤。"""
     _put(tmp_path, HIT_RUN, hit_text)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
 
         def without_timbre(route: Route) -> None:
