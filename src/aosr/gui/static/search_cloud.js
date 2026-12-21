@@ -26,26 +26,27 @@ async function call(path, method, body) {
 }
 
 let sayAt = "cloud-message";  // 這一件改動的話講在哪一行：天雲那一塊或喇叭類型底下
-const readFailureMessages = new Map();  // 訊息格 id -> 最近一次由「方案讀不到」寫入的原文（#2050 B3）
+const WAIT_LOAD = "右欄還沒換成這一份方案，等一下再改";
+const transientLoadMessages = new Map();  // 訊息格 id -> 讀取失敗／等待期間寫入的原文（#2050 B3）
 function say(text, bad = false, where = sayAt) {
-  readFailureMessages.delete(where);
+  transientLoadMessages.delete(where);
   const line = byId(where);
   line.textContent = text;
   line.classList.toggle("notice", bad);
 }
-function sayReadFailure(text, where) {
+function sayTransientLoad(text, where) {
   say(text, true, where);
-  readFailureMessages.set(where, text);
+  transientLoadMessages.set(where, text);
 }
-function clearReadFailures() {
-  for (const [where, text] of readFailureMessages) {
+function clearTransientLoadMessages() {
+  for (const [where, text] of transientLoadMessages) {
     const line = byId(where);
     if (line && line.textContent === text) {
       line.textContent = "";
       line.classList.remove("notice");
     }
   }
-  readFailureMessages.clear();
+  transientLoadMessages.clear();
 }
 
 // 頁面已換到別份、右欄還沒讀到那一份（讀的路上或讀失敗）：右欄畫的還是上一份，控制收起來、不收新改動（主線審查第一步第 24 條）。
@@ -115,14 +116,14 @@ async function load() {
     // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
     if (name === window.searchSchemeName()) {
       if (since === saved || name !== documentName) { documentNow = fresh; documentName = name; }
-      clearReadFailures();
+      clearTransientLoadMessages();
     }
   } catch (error) {
     if (mine !== loads) return;
     readProblem = error.message;
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     // 換讀別份讀不到：天雲那一塊收起來，這一句講在喇叭那一塊底下（收起來的那一行看不到）。
-    if (since === saved) sayReadFailure(`方案讀不到：${error.message}`, stale() ? "speaker-kind-message" : sayAt);
+    if (since === saved) sayTransientLoad(`方案讀不到：${error.message}`, stale() ? "speaker-kind-message" : sayAt);
   }
   settledLoad = mine;
   render();
@@ -190,8 +191,8 @@ let waiting = 0;  // 排著還沒做完的改動件數
 const APPLYING = "正在把選的那一組寫回方案，這一下沒收";
 function refuse(where) {
   if (stale()) {
-    if (readProblem) sayReadFailure(`方案讀不到：${readProblem}；請再按「讀這份」`, where);
-    else say("右欄還沒換成這一份方案，等一下再改", true, where);
+    if (readProblem) sayTransientLoad(`方案讀不到：${readProblem}；請再按「讀這份」`, where);
+    else sayTransientLoad(WAIT_LOAD, where);
   }
   else if (window.searchApplying?.()) { say(APPLYING, true, where); render(); }
   else return false;
@@ -318,7 +319,7 @@ function pickPosture(name) {
     return;
   }
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
-  if (settledLoad !== loads) { say("右欄還沒換成這一份方案，等一下再改", true, "now-message"); return; }
+  if (settledLoad !== loads) { sayTransientLoad(WAIT_LOAD, "now-message"); return; }
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
   const wall = window.searchFrontWall();  // 前牆跟方案名稱一起在這次操作時取定。

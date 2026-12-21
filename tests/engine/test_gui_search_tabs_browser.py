@@ -376,8 +376,9 @@ def test_switching_back_after_read_failure_waits_for_the_fresh_scheme_get(browse
             expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
             expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
             expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
-            page.evaluate("() => document.querySelector('#posture [data-posture=listening]').click()")
-            page.wait_for_timeout(150)
+            page.dispatch_event("#posture [data-posture=listening]", "click")
+            expect(page.locator("#now-message")).to_have_text("右欄還沒換成這一份方案，等一下再改")
+            page.wait_for_function("!window.pendingSaves()")
             assert input_edits == []
         finally:
             while held:
@@ -385,6 +386,9 @@ def test_switching_back_after_read_failure_waits_for_the_fresh_scheme_get(browse
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=RUN_A)
         expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
         expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        expect(page.locator("#speaker-kind-message")).to_have_text("")
+        expect(page.locator("#now-message")).to_have_text("")
+        expect(page.locator("#now-message")).not_to_have_class("ss-small notice")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
 
 
@@ -442,6 +446,52 @@ def test_successful_scheme_load_clears_stale_read_failure_messages(browser: Brow
         expect(page.locator("#now-message")).to_have_text("")
         expect(page.locator("#speaker-kind-message")).not_to_have_class("ss-small notice")
         expect(page.locator("#now-message")).not_to_have_class("ss-small notice")
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
+
+
+@pytest.mark.parametrize(("target", "control"), [("retry", "mount"), ("retry", "ear"), ("switch", "mount"), ("switch", "ear")])
+def test_successful_scheme_load_clears_transient_wait_message(browser: Browser, tmp_path: Path, target: str, control: str) -> None:
+    """#2050 R2：載入中操作仍可按的桌面鈕或耳高觸發 refuse() 等待提示後，放行 GET 讀成時提示與錯誤樣式必須清空。"""
+    with _serve(_run_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        fail = True
+
+        def maybe_fail(route: Route) -> None:
+            if fail and route.request.method == "GET":
+                route.fulfill(status=503, json={"error": "考卷：A 讀取失敗"})
+            else:
+                route.continue_()
+
+        page.route(f"**/api/schemes/{RUN_A}", maybe_fail)
+        _switch_to(page, RUN_A)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：A 讀取失敗")
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：A 讀取失敗；請再按「讀這份」")
+        fail = False
+        chosen = RUN_A if target == "retry" else RUN_B
+        held = _hold_first_get(page, chosen)
+        target_id = "speaker-kind-message" if control == "mount" else "now-message"
+        try:
+            _switch_to(page, chosen)
+            page.wait_for_function("name => window.searchSchemeName() === name", arg=chosen)
+            expect(page.locator("#form-block")).to_be_visible()
+            _until(page, held)
+            assert len(held) == 1
+            if control == "mount":
+                page.click("#speaker-mount [data-mount=desk]")
+            else:
+                page.fill("#ear-height", "1.1")
+                page.locator("#ear-height").press("Tab")
+            expect(page.locator(f"#{target_id}")).to_have_text("右欄還沒換成這一份方案，等一下再改")
+            expect(page.locator(f"#{target_id}")).to_have_class("ss-small notice")
+        finally:
+            while held:
+                held.pop().continue_()
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=chosen)
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        expect(page.locator("#speaker-kind-message")).to_have_text("")
+        expect(page.locator("#now-message")).to_have_text("")
+        expect(page.locator(f"#{target_id}")).not_to_have_class("ss-small notice")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
 
 
