@@ -36,7 +36,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 from pydantic import TypeAdapter
@@ -44,7 +44,7 @@ from pydantic import TypeAdapter
 from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount
 from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
-from aosr.gradient.boundary import BoundaryKey, surface_id
+from aosr.gradient.boundary import BoundaryKey, WallBoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
 from aosr.gradient.extra_depth import reachable_thickness
 from aosr.gradient.material_gradient import (SurfaceDesign, cavity_with, checked_theta, depth_limits, depth_room,
@@ -174,16 +174,18 @@ def original_walls[K: BoundaryKey](saved: Mapping[K, SurfaceMaterial]) -> dict[K
 class TrainingSets:
     """一份方案（面片序、存檔材料）＋搜尋設定＋抽法設定 → 訓練組、留出組、每組的材料與阻抗。"""
 
-    def __init__(self, saved: Mapping[BoundaryKey, SurfaceMaterial], settings: MaterialGradientSettings,
+    def __init__(self, saved: Mapping[BoundaryKey, SurfaceMaterial] | Mapping[WallBoundaryKey, SurfaceMaterial],
+                 settings: MaterialGradientSettings,
                  sampling: SurrogateTrainingSettings, *, air: PhysicsConstants, ranges: PorousModelRanges,
                  frequencies_hz: Sequence[float], presets: Sequence[PresetMaterial] | None = None,
                  user_families: Sequence[str] = (), fixed: Sequence[FixedTarget] = ()) -> None:
         """``presets`` 是這一場的構造清單（不給是產品構造預設）；``user_families`` 是其中接進來的使用者家族代號；
-        ``fixed`` 是准用清單的固定材料候選（材料與准用它的面片）。"""
-        self.keys = tuple(saved)
+        ``fixed`` 是准用清單的固定材料候選（材料與准用它的面片）。只有外框牆鍵的材料表（長方體）照收。"""
+        given = cast(Mapping[BoundaryKey, SurfaceMaterial], saved)
+        self.keys = tuple(given)
         self.names = tuple(surface_id(key) for key in self.keys)
-        self.saved = dict(saved)
-        self.originals = original_walls(saved)
+        self.saved = dict(given)
+        self.originals = original_walls(given)
         self.settings = settings
         self.sampling = sampling
         self.air, self.ranges = air, ranges

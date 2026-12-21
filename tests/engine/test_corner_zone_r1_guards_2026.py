@@ -246,7 +246,8 @@ def test_critical_tail_zone_is_kept_on_every_path_in_every_facing(case: str, fac
     assert set(layers) <= set(plan_faces(PlanRoom.of(plan, room, item.scene.surface_zones_by_wall)).layers)
     assert len(_shard(item).indices) == 1
     shell = export_operators(item, capabilities=_capabilities(), directivity=DIRECTIVITY).shell
-    assert shell is not None and set(layers) <= set(shell.fixed_layers())
+    # 契約更新（#2026 第一棒 → 第二棒，指揮核准）：斜牆分區從固定圖層改成設計面片，尾區 b 照樣在替身裡。
+    assert shell is not None and set(layers) <= set(shell.patch_layers.values())
     assert shell.layer_mass["front_left.b"].nnz > 0
 
 

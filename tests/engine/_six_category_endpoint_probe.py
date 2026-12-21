@@ -32,6 +32,7 @@ from aosr.reporting.compare import compare_results
 from aosr.config.quality_targets import load_quality_targets
 from datetime import date
 from aosr.physics.fem_reduced import FullSolver, evaluate_reduced, system_coefficients
+from aosr.physics.fem_reduced_boundary import PatchKey
 from aosr.physics.fem_reduced_build import build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
@@ -99,7 +100,7 @@ def _build(directory: Path, measured: bool) -> None:
     directivity = load_directivity_defaults(config_path('directivity_defaults.toml'))
     operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
     axis = np.asarray(FEM_LANE_FREQUENCIES_HZ)
-    def materials(seed: int, count: int) -> list[dict[tuple[Wall, str], tuple[complex, ...]]]:
+    def materials(seed: int, count: int) -> list[dict[PatchKey, tuple[complex, ...]]]:
         rng = np.random.default_rng(seed)
         return [{key: tuple(complex(z) for z in 411.6 * (rng.uniform(2, 12) - 1j * rng.uniform(.5, 2) * 100 / axis))
             for key in operators.patch_keys} for _ in range(count)]

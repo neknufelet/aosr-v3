@@ -21,7 +21,9 @@ from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, Mount
 from aosr.gradient.boundary import partition_identity, scheme_patch_keys
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
-from aosr.gradient.fixed_surfaces import AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts
+from aosr.gradient.fixed_surfaces import (
+    AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, check_surface_left,
+)
 from aosr.gradient.folder_files import PROJECT_FILE, RESULT_FILE
 from aosr.gradient.gpu import Device, LegacyPrecisionComparison, PrecisionComparison
 from aosr.gradient.material_gradient_ledger import PROXY_RERUN_TEXT
@@ -108,6 +110,8 @@ class GradientProject(BaseModel):
 
     @model_validator(mode="after")
     def _depth_not_fixed(self) -> Self:
+        # 至少留一面可換：這一份只記面片數（presets 一片一個），切了斜牆分區的才可能六面外框全固定（#2026 第二棒 R1）。
+        check_surface_left(self.fixed_surfaces, len(self.presets))
         check_fixed_depth_conflicts(self.fixed_surfaces, self.max_depths)
         check_units_covered(self.fixed_candidate_checks, self.allowed_targets, self.ties)
         if (self.materials_path is None) != (self.materials_sha256 is None):

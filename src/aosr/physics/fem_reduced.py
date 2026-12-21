@@ -49,8 +49,8 @@ if TYPE_CHECKING:
     from pydiso.mkl_solver import MKLPardisoSolver
 
 from aosr.physics.fem_reduced_boundary import (
-    BoundaryImpedances, FrequencyBoundaryImpedances, PatchKey, PatchKeys, checked_patch_keys, checked_patch_rows,
-    patch_values,
+    BoundaryImpedances, CornerWall, FrequencyBoundaryImpedances, PatchKey, PatchKeys, checked_patch_keys, checked_patch_rows,
+    patch_values, wall_patch_keys,
 )
 from aosr.physics.fem_reduced_boundary import (
     FrequencyPatchImpedances as FrequencyPatchImpedances, ImpedanceRows as ImpedanceRows,
@@ -65,7 +65,7 @@ _SHELL_MESH_FIELDS = ("nodes", "tetrahedra", "boundary_triangles", "boundary_lay
 class ShellLayers:
     """非長方形房間（#1403 第四刀 e1）的房間殼網格：每個圖層的邊界質量、設計面片各是哪一個圖層、固定圖層的逐頻阻抗。
 
-    設計面片（外框牆整面或分區）一個對一個圖層；斜牆不是設計面片，照固定材質疊進系統（第三階段斜牆先不挑）。
+    設計面片（外框牆整面或分區，與斜牆分區，#2026 第二棒）一個對一個圖層；整面斜牆不是設計面片，照固定材質疊進系統。
     固定圖層的阻抗照頻率值查（匯出時照要算的頻率軸列好），查不到就停，不猜。
     """
 
@@ -126,7 +126,7 @@ class FullOperators:
             return tuple(self.shell.layer_mass[self.shell.patch_layers[key]] if key in self.shell.patch_layers else empty
                          for key in self.patch_keys)
         return tuple(self.p2.zone_boundary_mass[wall][zone] if zone else self.p2.boundary_mass[wall]
-                     for wall, zone in self.patch_keys)
+                     for wall, zone in wall_patch_keys(self.patch_keys))
 
     @property
     def fixed_boundary(self) -> tuple[csr_matrix[np.float64], ...]:
@@ -384,8 +384,9 @@ def export_plan_operators(
     同一道逐頻阻抗閘門（有限、實部 ≥ 0、非零，整列硬牆或整列有值）。網格上限只收第二階段那一個
     （``FEM_GEOMETRIC_CROSSOVER_CAP_HZ``）：粗一點的網格算出來的數跟第二階段差好幾個百分點，不給選。
     面片清單裡沒有圖層的，只准是 ``zones`` 宣告過、整塊裁到平面外的分區。
-    斜牆分區（#2026，``corner_zones`` 角名對斜牆座標的分區）：網格照它切，每一區的子圖層（「角名.區代號」）各是一個固定圖層，
-    ``fixed_impedances`` 照子圖層名給；第三階段還不挑斜牆，所以斜牆分區不是設計面片。
+    斜牆分區（#2026，``corner_zones`` 角名對斜牆座標的分區）：網格照它切，每一區一個子圖層（「角名.區代號」）。
+    面片清單裡有那一區的斜牆鍵（``(CornerWall(角名), 區代號)``，#2026 第二棒）就是設計面片；沒有就是固定圖層，
+    ``fixed_impedances`` 照子圖層名給。斜牆鍵一定要有網格裡的那一區（斜牆分區不會整塊裁掉）。
     """
     if not sources or not receivers:
         raise ValueError("喇叭與座位都不能是空的")
@@ -404,8 +405,11 @@ def export_plan_operators(
     for name in mesh.layer_names:
         wall = plan_wall_of(name)
         if wall in CORNERS:
-            if zone_of(name) is not None and wall not in (corner_zones or {}):
+            zone = zone_of(name)
+            if zone is not None and wall not in (corner_zones or {}):
                 raise ValueError(f"斜牆 {wall} 沒有宣告分區，網格裡卻有分區圖層：{name}")
+            if zone is not None and (CornerWall(wall), zone) in patch_keys:
+                patch_layers[(CornerWall(wall), zone)] = name
             continue
         key = (Wall.from_name(frame.box_wall(wall)), zone_of(name) or "")
         if key not in patch_keys:
@@ -449,6 +453,8 @@ def _plan_p2(shell: ShellOperators, layers: ShellLayers) -> P2Operators:
     walls: dict[Wall, csr_matrix[np.float64]] = {wall: empty for wall in Wall.all()}
     zoned: dict[Wall, dict[str, csr_matrix[np.float64]]] = {}
     for (wall, zone), name in layers.patch_layers.items():
+        if isinstance(wall, CornerWall):
+            continue  # 斜牆分區不屬於任何一面外框牆（同固定圖層的斜牆）
         walls[wall] = walls[wall] + shell.layer_mass[name]
         if zone:
             zoned.setdefault(wall, {})[zone] = shell.layer_mass[name]
@@ -544,7 +550,7 @@ class FullSolver:
         p2 = self._operators.p2
         whole = {wall: values[(wall, "")] if (wall, "") in values else None for wall in Wall.all()}
         zones: dict[Wall, dict[str, Impedance]] = {}
-        for (wall, zone), value in values.items():
+        for (wall, zone), value in zip(wall_patch_keys(tuple(values)), values.values(), strict=True):
             if zone:
                 if value is None:
                     raise ValueError("分區一定要有材料阻抗")
@@ -558,7 +564,7 @@ class FullSolver:
             for value in named.values():
                 check_impedance(value, wall, frequency_hz)
         checked_wall_impedances(whole, frequency_hz)
-        keys: list[PatchKey] = [(wall, "") for wall in Wall.all() if whole[wall] is not None]
+        keys: list[tuple[Wall, str]] = [(wall, "") for wall in Wall.all() if whole[wall] is not None]
         keys += [(wall, zone) for wall, named in zones.items() for zone in named]
         pattern = self._shoebox_patterns.get(tuple(keys))
         if pattern is None:
@@ -665,7 +671,7 @@ def impedance_rows(sets: Sequence[FrequencyBoundaryImpedances], axis: tuple[floa
     return tuple(checked_patch_rows(values, axis, patch_keys) for values in sets)
 
 
-def walls_at(rows: ImpedanceRows, index: int) -> dict[tuple[Wall, str], Impedance | None]:
+def walls_at(rows: ImpedanceRows, index: int) -> dict[PatchKey, Impedance | None]:
     return {key: row[index] for key, row in rows.items()}
 
 
