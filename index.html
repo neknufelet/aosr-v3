@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>aosr-v3 現況（2026-12-21 17:41）</title>
+<title>aosr-v3 現況（2026-12-21 18:00）</title>
 <style>
 :root{--ink:#1b1c1e;--dim:#5b6068;--line:#d9dce1;--bg:#fbfbfc;--card:#ffffff;
 --ok:#1a7f52;--bad:#b3261e;--warn:#8a6100;--dot:#2b5d9b;--bad-bg:#fbe9e7;--warn-bg:#fff3e0;}
@@ -62,7 +62,7 @@ border:1px solid var(--line);border-radius:10px}
 <div class="wrap">
 <h1>aosr-v3 現況</h1>
 <div class="meta">這頁由機器算出，不要手改；手改會被下一次合併蓋掉</div>
-<div class="today warn">今天：主線最近一次雲端檢查（verify）還在跑或沒有結論。這一跑沒有結論，不算綠。最新合進去的是「Merge pull request #2055 from neknufelet/neknufelet/ci-opt-2a2-handoff-template-2054」（2026-12-21 17:21）。有 4 題要老闆拍板。</div>
+<div class="today">今天：主線最近一次雲端檢查（verify）綠（過了）。最新合進去的是「Merge pull request #2055 from neknufelet/neknufelet/ci-opt-2a2-handoff-template-2054」（2026-12-21 17:21）。有 4 題要老闆拍板。</div>
 <h2>要你回的</h2>
 <p>要老闆拍板的題（標籤 decision）：</p>
 <ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/831">#831</a>　第三階段材料最佳化：細算發現漏峰或名次翻轉時怎麼回頭修正（做法、判準、額外成本提案）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">decision</span></li>
@@ -71,8 +71,8 @@ border:1px solid var(--line);border-radius:10px}
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li></ul>
 <h2>最近做完的</h2>
 <p>最近關掉的票（issue，待辦票），新的在前。一張票要串得起三樣東西：一個把它關掉的PR（合併請求）、那個 PR 併出來的那一顆 commit、以及那一顆 commit 的雲端檢查（verify）在機器分支上留下的一份綠收據（雲端那一跑留下的成績單）。串不起來的用紅字寫問題。</p>
-<p class="bad">有 PR 做掉它、但收據串不起來：#2054、#2023——落地的那一顆 commit 對不到一份綠收據。</p>
-<ul><li class="bad"><a href="https://github.com/neknufelet/aosr-v3/issues/2054">#2054</a>　perf(tests): 共用 _setup_real_adopt_app 固定搜尋模板以消除 test_gui_stage_one_handoff 75 次重複搜尋（階段 2A）　<span class="bad">PR #2055 併出來的 bd57932344d6 在收據分支上沒有收據</span></li>
+<p class="bad">有 PR 做掉它、但收據串不起來：#2023——落地的那一顆 commit 對不到一份綠收據。</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2054">#2054</a>　perf(tests): 共用 _setup_real_adopt_app 固定搜尋模板以消除 test_gui_stage_one_handoff 75 次重複搜尋（階段 2A） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2055">#2055</a>（合併請求）合進主線，關掉時間 2026-12-21 17:21</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2051">#2051</a>　perf(tests): _gpu_memory_2024_probe 在雲端慢機單跑 14 分鐘觸發 5 分鐘警告並把分片推到 29 分上限 — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2056">#2056</a>（合併請求）合進主線，關掉時間 2026-12-21 16:59</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2041">#2041</a>　test(gui): 雲端偶發紅：test_gui_input_wall_section_browser::test_the_numbers_fold_matches_the_drawing 讀到未加牆字母前綴的 1 — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2059">#2059</a>（合併請求）合進主線，關掉時間 2026-12-21 16:34</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2052">#2052</a>　test(gui): test_gui_zone_result_browser::test_zone_rows_say_measured_or_simulated 收尾漏停自動啟動的基準計算（多活 30–40s） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2059">#2059</a>（合併請求）合進主線，關掉時間 2026-12-21 16:34</li>
@@ -83,8 +83,9 @@ border:1px solid var(--line);border-radius:10px}
 <h2>正在做</h2>
 <p>開著的合併請求（PR，等人看等人合）（2 張）</p>
 <ul><li><a href="https://github.com/neknufelet/aosr-v3/pull/2063">#2063</a>　feat(gui): 切角斜牆開放 03 切區、左右對稱配對、第三階段與 04 施工清單（#2026 第三棒）　<span class="meta">最後動過 2026-12-21 15:19</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/pull/2040">#2040</a>　perf(ci): 新增重探針跨片互斥配平 [[spread]] 清單（#2039）　<span class="meta">最後動過 2026-12-21 17:21</span>　—</li></ul><p>其他開著的票（含等條件才立得起來的卡，標籤 deferred-cards）（206 張）</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2064">#2064</a>　test(gui): 雲端偶發紅 test_gui_zone_cut_link_browser::test_face_titles_make_room_for_their_buttons 切方案後讀到缺字母牆名　<span class="meta">最後動過 2026-12-21 16:10</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/pull/2040">#2040</a>　perf(ci): 新增重探針跨片互斥配平 [[spread]] 清單（#2039）　<span class="meta">最後動過 2026-12-21 17:21</span>　—</li></ul><p>其他開著的票（含等條件才立得起來的卡，標籤 deferred-cards）（207 張）</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2065">#2065</a>　test(gui): 雲端偶發紅 test_gui_gradient_build_replies_browser::test_build_status_and_result_explain_skips_and_read_old_files（開跑前核對中 #2001 後再現）　<span class="meta">最後動過 2026-12-21 17:47</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2064">#2064</a>　test(gui): 雲端偶發紅 test_gui_zone_cut_link_browser::test_face_titles_make_room_for_their_buttons 切方案後讀到缺字母牆名　<span class="meta">最後動過 2026-12-21 16:10</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2061">#2061</a>　test(gui): 雲端偶發紅 test_gui_run_start_version::test_run_start_holds_lock_until_running_state_is_recorded 覆寫回 200 而非 409　<span class="meta">最後動過 2026-12-21 13:52</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2057">#2057</a>　test(gui): 雲端偶發紅 test_gui_initial_materials_corners_browser::test_search_zone_non_auto_matches_preview_save_and_01_corner_label[mounted-on-wall] 切角預覽回油漆磚牆而非一般硬牆　<span class="meta">最後動過 2026-12-21 14:43</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2053">#2053</a>　test(gui): 雲端偶發紅 test_gui_zone_material_pick_browser::test_apply_after_another_tab_changed_the_material APIRequestContext.put socket hang up　<span class="meta">最後動過 2026-12-21 11:26</span>　—</li>
@@ -291,7 +292,7 @@ border:1px solid var(--line);border-radius:10px}
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/15">#15</a>　shell-scripts-in-repo: repo 裡零支 shell 腳本，這張卡沒有對象　<span class="meta">最後動過 2026-12-08 10:21</span>　<span class="tag">deferred-cards</span></li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/10">#10</a>　design-report-exists: v3 自己的設計報告還沒產出，這張卡沒有對象　<span class="meta">最後動過 2026-12-08 10:21</span>　<span class="tag">deferred-cards</span></li></ul>
 <h2>健康燈</h2>
-<div class="light warn">主線最近一次雲端檢查（verify）：琥珀——還在跑或沒有結論。這一跑沒有結論，不算綠。那一跑從首個工作開始到末個工作結束共 約 19 分鐘（1170 秒）。</div>
+<div class="light ok">主線最近一次雲端檢查（verify）：綠——綠（過了）。那一跑從首個工作開始到末個工作結束共 約 37 分鐘（2232 秒）。</div>
 <details><summary>看那一跑每一步（中文那幾步就是一支一支的檢查）</summary><div class="fold"><div class="scroll"><table>
 <tr><th>工作（job）</th><th>那一步</th><th>結論</th><th>跑了多久</th></tr>
 <tr><td>timing-history</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -319,11 +320,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-h</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>85 秒</td></tr>
-<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1021 秒</td></tr>
+<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-h</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-d</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-d</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-d</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -362,11 +364,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-f</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-f</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-f</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>56 秒</td></tr>
-<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>889 秒</td></tr>
+<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-f</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-c</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-c</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-c</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
@@ -383,11 +386,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-c</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-c</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-c</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>56 秒</td></tr>
-<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>874 秒</td></tr>
+<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-a</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-a</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>shard-a</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
@@ -485,11 +489,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-e</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-e</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-e</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>70 秒</td></tr>
-<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>783 秒</td></tr>
+<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-g</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-g</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-g</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -506,11 +511,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-g</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-g</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-g</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>72 秒</td></tr>
-<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>720 秒</td></tr>
+<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-k</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
 <tr><td>shard-k</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -527,11 +533,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-k</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>61 秒</td></tr>
-<tr><td>shard-k</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-k</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>741 秒</td></tr>
+<tr><td>shard-k</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-k</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-k</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-k</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-k</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-i</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-i</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-i</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
@@ -548,11 +555,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-i</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-i</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-i</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>76 秒</td></tr>
-<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1149 秒</td></tr>
+<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-l</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-l</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-l</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -569,11 +577,12 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-l</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-l</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-l</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>83 秒</td></tr>
-<tr><td>shard-l</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1182 秒</td></tr>
+<tr><td>shard-l</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-l</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-j</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-j</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-j</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
@@ -590,19 +599,30 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-j</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-j</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-j</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>68 秒</td></tr>
-<tr><td>shard-j</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>封存本片來源與證據</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>Post Run actions/checkout@v4</td><td><span class="warn">還在跑或沒有結論</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>989 秒</td></tr>
+<tr><td>shard-j</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-j</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>verify</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>verify</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>verify</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>verify</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>verify</td><td>下載本跑本次各片的證據包</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
+<tr><td>verify</td><td>綠必須是真的綠——收據不准有 skip、收集數不准低於地板</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>verify</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>verify</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>verify</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>verify</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 </table></div>
-<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/50768963859">雲端那一跑（run 50768963859）</a>，狀態 in_progress　開始 2026-12-21 17:21　對著提交（commit）bd57932344d6　收工 2026-12-21 17:38。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light ok">收據（雲端那一跑留下的成績單）齊全：最近 19 跑每一跑都有收據。</div>
-<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（3053 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
-<p class="ok">每一跑都有收據。</p></div></details><div class="light bad">關掉的票串不起綠收據的有 2 張：有 PR 做掉它、但收據串不起來的有 2 張（#2054、#2023）——票關了，東西有沒有進主線只能靠人記得。</div>
-<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（3053 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
+<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/50768963859">雲端那一跑（run 50768963859）</a>，狀態 completed　開始 2026-12-21 17:21　對著提交（commit）bd57932344d6　收工 2026-12-21 17:59。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light ok">收據（雲端那一跑留下的成績單）齊全：最近 20 跑每一跑都有收據。</div>
+<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（3055 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
+<p class="ok">每一跑都有收據。</p></div></details><div class="light bad">關掉的票串不起綠收據的有 1 張：有 PR 做掉它、但收據串不起來的有 1 張（#2023）——票關了，東西有沒有進主線只能靠人記得。</div>
+<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（3055 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
 <div class="scroll"><table>
 <tr><th>票</th><th>標題</th><th>關掉的時間</th><th>做掉它的 PR</th><th>併出來那一顆提交（commit）</th><th>綠收據</th></tr>
-<tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2054">#2054</a></td><td>perf(tests): 共用 _setup_real_adopt_app 固定搜尋模板以消除 test_gui_stage_one_handoff 75 次重複搜尋（階段 2A）</td><td>2026-12-21 17:21</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2055">#2055</a></td><td><code>bd57932344d6</code></td><td><span class="bad">PR #2055 併出來的 bd57932344d6 在收據分支上沒有收據</span></td></tr>
+<tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2054">#2054</a></td><td>perf(tests): 共用 _setup_real_adopt_app 固定搜尋模板以消除 test_gui_stage_one_handoff 75 次重複搜尋（階段 2A）</td><td>2026-12-21 17:21</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2055">#2055</a></td><td><code>bd57932344d6</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/50768963859">雲端那一跑（run 50768963859）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2051">#2051</a></td><td>perf(tests): _gpu_memory_2024_probe 在雲端慢機單跑 14 分鐘觸發 5 分鐘警告並把分片推到 29 分上限</td><td>2026-12-21 16:59</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2056">#2056</a></td><td><code>d1bee8c21154</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/50765278192">雲端那一跑（run 50765278192）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2041">#2041</a></td><td>test(gui): 雲端偶發紅：test_gui_input_wall_section_browser::test_the_numbers_fold_matches_the_drawing 讀到未加牆字母前綴的 1</td><td>2026-12-21 16:34</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2059">#2059</a></td><td><code>1e94eb285bef</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/50761286301">雲端那一跑（run 50761286301）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2052">#2052</a></td><td>test(gui): test_gui_zone_result_browser::test_zone_rows_say_measured_or_simulated 收尾漏停自動啟動的基準計算（多活 30–40s）</td><td>2026-12-21 16:34</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2059">#2059</a></td><td><code>1e94eb285bef</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/50761286301">雲端那一跑（run 50761286301）</a></td></tr>
@@ -703,7 +723,7 @@ border:1px solid var(--line);border-radius:10px}
 <h2>主線（repo：neknufelet/aosr-v3）</h2>
 <p>算這一頁的那棵樹在 <strong>main</strong>：比 origin/main（GitHub 上的主線）領先 0 筆、落後 0 筆。</p>
 <p>最新一筆（提交）：<code>bd57932344d6</code>　Merge pull request #2055 from neknufelet/neknufelet/ci-opt-2a2-handoff-template-2054　（2026-12-21 17:21）</p>
-<p class="foot">算出時間：2026-12-21 17:41（台北時間）。算這一頁的是：雲端 run 50772191638（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/50772191638。這一頁反映的是：main 的 bd57932344d6（Merge pull request #2055 from neknufelet/neknufelet/ci-opt-2a2-handoff-template-2054）；接在 verify run 50765278192 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
+<p class="foot">算出時間：2026-12-21 18:00（台北時間）。算這一頁的是：雲端 run 50775403059（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/50775403059。這一頁反映的是：main 的 bd57932344d6（Merge pull request #2055 from neknufelet/neknufelet/ci-opt-2a2-handoff-template-2054）；接在 verify run 50768963859 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
 </div>
 </body>
 </html>
