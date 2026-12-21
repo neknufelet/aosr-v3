@@ -44,16 +44,17 @@
    重播不會讓判準變寬——它一樣要求那支工具真的在 ``PATH`` 上，所以第 4 回合（抽掉外部工具
    必須回 2）在快取是熱的時候照樣回 2。這兩句話由 ``tests/test_gh_replay.py`` 咬。
 
-**第四段：共用慢夾具的檔排在收集順序最前面（#972）。**
+**第四段：共用慢夾具與重型探針的檔排在收集順序最前面（#972、#2031）。**
 
-牆面梯度的命令列與迴圈兩支考卷各有一個 module 級夾具，整跑只算一次、寫進工人共用的暫存檔
-（``_scheme_cache.shared_json``，拿 flock 排隊）；後到的工人不是重算，是**停在鎖上等**。
-worksteal 開跑時把收集順序切成連續幾段、一人一段，之後只從別人佇列的**尾端**偷；兩支檔原本
-落在字母序中段，段界切在它們身上時三個工人同時到、等的那幾個就空轉。雲端 #971 那一跑的
-junit 量得到：命令列那檔 455 秒裡 130 秒是等、迴圈那檔 703 秒裡 441 秒是等。把這兩支挪到最
-前面，它們整段落在第一個工人的段頭，別人只會在最後偷到尾端、那時暫存檔早就在了。只改順序，
-不改任何一題；``pytest_collection_modifyitems`` 在主控與每個工人身上都跑、結果一樣，xdist
-要求各工人收集順序一致這一條照舊成立。
+牆面梯度的命令列與迴圈考卷、以及使用 ``heavy_probe_slot``／重型 ``shared_json`` 探針的考卷，
+各有一個 module 級夾具，整跑只算一次、寫進工人共用的暫存檔（``_scheme_cache.shared_json``，拿 flock 排隊）；
+後到的工人不是重算，是**停在鎖上等**。worksteal 開跑時把收集順序切成連續幾段、一人一段，之後只從別人
+佇列的**尾端**偷；這些檔原本落在字母序中段，段界切在它們身上時多個工人同時到、等的那幾個就空轉（雲端 #971
+那一跑的 junit 量得到：命令列那檔 455 秒裡 130 秒是等、迴圈那檔 703 秒裡 441 秒是等；#2031 雲端 run
+50617531352 的 ``test_fixed_scattering_replacement_rectangle.py`` 四個工人合計 920 秒裡 290 秒是等鎖）。
+把這些檔挪到最前面，它們整段落在第一個工人的段頭，別人只會在最後偷到尾端、那時暫存檔早就在了。只改順序，
+不改任何一題；``pytest_collection_modifyitems`` 在主控與每個工人身上都跑、結果一樣，xdist 要求各工人收集順序
+一致這一條照舊成立。``test_heavy_probes_take_turns.py`` 只是排隊鎖的單元考卷（非重型探針），刻意不列入。
 """
 from __future__ import annotations
 
@@ -455,14 +456,61 @@ def real_repo_left_untouched() -> Iterator[None]:
         )
 
 
-# 第四段：共用慢夾具的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
+# 第四段：共用慢夾具與重型探針的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
+# 共 43 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
+# six-category-measure 夾具的 test_six_category_jax_review.py 與 #2028 新增的
+# test_gpu_memory_merge_and_late_decay_2024.py；不含排隊鎖本身單元考卷
+# test_heavy_probes_take_turns.py）、9 支牆面梯度／六類搜尋重型 shared_json 子行程考卷、
+# 其餘 7 支直接呼叫 shared_json() 的考卷檔，以及 #2042 補齊的 4 支共用重夾具考卷檔。
 SHARED_FIXTURE_FIRST = (
+    # #972 原清單
     "tests/engine/test_material_gradient_cli.py",
     "tests/engine/test_material_gradient_loop.py",
     "tests/engine/test_material_gradient_templates.py",
     "tests/engine/slow_material_gradient_cli.py",
     "tests/engine/slow_material_gradient_endpoint_cli.py",
     "tests/engine/slow_material_gradient_templates_cli.py",
+    # #2031：heavy_probe_slot／重型散射與六類探針
+    "tests/engine/test_fixed_scattering_replacement_rectangle.py",
+    "tests/engine/test_fixed_scattering_replacement_whole.py",
+    "tests/engine/test_fixed_candidate_scattering.py",
+    "tests/engine/test_side_panel_jax.py",
+    "tests/engine/test_six_category_chain.py",
+    "tests/engine/test_six_category_endpoint.py",
+    "tests/engine/test_six_category_external_review.py",
+    "tests/engine/test_six_category_gpu.py",
+    "tests/engine/test_six_category_gpu_split_review.py",
+    "tests/engine/test_six_category_gpu_trace.py",
+    "tests/engine/test_six_category_jax.py",
+    "tests/engine/test_six_category_jax_review.py",
+    "tests/engine/test_six_category_measured.py",
+    "tests/engine/test_six_category_plan.py",
+    "tests/engine/test_endpoint_six_numeric.py",
+    "tests/engine/slow_six_category_endpoint.py",
+    "tests/engine/test_gpu_memory_merge_and_late_decay_2024.py",
+    # #2031：牆面梯度／六類搜尋的重型 shared_json 子行程考卷
+    "tests/engine/test_material_gradient.py",
+    "tests/engine/test_material_gradient_endpoint_cli.py",
+    "tests/engine/test_material_gradient_mount.py",
+    "tests/engine/test_material_gradient_ties.py",
+    "tests/engine/test_six_category_search.py",
+    "tests/engine/test_six_search_review_fixes.py",
+    "tests/engine/slow_material_gradient_fixed_surface_cli.py",
+    "tests/engine/slow_material_gradient_mount.py",
+    "tests/engine/slow_six_search_review_fixes.py",
+    # #2031 補齊：其餘直接呼叫 shared_json() 的考卷檔
+    "tests/engine/test_timbre_cost_jax.py",
+    "tests/engine/test_stage_one_objective_jax.py",
+    "tests/engine/test_reflections_jax.py",
+    "tests/engine/test_gradient_objective_jax.py",
+    "tests/engine/test_low_frequency_response_reload.py",
+    "tests/engine/test_scheme_pipeline.py",
+    "tests/engine/test_furniture_wiring_end_to_end.py",
+    # #2042：減速第 5 棒補齊的 4 支共用重夾具考卷（test_corner_zone_measured_report_2026.py 四案各僅一題使用，R1 退回）
+    "tests/engine/test_late_family_jax.py",
+    "tests/engine/test_gui_surrogate_builds.py",
+    "tests/engine/test_surrogate_receipt_scoring_identity.py",
+    "tests/engine/test_plan_corner_materials.py",
 )
 
 

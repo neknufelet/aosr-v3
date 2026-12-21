@@ -1,15 +1,19 @@
 """構造結果讀回需雙精度：用正式網頁入口起獨立本機行程，不改 pytest 的算數全域設定。"""
 from __future__ import annotations
 
+import atexit
 import signal
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO, cast
 
 import httpx
 
@@ -84,6 +88,139 @@ def server_env() -> dict[str, str]:
     env = child_process_env(threads=1)
     env["XDG_CACHE_HOME"] = os.environ["XDG_CACHE_HOME"]
     return env
+
+
+class _SharedGuiHost:
+    """每個 pytest 工人最多起一支雙精度主機子行程（#2032）；命令序列化送收。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._child: subprocess.Popen[str] | None = None
+        self._stderr_lines: deque[str] = deque(maxlen=80)
+        self._stderr_thread: threading.Thread | None = None
+
+    def _drain_stderr(self, stream: IO[str] | None) -> None:
+        if stream is None:
+            return
+        while line := stream.readline():
+            self._stderr_lines.append(line)
+
+    def _stderr_tail(self) -> str:
+        return "".join(self._stderr_lines)[-2000:]
+
+    def _parse_reply_locked(self, raw: str, context: str) -> dict[str, object]:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"{context}（回覆不是有效 JSON：{raw!r}）：{detail}") from exc
+        if not isinstance(data, dict):
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"{context}（回覆不是物件：{raw!r}）：{detail}")
+        return cast(dict[str, object], data)
+
+    def _ensure_locked(self) -> subprocess.Popen[str]:
+        if self._child is not None and self._child.poll() is None:
+            return self._child
+        self._close_locked()
+        self._stderr_lines.clear()
+        repo_root = Path(__file__).resolve().parents[2]
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-m", "tests.engine._x64_gui_host"],
+            cwd=repo_root, env=server_env(), text=True, encoding="utf-8",
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self._child = child
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, args=(child.stderr,), daemon=True)
+        self._stderr_thread.start()
+        assert child.stdout is not None
+        ready = child.stdout.readline()
+        if not ready:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"共用雙精度網頁主機沒有起來：{detail}")
+        data = self._parse_reply_locked(ready, "共用雙精度網頁主機沒有起來")
+        if not data.get("ok"):
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"共用雙精度網頁主機沒有起來：{detail}")
+        return child
+
+    def _request_locked(self, child: subprocess.Popen[str], payload: dict[str, object]) -> dict[str, object]:
+        assert child.stdin is not None and child.stdout is not None
+        child.stdin.write(json.dumps(payload) + "\n")
+        child.stdin.flush()
+        reply = child.stdout.readline()
+        if not reply:
+            detail = self._stderr_tail()
+            self._close_locked()
+            raise RuntimeError(f"共用雙精度網頁主機中斷：{detail}")
+        data = self._parse_reply_locked(reply, "共用雙精度網頁主機回覆損毀")
+        if not data.get("ok"):
+            raise RuntimeError(f"共用雙精度網頁主機回錯：{data.get('error')}")
+        return data
+
+    def request(self, payload: dict[str, object]) -> dict[str, object]:
+        with self._lock:
+            child = self._ensure_locked()
+            return self._request_locked(child, payload)
+
+    def stop_if_alive(self, app_id: int) -> None:
+        """只在主機子行程還活著時送 stop；已經死掉或不存在就直接收尾，絕不為停止而重啟新子行程。"""
+        with self._lock:
+            child = self._child
+            if child is None or child.poll() is not None:
+                self._close_locked()
+                return
+            try:
+                self._request_locked(child, {"cmd": "stop", "id": app_id})
+            except OSError:
+                self._close_locked()
+
+    def _close_locked(self) -> None:
+        child, stderr_thread = self._child, self._stderr_thread
+        self._child, self._stderr_thread = None, None
+        if child is not None:
+            try:
+                if child.poll() is None and child.stdin is not None:
+                    child.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                    child.stdin.flush()
+                    child.stdin.close()
+                child.wait(timeout=15)
+            except (OSError, subprocess.TimeoutExpired):
+                child.kill()
+                child.wait()
+            if child.stdout is not None:
+                child.stdout.close()
+            if stderr_thread is not None:
+                stderr_thread.join(timeout=2)
+            if child.stderr is not None:
+                child.stderr.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+
+_SHARED_HOST = _SharedGuiHost()
+atexit.register(_SHARED_HOST.close)
+
+
+@contextmanager
+def shared_real_server(folder: Path, *, fem_device: str = "cpu") -> Iterator[str]:
+    """在工人共用的雙精度子行程裡起獨立資料夾、獨立 ``create_app`` 與獨立埠（#2032）。"""
+    reply = _SHARED_HOST.request({"cmd": "start", "data_dir": str(folder), "fem_device": fem_device})
+    app_id = cast(int, reply["id"])
+    base = cast(str, reply["url"])
+    try:
+        yield base
+    finally:
+        try:
+            _stop_calculations(folder, base)
+        finally:
+            _SHARED_HOST.stop_if_alive(app_id)
 
 
 @contextmanager

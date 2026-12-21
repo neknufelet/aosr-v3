@@ -233,28 +233,36 @@ function limitsRedWhy() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
   return !missing ? "有超過限制的區要先改" : missing === codes.length ? "准用清單有找不到的材料要先處理" : "有超過限制或找不到材料的區要先改";
 }
+// 紅字照原因分組：各區同一句的合成一行、一起點名（#2025 第 4 項：跨牆也合，「A-1、A-2、D-1：…」，不再一面牆一行講好幾遍）。
+// 整面的那幾條（「這一面的分區…」）照舊一面一行、點面名；同一面已經有區點了同一句，那一面就不另寫一行（同修前）。
+// 整份設計設定的那幾條不點名、自己一行。
 function limitGroups(skip = () => false, describe = line => limitParts(line).head) {
   const groups = new Map();
-  const add = (wall, text, name) => {
-    const at = `${wall}\u0000${text}`;
-    if (!groups.has(at)) groups.set(at, {wall, text, names: []});
-    if (name) groups.get(at).names.push(name);
+  // face：整面那一條是哪一面（其他的空著）；walls：各區那一條點到的區在哪幾面。
+  const add = (at, text, {name = "", wall = "", face = ""} = {}) => {
+    if (!groups.has(at)) groups.set(at, {text, names: [], walls: new Set(), face});
+    const group = groups.get(at);
+    if (name && !group.names.includes(name)) group.names.push(name);
+    if (wall) group.walls.add(wall);
   };
-  for (const line of zoneLimits?.design ?? []) if (line.level === "red") add("", line.text, "");
+  for (const line of zoneLimits?.design ?? []) if (line.level === "red") add(`design\u0000${line.text}`, line.text);
   for (const [wall, lines] of Object.entries(zoneLimits?.walls ?? {})) {
     if (skip(wall, null)) continue;
-    for (const line of lines) if (line.level === "red") add(wall, describe(line), "");
+    for (const line of lines) if (line.level === "red") add(`wall\u0000${wall}\u0000${describe(line)}`, describe(line), {face: wall});
   }
   for (const [wall, items] of Object.entries(zoneLimits?.zones ?? {})) {
     const number = key => zoneLabels(wall).get(key)?.number ?? 0;
     for (const [key, lines] of Object.entries(items).sort(([a], [b]) => number(a) - number(b))) {
       if (skip(wall, key)) continue;
       const name = zoneLabels(wall).get(key)?.name ?? (key === "whole_wall" ? zoneBlockLabel(wall, 1, null).name : "一區");
-      for (const line of lines) if (line.level === "red") add(wall, describe(line), name);
+      for (const line of lines) if (line.level === "red") add(`zone\u0000${describe(line)}`, describe(line), {name, wall});
     }
   }
-  return [...groups.values()].map(({wall, text, names}) =>
-    wall ? `${names.length ? names.join("、") : zoneFaceName(wall)}：${text}` : text);
+  const named = [...groups.values()].filter(group => !group.face && group.names.length);
+  return [...groups.values()].flatMap(({text, names, face}) => {
+    if (!face) return [names.length ? `${names.join("、")}：${text}` : text];
+    return named.some(group => group.text === text && group.walls.has(face)) ? [] : [`${zoneFaceName(face)}：${text}`];
+  });
 }
 function limitsDetails(lines, title = `看是哪幾處（${lines.length}）`) {
   if (!lines.length) return null;

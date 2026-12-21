@@ -48,7 +48,7 @@ def _board(browser: Browser, tmp_path: Path, result: SchemeResult, size: tuple[i
     ``facts``：讀方案的回覆照伺服器真的那一份，再蓋上這幾格（01 帶過來的提醒，由 01 那一段真的寫出來）。"""
     data_dir = tmp_path / "data"
     launcher = launcher or FakeLauncher()
-    finished_search(data_dir, result, body=body, launcher=launcher)
+    finished_search(data_dir, result, body=body, launcher=launcher, compact=True)
     with _serve(data_dir, launcher) as url, _open(browser, "about:blank") as watched:
         page = watched.page
         page.set_viewport_size({"width": size[0], "height": size[1]})

@@ -12,7 +12,7 @@ from aosr.gui.material_editor import user_library_path
 from aosr.materials.library import SCHEMA_VERSION
 from tests.engine._material_list_steps import material_row
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._construction_cases import construction
 from tests.engine.test_material_library_vpr import _panel, _table, _vpr, _wool
@@ -29,7 +29,7 @@ def test_material_tabs_count_folded_rows_and_show_sections_and_curves(tmp_path: 
     """兩頁（設計稿 IAM1／IAM1b）：分頁上的數字＝攤開列出的筆數（示範房、草稿、現成尺寸收起來不算）；分組照種類、順序固定；
     每一列有剖面小圖、吸音小曲線、125 Hz；最佳化材料多一格可調範圍；數據來源與代號收在第三層「細節」。"""
     _sample_library(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         expect(page.get_by_role("tab")).to_have_count(3)
         fixed = page.get_by_role("tab", name=re.compile("指定材料"))
@@ -282,7 +282,7 @@ def test_1247_g_original_wall_preview_names_its_calculation_backing(tmp_path: Pa
     """#1247-g：背後接原牆的構造，清單小曲線是當硬牆算的；曲線旁要照伺服器回的那一句寫出計算條件（跟分區頁同一句），
     清單重讀、預覽走快取那一次也一樣。"""
     entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
         arrangement = page.request.post(f"{base}/api/material-curve", data=entry).json()["arrangement"]
@@ -302,7 +302,7 @@ def test_l5_the_preview_note_looks_like_the_other_small_notes_on_the_row(tmp_pat
     （「我的」）一樣（修前沒有規則，跟著小曲線那一格縮成約 10 px、字色也不一樣）。"""
     entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
     look = "n => { const s = getComputedStyle(n); return [s.color, s.fontSize]; }"
-    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
         # 先照 1247-g 那一題算一次曲線（伺服器第一次算要編譯），清單上的小曲線才在等候時間內畫得出來。

@@ -15,6 +15,7 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._heavy_probe import heavy_probe_slot
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 
 CARRIED = MaterialScattering(value=0.85, source='合成考卷：材料庫那一筆帶的散射')
@@ -39,7 +40,7 @@ def replacements(tmp_path_factory: pytest.TempPathFactory, worker_id: str,
     def produce() -> str:
         directory = tmp_path_factory.mktemp(cache_key)
         output = directory / 'measure.json'
-        env = forward_cpu_pins(child_process_env(threads=1))
+        env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
         with heavy_probe_slot():

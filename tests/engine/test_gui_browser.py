@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import pytest
@@ -137,12 +138,15 @@ NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直�
 @contextmanager
 def _open(browser: Browser, url: str, device_scale_factor: float = 1,
           viewport_width: int = 1400, *, response_path: str | None = None,
-          fake_clock: bool = False, timezone_id: str | None = None) -> Iterator[Watched]:
+          fake_clock: bool = False, timezone_id: str | None = None,
+          wait_until: Literal["load", "domcontentloaded", "networkidle"] = "networkidle") -> Iterator[Watched]:
     """``fake_clock``：導覽前裝上瀏覽器假時鐘（``page.clock``，時間照常走，另可用 ``run_for`` 快轉），
     輪詢考卷用它跳過真等的 5 秒；要在頁面腳本起計時器之前裝，所以只能在這裡、``goto`` 之前。
     ``timezone_id``：釘住瀏覽器的時區（例如 ``Asia/Taipei``），考畫面上的本機時間時不吃跑考卷那台機器的時區。"""
-    page = browser.new_page(viewport={"width": viewport_width, "height": 1100},
-                            device_scale_factor=device_scale_factor, timezone_id=timezone_id)
+    effective_wait: Literal["load", "domcontentloaded", "networkidle"] = "load" if url == "about:blank" else wait_until
+    context = browser.new_context(viewport={"width": viewport_width, "height": 1100},
+                                  device_scale_factor=device_scale_factor, timezone_id=timezone_id)
+    page = context.new_page()
     page.add_init_script(RESULT_MORE_OPEN)  # 結果頁明細先記成打開（_result_more.py）
     page.add_init_script(PLAN_VIEW_PLAN)  # 01 先看平面圖（同一份）
     if fake_clock:
@@ -171,15 +175,15 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
     page.on("response", on_response)
     try:
         if response_path is None:
-            page.goto(url, wait_until="networkidle")
+            page.goto(url, wait_until=effective_wait)
         else:
             # 導覽前掛等待，完整路徑必須相等；A／B 對調或匯出路徑都不能充當預期資料。
             with page.expect_response(lambda response: urlsplit(response.url).path == response_path) as event:
-                page.goto(url, wait_until="networkidle")
+                page.goto(url, wait_until=effective_wait)
             watched.response = event.value
         yield watched
     finally:
-        page.close()
+        context.close()
 
 
 def _save(data_dir: Path, result: SchemeResult) -> None:

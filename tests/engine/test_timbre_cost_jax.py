@@ -15,8 +15,11 @@ from aosr.config.quality_targets import TargetEntry, load_quality_targets
 from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.cost_shapes import shape_cost
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
-from tests.engine._timbre_cost_jax_cases import CATEGORIES, PURPOSE, curves, numpy_costs
+from tests.engine._timbre_cost_jax_cases import (
+    CATEGORIES, PURPOSE, SingleCellPerturbationEvaluator, curves,
+)
 from tests.engine.test_stage_one_objective_jax import _DIFFERENCE_STEP
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -27,8 +30,8 @@ _FLAGS = ("energy_zero", "energy_negative", "energy_nan", "energy_inf", "coverag
           "invalid_sound_speed", "zero_matching_weight", "zero_matching_importance", "no_broadband_support")
 
 
-def _probe(directory: Path, *args: str) -> str:
-    env = child_process_env(threads=1).copy()
+def _probe(directory: Path, *args: str, jax_cache_dir: Path | None = None) -> str:
+    env = child_process_env(threads=1, jax_cache_dir=jax_cache_dir).copy()
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory)
@@ -43,7 +46,9 @@ def _probe(directory: Path, *args: str) -> str:
 @pytest.fixture(scope="session")
 def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str, object]:
     directory = tmp_path_factory.mktemp("timbre-jax")
-    text = shared_json(tmp_path_factory, worker_id, "timbre-jax-cold", lambda: _probe(directory))
+    cache_dir = probe_jax_cache_dir(tmp_path_factory, worker_id)
+    text = shared_json(tmp_path_factory, worker_id, "timbre-jax-cold",
+                       lambda: _probe(directory, jax_cache_dir=cache_dir))
     result = cast(dict[str, object], json.loads(text))
     assert result["x64"] is True
     return result
@@ -53,9 +58,11 @@ def _record(measured: dict[str, object], name: str) -> dict[str, object]:
     return cast(dict[str, dict[str, object]], measured["cases"])[name]
 
 
-def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_jax_tilt(tmp_path: Path) -> None:
+def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_jax_tilt(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """#1784：JAX 建矩陣也只許使用傾斜依賴範圍內的鄰點。"""
-    record = json.loads(_probe(tmp_path, "outside-tilt-dependency"))
+    record = json.loads(_probe(tmp_path, "outside-tilt-dependency",
+                               jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
     (before_hz, before_valid, before_tilt), (after_hz, after_valid, after_tilt) = record["rows"]
     logging.getLogger(__name__).info(
         "傾斜依賴上界=%r Hz\n"
@@ -67,9 +74,11 @@ def test_moving_a_sample_outside_the_tilt_dependency_does_not_change_jax_tilt(tm
     assert before_tilt == after_tilt
 
 
-def test_moving_a_valid_sample_outside_lower_tilt_dependency_does_not_change_jax_tilt(tmp_path: Path) -> None:
+def test_moving_a_valid_sample_outside_lower_tilt_dependency_does_not_change_jax_tilt(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
     """#1784：CPU 雙精度直接與編譯路徑都不准讓下界外鄰距改變有效傾斜。"""
-    record = json.loads(_probe(tmp_path, "outside-lower-tilt-dependency"))
+    record = json.loads(_probe(tmp_path, "outside-lower-tilt-dependency",
+                               jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
     tolerance = max(contract_value(key) for key in _CONTRACTS)
     pairs: list[tuple[float, float]] = []
     for mode, rows in record["modes"].items():
@@ -192,13 +201,17 @@ def test_shape_mismatch_is_flagged_nan_without_poisoning_valid_gradient(measured
 def _central_difference() -> str:
     """每格用真的 numpy 評估器重算；比較 E*dC/dE，沿用第一階段的相對步長。"""
     case = curves()
+    evaluator = SingleCellPerturbationEvaluator(case)
     derivatives = np.empty((len(CATEGORIES), *case.energies.shape))
     for index in np.ndindex(case.energies.shape):
         upper, lower = case.energies.copy(), case.energies.copy()
         step = case.energies[index] * _DIFFERENCE_STEP
         upper[index] += step
         lower[index] -= step
-        derivatives[(slice(None), *index)] = (numpy_costs(case, upper) - numpy_costs(case, lower)) / (2.0 * _DIFFERENCE_STEP)
+        c0, s0, _ = index
+        upper_costs = evaluator.costs_for_cell(c0, s0, upper)
+        lower_costs = evaluator.costs_for_cell(c0, s0, lower)
+        derivatives[(slice(None), *index)] = (upper_costs - lower_costs) / (2.0 * _DIFFERENCE_STEP)
     return json.dumps(derivatives.tolist())
 
 

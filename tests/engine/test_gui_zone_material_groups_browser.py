@@ -11,7 +11,7 @@ from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import choose_fixed, choose_mode
 from tests.engine._construction_cases import construction
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
@@ -413,7 +413,7 @@ def test_the_deepest_for_the_picked_zones_is_written_in_metres_and_only_when_it_
 
 def test_constructions_can_be_assigned_but_only_standalone_ones_can_be_checked(tmp_path: Path, browser: Browser) -> None:
     _prepare(tmp_path)
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         for backing in ("rigid", "air", "zone_wall"):
             doc = construction(backing, id=f"panel_{backing}", label=f"自編面板 {backing}")

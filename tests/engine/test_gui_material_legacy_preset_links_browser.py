@@ -13,7 +13,7 @@ from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.materials.library import SCHEMA_VERSION, OptimizableEntry, load_user_library
 from aosr.materials.search_library import MaterialsRefused, with_user_materials
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import _fields, _list_row, _save, _tuning_sample
 
@@ -40,7 +40,7 @@ def test_a_legacy_entry_with_preset_links_opens_and_is_fixed_by_copy_then_delete
     presets = load_construction_presets(config_path("construction_presets.toml"))
     with pytest.raises(MaterialsRefused):
         with_user_materials(search, presets, load_user_library(library))
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         # ① 材料頁列得出、點得開（可最佳化材料點名字進設計器）。
         row = _list_row(page, base, "optimizable", NAME)
@@ -76,7 +76,7 @@ def test_a_legacy_entry_with_preset_links_is_fixed_by_saving_it_once_in_the_desi
     presets = load_construction_presets(config_path("construction_presets.toml"))
     with pytest.raises(MaterialsRefused):
         with_user_materials(search, presets, load_user_library(library))
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         _list_row(page, base, "optimizable", NAME).locator(".open").click()
         expect(page.locator("#name")).to_have_value(NAME)

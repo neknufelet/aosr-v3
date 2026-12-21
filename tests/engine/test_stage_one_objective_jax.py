@@ -26,6 +26,7 @@ from aosr.scoring.stage_one_score import (
     PRINCIPAL, ROBUSTNESS, StageOneScoreSettings, score_stage_one, stage_one_score_settings,
 )
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import (
     AXIS_HZ, DIRECTIONS, candidate, demo_curve_db, gaussian_db, speaker, tilted_db,
@@ -194,7 +195,7 @@ def _within_contract(actual: FloatArray, expected: FloatArray, tolerance: float,
                 np.all(_contract_fractions(actual, expected, tolerance, line_zero=line_zero) <= 1.0))
 
 
-def _run_probe(directory: Path) -> str:
+def _run_probe(directory: Path, *, jax_cache_dir: Path | None = None) -> str:
     """序列化原始題目，不把 numpy 答案送入子行程；十六進位往返不丟位元。回傳子行程寫出的 JSON 原文。"""
     directory.mkdir(parents=True, exist_ok=True)
     problem = {}
@@ -212,7 +213,7 @@ def _run_probe(directory: Path) -> str:
         }
     problem_path, output_path = directory / "problem.json", directory / "output.json"
     problem_path.write_text(json.dumps(problem), encoding="utf-8")
-    env = child_process_env(threads=1)
+    env = child_process_env(threads=1, jax_cache_dir=jax_cache_dir)
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONDONTWRITEBYTECODE"], env["TMPDIR"] = "1", str(directory)
     process = subprocess.run([sys.executable, str(_PROBE), str(problem_path), str(output_path)],
@@ -228,8 +229,9 @@ def jax_runs(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     #1955：worksteal 把這檔的題分給幾個工人，原本就重算幾次（每次 35～60 秒），雲端 shard-g 因此撞 30 分上限。"""
     directory = (tmp_path_factory.mktemp("stage-one-objective-jax") if worker_id == "master"
                  else tmp_path_factory.getbasetemp().parent / "stage-one-objective-jax-shared")
+    cache_dir = probe_jax_cache_dir(tmp_path_factory, worker_id)
     return cast(dict[str, CaseRun], json.loads(shared_json(tmp_path_factory, worker_id, "stage-one-objective-jax",
-                                                         lambda: _run_probe(directory))))
+                                                         lambda: _run_probe(directory, jax_cache_dir=cache_dir))))
 
 
 def test_identical_flat_curves_have_zero_objective() -> None:

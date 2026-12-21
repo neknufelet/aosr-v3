@@ -18,7 +18,7 @@ from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import show_all_picker_matches, wait_candidates_shown
-from tests.engine._construction_gui_server import real_server
+from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _click_zone, _open_overview, _prepare
@@ -57,7 +57,7 @@ def panel(tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> 
     entries = tuple(entry.model_copy(update={"preset_members": tuple(MEMBERS)}) if entry.id == WOOL else entry
                     for entry in original if entry.id not in replaced)
     monkeypatch.setattr(material_editor, "builtin_entries", lambda: (*entries, *windows))
-    with real_server(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         listing = material_editor.MaterialStore(tmp_path).listing()
@@ -318,7 +318,7 @@ INDEPENDENT = "slotted_wood_typ9_absorber40_gap98"
 def test_depth_filters_panel_and_start_without_losing_saved_choices(tmp_path: Path, browser: Browser) -> None:
     allowed = [WOOL, DEEP_MEMBER, "none"]
     _prepare(tmp_path, _design({"yL": {"z3": {"mode": "search", "allowed": allowed}}}))
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
@@ -344,7 +344,7 @@ def test_depth_filters_panel_and_start_without_losing_saved_choices(tmp_path: Pa
 def test_return_to_saved_depth_repaints_rows_count_and_cost(tmp_path: Path, browser: Browser) -> None:
     allowed = [WOOL, DEEP_MEMBER, INDEPENDENT, "none"]
     _prepare(tmp_path, _design({"yL": {"z3": {"mode": "search", "allowed": allowed, "max_depth_m": 0.2}}}))
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
@@ -370,7 +370,7 @@ def test_mixed_depth_axis_names_each_zone_and_limit(tmp_path: Path, browser: Bro
     zones: dict[str, object] = {key: {"mode": "search", "allowed": [WOOL, "none"], "max_depth_m": cap}
                                 for key, cap in (("z1", 0.12), ("z3", 0.25))}
     _prepare(tmp_path, _design({"yL": zones}))
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         for key in zones:
@@ -386,7 +386,7 @@ def test_mixed_depth_axis_names_each_zone_and_limit(tmp_path: Path, browser: Bro
 def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path, browser: Browser) -> None:
     choices = [WOOL, DEEP_MEMBER, INDEPENDENT, "none"]
     _prepare(tmp_path, _design({"yL": {"z3": {"mode": "search", "allowed": choices, "max_depth_m": 0.2}}}))
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
@@ -420,7 +420,7 @@ def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path,
 
 def test_default_search_candidates_match_the_read_only_wall(tmp_path: Path, browser: Browser) -> None:
     _prepare(tmp_path, _design({"yL": {"z3": {"mode": "search", "max_depth_m": 0.01}}}))
-    with real_server(tmp_path) as base, _open(browser, base) as watched:
+    with shared_real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z3")
