@@ -122,7 +122,6 @@ from typing import cast
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 
 from aosr.config.physics_constants import PhysicsConstants
 
@@ -601,29 +600,36 @@ _PREVALIDATED_INTEGRATION_ANGLES: ContextVar[frozenset[int]] = ContextVar(
 )
 
 
-def validate_angles_deg(angles: object, *, allow_empty: bool = False) -> np.ndarray:
-    """在主機端以純 NumPy 同步檢查入射角陣列（有限且 0 <= θ < 90）。"""
-    array = np.atleast_1d(np.asarray(angles))
-    if array.ndim != 1 or (not allow_empty and array.size == 0):
-        raise ValueError("incidence_angles_deg must be a nonempty scalar or 1D angle grid")
-    if array.size > 0 and not bool(np.all(np.isfinite(array) & (array >= 0) & (array < 90))):
-        raise ValueError("incidence angles must be finite and 0 <= theta < 90 degrees")
-    return array
+def _has_tracer(value: object) -> bool:
+    """回傳值（含 pytree 葉子）是否含 JAX Tracer。"""
+    return any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree.leaves(value))
 
 
-def validate_integration_angles_deg(angles: object) -> np.ndarray:
-    """在主機端以純 NumPy 同步檢查積分角陣列（至少 2 點、有限、0 <= θ < 90、嚴格遞增）。"""
-    array = validate_angles_deg(angles)
-    if array.size < 2:
-        raise ValueError("angular integration requires at least two angles matching the last impedance axis")
-    if not bool(np.all(np.diff(np.deg2rad(array)) > 0)):
-        raise ValueError("integration angles must be strictly increasing")
-    return array
+def _validate_angles_deg(angles: object, *, allow_empty: bool = False) -> jax.Array:
+    """在實際 JAX 型別與運算語意下同步檢查入射角陣列（有限且 0 <= θ < 90）。"""
+    with jax.ensure_compile_time_eval():
+        array = jnp.atleast_1d(jnp.asarray(angles))
+        if array.ndim != 1 or (not allow_empty and array.size == 0):
+            raise ValueError("incidence_angles_deg must be a nonempty scalar or 1D angle grid")
+        if array.size > 0 and not bool(jnp.all(jnp.isfinite(array) & (array >= 0) & (array < 90))):
+            raise ValueError("incidence angles must be finite and 0 <= theta < 90 degrees")
+        return array
+
+
+def _validate_integration_angles_deg(angles: object, *, z_angle: jax.Array | None = None) -> jax.Array:
+    """在實際 JAX 型別與運算語意下同步檢查積分角陣列（至少 2 點、有限、0 <= θ < 90、嚴格遞增）。"""
+    with jax.ensure_compile_time_eval():
+        array = _validate_angles_deg(angles)
+        if array.size < 2 or (z_angle is not None and (z_angle.ndim == 0 or z_angle.shape[-1] != array.size)):
+            raise ValueError("angular integration requires at least two angles matching the last impedance axis")
+        if not bool(jnp.all(jnp.diff(jnp.deg2rad(array)) > 0)):
+            raise ValueError("integration angles must be strictly increasing")
+        return array
 
 
 @contextmanager
-def prevalidated_angles(*arrays: jax.Array, strict_increasing: bool = False) -> Iterator[None]:
-    """暫時標記已由主機端預驗過的動態角度物件（依物件身分，僅限此 with 區塊內）。
+def _prevalidated_angles(*arrays: jax.Array, strict_increasing: bool = False) -> Iterator[None]:
+    """暫時標記已由主機端預驗過的確切角度物件（依物件身分，僅限此 with 區塊內）。
 
     保留對陣列的強參考，避免區塊內 GC 回收後重用 id；未列入的動態 Tracer 仍照舊插入 debug.callback。
     """
@@ -643,11 +649,12 @@ def prevalidated_angles(*arrays: jax.Array, strict_increasing: bool = False) -> 
 
 
 def _require_positive_area(area: jax.Array | float) -> jax.Array:
-    if not isinstance(area, jax.core.Tracer):
-        values = np.asarray(area)
-        if not bool(np.all(np.isfinite(values) & (values > 0))):
-            raise ValueError("radiation_area_m2 must be finite and positive")
-        return jnp.asarray(area)
+    if not _has_tracer(area):
+        with jax.ensure_compile_time_eval():
+            values = jnp.asarray(area)
+            if not bool(jnp.all(jnp.isfinite(values) & (values > 0))):
+                raise ValueError("radiation_area_m2 must be finite and positive")
+            return values
     srad = jnp.asarray(area)
     _require(jnp.all(jnp.isfinite(srad) & (srad > 0)), "radiation_area_m2 must be finite and positive")
     return srad
@@ -665,9 +672,8 @@ def _require(valid: jax.Array, message: str) -> None:
 
 
 def _angles_radians(incidence_angles_deg: jax.Array | float) -> jax.Array:
-    if not isinstance(incidence_angles_deg, jax.core.Tracer):
-        validate_angles_deg(incidence_angles_deg)
-        return jnp.deg2rad(jnp.atleast_1d(jnp.asarray(incidence_angles_deg)))
+    if not _has_tracer(incidence_angles_deg):
+        return jnp.deg2rad(_validate_angles_deg(incidence_angles_deg))
     angles = jnp.atleast_1d(jnp.asarray(incidence_angles_deg))
     if angles.ndim != 1 or angles.size == 0:
         raise ValueError("incidence_angles_deg must be a nonempty scalar or 1D angle grid")
@@ -797,13 +803,8 @@ def trapezoidal_integral(y: jax.Array, x: jax.Array) -> jax.Array:
 
 
 def _integration_angles(z_angle: jax.Array, incidence_angles_deg: jax.Array) -> jax.Array:
-    if not isinstance(incidence_angles_deg, jax.core.Tracer):
-        host_angles = validate_angles_deg(incidence_angles_deg)
-        if host_angles.size < 2 or z_angle.ndim == 0 or z_angle.shape[-1] != host_angles.size:
-            raise ValueError("angular integration requires at least two angles matching the last impedance axis")
-        if not bool(np.all(np.diff(np.deg2rad(host_angles)) > 0)):
-            raise ValueError("integration angles must be strictly increasing")
-        return jnp.deg2rad(jnp.atleast_1d(jnp.asarray(incidence_angles_deg)))
+    if not _has_tracer(incidence_angles_deg):
+        return jnp.deg2rad(_validate_integration_angles_deg(incidence_angles_deg, z_angle=z_angle))
     theta = _angles_radians(incidence_angles_deg)
     if theta.size < 2 or z_angle.ndim == 0 or z_angle.shape[-1] != theta.size:
         raise ValueError("angular integration requires at least two angles matching the last impedance axis")

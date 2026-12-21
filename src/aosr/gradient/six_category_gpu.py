@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Generic, Literal, NamedTuple, TypeVar, cast
 
 import jax
 import jax.numpy as jnp
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 type ScoreArrays = tuple[jax.Array, ...]
 type Kernel = Callable[[jax.Array, ReducedConstants, SixCategoryConstants], tuple[jax.Array, SixCategoryChainAux]]
 type Evaluation = tuple[tuple[jax.Array, SixCategoryChainAux], jax.Array]
+_ResultT = TypeVar("_ResultT")
+type CompiledFn[T] = Callable[[jax.Array, ReducedConstants, ScoreArrays], T]
 
 
 def score_array_names(constants: SixCategoryConstants) -> tuple[str, ...]:
@@ -32,44 +34,115 @@ def score_array_names(constants: SixCategoryConstants) -> tuple[str, ...]:
                  if value.ndim > 0 and value.dtype.kind in 'fc')
 
 
-_SCORE_ANGLES_PREVALIDATED: ContextVar[bool] = ContextVar("_SCORE_ANGLES_PREVALIDATED", default=False)
+class _TrustedScoreAngles(NamedTuple):
+    angles_id: int
+    paris_id: int
 
 
-def score_angles_prevalidated() -> bool:
-    """回傳目前是否在已由主機端預驗過 ScoreArrays 角度欄位的編譯追蹤區塊內。"""
-    return _SCORE_ANGLES_PREVALIDATED.get()
+_TRUSTED_SCORE_ANGLES: ContextVar[tuple[_TrustedScoreAngles, ...]] = ContextVar(
+    "_TRUSTED_SCORE_ANGLES", default=()
+)
+
+
+def _is_trusted_score_angle(array: object, *, kind: Literal["angles", "paris"]) -> bool:
+    """僅當該陣列物件就是產品包裝在當前追蹤中登記的確切角度 Tracer 時才回傳 True。"""
+    trusted = _TRUSTED_SCORE_ANGLES.get()
+    if not trusted:
+        return False
+    target = id(array)
+    return any((item.angles_id if kind == "angles" else item.paris_id) == target for item in trusted)
 
 
 @contextmanager
-def _prevalidated_score_angles() -> Iterator[None]:
-    token = _SCORE_ANGLES_PREVALIDATED.set(True)
+def _trusted_score_angles(angles: object, paris: object) -> Iterator[None]:
+    """於當前追蹤區塊只登記確切的 scoring.angles_deg 與 scoring.paris_angles_deg 兩個物件身分。"""
+    entry = _TrustedScoreAngles(id(angles), id(paris))
+    token = _TRUSTED_SCORE_ANGLES.set((*_TRUSTED_SCORE_ANGLES.get(), entry))
     try:
         yield
     finally:
-        _SCORE_ANGLES_PREVALIDATED.reset(token)
+        _TRUSTED_SCORE_ANGLES.reset(token)
 
 
 def validate_score_angles(constants: SixCategoryConstants) -> None:
-    """在主機端以純 NumPy 嚴格檢查六類常數的 angles_deg 與 paris_angles_deg。"""
-    tmm.validate_angles_deg(constants.angles_deg, allow_empty=True)
-    tmm.validate_integration_angles_deg(constants.paris_angles_deg)
+    """在主機端以實際 JAX 型別嚴格檢查六類常數的 angles_deg 與 paris_angles_deg。"""
+    tmm._validate_angles_deg(constants.angles_deg, allow_empty=True)
+    tmm._validate_integration_angles_deg(constants.paris_angles_deg)
 
 
-def _validate_score_arrays_angles(dynamic_names: tuple[str, ...], score_arrays: ScoreArrays) -> None:
-    """若呼叫端傳入具體 ScoreArrays，同步檢查其中的 angles_deg 與 paris_angles_deg。"""
-    by_name = dict(zip(dynamic_names, score_arrays, strict=True))
-    angles = by_name.get("angles_deg")
-    if angles is not None and not isinstance(angles, jax.core.Tracer):
-        tmm.validate_angles_deg(angles, allow_empty=True)
-    paris = by_name.get("paris_angles_deg")
-    if paris is not None and not isinstance(paris, jax.core.Tracer):
-        tmm.validate_integration_angles_deg(paris)
+def _validate_concrete_angle_pair(angles: jax.Array, paris: jax.Array) -> None:
+    tmm._validate_angles_deg(angles, allow_empty=True)
+    tmm._validate_integration_angles_deg(paris)
+
+
+def _device_score_arrays(constants: SixCategoryConstants, names: tuple[str, ...]) -> ScoreArrays:
+    return tuple(cast(jax.Array, jax.device_put(getattr(constants, name))) for name in names)
 
 
 def double_precision_score_arrays(constants: SixCategoryConstants) -> ScoreArrays:
     """只搬裝置，不降精度；一份供起點與所有候選共用。"""
     validate_score_angles(constants)
-    return tuple(cast(jax.Array, jax.device_put(getattr(constants, name))) for name in score_array_names(constants))
+    return _device_score_arrays(constants, score_array_names(constants))
+
+
+def _angle_field_index(names: tuple[str, ...], field: str) -> int | None:
+    return names.index(field) if field in names else None
+
+
+class _AngleGuardedCompiled(Generic[_ResultT]):
+    """以 O(1) 物件身分比對保護已預驗角度欄位的 JIT 包裝（零常態主機同步、支援 .lower() 與弱參考回收）。"""
+
+    def __init__(
+        self,
+        *,
+        fast: CompiledFn[_ResultT] | None,
+        checked_factory: Callable[[], CompiledFn[_ResultT]],
+        angles_index: int | None,
+        paris_index: int | None,
+        expected_angles: jax.Array | None,
+        expected_paris: jax.Array | None,
+    ) -> None:
+        self._fast = fast
+        self._checked_factory = checked_factory
+        self._checked: CompiledFn[_ResultT] | None = None if fast is not None else checked_factory()
+        self._angles_index = angles_index
+        self._paris_index = paris_index
+        self._expected_angles = expected_angles
+        self._expected_paris = expected_paris
+
+    def _get_checked(self) -> CompiledFn[_ResultT]:
+        if self._checked is None:
+            self._checked = self._checked_factory()
+        return self._checked
+
+    def _select(self, arrays: ScoreArrays) -> CompiledFn[_ResultT]:
+        if self._fast is None:
+            return self._get_checked()
+        if (
+            self._angles_index is not None
+            and self._paris_index is not None
+            and self._expected_angles is not None
+            and self._expected_paris is not None
+        ):
+            angles = arrays[self._angles_index]
+            paris = arrays[self._paris_index]
+            if angles is self._expected_angles and paris is self._expected_paris:
+                return self._fast
+            if tmm._has_tracer(angles) or tmm._has_tracer(paris):
+                return self._get_checked()
+            _validate_concrete_angle_pair(angles, paris)
+            return self._fast
+        return self._get_checked()
+
+    def __call__(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> _ResultT:
+        return self._select(arrays)(theta, reduced, arrays)
+
+    def lower(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> jax.stages.Lowered:
+        selected = cast(
+            Callable[[jax.Array, ReducedConstants, ScoreArrays], jax.stages.Lowered],
+            getattr(self._select(arrays), "lower"),
+        )
+        return selected(theta, reduced, arrays)
 
 
 def double_precision_leaf(value: jax.Array) -> jax.Array:
@@ -81,6 +154,25 @@ def double_precision_leaf(value: jax.Array) -> jax.Array:
     return value
 
 
+def _make_single_kernel(
+    kernel: Kernel,
+    score_constants: SixCategoryConstants,
+    dynamic_names: tuple[str, ...],
+    *,
+    trusted: bool,
+) -> Callable[[jax.Array, ReducedConstants, ScoreArrays], tuple[jax.Array, SixCategoryChainAux]]:
+    def single(theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> tuple[jax.Array, SixCategoryChainAux]:
+        # NamedTuple 的建構型別是 numpy；同形狀的 JAX 追蹤陣列在既有核心直接由 jnp.asarray 消費。
+        bind = cast(Callable[..., SixCategoryConstants], score_constants._replace)
+        scoring = bind(**dict(zip(dynamic_names, arrays, strict=True)))
+        scope = _trusted_score_angles(scoring.angles_deg, scoring.paris_angles_deg) if trusted else nullcontext()
+        with jax.default_matmul_precision('highest'), scope:
+            value, aux = kernel(theta.astype(jnp.float32), reduced, scoring)
+            return value.astype(jnp.float64), jax.tree.map(double_precision_leaf, aux)
+
+    return single
+
+
 class SixCategorySinglePrecisionObjective:
     """θ 先轉 float32；kernel（數值鏈）負責在評分前把五個數值輸入升 complex128。
 
@@ -89,31 +181,64 @@ class SixCategorySinglePrecisionObjective:
     """
 
     def __init__(self, kernel: Kernel, constants: ReducedConstants, score_constants: SixCategoryConstants, *,
-                 device_constants: ReducedConstants | None = None, score_arrays: ScoreArrays | None = None) -> None:
-        validate_score_angles(score_constants)
+                 device_constants: ReducedConstants | None = None, score_arrays: ScoreArrays | None = None,
+                 _trusted_angle_fields: bool = False) -> None:
         self.constants = single_precision_constants(constants) if device_constants is None else device_constants
         self.dynamic_names = score_array_names(score_constants)
-        if score_arrays is None:
-            self.score_arrays = double_precision_score_arrays(score_constants)
+        angles_index = _angle_field_index(self.dynamic_names, "angles_deg")
+        paris_index = _angle_field_index(self.dynamic_names, "paris_angles_deg")
+        expected_angles: jax.Array | None = None
+        expected_paris: jax.Array | None = None
+        can_use_fast = False
+        if _trusted_angle_fields:
+            validate_score_angles(score_constants)
+            self.score_arrays = (
+                _device_score_arrays(score_constants, self.dynamic_names)
+                if score_arrays is None
+                else score_arrays
+            )
+            if angles_index is not None and paris_index is not None:
+                angles = self.score_arrays[angles_index]
+                paris = self.score_arrays[paris_index]
+                if not (tmm._has_tracer(angles) or tmm._has_tracer(paris)):
+                    _validate_concrete_angle_pair(angles, paris)
+                    expected_angles = angles
+                    expected_paris = paris
+                    can_use_fast = True
         else:
-            _validate_score_arrays_angles(self.dynamic_names, score_arrays)
-            self.score_arrays = score_arrays
+            self.score_arrays = (
+                _device_score_arrays(score_constants, self.dynamic_names)
+                if score_arrays is None
+                else score_arrays
+            )
 
-        def single(theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> tuple[jax.Array, SixCategoryChainAux]:
-            # NamedTuple 的建構型別是 numpy；同形狀的 JAX 追蹤陣列在既有核心直接由 jnp.asarray 消費。
-            bind = cast(Callable[..., SixCategoryConstants], score_constants._replace)
-            scoring = bind(**dict(zip(self.dynamic_names, arrays, strict=True)))
-            with jax.default_matmul_precision('highest'), _prevalidated_score_angles():
-                value, aux = kernel(theta.astype(jnp.float32), reduced, scoring)
-                return value.astype(jnp.float64), jax.tree.map(double_precision_leaf, aux)
-
-        self.forward = jax.jit(single)
-        self.compiled = jax.jit(jax.value_and_grad(single, has_aux=True))
+        fast_single = (
+            _make_single_kernel(kernel, score_constants, self.dynamic_names, trusted=True)
+            if can_use_fast
+            else None
+        )
+        checked_single = _make_single_kernel(kernel, score_constants, self.dynamic_names, trusted=False)
+        self.forward: _AngleGuardedCompiled[tuple[jax.Array, SixCategoryChainAux]] = _AngleGuardedCompiled(
+            fast=None if fast_single is None else cast("CompiledFn[tuple[jax.Array, SixCategoryChainAux]]", jax.jit(fast_single)),
+            checked_factory=lambda: cast("CompiledFn[tuple[jax.Array, SixCategoryChainAux]]", jax.jit(checked_single)),
+            angles_index=angles_index,
+            paris_index=paris_index,
+            expected_angles=expected_angles,
+            expected_paris=expected_paris,
+        )
+        self.compiled: _AngleGuardedCompiled[Evaluation] = _AngleGuardedCompiled(
+            fast=None if fast_single is None else cast("CompiledFn[Evaluation]", jax.jit(jax.value_and_grad(fast_single, has_aux=True))),
+            checked_factory=lambda: cast("CompiledFn[Evaluation]", jax.jit(jax.value_and_grad(checked_single, has_aux=True))),
+            angles_index=angles_index,
+            paris_index=paris_index,
+            expected_angles=expected_angles,
+            expected_paris=expected_paris,
+        )
         self.aosr_compiled_evaluator = self.evaluate
 
     def __call__(self, theta: jax.Array) -> tuple[jax.Array, SixCategoryChainAux]:
-        return cast('tuple[jax.Array, SixCategoryChainAux]', self.forward(theta, self.constants, self.score_arrays))
+        return self.forward(theta, self.constants, self.score_arrays)
 
     def evaluate(self, theta: jax.Array) -> Evaluation:
         """搜尋共用的值／aux／梯度入口；外部 θ 與梯度維持雙精度。"""
-        return cast(Evaluation, self.compiled(theta, self.constants, self.score_arrays))
+        return self.compiled(theta, self.constants, self.score_arrays)
