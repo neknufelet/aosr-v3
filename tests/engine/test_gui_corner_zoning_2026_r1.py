@@ -471,3 +471,49 @@ def test_engine_corner_zone_sentences_are_retold_with_face_names() -> None:
         assert sentence is not None and any(code in sentence for code in CORNER_CODES), sentence
         told = plain_plan_message(sentence)
         assert face in told and not any(code in told for code in (*CORNER_CODES, "corner_zones")), told
+
+
+# ---- R2 擋項 B：兩邊一起畫時，這一角原本就有、這一次沒動的舊框鏡過去也要比對面框外 ----
+
+@pytest.mark.parametrize("kind", ["material", "practice"])
+@pytest.mark.parametrize(("front", "ends", "side"), PAIRS)
+def test_drawing_both_sides_checks_untouched_old_boxes_against_the_twin(tmp_path: Path, front: Front, ends: str,
+                                                                        side: str, kind: str) -> None:
+    """R2 審查擋項 B：這一角原本有一個蓋滿整面寬的下框；對面那一角改切成只有靠端那一小塊（u 0～0.38 m、v 0～1.2 m）一框，
+    那一小塊貼棉（material）、或材料一樣只是固定做法（practice），其餘交給搜尋。開著兩邊一起畫、留著下框、在上面多畫一框
+    → 只切這一角、講一句白話（不露代號），對面那一小塊原本的東西不動；修前沒動的下框鏡過去整塊放過，兩面一起回、
+    對面那一小塊被換成搜尋那一區。對照：兩邊本來配成一對再多畫一框、對面沒切過，照樣兩面一起抄。"""
+    from aosr.gui.wall_words import CORNER_WORDS
+    from tests.engine._corner_zoning_2026_room import corner_design, wool
+
+    ends_ = cast("Literal['front', 'back']", ends)
+    corner, twin = f"{ends}_{side}", f"{ends}_{'right' if side == 'left' else 'left'}"
+    design = cast(dict[str, dict[str, object]], corner_design(ends_)["zones"])
+    upper: dict[str, object] = {"id": "z2", "u_m": [0.6, 0.97], "v_m": [1.4, 2.8]}
+    with _client(tmp_path) as client:
+        doc = zoned_document(front, ends_)
+        kept = {key: _zones(doc)[corner][0][key] for key in ("id", "u_m", "v_m")}
+        status, small = _post(client, "/api/corner-zone-cut", {"scheme": doc, "corner": twin, "mirror": False,
+                                                              "boxes": [{"id": "z1", "u_m": [0.0, 0.38], "v_m": [0.0, 1.2]}]})
+        assert status == 200, small
+        cells = cast(list[dict[str, object]], cast(dict[str, dict[str, object]], small["walls"])[twin]["zones"])
+        _zones(doc)[twin] = cells
+        for cell in cells:
+            if cell["id"] == "z1" and kind == "material":
+                cell["material"] = wool(doc)
+        fixed = "z1" if kind == "practice" else None
+        settings = {corner: design[corner], twin: {cell["id"]: {"mode": "fixed" if cell["id"] == fixed else "search"}
+                                                   for cell in cells}}
+        reply = _cut(client, doc, corner, [kept, upper], settings)
+        text = cast(str, reply.get("message", ""))
+        assert list(cast(dict[str, object], reply["walls"])) == [corner], (front, corner, reply.get("walls"))
+        assert CORNER_WORDS[twin] in text and CORNER_WORDS[corner] in text, text
+        assert not any(code in text for code in CORNER_CODES), text
+        for name, source, sent in (("paired", zoned_document(front, ends_), design), ("uncut", zoned_document(front, ends_), {})):
+            if name == "uncut":
+                del _zones(source)[twin]
+            both = _cut(client, source, corner, [kept, upper], {**sent, corner: design[corner]})
+            walls = cast(dict[str, dict[str, object]], both["walls"])
+            assert set(walls) == {corner, twin} and "message" not in both, (name, both.get("message"))
+            if name == "paired":
+                assert cast(dict[str, str], walls[twin]["inherited"])["z1"] == "z1", walls[twin]["inherited"]

@@ -196,9 +196,26 @@ def _paired(document: Mapping[str, object], corner: str, before: Sequence[dict[s
     return found
 
 
+def _untouched(document: Mapping[str, object], corner: str, source: Mapping[str, object],
+               width: float, height: float) -> tuple[set[str], set[str]]:
+    """這一刀沒動到的框（不含自動補的）：改後還在改前同一個位置（只認位置、同 :func:`_paired` 的容差）。回（改後的代號、
+    改前的代號）。這幾個框鏡過去不算這一次畫的，框外比對照樣要比（#2063 R2 擋項 B：修前這一角原本就有、跟對面不對稱的
+    舊框也一起放過，對面那一塊原本貼的棉被換成搜尋、照樣回成功）。"""
+    tol = plan_limits().tolerance_m
+    before = [(_key(entry), _span(entry, width, height)) for entry in corner_entries(document, corner)
+              if entry.get("area") != "whole_wall" and not is_fill_id(_key(entry))]
+    filled = set(cast(list[str], source["filled_ids"]))
+    after = [(cast(str, zone["id"]), _span(zone, width, height)) for zone in cast(list[dict[str, object]], source["zones"])
+             if zone["id"] not in filled]
+    same = [(new, old) for new, (nu, nv) in after for old, (ou, ov) in before
+            if all(abs(x - y) <= tol for x, y in zip((*nu, *nv), (*ou, *ov)))]
+    return {new for new, _ in same}, {old for _, old in same}
+
+
 def _loses(before: Sequence[dict[str, object]], after: Sequence[dict[str, object]], inherited: Mapping[str, str],
            settings: Mapping[str, object], spared: Sequence[_Span], size: tuple[float, float]) -> bool:
-    """抄到對面之後，``spared``（這一刀鏡過去的框、與跟這一角改前的框配成一對的舊框）以外有沒有哪裡的材料、散射或做法變了
+    """抄到對面之後，``spared``（這一刀新增、搬動的框鏡過去的位置，與跟這一角搬走、刪掉的框配成一對的舊框）以外有沒有哪裡的
+    材料、散射或做法變了
     （同直牆 ``zone_edit.changes_outside`` 的逐格比中心，另比 03 記的做法；斜牆直接比，不借直牆的尺寸）。"""
     width, height = size
     spans = [_span(entry, width, height) for entry in (*before, *after)]
@@ -256,8 +273,10 @@ def mirror_corner(document: Mapping[str, object], corner: str, source: dict[str,
         surface = {name: deepcopy(value) for name, value in by_key[key].items() if name in ("material", "scattering")}
         zones.append({"area": "rectangle", "id": cell.id, "u_m": list(cell.u_m), "v_m": list(cell.v_m), **surface})
         inherited[cell.id] = key
-    spared = [(cell.u_m, cell.v_m) for cell in mirrored if cell.id not in filled_ids]
-    spared += [_span(by_key[key], widths[twin], room.Lz) for key in paired.values()]
+    # 放過的只有這一刀真的新增、搬動的框，與跟這一角搬走或刪掉的框配成一對的對面舊框；沒動到的框鏡過去照樣比框外。
+    kept_new, kept_old = _untouched(document, corner, source, widths[corner], room.Lz)
+    spared = [(cell.u_m, cell.v_m) for cell in mirrored if cell.id not in filled_ids and cell.id not in kept_new]
+    spared += [_span(by_key[key], widths[twin], room.Lz) for mine, key in paired.items() if mine not in kept_old]
     if _loses(before, zones, inherited, (settings or {}).get(twin) or {}, spared, (widths[twin], room.Lz)):
         return (f"{CORNER_WORDS[twin]}原本的分區跟這一刀對不上，抄過去會改掉框外原本的材料或做法；"
                 f"只切了{CORNER_WORDS[corner]}，{CORNER_WORDS[twin]}要的話請自己畫")

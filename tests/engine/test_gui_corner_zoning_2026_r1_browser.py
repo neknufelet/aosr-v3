@@ -32,7 +32,7 @@ from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _serve
 from tests.engine.test_gui_browser import browser as browser
-from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _face, _input_settled
+from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _drag, _face, _input_settled
 from tests.engine.test_gui_corner_zoning_2026_r1 import four_corners
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_overview_tasks_browser import _settled
@@ -314,3 +314,44 @@ def test_a_chamfer_change_is_saved_even_when_the_corner_resize_answers_late(tmp_
             assert page.evaluate(_FORM) == before
             now = seen.disk()
             assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1])
+
+
+# ---- R2 擋項 B：03 兩邊一起畫，這一角留著原本的下框再多畫一框，對面框外原本貼的棉與做法不能被換掉 ----
+
+def test_drawing_both_sides_keeps_the_twin_wool_outside_an_untouched_old_box(tmp_path: Path, browser: Browser) -> None:
+    """R2 審查擋項 B（同審查 ``multibox.py``、``extra_ui.py``）：左前斜牆原本切成上下兩區（下面那一區蓋滿整面寬）；右前斜牆
+    只在靠前牆那一小塊（u 0～0.38 m、v 0～1.2 m）一框，貼棉、固定，其餘交給搜尋。03 開著兩邊一起畫、在左前斜牆上面
+    多畫一框：只切左前斜牆、講一句白話（不露代號），右前斜牆的分區、貼的棉與做法在磁碟上一個字都不變；修前左前那一個
+    沒動的下框鏡過去整塊放過，右前那一小塊的棉被換成搜尋那一區、默默存走。"""
+    from aosr.gui.corner_zone_edit import cut_corner
+    from aosr.gui.zone_edit import CutBox
+    from tests.engine._corner_zoning_2026_room import wool
+
+    name, source, twin = "demo-r2-lopsided", "front_left", "front_right"
+    doc = zoned_document(scheme_id=name)
+    zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], cast(Doc, doc["scene"])["plan"])["corner_zones"])
+    cells = cast(list[dict[str, object]], cut_corner(doc, twin, [CutBox(id="z1", u_m=(0.0, 0.38), v_m=(0.0, 1.2))])["zones"])
+    for cell in cells:
+        if cell["id"] == "z1":
+            cell["material"] = wool(doc)
+    zones[twin] = cells
+    mine = cast(dict[str, object], corner_design()["zones"])[source]
+    design: Doc = {"scheme_id": name, "zones": {source: mine, twin: {
+        cast(str, cell["id"]): {"mode": "fixed" if cell["id"] == "z1" else "search"} for cell in cells}}}
+    with _page(tmp_path, browser, doc, design) as seen:
+        page = seen.page
+        before = seen.disk()
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        if not page.evaluate("window.zoneSymmetry.isOn()"):
+            page.locator("#zone-symmetry-on").click()
+            _settled(page)
+        assert _drag(page, source, (0.49, 1.48), (0.95, 2.65)) == 200
+        expect(page.locator("#elevation-note")).to_contain_text("只切了左前斜牆")
+        assert page.evaluate(_CODES) == [], "03 看得到角名代號"
+        wait_autosaved(page)
+        now = seen.disk()
+        stored = json.loads(now[0])["scene"]["plan"]["corner_zones"]
+        assert stored[twin] == json.loads(before[0])["scene"]["plan"]["corner_zones"][twin]
+        assert _modes(now[1])[twin] == _modes(before[1])[twin]
+        assert len(stored[source]) > len(json.loads(before[0])["scene"]["plan"]["corner_zones"][source]), stored[source]
