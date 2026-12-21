@@ -403,3 +403,50 @@ def test_plan_check_words_for_corner_zones_name_the_face_not_the_code(tmp_path: 
             shown = _shown(cast(dict[str, object], reply.json())["problems"])
             assert any(face in text for text in shown), (name, shown)
             assert not [text for text in shown if any(code in text for code in (*CORNER_CODES, "corner_zones"))], (name, shown)
+
+
+# ---- 第 4 項：03「兩邊一起畫」不能蓋掉對面那一角框外原本的材料或做法 ----
+
+def _cut(client: TestClient, doc: Doc, corner: str, boxes: list[dict[str, object]],
+         settings: dict[str, object]) -> dict[str, object]:
+    status, reply = _post(client, "/api/corner-zone-cut", {"scheme": doc, "corner": corner, "boxes": boxes, "mirror": True,
+                                                          "zone_settings": settings})
+    assert status == 200, reply
+    return reply
+
+
+@pytest.mark.parametrize("kind", ["material", "practice"])
+@pytest.mark.parametrize(("front", "ends", "side"), PAIRS)
+def test_drawing_both_sides_never_overwrites_the_twin_outside_the_box(tmp_path: Path, front: Front, ends: str,
+                                                                       side: str, kind: str) -> None:
+    """這一角沒切過、對面那一角已切成上下兩區：在這一角畫一條直的框、開著兩邊一起畫。對面下面那一區貼棉（材料不同），
+    或材料一樣只是做法不同（下面固定、上面交給搜尋），抄過去都會改到對面框外原本的 → 只切這一角、講一句白話（不露代號）；
+    修前照中心點認材料，對面下面那一區被整塊換掉、照樣回成功。對照：對面沒切過照抄；兩邊本來同步，搬框、刪框照抄、
+    對面的區照它自己的代號沿用做法。"""
+    from aosr.gui.wall_words import CORNER_WORDS
+    from tests.engine._corner_zoning_2026_room import LOW_BOX, SIDE_BOX, corner_design, document
+
+    ends_ = cast("Literal['front', 'back']", ends)
+    corner, twin = f"{ends}_{side}", f"{ends}_{'right' if side == 'left' else 'left'}"
+    design = cast(dict[str, dict[str, object]], corner_design(ends_)["zones"])
+    box = [SIDE_BOX.model_dump(mode="json")]
+    with _client(tmp_path) as client:
+        for source in ((treated_document if kind == "material" else zoned_document)(front, ends_),):
+            del _zones(source)[corner]
+            reply = _cut(client, source, corner, box, {twin: design[twin]})
+            text = cast(str, reply.get("message", ""))
+            assert list(cast(dict[str, object], reply["walls"])) == [corner], (front, corner, reply.get("walls"))
+            assert CORNER_WORDS[twin] in text and CORNER_WORDS[corner] in text, text
+            assert not any(code in text for code in CORNER_CODES), text
+        plain = _cut(client, document(front, ends_), corner, box, {})
+        assert set(cast(dict[str, object], plain["walls"])) == {corner, twin} and "message" not in plain
+        synced = zoned_document(front, ends_)
+        lower = [{**LOW_BOX.model_dump(mode="json"), "v_m": [0.0, 1.0]}]
+        for boxes in (lower, []):
+            reply = _cut(client, synced, corner, boxes, design)
+            walls = cast(dict[str, dict[str, object]], reply["walls"])
+            assert set(walls) == {corner, twin} and "message" not in reply, (boxes, reply.get("message"))
+            source_cells = [(zone["id"], zone["v_m"]) for zone in cast(list[dict[str, object]], walls[corner]["zones"])]
+            assert [(zone["id"], zone["v_m"]) for zone in cast(list[dict[str, object]], walls[twin]["zones"])] == source_cells
+            if boxes:
+                assert walls[twin]["inherited"] == {"z1": "z1", "auto1": "auto1"}, walls[twin]["inherited"]

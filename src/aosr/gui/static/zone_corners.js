@@ -53,9 +53,13 @@ function cornerLooksWhole(wall) {
   const zones = cornerZonesOf(wall);
   return !zones || zones.length === 1;
 }
+// 對面那一角（「兩邊一起畫」抄過去的那一面；同伺服器 stage_three_plan.MIRROR_CORNER）。
+const CORNER_TWIN = {front_left: "front_right", front_right: "front_left", back_left: "back_right", back_right: "back_left"};
 // 交伺服器切一面斜牆（mirror：兩邊一起畫）。成功回 {walls, message}；切不成回 {error, thin}。
+// 兩邊一起畫時對面那一角記的做法也帶去：伺服器要看抄過去會不會改掉對面框外原本的做法（#2063 R1 第 4 項）。
 async function requestCornerCut(document_, wall, boxes, mirror) {
-  const settings = Object.entries(zoneDesign?.zones ?? {}).filter(([face, zones]) => face === wall && zones && Object.keys(zones).length);
+  const faces = mirror ? [wall, CORNER_TWIN[wall]] : [wall];
+  const settings = Object.entries(zoneDesign?.zones ?? {}).filter(([face, zones]) => faces.includes(face) && zones && Object.keys(zones).length);
   const {response, data} = await reply(fetch("/api/corner-zone-cut", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({scheme: document_, corner: wall, boxes, mirror, ...(settings.length ? {zone_settings: Object.fromEntries(settings)} : {})})}));
   return response.ok ? data : {error: data.display_error || data.error, thin: data.thin ?? []};

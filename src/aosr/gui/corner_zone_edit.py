@@ -5,7 +5,8 @@
 整面變成一區蓋滿整面的矩形（老闆 12 月拍板 B：``corner_materials`` 只留給 01 的初始原牆）。
 
 「兩邊一起畫」：座標照第一棒的 ``stage_three_plan.mirrored_corner_zones`` 抄到對面那一角（前左↔前右、後左↔後右），
-每一區沿用對面那一角原本那個位置的材料；兩面斜牆寬不一樣就只切這一面，講一句白話。
+對面原本配成一對的框沿用它自己的材料與做法，其餘沿用那個位置原本的那一區；兩面斜牆寬不一樣、或抄過去會改到對面框外
+原本的材料或做法，就只切這一面，講一句白話。
 
 斜牆寬改了（01 改切角）：分區照比例縮放，外緣照樣貼齊；那一角不再切出斜牆，分區拿掉並講一句。
 """
@@ -29,7 +30,7 @@ from aosr.physics.report_plan import (
     shell_snap_m,
 )
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.physics.zone_fill import FILL_PREFIX, is_fill_id
 from aosr.reporting.stage_three_plan import MIRROR_CORNER, mirrored_corner_zones
 
 # 整面斜牆變成一區時那一區的代號（自動補滿的那一種，畫面照樣叫整面那一塊的號碼）。
@@ -146,20 +147,90 @@ def cut_corner(document: Mapping[str, object], corner: str, boxes: Sequence[CutB
     return _as_rectangles(cut, width, height)
 
 
+type _Span = tuple[tuple[float, float], tuple[float, float]]
+
+
 def _center_key(entries: Sequence[dict[str, object]], u: float, v: float) -> tuple[str, dict[str, object]]:
     """對面那一角原本在這一點的那一區（代號、材料與散射）。"""
     for entry in entries:
         if entry.get("area") == "whole_wall":
             return WHOLE_WALL_KEY, entry
-        (u0, u1), (v0, v1) = cast(tuple[tuple[float, float], tuple[float, float]], (entry["u_m"], entry["v_m"]))
+        (u0, u1), (v0, v1) = cast(_Span, (entry["u_m"], entry["v_m"]))
         if u0 <= u <= u1 and v0 <= v <= v1:
             return cast(str, entry["id"]), entry
     return WHOLE_WALL_KEY, entries[0]
 
 
-def mirror_corner(document: Mapping[str, object], corner: str, source: dict[str, object]) -> dict[str, object] | str:
-    """「兩邊一起畫」：這一角切好的分區照左右鏡射抄到對面那一角（座標照 ``mirrored_corner_zones``，材料沿用對面那一角
-    原本那個位置的）。抄不過去（對面沒切斜牆、兩面寬不一樣）回一句白話。"""
+def _span(entry: Mapping[str, object], width: float, height: float) -> _Span:
+    if entry.get("area") == "whole_wall":
+        return (0.0, width), (0.0, height)
+    u, v = cast(list[float], entry["u_m"]), cast(list[float], entry["v_m"])
+    return (u[0], u[1]), (v[0], v[1])
+
+
+def _key(entry: Mapping[str, object]) -> str:
+    return WHOLE_WALL_KEY if entry.get("area") == "whole_wall" else cast(str, entry["id"])
+
+
+def _look(entry: Mapping[str, object]) -> tuple[object, object]:
+    return entry.get("material"), entry.get("scattering")
+
+
+def _paired(document: Mapping[str, object], corner: str, before: Sequence[dict[str, object]],
+            widths: Mapping[str, float], height: float) -> dict[str, str]:
+    """這一角改前畫的每一個框（不含自動補的）→ 對面那一角跟它剛好鏡像的那一個舊框的代號（兩邊原本就配成一對的）。
+    只認位置、不認代號：對面剛好有一個同名卻在別處的框，不算一對（不然要放過的正是要被蓋掉的那一塊）。"""
+    tol, twin = plan_limits().tolerance_m, MIRROR_CORNER[corner]
+    found: dict[str, str] = {}
+    for entry in corner_entries(document, corner):
+        if entry.get("area") == "whole_wall" or is_fill_id(_key(entry)):
+            continue
+        (u0, u1), v = _span(entry, widths[corner], height)
+        moved = tuple(widths[twin] if abs(value - widths[corner]) <= tol else value for value in (u0, u1))
+        for old in before:
+            if old.get("area") == "whole_wall" or is_fill_id(_key(old)):
+                continue
+            (a0, a1), b = _span(old, widths[twin], height)
+            if all(abs(x - y) <= tol for x, y in zip((*moved, *v), (a0, a1, *b))):
+                found[_key(entry)] = _key(old)
+    return found
+
+
+def _loses(before: Sequence[dict[str, object]], after: Sequence[dict[str, object]], inherited: Mapping[str, str],
+           settings: Mapping[str, object], spared: Sequence[_Span], size: tuple[float, float]) -> bool:
+    """抄到對面之後，``spared``（這一刀鏡過去的框、與跟這一角改前的框配成一對的舊框）以外有沒有哪裡的材料、散射或做法變了
+    （同直牆 ``zone_edit.changes_outside`` 的逐格比中心，另比 03 記的做法；斜牆直接比，不借直牆的尺寸）。"""
+    width, height = size
+    spans = [_span(entry, width, height) for entry in (*before, *after)]
+    us = sorted({0.0, width, *(edge for span in (*spans, *spared) for edge in span[0])})
+    vs = sorted({0.0, height, *(edge for span in (*spans, *spared) for edge in span[1])})
+
+    def at(entries: Sequence[dict[str, object]], u: float, v: float) -> dict[str, object] | None:
+        for entry in entries:
+            (a, b), (c, d) = _span(entry, width, height)
+            if a < u < b and c < v < d:
+                return entry
+        return None
+
+    for (u0, u1), (v0, v1) in ((pair_u, pair_v) for pair_u in zip(us, us[1:]) for pair_v in zip(vs, vs[1:])):
+        u, v = (u0 + u1) / 2, (v0 + v1) / 2
+        if any(a < u < b and c < v < d for (a, b), (c, d) in spared):
+            continue
+        old, new = at(before, u, v), at(after, u, v)
+        if old is None or new is None:
+            continue
+        came_from = inherited.get(_key(new), _key(new))
+        if _look(old) != _look(new) or settings.get(_key(old)) != settings.get(came_from):
+            return True
+    return False
+
+
+def mirror_corner(document: Mapping[str, object], corner: str, source: dict[str, object],
+                  settings: Mapping[str, Mapping[str, object]] | None = None) -> dict[str, object] | str:
+    """「兩邊一起畫」：這一角切好的分區照左右鏡射抄到對面那一角（座標照 ``mirrored_corner_zones``）。對面原本跟這一角
+    配成一對的框沿用它自己的材料與做法，其餘照那個位置原本的那一區。抄不過去（對面沒切斜牆、兩面寬不一樣），或抄過去
+    會改到框外原本的材料、散射或 03 記的做法（``settings`` 要帶對面那一角的），回一句白話、只切這一面
+    （同直牆「翻過去重切對面時，會改到框外別的區的材料」；修前照中心點認材料，對面框外貼的東西被默默蓋掉，#2063 R1 第 4 項）。"""
     _, room, widths = _plan(document)
     twin = MIRROR_CORNER[corner]
     if twin not in widths:
@@ -173,14 +244,24 @@ def mirror_corner(document: Mapping[str, object], corner: str, source: dict[str,
     except ValueError:
         return f"{CORNER_WORDS[twin]}跟這一面寬度不一樣，只切了{CORNER_WORDS[corner]}"
     before = corner_entries(document, twin)
+    by_key = {_key(entry): entry for entry in before}
+    filled_ids = cast(list[str], source["filled_ids"])
+    paired = _paired(document, corner, before, widths, room.Lz)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for cell in mirrored:
-        key, entry = _center_key(before, (cell.u_m[0] + cell.u_m[1]) / 2, (cell.v_m[0] + cell.v_m[1]) / 2)
-        surface = {name: deepcopy(value) for name, value in entry.items() if name in ("material", "scattering")}
+        key = None if cell.id in filled_ids else paired.get(cell.id)
+        if key is None:
+            key, _ = _center_key(before, (cell.u_m[0] + cell.u_m[1]) / 2, (cell.v_m[0] + cell.v_m[1]) / 2)
+        surface = {name: deepcopy(value) for name, value in by_key[key].items() if name in ("material", "scattering")}
         zones.append({"area": "rectangle", "id": cell.id, "u_m": list(cell.u_m), "v_m": list(cell.v_m), **surface})
         inherited[cell.id] = key
-    filled = [cell.id for cell in mirrored if cell.id in cast(list[str], source["filled_ids"])]
+    spared = [(cell.u_m, cell.v_m) for cell in mirrored if cell.id not in filled_ids]
+    spared += [_span(by_key[key], widths[twin], room.Lz) for key in paired.values()]
+    if _loses(before, zones, inherited, (settings or {}).get(twin) or {}, spared, (widths[twin], room.Lz)):
+        return (f"{CORNER_WORDS[twin]}原本的分區跟這一刀對不上，抄過去會改掉框外原本的材料或做法；"
+                f"只切了{CORNER_WORDS[corner]}，{CORNER_WORDS[twin]}要的話請自己畫")
+    filled = [cell.id for cell in mirrored if cell.id in filled_ids]
     return {"zones": zones, "filled_ids": filled, "inherited": inherited}
 
 
@@ -258,7 +339,7 @@ async def corner_zone_cut(request: Request) -> Response:
         walls: dict[str, object] = {body.corner: cut}
         reply: dict[str, object] = {"walls": walls}
         if body.mirror:
-            twin = mirror_corner(body.scheme, body.corner, cut)
+            twin = mirror_corner(body.scheme, body.corner, cut, body.zone_settings)
             if isinstance(twin, str):
                 reply["message"] = twin
             else:
