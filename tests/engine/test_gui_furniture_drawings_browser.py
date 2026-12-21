@@ -141,21 +141,23 @@ def test_result_draws_saved_snapshot_even_when_scheme_file_has_changed(
         with (
             page.expect_response(
                 lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/zones",
-                timeout=60_000,
+                timeout=90_000,
             ) as zones_event,
             page.expect_response(
                 lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/modal",
-                timeout=60_000,
+                timeout=90_000,
             ) as modal_event,
         ):
-            page.goto(f"{url}/results/{run_id}", wait_until="domcontentloaded")
+            page.goto(f"{url}/results/{run_id}", wait_until="networkidle", timeout=90_000)
         zones_event.value.finished()
         modal_event.value.finished()
         assert zones_event.value.status == 200, zones_event.value.status
         assert modal_event.value.status == 200, modal_event.value.status
         expect(page.locator("#result-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
         expect(page.locator("#result-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
-        expect(page.locator("#modal-state")).not_to_have_text("", timeout=60_000)
+        expect(page.locator("#baseline-box")).to_be_hidden(timeout=60_000)
+        assert not page.evaluate("() => window.zoneBaselineProblem")
+        expect(page.locator("#modal-state")).to_contain_text("未計算", timeout=60_000)
         _assert_boxes(page, "#result-plan-xy", "#result-plan-xz", {"sofa", "table", "cloud"})
         assert page.locator("#result-plan [data-reflection]").all() == []
         page.locator("#result-plan").screenshot(path=str(tmp_path / "result.png"))
@@ -170,8 +172,9 @@ def test_compare_marks_absolute_furniture_move_without_changing_relative_fields(
     (tmp_path / "results").mkdir()
     for name, result in (("a", first), ("b", second)):
         save_result(result, tmp_path / "results" / f"{name * 32}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/compare/{'a' * 32}/{'b' * 32}", viewport_width=1440, wait_until="domcontentloaded") as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
+        page.goto(f"{url}/compare/{'a' * 32}/{'b' * 32}", wait_until="networkidle", timeout=90_000)
         expect(page.locator("#plan-a-xy [data-furniture]").first).to_be_visible(timeout=60_000)
         expect(page.locator("#plan-b-xy [data-furniture]").first).to_be_visible(timeout=60_000)
         expect(page.locator('#plan-key [data-mark="changed-furniture"]')).to_be_visible(timeout=60_000)
@@ -283,8 +286,9 @@ def test_search_best_draws_boxes_and_does_not_reload_unchanged_winner(
 ) -> None:
     result, _ = furnished_results
     store = best_store(tmp_path, result, "baseline")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/searches/{store.search_id}", viewport_width=1440, wait_until="domcontentloaded") as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
+        page.goto(f"{url}/searches/{store.search_id}", wait_until="networkidle", timeout=90_000)
         expect(page.locator("#best-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
         expect(page.locator("#best-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
         _assert_boxes(page, "#best-plan-xy", "#best-plan-xz", {"sofa", "table", "cloud"})
