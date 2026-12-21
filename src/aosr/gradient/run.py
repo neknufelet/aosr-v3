@@ -99,12 +99,15 @@ from aosr.materials.search_library import (
     PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
     with_user_presets,
 )
-from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, scheme_patch_keys, surface_ids)
+from aosr.gradient.boundary import (
+    BoundaryKey, material_keys, named_materials, scheme_corner_scattering, scheme_patch_keys, surface_ids,
+)
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
+from aosr.reporting.stage_three_plan import checked_corner_ties
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
@@ -393,10 +396,11 @@ def load_problem(project: GradientProject) -> GradientProblem:
     if single:
         device_constants = single_precision_constants(reduced_constants(model)) if groups is None else merged_device_constants(model, groups)
     score_arrays = double_precision_score_arrays(six) if single else None
+    corners = scheme_corner_scattering(scheme)
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
         device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
-        patch_groups=groups)
+        patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
@@ -404,7 +408,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
             device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
-            patch_groups=groups)
+            patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
 
     zone_ranges = expanded_ranges(project.ranges, names)
     context = TemplateContext(settings, table, named_materials(kept),
@@ -412,6 +416,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               max_depths=project.max_depths, allowed=project_allowed(project, names), ties=project.ties,
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
+    checked_corner_ties(scheme.scene.plan, scheme.scene.room_m, project.ties)  # 斜牆分區只准左右對稱成對（#2026 第二棒）
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
                               ties=project.ties, ranges=zone_ranges, table=table, program_fingerprint=project.program_fingerprint),
                            kept, context, _project_identity(project, scheme))

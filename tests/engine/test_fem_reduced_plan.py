@@ -29,7 +29,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import fem_reduced as reduced
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.fem_helmholtz import Impedance, P2Operators
-from aosr.physics.fem_reduced_boundary import boundary_patches
+from aosr.physics.fem_reduced_boundary import PatchKey, boundary_patches
 from aosr.physics.fem_reduced_build import STOP_CANDIDATES_EXHAUSTED, STOP_RESIDUAL_MET, _Build, build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
 from aosr.physics.fem_reduced_receipt import (
@@ -329,7 +329,7 @@ def test_greedy_rounds_measure_residuals_on_unsolved_points(operators: reduced.F
 
 
 def _direct_residual(solver: reduced.FullSolver, operators: reduced.FullOperators, basis: NDArray[np.float64],
-                     frequency_hz: float, walls: dict[tuple[Wall, str], Impedance | None]) -> float:
+                     frequency_hz: float, walls: dict[PatchKey, Impedance | None]) -> float:
     """不經過建模那一路：完整解那一路組出整個系統矩陣 A（含斜牆），在同一份基底上解 Galerkin 投影 VᵀAV y = Vᵀb，
     直接算 ‖b−A V y‖/‖b‖，逐支喇叭取最大。"""
     system = solver.system(frequency_hz, walls)

@@ -852,8 +852,9 @@ def _checked_fixed_surfaces(given: Sequence[str], scheme: Scheme, materials: Sea
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, parse_fixed_surfaces
 
-    surfaces = parse_fixed_surfaces(given)
-    frozen = expanded_fixed_surfaces(surfaces, surface_ids(scheme_patch_keys(scheme))) if surfaces else {}
+    names = surface_ids(scheme_patch_keys(scheme))
+    surfaces = parse_fixed_surfaces(given, surfaces=names)
+    frozen = expanded_fixed_surfaces(surfaces, names) if surfaces else {}
     settings = materials.settings
     problems = (_fixed_surface_problems(settings, frozen, [item.coverage() for item in fixed])
                 + _fixed_preset_problems(settings, materials.presets, frozen.values(),

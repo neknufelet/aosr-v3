@@ -30,7 +30,7 @@ from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, GreedyRound, PointHex, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
 )
 
-from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches, checked_patch_keys
+from aosr.physics.fem_reduced_boundary import CornerWall, PatchKeys, boundary_patches, checked_patch_keys, surface_of
 
 if TYPE_CHECKING:
     from aosr.physics.fem_reduced_receipt import HoldoutRulers
@@ -41,6 +41,9 @@ FORMAT_VERSION = 2
 # 帶固定圖層（非長方形房間的斜牆）的存檔另用一個版本號：版本 2 的讀檔程式不認得斜牆，讀得進就會漏算（#1462 回頭審）。
 # 長方體照舊寫版本 2，原檔逐位不變。
 FIXED_LAYERS_FORMAT_VERSION = 3
+# 帶斜牆分區設計面片（面片鍵第一格是角名，#2026 第二棒）的存檔再用一個版本號：版本 3 以前的讀檔程式只認六面牆名，
+# 讀到角名就拒收；版本 2、3 的檔帶角名面片也拒收。沒有斜牆面片的照舊寫版本 2 或 3，原檔逐位不變。
+CORNER_PATCHES_FORMAT_VERSION = 4
 OPERATORS_FORMAT_VERSION = 1
 # 訓練說明要不要記它是哪一份模型的（3a 替-10）：新寫的 manifest 帶這一格，開跑閘門就一定要核訓練說明的綁定；
 # 沒有這一格的是這一條之前存的舊模型，照舊相容。
@@ -326,7 +329,7 @@ def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: boo
     np.savez(buffer, allow_pickle=False, **arrays)
     payload = buffer.getvalue()
     document: dict[str, object] = {
-        "format_version": FIXED_LAYERS_FORMAT_VERSION if model.fixed_layers else FORMAT_VERSION,
+        "format_version": _format_version(model),
         "patches": _patch_document(model.patch_keys),
         "mesh_patches_sha256": _mesh_patches_digest(model.mesh_hash, model.patch_keys),
         "source_names": list(model.source_names), "receiver_names": list(model.receiver_names),
@@ -353,6 +356,17 @@ def save_reduced(model: ReducedModel, npz_path: Path, *, bind_training_note: boo
         npz_path.unlink()  # 這一次剛發布的 npz；manifest 沒寫成就一起收掉，同一路徑可以重試
         raise
     return target
+
+
+def _has_corner_patches(keys: PatchKeys) -> bool:
+    return any(isinstance(surface, CornerWall) for surface, _ in keys)
+
+
+def _format_version(model: ReducedModel) -> int:
+    """帶斜牆面片寫版本 4；只帶固定圖層（斜牆）寫版本 3；其餘照舊版本 2。"""
+    if _has_corner_patches(model.patch_keys):
+        return CORNER_PATCHES_FORMAT_VERSION
+    return FIXED_LAYERS_FORMAT_VERSION if model.fixed_layers else FORMAT_VERSION
 
 
 def _training_groups_from(document: dict[str, object]) -> tuple[str, ...] | None:
@@ -401,13 +415,14 @@ def _is_finite_hex(text: str) -> bool:
 
 def _checked_manifest(npz_path: Path) -> dict[str, object]:
     document = json.loads(manifest_path(npz_path).read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("format_version") not in (1, FORMAT_VERSION,
-                                                                                FIXED_LAYERS_FORMAT_VERSION):
+    if not isinstance(document, dict) or document.get("format_version") not in (
+            1, FORMAT_VERSION, FIXED_LAYERS_FORMAT_VERSION, CORNER_PATCHES_FORMAT_VERSION):
         raise ValueError("替身 manifest 格式版本不符")
     recorded = document.pop(_DIGEST_FIELD, None)
     if recorded != _sha(_canonical(document)):
         raise ValueError("替身 manifest 內容雜湊不符")
-    if ("fixed" in document) != (document["format_version"] == FIXED_LAYERS_FORMAT_VERSION):
+    version = document["format_version"]
+    if version != CORNER_PATCHES_FORMAT_VERSION and ("fixed" in document) != (version == FIXED_LAYERS_FORMAT_VERSION):
         raise ValueError(f"替身 manifest 格式版本不符：帶斜牆（固定圖層）的檔是版本 {FIXED_LAYERS_FORMAT_VERSION}，"
                          "其餘的不准帶")
     if document["format_version"] == 1:
@@ -521,16 +536,21 @@ def _mesh_patches_digest(mesh_hash: str, keys: PatchKeys) -> str:
 
 
 def _manifest_patches(document: dict[str, object]) -> PatchKeys:
+    """manifest 的面片清單；角名（斜牆分區面片）只有版本 4 收，版本 4 一定要有斜牆面片。"""
     if document["format_version"] == 1:
         return boundary_patches()
     raw = document.get("patches")
     if not isinstance(raw, list):
         raise ValueError("替身 manifest 面片清單格式不符")
-    by_name = {wall.wall_name(): wall for wall in Wall.all()}
+    corners_allowed = document["format_version"] == CORNER_PATCHES_FORMAT_VERSION
     keys = []
     for item in raw:
-        if (not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str)
-                or item[0] not in by_name or not isinstance(item[1], str)):
+        surface = surface_of(item[0]) if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) else None
+        if (surface is None or not isinstance(item[1], str)
+                or (isinstance(surface, CornerWall) and not corners_allowed)):
             raise ValueError("替身 manifest 面片清單格式不符")
-        keys.append((by_name[item[0]], item[1]))
-    return checked_patch_keys(tuple(keys))
+        keys.append((surface, item[1]))
+    checked = checked_patch_keys(tuple(keys))
+    if corners_allowed and not _has_corner_patches(checked):
+        raise ValueError(f"替身 manifest 格式版本不符：版本 {CORNER_PATCHES_FORMAT_VERSION} 是帶斜牆面片的檔，這一份沒有")
+    return checked

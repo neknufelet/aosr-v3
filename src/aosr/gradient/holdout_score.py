@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
+from aosr.gradient.boundary import scheme_corner_scattering
 from aosr.gradient.endpoint_six import CATEGORY_NAMES, ScoringContext, baseline_impedances
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.gradient.six_category_chain import design_scattering, design_scattering_overrides
@@ -175,7 +176,10 @@ def holdout_score_records(context: ScoringContext, model: ReducedModel, holdouts
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
         frozen = tuple(designs)
         changed = design_scattering_overrides(frozen)
-        c_set = design_scattering(frozen, c, scattering_by_wall=context.scheme.scene.scattering_by_wall) if changed else c
+        corners = scheme_corner_scattering(context.scheme) if changed else None
+        c_set = c if corners is None else design_scattering(
+            frozen, c, scattering_by_wall=context.scheme.scene.scattering_by_wall, corner_walls=corners.walls,
+            inherited_corners=corners.inherited)
         impedances, flags = baseline_impedances(frozen, c_set, model=model)
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
         both = np.stack((full_pressure, reduced_pressure)).transpose(0, 2, 3, 1)
