@@ -22,7 +22,54 @@ from tests.engine.test_timbre_dependency_range import (
     _evaluate, _outside_lower_tilt_dependency_sample_pair, _outside_tilt_dependency_sample_pair,
 )
 
+def _ignored_seat_objective(values: jax.Array, distances: jax.Array, fixed: costs.CostConstants) -> jax.Array:
+    return jnp.sum(costs.cost_arrays(fixed, values, distances).category_costs)
+
+
+def _invalid_category_term(
+    fixed: costs.CostConstants, values: jax.Array, distances: jax.Array, good_channel: jax.Array
+) -> jax.Array:
+    good = costs.cost_arrays(fixed, values, distances)
+    return jnp.sum(good.timbre_components[good_channel])
+
+
+def _flag_broadband_term(fixed: costs.CostConstants, values: jax.Array, distances: jax.Array) -> jax.Array:
+    return costs.cost_arrays(fixed, values, distances).responses.broadband_level_db[1, 0]
+
+
+def _flag_timbre_term(fixed: costs.CostConstants, values: jax.Array, distances: jax.Array) -> jax.Array:
+    return costs.cost_arrays(fixed, values, distances).category_costs[0]
+
+
+def _bands_objective(fixed: costs.ShapeConstants, values: jax.Array) -> jax.Array:
+    return jnp.sum(costs.shape_cost(fixed, values))
+
+
+def _shape_invalid_inputs(mode: str, values: jax.Array, distance: jax.Array) -> tuple[jax.Array, jax.Array]:
+    if mode == "channel":
+        return values[:1], distance[:1]
+    if mode == "seat":
+        return values[:, :1], distance[:, :1]
+    if mode == "frequency":
+        return values[..., :-1], distance
+    return values, distance[:1]
+
+
+def _shape_objective(mode: str, fixed: costs.CostConstants, values: jax.Array, distance: jax.Array) -> jax.Array:
+    invalid = costs.cost_arrays(fixed, *_shape_invalid_inputs(mode, values, distance)).category_costs[0]
+    good = costs.cost_arrays(fixed, values, distance).category_costs[0]
+    return good + jnp.where(jnp.isfinite(invalid), invalid, 0.0)
+
+
 _COMPILED = jax.jit(costs.cost_arrays)
+_BATCH_COMPILED = jax.jit(jax.vmap(costs.cost_arrays, in_axes=(None, 0, None)))
+_IGNORED_SEAT_GRAD = jax.jit(jax.grad(_ignored_seat_objective, argnums=0))
+_INVALID_CAT_GRAD = jax.jit(jax.grad(_invalid_category_term, argnums=1))
+_FLAG_GRAD_BROADBAND = jax.jit(jax.grad(_flag_broadband_term, argnums=1))
+_FLAG_GRAD_TIMBRE = jax.jit(jax.grad(_flag_timbre_term, argnums=1))
+_BANDS_GRAD = jax.jit(jax.grad(_bands_objective, argnums=1))
+_SHAPE_GRAD = jax.jit(jax.grad(_shape_objective, argnums=2), static_argnums=0)
+_RESPONSE_COMPILED = jax.jit(response_arrays)
 
 
 def constants(case: Case) -> costs.CostConstants:
@@ -42,7 +89,7 @@ def _record(case: Case) -> dict[str, object]:
     eager = costs.cost_arrays(fixed, energy, distance)
     compiled = _COMPILED(fixed, energy, distance)
     single = _COMPILED(fixed, energy.astype(jnp.float32), distance.astype(jnp.float32))
-    batch = jax.jit(jax.vmap(costs.cost_arrays, in_axes=(None, 0, None)))(fixed, jnp.stack((energy, energy * 1.7)), distance)
+    batch = _BATCH_COMPILED(fixed, jnp.stack((energy, energy * 1.7)), distance)
     reference = numpy_evaluations(case, case.energies)
     area, matching = reference[1].category_cost, reference[2].category_cost
     assert area is not None and matching is not None
@@ -106,10 +153,6 @@ def _ignored_seat_records(case: Case) -> dict[str, dict[str, object]]:
     reference = numpy_evaluations(case, case.energies)
     assert all(item.category_cost is not None for item in reference), reference
 
-    def objective(values: jax.Array, distances: jax.Array) -> jax.Array:
-        return jnp.sum(costs.cost_arrays(fixed, values, distances).category_costs)
-
-    differentiate = jax.jit(jax.grad(objective))
     for name, bad in (("energy_zero", 0.0), ("energy_negative", -1.0), ("energy_nan", np.nan), ("energy_inf", np.inf),
                       ("distance_negative", -1.0), ("distance_nan", np.nan), ("distance_inf", np.inf)):
         energy, distances = case.energies.copy(), case.distances.copy()
@@ -117,9 +160,10 @@ def _ignored_seat_records(case: Case) -> dict[str, dict[str, object]]:
             energy[0, -1, 0] = bad
         else:
             distances[0, -1] = bad
-        result = _COMPILED(fixed, jnp.asarray(energy), jnp.asarray(distances))
+        energy_array, distances_array = jnp.asarray(energy), jnp.asarray(distances)
+        result = _COMPILED(fixed, energy_array, distances_array)
 
-        gradient = differentiate(jnp.asarray(energy), jnp.asarray(distances))
+        gradient = _IGNORED_SEAT_GRAD(energy_array, distances_array, fixed)
         records[name] = {"jit": np.asarray(result.category_costs).tolist(),
                          "python": [item.category_cost.value for item in reference if item.category_cost is not None],
                          "distance_flag_clear": not bool(jnp.any(result.flags.invalid_direct_distance)),
@@ -131,28 +175,25 @@ def _ignored_seat_records(case: Case) -> dict[str, dict[str, object]]:
 def _invalid_category_records(case: Case) -> dict[str, dict[str, bool]]:
     """主位及單一周圍曲線無效；逐類查 NaN，另一聲道仍有有限非零梯度。"""
     fixed = constants(case)
+    distances = jnp.asarray(case.distances)
     records = {}
 
-    def valid_term(values: jax.Array, good_channel: jax.Array) -> jax.Array:
-        good = costs.cost_arrays(fixed, values, jnp.asarray(case.distances))
-        return jnp.sum(good.timbre_components[good_channel])
-
-    differentiate = jax.jit(jax.grad(valid_term))
     for category, seat in (("timbre", 0), ("listening", 1)):
         for channel in range(len(case.group.channels)):
             energy = case.energies.copy()
             energy[channel, seat, 0] = np.nan
-            result = _COMPILED(fixed, jnp.asarray(energy), jnp.asarray(case.distances))
+            energy_array = jnp.asarray(energy)
+            result = _COMPILED(fixed, energy_array, distances)
             expected = np.zeros(energy.shape[:2], dtype=bool)
             expected[channel, seat] = True
 
             good_channel = jnp.asarray(1 - channel)
-            gradient = differentiate(jnp.asarray(energy), good_channel)
+            gradient = _INVALID_CAT_GRAD(fixed, energy_array, distances, good_channel)
             records[f"{category}_{channel}"] = {
                 "nan": bool(jnp.isnan(result.category_costs[0 if category == "timbre" else 1])),
                 "flag_exact": bool(np.array_equal(result.responses.flags.non_positive_energy, expected)),
                 "valid_curves_exact": bool(np.array_equal(result.responses.valid, ~expected)),
-                "other_finite": bool(jnp.isfinite(valid_term(jnp.asarray(energy), good_channel))),
+                "other_finite": bool(jnp.isfinite(_invalid_category_term(fixed, energy_array, distances, good_channel))),
                 "gradient_finite": bool(jnp.isfinite(gradient).all()),
                 "gradient_nonzero": bool(jnp.any(gradient != 0.0)),
             }
@@ -166,8 +207,9 @@ def _gradients(case: Case) -> dict[str, object]:
     def objective(energy: jax.Array) -> jax.Array:
         return costs.cost_arrays(fixed, energy, distance).category_costs
 
-    jacobian = jax.jit(jax.jacrev(objective))(jnp.asarray(case.energies))
-    single = jax.jit(jax.jacrev(objective))(jnp.asarray(case.energies, dtype=jnp.float32))
+    jacobian_fn = jax.jit(jax.jacrev(objective))
+    jacobian = jacobian_fn(jnp.asarray(case.energies))
+    single = jacobian_fn(jnp.asarray(case.energies, dtype=jnp.float32))
     return {"double": np.asarray(jacobian).tolist(), "single_finite": bool(jnp.isfinite(single).all())}
 
 
@@ -198,13 +240,13 @@ def _flag_record(fixed: costs.CostConstants, energy: np.ndarray, distances: np.n
     if name == "no_broadband_support":
         nan_value = response.broadband_level_db[0, 1]
 
-    def valid_term(values: jax.Array) -> jax.Array:
-        result = costs.cost_arrays(fixed, values, jnp.asarray(distances))
-        return result.responses.broadband_level_db[1, 0] if name in {"coverage", "gap"} else result.category_costs[0]
-
-    gradient = jax.jit(jax.grad(valid_term))(jnp.asarray(energy))
+    energy_array, distances_array = jnp.asarray(energy), jnp.asarray(distances)
+    is_broadband = name in {"coverage", "gap"}
+    valid_term = _flag_broadband_term if is_broadband else _flag_timbre_term
+    grad_fn = _FLAG_GRAD_BROADBAND if is_broadband else _FLAG_GRAD_TIMBRE
+    gradient = grad_fn(fixed, energy_array, distances_array)
     record = {"flag": bool(jnp.any(chosen)), "nan": bool(jnp.isnan(nan_value)),
-              "other_finite": bool(jnp.isfinite(valid_term(jnp.asarray(energy)))),
+              "other_finite": bool(jnp.isfinite(valid_term(fixed, energy_array, distances_array))),
               "gradient_finite": bool(jnp.isfinite(gradient).all()), "gradient_nonzero": bool(jnp.any(gradient != 0.0))}
     if name.startswith("energy_") or name in {"numerical_failure", "invalid_distance"}:
         expected = np.zeros(energy.shape[:2], dtype=bool)
@@ -266,13 +308,11 @@ def _bands(case: Case) -> dict[str, object]:
     boundary = center + tolerance
     outside = center + tolerance + jnp.asarray(fixed.worse_reference)
 
-    def objective(values: jax.Array) -> jax.Array:
-        return jnp.sum(costs.shape_cost(fixed, values))
-
-    gradient = jax.jit(jax.grad(objective))
     return {"inside_cost": np.asarray(costs.shape_cost(fixed, inside)).tolist(),
-            "inside_gradient": np.asarray(gradient(inside)).tolist(), "boundary_gradient": np.asarray(gradient(boundary)).tolist(),
-            "outside_gradient": np.asarray(gradient(outside)).tolist(), "outside_values": np.asarray(outside).tolist(),
+            "inside_gradient": np.asarray(_BANDS_GRAD(fixed, inside)).tolist(),
+            "boundary_gradient": np.asarray(_BANDS_GRAD(fixed, boundary)).tolist(),
+            "outside_gradient": np.asarray(_BANDS_GRAD(fixed, outside)).tolist(),
+            "outside_values": np.asarray(outside).tolist(),
             "keys": [entry.key for entry in entries]}
 
 
@@ -281,24 +321,9 @@ def _shape_records(case: Case) -> dict[str, dict[str, bool]]:
     energy, distance = jnp.asarray(case.energies), jnp.asarray(case.distances)
     records = {}
     for name in ("channel", "seat", "frequency", "distance"):
-        def inputs(values: jax.Array) -> tuple[jax.Array, jax.Array]:
-            if name == "channel":
-                return values[:1], distance[:1]
-            if name == "seat":
-                return values[:, :1], distance[:, :1]
-            if name == "frequency":
-                return values[..., :-1], distance
-            return values, distance[:1]
-
-        bad_energy, bad_distance = inputs(energy)
+        bad_energy, bad_distance = _shape_invalid_inputs(name, energy, distance)
         result = _COMPILED(fixed, bad_energy, bad_distance)
-
-        def objective(values: jax.Array) -> jax.Array:
-            invalid = costs.cost_arrays(fixed, *inputs(values)).category_costs[0]
-            good = costs.cost_arrays(fixed, values, distance).category_costs[0]
-            return good + jnp.where(jnp.isfinite(invalid), invalid, 0.0)
-
-        gradient = jax.jit(jax.grad(objective))(energy)
+        gradient = _SHAPE_GRAD(name, fixed, energy, distance)
         records[name] = {"flag": bool(result.flags.invalid_input_shape),
                          "nan": bool(jnp.isnan(result.category_costs).all()),
                          "response_nan": bool(jnp.isnan(_metric_array(result)).all()),
@@ -326,13 +351,12 @@ def _outside_tilt_dependency_record() -> dict[str, object]:
     original, moved, index, upper_hz = _outside_tilt_dependency_sample_pair()
     settings = _load_settings(curves().targets, PURPOSE)
     rows = []
-    evaluate = jax.jit(response_arrays)
     for data in (original, moved):
         fixed = response_constants(
             np.asarray(data.frequencies_hz), settings.timbre,
             matching_range_hz=settings.ripple_range_hz, broadband_range_hz=settings.broadband_range_hz,
         )
-        result = evaluate(fixed, jnp.asarray(data.total_energy))
+        result = _RESPONSE_COMPILED(fixed, jnp.asarray(data.total_energy))
         rows.append((data.frequencies_hz[index], bool(result.valid), float(result.tilt_db_per_octave)))
     return {"upper_hz": upper_hz, "rows": rows}
 
@@ -347,7 +371,7 @@ def _outside_lower_tilt_dependency_record() -> dict[str, object]:
         assert isinstance(payload, TimbrePayload)
         numpy_tilts.append(payload.tilt_db_per_octave)
     modes = {}
-    for name, evaluate in (("eager", response_arrays), ("jit", jax.jit(response_arrays))):
+    for name, evaluate in (("eager", response_arrays), ("jit", _RESPONSE_COMPILED)):
         rows = []
         for data in (original, moved):
             fixed = response_constants(

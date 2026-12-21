@@ -136,6 +136,80 @@ def _matching(case: Case, energies: NDArray[np.float64], timbres: dict[tuple[str
         sound_speed_m_s=case.sound_speed, reflections=None)
 
 
+class SingleCellPerturbationEvaluator:
+    """快取未擾動基準結果，供中央差分逐格擾動 energies[c0, s0, f0] 時重用未受影響的真實評估。"""
+
+    def __init__(self, case: Case) -> None:
+        self._case = case
+        self._base = _curve_input(lambda f: np.zeros_like(f))
+        self._broadband = _broadband(case.targets)
+        self._purpose = load_quality_targets(case.targets).purpose(PURPOSE)
+        self._frequencies = tuple(case.frequencies)
+        self._base_timbres: dict[tuple[str, str], CategoryEvaluation] = {}
+        for c, channel in enumerate(case.group.channels):
+            for s, point in enumerate(case.receivers.points):
+                self._base_timbres[channel.role, point.receiver_id] = self._evaluate_point(
+                    c, s, case.energies[c, s]
+                )
+        self._settings = next(iter(self._base_timbres.values())).settings_fingerprint
+        self._base_singles: dict[str, CategoryEvaluation] = {
+            channel.role: self._evaluate_channel_area(c, case.energies, self._base_timbres)
+            for c, channel in enumerate(case.group.channels)
+        }
+
+    def _evaluate_point(self, channel_index: int, seat_index: int, energy: NDArray[np.float64]) -> CategoryEvaluation:
+        channel = self._case.group.channels[channel_index]
+        point = self._case.receivers.points[seat_index]
+        data = self._base.model_copy(update={
+            "speaker_id": channel.speaker_id, "receiver_id": point.receiver_id,
+            "source_position_m": (float(channel_index), 0.0, 1.2), "receiver_position_m": point.position_m,
+            "frequencies_hz": self._frequencies, "total_energy": tuple(energy),
+            "provenance": self._base.provenance.model_copy(update={
+                "speaker_id": channel.speaker_id, "receiver_id": point.receiver_id}),
+        })
+        return evaluate_timbre(data, purpose=PURPOSE, quality_targets_path=self._case.targets)
+
+    def _evaluate_channel_area(
+        self, channel_index: int, energies: NDArray[np.float64], timbres: dict[tuple[str, str], CategoryEvaluation]
+    ) -> CategoryEvaluation:
+        channel = self._case.group.channels[channel_index]
+        return evaluate_listening_area(self._case.receivers, tuple(ReceiverPointResult(
+            receiver_id=point.receiver_id, receiver_set_fingerprint=self._case.receivers.fingerprint,
+            timbre_evaluation=timbres[channel.role, point.receiver_id],
+            frequencies_hz=self._frequencies, total_energy=tuple(energies[channel_index, s]),
+        ) for s, point in enumerate(self._case.receivers.points)), candidate_id=self._base.candidate_id,
+            speaker_id=channel.speaker_id, timbre_settings_fingerprint=self._settings,
+            scene_fingerprint=self._base.scene_fingerprint,
+            feature_match_tolerance_hz=self._case.group.feature_match_tolerance_hz,
+            broadband_range_hz=self._broadband)
+
+    def costs_for_cell(self, channel_index: int, seat_index: int, energies: NDArray[np.float64]) -> NDArray[np.float64]:
+        """僅重算受擾動的 (channel_index, seat_index) 及其聲道聆聽區，其餘直接沿用未擾動真實結果。"""
+        case = self._case
+        channel = case.group.channels[channel_index]
+        point = case.receivers.points[seat_index]
+        timbres = dict(self._base_timbres)
+        timbres[channel.role, point.receiver_id] = self._evaluate_point(
+            channel_index, seat_index, energies[channel_index, seat_index]
+        )
+        singles = dict(self._base_singles)
+        singles[channel.role] = self._evaluate_channel_area(channel_index, energies, timbres)
+        listening = evaluate_listening_area_channels(case.group, case.receivers, singles,
+            candidate_id=self._base.candidate_id, scene_fingerprint=self._base.scene_fingerprint,
+            listening_area_settings_fingerprint=next(iter(singles.values())).settings_fingerprint)
+        timbre = evaluate_timbre_channels(case.group, case.receivers.primary.receiver_id,
+            {item.role: timbres[item.role, case.receivers.primary.receiver_id] for item in case.group.channels},
+            candidate_id=self._base.candidate_id, scene_fingerprint=self._base.scene_fingerprint,
+            timbre_settings_fingerprint=self._settings)
+        matching = _matching(case, energies, timbres, listening, self._settings,
+                             self._base.candidate_id, self._base.scene_fingerprint)
+        results = tuple(cost(item, self._purpose, self._settings) for cost, item in zip(
+            (cost_timbre_evaluation, cost_listening_area_evaluation, cost_channel_matching_evaluation),
+            (timbre, listening, matching), strict=True))
+        assert all(item.category_cost is not None for item in results), results
+        return np.asarray([item.category_cost.value for item in results if item.category_cost is not None])
+
+
 def numpy_costs(case: Case, energies: NDArray[np.float64]) -> NDArray[np.float64]:
     results = numpy_evaluations(case, energies)
     assert all(item.category_cost is not None for item in results), results
