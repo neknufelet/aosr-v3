@@ -17,7 +17,9 @@ from aosr.scoring.cost_shapes import shape_cost
 from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
-from tests.engine._timbre_cost_jax_cases import CATEGORIES, PURPOSE, curves, numpy_costs
+from tests.engine._timbre_cost_jax_cases import (
+    CATEGORIES, PURPOSE, SingleCellPerturbationEvaluator, curves,
+)
 from tests.engine.test_stage_one_objective_jax import _DIFFERENCE_STEP
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -199,13 +201,17 @@ def test_shape_mismatch_is_flagged_nan_without_poisoning_valid_gradient(measured
 def _central_difference() -> str:
     """每格用真的 numpy 評估器重算；比較 E*dC/dE，沿用第一階段的相對步長。"""
     case = curves()
+    evaluator = SingleCellPerturbationEvaluator(case)
     derivatives = np.empty((len(CATEGORIES), *case.energies.shape))
     for index in np.ndindex(case.energies.shape):
         upper, lower = case.energies.copy(), case.energies.copy()
         step = case.energies[index] * _DIFFERENCE_STEP
         upper[index] += step
         lower[index] -= step
-        derivatives[(slice(None), *index)] = (numpy_costs(case, upper) - numpy_costs(case, lower)) / (2.0 * _DIFFERENCE_STEP)
+        c0, s0, _ = index
+        upper_costs = evaluator.costs_for_cell(c0, s0, upper)
+        lower_costs = evaluator.costs_for_cell(c0, s0, lower)
+        derivatives[(slice(None), *index)] = (upper_costs - lower_costs) / (2.0 * _DIFFERENCE_STEP)
     return json.dumps(derivatives.tolist())
 
 

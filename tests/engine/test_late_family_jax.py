@@ -14,21 +14,26 @@ import pytest
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._late_family_cases import CASES, air_fraction, alpha_rows, furniture_area, problem, reference, with_alpha
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
+from tests.engine._scheme_cache import shared_json
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 
 @pytest.fixture(scope="module")
-def run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
-    directory = tmp_path_factory.mktemp("late-family-jax")
-    env = child_process_env(threads=1)
-    configure_jax(platforms="cpu", enable_x64=True, env=env)
-    env["PYTHONDONTWRITEBYTECODE"], env["TMPDIR"] = "1", str(directory)
-    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
-    output = directory / "result.json"
-    result = subprocess.run([sys.executable, str(Path(__file__).with_name("_late_family_jax_probe.py")), str(output)],
-        cwd=directory, env=env, text=True, capture_output=True, timeout=600)
-    assert result.returncode == 0, result.stdout + result.stderr
-    return cast(dict[str, object], json.loads(output.read_text()))
+def run(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str, object]:
+    def produce() -> str:
+        directory = tmp_path_factory.mktemp("late-family-jax")
+        env = child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id))
+        configure_jax(platforms="cpu", enable_x64=True, env=env)
+        env["PYTHONDONTWRITEBYTECODE"], env["TMPDIR"] = "1", str(directory)
+        env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
+        output = directory / "result.json"
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("_late_family_jax_probe.py")), str(output)],
+            cwd=directory, env=env, text=True, capture_output=True, timeout=600)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return output.read_text(encoding="utf-8")
+
+    return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, "late-family-jax-v1", produce)))
 
 
 def _arrays(run: dict[str, object], case: str, mode: str) -> dict[str, np.ndarray]:
