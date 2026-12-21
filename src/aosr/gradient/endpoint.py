@@ -684,17 +684,29 @@ def exported_scene(scene: Scene, designs: Sequence[SurfaceDesign], theta: jax.Ar
     return scene_with_materials(scene, materials_from_surfaces(designs, theta, settings), scattering=scattering)
 
 
+def _patch_names[K: BoundaryKey](materials: Mapping[K, object]) -> tuple[str, ...]:
+    """轉成以面片名為鍵的字典之前，照原始鍵逐筆取面片名：同一片給了兩次（例如 ``Wall.FLOOR`` 與 ``(Wall.FLOOR, "")``
+    兩種合法寫法）一律拒收，不讓後一筆靜默蓋掉前一筆（#2026 第二棒 R2）。"""
+    from aosr.gradient.boundary import surface_id
+
+    names = tuple(surface_id(key) for key in materials)
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ValueError(f"匯出材料同一面片給了兩次：{repeated}")
+    return names
+
+
 def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMaterial | None],
                                  replaced: dict[str, MaterialScattering | None]) -> Scene:
     """有分區的那一路：外框牆每一區照方案的區序寫回 ``surface_zones_by_wall``；斜牆分區（#2026 第二棒）每一區寫回
     ``scene.plan.corner_zones``（區的座標、代號照留，只換材料與點名的散射）。面片名要跟方案逐一同序（外框在前、斜牆在後）。
     外框六面是六個固定阻抗（沒有分區清單，#2026 第二棒 R1）時每面當整面一區寫（材料一律換成傳進來的那一份，
     用不到原本的數字），寫完照方案格式自己折回六個數字。"""
-    from aosr.gradient.boundary import named_materials
     from aosr.physics.report_plan import ordered_corner_zones
     from aosr.physics.report_surfaces import RectangleZone
 
-    given_by_name = named_materials(materials)
+    names = _patch_names(materials)
+    given_by_name = dict(zip(names, materials.values(), strict=True))
     expected: list[str] = []
 
     def row(zone: Mapping[str, object], name: str) -> dict[str, object]:
@@ -718,7 +730,7 @@ def _zoned_scene[K: BoundaryKey](scene: Scene, materials: Mapping[K, SurfaceMate
     zones_by_wall = {wall: [row(zone, name) for zone, name in cells] for wall, cells in frame.items()}
     corner_zones = {corner: [row(cell.model_dump(), f"{corner}@{cell.id}") for cell in cells]
                     for corner, cells in ordered_corner_zones(None if scene.plan is None else scene.plan.corner_zones)}
-    if tuple(given_by_name) != tuple(expected) or replaced:
+    if names != tuple(expected) or replaced:
         raise ValueError("匯出材料的面片清單與輸入方案不同")
     content = validation_content(scene)
     if not isinstance(content, dict):
@@ -742,8 +754,10 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
     ``scattering``（鍵是面片名，整面就是牆名）點名的片連散射一起換，None 拿掉舊值；沒點名的片照留。
     斜牆分區（「角名@區代號」，#2026 第二棒）寫回 ``scene.plan.corner_zones``（見 :func:`_zoned_scene`）：場景切了斜牆分區
     就照場景核完整面片清單（外框在前、斜牆分區在後），只給六面外框、漏了斜牆分區一律拒收（#2026 第二棒 R1）。
+    同一面片給了兩次（``Wall.FLOOR`` 與 ``(Wall.FLOOR, "")`` 兩種寫法並用）不論哪一路都拒收（#2026 第二棒 R2）。
     """
     replaced = dict(scattering or {})
+    _patch_names(materials)
     corner_zoned = scene.plan is not None and bool(scene.plan.corner_zones)
     if corner_zoned or any(isinstance(key, tuple) and key[1] for key in materials):
         return _zoned_scene(scene, materials, replaced)
