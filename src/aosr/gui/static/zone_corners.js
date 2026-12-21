@@ -71,14 +71,33 @@ function acceptCornerCut(walls) {
     remapZoneDesign(face, cut.inherited);
   }
 }
-// 沒切過的斜牆第一次在 03 改做法：先換成一區蓋滿整面的矩形（拍板 B），回換好之後那幾區（代號 → 那一區）。
-// 已經是分區的、或不是斜牆的原樣回 null。
-async function convertWholeCorner(wall) {
-  if (!isCornerFace(wall) || cornerZonesOf(wall)) return null;
+// 沒切過的斜牆第一次在 03 改做法：先交伺服器換成一區蓋滿整面的矩形（拍板 B），回這一面切好的那一份（還沒寫進方案）。
+// 換好的先只疊在送伺服器的那一份上（draftWallDocument），套用成功才寫進方案（commitCornerCuts）；套用沒成，方案、做法、
+// 磁碟都跟按之前一樣（#2063 R1 第 5 項：修前先寫進方案，批次 409 退回、畫面說一區都沒改，自動存檔照樣把換過的方案存走）。
+let pendingCornerCuts = null;
+async function wholeCornerCut(wall) {
   const data = await requestCornerCut(wallDocument(), wall, [], false);
   if (data.error) throw new Error(data.error);
-  acceptCornerCut(data.walls);
-  return cornerZonesOf(wall);
+  return data.walls[wall];
+}
+// 送伺服器的那一份：表單現在的樣子，加上這一趟還沒寫進方案的斜牆換法。
+function draftWallDocument() {
+  const document_ = wallDocument();
+  for (const [wall, cut] of Object.entries(pendingCornerCuts ?? {})) {
+    const plan = document_.scene.plan;
+    plan.corner_zones = {...(plan.corner_zones ?? {}), [wall]: structuredClone(cut.zones)};
+    if (plan.corner_materials && wall in plan.corner_materials) {
+      delete plan.corner_materials[wall];
+      if (!Object.keys(plan.corner_materials).length) delete plan.corner_materials;
+    }
+  }
+  return document_;
+}
+// 套用成功：這一趟換好的斜牆寫進方案、做法照 inherited 跟著走（只寫一次）。
+function commitCornerCuts() {
+  const cuts = pendingCornerCuts;
+  pendingCornerCuts = null;
+  if (cuts) acceptCornerCut(cuts);
 }
 // 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message}
 // （message 是那一句，沒有是空字串）。still：等回覆的時候頁面換了（換方案、又改了一次）就回 false，這一趟不寫。

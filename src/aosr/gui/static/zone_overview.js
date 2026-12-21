@@ -1018,7 +1018,7 @@ async function applyMethod(items, method, written = () => {}) {
   }
   let results = [];
   if (changes.length) {
-    const document_ = wallDocument();
+    const document_ = draftWallDocument();  // 這一趟換好、還沒寫進方案的斜牆也算進去（#2063 R1 第 5 項）
     if (inputBusy) return false;  // 別的動作拿著鎖（例如開始挑材料正在存）：不搶，也不在做完時把別人的鎖放掉
     inputBusy = true;
     document.querySelector("main").inert = true; $("zone-page").inert = true;
@@ -1044,6 +1044,7 @@ async function applyMethod(items, method, written = () => {}) {
         zoneNote(where && data.reason ? `沒有改：${zoneWhereText(where)}：${data.reason}；一區都沒改` : `沒有改：${data.error}`, "notice");
         return false;
       }
+      commitCornerCuts();  // 伺服器收了才把換好的斜牆寫進方案
       if (!scheme.scene.surface_zones_by_wall) {
         scheme.scene.surface_zones_by_wall = document_.scene.surface_zones_by_wall;
         delete scheme.scene.impedance_pa_s_per_m_by_wall;
@@ -1068,6 +1069,7 @@ async function applyMethod(items, method, written = () => {}) {
       inputBusy = false;
     }
   }
+  commitCornerCuts();  // 沒有要送伺服器的（只改最深）也照寫換好的斜牆
   // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定材料
   // （#1265 單元 3 之二第 E 條：回話跟存下來的要對得上）。
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
@@ -1376,7 +1378,7 @@ function mirroredSetting(other, ranges) { return settledSetting({...zoneSetting(
 // 套用前範圍檢查要的方案與設計設定照草稿的背後（#1330 審查第 7 條）：換回原牆的那幾區放回記的原牆、拿掉兩格；
 // 換成別一筆的放那一筆（原牆照記的，沒記過就是現在的材料）。沒動背後的不碰。
 function plannedBacking(items, method, design) {
-  const document_ = wallDocument();
+  const document_ = draftWallDocument();
   if (method.mode !== "search" || method.backing === undefined) return document_;
   for (const item of items) {
     const saved = zoneSetting(item.wall, item.key), setting = design.zones[item.wall][item.key];
@@ -1490,18 +1492,22 @@ function draftProblem(items) {
 }
 // 沒切過的斜牆第一次在這一頁改做法（#2026 第三棒，拍板 B）：先交伺服器換成一區蓋滿整面的矩形（材料照舊），選著的那幾區
 // 改用換好之後的代號，草稿裡記的範圍跟著換名。只是點一下、選整面不走這裡（方案逐位不動）。換不成回 null、照講一句。
+// 換好的那一份等套用成功才寫進方案（zone_corners.js 的 pendingCornerCuts）；回 {items, undo}，套用沒成就叫 undo，
+// 選取、草稿換的名與這一趟的換法都退回按之前的樣子（#2063 R1 第 5 項）。
 async function cornerItemsReady(items, mode) {
   const untouched = item => isCornerFace(item.wall) && !cornerZonesOf(item.wall);
+  const nothing = () => {};
   // 拍板 B：只有指定材料、交給最佳化才把沒切過的斜牆換成一區蓋滿整面；「不貼」、只改最深那一面本來就是原牆，不換也不寫設定
   // （寫了也對不上方案：沒切過的斜牆不在設計設定的區清單裡），01 換側牆時照樣跟著走。
-  if (mode !== "search" && mode !== "fixed") return items.filter(item => !untouched(item));
+  if (mode !== "search" && mode !== "fixed") return {items: items.filter(item => !untouched(item)), undo: nothing};
   const walls = [...new Set(items.filter(untouched).map(item => item.wall))];
-  if (!walls.length) return items;
+  if (!walls.length) return {items, undo: nothing};
   if (inputBusy) return null;  // 別的動作拿著鎖：不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
+  const cuts = {};
   try {
-    for (const wall of walls) await convertWholeCorner(wall);
+    for (const wall of walls) cuts[wall] = await wholeCornerCut(wall);
   } catch (error) {
     zoneNote(`沒有改：${errorText(error)}`, "notice");
     return null;
@@ -1509,26 +1515,44 @@ async function cornerItemsReady(items, mode) {
     document.querySelector("main").inert = false; $("zone-page").inert = false;
     inputBusy = false;
   }
+  const before = {selected, followed, draft, ranges: draft?.ranges}, added = [];
   const renamed = new Map();
   const next = items.map(item => {
     if (!walls.includes(item.wall)) return item;
-    const zone = cornerZonesOf(item.wall)[0], id = `${item.wall}/${zone.id}`;
+    const zone = cuts[item.wall].zones[0], id = `${item.wall}/${zone.id}`;
     const moved = {...item, key: zone.id, id, zone, setting: zoneSetting(item.wall, zone.id)};
-    renamed.set(item.id, id); view.byId.set(id, moved);
+    renamed.set(item.id, id); view.byId.set(id, moved); added.push(id);
     return moved;
   });
   const rename = id => renamed.get(id) ?? id;
   selected = selected.map(rename); followed = followed.map(rename);
   if (draft?.ranges) draft.ranges = Object.fromEntries(Object.entries(draft.ranges).map(([id, value]) => [rename(id), value]));
-  markUnsaved();
-  return next;
+  pendingCornerCuts = cuts;
+  const undo = () => {
+    if (pendingCornerCuts !== cuts) return;  // 已經寫進方案（套用成功）或換了別的一趟：不動
+    pendingCornerCuts = null;
+    selected = before.selected; followed = before.followed;
+    if (draft && draft === before.draft) draft.ranges = before.ranges;
+    for (const id of added) view?.byId.delete(id);
+    if (overviewOpen) renderZoneOverview();
+  };
+  return {items: next, undo};
 }
 async function applyDraft() {
-  let items = chosenItems();
+  const items = chosenItems();
   const opening = openingRoute(items, draft);  // 鎖著的門窗、或解鎖後放回原樣：走可拆做法那一條（zone_opening_panel.js）
   if (opening) return openingPanel.applyDraft(opening);
-  items = await cornerItemsReady(items, draft.mode);
-  if (!items) return false;
+  const ready = await cornerItemsReady(items, draft.mode);
+  if (!ready) return false;
+  let done = false;
+  try {
+    done = await applyReadyDraft(ready.items);
+  } finally {
+    if (!done) ready.undo();
+  }
+  return done;
+}
+async function applyReadyDraft(items) {
   if (!items.length) { select([]); return true; }  // 選的都是沒切過的斜牆、做法是原牆：不用改
   if (draft.mode !== "search") {
     const method = {mode: draft.mode, materialId: draft.materialChanged ? draft.materialId : ""};

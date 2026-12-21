@@ -1,9 +1,9 @@
-"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1 項）。每一題在 H1（3df369a00）紅在那一項的行為上、
+"""#2063 R1 審查退回的七項（#2026 第三棒）：真瀏覽器那幾題（第 1、5 項）。每一題在 H1（3df369a00）紅在那一項的行為上、
 修補後綠；第 2、3、4、6 項與四朝向、四角在後端考卷 ``test_gui_corner_zoning_2026_r1.py``。
 
 示範房同 ``_corner_zoning_2026_room``（前牆 4 m、深 5.6 m、高 2.8 m；房間與材料都是考卷自編，不是客戶資料）。
 每一題都比「表單現在的樣子」（``collect()``）與磁碟上的方案、設計設定檔逐位元組，不只看訊息那一句；看得到的字不能有
-角名代號。伺服器照例回 4xx 的那幾個（01 平面檢查 422）瀏覽器主控台各記一行，只認那幾個，5xx 一個都不准。
+角名代號。伺服器照例回 4xx 的那幾個（01 平面檢查 422、材料改過 409）瀏覽器主控台各記一行，只認那幾個，5xx 一個都不准。
 這一支只匯入 H1 就有的名字，H1 收集得到每一題。
 """
 from __future__ import annotations
@@ -15,21 +15,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Page, Request, Response
+from playwright.sync_api import Browser, Page, Request, Response, expect
 
 from aosr.gui.zone_design import DesignSettings, write_design
+from aosr.materials.library import builtin_entries, dump_user_library
 from aosr.reporting.scheme import Scheme
-from tests.engine._corner_zoning_2026_room import corner_design, write_demo
+from tests.engine._corner_zoning_2026_room import corner_design, document, write_demo
 from tests.engine._input_page_steps import wait_autosaved
-from tests.engine._input_step import show_setup_tab
+from tests.engine._input_step import in_step, show_setup_tab
+from tests.engine._zone_03_polish_room import library_entries
+from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _serve
 from tests.engine.test_gui_browser import browser as browser
-from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer
+from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _face
 from tests.engine.test_gui_corner_zoning_2026_r1 import four_corners
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
+from tests.engine.test_gui_zone_overview_tasks_browser import _settled
 
 Doc = dict[str, object]
+WOOL = "glass_wool_48k_50mm"
 # 看得到的字裡不能有的角名代號（01 訊息列、03 整頁）。
 _CODES = """() => { const text = document.body.innerText;
   return ['front_left', 'front_right', 'back_left', 'back_right', 'corner_zones'].filter(code => text.includes(code)); }"""
@@ -55,9 +60,13 @@ class Seen:
 
 
 @contextmanager
-def _page(tmp_path: Path, browser: Browser, doc: Doc, design: Doc | None = None, *, allowed: tuple[int, ...] = ()) -> Iterator[Seen]:
-    """示範房加 ``doc``（與它的設計設定）寫進暫存資料夾、1440×900 打開它停在 01。收尾時沒有頁面錯誤、沒有 5xx，主控台的錯只有伺服器照例回 ``allowed`` 那幾種狀態時各記的那一行。"""
+def _page(tmp_path: Path, browser: Browser, doc: Doc, design: Doc | None = None, *, allowed: tuple[int, ...] = (),
+          wool: str | None = None) -> Iterator[Seen]:
+    """示範房加 ``doc``（與它的設計設定）寫進暫存資料夾、1440×900 打開它停在 01。``wool`` 有給時開頁前材料庫多一筆叫這個名字的自編棉
+    （材料庫是開頁時讀的）。收尾時沒有頁面錯誤、沒有 5xx，主控台的錯只有伺服器照例回 ``allowed`` 那幾種狀態時各記的那一行。"""
     write_demo(tmp_path)
+    if wool is not None:
+        _library(tmp_path, wool)
     name = cast(str, doc["scheme_id"])
     scheme = Scheme.model_validate(doc)
     (tmp_path / "schemes" / f"{name}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
@@ -132,3 +141,55 @@ def test_a_wall_made_too_short_on_the_way_keeps_every_corner_zone_and_treatment(
         assert page.evaluate(_FORM) == before
         now = seen.disk()
         assert now[0] == disk[0] and _modes(now[1]) == _modes(disk[1]) and sorted(_modes(now[1])) == corners
+
+
+# ---- 第 5 項：沒切過的斜牆第一次選材料遇到真的 409，方案、表單、磁碟都跟按之前一樣，不送存檔 ----
+
+def _library(folder: Path, label: str) -> None:
+    """考卷自編的使用者材料庫：示範房那幾筆，加一筆跟內建玻璃棉同構造、名字是 ``label`` 的（改名字＝材料改過，版號換了）。"""
+    wool = next(entry for entry in builtin_entries() if entry.id == WOOL)
+    mine = wool.model_copy(update={"id": "custom_wool", "label": label})
+    (folder / "materials.json").write_text(dump_user_library((*library_entries(), mine)), encoding="utf-8")
+
+
+def test_a_real_conflict_on_the_first_material_leaves_the_untouched_corner_as_it_was(tmp_path: Path, browser: Browser) -> None:
+    """沒切過的右前斜牆選整面、指定那一筆自編棉，按套用之前材料檔在別處改過：材料批次回 409、畫面說一區都沒改，方案表單、
+    頁面上的方案與做法、磁碟都跟按之前一樣，之後也沒有送存方案的請求（修前已經換成一整塊 auto1、自動存檔照樣存走）。
+    對照：重讀過材料庫再選一次照常換成一整塊、貼上那一筆、存檔。"""
+    name = "demo-r1-conflict"
+    with _page(tmp_path, browser, document(scheme_id=name), allowed=(409,), wool="考卷自編棉甲") as seen:
+        page = seen.page
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        _face(page, "front_right")
+        page.locator("#zone-whole-front_right").click()
+        _settled(page)
+        pick_fixed_row(page, "custom_wool")
+        before, design, disk = page.evaluate(_FORM), page.evaluate("JSON.stringify(zoneDesign)"), seen.disk()
+        puts = len(seen.puts)
+        _library(tmp_path, "考卷自編棉乙")
+        with page.expect_response("**/api/zone-material/batch") as reply:
+            page.locator("#zone-panel-apply").click()
+        assert reply.value.status == 409
+        _settled(page)
+        expect(page.locator("#zone-page")).to_contain_text("一區都沒改")
+        page.wait_for_timeout(2500)  # 自動存檔每秒一下：等過兩下，確定沒有存
+        assert page.evaluate(_FORM) == before and page.evaluate("JSON.stringify(zoneDesign)") == design
+        assert page.evaluate("scheme.scene.plan.corner_zones ?? null") is None
+        assert page.evaluate("window.zonePageHasEdits()") is False
+        assert seen.puts[puts:] == [] and seen.disk() == disk
+        assert page.evaluate(_CODES) == [], "03 看得到角名代號"
+        if page.locator("#zone-panel").count() == 0:
+            page.locator("#zone-whole-front_right").click()
+            _settled(page)
+        page.locator("#zone-panel-mode-fixed").check()
+        row = page.locator("#zone-panel-material-custom_wool")
+        if not row.is_visible():
+            page.locator("#zone-panel-picker-search").fill("考卷自編棉乙")
+        row.click()
+        page.locator("#zone-panel-apply").click()
+        _settled(page)
+        wait_autosaved(page)
+        stored = json.loads(seen.disk()[0])["scene"]["plan"]["corner_zones"]["front_right"]
+        assert [(zone["id"], zone["v_m"]) for zone in stored] == [("auto1", [0.0, 2.8])]
+        assert stored[0]["material"]["kind"] == "mounted_on_wall"
