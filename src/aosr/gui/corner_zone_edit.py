@@ -23,8 +23,10 @@ from starlette.routing import Route
 from aosr.geometry.shoebox import Room
 from aosr.gui.wall_words import CORNER_WORDS
 from aosr.gui.zone_edit import MAX_BOXES, MIN_SIDE_M, WHOLE_WALL_KEY, CutBox, ZoneCutError, cut_wall, draft_room
+from aosr.geometry.plan_zones import corner_zone_spans
 from aosr.physics.report_plan import (
-    CornerName, PlanCorner, RoomPlan, corner_widths, plan_input_text, plan_limits, room_dimension_text,
+    CornerName, PlanCorner, RoomPlan, corner_widths, corner_zone_text, plan_input_text, plan_limits, room_dimension_text,
+    shell_snap_m,
 )
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import FILL_PREFIX
@@ -195,9 +197,27 @@ def _removed(plan: RoomPlan, corner: str) -> bool:
     return cut.along_end_m <= tolerance or cut.along_side_m <= tolerance
 
 
+def _too_narrow(plan: RoomPlan, room: Room, changed: Mapping[str, Mapping[str, Mapping[str, list[float]]]]) -> str | None:
+    """縮放後過不了存檔那一支斜牆分區檢查（``corner_zone_text``：蓋滿、不重疊、造殼不會併掉；門檻照引擎、不放寬）的
+    那一角，回一句白話（只寫「左前斜牆」這種叫法）；都過得了回 None。修前照縮、存檔才 422、還露出英文角名（#2063 R1 第 7 項）。"""
+    widths, snap = corner_widths(plan, room), shell_snap_m()
+    for corner, cells in (plan.corner_zones or {}).items():
+        moved = changed.get(str(corner))
+        if moved is None:
+            continue
+        scaled = tuple(cell.model_copy(update={"u_m": tuple(moved[cell.id]["u_m"]), "v_m": tuple(moved[cell.id]["v_m"])})
+                       for cell in cells)
+        if corner_zone_text(plan.model_copy(update={"corner_zones": {corner: scaled}}), room) is None:
+            continue
+        lost = [name for name, span in corner_zone_spans(scaled, widths[corner], room.Lz, snap).items() if span is None]
+        where = f"的 {'、'.join(lost)} 區會窄到不到 {2.0 * snap:g} 公尺、房間殼會把它併掉" if lost else "的分區縮放後蓋不滿整面"
+        return f"{CORNER_WORDS[str(corner)]}{where}，這一次沒有改；請先在 03 把那一區加寬或併進隔壁區"
+    return None
+
+
 def resized_corners(document: Mapping[str, object]) -> dict[str, object]:
     """斜牆寬或房高改了（01 改切角、改房間）：每一角分區照比例縮放到新的寬與高（外緣照樣貼齊）；那一角的切角拿掉了，
-    分區拿掉（``dropped``）。都沒變回空的。
+    分區拿掉（``dropped``）。都沒變回空的。縮放後有一區窄到造殼會併掉（或蓋不滿）就整次不改、回 ``refused`` 一句白話。
 
     平面或房間尺寸還不合法時（例如切角太長、前牆剩不到最短牆長）一律不動：那時引擎量不出斜牆寬，不能拿來判哪一角
     取消了斜牆；分區與 03 的做法都留著，等改回合法再照新的寬縮放（#2063 R1 第 1 項：修前暫時改太長再改回，四角的分區
@@ -220,6 +240,9 @@ def resized_corners(document: Mapping[str, object]) -> dict[str, object]:
         changed[str(corner)] = {cell.id: {"u_m": [_at(cell.u_m[0], old_w, width), _at(cell.u_m[1], old_w, width)],
                                           "v_m": [_at(cell.v_m[0], old_h, height), _at(cell.v_m[1], old_h, height)]}
                                 for cell in cells}
+    refused = _too_narrow(plan, room, cast(dict[str, dict[str, dict[str, list[float]]]], changed))
+    if refused is not None:
+        return {"zones": {}, "dropped": [], "refused": refused}
     return {"zones": changed, "dropped": dropped,
             **({"message": "、".join(CORNER_WORDS[name] for name in dropped) + "不再切出斜牆，那一面的分區拿掉了"}
                if dropped else {})}

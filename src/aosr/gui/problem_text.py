@@ -612,6 +612,13 @@ def _plan_wall_words(text: str) -> str:
     return text
 
 
+def corner_words(text: str) -> str:
+    """一串斜牆角名代號（``front_left、back_right``）換成 03、04 的叫法（左前斜牆、右後斜牆）。"""
+    for code in sorted(CORNER_WORDS, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(code)}(?![A-Za-z0-9_])", lambda _match: CORNER_WORDS[code], text)
+    return text
+
+
 def plain_plan_message(message: str) -> str:
     """把平面牆短於／斜牆材質等核心驗證句裡的英文牆代號換成中文牆名，其餘原樣。"""
     for pattern, formatter in (
@@ -638,6 +645,13 @@ RULES = (
           lambda match: f"這幾個角沒有切（或斜牆短於 {match['min']} m 當沒切），不能給斜牆材質：{_plan_wall_words(match['corners'])}"),
     _rule(r"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：(?P<corners>.+)",
           lambda match: f"側牆分了區，那一側切出來的斜牆要自己給材質：{_plan_wall_words(match['corners'])}"),
+    # 斜牆分區（#2026）的核心驗證句：角名代號換成 03、04 的叫法（左前斜牆…），英文欄名拿掉（#2063 R1 第 7 項）。
+    _rule(r"這幾面斜牆沒有真的切出來（沒切或斜邊短於最短牆長），不能分區（corner_zones）：(?P<corners>.+)",
+          lambda match: f"這幾面斜牆沒有真的切出來（沒切或斜邊短於最短牆長），不能分區：{corner_words(match['corners'])}"),
+    _rule(r"(?:Value error, )?斜牆不能同時給整面材質（corner_materials）與分區（corner_zones）：(?P<corners>.+)",
+          lambda match: f"斜牆不能同時給整面材質又分區：{corner_words(match['corners'])}"),
+    _rule(r"(?:Value error, )?斜牆 (?P<corner>front_left|front_right|back_left|back_right) (?P<rest>.+)",
+          lambda match: f"{CORNER_WORDS[match['corner']]}{match['rest']}"),
     _rule(r"家具 (?P<id>.+) 的材質 (?P<material>\S+) 不適用 (?P<kind>\S+)",
           lambda match: f"材質「{FURNITURE_MATERIALS.get(match['material'], match['material'])}」"
                         f"不適用「{FURNITURE_KINDS.get(match['kind'], match['kind'])}」"),

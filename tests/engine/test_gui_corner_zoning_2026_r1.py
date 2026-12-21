@@ -327,3 +327,79 @@ def test_numeric_six_walls_with_corner_zones_list_every_corner_zone(tmp_path: Pa
         assert row["size"] and row["area"] and str(row["area"]).endswith("m²") and row["design"], row
     assert len(rows) == 6 + 4 and data["state"] != "refused", data.get("state_text")
     assert not [text for text in _texts(data) if any(code in text for code in CORNER_CODES)]
+
+
+# ---- 第 7 項：01 把切角或房高減半，斜牆窄區縮到造殼會併掉：縮放那一支照引擎門檻拒收、白話不露角名代號 ----
+
+def _narrow(front: Front, axis: str, width: float) -> Doc:
+    """前面兩角各切 0.6 × 0.8 m（斜牆寬 1.0 m），每一角兩區：``axis`` 是 u 時切成寬 ``width`` 與其餘、v 時切成高
+    ``width`` 與其餘（同審查 ``edge.py``）。這一份本身合法。"""
+    doc = zoned_document(front, scheme_id="demo-r1-narrow")
+    plan = _plan(doc)
+    plan["front_left"] = plan["front_right"] = {"along_end_m": 0.6, "along_side_m": 0.8}
+    for cells in _zones(doc).values():
+        for index, cell in enumerate(cells):
+            cell["u_m"] = [0.0, 1.0] if axis == "v" else [[0.0, width], [width, 1.0]][index]
+            cell["v_m"] = [0.0, 2.8] if axis == "u" else [[0.0, width], [width, 2.8]][index]
+    return doc
+
+
+def _halved(doc: Doc, axis: str) -> Doc:
+    draft = copy.deepcopy(doc)
+    if axis == "u":
+        _plan(draft)["front_left"] = _plan(draft)["front_right"] = {"along_end_m": 0.3, "along_side_m": 0.4}
+    else:
+        cast(dict[str, float], _scene(draft)["room_m"])["Lz"] = 1.4
+    return draft
+
+
+def _shown(problems: object) -> list[str]:
+    """01 頁印出來的那幾格（``text``、``message``、``short``）；``details`` 是原文技術明細，頁面不印。"""
+    return [cast(str, item[key]) for item in cast(list[dict[str, object]], problems)
+            for key in ("text", "message", "short") if isinstance(item.get(key), str)]
+
+
+@pytest.mark.parametrize("front", FRONTS)
+@pytest.mark.parametrize("axis", ["u", "v"])
+def test_halving_the_chamfer_or_height_refuses_zones_the_shell_would_weld(tmp_path: Path, front: Front, axis: str) -> None:
+    """窄區 0.000400 m 減半成 0.000200 m（不到焊接距離兩倍）：縮放那一支回 ``refused`` 一句白話、一區都不改、一角都不拿掉
+    （修前照縮回 200，存檔才 422 露出 ``front_left``）。0.000402 m 減半成 0.000201 m 照縮、縮完的平面合法（門檻不放寬）。"""
+    from aosr.gui.wall_words import CORNER_WORDS
+
+    with _client(tmp_path) as client:
+        for width in (0.000400, 0.000402):
+            doc = _narrow(front, axis, width)
+            assert client.post("/api/plan", json=doc).status_code == 200, (axis, width)
+            status, reply = _post(client, "/api/corner-zone-resize", _halved(doc, axis))
+            assert status == 200, reply
+            if width == 0.000400:
+                text = cast(str, reply.get("refused"))
+                assert reply["zones"] == {} and reply["dropped"] == [] and text, (axis, reply)
+                assert any(name in text for name in CORNER_WORDS.values()) and "03" in text, text
+                assert not any(code in text for code in CORNER_CODES), text
+                continue
+            assert "refused" not in reply and set(cast(dict[str, object], reply["zones"])) == {"front_left", "front_right"}
+            scaled = _halved(doc, axis)
+            for corner, cells in cast(dict[str, dict[str, dict[str, object]]], reply["zones"]).items():
+                for cell in _zones(scaled)[corner]:
+                    cell.update(cells[cast(str, cell["id"])])
+            assert client.post("/api/plan", json=scaled).status_code == 200, (axis, reply)
+
+
+def test_plan_check_words_for_corner_zones_name_the_face_not_the_code(tmp_path: Path) -> None:
+    """01 的檢查（``/api/plan`` 422）講斜牆分區的錯：窄到造殼會併掉、這一角沒切出斜牆卻有分區、同一角同時給整面材質又分區，
+    印出來的字都寫「左前斜牆」這種叫法，不露 ``front_left`` 也不露 ``corner_zones``（修前照引擎原文印）。"""
+    narrow = _halved(_narrow("x0", "u", 0.000400), "u")
+    for cells in _zones(narrow).values():
+        cells[0]["u_m"], cells[1]["u_m"] = [0.0, 0.0002], [0.0002, 0.5]
+    uncut = zoned_document(scheme_id="demo-r1-uncut")
+    _zones(uncut)["back_left"] = copy.deepcopy(_zones(uncut)["front_left"])
+    both = zoned_document(scheme_id="demo-r1-both")
+    _plan(both)["corner_materials"] = {"front_left": {"material": _zones(both)["front_left"][0]["material"]}}
+    with _client(tmp_path) as client:
+        for name, doc, face in (("narrow", narrow, "左前斜牆"), ("uncut", uncut, "左後斜牆"), ("both", both, "左前斜牆")):
+            reply = client.post("/api/plan", json=doc)
+            assert reply.status_code == 422, (name, reply.text[:200])
+            shown = _shown(cast(dict[str, object], reply.json())["problems"])
+            assert any(face in text for text in shown), (name, shown)
+            assert not [text for text in shown if any(code in text for code in (*CORNER_CODES, "corner_zones"))], (name, shown)
