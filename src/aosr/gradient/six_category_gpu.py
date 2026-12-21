@@ -89,6 +89,48 @@ def _angle_field_index(names: tuple[str, ...], field: str) -> int | None:
     return names.index(field) if field in names else None
 
 
+class _GuardedCompiledExecutable(Generic[_ResultT]):
+    """包裝 fast Lowered.compile() 產物：每次呼叫重做 O(1) 角度身分檢查，防堵換入未驗陣列。"""
+
+    def __init__(self, compiled: CompiledFn[_ResultT], *, owner: _AngleGuardedCompiled[_ResultT]) -> None:
+        self._compiled = compiled
+        self._owner = owner
+
+    def __call__(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> _ResultT:
+        if self._owner._select(arrays) is self._owner._fast:
+            return self._compiled(theta, reduced, arrays)
+        return self._owner._get_checked()(theta, reduced, arrays)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._compiled, name)
+
+
+class _GuardedLowered(Generic[_ResultT]):
+    """包裝 fast .lower() 產物：保留 .as_text() 等屬性，.compile() 回傳受角度身分守衛的可執行物件。"""
+
+    def __init__(self, lowered: jax.stages.Lowered, *, owner: _AngleGuardedCompiled[_ResultT]) -> None:
+        self._lowered = lowered
+        self._owner = owner
+
+    def as_text(self, dialect: str | None = None, *, debug_info: bool = False) -> str:
+        return self._lowered.as_text(dialect, debug_info=debug_info)
+
+    def compile(
+        self,
+        compiler_options: dict[str, str | bool] | None = None,
+        *,
+        device_assignment: tuple[jax.Device, ...] | None = None,
+    ) -> _GuardedCompiledExecutable[_ResultT]:
+        compiled = cast(
+            "CompiledFn[_ResultT]",
+            self._lowered.compile(compiler_options, device_assignment=device_assignment),
+        )
+        return _GuardedCompiledExecutable(compiled, owner=self._owner)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._lowered, name)
+
+
 class _AngleGuardedCompiled(Generic[_ResultT]):
     """以 O(1) 物件身分比對保護已預驗角度欄位的 JIT 包裝（零常態主機同步、支援 .lower() 與弱參考回收）。"""
 
@@ -137,12 +179,18 @@ class _AngleGuardedCompiled(Generic[_ResultT]):
     def __call__(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> _ResultT:
         return self._select(arrays)(theta, reduced, arrays)
 
-    def lower(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> jax.stages.Lowered:
-        selected = cast(
+    def lower(
+        self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays
+    ) -> jax.stages.Lowered | _GuardedLowered[_ResultT]:
+        chosen = self._select(arrays)
+        lower_fn = cast(
             Callable[[jax.Array, ReducedConstants, ScoreArrays], jax.stages.Lowered],
-            getattr(self._select(arrays), "lower"),
+            getattr(chosen, "lower"),
         )
-        return selected(theta, reduced, arrays)
+        lowered = lower_fn(theta, reduced, arrays)
+        if chosen is self._fast:
+            return _GuardedLowered(lowered, owner=self)
+        return lowered
 
 
 def double_precision_leaf(value: jax.Array) -> jax.Array:
@@ -200,7 +248,11 @@ class SixCategorySinglePrecisionObjective:
             if angles_index is not None and paris_index is not None:
                 angles = self.score_arrays[angles_index]
                 paris = self.score_arrays[paris_index]
-                if not (tmm._has_tracer(angles) or tmm._has_tracer(paris)):
+                if (
+                    isinstance(angles, jax.Array)
+                    and isinstance(paris, jax.Array)
+                    and not (tmm._has_tracer(angles) or tmm._has_tracer(paris))
+                ):
                     _validate_concrete_angle_pair(angles, paris)
                     expected_angles = angles
                     expected_paris = paris

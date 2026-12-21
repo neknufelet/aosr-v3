@@ -280,6 +280,64 @@ _SIX_CATEGORY_SECURITY_SCRIPT = (
 )
 
 
+_LOWER_COMPILE_GUARD_SCRIPT = (
+    "from unittest.mock import patch\n"
+    "import jax, jax.numpy as jnp, numpy as np\n"
+    "from aosr.gradient import material_gradient as g, six_category_chain as chain, six_category_gpu as gpu\n"
+    "from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective\n"
+    "from aosr.materials import transfer_matrix as tmm\n"
+    "from tests.engine import _gpu_memory_2024_probe as probe\n"
+    "room = probe.model(probe.CORNERS)\n"
+    "problem, calls, _ = probe.loaded(room, probe.CORNERS, 'gpu')\n"
+    "args, kw = calls[0]\n"
+    "single = problem.objective\n"
+    "assert isinstance(single, SixCategorySinglePrecisionObjective)\n"
+    "theta = jnp.asarray(g.baseline_theta(problem.designs), dtype=jnp.float64)\n"
+    "names = single.dynamic_names\n"
+    "good = single.score_arrays\n"
+    "def swap(field, val): return tuple(val if n == field else a for n, a in zip(names, good, strict=True))\n"
+    "ang_idx, paris_idx, cw_idx = names.index('angles_deg'), names.index('paris_angles_deg'), names.index('category_weights')\n"
+    "bad_ang = swap('angles_deg', good[ang_idx].at[2].set(-1.0))\n"
+    "bad_paris = swap('paris_angles_deg', good[paris_idx].at[0].set(-1.0))\n"
+    "doubled = swap('category_weights', good[cw_idx] * 2.0)\n"
+    "def obj_val(fn_is_grad, out): return float(out[0][0] if fn_is_grad else out[0])\n"
+    "for label, fn, is_grad in (('forward', single.forward, False), ('compiled', single.compiled, True)):\n"
+    "    lowered = fn.lower(theta, single.constants, good)\n"
+    "    assert 'func.func public @main' in lowered.as_text()\n"
+    "    run = lowered.compile()\n"
+    "    with patch.object(gpu, '_validate_concrete_angle_pair', side_effect=AssertionError('revalidated')), \\\n"
+    "         patch.object(tmm, '_validate_angles_deg', side_effect=AssertionError('revalidated')):\n"
+    "        base_v = obj_val(is_grad, jax.block_until_ready(run(theta, single.constants, good)))\n"
+    "        dbl_v = obj_val(is_grad, jax.block_until_ready(run(theta, single.constants, doubled)))\n"
+    "    assert np.isfinite(base_v) and np.isclose(dbl_v, base_v * 2.0, rtol=1e-12, atol=0.0), (label, base_v, dbl_v)\n"
+    "    for bad_label, bad_arr in (('angles_deg', bad_ang), ('paris_angles_deg', bad_paris)):\n"
+    "        try:\n"
+    "            jax.block_until_ready(run(theta, single.constants, bad_arr))\n"
+    "        except ValueError:\n"
+    "            continue\n"
+    "        raise AssertionError(f'{label}.lower().compile() accepted bad {bad_label}')\n"
+    "np_arrays = list(good)\n"
+    "np_arrays[ang_idx] = np.array(np.asarray(good[ang_idx]), copy=True)\n"
+    "np_arrays[paris_idx] = np.array(np.asarray(good[paris_idx]), copy=True)\n"
+    "np_single = chain.six_category_chain_objective(*args, **{**kw, 'score_arrays': tuple(np_arrays)})\n"
+    "assert isinstance(np_single, SixCategorySinglePrecisionObjective)\n"
+    "assert np.isfinite(float(np_single(theta)[0]))\n"
+    "np_arrays[paris_idx][0] = -1.0\n"
+    "for label, call in (('np_call', lambda: np_single(theta)), ('np_eval', lambda: np_single.evaluate(theta))):\n"
+    "    try:\n"
+    "        jax.block_until_ready(call())\n"
+    "    except (ValueError, RuntimeError):\n"
+    "        continue\n"
+    "    raise AssertionError(f'{label} accepted mutated writable numpy array')\n"
+    "print('OK')\n"
+)
+
+
+def test_lower_compile_and_writable_numpy_arrays_cannot_bypass_validation(tmp_path: Path) -> None:
+    stdout, _ = _run_py(tmp_path / "lower_guard", _LOWER_COMPILE_GUARD_SCRIPT, timeout=240)
+    assert stdout.strip().endswith("OK"), stdout
+
+
 def test_six_category_security_and_zero_revalidation(tmp_path: Path) -> None:
     stdout, _ = _run_py(tmp_path / "six_sec", _SIX_CATEGORY_SECURITY_SCRIPT, timeout=240)
     assert stdout.strip().endswith("OK"), stdout
