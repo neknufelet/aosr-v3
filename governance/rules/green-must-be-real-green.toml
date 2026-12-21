@@ -72,8 +72,8 @@ engine_bucket = "tests.engine."
 # 落在哪一籃由「最長符合的前綴」決定（逐段比，不是比字串前綴），不看這裡的順序。
 [[junit.bucket]]
 prefix = "tests."
-# 地板 2193：#1468 那一支單行程 collect-only 逐檔加總實收（未跑全套）。
-collected_floor = 2193
+# 地板 2743：PR #2040（#2039）雲端 12 片實收數（run 50700562715，Florian 於 item 114 核准）。
+collected_floor = 2743
 
 [[junit.bucket]]
 prefix = "tests.engine."
