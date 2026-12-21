@@ -56,6 +56,7 @@ from aosr.gradient.depth_fit import (
     TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, layers_total_m, material_boards_unmeasured, narrowed_family, range_problem,
     ranged_misfits, target_fit, unmeasured_boards,
 )
+from aosr.gui.corner_zone_scattering import corner_scattering
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.reference_only import plan_refused, reference_only
@@ -949,6 +950,9 @@ def zone_limit_routes(range_check: RangeCheck | None,
         if symmetry is not None:
             result["symmetry"] = symmetry(scheme, design)
         result["areas"] = draft_zone_areas(scheme)  # 裁過的真面積（逐塊審主線第五步 H3）
+        scattering = corner_scattering(scheme)  # 斜牆分區沒自帶散射照側牆（#2026 第三棒）；沒有斜牆分區時回覆逐位不變
+        if scattering:
+            result["corner_scattering"] = scattering
         return result
 
     async def limits(request: Request) -> Response:
