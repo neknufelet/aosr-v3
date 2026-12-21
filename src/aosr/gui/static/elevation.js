@@ -225,16 +225,18 @@ function resizeRoom() {
   const zones = scheme.scene.surface_zones_by_wall;
   const room = roomDimensions();
   const pending = room && zones && Object.values(zones).some(entries => entries[0].area === "rectangle");
+  // 斜牆分區（#2026 第三棒）：房高改了也照比例縮放；沒有直牆分區時也走這一趟。
+  const corners = Boolean(room && scheme.scene.plan?.corner_zones);
   // 第 2 段的清掉／復原那一格與右欄清單（「改這一區 ▸」）也一起鎖（#1265 單元 3 審查設計洞 3：同時點會跟調尺寸改同一份分區）。
   // 舊做法表（elevation-zones）拆了（#1265 單元 3 之二第二趟），不在這張單上。
   const editors = ["walls", "elevation", "elevation-selected", "elevation-clear-slot", "elevation-list"].map($);
   // 框的拖曳起點、數字欄與牆面材料要等新座標，房間尺寸格仍可繼續改。
-  for (const editor of editors) editor.inert = Boolean(pending);
-  if (!pending) { refreshZoneLimits(); return; }
+  for (const editor of editors) editor.inert = Boolean(pending || corners);
+  if (!pending && !corners) { refreshZoneLimits(); return; }
   const live = scheme;
-  const request = api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}});
+  const request = pending ? api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}}) : Promise.resolve({});
   resizeRequest = request;
-  resizePending = applyRoomResize(live, request).catch(error => {
+  resizePending = applyRoomResize(live, request).then(() => corners && applyCornerResize(live, request)).catch(error => {
     if (request !== resizeRequest || live !== scheme) return;
     resizeFailed = {live, words: `分區尺寸沒有調整：${errorText(error)}`};
     note(resizeFailed.words, "notice");
@@ -249,6 +251,17 @@ function resizeRoom() {
   });
 }
 
+// 斜牆分區跟著房高縮放（zone_corners.js 的 resizeCornerZones）；跟直牆同一套：只認最新那一次、程式換的座標也算一次改動。
+async function applyCornerResize(live, request) {
+  const still = () => live === scheme && request === resizeRequest;
+  const {moved, message} = await resizeCornerZones(still);
+  if (!still()) return;
+  if (moved) { ++editRevision; runEdited = true; }
+  if (message) note(message, "notice");
+  staleZoneLimits();
+  renderElevation();
+  window.renderZoneOverview();
+}
 // 房間改小、框放不進去：伺服器整面照比例縮進牆內（KKT 12-01：能自己解就不要叫人一區一區改），那一面的尺寸那一行講一句。
 // 跟擋下的那一句一樣只認同一版分區（切過、換過做法就不再講）。
 const resizeFitted = new Map();

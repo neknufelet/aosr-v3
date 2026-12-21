@@ -76,19 +76,28 @@ async function convertWholeCorner(wall) {
   acceptCornerCut(data.walls);
   return cornerZonesOf(wall);
 }
-// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉，回那一句（沒有是空字串）。
-async function resizeCornerZones() {
-  if (!scheme?.scene?.plan?.corner_zones) return "";
+// 01 改了切角或房高：斜牆分區照比例縮放；那一角不再切出斜牆的，分區與做法一起拿掉。回 {moved, dropped, message}
+// （message 是那一句，沒有是空字串）。still：等回覆的時候頁面換了（換方案、又改了一次）就回 false，這一趟不寫。
+// 連打兩次只認最後一次送出去的（晚到的舊回覆不蓋掉新的）。
+let cornerResizeTicket = 0;
+async function resizeCornerZones(still = () => true) {
+  const none = {moved: false, dropped: [], message: ""};
+  if (!scheme?.scene?.plan?.corner_zones) return none;
+  const ticket = ++cornerResizeTicket;
   const data = await api("/api/corner-zone-resize", "POST", collect());
-  const plan = scheme.scene.plan;
+  if (ticket !== cornerResizeTicket || !still() || !scheme?.scene?.plan?.corner_zones) return none;
+  const plan = scheme.scene.plan, dropped = data.dropped ?? [];
+  let moved = dropped.length > 0;
   for (const [corner, cells] of Object.entries(data.zones ?? {})) {
-    for (const zone of plan.corner_zones[corner] ?? []) Object.assign(zone, cells[zone.id] ?? {});
+    for (const zone of plan.corner_zones[corner] ?? []) {
+      if (cells[zone.id]) { Object.assign(zone, cells[zone.id]); moved = true; }
+    }
   }
-  for (const corner of data.dropped ?? []) {
+  for (const corner of dropped) {
     delete plan.corner_zones[corner];
     if (zoneDesign?.zones) delete zoneDesign.zones[corner];
   }
   if (!Object.keys(plan.corner_zones).length) delete plan.corner_zones;
-  return data.message ?? "";
+  return {moved, dropped, message: data.message ?? ""};
 }
 window.resizeCornerZones = resizeCornerZones;

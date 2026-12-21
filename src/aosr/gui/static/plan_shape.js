@@ -175,7 +175,15 @@ function showPlan() {
 }
 function redraw() {
   markStale();
-  action(() => refreshPlan());
+  action(async () => {
+    // 斜牆分區（#2026 第三棒）：切角改了先照比例縮放，再送平面圖檢查（分區要正好蓋滿新的斜牆寬，不然整份方案驗不過）；
+    // 不再切出斜牆的那一角分區與做法拿掉，講一句。四角都不切、也沒有斜牆材質了，平面拿掉（同 applyKey）。
+    const {dropped, message} = await window.resizeCornerZones?.() ?? {dropped: [], message: ""};
+    const plan = scheme.scene.plan;
+    if (dropped.length && plan && !plan.corner_zones && allZero(plan) && !hasCornerMaterials(plan)) delete scheme.scene.plan;
+    await refreshPlan();
+    if (message) say(message, "notice");
+  });
 }
 function ensurePlan() {
   if (scheme.scene.plan) return scheme.scene.plan;
@@ -195,7 +203,8 @@ function applyKey(key) {
     plan = value !== 0 ? ensurePlan() : plan;
     if (plan) { put(plan, key, value); moved = true; }
   }
-  if (plan && allZero(plan) && !hasCornerMaterials(plan)) { delete scheme.scene.plan; moved = true; }
+  // 有斜牆分區的先留著平面：redraw 先問伺服器哪幾角不再切出斜牆、拿掉分區，再看要不要拿掉平面。
+  if (plan && allZero(plan) && !hasCornerMaterials(plan) && !plan.corner_zones) { delete scheme.scene.plan; moved = true; }
   if (moved) {
     previewActive = false;
     previewSpec = null;
@@ -214,6 +223,8 @@ function previewDraft(editedKey, editedEnd) {
   const from = base?.[editedKey] ?? current(editedKey);
   const value = Math.min(span.high, Math.max(span.low, from));
   const doc = structuredClone(scheme);
+  // 暫時預覽只畫外框：斜牆分區還沒照新的切角縮放（正式那一趟才縮），留著會讓整份方案驗不過、畫不出來。
+  if (doc.scene.plan) delete doc.scene.plan.corner_zones;
   let plan = doc.scene.plan ?? null;
   if (value !== (plan ? get(plan, editedKey) : 0)) {
     if (!plan && value !== 0) {
@@ -884,7 +895,12 @@ function setPlanShape(on, preview = true, priorCorners = null) {
   byId("room-plan").setAttribute("aria-pressed", String(selected));
   if (refused) { showPlan(); return; }  // 不標改動、不預覽，也不觸發存檔。
   let changedShape = false;
-  if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
+  if (!on && scheme.scene.plan) {
+    // 斜牆分區跟著平面一起拿掉：那幾角在 03 設的做法也拿掉（#2026 第三棒），不留沒有對應區的設定。
+    const zones = typeof zoneDesign !== "undefined" ? zoneDesign?.zones : null;
+    for (const corner of Object.keys(scheme.scene.plan.corner_zones ?? {})) if (zones) delete zones[corner];
+    delete scheme.scene.plan; changedShape = true;
+  }
   if (on) {
     ensurePickedCorners(legacyCorners);
   } else if (typeof zoneDesign !== "undefined" && zoneDesign && "picked_corners" in zoneDesign) {
