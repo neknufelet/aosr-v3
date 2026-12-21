@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import cast
 from dataclasses import dataclass, replace
 
@@ -181,6 +182,15 @@ def _matrix(layer: Layer, frequencies: jax.Array, air: PhysicsConstants, angles:
     return jnp.matmul(panel, tmm._sheet_layer(tmm._broadcast_angles(impedance, angles)), precision=jax.lax.Precision.HIGHEST)
 
 
+def _prepare_angles(incidence_angles_deg: jax.Array | None) -> tuple[jax.Array | None, bool]:
+    """具體角度在轉成 JAX Tracer 前先以實際 JAX 型別同步驗證；動態 Tracer 交由既有路徑檢查。"""
+    if incidence_angles_deg is None:
+        return None, False
+    if not tmm._has_tracer(incidence_angles_deg):
+        return tmm._validate_angles_deg(incidence_angles_deg), True
+    return jnp.asarray(incidence_angles_deg), False
+
+
 def surface_impedance_from_parameters(template: ConstructionTemplate, parameters: Mapping[str, jax.Array],
                                       frequencies_hz: jax.Array, *, air: PhysicsConstants,
                                       incidence_angles_deg: jax.Array | None = None) -> jax.Array:
@@ -194,7 +204,7 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
         if jnp.ndim(value) != 0:
             raise ValueError(f"參數 {name} 要是零維陣列，收到形狀 {jnp.shape(value)}；批次請用 jax.vmap 包")
     frequencies = jnp.asarray(frequencies_hz)
-    angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
+    angles, validated = _prepare_angles(incidence_angles_deg)
     updates: dict[int, dict[str, jax.Array]] = {}
     for variable in template.variables:
         value = parameters[variable.name]
@@ -202,12 +212,14 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
         layer_updates[variable.field] = value
         for field, ratio in variable.ties:
             layer_updates[field] = value * jnp.asarray(ratio, dtype=jnp.result_type(value))
-    matrices = [_matrix(_layer_with(layer, updates.get(index, {})), frequencies, air, angles)
-                for index, layer in enumerate(template.material.layers, start=1)]
-    if isinstance(template.material, MountedOnWall):
-        load = _wall_load(template, frequencies, angles, air)
-        return tmm.compute(matrices, air=air, load_impedance_pa_s_m=load, incidence_angles_deg=angles)[0]
-    return tmm.compute(matrices, air=air, backing=template.material.backing, incidence_angles_deg=angles)[0]
+    scope = tmm._prevalidated_angles(angles) if validated and angles is not None else nullcontext()
+    with scope:
+        matrices = [_matrix(_layer_with(layer, updates.get(index, {})), frequencies, air, angles)
+                    for index, layer in enumerate(template.material.layers, start=1)]
+        if isinstance(template.material, MountedOnWall):
+            load = _wall_load(template, frequencies, angles, air)
+            return tmm.compute(matrices, air=air, load_impedance_pa_s_m=load, incidence_angles_deg=angles)[0]
+        return tmm.compute(matrices, air=air, backing=template.material.backing, incidence_angles_deg=angles)[0]
 
 
 def on_axis(template: ConstructionTemplate, frequencies_hz: NDArray[np.float64] | jax.Array) -> ConstructionTemplate:
@@ -272,10 +284,12 @@ def measured_table_impedance(material: MeasuredImpedance, base: ConstructionTemp
     六類搜尋的晚期吸音遮罩也由同一支判，單精度下端點頻率捨入到表外時，阻抗與吸音才不會一邊算表內、一邊算表外（審查 #1102）。
     ``hits`` 給了就照它認命中列（:func:`table_hits` 在雙精度原始軸上判的），不照求值頻率重判（#1468 第二步 2-19）。"""
     frequencies = jnp.asarray(frequencies_hz)
-    angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
+    angles, validated = _prepare_angles(incidence_angles_deg)
     dtype = jnp.result_type(frequencies.dtype, jnp.complex64)
-    load = tmm._broadcast_angles(_table_impedance(material, frequencies, hits).astype(dtype), angles)
-    values = surface_impedance_from_parameters(base, {}, frequencies, air=air, incidence_angles_deg=angles)
+    scope = tmm._prevalidated_angles(angles) if validated and angles is not None else nullcontext()
+    with scope:
+        load = tmm._broadcast_angles(_table_impedance(material, frequencies, hits).astype(dtype), angles)
+        values = surface_impedance_from_parameters(base, {}, frequencies, air=air, incidence_angles_deg=angles)
     side = _outside_table(material, frequencies) if outside is None else jnp.asarray(outside)
     return jnp.where(side if angles is None else side[:, None], values.astype(dtype), load)
 

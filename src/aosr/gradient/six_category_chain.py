@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import nullcontext
 from typing import NamedTuple, cast
 
 import jax
@@ -25,7 +26,11 @@ from aosr.gradient.patch_merge import (
 )
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_patches, require_matching_sources
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
-from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
+from aosr.gradient.six_category_gpu import (
+    ScoreArrays, SixCategorySinglePrecisionObjective, _is_trusted_score_angle,
+    score_array_names, validate_score_angles,
+)
+from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction_diff import (
     ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
     surface_impedance_from_parameters, table_hits,
@@ -85,12 +90,20 @@ def _angle_impedance(material: SurfaceMaterial, template: ConstructionTemplate |
 
 def _angles(values: NDArray[np.float64], dtype: np.dtype) -> jax.Array:
     """沿用 Paris 角生成器護欄；90 度前一格轉單精度時不可變成 90 度。"""
+    if not tmm._has_tracer(values):
+        target = np.dtype(dtype)
+        edge = np.nextafter(target.type(90.0), target.type(0.0))
+        return cast(jax.Array, np.minimum(np.asarray(values, dtype=target), edge))
     edge = jnp.nextafter(jnp.asarray(90., dtype=dtype), jnp.asarray(0., dtype=dtype))
     return jnp.minimum(jnp.asarray(values, dtype=dtype), edge)
 
 
 def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConstants, *,
                         air: PhysicsConstants, ranges: PorousModelRanges, single_precision: bool = False) -> ImpedanceFunction:
+    # _impedance_function 只計算各角度阻抗（不做積分），故 paris_angles_deg 僅驗角度範圍；
+    # 公開入口 six_category_chain_objective 與 six_category_gpu 另行嚴格驗證至少兩點且嚴格遞增。
+    tmm._validate_angles_deg(c.angles_deg, allow_empty=True)
+    tmm._validate_angles_deg(c.paris_angles_deg)
     materials = _materials(designs)
     templates = design_templates(designs, jnp.asarray(c.union_frequencies_hz), air=air, ranges=ranges)
     union = jnp.asarray(c.union_frequencies_hz)
@@ -133,15 +146,21 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
             fem = fem.at[index].set(value)
         report_axis = jnp.asarray(arrays.frequencies_hz, dtype=theta.dtype)
         union_axis = jnp.asarray(arrays.union_frequencies_hz, dtype=theta.dtype)
+        oblique_trusted = _is_trusted_score_angle(arrays.angles_deg, kind="angles")
+        paris_trusted = _is_trusted_score_angle(arrays.paris_angles_deg, kind="paris")
         normal, oblique, paris = [], [], []
         for i, (material, template, values) in enumerate(zip(materials, report_angle, parameters, strict=True)):
             a, b = (int(x) for x in c.angle_offsets[i:i+2])
             normal.append(_angle_impedance(material, template, values, report_axis, None, air=air, outside=report_sides[i],
                                            hits=report_hits[i]))
-            oblique.append(_angle_impedance(material, template, values, report_axis, _angles(arrays.angles_deg[a:b], theta.dtype), air=air,
-                                            outside=report_sides[i], hits=report_hits[i]))
-            paris.append(_angle_impedance(material, union_angle[i], values, union_axis, _angles(arrays.paris_angles_deg, theta.dtype),
-                                          air=air, outside=union_sides[i], hits=union_hits[i]))
+            oblique_angles = _angles(arrays.angles_deg[a:b], theta.dtype)
+            with tmm._prevalidated_angles(oblique_angles) if oblique_trusted else nullcontext():
+                oblique.append(_angle_impedance(material, template, values, report_axis, oblique_angles, air=air,
+                                                outside=report_sides[i], hits=report_hits[i]))
+            paris_angles = _angles(arrays.paris_angles_deg, theta.dtype)
+            with tmm._prevalidated_angles(paris_angles) if paris_trusted else nullcontext():
+                paris.append(_angle_impedance(material, union_angle[i], values, union_axis, paris_angles,
+                                              air=air, outside=union_sides[i], hits=union_hits[i]))
         return fem, jnp.stack(normal), jnp.concatenate(oblique, axis=1), jnp.stack(paris)
 
     return impedances
@@ -360,6 +379,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
+    validate_score_angles(six_category_constants)
     c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall,
                           corner_walls=corner_walls, inherited_corners=inherited_corners)
     if score_arrays is not None and c is not six_category_constants:
@@ -392,4 +412,5 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         return aux.objective_total, aux
 
     return SixCategorySinglePrecisionObjective(objective, constants, c, device_constants=device,
-                                               score_arrays=score_arrays) if single_precision else objective
+                                               score_arrays=score_arrays,
+                                               _trusted_angle_fields=True) if single_precision else objective

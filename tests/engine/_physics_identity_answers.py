@@ -297,4 +297,7 @@ PYTHON_MINOR = (3, 12)
 # #2026 R2 小修（modal-v1 逐位不變、fem-v1 換）：斜牆分區造殼的併線改用平面邊長（不在房間座標重算斜邊長），轉向的房間
 # 臨界尾區方案與造殼一致；物理閉包與資料清單不變；未切區 48 項基準對 f1743825d 45 項逐位相同、3 項只差計時。
 # 指揮 2026-12-20 核准，依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "38ef7ff1331ac2db6f057dbd06aeace8e5d401f1459cba0768bd6e60a18fb0d6"
+# #2067 物理變更（身分換、數字逐位不變）：transfer_matrix 具體值改於 ensure_compile_time_eval 內依實際 JAX 型別驗證，
+# 移除已預驗路徑上的 debug.callback 以寫入並命中 JAX 持久化磁碟快取；_gpu_memory_2024_probe.py 16,209 bytes 輸出 0 ULP 逐位不變。
+# 閉包與資料清單不變，依正式 physics_identity_parts 重錄（舊存結果需重算／重驗）。
+CODE_DIGEST = "688b2d0484e066426eb22ea0b76be760bde9aad1dab6797dd194b5d3a0f6f867"
