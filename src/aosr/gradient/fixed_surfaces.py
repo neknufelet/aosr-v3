@@ -47,21 +47,27 @@ def _check_material_ids(value: Mapping[str, str]) -> None:
 
 
 def check_surface_left(value: Mapping[str, str], surfaces: Sequence[str] | int | None) -> None:
-    """六面外框全列時至少要留一片可換。``surfaces`` 是這一場的面片代號，或只知道片數（命令列 ``--presets`` 的個數、
+    """至少要留一片可換。``surfaces`` 是這一場的面片代號，或只知道片數（命令列 ``--presets`` 的個數、
     ``project.json`` 的 presets）；不給是還不知道方案。
 
     沒有斜牆分區的方案（面片代號裡沒有斜牆分區、片數不超過六片、或還不知道）六面全列就是全部面片固定，照舊拒收。
-    切了斜牆分區的方案（#2026 第二棒 R1）六面外框全固定還留得下斜牆分區可調，這裡不擋；真的全部面片都固定，
-    由知道實際面片的 :func:`expanded_fixed_surfaces` 拒收。只知道片數又超過六片時也不擋（外框分區或斜牆分區都會超過），
-    同樣交給 :func:`expanded_fixed_surfaces`。"""
-    if not {wall.wall_name() for wall in Wall.all()} <= value.keys():
-        return
+    切了斜牆分區的方案（#2026 第二棒 R1）六面外框全固定還留得下斜牆分區可調，不照六面擋；但每一片都被固定清單蓋到
+    （片名本身，或外框分區所在那面的牆名）就是全部面片固定，當場拒收（#2026 第二棒 R2）。只知道片數時看不出牆名
+    展成幾片，至少固定的鍵數已經到總片數就拒收（每個合法的鍵至少蓋一片、彼此不重疊）。其餘由知道實際面片的
+    :func:`expanded_fixed_surfaces` 再核一次。"""
     if isinstance(surfaces, int):
         corners = surfaces > len(Wall.all())
+        everything = bool(value) and len(value) >= surfaces
+    elif surfaces is None:
+        corners = everything = False
     else:
-        corners = surfaces is not None and any(is_corner_surface(name) for name in surfaces)
-    if not corners:
+        corners = any(is_corner_surface(name) for name in surfaces)
+        everything = bool(value) and bool(surfaces) and all(
+            name in value or name.partition("@")[0] in value for name in surfaces)
+    if {wall.wall_name() for wall in Wall.all()} <= value.keys() and not corners:
         raise ValueError("不能全部六面固定：至少留一面可換")
+    if everything:
+        raise ValueError("不能全部面片固定：至少留一面可換")
 
 
 def checked_fixed_surfaces(value: Mapping[str, str], *, surfaces: Sequence[str] | int | None = None) -> dict[str, str]:
