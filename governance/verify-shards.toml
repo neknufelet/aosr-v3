@@ -125,12 +125,14 @@ files = [
 
 # 優先分散到不同分片的重探針考卷檔（#2039）：同一清單的單位在歷史耗時分配時先挑同清單數量最少的片，
 # 減少 heavy_probe_slot() 同片串行等鎖。只影響歷史耗時分配，退回路徑雜湊時不看。
-# 僅登記預設收集（非 slow_*.py）、直接或經 _fixed_scattering_cases 輔助呼叫 heavy_probe_slot() 的 15 支檔；
+# 僅登記預設收集（非 slow_*.py）、直接或經 _fixed_scattering_cases 輔助呼叫 heavy_probe_slot() 的 17 支檔（含 PR #2038 新增 2 支）；
 # 不含鎖本身單元考卷 test_heavy_probes_take_turns.py，也不含只共用夾具但本身未呼叫 heavy_probe_slot() 的檔。
 [[spread]]
 name = "heavy-probes"
-why = "15 支預設收集的 heavy_probe_slot() 重探針考卷檔優先分散到不同分片，避免同片串行等鎖拉長尾端（#2039）。"
+why = "17 支預設收集的 heavy_probe_slot() 重探針考卷檔優先分散到不同分片，避免同片串行等鎖拉長尾端（#2039）。"
 files = [
+  "tests/engine/test_corner_wall_stage_three_2026.py",
+  "tests/engine/test_corner_wall_stage_three_r1_2026.py",
   "tests/engine/test_endpoint_six_numeric.py",
   "tests/engine/test_fixed_candidate_scattering.py",
   "tests/engine/test_fixed_scattering_replacement_rectangle.py",
