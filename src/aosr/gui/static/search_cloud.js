@@ -51,6 +51,7 @@ function drawSymmetry() {
 
 function render() {
   drawSpeakerKind();
+  drawModes();
   drawSymmetry();
   const box = byId("cloud-block");
   if (!box) return;
@@ -87,6 +88,7 @@ async function load() {
   readProblem = null;
   if (name !== documentName) documentSymmetry = null;
   if (!facts) { documentNow = null; documentName = null; render(); return; }
+  drawModes();
   const symmetry = symmetryOn(name).catch(() => null);
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
@@ -290,9 +292,9 @@ function pickPosture(name) {
     window.searchRangesFollowMode?.();
     return;
   }
+  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
-  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   const wall = window.searchFrontWall();  // 前牆跟方案名稱一起在這次操作時取定。
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
@@ -302,10 +304,16 @@ function pickPosture(name) {
     if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
-// 模式鈕灰不灰：開跑那一段、右欄有改動還在存的時候灰。
+// 模式鈕灰不灰：開跑那一段或右欄有改動還在存時三顆都灰；
+// 方案文件還沒載完或正在切換另一份（非讀取失敗）時，會寫方案的工作／聆聽鈕先灰掉，
+// 讀取失敗（readProblem）時維持可按，讓 pickPosture() 走 refuse() 顯示讀不到而不先作廢預覽（#2050、包一審查 L2／L3）。
+// 自訂鈕（custom）不改方案、不依賴 documentNow，只在忙碌時停用。
 function drawModes() {
-  const off = Boolean(window.searchStarting?.()) || waiting > 0;
-  for (const button of document.querySelectorAll("#posture button")) button.disabled = off;
+  const busy = Boolean(window.searchStarting?.()) || waiting > 0;
+  const loading = (!documentNow || stale()) && !readProblem;
+  for (const button of document.querySelectorAll("#posture button")) {
+    button.disabled = busy || (button.dataset.posture !== "custom" && loading);
+  }
 }
 window.drawSearchModes = drawModes;
 
@@ -535,6 +543,7 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const button of document.querySelectorAll("#speaker-mount button")) button.addEventListener("click", () => pickMount(button.dataset.mount));
   // 自訂模式那一顆不改方案，只換範圍（search_start.js 的 pickCustom）。
   for (const button of document.querySelectorAll("#posture button:not([data-posture=custom])")) button.addEventListener("click", () => pickPosture(button.dataset.posture));
+  drawModes();
   for (const id of ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"]) byId(id)?.addEventListener("change", edit);
 });
 })();

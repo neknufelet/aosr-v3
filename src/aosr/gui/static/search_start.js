@@ -595,6 +595,7 @@ function showForm(on) {
   byId("add-keep-out").disabled = !on;
   byId("budget").disabled = !on;
   window.drawSearchRoom?.();  // 右欄「用途門窗」那一格跟著方案讀到才亮（search_openings.js，#2009）
+  window.drawSearchModes?.();  // 表單亮起時方案文件可能尚未讀回，先更新姿勢鈕停用狀態（#2050）
 }
 
 function applyRoomFromInput() {

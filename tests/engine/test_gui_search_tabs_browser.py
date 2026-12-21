@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
@@ -174,6 +174,102 @@ def test_a_problem_in_a_hidden_tab_is_shown(browser: Browser, tmp_path: Path) ->
         page.locator("#front-high").press("Tab")
         expect(page.locator("#ss-tab-place")).not_to_have_attribute("data-bad", "")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
+
+
+def _hold_first_get(page: Page, name: str) -> list[Route]:
+    held: list[Route] = []
+    seen = False
+
+    def hold(route: Route) -> None:
+        nonlocal seen
+        if route.request.method == "GET" and not seen:
+            seen = True
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"**/api/schemes/{name}", hold)
+    return held
+
+
+def test_posture_buttons_wait_until_initial_scheme_loads(browser: Browser, tmp_path: Path) -> None:
+    """#2050：初次載入方案文件尚未回來時，會寫方案的工作／聆聽鈕必須停用、自訂鈕可按；放行後自動啟用並可送出。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _custom_on(page)
+        held = _hold_first_get(page, NAME)
+        input_edits: list[str] = []
+
+        def fail_edit(route: Route) -> None:
+            input_edits.append(route.request.url)
+            route.fulfill(status=500, json={"error": "考卷故意存不成"})
+
+        page.route("**/api/input-edit", fail_edit)
+        page.reload()
+        expect(page.locator("#form-block")).to_be_visible()
+        assert len(held) == 1
+        expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+        expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+        held.pop().continue_()
+        expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_contain_text("考卷故意存不成")
+        assert len(input_edits) == 1
+        _settled(page)
+        _pressed(page, "custom")
+        _ranges(page, CUSTOM_FIELDS)
+        assert _stored_custom(page) == {"on": True, "ranges": CUSTOM}
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "500" not in error])
+
+
+def test_posture_buttons_disable_while_switching_schemes(browser: Browser, tmp_path: Path) -> None:
+    """#2050：從方案 A 切到方案 B、方案 B 文件尚未回來（stale）時，工作／聆聽鈕先停用；回來後才啟用。"""
+    other = f"{NAME}-b"
+    data_dir = _data(tmp_path)
+    source = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    (data_dir / "schemes" / f"{other}.json").write_text(json.dumps(source | {"scheme_id": other}), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        held = _hold_first_get(page, other)
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
+        page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
+        expect(page.locator("#form-block")).to_be_visible()
+        assert len(held) == 1
+        expect(page.locator("#posture [data-posture=working]")).to_be_disabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_disabled()
+        expect(page.locator("#posture [data-posture=custom]")).to_be_enabled()
+        held.pop().continue_()
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=other)
+        expect(page.locator("#posture [data-posture=working]")).to_be_enabled()
+        expect(page.locator("#posture [data-posture=listening]")).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_initial_scheme_read_failure_keeps_posture_buttons_clickable_with_message(browser: Browser, tmp_path: Path) -> None:
+    """#2050 方案 A：初次載入方案文件失敗（documentNow 為 null 且 readProblem 非空）時，按鈕不誤停用，按下顯示讀不到。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        input_edits: list[str] = []
+
+        def abort_edit(route: Route) -> None:
+            input_edits.append(route.request.url)
+            route.abort()
+
+        page.route(f"**/api/schemes/{NAME}", lambda route: route.fulfill(status=503, json={"error": "考卷：初次讀不到"}))
+        page.route("**/api/input-edit", abort_edit)
+        _load_scheme(page)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：初次讀不到")
+        listening = page.locator("#posture [data-posture=listening]")
+        expect(listening).to_be_enabled()
+        listening.click()
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：初次讀不到；請再按「讀這份」")
+        assert input_edits == []
+        _settled(page)
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
 
 
 def test_custom_is_not_switched_on_with_a_half_filled_set(browser: Browser, tmp_path: Path) -> None:
