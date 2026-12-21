@@ -47,19 +47,20 @@ def _point(row: CornerSurfaceRow, u: float) -> Vec2:
     return ax + (bx - ax) * t, ay + (by - ay) * t
 
 
-def _original_corner(original_plan: RoomPlan | None, corner: str, row: CornerSurfaceRow,
-                     filled: Mapping[CornerName, PlanCornerMaterial] | None, scheme_id: str) -> tuple[SurfaceMaterial, MaterialScattering | None]:
-    """原方案在這一面斜牆這一區的材料與散射：那一角分了區就要有一區整個蓋住它（差不到平面長度容差算蓋住）。"""
+def original_corner_surface(original_plan: RoomPlan | None, corner: str, zone_id: str, span: tuple[tuple[float, float], tuple[float, float]],
+                            size: tuple[float, float], filled: Mapping[CornerName, PlanCornerMaterial] | None,
+                            scheme_id: str) -> tuple[SurfaceMaterial, MaterialScattering | None]:
+    """原方案在這一面斜牆這一區（``span`` 是斜牆座標 u、v，``size`` 是斜牆寬與房高）的材料與散射：那一角分了區就要有一區
+    整個蓋住它（差不到平面長度容差算蓋住）；整面一種材質或跟著側牆（``filled``）就是整面那一種。"""
     tol = plan_limits().tolerance_m
     cells = dict((str(name), tuple(items)) for name, items in ((original_plan.corner_zones if original_plan is not None else None) or {}).items())
     if corner in cells:
-        u0, u1 = row.u_m
-        v0, v1 = row.v_m
+        (u0, u1), (v0, v1) = span
         for cell in cells[corner]:
-            (a0, a1), (b0, b1) = snapped_span(cell.u_m, row.width_m), snapped_span(cell.v_m, row.height_m)
+            (a0, a1), (b0, b1) = snapped_span(cell.u_m, size[0]), snapped_span(cell.v_m, size[1])
             if a0 - tol <= u0 and u1 <= a1 + tol and b0 - tol <= v0 and v1 <= b1 + tol:
                 return cell.material, cell.scattering
-        raise CornerBaselineRefused(f"原方案「{scheme_id}」在{CORNER_WORDS[corner]}的切線劃過設計的「{row.zone_id}」這一區，"
+        raise CornerBaselineRefused(f"原方案「{scheme_id}」在{CORNER_WORDS[corner]}的切線劃過設計的「{zone_id}」這一區，"
                                     "原牆鋪不上去；把設計這一區沿原方案的切線切開，或改設計設定指的原方案")
     item = {str(name): value for name, value in (filled or {}).items()}.get(corner)
     if item is None:
@@ -84,7 +85,8 @@ def corner_zone_baselines(design: Scheme, settings: DesignSettings | None, *, or
         item = settings.zones.get(row.corner, {}).get(row.zone_id) if settings is not None else None
         material: SurfaceMaterial
         if original_id is not None:
-            material, scattering = _original_corner(original_plan, row.corner, row, original_filled, original_id)
+            material, scattering = original_corner_surface(original_plan, row.corner, row.zone_id, (row.u_m, row.v_m),
+                                                           (row.width_m, row.height_m), original_filled, original_id)
         elif item is not None and item.backing_wall is not None:
             material, scattering = item.backing_wall, item.backing_scattering
         elif isinstance(cell.material, MountedOnWall):

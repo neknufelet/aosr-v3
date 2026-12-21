@@ -204,6 +204,8 @@ def different_from_original(original: ComparisonWalls | None, room: Room, wall: 
     if plan_shape(original.plan) != plan_shape(design_plan):
         return ConstructionComparison("unknown", reason="原方案的平面跟設計不同（推牆或切角），看不出這一區原本是什麼")
     if isinstance(original, ImpedanceWalls):
+        if wall not in original.by_wall:  # 斜牆分區（#2026 第三棒）：六個數字的原方案沒有斜牆可比
+            return ConstructionComparison("unknown", reason="原方案只有六面的數字，看不出這面斜牆原本是什麼")
         return ConstructionComparison("original" if original.by_wall[wall] == _comparison_value(material) else "picked")
     if box is None:
         return ConstructionComparison("unknown", reason="這一區的座標讀不出來")

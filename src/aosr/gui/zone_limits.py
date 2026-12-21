@@ -59,10 +59,12 @@ from aosr.gradient.depth_fit import (
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.problem_text import range_problem_mm
 from aosr.gui.reference_only import plan_refused, reference_only
-from aosr.gui.wall_words import draft_wall_words
+from aosr.gui.wall_words import CORNER_WORDS, draft_wall_words
 from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_block_names import FaceLabel, limit_block_name, show_limit_faces
 from aosr.gui.zone_limit_context import Problem as Problem, ZoneLimitContext, has_effective_area
+from aosr.gui.zone_limit_faces import Face, Judging, corner_entries
+from aosr.gui.zone_limit_ranges import RangeCheck as RangeCheck, range_lines, range_target as range_target
 from aosr.gui.zone_design import (
     DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode, design_format_words, opening_records,
 )
@@ -89,7 +91,6 @@ LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", 
 WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 _SCENE_NUMBER: TypeAdapter[float] = TypeAdapter(float, config=SCHEME_CONFIG)
-RangeCheck = Callable[[SurfaceMaterial], dict[str, object]]
 
 
 def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -> EffectiveCandidates:
@@ -646,40 +647,6 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
     return [*problems, *depth], lines
 
 
-def range_target(material: SurfaceMaterial) -> SurfaceMaterial | None:
-    """可信範圍要查的那一份：貼在原牆上的只查加貼的那幾層（當一份多層構造）；沒有小松纖維層的不必查（沒有登記範圍）。"""
-    # 參數範圍只看層本身，背後接什麼不影響；跟材料頁的初值排法一樣當硬背。
-    target: SurfaceMaterial = Assembly(layers=material.layers, backing="rigid") if isinstance(material, MountedOnWall) else material
-    layers = (target.base_assembly.layers if isinstance(target, MeasuredImpedance)
-              else target.layers if isinstance(target, Assembly) else ())
-    if not any(isinstance(layer, PorousLayer) and layer.model == "komatsu" for layer in layers):
-        return None
-    return target
-
-
-def _range_problems(check: RangeCheck, material: SurfaceMaterial) -> list[Problem]:
-    target = range_target(material)
-    if target is None:
-        return []
-    result = check(target)
-    status = result.get("status")
-    if status == "uncomputable":
-        return [Problem(code="range_uncomputable", level="red", text=f"材料參數算不出來：{result.get('message')}")]
-    if status == "no_precision":
-        return [Problem(code="range_unchecked", level="note", text="這個網頁行程沒有開雙精度，這一跑查不了可信範圍")]
-    strong = cast(list[dict[str, object]], result.get("warnings", []))
-    return [Problem(code=str(line["code"]), level="warn", text=f"警告（不擋）：{line['text']}")
-            for line in strong if line.get("level") == "strong"]
-
-
-def _range_lines(check: RangeCheck, material: SurfaceMaterial, checked: dict[str, list[Problem]]) -> list[Problem]:
-    """一份材料可信範圍那幾條；同一份材料只核一次（``checked`` 記著核過的）。"""
-    text = json.dumps(material.model_dump(mode="json"), sort_keys=True)
-    if text not in checked:
-        checked[text] = _range_problems(check, material)
-    return checked[text]
-
-
 def _design_of(value: object, scheme_id: str, document: Mapping[str, object]) -> tuple[DesignSettings | None, list[Problem]]:
     if value is None:
         return None, []
@@ -721,39 +688,14 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
         folded = _wall_impedance(impedances.get(wall)) if isinstance(impedances, Mapping) else None
         found: dict[str, list[Problem]] = {}
         _place_problems(room, wall, entries, found, walls)
-        for entry in entries:
-            key = _key(entry) if isinstance(entry, Mapping) else None
-            if key is None:
-                continue
-            setting = design.zones.get(wall, {}).get(key) if design else None
-            mode = setting.mode if setting else DEFAULT_MODE
-            material = catalog.zone_material(wall, setting, _material(entry.get("material")), folded)
-            current = folded if folded is not None else material
-            lines = found.setdefault(key, [])
-            construction = catalog.construction(room, wall, key, entry, current, setting, lines)
-            if catalog.outside(wall, key, mode, current, construction, lines):
-                continue
-            # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
-            setting = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting, lines)
-            cap = front_cap(design, wall, key, material)
-            if cap is not None and mode != "keep_original":
-                caps.setdefault(wall, {})[key] = cap.to_json()
-            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
-                                         blocked=catalog.blocked_original(construction), replaced=catalog.replaced(setting, current)))
-            if mode == "search":
-                catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
-                problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall, range_mm=range_mm)
-                lines.extend([*backing_problems(design, wall, key, material, catalog.label, lambda: catalog.fixed_in_front(setting, cap)),
-                              *problems])
-                if lines_by_group:
-                    caps[wall][key]["targets"] = lines_by_group
-            # 搜尋區背後換上的那一筆（材料庫的多層構造）也要核可信範圍：修前只核固定區，超界或拒算要到建替身、計算時才失敗
-            # （逐塊審主線第五步 agy 5B-10）。
-            backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
-            if range_check is not None and material is not None and (mode == "fixed" or backing_set):
-                lines.extend(_range_lines(range_check, material, checked))
+        _judge_face(Face(room, wall, entries, folded), design, catalog, found, caps, Judging(checked, range_check, include_candidate_rows, range_mm))
         zones[wall] = {key: lines for key, lines in found.items() if lines}
-    refusals, names = [problem.text for problem in top], draft_wall_words(document)
+    # 切了分區的斜牆（#2026 第三棒）每一區跟六面的區同一套判法（位置由切斜牆那一支與方案驗證核，這裡不再核）。
+    for corner, entries in corner_entries(scene):
+        found = {}
+        _judge_face(Face(room, corner, entries, None), design, catalog, found, caps, Judging(checked, range_check, include_candidate_rows, range_mm))
+        zones[corner] = {key: lines for key, lines in found.items() if lines}
+    refusals, names = [problem.text for problem in top], draft_wall_words(document) | CORNER_WORDS
     refusals += [f"{names.get(wall, wall)}：{problem.text}" for wall, lines in walls.items() for problem in lines if problem.level == "red"]
     refusals += [f"{zone_words(wall, key, names)}：{problem.text}" for wall, items in zones.items() for key, lines in items.items()
                  for problem in lines if problem.level == "red"]
@@ -762,6 +704,44 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                       for wall, items in zones.items() if items},
             "walls": {wall: [problem.model_dump() for problem in lines] for wall, lines in walls.items() if lines},
             "caps": caps, "red": len(refusals), "refusals": refusals}
+
+
+def _judge_face(face: Face, design: DesignSettings | None, catalog: _ZoneCatalog, found: dict[str, list[Problem]],
+                caps: dict[str, dict[str, dict[str, object]]], judging: Judging) -> None:
+    """一面逐區的深度、做法、門窗與可信範圍幾條，寫進 ``found``（區 → 幾條）與 ``caps``（每區生效上限）。"""
+    room, wall, entries, folded = face.room, face.wall, face.entries, face.folded
+    checked, range_check, include_candidate_rows, range_mm = judging.checked, judging.range_check, judging.include_candidate_rows, judging.range_mm
+    for entry in entries:
+        key = _key(entry) if isinstance(entry, Mapping) else None
+        if key is None:
+            continue
+        setting = design.zones.get(wall, {}).get(key) if design else None
+        mode = setting.mode if setting else DEFAULT_MODE
+        material = catalog.zone_material(wall, setting, _material(entry.get("material")), folded)
+        current = folded if folded is not None else material
+        lines = found.setdefault(key, [])
+        construction = catalog.construction(room, wall, key, entry, current, setting, lines)
+        if catalog.outside(wall, key, mode, current, construction, lines):
+            continue
+        # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
+        setting = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting, lines)
+        cap = front_cap(design, wall, key, material)
+        if cap is not None and mode != "keep_original":
+            caps.setdefault(wall, {})[key] = cap.to_json()
+        lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
+                                     blocked=catalog.blocked_original(construction), replaced=catalog.replaced(setting, current)))
+        if mode == "search":
+            catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
+            problems, lines_by_group = _search_problems(setting, cap, catalog.required, wall, range_mm=range_mm)
+            lines.extend([*backing_problems(design, wall, key, material, catalog.label, lambda: catalog.fixed_in_front(setting, cap)),
+                          *problems])
+            if lines_by_group:
+                caps[wall][key]["targets"] = lines_by_group
+        # 搜尋區背後換上的那一筆（材料庫的多層構造）也要核可信範圍：修前只核固定區，超界或拒算要到建替身、計算時才失敗
+        # （逐塊審主線第五步 agy 5B-10）。
+        backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
+        if range_check is not None and material is not None and (mode == "fixed" or backing_set):
+            lines.extend(range_lines(range_check, material, checked))
 
 
 @dataclass

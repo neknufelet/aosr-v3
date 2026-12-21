@@ -1,0 +1,245 @@
+"""03 頁切斜牆（#2026 第三棒）：一面斜牆照它自己的座標切成矩形分區（u 沿斜牆寬、從前牆或後牆那一端量起，v 是房高）。
+
+切法跟六面牆同一支（``zone_edit.cut_wall``：吸邊、補滿、沿用材料與散射、窄條與框外變更照擋），斜牆借一面大小一樣的牆切，
+切好的分區寫回 ``scene.plan.corner_zones`` 那一角。沒切過的斜牆（整面一種材質、或跟著側牆）第一次切或選整面時，
+整面變成一區蓋滿整面的矩形（老闆 12 月拍板 B：``corner_materials`` 只留給 01 的初始原牆）。
+
+「兩邊一起畫」：座標照第一棒的 ``stage_three_plan.mirrored_corner_zones`` 抄到對面那一角（前左↔前右、後左↔後右），
+每一區沿用對面那一角原本那個位置的材料；兩面斜牆寬不一樣就只切這一面，講一句白話。
+
+斜牆寬改了（01 改切角）：分區照比例縮放，外緣照樣貼齊；那一角不再切出斜牆，分區拿掉並講一句。
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from typing import Final, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from aosr.geometry.shoebox import Room
+from aosr.gui.wall_words import CORNER_WORDS
+from aosr.gui.zone_edit import MAX_BOXES, MIN_SIDE_M, WHOLE_WALL_KEY, CutBox, ZoneCutError, cut_wall, draft_room
+from aosr.physics.report_plan import CornerName, RoomPlan, corner_widths
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.reporting.stage_three_plan import MIRROR_CORNER, mirrored_corner_zones
+
+# 整面斜牆變成一區時那一區的代號（自動補滿的那一種，畫面照樣叫整面那一塊的號碼）。
+WHOLE_CORNER_ID: Final = f"{FILL_PREFIX}1"
+# 借來切的那一面：x0 的大小是（Ly, Lz），把 Ly 換成斜牆寬就是一面跟斜牆一樣大的牆。
+_STAND_IN: Final = "x0"
+NOT_CUT: Final = "這一角沒有切出斜牆，先在「房間方案輸入」把這一角切出來"
+_SHAPE: Final = "這一面斜牆的分區資料不完整，網頁讀不出來；請重新打開方案"
+
+
+class CornerCutError(ValueError):
+    """切不成：給畫面的一句白話與要畫紅虛線的窄條（斜牆座標）。"""
+
+    def __init__(self, message: str, thin: Sequence[tuple[tuple[float, float], tuple[float, float]]] = ()) -> None:
+        super().__init__(message)
+        self.thin = tuple(thin)
+
+
+class CornerCut(BaseModel):
+    """一次切一面斜牆：整份方案（表單現在的樣子）、哪一角、這一面所有畫的框；``mirror`` 是「兩邊一起畫」開著。"""
+
+    model_config = ConfigDict(extra="forbid")
+    scheme: dict[str, object]
+    corner: CornerName
+    boxes: list[CutBox] = Field(max_length=MAX_BOXES)
+    mirror: bool = False
+    zone_settings: dict[str, dict[str, object]] | None = None
+
+
+def _plan(document: Mapping[str, object]) -> tuple[RoomPlan, Room, dict[str, float]]:
+    room = draft_room(cast(dict[str, object], document))
+    scene = document.get("scene")
+    raw = scene.get("plan") if isinstance(scene, Mapping) else None
+    try:
+        plan = RoomPlan.model_validate(raw)
+    except ValidationError as exc:
+        raise CornerCutError("房間的平面還沒填好，切不了斜牆；先把「房間方案輸入」的切角填好") from exc
+    return plan, room, corner_widths(plan, room)
+
+
+def _side_entry(document: Mapping[str, object], plan: RoomPlan, room: Room, corner: str) -> dict[str, object]:
+    """沒自己給材質的斜牆跟著它那一側的側牆：整面一區那一份材料（散射不帶，沒帶就照側牆）。"""
+    scene = cast(Mapping[str, object], document["scene"])
+    zones = scene.get("surface_zones_by_wall")
+    side = plan.frame(room).box_wall(corner)
+    entries = zones.get(side) if isinstance(zones, Mapping) else None
+    if not isinstance(entries, list) or not entries or not isinstance(entries[0], dict) or "material" not in entries[0]:
+        raise CornerCutError(_SHAPE)
+    return {"area": "whole_wall", "material": deepcopy(entries[0]["material"])}
+
+
+def corner_entries(document: Mapping[str, object], corner: str) -> list[dict[str, object]]:
+    """這一面斜牆現在的分區（網頁表單的寫法）：分了區照 ``corner_zones``；整面一種材質照 ``corner_materials``；
+    都沒有就跟著側牆的整面一區。"""
+    plan, room, _ = _plan(document)
+    raw_plan = cast(Mapping[str, object], cast(Mapping[str, object], document["scene"])["plan"])
+    zones = raw_plan.get("corner_zones")
+    if isinstance(zones, Mapping) and isinstance(zones.get(corner), list) and zones[corner]:
+        return [deepcopy(cast(dict[str, object], entry)) for entry in cast(list[object], zones[corner])]
+    whole = raw_plan.get("corner_materials")
+    item = whole.get(corner) if isinstance(whole, Mapping) else None
+    if isinstance(item, Mapping) and "material" in item:
+        found: dict[str, object] = {"area": "whole_wall", "material": deepcopy(item["material"])}
+        if item.get("scattering") is not None:
+            found["scattering"] = deepcopy(item["scattering"])
+        return [found]
+    return [_side_entry(document, plan, room, corner)]
+
+
+def _stand_in(entries: list[dict[str, object]], width: float, height: float) -> dict[str, object]:
+    return {"scene": {"room_m": {"Lx": 1.0, "Ly": width, "Lz": height}, "surface_zones_by_wall": {_STAND_IN: entries}}}
+
+
+def _plain(exc: ZoneCutError) -> CornerCutError:
+    """借來那一面的訊息會寫牆的代號；斜牆換成白話（不露代號）。"""
+    thin = [(box.u_m, box.v_m) for box in (*exc.thin, *exc.outside)]
+    if exc.thin:
+        return CornerCutError(f"補滿後會剩一條比最小邊 {MIN_SIDE_M:g} 公尺還窄的窄條；請把框貼齊斜牆邊或鄰框，"
+                              f"或離開至少 {MIN_SIDE_M:g} 公尺（紅色虛線是太窄的那幾條）", thin)
+    if exc.outside:
+        return CornerCutError("這樣切會改到框外別的區的材料或做法；請把框畫在同一種材料裡", thin)
+    text = str(exc)
+    if "最小邊" in text:
+        return CornerCutError(f"框的寬或高不到最小邊 {MIN_SIDE_M:g} 公尺")
+    if FILL_PREFIX in text and "自動補滿" in text:
+        return CornerCutError(f"畫的框代號不能是 {FILL_PREFIX} 接數字（那是自動補滿用的）")
+    return CornerCutError("框超出這面斜牆或互相重疊，請移開一點")
+
+
+def _as_rectangles(cut: dict[str, object], width: float, height: float) -> dict[str, object]:
+    """借來那一面切回整面一區時，斜牆改成一區蓋滿整面的矩形（代號 :data:`WHOLE_CORNER_ID`）。"""
+    zones = cast(list[dict[str, object]], cut["zones"])
+    if len(zones) != 1 or zones[0].get("area") != "whole_wall":
+        return cut
+    inherited = cast(dict[str, str], cut["inherited"])
+    surface = {key: value for key, value in zones[0].items() if key != "area"}
+    return {"zones": [{"area": "rectangle", "id": WHOLE_CORNER_ID, "u_m": [0.0, width], "v_m": [0.0, height], **surface}],
+            "filled_ids": [WHOLE_CORNER_ID], "inherited": {WHOLE_CORNER_ID: inherited.get(WHOLE_WALL_KEY, WHOLE_WALL_KEY)}}
+
+
+def cut_corner(document: Mapping[str, object], corner: str, boxes: Sequence[CutBox],
+               settings: Mapping[str, Mapping[str, object]] | None = None) -> dict[str, object]:
+    """切一面斜牆，回 ``zones``（這一角新的分區，都是矩形）、``filled_ids``、``inherited``（同六面牆的切法）。"""
+    _, room, widths = _plan(document)
+    if corner not in widths:
+        raise CornerCutError(NOT_CUT)
+    width, height = widths[corner], room.Lz
+    entries = corner_entries(document, corner)
+    try:
+        cut = cut_wall(_stand_in(entries, width, height), _STAND_IN, boxes,
+                       {_STAND_IN: settings[corner]} if settings and corner in settings else None)
+    except ZoneCutError as exc:
+        raise _plain(exc) from exc
+    return _as_rectangles(cut, width, height)
+
+
+def _center_key(entries: Sequence[dict[str, object]], u: float, v: float) -> tuple[str, dict[str, object]]:
+    """對面那一角原本在這一點的那一區（代號、材料與散射）。"""
+    for entry in entries:
+        if entry.get("area") == "whole_wall":
+            return WHOLE_WALL_KEY, entry
+        (u0, u1), (v0, v1) = cast(tuple[tuple[float, float], tuple[float, float]], (entry["u_m"], entry["v_m"]))
+        if u0 <= u <= u1 and v0 <= v <= v1:
+            return cast(str, entry["id"]), entry
+    return WHOLE_WALL_KEY, entries[0]
+
+
+def mirror_corner(document: Mapping[str, object], corner: str, source: dict[str, object]) -> dict[str, object] | str:
+    """「兩邊一起畫」：這一角切好的分區照左右鏡射抄到對面那一角（座標照 ``mirrored_corner_zones``，材料沿用對面那一角
+    原本那個位置的）。抄不過去（對面沒切斜牆、兩面寬不一樣）回一句白話。"""
+    _, room, widths = _plan(document)
+    twin = MIRROR_CORNER[corner]
+    if twin not in widths:
+        return f"對面那一角沒有斜牆，只切了{CORNER_WORDS[corner]}"
+    cells = tuple(RectangleZone.model_construct(area="rectangle", id=cast(str, zone["id"]),
+                                                u_m=cast(tuple[float, float], tuple(cast(list[float], zone["u_m"]))),
+                                                v_m=cast(tuple[float, float], tuple(cast(list[float], zone["v_m"]))))
+                  for zone in cast(list[dict[str, object]], source["zones"]))
+    try:
+        mirrored = mirrored_corner_zones(cells, source_width_m=widths[corner], target_width_m=widths[twin])
+    except ValueError:
+        return f"{CORNER_WORDS[twin]}跟這一面寬度不一樣，只切了{CORNER_WORDS[corner]}"
+    before = corner_entries(document, twin)
+    zones: list[dict[str, object]] = []
+    inherited: dict[str, str] = {}
+    for cell in mirrored:
+        key, entry = _center_key(before, (cell.u_m[0] + cell.u_m[1]) / 2, (cell.v_m[0] + cell.v_m[1]) / 2)
+        surface = {name: deepcopy(value) for name, value in entry.items() if name in ("material", "scattering")}
+        zones.append({"area": "rectangle", "id": cell.id, "u_m": list(cell.u_m), "v_m": list(cell.v_m), **surface})
+        inherited[cell.id] = key
+    filled = [cell.id for cell in mirrored if cell.id in cast(list[str], source["filled_ids"])]
+    return {"zones": zones, "filled_ids": filled, "inherited": inherited}
+
+
+def _at(value: float, old: float, new: float) -> float:
+    """照比例換算一條邊；原本貼著外緣的那一條正好落在新的外緣。"""
+    return new if value == old else value * new / old
+
+
+def resized_corners(document: Mapping[str, object]) -> dict[str, object]:
+    """斜牆寬或房高改了（01 改切角、改房間）：每一角分區照比例縮放到新的寬與高（外緣照樣貼齊）；那一角不再切出斜牆的，
+    分區拿掉（``dropped``）。都沒變回空的。"""
+    plan, room, widths = _plan(document)
+    changed: dict[str, object] = {}
+    dropped: list[str] = []
+    for corner, cells in (plan.corner_zones or {}).items():
+        if corner not in widths:
+            dropped.append(str(corner))
+            continue
+        old_w = max(cell.u_m[1] for cell in cells)
+        old_h = max(cell.v_m[1] for cell in cells)
+        width, height = widths[corner], room.Lz
+        if (old_w, old_h) == (width, height):
+            continue
+        changed[str(corner)] = {cell.id: {"u_m": [_at(cell.u_m[0], old_w, width), _at(cell.u_m[1], old_w, width)],
+                                          "v_m": [_at(cell.v_m[0], old_h, height), _at(cell.v_m[1], old_h, height)]}
+                                for cell in cells}
+    return {"zones": changed, "dropped": dropped,
+            **({"message": "、".join(CORNER_WORDS[name] for name in dropped) + "不再切出斜牆，那一面的分區拿掉了"}
+               if dropped else {})}
+
+
+async def corner_zone_cut(request: Request) -> Response:
+    try:
+        body = CornerCut.model_validate(await request.json())
+    except (ValidationError, ValueError):
+        return JSONResponse({"error": "切斜牆的請求格式不完整：要有方案、哪一角與畫的框"}, status_code=400)
+    try:
+        cut = cut_corner(body.scheme, body.corner, body.boxes, body.zone_settings)
+        walls: dict[str, object] = {body.corner: cut}
+        reply: dict[str, object] = {"walls": walls}
+        if body.mirror:
+            twin = mirror_corner(body.scheme, body.corner, cut)
+            if isinstance(twin, str):
+                reply["message"] = twin
+            else:
+                walls[MIRROR_CORNER[body.corner]] = twin
+        return JSONResponse(reply)
+    except (CornerCutError, ZoneCutError) as exc:
+        thin = exc.thin if isinstance(exc, CornerCutError) else ()
+        return JSONResponse({"error": str(exc), "display_error": str(exc),
+                             "thin": [{"u_m": list(u), "v_m": list(v)} for u, v in thin]}, status_code=400)
+
+
+async def corner_zone_resize(request: Request) -> Response:
+    try:
+        document = await request.json()
+        if not isinstance(document, dict):
+            raise CornerCutError(_SHAPE)
+        return JSONResponse(resized_corners(document))
+    except (CornerCutError, ZoneCutError, ValueError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+def corner_zone_routes() -> list[Route]:
+    return [Route("/api/corner-zone-cut", corner_zone_cut, methods=["POST"]),
+            Route("/api/corner-zone-resize", corner_zone_resize, methods=["POST"])]

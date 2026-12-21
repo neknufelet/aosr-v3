@@ -37,14 +37,16 @@ from aosr.gui.material_names import original_wall_words, plain_words, registered
 from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
 from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
-from aosr.gui.zone_result_corners import CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones
+from aosr.gui.zone_result_corners import (
+    CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones, original_corner_surface,
+)
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, fixed_surface, impedance_basis
 from aosr.physics.report_io import solver_inputs
 from aosr.geometry.plan_walls import CORNERS
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_limits, plan_zone_text
+from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits, plan_zone_text
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
@@ -193,7 +195,10 @@ def original_material(original: OriginalWalls, wall: str, zone_id: str,
 
 def original_zone(original: OriginalWalls, wall: str, zone_id: str,
                   box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceZone:
-    """原方案整個蓋住這一區的那一區（材料與它帶的散射係數一起取）；規則同 :func:`original_material`。"""
+    """原方案整個蓋住這一區的那一區（材料與它帶的散射係數一起取）；規則同 :func:`original_material`。
+    斜牆分區（#2026 第三棒）照原方案那一角（:func:`_original_corner_zone`）。"""
+    if wall in CORNERS:
+        return _original_corner_zone(original, wall, zone_id, box)
     zones = original.zones.get(wall)
     if zones is None:
         raise BaselineRefused(f"原方案「{original.scheme_id}」沒有{WALLS[wall]}，原牆鋪不上去")
@@ -205,6 +210,22 @@ def original_zone(original: OriginalWalls, wall: str, zone_id: str,
             return zone
     raise BaselineRefused(f"原方案「{original.scheme_id}」在{WALLS[wall]}的切線劃過設計的「{_zone_name(zone_id)}」"
                           "這一區，原牆鋪不上去；把設計這一區沿原方案的切線切開，或改設計設定指的原方案")
+
+
+def _original_corner_zone(original: OriginalWalls, corner: str, zone_id: str,
+                          box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceZone:
+    """原方案在這一面斜牆蓋住這一區的材料與散射（整面一種或跟著側牆的，當成整面一區交回）。"""
+    plan = original.plan
+    width = corner_widths(plan, original.room_m).get(corner) if plan is not None else None
+    if plan is None or width is None:
+        raise BaselineRefused(f"原方案「{original.scheme_id}」沒有{CORNER_WORDS[corner]}，原牆鋪不上去")
+    filled = _filled_corners(plan, original.room_m, original.zones, plan.corner_materials)
+    try:
+        material, scattering = original_corner_surface(plan, corner, zone_id, box, (width, original.room_m.Lz), filled,
+                                                       original.scheme_id)
+    except CornerBaselineRefused as exc:
+        raise BaselineRefused(str(exc)) from exc
+    return WholeWallZone(area="whole_wall", material=material, scattering=scattering)
 
 
 def overlapping_zones(original: OriginalWalls, wall: str,
