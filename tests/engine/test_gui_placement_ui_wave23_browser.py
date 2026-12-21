@@ -465,8 +465,10 @@ def test_doors_and_windows_fully_open_at_1120_keep_every_word(browser: Browser, 
         with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/openings")) as event:
             page.locator('#openings [data-list="y0:w1"]').select_option(longest)
         event.value.finished()
-        expect(page.locator('#openings [data-list="y0:w1"]')).to_have_value(longest)
+        assert event.value.status == 200
         page.wait_for_function("() => !window.pendingSaves()")
+        expect(page.locator('#openings [data-list="y0:w1"]')).to_have_value(longest)
+        page.wait_for_function("longest => window.searchOpeningChoices()?.find((item) => item.wall === 'y0' && item.key === 'w1')?.panel_entry === longest", arg=longest)
         assert page.evaluate(TEXT_FITS) == []
         _quiet(watched)
 

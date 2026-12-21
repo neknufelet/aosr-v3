@@ -4,6 +4,7 @@ import json
 from math import sqrt
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
@@ -135,10 +136,26 @@ def test_result_draws_saved_snapshot_even_when_scheme_file_has_changed(
     (tmp_path / "schemes" / "listen.json").write_text(Scheme.model_validate(working_document()).model_dump_json())
     run_id = "a" * 32
     save_result(result, tmp_path / "results" / f"{run_id}.json")
-    with _serve(tmp_path) as url, _open(browser, f"{url}/results/{run_id}", viewport_width=1440, wait_until="domcontentloaded") as watched:
+    with _serve(tmp_path) as url, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
+        with (
+            page.expect_response(
+                lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/zones",
+                timeout=60_000,
+            ) as zones_event,
+            page.expect_response(
+                lambda reply: reply.request.method == "GET" and urlsplit(reply.url).path == f"/api/results/{run_id}/modal",
+                timeout=60_000,
+            ) as modal_event,
+        ):
+            page.goto(f"{url}/results/{run_id}", wait_until="domcontentloaded")
+        zones_event.value.finished()
+        modal_event.value.finished()
+        assert zones_event.value.status == 200, zones_event.value.status
+        assert modal_event.value.status == 200, modal_event.value.status
         expect(page.locator("#result-plan-xy [data-furniture]").first).to_be_visible(timeout=60_000)
         expect(page.locator("#result-plan-xz [data-furniture]").first).to_be_visible(timeout=60_000)
+        expect(page.locator("#modal-state")).not_to_have_text("", timeout=60_000)
         _assert_boxes(page, "#result-plan-xy", "#result-plan-xz", {"sofa", "table", "cloud"})
         assert page.locator("#result-plan [data-reflection]").all() == []
         page.locator("#result-plan").screenshot(path=str(tmp_path / "result.png"))
