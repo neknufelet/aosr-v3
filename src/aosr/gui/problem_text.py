@@ -630,6 +630,12 @@ def plain_plan_message(message: str) -> str:
          lambda m: f"這幾個角沒有切（或斜牆短於 {m['min']} m 當沒切），不能給斜牆材質：{_plan_wall_words(m['corners'])}"),
         (r"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：(?P<corners>.+)",
          lambda m: f"側牆分了區，那一側切出來的斜牆要自己給材質：{_plan_wall_words(m['corners'])}"),
+        # 斜牆分區（#2026）那幾句照 03、04 的叫法（左前斜牆…），同下面 RULES 那幾條（#2063 R1 第 7 項）。
+        (r"這幾面斜牆沒有真的切出來（沒切或斜邊短於最短牆長），不能分區（corner_zones）：(?P<corners>.+)",
+         lambda m: f"這幾面斜牆沒有真的切出來（沒切或斜邊短於最短牆長），不能分區：{corner_words(m['corners'])}"),
+        (r"斜牆不能同時給整面材質（corner_materials）與分區（corner_zones）：(?P<corners>.+)",
+         lambda m: f"斜牆不能同時給整面材質又分區：{corner_words(m['corners'])}"),
+        (r"斜牆 (?P<corner>front_left|front_right|back_left|back_right) ", lambda m: CORNER_WORDS[m["corner"]]),
     ):
         message = re.sub(pattern, formatter, message)
     return message

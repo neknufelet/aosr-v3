@@ -450,3 +450,23 @@ def test_drawing_both_sides_never_overwrites_the_twin_outside_the_box(tmp_path: 
             assert [(zone["id"], zone["v_m"]) for zone in cast(list[dict[str, object]], walls[twin]["zones"])] == source_cells
             if boxes:
                 assert walls[twin]["inherited"] == {"z1": "z1", "auto1": "auto1"}, walls[twin]["inherited"]
+
+
+def test_engine_corner_zone_sentences_are_retold_with_face_names() -> None:
+    """引擎斜牆分區那幾句（窄到造殼會併掉、沒切出斜牆卻有分區）經 ``plain_plan_message`` 改寫後只寫「左前斜牆」這種叫法：
+    04 原牆基準「斜牆鋪不上去」與採用房間那幾句都走它（修前原句照印，露出 ``front_left``、``corner_zones``）。"""
+    from aosr.geometry.shoebox import Room
+    from aosr.gui.problem_text import plain_plan_message
+    from aosr.physics.report_plan import RoomPlan, corner_zone_text
+
+    narrow = _halved(_narrow("x0", "u", 0.000400), "u")
+    for cells in _zones(narrow).values():
+        cells[0]["u_m"], cells[1]["u_m"] = [0.0, 0.0002], [0.0002, 0.5]
+    uncut = zoned_document(scheme_id="demo-r1-uncut")
+    _zones(uncut)["back_left"] = copy.deepcopy(_zones(uncut)["front_left"])
+    for doc, face in ((narrow, "左前斜牆"), (uncut, "左後斜牆")):
+        room = Room(**cast(dict[str, float], _scene(doc)["room_m"]))
+        sentence = corner_zone_text(RoomPlan.model_validate(_plan(doc)), room)
+        assert sentence is not None and any(code in sentence for code in CORNER_CODES), sentence
+        told = plain_plan_message(sentence)
+        assert face in told and not any(code in told for code in (*CORNER_CODES, "corner_zones")), told

@@ -34,7 +34,7 @@ from aosr.gui import reference_only
 from aosr.gui.labels import LABELS, WALLS
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
-from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
+from aosr.gui.problem_text import material_brief, measured_rows, plain_plan_message, rounded_number
 from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.gui.zone_result_corners import (
@@ -342,7 +342,7 @@ def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
         plan = plan.model_copy(update={"corner_materials": kept, "corner_zones": laid})
         refused = plan_zone_text(plan, design.scene.room_m, zones)
         if refused is not None:
-            raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{refused}")
+            raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{plain_plan_message(refused)}")
     scene = design.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None,
                                             "scattering_by_wall": scattering_by_wall, "plan": plan})
     body = Scheme.model_validate(design.model_copy(update={"scene": scene}).model_dump()).model_dump(mode="json")
