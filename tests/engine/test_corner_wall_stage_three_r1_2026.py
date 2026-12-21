@@ -491,6 +491,28 @@ def test_current_documents_refuse_a_fixed_list_that_covers_every_patch(room: str
             model.model_validate_json(json.dumps(every))
 
 
+def test_a_frame_wall_name_covers_its_zones_when_judging_every_patch_fixed() -> None:
+    """抓牆名沒算成蓋到那面的分區：外框 x0、y0 各切兩區又切前兩角的那一間（12 片），六面牆名加四片斜牆分區
+    （10 個鍵）就是全部面片固定，知道面片代號的解析與三種記面片代號的文件（庚二、換樣板帳本標頭、終點紀錄）當場拒收；
+    少列一片斜牆分區照收。``project.json`` 只記片數、看不出牆名展成幾片，這一份由載入時的展開拒收（不在這一題）。"""
+    from aosr.gradient.fixed_surfaces import parse_fixed_surfaces
+
+    names = _names(cases.mixed())
+    assert len(names) == 12 and {"x0@a", "x0@b", "y0@a", "y0@b"} <= set(names)
+    corners = tuple(name for name in names if name.partition("@")[0] not in FRAME)
+    every, kept = (*FRAME, *corners), (*FRAME, *corners[:-1])
+    assert parse_fixed_surfaces([f"{name}={SCHEME_MATERIAL}" for name in kept], surfaces=names) == dict(
+        sorted(dict.fromkeys(kept, SCHEME_MATERIAL).items()))
+    with pytest.raises(ValueError, match="不能全部面片固定"):
+        parse_fixed_surfaces([f"{name}={SCHEME_MATERIAL}" for name in every], surfaces=names)
+    pairs = zip(_current_documents(names, kept)[1:], _current_documents(names, every)[1:], strict=True)
+    for (model, left), (_, covered) in pairs:
+        saved = model.model_validate_json(json.dumps(left))
+        assert model.model_validate_json(saved.model_dump_json()) == saved
+        with pytest.raises(ValidationError, match="不能全部面片固定"):
+            model.model_validate_json(json.dumps(covered))
+
+
 @pytest.mark.parametrize("room", [*sorted(ROOMS), "plain"])
 def test_writing_back_refuses_the_same_patch_given_twice(room: str) -> None:
     """抓同一面片用兩種合法鍵（``(Wall.FLOOR, "")`` 與 ``Wall.FLOOR``）各給一次時，寫回先轉成字典、後一筆靜默蓋掉前一筆：
