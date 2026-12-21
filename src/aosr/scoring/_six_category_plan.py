@@ -10,7 +10,7 @@
 - 反射窗：房間殼路徑表接上窗內補算的高階列（:func:`~aosr.physics.shell_paths.shell_window_paths`），窗外證明同一個下界。
 - 斜牆：第三階段照固定材質，不是設計面片（``fixed_*`` 三欄）；每一面切出來的斜牆都要自己給材質，
   不准跟著側牆走——側牆是設計面片，搜尋換了它的材料，斜牆不能偷偷跟著換。斜牆分了區（#2026）的那一角，
-  每一區各是一片固定面片（「角名.區代號」）。
+  每一區是一片設計面片（#2026 第二棒，面片代號「角名@區代號」，排在外框牆的面片之後）；只有整面斜牆在固定三欄。
 """
 from __future__ import annotations
 
@@ -75,7 +75,8 @@ class PlanPair:
 
 
 def plan_shell(inputs: ReportInput, patch_ids: tuple[str, ...]) -> PlanShell:
-    """圖層對面片：外框牆整面或它的分區對設計面片（跟 ``boundary_patches`` 同序），斜牆接在後面當固定面片。"""
+    """圖層對面片：外框牆整面或它的分區、斜牆分區（「角名@區代號」）對設計面片（跟 ``boundary_patches`` 同序），
+    整面斜牆接在後面當固定面片。"""
     plan = inputs.plan
     if plan is None:
         raise ValueError("這一支只收非長方形房間")
@@ -88,19 +89,20 @@ def plan_shell(inputs: ReportInput, patch_ids: tuple[str, ...]) -> PlanShell:
     if missing:
         raise ValueError("第三階段的斜牆照固定材質，每一面切出來的斜牆都要自己給材質（不跟著側牆換）："
                          + "、".join(missing))
-    every = (*patch_ids, *corners)
+    fixed = tuple(layer for layer in corners if zone_of(layer) is None)
+    every = (*patch_ids, *fixed)
     layer_patch = np.empty(len(layers), dtype=np.int64)
     for index, layer in enumerate(layers):
         wall = plan_wall_of(layer)
         zone = zone_of(layer)
-        name = layer if wall in CORNERS else room.frame.box_wall(wall) + ("" if zone is None else "@" + zone)
+        name = (wall if wall in CORNERS else room.frame.box_wall(wall)) + ("" if zone is None else "@" + zone)
         if name not in every:
             raise ValueError(f"圖層 {layer} 對到的面片 {name} 不在方案的面片清單裡")
         layer_patch[index] = every.index(name)
     late = shell_late_geometry(plan_faces(room), patch_edge_m=SHELL_PATCH_EDGE_M, splits=SHELL_FORM_FACTOR_SPLITS,
                                tol_m=SHELL_GEOMETRY_TOL_M)
     materials = PlanLayerMaterials.of(room.frame, layers, plan.corner_materials, room.zone_map(), room.corner_zone_map())
-    return PlanShell(room, layers, late, layer_patch, patch_ids, corners, materials)
+    return PlanShell(room, layers, late, layer_patch, patch_ids, fixed, materials)
 
 
 def _directivity(paths: ShellPathTable, model: SourceModelSpec, frequencies_hz: tuple[float, ...]) -> NDArray[np.float64]:

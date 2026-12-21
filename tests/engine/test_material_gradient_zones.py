@@ -12,6 +12,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint, run
 from aosr.gradient.fixed_surfaces import parse_fixed_surfaces
 from aosr.materials.construction_models import MountedOnWall
+from aosr.physics.fem_reduced_boundary import PatchKeys
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
@@ -102,7 +103,7 @@ def test_zone_identity_and_export_bind_ids_and_order(tmp_path: Path) -> None:
 
     scheme = _scheme()
     keys = scheme_patch_keys(scheme)
-    def identity(patches: tuple[tuple[Wall, str], ...]) -> str:
+    def identity(patches: PatchKeys) -> str:
         return run.gradient_id(scheme_sha256="a" * 64, surrogate_manifest_sha256="b" * 64,
             presets=(None,) * 21, purpose="music", settings_fingerprint="c" * 64,
             physics_identity="p", objective_settings_fingerprint="d" * 64, patch_keys=patches)

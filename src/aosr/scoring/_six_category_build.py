@@ -37,6 +37,7 @@ from aosr.physics.late_energy_jax import zoned_late_energy_geometry
 from aosr.physics.reflection_window import _coverage_from_geometry
 from aosr.physics.report_io import ReportInput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import _furniture_rows
+from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, wall_scattering
 from aosr.physics.source_directivity import two_parameter_power_ratio
 from aosr.physics.wall_surfaces import RectangleAbsorption
@@ -309,7 +310,10 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
         contact_rel=furniture_contact_rel(default_precision_contracts_path()) if first.furniture else None)
     scheme_zones = {Wall.from_name(name): tuple(z.id for z in cells if isinstance(z, RectangleZone))
         for name, cells in (scheme.scene.surface_zones_by_wall or {}).items() if any(isinstance(z, RectangleZone) for z in cells)}
-    expected = tuple(w.wall_name()+('@'+z if z else '') for w, z in boundary_patches(scheme_zones))
+    # 斜牆分區（#2026 第二棒）每一區是設計面片「角名@區代號」，接在外框牆之後（同 gradient.boundary.scheme_patch_keys）。
+    corner_ids = {} if first.plan is None else {corner: tuple(cell.id for cell in cells)
+                                                for corner, cells in ordered_corner_zones(first.plan.corner_zones)}
+    expected = tuple(w.wall_name()+('@'+z if z else '') for w, z in boundary_patches(scheme_zones, corner_ids))
     settings = load_quality_targets(quality_targets_path).purpose(scheme.purpose)
     window_value = reflection_setting(settings, 'window_upper_ms').value
     assert not isinstance(window_value, tuple)

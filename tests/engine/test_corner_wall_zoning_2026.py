@@ -186,10 +186,15 @@ def test_same_material_split_matches_the_whole_corner() -> None:
 
 
 def test_corner_zones_are_fixed_layers_of_the_surrogate() -> None:
-    """替身：斜牆每一區是一個固定圖層（名字是「角名.區代號」），阻抗是那一區自己的材料；外框牆的可調面片照舊。"""
+    """替身：斜牆每一區是一個子圖層（名字是「角名.區代號」），阻抗是那一區自己的材料；外框牆的可調面片照舊。
+
+    契約更新（#2026 第一棒 → 第二棒，指揮核准）：第一棒時每一區是固定圖層；第二棒起每一區是設計面片
+    （鍵 ``(CornerWall(角名), 區代號)``，接在外框牆面片之後），固定圖層只剩整面斜牆（這一份四角都分區，所以沒有）。
+    考卷名字沿用第一棒的。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.reporting.fem_reduced_scheme import export_operators
+    from aosr.physics.fem_reduced_boundary import CornerWall
+    from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows
     from tests.engine._directivity import DIRECTIVITY
 
     item = _four_zoned("cz-surrogate", a=300.0, b=5000.0)
@@ -197,13 +202,18 @@ def test_corner_zones_are_fixed_layers_of_the_surrogate() -> None:
                                  directivity=DIRECTIVITY)
     shell = operators.shell
     assert shell is not None
-    layers = [f"{corner}.{zone}" for corner in ("back_left", "back_right", "front_left", "front_right") for zone in "ab"]
-    assert sorted(shell.fixed_layers()) == layers
-    for layer in layers:
-        expected = 300.0 if layer.endswith(".a") else 5000.0
-        assert set(shell.fixed_impedances[layer].values()) == {expected}, layer
-    assert all(not name.startswith(("front_left", "front_right", "back_left", "back_right"))
-               for name in shell.patch_layers.values())
+    corners = ("front_left", "front_right", "back_left", "back_right")
+    assert shell.fixed_layers() == ()
+    assert operators.patch_keys[-8:] == tuple((CornerWall(corner), zone) for corner in corners for zone in "ab")
+    rows = scheme_corner_rows(item)
+    for corner in corners:
+        for zone in "ab":
+            layer = f"{corner}.{zone}"
+            assert shell.patch_layers[(CornerWall(corner), zone)] == layer
+            expected = 300.0 if zone == "a" else 5000.0
+            assert set(rows[layer].values()) == {expected}, layer
+    assert all(not name.startswith(corners) for (wall, _zone), name in shell.patch_layers.items()
+               if isinstance(wall, Wall))
 
 
 def test_fem_key_carries_the_corner_partitions() -> None:

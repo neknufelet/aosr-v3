@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import NamedTuple, cast
 
 import jax
@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
+from aosr.gradient.boundary import is_corner_surface
 from aosr.gradient.material_gradient import (
     SurfaceDesign, design_template_material, design_templates, designs_mount,
     kept_impedance_rows, patch_impedances, surface_parameters,
@@ -187,28 +188,99 @@ def design_scattering_overrides(designs: Sequence[SurfaceDesign]) -> dict[int, M
     }
 
 
+def scattering_wall(surface_id: str, corner_walls: Mapping[str, str] | None) -> str:
+    """面片換了材料又沒帶散射時，退回哪一面外框牆的整面值：外框牆與它的分區照自己那一面；斜牆分區（「角名@區代號」，
+    #2026 第二棒）照那一角對到的側牆（``corner_walls``，方案取 :func:`~aosr.gradient.boundary.scheme_corner_walls`）。
+    斜牆分區查不到側牆就停：角名不是外框牆名，查不到會默默退回產品預設。"""
+    base = surface_id.partition('@')[0]
+    if not is_corner_surface(surface_id):
+        return base
+    if corner_walls is None or base not in corner_walls:
+        raise ValueError(f"斜牆分區 {surface_id} 沒帶散射要照側牆的整面值：要給這一角對到哪一面外框牆（corner_walls）")
+    return corner_walls[base]
+
+
+def _wall_value(walls: Mapping[str, float], name: str) -> MaterialScattering:
+    return MaterialScattering(value=walls.get(name, MATERIAL_SCATTERING_DEFAULT_S), source='未指定材料散射：沿用整面牆或產品預設值')
+
+
+def _corner_scattering(names: Sequence[str], changed: Mapping[int, MaterialScattering | None],
+                       frame: Mapping[int, MaterialScattering], walls: Mapping[str, float],
+                       corner_walls: Mapping[str, str] | None, inherited_corners: Collection[str] | None,
+                       ) -> tuple[dict[int, MaterialScattering], dict[int, int]]:
+    """斜牆分區的散射（#2026 第二棒 R1）：回（要換的片 → 散射, 照抄哪一片那一列）。
+
+    換了材料：材料帶了散射照用；沒帶就跟側牆，側牆整面那一片這次換了取它的新值、沒換照抄它現在那一列（整面材料自帶的
+    散射也在那一列裡）、分了區（沒有整面那一片）照場景那面填的數或產品預設。沒換材料、方案裡也沒自帶散射的區，側牆整面
+    那一片這次換了就跟著換成它的新值。匯出方案重建六類常數時斜牆分區就是這樣繼承側牆（同 ``PlanLayerMaterials.scattering_on_axis``）。
+    """
+    position = {name: index for index, name in enumerate(names)}
+    overrides: dict[int, MaterialScattering] = {}
+    copies: dict[int, int] = {}
+    for index, name in enumerate(names):
+        if not is_corner_surface(name) or (index not in changed and not frame):
+            continue
+        if (item := changed.get(index)) is not None:
+            overrides[index] = item
+            continue
+        side = scattering_wall(name, corner_walls)
+        source = position.get(side)
+        if index in changed:
+            if source is not None and source in frame:
+                overrides[index] = frame[source]
+            elif source is not None:
+                copies[index] = source
+            else:
+                overrides[index] = _wall_value(walls, side)
+            continue
+        if source is None or source not in frame:
+            continue
+        if inherited_corners is None:
+            raise ValueError(f"側牆 {side} 換了材料，斜牆分區 {name} 要不要跟著換看它有沒有自帶散射："
+                             "要給方案裡哪幾區沒帶散射（inherited_corners）")
+        if name in inherited_corners:
+            overrides[index] = frame[source]
+    return overrides, copies
+
+
 def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants, *,
-                      scattering_by_wall: Mapping[str, float] | None) -> SixCategoryConstants:
-    """只改共用判法點名的片：材料沒帶散射就退回整面牆，再退回產品預設，不能繼承舊材料的數字。"""
+                      scattering_by_wall: Mapping[str, float] | None,
+                      corner_walls: Mapping[str, str] | None = None,
+                      inherited_corners: Collection[str] | None = None) -> SixCategoryConstants:
+    """只改共用判法點名的片：材料沒帶散射就退回整面牆，再退回產品預設，不能繼承舊材料的數字。斜牆分區沒帶自己的散射時
+    跟它的側牆當下的散射走（:func:`_corner_scattering`）；``corner_walls``、``inherited_corners`` 由
+    :func:`~aosr.gradient.boundary.scheme_corner_scattering` 一起給，要用到卻沒給就停。沒有斜牆分區時照舊。"""
     changed = design_scattering_overrides(designs)
     walls = scattering_by_wall or {}
-    overrides = {}
+    # 面片代號只在要退回牆值或斜牆分區時讀；舊入口的替身可以只帶判法那幾格（同 design_scattering_overrides）。
+    names = [str(getattr(design, 'surface_id', '')) for design in designs]
+    overrides: dict[int, MaterialScattering] = {}
     for index, item in changed.items():
-        overrides[index] = item if item is not None else MaterialScattering(
-            value=walls.get(designs[index].surface_id.partition('@')[0], MATERIAL_SCATTERING_DEFAULT_S),
-            source='未指定材料散射：沿用整面牆或產品預設值')
+        if not is_corner_surface(names[index]):
+            overrides[index] = item if item is not None else _wall_value(walls, scattering_wall(names[index], corner_walls))
+    frame = dict(overrides)
     # 沒給自己散射的斜牆跟著外框那面整面一區換；材料散射清掉時也跟著退回牆值或產品預設。
     overrides |= {len(designs) + slot: overrides[int(source)]
                   for slot, source in enumerate(np.asarray(c.fixed_scattering_source)) if int(source) in overrides}
-    if not overrides:
+    corner, copies = _corner_scattering(names, changed, frame, walls, corner_walls, inherited_corners)
+    overrides |= corner
+    if not overrides and not copies:
         return c
     report = tuple(float(f) for f in np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)])
+    rows = c.scattering_by_patch
     # 精確值沒變就不複製散射列或常數，單精度工廠也不會為同一份散射另建裝置陣列。
     overrides = {index: item for index, item in overrides.items()
-                 if not np.array_equal(np.broadcast_to(c.scattering_by_patch[index], (len(report),)), item.on_axis(report))}
-    if not overrides:
+                 if not np.array_equal(np.broadcast_to(rows[index], (len(report),)), item.on_axis(report))}
+    copies = {index: source for index, source in copies.items() if not np.array_equal(rows[index], rows[source])}
+    if not overrides and not copies:
         return c
-    return c._replace(scattering_by_patch=patched_scattering(c.scattering_by_patch, report, overrides))
+    patched = patched_scattering(rows, report, overrides)
+    if copies:
+        # 照抄側牆那一列（逐頻的整列抄，不攤成一個數）；側牆那一片沒換，抄的是它原本那一列。
+        patched = np.array(patched, dtype=np.float64, copy=True)
+        for index, source in copies.items():
+            patched[index] = patched[source]
+    return c._replace(scattering_by_patch=patched)
 
 
 def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objective: GradientObjectiveConstants,
@@ -255,7 +327,9 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
                                  device_constants: ReducedConstants | MergedDeviceConstants | None = None,
                                  score_arrays: ScoreArrays | None = None,
                                  scattering_by_wall: Mapping[str, float] | None,
-                                 patch_groups: PatchGroups | None = None) -> SixCategoryChainObjective:
+                                 patch_groups: PatchGroups | None = None,
+                                 corner_walls: Mapping[str, str] | None = None,
+                                 inherited_corners: Collection[str] | None = None) -> SixCategoryChainObjective:
     """回 θ → (六類搜尋目標, aux 分項)；可 jit／grad（編譯／微分），精度跟 θ 走。
 
     工廠必須在雙精度已開的行程裡呼叫，讓樣板在涵蓋四路頻率的聯集軸上驗合法性。
@@ -271,6 +345,9 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     低頻分項也先升 complex128，沿用舊單精度包裝的評分界線；帳本恆等式仍用雙精度守。
     device_constants／score_arrays 讓所有候選共用裝置常數；六類評分常數不降精度。
     scattering_by_wall 傳場景原有的牆面散射；新材料沒帶散射就退回它，牆也沒填才用產品預設。
+    corner_walls（#2026 第二棒）是斜牆分區那幾角對到的側牆（:func:`~aosr.gradient.boundary.scheme_corner_walls`），
+    斜牆分區沒帶散射時照側牆的整面值；有斜牆分區換材料卻沒給就停（:func:`scattering_wall`）。
+    inherited_corners（#2026 第二棒 R1）是方案裡沒自帶散射的斜牆分區：側牆換了材料，它們跟著換（:func:`design_scattering`）。
     aux 的舊低頻小向量常數仍沿用原閉包，保留既有常量折疊的運算順序以守逐位控制；
     單精度六類低頻格與 J 共用這份低頻目標，不再建立另一份低頻目標圖。
     六類評分的大幾何、路徑、平滑矩陣與各浮點向量則由包裝明確動態傳入。
@@ -283,7 +360,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
-    c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall)
+    c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall,
+                          corner_walls=corner_walls, inherited_corners=inherited_corners)
     if score_arrays is not None and c is not six_category_constants:
         # 單精度包裝在呼叫時用共用的雙精度陣列重綁每一個數值欄：散射換過的這一份要換成自己的那一格，不然又被共用的
         # 原牆散射蓋回去（審查：顯卡那條搜尋照舊用原區散射、匯出卻寫材料的）。其餘欄照共用。
