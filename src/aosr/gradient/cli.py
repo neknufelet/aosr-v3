@@ -417,7 +417,7 @@ def _start(args: argparse.Namespace) -> int:
         materials_path=None if snapshot is None else str(root / identity / SNAPSHOT_FILE),
         allowed_targets=allowed, fixed_candidate_checks=checks, ties=ties, ranges=ranges)
     root.mkdir(parents=True, exist_ok=True)
-    card = gpu_cards.card_argument(args.gpu_index)
+    card = gpu_cards.card_argument(getattr(args, "gpu_index", None))  # 自己組參數的呼叫者沒有這一格＝沒指定
     return _create_and_run(root, project, **card) if snapshot is None else _create_and_run(root, project, snapshot, **card)
 
 
@@ -855,7 +855,8 @@ def _resume(args: argparse.Namespace) -> int:
 
     folder = args.folder.resolve()
     project = run.read_project(folder)
-    if args.gpu_index is not None and project.device != "gpu":
+    card = getattr(args, "gpu_index", None)  # 自己組參數的呼叫者沒有這一格＝沒指定
+    if card is not None and project.device != "gpu":
         raise ValueError(f"--gpu-index 只有顯卡搜尋能用，這一份是用 {project.device} 跑的")
     if args.compute_check:
         sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
@@ -879,7 +880,7 @@ def _resume(args: argparse.Namespace) -> int:
                 sys.stderr.write("接續核對輸入期間收到停止記號，已停止\n")
                 return EXIT_STOPPED
             marker.unlink(missing_ok=True)
-        return _spawn_and_wait(folder, "resume", descriptor, device=project.device, **gpu_cards.card_argument(args.gpu_index))
+        return _spawn_and_wait(folder, "resume", descriptor, device=project.device, **gpu_cards.card_argument(card))
 
 
 def _stop(args: argparse.Namespace) -> int:

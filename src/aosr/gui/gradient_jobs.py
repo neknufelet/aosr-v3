@@ -307,7 +307,8 @@ class GradientJobs:
         self.python = python
         self.lock = threading.RLock()
         self._completion = FolderChecks(self.lock)
-        self.cards = CardRules(gpu_cards, self._running_cards, self.active_job)  # 兩張卡各跑一份（#2080）
+        # 每次現查方法（不先綁住）：考卷換掉這個物件的 active_job 時，選卡規則也看得到（#2080）
+        self.cards = CardRules(gpu_cards, lambda: self._running_cards(), lambda: self.active_job())
 
     # ---- 讀輸入 ----
 
