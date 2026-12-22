@@ -254,14 +254,9 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
         assert "算完了" in finished and "算好了 ▸ 看結果" in finished
         assert first.rsplit("/", 1)[1] not in finished and "/" not in finished and ".json" not in finished
         assert in_step(page, "#result-stale").is_hidden()
-        # 訊息叫人「按」查看結果頁，它就要長得像按鈕：跟結果清單的「查看」同一種樣子，沒有底線。
-        # 清單在 04、連結在 03（#1264 IA01c 第三刀 b）：各在自己那一步量，不量藏著的那一個。
-        open_results(page)
-        page.locator("#results-list tr a").first.wait_for()
-        listed = page.locator("#results-list tr a").first.evaluate(BUTTON_LOOK_JS)
-        close_results(page)
+        # 訊息叫人「按」查看結果頁，它就要長得像按鈕：有底色、沒有底線（#2089 起 04 清單上的「看」是底線小字，不再跟它比）；字是亮色、13px、直角。
         look = in_step(page, "#result-link").evaluate(BUTTON_LOOK_JS)
-        assert look[5] == "none" and look == listed
+        assert look[0] != "rgba(0, 0, 0, 0)" and [look[index] for index in (1, 2, 4, 5)] == ["rgb(228, 229, 231)", "0px", "13px", "none"], look
         reveal(page, "#speaker-left-x").fill("1.7")
         assert in_step(page, "#result-stale").is_visible()
         assert in_step(page, "#result-link").get_attribute("href") == first
@@ -518,19 +513,25 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         assert not re.search(r"跟現在相同|物理改過|指紋|引擎|提交", row_text)
         assert not re.search(r"[0-9a-f]{7}", row_text), f"清單顯示七碼雜湊：{row_text}"
         assert page.locator("#results-list tr").first.locator("[title]").count() == 0
-        # 「看」仍是連結（連到結果頁），但外觀跟同一列的「封存」按鈕一樣：底色、字色、圓角、
-        # 內距、高度都相同，沒有底線（以前是藍色底線字，跟旁邊的按鈕不像同一組動作）。
+        # 「看」仍是連結（連到結果頁），但外觀跟同一列的「刪掉」一樣：底色、字色、圓角、內距、高度都相同，
+        # 看起來是同一組動作（#2089 定稿：兩個都是底線小字，橘色只留給頁底那一顆）。
         row = page.locator("#results-list tr").first
         looks = [row.locator("a").evaluate(BUTTON_LOOK_JS),
                  *row.locator("button").evaluate_all(f"nodes => nodes.map({BUTTON_LOOK_JS})")]
-        assert looks[0][5] == "none" and looks[1:]
+        assert looks[0][5] == "underline" and looks[1:]
         assert all(item == looks[0] for item in looks[1:]), looks
-        # 勾好兩筆才按得到的「比較」也是同一種按鈕（以前是藍色底線小字）；沒勾好之前停用。
+        # 勾好兩筆，頁底那一顆換成「比較這 2 份」；沒勾好之前比較停用。
         assert page.locator("#compare-go").get_attribute("aria-disabled") == "true"
         check_result(page, str(row.get_attribute("data-run-id")))
         check_result(page, str(page.locator("#results-list tr").nth(1).get_attribute("data-run-id")))
         assert page.locator("#compare-go").get_attribute("aria-disabled") == "false"
-        assert page.locator("#compare-go").evaluate(BUTTON_LOOK_JS) == looks[0]
+        go = page.locator("#results-foot .finish-go")
+        assert go.inner_text() == "比較這 2 份" and go.get_attribute("href") == page.locator("#compare-go").get_attribute("href")
+        # 頁底那一顆的基準（#2089 定稿）：右下角、208×44、直角、橘色，整頁的按鈕只有它是橘的。
+        shape = go.evaluate("""node => { const own = getComputedStyle(node), box = node.getBoundingClientRect();
+            const orange = [...document.querySelectorAll("#results-panel :is(a, button)")].filter(item => getComputedStyle(item).backgroundColor === own.backgroundColor);
+            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.width, box.height, Math.round(document.documentElement.clientWidth - box.right), Math.round(innerHeight - box.bottom), orange.length]; }""")
+        assert shape == ["rgb(243, 154, 91)", "0px", "rgb(42, 32, 24)", "15px", 208, 44, 24, 16, 1], shape
         page.locator("#results-list tr a").first.click()
         _wait_for_lines(page)
         _assert_quiet(watched)

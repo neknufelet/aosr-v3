@@ -160,7 +160,7 @@ def test_the_run_log_button_goes_to_that_run(browser: Browser, tmp_path: Path) -
 
 def test_the_results_drawer_says_the_scheme_is_still_running(browser: Browser, tmp_path: Path) -> None:
     """04 結果：這一份方案正在算時多一塊橘框「這份方案還在算：…」，連到那一跑；不在算就不出現；
-    「查舊的搜尋紀錄 ▸」字換了、連結不變。"""
+    搜尋紀錄的入口字換了（#2089 起「以前找擺位的紀錄」）、連結不變。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         replies = _running()
@@ -171,7 +171,7 @@ def test_the_results_drawer_says_the_scheme_is_still_running(browser: Browser, t
         expect(box).to_contain_text("這份方案還在算：搜擺位中，算完才有結果列在這裡")
         expect(box.locator("a")).to_have_text("回去看 ▸")
         expect(box.locator("a")).to_have_attribute("href", RUNNING_HREF)
-        expect(page.locator("#results-searches")).to_have_text("查舊的搜尋紀錄 ▸")
+        expect(page.locator("#results-searches")).to_have_text("以前找擺位的紀錄")
         expect(page.locator("#results-searches")).to_have_attribute("href", "/searches")
         replies.update(_idle())
         page.goto(f"{base}/?step=04&scheme={NAME}")

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/room_model_high.css">
   <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
   <script src="/static/app_shell.js" defer></script>
+  <script src="/static/finish_steps.js" defer></script>
   <script src="/static/input_steps.js" defer></script>
   <script src="/static/plan.js" defer></script>
   <script src="/static/measured.js" defer></script>
@@ -60,13 +61,14 @@
         <input id="save-id" type="hidden">
         <div class="bar-anchor"><button id="choose-template" class="top-new" type="button" aria-controls="template-box">開新房間</button>
           <button id="scheme-menu-button" disabled aria-haspopup="menu" aria-expanded="false" aria-controls="scheme-menu"><span id="scheme-name"></span> ▾</button>
-          <div id="scheme-menu" role="menu" aria-label="這一間" hidden>
-            <button role="menuitem" id="copy-scheme">複製這一間</button>
-            <button role="menuitem" id="open-other" aria-expanded="false" aria-controls="other-schemes">打開別間 ▸</button>
-            <div id="other-schemes" hidden><div id="home-schemes" role="group" aria-label="別間"></div>
-              <button role="menuitem" id="all-schemes" hidden></button>
-              <button role="menuitem" id="show-archived">救回刪掉的</button></div>
-            <button role="menuitem" id="delete-scheme">刪掉這一間<small>救得回來</small></button>
+          <div id="scheme-menu" role="menu" aria-label="房間" hidden>
+            <section id="room-now" class="room-now"></section>
+            <section class="room-fold"><button role="menuitem" id="open-other" aria-expanded="false" aria-controls="other-schemes" title="打開別間">切換別間 ▸<small id="other-count"></small></button>
+              <div id="other-schemes" hidden><div id="home-schemes" role="group" aria-label="別間"></div>
+                <button role="menuitem" id="all-schemes" hidden></button></div></section>
+            <section class="room-manage"><button role="menuitem" id="copy-scheme" title="複製這一間，存成另一份">複製一份</button>
+              <button role="menuitem" id="delete-scheme" title="救得回來">刪掉</button>
+              <button role="menuitem" id="show-archived">救回刪掉的</button></section>
           </div>
           <div class="bar-popup" id="template-box" hidden><strong>從範本開一份新的</strong>
             <form id="new-scheme" class="new-scheme"><fieldset class="tpl"><legend>範本</legend>
@@ -316,20 +318,23 @@
       <div class="followed-run"><span id="run-state" aria-live="polite"></span><span id="followed-stop"></span></div><ul id="other-runs" hidden></ul>
     </footer>
     <div id="results-drawer" hidden>
-      <section id="results-panel" aria-labelledby="results-title" aria-describedby="results-say" tabindex="-1">
+      <section id="results-panel" aria-labelledby="results-title" tabindex="-1">
+        <header class="results-head"><h2 id="results-title">結果</h2><span id="results-room"></span>
+          <div id="results-scope" class="results-scope" role="group" aria-label="列哪些結果"><button type="button" id="scope-room" aria-pressed="true"></button><button type="button" id="scope-all" aria-pressed="false"></button></div></header>
+        <div class="results-body">
         <p id="results-running" hidden></p>
-        <div class="drawer-head"><h2 id="results-title">算過的結果與比較</h2><a id="results-searches" href="/searches">查舊的搜尋紀錄 ▸</a></div>
-        <p class="say" id="results-say">點一列看那次結果。勾兩筆可以比較。</p>
         <p id="results-note" aria-live="polite"></p>
-        <p id="results-empty" hidden>還沒有算過的結果；在 03 頁底按「照現在牆上貼的算一次」，算好就列在這裡。</p>
-        <table id="results-table">
-          <thead><tr><th scope="col" aria-label="勾選比較"></th><th scope="col">計算時間</th><th scope="col">房間</th>
-            <th scope="col">計算內容</th><th scope="col">選定方案</th><th scope="col" aria-label="操作"></th></tr></thead>
+        <div id="results-pending" hidden></div>
+        <div id="results-empty" hidden><h3 id="results-empty-title">這一間還沒有結果</h3><p id="results-empty-note"></p></div>
+        <div id="compare-row"><span id="results-count"></span><span id="compare-hint" aria-live="polite"></span><a id="compare-go" aria-disabled="true">比較勾的 2 份</a></div>
+        <p id="compare-warning" hidden>評分設定不同，放在一起比會不準</p>
+        <table id="results-table"><colgroup><col class="col-pick"><col><col class="col-when"><col class="col-acts"></colgroup>
+          <thead><tr><th scope="col" aria-label="勾選比較"></th><th scope="col">結果</th><th scope="col">算好時間</th><th scope="col" aria-label="操作"></th></tr></thead>
           <tbody id="results-list"></tbody>
         </table>
-        <div id="compare-row"><span id="compare-hint" aria-live="polite"></span><a id="compare-go" class="button-link" aria-disabled="true">比較 ▸</a></div>
-        <p id="compare-warning" hidden>評分設定不同，放在一起比會不準</p>
-        <p class="say" id="archive-say">刪掉的收在下面，救得回來。</p>
+        </div>
+        <div class="results-under"><a id="results-searches" href="/searches">以前找擺位的紀錄</a><button type="button" id="results-archived">救回刪掉的</button></div>
+        <div class="results-put-away">
         <p id="archive-none" tabindex="-1" hidden>還沒有刪掉的結果</p>
         <details id="archived" hidden><summary>救回刪掉的</summary>
           <p><button id="clear-archive" type="button" class="archive-danger" hidden>全部永久刪除</button></p>
@@ -337,6 +342,8 @@
           <table id="archived-packages" hidden><thead><tr><th>方案名字</th><th>刪掉時間</th><th>結果</th><th>救回</th><th>永久刪除</th></tr></thead><tbody id="archived-packages-list"></tbody></table>
           <div id="legacy-archive" hidden><h3>舊的單筆</h3><table><thead><tr><th>方案代號</th><th>算完時間</th><th>物理</th><th>救回</th><th>永久刪除</th></tr></thead><tbody id="archived-list"></tbody></table></div>
         </details>
+        </div>
+        <div id="results-foot"></div>
       </section>
     </div>
   </main>

@@ -103,7 +103,8 @@ def test_after_opening_a_scheme_the_way_in_is_on_the_first_screen(tmp_path: Path
     """首頁那一列的「打開來改」（第一下）→ 方案那一節的入口（第二下）：兩下進任何一份的那一頁；自己用「打開」也一樣看得到。
     「已存的方案」那幾列在不在第一屏這裡不量：它排在俯視圖底下，份數多了本來就要捲（最近算的那一份走上一題那條路，不用捲）。"""
     _prepare(tmp_path, WHOLE)
-    with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
+    # 先開著另一份：開著的那一間不列在「切換別間」（#2093），要從清單打開的得是別間。
+    with _serve(tmp_path) as base, _open(browser, f"{base}/?scheme={WHOLE}") as watched:
         page = watched.page
         _first_screen(page)
         if way == "home-row":
