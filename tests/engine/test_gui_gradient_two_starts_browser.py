@@ -384,7 +384,8 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         expect(rows).to_contain_text("卡 2：一時查不到有沒有在跑")
         expect(page.locator("#start")).to_be_disabled()
         _shot(page, "second-unknown")
-        # 第二份準備好了、還沒送出站台就中斷的樣子：第一份的紀錄記著它，它自己的資料夾沒有紀錄檔
+        # 第二份準備好了、還沒送出站台就中斷的樣子：第一份的紀錄記著它，它自己的資料夾沒有紀錄檔。改檔時頁面先離開，不跟它搶
+        page.goto("about:blank")
         launcher.late.clear()
         launcher.active.discard(str(cast(list[Record], second["steps"])[0]["unit"]))
         path = data_dir / "gradient" / str(first["job_id"]) / "job.json"
@@ -392,7 +393,7 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         document["not_opened"] = {"card": 1, "start_from": second["start_from"], "detail": "網頁中斷了，這一份還沒送出。", "job_id": second["job_id"]}
         _rewrite(path, document)
         (data_dir / "gradient" / str(second["job_id"]) / "job.json").unlink()
-        _tick(page)
+        page.goto(f"{url}/gradient?scheme={NAME}&job={first['job_id']}")
         expect(page.locator(".pair-card.missing")).to_contain_text("還沒送出，另一份照跑")
         expect(rows).to_contain_text("卡 2：還沒送出")
         expect(page.locator("#start")).to_be_enabled()
