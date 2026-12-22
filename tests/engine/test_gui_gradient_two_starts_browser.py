@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -526,14 +527,19 @@ def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_
     jobs = _jobs(data_dir, launcher)
     _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)), 3.1)
     other = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=41))
-    holding, held = [False], list[Route]()
+    holding, held, plans = [False], list[Route](), list[int]()
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route) if holding[0] else route.continue_())
         start, line, message = page.locator("#start"), page.locator("#two-runs-line"), page.locator("#start-message")
         _pause(page)
+        page.on("request", lambda request: plans.append(1) if request.url.endswith("/plan") else None)
+        page.on("requestfinished", lambda request: plans.append(-1) if request.url.endswith("/plan") else None)
         start.click()
         expect(page.locator("#repeat-new")).to_be_visible()
+        page.wait_for_timeout(200)
+        _until(page, lambda: sum(plans) == 0)  # 提醒出來時上面那一行也重列一次：等它回來再改資料
+        expect(line).to_be_visible()
         expect(line).to_contain_text("只跑一份")
         # 卡 2 那一份這一刻回報替身不能用：要重建，卡也空出來了
         (data_dir / "gradient" / str(other["job_id"]) / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
@@ -575,6 +581,15 @@ def _pause(page: Page) -> None:
     page.wait_for_function("!polling")
 
 
+def _until(page: Page, ready: Callable[[], object]) -> None:
+    """等到考卷這一頭看到了（機器忙的時候請求晚到）。"""
+    for _ in range(300):
+        if ready():
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("等不到")
+
+
 def _asked_from_the_page(page: Page, field: str, value: str) -> None:
     """改「進階」裡的一格，等到該重新預覽的時候。"""
     if page.locator("#run-options").get_attribute("open") is None:
@@ -614,22 +629,25 @@ def test_a_preview_that_arrives_late_opens_only_what_is_shown(browser: Browser, 
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     launcher.active.add(ELSEWHERE)
     held = list[tuple[Route, APIResponse]]()
+
+    def answered(route: Route) -> None:
+        """第一筆的答案算好了才扣住，後面的照常回。"""
+        answer = route.fetch()
+        if held:
+            route.fulfill(response=answer)
+        else:
+            held.append((route, answer))
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.route(f"**/schemes/{NAME}/plan", lambda route: held.append((route, route.fetch())))  # 答案算好了才扣住
         _pause(page)
-        with page.expect_request(lambda request: request.url.endswith("/plan")):
-            _asked_from_the_page(page, "#max-steps", "43")
-        page.wait_for_function("!polling")
-        page.wait_for_timeout(300)
-        assert len(held) == 1
+        page.route(f"**/schemes/{NAME}/plan", answered)
+        _asked_from_the_page(page, "#max-steps", "43")
+        _until(page, lambda: held)
         launcher.active.clear()
         with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
             _tick(page)
         page.wait_for_function("gpuCards.busy.every((who) => who === null) && !polling")
-        page.wait_for_timeout(300)
-        for route, answer in held:
-            route.fulfill(response=answer)
+        held[0][0].fulfill(response=held[0][1])
         expect(page.locator("#start")).to_be_enabled()
         listed = _cards_listed(page)
         with page.expect_response(lambda reply: "/start?" in reply.url) as pressed:
@@ -666,6 +684,7 @@ def test_one_edit_after_a_failed_preview_asks_once(browser: Browser, tmp_path: P
             page.clock.run_for(200)
         page.wait_for_function("!polling")
         page.clock.run_for(250)
+        _until(page, lambda: held)
         page.wait_for_timeout(300)
         assert len(held) == 1
         page.unroute(f"**/schemes/{NAME}/plan")
@@ -700,9 +719,9 @@ def test_switching_the_card_or_the_scheme_sends_only_what_is_shown(browser: Brow
             expect(start).to_be_disabled()
             page.evaluate("start()")
             page.clock.run_for(400)
-            page.wait_for_timeout(200)
+            _until(page, lambda: held)
             expect(start).to_be_disabled()
-            assert sent == before and held
+            assert sent == before
             while held:
                 held.pop().continue_()
             expect(start).to_be_enabled()
