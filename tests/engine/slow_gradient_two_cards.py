@@ -109,7 +109,7 @@ def _card_limit(card: int) -> int:
     return int(done.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.skipif(CARDS < 1, reason="要真顯卡（nvidia-smi -L 列不出卡）")
+@pytest.mark.skipif(CARDS < 1, reason="要真顯卡（nvidia-smi -L 列不出卡）")  # expires=2027-03-22 reason=沒顯卡的機器（含雲端）算不了顯卡搜尋
 def test_card_zero_matches_no_card(request: pytest.FixtureRequest, tmp_path: Path) -> None:
     """抓遮成只看得見 0 號卡之後算出來的不一樣（例如換了裝置順序、批量跟著變）。"""
     _inputs(tmp_path)
@@ -125,7 +125,7 @@ def test_card_zero_matches_no_card(request: pytest.FixtureRequest, tmp_path: Pat
     assert _digest(tmp_path / "good") == before
 
 
-@pytest.mark.skipif(CARDS < 2, reason="待裝卡實測：要兩張顯卡（nvidia-smi -L 列兩行）")
+@pytest.mark.skipif(CARDS < 2, reason="待裝卡實測：要兩張顯卡（nvidia-smi -L 列兩行）")  # expires=2027-03-22 reason=這台現在只有一張卡，等第二張卡裝上（#2080）
 def test_either_card_gives_the_same_ledger(request: pytest.FixtureRequest, tmp_path: Path) -> None:
     """抓 0 號、1 號卡同時跑同一個輸入時帳本不同、互相擋住或寫壞對方，或兩張卡的記憶體池上限不同（批量會跟著不同）。"""
     limits = [_card_limit(card) for card in (0, 1)]
