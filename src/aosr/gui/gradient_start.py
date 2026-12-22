@@ -158,8 +158,9 @@ def _seen(plan: SearchPlan, settings: MaterialGradientSettings, runs: Sequence[R
 
 
 def seen_before_build(jobs: GradientJobs, plan: SearchPlan, settings: MaterialGradientSettings) -> tuple[SeenRun, ...]:
-    """還沒有替身時預覽會列的那幾份（同 :func:`auto_view` 的 ``built=False``）。"""
-    return _seen(plan, settings, _shares(plan, settings, jobs.cards.now() or (), (), None).runs)
+    """還沒有替身時預覽會列的那幾份（同 :func:`auto_view` 的 ``built=False``）；沒有兩張以上連號的卡就不列。"""
+    cards = jobs.cards.now()
+    return _seen(plan, settings, _shares(plan, settings, cards, (), None).runs) if selectable(cards) else ()
 
 
 def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
@@ -171,7 +172,7 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
 
 @dataclass(frozen=True)
 class Asked:
-    """人按的是哪一種（:data:`Repeat`），與畫面當時列給他看的那幾份（``seen``；沒帶就不核：指定了卡、一張卡、建好自動開）。"""
+    """人按的是哪一種（:data:`Repeat`），與畫面當時列給他看的那幾份（``seen``；指定了卡、只有一張卡的才可以不帶，不帶就不核）。"""
 
     repeat: Repeat
     seen: Sequence[SeenRun] | None = None
@@ -321,6 +322,10 @@ def _choose(jobs: GradientJobs, opening: Opening, auto: bool, asked: Asked, same
     cards = jobs.cards.now() if auto else None
     if auto and cards is None:  # 只有看過兩張卡的畫面會要自動分卡：一時數不到就講，不默默改成佔整台的一份
         raise CardRefused(UNCOUNTED_TEXT)
+    if auto and asked.seen is None:  # 自動分卡沒有清單就沒得核對；空清單往下走，每一種卡況都對不上
+        raise CardRefused("沒有記下畫面列的是哪幾份，還沒開跑；看過現在列的再按一次")
+    if auto and not selectable(cards):  # 不默默改成佔整台、沒指定卡的一份
+        raise CardRefused(f"{MOVED_TEXT}；重新整理這一頁再按一次")
     if not selectable(cards):
         jobs.cards.check(request)  # 指定了卡：等鎖的這段時間卡可能不見了，寫工作之前再數一次（#2080）
         refuse_busy(jobs, request.gpu_index)

@@ -31,6 +31,7 @@ let previewedRequest = null;
 // 每按一次「讀這份方案的開跑選項」加一：換方案那一刻起，之前的預覽與還在路上的回覆都不算數（#1188 第 1 條）。
 let planSeq = 0;
 let previewSeq = 0;
+let previewing = 0;  // 最新一筆預覽還沒回來時是它的 planSeq：每 5 秒的更新與「替身核不過」先不重問，回來採用後下一輪再比
 let installsDuringPlan = null;
 let surrogateFor = null;
 let previewedFor = null;
@@ -409,10 +410,12 @@ function depthText(plan, surface, mode) {
 
 async function preview() {
   if (!previewHolds()) return false;
+  clearTimeout(previewTimer);  // 排著要送的就是這一筆
   const body = request();
-  const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
+  const read = previewing = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
+  if (seq === previewSeq) previewing = 0;
   if (!wanted()) return false;
   if (!reply.ok) { say("form-message", errorText(reply), true); return false; }
   say("form-message", "");
@@ -706,8 +709,10 @@ async function start(repeat = "ask", seen = null) {
   hideRepeat();
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq;
-  if (autoCards() && !(seen ||= lastPreview.auto?.runs)) {
-    if (await preview()) say("start-message", "還讀不到會開在哪張卡，這次沒有開跑；等一下再按一次，還是一樣就重新整理這一頁", true);
+  const listed = () => lastPreview.auto?.runs?.length ? lastPreview.auto.runs : null;
+  if (autoCards() && !(seen ||= listed())) {
+    if (await preview()) say("start-message", listed() ? "會開的剛列出來，這次沒有開跑；看過再按一次" :
+      "還讀不到會開在哪張卡，這次沒有開跑；等一下再按一次，還是一樣就重新整理這一頁", true);
     return;
   }
   const wanted = () => target === schemeId && seq === selectionSeq;
@@ -756,7 +761,7 @@ async function start(repeat = "ask", seen = null) {
 // ---- 清單與這一跑 ----
 
 function triggerRefusedPreview(jobId) {
-  if (!previewHolds() || !lastPreview.surrogate.found) return;
+  if (!previewHolds() || !lastPreview.surrogate.found || previewing === planSeq) return;
   if (refusedRefreshed.has(jobId) || refusedRefreshing.has(jobId)) return;
   if (polling && refusedTriedCycle.get(jobId) === pollCycle) return;
   if (polling) refusedTriedCycle.set(jobId, pollCycle);
@@ -797,7 +802,7 @@ async function refreshJobs() {
   else refreshStart();
   maybeRefreshRefusedPreview(jobs);
   if (byId("gpu-index").value !== cardPicked) markStale();
-  else if (previewHolds() && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();
+  else if (previewHolds() && previewing !== planSeq && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();
   showPair();
   if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
   const body = el("tbody");
