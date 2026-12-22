@@ -687,8 +687,9 @@ def test_one_edit_after_a_failed_preview_asks_once(browser: Browser, tmp_path: P
         _until(page, lambda: held)
         page.wait_for_timeout(300)
         assert len(held) == 1
+        for route in held:  # 先放行再解除攔截（tests/test_browser_release_before_unroute.py）
+            route.continue_()
         page.unroute(f"**/schemes/{NAME}/plan")
-        held[0].continue_()
         expect(page.locator("#start")).to_be_enabled()
         with page.expect_response(lambda reply: reply.url.endswith("/plan")):
             _asked_from_the_page(page, "#max-steps", "0")
