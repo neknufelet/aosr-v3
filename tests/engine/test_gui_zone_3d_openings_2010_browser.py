@@ -1,8 +1,9 @@
 """03 貼什麼 3D 與右欄（#2010）：門窗雙層框（鎖著＝內框黃線加鎖頭、選到＝外框白線，兩層各管各的）；區名照選到→同一面→其他面排，
-擠到的移到框外拉短線；遠的牆調暗、滑過就亮並跟右欄那一列連動；「只看門窗（數量）」不是方格、清單只列門窗並寫鎖的狀態；
-單牆視圖有小俯視圖與兩端鄰牆名；從 02 帶來的「第 N 組擺位」方案對得上、是正整數才寫。房間與材料都是考卷自編。"""
+擠到的移到框外拉短線；遠近的牆一樣亮（#2099 拿掉遠牆調暗）、滑過跟右欄那一列連動；圖例的「門窗」是篩選、清單只列門窗並寫鎖的狀態；
+單面時小俯視圖亮的是那一面、圖上有兩端鄰牆名；從 02 帶來的「第 N 組擺位」方案對得上、是正整數才寫。房間與材料都是考卷自編。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import cast
 
@@ -15,6 +16,11 @@ from tests.engine.test_gui_zone_opening_lock_browser import ZONE, _page
 from tests.engine.test_gui_zone_overview_tasks_browser import _settled
 
 WARN = "rgb(240, 189, 106)"  # app.css 的 --warn（黃：要確認）
+# 小俯視圖上亮的那一段牆，就是離按著的那個字母最近的那一段。
+_LIT_WALL_IS_NEAREST = """() => { const middle = node => { const box = node.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+    const [x, y] = middle(document.querySelector('#zone-mini-plan button[data-face][aria-pressed=true]'));
+    const far = node => { const [p, q] = middle(node); return Math.hypot(p - x, q - y); };
+    return [...document.querySelectorAll('#zone-mini-plan .zf-wall')].sort((a, b) => far(a) - far(b))[0].classList.contains('on'); }"""
 _STROKE = "selector => getComputedStyle(document.querySelector(selector)).stroke"
 
 
@@ -78,18 +84,22 @@ def test_labels_go_selected_first_and_crowded_ones_move_out_with_a_leader(tmp_pa
                 assert item["leader"] or not item["moved"], "移到框外的字沒有短線連回去"
 
 
-def test_far_walls_are_dimmed_until_hovered_and_the_list_row_lights_up(tmp_path: Path, browser: Browser) -> None:
+def test_far_and_near_walls_are_equally_bright_and_the_list_row_lights_up(tmp_path: Path, browser: Browser) -> None:
     with _page(tmp_path, browser) as watched:
         page = watched.page
         _three_d(page)
-        far = page.locator("#zone-3d .zv3-face[data-far=true]").first
+        faces = page.locator("#zone-3d .zv3-face")
+        shades = cast(list[str], faces.evaluate_all("nodes => nodes.map(node => getComputedStyle(node).opacity)"))
+        assert len(shades) >= 5 and set(shades) == {"1"}, shades
+        page.locator("#zone-3d-near").click()  # 收掉靠近的牆：剩下的牆就是遠的那幾面
+        far = page.locator("#zone-3d .zv3-face:not([data-wall=floor], [data-wall=ceiling])").first
         wall = cast(str, far.get_attribute("data-wall"))
-        assert float(far.evaluate("node => getComputedStyle(node).opacity")) < 0.6
         far.locator("polygon.zv3-zone").first.hover()
         expect(far).to_have_css("opacity", "1")
         expect(page.locator(f"#zone-face-row-{wall}")).to_have_class("zv-face-row zv-hot")
         page.locator("#zone-3d-ceiling").hover()
         page.locator(f"#zone-face-row-{wall}").hover()
+        expect(page.locator(f"#zone-3d .zv3-face[data-wall={wall}]")).to_have_class(re.compile(r"\bzv3-hot\b"))
         expect(page.locator(f"#zone-3d .zv3-face[data-wall={wall}]")).to_have_css("opacity", "1")
 
 
@@ -97,15 +107,17 @@ def test_only_openings_is_a_filter_not_a_tab_and_lists_the_lock(tmp_path: Path, 
     with _page(tmp_path, browser) as watched:
         page = watched.page
         _three_d(page)
-        expect(page.locator("#zone-page .zv-tabs > button")).to_have_count(10)
-        toggle = page.locator("#zone-only-openings")
-        expect(page.locator("#zone-only-openings-row")).to_have_text("只看門窗（1）")
-        assert toggle.evaluate("node => node.closest('.zv-tabs') === null")
-        toggle.check()
+        expect(page.locator("#zone-mini-plan button[data-face]")).to_have_count(6)
+        toggle = page.locator("#zone-result-opening")
+        expect(toggle.locator(".zf-word")).to_have_text("門窗 1")
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        assert toggle.evaluate("node => node.closest('#zone-mini-plan') === null")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "true")
         rows = page.locator("#zone-opening-list button")
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text("已鎖，限可拆做法")
-        expect(page.locator("#zone-page .zv-tabs > button")).to_have_count(10)
+        expect(page.locator("#zone-mini-plan button[data-face]")).to_have_count(6)
         assert page.locator("#zone-3d polygon.zv3-zone.zv3-dim").count() > 0
         expect(page.locator("#zone-3d polygon.zv3-zone.zv3-opening.zv3-dim")).to_have_count(0)
         # 門窗在遠的那一面也不跟著調暗（只看門窗時門窗那一面照亮）。
@@ -115,20 +127,17 @@ def test_only_openings_is_a_filter_not_a_tab_and_lists_the_lock(tmp_path: Path, 
         expect(page.locator("#zone-face-map")).to_be_visible()
 
 
-def test_the_single_wall_view_has_a_compass_and_names_both_neighbours(tmp_path: Path, browser: Browser) -> None:
+def test_the_single_wall_view_lights_its_wall_on_the_mini_plan_and_names_both_neighbours(tmp_path: Path, browser: Browser) -> None:
     with _page(tmp_path, browser) as watched:
         page = watched.page
         page.locator("#zone-tab-x0").click()  # 打開那一面的正視圖（單牆視圖）
         _settled(page)
-        compass = page.locator("#zone-face-compass")
-        expect(compass).to_be_visible()
-        role = cast(str, compass.get_attribute("data-role"))
-        expect(compass.locator(f"line.zv-compass-wall.on[data-role={role}]")).to_have_count(1)
-        expect(compass.locator("line.zv-compass-wall.on")).to_have_count(1)
-        bar = page.locator("#zone-page .zv-facebar").bounding_box()
-        back = page.locator("#zone-face-back").bounding_box()
-        box = compass.bounding_box()
-        assert bar and back and box and box["x"] > back["x"] and box["x"] + box["width"] <= bar["x"] + bar["width"]
+        plan = page.locator("#zone-mini-plan")
+        expect(plan).to_be_visible()
+        expect(plan.locator("button[data-face][aria-pressed=true]")).to_have_count(1)
+        expect(plan.locator("#zone-tab-x0")).to_have_attribute("aria-pressed", "true")
+        expect(plan.locator("line.zf-wall.on")).to_have_count(1)
+        assert page.evaluate(_LIT_WALL_IS_NEAREST), "亮起來的那一段不在按著的字母旁邊"
         ends = cast(dict[str, str], page.evaluate("() => ({left: zoneFaceName(ZONE_VIEWS.x0.left), right: zoneFaceName(ZONE_VIEWS.x0.right)})"))
         expect(page.locator("#zone-face-left-end")).to_have_text(f"◂ {ends['left']}")
         expect(page.locator("#zone-face-right-end")).to_have_text(f"{ends['right']} ▸")

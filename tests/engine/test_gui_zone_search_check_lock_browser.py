@@ -34,7 +34,7 @@ def test_search_press_blocks_other_clicks_while_limits_are_pending(
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
         search = page.locator("#zone-page-search")
-        expect(search).to_have_text("開始挑材料")
+        expect(search).to_have_text("前往最佳化材料")
         expect(page.locator(opened)).to_be_hidden()
 
         saved: list[str] = []

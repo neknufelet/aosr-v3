@@ -56,7 +56,7 @@ def test_a_built_in_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_mat
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
+        expect(page.locator("#zone-result-opening")).to_contain_text("門 1 扇")
         _click_zone(page, "y0/auto2")
         pick_fixed_row(page, DOOR)
         _apply(page)
@@ -66,5 +66,5 @@ def test_a_built_in_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_mat
         expect(page.locator(_ZONE)).to_have_attribute("data-shown", "fixed")
         expect(page.locator("#zone-map [data-wall='xL'][data-zone='door']")).to_have_attribute("data-shown", "opening")
         assert "y0/auto2" in _fixed_zones(page.locator("#zone-result-fixed").get_attribute("data-zones"))
-        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
+        expect(page.locator("#zone-result-opening")).to_contain_text("門 1 扇")
         assert watched.page_errors == [] and watched.console_errors == []

@@ -192,7 +192,7 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"]]
         expect(page.locator("#zone-group-who")).to_have_text("這組有 15 區：沒另外指定的牆區")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
-        expect(page.locator("#zone-result-fixed")).to_contain_text("指定材料 4 區")
+        expect(page.locator("#zone-result-fixed")).to_contain_text("指定 4 區")
         page.screenshot(path=str(tmp_path / "task-one-done.png"))
         _send_to_search(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -365,7 +365,7 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
             "選這幾區改成「指定材料」。")
         expect(page.locator("#zone-group-problem button")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
+        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能前往最佳化材料")
         page.locator("#zone-group-select").click()
         row_options(page, PRODUCT)
         page.locator(f"#zone-panel-remove-{PRODUCT}").click()
@@ -695,7 +695,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-legend-apart")).to_have_text("虛線框：另外指定（跟其他牆面不同）")
         # 沒有最佳化材料的區：按鈕灰掉，旁邊講為什麼。
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-search-why")).to_have_text("還沒有最佳化材料的區")
+        expect(page.locator("#zone-page-search-why")).to_have_text("沒有要最佳化材料的地方")
         # 選一區：摘要點名是哪一區。
         _click_zone(page, "yL/z3")
         _expect_value(page, marked, ["yL/z3"])
@@ -731,8 +731,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
 
 
 def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_grey_or_lit(tmp_path: Path, browser: Browser) -> None:
-    """1400×1000 下，「開始挑材料」灰掉與亮著兩種狀態：底列三項（最佳化材料…、指定材料…、初始材質…）每一項自己都在同一行
-    （括號裡的面積不准掉到下一行；整項換行可以）；灰掉時原因那一句看得到，跟按鈕同一列、在它左邊。"""
+    """1400×1000 下，「開始挑材料」灰掉與亮著兩種狀態：圖例那三項（最佳化材料…、指定…、初始材質…）每一項自己都在同一行；灰掉時原因那一句看得到，跟按鈕同一列、在它左邊。"""
     _prepare(tmp_path)
     # 每一項佔幾行：那一項的高除以它自己一行的高（放一個同字型、只有一個字的探針量一行多高）。
     lines = """() => ['search', 'fixed', 'still'].map(key => {
@@ -766,13 +765,10 @@ def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_gr
         _apply(page)
         expect(page.locator("#zone-page-search")).to_be_enabled()
         assert page.evaluate(lines) == [1, 1, 1]
-        # 這一頁有最小寬度，縮視窗擠不到底列；直接把底列壓到比最長那一項還窄：
-        # 三項各自換到不同行，每一項自己還是一行（不是靠 1400 剛好夠寬）。
-        page.evaluate("() => { document.querySelector('#zone-page .zv-foot').style.width = '400px'; }")
-        tops = "() => ['search', 'fixed', 'still'].map(key => document.getElementById(`zone-result-${key}`).getBoundingClientRect().top)"
-        first, second, third = cast(list[float], page.evaluate(tops))
-        assert second - first > 15 and third - second > 15
+        # 三項搬到圖例列（#2099）：直接把那一列壓到放不下，每一項自己還是一行、列高照舊 36（不是靠 1400 剛好夠寬）。
+        page.evaluate("() => { document.getElementById('zone-keys').style.width = '400px'; }")
         assert page.evaluate(lines) == [1, 1, 1]
+        assert page.evaluate("() => document.getElementById('zone-keys').getBoundingClientRect().height") == 36
         assert errors == []
     context.close()
 

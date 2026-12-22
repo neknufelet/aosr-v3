@@ -41,13 +41,13 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         face = page.locator("#zone-face-map")
         expect(face.locator(f".zv-zone[data-wall={name}][data-selected=true]")).not_to_have_count(0)
         expect(picture).to_have_count(0)
-        expect(page.locator("#zone-page .zv-tabs:visible #zone-tab-cut")).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#zone-head #zone-tab-cut")).to_have_attribute("aria-pressed", "false")
         expect(page.locator("#zone-page-close")).to_be_visible()
-        page.locator("#zone-face-back").click()  # 回 3D：選的那一塊放掉
+        page.locator("#zone-tab-all").click()  # 回 3D：選的那一塊放掉
         expect(picture).to_be_visible()
         expect(picture.locator("polygon[data-selected=true]")).to_have_count(0)
         expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator(".zv-tabs #zone-tab-cut, .zv-tabs #zone-page-close")).to_have_text(["切區", "尺寸表"])
+        expect(page.locator("#zone-head #zone-tab-cut, #zone-keys #zone-page-close")).to_have_text(["切區", "尺寸表"])
         page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
         expect(face).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -63,6 +63,12 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-3d")).to_have_count(0)
         assert watched.page_errors == []
+
+
+def _canvas(picture: Locator) -> tuple[float, float]:
+    """3D 畫布現在多寬多高（#2099 起填滿固定的那一格，不再固定 898×560）：從圖自己的 viewBox 讀。"""
+    wide, high = cast(list[float], picture.evaluate("svg => [svg.viewBox.baseVal.width, svg.viewBox.baseVal.height]"))
+    return wide, high
 
 
 def _cut_floor_schemes() -> tuple[object, object]:
@@ -179,8 +185,9 @@ def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
         # 點 (2.9, 0.1, 0) 在切角外：不應選到地板區。
         box = picture.bounding_box()
         assert box is not None
-        vx, vy = _project_3d(room, (2.9, 0.1, 0.0), 898.0, 560.0)
-        page.mouse.click(box["x"] + box["width"] * vx / 898.0, box["y"] + box["height"] * vy / 560.0)
+        wide, high = _canvas(picture)
+        vx, vy = _project_3d(room, (2.9, 0.1, 0.0), wide, high)
+        page.mouse.click(box["x"] + box["width"] * vx / wide, box["y"] + box["height"] * vy / high)
         expect(picture).to_be_visible()
         expect(page.locator("#zone-face-map")).to_have_count(0)
         _check_cut_result_page(page, base, built.model_dump(mode="json"))
@@ -212,11 +219,6 @@ def test_inset_side_wall_zone_in_3d_follows_true_wall_endpoints(tmp_path: Path, 
     (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
     (tmp_path / "schemes" / "inset-left.json").write_text(scheme.model_dump_json(), encoding="utf-8")
     room = {"Lx": 3.0, "Ly": 2.0, "Lz": 1.5}
-    expected = " ".join(
-        f"{x:.1f},{y:.1f}"
-        for x, y in (_project_3d(room, pt, 898.0, 560.0)
-                     for pt in ((0.0, 0.4, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 1.5), (0.0, 0.4, 1.5)))
-    )
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         page.goto(f"{base}/?scheme=inset-left", wait_until="networkidle")
@@ -227,18 +229,24 @@ def test_inset_side_wall_zone_in_3d_follows_true_wall_endpoints(tmp_path: Path, 
         picture = page.locator("#zone-3d")
         expect(picture).to_be_visible()
         expect(picture.locator("polygon.zv3-zone[data-wall=y0]")).to_have_count(1)
+        wide, high = _canvas(picture)
+        expected = " ".join(
+            f"{x:.1f},{y:.1f}"
+            for x, y in (_project_3d(room, pt, wide, high)
+                         for pt in ((0.0, 0.4, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 1.5), (0.0, 0.4, 1.5)))
+        )
         got = picture.locator("polygon.zv3-zone[data-wall=y0]").get_attribute("points") or ""
         assert got == expected, (got, expected)
         box = picture.bounding_box()
         assert box is not None
         # 點 (0.05, 0.05, 1.45) 落在舊外框左牆上緣內、但被左牆內推裁掉（投影也在真左牆上方外）：不應點中左牆。
-        ox, oy = _project_3d(room, (0.05, 0.05, 1.45), 898.0, 560.0)
-        page.mouse.click(box["x"] + box["width"] * ox / 898.0, box["y"] + box["height"] * oy / 560.0)
+        ox, oy = _project_3d(room, (0.05, 0.05, 1.45), wide, high)
+        page.mouse.click(box["x"] + box["width"] * ox / wide, box["y"] + box["height"] * oy / high)
         expect(picture).to_be_visible()
         expect(page.locator("#zone-face-map")).to_have_count(0)
         # 點 (1.5, 0.2, 0.75) 落在真正的斜左牆面上：會打開左牆正視圖。
-        ix, iy = _project_3d(room, (1.5, 0.2, 0.75), 898.0, 560.0)
-        page.mouse.click(box["x"] + box["width"] * ix / 898.0, box["y"] + box["height"] * iy / 560.0)
+        ix, iy = _project_3d(room, (1.5, 0.2, 0.75), wide, high)
+        page.mouse.click(box["x"] + box["width"] * ix / wide, box["y"] + box["height"] * iy / high)
         expect(page.locator("#zone-face-map .zv-zone[data-wall=y0][data-selected=true]")).not_to_have_count(0)
         assert watched.page_errors == []
 

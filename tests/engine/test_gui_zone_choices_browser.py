@@ -409,7 +409,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_text(
-            f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
+            f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能前往最佳化材料")
         _open_only_fixed(page, "x0", "y0")
         in_step(page, "#elevation-wall-y0").click()
         note = in_step(page, "#zone-to-search-note")
@@ -430,7 +430,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         assert not (tmp_path / "designs" / "room109.json").exists()
 
         edit_candidates(page, "y0", "whole_wall", add=("none",))
-        expect(note).to_have_text(f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
+        expect(note).to_have_text(f"先處理{front}的紅框（只放了固定成品，程式沒得選），處理好才能前往最佳化材料")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
@@ -793,7 +793,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-keep_original").check()
         go = page.locator("#zone-page-search")
-        expect(go).to_have_text("套用並開始挑材料")
+        expect(go).to_have_text("套用並前往最佳化材料")
         # 原牆不明是正常狀態（#1334 預期行為第 1 條）：按一次就套用並送去搜尋，不用按第二次。
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as design:
             go.click()
@@ -864,7 +864,7 @@ def test_crossing_original_cut_refuses_both_zones_on_each_search_click(tmp_path:
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" or r.is_navigation_request() else None)
         for _ in range(2):
             with page.expect_response("**/api/zone-material/batch") as batch:
-                page.get_by_role("button", name="套用並開始挑材料").click()
+                page.get_by_role("button", name="套用並前往最佳化材料").click()
             assert batch.value.status == 400
             reason = batch.value.json()
             assert (reason["index"], reason["wall"], reason["zone"]) == (1, "xL", "whole_wall")

@@ -48,7 +48,7 @@ def _press_search_with_one_more_zone_ready(page: Page, sent: list[str]) -> tuple
     _click_zone(page, "y0/auto2")
     page.locator("#zone-panel-mode-search").check()
     page.locator("#zone-panel-mode-keep_original").check()
-    expect(page.locator("#zone-page-search")).to_have_text("開始挑材料")
+    expect(page.locator("#zone-page-search")).to_have_text("前往最佳化材料")
     expect(page.locator("#zone-panel-apply")).to_be_enabled()
     other = page.locator("#zone-map [data-wall='xL'][data-zone='auto1'] .zv-fill").bounding_box()
     button = page.locator("#zone-panel-apply").bounding_box()
@@ -133,7 +133,7 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
         page.clock.fast_forward(60_000)
         _released(page)
         expect(page.locator("#zone-page-note")).to_have_text(
-            "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」")
+            "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「前往最佳化材料」")
         expect(page.locator("#zone-page-note")).to_have_class("notice")
         assert page.url == f"{base}/?step=03"
         answers[0] = 200
@@ -176,7 +176,7 @@ def test_a_result_list_that_fails_after_the_wait_does_not_cover_the_search_page_
     失敗放在等搜尋頁的那一段裡（第二次撥時鐘之前）：撥過等搜尋頁的上限時頁面會叫 window.stop()，扣著的請求可能被它順手取消，
     考卷就放不了那一下。"""
     _prepare(tmp_path)
-    stayed = "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」"
+    stayed = "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「前往最佳化材料」"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
@@ -419,7 +419,7 @@ def test_refused_apply_keeps_draft_and_never_sends_search(tmp_path: Path, browse
         sent = []
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" or "/gradient?" in r.url else None)
         page.route("**/api/zone-material/batch", lambda route: route.fulfill(status=400, json={"error": "自編材料遭拒"}))
-        page.get_by_role("button", name="套用並開始挑材料").click()
+        page.get_by_role("button", name="套用並前往最佳化材料").click()
         expect(page.locator("#zone-page-note")).to_contain_text("自編材料遭拒")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z1")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
@@ -440,7 +440,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         held = _hold(page, f"**/api/{endpoint}")
         saved = []
         page.on("request", lambda r: saved.append(r.url) if r.method == "PUT" else None)
-        page.get_by_role("button", name="套用並開始挑材料").click()
+        page.get_by_role("button", name="套用並前往最佳化材料").click()
         _wait_held(page, held, 1)
         # 核對已卡住後才量此刻地圖上的第二區，點擊實際顯示的位置。這一頁好幾個晚到的回覆（候選預覽、材料庫、
         # 分區上限）都會整張重畫地圖：找那一塊和量它在頁面裡同一瞬間做完（重畫插不進來），量到有大小才算，
@@ -476,7 +476,7 @@ def test_combined_batch_reply_cannot_write_into_replacement_scheme(tmp_path: Pat
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()
         batch = _hold(page, "**/api/zone-material/batch")
-        page.get_by_role("button", name="套用並開始挑材料").click()
+        page.get_by_role("button", name="套用並前往最佳化材料").click()
         _wait_held(page, batch, 1)
         assert page.evaluate("name => openScheme(name, true)", OTHER)
         state = "() => [scheme.scene.surface_zones_by_wall, zoneDesign.zones]"

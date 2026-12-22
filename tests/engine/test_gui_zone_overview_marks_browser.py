@@ -187,7 +187,7 @@ def test_a_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_material(tmp
         page = watched.page
         assert page.request.put(f"{base}/api/materials/new_door", data=door).ok
         _open_overview(page)
-        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
+        expect(page.locator("#zone-result-opening")).to_contain_text("門 1 扇")
         _click_zone(page, "y0/auto2")
         pick_fixed_row(page, "new_door")
         page.locator("#zone-panel-apply").click()
@@ -196,8 +196,8 @@ def test_a_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_material(tmp
         expect(page.locator("#zone-map [data-wall='y0'][data-zone='auto2']")).to_have_attribute("data-shown", "fixed")
         expect(page.locator("#zone-map [data-wall='xL'][data-zone='door']")).to_have_attribute("data-shown", "opening")
         assert "y0/auto2" in cast(str, page.locator("#zone-result-fixed").get_attribute("data-zones")).split()
-        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
-        expect(page.locator("#zone-result-still")).not_to_contain_text("門 2 扇")
+        expect(page.locator("#zone-result-opening")).to_contain_text("門 1 扇")
+        expect(page.locator("#zone-result-opening")).not_to_contain_text("門 2 扇")
         assert watched.page_errors == [] and watched.console_errors == []
 
 

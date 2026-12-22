@@ -45,7 +45,7 @@ ODD = "demo-corner-odd"
 VPR = "vpr_steel1mm_melamine100_fraunhofer_fit"
 WOOL = "glass_wool_48k_50mm"
 RUN_ID = "c" * 32
-FACE_TABS = ["全部", "A 前牆", "B 右前斜牆", "C 右牆", "D 後牆", "E 左牆", "F 左前斜牆", "G 地板", "H 天花", "展開圖", "切區"]
+FACE_TABS = ["A 前牆", "B 右前斜牆", "C 右牆", "D 後牆", "E 左牆", "F 左前斜牆", "G 地板", "H 天花"]
 # 03 頁 SVG 裡兩段字的外框互相壓到超過 1 px（字、牆名、尺寸、區號都算）。
 _OVERLAP = """() => { const boxes = [...document.querySelectorAll('#zone-page svg text')].filter(n => n.textContent.trim())
     .map(n => ({t: n.textContent.trim(), r: n.getBoundingClientRect()})).filter(b => b.r.width > 0);
@@ -61,7 +61,7 @@ _WIDE = """() => [document.documentElement, document.getElementById('zone-page')
     ...document.querySelectorAll('#zone-page .zv-mapwrap, #zone-page .zv-side')]
   .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.className)"""
 _LABELS = "() => [...document.querySelectorAll('#zone-face-map text')].map(n => n.textContent.trim()).filter(Boolean)"
-_TABS = "() => [...document.querySelectorAll('[id^=zone-tab-]')].map(n => n.innerText.trim())"
+_TABS = "() => [...document.querySelectorAll('#zone-mini-plan button[data-face]')].map(n => n.textContent.trim())"
 _CORNER_ZONES = "() => JSON.stringify(scheme.scene.plan.corner_zones ?? null)"
 # 這一面每一區在畫面上的左緣（px）與寬：看切出來那一條畫在斜牆哪一邊。
 _RECTS = """() => Object.fromEntries([...document.querySelectorAll('#zone-face-map .zv-zone')].map(group => {
@@ -163,6 +163,7 @@ def test_corner_faces_open_with_a_letter_and_a_plain_name(tmp_path: Path, browse
     兩旁標著接哪兩面牆（F 照鏡射畫，左邊是左牆）。整頁與每一面都不擠、不露代號。"""
     with _corner_page(tmp_path, browser, width, height) as page:
         assert page.evaluate(_TABS) == FACE_TABS
+        assert [page.locator(f"#zone-tab-{key}").inner_text().strip() for key in ("all", "flat", "cut")] == ["全部", "展開圖", "切區"]
         _tidy(page, "總覽")
         _shot(page, "03-corner-overview")
         for corner, labels in (("front_right", ["B-1", "B右前斜牆", "1.27 m", "◂ A 前牆", "C 右牆 ▸"]),

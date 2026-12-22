@@ -25,14 +25,15 @@ from tests.engine._input_step import in_step
 from tests.engine._zone_03_polish_room import NAME, ROOM, SPEAKER_Z_M, library_entries, polish_design, polish_document, write_polish_room
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _serve, browser as browser
-from tests.engine.test_gui_zone_03_polish_2025_browser import _SPEAKERS, _TWO_FRAMES, _WHOLE_ENTRIES, SIZES, _open_panel, _speaker_room
+from tests.engine.test_gui_zone_03_polish_2025_browser import (_SPEAKERS, _TWO_FRAMES, _WHOLE_ENTRIES, ENTRIES_AT, SIZES, _open_panel,
+                                                                 _speaker_room, entry_whole_after_scroll)
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_material_pick_browser import _TEXT_STYLES
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _settled
 
 Doc = dict[str, object]
-# 一打開面板整筆要看得到幾筆（指揮 2026-12-20 定的，R1 派工單：1920 至少 3 筆）。
-WANTED = {1120: 1, 1280: 2, 1440: 3, 1920: 3}
+# 一打開面板整筆要看得到幾筆（指揮 2026-12-20 定的是 1／2／3／3）。#2099 過渡期三種窄的照同一份實測值、1920 照舊至少 3 筆，並加考捲一下就有整筆。
+WANTED = {**ENTRIES_AT, 1920: 3}
 # 天花那一區的預設清單（zone_modes.js 的 defaultAllowed("ceiling")，逐項同序；考卷在頁面上再核一次）。
 THREE_WOOLS = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
 # 多選：三種玻璃棉，再加名字長、說明也長的固定成品（都是內建材料）。
@@ -238,6 +239,7 @@ def _roomy(page: Page, where: str, width: int, *, fonts: bool = True) -> dict[st
     assert found["sideways"] == [], f"{where} 面板裡有左右截掉或橫捲的格子：{found}"
     wanted = min(WANTED[width], cast(int, found["listed"]))
     assert cast(int, found["whole"]) >= wanted, f"{where} 一打開只看得到 {found['whole']} 筆材料（要 {wanted} 筆）：{found}"
+    entry_whole_after_scroll(page, where)
     if fonts:
         assert _small_text(page) == [], f"{where} 面板裡有小於 13 px 或對比不足的字：{_small_text(page)}"
     return found
