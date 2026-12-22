@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, Route, expect
+from playwright.sync_api import APIResponse, Browser, Page, Request, Route, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
@@ -20,7 +21,7 @@ from aosr.gui.surrogate_slots import surrogate_path
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import REFUSED, _axis_scheme, _clean, _data, _shot, _tick
-from tests.engine.test_gui_gradient_card_reminders_browser import FlakyLauncher, _jobs
+from tests.engine.test_gui_gradient_card_reminders_browser import ELSEWHERE, FlakyLauncher, _jobs
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, _finish
 from tests.engine.test_gui_gradient_two_starts import DIGEST, PickyLauncher, Record, _cards_used, _done
@@ -224,7 +225,7 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
         expect(page.locator("#repeat-new")).to_have_count(0)
         page.locator("#repeat-all").click()
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
-        assert len(launcher.launched) == 2 and not any("auto_cards" in body or "gpu_index" in body for body in sent)
+        assert len(launcher.launched) == 2 and not any({"auto_cards", "gpu_index", "seen"} & set(body) for body in sent)
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
 
@@ -504,34 +505,32 @@ def test_a_late_reply_never_moves_the_keyboard_to_another_pair(browser: Browser,
         _clean(page, watched.console_errors + watched.page_errors)
 
 
-def _still_waiting(page: Page) -> None:
-    """新的預覽還沒成功：每 5 秒的更新過後也一樣，「開始」不能按、送不出去，畫面不講舊的那一份。"""
-    for _ in range(2):
-        expect(page.locator("#start")).to_be_disabled()
-        expect(page.locator("#two-runs-line")).not_to_contain_text("只跑一份")
-        expect(page.locator("#start-message")).not_to_contain_text("已重新預覽")
-        page.evaluate("start()")
-        with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
-            _tick(page)
-        expect(page.locator("#job-list")).to_contain_text("要重建替身")  # 這次更新已經畫上去了
+def _start_bodies(page: Page) -> list[Record]:
+    """從現在起網頁每一次送出「開始」的內容。"""
+    sent = list[Record]()
+
+    def record(request: Request) -> None:
+        if "/start?" in request.url and request.post_data:
+            sent.append(json.loads(request.post_data))
+    page.on("request", record)
+    return sent
 
 
 @pytest.mark.parametrize("answer", ["slow", "failed", "ok"])
-def test_start_waits_until_the_new_preview_is_in(browser: Browser, tmp_path: Path, answer: str) -> None:
-    """抓確認只跑一份之後要重建、請人重看，新的預覽還沒回來或失敗時，畫面還寫只跑一份、「開始」已經能按（按下去開兩份）。
-    失敗了照實講，查得到之後自己再預覽一次。``ok`` 是控制組：順利時照舊看過再按。"""
+def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_path: Path, answer: str) -> None:
+    """抓確認只跑一份之後要重建、請人重看，新的預覽還沒回來或失敗時，照畫面上舊的「只跑一份」再按就重建、開兩份。
+    新的列出來之後再按一次就先建。``ok`` 是控制組：順利時照舊看過再按。"""
     data_dir, launcher = _data(tmp_path), FlakyLauncher()
     _known(data_dir)
     jobs = _jobs(data_dir, launcher)
     _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)), 3.1)
     other = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=41))
-    holding, held, sent = [False], list[Route](), list[str]()
+    holding, held = [False], list[Route]()
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route) if holding[0] else route.continue_())
-        page.on("request", lambda request: sent.append(request.url) if "/start?" in request.url else None)
         start, line, message = page.locator("#start"), page.locator("#two-runs-line"), page.locator("#start-message")
-        page.clock.pause_at(page.evaluate("Date.now()") + 1000)  # 每 5 秒的更新由考卷推
+        _pause(page)
         start.click()
         expect(page.locator("#repeat-new")).to_be_visible()
         expect(line).to_contain_text("只跑一份")
@@ -543,24 +542,216 @@ def test_start_waits_until_the_new_preview_is_in(browser: Browser, tmp_path: Pat
         page.locator("#repeat-new").click()
         expect(message).to_contain_text("替身要重建，這次沒有開跑")
         if answer != "ok":
-            _still_waiting(page)
-            expect(line).to_contain_text("正在重新預覽" if answer == "slow" else "沒有重新預覽成功，先不能開始；會自動再試")
-            _shot(page, f"preview-{answer}")
-            assert len(sent) == 2 and len(launcher.launched) == 2
-            assert answer == "failed" or len(held) == 1  # 還沒回來就不再送一次，不然慢的時候永遠等不到
-        if answer == "failed":
+            expect(line).to_contain_text("只跑一份")  # 還是舊的那一行
             launcher.broken = False
-            _tick(page)
-        elif answer == "slow":
+            holding[0] = True
+            with page.expect_response(lambda reply: "/start?" in reply.url) as pressed:
+                start.click()
+            assert pressed.value.status == 409 and len(launcher.launched) == 2
+            expect(message).to_contain_text("替身要重建，這次沒有開跑")
+            expect(message).not_to_contain_text("已重新預覽")  # 新的還沒回來
+            _shot(page, f"old-line-{answer}")
             holding[0] = False
-            held[0].continue_()
+            for route in held:
+                route.continue_()
         expect(line).to_contain_text("卡 1 從")
         expect(line).to_contain_text("、卡 2 從")
-        expect(start).to_be_enabled()
-        if answer != "failed":
-            expect(message).to_contain_text("已重新預覽，看過再按一次")
         start.click()
         expect(page.locator("#prepare-progress")).to_be_visible()
         assert len(launcher.launched) == 3 and "surrogate" in launcher.launched[2][0]
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text and "503" not in text]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def _cards_listed(page: Page) -> list[int]:
+    """「開始」上面那一行現在寫會開在哪幾張卡。"""
+    return [int(card) - 1 for card in re.findall(r"卡 (\d+) 從", page.locator("#two-runs-line").inner_text())]
+
+
+def _pause(page: Page) -> None:
+    """停住每 5 秒的更新，由考卷推；停的時候剛好在更新就等它做完。"""
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+    page.wait_for_function("!polling")
+
+
+def _asked_from_the_page(page: Page, field: str, value: str) -> None:
+    """改「進階」裡的一格，等到該重新預覽的時候。"""
+    if page.locator("#run-options").get_attribute("open") is None:
+        page.locator("#run-options summary").click()
+    page.locator(field).fill(value)
+    page.clock.run_for(400)
+
+
+def test_a_card_that_frees_up_unnoticed_is_asked_about(browser: Browser, tmp_path: Path) -> None:
+    """抓畫面寫只跑一份，下一次更新之前卡剛空出來，按一次開兩份。列出現在的再問一次，照著按就開那兩份；不跑了也開得回來。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    launcher.active.add(ELSEWHERE)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page, sent = watched.page, _start_bodies(watched.page)
+        expect(page.locator("#two-runs-line")).to_contain_text("卡 1 在用，只跑一份：卡 2 從")
+        _pause(page)
+        launcher.active.clear()
+        with page.expect_response(lambda reply: "/start?" in reply.url):
+            page.locator("#start").click()
+        ask = page.locator("#repeat-ask")
+        expect(page.locator("#start-message")).not_to_contain_text("正在開跑")
+        assert launcher.launched == []
+        expect(ask).to_contain_text("能用的卡剛變了，還沒開跑")
+        expect(ask).to_contain_text("、卡 2 從")
+        expect(page.locator("#two-runs-line")).to_contain_text("、卡 2 從")  # 上面那一行也照現在的重列
+        _shot(page, "freed-asked")
+        page.locator("#repeat-all").click()
+        expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
+        assert _cards_used(launcher) == [0, 1]
+        assert [[run["card"] for run in cast(list[Record], body["seen"])] for body in sent] == [[1], [0, 1]]
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_a_preview_that_arrives_late_opens_only_what_is_shown(browser: Browser, tmp_path: Path) -> None:
+    """抓舊的預覽晚到、清單早就說兩張都空，畫面卻寫只跑一份、按一次開兩份。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    launcher.active.add(ELSEWHERE)
+    held = list[tuple[Route, APIResponse]]()
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.route(f"**/schemes/{NAME}/plan", lambda route: held.append((route, route.fetch())))  # 答案算好了才扣住
+        _pause(page)
+        with page.expect_request(lambda request: request.url.endswith("/plan")):
+            _asked_from_the_page(page, "#max-steps", "43")
+        page.wait_for_function("!polling")
+        page.wait_for_timeout(300)
+        assert len(held) == 1
+        launcher.active.clear()
+        with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
+            _tick(page)
+        page.wait_for_function("gpuCards.busy.every((who) => who === null) && !polling")
+        page.wait_for_timeout(300)
+        for route, answer in held:
+            route.fulfill(response=answer)
+        expect(page.locator("#start")).to_be_enabled()
+        listed = _cards_listed(page)
+        with page.expect_response(lambda reply: "/start?" in reply.url) as pressed:
+            page.locator("#start").click()
+        assert (_cards_used(launcher) if pressed.value.ok else listed) == listed
+        assert pressed.value.ok and listed == [0, 1]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+@pytest.mark.parametrize("first", ["service", "invalid"])
+def test_one_edit_after_a_failed_preview_asks_once(browser: Browser, tmp_path: Path, first: str) -> None:
+    """抓上一次預覽失敗（服務一時故障、欄位填錯）之後改一次欄位，每 5 秒的更新又多送一筆一樣的。填錯停著也不一直重問。"""
+    data_dir, launcher = _data(tmp_path), FlakyLauncher()
+    held, asked = list[Route](), list[str]()
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#two-runs-line")).to_be_visible()
+        _pause(page)
+        cycle = page.evaluate("pollCycle")
+        while page.evaluate("pollCycle") == cycle:  # 走到剛更新完：下一次更新在 5 秒後
+            page.clock.run_for(50)
+        page.wait_for_function("!polling")
+        page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/plan") else None)
+        launcher.broken = first == "service"
+        with page.expect_response(lambda reply: reply.url.endswith("/plan")) as failed:
+            _asked_from_the_page(page, "#max-steps", "42" if first == "service" else "0")
+        assert not failed.value.ok
+        launcher.broken = False
+        expect(page.locator("#form-message")).not_to_have_text("")
+        page.clock.run_for(4400)
+        page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route))
+        page.locator("#max-steps").fill("43")
+        with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
+            page.clock.run_for(200)
+        page.wait_for_function("!polling")
+        page.clock.run_for(250)
+        page.wait_for_timeout(300)
+        assert len(held) == 1
+        page.unroute(f"**/schemes/{NAME}/plan")
+        held[0].continue_()
+        expect(page.locator("#start")).to_be_enabled()
+        with page.expect_response(lambda reply: reply.url.endswith("/plan")):
+            _asked_from_the_page(page, "#max-steps", "0")
+        for _ in range(3):
+            _tick(page)
+            page.wait_for_function("!polling")
+        assert len(asked) == 3  # 失敗一次、改好一次、又填錯一次
+        watched.console_errors[:] = [text for text in watched.console_errors if "400" not in text and "503" not in text]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_switching_the_card_or_the_scheme_sends_only_what_is_shown(browser: Browser, tmp_path: Path) -> None:
+    """抓換卡、換方案之後新的預覽還沒回來就送得出去，或送出去的是上一張卡、上一份方案列的。指定了卡的內容不多一格。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    for folder in ("schemes", "designs"):
+        source = data_dir / folder / f"{NAME}.json"
+        text = source.read_text(encoding="utf-8")
+        (data_dir / folder / "second.json").write_text(text.replace(f'"scheme_id":"{NAME}"', '"scheme_id":"second"'), encoding="utf-8")
+    held = list[Route]()
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page, sent, start = watched.page, _start_bodies(watched.page), watched.page.locator("#start")
+        expect(page.locator("#two-runs-line")).to_contain_text("、卡 2 從")
+        _pause(page)
+        page.route("**/schemes/*/plan", lambda route: held.append(route))
+
+        def settle(cards: list[int] | None) -> None:
+            """新的預覽還沒回來：按不了、送不出去；回來了才按得了。"""
+            expect(start).to_be_disabled()
+            page.evaluate("start()")
+            page.clock.run_for(400)
+            page.wait_for_timeout(200)
+            expect(start).to_be_disabled()
+            assert sent == before and held
+            while held:
+                held.pop().continue_()
+            expect(start).to_be_enabled()
+            if cards is not None:
+                assert _cards_listed(page) == cards
+        before: list[Record] = []
+        page.locator("#run-options summary").click()
+        page.select_option("#gpu-index", "1")
+        settle(None)
+        expect(page.locator("#two-runs-line")).to_be_hidden()
+        page.select_option("#gpu-index", "auto")
+        settle([0, 1])
+        page.select_option("#gpu-index", "1")
+        settle(None)
+        start.click()
+        expect(page.locator("#job-list tbody tr")).to_have_count(1)
+        assert _cards_used(launcher) == [1] and sent[0]["gpu_index"] == 1 and not {"seen", "auto_cards"} & set(sent[0])
+        before = list(sent)
+        page.select_option("#scheme-pick", "second")
+        settle([0])
+        with page.expect_request(lambda request: "/schemes/second/start?" in request.url):
+            start.click()
+        expect(page.locator("#job-list tbody tr")).to_have_count(2)
+        assert _cards_used(launcher) == [1, 0] and [run["card"] for run in cast(list[Record], sent[-1]["seen"])] == [0]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_nothing_is_sent_while_the_page_cannot_list_the_runs(browser: Browser, tmp_path: Path) -> None:
+    """抓預覽沒說會開哪幾份（一時數不到卡）時照樣送出去、伺服器沒得比。讀到了再按就開。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+
+    def unlisted(route: Route) -> None:
+        body = cast(Record, route.fetch().json())
+        body.pop("auto")
+        route.fulfill(json=body)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page, sent = watched.page, _start_bodies(watched.page)
+        expect(page.locator("#two-runs-line")).to_be_visible()
+        _pause(page)
+        page.route(f"**/schemes/{NAME}/plan", unlisted)
+        _asked_from_the_page(page, "#max-steps", "43")
+        expect(page.locator("#two-runs-line")).to_be_hidden()
+        expect(page.locator("#start")).to_be_enabled()
+        page.unroute(f"**/schemes/{NAME}/plan")
+        page.locator("#start").click()
+        expect(page.locator("#two-runs-line")).to_be_visible()
+        expect(page.locator("#two-runs-line")).to_contain_text("、卡 2 從")
+        expect(page.locator("#start-message")).to_contain_text("還讀不到會開在哪張卡，這次沒有開跑")
+        assert sent == [] and launcher.launched == []
+        page.locator("#start").click()
+        expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
+        assert _cards_used(launcher) == [0, 1]
         _clean(page, watched.console_errors + watched.page_errors)
