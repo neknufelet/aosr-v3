@@ -1696,12 +1696,14 @@ const isBaseline = row => row.calculation_label === "原牆計算";
 function roomRowCheck() {
   const jobs = window.finishSteps.jobs().filter(job => job.scheme_id === openedId);
   const names = new Set([openedId, ...jobs.map(job => `${openedId.slice(0, 180)}-search-${job.job_id.slice(0, 8)}`)]);
-  const bases = new Set([...names].map(name => name.slice(0, 180)));  // 基準的名字只帶母房名前 180 字（zone_result.py 的 _baseline_scheme）
   const searches = (window.aosrSearchJobs || []).filter(job => job.scheme_id === openedId && job.search_id).map(job => `${job.search_id}-`);
+  const direct = row => !isBaseline(row) && (names.has(row.scheme_id) || searches.some(start => row.scheme_id.startsWith(start)));
+  const listed = new Set(resultRows.map(row => row.run_id)), own = new Set(resultRows.filter(direct).map(row => row.run_id));
   return row => {
-    // 只有真的是原牆基準才拿掉「-orig-八碼」折回母房名。
-    const base = isBaseline(row), name = base ? row.scheme_id.replace(/-orig-[0-9a-f]{8}$/, "") : row.scheme_id;
-    return (base ? bases : names).has(name) || searches.some(start => name.startsWith(start));
+    if (!isBaseline(row)) return direct(row);
+    // 原牆基準跟著它替哪一跑設計算的走。那一跑不在清單上（刪掉了、舊紀錄沒寫）才看名字，而且要整個房名一樣：
+    // 基準的名字只帶母房名前 180 字（zone_result.py 的 _baseline_scheme），拿截短的比會掛到別間。
+    return listed.has(row.baseline_for) ? own.has(row.baseline_for) : names.has(row.scheme_id.replace(/-orig-[0-9a-f]{8}$/, ""));
   };
 }
 function drawResultsPage() {

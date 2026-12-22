@@ -13,12 +13,15 @@ import pytest
 from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 
 from aosr.gui.jobs import JobManager
-from aosr.reporting.result import SchemeResult
+from aosr.gui.zone_result import derive_baseline
+from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, answer_results, hold, mark_baseline, named_result, recalculated,
                                             row, save_named_result, searched, two_rooms, wait_held)
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._zone_result_cases import mounted, original_x0
+from tests.engine._zoned_report_cases import split_x0, with_x0
 
 GO = "#results-foot .finish-go"
 HEAD = "#results-foot .finish-say b"
@@ -401,4 +404,43 @@ def test_a_real_baseline_still_belongs_to_the_room_it_was_made_for(browser: Brow
         shown = page.locator("#results-list tr:visible")
         assert shown.evaluate_all("rows => rows.map(row => row.dataset.runId[0])") == ["a", "b"]
         expect(page.locator(GO)).to_have_attribute("href", f"/results/{'a' * 32}")
+        # 刪掉設計那一份（整間房一起收走），又開了同名的一間：單獨留下的原牆基準照完整房名仍歸這一間。
+        assert page.request.post(f"{base}/api/results/{'a' * 32}/archive", data={}).ok
+        add_rooms(data_dir, [ROOM])
+        _on_04(page, base)
+        expect(page.locator("#scope-room")).to_have_text("這一間 1")
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_baseline_never_shows_up_in_a_room_that_shares_the_first_180_letters(
+        browser: Browser, tmp_path: Path, result: SchemeResult) -> None:
+    """兩間合法的長房名只差第 181 個字：只替甲算的原牆基準（名字只帶母房前 180 字）列在甲，乙看不到、也沒有刪掉鈕；
+    甲的設計刪掉、又開了同名的一間之後，認不出是誰的就不掛到任何一間，仍在「全部房間」看得到。"""
+    data_dir, mine, other = two_rooms(tmp_path), "a" * 180 + "x", "a" * 180 + "y"
+    design = with_x0(split_x0(mounted(original_x0()), original_x0())).model_copy(update={"scheme_id": mine})
+    baseline = derive_baseline(design).scheme
+    assert baseline.scheme_id.startswith("a" * 180 + "-orig-")
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page, shown = watched.page, watched.page.locator("#results-list tr:visible")
+
+        def put(name: str) -> None:
+            assert page.request.put(f"{base}/api/schemes/{name}", headers={"If-None-Match": "*"},
+                                    data=design.model_dump(mode="json") | {"scheme_id": name}).ok
+        put(mine)
+        put(other)
+        (data_dir / "results").mkdir(exist_ok=True)
+        for run, scheme in (("a", design), ("b", baseline)):
+            save_result(result.model_copy(update={"scheme": scheme}), data_dir / "results" / f"{run * 32}.json")
+        mark_baseline(data_dir, "b", "a")
+        # 全部房間剩幾筆、甲看到哪幾筆；乙一直是一筆都沒有。
+        for left, kept in ((2, "ab"), (1, "")):
+            for name, runs in ((mine, kept), (other, "")):
+                _on_04(page, base, name)
+                expect(page.locator("#scope-all")).to_have_text(f"全部房間 {left}")
+                assert page.evaluate("openedId") == name
+                assert shown.evaluate_all("rows => rows.map(row => row.dataset.runId[0])") == list(runs), (left, name[-1])
+                expect(page.locator("#results-list .res-archive:visible")).to_have_count(len(runs))
+            if left == 2:
+                assert page.request.post(f"{base}/api/results/{'a' * 32}/archive", data={}).ok
+                put(mine)
+        assert watched.page_errors == []
