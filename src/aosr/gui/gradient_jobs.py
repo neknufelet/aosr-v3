@@ -11,6 +11,7 @@
 網頁不記任何行程狀態在記憶體裡：狀態照「離開碼檔在不在、服務還在不在」現算，網頁重開也接得回來。
 服務不見了又沒留下離開碼（被強殺、機器重開）照實講「中斷」，可以接續。
 整台機器同時只准一跑（一張 12 GB 顯卡、46 GB 記憶體；搜尋最多約 16 GB、終點約 21 GB）。
+例外只有兩張卡各跑一份搜尋（#2080，``gradient_cards``）。
 
 終點那一份 ``endpoint.json`` 的基準是「方案存檔那一份材料」（固定的區已經算貼上），不是「同一套切法、每區都不貼」；
 「改善多少」要用後者，由結果頁那一段算（#1092），這裡只交路徑、不把終點的改善數字當成改善多少講。
@@ -63,11 +64,12 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
+from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
-    Device, GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
-    start_arguments, used_ranges,
+    GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments, fixed_depths,
+    gpu_arguments, library_depth_targets, plan_search, start_arguments, used_ranges,
 )
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
@@ -163,10 +165,6 @@ class JobBusy(ValueError):
     def __init__(self, job_id: str) -> None:
         super().__init__(f"已經有一跑在算（{job_id}）：整台機器同時只跑一跑，等它做完或先停掉")
         self.job_id = job_id
-
-
-class ActionRefused(ValueError):
-    """這一跑現在的狀態不能做這件事。"""
 
 
 class JobStep(BaseModel):
@@ -292,7 +290,7 @@ class GradientJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], settings_path: Path | None = None,
-                 python: str = sys.executable) -> None:
+                 python: str = sys.executable, gpu_cards: GpuCards | None = None) -> None:
         # 服務的工作目錄是 repo 根，交給命令列的路徑一律先換成絕對路徑（相對路徑在服務裡會指到別處）。
         self.data_dir = data_dir.resolve()
         self.root = self.data_dir / JOBS_DIR
@@ -305,6 +303,8 @@ class GradientJobs:
         self.python = python
         self.lock = threading.RLock()
         self._completion = FolderChecks(self.lock)
+        # 每次現查方法（不先綁住）：考卷換掉這個物件的 active_job 時，選卡規則也看得到（#2080）
+        self.cards = CardRules(gpu_cards, lambda: self._running_cards(), lambda: self.active_job())
 
     # ---- 讀輸入 ----
 
@@ -616,11 +616,19 @@ class GradientJobs:
         units = sorted(self.launcher.active_units())
         if units:
             return units[0]
-        # 命令列開的第一、二階段搜尋不是服務，讀鎖清單看網頁的搜尋區有沒有資料夾正被拿著（#700）。
+        return self._held()
+
+    def _held(self) -> str | None:
+        """命令列開的第一、二階段搜尋不是服務，讀鎖清單看網頁的搜尋區有沒有資料夾正被拿著（#700）。"""
         try:
             return held_search(self.data_dir / "searches")
         except ValueError as error:
             raise LaunchFailed(str(error)) from error
+
+    def _running_cards(self) -> Running:
+        """還在算的每一件與它用哪張卡（#2080），看的跟 :meth:`active_job` 同三處、同順序。"""
+        steps = [(job.job_id, job.steps[-1].unit) for job in self._jobs() if job.steps and self._step_state(job, len(job.steps) - 1)[0] == "running"]
+        return running_cards(steps, self.launcher.active_units(), self._held())
 
     @contextmanager
     def launching(self) -> Iterator[None]:
@@ -631,11 +639,11 @@ class GradientJobs:
 
     # ---- 動作 ----
 
-    def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str]) -> GradientJob:
+    def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str], card: int | None = None) -> GradientJob:
         index = len(job.steps)
         argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(job.job_id, index)),
                 str(self._log_path(job.job_id, index)), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
-        step = JobStep(kind=kind, unit=f"{UNIT_PREFIX}{job.job_id}-{index}", launched_at=time.time(), argv=argv)
+        step = JobStep(kind=kind, unit=step_unit(job.job_id, index, card), launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         env = child_process_env(threads=1, jax_cache_dir=default_jax_cache_dir())
@@ -689,8 +697,9 @@ class GradientJobs:
             _not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
                          plan.fixed_surfaces, self._saved(scheme), plan, scheme)
             or _unchecked(path, plan, scheme, fixed))
+        self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         with self.lock:
-            busy = self.active_job()
+            busy, cards = self.active_job(), self.cards.view()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
         targets = library_depth_targets(settings, entries, read_original=reader)
         labels = dict(targets.labels)
@@ -722,7 +731,7 @@ class GradientJobs:
                              "device": GradientRequest().device},
                 # 預覽的是方案與設計設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
                 "input_version": input_version(text, design, entries),
-                "busy": busy}
+                "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
               *, before_launch: Callable[[], None] | None = None,
@@ -730,6 +739,7 @@ class GradientJobs:
         """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
+        self.cards.check(request)
 
         def stale(entries: tuple[LibraryEntry, ...]) -> None:
             if checked is not None and checked != input_version(text, design, entries):
@@ -754,7 +764,8 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:
-                busy = self.active_job()
+                self.cards.check(request)  # 組計畫、等兩把鎖都可能花時間：兩把都拿到、寫工作之前再數一次（#2080）
+                busy = self.cards.conflicting(request.gpu_index)
                 if busy is not None:
                     raise JobBusy(busy)
                 job_id = uuid.uuid4().hex
@@ -790,7 +801,7 @@ class GradientJobs:
                     shutil.rmtree(directory, ignore_errors=True)  # 沒有 job.json 的資料夾清單不收，清掉不留半套
                     raise
                 self._save(job)
-                return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)])),
+                return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)], card=request.gpu_index)),
                         **({"material_warnings": warnings} if warnings else {})}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
@@ -813,13 +824,14 @@ class GradientJobs:
             snapshots = [self._completion_snapshot(job) for job in self._jobs()]
         for snapshot in snapshots:
             self._completion.check(snapshot)
+        self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         with self.lock:
             jobs = [self.view(job) for job in self._jobs()]
             try:
                 busy, problem = self.active_job(), None
             except LaunchFailed as error:
                 busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
-            return {"jobs": jobs, "busy": busy, "busy_problem": problem}
+            return {"jobs": jobs, "busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}
 
     def _marker_holds(self, step: JobStep, folder: Path) -> bool:
         """放停止記號停得到嗎：搜尋的步驟才看記號；接續那一步還要等工作行程已經起來（狀態檔是這一步之後寫的）——
@@ -859,11 +871,14 @@ class GradientJobs:
             if not self._actions(job, state, folder)[action] or folder is None:
                 word = "接續" if action == "resume" else "跑終點"
                 raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能{word}")
-            busy = self.active_job()
+            card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
+            if action == "resume":
+                self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
+            busy = self.cards.conflicting(card)
             if busy is not None:
                 raise JobBusy(busy)
             if action == "resume":
-                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
+                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card))
             # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
             (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
             return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
@@ -873,16 +888,6 @@ class GradientJobs:
 
     def endpoint(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "endpoint")
-
-
-def endpoint_arguments(folder: Path, device: Device) -> list[str]:
-    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
-    from aosr.config.compute_devices import stage_cpu_cores
-
-    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
-    if device == "cpu":
-        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
-    return arguments
 
 
 # ---- 網址 ----

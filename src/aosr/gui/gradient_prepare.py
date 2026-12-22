@@ -33,6 +33,7 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import Mount
 from aosr.gui import reference_only
+from aosr.gui.gradient_cards import CardRefused
 from aosr.gui.gradient_jobs import (
     ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
 )
@@ -122,6 +123,7 @@ class PrepareStartBody(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, strict=True)
     frequency_batch: int | None = Field(default=None, ge=1, strict=True)
     max_depths: dict[str, dict[str, float]] = Field(default_factory=dict)
+    gpu_index: int | None = Field(default=None, ge=0, strict=True)  # 只用第幾張顯卡（#2080），檢查在 GradientRequest
     prepare: bool = False
     max_full_solves: int | None = Field(default=None, ge=1, strict=True)
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
@@ -130,6 +132,7 @@ class PrepareStartBody(BaseModel):
         return GradientRequest(
             family=self.family, mount=self.mount, device=self.device,
             max_steps=self.max_steps, frequency_batch=self.frequency_batch, max_depths=self.max_depths,
+            gpu_index=self.gpu_index,
         )
 
 
@@ -543,6 +546,13 @@ class GradientPrepare:
                 )
             except _AutoStartAborted:
                 return
+            except CardRefused as error:  # 建替身的這段時間卡不見了（#2080）：講卡，不講「方案改過」
+                base = claimed_box[0] if claimed_box else record
+                self._commit_after_launch(record.build_id, base.model_copy(update={
+                    "state": "failed", "build_state": "installed",
+                    "message": f"準備好了，但沒有自動開跑：{error}", "log_tail": log_tail,
+                }), claimed=bool(claimed_box))
+                return
             except ActionRefused:
                 base = claimed_box[0] if claimed_box else record
                 self._commit_after_launch(record.build_id, base.model_copy(update={
@@ -706,6 +716,7 @@ class GradientPrepare:
         """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
+        self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
         entries_pre = self.jobs._library_entries()
         if checked is not None and checked != input_version(text, design, entries_pre):
             raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"

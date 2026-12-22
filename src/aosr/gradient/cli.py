@@ -34,6 +34,10 @@
 子行程入口裝好轉換之後自己放開。``TERMINATE_GRACE_S`` 是送 SIGTERM 之後等子行程寫完 interrupted、自己結束的寬限
 秒數，過了才 SIGKILL；它是收行程的耐心，不是精度門檻。
 
+``--gpu-index N``（#2080，``start`` 限 ``--device gpu``、``resume`` 限顯卡搜尋）：父行程與搜尋工人行程都只看得見第 N 張卡
+（編號跟 ``nvidia-smi -L`` 一樣，:func:`aosr.runtime.select_gpu`），兩張卡可以各跑一份。卡號不進搜尋身分（資料夾名、
+``project.json``），所以接續要再給一次；不給就跟以前一樣看得見每一張卡。
+
 資料夾根由 ``--root`` 給，不放進網頁讀的 ``searches/``：網頁會把 32 位十六進位資料夾當擺位搜尋去讀，
 這裡沒有那邊的檔，會報讀取錯誤。
 
@@ -62,6 +66,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Final
 
 from aosr import runtime
+from aosr.gradient import gpu_cards
 from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
@@ -152,6 +157,7 @@ def _parser() -> argparse.ArgumentParser:
     start.add_argument("--root", type=Path, required=True, help="資料夾根（不要放在網頁讀的 searches/ 底下）")
     start.add_argument("--settings", type=Path, default=config_path("material_gradient.toml"))
     start.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="搜尋裝置：cpu 雙精度；gpu 單精度鏈")
+    start.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限 --device gpu：" + gpu_cards.INDEX_HELP)
     start.add_argument("--frequency-batch", type=_frequency_batch, default=None, metavar="N",
                        help="替身每批求解的頻點數（正整數）；反傳逐批重算；不給照裝置記憶體自動分")
     start.add_argument("--max-steps", type=_max_steps, default=None, metavar="N",
@@ -187,6 +193,7 @@ def _parser() -> argparse.ArgumentParser:
     resume.add_argument("folder", type=Path)
     resume.add_argument("--compute-check", action="store_true",
                         help="接續前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
+    resume.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限顯卡搜尋：" + gpu_cards.INDEX_HELP)
     stop = commands.add_parser("stop", help="建立停止記號")
     stop.add_argument("folder", type=Path)
     endpoint = commands.add_parser("endpoint", help="終點：完整模型重算、原牆基準、匯出方案檔")
@@ -290,9 +297,13 @@ def checked_endpoint_compute(device: Device, workers: int) -> str:
                                                      chosen_cpu=device == "cpu"))
 
 
-def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, device: Device = "cpu") -> int:
-    """起雙精度子行程（單緒、新的行程群、繼承鎖），等它結束、把離開碼傳出來。"""
+def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, device: Device = "cpu",
+                    gpu_index: int | None = None) -> int:
+    """起雙精度子行程（單緒、新的行程群、繼承鎖），等它結束、把離開碼傳出來。
+
+    ``gpu_index`` 給了就只讓子行程看得見那一張卡（#2080）；環境只繼承固定幾格，遮罩要在這裡明寫。"""
     env = runtime.child_process_env(threads=1, jax_cache_dir=runtime.inherited_jax_cache_dir())
+    runtime.select_gpu(gpu_index, env=env)
     if mode == "endpoint":
         from aosr.config.compute_devices import checked_reflections
 
@@ -406,7 +417,7 @@ def _start(args: argparse.Namespace) -> int:
         materials_path=None if snapshot is None else str(root / identity / SNAPSHOT_FILE),
         allowed_targets=allowed, fixed_candidate_checks=checks, ties=ties, ranges=ranges)
     root.mkdir(parents=True, exist_ok=True)
-    return _create_and_run(root, project) if snapshot is None else _create_and_run(root, project, snapshot)
+    return _create_and_run(root, project, *(() if snapshot is None else (snapshot,)), **gpu_cards.card_argument(getattr(args, "gpu_index", None)))  # 沒這一格＝沒指定
 
 
 def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tuple[PresetMaterial, ...],
@@ -774,7 +785,8 @@ def _starting_impedances(designs: tuple[SurfaceDesign, ...], frequencies_hz: tup
                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ranged=ranged)
 
 
-def _create_and_run(root: Path, project: GradientProject, snapshot: bytes | None = None) -> int:
+def _create_and_run(root: Path, project: GradientProject, snapshot: bytes | None = None, *,
+                    gpu_index: int | None = None) -> int:
     """暫存名資料夾裡先拿鎖、寫 ``project.json``（有材料快照先寫 ``materials.json``），再換成正式名、起子行程。
     同名資料夾已在就拒收（不碰它）。"""
     from aosr.gradient import run
@@ -796,7 +808,7 @@ def _create_and_run(root: Path, project: GradientProject, snapshot: bytes | None
             if folder.exists():
                 return _existing(folder)
             raise
-        return _spawn_and_wait(folder, "start", descriptor, device=project.device)
+        return _spawn_and_wait(folder, "start", descriptor, device=project.device, **gpu_cards.card_argument(gpu_index))
 
 
 def _existing(folder: Path) -> int:
@@ -842,6 +854,9 @@ def _resume(args: argparse.Namespace) -> int:
 
     folder = args.folder.resolve()
     project = run.read_project(folder)
+    card = getattr(args, "gpu_index", None)  # 自己組參數的呼叫者沒有這一格＝沒指定
+    if card is not None and project.device != "gpu":
+        raise ValueError(f"--gpu-index 只有顯卡搜尋能用，這一份是用 {project.device} 跑的")
     if args.compute_check:
         sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
@@ -864,7 +879,7 @@ def _resume(args: argparse.Namespace) -> int:
                 sys.stderr.write("接續核對輸入期間收到停止記號，已停止\n")
                 return EXIT_STOPPED
             marker.unlink(missing_ok=True)
-        return _spawn_and_wait(folder, "resume", descriptor, device=project.device)
+        return _spawn_and_wait(folder, "resume", descriptor, device=project.device, **gpu_cards.card_argument(card))
 
 
 def _stop(args: argparse.Namespace) -> int:
@@ -955,6 +970,7 @@ def main(argv: list[str] | None = None) -> int:
     runtime.configure_calculation_jax()
     label, command = _COMMANDS[args.command]
     try:
+        gpu_cards.select_for(args)  # --gpu-index：任何顯卡動作之前先把這個行程遮成只看得見那張卡（#2080）
         return command(args)
     except FolderBusy as error:
         sys.stderr.write(f"{error}\n")

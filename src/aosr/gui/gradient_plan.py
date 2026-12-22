@@ -101,6 +101,8 @@ class GradientRequest(BaseModel):
 
     ``max_steps`` 不給＝不帶 ``--max-steps``，照搜尋設定檔的預設（現在 60）；``max_depths`` 是牆 → 區代號 → 公尺；
     ``frequency_batch`` 是替身每批求解幾個頻點（不給照裝置記憶體自動分，見 ``aosr.gradient.frequency_batch``）。
+    ``gpu_index`` 是只用第幾張顯卡（#2080，``nvidia-smi -L`` 的編號；限顯卡）：兩跑各指定不同張才能同時跑。
+    不給＝照舊看得見每一張卡、整台一次一跑；不給時不寫進存檔與回覆，舊的請求與計畫逐位不變。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -110,6 +112,13 @@ class GradientRequest(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, strict=True)
     frequency_batch: int | None = Field(default=None, ge=1, strict=True)
     max_depths: dict[str, dict[str, float]] = Field(default_factory=dict)
+    gpu_index: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _card_needs_gpu(self) -> Self:
+        if self.gpu_index is not None and self.device != "gpu":
+            raise ValueError("指定第幾張顯卡只有「用顯卡算」能選")
+        return self
 
     @model_validator(mode="after")
     def _positive_depths(self) -> Self:
@@ -624,11 +633,27 @@ def range_arguments(plan: SearchPlan) -> list[str]:
             for item in ("--range", range_argument(surface, code, given))]
 
 
+def endpoint_arguments(folder: Path, device: Device) -> list[str]:
+    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
+    from aosr.config.compute_devices import stage_cpu_cores
+
+    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
+    if device == "cpu":
+        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
+    return arguments
+
+
+def gpu_arguments(gpu_index: int | None) -> list[str]:
+    """只用第幾張顯卡（#2080）的命令列參數；開始與接續共用（卡號不進搜尋身分，接續要再給一次）。沒指定是空的。"""
+    return [] if gpu_index is None else ["--gpu-index", str(gpu_index)]
+
+
 def start_arguments(plan: SearchPlan) -> list[str]:
     """``aosr.gradient.cli start`` 裡跟設計有關的那幾格（方案、替身、根目錄等由呼叫端補）。"""
     configuration = configuration_arguments(plan)
     # 順序照舊：起跑樣板、裝法、裝置、固定面、深度上限……
-    arguments = [*configuration[:4], "--device", plan.request.device, *configuration[4:]]
+    arguments = [*configuration[:4], "--device", plan.request.device, *gpu_arguments(plan.request.gpu_index),
+                 *configuration[4:]]
     if plan.request.frequency_batch is not None:
         arguments.extend(("--frequency-batch", str(plan.request.frequency_batch)))
     if plan.request.max_steps is not None:

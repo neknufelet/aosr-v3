@@ -345,6 +345,8 @@ class SurrogateBuilds:
             raise ActionRefused("這份切法已經有替身了" + ("" if found else "（但缺件）") +
                                 "：要換掉它（例如開跑說替身核不過）請求裡給 replace=true；新的建好、核過才換")
         with self.jobs.launching():
+            if request.search is not None:
+                self.jobs.cards.check(request.search)  # 建好要接著在那張卡上開搜尋：卡不在就先不建（#2080）
             busy = self.jobs.active_job()
             if busy is not None:
                 raise JobBusy(busy)

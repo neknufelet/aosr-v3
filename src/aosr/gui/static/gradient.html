@@ -41,6 +41,7 @@
         <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
       <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
+      <label id="gpu-index-field" hidden>用哪張卡<select id="gpu-index"><option value="">不指定</option></select></label>
       <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
       <label>完整解預算（次）<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
