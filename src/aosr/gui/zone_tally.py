@@ -78,7 +78,7 @@ def _wall_name(document: Mapping[str, object], wall: str) -> str:
 
 
 def check_plan(document: Mapping[str, object]) -> None:
-    """平面讀不出來（切角填到一半、斜牆分區寫壞）就丟 ``ValueError``：這時 ``face_labels`` 退回六個矩形面給人繼續編，斜牆不在裡面，
+    """只問草稿（存好的方案驗過了）：平面讀不出來（切角填到一半、斜牆分區寫壞）就丟 ``ValueError``：這時 ``face_labels`` 退回六個矩形面給人繼續編，斜牆不在裡面，
     那六面不是全房。"""
     scene = document.get("scene")
     raw = scene.get("plan") if isinstance(scene, Mapping) else None
@@ -146,7 +146,6 @@ def zone_tally(document: Mapping[str, object], design: DesignSettings | None, li
                library: Sequence[LibraryEntry], faces: Mapping[str, FaceLabel]) -> Tally:
     """每一面（照面字母）每一區（照號碼）的 :class:`ZoneTag`。``limits`` 是同一份方案與設計設定的限制判決，``library`` 是整份
     材料庫（內建加使用者），``faces`` 是 ``zone_block_names.face_labels``。讀不出哪一面、哪一區就丟 ``ValueError``，不少算一區。"""
-    check_plan(document)
     picked = cast(Mapping[str, Mapping[str, Mapping[str, object]]], limits.get("picked_constructions") or {})
     marks = cast(Mapping[str, Mapping[str, Mapping[str, object]]], limits.get("openings") or {})
     specials = _Specials(library)
@@ -182,6 +181,7 @@ def draft_tally(document: Mapping[str, object], design: object, limits: Mapping[
     except ValidationError:
         return {"zone_tally_problem": "這份方案存的做法讀不出來"}
     try:
+        check_plan(document)
         return {"zone_tally": zone_tally(document, settings, limits, provider().entries or builtin_entries(), faces)}
     except ValueError as exc:
         return {"zone_tally_problem": str(exc)}

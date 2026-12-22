@@ -3716,12 +3716,14 @@ function placementTag() {
 // 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
 function faceList(faces) {
   const list = el("div", "zv-faces"); list.id = "zone-slot";
+  const missing = tallyUnknown();  // 沒有答案時只講交給程式的幾區，其餘不分類（#2088 R1）
   for (const wall of zoneFaceKeys()) {
     const items = faces[wall] ?? [];
     const count = shown => items.filter(item => item.shown === shown).length;
     // 門窗另列：指定成門、窗的區不算「沒圈」，也不跟一般指定材料混在一起。
     const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["門窗", count("opening")], ["沒圈", count("still")]]
-      .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
+      .slice(0, missing ? 1 : undefined).filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
+    if (missing && count("search") < items.length) parts.push(`其餘${missing.word}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => openFace(wall));
     // 滑過、鍵盤移到這一列：3D 上那一面跟著亮（遠的牆平常調暗，#2010）。
     const hot = on => document.querySelector(`#zone-3d .zv3-face[data-wall="${wall}"]`)?.classList.toggle("zv3-hot", on);
