@@ -140,10 +140,14 @@ def test_single_parameter_perturbation_matches_rebuilt_existing_entry(
 
 
 def test_jit_and_vmap_preserve_direct_results(tmp_path: Path) -> None:
-    """vmap 對逐組直接呼叫逐位相同；jit 有編譯器合併運算的捨入，用傳遞矩陣移植考卷 jit 那把尺。"""
-    rows = cast(dict[str, dict[str, dict[str, Bits]]], _run("transforms", tmp_path))
-    assert set(rows) == set(_presets())
+    """vmap 對逐組直接呼叫逐位相同；jit 有編譯器合併運算的捨入，用傳遞矩陣移植考卷 jit 那把尺。
+
+    「short」那一列是四組參數、三頻點的短軸（#2082 審查第 1 輪）；預設以外另加 #2076 的圓孔板構造與單片方格板。"""
+    extra = {**EXTRA, **tube_cases.TRANSFORM_CASES}
+    rows = cast(dict[str, dict[str, dict[str, Bits]]], _run("transforms", tmp_path, extra))
+    assert set(rows) == set(_presets()) | set(tube_cases.TRANSFORM_CASES)
     for name, row in rows.items():
+        assert set(row) == {"normal", "angles", "short"}, name
         for key, values in row.items():
             assert values["vmap"]["dtype"] == values["pointwise"]["dtype"] == "complex128"
             np.testing.assert_array_equal(_decode(values["vmap"]), _decode(values["pointwise"]), err_msg=f"{name}:{key}:vmap")

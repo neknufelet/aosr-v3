@@ -118,7 +118,6 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-import cmath
 import math
 from typing import cast
 
@@ -496,32 +495,51 @@ def _bessel_ingard_circular_sheet_impedance(t: jax.Array, d: jax.Array, phi: jax
     return z_aperture + z_end + z_end_resistance
 
 
-# √(−j)＝e^{−jπ/4}，Python 複數是弱型別：單精度參數乘它仍是 complex64，不被 jnp.asarray(-1j) 升成雙精度。
-_SQRT_MINUS_J = cmath.sqrt(-1j)
-# 孔口式的兩個常數先在 Python 算好再乘：除以非 2 次方的常數，批次（vmap）與逐組呼叫編譯後會差一個末位。
+# 孔口式的兩個常數先在 Python 算好再乘，批次（vmap）與逐組呼叫才逐位相同。
 _END_LENGTH_PER_DIAMETER = 4 / (3 * math.pi)  # 8r/(3π)＝d·4/(3π)
 _FOUR_OVER_PI = 4 / math.pi  # ξ＝2√(φ/π)＝√(4φ/π)
+
+
+@jax.jit
+def _compiled_tube_fraction(womersley_squared: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """圓管連分式的實數寫法：w＝β²＝r²ωρ/µ，回傳 p、q（都不小於零），u＝p−jq＝1/(6+jw/(8+jw/(10+…)))。
+
+    同 _compiled_circular_bessel_terms 的連分式與 256 截斷；s²＝−jw 恆為純虛數，所以每一層
+    1/(x+jy)（x＝2n+wq、y＝wp）能用 y/x 寫成實數運算：沒有相減，每個加法也只有一個乘積。
+    複數除法的 ac+bd 有兩個乘積，處理器的乘加合併指令併哪一個由編譯器選，向量段與零頭段會選得不同，
+    批次就跟逐組差一個末位（#2082 審查第 1 輪）；這個寫法沒得選，兩邊逐位相同。
+    （外面再包一層 jit 時，編譯器會跨運算合併，各種孔板都有末位差，考卷照 jit 那把尺比。）
+    """
+    def backward(index: int, state: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
+        p, q = state
+        x, y = 2 * (256 - index) + womersley_squared * q, womersley_squared * p
+        ratio = y / x
+        scale = x + y * ratio
+        return 1 / scale, ratio / scale
+    zero = jnp.zeros_like(womersley_squared)
+    return cast(tuple[jax.Array, jax.Array], jax.lax.fori_loop(0, 254, backward, (zero, zero)))
 
 
 def _circular_tube_sheet_impedance(t: jax.Array, d: jax.Array, phi: jax.Array,
                                    omega: jax.Array, air: PhysicsConstants) -> jax.Array:
     """一般圓孔板 `circular_tube`（#2076，Florian 2026-12-22 核准）：圓管黏性精確解＋端部修正，除以開孔率。
 
-    管內 Crandall 1926 第 IV 章、Maa 1998 式 (2)：jωρt / [1 − 2J₁(s)/(sJ₀(s))]，s = r√(−jωρ/µ)，r = d/2；
-    分母直接用連分式的 D，不做 1−2q 相減。端部電阻 Maa 1998 式 (5) 前的兩端合計 √(2µρω)/2。
+    管內 Crandall 1926 第 IV 章、Maa 1998 式 (2)：jωρt / [1 − 2J₁(s)/(sJ₀(s))]，s = r√(−jωρ/µ)，r = d/2。
+    代入連分式後實部是 2µt(4+wq)/r²、虛部是 ωρt(1+2p)（p、q、w 見 _compiled_tube_fraction），
+    低頻極限 8µt/r² 與 4/3·ωρt 直接看得到，不做 1−2q 相減。端部電阻 Maa 1998 式 (5) 前的兩端合計 √(2µρω)/2。
     端部質量 Jaouen & Bécot 2011 p. 1401 式 (4)（Jaouen & Chevillotte arXiv 1804.09391 式 (14)–(15)）：
     方格每端 ε = (8r/3π)(1 − 1.13ξ − 0.09ξ² + 0.27ξ³)，兩端合計 jωρ·2ε。ξ 由開孔率取等效方格 2√(φ/π)，
     方格時正好是孔徑÷孔距（#853）；交錯、長方格與直接填開孔率是工程近似，原文只給方格與圓格。
     """
-    radius = d / 2
-    beta = radius * jnp.sqrt(air.air_density_kg_m3 * omega / air.air_viscosity_pa_s)
-    tube_factor = _circular_bessel_terms(beta * _SQRT_MINUS_J)[1]
-    z_tube = 1j * omega * air.air_density_kg_m3 * t / tube_factor
+    radius_squared = (d / 2)**2
+    viscosity, density = air.air_viscosity_pa_s, air.air_density_kg_m3
+    womersley_squared = radius_squared * (density * omega / viscosity)
+    p, q = _compiled_tube_fraction(womersley_squared)
     xi = jnp.sqrt(phi * _FOUR_OVER_PI)
     end_length = d * _END_LENGTH_PER_DIAMETER * (1 - 1.13 * xi - 0.09 * xi**2 + 0.27 * xi**3)
-    z_end = (jnp.sqrt(2 * air.air_viscosity_pa_s * air.air_density_kg_m3 * omega) / 2
-             + 1j * omega * air.air_density_kg_m3 * 2 * end_length)
-    return (z_tube + z_end) / phi
+    resistance = 2 * viscosity * t * (4 + womersley_squared * q) / radius_squared + jnp.sqrt(2 * viscosity * density * omega) / 2
+    reactance = omega * density * (t * (1 + 2 * p) + 2 * end_length)
+    return cast(jax.Array, resistance / phi + 1j * (reactance / phi))
 
 
 def perforated_panel_layer(

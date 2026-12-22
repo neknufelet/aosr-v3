@@ -28,6 +28,7 @@ from aosr.materials.construction_models import SurfaceMaterial
 # 20 Hz～8 kHz 對數取樣，涵蓋空腔共振與多孔材外推區；角度用無規入射那一格（Paris，0～90 度不含 90）。
 FREQUENCIES = np.geomspace(20., 8000., 61)
 GRADIENT_FREQUENCIES = (80., 1000.)
+SHORT_AXES = tuple((start, start + 1., start + 2.) for start in (59., 100., 200., 500., 1000.))
 OBLIQUE_DEG = 60.
 STEP = 1e-5  # 中央差分相對步長，同 _transfer_matrix_probe.gradients。
 # 單參數擾動倍數：夠小讓預設仍過既有入口的格式與範圍檢查（縫寬小於縫距、孔徑分界、Komatsu 流阻範圍），
@@ -103,8 +104,29 @@ def gradients(templates: dict[str, ConstructionTemplate], air: PhysicsConstants)
     return rows
 
 
+def _short_axis(template: ConstructionTemplate, base: Parameters, air: PhysicsConstants) -> dict[str, object]:
+    """四組參數、每段三個頻點（SHORT_AXES）的 vmap 對逐組直接呼叫：四組相同與四組不同各一輪。
+
+    三個頻點逐組算時塞不滿一個向量暫存器，四組一起算就塞滿，兩邊走不同的機器碼；61 點的長軸看不到（#2082 審查第 1 輪）。
+    """
+    batched, pointwise = [], []
+    for scales in ((1., 1., 1., 1.), (1., 1.01, 1.03, 1.07)):
+        points = [{key: value * scale for key, value in base.items()} for scale in scales]
+        batch = {key: jnp.stack([point[key] for point in points]) for key in base}
+        for axis in SHORT_AXES:
+            def evaluate(parameters: Parameters, frequencies: jax.Array = jnp.asarray(axis)) -> jax.Array:
+                return surface_impedance_from_parameters(template, parameters, frequencies, air=air)
+            batched.append(jax.vmap(evaluate)(batch))
+            pointwise.append(jnp.stack([evaluate(point) for point in points]))
+    base_axis = jnp.asarray(SHORT_AXES[0])
+    def direct(parameters: Parameters) -> jax.Array:
+        return surface_impedance_from_parameters(template, parameters, base_axis, air=air)
+    return {"jit": _bits(jax.jit(direct)(base)), "direct": _bits(direct(base)),
+            "vmap": _bits(jnp.stack(batched)), "pointwise": _bits(jnp.stack(pointwise))}
+
+
 def transforms(templates: dict[str, ConstructionTemplate], air: PhysicsConstants) -> dict[str, object]:
-    """jit 對直接呼叫；vmap 兩組參數（基準、基準乘 1.07）對逐組直接呼叫。"""
+    """jit 對直接呼叫；vmap 兩組參數（基準、基準乘 1.07）對逐組直接呼叫；另加短頻率軸 _short_axis。"""
     frequencies, angles = jnp.asarray(FREQUENCIES), jnp.asarray([0., 45., 80.])
     rows: dict[str, object] = {}
     for name, template in templates.items():
@@ -118,6 +140,7 @@ def transforms(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
             row[label] = {"jit": _bits(jax.jit(evaluate)(base)), "direct": _bits(evaluate(base)),
                           "vmap": _bits(jax.vmap(evaluate)(batch)),
                           "pointwise": _bits(jnp.stack([evaluate(point) for point in points]))}
+        row["short"] = _short_axis(template, base, air)
         rows[name] = row
     return rows
 

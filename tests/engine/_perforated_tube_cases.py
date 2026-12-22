@@ -35,6 +35,13 @@ WIDE_SHEETS: dict[str, dict[str, object]] = {
     "square": {"kind": "assembly", "backing": "air", "layers": [WIDE_SQUARE]},
     "staggered_60": {"kind": "assembly", "backing": "air", "layers": [WIDE_STAGGERED]},
 }
+# 批次對逐組逐位比的構造（#2082 審查第 1 輪重現的兩片方格板，加 #2076 完整構造）。
+TRANSFORM_CASES: dict[str, dict[str, object]] = {
+    "test_perforated_12_3_48": {"kind": "assembly", "backing": "air", "layers": [PANEL]},
+    "test_perforated_12_6_12": {"kind": "assembly", "backing": "air",
+                                "layers": [{**PANEL, "hole_diameter_m": .006, "hole_spacing_m": .012}]},
+    "test_perforated_melamine": PANEL_MELAMINE_CAVITY,
+}
 
 FREQUENCIES = np.arange(20., 301.)  # 20–300 Hz 每 1 Hz，281 點，同兩份核對報告。
 GRADIENT_FREQUENCIES = (100., 1000.)
