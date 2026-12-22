@@ -230,6 +230,13 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
 
 # ---- 審查第 1 輪 ----
 
+def _rewrite(path: Path, document: Record) -> None:
+    """網頁開著時改工作紀錄：先寫好再換上（跟產品寫檔一樣），不讓每 5 秒的更新讀到寫一半的檔。"""
+    ready = path.with_name("rewrite.tmp")
+    ready.write_text(json.dumps(document), encoding="utf-8")
+    ready.replace(path)
+
+
 @pytest.mark.parametrize("card", [None, 1])
 def test_an_old_run_beside_a_new_one_is_judged_by_its_result(browser: Browser, tmp_path: Path, card: int | None) -> None:
     """R1：抓舊紀錄（沒有卡號、沒記起點）併排時寫出「卡 NaN」、起點空著，或拿進度分數（5.9）比、把較差的標成較好。"""
@@ -256,7 +263,7 @@ def test_an_old_run_beside_a_new_one_is_judged_by_its_result(browser: Browser, t
         assert "NaN" not in page.locator("body").inner_text()
         _shot(page, f"old-run-{'no-card' if card is None else 'card'}")
         kept["plan"]["presets"] = ["沒這一款"] * len(kept["plan"]["presets"])
-        path.write_text(json.dumps(kept), encoding="utf-8")
+        _rewrite(path, kept)
         _tick(page)
         expect(mine.locator(".pair-from")).to_have_text("起點未記錄")
         _clean(page, watched.console_errors + watched.page_errors)
@@ -383,8 +390,8 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         path = data_dir / "gradient" / str(first["job_id"]) / "job.json"
         document = json.loads(path.read_text(encoding="utf-8"))
         document["not_opened"] = {"card": 1, "start_from": second["start_from"], "detail": "網頁中斷了，這一份還沒送出。", "job_id": second["job_id"]}
+        _rewrite(path, document)
         (data_dir / "gradient" / str(second["job_id"]) / "job.json").unlink()
-        path.write_text(json.dumps(document), encoding="utf-8")
         _tick(page)
         expect(page.locator(".pair-card.missing")).to_contain_text("還沒送出，另一份照跑")
         expect(rows).to_contain_text("卡 2：還沒送出")
