@@ -1,89 +1,40 @@
 """#2080 驗收第 5 條（本機重考卷，雲端不收，要真顯卡）：同一個輸入指定 0 號或 1 號卡，帳本決定相同。
 
-用真的命令列（``python -m aosr.gradient.cli start --device gpu``）跑小房間替身（夾具同 ``test_material_gradient_cli``），
-每一跑只用幾秒顯卡。比兩層：
-1. 決定：資料夾名（卡號不進搜尋身分）、帳本與結果檔裡每一個不是浮點數的格子（階段、步數、選了哪個樣板、接不接受、
-   停在哪）——一律逐格相同。
-2. 數值：帳本與結果檔裡的浮點數。對照組是「同一個輸入、不指定卡，連跑兩次」：對照組兩次逐位相同，換卡（或遮罩）那一跑
-   也要逐位相同；對照組自己就差末位（顯卡每跑不保證逐位），換卡那一跑只比決定，數值差多少印出來，不設容差。
+用真的命令列（``python -m aosr.gradient.cli start --device gpu``）跑小房間替身（夾具同 ``test_material_gradient_cli``，
+換樣板段開一輪見 ``_gradient_template_case``）。主帳、換樣板帳、結果檔三個都比（``_gradient_outcomes``）：
+1. 決定：資料夾名（卡號不進搜尋身分）與每一個不是浮點數的格子（階段、步數、選了哪個樣板、接不接受、停在哪）逐格相同；
+   數值變成空值或不見也算決定不同。
+2. 數值：對照組「同一個輸入、同一種指定法，連跑兩次」逐位相同時，被比的也要逐位相同；對照組自己就差末位（顯卡每跑
+   不保證逐位），就只比決定，數值差多少印出來，不設容差。
 
 - ``test_card_zero_matches_no_card``：一張卡就能跑。指定 0 號卡跟不指定比（遮罩不改算法）。
-- ``test_either_card_gives_the_same_ledger``：**待裝卡實測**，``nvidia-smi -L`` 列得出兩張才跑，不然跳過。
-  0 號、1 號卡同時各跑一份同一個輸入；兩張卡的 JAX 記憶體池上限也要相同（自動分批照它算，上限不同批量就可能不同）。
+- ``test_either_card_gives_the_same_ledger``：**待裝卡實測**，``nvidia-smi -L`` 列得出 0、1 號才跑，不然跳過。
+  0 號、1 號卡同時各跑一份同一個輸入，再各自單獨跑：每一份都跟自己那張卡單獨跑的比，兩張卡單獨跑的也互相比
+  （要跑哪幾批、比哪幾對：``TWO_CARD_RUNS``、``assert_two_cards``，雲端考卷 ``test_gradient_outcomes.py`` 用造錯的帳考它們）。
+  兩張卡的 JAX 記憶體池上限也要相同（自動分批照它算，上限不同批量就可能不同）。
 
 本機跑請給 ``--basetemp``（例如 ``/tmp/2080-two-cards``）：一跑幾分鐘，別的 pytest 同時開場會把預設暫存根輪掉。
 """
 from __future__ import annotations
 
-import hashlib
-import json
-import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from aosr.gradient import gpu_cards
-from aosr.gradient import material_gradient_ledger as ledger
 from aosr.runtime import configure_gpu_probe, select_gpu
+from tests.engine._gradient_outcomes import TWO_CARD_RUNS, Record, assert_same, assert_two_cards, checked_outcome, digest
+from tests.engine._gradient_template_case import SETTINGS, STARTS, write_inputs
 from tests.engine._six_search_cli_case import model as model, operators as operators
-from tests.engine.test_material_gradient_cli import WAIT_S, _env, _inputs, _start_args, _surrogates
-from tests.engine.test_material_gradient_loop import _without_seconds
+from tests.engine.test_material_gradient_cli import WAIT_S, _env, _start_args, _surrogates
 
-Record = dict[str, object]
-CARDS = gpu_cards.card_count() or 0
+CARDS = gpu_cards.card_numbers() or ()
+# 用這一組起點：處理器上量過，換樣板快評第一名領先第二名 0.18、改善 0.63（門檻 0.05），顯卡末位差翻不了決定；
+# 另一組（two_rigid）前兩名只差 0.0005，不適合拿來比顯卡。
+START = "all_lined"
 LIMIT_PROBE = "import jax; print(jax.devices()[0].memory_stats()['bytes_limit'])"
-# 帳本把位置向量寫成十六進位浮點字串（``theta_hex``，``float.hex()``）：那也是數值、不是決定。
-HEX_FLOAT = re.compile(r"-?0x[0-9a-f]+(\.[0-9a-f]*)?p[-+][0-9]+\Z")
-
-
-def _digest(folder: Path) -> dict[str, str]:
-    return {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(folder.rglob("*")) if path.is_file()}
-
-
-def _without_floats(value: object) -> object:
-    """只留決定：浮點數（含十六進位浮點字串）換成 None（整數、其餘字串、布林、清單長度與鍵照留）。"""
-    if isinstance(value, float) or (isinstance(value, str) and HEX_FLOAT.fullmatch(value)):
-        return None
-    if isinstance(value, dict):
-        return {key: _without_floats(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_without_floats(item) for item in value]
-    return value
-
-
-def _largest_relative_gap(first: object, second: object) -> float:
-    """兩份同形狀的紀錄裡，浮點數最大的相對差（只給人看，不當門檻）。"""
-    if isinstance(first, str) and isinstance(second, str) and HEX_FLOAT.fullmatch(first) and HEX_FLOAT.fullmatch(second):
-        first, second = float.fromhex(first), float.fromhex(second)
-    if isinstance(first, float) and isinstance(second, float):
-        return abs(first - second) / max(abs(first), abs(second), 1e-300)
-    if isinstance(first, dict) and isinstance(second, dict):
-        return max((_largest_relative_gap(first[key], second[key]) for key in first.keys() & second.keys()), default=0.0)
-    if isinstance(first, list) and isinstance(second, list):
-        return max((_largest_relative_gap(x, y) for x, y in zip(first, second, strict=False)), default=0.0)
-    return 0.0
-
-
-def _same_as(subject: Record, control: Record, control_again: Record, label: str) -> None:
-    """決定逐格相同；對照組兩次逐位相同時數值也要逐位相同（見檔頭）。"""
-    assert _without_floats(subject) == _without_floats(control), label
-    assert _without_floats(control_again) == _without_floats(control), "對照組兩次的決定就不同"
-    if control_again == control:
-        assert subject == control, f"{label}：對照組兩次逐位相同，這一跑卻不同"
-    sys.stderr.write(f"{label}：決定相同；浮點最大相對差 {_largest_relative_gap(subject, control):.3g}"
-                     f"（對照組兩次 {_largest_relative_gap(control_again, control):.3g}）\n")
-
-
-def _outcome(root: Path) -> Record:
-    (folder,) = [path for path in root.iterdir() if not path.name.startswith(".")]
-    result = cast(Record, json.loads((folder / "result.json").read_text(encoding="utf-8")))
-    return {"folder": folder.name,
-            "ledger": _without_seconds(ledger.read_ledger(folder / "ledger.jsonl")[1]),
-            "result": {key: value for key, value in result.items() if key not in ("ledger_sha256", "template_ledger_sha256")}}
 
 
 def _starts(directory: Path, cards: dict[str, int | None]) -> dict[str, Record]:
@@ -91,7 +42,8 @@ def _starts(directory: Path, cards: dict[str, int | None]) -> dict[str, Record]:
     processes = {}
     for name, card in cards.items():
         extra = ["--device", "gpu", *([] if card is None else ["--gpu-index", str(card)])]
-        processes[name] = subprocess.Popen([*_start_args(directory, directory / name), *extra], cwd=directory, env=_env(directory),
+        argv = _start_args(directory, directory / name, presets=STARTS[START], settings=SETTINGS)
+        processes[name] = subprocess.Popen([*argv, *extra], cwd=directory, env=_env(directory),
                                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     done: dict[str, Record] = {}
     for name, process in processes.items():
@@ -109,36 +61,32 @@ def _card_limit(card: int) -> int:
     return int(done.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.skipif(CARDS < 1, reason="要真顯卡（nvidia-smi -L 列不出卡）")  # expires=2027-03-22 reason=沒顯卡的機器（含雲端）算不了顯卡搜尋
+def _all_runs(directory: Path, request: pytest.FixtureRequest, runs: tuple[dict[str, int | None], ...]) -> dict[str, Record]:
+    """一批一批跑完（同一批同時），每一份都要成功、講對用哪張卡、替身格子逐位不變；回每一份的結果。"""
+    write_inputs(directory)
+    _surrogates(directory, request, "base")
+    before = digest(directory / "good")
+    for batch in runs:
+        done = _starts(directory, batch)
+        assert all(record["code"] == 0 for record in done.values()), done
+        for name, card in batch.items():
+            stderr = str(done[name]["stderr"])
+            assert ("只用第" not in stderr) if card is None else (f"只用第 {card} 號顯卡" in stderr), stderr
+    assert digest(directory / "good") == before
+    return {name: checked_outcome(directory / name) for batch in runs for name in batch}
+
+
+@pytest.mark.skipif(0 not in CARDS, reason="要真顯卡（nvidia-smi -L 列不出卡）")  # expires=2027-03-22 reason=沒顯卡的機器（含雲端）算不了顯卡搜尋
 def test_card_zero_matches_no_card(request: pytest.FixtureRequest, tmp_path: Path) -> None:
     """抓遮成只看得見 0 號卡之後算出來的不一樣（例如換了裝置順序、批量跟著變）。"""
-    _inputs(tmp_path)
-    _surrogates(tmp_path, request, "base")
-    before = _digest(tmp_path / "good")
-    done: dict[str, Record] = {}
-    for name, card in (("pinned", 0), ("unpinned", None), ("unpinned_again", None)):  # 一張卡：先後跑
-        done.update(_starts(tmp_path, {name: card}))
-    assert all(record["code"] == 0 for record in done.values()), done
-    assert "只用第 0 號顯卡" in str(done["pinned"]["stderr"]) and "只用第" not in str(done["unpinned"]["stderr"])
-    outcomes = {name: _outcome(tmp_path / name) for name in done}
-    _same_as(outcomes["pinned"], outcomes["unpinned"], outcomes["unpinned_again"], "0 號卡對不指定")
-    assert _digest(tmp_path / "good") == before
+    outcomes = _all_runs(tmp_path, request, ({"pinned": 0}, {"unpinned": None}, {"unpinned_again": None}))  # 一張卡：先後跑
+    assert_same(outcomes["pinned"], outcomes["unpinned"], (outcomes["unpinned"], outcomes["unpinned_again"]), "0 號卡對不指定")
 
 
-@pytest.mark.skipif(CARDS < 2, reason="待裝卡實測：要兩張顯卡（nvidia-smi -L 列兩行）")  # expires=2027-03-22 reason=這台現在只有一張卡，等第二張卡裝上（#2080）
+@pytest.mark.skipif(not {0, 1} <= set(CARDS), reason="待裝卡實測：要兩張顯卡（nvidia-smi -L 列兩行）")  # expires=2027-03-22 reason=這台現在只有一張卡，等第二張卡裝上（#2080）
 def test_either_card_gives_the_same_ledger(request: pytest.FixtureRequest, tmp_path: Path) -> None:
     """抓 0 號、1 號卡同時跑同一個輸入時帳本不同、互相擋住或寫壞對方，或兩張卡的記憶體池上限不同（批量會跟著不同）。"""
     limits = [_card_limit(card) for card in (0, 1)]
     sys.stderr.write(f"兩張卡的 JAX 記憶體池上限：{limits}\n")
     assert limits[0] == limits[1], limits
-    _inputs(tmp_path)
-    _surrogates(tmp_path, request, "base")
-    before = _digest(tmp_path / "good")
-    done = _starts(tmp_path, {"card0": 0, "card1": 1})  # 兩張卡同時
-    done.update(_starts(tmp_path, {"card0_again": 0}))
-    assert all(record["code"] == 0 for record in done.values()), done
-    for card in (0, 1):
-        assert f"只用第 {card} 號顯卡" in str(done[f"card{card}"]["stderr"])
-    outcomes = {name: _outcome(tmp_path / name) for name in done}
-    _same_as(outcomes["card1"], outcomes["card0"], outcomes["card0_again"], "1 號卡對 0 號卡")
-    assert _digest(tmp_path / "good") == before
+    assert_two_cards(_all_runs(tmp_path, request, TWO_CARD_RUNS))
