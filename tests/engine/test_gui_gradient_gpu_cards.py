@@ -187,3 +187,33 @@ def test_two_cards_tell_the_page_which_card_is_free(tmp_path: Path) -> None:
     assert jobs.preview(NAME, GradientRequest(gpu_index=1))["gpu_cards"] == listed["gpu_cards"]
     launcher.active.add("aosr-gradient-surrogate-" + "a" * 32)
     assert cast(Record, jobs.listing()["gpu_cards"])["busy"] == [first["job_id"], "aosr-gradient-surrogate-" + "a" * 32]
+
+
+def test_the_page_routes_carry_the_card(tmp_path: Path) -> None:
+    """抓網址那一層把卡號丟掉或拒收（開跑的請求內文另有一份格式，畫面送的格子要兩邊都認得）；卡號配處理器照格式錯 400。"""
+    import asyncio
+
+    import httpx
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+
+    async def go() -> None:
+        app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher, gpu_cards=lambda: 2))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            first = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"gpu_index": 0})
+            assert first.status_code == 200, first.text
+            preview = await client.post(f"/api/gradient/schemes/{NAME}/plan", json={"gpu_index": 1})
+            assert preview.status_code == 200 and preview.json()["gpu_cards"] == {"count": 2, "busy": [first.json()["job_id"], None]}
+            second = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"gpu_index": 1})
+            assert second.status_code == 200, second.text
+            same = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"gpu_index": 1})
+            assert same.status_code == 409 and same.json()["busy"] == second.json()["job_id"]
+            bad = await client.post(f"/api/gradient/schemes/{NAME}/start", json={"gpu_index": 0, "device": "cpu"})
+            assert bad.status_code == 400 and "格式不對" in bad.json()["error"]
+            listed = (await client.get("/api/gradient/jobs")).json()
+            assert listed["gpu_cards"]["busy"] == [first.json()["job_id"], second.json()["job_id"]]
+    asyncio.run(go())
+    assert [_value(_command(argv), "--gpu-index") for _, argv, _, _ in launcher.launched] == ["0", "1"]

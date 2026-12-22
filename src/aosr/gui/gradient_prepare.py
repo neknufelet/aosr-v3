@@ -122,6 +122,7 @@ class PrepareStartBody(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, strict=True)
     frequency_batch: int | None = Field(default=None, ge=1, strict=True)
     max_depths: dict[str, dict[str, float]] = Field(default_factory=dict)
+    gpu_index: int | None = Field(default=None, ge=0, strict=True)  # 只用第幾張顯卡（#2080），檢查在 GradientRequest
     prepare: bool = False
     max_full_solves: int | None = Field(default=None, ge=1, strict=True)
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
@@ -130,6 +131,7 @@ class PrepareStartBody(BaseModel):
         return GradientRequest(
             family=self.family, mount=self.mount, device=self.device,
             max_steps=self.max_steps, frequency_batch=self.frequency_batch, max_depths=self.max_depths,
+            gpu_index=self.gpu_index,
         )
 
 

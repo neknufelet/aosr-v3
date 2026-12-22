@@ -36,6 +36,8 @@ let surrogateFor = null;
 let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）。
 let machineBusy = null;
+// 兩張卡以上才有（#2080）：{count, busy: [每張卡要開會被誰擋]}；選了卡就照那張卡的忙碌，沒選照整機。
+let gpuCards = null;
 let surrogateDefaults = null;
 let busyProblem = null;
 let budgetHeldByBuild = false;
@@ -128,7 +130,38 @@ function busyWho(busy) {
 }
 
 function busyText(body) {
-  return body.busy ? `整台機器同時只跑一件：${busyWho(body.busy).text}正在算，等它做完或先停掉` : body.error;
+  if (!body.busy) return body.error;
+  const card = chosenCard();
+  const where = card === null ? "整台機器同時只跑一件" : `${card} 號卡同時只跑一件`;
+  return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
+}
+
+// 選了第幾張卡（#2080）：只在伺服器說有兩張卡以上、而且用顯卡算時算數；否則 null（照舊整台一次一跑）。
+function chosenCard() {
+  const value = byId("gpu-index").value;
+  return gpuCards && value !== "" && byId("device").value === "gpu" ? Number(value) : null;
+}
+
+// 選了卡就看那張卡會被誰擋，沒選照整機忙碌。
+function startBusy() {
+  const card = chosenCard();
+  return card === null ? machineBusy : (gpuCards.busy[card] || null);
+}
+
+// 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到不指定）。
+function showCards(info) {
+  gpuCards = info || null;
+  const pick = byId("gpu-index");
+  byId("gpu-index-field").hidden = !gpuCards;
+  if (!gpuCards) { pick.value = ""; return; }
+  const texts = ["不指定"];
+  for (let card = 0; card < gpuCards.count; card++) texts.push(gpuCards.busy[card] ? `${card} 號卡（在用）` : `${card} 號卡`);
+  pick.disabled = byId("device").value !== "gpu";
+  // 每次輪詢都會叫到：字沒變就不重建，免得人正在拉選單時被關掉。
+  if ([...pick.options].map((option) => option.textContent).join("\n") === texts.join("\n")) return;
+  const kept = pick.value;
+  pick.replaceChildren(...texts.map((text, index) => el("option", {value: index ? String(index - 1) : "", text})));
+  pick.value = Number(kept) < gpuCards.count ? kept : "";
 }
 
 // 機器在忙是狀態、不是錯：一般顏色、一小行；忙的正是這份方案在搜尋就收起按鈕，先準備中則留著停用按鈕與下一行進度。
@@ -142,6 +175,10 @@ function showBusy(busy) {
   line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}), el("span", {class: "grow", text: who.short}));
   if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
     on: {click: () => selectJob(who.job)}}));
+  // 兩張卡、要開的被擋而另一張空著（#2080）：一鍵改用空著的那張（選卡那一格收在「進階」裡，不點開看不到）。
+  const free = gpuCards && byId("device").value === "gpu" ? gpuCards.busy.indexOf(null) : -1;
+  if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用 ${free} 號卡`,
+    on: {click: () => { byId("gpu-index").value = String(free); markStale(); }}}));
 }
 
 function errorText(reply) {
@@ -204,6 +241,8 @@ async function loadSchemes() {
 
 function request() {
   const value = {family: byId("family").value || null, mount: byId("mount").value, device: byId("device").value};
+  const card = chosenCard();
+  if (card !== null) value.gpu_index = card;
   const steps = byId("max-steps").value.trim();
   if (steps !== "") value.max_steps = Number(steps);
   const batch = byId("frequency-batch").value.trim();
@@ -278,6 +317,7 @@ async function readPlan() {
   byId("family").value = defaults.family;
   byId("mount").value = defaults.mount;
   byId("device").value = defaults.device;
+  byId("gpu-index").value = "";
   markDefault("mount", defaults.mount);
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
@@ -436,9 +476,11 @@ function showPrepareFailure(prep) {
 
 function refreshStart() {
   const ownPrep = ownPreparing();
-  const blocked = Boolean(machineBusy) || Boolean(busyProblem) || Boolean(ownPrep);
+  const busy = startBusy();
+  const blocked = Boolean(busy) || Boolean(busyProblem) || Boolean(ownPrep);
+  byId("gpu-index").disabled = byId("device").value !== "gpu";
   showPrepareProgress(ownPrep);
-  showBusy(ownPrep ? null : machineBusy);
+  showBusy(ownPrep ? null : busy);
   if (ownPrep) holdBudgetForPrepare(ownPrep); else releaseBudget();
   updateHints();
   if (!previewHolds()) { byId("start").disabled = true; return; }
@@ -460,7 +502,7 @@ function showPreview(data, sent, bEpoch = busyEpoch) {
   lastPreview = data;
   previewedRequest = JSON.stringify(sent);
   previewedFor = {scheme: schemeId, seq: planSeq};
-  if (bEpoch === busyEpoch) machineBusy = data.busy || null;
+  if (bEpoch === busyEpoch) { machineBusy = data.busy || null; showCards(data.gpu_cards); }
   restoreStartMessage();
   const plan = data.plan;
   const shown = data.zone_map ? window.zoneMapItems(data.zone_map).map((item) => item.mode) :
@@ -633,6 +675,7 @@ async function start() {
       knownBuilds = [reply.body.build, ...knownBuilds.filter((b) => b.build_id !== reply.body.build.build_id)];
       seenBuildStates.set(reply.body.build.build_id, reply.body.build.state);
       machineBusy = reply.body.build.unit || machineBusy;
+      if (gpuCards) gpuCards = {...gpuCards, busy: gpuCards.busy.map(() => machineBusy)};  // 建替身佔每一張卡
     }
     if (target === schemeId) say("start-message", "");
     applyPrepare(reply.body.prepare);
@@ -680,6 +723,7 @@ async function refreshJobs() {
   rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
   busyProblem = reply.body.busy_problem || null;
+  showCards(reply.body.gpu_cards);
   ++busyEpoch;
   if ("prepare" in reply.body) applyPrepare(reply.body.prepare);
   else refreshStart();
