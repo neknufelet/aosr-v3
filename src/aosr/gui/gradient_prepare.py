@@ -731,7 +731,8 @@ class GradientPrepare:
         seen: tuple[SeenRun, ...] | None = None,
     ) -> dict[str, object]:
         """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
-        :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。"""
+        :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。帶著確認（看過會開哪幾份）進來卻要重建的
+        不建也不開：建好才分的卡跟確認過的不一定一樣，請人重看再按。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
         self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
@@ -759,6 +760,8 @@ class GradientPrepare:
             except (LaunchFailed, subprocess.TimeoutExpired) as error:
                 _LOG.warning("啟動挑材料服務失敗：%s", error)
                 raise LaunchFailed(LAUNCH_SEARCH_FAILED_MESSAGE) from error
+        if seen is not None or repeat == "new":
+            raise ActionRefused("替身要重建，這次沒有開跑；已重新預覽，看過再按一次")
         return self._start_build(
             scheme_id, request, current_version=current_version, replace=slot.exists(),
             max_full_solves=max_full_solves, stop_residual=stop_residual, auto=auto,

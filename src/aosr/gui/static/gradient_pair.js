@@ -14,8 +14,11 @@ function cardOf(job) { return job.plan.request.gpu_index ?? null; }
 function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
 
 // 這一跑所在的那一次：兩份、或一份加上沒開起來的那一份；只有自己一份時是空的（畫面照舊）。
+// 看著的那一份查明沒開起來、從清單收掉了，照樣找得到同一次。
+const groupSeen = new Map();
 function pairOf(jobId) {
-  const chosen = knownJobs.find((job) => job.job_id === jobId);
+  for (const job of knownJobs) groupSeen.set(job.job_id, groupOf(job));
+  const chosen = knownJobs.find((job) => job.job_id === jobId) || knownJobs.find((job) => groupOf(job) === groupSeen.get(jobId));
   if (!chosen) return [];
   const members = knownJobs.filter((job) => groupOf(job) === groupOf(chosen))
     .sort((a, b) => (cardOf(a) ?? -1) - (cardOf(b) ?? -1) || a.created_at - b.created_at);
@@ -61,7 +64,7 @@ function pairCard(job, better) {
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
   const button = (id, text, shown, action, css) => shown
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
-  return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id, "data-card": cardText(cardOf(job))},
+  return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id},
     el("h3", {text: cardText(cardOf(job))}),
     el("p", {class: "pair-from", text: startLine(job.start_from)}),
     el("p", {class: "pair-state" + (PAIR_BAD.has(job.state) ? " notice" : ""), text: job.state_text}),
@@ -87,7 +90,7 @@ function missingText(missing) { return missing.job_id ? "還沒送出" : "沒開
 
 function missingCard(missing, other) {
   const running = ["checking", "searching", "stopping"].includes(other.state);
-  return el("div", {class: "pair-card missing", "data-job": "", "data-card": cardText(missing.card)},
+  return el("div", {class: "pair-card missing", "data-job": `missing:${other.job_id}`},
     el("h3", {text: cardText(missing.card)}),
     el("p", {class: "pair-from", text: startLine(missing.start_from)}),
     el("p", {class: "pair-state notice", text: missingText(missing) + (running ? "，另一份照跑" : "")}),
@@ -97,18 +100,21 @@ function missingCard(missing, other) {
 
 // 並排那一塊每 5 秒整塊重畫：先記住焦點在哪一份的哪一顆，畫好放回去。按鈕已經不該出現時落在同一份的「看細節」，不跳到別份。
 let heldSpot = null;  // 送出動作時按鈕會先停用、焦點就掉了，所以先記著
+function spotOn(job, action) {
+  return {job, action, others: [...byId("pair-cards").children].map((card) => card.dataset.job).filter((id) => id !== job)};
+}
 function pairSpot() {
   const at = document.activeElement;
   const card = at && at.closest("#pair-cards .pair-card");
-  if (card) return {job: card.dataset.job, card: card.dataset.card, action: at.dataset.action || (at.tagName === "SUMMARY" ? "reason" : "open")};
+  if (card) return spotOn(card.dataset.job, at.dataset.action || (at.tagName === "SUMMARY" ? "reason" : "open"));
   return !at || at === document.body ? heldSpot : null;  // 人已經移到別處：不搶回來
 }
 
 function restoreSpot(spot) {
   if (!spot) return;
   const cards = [...byId("pair-cards").children];
-  // 沒開起來的那一份補開了就換成有代號的，照卡找。
-  const card = cards.find((item) => spot.job && item.dataset.job === spot.job) || (spot.job ? null : cards.find((item) => item.dataset.card === spot.card));
+  // 沒開起來跟補開成的代號不同：不是原本旁邊那一份，就是它。兩份可能同一張卡，不照卡找。
+  const card = cards.find((item) => item.dataset.job === spot.job) || cards.find((item) => !spot.others.includes(item.dataset.job));
   if (!card) return;
   const target = card.querySelector(spot.action === "reason" ? "summary" : `button[data-action=${spot.action}]`)
     || card.querySelector("button[data-action=open], summary");
@@ -131,11 +137,11 @@ function showPair() {
   const open = Boolean(byId("pair-cards").querySelector(".missing details[open]"));
   byId("pair-cards").replaceChildren(...members.map((job) => pairCard(job, better)), ...(missing ? [missingCard(missing, members[0])] : []));
   if (open && missing) byId("pair-cards").querySelector(".missing details").open = true;
-  restoreSpot(spot);
+  restoreSpot(changed ? null : spot);
 }
 
 async function pairAction(jobId, action) {
-  heldSpot = {job: jobId, card: null, action};
+  heldSpot = spotOn(jobId, action);
   say("pair-message", "送出中…");
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
   const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message");

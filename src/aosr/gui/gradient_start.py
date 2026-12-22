@@ -203,7 +203,8 @@ def _repeat(opening: Opening, same: SameRuns, starts: Mapping[Which, Presets], c
 
 @dataclass(frozen=True)
 class Groups:
-    """現在有哪幾次。``dead``：確定沒開始、也沒有搜尋資料的那幾份 → 同一次的另一份（沒有另一份是 None）。
+    """現在有哪幾次。``dead``：沒開始、也沒有搜尋資料的那幾份 → 清單上由哪一份代表它（同一次的另一份；兩份都沒開始的，
+    是這份方案後來再開的那一次；都沒有是 None）。
     ``notes``：每一份該不該講「另一份沒開起來」。``joined``：有伴、但自己沒記起點的舊紀錄。"""
 
     dead: dict[str, GradientJob | None]
@@ -213,7 +214,7 @@ class Groups:
 
     @property
     def hidden(self) -> frozenset[str]:
-        """清單上不單獨列的：原因已經寫在另一份上。"""
+        """清單上不單獨列的：原因已經寫在另一份上，或後來又開過了。"""
         return frozenset(job_id for job_id, partner in self.dead.items() if partner is not None)
 
 
@@ -250,23 +251,30 @@ def read_groups(jobs: GradientJobs, found: Sequence[GradientJob]) -> Groups:
     notes: dict[str, NotOpened | None] = {}
     joined: set[str] = set()
     groups: dict[str, list[GradientJob]] = {}
+    newest: dict[str, GradientJob] = {}  # 每份方案最近開的那一份（``found`` 是新的在前）
     for job in found:
         groups.setdefault(job.group, []).append(job)
+        newest.setdefault(job.scheme_id, job)
     alive: dict[str, list[GradientJob]] = {}
     for group, members in groups.items():
         gone = [job for job in members if _never_started(jobs, job)]
         alive[group] = left = [job for job in members if job not in gone]
-        dead.update((job.job_id, left[0] if left else None) for job in gone)
+        later = newest[members[0].scheme_id]
+        dead.update((job.job_id, left[0] if left else later if later.group != group else None) for job in gone)
         lone = len(left) == 1
-        notes.update((job.job_id, (_note(jobs, gone[0]) if gone else job.not_opened) if lone else None) for job in left)
+        # 記在紀錄裡的是最近一次的；沒記、或記「還沒送出」而其實送過了，才看沒開始的那一份自己怎麼寫。
+        told = left[0].not_opened if lone else None
+        if lone and gone and (told is None or told.job_id in {job.job_id for job in gone}):
+            told = _note(jobs, gone[0])
+        notes.update((job.job_id, told) for job in left)
         joined.update(job.job_id for job in left if job.start_from is None and (len(members) > 1 or job.not_opened is not None))
     return Groups(dead, notes, frozenset(joined), alive)
 
 
 def _drop(jobs: GradientJobs, job_id: str) -> None:
-    """清掉沒真的開始的那一份的資料夾；裡面有跑過的東西就不碰。"""
+    """清掉只準備到一半的資料夾。有 ``job.json`` 的一律不碰：送出前就會寫，那個服務可能晚一點才起來。"""
     directory = jobs._dir(job_id)
-    if directory.is_dir() and not _has_data(directory):
+    if directory.is_dir() and not (directory / "job.json").is_file() and not _has_data(directory):
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -280,19 +288,11 @@ def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None
         _LOG.warning("同一次的另一份沒開起來，原因寫不進 %s", job_id, exc_info=True)
 
 
-def _clear_dead(jobs: GradientJobs, scheme_id: str, groups: Groups) -> None:
-    """真的要開之前（兩把鎖都在手上）收掉這份方案上次沒開始的：原因先寫到另一份，再清資料夾。"""
-    for partner in {job.job_id: job for job in groups.dead.values() if job is not None}.values():
-        if partner.scheme_id == scheme_id:
-            _write_note(jobs, partner.job_id, groups.notes[partner.job_id])
+def _clear_unsent(jobs: GradientJobs, scheme_id: str) -> None:
+    """真的要開之前（兩把鎖都在手上）收掉這份方案上次準備好、還沒送出網頁就中斷的資料夾。"""
     for job in jobs._jobs():
-        if job.scheme_id != scheme_id:
-            continue
-        waiting = None if job.not_opened is None else job.not_opened.job_id
-        if waiting is not None and not (jobs._dir(waiting) / "job.json").is_file():
-            _drop(jobs, waiting)  # 還沒送出的那一份準備好的資料夾；有紀錄檔的照它自己的算
-        if job.job_id in groups.dead:
-            _drop(jobs, job.job_id)
+        if job.scheme_id == scheme_id and job.not_opened is not None and job.not_opened.job_id is not None:
+            _drop(jobs, job.not_opened.job_id)
 
 
 def _joined(same: SameRuns, opening: Opening, which: Which, groups: Groups) -> GradientJob | None:
@@ -407,7 +407,7 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
         for job_id in ids:
             shutil.rmtree(jobs._dir(job_id), ignore_errors=True)
         raise
-    _clear_dead(jobs, opening.scheme_id, chosen.groups)
+    _clear_unsent(jobs, opening.scheme_id)
     if len(written) == 2:
         return jobs.view(_launch_both(jobs, written[0], written[1]))
     return jobs.view(_launch_one(jobs, written[0], chosen.partner))
@@ -427,8 +427,10 @@ def _did_not_open(jobs: GradientJobs, job: GradientJob, error: Exception) -> boo
 
 
 def _launch_one(jobs: GradientJobs, written: Written, partner: GradientJob | None) -> GradientJob:
-    """只開一份。補進 ``partner`` 那一次的，確定沒開就把原因記在 ``partner``、清掉自己；沒有伴的照舊留一筆失敗的紀錄。"""
+    """只開一份。補進 ``partner`` 那一次的，確定沒開就把原因記在 ``partner``；沒有伴的照舊留一筆失敗的紀錄。"""
     job, arguments = written
+    if partner is not None:
+        _write_note(jobs, partner.job_id, _not_opened(job, NOT_SENT_TEXT, sent=False))
     try:
         opened = jobs._launch(job, "start", arguments, card=job.plan.request.gpu_index)
     except (LaunchFailed, OSError) as error:

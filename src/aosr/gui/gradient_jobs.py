@@ -429,9 +429,10 @@ class GradientJobs:
     # ---- 狀態 ----
 
     def _step_state(self, job: GradientJob, index: int) -> tuple[str, StepExit | None]:
-        """running／finished／vanished：先看離開碼檔，再看服務；服務不在時再讀一次（剛好在兩次之間結束）。"""
+        """running／finished／vanished：先看離開碼檔，再看服務；服務不在時再讀一次（剛好在兩次之間結束）。
+        同一次兩份的，網頁記的「沒開起來」（沒有離開碼）不算數：逾時的服務可能晚一點才起來（#2081）。"""
         record = self._exit(job.job_id, index)
-        if record is not None:
+        if record is not None and (record.exit_code is not None or job.batch is None):
             return "finished", record
         if self.launcher.is_active(job.steps[index].unit):
             return "running", None

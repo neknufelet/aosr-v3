@@ -13,6 +13,7 @@ from playwright.sync_api import Browser, Page, Request, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
+from aosr.gui.gradient_jobs import LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.surrogate_slots import surrogate_path
@@ -365,6 +366,55 @@ def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, 
         page.locator("#scheme-pick").focus()
         _tick(page)
         expect(page.locator("#scheme-pick")).to_be_focused()  # 人已經移到別處：不搶回來
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def _press_reason(page: Page, *, open_: bool) -> None:
+    """焦點還在「原因」上：按 Enter 開合的是它，不是別份的按鈕。"""
+    expect(page.locator(".pair-card.missing summary")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator(".pair-card.missing pre")).to_be_visible(visible=open_)
+
+
+def test_the_keyboard_stays_when_both_were_on_the_same_card(browser: Browser, tmp_path: Path) -> None:
+    """第 2 輪 R6：兩份都是卡 1、第二份沒開起來：抓更新後焦點照卡號找，跳到第一份的「看細節」。補開成了就落在補開的那一份。"""
+    data_dir, launcher = _data(tmp_path), PickyLauncher()
+    _known(data_dir)
+    first = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0))
+    _done(data_dir, launcher, first, 3.1)
+    launcher.refuse.add(0)
+    with pytest.raises(LaunchFailed):
+        _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True, repeat="new")
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={first['job_id']}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#pair-cards h3")).to_have_text(["卡 1", "卡 1"])
+        _tab_to(page, ".pair-card.missing summary")
+        page.keyboard.press("Enter")
+        _tick(page)
+        _press_reason(page, open_=False)
+        launcher.refuse.clear()
+        _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True, repeat="new")  # 別的分頁補開
+        _tick(page)
+        expect(page.locator(".pair-card.missing")).to_have_count(0)
+        expect(page.locator("#pair-cards .pair-card").nth(1).locator("[data-action=open]")).to_be_focused()
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+@pytest.mark.parametrize("chosen", ["first", "second"])
+def test_the_keyboard_follows_a_run_that_turns_out_not_started(browser: Browser, tmp_path: Path, chosen: str) -> None:
+    """第 2 輪 R6：焦點在「一時查不到」那一份，查明是沒開起來：抓焦點掉回頁首，或看著它的細節時整塊並排不見。"""
+    data_dir, launcher = _data(tmp_path), PickyLauncher(late=[1])
+    _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True)
+    runs = _by_card(data_dir, launcher)
+    shown = runs[0] if chosen == "first" else runs[1]
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={shown['job_id']}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#pair-cards .pair-card").nth(1)).to_contain_text("一時查不到")
+        _tab_to(page, f".pair-card[data-job='{runs[1]['job_id']}'] [data-action=open]")
+        launcher.late.clear()
+        _tick(page)
+        _press_reason(page, open_=True)
+        watched.console_errors[:] = [text for text in watched.console_errors if "503" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
 
 
