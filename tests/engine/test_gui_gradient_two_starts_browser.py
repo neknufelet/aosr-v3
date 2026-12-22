@@ -393,6 +393,6 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         expect(page.locator(".pair-card.missing")).to_have_count(0)
         expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
         expect(rows).to_have_count(1)
-        assert _cards_used(launcher) == [0, 1, 1] and len(list((data_dir / "gradient").glob("*/job.json"))) == 2
+        assert _cards_used(launcher) == [0, 1, 1] and len(list((data_dir / "gradient").rglob("job.json"))) == 2
         watched.console_errors[:] = [text for text in watched.console_errors if "503" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
