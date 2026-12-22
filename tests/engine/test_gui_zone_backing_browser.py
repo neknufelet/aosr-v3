@@ -66,7 +66,6 @@ def _open_search_panel(page: Page) -> None:
 
 def _leave_and_save(page: Page) -> None:
     """回輸入頁按儲存（方案與設計設定一起存）。"""
-    page.locator("#zone-details summary").click()
     page.locator("#zone-page-close").click()
     _save(page, design=True)
 
@@ -372,7 +371,6 @@ def test_leaving_with_an_unapplied_backing_says_so_on_the_input_page(tmp_path: P
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
         expect(page.locator("#zone-page-search")).to_have_text("套用並前往最佳化材料")
-        page.locator("#zone-details summary").click()
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_be_visible()
@@ -381,7 +379,6 @@ def test_leaving_with_an_unapplied_backing_says_so_on_the_input_page(tmp_path: P
         expect(page.locator("#zone-pending-note")).to_be_hidden()
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(VPR)
         page.locator("#zone-panel-apply").click()
-        page.locator("#zone-details summary").click()
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_be_hidden()

@@ -91,6 +91,56 @@ def show_all_picker_matches(page: Page) -> None:
 
 
 def open_groups(page: Page) -> None:
-    groups = page.locator("#zone-groups")
-    if groups.get_attribute("open") is None:
-        groups.locator(":scope > summary").click()
+    """「現在貼的」清單換到「照貼法」（#2103 起取代收合的「依做法與候選分組」）。"""
+    page.locator("#zone-list-by-method").click()
+
+
+# 「其他牆面」沒有自己的下拉了（#2103）：做法一樣、區數最多的那一組牆區，圖上不畫虛線框；要一次改它們，就在「照貼法」點那一列整組選起。
+_OTHER_WALLS = """() => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.dataset.apart === 'false'
+    && zone.dataset.shown !== 'opening' && ['x0', 'xL', 'y0', 'yL'].includes(zone.dataset.wall))"""
+_PICKED = "() => (document.getElementById('zone-panel')?.dataset.zones ?? '').split(' ').filter(Boolean)"
+# 圖上畫虛線框的區（另外指定）：全部，以及照「照貼法」一列一組。
+APART = """() => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.querySelector('.zv-apart'))
+    .map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"""
+APART_GROUPS = """() => { const apart = new Set([...document.querySelectorAll('#zone-map .zv-zone[data-apart=true]')]
+        .map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`));
+    return [...document.querySelectorAll('#zone-slot .zv-method-row')].map(row => ({
+        zones: row.dataset.zones.split(' ').filter(id => apart.has(id)), what: row.querySelector('.zv-group-choices').textContent,
+    })).filter(group => group.zones.length); }"""
+
+
+def pick_group(page: Page, zone: str) -> list[str]:
+    """「照貼法」點 ``zone`` 在的那一列整組選起；一起選起來的天花、地板再從圖上點掉，回選著哪幾區（只有牆）。"""
+    open_groups(page)
+    page.locator(f"#zone-slot .zv-method-row[data-zones~='{zone}']").click()
+    expect(page.locator("#zone-panel")).to_be_visible()
+    while flat := [name for name in cast(list[str], page.evaluate(_PICKED)) if name.split("/")[0] in ("ceiling", "floor")]:
+        wall, key = flat[0].split("/")
+        page.locator(f"#zone-map [data-wall='{wall}'][data-zone='{key}'] .zv-fill").click()
+        page.wait_for_function(f"gone => !({_PICKED})().includes(gone)", arg=flat[0])
+    return cast(list[str], page.evaluate(_PICKED))
+
+
+def other_walls(page: Page) -> list[str]:
+    return cast(list[str], page.evaluate(f"() => ({_OTHER_WALLS})().map(zone => `${{zone.dataset.wall}}/${{zone.dataset.zone}}`)"))
+
+
+def set_other_walls(page: Page, mode: str, material: str = "") -> list[str]:
+    """把沒畫虛線框的那一組牆區整組選起、改做法、按套用（不等它做完）；回改的是哪幾區。"""
+    rest = other_walls(page)
+    picked = pick_group(page, rest[0])
+    assert sorted(picked) == sorted(rest), (picked, rest)
+    if mode == "fixed":
+        pick_fixed_row(page, material)
+    else:
+        page.locator(f"#zone-panel-mode-{mode}").check()
+        wait_candidates_shown(page)
+    page.locator("#zone-panel-apply").click()
+    return picked
+
+
+def expect_other_walls(page: Page, shown: str, apart: int | None = None) -> None:
+    """等沒畫虛線框的牆區都是這一種（search／fixed／still）；``apart`` 有給就連另外指定的有幾區一起等。"""
+    page.wait_for_function(f"""([shown, apart]) => {{ const rest = ({_OTHER_WALLS})();
+        return rest.length > 0 && rest.every(zone => zone.dataset.shown === shown)
+            && (apart === null || document.querySelectorAll('#zone-map .zv-apart').length === apart); }}""", arg=[shown, apart], timeout=10_000)

@@ -274,9 +274,9 @@ _WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv
         return r.width && r.height && (r.right > panel.right + 1 || r.left < panel.left - 1); }).map(node => node.id || node.className);
     return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length, clipped,
             firstTop: rows.length ? Math.round(rows[0].top - b.top) : null, body: Math.round(b.height), top: body.scrollTop}; }"""
-# 指揮 2026-12-20 定的目標項數是 1／2／3／4（#2025 第 5 項）。#2099 暫時過渡：右欄上半固定給 172 px 的小俯視圖，舊的材料面板還沒重做，
-# 先記實測值 0／0／1／4，並考「捲一下就有整筆、不被頁底蓋住」；第 3 棒重做「改一區」面板時拉回原目標。
-ENTRIES_AT = {1120: 0, 1280: 0, 1440: 1, 1920: 4}
+# 指揮 2026-12-20 定的目標項數是 1／2／3／4（#2025 第 5 項）。#2099 過渡期降成 0／0／1／4，#2103 重做「改一區」面板後拉回；
+# #2099 補的「捲一下就有整筆、不被頁底蓋住」照留。
+ENTRIES_AT = {1120: 1, 1280: 2, 1440: 3, 1920: 4}
 # 捲面板中段，讓第一筆材料進來：整筆都在中段裡、中段在頁底上面、那一筆的上中下都沒被別的東西蓋住。量完捲回最上面。
 _ENTRY_AFTER_SCROLL = """() => { const body = document.querySelector('#zone-panel .zv-panel-body');
     const row = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')].find(item => item.getClientRects().length);

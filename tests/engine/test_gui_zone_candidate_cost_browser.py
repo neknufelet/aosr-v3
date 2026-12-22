@@ -127,10 +127,10 @@ def test_whole_candidate_cost_follows_the_choice_only_in_the_panel(tmp_path: Pat
             _expect_candidate_cost(card, False)
             if checked and choice == "sample_product":
                 expect(card.locator("[data-choice=sample_product]")).to_be_visible()
-            card.get_by_role("button", name="選這幾區").click()
+            card.locator(".zv-method-row").click()
             _expect_candidate_cost(form, checked)
-            _expect_candidate_cost(card, False)
             page.locator("#zone-panel-cancel").click()
+            _expect_candidate_cost(card, False)
             page.locator("#zone-page-close").click()
             _expect_candidate_cost(_open_candidate_table(page), False)
             in_step(page, "#zone-page-open").click()
@@ -155,8 +155,8 @@ def test_only_tunable_candidates_and_none_show_no_cost_in_all_three_views(tmp_pa
         _expect_candidate_cost(card, False)
         page.locator("#zone-group-select").click()
         _expect_candidate_cost(page.locator("#zone-panel-form"), False)
-        _expect_candidate_cost(card, False)
         page.locator("#zone-panel-cancel").click()
+        _expect_candidate_cost(card, False)
         page.locator("#zone-page-close").click()
         _expect_candidate_cost(_open_candidate_table(page), False)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -234,7 +234,7 @@ def test_candidate_cost_check_survives_material_preferences_redraw_mid_read(
         try:
             with page.expect_request(lambda req: req.url.endswith("/api/material-preferences") and req.method == "POST"):
                 _apply(page)
-            page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
+            page.locator("#zone-group-select").click()
             with monkeypatch.context() as during_read:
                 _read_after_preferences_redraw(page, held, during_read)
                 _expect_candidate_cost(form, True)

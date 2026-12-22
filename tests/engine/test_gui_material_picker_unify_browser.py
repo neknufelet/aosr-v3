@@ -64,14 +64,14 @@ def test_fixed_picker_shows_materials_before_any_selection(materials_page: Page)
     expect(group.get_by_role("radio")).to_have_count(0)
 
 
-def test_fixed_picker_keeps_the_applied_method_above_the_draft_and_the_builder_available(materials_page: Page) -> None:
+def test_fixed_picker_keeps_the_applied_method_below_the_draft_and_the_builder_available(materials_page: Page) -> None:
     page = materials_page
     page.locator("#zone-panel-mode-fixed").check()
     _fixed_row(page, FIXED_WOOL)
     applied = page.locator("#zone-panel-now-search")
     expect(applied).to_have_text("目前最佳化材料")
     expect(page.get_by_role("button", name="＋ 組一個新的")).to_be_visible()
-    assert applied.evaluate("mark => mark.compareDocumentPosition(document.querySelector('#zone-panel-picked')) & Node.DOCUMENT_POSITION_FOLLOWING")
+    assert applied.evaluate("mark => mark.compareDocumentPosition(document.querySelector('#zone-panel-picked')) & Node.DOCUMENT_POSITION_PRECEDING")
 
 
 def test_fixed_picker_searches_and_filters_assignable_materials(materials_page: Page) -> None:
