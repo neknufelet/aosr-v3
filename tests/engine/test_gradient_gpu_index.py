@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
+import jax
 import pytest
 
 from aosr.gradient import cli, frequency_batch
@@ -48,17 +50,21 @@ class _FakeProcess:
         return 0
 
 
-def _spawned_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **kwargs: object) -> dict[str, str]:
-    """叫一次 ``_spawn_and_wait``，子行程換成假的，回它拿到的環境。"""
+def _spawned_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, gpu_index: int | None | Literal["absent"] = "absent",
+                 ) -> dict[str, str]:
+    """叫一次顯卡搜尋的 ``_spawn_and_wait``（``absent``＝照舊不給這一格），子行程換成假的，回它拿到的環境。"""
     seen: list[dict[str, str]] = []
 
     def popen(command: list[str], **options: object) -> _FakeProcess:
         seen.append(dict(cast(dict[str, str], options["env"])))
         return _FakeProcess()
 
-    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with (tmp_path / "lock").open("w") as handle:
-        assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), **kwargs) == 0  # type: ignore[arg-type]
+        if gpu_index == "absent":
+            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu") == 0
+        else:
+            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu", gpu_index=gpu_index) == 0
     (env,) = seen
     return env
 
@@ -78,16 +84,16 @@ def _model(rank: int, patches: int, frequencies: int) -> ReducedModel:
 
 def test_worker_sees_only_the_chosen_card(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_cuda_env: None) -> None:
     """抓工人行程看得見每一張卡（環境只繼承固定幾格，遮罩不帶就掉了）、或編號跟 nvidia-smi 的順序不同。"""
-    env = _spawned_env(monkeypatch, tmp_path, device="gpu", gpu_index=1)
+    env = _spawned_env(monkeypatch, tmp_path, 1)
     assert env[VISIBLE] == "1" and env[ORDER] == "PCI_BUS_ID"
 
 
 def test_no_card_chosen_writes_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_cuda_env: None) -> None:
     """控制組：沒指定卡時子行程環境跟以前逐格相同（不多寫遮罩，也不從父行程帶）。"""
-    before = _spawned_env(monkeypatch, tmp_path, device="gpu")
+    before = _spawned_env(monkeypatch, tmp_path)
     monkeypatch.setenv(VISIBLE, "0")  # 父行程自己有遮罩也不轉交：以前就不轉交
     assert VISIBLE not in before and ORDER not in before
-    assert VISIBLE not in _spawned_env(monkeypatch, tmp_path, device="gpu", gpu_index=None)
+    assert VISIBLE not in _spawned_env(monkeypatch, tmp_path, None)
 
 
 def test_automatic_batch_reads_the_chosen_card(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_cuda_env: None) -> None:
@@ -100,8 +106,8 @@ def test_automatic_batch_reads_the_chosen_card(monkeypatch: pytest.MonkeyPatch, 
                                          max_batch=frequency_batch.GPU_MAX_FREQUENCY_BATCH)
     assert batch_for(CARD_LIMITS[0]) != batch_for(CARD_LIMITS[1])  # 兩張假卡分得出來，這一題才有鑑別力
     for index, limit in ((1, CARD_LIMITS[1]), (0, CARD_LIMITS[0])):
-        env = _spawned_env(monkeypatch, tmp_path, device="gpu", gpu_index=index)
-        monkeypatch.setattr(frequency_batch.jax, "devices", lambda env=env: _visible_cards(env))
+        env = _spawned_env(monkeypatch, tmp_path, index)
+        monkeypatch.setattr(jax, "devices", lambda env=env: _visible_cards(env))
         assert frequency_batch.device_memory_budget() == int(frequency_batch.GPU_MEMORY_SHARE * limit)
         assert frequency_batch_for(None, model, single_precision=True) == batch_for(limit)
 
@@ -232,7 +238,7 @@ def test_card_count_reads_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.gradient import gpu_cards
 
     lines = "GPU 0: NVIDIA GeForce RTX 3060 (UUID: GPU-a)\nGPU 1: NVIDIA GeForce RTX 3060 (UUID: GPU-b)\n"
-    monkeypatch.setattr(gpu_cards.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     answers: list[object] = [subprocess.CompletedProcess([], 0, lines, ""), subprocess.CompletedProcess([], 9, "", "x"),
                              subprocess.TimeoutExpired("nvidia-smi", 1)]
 
@@ -242,7 +248,7 @@ def test_card_count_reads_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
         if isinstance(answer, BaseException):
             raise answer
         return cast(subprocess.CompletedProcess[str], answer)
-    monkeypatch.setattr(gpu_cards.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert [gpu_cards.card_count() for _ in range(3)] == [2, None, None]
-    monkeypatch.setattr(gpu_cards.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert gpu_cards.card_count() is None

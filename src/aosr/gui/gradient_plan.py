@@ -633,6 +633,16 @@ def range_arguments(plan: SearchPlan) -> list[str]:
             for item in ("--range", range_argument(surface, code, given))]
 
 
+def endpoint_arguments(folder: Path, device: Device) -> list[str]:
+    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
+    from aosr.config.compute_devices import stage_cpu_cores
+
+    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
+    if device == "cpu":
+        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
+    return arguments
+
+
 def gpu_arguments(gpu_index: int | None) -> list[str]:
     """只用第幾張顯卡（#2080）的命令列參數；開始與接續共用（卡號不進搜尋身分，接續要再給一次）。沒指定是空的。"""
     return [] if gpu_index is None else ["--gpu-index", str(gpu_index)]

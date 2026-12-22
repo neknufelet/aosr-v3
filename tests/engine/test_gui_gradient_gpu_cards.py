@@ -29,9 +29,9 @@ OTHER_JOB = "e" * 32
 
 
 def _jobs(data_dir: Path, launcher: FakeLauncher, cards: int | None = 2) -> GradientJobs:
-    extra = {} if cards is None else {"gpu_cards": lambda: cards}
+    """``cards`` 是 None＝網頁沒交數卡的方法（跟以前一樣）。"""
     return GradientJobs(data_dir, launcher=launcher, engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
-                        scheme_lock=threading.RLock(), **extra)  # type: ignore[arg-type]
+                        scheme_lock=threading.RLock(), gpu_cards=None if cards is None else (lambda: cards))
 
 
 def _command(argv: list[str]) -> list[str]:

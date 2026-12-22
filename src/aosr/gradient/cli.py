@@ -66,6 +66,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Final
 
 from aosr import runtime
+from aosr.gradient import gpu_cards
 from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
@@ -134,17 +135,6 @@ def _frequency_batch(text: str) -> int:
     return value
 
 
-def _gpu_index(text: str) -> int:
-    """命令列顯卡編號（#2080）：只收 0 以上的整數，跟 ``nvidia-smi -L`` 的編號一樣。"""
-    if not text.isascii() or not text.isdecimal():
-        raise argparse.ArgumentTypeError("--gpu-index 必須是 0 以上的整數（nvidia-smi -L 列的編號）")
-    return int(text)
-
-
-GPU_INDEX_HELP: Final = ("只用第幾張顯卡（nvidia-smi -L 的編號，0 起算）；兩張卡可以各跑一份搜尋。卡號不進搜尋身分，"
-                         "接續要再給一次；不給照舊看得見每一張卡")
-
-
 def _max_steps(text: str) -> int:
     """命令列往下走步數上限（#1073）：只收正整數。"""
     try:
@@ -167,7 +157,7 @@ def _parser() -> argparse.ArgumentParser:
     start.add_argument("--root", type=Path, required=True, help="資料夾根（不要放在網頁讀的 searches/ 底下）")
     start.add_argument("--settings", type=Path, default=config_path("material_gradient.toml"))
     start.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="搜尋裝置：cpu 雙精度；gpu 單精度鏈")
-    start.add_argument("--gpu-index", type=_gpu_index, default=None, metavar="N", help="限 --device gpu：" + GPU_INDEX_HELP)
+    start.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限 --device gpu：" + gpu_cards.INDEX_HELP)
     start.add_argument("--frequency-batch", type=_frequency_batch, default=None, metavar="N",
                        help="替身每批求解的頻點數（正整數）；反傳逐批重算；不給照裝置記憶體自動分")
     start.add_argument("--max-steps", type=_max_steps, default=None, metavar="N",
@@ -203,7 +193,7 @@ def _parser() -> argparse.ArgumentParser:
     resume.add_argument("folder", type=Path)
     resume.add_argument("--compute-check", action="store_true",
                         help="接續前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
-    resume.add_argument("--gpu-index", type=_gpu_index, default=None, metavar="N", help="限顯卡搜尋：" + GPU_INDEX_HELP)
+    resume.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限顯卡搜尋：" + gpu_cards.INDEX_HELP)
     stop = commands.add_parser("stop", help="建立停止記號")
     stop.add_argument("folder", type=Path)
     endpoint = commands.add_parser("endpoint", help="終點：完整模型重算、原牆基準、匯出方案檔")
@@ -427,9 +417,7 @@ def _start(args: argparse.Namespace) -> int:
         materials_path=None if snapshot is None else str(root / identity / SNAPSHOT_FILE),
         allowed_targets=allowed, fixed_candidate_checks=checks, ties=ties, ranges=ranges)
     root.mkdir(parents=True, exist_ok=True)
-    if args.gpu_index is not None:
-        return _create_and_run(root, project, snapshot, gpu_index=args.gpu_index)
-    return _create_and_run(root, project) if snapshot is None else _create_and_run(root, project, snapshot)
+    return _create_and_run(root, project, snapshot, gpu_index=args.gpu_index)
 
 
 def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tuple[PresetMaterial, ...],
@@ -820,9 +808,7 @@ def _create_and_run(root: Path, project: GradientProject, snapshot: bytes | None
             if folder.exists():
                 return _existing(folder)
             raise
-        if gpu_index is not None:
-            return _spawn_and_wait(folder, "start", descriptor, device=project.device, gpu_index=gpu_index)
-        return _spawn_and_wait(folder, "start", descriptor, device=project.device)
+        return _spawn_and_wait(folder, "start", descriptor, device=project.device, gpu_index=gpu_index)
 
 
 def _existing(folder: Path) -> int:
@@ -977,31 +963,13 @@ _COMMANDS: Final[dict[str, tuple[str, Callable[[argparse.Namespace], int]]]] = {
     "report": ("報告", _report), "stamp-surrogate": ("補指紋", _stamp_surrogate)}
 
 
-def _select_card(args: argparse.Namespace) -> None:
-    """``--gpu-index``（#2080）：卡在不在先核，再把這個行程自己遮成只看得見那一張——開跑前的試解與固定材料核對在這個行程裡
-    上顯卡，要在任何顯卡動作之前寫好。``start`` 限 ``--device gpu``（``resume`` 的裝置讀了資料夾才知道，在那裡核）。
-    沒給就什麼都不做、也不數卡。"""
-    from aosr.gradient import gpu_cards
-
-    index = getattr(args, "gpu_index", None)
-    if index is None:
-        return
-    if args.command == "start" and args.device != "gpu":
-        raise ValueError(f"--gpu-index 只有 --device gpu 能用，這一跑是 --device {args.device}")
-    problem = gpu_cards.card_problem(index, gpu_cards.card_count())
-    if problem is not None:
-        raise ValueError(problem)
-    runtime.select_gpu(index)
-    sys.stderr.write(f"只用第 {index} 號顯卡（{runtime.CUDA_DEVICES_VAR}={index}，照插槽順序）\n")
-
-
 def main(argv: list[str] | None = None) -> int:
     """參數錯由 argparse 以離開碼 2 結束；其餘錯誤原文寫標準錯誤、回 1；中斷回 3。"""
     args = _parser().parse_args(argv)
     runtime.configure_calculation_jax()
     label, command = _COMMANDS[args.command]
     try:
-        _select_card(args)
+        gpu_cards.select_for(args)  # --gpu-index：任何顯卡動作之前先把這個行程遮成只看得見那張卡（#2080）
         return command(args)
     except FolderBusy as error:
         sys.stderr.write(f"{error}\n")

@@ -7,7 +7,7 @@ import json
 import re
 import sys
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -34,7 +34,7 @@ from aosr.gui.listen import (
 from aosr.gui.archive_delete import ArchiveDelete, delete_response
 from aosr.gui.cache_policy import ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
-from aosr.gui.gradient_jobs import GradientJobs, Launcher, SystemdLauncher, gradient_routes
+from aosr.gui.gradient_jobs import GpuCards, GradientJobs, Launcher, SystemdLauncher, gradient_routes
 from aosr.gui.gradient_prepare import GradientPrepare, gradient_prepare_routes
 from aosr.gui.search_job_routes import SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
@@ -136,8 +136,7 @@ class GuiSettings:
     search_launcher: Launcher | None = None  # 第一、二階段搜尋（#700）；不給就跟第三階段共用，整台一次一件才看得到彼此
     # 開機查顯卡（#1591）：正式入口交 gpu_status.probe_gpu；不給就不查、頂列不提醒（考卷交假的查法）。
     gpu_check: GpuCheck | None = None
-    # 數這台有幾張顯卡（#2080，兩張卡各跑一份第三階段搜尋）：正式入口交 gpu_cards.card_count；不給就不能指定卡、畫面不多選卡那一格。
-    gpu_cards: Callable[[], int | None] | None = None
+    gpu_cards: GpuCards | None = None  # 數幾張顯卡（#2080）：正式入口交 gpu_cards.card_count；不給就不能指定卡、畫面沒有選卡那一格
 
 
 def _scheme_path(data_dir: Path, name: str) -> Path:
@@ -263,9 +262,8 @@ class GuiHandlers:
         self.room_model_high = RoomModelHigh(self.room_models, self.data_dir, high_runner, settings.engine_commit,
                                              capabilities_path)
         self.gradient = GradientJobs(self.data_dir, launcher=settings.gradient_launcher or SystemdLauncher(),
-                                     engine_commit=settings.engine_commit, capabilities=capabilities_path,
-                                     scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings,
-                                     gpu_cards=settings.gpu_cards)
+                                     engine_commit=settings.engine_commit, capabilities=capabilities_path, gpu_cards=settings.gpu_cards,
+                                     scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings)
         self.surrogates = SurrogateBuilds(self.gradient)
         self.gradient_prepare = GradientPrepare(self.gradient, self.surrogates)
         self.startup_fingerprint = settings.startup_fingerprint or calculation_fingerprint(capabilities_path=capabilities_path)
@@ -294,8 +292,7 @@ class GuiHandlers:
         return calculation_fingerprint(capabilities_path=self.capabilities_path) != self.startup_fingerprint
 
     def _updated_response(self) -> JSONResponse:
-        return JSONResponse({"server_notice": SERVER_UPDATED, "error": SERVER_UPDATED},
-                            status_code=409)
+        return JSONResponse({"server_notice": SERVER_UPDATED, "error": SERVER_UPDATED}, status_code=409)
 
     async def index(self, request: Request) -> Response:
         return FileResponse(STATIC / "index.html", media_type="text/html")

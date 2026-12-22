@@ -5,12 +5,18 @@
 """
 from __future__ import annotations
 
+import argparse
 import shutil
 import subprocess
+import sys
 from typing import Final
+
+from aosr import runtime
 
 # 問 nvidia-smi 最多等幾秒；逾時當問不到（不猜有幾張）。
 CARD_QUERY_TIMEOUT_S: Final = 10
+INDEX_HELP: Final = ("只用第幾張顯卡（nvidia-smi -L 的編號，0 起算）；兩張卡可以各跑一份搜尋。卡號不進搜尋身分，"
+                     "接續要再給一次；不給照舊看得見每一張卡")
 
 
 def card_count() -> int | None:
@@ -33,3 +39,26 @@ def card_problem(index: int, count: int | None) -> str | None:
     if index >= count:
         return f"這台只有 {count} 張顯卡（0 到 {count - 1} 號），沒有 {index} 號"
     return None
+
+
+def parse_index(text: str) -> int:
+    """命令列 ``--gpu-index``：只收 0 以上的整數，跟 ``nvidia-smi -L`` 的編號一樣。"""
+    if not text.isascii() or not text.isdecimal():
+        raise argparse.ArgumentTypeError("--gpu-index 必須是 0 以上的整數（nvidia-smi -L 列的編號）")
+    return int(text)
+
+
+def select_for(args: argparse.Namespace) -> None:
+    """搜尋命令列的 ``--gpu-index``：卡在不在先核，再把這個行程自己遮成只看得見那一張——開跑前的試解與固定材料核對在
+    這個行程裡上顯卡，要在任何顯卡動作之前寫好。``start`` 限 ``--device gpu``（``resume`` 的裝置讀了資料夾才知道，
+    在那裡核）。沒給（或那個子命令沒有這一格）就什麼都不做、也不數卡。"""
+    index = getattr(args, "gpu_index", None)
+    if index is None:
+        return
+    if args.command == "start" and args.device != "gpu":
+        raise ValueError(f"--gpu-index 只有 --device gpu 能用，這一跑是 --device {args.device}")
+    problem = card_problem(index, card_count())
+    if problem is not None:
+        raise ValueError(problem)
+    runtime.select_gpu(index)
+    sys.stderr.write(f"只用第 {index} 號顯卡（{runtime.CUDA_DEVICES_VAR}={index}，照插槽順序）\n")
