@@ -537,7 +537,9 @@ function showStartReason(needed) {
   const key = `${schemeId}\n${previewedRequest}`;
   if (reasonAsked !== key) {
     reasonAsked = key; reasonCard = null;
-    window.surrogateReason.ask({scheme_id: schemeId}).then(card => {
+    window.surrogateReason.ask({scheme_id: schemeId}).then(told => {
+      // 那張卡上的句子是伺服器給的，用語照這一頁的換；狀態代號不動。
+      const card = told && {...told, line: plainWords(told.line), known: (told.known || []).map(plainWords), unsure: (told.unsure || []).map(plainWords), next: plainWords(told.next)};
       if (reasonAsked !== key) return;
       reasonCard = card;
       updateHints();

@@ -55,6 +55,9 @@ _NEAR = """() => { const go = document.querySelector('#plan-foot .finish-go').ge
         const top = box.width && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);  // 收在摺疊裡、被蓋住的不算
         return top && node.contains(top) && !node.classList.contains('finish-go') && box.bottom > go.top && box.top < go.bottom && box.right > go.left - 300;
     }).map(node => node.id || node.textContent); }"""
+# 摺疊裡的也算：老闆 2026-12-22 定的用語，這一頁哪裡都不出現舊字。
+_WORDS = "() => document.getElementById('zone-page').textContent"
+OLD_WORDS = ("挑材料", "程式挑", "終點", "替身", "看這一跑")
 _FOLDED = "node => node.closest('details') !== null"
 _GROUPS = """() => [...document.querySelectorAll('#job-list table')].map(table => [table.caption.textContent,
     [...table.tBodies[0].rows].map(row => [...row.cells].slice(1).map(cell => cell.innerText))])"""
@@ -173,6 +176,33 @@ def _legend(page: Page, keys: str) -> list[str]:
     return [*page.locator(f"{keys} .zf-key .zf-word").all_inner_texts(), page.locator(f"{keys} .zf-sum").inner_text()]
 
 
+# 每一間停在哪 → 頁底那一句、三步、右下角那一顆、句子紅不紅。
+FOOTS: dict[str, tuple[str, list[str], str, bool]] = {
+    NEW: ("14 區還沒最佳化過", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),
+    WAIT: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
+    STOPPED: ("最佳化到一半停了", ["停在半路", "還沒", "還沒"], "接著跑", False),
+    FAILED: ("沒算成", ["停在半路", "還沒", "還沒"], "接著跑", True),
+    NEXT04: ("重算好，還差 1 步", ["好了", "好了", "等你按"], "下一步：放進 04 結果", False),
+    IN04: ("12 區要最佳化材料", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),  # 上一次已經做完：進來就是新的一次
+    EDITED: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
+}
+
+
+def _foot_is_right(page: Page, name: str) -> None:
+    head, steps, button, bad = FOOTS[name]
+    say = page.locator("#plan-foot .finish-say b")
+    expect(say).to_have_text(head)  # 放進 04 了沒、03 改過沒有要多問伺服器一次，等它回來
+    assert page.locator("#plan-foot .finish-steps > div > span").all_inner_texts() == steps, name
+    go = page.locator("#plan-foot .finish-go")
+    expect(go).to_have_text(button)
+    expect(go).to_be_enabled()
+    assert page.evaluate(_NEAR) == [], name
+    assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS)], name
+    assert len(cast(list[str], page.evaluate(_ORANGE, ORANGE))) == 1, name
+    assert (say.evaluate("node => getComputedStyle(node).color") == RED) is bad, name
+    expect(page.locator("#again-line")).to_be_visible(visible=name not in (NEW, IN04))
+
+
 def test_coming_from_03_nothing_jumps_and_it_opens_on_the_flat_drawing(site: Site) -> None:
     """從 03 的 3D 按過去：展開圖、34 區連斜牆都在、圖例一字不差、三種大小都不差一個像素；回 03 還是原來的 3D。"""
     page = site.page
@@ -204,6 +234,7 @@ def test_coming_from_03_nothing_jumps_and_it_opens_on_the_flat_drawing(site: Sit
             expect(page.locator(view)).to_have_attribute("aria-pressed", "true")
             assert _boxes(page, HERE) == before[size], (size, view)
             assert page.evaluate(_OVERFLOW) == [0, 0], (size, view)
+    _foot_is_right(page, NEW)
     # 右上小圖按哪一面就看哪一面，名字跟 03 一樣。
     page.locator("#plan-tab-front_right").click()
     expect(page.locator("#zone-head-title")).to_have_text("B 右前斜牆")
@@ -215,31 +246,10 @@ def test_coming_from_03_nothing_jumps_and_it_opens_on_the_flat_drawing(site: Sit
     _quiet(site)
 
 
-# 每一間停在哪 → 頁底那一句、三步、右下角那一顆、句子紅不紅。
-FOOTS: dict[str, tuple[str, list[str], str, bool]] = {
-    NEW: ("14 區還沒最佳化過", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),
-    WAIT: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
-    STOPPED: ("最佳化到一半停了", ["停在半路", "還沒", "還沒"], "接著跑", False),
-    FAILED: ("沒算成", ["停在半路", "還沒", "還沒"], "接著跑", True),
-    NEXT04: ("重算好，還差 1 步", ["好了", "好了", "等你按"], "下一步：放進 04 結果", False),
-    IN04: ("12 區要最佳化材料", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),  # 上一次已經做完：進來就是新的一次
-    EDITED: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
-}
-
-
 def test_the_footer_has_one_main_button_in_every_state(site: Site) -> None:
-    for name, (head, steps, button, bad) in FOOTS.items():
+    for name in (WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED):  # 還沒開始的那一間在上一題，不再開一次
         page = _go(site, name)
-        say = page.locator("#plan-foot .finish-say b")
-        expect(say).to_have_text(head)  # 放進 04 了沒、03 改過沒有要多問伺服器一次，等它回來
-        assert page.locator("#plan-foot .finish-steps > div > span").all_inner_texts() == steps, name
-        go = page.locator("#plan-foot .finish-go")
-        expect(go).to_have_text(button)
-        expect(go).to_be_enabled()
-        assert page.evaluate(_NEAR) == [], name
-        assert len(cast(list[str], page.evaluate(_ORANGE, ORANGE))) == 1, name
-        assert (say.evaluate("node => getComputedStyle(node).color") == RED) is bad, name
-        expect(page.locator("#again-line")).to_be_visible(visible=name not in (NEW, IN04))
+        _foot_is_right(page, name)
         if name == EDITED:
             expect(page.locator("#plan-foot small")).to_contain_text("03 後來改過，這次照當時的貼法收尾")
         if name == FAILED:
@@ -350,6 +360,7 @@ def test_records_start_with_this_room_and_group_by_what_is_left_to_do(site: Site
         expect(page.locator("#plan-foot .finish-go")).to_have_text(button)
         expect(page.locator("#job-failures")).to_be_visible(visible=name == FAILED)
         assert page.evaluate(_NEAR) == [] and page.evaluate(_OVERFLOW) == [0, 0], name
+        assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS)], name
     assert page.locator("#job-failures summary").inner_text() == "看出錯紀錄"
     assert page.locator("#zone-page").get_by_text("刪掉").count() == 0
     page.locator("#plan-view-flat").click()
