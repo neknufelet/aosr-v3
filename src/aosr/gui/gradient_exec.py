@@ -23,7 +23,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.gradient.surrogate_files import EXIT_STOPPED
 
@@ -32,13 +32,15 @@ _LOG = logging.getLogger(__name__)
 
 
 class StepExit(BaseModel):
-    """一步的結束紀錄：子行程的離開碼（開不起來是 None，原因在 ``error``）、收到過哪些訊號、結束時間（epoch 秒）。"""
+    """一步的結束紀錄：子行程的離開碼（開不起來是 None，原因在 ``error``）、收到過哪些訊號、結束時間（epoch 秒）。
+    ``unanswered``：開服務逾時、當下查到不在，服務可能晚一點才起來（#2097）；沒有這一格的是明確沒開起來。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     exit_code: int | None
     error: str | None = None
     signals: tuple[int, ...] = ()
     finished_at: float
+    unanswered: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 def write_exit(path: Path, record: StepExit) -> None:
@@ -52,6 +54,11 @@ def write_exit(path: Path, record: StepExit) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def launch_timed_out(error: BaseException) -> bool:
+    """開服務是不是逾時沒回應（正式那一層會再包一層 ``LaunchFailed``）；其餘的錯是明確被拒。"""
+    return isinstance(error, subprocess.TimeoutExpired) or isinstance(error.__cause__, subprocess.TimeoutExpired)
+
+
 def classify_launch_error(
     error: BaseException,
     *,
@@ -63,7 +70,7 @@ def classify_launch_error(
     查離開碼檔或服務狀態失敗時仍繼續查（#1746 L2）。任一查詢確認服務有啟動就算 running。
     若沒有查到啟動證據、又有查詢失敗，回 unknown，讓呼叫端顯示白話錯誤並保留離開碼檔。
     """
-    if not (isinstance(error, subprocess.TimeoutExpired) or isinstance(error.__cause__, subprocess.TimeoutExpired)):
+    if not launch_timed_out(error):
         return "failed"
     uncertain = False
     # 再查一次離開碼，涵蓋服務在查狀態期間剛結束的情況。

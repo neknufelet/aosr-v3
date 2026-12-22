@@ -190,12 +190,12 @@ def test_result_page_follows_a_written_result_until_the_run_ends(
         if len(asked) > 1:
             route.continue_()
             return
-        body = route.fetch().json() | {"run_status": "running", "run_notice": WAITING["run_notice"]}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1400, "height": 1100})
         try:
+            body = page.request.get(f"{base}/api/results/{RUN_ID}").json() | {"run_status": "running", "run_notice": WAITING["run_notice"]}
             page.route(f"{base}/api/results/{RUN_ID}", first_still_running)
             page.goto(f"{base}/results/{RUN_ID}")
             expect(in_step(page, "#run-notice")).to_have_text(WAITING["run_notice"])

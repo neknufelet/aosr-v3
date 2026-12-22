@@ -6,25 +6,58 @@
 - 非逾時的失敗不准去查離開碼與服務（直接算失敗）；
 - 接續與終點兩條路都走同一套判斷。
 
+同一次兩份的（#2097）另考：查不到服務時，明確被拒、逾時、有離開碼的各照已知的事實講；按下去開的就是畫面列的那幾份。
+
 開服務那一層一律換成假的（不碰本機的 systemd），搜尋命令列不真的跑；小工具借 test_gui_gradient_jobs 那一支的。
 """
 from __future__ import annotations
 
+import functools
+import json
+import re
 import subprocess
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 
-from aosr.gui import gradient_exec
+from aosr.config.paths import config_path
+from aosr.gradient import folder_files
+from aosr.gradient.surrogate_files import EXIT_INSTALLED, EXIT_STOPPED
+from aosr.gui import gradient_exec, gradient_same
+from aosr.gui.gradient_cards import ActionRefused, CardRefused
 from aosr.gui.gradient_exec import StepExit
-from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed
+from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, StepKind
 from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.gradient_prepare import GradientPrepare, PrepareStartBody
+from aosr.gui.gradient_start import RepeatFound, SeenRun
+from aosr.gui.surrogate_builds import SurrogateBuilds
+from aosr.gui.surrogate_slots import surrogate_path
+from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+from aosr.materials import library
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
+from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
-from tests.engine.test_gui_gradient_jobs import NAME, _data, _finish, _folder, _jobs
+from tests.engine.test_gui_gradient_browser import _axis_scheme, _data as _bare_data
+from tests.engine.test_gui_gradient_gpu_recheck import Cards, _files, _jobs as _card_jobs
+from tests.engine.test_gui_gradient_jobs import NAME, _data, _finish, _folder, _jobs, _place_surrogate, _scheme
+from tests.engine.test_gui_gradient_prepare import _finish_build, _wait_until
+from tests.engine.test_gui_gradient_two_starts import (
+    AUTO, FAMILIES, SETTINGS, PickyLauncher, _auto, _done, _known_surrogate, _one_group, _views,
+)
 
 Record = dict[str, object]
+_fingerprint, _catalog = functools.cache(calculation_fingerprint), functools.cache(library.catalog_entries)
+
+
+@pytest.fixture(autouse=True)
+def _counted_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """計算程式的指紋與內建的文獻材料整支考卷不會變：只算一次（每預覽、每開一跑就要好幾次，佔掉一半時間）。"""
+    monkeypatch.setattr(library, "catalog_entries", _catalog)
+    monkeypatch.setattr(gradient_same, "calculation_fingerprint", _fingerprint)
 
 
 class _Probe:
@@ -167,3 +200,498 @@ def test_resume_and_endpoint_judge_a_timed_out_launch_the_same_way(
     assert probe.calls == ["exit", "active", "exit"]
     record = StepExit.model_validate_json(_exit_file(data_dir, job_id, 1).read_text(encoding="utf-8"))
     assert record.exit_code is None and "逾時" in str(record.error)
+
+
+# ---- 查不到服務時照已知的事實講（#2097） ----
+
+KINDS: tuple[StepKind, ...] = ("start", "resume", "endpoint")
+# 這一步的結局：明確被拒、逾時後查到不在、逾時後才起來、逾時又查不到、有離開碼。
+ENDINGS = ("refused", "gone", "late", "unreachable", "exited")
+
+
+class StepLauncher(FakeLauncher):
+    """只有名字以 ``target`` 結尾的那一步照 ``ending`` 收場，做過一次就照常。逾時跟真的那一層一樣包成 ``LaunchFailed``。
+    ``dark``：查不到在不在的那幾個服務；``down``：整個服務管理都查不到。"""
+
+    def __init__(self, target: str, ending: str) -> None:
+        super().__init__()
+        self.target, self.ending = target, ending
+        self.asked: list[str] = []
+        self.dark: set[str] = set()
+        self.down = False
+
+    def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        self.asked.append(unit)
+        if not unit.endswith(self.target) or self.ending == "exited":
+            super().launch(unit, argv, env=env, cwd=cwd)
+            return
+        self.target = "做過了"
+        if self.ending == "refused":
+            raise LaunchFailed("systemd-run 開不了服務")
+        if self.ending == "unreachable":
+            self.dark.add(unit)
+        raise LaunchFailed("啟動服務逾時，沒有回應") from subprocess.TimeoutExpired("systemd-run", 30)
+
+    def is_active(self, unit: str) -> bool:
+        if self.down or unit in self.dark:
+            raise LaunchFailed("服務管理沒有回應")
+        return super().is_active(unit)
+
+    def active_units(self) -> set[str]:
+        if self.down:
+            raise LaunchFailed("服務管理沒有回應")
+        return super().active_units()
+
+
+def _step_ended(tmp_path: Path, kind: StepKind, ending: str) -> tuple[Path, StepLauncher, GradientJobs, str]:
+    """同一次的兩份：第一份跑完了，第二份的 ``kind`` 那一步照 ``ending`` 收場。回第二份的代號。"""
+    launcher = StepLauncher({"start": "-0-gpu1", "resume": "-1-gpu1", "endpoint": "-1"}[kind], ending)
+    data_dir = _data(tmp_path)
+    _known_surrogate(data_dir)
+    jobs = _card_jobs(data_dir, launcher, Cards(2))
+    _auto(jobs)
+    first, second = (unit.split("-")[2] for unit in launcher.asked)
+    _done(data_dir, launcher, jobs.get(first))
+    if kind == "resume":
+        _finish_with(data_dir, launcher, jobs, second, EXIT_STOPPED)
+        _follow(jobs.resume, second)
+    elif kind == "endpoint":
+        _done(data_dir, launcher, jobs.get(second))
+        _follow(jobs.endpoint, second)
+    if ending == "late":
+        launcher.active.add(launcher.asked[-1])
+    return data_dir, launcher, jobs, second
+
+
+def _follow(action: Callable[[str], Record], job_id: str) -> None:
+    try:
+        action(job_id)
+    except LaunchFailed:
+        pass  # 這一步開不起來就是要考的收場
+
+
+def _finish_with(data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str, code: int) -> None:
+    """有搜尋資料夾、最後一步以 ``code`` 結束。"""
+    folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / folder_files.PROJECT_FILE).is_file():
+        (folder / folder_files.PROJECT_FILE).write_text("{}", encoding="utf-8")
+    _finish(data_dir, launcher, jobs.get(job_id), code)
+
+
+def _shown(jobs: GradientJobs, job_id: str) -> tuple[object, list[str], list[object]]:
+    """畫面拿到的：整份的狀態、按得到的按鈕、每一步自己的狀態。"""
+    view = jobs.get(job_id)
+    return (view["state"], [name for name, on in cast(dict[str, bool], view["actions"]).items() if on],
+            [step["state"] for step in cast(list[Record], view["steps"])])
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_last_step_says_what_is_known_when_the_service_cannot_be_asked(tmp_path: Path, kind: StepKind, ending: str) -> None:
+    """抓明確被拒、已有離開碼的那一步，服務一失聯就變成「一時查不到」；逾時的才再問，晚到的看得到、停得掉。"""
+    data_dir, launcher, jobs, job_id = _step_ended(tmp_path, kind, ending)
+    if ending == "exited":
+        _finish_with(data_dir, launcher, jobs, job_id, 0)
+    running = {"start": "checking", "resume": "searching", "endpoint": "endpoint_running"}[kind]
+    failed = {"start": ("failed", [], "finished"), "resume": ("failed", ["resume"], "finished"),
+              "endpoint": ("endpoint_failed", ["endpoint"], "finished")}[kind]
+    unknown: tuple[str, list[str], str] = ("unknown", [], "unknown")
+    ended = ("done", [], "finished") if kind == "endpoint" else ("searched", ["endpoint"], "finished")
+    now, lost = {"refused": (failed, failed), "gone": (failed, unknown), "late": ((running, ["stop"], "running"), unknown),
+                 "unreachable": (unknown, unknown), "exited": (ended, ended)}[ending]
+    before = [] if kind == "start" else ["finished"]
+    assert _shown(jobs, job_id) == (now[0], now[1], [*before, now[2]])
+    launcher.down = True
+    assert _shown(jobs, job_id) == (lost[0], lost[1], [*before, lost[2]])
+    launcher.down = False
+    launcher.dark.clear()
+    if ending == "unreachable":  # 查得到了：沒有離開碼、服務也不在
+        assert _shown(jobs, job_id)[0] in ("interrupted", "endpoint_interrupted")
+    else:
+        assert _shown(jobs, job_id) == (now[0], now[1], [*before, now[2]])
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_earlier_step_that_cannot_be_asked_only_changes_its_own_line(tmp_path: Path, kind: StepKind, ending: str) -> None:
+    """抓上一步查不到，這次重試在跑卻沒有停止、跑完了卻不能跑終點。晚到的那一步後來又不見了，才重試得了。"""
+    data_dir, launcher, jobs, job_id = _step_ended(tmp_path, kind, ending)
+    earlier = launcher.asked[-1]
+    launcher.dark.clear()
+    launcher.active.discard(earlier)
+    if ending == "exited" or kind == "start":  # 開跑那一步沒開成的沒有資料夾、重試不了：補上資料夾演它後來有寫
+        folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / folder_files.PROJECT_FILE).touch()
+    if ending == "exited":
+        _finish(data_dir, launcher, jobs.get(job_id), 1)
+    (jobs.endpoint if kind == "endpoint" else jobs.resume)(job_id)
+    before = [] if kind == "start" else ["finished"]
+    line = "finished" if ending in ("refused", "exited") else "unknown"
+    launcher.dark.add(earlier)  # 只有上一步那個服務查不到
+    state = "endpoint_running" if kind == "endpoint" else "searching"
+    assert _shown(jobs, job_id) == (state, ["stop"], [*before, line, "running"])
+    listing = jobs.listing()
+    assert listing["busy"] == job_id and listing["busy_problem"] is None and "gpu_cards" in listing
+    _finish(data_dir, launcher, jobs.get(job_id), 0)
+    ended = ("done", []) if kind == "endpoint" else ("searched", ["endpoint"])
+    for down in (False, True):  # 跑完了：上一步查不到、整個服務管理都查不到，都還是跑完了
+        launcher.down = down
+        assert _shown(jobs, job_id) == (*ended, [*before, line, "finished"])
+
+
+@pytest.mark.parametrize("bad", [(1,), (0, 1)])
+def test_a_lost_service_brings_no_refused_run_back(tmp_path: Path, bad: tuple[int, ...]) -> None:
+    """抓被拒兩次、之後開成功的，服務一失聯舊的那幾筆又列出來：清單多幾列、並排變四張、「較好」不見。"""
+    data_dir, launcher = _data(tmp_path), PickyLauncher(refuse=bad)
+    jobs = _card_jobs(data_dir, launcher, Cards(2))
+    for attempt in range(2):
+        if len(bad) == 1 and attempt == 0:
+            _auto(jobs)
+        else:
+            with pytest.raises(LaunchFailed):
+                _auto(jobs)
+    launcher.refuse.clear()
+    _auto(jobs)
+    _one_group(jobs, launcher)
+    pair = [view["job_id"] for view in _views(jobs)]
+    launcher.down = True
+    assert [(view["job_id"], view["state"]) for view in _views(jobs)] == [(job_id, "unknown") for job_id in pair]
+    launcher.down = False
+    for value, view in enumerate(_views(jobs), start=1):
+        _done(data_dir, launcher, view, value=float(value))
+    known = _views(jobs)
+    assert [view["job_id"] for view in known] == pair and all(cast(Record, view["score"])["final"] for view in known)
+    launcher.down = True
+    keys = ("job_id", "group", "state", "actions", "score")
+    assert [[view[key] for key in keys] for view in _views(jobs)] == [[view[key] for key in keys] for view in known]
+
+
+@pytest.mark.parametrize("card", [None, 0])
+def test_a_single_run_keeps_its_exit_record_as_before(tmp_path: Path, card: int | None) -> None:
+    """控制組：不是同一次兩份的，逾時後不在的離開紀錄不多一格；同一次的少了那一格（舊檔）照樣讀得到，當成沒開起來。"""
+    data_dir, launcher = _data(tmp_path), StepLauncher("-0" if card is None else "-0-gpu0", "gone")
+    jobs = _card_jobs(data_dir, launcher, Cards(2))
+    with pytest.raises(LaunchFailed, match="逾時"):
+        jobs.start(NAME, GradientRequest(gpu_index=card))
+    path, = (data_dir / "gradient").rglob("0.exit.json")
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert set(document) == {"exit_code", "error", "signals", "finished_at"} and document["exit_code"] is None
+    pair_dir, _launcher, pair, job_id = _step_ended(tmp_path / "pair", "start", "gone")
+    (pair_dir / "gradient" / job_id / "steps" / "0.exit.json").write_text(json.dumps(document), encoding="utf-8")
+    assert _shown(pair, job_id) == ("failed", [], ["finished"])
+
+
+# ---- 按下去開的，就是畫面列的那幾份（#2097 返工） ----
+
+Choice = Literal["ask", "new", "all"]
+OTHER = f"aosr-gradient-{'a' * 32}-0-gpu0"  # 別的資料夾在卡 1 開的搜尋
+OTHER_TOO = f"aosr-gradient-{'b' * 32}-0-gpu1"
+
+
+class QueueLauncher(FakeLauncher):
+    """``waiting`` 有東西時，下一個來拿開跑鎖的人排隊的那段時間裡發生這件事（只發生一次）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting: Callable[[], object] | None = None
+        self.queue = threading.RLock()
+
+    def starting(self) -> AbstractContextManager[object]:
+        with self.queue:  # 事情發生完之前，別的執行緒也拿不到鎖
+            happens, self.waiting = self.waiting, None
+            if happens is not None:
+                happens()
+        return super().starting()
+
+
+Page = tuple[Path, QueueLauncher, GradientJobs, GradientPrepare, Cards]
+
+
+def _open_page(data_dir: Path) -> Iterator[Page]:
+    """兩張卡的一台：資料夾、假的開服務那一層、工作、網頁按「開始」走的那一支、數卡。設定檔是自己一份，考卷改得了。"""
+    launcher, cards = QueueLauncher(), Cards(2)
+    jobs = _card_jobs(data_dir, launcher, cards)
+    jobs.settings_path = data_dir / "settings.toml"
+    jobs.settings_path.write_text(config_path("material_gradient.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
+    try:
+        yield data_dir, launcher, jobs, prepare, cards
+    finally:
+        prepare.close()
+
+
+@pytest.fixture
+def page(tmp_path: Path) -> Iterator[Page]:
+    """有替身的。"""
+    data_dir = _data(tmp_path)
+    _known_surrogate(data_dir)
+    yield from _open_page(data_dir)
+
+
+@pytest.fixture
+def bare_page(tmp_path: Path) -> Iterator[Page]:
+    """還沒有替身的。"""
+    yield from _open_page(_bare_data(tmp_path, surrogate=False))
+
+
+def _runs(listed: object) -> tuple[SeenRun, ...]:
+    return tuple(SeenRun.model_validate(run) for run in cast(list[Record], listed))
+
+
+def _line(prepare: GradientPrepare) -> tuple[SeenRun, ...]:
+    """「開始」上面那一行現在列的。"""
+    return _runs(cast(Record, prepare.preview(NAME, AUTO)["auto"])["runs"])
+
+
+def _offered(found: RepeatFound, choice: str) -> tuple[SeenRun, ...]:
+    return _runs(cast(Record, cast(Record, found.extra()["repeat"])["runs"])[choice])
+
+
+def _press(prepare: GradientPrepare, choice: Choice, seen: tuple[SeenRun, ...] | None, checked: str | None = None) -> Record:
+    return prepare.start(NAME, AUTO, auto=True, repeat=choice, seen=seen, checked=checked)
+
+
+def _listed(prepare: GradientPrepare, choice: Choice) -> tuple[SeenRun, ...]:
+    """按那一顆時畫面列的：第一次按是上面那一行，另外兩顆是提醒那一格。"""
+    if choice == "ask":
+        return _line(prepare)
+    with pytest.raises(RepeatFound) as asked:
+        _press(prepare, "ask", _line(prepare))
+    return _offered(asked.value, choice)
+
+
+def _opened(data_dir: Path, launcher: FakeLauncher, since: int) -> tuple[SeenRun, ...]:
+    """第 ``since`` 個以後真的送出去的命令列，寫成畫面那種列法：指定哪張卡、每一面（照順序）從哪種材料開始。"""
+    family = {item.template_preset: item.id for item in SETTINGS.family} | {"none": "none"}
+    opened = []
+    for unit, argv, _, _ in launcher.launched[since:]:
+        job = json.loads((data_dir / "gradient" / unit.split("-")[2] / "job.json").read_text(encoding="utf-8"))
+        presets, modes = argv[argv.index("--presets") + 1].split(","), job["plan"]["modes"]
+        card = int(argv[argv.index("--gpu-index") + 1])
+        assert unit.endswith(f"-gpu{card}")
+        opened.append(SeenRun(card=card, start=tuple(family[preset] if mode == "search" else None
+                                                      for preset, mode in zip(presets, modes, strict=True))))
+    return tuple(opened)
+
+
+def _allow(data_dir: Path, scheme: Scheme, *families: str) -> None:
+    zones = {"x0": {"r0_c0": ZoneDesign(mode="search", allowed=families)}}
+    write_design(data_dir, DesignSettings(scheme_id=NAME, zones=zones), scheme)
+
+
+def _change(page: Page, what: str, choice: Choice = "ask") -> None:
+    """按的人不知道的一件事。"""
+    data_dir, launcher, jobs, _, cards = page
+    if what == "freed":
+        launcher.active.discard(OTHER)
+    elif what in ("busy", "full"):
+        launcher.active.update({OTHER} if what == "busy" else {OTHER, OTHER_TOO})
+    elif what == "flicker":  # 變忙又恢復原狀
+        launcher.active.add(OTHER)
+        launcher.active.discard(OTHER)
+    elif what in ("gone", "gap", "uncounted"):  # 少一張、中間缺號、一時數不到
+        cards.answer = 1 if what == "gone" else (0, 2) if what == "gap" else None
+    elif what in ("taken", "finished"):  # 別頁先開了其中一種起點（還在跑、已經跑完）
+        view = jobs.start(NAME, GradientRequest(gpu_index=0)) if choice == "ask" else _auto(jobs, "new")
+        if what == "finished":
+            _done(data_dir, launcher, view)
+    elif what == "design":
+        _allow(data_dir, jobs.inputs(NAME)[1], FAMILIES[0], FAMILIES[2])
+    elif what == "families":  # 設定檔裡第 2、第 3 種材料對調
+        assert jobs.settings_path is not None
+        head, first, second, third = jobs.settings_path.read_text(encoding="utf-8").split("[[family]]")
+        jobs.settings_path.write_text("[[family]]".join([head, first, third + "\n", second]), encoding="utf-8")
+
+
+def _settle(page: Page) -> tuple[SeenRun, ...]:
+    """擋住的都沒了（卡數得到、別的都做完）之後，畫面現在列的。"""
+    _, launcher, jobs, prepare, cards = page
+    launcher.active -= {OTHER, OTHER_TOO}
+    cards.answer = 2
+    jobs.cards.now()
+    return _line(prepare)
+
+
+CHANGES = ("same", "one", "flicker", "freed", "busy", "full", "gone", "gap", "uncounted", "taken", "finished", "design", "families")
+CELLS = [*((choice, "listed", change) for choice in ("ask", "new", "all") for change in CHANGES),
+         *(("ask", "waiting", change) for change in ("freed", "busy", "gone", "uncounted", "taken", "design", "families")),
+         *((choice, "waiting", change) for choice in ("new", "all") for change in ("busy", "gone", "taken", "families"))]
+
+
+@pytest.mark.parametrize(("choice", "when", "change"), CELLS)
+def test_what_opens_is_what_the_page_listed(page: Page, choice: Choice, when: str, change: str) -> None:
+    """抓真的送出去的卡號與每一面起點，跟按下去那一刻畫面列的不一樣。變在列出之後，或變在按了、排隊等開跑鎖的時候。
+    不一樣就一份都不開、一個檔都不多；照新列的再按一次，開的就是新列的。``same``、``one``（只列一份）是照開的控制組，``flicker`` 是變忙又恢復原狀。"""
+    data_dir, launcher, jobs, prepare, _ = page
+    if choice != "ask":  # 第 1 種起點跑過了，才有「只跑沒跑過的」「照樣再跑」
+        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
+    if change in ("one", "freed"):
+        launcher.active.add(OTHER)
+    seen, version = _listed(prepare, choice), prepare._current_input_version(NAME)
+    assert len(seen) == (1 if change in ("one", "freed") or choice == "new" else 2)
+    if when == "listed":
+        _change(page, change, choice)
+    before, since = _files(data_dir), len(launcher.launched)
+
+    def meanwhile() -> None:
+        nonlocal before, since
+        _change(page, change, choice)
+        before, since = _files(data_dir), len(launcher.launched)
+    if when == "waiting":
+        launcher.waiting = meanwhile
+    # 等鎖時才改的方案、設定不算：送出去的是按下去時讀的那一版。「跑過沒有」拿現在的設定比，所以「只跑沒跑過的」會變。
+    # 別頁跑完了，「照樣再跑」列的還是一樣。
+    as_listed = (change in ("same", "one", "flicker") or (choice, change) == ("all", "finished")
+                 or (when == "waiting" and change in ("design", "families") and choice != "new"))
+    if as_listed:
+        _press(prepare, choice, seen, version)
+        assert _opened(data_dir, launcher, since) == seen
+        return
+    with pytest.raises((ActionRefused, JobBusy)) as refused:
+        _press(prepare, choice, seen, version)
+    assert launcher.waiting is None and len(launcher.launched) == since and _files(data_dir) == before
+    if isinstance(refused.value, RepeatFound):
+        now = _line(prepare)
+        assert when == "waiting" or now == _offered(refused.value, "all")  # 提醒那一格與上面那一行講的一樣
+    else:
+        assert change in ("full", "gone", "gap", "uncounted", "design")
+        now = _settle(page)
+    _press(prepare, "all", now)
+    assert _opened(data_dir, launcher, since) == now and (now != seen or change in ("full", "gone", "gap", "uncounted", "finished"))
+
+
+@pytest.mark.parametrize("change", ["same", "freed", "busy", "taken"])
+@pytest.mark.parametrize("first_press", [True, False])
+def test_a_surrogate_that_must_be_rebuilt_is_built_only_for_the_listed_runs(page: Page, first_press: bool, change: str) -> None:
+    """按下去才知道替身要重建：抓默默先建了。只有第一次按、而且建好會開的就是畫面列的那幾份才先建，其餘不建也不開。"""
+    data_dir, launcher, jobs, prepare, _ = page
+    choices: tuple[Choice, ...] = ("ask",) if first_press else ("new", "all")
+    if not first_press:
+        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
+    if change == "freed":
+        launcher.active.add(OTHER)
+    listed = {choice: _listed(prepare, choice) for choice in choices}
+    _change(page, change, choices[0])
+    surrogate_path(data_dir, _scheme()).unlink()
+    before, since = _files(data_dir), len(launcher.launched)
+    now = _line(prepare)
+    if change != "same" or not first_press:
+        for choice, seen in listed.items():
+            with pytest.raises((ActionRefused, JobBusy)):
+                _press(prepare, choice, seen)
+        if change in ("busy", "taken"):  # 建替身要整台空著
+            with pytest.raises(JobBusy):
+                _press(prepare, "ask", now)
+        assert len(launcher.launched) == since and _files(data_dir) == before
+        launcher.active.clear()
+    else:
+        assert listed["ask"] == now
+    assert _press(prepare, "ask", now)["preparing"] is True and len(launcher.launched) == since + 1
+
+
+def _installed(page: Page, build_id: str) -> Record:
+    """替身建好、伺服器接著處理完。回準備那一格。"""
+    data_dir, launcher, _, prepare, _ = page
+    _place_surrogate(data_dir, _axis_scheme())
+    _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+
+    def view() -> Record:
+        return cast(Record, prepare.status()["prepare"])
+    _wait_until(lambda: view()["state"] != "preparing")
+    return view()
+
+
+BUILT = [*((when, case) for when in ("building", "handing_over")
+           for case in ("both", "one_material", "flicker", "card_taken", "full", "gone", "gap", "uncounted", "design_changed", "families")),
+         ("building", "design_added"),  # 列的時候只有一種起點，建的時候改成兩種
+         ("handing_over", "taken")]  # 建的時候整台有人用，別頁開不了：只能趁建好、還沒接著開
+
+
+@pytest.mark.parametrize(("when", "case"), BUILT)
+def test_a_finished_build_opens_what_was_listed_or_nothing(bare_page: Page, case: str, when: str) -> None:
+    """抓建替身的時候（或建好、正在排隊接著開的時候）卡或材料變了，建好自己開出畫面沒列過的。一樣就照開；
+    不一樣就零份、替身留著、講原因，畫面列現在的，照著再按一次就開那幾份、不再建。"""
+    data_dir, launcher, _, prepare, _ = bare_page
+    if case in ("one_material", "design_added"):
+        _allow(data_dir, _axis_scheme(), FAMILIES[0])
+    seen = _line(prepare)
+    assert len(seen) == (1 if case in ("one_material", "design_added") else 2)
+    build = cast(Record, _press(prepare, "ask", seen)["build"])
+    change = {"both": "same", "one_material": "same", "card_taken": "busy", "design_changed": "design", "design_added": "design"}.get(case, case)
+    if when == "building":
+        _change(bare_page, change)
+    else:
+        launcher.waiting = lambda: _change(bare_page, change)
+    view = _installed(bare_page, str(build["build_id"]))
+    kept = len(launcher.launched)
+    if change in ("same", "flicker") or (when == "handing_over" and change == "families"):
+        assert view["state"] == "started" and _opened(data_dir, launcher, 1) == seen
+        return
+    assert view["state"] == "stale" and kept == (2 if change == "taken" else 1) and surrogate_path(data_dir, _axis_scheme()).is_file()
+    assert re.search("沒有(自動)?開跑", str(view["message"])) or change == "design"
+    now = _settle(bare_page)
+    assert (now == seen) == (change in ("busy", "full", "gone", "gap", "uncounted"))
+    if change == "taken":
+        assert len(now) == 1
+    _press(prepare, "ask", now)
+    assert _opened(data_dir, launcher, kept) == now
+
+
+def test_a_build_ordered_before_the_list_was_kept_opens_nothing(bare_page: Page) -> None:
+    """抓舊版留下、沒有存畫面列了哪幾份的準備紀錄：讀不進來，或建好照樣自己開（沒得核對）。請人看過再按。"""
+    data_dir, launcher, _, prepare, _ = bare_page
+    build = cast(Record, _press(prepare, "ask", _line(prepare))["build"])
+    record = json.loads(prepare.path.read_text(encoding="utf-8"))
+    record.pop("seen", None)
+    prepare.path.write_text(json.dumps(record), encoding="utf-8")
+    view = _installed(bare_page, str(build["build_id"]))
+    assert view["state"] == "stale" and "沒有記下畫面列的是哪幾份" in str(view["message"]) and len(launcher.launched) == 1
+    now = _line(prepare)
+    _press(prepare, "ask", now)
+    assert _opened(data_dir, launcher, 1) == now
+
+
+@pytest.mark.parametrize("listed", [None, ()])
+def test_an_automatic_start_must_say_what_was_listed(listed: tuple[SeenRun, ...] | None) -> None:
+    """抓網頁那一層收下沒帶、或帶空的「畫面列了哪幾份」的自動分卡（就沒得比）；指定了卡的不必帶。"""
+    for body in ({"repeat": "ask"}, {"repeat": "all", "prepare": True}, {"repeat": "new"}):
+        with pytest.raises(ValueError, match="畫面列的那幾份"):
+            PrepareStartBody.model_validate({"auto_cards": True, **body, **({} if listed is None else {"seen": []})})
+    assert PrepareStartBody.model_validate({"gpu_index": 1, "repeat": "ask"}).seen is None
+
+
+@pytest.mark.parametrize("cards", [2, 1, None, (0, 2)])
+@pytest.mark.parametrize("surrogate", ["ready", "missing"])
+def test_a_start_that_lists_nothing_or_something_else_opens_nothing(page: Page, surrogate: str, cards: int | tuple[int, ...] | None) -> None:
+    """抓沒帶清單、空清單、卡對調、少一份、面對調的，在某一種卡況下開得成或先建了：不管哪一顆、有沒有替身、要不要先建。"""
+    data_dir, launcher, jobs, prepare, counted = page
+    first, second = _line(prepare)
+    swapped = (first.model_copy(update={"start": second.start}), second.model_copy(update={"start": first.start}))
+    turned = tuple(run.model_copy(update={"start": (*run.start[1:], run.start[0])}) for run in (first, second))
+    assert turned != (first, second)
+    if surrogate == "missing":
+        surrogate_path(data_dir, _scheme()).unlink()
+    counted.answer, before = cards, _files(data_dir)
+    choices: tuple[Choice, ...] = ("ask", "new", "all")
+    # 改過的清單每一顆都是同一支比對，按第一顆就好；卡數不對時，原本列的也不行，三顆都按。
+    wrong = [(choice, seen) for seen in (None, (), *([] if cards == 2 else [(first, second)])) for choice in choices]
+    for choice, seen in [*wrong, ("ask", swapped), ("ask", (first,)), ("ask", turned)]:
+        with pytest.raises((ActionRefused, NeedsSurrogate)):
+            _press(prepare, choice, seen)
+        if surrogate == "ready" and seen in (None, ()):  # 不先建的那一條路
+            with pytest.raises(ActionRefused):
+                jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
+    assert launcher.launched == [] and _files(data_dir) == before
+
+
+@pytest.mark.parametrize("cards", [1, (0, 2)])
+def test_a_card_that_disappeared_opens_nothing(page: Page, cards: int | tuple[int, ...]) -> None:
+    """抓列的是兩張卡、按下去時剩一張或缺號：默默改成佔整台的一份，或沒講是卡變了。"""
+    data_dir, launcher, jobs, prepare, counted = page
+    seen = _line(prepare)
+    counted.answer, before = cards, _files(data_dir)
+    with pytest.raises(CardRefused, match="能用的卡剛變了"):
+        jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=seen)
+    assert launcher.launched == [] and _files(data_dir) == before

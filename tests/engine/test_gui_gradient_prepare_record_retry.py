@@ -18,6 +18,7 @@ from aosr.gradient.surrogate_files import EXIT_INSTALLED
 from aosr.gui.gradient_jobs import ActionRefused
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare, RECHECK_READ_ATTEMPTS
+from aosr.gui.gradient_start import SeenRun
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
 from tests.engine.test_gui_gradient_jobs import NAME, Record, _place_surrogate
@@ -58,6 +59,8 @@ def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
         checked: str | None = None,
         before_launch: Callable[[], None] | None = None,
         after_job_lock: Callable[[], None] | None = None,
+        auto: bool = False,
+        seen: tuple[SeenRun, ...] | None = None,
     ) -> dict[str, object]:
         assert before_launch is not None and after_job_lock is not None
 
@@ -66,7 +69,7 @@ def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
             after_job_lock()
 
         return real_start(scheme_id, request, checked=checked,
-                          before_launch=before_launch, after_job_lock=corrupt_then_recheck)
+                          before_launch=before_launch, after_job_lock=corrupt_then_recheck, auto=auto, seen=seen)
 
     monkeypatch.setattr(prep.jobs, "start", start_with_hook)
 
