@@ -534,6 +534,7 @@ EBU Tech 3276 §2.2 原句 "in control rooms, the top surface of the mixing desk
 
 ## 舊段落：wall-constructions-three-lanes-komatsu-measured-table.md
 - 全文：d2ac541f76c35a007300965704fabcab944db102 版的 wall-constructions-three-lanes-komatsu-measured-table.md
+- 第五節一般圓孔板用 `barrier`＋`jb` 的舊寫法（#2076 改圓管黏性解之前）：07706d8dbed6cee4b788dac99d5cea406ff7c4de 版的 wall-constructions-three-lanes-komatsu-measured-table.md
 
 （原第 20～26 行，「問題」段）
 票 #309 原本的問題：有限元素與三路報表只收每面牆一個頻率無關的正實數阻抗，會丟掉反射相位；膜、板、共振型吸音結構的相位對房間模態很重要。
