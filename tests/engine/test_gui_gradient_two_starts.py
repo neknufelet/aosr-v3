@@ -228,12 +228,12 @@ def test_a_ticked_finished_product_means_one_run_and_a_reason(tmp_path: Path, mo
     monkeypatch.setattr(gradient_jobs, "_not_trained", lambda *args: None)
     monkeypatch.setattr(gradient_jobs, "_unchecked", lambda *args: None)
     data_dir, launcher = _data(tmp_path), FakeLauncher()
-    _allow(data_dir, FAMILIES[0], FAMILIES[1], FIRST)
+    _allow(data_dir, FAMILIES[1], FAMILIES[2], FIRST)  # 第一種材料沒勾，它的那一款才算指定成品（勾了就併進那一種）
     jobs = _jobs(data_dir, launcher, Cards(2))
     auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
     assert auto["why"] == "可用清單有指定成品" and len(cast(list[Record], auto["runs"])) == 1
     jobs.start(NAME, AUTO, auto=True)
-    assert _cards_used(launcher) == [0] and _presets(launcher, 0) == {FIRST}
+    assert _cards_used(launcher) == [0] and _presets(launcher, 0) == {SECOND}
     with pytest.raises(JobBusy, match="正在跑同樣的搜尋，可用清單有指定成品"):  # 連按不會在另一張卡再開一份一樣的
         jobs.start(NAME, AUTO, auto=True)
     assert len(launcher.launched) == 1 and _folders(data_dir) == 1

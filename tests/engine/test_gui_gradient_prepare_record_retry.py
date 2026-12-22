@@ -58,6 +58,7 @@ def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
         checked: str | None = None,
         before_launch: Callable[[], None] | None = None,
         after_job_lock: Callable[[], None] | None = None,
+        auto: bool = False,
     ) -> dict[str, object]:
         assert before_launch is not None and after_job_lock is not None
 
@@ -66,7 +67,7 @@ def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
             after_job_lock()
 
         return real_start(scheme_id, request, checked=checked,
-                          before_launch=before_launch, after_job_lock=corrupt_then_recheck)
+                          before_launch=before_launch, after_job_lock=corrupt_then_recheck, auto=auto)
 
     monkeypatch.setattr(prep.jobs, "start", start_with_hook)
 
