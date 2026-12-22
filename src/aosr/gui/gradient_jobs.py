@@ -761,10 +761,10 @@ class GradientJobs:
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
         with self.launcher.starting():
-            self.cards.check(request)  # 上面那次之後組計畫、等開跑鎖都可能花時間：真的開之前再數一次（#2080）
             if before_launch is not None:
                 before_launch()
             with self.lock:
+                self.cards.check(request)  # 組計畫、等兩把鎖都可能花時間：兩把都拿到、寫工作之前再數一次（#2080）
                 busy = self.cards.conflicting(request.gpu_index)
                 if busy is not None:
                     raise JobBusy(busy)
