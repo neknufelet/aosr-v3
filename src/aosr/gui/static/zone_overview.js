@@ -138,7 +138,10 @@ function faceZones(wall) {
     // 不算成初始材質的門窗（#1468 分區 P3 #1247-e）；門窗身分（opening：選整面、配對、規則都扣掉它）不變。
     // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
     const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
-    item.shown = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
+    const own = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
+    // 每一區算哪一類，跟挑材料頁同一份（zone_tally.py，#2088）；判決還在路上或查失敗時照上面這一頁自己的規則，答案一樣。
+    const tally = zoneLimitsFresh() ? zoneLimits.zone_tally?.[wall]?.[key]?.kind : null;
+    item.shown = !tally ? own : tally === "keep" ? "still" : tally;
     item.locked = opening && zoneOpeningLocked(wall, key);  // 門窗鎖著（#2010）：3D 內框黃線加鎖頭、清單與面板寫「已鎖」
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
@@ -3084,22 +3087,31 @@ function groupDetails() {
   return groups;
 }
 function detailTable() {
-  const {faces, roles} = view;
+  const {faces} = view;
   const wrap = el("div", "zv-more");
   const details = fold("zone-details", "每一區的尺寸");
   const table = el("table");
-  for (const wall of [...WALL_ORDER.map(role => roles[role]), "ceiling", "floor"]) {
+  // 每一面都列（含切出來的斜牆，#2088），照面字母 A、B、C… 排；字母還沒回來時照這一頁畫的順序。
+  const lettered = Object.keys((zoneLimitsFresh() && zoneLimits.face_labels) || {}).filter(wall => faces[wall]);
+  const walls = [...lettered, ...Object.keys(faces).filter(wall => !lettered.includes(wall))];
+  const count = kind => walls.flatMap(wall => faces[wall]).filter(item => item.shown === kind).length;
+  const kinds = [["程式挑", "search"], ["指定", "fixed"], ["初始材質", "still"], ["門窗", "opening"], ["待確認", "unknown"]];
+  const summary = el("p", null, `共 ${walls.flatMap(wall => faces[wall]).length} 區：`
+    + kinds.filter(([, kind]) => kind !== "unknown" || count(kind)).map(([word, kind]) => `${word} ${count(kind)}`).join("｜"));
+  summary.id = "zone-details-count";
+  for (const wall of walls) {
     for (const item of faces[wall]) {
       const row = el("tr"); row.dataset.zone = item.id;
       const flat = wall === "floor" || wall === "ceiling";
       const size = !item.box ? "" : flat ? `${shownMetres(item.box[1] - item.box[0], 2)} × ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`
         : `寬 ${shownMetres(item.box[1] - item.box[0], 2)} × 高 ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`;
-      const what = item.shown === "unknown" ? uncertainWords(item.construction) : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed : "初始材質";
+      const what = item.shown === "unknown" ? `待確認：${uncertainWords(item.construction)}` : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed
+        : item.shown === "opening" ? "門窗" : "初始材質";
       row.append(el("td", null, zoneWhereText(item)), el("td", null, size), el("td", null, what));
       table.append(row);
     }
   }
-  details.append(table); wrap.append(details);
+  details.append(summary, table); wrap.append(details);
   return wrap;
 }
 

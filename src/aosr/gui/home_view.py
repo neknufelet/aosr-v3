@@ -124,7 +124,8 @@ def room_overview(scheme: Scheme, library: Sequence[LibraryEntry]) -> dict[str, 
 def scheme_line(scheme: Scheme, saved: Mapping[str, Scheme]) -> dict[str, object]:
     """方案清單一列：白話說明、是不是自動存的。分區的方案一樣進得了 /search-start（第二階段照分區原樣算）。"""
     title, auto = name_words(scheme.scheme_id)
-    pieces = sum(1 for items in (scheme.scene.surface_zones_by_wall or {}).values()
+    corners = (scheme.scene.plan.corner_zones if scheme.scene.plan is not None else None) or {}  # 切角斜牆上的區也算（#2088）
+    pieces = sum(1 for items in (*(scheme.scene.surface_zones_by_wall or {}).values(), *corners.values())
                  for zone in items if isinstance(zone, RectangleZone))
     parts = [f"牆面分成 {pieces} 區"] if pieces else []
     parts.append(treated_words(scheme))

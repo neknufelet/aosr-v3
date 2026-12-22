@@ -72,6 +72,7 @@ from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
 )
+from aosr.gui.zone_tally import draft_tally
 from aosr.gui.zone_targets import (
     CandidateSelection as CandidateSelection, DepthTargets as DepthTargets, EffectiveCandidates, catalog_candidates,
     catalog_fixed_fit, catalog_refusal, default_candidates, depths_outside_cap, target_fits as target_fits, unknown_codes,
@@ -940,6 +941,8 @@ def zone_limit_routes(range_check: RangeCheck | None,
         faces = show_limit_faces(scheme, result, snapshot, opening_records(design)) if result["status"] == "checked" else {}
         if include_face_labels and faces:
             result["face_labels"] = faces
+            if tally := draft_tally(scheme, design, result, snapshot, faces):
+                result["zone_tally"] = tally  # 每一區算哪一類，跟挑材料頁同一份（#2088）
         refused = _draft_reference_only(scheme, design, snapshot, faces)
         if refused:
             result["reference_only"] = refused
