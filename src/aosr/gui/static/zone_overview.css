@@ -805,18 +805,18 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-side>.zv-current{flex:1 1 0;min-height:120px;display:flex;flex-direction:column;margin:0 -12px 0 0}
 #zone-page .zv-list-head{flex:none;box-sizing:border-box;height:34px;display:flex;align-items:center;gap:10px;padding:0 12px 6px 0}
 #zone-page .zv-list-head h2{margin:0;font-size:15px;font-weight:600;white-space:nowrap}
-#zone-page .zv-list-head .zv-link{font-size:12.5px;white-space:nowrap}
+#zone-page .zv-list-head .zv-link{font-size:13px;white-space:nowrap}
 #zone-page .zv-list-head .zf-seg{margin-left:auto}
-#zone-page .zv-list-head .zf-seg button{padding:2px 11px;font-size:12.5px}
+#zone-page .zv-list-head .zf-seg button{padding:2px 11px;font-size:13px}
 #zone-page .zv-list-body{flex:1 1 0;min-height:0;overflow:hidden auto;scrollbar-gutter:stable;scrollbar-width:thin;border-bottom:1px solid var(--line)}
-#zone-page .zv-list-body>p,#zone-page .zv-search-group>p{margin:0;padding:3px 8px 8px 44px;font-size:12.5px;line-height:1.5}
+#zone-page .zv-list-body>p,#zone-page .zv-search-group>p{margin:0;padding:3px 8px 8px 44px;font-size:13px;line-height:1.5}
 #zone-page button:is(.zv-method-row,.zv-zone-row,.zv-list-body>.zv-face-row){display:grid;width:100%;margin:0;border:0;border-top:1px solid var(--line);border-radius:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 #zone-page button.zv-method-row{grid-template-columns:26px minmax(0,1fr) auto;gap:0 10px;align-items:start;padding:8px}
 #zone-page .zv-method-row .zf-sw{margin-top:4px}
 #zone-page .zv-method-row .zv-where{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:14px;font-weight:600;line-height:1.5}
 #zone-page .zv-method-row .zv-num{all:unset}
-#zone-page .zv-row-count{padding-top:1px;font-size:12.5px;color:var(--soft);white-space:nowrap}
-#zone-page .zv-method-row small{grid-column:2/-1;font-size:12.5px;line-height:1.5;color:var(--soft)}
+#zone-page .zv-row-count{padding-top:1px;font-size:13px;color:var(--soft);white-space:nowrap}
+#zone-page .zv-method-row small{grid-column:2/-1;font-size:13px;line-height:1.5;color:var(--soft)}
 #zone-page button.zv-zone-row{grid-template-columns:26px 44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:4px 8px;font-size:13px;line-height:1.5}
 #zone-page .zv-zone-row b{font-weight:600}
 #zone-page .zv-zone-row :is(.zv-how,.zv-size){color:var(--soft);white-space:nowrap}
@@ -824,7 +824,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-zone-row .zv-how .zv-lock-icon{margin-right:5px;color:var(--warn);vertical-align:-2px}
 #zone-page .zv-list-body>button.zv-face-row{display:flex;align-items:baseline;gap:8px;padding:9px 8px 3px;font-size:13.5px}
 #zone-page .zv-list-body>.zv-face-row b{font-weight:600}
-#zone-page .zv-list-body>.zv-face-row small{margin:0;font-size:12px;color:var(--faint)}
+#zone-page .zv-list-body>.zv-face-row small{margin:0;font-size:13px;color:var(--faint)}
 #zone-page .zv-list-body>.zv-face-row .zv-size{margin-left:auto}
 #zone-page .zv-list-body>button:first-child,#zone-page .zv-list-body>.zv-search-group:first-child>button{border-top:0}
 #zone-page button:is(.zv-method-row,.zv-zone-row,.zv-face-row):is(:hover:not(:disabled),.zv-hot){background:var(--ctl)}
@@ -869,6 +869,6 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-side:has(> #zone-panel){padding-block:4px;row-gap:3px}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym{padding-block:0}
 #zone-page #zone-panel>.zv-panel-head{padding:4px 16px}
-#zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 2px}
+#zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 2px;row-gap:0}
 #zone-page #zone-panel .zv-find{padding-block:1px}
 }

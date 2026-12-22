@@ -1024,6 +1024,7 @@ document.addEventListener("keydown", event => {
 // 這一面最佳化材料時寫哪一份清單：照畫面上那一份，這一面貼不了的拿掉（材料庫找不到的代號原樣留著）；一種都不剩就只放不貼。
 // 「鋼板直接貼在棉上」的構造不跟著帶（#1208，carriedList）：拿掉它之後只剩不貼或空了，改用預設的三種玻璃棉＋不貼。
 function previousList(item) {
+  if (!serverDefaultAllowed()) return null;  // 材料庫沒讀全：認不出哪一筆能貼，帶過來只會剩「不貼」（同 listForWall）
   if (!previousZone || previousZone.id === item.id || item.mode === "search") return null;
   const allowed = carriedList(previousZone.allowed, id => fitsHere(id, item.wall));
   return allowed?.length && !allowedProblem(allowed) ? allowed : null;
@@ -3124,7 +3125,10 @@ function byMethodRows(zones) {
   let marked = false;
   parts.forEach((part, index) => {
     const mark = referenceMark(part.zones, !marked); marked ||= mark.length > 0;
-    rows.push(methodRow({...part, id: `zone-method-${index}`}), ...mark);
+    const row = methodRow({...part, id: `zone-method-${index}`});
+    // 還分不出哪幾區是哪一種：這一列不給整組選，不然一下選到全房再改就寫到別區；圖上與「照牆面」照樣一區一區選。
+    if (missing) { row.disabled = true; row.title = missing.word; }
+    rows.push(row, ...mark);
   });
   return rows;
 }
