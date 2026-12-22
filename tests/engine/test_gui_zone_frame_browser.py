@@ -273,7 +273,7 @@ _FOOTS = """facts => facts.map(one => { const {head, bad, left, right} = window.
     return [head, bad, left.text, !left.disabled, right.text, !right.disabled, left.go && right.go ? 'both' : left.go ? 'left' : right.go ? 'right' : '']; })"""
 
 
-def test_foot_has_one_answer_per_state_and_at_most_one_orange(shared: tuple[str, Watched]) -> None:
+def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[str, Watched]) -> None:
     with _room(shared, EIGHT) as page:
         found = cast(list[list[object]], page.evaluate(_FOOTS, [IDLE | facts for facts, _ in STATES.values()]))
         assert dict(zip(STATES, map(tuple, found), strict=True)) == {name: wanted for name, (_, wanted) in STATES.items()}
@@ -285,10 +285,7 @@ def test_foot_has_one_answer_per_state_and_at_most_one_orange(shared: tuple[str,
             page.evaluate("state => { document.getElementById('input-footer').dataset.state = state; renderSearchAction(); }", state)
             expect(page.locator("#zone-foot-head")).to_have_text(head)
             assert page.evaluate(_ORANGE, ORANGE) == orange, state
-
-
-def test_foot_follows_a_pending_edit_and_an_empty_room(shared: tuple[str, Watched]) -> None:
-    with _room(shared, EIGHT) as page:
+        page.evaluate("() => { document.getElementById('input-footer').dataset.state = 'idle'; renderSearchAction(); }")
         page.locator('#zone-map [data-wall="x0"][data-zone="z1"] .zv-fill').click()
         page.locator("#zone-panel-option-keep_original").click()
         expect(page.locator("#zone-foot-head")).to_have_text("改過，還沒套用")
@@ -299,13 +296,13 @@ def test_foot_follows_a_pending_edit_and_an_empty_room(shared: tuple[str, Watche
         expect(page.locator("#zone-foot-head")).to_have_text("先完成這幾區的設定")
         assert page.locator("#zone-page-search").is_disabled() and page.locator("#zone-page-calc").is_disabled()
         assert page.evaluate(_ORANGE, ORANGE) == []
+
+
+def test_foot_when_nothing_is_searched_and_when_a_zone_fits_nothing(shared: tuple[str, Watched]) -> None:
     with _room(shared, BARE) as page:
         expect(page.locator("#zone-foot-head")).to_have_text("沒有要最佳化材料的地方")
         assert page.locator("#zone-page-search").is_disabled()
         assert page.evaluate(_ORANGE, ORANGE) == ["zone-page-calc"]
-
-
-def test_a_zone_that_fits_nothing_is_red_and_stops_both_buttons(shared: tuple[str, Watched]) -> None:
     with _room(shared, TIGHT) as page:
         head = page.locator("#zone-foot-head")
         expect(head).to_have_text("A-1 放不下任何一種材料")
