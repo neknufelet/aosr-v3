@@ -635,8 +635,10 @@ def test_the_preview_judges_a_fixed_library_table_like_the_zone_editor(browser: 
     (data_dir / "designs").mkdir()
     user_library_path(data_dir).write_text(library.dump_user_library((table,)), encoding="utf-8")
     document = _picked(table)
-    design = _limits_design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05}, "auto1": {"mode": "search"},
-                                          "auto2": {"mode": "keep_original"}}})
+    # 01 的原牆本身也可能是實測表，所以直接取代牆面的那一筆要記著選料（replaced_entry，03 頁選料時就會寫）才算指定；
+    # 沒記的兩頁都算初始材質（#1109 r2-N4；#2088 起挑材料頁跟 03 同一份分類）。
+    design = _limits_design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05, "replaced_entry": table.id},
+                                          "auto1": {"mode": "search"}, "auto2": {"mode": "keep_original"}}})
     # 帶低頻軸：建替身那一支預覽才不會照實回 400（這一題不考它，主控台一個錯都不准有）。
     plain = Scheme.model_validate(document)
     scheme = plain.model_copy(update={"scene": plain.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})})
