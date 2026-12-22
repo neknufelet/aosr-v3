@@ -346,6 +346,7 @@ def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, 
         expect(page.locator(".pair-card.missing summary")).to_be_focused()
         expect(page.locator(".pair-card.missing pre")).to_be_visible()
         launcher.refuse.clear()
+        expect(page.locator("#two-runs-line")).to_contain_text("只跑一份：卡 2 從")  # 畫面列的換成補開那一份了才按
         page.locator("#start").click()
         cards = page.locator("#pair-cards .pair-card")
         expect(page.locator(".missing")).to_have_count(0)
