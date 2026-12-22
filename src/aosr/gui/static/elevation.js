@@ -1021,7 +1021,8 @@ function markerItems() {
 }
 // 牆名定得出前後左右時（#1134）牆的角色；地板天花沒有。只認伺服器排出來的這四個字，座標名一律回 null（不猜）。
 const WALL_ROLES = {"前牆": "front", "後牆": "back", "左牆": "side", "右牆": "side"};
-// 03 的立面圖、尺寸表與材料面板照同一份號碼。尺寸還沒填好時先照列表順序。
+// 03 的立面圖、尺寸表、材料面板與限制訊息照同一份號碼。同一份草稿的判決帶著伺服器排好的號碼就照它（跟挑材料頁同一份，#2088 R1）；
+// 還沒回來、沒做成、或這一面有一區對不上，整面照這裡自己排，不混用。尺寸還沒填好時先照列表順序。
 function zoneLabels(wall) {
   const zones = wallZones(wall), size = wallSize(wall);
   const rows = zones.map(zone => {
@@ -1030,6 +1031,12 @@ function zoneLabels(wall) {
       box: size && rectangle ? screenBox(zoneView(wall), ...size, zone) : [0, 0, 0, 0],
       entry: zoneLibraryMatch(zone.material ?? (isCornerFace(wall) ? cornerWholeMaterial(wall) : wallMaterial(wall)), wall, key)};
   });
+  const told = zoneLimitsFresh() ? zoneLimits.zone_tally?.[wall] ?? {} : {};
+  if (Object.keys(told).length === rows.length && rows.every(({key}) => Object.hasOwn(told, key))) {
+    return new Map(rows.map(({key}) => [key, {...told[key], number: Number(told[key].label.split("-")[1])}])
+      .sort(([, left], [, right]) => left.number - right.number)
+      .map(([key, {number, label, special}]) => [key, {number, numberText: label, name: special ? `${label}（${special}）` : label}]));
+  }
   const ordered = size ? orderedZones(rows, cutSpec().edge_merge_tol_m) : rows;
   return new Map(ordered.map(({key, entry}, index) => [key, zoneBlockLabel(wall, index + 1, entry, key)]));
 }

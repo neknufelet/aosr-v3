@@ -10,18 +10,21 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Page, expect
+import pytest
+from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import open_zone_page
+from tests.engine._input_page_steps import open_zone_page, wait_settled
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._zone_tally_room import CASES, NAME as TALLY_NAME, Case, folded_numbers
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 
 SAMPLE = "zone-naming-sample"
 WOOLS = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
@@ -297,3 +300,251 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         _check_group_candidate_explanation(page)
         assert watched.page_errors == [] and watched.console_errors == []
     assert design_file.read_bytes() == design_bytes
+
+
+# 03 每一區：「牆/區代號」→［號碼, 分類］；分類照伺服器那一份的字（這一頁內部叫 still 的就是初始材質 keep）。
+_PAGE_ZONES = """() => Object.fromEntries(zoneFaceKeys().flatMap(wall => zoneFaceZones(wall)).map(item =>
+    [item.id, [item.label.name.split('（')[0], item.shown === 'still' ? 'keep' : item.shown]]))"""
+_SIZE_ROWS = """() => [...document.querySelectorAll('#zone-details tr[data-zone]')].map(row =>
+    [row.dataset.zone, row.cells[0].textContent.split('（')[0], row.cells[2].textContent, row.cells[1].textContent])"""
+# 挑材料頁的圖：「牆/區代號」→［號碼, 分類（class 那一個字）］。
+_MAP_ZONES = """() => Object.fromEntries([...document.querySelectorAll('.zm-map .zm-zone')].map(zone =>
+    [zone.dataset.zone, [zone.querySelector('.zm-num').textContent, zone.classList[1]]]))"""
+_CLASS_WORDS = {"search": "程式挑", "fixed": "指定", "keep": "初始材質", "opening": "門窗", "unknown": "待確認"}
+# 「每一區的尺寸」最後一欄：「牆/區代號」→ 那一格的字；圖上那一區滑過去的說明。
+_ROW_WORDS = """() => Object.fromEntries([...document.querySelectorAll('#zone-details tr[data-zone]')].map(row =>
+    [row.dataset.zone, row.cells[2].textContent]))"""
+_HOVER = """() => Object.fromEntries([...document.querySelectorAll('#zone-map [data-zone]')].map(zone =>
+    [`${zone.dataset.wall}/${zone.dataset.zone}`, zone.querySelector('title').textContent]))"""
+_VERDICT_IN = "zoneLimitsFresh() && zoneLimitsShown === zoneLimitsGeneration"
+_RECHECK = "() => { refreshZoneLimits(); }"
+# 切區那一頁立面圖上的號碼牌：區代號 → 號碼。
+_BADGES = """() => Object.fromEntries([...document.querySelectorAll('#elevation-svg .zone-number')].map(badge =>
+    [badge.dataset.zoneKey, Number(badge.dataset.number)]))"""
+
+
+def _answer(case: Case) -> dict[str, list[str]]:
+    return {f"{wall}/{key}": [item["label"], item["kind"]] for wall, zones in case.tally.items() for key, item in zones.items()}
+
+
+def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Path, browser: Browser) -> None:
+    """#2088：合成切角房 8 面 34 區。03 圖上、03「每一區的尺寸」、挑材料頁的圖，每一區的號碼與分類都跟手寫的答案一樣
+    （兩個斜牆 B-1、F-1 也在）。開頁第一次限制檢查還沒回來、回 503 時不報全房幾區（R1，同一頁接著考，省一次開頁）。"""
+    case = CASES["eight-faces"]()
+    case.write(tmp_path)
+    answer = _answer(case)
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _check_no_total_before_the_first_answer(page, base, case)
+        assert all("503" in text for text in watched.console_errors), watched.console_errors  # 只有上面故意弄壞的那幾次
+        watched.console_errors.clear()
+        expect(page.locator("#zone-result-still")).to_contain_text("初始材質：")
+        assert page.evaluate(_PAGE_ZONES) == answer
+        drawn = {name: "keep" if shown == "still" else shown for name, shown in cast(dict[str, str], page.evaluate(_SHOWN)).items()}
+        assert drawn == {name: kind for name, (_, kind) in answer.items()}
+        rows = cast(list[list[str]], page.evaluate(_SIZE_ROWS))
+        assert [row[:3] for row in rows] == [[name, label, _CLASS_WORDS[kind]] for name, (label, kind) in answer.items()]
+        assert all("公尺" in row[3] for row in rows)
+        total = page.locator("#zone-details-count")
+        expect(total).to_have_text("共 34 區：程式挑 14｜指定 1｜初始材質 17｜門窗 2")
+        # R1：斜牆讀不出來的草稿（同一角又寫整面一種材質、又寫分區），伺服器不給分類：講無法確認與原因，不拿剩下的六面報全房；改好就回來。
+        page.evaluate("""() => { const plan = scheme.scene.plan;
+            plan.corner_materials = {front_right: {material: plan.corner_zones.front_right[0].material}}; refreshZoneLimits(); }""")
+        wait_settled(page)
+        _check_unconfirmed(page, case, "無法確認")
+        expect(total).to_contain_text("斜牆的切角或分區讀不出來")
+        page.evaluate("() => { delete scheme.scene.plan.corner_materials; refreshZoneLimits(); }")
+        wait_settled(page)
+        expect(total).to_have_text("共 34 區：程式挑 14｜指定 1｜初始材質 17｜門窗 2")
+        page.goto(f"{base}/gradient?scheme={TALLY_NAME}")
+        expect(page.locator(".zm-map")).to_be_visible()
+        assert page.evaluate(_MAP_ZONES) == answer
+        expect(page.locator(".zm-map .zm-face")).to_have_count(8)
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def _check_replaced_openings(page: Page) -> None:
+    """R1：原本的窗換成木門還是「窗」、原本的門掛厚窗簾還是「門」：圖上的說明、讀屏的名字、點開那張卡都照開口的身分叫，
+    不照現在放的材料猜；實際用什麼料仍寫在卡片的材料那一列。"""
+    for zone, face, number, name, material in (("yL/window", "右牆", "B-1", "窗", "門"), ("xL/door", "後牆", "C-1", "門", "窗簾")):
+        shape = page.locator(f'.zm-zone[data-zone="{zone}"]')
+        expect(shape).to_have_attribute("aria-label", f"{face} {number} {name}，指定")
+        assert shape.locator("title").text_content() == f"{face} {number} {name}"
+        shape.click()
+        expect(page.locator("#zone-card-title")).to_have_text(f"{face} {number}")
+        expect(page.locator("#zone-card > .hint")).to_have_text(name)
+        expect(page.locator("#zone-card dl")).to_contain_text(material)
+
+
+def test_the_zone_page_follows_the_servers_class_and_label(tmp_path: Path, browser: Browser) -> None:
+    """#2088：會走到不同規則的房，03 每一區都跟手寫的答案一樣；伺服器那一份在的時候號碼與分類都照它（把它改掉一區，
+    畫面兩樣一起改）。挑材料頁的圖也是同一份答案。看不出原牆的那一間在下一題；七間全比在 test_gui_zone_tally。"""
+    cases = {name: CASES[name]().named(f"tally-{name}") for name in ("four-corners", "swapped-openings", "known-original")}
+    for case in cases.values():
+        case.write(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        for name, case in cases.items():
+            _open_direct(page, base, case.name)
+            wait_settled(page)
+            assert page.evaluate(_PAGE_ZONES) == _answer(case), name
+            page.evaluate("() => { zoneLimits.zone_tally.floor = {whole_wall: {label: 'Z-9', kind: 'fixed'}}; renderZoneOverview(); }")
+            changed = cast(dict[str, list[str]], page.evaluate(_PAGE_ZONES))
+            assert changed["floor/whole_wall"] == ["Z-9", "fixed"], f"{name}：伺服器那一份在的時候要照它"
+        for name, case in cases.items():
+            page.goto(f"{base}/gradient?scheme={case.name}")
+            expect(page.locator(".zm-map")).to_be_visible()
+            assert page.evaluate(_MAP_ZONES) == _answer(case), f"{name}：挑材料頁"
+            if name == "swapped-openings":
+                _check_replaced_openings(page)
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def _open_direct(page: Page, base: str, name: str) -> None:
+    """用網址直接開那一份、進 03 的圖：從空白頁開始，不必先開一次首頁再從清單點開。判決可以還沒回來。"""
+    page.goto(f"{base}/?scheme={name}", wait_until="domcontentloaded")
+    page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=name)
+    show_step(page, "03", zones=True)
+    expect(page.locator("#zone-map")).to_be_visible()
+
+
+def _check_unconfirmed(page: Page, case: Case, word: str) -> None:
+    """判決不在手上：摘要與頁底都講明，不報區數；交給程式的照寫，其餘每一列都寫還沒確認，沒有一列寫成初始材質。"""
+    expect(page.locator("#zone-details-count")).to_contain_text(word)
+    expect(page.locator("#zone-details-count")).not_to_contain_text(re.compile(r"\d"))
+    rows = cast(dict[str, str], page.evaluate(_ROW_WORDS))
+    searched = {name for name, (_, kind) in _answer(case).items() if kind == "search"}
+    assert rows and rows == {name: "程式挑" if name in searched else word for name in rows}
+    assert _shown(page, "still") == set(), "圖上也不畫成初始材質"
+    expect(page.locator("#zone-map .zv-still-word")).to_have_count(0)  # 整面天花那張小圖上另寫的「初始材質」也不寫（R2）
+    hover = cast(dict[str, str], page.evaluate(_HOVER))
+    assert hover and all(text.endswith(f"：{word}") for name, text in hover.items() if name not in searched), hover
+    expect(page.locator(".zv-legend")).to_contain_text(f"沒圈（{word}）")
+    listed = page.locator("#zone-slot .zv-face-count").all_inner_texts()  # 右欄每一面幾區：交給程式的照寫，其餘不分類
+    assert any(word in text for text in listed) and not re.search("沒圈|指定|門窗", "".join(listed)), listed
+    expect(page.locator("#zone-result")).to_contain_text(word)
+    expect(page.locator("#zone-result")).not_to_contain_text(re.compile(r"\d+ 區|初始材質"))
+    expect(page.locator("#zone-result-search")).to_have_text(f"最佳化材料：{word}")
+
+
+def _hold_checks(page: Page) -> list[Route]:
+    held: list[Route] = []
+    page.route("**/api/zone-limits", lambda route: held.append(route))
+    return held
+
+
+def _refuse(route: Route) -> None:
+    route.fulfill(status=503, json={"error": "考卷讓它失敗"})
+
+
+def _check_no_total_before_the_first_answer(page: Page, base: str, case: Case) -> None:
+    """開那一份、第一次限制檢查先扣住、再回 503、最後放行重問；回來時判決已經做成，「每一區的尺寸」開著。"""
+    held = _hold_checks(page)
+    _open_direct(page, base, case.name)
+    assert not page.evaluate(_VERDICT_IN)
+    page.locator("#zone-details summary").click()
+    _check_unconfirmed(page, case, "檢查中")
+    page.route("**/api/zone-limits", _refuse)  # 後掛的先接：扣著的放掉時才剛送出的那一次也照樣 503
+    for route in held:
+        _refuse(route)
+    page.wait_for_function(f"{_VERDICT_IN} && zoneLimits.status === 'error'")
+    _check_unconfirmed(page, case, "無法確認")
+    page.locator("#zone-map [data-wall=ceiling]").first.click()  # 查失敗也照樣選得到、改得了
+    expect(page.locator("#zone-panel")).to_be_visible()
+    page.locator("#zone-panel-cancel").click()
+    page.unroute("**/api/zone-limits")
+    page.evaluate(_RECHECK)
+    wait_settled(page)
+
+
+def _check_unknown_walls(page: Page) -> None:
+    """判決做成：看不出原牆的 B-1、C-1 講看不出，頁底看不出 2 區、初始材質的牆只有 D-1；天花真的是初始材質，小圖上照舊寫。"""
+    hover = cast(dict[str, str], page.evaluate(_HOVER))
+    assert all("看不出" in hover[name] for name in ("yL/whole_wall", "xL/whole_wall")), hover
+    assert _dataset_zones(page, "#zone-result-unknown") == {"yL/whole_wall", "xL/whole_wall"}
+    expect(page.locator("#zone-result-still")).to_have_text("初始材質：牆面 1 區、天花、地板")
+    expect(page.locator("#zone-map .zv-still-word")).to_have_text("初始材質")
+
+
+def _check_symmetry_change_waits_for_the_answer(page: Page, case: Case) -> None:
+    """R2：已經有答案的那一頁只按左右對稱、新的判決還沒回來：看不出原牆的 B-1、C-1 不准在圖、右欄、頁底變成初始材質。
+    放行就回到原來的答案；再關掉對稱，還原成存檔的樣子。"""
+    _check_unknown_walls(page)
+    held = _hold_checks(page)
+    with page.expect_request("**/api/zone-limits"):
+        page.locator("#zone-symmetry-on").click()
+    assert not page.evaluate(_VERDICT_IN)
+    _check_unconfirmed(page, case, "檢查中")
+    page.route("**/api/zone-limits", lambda route: route.continue_())  # 後掛的先接，放行之後才送出的也照走
+    assert held
+    for route in held:
+        route.continue_()
+    wait_settled(page)
+    assert page.evaluate(_PAGE_ZONES) == _answer(case)
+    _check_unknown_walls(page)
+    page.locator("#zone-symmetry-off").click()
+    wait_settled(page)
+
+
+def test_no_total_is_reported_until_the_server_has_answered(tmp_path: Path, browser: Browser) -> None:
+    """#2088 R1：開頁第一次限制檢查還在路上、或回 503 時，斜牆還列不出來、原牆也沒判過：畫面寫檢查中／無法確認，不報全房幾區，
+    沒判過的不寫成初始材質，可是照樣選得到區、改得了。重問成功就回到完整答案。兩間共用一個伺服器與一頁：看不出原牆的
+    （另考改左右對稱之後等判決那一下，R2）、六個數字的切角舊方案；八面 34 區那一間接在 34 區那一題前面。"""
+    cases = {"unknown": CASES["unknown-original"]().named("held-unknown"), "folded": folded_numbers(chamfered=True).named("held-folded")}
+    for case in cases.values():
+        case.write(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        for name, case in cases.items():
+            _check_no_total_before_the_first_answer(page, base, case)
+            answer = _answer(case)
+            assert page.evaluate(_PAGE_ZONES) == answer, name
+            rows = cast(list[list[str]], page.evaluate(_SIZE_ROWS))
+            assert {row[0]: [row[1], row[2].split("：")[0]] for row in rows} == {
+                zone: [label, _CLASS_WORDS[kind]] for zone, (label, kind) in answer.items()}, name
+            expect(page.locator("#zone-details-count")).to_contain_text(f"共 {len(answer)} 區：")
+            expect(page.locator("#zone-result-still")).to_contain_text("初始材質：")
+            if name == "unknown":
+                _check_symmetry_change_waits_for_the_answer(page, case)
+            page.goto(f"{base}/gradient?scheme={case.name}")
+            expect(page.locator(".zm-map")).to_be_visible()
+            assert page.evaluate(_MAP_ZONES) == answer, f"{name}：挑材料頁"
+        assert watched.page_errors == []
+
+
+def _split_ceiling(split: float) -> Case:
+    """5.6 × 4.0 公尺的天花分左右兩欄，右欄在 1.0 公尺切開、左欄在 ``split`` 切開；只有左欄後面那一塊（L1）交給程式挑。"""
+    case = CASES["whole-walls"]()
+    walls = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], case.document["scene"])["surface_zones_by_wall"])
+    material = walls["ceiling"][0]["material"]
+    walls["ceiling"] = [{"area": "rectangle", "id": f"{side}{index}", "material": material, "u_m": u, "v_m": v}
+                        for side, u, cut in (("L", [0.0, 2.8], split), ("R", [2.8, 5.6], 1.0))
+                        for index, v in enumerate(([0.0, cut], [cut, 4.0]))]
+    return Case(case.document, {"ceiling": {"L1": {"mode": "search"}}}, "")
+
+
+def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(tmp_path: Path, browser: Browser) -> None:
+    """#2088 R1：左右兩塊的邊差 1 微米（剛好落在同一條邊的容差上）時，03 尺寸表、03 切區那張圖、挑材料頁的圖叫同一個號碼、同一類。
+    容差與切法不動：差 0、差 1 微米算同一條邊（左邊先），差 2 微米右邊先。"""
+    level = {"ceiling/L0": ["F-1", "keep"], "ceiling/R0": ["F-2", "keep"], "ceiling/L1": ["F-3", "search"], "ceiling/R1": ["F-4", "keep"]}
+    apart = level | {"ceiling/R1": ["F-3", "keep"], "ceiling/L1": ["F-4", "search"]}
+    cases = [(_split_ceiling(split).named(f"ceiling-{index}"), answer)
+             for index, (split, answer) in enumerate([(1.0, level), (1.000001, level), (1.000002, apart)])]
+    for case, _ in cases:
+        case.write(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        for case, answer in cases:
+            _open_direct(page, base, case.name)
+            wait_settled(page)
+            rows = [row for row in cast(list[list[str]], page.evaluate(_SIZE_ROWS)) if row[0].startswith("ceiling/")]
+            assert [row[:3] for row in rows] == [[name, label, _CLASS_WORDS[kind]] for name, (label, kind) in
+                                                 sorted(answer.items(), key=lambda item: item[1][0])], f"{case.name}：03 尺寸表"
+            in_step(page, "#elevation-wall-ceiling").click()
+            assert page.evaluate(_BADGES) == {name.split("/")[1]: int(label.split("-")[1]) for name, (label, _) in answer.items()}, (
+                f"{case.name}：03 切區那張圖")
+            page.goto(f"{base}/gradient?scheme={case.name}")
+            expect(page.locator(".zm-map")).to_be_visible()
+            drawn = cast(dict[str, list[str]], page.evaluate(_MAP_ZONES))
+            assert {name: zone for name, zone in drawn.items() if name.startswith("ceiling/")} == answer, f"{case.name}：挑材料頁"
+        assert watched.page_errors == [] and watched.console_errors == []

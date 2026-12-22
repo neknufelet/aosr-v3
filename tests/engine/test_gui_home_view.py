@@ -26,6 +26,7 @@ from aosr.materials.library import builtin_entries
 from aosr.reporting.scheme import Scheme
 from tests.engine._surface_zone_cases import ROOM_109, room109_quarters
 from tests.engine._input_page_steps import open_other_schemes
+from tests.engine._zone_tally_room import eight_faces
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser
 from tests.engine.test_gui_wall_words import Doc, _part2d_layout, _turned
 
@@ -182,6 +183,12 @@ def test_scheme_line_says_cut_treated_and_searched() -> None:
     line = scheme_line(scheme, {"mine": scheme, "mine-search-c98c50b8": scheme})
     assert line["text"] == "牆面分成 4 區；牆面都是原樣，沒貼吸音材料；電腦挑過材料（第三階段搜尋）"
     assert not line["auto"] and "search_start_refused" not in line
+
+
+def test_scheme_line_counts_the_zones_on_chamfered_corner_walls() -> None:
+    """#2088：切角斜牆上的區也算進「牆面分成 N 區」：前 7、右 5、後 13、左 5，加兩個斜牆各 1（沒切的地板、天花照舊不數）。"""
+    scheme = Scheme.model_validate(eight_faces().document)
+    assert cast(str, scheme_line(scheme, {})["text"]).split("；")[0] == "牆面分成 32 區"
 
 
 def test_home_api_without_results_lists_saved_schemes(tmp_path: Path) -> None:

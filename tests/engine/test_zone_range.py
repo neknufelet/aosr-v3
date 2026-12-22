@@ -54,7 +54,8 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # 逐欄比對改動前主線（caee5adb…）只差 surrogate.slot 那一格的格子代號，其餘逐位元組不變
         # #1373：預覽多了 zone_map（房間圖）與 original_scheme_id 兩格；拿掉這兩格重算等於 d3120314…，其餘逐位元組不變
         # #1108 r1-2（#1468 第十一批）：預覽多了 input_version（開跑時帶回來核的輸入版本）一格；拿掉這格重算等於 fafcbcaf…，其餘逐位元組不變
-        "preview": "69799afa0192839f86460b667f28bb3332952555717d879d25cfd622a9cfa9fc",
+        # #2088：zone_map 多了 tally（每一區的分類與號碼）與 faces（每一面的字母，含斜牆）兩格；拿掉這兩格重算等於 69799afa…，其餘逐位元組不變
+        "preview": "199ceeb67b2cd051b9582b0e0f910379a27cbd90e33d2d46245af0a1ecc1dac1",
         "limits": "634c0333b9cdda95b933e4c21ffc2ecbd07e6f047b8265a2f5fa48ee0d008aa8"}
 
 
