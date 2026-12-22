@@ -53,8 +53,19 @@ def _value(rows: list[dict[str, object]]) -> float | None:
     return None
 
 
+def final_score(folder: Path | None) -> tuple[bool, float | None]:
+    """結果檔在不在、裡面的最終分數（讀不懂、沒有分數是 None）。兩份並排比高低只認這一個（#2081），不拿進度裡的分數頂替。"""
+    if folder is None or not (folder / RESULT_FILE).exists():
+        return False, None
+    try:
+        result = json.loads((folder / RESULT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True, None
+    return True, _value([result]) if isinstance(result, dict) else None
+
+
 def search_score(folder: Path, status: Mapping[str, object] | None) -> float | None:
-    """這一跑到目前為止交得出來的合分，兩份並排比高低用這一個（#2081）。
+    """這一跑到目前為止交得出來的合分，跑的途中給人看的（比高低用 :func:`final_score`）。
 
     狀態檔與庚二帳本那一格停在換樣板之前，換樣板換到更好的就不是最後的分數。所以跑完照結果檔；還沒有結果檔照換樣板帳本
     最後一筆決定（那一列記的就是採用後的配置）；還沒換過樣板照庚二帳本最後一列；兩本帳都還沒有才照狀態檔。"""

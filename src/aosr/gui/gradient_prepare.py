@@ -38,7 +38,7 @@ from aosr.gui.gradient_jobs import (
     ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
 )
 from aosr.gui.gradient_plan import DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused
-from aosr.gui.gradient_start import Repeat, RepeatFound
+from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun
 from aosr.gui.surrogate_builds import RUNNING_STATES, SurrogateBuilds, SurrogateRequest
 from aosr.gui.surrogate_slots import SURROGATE_FILE, slot_dir
 
@@ -128,6 +128,7 @@ class PrepareStartBody(BaseModel):
     gpu_index: int | None = Field(default=None, ge=0, strict=True)  # 只用第幾張顯卡（#2080），檢查在 GradientRequest
     auto_cards: bool = False  # 照空著的卡開一份或兩份起點不同的（#2081）
     repeat: Repeat = "all"  # 同樣的搜尋已經跑完時：先問、只跑沒跑過的、照樣再跑
+    seen: tuple[SeenRun, ...] | None = None  # 提醒那一格列給人看的那幾份：現在分到的不一樣就再問一次
     prepare: bool = False
     max_full_solves: int | None = Field(default=None, ge=1, strict=True)
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
@@ -727,8 +728,9 @@ class GradientPrepare:
         stop_residual: float | None = None,
         auto: bool = False,
         repeat: Repeat = "all",
+        seen: tuple[SeenRun, ...] | None = None,
     ) -> dict[str, object]:
-        """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat`` 見
+        """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
         :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
@@ -746,7 +748,7 @@ class GradientPrepare:
         slot = slot_dir(self.jobs.data_dir, scheme)
         if not self.slot_refused(slot):
             try:
-                started = self.jobs.start(scheme_id, request, checked=checked, auto=auto, repeat=repeat)
+                started = self.jobs.start(scheme_id, request, checked=checked, auto=auto, repeat=repeat, seen=seen)
                 with self._lock:
                     if self.path.is_file() or self._committed is not None:
                         with self._file_lock():
@@ -922,9 +924,10 @@ class GradientPrepareHandlers:
             return await self._respond(lambda: self.prepare.start(
                 name, grad_request, checked=checked,
                 max_full_solves=body.max_full_solves, stop_residual=body.stop_residual,
-                auto=body.auto_cards, repeat=body.repeat,
+                auto=body.auto_cards, repeat=body.repeat, seen=body.seen,
             ))
-        return await self._respond(lambda: self.prepare.jobs.start(name, grad_request, checked, auto=body.auto_cards, repeat=body.repeat))
+        return await self._respond(lambda: self.prepare.jobs.start(
+            name, grad_request, checked, auto=body.auto_cards, repeat=body.repeat, seen=body.seen))
 
 
 def gradient_prepare_routes(prepare: GradientPrepare) -> list[Route]:

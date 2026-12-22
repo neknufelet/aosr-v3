@@ -69,7 +69,9 @@ from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
     write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
 )
-from aosr.gui.gradient_start import Opening, Repeat, RepeatFound, auto_view, job_extras, open_searches, refuse_busy
+from aosr.gui.gradient_start import (
+    Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
+)
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -138,6 +140,12 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_failed": "終點失敗，可以重跑終點",
     "endpoint_blocked": "已有終點檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再重試終點",
     "done": "做完了：終點算好、方案已匯出",
+    "unknown": "一時查不到有沒有在跑，先不能再開",
+}
+# 指定了卡的搜尋還沒算出任何東西就停下（#2081）：沒有搜尋資料夾，接續不了，不說「可以接續」。
+NO_DATA_TEXTS: Final[dict[str, str]] = {
+    "stopped": "停下了，還沒算出東西，請重新開始",
+    "interrupted": "中斷了，還沒算出東西，請重新開始",
 }
 # 替身核不過的一種（#1082 段 2-3c）：這一場的家族有替身建模時沒訓練過的；狀態照舊是 surrogate_refused（畫面有重建的路），字換這一句。
 NOT_TRAINED_STATE_TEXT: Final = f"{NOT_TRAINED_TEXT}（搜尋要用的材料有替身建模時沒訓練過的；重建時會一起訓練）"
@@ -494,13 +502,24 @@ class GradientJobs:
             # 帳本這一刻讀不開（正在換檔、權限）：照狀態檔寫的那份，下一次輪詢再讀帳本。
             return status, None
 
-    def view(self, job: GradientJob) -> dict[str, object]:
+    def _shown(self, job: GradientJob, folder: Path | None) -> tuple[str, list[tuple[str, StepExit | None]]]:
+        """給畫面的狀態與每一步的狀態。指定了卡的那一份查不到服務在不在時寫 ``unknown``，不讓一份拖垮整張清單（#2081）；
+        開跑、接續、停止不走這一支，查不到照舊丟錯、不准開。"""
+        try:
+            return self._state(job, folder, probe=False), [self._step_state(job, index) for index in range(len(job.steps))]
+        except (LaunchFailed, subprocess.TimeoutExpired):
+            if job.plan.request.gpu_index is None:
+                raise
+            records = [self._exit(job.job_id, index) for index in range(len(job.steps))]
+            return "unknown", [("unknown" if record is None else "finished", record) for record in records]
+
+    def view(self, job: GradientJob, groups: Groups | None = None) -> dict[str, object]:
+        """``groups``：清單一次算好的「哪幾份是同一次」；沒給就現算。"""
         folder = self.folder(job)
-        state = self._state(job, folder, probe=False)
+        state, shown = self._shown(job, folder)
         progress, note = self._progress(folder)
         steps = []
-        for index, step in enumerate(job.steps):
-            status, record = self._step_state(job, index)
+        for index, (step, (status, record)) in enumerate(zip(job.steps, shown, strict=True)):
             steps.append({"kind": step.kind, "unit": step.unit, "launched_at": step.launched_at, "state": status,
                           "stop_requested": step.stop_requested,
                           "exit_code": None if record is None else record.exit_code,
@@ -517,7 +536,8 @@ class GradientJobs:
                 "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
-                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **job_extras(job, folder, progress)}
+                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job),
+                **job_extras(self, job, folder, progress, state, groups or read_groups(self, self._jobs()))}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
@@ -526,6 +546,11 @@ class GradientJobs:
                 (self._dir(job.job_id) / "scheme.json").read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return dict(WALLS)
+
+    def _plain_text(self, job: GradientJob, state: str) -> str:
+        """狀態那一句；指定了卡的還沒算出東西就停下，不說可以接續。"""
+        empty = job.plan.request.gpu_index is not None and self.folder(job) is None
+        return NO_DATA_TEXTS.get(state, STATE_TEXTS[state]) if empty else STATE_TEXTS[state]
 
     def _state_text(self, job: GradientJob, state: str) -> str:
         if state == "endpoint_blocked":
@@ -536,7 +561,7 @@ class GradientJobs:
             phase = endpoint_phase_text(self.folder(job))
             if phase is not None:
                 return f"終點計算中（{phase}）"
-        text = STATE_TEXTS[state]
+        text = self._plain_text(job, state)
         if state == "surrogate_refused":
             refusal = self._refusal(job)
             if refusal is SurrogateNotTrainedOn:
@@ -688,9 +713,11 @@ class GradientJobs:
                 "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
-              *, auto: bool = False, repeat: Repeat = "all", before_launch: Callable[[], None] | None = None,
+              *, auto: bool = False, repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None,
+              before_launch: Callable[[], None] | None = None,
               after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
-        """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）。
+        """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
+        ``seen``：提醒那一格當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問。
 
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
@@ -722,11 +749,16 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:  # 數卡、查忙、分卡、寫工作、開服務都在這兩把鎖裡（:mod:`aosr.gui.gradient_start`）
-                return {**open_searches(self, opening, auto=auto, repeat=repeat, after_job_lock=after_job_lock),
+                return {**open_searches(self, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock),
                         **({"material_warnings": warnings} if warnings else {})}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
-        status, record = self._step_state(job, len(job.steps) - 1) if job.steps else ("vanished", None)
+        try:
+            status, record = self._step_state(job, len(job.steps) - 1) if job.steps else ("vanished", None)
+        except (LaunchFailed, subprocess.TimeoutExpired):
+            if job.plan.request.gpu_index is None:
+                raise
+            status, record = "running", None  # 查不到在不在：先不核完成沒有（畫面寫 unknown，見 _shown）
         needed = bool(job.steps) and status != "running" and (record is None or record.exit_code != 0)
         return folder_snapshot(self.folder(job) if needed else None,
                                endpoint=bool(job.steps) and job.steps[-1].kind == "endpoint")
@@ -747,11 +779,15 @@ class GradientJobs:
             self._completion.check(snapshot)
         self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         with self.lock:
-            jobs = [self.view(job) for job in self._jobs()]
+            found = self._jobs()
+            groups = read_groups(self, found)
+            jobs = [self.view(job, groups) for job in found if job.job_id not in groups.hidden]
             try:
                 busy, problem = self.active_job(), None
             except LaunchFailed as error:
                 busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
+            if problem is None and any(view["state"] == "unknown" for view in jobs):  # 別份在跑時上面不會問到這一份
+                busy, problem = None, "有一份一時查不到有沒有在跑，先不開新的一跑"
             return {"jobs": jobs, "busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}
 
     def _marker_holds(self, step: JobStep, folder: Path) -> bool:
@@ -791,7 +827,7 @@ class GradientJobs:
             state = self._state(job, folder, probe=False)
             if not self._actions(job, state, folder)[action] or folder is None:
                 word = "接續" if action == "resume" else "跑終點"
-                raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能{word}")
+                raise ActionRefused(f"現在是「{self._plain_text(job, state)}」，不能{word}")
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
             if action == "resume":
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）

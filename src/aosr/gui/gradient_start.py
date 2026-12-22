@@ -4,31 +4,38 @@
 同樣輸入的某一種起點正在跑，就只開還沒在跑的那一種。指定了卡、或這台只有一張卡時照舊只開一份。
 
 :func:`open_searches` 整支在開跑鎖與工作鎖裡跑：數卡、查忙、比對跑過沒有、寫快照、開服務之間沒有別人插得進來。
-兩份的快照都寫好才開服務；其中一份確定開不起來就清掉它的資料夾，原因記在開成的那一份（``not_opened``）。
-開服務逾時、分不出開了沒有的那一份留著（可能真的在跑），也不再開一次。
+兩份的快照都寫好才開服務。
+
+沒真的開始的那一份（開不起來、兩份之間網頁中斷、逾時後查明沒有開始）都照同一條規則：它不佔同一次的第二個位置，原因記在
+另一份的 ``not_opened``，下次補開同一種起點就回到同一次。送第一份之前先記下「第二份還沒送出」，兩份都送出才拿掉。
+開服務逾時、分不出開了沒有的那一份留著（可能真的在跑），擋住再開。算不算沒開始由 :func:`read_groups` 現算；資料夾只在下一次
+開跑、拿著兩把鎖時才清，搜尋資料夾裡有東西、或服務寫過輸出檔的一律不碰。
 """
 from __future__ import annotations
 
 import logging
 import shutil
+import subprocess
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
-from aosr.gui.gradient_progress import search_score
+from aosr.gui.gradient_progress import final_score, search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
-from aosr.gui.gradient_same import Presets, SameRuns, SearchInput
+from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.second_start import no_second_reason, second_start, start_families
 from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.zone_design import DesignSettings
-from aosr.materials.library import LibraryEntry, dump_user_library
+from aosr.materials.library import LibraryEntry, dump_user_library, load_user_library
 from aosr.reporting.scheme import Scheme
 
 if TYPE_CHECKING:
@@ -38,19 +45,36 @@ _LOG = logging.getLogger(__name__)
 # 同樣輸入、同樣起點已經跑完時：ask＝先問、什麼都不開；new＝只開還沒跑過的起點；all＝照樣再跑。
 Repeat = Literal["ask", "new", "all"]
 Which = Literal[1, 2]
+MOVED_TEXT: Final = "能用的卡剛變了，還沒開跑"
+NOT_SENT_TEXT: Final = "網頁中斷了，這一份還沒送出。"
+NOT_STARTED_TEXT: Final = "開服務沒有回應，後來查明沒有開始。"
+
+
+class SeenRun(BaseModel):
+    """畫面上列出來的一份：哪張卡、每一面從哪種材料開始（:func:`~aosr.gui.second_start.start_families` 的寫法）。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    card: int = Field(ge=0, strict=True)
+    start: tuple[str | None, ...]
+
+
+# 提醒時的兩種選法（照樣再跑、只跑沒跑過的）各會開哪幾份。
+Offers = Mapping[Literal["all", "new"], Sequence[SeenRun]]
 
 
 class RepeatFound(ActionRefused):
-    """要開的裡面有同樣輸入、同樣起點已經跑完的：會得到一樣的結果，先問人。"""
+    """要開的裡面有同樣輸入、同樣起點已經跑完的：會得到一樣的結果，先問人。``moved``：人確認的那幾份跟這一刻分得到的
+    不一樣了，照現在的再問一次。"""
 
-    def __init__(self, found: Mapping[Which, str], fresh: Sequence[Which]) -> None:
+    def __init__(self, found: Mapping[Which, str], fresh: Sequence[Which], offers: Offers, *, moved: bool = False) -> None:
         which = "兩份都跑過了" if len(found) == 2 else "這一份跑過了" if not fresh else "其中一份跑過了"
-        super().__init__(f"{which}，再跑會得到一樣的結果")
-        self.found, self.fresh = dict(found), tuple(fresh)
+        super().__init__("；".join([*([MOVED_TEXT] if moved else []), *([f"{which}，再跑會得到一樣的結果"] if found else [])]))
+        self.found, self.fresh, self.offers = dict(found), tuple(fresh), offers
 
     def extra(self) -> dict[str, object]:
+        runs = {choice: [run.model_dump(mode="json") for run in listed] for choice, listed in self.offers.items()}
         return {"repeat": {"done": [{"which": which, "job_id": job_id} for which, job_id in self.found.items()],
-                           "fresh": list(self.fresh)}}
+                           "fresh": list(self.fresh), **({"runs": runs} if runs else {})}}
 
 
 @dataclass(frozen=True)
@@ -125,8 +149,13 @@ def auto_view(jobs: GradientJobs, opening: Opening, *, built: bool) -> dict[str,
         shares = _shares(opening.plan, opening.settings, cards, jobs._running_cards() if built else (), opening.same(jobs) if built else None)
     except LaunchFailed:  # 查不到服務清單：清單那一格已經照講原因、不准開
         return {}
-    return {"auto": {"runs": [{"card": run.card, "start": start_families(run.presets, opening.plan, opening.settings)}
-                              for run in shares.runs], "why": shares.why}}
+    return {"auto": {"runs": [run.model_dump(mode="json") for run in _seen(opening, shares.runs)], "why": shares.why}}
+
+
+def _seen(opening: Opening, runs: Sequence[Run]) -> tuple[SeenRun, ...]:
+    """這幾份在畫面上的寫法；沒指定卡的（一張卡的電腦）不列。"""
+    return tuple(SeenRun(card=run.card, start=tuple(start_families(run.presets, opening.plan, opening.settings)))
+                 for run in runs if run.card is not None)
 
 
 def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
@@ -136,67 +165,200 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
         raise JobBusy(busy, card=jobs.cards.blocked_on(card))
 
 
-def _repeat(same: SameRuns, starts: Mapping[Which, Presets], cards: Sequence[int | None], repeat: Repeat) -> tuple[Run, ...]:
-    """照 ``repeat`` 決定真的要開哪幾份：``starts`` 是還沒在跑的起點，照順序配到 ``cards``。"""
+@dataclass(frozen=True)
+class Asked:
+    """人按的是哪一種（:data:`Repeat`），與畫面當時列給他看的那幾份（``seen``；沒帶就不核）。"""
+
+    repeat: Repeat
+    seen: Sequence[SeenRun] | None = None
+
+
+def _repeat(opening: Opening, same: SameRuns, starts: Mapping[Which, Presets], cards: Sequence[int | None], asked: Asked) -> tuple[Run, ...]:
+    """照 ``asked`` 決定真的要開哪幾份：``starts`` 是還沒在跑的起點，照順序配到 ``cards``。
+    再按一次時分到的跟畫面列的不一樣（剛好有卡空出來或變忙）就一份都不開，照現在的再問。"""
     def deal(chosen: Mapping[Which, Presets]) -> tuple[Run, ...]:
         return tuple(Run(which, presets, card) for (which, presets), card in zip(chosen.items(), cards, strict=False))
 
-    if repeat == "all":
-        return deal(starts)
+    planned = deal(starts)
+    if asked.repeat == "all" and asked.seen is None:
+        return planned
     done = {which: found[0].job_id for which, presets in starts.items() if (found := same.finished(presets))}
     fresh = {which: presets for which, presets in starts.items() if which not in done}
-    planned = deal(starts)
-    if repeat == "ask":
-        met = {run.which: done[run.which] for run in planned if run.which in done}
+    unrun = deal(fresh)
+    met = {run.which: done[run.which] for run in planned if run.which in done}
+    offers: Offers = {"all": seen, "new": _seen(opening, unrun)} if (seen := _seen(opening, planned)) else {}
+    if asked.repeat == "ask":
         if met:
-            raise RepeatFound(met, tuple(fresh))
+            raise RepeatFound(met, tuple(fresh), offers)
         return planned
-    if not fresh:
+    chosen = planned if asked.repeat == "all" else unrun
+    if asked.seen is not None and _seen(opening, chosen) != tuple(asked.seen):
+        raise RepeatFound(met, tuple(fresh), offers, moved=True)
+    if not chosen:
         raise ActionRefused("沒有還沒跑過的起點，這次沒有開跑")
-    return deal(fresh)
+    return chosen
 
 
-def _joined(jobs: GradientJobs, same: SameRuns, plan: SearchPlan, settings: MaterialGradientSettings, which: Which) -> str | None:
+# ---- 同一次的兩份 ----
+
+@dataclass(frozen=True)
+class Groups:
+    """現在有哪幾次。``dead``：確定沒開始、也沒有搜尋資料的那幾份 → 同一次的另一份（沒有另一份是 None）。
+    ``notes``：每一份該不該講「另一份沒開起來」。``joined``：有伴、但自己沒記起點的舊紀錄。"""
+
+    dead: dict[str, GradientJob | None]
+    notes: dict[str, NotOpened | None]
+    joined: frozenset[str]
+    alive: dict[str, list[GradientJob]]
+
+    @property
+    def hidden(self) -> frozenset[str]:
+        """清單上不單獨列的：原因已經寫在另一份上。"""
+        return frozenset(job_id for job_id, partner in self.dead.items() if partner is not None)
+
+
+def _has_data(directory: Path) -> bool:
+    """這個資料夾真的跑過東西：搜尋資料夾裡有任何東西、或服務那一層寫過輸出檔（一起來就開檔）。"""
+    root, steps = directory / "root", directory / "steps"
+    return (root.is_dir() and any(root.iterdir())) or (steps.is_dir() and any(steps.glob("*.log")))
+
+
+def _never_started(jobs: GradientJobs, job: GradientJob) -> bool:
+    """確定沒開始：只有開跑那一步、什麼都沒寫、服務不在、也沒有真的離開碼。服務查不到就是還不確定，不算。"""
+    if job.batch is None or len(job.steps) != 1 or _has_data(jobs._dir(job.job_id)):
+        return False
+    try:
+        state, record = jobs._step_state(job, 0)
+    except (LaunchFailed, OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    return state != "running" and (record is None or record.exit_code is None)
+
+
+def _note(jobs: GradientJobs, job: GradientJob) -> NotOpened:
+    record = jobs._exit(job.job_id, 0)
+    return _not_opened(job, NOT_STARTED_TEXT if record is None or record.error is None else record.error)
+
+
+def _not_opened(job: GradientJob, detail: str, *, sent: bool = True) -> NotOpened:
+    return NotOpened(card=job.plan.request.gpu_index or 0, start_from=job.start_from or {}, detail=detail,
+                     job_id=None if sent else job.job_id)
+
+
+def read_groups(jobs: GradientJobs, found: Sequence[GradientJob]) -> Groups:
+    """只讀不改：``found`` 裡哪幾份是同一次、哪幾份沒真的開始。真的有另一份在，記在紀錄裡的「沒開起來」就不算數。"""
+    dead: dict[str, GradientJob | None] = {}
+    notes: dict[str, NotOpened | None] = {}
+    joined: set[str] = set()
+    groups: dict[str, list[GradientJob]] = {}
+    for job in found:
+        groups.setdefault(job.group, []).append(job)
+    alive: dict[str, list[GradientJob]] = {}
+    for group, members in groups.items():
+        gone = [job for job in members if _never_started(jobs, job)]
+        alive[group] = left = [job for job in members if job not in gone]
+        dead.update((job.job_id, left[0] if left else None) for job in gone)
+        lone = len(left) == 1
+        notes.update((job.job_id, (_note(jobs, gone[0]) if gone else job.not_opened) if lone else None) for job in left)
+        joined.update(job.job_id for job in left if job.start_from is None and (len(members) > 1 or job.not_opened is not None))
+    return Groups(dead, notes, frozenset(joined), alive)
+
+
+def _drop(jobs: GradientJobs, job_id: str) -> None:
+    """清掉沒真的開始的那一份的資料夾；裡面有跑過的東西就不碰。"""
+    directory = jobs._dir(job_id)
+    if directory.is_dir() and not _has_data(directory):
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None:
+    """改這一份記的「另一份沒開起來」。寫不進去只留記錄：服務已經開了，殘留的記號遇到真的在的另一份就不算數。"""
+    try:
+        job = jobs._job(job_id)
+        if job.not_opened != note:
+            jobs._save(job.model_copy(update={"not_opened": note}))
+    except OSError:
+        _LOG.warning("同一次的另一份沒開起來，原因寫不進 %s", job_id, exc_info=True)
+
+
+def _clear_dead(jobs: GradientJobs, scheme_id: str, groups: Groups) -> None:
+    """真的要開之前（兩把鎖都在手上）收掉這份方案上次沒開始的：原因先寫到另一份，再清資料夾。"""
+    for partner in {job.job_id: job for job in groups.dead.values() if job is not None}.values():
+        if partner.scheme_id == scheme_id:
+            _write_note(jobs, partner.job_id, groups.notes[partner.job_id])
+    for job in jobs._jobs():
+        if job.scheme_id != scheme_id:
+            continue
+        waiting = None if job.not_opened is None else job.not_opened.job_id
+        if waiting is not None and not (jobs._dir(waiting) / "job.json").is_file():
+            _drop(jobs, waiting)  # 還沒送出的那一份準備好的資料夾；有紀錄檔的照它自己的算
+        if job.job_id in groups.dead:
+            _drop(jobs, job.job_id)
+
+
+def _joined(same: SameRuns, opening: Opening, which: Which, groups: Groups) -> GradientJob | None:
     """只補開一份時，跟同樣輸入、另一種起點的那一份算同一次；它已經有伴就不併。"""
-    other = next((presets for key, presets in _starts(plan, settings).items() if key != which), None)
+    other = next((presets for key, presets in _starts(opening.plan, opening.settings).items() if key != which), None)
     if other is None:
         return None
-    groups = [job.group for job in jobs._jobs()]
-    return next((job.group for job in (*same.running(other), *same.finished(other)) if groups.count(job.group) == 1), None)
+    return next((job for job in (*same.running(other), *same.finished(other)) if len(groups.alive[job.group]) == 1), None)
 
 
-def _choose(jobs: GradientJobs, opening: Opening, auto: bool, repeat: Repeat) -> tuple[tuple[Run, ...], str | None]:
-    """這一刻要開哪幾份、併進哪一次（None＝自己新的一次）。開不了就丟原因，什麼都還沒寫。"""
-    request, same = opening.plan.request, opening.same(jobs)
+@dataclass(frozen=True)
+class Chosen:
+    """這一刻要開的：哪幾份、補進哪一份的那一次（None＝自己新的一次）、現在有哪幾次。"""
+
+    runs: tuple[Run, ...]
+    partner: GradientJob | None
+    groups: Groups
+
+
+def _choose(jobs: GradientJobs, opening: Opening, auto: bool, asked: Asked, same: SameRuns) -> Chosen:
+    """這一刻要開哪幾份、併進哪一次。開不了就丟原因，什麼都還沒寫。"""
+    request = opening.plan.request
     cards = jobs.cards.now() if auto else None
     if auto and cards is None:  # 只有看過兩張卡的畫面會要自動分卡：一時數不到就講，不默默改成佔整台的一份
         raise CardRefused(UNCOUNTED_TEXT)
     if not selectable(cards):
         jobs.cards.check(request)  # 指定了卡：等鎖的這段時間卡可能不見了，寫工作之前再數一次（#2080）
         refuse_busy(jobs, request.gpu_index)
-        return _repeat(same, {1: opening.plan.presets}, (request.gpu_index,), repeat), None
+        runs = _repeat(opening, same, {1: opening.plan.presets}, (request.gpu_index,), asked)
+        return Chosen(runs, None, read_groups(jobs, jobs._jobs()))
     shares = _shares(opening.plan, opening.settings, cards, running := jobs._running_cards(), same)
     if not shares.free:
         whole = next((who for who, card in running if card is None), None)
         raise JobBusy(whole or running[0][0], text=None if whole else "每張卡都有搜尋在跑，等其中一份做完或先停掉")
     if not shares.idle:
         raise JobBusy(shares.same or "", text=f"{shares.why}，沒有再開一份")
-    runs = _repeat(same, shares.idle, shares.free, repeat)
-    return runs, _joined(jobs, same, opening.plan, opening.settings, runs[0].which) if len(runs) == 1 else None
+    runs = _repeat(opening, same, shares.idle, shares.free, asked)
+    groups = read_groups(jobs, jobs._jobs())
+    return Chosen(runs, _joined(same, opening, runs[0].which, groups) if len(runs) == 1 else None, groups)
 
 
-def _start_from(opening: Opening, plan: SearchPlan) -> dict[str, str]:
-    """每一面交給搜尋的從哪種材料開始（顯示名；不貼照寫）。"""
-    labels = library_depth_targets(opening.settings, opening.entries).labels
+def _start_names(settings: MaterialGradientSettings, entries: Sequence[LibraryEntry], plan: SearchPlan) -> dict[str, str]:
+    """每一面交給搜尋的從哪種材料開始（顯示名；不貼照寫）。有一面認不出是哪一種就回空的，不猜。"""
+    labels = library_depth_targets(settings, entries).labels
     found = {}
     for surface, mode, preset in zip(plan.surfaces, plan.modes, plan.presets, strict=True):
         if mode == "search":
-            family = None if preset is None else opening.settings.family_of(preset)
+            family = None if preset is None else settings.family_of(preset)
+            if preset is not None and family is None:
+                return {}
             found[surface] = labels.get(NONE_TARGET, "不貼") if family is None else labels.get(family.id, family.id)
     return found
 
 
-def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, batch: str | None) -> tuple[GradientJob, list[str]]:
+def _old_start(jobs: GradientJobs, job: GradientJob) -> dict[str, str]:
+    """沒記起點的舊紀錄：照它自己的方案與開跑時的材料庫快照算；算不出來回空的，畫面寫「起點未記錄」。"""
+    library = jobs._dir(job.job_id) / USER_LIBRARY_NAME
+    try:
+        entries = load_user_library(library) if library.is_file() else ()
+        return _start_names(engine_settings(jobs.search_settings(), job.plan, job.plan.presets, entries), entries, job.plan)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, batch: str | None,
+                  same: SameRuns) -> tuple[GradientJob, list[str]]:
     """開一跑的資料夾：方案、設計設定與材料庫的快照；回工作紀錄（還沒寫檔，開服務那一步才寫）與命令列參數。"""
     directory = jobs._dir(job_id)
     (directory / "root").mkdir(parents=True)
@@ -224,59 +386,105 @@ def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, b
 
         arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
     job = GradientJob(job_id=job_id, scheme_id=opening.scheme_id, created_at=time.time(), plan=plan, surrogate=str(opening.surrogate),
-                      batch=batch, start_from=None if run.card is None else _start_from(opening, plan))
+                      batch=batch, start_from=None if run.card is None else _start_names(opening.settings, opening.entries, plan),
+                      started_with=None if run.card is None else same.started_with(run.presets))
     return job, [*arguments, *start_arguments(plan)]
 
 
-def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, repeat: Repeat,
+def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: Asked,
                   after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
     它不讓開就什麼都不留。"""
-    runs, joined = _choose(jobs, opening, auto, repeat)
-    ids = [uuid.uuid4().hex for _run in runs]
-    batch = ids[0] if len(runs) > 1 else joined
+    same = opening.same(jobs)
+    chosen = _choose(jobs, opening, auto, asked, same)
+    ids = [uuid.uuid4().hex for _run in chosen.runs]
+    batch = ids[0] if len(ids) > 1 else None if chosen.partner is None else chosen.partner.group
     try:
-        written = [_write_inputs(jobs, opening, run, job_id, batch) for run, job_id in zip(runs, ids, strict=True)]
+        written = [_write_inputs(jobs, opening, run, job_id, batch, same) for run, job_id in zip(chosen.runs, ids, strict=True)]
         if after_job_lock is not None:
             after_job_lock()  # 查忙、寫快照的空檔裡關站或被判中斷就不開（#1742 HIGH-1 尾巴）
     except BaseException:
         for job_id in ids:
             shutil.rmtree(jobs._dir(job_id), ignore_errors=True)
         raise
-    if len(written) == 1:
-        job, arguments = written[0]
-        return jobs.view(jobs._launch(job, "start", arguments, card=runs[0].card))
-    return jobs.view(_launch_both(jobs, written))
+    _clear_dead(jobs, opening.scheme_id, chosen.groups)
+    if len(written) == 2:
+        return jobs.view(_launch_both(jobs, written[0], written[1]))
+    return jobs.view(_launch_one(jobs, written[0], chosen.partner))
 
 
-def _launch_both(jobs: GradientJobs, written: Sequence[tuple[GradientJob, list[str]]]) -> GradientJob:
-    """兩份各開一次，回開成的第一份；都開不起來才丟錯。"""
+Written = tuple[GradientJob, list[str]]
+
+
+def _did_not_open(jobs: GradientJobs, job: GradientJob, error: Exception) -> bool:
+    """有離開碼、或還沒走到開服務就寫檔失敗＝確定沒開；逾時又查不出來的回假，可能真的在跑。"""
+    if isinstance(error, OSError):
+        return True
+    try:
+        return jobs._exit(job.job_id, 0) is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _launch_one(jobs: GradientJobs, written: Written, partner: GradientJob | None) -> GradientJob:
+    """只開一份。補進 ``partner`` 那一次的，確定沒開就把原因記在 ``partner``、清掉自己；沒有伴的照舊留一筆失敗的紀錄。"""
+    job, arguments = written
+    try:
+        opened = jobs._launch(job, "start", arguments, card=job.plan.request.gpu_index)
+    except (LaunchFailed, OSError) as error:
+        if partner is not None:
+            missed = _did_not_open(jobs, job, error)
+            _write_note(jobs, partner.job_id, _not_opened(job, str(error)) if missed else None)
+            if missed:
+                _drop(jobs, job.job_id)
+        raise
+    if partner is not None:
+        _write_note(jobs, partner.job_id, None)
+    return opened
+
+
+def _launch_both(jobs: GradientJobs, first: Written, second: Written) -> GradientJob:
+    """兩份各開一次，回開成的第一份；都開不起來才丟錯。送第一份之前先在它的紀錄記「第二份還沒送出」。"""
     opened: list[GradientJob] = []
     errors: list[Exception] = []
-    lost: tuple[GradientJob, Exception] | None = None
-    for job, arguments in written:
+    missed: list[GradientJob] = []
+    sent: list[str] = []
+    for (job, arguments), waiting in ((first, second[0]), (second, None)):
+        note = None if waiting is None else _not_opened(waiting, NOT_SENT_TEXT, sent=False)
+        if missed:  # 第一份確定沒開：原因先寫進第二份自己的紀錄，再送
+            note = _not_opened(missed[0], str(errors[0]))
+        job = job.model_copy(update={"not_opened": note})
         try:
             opened.append(jobs._launch(job, "start", arguments, card=job.plan.request.gpu_index))
         except (LaunchFailed, OSError) as error:
             _LOG.warning("同一次的兩份裡有一份沒開起來：%s", error)
             errors.append(error)
-            # 有離開碼、或還沒走到開服務就寫檔失敗＝確定沒開，清掉；逾時又查不出來的留著，可能真的在跑。
-            if isinstance(error, OSError) or jobs._exit(job.job_id, 0) is not None:
-                shutil.rmtree(jobs._dir(job.job_id), ignore_errors=True)
-                lost = (job, error)
+            if _did_not_open(jobs, job, error):
+                missed.append(job)
+                continue
+        sent.append(job.job_id)
+    if sent and not (missed and missed[0].job_id == first[0].job_id):  # 第一份送出了：換成第二份的結果
+        _write_note(jobs, first[0].job_id, _not_opened(missed[0], str(errors[-1])) if missed else None)
+    for job in missed:
+        _drop(jobs, job.job_id)
     if not opened:
         raise errors[0]
-    if lost is None:
-        return opened[0]
-    missed, reason = lost
-    kept = opened[0].model_copy(update={"not_opened": NotOpened(
-        card=missed.plan.request.gpu_index or 0, start_from=missed.start_from or {}, detail=str(reason))})
-    jobs._save(kept)
-    return kept
+    return jobs._job(opened[0].job_id)
 
 
-def job_extras(job: GradientJob, folder: Path | None, progress: Mapping[str, object] | None) -> dict[str, object]:
-    """工作檢視多的那幾格（指定了卡的才有）：哪一次、從哪種材料開始、現在交得出來的分數、同一次沒開起來的那一份。"""
-    score = None if folder is None else search_score(folder, progress)
-    return {**({} if job.start_from is None else {"group": job.group, "start_from": job.start_from, "score": score}),
-            **({} if job.not_opened is None else {"not_opened": job.not_opened.model_dump(mode="json")})}
+def job_extras(jobs: GradientJobs, job: GradientJob, folder: Path | None, progress: Mapping[str, object] | None,
+               state: str, groups: Groups) -> dict[str, object]:
+    """工作檢視多的那幾格（指定了卡的、或跟它同一次的舊紀錄才有）：哪一次、從哪種材料開始、分數、同一次沒開起來的那一份。
+
+    ``score``：``value`` 是現在給人看的分數，``final`` 是不是結果檔裡的最終分數；兩份都是最終的才比高低。搜尋跑完了、
+    結果檔卻讀不到分數的，``value`` 是 None、``unreadable`` 是真，不拿進度裡的分數頂替。"""
+    if job.start_from is None and job.job_id not in groups.joined:
+        return {}
+    note = groups.notes.get(job.job_id, job.not_opened)
+    written, value = final_score(folder)
+    ended = written or state in SEARCHED_STATES
+    if not ended and folder is not None:
+        value = search_score(folder, progress)
+    return {"group": job.group, "start_from": _old_start(jobs, job) if job.start_from is None else job.start_from,
+            "score": {"value": value, "final": ended and value is not None, "unreadable": ended and value is None},
+            **({} if note is None else {"not_opened": note.model_dump(mode="json")})}

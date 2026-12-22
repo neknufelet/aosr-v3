@@ -70,7 +70,8 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .pair-card pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:12px;font-family:var(--mono)}
 [data-page="gradient"] .repeat-ask{border:1px solid var(--warn);border-radius:3px;padding:8px 10px;margin:0 0 8px;font-size:13px}
 [data-page="gradient"] .repeat-ask p{margin:0 0 6px}
-[data-page="gradient"] .repeat-ask .actions{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+[data-page="gradient"] .repeat-ask .actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 6px}
+[data-page="gradient"] .repeat-ask .hint{margin:0}
 [data-page="gradient"] .repeat-ask button{padding:3px 10px;font-size:12.5px}
 /* 每一區：三種做法各幾區＋房間圖（顏色同「這間房貼什麼」：程式挑橘、指定青綠、保留灰） */
 [data-page="gradient"] #plan-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px}

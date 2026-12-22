@@ -2,7 +2,7 @@
 
 網頁那一層用正式的 ``GradientJobs.start(auto=True)`` 排（開服務換成假的，只記下命令列），小房間與小替身的夾具同
 ``test_material_gradient_cli``。兩份同時跑，核：都跑完、搜尋身分（資料夾名）不同、起點就是網頁說的那一組、
-用的是同一份替身（摘要相同、替身檔逐位不變）。起點含「不貼」；這間小房間的喇叭不在正中，左右不會配成對，
+用的是同一份替身（摘要相同、替身檔逐位不變），跑完再按一次網頁認得出兩份都跑過（它算的三個指紋要等於命令列真的寫下的）。起點含「不貼」；這間小房間的喇叭不在正中，左右不會配成對，
 成對的面怎麼換起點由 ``test_gui_second_start`` 考。
 
 命令列只換掉跟卡有關的三格（``--device``、``--gpu-index``、``--compute-check``），其餘照網頁給的；
@@ -20,8 +20,10 @@ from typing import cast
 import pytest
 
 from aosr.config.paths import config_path
+from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.gradient_start import RepeatFound
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign, write_design
 from aosr.physics.fem_reduced_receipt import receipt_path
@@ -89,3 +91,8 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
     assert folders[0].name != folders[1].name
     assert projects[0]["surrogate_manifest_sha256"] == projects[1]["surrogate_manifest_sha256"] and digest(slot) == before
     assert all((folder / "result.json").is_file() for folder in folders)
+    launcher.active.clear()
+    for command in commands:  # 真的服務由包一層的那支寫離開碼
+        write_exit(Path(command[command.index("--root") + 1]).parent / "steps" / "0.exit.json", StepExit(exit_code=0, finished_at=1.0))
+    with pytest.raises(RepeatFound, match="兩份都跑過了"):
+        jobs.start(NAME, GradientRequest(), auto=True, repeat="ask")

@@ -6,17 +6,19 @@
 // 搜尋本身已經跑完的狀態：兩份都到這裡才比分數。
 const SEARCHED = new Set(["searched", "endpoint_running", "endpoint_stopping", "endpoint_stopped", "endpoint_interrupted",
   "endpoint_failed", "endpoint_blocked", "done"]);
-const PAIR_BAD = new Set(["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked"]);
+const PAIR_BAD = new Set(["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked", "unknown"]);
 
 function groupOf(job) { return job.group || job.job_id; }
-function cardOf(job) { return job.plan.request.gpu_index; }
+function cardOf(job) { return job.plan.request.gpu_index ?? null; }
+// 沒指定卡就開的舊紀錄沒有卡號。
+function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
 
 // 這一跑所在的那一次：兩份、或一份加上沒開起來的那一份；只有自己一份時是空的（畫面照舊）。
 function pairOf(jobId) {
   const chosen = knownJobs.find((job) => job.job_id === jobId);
   if (!chosen) return [];
   const members = knownJobs.filter((job) => groupOf(job) === groupOf(chosen))
-    .sort((a, b) => cardOf(a) - cardOf(b) || a.created_at - b.created_at);
+    .sort((a, b) => (cardOf(a) ?? -1) - (cardOf(b) ?? -1) || a.created_at - b.created_at);
   return members.length > 1 || chosen.not_opened ? members : [];
 }
 
@@ -27,16 +29,23 @@ function namesText(names) {
 }
 
 function startFromText(from) { return namesText(Object.values(from || {}).map(brief)); }
+// 每一面從哪種材料開始；舊紀錄算不出來的照講。
+function startLine(from) { return Object.keys(from || {}).length ? `從 ${startFromText(from)} 開始` : "起點未記錄"; }
 
-// 分數用伺服器算好的那一格（換過材料之後的）；沒指定卡的跑沒有那一格，照舊用進度裡的。
+// 給人看的分數：伺服器給了就照它（跑完的是結果檔裡的最終分數，讀不到就是沒有）；一張卡的電腦沒有那一格，照舊用進度裡的。
 function lastValue(job) {
-  const value = "score" in job ? job.score : job.progress ? job.progress.last_value : null;
+  const value = job.score ? job.score.value : job.progress ? job.progress.last_value : null;
   return Number.isFinite(value) ? value : null;
 }
 
-// 兩份都跑完、都有分數才標；一樣就兩份都講一樣。
+function scoreText(job) {
+  const value = lastValue(job);
+  return value !== null ? value.toFixed(4) : job.score && job.score.unreadable ? "讀不到結果" : "還沒有";
+}
+
+// 兩份都跑完、都讀得到最終分數才標；一樣就兩份都講一樣。
 function betterOf(members) {
-  if (members.length < 2 || !members.every((job) => SEARCHED.has(job.state) && lastValue(job) !== null)) return null;
+  if (members.length < 2 || !members.every((job) => SEARCHED.has(job.state) && job.score && job.score.final)) return null;
   const best = Math.min(...members.map(lastValue));
   const winners = members.filter((job) => lastValue(job) === best);
   return winners.length === 1 ? winners[0].job_id : "same";
@@ -49,16 +58,15 @@ function ranFor(job) {
 }
 
 function pairCard(job, better) {
-  const value = lastValue(job);
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
   const button = (id, text, shown, action, css) => shown
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
-  return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id},
-    el("h3", {text: `卡 ${cardOf(job) + 1}`}),
-    el("p", {class: "pair-from", text: `從 ${startFromText(job.start_from)} 開始`}),
+  return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id, "data-card": cardText(cardOf(job))},
+    el("h3", {text: cardText(cardOf(job))}),
+    el("p", {class: "pair-from", text: startLine(job.start_from)}),
     el("p", {class: "pair-state" + (PAIR_BAD.has(job.state) ? " notice" : ""), text: job.state_text}),
     el("p", {class: "pair-progress", text: [rounds, ranFor(job)].filter(Boolean).join(" · ")}),
-    el("p", {class: "pair-score"}, el("span", {text: "分數 "}), el("b", {text: value === null ? "還沒有" : value.toFixed(4)}),
+    el("p", {class: "pair-score"}, el("span", {text: "分數 "}), el("b", {text: scoreText(job)}),
       better === job.job_id ? el("span", {class: "pair-better", text: "較好（分數較低）"}) :
         better === "same" ? el("span", {class: "pair-same", text: "兩份一樣"}) : null),
     el("p", {class: "actions"},
@@ -74,13 +82,37 @@ function openDetail(jobId) {
   byId("job-block").scrollIntoView({block: "start"});
 }
 
-function missingCard(missing) {
-  return el("div", {class: "pair-card missing", "data-job": ""},
-    el("h3", {text: `卡 ${missing.card + 1}`}),
-    el("p", {class: "pair-from", text: `從 ${startFromText(missing.start_from)} 開始`}),
-    el("p", {class: "pair-state notice", text: "沒開起來，另一份照跑"}),
-    el("p", {class: "hint", text: "再按一次「開始挑材料」可以補開這一份。"}),
+// 沒真的開始的那一份：開不起來、或還沒送出網頁就中斷。另一份還在跑、或跑完了，再按一次才補得進同一次。
+function missingText(missing) { return missing.job_id ? "還沒送出" : "沒開起來"; }
+
+function missingCard(missing, other) {
+  const running = ["checking", "searching", "stopping"].includes(other.state);
+  return el("div", {class: "pair-card missing", "data-job": "", "data-card": cardText(missing.card)},
+    el("h3", {text: cardText(missing.card)}),
+    el("p", {class: "pair-from", text: startLine(missing.start_from)}),
+    el("p", {class: "pair-state notice", text: missingText(missing) + (running ? "，另一份照跑" : "")}),
+    running || SEARCHED.has(other.state) ? el("p", {class: "hint", text: "再按一次「開始挑材料」可以補開這一份。"}) : null,
     el("details", {}, el("summary", {text: "原因"}), el("pre", {text: missing.detail})));
+}
+
+// 並排那一塊每 5 秒整塊重畫：先記住焦點在哪一份的哪一顆，畫好放回去。按鈕已經不該出現時落在同一份的「看細節」，不跳到別份。
+let heldSpot = null;  // 送出動作時按鈕會先停用、焦點就掉了，所以先記著
+function pairSpot() {
+  const at = document.activeElement;
+  const card = at && at.closest("#pair-cards .pair-card");
+  if (card) return {job: card.dataset.job, card: card.dataset.card, action: at.dataset.action || (at.tagName === "SUMMARY" ? "reason" : "open")};
+  return !at || at === document.body ? heldSpot : null;  // 人已經移到別處：不搶回來
+}
+
+function restoreSpot(spot) {
+  if (!spot) return;
+  const cards = [...byId("pair-cards").children];
+  // 沒開起來的那一份補開了就換成有代號的，照卡找。
+  const card = cards.find((item) => spot.job && item.dataset.job === spot.job) || (spot.job ? null : cards.find((item) => item.dataset.card === spot.card));
+  if (!card) return;
+  const target = card.querySelector(spot.action === "reason" ? "summary" : `button[data-action=${spot.action}]`)
+    || card.querySelector("button[data-action=open], summary");
+  target.focus({preventScroll: true});
 }
 
 function showPair() {
@@ -94,13 +126,16 @@ function showPair() {
   byId("pair-title").textContent = `這一次：${members[0].scheme_id}`;
   const better = betterOf(members);
   const missing = members.length === 1 ? members[0].not_opened : null;
+  const spot = pairSpot();
   // 點開看原因的那一格不要被每 5 秒的更新關掉。
   const open = Boolean(byId("pair-cards").querySelector(".missing details[open]"));
-  byId("pair-cards").replaceChildren(...members.map((job) => pairCard(job, better)), ...(missing ? [missingCard(missing)] : []));
+  byId("pair-cards").replaceChildren(...members.map((job) => pairCard(job, better)), ...(missing ? [missingCard(missing, members[0])] : []));
   if (open && missing) byId("pair-cards").querySelector(".missing details").open = true;
+  restoreSpot(spot);
 }
 
 async function pairAction(jobId, action) {
+  heldSpot = {job: jobId, card: null, action};
   say("pair-message", "送出中…");
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
   const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message");
@@ -109,6 +144,7 @@ async function pairAction(jobId, action) {
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來
+  heldSpot = null;
   await refreshJob();
 }
 
@@ -123,16 +159,21 @@ function groupRows(jobs) {
 
 function hideRepeat() { byId("repeat-ask").hidden = true; }
 
+// 每一種選法下面寫它會開哪幾份，按下去時把那幾份帶回去：伺服器這一刻分到的不一樣就不開、照現在的再問一次。
 function askRepeat(message, repeat) {
+  const runs = repeat.runs || {};
+  const will = (listed) => listed && listed.length ? el("span", {class: "hint", text: runsLine(listed)}) : null;
   const choice = (id, text, css, action) => el("button", {type: "button", id, class: css, text, on: {click: action}});
   const done = repeat.done[0];
-  const ran = knownJobs.find((job) => job.job_id === done.job_id);
-  const text = repeat.done.length === 1 && repeat.fresh.length && ran && ran.start_from
+  const ran = done && knownJobs.find((job) => job.job_id === done.job_id);
+  const text = repeat.done.length === 1 && repeat.fresh.length && ran && Object.keys(ran.start_from || {}).length
     ? message.replace("其中一份", `從 ${startFromText(ran.start_from)} 開始的那份`) : message;
-  byId("repeat-ask").replaceChildren(el("p", {text: `${text}。`}), el("p", {class: "actions"},
-    repeat.fresh.length ? choice("repeat-new", "只跑沒跑過的", "primary", () => start("new")) : null,
-    choice("repeat-all", "照樣再跑", null, () => start("all")),
-    choice("repeat-open", "看跑過的", "quiet", () => { hideRepeat(); selectJob(done.job_id); }),
+  // 沒有一份跑過（按下去那一刻空著的卡變了）：只剩「照這樣開始」。
+  const again = choice("repeat-all", done ? "照樣再跑" : "照這樣開始", done ? null : "primary", () => start("all", runs.all));
+  byId("repeat-ask").replaceChildren(el("p", {text: `${text}。`}),
+    done && repeat.fresh.length ? el("p", {class: "actions"}, choice("repeat-new", "只跑沒跑過的", "primary", () => start("new", runs.new)), will(runs.new)) : null,
+    el("p", {class: "actions"}, again, will(runs.all)), el("p", {class: "actions"},
+    done ? choice("repeat-open", "看跑過的", "quiet", () => { hideRepeat(); selectJob(done.job_id); }) : null,
     choice("repeat-cancel", "不跑了", "quiet", hideRepeat)));
   byId("repeat-ask").hidden = false;
 }

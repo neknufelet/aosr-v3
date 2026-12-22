@@ -46,18 +46,31 @@ class JobStep(BaseModel):
 
 
 class NotOpened(BaseModel):
-    """同一次按下去的兩份裡沒開起來的那一份（#2081）：它的資料夾已經清掉，原因記在開成的那一份。"""
+    """同一次的兩份裡沒開起來的那一份（#2081），記在另一份上。``job_id`` 只有「還沒送出」才有：送第一份之前先記下
+    第二份準備好的資料夾，送出後就拿掉；中途關站時留著，重開看得出第二份還沒送出。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     card: int = Field(ge=0)
     start_from: dict[str, str]
     detail: str
+    job_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
+
+
+class StartedWith(BaseModel):
+    """這一跑用的三樣：替身摘要、計算程式指紋、完整設定指紋（命令列也各記一格在 ``project.json``）。同樣輸入、三樣也相同，
+    再跑才會得到一樣的結果。替身摘要讀不到、設定接不上材料時是 None。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    surrogate: str | None
+    program: str
+    settings: str | None
 
 
 class GradientJob(BaseModel):
-    """``batch``、``start_from``、``not_opened`` 只有指定了卡的搜尋才有（#2081），沒有時不寫進存檔：舊的紀錄照樣讀得到。
+    """``batch`` 起的四格只有兩張卡的電腦才會有（#2081），沒有時不寫進存檔：舊的紀錄照樣讀得到。
 
-    ``batch`` 相同的是同一次（兩份不同起點）；沒有這一格的自己一組。``start_from`` 是每一面從哪種材料開始（顯示名）。"""
+    ``batch`` 相同的是同一次（兩份不同起點）；沒有這一格的自己一組。``start_from`` 是每一面從哪種材料開始（顯示名）。
+    ``started_with`` 是開跑那一刻網頁算的那三樣：命令列還沒寫 ``project.json`` 之前靠它比是不是同一個搜尋。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     schema_version: Literal["aosr.gui.gradient_job.v1"] = JOB_VERSION
@@ -70,6 +83,7 @@ class GradientJob(BaseModel):
     batch: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)
     start_from: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
     not_opened: NotOpened | None = Field(default=None, exclude_if=lambda value: value is None)
+    started_with: StartedWith | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def group(self) -> str:

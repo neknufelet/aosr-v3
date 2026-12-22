@@ -188,10 +188,11 @@ function showTwoRuns() {
   }
   const [one, two] = auto.runs.map((run) => run.start);
   const same = two.filter((id, index) => id !== null && id === one[index]).length;
-  line.replaceChildren(el("span", {class: "grow", text:
-    auto.runs.map((run) => `卡 ${run.card + 1} 從 ${startsText(run.start)}`).join("、") + " 開始" +
-    (same ? `（${same} 區兩張一樣）` : "")}));
+  line.replaceChildren(el("span", {class: "grow", text: runsLine(auto.runs) + (same ? `（${same} 區兩張一樣）` : "")}));
 }
+
+// 會開哪幾份：哪張卡、從哪種材料開始。
+function runsLine(runs) { return runs.map((run) => `卡 ${run.card + 1} 從 ${startsText(run.start)}`).join("、") + " 開始"; }
 
 // 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到自動）。
 // 這一次沒有卡的資料而之前有：選項與選的卡都留著，忙碌照整機算（不猜哪張空著），開跑時伺服器會再數一次卡。
@@ -681,8 +682,9 @@ window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
 
 // ---- 4. 開跑（沒有替身時伺服器自己先準備並接續開跑） ----
 
-function startPayload(repeat) {
-  const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {})};
+function startPayload(repeat, seen) {
+  const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {}),
+    ...(seen ? {seen} : {})};
   // 預算兩格只有跟這一份的預設值不同時才送；若預設還沒回來但使用者已先打字，仍要照送（#1742 審查 A7）。
   const haveDefaults = Boolean(surrogateFor && surrogateFor.scheme === schemeId && surrogateFor.seq === planSeq && surrogateDefaults);
   if (haveDefaults || budgetTyped) {
@@ -698,8 +700,8 @@ function startPayload(repeat) {
   return body;
 }
 
-// repeat：同樣的搜尋跑過了怎麼辦（ask 先問、new 只跑沒跑過的、all 照樣再跑）。
-async function start(repeat = "ask") {
+// repeat：同樣的搜尋跑過了怎麼辦（ask 先問、new 只跑沒跑過的、all 照樣再跑）；seen：提醒那一格列給人看的那幾份。
+async function start(repeat = "ask", seen = null) {
   hideRepeat();
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq;
@@ -709,7 +711,7 @@ async function start(repeat = "ask") {
   byId("start").disabled = true;
   const version = lastPreview.input_version;
   const checked = version ? `?checked=${encodeURIComponent(version)}` : "";
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start${checked}`, startPayload(repeat), "start-message", wanted);
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start${checked}`, startPayload(repeat, seen), "start-message", wanted);
   if (!reply.ok) {
     if (target !== schemeId) return;
     refreshStart();
@@ -789,16 +791,19 @@ async function refreshJobs() {
   showPair();
   if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
   const body = el("tbody");
-  const LIST_BAD = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked"];
+  const LIST_BAD = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked", "unknown"];
   for (const group of groupRows(jobs)) {
     const shown = group.find((job) => job.job_id === selectedJob);
     const job = shown || group[group.length - 1];
-    const states = group.length === 1 ? [el("td", {text: job.state_text, class: LIST_BAD.includes(job.state) ? "notice" : null})] :
+    const missing = group.length === 1 ? job.not_opened : null;  // 另一份沒真的開始：清單也要看得出來
+    const alone = group.length === 1 && !missing;
+    const states = alone ? [el("td", {text: job.state_text, class: LIST_BAD.includes(job.state) ? "notice" : null})] :
       [el("td", {}, ...pairOf(job.job_id).map((item) => el("span", {class: "block" + (LIST_BAD.includes(item.state) ? " notice" : ""),
-        text: `卡 ${cardOf(item) + 1}：${item.state_text}`})))];
+        text: `${cardText(cardOf(item))}：${item.state_text}`})),
+      missing ? el("span", {class: "block notice", text: `${cardText(missing.card)}：${missingText(missing)}`}) : null)];
     body.append(el("tr", {"data-job": job.job_id, class: shown ? "selected" : null},
       el("td", {text: when(job.created_at)}), el("td", {text: job.scheme_id}), ...states,
-      el("td", {}, el("button", {type: "button", text: group.length === 1 ? "看這一跑" : "看這一次", on: {click: () => selectJob(job.job_id)}}))));
+      el("td", {}, el("button", {type: "button", text: alone ? "看這一跑" : "看這一次", on: {click: () => selectJob(job.job_id)}}))));
   }
   const head = el("tr", {}, ...["開始", "方案", "狀態", ""].map((text) => el("th", {text})));
   byId("job-list").replaceChildren(el("table", {}, el("thead", {}, head), body));
@@ -893,7 +898,7 @@ function searchingWords(job) {
 
 function progressLines(job, detail) {
   const summary = searchingWords(job);
-  const lines = job.start_from ? [`卡 ${cardOf(job) + 1}，從 ${startFromText(job.start_from)} 開始`] : [];
+  const lines = job.start_from ? [`${cardText(cardOf(job))}，${startLine(job.start_from)}`] : [];
   if (summary) lines.push(summary);
   if (detail && detail.descent_steps === 0 && job.state === "searching") {
     lines.push(`往下走（上限 ${job.max_steps} 步）：這一段整段算完才一次記帳，正在算；算完會直接跳到實際走了幾步`);
@@ -907,6 +912,7 @@ function progressLines(job, detail) {
     lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
     if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
+    else if (job.score && job.score.unreadable) lines.push("分數：讀不到結果");
     if (progress.stop_reason) lines.push(`停止原因：${progress.stop_reason}`);
     if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${progress.message}`);
     lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
@@ -989,7 +995,7 @@ function showJob(job, detail, detailError) {
   if (job.scheme_id === schemeId && job.state === "surrogate_refused") {
     triggerRefusedPreview(job.job_id);
   }
-  byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.start_from ? `卡 ${cardOf(job) + 1}，` : ""}${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
+  byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.start_from ? `${cardText(cardOf(job))}，` : ""}${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
   byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked"].includes(job.state) ? "notice" : "";
   const lines = progressLines(job, detail);

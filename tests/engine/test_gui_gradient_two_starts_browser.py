@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Request, expect
+from playwright.sync_api import Browser, Page, Request, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
@@ -223,4 +223,170 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
         assert len(launcher.launched) == 2 and not any("auto_cards" in body or "gpu_index" in body for body in sent)
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+# ---- 審查第 1 輪 ----
+
+@pytest.mark.parametrize("card", [None, 1])
+def test_an_old_run_beside_a_new_one_is_judged_by_its_result(browser: Browser, tmp_path: Path, card: int | None) -> None:
+    """R1：抓舊紀錄（沒有卡號、沒記起點）併排時寫出「卡 NaN」、起點空著，或拿進度分數（5.9）比、把較差的標成較好。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    _known(data_dir)
+    old = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=card))
+    _done(data_dir, launcher, old, 3.1)
+    path = data_dir / "gradient" / str(old["job_id"]) / "job.json"
+    kept = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("start_from", "started_with")}
+    path.write_text(json.dumps(kept), encoding="utf-8")
+    fresh = _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True, repeat="new")
+    _done(data_dir, launcher, fresh, 3.25)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={old['job_id']}", fake_clock=True) as watched:
+        page = watched.page
+        mine = page.locator(f".pair-card[data-job='{old['job_id']}']")
+        expect(mine.locator(".pair-better")).to_have_text("較好（分數較低）")
+        expect(page.locator(".pair-better")).to_have_count(1)
+        expect(mine.locator(".pair-score b")).to_have_text("3.1000")
+        expect(mine.locator("h3")).to_have_text("卡未指定" if card is None else "卡 2")
+        starts = page.locator(".pair-from").all_inner_texts()
+        assert len(set(starts)) == 2 and all(start.startswith("從 ") and len(start) > len("從  開始") for start in starts), starts
+        expect(page.locator("#job-list tbody")).to_contain_text("卡未指定：搜尋做完了" if card is None else "卡 2：搜尋做完了")
+        expect(page.locator("#job-progress")).to_contain_text("目前合分（越小越好）：3.1000")
+        assert "NaN" not in page.locator("body").inner_text()
+        _shot(page, f"old-run-{'no-card' if card is None else 'card'}")
+        kept["plan"]["presets"] = ["沒這一款"] * len(kept["plan"]["presets"])
+        path.write_text(json.dumps(kept), encoding="utf-8")
+        _tick(page)
+        expect(mine.locator(".pair-from")).to_have_text("起點未記錄")
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+@pytest.mark.parametrize("content", ["{", "{}"])
+def test_an_unreadable_result_is_not_compared(browser: Browser, tmp_path: Path, content: str) -> None:
+    """N1：抓結果檔壞了就拿進度裡的分數判誰較好；讀不到就不標，那一份寫「讀不到結果」。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    _known(data_dir)
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True)
+    first, second = _by_card(data_dir, launcher)
+    for run, value in ((first, 3.0), (second, 3.1)):
+        _done(data_dir, launcher, run, value)
+    next((data_dir / "gradient" / str(first["job_id"])).rglob(folder_files.RESULT_FILE)).write_text(content, encoding="utf-8")
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={view['job_id']}", fake_clock=True) as watched:
+        page = watched.page
+        scores = page.locator("#pair-cards .pair-score b")
+        expect(scores).to_have_text(["讀不到結果", "3.1000"])
+        expect(page.locator(".pair-better, .pair-same")).to_have_count(0)
+        expect(page.locator("#job-progress")).to_contain_text("分數：讀不到結果")
+        _shot(page, "result-unreadable")
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_the_question_is_asked_again_when_a_card_frees_up(browser: Browser, tmp_path: Path) -> None:
+    """R2：抓提醒列一份、按下去開兩份；空著的卡變了就不開，列出新的再問一次，再按才開。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    _known(data_dir)
+    _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True)
+    first, second = _by_card(data_dir, launcher)
+    _done(data_dir, launcher, second, 3.1)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.locator("#start").click()
+        ask = page.locator("#repeat-ask")
+        expect(ask).to_contain_text("這一份跑過了")
+        listed = ask.inner_text()
+        assert "卡 2 從" in listed and "卡 1 從" not in listed, listed
+        _shot(page, "repeat-lists-runs")
+        _done(data_dir, launcher, first, 3.4)
+        page.locator("#repeat-all").click()
+        expect(ask).to_contain_text("能用的卡剛變了，還沒開跑；兩份都跑過了")
+        expect(ask).to_contain_text("卡 1 從")
+        assert len(launcher.launched) == 2
+        _shot(page, "repeat-changed")
+        page.locator("#repeat-all").click()
+        expect(ask).to_be_hidden()
+        expect(page.locator("#job-list tbody tr")).to_have_count(2)
+        assert _cards_used(launcher)[2:] == [0, 1]
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def _tab_to(page: Page, selector: str) -> None:
+    for _ in range(80):
+        if page.locator(f"{selector}:focus").count():
+            return
+        page.keyboard.press("Tab")
+    raise AssertionError(f"按 Tab 走不到 {selector}")
+
+
+def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, tmp_path: Path) -> None:
+    """R6：抓每 5 秒更新後焦點掉回頁首（按 Enter 沒反應）、或跳到另一份的按鈕；停掉的那份按鈕不見了就落在同一張卡上。"""
+    data_dir, launcher = _data(tmp_path), PickyLauncher(refuse=[1])
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#two-runs-line")).to_be_visible()
+        page.locator("#start").click()
+        _tab_to(page, ".pair-card.missing summary")
+        page.keyboard.press("Enter")  # 用鍵盤點開原因
+        _tick(page)
+        expect(page.locator(".pair-card.missing summary")).to_be_focused()
+        expect(page.locator(".pair-card.missing pre")).to_be_visible()
+        launcher.refuse.clear()
+        page.locator("#start").click()
+        cards = page.locator("#pair-cards .pair-card")
+        expect(page.locator(".missing")).to_have_count(0)
+        first, second = _by_card(data_dir, launcher)
+        folders = [_running(data_dir, run, 12, 3.2) for run in (first, second)]
+        _tick(page)
+        expect(cards.nth(1)).to_contain_text("做完 12 輪")
+        _tab_to(page, f".pair-card[data-job='{second['job_id']}'] [data-action=stop]")
+        _tick(page)
+        expect(cards.nth(1).locator("[data-action=stop]")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#pair-message")).to_contain_text("已送出停止")
+        assert [(folder / folder_files.STOP_FILE).is_file() for folder in folders] == [False, True]
+        expect(cards.nth(1).locator("[data-action=stop]")).to_be_focused()  # 送出後停用過，也要放回來
+        _finish(data_dir, launcher, second, 1, error="考卷：停不下來就壞了")
+        _tick(page)
+        expect(cards.nth(1).locator("[data-action=stop]")).to_have_count(0)
+        expect(cards.nth(1).locator("[data-action=open]")).to_be_focused()
+        page.locator("#scheme-pick").focus()
+        _tick(page)
+        expect(page.locator("#scheme-pick")).to_be_focused()  # 人已經移到別處：不搶回來
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: Browser, tmp_path: Path) -> None:
+    """R4、R5：抓重開後清單看不出第二份還沒送出；一份查不到就整張清單讀不到，或還讓人再開。"""
+    data_dir, launcher = _data(tmp_path), PickyLauncher()
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest(), auto=True)
+    first, second = _by_card(data_dir, launcher)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={view['job_id']}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
+        launcher.late.add(1)
+        _tick(page)
+        rows = page.locator("#job-list tbody tr")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("卡 1：開跑前核對中")
+        expect(rows).to_contain_text("卡 2：一時查不到有沒有在跑")
+        expect(page.locator("#start")).to_be_disabled()
+        _shot(page, "second-unknown")
+        # 第二份準備好了、還沒送出站台就中斷的樣子：第一份的紀錄記著它，它自己的資料夾沒有紀錄檔
+        launcher.late.clear()
+        launcher.active.discard(str(cast(list[Record], second["steps"])[0]["unit"]))
+        path = data_dir / "gradient" / str(first["job_id"]) / "job.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["not_opened"] = {"card": 1, "start_from": second["start_from"], "detail": "網頁中斷了，這一份還沒送出。", "job_id": second["job_id"]}
+        (data_dir / "gradient" / str(second["job_id"]) / "job.json").unlink()
+        path.write_text(json.dumps(document), encoding="utf-8")
+        _tick(page)
+        expect(page.locator(".pair-card.missing")).to_contain_text("還沒送出，另一份照跑")
+        expect(rows).to_contain_text("卡 2：還沒送出")
+        expect(page.locator("#start")).to_be_enabled()
+        _shot(page, "second-not-sent")
+        page.locator("#start").click()
+        expect(page.locator(".pair-card.missing")).to_have_count(0)
+        expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
+        expect(rows).to_have_count(1)
+        assert _cards_used(launcher) == [0, 1, 1] and len(list((data_dir / "gradient").glob("*/job.json"))) == 2
+        watched.console_errors[:] = [text for text in watched.console_errors if "503" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
