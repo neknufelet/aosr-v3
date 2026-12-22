@@ -24,6 +24,7 @@ from aosr.materials import construction
 from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction_diff import ConstructionTemplate, build_template, surface_impedance_from_parameters
 from aosr.materials.construction_models import SurfaceMaterial
+from tests.engine import _perforated_tube_cases as tube_cases
 
 # 20 Hz～8 kHz 對數取樣，涵蓋空腔共振與多孔材外推區；角度用無規入射那一格（Paris，0～90 度不含 90）。
 FREQUENCIES = np.geomspace(20., 8000., 61)
@@ -271,13 +272,53 @@ def table_hits(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
     return rows
 
 
+def tube(air: PhysicsConstants) -> dict[str, object]:
+    """#2076 一般圓孔板圓管黏性解：產品入口的阻抗與可微入口的梯度，父考卷拿獨立公式比。
+
+    梯度是板＋空腔剛背那筆的 Re Z／ρc、Im Z／ρc 對板厚、孔徑、孔距，乘參數值成無量綱 p·dZ/dp。
+    """
+    ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
+    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+    frequencies = jnp.asarray(tube_cases.FREQUENCIES)
+
+    def normal(document: dict[str, object], axis: jax.Array) -> dict[str, object]:
+        return _bits(construction.surface_impedance(adapter.validate_python(document), axis, air=air, ranges=ranges)[0])
+
+    rows: dict[str, object] = {
+        "cavity": normal(tube_cases.PANEL_CAVITY, frequencies),
+        "full_100": normal(tube_cases.PANEL_MELAMINE_CAVITY, jnp.asarray([100.])),
+        **{"wide_" + name: normal(document, frequencies) for name, document in tube_cases.WIDE_SHEETS.items()},
+    }
+    names = tuple(f"layer1.{field}" for field in tube_cases.GRADIENT_FIELDS)
+    template = build_template(adapter.validate_python(tube_cases.PANEL_CAVITY), frequencies, air=air, ranges=ranges,
+                              variables=names)
+    base = template.baseline_parameters()
+    gradients: list[dict[str, object]] = []
+    for frequency in tube_cases.GRADIENT_FREQUENCIES:
+        for part, take in (("real", jnp.real), ("imag", jnp.imag)):
+            def loss(parameters: Parameters, frequency: float = frequency,
+                     take: Callable[[jax.Array], jax.Array] = take) -> jax.Array:
+                z = surface_impedance_from_parameters(template, parameters, jnp.asarray([frequency]), air=air)
+                return jnp.sum(take(z)) / air.rho_c
+            automatic = jax.jit(jax.grad(loss))(base)
+            for name in names:
+                gradients.append({"frequency": frequency, "part": part, "field": name.split(".", 1)[1],
+                                  "value": float(base[name]), "automatic_scaled": float(automatic[name] * base[name])})
+    rows["gradients"] = gradients
+    return rows
+
+
 def main() -> None:
     mode, output, extra = sys.argv[1:]
     air = load_physics_constants(config_path("physics_constants.toml"))
-    templates = _templates(air, json.loads(Path(extra).read_text()))
-    actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,
-               "rejections": rejections, "perturb": perturb, "table_hits": table_hits}
-    result = {"dtype": str(jnp.asarray(0.).dtype), "rows": actions[mode](templates, air)}
+    if mode == "tube":
+        rows: object = tube(air)
+    else:
+        templates = _templates(air, json.loads(Path(extra).read_text()))
+        actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,
+                   "rejections": rejections, "perturb": perturb, "table_hits": table_hits}
+        rows = actions[mode](templates, air)
+    result = {"dtype": str(jnp.asarray(0.).dtype), "rows": rows}
     Path(output).write_text(json.dumps(result, allow_nan=False))
 
 
