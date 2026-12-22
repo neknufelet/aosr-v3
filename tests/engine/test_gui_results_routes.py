@@ -362,6 +362,18 @@ def test_rerun_problems_keep_one_per_line() -> None:
 
 
 
+@pytest.mark.parametrize(("noted", "label", "baseline_for"), [
+    ({"zone_baseline_for": "c" * 32}, "原牆計算", "c" * 32), ({}, "", ""), ({"zone_baseline_for": 7}, "", "")])
+def test_a_baseline_row_says_which_design_run_it_was_made_for(tmp_path: Path, result: SchemeResult, noted: dict[str, object],
+                                                              label: str, baseline_for: str) -> None:
+    """原牆基準那一列帶出是替哪一跑設計算的（04 靠它對回母房）；不是基準、或紀錄寫壞的是空字串，不是 null。"""
+    with _client(tmp_path) as client:
+        run = tmp_path / "runs" / f"{_files(tmp_path, result)}.json"
+        run.write_text(json.dumps(json.loads(run.read_text(encoding="utf-8")) | noted), encoding="utf-8")
+        row, = client.get("/api/results").json()["results"]
+    assert row["baseline_for"] == baseline_for and (row["calculation_label"] == "原牆計算") == bool(label)
+
+
 def _slow_listing(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threading.Event]:
     """清單解析卡在工作鎖裡面（真的持鎖那一段），等考卷放行；回傳「已卡住」與「放行」兩個旗號。"""
     entered, release = threading.Event(), threading.Event()

@@ -13,6 +13,12 @@ source = "人工"
 reason = "首頁共用頁殼與切頁入口。"
 
 [[map]]
+paths = ["src/aosr/gui/static/finish_steps.js"]
+tests = ["tests/engine/test_gui_finish_steps_browser.py", "tests/engine/test_gui_results_page_browser.py", "tests/engine/test_gui_room_menu_browser.py", "tests/engine/test_gui_nav_running_browser.py", "tests/engine/test_gui_input_results_drawer_browser.py"]
+source = "人工"
+reason = "三步收尾頁底與房間選單第一層，04 結果和每一頁右上角共用。"
+
+[[map]]
 paths = ["src/aosr/gui/static/home.js", "src/aosr/gui/static/input_steps.js", "src/aosr/gui/static/setup_tabs.js", "src/aosr/gui/static/check_state.js"]
 tests = ["tests/engine/test_gui_input_*", "tests/engine/test_gui_home*", "tests/engine/test_gui_zone_page_entry_browser.py"]
 source = "人工"

@@ -1,6 +1,6 @@
 """真瀏覽器考 03 貼什麼左欄收乾淨（#1742）：
 ① 沒有替身時「開始挑材料」可按、小字在、頁面沒有任何路徑字、沒有「原本的房間」與替身大表；
-② 按下去按鈕下顯示「先準備中」，頂端正在算出現「挑材料中（先準備）」且連回 /gradient?scheme=<方案>；
+② 按下去按鈕下顯示「先準備中」，房間名旁的小方點與選單第一層講「正在最佳化材料」且連回 /gradient?scheme=<方案>；
 ③ 準備失敗左欄一句白話、沒有路徑、失敗細節的「輸出最後幾行」預設收起；
 ④ 有替身時小字不出現。
 
@@ -157,7 +157,7 @@ def test_no_surrogate_left_column_clean_start_enabled_and_hint_shown(browser: Br
 
 
 def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Browser, tmp_path: Path) -> None:
-    """② 按下去顯示「先準備中」，頂端那條出現「挑材料中（先準備）」且點了回 /gradient?scheme=<方案>。"""
+    """② 按下去顯示「先準備中」，小方點與選單第一層跟著講、點了回 /gradient?scheme=<方案>。"""
     data_dir = _data(tmp_path, surrogate=False)
     state: dict[str, object] = {"prepare": None, "builds": [], "busy": None}
     sent_bodies: list[dict[str, object]] = []
@@ -199,9 +199,12 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
         expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 12/1000")
         expect(page.locator("#stop-prepare")).to_be_visible()
         _tick(page)
-        top = page.locator("#top-running")
-        expect(top).to_have_text(f"正在算 {NAME} · 挑材料中（先準備）　回去看 ▸")
-        expect(top).to_have_attribute("href", f"/gradient?scheme={NAME}")
+        # #2089（定稿第六節）：這一間自己在最佳化材料，頂列不再另寫「正在算 …」，改成房間名旁的小方點＋選單第一層。
+        expect(page.locator("#top-running")).to_have_count(0)
+        expect(page.locator("#room-menu-button .room-dot")).to_have_count(1)
+        page.locator("#room-menu-button").click()
+        expect(page.locator("#room-menu .room-me span")).to_have_text("正在最佳化材料")
+        expect(page.locator("#room-menu .room-direct")).to_have_attribute("href", f"/gradient?scheme={NAME}")
 
 
 def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(browser: Browser, tmp_path: Path) -> None:

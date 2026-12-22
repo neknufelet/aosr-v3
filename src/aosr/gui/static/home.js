@@ -1,4 +1,4 @@
-/* 頂條房間名字那顆選單（「打開別間 ▸」）每份方案底下那一句白話（#1134 起由伺服器排好，/api/home 的 schemes）。#1265 單元 5c 拿掉 #home
+/* 頂條房間名字那顆選單（「切換別間 ▸」）每份方案底下那一句白話（#1134 起由伺服器排好，/api/home 的 schemes）。#1265 單元 5c 拿掉 #home
    兩張大卡後，這一支只剩填那一句：名字照舊叫 refreshHome（存檔、另存、從範本開新的之後都叫它）。 */
 function homeElement(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -42,15 +42,31 @@ function closeBarBoxes() {
   for (const id of ["scheme-menu", "template-box"]) $(id).hidden = true;
   $("scheme-menu-button").setAttribute("aria-expanded", "false");
 }
-// 「打開別間 ▸」：選單打開時收著，按了才列出方案（新到舊）與「救回刪掉的」。
+// 「切換別間 ▸」：選單打開時收著，按了才列出別間（新到舊）。
 function showOtherSchemes(shown) {
   $("other-schemes").hidden = !shown;
   $("open-other").setAttribute("aria-expanded", String(shown));
+  $("open-other").firstChild.textContent = shown ? "切換別間 ▾" : "切換別間 ▸";
+  if (shown) fillSchemeStatus();
 }
-// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：複製這一間、打開別間、刪掉這一間都在它底下；「開新房間」是旁邊自己一顆（12-01）。
+// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）；「開新房間」是旁邊自己一顆（12-01）。選單第一層只有這一間：到哪了、三步、
+// 一顆直達（#2089，finish_steps.js 的 renderCard，每一頁同一份）；別間收在分隔線下，最底是複製一份、刪掉、救回刪掉的。
 function renderSchemeName() {
   $("scheme-name").textContent = $("save-id").value;
   for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;
+  if ($("home-schemes").dataset.opened !== (openedId ?? "")) drawSchemeMenu();  // 換了一間：剛離開的那一間要進清單、開著的要出清單
+  renderRoomNow();
+}
+// 這一間收尾到哪（04 頁底、選單第一層、小方點同一份）。照叫的那一刻開著哪一份算：換了間之後才回來的，畫不到這一間上。
+function roomFinish() {
+  return window.finishSteps.view(openedId, {schemes: schemeNames.length ? schemeNames : null});
+}
+function renderRoomNow() {
+  const seen = roomFinish();
+  window.aosrRoomDot($("scheme-menu-button"), window.finishSteps.needsYou(seen));
+  if ($("scheme-menu").hidden) return;
+  window.finishSteps.renderCard($("room-now"), seen, {name: openedId || $("save-id").value, close: closeBarBoxes,
+    hasResult: resultRows.some(row => row.scheme_id === openedId)});
 }
 function toggleMenu() {
   const open = $("scheme-menu").hidden;
@@ -58,9 +74,9 @@ function toggleMenu() {
   if (!open) return;
   allSchemes = false;
   showOtherSchemes(false);
-  renderSchemeName();
   drawSchemeMenu();
   $("scheme-menu").hidden = false;
+  renderSchemeName();
   $("scheme-menu-button").setAttribute("aria-expanded", "true");
   menuItems()[0]?.focus();
   if (homeStale) fetchHome();
@@ -76,9 +92,32 @@ function fillSchemeSummaries() {
     if (line) line.textContent = schemeSummaries.get(row.dataset.scheme) ?? "";
   }
 }
+// 別間到哪（算完、沒算成、進度晚一步才讀到）：同樣只換那一行字。
+function fillSchemeStatus() {
+  const rows = [...$("home-schemes").querySelectorAll("[data-scheme]")];
+  for (const row of rows) {
+    const name = row.dataset.scheme, saved = savedTimes[name];
+    const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
+    window.finishSteps.sayBrief(row.querySelector(".home-status"), window.finishSteps.brief(name, {
+      schemes: schemeNames, running: Boolean(runningFor(name)), finished: resultsListed ? finishedNames.has(name) : null}), when);
+  }
+  // 看得到的那幾列才補問細節（選單收著、或沒攤開「切換別間」就不問）。
+  if (!$("scheme-menu").hidden && !$("other-schemes").hidden) window.finishSteps.lookInto(rows.filter(row => !row.hidden).map(row => row.dataset.scheme));
+}
+// 從清單打開別間：先照離頁那一套存好、問過，再打開。
+async function openFromMenu(name) {
+  closeBarBoxes();
+  $("scheme-menu-button").focus();
+  if (!await canLeaveForm()) return;
+  if (!inputBusy) $("scheme-section").scrollIntoView();
+  await openScheme(name);
+}
+// 只列別間：開著的這一間在第一層，不重列（老闆 12-22 預覽後）；旁邊的「N 間」就是列出來的筆數。
+// 清單讀不到（連開著的這一份都不在裡面）跟「沒有其他房間」分開寫。
 function drawSchemeMenu() {
-  const rows = $("home-schemes");
-  const names = schemesNewestFirst();
+  const rows = $("home-schemes"), names = schemesNewestFirst().filter(name => name !== openedId), read = schemeNames.length > 0;
+  rows.dataset.opened = openedId ?? "";
+  $("other-count").textContent = read ? `${names.length} 間` : "";
   rows.replaceChildren(...names.map((name, index) => {
     const row = document.createElement("div");
     row.dataset.scheme = name;
@@ -86,23 +125,15 @@ function drawSchemeMenu() {
     const open = homeElement("button");
     open.setAttribute("role", "menuitem");
     open.className = "home-open"; open.tabIndex = -1;
-    const saved = savedTimes[name];
-    const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
-    const status = runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過";
-    open.append(homeElement("b", name), homeElement("small", (name === openedId ? "現在開著；" : "") + when + status));
+    open.append(homeElement("b", name), homeElement("small", "", "home-status"));
     open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
     open.setAttribute("aria-label", name);
-    open.setAttribute("aria-current", String(name === openedId));
-    open.onclick = () => action(async () => {
-      closeBarBoxes();
-      $("scheme-menu-button").focus();
-      if (!await canLeaveForm()) return;
-      if (!inputBusy) $("scheme-section").scrollIntoView();
-      await openScheme(name);
-    });
+    open.onclick = () => action(() => openFromMenu(name));
     row.append(open);
     return row;
   }));
+  if (!names.length) rows.append(homeElement("p", read ? "沒有其他房間" : "還沒讀到其他房間", "room-none"));
+  fillSchemeStatus();
   $("all-schemes").hidden = allSchemes || names.length <= 5;
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
@@ -155,7 +186,7 @@ function bindBars() {
       location.assign(target.href);
     });
   };
-  // 同一個分頁離開這一頁的每一個連結（外框頂列、左功能列、右卡「看結果」、04 的「搜尋紀錄 ▸」、結果抽屜每一列的「看」…）
+  // 同一個分頁離開這一頁的每一個連結（外框頂列、左功能列、右卡「看結果」、04 的「以前找擺位的紀錄」、結果抽屜每一列的「看」…）
   // 都先問：掛在整頁上，後來才長出來的連結也攔得到——以前一個一個掛，抽屜的「看」漏了，沒存的改動直接丟掉（Astra 補審 #1443 第 3 條）。
   // 頁內自己處理的連結（先 preventDefault 的）、開新分頁、下載不管。
   document.addEventListener("click", guardLeave);
@@ -177,7 +208,7 @@ function bindBars() {
   $("open-other").onclick = () => {
     const shown = $("other-schemes").hidden;
     showOtherSchemes(shown);
-    (shown ? $("home-schemes").querySelector(".home-open:not([aria-current=true])") || $("show-archived") : $("open-other")).focus();
+    (shown && $("home-schemes").querySelector("[data-scheme]:not([hidden]) .home-open") || $("open-other")).focus();
   };
   $("copy-scheme").onclick = () => action(copyScheme);
   $("delete-scheme").onclick = () => action(async () => {
@@ -191,6 +222,9 @@ function bindBars() {
     document.querySelector('input[name="new-template"]:checked').focus();
   };
   $("show-archived").onclick = showArchived;
+  $("results-archived").onclick = showArchived;
+  for (const [id, scope] of [["scope-room", "room"], ["scope-all", "all"]]) $(id).onclick = () => { resultScope = scope; drawResultsPage(); };
+  window.finishSteps.onChange(() => { renderRoomNow(); fillSchemeStatus(); window.drawResultsPage?.(); });
   $("empty-archived").onclick = showArchived;
   $("empty-results").onclick = () => window.showInputStep("04", {push: true});
   bindResultsDrawer();
@@ -224,7 +258,7 @@ let archiveAsked = false;
 function openResults() {
   closeBarBoxes();
   $("results-note").textContent = ""; $("results-note").className = "";
-  archiveAsked = false; $("archive-none").hidden = true;
+  archiveAsked = false; $("archive-none").hidden = true; resultScope = "room";
   drawerFocus = null;
   $("results-drawer").hidden = false;
   drawResultRows();
@@ -286,6 +320,8 @@ function runningFor(name) {
 function formRunning() { return runningFor(openedId); }
 function renderInputBars() {
   renderSchemeName();
+  window.aosrRedrawRunning?.();
+  window.drawResultsPage?.();
   // 01 房間頁底「確認，下一步」：到 02 喇叭和座位，帶著這一份。
   // 01 填了房型範圍（room_range.js）：連結一直帶著「最多」，存了再走、右鍵複製都帶得到。
   $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}${window.roomRangeQuery?.() ?? ""}` : "/search-start";

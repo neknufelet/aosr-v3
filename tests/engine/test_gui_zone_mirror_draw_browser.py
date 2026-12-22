@@ -19,7 +19,7 @@ from aosr.gui.zone_symmetry import Frame, ZoneFrame, symmetry_axis
 from aosr.reporting.scheme import Scheme
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._input_page_steps import press_save, reveal, wait_autosaved
+from tests.engine._input_page_steps import press_save, reopen_button, reveal, wait_autosaved
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _ready_pixel, _write, _zones
@@ -279,9 +279,10 @@ def test_delayed_cut_then_save(tmp_path: Path, browser: Browser, send: bool) -> 
             page.mouse.up()
         assert page.evaluate("inputBusy && document.querySelector('main').inert")
         assert not _drawn(page, "x0") and not _drawn(page, "xL")
-        for button, note, refused in (("#calculate", "messages", "沒有開算"), (f'[data-scheme="{NAME}"] .home-open', "open-note", "沒有打開"),
-                                      ("#new-scheme-go", "new-scheme-note", "沒有開新的")):
-            page.locator(button).dispatch_event("click")
+        for button, note, refused in ((page.locator("#calculate"), "messages", "沒有開算"),
+                                      (reopen_button(page, NAME), "open-note", "沒有打開"),
+                                      (page.locator("#new-scheme-go"), "new-scheme-note", "沒有開新的")):
+            button.dispatch_event("click")
             expect(page.locator(f"#{note}")).to_contain_text(refused)
         if send:
             in_step(page, "#zone-to-search").dispatch_event("click")
