@@ -385,7 +385,7 @@ function draw(target, data) {
     }
     settle(marks);
     const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});
-    target.insertBefore(figure, target.querySelector(".zv3-mark-word") ?? null);
+    target.insertBefore(figure, target.querySelector(".zv3-words, .zv3-mark-word") ?? null);  // 線條墊在字下面，椅腳不畫過區名
     return;
   }
   settle();
