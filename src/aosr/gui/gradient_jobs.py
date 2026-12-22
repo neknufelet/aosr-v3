@@ -65,7 +65,11 @@ from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
-from aosr.gui.second_start import second_view
+from aosr.gui.gradient_records import (
+    GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
+    write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
+)
+from aosr.gui.gradient_start import Opening, Repeat, RepeatFound, auto_view, job_extras, open_searches, refuse_busy
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -115,10 +119,8 @@ from aosr.runtime import child_process_env, default_jax_cache_dir
 
 JOBS_DIR: Final = "gradient"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
-JOB_VERSION: Final = "aosr.gui.gradient_job.v1"
 LOG_TAIL_LINES: Final = 8
 REPO_ROOT = Path(__file__).resolve().parents[3]
-StepKind = Literal["start", "resume", "endpoint"]
 
 STATE_TEXTS: Final[dict[str, str]] = {
     "checking": "開跑前核對中（匯出完整模型、核替身）",
@@ -152,59 +154,6 @@ def endpoint_phase_text(folder: Path | None) -> str | None:
     except (OSError, ValueError):
         return None
     return ENDPOINT_PHASE_TEXTS[phase.phase]
-
-
-class NeedsSurrogate(ValueError):
-    """這份切法還沒有替身；``slot`` 是該放的位置（1-6c 建好放進去）。"""
-
-    def __init__(self, message: str, slot: Path) -> None:
-        super().__init__(message)
-        self.slot = slot
-
-
-class JobBusy(ValueError):
-    def __init__(self, job_id: str) -> None:
-        super().__init__(f"已經有一跑在算（{job_id}）：整台機器同時只跑一跑，等它做完或先停掉")
-        self.job_id = job_id
-
-
-class JobStep(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    kind: StepKind
-    unit: str = Field(min_length=1)
-    launched_at: float
-    argv: tuple[str, ...]
-    stop_requested: bool = False
-
-
-class GradientJob(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    schema_version: Literal["aosr.gui.gradient_job.v1"] = JOB_VERSION
-    job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    scheme_id: str
-    created_at: float
-    plan: SearchPlan
-    surrogate: str
-    steps: tuple[JobStep, ...] = ()
-
-
-def write_text_atomic(path: Path, text: str) -> None:
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def write_snapshot_atomic(path: Path, text: str) -> None:
-    """方案快照照位元組寫：不論哪個平台都不轉換行，網頁存的方案原樣進快照（命令列記的 scheme_sha256 對得回原檔）。"""
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_bytes(text.encode("utf-8"))
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def public_coverage_failure(text: str) -> str:
@@ -568,7 +517,7 @@ class GradientJobs:
                 "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
-                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job)}
+                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **job_extras(job)}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
@@ -699,8 +648,11 @@ class GradientJobs:
                          plan.fixed_surfaces, self._saved(scheme), plan, scheme)
             or _unchecked(path, plan, scheme, fixed))
         self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
+        opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries, surrogate=path,
+                          settings=settings)
         with self.lock:
             busy, cards = self.active_job(), self.cards.view()
+            auto = auto_view(self, opening, built=not missing and refused is None) if cards else {}  # 兩張卡才有（#2081）
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
         targets = library_depth_targets(settings, entries, read_original=reader)
         labels = dict(targets.labels)
@@ -710,7 +662,7 @@ class GradientJobs:
         ranges = {"ranges": used_ranges(plan, settings)} if plan.ranges else {}
         return {**({} if reference is None else {"reference_only": reference}), **ranges,
                 **({"material_warnings": warnings} if warnings else {}),
-                **(second_view(plan, settings) if cards else {}),  # 兩張卡才講第 2 份從哪裡開始（#2081）
+                **auto,
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
                 "wall_names": face_words(scheme),
@@ -736,9 +688,11 @@ class GradientJobs:
                 "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
-              *, before_launch: Callable[[], None] | None = None,
+              *, auto: bool = False, repeat: Repeat = "all", before_launch: Callable[[], None] | None = None,
               after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
-        """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
+        """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）。
+
+        ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
         self.cards.check(request)
@@ -762,48 +716,13 @@ class GradientJobs:
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
+        opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries,
+                          surrogate=surrogate, settings=materials.settings)
         with self.launcher.starting():
-            self.cards.check(request)  # 上面那次之後組計畫、等開跑鎖都可能花時間：真的開之前再數一次（#2080）
             if before_launch is not None:
                 before_launch()
-            with self.lock:
-                busy = self.cards.conflicting(request.gpu_index)
-                if busy is not None:
-                    raise JobBusy(busy)
-                job_id = uuid.uuid4().hex
-                directory = self._dir(job_id)
-                (directory / "root").mkdir(parents=True)
-                (directory / "steps").mkdir()
-                snapshot = directory / "scheme.json"
-                write_snapshot_atomic(snapshot, text)
-                if design is not None:
-                    write_text_atomic(directory / "design.json", design.model_dump_json())
-                # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
-                arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
-                             "--root", str(directory / "root"), "--capabilities", str(self.capabilities),
-                             "--engine-commit", self.engine_commit, "--compute-check"]
-                if self.settings_path is not None:
-                    arguments.extend(("--settings", str(self.settings_path)))
-                if entries:
-                    library = directory / USER_LIBRARY_NAME
-                    write_text_atomic(library, dump_user_library(entries))
-                    arguments.extend(("--materials", str(library)))
-                if any(is_fixed_target(target) for targets in plan.allowed.values() for target in targets):
-                    # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證。顯卡一律 1 個工人（命令列自己定）；
-                    # 人選了退回處理器時照規定表開多核（109 實量 4 行程，#1036；老闆 12-04 不准單核）。
-                    from aosr.config.compute_devices import stage_cpu_cores
-
-                    arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
-                job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
-                                  surrogate=str(surrogate))
-                try:  # 緊貼開跑前再核（查忙、寫快照的空檔裡關站或被判中斷就不開，#1742 HIGH-1 尾巴）
-                    if after_job_lock is not None:
-                        after_job_lock()
-                except BaseException:
-                    shutil.rmtree(directory, ignore_errors=True)  # 沒有 job.json 的資料夾清單不收，清掉不留半套
-                    raise
-                self._save(job)
-                return {**self.view(self._launch(job, "start", [*arguments, *start_arguments(plan)], card=request.gpu_index)),
+            with self.lock:  # 數卡、查忙、分卡、寫工作、開服務都在這兩把鎖裡（:mod:`aosr.gui.gradient_start`）
+                return {**open_searches(self, opening, auto=auto, repeat=repeat, after_job_lock=after_job_lock),
                         **({"material_warnings": warnings} if warnings else {})}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
@@ -876,9 +795,7 @@ class GradientJobs:
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
             if action == "resume":
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
-            busy = self.cards.conflicting(card)
-            if busy is not None:
-                raise JobBusy(busy)
+            refuse_busy(self, card)
             if action == "resume":
                 return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card))
             # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
@@ -920,7 +837,9 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
     except NeedsSurrogate as error:
         return _error(str(error), 409, needs="surrogate", slot=str(error.slot))
     except JobBusy as error:
-        return _error(str(error), 409, busy=error.job_id)
+        return _error(str(error), 409, **error.extra())
+    except RepeatFound as error:
+        return _error(str(error), 409, **error.extra())
     except ActionRefused as error:
         return _error(str(error), 409)
     except LaunchFailed as error:
