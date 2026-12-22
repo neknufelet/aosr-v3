@@ -330,6 +330,7 @@ def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, 
         page = watched.page
         expect(page.locator("#two-runs-line")).to_be_visible()
         page.locator("#start").click()
+        expect(page.locator(".pair-card.missing summary")).to_be_visible()  # 伺服器忙時兩張卡片晚點才畫出來
         _tab_to(page, ".pair-card.missing summary")
         page.keyboard.press("Enter")  # 用鍵盤點開原因
         _tick(page)
