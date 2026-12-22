@@ -477,7 +477,7 @@ def test_a_late_reply_never_moves_the_keyboard_to_another_pair(browser: Browser,
     jobs = _jobs(data_dir, launcher)
     for job_id in (other, mine):
         jobs.resume(job_id)
-    held: list[Route] = []
+    held, again = list[Route](), list[str]()
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={mine}", fake_clock=True) as watched:
         page = watched.page
         page.route(f"**/jobs/{mine}/stop", lambda route: held.append(route))
@@ -488,20 +488,19 @@ def test_a_late_reply_never_moves_the_keyboard_to_another_pair(browser: Browser,
         page.locator(f"#job-list tr[data-job='{other}'] button").click()
         stop_other = page.locator(f".pair-card[data-job='{other}'] [data-action=stop]")
         expect(stop_other).to_be_visible()
-        page.clock.run_for(15_000)  # 等太久的那一句也是舊的那一次的
-        expect(page.locator("#pair-message")).to_have_text("")
+        page.clock.run_for(15_000)
+        told = [page.locator("#pair-message").inner_text()]  # 等太久的那一句也是舊的那一次的
         assert len(held) == 1
-        with page.expect_response(lambda reply: reply.url.endswith("/stop")), page.expect_response(lambda reply: reply.url.endswith("/detail")):
-            held[0].continue_()  # 回覆到了：清單、並排與細節都重畫一次
-        page.wait_for_load_state("networkidle")
+        page.on("request", lambda request: again.append(request.url) if request.url.endswith("/stop") else None)
+        held[0].continue_()
+        expect(page.locator("#job-list")).to_contain_text("停止中")  # 回覆到了，並排與清單都重畫過
         expect(stop_other).to_be_enabled()
-        expect(page.locator("#pair-message")).to_have_text("")
-        expect(page.locator("#pair-cards :focus")).to_have_count(0)
+        told.append(page.locator("#pair-message").inner_text())
         page.keyboard.press("Enter")
-        page.wait_for_load_state("networkidle")
         _tick(page)
+        expect(stop_other).to_be_enabled()
         asked = {job_id: jobs._job(job_id).steps[-1].stop_requested for job_id in (other, mine)}
-        assert asked == {other: False, mine: True}
+        assert (again, asked) == ([], {other: False, mine: True}) and told == ["", ""]
         _clean(page, watched.console_errors + watched.page_errors)
 
 
@@ -512,7 +511,9 @@ def _still_waiting(page: Page) -> None:
         expect(page.locator("#two-runs-line")).not_to_contain_text("只跑一份")
         expect(page.locator("#start-message")).not_to_contain_text("已重新預覽")
         page.evaluate("start()")
-        _tick(page)
+        with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
+            _tick(page)
+        expect(page.locator("#job-list")).to_contain_text("要重建替身")  # 這次更新已經畫上去了
 
 
 @pytest.mark.parametrize("answer", ["slow", "failed", "ok"])
@@ -542,8 +543,8 @@ def test_start_waits_until_the_new_preview_is_in(browser: Browser, tmp_path: Pat
         page.locator("#repeat-new").click()
         expect(message).to_contain_text("替身要重建，這次沒有開跑")
         if answer != "ok":
-            expect(line).to_contain_text("正在重新預覽" if answer == "slow" else "沒有重新預覽成功，先不能開始；會自動再試")
             _still_waiting(page)
+            expect(line).to_contain_text("正在重新預覽" if answer == "slow" else "沒有重新預覽成功，先不能開始；會自動再試")
             _shot(page, f"preview-{answer}")
             assert len(sent) == 2 and len(launcher.launched) == 2
             assert answer == "failed" or len(held) == 1  # 還沒回來就不再送一次，不然慢的時候永遠等不到
