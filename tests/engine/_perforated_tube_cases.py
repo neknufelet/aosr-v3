@@ -51,10 +51,12 @@ def tube_sheet_impedance(frequencies_hz: np.ndarray, thickness_m: float, diamete
     omega = 2 * np.pi * np.asarray(frequencies_hz, dtype=float)
     radius = diameter_m / 2
     s = radius * np.sqrt(-1j * omega * density / viscosity)
-    tube = 1j * omega * density * thickness_m / (1 - 2 * jv(1, s) / (s * jv(0, s)))
+    ratio = jv(1, s) / (s * jv(0, s))
+    tube = 1j * omega * density * thickness_m / (1 - 2 * ratio)
     end = (8 * radius / (3 * np.pi)) * (1 - 1.13 * xi - .09 * xi**2 + .27 * xi**3)
     edge = np.sqrt(2 * viscosity * density * omega) / 2 + 1j * omega * density * 2 * end
-    return (tube + edge) / open_area
+    # scipy 的 jv 型別宣告回 Any，整串跟著變 Any；這裡定成複數陣列交出去。
+    return np.asarray((tube + edge) / open_area, dtype=np.complex128)
 
 
 def square_sheet(frequencies_hz: np.ndarray, thickness_m: float, diameter_m: float, spacing_m: float, *,
