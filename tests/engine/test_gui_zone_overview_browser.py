@@ -424,6 +424,7 @@ def _check_unconfirmed(page: Page, case: Case, word: str) -> None:
     assert any(word in text for text in listed) and not re.search("沒圈|指定|門窗", "".join(listed)), listed
     expect(page.locator("#zone-result")).to_contain_text(word)
     expect(page.locator("#zone-result")).not_to_contain_text(re.compile(r"\d+ 區|初始材質"))
+    expect(page.locator("#zone-result-search")).to_have_text(f"最佳化材料：{word}")
 
 
 def _hold_checks(page: Page) -> list[Route]:

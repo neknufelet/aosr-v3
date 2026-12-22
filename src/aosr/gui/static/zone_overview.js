@@ -3292,6 +3292,11 @@ function resultBar(cannotApply) {
     return item;
   };
   const missing = tallyMissing();
+  // 沒有答案時各類都不報幾區（切角斜牆可能列不全），最佳化材料那一格照舊在，不寫上一次的區數與配對（#2088 R2）。
+  if (missing) {
+    const item = el("span", "zv-part", `${ZONE_MODE_WORDS.search}：${missing.word}`); item.id = "zone-result-search";
+    bar.append(item, el("span", "zv-sep"));
+  }
   if (!missing) bar.append(part("search", ZONE_MODE_WORDS.search, of("search")), el("span", "zv-sep"), part("fixed", "指定材料", of("fixed")), el("span", "zv-sep"));
   if (!missing && of("unknown").length) bar.append(part("unknown", "看不出", of("unknown")), el("span", "zv-sep"));
   const walls = WALL_ORDER.flatMap(role => faces[roles[role]]);
@@ -3310,7 +3315,7 @@ function resultBar(cannotApply) {
   if (doors) still.push(`門 ${doors} 扇`);
   if (windows) still.push(`窗 ${windows} 扇`);
   const rest = el("span", "zv-part"); rest.id = "zone-result-still";
-  if (missing) rest.append(`每一類幾區：${missing.word}`);
+  if (missing) rest.append(`其餘：${missing.word}`);
   else rest.append(el("span", "zv-sw still"), `初始材質：${still.length ? still.join("、") : "沒有"}`);
   // 「開始挑材料」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區最佳化材料、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
   const pending = hasPendingDraft();
