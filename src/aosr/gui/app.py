@@ -136,7 +136,7 @@ class GuiSettings:
     search_launcher: Launcher | None = None  # 第一、二階段搜尋（#700）；不給就跟第三階段共用，整台一次一件才看得到彼此
     # 開機查顯卡（#1591）：正式入口交 gpu_status.probe_gpu；不給就不查、頂列不提醒（考卷交假的查法）。
     gpu_check: GpuCheck | None = None
-    gpu_cards: GpuCards | None = None  # 數幾張顯卡（#2080）：正式入口交 gpu_cards.card_count；不給就不能指定卡、畫面沒有選卡那一格
+    gpu_cards: GpuCards | None = None  # 數幾張顯卡（#2080）：正式入口交 gpu_cards.card_numbers；不給就不能指定卡、畫面沒有選卡那一格
 
 
 def _scheme_path(data_dir: Path, name: str) -> Path:

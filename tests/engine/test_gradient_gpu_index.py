@@ -129,9 +129,7 @@ def _record_command(monkeypatch: pytest.MonkeyPatch, name: str) -> list[dict[str
 
 
 def _cards(monkeypatch: pytest.MonkeyPatch, count: int | None) -> None:
-    from aosr.gradient import gpu_cards
-
-    monkeypatch.setattr(gpu_cards, "card_count", lambda: count)
+    _nvidia_smi(monkeypatch, "" if count is None else _listed(*range(count)))
 
 
 def test_start_masks_the_parent_before_anything_runs(monkeypatch: pytest.MonkeyPatch, clean_cuda_env: None,
@@ -149,7 +147,7 @@ def test_start_without_card_is_unchanged(monkeypatch: pytest.MonkeyPatch, clean_
     def no_query() -> int:
         raise AssertionError("沒指定卡就不該去數卡")
     from aosr.gradient import gpu_cards
-    monkeypatch.setattr(gpu_cards, "card_count", no_query)
+    monkeypatch.setattr(gpu_cards, "card_numbers", no_query)
     seen = _record_command(monkeypatch, "start")
     assert cli.main(_start_argv("--device", "gpu")) == 0
     assert seen == [{VISIBLE: None, ORDER: None}]
@@ -234,22 +232,53 @@ def test_card_number_stays_out_of_the_search_identity() -> None:
     assert not any("gpu" in name for name in run.GradientProject.model_fields)
 
 
-def test_card_count_reads_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
-    """數卡照 ``nvidia-smi -L`` 一張一行；查不到（沒裝、離開碼非零、逾時）回 None，不猜 1。"""
-    from aosr.gradient import gpu_cards
-
-    lines = "GPU 0: NVIDIA GeForce RTX 3060 (UUID: GPU-a)\nGPU 1: NVIDIA GeForce RTX 3060 (UUID: GPU-b)\n"
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nvidia-smi")
-    answers: list[object] = [subprocess.CompletedProcess([], 0, lines, ""), subprocess.CompletedProcess([], 9, "", "x"),
-                             subprocess.TimeoutExpired("nvidia-smi", 1)]
+def _nvidia_smi(monkeypatch: pytest.MonkeyPatch, *answers: object) -> None:
+    """``nvidia-smi -L`` 依序回這幾個答案（字串＝成功列出的內容；其餘是整份結果或要丟的例外）；只有一個就一直回它。"""
+    left = list(answers)
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert command == ["/usr/bin/nvidia-smi", "-L"]
-        answer = answers.pop(0)
+        answer = left.pop(0) if len(left) > 1 else left[0]
         if isinstance(answer, BaseException):
             raise answer
+        if isinstance(answer, str):
+            return subprocess.CompletedProcess([], 0, answer, "")
         return cast(subprocess.CompletedProcess[str], answer)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     monkeypatch.setattr(subprocess, "run", run)
-    assert [gpu_cards.card_count() for _ in range(3)] == [2, None, None]
+
+
+def _listed(*cards: int) -> str:
+    return "".join(f"GPU {card}: NVIDIA GeForce RTX 3060 (UUID: GPU-{card}{place})\n" for place, card in enumerate(cards))
+
+
+def test_card_numbers_read_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀 ``nvidia-smi -L`` 每一行寫的編號；查不到（沒裝、離開碼非零、逾時）回 None，不猜 1；每叫一次就問一次。"""
+    from aosr.gradient import gpu_cards
+
+    _nvidia_smi(monkeypatch, _listed(0, 1), subprocess.CompletedProcess([], 9, _listed(0), "x"),
+                subprocess.TimeoutExpired("nvidia-smi", 1), _listed(0, 2), _listed(0) + "  MIG 1g.5gb     Device  0: (UUID: MIG-a)\n")
+    assert [gpu_cards.card_numbers() for _ in range(5)] == [(0, 1), None, None, (0, 2), (0,)]
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    assert gpu_cards.card_count() is None
+    assert gpu_cards.card_numbers() is None
+
+
+@pytest.mark.parametrize(("listed", "card", "message"), [
+    (_listed(0, 2), 1, "沒有 1 號"),                       # 中間缺一張：1 號不在（以前照行數算成 0、1）
+    (_listed(0, 2), 2, None),                              # 2 號真的在
+    (_listed(1), 0, "沒有 0 號"),
+    ("GPU ERROR\n", 0, "數不出這台有幾張顯卡"),
+    (_listed(0) + "Unable to determine the device handle for GPU0000:02:00.0: Unknown Error\n", 0, "數不出這台有幾張顯卡"),
+    (_listed(0, 0), 0, "數不出這台有幾張顯卡"),            # 編號重複
+    ("", 0, "數不出這台有幾張顯卡"),
+])
+def test_cards_go_by_the_numbers_nvidia_smi_prints(monkeypatch: pytest.MonkeyPatch, clean_cuda_env: None,
+                                                   capsys: pytest.CaptureFixture[str], listed: str, card: int, message: str | None) -> None:
+    """抓拿「GPU 開頭的有幾行」當編號：缺號時收了不在的卡、拒了真的在的卡，錯誤訊息也被數成一張卡。"""
+    _nvidia_smi(monkeypatch, listed)
+    seen = _record_command(monkeypatch, "start")
+    code = cli.main(_start_argv("--device", "gpu", "--gpu-index", str(card)))
+    if message is None:
+        assert (code, seen) == (0, [{VISIBLE: str(card), ORDER: "PCI_BUS_ID"}])
+    else:
+        assert code != 0 and seen == [] and message in capsys.readouterr().err

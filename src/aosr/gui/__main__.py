@@ -55,7 +55,7 @@ def main() -> None:
     import uvicorn
 
     from aosr.gui.app import LOOPBACK, TAILNET_CLIENTS, GuiSettings, create_app, listen_address
-    from aosr.gradient.gpu_cards import card_count
+    from aosr.gradient.gpu_cards import card_numbers
     from aosr.gui.gpu_status import probe_gpu
 
     host = listen_address(args.listen)
@@ -74,7 +74,7 @@ def main() -> None:
                                      extra_hosts=tuple(args.allowed_host), client_networks=clients,
                                      startup_fingerprint=startup_fingerprint,
                                      startup_physics_identity=startup_physics_identity, gpu_check=probe_gpu,
-                                     gpu_cards=card_count))
+                                     gpu_cards=card_numbers))
         # 前面沒有反向代理：不信任 X-Forwarded-For，免得環境變數 FORWARDED_ALLOW_IPS 被放寬時，來源可以被標頭冒充。
         uvicorn.run(app, host=host, port=args.port, proxy_headers=False,
                     timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS)
