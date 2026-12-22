@@ -210,9 +210,10 @@ def test_resume_runs_on_the_chosen_card(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_resume_without_card_is_unchanged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_cuda_env: None) -> None:
+    """抓沒指定卡時多帶一格 ``gpu_index``：呼叫形狀要跟主線一模一樣，舊考卷換上去的假函式才收得下。"""
     calls = _resume_project(monkeypatch, "gpu")
     assert cli.main(["resume", str(tmp_path)]) == 0
-    assert calls == [{"mode": "resume", "device": "gpu", "gpu_index": None, VISIBLE: None}]
+    assert calls == [{"mode": "resume", "device": "gpu", VISIBLE: None}]
 
 
 def test_resume_refuses_a_card_for_a_processor_search(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
