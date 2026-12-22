@@ -116,9 +116,10 @@ def test_the_rule_reads_only_the_server_verdict() -> None:
     done = subprocess.run(["node", "-e", _NODE, str(ruler)], input=json.dumps([facts for facts, *_ in RULES.values()]), capture_output=True,
                           text=True, encoding="utf-8", timeout=30, check=False, env=forward_cpu_pins(child_process_env()))
     assert done.returncode == 0, done.stderr
-    found = {name: (state["state"], state.get("cap"), [(row["effective"], row["own"]) for row in state["rows"]], state["say"])
-             for name, state in zip(RULES, cast(list[dict[str, object]], json.loads(done.stdout)), strict=True)
-             for state in [cast(dict[str, list[dict[str, object]]], state)]}
+    found: dict[str, object] = {}
+    for name, state in zip(RULES, cast(list[dict[str, object]], json.loads(done.stdout)), strict=True):
+        rows = [(row["effective"], row["own"]) for row in cast(list[dict[str, object]], state["rows"])]
+        found[name] = (state["state"], state.get("cap"), rows, state["say"])
     assert found == {name: tuple(wanted) for name, (_, *wanted) in RULES.items()}
     # 沒設上限跟不知道上限是兩件事，字不能一樣。
     says = {name: say for name, (*_, say) in RULES.items()}
@@ -284,7 +285,7 @@ def _calculate(page: Page, folder: Path, wall: str, zone: str) -> tuple[Record, 
 
 
 def test_the_sentence_names_what_a_calculation_really_sends(shared: tuple[str, Watched], folder: Path) -> None:
-    line = "#zone-panel-now-line"
+    line = "#zone-panel-uses"
     with _room(shared) as page:
         bare = _stored(folder, "x0", "z1")
         _choose(page, "x0", "z1")

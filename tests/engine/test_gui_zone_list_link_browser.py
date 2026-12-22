@@ -290,7 +290,7 @@ def test_one_zone_on_a_face_shows_where_it_sits_and_its_neighbours_are_buttons(s
         page.locator("#zone-tab-x0").click()
         for end in ("#zone-face-left-end", "#zone-face-right-end"):
             node = page.locator(end)
-            wall, words = node.get_attribute("data-wall"), cast(str, node.text_content()).strip("◂▸ ")
+            wall, words = cast(str, node.get_attribute("data-wall")), cast(str, node.text_content()).strip("◂▸ ")
             node.click()
             expect(page.locator("#zone-head-title")).to_have_text(words)
             assert page.locator(f"#zone-tab-{wall}").get_attribute("aria-pressed") == "true"
