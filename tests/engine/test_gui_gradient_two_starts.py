@@ -13,7 +13,7 @@ import sys
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 
@@ -594,15 +594,15 @@ def test_a_run_whose_result_cannot_be_read_has_no_score(tmp_path: Path, content:
 
 # ---- 審查第 1 輪：確認了什麼、什麼叫一樣（R2、R7） ----
 
-def _confirm(jobs: GradientJobs, choice: str, asked: RepeatFound) -> Record:
+def _confirm(jobs: GradientJobs, choice: Literal["all", "new"], asked: RepeatFound) -> Record:
     """按提醒裡的一顆，帶著提醒當時列出來的那幾份。"""
     listed = cast(Record, asked.extra()["repeat"]).get("runs")
     if listed is None:  # 舊的提醒不列、也不帶
-        return jobs.start(NAME, AUTO, auto=True, repeat=choice)  # type: ignore[arg-type]
+        return jobs.start(NAME, AUTO, auto=True, repeat=choice)
     from aosr.gui.gradient_start import SeenRun
 
     seen = [SeenRun.model_validate(run) for run in cast(dict[str, list[Record]], listed)[choice]]
-    return jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)  # type: ignore[arg-type]
+    return jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
 
 
 def _ask(jobs: GradientJobs) -> RepeatFound:
@@ -628,7 +628,7 @@ def test_a_card_that_frees_up_after_the_question_opens_nothing_extra(tmp_path: P
 
 
 @pytest.mark.parametrize("choice", ["all", "new"])
-def test_a_card_that_gets_busy_after_the_question_opens_nothing_else(tmp_path: Path, choice: str) -> None:
+def test_a_card_that_gets_busy_after_the_question_opens_nothing_else(tmp_path: Path, choice: Literal["all", "new"]) -> None:
     """R2 的另一個方向：提醒時兩張都空，按下去之前卡 1 被別人用了：抓改開別的、開在別張卡，或只開一半。"""
     data_dir, launcher, jobs, views = _two_done(tmp_path, only=1)
     asked = _ask(jobs)
