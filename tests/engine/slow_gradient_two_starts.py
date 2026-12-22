@@ -2,7 +2,8 @@
 
 網頁那一層用正式的 ``GradientJobs.start(auto=True)`` 排（開服務換成假的，只記下命令列），小房間與小替身的夾具同
 ``test_material_gradient_cli``。兩份同時跑，核：都跑完、搜尋身分（資料夾名）不同、起點就是網頁說的那一組、
-用的是同一份替身（摘要相同、替身檔逐位不變）。起點含「不貼」與左右成對的兩面。
+用的是同一份替身（摘要相同、替身檔逐位不變）。起點含「不貼」；這間小房間的喇叭不在正中，左右不會配成對，
+成對的面怎麼換起點由 ``test_gui_second_start`` 考。
 
 命令列只換掉跟卡有關的三格（``--device``、``--gpu-index``、``--compute-check``），其餘照網頁給的；
 真的兩張卡留給 #2083。
@@ -23,6 +24,8 @@ from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign, write_design
+from aosr.physics.fem_reduced_receipt import receipt_path
+from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.scheme import Scheme
 from governance.exit_codes import note
 from tests.engine._fake_launcher import FakeLauncher
@@ -43,9 +46,11 @@ def _web(tmp_path: Path) -> tuple[Path, Path]:
     zones = {"ceiling": ZoneDesign(mode="search", allowed=("glass_wool_48k", "none")),
              "y0": ZoneDesign(mode="search"), "yL": ZoneDesign(mode="search")}
     write_design(data, DesignSettings(scheme_id=NAME, zones={wall: {WHOLE_WALL_KEY: zone} for wall, zone in zones.items()}), scheme)
-    slot = surrogate_path(data, scheme).parent
-    shutil.copytree(tmp_path / "good", slot)
-    return data, slot
+    path, built = surrogate_path(data, scheme), tmp_path / "good" / "rom.npz"
+    path.parent.mkdir(parents=True)
+    for beside in (None, manifest_path, receipt_path):  # 模型、說明檔、驗證收據，照格子的檔名放
+        shutil.copyfile(built if beside is None else beside(built), path if beside is None else beside(path))
+    return data, path.parent
 
 
 def _on_cpu(argv: list[str]) -> list[str]:
@@ -69,10 +74,9 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
     commands = [_on_cpu(argv) for _, argv, _, _ in launcher.launched]
     assert len(commands) == 2
     presets = [command[command.index("--presets") + 1].split(",") for command in commands]
-    ties = [command[index + 1] for command in commands for index, word in enumerate(command) if word == "--tie"]
-    note(f"第 1 份 {presets[0]}\n第 2 份 {presets[1]}\n成對 {ties}")
+    note(f"第 1 份 {presets[0]}\n第 2 份 {presets[1]}")
     ceiling = json.loads(jobs._jobs()[0].plan.model_dump_json())["surfaces"].index("ceiling")
-    assert presets[0][ceiling] != "none" and presets[1][ceiling] == "none" and ties
+    assert presets[0][ceiling] != "none" and presets[1][ceiling] == "none"
     before = digest(slot)
     processes = [subprocess.Popen(command, cwd=tmp_path, env=_env(tmp_path), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                  for command in commands]
