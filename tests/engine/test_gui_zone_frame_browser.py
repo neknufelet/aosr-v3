@@ -6,21 +6,33 @@
 整支共用一台伺服器、一個分頁。"""
 from __future__ import annotations
 
+import json
+import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from pathlib import Path
 from typing import cast
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui.gradient_jobs import GradientJobs
+from aosr.gui.surrogate_slots import surrogate_path
+from aosr.gui.zone_design import write_design
+from tests.engine._finish_page_case import ROOM, hold, recalculated
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_frame_faces import Face, faces
+from tests.engine._zone_material_steps import LIT
 from tests.engine._zone_tally_room import SEARCH, Case, counts, eight_faces, four_corners, shoebox
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
+from tests.engine.test_gui_gradient_browser import _axis_scheme
+from tests.engine.test_gui_gradient_jobs import SEARCH as SEARCH_ZONES, FakeLauncher, _design
 
 EIGHT, SIX, TEN, BARE, TIGHT = "frame-eight", "frame-six", "frame-ten", "frame-bare", "frame-tight"
+RELEASE = "release-fake-run"
 ORANGE = "rgb(243, 154, 91)"
 SIZES = ((1280, 720), (1440, 900), (1920, 1080))
 VIEWS = ("#zone-3d-perspective", "#zone-tab-flat", "#zone-view-face")
@@ -37,9 +49,6 @@ _ORANGE = """orange => [...document.querySelectorAll('#zone-page, #zone-page *')
         || (style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth) > 0 && style.borderTopColor === orange)
         || (node.childElementCount === 0 && node.textContent.trim() && style.color === orange);
 }).map(node => node.id || node.className.baseVal || node.className)"""
-# 沒被調暗的區（攤平圖與 3D 同一種問法）。
-_LIT = """() => [...document.querySelectorAll('#zone-page :is(#zone-map .zv-zone, #zone-3d .zv3-zone)')]
-    .filter(zone => Number(getComputedStyle(zone).opacity) > 0.9).map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"""
 _LAYOUTS = """rooms => rooms.map(faces => { const {cells, walls} = window.zoneMiniPlan.layout(faces); return {cells, walls}; })"""
 _MOUNT = """faces => { window.__picked = [];
     const nav = window.zoneMiniPlan.build({faces, current: null, title: '選一面', note: '', prefix: 'try-',
@@ -56,16 +65,37 @@ _TOP_AT = "([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.datas
 
 
 @pytest.fixture(scope="module")
-def shared(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator[tuple[str, Watched]]:
-    folder = tmp_path_factory.mktemp("frame")
+def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("frame")
+
+
+@pytest.fixture(scope="module")
+def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
     eight, six = eight_faces(), shoebox()
     tight = deepcopy(six.zones)
     tight["x0"]["z1"] = SEARCH | {"max_depth_m": 0.005}
     for case in (eight.named(EIGHT), six.named(SIX), four_corners().named(TEN), Case(six.document, {}, six.answer).named(BARE),
                  Case(six.document, tight, six.answer).named(TIGHT)):
         case.write(folder)
-    with _serve(folder) as base, _open(browser, "about:blank") as watched:
-        yield base, watched
+    # 「放進 04」開的那一筆計算是假的：等考卷放行才結束，離開碼 1（沒算成）。
+    wait = f"import pathlib, sys, time\nfor _ in range(1200):\n    if pathlib.Path({str(folder / RELEASE)!r}).exists(): break\n    time.sleep(0.05)\nsys.exit(1)"
+    with _serve(folder, (sys.executable, "-c", wait)) as base, _open(browser, "about:blank") as watched:
+        try:
+            yield base, watched
+        finally:
+            (folder / RELEASE).touch()
+
+
+@pytest.fixture(scope="module")
+def recalculated_job(folder: Path, shared: tuple[str, Watched]) -> str:
+    """另一間（ROOM）最佳化材料與完整重算都做完了，還沒放進 04：工作資料夾是真的，伺服器照著讀。開跑前核對計算資料那一步跟這裡
+    要考的無關、又要算好幾秒，造資料夾時略過；伺服器那一邊沒動。"""
+    scheme = _axis_scheme()
+    (folder / "schemes" / f"{ROOM}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    write_design(folder, _design(SEARCH_ZONES), scheme)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(GradientJobs, "_surrogate", lambda jobs, wanted: surrogate_path(jobs.data_dir, wanted))
+        return recalculated(folder, FakeLauncher())[1]
 
 
 @contextmanager
@@ -87,6 +117,13 @@ def _room(shared: tuple[str, Watched], name: str, *, settled: bool = True) -> It
     assert watched.page_errors == [] and watched.console_errors == []
 
 
+def _switch(page: Page, name: str) -> None:
+    """同一頁換到另一間，等判決回來。"""
+    page.evaluate("name => openScheme(name)", name)
+    page.wait_for_function("name => scheme.scheme_id === name", arg=name)
+    wait_settled(page)
+
+
 def _boxes(page: Page) -> dict[str, list[float]]:
     return cast(dict[str, list[float]], page.evaluate(_BOXES, PARTS))
 
@@ -97,7 +134,7 @@ def test_switching_views_never_moves_the_frame_and_the_page_never_scrolls(shared
         for size in SIZES[::-1]:  # 最小的最後量：底下接著用那個大小
             page.set_viewport_size({"width": size[0], "height": size[1]})
             first = {}
-            for view in (*VIEWS, *reversed(VIEWS)):
+            for view in (*VIEWS, *VIEWS[-2::-1]):
                 page.locator(view).click()
                 expect(page.locator(view)).to_have_attribute("aria-pressed", "true")
                 boxes = _boxes(page)
@@ -172,31 +209,36 @@ def _click_every_face(page: Page, room: list[Face]) -> None:
     assert words == [f"{face['letter']} {face['name']}" for face in room]
 
 
-@pytest.mark.parametrize(("name", "size"), [(EIGHT, 8), (TEN, 10)])
-def test_the_mini_plan_is_the_one_place_that_changes_the_face(shared: tuple[str, Watched], name: str, size: int) -> None:
-    with _room(shared, name) as page:
-        assert page.locator("#zone-page .zf-rule").text_content() == "前牆是 A，順時針往下排；地板、天花排最後。"
-        named = cast(list[list[str]], page.evaluate("() => zoneFaceKeys().map(wall => [wall, zoneFaceName(wall)])"))
-        assert len(named) == size
-        for wall, words in named:
-            page.locator(f"#zone-tab-{wall}").click()
-            expect(page.locator("#zone-head-title")).to_have_text(words)
-            expect(page.locator("#zone-mini-now")).to_have_text(words)
-            expect(page.locator(f"#zone-face-title-{wall}")).to_be_attached()
-            assert page.evaluate("() => [...document.querySelectorAll('#zone-mini-plan button[data-face][aria-pressed=true]')].map(node => node.dataset.face)") == [wall]
-            if wall not in ("floor", "ceiling"):  # 亮起來的那一段就在按下去的字母旁邊，不是對面那一道
-                assert page.evaluate(_WALL_BY_LETTER), wall
-        page.locator("#zone-tab-all").click()
-        expect(page.locator("#zone-3d")).to_be_visible()
-        expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
-        assert page.locator("#zone-page button[id^=zone-tab-][data-face]").count() == size
+def test_the_mini_plan_is_the_one_place_that_changes_the_face(shared: tuple[str, Watched]) -> None:
+    with _room(shared, EIGHT) as page:
+        _walk_every_face(page, 8)
+        _switch(page, TEN)
+        _walk_every_face(page, 10)
+
+
+def _walk_every_face(page: Page, size: int) -> None:
+    assert page.locator("#zone-page .zf-rule").text_content() == "前牆是 A，順時針往下排；地板、天花排最後。"
+    named = cast(list[list[str]], page.evaluate("() => zoneFaceKeys().map(wall => [wall, zoneFaceName(wall)])"))
+    assert len(named) == size
+    for wall, words in named:
+        page.locator(f"#zone-tab-{wall}").click()
+        expect(page.locator("#zone-head-title")).to_have_text(words)
+        expect(page.locator("#zone-mini-now")).to_have_text(words)
+        expect(page.locator(f"#zone-face-title-{wall}")).to_be_attached()
+        assert page.evaluate("() => [...document.querySelectorAll('#zone-mini-plan button[data-face][aria-pressed=true]')].map(node => node.dataset.face)") == [wall]
+        if wall not in ("floor", "ceiling"):  # 亮起來的那一段就在按下去的字母旁邊，不是對面那一道
+            assert page.evaluate(_WALL_BY_LETTER), wall
+    page.locator("#zone-tab-all").click()
+    expect(page.locator("#zone-3d")).to_be_visible()
+    expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
+    assert page.locator("#zone-page button[id^=zone-tab-][data-face]").count() == size
 
 
 def _legend(page: Page) -> list[str | None]:
     return [page.locator(f"#zone-result-{kind}").get_attribute("data-count") for kind in ("search", "fixed", "still", "opening")]
 
 
-def test_legend_counts_filter_one_kind_and_give_no_numbers_without_an_answer(shared: tuple[str, Watched]) -> None:
+def test_legend_counts_filter_one_kind_and_far_walls_stay_as_bright_as_near_ones(shared: tuple[str, Watched]) -> None:
     tally = eight_faces().tally
     wanted = counts(tally)
     zones = {kind: sorted(f"{wall}/{key}" for wall, items in tally.items() for key, item in items.items() if item["kind"] == kind)
@@ -205,18 +247,25 @@ def test_legend_counts_filter_one_kind_and_give_no_numbers_without_an_answer(sha
         assert _legend(page) == [str(wanted[kind]) for kind in ("search", "fixed", "keep", "opening")] == ["14", "1", "17", "2"]
         assert page.locator("#zone-keys .zf-key .zf-word").all_inner_texts() == ["最佳化材料 14", "指定 1", "初始材質 17", "門窗 2"]
         expect(page.locator("#zone-keys-total")).to_have_text("共 34 區")
-        everything = page.evaluate(_LIT)
+        everything = page.evaluate(LIT)
         assert len(everything) == 34
         for kind, key in (("search", "search"), ("fixed", "fixed"), ("still", "keep"), ("opening", "opening")):
             page.locator(f"#zone-result-{kind}").click()
-            assert page.evaluate(_LIT) == zones[key], kind
+            assert page.evaluate(LIT) == zones[key], kind
         page.locator("#zone-3d-perspective").click()
-        assert set(page.evaluate(_LIT)) <= set(zones["opening"])
+        assert set(page.evaluate(LIT)) <= set(zones["opening"])
         page.locator("#zone-result-opening").click()
         assert page.locator("#zone-result-opening").get_attribute("aria-pressed") == "false"
         assert page.locator("#zone-3d .zv3-dim").count() == 0
+        # 遠的牆不調暗（跟近的一樣亮）。
+        page.locator("#zone-3d-near").click()
+        opacity = page.evaluate("() => [...document.querySelectorAll('#zone-3d .zv3-face')].map(face => getComputedStyle(face).opacity)")
+        assert len(opacity) >= 7 and set(opacity) == {"1"}
+        assert page.locator("#zone-3d .zv3-far, #zone-3d [data-far]").count() == 0
+        rules = page.evaluate("() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join(' ')")
+        assert ".zv3-zone" in rules and "zv3-far" not in rules
         page.locator("#zone-tab-flat").click()
-        assert page.evaluate(_LIT) == everything
+        assert page.evaluate(LIT) == everything
 
 
 def _refuse(page: Page, held: list[Route]) -> None:
@@ -267,14 +316,29 @@ STATES: dict[str, tuple[dict[str, object], tuple[str, bool, str, bool, str, bool
     "無法確認": ({"missing": "無法確認"}, ("無法確認每一區", False, CALC, True, GO, True, "right")),
     "正在最佳化": ({"job": "running"}, ("正在最佳化材料", False, CALC, True, GO, True, "")),
     "還差兩步": ({"job": "wait"}, ("最佳化好了，還差 2 步", False, CALC, True, GO, True, "right")),
-    "在結果裡": ({"job": "done"}, ("最佳化好了，在 04 結果", False, CALC, True, GO, True, "")),
+    "還差一步": ({"job": "last"}, ("重算好，還差 1 步", False, CALC, True, GO, True, "right")),
+    "整理中": ({"job": "tidy"}, ("正在整理結果", False, CALC, True, GO, True, "")),
+    "整理沒算成": ({"job": "untidy"}, ("最佳化好了，整理結果沒算成", True, CALC, True, GO, True, "right")),
+    "讀不到進度": ({"job": "unread"}, ("還沒取得最佳化材料的進度", False, CALC, True, GO, True, "")),
+    "在結果裡": ({"job": "done"}, ("最佳化完了，在 04 結果", False, CALC, True, GO, True, "")),
 }
 _FOOTS = """facts => facts.map(one => { const {head, bad, left, right} = window.zoneFrame.footState(one);
     return [head, bad, left.text, !left.disabled, right.text, !right.disabled, left.go && right.go ? 'both' : left.go ? 'left' : right.go ? 'right' : '']; })"""
 
 
 def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[str, Watched]) -> None:
-    with _room(shared, EIGHT) as page:
+    with _room(shared, TIGHT) as page:
+        # 有一區放不下的那一間：真的頁底照講、兩顆都停。
+        head = page.locator("#zone-foot-head")
+        expect(head).to_have_text("A-1 放不下任何一種材料")
+        assert head.evaluate("node => getComputedStyle(node).color") == "rgb(232, 143, 134)"
+        assert page.locator("#zone-page-search").is_disabled() and page.locator("#zone-page-calc").is_disabled()
+        assert page.evaluate(_ORANGE, ORANGE) == []
+        boxes = _boxes(page)
+        page.locator("#zone-view-face").click()
+        assert _boxes(page) == boxes and page.evaluate(_OVERFLOW) == [0, 0]
+        _switch(page, EIGHT)
+        page.locator("#zone-tab-flat").click()
         found = cast(list[list[object]], page.evaluate(_FOOTS, [IDLE | facts for facts, _ in STATES.values()]))
         assert dict(zip(STATES, map(tuple, found), strict=True)) == {name: wanted for name, (_, wanted) in STATES.items()}
         # 真的頁底接的就是那一張表：計算狀態照輸入頁頁底寫的那一格，整頁橘色只有那一顆。
@@ -298,28 +362,61 @@ def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[
         assert page.evaluate(_ORANGE, ORANGE) == []
 
 
-def test_foot_when_nothing_is_searched_and_when_a_zone_fits_nothing(shared: tuple[str, Watched]) -> None:
-    with _room(shared, BARE) as page:
-        expect(page.locator("#zone-foot-head")).to_have_text("沒有要最佳化材料的地方")
-        assert page.locator("#zone-page-search").is_disabled()
-        assert page.evaluate(_ORANGE, ORANGE) == ["zone-page-calc"]
-    with _room(shared, TIGHT) as page:
-        head = page.locator("#zone-foot-head")
-        expect(head).to_have_text("A-1 放不下任何一種材料")
-        assert head.evaluate("node => getComputedStyle(node).color") == "rgb(232, 143, 134)"
-        assert page.locator("#zone-page-search").is_disabled() and page.locator("#zone-page-calc").is_disabled()
-        assert page.evaluate(_ORANGE, ORANGE) == []
-        boxes = _boxes(page)
-        page.locator("#zone-view-face").click()
-        assert _boxes(page) == boxes and page.evaluate(_OVERFLOW) == [0, 0]
+def _said(page: Page, wanted: str) -> tuple[str, list[str], int]:
+    """頁底等到 wanted 那一句（等不到就照現在的），回：那一句、整頁哪幾顆是橘色、有幾個去 04 的連結。"""
+    head = page.locator("#zone-foot-head")
+    try:
+        expect(head).to_have_text(wanted, timeout=2500)
+    except AssertionError:
+        pass
+    return head.inner_text(), cast(list[str], page.evaluate(_ORANGE, ORANGE)), page.locator("#zone-result a[href='/?step=04']").count()
 
 
-def test_far_walls_are_as_bright_as_near_ones(shared: tuple[str, Watched]) -> None:
-    with _room(shared, EIGHT) as page:
-        page.locator("#zone-3d-perspective").click()
-        page.locator("#zone-3d-near").click()
-        opacity = page.evaluate("() => [...document.querySelectorAll('#zone-3d .zv3-face')].map(face => getComputedStyle(face).opacity)")
-        assert len(opacity) >= 7 and set(opacity) == {"1"}
-        assert page.locator("#zone-3d .zv3-far, #zone-3d [data-far]").count() == 0
-        rules = page.evaluate("() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join(' ')")
-        assert ".zv3-zone" in rules and "zv3-far" not in rules
+def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared: tuple[str, Watched], folder: Path, recalculated_job: str) -> None:
+    """R1 第 1 項：最新一次重算好了，放進 04 了沒、那一筆計算到哪，從真的伺服器一路走到頁底那句、橘鈕與 04 連結（只有 503 是攔的）。"""
+    job_id, (base, watched) = recalculated_job, shared
+    page, detail = watched.page, f"**/api/gradient/runs/{job_id}/detail"
+    bare = "沒有要最佳化材料的地方"
+    wanted = {"晚到的明細不算到別間": (bare, ["zone-page-calc"], 0), "明細 503": ("還沒取得最佳化材料的進度", [], 0),
+              "還沒放進 04": ("重算好，還差 1 步", ["zone-page-search"], 0), "放進去了還在算": ("正在整理結果", [], 0),
+              "那一筆沒算成": ("最佳化好了，整理結果沒算成", ["zone-page-search"], 1), "那一筆算完了": ("最佳化完了，在 04 結果", [], 1)}
+    seen: dict[str, tuple[str, list[str], int]] = {}
+
+    def look(state: str) -> None:
+        seen[state] = _said(page, wanted[state][0])
+    held = hold(page, detail)  # 第一次的明細扣著：先不猜，換到別間之後才回 503
+    with _room(shared, ROOM):
+        neutral = page.locator("#zone-foot-head").inner_text()
+        _switch(page, BARE)
+        if held:  # 舊版這一頁根本不問明細
+            with page.expect_response(detail):
+                held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
+        page.unroute(detail)
+        watched.console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        look("晚到的明細不算到別間")
+        assert page.locator("#zone-page-search").is_disabled()  # 沒有要最佳化的：只有直接算一次可按
+        _switch(page, ROOM)
+        look("明細 503")
+        page.evaluate("window.finishSteps?.refresh()")
+        look("還沒放進 04")
+        # 跟 04 頁底按「放進 04 結果」同一支（舊版沒有，直接打同一條路）。
+        assert page.evaluate("""([id, path]) => window.finishSteps ? window.finishSteps.send(id, 'adopt')
+            : fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}).then(answer => answer.ok)""",
+            [job_id, f"/api/gradient/runs/{job_id}/adopt"])
+        look("放進去了還在算")
+        run = json.loads((folder / "gradient" / job_id / "adopted.json").read_text(encoding="utf-8"))["run_id"]
+        (folder / RELEASE).touch()
+        while page.request.get(f"{base}/api/runs/{run}").json()["status"] == "running":
+            time.sleep(0.05)
+        page.wait_for_timeout(1600)  # 還在整理的那一份隔 1.5 秒才再問（finish_steps.js 的 askDetail）
+        page.evaluate("window.finishSteps?.refresh()")
+        look("那一筆沒算成")
+    state = folder / "runs" / f"{run}.json"
+    state.write_text(json.dumps(json.loads(state.read_text(encoding="utf-8")) | {"status": "done", "exit_code": 0}), encoding="utf-8")
+    with _room(shared, ROOM):
+        look("那一筆算完了")
+        assert seen == wanted
+        assert neutral.endswith("區要最佳化材料"), neutral
+        page.locator("#zone-result a[href='/?step=04']").click()  # 去看：同一頁換到 04，還是這一間
+        expect(page.locator("#results-room")).to_have_text(ROOM)
+        expect(page.locator("#results-foot")).to_be_visible()

@@ -3363,32 +3363,24 @@ function legendRow(faces, roles, tools) {
   row.id = "zone-keys"; row.classList.add("zv-legend"); row.onmousedown = holdCutPress;
   return row;
 }
-// 這一間最近一次最佳化材料走到哪（只讀清單，不動工作）：running 正在、wait 挑好了還差 2 步、last 重算好了還差 1 步、done 在 04 了、空的是沒有。
+// 這一間最近一次最佳化材料走到哪：照 finish_steps.js 的判定，跟右上角房間選單、04 頁底是同一份（清單外框每 5 秒問一次，重算好的那一跑
+// 另讀細節才知道放進 04 了沒；晚回來的、別間的都記在那一跑自己的代號底下）。這裡只換成頁底那張表的代號（zone_frame.js 的 job）。
 // 這一次打開之後改過（markUnsaved 加過一）就不講：那一次照的是改之前的。
-const optimising = {owner: null, mark: 0, state: "", asked: 0, seq: 0};
-const JOB_RUNNING = ["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"];
-function optimisingState() { return optimising.owner === scheme?.scheme_id && optimising.mark === unsavedMark && !unsaved ? optimising.state : ""; }
-async function askOptimising() {
+const optimising = {owner: null, mark: 0, said: ""};
+function optimisingState() {
   const owner = scheme?.scheme_id;
-  if (!owner || !overviewOpen) return;
-  const same = optimising.owner === owner;
-  // 同一份只在還在跑的時候再問，最多十五秒一次；換了一份馬上問。
-  if (same && (optimising.state !== "running" || Date.now() - optimising.asked < 15000)) return;
-  const seq = ++optimising.seq;
-  Object.assign(optimising, {owner, asked: Date.now(), ...(same ? {} : {state: "", mark: unsavedMark})});
-  const read = async path => { const answer = await fetch(path, {cache: "no-store"}); return answer.ok ? answer.json() : null; };
-  let state = "";
-  try {
-    const mine = ((await read("/api/gradient/jobs"))?.jobs ?? []).filter(job => job.scheme_id === owner);
-    const newest = mine.sort((one, two) => String(two.created_at).localeCompare(String(one.created_at)))[0];
-    if (JOB_RUNNING.includes(newest?.state)) state = "running";
-    else if (newest?.state === "searched") state = "wait";
-    else if (newest?.state === "done") state = (await read(`/api/gradient/jobs/${encodeURIComponent(newest.job_id)}`))?.adopted ? "done" : "last";
-  } catch { return; }  // 問不到就不講，不影響這一頁
-  if (seq !== optimising.seq) return;
-  optimising.state = state;
-  refreshFoot();
+  if (!owner) return "";
+  if (optimising.owner !== owner) Object.assign(optimising, {owner, mark: unsavedMark});
+  if (unsaved || optimising.mark !== unsavedMark) return "";
+  const seen = window.finishSteps.view(owner);
+  if (seen.kind === "running") return seen.run ? "tidy" : "running";
+  if (seen.kind === "wait") return seen.button.act === "adopt" ? "last" : "wait";
+  if (seen.kind === "bad" && seen.run) return "untidy";
+  // 有這一跑、卻讀不到它做到哪：照講讀不到，不當成還沒放進 04。連有沒有這一跑都不知道就不講，不影響這一頁。
+  if (seen.kind === "unread" && seen.job) return "unread";
+  return seen.kind === "done" ? "done" : "";
 }
+window.finishSteps.onChange(() => { if (overviewOpen && optimisingState() !== optimising.said) refreshFoot(); });
 // 放不下任何一種材料的區（伺服器那一條的代號，不比對字）。
 function zonesThatFitNothing() {
   return Object.entries(zoneLimits?.zones ?? {}).flatMap(([wall, zones]) => Object.entries(zones)
@@ -3407,7 +3399,7 @@ function footFacts(cannotApply) {
       : {head: limitsRedWhy(), bad: false, red: true};
   }
   return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
-          cutting: Boolean(cutting), missing: missing?.word ?? "", why: missing?.why ?? "", job: optimisingState()};
+          cutting: Boolean(cutting), missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
 }
 function resultBar(cannotApply) {
   const facts = footFacts(cannotApply), state = window.zoneFrame.footState(facts), {pending} = facts;
@@ -3423,7 +3415,13 @@ function resultBar(cannotApply) {
   // 開始前要不要（重）建計算資料，接在現況那句右邊，點「看原因」往上展開（#2010，surrogate_reason.js）。
   const beside = el("span", "zv-gobox"), reason = surrogateLine();
   if (reason) beside.append(reason);
-  if (state.head.endsWith("04 結果")) { const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link); }
+  if (state.to04) {
+    const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
+    link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault(); window.finishSteps.goStep("04", scheme.scheme_id);
+    };
+  }
   const bar = window.zoneFrame.foot({state, beside, lines, ids: {head: "zone-foot-head", left: "zone-page-calc", right: "zone-page-search"},
     whyId: state.why && !why ? "zone-page-search-why" : "", onLeft: act => action(() => footCalculate(act, pending)),
     onRight: () => action(async () => {
@@ -3747,7 +3745,6 @@ function overviewParts() {
   if (!pairing.missed.length) symmetryDetail = false;
   // 三種看法（#2099）：可以轉的 3D 房間（#1342 定稿，zone_3d.js）、展開圖、單面。前兩種選哪一種記在這台瀏覽器。
   if (faceOpen && !faces[faceOpen]) faceOpen = null;
-  askOptimising();
   if (!tallyMissing() && ![...byId.values()].some(item => item.shown === only)) only = null;  // 那一類一區都不剩：回到全部
   const now = faceOpen ? "face" : window.zone3d && !window.zone3d.flatChosen() ? "3d" : "flat";
   const canvas = el("div", "zv-mapwrap");

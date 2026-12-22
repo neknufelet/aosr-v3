@@ -65,7 +65,9 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
    - pairs 左右成對的幾對（一句話，沒有就空的）；
    - pending 右欄改過還沒套用、cannotApply 那一份還套用不了；count 有幾區要最佳化；
    - block 擋著不准去最佳化的那一件 {head, bad（紅字，放不下）}；有還沒套用的改動時照舊不擋（套用完、存檔前會再核一次）；
-   - missing 每一區算哪一類還沒有答案（檢查中／無法確認）；job 這一間最近一次最佳化材料（running／wait／last／done）。 */
+   - missing 每一區算哪一類還沒有答案（檢查中／無法確認）；job 這一間最近一次最佳化材料：running 正在做、wait 還差 2 步、
+     last 還差放進 04、tidy 放進去了正在整理、untidy 整理那一步沒算成、done 在 04 了、unread 讀不到做到哪。
+   回的 to04：那一句右邊要接「去看 04」。 */
 function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block = null, pending = false, cannotApply = false, cutting = false, missing = "", job = ""}) {
   const halt = pending ? null : block, stuck = pending && cannotApply;
   const start = {act: "calc", text: pending ? "套用並算一次" : CALC, disabled: calcOff || stuck};
@@ -88,8 +90,11 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   if (missing) return say(missing === "檢查中" ? "還在檢查每一區" : `${missing}每一區`, "right");
   if (job === "running") return say("正在最佳化材料", "", {note: "關掉網頁也會繼續。"});
   if (job === "wait") return say("最佳化好了，還差 2 步", "right", {note: "過去就能接著做。"});
-  if (job === "last") return say("重算好了，還差 1 步", "right", {note: "過去就能接著做。"});
-  if (job === "done") return say("最佳化好了，在 04 結果", "");
+  if (job === "last") return say("重算好，還差 1 步", "right", {note: "過去就能接著做。"});
+  if (job === "tidy") return say("正在整理結果", "", {note: "快好了，好了就在 04 結果。"});
+  if (job === "untidy") return {...say("最佳化好了，整理結果沒算成", "right", {bad: true, note: "原因在 04 結果。"}), to04: true};
+  if (job === "unread") return say("還沒取得最佳化材料的進度", "", {note: "這一刻讀不到，不代表沒有做完。"});
+  if (job === "done") return {...say("最佳化完了，在 04 結果", ""), to04: true};
   return say(`${count} 區要最佳化材料`, "right", {note: `${pairs && `${pairs}。`}直接算一次，就照牆上現在貼的。`});
 }
 // 頁底：左邊第一行是現況句（右邊可以接 beside），底下兩行小字；小字放不下就露出「看全部」，往上展開、不把頁底撐高。
