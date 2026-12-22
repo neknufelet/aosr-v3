@@ -563,17 +563,12 @@ class GradientPrepare:
                 )
             except _AutoStartAborted:
                 return
-            except CardRefused as error:  # 建替身的這段時間卡不見了（#2080）：講卡，不講「方案改過」
+            except (CardRefused, RepeatFound) as error:  # 建替身的這段時間卡不見了（#2080）、分到的不一樣了：不講「方案改過」
                 base = claimed_box[0] if claimed_box else record
                 self._commit_after_launch(record.build_id, base.model_copy(update={
                     "state": blocked, "build_state": "installed",
-                    "message": f"準備好了，但沒有自動開跑：{error}", "log_tail": log_tail,
-                }), claimed=bool(claimed_box))
-                return
-            except RepeatFound:  # 這一刻分到的跟按下去時畫面列的不一樣（#2097）
-                base = claimed_box[0] if claimed_box else record
-                self._commit_after_launch(record.build_id, base.model_copy(update={
-                    "state": "stale", "build_state": "installed", "message": MOVED_MESSAGE, "log_tail": log_tail,
+                    "message": MOVED_MESSAGE if isinstance(error, RepeatFound) else f"準備好了，但沒有自動開跑：{error}",
+                    "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
             except ActionRefused:
