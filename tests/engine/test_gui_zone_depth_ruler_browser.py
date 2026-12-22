@@ -21,6 +21,7 @@ from pydantic import TypeAdapter
 from aosr.gui.app import STATIC
 from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.runtime import child_process_env
+from tests.engine._construction_gui_server import _stop_calculations
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
@@ -135,7 +136,10 @@ def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
     write_room(folder, ruler_room())
     wait = "import time\ntime.sleep(600)"  # 「算一次」開的是假計算：考的是送出去的材料，不是結果
     with _serve(folder, (sys.executable, "-c", wait)) as base, _open(browser, "about:blank") as watched:
-        yield base, watched
+        try:
+            yield base, watched
+        finally:
+            _stop_calculations(folder, base)  # 假計算一支都不留
 
 
 @contextmanager
@@ -233,6 +237,7 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
         route.fulfill(response=answer, body=text)
 
     page.route("**/api/zone-limits", altered)
+    request.addfinalizer(lambda: page.unroute("**/api/zone-limits"))
     held: list[Route] = []
     with _room(shared):
         _choose(page, "x0", "z1")
@@ -243,7 +248,7 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
         expect(page.locator("#zone-depth-ruler")).to_have_count(0)
         assert _say(page) == "這一塊沒設最深，每一種照材料自己的上限。"
         _close(page)
-    page.unroute("**/api/zone-limits")
+    page.unroute("**/api/zone-limits", altered)
     page.route("**/api/zone-limits", lambda route: held.append(route))
     request.addfinalizer(lambda: _refuse(page, held))
     with _room(shared, settled=False):
@@ -297,18 +302,14 @@ def test_the_sentence_names_what_a_calculation_really_sends(shared: tuple[str, W
         material, started = _calculate(page, folder, "x0", "z1")  # 頁底先套用再送
         layers = cast(list[Record], material["layers"])
         assert started and material["kind"] == "mounted_on_wall" and [layer["thickness_m"] for layer in layers] == [0.05]
-        # 從指定改回最佳化材料：牆上貼的不變，那一句也不變。
+        # 從指定改回最佳化材料：引擎開跑不收「已經貼了一層」的搜尋區，套用時會先拆掉貼的，那一句照實講；沒套用前牆上不動。
         _choose(page, "x0", "z1")
         assert page.locator(line).inner_text() == f"直接算一次會用目前材料：{name}"
         page.locator("#zone-panel-mode-search").check()
-        assert page.locator(line).inner_text() == f"直接算一次會用目前材料：{name}"
-        page.locator("#zone-panel-apply").click()
-        expect(page.locator("#zone-panel")).to_have_count(0)
-        wait_settled(page)
+        assert page.locator(line).inner_text() == "套用後直接算一次會用：原牆，未貼"
+        assert page.evaluate("zoneList('x0').find(zone => zoneKey(zone) === 'z1').material") == material
+        assert _calculate(page, folder, "x0", "z1") == (bare, True)
         assert page.evaluate("zoneSetting('x0', 'z1').mode") == "search"
-        _choose(page, "x0", "z1")
-        assert page.locator(line).inner_text() == f"直接算一次會用目前材料：{name}"
-        assert _calculate(page, folder, "x0", "z1") == (material, True)
         # 改成初始材質還沒套用：講套用後會用原牆，送出去的也真的是。
         if page.locator("#zone-panel").count() == 0:
             _choose(page, "x0", "z1")
