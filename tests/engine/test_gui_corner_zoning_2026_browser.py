@@ -166,8 +166,8 @@ def test_corner_faces_open_with_a_letter_and_a_plain_name(tmp_path: Path, browse
         assert [page.locator(f"#zone-tab-{key}").inner_text().strip() for key in ("all", "flat", "cut")] == ["全部", "展開圖", "切區"]
         _tidy(page, "總覽")
         _shot(page, "03-corner-overview")
-        for corner, labels in (("front_right", ["B-1", "B右前斜牆", "1.27 m", "◂ A 前牆", "C 右牆 ▸"]),
-                               ("front_left", ["F-1", "F左前斜牆", "1.27 m", "◂ E 左牆", "A 前牆 ▸"])):
+        for corner, labels in (("front_right", ["B-1", "B右前斜牆", "1.27 m", "2.8", "◂ A 前牆", "C 右牆 ▸"]),
+                               ("front_left", ["F-1", "F左前斜牆", "1.27 m", "2.8", "◂ E 左牆", "A 前牆 ▸"])):
             _face(page, corner)
             assert page.evaluate(_LABELS) == labels
             expect(page.locator("#zone-tab-cut")).to_be_enabled()

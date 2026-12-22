@@ -1,8 +1,9 @@
 """03 貼什麼的主畫面是可以轉的 3D 房間（#1342 定稿，zone_3d.js）：點一塊＝打開那一面的正視圖並選它（設計稿 IA03b）；
-天花與靠近的兩面牆預設不畫、兩顆鈕打開；右欄頂上一排方格（老闆 12-05）：「全部」是 3D、六面各一格、「展開圖」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
+天花與靠近的兩面牆預設不畫、兩顆鈕打開；換面在右欄的小俯視圖（#2099）：「全部」是 3D、每一面一格；標頭「展開圖」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 import pytest

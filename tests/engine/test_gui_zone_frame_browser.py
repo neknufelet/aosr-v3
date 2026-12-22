@@ -17,10 +17,10 @@ from playwright.sync_api import Browser, Page, Route, expect
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_frame_faces import Face, faces
-from tests.engine._zone_tally_room import SEARCH, Case, counts, eight_faces, shoebox
+from tests.engine._zone_tally_room import SEARCH, Case, counts, eight_faces, four_corners, shoebox
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
 
-EIGHT, SIX, BARE, TIGHT = "frame-eight", "frame-six", "frame-bare", "frame-tight"
+EIGHT, SIX, TEN, BARE, TIGHT = "frame-eight", "frame-six", "frame-ten", "frame-bare", "frame-tight"
 ORANGE = "rgb(243, 154, 91)"
 SIZES = ((1280, 720), (1440, 900), (1920, 1080))
 VIEWS = ("#zone-3d-perspective", "#zone-tab-flat", "#zone-view-face")
@@ -61,7 +61,7 @@ def shared(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterat
     eight, six = eight_faces(), shoebox()
     tight = deepcopy(six.zones)
     tight["x0"]["z1"] = SEARCH | {"max_depth_m": 0.005}
-    for case in (eight.named(EIGHT), six.named(SIX), Case(six.document, {}, six.answer).named(BARE),
+    for case in (eight.named(EIGHT), six.named(SIX), four_corners().named(TEN), Case(six.document, {}, six.answer).named(BARE),
                  Case(six.document, tight, six.answer).named(TIGHT)):
         case.write(folder)
     with _serve(folder) as base, _open(browser, "about:blank") as watched:
@@ -176,7 +176,7 @@ def _click_every_face(page: Page, room: list[Face]) -> None:
     assert words == [f"{face['letter']} {face['name']}" for face in room]
 
 
-@pytest.mark.parametrize(("name", "size"), [(EIGHT, 8), (SIX, 6)])
+@pytest.mark.parametrize(("name", "size"), [(EIGHT, 8), (SIX, 6), (TEN, 10)])
 def test_the_mini_plan_is_the_one_place_that_changes_the_face(shared: tuple[str, Watched], name: str, size: int) -> None:
     with _room(shared, name) as page:
         assert page.locator("#zone-page .zf-rule").text_content() == "前牆是 A，順時針往下排；地板、天花排最後。"

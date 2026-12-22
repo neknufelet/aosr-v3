@@ -783,9 +783,12 @@ def test_plan_labels_are_drawn_again_on_the_way_back_after_a_change_made_on_the_
 
 
 def _check_unsaved_header_layout(page: Page) -> None:
+    """換視窗大小會照新的大小重畫整頁（#2099）：等兩個影格畫完，再在同一段 JS 裡找元件並量，不量到剛被換掉的那一份。"""
     for width in (1280, 1400, 1440):
         page.set_viewport_size({"width": width, "height": 1000})
-        assert page.locator("#zone-page .zf-head").evaluate("""head => {
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert page.evaluate("""() => {
+            const head = document.querySelector("#zone-page .zf-head");
             const bounds = head.getBoundingClientRect();
             const text = document.createRange();
             text.selectNodeContents(head.querySelector(".zv-unsaved"));
@@ -794,7 +797,7 @@ def _check_unsaved_header_layout(page: Page) -> None:
                 return r.top >= bounds.top && r.bottom <= bounds.bottom && r.right <= bounds.right;
             }) && text.getClientRects().length === 1;
         }"""), width
-    tops = {round(cast(dict[str, float], page.locator(f"#zone-result-{key}").bounding_box())["y"]) for key in ("search", "fixed", "still")}
+    tops = cast(list[float], page.evaluate("""() => ['search', 'fixed', 'still'].map(key => document.getElementById(`zone-result-${key}`).getBoundingClientRect().y)"""))
     assert max(tops) - min(tops) < 8
 
 

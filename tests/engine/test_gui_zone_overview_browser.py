@@ -215,7 +215,7 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         assert _dataset_zones(page, "#zone-result-fixed") == _shown(page, "fixed")
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 0 區")
         assert page.locator("#zone-result-still, #zone-result-opening").all_text_contents() == [
-            "初始材質 18 區：牆面 13 區、天花 4 區、地板", "門窗 2 區：門 1 扇、窗 1 扇"]
+            "初始材質 21 區：牆面 13 區、天花 4 區、地板", "門窗 2 區：門 1 扇、窗 1 扇"]
         expect(page.locator("#zone-page-search")).to_be_disabled()
         # 區名與尺寸平常收著，點開才有。
         expect(page.locator("#zone-details table")).to_be_hidden()
@@ -421,10 +421,10 @@ def _check_unconfirmed(page: Page, case: Case, word: str) -> None:
     expect(page.locator("#zone-map .zv-still-word")).to_have_count(0)  # 整面天花那張小圖上另寫的「初始材質」也不寫（R2）
     hover = cast(dict[str, str], page.evaluate(_HOVER))
     assert hover and all(text.endswith(f"：{word}") for name, text in hover.items() if name not in searched), hover
-    expect(page.locator(".zv-legend")).to_contain_text(f"沒圈（{word}）")
+    expect(page.locator(".zv-legend")).to_contain_text(f"初始材質：{word}")
     listed = page.locator("#zone-slot .zv-face-count").all_inner_texts()  # 右欄每一面幾區：交給程式的照寫，其餘不分類
     assert any(word in text for text in listed) and not re.search("沒圈|指定|門窗", "".join(listed)), listed
-    expect(page.locator("#zone-result")).to_contain_text(word)
+    expect(page.locator("#zone-result")).to_contain_text({"檢查中": "還在檢查每一區"}.get(word, word))
     expect(page.locator("#zone-result")).not_to_contain_text(re.compile(r"\d+ 區|初始材質"))
     expect(page.locator("#zone-result-search")).to_have_text(f"最佳化材料：{word}")
 
