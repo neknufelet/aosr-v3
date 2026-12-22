@@ -64,7 +64,7 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
-from aosr.gui.gradient_cards import CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
+from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.second_start import second_view
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
@@ -166,10 +166,6 @@ class JobBusy(ValueError):
     def __init__(self, job_id: str) -> None:
         super().__init__(f"已經有一跑在算（{job_id}）：整台機器同時只跑一跑，等它做完或先停掉")
         self.job_id = job_id
-
-
-class ActionRefused(ValueError):
-    """這一跑現在的狀態不能做這件事。"""
 
 
 class JobStep(BaseModel):
@@ -635,11 +631,6 @@ class GradientJobs:
         steps = [(job.job_id, job.steps[-1].unit) for job in self._jobs() if job.steps and self._step_state(job, len(job.steps) - 1)[0] == "running"]
         return running_cards(steps, self.launcher.active_units(), self._held())
 
-    def check_card(self, request: GradientRequest) -> None:
-        """請求指定的卡用不用得了（#2080）：用不了丟 :class:`ActionRefused`，什麼都還沒寫。"""
-        if (problem := self.cards.problem(request)) is not None:
-            raise ActionRefused(problem)
-
     @contextmanager
     def launching(self) -> Iterator[None]:
         """查忙到開好服務整段拿開服務那一層給的鎖（:meth:`Launcher.starting`，整台共用）：同一個資料夾的兩個網頁行程
@@ -707,6 +698,7 @@ class GradientJobs:
             _not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
                          plan.fixed_surfaces, self._saved(scheme), plan, scheme)
             or _unchecked(path, plan, scheme, fixed))
+        self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         with self.lock:
             busy, cards = self.active_job(), self.cards.view()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
@@ -749,7 +741,7 @@ class GradientJobs:
         """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
-        self.check_card(request)
+        self.cards.check(request)
 
         def stale(entries: tuple[LibraryEntry, ...]) -> None:
             if checked is not None and checked != input_version(text, design, entries):
@@ -771,6 +763,7 @@ class GradientJobs:
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
         with self.launcher.starting():
+            self.cards.check(request)  # 上面那次之後組計畫、等開跑鎖都可能花時間：真的開之前再數一次（#2080）
             if before_launch is not None:
                 before_launch()
             with self.lock:
@@ -833,6 +826,7 @@ class GradientJobs:
             snapshots = [self._completion_snapshot(job) for job in self._jobs()]
         for snapshot in snapshots:
             self._completion.check(snapshot)
+        self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         with self.lock:
             jobs = [self.view(job) for job in self._jobs()]
             try:
@@ -880,6 +874,8 @@ class GradientJobs:
                 word = "接續" if action == "resume" else "跑終點"
                 raise ActionRefused(f"現在是「{STATE_TEXTS[state]}」，不能{word}")
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
+            if action == "resume":
+                self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
             busy = self.cards.conflicting(card)
             if busy is not None:
                 raise JobBusy(busy)
