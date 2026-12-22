@@ -59,6 +59,7 @@ class PickyLauncher(FakeLauncher):
         self.refuse, self.late = set(refuse), set(late)
         self.why = "考卷"
         self.asked: list[str] = []
+        self.down = False  # 整個服務管理都查不到（已經開著的照跑）
 
     def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
         self.asked.append(unit)
@@ -70,9 +71,14 @@ class PickyLauncher(FakeLauncher):
         super().launch(unit, argv, env=env, cwd=cwd)
 
     def is_active(self, unit: str) -> bool:
-        if int(unit[-1]) in self.late:
+        if self.down or int(unit[-1]) in self.late:
             raise LaunchFailed("服務管理沒有回應")
         return super().is_active(unit)
+
+    def active_units(self) -> set[str]:
+        if self.down:
+            raise LaunchFailed("服務管理沒有回應")
+        return super().active_units()
 
 
 def _presets(launcher: FakeLauncher, index: int) -> set[str]:
@@ -958,3 +964,4 @@ def test_a_page_that_dies_between_the_two_says_so_and_adds_only_the_second(tmp_p
     jobs.start(NAME, AUTO, auto=True, repeat="ask")
     assert _cards_used(launcher) == [1] and _presets(launcher, 0) == {SECOND}  # 只補第二份
     _one_group(jobs, launcher)
+    assert _folders(data_dir) == len(_saved(data_dir)) == (2 if when == "between" else 3)  # 沒送出的半份清掉，送過的留著
