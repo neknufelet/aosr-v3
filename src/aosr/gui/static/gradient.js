@@ -132,20 +132,59 @@ function busyWho(busy) {
 function busyText(body) {
   if (!body.busy) return body.error;
   const card = chosenCard();
-  const where = card === null ? "整台機器同時只跑一件" : `${card} 號卡同時只跑一件`;
+  const where = card === null ? "整台機器同時只跑一件" : `卡 ${card + 1} 同時只跑一件`;
   return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
 }
 
-// 選了第幾張卡（#2080）：只在伺服器說有兩張卡以上、而且用顯卡算時算數；否則 null（照舊整台一次一跑）。
+// 選了第幾張卡（#2080）：只在伺服器說有兩張卡以上、而且用顯卡算時算數；「自動」與其他情況是 null。
 function chosenCard() {
   const value = byId("gpu-index").value;
-  return gpuCards && value !== "" && byId("device").value === "gpu" ? Number(value) : null;
+  return gpuCards && value !== "auto" && byId("device").value === "gpu" ? Number(value) : null;
 }
 
-// 選了卡就看那張卡會被誰擋，沒選照整機忙碌。
+// 「自動」（#2081）：兩張卡以上、用顯卡算、沒指定哪一張。
+function autoCards() {
+  return Boolean(gpuCards) && byId("device").value === "gpu" && byId("gpu-index").value === "auto";
+}
+
+function freeCards() {
+  return gpuCards ? gpuCards.busy.map((who, card) => (who ? null : card)).filter((card) => card !== null) : [];
+}
+
+// 選了卡就看那張卡會被誰擋；自動是每張都在用才擋；其他照整機忙碌。
 function startBusy() {
   const card = chosenCard();
-  return card === null ? machineBusy : (gpuCards.busy[card] || null);
+  if (card !== null) return gpuCards.busy[card] || null;
+  if (autoCards()) return freeCards().length ? null : machineBusy;
+  return machineBusy;
+}
+
+// 自動時按鈕上方那一行（#2081 預覽）：兩張空卡各從哪裡開始；只剩一張空卡或沒有第 2 個起點就講只跑一份在哪張卡。
+function materialName(id) {
+  return id === "none" ? "不貼" : materialLabel(id);
+}
+
+function startsText(families) {
+  const names = [...new Set(families.filter((id) => id !== null).map(materialName))];
+  return names.length === 1 ? names[0] : `${names.length} 種材料（各區不同）`;
+}
+
+function showTwoRuns() {
+  const line = byId("two-runs-line");
+  const second = lastPreview && lastPreview.second_start;
+  const free = freeCards();
+  const show = autoCards() && free.length > 0 && Boolean(lastPreview) && "second_start" in lastPreview;
+  line.hidden = !show;
+  if (!show) return;
+  if (free.length === 1 || !second) {
+    const why = second ? `卡 ${gpuCards.busy.findIndex(Boolean) + 1} 在用` : "沒有別的材料可換";
+    line.replaceChildren(el("span", {class: "grow", text: `${why}，只跑一份（卡 ${free[0] + 1}）`}));
+    return;
+  }
+  const same = second.second.filter((id, index) => id !== null && id === second.first[index]).length;
+  line.replaceChildren(el("span", {class: "grow", text:
+    `兩張卡各跑一份：卡 ${free[0] + 1} 從${startsText(second.first)}、卡 ${free[1] + 1} 從${startsText(second.second)}開始` +
+    (same ? `（${same} 區照卡 ${free[0] + 1}）` : "")}));
 }
 
 // 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到不指定）。
@@ -153,15 +192,15 @@ function showCards(info) {
   gpuCards = info || null;
   const pick = byId("gpu-index");
   byId("gpu-index-field").hidden = !gpuCards;
-  if (!gpuCards) { pick.value = ""; return; }
-  const texts = ["不指定"];
-  for (let card = 0; card < gpuCards.count; card++) texts.push(gpuCards.busy[card] ? `${card} 號卡（在用）` : `${card} 號卡`);
+  if (!gpuCards) { pick.value = "auto"; return; }
+  const texts = ["自動"];
+  for (let card = 0; card < gpuCards.count; card++) texts.push(gpuCards.busy[card] ? `卡 ${card + 1}（在用）` : `卡 ${card + 1}`);
   pick.disabled = byId("device").value !== "gpu";
   // 每次輪詢都會叫到：字沒變就不重建，免得人正在拉選單時被關掉。
   if ([...pick.options].map((option) => option.textContent).join("\n") === texts.join("\n")) return;
   const kept = pick.value;
-  pick.replaceChildren(...texts.map((text, index) => el("option", {value: index ? String(index - 1) : "", text})));
-  pick.value = Number(kept) < gpuCards.count ? kept : "";
+  pick.replaceChildren(...texts.map((text, index) => el("option", {value: index ? String(index - 1) : "auto", text})));
+  pick.value = kept !== "auto" && Number(kept) < gpuCards.count ? kept : "auto";
 }
 
 // 機器在忙是狀態、不是錯：一般顏色、一小行；忙的正是這份方案在搜尋就收起按鈕，先準備中則留著停用按鈕與下一行進度。
@@ -177,7 +216,7 @@ function showBusy(busy) {
     on: {click: () => selectJob(who.job)}}));
   // 兩張卡、要開的被擋而另一張空著（#2080）：一鍵改用空著的那張（選卡那一格收在「進階」裡，不點開看不到）。
   const free = gpuCards && byId("device").value === "gpu" ? gpuCards.busy.indexOf(null) : -1;
-  if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用 ${free} 號卡`,
+  if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用卡 ${free + 1}`,
     on: {click: () => { byId("gpu-index").value = String(free); markStale(); }}}));
 }
 
@@ -317,7 +356,7 @@ async function readPlan() {
   byId("family").value = defaults.family;
   byId("mount").value = defaults.mount;
   byId("device").value = defaults.device;
-  byId("gpu-index").value = "";
+  byId("gpu-index").value = "auto";
   markDefault("mount", defaults.mount);
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
@@ -481,6 +520,7 @@ function refreshStart() {
   byId("gpu-index").disabled = byId("device").value !== "gpu";
   showPrepareProgress(ownPrep);
   showBusy(ownPrep ? null : busy);
+  showTwoRuns();
   if (ownPrep) holdBudgetForPrepare(ownPrep); else releaseBudget();
   updateHints();
   if (!previewHolds()) { byId("start").disabled = true; return; }

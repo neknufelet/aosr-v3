@@ -65,6 +65,7 @@ from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
 from aosr.gui.gradient_cards import CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
+from aosr.gui.second_start import second_view
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -717,6 +718,7 @@ class GradientJobs:
         ranges = {"ranges": used_ranges(plan, settings)} if plan.ranges else {}
         return {**({} if reference is None else {"reference_only": reference}), **ranges,
                 **({"material_warnings": warnings} if warnings else {}),
+                **(second_view(plan, settings) if cards else {}),  # 兩張卡才講第 2 份從哪裡開始（#2081）
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
                 "wall_names": face_words(scheme),

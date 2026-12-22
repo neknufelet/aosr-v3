@@ -25,6 +25,7 @@
 
   <section id="start-block" hidden>
     <p id="busy-line" class="status-line" hidden></p>
+    <p id="two-runs-line" class="status-line" hidden></p>
     <p><button id="start" type="button" class="primary wide">開始挑材料</button></p>
     <p id="prepare-hint" class="hint" hidden>這份切法第一次挑，會先自己準備（要多花一些時間），之後就直接開始。</p>
     <p id="prepare-progress" class="status-line" hidden></p>
@@ -41,7 +42,7 @@
         <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
       <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
-      <label id="gpu-index-field" hidden>用哪張卡<select id="gpu-index"><option value="">不指定</option></select></label>
+      <label id="gpu-index-field" hidden>用哪張卡<select id="gpu-index"><option value="auto">自動</option></select></label>
       <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
       <label>完整解預算（次）<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
