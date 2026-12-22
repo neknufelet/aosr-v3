@@ -14,9 +14,9 @@ reason = "首頁共用頁殼與切頁入口。"
 
 [[map]]
 paths = ["src/aosr/gui/static/finish_steps.js"]
-tests = ["tests/engine/test_gui_finish_steps_browser.py", "tests/engine/test_gui_results_page_browser.py", "tests/engine/test_gui_room_menu_browser.py", "tests/engine/test_gui_nav_running_browser.py", "tests/engine/test_gui_input_results_drawer_browser.py"]
+tests = ["tests/engine/test_gui_finish_steps_browser.py", "tests/engine/test_gui_results_page_browser.py", "tests/engine/test_gui_room_menu_browser.py", "tests/engine/test_gui_nav_running_browser.py", "tests/engine/test_gui_input_results_drawer_browser.py", "tests/engine/test_gui_zone_frame_browser.py"]
 source = "人工"
-reason = "三步收尾頁底與房間選單第一層，04 結果和每一頁右上角共用。"
+reason = "三步收尾頁底與房間選單第一層，03 貼什麼頁底、04 結果和每一頁右上角共用。"
 
 [[map]]
 paths = ["src/aosr/gui/static/home.js", "src/aosr/gui/static/input_steps.js", "src/aosr/gui/static/setup_tabs.js", "src/aosr/gui/static/check_state.js"]
@@ -31,7 +31,7 @@ source = "人工"
 reason = "首頁的牆面圖、開口、切區與案件換頁後的牆面狀態。"
 
 [[map]]
-paths = ["src/aosr/gui/static/zone_overview.*", "src/aosr/gui/static/zone_frame.js", "src/aosr/gui/static/zone_mini_plan.js", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/static/zone_block_names.js", "src/aosr/gui/static/zone_names.js", "src/aosr/gui/static/zone_rules.js", "src/aosr/gui/zone_block_names.py"]
+paths = ["src/aosr/gui/static/zone_overview.*", "src/aosr/gui/static/zone_frame.js", "src/aosr/gui/static/zone_mini_plan.js", "src/aosr/gui/static/zone_depth_ruler.js", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/static/zone_block_names.js", "src/aosr/gui/static/zone_names.js", "src/aosr/gui/static/zone_rules.js", "src/aosr/gui/zone_block_names.py"]
 tests = ["tests/engine/test_gui_zone_overview*", "tests/engine/test_gui_material_picker_preview_browser.py", "tests/engine/test_gui_zone_page*", "tests/engine/test_gui_zone_names*", "tests/engine/test_gui_zone_candidate*", "tests/engine/test_gui_zone_cut*browser.py"]
 source = "人工"
 reason = "03 頁共用分區清單、候選連動及切區開關。"
