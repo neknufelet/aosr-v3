@@ -25,6 +25,7 @@ import pytest
 
 from aosr.gradient import gpu_cards
 from aosr.runtime import child_process_env, configure_gpu_probe, select_gpu
+from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._gradient_outcomes import TWO_CARD_RUNS, Record, assert_same, assert_two_cards, checked_outcome, digest
 from tests.engine._gradient_template_case import SETTINGS, STARTS, write_inputs
 from tests.engine._six_search_cli_case import model as model, operators as operators
@@ -43,8 +44,8 @@ LIMIT_PROBE = "import jax; print(jax.devices()[0].memory_stats()['bytes_limit'])
 def _starts(directory: Path, cards: dict[str, int | None]) -> dict[str, Record]:
     """同時開幾份顯卡搜尋（名字 → 卡號，None＝不指定），等全部跑完，回各自的離開碼與輸出。"""
     processes = {}
-    env = {**_env(directory), **{name: value for name, value in child_process_env(jax_cache_dir=directory / "jax-compile").items()
-                                 if name.startswith("JAX_")}}  # 編譯快取跟網頁開的搜尋一樣開著（這一場自己的資料夾）
+    cached = forward_cpu_pins(child_process_env(jax_cache_dir=directory / "jax-compile"))  # 編譯快取跟網頁開的搜尋一樣開著
+    env = {**_env(directory), **{name: value for name, value in cached.items() if name.startswith("JAX_")}}
     for name, card in cards.items():
         extra = ["--device", "gpu", *([] if card is None else ["--gpu-index", str(card)])]
         argv = _start_args(directory, directory / name, presets=STARTS[START], settings=SETTINGS)
