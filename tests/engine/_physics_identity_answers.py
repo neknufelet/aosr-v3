@@ -300,4 +300,4 @@ PYTHON_MINOR = (3, 12)
 # #2067 物理變更（身分換、數字逐位不變）：transfer_matrix 具體值改於 ensure_compile_time_eval 內依實際 JAX 型別驗證，
 # 移除已預驗路徑上的 debug.callback 以寫入並命中 JAX 持久化磁碟快取；_gpu_memory_2024_probe.py 16,209 bytes 輸出 0 ULP 逐位不變。
 # 閉包與資料清單不變，依正式 physics_identity_parts 重錄（舊存結果需重算／重驗）。
-CODE_DIGEST = "e47f18bf720c3cfd2208c22726535e701f0c025af4fd863eb85d33bc37c5ed11"
+CODE_DIGEST = "f87b99cb9a365abeb0f92ca7f6f30427d2a7155eac00a117e883b2685581db26"
