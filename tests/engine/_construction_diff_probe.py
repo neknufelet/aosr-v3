@@ -24,7 +24,6 @@ from aosr.materials import construction
 from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction_diff import ConstructionTemplate, build_template, surface_impedance_from_parameters
 from aosr.materials.construction_models import SurfaceMaterial
-from tests.engine import _perforated_tube_cases as tube_cases
 
 # 20 Hz～8 kHz 對數取樣，涵蓋空腔共振與多孔材外推區；角度用無規入射那一格（Paris，0～90 度不含 90）。
 FREQUENCIES = np.geomspace(20., 8000., 61)
@@ -272,29 +271,31 @@ def table_hits(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
     return rows
 
 
-def tube(air: PhysicsConstants) -> dict[str, object]:
+def tube(air: PhysicsConstants, cases: dict[str, object]) -> dict[str, object]:
     """#2076 一般圓孔板圓管黏性解：產品入口的阻抗與可微入口的梯度，父考卷拿獨立公式比。
 
+    構造與頻率由父考卷從 _perforated_tube_cases 寫成檔交來（子行程不 import 考卷套件）。
     梯度是板＋空腔剛背那筆的 Re Z／ρc、Im Z／ρc 對板厚、孔徑、孔距，乘參數值成無量綱 p·dZ/dp。
     """
     ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
     adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
-    frequencies = jnp.asarray(tube_cases.FREQUENCIES)
+    documents = cast(dict[str, dict[str, object]], cases["documents"])
+    frequencies = jnp.asarray(cast(list[float], cases["frequencies"]))
 
     def normal(document: dict[str, object], axis: jax.Array) -> dict[str, object]:
         return _bits(construction.surface_impedance(adapter.validate_python(document), axis, air=air, ranges=ranges)[0])
 
     rows: dict[str, object] = {
-        "cavity": normal(tube_cases.PANEL_CAVITY, frequencies),
-        "full_100": normal(tube_cases.PANEL_MELAMINE_CAVITY, jnp.asarray([100.])),
-        **{"wide_" + name: normal(document, frequencies) for name, document in tube_cases.WIDE_SHEETS.items()},
+        "cavity": normal(documents["cavity"], frequencies),
+        "full_100": normal(documents["full"], jnp.asarray([100.])),
+        **{"wide_" + name: normal(documents["wide_" + name], frequencies) for name in cast(list[str], cases["wide"])},
     }
-    names = tuple(f"layer1.{field}" for field in tube_cases.GRADIENT_FIELDS)
-    template = build_template(adapter.validate_python(tube_cases.PANEL_CAVITY), frequencies, air=air, ranges=ranges,
+    names = tuple(f"layer1.{field}" for field in cast(list[str], cases["fields"]))
+    template = build_template(adapter.validate_python(documents["cavity"]), frequencies, air=air, ranges=ranges,
                               variables=names)
     base = template.baseline_parameters()
     gradients: list[dict[str, object]] = []
-    for frequency in tube_cases.GRADIENT_FREQUENCIES:
+    for frequency in cast(list[float], cases["gradient_frequencies"]):
         for part, take in (("real", jnp.real), ("imag", jnp.imag)):
             def loss(parameters: Parameters, frequency: float = frequency,
                      take: Callable[[jax.Array], jax.Array] = take) -> jax.Array:
@@ -312,7 +313,7 @@ def main() -> None:
     mode, output, extra = sys.argv[1:]
     air = load_physics_constants(config_path("physics_constants.toml"))
     if mode == "tube":
-        rows: object = tube(air)
+        rows: object = tube(air, json.loads(Path(extra).read_text()))
     else:
         templates = _templates(air, json.loads(Path(extra).read_text()))
         actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,

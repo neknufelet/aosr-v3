@@ -35,14 +35,14 @@ EXTRA = {"test_bonded_vpr": BONDED_VPR}
 Bits = dict[str, object]
 
 
-def _run(mode: str, directory: Path) -> dict[str, object]:
+def _run(mode: str, directory: Path, payload: object = None) -> dict[str, object]:
     env = child_process_env(threads=1).copy()
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory)
     output, extra = directory / f"{mode}.json", directory / f"{mode}-extra.json"
-    extra.write_text(json.dumps(EXTRA))
+    extra.write_text(json.dumps(EXTRA if payload is None else payload))
     process = subprocess.run([sys.executable, str(PROBE), mode, str(output), str(extra)], cwd=directory, env=env,
                              capture_output=True, text=True, timeout=600)
     assert process.returncode == 0, process.stdout + process.stderr
@@ -200,7 +200,11 @@ TUBE_STEP = 1e-5
 
 @pytest.fixture(scope="module")
 def tube(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
-    return _run("tube", tmp_path_factory.mktemp("construction-diff-tube"))
+    cases = {"documents": {"cavity": tube_cases.PANEL_CAVITY, "full": tube_cases.PANEL_MELAMINE_CAVITY,
+                           **{"wide_" + name: document for name, document in tube_cases.WIDE_SHEETS.items()}},
+             "wide": list(tube_cases.WIDE_SHEETS), "frequencies": tube_cases.FREQUENCIES.tolist(),
+             "fields": list(tube_cases.GRADIENT_FIELDS), "gradient_frequencies": list(tube_cases.GRADIENT_FREQUENCIES)}
+    return _run("tube", tmp_path_factory.mktemp("construction-diff-tube"), cases)
 
 
 def _close(actual: np.ndarray, expected: np.ndarray, message: str) -> None:
