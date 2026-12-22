@@ -161,7 +161,7 @@ function startBusy() {
 
 // 自動時按鈕上方那一行（#2081 預覽）：兩張空卡各從哪裡開始；只剩一張空卡或沒有第 2 個起點就講只跑一份在哪張卡。
 function materialName(id) {
-  return id === "none" ? "不貼" : materialLabel(id);
+  return id === "none" ? "不貼" : materialLabel(id).replace(/（.*）$/, "");
 }
 
 function startsText(families) {
@@ -183,8 +183,8 @@ function showTwoRuns() {
   }
   const same = second.second.filter((id, index) => id !== null && id === second.first[index]).length;
   line.replaceChildren(el("span", {class: "grow", text:
-    `兩張卡各跑一份：卡 ${free[0] + 1} 從${startsText(second.first)}、卡 ${free[1] + 1} 從${startsText(second.second)}開始` +
-    (same ? `（${same} 區照卡 ${free[0] + 1}）` : "")}));
+    `卡 ${free[0] + 1} 從 ${startsText(second.first)}、卡 ${free[1] + 1} 從 ${startsText(second.second)} 開始` +
+    (same ? `（${same} 區兩張一樣）` : "")}));
 }
 
 // 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到不指定）。
