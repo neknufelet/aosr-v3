@@ -517,7 +517,7 @@ class GradientJobs:
                 "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
-                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **job_extras(job)}
+                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **job_extras(job, folder, progress)}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""

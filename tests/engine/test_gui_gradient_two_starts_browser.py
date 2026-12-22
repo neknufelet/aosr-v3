@@ -109,6 +109,9 @@ def test_when_both_finish_the_lower_score_is_marked(browser: Browser, tmp_path: 
         else:
             expect(cards.nth(better).locator(".pair-better")).to_have_text("較好（分數較低）")
             expect(page.locator(".pair-better")).to_have_count(1)
+        for index, value in enumerate(values):  # 並排那格與下面細節寫的是同一個分數（換過材料之後的）
+            expect(cards.nth(index).locator(".pair-score b")).to_have_text(f"{value:.4f}")
+        expect(page.locator("#job-progress")).to_contain_text(f"目前合分（越小越好）：{values[0]:.4f}")
         _shot(page, "two-finished")
         cards.nth(0).locator("[data-action=endpoint]").click()
         expect(page.locator("#pair-message")).to_contain_text("終點開跑了")

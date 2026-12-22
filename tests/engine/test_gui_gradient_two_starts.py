@@ -91,13 +91,16 @@ def _known_surrogate(data_dir: Path) -> None:
 
 
 def _done(data_dir: Path, launcher: FakeLauncher, view: Record, value: float = 3.0) -> None:
-    """把一跑演成搜尋做完了：資料夾、狀態檔、記了替身摘要與計算程式指紋的 ``project.json``、離開碼 0。"""
+    """把一跑演成搜尋做完了：資料夾、結果檔（分數 ``value``）、狀態檔、記了替身摘要與計算程式指紋的 ``project.json``、離開碼 0。
+
+    狀態檔那一格是換材料之前的分數，故意寫成高低相反的（真的搜尋也會這樣）：拿錯格的就標錯邊。"""
     folder = data_dir / "gradient" / str(view["job_id"]) / "root" / ("f" * 32)
     folder.mkdir(parents=True)
     (folder / folder_files.PROJECT_FILE).write_text(json.dumps({
         "surrogate_manifest_sha256": DIGEST,
         "program_fingerprint": calculation_fingerprint(capabilities_path=config_path("capabilities.toml"))}), encoding="utf-8")
-    (folder / folder_files.STATUS_FILE).write_text(json.dumps(STATUS | {"state": "finished", "last_value": value}), encoding="utf-8")
+    (folder / folder_files.STATUS_FILE).write_text(json.dumps(STATUS | {"state": "finished", "last_value": 9.0 - value}), encoding="utf-8")
+    (folder / folder_files.RESULT_FILE).write_text(json.dumps({"value": value}), encoding="utf-8")
     _finish(data_dir, launcher, view, 0)
 
 
@@ -247,6 +250,27 @@ def test_adjustable_materials_only_still_open_two(tmp_path: Path) -> None:
     _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
     assert _cards_used(launcher) == [0, 1]
     assert (_presets(launcher, 0), _presets(launcher, 1)) == ({FIRST}, {SETTINGS.family[2].template_preset})
+
+
+def test_mirrored_zones_keep_one_start_in_both_runs(tmp_path: Path) -> None:
+    """左右成對的兩區：兩份的命令列都帶著那一對，而且兩區從同一種材料開始（起點不同命令列會拒收）。"""
+    document = _scheme().model_dump(mode="json")
+    for speaker in document["speakers"].values():
+        speaker["y"] += 0.1
+    for point in document["receiver_set"]["points"]:
+        point["position_m"][1] += 0.1  # 喇叭與座位往旁邊挪 10 公分：對稱軸剛好在房間正中
+    scheme = type(_scheme()).model_validate(document)
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {
+        "r0_c0": ZoneDesign(mode="search"), "r0_c1": ZoneDesign(mode="search")}}), scheme)
+    _place_surrogate(data_dir, scheme)
+    _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
+    assert _cards_used(launcher) == [0, 1]
+    for index, expected in enumerate((FIRST, SECOND)):
+        argv, plan = launcher.launched[index][1], next(job.plan for job in _saved(data_dir).values() if job.plan.request.gpu_index == index)
+        assert plan.ties and argv[argv.index("--tie") + 1] == "=".join(plan.ties[0])
+        assert {plan.presets[plan.surfaces.index(face)] for face in plan.ties[0]} == {expected}
 
 
 def test_nothing_to_swap_means_one_run(tmp_path: Path) -> None:

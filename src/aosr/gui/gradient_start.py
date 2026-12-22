@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
+from aosr.gui.gradient_progress import search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
 from aosr.gui.gradient_same import Presets, SameRuns, SearchInput
 from aosr.gui.material_editor import USER_LIBRARY_NAME
@@ -274,7 +275,8 @@ def _launch_both(jobs: GradientJobs, written: Sequence[tuple[GradientJob, list[s
     return kept
 
 
-def job_extras(job: GradientJob) -> dict[str, object]:
-    """工作檢視多的那幾格（指定了卡的才有）：哪一次、從哪種材料開始、同一次沒開起來的那一份。"""
-    return {**({} if job.start_from is None else {"group": job.group, "start_from": job.start_from}),
+def job_extras(job: GradientJob, folder: Path | None, progress: Mapping[str, object] | None) -> dict[str, object]:
+    """工作檢視多的那幾格（指定了卡的才有）：哪一次、從哪種材料開始、現在交得出來的分數、同一次沒開起來的那一份。"""
+    score = None if folder is None else search_score(folder, progress)
+    return {**({} if job.start_from is None else {"group": job.group, "start_from": job.start_from, "score": score}),
             **({} if job.not_opened is None else {"not_opened": job.not_opened.model_dump(mode="json")})}

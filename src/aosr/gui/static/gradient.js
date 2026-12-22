@@ -887,7 +887,7 @@ function searchingWords(job) {
   const progress = job.progress;
   if (progress && Number.isFinite(progress.rounds_done)) parts.push(`做完 ${progress.rounds_done} 輪`);
   if (Number.isFinite(job.elapsed_s)) parts.push(`跑了 ${window.durationWords(job.elapsed_s)}`);
-  if (progress && Number.isFinite(progress.last_value)) parts.push(`目前分數 ${progress.last_value.toFixed(4)}（越小越好）`);
+  if (lastValue(job) !== null) parts.push(`目前分數 ${lastValue(job).toFixed(4)}（越小越好）`);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -906,7 +906,7 @@ function progressLines(job, detail) {
   if (progress) {
     lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
-    if (progress.last_value !== null) lines.push(`目前合分（越小越好）：${progress.last_value.toFixed(4)}`);
+    if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
     if (progress.stop_reason) lines.push(`停止原因：${progress.stop_reason}`);
     if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${progress.message}`);
     lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);

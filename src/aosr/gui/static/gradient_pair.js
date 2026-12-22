@@ -28,8 +28,9 @@ function namesText(names) {
 
 function startFromText(from) { return namesText(Object.values(from || {}).map(brief)); }
 
+// 分數用伺服器算好的那一格（換過材料之後的）；沒指定卡的跑沒有那一格，照舊用進度裡的。
 function lastValue(job) {
-  const value = job.progress ? job.progress.last_value : null;
+  const value = "score" in job ? job.score : job.progress ? job.progress.last_value : null;
   return Number.isFinite(value) ? value : null;
 }
 
