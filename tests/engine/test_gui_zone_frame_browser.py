@@ -128,13 +128,17 @@ def _apart(cells: list[dict[str, float]]) -> bool:
                or b["y"] + b["h"] <= a["y"] + 0.01 for index, a in enumerate(cells) for b in cells[index + 1:])
 
 
-def test_mini_plan_letters_never_overlap_for_any_room_shape(shared: tuple[str, Watched]) -> None:
-    """一次餵很多間：鞋盒、切一角到四角（0.3 公尺的小角也有）、一角切好幾段，前牆在四個方向，牆段兩端誰先誰後兩種都給；最多 22 面。"""
+def test_mini_plan_letters_never_overlap_and_every_face_takes_a_real_click(shared: tuple[str, Watched]) -> None:
+    """一次餵很多間：鞋盒、切一角到四角（0.3 公尺的小角也有）、一角切好幾段，前牆在四個方向，牆段兩端誰先誰後兩種都給；最多 22 面。
+    再真的畫出 6、8、14 面三間，一面一面用滑鼠點（10 面的實房在下一題）。"""
     cuts = [(a, b, c, d) for a in (0.0, 0.3, 0.9, 1.8) for b in (0.0, 0.3, 1.8) for c in (0.0, 0.9) for d in (0.0, 0.3, 1.8)]
     rooms: list[list[Face]] = [faces(cut, turns=turns, against=(index + turns) % 2 == 0) for index, cut in enumerate(cuts) for turns in range(4)]
     rooms += [faces((cut,) * 4, steps=steps, turns=turns, against=turns % 2 == 0) for cut in (0.3, 0.9, 1.8) for steps in (2, 3, 4) for turns in range(4)]
     with _room(shared, EIGHT) as page:
         found = cast(list[dict[str, object]], page.evaluate(_LAYOUTS, rooms))
+        for room, size in ((faces(), 6), (faces((0.9, 0, 0, 0.9), against=True), 8), (faces((0.9,) * 4, steps=2), 14)):
+            assert len(room) == size
+            _click_every_face(page, room)
     assert len(found) == len(rooms) and max(len(room) for room in rooms) == 22
     for room, layout in zip(rooms, found, strict=True):
         cells = cast(list[dict[str, float]], layout["cells"])
@@ -150,14 +154,6 @@ def test_mini_plan_letters_never_overlap_for_any_room_shape(shared: tuple[str, W
             cell, line = at[name], lines[name]
             letter = (cell["x"] + cell["w"] / 2, cell["y"] + cell["h"] / 2)[axis]
             assert (letter - (line["a"][axis] + line["b"][axis]) / 2) * sign > 0, (name, room)
-
-
-def test_every_face_on_the_mini_plan_takes_a_real_click(shared: tuple[str, Watched]) -> None:
-    rooms = [faces(), faces((0.9, 0, 0, 0.9), against=True), faces((0.9,) * 4, steps=2)]
-    assert [len(room) for room in rooms] == [6, 8, 14]
-    with _room(shared, EIGHT) as page:
-        for room in rooms:
-            _click_every_face(page, room)
 
 
 def _click_every_face(page: Page, room: list[Face]) -> None:
