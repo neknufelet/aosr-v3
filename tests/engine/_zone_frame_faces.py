@@ -46,6 +46,6 @@ def faces(cuts: tuple[float, float, float, float] = (0, 0, 0, 0), *, steps: int 
         return [round(x, 6), round(y, 6)]
 
     ends = [[placed(points[index]), placed(points[(index + 1) % len(points)])] for index in range(len(names))]
-    walls = [{"key": f"wall-{index}", "name": name, "edge": ends[index][::-1] if against else ends[index]} for index, name in enumerate(names)]
-    flat = [{"key": "floor", "name": "地板", "edge": None}, {"key": "ceiling", "name": "天花", "edge": None}]
+    walls: list[Face] = [{"key": f"wall-{index}", "name": name, "edge": ends[index][::-1] if against else ends[index]} for index, name in enumerate(names)]
+    flat: list[Face] = [{"key": "floor", "name": "地板", "edge": None}, {"key": "ceiling", "name": "天花", "edge": None}]
     return [{**face, "letter": chr(ord("A") + index)} for index, face in enumerate([*walls, *flat])]

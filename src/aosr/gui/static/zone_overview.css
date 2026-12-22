@@ -701,7 +701,8 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) button.zf-more{flex:none;margin:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-size:12.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 :is(#zone-page,.zf-page) button.zf-more[hidden]{display:none}
 :is(#zone-page,.zf-page) .zf-say.open .zf-lines{position:absolute;z-index:6;left:0;bottom:100%;width:min(760px,calc(100% - 380px));max-height:50vh;overflow:auto;box-sizing:border-box;padding:12px 24px;background:var(--panel);border:1px solid var(--line-strong);border-left:0}
-#zone-page .zv-notes :is(.limit-red,.notice){color:var(--ink)}
+#zone-page .zv-notes .limit-red>p{color:var(--err)}
+#zone-page .zv-notes .notice{color:var(--ink)}
 #zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
 #zone-page .zv-notes .limit-red>.limit-details[open]{flex-basis:100%}
 :is(#zone-page,.zf-page) .zf-slots{flex:none;display:grid;grid-template-columns:200px 208px;gap:12px}
@@ -791,5 +792,23 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page #zone-panel .mp-group mark{background:var(--ctl-hover)}
 #zone-page #zone-panel .material-star[aria-pressed=true]{color:var(--ink)}
 /* 3D：牆名、喇叭與椅子疊在淺灰的面上時靠一圈底色分開。 */
-#zone-page :is(.zv3-name,.zv3-mark-word){stroke:var(--bg);stroke-width:3px;paint-order:stroke}
+#zone-page :is(.zv3-name,.zv3-mark-word){stroke:var(--bg);stroke-width:2.5px;paint-order:stroke}
+#zone-page :is(.zv3-name tspan,.zv3-mark-word){stroke-width:1.8px}
+#zone-page .zv3-mark-word{font-size:13px}
 #zone-page :is(.zv3-figure,.zv3-figure-head){filter:drop-shadow(0 0 1px var(--bg)) drop-shadow(0 0 1px var(--bg))}
+/* 切區中頁底整塊鎖住：淡一點，字照樣看得清。 */
+#zone-page .zf-foot[inert]{opacity:.8}
+/* 窄視窗：圖例收緊、裝不下就在自己那一列裡橫著捲；右邊那幾顆釘住，永遠按得到。 */
+:is(#zone-page,.zf-page) .zf-keys{overflow-x:auto;scrollbar-width:none}
+:is(#zone-page,.zf-page) .zf-tools{position:sticky;right:0;background:var(--bg)}
+@media (max-width:1240px){
+:is(#zone-page,.zf-page) .zf-keys{gap:0;padding:0 8px;font-size:12px}
+:is(#zone-page,.zf-page) button.zf-key{gap:5px;padding:3px 5px;font-size:12px}
+:is(#zone-page,.zf-page) .zf-sw{width:20px;height:11px}
+:is(#zone-page,.zf-page) .zf-tools{gap:4px;padding-left:6px}
+:is(#zone-page,.zf-page) button.zf-tool{padding:2px 5px;font-size:12px}
+}
+/* 材料面板：選區明細、目前的做法、存成材料組排同一列，材料清單早一點露出來。 */
+#zone-page #zone-panel .zv-now-row{gap:4px}
+#zone-page #zone-panel .zv-now-row>button.zv-save-group{padding:2px 4px}
+#zone-page #zone-panel .zv-now-row .zv-now-tag{margin-right:0}

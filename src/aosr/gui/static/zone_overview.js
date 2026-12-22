@@ -3329,13 +3329,17 @@ function hasPendingDraft() {
 // 圖例點了一類時，哪幾區要調暗。門窗照身分認：掛了窗簾、封了的也算，跟右欄門窗清單同一份。
 function ofKind(item, kind) { return kind === "opening" ? item.opening || item.shown === "opening" : item.shown === kind; }
 function filteredOut(item) { return only !== null && !ofKind(item, only); }
+// 左右對稱開著、真的配成對：幾對一起調、幾區各自調（圖例的說明與頁底小字同一句）。
+function pairWords() {
+  return pairing?.state === "paired" && pairing.pairs.length
+    ? [`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、") : "";
+}
 function legendRow(faces, roles, tools) {
   const all = Object.values(faces).flat(), missing = tallyMissing();
   const of = kind => all.filter(item => item.shown === kind);
   const area = items => items.some(item => !Number.isFinite(item.area)) ? "面積算不出來" : `約 ${items.reduce((sum, item) => sum + item.area, 0).toFixed(1)} 平方公尺`;
   // 最佳化材料那一項照單位數寫（#1206）：成對的兩區算一個單位。數字是伺服器回的。
-  const units = pairing?.state === "paired" && pairing.pairs.length
-    ? `：${[`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、")}` : "";
+  const units = pairWords() && `：${pairWords()}`;
   // 初始材質在哪幾面：牆面、斜牆（#2026 第三棒，沒有斜牆就不出現）、地板、天花。
   const still = [];
   const stillIn = (walls, words) => { const count = walls.flatMap(wall => faces[wall] ?? []).filter(item => item.shown === "still").length; if (count) still.push(`${words} ${count} 區`); };
@@ -3356,7 +3360,7 @@ function legendRow(faces, roles, tools) {
       return {kind, id: `zone-result-${kind}`, word, count: missing ? null : items.length, zones: items.map(item => item.id),
         more: missing ? `：${missing.word}${missing.why ? `（${missing.why}）` : ""}` : more[kind](items),
         disabled: !all.some(item => ofKind(item, kind)) || Boolean(missing && kind !== "opening")}; })});
-  row.id = "zone-keys"; row.onmousedown = holdCutPress;
+  row.id = "zone-keys"; row.classList.add("zv-legend"); row.onmousedown = holdCutPress;
   return row;
 }
 // 這一間最近一次最佳化材料走到哪（只讀清單，不動工作）：running 正在、wait 挑好了還差 2 步、last 重算好了還差 1 步、done 在 04 了、空的是沒有。
@@ -3402,7 +3406,7 @@ function footFacts(cannotApply) {
     block = names.length ? {head: `${names.length > 3 ? `${names[0]} 等 ${names.length} 區` : names.join("、")} 放不下任何一種材料`, bad: true, why: limitsRedWhy()}
       : {head: limitsRedWhy(), bad: false, red: true};
   }
-  return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, block, pending, cannotApply: Boolean(cannotApply),
+  return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
           cutting: Boolean(cutting), missing: missing?.word ?? "", why: missing?.why ?? "", job: optimisingState()};
 }
 function resultBar(cannotApply) {

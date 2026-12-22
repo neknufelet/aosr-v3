@@ -328,4 +328,5 @@ def test_far_walls_are_as_bright_as_near_ones(shared: tuple[str, Watched]) -> No
         opacity = page.evaluate("() => [...document.querySelectorAll('#zone-3d .zv3-face')].map(face => getComputedStyle(face).opacity)")
         assert len(opacity) >= 7 and set(opacity) == {"1"}
         assert page.locator("#zone-3d .zv3-far, #zone-3d [data-far]").count() == 0
-        assert "zv3-far" not in page.evaluate("async () => (await fetch('/static/zone_overview.css')).text()")
+        rules = page.evaluate("() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join(' ')")
+        assert ".zv3-zone" in rules and "zv3-far" not in rules
