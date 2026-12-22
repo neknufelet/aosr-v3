@@ -1163,6 +1163,7 @@ function leaveEmptyStart() {
 function showInputPage() {
   delete document.body.dataset.inputStart;
   drawShownPlan();
+  drawResultsPage();  // 04 開頁時先不列（還不知道是哪一間）：現在知道了，馬上列
   markInputReady();
 }
 function markInputReady() {

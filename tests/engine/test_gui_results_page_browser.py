@@ -235,6 +235,9 @@ def test_before_the_room_is_known_nothing_from_another_room_shows(browser: Brows
         page = watched.page
         answer_results(page, base, lambda: [row("a", OTHER, when="2026-12-22 09:00"), row("b")])
         held = hold(page, f"**/api/schemes/{ROOM}")
+        page.add_init_script("""document.addEventListener('input-ready', () => {
+          window.rowsWhenReady = [...document.querySelectorAll('#results-list tr')].filter(node => node.checkVisibility()).length;
+        })""")
         page.goto(f"{base}/?scheme={ROOM}&step=04")
         wait_held(page, held)
         expect(page.locator("#results-list tr")).to_have_count(2)  # 清單已經回來、畫好了，只是先不給看
@@ -244,6 +247,7 @@ def test_before_the_room_is_known_nothing_from_another_room_shows(browser: Brows
         for request in held:
             request.continue_()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        assert page.evaluate("window.rowsWhenReady") == 1  # 一開好就列，不等下一次輪詢（那要好幾秒）
         expect(page.locator("#results-list tr:visible")).to_have_count(1)
         expect(page.locator("#results-list tr:visible .res-kind")).to_be_visible()
         expect(page.locator("#results-list tr:visible .res-room")).to_be_hidden()
