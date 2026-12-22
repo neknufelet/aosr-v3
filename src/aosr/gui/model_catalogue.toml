@@ -97,7 +97,7 @@ compute = ["src/aosr/materials/transfer_matrix.py::porous_facing_layer"]
 params = ["FabricLayer.surface_mass_kg_m2", "FabricLayer.flow_resistance_pa_s_m"]
 blurb = "布的質量與面流阻並聯（算法 pieren_free），只收兩格。"
 range = { note = "未列有效範圍" }
-citation = { authors = ["Pieren"], at = "src/aosr/materials/transfer_matrix.py:432" }
+citation = { authors = ["Pieren"], at = "src/aosr/materials/transfer_matrix.py:434" }
 origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
 
 [[model]]
@@ -121,10 +121,11 @@ compute = ["src/aosr/materials/transfer_matrix.py::perforated_panel_layer"]
 params = ["PerforatedLayer.thickness_m", "PerforatedLayer.hole_diameter_m", "PerforatedLayer.open_area",
           "PerforatedLayer.hole_spacing_m", "PerforatedLayer.hole_pattern", "PerforatedLayer.hole_spacing_2_m",
           "PerforatedLayer.surface_mass_kg_m2"]
-blurb = "集中孔道薄片（算法 barrier）加末端修正 jb，板質量並聯；可選背面貼布。跟微孔板照孔徑分界、由人選，界線見孔徑欄。"
+blurb = "圓管黏性解（算法 circular_tube）：管內 Crandall 精確解、Maa 端部電阻、Jaouen–Bécot 方格孔口質量，板質量並聯；可選背面貼布。跟微孔板照孔徑分界、由人選，界線見孔徑欄。"
 range = { note = "未列有效範圍" }
+citation = { authors = ["Crandall", "Maa", "Jaouen", "Bécot"], at = "src/aosr/materials/transfer_matrix.py:510" }
 related = ["ingard_1953"]
-origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
+origin = { text = "aosr 照一手文獻新寫，不是原套件的（#2076）", at = "src/aosr/materials/transfer_matrix.py:8", mark = "circular_tube" }
 
 [[model]]
 id = "slotted"
@@ -202,7 +203,7 @@ compute = ["src/aosr/materials/transfer_matrix.py::diffuse_absorption_coefficien
 params = []
 blurb = "斜入射吸音率照 Paris 式對角度平均，給晚期混響用。"
 range = { note = "未列有效範圍" }
-citation = { authors = ["Paris"], at = "src/aosr/materials/transfer_matrix.py:826" }
+citation = { authors = ["Paris"], at = "src/aosr/materials/transfer_matrix.py:865" }
 origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
 
 # ---- 構造裡的外殼，不是吸音模型 ----

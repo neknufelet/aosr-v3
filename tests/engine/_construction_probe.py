@@ -64,7 +64,7 @@ def _direct(request: dict[str, object], f: jax.Array, air: PhysicsConstants, the
                 surface_mass_kg_m2=_mass(layer), incidence_angles_deg=theta)
         elif layer["kind"] == "perforated":
             m = tmm.perforated_panel_layer(f, jnp.asarray(layer["thickness_m"]), jnp.asarray(layer["hole_diameter_m"]),
-                air=air, method="barrier", end_correction="jb", open_area=_direct_phi(layer),
+                air=air, method="circular_tube", open_area=_direct_phi(layer),
                 surface_mass_kg_m2=_mass(layer), incidence_angles_deg=theta)
             m = _direct_backing(m, layer, f, theta)
         elif layer["kind"] == "slotted":
