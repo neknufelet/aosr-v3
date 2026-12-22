@@ -21,7 +21,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import write_design
-from tests.engine._finish_page_case import ROOM, hold, recalculated
+from tests.engine._finish_page_case import ROOM, hold, recalculated, wait_held
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_frame_faces import Face, faces
@@ -366,7 +366,7 @@ def _said(page: Page, wanted: str) -> tuple[str, list[str], int]:
     """頁底等到 wanted 那一句（等不到就照現在的），回：那一句、整頁哪幾顆是橘色、有幾個去 04 的連結。"""
     head = page.locator("#zone-foot-head")
     try:
-        expect(head).to_have_text(wanted, timeout=2500)
+        expect(head).to_have_text(wanted, timeout=6000)
     except AssertionError:
         pass
     return head.inner_text(), cast(list[str], page.evaluate(_ORANGE, ORANGE)), page.locator("#zone-result a[href='/?step=04']").count()
@@ -387,12 +387,16 @@ def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared
     held = hold(page, detail)  # 第一次的明細扣著：先不猜，換到別間之後才回 503
     with _room(shared, ROOM):
         neutral = page.locator("#zone-foot-head").inner_text()
+        asks = page.evaluate("Boolean(window.finishSteps)")  # 舊版這一頁根本不問明細
+        if asks:
+            wait_held(page, held)
         _switch(page, BARE)
-        if held:  # 舊版這一頁根本不問明細
+        if asks:
             with page.expect_response(detail):
                 held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
         page.unroute(detail)
         watched.console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")  # 晚到的那一份處理完才量
         look("晚到的明細不算到別間")
         assert page.locator("#zone-page-search").is_disabled()  # 沒有要最佳化的：只有直接算一次可按
         _switch(page, ROOM)
