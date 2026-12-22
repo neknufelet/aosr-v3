@@ -5,7 +5,7 @@
    read、words 是純函式，考卷用 node 直接叫；只有 draw 碰畫面。 */
 (() => {
 const NS = "http://www.w3.org/2000/svg";
-const WIDTH = 308, NAME = 98, WALL = 8, ROW = 24, TOP = 22, BAR = 17, SHOWN = 4;
+const WIDTH = 308, NAME = 98, WALL = 8, ROW = 22, TOP = 20, BAR = 16, SHOWN = 4;
 const millimetres = metres => Math.round(metres * 10000) / 10;
 const OWN_CAP = /材料組自己 ([\d.]+(?:e-?\d+)?) 公尺/, WHOLE_DEPTH = /總深 ([\d.]+(?:e-?\d+)?) 公尺/;
 function saidDepth(text, pattern) { const found = pattern.exec(text ?? ""); return found ? millimetres(Number(found[1])) : null; }

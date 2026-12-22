@@ -515,10 +515,10 @@ function frontSpeakers(wall, ox, oy, width, height, scale) {
       const {cabinet, mount} = kit;
       const bottom = mount === "floor" ? 0 : b - (cabinet.acoustic_center_above_bottom_m ?? cabinet.height_m / 2);
       const boxWidth = cabinet.width_m * scale, boxHeight = cabinet.height_m * scale, top = floor - (bottom + cabinet.height_m) * scale;
-      group.append(svg("rect", {class: "zv-spk-box", x: x - boxWidth / 2, y: top, width: boxWidth, height: boxHeight}));
+      group.append(svg("rect", {class: "zv-spk-box", x: (x - boxWidth / 2).toFixed(2), y: top, width: boxWidth.toFixed(2), height: boxHeight}));
       if (mount === "stand" && bottom > 0) group.append(svg("line", {class: "zv-spk-stand", x1: x, x2: x, y1: top + boxHeight, y2: floor}));
     }
-    group.append(svg("circle", {class: "zv-spk-centre", cx: x, cy: centre, r: 2.2}));
+    group.append(svg("circle", {class: "zv-spk-centre", cx: x.toFixed(2), cy: centre, r: 2.2}));
     return {group, x, name};
   });
   // 名字寫在地板線下面、平常對著喇叭置中；只挪字（箱子與聲學中心照真實位置）：右端那一頭寫著「地板」兩個字（drawWall），
@@ -2872,7 +2872,7 @@ function panelCard() {
   const modesBar = el("div", "zv-modes");
   // 門窗那一區（#2010）：標題底下一條鎖的狀態與解鎖／重新鎖回；鎖著時下面只列可拆的做法（zone_opening_panel.js）。
   const openingOne = openingSingle(items), lockedOne = openingLockedSingle(items);
-  const nowLine = el("p", "zv-panel-now", materialLine(items)); nowLine.id = "zone-panel-now-line";
+  const nowLine = el("p", "zv-panel-now", materialLine(items)); nowLine.id = "zone-panel-uses";
   header.append(top, nowLine, ...(openingOne ? [openingPanel.lockBar(openingOne)] : []), modesBar);
   const content = el("div", "zv-panel-body");
   // 選區明細、「目前…」狀態字與「存成我的材料組」排同一列（狀態靠左、鈕靠右，#2025 第 7 項），接在材料清單後面
@@ -3823,7 +3823,8 @@ function faceCount(wall) {
 // 滑過字母、清單上的面名：只換那一行字，離開回到正在看的那一面（沒有是全房）。
 function hoverFace(wall, on) {
   const {title, note} = faceCount(on ? wall : cutting?.wall ?? faceOpen);
-  if ($("zone-mini-now")) { $("zone-mini-now").textContent = title; $("zone-mini-note").textContent = note; }
+  if ($("zone-mini-now")) { $("zone-mini-now").textContent = title; }
+  if ($("zone-mini-note")) $("zone-mini-note").textContent = note;
 }
 // 右欄上半：全頁只從這裡換面（zone_mini_plan.js）。切區中按別面就換切那一面。
 function miniPlanNav(wall) {

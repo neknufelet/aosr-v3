@@ -838,7 +838,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-neighbour:is(:hover,:focus-visible){fill:var(--ink)}
 #zone-page .zv-neighbour:focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
 /* 「改一區」：標題底下那一句、還沒套用的提醒、厚度尺（zone_depth_ruler.js） */
-#zone-page .zv-panel-now{margin:0;font-size:13px;line-height:1.4;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#zone-page .zv-panel-now{margin:0;font-size:13px;line-height:1.4;color:var(--soft);overflow-wrap:anywhere}
 #zone-page .zv-hold{flex:1 0 100%;margin:0;font-size:13px;font-weight:600;color:var(--warn)}
 #zone-page .zv-hold[hidden]{display:none}
 #zone-page .zr{margin:0 0 6px}
@@ -862,3 +862,13 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 4px}
 #zone-page #zone-panel .zr{margin-bottom:4px}
 #zone-page #zone-panel .zv-panel-body>.zv-now-row{margin-top:10px}
+/* 搜尋時那一組的標頭只寫幾種，說明收起來：擠成兩行會壓到第一筆的星號（#2103）。 */
+#zone-page #zone-panel summary:has(.mp-count small:not(.mp-warning))>small{display:none}
+/* 矮視窗（1280×720、1280×800）：有尺的那一區，第一種材料也要整筆看得到，留白再收一些（#2103）。 */
+@media (max-height:820px){
+#zone-page .zv-side:has(> #zone-panel){padding-block:4px;row-gap:3px}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym{padding-block:0}
+#zone-page #zone-panel>.zv-panel-head{padding:4px 16px}
+#zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 2px}
+#zone-page #zone-panel .zv-find{padding-block:1px}
+}
