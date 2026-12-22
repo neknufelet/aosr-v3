@@ -716,7 +716,12 @@ async function start(repeat = "ask", seen = null) {
     if (target !== schemeId) return;
     refreshStart();
     if (plan !== planSeq) return;
-    if (reply.body.repeat) { say("start-message", ""); askRepeat(reply.body.error, reply.body.repeat); return; }
+    if (reply.body.repeat) {
+      say("start-message", "");
+      askRepeat(reply.body.error, reply.body.repeat);
+      if (seen) preview();  // 選了又被問＝空著的卡變了：上面那一列也照現在的重列，兩處不各說各話
+      return;
+    }
     say("start-message", errorText(reply), true);
     if (reply.status === 409 && reply.body.needs !== "surrogate") {
       const shown = selectionSeq;

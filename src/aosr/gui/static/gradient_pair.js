@@ -170,10 +170,11 @@ function askRepeat(message, repeat) {
     ? message.replace("其中一份", `從 ${startFromText(ran.start_from)} 開始的那份`) : message;
   // 沒有一份跑過（按下去那一刻空著的卡變了）：只剩「照這樣開始」。
   const again = choice("repeat-all", done ? "照樣再跑" : "照這樣開始", done ? null : "primary", () => start("all", runs.all));
-  byId("repeat-ask").replaceChildren(el("p", {text: `${text}。`}),
+  // 沒有的選法要先拿掉：空的直接放進去，畫面會印出「null」。
+  byId("repeat-ask").replaceChildren(...[el("p", {text: `${text}。`}),
     done && repeat.fresh.length ? el("p", {class: "actions"}, choice("repeat-new", "只跑沒跑過的", "primary", () => start("new", runs.new)), will(runs.new)) : null,
     el("p", {class: "actions"}, again, will(runs.all)), el("p", {class: "actions"},
     done ? choice("repeat-open", "看跑過的", "quiet", () => { hideRepeat(); selectJob(done.job_id); }) : null,
-    choice("repeat-cancel", "不跑了", "quiet", hideRepeat)));
+    choice("repeat-cancel", "不跑了", "quiet", hideRepeat))].filter(Boolean));
   byId("repeat-ask").hidden = false;
 }

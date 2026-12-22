@@ -145,6 +145,7 @@ def test_the_same_search_asks_before_running_again(browser: Browser, tmp_path: P
         page.locator("#start").click()
         expect(ask).to_contain_text("兩份都跑過了")
         expect(page.locator("#repeat-new")).to_have_count(0)
+        expect(ask).not_to_contain_text("null")  # 沒有「只跑沒跑過的」那顆時，空的不可以印成字
         _shot(page, "repeat-both")
         page.locator("#repeat-all").click()
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
@@ -218,6 +219,7 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
         _tick(page)
         page.locator("#start").click()
         expect(page.locator("#repeat-ask")).to_contain_text("這一份跑過了，再跑會得到一樣的結果")
+        expect(page.locator("#repeat-ask")).not_to_contain_text("null")
         expect(page.locator("#repeat-new")).to_have_count(0)
         page.locator("#repeat-all").click()
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
@@ -295,12 +297,16 @@ def test_the_question_is_asked_again_when_a_card_frees_up(browser: Browser, tmp_
         listed = ask.inner_text()
         assert "卡 2 從" in listed and "卡 1 從" not in listed, listed
         _shot(page, "repeat-lists-runs")
+        expect(page.locator("#two-runs-line")).to_contain_text("只跑一份")
+        page.clock.pause_at(page.evaluate("Date.now()") + 1000)  # 停住每 5 秒的更新：上面那一列要在再問的當下就重列
         _done(data_dir, launcher, first, 3.4)
         page.locator("#repeat-all").click()
         expect(ask).to_contain_text("能用的卡剛變了，還沒開跑；兩份都跑過了")
         expect(ask).to_contain_text("卡 1 從")
+        expect(page.locator("#two-runs-line")).not_to_contain_text("只跑一份")  # 上面那一列也照現在的重列
         assert len(launcher.launched) == 2
         _shot(page, "repeat-changed")
+        page.clock.resume()
         page.locator("#repeat-all").click()
         expect(ask).to_be_hidden()
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
