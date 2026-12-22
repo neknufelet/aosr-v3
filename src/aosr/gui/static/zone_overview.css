@@ -726,6 +726,9 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-side>.zv-link{align-self:flex-start}
 #zone-page .zv-prior[inert]{opacity:.55}
 #zone-page #elevation-panel{padding:10px 24px 12px;overflow:auto}
+/* 切區中的立面圖：喇叭、主位照 03 其他圖用灰白，不用藍綠 */
+#zone-page .elevation-marker.speaker rect{fill:var(--sunk);stroke:var(--ink);stroke-width:1.4}
+#zone-page .elevation-marker.seat circle{fill:none;stroke:var(--ink);stroke-width:1.4}
 /* 畫布上的圖：展開圖、單面、3D 同一套樣子——最佳化材料淺灰實心、指定斜線、初始材質細虛線不填、門窗雙框 */
 #zone-page svg:is(.zv-map,.zv3){display:block;width:100%;height:100%;max-width:none;border:0;background:none}
 #zone-page .zv-map-box,#zone-page .zv-3d{position:relative;width:100%;height:100%}
