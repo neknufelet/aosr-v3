@@ -201,8 +201,8 @@ window.durationWords = (seconds) => {
     const [data, results, runs] = await Promise.all([ask("/api/home"), ask("/api/results"), ask("/api/runs")]);
     if (mine !== roomAsked) return;
     const names = rows => new Set((rows || []).map(row => row.scheme_id));
-    // 算完才算「算過」（同 app.js 的 runFinished）；結果或正在算的清單沒讀到是 null，不是沒算過。
-    const done = names(results?.results?.filter(row => ["done", "none"].includes(row.run_status))), going = names(runs?.running);
+    // 有結果檔就寫「算過」，還在算的先判（finish_steps.js 的 brief）；結果或正在算的清單沒讀到是 null，不是沒算過。
+    const done = names(results?.results), going = names(runs?.running);
     const none = results?.results && runs?.running ? false : null;
     if (data?.schemes) roomRows = data.schemes.map(({name}) => ({name, running: going.has(name), finished: done.has(name) || none}));
     drawRoom();
