@@ -60,25 +60,29 @@ def _button(view: Record) -> tuple[str, str, bool]:
 
 
 # (名字, 事實, 句子, 三步, 右下角（做什麼、字、停用）, 紅字)
-TABLE: list[tuple[str, Record, str, list[str] | None, tuple[str, str, bool], bool]] = [
+Case = tuple[str, Record, str, list[str] | None, tuple[str, str, bool], bool]
+
+
+def _each(states: tuple[str, ...], head: str, words: list[str], button: tuple[str, str, bool]) -> list[Case]:
+    """同一種畫面的幾個後端狀態，各一列。"""
+    return [(state, {"job": _job(state)}, head, words, button, False) for state in states]
+
+
+TABLE: list[Case] = [
     ("沒有紀錄", {"count": 14}, "14 區還沒挑過", [TODO] * 3, ("start", "開始挑材料", False), False),
     ("先準備資料", {"prepare": {"state": "preparing", "scheme_id": "demo", "created_at": 20.0, "progress_text": ""}},
      "正在挑材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
-    *[(state, {"job": _job(state)}, "正在挑材料", [RUN, TODO, TODO], ("none", RECALC, True), False)
-      for state in ("checking", "searching", "stopping")],
+    *_each(("checking", "searching", "stopping"), "正在挑材料", [RUN, TODO, TODO], ("none", RECALC, True)),
     ("searched", {"job": _job("searched")}, "挑好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
-    *[(state, {"job": _job(state)}, "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True), False)
-      for state in ("endpoint_running", "endpoint_stopping")],
+    *_each(("endpoint_running", "endpoint_stopping"), "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True)),
     ("重算好還沒放進 04", {"job": _job("done"), "detail": {"adopted": None}, "detailState": "ok"},
      "重算好，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
     ("一般計算在跑", {"job": _job("done"), "detail": _adopted("running"), "detailState": "ok"},
      "正在整理結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("都做完", {"job": _job("done"), "detail": _adopted("done"), "detailState": "ok"},
      "都做完了", [DONE] * 3, ("result", "看結果", False), False),
-    *[(state, {"job": _job(state)}, "挑到一半停了", [STOP, TODO, TODO], ("resume", "接著跑", False), False)
-      for state in ("stopped", "interrupted")],
-    *[(state, {"job": _job(state)}, "重算到一半停了", [DONE, STOP, TODO], ("endpoint", "接著跑", False), False)
-      for state in ("endpoint_stopped", "endpoint_interrupted")],
+    *_each(("stopped", "interrupted"), "挑到一半停了", [STOP, TODO, TODO], ("resume", "接著跑", False)),
+    *_each(("endpoint_stopped", "endpoint_interrupted"), "重算到一半停了", [DONE, STOP, TODO], ("endpoint", "接著跑", False)),
     ("failed 給接續", {"job": _job("failed")}, "沒算成", [STOP, TODO, TODO], ("resume", "接著跑", False), True),
     ("failed 不給接續", {"job": _job("failed", actions={"stop": False, "resume": False, "endpoint": False})},
      "沒算成", [STOP, TODO, TODO], ("zones", "回去核對分區", False), True),

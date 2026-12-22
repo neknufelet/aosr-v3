@@ -199,9 +199,12 @@ def test_clicking_start_shows_preparing_progress_and_top_running_bar(browser: Br
         expect(page.locator("#prepare-progress")).to_contain_text("先準備中：完整解快照、補點、投影 12/1000")
         expect(page.locator("#stop-prepare")).to_be_visible()
         _tick(page)
-        top = page.locator("#top-running")
-        expect(top).to_have_text(f"正在算 {NAME} · 挑材料中（先準備）　回去看 ▸")
-        expect(top).to_have_attribute("href", f"/gradient?scheme={NAME}")
+        # #2089（定稿第六節）：這一間自己在挑材料，頂列不再另寫「正在算 …」，改成房間名旁的小方點＋選單第一層。
+        expect(page.locator("#top-running")).to_have_count(0)
+        expect(page.locator("#room-menu-button .room-dot")).to_have_count(1)
+        page.locator("#room-menu-button").click()
+        expect(page.locator("#room-menu .room-me span")).to_have_text("正在挑材料")
+        expect(page.locator("#room-menu .room-direct")).to_have_attribute("href", f"/gradient?scheme={NAME}")
 
 
 def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(browser: Browser, tmp_path: Path) -> None:

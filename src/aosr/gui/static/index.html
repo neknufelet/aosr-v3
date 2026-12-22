@@ -63,10 +63,10 @@
           <button id="scheme-menu-button" disabled aria-haspopup="menu" aria-expanded="false" aria-controls="scheme-menu"><span id="scheme-name"></span> ▾</button>
           <div id="scheme-menu" role="menu" aria-label="房間" hidden>
             <section id="room-now" class="room-now"></section>
-            <section class="room-fold"><button role="menuitem" id="open-other" aria-expanded="false" aria-controls="other-schemes">切換別間 ▸<small id="other-count"></small></button>
+            <section class="room-fold"><button role="menuitem" id="open-other" aria-expanded="false" aria-controls="other-schemes" title="打開別間">切換別間 ▸<small id="other-count"></small></button>
               <div id="other-schemes" hidden><div id="home-schemes" role="group" aria-label="別間"></div>
                 <button role="menuitem" id="all-schemes" hidden></button></div></section>
-            <section class="room-manage"><button role="menuitem" id="copy-scheme">複製一份</button>
+            <section class="room-manage"><button role="menuitem" id="copy-scheme" title="複製這一間，存成另一份">複製一份</button>
               <button role="menuitem" id="delete-scheme" title="救得回來">刪掉</button>
               <button role="menuitem" id="show-archived">救回刪掉的</button></section>
           </div>
@@ -328,7 +328,7 @@
         <div id="results-empty" hidden><h3 id="results-empty-title">這一間還沒有結果</h3><p id="results-empty-note"></p></div>
         <div id="compare-row"><span id="results-count"></span><span id="compare-hint" aria-live="polite"></span><a id="compare-go" aria-disabled="true">比較勾的 2 份</a></div>
         <p id="compare-warning" hidden>評分設定不同，放在一起比會不準</p>
-        <table id="results-table">
+        <table id="results-table"><colgroup><col class="col-pick"><col><col class="col-when"><col class="col-acts"></colgroup>
           <thead><tr><th scope="col" aria-label="勾選比較"></th><th scope="col">結果</th><th scope="col">算好時間</th><th scope="col" aria-label="操作"></th></tr></thead>
           <tbody id="results-list"></tbody>
         </table>

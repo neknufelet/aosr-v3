@@ -74,7 +74,7 @@ READY = "document.body.dataset.inputReady === 'true' && !inputBusy && !document.
 
 
 def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵走過「複製這一間」到「打開別間 ▸」，它展開清單與「救回刪掉的」；
+    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵從這一間那顆直達走到「切換別間 ▸」，它展開清單；
     刪掉唯一的一份回空畫面，卡上看得到封存的那一包，再從範本開新的。"""
     _saved(tmp_path, _studio(result))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -85,16 +85,17 @@ def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, res
         page.wait_for_function(READY)  # 刪掉拿鎖：開頁還沒做完時按會被擋
         expect(trigger).to_have_text(f"{ROOM} ▾")
         trigger.press("ArrowDown")
-        for name in ("複製這一間", "打開別間 ▸"):
-            expect(page.get_by_role("menuitem", name=name, exact=True)).to_be_focused()
-            if name != "打開別間 ▸":
-                page.keyboard.press("ArrowDown")
+        expect(page.locator("#room-now .room-direct")).to_be_focused()  # #2089：第一層是這一間，最前面是一顆直達
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#open-other")).to_be_focused()
+        expect(page.locator("#open-other")).to_contain_text("切換別間 ▸")
         expect(page.locator("#other-schemes")).to_be_hidden()
         page.keyboard.press("Enter")
         expect(page.get_by_role("menuitem", name=ROOM, exact=True)).to_contain_text("現在開著；")
-        expect(page.locator("#show-archived")).to_be_focused()  # 只有開著的這一份：游標落在「救回刪掉的」
-        page.keyboard.press("ArrowDown")
-        expect(page.locator("#delete-scheme")).to_be_focused()
+        expect(page.locator("#open-other")).to_be_focused()  # 只有開著的這一份，沒有別間可選：游標留在原處
+        for item in ("[aria-current=true]", "#copy-scheme", "#delete-scheme", "#show-archived"):
+            page.keyboard.press("ArrowDown")
+            expect(page.locator(f"#scheme-menu {item}")).to_be_focused()
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         expect(page.get_by_role("menu")).to_be_hidden()

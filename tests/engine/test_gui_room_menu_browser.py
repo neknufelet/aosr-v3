@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Dialog, expect
 
 from tests.engine._finish_page_case import OTHER, ROOM, searched, two_rooms
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -80,7 +80,11 @@ def test_copy_and_delete_from_another_page_act_on_that_room_once(browser: Browse
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         assert len(list(schemes.glob("*.json"))) == 3
         asked: list[str] = []
-        page.once("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+
+        def refuse(dialog: Dialog) -> None:
+            asked.append(dialog.message)
+            dialog.dismiss()
+        page.once("dialog", refuse)
         page.goto(f"{base}/materials")
         page.locator("#room-menu-button").click()
         with page.expect_event("dialog"):

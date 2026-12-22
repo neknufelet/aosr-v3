@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
 
 from aosr.geometry.shoebox import Room
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, open_zone_page, press_save, result_row, reveal, set_room)
+from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, open_zone_page, press_save, result_row, reveal, set_room, show_all_rooms)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
@@ -433,11 +433,12 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         _confirm(page)
+        show_all_rooms(page)  # #2089：04 平常只列開著的這一間
         for run_id, name in (("a" * 32, "reference-room-original2"),
                              ("d" * 32, "classroom_reference_original_2")):
             row = _row(page, run_id)
             expect(row).to_contain_text(name)
-            _assert_text_on_one_line(row.locator("td.res-main"))
+            _assert_text_on_one_line(row.locator("td.res-main .res-room"))
             date = row.locator(".finished-date")
             expect(date).to_have_text("2026-09-30")
             _assert_text_on_one_line(date)
@@ -450,7 +451,7 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
         page.set_viewport_size({"width": 640, "height": 900})
         for run_id in ("a" * 32, "d" * 32):
             squeezed = _row(page, run_id)
-            _assert_text_on_one_line(squeezed.locator("td.res-main"))
+            _assert_text_on_one_line(squeezed.locator("td.res-main .res-room"))
             _assert_text_on_one_line(squeezed.locator(".finished-date"))
         page.set_viewport_size({"width": 1440, "height": 900})
         _row(page, "d" * 32).get_by_role("button", name="刪掉").click()
@@ -460,7 +461,7 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
         # 名字格若可折，reference-room-original2 這時就會在連字號斷成兩行。
         remaining = _row(page, "a" * 32)
         expect(remaining).to_contain_text("reference-room-original2")
-        _assert_text_on_one_line(remaining.locator("td.res-main"))
+        _assert_text_on_one_line(remaining.locator("td.res-main .res-room"))
         open_archived(page)
         archived = _package_row(page, "classroom_reference_original_2")
         expect(archived).to_contain_text("classroom_reference_original_2")
@@ -537,7 +538,7 @@ def test_finished_rerun_of_old_scheme_is_not_attached_to_the_form(tmp_path: Path
                       message: document.getElementById("messages").textContent};
             }""", scheme_text)
             if scheme_text:
-                assert shown == {"link": False, "message": f"「{page.evaluate('scheme.scheme_id')}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在頂條「算過的結果與比較」裡"}
+                assert shown == {"link": False, "message": f"「{page.evaluate('scheme.scheme_id')}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在 04"}
             else:
                 assert shown["link"] is True and "算完了，按頁底的「算好了 ▸ 看結果」看結果" in shown["message"]
         _assert_quiet(watched)
@@ -607,5 +608,5 @@ def test_poll_and_save_survive_list_races_and_failures(tmp_path: Path, browser: 
         assert outcome["raced"] == {"link": False, "message": "前一句"}
         assert outcome["failed"]["link"] is False and outcome["failed"]["stop"] is True
         assert "算完了，但結果清單讀不到：封存清單讀不到" in outcome["failed"]["message"]
-        assert outcome["failed"]["message"].endswith("；重新整理頁面後在頂條「算過的結果與比較」裡看")
+        assert outcome["failed"]["message"].endswith("；重新整理頁面後到 04 看")
         assert outcome["saved"] is True

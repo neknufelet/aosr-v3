@@ -95,12 +95,13 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
     button("zones", "回去核對分區"), {...adopted, bad: true});
   return {...unread(), ...id};
 }
-// 04 頁底：一次只有一顆橘色。讀取失敗 > 待收尾 > 勾兩份 > 看最新 > 空白。
+// 04 頁底：一次只有一顆橘色。讀取失敗 > 待收尾 > 剛做完、清單還沒跟上 > 勾兩份 > 看最新 > 空白。
 // finish：judge 的結果；results：結果清單讀到沒；latest：最新一份 {label, when, href}；picks：勾了兩份 {href}；opened：有沒有開著一間。
-function resultFoot({finish, results, latest = null, picks = null, opened = true}) {
+function resultFoot({finish, results, latest = null, picks = null, opened = true, behind = false}) {
   const foot = (head, note, go, more = {}) => shape("results", head, note, null, go, {pending: false, compareAside: false, ...more});
   if (results === "failed") return foot("還沒取得結果清單", "這一刻讀不到，不代表沒有結果。", button("reread-results", "重新讀取"), {compareAside: Boolean(picks)});
   if (finish.pending) return {...finish, compareAside: Boolean(picks)};
+  if (behind && finish.kind === "done") return {...finish, compareAside: Boolean(picks)};
   if (results !== "ok") return foot("讀取中…", "", null);
   if (picks) return foot("勾了 2 份", "再點一下可以取消。", button("compare", "比較這 2 份", false, picks.href));
   if (latest) return foot(`最新一份：${latest.label}`, latest.when, button("latest", "看最新結果", false, latest.href));

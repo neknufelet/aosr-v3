@@ -69,7 +69,7 @@ def test_results_live_on_step_04_and_leave_with_it(tmp_path: Path, browser: Brow
         expect(page.locator("#show-results")).to_have_count(0)
         open_results(page)
         panel = page.locator("#results-panel")
-        expect(page.locator("#results-title")).to_have_text("算過的結果與比較")
+        expect(page.locator("#results-title")).to_have_text("結果")
         expect(page.locator('.app-steps a[href="/?step=04"]')).to_have_attribute("aria-current", "page")
         assert "step=04" in page.url
         assert _active_inside_panel(page)
@@ -137,8 +137,8 @@ def test_empty_drawer_says_so_without_compare_row(tmp_path: Path, browser: Brows
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         open_results(page)
-        expect(page.locator("#results-empty")).to_have_text(
-            "還沒有算過的結果；在 03 頁底按「照現在牆上貼的算一次」，算好就列在這裡。")
+        expect(page.locator("#results-empty-title")).to_have_text("這一間還沒有結果")
+        expect(page.locator("#results-foot .finish-go")).to_have_text("前往 03 貼什麼")
         expect(page.locator("#results-list tr")).to_have_count(0)
         expect(page.locator("#compare-row")).to_be_hidden()
         expect(page.locator("#compare-go")).to_be_hidden()
@@ -357,7 +357,7 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
         messages = _dialogs(page)
         _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
         expect(result_row(page, FIRST)).to_have_count(0)
-        assert messages[0] == f"刪掉「{name}」和它的 1 筆結果？之後可以從「打開別間」的「救回刪掉的」拿回來。"
+        assert messages[0] == f"刪掉「{name}」和它的 1 筆結果？之後可以從房間選單的「救回刪掉的」拿回來。"
         # 訊息列被抽屜蓋著：回話照抄在抽屜上方。
         expect(page.locator("#results-note")).to_have_text(page.locator("#messages").inner_text())
         expect(page.locator("#archived summary")).to_have_text("救回刪掉的（1 份方案、0 筆舊的單筆）")
@@ -730,7 +730,7 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         _dialogs(page)
-        none, archived, say = page.locator("#archive-none"), page.locator("#archived"), page.locator("#archive-say")
+        none, archived = page.locator("#archive-none"), page.locator("#archived")
         scroll_note = page.locator(".archive-scroll-note")
 
         def show_archived() -> None:
@@ -743,12 +743,11 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
         expect(none).to_be_visible()
         expect(none).to_have_text("還沒有刪掉的結果")
         expect(none).to_be_focused()
-        for gone in (archived, say):
-            expect(gone).to_be_hidden()
+        expect(archived).to_be_hidden()
         assert scroll_note.evaluate("node => getComputedStyle(node).display") == "none"
         close_results(page)  # 換到 01 再回 04：那一塊照有沒有刪掉的決定（#1264 IA01c 第三刀 b 起結果是 04 那一步）
         open_results(page)
-        for gone in (none, archived, say):
+        for gone in (none, archived):
             expect(gone).to_be_hidden()
         close_results(page)
         show_archived()
@@ -757,7 +756,6 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
         expect(result_row(page, FIRST)).to_have_count(0)
         expect(none).to_be_hidden()
         open_archived(page)
-        expect(say).to_be_visible()
         expect(scroll_note).to_be_visible()
         _assert_quiet(watched)
 
@@ -822,7 +820,6 @@ def test_show_archived_relisted_ignores_stale_archive_from_open_results(
             expect(result_row(page, FIRST)).to_have_count(0)
             expect(page.locator("#archive-none")).to_be_hidden()
             open_archived(page)
-            expect(page.locator("#archive-say")).to_be_visible()
             expect(page.locator(".archive-scroll-note")).to_be_visible()
         finally:
             for route in held:

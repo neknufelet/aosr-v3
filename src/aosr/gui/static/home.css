@@ -486,21 +486,25 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #results-list tr{cursor:pointer}
 #results-list td{height:52px;box-sizing:border-box;padding:6px;border-top:1px solid var(--line);border-bottom:0}
 #results-list tr:is(:hover,:focus-within){background:var(--panel)}
-#results-list tr.newest{background:var(--panel)}
-#results-list tr.newest td{height:64px}
+#results-list tr[data-newest]{background:var(--panel)}
+#results-list tr[data-newest] td{height:64px}
 #results-list tr:has(:checked){background:var(--ctl)}
-#results-list .res-pick{width:56px;padding-left:16px;white-space:nowrap}
-#results-list .res-pick input{width:16px;height:16px;margin:0 4px 0 0;vertical-align:middle}
+#results-table .col-pick{width:64px}
+#results-table .col-when{width:172px}
+#results-table .col-acts{width:120px}
+#results-list .res-pick{padding-left:16px;white-space:nowrap}
+#results-list .res-pick input{appearance:none;box-sizing:border-box;width:15px;height:15px;margin:0 6px 0 0;padding:0;border:1.5px solid var(--ink);border-radius:0;background:none;vertical-align:middle}
+#results-list .res-pick input:checked{background:var(--ink);box-shadow:inset 0 0 0 2.5px var(--ctl)}
+#results-list .res-pick input:disabled{border-color:var(--faint)}
 .compare-mark{color:var(--ink);font-size:13px;font-weight:700}
 #results-list .res-main{overflow-wrap:anywhere}
 #results-list .res-main span{margin-right:10px;color:var(--soft);font-size:12.5px}
 #results-list .res-main .res-kind{display:block;margin:0;color:var(--ink);font-size:15px;font-weight:600}
 #results-panel[data-scope=room] .own-room :is(.res-room,.opened-mark){display:none}   /* 只列這一間時，標頭已經寫了房名 */
-#results-list .res-finished{width:160px;color:var(--soft);font-variant-numeric:tabular-nums}
-#results-list .res-acts{width:120px;text-align:right;white-space:nowrap}
+#results-list .res-finished{color:var(--soft);font-variant-numeric:tabular-nums}
+#results-list .res-acts{text-align:right;white-space:nowrap}
 .app #results-list .res-acts :is(a,button){margin:0 0 0 14px;padding:0;border:0;background:none;color:var(--ink);font-size:14px;text-decoration:underline;text-underline-offset:3px}
-.app #results-list .res-acts button{color:var(--faint);font-size:13px}
-.app #results-list .res-acts button:hover{box-shadow:none;color:var(--ink)}
+.app #results-list .res-acts button:hover{box-shadow:none}
 #results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 var(--bad)}
 .results-under{display:flex;flex:none;gap:28px;box-sizing:border-box;width:calc(100% - 48px);max-width:1080px;margin:0 auto;padding:12px 8px;border-top:1px solid var(--line-strong);font-size:13px}
 .app .results-under :is(a,button){margin:0;padding:0;border:0;background:none;color:var(--ink);font-size:13px;text-decoration:underline;text-underline-offset:3px}
@@ -509,7 +513,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #archive-none{padding-bottom:12px;color:var(--soft)}
 #results-panel #archived{border:0;padding:0 8px 12px;margin:0}
 #results-foot{position:sticky;bottom:0;z-index:6;flex:none}
-@media (max-width:700px){#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-finished{width:96px}.results-head{padding:0 12px}.results-body,.results-put-away{padding-inline:12px}}
+@media (max-width:700px){#results-table .col-pick{width:48px}#results-table .col-when{width:96px}#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-finished{width:96px}.results-head{padding:0 12px}.results-body,.results-put-away{padding-inline:12px}}
 
 /* 「從範本開一份新的」（#1265 單元 5b，示意圖 input-page-v3 空畫面那張卡）：同一份表單平常住在頂條選單打開的那一塊，
    完全沒有方案時搬進空畫面那張卡。範本兩張單選卡、名字一格、「開一份新的」；擋下來的原因寫在這一塊最底下。 */
@@ -537,6 +541,7 @@ body[data-input-start=empty] #empty-title{display:inline}
 body[data-input-start] :is(main>h1, main>section, #input-footer, #scheme-menu-button, #choose-template, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
 #boot-note{display:none;max-width:44rem;margin:4rem auto 2rem;color:var(--soft)}
 body[data-input-start=loading] #boot-note{display:block}
+body[data-input-start=loading][data-step="04"] #boot-note:not(.notice){display:none}   /* 04 的「讀取中」寫在頁底，版面不先往下推再彈回來 */
 #boot-note.notice{color:var(--bad);font-weight:600}
 #choose-template small{display:block}
 #empty-start{max-width:44rem;margin:4rem auto 2rem;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;padding:2rem 2rem 1.75rem}
@@ -599,11 +604,11 @@ body[data-step="03"] #scheme-section{display:none}
 .app-top #scheme-menu{box-sizing:border-box;width:420px;min-width:0;max-width:92vw;max-height:80vh;padding:0;border-color:var(--ctl-line)}
 #scheme-menu section{margin:0;padding:12px 16px;border-top:1px solid var(--line)}
 #scheme-menu .room-now{border-top:0;background:var(--bg)}
-#scheme-menu .room-now .room-direct{width:auto;padding:6px 18px;background:var(--ink)}
-#scheme-menu .room-fold{padding:4px 16px}
-#scheme-menu #open-other{display:flex;justify-content:space-between;padding:9px 0;font-size:13.5px}
+#scheme-menu .room-now .room-direct{display:inline-flex;align-items:center;gap:8px;width:auto;padding:6px 18px;background:var(--ink)}
+#scheme-menu .room-fold{padding:4px 0}
+#scheme-menu #open-other{display:flex;justify-content:space-between;padding:9px 16px;font-size:13.5px}
 #scheme-menu #open-other small{color:var(--soft);font-size:12.5px}
-#scheme-menu #other-schemes{margin:0;padding:0;border:0}
+#scheme-menu #other-schemes{margin:0;padding:0 16px;border:0}
 #scheme-menu [data-scheme]:not([hidden]){border-top:1px solid var(--line);border-bottom:0}
 #scheme-menu .home-open{padding:7px 0 7px 22px;font-size:13.5px}
 #scheme-menu .home-open b{font-weight:500}
@@ -611,6 +616,8 @@ body[data-step="03"] #scheme-section{display:none}
 #scheme-menu .room-manage button{width:auto;margin:0;padding:0;border:0;text-decoration:underline;text-underline-offset:3px}
 #scheme-menu button:hover:not(:disabled){box-shadow:none}
 .app-top #scheme-menu-button{display:flex;align-items:center}
+#scheme-name{margin-right:7px}
+.app-top .app-more{border-left:0}   /* 材料庫跟前兩顆同一排，中間不再隔一條直線 */
 .app-top #empty-title{padding:0 16px;color:var(--fix)}
 /* 頁頂只剩「打開」沒成的那一句：不再是一整條帶底色的橫條。 */
 #input-bars{position:static;background:none;border:0;box-shadow:none;border-radius:0;padding:0 20px}

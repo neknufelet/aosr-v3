@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gui.jobs import JobManager
 from tests.engine._finish_page_case import OTHER, ROOM, answer_results, hold, recalculated, row, searched, two_rooms, wait_held
@@ -123,9 +124,14 @@ def test_not_readable_is_not_no_results(browser: Browser, tmp_path: Path) -> Non
     with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         broken = {"/api/gradient/jobs": True, "/api/results": True}
+
+        def answer(route: Route) -> None:
+            if broken[urlsplit(route.request.url).path]:
+                route.fulfill(status=500, json={"error": "考卷：讀不到"})
+            else:
+                route.continue_()
         for path in broken:
-            page.route(f"{base}{path}", lambda route, path=path: route.fulfill(status=500, json={"error": "考卷：讀不到"})
-                       if broken[path] else route.continue_())
+            page.route(f"{base}{path}", answer)
         _on_04(page, base)
         empty = page.locator("#results-empty")
         expect(page.locator(HEAD)).to_have_text("還沒取得結果清單")
@@ -220,3 +226,60 @@ def test_the_page_keeps_its_measurements(browser: Browser, tmp_path: Path, width
         assert seen["go"] == [208, 44] and seen["round"] == [] and seen["over"] <= 0 and seen["menu"] >= 0 and seen["menuWidth"] == 420, seen
         assert sorted(seen["orange"]) == ["finish-go", "room-dot"], seen
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_before_the_room_is_known_nothing_from_another_room_shows(browser: Browser, tmp_path: Path) -> None:
+    """剛開頁、方案還沒開好，清單卻先讀到了：不列別間的、頁底那一顆不指到別間；開好之後只列這一間，列上不再重寫房名。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: [row("a", OTHER, when="2026-12-22 09:00"), row("b")])
+        held = hold(page, f"**/api/schemes/{ROOM}")
+        page.goto(f"{base}/?scheme={ROOM}&step=04")
+        wait_held(page, held)
+        expect(page.locator("#results-list tr")).to_have_count(2)  # 清單已經回來、畫好了，只是先不給看
+        assert page.locator("#results-list tr").evaluate_all("rows => rows.map(node => node.checkVisibility())") == [False, False]
+        expect(page.locator(GO)).to_have_count(0)
+        expect(page.locator("#results-empty")).to_be_hidden()
+        for request in held:
+            request.continue_()
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        expect(page.locator("#results-list tr:visible")).to_have_count(1)
+        expect(page.locator("#results-list tr:visible .res-kind")).to_be_visible()
+        expect(page.locator("#results-list tr:visible .res-room")).to_be_hidden()
+        expect(page.locator(GO)).to_have_attribute("href", f"/results/{'b' * 32}")
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_right_after_putting_in_the_button_is_not_an_older_result(browser: Browser, tmp_path: Path) -> None:
+    """放進 04 的那一筆剛算完、清單還沒重讀到：頁底指剛做完的那一份，不把舊的叫「最新」；讀到之後才換成「看最新結果」。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    _jobs, job_id = recalculated(data_dir, launcher)
+    new, name = f"/results/{'c' * 32}", f"{ROOM}-search-{job_id[:8]}"
+    document = json.loads((data_dir / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")) | {"scheme_id": name}
+    (data_dir / "schemes" / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")  # 放進 04 時存的那一份方案
+    rows, status = [row("b", when="2026-12-19 10:00")], ["running"]
+
+    def detail(route: Route) -> None:
+        adopted = {"scheme_id": name, "run_id": "c" * 32, "run_status": status[0], "run_error": None, "result_url": new}
+        route.fulfill(json=route.fetch().json() | {"adopted": adopted})
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: rows)
+        page.route("**/api/gradient/runs/*/detail", detail)
+        _on_04(page, base)
+        expect(page.locator(HEAD)).to_have_text("正在整理結果")
+        expect(page.locator("#results-list tr")).to_have_count(1)
+        held = hold(page, f"{base}/api/results")
+        status[0] = "done"
+        wait_held(page, held)
+        expect(page.locator(GO)).to_have_attribute("href", new)
+        rows.insert(0, row("c", name, when="2026-12-22 10:00"))
+        page.unroute(f"{base}/api/results")
+        answer_results(page, base, lambda: rows)
+        for request in held:
+            request.fulfill(json={"results": rows, "server_notice": ""})
+        expect(page.locator("#results-list tr:visible")).to_have_count(2)
+        expect(page.locator(GO)).to_have_text("看最新結果")
+        expect(page.locator(GO)).to_have_attribute("href", new)
+        assert watched.page_errors == []

@@ -46,6 +46,7 @@ function closeBarBoxes() {
 function showOtherSchemes(shown) {
   $("other-schemes").hidden = !shown;
   $("open-other").setAttribute("aria-expanded", String(shown));
+  $("open-other").firstChild.textContent = shown ? "切換別間 ▾" : "切換別間 ▸";
 }
 // 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）；「開新房間」是旁邊自己一顆（12-01）。選單第一層只有這一間：到哪了、三步、
 // 一顆直達（#2089，finish_steps.js 的 renderCard，每一頁同一份）；別間收在分隔線下，最底是複製一份、刪掉、救回刪掉的。
@@ -91,14 +92,13 @@ function fillSchemeSummaries() {
 }
 function drawSchemeMenu() {
   const rows = $("home-schemes");
-  // 別間在前、開著的這一份排最後而且不露出來（第一層就是它）；列留著，頁面程式照名字找得到。
-  const others = schemesNewestFirst().filter(name => name !== openedId);
-  const names = [...others, ...schemeNames.filter(name => name === openedId)];
-  $("other-count").textContent = `${others.length} 間`;
+  // 開著的這一份也留在清單裡（寫「現在開著」）：別的分頁改過同一份時，訊息叫人「重新打開」，就是按這一列。
+  const names = schemesNewestFirst();
+  $("other-count").textContent = `${names.filter(name => name !== openedId).length} 間`;
   rows.replaceChildren(...names.map((name, index) => {
     const row = document.createElement("div");
     row.dataset.scheme = name;
-    row.hidden = name === openedId || (!allSchemes && index >= 5);
+    row.hidden = !allSchemes && index >= 5;
     const open = homeElement("button");
     open.setAttribute("role", "menuitem");
     open.className = "home-open"; open.tabIndex = -1;
@@ -119,8 +119,8 @@ function drawSchemeMenu() {
     row.append(open);
     return row;
   }));
-  $("all-schemes").hidden = allSchemes || others.length <= 5;
-  $("all-schemes").textContent = `看全部方案（${others.length} 份）`;
+  $("all-schemes").hidden = allSchemes || names.length <= 5;
+  $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
 function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
 // 實測阻抗表草稿（measured.js）：還沒按套用、不在方案裡，自動存檔存不到；有貼表或填了量測條件就算沒存的改動，離開前要問
@@ -193,7 +193,7 @@ function bindBars() {
   $("open-other").onclick = () => {
     const shown = $("other-schemes").hidden;
     showOtherSchemes(shown);
-    (shown && $("home-schemes").querySelector("[data-scheme]:not([hidden]) .home-open") || $("open-other")).focus();
+    (shown && $("home-schemes").querySelector("[data-scheme]:not([hidden]) .home-open:not([aria-current=true])") || $("open-other")).focus();
   };
   $("copy-scheme").onclick = () => action(copyScheme);
   $("delete-scheme").onclick = () => action(async () => {

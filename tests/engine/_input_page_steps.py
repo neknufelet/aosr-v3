@@ -25,7 +25,7 @@ def scheme_open_button(page: Page, name: str) -> Locator:
 
 
 def open_other_schemes(page: Page) -> None:
-    """頂條房間名字那顆選單（#1264 IA01c 第二刀）打開、再按「打開別間 ▸」，方案清單才看得到。"""
+    """頂條房間名字那顆選單（#1264 IA01c 第二刀）打開、再按「切換別間 ▸」（#2089 起的字），方案清單才看得到。"""
     if page.locator("#scheme-menu").is_hidden():
         page.locator("#scheme-menu-button").click()
     if page.locator("#other-schemes").is_hidden():
@@ -226,6 +226,13 @@ def open_results(page: Page) -> None:
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         show_step(page, "04")
     expect(page.locator("#results-panel")).to_be_visible()
+    show_all_rooms(page)
+
+
+def show_all_rooms(page: Page) -> None:
+    """04 結果 #2089 起只列現在開著的這一間；考的是清單本身（勾選、刪掉、救回、狀態）、結果又掛在別的名字下的考題先換成
+    「全部房間」。用頁面程式換、不按那一顆：鎖頁中也要換得成，游標也不跟著跑。「只列這一間」由 test_gui_results_page_browser 考。"""
+    page.evaluate("() => { if (resultScope !== 'all') { resultScope = 'all'; drawResultsPage(); } }")
 
 
 def close_results(page: Page) -> None:

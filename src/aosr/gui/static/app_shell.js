@@ -112,12 +112,14 @@ window.durationWords = (seconds) => {
   const MENU_CSS = `
 .app-top .room-anchor{position:relative;display:flex;align-items:center;margin:0 0 0 12px}
 .app-top #room-menu-button{display:flex;align-items:center;max-width:18rem;margin:0;padding:3px 12px;white-space:nowrap}
-.app-top #room-menu-button .room-name{overflow:hidden;text-overflow:ellipsis}
+.app-top #room-menu-button .room-name{overflow:hidden;margin-right:7px;text-overflow:ellipsis}
+.app-top .app-more{border-left:0}
 .app-top .room-menu{position:absolute;z-index:30;top:100%;right:0;width:420px;max-width:92vw;max-height:80vh;overflow-y:auto;background:var(--panel);border:1px solid var(--ctl-line)}
 .app-top .room-menu .room-part{margin:0;padding:12px 16px;border-top:1px solid var(--line)}
 .app-top .room-menu .room-now{border-top:0;background:var(--bg)}
-.app-top .room-menu .room-fold{padding:4px 16px}
-.app-top .room-menu .room-open{display:flex;align-items:center;justify-content:space-between;width:100%;margin:0;padding:9px 0;border:0;background:none;font-size:13.5px}
+.app-top .room-menu .room-fold{padding:4px 0}
+.app-top .room-menu #room-list{padding:0 16px}
+.app-top .room-menu .room-open{display:flex;align-items:center;justify-content:space-between;width:100%;margin:0;padding:9px 16px;border:0;background:none;font-size:13.5px}
 .app-top .room-menu .room-open:hover:not(:disabled){box-shadow:none;text-decoration:underline}
 .app-top .room-menu .room-open small{color:var(--soft);font-size:12.5px}
 .app-top .room-menu .room-other{display:flex;justify-content:space-between;gap:12px;padding:7px 0 7px 22px;border-top:1px solid var(--line);font-size:13.5px;text-decoration:none}
@@ -146,6 +148,10 @@ window.durationWords = (seconds) => {
     const others = Object.assign(el("button", "room-open", "切換別間 ▸"), {id: "room-others", type: "button"}), list = Object.assign(el("div"), {id: "room-list", hidden: true});
     others.setAttribute("role", "menuitem"); others.setAttribute("aria-expanded", "false"); others.setAttribute("aria-controls", "room-list");
     others.append(el("small"));
+    const foldOthers = (shown) => {
+      list.hidden = !shown; others.setAttribute("aria-expanded", String(shown));
+      others.firstChild.textContent = shown ? "切換別間 ▾" : "切換別間 ▸";
+    };
     fold.append(others, list);
     for (const [act, words] of [["copy", "複製一份"], ["delete", "刪掉"], ["archived", "救回刪掉的"]]) {
       const link = Object.assign(el("a", "", words), {href: "/"});
@@ -158,12 +164,12 @@ window.durationWords = (seconds) => {
     const show = shown => {
       menu.hidden = !shown; open.setAttribute("aria-expanded", String(shown));
       if (!shown) return;
-      list.hidden = true; others.setAttribute("aria-expanded", "false");
+      foldOthers(false);
       drawRoom(); askRooms();
       menu.querySelector("[role=menuitem]")?.focus();
     };
     open.onclick = () => show(menu.hidden);
-    others.onclick = () => { list.hidden = !list.hidden; others.setAttribute("aria-expanded", String(!list.hidden)); };
+    others.onclick = () => foldOthers(list.hidden);
     document.addEventListener("pointerdown", event => { if (!event.target.closest?.("#room-menu-anchor")) show(false); });
     menu.addEventListener("keydown", event => {
       const items = [...menu.querySelectorAll("[role=menuitem]")].filter(node => node.offsetHeight), at = items.indexOf(document.activeElement);

@@ -263,7 +263,7 @@ def test_the_two_big_home_cards_are_gone_and_the_ways_on_are_still_there(tmp_pat
             expect(layout).to_contain_text("喇叭和座位")
             expect(page.locator('.app-steps a[href="/?step=03"]')).to_be_visible()
             open_results(page)
-            expect(page.locator("#results-title")).to_have_text("算過的結果與比較")
+            expect(page.locator("#results-title")).to_have_text("結果")
             close_results(page)
             layout.click()
             page.wait_for_url(f"{base}/search-start?scheme={LATEST}")
@@ -380,7 +380,7 @@ def test_an_empty_screen_with_results_opens_the_drawer_from_the_card(tmp_path: P
         expect(page.locator("#results-list")).to_contain_text("gone-two")
         close_results(page)
         expect(page.locator("#results-panel")).to_be_hidden()
-        # 結果都封存掉：卡片那一句收起來，抽屜裡「還沒有算過的結果」那句不指到看不見的頁底按鈕。
+        # 結果都封存掉：卡片那一句收起來，04 那一句與頁底那一顆不指到還沒有房間可用的 03。
         link.click()
         for run_id in ("4" * 32, "5" * 32):
             page.once("dialog", lambda dialog: dialog.accept())
@@ -388,7 +388,8 @@ def test_an_empty_screen_with_results_opens_the_drawer_from_the_card(tmp_path: P
             expect(page.locator(f'#results-list tr[data-run-id="{run_id}"]')).to_have_count(0)
         empty = page.locator("#results-empty")
         expect(empty).to_be_visible()
-        expect(empty).to_have_text("還沒有算過的結果；先從範本開一份方案，算好就列在這裡。")
+        expect(page.locator("#results-empty-title")).to_have_text("還沒有結果")
+        expect(page.locator("#results-foot .finish-go")).to_have_text("開新房間")  # 沒有開著的房：不指去 03
         close_results(page)
         expect(link).to_be_hidden()
         assert page.evaluate("document.body.dataset.inputReady") is None

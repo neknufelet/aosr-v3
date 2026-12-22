@@ -636,7 +636,8 @@ function say(text, kind, besides = true) {
   // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
   window.zonePageSay?.(text, kind);
   // 結果抽屜開著時訊息列被遮住：封存、搬回、刪除的回話照抄一份到抽屜上方（#1265 單元 4）。
-  if (!$("results-drawer").hidden) { $("results-note").textContent = text; $("results-note").className = kind; }
+  // 「檢查通過」是 01、03 的事，不抄（#2089：04 只講結果，也不拿它蓋掉剛才那一句回話）。
+  if (!$("results-drawer").hidden && text !== "檢查通過") { $("results-note").textContent = text; $("results-note").className = kind; }
   if (besides) for (const note of ["open-note", "new-scheme-note"]) sayBeside(note, "", "");
 }
 // 「打開」與「另存新名字」在頁面最上面，底下的訊息列從那裡看不到：它們的結果（沒打開的原因、空名字、
@@ -1325,7 +1326,6 @@ function drawerRow(item) {
   runNotes(main, item, !finished);
   const link = document.createElement("a");
   link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
-  link.setAttribute("aria-label", `看 ${item.calculation_label || "計算結果"}（${item.finished_text}）`);
   const archive = document.createElement("button");
   archive.type = "button"; archive.textContent = "刪掉"; archive.className = "res-archive";
   archive.setAttribute("aria-label", `刪掉 ${item.scheme_id}（${item.finished_text}）`);
@@ -1657,7 +1657,7 @@ function drawResultList(data) {
 }
 // 抽屜裡的結果列：每次重讀清單、打開抽屜（「現在開著」跟著換）都重畫；勾選跟著計算代號留住（清單裡沒有了就放掉），
 // 游標放回同一列的同一顆（那一列不在了放原本在它下面、還在的第一列，home.js 的 keepDrawerFocus）。
-let resultRowsDrawn = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
+let resultRowsDrawn = null, resultRowsFor = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
 function drawResultRows() {
   const fresh = picked => resultRows.find(row => row.run_id === picked.run_id);
   dropCompare(picked => !fresh(picked));
@@ -1670,6 +1670,7 @@ function drawResultRows() {
   if (drawn !== resultRowsDrawn) {
     $("results-list").replaceChildren(...ordered.map(item => resultRow(item)));
     resultRowsDrawn = drawn;
+    resultRowsFor = openedId;
   }
   $("empty-results").hidden = !resultRows.length;
   $("empty-results").textContent = `看算過的結果（${resultRows.length} 筆）`;
@@ -1677,7 +1678,7 @@ function drawResultRows() {
   keepDrawerFocus();
 }
 // ---- 04 結果這一頁（#2089）：只列這一間（一鍵看全部房間）、最新的在最上面；頁底一次只有一顆橘色（finish_steps.js 的 resultFoot） ----
-let resultsFailed = false, resultScope = "room";
+let resultsFailed = false, resultScope = "room", resultsBehind = "";  // resultsBehind：放進來了、清單還沒重讀到的那一筆
 const finishSeen = new Map();  // 哪一跑 → 上次看到放進 04 了沒、那一筆算到哪
 // 自動另算的原牆基準：跟著設計那一筆一起開的，排在後面，也不當「最新一份」。
 const isBaseline = row => row.calculation_label === "原牆計算" || /-orig-[0-9a-f]{8}$/.test(row.scheme_id);
@@ -1698,20 +1699,30 @@ function drawResultsPage() {
   if (seen.job && !["unread", "reading"].includes(seen.kind)) {
     const now = seen.run ? `${seen.run} ${seen.kind}` : "", before = finishSeen.get(seen.job);
     finishSeen.set(seen.job, now);
-    if (before !== undefined && now !== before) action(async () => { await loadSchemeList(); await loadResultList(); });
+    if (before !== undefined && now !== before) {
+      // 重讀完之前清單上還沒有剛放進來的那一份：頁底先指那一份，不把舊的當「最新」。
+      resultsBehind = seen.run;
+      action(async () => {
+        try { await loadSchemeList(); await loadResultList(); } finally { resultsBehind = ""; drawResultsPage(); }
+      });
+    }
   }
   if ($("results-drawer").hidden) return;
+  // 清單先讀到、方案後開好（或改開了別間）：列上「這一間」的記號照現在開著的重畫一次；重畫完會再回到這裡。
+  if (resultRowsDrawn && resultRowsFor !== openedId) { drawResultRows(); return; }
+  // 剛開頁、還不知道開的是哪一間：先不列。不然會閃過全部房間，頁底那一顆還指到別間的結果。
+  const starting = document.body.dataset.inputStart === "loading" && !$("boot-note").classList.contains("notice");
   const opened = Boolean(openedId), all = !opened || resultScope === "all", mine = opened ? roomRowCheck() : () => true;
-  const own = resultRows.filter(mine), shown = all ? resultRows : own;
+  const own = resultRows.filter(mine), shown = starting ? [] : all ? resultRows : own;
   const ids = new Set(shown.map(row => row.run_id));
   let first = null;
   for (const row of $("results-list").children) {
     row.hidden = !ids.has(row.dataset.runId);
     if (!row.hidden) first ||= row;
-    row.classList.toggle("newest", row === first && !seen.pending);
+    row.toggleAttribute("data-newest", row === first && !seen.pending);
   }
   $("results-room").textContent = openedId || "";
-  $("results-scope").hidden = !opened || !resultRows.length;
+  $("results-scope").hidden = starting || !opened || !resultRows.length;
   $("scope-room").textContent = `這一間 ${own.length}`; $("scope-all").textContent = `全部房間 ${resultRows.length}`;
   $("scope-room").setAttribute("aria-pressed", String(!all)); $("scope-all").setAttribute("aria-pressed", String(all));
   $("results-panel").dataset.scope = all ? "all" : "room";
@@ -1720,11 +1731,12 @@ function drawResultsPage() {
   $("results-table").hidden = none; $("compare-row").hidden = none;
   $("results-count").textContent = `${shown.length} 份結果`;
   // 「還沒有結果」只在真的讀到清單、裡面也沒有這一間的、又沒有待收尾時才寫。
-  $("results-empty").hidden = !none || !resultsListed || resultsFailed || seen.pending;
+  $("results-empty").hidden = !none || starting || !resultsListed || resultsFailed || seen.pending;
   $("results-empty-title").textContent = opened ? "這一間還沒有結果" : "還沒有結果";
   $("results-empty-note").textContent = opened && resultRows.length ? `別間有 ${resultRows.length} 份，按右上角「全部房間」看。` : "";
   const {a, b} = compareChoice, usable = shown.filter(row => !isBaseline(row)), latest = usable.find(runFinished) || usable[0] || shown[0];
-  const foot = window.finishSteps.resultFoot({finish: seen, results: resultsFailed ? "failed" : resultsListed ? "ok" : "wait", opened,
+  const foot = window.finishSteps.resultFoot({finish: seen, results: resultsFailed ? "failed" : resultsListed && !starting ? "ok" : "wait", opened,
+    behind: Boolean(seen.run) && resultsBehind === seen.run,
     latest: latest ? {label: latest.calculation_label || "計算結果", when: latest.finished_text + (runFinished(latest) ? "" : `・${latest.status_text}`),
       href: latest.result_url} : null,
     picks: a && b ? {href: `/compare/${a.run_id}/${b.run_id}`} : null});
@@ -2167,4 +2179,5 @@ window.addEventListener("DOMContentLoaded", () => action(async () => {
   if (document.body.dataset.inputStart !== "loading") return;
   $("boot-note").textContent = `這一頁沒有讀完：${$("messages").textContent}；先確認本機的網頁伺服器開著，再重新整理這一頁。`;
   $("boot-note").className = "notice";
+  drawResultsPage();  // 房間開不成，算過的結果照樣看得到
 }));
