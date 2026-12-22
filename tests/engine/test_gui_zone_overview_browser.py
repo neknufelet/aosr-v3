@@ -340,7 +340,7 @@ def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Pa
         _check_no_total_before_the_first_answer(page, base, case)
         assert all("503" in text for text in watched.console_errors), watched.console_errors  # 只有上面故意弄壞的那幾次
         watched.console_errors.clear()
-        expect(page.locator("#zone-result-still")).to_contain_text("初始材質：")
+        expect(page.locator("#zone-result-still")).to_have_text(re.compile(r"^初始材質 \d+ 區：.+"))
         assert page.evaluate(_PAGE_ZONES) == answer
         drawn = {name: "keep" if shown == "still" else shown for name, shown in cast(dict[str, str], page.evaluate(_SHOWN)).items()}
         assert drawn == {name: kind for name, (_, kind) in answer.items()}
@@ -464,7 +464,7 @@ def _check_unknown_walls(page: Page) -> None:
     hover = cast(dict[str, str], page.evaluate(_HOVER))
     assert all("看不出" in hover[name] for name in ("yL/whole_wall", "xL/whole_wall")), hover
     assert _dataset_zones(page, "#zone-result-unknown") == {"yL/whole_wall", "xL/whole_wall"}
-    expect(page.locator("#zone-result-still")).to_have_text("初始材質：牆面 1 區、天花、地板")
+    expect(page.locator("#zone-result-still")).to_have_text("初始材質 3 區：牆面 1 區、天花、地板")
     expect(page.locator("#zone-map .zv-still-word")).to_have_text("初始材質")
 
 
@@ -505,7 +505,7 @@ def test_no_total_is_reported_until_the_server_has_answered(tmp_path: Path, brow
             assert {row[0]: [row[1], row[2].split("：")[0]] for row in rows} == {
                 zone: [label, _CLASS_WORDS[kind]] for zone, (label, kind) in answer.items()}, name
             expect(page.locator("#zone-details-count")).to_contain_text(f"共 {len(answer)} 區：")
-            expect(page.locator("#zone-result-still")).to_contain_text("初始材質：")
+            expect(page.locator("#zone-result-still")).to_have_text(re.compile(r"^初始材質 \d+ 區：.+"))
             if name == "unknown":
                 _check_symmetry_change_waits_for_the_answer(page, case)
             page.goto(f"{base}/gradient?scheme={case.name}")
