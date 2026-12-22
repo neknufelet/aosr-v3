@@ -636,7 +636,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) .zf-seg button{margin:0;padding:5px 16px;border:0;border-left:1px solid var(--line-strong);border-radius:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
 :is(#zone-page,.zf-page) .zf-seg button:first-child{border-left:0}
 :is(#zone-page,.zf-page) .zf-seg button:hover:not([aria-pressed=true]){background:var(--ctl-hover)}
-:is(#zone-page,.zf-page) :is(.zf-seg button,button.zf-cut)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:600}
+:is(#zone-page,.zf-page) :is(.zf-seg button,button.zf-cut)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch)) var(--ink);color:var(--bg);font-weight:600}
 :is(#zone-page,.zf-page) button.zf-cut{flex:none;box-sizing:border-box;width:118px;margin:0;padding:4px 0;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:13px;line-height:1.5;text-align:center;cursor:pointer}
 :is(#zone-page,.zf-page) button.zf-cut:hover:not([aria-pressed=true]){box-shadow:inset 0 0 0 1px var(--ctl-line)}
 /* 圖例列：樣子＋名字＋數字，點一下只看那一類 */
