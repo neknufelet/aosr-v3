@@ -308,8 +308,6 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #other-schemes{margin:0 0 .3rem .9rem;padding-left:.6rem;border-left:1px solid var(--line-strong)}
 #scheme-menu button{width:100%;background:none;border-radius:0;padding:.5rem .75rem}
 #scheme-menu button:hover,#scheme-menu button:focus-visible{background:var(--sunk)}
-#scheme-menu #delete-scheme{margin-top:.35rem;border-top:1px solid var(--line-strong)}
-#delete-scheme small{display:inline;margin-left:.6rem;font-size:.8rem;color:var(--soft)}
 #open-note:not(:empty){padding-bottom:.4rem}
 #input-footer .bar-row{align-items:center}
 .bar-prompt{flex:1}
@@ -451,41 +449,67 @@ html:has(> body.app[data-step="03"]){scrollbar-gutter:stable}
 .zone-sizes td:first-child{white-space:nowrap}
 .zone-sizes td:nth-child(2),.zone-sizes td:nth-child(3),.zone-sizes td:nth-child(4){text-align:right;white-space:nowrap}
 
-/* 04 結果：算過的結果與比較（#1265 單元 4 的抽屜，#1264 IA01c 第三刀起是輸入頁的第三步，整頁一欄）。
-   一列就是一筆計算，勾選只用來比較。 */
+/* 04 結果（#2089 定稿）：標頭 56 高、清單最寬 1080 置中、最底分隔線下是舊紀錄與回收區、頁底 76 高一條（finish_steps.js 畫）。
+   一列就是一筆計算，勾選只用來比較；最新的在最上面、底亮一階。 */
 #results-drawer[hidden]{display:none}
 body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-start){display:none}
-#results-panel{box-sizing:border-box;max-width:960px;margin:24px auto;padding:0 16px;background:none}
+.app #results-panel{display:flex;flex-direction:column;min-height:calc(100vh - var(--top));margin:0;background:var(--bg)}
 #results-panel:focus{outline:none}
-#results-panel .drawer-head{display:flex;align-items:baseline;justify-content:space-between;gap:1rem}
-#results-panel h2{font-size:1.25rem;margin:0 0 .25rem}
-#results-searches{color:var(--ink);font-size:13px;white-space:nowrap}
-#results-running{margin:0 0 12px;padding:8px 12px;border:1.5px solid var(--acc);font-size:13px;color:var(--ink)}   /* #1735：這一份方案還在算 */
-#results-panel p.say{color:var(--soft);font-size:.8125rem;margin:0 0 .75rem}
+.results-head{display:flex;flex:none;align-items:center;gap:14px;height:56px;padding:0 24px;border-bottom:1px solid var(--line)}
+.app .results-head h2{margin:0;font-size:20px;font-weight:600}
+#results-room{overflow:hidden;min-width:0;color:var(--soft);text-overflow:ellipsis;white-space:nowrap}
+.results-scope{display:flex;flex:none;margin-left:auto}
+.results-scope[hidden]{display:none}
+.app .results-scope button{margin:0;padding:4px 14px}
+.app .results-scope button+button{border-left:0}
+.app .results-scope [aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--sunk);font-weight:600}
+.results-body{display:flex;flex:1;flex-direction:column;box-sizing:border-box;width:100%;max-width:1128px;margin:0 auto;padding:16px 24px}
+#results-running{margin:0 0 12px;padding:8px 12px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink)}   /* #1735：這一份方案還在算 */
 #results-note{white-space:pre-line}
 #results-note:empty{display:none}
-#results-table{margin:0}
-#results-table :is(td,th){padding:.7rem .5rem;border-bottom:0;border-top:1px solid var(--line)}
-#results-table th{color:var(--soft);font-size:.8125rem;font-weight:500;text-align:left}
+#results-pending a{display:grid;grid-template-columns:44px minmax(0,1fr) 160px 60px;gap:12px;align-items:center;box-sizing:border-box;height:64px;margin-bottom:6px;padding:0 8px;border:1.5px dashed var(--soft);color:var(--ink);text-decoration:none;white-space:nowrap}
+#results-pending a:hover{background:var(--panel)}
+#results-pending .finish-icon{justify-self:center}
+#results-pending b{font-size:15px;font-weight:600}
+#results-pending span{color:var(--soft)}
+#results-pending span:last-child{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+#results-pending [data-kind=bad] :is(b,.finish-icon){color:#e88f86}
+#results-empty:not([hidden]){display:grid;flex:1;place-content:center;gap:6px;text-align:center}
+.app #results-empty h3{margin:0;font-size:24px;font-weight:600}
+#results-empty p{margin:0;color:var(--soft)}
+#compare-row:not([hidden]){display:flex;align-items:center;gap:14px;min-height:36px;padding:0 8px;color:var(--faint);font-size:12.5px}
+#compare-hint{flex:1;min-width:0}
+#compare-go{color:var(--ink)}
+#compare-warning:not([hidden]){margin:0 8px 8px;color:var(--bad);font-size:13px;font-weight:600}
+.app #results-table{margin:0;table-layout:fixed;font-size:14px}
+#results-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}   /* 欄名給讀螢幕的人；看得到的那一行是「N 份結果」 */
 #results-list tr{cursor:pointer}
-#results-list tr:is(:hover,:focus-within){background:var(--ctl)}
-#results-list tr:has(:checked){background:var(--sunk)}
-#results-list .res-finished{color:var(--soft);font-variant-numeric:tabular-nums}
-#results-list .res-pick{width:2.6rem;white-space:nowrap}
-#results-list .res-pick input{margin:.2rem .15rem 0 0;width:1rem;height:1rem;vertical-align:top}
-.compare-mark{font-weight:700;color:var(--ink);font-size:.85rem}
-#results-list .res-main{width:min(14rem,37vw);overflow-wrap:anywhere}
-#results-list .opened-mark{color:var(--soft)}
-#results-list .res-acts{white-space:nowrap;text-align:right}
-#results-list .res-acts>*{margin-left:.4rem}
+#results-list td{height:52px;box-sizing:border-box;padding:6px;border-top:1px solid var(--line);border-bottom:0}
+#results-list tr:is(:hover,:focus-within){background:var(--panel)}
+#results-list tr.newest{background:var(--panel)}
+#results-list tr.newest td{height:64px}
+#results-list tr:has(:checked){background:var(--ctl)}
+#results-list .res-pick{width:56px;padding-left:16px;white-space:nowrap}
+#results-list .res-pick input{width:16px;height:16px;margin:0 4px 0 0;vertical-align:middle}
+.compare-mark{color:var(--ink);font-size:13px;font-weight:700}
+#results-list .res-main{overflow-wrap:anywhere}
+#results-list .res-main span{margin-right:10px;color:var(--soft);font-size:12.5px}
+#results-list .res-main .res-kind{display:block;margin:0;color:var(--ink);font-size:15px;font-weight:600}
+#results-panel[data-scope=room] .own-room :is(.res-room,.opened-mark){display:none}   /* 只列這一間時，標頭已經寫了房名 */
+#results-list .res-finished{width:160px;color:var(--soft);font-variant-numeric:tabular-nums}
+#results-list .res-acts{width:120px;text-align:right;white-space:nowrap}
+.app #results-list .res-acts :is(a,button){margin:0 0 0 14px;padding:0;border:0;background:none;color:var(--ink);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.app #results-list .res-acts button{color:var(--faint);font-size:13px}
+.app #results-list .res-acts button:hover{box-shadow:none;color:var(--ink)}
 #results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 var(--bad)}
-#compare-row:not([hidden]){display:flex;align-items:center;gap:.75rem;margin-top:.5rem;padding-top:.75rem;border-top:1px solid var(--line-strong);color:var(--soft)}
-#compare-hint{flex:1;font-size:.8125rem}
-#compare-go[aria-disabled="true"]{opacity:.45;cursor:default}
-#compare-warning:not([hidden]){color:var(--bad);font-weight:600;font-size:.8125rem;margin:.4rem 0 0}
-#archive-say,#archive-none{margin-top:1rem}
-#archive-none{color:var(--soft)}
-#results-panel #archived{border:0;padding:0;margin:0}
+.results-under{display:flex;flex:none;gap:28px;box-sizing:border-box;width:calc(100% - 48px);max-width:1080px;margin:0 auto;padding:12px 8px;border-top:1px solid var(--line-strong);font-size:13px}
+.app .results-under :is(a,button){margin:0;padding:0;border:0;background:none;color:var(--ink);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.app .results-under button:hover{box-shadow:none}
+.results-put-away{flex:none;box-sizing:border-box;width:100%;max-width:1128px;margin:0 auto;padding:0 24px}
+#archive-none{padding-bottom:12px;color:var(--soft)}
+#results-panel #archived{border:0;padding:0 8px 12px;margin:0}
+#results-foot{position:sticky;bottom:0;z-index:6;flex:none}
+@media (max-width:700px){#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-finished{width:96px}.results-head{padding:0 12px}.results-body,.results-put-away{padding-inline:12px}}
 
 /* 「從範本開一份新的」（#1265 單元 5b，示意圖 input-page-v3 空畫面那張卡）：同一份表單平常住在頂條選單打開的那一塊，
    完全沒有方案時搬進空畫面那張卡。範本兩張單選卡、名字一格、「開一份新的」；擋下來的原因寫在這一塊最底下。 */
@@ -571,6 +595,22 @@ body[data-step="03"] #scheme-section{display:none}
 .app-top .top-scheme .top-new{margin:0}
 .app-top #scheme-menu-button{align-self:center;padding:3px 12px;font-size:13px}
 .app-top #scheme-menu,.app-top #template-box{top:100%;right:0;border-radius:0;box-shadow:none;border:1px solid var(--line-strong)}
+/* 房間選單（#2089 定稿）：寬 420 靠右。第一層是這一間（亮一階的底），「切換別間」在分隔線下按了才攤開，最底一排小連結。 */
+.app-top #scheme-menu{box-sizing:border-box;width:420px;min-width:0;max-width:92vw;max-height:80vh;padding:0;border-color:var(--ctl-line)}
+#scheme-menu section{margin:0;padding:12px 16px;border-top:1px solid var(--line)}
+#scheme-menu .room-now{border-top:0;background:var(--bg)}
+#scheme-menu .room-now .room-direct{width:auto;padding:6px 18px;background:var(--ink)}
+#scheme-menu .room-fold{padding:4px 16px}
+#scheme-menu #open-other{display:flex;justify-content:space-between;padding:9px 0;font-size:13.5px}
+#scheme-menu #open-other small{color:var(--soft);font-size:12.5px}
+#scheme-menu #other-schemes{margin:0;padding:0;border:0}
+#scheme-menu [data-scheme]:not([hidden]){border-top:1px solid var(--line);border-bottom:0}
+#scheme-menu .home-open{padding:7px 0 7px 22px;font-size:13.5px}
+#scheme-menu .home-open b{font-weight:500}
+#scheme-menu .room-manage{display:flex;gap:20px}
+#scheme-menu .room-manage button{width:auto;margin:0;padding:0;border:0;text-decoration:underline;text-underline-offset:3px}
+#scheme-menu button:hover:not(:disabled){box-shadow:none}
+.app-top #scheme-menu-button{display:flex;align-items:center}
 .app-top #empty-title{padding:0 16px;color:var(--fix)}
 /* 頁頂只剩「打開」沒成的那一句：不再是一整條帶底色的橫條。 */
 #input-bars{position:static;background:none;border:0;box-shadow:none;border-radius:0;padding:0 20px}

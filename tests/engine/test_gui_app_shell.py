@@ -16,7 +16,7 @@ INPUT_PAGE_SCRIPTS = ("plan.js", "measured.js", "walls.js", "zone_names.js", "el
                       "check_state.js", "zone_rules.js", "material-kind.js", "material-preferences.js", "zone_3d.js",
                       "zone-material-picker.js", "zone_overview.js", "wall_section.js",
                       "room3d.js", "room_range.js", "room_facts.js", "home.js", "app.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "input_steps.js",
-                      "room_model.js", "room_model_high.js", "room_shape.js", "plan_shape.js")
+                      "room_model.js", "room_model_high.js", "room_shape.js", "plan_shape.js", "finish_steps.js")
 ADOPTED: dict[str, str | tuple[str, ...]] = {  # 已換新外框的頁 → 它的腳本前綴（或整份腳本檔名）
     "/": INPUT_PAGE_SCRIPTS,
     "/room-model": "room_model",

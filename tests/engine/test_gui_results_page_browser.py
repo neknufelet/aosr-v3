@@ -1,0 +1,222 @@
+"""04 結果頁（#2089）：待收尾就地按下一步、只列這一間、頁底一次一顆橘色、讀不到不說成還沒有。
+
+工作的狀態是真的後端照檔案判的（只有「開服務」那一層是假的）；要考先後的地方把那一次回覆扣住再放，不靠等時間。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
+from playwright.sync_api import Browser, Page, Request, expect
+
+from aosr.gui.jobs import JobManager
+from tests.engine._finish_page_case import OTHER, ROOM, answer_results, hold, recalculated, row, searched, two_rooms, wait_held
+from tests.engine.test_gui_browser import _open, browser as browser
+from tests.engine.test_gui_gradient_browser import _serve
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+GO = "#results-foot .finish-go"
+HEAD = "#results-foot .finish-say b"
+
+
+def _posts(page: Page, ending: str) -> list[str]:
+    sent: list[str] = []
+
+    def note(request: Request) -> None:
+        if request.method == "POST" and request.url.endswith(ending):
+            sent.append(request.url)
+    page.on("request", note)
+    return sent
+
+
+def _on_04(page: Page, base: str, room: str = ROOM) -> None:
+    page.goto(f"{base}/?scheme={room}&step=04")
+    page.wait_for_function("document.body.dataset.inputReady === 'true'")
+    expect(page.locator("#results-panel")).to_be_visible()
+
+
+def test_the_next_step_is_pressed_here_and_sent_once(browser: Browser, tmp_path: Path) -> None:
+    """待收尾：04 頁底那一顆真的開了完整重算、頁面留在 04；第一次還在路上時再按、再按，只送一次。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    jobs, job_id = searched(data_dir, launcher)
+    before = len(launcher.launched)
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _on_04(page, base)
+        expect(page.locator(HEAD)).to_have_text("挑好了，還差 2 步")
+        expect(page.locator("#results-pending")).to_contain_text("挑材料，等你收尾")
+        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        sent, held = _posts(page, "/endpoint"), hold(page, "**/api/gradient/jobs/*/endpoint")
+        page.locator(GO).click()
+        wait_held(page, held)
+        page.locator(GO).click(force=True)
+        page.locator(GO).evaluate("node => { node.click(); node.click(); }")
+        assert len(sent) == 1
+        held[0].continue_()
+        expect(page.locator(HEAD)).to_have_text("正在完整重算")
+        expect(page.locator(GO)).to_be_disabled()
+        assert len(sent) == 1 and len(launcher.launched) == before + 1
+        assert jobs.get(job_id)["state"] == "endpoint_running"
+        assert "step=04" in page.url and page.evaluate("document.body.dataset.step") == "04"
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_pressing_put_in_again_does_not_make_a_second_scheme(browser: Browser, tmp_path: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """放進 04：方案存好了、一般計算卻沒開起來——講出來、那一顆留著；再按一次接著開，方案還是只有那一份。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    _jobs, job_id = recalculated(data_dir, launcher)
+    real = JobManager.start
+
+    def broken(*_args: object, **_more: object) -> NoReturn:
+        raise ValueError("考卷：計算沒開起來")
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _on_04(page, base)
+        expect(page.locator(HEAD)).to_have_text("重算好，還差 1 步")
+        monkeypatch.setattr(JobManager, "start", broken)
+        page.locator(GO).click()
+        expect(page.locator("#results-foot small.trouble")).to_contain_text("可以再按一次")
+        made = {path.stem for path in (data_dir / "schemes").glob("*.json")}
+        assert made == {ROOM, OTHER, f"{ROOM}-search-{job_id[:8]}"}
+        assert not (data_dir / "gradient" / job_id / "adopted.json").exists()
+        expect(page.locator(GO)).to_have_text("下一步：放進 04 結果")
+        monkeypatch.setattr(JobManager, "start", real)
+        page.locator(GO).click()
+        expect(page.locator(HEAD)).not_to_have_text("重算好，還差 1 步")
+        expect(page.locator("#results-foot small.trouble")).to_have_count(0)
+        assert (data_dir / "gradient" / job_id / "adopted.json").is_file()
+        assert {path.stem for path in (data_dir / "schemes").glob("*.json") if "-search-" in path.stem} == {f"{ROOM}-search-{job_id[:8]}"}
+        assert "step=04" in page.url and watched.page_errors == []
+
+
+def test_a_late_answer_from_the_other_room_does_not_cover_this_one(browser: Browser, tmp_path: Path) -> None:
+    """在 04 切到別間：前一間的細節、前一間送出的那一步晚回來，畫面還是現在這一間的。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    recalculated(data_dir, launcher)
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        details = hold(page, "**/api/gradient/runs/*/detail")
+        _on_04(page, base)
+        wait_held(page, details)
+        expect(page.locator(HEAD)).to_have_text("讀取中…")  # 還沒讀到放進 04 了沒：不先畫一顆會變的鈕
+        page.locator("#scheme-menu-button").click()
+        page.locator("#open-other").click()
+        page.locator(f'[data-scheme="{OTHER}"] .home-open').click()
+        page.wait_for_function("name => openedId === name && !inputBusy", arg=OTHER)
+        expect(page.locator(HEAD)).to_have_text("先決定貼什麼")
+        with page.expect_response("**/api/gradient/runs/*/detail"):
+            details[0].continue_()
+        page.wait_for_timeout(300)
+        expect(page.locator("#results-room")).to_have_text(OTHER)
+        expect(page.locator(HEAD)).to_have_text("先決定貼什麼")
+        expect(page.locator("#results-pending")).to_be_hidden()
+        expect(page.locator("#scheme-menu-button .room-dot")).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_not_readable_is_not_no_results(browser: Browser, tmp_path: Path) -> None:
+    """進度讀不到、結果清單讀不到各講各的，都不寫「還沒有結果」；按「重新讀取」讀到了才換。"""
+    data_dir = two_rooms(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        broken = {"/api/gradient/jobs": True, "/api/results": True}
+        for path in broken:
+            page.route(f"{base}{path}", lambda route, path=path: route.fulfill(status=500, json={"error": "考卷：讀不到"})
+                       if broken[path] else route.continue_())
+        _on_04(page, base)
+        empty = page.locator("#results-empty")
+        expect(page.locator(HEAD)).to_have_text("還沒取得結果清單")
+        expect(page.locator(GO)).to_have_text("重新讀取")
+        expect(empty).to_be_hidden()
+        broken["/api/results"] = False
+        page.locator(GO).click()
+        expect(page.locator(HEAD)).to_have_text("還沒取得進度")
+        expect(empty).to_be_hidden()
+        broken["/api/gradient/jobs"] = False
+        page.locator(GO).click()
+        expect(page.locator(HEAD)).to_have_text("先決定貼什麼")
+        expect(empty).to_be_visible()
+        expect(page.locator("#results-empty-title")).to_have_text("這一間還沒有結果")
+        expect(page.locator(GO)).to_have_text("前往 03 貼什麼")
+        page.locator(GO).click()
+        expect(page.locator("#zone-page")).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_newest_on_top_compare_takes_the_button_unless_finishing(browser: Browser, tmp_path: Path) -> None:
+    """有結果：最新的在最上面、原牆基準排最後；橘色「看最新結果」，勾兩份換成「比較這 2 份」；別間的收在「全部房間」。"""
+    data_dir = two_rooms(tmp_path)
+    rows = [row("b", f"{ROOM}-orig-0123abcd", label="原牆計算", when="2026-12-21 09:01"), row("a", when="2026-12-21 09:00"),
+            row("c", when="2026-12-19 08:00"), row("d", OTHER, when="2026-12-22 08:00")]
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: rows)
+        _on_04(page, base)
+        shown = page.locator("#results-list tr:not([hidden])")
+        expect(shown).to_have_count(3)
+        assert shown.evaluate_all("rows => rows.map(row => row.dataset.runId[0])") == ["a", "c", "b"]
+        expect(page.locator(HEAD)).to_have_text("最新一份：照牆上貼的算一次")
+        expect(page.locator(GO)).to_have_attribute("href", f"/results/{'a' * 32}")
+        page.locator("#scope-all").click()
+        expect(shown).to_have_count(4)
+        for run in ("a", "d"):
+            page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
+        expect(page.locator(HEAD)).to_have_text("勾了 2 份")
+        expect(page.locator(GO)).to_have_text("比較這 2 份")
+        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'d' * 32}")
+        expect(page.locator("#compare-go")).to_be_hidden()
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_while_finishing_compare_is_a_small_link(browser: Browser, tmp_path: Path) -> None:
+    """還沒收尾完又勾兩份：橘色留給收尾，比較退成清單上的小連結；舊紀錄與回收區在最底分隔線下。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    searched(data_dir, launcher)
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: [row("a"), row("c", when="2026-12-19 08:00")])
+        _on_04(page, base)
+        expect(page.locator("#compare-go")).to_be_hidden()
+        for run in ("a", "c"):
+            page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
+        expect(page.locator("#compare-go")).to_be_visible()
+        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}")
+        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        tops = page.evaluate("""() => ['#results-pending', '#results-table', '.results-under', '#results-foot'].map(
+            name => document.querySelector(name).getBoundingClientRect().top)""")
+        assert tops == sorted(tops)
+        assert page.locator(".results-under").evaluate("node => getComputedStyle(node).borderTopStyle") == "solid"
+        expect(page.locator(".results-under a")).to_have_text("以前找擺位的紀錄")
+        page.locator("#results-archived").click()
+        expect(page.locator("#archive-none")).to_be_visible()
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (1440, 900)])
+def test_the_page_keeps_its_measurements(browser: Browser, tmp_path: Path, width: int, height: int) -> None:
+    """頂列 40、標頭 56、頁底 76 貼在視窗底、右下角 208×44；沒有圓角、不橫向溢出；一頁只有一顆橘色按鈕。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    searched(data_dir, launcher)
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank", viewport_width=width) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": width, "height": height})
+        answer_results(page, base, lambda: [row("a"), row("c", when="2026-12-19 08:00")])
+        _on_04(page, base)
+        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        page.locator("#scheme-menu-button").click()
+        seen = json.loads(page.evaluate("""() => {
+            const box = name => document.querySelector(name).getBoundingClientRect();
+            const nodes = [...document.querySelectorAll('.app-top *, #results-panel *')].filter(node => node.getClientRects().length);
+            return JSON.stringify({top: box('.app-top').height, head: box('.results-head').height, foot: box('.finish-foot').height,
+              bottom: innerHeight - box('.finish-foot').bottom, go: [box('.finish-go').width, box('.finish-go').height],
+              round: nodes.filter(node => parseFloat(getComputedStyle(node).borderTopLeftRadius) > 0).map(node => node.id || node.className),
+              over: document.documentElement.scrollWidth - innerWidth, menu: innerWidth - box('#scheme-menu').right, menuWidth: box('#scheme-menu').width,
+              orange: nodes.filter(node => getComputedStyle(node).backgroundColor === 'rgb(243, 154, 91)').map(node => node.className)});
+        }"""))
+        assert abs(seen["top"] - 40) <= 1 and seen["head"] == 56 and seen["foot"] == 76 and abs(seen["bottom"]) <= 1, seen
+        assert seen["go"] == [208, 44] and seen["round"] == [] and seen["over"] <= 0 and seen["menu"] >= 0 and seen["menuWidth"] == 420, seen
+        assert sorted(seen["orange"]) == ["finish-go", "room-dot"], seen
+        assert watched.page_errors == [] and watched.console_errors == []

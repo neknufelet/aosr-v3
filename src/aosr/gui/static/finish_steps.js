@@ -1,0 +1,375 @@
+/* 三步收尾（#2089）：挑材料 → 完整重算 → 放進 04 結果。04 結果、每一頁右上角的房間選單共用；挑材料頁之後也掛同一條頁底。
+   這一支做四件事：
+   - judge：把後端的狀態判成一句話、三步各到哪、右下角那一顆（純函式，考卷整張表逐列比）；
+   - 記著伺服器最近一次回的清單與細節（清單由 app_shell.js 每 5 秒問一次，這裡不另外輪詢清單）；
+   - 送出：完整重算、接著跑、放進 04、停止。同一跑同時只送一個，回覆就地更新；送出以前問的舊清單晚到就丟掉；
+   - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
+   能不能接著跑、接哪一步一律照後端回的 actions，這裡不自己推；讀不到就寫讀不到，不猜。 */
+(() => {
+const NAMES = ["1 挑材料", "2 完整重算", "3 放進 04 結果"];
+const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
+const RECALC = "下一步：完整重算", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。";
+const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
+const steps = (...states) => states.map((state, index) => ({name: NAMES[index], state, word: WORDS[state]}));
+const button = (act, text, disabled = false, href = "") => ({act, text, disabled, href});
+
+// ---- 判定 ----
+// 命令列與伺服器的原因換成看得懂的話：拿掉「…失敗：<例外名>：」那一段開頭，內部用詞換成畫面上的用詞。
+function plain(text) {
+  const said = String(text || "").split("\n").filter(line => line.trim()).at(-1) || "";
+  const cut = said.replace(/^.*?失敗：(?:[A-Za-z_][\w.]*：)?/u, "") || said;
+  if (/\.json/.test(cut)) return "上次留下的檔案核對不過，不能接著用。";
+  return cut.replaceAll("替身", "先準備的資料").replaceAll("終點", "完整重算").trim();
+}
+function reason(job) {
+  const last = job.steps?.at(-1);
+  if (job.progress?.state === "failed" && job.progress.message) return plain(job.progress.message);
+  if (last?.error) return plain(last.error);
+  if (["surrogate_refused", "endpoint_blocked"].includes(job.state)) return plain(job.state_text);
+  const line = last?.log_tail?.filter(text => text.includes("失敗：")).at(-1);
+  return line ? plain(line) : `${plain(job.state_text)}；原因沒有留下來`;
+}
+function shape(kind, head, note, list, go, more = {}) {
+  return {kind, head, note, steps: list, button: go, bad: false, pending: true, running: false, stop: false, job: null, ...more};
+}
+const unread = (note = "這一刻讀不到，不代表沒有在算。") =>
+  shape("unread", "還沒取得進度", note, null, button("reread", "重新讀取"));
+const reading = () => shape("reading", "讀取中…", "", null, null);
+function spent(job) {
+  const words = window.durationWords?.(job.elapsed_s);
+  return `${words ? `已經 ${words}，` : ""}${KEEP_GOING}`;
+}
+// facts：listing（wait 還沒讀到／ok／failed）、job（這一間最近一次挑材料）、prepare（這一間正在或剛才先準備資料的那一段）、
+// detail 與 detailState（那一跑的細節，只有 done 要看：放進 04 了沒、一般計算到哪）、busy（別的在跑）、
+// gone（放進 04 的那一份方案已經不在了）、count（有幾區要挑，不知道就不給）。
+function judge({listing, job = null, prepare = null, detail = null, detailState = "wait", busy = false, gone = false, count = null}) {
+  if (listing === "failed") return unread();
+  if (listing !== "ok") return reading();
+  if (prepare && (!job || prepare.created_at > job.created_at)) {
+    if (prepare.state === "preparing") return shape("running", "正在挑材料", `先準備資料，${KEEP_GOING}`, steps("run", "todo", "todo"),
+      button("none", RECALC, true), {running: true});
+    if (["failed", "interrupted", "stale"].includes(prepare.state)) return shape("bad", "沒算成", plain(prepare.message), steps("stop", "todo", "todo"),
+      button("zones", "回去核對分區"), {bad: true});
+  }
+  if (!job) return shape("none", count === null ? "還沒挑過材料" : `${count} 區還沒挑過`, KEEP_GOING, steps("todo", "todo", "todo"),
+    button("start", "開始挑材料"), {pending: false});
+  const id = {job: job.job_id}, actions = job.actions || {};
+  // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
+  const next = act => button(act, "接著跑", busy);
+  const note = text => busy ? WAIT_TURN : text;
+  const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
+    actions[act] ? next(act) : button("zones", "回去核對分區"), {...id, bad: true});
+  switch (job.state) {
+    case "checking": case "searching": case "stopping":
+      return shape("running", "正在挑材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
+        button("none", RECALC, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "stopping"});
+    case "searched":
+      return shape("wait", "挑好了，還差 2 步", note("下一步把挑到的材料再算準一遍。"), steps("done", "wait", "todo"),
+        button("endpoint", RECALC, busy || !actions.endpoint), id);
+    case "endpoint_running": case "endpoint_stopping":
+      return shape("running", "正在完整重算", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
+        button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
+    case "stopped": case "interrupted":
+      return shape("stop", "挑到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
+        actions.resume ? next("resume") : button("zones", "回去核對分區"), id);
+    case "endpoint_stopped": case "endpoint_interrupted":
+      return shape("stop", "重算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
+        actions.endpoint ? next("endpoint") : button("zones", "回去核對分區"), id);
+    case "failed": case "surrogate_refused": return broke(steps("stop", "todo", "todo"), "resume");
+    case "endpoint_failed": case "endpoint_blocked": return broke(steps("done", "stop", "todo"), "endpoint");
+    case "done": break;
+    default: return {...unread(), ...id};
+  }
+  // 重算好了：放進 04 了沒、那一筆一般計算到哪，細節才有。
+  if (detailState === "failed") return {...unread(), ...id};
+  if (detailState !== "ok" || !detail) return {...reading(), ...id};
+  const put = detail.adopted;
+  if (!put) return shape("wait", "重算好，還差 1 步", "放進去就能跟以前的結果比。", steps("done", "done", "wait"), button("adopt", PUT), id);
+  const adopted = {...id, scheme: put.scheme_id, run: put.run_id};
+  if (put.run_status === "running") return shape("running", "正在整理結果", "快好了。", steps("done", "done", "run"),
+    button("none", "看結果", true), {...adopted, running: true});
+  if (gone || put.run_status === "done") return shape("done", "都做完了", "結果在 04。", steps("done", "done", "done"),
+    gone ? null : button("result", "看結果", false, put.result_url), {...adopted, pending: false});
+  if (["failed", "stopped", "interrupted"].includes(put.run_status)) return shape("bad", "沒算成",
+    plain(put.run_error) || "整理結果那一步沒做完，到 03 再算一次就好。", steps("done", "done", "stop"),
+    button("zones", "回去核對分區"), {...adopted, bad: true});
+  return {...unread(), ...id};
+}
+// 04 頁底：一次只有一顆橘色。讀取失敗 > 待收尾 > 勾兩份 > 看最新 > 空白。
+// finish：judge 的結果；results：結果清單讀到沒；latest：最新一份 {label, when, href}；picks：勾了兩份 {href}；opened：有沒有開著一間。
+function resultFoot({finish, results, latest = null, picks = null, opened = true}) {
+  const foot = (head, note, go, more = {}) => shape("results", head, note, null, go, {pending: false, compareAside: false, ...more});
+  if (results === "failed") return foot("還沒取得結果清單", "這一刻讀不到，不代表沒有結果。", button("reread-results", "重新讀取"), {compareAside: Boolean(picks)});
+  if (finish.pending) return {...finish, compareAside: Boolean(picks)};
+  if (results !== "ok") return foot("讀取中…", "", null);
+  if (picks) return foot("勾了 2 份", "再點一下可以取消。", button("compare", "比較這 2 份", false, picks.href));
+  if (latest) return foot(`最新一份：${latest.label}`, latest.when, button("latest", "看最新結果", false, latest.href));
+  if (!opened) return foot("還沒有開任何方案", "先開一間房。", button("new-room", "開新房間"));
+  return foot("先決定貼什麼", "算完就會出現在這裡。", button("zones", "前往 03 貼什麼"));
+}
+
+// ---- 記著伺服器最近一次回的 ----
+// 號碼：每問一次清單、每送出一次動作各拿一個。清單的號碼比「最後一次動作」小，就是動作之前問的，晚到的丟掉。
+let numbers = 0, acted = 0, listing = null, listingState = "wait", misses = 0;
+const details = new Map();   // 哪一跑 → {state, data, at, asking}
+const sending = new Map(), problems = new Map(), listeners = new Set();
+const DETAIL_AGAIN_MS = 30000;  // 重算好、還沒放進 04：別的分頁可能已經放進去了，隔這麼久再問一次（隨手定的）
+const ticket = () => ++numbers;
+function changed() { for (const tell of listeners) tell(); }
+// app_shell.js 每問完一次清單就交來（沒讀到交 null）。讀到過之後漏一次先照舊，連兩次才算讀不到（一次多半是伺服器正忙）。
+function listed(data, asked = 0) {
+  if (asked < acted) return;
+  if (data && Array.isArray(data.jobs)) { listing = data; listingState = "ok"; misses = 0; }
+  else if ((misses += 1) >= 2 || listingState !== "ok") listingState = "failed";
+  changed();
+}
+function factsOf(scheme) {
+  const newest = rows => rows.filter(item => item?.scheme_id === scheme).sort((a, b) => b.created_at - a.created_at)[0] || null;
+  const job = newest(listing?.jobs || []);
+  // 先準備資料：這一間自己的那一段；準備好已經接著開跑的（started）看那一跑就好。
+  const builds = (listing?.running_builds || []).map(item => ({...item, state: "preparing"}));
+  const prepare = newest([listing?.prepare?.state === "started" ? null : listing?.prepare, ...builds]);
+  const kept = job && details.get(job.job_id);
+  return {listing: listingState, job, prepare, detail: kept?.data ?? null, detailState: kept?.state ?? "wait",
+    busy: Boolean(listing?.busy && listing.busy !== job?.job_id)};
+}
+// 這一間現在到哪。schemes：現在存著的方案名字（給了才判得出放進 04 的那一份是不是已經刪掉）。
+function view(scheme, {schemes = null, count = null} = {}) {
+  if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
+  const facts = factsOf(scheme), put = facts.detail?.adopted;
+  const seen = judge({...facts, count, gone: Boolean(put && schemes && put.run_status !== "running" && !schemes.includes(put.scheme_id))});
+  if (seen.job && facts.job?.state === "done") askDetail(seen.job);
+  const busyHere = sending.get(seen.job), problem = problems.get(seen.job);
+  return {...seen, of: scheme, created: facts.job?.created_at ?? facts.prepare?.created_at ?? null, sending: Boolean(busyHere),
+    note: busyHere ? "送出中…" : problem ? `${problem}　可以再按一次。` : seen.note, trouble: Boolean(problem && !busyHere)};
+}
+async function read(path, body) {
+  let response;
+  try {
+    response = await fetch(path, body === undefined ? {cache: "no-store"} :
+      {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  } catch { throw new Error("連不上本機的網頁伺服器，請確認它還開著"); }
+  let data;
+  try { data = await response.json(); } catch { throw new Error(`伺服器沒有做成（狀態碼 ${response.status}）`); }
+  if (!response.ok) throw new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`);
+  return data;
+}
+function askDetail(id, force = false) {
+  const kept = details.get(id) || {state: "wait", data: null, at: 0, asking: false};
+  if (kept.asking || sending.has(id)) return;
+  const status = kept.data?.adopted?.run_status, age = Date.now() - kept.at;
+  const due = kept.state === "wait" || (status === undefined ? age > DETAIL_AGAIN_MS : ["running", "unknown"].includes(status) && age > 1500)
+    || (kept.state === "failed" && age > 4000);
+  if (!force && !due) return;
+  kept.asking = true; details.set(id, kept);
+  const asked = ticket();
+  read(`/api/gradient/runs/${encodeURIComponent(id)}/detail`).then(data => ({state: "ok", data}), () => ({state: "failed", data: kept.data}))
+    .then(got => {
+      // 問的途中送出過動作：這份是動作之前的，丟掉（動作的回覆已經寫進來了）。
+      const now = details.get(id);
+      if (asked < acted && now !== kept) return;
+      details.set(id, {...got, at: Date.now(), asking: false});
+      changed();
+    });
+}
+function replaceJob(fresh) {
+  if (!listing || !fresh?.job_id) return;
+  const running = ["checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"].includes(fresh.state);
+  listing = {...listing, jobs: listing.jobs.map(item => item.job_id === fresh.job_id ? fresh : item),
+    busy: running ? fresh.job_id : listing.busy === fresh.job_id ? null : listing.busy};
+}
+// 送出一步。同一跑還在路上就不送第二次（連按、兩個地方各按一次都只有一次）；送成了照回覆就地換，不等下一次輪詢。
+async function send(id, act) {
+  if (!id || sending.has(id)) return false;
+  sending.set(id, act); problems.delete(id); acted = ticket();
+  changed();
+  try {
+    if (act === "adopt") {
+      const data = await read(`/api/gradient/runs/${encodeURIComponent(id)}/adopt`, {});
+      details.set(id, {state: "ok", data, at: Date.now(), asking: false});
+    } else replaceJob(await read(`/api/gradient/jobs/${encodeURIComponent(id)}/${act}`, {}));
+    return true;
+  } catch (error) {
+    problems.set(id, error.message);
+    return false;
+  } finally {
+    acted = ticket(); sending.delete(id);
+    changed();
+    refresh();  // 成不成都再問一次：沒成常常是別的分頁先按了
+  }
+}
+// 重新讀取：清單請 app_shell.js 馬上再問一次；讀不到的細節也重問。
+async function refresh() {
+  for (const [id, kept] of details) if (kept.state === "failed" || kept.data?.adopted?.run_status === "unknown") askDetail(id, true);
+  await window.aosrRefreshRunning?.();
+}
+
+// ---- 畫 ----
+const PATHS = {done: "M2 7.5L5.5 11L12 3.5", wait: "M2 2H12V12H2Z", run: "M2 12L12 2M2 7L7 2M7 12L12 7", stop: "M5 2V12M9 2V12", bad: "M3 3L11 11M11 3L3 11",
+  right: "M5 2L10 7L5 12"};
+function icon(kind) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path");
+  svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "finish-icon");
+  path.setAttribute("d", PATHS[kind]); svg.append(path);
+  return svg;
+}
+function make(tag, className = "", text = "") {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+function drawSteps(list) {
+  const bar = make("div", "finish-steps");
+  bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "進度");
+  for (const step of list) {
+    const cell = make("div"); cell.dataset.state = step.state;
+    cell.append(make("b", "", step.name), make("i"), make("span", "", step.word));
+    bar.append(cell);
+  }
+  return bar;
+}
+// 換一頁：01、03、04 在輸入頁上、而且就是開著的那一份，按頂列那一格（不重新載入）；其餘換網址（先等排著的存檔，app_shell.js 的 aosrGo）。
+function goStep(step, scheme) {
+  const here = typeof openedId !== "undefined" && location.pathname === "/" && (!scheme || openedId === scheme);
+  const tab = here && [...document.querySelectorAll(".app-steps a")].find(link => link.querySelector("b")?.textContent === step);
+  if (tab) { tab.click(); return; }
+  const query = new URLSearchParams(scheme ? {scheme} : {});
+  if (step !== "01") query.set("step", step);
+  (window.aosrGo || (href => location.assign(href)))(`/?${query}`);
+}
+const gradientPage = seen => `/gradient?scheme=${encodeURIComponent(seen.of || "")}${seen.job ? `&job=${encodeURIComponent(seen.job)}` : ""}`;
+function press(seen, more = {}) {
+  const act = seen.button?.act;
+  if (more[act]) return more[act](seen);
+  if (["endpoint", "resume", "adopt"].includes(act)) return send(seen.job, act);
+  if (act === "reread") return refresh();
+  if (act === "zones") return goStep("03", seen.scheme || seen.of);
+  if (act === "start") return (window.aosrGo || (href => location.assign(href)))(gradientPage(seen));
+}
+// 頁底一條。內容沒變就不重畫（每 5 秒一次輪詢不動到正在按、正在看的那一顆）；重畫時游標留在原本那一顆。
+// more：這一頁自己接的按鈕（例如 04 的「重新讀取」清單）。
+function renderFoot(home, seen, more = {}) {
+  style();
+  home._press = () => press(seen, more);
+  const mark = JSON.stringify([seen.head, seen.note, seen.steps, seen.button, seen.bad, seen.stop, seen.sending, seen.trouble, seen.kind, seen.job]);
+  if (home._mark === mark) return;
+  home._mark = mark;
+  const held = home.contains(document.activeElement) ? [...document.activeElement.classList].find(name => /^finish-(go|stop|log)$/.test(name)) : null;
+  const foot = make("div", "finish-foot"); foot.dataset.kind = seen.kind;
+  const say = make("div", seen.bad ? "finish-say bad" : "finish-say"), head = make("b"), note = make("small", seen.trouble ? "trouble" : "", seen.note);
+  say.setAttribute("role", "status");
+  if (seen.bad) { const cross = icon("bad"); cross.classList.add("finish-cross"); head.append(cross); }
+  head.append(seen.head); note.title = seen.note || "";
+  if (seen.stop) {
+    const stop = make("button", "finish-link finish-stop", "停止"); stop.type = "button";
+    stop.onclick = () => send(seen.job, "stop");
+    note.append("　", stop);
+  } else if (seen.bad && seen.job) {
+    const log = make("a", "finish-link finish-log", "看出錯紀錄"); log.href = gradientPage(seen); log.dataset.keepScheme = "1";
+    note.append("　", log);
+  }
+  say.append(head, note);
+  foot.append(say);
+  if (seen.steps) foot.append(drawSteps(seen.steps));
+  if (seen.button) {
+    const {text, disabled, href} = seen.button, go = make(href ? "a" : "button", "finish-go", text);
+    if (href) { go.href = href; go.dataset.keepScheme = "1"; }
+    else { go.type = "button"; go.disabled = disabled; go.onclick = () => { if (!seen.sending) home._press(); }; }
+    if (seen.sending) go.setAttribute("aria-disabled", "true");
+    foot.append(go);
+  } else foot.append(make("span", "finish-gap"));
+  home.replaceChildren(foot);
+  if (held) (foot.querySelector(`.${held}`) || foot.querySelector(".finish-go:not(:disabled)"))?.focus({preventScroll: true});
+}
+// 選單第一層「這一間」：房名、真實進度、三步、一顆直達。直達那一顆不是橘色（橘色只給頁底那一顆）。
+// hasResult：這一間已經有結果（沒挑過材料、只照牆上貼的算過也算）。
+function directOf(seen, hasResult) {
+  if (seen.kind === "unread") return {text: "重新讀取", go: refresh};
+  if (seen.kind === "reading") return null;
+  if (seen.running && seen.kind === "running") return {text: "看進度", href: gradientPage(seen)};
+  if (seen.pending) return {text: seen.bad ? "看原因" : "去收尾", go: () => goStep("04", seen.of)};
+  if (seen.kind === "done" || hasResult) return {text: "看結果", go: () => goStep("04", seen.of)};
+  return {text: "去挑材料", go: () => goStep("03", seen.of)};
+}
+function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}) {
+  style();
+  const direct = directOf(seen, hasResult);
+  const words = !seen.pending && seen.kind !== "done" && hasResult ? "算過了，結果在 04" : seen.head;
+  const mark = JSON.stringify([name, words, seen.bad, seen.steps, direct?.text, direct?.href, seen.kind, seen.job]);
+  home._go = () => { close(); direct.go(); };
+  if (home._mark === mark) return;
+  home._mark = mark;
+  const held = home.contains(document.activeElement);
+  const title = make("h3", "", "這一間"), me = make("div", "room-me"), who = make("div"), now = make("span", seen.bad ? "bad" : "");
+  if (seen.bad) { const cross = icon("bad"); cross.classList.add("finish-cross"); now.append(cross); }
+  now.append(words); now.setAttribute("role", "status");
+  who.append(make("b", "", name), now); me.append(who);
+  if (direct) {
+    const go = make(direct.href ? "a" : "button", "room-direct", direct.text);
+    go.setAttribute("role", "menuitem");
+    if (direct.href) { go.href = direct.href; go.dataset.keepScheme = "1"; } else { go.type = "button"; go.onclick = () => home._go(); }
+    go.append(icon("right")); me.append(go);
+  }
+  home.replaceChildren(title, me);
+  if (seen.steps && seen.kind !== "none") home.append(drawSteps(seen.steps));
+  if (held) home.querySelector(".room-direct")?.focus({preventScroll: true});
+}
+// 房間名旁的小方點：正在跑、等你按、停在半路。沒算成、後端又不給接續的不亮（沒有下一步可以按）。
+const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && seen.button?.act !== "zones"));
+// 「挑好了，等你收尾」這種一句短的（切換別間那一列）：只照清單講，不為了別間多問細節。
+function brief(scheme) {
+  if (listingState !== "ok") return "";
+  const seen = judge({...factsOf(scheme), listing: "ok"});
+  return {running: "正在挑材料", wait: "等你收尾", stop: "停在半路"}[seen.kind] || "";
+}
+
+const CSS = `
+.app .finish-foot{display:flex;align-items:center;gap:20px;box-sizing:border-box;width:100%;height:76px;padding:0 24px;background:#3a3c41;border-top:1px solid #6b6f76;color:#e4e5e7;white-space:nowrap}
+.app .finish-foot *,.app .room-now *{box-sizing:border-box}
+.app .finish-say{flex:1;min-width:0}
+.app .finish-say b{display:block;font-size:15px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
+.app .finish-say small{display:block;font-size:12.5px;line-height:1.5;color:#c4c7cb;overflow:hidden;text-overflow:ellipsis}
+.app .finish-say.bad b,.app .finish-say small.trouble,.app .room-me span.bad{color:#e88f86}
+.app .finish-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;flex:none}
+.app .finish-cross{display:inline-block;vertical-align:-1px;margin-right:7px}
+.app .finish-link{display:inline;margin:0;padding:0;border:0;background:none;color:#e4e5e7;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.app button.finish-link:hover:not(:disabled){box-shadow:none}
+.app .finish-steps{display:grid;grid-template-columns:repeat(3,minmax(104px,150px));gap:10px;flex:none}
+.app .finish-steps div{font-size:12.5px;line-height:1.4;color:#a3a7ae}
+.app .finish-steps b{display:block;font-size:13px;font-weight:600}
+.app .finish-steps i{display:block;height:8px;margin:3px 0 2px;border:1px solid #6b6f76}
+.app .finish-steps span{color:inherit}
+.app .finish-steps div:not([data-state=todo]){color:#c4c7cb}.app .finish-steps div:not([data-state=todo]) b{color:#e4e5e7}
+.app .finish-steps [data-state=done] i{background:#c4c7cb;border-color:#c4c7cb}
+.app .finish-steps [data-state=run] i{border-color:#e4e5e7;background:repeating-linear-gradient(135deg,#c4c7cb 0 3px,transparent 3px 8px)}
+.app .finish-steps [data-state=wait] i{border:2px solid #e4e5e7}
+.app .finish-steps [data-state=stop] i{border-color:#e4e5e7;background:linear-gradient(90deg,#c4c7cb 0 45%,transparent 45%)}
+.app .finish-foot .finish-go,.app .finish-gap{flex:none;width:208px;height:44px}
+.app .finish-foot .finish-go{display:flex;align-items:center;justify-content:center;margin:0;padding:0 6px;border:1.5px solid #f39a5b;border-radius:0;background:#f39a5b;color:#2a2018;font-size:15px;font-weight:700;line-height:1.2;text-decoration:none;cursor:pointer;clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
+.app .finish-foot .finish-go:hover:not(:disabled){box-shadow:none;filter:brightness(1.06)}
+.app .finish-foot .finish-go:focus-visible{outline:0;box-shadow:inset 0 0 0 2px #2a2018,inset 0 0 0 4px #f39a5b}
+.app .finish-foot .finish-go:disabled{clip-path:none;border-color:#6b6f76;background:none;color:#a3a7ae;font-weight:400;font-size:14px;cursor:not-allowed}
+.app .finish-foot .finish-go[aria-disabled=true]{filter:saturate(.4);cursor:progress}
+.app .room-now h3{margin:0 0 4px;font-size:12.5px;font-weight:400;color:#a3a7ae}
+.app .room-me{display:flex;align-items:center;gap:12px}
+.app .room-me>div{flex:1;min-width:0}
+.app .room-me b{display:block;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600;color:#e4e5e7;white-space:nowrap}
+.app .room-me span{font-size:13px;color:#c4c7cb}
+.app .room-me .room-direct{display:inline-flex;flex:none;align-items:center;gap:8px;width:auto;margin:0;padding:6px 18px;border:1.5px solid #e4e5e7;border-radius:0;background:#e4e5e7;color:#26282b;font-size:14px;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer}
+.app .room-me .room-direct:hover,.app .room-me .room-direct:focus-visible{background:#fff}
+.app .room-me .room-direct .finish-icon{width:11px;height:11px}
+.app .room-now .finish-steps{grid-template-columns:repeat(3,1fr);margin-top:10px}
+.app .room-dot{display:inline-block;flex:none;width:7px;height:7px;margin-right:7px;background:#f39a5b}
+@media (max-width:900px){.app .finish-foot{flex-wrap:wrap;height:auto;min-height:76px;padding:12px 16px;gap:12px;white-space:normal}.app .finish-foot .finish-steps{order:3;width:100%;grid-template-columns:repeat(3,1fr)}}
+`;
+function style() {
+  if (document.getElementById("finish-steps-style")) return;
+  const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
+  document.head.append(node);
+}
+window.finishSteps = {judge, resultFoot, view, brief, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+  onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
+// 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
+if (window.aosrGradientListing) listed(...window.aosrGradientListing);
+})();

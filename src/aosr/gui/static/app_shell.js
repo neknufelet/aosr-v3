@@ -78,6 +78,7 @@ window.durationWords = (seconds) => {
     // 頁面自己的頂列小工具（輸入頁：房間名字那顆選單、尺寸）排在材料庫左邊。
     const tools = document.querySelector("[data-top-tools]");
     if (tools) top.insertBefore(tools, more);
+    buildRoomMenu(top, more);
     // 「開新房間」每一頁都在頂列（老闆 12-01 找不到）：輸入頁自己有那一顆（打開範本那一塊），別頁是一顆白框連結，
     // 回輸入頁、開頁就打開那一塊（app.js 看網址的 ?new）。
     if (!document.getElementById("choose-template")) {
@@ -100,11 +101,139 @@ window.durationWords = (seconds) => {
         why.textContent = "右欄有改動沒存成，先處理再開新房間";
         why.hidden = false;
       });
-      top.insertBefore(fresh, more);
-      top.insertBefore(why, more);
+      const room = document.getElementById("room-menu-anchor");  // 頂列右端固定：開新房間｜房間名 ▾｜材料庫（#2089）
+      top.insertBefore(fresh, room || more);
+      top.insertBefore(why, room || more);
     }
     watchGpu(top, more);
   }
+  // ---- 房間選單（#2089）：右上角房間名那一顆，每一頁都有。輸入頁的選單寫在網頁裡、由 home.js 管（複製、刪掉就地做）；
+  // 別頁這裡長一顆一樣的：第一層是這一間到哪、一顆直達；「切換別間」按了才攤開；複製、刪掉、救回帶回輸入頁做（app.js 看網址的 ?room=）。 ----
+  const MENU_CSS = `
+.app-top .room-anchor{position:relative;display:flex;align-items:center;margin:0 0 0 12px}
+.app-top #room-menu-button{display:flex;align-items:center;max-width:18rem;margin:0;padding:3px 12px;white-space:nowrap}
+.app-top #room-menu-button .room-name{overflow:hidden;text-overflow:ellipsis}
+.app-top .room-menu{position:absolute;z-index:30;top:100%;right:0;width:420px;max-width:92vw;max-height:80vh;overflow-y:auto;background:var(--panel);border:1px solid var(--ctl-line)}
+.app-top .room-menu .room-part{margin:0;padding:12px 16px;border-top:1px solid var(--line)}
+.app-top .room-menu .room-now{border-top:0;background:var(--bg)}
+.app-top .room-menu .room-fold{padding:4px 16px}
+.app-top .room-menu .room-open{display:flex;align-items:center;justify-content:space-between;width:100%;margin:0;padding:9px 0;border:0;background:none;font-size:13.5px}
+.app-top .room-menu .room-open:hover:not(:disabled){box-shadow:none;text-decoration:underline}
+.app-top .room-menu .room-open small{color:var(--soft);font-size:12.5px}
+.app-top .room-menu .room-other{display:flex;justify-content:space-between;gap:12px;padding:7px 0 7px 22px;border-top:1px solid var(--line);font-size:13.5px;text-decoration:none}
+.app-top .room-menu .room-other:hover{background:var(--ctl)}
+.app-top .room-menu .room-other b{overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.app-top .room-menu .room-other span{flex:none;color:var(--soft);font-size:12.5px}
+.app-top .room-menu .room-manage{display:flex;gap:20px;font-size:13px}
+.app-top #ss-scheme-name{display:none}`;   // 02 頂列自己那個房間名：同一個字不寫兩次（元素留著，那一頁的腳本還在寫它）
+  function roomName() {
+    const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
+    return opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || lastScheme();
+  }
+  const el = (tag, className = "", textContent = "") => Object.assign(document.createElement(tag), {className, textContent});
+  let roomRows = null;  // 別間清單：打開選單才問
+  function buildRoomMenu(top, more) {
+    if (document.getElementById("scheme-menu-button")) return;
+    if (!window.finishSteps) document.head.append(Object.assign(document.createElement("script"), {src: "/static/finish_steps.js", onload: followRoom}));
+    document.head.append(Object.assign(document.createElement("style"), {textContent: MENU_CSS}));
+    const anchor = Object.assign(el("div", "room-anchor"), {id: "room-menu-anchor", hidden: true});
+    const open = Object.assign(el("button"), {id: "room-menu-button", type: "button"});
+    open.setAttribute("aria-haspopup", "menu"); open.setAttribute("aria-expanded", "false"); open.setAttribute("aria-controls", "room-menu");
+    open.append(el("span", "room-name"), " ▾");
+    const menu = Object.assign(el("div", "room-menu"), {id: "room-menu", hidden: true});
+    menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "房間");
+    const now = el("section", "room-part room-now"), fold = el("section", "room-part room-fold"), manage = el("section", "room-part room-manage");
+    const others = Object.assign(el("button", "room-open", "切換別間 ▸"), {id: "room-others", type: "button"}), list = Object.assign(el("div"), {id: "room-list", hidden: true});
+    others.setAttribute("role", "menuitem"); others.setAttribute("aria-expanded", "false"); others.setAttribute("aria-controls", "room-list");
+    others.append(el("small"));
+    fold.append(others, list);
+    for (const [act, words] of [["copy", "複製一份"], ["delete", "刪掉"], ["archived", "救回刪掉的"]]) {
+      const link = Object.assign(el("a", "", words), {href: "/"});
+      link.dataset.room = act; link.setAttribute("role", "menuitem");
+      manage.append(link);
+    }
+    menu.append(now, fold, manage);
+    anchor.append(open, menu);
+    top.insertBefore(anchor, more);
+    const show = shown => {
+      menu.hidden = !shown; open.setAttribute("aria-expanded", String(shown));
+      if (!shown) return;
+      list.hidden = true; others.setAttribute("aria-expanded", "false");
+      drawRoom(); askRooms();
+      menu.querySelector("[role=menuitem]")?.focus();
+    };
+    open.onclick = () => show(menu.hidden);
+    others.onclick = () => { list.hidden = !list.hidden; others.setAttribute("aria-expanded", String(!list.hidden)); };
+    document.addEventListener("pointerdown", event => { if (!event.target.closest?.("#room-menu-anchor")) show(false); });
+    menu.addEventListener("keydown", event => {
+      const items = [...menu.querySelectorAll("[role=menuitem]")].filter(node => node.offsetHeight), at = items.indexOf(document.activeElement);
+      const next = {ArrowDown: (at + 1) % items.length, ArrowUp: (at + items.length - 1) % items.length, Home: 0, End: items.length - 1}[event.key];
+      if (next !== undefined) { event.preventDefault(); items[next].focus(); }
+      if (event.key === "Escape") { show(false); open.focus(); }
+    });
+    // 02 換讀別份方案不換頁：那一頁把名字寫進 #ss-scheme-name 的那一刻跟著換。
+    const named = document.getElementById("ss-scheme-name");
+    if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
+    drawRoom();
+  }
+  // 換到別間：02、挑材料那兩頁留在那一頁換方案，其餘的頁講的是某一筆結果，換間就回輸入頁。
+  function roomHref(name) {
+    const path = ["/search-start", "/gradient"].includes(location.pathname) ? location.pathname : "/";
+    return `${path}?scheme=${encodeURIComponent(name)}`;
+  }
+  async function askRooms() {
+    const [data, results] = await Promise.all([ask("/api/home"), ask("/api/results")]);
+    const done = new Set((results?.results || []).map(row => row.scheme_id));
+    if (data?.schemes) roomRows = data.schemes.map(row => ({name: row.name, done: done.has(row.name)}));
+    drawRoom();
+  }
+  let followed = false;
+  function followRoom() {
+    if (followed || !window.finishSteps) return;
+    followed = true;
+    window.finishSteps.onChange(drawRoom);
+    drawRoom();
+  }
+  function drawRoom() {
+    const anchor = document.getElementById("room-menu-anchor");
+    if (!anchor) return;
+    followRoom();
+    const name = roomName(), steps = window.finishSteps, menu = anchor.querySelector(".room-menu");
+    anchor.hidden = !name;
+    if (!name) return;
+    const label = anchor.querySelector(".room-name");
+    if (label.textContent !== name) label.textContent = name;
+    const mine = roomRows?.find(row => row.name === name), others = (roomRows || []).filter(row => row.name !== name);
+    if (steps) {
+      const seen = steps.view(name, {schemes: roomRows && roomRows.map(row => row.name)});
+      roomDot(anchor.querySelector("#room-menu-button"), steps.needsYou(seen));
+      if (!menu.hidden) steps.renderCard(menu.querySelector(".room-now"), seen, {name, hasResult: Boolean(mine?.done), close: () => { menu.hidden = true; }});
+    }
+    if (menu.hidden) return;
+    menu.querySelector(".room-open small").textContent = roomRows ? `${others.length} 間` : "";
+    const list = menu.querySelector("#room-list"), mark = JSON.stringify([name, others]);
+    if (list.dataset.mark !== mark) {
+      list.dataset.mark = mark;
+      list.replaceChildren(...others.map(row => {
+        const link = Object.assign(el("a", "room-other"), {href: roomHref(row.name)});
+        link.setAttribute("role", "menuitem"); link.dataset.keepScheme = "1";
+        link.append(el("b", "", row.name), el("span", "", steps?.brief(row.name) || (row.done ? "算過" : "還沒算過")));
+        return link;
+      }));
+    }
+    for (const link of menu.querySelectorAll("[data-room]")) link.href = `/?scheme=${encodeURIComponent(name)}&room=${link.dataset.room}`;
+  }
+  // 房間名旁的橘色小方點：有一步等你按、或正在跑。
+  function roomDot(button, shown) {
+    const old = button.querySelector(".room-dot");
+    if (Boolean(old) === shown) return;
+    if (old) { old.remove(); return; }
+    const dot = el("i", "room-dot");
+    dot.setAttribute("role", "img"); dot.setAttribute("aria-label", "挑材料還沒收尾");
+    window.finishSteps?.style();
+    button.prepend(dot);
+  }
+  window.aosrRoomDot = roomDot;
   // 顯卡沒接上就在頂列掛一句提醒（#1591，老闆 12-03：沒用顯卡要提醒）。網頁開機時在背景查，查完之前每幾秒再問一次；
   // 句子由伺服器給，頁面不自己判斷。一直問不到（舊服務沒有這一條）就不寫字。
   const GPU_POLL_MS = 3000, GPU_POLL_LIMIT = 60;
@@ -131,7 +260,7 @@ window.durationWords = (seconds) => {
   // 網址照它改好的走。
   async function leaveAfterSaves(event) {
     // 頂列「材料庫」與左上 AOSR 也會離開這一頁（第五步 5a M8 另一半，協調方 12-04），跟 01～04 同一條。
-    const link = event.target.closest?.(".app-steps a, .app-more a, .app-top a.brand");
+    const link = event.target.closest?.(".app-steps a, .app-more a, .app-top a.brand, .room-menu a[href]");
     let waiting = link ? window.pendingSaves?.() : null;
     if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -186,8 +315,12 @@ window.durationWords = (seconds) => {
   let asking = null;
   function newest() {
     if (asking) return asking;
+    const number = window.finishSteps?.ticket() ?? 0;  // 問之前拿號：收尾那邊送出過動作之後，更早問的這一份就不算數（#2089）
     const pending = (async () => {
       const [search, gradient] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs")]);
+      if (search?.jobs) window.aosrSearchJobs = search.jobs;  // 04「這一間」認得出這一間搜擺位的細算結果（app.js）
+      window.aosrGradientListing = [gradient, number];
+      window.finishSteps?.listed(gradient, number);
       const found = [];
       for (const job of search?.jobs || []) {
         if (!RUNNING_SEARCH.has(job.state)) continue;
@@ -226,6 +359,8 @@ window.durationWords = (seconds) => {
     return pending;
   }
   window.aosrRunning = newest;
+  // 馬上再問一次：正在路上的那一次是之前問的，等它回來再另外問。
+  window.aosrRefreshRunning = async () => { await asking; await watchRunning(); };
   // 跳去正在算的那一跑之前先等這一頁排隊的存檔（02 的天雲，search_cloud.js 的 pendingSaves）做完；存不成回假、留在這一頁
   // （審查 #1735 第 3 條，跟頂列「開新房間」同一條路）。
   // 等的時候又排進來的也等完（跟 search_results.js 寫回前那一段同一個迴圈）；已經在等著走的再按一次不另開一條，回 null（審查 #1736 第 3 條）。
@@ -268,7 +403,13 @@ window.durationWords = (seconds) => {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     return opened || new URLSearchParams(location.search).get("scheme") || null;
   }
+  let lastInfo = null;
+  window.aosrRedrawRunning = () => drawRunning(lastInfo);  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
   function drawRunning(info) {
+    // 這一間正在挑材料：改由房間名旁的小方點與選單第一層講（#2089 定稿第六節），頂列與 04 不再另寫一句；別間的、01 與 02 的照舊。
+    lastInfo = info;
+    const own = typeof openedId !== "undefined" ? openedId || new URLSearchParams(location.search).get("scheme") || lastScheme() : roomName();
+    if (info?.stage === "03" && info.scheme === own) info = null;
     const top = document.querySelector(".app-top");
     if (top) {
       const text = info ? `正在算 ${info.scheme} · ${info.label}　回去看 ▸` : "";
