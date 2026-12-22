@@ -25,6 +25,10 @@ FACE_BUTTONS = {"前牆": "A 前牆", "右牆": "B 右牆", "後牆": "C 後牆"
 FACE_TITLES = {"yL": ("A", "前牆"), "xL": ("B", "右牆"), "y0": ("C", "後牆"), "x0": ("D", "左牆"),
                "floor": ("E", "地板"), "ceiling": ("F", "天花")}
 FRONT_SIZE = (5.2, 3.15)  # 假房間前牆（yL）在立面圖上的寬與高（公尺）
+# 換面、換看法、切區的那幾顆鈕在哪（#2099）：標頭、圖例列、小俯視圖；尺寸表那一頁照舊是右欄頂上那一排。
+BARS = ":is(#zone-head, #zone-keys, #zone-mini-plan, #wall-section .zv-tabs):visible"
+_BAR_BOXES = """() => ['zone-head', 'zone-keys', 'zone-mini-plan'].map(id => { const box = document.getElementById(id).getBoundingClientRect();
+    return [box.x, box.y, box.width, box.height]; })"""
 # 每一面的鈕、牆名那一行（旁白寫了什麼）、圖上每一段字各占多大（視窗像素：左、右、上、下）。
 _ROWS = """() => { const box = item => { const rect = item.getBoundingClientRect(); return [rect.left, rect.right, rect.top, rect.bottom]; };
     return {map: box(document.getElementById('zone-map')),
@@ -287,7 +291,7 @@ def test_cut_entry_returns_to_the_current_face(tmp_path: Path, browser: Browser,
         page.set_viewport_size({"width": 1440, "height": 900})
         _open_overview(page)
         _settled(page)
-        tabs = page.locator(".zv-tabs")
+        tabs = page.locator(BARS)
         tab = tabs.locator(f"#zone-tab-{start}")
         tab.click()
         trigger = page.locator("#zone-cut-floor") if entry == "map" else tabs.get_by_role("button", name="切區", exact=True)
@@ -323,7 +327,8 @@ def test_dimension_sidebar_navigates_and_edits_the_drawing(tmp_path: Path, brows
         page.set_viewport_size({"width": 1440, "height": 900})
         _open_overview(page)
         _settled(page)
-        labels = page.locator("#zone-page .zv-tabs button").all_text_contents()
+        labels = [cast(str, page.locator(name).text_content()) for name in ("#zone-tab-all", *(f"#zone-tab-{wall}" for wall in FACE_TITLES),
+                                                                           "#zone-tab-flat", "#zone-tab-cut", "#zone-page-close")]
         assert len(labels) == 10
         page.locator("#zone-page-close").click()
         side = page.locator("#wall-section #elevation-list")
@@ -362,16 +367,18 @@ def test_stable_toolbar_bounds(tmp_path: Path, browser: Browser, height: int) ->
         page.set_viewport_size({"width": 1440, "height": height})
         _open_overview(page)
         _settled(page)
-        tabs = page.locator(".zv-tabs:visible")
-        boxes = {}
-        headers = {}
-        for name in ("全部", "A 前牆", "展開圖", "切區", "尺寸表", "E 地板", "C 後牆", "D 左牆", "B 右牆", "F 天花"):
+        tabs = page.locator(BARS)
+        boxes: dict[str, object] = {}
+        dimension = []
+        for name in ("全部", "A 前牆", "展開圖", "切區", "尺寸表", "E 地板", "C 後牆", "D 左牆", "尺寸表", "B 右牆", "F 天花"):
             tabs.get_by_role("button", name=name, exact=True).click()
             expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
-            boxes[name] = tabs.bounding_box()
-            headers[name] = page.locator(".zv-facebar:visible, #wall-step-title:visible").bounding_box()
-            assert boxes[name] and boxes[name] == boxes["全部"], boxes
-        assert headers["全部"] and all(box == headers["全部"] for box in headers.values()), headers
+            if name == "尺寸表":  # 尺寸表是另一頁：它自己那一排與標題每次都在同一處
+                dimension.append([tabs.bounding_box(), page.locator("#wall-step-title").bounding_box()])
+                continue
+            boxes[name] = page.evaluate(_BAR_BOXES)
+            assert boxes[name] == boxes["全部"], boxes
+        assert all(dimension[0]) and dimension[0] == dimension[1], dimension
         assert watched.page_errors == []
 
 
@@ -381,7 +388,7 @@ def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
         page = watched.page
         _open_overview(page)
         _settled(page)
-        tabs = page.locator(".zv-tabs:visible")
+        tabs = page.locator(BARS)
         cut = tabs.get_by_role("button", name="切區", exact=True)
         face = page.locator("#zone-face-map")
         for name in ("前牆", "左牆", "右牆", "地板", "天花", "後牆"):
@@ -415,7 +422,7 @@ def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
 
 
 def test_toolbar_with_classic_scrollbar(tmp_path: Path, browser: Browser) -> None:
-    """#1900 尺寸表右欄出現占寬的捲軸，切區沒有，工具列仍在同一處、同樣大。"""
+    """#1900 尺寸表右欄出現占寬的捲軸，切區沒有；去過尺寸表再回來，標頭、圖例列、小俯視圖仍在同一處、同樣大。"""
     _prepare(tmp_path)
     with (
         browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"]) as chromium,
@@ -426,13 +433,14 @@ def test_toolbar_with_classic_scrollbar(tmp_path: Path, browser: Browser) -> Non
         page.set_viewport_size({"width": 1440, "height": 700})
         _open_overview(page)
         _settled(page)
-        tabs = page.locator(".zv-tabs:visible")
-        boxes = {}
+        tabs = page.locator(BARS)
+        boxes: dict[str, object] = {}
         for name in ("全部", "A 前牆", "切區", "尺寸表", "E 地板"):
             button = tabs.get_by_role("button", name=name, exact=True)
             button.click()
             expect(button).to_have_attribute("aria-pressed", "true")
-            boxes[name] = tabs.bounding_box()
+            if name != "尺寸表":
+                boxes[name] = page.evaluate(_BAR_BOXES)
             if name == "切區":
                 assert page.locator(".zv-side:visible").evaluate("e => e.scrollHeight <= e.clientHeight")
             if name == "尺寸表":

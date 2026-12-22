@@ -96,21 +96,24 @@ _SEGMENT_GAPS = """() => [...document.querySelectorAll('#zone-panel .zv-modes .z
     range.selectNodeContents(segment.querySelector('.zv-opt-words'));
     const lines = [...range.getClientRects()];
     return [segment.id, Math.min(...lines.map(line => line.left)) - box.left, box.right - Math.max(...lines.map(line => line.right))]; })"""
-# 單牆小俯視圖的「前」字：字框頂離圖頂多遠、字框底離前牆那條線（含線寬的一半）多遠。
-_COMPASS = """() => { const pic = document.getElementById('zone-face-compass'), word = pic.querySelector('text.zv-compass-word');
-    const wall = pic.querySelector('line.zv-compass-wall[data-role=front]');
-    const frame = pic.getBoundingClientRect(), text = word.getBoundingClientRect();
-    const scale = frame.height / pic.viewBox.baseVal.height, half = parseFloat(getComputedStyle(wall).strokeWidth) * scale / 2;
-    const edge = frame.top + wall.y1.baseVal.value * scale - half;
-    return {word: word.textContent, top: text.top - frame.top, gap: edge - text.bottom, left: text.left - frame.left,
-            right: frame.right - text.right, overflow: getComputedStyle(pic).overflow}; }"""
-# 右上十格：看哪一面的牆格與三個工具格（展開圖、切區、尺寸表）中間那條分隔：寬度、顏色、兩邊的底色（透明就往上找）。
+# 小俯視圖每一面的字母（#2099 換掉單牆小指北圖）：字框離自己那一格四邊、離整塊小俯視圖四邊各多遠，格子彼此疊不疊。
+_LETTERS = """() => { const plan = document.querySelector('#zone-mini-plan .zf-plan').getBoundingClientRect();
+    const spare = (inner, outer) => Math.min(inner.left - outer.left, inner.top - outer.top, outer.right - inner.right, outer.bottom - inner.bottom);
+    const cells = [...document.querySelectorAll('#zone-mini-plan button[data-face]')].map(cell => { const range = document.createRange();
+        range.selectNodeContents(cell.querySelector('b')); return {name: cell.textContent, text: range.getBoundingClientRect(), box: cell.getBoundingClientRect()}; });
+    const over = (a, b) => a.left < b.right - 0.01 && b.left < a.right - 0.01 && a.top < b.bottom - 0.01 && b.top < a.bottom - 0.01;
+    return cells.map((cell, index) => ({name: cell.name, inCell: spare(cell.text, cell.box), inPlan: spare(cell.box, plan),
+        crowded: cells.slice(index + 1).filter(other => over(cell.box, other.box)).map(other => other.name)})); }"""
+# 看哪一面（右欄上半的小俯視圖）跟工具（標頭的三種看法與切區）分在兩處；小俯視圖與底下內容之間有一條線；工具的框對底色夠清楚。
 _TOOL_SPLIT = """() => { const back = node => { for (let at = node; at; at = at.parentElement) {
         const color = getComputedStyle(at).backgroundColor; if (color && color !== 'transparent' && !color.endsWith(', 0)')) return color; }
         return 'rgb(0, 0, 0)'; };
-    const tool = document.getElementById('zone-tab-flat'), wall = tool.previousElementSibling;
-    const shadow = getComputedStyle(tool).boxShadow.match(/^(rgba?\\([^)]*\\))\\s+(-?[\\d.]+)px/);
-    return {wall: wall.id, wallBack: back(wall), toolBack: back(tool), line: shadow ? shadow[1] : null, width: shadow ? Math.abs(parseFloat(shadow[2])) : 0}; }"""
+    const box = node => node.getBoundingClientRect(), nav = document.getElementById('zone-mini-plan'), below = nav.nextElementSibling;
+    const line = getComputedStyle(nav), head = box(document.getElementById('zone-head'));
+    const tools = [document.querySelector('#zone-head .zf-seg'), document.getElementById('zone-tab-cut')];
+    return {width: line.borderBottomStyle === 'solid' ? parseFloat(line.borderBottomWidth) : 0, line: line.borderBottomColor, back: back(nav),
+            above: box(nav).bottom <= box(below).top + 0.5, inHead: tools.every(tool => box(tool).top >= head.top && box(tool).bottom <= head.bottom && box(tool).right <= box(nav).left),
+            tools: tools.map(tool => [parseFloat(getComputedStyle(tool).borderTopWidth), getComputedStyle(tool).borderTopColor, back(tool.parentElement)])}; }"""
 
 
 def _segments_roomy(page: Page, size: str) -> None:
@@ -122,27 +125,27 @@ def _segments_roomy(page: Page, size: str) -> None:
     assert tight == [], f"{size} 三選一的字太貼格子邊：{tight}"
 
 
-def _compass_whole(page: Page, size: str) -> None:
-    """單牆小俯視圖的「前」字整個落在圖裡（修前字框頂在圖外 1.5 px、被切掉），也不碰前牆那條線（留至少 1 px）。"""
-    found = cast(dict[str, object], page.evaluate(_COMPASS))
-    assert found["word"] == "前", found
-    assert cast(float, found["top"]) >= 0 and cast(float, found["left"]) >= 0 and cast(float, found["right"]) >= 0, f"{size} 「前」字被圖邊切掉：{found}"
-    assert cast(float, found["gap"]) >= 1, f"{size} 「前」字碰到前牆那條線：{found}"
+def _letters_whole(page: Page, size: str) -> None:
+    """小俯視圖每一面的字母整個落在自己那一格、那一格整個落在小俯視圖裡，彼此不疊（修前單牆小指北圖的「前」字被圖頂切掉）。"""
+    found = cast(list[dict[str, object]], page.evaluate(_LETTERS))
+    assert len(found) == 6, found
+    bad = [cell for cell in found if cast(float, cell["inCell"]) < 0 or cast(float, cell["inPlan"]) < 0 or cell["crowded"]]
+    assert bad == [], f"{size} 字母被切掉或疊在一起：{bad}"
 
 
 def _tools_apart(page: Page, size: str) -> None:
-    """牆格與工具格中間的分隔線至少 2 px，對兩邊底色都有 3:1（WCAG 2.2 非文字對比；修前 2.2:1 與 2.9:1，沒按時分不出哪幾格是工具）。"""
+    """看哪一面與工具分得出來：工具在標頭、看哪一面在右欄上半，中間不混排；小俯視圖下緣有線；工具的框對底色有 3:1（WCAG 2.2 非文字對比）。"""
     from tests.engine.test_gui_zone_opening_lock_browser import contrast
 
     found = cast(dict[str, object], page.evaluate(_TOOL_SPLIT))
-    line = found["line"]
-    assert isinstance(line, str) and cast(float, found["width"]) >= 2, f"{size} 牆格與工具格中間沒有分隔線：{found}"
-    sides = [round(contrast(line, cast(str, found[key])), 2) for key in ("wallBack", "toolBack")]
-    assert min(sides) >= 3, f"{size} 分隔線對兩邊底色的對比 {sides}：{found}"
+    assert found["inHead"] and found["above"], f"{size} 工具跟看哪一面混在一起：{found}"
+    assert cast(float, found["width"]) >= 1 and contrast(cast(str, found["line"]), cast(str, found["back"])) > 1.3, f"{size} 小俯視圖下緣沒有線：{found}"
+    for width, colour, back in cast(list[tuple[float, str, str]], found["tools"]):
+        assert width >= 1 and contrast(colour, back) >= 3, f"{size} 工具的框看不清楚：{found}"
 
 
 def _check_views(page: Page, size: str) -> None:
-    """鎖著的窗、3D、只看門窗、3D 選到窗、單牆視圖也一樣排得下。"""
+    """鎖著的窗、3D、圖例只看門窗、3D 選到窗、單牆視圖也一樣排得下。"""
     page.evaluate("window.openZoneOverview('x0/a')")
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
     _settled(page)
@@ -152,10 +155,11 @@ def _check_views(page: Page, size: str) -> None:
     expect(page.locator("#zone-3d")).to_be_visible()
     _settled(page)
     _fits(page, size, "3d")
-    page.locator("#zone-only-openings").check()
+    page.locator("#zone-result-opening").click()
     expect(page.locator("#zone-opening-list")).to_be_visible()
     _fits(page, size, "3d-openings-only")
-    page.locator("#zone-only-openings").uncheck()
+    page.locator("#zone-result-opening").click()
+    expect(page.locator("#zone-opening-list")).to_have_count(0)
     page.evaluate("window.openZoneOverview('x0/a')")
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
     _settled(page)
@@ -251,8 +255,8 @@ def test_the_three_way_tabs_leave_room_at_every_width(tmp_path: Path, browser: B
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)
-def test_walls_and_tools_are_split_by_a_clear_line_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
-    """抓第 1 輪小外觀：右上十格沒按時分不出哪三格是工具（分隔線對兩邊底色只有 2.6:1、2.9:1）。"""
+def test_faces_and_tools_are_clearly_apart_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 1 輪小外觀：右上十格沒按時分不出哪三格是工具；#2099 起工具在標頭、看哪一面在小俯視圖。"""
     with _zone_page(tmp_path, browser, width, height) as page:
         page.locator("#zone-tab-all").click()
         expect(page.locator("#zone-3d")).to_be_visible()
@@ -262,10 +266,10 @@ def test_walls_and_tools_are_split_by_a_clear_line_at_every_width(tmp_path: Path
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)
-def test_the_face_compass_word_is_whole_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
-    """抓第 1 輪 F5：單牆小俯視圖的「前」字四種寬度都被圖頂切掉 1.5 px、字底碰前牆那條粗線。"""
+def test_every_mini_plan_letter_is_whole_at_every_width(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 1 輪 F5：單牆小指北圖的「前」字四種寬度都被圖頂切掉；#2099 起換成小俯視圖，每一面的字母都要完整。"""
     with _zone_page(tmp_path, browser, width, height) as page:
         page.locator("#zone-tab-x0").click()
         expect(page.locator("#zone-face-map")).to_be_visible()
         _settled(page)
-        _compass_whole(page, f"{width}x{height}")
+        _letters_whole(page, f"{width}x{height}")

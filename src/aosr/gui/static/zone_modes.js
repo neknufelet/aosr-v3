@@ -310,7 +310,7 @@ function stuckZoneNames() {
   }
   return names;
 }
-function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料`; }
+function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能前往最佳化材料`; }
 // 「開始挑材料」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
 // 鎖（app.js 的 holdInput）從存檔一路拿到離開這一頁（#1188 第 5 條，同「計算」把重讀清單包在鎖裡）：存好之後還要重讀清單、
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
@@ -321,7 +321,7 @@ async function sendToSearch() {
   const pressedGeneration = zoneDesignGeneration;
   const switched = () => {
     if (zoneDesignGeneration === pressedGeneration) return false;
-    searchNote("等檢查的時候換了方案，這一次沒有開始挑材料；要挑就在這一份再按一次", "notice", false);
+    searchNote("等檢查的時候換了方案，這一次沒有前往最佳化材料；要的話就在這一份再按一次", "notice", false);
     return true;
   };
   const cut = window.pendingMirrorCut?.();
@@ -337,7 +337,7 @@ async function sendToSearch() {
   if (switched()) return;
   // 限制檢查沒過（沒檢查成、有超過的）：不存不跳，頁底照講，並停在問題上（check_state.js：捲到第一個標紅的區、焦點在頂條那一句）。
   if (limits?.status !== "checked") {
-    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再開始挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再前往最佳化材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   if (limitsRedCount()) {
     searchNote(limitsRedWords(), "notice"); await stopAtCheck("limits", press.pressed); return;
@@ -388,7 +388,7 @@ async function leaveForSearch(url, name) {
     window.leavingAsked = true;  // 存好了才走：app.js 的離頁那一問不跳（搬回來時 pageshow 放掉）
     window.location.href = url;
   });
-  if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false); return; }
+  if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「前往最佳化材料」", "notice", false); return; }
   // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
   // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
   // 讀不到（伺服器一時連不上）就留著手上這一份，不換成「讀不到、全部固定」：走之前剛存好的就是它，只是版本可能舊了。
@@ -412,7 +412,7 @@ function renderSearchAction() {
   note.className = blocked.length ? "limit-red" : said ? said.kind : "note";
   note.textContent = formRunning() ? "等這一次算完" : lockedEdit ? "改的正在存成新的一份" : blocked.length ? blocked.join("；") : said ? said.text :
     count ? `交出 ${count} 區最佳化材料；下一頁按「開始挑材料」才開始算` : "先到「這間房貼什麼」選區";
-
+  window.refreshZoneFoot?.();  // 03 開著時頁底照同一份狀態換（zone_overview.js）
 }
 // 切完一面：自動補的代號每次重編，做法跟著 /api/zone-cut 回的 inherited（每一塊沿用了切之前哪一區的材料）走。
 function remapZoneDesign(wall, inherited) {

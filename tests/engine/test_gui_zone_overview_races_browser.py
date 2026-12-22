@@ -63,7 +63,7 @@ def test_cancel_pressed_while_a_click_waits_for_the_pairing_stays_cancelled_when
 
 def test_leaving_a_face_while_a_click_waits_for_the_pairing_drops_the_late_click(tmp_path: Path, browser: Browser) -> None:
     """#1468 分區 P3 L2（#1272-c 同類）：一區都沒選，從右欄打開前牆的正視圖；限制檢查重問、回覆還在路上，這時點前牆 b
-    （要等配對回來才知道對面是誰，先等著），接著按「← 回 3D」。回覆回來之後還是一區都沒選、面板沒開
+    （要等配對回來才知道對面是誰，先等著），接著按「全部」回 3D。回覆回來之後還是一區都沒選、面板沒開
     （修前關面時選取本來就是空的，不算清掉選取，晚到的那一下在已經關掉的面選上那一對、打開面板）。"""
     _prepare(tmp_path, ALL_CUTS, _design({"x0": ["b", "a"], "y0": ["s"], "yL": ["s"]}))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -76,7 +76,7 @@ def test_leaving_a_face_while_a_click_waits_for_the_pairing_drops_the_late_click
         with page.expect_request(_HOLD):
             page.evaluate("() => { refreshZoneLimits(); }")
         page.locator("#zone-face-map [data-wall='x0'][data-zone='b'] .zv-fill").click()
-        page.locator("#zone-face-back").click()
+        page.locator("#zone-tab-all").click()
         expect(page.locator("#zone-face-map")).to_have_count(0)
         with page.expect_response(_HOLD):
             held[0].continue_()
