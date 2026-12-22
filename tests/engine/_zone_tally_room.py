@@ -151,7 +151,7 @@ C-1 xL/door fixed 門
 C-2 xL/auto2 keep
 C-3 xL/auto3 keep
 C-4 xL/auto1 keep
-D-1 y0/whole_wall fixed 
+D-1 y0/whole_wall fixed
 E-1 floor/whole_wall keep 地毯
 F-1 ceiling/z1 opening 窗
 F-2 ceiling/auto1 keep

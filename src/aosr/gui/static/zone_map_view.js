@@ -1,7 +1,7 @@
 /* 挑材料頁的房間圖（老闆 11-29「為什麼不是直接出房間模型點、auto1 auto2 誰知道是哪一面」）：取代代號表。
    排法與號碼跟「這間房貼什麼」同一套：上排前牆、右牆，下排後牆、左牆，地板與天花是從上往下看的小圖；
    有切角斜牆的房間，斜牆自己排一排（#2088）。號碼（A-1、B-1）與每一區算哪一類照伺服器那一份 tally（zone_tally.py，兩頁同一份）；
-   位置名照 zone_names.js 的 nameZones。原料由伺服器的預覽回話給（zone_map.py：房間、牆名、喇叭主位、每一面的字母、
+   位置名照 zone_names.js 的 nameZones，門窗照 tally 認的開口。原料由伺服器的預覽回話給（zone_map.py：房間、牆名、喇叭主位、每一面的字母、
    每一區的框、做法、准用、背後、最深）；這裡只畫，不判限制。
    點一區 → onPick(那一區)；畫面上的字只寫號碼、做法與背後，其餘在右欄那張卡。 */
 (() => {
@@ -60,9 +60,12 @@ function faceItems(data, wall) {
   const edgeOf = word => Object.keys(edges).find(edge => edges[edge] === word) ?? null;
   // 斜牆上不投影喇叭與主位（它們的座標是照六面投的）。
   const marks = (isCorner(face) ? [] : data.markers).map(item => ({...item, at: flip(view, width, height, ...project(wall, item.point))}));
+  // 門窗照伺服器認的開口叫（原本的窗換成木門還是窗，門掛了窗簾還是門），不照現在放的材料猜；左右鄰居「窗和門中間」也跟著對。
+  const openingOf = key => { const special = data.tally[wall][key].special; return special && special !== "地毯" ? special : null; };
+  const entryOf = row => openingOf(row.key) ? {id: row.key, label: openingOf(row.key), placement: {group: "door_window"}} : row.entry;
   const zones = (data.walls[wall] || []).map(row => row.u_m
-    ? {row, key: row.key, drawn: !isFillId(row.key, data.fill_prefix), whole: false, box: screenBox(view, width, height, row), entry: row.entry}
-    : {row, key: row.key, drawn: false, whole: true, box: [0, width, 0, height], entry: row.entry});
+    ? {row, key: row.key, drawn: !isFillId(row.key, data.fill_prefix), whole: false, box: screenBox(view, width, height, row), entry: entryOf(row)}
+    : {row, key: row.key, drawn: false, whole: true, box: [0, width, 0, height], entry: entryOf(row)});
   const labels = nameZones({
     surface, role: surface === "wall" ? ROLE_OF[names[wall]] ?? null : null, width, height, tolerance: data.tolerance_m,
     edges, front: edgeOf("前牆"), left: edgeOf("左牆"), zones,
@@ -70,7 +73,7 @@ function faceItems(data, wall) {
     primary: marks.find(item => item.kind === "seat")?.at ?? null,
   });
   return zones.map(zone => {
-    const {label: numberText, kind, special = null} = data.tally[wall][zone.key], {name} = labels.get(zone.key);
+    const {label: numberText, kind, special = null} = data.tally[wall][zone.key], name = openingOf(zone.key) ?? labels.get(zone.key).name;
     const label = {number: Number(numberText.split("-")[1]), numberText, name: kind === "unknown" ? `待確認：看不出是原本的牆還是選上去的（${name}）` : name};
     return {...zone.row, wall, wallName: face.name, id: `${wall}/${zone.key}`, box: zone.box, label, kind, special, opening: kind === "opening"};
   }).sort((left, right) => left.label.number - right.label.number);

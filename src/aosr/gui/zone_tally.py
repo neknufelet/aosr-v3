@@ -22,12 +22,14 @@ from pydantic import TypeAdapter, ValidationError
 from aosr.gui.corner_zone_edit import CornerCutError, corner_entries
 from aosr.gui.material_surfaces import OPENING_KIND_WORDS, OpeningKind
 from aosr.gui.opening_contract import OpeningZone
-from aosr.gui.wall_words import CORNER_WORDS
+from aosr.gui.wall_words import CORNER_WORDS, draft_wall_words
 from aosr.gui.zone_block_names import FaceLabel, block_numbers, special_block
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign
+from aosr.gui.zone_edit import draft_room
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
+from aosr.reporting.scheme import RoomPlan, plan_limits
 
 ZoneKind: TypeAlias = Literal["search", "fixed", "keep", "opening", "unknown"]
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
@@ -42,6 +44,13 @@ class ZoneTag(TypedDict):
 
 
 Tally: TypeAlias = dict[str, dict[str, ZoneTag]]
+
+
+class DraftTally(TypedDict, total=False):
+    """草稿的分類：全房每一區都讀得出來才有 ``zone_tally``；讀不出來就改給一句原因，不給一部分。"""
+
+    zone_tally: Tally
+    zone_tally_problem: str
 
 
 def zone_kind(setting: ZoneDesign | None, material: SurfaceMaterial | None, special: str | None,
@@ -64,6 +73,23 @@ def zone_kind(setting: ZoneDesign | None, material: SurfaceMaterial | None, spec
     return "opening" if opening else "keep"
 
 
+def _wall_name(document: Mapping[str, object], wall: str) -> str:
+    return (draft_wall_words(document) | CORNER_WORDS)[wall]
+
+
+def check_plan(document: Mapping[str, object]) -> None:
+    """平面讀不出來（切角填到一半、斜牆分區寫壞）就丟 ``ValueError``：這時 ``face_labels`` 退回六個矩形面給人繼續編，斜牆不在裡面，
+    那六面不是全房。"""
+    scene = document.get("scene")
+    raw = scene.get("plan") if isinstance(scene, Mapping) else None
+    if raw is None:
+        return
+    try:
+        RoomPlan.model_validate(raw).plan_walls(draft_room(dict(document))).edges(plan_limits())
+    except ValueError as exc:
+        raise ValueError("斜牆的切角或分區讀不出來") from exc
+
+
 def face_materials(document: Mapping[str, object], wall: str) -> dict[str, object]:
     """這一面現在每一區的材料（區代號 → 方案裡寫的那一份）。六面沒寫分區的是整面一區；沒切過的斜牆照它自己的材質或跟著側牆。
     六個數字的舊方案沒有材料，那一區是 None。草稿寫壞了（不是清單、代號不是字、兩區同一個代號）丟 ``ValueError``。"""
@@ -77,12 +103,12 @@ def face_materials(document: Mapping[str, object], wall: str) -> dict[str, objec
         by_wall = scene.get("surface_zones_by_wall")
         entries = by_wall.get(wall) if isinstance(by_wall, Mapping) else None
     if entries and not isinstance(entries, list):
-        raise ValueError(f"{wall} 的分區讀不出來")
+        raise ValueError(f"{_wall_name(document, wall)}的分區讀不出來")
     found: dict[str, object] = {}
     for entry in cast(Sequence[object], entries or [{"area": WHOLE_WALL_KEY}]):
         key = (entry.get("id") if entry.get("area") == "rectangle" else WHOLE_WALL_KEY) if isinstance(entry, Mapping) else None
         if not isinstance(key, str) or key in found:
-            raise ValueError(f"{wall} 有一區的代號讀不出來")
+            raise ValueError(f"{_wall_name(document, wall)}有一區的代號讀不出來")
         found[key] = cast(Mapping[str, object], entry).get("material")
     return found
 
@@ -119,7 +145,8 @@ def _shown_special(material: SurfaceMaterial | None, special: str | None, record
 def zone_tally(document: Mapping[str, object], design: DesignSettings | None, limits: Mapping[str, object],
                library: Sequence[LibraryEntry], faces: Mapping[str, FaceLabel]) -> Tally:
     """每一面（照面字母）每一區（照號碼）的 :class:`ZoneTag`。``limits`` 是同一份方案與設計設定的限制判決，``library`` 是整份
-    材料庫（內建加使用者），``faces`` 是 ``zone_block_names.face_labels``。讀不出哪一區就丟 ``ValueError``，不少算一區。"""
+    材料庫（內建加使用者），``faces`` 是 ``zone_block_names.face_labels``。讀不出哪一面、哪一區就丟 ``ValueError``，不少算一區。"""
+    check_plan(document)
     picked = cast(Mapping[str, Mapping[str, Mapping[str, object]]], limits.get("picked_constructions") or {})
     marks = cast(Mapping[str, Mapping[str, Mapping[str, object]]], limits.get("openings") or {})
     specials = _Specials(library)
@@ -145,12 +172,16 @@ def zone_tally(document: Mapping[str, object], design: DesignSettings | None, li
 
 
 def draft_tally(document: Mapping[str, object], design: object, limits: Mapping[str, object],
-                provider: Callable[[], DepthTargets] | None, faces: Mapping[str, FaceLabel]) -> Tally:
-    """草稿的 :func:`zone_tally`：設計設定、材料庫或哪一區讀不懂就回空的，不猜（限制檢查自己會講是哪裡；03 頁退回自己那一份規則）。"""
+                provider: Callable[[], DepthTargets] | None, faces: Mapping[str, FaceLabel]) -> DraftTally:
+    """草稿的 :func:`zone_tally`：設計設定、材料庫、哪一面或哪一區讀不懂就不給分類、只講原因，不猜（03 頁寫「無法確認」，不報全房幾區）。
+    沒接材料庫的呼叫端什麼都不多給。"""
     if provider is None:
         return {}
     try:
         settings = None if design is None else DesignSettings.model_validate(design)
-        return zone_tally(document, settings, limits, provider().entries or builtin_entries(), faces)
-    except ValueError:
-        return {}
+    except ValidationError:
+        return {"zone_tally_problem": "這份方案存的做法讀不出來"}
+    try:
+        return {"zone_tally": zone_tally(document, settings, limits, provider().entries or builtin_entries(), faces)}
+    except ValueError as exc:
+        return {"zone_tally_problem": str(exc)}

@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import cast
 
@@ -90,10 +91,37 @@ def test_a_draft_with_a_broken_zone_list_still_gets_its_answer(entries: object, 
     cast(Record, cast(Record, case.document["scene"])["surface_zones_by_wall"])["x0"] = entries
     reply = _from_zone_page(tmp_path, case)
     assert "zone_tally" not in reply and "讀不出來" in cast(list[str], reply["refusals"])[0]
+    assert "讀不出來" in cast(str, reply["zone_tally_problem"])
+
+
+def _missing_id(zones: Record, corner: str) -> None:
+    del cast(list[Record], zones[corner])[0]["id"]
+
+
+@pytest.mark.parametrize("corner", ["front_right", "front_left"])
+@pytest.mark.parametrize("broken", [5, ["x"], None], ids=["not-a-list", "not-a-record", "missing-id"])
+def test_a_broken_corner_draft_withholds_the_whole_tally_and_says_why(corner: str, broken: object, tmp_path: Path) -> None:
+    """#2088 R1：斜牆的分區寫壞了，面清單只剩六面：不准拿那六面當全房的答案。六面照樣編、請求照樣 200，另外講為什麼沒有；改好就回到 34 區。"""
+    case = room.eight_faces()
+    case.write(tmp_path)
+    draft = deepcopy(case.document)
+    zones = cast(Record, cast(Record, cast(Record, draft["scene"])["plan"])["corner_zones"])
+    if broken is None:
+        _missing_id(zones, corner)
+    else:
+        zones[corner] = broken
+    reply = _from_zone_page(tmp_path, Case(draft, case.zones, case.answer))
+    assert "zone_tally" not in reply
+    assert "斜牆" in cast(str, reply["zone_tally_problem"])
+    assert set(cast(Record, reply["face_labels"])) == {"x0", "xL", "y0", "yL", "floor", "ceiling"}
+    assert (reply["status"], reply["refusals"]) == ("checked", [])
+    again = _from_zone_page(tmp_path, case)
+    assert again["zone_tally"] == case.tally and "zone_tally_problem" not in again
+    assert room.counts(case.tally) == {"search": 14, "fixed": 1, "keep": 17, "opening": 2, "unknown": 0}
 
 
 def test_a_draft_that_cannot_be_read_leaves_the_tally_out_and_other_callers_see_no_change(tmp_path: Path) -> None:
-    """設計設定讀不懂時不猜（03 退回自己那一份規則）；沒要面字母的呼叫端回覆不多一格。"""
+    """設計設定讀不懂時不猜（03 寫無法確認）；沒要面字母的呼叫端回覆不多一格。"""
     case = room.shoebox()
     case.write(tmp_path)
     assert "zone_tally" in _from_zone_page(tmp_path, case)

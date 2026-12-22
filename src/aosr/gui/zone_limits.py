@@ -941,8 +941,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
         faces = show_limit_faces(scheme, result, snapshot, opening_records(design)) if result["status"] == "checked" else {}
         if include_face_labels and faces:
             result["face_labels"] = faces
-            if tally := draft_tally(scheme, design, result, snapshot, faces):
-                result["zone_tally"] = tally  # 每一區算哪一類，跟挑材料頁同一份（#2088）
+            result.update(draft_tally(scheme, design, result, snapshot, faces))  # 每一區算哪一類，跟挑材料頁同一份；讀不全給原因（#2088）
         refused = _draft_reference_only(scheme, design, snapshot, faces)
         if refused:
             result["reference_only"] = refused
