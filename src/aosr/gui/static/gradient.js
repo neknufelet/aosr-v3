@@ -41,10 +41,6 @@ let machineBusy = null;
 let gpuCards = null;
 // 最後一次預覽時每張卡的忙碌：變了就重新預覽，畫面寫的「哪張卡從哪種材料開始」才跟按下去一樣。
 let previewCards = null;
-// 兩張卡時，重新預覽成功之前舊的那份就是過期（#2097）：這裡是那段時間寫在「開始」上面的話，開始先停用；成功了是 null。
-let previewDue = null;
-const PREVIEW_ASKING = "正在重新預覽…";
-const PREVIEW_FAILED = "沒有重新預覽成功，先不能開始；會自動再試";
 let surrogateDefaults = null;
 let busyProblem = null;
 let budgetHeldByBuild = false;
@@ -181,10 +177,9 @@ function startsText(families) { return namesText(families.filter((id) => id !== 
 function showTwoRuns() {
   const line = byId("two-runs-line");
   const auto = previewHolds() ? lastPreview.auto : null;
-  const show = (Boolean(previewDue) || (autoCards() && Boolean(auto))) && !startBusy() && !ownPreparing();
+  const show = autoCards() && Boolean(auto) && !startBusy() && !ownPreparing();
   line.hidden = !show;
   if (!show) return;
-  if (previewDue) { line.replaceChildren(el("span", {class: "grow", text: previewDue})); return; }
   if (auto.runs.length < 2) {
     const only = auto.runs[0];
     line.replaceChildren(el("span", {class: "grow", text: `${auto.why || ""}，` +
@@ -417,14 +412,9 @@ async function preview() {
   const body = request();
   const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
-  if (gpuCards) { previewDue = PREVIEW_ASKING; refreshStart(); }
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
   if (!wanted()) return false;
-  if (!reply.ok) {
-    say("form-message", errorText(reply), true);
-    if (previewDue) { previewDue = PREVIEW_FAILED; refreshStart(); }
-    return false;
-  }
+  if (!reply.ok) { say("form-message", errorText(reply), true); return false; }
   say("form-message", "");
   showPreview(reply.body, body, bEpoch);
   markStale();
@@ -548,7 +538,7 @@ function refreshStart() {
   const stale = JSON.stringify(request()) !== previewedRequest;
   const nothing = autoCards() && Boolean(lastPreview.auto) && !lastPreview.auto.runs.length;  // 同樣的正在跑、沒有別的起點
   // 沒有替身也能按「開始挑材料」，只在別的在算、正在先準備或預覽過期時灰。
-  byId("start").disabled = stale || blocked || nothing || Boolean(previewDue);
+  byId("start").disabled = stale || blocked || nothing;
 }
 
 let previewTimer = null;
@@ -562,7 +552,6 @@ function markStale() {
 
 function showPreview(data, sent, bEpoch = busyEpoch) {
   lastPreview = data;
-  previewDue = null;
   previewedRequest = JSON.stringify(sent);
   previewedFor = {scheme: schemeId, seq: planSeq};
   previewCards = JSON.stringify(data.gpu_cards || null);
@@ -711,11 +700,16 @@ function startPayload(repeat, seen) {
   return body;
 }
 
-// repeat：同樣的搜尋跑過了怎麼辦（ask 先問、new 只跑沒跑過的、all 照樣再跑）；seen：提醒那一格列給人看的那幾份。
+// repeat：同樣的搜尋跑過了怎麼辦（ask 先問、new 只跑沒跑過的、all 照樣再跑）；seen：畫面列給人看的那幾份——提醒那一格的，
+// 或自動分卡時「開始」上面那一行的。伺服器這一刻分到的不一樣就不開、照現在的再問（#2097）；讀不到會開哪幾份就不送。
 async function start(repeat = "ask", seen = null) {
   hideRepeat();
-  if (!previewHolds() || JSON.stringify(request()) !== previewedRequest || (previewDue && !seen)) { markStale(); return; }
+  if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq;
+  if (autoCards() && !(seen ||= lastPreview.auto?.runs)) {
+    if (await preview()) say("start-message", "還讀不到會開在哪張卡，這次沒有開跑；等一下再按一次，還是一樣就重新整理這一頁", true);
+    return;
+  }
   const wanted = () => target === schemeId && seq === selectionSeq;
   ++stateEpoch;
   say("start-message", "正在開跑…");
@@ -730,16 +724,14 @@ async function start(repeat = "ask", seen = null) {
     if (reply.body.repeat) {
       say("start-message", "");
       askRepeat(reply.body.error, reply.body.repeat);
-      if (seen) preview();  // 選了又被問＝空著的卡變了：上面那一列也照現在的重列，兩處不各說各話
+      if (seen) preview();  // 空著的卡可能變了：上面那一列也照現在的重列，兩處不各說各話
       return;
     }
-    const again = reply.status === 409 && reply.body.needs !== "surrogate";
-    // 伺服器那句後半說「已重新預覽」：兩張卡時真的好了才照寫。
-    say("start-message", again && gpuCards ? errorText(reply).replace(/；已.*重新預覽.*$/, "") : errorText(reply), true);
-    if (again) {
+    say("start-message", errorText(reply), true);
+    if (reply.status === 409 && reply.body.needs !== "surrogate") {
       const shown = selectionSeq;
       await preview();
-      if (plan === planSeq && shown === selectionSeq && !previewDue) say("start-message", errorText(reply), true);
+      if (plan === planSeq && shown === selectionSeq) say("start-message", errorText(reply), true);
     }
     return;
   }
@@ -764,7 +756,7 @@ async function start(repeat = "ask", seen = null) {
 // ---- 清單與這一跑 ----
 
 function triggerRefusedPreview(jobId) {
-  if (!previewHolds() || !lastPreview.surrogate.found || previewDue === PREVIEW_ASKING) return;
+  if (!previewHolds() || !lastPreview.surrogate.found) return;
   if (refusedRefreshed.has(jobId) || refusedRefreshing.has(jobId)) return;
   if (polling && refusedTriedCycle.get(jobId) === pollCycle) return;
   if (polling) refusedTriedCycle.set(jobId, pollCycle);
@@ -805,8 +797,7 @@ async function refreshJobs() {
   else refreshStart();
   maybeRefreshRefusedPreview(jobs);
   if (byId("gpu-index").value !== cardPicked) markStale();
-  else if (previewHolds() && previewDue !== PREVIEW_ASKING && (previewDue ||
-    (reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards))) preview();
+  else if (previewHolds() && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();
   showPair();
   if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
   const body = el("tbody");

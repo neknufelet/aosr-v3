@@ -149,13 +149,17 @@ def auto_view(jobs: GradientJobs, opening: Opening, *, built: bool) -> dict[str,
         shares = _shares(opening.plan, opening.settings, cards, jobs._running_cards() if built else (), opening.same(jobs) if built else None)
     except LaunchFailed:  # 查不到服務清單：清單那一格已經照講原因、不准開
         return {}
-    return {"auto": {"runs": [run.model_dump(mode="json") for run in _seen(opening, shares.runs)], "why": shares.why}}
+    return {"auto": {"runs": [run.model_dump(mode="json") for run in _seen(opening.plan, opening.settings, shares.runs)], "why": shares.why}}
 
 
-def _seen(opening: Opening, runs: Sequence[Run]) -> tuple[SeenRun, ...]:
+def _seen(plan: SearchPlan, settings: MaterialGradientSettings, runs: Sequence[Run]) -> tuple[SeenRun, ...]:
     """這幾份在畫面上的寫法；沒指定卡的（一張卡的電腦）不列。"""
-    return tuple(SeenRun(card=run.card, start=tuple(start_families(run.presets, opening.plan, opening.settings)))
-                 for run in runs if run.card is not None)
+    return tuple(SeenRun(card=run.card, start=tuple(start_families(run.presets, plan, settings))) for run in runs if run.card is not None)
+
+
+def seen_before_build(jobs: GradientJobs, plan: SearchPlan, settings: MaterialGradientSettings) -> tuple[SeenRun, ...]:
+    """還沒有替身時預覽會列的那幾份（同 :func:`auto_view` 的 ``built=False``）。"""
+    return _seen(plan, settings, _shares(plan, settings, jobs.cards.now() or (), (), None).runs)
 
 
 def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
@@ -167,7 +171,7 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
 
 @dataclass(frozen=True)
 class Asked:
-    """人按的是哪一種（:data:`Repeat`），與畫面當時列給他看的那幾份（``seen``；沒帶就不核）。"""
+    """人按的是哪一種（:data:`Repeat`），與畫面當時列給他看的那幾份（``seen``；沒帶就不核：指定了卡、一張卡、建好自動開）。"""
 
     repeat: Repeat
     seen: Sequence[SeenRun] | None = None
@@ -175,7 +179,7 @@ class Asked:
 
 def _repeat(opening: Opening, same: SameRuns, starts: Mapping[Which, Presets], cards: Sequence[int | None], asked: Asked) -> tuple[Run, ...]:
     """照 ``asked`` 決定真的要開哪幾份：``starts`` 是還沒在跑的起點，照順序配到 ``cards``。
-    再按一次時分到的跟畫面列的不一樣（剛好有卡空出來或變忙）就一份都不開，照現在的再問。"""
+    這一刻分到的跟畫面列的不一樣（剛好有卡空出來、變忙，或別頁先開了）就一份都不開，照現在的再問。"""
     def deal(chosen: Mapping[Which, Presets]) -> tuple[Run, ...]:
         return tuple(Run(which, presets, card) for (which, presets), card in zip(chosen.items(), cards, strict=False))
 
@@ -186,14 +190,13 @@ def _repeat(opening: Opening, same: SameRuns, starts: Mapping[Which, Presets], c
     fresh = {which: presets for which, presets in starts.items() if which not in done}
     unrun = deal(fresh)
     met = {run.which: done[run.which] for run in planned if run.which in done}
-    offers: Offers = {"all": seen, "new": _seen(opening, unrun)} if (seen := _seen(opening, planned)) else {}
-    if asked.repeat == "ask":
-        if met:
-            raise RepeatFound(met, tuple(fresh), offers)
-        return planned
-    chosen = planned if asked.repeat == "all" else unrun
-    if asked.seen is not None and _seen(opening, chosen) != tuple(asked.seen):
-        raise RepeatFound(met, tuple(fresh), offers, moved=True)
+    all_seen, new_seen = (_seen(opening.plan, opening.settings, runs) for runs in (planned, unrun))
+    chosen, listed = (unrun, new_seen) if asked.repeat == "new" else (planned, all_seen)
+    moved = asked.seen is not None and listed != tuple(asked.seen)
+    if moved and not all_seen:  # 剩一張卡，沒有「哪張卡」可列
+        raise CardRefused(f"{MOVED_TEXT}；重新整理這一頁再按一次")
+    if moved or (asked.repeat == "ask" and met):
+        raise RepeatFound(met, tuple(fresh), {"all": all_seen, "new": new_seen} if all_seen else {}, moved=moved)
     if not chosen:
         raise ActionRefused("沒有還沒跑過的起點，這次沒有開跑")
     return chosen

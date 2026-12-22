@@ -35,10 +35,10 @@ from aosr.config.material_gradient import Mount
 from aosr.gui import reference_only
 from aosr.gui.gradient_cards import CardRefused
 from aosr.gui.gradient_jobs import (
-    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
+    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, changed_since_preview, input_version, write_text_atomic,
 )
 from aosr.gui.gradient_plan import DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused
-from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun
+from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun, seen_before_build
 from aosr.gui.surrogate_builds import RUNNING_STATES, SurrogateBuilds, SurrogateRequest
 from aosr.gui.surrogate_slots import SURROGATE_FILE, slot_dir
 
@@ -128,7 +128,7 @@ class PrepareStartBody(BaseModel):
     gpu_index: int | None = Field(default=None, ge=0, strict=True)  # 只用第幾張顯卡（#2080），檢查在 GradientRequest
     auto_cards: bool = False  # 照空著的卡開一份或兩份起點不同的（#2081）
     repeat: Repeat = "all"  # 同樣的搜尋已經跑完時：先問、只跑沒跑過的、照樣再跑
-    seen: tuple[SeenRun, ...] | None = None  # 提醒那一格列給人看的那幾份：現在分到的不一樣就再問一次
+    seen: tuple[SeenRun, ...] | None = None  # 畫面列給人看的那幾份：現在分到的不一樣就再問一次；自動分卡一定要帶
     prepare: bool = False
     max_full_solves: int | None = Field(default=None, ge=1, strict=True)
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
@@ -137,6 +137,8 @@ class PrepareStartBody(BaseModel):
     def _auto_picks_the_card(self) -> Self:
         if self.auto_cards and (self.gpu_index is not None or self.device != "gpu"):
             raise ValueError("「自動」分卡只能用顯卡算，也不能同時指定第幾張")
+        if self.auto_cards and self.seen is None:
+            raise ValueError("「自動」分卡要帶畫面列的那幾份，伺服器才核對得了")
         return self
 
     def gradient_request(self) -> GradientRequest:
@@ -731,19 +733,17 @@ class GradientPrepare:
         seen: tuple[SeenRun, ...] | None = None,
     ) -> dict[str, object]:
         """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
-        :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。帶著確認（看過會開哪幾份）進來卻要重建的
-        不建也不開：建好才分的卡跟確認過的不一定一樣，請人重看再按。"""
+        :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。要重建時，畫面列的就是建好會開的那幾份才先建；
+        列的不一樣、或按的是提醒裡的選法（不是第一次按），不建也不開，請人重看再按。建好照當時空著的卡開，輸入沒改過就只會一樣或更少。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
         self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
         entries_pre = self.jobs._library_entries()
         if checked is not None and checked != input_version(text, design, entries_pre):
-            raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                "已照現在的內容重新預覽，看過再按一次")
-        _plan, _materials, entries = self.jobs.plan(scheme, design, request)
+            raise changed_since_preview(auto)
+        plan, materials, entries = self.jobs.plan(scheme, design, request)
         if checked is not None and checked != input_version(text, design, entries):
-            raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                "已照現在的內容重新預覽，看過再按一次")
+            raise changed_since_preview(auto)
         reference_only.scheme_stage_three_block(scheme)
         current_version = input_version(text, design, entries)
         slot = slot_dir(self.jobs.data_dir, scheme)
@@ -760,8 +760,8 @@ class GradientPrepare:
             except (LaunchFailed, subprocess.TimeoutExpired) as error:
                 _LOG.warning("啟動挑材料服務失敗：%s", error)
                 raise LaunchFailed(LAUNCH_SEARCH_FAILED_MESSAGE) from error
-        if seen is not None or repeat == "new":
-            raise ActionRefused("替身要重建，這次沒有開跑；已重新預覽，看過再按一次")
+        if repeat == "new" or (seen is not None and (repeat != "ask" or seen != seen_before_build(self.jobs, plan, materials.settings))):
+            raise ActionRefused("替身要重建，這次沒有開跑；重新看過再按一次")
         return self._start_build(
             scheme_id, request, current_version=current_version, replace=slot.exists(),
             max_full_solves=max_full_solves, stop_residual=stop_residual, auto=auto,

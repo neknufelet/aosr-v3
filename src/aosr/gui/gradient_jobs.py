@@ -243,6 +243,12 @@ def _unchecked(surrogate: Path, plan: SearchPlan, scheme: Scheme, fixed: tuple[F
     return unchecked_reason(surrogate.parent, manifest_path(surrogate), plan_configuration(plan, scheme), fixed, plan.ties)
 
 
+def changed_since_preview(auto: bool) -> ActionRefused:
+    """預覽之後輸入改過了。自動分卡的頁面收到時還沒重新預覽好，後半句不說已經好了（#2097）。"""
+    return ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                         + ("重新看過再按一次" if auto else "已照現在的內容重新預覽，看過再按一次"))
+
+
 class GradientJobs:
     """``scheme_lock`` 是網頁存方案、設計設定、封存共用的那一把：只在讀方案與設計設定做快照時拿；工作狀態另一把。"""
 
@@ -723,7 +729,7 @@ class GradientJobs:
               before_launch: Callable[[], None] | None = None,
               after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
         """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
-        ``seen``：提醒那一格當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問。
+        ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問。
 
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
@@ -732,8 +738,7 @@ class GradientJobs:
 
         def stale(entries: tuple[LibraryEntry, ...]) -> None:
             if checked is not None and checked != input_version(text, design, entries):
-                raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                    "已照現在的內容重新預覽，看過再按一次")
+                raise changed_since_preview(auto)
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
         stale(self._library_entries())
         warnings: list[str] = []
