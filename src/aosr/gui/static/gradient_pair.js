@@ -127,7 +127,7 @@ function showPair() {
   const changed = block.dataset.group !== (members.length ? groupOf(members[0]) : "");
   block.hidden = !members.length;
   block.dataset.group = members.length ? groupOf(members[0]) : "";
-  if (changed) say("pair-message", "");
+  if (changed) { say("pair-message", ""); heldSpot = null; }  // 換看別的一次：送出時記的焦點作廢
   if (!members.length) { byId("pair-cards").replaceChildren(); return; }
   byId("pair-title").textContent = `這一次：${members[0].scheme_id}`;
   const better = betterOf(members);
@@ -141,16 +141,18 @@ function showPair() {
 }
 
 async function pairAction(jobId, action) {
-  heldSpot = spotOn(jobId, action);
+  const group = byId("pair-block").dataset.group;
+  const here = () => byId("pair-block").dataset.group === group;  // 回覆到的時候還看著同一次，才把話寫上去
+  const spot = heldSpot = spotOn(jobId, action);
   say("pair-message", "送出中…");
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
-  const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message");
+  const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message", here);
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
-  say("pair-message", reply.ok ? {stop: "已送出停止（下一次求值之前停）。", resume: "接續了。", endpoint: "終點開跑了。"}[action]
+  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止（下一次求值之前停）。", resume: "接續了。", endpoint: "終點開跑了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來
-  heldSpot = null;
+  if (heldSpot === spot) heldSpot = null;
   await refreshJob();
 }
 

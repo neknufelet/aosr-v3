@@ -72,7 +72,7 @@ from aosr.gui.gradient_records import (
 from aosr.gui.gradient_start import (
     Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
 )
-from aosr.gui.gradient_exec import StepExit, classify_launch_error, write_exit
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments, fixed_depths,
@@ -430,20 +430,21 @@ class GradientJobs:
 
     def _step_state(self, job: GradientJob, index: int) -> tuple[str, StepExit | None]:
         """running／finished／vanished：先看離開碼檔，再看服務；服務不在時再讀一次（剛好在兩次之間結束）。
-        同一次兩份的，網頁記的「沒開起來」（沒有離開碼）不算數：逾時的服務可能晚一點才起來（#2081）。"""
+        明確被拒的就是失敗；記著「逾時沒回應」的才再問服務，它可能晚一點才起來（#2081、#2097）。"""
         record = self._exit(job.job_id, index)
-        if record is not None and (record.exit_code is not None or job.batch is None):
+        if record is not None and not record.unanswered:
             return "finished", record
         if self.launcher.is_active(job.steps[index].unit):
             return "running", None
         record = self._exit(job.job_id, index)
         return ("finished", record) if record is not None else ("vanished", None)
 
-    def _state(self, job: GradientJob, folder: Path | None, *, probe: bool = True) -> str:
+    def _state(self, job: GradientJob, folder: Path | None, *, probe: bool = True, last: tuple[str, StepExit | None] | None = None) -> str:
+        """``last``：最後一步剛查過的 :meth:`_step_state`；沒給就現查。"""
         if not job.steps:
             return "failed"
         step = job.steps[-1]
-        status, record = self._step_state(job, len(job.steps) - 1)
+        status, record = last or self._step_state(job, len(job.steps) - 1)
         endpoint = step.kind == "endpoint"
         if status == "running":
             if step.stop_requested:
@@ -505,14 +506,17 @@ class GradientJobs:
 
     def _shown(self, job: GradientJob, folder: Path | None) -> tuple[str, list[tuple[str, StepExit | None]]]:
         """給畫面的狀態與每一步的狀態。指定了卡的那一份查不到服務在不在時寫 ``unknown``，不讓一份拖垮整張清單（#2081）；
-        開跑、接續、停止不走這一支，查不到照舊丟錯、不准開。"""
-        try:
-            return self._state(job, folder, probe=False), [self._step_state(job, index) for index in range(len(job.steps))]
-        except (LaunchFailed, subprocess.TimeoutExpired):
-            if job.plan.request.gpu_index is None:
-                raise
-            records = [self._exit(job.job_id, index) for index in range(len(job.steps))]
-            return "unknown", [("unknown" if record is None else "finished", record) for record in records]
+        整份只看最後一步，較早的步驟查不到只寫在它自己那一行（#2097）。開跑、接續、停止不走這一支，查不到照舊丟錯、不准開。"""
+        steps: list[tuple[str, StepExit | None]] = []
+        for index in range(len(job.steps)):
+            try:
+                steps.append(self._step_state(job, index))
+            except (LaunchFailed, subprocess.TimeoutExpired):
+                if job.plan.request.gpu_index is None:
+                    raise
+                steps.append(("unknown", self._exit(job.job_id, index)))
+        last = steps[-1] if steps else None
+        return "unknown" if last is not None and last[0] == "unknown" else self._state(job, folder, probe=False, last=last), steps
 
     def view(self, job: GradientJob, groups: Groups | None = None) -> dict[str, object]:
         """``groups``：清單一次算好的「哪幾份是同一次」；沒給就現算。"""
@@ -633,8 +637,9 @@ class GradientJobs:
                 return job
             message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
             if verdict == "failed":
-                write_exit(self._exit_path(job.job_id, index), StepExit(exit_code=None, error=message,
-                                                                       finished_at=time.time()))
+                write_exit(self._exit_path(job.job_id, index), StepExit(
+                    exit_code=None, error=message, finished_at=time.time(),
+                    unanswered=job.batch is not None and launch_timed_out(error)))  # 只有同一次兩份的才記
             raise LaunchFailed(message) from error
         return job
 
