@@ -66,18 +66,10 @@ def second_start(plan: SearchPlan, settings: MaterialGradientSettings) -> tuple[
     return None if result == plan.presets else result
 
 
-def second_view(plan: SearchPlan, settings: MaterialGradientSettings) -> dict[str, object]:
-    """開跑預覽給畫面的那一格（兩張卡以上才給）：每一面第 1、第 2 份從哪一種材料開始（家族代號、``none``＝不貼；
-    固定面是 None）；沒有第 2 份時是 None（畫面講「沒有別的材料可換，只跑一份」）。"""
-    second = second_start(plan, settings)
-
-    def family(preset: str | None, mode: str) -> str | None:
-        if mode != "search":
-            return None
+def start_families(presets: tuple[str | None, ...], plan: SearchPlan, settings: MaterialGradientSettings) -> list[str | None]:
+    """每一面從哪一種材料開始，給畫面翻成名字：家族代號、``none``＝不貼；不交給搜尋的面是 None。"""
+    def family(preset: str | None) -> str:
         found = None if preset is None else settings.family_of(preset)
         return NONE_TARGET if found is None else found.id
 
-    if second is None:
-        return {"second_start": None}
-    return {"second_start": {"first": [family(preset, mode) for preset, mode in zip(plan.presets, plan.modes, strict=True)],
-                             "second": [family(preset, mode) for preset, mode in zip(second, plan.modes, strict=True)]}}
+    return [family(preset) if mode == "search" else None for preset, mode in zip(presets, plan.modes, strict=True)]

@@ -35,6 +35,7 @@ class CardRefused(ActionRefused):
 # 指定了卡的搜尋步驟，服務名是「工作代號-第幾步-gpu卡號」；建替身（aosr-gradient-surrogate-…）對不上這一條。
 CARD_UNIT: Final = re.compile(rf"{re.escape(UNIT_PREFIX)}[0-9a-f]{{32}}-[0-9]+-gpu([0-9]+)\Z")
 UNKNOWN_CARDS_TEXT: Final = "不知道這台有幾張顯卡（網頁沒查），不能指定用第幾張"
+UNCOUNTED_TEXT: Final = "這一刻數不出這台有幾張顯卡，沒辦法自動分卡，這次沒有開跑；等一下再按一次"
 # 畫面上「有哪幾張卡」最多沿用幾秒（清單 5 秒輪詢一次，不必每次都叫 nvidia-smi；問不到也只記這麼久）。
 CARD_VIEW_S: Final = 30.0
 # 現在有哪幾號卡；只回張數（整數 n）就是 0 到 n-1 號；None＝數不出來。

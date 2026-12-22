@@ -56,6 +56,22 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #run-options .option-grid{grid-template-columns:1fr}
 [data-page="gradient"] #run-options .option-grid label{flex-direction:row;justify-content:space-between;align-items:center;color:var(--ink);font-size:13px}
 [data-page="gradient"] #run-options .option-grid input,[data-page="gradient"] #run-options .option-grid select{width:170px}
+/* 同一次的兩份並排（#2081）；較好的那份左邊加粗線、字也寫出來，不只靠顏色。 */
+[data-page="gradient"] #pair-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+[data-page="gradient"] .pair-card{border:1px solid var(--line);border-left:3px solid var(--line);background:var(--sunk);border-radius:3px;padding:10px 14px}
+[data-page="gradient"] .pair-card.better{border-left-color:var(--good)}
+[data-page="gradient"] .pair-card h3{margin:0;font-size:15px}
+[data-page="gradient"] .pair-card p{margin:4px 0}
+[data-page="gradient"] .pair-card .pair-progress{color:var(--soft);font-size:13px;min-height:1.3em}
+[data-page="gradient"] .pair-card .pair-score b{font-size:18px;font-variant-numeric:tabular-nums}
+[data-page="gradient"] .pair-card .pair-better{color:var(--good);font-weight:600;margin-left:10px}
+[data-page="gradient"] .pair-card .pair-same{color:var(--soft);margin-left:10px}
+[data-page="gradient"] .pair-card .actions{margin-top:8px}
+[data-page="gradient"] .pair-card pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:12px;font-family:var(--mono)}
+[data-page="gradient"] .repeat-ask{border:1px solid var(--warn);border-radius:3px;padding:8px 10px;margin:0 0 8px;font-size:13px}
+[data-page="gradient"] .repeat-ask p{margin:0 0 6px}
+[data-page="gradient"] .repeat-ask .actions{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+[data-page="gradient"] .repeat-ask button{padding:3px 10px;font-size:12.5px}
 /* 每一區：三種做法各幾區＋房間圖（顏色同「這間房貼什麼」：程式挑橘、指定青綠、保留灰） */
 [data-page="gradient"] #plan-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px}
 [data-page="gradient"] .sum-item{display:inline-flex;align-items:center;gap:6px}

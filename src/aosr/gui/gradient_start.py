@@ -19,12 +19,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
-from aosr.gui.gradient_cards import ActionRefused, Running, blocker, selectable
+from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
 from aosr.gui.gradient_same import Presets, SameRuns, SearchInput
 from aosr.gui.material_editor import USER_LIBRARY_NAME
-from aosr.gui.second_start import no_second_reason, second_start, second_view
+from aosr.gui.second_start import no_second_reason, second_start, start_families
 from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.library import LibraryEntry, dump_user_library
@@ -115,7 +115,7 @@ def _shares(plan: SearchPlan, settings: MaterialGradientSettings, cards: Sequenc
 
 
 def auto_view(jobs: GradientJobs, opening: Opening, *, built: bool) -> dict[str, object]:
-    """預覽給畫面的兩格：兩種起點各是什麼材料（``second_start``），現在按「自動」會怎麼開（``auto``）。
+    """預覽給畫面的 ``auto``：現在按「自動」會開哪幾份、各在哪張卡、每一面從哪種材料開始，只開一份時的原因。
     還沒有替身時要整台空著才能建，建好兩張卡都空，照兩張都空講。只在有兩張卡以上時叫。"""
     cards = jobs.cards.refresh()
     if not selectable(cards):
@@ -123,9 +123,9 @@ def auto_view(jobs: GradientJobs, opening: Opening, *, built: bool) -> dict[str,
     try:
         shares = _shares(opening.plan, opening.settings, cards, jobs._running_cards() if built else (), opening.same(jobs) if built else None)
     except LaunchFailed:  # 查不到服務清單：清單那一格已經照講原因、不准開
-        return second_view(opening.plan, opening.settings)
-    return {**second_view(opening.plan, opening.settings),
-            "auto": {"runs": [{"which": run.which, "card": run.card} for run in shares.runs], "why": shares.why}}
+        return {}
+    return {"auto": {"runs": [{"card": run.card, "start": start_families(run.presets, opening.plan, opening.settings)}
+                              for run in shares.runs], "why": shares.why}}
 
 
 def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
@@ -168,6 +168,8 @@ def _choose(jobs: GradientJobs, opening: Opening, auto: bool, repeat: Repeat) ->
     """這一刻要開哪幾份、併進哪一次（None＝自己新的一次）。開不了就丟原因，什麼都還沒寫。"""
     request, same = opening.plan.request, opening.same(jobs)
     cards = jobs.cards.now() if auto else None
+    if auto and cards is None:  # 只有看過兩張卡的畫面會要自動分卡：一時數不到就講，不默默改成佔整台的一份
+        raise CardRefused(UNCOUNTED_TEXT)
     if not selectable(cards):
         jobs.cards.check(request)  # 指定了卡：等鎖的這段時間卡可能不見了，寫工作之前再數一次（#2080）
         refuse_busy(jobs, request.gpu_index)
